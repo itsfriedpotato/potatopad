@@ -7,6 +7,8 @@
   **Corrected 2026-10-14** for M's ruling on Zap buys (DR-C-95, M 2026-10-14, final): the 2,300,000 floor applies to
   **every Zap call, buys included**; the named value is renamed `PORTAL9_ZAP_MIN_GAS` (was `PORTAL9_ZAP_SELL_MIN_GAS`):
   §0, §1.7, §5, §6.1, §6.2 O3, §6.4, §7 X8, Appendix B.
+  **Corrected 2026-10-16** for the audit-final changes (scope final, M 2026-10-16; `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md`
+  on `portal9/audit-final-changes`), rows AF-30 … AF-39, AF-62, AF-63, AF-94, AF-95 and AF-97: §6.5.
 - **Why it exists.** M's ruling **G5** (2026-10-12): the ark-web UI is frozen, and the site becomes a spec that Potato
   ports into the Argus site Potato runs. G5 was OPEN with M until then (`POTATO_HANDOFF.md` (0.5) row 13; spec v2.30
   §0.22 D, C8). The recommendation on record there is what this file carries out: ship the portable logic (launch
@@ -28,7 +30,9 @@ and the source is cited next to it:
 - **Register**: `docs/portal9/DECISIONS_REGISTER.md`, cited by ID (DR-S-nn, DR-OPS-nn, DR-C-nn).
 - **Source**: `contracts-portal9/src/` at `dfbe2b19`, cited as `src/<file>:<line>`. The 2026-10-13 corrections cite
   `origin/portal9/vesting-vault` at `59143672` (its `contracts-portal9/` is identical to `96fb5094`, where the keeper's
-  ABIs were vendored) as `59143672:src/<file>:<line>`; line numbers can differ from `dfbe2b19`.
+  ABIs were vendored) as `59143672:src/<file>:<line>`; line numbers can differ from `dfbe2b19`. The 2026-10-16
+  corrections cite the audit tag `portal9-audit-2026-10-14` = `e1fac943` as `e1fac943:src/<file>:<line>`, the line
+  numbers of the audit-final changelog.
 - **[SITE]**: PR #144's branch `origin/codex/argus-portal9-site` at `b3fdee41` (2026-10-07), cited as
   `[SITE] <path>:<line>`. Read it with `git show origin/codex/argus-portal9-site:<path>`. Its head **predates** Delta
   D1 (2026-10-09), the lane removal (2026-10-10) and the vault (2026-10-11/12). Everything in §1 is new to it.
@@ -988,6 +992,12 @@ Contracts and ABIs:
 - [ ] The event catalogue regenerated: executor `Locked`/`LockDeferred` out, vault events and
   `DexFactoryKindCorrected` in; DR-S-06's count recomputed (§1.8, §3.5).
 - [ ] Every address from `.line.<Name>` of the mainnet manifest, `VestingVault` and `LaunchMath` included (§5).
+- [ ] The Portal pinned by the manifest's `.portal` plus its code hash, checked at startup and on every config reload;
+  the site refuses to start on a mismatch, and an environment address that differs is refused (§5; AF-31).
+- [ ] Endpoints official only: RPC `https://rpc.mainnet.arc.io` (second official endpoint `rpc.drpc.mainnet.arc.io`),
+  `PORTAL9_INDEX_RPC_URL` the paid node, explorer links to `https://arc.etherscan.io`; `rpc.arc-scan.org`,
+  `arc-scan.org` and `arc.drpc.org` dropped from every PR #144 file taken (§5 "Endpoints"; AF-32).
+- [ ] The name is "Argus" everywhere, the staged GeckoTerminal and DefiLlama texts included (§3.8; AF-33).
 - [ ] Appendix A's error selectors pinned by the site itself, computed from the vendored ABIs (`PINS.json` has no
   errors; §5 "How the selectors were computed").
 
@@ -1003,6 +1013,15 @@ Launch form:
 - [ ] The decoded permit preview shows the dev lock (DR-S-21).
 - [ ] The whole launch is simulated before any signature (§8.1).
 - [ ] A `launchesPaused()` banner (§1.8).
+- [ ] The seed check is `seed <= maxSeedQuote` (and `fee <= maxLaunchFee`), at preparation and at send, for every quote
+  but USDC; never the exact seed (§3.1 item 2; AF-30).
+- [ ] Basket seeds: the "zap first" step (constituents, `Basket.mint`) before signing; then the exact Permit2
+  approvals: the quote for `maxSeedQuote + openingBuyQuote`, USDC for `maxLaunchFee` when a fee is due (§3.1 item 3;
+  AF-35).
+- [ ] Defaults: `maxSeedQuote` = live seed × 1.02; `maxLaunchFee` = the on-chain launch fee at signing, exactly (§3.1
+  item 3; AF-35).
+- [ ] The opening buy's `minTokensOut` = its quote less the site's slippage, with or without a dev lock; never 0
+  (§2.1 item 3; AF-36).
 
 Token page and vault:
 - [ ] "Dev supply locked" badge from the launch receipt's `Locked` (depositor = Portal) + `getLock` / `releasable` /
@@ -1015,6 +1034,9 @@ Token page and vault:
   over a beneficiary's locks; simulate first (§2.3; R2-C-1).
 - [ ] "Lock tokens" for any token: exact approve, `lock`, the `exclusionStatus` warning, the credited amount shown
   from `Locked.amount` (§2.4).
+- [ ] "Lock tokens" warns, for any token but a Portal 9 launch token, that the Safe can sweep the locked amount of a
+  double-entry-point token, and that rebase or reflection yield is surplus only the Safe can sweep (§2.4; AF-62,
+  AF-63).
 - [ ] "Apply for takeover" hidden while `identityKeyOf(token) != 0` (§1.6, §2.5).
 
 Trading and disclosures:
@@ -1024,9 +1046,11 @@ Trading and disclosures:
 - [ ] Every Zap call, buys included, sent with gas = `max(estimate × 12/10 + headroom, PORTAL9_ZAP_MIN_GAS)`, a named
   value, 2,300,000 (DR-C-95, M 2026-10-13, option D; buys M 2026-10-14; §1.7); refused, never sent lower, if the launch
   gas ceiling is below it.
+- [ ] Every launch-pool trade routed by the site itself (Universal Router, one or two hops), never through an
+  aggregator (§1.7, Appendix B.7; AF-37).
 - [ ] The protocol-fee disclosure in the trade panel, launch form and token page, with the final D-1 text
-  (§4), published only while the keeper's `/status` `c9` shows `watching: true`, a Portal 8 source and a complete
-  census, re-checked on every keeper P9 / P8 config change (§4; R2-S-5, RA-S-2).
+  (§4), published only while the keeper's `/status` `c9` shows `watching: true`, a Portal 8 source, a complete
+  census and `feeRead.pending == 0`, re-checked on every keeper P9 / P8 config change (§4; R2-S-5, RA-S-2, AF-38).
 - [ ] No "no base or pool fee" claim (X16) and no full opening-buy output shown as the recipient's (X17), the launch
   companion indexer reading the vault's `Locked` log from the launch receipt (X17, RA-S-1) (§7).
 - [ ] `NothingToRelease` worded from `getLock` (fully released, or nothing more until the next unlock) (Appendix A.2,
@@ -1037,16 +1061,25 @@ Trading and disclosures:
 
 Portable logic (§3):
 - [ ] Launch authorization ported, with the new `p` encoding (§3.1).
-- [ ] The getLogs split ported; the vault in the singleton query (§3.2).
-- [ ] The claim-monitor rules and the access rules ported; the cold-key rule scheduled (§3.3).
-- [ ] Signer-log reconciliation kept off until G4 and its two stated limits are closed (§3.4).
-- [ ] DR-S-27's Lows triaged for the port; DR-OPS-27's defaults kept or replaced, with alerting on the health route
-  (§3.6, §3.7).
+- [ ] The getLogs split ported; the vault in the singleton query; pages up to latest − 32, not a "finalized" head
+  (§3.2; AF-39).
+- [ ] ERC-20 `Transfer` for launch tokens and PoolManager `Swap` for launch pools indexed, for R-CTO-7 (§3.5; AF-39,
+  AF-94).
+- [ ] The claim-monitor rules and the access rules ported; anomalies posted to the keeper's webhook; a first claim to
+  a fresh recipient a warning, several in one hour from several identities critical; the keeper's existing alerts
+  relied on for pool liquidity, CTO inactivity and every claim (§3.3; AF-34).
+- [ ] The cold-key flag and signer-log reconciliation owned by whoever runs the three independent signing services;
+  reconciliation off until those services supply the logs and its two stated limits are closed (§3.3, §3.4; AF-34).
+- [ ] DR-S-27's four fixed Lows done in the port: the opening-buy minimum, CSP with nonces and no `'unsafe-inline'`,
+  HSTS on, no WalletConnect dependency (so no `ws` High); the other three triaged (§3.6; AF-95).
+- [ ] Three bearer tokens: anomalies JSON, operator page, service health (which may be public with no detail);
+  DR-OPS-27's other defaults kept or replaced, with alerting on the health route (§3.7; AF-97).
 - [ ] Every item in §7 fixed in the port, not inherited from #144.
 
 ### 6.2 OPEN items that touch the site
 
-Each item is open at this commit. Nothing here is decided.
+Each item is open at this commit unless struck through. The 2026-10-16 audit-final rows closed or narrowed O6, O8,
+O9, O10, O13 and O14, and added O16–O18.
 
 | # | Item | Owner | Source |
 |---|---|---|---|
@@ -1055,16 +1088,19 @@ Each item is open at this commit. Nothing here is decided.
 | ~~O3~~ | ~~**C10**: `BOND_READ_RESERVE` and everything derived from it~~ **CLOSED: C10 ruled 2026-10-12, commit `3339d39f`** (reserve 187,000, history); **R2-C-2 ruled 2026-10-13, commit `b41aa913`**: reserve 204,000, headroom 804,000, latch threshold ~542,500, at most two hops (§0, §1.7); **DR-C-95 ruled 2026-10-13 (option D)**: reserve stays 204,000; UR one and two hops guaranteed; three or more hops and every Zap sell accepted limits; Zap sells sent with ≥ 2,300,000 gas (§0, §1.7); **Zap buys ruled 2026-10-14 (M, final)**: covered without the 20% margin, and the 2,300,000 floor applies to every Zap call, buys included (§0, §1.7) | M (ruled) | `portal9/vesting-vault` `b41aa913`; register DR-C-94 (and DR-C-90) there; DR-C-95 and the RA-C-1 measurement at `6981aef7` |
 | O4 | **C1**: ~~the regenerated ABIs and predicted addresses~~ (done: vendored at `e8faa2af` (first `96fb5094`), `.anvil` regenerated `91e262cc`, again `7735dfd6`, §5); still open: the mainnet manifest (`.line.VestingVault`, `.line.LaunchMath`, …) and M's approval of the config hash (DEPLOY-15) | the dev team, then M | spec §0.22 D, C1; `docs/portal9/V5.md` §8 |
 | O5 | **C9**: ~~the disclosure text~~ (final: D-1, §4) and ~~who monitors~~ (the keeper, D-1; fixed after audit round 2, §4); still open: the placement (§4 proposes three places) and whether the site reads the live fee | M / Potato | spec §0.22 D, C9; DISCLOSURES.md D-1 on `portal9/vesting-vault` |
-| O6 | The E19 details no ruling covers: the share slider's default; date or duration input for type (a); requiring a real `minTokensOut` with a dev lock; whether the badge shows `lockedTotal`; the fully-released badge wording; Release on the token page for any visitor; spam-lock filtering beyond pagination | Potato (the badge items with M) | §2.1–§2.3 |
+| O6 | The E19 details no ruling covers: the share slider's default; date or duration input for type (a); ~~requiring a real `minTokensOut` with a dev lock~~ (ruled: AF-36, every opening buy, §2.1 item 3); the method of the opening-buy quote (§2.1 item 3); whether the badge shows `lockedTotal`; the fully-released badge wording; Release on the token page for any visitor; spam-lock filtering beyond pagination | Potato (the badge items with M) | §2.1–§2.3 |
 | O7 | The wording of the "fixed forever" warning, and of every message in Appendix A (all draft) | Potato; M where it is a disclosure (E4) | §2.1; Appendix A |
-| O8 | **G4**: the identity signer arrangement. It conflicts with DR-OPS-01's option A, and it blocks signer-log reconciliation and the cold-key rule | Potato | spec §0.22 D, C8; `POTATO_HANDOFF.md` (0.5) row 6 |
-| O9 | Who runs the claim monitor (spec §13 ID1) and the three off-chain monitors (S1); who builds the cold-key rule (DR-S-29) | owner per G9 (M) | spec §8.2; `POTATO_HANDOFF.md` (0.5) rows 12, 14 |
-| O10 | **G9**: who "the dev team" is. That covers the builder defaults DR-S-06, DR-S-27 and DR-OPS-27, which M has not reviewed | M | `POTATO_HANDOFF.md` (0.5) row 14 |
+| ~~O8~~ | ~~**G4**: the identity signer arrangement~~ **CLOSED: three independent signing services, 2-of-3, not option A** (AF-01; `R2 J1` I4, M 2026-10-15, confirmed 2026-10-16). Still an input: the three service addresses and which is the cold key (AF-01 INPUT) | Potato (the addresses) | spec §0.22 D, C8; `POTATO_HANDOFF.md` (0.5) row 6; audit-final AF-01 |
+| O9 | Who runs the claim-monitor service itself (spec §13 ID1). ~~The three off-chain monitors (S1); who builds the cold-key rule (DR-S-29)~~ **decided (AF-34)**: the keeper's alerts are the alerting path, the claim monitor posts to the keeper's webhook, and the cold-key flag and signer-log reconciliation belong to whoever runs the three signing services (§3.3, §3.4) | owner per G9 (M) | spec §8.2; `POTATO_HANDOFF.md` (0.5) rows 12, 14; AF-34 |
+| O10 | **G9**: who "the dev team" is. ~~That covers the builder defaults DR-S-06, DR-S-27 and DR-OPS-27, which M has not reviewed~~ **Those three are decided** (M, 2026-10-16): DR-S-06 indexes Transfer and Swap (AF-94), DR-S-27's four Lows are fixed (AF-95), DR-OPS-27 takes three tokens (AF-97) | M | `POTATO_HANDOFF.md` (0.5) row 14; AF-94, AF-95, AF-97 |
 | O11 | The CTO monitor (deferred; M's three questions: the inactivity window, who sends the 3-day notice, IDENTITY launches; D1 has since made IDENTITY launches ineligible) | M | DR-S-22, DR-S-23 |
 | O12 | **G8 / SITE-3**: are the `argus-keeper` writes on? Deploying #144's `railway.json` changes every service that uses it | Potato | `POTATO_HANDOFF.md` (0.5) row 9; DR-OPS-31 |
-| O13 | DR-S-02's second endpoint (recommended in production); DR-OPS-29's staging probe (not run) | Potato | DR-S-02, DR-OPS-29 |
-| O14 | The port's triage of DR-S-27's Lows | Potato | §3.6 |
+| O13 | DR-S-02's second endpoint (recommended in production; an official one, §5 "Endpoints", AF-32); DR-OPS-29's staging probe (not run) | Potato | DR-S-02, DR-OPS-29 |
+| O14 | The port's triage of DR-S-27's three remaining Lows (L3, I1, API-L3); the other four are fixed (AF-95) | Potato | §3.6 |
 | O15 | The repo record `LANE_REMOVAL.md` §6 says `ark-web` has "no Portal 9 code on any local branch". That is stale against PR #144 (§7). It is not fixed here: this window adds files only | the dev team | `docs/portal9/LANE_REMOVAL.md` §6 |
+| O16 | DefiLlama's existing `arguspad` listing slug (`fees/arguspad`, `projects/arguspad`, cache key, error prefixes): keep it as an identifier, or rename the listing to Argus on DefiLlama's side. AF-33 renames the text, not the slug | M | §3.8 |
+| O17 | The token for the two other surfaces PR #144 puts behind `PORTAL9_CLAIM_MONITOR_TOKEN`: the caller-key debug route (DR-OPS-29) and the CTO monitor's JSON (DR-S-23). AF-97 names three surfaces only | M | §3.7 |
+| O18 | Deploy inputs this spec needs and does not invent: the Portal's code hash (AF-31), the paid index node's URL (AF-32), the signing services' addresses (AF-01) | Potato (the hash after deploy) | §5, §3.3 |
 
 ### 6.3 Audit round 2 (2026-10-13)
 
@@ -1104,6 +1140,27 @@ DR-C-95 option D (re-audit RA-C-1, contracts). Where each landed in this file:
 | RA-S-5 the ~542,500 sentence and two hops | §1.7 "Why it matters" |
 | DR-C-95 (M, option D): reserve stays 204,000; guaranteed UR one and two hops; accepted UR three or more hops and every Zap sell; Zap sells ≥ 2,300,000 gas; UR routes ≤ 2 hops | §0 (paragraph and table), §1.7, §5 (the Zap), §6.1, §6.2 O3, §7 X8, Appendix B (the Zap address) |
 | DR-C-95, Zap buys (M, 2026-10-14, final): buys (198,995) covered at 204,000 without the 20% margin; the 2,300,000 floor applies to every Zap call, buys included (`PORTAL9_ZAP_MIN_GAS`) | §0 (paragraph and table), §1.7, §5 (the Zap), §6.1, §6.2 O3, §7 X8, Appendix B (B.1, B.6) |
+
+### 6.5 Audit final changes (2026-10-16)
+
+`docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md` on `portal9/audit-final-changes` (scope final, M 2026-10-16; every row
+below is RULED or CONFIRMED there). Where each landed in this file:
+
+| Row | Change | Where |
+|---|---|---|
+| AF-30 | The seed check is `seed <= maxSeedQuote`, not the exact seed | §3.1 item 2, Appendix B.1 |
+| AF-31 | The Portal pinned by the manifest address plus its code hash, at startup | §5 |
+| AF-32 | Official Arc RPC and explorer pinned; the index RPC is the paid node; `rpc.arc-scan.org` and `arc.drpc.org` dropped, and dropped by the port from PR #144's files | §5 "Endpoints", §3.2 |
+| AF-33 | "ArgusPad" → "Argus", the staged DefiLlama and GeckoTerminal texts included | §3.8; header, §3.6, §3.7, §6, Appendix B |
+| AF-34 | The keeper's alerts as the alerting path; the claim monitor through the keeper's webhook; owners of the cold-key flag and reconciliation; fresh-recipient severities | §3.3, §3.4 |
+| AF-35 | "Zap first" for basket seeds; the Permit2 approval; defaults `maxSeedQuote` × 1.02 and `maxLaunchFee` exact; the trade path | §3.1 item 3, Appendix B.7 |
+| AF-36 | The opening buy's `minTokensOut` = quote less slippage, with or without a dev lock | §2.1 item 3, §3.6 |
+| AF-37 | Two hops can't be enforced on aggregators; the site routes launch-pool trades itself; the Zap floor on every Zap call | §1.7, Appendix B.7 |
+| AF-38 (site side) | D-1's publication gate restores `feeRead.pending == 0` | §4 |
+| AF-39, AF-94 | latest − 32, not "finalized head"; Transfer and Swap indexed for R-CTO-7 | §3.2, §3.5 |
+| AF-62, AF-63 | "Lock tokens" copy: double entry points; rebase and reflection yield | §2.4 |
+| AF-95 | DR-S-27: the minimum out, CSP nonces, HSTS, no WalletConnect / `ws` | §3.6, Appendix B.5 |
+| AF-97 | Three bearer tokens; service health may be public with no detail | §3.7, §3.3 |
 
 ## 7. Where PR #144 contradicts the current spec (listed, not fixed)
 
@@ -1165,3 +1222,25 @@ ABIs (§5, "How the selectors were computed"); three corrections.
 **2026-10-13 corrections (§6.3).** The link check was not re-run over the whole file. Each citation added or changed for
 audit round 2 was read at its ref: `59143672` (`origin/portal9/vesting-vault`), `origin/portal9/keeper-followup`, and
 `[SITE]` `b3fdee41`.
+
+**Re-run 2026-10-16 (the audit-final changes, §6.5)** over every path in the four files of `docs/portal9/site/`.
+- **Method.** As above, extended. Each backticked or linked path, minus its `:line` suffix (and a `<sha>:` prefix,
+  resolved at that commit), was resolved with `git cat-file -e`, the first hit winning, at:
+  - `HEAD`, as written or under `contracts-portal9/`, `docs/portal9/` or `docs/portal9/site/`;
+  - `[SITE]` `origin/codex/argus-portal9-site`, as written or under `ark-web/` or `ark-web/integrations/`;
+  - `origin/portal9/keeper-followup` (`f2c99fbc`), `origin/portal9/vesting-vault` (`cfd928f6`), the audit tag
+    `e1fac943`, and `origin/portal9/audit-final-changes`.
+- **Result: 143 paths, 135 found as written.** Of the 8 not found that way:
+  - 4 are bare file names whose full path the same sentence gives, found there: `PINS.json`, `SOURCES.json`
+    (`keeper/abi/p9/` on `portal9/keeper-followup`), `CONTRACTS_TOOLING_FINDINGS.md`
+    (`docs/portal9/audit/round2/` on `portal9/vesting-vault` and at `e1fac943`), `portal9LaunchCompanions.ts`
+    (`[SITE] ark-web/lib/`);
+  - 4 are expected, because they are not repo files: `webhook.json` and `operations.json` (the keeper's runtime files
+    under `/state`, `keeper/HANDOFF.md:224-228`), `p8.yaml` (the keeper's runtime module config), and
+    `portal9-predicted-addresses.json` (the mainnet manifest, which exists only after deploy, §5).
+- **Line numbers** are still not checked by the script. Each line cited in the 2026-10-16 corrections was re-read at
+  its ref with `git show`: `e1fac943:src/libraries/ArgusV6LaunchMath.sol:186-188`, `:254-256`;
+  `e1fac943:src/ArgusV6Portal.sol:184`, `:213`, `:387`; `e1fac943:src/ArgusV6VestingVault.sol:84`, `:183-189`;
+  `e1fac943:src/ArgusV6Basket.sol:93-95`; `e1fac943:src/ArgusV6Zap.sol:29-31`;
+  `e1fac943:script/CheckPortal9.s.sol:184-186`; `keeper/HANDOFF.md` at `f2c99fbc`; and `[SITE]` `b3fdee41`.
+- **Selectors and topics.** The 2026-10-16 corrections add none, so `recompute-selectors.mjs` was not re-run.

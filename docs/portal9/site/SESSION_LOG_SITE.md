@@ -62,3 +62,23 @@ shared `docs/portal9/SESSION_LOG.md` included. The root `SESSION_LOG.md` stays f
     `PORTAL9_ZAP_SELL_MIN_GAS`).
   - `recompute-selectors.mjs` with `KEEPER_REF=f2c99fbc`: 55 checked, **0 wrong**, 0 missing.
   - No forge, no anvil in this worktree. Not pushed.
+- **(s7) 2026-10-16, audit-final run C** (branch `portal9/audit-final-1-site`, from `portal9/site-spec` `7c226ee8`;
+  source of truth `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md` on `origin/portal9/audit-final-changes`, scope final,
+  M 2026-10-16). Changes to the spec and its appendices only, as requirements for Potato's port (G5); no PR #144 code,
+  contracts or keeper files edited. One commit per row or small group:
+  - AF-30 `7f711446`: the seed check is `seed <= maxSeedQuote` (§3.1, B.1).
+  - AF-31 `ed5350c8`: the Portal pinned by `.portal` plus its code hash at startup (§5).
+  - AF-32 `db5c4cb0`: official RPC and explorer pinned, the index RPC the paid node, `rpc.arc-scan.org` and
+    `arc.drpc.org` dropped (§5, §3.2).
+  - AF-33 `a58a5a17`: "Argus" everywhere; new §3.8 lists PR #144's staged DefiLlama and GeckoTerminal texts.
+  - AF-34 `d4c6622e`: the three off-chain monitors, their alerting path and owners, fresh-recipient severities (§3.3,
+    §3.4).
+  - AF-35 `579b4790`: "zap first", the Permit2 approval, the two defaults (§3.1); the trade path (new B.7).
+  - AF-36 and AF-95 `44f4a2dc`: the opening buy's minimum; CSP nonces, HSTS, no WalletConnect (§2.1, §3.6, B.5).
+  - AF-37 `1b33a551`; AF-38 site side `059fa50e`; AF-39 and AF-94 `f16dec3f`; AF-62 and AF-63 `7777ef49`; AF-97
+    `42ec4999`.
+  - This entry's commit: §6.1 checklist, §6.2 (O6, O8–O10, O13, O14 updated; O16–O18 added), §6.5 (new), the header,
+    §0's `e1fac943` citation rule, and the §8 link check re-run: 143 paths, 135 found as written, 4 found by their full
+    path, 4 expected misses (not repo files).
+  - Logged here, as on every earlier site-spec session; the root `SESSION_LOG.md` is untouched. No forge, no anvil.
+    Not pushed.
