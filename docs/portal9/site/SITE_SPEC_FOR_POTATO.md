@@ -523,6 +523,30 @@ the port must do:
      deadline.
    - Other quotes: a Permit2 witness transfer (the batch form when a fee is due), witness
      `ArgusV6LaunchWitness(bytes32 launchDigest)` (`src/libraries/ArgusV6LaunchMath.sol:102-104`, `:198-252`).
+
+   **The steps PR #144 leaves out, and the defaults (AF-35, S4; text ruled, a fix; defaults CONFIRMED by M,
+   2026-10-16).** PR #144's launch form requests no approval ("This page does not request approvals", `[SITE]
+   ark-web/app/create/portal9/Portal9LaunchForm.tsx:376-378`); it only reports the Permit2 allowance. The port adds,
+   in this order, before the typed-data signature:
+   - **"Zap first" for a basket seed.** For a basket quote, the creator must hold the basket token for
+     `maxSeedQuote + openingBuyQuote` before signing. If the wallet holds less, the form offers to get the basket
+     first: buy the missing constituents, then `Basket.mint(amount, creator)`. `mint` is permissionless and pulls
+     `ceil(unitAmounts_i × amount / 1e18)` of each constituent (`e1fac943:src/ArgusV6Basket.sol:93-95`), so approve
+     each constituent to the basket for exactly that amount (DR-S-19). The Zap cannot do this step itself: its `buy`
+     always ends in a swap on a launch pool (`e1fac943:src/ArgusV6Zap.sol:29-31`). Re-read the balance after the
+     step, then go on.
+   - **The Permit2 approval.** Permit2 pulls through an ordinary ERC-20 allowance to Permit2
+     (`0x000000000022D473030F116dDEE9F6B43aC78BA3`, Appendix B.6). For a quote other than USDC, approve the quote to
+     Permit2 for exactly `maxSeedQuote + openingBuyQuote`. When a launch fee is due (the batch form), also approve
+     USDC to Permit2 for exactly `maxLaunchFee`. The approvals are exact, never unlimited (DR-S-19). Skip a step
+     when the allowance already covers it. USDC's own leg needs no approval: EIP-3009 takes the authorization itself.
+   - **Defaults** (CONFIRMED, M, 2026-10-16):
+     - `maxSeedQuote` = the live seed from `previewTerms` × **1.02**, rounded up to the quote's raw unit. That is 2%
+       headroom for the seed's price movement between signing and sending; item 2's check is `seed <= maxSeedQuote`
+       (AF-30).
+     - `maxLaunchFee` = **the on-chain launch fee at signing, exactly** (`LineControl.launchFee()`, the same value
+       `previewTerms` returns). A fee raised after signing then refuses (`LaunchFeeTooHigh`) instead of being paid.
+   - **The trade path** the port carries over (buy, sell, the Zap) is mapped in Appendix B.7, with what changes.
 4. **The decoded preview gate** (DR-S-21). It is shown before the typed-data signature and must show every field,
    **the dev lock included** (§2.1).
 5. **The estimate after the typed-data signature** (DR-S-16). A pre-signature estimate cannot reach step 9.

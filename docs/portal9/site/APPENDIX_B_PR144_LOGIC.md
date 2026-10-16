@@ -76,3 +76,16 @@ the current contracts (spec §1 of the main file).
   (`lib/portal9Permit2.ts:7`; the same constant as `src/libraries/ArgusV6LaunchMath.sol:97`).
 - Feature flags (DR-S-20): `PORTAL9_LAUNCH_ENABLED`, `PORTAL9_TRADING_ENABLED`, `PORTAL9_CLAIMS_ENABLED`,
   `PORTAL9_CLAIM_MONITOR_PAGE`, all off by default.
+
+## B.7 The trade path (main §1.7, §3.1; AF-35, AF-37)
+
+| Path | What it does | Port / change |
+|---|---|---|
+| `lib/portal9Trade.ts:116-167` (`loadPortal9Market`) | Reads the launch record, the pool key, `bonded`, the quote kind (basket or USD); refuses unless the Portal's `universalRouter()` is the site's (`:140`) | Port |
+| `lib/portal9Trade.ts:18-31` (header), `:347` (`previewPortal9Swap`), `:326-331` (`probePortal9Swap`) | A buy or sell through Arc's Universal Router: `V4_SWAP` with `SWAP_EXACT_IN_SINGLE`, `SETTLE_ALL`, `TAKE_ALL`, paid through Permit2; the quote is probed with `eth_call` before any Permit2 pull, so quoting needs no allowance | Port. **Change (AF-37):** the site builds the route itself, one or two hops, with the Portal 9 pool first or last; it never hands a launch-pool trade to an aggregator (main §1.7) |
+| `lib/portal9Trade.ts:52-54`, `:272-281` | Slippage 0.1–10%, default 1% (DR-S-17); `portal9MinOut` = out less slippage | Port. The opening buy's `minTokensOut` follows the same rule (main §2.1 item 3; AF-36) |
+| `lib/portal9Trade.ts:412-420` (`portal9Erc20Approval`, `portal9SwapApprovals`), `:526` (`submitPortal9Approval`) | The exact-amount ERC-20 approval to Permit2, then the Permit2 allowance to the router, expiring after 1,800 s (`:48-49`) | Port. The launch form needs the same approval step (main §3.1 item 3; AF-35) |
+| `lib/portal9Trade.ts:389-398`, `:401` (`portal9GasLimit`) | Gas = `estimate × 12/10 +` headroom 660,000 on an unbonded non-USD launch, under the launch ceiling | **Change:** headroom 804,000, a named value (main §1.7, X8) |
+| `lib/portal9Trade.ts:466` (`planPortal9Swap`), `:513` (`submitPortal9Trade`), `:560` (`confirmPortal9Swap`) | Fresh-preview check (60 s, `:51`), send from the connected wallet, receipt | Port |
+| `lib/portal9Zap.ts:81` (`loadPortal9Basket`), `:250` (`portal9ZapBuyLegs`), `:276`, `:301` (estimates), `:372` (`portal9ZapApprovals`), `:428` (`planPortal9Zap`) | The Zap path for basket-quoted launches: per-leg minimums, approvals, plan | Port. **Change (DR-C-95; AF-37):** every Zap call, buys included, carries gas `max(estimate × 12/10 + headroom, PORTAL9_ZAP_MIN_GAS)`, 2,300,000; `:455` uses the ordinary formula today |
+| `app/portal9/token/[address]/TradeControls.tsx` | The trade panel | Port; the protocol-fee disclosure (main §4, X9, X16) |
