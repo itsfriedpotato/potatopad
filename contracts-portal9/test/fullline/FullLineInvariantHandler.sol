@@ -380,6 +380,7 @@ contract FullLineHandler is Test {
     FixedRateV3Pool public zapPool;
     uint256 public zapBuys;
     uint256 public zapSells;
+    uint256 public zapCalls; // AF-42: every call the handler made to the Zap (buy or sell, whatever its outcome)
     uint256 public zapDustRefused;
     uint256 public zapBad;
     string public zapBadWhy;
@@ -478,6 +479,7 @@ contract FullLineHandler is Test {
 
     function _actionBefore() internal returns (bytes32[5] memory acc) {
         _inflowBoundary();
+        _recordOpenTicks();
         creditIncomeLaunch = 0;
         for (uint256 i; i < N; ++i) {
             acc[i] = _accrual(i);
@@ -495,6 +497,21 @@ contract FullLineHandler is Test {
     ///         no inflow on any launch token, so the runner's model is one a chain can reach (inflow is transient).
     function inflowBoundary() external {
         _inflowBoundary();
+        _recordOpenTicks();
+    }
+
+    /// @dev I-15 bookkeeping (AF-41, P9 audit final changes; `R2 runs`): the block-opening tick of EVERY launch, taken
+    ///      at the start of every handler call (each action and each probe), so before anything in this call can move
+    ///      a pool. The first call of a block records it; later calls in the same block keep it. It was taken only
+    ///      inside `actSwap` and `_pumpToBond`, so an earlier action in the same block that swapped the pool (the Zap,
+    ///      a crank, a sandwich, a CTO application's buy) left the record at its post-swap tick, and a correct latch
+    ///      (the hook reads the true opening tick, R-MCAP-7) was counted as `bondFalse` (`R2`'s ci-profile failure of
+    ///      `invariant_I_15_bondNeverFalse`, replayed by `test_I15_zapBeforeSwapInBlock_AF41`).
+    function _recordOpenTicks() internal {
+        uint256 b = vm.getBlockNumber();
+        for (uint256 i; i < N; ++i) {
+            if (openBlock[i] != b) (openBlock[i], openTick[i]) = (b, _tick(ls[i].token));
+        }
     }
 
     function _inflowBoundary() internal {
@@ -745,7 +762,7 @@ contract FullLineHandler is Test {
         uint256 tokBal = IERC20(l.token).balanceOf(who);
         if (!isBuy && tokBal < 1e18) (isBuy, exactOut) = (true, false); // nothing to sell yet: buy instead
         if (qb.blocked(who) && l.quote == address(qb)) return; // a blocklisted trader cannot hold QB at all
-        // I-15 bookkeeping: the block-opening tick of this launch.
+        // I-15 bookkeeping: the block-opening tick of this launch (already taken by `_actionBefore`; AF-41).
         if (openBlock[i] != vm.getBlockNumber()) (openBlock[i], openTick[i]) = (vm.getBlockNumber(), _tick(l.token));
         bool bondedBefore = IArgusV6TaxHook(l.hook).bonded();
 
@@ -1361,6 +1378,7 @@ contract FullLineHandler is Test {
         uint256 q0 = IERC20(Q18).balanceOf(who);
         vm.startPrank(who, who);
         IERC20(USDC).approve(zap, p.payAmount);
+        ++zapCalls;
         (bool ok, bytes memory ret) = zap.call(abi.encodeCall(IArgusV6Zap.buy, (p)));
         vm.stopPrank();
         if (!ok) return _zapFail("zap buy reverted", ret);
@@ -1399,6 +1417,7 @@ contract FullLineHandler is Test {
         }
         vm.startPrank(who, who);
         IERC20(l.token).approve(zap, p.tokensIn);
+        ++zapCalls;
         (bool ok, bytes memory ret) = zap.call(abi.encodeCall(IArgusV6Zap.sell, (p)));
         IERC20(l.token).approve(zap, 0);
         vm.stopPrank();

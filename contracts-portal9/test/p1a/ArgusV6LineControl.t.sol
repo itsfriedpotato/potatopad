@@ -32,6 +32,7 @@ contract ArgusV6LineControlTest is Test {
     ///         constructor's `LaunchesPausedSet(false, true, deployer)` (the setters' old -> new semantics, R-LC-4). A
     ///         Portal wired to it refuses every launch until the Safe unpauses (ArgusV6PortalTest.test_DeltaD1_I9_*);
     ///         the pauser cannot unpause.
+    ///         Cites R-LC-1 as amended in spec v2.29 (the constructor starts the line paused).
     function test_DeltaD1_I9_constructorStartsPaused() public {
         vm.recordLogs();
         ArgusV6LineControl fresh = new ArgusV6LineControl(SAFE, PAUSER);
@@ -222,6 +223,7 @@ contract ArgusV6LineControlTest is Test {
     /// @notice Delta D1 (I8d, owner ruling 2026-10-08, option E): `correctDexFactoryKind` is Safe-only, for an added
     ///         factory only, to a DIFFERENT kind only, and once per factory; it emits the old and new kind. Other
     ///         factories keep their own one correction.
+    ///         Cites R-LC-3 (spec v2.30 §0.21 item 1e: `correctDexFactoryKind`, option E; AF-44 / AF-74).
     function test_DeltaD1_I8d_correctDexFactoryKindOnce() public {
         vm.prank(SAFE);
         lc.addDexFactory(AERO_LITE, VenueKind.V3_FEE); // the wrong kind

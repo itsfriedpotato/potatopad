@@ -393,6 +393,7 @@ abstract contract Portal9DeployBase is Script {
                 "eth_call",
                 string.concat('[{"data":"', vm.toString(_blockhashProbe(block.number - 1)), '"},"latest"]')
             );
+            // forge-lint: disable-next-line(unsafe-typecast)
             if (h.length == 32) nodeHash = bytes32(h);
         }
         return _rehearsalNodeProblem(url, version, nodeHash, forkHash);
@@ -644,6 +645,7 @@ abstract contract Portal9DeployBase is Script {
 
     /// @dev `vm.rpc`'s answer is a receipt (an ABI tuple, first word its offset 0x20), not null / empty / an error.
     function _isReceipt(bytes memory r) internal pure returns (bool) {
+        // forge-lint: disable-next-line(unsafe-typecast)
         return r.length > 96 && uint256(bytes32(r)) == 0x20;
     }
 

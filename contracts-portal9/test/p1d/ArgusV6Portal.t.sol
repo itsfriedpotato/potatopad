@@ -511,6 +511,7 @@ contract ArgusV6PortalTest is P1dBase {
     ///         token units with `OpeningBuy.quoteIn = q` (false). It now reverts at the cast,
     ///         `SafeCastOverflowedUintToInt(q)`; the permit paths reject it earlier (ArgusV6PortalPermit). A normal
     ///         opening buy still emits the exact `quoteIn`.
+    ///         Cites R-POR-5 as amended in spec v2.29 (the opening buy amount is a checked `SafeCast.toInt256`).
     function test_DeltaD1_I8b_openingBuyAmountIsCheckedCast() public {
         address q = quotes[4];
         uint256 huge = type(uint256).max - 1e21 + 1; // 2^256 - 10^21
@@ -1319,6 +1320,8 @@ contract ArgusV6PortalTest is P1dBase {
     ///         (recipient = openingBuyRecipient, tokensOut = the full output); the vault's `Locked` carries the locked
     ///         amount, names the Portal as depositor and the absolute first unlock; the lock is the vault's record.
     ///         Cites R-VV-13 (spec v2.30 §6.13).
+    ///         Cites R-POR-9 as amended in spec v2.30 (`OpeningBuy` unchanged with a dev lock; the vault's `Locked`
+    ///         alongside).
     function test_VestingVault_devLockPlainLaunchSplitsAtLockBps() public {
         uint16[3] memory bpsCases = [uint16(1), 5_000, 10_000];
         for (uint256 i; i < 3; ++i) {
@@ -1374,6 +1377,7 @@ contract ArgusV6PortalTest is P1dBase {
     ///         other field must be 0; with `count != 0`, `lockBps` must be in [1, 10,000]; and a lock needs an opening
     ///         buy (`DevLockWithoutBuy`). Each refusal leaves the predicted token undeployed.
     ///         Cites R-VV-13 (spec v2.30 §6.13).
+    ///         Cites R-POR-2 as amended in spec v2.30 (the `devLock` launch parameter and its shape rules).
     function test_VestingVault_devLockShapeRefusedBeforeAnyDeploy() public {
         address q = quotes[0];
         _fund(q, CREATOR, 1e40);

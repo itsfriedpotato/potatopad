@@ -209,6 +209,8 @@ contract ArgusV6PortalWiringTest is P1dBase {
     /// @notice Delta D1 (I8a, owner ruling 2026-10-08): `wire` requires its ten addresses to be pairwise distinct and
     ///         names the repeated one (`DuplicateWiredAddress`), before any cross-check. The ruling's case (the lock
     ///         vault is the TakeoverDesk) and every one of the 45 pairs revert; a correct wiring still wires and launches.
+    ///         Cites R-POR-11 as amended in spec v2.30 (the `vestingVault` slot: non-zero and distinct only, no
+    ///         identity probe).
     function test_DeltaD1_I8a_wireRefusesDuplicateAddresses() public {
         Fresh memory f = _fresh();
         PortalWiring memory w = _w(f);
@@ -583,6 +585,8 @@ contract ArgusV6PortalWiringTest is P1dBase {
     // ================================================================ R-POR-12
     /// @notice R-POR-12 / §9.2: every deployed Portal 9 contract of this phase has runtime < 24,000 bytes (the CI gate
     ///         `make sizes` checks the build; this checks the deployed instances, the linked library included).
+    ///         Cites R-POR-12 as amended in spec v2.30 (the Portal, the dev lock in its linked library, still under
+    ///         24,000).
     function test_R_POR_12_deployedSizesUnderGate() public {
         LaunchParams memory p = _params(CREATOR, quotes[0]);
         address token = _launch(p, CREATOR);

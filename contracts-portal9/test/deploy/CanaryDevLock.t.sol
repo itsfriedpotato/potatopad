@@ -253,6 +253,7 @@ contract CanaryDevLockTest is Test {
         uint256 launchBlock = block.number;
         uint256 dev = _devLock();
         _lock(STRANGER, 1, 7 days, 0, 1); // a stranger's lock in the same block: ignored by depositor
+        // forge-lint: disable-next-line(unsafe-typecast)
         DevLockHookView hookView = new DevLockHookView(launchBlock, uint40(LAUNCH_AT));
         LaunchRecord memory r;
         r.hook = address(hookView);

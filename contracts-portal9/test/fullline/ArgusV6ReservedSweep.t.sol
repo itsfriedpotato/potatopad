@@ -84,6 +84,7 @@ contract ArgusV6ReservedSweepTest is FullLineUnitBase {
     /// @notice R-POR-8, R-POR-3, R-CR-1 (B1008-9 sweep, launch side): every class as the WALLET payee, as each leg of
     ///         a 3-leg SPLIT, as the opening-buy recipient (alone, and as the dev lock's beneficiary), and in the snipe
     ///         list, each refused `ReservedAddress(addr)`; this launch's own four parts are the in-flight predictions.
+    ///         Cites R-POR-8 as amended in spec v2.30 (the vesting vault, not the lock vault, is a reserved address).
     function test_B1008_9_reservedSweep_R_POR_8_everyLaunchEntryPoint() public {
         LaunchParams memory p = _params(CREATOR, USDC, _wallet(W2));
         address hook = vm.computeCreate2Address(

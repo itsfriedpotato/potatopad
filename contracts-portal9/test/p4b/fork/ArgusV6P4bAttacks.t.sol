@@ -616,6 +616,21 @@ contract ArgusV6P4bAttacksTest is P4bForkBase {
         _fairnessCfg(_cfgSplit(100, 100, 5_400, 600), 2);
     }
 
+    /// AF-43 (P9 audit final changes; `R2 J7`): the grid's mirror case, BUY:LIQUIDITY 10:90 (LIQUIDITY-heavy; the
+    /// round-1 review's 10:90 fairness case), with the same acceptance in every room regime: BUY gets its 1,000 bps
+    /// share of CAP and LIQUIDITY executes under both crank orders.
+    function test_fairness_buyLiq_10_90_quiet() public {
+        _fairnessCfg(_cfgSplit(100, 100, 600, 5_400), 0);
+    }
+
+    function test_fairness_buyLiq_10_90_lightSeller() public {
+        _fairnessCfg(_cfgSplit(100, 100, 600, 5_400), 1);
+    }
+
+    function test_fairness_buyLiq_10_90_heavySeller() public {
+        _fairnessCfg(_cfgSplit(100, 100, 600, 5_400), 2);
+    }
+
     /// @dev `_cfg(b, s, 0)` with the burn (BUY) and liquidity shares replaced; creator and dividends stay 2,000 each.
     function _cfgSplit(uint16 b, uint16 s, uint16 burn, uint16 liq) internal pure returns (Cfg memory c) {
         c = _cfg(b, s, 0);
@@ -651,11 +666,12 @@ contract ArgusV6P4bAttacksTest is P4bForkBase {
 
     /// @dev Q-B2 (spec v2.30 §0.6): `cap_g = CAP × share_g` from the start-of-call budget shares. Before any crank the
     ///      lane budgets hold the launch's income split by allocation, so BUY's share of CAP is the allocation's
-    ///      BUY / (BUY + LIQUIDITY) (6,000 / 7,000 / 9,000 bps at 60:40 / 70:30 / 90:10; 6,666 at the default 40:20),
+    ///      BUY / (BUY + LIQUIDITY) (6,000 / 7,000 / 9,000 / 1,000 bps at 60:40 / 70:30 / 90:10 / 10:90; 6,666 at the
+    ///      default 40:20),
     ///      to rounding (±1 bp). This is what tells the splits apart: the crank COUNTS do not (at 1%/1% every split ran
     ///      10 / 10 per group, session log (ab)), because each level refills at its own `cap_g` (the 10-08 review's
     ///      "only as 'LIQUIDITY ran at least once'").
-    function _assertStartShare(L memory l, Cfg memory c) internal {
+    function _assertStartShare(L memory l, Cfg memory c) internal view {
         (,, uint256 cB, uint256 cL) = ex.bucketLevelsNow(address(l.token));
         uint256 want = (uint256(c.alloc[1]) * 10_000) / (uint256(c.alloc[1]) + c.alloc[3]);
         uint256 got = (cB * 10_000) / (cB + cL);

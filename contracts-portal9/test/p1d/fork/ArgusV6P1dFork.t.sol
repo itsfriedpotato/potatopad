@@ -765,11 +765,13 @@ contract ArgusV6P1dForkTest is Test, PermitSigning {
         vm.recordLogs();
         _swap(token, true, -int256(100e6));
         (taxBuy,) = _feeBooked(vm.getRecordedLogs(), hook);
+        // forge-lint: disable-next-line(unsafe-typecast)
         tokensOut = int256(IERC20(token).balanceOf(TRADER) - t0);
         uint256 q0 = IERC20(EURC).balanceOf(TRADER);
         vm.recordLogs();
         _swap(token, false, -(tokensOut / 2));
         (taxSell,) = _feeBooked(vm.getRecordedLogs(), hook);
+        // forge-lint: disable-next-line(unsafe-typecast)
         quoteOut = int256(IERC20(EURC).balanceOf(TRADER) - q0);
     }
 

@@ -7,6 +7,7 @@ import {ArgusV6Escrow} from "../../src/ArgusV6Escrow.sol";
 import {IArgusV6Token} from "../../src/interfaces/IArgusV6Token.sol";
 import {IArgusV6Portal} from "../../src/interfaces/IArgusV6Portal.sol";
 import {IArgusV6TakeoverDesk} from "../../src/interfaces/IArgusV6TakeoverDesk.sol";
+import {IArgusV6TaxHook} from "../../src/interfaces/IArgusV6TaxHook.sol";
 import {IArgusV6VestingVault} from "../../src/interfaces/IArgusV6VestingVault.sol";
 import {
     DevLock,
@@ -22,7 +23,9 @@ import {
 import {MockBlocklistToken} from "../p1a/mocks/MockTokens.sol";
 import {MockUniV3Pool} from "../p1a/mocks/PriceVenueMocks.sol";
 import {FullLineUnitBase} from "./FullLineUnitBase.sol";
-import {CreditProbe, DonationProbe, FullLineEnv, FullLineHandler, LL} from "./FullLineInvariantHandler.sol";
+import {
+    CheckpointHook, CreditProbe, DonationProbe, FullLineEnv, FullLineHandler, LL
+} from "./FullLineInvariantHandler.sol";
 
 /// @notice R14 Part C: the §9.1 invariants I-1…I-18 as Foundry invariant tests on the FULL LINE (every contract real,
 ///         the `ArgusV6VestingVault` in slot 7 included), and (vesting vault) the dev-lock invariants VV in the SAME
@@ -62,6 +65,11 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
     address constant W2 = address(0xC0FFEE2);
     address constant ATTACKER = address(0xA77AC);
     uint256 constant N = 5;
+    /// @dev AF-42: a run of at least this many handler calls must have called the Zap. Each call picks one of 30
+    ///      targeted functions, `zapBuy` always calls the Zap, so a 450-call run misses it with probability at most
+    ///      (29/30)^450 < 2.4e-7 (about 1.2e-4 over a 512-run ci campaign). The default profile's 100-call runs miss it
+    ///      about 3% of the time, so there the check would be noise and is not made; the `ci` profile (500) makes it.
+    uint256 constant ZAP_CHECK_MIN_CALLS = 450;
 
     LL[5] ls;
     MockBlocklistToken qb;
@@ -533,8 +541,64 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
         assertEq(h.vvBad(), 0, h.vvBadWhy());
     }
 
-    /// @notice Coverage of the run (shown with -vv).
+    // ================================================================ regressions
+    /// @notice AF-41 (P9 audit final changes; `R2 runs`, 2026-10-15): `R2`'s ci-profile counterexample to
+    ///         `invariant_I_15_bondNeverFalse`, rebuilt from its description (Andrew's `Review2I15Replay` replaces it
+    ///         if AF-47 brings it): in one block a Zap action swaps the basket launch's pool before the handler's own
+    ///         swap action, and the handler's swap then latches the bond. The hook latches on the block's OPENING tick
+    ///         (R-MCAP-7), which is past the bond tick; the Zap's sell has moved the spot back below it. The handler
+    ///         took the opening tick inside its swap action only, i.e. after the Zap, and counted this correct latch
+    ///         as false (`bondFalse == 1`, the I-15 failure). It now takes it at the start of every handler call.
+    ///         The Q18 venue is broken (`oracle(true)`) until the Zap has sold, and every stored shared price is older
+    ///         than the confirming read's 119-block maxAge, so neither the pump nor the Zap's own swap can confirm the
+    ///         bond (I-16: the read fails closed and the swap goes through): the first latch is the handler's swap.
+    ///         `isolate`: every call is its own transaction, as in the invariant campaign (A5: inflow is transient).
+    /// forge-config: default.isolate = true
+    function test_I15_zapBeforeSwapInBlock_AF41() public {
+        LL memory l = ls[2];
+        IArgusV6TaxHook hook = IArgusV6TaxHook(l.hook);
+        int24 bondUp = _up(l.token, portal.launches(l.token).tickBond);
+        assertFalse(hook.bonded(), "L2 starts unbonded");
+        assertLt(_up(l.token, _tick(l.token)), bondUp, "L2 starts below its bond tick");
+        _next(130);
+        h.oracle(true);
+        // Block B: ALICE buys L2 until the spot is past the bond tick. Block B opened below it: no latch.
+        _next(1);
+        for (uint256 k; k < 400 && _up(l.token, _tick(l.token)) <= bondUp; ++k) {
+            _swap(ALICE, l.token, true, 5_000e18);
+        }
+        assertGt(_up(l.token, _tick(l.token)), bondUp, "block B ends past the bond tick");
+        assertFalse(hook.bonded(), "no latch in block B (it opened below the bond tick)");
+        // Block B + 1 opens past the bond tick. First action: the Zap sells all of ALICE's L2 back below it, with the
+        // venue still broken (no confirming read, no latch).
+        _next(1);
+        int24 openUp = _up(l.token, _tick(l.token));
+        h.zapSell(IERC20(l.token).balanceOf(ALICE), 0, false);
+        assertEq(h.zapSells(), 1, "the Zap sold");
+        assertLt(_up(l.token, _tick(l.token)), bondUp, "the Zap moved the spot back below the bond tick");
+        assertFalse(hook.bonded(), "no latch by the Zap's swap (venue broken)");
+        // The venue recovers; the handler's own buy, in the same block, latches on the block's opening tick.
+        h.oracle(false);
+        h.swap(2, 0, 1e18, 1);
+        assertTrue(hook.bonded(), "the handler's swap latched");
+        (int24 cpOpen,, uint256 cpBlock,) = CheckpointHook(l.hook).checkpoint();
+        assertEq(cpBlock, vm.getBlockNumber(), "the checkpoint is this block's");
+        assertEq(_up(l.token, cpOpen), openUp, "the hook latched on the block-opening tick");
+        assertEq(h.bondLatched(), 1, "one latch seen by the handler");
+        assertEq(h.bondFalse(), 0, "I-15: the correct latch is not counted as false");
+    }
+
+    /// @dev The tick in the token's "up" direction (higher = higher token price), as the handler's `_upTick`.
+    function _up(address token, int24 t) internal view returns (int24) {
+        return portal.launches(token).tokenIsToken0 ? t : -t;
+    }
+
+    /// @notice Coverage of the run (shown with -vv). AF-42 (P9 audit final changes; `R2 J7`): the Zap handler is real,
+    ///         and now the run must show it ran (`ZAP_CHECK_MIN_CALLS`).
     function afterInvariant() public {
+        if (h.inflowChecks() >= ZAP_CHECK_MIN_CALLS) {
+            assertGt(h.zapCalls(), 0, "AF-42: a full-depth run made no Zap call");
+        }
         emit log_named_uint("swaps", h.swaps());
         emit log_named_uint("I-1 swaps checked", h.i1Checked());
         emit log_named_uint("swaps while oracle broken", h.swapsWhileOracleBroken());
@@ -554,6 +618,7 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
         emit log_named_uint("handler calls past the A5 inflow boundary", h.inflowChecks());
         emit log_named_uint("factory pokes", h.factoryPokes());
         emit log_named_uint("sandwiches", h.sandwiches());
+        emit log_named_uint("zap calls (buy and sell, any outcome)", h.zapCalls());
         emit log_named_uint("zap buys (L2)", h.zapBuys());
         emit log_named_uint("zap sells (L2)", h.zapSells());
         emit log_named_uint("zap dust sells refused (R-HOOK-11, exact reason)", h.zapDustRefused());

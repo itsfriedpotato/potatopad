@@ -718,6 +718,7 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
             IArgusV6VestingVault.MAX_COUNT.selector
         ];
         for (uint256 i; i < 6; ++i) {
+            // forge-lint: disable-next-line(unchecked-call)
             (, bytes memory v) = l.vestingVault.staticcall(abi.encodePacked(limits[i]));
             vm.mockCall(l.vestingVault, abi.encodePacked(limits[i]), abi.encode(abi.decode(v, (uint256)) + 1));
             assertEq(h.check(cfg, l, portal), 1, vm.toString(i));

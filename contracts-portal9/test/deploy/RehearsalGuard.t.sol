@@ -136,6 +136,7 @@ contract RehearsalGuardTest is Test {
         string memory notTied = "the REHEARSAL_RPC endpoint does not see the chain this script runs against";
         f.answer(anvil, abi.encodePacked(keccak256("another chain's block")));
         assertEq(f.fetchProblem(url), notTied, "another hash");
+        // forge-lint: disable-next-line(unsafe-typecast)
         f.answer(anvil, abi.encodePacked(bytes31(H)));
         assertEq(f.fetchProblem(url), notTied, "a short answer");
         f.answer(anvil, abi.encodePacked(H, uint8(0)));

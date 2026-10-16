@@ -8,7 +8,7 @@
 SHELL := /bin/bash
 MAX_RUNTIME_BYTES ?= 24000   # PRD R-POR-12 / §9.2: every contract < 24,000 bytes (stricter than EIP-170's 24,576)
 
-.PHONY: session-log ci ci-fork fork-env build sizes test test-fork fullline-invariants reqs reqs-strict audit-index pytests stdjson fmt-check clean mutate mutate-check
+.PHONY: session-log ci ci-fork fork-env build sizes test test-fork fullline-invariants reqs reqs-strict audit-index pytests stdjson stdjson-bundle fmt-check clean mutate mutate-check
 
 ci: session-log build sizes test reqs-strict audit-index pytests
 
@@ -132,6 +132,21 @@ pytests:
 # ../tools/deploy-config/test_stdjson.py (offline; `make pytests`).
 stdjson:
 	python3 ../tools/portal9-deploy etherscan --verify
+
+# AF-46 (P9 audit final changes; RV1 I12 "standard JSON published"): the publishable form of `stdjson` for the commit
+# being deployed, attached to its release (and uploaded by the workflow's `stdjson` job, workflow_dispatch). Refuses a
+# dirty tree (the inputs must be the commit's); writes out/stdjson/portal9-stdjson-<commit>.tar.gz (the
+# docs/portal9/deploy/etherscan/ folder: index.json and every <Name>.standard-input.json) and its .sha256 beside it.
+STDJSON_DIR := out/stdjson
+stdjson-bundle:
+	@test -z "$$(git --no-optional-locks status --porcelain --untracked-files=no -- ..)" || { \
+		echo "stdjson-bundle: the tree has uncommitted changes; the standard JSON must be a commit's" >&2; exit 1; }
+	$(MAKE) stdjson
+	@set -e; c=$$(git --no-optional-locks rev-parse HEAD); mkdir -p $(STDJSON_DIR); \
+	f=$(STDJSON_DIR)/portal9-stdjson-$$c.tar.gz; \
+	tar -czf $$f -C ../docs/portal9/deploy etherscan; \
+	(cd $(STDJSON_DIR) && shasum -a 256 portal9-stdjson-$$c.tar.gz > portal9-stdjson-$$c.tar.gz.sha256); \
+	echo "stdjson-bundle: $$f"; cat $$f.sha256
 
 # Mutation testing (spec v2.19 §9.2, §0.11 Q7). NOT part of `make ci` (hours, not minutes). The runner clones this
 # project into $$TMPDIR/argus-mutate/<run>/ and never edits src/ here. Lists: ../tools/mutate/mutants/*.json.

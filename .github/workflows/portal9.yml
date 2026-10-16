@@ -21,6 +21,19 @@
 # ubuntu-24.04 exactly as before. The swap/build/diag steps use sudo, nproc, free and dmesg, so the runner must be
 # Linux with passwordless sudo.
 #
+# THE RUNNER (AF-46, P9 audit final changes, 2026-10-16; `R2 J7`, RV1 I12). `R2`'s cold build of the audit tag
+# (2026-10-15, clean Ubuntu 24.04, forge 1.7.1) needed 31.5 GB resident plus about 19 GB of swap and 1 h 45 min
+# single-threaded (round 1: 23.5 GB, 53 min): no 16 GB hosted runner builds it. The runner is M's decision (a spend,
+# row AF-46 INPUT): a GitHub larger runner of at least 64 GB, or a self-hosted Linux runner, named by its label in the
+# repository variable PORTAL9_RUNNER. Ready for either:
+#   - on >= 60 GB of RAM (PORTAL9_SWAP_SKIP_GB) the swap step adds none; without passwordless sudo (self-hosted) it
+#     adds none and warns, and the diagnostics skip the kernel log, instead of failing the job;
+#   - each job's timeout comes from the variable PORTAL9_TIMEOUT_MINUTES (default 240: the cold build alone took 105
+#     min in R2's run; the build cache, saved after the first green build, takes later runs well under that);
+#   - the `stdjson` job (workflow_dispatch with `stdjson: true`) publishes the standard JSON of the dispatched commit
+#     (`make stdjson-bundle`) as a workflow artifact, for the release of the deploy commit.
+# Goal before deploy (RV1 I12): one green hosted run per job (gate, invariants, fork) at the deploy head.
+#
 # Lanes:
 #   gate        `FOUNDRY_PROFILE=ci make ci` WITHOUT the full-line invariant suite (TEST_EXCLUDE, spec v2.23 §0.15
 #               R16d Q1): build with -D warnings, the < 24,000-byte size gate (tools/check-sizes), every other non-fork
@@ -47,6 +60,10 @@
 #               evidence: the fork suites count only from a run on a branch of this repository (or locally, `make
 #               ci-fork`). The path stays as it is: failing it would block every outside contribution, and no secret
 #               may reach a fork's PR.
+#   stdjson     (AF-46) workflow_dispatch only, with the input `stdjson: true`: `make build`, then `make stdjson-bundle`
+#               (tools/portal9-deploy etherscan --verify: every line contract's standard-JSON input recompiled by solc
+#               0.8.26 to the build's creation bytecode), uploaded as the artifact portal9-stdjson-<commit>. Run it at
+#               the deploy commit and attach the bundle and its .sha256 to the release.
 # Locally `make ci` is unchanged: it still runs the full-line invariant suite (TEST_EXCLUDE is empty).
 # The contracts-ark workflows are separate and untouched.
 # =============================================================================
@@ -59,6 +76,11 @@ on:
       - 'portal9/**'
       - 'arc-chain'
   workflow_dispatch:
+    inputs:
+      stdjson:
+        description: 'Also publish the standard JSON of this commit (make stdjson-bundle; AF-46)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -71,8 +93,9 @@ jobs:
   gate:
     runs-on: ${{ vars.PORTAL9_RUNNER || 'ubuntu-24.04' }}  # header: MEMORY EXHAUSTION PROVEN (run 37481904241)
     # 120 since R16d (v2.22 R16a Q1): the full-line invariants at 512 x 500 put `ci` at ~11,600 test CPU-seconds,
-    # >= 97 min on a 2-vCPU runner (estimate: docs/portal9/PORTAL9_R16A_REPORT.md, R16d section).
-    timeout-minutes: 120
+    # >= 97 min on a 2-vCPU runner (estimate: docs/portal9/PORTAL9_R16A_REPORT.md, R16d section). AF-46: 240 by
+    # default, set by vars.PORTAL9_TIMEOUT_MINUTES (R2's cold build alone took 105 min).
+    timeout-minutes: ${{ fromJSON(vars.PORTAL9_TIMEOUT_MINUTES || '240') }}
     defaults:
       run:
         working-directory: contracts-portal9
@@ -132,7 +155,8 @@ jobs:
     runs-on: ${{ vars.PORTAL9_RUNNER || 'ubuntu-24.04' }}  # header: MEMORY EXHAUSTION PROVEN (run 37481904241)
     # The full-line invariant suite alone (I-1...I-18, 512 x 500 under ci; ~30 min locally on 8 cores). 120 as the gate
     # had it before the split (R16d estimate: >= 97 min for the whole ci lane on a 2-vCPU runner, mostly this suite).
-    timeout-minutes: 120
+    # AF-46: as the gate (vars.PORTAL9_TIMEOUT_MINUTES, default 240).
+    timeout-minutes: ${{ fromJSON(vars.PORTAL9_TIMEOUT_MINUTES || '240') }}
     defaults:
       run:
         working-directory: contracts-portal9
@@ -181,7 +205,8 @@ jobs:
     # IA3-004 (v2.24 §0.16): no job-level `if`. A skipped job satisfies a required check; this one fails instead,
     # except on a pull request from a fork (see the header).
     runs-on: ${{ vars.PORTAL9_RUNNER || 'ubuntu-24.04' }}  # header: MEMORY EXHAUSTION PROVEN (run 37481904241)
-    timeout-minutes: 60
+    # AF-46: as the gate (the job builds cold too; vars.PORTAL9_TIMEOUT_MINUTES, default 240).
+    timeout-minutes: ${{ fromJSON(vars.PORTAL9_TIMEOUT_MINUTES || '240') }}
     defaults:
       run:
         working-directory: contracts-portal9
@@ -243,4 +268,38 @@ jobs:
         run: make ci-fork
       - name: Diagnostics (memory, disk, kernel log)
         if: failure() && steps.rpc.outputs.run == 'true'
+        run: bash ../.github/scripts/portal9-ci.sh diag
+
+  stdjson:
+    # AF-46 (P9 audit final changes; RV1 I12: "standard JSON published"): the standard JSON of the dispatched commit,
+    # for the release of the deploy commit. Never on a pull request.
+    if: github.event_name == 'workflow_dispatch' && inputs.stdjson
+    runs-on: ${{ vars.PORTAL9_RUNNER || 'ubuntu-24.04' }}  # header: THE RUNNER
+    timeout-minutes: ${{ fromJSON(vars.PORTAL9_TIMEOUT_MINUTES || '240') }}
+    defaults:
+      run:
+        working-directory: contracts-portal9
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          submodules: recursive
+      - uses: foundry-rs/foundry-toolchain@82dee4ba654bd2146511f85f0d013af94670c4de # v1.4.0
+        with:
+          version: v1.7.1
+      - name: Swap for the cold via-IR build (prints nproc, free, df)
+        run: bash ../.github/scripts/portal9-ci.sh swap
+      - name: make build (forge build -D warnings; memory logged every 30 s)
+        run: bash ../.github/scripts/portal9-ci.sh build
+      - name: make stdjson-bundle (every input recompiled to the build's creation bytecode)
+        run: make stdjson-bundle
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: portal9-stdjson-${{ github.sha }}
+          path: |
+            contracts-portal9/out/stdjson/portal9-stdjson-${{ github.sha }}.tar.gz
+            contracts-portal9/out/stdjson/portal9-stdjson-${{ github.sha }}.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 90
+      - name: Diagnostics (memory, disk, kernel log)
+        if: failure()
         run: bash ../.github/scripts/portal9-ci.sh diag

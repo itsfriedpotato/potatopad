@@ -200,8 +200,11 @@ abstract contract BondTailFixture is FullLineForkBase {
             uint256 v = (uint256(uint8(code[i + 1])) << 16) | (uint256(uint8(code[i + 2])) << 8) | uint8(code[i + 3]);
             if (v + 1 < from || v > from + 1) continue;
             uint256 w = to + v - from;
+            // forge-lint: disable-next-line(unsafe-typecast)
             code[i + 1] = bytes1(uint8(w >> 16));
+            // forge-lint: disable-next-line(unsafe-typecast)
             code[i + 2] = bytes1(uint8(w >> 8));
+            // forge-lint: disable-next-line(unsafe-typecast)
             code[i + 3] = bytes1(uint8(w));
             ++hits;
             console2.log("patched PUSH3 at", i, v, w);
