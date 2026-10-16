@@ -377,6 +377,32 @@ the map records no fix commit for most rows (question 6); the commits given are 
 
 ## Entries
 
+### 2026-10-16 (al) — the P9 audit final changes, run A: tests, deploy tooling, runbook, spec v2.31, register
+
+Source: [`P9_AUDIT_FINAL_CHANGES.md`](P9_AUDIT_FINAL_CHANGES.md) (scope final, M, 2026-10-16), from `R2` and M's rulings
+of 2026-10-15 / 16. Branch `portal9/audit-final-1` (from `portal9/audit-final-changes` `5656dff7`); not pushed. **No
+`src/` change:** `contracts-portal9/src/` is byte-identical to the audit tag `portal9-audit-2026-10-14` (`e1fac943`).
+Commits: `963890e6`, `f1d6f3e6` (build and tests), `eab9113d` (deploy day), `16906f6b` (text), `c54676f7` (spec v2.31),
+`a5c81a89` (register), `919c1a5c` (hand-off), and the records commit after them.
+- **Findings' statuses are unchanged here.** No master-table row moves: the 64 Fixed-pending-verify findings wait on the
+  external audit (AF-48, WAITING), and so does the review of `618640bb`. RA-C-1 stays accepted (DR-C-95), its condition
+  restated (AF-60, DR-C-97).
+- **`R2 runs`' I-15 failure was a harness defect, fixed (AF-41):** the full-line handler took the block-opening tick only
+  in its own swap actions; it now takes every launch's at the start of every handler call. Regression
+  `test_I15_zapBeforeSwapInBlock_AF41` (fails `bondFalse 1 != 0` on the old handler); `invariant_I_15_bondNeverFalse`
+  passes at 512 × 500 (256,000 calls).
+- **`make build` passes (AF-40):** three `view` fixes (R2 named two; the compiler then reported a third) and 67
+  pre-existing forge-lint warnings that `-D warnings` also failed on, annotated per line (none under `src/`).
+- **The four contract Lows of `R2 J8` (AF-60…AF-63) are accepted with reasons, none coded** (DR-C-97…DR-C-100; audit
+  package §11); AF-61 is enforced off chain (stage B and the pre-wire check).
+- **Static analysis (AF-49):** Slither 0.11.6's reentrancy detectors run on `src/` alone (default recursion limit):
+  27 results, no defect (audit package §10).
+- **Deploy-tooling Lows (AF-93):** PRE_HANDOFF_DELTA §3 Lows 3, 5 and 9 fixed (`eab9113d`; DR-D-24); the rest accepted.
+- **Checks at the end of the run** (16 GB machine; no full cold build, `make build` / `make ci` not run): `make test`
+  69 suites, 663 / 663 (at `963890e6`); `forge build -D warnings` passes (incremental); `check-reqs --strict` PASS
+  (119 / 119; 28 / 28 amended requirements dated); `make audit-index` 762 rows, 0 misses; `make pytests` 277 + 61 + 6 +
+  18; fork suites not run (no `ARC_RPC_URL`). New index rows: `AUDIT_TEST_INDEX.md` §22, §23.
+
 ### 2026-10-14 (aj) — the hand-off window: DR-C-95 decided (option D); RA-T-4 closed
 
 Source: M's rulings of 2026-10-13 (DR-C-95, option D) and 2026-10-14 (final); register DR-C-95. **No `src/` change.**

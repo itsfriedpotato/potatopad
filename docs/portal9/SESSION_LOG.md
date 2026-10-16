@@ -1388,3 +1388,24 @@ Earlier entries are in the root `SESSION_LOG.md` (frozen after `97536097`; never
   (D-1), every PROPOSED row CONFIRMED as written, deploy inputs come last, the external audit follows the code. Only
   `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md` and this log. No `src/`, `script/`, `tools/`, test or deploy-config
   change. Untouched: the root `SESSION_LOG.md`.
+
+## 2026-10-16 (al) — P9 audit final changes, run A (contracts repo: tests, deploy tooling, runbook, spec, register, hand-off)
+
+- **Branch:** `portal9/audit-final-1`, from `origin/portal9/audit-final-changes` `5656dff7`; not pushed. The tag
+  `portal9-audit-2026-10-14` (`e1fac943`) is not moved. Keeper and site rows are other windows (run B on
+  `portal9/audit-final-1-keeper`, the site on `portal9/audit-final-1-site`), read only here.
+- **Commits:** `963890e6` (area 1: build and tests), `f1d6f3e6` (area 1 records, AF-49), `eab9113d` (area 2: deploy
+  day), `16906f6b` (area 3: text), `c54676f7` (area 4: spec v2.31), `a5c81a89` (area 5: register), `919c1a5c` (area 6:
+  hand-off), and this entry's records commit (`P9_AUDIT_FINAL_CHANGES.md` statuses and §8, `AUDIT_TEST_INDEX.md` §23,
+  `AUDIT_CHANGELOG.md` (al), this log). **No `src/` change** (`git diff 5656dff7 -- contracts-portal9/src` empty).
+  Untouched: the root `SESSION_LOG.md`.
+- **Machine:** 16 GB RAM (`hw.memsize` 17,179,869,184), below the 48 GB the full build needs (`R2`: 31.5 GB resident +
+  19 GB swap), so **no full cold build: `make build` and `make ci` were not run.** A warm forge cache was cloned from the
+  `p9-vesting` worktree (`cfd928f6`, docs-only after the tag): every build here is incremental (the largest, 22 files,
+  514 s; peak 2.75 GB). No `ARC_RPC_URL`: no fork suite ran.
+- **Checks (final):** `forge build -D warnings` exit 0; `make test` 69 suites, 663 passed, 0 failed (at `963890e6`);
+  full-line invariants 22 / 22 (32 × 100) and `invariant_I_15_bondNeverFalse` at 512 × 500 (256,000 calls, 0 reverts);
+  deploy suites (non-fork) 24 / 24, `IA3DeployChecks` 59 / 59, `ArgusV6IdentityClaims` 26 / 26; `make pytests`
+  deploy-config 277, eventscan 61, crank replay 6, check-reqs 18; `tools/check-reqs --strict` PASS (119 / 119, 28 / 28
+  amended dated); `make audit-index` 762 rows, 0 misses; `make session-log` ok.
+- **Tools installed outside the repo:** Slither 0.11.6 in a scratch Python 3.12 venv (AF-49); nothing committed from it.

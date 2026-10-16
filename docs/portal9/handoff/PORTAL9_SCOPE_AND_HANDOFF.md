@@ -907,7 +907,7 @@ targeted builds from a warm cache): `make test` **69 suites, 663 passed, 0 faile
 band suite and three tests); `forge build -D warnings` passes after the three `view` fixes and 67 forge-lint annotations
 (AF-40); I-15 alone at 512 × 500: pass, 256,000 calls; `make pytests` deploy-config 277, eventscan 61, replay 6,
 check-reqs 18; `check-reqs --strict` PASS (119 / 119, and 28 / 28 amended requirements dated, AF-44); `make
-audit-index` 740 rows, 0 misses. Fork suites not run (no `ARC_RPC_URL` on that machine). Session log (al).
+audit-index` 762 rows (§22–§23 new), 0 misses. Fork suites not run (no `ARC_RPC_URL` on that machine). Session log (al).
 
 From the last recorded full run (session log entry dated 2026-10-13, "Re-audit…", local, one command at a time):
 - **Forge: 856 passed, 0 failed.** Groups: p1a 84 + 15, p1b 50 + 8, p1c 36 + 8, p1d 60 + 9, p2a 42, p2b 83 + 8, p3 38 + 2,
