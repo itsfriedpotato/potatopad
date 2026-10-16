@@ -287,6 +287,16 @@ because a vault refusal bubbles up through the launch (Appendix A, "Where the re
   limit: when the registry uses its whole stipend it may revert for gas unless it carries extra gas above the estimate
   (no funds lost; measured three-hop tail 223,732, 19,732 above the reserve). Spec §15 "routes of three or more hops".
   PR #144 already sends single-hop swaps only (`SWAP_EXACT_IN_SINGLE`, `[SITE] ark-web/lib/portal9Trade.ts:18`).
+- **The two-hop rule cannot be enforced on aggregators, so the site routes launch-pool trades itself** (AF-37,
+  `R2 J6`; ruled, a fix). An aggregator chooses its own route and gas, so neither the hop count nor the gas limit of
+  DR-C-95 can be guaranteed on its routes. So:
+  - every trade on a Portal 9 launch pool that the site sends is routed by the site itself: Universal Router, **one or
+    two hops**, the Portal 9 pool first or last (Appendix B.7). It is never handed to an aggregator or a third-party
+    router API;
+  - every Zap call carries the floor below (`PORTAL9_ZAP_MIN_GAS`, 2,300,000), buys and sells alike;
+  - the site does not promise the latch or the gas guarantee for a trade sent through an aggregator elsewhere. If the
+    site links out to one, the link says that such a route may skip the bond read or revert for gas (no loss of funds;
+    spec §15 "routes of three or more hops").
 - **Every Zap call: a gas floor of 2,300,000 (DR-C-95, M 2026-10-13, option D; buys included, M 2026-10-14).** Every Zap sell is an accepted limit of the
   204,000 reserve: the Zap's legs run after the hook's bond read, on cold pools when the read fails, so the worst sell
   (three legs, paying USDC) needs 841,554 of reserve, and at 204,000 it reverts at 40 of the 71 gas limits measured
