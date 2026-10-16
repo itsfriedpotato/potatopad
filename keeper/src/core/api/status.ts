@@ -30,6 +30,8 @@ export interface WalletSnapshot {
   balanceWei: string | null;
   balanceUsd: number | null;
   gasFloorWei: string;
+  /** AF-23: the reserved native floor the lane keeps (the largest of KEEPER_GAS_FLOOR_WEI, `gasFloorWei`, a hub's reserve). */
+  floorWei?: string;
 }
 export interface RuntimeSnapshot {
   portals: PortalSnapshot[];

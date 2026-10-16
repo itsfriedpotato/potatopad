@@ -152,16 +152,16 @@ try {
                 resolveAlert(store, `rpc:access-list-degraded:${cfg.chainId}`);
         }
     }
-    let wallets: WalletSnapshot[] = ops.wallets.map(w => ({ ...w, balanceWei: null, balanceUsd: null }));
+    let wallets: WalletSnapshot[] = ops.wallets.map(w => ({ ...w, balanceWei: null, balanceUsd: null, floorWei: String(effectiveFloor(w)) }));
     let balancesAt = 0, launchIndex = 0, p8Index = 0, p9Pass = 0;
     const refreshBalances = async () => {
         wallets = await Promise.all(ops.wallets.map(async (w) => {
             try {
                 const balance = BigInt(await rpc.request<string>("eth_getBalance", [w.address, "latest"]));
-                return { ...w, balanceWei: String(balance), balanceUsd: cfg.chainId === 5042 ? Number(balance) / 1e18 : null };
+                return { ...w, balanceWei: String(balance), balanceUsd: cfg.chainId === 5042 ? Number(balance) / 1e18 : null, floorWei: String(effectiveFloor(w)) };
             }
             catch {
-                return { ...w, balanceWei: null, balanceUsd: null };
+                return { ...w, balanceWei: null, balanceUsd: null, floorWei: String(effectiveFloor(w)) };
             }
         }));
         balancesAt = Date.now();

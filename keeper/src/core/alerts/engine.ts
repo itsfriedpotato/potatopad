@@ -57,6 +57,14 @@ export function evaluateAlerts(store: Store, log: Logger, s: KeeperStatus, now =
     // price-agnostic. When the keeper is not sending (oneSendWei null) there is no send to afford, so no alert.
     if (w.balanceWei !== null && s.oneSendWei !== null)
       check(`wallet-low:${w.address}`, BigInt(w.balanceWei) < BigInt(s.oneSendWei), 0, { balanceWei: w.balanceWei, oneSendWei: s.oneSendWei });
+    // AF-23 (R2 J5): a lane sends only with balance >= its floor + one send (GasPlanner), so a wallet funded between
+    // one send and floor + one send is refused every send while wallet-low stays quiet. Warned in that band and
+    // repeated like wallet-low (a condition: 15 min, 1 h, 4 h, then daily while it holds).
+    if (w.balanceWei !== null && s.oneSendWei !== null) {
+      const balance = BigInt(w.balanceWei), oneSend = BigInt(s.oneSendWei), floor = BigInt(w.floorWei ?? w.gasFloorWei);
+      check(`wallet-underfunded:${w.address}`, balance >= oneSend && balance < floor + oneSend, 0,
+        { balanceWei: w.balanceWei, oneSendWei: s.oneSendWei, floorWei: floor.toString(), neededWei: (floor + oneSend).toString(), note: "above one send but under floor + one send: every send from this lane is refused (underfunded)" });
+    }
     // G-6: a hub below two days of burn is gas insolvency for every wallet it funds.
     if (w.role === "hub" && w.balanceUsd !== null && s.dailyBurnUsd !== null) check(`hub-low:${w.address}`, w.balanceUsd < 2 * s.dailyBurnUsd, 0, { balanceUsd: w.balanceUsd, dailyBurnUsd: s.dailyBurnUsd }, "critical");
   }
