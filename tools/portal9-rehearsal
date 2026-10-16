@@ -12,7 +12,14 @@
 # REHEARSAL_CRANK=canary: step_crank runs runbook 12.7's CanaryPortal9Crank instead of the keeper's driver (V5 regeneration:
 # the driver at portal9/keeper-followup fcb07c49 still expects five quotes).
 # Generated deployment addresses and Safe nonce state belong to this local run.
+# AF-17 (P9 audit final changes; `R2 runs`, 2026-10-15): TMPDIR defaults to /tmp when unset (Linux; R2's first run
+# stopped at stage A on it), and `--fresh` (first argument: tools/portal9-rehearsal --fresh all) moves the previous
+# run's Safe-state file aside (renamed with a UTC timestamp, never deleted) so a second run in the same checkout starts
+# clean; without it the run refuses at `standins`, naming the file.
 set -euo pipefail
+export TMPDIR="${TMPDIR:-/tmp}"
+FRESH=0
+if [[ "${1:-}" == --fresh ]]; then FRESH=1; shift; fi
 
 RPC=${REHEARSAL_RPC:-http://127.0.0.1:8545}
 [[ "$RPC" =~ ^http://127\.0\.0\.1:[0-9]+/?$ ]] || { echo "local loopback RPC required"; exit 1; }
@@ -29,6 +36,11 @@ LOG="$DEPLOY/portal9-rehearsal-log.anvil.txt"
 SAFE_STATE="$DEPLOY/portal9-rehearsal-safe-state.anvil.json"
 SAFE_HELPER="$ROOT/tools/deploy-config/rehearsal_safe.py"
 LIB_ID=src/libraries/ArgusV6LaunchMath.sol:ArgusV6LaunchMath
+if [[ $FRESH == 1 && -f "$SAFE_STATE" ]]; then
+  moved="$SAFE_STATE.$(date -u +%Y%m%dT%H%M%SZ).previous"
+  mv "$SAFE_STATE" "$moved"
+  echo "--fresh: the previous run's Safe state moved to ${moved#"$ROOT"/}"
+fi
 
 # ---- stand-ins (no keys) -------------------------------------------------------------------------------------------
 OPERATOR=0x1818000000000000000000000000000000001818 # creates the canonical Safe
@@ -177,6 +189,8 @@ step_gas() { # native gas from a real holder to every stand-in that sends a tran
 
 step_standins() { # Canonical Safe1.4.1 (V5: no vault stand-in; stage A deploys the vesting vault)
   guard
+  [[ ! -f "$SAFE_STATE" ]] || { echo "refusing: a previous run's Safe state exists (${SAFE_STATE#"$ROOT"/}); re-run with" \
+    "--fresh (it is moved aside, not deleted) on a fresh anvil fork (AF-17)"; exit 1; }
   python3 "$SAFE_HELPER" --rpc "$RPC" --state "$SAFE_STATE" create "$PORTAL9_CONFIG" | tee -a "$LOG"
   SAFE=$(cfg "c['addresses']['safe']")
   refresh_nonce
@@ -536,6 +550,6 @@ if [[ "${1:-}" == all ]]; then
 elif [[ -n "${1:-}" ]] && declare -F "step_$1" >/dev/null; then
   "step_$1"
 else
-  echo "usage: tools/portal9-rehearsal all | ${STEPS[*]}"
+  echo "usage: tools/portal9-rehearsal [--fresh] all | ${STEPS[*]}"
   exit 2
 fi

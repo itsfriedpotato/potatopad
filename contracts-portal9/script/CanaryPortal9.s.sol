@@ -101,6 +101,18 @@ abstract contract Portal9Canary is Portal9Bundles {
         return keccak256(bytes(name)) == keccak256(bytes(DEV_LOCK_QUOTE));
     }
 
+    /// @notice AF-10: whether a canary buy on `quote` moves Arc USDC (`deploy.usdc`): the quote is USDC, or a basket with
+    ///         a USDC constituent (the trader mints the basket units first).
+    function _movesArcUsdc(Portal9Cfg memory c, Portal9Line memory l, address quote) internal view returns (bool) {
+        if (quote == c.usdc) return true;
+        if (!ArgusV6BasketFactory(l.basketFactory).isBasket(quote)) return false;
+        address[] memory cs = ArgusV6Basket(quote).constituents();
+        for (uint256 k; k < cs.length; ++k) {
+            if (cs[k] == c.usdc) return true;
+        }
+        return false;
+    }
+
     /// @notice The dev-lock canary's lock (V5; audit round 2 R2-T-2). The vault is permissionless (R-VV-2): anyone who holds
     ///         1 raw unit of the canary token can lock it for the Safe, so neither a lock of the token for the Safe nor
     ///         their number proves anything. The canary's lock is the one the PORTAL deposited, in the launch's own
@@ -756,6 +768,11 @@ contract CanaryPortal9SafeBundles is Portal9Canary {
 ///         price). For a basket quote the sender first mints the basket units. The sender must be
 ///         `addresses.canaryTrader` (v2.22 R17c Q5), funded by the canary-fund batch; the trader's own Permit2
 ///         approvals are part of each buy. Run it 8 times, at least one block apart.
+///         AF-10 (P9 audit final changes; `R2 J4`): on Arc (a config without `_standIns`) a canary whose buy moves Arc
+///         USDC (the USDC launch, and a basket with a USDC constituent: its mint moves USDC) is NOT bought here: forge
+///         simulates every broadcast call first (DEPLOY-10's gas dry run, `_gasLimitFor`), and revm cannot run Arc
+///         USDC's 0x1800 precompile. Those buys run from the keeper's driver (runbook 12.5); each is listed as
+///         `PORTAL9_CANARY_KEEPER_BUY <name> <token>`. A rehearsal (`_standIns`, the anvil USDC stand-in) buys all.
 contract CanaryPortal9Trade is Portal9Canary {
     function run() external {
         (Portal9Cfg memory c, Portal9Line memory l, ArgusV6Portal portal) = _ctx();
@@ -766,10 +783,15 @@ contract CanaryPortal9Trade is Portal9Canary {
         address trader = msg.sender;
         require(trader == c.canaryTrader, "Portal9 canary: the sender is not addresses.canaryTrader");
         _requireApprovedConfig(c); // Tooling D1 DEPLOY-15
+        bool onArc = !vm.keyExistsJson(c.json, "._standIns");
         _startBroadcast(trader);
         for (uint256 i; i < q.length; ++i) {
             address token = _token(portal, creator, q[i]);
             require(portal.isPortal9Launch(token), "Portal9 canary: execute the canary Safe bundles first");
+            if (onArc && _movesArcUsdc(c, l, q[i])) {
+                console2.log(string.concat("PORTAL9_CANARY_KEEPER_BUY ", names[i], " ", vm.toString(token)));
+                continue; // AF-10: the keeper's driver buys it (runbook 12.5)
+            }
             uint256 amount = _buyRaw(l, q[i], usd);
             if (ArgusV6BasketFactory(l.basketFactory).isBasket(q[i])) _mintFor(ArgusV6Basket(q[i]), trader, amount);
             require(
@@ -873,9 +895,16 @@ contract CanaryPortal9Status is Portal9Canary {
 
 /// @title CanaryPortal9Crank - one `LaneExecutor.crank(token)` per canary launch, by `addresses.keeper` (v2.22 R17c Q5:
 ///        the production keeper wallet, so the canary proves its real path; `crank` itself is permissionless).
+/// @notice AF-10 (P9 audit final changes; `R2 J4`): REHEARSAL ONLY (`_standIns`; tools/portal9-rehearsal's
+///         `REHEARSAL_CRANK=canary`). On Arc step 12.7 runs from the keeper's driver: the USDC launch's crank moves Arc
+///         USDC, which forge's gas dry run (`_gasLimitFor`, revm) cannot execute.
 contract CanaryPortal9Crank is Portal9Canary {
+    string internal constant KEEPER_CRANKS =
+        "Portal9 canary: on Arc the canary cranks (runbook 12.7) run from the keeper's driver, not forge: the USDC launch's crank moves Arc USDC, which forge's dry run cannot execute (AF-10)";
+
     function run() external {
         (Portal9Cfg memory c, Portal9Line memory l, ArgusV6Portal portal) = _ctx();
+        require(vm.keyExistsJson(c.json, "._standIns"), KEEPER_CRANKS);
         (address[] memory q, string[] memory names) = _quotes(c, l);
         address creator = vm.envOr("CANARY_CREATOR", address(0));
         require(creator != address(0), "Portal9 canary: set CANARY_CREATOR (the launches' creator)");

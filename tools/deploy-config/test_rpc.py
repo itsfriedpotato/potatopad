@@ -1,5 +1,6 @@
 """rpc.py's disk cache (2026-10-06 (i), pre-handoff Low 8): keyed by chain id. Offline: urlopen is replaced."""
 import io
+import argparse
 import json
 import os
 import re
@@ -82,7 +83,65 @@ class OfficialOnly(unittest.TestCase):
         self.assertEqual(rpc.DEFAULT_ENDPOINTS, ["https://rpc.mainnet.arc.io", "https://rpc.drpc.mainnet.arc.io"])
         self.assertEqual(rpc.Rpc(cache_dir=self.dir).endpoints, rpc.DEFAULT_ENDPOINTS)
         os.environ["ARC_RPC_URL"] = "https://paid.example/v2/KEY"
-        self.assertEqual(rpc.Rpc(cache_dir=self.dir).endpoints, ["https://paid.example/v2/KEY"] + rpc.DEFAULT_ENDPOINTS)
+        real = rpc.paid_hosts
+        rpc.paid_hosts = lambda path=None: {"paid.example"}  # AF-13: the config pins the paid node's host
+        try:
+            self.assertEqual(rpc.Rpc(cache_dir=self.dir).endpoints, ["https://paid.example/v2/KEY"] + rpc.DEFAULT_ENDPOINTS)
+        finally:
+            rpc.paid_hosts = real
+
+    def test_AF_13_arc_rpc_url_only_on_an_official_or_pinned_host(self):
+        """AF-13: ARC_RPC_URL was trusted whatever its host. Now an unpinned host is refused like any other endpoint,
+        before any request, its key never shown; an official host, or the host the config pins, is accepted."""
+        urllib.request.urlopen = lambda *a, **k: self.fail("no request may be made")
+        real = rpc.paid_hosts
+        try:
+            rpc.paid_hosts = lambda path=None: set()
+            os.environ["ARC_RPC_URL"] = "https://paid.example/v2/KEY9"
+            self.assertFalse(rpc.endpoint_allowed("https://paid.example/v2/KEY9"))
+            with self.assertRaises(rpc.RpcError) as cm:
+                rpc.Rpc(cache_dir=self.dir)
+            self.assertIn("AF-13", str(cm.exception))
+            self.assertNotIn("KEY9", str(cm.exception))
+            os.environ["ARC_RPC_URL"] = "https://rpc.mainnet.arc.io/v2/KEY9"  # an official host, keyed path
+            self.assertTrue(rpc.endpoint_allowed("https://rpc.mainnet.arc.io/v2/KEY9"))
+            rpc.paid_hosts = lambda path=None: {"paid.example"}
+            os.environ["ARC_RPC_URL"] = "https://PAID.example/v2/KEY9"
+            self.assertTrue(rpc.endpoint_allowed("https://paid.example/v2/KEY9"))
+            self.assertFalse(rpc.endpoint_allowed("https://other.example/v2/KEY9"), "only ARC_RPC_URL itself")
+            os.environ["ARC_RPC_URL_2"] = "https://evil.example/KEY"
+            self.assertFalse(rpc.endpoint_allowed("https://evil.example/KEY"), "ARC_RPC_URL_2 on an unpinned host")
+        finally:
+            rpc.paid_hosts = real
+            os.environ.pop("ARC_RPC_URL_2", None)
+
+    def test_AF_13_paid_hosts_come_from_the_config(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            json.dump({"rpc": {"paidNodeHosts": ["Node.Example", "", 7]}}, f)
+        try:
+            self.assertEqual(rpc.paid_hosts(f.name), {"node.example"})
+        finally:
+            os.unlink(f.name)
+        self.assertEqual(rpc.paid_hosts("/nonexistent.json"), set())
+        self.assertEqual(rpc.paid_hosts(rpc.CONFIG_PATH), set(), "the committed config pins none (a deploy input)")
+
+    def test_AF_13_rpc_url_takes_an_alias_never_a_url(self):
+        """AF-13: `--rpc-url arc` resolves ARC_RPC_URL (its alias kept for forge); a URL on argv is refused, its key
+        never echoed; a loopback node may be named (no key)."""
+        os.environ["ARC_RPC_URL"] = "https://rpc.mainnet.arc.io/KEY3"
+        e = rpc.rpc_arg("arc")
+        self.assertEqual(str(e), "https://rpc.mainnet.arc.io/KEY3")
+        self.assertEqual(rpc.forge_rpc(e), "arc")
+        self.assertNotIn("KEY3", repr(e))
+        with self.assertRaises(argparse.ArgumentTypeError) as cm:
+            rpc.rpc_arg("https://rpc.mainnet.arc.io/KEY3")
+        self.assertIn("AF-13", str(cm.exception))
+        self.assertNotIn("KEY3", str(cm.exception))
+        os.environ.pop("ARC_RPC_URL_2", None)
+        with self.assertRaises(argparse.ArgumentTypeError):
+            rpc.rpc_arg("arc2")  # ARC_RPC_URL_2 unset
+        self.assertEqual(rpc.forge_rpc(rpc.rpc_arg("http://127.0.0.1:8545")), "http://127.0.0.1:8545")
+        self.assertEqual(rpc.forge_rpc("https://x.example"), "https://x.example")  # a plain str passes through
 
     def test_third_party_endpoints_are_refused_before_any_request(self):
         urllib.request.urlopen = lambda *a, **k: self.fail("no request may be made")

@@ -832,7 +832,7 @@ def parse_args(argv):
                         "(step 12.11), exactly one Safe-created canary per admitted quote and basket, and exactly one "
                         "Portal-deposited lock in the vesting vault, the dev-lock canary's (Vesting vault V5); other "
                         "depositors' locks are third-party activity (R2-T-1)")
-    p.add_argument("--rpc-url", action="append",
+    p.add_argument("--rpc-url", action="append", type=deploy_rpc.rpc_arg,  # AF-13: `arc` / `arc2`, never a URL
                    help="repeatable; default ARC_RPC_URL then the config's rpc.endpoints; only ARC_RPC_URL and Arc's "
                         "official endpoints are accepted (Tooling D1 I9a)")
     p.add_argument("--config", default=DEFAULT_CONFIG)

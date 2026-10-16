@@ -144,6 +144,65 @@ contract StageBPreWireGatesTest is Test {
         h.runPreWire(c, otherDeployer);
     }
 
+    /// @notice AF-61 (P9 audit final changes; `R2 J8`): stage B refuses, before anything is sent, a vault at the
+    ///         PoolManager, the PositionManager, the FeeRouter or the predicted Portal (`wire` would accept it, and
+    ///         every launch would fail). Each excluded address in turn; the Safe's real vault passes.
+    function test_AF_61_stageBRefusesAVaultAtAnExcludedAddress() public {
+        StageBGateHarness h = new StageBGateHarness();
+        Portal9Cfg memory c = h.load(string.concat(vm.projectRoot(), CONFIG));
+        (c.safe, c.deployer) = (address(0x5AFE), address(0xDE91)); // TEST-ONLY stand-ins
+        Portal9Line memory l = _line(address(new ArgusV6VestingVault(c.safe)));
+        address predicted = h.predict(c, l);
+        h.beforeBroadcast(c, l, predicted); // control
+        address[4] memory at = [c.poolManager, c.positionManager, l.feeRouter, predicted];
+        string[4] memory why = [
+            "Portal9: the vesting vault is the PoolManager (AF-61)",
+            "Portal9: the vesting vault is the PositionManager (AF-61)",
+            "Portal9: the vesting vault is the FeeRouter (AF-61)",
+            "Portal9: the vesting vault is the Portal (AF-61)"
+        ];
+        for (uint256 i; i < 4; ++i) {
+            l.vestingVault = at[i];
+            assertEq(h.predict(c, l), predicted, "the vault is not in the Portal's prediction");
+            vm.expectRevert(bytes(why[i]));
+            h.beforeBroadcast(c, l, predicted);
+        }
+    }
+
+    /// @notice AF-61: the pre-wire check (`CheckPortal9PreWire._runPreWire`) refuses a predicted file whose vault is the
+    ///         PoolManager, the PositionManager, the FeeRouter or the file's own Portal, before the chain is read.
+    function test_AF_61_preWireRefusesAVaultAtAnExcludedAddress() public {
+        PreWireRunHarness h = new PreWireRunHarness();
+        Portal9Cfg memory c = h.load(string.concat(vm.projectRoot(), CONFIG));
+        string memory pj = vm.readFile(string.concat(vm.projectRoot(), ANVIL_PREDICTED));
+        // TEST-ONLY: the rehearsal's predicted file with the Safe and deployer it was made for
+        (c.safe, c.deployer) = (vm.parseJsonAddress(pj, ".safe"), vm.parseJsonAddress(pj, ".deployer"));
+        assertEq(h.runPreWire(c, pj), h.PRE_WIRE_RESULT(), "control: the committed file passes");
+        address vault = vm.parseJsonAddress(pj, ".line.VestingVault");
+        address[4] memory at = [
+            c.poolManager,
+            c.positionManager,
+            vm.parseJsonAddress(pj, ".line.FeeRouter"),
+            vm.parseJsonAddress(pj, ".portal.address")
+        ];
+        string[4] memory why = [
+            "Portal9: the vesting vault is the PoolManager (AF-61)",
+            "Portal9: the vesting vault is the PositionManager (AF-61)",
+            "Portal9: the vesting vault is the FeeRouter (AF-61)",
+            "Portal9: the vesting vault is the Portal (AF-61)"
+        ];
+        for (uint256 i; i < 4; ++i) {
+            string memory bad = vm.replace(
+                pj,
+                string.concat('"VestingVault": "', vm.toString(vault), '"'),
+                string.concat('"VestingVault": "', vm.toString(at[i]), '"')
+            );
+            assertEq(vm.parseJsonAddress(bad, ".line.VestingVault"), at[i], "the file now names the excluded address");
+            vm.expectRevert(bytes(why[i]));
+            h.runPreWire(c, bad);
+        }
+    }
+
     /// @dev RA-T-11: the pre-wire check expects `PORTAL9_SAFE_NONCE` (`tools/portal9-deploy prewire --safe-nonce`) like
     ///      `check`. "7" is the value IA3DeployChecks sets too, so the process-wide variable never races.
     function test_RA_T_11_preWireTakesTheExpectedSafeNonce() public {

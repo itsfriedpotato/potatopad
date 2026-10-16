@@ -66,7 +66,8 @@ class Local:
 
 def create(node, config, salt, state):
     if state.exists():
-        raise ValueError("rehearsal Safe state already exists; preserve it and use a fresh rehearsal directory")
+        raise ValueError(f"rehearsal Safe state already exists ({state}); preserve it and use a fresh rehearsal "
+                         "directory, or run tools/portal9-rehearsal --fresh (it moves the file aside; AF-17)")
     c = json.loads(config.read_text())
     checks = c["safeChecks"]
     version = "1.4.1"

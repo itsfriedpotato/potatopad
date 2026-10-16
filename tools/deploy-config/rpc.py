@@ -16,7 +16,15 @@
   and retries the SAME endpoint; only a 5xx / network error moves to the next allowed endpoint. Measured 2026-10-10:
   rpc.mainnet.arc.io serves 1,000-block eth_getLogs ranges, rpc.drpc.mainnet.arc.io's free plan refuses them, so it is
   second.
+- AF-13 (P9 audit final changes; `R2 J4`; the official-endpoints rule): no RPC URL on any command line. A tool's
+  `--rpc-url` takes the alias `arc` (the URL in ARC_RPC_URL; `arc2`: ARC_RPC_URL_2), never a URL (`rpc_arg`): argv is
+  readable by every process on the machine and lands in shell history. A forge command line gets the alias too
+  (contracts-portal9/foundry.toml `[rpc_endpoints] arc = "${ARC_RPC_URL}"`). A loopback node (a rehearsal) may be named
+  by its URL: it carries no key. And ARC_RPC_URL (or ARC_RPC_URL_2) is no longer trusted whatever its host: it must be
+  on an official Arc host or on a host the production config pins (`rpc.paidNodeHosts`, the paid node's host, a deploy
+  input; empty until set), or it is refused like any other endpoint.
 """
+import argparse
 import hashlib
 import json
 import os
@@ -35,6 +43,71 @@ RATE_LIMIT_MARKERS = ("rate", "limit exceeded", "too many")
 
 class RpcError(Exception):
     pass
+
+
+# AF-13: the production config, whose `rpc.paidNodeHosts` pins the paid node's host (a deploy input).
+CONFIG_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "docs",
+                           "portal9", "deploy", "portal9-deploy-config.json")
+ALIASES = {"arc": "ARC_RPC_URL", "arc2": "ARC_RPC_URL_2"}
+
+
+class Endpoint(str):
+    """An `--rpc-url` value (AF-13): the URL it stands for, as a str, and `alias`, the name given on the command line
+    (`arc`, `arc2`, or a loopback URL as written), which is what a forge command line gets. Its repr shows the alias,
+    never the URL."""
+    alias = None
+
+    def __repr__(self):
+        return f"Endpoint({self.alias!r})"
+
+
+def forge_rpc(url):
+    """The `--rpc-url` value for a forge command line: the alias, never a URL from the environment (AF-13). Forge
+    knows `arc` only (contracts-portal9/foundry.toml); `arc2` is the event scans' second RPC and never reaches forge."""
+    alias = getattr(url, "alias", None)
+    if alias == "arc2":
+        raise RpcError("--rpc-url arc2 names the event scans' second RPC; a forge step reads the deploy RPC: --rpc-url arc")
+    return alias or url
+
+
+def rpc_arg(value):
+    """argparse `type` for every tool's `--rpc-url` (AF-13): `arc` / `arc2` (resolved from ARC_RPC_URL /
+    ARC_RPC_URL_2, which must be set) or a loopback node's URL; any other URL is refused, its host only shown."""
+    v = (value or "").strip()
+    if v in ALIASES:
+        url = os.environ.get(ALIASES[v], "").strip()
+        if not url:
+            raise argparse.ArgumentTypeError(f"{v}: {ALIASES[v]} is not set (export it; the URL never goes on a command "
+                                             "line, AF-13)")
+        e = Endpoint(url)
+        e.alias = v
+        return e
+    if is_loopback(v):
+        e = Endpoint(v)
+        e.alias = v
+        return e
+    raise argparse.ArgumentTypeError(f"a URL on the command line is refused (host {host_of(v)}): export ARC_RPC_URL "
+                                     "(and ARC_RPC_URL_2) and pass --rpc-url arc (arc2) (AF-13)")
+
+
+def paid_hosts(path=CONFIG_PATH):
+    """AF-13: the hosts the production config pins for the paid node (`rpc.paidNodeHosts`), lower case."""
+    try:
+        with open(path) as f:
+            hosts = (json.load(f).get("rpc") or {}).get("paidNodeHosts") or []
+    except (OSError, ValueError, AttributeError):
+        return set()
+    return {h.strip().lower() for h in hosts if isinstance(h, str) and h.strip()}
+
+
+def official_hosts():
+    return {host_of(u).lower() for u in OFFICIAL_ENDPOINTS}
+
+
+def env_host_allowed(url):
+    """AF-13: an ARC_RPC_URL / ARC_RPC_URL_2 endpoint is on an official Arc host or a host the config pins."""
+    h = host_of(url).lower()
+    return h in official_hosts() or h in paid_hosts()
 
 
 def _norm(url):
@@ -65,20 +138,24 @@ def is_loopback(url):
 
 def endpoint_allowed(url, rehearsal=False):
     """Tooling D1 I9a: ARC_RPC_URL or an official Arc endpoint; a loopback node (a local fork) only with `rehearsal`
-    (re-audit RA-T-3: a config with `_standIns`). Nothing else. A loopback ARC_RPC_URL is a loopback node too."""
+    (re-audit RA-T-3: a config with `_standIns`). Nothing else. A loopback ARC_RPC_URL is a loopback node too.
+    AF-13: ARC_RPC_URL / ARC_RPC_URL_2 only on an official Arc host or a host the config pins (`env_host_allowed`)."""
     if not url:
         return False
     if is_loopback(url):
         return bool(rehearsal)
-    env = os.environ.get("ARC_RPC_URL")
-    return (bool(env) and _norm(url) == _norm(env)) or _norm(url) in map(_norm, OFFICIAL_ENDPOINTS)
+    if _norm(url) in map(_norm, OFFICIAL_ENDPOINTS):
+        return True
+    envs = [os.environ.get(k) for k in ALIASES.values()]
+    return any(e and _norm(url) == _norm(e) for e in envs) and env_host_allowed(url)
 
 
 def require_allowed(url, what="endpoint", rehearsal=False):
     if not endpoint_allowed(url, rehearsal):
         loop = " (a loopback node is accepted only for a rehearsal config with _standIns, RA-T-3)" if is_loopback(url) else ""
-        raise RpcError(f"refusing {what} on host {host_of(url)}: tooling uses only ARC_RPC_URL, "
-                       f"{' or '.join(OFFICIAL_ENDPOINTS)} (Tooling D1 I9a){loop}")
+        raise RpcError(f"refusing {what} on host {host_of(url)}: tooling uses only ARC_RPC_URL on an official Arc host "
+                       f"or the config's rpc.paidNodeHosts (AF-13), {' or '.join(OFFICIAL_ENDPOINTS)} "
+                       f"(Tooling D1 I9a){loop}")
     return url
 
 

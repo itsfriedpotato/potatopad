@@ -40,6 +40,7 @@ from rpc import Rpc, RpcError, keccak256, selector  # noqa: E402
 import rpc as rpc_mod  # noqa: E402  (Tooling D1 I9a: the official-endpoint rule)
 import arc_constants  # noqa: E402
 import safe_creation  # noqa: E402
+import remeasure  # noqa: E402  (AF-91: the approval's values within their bands)
 
 REPO = os.path.dirname(os.path.dirname(HERE))
 CONFIG = os.path.join(REPO, "docs", "portal9", "deploy", "portal9-deploy-config.json")
@@ -491,8 +492,10 @@ def live_problems(cfg, rpc, url, url2=None, version=client_version, rpc2=lambda 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", default=CONFIG)
-    ap.add_argument("--rpc-url", help="read-only: the deploy RPC (ARC_RPC_URL, M's paid endpoint)")
-    ap.add_argument("--rpc-url-2", help="read-only: the second, independent RPC for the event scans (ARC_RPC_URL_2)")
+    ap.add_argument("--rpc-url", type=rpc_mod.rpc_arg,
+                    help="read-only: the deploy RPC, `arc` (ARC_RPC_URL, M's paid endpoint; AF-13: never a URL)")
+    ap.add_argument("--rpc-url-2", type=rpc_mod.rpc_arg,
+                    help="read-only: the second, independent RPC for the event scans, `arc2` (ARC_RPC_URL_2)")
     a = ap.parse_args(argv)
     try:
         cfg = arc_constants.load_config(a.config)
@@ -500,6 +503,11 @@ def main(argv=None):
         print(f"Portal 9 preflight: {a.config}\n  REFUSED: {e}\nPortal9 preflight REFUSED: 1 problem(s). Do not start stage A.")
         return 1
     problems = offline_problems(cfg)
+    if "_standIns" not in cfg and os.path.exists(remeasure.APPROVAL):  # AF-91 (and AF-11's extension)
+        try:
+            problems += remeasure.approval_problems(cfg, remeasure.load(remeasure.APPROVAL))
+        except (AttributeError, TypeError, KeyError, ValueError) as e:
+            problems.append(f"the approval file could not be read against the config ({type(e).__name__}: {e})")
     # PH-L10: the forge scripts and tools/portal9-deploy honour these; a PASS must be for the file they will build from.
     for var in ("PORTAL9_CONFIG", "PORTAL9_PREDICTED"):
         if os.environ.get(var):

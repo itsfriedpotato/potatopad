@@ -441,12 +441,20 @@ abstract contract Portal9Checker is Portal9Bundles, Portal9PortalStage {
         _eqU(p.fee, vm.parseJsonUint(c.json, ".line.takeoverDesk.fee"), "TakeoverDesk fee");
     }
 
-    /// @dev Bundle 2 is optional at check time: either no basket yet, or exactly the file's baskets, in order.
+    /// @dev Bundle 2 is optional at check time only before it can have run: with an expected Safe nonce of 2 or more
+    ///      (bundle 2 is the Safe's nonce-1 transaction; the runbook checks at 3 and 14) the factory must hold exactly
+    ///      the file's baskets, in order, and zero is refused (AF-93; PRE_HANDOFF_DELTA_2026-10-06 §3 Low 9). An
+    ///      extra registry entry is a count mismatch too.
     function _checkBaskets(Portal9Cfg memory c, Portal9Line memory l) internal {
         ArgusV6BasketFactory bf = ArgusV6BasketFactory(l.basketFactory);
         uint256 nb = _len(c.json, ".baskets");
         uint256 have = bf.basketCount();
-        _ok(have == 0 || have == nb, "basket count: 0 (bundle 2 not run) or the file's");
+        uint256 n = _expectedSafeNonce();
+        if (n != SAFE_NONCE_UNSET && n >= 2) {
+            _ok(have == nb, "basket count: the file's (bundle 2 has run: zero refused, AF-93)");
+        } else {
+            _ok(have == 0 || have == nb, "basket count: 0 (bundle 2 not run) or the file's");
+        }
         if (have != nb) return;
         for (uint256 i; i < nb; ++i) {
             string memory b = string.concat(".baskets[", vm.toString(i), "]");
@@ -524,10 +532,13 @@ contract CheckPortal9PreWire is Portal9Checker {
     }
 
     /// @dev `run`'s checks on a loaded config and predicted file (re-audit RA-T-5: tested without the files): the
-    ///      config ready (the chain, the Safe, its creation), the predicted file this config's, then the pre-wire check.
+    ///      config ready (the chain, the Safe, its creation), the predicted file this config's, its vault none of the
+    ///      PoolManager, PositionManager, FeeRouter or predicted Portal (AF-61), then the pre-wire check.
     function _runPreWire(Portal9Cfg memory c, string memory pj) internal returns (uint256) {
         _requireReady(c);
         _requirePredictedMatches(c, pj);
-        return _preWire(c, _readLine(pj));
+        Portal9Line memory file = _readLine(pj);
+        _requireVaultDistinct(c, file, _addr(pj, ".portal.address")); // AF-61, before any read of the chain
+        return _preWire(c, file);
     }
 }

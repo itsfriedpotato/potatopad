@@ -939,6 +939,9 @@ def keep_inputs(cfg, old_cfg):
             cfg["addresses"][k] = old[k]
     if MAX_AGE_KEY in old_cfg:  # (j): a lowered freshness limit survives a re-measure
         cfg[MAX_AGE_KEY] = old_cfg[MAX_AGE_KEY]
+    hosts = (old_cfg.get("rpc") or {}).get("paidNodeHosts")
+    if hosts:  # AF-13: the paid node's pinned host is an input, kept like the addresses
+        cfg.setdefault("rpc", {})["paidNodeHosts"] = hosts
     return cfg
 
 
@@ -1023,7 +1026,9 @@ def main():
                        # Tooling D1 I9a / DEPLOY-9: the official endpoints only, never ARC_RPC_URL (it may carry a
                        # paid key, and this file is committed).
                        {"endpoints": list(OFFICIAL_ENDPOINTS), "methods": "eth_call, eth_getLogs, eth_getBlockByNumber, "
-                        "eth_getStorageAt, eth_getCode, eth_chainId, eth_blockNumber (read-only)"},
+                        "eth_getStorageAt, eth_getCode, eth_chainId, eth_blockNumber (read-only)",
+                        # AF-13: the paid node's host(s), an input (empty until Potato / M set it); keep_inputs keeps it
+                        "paidNodeHosts": []},
                        measure_safe(rpc, args.block))
     print("\nquotes:")
     for q in QUOTE_ORDER:

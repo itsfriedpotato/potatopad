@@ -57,6 +57,7 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 sys.path.insert(1, os.path.join(REPO, "tools", "portal9-eventscan"))
 from rpc import Rpc, RpcError, keccak256, require_allowed, selector  # noqa: E402
+import rpc as rpc_mod  # noqa: E402  (AF-13: the --rpc-url alias type)
 import abi as abicodec  # noqa: E402  (tools/portal9-eventscan/abi.py: the minimal ABI codec)
 
 PROJ = os.path.join(REPO, "contracts-portal9")
@@ -313,14 +314,19 @@ def is_rehearsal(cfg):
 #     launch's own amounts; every LaunchParams field bound: the canary script's constants, the salts, the Safe as
 #     creator / payout / opening-buy recipient, the dev-lock terms, the terms hash (Portal.previewTerms) and the hook salt
 #     (the first one mined for Portal.hookInitCodeHash) exactly; only the timing-dependent fields within their sets:
-#     maxSeedQuote in (0, 2 x the live seed], the dev-lock canary's opening buy in (0, 1.5 x $50 at the live price] and
-#     minTokensOut > 0 (both 0 on every other canary), the deadline in (now, now + 7 days];
+#     maxSeedQuote in (0, 1.10 x the live seed], the dev-lock canary's opening buy in (0, 1.10 x $50 at the live price]
+#     (AF-16, CONFIRMED 2026-10-16: was 2 x and 1.5 x, so a substituted bundle inside those ranges passed; the anchor
+#     sheet carries the live values, `liveValues`, for the signers to compare out of band) and minTokensOut > 0 (both
+#     0 on every other canary), the deadline in (now, now + 7 days];
 #   canary fund: one transfer per token, in the generator's first-use order, each to addresses.canaryTrader, each amount
 #     in (0, 1.5 x what the canary buys need at the live price] (the amounts follow the price at generation).
 # Nothing else passes: an argument is either derived or inside its stated set.
 CANARY_DEADLINE_MAX = 7 * 86_400  # CANARY_DEADLINE_SECONDS' default; the production gate refuses overrides
 CANARY_TOL_BPS = 500  # CANARY_SEED_TOLERANCE_BPS' default (v2.22 R17c Q1)
 CANARY_BUY_USD = 50  # CANARY_BUY_USD's default (R18 Q3)
+# AF-16 (P9 audit final changes; `R2 J7`): a timing-dependent canary field is at most 1.10 x its live value (the drift
+# between building and signing is minutes; beyond 10% the batch is rebuilt, runbook §6.3).
+LIVE_BOUND_NUM, LIVE_BOUND_DEN = 110, 100
 HOOK_FLAGS_MASK, HOOK_FLAGS = (1 << 14) - 1, 0x28EC  # script/HookSaltMiner.sol (R-HOOK-1 v2.24)
 NAME_RE = re.compile(r"^Portal 9 (configure \(10 step 4\)|standard baskets|canary (.+) \(10 step 6\))$")
 
@@ -531,7 +537,7 @@ def same_calls(batch, expected, what):
                           "every argument must equal what the config and the predictions give (RA-T-2)")
 
 
-def check_canary(batch, cfg, predicted, sigs, idx, rpc, name, k):
+def check_canary(batch, cfg, predicted, sigs, idx, rpc, name, k, live=None):
     safe, portal = lo(cfg["addresses"]["safe"]), lo(predicted["portal"]["address"])
     lc = predicted["line"]["LineControl"]
     quotes = dict(canary_quotes(cfg, predicted, rpc))
@@ -567,12 +573,19 @@ def check_canary(batch, cfg, predicted, sigs, idx, rpc, name, k):
                    [quote, k["BUY_TAX"], k["SELL_TAX"], k["ALLOC"]], ["address", "uint16", "uint16",
                                                                        ("array", ("elem", "uint16"), 4)])[:2]
     need(lo(p["expectedTermsHash"]) == lo(th), "expectedTermsHash is Portal.previewTerms' hash")
-    need(0 < p["maxSeedQuote"] <= 2 * seed, f"maxSeedQuote in (0, 2 x the live seed {seed}]")
+    seed_cap = seed * LIVE_BOUND_NUM // LIVE_BOUND_DEN
+    need(0 < p["maxSeedQuote"] <= seed_cap, f"maxSeedQuote in (0, {seed_cap}] (1.10 x the live seed {seed}; AF-16)")
+    if live is not None:
+        live.update(canary=name, liveSeed=seed, maxSeedQuote=p["maxSeedQuote"], maxSeedQuoteCap=seed_cap)
     dl = k["DEV_LOCK_BPS"], k["DEV_LOCK_FIRST_UNLOCK_AFTER"], k["DEV_LOCK_INTERVAL"], k["DEV_LOCK_COUNT"]
     got = tuple(p["devLock"][f] for f in ("lockBps", "firstUnlockAfter", "interval", "count"))
     if lock:
-        cap = buy_raw(rpc, predicted, quote) * 3 // 2
-        need(0 < p["openingBuyQuote"] <= cap, f"the opening buy in (0, {cap}] (1.5 x ${CANARY_BUY_USD} at the live price)")
+        live_buy = buy_raw(rpc, predicted, quote)
+        cap = live_buy * LIVE_BOUND_NUM // LIVE_BOUND_DEN
+        need(0 < p["openingBuyQuote"] <= cap,
+             f"the opening buy in (0, {cap}] (1.10 x ${CANARY_BUY_USD} at the live price, {live_buy}; AF-16)")
+        if live is not None:
+            live.update(liveOpeningBuy=live_buy, openingBuyQuote=p["openingBuyQuote"], openingBuyCap=cap)
         need(lo(p["openingBuyRecipient"]) == safe, "the opening-buy recipient is the Safe")
         need(p["minTokensOut"] > 0, "minTokensOut > 0 (DEPLOY-11)")
         need(got == dl, "the dev lock is the canary's terms")
@@ -644,8 +657,9 @@ def k_buys():
     return canary_constants()["CANARY_BUYS"]
 
 
-def check_arguments(batch, cfg, predicted, idx, rpc=None):
-    """Re-audit RA-T-2: every call's arguments are derived or inside their allowed set (see above). Returns the kind."""
+def check_arguments(batch, cfg, predicted, idx, rpc=None, live=None):
+    """Re-audit RA-T-2: every call's arguments are derived or inside their allowed set (see above). Returns the kind.
+    AF-16: a canary's live values (the seed, the opening buy at the live price, each bound) go into `live`."""
     kind, name = batch_kind(batch)
     sigs = sig_index(idx)
     _IDX["idx"] = idx
@@ -661,7 +675,7 @@ def check_arguments(batch, cfg, predicted, idx, rpc=None):
     elif kind == "fund":
         check_fund(batch, cfg, predicted, sigs, rpc)
     else:
-        check_canary(batch, cfg, predicted, sigs, idx, rpc, name, canary_constants())
+        check_canary(batch, cfg, predicted, sigs, idx, rpc, name, canary_constants(), live)
     return kind
 
 
@@ -734,6 +748,26 @@ def load(path):
         return json.load(f)
 
 
+def check_predicted_binding(batch, predicted_path, rehearsal=False):
+    """AF-93 (P9 audit final changes; DR-D-24, PRE_HANDOFF_DELTA_2026-10-06 §3 Low 5): a bundle names the sha256 of the
+    predicted file it was built from (`meta.portal9PredictedSha256`, written by tools/portal9-deploy bundle), and it
+    must be the predicted file this run reads. A rehearsal bundle written before AF-93 has none: a note, not a
+    refusal. Returns the note or None."""
+    want = (batch.get("meta") or {}).get("portal9PredictedSha256")
+    if want is None:
+        if rehearsal:
+            return "note: a rehearsal bundle with no meta.portal9PredictedSha256 (written before AF-93)"
+        raise Refused("the bundle names no predicted file (meta.portal9PredictedSha256): rebuild it with "
+                      "tools/portal9-deploy bundle (AF-93)")
+    if not os.path.exists(predicted_path):
+        raise Refused(f"the bundle was built from a predicted file, and {predicted_path} does not exist (AF-93)")
+    got = file_sha256(predicted_path)
+    if str(want).lower().removeprefix("0x") != got:
+        raise Refused(f"the bundle was built from another predicted file (its sha256 {want}, this one's {got}): "
+                      "rebuild the bundle from the predicted file the deploy uses (AF-93)")
+    return None
+
+
 def anchors(a):
     cfg = load(a.config)
     expected_signers(cfg)
@@ -746,14 +780,21 @@ def anchors(a):
     rows = []
     for i, path in enumerate(a.bundle):
         b = load(path)
+        note = check_predicted_binding(b, a.predicted, is_rehearsal(cfg))  # AF-93
+        if note:
+            print(f"{os.path.basename(path)}: {note}")
         check_targets(b, cfg, predicted, rpc)
         _, tx = check_batch(b, cfg, idx, labels, ms)
-        check_arguments(b, cfg, predicted, idx, rpc)  # RA-T-2: every argument derived or bounded
+        live = {}
+        check_arguments(b, cfg, predicted, idx, rpc, live)  # RA-T-2: every argument derived or bounded
         n = a.nonce + i
-        rows.append({"bundle": os.path.basename(path), "bundleSha256": file_sha256(path), "nonce": n,
-                     "to": tx["to"], "operation": tx["operation"],
-                     "dataKeccak": "0x" + keccak256(bytes.fromhex(tx["data"][2:])).hex(),
-                     "safeTxHash": safe_tx_hash(tx, n, cfg["addresses"]["safe"], int(cfg["chainId"]))})
+        row = {"bundle": os.path.basename(path), "bundleSha256": file_sha256(path), "nonce": n,
+               "to": tx["to"], "operation": tx["operation"],
+               "dataKeccak": "0x" + keccak256(bytes.fromhex(tx["data"][2:])).hex(),
+               "safeTxHash": safe_tx_hash(tx, n, cfg["addresses"]["safe"], int(cfg["chainId"]))}
+        if live:  # AF-16: the live values the bounds were taken from, for the signers to compare out of band
+            row["liveValues"] = live
+        rows.append(row)
     sheet = {"_comment": "Tooling D1 DEPLOY-1..4: the expected SafeTx hash of each batch. Generated by "
                          "tools/deploy-config/verify_batch.py anchors; distributed to every signer OUT OF BAND "
                          "(runbook §3.1). Sign only when the hardware wallet shows exactly this hash.",
@@ -763,6 +804,9 @@ def anchors(a):
         f.write("\n")
     for r in rows:
         print(f"nonce {r['nonce']:>3}  {r['safeTxHash']}  {r['bundle']}")
+        if r.get("liveValues"):
+            print("           live values (AF-16; compare out of band): "
+                  + ", ".join(f"{k} {v}" for k, v in r["liveValues"].items()))
     return 0
 
 
@@ -778,12 +822,19 @@ def verify(a):
     rpc = make_rpc(a.rpc_url, is_rehearsal(cfg))
     n = check_chain(rpc, cfg, a.nonce, owners, threshold)  # the chain first: every later read is from it
     batch = load(a.bundle[0])
+    note = check_predicted_binding(batch, a.predicted, is_rehearsal(cfg))  # AF-93
+    if note:
+        print(f"{os.path.basename(a.bundle[0])}: {note}")
     predicted = load(a.predicted) if os.path.exists(a.predicted) else {}
     idx, labels = abi_index(), names(cfg, predicted)
     check_multisend(a.multisend, rpc)
     check_targets(batch, cfg, predicted, rpc)
     lines, tx = check_batch(batch, cfg, idx, labels, a.multisend)
-    kind = check_arguments(batch, cfg, predicted, idx, rpc)  # RA-T-2
+    live = {}
+    kind = check_arguments(batch, cfg, predicted, idx, rpc, live)  # RA-T-2
+    if live:  # AF-16: the same live values the anchor sheet printed
+        print("live values (AF-16; compare with the anchor sheet out of band): "
+              + ", ".join(f"{k} {v}" for k, v in live.items()))
     print(f"{os.path.basename(a.bundle[0])}: {len(batch['transactions'])} call(s), every argument decoded")
     print("\n".join(lines))
     h = safe_tx_hash(tx, a.nonce, safe, chain)
@@ -823,7 +874,8 @@ def main(argv=None):
         p.add_argument("--config", default=CONFIG)
         p.add_argument("--predicted", default=PREDICTED)
         p.add_argument("--multisend", default=None, help=argparse.SUPPRESS)
-        p.add_argument("--rpc-url", help="verify: required (R2-T-7); anchors: needed for a basket or escrow target")
+        p.add_argument("--rpc-url", type=rpc_mod.rpc_arg,  # AF-13: `arc`, never a URL
+                       help="verify: required (R2-T-7); anchors: needed for a basket or escrow target")
         if name == "anchors":
             p.add_argument("--out", required=True)
         else:

@@ -36,6 +36,12 @@ with open(os.path.join(HERE, "fixtures", "multisend-call-only-1.4.1.json")) as _
     MULTISEND_CODE = json.load(_f)["code"]  # R2-T-7: the canonical MultiSendCallOnly's runtime, read from Arc
 
 
+
+def arc(url="https://rpc.mainnet.arc.io"):
+    """AF-13: the tools take `--rpc-url arc` (ARC_RPC_URL from the environment), never a URL."""
+    os.environ["ARC_RPC_URL"] = url
+    return "arc"
+
 class StubRpc:
     """The Safe's owners / threshold / nonce; code at every address (the real MultiSendCallOnly's at its address);
     R2-T-7: `baskets` answer the BasketFactory's isBasket, `escrows` {escrow: token} answer token() and the Portal's
@@ -169,16 +175,16 @@ class Checks(unittest.TestCase):
             json.dump(with_fixture_salt(load(CANARY)), f)
         CANARY_ = canary
         code, out = self.run_main("anchors", "--bundle", CONFIGURE, "--bundle", CANARY_, "--nonce", "0", "--config", cp,
-                                  "--predicted", PREDICTED, "--out", sheet, "--rpc-url", "https://rpc.mainnet.arc.io")
+                                  "--predicted", PREDICTED, "--out", sheet, "--rpc-url", arc())
         self.assertEqual(code, 0, out)
         rows = load(sheet)["anchors"]
         self.assertEqual([r["nonce"] for r in rows], [0, 1])
         code, out = self.run_main("verify", "--bundle", CANARY_, "--nonce", "1", "--config", cp, "--predicted",
-                                  PREDICTED, "--anchors", sheet, "--rpc-url", "https://rpc.mainnet.arc.io")
+                                  PREDICTED, "--anchors", sheet, "--rpc-url", arc())
         self.assertEqual(code, 0, out)
         self.assertIn("Portal9 verify-batch PASSED", out)
         code, out = self.run_main("verify", "--bundle", CANARY_, "--nonce", "2", "--config", cp, "--predicted",
-                                  PREDICTED, "--anchors", sheet, "--rpc-url", "https://rpc.mainnet.arc.io")  # no anchor
+                                  PREDICTED, "--anchors", sheet, "--rpc-url", arc())  # no anchor
         self.assertEqual(code, 1)
         self.assertIn("0 entries", out)
         tampered = load(sheet)
@@ -186,7 +192,7 @@ class Checks(unittest.TestCase):
         with open(sheet, "w") as f:
             json.dump(tampered, f)
         code, out = self.run_main("verify", "--bundle", CANARY_, "--nonce", "1", "--config", cp, "--predicted",
-                                  PREDICTED, "--anchors", sheet, "--rpc-url", "https://rpc.mainnet.arc.io")
+                                  PREDICTED, "--anchors", sheet, "--rpc-url", arc())
         self.assertEqual(code, 1)
         self.assertIn("anchor sheet's SafeTx hash", out)
 
@@ -544,6 +550,48 @@ class ArgumentsBound(unittest.TestCase):
         b["transactions"].insert(3, copy.deepcopy(launch_tx))
         self.refused(b, "2 calls to the Portal, not one launch")
 
+    def test_AF_16_timing_fields_within_1_10_of_the_live_value(self):
+        """AF-16 (CONFIRMED 2026-10-16): maxSeedQuote at most 1.10 x the live seed (was 2 x), the dev-lock canary's
+        opening buy at most 1.10 x $50 at the live price (was 1.5 x); the live values reach the caller (the anchor
+        sheet's `liveValues`)."""
+        base = with_fixture_salt(load(CANARY), self.idx)
+        p = self.chain.launch_args(base)
+        seed = p["maxSeedQuote"] * 100 // 105  # the stub's live seed
+        cap = seed * 110 // 100
+        self.refused(with_launch(base, self.idx, maxSeedQuote=cap + 1), "maxSeedQuote in")
+        self.refused(with_launch(base, self.idx, maxSeedQuote=seed * 15 // 10), "1.10 x the live seed")  # 1.5 x: passed
+        live = {}
+        vb.check_arguments(base, cfg(), load(PREDICTED), self.idx, self.chain, live)
+        self.assertEqual((live["liveSeed"], live["maxSeedQuoteCap"]), (seed, cap))
+        eurc = with_fixture_salt(bundle("canary-EURC"), self.idx)
+        q = self.chain.launch_args(eurc)
+        live = {}
+        vb.check_arguments(eurc, cfg(), load(PREDICTED), self.idx, self.chain, live)
+        self.assertEqual(live["openingBuyCap"], live["liveOpeningBuy"] * 110 // 100)
+        self.assertLessEqual(q["openingBuyQuote"], live["openingBuyCap"])
+        self.refused(with_launch(eurc, self.idx, openingBuyQuote=live["openingBuyCap"] + 1), "the opening buy in")
+        self.refused(with_launch(eurc, self.idx, openingBuyQuote=live["liveOpeningBuy"] * 14 // 10), "1.10 x")
+
+    def test_AF_93_a_bundle_is_bound_to_its_predicted_file(self):
+        """AF-93 (DR-D-24, PRE_HANDOFF_DELTA §3 Low 5): `meta.portal9PredictedSha256` must be the predicted file read
+        now; the production config refuses a bundle without it; a rehearsal one without it is only noted."""
+        import tempfile
+        b = load(CONFIGURE)
+        self.assertIsNotNone(vb.check_predicted_binding(b, PREDICTED, rehearsal=True))  # the committed .anvil bundles
+        with self.assertRaisesRegex(vb.Refused, "names no predicted file"):
+            vb.check_predicted_binding(b, PREDICTED, rehearsal=False)
+        b["meta"]["portal9PredictedSha256"] = vb.file_sha256(PREDICTED)
+        for rehearsal in (False, True):
+            self.assertIsNone(vb.check_predicted_binding(b, PREDICTED, rehearsal))
+        d = tempfile.mkdtemp()
+        other = os.path.join(d, "pred.json")
+        with open(PREDICTED) as f, open(other, "w") as g:
+            g.write(f.read() + " ")  # one byte more: another file
+        with self.assertRaisesRegex(vb.Refused, "another predicted file"):
+            vb.check_predicted_binding(b, other)
+        with self.assertRaisesRegex(vb.Refused, "does not exist"):
+            vb.check_predicted_binding(b, os.path.join(d, "missing.json"))
+
     def test_the_dev_lock_canary_and_a_basket_canary(self):
         eurc = with_fixture_salt(bundle("canary-EURC"), self.idx)
         self.assertEqual(self.args_ok(eurc), "canary")
@@ -613,11 +661,11 @@ class ArgumentsBound(unittest.TestCase):
             json.dump(b, f)
         run = Checks.run_main
         code, out = run(self, "anchors", "--bundle", bad, "--nonce", "0", "--config", cp, "--predicted", PREDICTED,
-                        "--out", sheet, "--rpc-url", "https://rpc.mainnet.arc.io")
+                        "--out", sheet, "--rpc-url", arc())
         self.assertEqual(code, 1, out)
         self.assertIn("RA-T-2", out)
         code, out = run(self, "anchors", "--bundle", good, "--nonce", "0", "--config", cp, "--predicted", PREDICTED,
-                        "--out", sheet, "--rpc-url", "https://rpc.mainnet.arc.io")
+                        "--out", sheet, "--rpc-url", arc())
         self.assertEqual(code, 0, out)
         sha = vb.file_sha256(bad)  # an attacker's sheet entry for the swapped file does not help either
         sh = load(sheet)
@@ -625,12 +673,12 @@ class ArgumentsBound(unittest.TestCase):
         with open(sheet, "w") as f:
             json.dump(sh, f)
         code, out = run(self, "verify", "--bundle", bad, "--nonce", "0", "--config", cp, "--predicted", PREDICTED,
-                        "--anchors", sheet, "--rpc-url", "https://rpc.mainnet.arc.io")
+                        "--anchors", sheet, "--rpc-url", arc())
         self.assertEqual(code, 1, out)
         self.assertIn("RA-T-2", out)
         self.assertNotIn("PASSED", out)
         code, out = run(self, "verify", "--bundle", good, "--nonce", "0", "--config", cp, "--predicted", PREDICTED,
-                        "--anchors", sheet, "--rpc-url", "https://rpc.mainnet.arc.io")
+                        "--anchors", sheet, "--rpc-url", arc())
         self.assertEqual(code, 0, out)
         self.assertIn("every argument of the canary bundle re-derived or inside its allowed set (RA-T-2)", out)
 

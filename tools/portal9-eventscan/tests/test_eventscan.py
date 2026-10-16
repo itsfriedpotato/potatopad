@@ -270,6 +270,21 @@ class FakeChain:
         return 200, json.dumps({"jsonrpc": "2.0", "id": 1, "error": {"code": -32601, "message": "nope"}}).encode()
 
 
+
+def rpc_argv(*urls):
+    """AF-13: the scan takes `--rpc-url arc` / `arc2` (ARC_RPC_URL / ARC_RPC_URL_2), never a URL on the command line;
+    a loopback node may still be named by its URL. Sets the variables and returns the argv words."""
+    out = []
+    os.environ.pop("ARC_RPC_URL_2", None)
+    for i, u in enumerate(urls):
+        if eventscan.deploy_rpc.is_loopback(u):
+            out += ["--rpc-url", u]
+            continue
+        alias, var = (("arc", "ARC_RPC_URL"), ("arc2", "ARC_RPC_URL_2"))[i]
+        os.environ[var] = u
+        out += ["--rpc-url", alias]
+    return out
+
 def run(events=None, stage="final", frm=1, to=1000, chunk=1000, chain=None, config=CONFIG, report=None, logs=None):
     if logs is None:
         logs = to_logs(events if events is not None else all_events(stage))
@@ -277,7 +292,7 @@ def run(events=None, stage="final", frm=1, to=1000, chunk=1000, chain=None, conf
     lines = []
     report = report or os.path.join(os.environ.get("TMPDIR", "/tmp"), "portal9-eventscan-test-report.json")
     args = eventscan.parse_args(["--from-block", str(frm), "--to-block", str(to), "--stage", stage, "--config", config,
-                                 "--predicted", PREDICTED, "--rpc-url", "https://rpc.mainnet.arc.io", "--chunk",
+                                 "--predicted", PREDICTED, *rpc_argv("https://rpc.mainnet.arc.io"), "--chunk",
                                  str(chunk), "--report", report])
     code = eventscan.run(args, transport=chain, sleep=lambda s: None, log=lines.append)
     with open(report) as f:
@@ -475,7 +490,7 @@ class TestChunking(unittest.TestCase):
         chain = FakeChain([], chain=hex(1))
         lines = []
         args = eventscan.parse_args(["--from-block", "1", "--to-block", "10", "--stage", "final", "--config", CONFIG,
-                                     "--predicted", PREDICTED, "--rpc-url", "https://rpc.mainnet.arc.io"])
+                                     "--predicted", PREDICTED, *rpc_argv("https://rpc.mainnet.arc.io")])
         with self.assertRaises(scan.RpcError):
             eventscan.run(args, transport=chain, sleep=lambda s: None, log=lines.append)
         self.assertTrue(any("DROPPED" in ln for ln in lines))
@@ -484,9 +499,9 @@ class TestChunking(unittest.TestCase):
         """Tooling D1 I9a: the scan uses only ARC_RPC_URL and Arc's official endpoints; another is refused before any
         request, host only in the message."""
         chain = FakeChain([])
-        for u in ("https://5042.rpc.thirdweb.com", "https://arc.drpc.org/KEY5"):
+        for u in ("https://5042.rpc.thirdweb.com", "https://arc.drpc.org/KEY5"):  # as ARC_RPC_URL (AF-13: unpinned)
             args = eventscan.parse_args(["--from-block", "1", "--to-block", "10", "--stage", "final", "--config",
-                                         CONFIG, "--predicted", PREDICTED, "--rpc-url", u])
+                                         CONFIG, "--predicted", PREDICTED, *rpc_argv(u)])
             with self.assertRaises(eventscan.InputError) as cm:
                 eventscan.run(args, transport=chain, sleep=lambda s: None, log=lambda s: None)
             self.assertIn("Tooling D1 I9a", str(cm.exception))
@@ -671,8 +686,7 @@ def run_multi(chains, events=None, stage="final", frm=1, to=1000, chunk=1000):
     report = os.path.join(os.environ.get("TMPDIR", "/tmp"), "portal9-eventscan-test-report.json")
     argv = ["--from-block", str(frm), "--to-block", str(to), "--stage", stage, "--config", CONFIG, "--predicted",
             PREDICTED, "--chunk", str(chunk), "--report", report]
-    for u in chains:
-        argv += ["--rpc-url", u]
+    argv += rpc_argv(*chains)
     code = eventscan.run(eventscan.parse_args(argv), transport=lambda u, b, t: chains[u](u, b, t),
                          sleep=lambda s: None, log=lines.append)
     with open(report) as f:

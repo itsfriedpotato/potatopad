@@ -27,8 +27,14 @@ def cfg():
     return c
 
 
+def arc(url="https://rpc.mainnet.arc.io"):
+    """AF-13: the tools take `--rpc-url arc` (ARC_RPC_URL from the environment), never a URL."""
+    os.environ["ARC_RPC_URL"] = url
+    return "arc"
+
+
 def args(step, **kw):
-    d = dict(step=step, rpc_url="https://rpc.mainnet.arc.io", sender=A["deployer"], ledger=True, trezor=False,
+    d = dict(step=step, rpc_url=pb.pd.rpc_mod.rpc_arg(arc()), sender=A["deployer"], ledger=True, trezor=False,
              account=None, safe_nonce=None, keeper_stopped=False, simulate=False)
     d.update(kw)
     return argparse.Namespace(**d)
@@ -55,7 +61,7 @@ class Broadcast(unittest.TestCase):
                 pb.build_command(args("stage-a", **kw), cfg(), {})
         err = io.StringIO()
         with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as cm:
-            pb.main(["stage-a", "--rpc-url", "https://rpc.mainnet.arc.io", "--sender", A["deployer"],
+            pb.main(["stage-a", "--rpc-url", arc(), "--sender", A["deployer"],
                      "--private-key", "0x01"])
         self.assertEqual(cm.exception.code, 2)  # no such flag: argparse refuses it
 
@@ -97,13 +103,31 @@ class Broadcast(unittest.TestCase):
         with self.assertRaisesRegex(pb.Refused, "needs --safe-nonce"):
             pb.build_command(args("canary-claim", sender=A["deployer"]), cfg(), {})
 
-    def test_DEPLOY14_crank_needs_the_hosted_keeper_stopped(self):
-        a = args("canary-crank", sender=A["keeper"], safe_nonce=13)
-        with self.assertRaisesRegex(pb.Refused, "hosted keeper must be stopped"):
-            pb.build_command(a, cfg(), {})
-        a.keeper_stopped = True
-        cmd, _ = pb.build_command(a, cfg(), {})
-        self.assertIn("script/CanaryPortal9.s.sol:CanaryPortal9Crank", cmd)
+    def test_AF_10_canary_crank_runs_from_the_keepers_driver(self):
+        """AF-10 (`R2 J4`): step 12.7 runs from the keeper's driver; the forge crank is refused, --keeper-stopped or
+        not (DEPLOY-14's flag is retired with it)."""
+        for stopped in (False, True):
+            a = args("canary-crank", sender=A["keeper"], safe_nonce=13, keeper_stopped=stopped)
+            with self.assertRaisesRegex(pb.Refused, "keeper's driver, not forge.*AF-10"):
+                pb.build_command(a, cfg(), {})
+        cmd, _ = pb.build_command(args("canary-trade", sender=A["canaryTrader"], safe_nonce=13), cfg(), {})
+        self.assertIn("script/CanaryPortal9.s.sol:CanaryPortal9Trade", cmd)  # the trade step stays (non-USDC canaries)
+
+    def test_AF_13_forge_gets_the_alias_and_argv_takes_no_url(self):
+        """AF-13: the forge command line carries `--rpc-url arc`, never ARC_RPC_URL's value; a URL given to the
+        broadcaster's --rpc-url is refused by argparse (exit 2) with its host only."""
+        arc("https://rpc.mainnet.arc.io/v2/SECRETKEY321")
+        cmd, _ = pb.build_command(args("stage-a"), cfg(), {})
+        self.assertEqual(cmd[cmd.index("--rpc-url") + 1], "arc")
+        self.assertNotIn("SECRETKEY321", " ".join(cmd))
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as cm:
+            pb.main(["stage-a", "--rpc-url", "https://rpc.mainnet.arc.io/v2/SECRETKEY321", "--sender", A["deployer"],
+                     "--ledger"])
+        self.assertEqual(cm.exception.code, 2)
+        self.assertIn("AF-13", err.getvalue())
+        self.assertNotIn("SECRETKEY321", err.getvalue())
+        arc()
 
     def test_stage_b_links_the_predicted_launchmath(self):
         d = tempfile.mkdtemp()
@@ -144,7 +168,7 @@ class R2Gates(unittest.TestCase):
         return code, calls
 
     def test_R2_T_3_stage_b_runs_the_prewire_check_before_forge(self):
-        code, calls = self.run_main(["stage-b", "--rpc-url", "https://rpc.mainnet.arc.io", "--sender", A["deployer"],
+        code, calls = self.run_main(["stage-b", "--rpc-url", arc(), "--sender", A["deployer"],
                                      "--ledger"])
         self.assertEqual(code, 0)
         self.assertIn("require_prewire", calls)
@@ -153,12 +177,12 @@ class R2Gates(unittest.TestCase):
 
     def test_R2_T_3_every_canary_step_recomputes_the_predictions(self):
         for step, sender in (("canary-trade", A["canaryTrader"]), ("canary-claim", A["deployer"])):
-            code, calls = self.run_main([step, "--rpc-url", "https://rpc.mainnet.arc.io", "--sender", sender,
+            code, calls = self.run_main([step, "--rpc-url", arc(), "--sender", sender,
                                          "--ledger", "--safe-nonce", "13"])
             self.assertEqual(code, 0)
             self.assertLess(calls.index("require_predictions_current"), calls.index("forge"), step)
             self.assertNotIn("require_prewire", calls)
-        code, calls = self.run_main(["stage-a", "--rpc-url", "https://rpc.mainnet.arc.io", "--sender", A["deployer"],
+        code, calls = self.run_main(["stage-a", "--rpc-url", arc(), "--sender", A["deployer"],
                                      "--ledger"])
         self.assertNotIn("require_prewire", calls)  # stage A predates the line: nothing to re-derive yet
         self.assertNotIn("require_predictions_current", calls)
@@ -196,8 +220,8 @@ class R2Gates(unittest.TestCase):
         tool = os.path.join(pb.pd.REPO, "tools", "portal9-broadcast")
         d = tempfile.mkdtemp()
         missing = d + "/https://paid.example/v2/SECRETKEY123/portal9-deploy-config.json"  # a keyed URL inside the path
-        env = dict(os.environ, PORTAL9_CONFIG=missing)
-        p = subprocess.run([sys.executable, tool, "stage-a", "--rpc-url", "https://paid.example/v2/SECRETKEY456",
+        env = dict(os.environ, PORTAL9_CONFIG=missing, ARC_RPC_URL="https://paid.example/v2/SECRETKEY456")  # AF-13
+        p = subprocess.run([sys.executable, tool, "stage-a", "--rpc-url", "arc",
                             "--sender", A["deployer"], "--ledger"], capture_output=True, text=True, env=env, timeout=60)
         self.assertNotEqual(p.returncode, 0)
         self.assertNotIn("Traceback", p.stderr)
@@ -217,7 +241,7 @@ class R2Gates(unittest.TestCase):
         err = io.StringIO()
         try:
             with contextlib.redirect_stderr(err):
-                pb.main(["stage-a", "--rpc-url", "https://paid.example/v2/SECRETKEY789", "--sender", A["deployer"],
+                pb.main(["stage-a", "--rpc-url", arc("https://paid.example/v2/SECRETKEY789"), "--sender", A["deployer"],
                          "--ledger"])
         finally:
             pb.require_approved, pb.build_command, pb.stream = saved
@@ -225,6 +249,7 @@ class R2Gates(unittest.TestCase):
                 setattr(pb.pd, n, f)
         self.assertIn("portal9-broadcast: forge script x --rpc-url https://paid.example/…", err.getvalue())
         self.assertNotIn("SECRETKEY789", err.getvalue())
+        arc()
 
     def test_RA_T_10_undecodable_output_never_closes_the_pipe(self):
         """Re-audit RA-T-10: forge output that is not UTF-8 is passed through with replacement characters; the loop never
@@ -253,8 +278,8 @@ class R2Gates(unittest.TestCase):
         pb.stream = lambda cmd, env, out=None: 0
         try:
             with contextlib.redirect_stderr(io.StringIO()):
-                pb.main(["stage-b", "--rpc-url", "https://rpc.mainnet.arc.io", "--sender", A["deployer"], "--ledger"])
-                pb.main(["stage-b", "--rpc-url", "https://rpc.mainnet.arc.io", "--sender", A["deployer"], "--ledger",
+                pb.main(["stage-b", "--rpc-url", arc(), "--sender", A["deployer"], "--ledger"])
+                pb.main(["stage-b", "--rpc-url", arc(), "--sender", A["deployer"], "--ledger",
                          "--safe-nonce", "1"])
         finally:
             for n, f in saved.items():

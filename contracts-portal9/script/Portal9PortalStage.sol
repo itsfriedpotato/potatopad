@@ -52,6 +52,19 @@ abstract contract Portal9PortalStage is Portal9DeployBase {
         );
     }
 
+    /// @notice AF-61 (P9 audit final changes; `R2 J8`, CONFIRMED 2026-10-16: accept on chain, enforce off chain): the
+    ///         vault that `wire` binds to slot 7 is none of the PoolManager, the PositionManager, the FeeRouter or the
+    ///         Portal. `wire` checks the vault only as non-zero and distinct from the other nine slots
+    ///         (`ArgusV6LaunchMath.checkWiring`); a vault at any of these four makes every launch fail and needs a
+    ///         redeploy. Stage B (`_beforeBroadcast`) and the pre-wire check (`CheckPortal9PreWire._runPreWire`) refuse it.
+    function _requireVaultDistinct(Portal9Cfg memory c, Portal9Line memory l, address portal) internal pure {
+        address v = l.vestingVault;
+        require(v != c.poolManager, "Portal9: the vesting vault is the PoolManager (AF-61)");
+        require(v != c.positionManager, "Portal9: the vesting vault is the PositionManager (AF-61)");
+        require(v != l.feeRouter, "Portal9: the vesting vault is the FeeRouter (AF-61)");
+        require(v != portal, "Portal9: the vesting vault is the Portal (AF-61)");
+    }
+
     /// @dev Runtime code without its CBOR metadata (the last two bytes give its length); refuses a malformed tail.
     function _withoutMetadata(bytes memory code) internal pure returns (bytes memory out) {
         require(code.length >= 2, "Portal9: no runtime code (R2-T-3)");

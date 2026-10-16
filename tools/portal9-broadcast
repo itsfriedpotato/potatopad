@@ -16,7 +16,12 @@ and refuses unless every owner rule holds:
              the overrides and any other creator).
   DEPLOY-10  every broadcast call carries an explicit gas limit, set by the scripts (`_send`: the call dry-run as the
              sender, x130% + 25,000); forge sends it as the transaction's gas limit.
-  DEPLOY-14  `canary-crank` runs only with --keeper-stopped (the hosted keeper must be stopped during step 12.7).
+  DEPLOY-14  (retired by AF-10) `canary-crank` ran only with --keeper-stopped.
+  AF-10      (P9 audit final changes; `R2 J4`) `canary-crank` is REFUSED: step 12.7's cranks run from the keeper's
+             driver (the production keeper), not forge: the USDC launch's crank moves Arc USDC, whose 0x1800 precompile
+             forge's gas dry run (revm) cannot execute. `canary-trade` buys every canary whose buy moves no Arc USDC;
+             the others are listed (`PORTAL9_CANARY_KEEPER_BUY`) for the keeper's driver (runbook 12.5).
+  AF-13      `--rpc-url arc` (ARC_RPC_URL from the environment), never a URL; forge's command line gets `arc` too.
 
 Before forge runs: the driver's checks (frozen build settings, the $AUDIT binding, Arc's known values, an official Arc
 RPC that is not a local node), and for the stages the Safe's creation (safe_creation.py). Audit round 2 R2-T-3: before
@@ -26,8 +31,8 @@ passed through with every URL redacted.
 
 Usage (from anywhere; runbook §3 / §6):
     tools/portal9-broadcast approve-hash                         # prints the config's sha256 for M's approval record
-    tools/portal9-broadcast {stage-a,stage-b,canary-trade,canary-crank,canary-claim} --rpc-url URL --sender ADDR
-        (--ledger | --trezor | --account NAME) [--safe-nonce N] [--keeper-stopped] [--simulate]
+    tools/portal9-broadcast {stage-a,stage-b,canary-trade,canary-claim} --rpc-url arc --sender ADDR
+        (--ledger | --trezor | --account NAME) [--safe-nonce N] [--simulate]
 --simulate runs the same script without --broadcast (nothing is sent).
 """
 import argparse
@@ -110,9 +115,9 @@ def build_command(a, cfg, env):
     want = (cfg.get("addresses") or {}).get(role) if role else None
     if role and (not want or want.lower() != a.sender.lower()):
         raise Refused(f"--sender is not addresses.{role} ({want})")
-    if a.step == "canary-crank" and not a.keeper_stopped:
-        raise Refused("the hosted keeper must be stopped during the canary cranks (step 12.7): stop it, then pass "
-                      "--keeper-stopped (DEPLOY-14)")
+    if a.step == "canary-crank":
+        raise Refused("step 12.7's canary cranks run from the keeper's driver, not forge: the USDC launch's crank moves "
+                      "Arc USDC, which forge's gas dry run cannot execute (AF-10; runbook 12.7)")
     over = [k for k in CANARY_OVERRIDES if env.get(k)]
     if over:
         raise Refused(f"{over} set: the production config takes no CANARY_* override (DEPLOY-12)")
@@ -127,7 +132,7 @@ def build_command(a, cfg, env):
         with open(pd.PREDICTED) as f:  # stage A's committed prediction (the forge script re-checks the Portal's)
             lib = json.load(f)["line"]["LaunchMath"]
         cmd += ["--libraries", f"{pd.LIB_ID}:{lib}", "--out", "out/linked", "--cache-path", "cache/linked"]
-    cmd += ["--rpc-url", a.rpc_url, "--sender", a.sender]
+    cmd += ["--rpc-url", pd.rpc_mod.forge_rpc(a.rpc_url), "--sender", a.sender]  # AF-13: the alias on argv
     if not a.simulate:
         cmd += ["--broadcast", "--slow"] + flags
     return cmd, run_env
@@ -140,7 +145,7 @@ def main(argv=None):
     sub.add_parser("approve-hash")
     for step in STEPS:
         p = sub.add_parser(step, allow_abbrev=False)
-        p.add_argument("--rpc-url", required=True)
+        p.add_argument("--rpc-url", required=True, type=pd.rpc_mod.rpc_arg)  # AF-13: `arc`, never a URL
         p.add_argument("--sender", required=True)
         p.add_argument("--ledger", action="store_true")
         p.add_argument("--trezor", action="store_true")

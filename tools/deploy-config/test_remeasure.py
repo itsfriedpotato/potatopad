@@ -1,0 +1,161 @@
+"""tools/deploy-config/remeasure.py: AF-11 (the freshness extension) and AF-91 (bounds on re-measured values), and the
+deploy's own freshness test (AF-15). P9 audit final changes, 2026-10-16. Stdlib only, offline."""
+import contextlib
+import copy
+import io
+import json
+import os
+import tempfile
+import unittest
+
+import preflight as pf
+import remeasure as rm
+from test_preflight import STUB2, StubRpc, filled, has
+
+COMMITTED = rm.load(rm.CONFIG)
+
+
+def write(d, name, obj):
+    p = os.path.join(d, name)
+    with open(p, "w") as f:
+        json.dump(obj, f, indent=2)
+    return p
+
+
+def moved(cfg, factor_num=11, factor_den=10):
+    """A re-measured config: every pinned value moved by 10% (ordinary market movement), the block later."""
+    c = copy.deepcopy(cfg)
+    for q in c["quotes"].values():
+        if q.get("admitAtDeploy"):
+            q["minCrankRaw"] = str(int(q["minCrankRaw"]) * factor_num // factor_den)
+            for pp in q.get("pricePools") or []:
+                pp["minLiquidity"] = str(int(pp["minLiquidity"]) * factor_num // factor_den)
+    for b in c["baskets"]:
+        b["unitAmounts"] = [str(int(u) * factor_num // factor_den) for u in b["unitAmounts"]]
+    return c
+
+
+class Bands(unittest.TestCase):
+    def test_pinned_values_cover_every_measured_pin(self):
+        v = rm.pinned_values(COMMITTED)
+        self.assertEqual(v["priceReadGasCap"], 150_000)
+        admitted = [n for n, q in COMMITTED["quotes"].items() if q.get("admitAtDeploy")]
+        self.assertEqual(len(admitted), 7)
+        for n in admitted:
+            self.assertIn(f"quotes.{n}.minCrankRaw", v)
+        self.assertIn("quotes.EURC.pricePools[0].twapWindow", v)
+        self.assertIn("quotes.EURC.pricePools[0].minLiquidity", v)
+        self.assertIn("baskets.bUSDC-ARGUS.unitAmounts[1]", v)
+        self.assertEqual(rm.band_of("quotes.EURC.pricePools[0].minLiquidity"), 4)
+        self.assertEqual(rm.band_of("baskets.bUSDC-ARGUS.unitAmounts[1]"), 2)
+
+    def test_a_decimal_slip_fails_every_band_and_market_movement_passes(self):
+        prev = rm.pinned_values(COMMITTED)
+        self.assertEqual(rm.band_problems(prev, rm.pinned_values(moved(COMMITTED))), [])  # 10%: in band
+        for k, old in prev.items():
+            for slip in (old * 10, old // 10):
+                out = rm.band_problems({k: old}, {k: slip})
+                self.assertEqual(len(out), 1, (k, old, slip))
+        self.assertEqual(len(rm.band_problems({"priceReadGasCap": 150_000}, {"priceReadGasCap": 150_001})), 1)
+        self.assertEqual(rm.band_problems({"x.twapWindow": 600}, {"x.twapWindow": 600}, ()), [])
+        self.assertEqual(len(rm.band_problems({}, {"x.twapWindow": 600})), 1, "a new pinned value")
+        self.assertEqual(rm.band_problems({"x.twapWindow": 600}, {"x.twapWindow": 6000}, {"x.twapWindow"}), [])
+
+
+class Approve(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp(prefix="af91-")
+        self.base = write(self.d, "before.json", COMMITTED)
+        self.approval = write(self.d, "approval.json", {"sha256": None, "approvedBy": None, "approvedAt": None})
+
+    def test_first_approval_needs_the_baseline_and_rotates_after(self):
+        cfg = write(self.d, "c.json", moved(COMMITTED))
+        with self.assertRaisesRegex(rm.Refused, "--baseline"):
+            rm.approve(cfg, self.approval, "M")
+        rec = rm.approve(cfg, self.approval, "M", baseline_path=self.base, now="2026-10-16T00:00:00Z")
+        self.assertEqual(rec["sha256"], rm.file_sha256(cfg))
+        self.assertEqual(rec["values"], rm.pinned_values(rm.load(cfg)))
+        self.assertEqual(rec["previous"]["sha256"], rm.file_sha256(self.base))
+        self.assertEqual(rm.approval_problems(rm.load(cfg), rm.load(self.approval)), [])
+        again = write(self.d, "c2.json", moved(rm.load(cfg)))
+        rec2 = rm.approve(again, self.approval, "M", now="2026-10-17T00:00:00Z")  # the previous approval is the base
+        self.assertEqual(rec2["previous"]["sha256"], rec["sha256"])
+        self.assertEqual(rec2["previous"]["values"], rec["values"])
+
+    def test_out_of_band_needs_m_to_accept_each_change(self):
+        c = moved(COMMITTED)
+        c["quotes"]["EURC"]["minCrankRaw"] = str(int(COMMITTED["quotes"]["EURC"]["minCrankRaw"]) * 10)  # a slip
+        cfg = write(self.d, "c.json", c)
+        with self.assertRaisesRegex(rm.Refused, "quotes.EURC.minCrankRaw"):
+            rm.approve(cfg, self.approval, "M", baseline_path=self.base)
+        rec = rm.approve(cfg, self.approval, "M", accept=["quotes.EURC.minCrankRaw"], baseline_path=self.base)
+        self.assertEqual(list(rec["outOfBand"]), ["quotes.EURC.minCrankRaw"])
+        self.assertEqual(rm.approval_problems(rm.load(cfg), rm.load(self.approval)), [])
+        a = rm.load(self.approval)  # an approval edited by hand to drop M's acceptance: refused
+        a["outOfBand"] = {}
+        self.assertTrue(any("quotes.EURC.minCrankRaw" in x for x in rm.approval_problems(rm.load(cfg), a)))
+
+    def test_a_re_measure_after_the_approval_is_refused_until_approved(self):
+        cfg = write(self.d, "c.json", moved(COMMITTED))
+        rm.approve(cfg, self.approval, "M", baseline_path=self.base)
+        later = moved(rm.load(cfg))
+        self.assertTrue(any("not this config's" in x for x in rm.approval_problems(later, rm.load(self.approval))))
+        self.assertEqual(rm.approval_problems(COMMITTED, {"sha256": None}), [], "nothing approved: DEPLOY-15 refuses")
+        self.assertTrue(rm.approval_problems(COMMITTED, {"sha256": "ab" * 32}), "an approval with no values")
+
+    def test_a_rehearsal_config_is_never_approved(self):
+        c = dict(COMMITTED, _standIns={})
+        with self.assertRaisesRegex(rm.Refused, "rehearsal"):
+            rm.approve(write(self.d, "r.json", c), self.approval, "M", baseline_path=self.base)
+
+    def test_diff_lists_every_change_and_the_band_verdicts(self):
+        c = moved(COMMITTED)
+        c["measuredAtBlock"] = COMMITTED["measuredAtBlock"] + 5
+        c["baskets"][0]["unitAmounts"][0] = "1"
+        changed, bands = rm.diff(COMMITTED, c)
+        self.assertIn("measuredAtBlock", [k for k, _, _ in changed])
+        self.assertEqual([k for k, _ in bands], ["baskets.bUSDC-EURC.unitAmounts[0]"])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(rm.main(["diff", "--against", self.base, "--config", write(self.d, "c.json", c)]), 0)
+        self.assertIn("OUT OF BAND: baskets.bUSDC-EURC.unitAmounts[0]", out.getvalue())
+
+
+class FreshnessExtension(unittest.TestCase):
+    """AF-15 (the deploy's own tests for AF-11): the freshness gate refuses at 170,001 blocks and passes after the
+    extension procedure (re-measure at the head, M's approval of the new config, the preflight again)."""
+
+    def test_AF_15_refuses_at_170001_and_passes_after_an_extension(self):
+        c = filled()
+        mab = c["measuredAtBlock"]
+        head = mab + 170_001
+        age, limit, left = rm.freshness(c, head)
+        self.assertEqual((age, limit, left), (170_001, 170_000, -1))
+        live = pf.live_problems(c, StubRpc(head=head), "https://rpc.mainnet.arc.io", "https://rpc.drpc.mainnet.arc.io",
+                                version=lambda u: "", rpc2=STUB2)
+        self.assertTrue(has(live, "170,001 blocks below the RPC's head"), live)
+        # the extension: re-measured at the head (values moved by ordinary market movement), approved by M
+        d = tempfile.mkdtemp(prefix="af11-")
+        before = write(d, "before.json", c)
+        ext = moved(c)
+        ext["measuredAtBlock"] = head
+        cfg = write(d, "after.json", ext)
+        approval = write(d, "approval.json", {"sha256": None})
+        rm.approve(cfg, approval, "M", baseline_path=before)
+        self.assertEqual(rm.freshness(ext, head)[2], 170_000)
+        live = pf.live_problems(ext, StubRpc(head=head), "https://rpc.mainnet.arc.io", "https://rpc.drpc.mainnet.arc.io",
+                                version=lambda u: "", rpc2=STUB2)
+        self.assertFalse(has(live, "blocks below the RPC's head"), live)
+        self.assertEqual(rm.approval_problems(ext, rm.load(approval)), [])
+        self.assertEqual(rm.load(approval)["sha256"], rm.file_sha256(cfg), "the new hash is the approved one")
+
+    def test_the_committed_approval_has_the_new_shape_and_nothing_approved(self):
+        a = rm.load(rm.APPROVAL)
+        self.assertIsNone(a["sha256"])
+        self.assertIsNone(a["values"])
+        self.assertIsNone(a["previous"])
+        self.assertEqual(a["outOfBand"], {})
+
+
+if __name__ == "__main__":
+    unittest.main()

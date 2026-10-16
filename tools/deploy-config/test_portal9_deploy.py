@@ -419,7 +419,8 @@ class Wiring(Exits):
                 pd.main()
                 self.assertEqual(calls, ["build", "audit", "arc", "cmd"])
                 calls.clear()
-                _sys.argv = ["portal9-deploy", "safe-creation", "--rpc-url", "https://x"]
+                os.environ["ARC_RPC_URL"] = "https://x"  # AF-13: --rpc-url takes the alias
+                _sys.argv = ["portal9-deploy", "safe-creation", "--rpc-url", "arc"]
                 pd.main()
                 self.assertEqual(calls, ["build", "audit", "arc", "rpc https://x", "cmd"])
         finally:
@@ -453,6 +454,31 @@ class NoAsserts(Exits):
             self.refused(pd.write_bundle, "never-written", batch, ["one note"], want="1 notes for 2 transactions")
         finally:
             pd.DEPLOY = real
+
+    def test_AF_93_write_bundle_names_its_predicted_file(self):
+        """AF-93 (PRE_HANDOFF_DELTA §3 Low 5): every bundle file carries the sha256 of the predicted file it was built
+        from, inside `meta` (so the Transaction Builder's checksum covers it); verify_batch compares it."""
+        import hashlib
+        import tempfile
+        batch = {"chainId": "5042", "meta": {"name": "t", "description": "", "createdFromSafeAddress": "0x0"},
+                 "transactions": [{"to": "0x1", "value": "0", "data": "0x"}]}
+        d = tempfile.mkdtemp(prefix="af93-")
+        pred = os.path.join(d, "pred.json")
+        with open(pred, "w") as f:
+            f.write('{"line": {}}\n')
+        real = pd.DEPLOY, pd.PREDICTED
+        pd.DEPLOY, pd.PREDICTED = d, pred
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                pd.write_bundle("af93", batch, ["one note"])
+            with open(os.path.join(d, f"af93{pd.VARIANT}.json")) as f:
+                written = json.load(f)
+        finally:
+            pd.DEPLOY, pd.PREDICTED = real
+        with open(pred, "rb") as f:
+            want = hashlib.sha256(f.read()).hexdigest()
+        self.assertEqual(written["meta"]["portal9PredictedSha256"], want)
+        self.assertEqual(written["meta"]["checksum"], pd.tx_builder_checksum(written))
 
     def test_PHI1_no_assert_statement_gates_anything(self):
         import ast

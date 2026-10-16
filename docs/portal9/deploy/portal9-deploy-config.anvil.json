@@ -128,7 +128,8 @@
       "https://rpc.mainnet.arc.io",
       "https://rpc.drpc.mainnet.arc.io"
     ],
-    "methods": "eth_call, eth_getLogs, eth_getBlockByNumber, eth_getStorageAt, eth_chainId, eth_blockNumber (read-only)"
+    "methods": "eth_call, eth_getLogs, eth_getBlockByNumber, eth_getStorageAt, eth_chainId, eth_blockNumber (read-only)",
+    "paidNodeHosts": []
   },
   "policy": {
     "targetCostUsd": 10000,

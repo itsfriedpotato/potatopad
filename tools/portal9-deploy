@@ -421,8 +421,8 @@ def run(cmd, rpc=None):
               "--trezor", "--rpc-url", "--fork-url", "-f"}
     if banned.intersection(cmd):  # PH-I1: an explicit refusal (an assert vanishes under python3 -O)
         sys.exit(f"portal9-deploy: refusing: {cmd}")
-    if rpc:
-        cmd = [*cmd, "--rpc-url", rpc]
+    if rpc:  # AF-13: the alias (`arc`), never the URL, on forge's command line
+        cmd = [*cmd, "--rpc-url", rpc_mod.forge_rpc(rpc)]
     env = dict(os.environ)
     if not rpc:  # round 3: an "offline" forge run never forks whatever chain the shell's ETH_RPC_URL names
         for k in ("ETH_RPC_URL", "FOUNDRY_ETH_RPC_URL"):
@@ -553,6 +553,10 @@ def write_bundle(name, batch, notes):
     """The batch file (exactly the Transaction Builder schema, plus meta.checksum) and its sidecar notes `.md`."""
     if len(notes) != len(batch["transactions"]):  # PH-I1: else zip() would silently drop .md rows
         sys.exit(f"portal9-deploy: {name}: {len(notes)} notes for {len(batch['transactions'])} transactions")
+    # AF-93 (DR-D-24; PRE_HANDOFF_DELTA_2026-10-06 §3 Low 5): the batch names the predicted file it was built from;
+    # verify_batch refuses it against any other (a meta field: the Transaction Builder's checksum covers it).
+    with open(PREDICTED, "rb") as f:
+        batch["meta"]["portal9PredictedSha256"] = hashlib.sha256(f.read()).hexdigest()
     batch["meta"]["checksum"] = tx_builder_checksum(batch)
     path = os.path.join(DEPLOY, f"{name}{VARIANT}.json")
     write_json(path, batch)
@@ -819,27 +823,27 @@ def main():
     sub.add_parser("launchmath").set_defaults(f=cmd_launchmath)
     sub.add_parser("predict").set_defaults(f=cmd_predict)
     b = sub.add_parser("bundle")
-    b.add_argument("--rpc-url", help="read-only: also write the canary bundles from the deployed line (R17c)")
+    b.add_argument("--rpc-url", type=rpc_mod.rpc_arg, help="read-only: also write the canary bundles from the deployed line (R17c)")
     b.add_argument("--safe-nonce", type=int, help="with --rpc-url: the Safe's expected nonce() (IA-F3b; step 12.2: 3)")
     b.set_defaults(f=cmd_bundle)
     c = sub.add_parser("check")
-    c.add_argument("--rpc-url", required=True, help="read-only: the chain to check (forge script simulation)")
+    c.add_argument("--rpc-url", type=rpc_mod.rpc_arg, required=True, help="read-only: the chain to check (forge script simulation)")
     c.add_argument("--safe-nonce", type=int, required=True,
                    help="IA-F3b: the Safe transactions executed by now (runbook §5.3: 3 at step 10, 12 at step 12.11)")
     c.set_defaults(f=cmd_check)
     pw = sub.add_parser("prewire")
-    pw.add_argument("--rpc-url", required=True, help="read-only: after stage A, before stage B (R2-T-3)")
+    pw.add_argument("--rpc-url", type=rpc_mod.rpc_arg, required=True, help="read-only: after stage A, before stage B (R2-T-3)")
     pw.add_argument("--safe-nonce", type=int, help="RA-T-11: the Safe's expected nonce() (default 0: nothing executed "
                                                    "before stage B; plus every rejection the Safe executed, runbook §5.3)")
     pw.set_defaults(f=cmd_prewire)
     sc = sub.add_parser("safe-creation")
-    sc.add_argument("--rpc-url", required=True, help="read-only: the chain the Safe was created on")
+    sc.add_argument("--rpc-url", type=rpc_mod.rpc_arg, required=True, help="read-only: the chain the Safe was created on")
     sc.set_defaults(f=cmd_safe_creation)
     e = sub.add_parser("etherscan")
     e.add_argument("--verify", action="store_true")
     e.set_defaults(f=cmd_etherscan)
     el = sub.add_parser("etherscan-launch")
-    el.add_argument("--rpc-url", required=True, help="read-only: the chain the launch is on")
+    el.add_argument("--rpc-url", type=rpc_mod.rpc_arg, required=True, help="read-only: the chain the launch is on")
     el.add_argument("--token", required=True, nargs="+", type=address_arg, help="the launch's token address(es)")
     el.add_argument("--from-block", type=int,
                     help="first block of the Launched scan (default: the stage B broadcast record's first block)")

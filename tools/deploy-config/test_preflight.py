@@ -368,16 +368,30 @@ class PreHandoff(unittest.TestCase):
         self.assertFalse(has(p, "official Arc endpoint"), p)
         old = os.environ.get("ARC_RPC_URL")
         os.environ["ARC_RPC_URL"] = "https://paid.example/v2/SECRETKEY"
+        real_hosts = pf.rpc_mod.paid_hosts
         try:
+            pf.rpc_mod.paid_hosts = lambda path=None: {"paid.example"}  # AF-13: the config pins the paid node's host
             p = pf.live_problems(filled(), StubRpc(), "https://paid.example/v2/SECRETKEY", "https://rpc.mainnet.arc.io",
                                  version=lambda u: "", rpc2=STUB2)
-            self.assertFalse(has(p, "official Arc endpoint"), p)  # ARC_RPC_URL itself is allowed
+            self.assertFalse(has(p, "official Arc endpoint"), p)  # ARC_RPC_URL on a pinned host is allowed
+            pf.rpc_mod.paid_hosts = lambda path=None: set()
+            p = pf.live_problems(filled(), StubRpc(), "https://paid.example/v2/SECRETKEY", "https://rpc.mainnet.arc.io",
+                                 version=lambda u: "", rpc2=STUB2)
+            self.assertTrue(has(p, "is not ARC_RPC_URL or an official Arc endpoint"), p)  # AF-13: unpinned host
+            os.environ["ARC_RPC_URL"] = "https://arc.drpc.org/SECRET3"
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
-                self.assertEqual(pf.main(["--rpc-url", "https://arc.drpc.org/SECRET3"]), 1)
+                self.assertEqual(pf.main(["--rpc-url", "arc"]), 1)
             self.assertIn("--rpc-url (host arc.drpc.org) is not ARC_RPC_URL", out.getvalue())
             self.assertNotIn("SECRET3", out.getvalue())
+            err = io.StringIO()  # AF-13: a URL on the command line is refused by argparse, host only
+            with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as cm:
+                pf.main(["--rpc-url", "https://arc.drpc.org/SECRET3"])
+            self.assertEqual(cm.exception.code, 2)
+            self.assertIn("AF-13", err.getvalue())
+            self.assertNotIn("SECRET3", err.getvalue())
         finally:
+            pf.rpc_mod.paid_hosts = real_hosts
             if old is None:
                 os.environ.pop("ARC_RPC_URL", None)
             else:
