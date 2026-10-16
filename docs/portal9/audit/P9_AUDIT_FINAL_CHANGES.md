@@ -6,8 +6,8 @@ line. Read it as the final spec with the new and changed parts pulled to the fro
 everything that does not change. The per-run audit history stays in [`AUDIT_CHANGELOG.md`](AUDIT_CHANGELOG.md), and
 this file does not replace it.
 
-**Started:** 2026-10-15, by Argus (M). **Status:** open. The external audit and the rest of the review's test runs are
-still to come (§6), and the last update happens once they report.
+**Started:** 2026-10-15, by Argus (M). **Status:** open. `R2`'s test runs are complete (2026-10-15 22:22 UTC, §6); the external audit is still
+to come, and the last update happens once it reports.
 
 ## Contents
 
@@ -39,8 +39,10 @@ still to come (§6), and the last update happens once they report.
 - **`R2`**: "Portal 9 implementation review, round 2: what needs attention", by Andrew (lead researcher, Argus). It is
   dated 2026-10-14, its rulings are dated 2026-10-15, and it was read from its claude.ai page on 2026-10-15. Items are
   cited by their numbers: `R2 J1` … `R2 J9`, plus the build and test table (`R2 runs`).
-  - Its evidence files are not in this repo: `Portal 9/impl/review2/R2-1…R2-6`, the seven targeted tests in
-    `Portal 9/impl/review2/tests/`, and `OWNER_RULINGS_2026-10-08.md`. Row AF-47 asks Andrew for them.
+  - Its evidence files are not in this repo: `Portal 9/impl/review2/R2-1…R2-6`, the eight review tests in
+    `Portal 9/impl/review2/tests/`, `OWNER_RULINGS_2026-10-08.md`, the run logs
+    (`Portal 9/impl/review2/vps-logs-2026-10-15.tgz`, RPC URL redacted) and the Slither report
+    (`slither-0.11.6-curated-2026-10-15.json`). Row AF-47 asks Andrew for them.
 - **`RV1`**: [`inbox/PORTAL9_IMPL_REVIEW_DECISIONS_2026-10-08.md`](../inbox/PORTAL9_IMPL_REVIEW_DECISIONS_2026-10-08.md),
   the round-1 review as the repo holds it. According to `R2 J1`, this is the copy from before the walkthrough, with no
   rulings filled in.
@@ -66,6 +68,7 @@ still to come (§6), and the last update happens once they report.
 | **INPUT** | Needs a value from Potato, M or Andrew (an address, a file) | Only the parts that don't need the value |
 | **WAITING** | Waiting on the full audit (§6) | No |
 | **DONE** | Done, with the commit | — |
+| **CLOSED** | No change needed, with the evidence | — |
 
 ---
 
@@ -109,6 +112,7 @@ hand-off.
 
   (AF-30…AF-39)
 - **Build and CI.**
+  - The build is reproducible: `R2` rebuilt every predicted address byte for byte.
   - `make build` passes at the deploy head (two one-word test fixes).
   - The I-15 harness records the block-opening tick in every swapping action.
   - One green hosted run per job on a runner big enough for the build.
@@ -277,6 +281,8 @@ plain corrections with no decision in them; they are RULED under 2026-10-15 ruli
 | AF-15 | **The deploy's own tests** for AF-10…AF-14: the freshness gate refuses at 170,001 blocks and passes after an extension; no runbook command contains `http`. | `tools/deploy-config/test_*.py`, `test/` | from AF-10…AF-14 | RULED |
 | AF-16 | **Substituted Safe bundle (DR-D-39).** `verify_batch` accepts timing-dependent fields within (0, 2 × live seed] for `maxSeedQuote` and (0, 1.5 × $50 at the live price] for the dev-lock opening buy, so a substituted bundle inside those ranges passes → **proposed: tighten both to 1.10× the live value**, print the live values on the anchor sheet for the signers to compare out of band, and keep the 7-day deadline bound. Reason: the ranges exist for price movement between building and signing, and a few minutes of drift rarely exceeds 10%; if it does, AF-12's rebuild covers it. | `tools/deploy-config/verify_batch.py`, DR-D-39 | `R2 J7` | PROPOSED |
 
+| AF-17 | **Rehearsal script on Linux.** `tools/portal9-rehearsal` assumes macOS's `TMPDIR` (unset on Linux, so `R2`'s first run stopped at stage A), and a second run in the same checkout refuses until the previous Safe-state file is removed → **default `TMPDIR` when unset, and a `--fresh` flag (or a clear refusal message naming the file)** so a re-run works. | `tools/portal9-rehearsal` | `R2 runs` (2026-10-15) | RULED (fix; I9 tooling) |
+
 ### 4.3 Keeper (`R2 J5`; `f2c99fbc`)
 
 | ID | Current → final | Files | Source | Status |
@@ -316,10 +322,11 @@ plain corrections with no decision in them; they are RULED under 2026-10-15 ruli
 | AF-42 | **Zap handler.** It's real, but nothing asserts it ran → **assert a non-zero Zap call count** at the end of each invariant run. | full-line invariant suite | `R2 J7` | RULED (fix; I12) |
 | AF-43 | **Round-1 review tests.** The F1 band test is missing, and so is the 10:90 fairness case → **add both.** Three are moot after the lane removal and four have equivalents; record that mapping in `AUDIT_TEST_INDEX.md`. | `test/`, `docs/portal9/audit/AUDIT_TEST_INDEX.md` | `R2 J7` | RULED (I12) |
 | AF-44 | **Requirement coverage.** `check-reqs --strict` passes 119/119, but one citation per requirement is enough, so amended rows pass on old tests, and the `correctDexFactoryKind` tests don't cite R-LC-3 → **proposed: a requirement amended in v2.29 or later must be cited by at least one test dated at or after its amendment**, and the `correctDexFactoryKind` tests cite R-LC-3. Reason: this closes the "amended row passes on an old test" gap without re-citing every test. | `tools/check-reqs`, tests | `R2 J7` | PROPOSED |
-| AF-45 | **Vault gas.** The "worst" figures in `PORTAL9_VESTING_VAULT.md` §8.2 are warm measurements, and the true maximum is probably the cold 50% case → **measure the cold case** and relabel §8.2 (worst = cold). | vault gas test, vault doc §8.2 | `R2 J7`, `J9` | RULED (fix) · `R2`'s own cold-gas run is still going (§6) |
+| AF-45 | **Vault gas.** `R2 J7` called the "worst" figures in `PORTAL9_VESTING_VAULT.md` §8.2 warm. **`R2`'s cold run (2026-10-15) measured every call isolated: worst case 13,144,669 (100% lock) and 13,124,891 (50% lock), "the hand-off's figures exactly"; the caveat is withdrawn.** → **No change**; §8.2 stands. | — | `R2 J7`, `R2 runs` | **CLOSED** (no change needed; `R2`, 2026-10-15) |
 | AF-46 | **CI and reproducibility.** There's been no green hosted run since 2026-10-06; the 856-test figure is a local per-file run (which doesn't deny warnings); standard JSON is unpublished. The build needs 31.5 GB resident plus about 19 GB swap and 1 h 45 min single-threaded (round 1: 53 min, 23.5 GB), so no hosted 16 GB runner can build it → **one green hosted run per job at the deploy head; standard JSON for the deploy commit published with the release.** The runner is **M's decision** (a spend): a self-hosted runner or a large hosted runner of at least 64 GB. | `.github/workflows`, `contracts-portal9/Makefile` (`stdjson`) | `R2 J7`; RV1 I12 | RULED (I12) · runner: **INPUT** (M) |
-| AF-47 | **`R2`'s targeted tests.** Seven files in `Portal 9/impl/review2/tests/` (vault adversarial, dev-lock portal, wire vault slot, deploy freshness, two-hop gas sweep, Zap sell band, I-15 replay) → **ask Andrew for them, and commit them as regressions** (each with the outcome `R2` reports). Ask for the evidence files R2-1…R2-6 too. | `test/review2/` (new) | `R2 runs` | **INPUT** (Andrew) |
+| AF-47 | **`R2`'s targeted tests.** Seven named in `R2 runs` (vault adversarial, dev-lock portal, wire vault slot, deploy freshness, two-hop gas sweep, Zap sell band, I-15 replay); the updated page says **"the eight review tests"** are in `Portal 9/impl/review2/tests/`, so one is unnamed → **ask Andrew for all eight, and commit them as regressions** (each with the outcome `R2` reports). Ask for the evidence files R2-1…R2-6, the run logs and the Slither report too. | `test/review2/` (new) | `R2 runs` | **INPUT** (Andrew) |
 | AF-48 | **Audit record.** 64 round-2 and re-audit findings are all "Fixed-pending-verify" (all fixed except RA-C-1, accepted), and the re-audit's own fix commit `618640bb` was never reviewed → **WAITING:** the full audit verifies or reopens each, and reviews `618640bb`; the statuses then move in `AUDIT_CHANGELOG.md`. | `docs/portal9/audit/AUDIT_CHANGELOG.md` | `R2 J7` | WAITING |
+| AF-49 | **Slither reentrancy coverage.** Slither 0.11.6's reentrancy analysis exceeds Python's recursion limit on this code base, so its reentrancy detectors did not run; `R2`'s curated run (28 other detectors, 533 contracts) gave 125 results, none a real defect (`R2 runs`) → **proposed: run the reentrancy detectors alone with a raised recursion limit (or per contract on `src/`), and if they still can't run, state the gap in `AUDIT_PACKAGE_DRAFT.md` for the external auditor.** Reason: reentrancy is the one class the static pass skipped; the vault's guard is covered by tests (`R2`'s vault adversarial test: "re-entrant deposit stopped only by the guard"). | `docs/portal9/audit/AUDIT_PACKAGE_DRAFT.md` | `R2 runs` | PROPOSED |
 
 ### 4.6 Contract Lows (`R2 J8`; each is the dev team's decision, recorded with a reason; no `src/` change)
 
@@ -346,7 +353,7 @@ Nothing to do.
 | AF-76 | **I11 takeovers:** spec R-CTO-3 and §3 say identity launches cannot be taken over. | spec v2.31 | RULED |
 | AF-77 | **I11 forfeits:** recorded as an open reporting item: "Fix later: the DefiLlama adapter labels forfeits as dividends; on chain they go to the platform." DR-S-24 updated. | register DR-S-24, spec §15 | RULED |
 | AF-78 | **§0.22 I8c** is called both MOOT (line 761) and "Still OPEN (M)" (line 773) → MOOT (M, 2026-10-12; DR-C-87), and the OPEN clause is struck. | spec v2.31 | RULED |
-| AF-79 | **Vault doc (`handoff/PORTAL9_VESTING_VAULT.md`):** §3.1 line 347 "the last tranche carries all the rounding dust" → each tranche is the floor or the ceiling of `amount / count`, and the releases sum exactly to `amount` (tranche 4 also carries one unit in the worked example); §5.2 "never a locked wei" → true except for double-entry-point tokens (AF-62); the surplus list gains rebase and reflection yield (AF-63); §8.2 "worst" → cold figures (AF-45). | vault doc | RULED |
+| AF-79 | **Vault doc (`handoff/PORTAL9_VESTING_VAULT.md`):** §3.1 line 347 "the last tranche carries all the rounding dust" → each tranche is the floor or the ceiling of `amount / count`, and the releases sum exactly to `amount` (tranche 4 also carries one unit in the worked example); §5.2 "never a locked wei" → true except for double-entry-point tokens (AF-62); the surplus list gains rebase and reflection yield (AF-63). (§8.2 stands: AF-45 closed.) | vault doc | RULED |
 | AF-80 | **Spec v2.31.** A new `ARGUS_PORTAL9_PRD_FINAL_v2.31_<date>.md` with §0.23 "Audit final changes", which links each row of this file it applies. v2.30 stays as written. | `docs/portal9/` | RULED |
 | AF-81 | **Hand-off docs refreshed** for every row above, and the scope doc's §2.2 line 187 ("the docs-only correction commit … is local": `cfd928f6` is pushed). | `docs/portal9/handoff/*.md` | RULED |
 | AF-82 | **Register entries** for every RULED and CONFIRMED row that changes a decision: new IDs continue from DR-C-95, DR-D-41, DR-K-16, DR-S-33 and DR-OPS-36. | register | RULED |
@@ -376,16 +383,16 @@ reason." Each becomes a register entry once CONFIRMED.
 
 The rows here change only when Potato's team (Andrew) and the external audit report.
 
-**Still running when `R2` was published** (`R2 runs`):
+**`R2`'s remaining runs, completed 2026-10-15 22:22 UTC** (`R2 runs`):
 
-| Run | What it settles | Result |
+| Run | Result | Rows it changes |
 |---|---|---|
-| Predicted-address reproducibility check | That the CREATE2 predictions rebuild byte for byte | — |
-| ci-profile fuzz of the non-fork suite | Fuzz depth beyond the default profile | — |
-| Cold gas for the dev lock | AF-45's cold figure | — |
-| Full anvil rehearsal | AF-90's gate; AF-10…AF-12 once they land | — |
-| Mutation testing on the vault and lane targets | That the vault and lane tests kill their mutants | — |
-| Slither 0.11.6 | Static findings | — |
+| Predicted addresses, recomputed from `R2`'s build (the rehearsal's predict step) | Identical to the committed `portal9-predicted-addresses.anvil.json` for all 17 line contracts and the Portal: the bytecode `R2` built is byte for byte the team's | None (confirms the build is reproducible) |
+| ci-profile fuzz, non-fork suite (fuzz 5,000) | 68 suites, 659 of 660 pass; the one failure is the I-15 harness artefact | AF-41 |
+| Cold gas, dev-lock launch, every call isolated | Worst case 13,144,669 (100% lock), 13,124,891 (50%): the hand-off's figures exactly; "warm" caveat withdrawn | AF-45 closed; AF-79 narrowed |
+| Mutation testing, every list the hand-off cites | 0 survivors: vault 57 of 57 (1 equivalent), dev lock 16 of 16, canary dev lock 12 of 12, executor 31 of 31, bond reserve 2 of 2, the two vault-handler lists 1 of 1 each; matches the team's record | None |
+| Full deploy rehearsal, local Arc fork at block 23,926,200 (`tools/portal9-rehearsal all`, canary crank via the forge script) | All 23 steps pass. USDC stand-in; stand-in Safe created and verified (canonical factory, no setup delegatecall, 2 owners, threshold 2); stage A 16 transactions, 35,569,391 gas; stage B 9 transactions, 5,589,369 gas; bundles 1 and 2; signer set; checker; nine canary launches, 76,575,723 gas, including the EURC dev lock (lock id 1, about 9.418 million tokens, first unlock one day later); five trade rounds; the planted-lock check; convergence 9 of 9; cranks 9 of 9, 7,621,646 gas; claims; dry-runs; the final unpause. Safe nonce 15 at the end, as the hand-off records | AF-17 (two script fixes); supports AF-90. It used the USDC stand-in, so it does not test AF-10's mainnet case |
+| Slither 0.11.6 | Reentrancy detectors could not run (recursion limit). Curated run of 28 detectors over 533 contracts: 125 results, none a real defect. The four "High" items: three mappings reported as uninitialised (mappings never are) and the Zap's `transferFrom` from payer (the Zap itself or the caller; verified in round 1). Mediums: intentional strict equalities, the two tick-spacing floor/ceiling helpers, and the `tx.origin` snipe list already in the risk list. The rest are Lows and Informational (timestamps, shadowed locals, unchecked returns on view probes) | AF-49 |
 
 **From the full audit:**
 
@@ -409,7 +416,7 @@ submodules):
 | `audit-index --strict` | 730 references, 0 misses |
 | Tool unit tests | eventscan 61, crank replay 6, check-reqs 13 pass; deploy-config 250 pass, 6 errors from the Windows shell and encoding |
 | `make mutate-check` | 40 lists, 448 mutants, all valid |
-| `R2`'s seven targeted tests | As in AF-47. One reviewer expectation was refuted: a 1-wei opening buy reverts inside the pool before the vault, so `locked == 0` can't be reached through the Portal |
+| `R2`'s targeted tests | As in AF-47. One reviewer expectation was refuted: a 1-wei opening buy reverts inside the pool before the vault, so `locked == 0` can't be reached through the Portal |
 
 ---
 
@@ -436,3 +443,4 @@ the code runs follow once this file holds the whole scope.
 |---|---|
 | 2026-10-15 | Started from `R2` (Andrew's round-2 review) and M's rulings of 2026-10-15; M's request: "take everything that he suggested (within reason)", "no changes [to src/] unless needed". D-1 (bond refresh) reopened at M's request. |
 | 2026-10-15 | M: hold the code runs until the full audit is in and this file holds the whole scope (§7). |
+| 2026-10-16 | `R2` updated with its remaining six runs (2026-10-15 22:22 UTC): §6 filled; AF-45 closed (cold gas matches the hand-off); AF-79 narrowed; AF-17 (rehearsal script) and AF-49 (Slither reentrancy gap) added; AF-47 now eight tests plus logs and the Slither report. No new findings or rulings on the page; J3 there still reads "refresh off" (D-1 stays OPEN). |
