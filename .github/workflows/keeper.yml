@@ -105,14 +105,24 @@ jobs:
           dockerfile=$(sed -n 's/^dockerfilePath = "\(.*\)"$/\1/p' railway.toml)
           test "$dockerfile" = "deploy/Dockerfile.railway"
           docker build --file "$dockerfile" --tag "$IMAGE" .
+      # AF-24: handoff-check also requires disclosure D-1's five operating conditions (a valid webhook, the P9 module
+      # on with its deployment params and monitor policy, a Portal 8 source). Synthetic addresses, mirroring
+      # keeper/test/handoff-check.test.ts; the webhook is never called (handoff-check is offline, --network none).
       - name: Write a synthetic SEND=0 host config (no keys, no secrets)
         run: |
           cfg="$RUNNER_TEMP/keeper-config"
           mkdir -p "$cfg/modules"
+          a() { printf '0x%040x' "$1"; }
           head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$cfg/api-token"
           printf '%s' '{"send":false,"modules":{"p6p7":false,"p9":false,"ops":false}}' > "$cfg/send.json"
-          printf '%s' '{"apiTokenFile":"/config/api-token","port":8787,"wallets":[],"sendControlFile":"/config/send.json"}' > "$cfg/operations.json"
+          printf '%s' '{"kind":"telegram","url":"https://api.telegram.org/bot1:synthetic/sendMessage","chatId":"-100123"}' > "$cfg/webhook.json"
+          printf '{"apiTokenFile":"/config/api-token","port":8787,"wallets":[{"address":"%s","role":"crank","gasFloorWei":"0"}],"sendControlFile":"/config/send.json","webhookFile":"/config/webhook.json","p9MonitorFile":"/config/p9-monitor.json"}' "$(a 768)" > "$cfg/operations.json"
+          printf '{"identityClaims":"%s","deploymentBlock":"10","identityLargeRaw":{"%s":"100"},"routerPendingRaw":{"%s":"50"},"maxTxAgeMs":1000,"maxPassAgeMs":2000,"identityPollMs":10000,"identityHeadLookbackBlocks":"10","readers":{"%s":{"mode":"v3"}},"priceFactories":[{"factory":"%s","kind":"v3","tiers":[3000]}]}' \
+            "$(a 32)" "$(a 5)" "$(a 5)" "$(a 96)" "$(a 128)" > "$cfg/p9-monitor.json"
           printf 'mode: MONITOR\nsend: false\nparams: {}\n' > "$cfg/modules/p6p7.yaml"
+          printf 'mode: MONITOR\nsend: false\nparams:\n  portal: "%s"\n  executor: "%s"\n  router: "%s"\n  creatorRegistry: "%s"\n  desk: "%s"\n  lineControl: "%s"\n  quoteRegistry: "%s"\n  deploymentBlock: "10"\n  floorRaw:\n    "%s": "1"\n' \
+            "$(a 256)" "$(a 257)" "$(a 258)" "$(a 259)" "$(a 260)" "$(a 261)" "$(a 262)" "$(a 5)" > "$cfg/modules/p9.yaml"
+          printf 'mode: OFF\nsend: false\nparams:\n  portal: "%s"\n  fromBlock: 1\n' "$(a 512)" > "$cfg/modules/p8.yaml"
           chmod -R a+rX "$cfg"
           docker volume create "$VOLUME"
       # One argument list for every run below: read-only root, no network, throwaway state volume.
@@ -128,7 +138,7 @@ jobs:
           }
           out=$(run --env KEEPER_SEND=0)
           echo "$out"
-          test "$out" = '{"chainId":5042,"endpoints":1,"modules":["p6p7"],"wallets":{"crank":0,"holder":0,"hub":0},"send":false}'
+          test "$out" = '{"chainId":5042,"endpoints":1,"modules":["p6p7","p9"],"wallets":{"crank":1,"holder":0,"hub":0},"send":false}'
           # The gate is live inside the image: the same config with SEND=1 must be refused BY THE
           # CHECK (its own failure line), not by docker or a missing file. The line names no cause
           # (it never echoes config); the only difference from the passing run above is KEEPER_SEND.

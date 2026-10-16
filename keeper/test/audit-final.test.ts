@@ -12,8 +12,8 @@ import { SendControl, HOLDER_P9_GATE_ALERT } from '../src/core/supervisor/send-c
 import { checkHolderP9Gate, holderGate } from '../src/modules/holders/control.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-// A host under .invalid never resolves (RFC 2606): a startup delivery attempt fails at once, nothing leaves the machine.
-const BOT = 'https://example.invalid/bot123:SECRET/sendMessage';
+// Loopback port 9 refuses: a startup delivery attempt fails at once and nothing leaves the machine.
+const BOT = 'https://127.0.0.1:9/bot123:SECRET/sendMessage';
 const dir = (tag: string) => mkdtempSync(join(tmpdir(), `keeper-af-${tag}-`));
 const firing = (store: Store, key: string) => store.db.get<{ severity: string; payload: string }>("SELECT severity,payload FROM alerts WHERE key=? AND state='firing'", key);
 
@@ -99,4 +99,23 @@ test('AF-22: the crank and the holder process refuse to start on the combination
             store.close();
         } finally { rmSync(h.d, { recursive: true, force: true }); }
     }
+});
+
+// ---------------------------------------------------------------- AF-24
+
+test('AF-24: a monitor-only crank (KEEPER_SEND=0, modules MONITOR) refuses to start without a webhook, and with an invalid one', () => {
+    const h = host({ send: false, modules: { p6p7: false, p9: false, ops: false } });
+    try {
+        const ops = join(h.d, 'operations.json'), base = { apiTokenFile: join(h.d, 'api-token'), port: 8787, wallets: [], sendControlFile: join(h.d, 'send.json') };
+        writeFileSync(ops, JSON.stringify(base));
+        const refused = h.run('crank.ts');
+        assert.notEqual(refused.status, 0);
+        assert.match(refused.stderr, /every keeper mode requires an alert channel \(AF-24\)/);
+        // An invalid webhook is refused too (H-1), naming the field and never the token.
+        writeFileSync(join(h.d, 'webhook.json'), JSON.stringify({ kind: 'telegram', url: BOT }));
+        writeFileSync(ops, JSON.stringify({ ...base, webhookFile: join(h.d, 'webhook.json') }));
+        const invalid = h.run('crank.ts');
+        assert.match(invalid.stderr, /telegram requires chatId/);
+        assert.ok(!invalid.stderr.includes('SECRET'));
+    } finally { rmSync(h.d, { recursive: true, force: true }); }
 });

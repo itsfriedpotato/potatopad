@@ -5,6 +5,12 @@ import { fileURLToPath } from "node:url";
 import { loadConfig } from "../src/core/config/index.ts";
 import { OperatorConfigError, operationsConfig, webhook } from "../src/core/supervisor/config.ts";
 import { childEnvironment } from "../src/core/supervisor/environment.ts";
+import { Store } from "../src/core/store/index.ts";
+import { createP9Runtime } from "../src/modules/p9/runtime.ts";
+import { createP9MonitorRuntime } from "../src/modules/p9/monitor-runtime.ts";
+import { p8Config } from "../src/modules/p8/config.ts";
+import type { KeeperConfig } from "../src/core/config/index.ts";
+import type { OperationsConfig } from "../src/core/supervisor/config.ts";
 import { helpRequested } from "./help.ts";
 
 export const HELP = `Usage:
@@ -14,7 +20,15 @@ export const HELP = `Usage:
 Offline gate for the first SEND=0 start (HANDOFF step 3). Reads the keeper config exactly as the crank
 would and checks that every configured file exists and is a regular file; validates the webhook file
 (Telegram needs a well-formed chatId, H-1). Makes no RPC call, opens no key or password file, writes
-nothing. It does NOT test what UID 1000 can read (the bootstrap-mode log does; HANDOFF step 0).
+nothing.
+It also requires the five operating conditions under which disclosure D-1's "Argus monitors Arc for
+protocol-fee changes on Portal 9 and Portal 8 pools" holds (AF-24), and fails naming each one missing:
+  1. webhook        a valid alert webhook (webhookFile; every keeper mode refuses to start without one)
+  2. p9-module-on   the P9 module runs (p9.yaml mode MONITOR or CRANK): the C9 watch runs in the P9 monitor
+  3. p9-deployment  p9.yaml params bind the Portal 9 deployment (portal, the line addresses, deploymentBlock)
+  4. p9-monitor     p9MonitorFile is set and is a valid P9 monitor policy (it builds the monitor C9 runs in)
+  5. p8-source      p8.yaml (any mode, OFF included) with params.portal and params.fromBlock, so Portal 8
+                    pools are discovered for the watch It does NOT test what UID 1000 can read (the bootstrap-mode log does; HANDOFF step 0).
 It refuses KEEPER_SEND=1 and any send switch that is true, by design. It ignores KEEPER_BOOTSTRAP, so it
 also runs from a bootstrap-mode shell.
 
@@ -30,6 +44,50 @@ Exit codes:
   1  "handoff check failed: <ErrorName>; inspect host config locally" on stderr. Only an
      OperatorConfigError (e.g. the webhook file) adds its message, which names no path, URL or secret.
 `;
+
+/** AF-24: the five operating conditions under which disclosure D-1's last sentence holds, in order. */
+export const D1_CONDITIONS = ["webhook", "p9-module-on", "p9-deployment", "p9-monitor", "p8-source"] as const;
+/**
+ * AF-24 (R2 J5): which of disclosure D-1's five operating conditions this config lacks (empty when all hold). Offline:
+ * the P9 runtime and monitor are built against a stub RPC and a throwaway in-memory store, exactly as the crank parses
+ * them, and nothing is called. Each reason is fixed text or a validator message, never a path, URL or file content.
+ */
+export function missingD1Conditions(cfg: Pick<KeeperConfig, "modules">, ops: OperationsConfig): string[] {
+  const missing: string[] = [];
+  const why = (error: unknown) => error instanceof SyntaxError ? "not valid JSON" : error instanceof Error ? error.message : "invalid";
+  if (!ops.webhookFile) missing.push("webhook: operations.json has no webhookFile");
+  else {
+    try { regularFile(ops.webhookFile, "webhook"); webhook(ops); }
+    catch (error) { missing.push(`webhook: ${error instanceof OperatorConfigError ? error.message : "the webhook file cannot be read"}`); }
+  }
+  const p9 = cfg.modules.p9;
+  if (!p9 || p9.mode === "OFF") missing.push("p9-module-on: p9.yaml is absent or mode OFF, so the C9 watch does not run");
+  const store = Store.open(":memory:");
+  try {
+    let runtime: ReturnType<typeof createP9Runtime> | undefined;
+    try {
+      if (!p9) throw Error("no p9.yaml");
+      runtime = createP9Runtime({ rpc: { async request<T>(): Promise<T> { throw Error("offline"); } }, store, params: p9.params, wallets: ops.wallets.map(w => w.address.toLowerCase() as `0x${string}`), maxGas: 1n });
+    } catch (error) { missing.push(`p9-deployment: ${why(error)}`); }
+    if (!ops.p9MonitorFile) missing.push("p9-monitor: operations.json has no p9MonitorFile");
+    else {
+      try {
+        regularFile(ops.p9MonitorFile, "Portal 9 monitor");
+        const policy: unknown = JSON.parse(readFileSync(ops.p9MonitorFile, "utf8"));
+        // Validated against the P9 module when it builds; the monitor's own shape is checked either way.
+        if (runtime) createP9MonitorRuntime(runtime.module, policy);
+        else if (!policy || typeof policy !== "object" || Array.isArray(policy)) throw Error("monitor object required");
+      } catch (error) { missing.push(`p9-monitor: ${why(error)}`); }
+    }
+  } finally { store.close(); }
+  const p8 = cfg.modules.p8;
+  if (!p8) missing.push("p8-source: no p8.yaml, so Portal 8 pools are not discovered (mode OFF is enough)");
+  else {
+    try { p8Config(p8.params); }
+    catch (error) { missing.push(`p8-source: ${why(error)}`); }
+  }
+  return missing;
+}
 
 function regularFile(path: string, label: string): number {
   const stat = statSync(path);
@@ -82,6 +140,9 @@ export function checkHandoff(input: NodeJS.ProcessEnv): { chainId: number; endpo
     ...(holderEnv.KEEPER_KEYSTORES ?? "").split(/[,\n]/).filter(Boolean).map(p => [p, "holder keystore"])] as const) {
     if (path) regularFile(path, label);
   }
+  // AF-24: the hand-off fails unless every condition D-1's last sentence rests on holds.
+  const missing = missingD1Conditions(cfg, ops);
+  if (missing.length) throw new OperatorConfigError(`disclosure D-1 conditions missing (${missing.length} of ${D1_CONDITIONS.length}): ${missing.join("; ")}`);
   const wallets = {crank: 0, holder: 0, hub: 0};
   for (const wallet of ops.wallets) wallets[wallet.role]++;
   return {chainId: cfg.chainId, endpoints: cfg.rpc.endpoints.length,

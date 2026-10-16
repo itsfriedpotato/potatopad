@@ -82,7 +82,8 @@ test("H-1: the webhook file is refused by webhook() (crank startup) and by hando
     assert.match(bad.stderr, /webhook file is not valid JSON/);
     assert.ok(!bad.stderr.includes("SECRET"), "a JSON syntax error must not quote the bot token");
     writeFileSync(hook, JSON.stringify({ kind: "telegram", url: BOT, chatId: "-100123" }));
-    assert.equal(checkHandoff(env).send, false);
+    // The webhook now passes; this layout lacks the rest of disclosure D-1's conditions (AF-24, handoff-check.test.ts).
+    assert.throws(() => checkHandoff(env), (e: Error) => /disclosure D-1 conditions missing/.test(e.message) && !/webhook:/.test(e.message));
     // The crank itself: same refusal at startup, before any RPC call.
     writeFileSync(hook, JSON.stringify({ kind: "telegram", url: BOT, chatId: "" }));
     const refused = spawnSync(process.execPath, [join(root, "src/processes/crank.ts")], { env: { ...env, PATH: process.env.PATH }, encoding: "utf8", timeout: 30_000 });

@@ -99,9 +99,11 @@ try {
         if (hook) await deliverAlerts(store, hook).catch(error => log.warn("startup alert delivery failed", { error: alertText(error) }));
         throw new Error("refused: holder policy p9 true with send.json holders off (AF-22, alert holder-p9-gate-off)");
     }
-    // G-8: a sending crank with no alert channel would sign with every critical alert going nowhere.
-    if (cfg.send && !hook)
-        throw new Error("sending requires an alert channel: set webhookFile in operations.json");
+    // G-8, widened by AF-24 (R2 J5): every mode needs a valid alert channel, a monitor-only crank (KEEPER_SEND=0,
+    // modules MONITOR) included: its alerts are its only output, and disclosure D-1 promises that Argus monitors.
+    // webhook() above has already refused an invalid file (H-1); this refuses a missing one.
+    if (!hook)
+        throw new Error("every keeper mode requires an alert channel (AF-24): set webhookFile in operations.json");
     await rpc.start();
     if (controller.signal.aborted)
         throw new Error("startup stopped");
