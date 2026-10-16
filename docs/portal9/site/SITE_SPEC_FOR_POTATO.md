@@ -338,9 +338,19 @@ beneficiary's locks and Release, and (d) "lock tokens" for any token. §2.5 adds
    needs an existing lock id and answers 0 for an unknown one (R-VV-9), so before the launch there is nothing to call
    it on. After the launch, use `vestedAt` on the real id (§2.2).
 3. The amount shown is an **estimate**. The output is known only at inclusion. Lower bound:
-   `floor(minTokensOut × lockBps / 10,000)`; estimate: the same with the simulated output (DR-S-16). PR #144 defaults
-   `minTokensOut` to 0 (DR-S-27, Funds L2). With a lock on, that lower bound means nothing, so the form should require
-   a real `minTokensOut`. **OPEN (Potato)**: no ruling.
+   `floor(minTokensOut × lockBps / 10,000)`; estimate: the same with the simulated output (DR-S-16).
+   **`minTokensOut` is never 0** (AF-36, CONFIRMED by M 2026-10-16; DR-S-27 Funds L2 fixed, AF-95). The opening buy's
+   `minTokensOut` is its quote less the site's slippage, **with or without a dev lock**: `floor(quote × (10,000 −
+   slippageBps) / 10,000)`, the trade panel's rule and setting (0.1–10%, default 1%, DR-S-17; `[SITE]
+   ark-web/lib/portal9Trade.ts:52-54`, `:278`). A zero minimum on a creator's own opening buy is a free sandwich. PR
+   #144 defaults it to "0" (`[SITE] ark-web/app/create/portal9/Portal9LaunchForm.tsx:80`).
+   - **The quote** is the opening buy's output in a simulation of the same launch at the current block, taken before
+     the typed-data signature, because `minTokensOut` is signed inside `p` (§1.2). One way: an `eth_call` of the plain
+     `launch(p)` (`e1fac943:src/ArgusV6Portal.sol:184`, which pulls by `transferFrom`) from the creator, with
+     `minTokensOut = 0` and state overrides for the quote balance and allowance, reading `OpeningBuy.tokensOut`. The
+     method is the port's (**OPEN: Potato**); the rule is not.
+   - Re-quote whenever the seed, the opening buy or the taxes change. The bond check and `minTokensOut` both run on
+     the **full** output (§1.2 step 1), so the lock share does not change the minimum.
 4. Pre-check `locked ≥ count` on the estimate. Otherwise the vault reverts `AmountBelowCount`, or `NothingReceived` at
    0 (R-VV-2).
 5. Show both parts: "locked for {beneficiary}: X" and "liquid to {beneficiary}: out − X".
@@ -651,15 +661,25 @@ independent signing services** (AF-34 (c)). The signer arrangement is settled: t
 
 ### 3.6 DR-S-27: residual site Lows (Appendix B.5)
 
-Builder-logged, not shown to M one by one. They carry over as known issues:
-- the opening-buy `minTokensOut` defaults to 0 (Funds L2; with a dev lock, see §2.1 item 3);
+Builder-logged, not shown to M one by one. **Four are now fixed in the port, not inherited** (AF-95, CONFIRMED by M
+2026-10-16: "the site is Potato's port, so it starts clean rather than inheriting known Lows"):
+- **The opening buy's minimum** (Funds L2): `minTokensOut` = its quote less the site's slippage, with or without a dev
+  lock (§2.1 item 3; AF-36).
+- **CSP without `'unsafe-inline'`**: `script-src` uses a per-response nonce (`'nonce-…'`) and no `'unsafe-inline'`. PR #144 keeps `'unsafe-inline'` because of its inline scripts and
+  says a nonce "would force every page dynamic" (`[SITE] ark-web/next.config.js:3-8`, `:18`). The port accepts that
+  cost.
+- **HSTS on**: every response carries `Strict-Transport-Security` (its `max-age` is the port's choice).
+  PR #144 sets none (`[SITE] ark-web/next.config.js`, no such header).
+- **The unwired WalletConnect dependency removed**: `@rainbow-me/rainbowkit` and `wagmi` (`[SITE]
+  ark-web/package.json:23`, `:30`) are unwired (wallets are injected, `next.config.js:9-10`), and they carry the `ws`
+  that `npm audit` reports as High. The port does not install them, and its `npm audit` shows no High.
+
+These carry over as known issues:
 - USDC trades reserve no gas (L3);
 - the creator signs an opaque digest (I1; resolved by DR-S-21's preview);
-- public index routes have no rate limit (API-L3);
-- CSP `script-src 'unsafe-inline'`, and no HSTS;
-- `npm audit` reports 1 High (`ws` under the unwired WalletConnect).
+- public index routes have no rate limit (API-L3).
 
-Potato's own audit of the port decides which of them apply there (**OPEN: Potato**).
+Potato's own audit of the port decides which of these three apply there (**OPEN: Potato**).
 
 ### 3.7 DR-OPS-27: supervisor and Railway defaults (Appendix B.5)
 
