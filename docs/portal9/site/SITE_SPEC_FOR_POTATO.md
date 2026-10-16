@@ -640,7 +640,7 @@ What it must do (spec §8.5: the official RPC's limits are 10,000 blocks and 20,
   must follow the same rule (AF-34's keeper half; not on this branch).
 
 The rules (an external poller reads `GET /api/portal9/claims/anomalies` behind a bearer token of ≥ 32 characters,
-DR-S-12):
+DR-S-12, that gates this JSON only: §3.7, AF-97):
 
 | Rule | Severity | Fires when |
 |---|---|---|
@@ -732,12 +732,29 @@ These are builder defaults:
 - run timeout 600 s; shutdown grace 10 s; 100 pages per pass;
 - a malformed indexer setting starts the site alone and reports `configError`;
 - Railway's healthcheck stays `/`;
-- `GET /api/portal9/service-health` uses the same `PORTAL9_CLAIM_MONITOR_TOKEN` bearer and returns 200 only when every
-  index is healthy;
+- `GET /api/portal9/service-health` returns 200 only when every index is healthy (its bearer: below);
 - `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=15`.
 
 They apply only if the port keeps the in-process indexer design (DR-OPS-26). **Alert on the health route**:
 otherwise the indexes can stop silently (the DR-OPS-27 risk).
+
+**Three bearer tokens, one per surface** (AF-97, CONFIRMED by M 2026-10-16; DR-OPS-27 amended). In PR #144 one token,
+`PORTAL9_CLAIM_MONITOR_TOKEN`, gates the anomalies JSON, the operator page and service health, so one leaked token
+exposes all three (`[SITE] ark-web/app/api/portal9/service-health/route.ts:10-16`; `lib/portal9ClaimApi.ts`;
+`app/portal9/claims/monitor/page.tsx`). In the port:
+
+| Surface | Access |
+|---|---|
+| The anomalies JSON (`GET /api/portal9/claims/anomalies`, §3.3) | its own bearer token, ≥ 32 characters (DR-S-12) |
+| The operator page (the claim-monitor page) | a second, different token |
+| Service health (`GET /api/portal9/service-health`) | a third, different token for the detailed answer. **It may be public with no detail**: unauthenticated, it returns only the status code (200 or 503) and no body that names an index, a block, an error or a config value |
+
+The three are distinct secrets, none derived from another, each rotated on its own (the variable names are the
+port's). Two more surfaces sit behind the same token in PR #144 and AF-97 does not name them: the debug route
+`GET /api/portal9/caller-key` (DR-OPS-29: "the operator bearer (the claim monitor token)", `[SITE]
+ark-web/app/api/portal9/caller-key/route.ts:9`) and the CTO monitor's JSON (DR-S-23; `[SITE]
+ark-web/tools/portal9-cto-monitor/README.md:10`).
+Which token each takes is **OPEN (M)** (§6.2 O17); neither may fall back to one of the three above by default.
 
 ### 3.8 The product name is "Argus" (AF-33, S3)
 
