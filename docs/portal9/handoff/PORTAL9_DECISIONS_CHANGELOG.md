@@ -1,14 +1,17 @@
 # Portal 9: decisions change log
 
 Every decision taken while Portal 9 was built, in one place, grouped by area and in date order. It is written for
-Potato's dev team and their external auditor. It restates `docs/portal9/DECISIONS_REGISTER.md` (all 221 entries and
+Potato's dev team and their external auditor. It restates `docs/portal9/DECISIONS_REGISTER.md` (all 243 entries and
 the 22 confirmation-ledger rows) in plain words, and adds the audit dispositions that were owner decisions but have no
 register entry. The register stays the record: where this file and the register (or a file the register cites)
 differ, the register and its cited file win.
 
 Repository state: the audited code is the tag `portal9-audit-2026-10-14` = `e1fac943` (branch `portal9/vesting-vault`, PR #151;
 pushed). This file was written at `2e350dd8`, cleaned at `e1fac943`, and corrected after the tag in a docs-only commit
-(session log (aj-3)); `src/`, `script/`, `tools/` and the tests are unchanged by it. Keeper facts are read at keeper ref `f2c99fbc` (`origin/portal9/keeper-followup`,
+(session log (aj-3)); `src/`, `script/`, `tools/` and the tests are unchanged by it. **Refreshed 2026-10-16 (session (al),
+`portal9/audit-final-1`; AF-81) for the P9 audit final changes:** 22 new decisions (DR-C-96…100, DR-D-42…46, DR-S-34…38,
+DR-K-17…20, DR-OPS-37…39, each area's last subsection), DR-OPS-01 rewritten (identity signers: independent services),
+and the top ten's item 3. Keeper facts are read at keeper ref `f2c99fbc` (`origin/portal9/keeper-followup`,
 PR #152; pushed); site-spec facts at `7c226ee8` (`origin/portal9/site-spec`, PR #153's head; pushed).
 
 Sources: `docs/portal9/DECISIONS_REGISTER.md` (header, "How to read an entry", "Counts", "Top 10", the full register
@@ -21,11 +24,11 @@ at keeper ref `f2c99fbc`: `docs/portal9/audit/round2/KEEPER_SITE_FINDINGS.md` an
 
 1. [The ten decisions that most shape the system](#top-ten)
 2. [How to read this](#how-to-read)
-3. [Contracts](#contracts) (DR-C-01 to DR-C-95, then the confirmation ledger L-C-01 to L-C-22)
-4. [Deploy tooling](#deploy-tooling) (DR-D-01 to DR-D-41)
-5. [Site](#site) (DR-S-01 to DR-S-33)
-6. [Keeper](#keeper) (DR-K-01 to DR-K-16)
-7. [Ops](#ops) (DR-OPS-01 to DR-OPS-36)
+3. [Contracts](#contracts) (DR-C-01 to DR-C-100, then the confirmation ledger L-C-01 to L-C-22)
+4. [Deploy tooling](#deploy-tooling) (DR-D-01 to DR-D-46)
+5. [Site](#site) (DR-S-01 to DR-S-38)
+6. [Keeper](#keeper) (DR-K-01 to DR-K-20)
+7. [Ops](#ops) (DR-OPS-01 to DR-OPS-39)
 8. [Audit dispositions not in the register](#audit-dispositions)
 9. [Counts](#counts)
 
@@ -38,7 +41,7 @@ it is deployed (the lane removal and the vesting vault, the bond-read reserve, t
 
 1. [DR-C-64](#dr-c-64): the buyback-and-lock lane is removed; the lock vault becomes an optional dev-supply lock at launch (built as [DR-C-65](#dr-c-65), `ArgusV6VestingVault`).
 2. [DR-C-95](#dr-c-95): the hook's bond-read reserve stays 204,000 gas ([DR-C-94](#dr-c-94)); one- and two-hop Universal Router routes are guaranteed, Zap sells and 3+ hop routes are accepted limits, and the site sends every Zap call with at least 2,300,000 gas ([DR-S-33](#dr-s-33)).
-3. [DR-OPS-01](#dr-ops-01): identity signers, option A: one signing service holds 2 of the 3 keys; one compromised service can sign any identity claim until the keys are split.
+3. [DR-OPS-37](#dr-ops-37) with [DR-OPS-01](#dr-ops-01): identity signers are three independent signing services, one key each, 2-of-3 (Argus (M), 2026-10-15; option A, one service holding two keys, is withdrawn); one breach cannot sign a claim.
 4. [DR-C-01](#dr-c-01) and [DR-C-02](#dr-c-02): the FeeRouter splits revenue 80/20 (Safe-adjustable 0–100%), and the 80% leg goes to a hot wallet.
 5. [DR-C-03](#dr-c-03): the platform (treasury) share is 30% of each launch, Safe-adjustable up to 70%, for new launches only.
 6. [DR-C-81](#dr-c-81) with [DR-C-66](#dr-c-66): a launcher can lock part of the opening buy in the vault; each lock's beneficiary is fixed forever.
@@ -1028,6 +1031,45 @@ in each case is the opposite behaviour, not recorded at the time). Each row's so
 Sources: register "Contracts: confirmations ledger" (L-C-01…L-C-22).
 
 <a id="deploy-tooling"></a>
+### 3.12 P9 audit final changes (2026-10-16)
+
+The dev team's decisions M confirmed as written, and M's rulings, of the P9 audit final changes (`audit/P9_AUDIT_FINAL_CHANGES.md`; spec v2.31 §0.23).
+
+<a id="dr-c-96"></a>
+#### DR-C-96 · I8: `correctDexFactoryKind` is option E; "unused" is not checked on chain (accepted)
+- **Date:** 2026-10-16 (P9 audit final changes). **Who:** Argus (M) (2026-10-08, I8; recorded 2026-10-16, AF-74). **Change:** CODE (none: as built).
+- **Decided:** `LineControl.correctDexFactoryKind(factory, newKind)` (Safe-only, an added factory only, a different kind only, once per factory) is the I8 hardening of record, option E. The ruling's "only while unused" is **not** checked on chain: a factory whose stored kind is wrong makes every `markPool` through it revert, so it cannot have been used. Accepted.
+- **Why:** The stored kind fixes the factory lookup; a usage flag would add state and a Token / TokenFactory change for a case that cannot arise.
+- Source: DR-C-96; M's I8 ruling of 2026-10-08 (`R2 J1`, `audit/P9_AUDIT_FINAL_CHANGES.md` §3.1); spec v2.29 §0.21 item 1e, v2.31 §0.23 AF-74; `DELTA_D1.md` row 5; tests `test_DeltaD1_I8d_*` (now citing R-LC-3, AF-44). `audit/P9_AUDIT_FINAL_CHANGES.md`; session (al), 2026-10-16, `portal9/audit-final-1`.
+
+<a id="dr-c-97"></a>
+#### DR-C-97 · RA-C-1 restated: a Zap sell can revert in a gas band, even with a working registry (accepted)
+- **Date:** 2026-10-16 (P9 audit final changes). **Who:** the dev team, confirmed by Argus (M) (CONFIRMED 2026-10-16, AF-60). **Change:** DOC.
+- **Decided:** Accept, as ruled in DR-C-95; spec v2.31 §15 and I-16 state the real condition: a Zap sell on a refresh-due launch can revert when its gas limit lies within about one bond read's cost below its full cost, even with a working registry, not only when the registry uses its whole stipend.
+- **Why:** The site's 2,300,000-gas floor covers every first-party Zap call; `R2`'s `Review2ZapSellBand` did not reproduce the band with a working registry over 241 limits. The text, not the risk, was wrong. No funds are ever lost.
+- Source: DR-C-97; `R2 J8`; `audit/P9_AUDIT_FINAL_CHANGES.md` §4.6; spec v2.31 I-16, §15; audit package §11. `audit/P9_AUDIT_FINAL_CHANGES.md`; session (al), 2026-10-16, `portal9/audit-final-1`.
+
+<a id="dr-c-98"></a>
+#### DR-C-98 · `wire`'s vault slot is not checked against the PoolManager, PositionManager, FeeRouter or Portal: enforced off chain
+- **Date:** 2026-10-16 (P9 audit final changes). **Who:** the dev team, confirmed by Argus (M) (CONFIRMED 2026-10-16, AF-61). **Change:** SCRIPT.
+- **Decided:** Accept on chain (no `src/` change); stage B (`DeployPortal9Portal._beforeBroadcast`, `_requireVaultDistinct`) and the pre-wire check (`CheckPortal9PreWire._runPreWire`) refuse a vault at any of the four (`test/deploy/StageBPreWireGates.t.sol::test_AF_61_*`).
+- **Why:** A match makes every launch fail and needs a redeploy. The vault is a stage-A CREATE2 contract at a predicted address, so a collision can only come from a wrong config, which the gates refuse before `wire`.
+- Source: DR-C-98; `R2 J8` (`src/libraries/ArgusV6LaunchMath.sol:325-343`); `eab9113d`. `audit/P9_AUDIT_FINAL_CHANGES.md`; session (al), 2026-10-16, `portal9/audit-final-1`.
+
+<a id="dr-c-99"></a>
+#### DR-C-99 · A double-entry-point token's locked balance is sweepable through its second address (accepted as Info)
+- **Date:** 2026-10-16 (P9 audit final changes). **Who:** the dev team, confirmed by Argus (M) (CONFIRMED 2026-10-16, AF-62). **Change:** DOC.
+- **Decided:** Accept as Info (Safe-gated, by the owner's rule); documented in the vault doc §5.2, spec v2.31 §15 and the site's "Lock tokens for any token" copy.
+- **Why:** Only the Safe can sweep. Launch tokens are Portal 9 ERC-20s with one entry point; the case is third-party tokens locked through "Lock tokens".
+- Source: DR-C-99; `R2 J8` (`src/ArgusV6VestingVault.sol:84`, `:183-189`); `16906f6b`. `audit/P9_AUDIT_FINAL_CHANGES.md`; session (al), 2026-10-16, `portal9/audit-final-1`.
+
+<a id="dr-c-100"></a>
+#### DR-C-100 · Rebase and reflection yield on a locked token becomes sweepable surplus (accepted)
+- **Date:** 2026-10-16 (P9 audit final changes). **Who:** the dev team, confirmed by Argus (M) (CONFIRMED 2026-10-16, AF-63). **Change:** DOC.
+- **Decided:** Accept; documented in the vault doc's surplus list and §6, spec v2.31 §15 and the "Lock tokens" copy.
+- **Why:** The same reach as DR-C-99: third-party tokens only, and only the Safe can move it.
+- Source: DR-C-100; `R2 J8`; `16906f6b`. `audit/P9_AUDIT_FINAL_CHANGES.md`; session (al), 2026-10-16, `portal9/audit-final-1`.
+
 ## 4. Deploy tooling
 
 The deploy tooling is `contracts-portal9/script/` (forge scripts), `tools/portal9-deploy`, `tools/portal9-broadcast`
@@ -1419,6 +1461,46 @@ the Tooling D1 rows and of the IA-R3b / IA-R3c rounds).
 - Source: DR-D-41; `docs/portal9/audit/round2/REAUDIT_CONTRACTS_TOOLING.md` RA-T-7, RA-T-8.
 
 <a id="site"></a>
+### 4.1 P9 audit final changes (2026-10-16)
+
+The dev team's decisions M confirmed as written, and M's rulings, of the P9 audit final changes (`audit/P9_AUDIT_FINAL_CHANGES.md`; spec v2.31 §0.23).
+
+<a id="dr-d-42"></a>
+#### DR-D-42 · check-reqs: an amended requirement needs a test dated at or after its amendment
+- **Date:** 2026-10-16 (P9 audit final changes). **Who:** the dev team, confirmed by Argus (M) (CONFIRMED 2026-10-16, AF-44). **Change:** CODE (tooling).
+- **Decided:** A requirement whose text changed in spec v2.29 or later must be cited by at least one test dated at or after its last amendment; a citation is dated by the highest spec version its citing text names (offline, right on a shallow clone). `make ci`'s `reqs-strict` enforces it; 28 / 28 at v2.31. The `correctDexFactoryKind` tests cite R-LC-3.
+- **Why:** Closes "an amended row passes on an old test" without re-citing every test.
+- Source: DR-D-42; `R2 J7`; `tools/check-reqs`, `tools/check-reqs-tests` (5 new tests); `963890e6`, `c54676f7`. `audit/P9_AUDIT_FINAL_CHANGES.md`; session (al), 2026-10-16, `portal9/audit-final-1`.
+
+<a id="dr-d-43"></a>
+#### DR-D-43 · The USDC canary buys (12.5) and the canary cranks (12.7) run from the keeper's driver, not forge
+- **Date:** 2026-10-16 (P9 audit final changes). **Who:** Argus (M) (RULED 2026-10-15, `R2 J4`: fix all; AF-10). **Change:** SCRIPT / DOC.
+- **Decided:** On Arc, `CanaryPortal9Trade` buys only the canaries whose buy moves no Arc USDC and lists the others (`PORTAL9_CANARY_KEEPER_BUY`: USDC, bUSDC-EURC, bUSDC-ARGUS) for the keeper's driver; `CanaryPortal9Crank` and `tools/portal9-broadcast canary-crank` refuse a production config: 12.7 is the production keeper's own cranking (the keeper is not stopped; DEPLOY-14 retired).
+- **Why:** Arc's USDC is a view over the 0x1800 precompile, which revm does not execute: forge's gas dry run (DEPLOY-10) cannot simulate any step that moves it, so those steps could not broadcast on mainnet.
+- **Open:** The keeper's canary-buy command for the three USDC-moving canaries is not built (the keeper rows did not include it); until it is, the runbook's by-hand `cast` fallback (§6.1 B in the buy direction) applies.
+- Source: DR-D-43; `R2 J4`; runbook 12.5, 12.7, §3.0; deploy-scripts report §5.3; `eab9113d`. `audit/P9_AUDIT_FINAL_CHANGES.md`; session (al), 2026-10-16, `portal9/audit-final-1`.
+
+<a id="dr-d-44"></a>
+#### DR-D-44 · Freshness extension: a deploy past 170,000 blocks re-measures, M approves again, the preflight re-runs
+- **Date:** 2026-10-16 (P9 audit final changes). **Who:** Argus (M) (RULED 2026-10-15, AF-11). **Change:** DOC / CODE (tooling).
+- **Decided:** Runbook §3.2: `remeasure.py freshness` shows the margin; past it (or before a long step), re-measure at the head, `remeasure.py diff` for M, `remeasure.py approve` (the new sha256 and values, AF-91's bands), the preflight; where the deploy stands (before stage A, between stages, mid-stage, after a canary) decides what is re-run.
+- **Why:** Beyond the window every gate refuses and the approval hash breaks; nothing covered it.
+- Source: DR-D-44; `R2 J4`; `tools/deploy-config/remeasure.py`, `test_remeasure.py` (refused at 170,001, passes after an extension, AF-15); `eab9113d`. `audit/P9_AUDIT_FINAL_CHANGES.md`; session (al), 2026-10-16, `portal9/audit-final-1`.
+
+<a id="dr-d-45"></a>
+#### DR-D-45 · No RPC URL on a command line; `ARC_RPC_URL` only on an official or pinned host
+- **Date:** 2026-10-16 (P9 audit final changes). **Who:** Argus (M) (RULED 2026-10-15, AF-13; the official-endpoints rule). **Change:** CODE (tooling) / DOC.
+- **Decided:** Every tool takes `--rpc-url arc` / `arc2` (from `ARC_RPC_URL` / `ARC_RPC_URL_2`), never a URL; forge's command line gets the alias (`foundry.toml` `arc`); every runbook command uses it (shell setup with `FOUNDRY_CONFIG`). `ARC_RPC_URL` is refused unless its host is an official Arc host or in the config's `rpc.paidNodeHosts` (a deploy input, empty today). The thirdweb / drpc comment left `foundry.toml`.
+- **Why:** argv is readable by every process and lands in shell history; and a trusted-whatever-host `ARC_RPC_URL` broke the official-endpoints rule.
+- Source: DR-D-45; `R2 J4`; `tools/deploy-config/rpc.py` and every tool; `test_rpc.py`, `test_runbook.py`; `eab9113d`. `audit/P9_AUDIT_FINAL_CHANGES.md`; session (al), 2026-10-16, `portal9/audit-final-1`.
+
+<a id="dr-d-46"></a>
+#### DR-D-46 · Slither's reentrancy detectors run on `src/` (27 results, no defect)
+- **Date:** 2026-10-16 (P9 audit final changes). **Who:** the dev team, confirmed by Argus (M) (CONFIRMED 2026-10-16, AF-49). **Change:** DOC.
+- **Decided:** Run the six reentrancy detectors on `src/` alone (a scratch project with the line's compiler settings): they complete at Python's default recursion limit (the recursion failure was in the test tree); 5 Medium and 22 Low results, each classified as no defect (guarded entry points, single-caller paths, line-contract callees). The command and the table are in the audit package §10 for the external auditor.
+- **Why:** Reentrancy was the one class the static pass had skipped.
+- Source: DR-D-46; `R2 runs`; `AUDIT_PACKAGE_DRAFT.md` §10; `f1d6f3e6`. `audit/P9_AUDIT_FINAL_CHANGES.md`; session (al), 2026-10-16, `portal9/audit-final-1`.
+
 ## 5. Site
 
 The site decisions were taken for PR #144 (`ark-web/`, branch `codex/argus-portal9-site`). Since 2026-10-12 the site
@@ -1666,7 +1748,9 @@ Sources: register "Site (PR #144, `ark-web/`)", DR-S-01 to DR-S-33.
 <a id="dr-s-29"></a>
 #### DR-S-29 · A claim signed with the cold identity key is an anomaly; the claim monitor must flag it
 - **Date:** 2026-10-07 (question Q-27-5). **Who:** Argus (M). **Change:** CODE.
-- **Decided:** under option A the cold third key never signs in normal operation, so any claim signed with it is an
+- **Decided:** under option A (withdrawn 2026-10-15; with independent services one of the three keys is still the
+  backup that does not sign in normal operation, and the owner of the flag is whoever runs the services, [DR-S-34](#dr-s-34))
+  the cold third key never signs in normal operation, so any claim signed with it is an
   anomaly the monitor must flag. Building it needs the signers recovered from each claim's calldata; deferred to the
   follow-up PR with the takeover monitor.
 - **Other options:** none recorded. Treat cold-key claims as normal (not recorded at the time).
@@ -1713,6 +1797,45 @@ Sources: register "Site (PR #144, `ark-web/`)", DR-S-01 to DR-S-33.
   `APPENDIX_B_PR144_LOGIC.md` B.1, B.6; register DR-C-95.
 
 <a id="keeper"></a>
+### 5.1 P9 audit final changes (2026-10-16)
+
+The dev team's decisions M confirmed as written, and M's rulings, of the P9 audit final changes (`audit/P9_AUDIT_FINAL_CHANGES.md`; spec v2.31 §0.23).
+
+<a id="dr-s-34"></a>
+#### DR-S-34 · The three off-chain monitors: the keeper's alerts are the alerting path; claim alerts through the webhook; owners named
+- **Date:** 2026-10-16 (P9 audit final changes). **Who:** the dev team, confirmed by Argus (M) (CONFIRMED 2026-10-16, AF-34). **Change:** DOC / CODE (keeper).
+- **Decided:** (a) The site spec lists the keeper's alerts (low pool liquidity, CTO inactivity, every claim) as the alerting path; (b) the claim monitor alerts through the keeper's webhook; (c) whoever runs the three independent signing services owns the cold-key flag and the signer-log reconciliation; (d) a first claim to a fresh recipient is a warning, three identities claiming to fresh recipients within an hour is critical.
+- **Why:** An identity drain looks exactly like a burst of first claims to fresh recipients (RV1 D3).
+- Source: DR-S-34; `R2 J6`, S1; site branch; keeper `8cf5f409`. `audit/P9_AUDIT_FINAL_CHANGES.md`; session (al), 2026-10-16, `portal9/audit-final-1`.
+
+<a id="dr-s-35"></a>
+#### DR-S-35 · The port's defaults: `maxSeedQuote` = live seed × 1.02; `maxLaunchFee` = the on-chain fee at signing
+- **Date:** 2026-10-16 (P9 audit final changes). **Who:** the dev team, confirmed by Argus (M) (CONFIRMED 2026-10-16, AF-35). **Change:** CODE (site).
+- **Decided:** The site spec writes in the Permit2 approval step, the "zap first" step for basket seeds and the trade path (Appendix B), with these defaults.
+- **Why:** 2% headroom covers price movement between signing and sending; the launch fee is exact.
+- Source: DR-S-35; `R2 J6`, S4; site branch. `audit/P9_AUDIT_FINAL_CHANGES.md`; session (al), 2026-10-16, `portal9/audit-final-1`.
+
+<a id="dr-s-36"></a>
+#### DR-S-36 · The opening buy's `minTokensOut` is its quote less the site's slippage, with or without a dev lock
+- **Date:** 2026-10-16 (P9 audit final changes). **Who:** the dev team, confirmed by Argus (M) (CONFIRMED 2026-10-16, AF-36). **Change:** CODE (site).
+- **Decided:** Never 0 (was 0 even with a dev lock, DR-S-27 Funds L2).
+- **Why:** A zero minimum on a creator's own opening buy is a free sandwich.
+- Source: DR-S-36; `R2 J6`, `R2 J1` I11; site branch. `audit/P9_AUDIT_FINAL_CHANGES.md`; session (al), 2026-10-16, `portal9/audit-final-1`.
+
+<a id="dr-s-37"></a>
+#### DR-S-37 · The site's head is latest − 32; ERC-20 Transfer and PoolManager Swap are indexed
+- **Date:** 2026-10-16 (P9 audit final changes). **Who:** the dev team, confirmed by Argus (M) (CONFIRMED 2026-10-16, AF-39, AF-94). **Change:** CODE (site).
+- **Decided:** The spec states latest − 32 (not "finalized"); the indexer adds Transfer and Swap for launch tokens and pools.
+- **Why:** The CTO monitor needs them (R-CTO-7; DR-S-23 reads them itself today).
+- Source: DR-S-37; `R2 J6`, `J9`; DR-S-06; site branch. `audit/P9_AUDIT_FINAL_CHANGES.md`; session (al), 2026-10-16, `portal9/audit-final-1`.
+
+<a id="dr-s-38"></a>
+#### DR-S-38 · The site's four logged Lows are fixed
+- **Date:** 2026-10-16 (P9 audit final changes). **Who:** the dev team, confirmed by Argus (M) (CONFIRMED 2026-10-16, AF-95). **Change:** CODE (site).
+- **Decided:** Minimum out per DR-S-36; CSP without `unsafe-inline` (nonces); HSTS on; the unwired WalletConnect dependency that carries `ws` removed.
+- **Why:** Each fix is small, and the port starts clean rather than inheriting known Lows.
+- Source: DR-S-38; DR-S-27; site branch. `audit/P9_AUDIT_FINAL_CHANGES.md`; session (al), 2026-10-16, `portal9/audit-final-1`.
+
 ## 6. Keeper
 
 The Global Keeper (PR #142, `keeper/`) is the off-chain service that sends Portal 9's crank and maintenance
@@ -1868,6 +1991,38 @@ Sources: register "Keeper (PR #142, `keeper/`)", DR-K-01 to DR-K-16; at keeper r
   (aj), "M's rulings (2026-10-14, final)", ruling 3.
 
 <a id="ops"></a>
+### 6.1 P9 audit final changes (2026-10-16)
+
+The dev team's decisions M confirmed as written, and M's rulings, of the P9 audit final changes (`audit/P9_AUDIT_FINAL_CHANGES.md`; spec v2.31 §0.23).
+
+<a id="dr-k-17"></a>
+#### DR-K-17 · A keeper crank of any mode needs a valid alert webhook; the hand-off check requires disclosure D-1's five conditions
+- **Date:** 2026-10-16 (P9 audit final changes). **Who:** the dev team, confirmed by Argus (M) (CONFIRMED 2026-10-16, AF-24). **Change:** CODE (keeper).
+- **Decided:** Every crank mode refuses to start without a valid webhook (G-8 widened from SEND=1); `scripts/handoff-check.ts` fails, naming each, unless D-1's five operating conditions hold (webhook, P9 module on, the P9 deployment bound, a valid monitor policy, a Portal 8 source). `DISCLOSURES.md` D-1 states them.
+- **Why:** The disclosure promises monitoring, so the code guarantees its preconditions rather than the text hedging them.
+- Source: DR-K-17; `R2 J5`; keeper branch `portal9/audit-final-1-keeper` `441e3814`; `DISCLOSURES.md` D-1 (`16906f6b`). `audit/P9_AUDIT_FINAL_CHANGES.md`; session (al), 2026-10-16, `portal9/audit-final-1`.
+
+<a id="dr-k-18"></a>
+#### DR-K-18 · Portal 8 failover crank on at cutover; the old keeper stoppable only after the cutover preflight
+- **Date:** 2026-10-16 (P9 audit final changes). **Who:** the dev team, confirmed by Argus (M) (CONFIRMED 2026-10-16, AF-25). **Change:** CODE (keeper) / DOC.
+- **Decided:** At cutover the new keeper's P8 failover crank is on, and `cutover-compare.ts preflight` says `oldKeeperStoppable: true` only after the P8 module was live (not `module-gated`) for a full pass. Runbook §10 gives the order.
+- **Why:** Stopping the old keeper with the failover off leaves Portal 8 launches uncranked with no alert (RV1 §4, I10 cutover).
+- Source: DR-K-18; `R2 J5`, K2; keeper `34f0fa6a`; runbook §10 (`eab9113d`). `audit/P9_AUDIT_FINAL_CHANGES.md`; session (al), 2026-10-16, `portal9/audit-final-1`.
+
+<a id="dr-k-19"></a>
+#### DR-K-19 · One launch per pass on day 1, with its bound
+- **Date:** 2026-10-16 (P9 audit final changes). **Who:** the dev team, confirmed by Argus (M) (CONFIRMED 2026-10-16, AF-27). **Change:** CFG (none: as built).
+- **Decided:** Accepted for day 1 as a builder default: every launch is planned within 4·N planning passes, worst-case catch-up B(N) = 4·N·(1 s + t_pass); day 1's nine canaries: about 73 s at t_pass 1.03 s, about 372 s at 9.32 s. Revisit when B(N) passes the bucket window (1,200 blocks ≈ 610 s): N ≈ 75 at 1.03 s, ≈ 14 at 9.32 s.
+- **Why:** A throughput limit, not a correctness one; changing it is a keeper change late in the cycle.
+- Source: DR-K-19; `R2 J5`, K3; keeper `keeper/HANDOFF.md` "P9 audit final: keeper rows" (the bound from the pass interval). `audit/P9_AUDIT_FINAL_CHANGES.md`; session (al), 2026-10-16, `portal9/audit-final-1`.
+
+<a id="dr-k-20"></a>
+#### DR-K-20 · PRICE-1's off-chain guard: the keeper alerts on an EURC or ARGUS TWAP that differs from a second venue's spot
+- **Date:** 2026-10-16 (P9 audit final changes). **Who:** the dev team, confirmed by Argus (M) (CONFIRMED 2026-10-16, AF-29). **Change:** CODE (keeper) / CFG.
+- **Decided:** `p9:twap-deviation:<quote>`: warning above `twapGuard.band.warnBps`, critical above `criticalBps`; the band has no default and is set from the deploy measurements; an unguarded single-source quote raises `p9:twap-guard-missing`. Off chain only; the pauser can `pause()` new launches.
+- **Why:** PRICE-1 removed the on-chain cross-check; this catches a manipulated TWAP before more launches price from it.
+- Source: DR-K-20; From AF-02 (DR-C-60); keeper `e83704c1`. `audit/P9_AUDIT_FINAL_CHANGES.md`; session (al), 2026-10-16, `portal9/audit-final-1`.
+
 ## 7. Ops
 
 Deploy operations, infrastructure and process. "Step 12.x" refers to the canary steps of the deploy runbook
@@ -2046,7 +2201,11 @@ Sources: register "Ops (deploy operations, infrastructure, process)", DR-OPS-01 
   conflict is recorded (open for Potato, 2026-10-12): Argus (M)'s hand-off note says a 2026-10-08 ruling chose
   independent keys, which is not in the repository, while Potato answered on 2026-10-09 that the identity add-on signs
   2 of 3. The entry still records option A.
-- Source: DR-OPS-01; `RB:67`; `docs/portal9/POTATO_HANDOFF.md` (d); spec v2.27 §0.19 items 11, 14; spec v2.29 §0.21.
+- **2026-10-16 (P9 audit final changes, AF-01, AF-70): rewritten.** Argus (M) ruled on 2026-10-15 (confirmed
+  2026-10-16), as `R2 J1` restates the 2026-10-08 I4 ruling: the three keys are held by three independent signing
+  services, one each; option A is withdrawn, GOV-02 stays reduced and accepted on the independent set, and the
+  audit package carries no option-A note. The addresses are inputs added last ([DR-OPS-37](#dr-ops-37)).
+- Source: DR-OPS-01; `RB:67`; `docs/portal9/POTATO_HANDOFF.md` (d); spec v2.27 §0.19 items 11, 14; spec v2.29 §0.21; spec v2.31 §0.23.
 
 <a id="dr-ops-02"></a>
 #### DR-OPS-02 · The X / GitHub verification in front of the signing service is Potato's
@@ -2195,6 +2354,32 @@ Sources: register "Ops (deploy operations, infrastructure, process)", DR-OPS-01 
 - Source: DR-OPS-36; spec v2.30 §0.22 A (C9) and D (C9), §8.4b, §15; `RB` §6.2 row 2.
 
 <a id="audit-dispositions"></a>
+### 7.1 P9 audit final changes (2026-10-16)
+
+The dev team's decisions M confirmed as written, and M's rulings, of the P9 audit final changes (`audit/P9_AUDIT_FINAL_CHANGES.md`; spec v2.31 §0.23).
+
+<a id="dr-ops-37"></a>
+#### DR-OPS-37 · Identity signers: three independent signing services, 2-of-3 (option A withdrawn)
+- **Date:** 2026-10-16 (P9 audit final changes). **Who:** Argus (M) (RULED 2026-10-15, confirmed 2026-10-16; AF-01). **Change:** SAFE (`setSignerSet`, no redeploy).
+- **Decided:** The three signer keys are held by three separate signing services, one key each (M's I4 ruling of 2026-10-08, restated in `R2 J1`). GOV-02 stays "reduced and accepted" on an independent 2-of-3 set; the audit package's option-A note is withdrawn. The addresses are inputs added last (Potato).
+- **Why:** Under option A one compromised service holds two keys and can sign a claim for every identity to any recipient, claims are immediate and unlimited, and no monitor ships at launch (RV1 D3). Independent services make 2-of-3 mean two breaches.
+- **Cost:** Three services instead of one, and a slower claim path. **Open:** the three services and their addresses (Potato); the Safe-owner check over all three keys (DR-D-08, not built).
+- Source: DR-OPS-37; `R2 J1` I4; `audit/P9_AUDIT_FINAL_CHANGES.md` §2 D-2, §3.1; DR-OPS-01 (rewritten), DR-D-08; spec v2.31; runbook §1 row 9. `audit/P9_AUDIT_FINAL_CHANGES.md`; session (al), 2026-10-16, `portal9/audit-final-1`.
+
+<a id="dr-ops-38"></a>
+#### DR-OPS-38 · CI: one green hosted run per job at the deploy head; the workflow ready for a large or self-hosted runner; standard JSON published
+- **Date:** 2026-10-16 (P9 audit final changes). **Who:** Argus (M) (RULED, I12; AF-46) · runner OPEN (M). **Change:** CFG (workflow) / spend.
+- **Decided:** The workflow takes its runner from `vars.PORTAL9_RUNNER`, its timeouts from `vars.PORTAL9_TIMEOUT_MINUTES` (default 240), skips swap on ≥ 60 GB or without passwordless sudo, and publishes the standard JSON of a dispatched commit (`make stdjson-bundle`, the `stdjson` job). **The runner is M's decision** (a spend): a self-hosted runner or a hosted one of at least 64 GB.
+- **Why:** `R2`'s cold build needed 31.5 GB resident plus about 19 GB of swap and 1 h 45 min: no 16 GB hosted runner builds it.
+- Source: DR-OPS-38; `R2 J7`, RV1 I12; `.github/workflows/portal9.yml`, `.github/scripts/portal9-ci.sh`, `contracts-portal9/Makefile`; `963890e6`. `audit/P9_AUDIT_FINAL_CHANGES.md`; session (al), 2026-10-16, `portal9/audit-final-1`.
+
+<a id="dr-ops-39"></a>
+#### DR-OPS-39 · Three bearer tokens, one per surface (claim anomalies JSON, operator page, service health)
+- **Date:** 2026-10-16 (P9 audit final changes). **Who:** the dev team, confirmed by Argus (M) (CONFIRMED 2026-10-16, AF-97). **Change:** CFG (site).
+- **Decided:** One token per surface; service health may be public with no detail.
+- **Why:** One leaked token exposed all three.
+- Source: DR-OPS-39; DR-OPS-27; site branch. `audit/P9_AUDIT_FINAL_CHANGES.md`; session (al), 2026-10-16, `portal9/audit-final-1`.
+
 ## 8. Audit dispositions not in the register
 
 This section covers audit findings whose disposition was an owner decision: accepted, or fixed in a way Argus (M)
@@ -2262,8 +2447,9 @@ and the entries of 2026-10-13 and 2026-10-14); `docs/portal9/audit/round2/CONTRA
   authorises identity payouts with no limits; the Safe can change and pause the set. Portal 8's own attest module is
   still enabled.
 - **Other options:** the approved Portal 8 fix, where the Safe approves each claim (recorded in spec §0.11 Q1 as replaced).
-- **Later changes:** at deploy one service holds two of the three keys (option A, 2026-10-06; [DR-OPS-01](#dr-ops-01)),
-  so the auditor is to be told; disabling Portal 8's attest module is [DR-OPS-15](#dr-ops-15).
+- **Later changes:** ~~at deploy one service holds two of the three keys (option A, 2026-10-06; [DR-OPS-01](#dr-ops-01)),
+  so the auditor is to be told;~~ **independent at deploy since 2026-10-15 (AF-01, AF-70; [DR-OPS-37](#dr-ops-37)): reduced
+  and accepted on the independent set, no note to the auditor;** disabling Portal 8's attest module is [DR-OPS-15](#dr-ops-15).
 - Source: `AUDIT_CHANGELOG.md` master table, row GOV-02; spec v2.30 §14 (GOV-02 row), §15.
 
 <a id="creator-01"></a>
@@ -2394,23 +2580,24 @@ and the entries of 2026-10-13 and 2026-10-14); `docs/portal9/audit/round2/CONTRA
 <a id="counts"></a>
 ## 9. Counts
 
-Counted on 2026-10-14 from the register (`grep -c '^#### DR-'` per area, `grep -c '^| L-C-'`) and from this file
+Counted on 2026-10-16 (session (al); was 2026-10-14) from the register (`grep -c '^#### DR-'` per area, `grep -c '^| L-C-'`) and from this file
 (entry anchors per area).
 
 | Area | Register | This file |
 |---|---|---|
-| Contracts (DR-C) | 95 | 95 |
-| Deploy tooling (DR-D) | 41 | 41 |
-| Site (DR-S) | 33 | 33 |
-| Keeper (DR-K) | 16 | 16 |
-| Ops (DR-OPS) | 36 | 36 |
-| **Total register entries** | **221** | **221** |
+| Contracts (DR-C) | 100 | 100 |
+| Deploy tooling (DR-D) | 46 | 46 |
+| Site (DR-S) | 38 | 38 |
+| Keeper (DR-K) | 20 | 20 |
+| Ops (DR-OPS) | 39 | 39 |
+| **Total register entries** | **243** | **243** |
 | Confirmation ledger (L-C) | 22 | 22 |
 | Audit dispositions added (not in the register) | — | 16 |
 
-Who decided, over the 221 entries (the register's index): Argus (M) 180; the builder (not reviewed) 21; Argus (M) with
-the builder 11; the builder, confirmed by Argus (M) 5; Potato 2; split (the builder confirmed by Argus (M) for one part,
+Who decided, over the 243 entries (the register's index): Argus (M) 186; the builder (not reviewed) 21; Argus (M) with
+the builder 11; the builder, confirmed by Argus (M) 21 (16 of them the P9 audit final changes, 2026-10-16); Potato 2; split (the builder confirmed by Argus (M) for one part,
 Argus (M) for the other: DR-C-47) 1; open 1 (DR-OPS-31). Several decided entries still carry an open sub-item: the
-treasury add-on check (DR-D-26), the Safe owners and threshold (DR-D-25), and the signer arrangement under review (DR-OPS-01).
+treasury add-on check (DR-D-26), the Safe owners and threshold (DR-D-25), and ~~the signer arrangement under review (DR-OPS-01)~~ the three signer addresses (DR-OPS-37, an input) and the CI
+runner (DR-OPS-38, M's decision).
 
 Sources: register "Counts (measured)" and "Index"; this file's anchors.

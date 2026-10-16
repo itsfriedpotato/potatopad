@@ -8,7 +8,10 @@ off-chain services, the configuration values the code reads where a technical ch
 
 The audited code is the tag `portal9-audit-2026-10-14` = `e1fac943` (branch `portal9/vesting-vault`, PR #151;
 pushed). This file was written at `2e350dd8`, cleaned at `e1fac943`, and corrected after the tag in a docs-only commit
-(session log (aj-3)); `src/`, `script/`, `tools/` and the tests are unchanged by it. It also reads two pinned refs through git, both pushed:
+(session log (aj-3)); `src/`, `script/`, `tools/` and the tests are unchanged by it. **Refreshed 2026-10-16 (session (al),
+`portal9/audit-final-1`) for the P9 audit final changes (`docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md`; spec v2.31
+§0.23):** Q-14 and Q-19 are answered by M's rulings, and Q-03, Q-09, Q-11 and Q-17 by rows M confirmed; each says so in
+place. `src/` is still the tag's. It also reads two pinned refs through git, both pushed:
 - the keeper at `f2c99fbc` (branch `portal9/keeper-followup`, PR #152);
 - the site spec at `7c226ee8` (branch `portal9/site-spec`, PR #153's head; one commit on top of `d5ea6a6d`).
 
@@ -60,23 +63,23 @@ Sources: site spec header, §0, §1.2, §1.3; register DR-S-30, DR-S-31; `docs/p
 |---|---|---|---|
 | Q-01 | Site port | Default position of the dev-lock share slider | None in the repository |
 | Q-02 | Site port | Date or duration input for a one-unlock schedule | None in the repository |
-| Q-03 | Site port | Require a real `minTokensOut` when a dev lock is on? | Require it (the site spec's recommendation) |
+| Q-03 | Site port | Require a real `minTokensOut` when a dev lock is on? | **Answered (AF-36, CONFIRMED 2026-10-16): always the quote less the site's slippage, lock or no lock** |
 | Q-04 | Site port | Does the dev-lock badge also show `lockedTotal(token)`? | None in the repository |
 | Q-05 | Site port | What the badge shows once the lock is fully released | None in the repository |
 | Q-06 | Site port | Offer Release on the token page to any visitor? | None; E19 places Release with the beneficiary |
 | Q-07 | Site port | Filter spam locks beyond pagination? | None; pagination is required |
 | Q-08 | Site port | Approve or reword every draft UI message | The site spec's draft wording |
-| Q-09 | Site port | Where the D-1 protocol-fee disclosure appears | The site spec's three proposed places |
+| Q-09 | Site port | Where the D-1 protocol-fee disclosure appears | The site spec's three proposed places (its last sentence only under AF-38's gate, `c9.feeRead.pending == 0` included) |
 | Q-10 | Site port | Read the live protocol fee on the site? | None in the repository |
-| Q-11 | Site port | Which of PR #144's logged Lows apply in `arguspad` | Carry them as known Lows |
+| Q-11 | Site port | Which of PR #144's logged Lows apply in `arguspad` | **Answered in part (AF-95, CONFIRMED 2026-10-16): fix the four (min out, CSP, HSTS, `ws`)**; L3 and API-L3 as before |
 | Q-12 | Indexer | Keep the in-process index runner design? | PR #144's design (DR-OPS-26, DR-OPS-27) |
 | Q-13 | Indexer | Set the index confirmation endpoint? | Off in code; the site spec recommends setting it |
-| Q-14 | Integrations | How the identity signing service works and what it logs | Option A as written; reconciliation off |
+| Q-14 | Integrations | How the identity signing services work and what they log | ~~Option A as written~~ **Independent services, one key each (M, 2026-10-15; AF-01, AF-70)**; reconciliation off until the logs exist |
 | Q-15 | Config values | The treasury add-on's full address and type | None; no check reads it |
 | Q-16 | Config values | `KEEPER_MAX_GAS` and `KEEPER_MAX_GAS_PRICE_WEI` | No default in code; guidance only |
-| Q-17 | Config values | The keeper's `floorRaw` values and Portal 9 monitor policy | None in the repository |
+| Q-17 | Config values | The keeper's `floorRaw` values and Portal 9 monitor policy | None in the repository; the monitor policy now also needs `twapGuard`'s band, from the deploy measurements (AF-29) |
 | Q-18 | Keeper | Add a vault release job to the keeper? | Not built |
-| Q-19 | Keeper | Turn on the keeper's bond-refresh duty? | Off |
+| Q-19 | Keeper | Turn on the keeper's bond-refresh duty? | **Answered: off (M, 2026-10-16; AF-03, D-1)** |
 | Q-20 | Keeper | Prune or archive old keeper journal rows? | No change |
 | Q-21 | Keeper | Which Portal 7 conversion call is live? | The converter the keeper implements |
 
@@ -122,7 +125,9 @@ Sources: site spec §1.3 "The limits", §2.1, §6.2 O6.
 - **Options.** (a) Require it whenever the lock is on. (b) Keep 0 as allowed, with a warning.
 - **Our default.** Require it. The site spec says "the form should require a real `minTokensOut`", while marking the
   point "OPEN (Potato): no ruling".
-- **Answer:**
+- **Answer:** **Decided (AF-36, CONFIRMED by M 2026-10-16; register DR-S-36):** the opening buy's `minTokensOut` is its
+  quote less the site's slippage, with or without a dev lock; never 0. Reason: a zero minimum on a creator's own
+  opening buy is a free sandwich. Written into the site spec on `portal9/audit-final-1-site`.
 
 Sources: site spec §2.1 item 3, §3.6, Appendix B.5; register DR-S-27.
 
@@ -247,7 +252,9 @@ Sources: site spec §4, §5 (ABI table rows `StateView`, `PoolManager`), §6.1, 
 - **Options.** Fix, accept, or not applicable, per item.
 - **Our default.** Carry the list as known Lows (Appendix B.5). The site spec leaves the triage to `arguspad`'s own
   audit ("OPEN: Potato").
-- **Answer:**
+- **Answer:** **In part (AF-95, CONFIRMED by M 2026-10-16; register DR-S-38): fix four** — the opening buy's minimum out
+  (Q-03), CSP without `unsafe-inline` (nonces), HSTS on, and remove the unwired WalletConnect dependency that carries
+  `ws`. Still Potato's: USDC trades' gas reserve (L3) and the index routes' rate limit (API-L3).
 
 Sources: site spec §3.6, §6.2 O14, Appendix B.5; register DR-S-27.
 
@@ -292,14 +299,19 @@ Sources: site spec §3.2, §6.2 O13; register DR-S-02.
 
 ### Q-14 · How the identity signing service works, and what it logs
 
-- **Context.** The repository records option A: one signing service holds 2 of the 3 identity signer keys and the
-  third is held cold (register DR-OPS-01; deploy runbook §1 row 9). Argus (M)'s summary of a 2026-10-08 ruling says
-  "signers held separately, independent 2-of-3"; that ruling is not in the repository. Potato said on 2026-10-09 that
+- **Context.** **Ruled (M, 2026-10-15, confirmed 2026-10-16; AF-01, AF-70; register DR-OPS-37, DR-OPS-01 rewritten;
+  spec v2.31): the three signer keys are held by three independent signing services, one key each, 2-of-3; option A
+  (one service holding two keys) is withdrawn.** ~~The repository records option A: one signing service holds 2 of the 3
+  identity signer keys and the third is held cold (register DR-OPS-01; deploy runbook §1 row 9). Argus (M)'s summary of
+  a 2026-10-08 ruling says "signers held separately, independent 2-of-3"; that ruling is not in the repository.~~ (It is
+  now: `P9_AUDIT_FINAL_CHANGES.md` §3.1.) Potato said on 2026-10-09 that
   the identity add-on "auto-verifies (signs the 2 of 3)" (`POTATO_HANDOFF.md` (0.5) row 6, item G4). PR #144's
   signer-log reconciliation is built but off (`PORTAL9_SIGNER_LOG_SOURCE = null`; register DR-S-08).
-- **Question.** (1) Do the two hot signer keys run in one process or host, or two? (2) Does the X / GitHub add-on in
-  front of the service sign whatever it receives, or does it check each claim first? (3) Will the signing service
-  produce per-signature logs the claim monitor can reconcile, and in what format?
+- **Question.** ~~(1) Do the two hot signer keys run in one process or host, or two?~~ (moot: one key per service)
+  (1b) **Which three services, and their addresses** (inputs, added last). (2) Does the X / GitHub add-on in front of
+  each service sign whatever it receives, or does it check each claim first? (3) Will the signing services produce
+  per-signature logs the claim monitor can reconcile, and in what format? (Whoever runs the services owns the cold-key
+  flag and the reconciliation, AF-34 (c).)
 - **Why the code needs it.**
   - Signer-log reconciliation: `[SITE] ark-web/lib/portal9SignerLogs.ts:15-25` (entry format
     `{service, signer, claim {provider, subject, recipient, tokens, nonce, expiry}, digest, signedAt}`), `:35` (off),
@@ -310,12 +322,12 @@ Sources: site spec §3.2, §6.2 O13; register DR-S-02.
     `[SITE] ark-web/lib/portal9ClaimMonitor.ts`).
   - The deploy input `addresses.identityColdSigner` and the signer list `line.identitySigners.signers` in
     `docs/portal9/deploy/portal9-deploy-config.json` (preflight checks, runbook §1 row 9).
-- **Options.** (a) Option A as written: one service, two keys, one cold key. (b) Independent services, one key each
-  (the Safe can move to this later with `setSignerSet`, no redeploy; register DR-OPS-01 "How to change").
-- **Our default.** Option A as written in the repository, with signer-log reconciliation off until the arrangement is
-  settled (site spec §6.1 "Signer-log reconciliation kept off until G4 and its two stated limits are closed"). Who
-  holds each key is a custody matter and is not asked here.
-- **Answer:**
+- **Options.** ~~(a) Option A as written: one service, two keys, one cold key.~~ (b) Independent services, one key each
+  (ruled).
+- **Our default.** ~~Option A as written in the repository~~ **Independent services (the ruling)**, with signer-log
+  reconciliation off until the services' logs exist and the two stated limits are closed (site spec §6.1). Who holds
+  each key is a custody matter and is not asked here.
+- **Answer:** The arrangement: **independent services (M, 2026-10-15)**. Still open for Potato: (1b), (2), (3).
 
 Sources: register DR-OPS-01 (G4 paragraph), DR-S-08, DR-S-29; `docs/portal9/POTATO_HANDOFF.md` (0.5) row 6; site spec
 §3.3, §3.4, §6.2 O8, Appendix B.4; deploy runbook §1 row 9.
@@ -367,6 +379,11 @@ H6 and P9-H4; keeper `docs/audit-step2/round1/h-keys.md`; register DR-K-01, DR-K
 
 ### Q-17 · The keeper's `floorRaw` values and Portal 9 monitor policy
 
+- **2026-10-16 (AF-29, CONFIRMED; register DR-K-20):** the Portal 9 monitor file also takes `twapGuard` (EURC's and
+  ARGUS's second venues and the `band.warnBps` / `band.criticalBps` thresholds). The band has no default and is refused
+  at startup once a venue is watched: set it from the deploy measurements (keeper `HANDOFF.md`, "P9 audit final: keeper
+  rows", on `portal9/audit-final-1-keeper`).
+
 - **Context.** The keeper's Portal 9 module needs, per quote and per basket constituent, a raw-unit floor
   (`floorRaw`). Below it the keeper does not push or claim. The Portal 9 monitor also needs a policy file
   (`p9MonitorFile`) with router thresholds per asset; a missing threshold raises `p9:router-threshold-missing:<asset>`.
@@ -417,7 +434,11 @@ Part B; spec v2.30 §0.22 D (C6); site spec §1.3 (`releaseMany`).
   as "off by default; the team decides" (a builder default).
 - **Options.** (a) Off. (b) On, with a cadence from 1 to 119 blocks.
 - **Our default.** Off; `cadenceBlocks` 100 when enabled (keeper `HANDOFF.md` Day-one D1 item 1).
-- **Answer:**
+- **Answer:** **Off (M, 2026-10-16).** M's ruling (`P9_AUDIT_FINAL_CHANGES.md` §2 D-1, per `R2 J3`): the duty stays off
+  at deploy and the longer badge lag is accepted (11.4% of swaps can read; a 35 s median gap on an active pool, 266 s in
+  the worst tenth; spec v2.31 I-15, §15). The deploy's p9 module YAML leaves `params.bondRefresh` absent or
+  `enabled: false`; it can be switched on later with no redeploy. Register DR-K-10 now records the ruling, not a
+  builder default. The basket refresh's proof is fixed regardless (AF-20, keeper `2ea22531`).
 
 Sources: keeper `f2c99fbc:keeper/HANDOFF.md` Day-one D1 item 1 (line 17), "New config keys" (line 30); register
 DR-K-10. Note: register DR-K-10's "Lives in" names `p8.yaml` and `send.json`; the keeper hand-off at `f2c99fbc` names

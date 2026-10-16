@@ -13,6 +13,11 @@ Nothing here changes code. The vault, its interface, the Portal and LaunchMath a
 head `59143672` (checked: `git diff 59143672 787c1e40` over those four files is empty; the vault file's last commit is
 `6d553f48`, "Vesting vault: ArgusV6VestingVault").
 
+**Refreshed 2026-10-16 (session (al), `portal9/audit-final-1`; P9 audit final changes AF-79, AF-81; spec v2.31):** §3.1's
+rounding sentence corrected (each tranche is the floor or the ceiling of `amount / count`); §5.2 and §6 now state the
+double-entry-point exception (AF-62) and rebase / reflection yield as surplus (AF-63); §8.3 records AF-61…AF-63 as
+accepted. §8.2's gas figures stand (AF-45 closed: `R2`'s cold run matched them). The vault itself is unchanged.
+
 ---
 
 ## Terms

@@ -6,6 +6,11 @@
   `script/`, `tools/` and the tests are unchanged by it. Read-only references, both pushed: keeper `f2c99fbc` (PR #152)
   and site spec `7c226ee8` (PR #153's head).
 - **Tag:** use `portal9-audit-2026-10-14` to name the audited state.
+- **Refreshed 2026-10-16 for the P9 audit final changes** (session (al), branch `portal9/audit-final-1`; source of truth
+  `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md`, spec **v2.31** §0.23; AF-81). `src/` is unchanged (still the tag's);
+  what changed: tests and CI (AF-40…AF-46), the deploy tooling and runbook (AF-10…AF-17, AF-61, AF-91, AF-93), the
+  documents (AF-70…AF-79) and the register (AF-82). Keeper rows are on `portal9/audit-final-1-keeper`, site rows on
+  `portal9/audit-final-1-site`. Each change is marked in place below with its AF row.
 - **For:** Potato's development team and their external auditor. No earlier knowledge of the project is assumed.
 - **Rule used throughout:** every number, address, name and behaviour below comes from the repository at `787c1e40` or
   from the two pinned references. Each section ends with a `Sources:` line. Where the repository is silent, the text
@@ -118,7 +123,7 @@ single-sided seeding with the whole supply locked as LP; burn and liquidity lane
 | 8 | Creator-controlled lanes skip only the surcharge, never the tax | PORTAL-01 (opening buy now taxed) |
 | 9 | A rebuilt CTO process (application, deposit, Safe approval) | CREATOR-01, -02 |
 | 10 | Platform revenue is split automatically 80/20 (buyback / team) | — |
-| 11 | Identity fees are paid under a 2-of-3 signer set, not one hot key (at deploy, one service holds two keys: option A) | GOV-02 (High), reduced and accepted |
+| 11 | Identity fees are paid under a 2-of-3 signer set, not one hot key (~~at deploy, one service holds two keys: option A~~ **three independent signing services, one key each: M, 2026-10-15; AF-01, AF-70**) | GOV-02 (High), reduced and accepted on the independent set |
 | 12 | X / GitHub identity fees claimable to any wallet, immediately, without limits | CREATOR-05 |
 | 13 | Crank manipulation protection: a rate-limited reference tick, price-bounded one-sided cranks, a per-launch buyback bucket | EXEC-01, -02, -03, -05 (redesigned) |
 | 14 | Hard-coded USD start market cap ($2,500) and USD bond milestone ($45,000), the same for every quote | — |
@@ -184,7 +189,8 @@ Notes:
   V0–V6 and the regeneration window" (`docs/portal9/audit/round2/CONTRACTS_TOOLING_FINDINGS.md` lines 3–5).
 - All hand-off commits are pushed: `origin/portal9/vesting-vault` is `e1fac943`, `origin/portal9/site-spec` `7c226ee8`,
   `origin/portal9/keeper-followup` `f2c99fbc` (`git ls-remote origin`, 2026-10-14; `gh pr view` heads of #151 and #153
-  the same). The docs-only correction commit after the tag (session log (aj-3)) is local.
+  the same). ~~The docs-only correction commit after the tag (session log (aj-3)) is local.~~ **AF-81 (2026-10-16):** that
+  commit, `cfd928f6`, is pushed (on `origin/portal9/vesting-vault` and `origin/portal9/audit-final-changes`).
 - The PR rows (number, title, head and base branch) were read with `gh pr view <n> --json
   number,title,headRefName,baseRefName,state` on 2026-10-14 (all nine open); commit counts and ends with `git log --oneline
   origin/<base>..origin/<head>` after a fetch the same day.
@@ -523,9 +529,10 @@ Covering every Zap sell by the 20% rule would need 1,010,000, above Argus (M)'s 
 
 - **Identity.** Providers X and GitHub at launch (config `identityProviders`); the Safe adds more (add-only).
   `IdentityClaims.claim(Claim, sigs)`: EIP-712 signatures from `threshold` distinct signers (2 of 3), nonce and expiry;
-  pays the signed recipient immediately, no limits, up to 50 tokens per claim. **Option A at deploy** (Argus (M),
+  pays the signed recipient immediately, no limits, up to 50 tokens per claim. ~~**Option A at deploy** (Argus (M),
   2026-10-06): one signing service holds 2 of the 3 keys, the third is cold; the Safe can split them later with
-  `setSignerSet`. Safe powers: signer set and pause, add provider, reassign (never-claimed launches), migrate, remap
+  `setSignerSet`.~~ **Three independent signing services, one key each, 2-of-3** (Argus (M), 2026-10-15; AF-01,
+  AF-70; spec v2.31 R-ID-3): one breach cannot sign a claim; the addresses are deploy inputs (Potato, added last). Safe powers: signer set and pause, add provider, reassign (never-claimed launches), migrate, remap
   tokens, emergency sweeps (to any address).
 - **Creator registry.** Holds each launch's payout config, payee set, `lastActive` and creator of record. Activity
   (payee self-claim, heartbeat, identity claim, creator-of-record claim, payout change) updates `lastActive`; keeper or
@@ -633,7 +640,7 @@ unit tests (`INVARIANT_COVERAGE.md` §5).
 | I-12 | Lane executor bounds (bucket, bound, `MIN_FILL`, `minCrankRaw`, skips, `MAX_STEP`, one crank per K) | `invariant_I_12_laneExecutor` | `testFuzz_I_12_perGroupLevels`, `testFuzz_I_12_twoCranksPerBlock`; "quiet pools always crank": P4 tests |
 | I-13 | The pause affects only `launch` | `invariant_I_13_pauseAffectsOnlyLaunch` (refusal must be exactly `LaunchesPaused`) | — |
 | I-14 | Basket fully collateralised; exact mint/redeem; Zap empty after a tx | `invariant_I_14_basketCollateralisedZapEmpty` | `p2b/ArgusV6BasketInvariant.t.sol` |
-| I-15 | Start mcap within one tick-spacing; bond latches only on a fresh read, never falsely | `invariant_I_15_bondNeverFalse` | start mcap, refresh lag, dead pools: P1c tests |
+| I-15 | Start mcap within one tick-spacing; bond latches only on a fresh read, never falsely | `invariant_I_15_bondNeverFalse` (**AF-41:** the harness now takes every launch's opening tick at the start of every handler call; R2's ci-profile failure was a harness artefact, its replay is `test_I15_zapBeforeSwapInBlock_AF41`; 512 × 500 passes) | start mcap, refresh lag, dead pools: P1c tests |
 | I-16 | No oracle failure can revert a swap (coverage as in §4.2) | `invariant_I_16_oracleFailureNeverRevertsSwap` | `fullline/fork/BondLatchGasSweep.t.sol`, `fullline/fork/BondReadMultiHop.t.sol` |
 | I-17 | Only the launch's own position adds liquidity | `invariant_I_17_onlyOwnPositionAddsLiquidity` | §1 |
 | I-18 | No same-block attacker profit at any allowed tax | `invariant_I_18_noSameBlockProfit` | fork attack suite (P4) |
@@ -669,7 +676,10 @@ Signed off by Argus (M) on the dates given in spec §15.
 | AR-4 | The Safe is the final authority on CTOs | Trust in the Safe |
 | AR-5 | Circle (or any issuer) may blocklist an address | A blocked recipient's own payout reverts; nobody else's does |
 | Safe instant powers | Recovery, reassignment, migration, emergency sweep, router wallets and ratio, fee share | Notices are policy, not code |
-| Unbounded identity risk | Claims are immediate and unlimited | A hacked social account drains that identity's balance; under option A one compromised signing service can sign any claim until the Safe splits the keys; no cancel window |
+| Unbounded identity risk | Claims are immediate and unlimited | A hacked social account drains that identity's balance; ~~under option A one compromised signing service can sign any claim until the Safe splits the keys~~ two compromised signing services (of three independent ones, AF-70) can sign any claim; no cancel window |
+| Single price source for EURC and ARGUS (PRICE-1; AF-02, M 2026-10-15) | One TWAP pool each, no v4 cross-check | EURC's pool at 1.32× its liquidity floor; moving ARGUS's pool 5% costs about $3,289 at the floor; a manipulated TWAP sets start caps and bond levels on that quote; the keeper's deviation alert is the guard (AF-29) |
+| Bond lag with the keeper's refresh off (AF-03, AF-73; M 2026-10-16) | The badge latches on the next read-capable swap (about 542,500 gas) unless the shared price is fresh | 11.4% of swaps can read; a 35 s median gap on an active pool, 266 s in the worst tenth; every Argus-site trade latches; the refresh can be turned on with no redeploy |
+| Vault: double entry point, rebase and reflection yield (AF-62, AF-63) | Third-party tokens only; the Safe could sweep locked tokens through a second address, and yield is sweepable surplus | Only the Safe sweeps; documented in the vault doc §5.2 and the "Lock tokens" copy |
 | Buyback pacing | The bucket caps buybacks at θ/2 per ~10 min | On hot launches buybacks trail fee income; a long-hold attacker can front-run buybacks for small, bucket-bounded profits |
 | Crank-safety evidence | Fork tests reproduced the one-block result and ≈10-min floor for option C | (Reproduced on the real contracts in P4, spec §13 E1h) |
 | 80% revenue to the hot dev wallet | `buybackWallet` is a hot EOA | Changeable by the Safe |
@@ -720,7 +730,7 @@ From `AUDIT_CHANGELOG.md`'s master table (status "Accepted"), plus the keeper's 
 
 | ID | Severity | What | Status | Consequence |
 |---|---|---|---|---|
-| GOV-02 (Portal 8) | High | One hot key attests identities | Accepted (§15, unbounded identity risk); V6 uses a 2-of-3 set (option A at deploy) | See §7.1 |
+| GOV-02 (Portal 8) | High | One hot key attests identities | Accepted (§15, unbounded identity risk); V6 uses a 2-of-3 set, ~~option A at deploy~~ **independent at deploy (AF-70)** | See §7.1 |
 | HOOK-03 (Portal 8) | Medium | Blocklisted escrow / treasury | Payout side accepted (AR-5); trading brick fixed | A blocked recipient's payout reverts |
 | PORTAL-13 (Portal 8) | Medium | Opening buy uncapped | Accepted (AR-3) | §7.1 |
 | CREATOR-01 (Portal 8) | Medium | Takeover not as designed | Redesigned; Safe authority accepted in part (AR-4) | §7.1 |
@@ -732,7 +742,9 @@ From `AUDIT_CHANGELOG.md`'s master table (status "Accepted"), plus the keeper's 
 | R2-C-1 | Low | `releaseMany` is all-or-nothing against planted locks | Accepted (DR-C-91; spec R-VV-6 note) | A stranger can make `releaseMany(locksOf(b))` revert; `release(id)` still pays; no wei at risk |
 | R2-C-4 | Info | Locks naming a creator can be forged; per-beneficiary index spammable | Accepted (DR-C-92) | The dev lock is identified only by the launch transaction's `Locked` with depositor = Portal |
 | R2-C-5 | Info | `correctDexFactoryKind`'s premise holds for single-shape factories only | Accepted (DR-C-93) | No new power (the Safe can already add any factory) |
-| RA-C-1 | Medium | The Zap's sell tail after the bond read exceeds 204,000 | Accepted, §15 entry (DR-C-95, option D) | §4.2 |
+| RA-C-1 | Medium | The Zap's sell tail after the bond read exceeds 204,000 | Accepted, §15 entry (DR-C-95, option D); **AF-60 (2026-10-16): §15 and I-16 now state the real condition, a gas band, even with a working registry (DR-C-97)** | §4.2 |
+| AF-61 | Low | `wire` does not check the vault slot against the PoolManager, PositionManager, FeeRouter or Portal | Accepted on chain; stage B and the pre-wire check refuse it (DR-C-98) | A wrong config is refused before `wire` |
+| AF-62, AF-63 | Low | Vault: double-entry-point tokens; rebase / reflection yield | Accepted, documented (DR-C-99, DR-C-100) | §7.1 |
 | RA-T-1 | Low | A loopback proxy passes the rehearsal guard's block-hash tie | Accepted (DR-D-38) | The tie proves the same chain only; the attacker must already be on the deploy machine |
 | RA-T-7 | Info | `_otherLocksOf` walks every lock of the Safe | Accepted (DR-D-41) | Spam locks make `CanaryPortal9Status` slower, never wrong |
 | RA-T-8 | Info | Event-scan cross-check coverage can shrink under rate limits | Accepted (DR-D-41) | Read `crossChecked` / `chunks` in each scan report |
@@ -770,7 +782,8 @@ check and scan, **`LineControl.unpause()`**, sell-back, live acceptance.
 | Tool | Role |
 |---|---|
 | `tools/portal9-deploy` | `launchmath`, `predict`, `bundle`, `check`, `prewire`, `safe-creation`, `etherscan`, `etherscan-launch`; never broadcasts or signs |
-| `tools/portal9-broadcast` | The only way a key broadcasts (`stage-a`, `stage-b`, `canary-trade`, `canary-crank`, `canary-claim`); hardware wallet or keystore only; refuses an unapproved config |
+| `tools/portal9-broadcast` | The only way a key broadcasts (`stage-a`, `stage-b`, `canary-trade`, `canary-claim`; **AF-10: `canary-crank` refused, 12.7 is the keeper's driver**); hardware wallet or keystore only; refuses an unapproved config, a stand-in role (AF-93) and a URL as `--rpc-url` (AF-13: `--rpc-url arc`) |
+| `tools/deploy-config/remeasure.py` (AF-11, AF-91) | `freshness`, `diff`, `approve` (banded), `check`: the freshness extension (runbook §3.2) |
 | `tools/deploy-config/verify_batch.py` | `anchors` and `verify`: decodes and binds every call and argument of a Safe batch, checks owners, threshold and the SafeTx hash against an out-of-band anchor sheet |
 | `tools/deploy-config/preflight.py`, `measure.py`, `safe_creation.py` | Input preflight, config re-measure, Safe creation check |
 | `tools/portal9-eventscan` | Read-only log replay, `--stage configured` and `--stage final`, run twice on two RPCs |
@@ -888,6 +901,13 @@ Critical or High; every Medium fixed or accepted in writing by Argus (M). Potato
 Q-27-4); its scope includes the vesting vault and the dev lock (spec §12 P6). Draft package: `AUDIT_PACKAGE_DRAFT.md`.
 
 ### 10.2 Tests
+
+**AF-81 (2026-10-16), the P9 audit final run A** (`portal9/audit-final-1`, on a 16 GB machine: no full cold build;
+targeted builds from a warm cache): `make test` **69 suites, 663 passed, 0 failed** (R2: 68 / 660 at the tag; new: the F1
+band suite and three tests); `forge build -D warnings` passes after the three `view` fixes and 67 forge-lint annotations
+(AF-40); I-15 alone at 512 × 500: pass, 256,000 calls; `make pytests` deploy-config 277, eventscan 61, replay 6,
+check-reqs 18; `check-reqs --strict` PASS (119 / 119, and 28 / 28 amended requirements dated, AF-44); `make
+audit-index` 740 rows, 0 misses. Fork suites not run (no `ARC_RPC_URL` on that machine). Session log (al).
 
 From the last recorded full run (session log entry dated 2026-10-13, "Re-audit…", local, one command at a time):
 - **Forge: 856 passed, 0 failed.** Groups: p1a 84 + 15, p1b 50 + 8, p1c 36 + 8, p1d 60 + 9, p2a 42, p2b 83 + 8, p3 38 + 2,
