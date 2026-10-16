@@ -548,7 +548,8 @@ What it must do (spec §8.5: the official RPC's limits are 10,000 blocks and 20,
 - **An index-RPC caveat.** The first live read of 2026-10-12 (session (ab)) got HTTP 403 from `rpc.mainnet.arc.io` for
   `eth_getLogs`; the later read (session (ad), the same day) covered blocks 24,730,314 → 25,673,989 on the same endpoint
   in 944 ranges of 1,000 blocks, with 31 waits of 60 s on HTTP 429 (DISCLOSURES D-1 facts at `59143672`). The free
-  endpoints work only slowly. `PORTAL9_INDEX_RPC_URL` must be a paid or keyed endpoint (DR-OPS-28).
+  endpoints work only slowly. **`PORTAL9_INDEX_RPC_URL` is the paid node** (AF-32; DR-OPS-28 said "paid or keyed"),
+  and every other endpoint is an official Arc one (§5 "Endpoints").
 
 ### 3.3 The claim-monitor rules (Appendix B.3; reading of SITE-50/51/53, OPEN: M)
 
@@ -755,6 +756,23 @@ on the read: a fee can be set at any time.
   its constructor's immutables, so the hash is taken from the deployed code, not from a build alone. (The checker
   already pins the vault's runtime code hash this way, DEPLOY-16: `e1fac943:contracts-portal9/script/CheckPortal9.s.sol:184-186`.)
 - An environment address that differs from the manifest's is refused. It is never preferred.
+
+**Endpoints: official Arc only** (AF-32, `R2 J1`, `J6`; the standing rule; ruled).
+- **RPC.** The browser and the site's reads use the official Arc RPC, `https://rpc.mainnet.arc.io`. The second
+  official endpoint, `rpc.drpc.mainnet.arc.io`, may be the DR-S-02 second endpoint (the two official RPCs of I9a,
+  spec v2.30 §0.21 item 2c; register DR-D-11 (u)).
+- **The index RPC is the paid node** (`PORTAL9_INDEX_RPC_URL`; DR-OPS-28 said "paid or keyed"). Free endpoints refuse
+  or rate-limit the 9,000-block pages (§3.2). The paid node's URL is a deploy input (Potato), held in the server's
+  environment, and never printed or sent to the browser.
+- **Explorer.** Transaction, token and address links go to `https://arc.etherscan.io`, the explorer where the line is
+  verified (spec v2.30 §8.4c, "Etherscan (arc.etherscan.io)"; the Etherscan handover, AF-75).
+- **Dropped everywhere: `rpc.arc-scan.org` / `arc-scan.org` and `arc.drpc.org`.** This spec names them only to say
+  that they are dropped. **The port must drop them from every PR #144 file it takes.** At `b3fdee41` they occur in 41
+  files under `ark-web/`, among them `lib/arc.ts:16-17` (the chain's default RPC and its "Arcscan" explorer),
+  `lib/rpcEndpoints.ts:39`, the `app/api/{candles,holders,live-prices,trades}/route.ts` fallbacks, the explorer links in
+  `app/create/portal9/Portal9LaunchForm.tsx:396`, `:405` and `app/portal9/token/[address]/*.tsx`, and `DEPLOYING.md:154`,
+  `:299`, `:325` (list them with `git grep -l -e 'arc-scan\.org' -e 'arc\.drpc\.org' origin/codex/argus-portal9-site --
+  ark-web`). A copied file with no endpoint of its own falls back to nothing, never to a public default.
 
 **ABIs the site needs** (contract-side: what §1–§4 call or decode):
 
