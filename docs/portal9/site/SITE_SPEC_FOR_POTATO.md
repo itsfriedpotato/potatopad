@@ -497,6 +497,27 @@ the port must do:
    - otherwise, `maxSeedQuote + openingBuyQuote` (`:254-256`).
 
    **Change:** `p` is encoded with `uint16[4]` and the `DevLock` tuple at field 15 (§1.4).
+
+   **Change: the seed check is `seed <= maxSeedQuote`, never the exact seed** (AF-30, `R2 J6`; ruled, a fix).
+   - **What the contract needs.** For any quote but USDC, the signed amount is `maxSeedQuote + openingBuyQuote` and
+     never the seed itself, because "the seed moves every block" (`e1fac943:src/libraries/ArgusV6LaunchMath.sol:186-187`,
+     `:254-256`). The Portal refuses only a seed above the bound, `if (t.seed > p.maxSeedQuote) revert
+     SeedTooExpensive()` (`e1fac943:src/ArgusV6Portal.sol:387`), and a fee above its bound, `LaunchFeeTooHigh`
+     (`:213`).
+   - **What PR #144 does.** Its fingerprint re-reads `previewTerms` and refuses unless the fresh seed and fee equal
+     the prepared ones exactly (`[SITE] ark-web/lib/portal9Authorization.ts:83-85`), and it runs that check again at
+     send (`[SITE] ark-web/lib/portal9LaunchSubmit.ts:145`). An EURC, WETH or basket seed moves with its price, so
+     those launches are refused at send even when the contract would take them.
+   - **The port's rule.** For a quote other than USDC, the fresh read must satisfy `seed <= p.maxSeedQuote` and
+     `fee <= p.maxLaunchFee`, with the terms hash still equal (`TermsChanged` otherwise). A seed that moved within the
+     bound is not a reason to refuse. Over the bound, refuse with "prepare again". (`[SITE]
+     ark-web/lib/portal9Preflight.ts:59-60` already checks the preflight this way.)
+   - **USDC is exact by construction.** The EIP-3009 `value` is `seed + openingBuyQuote + fee` (`:255`), so a USDC
+     seed or fee that changed after signing changes the amount the authorization covers, and USDC refuses it. That
+     comes from the contract and needs no extra check from the site. With USDC, the site's local recompute still uses
+     the fresh seed and fee.
+   - **The fee leg's shape.** The Permit2 batch form exists only while the fee is non-zero (item 3). If the fee moves
+     between 0 and non-zero after signing, the signed shape no longer matches; refuse and prepare again.
 3. **The authorization.**
    - USDC: EIP-3009 `ReceiveWithAuthorization` to the Portal, with `nonce` = the digest and `validBefore` = the
      deadline.
