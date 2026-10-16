@@ -4,7 +4,7 @@ Part of [`SITE_SPEC_FOR_POTATO.md`](SITE_SPEC_FOR_POTATO.md) §3. Paths are `[SI
 at `b3fdee41`, under `ark-web/`. Read them with `git show origin/codex/argus-portal9-site:ark-web/<path>`. Line numbers
 are on that ref and were read in this window (2026-10-12).
 
-**"Port"** means the behavior moves to `arguspad` as described. **"Change"** means the behavior must change against
+**"Port"** means the behavior moves to Potato's site (the port) as described. **"Change"** means the behavior must change against
 the current contracts (spec §1 of the main file).
 
 ## B.1 Launch authorization (§3.1)
@@ -60,7 +60,7 @@ the current contracts (spec §1 of the main file).
 |---|---|---|
 | DR-S-06 | `lib/portal9EventCatalog.ts:59-200` (the per-role event lists), `:214` (`PORTAL9_EVENT_PAIR_COUNT`); `lib/portal9EventIndexer.ts:10` ("106 pairs over 18 contracts"); `lib/portal9EventCatalog.test.ts:21` pins the catalog to `../../contracts-portal9/src`, the ref's pre-lane-removal copy | **Change**: regenerate from the new ABIs (main §1.8); pin it to the regenerated ABIs, not to a sibling source tree |
 | DR-S-27 | `app/create/portal9/Portal9LaunchForm.tsx:80` (`minTokens` "0", Funds L2); `next.config.js:5`, `:18` (CSP `'unsafe-inline'`); `PORTAL9_SITE_PRE_HANDOFF_AUDIT_2026-10-06.md` §4 | Carry the list as known Lows; main §2.1 asks for a real `minTokensOut` with a dev lock |
-| DR-OPS-27 | `tools/portal9-service/config.ts:72-87` (interval 60 s, 5–3,600, ≤ ⅓ max age; backoff 5 s → 300 s; timeout 600 s; grace 10 s; 100 pages); `tools/portal9-service/supervisor.ts:110`; `app/api/portal9/service-health/route.ts:10-16` (bearer, 200 / 503); `railway.json` (`startCommand`, `healthcheckPath "/"`); `DEPLOYING.md:258` (`RAILWAY_DEPLOYMENT_DRAINING_SECONDS=15`) | Port only if `arguspad` runs the indexers the same way (Railway, one volume: DR-OPS-26). It is Railway-specific |
+| DR-OPS-27 | `tools/portal9-service/config.ts:72-87` (interval 60 s, 5–3,600, ≤ ⅓ max age; backoff 5 s → 300 s; timeout 600 s; grace 10 s; 100 pages); `tools/portal9-service/supervisor.ts:110`; `app/api/portal9/service-health/route.ts:10-16` (bearer, 200 / 503); `railway.json` (`startCommand`, `healthcheckPath "/"`); `DEPLOYING.md:258` (`RAILWAY_DEPLOYMENT_DRAINING_SECONDS=15`) | Port only if the port runs the indexers the same way (Railway, one volume: DR-OPS-26). It is Railway-specific |
 
 ## B.6 Addresses and configuration in PR #144
 

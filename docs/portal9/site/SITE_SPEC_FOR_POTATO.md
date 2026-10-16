@@ -1,4 +1,4 @@
-# Portal 9 site spec for Potato (the `arguspad` port)
+# Portal 9 site spec for Potato (the Argus site port)
 
 - **Date:** 2026-10-12. **Written on:** `portal9/site-spec`, cut from `dfbe2b19` (the vault line). Not pushed.
   **Corrected 2026-10-13** for audit round 2 (R2-S-1 … R2-S-13, and the contracts audit's R2-C-1 / R2-C-4): §6.3.
@@ -8,7 +8,7 @@
   **every Zap call, buys included**; the named value is renamed `PORTAL9_ZAP_MIN_GAS` (was `PORTAL9_ZAP_SELL_MIN_GAS`):
   §0, §1.7, §5, §6.1, §6.2 O3, §6.4, §7 X8, Appendix B.
 - **Why it exists.** M's ruling **G5** (2026-10-12): the ark-web UI is frozen, and the site becomes a spec that Potato
-  ports into his own `arguspad` site. G5 was OPEN with M until then (`POTATO_HANDOFF.md` (0.5) row 13; spec v2.30
+  ports into the Argus site Potato runs. G5 was OPEN with M until then (`POTATO_HANDOFF.md` (0.5) row 13; spec v2.30
   §0.22 D, C8). The recommendation on record there is what this file carries out: ship the portable logic (launch
   authorization, the getLogs split SITE-30/31, the claim-monitor rules SITE-50/51/53, signer-log reconciliation) and
   the lane-removal and dev-lock changes as a spec. **The G5 ruling is recorded** in the PRD v2.30 on
@@ -607,7 +607,7 @@ Builder-logged, not shown to M one by one. They carry over as known issues:
 - CSP `script-src 'unsafe-inline'`, and no HSTS;
 - `npm audit` reports 1 High (`ws` under the unwired WalletConnect).
 
-`arguspad`'s own audit decides which of them apply there (**OPEN: Potato**).
+Potato's own audit of the port decides which of them apply there (**OPEN: Potato**).
 
 ### 3.7 DR-OPS-27: supervisor and Railway defaults (Appendix B.5)
 
@@ -621,8 +621,27 @@ These are builder defaults:
   index is healthy;
 - `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=15`.
 
-They apply only if `arguspad` keeps the in-process indexer design (DR-OPS-26). **Alert on the health route**:
+They apply only if the port keeps the in-process indexer design (DR-OPS-26). **Alert on the health route**:
 otherwise the indexes can stop silently (the DR-OPS-27 risk).
+
+### 3.8 The product name is "Argus" (AF-33, S3)
+
+The product is called **"Argus"** everywhere: the site, its copy, and the staged integration texts (`R2 J6`; the
+standing rule). "ArgusPad" is not used. PR #144's staged DefiLlama and GeckoTerminal texts still say "ArgusPad", so the
+port must rename every one it takes or submits (`[SITE]` at `b3fdee41`, under `ark-web/integrations/`):
+
+| Text | "ArgusPad" occurs at |
+|---|---|
+| GeckoTerminal request | `geckoterminal/README.md:21`, `:29`, `:30` |
+| DefiLlama fees adapter, user-facing methodology | `defillama/upstream/dimension-adapters/fees/arguspad/index.ts:649-651` (`Fees`, `Revenue`, `ProtocolRevenue`) |
+| DefiLlama fees adapter, header and comments | the same file `:6` (also `arguspad.io`), `:17`, `:64`, `:155`, `:689` |
+| DefiLlama TVL adapter, user-facing methodology and comments | `defillama/upstream/DefiLlama-Adapters/projects/arguspad/index.js:259` (`methodology`, twice); comments `:6`, `:67`, `:238` |
+| Fee arithmetic and staging script | `defillama/portal9Fees.ts:1`; `defillama/stage.sh:2` |
+| Integrator notes | `INTEGRATOR_NOTES.md:1`, `:7`, `:13`, `:81` |
+
+The lowercase `arguspad` in the adapters' folder names (`fees/arguspad`, `projects/arguspad`), in their cache key and
+in their error prefixes is DefiLlama's existing listing identifier for Portals 3–8, not text a user reads as the name.
+Renaming it is a listing change on DefiLlama's side, and nothing here rules it (§6.2 O16).
 
 ## 4. The Uniswap v4 protocol fee disclosure (C9; spec §15)
 
@@ -883,7 +902,7 @@ Portable logic (§3):
 - [ ] The getLogs split ported; the vault in the singleton query (§3.2).
 - [ ] The claim-monitor rules and the access rules ported; the cold-key rule scheduled (§3.3).
 - [ ] Signer-log reconciliation kept off until G4 and its two stated limits are closed (§3.4).
-- [ ] DR-S-27's Lows triaged for `arguspad`; DR-OPS-27's defaults kept or replaced, with alerting on the health route
+- [ ] DR-S-27's Lows triaged for the port; DR-OPS-27's defaults kept or replaced, with alerting on the health route
   (§3.6, §3.7).
 - [ ] Every item in §7 fixed in the port, not inherited from #144.
 
@@ -906,7 +925,7 @@ Each item is open at this commit. Nothing here is decided.
 | O11 | The CTO monitor (deferred; M's three questions: the inactivity window, who sends the 3-day notice, IDENTITY launches; D1 has since made IDENTITY launches ineligible) | M | DR-S-22, DR-S-23 |
 | O12 | **G8 / SITE-3**: are the `argus-keeper` writes on? Deploying #144's `railway.json` changes every service that uses it | Potato | `POTATO_HANDOFF.md` (0.5) row 9; DR-OPS-31 |
 | O13 | DR-S-02's second endpoint (recommended in production); DR-OPS-29's staging probe (not run) | Potato | DR-S-02, DR-OPS-29 |
-| O14 | `arguspad`'s triage of DR-S-27's Lows | Potato | §3.6 |
+| O14 | The port's triage of DR-S-27's Lows | Potato | §3.6 |
 | O15 | The repo record `LANE_REMOVAL.md` §6 says `ark-web` has "no Portal 9 code on any local branch". That is stale against PR #144 (§7). It is not fixed here: this window adds files only | the dev team | `docs/portal9/LANE_REMOVAL.md` §6 |
 
 ### 6.3 Audit round 2 (2026-10-13)
