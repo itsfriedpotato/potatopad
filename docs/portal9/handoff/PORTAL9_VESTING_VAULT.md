@@ -35,7 +35,7 @@ head `59143672` (checked: `git diff 59143672 787c1e40` over those four files is 
 | **Releasable** | Vested minus already released: unlocked tokens still sitting in the vault until someone sends a `release` transaction. |
 | **Still vesting** | Amount minus vested: the part that is really still locked. |
 | **`lockedTotal`** | Per token, the sum over that token's locks of (amount − released). It includes releasable tokens. |
-| **Surplus** | Tokens in the vault above `lockedTotal` (pushed dividends, stray transfers). Owned by no lock. |
+| **Surplus** | Tokens in the vault above `lockedTotal` (pushed dividends, stray transfers, and the rebase or reflection yield of a locked token, AF-63). Owned by no lock. |
 | **Sweeper** | The one privileged address of the vault: the Portal 9 Safe. It can move surplus only. |
 | **Safe** | The Portal 9 multisig wallet (`addresses.safe` in the deploy config). |
 | **Measured delta** | The vault's balance after a deposit minus its balance before. The vault credits this, never the amount asked for. |
@@ -344,9 +344,11 @@ vested(t) = amount                              if n ≥ count
 - **Tranche times.** Tranche `k` (1-based) unlocks at `firstUnlock + (k − 1) × interval`. The last tranche is at
   `firstUnlock + (count − 1) × interval`.
 - **Rounding.** Every intermediate value rounds **down** (floor), so the vault never pays ahead of schedule. At `n = count`
-  the formula returns `amount` itself, so the last tranche carries all the rounding dust and the releases of a lock sum to
-  exactly `amount` (lines 212-218; R-VV-4). Each earlier tranche is the floor or the ceiling of `amount / count`
-  (`test_typeB_tranchesAndExactRemainder`, test file `:134`, asserts 100 or 101 for 1,005 over 10).
+  the formula returns `amount` itself, so the releases of a lock sum to exactly `amount` (lines 212-218; R-VV-4).
+  ~~so the last tranche carries all the rounding dust~~ **Corrected (AF-79, P9 audit final changes, 2026-10-16; `R2 J9`):**
+  the dust is spread, not all in the last tranche: **each** tranche, `vested(n) − vested(n − 1)`, is the floor or the
+  ceiling of `amount / count` (`test_typeB_tranchesAndExactRemainder`, test file `:134`, asserts 100 or 101 for 1,005
+  over 10). In the worked example (§3.2) tranches 4 and 7 each carry one raw unit more.
 - **Overflow.** `amount < 2^128` and `n < 2^16`, so `amount × n` fits (line 226).
 - **Monotone.** `n` never decreases and `floor(amount·n/count)` is non-decreasing in `n`, so `released` can never exceed
   vested (lines 217-218).
@@ -548,9 +550,15 @@ victim. That lock appears in `locksOf(victim)` forever, and `releaseMany(locksOf
 ### 5.2 Sweeping: what can and cannot be swept
 
 - **Can be swept:** for each token, `sweepable(token) = balanceOf(vault) − lockedTotal[token]` (saturating at 0). That is
-  pushed dividends of tokens that do not exclude the vault, direct transfers, and the whole balance of any token that has
-  no lock at all (its `lockedTotal` is 0).
-- **Can never be swept:** any wei counted in `lockedTotal[token]`. That includes tokens that have vested but not been
+  pushed dividends of tokens that do not exclude the vault, direct transfers, the whole balance of any token that has
+  no lock at all (its `lockedTotal` is 0), and **(AF-63) the yield of a rebasing or reflection token while it is
+  locked**: a positive rebase or a reflection raises the vault's balance above `lockedTotal`, the lock still pays only
+  its `amount`, and the excess is surplus the Safe can sweep. No document said so before 2026-10-16.
+- **Can never be swept:** any wei counted in `lockedTotal[token]` ~~(never a locked wei)~~, **for a token with one
+  address. Exception (AF-62, accepted as Info; `R2 J8`):** a double-entry-point token (two addresses over one balance).
+  `lockedTotal` is keyed per address (`src/ArgusV6VestingVault.sol:84`) but the balance is shared, so `sweepable` read
+  through the second address does not see the first address's locks, and the Safe could sweep locked tokens through it
+  (`:183-189`). That includes tokens that have vested but not been
   released, because `lockedTotal` falls only inside `_release` (`src/ArgusV6VestingVault.sol:163-164`). Two guards
   enforce it: the bound before the transfer (`:183-184`) and the re-read after it (`:186-189`), which catches a token that
   debits the vault more than `amount` (`test_sweep_reReadCatchesASenderTaxingToken`, test file `:431`).
@@ -560,6 +568,10 @@ victim. That lock appears in `locksOf(victim)` forever, and `releaseMany(locksOf
 - Portal 9 launch tokens exclude the vault from dividends, so they accrue nothing to it. A non-Portal-9 token that pays
   dividends and does not exclude the vault (e.g. a Portal 8 token) accrues them to the vault as surplus, recoverable only
   by the Safe's `sweep` (spec §15; design §C.12). `exclusionStatus` lets a site warn before such a lock.
+- **Who can reach AF-62 and AF-63:** only the Safe (the sweeper), and only for third-party tokens locked through the
+  site's "Lock tokens for any token" (site spec §2.4, whose copy warns about both, on `portal9/audit-final-1-site`).
+  Portal 9 launch tokens are plain ERC-20s with one entry point, no rebase and no reflection. Accepted, not coded (no
+  `src/` change, rule 1; spec v2.31 §15).
 
 ### 5.3 `lockedTotal` and "releasedTotal"
 
@@ -599,6 +611,8 @@ property (same lines). What the tests show for each class (mocks in `test/vault/
 | **Re-entrant (transfer hook calls back)** — `MockReentrantToken` | A nested `lock`, `release`, `releaseMany` or `sweep` is refused with exactly `ReentrancyGuardReentrantCall`; the outer call completes once. Views are not guarded, and a hook sees `released` and `lockedTotal` already written before the transfer. | `test_reentrantToken_lockInsideLockIsRefused` (491), `test_reentrantToken_releaseInsideReleaseIsRefused` (514), `test_reentrantToken_releaseManyInsideReleaseManyIsRefused` (556), `test_reentrantToken_sweepInsideSweepIsRefused` (571), `test_release_effectsAreWrittenBeforeTheTransfer` (588) |
 | **Returns `false` instead of reverting** | `SafeERC20FailedOperation(token)` from OpenZeppelin (§2.4). | No vault test found in `test/` |
 | **Negative-rebasing** | Outside the guarantee (NatSpec above). | No vault test found in `test/` |
+| **Positive-rebasing or reflection** (AF-63) | The lock pays its `amount`; the yield is surplus the Safe can sweep (§5.2). Accepted, documented. | No vault test (the behaviour follows from `sweepable`, §5.2) |
+| **Double entry point** (AF-62) | `lockedTotal` is per address and the balance shared: the Safe could sweep locked tokens through the second address (§5.2). Accepted as Info, documented. | No vault test |
 | **No `isExcluded` surface / no code** | `exclusionStatus` answers `(false, false)`, never reverts. | `test_exclusionStatus` (661) |
 | **Two different tokens** | Isolated: releasing one token's lock leaves the other's `lockedTotal` untouched. | `test_twoTokensAreIsolated` (700) |
 
@@ -779,6 +793,20 @@ which the repository does not reconcile with the receipt.
   `Lock`; `locksOf` pagination keeps spam harmless on chain; the site and keeper key the dev-lock badge on the launch
   transaction's `Locked` with depositor = the Portal, never on `locksOf(creator)`; the deploy tooling does the same since
   R2-T-1 / R2-T-2.
+
+**AF-62 (Low → Info): a double-entry-point token's locked balance is sweepable through its second address.** §5.2.
+- *Accepted by:* the dev team's decision, CONFIRMED by Argus (M), 2026-10-16 (`R2 J8`; P9 audit final changes AF-62).
+- *Reasoning:* only the Safe can sweep (the owner's rule); launch tokens have one entry point; the case is a third-party
+  token locked through "Lock tokens", whose copy now warns. Documented here, in spec v2.31 §15 and in the site spec.
+
+**AF-63 (Low): rebase and reflection yield on a locked token becomes sweepable surplus.** §5.2, §6.
+- *Accepted by:* as AF-62 (CONFIRMED 2026-10-16). *Reasoning:* the same reach: third-party tokens only, Safe only.
+
+**AF-61 (Low): `wire` does not check the vault slot against the PoolManager, the PositionManager, the FeeRouter or the
+Portal** (`src/libraries/ArgusV6LaunchMath.sol:325-343`). A match would make every launch fail and need a redeploy.
+- *Decision:* accept on chain, enforce off chain (CONFIRMED 2026-10-16): stage B (`_beforeBroadcast`) and the pre-wire
+  check refuse such a vault (`test/deploy/StageBPreWireGates.t.sol::test_AF_61_*`). The vault is a stage-A CREATE2
+  contract at a predicted address, so a collision can only come from a wrong config, which the gates refuse first.
 
 **Related, fixed rather than accepted: R2-C-3 (Low)**, test-quality gaps; two tests added (§5.3, §6), with three listed
 gaps not covered by a named test (§6).

@@ -19,6 +19,32 @@ facts recorded in this repo, with its source. The site and the docs may shorten 
 > The protocol fee is collected by that fee controller, not by Argus, the creator or holders. Argus monitors Arc for
 > protocol-fee changes on Portal 9 and Portal 8 pools.
 
+**When the last sentence holds, and may be published (AF-24, AF-38; P9 audit final changes, 2026-10-16; `R2 J5`,
+`R2 J6`).** "Argus monitors …" is true only while the keeper runs in a configuration that watches both pool sets and
+can deliver an alert. `R2 J5` found that these conditions were not required together; AF-24 (CONFIRMED by M,
+2026-10-16) makes the code guarantee them rather than the text hedging them.
+
+1. **The keeper enforces five operating conditions** (keeper branch `portal9/audit-final-1-keeper`, `441e3814`;
+   `keeper/HANDOFF.md`, "Disclosure D-1's five operating conditions"). Every crank mode refuses to start without a valid
+   alert webhook, and the hand-off check (`scripts/handoff-check.ts`) fails, naming each missing one, unless all five
+   hold:
+
+   | # | Condition | Why D-1 needs it |
+   |---|---|---|
+   | 1 | `webhook`: a valid alert webhook (`operations.json` `webhookFile`) | the alerts are the monitoring |
+   | 2 | `p9-module-on`: `p9.yaml` `mode: MONITOR` or `CRANK` | the protocol-fee watch (C9) runs inside the Portal 9 monitor |
+   | 3 | `p9-deployment`: `p9.yaml` params bind the Portal 9 deployment (the Portal, the line, `deploymentBlock`, `floorRaw`) | Portal 9 pools are known only from the deployment |
+   | 4 | `p9-monitor`: `p9MonitorFile` set, with a valid monitor policy | the monitor the watch runs in is built from it |
+   | 5 | `p8-source`: `p8.yaml` (any mode, `OFF` included) with `params.portal` and `params.fromBlock` | Portal 8 pools are discovered for the watch |
+
+   So the hand-off check can pass only once Portal 9 is deployed and configured (conditions 2–4 need its addresses).
+2. **The site publishes the sentence only while the keeper's `/status` `c9` shows all four of** (site spec §4,
+   re-audit RA-S-2, audit round 2 R2-S-5): `c9.watching: true`; a Portal 8 source (`c9.p8.source` not `none`); a
+   complete census (`c9.p8.census.complete: true`); and **every known pool's fee read, `c9.feeRead.pending == 0`**
+   (restored by AF-38: it was in RA-S-2's recommendation and dropped when the gate was written; until it is 0, a pool
+   already carrying a fee may not have been checked). Check it before publishing, and again whenever the keeper's
+   Portal 9 or Portal 8 configuration changes.
+
 **Facts behind it:**
 
 | Fact | Value | Source |
@@ -35,4 +61,7 @@ facts recorded in this repo, with its source. The site and the docs may shorten 
 **Monitoring (owner: the keeper).** An alert on every `ProtocolFeeUpdated(PoolId indexed id, uint24 protocolFee)`
 (topic0 `0xe9c42593e71f84403b84352cd168d693e2c9fcd1fdbcc3feb21d92b43e6696f9`, `cast keccak`) from Arc's PoolManager whose
 `id` is a Portal 9 or a Portal 8 pool, and on `ProtocolFeeControllerUpdated`. Built in the keeper window (not here).
-Until the keeper scans it, the range 24,730,314 → head is unverified.
+~~Until the keeper scans it, the range 24,730,314 → head is unverified.~~ **AF-38 (2026-10-16):** the facts table above
+verifies 24,730,314 → 25,673,989 (session (ad)); until the keeper scans it, the range **25,673,990 → head** is
+unverified (the keeper checks every pool's current fee when it first learns the pool, and alerts on every later
+update).

@@ -142,7 +142,7 @@ Rows 6–15: the texts are from M's 2026-10-11 handoff §4–§5 (supplied by M 
 | 3 | **Treasury add-on: full address and type** (module or guard) | Supply the add-on's full address (partial `0x2b02…500D`) and whether it is a module or a guard | `addresses.treasuryAddOn` is null and no check reads it: the DEPLOY-5..8 rule that a wallet with the add-on enabled is refused as the team or buyback wallet stays **Open** until then (the code check follows, dev team) | `TOOLING_D1.md` "Open items"; runbook §7 item 5; register DR-D-26 |
 | 4 | **QuickNode probe** | Run `keeper/scripts/probe.ts` (read-only) and `finality-probe.ts` ((b) item 3) | `caps.simulate` must be `"supported"`: `eth_simulateV1` is Portal 9's mandatory keeper preflight; without it Portal 9 cranking does not run | (b) item 3; register DR-OPS-18, DR-K-02 |
 | 5 | **The external auditor** | Commission the audit ((d) item 5; spec §0 item 2) | The P6 gate (§9.3) needs it, and `$AUDIT` (runbook §1 row 16) is its commit: no deploy without it. **Scope now includes the vesting vault and the dev lock** (spec v2.30 §12 P6); the package carries the GOV-02 note ((d) item 5) | spec §0 item 2, §9.3, §12; runbook §1 row 16 |
-| 6 | **G4** (OPEN, Potato) | The identity signer arrangement. M ruled I4 on 2026-10-08 "signers held separately, independent 2-of-3" (M's summary; the original 10-08 review's D3 is a recommendation with "M's call" empty, `audit/RECONCILE_1008.md` §5); Potato answered on 2026-10-09 that the identity add-on "auto-verifies (signs the 2 of 3)", which conflicts. Answer: one process / host or two? Does the add-on sign blindly or check? Who holds each key (P4)? | Blocks the signer docs, `identityColdSigner`, the GOV-02 note, the unpause criteria (split keys or the R-ID-11 monitor live), the ID-2 expiry. **The repo records option A** (one service holds 2 of 3; register DR-OPS-01, under review since v2.29); the 2026-10-08 I4 ruling is not in the repo | M's 2026-10-11 handoff §4–§5; DR-OPS-01 |
+| 6 | **G4** (~~OPEN, Potato~~ **RULED, M 2026-10-15, confirmed 2026-10-16: three independent signing services, 2-of-3; AF-01, AF-70**; Potato names the services and supplies the three addresses, added last) | The identity signer arrangement. M ruled I4 on 2026-10-08 "signers held separately, independent 2-of-3" (M's summary; the original 10-08 review's D3 is a recommendation with "M's call" empty, `audit/RECONCILE_1008.md` §5); Potato answered on 2026-10-09 that the identity add-on "auto-verifies (signs the 2 of 3)", which conflicts. Answer: one process / host or two? Does the add-on sign blindly or check? Who holds each key (P4)? | Blocks the signer docs, `identityColdSigner`, the GOV-02 note, the unpause criteria (split keys or the R-ID-11 monitor live), the ID-2 expiry. **The repo records option A** (one service holds 2 of 3; register DR-OPS-01, under review since v2.29); the 2026-10-08 I4 ruling is not in the repo | M's 2026-10-11 handoff §4–§5; DR-OPS-01 |
 | 7 | **G6** (OPEN, Potato; deferred to the keeper cutover) | The deployer wallet as the hot keeper key for swapBack / bond / dispatch (Potato, 2026-10-09 Q5: the owner after cutover = the deployer wallet of all contracts) | Unsafe if that wallet holds any admin role | M's 2026-10-11 handoff §4–§5 |
 | 8 | **G7** (OPEN, Potato) | The Portal 9 team Safe's address and who creates it (Potato, 2026-10-09 Q6, agreed: Portal 9 gets its own team Safe, never `0x1D79`) | Every Safe-owned contract and the config's `addresses.safe` | M's 2026-10-11 handoff §4–§5 |
 | 9 | **G8 / SITE-3** (OPEN, Potato) | Are the `argus-keeper` writes on? Check `railway logs --service argus-keeper --environment production` for `SERVICE_ROLE=keeper` (Potato, 2026-10-09 Q3: unsure, will check) | The same service as register DR-OPS-31 (its start command) | M's 2026-10-11 handoff §4–§5; DR-OPS-31 |
@@ -249,9 +249,13 @@ The owner's list, reordered where a step depends on another: the `argus-keeper` 
      (`openssl rand -hex 32`);
    - **the proxy-hops check on staging** before launch and after any change in front of Railway (section from line
      291; line 300). Two result rows say stop and tell M.
-7. **The identity signing service, option A.** One service holds **2 of the 3** signer keys; the **third is held cold**
-   and is **never a Safe owner key** (a Safe signer person may hold it as a separate key). The cold key goes in
-   `addresses.identityColdSigner`. Source: `[P9]` `DEPLOY_RUNBOOK.md` §1 row 9. The X / GitHub verification addon in
+7. **The identity signing services: three independent services, 2-of-3** (M's I4 ruling, restated in `R2 J1`, RULED
+   2026-10-15; P9 audit final changes AF-01, AF-70). ~~Option A: one service holds 2 of the 3 signer keys; the third
+   is held cold.~~ Each of the three keys is held by its **own** signing service, on separate infrastructure, so one
+   breach cannot sign a claim. One of the three is the backup key that does not sign in normal operation (a claim it
+   signs alerts, R-ID-11), is **never a Safe owner key** (a Safe signer person may hold it as a separate key), and goes
+   in `addresses.identityColdSigner`. Potato names the services and supplies the three addresses (deploy inputs, added
+   last). Source: `[P9]` `DEPLOY_RUNBOOK.md` §1 row 9. The X / GitHub verification addon in
    front of the service is Potato's; details pending (`DEPLOY_RUNBOOK.md` §1, "Identity verification in front of the
    signing service"). The signer services are not in #144 (`[SITE]` `ark-web/lib/portal9SignerLogs.ts:9`).
 8. ~~The lock vault (Redbullish), R-LV-1. Deployed and verified before Portal 9. No deploy without it
@@ -321,8 +325,10 @@ Earlier keeper rulings (H22a/H22c quarantine, H14, `--ack-record-change`, script
    machine; not in the repository. Ask M for a copy.
 
 5. **External audit: Potato commissions it** (M, 2026-10-07, Q-27-4; spec v2.27 §0 item 2). Not started; the auditor
-   is not named; `$AUDIT` is its commit (runbook §1 row 16). **Option A changes GOV-02's basis**: put this note
-   in the audit package's GOV-02 text (spec §0.11 Q1 describes that text: "the approved Portal 8 fix (the Safe
+   is not named; `$AUDIT` is its commit (runbook §1 row 16). ~~**Option A changes GOV-02's basis**: put this note
+   in the audit package's GOV-02 text~~ **Withdrawn (AF-70, P9 audit final changes, 2026-10-16): the signers are
+   independent (M, 2026-10-15), so GOV-02 stays "reduced and accepted" on an independent 2-of-3 set and the note below
+   is NOT carried into the audit package** (kept struck for the record) ~~in the audit package's GOV-02 text~~ (spec §0.11 Q1 describes that text: "the approved Portal 8 fix (the Safe
    approves each claim) was replaced by a 2-of-3 signer set, accepted in §15"):
 
    > **Note on GOV-02 (option A, M 2026-10-06).** `ArgusV6IdentityClaims` is deployed as audited (`MIN_THRESHOLD`
@@ -354,7 +360,7 @@ Per-step summaries: `keeper/HANDOFF.md` §0, "Reconciliation against the code" (
 
 | Item | Pointer |
 |---|---|
-| Option A: until the keys are split, one compromised signing service can sign any identity claim. The external auditor must be told (GOV-02 was accepted on a 2-of-3 independent set): the note in (d) item 5 goes in the audit package | runbook §1 row 9; spec v2.27 §0.19 item 11, answer 8, §15 |
+| ~~Option A: until the keys are split, one compromised signing service can sign any identity claim. The external auditor must be told …~~ **Closed (AF-01, AF-70; M, 2026-10-15):** three independent signing services; GOV-02 reduced and accepted on an independent 2-of-3 set; no note in the audit package. Open: the three service addresses (Potato, added last) | runbook §1 row 9; spec v2.31 §0.23 |
 | Until the follow-up PR, nothing flags a claim signed with the cold identity key (M ruled it an anomaly to flag) | register DR-S-29; spec R-ID-11 |
 | buybackWallet is a hot EOA | runbook §1 row 6 |
 | J-R2-SC (Medium, pre-existing): forge does not verify `safeCreationTx`; logged, not fixed (M, 2026-10-07), covered by the tool-first rule | `AUDIT_CHANGELOG.md` row J-R2-SC, entry (k); runbook top and §3 |
@@ -379,7 +385,7 @@ Per-step summaries: `keeper/HANDOFF.md` §0, "Reconciliation against the code" (
 | `argus-keeper` start command | a Potato input: confirm it ((b) item 5) | register DR-OPS-31 |
 | Keeper cutover | runbook committed on `[KFIX]` at `c683d1e3`, on #142 since `2da61d50` (read (o)); M's rulings in (b) item 4 | register DR-OPS-20, DR-OPS-21 |
 | CTO monitor | deferred to a follow-up PR | `[SITE]` `ark-web/tools/portal9-cto-monitor/README.md` |
-| External audit | not started; **Potato commissions it** (M, 2026-10-07); option A changes GOV-02's basis, so the package carries the GOV-02 note in (d) item 5; `$AUDIT` is its commit | runbook §1 row 16; spec v2.27 §0 item 2 |
+| External audit | not started; ~~**Potato commissions it** (M, 2026-10-07)~~ **it follows the code and M manages it** (M, 2026-10-16; `P9_AUDIT_FINAL_CHANGES.md` §6); ~~option A changes GOV-02's basis, so the package carries the GOV-02 note in (d) item 5~~ no GOV-02 note (AF-70: independent signers); `$AUDIT` is its commit | runbook §1 row 16; spec v2.31 §0.23 |
 | Overnight keeper soak (disk ≤ 1 MiB/day) | **finished; the disk target is missed and accepted for the hand-off** (M, 2026-10-07). Run `overnight-3b` (10.25 h, keeper `c5adaba8`): all 8 H findings were harness artifacts, no keeper `src/` change. Re-run on the final code: 13 of 13 reorgs applied on the first attempt (3 in a 90 min soak, 10 in 5 chaos passes), 0 findings. Disk after the 6 h retention window: **+3.48 MB/day** (about 3.3 MiB/day, about 1.2 GiB a year) against ≤ 1 MiB/day. Tightening retention (report item 10) is **Potato's call**: keeper retention, code plus re-audit | `[KEEP]` `keeper/soak/REPORT_2026-10-06.md:399` (headline), `:413` (disk), `:548-550`, `:572` (re-run), `:342` (item 10); `keeper/AUDIT_STEP2_2026-10-06.md:664` (target) |
 | CI | **No check has passed at any current head.** Billing has blocked every job since about 2026-10-06 23:00 UTC (failures within seconds; e.g. #143 run 37630660497, #144 at `30443d23` run 37574427833). Before that: #142's keeper `test` and `image` passed (`fe5ae8c9`, run 37528838782); #144's ark-web passed (`107b7279`, `07864810`, `d7e4c4da`); `contracts-ark`'s fork lane and `verify` were red (e.g. run 37528839051); #143's `gate` / `invariants` jobs were killed in the cold compile on 8 GB, and its fork jobs need `ARC_RPC_URL`. `[KFIX]` `keeper/HANDOFF.md:12, :141` ("never run") is wrong on this point | (b) items 1–2; `IA_V_C2_REPORT.md` § IA-V-C3; `gh run list --repo iRedFox/ArgusPad` |
 | Docker image | Keeper: built and smoke-tested in CI at `fe5ae8c9` (run 37528838782, 2026-10-06); not built at `3d9ed679` or `b821d65c` (billing; the Mac's engine answers HTTP 500). Site (ark-web) image: never built | `gh run view 37528838782 --repo iRedFox/ArgusPad`; `[SITE]` audit report line 161 |

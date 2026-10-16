@@ -192,7 +192,8 @@ CANARY_ADDRESSES = ["canaryTrader", "keeper"]
 # the gate and the checker also refuse a non-null canaryTrader or keeper as an owner, listed here or not.
 HOT_KEYS = "hotKeys"
 # IA-F3b: the Safe's creation transaction (addresses.safeCreationTx), filled by the team; kept on --write like the above.
-# (j) M's ruling 4: addresses.identityColdSigner, the cold third identity signer key (option A), filled by the team; kept
+# (j) M's ruling 4: addresses.identityColdSigner, the cold (backup) identity signer key, one of the three independent
+# services' keys (AF-70: not option A), filled by the team; kept
 # on --write like the above (line.identitySigners.signers is not: it is reset to [], runbook §1 row 15).
 COLD_SIGNER = "identityColdSigner"
 # (j) M's ruling 3: an optional top-level measuredAtBlockMaxAge (blocks) that only lowers preflight's live freshness

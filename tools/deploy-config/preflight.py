@@ -55,8 +55,11 @@ MAX_MEASURE_AGE_BLOCKS = arc_constants.MAX_MEASURE_AGE_BLOCKS  # 170,000; one de
 MAX_AGE_KEY = "measuredAtBlockMaxAge"
 SAFE_OWNERS, SAFE_THRESHOLD = "safeOwners", "safeThreshold"  # Tooling D1 DEPLOY-1..4 (verify_batch.py)
 TREASURY_ADD_ON = "treasuryAddOn"  # Tooling D1 DEPLOY-5..8: null until Potato supplies it (the add-on check is pending)
-# (j) M's ruling 4 (identity signers option A): the cold third signer key, one of line.identitySigners.signers. It is
-# never any of these roles (nor a Safe owner, checked live); a Safe signer PERSON may hold it, as a separate key.
+# (j) M's ruling 4: the cold signer key, one of line.identitySigners.signers: the backup key, which does not sign in
+# normal operation (a claim it signs alerts, R-ID-11). AF-70 (P9 audit final changes; M's I4 ruling, RULED 2026-10-15):
+# the three keys are held by three independent signing services, one each, not option A (one service holding two); the
+# check below is unchanged (text only). It is never any of these roles (nor a Safe owner, checked live); a Safe signer
+# PERSON may hold it, as a separate key.
 COLD_SIGNER = "identityColdSigner"
 COLD_SIGNER_NOT = ("deployer", "pauser", "keeper", "canaryTrader", "buybackWallet", "teamWallet")
 
@@ -324,16 +327,16 @@ def cold_problems(a, signers, hot, add):
         add(f"addresses.{COLD_SIGNER} {v} is {stand_in_reason(v)}")
     cold = v.lower()
     if cold not in [s.lower() for s in (signers if isinstance(signers, list) else []) if is_address(s)]:
-        add(f"addresses.{COLD_SIGNER} {v} is not one of line.identitySigners.signers (option A: the cold key is the "
+        add(f"addresses.{COLD_SIGNER} {v} is not one of line.identitySigners.signers (the cold key is the "
             "third of the three signers, runbook §1 row 9)")
     # Defense in depth: a signer equal to any role address is already refused above (the signer check), and the cold
     # key must be a signer; these name the rule M gave. hotKeys and the Safe owners (live) are checked only here.
     for k in COLD_SIGNER_NOT:
         if is_address(a.get(k)) and a[k].lower() == cold:
-            add(f"addresses.{COLD_SIGNER} is addresses.{k} (option A: the cold signer is its own key, M's ruling 4)")
+            add(f"addresses.{COLD_SIGNER} is addresses.{k} (the cold signer is its own key, M's ruling 4)")
     for i, h in enumerate(hot):
         if is_address(h) and h.lower() == cold:
-            add(f"addresses.{COLD_SIGNER} is addresses.hotKeys[{i}] (option A: the cold signer is never a hot key)")
+            add(f"addresses.{COLD_SIGNER} is addresses.hotKeys[{i}] (the cold signer is never a hot key)")
 
 
 def endpoint_key(url):
@@ -476,7 +479,7 @@ def live_problems(cfg, rpc, url, url2=None, version=client_version, rpc2=lambda 
             add(f"addresses.{k} {v} is a Safe owner (§5.1: no operational key owns the Safe)")
     cold = cold_signer(a)
     if cold in owners:  # (j) M's ruling 4
-        add(f"addresses.{COLD_SIGNER} {cold} is a Safe owner (option A: a Safe signer person may hold the cold signer "
+        add(f"addresses.{COLD_SIGNER} {cold} is a Safe owner (a Safe signer person may hold the cold signer "
             "key, but as a separate key, never an owner key)")
     if nonce != 0:
         add(f"the Safe's nonce() is {nonce}, not 0: it has executed a transaction before bundle 1 (gate check 15)")

@@ -14,8 +14,10 @@
 - **Fork test** `test/deploy/ArgusV6DeployScripts.t.sol`: 5 tests, all pass, on Arc at 23,926,200 through Arc's real CREATE2 deployer `0x4e59…956c`.
   - Prediction == deployment for all 17 contracts.
   - Bundles applied by pranking the stand-in Safe. The checker passes, then reports exactly 1 mismatch after one tampered value.
-  - One launch on each of the five quotes and on each standard basket, 10.60M–10.63M gas each.
-  - XAUM and GBPA are absent.
+  - One launch on each of the ~~five~~ **seven** quotes and on each standard basket, 10.60M–10.63M gas each (AF-71,
+    2026-10-16: all seven quotes are admitted at deploy since Tooling D1 I2, M's I2 ruling; the R17 fork test of this
+    summary ran five).
+  - ~~XAUM and GBPA are absent.~~ (XAUM and GBPA were absent at R17; both are admitted since Tooling D1 I2.)
 - **Gas:** deploy **37,677,782** execution gas (stages A+B, 25 transactions). With an estimated ~3.45M intrinsic gas that is **~41.1M**. Bundle 1: 27 transactions, 2,008,555. Bundle 2: 2,934,858 (§6).
 - **Measured finding (shapes the procedure):** compiling with `--libraries` changes **every** contract's CBOR metadata hash, `ArgusV6LaunchMath`'s own included (`677df5f4…` linked vs `443e22ca…` plain). So the line is deployed from the plain build and only the Portal from the linked build (§3.1).
 
