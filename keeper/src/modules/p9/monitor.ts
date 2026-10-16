@@ -97,7 +97,13 @@ export const monitorGroup = (stream: string) => stream.startsWith('identity:')
     ? { name: 'identity', streams: ['identity:head', 'identity:history'] }
     : { name: stream, streams: [stream] };
 interface Point { block: number; hash: string }
-interface IdentityEvidence { recipient: string; block: string; index: string }
+interface IdentityEvidence { recipient: string; block: string; index: string; /** AF-34: block time (s) */ ts?: number; /** AF-34: first claim to this recipient */ fresh?: boolean }
+/**
+ * AF-34 (d) (CONFIRMED M 2026-10-16): an identity drain looks exactly like a burst of first claims to fresh recipients
+ * (RV1 D3). A claim to a recipient no earlier claim paid is a warning; this many distinct identities claiming to fresh
+ * recipients within IDENTITY_BURST_WINDOW_S of block time ("several in one hour from several identities") is critical.
+ */
+export const IDENTITY_BURST_IDENTITIES = 3, IDENTITY_BURST_WINDOW_S = 3_600;
 const newerClaim = (x: IdentityEvidence, y: IdentityEvidence) => BigInt(x.block) > BigInt(y.block) || BigInt(x.block) === BigInt(y.block) && BigInt(x.index) > BigInt(y.index);
 
 export class P9Monitor {
@@ -242,7 +248,7 @@ export class P9Monitor {
                 if (BigInt((JSON.parse(state.value) as IdentityEvidence).block) <= BigInt(last)) continue;
                 const left = db.all<{ value: string }>("SELECT value FROM p9_monitor_evidence WHERE grp='identity' AND subject=?", state.key.slice('identity:'.length)).map(r => JSON.parse(r.value) as IdentityEvidence);
                 const newest = left.reduce<IdentityEvidence | undefined>((best, x) => !best || newerClaim(x, best) ? x : best, undefined);
-                if (newest) this.put(state.key, newest, now);
+                if (newest) this.put(state.key, { recipient: newest.recipient, block: newest.block, index: newest.index }, now);
                 else db.run('DELETE FROM p9_monitor_state WHERE key=?', state.key);
             }
             const poll = this.get<{ block: string }>('identity:lastPoll');
@@ -283,6 +289,9 @@ export class P9Monitor {
             const decoded = logs.map(l => ({ log: l, args: decodeEventLog({ abi: [claimed], topics: l.topics as [Hex, ...Hex[]], data: l.data, strict: true }).args as unknown as {
                 provider: Hex; subject: bigint; recipient: Address; token: Address; quote: Address; amount: bigint;
             } }));
+            // AF-34: block times for the one-hour burst window (block time, so a history backfill is judged as it happened).
+            const times = new Map<string, number>();
+            for (const b of new Set(logs.map(l => l.blockNumber!))) times.set(b, num(BigInt((await this.module.header(BigInt(b))).timestamp)));
             return () => {
                 for (const { log, args } of decoded) {
                     const id = `${log.transactionHash}:${log.logIndex}`, alertKey = `p9:identity:${id}`;
@@ -290,25 +299,35 @@ export class P9Monitor {
                     // survives its rollback, and the claim re-included must be announced again.
                     if (this.store.db.get("SELECT 1 FROM p9_monitor_evidence WHERE grp='identity' AND key=?", id)) continue;
                     const key = keccak256(encodeAbiParameters(parseAbiParameters('bytes32,uint256'), [args.provider, args.subject]));
-                    const evidence: IdentityEvidence = { recipient: args.recipient.toLowerCase(), block: log.blockNumber!, index: log.logIndex };
+                    const recipient = args.recipient.toLowerCase(), ts = times.get(log.blockNumber!)!;
+                    // AF-34 (d): fresh = no claim the keeper has seen (any identity) paid this recipient before.
+                    const fresh = !this.store.db.get("SELECT 1 FROM p9_monitor_evidence WHERE grp='identity' AND json_extract(value,'$.recipient')=?", recipient);
+                    const evidence: IdentityEvidence = { recipient, block: log.blockNumber!, index: log.logIndex, ts, fresh };
                     const record = () => this.store.db.run('INSERT INTO p9_monitor_evidence(grp,key,block,subject,value) VALUES(?,?,?,?,?) ON CONFLICT(grp,key) DO UPDATE SET block=excluded.block,subject=excluded.subject,value=excluded.value',
                         'identity', id, num(BigInt(log.blockNumber!)), key, stringify(evidence));
                     // A claim announced before migration 014 has an alert but no evidence: record it, do not re-announce.
                     if (this.store.db.get("SELECT 1 FROM alerts WHERE key=? AND json_extract(payload,'$.orphanedAt') IS NULL", alertKey)) {
                         record();
                         const prior = this.get<IdentityEvidence>(`identity:${key}`);
-                        if (!prior || newerClaim(evidence, prior)) this.put(`identity:${key}`, evidence, now);
+                        if (!prior || newerClaim(evidence, prior)) this.put(`identity:${key}`, { recipient: evidence.recipient, block: evidence.block, index: evidence.index }, now);
                         continue;
                     }
                     const old = this.get<{ recipient: string; block: string; index: string }>(`identity:${key}`), threshold = this.policy.identityLargeRaw[args.quote.toLowerCase()];
                     const newer = old === undefined || BigInt(log.blockNumber!) > BigInt(old.block) || BigInt(log.blockNumber!) === BigInt(old.block) && BigInt(log.logIndex) > BigInt(old.index);
                     const unusual = newer && old !== undefined && old.recipient !== args.recipient.toLowerCase();
                     const large = threshold === undefined ? null : args.amount >= threshold;
-                    // Every claim is promptly visible; unknown pricing never suppresses the monitor.
-                    raiseAlert(this.store, this.log, alertKey, unusual || large !== false ? 'warn' : 'info',
-                        { ...args, amount: args.amount.toString(), subject: args.subject.toString(), large, recipientChanged: unusual, block: log.blockNumber }, now);
                     record();
-                    if (newer) this.put(`identity:${key}`, evidence, now);
+                    // AF-34 (d): several identities claiming to fresh recipients within an hour (block time) is critical.
+                    const burst = fresh ? this.store.db.all<{ subject: string; key: string }>(
+                        "SELECT subject,key FROM p9_monitor_evidence WHERE grp='identity' AND json_extract(value,'$.fresh')=1 AND json_extract(value,'$.ts') BETWEEN ? AND ?",
+                        ts - IDENTITY_BURST_WINDOW_S, ts) : [];
+                    const identities = new Set(burst.map(r => r.subject)).size, critical = identities >= IDENTITY_BURST_IDENTITIES;
+                    // Every claim is promptly visible (through the webhook, AF-34 (b)); unknown pricing never suppresses the monitor.
+                    raiseAlert(this.store, this.log, alertKey, critical ? 'critical' : fresh || unusual || large !== false ? 'warn' : 'info',
+                        { ...args, amount: args.amount.toString(), subject: args.subject.toString(), large, recipientChanged: unusual, freshRecipient: fresh, block: log.blockNumber,
+                          ...(critical ? { burst: { identities, claims: burst.map(r => r.key), windowSeconds: IDENTITY_BURST_WINDOW_S,
+                              note: 'several identities claimed to fresh recipients within one hour: this is what an identity drain looks like (RV1 D3); check the signing services' } } : {}) }, now);
+                    if (newer) this.put(`identity:${key}`, { recipient: evidence.recipient, block: evidence.block, index: evidence.index }, now);
                 }
                 this.put('identity:lastPoll', { block: to.toString() }, now);
             };

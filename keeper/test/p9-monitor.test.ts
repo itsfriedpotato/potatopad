@@ -15,6 +15,7 @@ import { StandardLiquidityMonitor } from '../src/modules/p9/monitor-liquidity.ts
 import { sqrtAtTick, bucketQuote } from '../src/modules/p9/monitor-math.ts';
 import { deviationBps, parseTwapGuard, usdFromSqrtPrice, v4PoolId } from '../src/modules/p9/monitor-twap-guard.ts';
 import { event } from '../src/modules/p9/abi.ts';
+import { deliverAlerts } from '../src/core/alerts/engine.ts';
 import type { Launch } from '../src/modules/p9/read.ts';
 const a = (n: number) => ('0x' + n.toString(16).padStart(40, '0')) as Address;
 const H = ('0x' + '11'.repeat(32)) as Hex, TX = ('0x' + '22'.repeat(32)) as Hex;
@@ -334,5 +335,41 @@ test('AF-29: TWAP versus second-venue spot: warning above warnBps, critical abov
     // A venue whose other side is not a registry USD quote, or a failed TWAP read, is an error (p9:monitor-error:twap:*).
     f.planner.external = async <T>(...[_to, _sig, name]: Parameters<P9Planner['external']>) => ({ token0: Q, token1: a(0x77), slot0: [sqrtFor(1n, 1n), 0], decimals: 6 } as Record<string, unknown>)[name] as T;
     await assert.rejects(guarded.twapGuard(Q, 104n, 1006), /not a registry USD quote/);
+    f.store.close();
+});
+
+// AF-34 (b) and (d): the claim alert goes through the webhook; a first claim to a fresh recipient is a warning, and
+// several identities claiming to fresh recipients within one hour (block time) is critical.
+test('AF-34: fresh-recipient claims warn, three identities within an hour is critical, and every claim alert is delivered through the webhook', async () => {
+    const f = fixture(), claimed = event('IdentityClaims', 'Claimed');
+    const T0 = 1_000_000n, ts = (b: bigint) => T0 + b * 600n + (b >= 16n ? 7_200n : 0n); // 10 min a block; block 16 two hours on
+    f.module.header = async (b: bigint) => ({ hash: H, timestamp: toHex(ts(b)) });
+    const claims: [bigint, bigint, number][] = [ // block, identity subject, recipient
+        [11n, 1n, 0x31], [12n, 1n, 0x31], [13n, 2n, 0x31], [14n, 2n, 0x32], [15n, 3n, 0x33], [16n, 4n, 0x34]];
+    const logs = claims.map(([block, subject, r]) => log(claimed, { provider: H, subject, recipient: a(r), token: launch.token, quote: launch.quote, amount: 1n }, a(20), block, block));
+    f.reader.rpc.request = async <T>(_method: string, params?: unknown[]) => {
+        const q = params![0] as { fromBlock: string; toBlock: string };
+        return logs.filter(l => BigInt(l.blockNumber!) >= BigInt(q.fromBlock) && BigInt(l.blockNumber!) <= BigInt(q.toBlock)) as T;
+    };
+    await f.monitor.identity(20n, 10_000);
+    const alert = (block: bigint) => {
+        return f.store.db.all<{ severity: string; payload: string }>("SELECT severity,payload FROM alerts WHERE key LIKE 'p9:identity:%'")
+            .map(x => ({ severity: x.severity, payload: JSON.parse(x.payload) })).find(x => BigInt(x.payload.block) === block)!;
+    };
+    assert.deepEqual([alert(11n).severity, alert(11n).payload.freshRecipient], ['warn', true], 'first claim to a fresh recipient: warning (was info)');
+    assert.deepEqual([alert(12n).severity, alert(12n).payload.freshRecipient], ['info', false], 'same identity, same recipient, small');
+    assert.deepEqual([alert(13n).severity, alert(13n).payload.freshRecipient], ['info', false], 'a recipient already paid is not fresh');
+    assert.equal(alert(14n).severity, 'warn', 'second identity to a fresh recipient: still a warning');
+    assert.equal(alert(15n).severity, 'critical', 'third identity to a fresh recipient within the hour');
+    assert.equal(alert(15n).payload.burst.identities, 3);
+    assert.equal(alert(15n).payload.burst.windowSeconds, 3600);
+    assert.equal(alert(16n).severity, 'warn', 'two hours later the window holds only this one');
+    // (b) Delivered through the keeper's webhook, critical first; no claim alert is held back for its severity.
+    const sent: { alert: string; severity: string }[] = [];
+    const send: typeof fetch = async (_u, init) => { const t = JSON.parse(String(init!.body)).text; sent.push(JSON.parse(t)); return new Response('{"ok":true}'); };
+    await deliverAlerts(f.store, { kind: 'telegram', url: 'https://api.telegram.org/bot1:x/sendMessage', chatId: '-100123' }, 20_000, send);
+    const claimsSent = sent.filter(s => s.alert.startsWith('p9:identity:'));
+    assert.equal(claimsSent.length, claims.length, 'every claim alert went through the webhook');
+    assert.equal(claimsSent[0]!.severity, 'critical', 'critical first');
     f.store.close();
 });
