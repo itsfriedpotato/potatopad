@@ -744,6 +744,18 @@ on the read: a fee can be set at any time.
   least `PORTAL9_ZAP_MIN_GAS` = 2,300,000 (DR-C-95, §1.7).
 - The mainnet manifest exists only after deploy (`POTATO_HANDOFF.md`, "Mainnet deployment manifest").
 
+**The Portal is pinned by address and code hash, checked at startup** (AF-31, `R2 J6`; ruled, a fix).
+- Today an environment copy of the Portal's address (`NEXT_PUBLIC_PORTAL9_ADDRESS`, Appendix B.6) is checked only
+  against the Portal's own wiring. A wrong Portal passes that check, because it vouches for itself.
+- **The rule.** The Portal's address is the manifest's `.portal`. At startup, and again whenever the config is
+  reloaded, the site reads `eth_getCode` at that address and refuses to start unless `keccak256` of that code equals
+  the pinned Portal code hash. Every other line address is then checked against that Portal's wiring, as above.
+- **The pinned hash is a deploy input.** It is recorded from the deployed Portal once the deploy checker has passed,
+  and it is approved with the rest of the site's config. This spec gives no value. The Portal's runtime code carries
+  its constructor's immutables, so the hash is taken from the deployed code, not from a build alone. (The checker
+  already pins the vault's runtime code hash this way, DEPLOY-16: `e1fac943:contracts-portal9/script/CheckPortal9.s.sol:184-186`.)
+- An environment address that differs from the manifest's is refused. It is never preferred.
+
 **ABIs the site needs** (contract-side: what §1–§4 call or decode):
 
 | Contract | Why | New since PR #144 |
