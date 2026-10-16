@@ -553,8 +553,29 @@ What it must do (spec §8.5: the official RPC's limits are 10,000 blocks and 20,
 
 ### 3.3 The claim-monitor rules (Appendix B.3; reading of SITE-50/51/53, OPEN: M)
 
-It is event-only and sends no alerts (DR-S-09). An external poller reads `GET /api/portal9/claims/anomalies` behind a
-bearer token of ≥ 32 characters (DR-S-12) and advances to `judged.throughBlock`. The rules:
+**The alerting path (AF-34, S1; CONFIRMED by M, 2026-10-16).** These are the three off-chain monitors.
+- **(a) The keeper's existing alerts are the alerting path** for what the keeper already watches (`keeper/HANDOFF.md`,
+  the alert catalogue, on `portal9/keeper-followup` at `f2c99fbc`). The port relies on them and does not build a second
+  copy:
+  - low pool liquidity: `p9:price-liquidity:<quote>:<pool>` and `p9:deeper-pool:<quote>:<pool>`, warn (`:508`);
+  - CTO inactivity: `p9:cto-inactive:<token>`, warn, no recent buy for 3 days (`:498`);
+  - every identity claim: `p9:identity:<tx>:<logIndex>`, warn, with `recipientChanged` and `large` in the payload
+    (`:494`).
+- **(b) The claim monitor alerts through the keeper's webhook.** It no longer "sends no alerts" (DR-S-09, superseded
+  on this point). Every anomaly it raises is posted to the webhook the keeper uses (`webhook.json`, named by
+  `operations.json` `webhookFile`: `keeper/HANDOFF.md:183`, `:224`, `:228`), with its rule, severity, token, claim
+  transaction and recipient. The anomalies JSON stays, for the external poller, which still advances to `judged.throughBlock` (DR-S-12, with its own
+  token: §3.7).
+- **(c) Owners.** The cold-key flag below (DR-S-29) and signer-log reconciliation (§3.4) are owned by **whoever runs the
+  three independent signing services** (AF-01; `R2 J1` I4, M 2026-10-15, confirmed 2026-10-16). Those services hold the
+  signer logs, and they are the only party who can tell a signature they made from one they did not.
+- **(d) Fresh recipients.** A first claim to a fresh recipient is a **warning**. Several of them within one hour, from
+  several identities, are **critical**. An identity drain looks exactly like a burst of first claims to fresh
+  recipients (RV1 D3). The keeper's `p9:identity` alert rates such a claim "info when small and unchanged" today; it
+  must follow the same rule (AF-34's keeper half; not on this branch).
+
+The rules (an external poller reads `GET /api/portal9/claims/anomalies` behind a bearer token of ≥ 32 characters,
+DR-S-12):
 
 | Rule | Severity | Fires when |
 |---|---|---|
@@ -566,13 +587,17 @@ bearer token of ≥ 32 characters (DR-S-12) and advances to `judged.throughBlock
 | `change-near-claim` | medium | a registry or signer change within 600,000 blocks before the claim (DR-S-11; cap 1,000,000) |
 | `large-claim` | medium | `amount ≥ PORTAL9_CLAIM_LARGE_THRESHOLD_QUOTE_<quote>` (raw quote units; off unless set; DR-S-10) |
 | `signer-log-unmatched` | high | disabled (§3.4) |
+| `fresh-recipient-claim` (**new**, AF-34 (d)) | **warning** | the first claim paid to a recipient that no earlier indexed `Claimed` or `IdentityPaid` paid |
+| `fresh-recipient-burst` (**new**, AF-34 (d)) | **critical** | within one hour (by block timestamp), several `fresh-recipient-claim`s from several distinct identity keys. "Several" is at least 2; keep the count a named value (the rule names here are the port's) |
+| `cold-key-claim` (**new to the port**, DR-S-29) | high (DR-S-29 says "an anomaly"; no severity is ruled) | the claim's signers, recovered from its calldata against `claimDigest(c)`, include the cold identity key (below) |
 
 States (DR-S-07, DR-S-14): Claimable is the live `owedTo`; Claimed is the contract's `claimedFrom`; also Dust claim
 and Never claimed.
 
 **Not built in #144, and required by the register:** flag any claim signed with the cold identity key, by recovering
-the signers from each claim's calldata against `claimDigest(c)` (DR-S-29; R-ID-11). It is deferred to the follow-up
-with the CTO monitor. **OPEN**: who builds it now that the site moves (M, G9); the signer arrangement (Potato, G4).
+the signers from each claim's calldata against `claimDigest(c)` (DR-S-29; R-ID-11). **Owner: whoever runs the three
+independent signing services** (AF-34 (c)). The signer arrangement is settled: three independent services, 2-of-3
+(AF-01; G4 closed). Which key is the cold one, and the three addresses, are deploy inputs (AF-01 is INPUT: Potato).
 
 ### 3.4 Signer-log reconciliation (Appendix B.4)
 
@@ -583,7 +608,10 @@ with the CTO monitor. **OPEN**: who builds it now that the site moves (M, G9); t
 - **Before enabling it**, close the two limits the code states itself (`[SITE] ark-web/lib/portal9SignerLogs.ts:60-66`):
   - the digest is a public hash, not a signature, so the logs' integrity must come from the services;
   - `Claimed` has no nonce, so one logged signature vouches for later identical claims.
-- It depends on G4 (the signer arrangement, Potato; it conflicts with DR-OPS-01's option A).
+- **Owner: whoever runs the three independent signing services** (AF-34 (c)). G4 is settled: three independent
+  services, 2-of-3, not option A (AF-01; `R2 J1` I4). The services supply the logs (`PORTAL9_SIGNER_LOG_SOURCE`) and
+  close the two limits above; the signer addresses are deploy inputs (AF-01, INPUT).
+- A `signer-log-unmatched` alerts through the keeper's webhook, like every anomaly (§3.3 (b)).
 
 ### 3.5 DR-S-06: "every Portal 9 event" (Appendix B.5)
 
