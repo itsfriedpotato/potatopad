@@ -740,7 +740,8 @@ Renaming it is a listing change on DefiLlama's side, and nothing here rules it (
   not deployed). The keeper's read of 2026-10-12 found **all 6,227 Portal 8 pools at protocol fee 0**, and among all
   221,828 v4 pools on Arc 22 with a non-zero fee, all unhooked (keeper `docs/p8-protocol-fee-2026-10-12.json` and
   `docs/FOLLOWUP_2026-10-12.md` Part C, on `portal9/keeper-followup`). (D-1's own line 38, "the range 24,730,314 → head
-  is unverified", predates that row; R2-S-10.)
+  is unverified", predates that row; R2-S-10. AF-38 restates it in `DISCLOSURES.md` as 25,673,990 → head, which is
+  the range still unverified; that edit is on the vesting-vault line, not here.)
 - It can set a fee on any pool, a Portal 9 pool included, at any time.
 
 **What it does to a Portal 9 trade.** This was measured on a Portal 9 EURC pool with a 1,000 / 1,000 fee
@@ -787,13 +788,18 @@ DISCLOSURES.md lets the site shorten a text but it "must keep its facts". Do not
 
 It runs inside the keeper's Portal 9 monitor, so it watches only while the keeper runs with the P9 module on, and its
 Portal 8 half holds only with a `p8.yaml` whose params find the Portal 8 launches. **The site publishes D-1's last
-sentence only while the keeper's `/status` `c9` shows all three of** (re-audit RA-S-2, M 2026-10-13; audit R2-S-5):
+sentence only while the keeper's `/status` `c9` shows all four of** (re-audit RA-S-2, M 2026-10-13; audit R2-S-5):
 - `c9.watching: true` (the P9 module is on; with it off the keeper raises the critical `c9:not-watching`, re-audit
   RA-K-2);
 - a Portal 8 source: `c9.p8.source` is `p8-module` or `p8-read-only-discovery`, not `none` (otherwise the critical
   `c9:p8-unwatched`, which since re-audit RA-K-5 also fires when the params name no Portal 8 contract or find no
   launch);
-- a complete census: `c9.p8.census.complete: true` (seen = `launchCount`).
+- a complete census: `c9.p8.census.complete: true` (seen = `launchCount`);
+- **every known pool fee-read: `c9.feeRead.pending == 0`** (AF-38, `R2 J6`; ruled, a fix). This condition was in
+  the re-audit's recommendation (RA-S-2: "`feeRead.pending: 0`", `docs/portal9/audit/round2/REAUDIT_KEEPER_SITE.md:213`
+  on `portal9/keeper-followup`) and was dropped when the gate was written. The keeper reads newly known pools' fees
+  1,000 per monitor pass, and `c9.feeRead.pending` counts the ones not yet read (`keeper/HANDOFF.md:63-64` at
+  `f2c99fbc`). Until it is 0, a pool already carrying a fee may not have been checked.
 
 Check it before publishing, and again whenever the keeper's P9 or P8 configuration changes (a redeploy, a module
 mode switch, a `p8.yaml` edit). The keeper build that has these states is `portal9/keeper-followup` from `0aa8924c`
