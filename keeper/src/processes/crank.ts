@@ -43,7 +43,7 @@ import { dispatchP9Plan } from "../modules/p9/dispatch.ts";
 import { bindCaller, p9Group, P9_GROUPS } from "../modules/p9/receipts.ts";
 import { pruneJournal } from "../core/store/retention.ts";
 import { holderPolicy } from "../modules/holders/runtime.ts";
-import { dividendPushedByHolder } from "../modules/holders/control.ts";
+import { checkHolderP9Gate, dividendPushedByHolder } from "../modules/holders/control.ts";
 const cfg = loadConfig(), ops = operationsConfig(process.env.KEEPER_OPERATIONS_FILE ?? "");
 if (cfg.send && !ops.sendControlFile)
     throw new Error("sending requires a live sendControlFile");
@@ -51,7 +51,7 @@ if (cfg.send && !ops.sendControlFile)
 // POLICY actually owns them (policy.p9), not whenever a holderFile merely exists — a holderFile scoped
 // to P6/P7 (p9: false) must not silently strip P9 dividends that nothing else would then claim.
 const p9DividendsByHolder = ops.holderFile ? holderPolicy(ops.holderFile).p9 : false;
-const control = new SendControl(ops.sendControlFile ?? "");
+const control = new SendControl(ops.sendControlFile ?? "", process.env, p9DividendsByHolder);
 const log = createLogger({ level: cfg.logLevel });
 const store = Store.open(cfg.dbPath), controller = new AbortController();
 const lanes: Lane[] = [];
@@ -94,6 +94,11 @@ try {
     // crank crash-loops, which shows on /healthz (the remaining channel). A FAILING (but valid) channel is
     // surfaced separately as alert-delivery-failing in the health check (status.ts).
     const hook = webhook(ops);
+    // AF-22: the holder policy owns P9 dividends but send.json leaves the holder lane off with P9 on: refused, loudly.
+    if (checkHolderP9Gate(store, log, control, "startup")) {
+        if (hook) await deliverAlerts(store, hook).catch(error => log.warn("startup alert delivery failed", { error: alertText(error) }));
+        throw new Error("refused: holder policy p9 true with send.json holders off (AF-22, alert holder-p9-gate-off)");
+    }
     // G-8: a sending crank with no alert channel would sign with every critical alert going nowhere.
     if (cfg.send && !hook)
         throw new Error("sending requires an alert channel: set webhookFile in operations.json");
@@ -226,6 +231,7 @@ try {
         alerts: async () => {
             // R2-K-6: the fallback's recovery notice in every process setup (a holder-only P9 deployment has no crank P9 pass).
             await settleSimulateFallbackIfServed(store, log, rpc).catch(error => log.warn("simulate-fallback settle failed", { error: alertText(error) }));
+            checkHolderP9Gate(store, log, control, "reload");
             evaluateAlerts(store, log, status(store, serviceHeartbeats(Boolean(ops.holderFile), Boolean(ops.ledgerFile))));
             if (hook)
                 await deliverAlerts(store, hook);

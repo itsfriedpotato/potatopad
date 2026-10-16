@@ -1,3 +1,8 @@
+import type { Store } from '../../core/store/index.ts';
+import type { Logger } from '../../core/log/index.ts';
+import { raiseAlert, resolveAlert } from '../../core/alerts/index.ts';
+import { HOLDER_P9_GATE_ALERT } from '../../core/supervisor/send-control.ts';
+import type { SendControl } from '../../core/supervisor/send-control.ts';
 /** Holder master is independent; every action retains its source module gate. */
 export function holderGate(control: { allowed(module: string): boolean }, p9Enabled: boolean, module: string) {
     return control.allowed('holders') && (module === 'holders' ? control.allowed('p6p7') : module === 'p9' && p9Enabled && control.allowed('p9'));
@@ -23,4 +28,18 @@ export function holderGateReason(control: { closedReason(module: string): string
  */
 export function dividendPushedByHolder(policyP9: boolean, kind: string): boolean {
     return policyP9 && kind === 'claimDividendsFor';
+}
+
+/**
+ * AF-22: raise (critical) or resolve the refused holder-policy / send.json combination. Returns the reason while it
+ * holds. Called at startup, where the process then refuses to start, and on every alert pass, where the p9 gate is
+ * already closed by `SendControl` (a reload is refused the same way).
+ */
+export function checkHolderP9Gate(store: Store, log: Logger, control: Pick<SendControl, 'holderP9Conflict'>, at: 'startup' | 'reload'): string | null {
+    const reason = control.holderP9Conflict();
+    if (reason)
+        raiseAlert(store, log, HOLDER_P9_GATE_ALERT, 'critical', { reason, at, note: at === 'startup' ? 'refused at startup' : 'send.json changed while running: Portal 9 sending is refused until it is fixed' });
+    else
+        resolveAlert(store, HOLDER_P9_GATE_ALERT);
+    return reason;
 }

@@ -18,14 +18,14 @@ import { raiseAlert } from '../core/alerts/index.ts';
 import { setRuntime } from '../core/api/observations.ts';
 import { createP9Runtime } from '../modules/p9/runtime.ts';
 import { settleSimulateFallbackIfServed } from '../modules/p9/simulation.ts';
-import { holderGate, holderGateReason } from '../modules/holders/control.ts';
+import { checkHolderP9Gate, holderGate, holderGateReason } from '../modules/holders/control.ts';
 import { HolderRuntime, holderPolicy } from '../modules/holders/runtime.ts';
 const cfg = loadConfig(), ops = operationsConfig(process.env.KEEPER_OPERATIONS_FILE ?? '');
 if (!ops.holderFile)
     throw Error('holderFile required for holder process');
 if (cfg.send && !ops.sendControlFile)
     throw Error('holder signing requires live send-control file');
-const policy = holderPolicy(ops.holderFile), control = new SendControl(ops.sendControlFile ?? ''), log = createLogger({ level: cfg.logLevel });
+const policy = holderPolicy(ops.holderFile), control = new SendControl(ops.sendControlFile ?? '', process.env, policy.p9), log = createLogger({ level: cfg.logLevel });
 const store = Store.open(cfg.dbPath), abort = new AbortController();
 const lanes: Lane[] = [];
 /** B-3: every exit path releases the leases first. */
@@ -39,6 +39,9 @@ try {
         throw Error('holder P6/P7 source config requires enabled p6p7 module');
     if (policy.p9 && (!cfg.modules.p9 || cfg.modules.p9.mode === 'OFF'))
         throw Error('holder P9 config requires enabled p9 module');
+    // AF-22: P9 on with the holder lane off would leave every P9 dividend push unsent: refused, loudly.
+    if (checkHolderP9Gate(store, log, control, 'startup'))
+        throw Error('refused: holder policy p9 true with send.json holders off (AF-22, alert holder-p9-gate-off)');
     if (policy.p8 && (!cfg.modules.p8 || cfg.modules.p8.mode === "OFF")) throw Error("holder P8 requires enabled p8 module");
     const p8 = policy.p8 ? new P8Runtime(store, rpc, cfg.modules.p8!.params, log) : undefined;
     let p8Index = 0;
@@ -77,6 +80,7 @@ try {
                 raiseAlert(store, log, 'holders:no-sources', 'warn', { note: 'zero sources is not acceptance' });
         }, policy.intervalMs, abort.signal, log),
         loop('holder-plan', async () => {
+            checkHolderP9Gate(store, log, control, 'reload');
             const block = await rpc.blockNumber(), result = await runtime.plan(block);
             setRuntime(store, 'holders:plan', { ...result, block, at: Date.now() });
             for (const error of result.errors)

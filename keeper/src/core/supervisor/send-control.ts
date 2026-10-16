@@ -1,10 +1,15 @@
 import { readFileSync } from "node:fs";
 import { loadConfig, maySend } from "../config/index.ts";
+/** AF-22: the alert key and the reason for the refused holder-policy / send.json combination. */
+export const HOLDER_P9_GATE_ALERT = "holder-p9-gate-off";
+export const HOLDER_P9_CONFLICT = "the holder policy owns P9 dividends (holderFile p9: true) but send.json has modules.p9 true and modules.holders not true: no P9 dividend push could be sent (AF-22); set modules.holders true, or modules.p9 false";
 /** Read on every signature/broadcast. Malformed, missing or removed config disables sending. */
 export class SendControl {
     readonly file: string;
     readonly env: NodeJS.ProcessEnv;
-    constructor(file: string, env: NodeJS.ProcessEnv = process.env) { this.file = file; this.env = env; }
+    /** AF-22: the holder policy owns P9 dividend pushes (`holderFile` `p9: true`), so the crank yields them. */
+    readonly holderOwnsP9: boolean;
+    constructor(file: string, env: NodeJS.ProcessEnv = process.env, holderOwnsP9 = false) { this.file = file; this.env = env; this.holderOwnsP9 = holderOwnsP9; }
     allowed(module?: string): boolean {
         return this.closedReason(module) === null;
     }
@@ -33,6 +38,9 @@ export class SendControl {
                 return null;
             if (raw.modules[module] !== true)
                 return module in raw.modules ? `send.json modules.${module} is false` : `send.json modules has no ${module} key (a missing key is not a switch-off)`;
+            // AF-22: refused on every read (a reload included), so P9 never sends while its dividends go nowhere.
+            if (module === "p9" && this.holderOwnsP9 && raw.modules.holders !== true)
+                return HOLDER_P9_CONFLICT;
             if (module === "ops" || module === "holders")
                 return null;
             if (module === "p6p7" || module === "p8" || module === "p9")
@@ -42,6 +50,23 @@ export class SendControl {
         catch {
             return "the keeper config cannot be loaded";
         }
+    }
+    /**
+     * AF-22 (R2 J5): the holder policy owns P9 dividends (`p9: true`) and send.json switches P9 on but the holder lane
+     * off (`modules.holders` not `true`). The crank yields every P9 dividend push to the holder lane and the holder lane
+     * cannot send, so no Portal 9 dividend push would ever go out, silently. `null` when the combination is absent or
+     * send.json cannot be read (that has its own alerts). It does not depend on `send` or KEEPER_SEND: the combination
+     * is wrong whichever way the global switch stands.
+     */
+    holderP9Conflict(): string | null {
+        if (!this.holderOwnsP9) return null;
+        let raw: unknown;
+        try { raw = JSON.parse(readFileSync(this.file, "utf8")); }
+        catch { return null; }
+        const m = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as { modules?: unknown }).modules : undefined;
+        if (!m || typeof m !== "object" || Array.isArray(m)) return null;
+        const modules = m as Record<string, unknown>;
+        return modules.p9 === true && modules.holders !== true ? HOLDER_P9_CONFLICT : null;
     }
     /**
      * R2-K-5: the operator's explicit switch, which alone lets KEEP-75 cancel a module's pending nonce. `true` only when
