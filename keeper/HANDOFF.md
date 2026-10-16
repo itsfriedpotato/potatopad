@@ -14,7 +14,7 @@ names its config switch and default; items with no switch are always on.
 
 | # | Change | Config switch | Default |
 |---|--------|---------------|---------|
-| 1 | `QuoteRegistry.refreshBondPrice(quote)` insurance duty for a non-USD quote whose launch is unbonded and near its bond level. | p9 module YAML `params.bondRefresh.enabled` (and `params.bondRefresh.cadenceBlocks`, 1–119) | **OFF** (absent or `enabled: false`); `cadenceBlocks` 100 when enabled. Turning it on is config only. |
+| 1 | `QuoteRegistry.refreshBondPrice(quote)` insurance duty for a non-USD quote whose launch is unbonded and near its bond level. | p9 module YAML `params.bondRefresh.enabled` (and `params.bondRefresh.cadenceBlocks`, 1–119) | **OFF** (absent or `enabled: false`); `cadenceBlocks` 100 when enabled. Turning it on is config only. **Off at deploy by M's ruling (AF-03, D-1, 2026-10-16).** Basket quotes are proved per constituent since AF-20. |
 | 2 | A crank that fails simulation twice in a row alerts (`reverted:<token>:<group>`, token/group/revert data) and backs off instead of silently dropping. | none (always on) | n/a — backoff = `rateBlocks`. |
 | 3 | ~~Every `LockDeferred`, and any `lockPending > 0`, alerts (`lock-deferred:<token>`, `lock-pending:<token>`).~~ **RETIRED 2026-10-12 (Keeper follow-up Part A):** the LOCK lane is gone from Portal 9 (LANE_REMOVAL.md); there is no `lockPending`, `LockDeferred` or `retryLock`. A `lock-*` alert left firing by an older build is resolved at startup. | — | — |
 | 4 | Dividend pushes follow the holder **policy** (`holderFile` → `policy.p9`), not the mere presence of a `holderFile`. | holder policy `p9` (existing) | crank pushes P9 dividends unless the holder service owns them (`p9: true`). |
@@ -135,6 +135,92 @@ via-IR, 200 runs) at the regeneration commit:
    0x78a639da, bind 0x81fdf1fe, launch 0x5c093a86, launchWithPermit 0x4ec8cc7f) and lose their "vendored vs keeper"
    assertions. `node soak/lib/fidelity.ts` must stay clean (the soak mocks already have the new shapes).
 5. Full suite and typecheck.
+
+## P9 audit final: keeper rows (2026-10-16)
+
+Source of truth: `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md` on `portal9/audit-final-changes` (scope final, M,
+2026-10-16), §4.3 and AF-34. Branch `portal9/audit-final-1-keeper` from `portal9/keeper-followup` `f2c99fbc`; commits
+prefixed `Keeper audit-final:`, not pushed. Bond refresh stays **OFF** (AF-03, D-1: M, 2026-10-16): no default changed;
+AF-20 fixes the basket proof so the switch works for baskets when it is turned on.
+
+| Row | Commit | Change |
+|---|---|---|
+| AF-20 | `2ea22531` | A basket's `refreshBondPrice` is proved by one `BondPriceUpdated` per distinct non-USD constituent (the registry emits none naming the basket); the planner reads `basketParts` and names them in the proof; a partial refresh (stopped at a failing constituent) stays `no-proof`. A basket of USD constituents only gets no refresh. Token quotes unchanged. |
+| AF-21 | `782943d5` | On the `eth_call` fallback (degraded mode), a receipt with a skip reason (`CrankSkipped`: BUCKET, ROOM, any reason) counts as a no-op for the per-(token, kind) backoff and its `silent-noop:p9-fallback:*` alert (payload `skipReason`), so a skipped crank is no longer re-sent and paid for every pass. |
+| AF-22 | `b24c0ac5` | Holder policy `p9: true` with `send.json` `modules.p9: true` and `modules.holders` not `true` is refused: the crank and the holder process refuse to start (before any RPC call) with the critical `holder-p9-gate-off` (the crank delivers it first); on a reload (send.json is read on every signature) the p9 gate closes with the AF-22 reason and the alert fires each alert pass until fixed. The all-false SEND=0 file stays valid. |
+| AF-23 | `998c1b39` | `wallet-underfunded:<address>` (warn, a condition on wallet-low's schedule) while a wallet holds at least one send but under its floor + one send (every send refused, wallet-low quiet). The snapshot carries each wallet's effective floor (`floorWei`). |
+| AF-24 | `441e3814` | Every crank mode refuses to start without a valid webhook (G-8 widened from SEND=1). `scripts/handoff-check.ts` fails, naming each one, unless disclosure D-1's five operating conditions hold (below). The CI `image` job's synthetic host config follows. |
+| AF-25 | `34f0fa6a` | Decision below. The crank's P8 job records each tick (`keeper_runtime` `p8:cutover-pass`); `cutover-compare.ts preflight` prints `oldKeeperStoppable` and exits 0 only after a full live pass; runbook §B step 0. |
+| AF-26 | `fccbb177` | `keeper.env.example`, `probe.ts`, `finality-probe.ts`: official Arc endpoints only (spec v2.30 §0.21 item 2c: `rpc.mainnet.arc.io`, `rpc.drpc.mainnet.arc.io`; the paid node from env); URLs from `KEEPER_RPC_URLS` only (a URL on argv is refused), never printed (index and `https://host/…`, output scrubbed). `probe.ts` has no built-in list. |
+| AF-27 | (this record) | Decision below: one launch per pass accepted for day 1 as a builder default, with its bound. No code change. |
+| AF-28 | — | Hosted CI is blocked (billing, §1.6), so the CI `test` job's steps ran locally (macOS, Node 24.21.0, `npm ci`, anvil from Foundry) at `920b0329`: typecheck clean; `npm test` 673 tests, **672 pass, 0 fail, 1 skipped** (the real-snapshot import: snapshot outside the repo), 84 s (baseline at `f2c99fbc`: 655, 654 pass, 0 fail, 1 skipped); `npm run test:a6` 1/1 (256 s); `GK_CRASH_KILLS=100` SIGKILL store test 1/1. The `image` job was not run (Docker); its new fixture was checked against `handoff-check` locally. The hosted run waits on M's runner decision (AF-46). |
+| AF-29 | `e83704c1` | `p9:twap-deviation:<quote>`: the registry TWAP (`priceUsd`) against the spot on a second venue; warning above `twapGuard.band.warnBps`, critical above `twapGuard.band.criticalBps`. The band has no default and is required once a venue is watched (refused at startup, `config-invalid:p9MonitorFile`). `p9:twap-guard-missing:<quote>` (warn) for a single-source quote with no venue. |
+| AF-34 (b), (d) | `8cf5f409` | A claim to a recipient no earlier claim paid is a warning (`freshRecipient`); 3 or more identities claiming to fresh recipients within one hour of block time is critical (`burst` in the payload). Every claim alert goes through the webhook (crank delivery, every severity; AF-24 makes the webhook mandatory). |
+
+**New config keys.**
+- **`twapGuard`** in the P9 monitor file (`p9MonitorFile`, AF-29): `{ band: { warnBps, criticalBps }, venues: { "<quote>": { kind: "v3", pool } | { kind: "v4", manager, key: { currency0, currency1, fee, tickSpacing, hooks } } } }`. `band` is required with no default as soon as `venues` names a quote; 0 < `warnBps` ≤ `criticalBps` ≤ 10,000 basis points of the spot. **Set the band from the deploy measurements**; example with placeholders only in `config/keeper.env.example`.
+- No new environment variables. `send.json`, `operations.json` and the module YAML keys are unchanged; what changed is
+  which combinations start: a crank needs `webhookFile` in every mode (AF-24), and holder policy `p9: true` needs
+  `send.json` `holders: true` whenever `p9` is true (AF-22).
+
+**New alert keys.** `holder-p9-gate-off` (critical), `wallet-underfunded:<address>` (warn), `p9:twap-deviation:<quote>`
+(warn, then critical), `p9:twap-guard-missing:<quote>` (warn). Changed: `p9:identity:*` is warn for a fresh recipient
+(was info) and critical in a burst; `silent-noop:p9-fallback:*` also for skipped cranks (payload `skipReason`).
+New durable record: `keeper_runtime` `p8:cutover-pass`. New CLI mode: `cutover-compare.ts preflight`.
+
+**Disclosure D-1's five operating conditions (AF-24).** D-1's last sentence ("Argus monitors Arc for protocol-fee
+changes on Portal 9 and Portal 8 pools") holds only when all five hold; `handoff-check` fails, naming each missing one:
+
+| # | Condition | Why D-1 needs it |
+|---|---|---|
+| 1 | `webhook`: a valid alert webhook (`operations.json` `webhookFile`) | the alerts are the monitoring; every crank mode now refuses to start without one |
+| 2 | `p9-module-on`: `p9.yaml` `mode: MONITOR` or `CRANK` | the C9 protocol-fee watch runs inside the P9 monitor (RA-K-2: `c9:not-watching`) |
+| 3 | `p9-deployment`: `p9.yaml` params bind the Portal 9 deployment (portal, the line addresses, `deploymentBlock`, `floorRaw`), checked with the crank's own validator and the `operations.json` wallets | Portal 9 pools are known only from the deployment |
+| 4 | `p9-monitor`: `p9MonitorFile` set and a valid monitor policy | the monitor C9 runs in is built from it |
+| 5 | `p8-source`: `p8.yaml` (any mode, `OFF` included) with `params.portal` and `params.fromBlock` | Portal 8 pools are discovered for the watch (R2-K-3: `c9:p8-unwatched`) |
+
+Consequence for the hand-off: `handoff-check` can pass only once Portal 9 is deployed and configured (P9-H1), because
+conditions 2–4 need its addresses. Step 3.1 is updated accordingly; until then the check fails on those conditions by
+design. These five are derived from the code: `R2 J5`'s own list is not in this repo.
+
+**Decisions (each CONFIRMED by M, 2026-10-16, with the dev team's reason).**
+
+- **AF-25, K2: the Portal 8 failover crank is on at cutover.** Reason: stopping the old keeper with the failover off
+  leaves Portal 8 launches uncranked with no alert (RV1 §4, I10 cutover). How: `p8.yaml` `mode: CRANK`, `send: true`,
+  `params.failover.enabled: true` with a non-empty `teamDecision` (e.g. `"AF-25: P8 failover on at cutover (M,
+  2026-10-16)"`) and `floors`, `send.json` `p8: true`, `KEEPER_SEND=1`, from runbook §B step 0, beside the old keeper
+  (P6/P7 stays off until step 3). **Preflight:** `node /app/scripts/cutover-compare.ts preflight` says
+  `oldKeeperStoppable: true` (exit 0) only when the crank's P8 record is under 120 s old, the P8 send gate (p8LiveGate
+  and `send.json` `p8`) has been open with the registry complete while every known Portal 8 launch was planned once in
+  a row (a full pass: one launch is planned per 1 s P8 tick), and no `module-gated` alert is firing for a P8 nonce.
+  Cost: during step 0 both keepers crank Portal 8 with separate keys, so some P8 sends are no-ops (C.2 counts them).
+- **AF-27, K3: one launch per pass, accepted for day 1 (builder default).** Reason: it is a throughput limit, not a
+  correctness one, and changing it is a keeper change late in the cycle. **The bound.** The P9 job plans one launch
+  per pass; the loop waits 1 s after each pass (`runCrank` `p9` interval 1,000 ms); every 4th planning pass is a
+  round-robin pass that advances one launch (C-2), the others take the oldest dirty mark. So every launch, active or
+  not, is planned within **4·N planning passes**, and the worst-case catch-up is
+  **B(N) = 4 · N · (1 s + t_pass)**, where t_pass is one planning pass's own duration. Passes skipped because every
+  crank lane is busy (O-6) do not count: nothing could be sent in them. Measured t_pass (soak step 1, before batching,
+  `soak/REPORT_2026-10-06.md` M2): median 1.03 s at 0 ms RPC latency, 9.32 s at 150 ms (5 launches). Day 1 has nine
+  canary launches (N = 9, 36 planning passes): **B(9) ≈ 73 s** at 1.03 s, **≈ 372 s** at 9.32 s (the conservative
+  figure: Multicall3 batching, O-4, cut serial round trips from about 55 to 5–8, so live passes should be faster; not
+  re-measured). Only the planning is serial: each plan sends one action per idle lane (C-4). **Revisit** when B(N)
+  passes the bucket window, 1,200 blocks ≈ 610 s at 0.508 s a block (DR-D-06): beyond it a launch's crank allowance
+  refills fully between visits and is under-used. That is N ≈ 75 concurrent launches at t_pass 1.03 s, N ≈ 14 at
+  9.32 s; read the live t_pass from the `p9-plan` log line spacing after deploy. Record as a new DR-K entry (register:
+  not this branch).
+- **AF-29: the band is set from the deploy measurements.** Reason: PRICE-1 removed the on-chain cross-check, and this
+  catches a manipulated TWAP before more launches price from it; the pauser can then `pause()` new launches. The band
+  has no code default because only the deploy-day spread between each quote's TWAP and its second venue can size it;
+  a default would either page on normal spread or hide a real deviation. Decided with it: both levels in one key
+  (`band.warnBps`, `band.criticalBps`), the venue's other side must be a registry USD quote, and an unguarded
+  single-source quote raises `p9:twap-guard-missing` (warn) rather than passing silently.
+- **AF-34 (d): "several in one hour" is 3 or more distinct identities** claiming to fresh recipients within 3,600 s of
+  block time (`IDENTITY_BURST_IDENTITIES`, `IDENTITY_BURST_WINDOW_S`). Reason: an identity drain looks exactly like a
+  burst of first claims to fresh recipients (RV1 D3); one fresh claim is a normal first claim (warning), two can be
+  coincidence, three from three identities within the hour is the drain pattern. Block time, not the keeper's clock,
+  so a history backfill is judged as it happened. "Fresh" means no claim the keeper has recorded paid that recipient.
+  (b): the claim alert's path is the keeper's webhook, which AF-24 makes mandatory.
 
 ## Potato checklist (2026-10-06h)
 
@@ -339,6 +425,10 @@ required. Before AF-26 the finality line and JSON carried the full URL, token in
 ### 3. First start: SEND=0, then handoff-check, then `/status` and `/healthz`, then SEND=1
 
 1. Deploy with `KEEPER_SEND=0`, no keystore variables, `send.json` all `false`, `p6p7.yaml` `MONITOR`, p9 `OFF`.
+   **Since AF-24 (2026-10-16):** the crank needs `webhookFile` in every mode, and `handoff-check` (2.) also requires
+   disclosure D-1's five conditions (P9 audit final, above): the P9 module on (`MONITOR`) with its deployment params and
+   `p9MonitorFile`, and `p8.yaml` with `params.portal` and `params.fromBlock`. Before Portal 9 is deployed the check
+   therefore fails on conditions 2–4 by design; run it once P9-H1 is filled.
 2. In the service shell: `node /app/scripts/handoff-check.ts` (the image's `WORKDIR` is `/app`; the commands in step 5
    use the same absolute form). Offline: it reads config and checks files, makes no RPC call,
    opens no key, writes nothing. Success is one line:
@@ -381,7 +471,7 @@ required. Before AF-26 the finality line and JSON carried the full URL, token in
    - `KEEPER_KEYSTORES`, `KEEPER_PASSWORD_FILE`, `KEEPER_MAX_GAS`, `KEEPER_MAX_GAS_PRICE_WEI` and a non-empty
      `KEEPER_RPC_SEND_URLS`;
    - every keystore address in `operations.json` `wallets[]`;
-   - `webhookFile` set (a sending crank refuses to start without it, G-8);
+   - `webhookFile` set (a sending crank refuses to start without it, G-8; since AF-24 every crank does);
    - `sendControlFile` set (refused without it);
    - the module's YAML is `mode: CRANK` with `send: true`;
    - `send.json` has `"send": true` and that module `true`.
@@ -457,6 +547,8 @@ Sending:
 | `send-idle` | warn | Targets exist and nothing proved for 15 min | Sending off, lanes halted, or funding. |
 | `gas-price-skew:<chain>` | warn, event | `eth_gasPrice` over 3× the head base fee; the lower cross-checked price was used | Check the endpoints before trusting the price. |
 | `wallet-low:<address>` | warn | Wallet under $5 | Fund it. Each P9 send needs `KEEPER_MAX_GAS` × price available (O-15). |
+| `wallet-underfunded:<address>` | warn | AF-23: at least one send but under the wallet's floor + one send, so every send is refused (`neededWei` in the payload) | Fund it to `neededWei`. |
+| `holder-p9-gate-off` | **critical** | AF-22: holder policy `p9: true` with `send.json` `p9: true` and `holders` not true: no P9 dividend push could go out. Refused at startup; on a reload the p9 gate closes | Set `modules.holders: true`, or `modules.p9: false`. |
 | `hub-low:<address>` | critical | Hub under 2 days of burn | Fund the hub. |
 | `journal-consumer-stale:<name>` | warn | A journal consumer has not moved for a whole retention window | Retention stops waiting for it; check that consumer. |
 | `rpc:simulate-fallback` | critical; paged at the first use, then hourly while uses continue | **Degraded mode (DR-K-13, 2026-10-12; delivery M 2026-10-13, decision 2):** P9 is on the `eth_call` fallback (no endpoint served `eth_simulateV1`); sends are gated on a non-reverting `eth_call`, not on proven logs. Each fallback use, by any process (crank planning, a lane's final-gas preflight, the holder service), refreshes the alert before the call (`lastUsedAt`, count); the first use of an episode pages at once, then a page every hour in which it was used again. Replaces D1's halt (`rpc:simulate-unsupported`, gone). | Step 2, the simulate fix. It resolves itself once an endpoint serves `eth_simulateV1` and no process has used the fallback for 5 min (settled by the crank's alert job in every setup, holder-only P9 included, and by the holder). |
@@ -494,7 +586,9 @@ Portal 9:
 | `p9-reorg-loop:<kind>:<subject>` | critical | 4th recovery within an hour refused; kind `discovery` stops P9 discovery, planning and sending for every launch (monitors and settlement of in-flight sends continue); the others stop that scan or launch. Resolves after the subject's next canonical scan once the guard admits again (H-2) | Step 5, reorg loop (`reorg-alert-clear.ts` after review). |
 | `p9-receipt:<id>` | warn, event | A crank receipt could not be reconciled this pass (e.g. orphaned) | Retried per row; check if it persists. |
 | `p9-factory-scan` | warn | A DEX factory scan failed | Logs; that factory only. |
-| `p9:identity:<tx>:<logIndex>` | warn (info when small and unchanged), event | An identity claim; `recipientChanged`, `large` in the payload | Review recipient changes. |
+| `p9:identity:<tx>:<logIndex>` | warn (info when small, unchanged and to a recipient already paid); **critical** in a burst (AF-34); event | An identity claim; `recipientChanged`, `large`, `freshRecipient` in the payload; `burst` when 3+ identities claimed to fresh recipients within an hour of block time | Review recipient changes; a burst is the identity-drain pattern (RV1 D3): check the signing services at once. |
+| `p9:twap-deviation:<quote>` | warn; **critical** above `band.criticalBps` | AF-29: the quote's registry TWAP differs from its second venue's spot by more than `twapGuard.band.warnBps` (payload: both prices, `deviationBps`, the venue) | A manipulated TWAP prices every launch on the quote: the pauser decides on `pause()`. |
+| `p9:twap-guard-missing:<quote>` | warn | AF-29: a single-source quote (one price pool, deviation band 0) has no `twapGuard` venue | Add the venue and band to the monitor file. |
 | `p9:identity-monitor-error` | critical | The identity monitor failed | Logs; RPC. |
 | `p9:monitor-error:<target>` | warn | A per-launch monitor pass failed | Logs. |
 | `p9:insolvent:<token>` | warn | Held below owed | Escalate to the team. |
@@ -756,7 +850,7 @@ against a local anvil started with `--chain-id 5042`. Full transcript: `docs/HAN
 | H9 | none (procedure): no legacy key in `KEEPER_KEYSTORES`; stop the legacy key, then start the lane | open (M) |
 | H10 | `KEEPER_SEND=0` and `send.json` `"send": false` for 72 h | open |
 | H11 | none: the p6p7 module takes no params (`src/processes/crank.ts:71-72` refuses any). A converter other than the implemented one is a code change. | open (team answer) |
-| H12 | `KEEPER_MODULES_DIR/p8.yaml` (`mode`, `send`, `params.portal`, `params.fromBlock`, `params.thresholds`, `params.failover.{enabled,teamDecision,floors}`) and `send.json` `modules.p8`. **Needed even with `mode: OFF`** (2026-10-13, R2-K-3): `params.portal` and `params.fromBlock` let the C9 watch discover Portal 8 pools; without them `c9:p8-unwatched` (critical) | open (team answer) |
+| H12 | `KEEPER_MODULES_DIR/p8.yaml` (`mode`, `send`, `params.portal`, `params.fromBlock`, `params.thresholds`, `params.failover.{enabled,teamDecision,floors}`) and `send.json` `modules.p8`. **Needed even with `mode: OFF`** (2026-10-13, R2-K-3): `params.portal` and `params.fromBlock` let the C9 watch discover Portal 8 pools; without them `c9:p8-unwatched` (critical) | **Decided (AF-25, M 2026-10-16):** the GK's P8 failover crank is on at cutover, preflight first (runbook §B step 0). Values (floors, the old keeper's wallets) still Potato's |
 | H13 | none (measured): `eth_createAccessList` on the send/read endpoints; only the first send answers it (SEND=0 never calls it, nor does the probe) | open (measurement) |
 | H14 | none (measured): the `pending` tag on the endpoints; only the first send answers it | open (measurement) |
 | H15 | none (code): legacy type-0 transactions | open (measurement) |
