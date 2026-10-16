@@ -4,6 +4,7 @@ import type { P9Module } from './module.ts';
 import { P9Monitor, poolIdentity } from './monitor.ts';
 import type { PricePool } from './monitor.ts';
 import { P9MonitorRunner } from './monitor-runner.ts';
+import { parseTwapGuard } from './monitor-twap-guard.ts';
 import { StandardLiquidityMonitor } from './monitor-liquidity.ts';
 import type { AlternativePool, LiquidityBinding } from './monitor-liquidity.ts';
 
@@ -40,7 +41,9 @@ export function createP9MonitorRuntime(module: P9Module, input: unknown) {
         return out;
     };
     const p = object(input, ['identityClaims', 'deploymentBlock', 'identityLargeRaw', 'routerPendingRaw',
-        'maxTxAgeMs', 'maxPassAgeMs', 'identityPollMs', 'identityHeadLookbackBlocks', 'readers', 'priceFactories']);
+        'maxTxAgeMs', 'maxPassAgeMs', 'identityPollMs', 'identityHeadLookbackBlocks', 'readers', 'priceFactories', 'twapGuard']);
+    // AF-29: a monitor file that watches a quote's TWAP against a second venue must set the band (no default).
+    const twapGuard = parseTwapGuard(p.twapGuard);
     const readers: Record<string, LiquidityBinding> = {};
     for (const [key, value] of Object.entries(object(p.readers))) {
         const a = address(key), binding = object(value, ['mode', 'manager']);
@@ -92,7 +95,7 @@ export function createP9MonitorRuntime(module: P9Module, input: unknown) {
         identityClaims: address(p.identityClaims), deploymentBlock: integer(p.deploymentBlock),
         identityLargeRaw: rawMap(p.identityLargeRaw), routerPendingRaw: rawMap(p.routerPendingRaw),
         maxTxAgeMs: number(p.maxTxAgeMs), maxPassAgeMs: number(p.maxPassAgeMs),
-        identityPollMs: number(p.identityPollMs), identityHeadLookbackBlocks: integer(p.identityHeadLookbackBlocks), liquidity,
+        identityPollMs: number(p.identityPollMs), identityHeadLookbackBlocks: integer(p.identityHeadLookbackBlocks), liquidity, twapGuard,
     });
     return { monitor, runner: new P9MonitorRunner(monitor), identityPollMs: monitor.policy.identityPollMs };
 }

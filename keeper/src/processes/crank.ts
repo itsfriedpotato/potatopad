@@ -83,7 +83,9 @@ try {
     if (p9 && !ops.p9MonitorFile)
         throw new Error("P9 runtime requires explicit p9MonitorFile");
     // Day-one D1 item 11: a missing or invalid p9 monitor config raises config-invalid:p9MonitorFile, not a silent crash.
-    const monitors = p9 ? createP9MonitorRuntime(p9.module, readConfigFile(store, log, "p9MonitorFile", ops.p9MonitorFile!, JSON.parse)) : undefined;
+    // AF-29: the monitor policy is built inside the parse, so a refused policy (e.g. twapGuard venues without a band)
+    // also raises config-invalid:p9MonitorFile before the crank refuses to start.
+    const monitors = p9 ? readConfigFile(store, log, "p9MonitorFile", ops.p9MonitorFile!, text => createP9MonitorRuntime(p9.module, JSON.parse(text))) : undefined;
     // R2-K-3: the C9 watch covers Portal 8 pools whatever the P8 crank mode: with P8 OFF a read-only watcher
     // discovers its launches from the same p8.yaml params. Stated at startup and on /status (`c9`).
     const c9 = c9P8Source(cfg.modules.p8, p8, params => new P8Runtime(store, rpc, params, log));

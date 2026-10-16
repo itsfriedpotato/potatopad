@@ -59,11 +59,16 @@ export class P9MonitorRunner {
         });
         for (const asset of assets) {
             await run(`router:${asset}`, () => m.router([asset], block, now));
+            let priced = false;
             await run(`price:${asset}`, async () => {
                 if (!await p.reader.call<boolean>('QuoteRegistry', p.addresses.quoteRegistry, 'isUsd', [asset], block) &&
-                    await p.reader.call<number>('QuoteRegistry', p.addresses.quoteRegistry, 'kind', [asset], block) === 0)
+                    await p.reader.call<number>('QuoteRegistry', p.addresses.quoteRegistry, 'kind', [asset], block) === 0) {
+                    priced = true;
                     await m.prices(asset, block, now);
+                }
             });
+            // AF-29: every non-USD token quote's TWAP against its second venue (EURC and ARGUS under PRICE-1).
+            if (priced) await run(`twap:${asset}`, () => m.twapGuard(asset, block, now));
         }
         if (errors.length === 0) m.put('pass:lastFinished', { at: now, block }, now);
         const tx = m.store.db.get<{ at: number | null }>(MONITOR_NEWEST_PROVED_SQL)!.at;

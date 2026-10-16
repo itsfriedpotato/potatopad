@@ -2,6 +2,7 @@ import { decodeEventLog, encodeAbiParameters, keccak256, isAddress, zeroAddress,
 import type { Address, Hex } from 'viem';
 import type { Store } from '../../core/store/index.ts';
 import { raiseAlert, resolveAlert } from '../../core/alerts/index.ts';
+import type { Severity } from '../../core/alerts/index.ts';
 import { getRuntime, setRuntime } from '../../core/api/observations.ts';
 import { nullLogger } from '../../core/log/index.ts';
 import type { Logger } from '../../core/log/index.ts';
@@ -9,6 +10,8 @@ import type { P9Module } from './module.ts';
 import type { Launch, Log } from './read.ts';
 import { event } from './abi.ts';
 import { bucketQuote, sqrtAtTick } from './monitor-math.ts';
+import { deviationBps, spotUsd } from './monitor-twap-guard.ts';
+import type { TwapGuard } from './monitor-twap-guard.ts';
 import { admitReorgRecovery, recoverWithLimit, reorgRecoveryRefused, settleReorgAlert } from './reorg.ts';
 
 // Opened source: pinned v4-core IPoolManager.sol Swap declaration and StateLibrary slot6.
@@ -35,6 +38,8 @@ export interface MonitorPolicy {
     identityPollMs: number;
     identityHeadLookbackBlocks: bigint;
     liquidity: LiquidityMonitor;
+    /** AF-29: TWAP-versus-spot guard (monitor-file `twapGuard`); absent means no venue is configured. */
+    twapGuard?: TwapGuard | undefined;
 }
 const stringify = (v: unknown) => JSON.stringify(v, (_k, x) => typeof x === 'bigint' ? x.toString() : x);
 const num = (n: bigint) => { const x = Number(n); if (!Number.isSafeInteger(x) || x < 0) throw Error('unsafe monitor number'); return x; };
@@ -144,7 +149,7 @@ export class P9Monitor {
         this.store.db.run('INSERT INTO p9_monitor_state(key,value,at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,at=excluded.at', key, stringify(value), at);
     }
     /** Unknown preserves an existing condition/alert; it can never imply recovery. */
-    condition(key: string, active: boolean | null, delayMs: number, now: number, payload: Record<string, unknown> = {}) {
+    condition(key: string, active: boolean | null, delayMs: number, now: number, payload: Record<string, unknown> = {}, severity: Severity = 'warn') {
         if (active === null) return;
         if (!active) {
             this.store.db.run('DELETE FROM p9_monitor_conditions WHERE key=?', key);
@@ -153,7 +158,7 @@ export class P9Monitor {
         }
         this.store.db.run('INSERT INTO p9_monitor_conditions(key,since) VALUES(?,?) ON CONFLICT DO NOTHING', key, now);
         const since = this.store.db.get<{ since: number }>('SELECT since FROM p9_monitor_conditions WHERE key=?', key)!.since;
-        if (now - since >= delayMs) raiseAlert(this.store, this.log, key, 'warn', { ...payload, since }, now);
+        if (now - since >= delayMs) raiseAlert(this.store, this.log, key, severity, { ...payload, since }, now);
     }
     async scan(stream: string, address: Address, topics: (Hex | Hex[] | null)[], to: bigint,
         consume: (logs: MonitorLog[]) => Promise<() => void>, maxSpan = 1000n, startFloor = this.policy.deploymentBlock, now = Date.now()) {
@@ -606,6 +611,35 @@ export class P9Monitor {
             for (const c of conditions) this.condition(c.key, c.active, 0, now, c.payload);
             this.put(`prices:${quote}`, { block, measured: Object.fromEntries(measurements), keys }, now);
         });
+    }
+
+    /**
+     * AF-29 (PRICE-1 guard): the registry's TWAP price of `quote` (what launches price from) against its spot price on
+     * the configured second venue. `p9:twap-deviation:<quote>` is a warning above band.warnBps and critical above
+     * band.criticalBps (the same alert escalates). A single-source quote (one price pool, deviation band 0: PRICE-1)
+     * with no venue configured raises the warn `p9:twap-guard-missing:<quote>` instead of passing unguarded.
+     */
+    async twapGuard(quote: Address, block: bigint, now = Date.now()) {
+        const p = this.module.planner, q = quote.toLowerCase() as Address, venue = this.policy.twapGuard?.venues[q];
+        const key = `p9:twap-deviation:${q}`, missing = `p9:twap-guard-missing:${q}`;
+        if (!venue) {
+            const [pools, maxDeviationBps] = await p.reader.call<readonly [PricePool[], number]>('QuoteRegistry', p.addresses.quoteRegistry, 'pricePools', [q], block);
+            this.condition(missing, pools.length === 1 && Number(maxDeviationBps) === 0, 0, now,
+                { note: 'this quote prices from one TWAP pool with no on-chain cross-check (PRICE-1) and the monitor file names no second venue for it (twapGuard.venues): a manipulated TWAP would not be seen' });
+            this.condition(key, false, 0, now);
+            return;
+        }
+        this.condition(missing, false, 0, now);
+        const band = this.policy.twapGuard!.band;
+        const [twap, , ok] = await p.reader.call<readonly [bigint, bigint, boolean]>('QuoteRegistry', p.addresses.quoteRegistry, 'priceUsd', [q], block);
+        if (!ok || twap <= 0n) throw Error('twapGuard: the registry TWAP price read failed');
+        const spot = await spotUsd(p, q, venue, block);
+        const deviation = deviationBps(twap, spot.price);
+        const payload = { quote: q, twapUsd: twap.toString(), spotUsd: spot.price.toString(), deviationBps: deviation.toString(), warnBps: band.warnBps, criticalBps: band.criticalBps,
+            venue: venue.kind === 'v3' ? { kind: 'v3', pool: venue.pool } : { kind: 'v4', manager: venue.manager, poolId: venue.poolId },
+            note: 'the TWAP launches price from differs from the second venue\'s spot price: a manipulated TWAP sets start caps and bond levels for every launch on this quote. The pauser can pause() new launches.' };
+        this.condition(key, deviation > BigInt(band.warnBps), 0, now, payload, deviation > BigInt(band.criticalBps) ? 'critical' : 'warn');
+        this.put(`twap:${q}`, { block, twapUsd: twap, spotUsd: spot.price, deviationBps: deviation }, now);
     }
 
     freshness(lastTx: number | null, lastFinishedPass: number | null, now = Date.now()) {

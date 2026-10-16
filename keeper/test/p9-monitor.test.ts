@@ -13,6 +13,7 @@ import { P9MonitorRunner } from '../src/modules/p9/monitor-runner.ts';
 import { createP9MonitorRuntime } from '../src/modules/p9/monitor-runtime.ts';
 import { StandardLiquidityMonitor } from '../src/modules/p9/monitor-liquidity.ts';
 import { sqrtAtTick, bucketQuote } from '../src/modules/p9/monitor-math.ts';
+import { deviationBps, parseTwapGuard, usdFromSqrtPrice, v4PoolId } from '../src/modules/p9/monitor-twap-guard.ts';
 import { event } from '../src/modules/p9/abi.ts';
 import type { Launch } from '../src/modules/p9/read.ts';
 const a = (n: number) => ('0x' + n.toString(16).padStart(40, '0')) as Address;
@@ -252,5 +253,86 @@ test('deeper venue warning survives opposite comparisons across different TWAP w
         await f.monitor.prices(launch.quote,10n,1);
         assert.equal(f.store.db.get<{state:string}>("SELECT state FROM alerts WHERE key=?",`p9:deeper-pool:${launch.quote}:alternative`)!.state,'firing');
     }
+    f.store.close();
+});
+
+// AF-29 (PRICE-1 guard): the registry TWAP of a single-source quote against its spot on a second venue.
+const isqrt = (n: bigint) => { if (n < 2n) return n; let x = n, y = (x + 1n) / 2n; while (y < x) { x = y; y = (x + n / x) / 2n; } return x; };
+/** sqrtPriceX96 for `num/den` token1 per token0 in raw units. */
+const sqrtFor = (num: bigint, den: bigint) => isqrt(num * (1n << 192n) / den);
+test('AF-29: twapGuard config: the band is required (no default) once a venue is watched; strict shapes', () => {
+    const USDC = a(0x36), Q = a(5);
+    assert.equal(parseTwapGuard(undefined), undefined);
+    assert.equal(parseTwapGuard({ band: { warnBps: 100, criticalBps: 300 } }), undefined, 'a band with nothing watched is valid and inert');
+    assert.throws(() => parseTwapGuard({ venues: { [Q]: { kind: 'v3', pool: a(70) } } }), /twapGuard\.band is required .*no default/);
+    const ok = parseTwapGuard({ band: { warnBps: 100, criticalBps: 300 }, venues: { [Q]: { kind: 'v3', pool: a(70) } } })!;
+    assert.deepEqual(ok.band, { warnBps: 100, criticalBps: 300 });
+    for (const band of [{ warnBps: 0, criticalBps: 300 }, { warnBps: 300, criticalBps: 100 }, { warnBps: 100 }, { warnBps: 100, criticalBps: 20000 }, { warnBps: 1.5, criticalBps: 3 }])
+        assert.throws(() => parseTwapGuard({ band, venues: { [Q]: { kind: 'v3', pool: a(70) } } }), /band/);
+    assert.throws(() => parseTwapGuard({ band: { warnBps: 1, criticalBps: 2 }, venues: { [Q]: { kind: 'v2', pool: a(70) } } }), /kind/);
+    const key = { currency0: Q, currency1: USDC, fee: 500, tickSpacing: 10, hooks: a(0) };
+    const v4 = parseTwapGuard({ band: { warnBps: 1, criticalBps: 2 }, venues: { [Q]: { kind: 'v4', manager: a(71), key } } })!;
+    assert.equal(v4.venues[Q]!.kind === 'v4' && v4.venues[Q]!.poolId, v4PoolId(key));
+    assert.throws(() => parseTwapGuard({ band: { warnBps: 1, criticalBps: 2 }, venues: { [Q]: { kind: 'v4', manager: a(71), key: { ...key, currency0: USDC, currency1: Q } } } }), /sorted/);
+    assert.throws(() => parseTwapGuard({ band: { warnBps: 1, criticalBps: 2 }, venues: { [Q]: { kind: 'v4', manager: a(71), key: { ...key, currency0: a(1) } } } }), /does not contain its quote/);
+    // The monitor file is refused whole (the crank then refuses to start, with config-invalid:p9MonitorFile).
+    const f = fixture();
+    const config = { identityClaims: a(20), deploymentBlock: '10', identityLargeRaw: { [a(5)]: '100' }, routerPendingRaw: { [a(5)]: '50' }, maxTxAgeMs: 1000, maxPassAgeMs: 2000, identityPollMs: 10000, identityHeadLookbackBlocks: '10', readers: { [a(60)]: { mode: 'v3' } }, priceFactories: [] };
+    assert.throws(() => createP9MonitorRuntime(f.module, { ...config, twapGuard: { venues: { [Q]: { kind: 'v3', pool: a(70) } } } }), /band is required/);
+    assert.equal(createP9MonitorRuntime(f.module, { ...config, twapGuard: { band: { warnBps: 50, criticalBps: 150 }, venues: { [Q]: { kind: 'v3', pool: a(70) } } } }).monitor.policy.twapGuard!.band.criticalBps, 150);
+    f.store.close();
+});
+
+test('AF-29: spot price math in USD per whole quote (1e18), both orientations and mixed decimals', () => {
+    const near = (x: bigint, y: bigint) => assert.ok((x > y ? x - y : y - x) * 1_000_000_000n <= y, `${x} vs ${y}`);
+    // EURC (6) as token0, USDC (6) as token1, 1.08 USDC per EURC.
+    near(usdFromSqrtPrice(sqrtFor(108n, 100n), true, 6, 6), 1_080_000_000_000_000_000n);
+    // Quote as token1: raw1/raw0 = 1/1.08 means 1.08 USD per quote.
+    near(usdFromSqrtPrice(sqrtFor(100n, 108n), false, 6, 6), 1_080_000_000_000_000_000n);
+    // ARGUS (18) as token0 against native USDC-like 6 decimals at $0.25: raw1/raw0 = 0.25e6/1e18.
+    near(usdFromSqrtPrice(sqrtFor(25n * 10n ** 4n, 10n ** 18n), true, 18, 6), 250_000_000_000_000_000n);
+    assert.equal(deviationBps(1_010n, 1_000n), 100n);
+    assert.equal(deviationBps(990n, 1_000n), 100n);
+    assert.equal(deviationBps(1_000n, 1_000n), 0n);
+});
+
+test('AF-29: TWAP versus second-venue spot: warning above warnBps, critical above criticalBps, resolved inside; unguarded single source warns', async () => {
+    const f = fixture(), Q = a(5), USDC = a(0x36), POOL = a(70);
+    const pool: PricePool = { reader: a(60), currentPriceOnly: false, kind: H, pool: a(61), poolId: H, quoteIsToken0: true, usdDecimals: 6, twapWindow: 10, minLiquidity: 10n };
+    let twap = 1_080_000_000_000_000_000n, pools: PricePool[] = [pool];
+    f.reader.call = async <T>(...[_c, _to, name, args]: Parameters<P9Reader['call']>) => ({
+        pricePools: [pools, 0], priceUsd: [twap, 1n, true], isUsd: String(args?.[0]).toLowerCase() === USDC,
+    } as Record<string, unknown>)[name] as T;
+    f.planner.external = async <T>(...[_to, _sig, name]: Parameters<P9Planner['external']>) => ({
+        token0: Q, token1: USDC, slot0: [sqrtFor(108n, 100n), 0], decimals: 6,
+    } as Record<string, unknown>)[name] as T;
+    const alert = () => f.store.db.get<{ severity: string; state: string; payload: string }>("SELECT severity,state,payload FROM alerts WHERE key=?", `p9:twap-deviation:${Q}`);
+    const missing = () => f.store.db.get<{ state: string }>("SELECT state FROM alerts WHERE key=?", `p9:twap-guard-missing:${Q}`);
+    // No venue configured for a single-source (one pool, band 0) quote: unguarded is a warning, not silence.
+    await f.monitor.twapGuard(Q, 100n, 1000);
+    assert.equal(missing()?.state, 'firing');
+    pools = [pool, { ...pool, pool: a(62) }];
+    await f.monitor.twapGuard(Q, 100n, 1001);
+    assert.equal(missing()?.state, 'resolved', 'a quote with an on-chain cross-check is not single-source');
+    pools = [pool];
+    const guarded = new P9Monitor(f.module, { ...f.policy, twapGuard: parseTwapGuard({ band: { warnBps: 100, criticalBps: 300 }, venues: { [Q]: { kind: 'v3', pool: POOL } } }) });
+    await guarded.twapGuard(Q, 100n, 1002);
+    assert.equal(missing()?.state, 'resolved');
+    assert.equal(alert(), undefined, 'TWAP equals spot');
+    twap = 1_080_000_000_000_000_000n * 1015n / 1000n; // +1.5%: over warn (1%), under critical (3%)
+    await guarded.twapGuard(Q, 101n, 1003);
+    assert.deepEqual([alert()?.state, alert()?.severity], ['firing', 'warn']);
+    const payload = JSON.parse(alert()!.payload);
+    assert.ok(['150', '151'].includes(payload.deviationBps), payload.deviationBps); // the spot floors a hair under 1.08; deviation rounds up
+    assert.equal(payload.venue.pool, POOL);
+    twap = 1_080_000_000_000_000_000n * 95n / 100n; // −5%: over critical
+    await guarded.twapGuard(Q, 102n, 1004);
+    assert.deepEqual([alert()?.state, alert()?.severity], ['firing', 'critical'], 'the same alert escalates');
+    twap = 1_080_000_000_000_000_000n * 1005n / 1000n; // +0.5%: inside the band
+    await guarded.twapGuard(Q, 103n, 1005);
+    assert.equal(alert()?.state, 'resolved');
+    // A venue whose other side is not a registry USD quote, or a failed TWAP read, is an error (p9:monitor-error:twap:*).
+    f.planner.external = async <T>(...[_to, _sig, name]: Parameters<P9Planner['external']>) => ({ token0: Q, token1: a(0x77), slot0: [sqrtFor(1n, 1n), 0], decimals: 6 } as Record<string, unknown>)[name] as T;
+    await assert.rejects(guarded.twapGuard(Q, 104n, 1006), /not a registry USD quote/);
     f.store.close();
 });
