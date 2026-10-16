@@ -596,7 +596,7 @@ test("cutover-compare shadow: usage errors are refused before any read", async (
     await assert.rejects(run(["shadow", "--wallets", F.wallets[0]!, "--from-block", "100", "--to-block", "120", "--skew-sec", "-1"]), /skew-sec/);
     await assert.rejects(run(["shadow", "--wallets", F.wallets[0]!, "--from-block", "100", "--to-block", "120", "--bogus"]), /Unknown option/);
     await assert.rejects(run(shadowArgs(), {}), /KEEPER_DB_PATH is required/);
-    await assert.rejects(run(["nope"]), /give a mode: shadow, acceptance or inflight/);
+    await assert.rejects(run(["nope"]), /give a mode: shadow, acceptance, inflight or preflight/);
     assert.equal(chain.calls.nonceAt ?? 0, 0);
   } finally { rmSync(d, { recursive: true, force: true }); }
 });

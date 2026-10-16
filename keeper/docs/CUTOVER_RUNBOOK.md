@@ -57,6 +57,13 @@ what the GK still has in flight (rollback, §D).
 
      Both are the team's decision (H12), and it has to be made before §B step 1, or P8 needs another keeper. The
      shadow's `notCompared[]` shows which of these kinds the old keeper actually sends.
+
+     **Decided (AF-25, the dev team's decision CONFIRMED by M, 2026-10-16): the GK's Portal 8 failover crank is on
+     at cutover.** Configure the crank duties above (record `params.failover.teamDecision` as e.g. `"AF-25: P8
+     failover on at cutover (M, 2026-10-16)"`), and the old keeper is stopped only after
+     `cutover-compare.ts preflight` says `oldKeeperStoppable: true` (§B step 0). Reason: stopping the old keeper with
+     the failover off leaves Portal 8 launches uncranked with no alert (RV1 §4, I10 cutover). Dividend claims follow
+     the holder path above if the team also moves them; the preflight covers the crank duties.
    - **H11, Portal 7 conversion.** The GK's P6/P7 duties are `collect()` on the locker, `distribute()` and
      `claim(creator)` on the splitter. If the old keeper converts through another call (for example a keeper
      forwarder), those transactions show as `unclassified` in the shadow, and taking them over is a code change.
@@ -162,9 +169,10 @@ agree, or the run is incomplete. `uncovered[]` lists duties from before the GK's
 
 ## B. Cutover sequence
 
-Order: **stop the old keeper, confirm it has nothing in flight, then switch the GK's sending on.** Prepare the GK's
-sending configuration (HANDOFF step 3.5) before step 1, so that the time with no keeper is short. Work waits
-during that time; criterion C.1 measures how fast the GK drains it.
+Order: **switch the GK's Portal 8 failover crank on and prove it live (step 0), stop the old keeper, confirm it has
+nothing in flight, then switch the rest of the GK's sending on.** Prepare the GK's sending configuration (HANDOFF
+step 3.5) before step 0, so that the time with no keeper is short. P6/P7 work waits between steps 1 and 3;
+criterion C.1 measures how fast the GK drains it. Portal 8 never waits: the GK cranks it from step 0.
 
 **Why the wallets must be separate, and why the old keeper must be fully stopped anyway.** The GK's wallets are
 fresh (H2, checked in §0 item 4). If a key were shared, the old keeper's next transaction would consume a nonce the
@@ -175,6 +183,21 @@ running at once crank the same launches. One of each pair is then a no-op that c
 those no-ops against the GK. Hence: stop the old keeper completely, including any scheduled (cron) runs and any
 transaction it already broadcast.
 
+0. **Portal 8 failover on, then the preflight (AF-25).** Deploy the GK with the sending variables of step 3
+   (`KEEPER_KEYSTORES`, `KEEPER_PASSWORD_FILE`, `KEEPER_MAX_GAS`, `KEEPER_MAX_GAS_PRICE_WEI`, `KEEPER_RPC_SEND_URLS`,
+   funded wallets, `KEEPER_SEND=1`) and the P8 crank duties of §0 item 5 (`p8.yaml` `mode: CRANK`, `send: true`,
+   failover enabled with `teamDecision` and `floors`), with `send.json` `"send": true`, `"p8": true` and every other
+   module still `false` (P6/P7 stays the old keeper's until step 3). For this window both keepers crank Portal 8 with
+   separate keys; some P8 sends are no-ops (C.2 counts them). Then, in the GK shell, repeat until it exits 0:
+   ```sh
+   node /app/scripts/cutover-compare.ts preflight
+   ```
+   It prints `oldKeeperStoppable: true` only once the crank's P8 job has planned every known Portal 8 launch once in a
+   row with the P8 gate open (a full pass; one launch per pass, so about the launch count × the P8 pass interval),
+   its record is under 120 s old, and no `module-gated` alert is firing for a P8 nonce; otherwise exit 2 and the
+   `reasons` (gate closed and why, `n of N` launches, stale record, a gated P8 nonce). **Do not start step 1 before
+   exit 0.** If it does not get there, fix the reason it names, or abandon the cutover (`"p8": false`, the old
+   keeper keeps running).
 1. **Stop the old keeper** (service name: HANDOFF §D row C2). On Railway, remove its active deployment or scale it
    to zero, **and** remove or disable any cron schedule on that service. Railway setting names are unverified
    here, so check in the dashboard that no deployment or scheduled run is left. Note the UTC time `STOP`.
@@ -193,8 +216,8 @@ transaction it already broadcast.
    Every `wallets[].startNonce` must equal its `endNonce` (no transaction since `STOP`).
 3. **Switch the GK's sending on** exactly as HANDOFF step 3.5: keystore variables (`KEEPER_KEYSTORES`,
    `KEEPER_PASSWORD_FILE`, `KEEPER_MAX_GAS`, `KEEPER_MAX_GAS_PRICE_WEI`, `KEEPER_RPC_SEND_URLS`), funded wallets,
-   `p6p7.yaml` `mode: CRANK` and `send: true`, `send.json` `"send": true` and `"p6p7": true` (and P8 per §0 item 5),
-   `KEEPER_SEND=1`, redeploy. If hub top-ups are used, also `operations.json` `hubTopups.enabled: true` and
+   `p6p7.yaml` `mode: CRANK` and `send: true`, `send.json` `"send": true` and `"p6p7": true` (P8 is already on since
+   step 0; leave it), `KEEPER_SEND=1`, redeploy. If hub top-ups are used, also `operations.json` `hubTopups.enabled: true` and
    `send.json` `modules.ops: true`. Repeat the §0 item 4 disjointness check now, with `wallets[]` filled in.
    Note the UTC time `ON` once the first `/status` shows the lanes (the start of §C).
 4. **First sends.** Within minutes: `/status` `sends[]` gains rows, `lastSuccessfulSendAt` is set,

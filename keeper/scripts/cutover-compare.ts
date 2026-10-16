@@ -13,6 +13,7 @@ import { ARC_MAINNET_CHAIN_ID } from "../src/core/config/index.ts";
 import { IncompleteError, blockAtOrAfter, classifyTx, compare, oldKeeperGas, poolChain, uptimeGaps, walletTransactions } from "../src/core/cutover/shadow.ts";
 import type { ChainBlock, ChainReader, GasStat } from "../src/core/cutover/shadow.ts";
 import { acceptance, historySince, inFlight, loadEpisodes, loadRegistry, loadUptime, openReadOnly, registryCoverage } from "../src/core/cutover/store.ts";
+import { p8CutoverReadiness } from "../src/modules/p8/operations.ts";
 
 /** A crank gap longer than this makes a shadow run incomplete even with no old-keeper duty inside it. A restart is
  * shorter: /healthz was green again 183.6 s after a whole-service kill -9 (AUDIT_STEP2_2026-10-06.md §8). */
@@ -24,6 +25,7 @@ export const HELP = `Usage:
   node scripts/cutover-compare.ts shadow --wallets 0xOLD1,0xOLD2 --from-block N --to-block M
   node scripts/cutover-compare.ts acceptance --since 2026-10-10T12:00:00Z [--baseline shadow.json]
   node scripts/cutover-compare.ts inflight
+  node scripts/cutover-compare.ts preflight
   node scripts/cutover-compare.ts --help
 
 Read-only cutover checks (keeper/docs/CUTOVER_RUNBOOK.md). Opens no key, signs nothing, sends nothing; the store is
@@ -62,6 +64,11 @@ acceptance  After switching sending on (runbook §C): backlog, duplicate and no-
 inflight    What the Global Keeper still has in flight per wallet (pending, or included and not yet settled): one
             indexed query, for the rollback (runbook §D step 2). Store only.
 
+preflight   AF-25 (runbook §B step 0): may the old keeper be stopped? oldKeeperStoppable is true only when the Global
+            Keeper's Portal 8 failover crank has been live (gate open, not module-gated) for a full pass: every known
+            Portal 8 launch planned once in a row with the gate open, the record under 120 s old, and no module-gated
+            alert firing for a P8 nonce. Store only; the reasons say what is missing.
+
 Environment:
   KEEPER_DB_PATH   required; the keeper store (/state/keeper.sqlite on Railway)
   KEEPER_RPC_URLS  required for shadow; as the service has it (needs historical state: eth_getTransactionCount
@@ -71,13 +78,14 @@ Environment:
 Examples:
   node /app/scripts/cutover-compare.ts shadow --wallets 0xAAA…,0xBBB… --from 2026-10-08T12:00:00Z --to 2026-10-09T12:00:00Z > /state/shadow-1.json
   node /app/scripts/cutover-compare.ts acceptance --since 2026-10-10T12:00:00Z --baseline /state/shadow-1.json
+  node /app/scripts/cutover-compare.ts preflight
 
 Exit codes:
   0  shadow: no missed or withheld duty and nothing unclassified; acceptance: every criterion passed;
-     inflight: nothing in flight
+     inflight: nothing in flight; preflight: the old keeper is stoppable
   1  usage or runtime error ("cutover-compare failed: <reason>" on stderr)
   2  shadow: at least one missed, withheld or unclassified entry; acceptance: at least one criterion failed;
-     inflight: something is still in flight
+     inflight: something is still in flight; preflight: the old keeper is not stoppable yet
   3  incomplete, the result is not evidence: shadow: the store has no target_history (deploy this build), part of
      the window precedes it, a crank gap over 10 min or any old-keeper duty in a gap, the P6/P7 registry is incomplete, or
      the endpoint's answers were inconsistent; acceptance: a criterion could not be evaluated (no --baseline, gas
@@ -228,12 +236,28 @@ export function inflightCommand(argv: string[], env: NodeJS.ProcessEnv): { code:
   } finally { ro.close(); }
 }
 
+/**
+ * AF-25 (runbook §B step 0): may the old keeper be stopped? Only once the GK's Portal 8 failover crank has been live
+ * (not module-gated) for a full pass. Exit 0 when stoppable, 2 when not (the reasons say why).
+ */
+export function preflightCommand(argv: string[], env: NodeJS.ProcessEnv, now = Date.now()): { code: number; report: unknown } {
+  parseArgs({ args: argv, strict: true, options: {} });
+  if (!env.KEEPER_DB_PATH) throw Error("KEEPER_DB_PATH is required");
+  const ro = openReadOnly(env.KEEPER_DB_PATH);
+  try {
+    const r = p8CutoverReadiness(ro.store, now);
+    return { code: r.oldKeeperStoppable ? 0 : 2, report: { tool: "keeper/scripts/cutover-compare.ts preflight", at: new Date(now).toISOString(), ...r,
+      p8: r.p8 && { ...r.p8, at: new Date(r.p8.at).toISOString(), liveSince: r.p8.liveSince === null ? null : new Date(r.p8.liveSince).toISOString() } } };
+  } finally { ro.close(); }
+}
+
 export async function cutoverCompare(argv: string[], env: NodeJS.ProcessEnv, deps?: ShadowDeps): Promise<{ code: number; report: unknown }> {
   const [mode, ...rest] = argv;
   if (mode === "shadow") return shadow(rest, env, deps);
   if (mode === "acceptance") return acceptanceCommand(rest, env, deps?.now);
   if (mode === "inflight") return inflightCommand(rest, env);
-  throw Error("give a mode: shadow, acceptance or inflight (see --help)");
+  if (mode === "preflight") return preflightCommand(rest, env, deps?.now);
+  throw Error("give a mode: shadow, acceptance, inflight or preflight (see --help)");
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url) && !helpRequested(process.argv.slice(2), HELP)) {

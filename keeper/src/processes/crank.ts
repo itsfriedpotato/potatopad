@@ -1,6 +1,6 @@
 import { ledgerPolicy } from "../modules/ledger/runtime.ts";
 import { P8Runtime } from "../modules/p8/runtime.ts";
-import { p8LiveGate, p8Snapshot } from "../modules/p8/operations.ts";
+import { p8LiveGate, p8Snapshot, recordP8Pass } from "../modules/p8/operations.ts";
 import { serviceHeartbeats } from "../core/supervisor/environment.ts";
 import { reconcileP9 } from "../modules/p9/reconcile.ts";
 import { HeadFollower } from "../core/follower/index.ts";
@@ -243,13 +243,18 @@ try {
             p8: async () => {
                 const block = await rpc.blockNumber();
                 const registry = await p8.discover(block);
-                if (!registry.complete || !p8LiveGate(p8.config)) return;
                 const launches = p8.db.launches();
-                if (!launches.length) return;
-                const launch = launches[p8Index++ % launches.length]!;
+                // AF-25: every tick is recorded for the cutover preflight (cutover-compare.ts preflight).
+                const closed = !registry.complete ? "the Portal 8 registry census is not complete" : !p8LiveGate(p8.config)
+                    ? "the P8 live gate is closed: p8.yaml mode CRANK, send true, failover enabled with teamDecision and floors, KEEPER_SEND=1, params unchanged since start"
+                    : control.closedReason("p8");
+                if (closed) { recordP8Pass(store, { live: false, reason: closed, launches: launches.length, planned: false }); return; }
+                if (!launches.length) { recordP8Pass(store, { live: true, launches: 0, planned: false }); return; }
                 const lane = idle();
-                if (!lane || !control.allowed("p8")) return;
+                if (!lane) { recordP8Pass(store, { live: true, launches: launches.length, planned: false }); return; }
+                const launch = launches[p8Index++ % launches.length]!;
                 const plan = await p8.plan(launch, lane.wallet, block, "CRANK", true, "crank");
+                recordP8Pass(store, { live: true, launches: launches.length, planned: true });
                 for (const action of plan.actions) {
                     const result = await lane.submit(action);
                     if (result.status === "submitted" || result.status === "journaled-unsent") break;

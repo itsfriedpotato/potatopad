@@ -10,6 +10,9 @@ import { Store } from '../src/core/store/index.ts';
 import { nullLogger } from '../src/core/log/index.ts';
 import { SendControl, HOLDER_P9_GATE_ALERT } from '../src/core/supervisor/send-control.ts';
 import { checkHolderP9Gate, holderGate } from '../src/modules/holders/control.ts';
+import { raiseAlert, resolveAlert } from '../src/core/alerts/index.ts';
+import { recordP8Pass, p8CutoverReadiness, P8_PASS_STALE_MS } from '../src/modules/p8/operations.ts';
+import { cutoverCompare } from '../scripts/cutover-compare.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 // Loopback port 9 refuses: a startup delivery attempt fails at once and nothing leaves the machine.
@@ -118,4 +121,60 @@ test('AF-24: a monitor-only crank (KEEPER_SEND=0, modules MONITOR) refuses to st
         assert.match(invalid.stderr, /telegram requires chatId/);
         assert.ok(!invalid.stderr.includes('SECRET'));
     } finally { rmSync(h.d, { recursive: true, force: true }); }
+});
+
+// ---------------------------------------------------------------- AF-25
+
+test('AF-25: the old keeper is stoppable only after the P8 failover crank is live for a full pass, not module-gated, and fresh', () => {
+    const store = Store.open(':memory:'), t = 1_000_000;
+    try {
+        assert.equal(p8CutoverReadiness(store, t).oldKeeperStoppable, false, 'nothing recorded: the GK never ran P8');
+        recordP8Pass(store, { live: false, reason: 'the P8 live gate is closed', launches: 3, planned: false }, t);
+        assert.match(p8CutoverReadiness(store, t).reasons.join(' '), /not live: the P8 live gate is closed/);
+        // Three known launches, planned one per tick with the gate open.
+        recordP8Pass(store, { live: true, launches: 3, planned: true }, t + 1);
+        recordP8Pass(store, { live: true, launches: 3, planned: false }, t + 2); // no idle lane: neither counts nor resets
+        recordP8Pass(store, { live: true, launches: 3, planned: true }, t + 3);
+        assert.match(p8CutoverReadiness(store, t + 3).reasons.join(' '), /2 of 3/);
+        // A closed tick part-way restarts the pass.
+        recordP8Pass(store, { live: false, reason: 'send.json modules.p8 is false', launches: 3, planned: false }, t + 4);
+        for (let i = 0; i < 2; i++) recordP8Pass(store, { live: true, launches: 3, planned: true }, t + 5 + i);
+        assert.equal(p8CutoverReadiness(store, t + 6).oldKeeperStoppable, false, 'the reset counts');
+        recordP8Pass(store, { live: true, launches: 3, planned: true }, t + 7);
+        const ready = p8CutoverReadiness(store, t + 7);
+        assert.equal(ready.oldKeeperStoppable, true, ready.reasons.join('; '));
+        assert.equal(ready.p8!.liveSince, t + 5);
+        // A P8 nonce waiting behind a closed gate (RA-K-1's module-gated) is not live; another module's is irrelevant.
+        raiseAlert(store, nullLogger, 'module-gated:5042:0xw:7', 'warn', { module: 'p6p7' }, t + 7);
+        assert.equal(p8CutoverReadiness(store, t + 7).oldKeeperStoppable, true);
+        raiseAlert(store, nullLogger, 'module-gated:5042:0xw:8', 'critical', { module: 'p8' }, t + 7);
+        assert.match(p8CutoverReadiness(store, t + 7).reasons.join(' '), /module-gated:5042:0xw:8/);
+        resolveAlert(store, 'module-gated:5042:0xw:8', t + 7);
+        assert.equal(p8CutoverReadiness(store, t + 7).oldKeeperStoppable, true);
+        // A record the crank stopped writing is not evidence.
+        assert.match(p8CutoverReadiness(store, t + 7 + P8_PASS_STALE_MS + 1).reasons.join(' '), /not running/);
+        // No known launch is not a pass.
+        recordP8Pass(store, { live: true, launches: 0, planned: false }, t + 8);
+        assert.match(p8CutoverReadiness(store, t + 8).reasons.join(' '), /no Portal 8 launch/);
+    } finally { store.close(); }
+});
+
+test('AF-25: cutover-compare preflight reads the store read-only and exits 0 only when the old keeper is stoppable', async () => {
+    const d = dir('pre'), path = join(d, 'keeper.sqlite'), t = 2_000_000;
+    try {
+        const store = Store.open(path);
+        recordP8Pass(store, { live: true, launches: 1, planned: false }, t);
+        store.close();
+        const env = { KEEPER_DB_PATH: path };
+        const no = await cutoverCompare(['preflight'], env, { chain: undefined as never, now: t + 1 });
+        assert.equal(no.code, 2);
+        assert.equal((no.report as { oldKeeperStoppable: boolean }).oldKeeperStoppable, false);
+        const again = Store.open(path);
+        recordP8Pass(again, { live: true, launches: 1, planned: true }, t + 2);
+        again.close();
+        const yes = await cutoverCompare(['preflight'], env, { chain: undefined as never, now: t + 3 });
+        assert.equal(yes.code, 0);
+        assert.equal((yes.report as { oldKeeperStoppable: boolean; tool: string }).oldKeeperStoppable, true);
+        await assert.rejects(cutoverCompare(['preflight', '--x'], env), /Unknown option/);
+    } finally { rmSync(d, { recursive: true, force: true }); }
 });
