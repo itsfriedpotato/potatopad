@@ -270,6 +270,25 @@ export function parseModuleYaml(name: string, text: string, problems: string[]):
   };
 }
 
+/**
+ * Day-one D1 item 11: RPC URLs carry provider API keys (in the path or query). Register the full URL and its
+ * token-bearing parts as secrets so scrub() removes them from EVERY log line and alert payload, not only the ones
+ * that already pass through safeUrl. registerSecret ignores values under 8 chars (e.g. "v2"). AF-26: the read-only
+ * probe scripts, which build their own pool, register theirs the same way.
+ */
+export function registerUrlSecrets(urls: readonly string[]): void {
+  for (const url of urls) {
+    registerSecret(url);
+    try {
+      const u = new URL(url);
+      for (const segment of u.pathname.split("/")) registerSecret(segment);
+      if (u.search) registerSecret(u.search.slice(1));
+      if (u.username) registerSecret(u.username);
+      if (u.password) registerSecret(u.password);
+    } catch { /* an unparsable URL is refused by its caller; a parse failure here cannot leak a token */ }
+  }
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): KeeperConfig {
   const problems: string[] = [];
   for (const k of Object.keys(env)) if (k.startsWith("KEEPER_") && !ENV_KEYS.has(k)) problems.push(`unknown env ${k}`);
@@ -304,19 +323,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): KeeperConfig {
   const hosts = new Set(readUrls.map((u) => new URL(u).host.toLowerCase()));
   for (const h of capMap.keys()) if (!hosts.has(h)) problems.push(`KEEPER_RPC_CAPS: host ${h} is not in KEEPER_RPC_URLS`);
 
-  // Day-one D1 item 11: RPC URLs carry provider API keys (in the path or query). Register the full URL and
-  // its token-bearing parts as secrets so scrub() removes them from EVERY log line and alert payload, not
-  // only the ones that already pass through safeUrl. registerSecret ignores values under 8 chars (e.g. "v2").
-  for (const url of readUrls) {
-    registerSecret(url);
-    try {
-      const u = new URL(url);
-      for (const segment of u.pathname.split("/")) registerSecret(segment);
-      if (u.search) registerSecret(u.search.slice(1));
-      if (u.username) registerSecret(u.username);
-      if (u.password) registerSecret(u.password);
-    } catch { /* urls() already validated these; a parse failure here cannot leak a token */ }
-  }
+  registerUrlSecrets(readUrls);
 
   const endpoints: EndpointConfig[] = readUrls.map((url, i) => {
     const c = capMap.get(new URL(url).host.toLowerCase()) ?? {};

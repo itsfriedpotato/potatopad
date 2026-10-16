@@ -328,10 +328,13 @@ Sends are then gated on a non-reverting `eth_call`, not on proven logs. It resol
 the method and no process has used the fallback for 5 min, and `rpc:simulate-restored` (info) announces the return.
 (Before D1, P9 stopped here with `rpc:simulate-unsupported`; that alert no longer exists.)
 
-Also run `node /app/scripts/finality-probe.ts /state/finality-quicknode.json "${KEEPER_RPC_URLS%%,*}"` once (the
-first URL in the variable, so the token is not typed; this needs the comma-separated form of 1.4) (12 rounds, 5 s apart; it
-prints `<URL> chain=0x13b2 safe-gaps=[…] finalized-gaps=[…]`). **Both that line and the JSON carry the full URL, token
-included: keep the terminal output and the file private.**
+Also run `node /app/scripts/finality-probe.ts /state/finality-quicknode.json --first` once (the first endpoint in
+`KEEPER_RPC_URLS`; 12 rounds, 5 s apart; it prints `endpoint[0] https://host/… chain=0x13b2 safe-gaps=[…]
+finalized-gaps=[…]`). **AF-26 (2026-10-16):** both probes read the endpoints from `KEEPER_RPC_URLS` only, refuse a
+URL on the command line, and never print one: endpoints are named by index and `https://host/…`, and the line and
+the JSON are scrubbed of every URL and its token-bearing parts (a path-less official URL therefore shows as the
+redaction marker; its index identifies it). `probe.ts` has no built-in endpoint list any more: `KEEPER_RPC_URLS` is
+required. Before AF-26 the finality line and JSON carried the full URL, token included.
 
 ### 3. First start: SEND=0, then handoff-check, then `/status` and `/healthz`, then SEND=1
 
@@ -570,7 +573,7 @@ Holders, Portal 8, legacy and v3:
   (`Unknown option '--help'`); their usage is in the file header and this checklist. Each was verified offline through
   its read-only mode instead (§C).
 - **`finality-probe.ts` prints the full endpoint URL (with any token) on stdout and in its JSON.** Noted in step 2;
-  keep both private.
+  keep both private. **Fixed 2026-10-16 (AF-26):** URLs from `KEEPER_RPC_URLS` only, never argv, never printed.
 
 #### B.1 Hand-off fixes (2026-10-07, branch `codex/argus-gk5-handoff-fixes`)
 

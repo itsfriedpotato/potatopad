@@ -1,10 +1,12 @@
 /** P9 audit final changes (docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md, scope final M 2026-10-16): keeper rows. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Store } from '../src/core/store/index.ts';
 import { nullLogger } from '../src/core/log/index.ts';
@@ -13,6 +15,8 @@ import { checkHolderP9Gate, holderGate } from '../src/modules/holders/control.ts
 import { raiseAlert, resolveAlert } from '../src/core/alerts/index.ts';
 import { recordP8Pass, p8CutoverReadiness, P8_PASS_STALE_MS } from '../src/modules/p8/operations.ts';
 import { cutoverCompare } from '../scripts/cutover-compare.ts';
+import { probeArgs } from '../scripts/probe.ts';
+import { finalityArgs } from '../scripts/finality-probe.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 // Loopback port 9 refuses: a startup delivery attempt fails at once and nothing leaves the machine.
@@ -177,4 +181,84 @@ test('AF-25: cutover-compare preflight reads the store read-only and exits 0 onl
         assert.equal((yes.report as { oldKeeperStoppable: boolean; tool: string }).oldKeeperStoppable, true);
         await assert.rejects(cutoverCompare(['preflight', '--x'], env), /Unknown option/);
     } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+// ---------------------------------------------------------------- AF-26
+
+const OFFICIAL = new Set(['rpc.mainnet.arc.io', 'rpc.drpc.mainnet.arc.io']); // spec v2.30 §0.21 item 2c
+test('AF-26: keeper.env.example, probe.ts and finality-probe.ts name official Arc endpoints only', () => {
+    for (const f of ['config/keeper.env.example', 'scripts/probe.ts', 'scripts/finality-probe.ts']) {
+        const text = readFileSync(join(root, f), 'utf8');
+        assert.doesNotMatch(text, /thirdweb|arc-scan|arc\.drpc\.org/, f);
+        for (const [, host] of text.matchAll(/https?:\/\/([a-z0-9.-]+\.[a-z]{2,})/gi))
+            if (!['api.telegram.org', 'discord.com'].includes(host!)) assert.ok(OFFICIAL.has(host!.toLowerCase()), `${f}: ${host} is not an official Arc endpoint`);
+    }
+    const example = readFileSync(join(root, 'config/keeper.env.example'), 'utf8');
+    assert.equal(/^KEEPER_RPC_URLS=(.*)$/m.exec(example)![1], 'https://rpc.mainnet.arc.io,https://rpc.drpc.mainnet.arc.io');
+});
+
+test('AF-26: the probes read endpoints from KEEPER_RPC_URLS only and refuse a URL on the command line', () => {
+    const env = { KEEPER_RPC_URLS: 'https://rpc.mainnet.arc.io,https://rpc.drpc.mainnet.arc.io' };
+    assert.deepEqual(probeArgs(['--blocks', '100'], env), { urls: env.KEEPER_RPC_URLS.split(','), blocks: 100 });
+    assert.throws(() => probeArgs(['https://rpc.mainnet.arc.io'], env), /never from the command line/);
+    assert.throws(() => probeArgs(['--blocks', 'x'], env), /never from the command line/);
+    assert.throws(() => probeArgs([], {}), /KEEPER_RPC_URLS is required/);
+    assert.deepEqual(finalityArgs(['out.json'], env).urls.length, 2);
+    assert.deepEqual(finalityArgs(['out.json', '--first'], env).urls, ['https://rpc.mainnet.arc.io']);
+    assert.throws(() => finalityArgs(['out.json', 'https://rpc.mainnet.arc.io'], env), /never from the command line/);
+    assert.throws(() => finalityArgs(['https://rpc.mainnet.arc.io'], env), /usage/);
+    assert.throws(() => finalityArgs(['out.json'], {}), /KEEPER_RPC_URLS is required/);
+});
+
+/** A loopback JSON-RPC stand-in for Arc (chain 5042); the URL carries a token in its path, as a paid node's does. */
+async function fakeArc() {
+    const server = createServer((req, res) => {
+        let body = '';
+        req.on('data', c => { body += c; });
+        req.on('end', () => {
+            const one = (r: { id: number; method: string; params?: unknown[] }) => {
+                const result = r.method === 'eth_chainId' ? '0x13b2' : r.method === 'eth_blockNumber' ? '0x100000'
+                    : r.method === 'eth_getBlockByNumber' ? { number: '0x100000', hash: '0x' + '11'.repeat(32), timestamp: '0x1', transactions: [] }
+                    : r.method === 'eth_getLogs' ? [] : undefined;
+                return result === undefined ? { jsonrpc: '2.0', id: r.id, error: { code: -32601, message: 'method not found' } } : { jsonrpc: '2.0', id: r.id, result };
+            };
+            const parsed = JSON.parse(body);
+            res.setHeader('content-type', 'application/json');
+            res.end(JSON.stringify(Array.isArray(parsed) ? parsed.map(one) : one(parsed)));
+        });
+    });
+    await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
+    const TOKEN = 'af26tokenSECRETabcdef0123456789';
+    return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/${TOKEN}/`, TOKEN, close: () => new Promise<void>(r => server.close(() => r())) };
+}
+const runNode = (args: string[], env: NodeJS.ProcessEnv) => new Promise<{ code: number | null; stdout: string; stderr: string }>(resolve => {
+    const child = spawn(process.execPath, args, { env: { PATH: process.env.PATH, ...env } });
+    let stdout = '', stderr = '';
+    child.stdout.on('data', c => { stdout += c; }); child.stderr.on('data', c => { stderr += c; });
+    child.on('close', code => resolve({ code, stdout, stderr }));
+});
+
+test('AF-26: neither probe prints an endpoint URL or its token, on stdout or in its file', { timeout: 120_000 }, async () => {
+    const arc = await fakeArc(), d = dir('probe');
+    try {
+        const env = { KEEPER_RPC_URLS: arc.url, SAMPLES: '1', SPACING_MS: '0' };
+        const out = join(d, 'finality.json');
+        const fin = await runNode([join(root, 'scripts/finality-probe.ts'), out, '--first'], env);
+        assert.equal(fin.code, 0, fin.stderr);
+        assert.match(fin.stdout, /^endpoint\[0\] \S+ chain=0x13b2 /);
+        const file = readFileSync(out, 'utf8');
+        for (const text of [fin.stdout, fin.stderr, file]) {
+            assert.ok(!text.includes(arc.TOKEN), 'the token is never printed');
+            assert.ok(!text.includes(arc.url), 'the URL is never printed');
+        }
+        const refused = await runNode([join(root, 'scripts/finality-probe.ts'), out, arc.url], env);
+        assert.equal(refused.code, 1);
+        assert.ok(!refused.stderr.includes(arc.TOKEN));
+        const probe = await runNode([join(root, 'scripts/probe.ts'), '--blocks', '10'], env);
+        for (const text of [probe.stdout, probe.stderr]) {
+            assert.ok(!text.includes(arc.TOKEN), 'the token is never printed');
+            assert.ok(!text.includes(arc.url), 'the URL is never printed');
+        }
+        assert.equal(JSON.parse(probe.stdout).tool, 'keeper/scripts/probe.ts');
+    } finally { await arc.close(); rmSync(d, { recursive: true, force: true }); }
 });
