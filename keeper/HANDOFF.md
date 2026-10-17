@@ -390,6 +390,7 @@ not recreated.
 | 5 | AF-26b (B4 #5) | `e7d1eb9c` | `verify-census.ts`: everything after the imports runs in one `try`; any error prints `scrub(message)` only (no stack, no cause) and exits 1. |
 | 6 | R2-K-14 (B4 #7) | `65c0dfa2` | `anvilHome()` returns `release()`; `test/fakes/anvil.ts` calls it on a spawn `'error'` (which may never emit `exit`), so the HOME goes at once, not at process exit. |
 | — | — | (this record) | This section; the `p9:identity-burst` catalogue row names the rollback. |
+| — | AF-25 (B5 found #4) | (follow-up) | `docs/CUTOVER_RUNBOOK.md` step 0's preflight paragraph names the current rules: the stall reset, 120 s `lastPlannedAt`, crank wallet alerts (`6ef4bfaf`) and the settling exception (`89b85e20`). |
 
 **No new config keys, environment variables or alert keys.** Changed: `operations.json.example` gains `webhookFile`;
 compose's ledger gains one read-only mount; the `p8:cutover-pass` record's `stall` stays `null` on a settling tick;

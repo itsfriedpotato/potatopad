@@ -194,9 +194,14 @@ transaction it already broadcast.
    ```
    It prints `oldKeeperStoppable: true` only once the crank's P8 job has planned every known Portal 8 launch once in a
    row with the P8 gate open (a full pass; one launch per pass, so about the launch count × the P8 pass interval),
-   its record is under 120 s old, and no `module-gated` alert is firing for a P8 nonce; otherwise exit 2 and the
-   `reasons` (gate closed and why, `n of N` launches, stale record, a gated P8 nonce). **Do not start step 1 before
-   exit 0.** If it does not get there, fix the reason it names, or abandon the cutover (`"p8": false`, the old
+   its record is under 120 s old, and no `module-gated` alert is firing for a P8 nonce. Since run B4 (`6ef4bfaf`)
+   also: a live tick that cannot send resets the row (no idle crank lane, or a P8 send refused as underfunded), the
+   last launch was planned (`lastPlannedAt`) no more than 120 s ago, and no `wallet-low:*`, `wallet-underfunded:*` or
+   `module-gated:*` alert is firing for a crank wallet (`crankWalletAlerts`). Since run B5 (`89b85e20`), a tick with
+   no idle lane keeps the row (adds nothing, leaves `lastPlannedAt`) when every crank lane is busy settling this
+   keeper's own P8 send. Otherwise exit 2 and the `reasons` (gate closed and why, `n of N` launches and the stall
+   that reset them, stale record, stale plan, a gated P8 nonce, a crank wallet that cannot send). **Do not start
+   step 1 before exit 0.** If it does not get there, fix the reason it names, or abandon the cutover (`"p8": false`, the old
    keeper keeps running).
 1. **Stop the old keeper** (service name: HANDOFF §D row C2). On Railway, remove its active deployment or scale it
    to zero, **and** remove or disable any cron schedule on that service. Railway setting names are unverified
