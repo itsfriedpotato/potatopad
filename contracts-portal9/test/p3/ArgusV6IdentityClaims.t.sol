@@ -386,7 +386,7 @@ contract ArgusV6IdentityClaimsTest is P3Base {
     ///         three keys held by THREE INDEPENDENT signing services, one key each (spec v2.31 R-ID-3; AF-01, AF-70; AF-83,
     ///         2026-10-17: this test modelled option A, one service holding two keys, until then). Services A and B hold
     ///         signers 0 and 1 and sign in normal operation; service C holds signer 2, the backup key that does not
-    ///         (`identityColdSigner`, DR-S-29). A claim needs TWO breaches:
+    ///         (`identityColdSigner`, the register's cold-key entry). A claim needs TWO breaches:
     ///         - A alone is breached: its one signature is `WrongSignatureCount(1, 2)`; nothing moves;
     ///         - B is breached too (a second, separate breach): the attacker now holds two keys and signs the identity's
     ///           whole owed balance to itself. Recovery by the runbook rule (spec §0.21 item 6; the register's ID-2
