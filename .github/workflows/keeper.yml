@@ -123,6 +123,9 @@ jobs:
           printf 'mode: MONITOR\nsend: false\nparams:\n  portal: "%s"\n  executor: "%s"\n  router: "%s"\n  creatorRegistry: "%s"\n  desk: "%s"\n  lineControl: "%s"\n  quoteRegistry: "%s"\n  deploymentBlock: "10"\n  floorRaw:\n    "%s": "1"\n' \
             "$(a 256)" "$(a 257)" "$(a 258)" "$(a 259)" "$(a 260)" "$(a 261)" "$(a 262)" "$(a 5)" > "$cfg/modules/p9.yaml"
           printf 'mode: OFF\nsend: false\nparams:\n  portal: "%s"\n  fromBlock: 1\n' "$(a 512)" > "$cfg/modules/p8.yaml"
+          # AF-26c (c): the same host before Portal 9 deploys (HANDOFF step 1): no p9.yaml, for --pre-deploy.
+          mkdir -p "$cfg/modules-pre-deploy"
+          cp "$cfg/modules/p6p7.yaml" "$cfg/modules/p8.yaml" "$cfg/modules-pre-deploy/"
           chmod -R a+rX "$cfg"
           docker volume create "$VOLUME"
       # One argument list for every run below: read-only root, no network, throwaway state volume.
@@ -133,8 +136,8 @@ jobs:
             docker run --rm --network none --read-only --tmpfs /tmp --user 1000:1000 \
               --volume "$VOLUME:/state" --volume "$RUNNER_TEMP/keeper-config:/config:ro" \
               --env KEEPER_CHAIN_ID=5042 --env KEEPER_DB_PATH=/state/keeper.sqlite \
-              --env KEEPER_RPC_URLS=https://rpc.mainnet.arc.io --env KEEPER_MODULES_DIR=/config/modules \
-              --env KEEPER_OPERATIONS_FILE=/config/operations.json "$@" "$IMAGE" node scripts/handoff-check.ts
+              --env KEEPER_RPC_URLS=https://rpc.mainnet.arc.io --env KEEPER_MODULES_DIR="${MODULES:-/config/modules}" \
+              --env KEEPER_OPERATIONS_FILE=/config/operations.json "$@" "$IMAGE" node scripts/handoff-check.ts ${MODE:-}
           }
           out=$(run --env KEEPER_SEND=0)
           echo "$out"
@@ -145,6 +148,15 @@ jobs:
           if refused=$(run --env KEEPER_SEND=1 2>&1); then echo "handoff-check accepted KEEPER_SEND=1"; exit 1; fi
           echo "$refused"
           case "$refused" in *"handoff check failed:"*) ;; *) echo "SEND=1 failed for another reason"; exit 1 ;; esac
+          # AF-26c (c): --pre-deploy (AF-24b) against the fixture before Portal 9 deploys: webhook and p8-source
+          # checked, the three P9 conditions named as deferred.
+          out=$(MODE=--pre-deploy MODULES=/config/modules-pre-deploy run --env KEEPER_SEND=0)
+          echo "$out"
+          test "$out" = '{"chainId":5042,"endpoints":1,"modules":["p6p7"],"wallets":{"crank":1,"holder":0,"hub":0},"send":false,"mode":"pre-deploy","d1":{"webhook":"ok","p9-module-on":"deferred until deploy","p9-deployment":"deferred until deploy","p9-monitor":"deferred until deploy","p8-source":"ok"}}'
+          # AF-24c: against the fixture itself (p9.yaml MONITOR) --pre-deploy is refused, naming --post-deploy.
+          if refused=$(MODE=--pre-deploy run --env KEEPER_SEND=0 2>&1); then echo "--pre-deploy accepted p9.yaml MONITOR"; exit 1; fi
+          echo "$refused"
+          case "$refused" in *"--pre-deploy refused: p9.yaml mode is MONITOR"*"run handoff-check --post-deploy (AF-24c)"*) ;; *) echo "--pre-deploy failed for another reason"; exit 1 ;; esac
       # The operator CLIs (H22 quarantine, H17 lane resume) open the store on the mounted volume.
       - name: Open the store on the throwaway volume through the operator CLIs
         run: |
