@@ -836,7 +836,7 @@ In the port each surface has its own token variable:
 |---|---|---|
 | The anomalies JSON (`GET /api/portal9/claims/anomalies`, §3.3) | `PORTAL9_CLAIM_ANOMALIES_TOKEN` | bearer only, ≥ 32 characters (DR-S-12); the operator page's session cookie is refused here, as in #144 (M, 2026-10-06 (h)) |
 | The operator page (the claim-monitor page, `/portal9/claims/monitor`) | `PORTAL9_CLAIM_OPERATOR_TOKEN` | the browser login and the session cookie's MAC key use this token only |
-| Service health (`GET /api/portal9/service-health`) | `PORTAL9_SERVICE_HEALTH_TOKEN` | the detailed answer only. **It may be public with no detail**: unauthenticated, it returns only the status code (200 or 503) and no body that names an index, a block, an error or a config value |
+| Service health (`GET /api/portal9/service-health`) | `PORTAL9_SERVICE_HEALTH_TOKEN` | the detailed answer only. **The status code is public**: 200 or 503, with no body that names an index, a block, an error or a config value, answered **with or without the token** (a request with no `Authorization` header gets it, and so does an uptime probe). Only the detailed answer needs the token. The public answer is rate-limited or cached for a few seconds, so it cannot be used to drive the index reads |
 | The caller-key debug route (`GET /api/portal9/caller-key`, DR-OPS-29) | `PORTAL9_CALLER_KEY_DEBUG_TOKEN` | bearer only, and still off unless `PORTAL9_DEBUG_CALLER_KEY=1` |
 | The CTO monitor's JSON (DR-S-23; the follow-up PR, §6.2 O11) | `PORTAL9_CTO_MONITOR_TOKEN` | bearer only, when the CTO monitor is built |
 
@@ -844,6 +844,26 @@ The five are distinct secrets, none derived from another, each ≥ 32 characters
 `PORTAL9_CLAIM_MONITOR_TOKEN_MIN_LENGTH`, `[SITE] ark-web/lib/portal9ClaimSession.ts:30`) and each rotated on its own.
 A surface whose token is unset or too short answers 503, as in #144; it never falls back to another surface's token.
 `PORTAL9_CLAIM_MONITOR_TOKEN` is retired: the port does not read it (§6.2 O17).
+
+**The CTO operator page.** PR #144 also plans an operator page for the CTO monitor, beside its JSON (`[SITE]
+ark-web/tools/portal9-cto-monitor/README.md:10`: "an operator page and a JSON endpoint behind the same
+`PORTAL9_CLAIM_MONITOR_TOKEN` gate"). When the CTO monitor is built (§6.2 O11), that page gets **its own token**, a
+sixth secret under the rules here. It never reuses `PORTAL9_CTO_MONITOR_TOKEN` (the JSON's) or
+`PORTAL9_CLAIM_OPERATOR_TOKEN` (the claim monitor's page).
+
+**How every surface compares its token** (AF-86; as PR #144 does: `[SITE] ark-web/lib/portal9ClaimSession.ts:31`,
+`:41-45`; `[SITE] ark-web/lib/portal9ClaimApi.ts:16-19`):
+- the configured token and the presented one are **printable non-space ASCII only** (`/^[\x21-\x7e]+$/`); a configured
+  token of any other shape counts as unset;
+- **both sides are SHA-256-hashed, then compared with `timingSafeEqual`**, so the time taken does not depend on the
+  presented value's length or content;
+- the check runs **before anything else** (no index read, no parsing of the request beyond the header);
+- a token that is **unset or shorter than 32 → 503**; a **wrong or missing** one **→ 401** (service health: the table
+  above; its public status code needs none);
+- both answers are **`Cache-Control: no-store`**.
+
+**The site refuses to start if any two of the five tokens are equal** (and the CTO operator page's, once it
+exists), so one leaked value can never open two surfaces.
 
 ### 3.8 The product name is "Argus" (AF-33, S3)
 
@@ -1173,11 +1193,17 @@ Portable logic (§3):
   M 2026-10-16, extended 2026-10-17):
   - [ ] the anomalies JSON: `PORTAL9_CLAIM_ANOMALIES_TOKEN`, bearer only;
   - [ ] the operator page: `PORTAL9_CLAIM_OPERATOR_TOKEN` (login and session MAC key);
-  - [ ] service health: `PORTAL9_SERVICE_HEALTH_TOKEN` for detail; unauthenticated, the status code only;
+  - [ ] service health: `PORTAL9_SERVICE_HEALTH_TOKEN` for detail only; the status code (200 or 503) answered with or
+    without the token, rate-limited or cached for a few seconds;
   - [ ] the caller-key debug route (DR-OPS-29): `PORTAL9_CALLER_KEY_DEBUG_TOKEN`, and still off unless
     `PORTAL9_DEBUG_CALLER_KEY=1`;
   - [ ] the CTO monitor's JSON (DR-S-23), when built: `PORTAL9_CTO_MONITOR_TOKEN`;
-  - [ ] `PORTAL9_CLAIM_MONITOR_TOKEN` not read by the port.
+  - [ ] `PORTAL9_CLAIM_MONITOR_TOKEN` not read by the port;
+  - [ ] the CTO operator page, when built, has its own token, never `PORTAL9_CTO_MONITOR_TOKEN` or
+    `PORTAL9_CLAIM_OPERATOR_TOKEN`;
+  - [ ] every surface compares as PR #144 does: printable non-space ASCII, both sides SHA-256 then `timingSafeEqual`,
+    checked first, unset or short 503, wrong or missing 401, both no-store; the site refuses to start if two tokens
+    are equal (§3.7; AF-86).
 - [ ] DR-OPS-27's other defaults kept or replaced, with alerting on the health route (§3.7).
 - [ ] Every item in §7 fixed in the port, not inherited from #144.
 
