@@ -13,6 +13,10 @@
   §3.2 row 10 on `portal9/audit-final-1`, `2e9e5ad3`): the fresh-recipient burst is 3 identities (AF-34 (d), §3.3);
   the explorer is `arc.etherscan.io` (§5, §6.2 O19); AF-97 extended to five bearer tokens, one per surface (§3.7,
   §6.2 O17).
+  **Corrected 2026-10-17 (run C3)** for the independent review of this branch at `38f03c10` (AF-86): the Transfer and
+  Swap queries (§3.5); the opening-buy quote by `eth_simulateV1` (§2.1); USDC's equality at send and the launch
+  steps' order (§3.1); the alert channel, identity alert severities and the severity scale (§3.3); the token rules
+  (§3.7); CSP and HSTS (§3.6); the Portal address source and the RPC host allowlist (§5); Appendix B; §6.5.
 - **Why it exists.** M's ruling **G5** (2026-10-12): the ark-web UI is frozen, and the site becomes a spec that Potato
   ports into the Argus site Potato runs. G5 was OPEN with M until then (`POTATO_HANDOFF.md` (0.5) row 13; spec v2.30
   §0.22 D, C8). The recommendation on record there is what this file carries out: ship the portable logic (launch
@@ -1341,6 +1345,7 @@ row 11 there. Where each landed in this file:
 | AF-62, AF-63 | "Lock tokens" copy: double entry points; rebase and reflection yield | §2.4 |
 | AF-95 | DR-S-27: the minimum out, CSP nonces, HSTS, no WalletConnect / `ws` | §3.6, Appendix B.5 |
 | AF-97 | One bearer token per surface, five in all (extended by M 2026-10-17 to the caller-key route and the CTO monitor's JSON); service health may be public with no detail | §3.7, §3.3, §6.2 O17 |
+| AF-86 (site) | The independent review of `portal9/audit-final-1-site` at `38f03c10` (run C3): `Swap` in its own query and `Transfer` by address only; the opening-buy quote by `eth_simulateV1`, `minTokensOut` 0 only with no opening buy; USDC's equality at send; the launch steps' order and `Basket.amountsFor`; the site's server-only copy of the alert channel, the `p9:identity:*` severities, the claim that alerts twice, the severity scale and the freshness difference; service health's public status code, the CTO operator page's token, the token comparison rules; CSP per request with a fresh nonce, HSTS; `.portal.address` and the browser's Portal address; the RPC host allowlist; Appendix B; citations | §2.1, §2.4, §3.1, §3.2, §3.3, §3.5, §3.6, §3.7, §5, §6.1, §6.2 O6 and O18, Appendix B |
 
 ## 7. Where PR #144 contradicts the current spec (listed, not fixed)
 
@@ -1444,3 +1449,37 @@ in the four files of `docs/portal9/site/`.
   `lib/portal9ClaimSession.ts:8-13`, `:30`, `app/api/portal9/service-health/route.ts:10-16`,
   `app/api/portal9/caller-key/route.ts:9`, `tools/portal9-cto-monitor/README.md:10`.
 - **Selectors and topics.** The 2026-10-17 changes add none, so `recompute-selectors.mjs` was not re-run.
+
+**Re-run 2026-10-17 (run C3: the independent review's fixes, AF-86)** over every path in the four files of
+`docs/portal9/site/`.
+- **Method.** As on 2026-10-17 (run C2), with a rewritten script (not committed; the count is not comparable with
+  C2's 125): each distinct backticked or linked token that looks like a file path (a `/` or a file extension), minus a
+  `[SITE] ` or `<sha>:` prefix and its `:line` suffix, URLs, globs and `0x` values skipped, resolved with `git cat-file
+  --batch-check` (no lazy fetch), the first hit winning, at a token's own `<sha>:` and then at `HEAD`, `[SITE]`
+  `b3fdee41`, `origin/portal9/keeper-followup`, `origin/portal9/vesting-vault`, `e1fac943`,
+  `origin/portal9/audit-final-changes`, `portal9/audit-final-1-keeper` (`6ef4bfaf`) and `portal9/audit-final-1`
+  (`2e9e5ad3`), under the prefixes of 2026-10-16.
+- **Result: 173 distinct tokens** (this paragraph's own citations included). 12 are branch names, not paths
+  (`portal9/audit-final-1`, `origin/portal9/…` and the like); each resolves as a ref. Of the **161 paths, 145 were
+  found as written.** Of the 16 not found that way:
+  - 12 are found by the full path the same sentence gives: the 6 of run C2 less the two keeper docs (now found
+    under `keeper/`), so `PINS.json`, `SOURCES.json`, `CONTRACTS_TOOLING_FINDINGS.md` and
+    `portal9LaunchCompanions.ts`; §3.8's `fees/arguspad` and `projects/arguspad` (directories under
+    `ark-web/integrations/defillama/upstream/`); `DISCLOSURES.md` (`docs/portal9/` on `portal9/vesting-vault`); and
+    this run's `ArgusV6Portal.sol` (§6.1), `CanaryPortal9.s.sol` and `DeployPortal9Portal.s.sol` (§5, under
+    `e1fac943:contracts-portal9/script/`), `engine.ts` (§3.3, `6ef4bfaf:keeper/src/core/alerts/`) and `monitor.ts`
+    (below, `keeper/src/modules/p9/`);
+  - 4 are expected, because they are not repo files: `webhook.json`, `operations.json`, `p8.yaml` and
+    `portal9-predicted-addresses.json` (as before).
+- **Line numbers** are still not checked by the script. Each line cited in run C3 was re-read at its ref with `git
+  show`: `e1fac943:contracts-portal9/src/ArgusV6Portal.sol:184`, `:187`, `:189`, `:498`, `:503`, `:644`;
+  `src/interfaces/IArgusV6Portal.sol:115`; `src/libraries/ArgusV6LaunchMath.sol:187-188`; `src/ArgusV6Basket.sol:83`;
+  `script/CheckPortal9.s.sol:184-188`, `:492`; `script/CanaryPortal9.s.sol:227`;
+  `script/DeployPortal9Portal.s.sol:67`; `8cf5f409:keeper/src/modules/p9/monitor.ts:303-304`, `:321-323`, `:326`;
+  `6ef4bfaf:keeper/src/core/supervisor/config.ts:124`; `6ef4bfaf:keeper/src/core/alerts/engine.ts:76`, `:156-160`,
+  `:165-170`; `6ef4bfaf:keeper/HANDOFF.md:235`; the keeper worktree's uncommitted `monitor.ts:364-377`;
+  `portal9/audit-final-1:docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md` §3.2 rows 10, 11; and `[SITE]` `b3fdee41`:
+  `lib/portal9Authorization.ts:83-85`, `lib/portal9ClaimSession.ts:31`, `:41-45`, `lib/portal9ClaimApi.ts:16-19`,
+  `lib/portal9IdentityOwedBatch.ts:61`, `tools/portal9-cto-monitor/README.md:10`, `package.json:23-24`, `:30`,
+  `next.config.js:14`, `:18-19`, `lib/arc.ts:16`, `lib/rpc.ts:42`, `lib/rpcEndpoints.ts:38`.
+- **Selectors and topics.** Run C3 adds none, so `recompute-selectors.mjs` was not re-run.

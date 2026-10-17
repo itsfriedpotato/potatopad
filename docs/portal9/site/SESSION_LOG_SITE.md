@@ -95,3 +95,23 @@ shared `docs/portal9/SESSION_LOG.md` included. The root `SESSION_LOG.md` stays f
   - This entry's commit: the §8 link check re-run: 125 distinct paths (new extraction script, not comparable with
     2026-10-16's 143), 115 found as written, 6 found by their full path, 4 expected misses (not repo files).
   - Logged here; the root `SESSION_LOG.md` is untouched (`make session-log` passes). No forge, no anvil. Not pushed.
+- **(s9) 2026-10-17, audit-final run C3** (branch `portal9/audit-final-1-site`, from `38f03c10`). The independent
+  review's fixes, cited as AF-86. Spec and appendices only; no PR #144 code, contracts or keeper files edited. One
+  commit per item or small group:
+  - Items 1-2 `41296e0c`: `Swap` in its own query, never the singleton one; `Transfer` by address in chunks of 500.
+  - Items 3, 4, 23 `8532a261`: the opening-buy quote by `eth_simulateV1`; `minTokensOut` 0 only with no opening buy;
+    a non-USD quote can pass the seed bound and revert `Slippage`.
+  - Item 5 `f827fd7b`: USDC keeps PR #144's equality at send.
+  - Items 6, 21 `3a01e096`: the site's server-only copy of the alert channel; O18. Items 7, 8 `040f4e48`:
+    `p9:identity:*` severities, run B4's burst alert (uncommitted in the keeper worktree), one claim alerts twice.
+    Items 9, 24 `c07ffc8d`: the severity scale and its webhook mapping; the freshness difference; the window.
+  - Items 10-12 `b2867287`: service health's public status code; the CTO operator page's token; token comparison.
+    Item 17 `df1e3272`: O18 lists the five tokens.
+  - Items 13, 26 `184c30bd`: CSP per request with a fresh nonce; HSTS; no `@tanstack/react-query`.
+  - Items 14, 20 `47d1b8d0`: `.portal.address`, the browser's Portal address, the vault's hash vs the Portal's.
+    Item 15 `3690ed74`: the RPC host allowlist.
+  - Item 18 `46100968`, item 16 `535894c9` (Appendix B), item 19 `1a0f2ef5`, item 22 `2b911cd7`, item 25
+    `01cf8a02`, item 27 `3f86a0f4`.
+  - This entry's commit: the header, §6.5's AF-86 row, and the §8 link check: 173 tokens, 12 of them branch names;
+    161 paths, 145 found as written, 12 by their full path, 4 expected misses (not repo files).
+  - Logged here; the root `SESSION_LOG.md` is untouched (`make session-log` passes). No forge, no anvil. Not pushed.
