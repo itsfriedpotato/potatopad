@@ -697,10 +697,15 @@ independent signing services** (AF-34 (c)). The signer arrangement is settled: t
   abandoned, spec v2.30 §3) needs them, and PR #144 does not index them: today the CTO monitor reads them itself
   (DR-S-23's two array filters). In the port:
   - `Transfer(address,address,uint256)` from every Portal 9 launch token (the launch's `token`, known from
-    `Launched`), in the per-launch query by topic with the address-chunk fallback (§3.2);
-  - `Swap` from Arc's PoolManager (`0x8366a39CC670B4001A1121B8F6A443A643e40951`, §4), keyed on topic1 = the launch's
-    pool id, for every Portal 9 pool. The PoolManager is one address, so this goes in the singleton query, filtered by
-    the launches' pool ids in chunks;
+    `Launched`), queried **by address only**, the launch tokens in chunks of 500 (`PORTAL9_EVENT_ADDRESS_CHUNK`,
+    Appendix B.2), with topic0 = `Transfer`. **Never by topic alone**: `Transfer`'s topic0 is every ERC-20's, so a
+    topic-only query returns the whole chain's transfers. A capped chunk (20,000 results) refuses the page with "lower
+    `PORTAL9_EVENTS_PAGE_BLOCKS`" (§3.2);
+  - `Swap` from Arc's PoolManager (`0x8366a39CC670B4001A1121B8F6A443A643e40951`, §4), for every Portal 9 pool, in
+    **its own query per page**: address = the PoolManager, topic0 = `Swap`, topic1 = the launches' pool ids in chunks
+    of 500. **It is never added to the singleton query**: an `eth_getLogs` topic filter applies to every address in the
+    query, so a topic0 / topic1 filter there would drop every other singleton event. A capped answer refuses the page
+    (§3.2);
   - both under the same page, cap and halt rules as the rest of the index (§3.2), and the CTO monitor reads the index
     instead of its own filters.
   - ERC-20 `Approval` and PoolManager `Initialize` stay unindexed.
@@ -1081,8 +1086,10 @@ Portable logic (§3):
 - [ ] Launch authorization ported, with the new `p` encoding (§3.1).
 - [ ] The getLogs split ported; the vault in the singleton query; pages up to latest − 32, not a "finalized" head
   (§3.2; AF-39).
-- [ ] ERC-20 `Transfer` for launch tokens and PoolManager `Swap` for launch pools indexed, for R-CTO-7 (§3.5; AF-39,
-  AF-94).
+- [ ] ERC-20 `Transfer` for launch tokens and PoolManager `Swap` for launch pools indexed, for R-CTO-7: `Transfer` by
+  the launch tokens' addresses in chunks of 500, never by topic alone; `Swap` in its own query (the PoolManager,
+  topic1 = pool ids in chunks of 500), never in the singleton query; a capped answer refuses the page (§3.5; AF-39,
+  AF-94, AF-86).
 - [ ] The claim-monitor rules and the access rules ported; anomalies posted to the keeper's webhook; a first claim to
   a fresh recipient a warning, 3 or more identities claiming to fresh recipients within one hour critical (the
   keeper's count, `8cf5f409`); the keeper's existing alerts
