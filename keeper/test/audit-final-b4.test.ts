@@ -108,7 +108,8 @@ test('AF-86 (AF-25): a stalled tick restarts the pass, a stale plan or a crank w
 
 test('AF-86 (AF-25): the crank records a stall on no idle lane and on an underfunded refusal', () => {
     const source = readFileSync(join(root, 'src', 'processes', 'crank.ts'), 'utf8');
-    assert.match(source, /if \(!lane\) \{ recordP8Pass\(store, \{ [^}]*stall: "no-idle-lane", crankWallets \}\); return; \}/);
+    // Run B5: unless every crank lane is busy settling our own P8 send (test/audit-final-b5.test.ts).
+    assert.match(source, /settling \? \{\} : \{ stall: "no-idle-lane" as const \}/);
     assert.match(source, /underfunded \? \{ stall: "underfunded" as const \}/);
     assert.match(source, /const crankWallets = ops\.wallets\.filter\(w => w\.role === "crank"\)/);
 });

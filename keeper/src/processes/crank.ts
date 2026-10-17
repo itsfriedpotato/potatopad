@@ -1,6 +1,6 @@
 import { ledgerPolicy } from "../modules/ledger/runtime.ts";
 import { P8Runtime } from "../modules/p8/runtime.ts";
-import { p8LiveGate, p8Snapshot, recordP8Pass } from "../modules/p8/operations.ts";
+import { p8LanesSettling, p8LiveGate, p8Snapshot, recordP8Pass } from "../modules/p8/operations.ts";
 import { serviceHeartbeats } from "../core/supervisor/environment.ts";
 import { reconcileP9 } from "../modules/p9/reconcile.ts";
 import { HeadFollower } from "../core/follower/index.ts";
@@ -164,6 +164,7 @@ try {
     let balancesAt = 0, launchIndex = 0, p8Index = 0, p9Pass = 0;
     // AF-86: the crank wallets whose wallet-low, wallet-underfunded or module-gated alert blocks the AF-25 preflight.
     const crankWallets = ops.wallets.filter(w => w.role === "crank").map(w => w.address);
+    const journal = new Journal(store, cfg.chainId);
     const refreshBalances = async () => {
         wallets = await Promise.all(ops.wallets.map(async (w) => {
             try {
@@ -260,8 +261,14 @@ try {
                 if (closed) { recordP8Pass(store, { live: false, reason: closed, launches: launches.length, planned: false, crankWallets }); return; }
                 if (!launches.length) { recordP8Pass(store, { live: true, launches: 0, planned: false, crankWallets }); return; }
                 const lane = idle();
-                // AF-86: a tick with no lane able to send restarts the pass.
-                if (!lane) { recordP8Pass(store, { live: true, launches: launches.length, planned: false, stall: "no-idle-lane", crankWallets }); return; }
+                // AF-86: a tick with no lane able to send restarts the pass; run B5: unless every crank lane is busy
+                // settling our own P8 send (a single-wallet host between a send and its receipt), which is progress.
+                if (!lane) {
+                    const settling = p8LanesSettling(store, cfg.chainId, lanes.filter(l => roles.get(l.wallet) === "crank")
+                        .map(l => ({ wallet: l.wallet, halted: l.halted, eligible: eligible(l.wallet), pending: journal.pending(l.wallet) })));
+                    recordP8Pass(store, { live: true, launches: launches.length, planned: false, ...(settling ? {} : { stall: "no-idle-lane" as const }), crankWallets });
+                    return;
+                }
                 const launch = launches[p8Index++ % launches.length]!;
                 const plan = await p8.plan(launch, lane.wallet, block, "CRANK", true, "crank");
                 let underfunded = false;

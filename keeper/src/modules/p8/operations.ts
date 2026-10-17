@@ -60,6 +60,17 @@ export function recordP8Pass(store: Store, tick: { live: boolean; reason?: strin
     setRuntime(store, P8_PASS_KEY, record, now);
     return record;
 }
+/**
+ * AF-86 (run B5): a tick that finds no idle crank lane is progress, not a stall, when every crank lane is busy settling
+ * this keeper's own P8 send: not halted, still eligible (funded, not deferred), every pending journal row a P8 send
+ * (no cancel) and no `module-gated` alert firing for the wallet. On a single-wallet host the one lane is busy from each
+ * send until its receipt, so those ticks keep the streak (they plan nothing, so they add nothing either). A lane busy
+ * with gated or non-P8 work, or one that cannot send once it settles, is still a stall.
+ */
+export function p8LanesSettling(store: Store, chainId: number, lanes: readonly { wallet: string; halted: string | undefined; eligible: boolean; pending: readonly { module: string; kind: string }[] }[]): boolean {
+    return lanes.length > 0 && lanes.every(l => !l.halted && l.eligible && l.pending.length > 0 && l.pending.every(r => r.module === 'p8' && r.kind !== 'cancel')
+        && store.db.get("SELECT 1 FROM alerts WHERE key LIKE ? AND state='firing' LIMIT 1", `module-gated:${chainId}:${l.wallet}:%`) === undefined);
+}
 /** The P8 record is evidence only while the crank is writing it (its progress markers go stale after the same 120 s). */
 export const P8_PASS_STALE_MS = 120_000;
 /** AF-86: the wallet alerts that mean a crank wallet cannot send (`<prefix><address>`, or module-gated's `<chain>:<wallet>:<nonce>`). */
