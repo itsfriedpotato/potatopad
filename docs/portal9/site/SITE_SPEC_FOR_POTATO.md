@@ -526,7 +526,9 @@ disclosure):
   sweep them. Draft: "If this token rebases or pays reflections, what the locked amount earns goes to the vault as
   surplus, not to {beneficiary}. Only the Argus Safe can sweep it."
 - Launch tokens are Portal 9 ERC-20s with one entry point, which the vault excludes from dividends (`(true, true)`
-  above), so neither warning applies to them.
+  above), so neither warning applies to them. **A Portal 9 launch token is detected with
+  `Portal.isPortal9Launch(token)`** (`e1fac943:src/ArgusV6Portal.sol:644`; on the Portal's ABI, §5), never with
+  `exclusionStatus`, a symbol or a name: a `(true, true)` answer only says the token excludes the vault.
 
 ### 2.5 "Apply for takeover"
 
@@ -1186,8 +1188,8 @@ Token page and vault:
 - [ ] "Lock tokens" for any token: exact approve, `lock`, the `exclusionStatus` warning, the credited amount shown
   from `Locked.amount` (§2.4).
 - [ ] "Lock tokens" warns, for any token but a Portal 9 launch token, that the Safe can sweep the locked amount of a
-  double-entry-point token, and that rebase or reflection yield is surplus only the Safe can sweep (§2.4; AF-62,
-  AF-63).
+  double-entry-point token, and that rebase or reflection yield is surplus only the Safe can sweep; a launch
+  token is detected with `Portal.isPortal9Launch(token)` (§2.4; AF-62, AF-63, AF-86).
 - [ ] "Apply for takeover" hidden while `identityKeyOf(token) != 0` (§1.6, §2.5).
 
 Trading and disclosures:
