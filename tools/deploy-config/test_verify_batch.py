@@ -572,6 +572,27 @@ class ArgumentsBound(unittest.TestCase):
         self.refused(with_launch(eurc, self.idx, openingBuyQuote=live["openingBuyCap"] + 1), "the opening buy in")
         self.refused(with_launch(eurc, self.idx, openingBuyQuote=live["liveOpeningBuy"] * 14 // 10), "1.10 x")
 
+    def test_AF_86_a_batch_rebuilt_by_runbook_6_3_keeps_its_kind_and_the_AF_16_checks(self):
+        """AF-86 item 7: runbook §6.3's rebuild appends " (rebuilt, runbook 6.3)" to meta.name; NAME_RE refused it, so
+        a rebuilt canary batch could not be verified at all. It keeps its kind, and AF-16's 1.10 x bound still holds."""
+        base = with_fixture_salt(load(CANARY), self.idx)
+        rebuilt = copy.deepcopy(base)
+        rebuilt["meta"]["name"] += vb.REBUILT_SUFFIX
+        self.assertEqual(vb.batch_kind(rebuilt), vb.batch_kind(base))
+        vb.check_arguments(rebuilt, cfg(), load(PREDICTED), self.idx, self.chain, {})
+        seed = self.chain.launch_args(base)["maxSeedQuote"] * 100 // 105
+        bad = with_launch(base, self.idx, maxSeedQuote=seed * 110 // 100 + 1)
+        bad["meta"]["name"] += vb.REBUILT_SUFFIX
+        self.refused(bad, "maxSeedQuote in")
+        for kind in (load(CONFIGURE), bundle("canary-fund")):
+            k = copy.deepcopy(kind)
+            k["meta"]["name"] += vb.REBUILT_SUFFIX
+            self.assertEqual(vb.batch_kind(k), vb.batch_kind(kind))
+        for suffix in (" (rebuilt)", " (rebuilt, runbook 6.3) (rebuilt, runbook 6.3)", " (rebuilt, runbook 6.4)"):
+            b = copy.deepcopy(base)
+            b["meta"]["name"] += suffix
+            self.refused(b, "is not a bundle this deploy generates", rpc=None)
+
     def test_AF_93_a_bundle_is_bound_to_its_predicted_file(self):
         """AF-93 (DR-D-24, PRE_HANDOFF_DELTA §3 Low 5): `meta.portal9PredictedSha256` must be the predicted file read
         now; the production config refuses a bundle without it; a rehearsal one without it is only noted."""

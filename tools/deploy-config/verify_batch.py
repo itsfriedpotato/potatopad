@@ -328,7 +328,11 @@ CANARY_BUY_USD = 50  # CANARY_BUY_USD's default (R18 Q3)
 # between building and signing is minutes; beyond 10% the batch is rebuilt, runbook §6.3).
 LIVE_BOUND_NUM, LIVE_BOUND_DEN = 110, 100
 HOOK_FLAGS_MASK, HOOK_FLAGS = (1 << 14) - 1, 0x28EC  # script/HookSaltMiner.sol (R-HOOK-1 v2.24)
-NAME_RE = re.compile(r"^Portal 9 (configure \(10 step 4\)|standard baskets|canary (.+) \(10 step 6\))$")
+# AF-86 item 7: a batch rebuilt by runbook §6.3 keeps its kind; its name gains " (rebuilt, runbook 6.3)" (that suffix
+# only), so it still gets every check of its kind (AF-16's live bounds included).
+REBUILT_SUFFIX = " (rebuilt, runbook 6.3)"
+NAME_RE = re.compile(r"^Portal 9 (configure \(10 step 4\)|standard baskets|canary (.+?) \(10 step 6\))"
+                     + f"(?:{re.escape(REBUILT_SUFFIX)})?$")
 
 
 def canary_constants(script=CANARY_SCRIPT):

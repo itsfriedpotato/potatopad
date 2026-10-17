@@ -735,8 +735,9 @@ print(f"wrote {os.environ['NEW']}: {n} word(s) changed; checksum {B['meta']['che
 ```
 
 The rebuilt file keeps `meta.portal9PredictedSha256` (AF-93), so `verify_batch.py` still binds it to the predicted
-file; its `meta.name` gains " (rebuilt, runbook 6.3)", and `verify_batch` reads the kind from the name, so check
-it at 3.5 with the original file's kind in mind (the rebuild is outside the anchor sheet: compare by hand, below).
+file; its `meta.name` gains " (rebuilt, runbook 6.3)", which `verify_batch` accepts (that suffix only; AF-86 item 7)
+and reads the same kind from, so the rebuilt file gets every check of its kind at 3.5, AF-16's live bounds included
+(the rebuild is outside the anchor sheet: compare by hand, below).
 
 **2. Without rebuilding: re-execute the signed batch.** If `SEED` has come back to `OLD_MAX` or below and `DEADLINE`
 has not passed, the Safe transaction already signed at nonce N is still valid: execute it again from the Safe queue.
