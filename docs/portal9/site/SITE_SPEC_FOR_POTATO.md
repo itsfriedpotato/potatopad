@@ -564,7 +564,7 @@ the port must do:
 
    **Change: the seed check is `seed <= maxSeedQuote`, never the exact seed** (AF-30, `R2 J6`; ruled, a fix).
    - **What the contract needs.** For any quote but USDC, the signed amount is `maxSeedQuote + openingBuyQuote` and
-     never the seed itself, because "the seed moves every block" (`e1fac943:src/libraries/ArgusV6LaunchMath.sol:186-187`,
+     never the seed itself, because "the seed moves every block" (`e1fac943:src/libraries/ArgusV6LaunchMath.sol:187-188`,
      `:254-256`). The Portal refuses only a seed above the bound, `if (t.seed > p.maxSeedQuote) revert
      SeedTooExpensive()` (`e1fac943:src/ArgusV6Portal.sol:387`), and a fee above its bound, `LaunchFeeTooHigh`
      (`:213`).
