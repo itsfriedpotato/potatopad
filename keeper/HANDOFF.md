@@ -247,12 +247,9 @@ the keeper refuses to start. No new environment variable. New alert key: `config
 `p9-module-on` is deferred too, although it reads only `p9.yaml`'s mode: the P9 module cannot run before P9-H1's
 params exist (step 1 keeps it absent or `OFF`), and `p9-monitor` is validated against that module.
 
-**Exception (AF-26b (a), `gk4-fork.ts`).** anvil 1.7.1 (the installed Foundry, `4072e487`) takes no fork URL from the
-environment: `anvil --help` lists `[env: …]` only for `ANVIL_IP_ADDR`. So each `KEEPER_RPC_URLS` endpoint is passed on
-**anvil's own argv** (`--fork-url`, once per endpoint; anvil balances across them), which `ps` can show on the machine
-running the rehearsal. It is kept out of every log: anvil runs `--silent` with its output discarded, and everything the
-script prints or writes goes through `scrub()`. The script's own argv takes no URL. (Not done, an option: a loopback
-forwarder in the script would keep the URL off anvil's argv too.)
+**`gk4-fork.ts` and anvil (run B4, AF-86).** anvil gets exactly one `--fork-url`: the first bare official Arc endpoint
+in `KEEPER_RPC_URLS`; the script refuses when there is none. No paid or keyed URL is on any argv (the exception run B2
+recorded here is withdrawn).
 
 **Tests (local; hosted CI still blocked, AF-28).** At `56a72145`, macOS, Node 24.21.0
 (`/opt/homebrew/opt/node@24`; the shell's default `node` is 26.10.0, outside `engines`, and gave the same counts),
