@@ -2233,7 +2233,7 @@ Sources: register "Ops (deploy operations, infrastructure, process)", DR-OPS-01 
 **Dated (oldest first)**
 
 <a id="dr-ops-01"></a>
-#### DR-OPS-01 · Identity signers, option A: one service holds 2 of 3 keys; the third is cold
+#### DR-OPS-01 · ~~Identity signers, option A: one service holds 2 of 3 keys; the third is cold~~ Identity signers: three independent signing services, 2-of-3 (option A withdrawn; AF-01, AF-70)
 - **Date:** 2026-10-06. **Who:** Argus (M). **Change:** SAFE (`setSignerSet`, no redeploy).
 - **Decided:** IdentityClaims stays as audited (threshold 2 of 3 signers). Potato's one signing service holds 2 of the
   3 keys; the third is held cold and is never a Safe owner key. Until the keys are split, one compromised service can
