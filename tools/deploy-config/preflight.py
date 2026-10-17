@@ -25,6 +25,9 @@ RPC's head or more than MAX_MEASURE_AGE_BLOCKS (~24 h) below it ((j), M's ruling
 is a Safe owner ((j), M's ruling 4). Offline, (j) also refuses a measuredAtBlockMaxAge that would raise that limit, and
 an addresses.identityColdSigner that is absent, not one of the three signers, or any of the deployer, the pauser, the
 keeper, the canary trader, a hotKeys entry, buybackWallet or teamWallet. teamWallet may be the Safe ((j), M's ruling 2).
+AF-04 (M, 2026-10-17; DR-D-08 over all three keys): any of the three line.identitySigners.signers that is a Safe owner
+(offline: addresses.safeOwners; live: the Safe's getOwners), the deployer, the pauser or any other role address
+(every address in addresses.*, hotKeys included) is refused.
 """
 import argparse
 import json
@@ -267,8 +270,7 @@ def _offline_problems(cfg):
         for s in signers:
             if stand_in_reason(s):
                 add(f"line.identitySigners signer {s} is {stand_in_reason(s)}")
-            if s.lower() in lo.values():
-                add(f"line.identitySigners signer {s} is also one of addresses.* (a signer key is never a role address)")
+    signer_role_problems(a, signers if isinstance(signers, list) else [], add)
     cold_problems(a, signers, hot, add)
     signer_set_problems(a, hot, add)
     # PH-7: the Safe facts every gate trusts are measure.py's canonical deployments, not just this file's say-so.
@@ -277,6 +279,24 @@ def _offline_problems(cfg):
     p += arc_constants.infra_problems(cfg)
     p += arc_constants.eip55_problems(cfg)[0]
     return p
+
+
+def signer_role_problems(a, signers, add):
+    """AF-04 (M, 2026-10-17; DR-D-08 over all three keys, independent services): no identity signer key, the cold one
+    included, is a Safe owner (`addresses.safeOwners`; the live check reads the Safe), the deployer, the pauser or any
+    other role address: every address in `addresses.*` (the cold-signer slot aside: it names one of the signers),
+    `hotKeys` and `safeOwners` entries included. One problem per signer, naming the first role it matches."""
+    roles = {}
+    for k, v in a.items():
+        if k == COLD_SIGNER:
+            continue
+        for i, x in (enumerate(v) if isinstance(v, list) else [(None, v)]):
+            if is_address(x):
+                roles.setdefault(x.lower(), f"addresses.{k}" + ("" if i is None else f"[{i}]"))
+    for s in signers:
+        if is_address(s) and s.lower() in roles:
+            add(f"line.identitySigners signer {s} is {roles[s.lower()]} (AF-04, DR-D-08: a signer key is never a Safe "
+                "owner, the deployer, the pauser or another role address)")
 
 
 def cold_signer(a):
@@ -481,6 +501,11 @@ def live_problems(cfg, rpc, url, url2=None, version=client_version, rpc2=lambda 
     if cold in owners:  # (j) M's ruling 4
         add(f"addresses.{COLD_SIGNER} {cold} is a Safe owner (a Safe signer person may hold the cold signer "
             "key, but as a separate key, never an owner key)")
+    signers = ((cfg.get("line") or {}).get("identitySigners") or {}).get("signers") or []
+    for s in signers if isinstance(signers, list) else []:  # AF-04: all three keys, against the owners on chain
+        if is_address(s) and s.lower() in owners and s.lower() != cold:
+            add(f"line.identitySigners signer {s.lower()} is a Safe owner on chain (AF-04, DR-D-08: no signer key is "
+                "a Safe owner key)")
     if nonce != 0:
         add(f"the Safe's nonce() is {nonce}, not 0: it has executed a transaction before bundle 1 (gate check 15)")
     try:

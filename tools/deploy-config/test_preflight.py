@@ -741,5 +741,55 @@ class VestingVaultV5(unittest.TestCase):
         self.assertEqual(measure.DEPLOY_COMMENT, load("portal9-deploy-config.json")["deploy"]["_comment"])
 
 
+
+class AF04SignerKeys(unittest.TestCase):
+    """AF-04 (M, 2026-10-17; DR-D-08 over all three keys): none of the three identity signer keys is a Safe owner
+    (offline from addresses.safeOwners, live from the Safe), the deployer, the pauser or another role address."""
+
+    MSG = "(AF-04, DR-D-08: a signer key is never a Safe owner, the deployer, the pauser or another role address)"
+
+    def test_AF_04_each_signer_against_every_role_offline(self):
+        self.assertEqual([x for x in pf.offline_problems(filled()) if "AF-04" in x], [])
+        roles = [(k, None) for k in ("safe", "deployer", "pauser", "keeper", "canaryTrader", "buybackWallet",
+                                     "teamWallet")] + [("hotKeys", 0), (pf.SAFE_OWNERS, 0), (pf.SAFE_OWNERS, 1)]
+        for i in range(3):
+            for k, j in roles:
+                c = filled()
+                a, signers = c["addresses"], c["line"]["identitySigners"]["signers"]
+                role = a[k] if j is None else a[k][j]
+                if i == 1:  # the cold key: move identityColdSigner with it, so the rule under test is AF-04's
+                    a[pf.COLD_SIGNER] = role
+                signers[i] = role
+                name = f"addresses.{k}" + ("" if j is None else f"[{j}]")
+                self.assertTrue(has(pf.offline_problems(c), f"line.identitySigners signer {role} is {name} {self.MSG}"),
+                                (i, name))
+        c = filled()  # an address with no role is never matched by its case: EIP-55 against lower case
+        c["addresses"]["pauser"] = c["line"]["identitySigners"]["signers"][2].lower()
+        c["line"]["identitySigners"]["signers"][2] = ac.eip55(c["addresses"]["pauser"])
+        self.assertTrue(has(pf.offline_problems(c), f"is addresses.pauser {self.MSG}"))
+
+    def test_AF_04_the_safe_owners_on_chain_against_all_three_keys(self):
+        code = "0x60016002"
+        signers = filled()["line"]["identitySigners"]["signers"]
+        cold = filled()["addresses"][pf.COLD_SIGNER]
+        for s in signers:
+            c = filled()
+            c["safeChecks"]["proxyCodeHashes"] = ["0x" + keccak256(bytes.fromhex(code[2:])).hex()]
+            p = pf.live_problems(c, StubRpc(code=code, calls=safe_calls([addr("owner1"), s])),
+                                 "https://rpc.mainnet.arc.io", "https://rpc.drpc.mainnet.arc.io", version=lambda u: "",
+                                 rpc2=STUB2)
+            if s == cold:  # (j) ruling 4's own message, once
+                self.assertTrue(has(p, f"addresses.{pf.COLD_SIGNER} {cold.lower()} is a Safe owner"), p)
+                self.assertFalse(has(p, "AF-04"), p)
+            else:
+                self.assertTrue(has(p, f"line.identitySigners signer {s.lower()} is a Safe owner on chain (AF-04"), p)
+        c = filled()
+        c["safeChecks"]["proxyCodeHashes"] = ["0x" + keccak256(bytes.fromhex(code[2:])).hex()]
+        p = pf.live_problems(c, StubRpc(code=code, calls=safe_calls([addr("owner1"), addr("owner2")])),
+                             "https://rpc.mainnet.arc.io", "https://rpc.drpc.mainnet.arc.io", version=lambda u: "",
+                             rpc2=STUB2)
+        self.assertFalse(has(p, "AF-04"), p)
+
+
 if __name__ == "__main__":
     unittest.main()
