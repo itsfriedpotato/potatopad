@@ -1014,7 +1014,7 @@ on the read: a fee can be set at any time.
 - Take each one from the manifest, `.line.<Name>`, with the names of `deploy.order`
   (`59143672:docs/portal9/deploy/portal9-deploy-config.json:808-827`): LineControl, QuoteRegistry, FeeRouter,
   **VestingVault**, LaneExecutor, IdentityClaims, CreatorRegistry, TakeoverDesk, TokenFactory, PartsFactory,
-  HookFactory, the three readers, BasketFactory, Zap, **LaunchMath**, and Portal (`.portal`).
+  HookFactory, the three readers, BasketFactory, Zap, **LaunchMath**, and Portal (`.portal.address`).
 - The Zap's address is taken only from `.line.Zap` (spec §0.18 item 7; DR-S-18). Treat every line address the same
   way: a copy of the manifest, checked against the Portal's wiring. Every Zap call, buys included, carries a gas limit of at
   least `PORTAL9_ZAP_MIN_GAS` = 2,300,000 (DR-C-95, §1.7).
@@ -1023,14 +1023,23 @@ on the read: a fee can be set at any time.
 **The Portal is pinned by address and code hash, checked at startup** (AF-31, `R2 J6`; ruled, a fix).
 - Today an environment copy of the Portal's address (`NEXT_PUBLIC_PORTAL9_ADDRESS`, Appendix B.6) is checked only
   against the Portal's own wiring. A wrong Portal passes that check, because it vouches for itself.
-- **The rule.** The Portal's address is the manifest's `.portal`. At startup, and again whenever the config is
-  reloaded, the site reads `eth_getCode` at that address and refuses to start unless `keccak256` of that code equals
-  the pinned Portal code hash. Every other line address is then checked against that Portal's wiring, as above.
-- **The pinned hash is a deploy input.** It is recorded from the deployed Portal once the deploy checker has passed,
-  and it is approved with the rest of the site's config. This spec gives no value. The Portal's runtime code carries
-  its constructor's immutables, so the hash is taken from the deployed code, not from a build alone. (The checker
-  already pins the vault's runtime code hash this way, DEPLOY-16: `e1fac943:contracts-portal9/script/CheckPortal9.s.sol:184-186`.)
+- **The rule.** The Portal's address is the manifest's **`.portal.address`**, the key the deploy scripts read
+  (`e1fac943:contracts-portal9/script/CheckPortal9.s.sol:492`, `CanaryPortal9.s.sol:227`,
+  `DeployPortal9Portal.s.sol:67`) and PR #144's parser reads (Appendix B.6). At startup, and again whenever the config
+  is reloaded, the site reads `eth_getCode` at that address and refuses to start unless `keccak256` of that code
+  equals the pinned Portal code hash. Every other line address is then checked against that Portal's wiring, as
+  above.
+- **The pinned hash is a deploy input.** It is recorded **from the chain** once the deploy checker has passed, and it
+  is approved with the rest of the site's config. This spec gives no value. The Portal's runtime code carries its
+  constructor's immutables, so the hash is taken from the deployed code, not from a build alone. (The checker pins
+  the **vault's** runtime code hash differently: against a local build of `ArgusV6VestingVault` with the same
+  constructor argument, the Safe, DEPLOY-16: `e1fac943:contracts-portal9/script/CheckPortal9.s.sol:184-188`. The
+  Portal's hash is recorded only after that checker has passed.)
 - An environment address that differs from the manifest's is refused. It is never preferred.
+- **The browser gets the Portal's address only from the checked source** (AF-86): either the server serves it after
+  the code-hash check above, or the build reads the same manifest and runs the same check at build time. A bundle
+  whose inlined address (`NEXT_PUBLIC_PORTAL9_ADDRESS`) differs from the checked `.portal.address` is refused: the
+  server compares them at startup and does not serve such a bundle.
 
 **Endpoints: official Arc only** (AF-32, `R2 J1`, `J6`; the standing rule; ruled).
 - **RPC.** The browser and the site's reads use the official Arc RPC, `https://rpc.mainnet.arc.io`. The second
@@ -1108,8 +1117,10 @@ Contracts and ABIs:
 - [ ] The event catalogue regenerated: executor `Locked`/`LockDeferred` out, vault events and
   `DexFactoryKindCorrected` in; DR-S-06's count recomputed (§1.8, §3.5).
 - [ ] Every address from `.line.<Name>` of the mainnet manifest, `VestingVault` and `LaunchMath` included (§5).
-- [ ] The Portal pinned by the manifest's `.portal` plus its code hash, checked at startup and on every config reload;
-  the site refuses to start on a mismatch, and an environment address that differs is refused (§5; AF-31).
+- [ ] The Portal pinned by the manifest's `.portal.address` plus its code hash (recorded from the chain after the
+  checker passes), checked at startup and on every config reload; the site refuses to start on a mismatch, and an
+  environment address that differs is refused; the browser gets the address only from the checked source, and a
+  bundle whose inlined address differs is refused (§5; AF-31, AF-86).
 - [ ] Endpoints official only: RPC `https://rpc.mainnet.arc.io` (second official endpoint `rpc.drpc.mainnet.arc.io`),
   `PORTAL9_INDEX_RPC_URL` the paid node, explorer links to `https://arc.etherscan.io`; `rpc.arc-scan.org`,
   `arc-scan.org` and `arc.drpc.org` dropped from every PR #144 file taken (§5 "Endpoints"; AF-32).
