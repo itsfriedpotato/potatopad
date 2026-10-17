@@ -45,6 +45,17 @@ contract AuditFinalGateHarness is CheckPortal9 {
     function requireApprovedConfig(Portal9Cfg memory c) external view {
         _requireApprovedConfig(c);
     }
+
+    /// @dev AF-86 item 1: empty = the committed approval (the script's own path).
+    string public approvalStandIn;
+
+    function setApproval(string memory path) external {
+        approvalStandIn = path;
+    }
+
+    function _approvalPath() internal view override returns (string memory) {
+        return bytes(approvalStandIn).length == 0 ? super._approvalPath() : approvalStandIn;
+    }
 }
 
 /// @notice AF-93 (P9 audit final changes, CONFIRMED 2026-10-16; DR-D-24): two of the three deploy-tooling Lows that let a
@@ -58,6 +69,8 @@ contract AuditFinalGatesTest is Test {
     string constant CONFIG = "/../docs/portal9/deploy/portal9-deploy-config.json";
     string constant APPROVAL_NULL =
         "Portal9: no approved config hash (docs/portal9/deploy/portal9-deploy-config.approval.json sha256 is null): M approves the config, then its sha256 is recorded (Tooling D1 DEPLOY-15)";
+    string constant APPROVAL_DIFFERS =
+        "Portal9: the config is not the approved one (its sha256 differs from portal9-deploy-config.approval.json): a changed config never broadcasts (Tooling D1 DEPLOY-15)";
 
     AuditFinalGateHarness h;
 
@@ -129,6 +142,28 @@ contract AuditFinalGatesTest is Test {
         vm.expectRevert(_standInMessage("pauser", "an anvil default account"));
         h.requireApprovedConfig(d);
         vm.expectRevert(bytes(APPROVAL_NULL));
+        h.requireApprovedConfig(c);
+    }
+
+    /// @notice AF-86 item 1 (independent review, 2026-10-17): an approval written by tools/deploy-config/remeasure.py
+    ///         approve passes `_requireApprovedConfig` for the config it approved. remeasure wrote the sha256 without
+    ///         "0x" and `_hash` (vm.parseJson) decodes only a 0x-prefixed hex string as 32 bytes, so stages A and B and
+    ///         every canary would have refused on deploy day. The fixture is remeasure's output (test_remeasure.py
+    ///         test_AF_86_the_forge_fixture_is_remeasure_approve_output); its bare-hex form is refused.
+    function test_AF_86_remeasureApprovalPassesTheForgeGate() public {
+        string memory dir = string.concat(vm.projectRoot(), "/test/deploy/fixtures/af86-approval/");
+        string memory approval = string.concat(dir, "portal9-deploy-config.approval.json");
+        Portal9Cfg memory c = h.load(string.concat(dir, "portal9-deploy-config.json"));
+        (c.safe, c.deployer, c.pauser) = (_real("safe"), _real("deployer"), _real("pauser"));
+        (c.buybackWallet, c.teamWallet) = (_real("buyback"), _real("team"));
+        h.setApproval(approval);
+        h.requireApprovedConfig(c); // passes: the approved sha256 is this config's
+        assertEq(vm.parseJsonBytes32(vm.readFile(approval), ".sha256"), sha256(bytes(c.json)));
+        // the form remeasure wrote before the fix: 64 hex digits, no "0x", which `_hash` refuses (not 32 bytes)
+        string memory bare = '{"sha256": "4e63964fe595a3eb09b30ce6eadb70a92a8ed2aeb999a0a74309ce7ffa158f14"}';
+        assertTrue(vm.parseJson(bare, ".sha256").length != 32);
+        c.json = string.concat(c.json, " ");
+        vm.expectRevert(bytes(APPROVAL_DIFFERS));
         h.requireApprovedConfig(c);
     }
 

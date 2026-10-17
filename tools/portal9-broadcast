@@ -38,7 +38,7 @@ this build's ArgusV6VestingVault(Safe)); before every canary step, the predictio
 passed through with every URL redacted.
 
 Usage (from anywhere; runbook §3 / §6):
-    tools/portal9-broadcast approve-hash                         # prints the config's sha256 for M's approval record
+    tools/portal9-broadcast approve-hash                         # prints "0x" + the config's sha256 (the approval)
     tools/portal9-broadcast {stage-a,stage-b,canary-trade,canary-claim} --rpc-url arc --sender ADDR
         (--ledger | --trezor | --account NAME) [--safe-nonce N] [--simulate]
     tools/portal9-broadcast canary-trade-usdc --rpc-url arc --sender <canaryTrader> (--ledger | --trezor | --account NAME)
@@ -86,9 +86,17 @@ def config_sha256(path=None):
 
 
 def approved_sha256(path=APPROVAL):
+    """The approved hash without its "0x" (None when null). AF-86 item 1: recorded as "0x" + 64 hex digits, the only
+    form forge's `_requireApprovedConfig` reads; any other form is refused here too, so the two never disagree."""
     with open(path) as f:
         v = json.load(f).get("sha256")
-    return v.lower().removeprefix("0x") if isinstance(v, str) else None
+    if v is None:
+        return None
+    if not isinstance(v, str) or not re.fullmatch(r"0x[0-9a-f]{64}", v):
+        raise Refused(f"the approved sha256 {v!r} is not \"0x\" + 64 lowercase hex digits: forge's "
+                      "_requireApprovedConfig cannot read it (record it with tools/deploy-config/remeasure.py approve; "
+                      "AF-86 item 1)")
+    return v[2:]
 
 
 def require_approved(cfg_path=None, approval=APPROVAL):
@@ -185,7 +193,7 @@ def main(argv=None):
     a = ap.parse_args(argv)  # an unknown flag (--private-key, --mnemonic, --interactive, ...) exits 2 here
     try:
         if a.step == "approve-hash":
-            print(config_sha256())
+            print("0x" + config_sha256())  # AF-86 item 1: the form the approval records and forge reads
             return 0
         with open(pd.CONFIG) as f:
             cfg = json.load(f)

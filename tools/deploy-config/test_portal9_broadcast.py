@@ -78,12 +78,20 @@ class Broadcast(unittest.TestCase):
             pb.require_approved(cp, ap)
         with open(ap, "w") as f:
             json.dump({"sha256": hashlib.sha256(b'{"chainId": 5042}\n').hexdigest()}, f)
+        with self.assertRaisesRegex(pb.Refused, "cannot read it"):  # AF-86 item 1: a bare hash, which forge refuses
+            pb.require_approved(cp, ap)
+        with open(ap, "w") as f:
+            json.dump({"sha256": "0x" + hashlib.sha256(b'{"chainId": 5042}\n').hexdigest()}, f)
         pb.require_approved(cp, ap)
         with open(cp, "a") as f:
             f.write(" ")
         with self.assertRaisesRegex(pb.Refused, "a changed config never broadcasts"):
             pb.require_approved(cp, ap)
         self.assertIsNone(pb.approved_sha256())  # committed: null until M approves
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(pb.main(["approve-hash"]), 0)
+        self.assertEqual(out.getvalue().strip(), "0x" + pb.config_sha256())  # AF-86 item 1: the approval's form
 
     def test_DEPLOY12_rehearsal_config_and_overrides_refused(self):
         c = cfg()

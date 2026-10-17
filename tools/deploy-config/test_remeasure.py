@@ -73,9 +73,9 @@ class Approve(unittest.TestCase):
         with self.assertRaisesRegex(rm.Refused, "--baseline"):
             rm.approve(cfg, self.approval, "M")
         rec = rm.approve(cfg, self.approval, "M", baseline_path=self.base, now="2026-10-16T00:00:00Z")
-        self.assertEqual(rec["sha256"], rm.file_sha256(cfg))
+        self.assertEqual(rec["sha256"], "0x" + rm.file_sha256(cfg))  # AF-86 item 1: the form forge reads
         self.assertEqual(rec["values"], rm.pinned_values(rm.load(cfg)))
-        self.assertEqual(rec["previous"]["sha256"], rm.file_sha256(self.base))
+        self.assertEqual(rec["previous"]["sha256"], "0x" + rm.file_sha256(self.base))
         self.assertEqual(rm.approval_problems(rm.load(cfg), rm.load(self.approval)), [])
         again = write(self.d, "c2.json", moved(rm.load(cfg)))
         rec2 = rm.approve(again, self.approval, "M", now="2026-10-17T00:00:00Z")  # the previous approval is the base
@@ -121,6 +121,35 @@ class Approve(unittest.TestCase):
         self.assertIn("OUT OF BAND: baskets.bUSDC-EURC.unitAmounts[0]", out.getvalue())
 
 
+class ApprovalHashForm(unittest.TestCase):
+    """AF-86 item 1: the approval's sha256 is "0x" + 64 hex digits, the only form forge's `_requireApprovedConfig`
+    reads (`_hash(json, ".sha256")`: vm.parseJson decodes a 0x-prefixed hex string as 32 bytes, a bare one as a
+    string). The forge side: test/deploy/AuditFinalGates.t.sol test_AF_86_remeasureApprovalPassesTheForgeGate, which
+    loads FORGE_FIXTURE (written by remeasure.approve; the test below proves it still is)."""
+
+    FIXTURE = os.path.join(rm.REPO, "contracts-portal9", "test", "deploy", "fixtures", "af86-approval")
+
+    def test_AF_86_approve_writes_the_0x_form_and_check_refuses_a_bare_hash(self):
+        d = tempfile.mkdtemp(prefix="af86-")
+        cfg = write(d, "c.json", COMMITTED)
+        approval = write(d, "a.json", {"sha256": None})
+        rec = rm.approve(cfg, approval, "M", baseline_path=cfg)
+        for h in (rec["sha256"], rec["previous"]["sha256"]):
+            self.assertRegex(h, r"^0x[0-9a-f]{64}$")
+        self.assertEqual(rm.approval_problems(COMMITTED, rm.load(approval)), [])
+        bare = dict(rm.load(approval), sha256=rec["sha256"][2:])
+        self.assertTrue(any("cannot read it" in x for x in rm.approval_problems(COMMITTED, bare)))
+
+    def test_AF_86_the_forge_fixture_is_remeasure_approve_output(self):
+        cfg = os.path.join(self.FIXTURE, "portal9-deploy-config.json")
+        d = tempfile.mkdtemp(prefix="af86-")
+        approval = write(d, "a.json", {"sha256": None})
+        rm.approve(cfg, approval, "M", baseline_path=cfg, now="2026-10-17T00:00:00Z")
+        with open(approval) as f, open(os.path.join(self.FIXTURE, "portal9-deploy-config.approval.json")) as g:
+            self.assertEqual(json.load(g), json.load(f), "regenerate: see the fixture's README")
+        self.assertEqual(rm.approval_problems(rm.load(cfg), rm.load(approval)), [])
+
+
 class FreshnessExtension(unittest.TestCase):
     """AF-15 (the deploy's own tests for AF-11): the freshness gate refuses at 170,001 blocks and passes after the
     extension procedure (re-measure at the head, M's approval of the new config, the preflight again)."""
@@ -147,7 +176,7 @@ class FreshnessExtension(unittest.TestCase):
                                 version=lambda u: "", rpc2=STUB2)
         self.assertFalse(has(live, "blocks below the RPC's head"), live)
         self.assertEqual(rm.approval_problems(ext, rm.load(approval)), [])
-        self.assertEqual(rm.load(approval)["sha256"], rm.file_sha256(cfg), "the new hash is the approved one")
+        self.assertEqual(rm.load(approval)["sha256"], "0x" + rm.file_sha256(cfg), "the new hash is the approved one")
 
     def test_the_committed_approval_has_the_new_shape_and_nothing_approved(self):
         a = rm.load(rm.APPROVAL)

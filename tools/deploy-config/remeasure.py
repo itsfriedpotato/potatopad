@@ -56,6 +56,17 @@ def file_sha256(path):
         return hashlib.sha256(f.read()).hexdigest()
 
 
+# AF-86 item 1: the approval's sha256 is written "0x" + 64 hex digits. Forge's `_requireApprovedConfig` reads it with
+# `_hash(json, ".sha256")`, and vm.parseJson decodes only a 0x-prefixed hex string as 32 bytes: without the prefix
+# every broadcasting entry point (stages A and B, canary-trade, canary-claim) refuses.
+SHA_RE = re.compile(r"^0x[0-9a-f]{64}$")
+
+
+def approval_sha256(path):
+    """The form forge reads: "0x" + the file's sha256."""
+    return "0x" + file_sha256(path)
+
+
 def load(path):
     with open(path) as f:
         return json.load(f)
@@ -110,10 +121,13 @@ def approval_problems(cfg, approval):
     within their bands of the previous approval's values, or M accepted the change (`outOfBand`)."""
     if not approval.get("sha256"):
         return []  # nothing approved yet: DEPLOY-15 refuses every broadcast
+    p = []
+    if not isinstance(approval["sha256"], str) or not SHA_RE.match(approval["sha256"]):
+        p.append(f"the approval's sha256 {approval['sha256']!r} is not \"0x\" + 64 lowercase hex digits: forge's "
+                 "_requireApprovedConfig cannot read it (AF-86 item 1)")
     vals = approval.get("values")
     if not isinstance(vals, dict):
-        return ["the approval records no values (AF-91): record it with tools/deploy-config/remeasure.py approve"]
-    p = []
+        return p + ["the approval records no values (AF-91): record it with tools/deploy-config/remeasure.py approve"]
     cur = pinned_values(cfg)
     if vals != {k: v for k, v in cur.items()}:
         changed = sorted(k for k in set(vals) | set(cur) if vals.get(k) != cur.get(k))
@@ -139,7 +153,7 @@ def approve(cfg_path, approval_path, by, accept=(), baseline_path=None, now=None
     if old.get("sha256") and isinstance(old.get("values"), dict):
         prev = {k: old.get(k) for k in ("sha256", "approvedBy", "approvedAt", "values")}
     elif baseline_path:
-        prev = {"sha256": file_sha256(baseline_path), "approvedBy": None, "approvedAt": None,
+        prev = {"sha256": approval_sha256(baseline_path), "approvedBy": None, "approvedAt": None,
                 "values": pinned_values(load(baseline_path)), "note": "the config before the re-measure (--baseline)"}
     else:
         raise Refused("no previous approval with values: pass --baseline <the config before the re-measure> (the "
@@ -152,7 +166,7 @@ def approve(cfg_path, approval_path, by, accept=(), baseline_path=None, now=None
     stamp = now or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     rec = {
         "_comment": old.get("_comment") or "Tooling D1 DEPLOY-15 / AF-91: the approved config's sha256 and values.",
-        "sha256": file_sha256(cfg_path),
+        "sha256": approval_sha256(cfg_path),
         "approvedBy": by,
         "approvedAt": stamp,
         "values": vals,

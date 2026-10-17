@@ -469,8 +469,14 @@ abstract contract Portal9DeployBase is Script {
             return;
         }
         _requireNoStandIns(c); // AF-93: before the approval, so a stand-in is named, not just "not approved"
-        bytes32 approved = _hash(vm.readFile(string.concat(vm.projectRoot(), APPROVAL_FILE)), ".sha256");
+        bytes32 approved = _hash(vm.readFile(_approvalPath()), ".sha256");
         _requireApproved(approved, c.json);
+    }
+
+    /// @dev The approval file `_requireApprovedConfig` reads (always the committed one in a script). AF-86 item 1:
+    ///      virtual so a test can point it at an approval written by tools/deploy-config/remeasure.py approve.
+    function _approvalPath() internal view virtual returns (string memory) {
+        return string.concat(vm.projectRoot(), APPROVAL_FILE);
     }
 
     /// @notice AF-93 (P9 audit final changes, CONFIRMED 2026-10-16; DR-D-24, PRE_HANDOFF_DELTA_2026-10-06 §3 Low 3): a
