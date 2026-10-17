@@ -2,7 +2,7 @@
 import { statSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadConfig } from "../src/core/config/index.ts";
+import { loadConfig, rpcHostProblems } from "../src/core/config/index.ts";
 import { OperatorConfigError, operationsConfig, webhook } from "../src/core/supervisor/config.ts";
 import { childEnvironment } from "../src/core/supervisor/environment.ts";
 import { Store } from "../src/core/store/index.ts";
@@ -19,8 +19,9 @@ export const HELP = `Usage:
 
 Offline gate for the first SEND=0 start (HANDOFF step 3). Reads the keeper config exactly as the crank
 would and checks that every configured file exists and is a regular file; validates the webhook file
-(Telegram needs a well-formed chatId, H-1). Makes no RPC call, opens no key or password file, writes
-nothing.
+(Telegram needs a well-formed chatId, H-1); requires every KEEPER_RPC_URLS host to be an official Arc
+host or one of operations.json rpc.paidNodeHosts, as the keeper does at start (AF-26b). Makes no RPC
+call, opens no key or password file, writes nothing.
 It also requires the five operating conditions under which disclosure D-1's "Argus monitors Arc for
 protocol-fee changes on Portal 9 and Portal 8 pools" holds (AF-24), and fails naming each one missing:
   1. webhook        a valid alert webhook (webhookFile; every keeper mode refuses to start without one)
@@ -114,6 +115,9 @@ export function checkHandoff(input: NodeJS.ProcessEnv): { chainId: number; endpo
   if (!operationsFile) throw Error("KEEPER_OPERATIONS_FILE is required");
   regularFile(operationsFile, "operations file");
   const ops = operationsConfig(operationsFile);
+  // AF-26b (b): the crank, holder and ledger refuse an endpoint off the official Arc hosts and rpc.paidNodeHosts.
+  const hosts = rpcHostProblems(cfg.rpc.endpoints.map(e => e.url), ops.rpc?.paidNodeHosts ?? []);
+  if (hosts.length) throw new OperatorConfigError(`RPC endpoints refused (AF-26b): ${hosts.join("; ")}`);
   // A token shorter than 24 bytes cannot satisfy the API's minimum length.
   // The runtime checks the trimmed token; this offline check never reads it.
   if (regularFile(ops.apiTokenFile, "API token file") < 24) throw Error("API token file is too short");

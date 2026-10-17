@@ -133,7 +133,7 @@ jobs:
             docker run --rm --network none --read-only --tmpfs /tmp --user 1000:1000 \
               --volume "$VOLUME:/state" --volume "$RUNNER_TEMP/keeper-config:/config:ro" \
               --env KEEPER_CHAIN_ID=5042 --env KEEPER_DB_PATH=/state/keeper.sqlite \
-              --env KEEPER_RPC_URLS=https://rpc.example.invalid --env KEEPER_MODULES_DIR=/config/modules \
+              --env KEEPER_RPC_URLS=https://rpc.mainnet.arc.io --env KEEPER_MODULES_DIR=/config/modules \
               --env KEEPER_OPERATIONS_FILE=/config/operations.json "$@" "$IMAGE" node scripts/handoff-check.ts
           }
           out=$(run --env KEEPER_SEND=0)

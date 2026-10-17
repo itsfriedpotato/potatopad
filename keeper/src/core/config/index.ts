@@ -13,6 +13,7 @@
  * instead of being read.
  */
 import { readFileSync, readdirSync, existsSync } from "node:fs";
+import { isIPv4 } from "node:net";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { safeUrl, registerSecret } from "../log/index.ts";
@@ -287,6 +288,33 @@ export function registerUrlSecrets(urls: readonly string[]): void {
       if (u.password) registerSecret(u.password);
     } catch { /* an unparsable URL is refused by its caller; a parse failure here cannot leak a token */ }
   }
+}
+
+/** Arc's official RPC hosts (spec v2.30 §0.21 item 2c), the deploy tooling's OFFICIAL_ENDPOINTS (AF-13). */
+export const OFFICIAL_ARC_RPC_HOSTS = ["rpc.mainnet.arc.io", "rpc.drpc.mainnet.arc.io"] as const;
+
+/** A loopback IP literal (127.0.0.0/8, ::1): a local anvil (rehearsal, soak, tests). Never a name (R2-T-4). */
+export function isLoopbackHost(hostname: string): boolean {
+  const h = hostname.replace(/^\[|\]$/g, "");
+  if (h === "::1") return true;
+  return isIPv4(h) && h.startsWith("127.");
+}
+
+/**
+ * AF-26b (b), the deploy tooling's AF-13 rule for the keeper: every endpoint's host is an official Arc host, a
+ * paid-node host pinned in operations.json `rpc.paidNodeHosts` (empty by default), or a loopback IP literal.
+ * Matching is on the host name only, lower case, port ignored. Each problem names the host only, never the URL.
+ */
+export function rpcHostProblems(urls: readonly string[], paidNodeHosts: readonly string[] = []): string[] {
+  const allowed = new Set<string>([...OFFICIAL_ARC_RPC_HOSTS, ...paidNodeHosts.map(h => h.trim().toLowerCase())]);
+  const problems: string[] = [];
+  urls.forEach((url, i) => {
+    let host: string;
+    try { host = new URL(url).hostname.toLowerCase(); } catch { problems.push(`KEEPER_RPC_URLS endpoint[${i}]: not a URL`); return; }
+    if (!allowed.has(host) && !isLoopbackHost(host))
+      problems.push(`KEEPER_RPC_URLS endpoint[${i}]: host ${host} is not an official Arc host (${OFFICIAL_ARC_RPC_HOSTS.join(", ")}) or a paid-node host pinned in operations.json rpc.paidNodeHosts`);
+  });
+  return problems;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): KeeperConfig {

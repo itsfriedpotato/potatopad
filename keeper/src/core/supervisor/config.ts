@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { isAddress } from "viem";
 import { registerSecret } from "../log/index.ts";
+import { rpcHostProblems } from "../config/index.ts";
 import type { Logger } from "../log/index.ts";
 import type { Store } from "../store/index.ts";
 import { raiseAlert, resolveAlert, alertText } from "../alerts/index.ts";
@@ -42,13 +43,17 @@ export interface OperationsConfig {
         enabled: boolean;
         reserveWei: string;
     };
+    /** AF-26b (b): the paid node's host names (host only, no scheme, port, path or key); absent means none. */
+    rpc?: {
+        paidNodeHosts: string[];
+    };
 }
 export function operationsConfig(file: string): OperationsConfig {
     const raw: unknown = JSON.parse(readFileSync(file, "utf8"));
     if (!raw || typeof raw !== "object" || Array.isArray(raw))
         throw new Error("operations config must be object");
     const c = raw as Record<string, unknown>;
-    if (Object.keys(c).some(k => !["apiTokenFile", "port", "wallets", "webhookFile", "hubTopups", "sendControlFile", "p9MonitorFile", "holderFile", "ledgerFile"].includes(k)))
+    if (Object.keys(c).some(k => !["apiTokenFile", "port", "wallets", "webhookFile", "hubTopups", "sendControlFile", "p9MonitorFile", "holderFile", "ledgerFile", "rpc"].includes(k)))
         throw new Error("unknown operations field");
     if (typeof c.apiTokenFile !== "string" || !c.apiTokenFile || !Number.isInteger(c.port) || Number(c.port) < 1 || Number(c.port) > 65535)
         throw new Error("operations requires API token file and port");
@@ -74,7 +79,26 @@ export function operationsConfig(file: string): OperationsConfig {
         if (h.enabled && c.wallets.filter(w => w.role === "hub").length !== 1)
             throw new Error("topups require one inventoried hub");
     }
+    if (c.rpc !== undefined) {
+        const r = c.rpc as Record<string, unknown>;
+        if (!r || typeof r !== "object" || Array.isArray(r) || Object.keys(r).some(k => k !== "paidNodeHosts") || !Array.isArray(r.paidNodeHosts)
+            || r.paidNodeHosts.some(h => typeof h !== "string" || !PAID_NODE_HOST.test(h)))
+            throw new Error("rpc.paidNodeHosts must be a list of host names (host only: no scheme, port, path or key)");
+    }
     return c as unknown as OperationsConfig;
+}
+/** A DNS host name: labels of letters, digits and hyphens, at least one dot. No scheme, port, path, user or IP literal. */
+const PAID_NODE_HOST = /^(?=.{1,253}$)(?!-)[A-Za-z0-9-]{1,63}(?<!-)(\.(?!-)[A-Za-z0-9-]{1,63}(?<!-))*\.[A-Za-z]{2,63}$/;
+/**
+ * AF-26b (b), the deploy tooling's AF-13 rule: every KEEPER_RPC_URLS host must be an official Arc host, a host pinned in
+ * operations.json `rpc.paidNodeHosts`, or a loopback IP literal. Otherwise raise the critical `config-invalid:rpcHosts`
+ * (hosts only, never a URL) and throw, before any request is made; resolve it once the hosts pass.
+ */
+export function checkRpcHosts(store: Store, log: Logger, urls: readonly string[], config: Pick<OperationsConfig, "rpc">): void {
+    const problems = rpcHostProblems(urls, config.rpc?.paidNodeHosts ?? []);
+    if (!problems.length) { resolveAlert(store, "config-invalid:rpcHosts"); return; }
+    raiseAlert(store, log, "config-invalid:rpcHosts", "critical", { file: "KEEPER_RPC_URLS", note: "an RPC endpoint is not on an official Arc host or a pinned paid-node host (AF-26b); the keeper refuses to start", problems });
+    throw new OperatorConfigError(`refused (AF-26b): ${problems.join("; ")}`);
 }
 export function apiToken(config: OperationsConfig) {
     const token = readFileSync(config.apiTokenFile, "utf8").trim();

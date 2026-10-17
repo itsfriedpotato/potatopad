@@ -28,7 +28,7 @@ function d1Host(dir: string) {
   writeFileSync(join(modules, "p9.yaml"), P9_YAML);
   writeFileSync(join(modules, "p8.yaml"), P8_YAML);
   const env: NodeJS.ProcessEnv = {KEEPER_CHAIN_ID: "5042", KEEPER_DB_PATH: join(dir, "state.sqlite"),
-    KEEPER_SEND: "0", KEEPER_RPC_URLS: "https://example.com", KEEPER_MODULES_DIR: modules,
+    KEEPER_SEND: "0", KEEPER_RPC_URLS: "https://rpc.mainnet.arc.io", KEEPER_MODULES_DIR: modules,
     KEEPER_OPERATIONS_FILE: operations};
   return {env, operations, ops, token, control, modules, monitor, hook};
 }

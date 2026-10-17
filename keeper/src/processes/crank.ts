@@ -11,7 +11,7 @@ import { loadConfig } from "../core/config/index.ts";
 import { Store } from "../core/store/index.ts";
 import { RpcPool } from "../core/rpc/pool.ts";
 import { createLogger } from "../core/log/index.ts";
-import { operationsConfig, webhook, readConfigFile } from "../core/supervisor/config.ts";
+import { operationsConfig, webhook, readConfigFile, checkRpcHosts } from "../core/supervisor/config.ts";
 import { heartbeat, onShutdownSignals } from "../core/supervisor/index.ts";
 import { runCrank } from "../core/supervisor/crank.ts";
 import { SendControl } from "../core/supervisor/send-control.ts";
@@ -96,6 +96,12 @@ try {
     // crank crash-loops, which shows on /healthz (the remaining channel). A FAILING (but valid) channel is
     // surfaced separately as alert-delivery-failing in the health check (status.ts).
     const hook = webhook(ops);
+    // AF-26b (b): every endpoint on an official Arc host or a pinned paid-node host; refused before any request.
+    try { checkRpcHosts(store, log, cfg.rpc.endpoints.map(e => e.url), ops); }
+    catch (error) {
+        if (hook) await deliverAlerts(store, hook).catch(e => log.warn("startup alert delivery failed", { error: alertText(e) }));
+        throw error;
+    }
     // AF-22: the holder policy owns P9 dividends but send.json leaves the holder lane off with P9 on: refused, loudly.
     if (checkHolderP9Gate(store, log, control, "startup")) {
         if (hook) await deliverAlerts(store, hook).catch(error => log.warn("startup alert delivery failed", { error: alertText(error) }));

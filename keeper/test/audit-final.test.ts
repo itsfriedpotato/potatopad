@@ -88,7 +88,7 @@ function host(sendJson: unknown, p9Mode = 'OFF') {
     writeFileSync(join(modules, 'p9.yaml'), `mode: ${p9Mode}\nsend: false\nparams: {}\n`);
     writeFileSync(ops, JSON.stringify({ apiTokenFile: join(d, 'api-token'), port: 8787, wallets: [], sendControlFile: join(d, 'send.json'), webhookFile: join(d, 'webhook.json'), holderFile: join(d, 'holders.json') }));
     const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, KEEPER_CHAIN_ID: '5042', KEEPER_DB_PATH: join(d, 'state.sqlite'), KEEPER_SEND: '0',
-        KEEPER_RPC_URLS: 'https://example.invalid', KEEPER_MODULES_DIR: modules, KEEPER_OPERATIONS_FILE: ops };
+        KEEPER_RPC_URLS: 'https://rpc.mainnet.arc.io', KEEPER_MODULES_DIR: modules, KEEPER_OPERATIONS_FILE: ops };
     return { d, env, run: (proc: string) => spawnSync(process.execPath, [join(root, 'src/processes', proc)], { env, encoding: 'utf8', timeout: 30_000 }) };
 }
 

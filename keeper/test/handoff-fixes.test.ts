@@ -68,7 +68,7 @@ test("H-1: the webhook file is refused by webhook() (crank startup) and by hando
     mkdirSync(modules);
     writeFileSync(join(modules, "p6p7.yaml"), "mode: MONITOR\nsend: false\nparams: {}\n");
     const env: NodeJS.ProcessEnv = { KEEPER_CHAIN_ID: "5042", KEEPER_DB_PATH: join(d, "state.sqlite"), KEEPER_SEND: "0",
-      KEEPER_RPC_URLS: "https://example.invalid", KEEPER_MODULES_DIR: modules, KEEPER_OPERATIONS_FILE: operations };
+      KEEPER_RPC_URLS: "https://rpc.mainnet.arc.io", KEEPER_MODULES_DIR: modules, KEEPER_OPERATIONS_FILE: operations };
     writeFileSync(hook, JSON.stringify({ kind: "telegram", url: BOT }));
     assert.throws(() => webhook({ apiTokenFile: token, port: 1, wallets: [], webhookFile: hook }), /telegram requires chatId/);
     assert.throws(() => checkHandoff(env), /telegram requires chatId/);
