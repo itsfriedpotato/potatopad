@@ -373,6 +373,50 @@ Item 9 is not checked on Node 24.11 itself (not installed here; 24.21 prints no 
    supersedes them.
 7. A failed anvil spawn emits no `exit`, so its per-instance HOME is removed only by the process-exit hook.
 
+## Run B5 (2026-10-17)
+
+Keeper follow-up to run B4 on `portal9/audit-final-1-keeper` (draft PR), from `594e6212`: the last fixes (AF-86), mostly
+run B4's "found, not fixed" list. Commits prefixed `Keeper audit-final:`, not pushed. Same rules as runs B to B4: keeper
+only, official Arc endpoints only, no RPC URL or key printed or on any command line, bond refresh stays **OFF**, no
+addresses invented (synthetic ones in tests). The root `SESSION_LOG.md` is untouched and `docs/portal9/SESSION_LOG.md`
+not recreated.
+
+| Item | Row | Commit | Change |
+|---|---|---|---|
+| 1 | AF-24 (B4 #2) | `0ea6b955` | `deploy/compose.yaml` `keeper-ledger` mounts `/etc/argus-keeper/secrets/webhook.json` read-only at `/secrets/webhook.json`, the crank's path (the crank and holder see the whole `/secrets`). Only that file: the ledger still sees no keystore password. `deploy/operations.json.example` now names `"webhookFile": "/secrets/webhook.json"` (it named none, so a crank from the example refused to start). Compose's layout is `/config` + `/secrets`; `/state/secrets/webhook.json` is Railway's (one container). Checked: `operations.json` and webhook for crank, holder and ledger; keystores, password files and `send.json` for crank and holder; `operations.json` and the API token for the api. No compose test existed: a new static one, plus `docker compose --profile holders --profile ledger config` (exit 0; `env_file` pointed at an empty scratch file, as `/etc/argus-keeper/keeper.env` does not exist here). |
+| 2 | AF-24c (B4 #4) | `c9ebd4fa` | `docs/POTATO_HOST_HANDOFF_DRAFT.md` step 3: `handoff-check.ts --pre-deploy` before Portal 9 deploys, `--post-deploy` after. Its closing note: only the full mode refuses a sending host. |
+| 3 | AF-25 (B4 #1) | `89b85e20` | `p8LanesSettling`: a P8 tick with no idle lane is progress, not a stall, when every crank lane is busy settling this keeper's own P8 send (not halted, still eligible, every pending journal row a P8 non-cancel send, no `module-gated` alert for the wallet). Such a tick keeps the streak, adds nothing and leaves `lastPlannedAt`. Still a stall: gated, cancel or non-P8 work, a halted or ineligible (underfunded, deferred) lane, an underfunded refusal. |
+| 4 | AF-34 (d) (B4 #3) | `48ca3524` | The identity rollback recomputes each `p9:identity-burst:*` alert whose `claims` include an orphaned claim. If the surviving claims are still a burst (`identityBurst`), they become its `claims` and `identities`. If not, the alert is resolved and marked `orphanedAt`. Either way the orphaned claims move to `orphanedClaims`. |
+| 5 | AF-26b (B4 #5) | `e7d1eb9c` | `verify-census.ts`: everything after the imports runs in one `try`; any error prints `scrub(message)` only (no stack, no cause) and exits 1. |
+| 6 | R2-K-14 (B4 #7) | `65c0dfa2` | `anvilHome()` returns `release()`; `test/fakes/anvil.ts` calls it on a spawn `'error'` (which may never emit `exit`), so the HOME goes at once, not at process exit. |
+| — | — | (this record) | This section; the `p9:identity-burst` catalogue row names the rollback. |
+
+**No new config keys, environment variables or alert keys.** Changed: `operations.json.example` gains `webhookFile`;
+compose's ledger gains one read-only mount; the `p8:cutover-pass` record's `stall` stays `null` on a settling tick;
+a `p9:identity-burst` payload may carry `orphanedClaims` (and `orphanedAt` when resolved by a rollback).
+
+**Tests (local; hosted CI still blocked, AF-28).** At `65c0dfa2`, macOS, Node 24.21.0 (`/opt/homebrew/opt/node@24`),
+anvil 1.7.1: typecheck clean; `npm test` **707 tests, 706 pass, 0 fail, 1 skipped** (the real-snapshot import, as
+before), 87 s (run B4: 701, 700 pass); `npm run test:a6` 1/1 (250 s); `GK_CRASH_KILLS=100` SIGKILL store test 1/1 (17 s). New tests: `test/audit-final-b5.test.ts` (5: compose
+mounts, the single-lane pass reaching stoppable, the crank's wiring, verify-census's scrubbed error, the anvil HOME on
+a failed spawn) and one in `test/p9-monitor.test.ts` (a reorg orphaning one, then two, of a four-claim burst). The B4
+crank-source assertion follows item 3. Item 6's test was also run without the fix: it fails (`no HOME left registered`).
+
+**Found, not fixed (for M).**
+1. Item 4 recomputes the burst alert only. A surviving claim's own `p9:identity:*` alert keeps its `burst` payload
+   (`claims`, `identities`), which can still list orphaned claims. A recomputed burst keeps its key `firstTs`, even when
+   its earliest surviving claim is later.
+2. The identity rollback resolves the claims' own alerts without setting `resolved_at` (as before this run; the burst
+   alert now sets it).
+3. Item 3: a settling tick does not move `lastPlannedAt`. If a P8 send stays pending longer than 120 s (rebroadcasts),
+   the preflight says "no P8 transaction can go out", which overstates it. It still blocks, rightly.
+4. `docs/CUTOVER_RUNBOOK.md` step 0's preflight paragraph lists the reasons from before run B4. It does not name the
+   stall reset, the 120 s plan freshness, crank wallet alerts or this run's settling rule.
+5. Compose: `keeper-crank` and `keeper-holder` mount all of `/etc/argus-keeper` at `/config`, so the secrets are also
+   readable under `/config/secrets` (same containers, read-only). `docs/RAILWAY.md` line 26 names only the `holders`
+   profile, not `ledger`.
+6. The B4 list's #6 (the recorded `url` in `docs/census-independent-2026-10-06.json` and its fixture) stands.
+
 ## Potato checklist (2026-10-06h)
 
 > **Cutover from the old keeper: [`docs/CUTOVER_RUNBOOK.md`](docs/CUTOVER_RUNBOOK.md)** (2026-10-07). It starts
@@ -769,7 +813,7 @@ Portal 9:
 | `p9-receipt:<id>` | warn, event | A crank receipt could not be reconciled this pass (e.g. orphaned) | Retried per row; check if it persists. |
 | `p9-factory-scan` | warn | A DEX factory scan failed | Logs; that factory only. |
 | `p9:identity:<tx>:<logIndex>` | warn (info when small, unchanged and to a recipient already paid); **critical** in a burst (AF-34); event | An identity claim; `recipientChanged`, `large`, `freshRecipient` in the payload; `burst` when 3+ identities claimed to fresh recipients within an hour of block time | Review recipient changes; a burst is the identity-drain pattern (RV1 D3): check the signing services at once. |
-| `p9:identity-burst:<firstTs>` | **critical**; event | AF-86 (run B4): one per burst, beside the claims' own alerts: 3+ identities claimed to fresh recipients within one hour of block time, the window looking both ways from each claim (a history backfill after downtime can record a claim after a later one). `firstTs` is the burst's first claim's block time; `claims`, `identities` in the payload. A claim joining the burst (overlapping claims) re-raises the same key with the claims merged | As the burst on `p9:identity:*`: check the signing services at once. |
+| `p9:identity-burst:<firstTs>` | **critical**; event | AF-86 (run B4): one per burst, beside the claims' own alerts: 3+ identities claimed to fresh recipients within one hour of block time, the window looking both ways from each claim (a history backfill after downtime can record a claim after a later one). `firstTs` is the burst's first claim's block time; `claims`, `identities` in the payload. A claim joining the burst (overlapping claims) re-raises the same key with the claims merged. Run B5: a reorg that orphans some of its claims recomputes it from the survivors (`orphanedClaims`); no longer a burst, it is resolved and marked `orphanedAt` | As the burst on `p9:identity:*`: check the signing services at once. |
 | `p9:twap-deviation:<quote>` | warn; **critical** above `band.criticalBps` | AF-29: the quote's registry TWAP differs from its second venue's spot by more than `twapGuard.band.warnBps` (payload: both prices, `deviationBps`, the venue) | A manipulated TWAP prices every launch on the quote: the pauser decides on `pause()`. |
 | `p9:twap-guard-missing:<quote>` | warn | AF-29: a single-source quote (one price pool, deviation band 0) has no `twapGuard` venue | Add the venue and band to the monitor file. |
 | `p9:identity-monitor-error` | critical | The identity monitor failed | Logs; RPC. |
