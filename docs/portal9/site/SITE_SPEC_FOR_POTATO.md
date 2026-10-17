@@ -648,12 +648,22 @@ What it must do (spec §8.5: the official RPC's limits are 10,000 blocks and 20,
 
 **The alerting path (AF-34, S1; CONFIRMED by M, 2026-10-16).** These are the three off-chain monitors.
 - **(a) The keeper's existing alerts are the alerting path** for what the keeper already watches (`keeper/HANDOFF.md`,
-  the alert catalogue, on `portal9/keeper-followup` at `f2c99fbc`). The port relies on them and does not build a second
-  copy:
+  the alert catalogue, on `portal9/keeper-followup` at `f2c99fbc`). For the first two below, the port relies on them
+  and does not build a second copy:
   - low pool liquidity: `p9:price-liquidity:<quote>:<pool>` and `p9:deeper-pool:<quote>:<pool>`, warn (`:508`);
   - CTO inactivity: `p9:cto-inactive:<token>`, warn, no recent buy for 3 days (`:498`);
-  - every identity claim: `p9:identity:<tx>:<logIndex>`, warn, with `recipientChanged` and `large` in the payload
-    (`:494`).
+  - every identity claim: `p9:identity:<tx>:<logIndex>` (`:494`), with `recipientChanged`, `large`, `freshRecipient`
+    and, in a burst, `burst` in the payload. **Since keeper `8cf5f409` its severity is info, warn or critical**, no
+    longer always warn (`8cf5f409:keeper/src/modules/p9/monitor.ts:326`): **info** when the claim is small, its
+    recipient unchanged and already paid by an earlier claim; **warn** when it is large, its recipient changed, or
+    the recipient is fresh; **critical** in a burst (3 identities within 3,600 s, (d) below). The keeper's run B4
+    (AF-86) adds a dedicated critical `p9:identity-burst:<firstTs>` alert, one per burst beside the per-claim alerts
+    (`keeper/src/modules/p9/monitor.ts:364-377` in the keeper worktree, **not yet committed** at `6ef4bfaf`, the
+    branch head when this was written; re-cite it at its commit).
+- **One claim can alert twice.** The identity claim is watched on both sides: the keeper's `p9:identity:*` above and
+  the port's claim monitor (§3.3 rules, (b)) each raise their own alert for the same claim, on the same shared channel.
+  (a)'s "no second copy" covers **pool liquidity and CTO inactivity only**. The two claim alerts are not de-duplicated
+  against each other: their keys and rules differ, and each side counts fresh recipients its own way (below).
 - **(b) The claim monitor alerts through the keeper's webhook.** It no longer "sends no alerts" (DR-S-09, superseded
   on this point). The keeper half is done: every `p9:identity:*` alert, info included, is delivered through that
   webhook (`portal9/audit-final-1-keeper` `8cf5f409`). Every anomaly the port's claim monitor raises is posted to the webhook the keeper uses (`webhook.json`, named by
