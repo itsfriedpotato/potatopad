@@ -9,7 +9,8 @@
   §0, §1.7, §5, §6.1, §6.2 O3, §6.4, §7 X8, Appendix B.
   **Corrected 2026-10-16** for the audit-final changes (scope final, M 2026-10-16; `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md`
   on `portal9/audit-final-changes`), rows AF-30 … AF-39, AF-62, AF-63, AF-94, AF-95 and AF-97: §6.5.
-  **Corrected 2026-10-17** for M's rulings of 2026-10-17: the fresh-recipient burst is 3 identities (AF-34 (d), §3.3);
+  **Corrected 2026-10-17** for M's rulings of 2026-10-17 (recorded in `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md`
+  §3.2 row 10 on `portal9/audit-final-1`, `2e9e5ad3`): the fresh-recipient burst is 3 identities (AF-34 (d), §3.3);
   the explorer is `arc.etherscan.io` (§5, §6.2 O19); AF-97 extended to five bearer tokens, one per surface (§3.7,
   §6.2 O17).
 - **Why it exists.** M's ruling **G5** (2026-10-12): the ark-web UI is frozen, and the site becomes a spec that Potato
@@ -1058,7 +1059,8 @@ on the read: a fee can be set at any time.
   or rate-limit the 9,000-block pages (§3.2). The paid node's URL is a deploy input (Potato), held in the server's
   environment, and never printed or sent to the browser.
 - **Explorer.** Transaction, token and address links go to `https://arc.etherscan.io`, the explorer where the line is
-  verified (spec v2.30 §8.4c, "Etherscan (arc.etherscan.io)"). **Decided (M, 2026-10-17; §6.2 O19):** it matches the
+  verified (spec v2.30 §8.4c, "Etherscan (arc.etherscan.io)"). **Decided (M, 2026-10-17; recorded in
+  `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md` §3.2 row 10 on `portal9/audit-final-1`; §6.2 O19):** it matches the
   I11 verification ruling, under which the Etherscan team verifies the contracts after a one-time handover
   (`docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md:234` on `portal9/audit-final-changes`; AF-75).
 - **Dropped everywhere: `rpc.arc-scan.org` / `arc-scan.org` and `arc.drpc.org`.** This spec names them only to say
@@ -1274,7 +1276,7 @@ O9, O10, O13 and O14, and added O16–O18. M's rulings of 2026-10-17 closed O17 
 | O16 | DefiLlama's existing `arguspad` listing slug (`fees/arguspad`, `projects/arguspad`, cache key, error prefixes): keep it as an identifier, or rename the listing to Argus on DefiLlama's side. AF-33 renames the text, not the slug | M | §3.8 |
 | ~~O17~~ | ~~The token for the two other surfaces PR #144 puts behind `PORTAL9_CLAIM_MONITOR_TOKEN`: the caller-key debug route (DR-OPS-29) and the CTO monitor's JSON (DR-S-23). AF-97 names three surfaces only~~ **CLOSED (M, 2026-10-17): AF-97 extended to all five surfaces, one token each**: `PORTAL9_CLAIM_ANOMALIES_TOKEN`, `PORTAL9_CLAIM_OPERATOR_TOKEN`, `PORTAL9_SERVICE_HEALTH_TOKEN` (service health may be public, status code only), `PORTAL9_CALLER_KEY_DEBUG_TOKEN`, `PORTAL9_CTO_MONITOR_TOKEN`; `PORTAL9_CLAIM_MONITOR_TOKEN` retired | M (ruled) | §3.7 |
 | O18 | Deploy inputs this spec needs and does not invent: the Portal's code hash (AF-31), the paid index node's URL (AF-32), the signing services' addresses (AF-01), the site's server-only copy of the keeper's webhook file (the alert channel, shared with the keeper; AF-34 (b), AF-86), the five bearer tokens (`PORTAL9_CLAIM_ANOMALIES_TOKEN`, `PORTAL9_CLAIM_OPERATOR_TOKEN`, `PORTAL9_SERVICE_HEALTH_TOKEN`, `PORTAL9_CALLER_KEY_DEBUG_TOKEN`, `PORTAL9_CTO_MONITOR_TOKEN`; distinct, each ≥ 32 characters; AF-97) | Potato (the hash after deploy) | §5, §3.3, §3.7 |
-| ~~O19~~ | ~~The explorer the site links to~~ **CLOSED: `https://arc.etherscan.io`** (M, 2026-10-17). It matches the I11 verification ruling: the Etherscan team verifies the contracts (AF-75). PR #144's "Arcscan" explorer and `arc-scan.org` links are dropped (AF-32) | M (ruled) | §5 "Endpoints"; `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md:234` on `portal9/audit-final-changes` |
+| ~~O19~~ | ~~The explorer the site links to~~ **CLOSED: `https://arc.etherscan.io`** (M, 2026-10-17). It matches the I11 verification ruling: the Etherscan team verifies the contracts (AF-75). PR #144's "Arcscan" explorer and `arc-scan.org` links are dropped (AF-32) | M (ruled) | §5 "Endpoints"; the ruling: `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md` §3.2 row 10 on `portal9/audit-final-1`; I11: `:234` on `portal9/audit-final-changes` |
 
 ### 6.3 Audit round 2 (2026-10-13)
 
@@ -1318,7 +1320,9 @@ DR-C-95 option D (re-audit RA-C-1, contracts). Where each landed in this file:
 ### 6.5 Audit final changes (2026-10-16)
 
 `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md` on `portal9/audit-final-changes` (scope final, M 2026-10-16; every row
-below is RULED or CONFIRMED there). Where each landed in this file:
+below is RULED or CONFIRMED there). M's rulings of 2026-10-17 (the burst count, the explorer, AF-97 extended) are
+recorded in the same file's §3.2 row 10 on `portal9/audit-final-1` (`2e9e5ad3`), and the dev team's of 2026-10-17 in
+row 11 there. Where each landed in this file:
 
 | Row | Change | Where |
 |---|---|---|
