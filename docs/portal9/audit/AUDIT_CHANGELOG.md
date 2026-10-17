@@ -377,6 +377,31 @@ the map records no fix commit for most rows (question 6); the commits given are 
 
 ## Entries
 
+### 2026-10-17 (al-3) — the P9 audit final changes, run A3: the independent review's fixes (AF-86)
+
+Source: the independent review of `portal9/audit-final-1` at `2e9e5ad3` (M's run-A3 brief); row AF-86 of
+[`P9_AUDIT_FINAL_CHANGES.md`](P9_AUDIT_FINAL_CHANGES.md) §4.9. Branch `portal9/audit-final-1`, after `2e9e5ad3`; not
+pushed. **No `src/` change**; one `script/` change beyond comments (`Portal9DeployBase._approvalPath()`, virtual).
+Commits: `3e2f0435` (item 1), `e22d05c7` (item 2), `00c1030d` (item 3), `45806629` (items 4, 5, 6, 11, 12), `40791553` (item 7), `30a62c82` (item 8), `5eeb970c` (items 9, 10), `ce9e4cd4` (item 13), `13c8371e` (item 14), `d085c2a0` (item 15), and the records commit after them.
+- **Findings' statuses are unchanged here.** No master-table row moves; the review's items are deploy-tooling and
+  record fixes, each a sub-row of AF-86.
+- **Blockers:** the approval's sha256 is written and read as "0x" + 64 hex digits (forge refused the bare form: every
+  broadcasting entry point would have refused on deploy day); solc for `etherscan --verify` resolves on Linux too.
+- **Should-fix:** `make mutate-check` valid again (PR1–PR3 re-anchored; PR5 and SB2 new, each killed alone) and run by
+  the gate job before its build; `canary-trade-usdc` keeps its resume point on every stop (the trader's nonce read
+  around each send), mints only a basket's shortfall, and runs forge's gates in Python (AF-11 freshness, AF-93
+  stand-ins, the Safe's nonce 13); `verify_batch` accepts a §6.3-rebuilt batch.
+- **Nits:** AF-16's effective margin (about 4.5%); https for `ARC_RPC_URL` unless loopback; the preflight reads its
+  config's approval; `--keeper-stopped` removed; each cast send announced; the rotated-out key's claim reverts; the
+  AF-42 comment's 28; run A2's leftovers.
+- **Keeper and site:** runs B4 (`keeper/HANDOFF.md` "Run B4") and C3 (`SESSION_LOG_SITE.md` (s9)) on their branches,
+  in parallel; cited, not awaited.
+- **Checks at the end of the run** (16 GB machine; `make build` / `make ci` not run): `make session-log` ok;
+  `check-reqs --strict` PASS (119 / 119; 28 / 28); `make audit-index` 795 rows, 0 misses; `make pytests` deploy-config
+  303, eventscan 61, crank replay 6, check-reqs 18; `make mutate-check` 450 mutants valid; `AuditFinalGates` 4 / 4,
+  `ArgusV6IdentityClaims` 26 / 26, `ArgusV6FullLineInvariant` 22 / 22. Fork suites not run (no `ARC_RPC_URL`). New
+  index rows: `AUDIT_TEST_INDEX.md` §25 (17).
+
 ### 2026-10-17 (al-2) — the P9 audit final changes, run A2: the USDC canary tool, the signer-key check, the reconcile
 
 Source: [`P9_AUDIT_FINAL_CHANGES.md`](P9_AUDIT_FINAL_CHANGES.md), M's rulings of 2026-10-17 (§3.2 row 10) and the dev

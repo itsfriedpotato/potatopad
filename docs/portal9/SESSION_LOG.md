@@ -1465,3 +1465,31 @@ _Copied verbatim by run A2 (2026-10-17) from the keeper branch's history: `git s
   `forge test --match-path test/p3/ArgusV6IdentityClaims.t.sol` 26 passed, 0 failed (at `e2fd5e7d` and `85750818`).
   `make mutate-check` fails on 3 entries (`ra-t5-prewire-run` PR1–PR3, `script/CheckPortal9.s.sol`), stale since
   run A's `eab9113d`; not fixed here (listed).
+
+## 2026-10-17 (al-3) — P9 audit final, run A3: the independent review's fixes (AF-86)
+
+- **Branch:** `portal9/audit-final-1`, after run A2's records (`2e9e5ad3`); not pushed. The tag
+  `portal9-audit-2026-10-14` (`e1fac943`) is not moved. **No `src/` change** (`git diff 2e9e5ad3 --
+  contracts-portal9/src` empty). `script/` changed once beyond comments: `Portal9DeployBase._approvalPath()` (virtual,
+  the committed approval in every script; item 1's test). Untouched: the root `SESSION_LOG.md`.
+- **Brief:** M's run-A3 brief: the independent review of `2e9e5ad3`, 15 items (2 blockers, 5 should-fix, 8 nits), one
+  new row AF-86 "Independent review fixes (2026-10-17)" in `audit/P9_AUDIT_FINAL_CHANGES.md` §4.9.
+- **Commits:** `3e2f0435` (item 1), `e22d05c7` (item 2), `00c1030d` (item 3), `45806629` (items 4, 5, 6, 11, 12), `40791553` (item 7), `30a62c82` (item 8), `5eeb970c` (items 9, 10), `ce9e4cd4` (item 13), `13c8371e` (item 14), `d085c2a0` (item 15), and this entry's records commit (the changes file's §4.9 and change log, `AUDIT_TEST_INDEX.md`
+  §25, `AUDIT_CHANGELOG.md` (al-3), this log).
+- **The two blockers.** (1) `remeasure.approve` wrote the approval's sha256 without "0x"; forge's `_hash` refuses that
+  (measured: the bare form fails `_requireApprovedConfig` with "config .sha256 is not null or a 32-byte hash"), so every
+  broadcasting entry point would have refused on deploy day. Every writer and reader now uses the 0x form. (2)
+  `tools/portal9-deploy`'s solc was the macOS svm path only: now `PORTAL9_SOLC`, svm's Linux path, then macOS, and only
+  `0.8.26+commit.8a97fa7a`; the `stdjson` job has its own 420-minute default timeout.
+- **Item 11's choice:** `--keeper-stopped` removed (not a documented no-op).
+- **Keeper and site:** the keeper and site review fixes run in parallel on their branches: run **B4**
+  (`portal9/audit-final-1-keeper`, `keeper/HANDOFF.md` "Run B4") and run **C3** (`portal9/audit-final-1-site`,
+  `docs/portal9/site/SESSION_LOG_SITE.md` (s9)); cited by section, their commits not awaited or read here.
+- **Machine:** 16 GB RAM; `make build` / `make ci` not run. One incremental `forge build` (20 files, 538 s, peak memory
+  footprint 3.31 GB, max RSS 8.19 GB). No `ARC_RPC_URL`: no fork suite; `canary-trade-usdc` tested against a fake cast
+  node only.
+- **Checks (final):** `make session-log` ok; `tools/check-reqs --strict` PASS (119 / 119; 28 / 28 amended dated);
+  `make audit-index` 795 rows, 0 misses; `make pytests` deploy-config 303, eventscan 61, crank replay 6, check-reqs 18;
+  `make mutate-check` 40 lists, 450 mutants, all valid; `make mutate` PR5 killed (87 s) and SB2 killed (84 s); `forge test
+  --match-path`: `test/deploy/AuditFinalGates.t.sol` 4 / 4, `test/p3/ArgusV6IdentityClaims.t.sol` 26 / 26,
+  `test/fullline/ArgusV6FullLineInvariant.t.sol` 22 / 22 (default profile).
