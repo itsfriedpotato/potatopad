@@ -111,6 +111,16 @@ class OfficialOnly(unittest.TestCase):
             self.assertFalse(rpc.endpoint_allowed("https://other.example/v2/KEY9"), "only ARC_RPC_URL itself")
             os.environ["ARC_RPC_URL_2"] = "https://evil.example/KEY"
             self.assertFalse(rpc.endpoint_allowed("https://evil.example/KEY"), "ARC_RPC_URL_2 on an unpinned host")
+            # AF-86 item 9: https only, unless loopback (a pinned or official host over http is refused)
+            for u in ("http://paid.example/v2/KEY9", "http://rpc.mainnet.arc.io/v2/KEY9", "ws://paid.example/KEY9",
+                      "paid.example/v2/KEY9"):
+                os.environ["ARC_RPC_URL"] = u
+                self.assertFalse(rpc.env_host_allowed(u), u)
+                self.assertFalse(rpc.endpoint_allowed(u), u)
+            self.assertTrue(rpc.env_host_allowed("HTTPS://paid.example/v2/KEY9"))
+            rpc.paid_hosts = lambda path=None: {"127.0.0.1"}
+            self.assertTrue(rpc.env_host_allowed("http://127.0.0.1:8545"), "loopback may be http")
+            self.assertFalse(rpc.env_host_allowed("http://localhost:8545"), "a name is never loopback")
         finally:
             rpc.paid_hosts = real
             os.environ.pop("ARC_RPC_URL_2", None)

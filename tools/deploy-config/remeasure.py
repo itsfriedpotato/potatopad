@@ -67,6 +67,13 @@ def approval_sha256(path):
     return "0x" + file_sha256(path)
 
 
+def approval_for(cfg_path):
+    """The approval file that goes with a config: `<dir>/<name>.approval.json` beside `<dir>/<name>.json` (the
+    committed config's is APPROVAL). AF-86 item 10: the preflight read APPROVAL whatever --config named."""
+    base, ext = os.path.splitext(os.path.abspath(cfg_path))
+    return (base if ext == ".json" else base + ext) + ".approval.json"
+
+
 def load(path):
     with open(path) as f:
         return json.load(f)
@@ -224,11 +231,13 @@ def main(argv=None):
     a.add_argument("--accept", action="append", default=[], help="a pinned value M approves outside its band")
     a.add_argument("--baseline", help="the config before the re-measure (needed when no approval has values yet)")
     a.add_argument("--config", default=CONFIG)
-    a.add_argument("--approval", default=APPROVAL)
+    a.add_argument("--approval", help="default: the one beside --config (approval_for)")
     c = sub.add_parser("check")
     c.add_argument("--config", default=CONFIG)
-    c.add_argument("--approval", default=APPROVAL)
+    c.add_argument("--approval", help="default: the one beside --config (approval_for)")
     args = ap.parse_args(argv)
+    if getattr(args, "approval", "") is None:  # AF-86 item 10: the approval that goes with --config
+        args.approval = approval_for(args.config)
     try:
         if args.cmd == "freshness":
             cfg = load(args.config)

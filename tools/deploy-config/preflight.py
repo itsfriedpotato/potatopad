@@ -531,9 +531,13 @@ def main(argv=None):
         print(f"Portal 9 preflight: {a.config}\n  REFUSED: {e}\nPortal9 preflight REFUSED: 1 problem(s). Do not start stage A.")
         return 1
     problems = offline_problems(cfg)
-    if "_standIns" not in cfg and os.path.exists(remeasure.APPROVAL):  # AF-91 (and AF-11's extension)
+    approval = remeasure.approval_for(a.config)  # AF-86 item 10: the approval beside --config, not always the default
+    if "_standIns" not in cfg and not os.path.exists(approval):
+        problems.append(f"no approval file {os.path.basename(approval)} beside the config (DEPLOY-15, AF-91: "
+                        "tools/deploy-config/remeasure.py approve --config ... --approval ...)")
+    elif "_standIns" not in cfg:  # AF-91 (and AF-11's extension)
         try:
-            problems += remeasure.approval_problems(cfg, remeasure.load(remeasure.APPROVAL))
+            problems += remeasure.approval_problems(cfg, remeasure.load(approval))
         except (AttributeError, TypeError, KeyError, ValueError) as e:
             problems.append(f"the approval file could not be read against the config ({type(e).__name__}: {e})")
     # PH-L10: the forge scripts and tools/portal9-deploy honour these; a PASS must be for the file they will build from.

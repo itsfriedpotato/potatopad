@@ -150,6 +150,36 @@ class ApprovalHashForm(unittest.TestCase):
         self.assertEqual(rm.approval_problems(rm.load(cfg), rm.load(approval)), [])
 
 
+class ApprovalBesideTheConfig(unittest.TestCase):
+    """AF-86 item 10: the preflight (and remeasure's own commands) read the approval that goes with --config."""
+
+    def test_AF_86_the_preflight_reads_the_approval_beside_its_config(self):
+        self.assertEqual(rm.approval_for(rm.CONFIG), rm.APPROVAL)
+        self.assertEqual(rm.approval_for(pf.CONFIG), rm.APPROVAL)
+        d = tempfile.mkdtemp(prefix="af86-")
+        cfg = write(d, "portal9-deploy-config.json", COMMITTED)
+        self.assertEqual(rm.approval_for(cfg), os.path.join(d, "portal9-deploy-config.approval.json"))
+
+        def run(*argv):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                pf.main(["--config", cfg, *argv])
+            return out.getvalue()
+        self.assertIn("no approval file portal9-deploy-config.approval.json beside the config", run())
+        rm.approve(cfg, write(d, "portal9-deploy-config.approval.json", {"sha256": None}), "M", baseline_path=cfg)
+        out = run()
+        self.assertNotIn("no approval file", out)
+        self.assertNotIn("approval's values are not this config's", out)
+        later = write(d, "portal9-deploy-config.json", moved(COMMITTED))  # re-measured after the approval
+        self.assertEqual(later, cfg)
+        self.assertIn("approval's values are not this config's", run())  # this approval, not the committed null one
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(rm.main(["check", "--config", cfg]), 1)
+            self.assertEqual(rm.main(["approve", "--by", "M", "--config", cfg]), 0)
+            self.assertEqual(rm.main(["check", "--config", cfg]), 0)
+        self.assertIsNone(rm.load(rm.APPROVAL)["sha256"], "the committed approval is untouched")
+
+
 class FreshnessExtension(unittest.TestCase):
     """AF-15 (the deploy's own tests for AF-11): the freshness gate refuses at 170,001 blocks and passes after the
     extension procedure (re-measure at the head, M's approval of the new config, the preflight again)."""

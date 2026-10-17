@@ -105,7 +105,14 @@ def official_hosts():
 
 
 def env_host_allowed(url):
-    """AF-13: an ARC_RPC_URL / ARC_RPC_URL_2 endpoint is on an official Arc host or a host the config pins."""
+    """AF-13: an ARC_RPC_URL / ARC_RPC_URL_2 endpoint is on an official Arc host or a host the config pins. AF-86 item
+    9: and over https, unless the host is loopback (a plain-http paid node would send its key in the clear)."""
+    try:
+        scheme = urllib.parse.urlsplit((url or "").strip()).scheme.lower()
+    except ValueError:
+        return False
+    if scheme != "https" and not is_loopback(url):
+        return False
     h = host_of(url).lower()
     return h in official_hosts() or h in paid_hosts()
 
