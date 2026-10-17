@@ -181,7 +181,8 @@ changes on Portal 9 and Portal 8 pools") holds only when all five hold; `handoff
 
 Consequence for the hand-off: `handoff-check` can pass only once Portal 9 is deployed and configured (P9-H1), because
 conditions 2–4 need its addresses. Step 3.1 is updated accordingly; until then the check fails on those conditions by
-design. These five are derived from the code: `R2 J5`'s own list is not in this repo.
+design. These five are derived from the code: `R2 J5`'s own list is not in this repo. **Superseded by AF-24b (run B2,
+below):** step 3 uses `--pre-deploy`, and the full check is step 3.6.
 
 **Decisions (each CONFIRMED by M, 2026-10-16, with the dev team's reason).**
 
@@ -221,6 +222,59 @@ design. These five are derived from the code: `R2 J5`'s own list is not in this 
   coincidence, three from three identities within the hour is the drain pattern. Block time, not the keeper's clock,
   so a history backfill is judged as it happened. "Fresh" means no claim the keeper has recorded paid that recipient.
   (b): the claim alert's path is the keeper's webhook, which AF-24 makes mandatory.
+
+## Run B2 (2026-10-17)
+
+Keeper follow-up to run B on `portal9/audit-final-1-keeper`, from `47031d72`, under M's rulings of 2026-10-17 (AF-26b,
+AF-24b, the session-log conflict). Commits prefixed `Keeper audit-final:`, not pushed. Same rules as run B: keeper only,
+official Arc endpoints only, bond refresh stays **OFF** (no default changed), no addresses invented (the tests use
+synthetic ones and `paid-node.example.com`).
+
+| Item | Commit | Change |
+|---|---|---|
+| AF-26b (b) | `f989f13d` | Official-host allowlist at startup, the deploy tooling's AF-13 rule: every `KEEPER_RPC_URLS` host must be `rpc.mainnet.arc.io`, `rpc.drpc.mainnet.arc.io`, a host in the new `operations.json` key `rpc.paidNodeHosts`, or a loopback IP literal (a local anvil; never `localhost`, R2-T-4). The crank (alert delivered through the webhook, as AF-22), the holder and the ledger refuse before any RPC request with the critical `config-invalid:rpcHosts` (payload names `endpoint[i]` and the host, never the URL or key); `handoff-check` refuses the same. CI `image` job and three test fixtures move to `rpc.mainnet.arc.io`. |
+| AF-26b (a) | `b11d498b` | `gk4-prices.ts`, `gk4-fork.ts`, `census.ts`: no built-in endpoint (they defaulted to thirdweb via `PRICE_RPC` / `FORK_RPC` / `CENSUS_RPC`); endpoints from `KEEPER_RPC_URLS` only, on the same allowlist (`rpc.paidNodeHosts` read from `KEEPER_OPERATIONS_FILE` when set), a URL anywhere on argv refused (`scripts/rpc-env.ts`). Output and evidence name an endpoint as `endpoint[i] <host>` and are scrubbed; `census` records `endpoints` where it recorded `url`. |
+| AF-24b | `c7d2804e` | `handoff-check.ts --pre-deploy`: every other check as before, but of D-1's five conditions only `webhook` and `p8-source`; the other three are listed as "deferred until deploy" (in the JSON line's `d1`, and in a failure's message). The full mode is unchanged. Step 0.4 and step 3.1/3.2 use `--pre-deploy`; new step 3.6 runs the full mode after Portal 9 deploys. |
+| Session log | `56a72145` | `git rm docs/portal9/SESSION_LOG.md` (created by run B, `47031d72`; it did not exist on this branch). Run A2 copies run B's entry from this branch's history into the integration log; this section is run B2's log. The root `SESSION_LOG.md` is untouched. |
+
+**New config key.** `operations.json` `rpc.paidNodeHosts` (AF-26b (b)): a list of host names, host only (no scheme,
+port, path, key or IP literal). **Default: absent, the same as `[]`**, like the deploy config's `rpc.paidNodeHosts`.
+`{"rpc":{"paidNodeHosts":[]}}` is the explicit empty form; `rpc` takes no other field. **Deploy input:** Railway's
+`KEEPER_RPC_URLS` has QuickNode first, so the QuickNode host goes into `rpc.paidNodeHosts` before the next start, or
+the keeper refuses to start. No new environment variable. New alert key: `config-invalid:rpcHosts` (critical).
+
+**`--pre-deploy` defers** (AF-24b): `p9-module-on`, `p9-deployment`, `p9-monitor`. It checks `webhook` and `p8-source`.
+`p9-module-on` is deferred too, although it reads only `p9.yaml`'s mode: the P9 module cannot run before P9-H1's
+params exist (step 1 keeps it absent or `OFF`), and `p9-monitor` is validated against that module.
+
+**Exception (AF-26b (a), `gk4-fork.ts`).** anvil 1.7.1 (the installed Foundry, `4072e487`) takes no fork URL from the
+environment: `anvil --help` lists `[env: …]` only for `ANVIL_IP_ADDR`. So each `KEEPER_RPC_URLS` endpoint is passed on
+**anvil's own argv** (`--fork-url`, once per endpoint; anvil balances across them), which `ps` can show on the machine
+running the rehearsal. It is kept out of every log: anvil runs `--silent` with its output discarded, and everything the
+script prints or writes goes through `scrub()`. The script's own argv takes no URL. (Not done, an option: a loopback
+forwarder in the script would keep the URL off anvil's argv too.)
+
+**Tests (local; hosted CI still blocked, AF-28).** At `56a72145`, macOS, Node 24.21.0
+(`/opt/homebrew/opt/node@24`; the shell's default `node` is 26.10.0, outside `engines`, and gave the same counts),
+anvil 1.7.1: typecheck clean; `npm test` **681 tests, 680 pass, 0 fail, 1 skipped** (the real-snapshot import, as
+before), 84 s (run B: 673, 672 pass); `npm run test:a6` 1/1 (233 s); `GK_CRASH_KILLS=100` SIGKILL store test 1/1 (16 s). New
+tests: `test/audit-final-b2.test.ts` (7) and one in `test/handoff-check.test.ts`.
+
+**Found, not fixed (for M).**
+1. Step 3.6 (the full check after deploy) refuses `KEEPER_SEND=1` and any `send.json` switch that is true, as the full
+   mode always has. By the time Portal 9 deploys, the keeper may already send (P6/P7 after the 72 h run; P8 failover
+   on at cutover, AF-25), so the full check cannot run against the live service's config as it stands. It needs a
+   ruling: a sending-host variant of the full mode, or the check run against a SEND=0 copy of the config.
+2. Since AF-26 (run B), `probe.ts` and `finality-probe.ts` show each official endpoint as `[redacted]`: an official URL
+   has no path, so its `safeUrl` form is the whole URL that `registerUrlSecrets` registered, and `scrub()` removes it.
+   Checked locally. The keeper's own log lines that use `safeUrl` for official endpoints are redacted the same way.
+3. The AF-26b allowlist is not applied in `probe.ts`, `finality-probe.ts` or `cutover-compare.ts shadow`; they read
+   `KEEPER_RPC_URLS` (so on Railway the same list the keeper checks), but accept any host when run elsewhere.
+4. Historical evidence still names thirdweb as its source: `test/fixtures/census-2026-10-06.json.gz` (`url`) and
+   `docs/GK-4_PRICE_EVIDENCE.json`. Left as recorded.
+5. The CI `image` job runs only the full mode (its fixture has all five conditions); `--pre-deploy` is covered by the
+   unit and command-line tests, not inside the image.
+6. `--pre-deploy` does not look at the deferred conditions at all, even when `p9.yaml` is already on.
 
 ## Potato checklist (2026-10-06h)
 
