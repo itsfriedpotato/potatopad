@@ -35,12 +35,14 @@ protocol-fee changes on Portal 9 and Portal 8 pools" holds (AF-24), and fails na
 --pre-deploy (AF-24b; HANDOFF step 3, before Portal 9 is deployed): every other check as above, but of the five
 conditions only those that need none of Portal 9's addresses (webhook, p8-source); p9-module-on, p9-deployment and
 p9-monitor are reported by name as "deferred until deploy". It refuses (AF-24c) when p9.yaml's mode is MONITOR or
-CRANK: once the P9 module is on, the deferred conditions must be checked, with --post-deploy.
+CRANK: once the P9 module is on, the deferred conditions must be checked, with --post-deploy. Like --post-deploy
+(AF-86), it does not apply the refusals that require sending to be off, so it also checks a host that already sends
+(step 3.5, before Portal 9 deploys); send.json must still be well formed.
 --post-deploy (AF-24c; HANDOFF step 3.6, after Portal 9 deploys, when the keeper may already be sending): every check
 of the full mode, all five conditions included, but not the refusals that require sending to be off (KEEPER_SEND=1, a
 module's send: true, a send.json switch that is true); send.json must still be well formed.
 It does NOT test what UID 1000 can read (the bootstrap-mode log does; HANDOFF step 0).
-The full mode and --pre-deploy refuse KEEPER_SEND=1 and any send switch that is true, by design. It ignores
+The full mode refuses KEEPER_SEND=1 and any send switch that is true, by design. It ignores
 KEEPER_BOOTSTRAP, so it also runs from a bootstrap-mode shell.
 
 Environment (the service's own):
@@ -52,8 +54,9 @@ Examples:
 
 Exit codes:
   0  one JSON line: {"chainId":5042,"endpoints":N,"modules":[...],"wallets":{...},"send":false}; with --pre-deploy
-     also "mode":"pre-deploy" and "d1":{"webhook":"ok","p8-source":"ok","p9-module-on":"deferred until deploy",…};
-     with --post-deploy "send" is KEEPER_SEND as set, "mode":"post-deploy" and every "d1" condition "ok"
+     "send" is KEEPER_SEND as set, "mode":"pre-deploy" and "d1":{"webhook":"ok","p8-source":"ok",
+     "p9-module-on":"deferred until deploy",…}; with --post-deploy "send" as set, "mode":"post-deploy" and every "d1"
+     condition "ok"
   1  "handoff check failed: <ErrorName>; inspect host config locally" on stderr. Only an
      OperatorConfigError (e.g. the webhook file) adds its message, which names no path, URL or secret.
      Any argument but --pre-deploy or --post-deploy (or --help) is a usage error, exit 1.
@@ -148,8 +151,9 @@ export function checkHandoff(input: NodeJS.ProcessEnv, mode: HandoffMode = "full
   if (mode === "pre-deploy" && (p9Mode === "MONITOR" || p9Mode === "CRANK"))
     throw new OperatorConfigError(`--pre-deploy refused: p9.yaml mode is ${p9Mode}, so the P9 module is on and disclosure D-1's deferred conditions (${D1_DEFERRED_UNTIL_DEPLOY.join(", ")}) must be checked; run handoff-check --post-deploy (AF-24c)`);
   // AF-24c: --post-deploy runs on a host that may already send (P6/P7 after the 72 h run, the P8 failover, AF-25),
-  // so it skips only the refusals that require sending to be off; every other check stands.
-  const sendingOff = mode !== "post-deploy";
+  // so it skips only the refusals that require sending to be off; every other check stands. AF-86 (run B4): so does
+  // --pre-deploy, for the host between step 3.5 (sending on) and Portal 9's deploy; it still refuses P9 on (above).
+  const sendingOff = mode === "full";
   if (sendingOff && cfg.send) throw Error("first host run must use KEEPER_SEND=0");
   const holderEnv = childEnvironment("holder", env);
   if (env.KEEPER_HOLDER_KEYSTORES) loadConfig(holderEnv);

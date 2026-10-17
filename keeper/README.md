@@ -4,9 +4,10 @@ GK-1: workspace, config, logger, SQLite store, RPC pool.
 GK-2: keystore signer, sender lanes, explicit gas, transaction journal, per-action event verification.
 Plan: `outputs/ARGUS_GLOBAL_KEEPER_GK0_PLAN_2026-10-05.md` §3, §5. Run reports: `docs/GK-1_REPORT.md`, `docs/GK-2_REPORT.md`.
 Everything Potato fills in at hand-off: `HANDOFF.md`.
-Current first-host checklist: `docs/POTATO_HOST_HANDOFF_DRAFT.md`. Before a SEND=0 host start,
-run `node scripts/handoff-check.ts` with the service's actual environment; it validates local
-configuration and mounted-file presence without RPC, key reads, or writes.
+Current first-host checklist: `docs/POTATO_HOST_HANDOFF_DRAFT.md`. Before a host start, run
+`node scripts/handoff-check.ts --pre-deploy` (before Portal 9 deploys; since AF-24b) or `--post-deploy` (after;
+AF-24c) with the service's actual environment; it validates local configuration and mounted-file presence without
+RPC, key reads, or writes (`HANDOFF.md` step 3).
 
 Node 24 LTS (≥ 24.11; built-in TypeScript type stripping, no build step; `node:sqlite` without an
 ExperimentalWarning, measured on 24.21.0). Same line as `contracts-ark/tools/keeper/service`.
