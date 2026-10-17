@@ -1,7 +1,8 @@
 /** P9 audit final, run B5 (AF-86: last fixes on portal9/audit-final-1-keeper at 594e6212). */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
@@ -11,6 +12,8 @@ import { parse } from 'yaml';
 import { Store } from '../src/core/store/index.ts';
 import { nullLogger } from '../src/core/log/index.ts';
 import { raiseAlert, resolveAlert } from '../src/core/alerts/index.ts';
+import { Anvil } from './fakes/anvil.ts';
+import { liveAnvilHomes } from '../soak/lib/anvil-home.ts';
 import { recordP8Pass, p8CutoverReadiness, p8LanesSettling } from '../src/modules/p8/operations.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -135,4 +138,18 @@ test('AF-86 (AF-26b): verify-census prints an uncaught error as its scrubbed mes
     assert.equal(r.code, 1);
     assert.equal(r.stderr, 'fetch failed\n');
     assert.ok(!(r.stdout + r.stderr).includes('SECRETKEY'));
+});
+
+// ---------------------------------------------------------------- AF-86 item 6: a failed anvil spawn removes its HOME
+
+test('AF-86: a failed anvil spawn removes its temporary HOME at once, not only at process exit', async () => {
+    const before = new Set(liveAnvilHomes()), seen: string[] = [];
+    const empty = mkdtempSync(join(tmpdir(), 'keeper-b5-no-anvil-')), path = process.env.PATH;
+    const watch = setInterval(() => { for (const h of liveAnvilHomes()) if (!before.has(h) && !seen.includes(h)) seen.push(h); }, 1);
+    process.env.PATH = empty; // no anvil on PATH: every spawn fails
+    try {
+        await assert.rejects(Anvil.start(), /anvil did not start/);
+    } finally { process.env.PATH = path; clearInterval(watch); rmSync(empty, { recursive: true, force: true }); }
+    assert.deepEqual(liveAnvilHomes().filter(h => !before.has(h)), [], 'no HOME left registered');
+    for (const h of seen) assert.equal(existsSync(h), false, `${h} removed`);
 });
