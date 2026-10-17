@@ -164,6 +164,8 @@ try {
     }
     let wallets: WalletSnapshot[] = ops.wallets.map(w => ({ ...w, balanceWei: null, balanceUsd: null, floorWei: String(effectiveFloor(w)) }));
     let balancesAt = 0, launchIndex = 0, p8Index = 0, p9Pass = 0;
+    // AF-86: the crank wallets whose wallet-low, wallet-underfunded or module-gated alert blocks the AF-25 preflight.
+    const crankWallets = ops.wallets.filter(w => w.role === "crank").map(w => w.address);
     const refreshBalances = async () => {
         wallets = await Promise.all(ops.wallets.map(async (w) => {
             try {
@@ -256,17 +258,22 @@ try {
                 const closed = !registry.complete ? "the Portal 8 registry census is not complete" : !p8LiveGate(p8.config)
                     ? "the P8 live gate is closed: p8.yaml mode CRANK, send true, failover enabled with teamDecision and floors, KEEPER_SEND=1, params unchanged since start"
                     : control.closedReason("p8");
-                if (closed) { recordP8Pass(store, { live: false, reason: closed, launches: launches.length, planned: false }); return; }
-                if (!launches.length) { recordP8Pass(store, { live: true, launches: 0, planned: false }); return; }
+                if (closed) { recordP8Pass(store, { live: false, reason: closed, launches: launches.length, planned: false, crankWallets }); return; }
+                if (!launches.length) { recordP8Pass(store, { live: true, launches: 0, planned: false, crankWallets }); return; }
                 const lane = idle();
-                if (!lane) { recordP8Pass(store, { live: true, launches: launches.length, planned: false }); return; }
+                // AF-86: a tick with no lane able to send restarts the pass.
+                if (!lane) { recordP8Pass(store, { live: true, launches: launches.length, planned: false, stall: "no-idle-lane", crankWallets }); return; }
                 const launch = launches[p8Index++ % launches.length]!;
                 const plan = await p8.plan(launch, lane.wallet, block, "CRANK", true, "crank");
-                recordP8Pass(store, { live: true, launches: launches.length, planned: true });
-                for (const action of plan.actions) {
-                    const result = await lane.submit(action);
-                    if (result.status === "submitted" || result.status === "journaled-unsent") break;
-                    if (result.status === "refused" && result.reason === "underfunded") { defer(lane.wallet); break; }
+                let underfunded = false;
+                try {
+                    for (const action of plan.actions) {
+                        const result = await lane.submit(action);
+                        if (result.status === "submitted" || result.status === "journaled-unsent") break;
+                        if (result.status === "refused" && result.reason === "underfunded") { defer(lane.wallet); underfunded = true; break; }
+                    }
+                } finally {
+                    recordP8Pass(store, { live: true, launches: launches.length, planned: true, ...(underfunded ? { stall: "underfunded" as const } : {}), crankWallets });
                 }
             },
         } : {}),

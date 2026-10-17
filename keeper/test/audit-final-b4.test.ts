@@ -6,6 +6,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { Store } from '../src/core/store/index.ts';
+import { nullLogger } from '../src/core/log/index.ts';
+import { raiseAlert, resolveAlert } from '../src/core/alerts/index.ts';
+import { recordP8Pass, p8CutoverReadiness, P8_PASS_STALE_MS } from '../src/modules/p8/operations.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const dir = (tag: string) => mkdtempSync(join(tmpdir(), `keeper-b4-${tag}-`));
@@ -47,4 +51,56 @@ test('AF-86 (AF-26b): gk4-fork gives anvil one bare official endpoint and refuse
         assert.match(mixed.stderr, /anvil did not start/);
         assert.ok(!(mixed.stdout + mixed.stderr).includes('SECRETKEY'));
     } finally { rmSync(empty, { recursive: true, force: true }); }
+});
+
+// ---------------------------------------------------------------- AF-86 item 2 (AF-25): the cutover preflight
+
+test('AF-86 (AF-25): a stalled tick restarts the pass, a stale plan or a crank wallet that cannot send blocks "stoppable"', () => {
+    const store = Store.open(':memory:'), t = 5_000_000, CRANK = '0x' + 'C'.repeat(40), HOLDER = '0x' + 'd'.repeat(40);
+    const live = (at: number, extra: Partial<Parameters<typeof recordP8Pass>[1]> = {}) =>
+        recordP8Pass(store, { live: true, launches: 2, planned: true, crankWallets: [CRANK], ...extra }, at);
+    try {
+        live(t); live(t + 1);
+        assert.equal(p8CutoverReadiness(store, t + 1).oldKeeperStoppable, true);
+        // No idle lane: the streak restarts (it used to neither count nor reset).
+        live(t + 2, { planned: false, stall: 'no-idle-lane' });
+        let r = p8CutoverReadiness(store, t + 2);
+        assert.equal(r.oldKeeperStoppable, false);
+        assert.match(r.reasons.join(' '), /0 of 2 .*no idle crank lane/);
+        live(t + 3); live(t + 4);
+        assert.equal(p8CutoverReadiness(store, t + 4).oldKeeperStoppable, true);
+        // An underfunded refusal: planned, but nothing could go out; restarts too.
+        live(t + 5, { stall: 'underfunded' });
+        r = p8CutoverReadiness(store, t + 5);
+        assert.match(r.reasons.join(' '), /0 of 2 .*refused as underfunded/);
+        assert.equal(r.p8!.lastPlannedAt, t + 4, 'a stalled tick is not a plan');
+        live(t + 6); live(t + 7);
+        assert.equal(p8CutoverReadiness(store, t + 7).oldKeeperStoppable, true);
+        // Fresh ticks but no plan for longer than P8_PASS_STALE_MS (every tick since found no idle lane, say).
+        const late = t + 7 + P8_PASS_STALE_MS + 1;
+        recordP8Pass(store, { live: true, launches: 2, planned: false, crankWallets: [CRANK] }, late);
+        r = p8CutoverReadiness(store, late);
+        assert.equal(r.oldKeeperStoppable, false);
+        assert.match(r.reasons.join(' '), /last Portal 8 launch was planned 120 s ago: no P8 transaction can go out/);
+        live(late + 1); live(late + 2);
+        assert.equal(p8CutoverReadiness(store, late + 2).oldKeeperStoppable, true);
+        // A crank wallet that cannot send: each of the three alerts blocks; a holder wallet's does not.
+        for (const key of [`wallet-low:${CRANK}`, `wallet-underfunded:${CRANK}`, `module-gated:5042:${CRANK.toLowerCase()}:4`]) {
+            raiseAlert(store, nullLogger, key, 'warn', { module: 'p6p7' }, late + 2);
+            r = p8CutoverReadiness(store, late + 2);
+            assert.equal(r.oldKeeperStoppable, false, key);
+            assert.deepEqual(r.crankWalletAlerts, [key]);
+            assert.match(r.reasons.join(' '), /a crank wallet cannot send/);
+            resolveAlert(store, key, late + 2);
+        }
+        raiseAlert(store, nullLogger, `wallet-low:${HOLDER}`, 'warn', {}, late + 2);
+        assert.equal(p8CutoverReadiness(store, late + 2).oldKeeperStoppable, true);
+    } finally { store.close(); }
+});
+
+test('AF-86 (AF-25): the crank records a stall on no idle lane and on an underfunded refusal', () => {
+    const source = readFileSync(join(root, 'src', 'processes', 'crank.ts'), 'utf8');
+    assert.match(source, /if \(!lane\) \{ recordP8Pass\(store, \{ [^}]*stall: "no-idle-lane", crankWallets \}\); return; \}/);
+    assert.match(source, /underfunded \? \{ stall: "underfunded" as const \}/);
+    assert.match(source, /const crankWallets = ops\.wallets\.filter\(w => w\.role === "crank"\)/);
 });

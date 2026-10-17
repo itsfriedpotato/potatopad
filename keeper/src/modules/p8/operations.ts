@@ -40,26 +40,39 @@ export function p8Snapshot(runtime: P8Runtime, now = Date.now()): PortalSnapshot
  * params unchanged since start; and send.json `p8`) with the launch registry complete. A tick that planned a launch
  * with the gate open adds one to `streak`; any closed tick resets it. One launch is planned per tick in rotation, so
  * `streak >= launches` means every known Portal 8 launch was planned once in a row with the gate open: a full pass.
+ * AF-86 (run B4): a live tick that could not send also resets it (`stall`: no idle crank lane, or a send refused as
+ * underfunded), so a full pass means every launch was planned with a lane able to send; `lastPlannedAt` is the last
+ * tick that planned, and `crankWallets` the operations.json crank wallets, for the preflight's wallet alerts.
  */
 export const P8_PASS_KEY = 'p8:cutover-pass';
-export interface P8PassRecord { at: number; live: boolean; reason: string | null; launches: number; streak: number; liveSince: number | null }
-export function recordP8Pass(store: Store, tick: { live: boolean; reason?: string; launches: number; planned: boolean }, now = Date.now()): P8PassRecord {
+export type P8Stall = 'no-idle-lane' | 'underfunded';
+export interface P8PassRecord { at: number; live: boolean; reason: string | null; launches: number; streak: number; liveSince: number | null;
+    lastPlannedAt: number | null; stall: P8Stall | null; crankWallets: string[] }
+export function recordP8Pass(store: Store, tick: { live: boolean; reason?: string; launches: number; planned: boolean; stall?: P8Stall; crankWallets?: readonly string[] }, now = Date.now()): P8PassRecord {
     const prev = getRuntime<P8PassRecord>(store, P8_PASS_KEY);
     const keep = tick.live && prev?.live === true;
+    const planned = tick.planned && !tick.stall;
+    const common = { at: now, launches: tick.launches, lastPlannedAt: planned ? now : prev?.lastPlannedAt ?? null, stall: tick.stall ?? null,
+        crankWallets: [...(tick.crankWallets ?? prev?.crankWallets ?? [])].map(w => w.toLowerCase()) };
     const record: P8PassRecord = tick.live
-        ? { at: now, live: true, reason: null, launches: tick.launches, streak: (keep ? prev!.streak : 0) + (tick.planned ? 1 : 0), liveSince: keep ? prev!.liveSince : now }
-        : { at: now, live: false, reason: tick.reason ?? 'the P8 gate is closed', launches: tick.launches, streak: 0, liveSince: null };
+        ? { ...common, live: true, reason: null, streak: tick.stall ? 0 : (keep ? prev!.streak : 0) + (planned ? 1 : 0), liveSince: keep ? prev!.liveSince : now }
+        : { ...common, live: false, reason: tick.reason ?? 'the P8 gate is closed', streak: 0, liveSince: null };
     setRuntime(store, P8_PASS_KEY, record, now);
     return record;
 }
 /** The P8 record is evidence only while the crank is writing it (its progress markers go stale after the same 120 s). */
 export const P8_PASS_STALE_MS = 120_000;
+/** AF-86: the wallet alerts that mean a crank wallet cannot send (`<prefix><address>`, or module-gated's `<chain>:<wallet>:<nonce>`). */
+const crankWalletOf = (key: string): string | null => key.startsWith('module-gated:') ? key.split(':')[2] ?? null
+    : key.startsWith('wallet-low:') || key.startsWith('wallet-underfunded:') ? key.slice(key.indexOf(':') + 1) : null;
 /**
  * AF-25: the cutover preflight. The old keeper is stoppable only when the new keeper's latest P8 record is fresh, live,
  * and covers a full pass, and no `module-gated` alert is firing for a P8 nonce (a P8 transaction waiting behind a
- * closed gate is not live). Read-only: reads keeper_runtime and alerts.
+ * closed gate is not live). AF-86: also a launch planned within P8_PASS_STALE_MS, and no wallet-low, wallet-underfunded
+ * or module-gated alert firing for a crank wallet (a crank wallet that cannot send is not a live failover).
+ * Read-only: reads keeper_runtime and alerts.
  */
-export function p8CutoverReadiness(store: Store, now = Date.now()): { oldKeeperStoppable: boolean; reasons: string[]; p8: P8PassRecord | null; gatedP8Nonces: string[] } {
+export function p8CutoverReadiness(store: Store, now = Date.now()): { oldKeeperStoppable: boolean; reasons: string[]; p8: P8PassRecord | null; gatedP8Nonces: string[]; crankWalletAlerts: string[] } {
     const p8 = getRuntime<P8PassRecord>(store, P8_PASS_KEY) ?? null;
     const reasons: string[] = [];
     if (!p8) reasons.push('the new keeper has not recorded a Portal 8 pass: run it with p8.yaml mode CRANK, send true, failover enabled (teamDecision, floors), send.json p8 true and KEEPER_SEND=1');
@@ -67,10 +80,18 @@ export function p8CutoverReadiness(store: Store, now = Date.now()): { oldKeeperS
         if (now - p8.at > P8_PASS_STALE_MS) reasons.push(`the last Portal 8 record is ${Math.round((now - p8.at) / 1000)} s old: the new keeper's P8 job is not running`);
         if (!p8.live) reasons.push(`the Portal 8 module is not live: ${p8.reason}`);
         else if (p8.launches === 0) reasons.push('no Portal 8 launch is known yet: the registry census has not found any');
-        else if (p8.streak < p8.launches) reasons.push(`not a full pass yet: ${p8.streak} of ${p8.launches} Portal 8 launches planned with the gate open in a row`);
+        else if (p8.streak < p8.launches) reasons.push(`not a full pass yet: ${p8.streak} of ${p8.launches} Portal 8 launches planned with the gate open in a row` +
+            (p8.stall ? ` (the last tick could not send: ${p8.stall === 'underfunded' ? 'a send was refused as underfunded' : 'no idle crank lane'})` : ''));
+        if (p8.live && p8.launches > 0 && (p8.lastPlannedAt == null || now - p8.lastPlannedAt > P8_PASS_STALE_MS))
+            reasons.push(p8.lastPlannedAt == null ? 'no Portal 8 launch has been planned yet'
+                : `the last Portal 8 launch was planned ${Math.round((now - p8.lastPlannedAt) / 1000)} s ago: no P8 transaction can go out`);
     }
     const gatedP8Nonces = store.db.all<{ key: string; payload: string }>("SELECT key,payload FROM alerts WHERE key LIKE 'module-gated:%' AND state='firing'")
         .filter(r => { try { return JSON.parse(r.payload).module === 'p8'; } catch { return false; } }).map(r => r.key);
     if (gatedP8Nonces.length) reasons.push(`a Portal 8 nonce is module-gated (${gatedP8Nonces.join(', ')}): the P8 module is not live`);
-    return { oldKeeperStoppable: reasons.length === 0, reasons, p8, gatedP8Nonces };
+    const crank = new Set(p8?.crankWallets ?? []);
+    const crankWalletAlerts = store.db.all<{ key: string }>("SELECT key FROM alerts WHERE (key LIKE 'wallet-low:%' OR key LIKE 'wallet-underfunded:%' OR key LIKE 'module-gated:%') AND state='firing' ORDER BY key")
+        .map(r => r.key).filter(k => crank.has((crankWalletOf(k) ?? '').toLowerCase()));
+    if (crankWalletAlerts.length) reasons.push(`a crank wallet cannot send (${crankWalletAlerts.join(', ')}): no P8 transaction can go out from it`);
+    return { oldKeeperStoppable: reasons.length === 0, reasons, p8, gatedP8Nonces, crankWalletAlerts };
 }

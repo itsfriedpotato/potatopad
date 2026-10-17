@@ -137,7 +137,8 @@ test('AF-25: the old keeper is stoppable only after the P8 failover crank is liv
         assert.match(p8CutoverReadiness(store, t).reasons.join(' '), /not live: the P8 live gate is closed/);
         // Three known launches, planned one per tick with the gate open.
         recordP8Pass(store, { live: true, launches: 3, planned: true }, t + 1);
-        recordP8Pass(store, { live: true, launches: 3, planned: false }, t + 2); // no idle lane: neither counts nor resets
+        recordP8Pass(store, { live: true, launches: 3, planned: false, stall: 'no-idle-lane' }, t + 2); // AF-86 (run B4): resets
+        recordP8Pass(store, { live: true, launches: 3, planned: true }, t + 3);
         recordP8Pass(store, { live: true, launches: 3, planned: true }, t + 3);
         assert.match(p8CutoverReadiness(store, t + 3).reasons.join(' '), /2 of 3/);
         // A closed tick part-way restarts the pass.
