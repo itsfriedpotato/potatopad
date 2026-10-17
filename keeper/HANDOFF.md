@@ -276,6 +276,51 @@ tests: `test/audit-final-b2.test.ts` (7) and one in `test/handoff-check.test.ts`
    unit and command-line tests, not inside the image.
 6. `--pre-deploy` does not look at the deferred conditions at all, even when `p9.yaml` is already on.
 
+## Run B3 (2026-10-17)
+
+Keeper follow-up to run B2 on `portal9/audit-final-1-keeper`, from `552fc3ef`, under the dev team's rulings of
+2026-10-17 (M informed) on run B2's findings (AF-24c, AF-26c). Commits prefixed `Keeper audit-final:`, not pushed. Same
+rules as runs B and B2: keeper only, official Arc endpoints only, bond refresh stays **OFF** (no default changed), no
+addresses invented (synthetic ones and `paid-node.example.com` in tests). The thirdweb-sourced evidence
+(`test/fixtures/census-2026-10-06.json.gz`, `docs/GK-4_PRICE_EVIDENCE.json`) is left as recorded.
+
+| Item | Commit | Change |
+|---|---|---|
+| AF-24c | `738fc15a` | `handoff-check.ts --post-deploy`: every check of the full mode, all five D-1 conditions included, without the refusals that require sending to be off (`KEEPER_SEND=1`, a module's `send: true`, a `send.json` switch that is true); `send.json` must still be well formed (booleans, known modules). Its line has `send` as set, `"mode":"post-deploy"` and every `d1` condition `"ok"`. `--pre-deploy` now exits 1 with `OperatorConfigError: --pre-deploy refused: p9.yaml mode is MONITOR, …; run handoff-check --post-deploy (AF-24c)` (or `CRANK`). Step 3.6 uses `--post-deploy`; steps 3.1, 3.2 and the two alert-catalogue rows that said a sending config cannot be pre-checked follow. The full mode is unchanged. |
+| AF-26c (a), (b) | `e5955943` | (a) `probe.ts`, `finality-probe.ts` and `cutover-compare.ts shadow` take `KEEPER_RPC_URLS` through `scripts/rpc-env.ts` `allowedRpcUrls` (shared with B2's evidence scripts): every host official, in `rpc.paidNodeHosts` (from `KEEPER_OPERATIONS_FILE` when set) or a loopback IP literal, refused before any request; `--first` does not skip the endpoints it leaves out. `shadow` now also registers its URLs as secrets (it did not before). (b) `registerUrlSecrets` skips a **bare official endpoint** (https, `rpc.mainnet.arc.io` or `rpc.drpc.mainnet.arc.io`, no port, user, path, query or fragment; `isBareOfficialRpcUrl`), so it prints as `https://rpc.mainnet.arc.io` in the probes and in the keeper's own logs (pool labels, `rpc probe` lines, `/status`) instead of `[redacted]`. Every other URL is registered as before: a paid-node URL and any URL with a path or key stay scrubbed. |
+| AF-26c (c) | `12da2158` | CI `image` job: the fixture gains `modules-pre-deploy/` (`p6p7.yaml`, `p8.yaml`, no `p9.yaml`); `--pre-deploy` against it must print the pre-deploy line, and against the fixture itself (`p9.yaml` `MONITOR`) must be refused with the AF-24c message. |
+
+**No new config keys or environment variables.** New CLI mode: `handoff-check.ts --post-deploy`. Changed:
+`--pre-deploy` refuses with the P9 module on; the usage line is `usage: node scripts/handoff-check.ts [--pre-deploy |
+--post-deploy]`.
+
+**Tests (local; hosted CI still blocked, AF-28).** At `12da2158`, macOS, Node 24.21.0 (`/opt/homebrew/opt/node@24`),
+anvil 1.7.1: typecheck clean; `npm test` **689 tests, 688 pass, 0 fail, 1 skipped** (the real-snapshot import, as
+before), 84 s (run B2: 681, 680 pass); `npm run test:a6` 1/1 (230 s); `GK_CRASH_KILLS=100` SIGKILL store test 1/1
+(18 s). New tests: two in `test/handoff-check.test.ts` (AF-24c) and `test/audit-final-b3.test.ts` (6, AF-26c). The
+`image` job was not run (no Docker here): the "Write a synthetic SEND=0 host config" and "Run the offline
+handoff-check" steps were extracted from `keeper.yml` and replayed with `node` in place of `docker run` (the `/config`
+paths mapped to the fixture directory); all four assertions held, including the two new ones.
+
+**Found, not fixed (for M).**
+1. Between step 3.5 (sending on) and Portal 9's deploy no mode of `handoff-check` accepts the live config: the full mode
+   and `--pre-deploy` refuse sending, and `--post-deploy` needs all five D-1 conditions, three of which need Portal 9.
+2. A sending service always starts the holder (`src/processes/service.ts:57`), which refuses `KEEPER_SEND=1` without
+   `KEEPER_HOLDER_KEYSTORES` (`src/core/supervisor/environment.ts:38`); so `--post-deploy` refuses a sending host
+   without holder keystores and their password file. Step 3.5's list of what sending needs does not name them.
+3. Paid-node hosts: a paid URL with a path (QuickNode's form) still prints as `https://<host>/…` (host visible, key
+   scrubbed), as before, and B2's `endpointLabel` prints `endpoint[i] <host>`. A paid URL with no path stays
+   `[redacted]` whole. If the ruling's "paid-node hosts stay scrubbed" means the host name itself, that is not done.
+4. `cutover-compare.ts` writes its report and its failure message without `scrub()` (its logger scrubs; the probes
+   scrub their output). `RpcPool` errors do not echo URLs, so no leak is known.
+5. `allowedRpcUrls` (and B2's `scriptRpcUrls`) print the operations-file error as is: a missing
+   `KEEPER_OPERATIONS_FILE` prints `ENOENT: … open '<path>'` (checked locally). Not a secret, but unlike
+   `handoff-check` it names the path.
+6. Alert catalogue "Restore" step (5) runs `handoff-check.ts` in the full mode, which fails on the three P9
+   conditions before Portal 9 deploys (since AF-24). `README.md` (line 8) still names the full mode for the
+   pre-start check; since AF-24b that is `--pre-deploy`. §C's table (2026-10-06h) records the full mode's old output
+   as it was.
+
 ## Potato checklist (2026-10-06h)
 
 > **Cutover from the old keeper: [`docs/CUTOVER_RUNBOOK.md`](docs/CUTOVER_RUNBOOK.md)** (2026-10-07). It starts
