@@ -14,7 +14,9 @@
   - **AF-13:** no RPC URL on any command line. Set the URLs once in the shell's environment (§3, "Shell setup") and
     pass `--rpc-url arc` (and `arc2` for the second RPC); `ARC_RPC_URL` must be on an official Arc host or the host
     pinned in `rpc.paidNodeHosts` (§1 row 8).
-  - **AF-10:** the USDC canary buys (12.5) and the canary cranks (12.7) run from the keeper's driver, not forge.
+  - **AF-10:** the USDC canary buys (12.5) and the canary cranks (12.7) do not run from forge. **AF-18 (M,
+    2026-10-17; run A2):** the USDC canary buys run from `tools/portal9-broadcast canary-trade-usdc` (cast against the
+    real node); the canary cranks from the keeper's driver.
   - **AF-11 / AF-91:** a freshness extension (§3.2) for a deploy that runs past 170,000 blocks, and bounds on every
     re-measured value (`tools/deploy-config/remeasure.py`).
   - **AF-12:** §6.3's canary recovery rewritten against the current ABI (Safe nonces 3–11), with the dev-lock case.
@@ -62,7 +64,7 @@
 | Stage B | `script/DeployPortal9Portal.s.sol`, `Portal9PortalStage.sol` | The Portal from the linked build, the one-shot setters, `portal.wire` | R17 |
 | Safe bundles | `script/Portal9SafeBundle.s.sol`, `script/CanaryPortal9.s.sol` (`CanaryPortal9SafeBundles`) | Transaction Builder JSON + `.md` notes, checksummed | R17, R17c, R17d |
 | Checker | `script/CheckPortal9.s.sol`, `CheckPortal9Portal.s.sol` | Read-only; both builds | IA3-006 |
-| Canary scripts | `CanaryPortal9Trade`, `CanaryPortal9Status`, `CanaryPortal9Crank`, `CanaryPortal9Claim` | Trader buys (**AF-10:** on Arc only the canaries whose buy moves no Arc USDC; the rest are listed `PORTAL9_CANARY_KEEPER_BUY`), convergence, cranks (**AF-10: rehearsal only**; on Arc the keeper's driver), fallback claim | R17c/d |
+| Canary scripts | `CanaryPortal9Trade`, `CanaryPortal9Status`, `CanaryPortal9Crank`, `CanaryPortal9Claim` | Trader buys (**AF-10:** on Arc only the canaries whose buy moves no Arc USDC; the rest are listed `PORTAL9_CANARY_KEEPER_BUY` and bought by `tools/portal9-broadcast canary-trade-usdc`, AF-18), convergence, cranks (**AF-10: rehearsal only**; on Arc the keeper's driver), fallback claim | R17c/d |
 | **Freshness and bounds (AF-11, AF-91)** | `tools/deploy-config/remeasure.py` | `freshness` (the measurement's age at the head), `diff` (what a re-measure changed, with each pinned value's band), `approve` (M's approval: the sha256, the pinned values and the previous approval), `check` | `test_remeasure.py` |
 | Event scan | `tools/portal9-eventscan/eventscan.py` | Read-only log replay; `--stage configured` / `final` | P7-EVENTSCAN, IA-M2 |
 | Rehearsal | `tools/portal9-rehearsal` | The whole path on a loopback anvil fork, canonical Safe 1.4.1, impersonated owners | R18, GK15 (`R18_GK15_LOCAL_REHEARSAL_2026-10-06.md`) |
@@ -185,7 +187,8 @@ This rule overrides §4 and §5.3 of the deploy-scripts report where they differ
   - stage A, simulate then broadcast (step 4), only after `safe-creation` printed `Safe creation verified` in the same
     step;
   - stage B, simulate then broadcast (step 5), straight after stage A;
-  - `CanaryPortal9Trade` (12.5; on Arc it buys only the canaries whose buy moves no Arc USDC, AF-10) and the read-only
+  - `CanaryPortal9Trade` (12.5; on Arc it buys only the canaries whose buy moves no Arc USDC, AF-10; the other three
+    through `tools/portal9-broadcast canary-trade-usdc`, cast, AF-18) and the read-only
     `CanaryPortal9Status` (12.6, 12.10, §6.1), only after `bundle --rpc-url arc --safe-nonce 3` (12.2) and the Safe
     steps 12.3–12.4. **`CanaryPortal9Crank` is rehearsal-only since AF-10** (it refuses a production config): 12.7
     runs from the keeper's driver;
@@ -225,7 +228,7 @@ This rule overrides §4 and §5.3 of the deploy-scripts report where they differ
 | 12.2 | M | `tools/portal9-deploy bundle --rpc-url arc --safe-nonce 3` (read-only) | — | 3 | 11 canary files + `.md` written (9 launches, fund, claims; Tooling D1 I2). **v2.30:** the EURC file's `launch` carries the opening buy to the Safe, `DevLock(5,000, 1 day, 1 day, 7)` and `minTokensOut` = the dry run's full output less 1%; its `.md` describes the lock |
 | 12.3 | Safe | Canary USDC, EURC, cirBTC, XAUM, WETH, ARGUS, GBPA, bUSDC-EURC, bUSDC-ARGUS (this order: admitted quotes in `quoteOrder`, then baskets; all seven quotes since Tooling D1 I2). **v2.30:** the EURC batch approves `maxSeedQuote + openingBuyQuote`; its launch locks half of the opening buy in the vesting vault for the Safe and sends half to the Safe | 3…11 | 12 | after each: `launchesPaused()` = `true`; `allowance(Safe, Portal)` = 0 |
 | 12.4 | Safe | `portal9-safe-bundle-canary-fund.json` (7 transfers to the trader) | 12 | 13 | the trader received exactly the batch's amounts |
-| 12.5 | trader | **Ruled (AF-10, `R2 J4`, M 2026-10-15: fix): the USDC canary buys run from the keeper's driver, not forge.** Forge simulates every broadcast call first (DEPLOY-10's gas dry run), and revm cannot run Arc USDC's 0x1800 precompile, so any buy that moves Arc USDC cannot broadcast from forge on mainnet. **(a) forge:** `tools/portal9-broadcast canary-trade --rpc-url arc --sender <canaryTrader> <wallet> --safe-nonce 13` (`CanaryPortal9Trade`) × 8 rounds, one block apart, each buy's minimum out its quote less 1% (DEPLOY-11): it buys the 6 canaries whose buy moves no Arc USDC (EURC, cirBTC, XAUM, WETH, ARGUS, GBPA) and prints `PORTAL9_CANARY_KEEPER_BUY <name> <token>` for the 3 that do (USDC, and bUSDC-EURC / bUSDC-ARGUS, whose basket mint moves USDC). **(b) the keeper's driver** buys those 3, 8 rounds, from `addresses.canaryTrader`, each with its quote less 1% as the minimum (the driver quotes on the node, which runs the precompile). **The driver's canary-buy command is on the keeper branch; it is not built yet** (P9 audit final run A, 2026-10-16: the keeper rows did not include it; listed for M). Until it exists, **by hand** is the fallback: §6.1 B's `cast` recipe in the buy direction (the Universal Router's exact fill read with an impossible minimum, then the send with a 1% bound; a basket canary mints first: `approve` each constituent to the basket and `mint(units, trader)`), signed with the trader's own wallet flag, `--rpc-url arc` | — | 13 | (a) each round broadcasts 6 buys and lists the 3 others; (b) each of the 3 launches gets 8 buys, every receipt status 1 |
+| 12.5 | trader | **Ruled (AF-10, `R2 J4`, M 2026-10-15: fix; AF-18, M 2026-10-17: the cast tool): the USDC canary buys do not run from forge.** Forge simulates every broadcast call first (DEPLOY-10's gas dry run), and revm cannot run Arc USDC's 0x1800 precompile, so any buy that moves Arc USDC cannot broadcast from forge on mainnet. **(a) forge:** `tools/portal9-broadcast canary-trade --rpc-url arc --sender <canaryTrader> <wallet> --safe-nonce 13` (`CanaryPortal9Trade`) × 8 rounds, one block apart, each buy's minimum out its quote less 1% (DEPLOY-11): it buys the 6 canaries whose buy moves no Arc USDC (EURC, cirBTC, XAUM, WETH, ARGUS, GBPA) and prints `PORTAL9_CANARY_KEEPER_BUY <name> <token>` for the 3 that do (USDC, and bUSDC-EURC / bUSDC-ARGUS, whose basket mint moves USDC). **(b) cast (AF-18):** `tools/portal9-broadcast canary-trade-usdc --rpc-url arc --sender <canaryTrader> <wallet>` buys exactly those 3 with `cast` against the node (which runs the precompile): the same 8 rounds, one block apart (it waits for a new block between rounds), the same $50 buy at the live `priceUsd`, the same minimum out (the Universal Router's exact fill, read with an impossible minimum as `V4TooLittleReceived`, less 1%, never zero), the same wallet rule (DEPLOY-13), the approved-config hash (DEPLOY-15) and every gate of (a), `--rpc-url arc` on every cast command line, each send's gas limit `cast estimate` × 130% + 25,000. A basket canary mints first (each constituent approved to the basket, `mint(units, trader)`). Run (a)'s first round first: its `PORTAL9_CANARY_KEEPER_BUY` tokens must equal (b)'s `canary-trade-usdc:` line. `--simulate` prints the plan and sends nothing. On a stop it prints `STOP in round R at NAME` and the resume command (`--start-round R --start-at NAME`): read the error first; the buys before it stand | — | 13 | (a) each round broadcasts 6 buys and lists the 3 others; (b) 24 lines `PORTAL9_CANARY_USDC_BUY <round> <name> <token> … tx <hash> block <n>`, then `24 buys, every receipt status 1`; each round's blocks above the last round's |
 | 12.6 | anyone | `CanaryPortal9Status` until `PORTAL9_CANARY_CONVERGED 9/9` | — | 13 | every `PORTAL9_CANARY_TOKEN` line shows the Safe twice; **v2.30:** exactly one `PORTAL9_CANARY_DEVLOCK <name> <token> <id> <amount> <released> <firstUnlock>` line, the EURC canary's (the script checks that the launch block holds exactly one lock of that token for the Safe **deposited by the Portal**, with the canary's schedule from the launch: audit round 2 R2-T-2), then `PORTAL9_CANARY_OTHER_LOCKS EURC <n>`: other locks of the token for the Safe, by third parties (the vault is permissionless), ignored; record the id, and record `n` if it is not 0 |
 | 12.7 | keeper | **AF-10 (`R2 J4`; as in every rehearsal since (ag), §9): the keeper's driver cranks the 9 canary launches** (the production keeper, `addresses.keeper`, its Portal 9 module in `CRANK` with sending on, configured with the deployment from the predicted file); the keeper is **not** stopped, and the forge `canary-crank` is refused (`tools/portal9-broadcast`, and `CanaryPortal9Crank` itself on a production config). Wait for the keeper's per-duty proof of every launch (`crankBuy` and `crankLiquidity` each 9 / 9, every send proved; the keeper's `/status` and journal) | — | 13 | the keeper's journal: 9 / 9 launches cranked, every send proved, status 1 |
 | 12.8 | Safe | `portal9-safe-bundle-canary-claims.json` (9 `claimCreator`) | 13 | 14 | the Safe's quote balances rose |
@@ -267,8 +270,9 @@ signs outside the bundles cannot go below 150,000 (the contract refuses it); any
 
 Every transaction a key sends (stage A and B by the deploy key, the canary trades, cranks and claims) goes through
 **`tools/portal9-broadcast <step>`** (`stage-a`, `stage-b`, `canary-trade`, `canary-claim`; `canary-crank` is refused
-since AF-10), never a
-hand-typed `forge script --broadcast`. It runs the same checks as `tools/portal9-deploy` first, then forge:
+since AF-10; `canary-trade-usdc` since AF-18), never a
+hand-typed `forge script --broadcast` or `cast send`. It runs the same checks as `tools/portal9-deploy` first, then forge
+(`canary-trade-usdc`: then `cast`, rules 1–5 and 7 below as written, rule 3 as `cast estimate` × 130% + 25,000):
 
 1. **Hardware wallet or keystore only (DEPLOY-13).** Exactly one of `--ledger`, `--trezor` or `--account <keystore>`.
    There is no private-key flag, and it refuses while any `*PRIVATE_KEY*` / `*MNEMONIC*` variable is set.
@@ -462,7 +466,7 @@ arguments are not measured; `prewire` and `check` re-derive the predictions and 
   execution, the whole Safe transaction reverts and nothing changes (no nonce used): regenerate (step 12.2) and re-sign **only if `nonce()` is still 3 (so no canary has launched)**. After a canary has
   launched, 12.2 refuses: follow §6.3 (re-execute, or rebuild that one batch at the current price; the rebuild is
   confirmed by M, 2026-10-07 (p), as a tool-first exception: no go from M needed first), which also says when to stop and tell M.
-- Then trades (12.5; AF-10: the USDC-moving buys from the keeper's driver), convergence (12.6), keeper cranks (12.7,
+- Then trades (12.5; AF-18: the USDC-moving buys from `canary-trade-usdc`), convergence (12.6), keeper cranks (12.7,
   the keeper's driver, AF-10), the Safe's claims (12.8), CTO / recovery dry-runs
   (12.9), seeds (12.10).
 - **Final unpause (12.11), in this order, nothing between:**
@@ -784,9 +788,11 @@ canary-fund batch, check again that the Safe holds each of its transfer amounts.
   opening buy included);
 - the script refuses, or its printout or the Safe UI's decode shows any other difference;
 - a re-executed or rebuilt batch reverts again, or the canary-fund batch reverts or the Safe is short of its amounts;
-- 12.5 refuses for lack of a canary quote ("the trader lacks the buy's quote"): the canary-fund batch was priced at
+- 12.5 refuses for lack of a canary quote ("the trader lacks the buy's quote"; `canary-trade-usdc`: "the trader holds
+  … under the buy's …"): the canary-fund batch was priced at
   12.2 with the same 5% margin, so a quote that fell further leaves the trader short. `forge script` simulates the
-  whole round before it broadcasts, so a refused round sends nothing, but earlier rounds may already have bought.
+  whole round before it broadcasts, so a refused round sends nothing, but earlier rounds may already have bought;
+  `canary-trade-usdc` sends buy by buy, so its STOP line names the round and canary it stopped at.
 
 Never run 12.2, `CanaryPortal9SafeBundles` or any canary forge script outside §3's list to recover, and never
 hand-edit any other batch.

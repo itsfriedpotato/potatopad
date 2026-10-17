@@ -5,6 +5,8 @@ import hashlib
 import io
 import json
 import os
+import shutil
+import subprocess
 import tempfile
 import sys
 import unittest
@@ -296,6 +298,326 @@ class R2Gates(unittest.TestCase):
         for secret in ("SECRETKEY", "SECRET2", "/v2"):
             self.assertNotIn(secret, out.getvalue())
         self.assertIn("https://paid.example/…", out.getvalue())
+
+
+
+# AF-18 (M, 2026-10-17): canary-trade-usdc. A fake node answers `cast` the way Arc's node would for the canary line
+# (seven quotes, three baskets of which two hold USDC) and records every command line; nothing reaches a network.
+USDC = "0x3600000000000000000000000000000000000000"
+EURC, ARGUS = "0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1", "0xeCe5cA8bf9220718E5727754026757512212cb3c"
+PORTAL, BF, REG = "0x" + "a1" * 20, "0x" + "a2" * 20, "0x" + "a3" * 20
+BASKETS = [("0x" + "b1" * 20, "bUSDC-EURC", [USDC, EURC]), ("0x" + "b2" * 20, "bEURC-ARGUS", [EURC, ARGUS]),
+           ("0x" + "b3" * 20, "bUSDC-ARGUS", [USDC, ARGUS])]
+FILL = 9_876_543_210
+
+
+def hexw(*vals):
+    return "0x" + "".join(pb._w(v).hex() for v in vals)
+
+
+class FakeCast:
+    def __init__(self, fill=FILL, revert_after=None, fill_error=None):
+        self.block, self.ts, self.argv, self.sends, self.tokens = 1_000, 1_800_000_000, [], [], {}
+        self.fill, self.revert_after, self.fill_error = fill, revert_after, fill_error
+
+    def sleep(self, s):
+        self.block += 1
+        self.ts += 1
+
+    def __call__(self, cmd, cwd=None, env=None, capture_output=True, text=True):
+        self.argv.append(cmd)
+        verb, to = cmd[1], (cmd[2] if len(cmd) > 2 else None)
+        ok = lambda out: argparse.Namespace(returncode=0, stdout=out, stderr="")  # noqa: E731
+        if verb == "block":
+            return ok(json.dumps({"number": hex(self.block), "timestamp": hex(self.ts)}))
+        data = bytes.fromhex(cmd[3][2:])
+        if verb == "estimate":
+            return ok("100000\n")
+        if verb == "send":
+            self.sends.append((to.lower(), data))
+            status = "0x0" if self.revert_after is not None and len(self.sends) > self.revert_after else "0x1"
+            return ok(json.dumps({"status": status, "blockNumber": hex(self.block),
+                                  "transactionHash": "0x" + "%064x" % len(self.sends)}))
+        return self.answer(to.lower(), data[:4].hex(), [int.from_bytes(data[4 + i:36 + i], "big")
+                                                        for i in range(0, len(data) - 4, 32)])
+
+    def answer(self, to, sel, w):
+        s = lambda sig: pb.pd.rpc_mod.selector(sig)[2:]  # noqa: E731
+        ok = lambda out: argparse.Namespace(returncode=0, stdout=out + "\n", stderr="")  # noqa: E731
+        addr = lambda x: "0x" + x.to_bytes(32, "big")[12:].hex()  # noqa: E731
+        bask = {b.lower(): (sym, cs) for b, sym, cs in BASKETS}
+        if sel == s("basketCount()"):
+            return ok(hexw(len(BASKETS)))
+        if sel == s("basketAt(uint256)"):
+            return ok(hexw(BASKETS[w[0]][0]))
+        if sel == s("symbol()"):
+            b = bask[to][0].encode()
+            return ok("0x" + (pb._w(32) + pb._dyn(b)).hex())
+        if sel == s("constituents()"):
+            return ok("0x" + (pb._w(32) + pb._w(len(bask[to][1])) + b"".join(pb._w(c) for c in bask[to][1])).hex())
+        if sel == s("predictToken(address,bytes32,string,string)"):
+            token = "0x" + w[1].to_bytes(32, "big")[-20:].hex()
+            self.tokens[token] = w[1]
+            return ok(hexw(token))
+        if sel == s("isPortal9Launch(address)"):
+            return ok(hexw(1))
+        if sel == s("launches(address)"):
+            quote = next(q for q in [USDC] + [b for b, _, _ in BASKETS] + list(QUOTES.values())
+                         if pb.canary_salt(q) == self.tokens[addr(w[0])].to_bytes(32, "big"))
+            return ok(hexw("0x" + "c0" * 20, 0, 0, quote, 0, 0, -1000, 1000, 1))
+        if sel == s("priceUsd(address)"):
+            return ok(hexw(10 ** 18 if addr(w[0]) == USDC else 2 * 10 ** 18, self.ts, 1))
+        if sel == s("decimals(address)"):
+            return ok(hexw(6 if addr(w[0]) == USDC else 18))
+        if sel == s("amountsFor(uint256,bool)"):
+            return ok("0x" + (pb._w(32) + pb._w(2) + pb._w(w[0] // 2 + 1) + pb._w(w[0] * 3)).hex())
+        if sel == s("balanceOf(address)"):
+            return ok(hexw(10 ** 30))
+        if sel == s("execute(bytes,bytes[],uint256)"):
+            if self.fill_error:
+                return argparse.Namespace(returncode=1, stdout="", stderr=self.fill_error)
+            data = "0x" + (bytes.fromhex(pb.TOO_LITTLE[2:]) + pb._w(pb.MAX_U128) + pb._w(self.fill)).hex()
+            return argparse.Namespace(returncode=1, stdout="", stderr=f'Error: execution reverted: custom error '
+                                                                      f'0x8b063d73: , data: "{data}"')
+        raise AssertionError(f"unexpected call {sel} to {to}")
+
+
+QUOTES = {"EURC": EURC, "ARGUS": ARGUS}
+
+
+class AF18UsdcCanaryBuys(unittest.TestCase):
+    """AF-18: `canary-trade-usdc` buys exactly the three USDC-moving canaries with cast, 8 rounds one block apart, the
+    router's fill less 1% as the minimum, the trader's wallet flag, `--rpc-url arc`, an explicit gas limit."""
+
+    def setUp(self):
+        d = tempfile.mkdtemp()
+        self.pred = os.path.join(d, "pred.json")
+        with open(self.pred, "w") as f:
+            json.dump({"portal": {"address": PORTAL}, "line": {"BasketFactory": BF, "QuoteRegistry": REG}}, f)
+        self.cfg = cfg()
+
+    def ua(self, **kw):
+        d = dict(step=pb.USDC_STEP, rpc_url=pb.pd.rpc_mod.rpc_arg(arc()), sender=A["canaryTrader"], ledger=True,
+                 trezor=False, account=None, simulate=False, start_round=1, start_at=None)
+        d.update(kw)
+        return argparse.Namespace(**d)
+
+    def run_buys(self, fake, **kw):
+        a = self.ua(**kw)
+        node = pb.Node(a.rpc_url, a.sender, pb.usdc_checks(a, self.cfg, {}), {}, run=fake)
+        out = io.StringIO()
+        code = pb.run_usdc_buys(a, self.cfg, node, out, sleep=fake.sleep, predicted=self.pred)
+        return code, out.getvalue()
+
+    def swaps(self, fake):
+        ur = self.cfg["addresses"]["universalRouter"].lower()
+        return [d for to, d in fake.sends if to == ur]
+
+    def test_AF_18_buys_exactly_the_three_usdc_canaries_8_rounds_one_block_apart(self):
+        fake = FakeCast()
+        code, out = self.run_buys(fake)
+        self.assertEqual(code, 0, out)
+        buys = [ln.split() for ln in out.splitlines() if ln.startswith("PORTAL9_CANARY_USDC_BUY ")]
+        self.assertEqual([(int(b[2]), b[3]) for b in buys],
+                         [(r, n) for r in range(1, 9) for n in ("USDC", "bUSDC-EURC", "bUSDC-ARGUS")])
+        self.assertEqual(len(self.swaps(fake)), 24)
+        blocks = [[int(b[-1]) for b in buys if int(b[2]) == r] for r in range(1, 9)]
+        for prev, nxt in zip(blocks, blocks[1:]):
+            self.assertGreater(min(nxt), max(prev))  # one block apart, at least
+        # Nothing is ever bought or approved for a canary whose buy moves no Arc USDC (forge's canary-trade buys it).
+        touched = {to for to, _ in fake.sends}
+        self.assertNotIn(BASKETS[1][0].lower(), touched)
+        token = {b[3]: b[4] for b in buys}
+        self.assertEqual(set(token), {"USDC", "bUSDC-EURC", "bUSDC-ARGUS"})
+        self.assertIn("24 buys, every receipt status 1", out)
+
+    def test_AF_18_min_out_is_the_fill_less_1pct_on_the_swap_and_take_all(self):
+        fake = FakeCast()
+        self.assertEqual(self.run_buys(fake)[0], 0)
+        want = FILL * 99 // 100
+        for d in self.swaps(fake):
+            self.assertIn(pb._w(want), d)
+            self.assertNotIn(pb._w(pb.MAX_U128), d)  # the impossible minimum only in the fill read (cast call)
+            self.assertEqual(d.count(pb._w(want)), 2)  # amountOutMinimum and TAKE_ALL's minimum
+
+    def test_AF_18_every_cast_command_carries_the_alias_the_wallet_and_a_gas_limit(self):
+        fake = FakeCast()
+        arc("https://paid-node.example.com/v2/SECRETKEY")
+        self.assertEqual(self.run_buys(fake)[0], 0)
+        arc()
+        for cmd in fake.argv:
+            self.assertEqual(cmd[0], "cast")
+            self.assertEqual(cmd[cmd.index("--rpc-url") + 1], "arc")
+            self.assertNotIn("SECRETKEY", " ".join(cmd))
+            self.assertFalse(any("://" in x for x in cmd), cmd)
+        sends = [c for c in fake.argv if c[1] == "send"]
+        self.assertEqual(len(sends), 8 * (3 + 6 + 6))  # USDC: 2 approvals + swap; a basket adds 2 approvals + mint
+        for c in sends:
+            self.assertIn("--ledger", c)
+            self.assertEqual(c[c.index("--from") + 1], A["canaryTrader"])
+            self.assertEqual(c[c.index("--gas-limit") + 1], str(100000 * 130 // 100 + 25000))  # DEPLOY-10
+        a = self.ua(ledger=False, account="trader-ks")
+        self.assertEqual(pb.usdc_checks(a, self.cfg, {}), ["--account", "trader-ks"])
+
+    def test_AF_18_a_basket_is_minted_before_its_approvals_and_swap(self):
+        fake = FakeCast()
+        self.assertEqual(self.run_buys(fake)[0], 0)
+        mint = pb.pd.rpc_mod.selector("mint(uint256,address)")[2:]
+        b1 = BASKETS[0][0].lower()
+        seq = [(to, d[:4].hex()) for to, d in fake.sends][:9]  # round 1: USDC (3 sends), then bUSDC-EURC (6)
+        self.assertEqual([to for to, _ in seq[3:5]], [USDC, EURC.lower()])  # each constituent approved to the basket
+        self.assertEqual(seq[5], (b1, mint))
+        self.assertEqual(seq[8][0], self.cfg["addresses"]["universalRouter"].lower())
+
+    def test_AF_18_refusals_before_any_chain_access(self):
+        c = cfg()
+        c["_standIns"] = {}
+        with self.assertRaisesRegex(pb.Refused, "rehearsal config"):
+            pb.usdc_checks(self.ua(), c, {})
+        with self.assertRaisesRegex(pb.Refused, "raw key material"):
+            pb.usdc_checks(self.ua(), self.cfg, {"ETH_PRIVATE_KEY": "0x01"})
+        for kw in (dict(ledger=False), dict(trezor=True), dict(account="ks")):
+            with self.assertRaisesRegex(pb.Refused, "exactly one of --ledger"):
+                pb.usdc_checks(self.ua(**kw), self.cfg, {})
+        with self.assertRaisesRegex(pb.Refused, "not addresses.canaryTrader"):
+            pb.usdc_checks(self.ua(sender=A["deployer"]), self.cfg, {})
+        with self.assertRaisesRegex(pb.Refused, "no CANARY_\\* override"):
+            pb.usdc_checks(self.ua(), self.cfg, {"CANARY_BUY_USD": "500"})
+        for r in (0, 9):
+            with self.assertRaisesRegex(pb.Refused, "--start-round"):
+                pb.usdc_checks(self.ua(start_round=r), self.cfg, {})
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as cm:
+            pb.main([pb.USDC_STEP, "--rpc-url", "https://rpc.mainnet.arc.io/KEY9", "--sender", A["canaryTrader"],
+                     "--ledger"])
+        self.assertEqual(cm.exception.code, 2)  # AF-13: a URL on argv is refused by argparse
+        self.assertNotIn("KEY9", err.getvalue())
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as cm:
+            pb.main([pb.USDC_STEP, "--rpc-url", arc(), "--sender", A["canaryTrader"], "--ledger", "--private-key", "1"])
+        self.assertEqual(cm.exception.code, 2)
+
+    def test_AF_18_main_runs_every_gate_before_cast(self):
+        calls = []
+        names = ("require_build_settings", "require_audit_binding", "require_known_arc", "require_arc_rpc",
+                 "require_predictions_current")
+        saved = {n: getattr(pb.pd, n) for n in names}
+        saved_pb = (pb.require_approved, pb.run_usdc_buys)
+        for n in names:
+            setattr(pb.pd, n, lambda *a, n=n, **k: calls.append(n))
+        pb.run_usdc_buys = lambda a, c, node, out, sleep=None: calls.append("cast") or 0
+        try:
+            pb.require_approved = lambda *a, **k: calls.append("require_approved")
+            self.assertEqual(pb.usdc_main(self.ua(), self.cfg, {}), 0)
+            self.assertEqual(calls, ["require_approved", *names, "cast"])
+            calls.clear()
+
+            def refuse(*a, **k):
+                raise pb.Refused("no approved config hash")
+            pb.require_approved = refuse
+            with self.assertRaisesRegex(pb.Refused, "no approved config hash"):
+                pb.usdc_main(self.ua(), self.cfg, {})
+            self.assertEqual(calls, [])  # DEPLOY-15 refuses before any gate or cast
+        finally:
+            for n, f in saved.items():
+                setattr(pb.pd, n, f)
+            pb.require_approved, pb.run_usdc_buys = saved_pb
+
+    def test_AF_18_a_reverted_receipt_stops_and_names_the_resume_point(self):
+        fake = FakeCast(revert_after=4)  # round 1: USDC's 3 sends, then bUSDC-EURC's first approval; its 2nd reverts
+        code, out = self.run_buys(fake)
+        self.assertEqual(code, 1)
+        self.assertIn("STOP in round 1 at bUSDC-EURC after 1 buys", out)
+        self.assertIn("--start-round 1 --start-at bUSDC-EURC", out)
+        self.assertEqual(len(fake.sends), 5)  # nothing after the failed receipt
+
+    def test_AF_18_a_fill_read_without_V4TooLittleReceived_never_swaps(self):
+        for err in ("Error: execution reverted: TRANSFER_FROM_FAILED", 'Error: data: "0xdeadbeef"'):
+            fake = FakeCast(fill_error=err)
+            code, out = self.run_buys(fake)
+            self.assertEqual(code, 1)
+            self.assertIn("did not revert with V4TooLittleReceived", out)
+            self.assertEqual(self.swaps(fake), [])
+        fake = FakeCast(fill=50)  # 50 * 99 // 100 = 49 > 0; 1 token would round the minimum to zero
+        self.assertEqual(self.run_buys(fake)[0], 0)
+        fake = FakeCast(fill=1)
+        code, out = self.run_buys(fake)
+        self.assertEqual(code, 1)
+        self.assertIn("refusing a zero minimum", out)
+        self.assertEqual(self.swaps(fake), [])
+
+    def test_AF_18_resume_from_a_round_and_a_canary(self):
+        fake = FakeCast()
+        code, out = self.run_buys(fake, start_round=7, start_at="bUSDC-ARGUS")
+        self.assertEqual(code, 0, out)
+        buys = [ln.split() for ln in out.splitlines() if ln.startswith("PORTAL9_CANARY_USDC_BUY ")]
+        self.assertEqual([(int(b[2]), b[3]) for b in buys],
+                         [(7, "bUSDC-ARGUS"), (8, "USDC"), (8, "bUSDC-EURC"), (8, "bUSDC-ARGUS")])
+        with self.assertRaisesRegex(pb.Refused, "--start-at 'WETH'"):
+            self.run_buys(FakeCast(), start_at="WETH")
+
+    def test_AF_18_simulate_sends_nothing(self):
+        fake = FakeCast()
+        code, out = self.run_buys(fake, simulate=True)
+        self.assertEqual(code, 0)
+        self.assertEqual(fake.sends, [])
+        self.assertEqual(len([ln for ln in out.splitlines() if ln.startswith("PORTAL9_CANARY_USDC_PLAN ")]), 3)
+        self.assertIn("PORTAL9_CANARY_USDC_PLAN USDC", out)
+        self.assertIn(" buy raw 50000000", out)  # $50 at $1, 6 decimals
+
+    def test_AF_18_a_canary_set_that_is_not_the_configs_is_refused(self):
+        c = cfg()
+        c["baskets"] = c["baskets"][:1]  # the config names one USDC basket; the chain has two
+        a = self.ua()
+        node = pb.Node(a.rpc_url, a.sender, ["--ledger"], {}, run=FakeCast())
+        with self.assertRaisesRegex(pb.Refused, "are not the config's"):
+            pb.usdc_canaries(c, node, self.pred)
+
+    def test_AF_18_constants_are_the_forge_scripts(self):
+        """Every value the cast path mirrors is read back from the forge scripts, so the two paths cannot drift."""
+        sdir = os.path.join(pb.pd.PROJ, "script")
+        with open(os.path.join(sdir, "CanaryPortal9.s.sol")) as f:
+            canary = f.read()
+        with open(os.path.join(sdir, "Portal9DeployBase.sol")) as f:
+            base = f.read()
+        self.assertIn(f"uint256 internal constant CANARY_BUYS = {pb.CANARY_BUYS};", canary)
+        self.assertIn(f'string internal constant NAME = "{pb.CANARY_NAME}";', canary)
+        self.assertIn(f'string internal constant SYMBOL = "{pb.CANARY_SYMBOL}";', canary)
+        self.assertIn(f'keccak256(abi.encode("{pb.CANARY_SALT_NS}", tag, quote))', canary)
+        self.assertIn(f'vm.envOr("CANARY_BUY_USD", uint256({pb.CANARY_BUY_USD}))', canary)
+        self.assertEqual(canary.count("block.timestamp + 1 hours"), 2)
+        self.assertEqual(pb.DEADLINE_SECONDS, 3600)
+        self.assertIn("abi.encodePacked(uint8(0x06), uint8(0x0c), uint8(0x0f))", canary)
+        self.assertIn("bytes1 internal constant V4_SWAP = 0x10;", canary)
+        self.assertIn("LPFeeLibrary.DYNAMIC_FEE_FLAG,\n            200,", canary)
+        self.assertEqual(pb.DYNAMIC_FEE, 0x800000)
+        self.assertIn(f"uint256 internal constant CANARY_SLIPPAGE_BPS = {pb.CANARY_SLIPPAGE_BPS};", base)
+        self.assertIn(f"uint256 internal constant GAS_HEADROOM_PCT = {pb.GAS_HEADROOM_PCT};", base)
+        self.assertIn(f"uint256 internal constant GAS_HEADROOM_FLAT = {pb.GAS_HEADROOM_FLAT:_};", base)
+        self.assertEqual(pb.TOO_LITTLE, "0x8b063d73")
+
+    @unittest.skipUnless(shutil.which("cast"), "cast not installed")
+    def test_AF_18_calldata_equals_cast_abi_encoding(self):
+        """The hand-rolled encoder against cast's own (offline commands): the swap as runbook §6.1 B builds it, the
+        canary salt and predictToken."""
+        def cast(*args):
+            return subprocess.run(["cast", *args], capture_output=True, text=True, check=True).stdout.strip()
+        token, hook, amt, mn, dl = "0x" + "12" * 20, "0x" + "c0" * 20, 50_000_000, 123_456, 1_800_003_600
+        for t0 in (True, False):
+            key = f"({token},{USDC},8388608,200,{hook})" if t0 else f"({USDC},{token},8388608,200,{hook})"
+            swap = cast("abi-encode", "f(((address,address,uint24,int24,address),bool,uint128,uint128,uint256,bytes))",
+                        f"({key},{str(not t0).lower()},{amt},{mn},0,0x)")
+            settle = cast("abi-encode", "f(address,uint256)", USDC, str(amt))
+            take = cast("abi-encode", "f(address,uint256)", token, str(mn))
+            inner = cast("abi-encode", "f(bytes,bytes[])", "0x060c0f", f"[{swap},{settle},{take}]")
+            want = cast("calldata", "execute(bytes,bytes[],uint256)", "0x10", f"[{inner}]", str(dl))
+            self.assertEqual("0x" + pb.swap_calldata(USDC, token, hook, t0, amt, mn, dl).hex(), want.lower())
+        enc = cast("abi-encode", "f(string,string,address)", "argus.portal9.canary.v1", "token", USDC)
+        salt = cast("keccak", enc)
+        self.assertEqual("0x" + pb.canary_salt(USDC).hex(), salt)
+        want = cast("calldata", "predictToken(address,bytes32,string,string)", A["safe"], salt, "Portal9 Canary", "CNRY")
+        got = pb.calldata("predictToken(address,bytes32,string,string)", pb.S(A["safe"]), ("s", pb.canary_salt(USDC)),
+                          pb.D(pb._dyn(b"Portal9 Canary")), pb.D(pb._dyn(b"CNRY")))
+        self.assertEqual("0x" + got.hex(), want)
 
 
 if __name__ == "__main__":

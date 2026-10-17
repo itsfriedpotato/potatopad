@@ -370,8 +370,10 @@ replaces IA-R3b's "`forge clean` before every build", which cost about 2 hours o
        <canaryTrader> <wallet flag> --safe-nonce 13` ($50 per buy at the live price through Arc's UniversalRouter,
        6-field v4 struct, each buy's minimum out its quote less 1%; only `launch` is paused, I-13). On Arc it buys the
        six canaries whose buy moves no Arc USDC and lists the other three (`PORTAL9_CANARY_KEEPER_BUY`: USDC,
-       bUSDC-EURC, bUSDC-ARGUS), which the keeper's driver buys (runbook 12.5): forge's gas dry run cannot execute Arc
-       USDC's precompile.
+       bUSDC-EURC, bUSDC-ARGUS) ~~, which the keeper's driver buys (runbook 12.5)~~: forge's gas dry run cannot execute
+       Arc USDC's precompile. **AF-18 (M, 2026-10-17):** those three are bought by `tools/portal9-broadcast
+       canary-trade-usdc --rpc-url arc --sender <canaryTrader> <wallet flag>` (cast against the node: the same 8 rounds
+       one block apart, the same minimum out, wallet rule and approved-config check; runbook 12.5 (b)).
     6. **Wait for the references** (**Assert `foundry.toml` first** (the `git diff --quiet "$AUDIT"` line above; exit 0) before each run): `PORTAL9_SAFE_NONCE=13 CANARY_CREATOR=<safe> forge script script/CanaryPortal9.s.sol:CanaryPortal9Status --rpc-url arc`
        (read-only; AF-12: nonce 13, not 11) until `PORTAL9_CANARY_CONVERGED 9/9` (~~7/7~~). Its `PORTAL9_CANARY_TOKEN <name> <token> <creator> <payee>`
        lines must show the Safe twice. **v2.30:** plus one `PORTAL9_CANARY_DEVLOCK <name> <token> <id> <amount> <released> <firstUnlock>` line (the EURC canary's dev lock; checked by the script; runbook 12.6).

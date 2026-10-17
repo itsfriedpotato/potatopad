@@ -20,8 +20,16 @@ and refuses unless every owner rule holds:
   AF-10      (P9 audit final changes; `R2 J4`) `canary-crank` is REFUSED: step 12.7's cranks run from the keeper's
              driver (the production keeper), not forge: the USDC launch's crank moves Arc USDC, whose 0x1800 precompile
              forge's gas dry run (revm) cannot execute. `canary-trade` buys every canary whose buy moves no Arc USDC;
-             the others are listed (`PORTAL9_CANARY_KEEPER_BUY`) for the keeper's driver (runbook 12.5).
+             the others are listed (`PORTAL9_CANARY_KEEPER_BUY`) for `canary-trade-usdc` (runbook 12.5).
   AF-13      `--rpc-url arc` (ARC_RPC_URL from the environment), never a URL; forge's command line gets `arc` too.
+  AF-18      (M, 2026-10-17) `canary-trade-usdc` sends exactly the buys forge cannot (the USDC launch and the two USDC
+             baskets, whose mint moves USDC) with `cast` against the real node, which runs the precompile: the same 8
+             rounds one block apart, the same minimum out (the router's exact fill less 1%, never zero), the same
+             signing rule (DEPLOY-13), the approved-config hash (DEPLOY-15), and `--rpc-url arc` on every cast command
+             line (foundry.toml resolves it; no URL in argv). Each buy: the basket mint first (approve each
+             constituent, `mint`), then the quote to Permit2, Permit2 to the Universal Router, the fill read with an
+             impossible minimum (`V4TooLittleReceived`), and the swap; every send carries an explicit gas limit
+             (`cast estimate` x130% + 25,000, as DEPLOY-10's `_send`).
 
 Before forge runs: the driver's checks (frozen build settings, the $AUDIT binding, Arc's known values, an official Arc
 RPC that is not a local node), and for the stages the Safe's creation (safe_creation.py). Audit round 2 R2-T-3: before
@@ -33,7 +41,11 @@ Usage (from anywhere; runbook §3 / §6):
     tools/portal9-broadcast approve-hash                         # prints the config's sha256 for M's approval record
     tools/portal9-broadcast {stage-a,stage-b,canary-trade,canary-claim} --rpc-url arc --sender ADDR
         (--ledger | --trezor | --account NAME) [--safe-nonce N] [--simulate]
---simulate runs the same script without --broadcast (nothing is sent).
+    tools/portal9-broadcast canary-trade-usdc --rpc-url arc --sender <canaryTrader> (--ledger | --trezor | --account NAME)
+        [--simulate] [--start-round R [--start-at NAME]]
+--simulate runs the same script without --broadcast (nothing is sent); for canary-trade-usdc it reads the three
+canaries and prints the plan, sending nothing. --start-round / --start-at resume canary-trade-usdc after a stop, at the
+round and canary its STOP line names.
 """
 import argparse
 import hashlib
@@ -42,6 +54,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 
@@ -103,9 +116,9 @@ def wallet_flags(a):
     return ["--account", a.account] if a.account else chosen
 
 
-def build_command(a, cfg, env):
-    """The forge command and its environment, after every refusal that needs no chain."""
-    script, role, linked, needs_nonce = STEPS[a.step]
+def signer_checks(a, cfg, env, role):
+    """DEPLOY-12 / DEPLOY-13 and the step's role, for every sending step (forge's and AF-18's cast buys): the wallet
+    flags, after every refusal that needs no chain."""
     if pd.is_rehearsal(cfg):
         raise Refused("a rehearsal config (_standIns): use tools/portal9-rehearsal (DEPLOY-12)")
     require_no_raw_keys(env)
@@ -115,6 +128,13 @@ def build_command(a, cfg, env):
     want = (cfg.get("addresses") or {}).get(role) if role else None
     if role and (not want or want.lower() != a.sender.lower()):
         raise Refused(f"--sender is not addresses.{role} ({want})")
+    return flags
+
+
+def build_command(a, cfg, env):
+    """The forge command and its environment, after every refusal that needs no chain."""
+    script, role, linked, needs_nonce = STEPS[a.step]
+    flags = signer_checks(a, cfg, env, role)
     if a.step == "canary-crank":
         raise Refused("step 12.7's canary cranks run from the keeper's driver, not forge: the USDC launch's crank moves "
                       "Arc USDC, which forge's gas dry run cannot execute (AF-10; runbook 12.7)")
@@ -153,6 +173,15 @@ def main(argv=None):
         p.add_argument("--safe-nonce", type=int)
         p.add_argument("--keeper-stopped", action="store_true")
         p.add_argument("--simulate", action="store_true")
+    p = sub.add_parser(USDC_STEP, allow_abbrev=False)  # AF-18: no --safe-nonce (the creator is addresses.safe)
+    p.add_argument("--rpc-url", required=True, type=pd.rpc_mod.rpc_arg)  # AF-13: `arc`, never a URL
+    p.add_argument("--sender", required=True)
+    p.add_argument("--ledger", action="store_true")
+    p.add_argument("--trezor", action="store_true")
+    p.add_argument("--account")
+    p.add_argument("--simulate", action="store_true")
+    p.add_argument("--start-round", type=int, default=1)
+    p.add_argument("--start-at")
     a = ap.parse_args(argv)  # an unknown flag (--private-key, --mnemonic, --interactive, ...) exits 2 here
     try:
         if a.step == "approve-hash":
@@ -160,6 +189,8 @@ def main(argv=None):
             return 0
         with open(pd.CONFIG) as f:
             cfg = json.load(f)
+        if a.step == USDC_STEP:
+            return usdc_main(a, cfg, dict(os.environ))
         cmd, env = build_command(a, cfg, dict(os.environ))
         require_approved()
         pd.require_build_settings()
@@ -191,6 +222,305 @@ def stream(cmd, env, out=None):
             out.write(pd.scrub(line))
             out.flush()
         return p.wait()
+
+
+# AF-18 (P9 audit final changes; M, 2026-10-17): the USDC-moving canary buys from cast. Each value below is the forge
+# trade's own (test_portal9_broadcast.py reads them back from script/CanaryPortal9.s.sol and Portal9DeployBase.sol).
+USDC_STEP = "canary-trade-usdc"
+CANARY_BUYS = 8  # CanaryPortal9.s.sol CANARY_BUYS: 8 rounds of one buy per canary (§10 step 6, R18 Q3)
+CANARY_BUY_USD = 50  # `_buyUsd()`'s default; a production config takes no CANARY_BUY_USD (DEPLOY-12)
+CANARY_SLIPPAGE_BPS = 100  # Portal9DeployBase.sol `_minOut`: the quote less 1%, never zero (DEPLOY-11)
+GAS_HEADROOM_PCT, GAS_HEADROOM_FLAT = 130, 25_000  # Portal9DeployBase.sol `_gasLimitFrom` (DEPLOY-10)
+CANARY_NAME, CANARY_SYMBOL, CANARY_SALT_NS = "Portal9 Canary", "CNRY", "argus.portal9.canary.v1"
+DEADLINE_SECONDS = 3600  # `_buy`: the Permit2 expiration and the router deadline, block time + 1 hours
+V4_SWAP, V4_ACTIONS = b"\x10", b"\x06\x0c\x0f"  # SWAP_EXACT_IN_SINGLE, SETTLE_ALL, TAKE_ALL
+DYNAMIC_FEE, TICK_SPACING = 0x800000, 200  # `_key`
+TOO_LITTLE = pd.rpc_mod.selector("V4TooLittleReceived(uint256,uint256)")  # 0x8b063d73 (runbook §6.1 B)
+MAX_U128 = 2 ** 128 - 1
+NEXT_BLOCK_TIMEOUT_S = 300
+
+
+class Stopped(Exception):
+    """A canary-trade-usdc run stopped after it may have sent something: the message says what and how to resume."""
+
+
+def _w(v):
+    """One ABI word: an int (two's complement, so int24 ticks too), a bool, or a hex address."""
+    if isinstance(v, str):
+        v = int(v, 16)
+    return (int(v) % (1 << 256)).to_bytes(32, "big")
+
+
+def _dyn(b):
+    return _w(len(b)) + b + b"\0" * (-len(b) % 32)
+
+
+def _dyn_array(items):
+    tails = [_dyn(x) for x in items]
+    head, off = b"", 32 * len(items)
+    for t in tails:
+        head, off = head + _w(off), off + len(t)
+    return _w(len(items)) + head + b"".join(tails)
+
+
+def _enc(*parts):
+    """abi.encode of top-level parts: ("s", word) inline, ("d", tail) behind an offset."""
+    head_len, head, tail = 32 * len(parts), b"", b""
+    for kind, v in parts:
+        if kind == "s":
+            head += v
+        else:
+            head, tail = head + _w(head_len + len(tail)), tail + v
+    return head + tail
+
+
+def S(v):
+    return ("s", _w(v))
+
+
+def D(b):
+    return ("d", b)
+
+
+def calldata(sig, *parts):
+    return bytes.fromhex(pd.rpc_mod.selector(sig)[2:]) + _enc(*parts)
+
+
+def canary_salt(quote):
+    """`_canarySalt("token", quote)`: keccak256(abi.encode("argus.portal9.canary.v1", "token", quote))."""
+    return pd.keccak256(_enc(D(_dyn(CANARY_SALT_NS.encode())), D(_dyn(b"token")), S(quote)))
+
+
+def swap_calldata(quote, token, hook, token_is_token0, amount, min_out, deadline):
+    """`_buy`'s Universal Router call: V4_SWAP with SWAP_EXACT_IN_SINGLE (the 6-field struct of the pinned
+    v4-periphery), SETTLE_ALL (quote, amount), TAKE_ALL (token, min_out); `min_out` on the swap and on TAKE_ALL."""
+    c0, c1 = (token, quote) if token_is_token0 else (quote, token)
+    zero_for_one = c0.lower() == quote.lower()
+    swap = _enc(D(_enc(S(c0), S(c1), S(DYNAMIC_FEE), S(TICK_SPACING), S(hook), S(zero_for_one), S(amount),
+                       S(min_out), S(0), D(_dyn(b"")))))
+    params = [swap, _enc(S(quote), S(amount)), _enc(S(token), S(min_out))]
+    inner = _enc(D(_dyn(V4_ACTIONS)), D(_dyn_array(params)))
+    return calldata("execute(bytes,bytes[],uint256)", D(_dyn(V4_SWAP)), D(_dyn_array([inner])), S(deadline))
+
+
+def _words(hexstr):
+    b = bytes.fromhex((hexstr or "").strip().removeprefix("0x"))
+    return [int.from_bytes(b[i:i + 32], "big") for i in range(0, len(b) - len(b) % 32, 32)]
+
+
+def _addr(word):
+    return "0x" + word.to_bytes(32, "big")[12:].hex()
+
+
+def _dyn_out(hexstr):
+    """A single dynamic return value (an array or a string): its length and its words."""
+    w = _words(hexstr)
+    off = w[0] // 32
+    return w[off], w[off + 1:]
+
+
+class Node:
+    """AF-18: the real node through `cast` (its command line gets `--rpc-url arc`, which contracts-portal9/foundry.toml
+    resolves from ARC_RPC_URL; never the URL), run in contracts-portal9. Reads are `cast call` as the trader; a send is
+    `cast estimate` then `cast send --gas-limit` with the trader's wallet flag (DEPLOY-13). Every message scrubbed."""
+
+    def __init__(self, rpc_url, sender, wallet, env, run=subprocess.run):
+        self.rpc, self.sender, self.wallet, self.env, self.run = pd.rpc_mod.forge_rpc(rpc_url), sender, wallet, env, run
+
+    def cast(self, *args):
+        p = self.run(["cast", *args, "--rpc-url", self.rpc], cwd=pd.PROJ, env=self.env, capture_output=True, text=True)
+        return p.returncode, pd.scrub(p.stdout or ""), pd.scrub(p.stderr or "")
+
+    def call(self, to, data):
+        code, out, err = self.cast("call", to, "0x" + data.hex(), "--from", self.sender)
+        if code != 0:
+            raise Stopped(f"cast call to {to} failed: {(err or out).strip()[-400:]}")
+        return out.strip()
+
+    def revert_data(self, to, data):
+        """The call's custom-error data when it reverts, else None (the call succeeded)."""
+        code, out, err = self.cast("call", to, "0x" + data.hex(), "--from", self.sender)
+        if code == 0:
+            return None
+        m = re.search(r"0x[0-9a-fA-F]{8}(?:[0-9a-fA-F]{64})*", (err + out).split("data:", 1)[-1])
+        return m.group(0) if m else (err or out).strip()[-400:]
+
+    def head(self):
+        code, out, err = self.cast("block", "latest", "--json")
+        if code != 0:
+            raise Stopped(f"cast block latest failed: {(err or out).strip()[-400:]}")
+        b = json.loads(out)
+        return int(b["number"], 16), int(b["timestamp"], 16)
+
+    def send(self, to, data):
+        hexdata = "0x" + data.hex()
+        code, out, err = self.cast("estimate", to, hexdata, "--from", self.sender)
+        if code != 0:
+            raise Stopped(f"cast estimate to {to} failed (nothing sent for it): {(err or out).strip()[-400:]}")
+        gas = int(out.strip().split()[0]) * GAS_HEADROOM_PCT // 100 + GAS_HEADROOM_FLAT  # DEPLOY-10
+        code, out, err = self.cast("send", to, hexdata, "--from", self.sender, "--gas-limit", str(gas), *self.wallet,
+                                   "--json")
+        if code != 0:
+            raise Stopped(f"cast send to {to} failed: {(err or out).strip()[-400:]}")
+        r = json.loads(out)
+        if int(str(r.get("status")), 16) != 1:
+            raise Stopped(f"transaction {r.get('transactionHash')} to {to} reverted (status {r.get('status')})")
+        return r
+
+
+class Canary:
+    def __init__(self, name, quote, token, hook, token_is_token0, constituents):
+        self.name, self.quote, self.token, self.hook = name, quote, token, hook
+        self.token_is_token0, self.constituents = token_is_token0, constituents
+
+
+def usdc_canaries(cfg, node, predicted=None):
+    """The canaries whose buy moves Arc USDC, in CanaryPortal9Trade's order (`_quotes`: every admitAtDeploy quote in
+    the config's order, then every basket on chain), each a launch of the Safe's (`predictToken`, `isPortal9Launch`).
+    The set read on chain must equal the config's: the USDC quote and each config basket with a USDC constituent."""
+    with open(predicted or pd.PREDICTED) as f:
+        pred = json.load(f)
+    portal, bf = pred["portal"]["address"], pred["line"]["BasketFactory"]
+    usdc, safe = cfg["deploy"]["usdc"].lower(), cfg["addresses"]["safe"]
+    quotes = [(n, cfg["quotes"][n]["address"], []) for n in cfg["quoteOrder"] if cfg["quotes"][n].get("admitAtDeploy")]
+    for i in range(_words(node.call(bf, calldata("basketCount()")))[0]):
+        b = _addr(_words(node.call(bf, calldata("basketAt(uint256)", S(i))))[0])
+        n, w = _dyn_out(node.call(b, calldata("symbol()")))
+        symbol = b"".join(x.to_bytes(32, "big") for x in w)[:n].decode()
+        n, w = _dyn_out(node.call(b, calldata("constituents()")))
+        quotes.append((symbol, b, [_addr(x) for x in w[:n]]))
+    out = []
+    for name, q, cs in quotes:
+        if q.lower() != usdc and usdc not in [c.lower() for c in cs]:
+            continue
+        token = _addr(_words(node.call(portal, calldata(
+            "predictToken(address,bytes32,string,string)", S(safe), ("s", canary_salt(q)),
+            D(_dyn(CANARY_NAME.encode())), D(_dyn(CANARY_SYMBOL.encode())))))[0])
+        if not _words(node.call(portal, calldata("isPortal9Launch(address)", S(token))))[0]:
+            raise Refused(f"the {name} canary {token} is not launched: execute the canary Safe bundles first (12.2)")
+        rec = _words(node.call(portal, calldata("launches(address)", S(token))))
+        if _addr(rec[3]).lower() != q.lower():
+            raise Refused(f"the {name} canary {token}'s launch record names quote {_addr(rec[3])}, not {q}")
+        out.append(Canary(name, q, token, _addr(rec[0]), bool(rec[8]), cs))
+    want = (["USDC"] if cfg["quotes"].get("USDC", {}).get("admitAtDeploy") else []) + [
+        b["symbol"] for b in cfg.get("baskets", []) if usdc in [x.lower() for x in b.get("constituentAddresses", [])]]
+    if sorted(c.name for c in out) != sorted(want):
+        raise Refused(f"the USDC-moving canaries on chain {[c.name for c in out]} are not the config's {want}")
+    return out
+
+
+def buy_raw(node, registry, quote):
+    """`_buyRaw(l, quote, 50)`: 50 dollars at the live `QuoteRegistry.priceUsd`, rounded up."""
+    price, _, ok = _words(node.call(registry, calldata("priceUsd(address)", S(quote))))[:3]
+    if not ok or not price:
+        raise Stopped(f"no live price for {quote} (QuoteRegistry.priceUsd)")
+    dec = _words(node.call(registry, calldata("decimals(address)", S(quote))))[0]
+    num = CANARY_BUY_USD * 10 ** 18 * 10 ** dec
+    return (num + price - 1) // price
+
+
+def buy_once(node, c, registry, ur, permit2, trader):
+    """One canary buy, as `CanaryPortal9Trade.run`'s loop body: mint a basket first, check the balance, approve,
+    read the exact fill, swap with the fill less 1%. Returns (amount, fill, min_out, receipt)."""
+    amount = buy_raw(node, registry, c.quote)
+    if c.constituents:  # `_mintFor`: approve each constituent to the basket, then mint the units to the trader
+        n, need = _dyn_out(node.call(c.quote, calldata("amountsFor(uint256,bool)", S(amount), S(True))))
+        for cs, x in zip(c.constituents, need[:n]):
+            node.send(cs, calldata("approve(address,uint256)", S(c.quote), S(x)))
+        node.send(c.quote, calldata("mint(uint256,address)", S(amount), S(trader)))
+    bal = _words(node.call(c.quote, calldata("balanceOf(address)", S(trader))))[0]
+    if bal < amount:
+        raise Stopped(f"the trader holds {bal} of {c.name}'s quote, under the buy's {amount} (the canary-fund batch, "
+                      "12.1)")
+    deadline = node.head()[1] + DEADLINE_SECONDS
+    node.send(c.quote, calldata("approve(address,uint256)", S(permit2), S(amount)))
+    node.send(permit2, calldata("approve(address,address,uint160,uint48)", S(c.quote), S(ur), S(amount), S(deadline)))
+    data = node.revert_data(ur, swap_calldata(c.quote, c.token, c.hook, c.token_is_token0, amount, MAX_U128, deadline))
+    if not (isinstance(data, str) and data.lower().startswith(TOO_LITTLE) and len(data) == 2 + 8 + 128):
+        raise Stopped(f"the {c.name} buy's fill read did not revert with V4TooLittleReceived (nothing swapped): {data}")
+    fill = _words("0x" + data[10:])[1]
+    min_out = fill * (10_000 - CANARY_SLIPPAGE_BPS) // 10_000
+    if min_out == 0:
+        raise Stopped(f"the {c.name} buy quotes {fill} tokens out; refusing a zero minimum (DEPLOY-11)")
+    r = node.send(ur, swap_calldata(c.quote, c.token, c.hook, c.token_is_token0, amount, min_out, deadline))
+    return amount, fill, min_out, r
+
+
+def wait_next_block(node, after, sleep):
+    """`Run it 8 times, at least one block apart`: wait until the head is above the last round's last receipt."""
+    waited = 0.0
+    while node.head()[0] <= after:
+        if waited >= NEXT_BLOCK_TIMEOUT_S:
+            raise Stopped(f"no block after {after} within {NEXT_BLOCK_TIMEOUT_S} s")
+        sleep(0.5)
+        waited += 0.5
+
+
+def run_usdc_buys(a, cfg, node, out, sleep=time.sleep, predicted=None):
+    with open(predicted or pd.PREDICTED) as f:
+        registry = json.load(f)["line"]["QuoteRegistry"]
+    ur, trader = cfg["addresses"]["universalRouter"], a.sender
+    permit2 = pd.arc_constants.PERMIT2
+    canaries = usdc_canaries(cfg, node, predicted)
+    names = [c.name for c in canaries]
+    if a.start_at is not None and a.start_at not in names:
+        raise Refused(f"--start-at {a.start_at!r} is not one of {names}")
+    print(f"portal9-broadcast: {USDC_STEP}: {len(canaries)} canaries "
+          + ", ".join(f"{c.name} {c.token}" for c in canaries)
+          + f"; rounds {a.start_round}..{CANARY_BUYS}, from {trader}", file=out)
+    if a.simulate:
+        for c in canaries:
+            print(f"PORTAL9_CANARY_USDC_PLAN {c.name} {c.token} quote {c.quote} buy raw "
+                  f"{buy_raw(node, registry, c.quote)}", file=out)
+        return 0
+    last, sent = None, 0
+    for rnd in range(a.start_round, CANARY_BUYS + 1):
+        if last is not None:
+            wait_next_block(node, last, sleep)
+        first = names.index(a.start_at) if (rnd == a.start_round and a.start_at) else 0
+        for c in canaries[first:]:
+            try:
+                amount, fill, min_out, r = buy_once(node, c, registry, ur, permit2, trader)
+            except Stopped as e:
+                print(f"portal9-broadcast: STOP in round {rnd} at {c.name} after {sent} buys: {e}\n"
+                      f"  Resume (after reading the error): tools/portal9-broadcast {USDC_STEP} --rpc-url arc "
+                      f"--sender {trader} <wallet> --start-round {rnd} --start-at {c.name}", file=out)
+                return 1
+            last, sent = int(str(r["blockNumber"]), 16), sent + 1
+            print(f"PORTAL9_CANARY_USDC_BUY round {rnd} {c.name} {c.token} quote raw {amount} fill {fill} min out "
+                  f"{min_out} tx {r.get('transactionHash')} block {last}", file=out)
+    print(f"portal9-broadcast: {USDC_STEP}: {sent} buys, every receipt status 1", file=out)
+    return 0
+
+
+def usdc_checks(a, cfg, env):
+    """AF-18's refusals that need no chain: DEPLOY-12 / DEPLOY-13, the trader's role, no CANARY_* override, a valid
+    resume point. Returns the wallet flags for cast."""
+    flags = signer_checks(a, cfg, env, "canaryTrader")
+    over = [k for k in CANARY_OVERRIDES if env.get(k)]
+    if over:
+        raise Refused(f"{over} set: the production config takes no CANARY_* override (DEPLOY-12)")
+    if not 1 <= a.start_round <= CANARY_BUYS:
+        raise Refused(f"--start-round {a.start_round} is not a round from 1 to {CANARY_BUYS}")
+    return flags
+
+
+def usdc_main(a, cfg, env, node=None, out=None, sleep=time.sleep):
+    """AF-18: every refusal and gate before cast sees the chain, then the buys."""
+    flags = usdc_checks(a, cfg, env)
+    require_approved()  # DEPLOY-15
+    pd.require_build_settings()
+    pd.require_audit_binding(cfg)
+    pd.require_known_arc(cfg)
+    pd.require_arc_rpc(a.rpc_url, cfg)
+    pd.require_predictions_current()  # R2-T-3: the line's addresses come from the predicted file
+    run_env = {k: v for k, v in env.items() if not k.startswith("CANARY_")}
+    node = node or Node(a.rpc_url, a.sender, flags, run_env)
+    try:
+        return run_usdc_buys(a, cfg, node, out or sys.stdout, sleep)
+    except Stopped as e:  # before any buy (reading the canaries)
+        print(f"portal9-broadcast: STOP before any buy: {e}", file=out or sys.stdout)
+        return 1
 
 
 if __name__ == "__main__":
