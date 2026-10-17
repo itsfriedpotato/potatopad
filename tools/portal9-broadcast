@@ -16,7 +16,7 @@ and refuses unless every owner rule holds:
              the overrides and any other creator).
   DEPLOY-10  every broadcast call carries an explicit gas limit, set by the scripts (`_send`: the call dry-run as the
              sender, x130% + 25,000); forge sends it as the transaction's gas limit.
-  DEPLOY-14  (retired by AF-10) `canary-crank` ran only with --keeper-stopped.
+  DEPLOY-14  (retired by AF-10) `canary-crank` ran only with --keeper-stopped (the flag is removed, AF-86 item 11).
   AF-10      (P9 audit final changes; `R2 J4`) `canary-crank` is REFUSED: step 12.7's cranks run from the keeper's
              driver (the production keeper), not forge: the USDC launch's crank moves Arc USDC, whose 0x1800 precompile
              forge's gas dry run (revm) cannot execute. `canary-trade` buys every canary whose buy moves no Arc USDC;
@@ -42,7 +42,7 @@ Usage (from anywhere; runbook §3 / §6):
     tools/portal9-broadcast {stage-a,stage-b,canary-trade,canary-claim} --rpc-url arc --sender ADDR
         (--ledger | --trezor | --account NAME) [--safe-nonce N] [--simulate]
     tools/portal9-broadcast canary-trade-usdc --rpc-url arc --sender <canaryTrader> (--ledger | --trezor | --account NAME)
-        [--simulate] [--start-round R [--start-at NAME]]
+        [--safe-nonce N (default 13)] [--simulate] [--start-round R [--start-at NAME]]
 --simulate runs the same script without --broadcast (nothing is sent); for canary-trade-usdc it reads the three
 canaries and prints the plan, sending nothing. --start-round / --start-at resume canary-trade-usdc after a stop, at the
 round and canary its STOP line names.
@@ -178,10 +178,11 @@ def main(argv=None):
         p.add_argument("--ledger", action="store_true")
         p.add_argument("--trezor", action="store_true")
         p.add_argument("--account")
-        p.add_argument("--safe-nonce", type=int)
-        p.add_argument("--keeper-stopped", action="store_true")
+        p.add_argument("--safe-nonce", type=int)  # AF-86 item 11: --keeper-stopped removed (DEPLOY-14 retired)
         p.add_argument("--simulate", action="store_true")
-    p = sub.add_parser(USDC_STEP, allow_abbrev=False)  # AF-18: no --safe-nonce (the creator is addresses.safe)
+    p = sub.add_parser(USDC_STEP, allow_abbrev=False)  # AF-18 (the creator is addresses.safe)
+    p.add_argument("--safe-nonce", type=int, help=f"the Safe's nonce() at this step (default {USDC_SAFE_NONCE}; "
+                   "AF-86 item 6)")
     p.add_argument("--rpc-url", required=True, type=pd.rpc_mod.rpc_arg)  # AF-13: `arc`, never a URL
     p.add_argument("--sender", required=True)
     p.add_argument("--ledger", action="store_true")
@@ -240,6 +241,7 @@ CANARY_BUY_USD = 50  # `_buyUsd()`'s default; a production config takes no CANAR
 CANARY_SLIPPAGE_BPS = 100  # Portal9DeployBase.sol `_minOut`: the quote less 1%, never zero (DEPLOY-11)
 GAS_HEADROOM_PCT, GAS_HEADROOM_FLAT = 130, 25_000  # Portal9DeployBase.sol `_gasLimitFrom` (DEPLOY-10)
 CANARY_NAME, CANARY_SYMBOL, CANARY_SALT_NS = "Portal9 Canary", "CNRY", "argus.portal9.canary.v1"
+USDC_SAFE_NONCE = 13  # AF-86 item 6: runbook 12.5's Safe nonce (canary-trade's --safe-nonce 13); --safe-nonce overrides
 DEADLINE_SECONDS = 3600  # `_buy`: the Permit2 expiration and the router deadline, block time + 1 hours
 V4_SWAP, V4_ACTIONS = b"\x10", b"\x06\x0c\x0f"  # SWAP_EXACT_IN_SINGLE, SETTLE_ALL, TAKE_ALL
 DYNAMIC_FEE, TICK_SPACING = 0x800000, 200  # `_key`
@@ -249,7 +251,12 @@ NEXT_BLOCK_TIMEOUT_S = 300
 
 
 class Stopped(Exception):
-    """A canary-trade-usdc run stopped after it may have sent something: the message says what and how to resume."""
+    """A canary-trade-usdc run stopped after it may have sent something: the message says what and how to resume.
+    `maybe_mined`: a send failed after the trader's nonce moved (AF-86 item 4), so its transaction may be mined."""
+
+    def __init__(self, msg, maybe_mined=False):
+        super().__init__(msg)
+        self.maybe_mined = maybe_mined
 
 
 def _w(v):
@@ -360,18 +367,40 @@ class Node:
         b = json.loads(out)
         return int(b["number"], 16), int(b["timestamp"], 16)
 
+    def nonce(self):
+        """The trader's nonce (`cast nonce <trader>`), or None when it cannot be read."""
+        code, out, _ = self.cast("nonce", self.sender)
+        try:
+            return int(out.strip()) if code == 0 else None
+        except ValueError:
+            return None
+
     def send(self, to, data):
+        """AF-86 item 4: the trader's nonce is read before the send and again on any failure; when it moved (or cannot
+        be read), the failed send's transaction may be mined, and the Stopped error says so (`maybe_mined`)."""
         hexdata = "0x" + data.hex()
+        before = self.nonce()
         code, out, err = self.cast("estimate", to, hexdata, "--from", self.sender)
         if code != 0:
             raise Stopped(f"cast estimate to {to} failed (nothing sent for it): {(err or out).strip()[-400:]}")
         gas = int(out.strip().split()[0]) * GAS_HEADROOM_PCT // 100 + GAS_HEADROOM_FLAT  # DEPLOY-10
-        code, out, err = self.cast("send", to, hexdata, "--from", self.sender, "--gas-limit", str(gas), *self.wallet,
-                                   "--json")
-        if code != 0:
-            raise Stopped(f"cast send to {to} failed: {(err or out).strip()[-400:]}")
-        r = json.loads(out)
-        if int(str(r.get("status")), 16) != 1:
+        try:
+            code, out, err = self.cast("send", to, hexdata, "--from", self.sender, "--gas-limit", str(gas),
+                                       *self.wallet, "--json")
+            if code != 0:
+                raise Stopped(f"cast send to {to} failed: {(err or out).strip()[-400:]}")
+            r = json.loads(out)
+            status = int(str(r.get("status")), 16)
+        except Exception as e:
+            after = self.nonce()
+            why = e if isinstance(e, Stopped) else f"cast send to {to}: {type(e).__name__}: {pd.scrub(str(e))}"
+            if before is None or after is None or after > before:
+                seen = (f"the trader's nonce moved {before} -> {after}" if None not in (before, after)
+                        else "the trader's nonce could not be read")
+                raise Stopped(f"{why}; {seen}, so this transaction MAY BE MINED: look the trader up on the explorer "
+                              "before resuming", maybe_mined=True) from e
+            raise Stopped(f"{why} (the trader's nonce is still {after}: not sent)") from e
+        if status != 1:
             raise Stopped(f"transaction {r.get('transactionHash')} to {to} reverted (status {r.get('status')})")
         return r
 
@@ -427,22 +456,45 @@ def buy_raw(node, registry, quote):
     return (num + price - 1) // price
 
 
-def buy_once(node, c, registry, ur, permit2, trader):
+class SwapMaybeMined(Stopped):
+    """The swap's send failed after the trader's nonce moved: the buy may be done, so the resume point is the next
+    canary (AF-86 item 4)."""
+
+
+def buy_once(node, c, registry, ur, permit2, trader, out=None):
     """One canary buy, as `CanaryPortal9Trade.run`'s loop body: mint a basket first, check the balance, approve,
-    read the exact fill, swap with the fill less 1%. Returns (amount, fill, min_out, receipt)."""
+    read the exact fill, swap with the fill less 1%. Returns (amount, fill, min_out, receipt). Each send is announced
+    first (`sending <what> to <to>`), so every hardware-wallet prompt has its context (AF-86 item 12)."""
+    out = out or sys.stdout
+
+    def send(what, to, data):
+        print(f"portal9-broadcast: {c.name}: sending {what} to {to}", file=out, flush=True)
+        return node.send(to, data)
+
     amount = buy_raw(node, registry, c.quote)
     if c.constituents:  # `_mintFor`: approve each constituent to the basket, then mint the units to the trader
-        n, need = _dyn_out(node.call(c.quote, calldata("amountsFor(uint256,bool)", S(amount), S(True))))
-        for cs, x in zip(c.constituents, need[:n]):
-            node.send(cs, calldata("approve(address,uint256)", S(c.quote), S(x)))
-        node.send(c.quote, calldata("mint(uint256,address)", S(amount), S(trader)))
+        # AF-86 item 5: only the shortfall. A resumed run (the mint mined, the swap not) holds the units already and
+        # must not mint them again.
+        held = _words(node.call(c.quote, calldata("balanceOf(address)", S(trader))))[0]
+        short = max(amount - held, 0)
+        if short:
+            n, need = _dyn_out(node.call(c.quote, calldata("amountsFor(uint256,bool)", S(short), S(True))))
+            for cs, x in zip(c.constituents, need[:n]):
+                send(f"approve({c.name}, {x}) of constituent", cs,
+                     calldata("approve(address,uint256)", S(c.quote), S(x)))
+            send(f"mint({short}, trader) of {c.name}", c.quote, calldata("mint(uint256,address)", S(short), S(trader)))
+        else:
+            print(f"portal9-broadcast: {c.name}: the trader holds {held} units, at least the buy's {amount}: no mint",
+                  file=out)
     bal = _words(node.call(c.quote, calldata("balanceOf(address)", S(trader))))[0]
     if bal < amount:
         raise Stopped(f"the trader holds {bal} of {c.name}'s quote, under the buy's {amount} (the canary-fund batch, "
                       "12.1)")
     deadline = node.head()[1] + DEADLINE_SECONDS
-    node.send(c.quote, calldata("approve(address,uint256)", S(permit2), S(amount)))
-    node.send(permit2, calldata("approve(address,address,uint160,uint48)", S(c.quote), S(ur), S(amount), S(deadline)))
+    send(f"approve(Permit2, {amount}) of {c.name}'s quote", c.quote,
+         calldata("approve(address,uint256)", S(permit2), S(amount)))
+    send(f"Permit2 approve({c.name}'s quote, Universal Router, {amount})", permit2,
+         calldata("approve(address,address,uint160,uint48)", S(c.quote), S(ur), S(amount), S(deadline)))
     data = node.revert_data(ur, swap_calldata(c.quote, c.token, c.hook, c.token_is_token0, amount, MAX_U128, deadline))
     if not (isinstance(data, str) and data.lower().startswith(TOO_LITTLE) and len(data) == 2 + 8 + 128):
         raise Stopped(f"the {c.name} buy's fill read did not revert with V4TooLittleReceived (nothing swapped): {data}")
@@ -450,7 +502,13 @@ def buy_once(node, c, registry, ur, permit2, trader):
     min_out = fill * (10_000 - CANARY_SLIPPAGE_BPS) // 10_000
     if min_out == 0:
         raise Stopped(f"the {c.name} buy quotes {fill} tokens out; refusing a zero minimum (DEPLOY-11)")
-    r = node.send(ur, swap_calldata(c.quote, c.token, c.hook, c.token_is_token0, amount, min_out, deadline))
+    try:
+        r = send(f"the swap ({amount} of {c.name}'s quote for at least {min_out} {c.token})", ur,
+                 swap_calldata(c.quote, c.token, c.hook, c.token_is_token0, amount, min_out, deadline))
+    except Stopped as e:
+        if e.maybe_mined:
+            raise SwapMaybeMined(str(e), maybe_mined=True) from e
+        raise
     return amount, fill, min_out, r
 
 
@@ -464,7 +522,24 @@ def wait_next_block(node, after, sleep):
         waited += 0.5
 
 
-def run_usdc_buys(a, cfg, node, out, sleep=time.sleep, predicted=None):
+def _stop_line(rnd, at, sent, e, trader, canaries, swap_mined=False):
+    """AF-86 item 4: every stop prints the same STOP line and a resume point. When the failed send was the swap and
+    may be mined, the resume point is the next canary (the next round's first after the round's last)."""
+    names = [c.name for c in canaries]
+    why = e if isinstance(e, Stopped) else f"{type(e).__name__}: {pd.scrub(str(e))}"
+    line = f"portal9-broadcast: STOP in round {rnd} at {at} after {sent} buys: {why}\n"
+    if swap_mined:
+        i = names.index(at) + 1
+        rnd, at = (rnd, names[i]) if i < len(names) else (rnd + 1, names[0])
+        line += f"  The {names[i - 1]} swap may be mined: if the explorer shows it, resume at the next canary; if not, "
+        line += f"at {names[i - 1]} itself.\n"
+        if rnd > CANARY_BUYS:
+            return line + "  If it is mined, that was the last buy: the step is done (check its receipt)."
+    return line + (f"  Resume (after reading the error): tools/portal9-broadcast {USDC_STEP} --rpc-url arc "
+                   f"--sender {trader} <wallet> --start-round {rnd} --start-at {at}")
+
+
+def run_usdc_buys(a, cfg, node, out, sleep=time.sleep, predicted=None, progress=None):
     with open(predicted or pd.PREDICTED) as f:
         registry = json.load(f)["line"]["QuoteRegistry"]
     ur, trader = cfg["addresses"]["universalRouter"], a.sender
@@ -482,21 +557,26 @@ def run_usdc_buys(a, cfg, node, out, sleep=time.sleep, predicted=None):
                   f"{buy_raw(node, registry, c.quote)}", file=out)
         return 0
     last, sent = None, 0
+    progress = {} if progress is None else progress
+    progress["sent"] = 0
     for rnd in range(a.start_round, CANARY_BUYS + 1):
-        if last is not None:
-            wait_next_block(node, last, sleep)
         first = names.index(a.start_at) if (rnd == a.start_round and a.start_at) else 0
-        for c in canaries[first:]:
-            try:
-                amount, fill, min_out, r = buy_once(node, c, registry, ur, permit2, trader)
-            except Stopped as e:
-                print(f"portal9-broadcast: STOP in round {rnd} at {c.name} after {sent} buys: {e}\n"
-                      f"  Resume (after reading the error): tools/portal9-broadcast {USDC_STEP} --rpc-url arc "
-                      f"--sender {trader} <wallet> --start-round {rnd} --start-at {c.name}", file=out)
+        if last is not None:
+            try:  # AF-86 item 4: a stop between rounds keeps its resume point too
+                wait_next_block(node, last, sleep)
+            except Exception as e:
+                print(_stop_line(rnd, canaries[first].name, sent, e, trader, canaries), file=out)
                 return 1
-            last, sent = int(str(r["blockNumber"]), 16), sent + 1
-            print(f"PORTAL9_CANARY_USDC_BUY round {rnd} {c.name} {c.token} quote raw {amount} fill {fill} min out "
-                  f"{min_out} tx {r.get('transactionHash')} block {last}", file=out)
+        for c in canaries[first:]:
+            try:  # AF-86 item 4: any error (a JSON decode, a KeyError), not only Stopped, stops with the resume point
+                amount, fill, min_out, r = buy_once(node, c, registry, ur, permit2, trader, out)
+                last, sent = int(str(r["blockNumber"]), 16), sent + 1
+                progress["sent"] = sent
+                print(f"PORTAL9_CANARY_USDC_BUY round {rnd} {c.name} {c.token} quote raw {amount} fill {fill} min "
+                      f"out {min_out} tx {r.get('transactionHash')} block {last}", file=out)
+            except Exception as e:
+                print(_stop_line(rnd, c.name, sent, e, trader, canaries, isinstance(e, SwapMaybeMined)), file=out)
+                return 1
     print(f"portal9-broadcast: {USDC_STEP}: {sent} buys, every receipt status 1", file=out)
     return 0
 
@@ -513,8 +593,39 @@ def usdc_checks(a, cfg, env):
     return flags
 
 
+def require_offline_clean(cfg):
+    """AF-86 item 6 (AF-93): the preflight's offline problems, stand-ins included, refuse, as forge's trade path."""
+    p = pd.preflight.offline_problems(cfg)
+    if p:
+        raise Refused(f"the config has {len(p)} offline problem(s) (tools/deploy-config/preflight.py; AF-93): "
+                      + "; ".join(p[:5]) + (" ..." if len(p) > 5 else ""))
+
+
+def require_fresh(cfg, node):
+    """AF-86 item 6 (AF-11, forge's `_requireFresh`): the head at most max_measure_age(cfg) blocks above
+    measuredAtBlock, and not below it."""
+    head, mab = node.head()[0], int(cfg["measuredAtBlock"])
+    limit = pd.preflight.max_measure_age(cfg)
+    if mab > head:
+        raise Refused(f"measuredAtBlock {mab:,} is above the head {head:,}: not this chain's measurement (AF-11)")
+    if head - mab > limit:
+        raise Refused(f"measuredAtBlock {mab:,} is {head - mab:,} blocks below the head {head:,}, over the limit "
+                      f"{limit:,}: run the freshness extension (runbook §3.2, AF-11)")
+
+
+def require_safe_nonce(cfg, node, want):
+    """AF-86 item 6 (forge's `_expectedSafeNonce`): the Safe's nonce() is this step's (13 at 12.5, or --safe-nonce)."""
+    got = _words(node.call(cfg["addresses"]["safe"], calldata("nonce()")))[0]
+    if got != want:
+        raise Refused(f"the Safe's nonce() is {got}, not {want}: the canary trades run at Safe nonce {want} "
+                      "(runbook 12.5; --safe-nonce)")
+
+
 def usdc_main(a, cfg, env, node=None, out=None, sleep=time.sleep):
-    """AF-18: every refusal and gate before cast sees the chain, then the buys."""
+    """AF-18: every refusal and gate before cast sends anything, then the buys. AF-86 item 6: the gates the forge trade
+    path runs, here in Python (forge cannot read Arc USDC, so no forge script runs against mainnet for them): the
+    approved config, the build, the audit binding, Arc's values, the RPC, the predictions, the offline problems
+    (stand-ins, AF-93), the measurement's freshness (AF-11) and the Safe's nonce."""
     flags = usdc_checks(a, cfg, env)
     require_approved()  # DEPLOY-15
     pd.require_build_settings()
@@ -522,12 +633,17 @@ def usdc_main(a, cfg, env, node=None, out=None, sleep=time.sleep):
     pd.require_known_arc(cfg)
     pd.require_arc_rpc(a.rpc_url, cfg)
     pd.require_predictions_current()  # R2-T-3: the line's addresses come from the predicted file
+    require_offline_clean(cfg)
     run_env = {k: v for k, v in env.items() if not k.startswith("CANARY_")}
     node = node or Node(a.rpc_url, a.sender, flags, run_env)
+    out = out or sys.stdout
+    progress = {"sent": 0}
     try:
-        return run_usdc_buys(a, cfg, node, out or sys.stdout, sleep)
-    except Stopped as e:  # before any buy (reading the canaries)
-        print(f"portal9-broadcast: STOP before any buy: {e}", file=out or sys.stdout)
+        require_fresh(cfg, node)
+        require_safe_nonce(cfg, node, USDC_SAFE_NONCE if a.safe_nonce is None else a.safe_nonce)
+        return run_usdc_buys(a, cfg, node, out, sleep, progress=progress)
+    except Stopped as e:  # reading the chain before the first buy (the canaries, the head, the Safe)
+        print(f"portal9-broadcast: STOP after {progress['sent']} buys: {e}", file=out)
         return 1
 
 

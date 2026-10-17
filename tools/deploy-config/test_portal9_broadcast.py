@@ -37,7 +37,7 @@ def arc(url="https://rpc.mainnet.arc.io"):
 
 def args(step, **kw):
     d = dict(step=step, rpc_url=pb.pd.rpc_mod.rpc_arg(arc()), sender=A["deployer"], ledger=True, trezor=False,
-             account=None, safe_nonce=None, keeper_stopped=False, simulate=False)
+             account=None, safe_nonce=None, simulate=False)
     d.update(kw)
     return argparse.Namespace(**d)
 
@@ -114,12 +114,15 @@ class Broadcast(unittest.TestCase):
             pb.build_command(args("canary-claim", sender=A["deployer"]), cfg(), {})
 
     def test_AF_10_canary_crank_runs_from_the_keepers_driver(self):
-        """AF-10 (`R2 J4`): step 12.7 runs from the keeper's driver; the forge crank is refused, --keeper-stopped or
-        not (DEPLOY-14's flag is retired with it)."""
-        for stopped in (False, True):
-            a = args("canary-crank", sender=A["keeper"], safe_nonce=13, keeper_stopped=stopped)
-            with self.assertRaisesRegex(pb.Refused, "keeper's driver, not forge.*AF-10"):
-                pb.build_command(a, cfg(), {})
+        """AF-10 (`R2 J4`): step 12.7 runs from the keeper's driver; the forge crank is refused. DEPLOY-14's
+        --keeper-stopped flag, retired with it, is removed (AF-86 item 11): argparse refuses it."""
+        a = args("canary-crank", sender=A["keeper"], safe_nonce=13)
+        with self.assertRaisesRegex(pb.Refused, "keeper's driver, not forge.*AF-10"):
+            pb.build_command(a, cfg(), {})
+        for step in ("canary-crank", "canary-trade"):
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as cm:
+                pb.main([step, "--rpc-url", arc(), "--sender", A["keeper"], "--ledger", "--keeper-stopped"])
+            self.assertEqual(cm.exception.code, 2)
         cmd, _ = pb.build_command(args("canary-trade", sender=A["canaryTrader"], safe_nonce=13), cfg(), {})
         self.assertIn("script/CanaryPortal9.s.sol:CanaryPortal9Trade", cmd)  # the trade step stays (non-USDC canaries)
 
@@ -324,9 +327,16 @@ def hexw(*vals):
 
 
 class FakeCast:
-    def __init__(self, fill=FILL, revert_after=None, fill_error=None):
+    """A node for `cast`. AF-86 items 4 and 5: the trader's nonce counts the mined sends; a basket's balance follows
+    its mints and swaps (`held` presets it); `fail_send` = (n, mined, stdout) makes the n-th send (1-based) exit 1
+    (or print `stdout` when it is set: a JSON decode error) after it was mined or not; `head_fail_after` = n makes
+    `cast block` print garbage once n sends were made."""
+
+    def __init__(self, fill=FILL, revert_after=None, fill_error=None, fail_send=None, head_fail_after=None, held=None):
         self.block, self.ts, self.argv, self.sends, self.tokens = 1_000, 1_800_000_000, [], [], {}
         self.fill, self.revert_after, self.fill_error = fill, revert_after, fill_error
+        self.fail_send, self.head_fail_after, self.nonce, self.tries = fail_send, head_fail_after, 0, 0
+        self.bal, self.p2 = dict(held or {}), None
 
     def sleep(self, s):
         self.block += 1
@@ -337,17 +347,41 @@ class FakeCast:
         verb, to = cmd[1], (cmd[2] if len(cmd) > 2 else None)
         ok = lambda out: argparse.Namespace(returncode=0, stdout=out, stderr="")  # noqa: E731
         if verb == "block":
+            if self.head_fail_after is not None and len(self.sends) >= self.head_fail_after:
+                return ok("<html>502 Bad Gateway</html>")
             return ok(json.dumps({"number": hex(self.block), "timestamp": hex(self.ts)}))
+        if verb == "nonce":
+            return ok(f"{self.nonce}\n")
         data = bytes.fromhex(cmd[3][2:])
         if verb == "estimate":
             return ok("100000\n")
         if verb == "send":
-            self.sends.append((to.lower(), data))
+            self.tries += 1
+            if self.fail_send and self.fail_send[0] == self.tries:
+                n, mined, stdout = self.fail_send
+                if mined:
+                    self.mined(to.lower(), data)
+                if stdout is not None:
+                    return ok(stdout)
+                return argparse.Namespace(returncode=1, stdout="", stderr="Error: request timed out")
+            self.mined(to.lower(), data)
             status = "0x0" if self.revert_after is not None and len(self.sends) > self.revert_after else "0x1"
             return ok(json.dumps({"status": status, "blockNumber": hex(self.block),
                                   "transactionHash": "0x" + "%064x" % len(self.sends)}))
         return self.answer(to.lower(), data[:4].hex(), [int.from_bytes(data[4 + i:36 + i], "big")
                                                         for i in range(0, len(data) - 4, 32)])
+
+    def mined(self, to, data):
+        self.sends.append((to, data))
+        self.nonce += 1
+        s = lambda sig: pb.pd.rpc_mod.selector(sig)[2:]  # noqa: E731
+        w = [int.from_bytes(data[4 + i:36 + i], "big") for i in range(0, len(data) - 4, 32)]
+        if data[:4].hex() == s("mint(uint256,address)"):
+            self.bal[to] = self.bal.get(to, 0) + w[0]
+        elif to == pb.pd.arc_constants.PERMIT2.lower():
+            self.p2 = ("0x" + w[0].to_bytes(32, "big")[12:].hex(), w[2])
+        elif data[:4].hex() == s("execute(bytes,bytes[],uint256)") and self.p2 and self.p2[0] in self.bal:
+            self.bal[self.p2[0]] -= self.p2[1]
 
     def answer(self, to, sel, w):
         s = lambda sig: pb.pd.rpc_mod.selector(sig)[2:]  # noqa: E731
@@ -380,7 +414,9 @@ class FakeCast:
         if sel == s("amountsFor(uint256,bool)"):
             return ok("0x" + (pb._w(32) + pb._w(2) + pb._w(w[0] // 2 + 1) + pb._w(w[0] * 3)).hex())
         if sel == s("balanceOf(address)"):
-            return ok(hexw(10 ** 30))
+            return ok(hexw(self.bal.get(to, 0) if to in bask else 10 ** 30))
+        if sel == s("nonce()"):
+            return ok(hexw(13))
         if sel == s("execute(bytes,bytes[],uint256)"):
             if self.fill_error:
                 return argparse.Namespace(returncode=1, stdout="", stderr=self.fill_error)
@@ -406,7 +442,7 @@ class AF18UsdcCanaryBuys(unittest.TestCase):
 
     def ua(self, **kw):
         d = dict(step=pb.USDC_STEP, rpc_url=pb.pd.rpc_mod.rpc_arg(arc()), sender=A["canaryTrader"], ledger=True,
-                 trezor=False, account=None, simulate=False, start_round=1, start_at=None)
+                 trezor=False, account=None, simulate=False, start_round=1, start_at=None, safe_nonce=None)
         d.update(kw)
         return argparse.Namespace(**d)
 
@@ -505,18 +541,23 @@ class AF18UsdcCanaryBuys(unittest.TestCase):
         self.assertEqual(cm.exception.code, 2)
 
     def test_AF_18_main_runs_every_gate_before_cast(self):
+        """Every gate the forge trade path runs, before the first send (AF-86 item 6: the offline problems, stand-ins
+        included, the measurement's freshness and the Safe's nonce, in Python)."""
         calls = []
         names = ("require_build_settings", "require_audit_binding", "require_known_arc", "require_arc_rpc",
                  "require_predictions_current")
+        local = ("require_offline_clean", "require_fresh", "require_safe_nonce")
         saved = {n: getattr(pb.pd, n) for n in names}
-        saved_pb = (pb.require_approved, pb.run_usdc_buys)
+        saved_pb = (pb.require_approved, pb.run_usdc_buys, *(getattr(pb, n) for n in local))
         for n in names:
             setattr(pb.pd, n, lambda *a, n=n, **k: calls.append(n))
-        pb.run_usdc_buys = lambda a, c, node, out, sleep=None: calls.append("cast") or 0
+        for n in local:
+            setattr(pb, n, lambda *a, n=n, **k: calls.append(n))
+        pb.run_usdc_buys = lambda a, c, node, out, sleep=None, progress=None: calls.append("cast") or 0
         try:
             pb.require_approved = lambda *a, **k: calls.append("require_approved")
-            self.assertEqual(pb.usdc_main(self.ua(), self.cfg, {}), 0)
-            self.assertEqual(calls, ["require_approved", *names, "cast"])
+            self.assertEqual(pb.usdc_main(self.ua(), self.cfg, {}, node=object()), 0)
+            self.assertEqual(calls, ["require_approved", *names, *local, "cast"])
             calls.clear()
 
             def refuse(*a, **k):
@@ -528,7 +569,121 @@ class AF18UsdcCanaryBuys(unittest.TestCase):
         finally:
             for n, f in saved.items():
                 setattr(pb.pd, n, f)
-            pb.require_approved, pb.run_usdc_buys = saved_pb
+            pb.require_approved, pb.run_usdc_buys = saved_pb[:2]
+            for n, f in zip(local, saved_pb[2:]):
+                setattr(pb, n, f)
+
+    def test_AF_86_item6_the_python_gates_refuse(self):
+        """AF-11: the head over max_measure_age(cfg) above measuredAtBlock, or below it; AF-93: an offline problem
+        (a stand-in); the Safe's nonce() not 13 (or --safe-nonce)."""
+        a = self.ua()
+        node = pb.Node(a.rpc_url, a.sender, ["--ledger"], {}, run=FakeCast())  # head 1,000; Safe nonce 13
+        c = dict(self.cfg, measuredAtBlock=1_000 - pb.pd.preflight.max_measure_age(self.cfg))
+        pb.require_fresh(c, node)
+        with self.assertRaisesRegex(pb.Refused, "over the limit"):
+            pb.require_fresh(dict(c, measuredAtBlock=c["measuredAtBlock"] - 1), node)
+        with self.assertRaisesRegex(pb.Refused, "above the head"):
+            pb.require_fresh(dict(c, measuredAtBlock=1_001), node)
+        pb.require_safe_nonce(self.cfg, node, 13)
+        with self.assertRaisesRegex(pb.Refused, "nonce\\(\\) is 13, not 12"):
+            pb.require_safe_nonce(self.cfg, node, 12)
+        bad = cfg()
+        bad["addresses"]["deployer"] = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"  # anvil account 1
+        self.assertTrue(pb.pd.preflight.offline_problems(bad))
+        with self.assertRaisesRegex(pb.Refused, "offline problem"):
+            pb.require_offline_clean(bad)
+        # usdc_main refuses before cast sends anything, with a stand-in in the config
+        saved = (pb.require_approved, pb.pd.require_build_settings, pb.pd.require_audit_binding,
+                 pb.pd.require_known_arc, pb.pd.require_arc_rpc, pb.pd.require_predictions_current)
+        noop = lambda *x, **k: None  # noqa: E731
+        (pb.require_approved, pb.pd.require_build_settings, pb.pd.require_audit_binding, pb.pd.require_known_arc,
+         pb.pd.require_arc_rpc, pb.pd.require_predictions_current) = (noop,) * 6
+        try:
+            fake = FakeCast()
+            with self.assertRaisesRegex(pb.Refused, "offline problem"):
+                pb.usdc_main(a, bad, {}, node=pb.Node(a.rpc_url, a.sender, ["--ledger"], {}, run=fake))
+            self.assertEqual(fake.argv, [])
+            saved_clean, pb.require_offline_clean = pb.require_offline_clean, noop
+            try:
+                for kw, msg in ((dict(), "Safe's nonce\\(\\) is 13, not 14"),
+                                (dict(measuredAtBlock=1_001), "above the head")):
+                    with self.assertRaisesRegex(pb.Refused, msg):
+                        pb.usdc_main(self.ua(safe_nonce=14), dict(c, **kw), {},
+                                     node=pb.Node(a.rpc_url, a.sender, ["--ledger"], {}, run=fake), out=io.StringIO())
+            finally:
+                pb.require_offline_clean = saved_clean
+            self.assertEqual(fake.sends, [])
+        finally:
+            (pb.require_approved, pb.pd.require_build_settings, pb.pd.require_audit_binding, pb.pd.require_known_arc,
+             pb.pd.require_arc_rpc, pb.pd.require_predictions_current) = saved
+
+    def test_AF_86_item4_a_stop_waiting_for_a_block_after_round_1_keeps_its_resume_point(self):
+        fake = FakeCast(head_fail_after=15)  # round 1 is 15 sends; then `cast block` prints garbage
+        code, out = self.run_buys(fake)
+        self.assertEqual(code, 1)
+        self.assertIn("STOP in round 2 at USDC after 3 buys: JSONDecodeError", out)
+        self.assertIn("--start-round 2 --start-at USDC", out)
+        self.assertEqual(len(fake.sends), 15)
+
+    def test_AF_86_item4_a_decode_error_after_a_send_reads_the_nonce_and_moves_past_a_mined_swap(self):
+        # round 1: USDC sends 1-3 (3 is its swap); the swap mined, then cast's output is not JSON
+        fake = FakeCast(fail_send=(3, True, "not json"))
+        code, out = self.run_buys(fake)
+        self.assertEqual(code, 1)
+        self.assertIn("STOP in round 1 at USDC after 0 buys: cast send to", out)
+        self.assertIn("JSONDecodeError", out)
+        self.assertIn("nonce moved 2 -> 3, so this transaction MAY BE MINED", out)
+        self.assertIn("--start-round 1 --start-at bUSDC-EURC", out)  # the next canary
+        nonces = [i for i, c in enumerate(fake.argv) if c[1] == "nonce"]
+        sends = [i for i, c in enumerate(fake.argv) if c[1] == "send"]
+        self.assertEqual(len(nonces), 4)  # before each of the 3 sends, and again on the failure
+        self.assertTrue(all(any(n < s for n in nonces) for s in sends))
+        # the last canary of the last round: no resume, check the receipt
+        fake = FakeCast(fail_send=(15, True, None))
+        code, out = self.run_buys(fake, start_round=8)
+        self.assertIn("the step is done", out)
+        self.assertNotIn("Resume (after", out)
+        # a send that failed before it was mined (nonce unchanged): resume at the same canary
+        fake = FakeCast(fail_send=(2, False, None))
+        code, out = self.run_buys(fake)
+        self.assertEqual(code, 1)
+        self.assertIn("the trader's nonce is still 1: not sent", out)
+        self.assertIn("--start-round 1 --start-at USDC", out)
+        # a mined approval (not the swap): resume at the same canary
+        fake = FakeCast(fail_send=(2, True, None))
+        code, out = self.run_buys(fake)
+        self.assertIn("MAY BE MINED", out)
+        self.assertIn("--start-round 1 --start-at USDC", out)
+
+    def test_AF_86_item5_a_resumed_basket_canary_mints_only_the_shortfall(self):
+        b1 = BASKETS[0][0].lower()
+        mint = pb.pd.rpc_mod.selector("mint(uint256,address)")[2:]
+        amounts = pb.pd.rpc_mod.selector("amountsFor(uint256,bool)")[2:]
+        fake = FakeCast()
+        self.assertEqual(self.run_buys(fake, start_round=8, start_at="bUSDC-EURC")[0], 0)
+        full = next(int.from_bytes(d[4:36], "big") for to, d in fake.sends if to == b1 and d[:4].hex() == mint)
+        for held, want in ((full, None), (full // 3, full - full // 3)):
+            fake = FakeCast(held={b1: held})
+            code, out = self.run_buys(fake, start_round=8, start_at="bUSDC-EURC")
+            self.assertEqual(code, 0, out)
+            mints = [int.from_bytes(d[4:36], "big") for to, d in fake.sends if to == b1 and d[:4].hex() == mint]
+            self.assertEqual(mints, [want] if want else [])
+            reads = [int(c[3][10:74], 16) for c in fake.argv if c[1] == "call" and c[3][2:10] == amounts
+                     and c[2].lower() == b1]
+            self.assertEqual(reads, [want] if want else [])  # amountsFor(shortfall, true): the approvals' amounts
+            if not want:
+                self.assertIn("no mint", out)
+
+    def test_AF_86_item12_every_send_is_announced(self):
+        fake = FakeCast()
+        code, out = self.run_buys(fake, start_round=8)
+        self.assertEqual(code, 0)
+        lines = out.splitlines()
+        announced = [ln for ln in lines if ": sending " in ln]
+        self.assertEqual(len(announced), len(fake.sends))
+        for ln, (to, _) in zip(announced, fake.sends):
+            self.assertTrue(ln.lower().endswith(f" to {to}"), ln)
+        self.assertTrue(any("sending the swap" in ln for ln in announced))
 
     def test_AF_18_a_reverted_receipt_stops_and_names_the_resume_point(self):
         fake = FakeCast(revert_after=4)  # round 1: USDC's 3 sends, then bUSDC-EURC's first approval; its 2nd reverts
