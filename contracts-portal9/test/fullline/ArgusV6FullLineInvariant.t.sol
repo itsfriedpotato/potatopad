@@ -65,10 +65,11 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
     address constant W2 = address(0xC0FFEE2);
     address constant ATTACKER = address(0xA77AC);
     uint256 constant N = 5;
-    /// @dev AF-42: a run of at least this many handler calls must have called the Zap. Each call picks one of 30
-    ///      targeted functions, `zapBuy` always calls the Zap, so a 450-call run misses it with probability at most
-    ///      (29/30)^450 < 2.4e-7 (about 1.2e-4 over a 512-run ci campaign). The default profile's 100-call runs miss it
-    ///      about 3% of the time, so there the check would be noise and is not made; the `ci` profile (500) makes it.
+    /// @dev AF-42: a run of at least this many handler calls must have called the Zap. Each call picks one of 28
+    ///      targeted functions (`FullLineHandler.selectors()`; AF-86 item 14: this said 30), `zapBuy` always calls the
+    ///      Zap, so a 450-call run misses it with probability at most (27/28)^450 < 7.9e-8 (about 4.0e-5 over a 512-run
+    ///      ci campaign). The default profile's 100-call runs miss it about 2.6% of the time, so there the check would
+    ///      be noise and is not made; the `ci` profile (500) makes it.
     uint256 constant ZAP_CHECK_MIN_CALLS = 450;
 
     LL[5] ls;
