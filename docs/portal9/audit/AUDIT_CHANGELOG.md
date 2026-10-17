@@ -377,6 +377,28 @@ the map records no fix commit for most rows (question 6); the commits given are 
 
 ## Entries
 
+### 2026-10-17 (al-4) — the P9 audit final changes, run A4: the last AF-86 fixes and the keeper / site records
+
+Source: M's run-A4 brief; rows AF-86 (16)…(19), (K-B4), (K-B5), (S-C3), (S-C4) and §3.2 row 12 of
+[`P9_AUDIT_FINAL_CHANGES.md`](P9_AUDIT_FINAL_CHANGES.md). Branch `portal9/audit-final-1`, after `cbcd0e7d`; not pushed.
+**No `src/`, `script/` or `test/` change.** Commits: `fa7ec6d5` (item 16), `9cba1013` (item 17), `30462ab9` (item
+18), `a3d62add` (item 19), `767d7a0a` (item 20, the §4.9 keeper / site rows and §3.2 row 12), and the records commit.
+- **Findings' statuses are unchanged here.** No master-table row moves; AF-22's row text is superseded on reload
+  (the dev team, 2026-10-17).
+- **Deploy tooling:** `canary-trade-usdc` reads the trader's pending nonce (a broadcast, unmined send is MAY BE MINED)
+  and the Safe's `nonce()` before every round; the preflight reports an approval whose sha256 is not the config's.
+- **Mutation:** new pymutate list `deploytools-af86` (11) and five `deploytools-ra` mutants re-anchored: 16 / 16
+  killed, each alone; the tree clean after the run.
+- **Hand-off:** `handoff/PORTAL9_DECISIONS_CHANGELOG.md` DR-OPS-01's heading reads three independent services (option
+  A struck through).
+- **Keeper and site:** runs B4 / B5 (keeper head `c10cc6c6`) and C3 / C4 (site head `6750c798`) recorded DONE with
+  their commits; the dev team's rulings they carry: high anomalies page as critical, the site's burst rule is the
+  keeper's two-way window, AF-22 on a reload, the severity scale.
+- **Checks at the end of the run** (16 GB machine; `make build` / `make ci` not run): `make session-log` ok;
+  `check-reqs --strict` PASS (119 / 119; 28 / 28); `make audit-index` 798 rows, 0 misses; `make pytests` deploy-config
+  306, eventscan 61, crank replay 6, check-reqs 18; `make mutate-check` 450 mutants valid (pymutate 229 valid). No
+  forge test (no Solidity touched). New index rows: `AUDIT_TEST_INDEX.md` §26 (3).
+
 ### 2026-10-17 (al-3) — the P9 audit final changes, run A3: the independent review's fixes (AF-86)
 
 Source: the independent review of `portal9/audit-final-1` at `2e9e5ad3` (M's run-A3 brief); row AF-86 of

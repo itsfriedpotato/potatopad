@@ -1493,3 +1493,33 @@ _Copied verbatim by run A2 (2026-10-17) from the keeper branch's history: `git s
   `make mutate-check` 40 lists, 450 mutants, all valid; `make mutate` PR5 killed (87 s) and SB2 killed (84 s); `forge test
   --match-path`: `test/deploy/AuditFinalGates.t.sol` 4 / 4, `test/p3/ArgusV6IdentityClaims.t.sol` 26 / 26,
   `test/fullline/ArgusV6FullLineInvariant.t.sol` 22 / 22 (default profile).
+
+## 2026-10-17 (al-4) — P9 audit final, run A4: the last AF-86 fixes; the keeper and site fixes recorded
+
+- **Branch:** `portal9/audit-final-1`, after run A3's records (`cbcd0e7d`); not pushed. The tag
+  `portal9-audit-2026-10-14` (`e1fac943`) is not moved. **No `src/`, `script/` or `test/` change** (`git diff cbcd0e7d
+  -- contracts-portal9/src contracts-portal9/script contracts-portal9/test` empty). Untouched: the root `SESSION_LOG.md`.
+- **Brief:** M's run-A4 brief: items 1–3 (AF-86 (16)…(18)) were committed and pushed before an interrupted pymutate
+  run left mutant RA12 in `tools/deploy-config/verify_batch.py`; it was restored (`git checkout`) before this session,
+  and `git status` was clean at the start.
+- **Commits:** `fa7ec6d5` (item 16), `9cba1013` (item 17), `30462ab9` (item 18), `a3d62add` (item 19: the hand-off
+  decisions change log's DR-OPS-01 heading), `767d7a0a` (item 20: §4.9 rows (16)…(19), (K-B4), (K-B5), (S-C3), (S-C4),
+  §3.2 row 12, change log row), and this entry's records commit (`AUDIT_TEST_INDEX.md` §26, `AUDIT_CHANGELOG.md`
+  (al-4), this log).
+- **pymutate re-run** (`tools/mutate/pymutate.py --only AB1,…,AB11,RA9,RA11,RA12,RC9,RC10`, at `30462ab9`; one mutant
+  at a time, every list's baseline green first): **16 / 16 KILLED**, 0 survived, 0 timeouts, 46–52 s each (18 min 51 s
+  in all). AB1, AB2, AB4 by `test_AF_86_item6_the_python_gates_refuse`; AB3, AB5, AB7 by
+  `test_AF_18_main_runs_every_gate_before_cast`; AB6, AB8 by `test_AF_86_A4_item1_the_safe_nonce_is_read_before_every_round`;
+  AB9, AB10 by `test_AF_86_item5_a_resumed_basket_canary_mints_only_the_shortfall`; AB11 by
+  `test_AF_86_A4_item1_a_broadcast_unmined_send_is_never_reported_not_sent`; RA9, RC9, RC10 by
+  `test_AF_16_timing_fields_within_1_10_of_the_live_value`; RA11, RA12 by
+  `test_anchors_and_verify_refuse_the_attack_end_to_end`. Afterwards `git diff -- tools` empty and no `.orig` backup
+  left: no mutant in any file.
+- **Keeper and site:** every commit of runs B4 / B5 and C3 / C4 read from `portal9/audit-final-1-keeper` (head
+  `c10cc6c6`) and `portal9/audit-final-1-site` (head `6750c798`), local and origin, each an ancestor of its head.
+  The dev team's rulings recorded as §3.2 row 12 from `keeper/HANDOFF.md` "Run B4" item 4 and the site spec §3.3 /
+  `SESSION_LOG_SITE.md` (s9)–(s11).
+- **Machine:** 16 GB RAM; `make build` / `make ci` not run; no forge build or test (no Solidity touched).
+- **Checks (final):** `make session-log` ok; `tools/check-reqs --strict` PASS (119 / 119; 28 / 28 amended dated);
+  `make audit-index` 798 rows, 0 misses; `make pytests` deploy-config 306, eventscan 61, crank replay 6, check-reqs 18;
+  `make mutate-check` 40 lists, 450 mutants, all valid; `pymutate --check` 9 lists, 229 mutants, all valid.

@@ -1327,3 +1327,16 @@ index rows. Items 8, 14 and 15 are text only. The AF-18 tool has still not run a
 | AF-86 | `../tools/deploy-config/test_rpc.py::OfficialOnly.test_AF_13_arc_rpc_url_only_on_an_official_or_pinned_host` | python unit | `python3 -m unittest discover -s ../tools/deploy-config -p 'test_*.py'` | — (extended) | 5eeb970c [A3-py] | item 9; https only unless a loopback IP literal |
 | AF-86 | `../tools/deploy-config/test_remeasure.py::ApprovalBesideTheConfig.test_AF_86_the_preflight_reads_the_approval_beside_its_config` | python unit | `python3 -m unittest discover -s ../tools/deploy-config -p 'test_*.py'` | not run on 2e9e5ad3 (the defect there: the default approval read) | 5eeb970c [A3-py] | item 10; the approval beside `--config`; none refused |
 | AF-86 | `test/p3/ArgusV6IdentityClaims.t.sol::test_R_ID_3_oneIndependentServiceCannotSignAlone` | regression | `forge test --match-path test/p3/ArgusV6IdentityClaims.t.sol --match-test '^test_R_ID_3_oneIndependentServiceCannotSignAlone\('` | — (extended) | ce9e4cd4 [A3-4] | item 13; a claim signed with the rotated-out key reverts `BadSignature` |
+
+## 26. P9 audit final changes, run A4: the last AF-86 fixes (2026-10-17)
+
+Rows AF-86 (16) and (17) of [`P9_AUDIT_FINAL_CHANGES.md`](P9_AUDIT_FINAL_CHANGES.md) §4.9, session (al-4). No `src/`,
+`script/` or `test/` change. Evidence: **[A4-py]** the deploy-config suite (`make pytests`) 306 / 306 with every row's
+home commit in HEAD. Item 3's mutants (AB1…AB11; RA9, RA11, RA12, RC9, RC10 re-anchored): 16 / 16 killed, each alone
+(`tools/mutate/pymutate.py --only`, at `30462ab9`), not index rows. Item 4 and the records are text only. **3 rows.**
+
+| ID | Test | Kind | Run (from `contracts-portal9/`) | Fails on | Passes on | Source |
+|---|---|---|---|---|---|---|
+| AF-86 | `../tools/deploy-config/test_portal9_broadcast.py::AF18UsdcCanaryBuys.test_AF_86_A4_item1_a_broadcast_unmined_send_is_never_reported_not_sent` | python unit | `python3 -m unittest discover -s ../tools/deploy-config -p 'test_*.py'` | the latest-nonce read (mutant AB11, killed) | fa7ec6d5 [A4-py] | item 16; a broadcast, unmined send says MAY BE MINED, never "not sent" |
+| AF-86 | `../tools/deploy-config/test_portal9_broadcast.py::AF18UsdcCanaryBuys.test_AF_86_A4_item1_the_safe_nonce_is_read_before_every_round` | python unit | `python3 -m unittest discover -s ../tools/deploy-config -p 'test_*.py'` | the round-1-only check (mutant AB8, killed) | fa7ec6d5 [A4-py] | item 16; the Safe's `nonce()` before every round |
+| AF-86 | `../tools/deploy-config/test_remeasure.py::ApprovalHash.test_AF_86_A4_item2_the_preflight_refuses_an_approval_of_another_file` | python unit | `python3 -m unittest discover -s ../tools/deploy-config -p 'test_*.py'` | not run on fa7ec6d5 (the defect there: only the pinned values compared) | 9cba1013 [A4-py] | item 17; an approval whose sha256 is not the config's is an offline problem |
