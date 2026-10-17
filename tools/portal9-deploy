@@ -141,7 +141,40 @@ PREDICTED = os.environ.get("PORTAL9_PREDICTED", os.path.join(DEPLOY, f"portal9-p
 ETHERSCAN = os.path.join(DEPLOY, "etherscan")
 LIB_ID = "src/libraries/ArgusV6LaunchMath.sol:ArgusV6LaunchMath"
 LINKED = ["--out", "out/linked", "--cache-path", "cache/linked"]
-SOLC = os.path.expanduser("~/Library/Application Support/svm/0.8.26/solc-0.8.26")
+# AF-86 item 2 (independent review, 2026-10-17): solc for `etherscan --verify` and the recompiles. It was the macOS svm
+# path alone, so the `stdjson` workflow job (Linux) could not run. PORTAL9_SOLC if set, else the first that exists of
+# svm's Linux and macOS paths; refused unless `solc --version` reports SOLC_LONG (below), the build's compiler.
+SOLC_CANDIDATES = ("~/.svm/0.8.26/solc-0.8.26", "~/Library/Application Support/svm/0.8.26/solc-0.8.26")
+_solc = None
+
+
+def solc_path(env=None, candidates=SOLC_CANDIDATES, version=None):
+    """The solc 0.8.26+commit.8a97fa7a binary (cached after the first call with the defaults); exits otherwise."""
+    global _solc
+    default = env is None and candidates is SOLC_CANDIDATES and version is None
+    if default and _solc:
+        return _solc
+    env = os.environ if env is None else env
+    if env.get("PORTAL9_SOLC"):
+        path, why = env["PORTAL9_SOLC"], "PORTAL9_SOLC"
+    else:
+        found = [os.path.expanduser(c) for c in candidates if os.path.isfile(os.path.expanduser(c))]
+        if not found:
+            sys.exit("portal9-deploy: no solc 0.8.26: set PORTAL9_SOLC, or install it (forge build does) at one of "
+                     + ", ".join(candidates))
+        path, why = found[0], "svm"
+    try:
+        out = (version or (lambda b: subprocess.run([b, "--version"], capture_output=True, text=True,
+                                                    timeout=60).stdout))(path)
+    except (OSError, subprocess.SubprocessError) as e:
+        sys.exit(f"portal9-deploy: solc at {path} ({why}) does not run: {e}")
+    if not re.search(r"^Version: " + re.escape(SOLC_LONG) + r"(\.|$)", out or "", re.M):
+        sys.exit(f"portal9-deploy: solc at {path} ({why}) is not {SOLC_LONG}: {(out or '').strip()!r}")
+    if default:
+        _solc = path
+    return path
+
+
 # Published name -> (source path, contract), §10 step 3 order. The Portal comes from the linked build.
 CONTRACTS = [
     ("LineControl", "src/ArgusV6LineControl.sol", "ArgusV6LineControl"),
@@ -633,8 +666,8 @@ def cmd_etherscan(a):
                  "creationBytecodeSha256": hashlib.sha256(bytes.fromhex(art["bytecode"]["object"][2:])).hexdigest(),
                  "constructorArgs": args}
         if a.verify:
-            p = subprocess.run([SOLC, "--standard-json"], input=json.dumps(inp), capture_output=True, text=True,
-                               cwd=PROJ)
+            p = subprocess.run([solc_path(), "--standard-json"], input=json.dumps(inp), capture_output=True,
+                               text=True, cwd=PROJ)
             outj = json.loads(p.stdout)
             errs = [e for e in outj.get("errors", []) if e["severity"] == "error"]
             if errs:
@@ -658,7 +691,8 @@ def solc_compile(inp, sol, cname):
     (an output selection: it changes no bytecode, which the creation comparison below proves)."""
     inp = dict(inp, settings=dict(inp["settings"], outputSelection={"*": {"*": [
         "evm.bytecode.object", "evm.deployedBytecode.object", "evm.deployedBytecode.immutableReferences"]}}))
-    p = subprocess.run([SOLC, "--standard-json"], input=json.dumps(inp), capture_output=True, text=True, cwd=PROJ)
+    p = subprocess.run([solc_path(), "--standard-json"], input=json.dumps(inp), capture_output=True, text=True,
+                       cwd=PROJ)
     outj = json.loads(p.stdout)
     errs = [e for e in outj.get("errors", []) if e["severity"] == "error"]
     if errs:

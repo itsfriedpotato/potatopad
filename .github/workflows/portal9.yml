@@ -31,7 +31,8 @@
 #   - each job's timeout comes from the variable PORTAL9_TIMEOUT_MINUTES (default 240: the cold build alone took 105
 #     min in R2's run; the build cache, saved after the first green build, takes later runs well under that);
 #   - the `stdjson` job (workflow_dispatch with `stdjson: true`) publishes the standard JSON of the dispatched commit
-#     (`make stdjson-bundle`) as a workflow artifact, for the release of the deploy commit.
+#     (`make stdjson-bundle`) as a workflow artifact, for the release of the deploy commit; its timeout is its own
+#     (PORTAL9_STDJSON_TIMEOUT_MINUTES, default 420; AF-86 item 2).
 # Goal before deploy (RV1 I12): one green hosted run per job (gate, invariants, fork) at the deploy head.
 #
 # Lanes:
@@ -275,7 +276,10 @@ jobs:
     # for the release of the deploy commit. Never on a pull request.
     if: github.event_name == 'workflow_dispatch' && inputs.stdjson
     runs-on: ${{ vars.PORTAL9_RUNNER || 'ubuntu-24.04' }}  # header: THE RUNNER
-    timeout-minutes: ${{ fromJSON(vars.PORTAL9_TIMEOUT_MINUTES || '240') }}
+    # AF-86 item 2: its own, larger timeout (vars.PORTAL9_STDJSON_TIMEOUT_MINUTES, default 420): the cold build (105 min
+    # in R2's run) and then 18 via-IR recompiles by solc itself (`etherscan --verify`), which the build cache never
+    # shortens. solc is svm's ~/.svm/0.8.26/solc-0.8.26 (the build installs it) or PORTAL9_SOLC (tools/portal9-deploy).
+    timeout-minutes: ${{ fromJSON(vars.PORTAL9_STDJSON_TIMEOUT_MINUTES || '420') }}
     defaults:
       run:
         working-directory: contracts-portal9

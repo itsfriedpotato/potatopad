@@ -138,5 +138,42 @@ class EtherscanCommand(Exits):
         self.assertFalse(os.path.exists(os.path.join(pd.ETHERSCAN, "index.json")))
 
 
+class SolcPath(Exits):
+    """AF-86 item 2: solc is PORTAL9_SOLC, else the first existing svm path (Linux, then macOS), and only
+    0.8.26+commit.8a97fa7a; it was the macOS path alone, which the Linux `stdjson` job does not have."""
+
+    LINUX = "Version: 0.8.26+commit.8a97fa7a.Linux.g++"
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp(prefix="af86-solc-")
+        self.linux = os.path.join(self.d, "svm-linux", "solc-0.8.26")
+        self.mac = os.path.join(self.d, "svm-mac", "solc-0.8.26")
+        for p in (self.linux, self.mac):
+            os.makedirs(os.path.dirname(p))
+
+    def touch(self, p):
+        open(p, "w").close()
+
+    def test_AF_86_env_wins_then_the_first_existing_candidate(self):
+        ver = lambda b: self.LINUX  # noqa: E731
+        cands = (self.linux, self.mac)
+        self.assertEqual(pd.solc_path({"PORTAL9_SOLC": "/opt/solc"}, cands, ver), "/opt/solc")
+        self.refused(pd.solc_path, {}, cands, ver, want="set PORTAL9_SOLC")
+        self.touch(self.mac)
+        self.assertEqual(pd.solc_path({}, cands, ver), self.mac)
+        self.touch(self.linux)
+        self.assertEqual(pd.solc_path({}, cands, ver), self.linux)
+        self.assertEqual(pd.SOLC_CANDIDATES[0], "~/.svm/0.8.26/solc-0.8.26")  # svm's Linux path first
+
+    def test_AF_86_any_other_solc_is_refused(self):
+        self.touch(self.linux)
+        cands = (self.linux,)
+        for out in ("Version: 0.8.26+commit.8a97fa7a.Darwin.appleclang\n", self.LINUX):
+            self.assertEqual(pd.solc_path({}, cands, lambda b: out), self.linux)
+        for out in ("Version: 0.8.27+commit.40a35a09.Linux.g++", "Version: 0.8.26+commit.00000000", "", None):
+            self.refused(pd.solc_path, {}, cands, lambda b, o=out: o, want="is not 0.8.26+commit.8a97fa7a")
+        self.refused(pd.solc_path, {"PORTAL9_SOLC": os.path.join(self.d, "absent")}, cands, None, want="does not run")
+
+
 if __name__ == "__main__":
     unittest.main()
