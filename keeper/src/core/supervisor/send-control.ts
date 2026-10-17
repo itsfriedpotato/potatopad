@@ -38,9 +38,9 @@ export class SendControl {
                 return null;
             if (raw.modules[module] !== true)
                 return module in raw.modules ? `send.json modules.${module} is false` : `send.json modules has no ${module} key (a missing key is not a switch-off)`;
-            // AF-22: refused on every read (a reload included), so P9 never sends while its dividends go nowhere.
-            if (module === "p9" && this.holderOwnsP9 && raw.modules.holders !== true)
-                return HOLDER_P9_CONFLICT;
+            // AF-22 on a reload (AF-86, dev team ruling 2026-10-17): the conflict no longer closes the crank's P9 gate. P9
+            // keeps cranking; only the dividend pushes, which the holder lane owns, stay stopped (holders is off), and
+            // holder-p9-gate-off fires on every alert pass (checkHolderP9Gate). Startup still refuses.
             if (module === "ops" || module === "holders")
                 return null;
             if (module === "p6p7" || module === "p8" || module === "p9")

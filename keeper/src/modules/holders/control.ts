@@ -32,13 +32,14 @@ export function dividendPushedByHolder(policyP9: boolean, kind: string): boolean
 
 /**
  * AF-22: raise (critical) or resolve the refused holder-policy / send.json combination. Returns the reason while it
- * holds. Called at startup, where the process then refuses to start, and on every alert pass, where the p9 gate is
- * already closed by `SendControl` (a reload is refused the same way).
+ * holds. Called at startup, where the process then refuses to start, and on every alert pass. AF-86 (dev team ruling,
+ * 2026-10-17): on a reload the crank's P9 gate stays open (P9 keeps cranking); the dividend pushes, which the holder
+ * lane owns, stay stopped while holders is off, and this critical alert is raised on every pass until it is fixed.
  */
 export function checkHolderP9Gate(store: Store, log: Logger, control: Pick<SendControl, 'holderP9Conflict'>, at: 'startup' | 'reload'): string | null {
     const reason = control.holderP9Conflict();
     if (reason)
-        raiseAlert(store, log, HOLDER_P9_GATE_ALERT, 'critical', { reason, at, note: at === 'startup' ? 'refused at startup' : 'send.json changed while running: Portal 9 sending is refused until it is fixed' });
+        raiseAlert(store, log, HOLDER_P9_GATE_ALERT, 'critical', { reason, at, note: at === 'startup' ? 'refused at startup' : 'send.json changed while running: P9 dividend pushes are stopped (the holder lane is off) until it is fixed; P9 cranking continues' });
     else
         resolveAlert(store, HOLDER_P9_GATE_ALERT);
     return reason;

@@ -44,9 +44,9 @@ test('AF-22: holder policy p9 true with send.json p9 on and holders off is refus
         const alert = firing(store, HOLDER_P9_GATE_ALERT);
         assert.equal(alert?.severity, 'critical');
         assert.equal(JSON.parse(alert!.payload).at, 'startup');
-        // A reload is refused the same way: P9 sending is closed and says why (RA-K-1 names it per waiting nonce).
-        assert.equal(c.control.allowed('p9'), false);
-        assert.match(c.control.closedReason('p9')!, /AF-22/);
+        // AF-86 (run B4): a reload no longer closes the crank's P9 gate; the holder lane (holders off) stays stopped.
+        assert.equal(c.control.allowed('p9'), true);
+        assert.equal(holderGate(c.control, true, 'p9'), false, 'no P9 dividend push from the holder lane');
         assert.equal(c.control.allowed('p6p7'), false, 'p6p7 key absent: closed for its own reason');
         c.set({ send: true, modules: { p9: true } });
         assert.ok(c.control.holderP9Conflict(), 'a missing holders key is off too');

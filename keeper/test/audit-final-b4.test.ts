@@ -1,7 +1,7 @@
 /** P9 audit final, run B4 (AF-86: fixes from the independent review of portal9/audit-final-1-keeper at 6941a652). */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -10,6 +10,8 @@ import { Store } from '../src/core/store/index.ts';
 import { nullLogger } from '../src/core/log/index.ts';
 import { raiseAlert, resolveAlert } from '../src/core/alerts/index.ts';
 import { recordP8Pass, p8CutoverReadiness, P8_PASS_STALE_MS } from '../src/modules/p8/operations.ts';
+import { SendControl, HOLDER_P9_GATE_ALERT } from '../src/core/supervisor/send-control.ts';
+import { checkHolderP9Gate, dividendPushedByHolder, holderGate } from '../src/modules/holders/control.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const dir = (tag: string) => mkdtempSync(join(tmpdir(), `keeper-b4-${tag}-`));
@@ -103,4 +105,32 @@ test('AF-86 (AF-25): the crank records a stall on no idle lane and on an underfu
     assert.match(source, /if \(!lane\) \{ recordP8Pass\(store, \{ [^}]*stall: "no-idle-lane", crankWallets \}\); return; \}/);
     assert.match(source, /underfunded \? \{ stall: "underfunded" as const \}/);
     assert.match(source, /const crankWallets = ops\.wallets\.filter\(w => w\.role === "crank"\)/);
+});
+
+// ---------------------------------------------------------------- AF-86 item 4 (AF-22): a reload keeps P9 cranking
+
+test('AF-86 (AF-22): on a reload the conflict keeps the crank\'s P9 gate open, stops dividend pushes, and alerts critical on every pass', () => {
+    const d = dir('ctl'), file = join(d, 'send.json'), modules = join(d, 'modules'), store = Store.open(':memory:');
+    try {
+        mkdirSync(modules);
+        writeFileSync(join(modules, 'p9.yaml'), 'mode: CRANK\nsend: true\nparams: {}\n');
+        const control = new SendControl(file, { KEEPER_DB_PATH: join(d, 'state.sqlite'), KEEPER_RPC_URLS: 'https://rpc.mainnet.arc.io', KEEPER_SEND: '1', KEEPER_MODULES_DIR: modules }, true);
+        writeFileSync(file, JSON.stringify({ send: true, modules: { p9: true, holders: true } }));
+        assert.equal(checkHolderP9Gate(store, nullLogger, control, 'startup'), null, 'a valid start');
+        // send.json reloaded with holders off.
+        writeFileSync(file, JSON.stringify({ send: true, modules: { p9: true, holders: false } }));
+        assert.equal(control.allowed('p9'), true, 'P9 keeps cranking (the gate used to close)');
+        assert.equal(control.closedReason('p9'), null);
+        assert.equal(holderGate(control, true, 'p9'), false, 'the holder lane cannot push P9 dividends');
+        assert.equal(dividendPushedByHolder(true, 'claimDividendsFor'), true, 'and the crank still yields them: dividend pushes stay stopped');
+        for (let pass = 1; pass <= 3; pass++) {
+            assert.ok(checkHolderP9Gate(store, nullLogger, control, 'reload'));
+            const row = store.db.get<{ severity: string; state: string; count: number; payload: string }>('SELECT severity,state,count,payload FROM alerts WHERE key=?', HOLDER_P9_GATE_ALERT)!;
+            assert.deepEqual([row.severity, row.state, row.count], ['critical', 'firing', pass], `raised on alert pass ${pass}`);
+            assert.match(JSON.parse(row.payload).note, /P9 dividend pushes are stopped .*P9 cranking continues/);
+        }
+        writeFileSync(file, JSON.stringify({ send: true, modules: { p9: true, holders: true } }));
+        assert.equal(checkHolderP9Gate(store, nullLogger, control, 'reload'), null);
+        assert.equal(store.db.get<{ state: string }>('SELECT state FROM alerts WHERE key=?', HOLDER_P9_GATE_ALERT)!.state, 'resolved');
+    } finally { store.close(); rmSync(d, { recursive: true, force: true }); }
 });
