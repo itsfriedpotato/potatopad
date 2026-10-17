@@ -104,6 +104,28 @@ interface IdentityEvidence { recipient: string; block: string; index: string; /*
  * recipients within IDENTITY_BURST_WINDOW_S of block time ("several in one hour from several identities") is critical.
  */
 export const IDENTITY_BURST_IDENTITIES = 3, IDENTITY_BURST_WINDOW_S = 3_600;
+const IDENTITY_BURST_NOTE = 'several identities claimed to fresh recipients within one hour: this is what an identity drain looks like (RV1 D3); check the signing services';
+/**
+ * AF-86 (AF-34 (d), run B4): the burst a fresh claim at block time `ts` belongs to, if any. The history backfill runs
+ * after the head scan, so a later claim may already be recorded: the window looks both ways. The fresh evidence in
+ * [ts - W, ts + W], sorted by block time, is swept with a W-second window starting at each claim; of the windows that
+ * contain ts, the one with the most distinct identities (the earliest on a tie) is the burst if it reaches
+ * IDENTITY_BURST_IDENTITIES. `firstTs` is its first claim's block time, the dedicated alert's key.
+ */
+export function identityBurst(rows: readonly { subject: string; key: string; ts: number }[], ts: number):
+    { firstTs: number; identities: number; claims: string[] } | null {
+    const sorted = [...rows].sort((x, y) => x.ts - y.ts || (x.key < y.key ? -1 : x.key > y.key ? 1 : 0));
+    let best: { firstTs: number; identities: number; claims: string[] } | null = null;
+    for (const start of sorted) {
+        if (start.ts > ts) break;
+        if (start.ts + IDENTITY_BURST_WINDOW_S < ts) continue;
+        const inWindow = sorted.filter(r => r.ts >= start.ts && r.ts <= start.ts + IDENTITY_BURST_WINDOW_S);
+        const identities = new Set(inWindow.map(r => r.subject)).size;
+        if (identities >= IDENTITY_BURST_IDENTITIES && (!best || identities > best.identities))
+            best = { firstTs: start.ts, identities, claims: inWindow.map(r => r.key) };
+    }
+    return best;
+}
 const newerClaim = (x: IdentityEvidence, y: IdentityEvidence) => BigInt(x.block) > BigInt(y.block) || BigInt(x.block) === BigInt(y.block) && BigInt(x.index) > BigInt(y.index);
 
 export class P9Monitor {
@@ -318,15 +340,16 @@ export class P9Monitor {
                     const large = threshold === undefined ? null : args.amount >= threshold;
                     record();
                     // AF-34 (d): several identities claiming to fresh recipients within an hour (block time) is critical.
-                    const burst = fresh ? this.store.db.all<{ subject: string; key: string }>(
-                        "SELECT subject,key FROM p9_monitor_evidence WHERE grp='identity' AND json_extract(value,'$.fresh')=1 AND json_extract(value,'$.ts') BETWEEN ? AND ?",
-                        ts - IDENTITY_BURST_WINDOW_S, ts) : [];
-                    const identities = new Set(burst.map(r => r.subject)).size, critical = identities >= IDENTITY_BURST_IDENTITIES;
+                    // AF-86: the window looks both ways (the backfill can record a claim after a later one).
+                    const burst = fresh ? identityBurst(this.store.db.all<{ subject: string; key: string; ts: number }>(
+                        "SELECT subject,key,json_extract(value,'$.ts') ts FROM p9_monitor_evidence WHERE grp='identity' AND json_extract(value,'$.fresh')=1 AND json_extract(value,'$.ts') BETWEEN ? AND ?",
+                        ts - IDENTITY_BURST_WINDOW_S, ts + IDENTITY_BURST_WINDOW_S), ts) : null;
+                    const burstKey = burst ? this.burstAlert(burst, now) : null;
                     // Every claim is promptly visible (through the webhook, AF-34 (b)); unknown pricing never suppresses the monitor.
-                    raiseAlert(this.store, this.log, alertKey, critical ? 'critical' : fresh || unusual || large !== false ? 'warn' : 'info',
+                    raiseAlert(this.store, this.log, alertKey, burst ? 'critical' : fresh || unusual || large !== false ? 'warn' : 'info',
                         { ...args, amount: args.amount.toString(), subject: args.subject.toString(), large, recipientChanged: unusual, freshRecipient: fresh, block: log.blockNumber,
-                          ...(critical ? { burst: { identities, claims: burst.map(r => r.key), windowSeconds: IDENTITY_BURST_WINDOW_S,
-                              note: 'several identities claimed to fresh recipients within one hour: this is what an identity drain looks like (RV1 D3); check the signing services' } } : {}) }, now);
+                          ...(burst ? { burst: { identities: burst.identities, claims: burst.claims, firstTs: burst.firstTs, windowSeconds: IDENTITY_BURST_WINDOW_S, alert: burstKey,
+                              note: IDENTITY_BURST_NOTE } } : {}) }, now);
                     if (newer) this.put(`identity:${key}`, { recipient: evidence.recipient, block: evidence.block, index: evidence.index }, now);
                 }
                 this.put('identity:lastPoll', { block: to.toString() }, now);
@@ -336,6 +359,24 @@ export class P9Monitor {
         const floor = to >= this.policy.identityHeadLookbackBlocks ? to - this.policy.identityHeadLookbackBlocks + 1n : 0n;
         await this.scan('identity:head', this.policy.identityClaims, [toEventSelector(claimed)], to, consume, this.policy.identityHeadLookbackBlocks, floor > this.policy.deploymentBlock ? floor : this.policy.deploymentBlock, now);
         return this.scan('identity:history', this.policy.identityClaims, [toEventSelector(claimed)], to, consume, 1000n, this.policy.deploymentBlock, now);
+    }
+    /**
+     * AF-86 (AF-34 (d)): one critical `p9:identity-burst:<firstTs>` per burst, beside the per-claim alerts. A burst whose
+     * claims overlap an earlier burst alert's is the same burst (the window slid, or a claim joined it): that alert is
+     * raised again with the claims merged, not a second one. An event: announced, then resolved at delivery; a claim
+     * joining the burst announces it again (coalesced at the dedup window).
+     */
+    burstAlert(burst: { firstTs: number; identities: number; claims: string[] }, now: number): string {
+        const prior = this.store.db.all<{ key: string; payload: string }>("SELECT key,payload FROM alerts WHERE key LIKE 'p9:identity-burst:%' ORDER BY first_at")
+            .map(r => ({ key: r.key, claims: (JSON.parse(r.payload) as { claims?: string[] }).claims ?? [] }))
+            .find(r => r.claims.some(c => burst.claims.includes(c)));
+        const claims = [...new Set([...(prior?.claims ?? []), ...burst.claims])];
+        const key = prior?.key ?? `p9:identity-burst:${burst.firstTs}`;
+        if (prior && burst.claims.every(c => prior.claims.includes(c))) return key;
+        const subjects = new Set(claims.flatMap(c => this.store.db.get<{ subject: string }>("SELECT subject FROM p9_monitor_evidence WHERE grp='identity' AND key=?", c)?.subject ?? []));
+        raiseAlert(this.store, this.log, key, 'critical', { identities: Math.max(subjects.size, burst.identities), claims, firstTs: Number(key.slice('p9:identity-burst:'.length)),
+            windowSeconds: IDENTITY_BURST_WINDOW_S, note: IDENTITY_BURST_NOTE }, now, { event: true });
+        return key;
     }
     /** `evidence` records the block behind the aggregate so an H22b rollback can undo it. */
     activity(token: Address, actor: Address, kind: string, seconds: number, evidence?: { grp: string; key: string; block: bigint }) {

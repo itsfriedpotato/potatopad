@@ -7,7 +7,7 @@ import { P9Store } from '../src/modules/p9/persistence.ts';
 import { P9Reader } from '../src/modules/p9/read.ts';
 import { P9Planner } from '../src/modules/p9/planner.ts';
 import { P9Module } from '../src/modules/p9/module.ts';
-import { P9Monitor, SWAP, poolIdentity } from '../src/modules/p9/monitor.ts';
+import { P9Monitor, SWAP, identityBurst, poolIdentity } from '../src/modules/p9/monitor.ts';
 import type { MonitorLog, PricePool } from '../src/modules/p9/monitor.ts';
 import { P9MonitorRunner } from '../src/modules/p9/monitor-runner.ts';
 import { createP9MonitorRuntime } from '../src/modules/p9/monitor-runtime.ts';
@@ -371,5 +371,57 @@ test('AF-34: fresh-recipient claims warn, three identities within an hour is cri
     const claimsSent = sent.filter(s => s.alert.startsWith('p9:identity:'));
     assert.equal(claimsSent.length, claims.length, 'every claim alert went through the webhook');
     assert.equal(claimsSent[0]!.severity, 'critical', 'critical first');
+    f.store.close();
+});
+
+// AF-86 (AF-34 (d), run B4): the history backfill runs after the head scan, so a burst can straddle the boundary.
+test('AF-86 (AF-34): a burst straddling the head/history boundary is caught (C at t=200 first, then A at t=0 and B at t=100), one burst alert', async () => {
+    const f = fixture(), claimed = event('IdentityClaims', 'Claimed'), T0 = 1_000_000n;
+    // A and B are older than the head lookback (10 blocks below 30): only the history scan, run second, sees them.
+    const at: Record<string, bigint> = { '11': T0, '12': T0 + 100n, '25': T0 + 200n };
+    f.module.header = async (b: bigint) => ({ hash: H, timestamp: toHex(at[String(b)] ?? T0 + b * 600n) });
+    const claims: [bigint, bigint, number][] = [[11n, 1n, 0x41], [12n, 2n, 0x42], [25n, 3n, 0x43]]; // A, B, C: block, identity, recipient
+    const logs = claims.map(([block, subject, r]) => log(claimed, { provider: H, subject, recipient: a(r), token: launch.token, quote: launch.quote, amount: 1n }, a(20), block, block));
+    const order: bigint[] = [];
+    f.reader.rpc.request = async <T>(_method: string, params?: unknown[]) => {
+        const q = params![0] as { fromBlock: string; toBlock: string };
+        const hit = logs.filter(l => BigInt(l.blockNumber!) >= BigInt(q.fromBlock) && BigInt(l.blockNumber!) <= BigInt(q.toBlock));
+        order.push(...hit.map(l => BigInt(l.blockNumber!)));
+        return hit as T;
+    };
+    await f.monitor.identity(30n, 10_000);
+    assert.deepEqual(order.slice(0, 1), [25n], 'C (t=200) is processed first, by the head scan');
+    const alerts = f.store.db.all<{ key: string; severity: string; payload: string }>("SELECT key,severity,payload FROM alerts WHERE key LIKE 'p9:identity%' ORDER BY key")
+        .map(x => ({ ...x, payload: JSON.parse(x.payload) }));
+    const claim = (block: bigint) => alerts.find(x => x.key.startsWith('p9:identity:') && BigInt(x.payload.block) === block)!;
+    assert.equal(claim(25n).severity, 'warn', 'C alone');
+    assert.equal(claim(11n).severity, 'warn', 'A with C: two identities');
+    assert.equal(claim(12n).severity, 'critical', 'B completes the burst: A at 0, B at 100, C at 200, within one hour (the old backward-only window saw two)');
+    assert.equal(claim(12n).payload.burst.identities, 3);
+    assert.equal(claim(12n).payload.burst.alert, `p9:identity-burst:${T0}`);
+    const bursts = alerts.filter(x => x.key.startsWith('p9:identity-burst:'));
+    assert.equal(bursts.length, 1, 'one dedicated burst alert');
+    assert.deepEqual([bursts[0]!.key, bursts[0]!.severity, bursts[0]!.payload.identities, bursts[0]!.payload.claims.length], [`p9:identity-burst:${T0}`, 'critical', 3, 3]);
+    f.store.close();
+});
+
+test('AF-86 (AF-34): identityBurst slides a one-hour window over both sides of the claim; overlapping bursts share one alert', async () => {
+    const r = (subject: string, ts: number) => ({ subject, key: `k${subject}${ts}`, ts });
+    assert.equal(identityBurst([r('a', 0), r('b', 100)], 100), null, 'two identities');
+    assert.deepEqual(identityBurst([r('c', 200), r('a', 0), r('b', 100)], 100)?.firstTs, 0);
+    assert.equal(identityBurst([r('a', 0), r('b', 100), r('a', 200)], 200), null, 'distinct identities, not claims');
+    // The claim must be inside the window: a burst an hour and more away is not this claim's.
+    assert.equal(identityBurst([r('a', 0), r('b', 100), r('c', 200), r('d', 3_801)], 3_801), null);
+    assert.equal(identityBurst([r('a', 0), r('b', 100), r('c', 200), r('d', 3_700)], 3_700)?.firstTs, 100, 'window [100, 3700]');
+    assert.equal(identityBurst([r('a', 0), r('b', 3_600), r('c', 7_200)], 3_600), null, 'never two hours in one window');
+    // The dedicated alert is deduplicated per burst: a claim joining it raises the same key with the claims merged.
+    const f = fixture(), b1 = { firstTs: 0, identities: 3, claims: ['x', 'y', 'z'] };
+    assert.equal(f.monitor.burstAlert(b1, 1), 'p9:identity-burst:0');
+    assert.equal(f.monitor.burstAlert({ firstTs: 100, identities: 3, claims: ['y', 'z', 'w'] }, 2), 'p9:identity-burst:0', 'the window slid: same burst');
+    assert.equal(f.monitor.burstAlert({ firstTs: 9_000, identities: 3, claims: ['p', 'q', 'r'] }, 3), 'p9:identity-burst:9000', 'a separate burst');
+    const rows = f.store.db.all<{ key: string; payload: string; count: number }>("SELECT key,payload,count FROM alerts WHERE key LIKE 'p9:identity-burst:%' ORDER BY key");
+    assert.equal(rows.length, 2);
+    assert.deepEqual(JSON.parse(rows[0]!.payload).claims, ['x', 'y', 'z', 'w']);
+    assert.equal(rows[0]!.count, 2);
     f.store.close();
 });
