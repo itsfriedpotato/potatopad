@@ -82,7 +82,7 @@ function basketPlanner(parts: readonly Address[], usd: ReadonlySet<string>) {
         return (NEAR as Record<string, unknown>)[name] as T;
     };
     const policy: P9Policy = { floorRaw: { [BASKET]: 1n }, rateBlocks: 10n, bucketWindow: 1200n, creatorEpochPage: 2, bondRefresh: { cadenceBlocks: 100n } };
-    return { s, p: new P9Planner(reader, store, addresses, [W], policy, { async simulate() { return { status: '0x1', blockNumber: '0xb', logs: [] }; } }) };
+    return { s, store, p: new P9Planner(reader, store, addresses, [W], policy, { async simulate() { return { status: '0x1', blockNumber: '0xb', logs: [] }; } }) };
 }
 const bondLog = (quote: Address, emitter: Address = REG) => {
     const ev = event('QuoteRegistry', 'BondPriceUpdated');
@@ -118,6 +118,9 @@ test('AF-20: the token-quote proof is unchanged, and a basket of USD constituent
     token.s.close();
     const usdOnly = basketPlanner([USDC], new Set([USDC]));
     assert.deepEqual(await usdOnly.p.bondRefresh({ ...launch, quote: BASKET }, 1000n), []);
+    // AF-86 (run B4): the next check is scheduled all the same (it used to re-read the basket every pass).
+    assert.equal(usdOnly.store.bondRefreshDue(BASKET, 1099n), false);
+    assert.equal(usdOnly.store.bondRefreshDue(BASKET, 1100n), true, 'one cadence (100 blocks) on');
     usdOnly.s.close();
     assert.throws(() => proveAction({ action: 'refreshBondPrice', emitter: REG, match: { quote: BASKET, constituents: '' } }, '0x1', []), /non-USD constituents/);
 });

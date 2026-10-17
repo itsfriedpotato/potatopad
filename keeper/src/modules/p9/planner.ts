@@ -223,8 +223,11 @@ export class P9Planner {
             const [constituents] = await this.reader.call<readonly [readonly Address[], readonly bigint[]]>('QuoteRegistry', this.addresses.quoteRegistry, 'basketParts', [l.quote], block);
             const usd = await Promise.all(constituents.map(c => this.reader.call<boolean>('QuoteRegistry', this.addresses.quoteRegistry, 'isUsd', [c], block)));
             const priced = [...new Set(constituents.filter((_, i) => !usd[i]).map(c => c.toLowerCase()))];
-            if (priced.length === 0)
+            // AF-86 (run B4): nothing to refresh, but the next check is still scheduled (it re-read the basket every pass).
+            if (priced.length === 0) {
+                this.store.scheduleBondRefresh(l.quote, block + cfg.cadenceBlocks);
                 return [];
+            }
             match.constituents = priced.join(',');
         }
         this.store.scheduleBondRefresh(l.quote, block + cfg.cadenceBlocks);
