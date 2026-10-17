@@ -318,6 +318,61 @@ paths mapped to the fixture directory); all four assertions held, including the 
    pre-start check; since AF-24b that is `--pre-deploy`. §C's table (2026-10-06h) records the full mode's old output
    as it was.
 
+## Run B4 (2026-10-17)
+
+Keeper follow-up to run B3 on `portal9/audit-final-1-keeper`, from `6941a652`: fixes from the independent review of
+that head (AF-86), each item citing its original AF row. Commits prefixed `Keeper audit-final:`, not pushed. Same rules
+as runs B to B3: keeper only, official Arc endpoints only, no RPC URL or key printed or on any command line, bond
+refresh stays **OFF** (no default changed), no addresses invented (synthetic ones, the `PORTALS` constant and
+`paid-node.example.com` in tests). The root `SESSION_LOG.md` is untouched and `docs/portal9/SESSION_LOG.md` not recreated.
+
+| Item | Row | Commit | Change |
+|---|---|---|---|
+| 1 (blocker) | AF-26b | `fc2cdce7` | `gk4-fork.ts` gives anvil exactly one `--fork-url`: `forkUrls.filter(isBareOfficialRpcUrl)[0]`; it refuses (`refused (AF-86): KEEPER_RPC_URLS has no bare official Arc endpoint …`, exit 1) when there is none. `test/fakes/anvil.ts` `Anvil.start` handles the child's `'error'`, so a failed spawn ends in `anvil did not start` instead of Node printing the error's `spawnargs` (the fork URL). The run B2 argv exception is withdrawn (above). |
+| 2 | AF-25 | `6ef4bfaf` | `recordP8Pass` resets the streak on a live tick that cannot send (`stall`: `no-idle-lane`, or `underfunded` when a P8 send is refused as underfunded), records `lastPlannedAt` and the `operations.json` crank wallets. `p8CutoverReadiness` also requires `now − lastPlannedAt ≤ P8_PASS_STALE_MS` (120 s) and refuses `oldKeeperStoppable` while `wallet-low:*`, `wallet-underfunded:*` or `module-gated:*` fires for a crank wallet (new report field `crankWalletAlerts`). |
+| 3 | AF-34 (d) | `849dc8d1` | The burst window looks both ways: a fresh claim at block time ts takes the fresh evidence in [ts − 3600, ts + 3600] and slides a 3,600 s window over it (`identityBurst`); a window containing ts with 3+ distinct identities is a burst. The claim's alert is critical with the burst payload (`firstTs`, `alert`), and one critical `p9:identity-burst:<firstTs>` event is raised, deduplicated per burst (overlapping claims reuse the key). |
+| 4 | AF-22 | `d668ed73` | Dev team ruling, 2026-10-17. On a reload the conflict no longer closes the crank's P9 gate (`SendControl.closedReason('p9')`): P9 keeps cranking, the dividend pushes stay stopped (the crank yields them, the holder lane is off) and the critical `holder-p9-gate-off` is raised on every alert pass. The startup refusal stays. |
+| 5 | AF-24 | `9829cc02` | `holder.ts` and `ledger.ts` refuse to start without a valid webhook, before any RPC request, with the crank's message (`every keeper mode requires an alert channel (AF-24)`); the ledger also without `KEEPER_OPERATIONS_FILE`. |
+| 6 | AF-29 | `a9fcb887` | The crank builds its webhook first, before the P9 monitor parse, and one catch delivers the stored alerts before rethrowing any startup refusal, so a band refusal's `config-invalid:p9MonitorFile` goes out. The per-site deliveries (RPC host allowlist, AF-22) fold into it. |
+| 7 | AF-26b | `9478f80c` | `verify-census.ts`: `scriptRpcUrls(...)[0]` (the allowlist; no URL on argv); `VERIFY_RPC` is refused as retired; the report records `endpoint: endpointLabel(url, 0)` in place of `url`; everything printed or written is scrubbed. `gk4-parity.ts` reads `report.endpoint`, falling back to the recorded `url`. |
+| 8 | AF-26c | `7dac1f21` | `rpc-env.ts` `allowedRpcUrls` requires `https:`; `http:` only to a loopback IP literal (index and host named, never the URL). |
+| 9 | AF-28 | `12b094e4` | The two children whose stderr is asserted exactly (`handoff-check.test.ts` `--pre-deploy` refusal, `handoff-fixes.test.ts` `--help`) are spawned with `NODE_NO_WARNINGS=1` (Node 24.11's SQLite ExperimentalWarning). |
+| 10 | AF-20 | `d4d42133` | A basket with only USD constituents schedules its next bond check (`scheduleBondRefresh`, one cadence on) before returning `[]`. |
+| 11 | AF-24c | `fbb58631` | Run B3's queue: #1 `--pre-deploy` skips the sending-off refusals as `--post-deploy` does (its line carries `send` as set; `send.json` must still be well formed) and still refuses once `p9.yaml` is `MONITOR` or `CRANK`, so the live config between step 3.5 and Portal 9's deploy has a check; #2 step 3.5's list names `KEEPER_HOLDER_KEYSTORES` and `KEEPER_HOLDER_PASSWORD_FILE`; #6 the alert catalogue's F-5 Restore step (5) and `README.md` line 8 use `--pre-deploy` before Portal 9 deploys and `--post-deploy` after. The full mode is unchanged. |
+| — | — | (this record) | This section, the withdrawn exception, the `holder-p9-gate-off` and new `p9:identity-burst` catalogue rows. |
+
+**No new config keys or environment variables.** Retired: `VERIFY_RPC` (refused). New alert key:
+`p9:identity-burst:<firstTs>` (critical, event). Changed: `holder-p9-gate-off` on a reload (P9 keeps cranking);
+`cutover-compare.ts preflight` reports `crankWalletAlerts`, and the `p8:cutover-pass` record carries `lastPlannedAt`,
+`stall` and `crankWallets` (a record written before this run lacks them, so the preflight says no launch has been
+planned yet until the crank writes a new one). `handoff-check.ts --pre-deploy` accepts a sending host.
+
+**Tests (local; hosted CI still blocked, AF-28).** At `fbb58631`, macOS, Node 24.21.0 (`/opt/homebrew/opt/node@24`),
+anvil 1.7.1: typecheck clean; `npm test` **701 tests, 700 pass, 0 fail, 1 skipped** (the real-snapshot import, as
+before), 87 s (run B3: 689, 688 pass); `npm run test:a6` 1/1 (278 s); `GK_CRASH_KILLS=100` SIGKILL store test 1/1 (18 s).
+New tests: `test/audit-final-b4.test.ts` (9), two in `test/p9-monitor.test.ts` (the straddling burst: C at t=200 by
+the head scan first, then A at t=0 and B at t=100 by the history scan; `identityBurst` and `burstAlert`), one in
+`test/handoff-check.test.ts` (item 11 #1); the AF-25, AF-22 and bond-refresh tests follow the changed behaviour.
+Item 9 is not checked on Node 24.11 itself (not installed here; 24.21 prints no SQLite warning either way).
+
+**Found, not fixed (for M).**
+1. Item 2's no-idle-lane reset: with one crank wallet, the lane is busy from a send until it settles, so every P8 tick
+   in that time resets the streak; a full pass then needs N ticks in a row with an idle lane. On a busy single-lane
+   host the preflight may rarely say stoppable. More crank wallets, or a quiet period, gets it there.
+2. `deploy/compose.yaml` `keeper-ledger` mounts only `operations.json` and `ledger.json`: since item 5 the ledger reads
+   `webhookFile`, so under compose it crash-loops unless the webhook file is mounted too. Railway (one container,
+   `/state`) is not affected. The path is not known here, so the mount was not added.
+3. A rollback marks the orphaned claims' alerts (`orphanedAt`) but not `p9:identity-burst:*`; it is an event (resolved
+   at delivery), but its payload can still name orphaned claims.
+4. `docs/POTATO_HOST_HANDOFF_DRAFT.md` line 22 (README's "current first-host checklist", 2026-10-06) still runs the
+   full mode.
+5. `verify-census.ts` scrubs what it prints and writes, but an uncaught error (a fetch failure, a JSON-RPC error body
+   thrown as its message) is printed by Node unscrubbed. No URL is in them as far as known.
+6. `docs/census-independent-2026-10-06.json` and its gzip fixture still record `url` (the official drpc host): left as
+   recorded. The P9 audit final AF-22 row and AF-25 decision text describe the behaviour before this run; this section
+   supersedes them.
+7. A failed anvil spawn emits no `exit`, so its per-instance HOME is removed only by the process-exit hook.
+
 ## Potato checklist (2026-10-06h)
 
 > **Cutover from the old keeper: [`docs/CUTOVER_RUNBOOK.md`](docs/CUTOVER_RUNBOOK.md)** (2026-10-07). It starts
@@ -714,6 +769,7 @@ Portal 9:
 | `p9-receipt:<id>` | warn, event | A crank receipt could not be reconciled this pass (e.g. orphaned) | Retried per row; check if it persists. |
 | `p9-factory-scan` | warn | A DEX factory scan failed | Logs; that factory only. |
 | `p9:identity:<tx>:<logIndex>` | warn (info when small, unchanged and to a recipient already paid); **critical** in a burst (AF-34); event | An identity claim; `recipientChanged`, `large`, `freshRecipient` in the payload; `burst` when 3+ identities claimed to fresh recipients within an hour of block time | Review recipient changes; a burst is the identity-drain pattern (RV1 D3): check the signing services at once. |
+| `p9:identity-burst:<firstTs>` | **critical**; event | AF-86 (run B4): one per burst, beside the claims' own alerts: 3+ identities claimed to fresh recipients within one hour of block time, the window looking both ways from each claim (a history backfill after downtime can record a claim after a later one). `firstTs` is the burst's first claim's block time; `claims`, `identities` in the payload. A claim joining the burst (overlapping claims) re-raises the same key with the claims merged | As the burst on `p9:identity:*`: check the signing services at once. |
 | `p9:twap-deviation:<quote>` | warn; **critical** above `band.criticalBps` | AF-29: the quote's registry TWAP differs from its second venue's spot by more than `twapGuard.band.warnBps` (payload: both prices, `deviationBps`, the venue) | A manipulated TWAP prices every launch on the quote: the pauser decides on `pause()`. |
 | `p9:twap-guard-missing:<quote>` | warn | AF-29: a single-source quote (one price pool, deviation band 0) has no `twapGuard` venue | Add the venue and band to the monitor file. |
 | `p9:identity-monitor-error` | critical | The identity monitor failed | Logs; RPC. |
