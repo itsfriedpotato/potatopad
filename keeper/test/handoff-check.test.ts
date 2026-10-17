@@ -4,7 +4,9 @@ import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { checkHandoff, D1_CONDITIONS } from "../scripts/handoff-check.ts";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { checkHandoff, D1_CONDITIONS, D1_DEFERRED_UNTIL_DEPLOY, D1_PRE_DEPLOY, handoffMode } from "../scripts/handoff-check.ts";
 
 const a = (n: number) => "0x" + n.toString(16).padStart(40, "0");
 /** Synthetic addresses only (no deploy values): the P9 line, its monitor policy and a Portal 8 source. */
@@ -100,6 +102,49 @@ test("AF-24: handoff-check fails naming each of disclosure D-1's five operating 
     fails("p8-source");
     writeFileSync(join(modules, "p8.yaml"), P8_YAML);
     checkHandoff(env);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test("AF-24b: --pre-deploy checks webhook and p8-source, names the P9 conditions deferred until deploy; the full mode is unchanged", () => {
+  assert.deepEqual([...D1_PRE_DEPLOY], ["webhook", "p8-source"]);
+  assert.deepEqual([...D1_DEFERRED_UNTIL_DEPLOY], ["p9-module-on", "p9-deployment", "p9-monitor"]);
+  assert.equal(handoffMode([]), "full");
+  assert.equal(handoffMode(["--pre-deploy"]), "pre-deploy");
+  for (const argv of [["--predeploy"], ["--pre-deploy", "--pre-deploy"], ["https://rpc.mainnet.arc.io"]])
+    assert.throws(() => handoffMode(argv), /usage: node scripts\/handoff-check\.ts \[--pre-deploy\]/);
+  const dir = mkdtempSync(join(tmpdir(), "gk-handoff-pre-"));
+  try {
+    // A host as it stands before Portal 9 deploys (HANDOFF step 1): no p9.yaml, no p9MonitorFile.
+    const {env, operations, ops, modules} = d1Host(dir);
+    rmSync(join(modules, "p9.yaml"));
+    writeFileSync(operations, JSON.stringify({...ops, p9MonitorFile: undefined}));
+    const deferred = "deferred until deploy";
+    assert.deepEqual(checkHandoff(env, "pre-deploy"), {chainId: 5042, endpoints: 1, modules: ["p6p7"], wallets: {crank: 1, holder: 0, hub: 0},
+      send: false, mode: "pre-deploy", d1: {webhook: "ok", "p9-module-on": deferred, "p9-deployment": deferred, "p9-monitor": deferred, "p8-source": "ok"}});
+    // The full mode still requires all five: here it fails on the three P9 conditions.
+    assert.throws(() => checkHandoff(env), /disclosure D-1 conditions missing \(3 of 5\): p9-module-on: .*p9-deployment: .*p9-monitor: /);
+    // --pre-deploy still fails on its own two conditions, naming the deferred ones.
+    const fails = (condition: string) => assert.throws(() => checkHandoff(env, "pre-deploy"), (e: Error) => e.name === "OperatorConfigError"
+      && new RegExp(`^disclosure D-1 conditions missing \\(1 of 2, pre-deploy; deferred until deploy: p9-module-on, p9-deployment, p9-monitor\\): ${condition}: `).test(e.message));
+    writeFileSync(operations, JSON.stringify({...ops, p9MonitorFile: undefined, webhookFile: undefined}));
+    fails("webhook");
+    writeFileSync(operations, JSON.stringify({...ops, p9MonitorFile: undefined}));
+    rmSync(join(modules, "p8.yaml"));
+    fails("p8-source");
+    writeFileSync(join(modules, "p8.yaml"), P8_YAML);
+    // Every other check still applies in --pre-deploy (here: the SEND=0 gate).
+    assert.throws(() => checkHandoff({...env, KEEPER_SEND: "1"}, "pre-deploy"), /KEEPER_SEND=0/);
+    // The command line: --pre-deploy prints the JSON line and exits 0; anything else is a usage error.
+    const cli = (args: string[]) => spawnSync(process.execPath, [fileURLToPath(new URL("../scripts/handoff-check.ts", import.meta.url)), ...args], {env: {PATH: process.env.PATH, ...env}, encoding: "utf8"});
+    const ok = cli(["--pre-deploy"]);
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.equal(JSON.parse(ok.stdout).d1["p9-deployment"], deferred);
+    const full = cli([]);
+    assert.equal(full.status, 1);
+    assert.match(full.stderr, /OperatorConfigError: disclosure D-1 conditions missing \(3 of 5\)/);
+    assert.match(cli(["--bogus"]).stderr, /usage: node scripts\/handoff-check\.ts \[--pre-deploy\]/);
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }

@@ -272,7 +272,7 @@ shell. **Bootstrap mode** is the designed path (it replaces the unverified `slee
    ```
    The keystore password and keystore JSON pass only through the SSH session and the file; none is a variable.
 4. Watch the log until `bootstrap: every configured file is in place; run handoff-check, then delete KEEPER_BOOTSTRAP`.
-   Then `node /app/scripts/handoff-check.ts` in the same shell (it ignores `KEEPER_BOOTSTRAP`; step 3.2).
+   Then `node /app/scripts/handoff-check.ts --pre-deploy` in the same shell (it ignores `KEEPER_BOOTSTRAP`; step 3.2).
 5. **Delete the `KEEPER_BOOTSTRAP` variable** and redeploy with `KEEPER_SEND=0` (step 3). Also **remove
    `KEEPER_KEYSTORES` and every signer variable** (1.4) if you set them for the bootstrap check: the SEND=0 run needs
    them unset, and with `KEEPER_KEYSTORES` set the crank requires the password file, both ceilings and
@@ -427,12 +427,17 @@ required. Before AF-26 the finality line and JSON carried the full URL, token in
 1. Deploy with `KEEPER_SEND=0`, no keystore variables, `send.json` all `false`, `p6p7.yaml` `MONITOR`, p9 `OFF`.
    **Since AF-24 (2026-10-16):** the crank needs `webhookFile` in every mode, and `handoff-check` (2.) also requires
    disclosure D-1's five conditions (P9 audit final, above): the P9 module on (`MONITOR`) with its deployment params and
-   `p9MonitorFile`, and `p8.yaml` with `params.portal` and `params.fromBlock`. Before Portal 9 is deployed the check
-   therefore fails on conditions 2–4 by design; run it once P9-H1 is filled.
-2. In the service shell: `node /app/scripts/handoff-check.ts` (the image's `WORKDIR` is `/app`; the commands in step 5
-   use the same absolute form). Offline: it reads config and checks files, makes no RPC call,
+   `p9MonitorFile`, and `p8.yaml` with `params.portal` and `params.fromBlock`. Before Portal 9 is deployed conditions
+   2–4 cannot hold, so **since AF-24b (2026-10-17) this step uses `--pre-deploy`**: it checks conditions 1 (`webhook`)
+   and 5 (`p8-source`), which need no Portal 9 address, and names 2–4 as "deferred until deploy". The full check is
+   step 6, once P9-H1 is filled. `p8.yaml` (`mode: OFF` is enough) with `params.portal` and `params.fromBlock` is
+   therefore needed from the first start. Since AF-26b, every `KEEPER_RPC_URLS` host must be `rpc.mainnet.arc.io`,
+   `rpc.drpc.mainnet.arc.io` or in `operations.json` `rpc.paidNodeHosts`: **put the QuickNode host there** (host only),
+   or the keeper refuses to start (`config-invalid:rpcHosts`).
+2. In the service shell: `node /app/scripts/handoff-check.ts --pre-deploy` (the image's `WORKDIR` is `/app`; the
+   commands in step 5 use the same absolute form). Offline: it reads config and checks files, makes no RPC call,
    opens no key, writes nothing. Success is one line:
-   `{"chainId":5042,"endpoints":N,"modules":["p6p7"],"wallets":{"crank":0,"holder":0,"hub":0},"send":false}`.
+   `{"chainId":5042,"endpoints":N,"modules":["p6p7"],"wallets":{"crank":0,"holder":0,"hub":0},"send":false,"mode":"pre-deploy","d1":{"webhook":"ok","p9-module-on":"deferred until deploy","p9-deployment":"deferred until deploy","p9-monitor":"deferred until deploy","p8-source":"ok"}}`.
    Failure prints only `handoff check failed: <ErrorName>; inspect host config locally` (exit 1; `ConfigError` for env
    and YAML problems, `SyntaxError` for bad JSON, `Error` for `operations.json`, missing files and the script's own
    checks; it never prints a path or URL). The one exception (2026-10-07): an `OperatorConfigError`, written to name no
@@ -479,6 +484,10 @@ required. Before AF-26 the finality line and JSON carried the full URL, token in
    The first sends settle H13–H15 (access lists, the `pending` tag, type-0 transactions); H16 (the +15 % bump) is
    settled by the first fee-bump replacement, which only happens when a send does not settle within `KEEPER_TX_DROP_MS`. To stop
    sending at any time, set `"send": false` in `send.json`: it is read on every signature.
+6. **After Portal 9 deploys (AF-24b, the post-deploy gate).** Fill P9-H1 (`p9.yaml` `mode: MONITOR`, `send: false`,
+   its deployment params) and `operations.json` `p9MonitorFile`, then run the **full** check, with no flag:
+   `node /app/scripts/handoff-check.ts`. It requires all five of disclosure D-1's conditions (AF-24) and prints the
+   step-2 line without `mode` and `d1`. Like step 2 it refuses `KEEPER_SEND=1` and any `send.json` switch that is true.
 
 ### 4. External dead-man monitor (H23)
 

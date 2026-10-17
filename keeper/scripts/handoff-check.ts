@@ -15,6 +15,7 @@ import { helpRequested } from "./help.ts";
 
 export const HELP = `Usage:
   node scripts/handoff-check.ts
+  node scripts/handoff-check.ts --pre-deploy
   node scripts/handoff-check.ts --help
 
 Offline gate for the first SEND=0 start (HANDOFF step 3). Reads the keeper config exactly as the crank
@@ -29,7 +30,11 @@ protocol-fee changes on Portal 9 and Portal 8 pools" holds (AF-24), and fails na
   3. p9-deployment  p9.yaml params bind the Portal 9 deployment (portal, the line addresses, deploymentBlock)
   4. p9-monitor     p9MonitorFile is set and is a valid P9 monitor policy (it builds the monitor C9 runs in)
   5. p8-source      p8.yaml (any mode, OFF included) with params.portal and params.fromBlock, so Portal 8
-                    pools are discovered for the watch It does NOT test what UID 1000 can read (the bootstrap-mode log does; HANDOFF step 0).
+                    pools are discovered for the watch.
+--pre-deploy (AF-24b; HANDOFF step 3, before Portal 9 is deployed): every other check as above, but of the five
+conditions only those that need none of Portal 9's addresses (webhook, p8-source); p9-module-on, p9-deployment and
+p9-monitor are reported by name as "deferred until deploy". The full mode (no flag) is the post-deploy gate (step 3.6).
+It does NOT test what UID 1000 can read (the bootstrap-mode log does; HANDOFF step 0).
 It refuses KEEPER_SEND=1 and any send switch that is true, by design. It ignores KEEPER_BOOTSTRAP, so it
 also runs from a bootstrap-mode shell.
 
@@ -41,19 +46,30 @@ Examples:
   node /app/scripts/handoff-check.ts
 
 Exit codes:
-  0  one JSON line: {"chainId":5042,"endpoints":N,"modules":[...],"wallets":{...},"send":false}
+  0  one JSON line: {"chainId":5042,"endpoints":N,"modules":[...],"wallets":{...},"send":false}; with --pre-deploy
+     also "mode":"pre-deploy" and "d1":{"webhook":"ok","p8-source":"ok","p9-module-on":"deferred until deploy",…}
   1  "handoff check failed: <ErrorName>; inspect host config locally" on stderr. Only an
      OperatorConfigError (e.g. the webhook file) adds its message, which names no path, URL or secret.
+     Any argument but --pre-deploy (or --help) is a usage error, exit 1.
 `;
 
 /** AF-24: the five operating conditions under which disclosure D-1's last sentence holds, in order. */
 export const D1_CONDITIONS = ["webhook", "p9-module-on", "p9-deployment", "p9-monitor", "p8-source"] as const;
+export type D1Condition = (typeof D1_CONDITIONS)[number];
+/**
+ * AF-24b (M, 2026-10-17): `--pre-deploy` checks the conditions that need none of Portal 9's addresses and defers the
+ * rest. p9-module-on is deferred too: the P9 module cannot run before its deployment params exist (P9-H1), so p9.yaml
+ * stays absent or OFF until then (HANDOFF step 1), and p9-monitor is validated against that module.
+ */
+export const D1_PRE_DEPLOY: readonly D1Condition[] = ["webhook", "p8-source"];
+export const D1_DEFERRED_UNTIL_DEPLOY: readonly D1Condition[] = D1_CONDITIONS.filter(c => !D1_PRE_DEPLOY.includes(c));
 /**
  * AF-24 (R2 J5): which of disclosure D-1's five operating conditions this config lacks (empty when all hold). Offline:
  * the P9 runtime and monitor are built against a stub RPC and a throwaway in-memory store, exactly as the crank parses
  * them, and nothing is called. Each reason is fixed text or a validator message, never a path, URL or file content.
  */
-export function missingD1Conditions(cfg: Pick<KeeperConfig, "modules">, ops: OperationsConfig): string[] {
+export function missingD1Conditions(cfg: Pick<KeeperConfig, "modules">, ops: OperationsConfig,
+  only: readonly D1Condition[] = D1_CONDITIONS): string[] {
   const missing: string[] = [];
   const why = (error: unknown) => error instanceof SyntaxError ? "not valid JSON" : error instanceof Error ? error.message : "invalid";
   if (!ops.webhookFile) missing.push("webhook: operations.json has no webhookFile");
@@ -87,7 +103,8 @@ export function missingD1Conditions(cfg: Pick<KeeperConfig, "modules">, ops: Ope
     try { p8Config(p8.params); }
     catch (error) { missing.push(`p8-source: ${why(error)}`); }
   }
-  return missing;
+  // AF-24b: each reason starts with its condition's name; report only the conditions asked for.
+  return missing.filter(m => only.some(c => m.startsWith(`${c}: `)));
 }
 
 function regularFile(path: string, label: string): number {
@@ -96,8 +113,19 @@ function regularFile(path: string, label: string): number {
   return stat.size;
 }
 
-export function checkHandoff(input: NodeJS.ProcessEnv): { chainId: number; endpoints: number;
-  modules: string[]; wallets: Record<string, number>; send: false } {
+export type HandoffMode = "full" | "pre-deploy";
+/** The full mode's line is unchanged; `--pre-deploy` adds `mode` and each D-1 condition's state. */
+type HandoffResult = { chainId: number; endpoints: number; modules: string[]; wallets: Record<string, number>; send: false;
+  mode?: "pre-deploy"; d1?: Record<D1Condition, "ok" | "deferred until deploy"> };
+
+/** AF-24b: the mode from argv: none is the full (post-deploy) check, `--pre-deploy` defers the P9 conditions. */
+export function handoffMode(argv: readonly string[]): HandoffMode {
+  if (argv.length === 0) return "full";
+  if (argv.length === 1 && argv[0] === "--pre-deploy") return "pre-deploy";
+  throw new OperatorConfigError("usage: node scripts/handoff-check.ts [--pre-deploy]");
+}
+
+export function checkHandoff(input: NodeJS.ProcessEnv, mode: HandoffMode = "full"): HandoffResult {
   // This check is offline and runs no keeper process, so it also works from a bootstrap-mode shell.
   const env: NodeJS.ProcessEnv = { ...input };
   delete env.KEEPER_BOOTSTRAP;
@@ -144,18 +172,23 @@ export function checkHandoff(input: NodeJS.ProcessEnv): { chainId: number; endpo
     ...(holderEnv.KEEPER_KEYSTORES ?? "").split(/[,\n]/).filter(Boolean).map(p => [p, "holder keystore"])] as const) {
     if (path) regularFile(path, label);
   }
-  // AF-24: the hand-off fails unless every condition D-1's last sentence rests on holds.
-  const missing = missingD1Conditions(cfg, ops);
-  if (missing.length) throw new OperatorConfigError(`disclosure D-1 conditions missing (${missing.length} of ${D1_CONDITIONS.length}): ${missing.join("; ")}`);
+  // AF-24: the hand-off fails unless every condition D-1's last sentence rests on holds. AF-24b: before Portal 9 is
+  // deployed, only those that need none of its addresses; the others are named as deferred.
+  const checked = mode === "pre-deploy" ? D1_PRE_DEPLOY : D1_CONDITIONS;
+  const missing = missingD1Conditions(cfg, ops, checked);
+  if (missing.length) throw new OperatorConfigError(`disclosure D-1 conditions missing (${missing.length} of ${checked.length}${mode === "pre-deploy" ? `, pre-deploy; deferred until deploy: ${D1_DEFERRED_UNTIL_DEPLOY.join(", ")}` : ""}): ${missing.join("; ")}`);
   const wallets = {crank: 0, holder: 0, hub: 0};
   for (const wallet of ops.wallets) wallets[wallet.role]++;
-  return {chainId: cfg.chainId, endpoints: cfg.rpc.endpoints.length,
+  const result: HandoffResult = {chainId: cfg.chainId, endpoints: cfg.rpc.endpoints.length,
     modules: Object.values(cfg.modules).filter(m => m?.mode !== "OFF").map(m => m!.name).sort(), wallets, send: false};
+  if (mode === "full") return result;
+  const d1 = Object.fromEntries(D1_CONDITIONS.map(c => [c, D1_PRE_DEPLOY.includes(c) ? "ok" : "deferred until deploy"]));
+  return {...result, mode: "pre-deploy", d1: d1 as NonNullable<HandoffResult["d1"]>};
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url) && !helpRequested(process.argv.slice(2), HELP)) {
   try {
-    process.stdout.write(JSON.stringify(checkHandoff(process.env)) + "\n");
+    process.stdout.write(JSON.stringify(checkHandoff(process.env, handoffMode(process.argv.slice(2)))) + "\n");
   } catch (cause) {
     // Config errors may embed operator paths or endpoint URLs with credentials. Only an
     // OperatorConfigError is written to name no path, URL or secret, so only its message is shown.
