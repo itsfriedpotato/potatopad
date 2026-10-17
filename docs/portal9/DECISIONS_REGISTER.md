@@ -18,7 +18,10 @@
 on `portal9/audit-final-1`**: DR-C-96…DR-C-100, DR-D-42…DR-D-46, DR-K-17…DR-K-20, DR-S-34…DR-S-38 and DR-OPS-37…DR-OPS-39
 are new; DR-OPS-01 is rewritten (identity signers: three independent services); DR-D-08, DR-C-60, DR-K-10, DR-OPS-13,
 DR-S-24, DR-D-05, DR-D-20, DR-D-23, DR-D-24, DR-D-39, DR-D-21, DR-C-19, DR-C-40, DR-C-63, DR-S-06, DR-S-27, DR-OPS-27,
-DR-OPS-28 and the Top 10 are updated. Entries marked **OPEN (owner)** are decisions not yet taken.
+DR-OPS-28 and the Top 10 are updated; and **M's rulings of 2026-10-17 and the dev team's of 2026-10-17 (M informed), recorded in
+session (al-2) on `portal9/audit-final-1`** (run A2: the reconcile with the keeper runs B, B2, B3 and the site runs C,
+C2): DR-D-47, DR-K-21…DR-K-23 and DR-OPS-40 are new; DR-D-08, DR-D-43, DR-K-10, DR-K-17…DR-K-20, DR-S-06, DR-S-27,
+DR-S-29, DR-S-34, DR-OPS-27, DR-OPS-28, DR-OPS-37 and DR-OPS-39 are updated. Entries marked **OPEN (owner)** are decisions not yet taken.
 
 ## How to read an entry
 
@@ -73,14 +76,16 @@ Counted from this file's entry headings (`grep -c '^#### DR-'` per area) and led
 | Area | Entries | ★ worth review |
 |---|---|---|
 | contracts | 100 | 50 |
-| deploy tooling | 46 | 29 |
+| deploy tooling | 47 | 30 |
 | site | 38 | 26 |
-| keeper | 20 | 15 |
-| ops | 39 | 30 |
-| **total** | **243** | **150** |
+| keeper | 23 | 18 |
+| ops | 40 | 31 |
+| **total** | **248** | **155** |
 
 Plus 22 contract confirmation ledger rows (L-C-01…L-C-22), each grouping one or more confirmed answers.
-By who decided (the index's Who column, after the P9 audit final changes, session (al), 2026-10-16): M 186, B 21,
+By who decided (the index's Who column, after run A2, session (al-2), 2026-10-17): M 188, B 22, M / B 13, M✓B 21,
+OPEN 1, P 2, M✓B / M 1 (5 new: DR-D-47 and DR-OPS-40, M; DR-K-21 and DR-K-22, M / B: M's rulings with the dev team's
+follow-ups; DR-K-23, B: the dev team's dispositions, M informed). After the P9 audit final changes, session (al), 2026-10-16: M 186, B 21,
 M / B 11, M✓B 21, OPEN 1, P 2, M✓B / M 1 (22 new: 6 M, the rulings; 16 M✓B, the dev team's decisions M confirmed
 as written on 2026-10-16). After the hand-off window, session (aj), 2026-10-14: M 180, B 21, M / B 11,
 M✓B 5, OPEN 1, P 2, M✓B / M 1 (DR-C-95 OPEN → M; DR-K-14…DR-K-16, DR-S-32, DR-S-33 new, M). After the re-audit window, session (ai), 2026-10-13: M 174, B 21, M / B 11,
@@ -1256,6 +1261,11 @@ unless marked ★.
   there): today the preflight compares only `identityColdSigner` with the Safe's owners (live) and the forge gate the
   `hotKeys` / canary / keeper keys; extending the live check to every `line.identitySigners.signers` entry is a
   tooling change still to make (listed in session (al)).
+- **Update (P9 audit final changes, session (al-2), 2026-10-17; AF-04, M's ruling of 2026-10-17): built.** `preflight.py` refuses any of
+  the three `line.identitySigners.signers` that is a Safe owner (offline: `addresses.safeOwners`; live: the Safe's
+  `getOwners`), the deployer, the pauser or any other role address (every address in `addresses.*`, `hotKeys` and
+  `safeOwners` entries included). The cold key's (j) rule is unchanged; "the two hot signer keys are not compared" and
+  the risk accepted above no longer hold. `5e61ffe3`; `test_preflight.py` `AF04SignerKeys`; runbook §1 row 9.
 
 #### DR-D-09 · Role separation for keeper, canary trader and deployer
 **M** (owner exclusions, IA-R3c) / **B** (≠ deployer, (i) Low 14) · CODE
@@ -1612,7 +1622,7 @@ unless marked ★.
 - **Decision.** On Arc, `CanaryPortal9Trade` buys only the canaries whose buy moves no Arc USDC and lists the others (`PORTAL9_CANARY_KEEPER_BUY`: USDC, bUSDC-EURC, bUSDC-ARGUS) for the keeper's driver; `CanaryPortal9Crank` and `tools/portal9-broadcast canary-crank` refuse a production config: 12.7 is the production keeper's own cranking (the keeper is not stopped; DEPLOY-14 retired).
 - **Recorded.** `R2 J4`; runbook 12.5, 12.7, §3.0; deploy-scripts report §5.3; `eab9113d`. `audit/P9_AUDIT_FINAL_CHANGES.md`; session (al), 2026-10-16, `portal9/audit-final-1`.
 - **Reason.** Arc's USDC is a view over the 0x1800 precompile, which revm does not execute: forge's gas dry run (DEPLOY-10) cannot simulate any step that moves it, so those steps could not broadcast on mainnet.
-- **Open.** The keeper's canary-buy command for the three USDC-moving canaries is not built (the keeper rows did not include it); until it is, the runbook's by-hand `cast` fallback (§6.1 B in the buy direction) applies.
+- ~~**Open.** The keeper's canary-buy command for the three USDC-moving canaries is not built (the keeper rows did not include it); until it is, the runbook's by-hand `cast` fallback (§6.1 B in the buy direction) applies.~~ **Closed by AF-18 (M, 2026-10-17; DR-D-47):** the three are bought by `tools/portal9-broadcast canary-trade-usdc` (cast), not the keeper; the by-hand fallback is gone from runbook 12.5.
 
 #### DR-D-44 · Freshness extension: a deploy past 170,000 blocks re-measures, M approves again, the preflight re-runs
 **M (RULED 2026-10-15, AF-11)** · DOC / CODE (tooling) · ★
@@ -1631,6 +1641,13 @@ unless marked ★.
 - **Decision.** Run the six reentrancy detectors on `src/` alone (a scratch project with the line's compiler settings): they complete at Python's default recursion limit (the recursion failure was in the test tree); 5 Medium and 22 Low results, each classified as no defect (guarded entry points, single-caller paths, line-contract callees). The command and the table are in the audit package §10 for the external auditor.
 - **Recorded.** `R2 runs`; `AUDIT_PACKAGE_DRAFT.md` §10; `f1d6f3e6`. `audit/P9_AUDIT_FINAL_CHANGES.md`; session (al), 2026-10-16, `portal9/audit-final-1`.
 - **Reason.** Reentrancy was the one class the static pass had skipped.
+
+#### DR-D-47 · The USDC canary buys (12.5) from `tools/portal9-broadcast canary-trade-usdc`, cast against the node
+**M (RULED 2026-10-17, AF-18)** · CODE (tooling) / DOC · ★
+- **Decision.** The three canaries whose buy moves Arc USDC (the USDC launch, bUSDC-EURC and bUSDC-ARGUS, whose basket mint moves USDC) are bought by `canary-trade-usdc`, which sends exactly those buys with `cast` against the real node (which runs the 0x1800 precompile): the same 8 rounds one block apart, the same $50 buy at the live `priceUsd`, the same minimum out (the Universal Router's exact fill, read with an impossible minimum as `V4TooLittleReceived`, less 1%, never zero; DEPLOY-11), DEPLOY-13's wallet rule (hardware wallet or keystore), DEPLOY-15's approved-config hash and every gate of `canary-trade`, `--rpc-url arc` on every cast command line (no URL in argv, AF-13), and each send's gas limit `cast estimate` × 130% + 25,000 (DEPLOY-10). The forge path (`canary-trade`) keeps the other six canaries. The set it reads on chain must equal the config's (the USDC quote and each config basket with a USDC constituent).
+- **Recorded.** M, 2026-10-17; `tools/portal9-broadcast`, `test_portal9_broadcast.py` (`AF18UsdcCanaryBuys`, 13 tests: a fake cast node, the encoder against cast's own, the mirrored constants read back from the forge scripts); runbook 12.5 (b); `70f53284`. `audit/P9_AUDIT_FINAL_CHANGES.md`; session (al-2), 2026-10-17, `portal9/audit-final-1`.
+- **Reason.** Forge cannot broadcast a buy that moves Arc USDC on mainnet (revm cannot run the precompile, DR-D-43), and a by-hand `cast` recipe repeated 24 times on deploy day loses the forge path's guarantees.
+- **Not run.** Against Arc (no `ARC_RPC_URL` in run A2): its first real use is the deploy, after the rehearsal at the deploy head.
 
 ## Site (PR #144, `ark-web/`)
 
@@ -1687,6 +1704,8 @@ Paths are `[SITE]` at `306a0c6b` unless marked. `PR144k:N` is the site PR body (
   them itself. **Lives in.** `ark-web/lib/portal9EventCatalog.ts`.
 - **Update (P9 audit final changes, session (al), 2026-10-16; AF-39, AF-94, CONFIRMED):** the site indexes ERC-20 Transfer and PoolManager Swap
   for launch tokens and pools (DR-S-37), on `portal9/audit-final-1-site`.
+- **Update (session (al-2), 2026-10-17):** done on the site branch `portal9/audit-final-1-site`, `f16dec3f` (site spec §3.5,
+  §3.2).
 
 ### Identity claims and the claim monitor
 
@@ -1882,6 +1901,8 @@ Paths are `[SITE]` at `306a0c6b` unless marked. `PR144k:N` is the site PR body (
 - **Update (P9 audit final changes, session (al), 2026-10-16; AF-36, AF-95, CONFIRMED): the four site Lows are fixed** (the opening buy's
   minimum out, DR-S-36; CSP without `unsafe-inline`; HSTS on; the unwired WalletConnect dependency carrying `ws`
   removed): DR-S-38, on `portal9/audit-final-1-site`.
+- **Update (session (al-2), 2026-10-17):** done on the site branch `portal9/audit-final-1-site`, `44f4a2dc` (site spec §2.1,
+  §3.6, Appendix B.5).
 
 #### DR-S-28 · No server log line or error response carries a secret
 **M** · CODE · ★
@@ -1909,6 +1930,14 @@ Paths are `[SITE]` at `306a0c6b` unless marked. `PR144k:N` is the site PR body (
 - **Risk accepted until then.** Nothing flags a cold-key claim; its other anomaly rules still run. Who runs the
   monitor is still open (spec §13 ID1).
 - **How to change.** CODE in the follow-up PR.
+- **Restated for three independent services (session (al-2), 2026-10-17; AF-84; M's I4 ruling, AF-01).** Option A is withdrawn, but the
+  rule stands: one of the three signing services holds the backup key (`addresses.identityColdSigner`, one of
+  `line.identitySigners.signers`), which **does not sign in normal operation**; the other two services sign every
+  claim. Any `Claimed` whose recovered signers include the cold key is an anomaly the claim monitor flags
+  (`cold-key-claim`, site spec §3.3). Owner of the flag: whoever runs the three services (AF-34 (c), DR-S-34). The
+  build is still the follow-up PR's; which key is the cold one is a deploy input (DR-OPS-40). With independent services a
+  cold-key claim means the backup service signed: either a breach of that service or a recovery in progress.
+
 ### Vesting vault UI (session (aa))
 
 #### DR-S-30 · E19: what the site shows for the vault
@@ -1955,6 +1984,11 @@ Paths are `[SITE]` at `306a0c6b` unless marked. `PR144k:N` is the site PR body (
 - **Decision.** (a) The site spec lists the keeper's alerts (low pool liquidity, CTO inactivity, every claim) as the alerting path; (b) the claim monitor alerts through the keeper's webhook; (c) whoever runs the three independent signing services owns the cold-key flag and the signer-log reconciliation; (d) a first claim to a fresh recipient is a warning, three identities claiming to fresh recipients within an hour is critical.
 - **Recorded.** `R2 J6`, S1; site branch; keeper `8cf5f409`. `audit/P9_AUDIT_FINAL_CHANGES.md`; session (al), 2026-10-16, `portal9/audit-final-1`.
 - **Reason.** An identity drain looks exactly like a burst of first claims to fresh recipients (RV1 D3).
+- **Update (session (al-2), 2026-10-17):** the burst count is 3 (M, 2026-10-17; site `aef29082`; keeper `8cf5f409`,
+  `IDENTITY_BURST_IDENTITIES = 3`, `IDENTITY_BURST_WINDOW_S = 3_600`). Done: site `d4c6622e` ((a)–(d)), `aef29082`;
+  keeper `8cf5f409` ((b), (d)). **Accepted as is (the dev team, 2026-10-17):** the keeper treats a recipient as fresh
+  unless a claim the keeper recorded paid it, while the site spec also counts earlier indexed `Claimed` and
+  `IdentityPaid`; the keeper's fresh set contains the port's, so the keeper raises at least every alert the port does.
 
 #### DR-S-35 · The port's defaults: `maxSeedQuote` = live seed × 1.02; `maxLaunchFee` = the on-chain fee at signing
 **M✓B (CONFIRMED 2026-10-16, AF-35)** · CODE (site) · ★
@@ -2077,6 +2111,12 @@ keeper fills or departs from.
   absent or `enabled: false`; switching it on later is config only (Q-19 answered "Off (M, 2026-10-16)"). The basket
   refresh's proof is fixed anyway (AF-20, keeper `2ea22531`). **The Portal 8 failover at cutover is decided** (no
   longer "team decision"): on, with the cutover preflight (DR-K-18, AF-25).
+- **Update (session (al-2), 2026-10-17; the keeper runs B, B2, B3 on `portal9/audit-final-1-keeper`):** the basket proof fix is
+  `2ea22531` (AF-20). At cutover, the failover is configured from runbook §B step 0: `p8.yaml` `mode: CRANK`,
+  `send: true`, `params.failover.enabled: true` with a non-empty `teamDecision` and `floors`; `send.json` `p8: true`;
+  `KEEPER_SEND=1` (DR-K-18, `34f0fa6a`). The bond refresh stays off: `p9.yaml` `params.bondRefresh` absent or
+  `enabled: false`, no keeper default changed in runs B, B2 or B3. Once the keeper sends, the hand-off check that
+  applies is `handoff-check --post-deploy` (DR-K-21).
 
 #### DR-K-11 · Logged keeper Lows
 **B** · CODE
@@ -2145,24 +2185,106 @@ keeper fills or departs from.
 - **Decision.** Every crank mode refuses to start without a valid webhook (G-8 widened from SEND=1); `scripts/handoff-check.ts` fails, naming each, unless D-1's five operating conditions hold (webhook, P9 module on, the P9 deployment bound, a valid monitor policy, a Portal 8 source). `DISCLOSURES.md` D-1 states them.
 - **Recorded.** `R2 J5`; keeper branch `portal9/audit-final-1-keeper` `441e3814`; `DISCLOSURES.md` D-1 (`16906f6b`). `audit/P9_AUDIT_FINAL_CHANGES.md`; session (al), 2026-10-16, `portal9/audit-final-1`.
 - **Reason.** The disclosure promises monitoring, so the code guarantees its preconditions rather than the text hedging them.
+- **Update (session (al-2), 2026-10-17; AF-24, AF-24b, AF-24c):** D-1's five conditions, by the names the check prints:
+  `webhook` (a valid `operations.json` `webhookFile`), `p9-module-on` (`p9.yaml` `mode: MONITOR` or `CRANK`),
+  `p9-deployment` (the P9 params bind the deployment: portal, line addresses, `deploymentBlock`, `floorRaw`),
+  `p9-monitor` (`p9MonitorFile` set and valid), `p8-source` (`p8.yaml`, any mode, with `params.portal` and
+  `params.fromBlock`). `handoff-check.ts` has three modes (DR-K-21): `--pre-deploy` checks `webhook` and `p8-source`
+  and lists the other three as deferred (`c7d2804e`); the full mode checks all five and refuses any sending config;
+  `--post-deploy` checks all five and accepts a sending config (`738fc15a`).
 
 #### DR-K-18 · Portal 8 failover crank on at cutover; the old keeper stoppable only after the cutover preflight
 **M✓B (CONFIRMED 2026-10-16, AF-25)** · CODE (keeper) / DOC · ★
 - **Decision.** At cutover the new keeper's P8 failover crank is on, and `cutover-compare.ts preflight` says `oldKeeperStoppable: true` only after the P8 module was live (not `module-gated`) for a full pass. Runbook §10 gives the order.
 - **Recorded.** `R2 J5`, K2; keeper `34f0fa6a`; runbook §10 (`eab9113d`). `audit/P9_AUDIT_FINAL_CHANGES.md`; session (al), 2026-10-16, `portal9/audit-final-1`.
 - **Reason.** Stopping the old keeper with the failover off leaves Portal 8 launches uncranked with no alert (RV1 §4, I10 cutover).
+- **Update (session (al-2), 2026-10-17; AF-25, keeper `34f0fa6a`):** `node /app/scripts/cutover-compare.ts preflight` prints
+  `oldKeeperStoppable: true` and exits 0 only when the crank's P8 record (`keeper_runtime` `p8:cutover-pass`) is under
+  120 s old, the P8 send gate (`p8LiveGate` and `send.json` `p8`) has been open with the registry complete while every
+  known Portal 8 launch was planned once in a row (a full pass: one launch per 1 s P8 tick), and no `module-gated`
+  alert is firing for a P8 nonce. During runbook §B step 0 both keepers crank Portal 8 with separate keys, so some P8
+  sends are no-ops.
 
 #### DR-K-19 · One launch per pass on day 1, with its bound
 **M✓B (CONFIRMED 2026-10-16, AF-27)** · CFG (none: as built)
 - **Decision.** Accepted for day 1 as a builder default: every launch is planned within 4·N planning passes, worst-case catch-up B(N) = 4·N·(1 s + t_pass); day 1's nine canaries: about 73 s at t_pass 1.03 s, about 372 s at 9.32 s. Revisit when B(N) passes the bucket window (1,200 blocks ≈ 610 s): N ≈ 75 at 1.03 s, ≈ 14 at 9.32 s.
 - **Recorded.** `R2 J5`, K3; keeper `keeper/HANDOFF.md` "P9 audit final: keeper rows" (the bound from the pass interval). `audit/P9_AUDIT_FINAL_CHANGES.md`; session (al), 2026-10-16, `portal9/audit-final-1`.
 - **Reason.** A throughput limit, not a correctness one; changing it is a keeper change late in the cycle.
+- **Update (session (al-2), 2026-10-17; AF-27, keeper `47031d72`, `keeper/HANDOFF.md` "P9 audit final: keeper rows"):** the bound's
+  terms: the P9 job plans one launch per pass and waits 1 s after each (`runCrank` `p9` interval 1,000 ms); every 4th
+  planning pass is a round-robin pass that advances one launch (C-2), the others take the oldest dirty mark; so every
+  launch is planned within 4·N planning passes and **B(N) = 4·N·(1 s + t_pass)**. Passes skipped because every crank
+  lane is busy (O-6) do not count. t_pass from soak step 1 (`soak/REPORT_2026-10-06.md` M2): median 1.03 s at 0 ms
+  RPC latency, 9.32 s at 150 ms (the conservative figure; Multicall3 batching, O-4, should make live passes faster; not
+  re-measured). Read the live t_pass from the `p9-plan` log line spacing after deploy. Only the planning is serial:
+  each plan sends one action per idle lane (C-4).
 
 #### DR-K-20 · PRICE-1's off-chain guard: the keeper alerts on an EURC or ARGUS TWAP that differs from a second venue's spot
 **M✓B (CONFIRMED 2026-10-16, AF-29)** · CODE (keeper) / CFG · ★
 - **Decision.** `p9:twap-deviation:<quote>`: warning above `twapGuard.band.warnBps`, critical above `criticalBps`; the band has no default and is set from the deploy measurements; an unguarded single-source quote raises `p9:twap-guard-missing`. Off chain only; the pauser can `pause()` new launches.
 - **Recorded.** From AF-02 (DR-C-60); keeper `e83704c1`. `audit/P9_AUDIT_FINAL_CHANGES.md`; session (al), 2026-10-16, `portal9/audit-final-1`.
 - **Reason.** PRICE-1 removed the on-chain cross-check; this catches a manipulated TWAP before more launches price from it.
+- **Update (session (al-2), 2026-10-17; AF-29, keeper `e83704c1`):** the keys, in the P9 monitor file (`p9MonitorFile`):
+  `twapGuard: { band: { warnBps, criticalBps }, venues: { "<quote>": { kind: "v3", pool } | { kind: "v4", manager,
+  key: { currency0, currency1, fee, tickSpacing, hooks } } } }`. `band` has no default and is required once `venues`
+  names a quote (refused at startup, `config-invalid:p9MonitorFile`); 0 < `warnBps` ≤ `criticalBps` ≤ 10,000 basis
+  points of the spot; the venue's other side must be a registry USD quote. Alerts: `p9:twap-deviation:<quote>` (warn,
+  then critical); `p9:twap-guard-missing:<quote>` (warn) for a single-source quote with no venue. The venues and the
+  band are deploy inputs, set from the deploy measurements (DR-OPS-40).
+
+#### DR-K-21 · The hand-off check's three modes: `--pre-deploy`, full, `--post-deploy`
+**M / B** (AF-24b: M, 2026-10-17; AF-24c: the dev team, 2026-10-17, M informed) · CODE (keeper) · ★
+- **Decision.** `scripts/handoff-check.ts` (usage `[--pre-deploy | --post-deploy]`):
+  - **`--pre-deploy`** (AF-24b, `c7d2804e`): every other check as before, but of D-1's five conditions only `webhook`
+    and `p8-source`; `p9-module-on`, `p9-deployment` and `p9-monitor` are listed "deferred until deploy". It refuses once
+    `p9.yaml` is `MONITOR` or `CRANK` (AF-24c, `738fc15a`: "run handoff-check --post-deploy"). The hand-off's steps
+    0.4, 3.1 and 3.2 use it.
+  - **full** (unchanged): every check and all five conditions; it refuses `KEEPER_SEND=1`, a module's `send: true` and
+    any `send.json` switch that is true.
+  - **`--post-deploy`** (AF-24c, `738fc15a`): every check of the full mode, all five conditions, without the refusals
+    that require sending off (`send.json` must still be well formed); the hand-off's step 3.6, after Portal 9 deploys.
+  - The CI `image` job runs the full mode against its fixture and, since `12da2158` (AF-26c (c)), `--pre-deploy`
+    against a pre-deploy fixture (no `p9.yaml`) and against the fixture itself (refused with AF-24c's message).
+- **Recorded.** keeper branch `portal9/audit-final-1-keeper`: `keeper/HANDOFF.md` "Run B2", "Run B3"; `c7d2804e`,
+  `738fc15a`, `12da2158`; records `552fc3ef`, `6941a652`. `audit/P9_AUDIT_FINAL_CHANGES.md` AF-24b, AF-24c; session (al-2), 2026-10-17.
+- **Reason.** Since AF-24 the full check could pass only after Portal 9 deploys, and it refuses a sending host, which
+  the keeper is by then (P6/P7 after the 72 h run; P8 failover on at cutover).
+- **Open (QUEUED, DR-K-23 #1).** Between step 3.5 (sending on) and Portal 9's deploy no mode accepts the live config.
+
+#### DR-K-22 · The keeper's official-host allowlist (startup, evidence scripts, probes); official hosts printed by name
+**M / B** (AF-26b: M, 2026-10-17; AF-26c: the dev team, 2026-10-17, M informed) · CODE (keeper) / CFG · ★
+- **Decision.** Every `KEEPER_RPC_URLS` host must be `rpc.mainnet.arc.io`, `rpc.drpc.mainnet.arc.io`, a host in
+  `operations.json` `rpc.paidNodeHosts` (new key, host names only; absent = `[]`), or a loopback IP literal (never
+  `localhost`). The crank, the holder and the ledger refuse before any RPC request (critical
+  `config-invalid:rpcHosts`, naming `endpoint[i]` and the host, never the URL), and `handoff-check` refuses the same
+  (`f989f13d`). `gk4-prices.ts`, `gk4-fork.ts` and `census.ts` have no built-in endpoint and take `KEEPER_RPC_URLS`
+  only, on the same list, no URL on argv (`b11d498b`; exception: `gk4-fork.ts` passes each endpoint on anvil's own
+  argv, as anvil 1.7.1 reads no fork URL from the environment, kept out of every log). `probe.ts`, `finality-probe.ts`
+  and `cutover-compare.ts shadow` apply the same list (`e5955943`). A bare official endpoint is printed by name
+  (`https://rpc.mainnet.arc.io`), not `[redacted]`; every other URL stays scrubbed (`e5955943`).
+- **Deploy input.** `rpc.paidNodeHosts` must hold the QuickNode host before the new keeper's first start on Railway,
+  or it refuses to start (DR-OPS-40).
+- **Recorded.** keeper branch: `keeper/HANDOFF.md` "Run B2", "Run B3"; `f989f13d`, `b11d498b`, `e5955943`;
+  `test/audit-final-b2.test.ts`, `test/audit-final-b3.test.ts`. `audit/P9_AUDIT_FINAL_CHANGES.md` AF-26b, AF-26c;
+  session (al-2), 2026-10-17.
+- **Reason.** The deploy tooling's AF-13 rule (DR-D-45) for the keeper: official Arc endpoints only, the paid node
+  only on a pinned host.
+
+#### DR-K-23 · Keeper residuals from run B3: three accepted, three queued
+**B** (the dev team, 2026-10-17; M informed) · CODE (keeper) / DOC · ★
+- **Decision.** Run B3's six findings (`keeper/HANDOFF.md` "Run B3", "Found, not fixed"):
+  - **#3 accepted:** a paid URL with a path prints `https://<host>/…` (host visible, key scrubbed). A host name is not
+    a secret; keys in URL paths stay scrubbed.
+  - **#4 accepted (Low):** `cutover-compare.ts` writes its report and failure message without `scrub()`; no URL reaches
+    them, no secret leaks.
+  - **#5 accepted (Low):** `allowedRpcUrls` prints the operations-file error with its path; not a secret.
+  - **#1 QUEUED:** between step 3.5 (sending on) and Portal 9's deploy, no `handoff-check` mode accepts the live config.
+  - **#2 QUEUED:** step 3.5 does not name `KEEPER_HOLDER_KEYSTORES` and `KEEPER_HOLDER_PASSWORD_FILE`, which a sending
+    service needs (it refuses to start the holder without them).
+  - **#6 QUEUED:** the alert catalogue's "Restore" step (5) runs the full mode, which fails before Portal 9 deploys,
+    and `keeper/README.md` line 8 still names the full mode for the pre-start check (now `--pre-deploy`).
+  The queued three go to the next keeper pass, after the heavy test run.
+- **Recorded.** `audit/P9_AUDIT_FINAL_CHANGES.md` AF-28b; session (al-2), 2026-10-17.
 
 ## Ops (deploy operations, infrastructure, process)
 
@@ -2438,6 +2560,8 @@ keeper fills or departs from.
 - **Risk accepted.** One token gates the anomalies JSON, the operator page and service health; indexes can stop silently
   unless Potato alerts on the health route; root image (OPS-L4).
 - **Update (P9 audit final changes, session (al), 2026-10-16; AF-97, CONFIRMED): three bearer tokens, one per surface** (DR-OPS-39).
+- **Update (session (al-2), 2026-10-17; AF-97 extended by M, 2026-10-17):** five tokens, one per surface: DR-OPS-39. The
+  service-health risk above stands (Potato alerts on the route).
 
 #### DR-OPS-28 · Site sizing and the index RPC
 **B** · CFG · ★
@@ -2447,6 +2571,8 @@ keeper fills or departs from.
 - **Recorded.** `[SITE]` `ark-web/DEPLOYING.md:284-319` ((k), measured 2026-10-07).
 - **Update (P9 audit final changes, session (al), 2026-10-16; AF-32, RULED; standing rule): the site pins the official Arc RPC and explorer;
   the index RPC is the paid node; `rpc.arc-scan.org` and `arc.drpc.org` are dropped everywhere** (site branch).
+- **Update (session (al-2), 2026-10-17):** done on the site branch, `db5c4cb0`; **the explorer is `arc.etherscan.io`** (M,
+  2026-10-17; site `441743c1`, site spec §6.2 O19), matching the verification ruling (DR-OPS-13).
 
 #### DR-OPS-29 · Proxy hops for the per-caller limiter
 **M** (listed under M's answers in (j)) / **B** (the default 1) · CFG · ★
@@ -2517,7 +2643,7 @@ keeper fills or departs from.
 - **Decision.** The three signer keys are held by three separate signing services, one key each (M's I4 ruling of 2026-10-08, restated in `R2 J1`). GOV-02 stays "reduced and accepted" on an independent 2-of-3 set; the audit package's option-A note is withdrawn. The addresses are inputs added last (Potato).
 - **Recorded.** `R2 J1` I4; `audit/P9_AUDIT_FINAL_CHANGES.md` §2 D-2, §3.1; DR-OPS-01 (rewritten), DR-D-08; spec v2.31; runbook §1 row 9. `audit/P9_AUDIT_FINAL_CHANGES.md`; session (al), 2026-10-16, `portal9/audit-final-1`.
 - **Reason.** Under option A one compromised service holds two keys and can sign a claim for every identity to any recipient, claims are immediate and unlimited, and no monitor ships at launch (RV1 D3). Independent services make 2-of-3 mean two breaches.
-- **Cost.** Three services instead of one, and a slower claim path. **Open:** the three services and their addresses (Potato); the Safe-owner check over all three keys (DR-D-08, not built).
+- **Cost.** Three services instead of one, and a slower claim path. **Open:** the three services and their addresses (Potato; DR-OPS-40). ~~the Safe-owner check over all three keys (DR-D-08, not built)~~ **Built: AF-04, `5e61ffe3` (DR-D-08).**
 
 #### DR-OPS-38 · CI: one green hosted run per job at the deploy head; the workflow ready for a large or self-hosted runner; standard JSON published
 **M (RULED, I12; AF-46) · runner OPEN (M)** · CFG (workflow) / spend · ★
@@ -2525,12 +2651,30 @@ keeper fills or departs from.
 - **Recorded.** `R2 J7`, RV1 I12; `.github/workflows/portal9.yml`, `.github/scripts/portal9-ci.sh`, `contracts-portal9/Makefile`; `963890e6`. `audit/P9_AUDIT_FINAL_CHANGES.md`; session (al), 2026-10-16, `portal9/audit-final-1`.
 - **Reason.** `R2`'s cold build needed 31.5 GB resident plus about 19 GB of swap and 1 h 45 min: no 16 GB hosted runner builds it.
 
-#### DR-OPS-39 · Three bearer tokens, one per surface (claim anomalies JSON, operator page, service health)
+#### DR-OPS-39 · One bearer token per surface: three (claim anomalies JSON, operator page, service health), extended to five
 **M✓B (CONFIRMED 2026-10-16, AF-97)** · CFG (site)
 - **Decision.** One token per surface; service health may be public with no detail.
 - **Recorded.** DR-OPS-27; site branch. `audit/P9_AUDIT_FINAL_CHANGES.md`; session (al), 2026-10-16, `portal9/audit-final-1`.
 - **Reason.** One leaked token exposed all three.
+- **Update (session (al-2), 2026-10-17; AF-97 extended by M, 2026-10-17; site `42ec4999`, `8fced06c`):** five surfaces, five
+  distinct tokens of ≥ 32 characters each: `PORTAL9_CLAIM_ANOMALIES_TOKEN` (anomalies JSON),
+  `PORTAL9_CLAIM_OPERATOR_TOKEN` (operator page), `PORTAL9_SERVICE_HEALTH_TOKEN` (service health; may be public, status
+  code only), `PORTAL9_CALLER_KEY_DEBUG_TOKEN` (the caller-key route, DR-OPS-29) and `PORTAL9_CTO_MONITOR_TOKEN` (the
+  CTO monitor's JSON, DR-S-23). A surface whose token is unset or short answers 503, never another token's.
+  `PORTAL9_CLAIM_MONITOR_TOKEN` is retired. PR #144's planned CTO operator page has no token yet: it gets its own
+  when the CTO monitor (site spec §6.2 O11) is built.
 
+#### DR-OPS-40 · The deploy inputs added last: who supplies each, where it goes, what refuses until it is filled
+**M (RULED 2026-10-16: "plug and play"; listed 2026-10-17, AF-85)** · CFG · ★
+- **Decision.** Nine values are added last, at deploy prep; the code and documents are built around them, and each
+  but the treasury key holders (a runbook step, §1 row 18) has a tool or service that refuses until it is filled: the three identity signer addresses, `identityColdSigner` among them (Potato); the treasury key
+  holders (AF-96, Potato); the Safe's address and owners (Potato); the deploy config's `rpc.paidNodeHosts` (M); the
+  keeper's `operations.json` `rpc.paidNodeHosts` with the QuickNode host (M); the keeper holder's
+  `KEEPER_HOLDER_KEYSTORES` and password file; the Portal code hash the site pins (after deploy); the AF-29
+  `twapGuard` venues and bands (from the deploy measurements); the five site bearer tokens (Potato).
+- **Recorded.** `audit/P9_AUDIT_FINAL_CHANGES.md` §4.8 (each input's file and key, and what refuses); runbook §1;
+  `keeper/HANDOFF.md` "Run B2", "Run B3"; site spec §5, §3.7. session (al-2), 2026-10-17.
+- **Reason.** One list for the deploy-prep checklist, so no input is found missing by a refusal on deploy day.
 
 ## Index
 
@@ -2682,6 +2826,7 @@ keeper fills or departs from.
 | DR-D-44 | deploy tooling | Freshness extension past 170,000 blocks: re-measure, M's approval, the preflight | M | DOC / CODE | ★ |
 | DR-D-45 | deploy tooling | No RPC URL on a command line (`--rpc-url arc`); `ARC_RPC_URL` only on an official or pinned host | M | CODE / DOC | ★ |
 | DR-D-46 | deploy tooling | Slither's reentrancy detectors on `src/`: 27 results, no defect | M✓B | DOC |  |
+| DR-D-47 | deploy tooling | The USDC canary buys from `canary-trade-usdc` (cast), not forge | M | CODE / DOC | ★ |
 | DR-S-01 | site | Q1: a halted index is cleared only by the halt-clear tool | M | CODE | ★ |
 | DR-S-02 | site | Q2: optional second endpoint before an index halts | M | CFG | ★ |
 | DR-S-03 | site | Q3: the events API stays public, with caps | M | CFG | ★ |
@@ -2710,7 +2855,7 @@ keeper fills or departs from.
 | DR-S-26 | site | Integrations: basket valuation; local only; GeckoTerminal unverified | M / B | CODE |  |
 | DR-S-27 | site | Residual site Lows logged, not fixed | B | CODE | ★ |
 | DR-S-28 | site | No server log line or error response carries a secret | M | CODE | ★ |
-| DR-S-29 | site | A claim signed with the cold identity key is an anomaly; the claim monitor must flag it (deferred build item) | M | CODE | ★ |
+| DR-S-29 | site | A claim signed with the cold identity key (one of three independent services' keys) is an anomaly; the claim monitor must flag it (deferred build item) | M | CODE | ★ |
 | DR-S-30 | site | E19: what the site shows for the vault | M | CODE | ★ |
 | DR-S-31 | site | G5: the site is a spec for Potato | M | DOC | ★ |
 | DR-S-32 | site | RA-S-1…RA-S-5: the site spec's re-audit corrections | M | DOC |  |
@@ -2740,6 +2885,9 @@ keeper fills or departs from.
 | DR-K-18 | keeper | P8 failover on at cutover; old keeper stoppable only after the cutover preflight | M✓B | CODE / DOC | ★ |
 | DR-K-19 | keeper | One launch per pass on day 1, bound B(N) = 4·N·(1 s + t_pass) | M✓B | CFG |  |
 | DR-K-20 | keeper | PRICE-1 guard: TWAP vs second-venue spot deviation alerts | M✓B | CODE / CFG | ★ |
+| DR-K-21 | keeper | handoff-check modes: `--pre-deploy`, full, `--post-deploy` | M / B | CODE | ★ |
+| DR-K-22 | keeper | Official-host allowlist (startup, evidence scripts, probes); `rpc.paidNodeHosts` | M / B | CODE / CFG | ★ |
+| DR-K-23 | keeper | Run B3's residuals: three accepted, three queued | B | CODE / DOC | ★ |
 | DR-OPS-01 | ops | Identity signers: three independent services, 2-of-3 (rewritten (al); was option A) | M | SAFE (`setSignerSet`, no redeploy) | ★ |
 | DR-OPS-02 | ops | The X / GitHub verification in front of the signing service is Potato's | M | — | ★ |
 | DR-OPS-03 | ops | Portal 1–8 treasury forwarding is post-deploy (confirmed, Q-27-2) | M✓B | DOC | ★ |
@@ -2778,6 +2926,7 @@ keeper fills or departs from.
 | DR-OPS-36 | ops | C9: the live Uniswap v4 protocol fee is disclosed and monitored | M | DOC | ★ |
 | DR-OPS-37 | ops | Identity signers: three independent signing services, 2-of-3 (option A withdrawn) | M | SAFE | ★ |
 | DR-OPS-38 | ops | CI ready for a large / self-hosted runner; standard JSON published; the runner is M's decision | M | CFG | ★ |
-| DR-OPS-39 | ops | Three bearer tokens, one per surface | M✓B | CFG |  |
+| DR-OPS-39 | ops | One bearer token per surface (five since 2026-10-17) | M✓B | CFG |  |
+| DR-OPS-40 | ops | The deploy inputs added last, each with its file and its refusal | M | CFG | ★ |
 
 Ledger rows L-C-01…L-C-22: see "Contracts: confirmations ledger" (who M✓B, change REDEPLOY, review no).
