@@ -654,8 +654,9 @@ What it must do (spec §8.5: the official RPC's limits are 10,000 blocks and 20,
   - CTO inactivity: `p9:cto-inactive:<token>`, warn, no recent buy for 3 days (`:498`);
   - every identity claim: `p9:identity:<tx>:<logIndex>` (`:494`), with `recipientChanged`, `large`, `freshRecipient`
     and, in a burst, `burst` in the payload. **Since keeper `8cf5f409` its severity is info, warn or critical**, no
-    longer always warn (`8cf5f409:keeper/src/modules/p9/monitor.ts:326`): **info** when the claim is small, its
-    recipient unchanged and already paid by an earlier claim; **warn** when it is large, its recipient changed, or
+    longer always warn (`8cf5f409:keeper/src/modules/p9/monitor.ts:326`): **info** when the claim is small (under the
+    quote's large threshold; with no threshold set for the quote it is never info), its recipient unchanged and
+    already paid by an earlier claim; **warn** when it is large or unpriced, its recipient changed, or
     the recipient is fresh; **critical** in a burst (3 identities within 3,600 s, (d) below). The keeper's run B4
     (AF-86) adds a dedicated critical `p9:identity-burst:<firstTs>` alert, one per burst beside the per-claim alerts
     (`keeper/src/modules/p9/monitor.ts:364-377` in the keeper worktree, **not yet committed** at `6ef4bfaf`, the
@@ -694,13 +695,20 @@ What it must do (spec §8.5: the official RPC's limits are 10,000 blocks and 20,
 - **(c) Owners.** The cold-key flag below (DR-S-29) and signer-log reconciliation (§3.4) are owned by **whoever runs the
   three independent signing services** (AF-01; `R2 J1` I4, M 2026-10-15, confirmed 2026-10-16). Those services hold the
   signer logs, and they are the only party who can tell a signature they made from one they did not.
-- **(d) Fresh recipients.** A first claim to a fresh recipient is a **warning**. **3 or more identities claiming to
+- **(d) Fresh recipients.** A first claim to a fresh recipient is **medium** (warn on the webhook). **3 or more identities claiming to
   fresh recipients within one hour of block time are critical** (M, 2026-10-17: the burst count is 3). An identity
   drain looks exactly like a burst of first claims to fresh recipients (RV1 D3). The keeper half is done on
   `portal9/audit-final-1-keeper` `8cf5f409`: `keeper/src/modules/p9/monitor.ts` marks a claim to a recipient no
   earlier claim paid as `freshRecipient` (a warning), and when `IDENTITY_BURST_IDENTITIES = 3` distinct identities
   have such claims within `IDENTITY_BURST_WINDOW_S = 3_600` of block time, raises the claim critical with a `burst`
-  payload (`identities`, `claims`, `windowSeconds`, `note`). The port uses the same count and window.
+  payload (`identities`, `claims`, `windowSeconds`, `note`). The port uses the same count and window: for a claim at
+  block time `t`, the window is **[t − 3,600, t], both ends inclusive** (the keeper's `BETWEEN ts − 3600 AND ts`,
+  `8cf5f409:keeper/src/modules/p9/monitor.ts:321-323`).
+  **An accepted freshness difference** (the dev team, 2026-10-17; `portal9/audit-final-1` (`2e9e5ad3`)
+  `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md` §3.2 row 11): the keeper counts a recipient as fresh against **only
+  the claims it recorded** (`:303-304`), while the port counts it against **every indexed `Claimed` and
+  `IdentityPaid`**. A keeper that started late, or missed claims, can call a recipient fresh that the port does not;
+  the two may disagree on `fresh` and on a burst, and that is accepted as is.
 
 The rules (an external poller reads `GET /api/portal9/claims/anomalies` behind a bearer token of ≥ 32 characters,
 DR-S-12, `PORTAL9_CLAIM_ANOMALIES_TOKEN`, that gates this JSON only: §3.7, AF-97):
@@ -715,9 +723,13 @@ DR-S-12, `PORTAL9_CLAIM_ANOMALIES_TOKEN`, that gates this JSON only: §3.7, AF-9
 | `change-near-claim` | medium | a registry or signer change within 600,000 blocks before the claim (DR-S-11; cap 1,000,000) |
 | `large-claim` | medium | `amount ≥ PORTAL9_CLAIM_LARGE_THRESHOLD_QUOTE_<quote>` (raw quote units; off unless set; DR-S-10) |
 | `signer-log-unmatched` | high | disabled (§3.4) |
-| `fresh-recipient-claim` (**new**, AF-34 (d)) | **warning** | the first claim paid to a recipient that no earlier indexed `Claimed` or `IdentityPaid` paid |
-| `fresh-recipient-burst` (**new**, AF-34 (d)) | **critical** | within one hour (3,600 s, by block timestamp), `fresh-recipient-claim`s from **3 or more** distinct identity keys (M, 2026-10-17). Keep the count and the window named values, equal to the keeper's `IDENTITY_BURST_IDENTITIES = 3` and `IDENTITY_BURST_WINDOW_S = 3_600` (`8cf5f409`) (the rule names here are the port's) |
+| `fresh-recipient-claim` (**new**, AF-34 (d)) | **medium** | the first claim paid to a recipient that no earlier indexed `Claimed` or `IdentityPaid` paid |
+| `fresh-recipient-burst` (**new**, AF-34 (d)) | **critical** | within one hour (block times in [t − 3,600, t], inclusive), `fresh-recipient-claim`s from **3 or more** distinct identity keys (M, 2026-10-17). Keep the count and the window named values, equal to the keeper's `IDENTITY_BURST_IDENTITIES = 3` and `IDENTITY_BURST_WINDOW_S = 3_600` (`8cf5f409`) (the rule names here are the port's) |
 | `cold-key-claim` (**new to the port**, DR-S-29) | high (DR-S-29 says "an anomaly"; no severity is ruled) | the claim's signers, recovered from its calldata against `claimDigest(c)`, include the cold identity key (below) |
+
+**The severity scale** (the dev team's ruling, 2026-10-17; AF-86): **low < medium < high < critical**, and critical
+is used by `fresh-recipient-burst` only. `fresh-recipient-claim` is medium. On the webhook (§3.3 (b)), which has the
+keeper's three levels: **low → `info`, medium → `warn`, high and critical → `critical`**.
 
 States (DR-S-07, DR-S-14): Claimable is the live `owedTo`; Claimed is the contract's `claimedFrom`; also Dust claim
 and Never claimed.
@@ -1149,9 +1161,10 @@ Portable logic (§3):
   site's own server-only copy of the webhook file (never `NEXT_PUBLIC_`, never in the bundle, logs or errors),
   validated as the keeper's `validateWebhook`, sent as the keeper sends (https, `redirect: "error"`, 10 s, 1,900
   characters), each anomaly once by rule and claim `tx:logIndex`, retried, a 429's `retry_after` honoured; a first claim to
-  a fresh recipient a warning, 3 or more identities claiming to fresh recipients within one hour critical (the
-  keeper's count, `8cf5f409`); the keeper's existing alerts
-  relied on for pool liquidity, CTO inactivity and every claim (§3.3; AF-34).
+  a fresh recipient medium, 3 or more identities claiming to fresh recipients within [t − 3,600, t] critical (the
+  keeper's count, `8cf5f409`); the severity scale low < medium < high < critical mapped to the webhook as info, warn,
+  critical, critical; the keeper's existing alerts relied on for pool liquidity and CTO inactivity (no second copy),
+  while a claim may alert from both the keeper and the port (§3.3; AF-34, AF-86).
 - [ ] The cold-key flag and signer-log reconciliation owned by whoever runs the three independent signing services;
   reconciliation off until those services supply the logs and its two stated limits are closed (§3.3, §3.4; AF-34).
 - [ ] DR-S-27's four fixed Lows done in the port: the opening-buy minimum, CSP with nonces and no `'unsafe-inline'`,
