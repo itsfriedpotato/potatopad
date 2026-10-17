@@ -368,8 +368,9 @@ class Node:
         return int(b["number"], 16), int(b["timestamp"], 16)
 
     def nonce(self):
-        """The trader's nonce (`cast nonce <trader>`), or None when it cannot be read."""
-        code, out, _ = self.cast("nonce", self.sender)
+        """The trader's pending nonce (`cast nonce --block pending <trader>`), or None when it cannot be read. AF-86 run
+        A4 item 1: pending, not latest, so a send that was broadcast but is not yet mined moves it too."""
+        code, out, _ = self.cast("nonce", "--block", "pending", self.sender)
         try:
             return int(out.strip()) if code == 0 else None
         except ValueError:
@@ -377,11 +378,18 @@ class Node:
 
     def send(self, to, data):
         """AF-86 item 4: the trader's nonce is read before the send and again on any failure; when it moved (or cannot
-        be read), the failed send's transaction may be mined, and the Stopped error says so (`maybe_mined`)."""
+        be read), the failed send's transaction may be mined, and the Stopped error says so (`maybe_mined`). Run A4
+        item 1: the pending nonce, so a broadcast send still in the mempool is never reported "not sent"."""
         hexdata = "0x" + data.hex()
         before = self.nonce()
         code, out, err = self.cast("estimate", to, hexdata, "--from", self.sender)
         if code != 0:
+            after = self.nonce()
+            if before is None or after is None or after > before:  # this one was not sent, but something was
+                seen = "could not be read" if None in (before, after) else f"moved {before} -> {after}"
+                raise Stopped(f"cast estimate to {to} failed (nothing sent for it): {(err or out).strip()[-400:]}; the "
+                              f"trader's pending nonce {seen}: another transaction from the trader may be mined; look "
+                              "the trader up on the explorer before resuming")
             raise Stopped(f"cast estimate to {to} failed (nothing sent for it): {(err or out).strip()[-400:]}")
         gas = int(out.strip().split()[0]) * GAS_HEADROOM_PCT // 100 + GAS_HEADROOM_FLAT  # DEPLOY-10
         try:
@@ -395,11 +403,11 @@ class Node:
             after = self.nonce()
             why = e if isinstance(e, Stopped) else f"cast send to {to}: {type(e).__name__}: {pd.scrub(str(e))}"
             if before is None or after is None or after > before:
-                seen = (f"the trader's nonce moved {before} -> {after}" if None not in (before, after)
-                        else "the trader's nonce could not be read")
+                seen = (f"the trader's pending nonce moved {before} -> {after}" if None not in (before, after)
+                        else "the trader's pending nonce could not be read")
                 raise Stopped(f"{why}; {seen}, so this transaction MAY BE MINED: look the trader up on the explorer "
                               "before resuming", maybe_mined=True) from e
-            raise Stopped(f"{why} (the trader's nonce is still {after}: not sent)") from e
+            raise Stopped(f"{why} (the trader's pending nonce is still {after}: not sent)") from e
         if status != 1:
             raise Stopped(f"transaction {r.get('transactionHash')} to {to} reverted (status {r.get('status')})")
         return r
@@ -469,7 +477,11 @@ def buy_once(node, c, registry, ur, permit2, trader, out=None):
 
     def send(what, to, data):
         print(f"portal9-broadcast: {c.name}: sending {what} to {to}", file=out, flush=True)
-        return node.send(to, data)
+        try:
+            return node.send(to, data)
+        except Stopped as e:
+            e.what = what  # run A4 item 1: the STOP line names the send that may be mined
+            raise
 
     amount = buy_raw(node, registry, c.quote)
     if c.constituents:  # `_mintFor`: approve each constituent to the basket, then mint the units to the trader
@@ -507,7 +519,9 @@ def buy_once(node, c, registry, ur, permit2, trader, out=None):
                  swap_calldata(c.quote, c.token, c.hook, c.token_is_token0, amount, min_out, deadline))
     except Stopped as e:
         if e.maybe_mined:
-            raise SwapMaybeMined(str(e), maybe_mined=True) from e
+            m = SwapMaybeMined(str(e), maybe_mined=True)
+            m.what = e.what
+            raise m from e
         raise
     return amount, fill, min_out, r
 
@@ -526,8 +540,12 @@ def _stop_line(rnd, at, sent, e, trader, canaries, swap_mined=False):
     """AF-86 item 4: every stop prints the same STOP line and a resume point. When the failed send was the swap and
     may be mined, the resume point is the next canary (the next round's first after the round's last)."""
     names = [c.name for c in canaries]
-    why = e if isinstance(e, Stopped) else f"{type(e).__name__}: {pd.scrub(str(e))}"
+    why = e if isinstance(e, (Stopped, Refused)) else f"{type(e).__name__}: {pd.scrub(str(e))}"
     line = f"portal9-broadcast: STOP in round {rnd} at {at} after {sent} buys: {why}\n"
+    if getattr(e, "maybe_mined", False) and not swap_mined:  # run A4 item 1: a mined approval or mint is not a buy
+        line += (f"  The {at} send `{getattr(e, 'what', '?')}` may be mined: wait until the explorer shows it mined or "
+                 f"dropped, then resume at {at} (its approvals are set again; a basket mints only its shortfall, AF-86 "
+                 "item 5).\n")
     if swap_mined:
         i = names.index(at) + 1
         rnd, at = (rnd, names[i]) if i < len(names) else (rnd + 1, names[0])
@@ -561,12 +579,13 @@ def run_usdc_buys(a, cfg, node, out, sleep=time.sleep, predicted=None, progress=
     progress["sent"] = 0
     for rnd in range(a.start_round, CANARY_BUYS + 1):
         first = names.index(a.start_at) if (rnd == a.start_round and a.start_at) else 0
-        if last is not None:
-            try:  # AF-86 item 4: a stop between rounds keeps its resume point too
+        try:  # AF-86 item 4: a stop between rounds keeps its resume point too
+            if last is not None:
                 wait_next_block(node, last, sleep)
-            except Exception as e:
-                print(_stop_line(rnd, canaries[first].name, sent, e, trader, canaries), file=out)
-                return 1
+            require_safe_nonce(cfg, node, safe_nonce(a))  # run A4 item 1: before every round, not only round 1
+        except Exception as e:
+            print(_stop_line(rnd, canaries[first].name, sent, e, trader, canaries), file=out)
+            return 1
         for c in canaries[first:]:
             try:  # AF-86 item 4: any error (a JSON decode, a KeyError), not only Stopped, stops with the resume point
                 amount, fill, min_out, r = buy_once(node, c, registry, ur, permit2, trader, out)
@@ -613,8 +632,13 @@ def require_fresh(cfg, node):
                       f"{limit:,}: run the freshness extension (runbook §3.2, AF-11)")
 
 
+def safe_nonce(a):
+    return USDC_SAFE_NONCE if a.safe_nonce is None else a.safe_nonce
+
+
 def require_safe_nonce(cfg, node, want):
-    """AF-86 item 6 (forge's `_expectedSafeNonce`): the Safe's nonce() is this step's (13 at 12.5, or --safe-nonce)."""
+    """AF-86 item 6 (forge's `_expectedSafeNonce`): the Safe's nonce() is this step's (13 at 12.5, or --safe-nonce).
+    Run A4 item 1: read again before every round (`run_usdc_buys`), so a Safe transaction executed mid-step stops it."""
     got = _words(node.call(cfg["addresses"]["safe"], calldata("nonce()")))[0]
     if got != want:
         raise Refused(f"the Safe's nonce() is {got}, not {want}: the canary trades run at Safe nonce {want} "
@@ -640,7 +664,7 @@ def usdc_main(a, cfg, env, node=None, out=None, sleep=time.sleep):
     progress = {"sent": 0}
     try:
         require_fresh(cfg, node)
-        require_safe_nonce(cfg, node, USDC_SAFE_NONCE if a.safe_nonce is None else a.safe_nonce)
+        require_safe_nonce(cfg, node, safe_nonce(a))
         return run_usdc_buys(a, cfg, node, out, sleep, progress=progress)
     except Stopped as e:  # reading the chain before the first buy (the canaries, the head, the Safe)
         print(f"portal9-broadcast: STOP after {progress['sent']} buys: {e}", file=out)

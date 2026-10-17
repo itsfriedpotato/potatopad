@@ -330,13 +330,18 @@ class FakeCast:
     """A node for `cast`. AF-86 items 4 and 5: the trader's nonce counts the mined sends; a basket's balance follows
     its mints and swaps (`held` presets it); `fail_send` = (n, mined, stdout) makes the n-th send (1-based) exit 1
     (or print `stdout` when it is set: a JSON decode error) after it was mined or not; `head_fail_after` = n makes
-    `cast block` print garbage once n sends were made."""
+    `cast block` print garbage once n sends were made. Run A4 item 1: `mined` = "pending" broadcasts the n-th send
+    without mining it (the pending nonce moves, the latest does not); `safe_moves_after` = n makes the Safe's nonce()
+    14 once n sends were made; `estimate_fail` = n fails the n-th `cast estimate` (after `other_tx` other sends)."""
 
-    def __init__(self, fill=FILL, revert_after=None, fill_error=None, fail_send=None, head_fail_after=None, held=None):
+    def __init__(self, fill=FILL, revert_after=None, fill_error=None, fail_send=None, head_fail_after=None, held=None,
+                 safe_moves_after=None, estimate_fail=None, other_tx=0):
         self.block, self.ts, self.argv, self.sends, self.tokens = 1_000, 1_800_000_000, [], [], {}
         self.fill, self.revert_after, self.fill_error = fill, revert_after, fill_error
         self.fail_send, self.head_fail_after, self.nonce, self.tries = fail_send, head_fail_after, 0, 0
-        self.bal, self.p2 = dict(held or {}), None
+        self.bal, self.p2, self.pending = dict(held or {}), None, 0
+        self.safe_moves_after, self.estimate_fail, self.other_tx, self.estimates = safe_moves_after, estimate_fail, \
+            other_tx, 0
 
     def sleep(self, s):
         self.block += 1
@@ -351,15 +356,22 @@ class FakeCast:
                 return ok("<html>502 Bad Gateway</html>")
             return ok(json.dumps({"number": hex(self.block), "timestamp": hex(self.ts)}))
         if verb == "nonce":
-            return ok(f"{self.nonce}\n")
+            pending = cmd[2:4] == ["--block", "pending"]
+            return ok(f"{self.nonce + (self.pending if pending else 0)}\n")
         data = bytes.fromhex(cmd[3][2:])
         if verb == "estimate":
+            self.estimates += 1
+            if self.estimate_fail == self.estimates:
+                self.pending += self.other_tx  # another transaction from the trader, broadcast meanwhile
+                return argparse.Namespace(returncode=1, stdout="", stderr="Error: execution reverted")
             return ok("100000\n")
         if verb == "send":
             self.tries += 1
             if self.fail_send and self.fail_send[0] == self.tries:
                 n, mined, stdout = self.fail_send
-                if mined:
+                if mined == "pending":  # broadcast, in the mempool, not mined: only the pending nonce moves
+                    self.pending += 1
+                elif mined:
                     self.mined(to.lower(), data)
                 if stdout is not None:
                     return ok(stdout)
@@ -416,7 +428,8 @@ class FakeCast:
         if sel == s("balanceOf(address)"):
             return ok(hexw(self.bal.get(to, 0) if to in bask else 10 ** 30))
         if sel == s("nonce()"):
-            return ok(hexw(13))
+            moved = self.safe_moves_after is not None and len(self.sends) >= self.safe_moves_after
+            return ok(hexw(14 if moved else 13))
         if sel == s("execute(bytes,bytes[],uint256)"):
             if self.fill_error:
                 return argparse.Namespace(returncode=1, stdout="", stderr=self.fill_error)
@@ -647,13 +660,69 @@ class AF18UsdcCanaryBuys(unittest.TestCase):
         fake = FakeCast(fail_send=(2, False, None))
         code, out = self.run_buys(fake)
         self.assertEqual(code, 1)
-        self.assertIn("the trader's nonce is still 1: not sent", out)
+        self.assertIn("the trader's pending nonce is still 1: not sent", out)
         self.assertIn("--start-round 1 --start-at USDC", out)
         # a mined approval (not the swap): resume at the same canary
         fake = FakeCast(fail_send=(2, True, None))
         code, out = self.run_buys(fake)
         self.assertIn("MAY BE MINED", out)
         self.assertIn("--start-round 1 --start-at USDC", out)
+
+    def test_AF_86_A4_item1_a_broadcast_unmined_send_is_never_reported_not_sent(self):
+        """Run A4 item 1: the trader's nonce is read with `--block pending` before each send and on any failure, so a
+        send in the mempool (broadcast, not mined: the latest nonce has not moved) says MAY BE MINED, never "not
+        sent", and its STOP line gives the resume point past it."""
+        # the USDC swap (send 3) broadcast, cast timed out waiting for its receipt
+        fake = FakeCast(fail_send=(3, "pending", None))
+        code, out = self.run_buys(fake)
+        self.assertEqual(code, 1)
+        self.assertNotIn("not sent", out)
+        self.assertIn("pending nonce moved 2 -> 3, so this transaction MAY BE MINED", out)
+        self.assertIn("The USDC swap may be mined", out)
+        self.assertIn("--start-round 1 --start-at bUSDC-EURC", out)  # past it: the next canary
+        reads = [c for c in fake.argv if c[1] == "nonce"]
+        self.assertEqual(len(reads), 4)  # before each of the 3 sends, and again on the failure
+        for c in reads:
+            self.assertEqual(c[2:5], ["--block", "pending", A["canaryTrader"]])
+        # a broadcast, unmined approval (send 2): the STOP line names it and says to wait before resuming
+        fake = FakeCast(fail_send=(2, "pending", None))
+        code, out = self.run_buys(fake)
+        self.assertEqual(code, 1)
+        self.assertNotIn("not sent", out)
+        self.assertIn("MAY BE MINED", out)
+        self.assertIn("The USDC send `Permit2 approve(USDC's quote, Universal Router, ", out)
+        self.assertIn("wait until the explorer shows it mined or dropped, then resume at USDC", out)
+        self.assertIn("--start-round 1 --start-at USDC", out)
+        # an estimate that fails while another transaction from the trader moved the pending nonce: not ours, said so
+        fake = FakeCast(estimate_fail=2, other_tx=1)
+        code, out = self.run_buys(fake)
+        self.assertEqual(code, 1)
+        self.assertIn("nothing sent for it", out)
+        self.assertIn("pending nonce moved 1 -> 2: another transaction from the trader may be mined", out)
+        self.assertEqual(len(fake.sends), 1)
+        self.assertEqual(len([c for c in fake.argv if c[1] == "nonce"]), 3)  # before sends 1 and 2, after the failure
+        fake = FakeCast(estimate_fail=2)
+        code, out = self.run_buys(fake)
+        self.assertNotIn("may be mined", out)
+
+    def test_AF_86_A4_item1_the_safe_nonce_is_read_before_every_round(self):
+        """Run A4 item 1: the Safe's nonce() before every round, not only round 1: a Safe transaction executed
+        mid-step stops the run before the next round, with its resume point."""
+        safe = self.cfg["addresses"]["safe"].lower()
+        nonce = pb.pd.rpc_mod.selector("nonce()")
+        fake = FakeCast()
+        self.assertEqual(self.run_buys(fake)[0], 0)
+        reads = [c for c in fake.argv if c[1] == "call" and c[2].lower() == safe and c[3] == nonce]
+        self.assertEqual(len(reads), 8)
+        fake = FakeCast(safe_moves_after=15)  # round 1 is 15 sends; the Safe executes something before round 2
+        code, out = self.run_buys(fake)
+        self.assertEqual(code, 1)
+        self.assertIn("STOP in round 2 at USDC after 3 buys: the Safe's nonce() is 14, not 13", out)
+        self.assertIn("--start-round 2 --start-at USDC", out)
+        self.assertEqual(len(fake.sends), 15)
+        fake = FakeCast(safe_moves_after=15)
+        self.assertEqual(self.run_buys(fake, safe_nonce=14, start_round=2)[0], 1)  # 13 at round 2's start: refused
+        self.assertEqual(fake.sends, [])
 
     def test_AF_86_item5_a_resumed_basket_canary_mints_only_the_shortfall(self):
         b1 = BASKETS[0][0].lower()
