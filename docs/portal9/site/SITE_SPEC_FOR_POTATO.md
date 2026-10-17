@@ -356,18 +356,38 @@ beneficiary's locks and Release, and (d) "lock tokens" for any token. §2.5 adds
    it on. After the launch, use `vestedAt` on the real id (§2.2).
 3. The amount shown is an **estimate**. The output is known only at inclusion. Lower bound:
    `floor(minTokensOut × lockBps / 10,000)`; estimate: the same with the simulated output (DR-S-16).
-   **`minTokensOut` is never 0** (AF-36, CONFIRMED by M 2026-10-16; DR-S-27 Funds L2 fixed, AF-95). The opening buy's
+   **`minTokensOut` is never 0 when there is an opening buy** (`openingBuyQuote > 0`; AF-36, CONFIRMED by M
+   2026-10-16; DR-S-27 Funds L2 fixed, AF-95). With no opening buy it is 0 and unused: the Portal returns before the
+   check (`if (q == 0) return;`, `e1fac943:src/ArgusV6Portal.sol:498`). The opening buy's
    `minTokensOut` is its quote less the site's slippage, **with or without a dev lock**: `floor(quote × (10,000 −
    slippageBps) / 10,000)`, the trade panel's rule and setting (0.1–10%, default 1%, DR-S-17; `[SITE]
    ark-web/lib/portal9Trade.ts:52-54`, `:278`). A zero minimum on a creator's own opening buy is a free sandwich. PR
    #144 defaults it to "0" (`[SITE] ark-web/app/create/portal9/Portal9LaunchForm.tsx:80`).
    - **The quote** is the opening buy's output in a simulation of the same launch at the current block, taken before
-     the typed-data signature, because `minTokensOut` is signed inside `p` (§1.2). One way: an `eth_call` of the plain
-     `launch(p)` (`e1fac943:src/ArgusV6Portal.sol:184`, which pulls by `transferFrom`) from the creator, with
-     `minTokensOut = 0` and state overrides for the quote balance and allowance, reading `OpeningBuy.tokensOut`. The
-     method is the port's (**OPEN: Potato**); the rule is not.
+     the typed-data signature, because `minTokensOut` is signed inside `p` (§1.2). **The method: `eth_simulateV1`**
+     (viem `simulateCalls`), from the creator, at the current block, one simulated block holding these calls in order:
+     1. `approve(Portal, seed + openingBuyQuote)` on the quote token;
+     2. when a launch fee is due, `approve(Portal, fee)` on USDC. When the quote **is** USDC, steps 1 and 2 are one
+        call, `approve(Portal, seed + openingBuyQuote + fee)`: an `approve` sets the allowance, so a second one on the
+        same token would replace the first;
+     3. the plain `launch(p)` (`e1fac943:src/ArgusV6Portal.sol:184`) with `minTokensOut = 0`. It pulls the fee in USDC
+        from the caller (`:187`) and the seed and opening buy by `transferFrom` from the caller (`:189`, `c.payer =
+        msg.sender`), which is why the approvals come first;
+     4. read `OpeningBuy.tokensOut` from the simulated logs (`e1fac943:src/interfaces/IArgusV6Portal.sol:115`).
+
+     **Why not `eth_call`.** A plain `eth_call` of `launch(p)` returns only the token address (`returns (address)`,
+     `:184`) and no logs, so it cannot give `tokensOut`; and state overrides for the quote's balance and allowance
+     miss the fee leg, which is a second token (USDC). **Fallback** when the official RPC (§5 "Endpoints") lacks
+     `eth_simulateV1`: `debug_traceCall` of the same calls with a tracer that records logs, or the pool math. The
+     simulation needs the creator to hold the seed, the opening buy and the fee; otherwise it reverts, and the form
+     says so before any signature.
    - Re-quote whenever the seed, the opening buy or the taxes change. The bond check and `minTokensOut` both run on
      the **full** output (§1.2 step 1), so the lock share does not change the minimum.
+   - **A non-USD quote can pass the seed check and still revert `Slippage`.** A 1–2% move of the quote's price
+     between the quote and the send stays within `seed <= maxSeedQuote` (2% headroom, §3.1 item 3), yet moves the
+     opening buy's output past the 1% default slippage, so the launch reverts `Slippage`
+     (`e1fac943:src/ArgusV6Portal.sol:503`). The simulation of the signed launch before sending (§3.1 item 5) catches
+     it, so no funds are at risk; the creator re-quotes and signs again.
 4. Pre-check `locked ≥ count` on the estimate. Otherwise the vault reverts `AmountBelowCount`, or `NothingReceived` at
    0 (R-VV-2).
 5. Show both parts: "locked for {beneficiary}: X" and "liquid to {beneficiary}: out − X".
@@ -1043,8 +1063,10 @@ Launch form:
   AF-35).
 - [ ] Defaults: `maxSeedQuote` = live seed × 1.02; `maxLaunchFee` = the on-chain launch fee at signing, exactly (§3.1
   item 3; AF-35).
-- [ ] The opening buy's `minTokensOut` = its quote less the site's slippage, with or without a dev lock; never 0
-  (§2.1 item 3; AF-36).
+- [ ] The opening buy's `minTokensOut` = its quote less the site's slippage, with or without a dev lock; never 0 when
+  there is an opening buy (`openingBuyQuote > 0`); with no opening buy it is 0 and unused (`ArgusV6Portal.sol:498`).
+  The quote from `eth_simulateV1` (the approvals, then the plain `launch(p)` with `minTokensOut = 0`, reading
+  `OpeningBuy.tokensOut`), never a plain `eth_call` (§2.1 item 3; AF-36, AF-86).
 
 Token page and vault:
 - [ ] "Dev supply locked" badge from the launch receipt's `Locked` (depositor = Portal) + `getLock` / `releasable` /
@@ -1122,7 +1144,7 @@ O9, O10, O13 and O14, and added O16–O18. M's rulings of 2026-10-17 closed O17 
 | ~~O3~~ | ~~**C10**: `BOND_READ_RESERVE` and everything derived from it~~ **CLOSED: C10 ruled 2026-10-12, commit `3339d39f`** (reserve 187,000, history); **R2-C-2 ruled 2026-10-13, commit `b41aa913`**: reserve 204,000, headroom 804,000, latch threshold ~542,500, at most two hops (§0, §1.7); **DR-C-95 ruled 2026-10-13 (option D)**: reserve stays 204,000; UR one and two hops guaranteed; three or more hops and every Zap sell accepted limits; Zap sells sent with ≥ 2,300,000 gas (§0, §1.7); **Zap buys ruled 2026-10-14 (M, final)**: covered without the 20% margin, and the 2,300,000 floor applies to every Zap call, buys included (§0, §1.7) | M (ruled) | `portal9/vesting-vault` `b41aa913`; register DR-C-94 (and DR-C-90) there; DR-C-95 and the RA-C-1 measurement at `6981aef7` |
 | O4 | **C1**: ~~the regenerated ABIs and predicted addresses~~ (done: vendored at `e8faa2af` (first `96fb5094`), `.anvil` regenerated `91e262cc`, again `7735dfd6`, §5); still open: the mainnet manifest (`.line.VestingVault`, `.line.LaunchMath`, …) and M's approval of the config hash (DEPLOY-15) | the dev team, then M | spec §0.22 D, C1; `docs/portal9/V5.md` §8 |
 | O5 | **C9**: ~~the disclosure text~~ (final: D-1, §4) and ~~who monitors~~ (the keeper, D-1; fixed after audit round 2, §4); still open: the placement (§4 proposes three places) and whether the site reads the live fee | M / Potato | spec §0.22 D, C9; DISCLOSURES.md D-1 on `portal9/vesting-vault` |
-| O6 | The E19 details no ruling covers: the share slider's default; date or duration input for type (a); ~~requiring a real `minTokensOut` with a dev lock~~ (ruled: AF-36, every opening buy, §2.1 item 3); the method of the opening-buy quote (§2.1 item 3); whether the badge shows `lockedTotal`; the fully-released badge wording; Release on the token page for any visitor; spam-lock filtering beyond pagination | Potato (the badge items with M) | §2.1–§2.3 |
+| O6 | The E19 details no ruling covers: the share slider's default; date or duration input for type (a); ~~requiring a real `minTokensOut` with a dev lock~~ (ruled: AF-36, every opening buy, §2.1 item 3); ~~the method of the opening-buy quote~~ (specified: `eth_simulateV1`, §2.1 item 3; AF-86); whether the badge shows `lockedTotal`; the fully-released badge wording; Release on the token page for any visitor; spam-lock filtering beyond pagination | Potato (the badge items with M) | §2.1–§2.3 |
 | O7 | The wording of the "fixed forever" warning, and of every message in Appendix A (all draft) | Potato; M where it is a disclosure (E4) | §2.1; Appendix A |
 | ~~O8~~ | ~~**G4**: the identity signer arrangement~~ **CLOSED: three independent signing services, 2-of-3, not option A** (AF-01; `R2 J1` I4, M 2026-10-15, confirmed 2026-10-16). Still an input: the three service addresses and which is the cold key (AF-01 INPUT) | Potato (the addresses) | spec §0.22 D, C8; `POTATO_HANDOFF.md` (0.5) row 6; audit-final AF-01 |
 | O9 | Who runs the claim-monitor service itself (spec §13 ID1). ~~The three off-chain monitors (S1); who builds the cold-key rule (DR-S-29)~~ **decided (AF-34)**: the keeper's alerts are the alerting path, the claim monitor posts to the keeper's webhook, and the cold-key flag and signer-log reconciliation belong to whoever runs the three signing services (§3.3, §3.4) | owner per G9 (M) | spec §8.2; `POTATO_HANDOFF.md` (0.5) rows 12, 14; AF-34 |
