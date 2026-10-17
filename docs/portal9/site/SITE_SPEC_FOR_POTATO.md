@@ -656,10 +656,31 @@ What it must do (spec §8.5: the official RPC's limits are 10,000 blocks and 20,
     (`:494`).
 - **(b) The claim monitor alerts through the keeper's webhook.** It no longer "sends no alerts" (DR-S-09, superseded
   on this point). The keeper half is done: every `p9:identity:*` alert, info included, is delivered through that
-  webhook (`portal9/audit-final-1-keeper` `8cf5f409`). Every anomaly it raises is posted to the webhook the keeper uses (`webhook.json`, named by
+  webhook (`portal9/audit-final-1-keeper` `8cf5f409`). Every anomaly the port's claim monitor raises is posted to the webhook the keeper uses (`webhook.json`, named by
   `operations.json` `webhookFile`: `keeper/HANDOFF.md:183`, `:224`, `:228`), with its rule, severity, token, claim
   transaction and recipient. The anomalies JSON stays, for the external poller, which still advances to `judged.throughBlock` (DR-S-12, with its own
   token: §3.7).
+
+  **The site's copy of the channel** (AF-86). The site holds its own copy of the keeper's webhook file, a **server-only
+  secret** (a deploy input, §6.2 O18). The channel is **shared with the keeper**: the same chat receives both, and a
+  leak of either copy exposes it. Rules:
+  - It is never a `NEXT_PUBLIC_` variable and never reaches the browser bundle, a log line or an error text. A parse
+    error never quotes the file (it holds the bot token), as in the keeper (`6ef4bfaf:keeper/src/core/supervisor/config.ts`,
+    `webhook()`).
+  - **The same shape and checks as the keeper's `validateWebhook`** (`6ef4bfaf:keeper/src/core/supervisor/config.ts:124`),
+    at startup: a JSON object; `kind` `"telegram"` or `"discord"`, no other field (Telegram: `kind`, `url`, `chatId`;
+    Discord: `kind`, `url`); `url` https, with no credentials before the host; Telegram's `url` the full
+    `…/bot<token>/sendMessage` URL and `chatId` a numeric chat id or `@channelname`; Discord's `url` the full
+    `…/api/webhooks/<id>/<token>` URL. A file that fails refuses the claim monitor's start, with a message that names
+    no URL or token.
+  - **Delivery as the keeper's** (`6ef4bfaf:keeper/src/core/alerts/engine.ts:76`, `:156-160`): `POST` over https with
+    `redirect: "error"` and a 10 s timeout (`AbortSignal.timeout(10_000)`); the body is the keeper's format, the JSON
+    `{service, alert, severity, data}` (with `service` naming the port, not "Argus Keeper") cut to 1,900 characters,
+    sent as Discord `{content, allowed_mentions: {parse: []}}` or Telegram `{chat_id, text}`.
+  - **Each anomaly is sent once**, keyed by its rule and the claim's `tx:logIndex`, and **retried on failure** until
+    delivered. A 429 stops the batch and is honoured: the next try waits for its `retry_after` (the body's
+    `parameters.retry_after` or `retry_after`, else the `Retry-After` header; the keeper caps it at 3,600 s,
+    `engine.ts:165-170`).
 - **(c) Owners.** The cold-key flag below (DR-S-29) and signer-log reconciliation (§3.4) are owned by **whoever runs the
   three independent signing services** (AF-01; `R2 J1` I4, M 2026-10-15, confirmed 2026-10-16). Those services hold the
   signer logs, and they are the only party who can tell a signature they made from one they did not.
@@ -1114,7 +1135,10 @@ Portable logic (§3):
   the launch tokens' addresses in chunks of 500, never by topic alone; `Swap` in its own query (the PoolManager,
   topic1 = pool ids in chunks of 500), never in the singleton query; a capped answer refuses the page (§3.5; AF-39,
   AF-94, AF-86).
-- [ ] The claim-monitor rules and the access rules ported; anomalies posted to the keeper's webhook; a first claim to
+- [ ] The claim-monitor rules and the access rules ported; anomalies posted to the keeper's webhook, through the
+  site's own server-only copy of the webhook file (never `NEXT_PUBLIC_`, never in the bundle, logs or errors),
+  validated as the keeper's `validateWebhook`, sent as the keeper sends (https, `redirect: "error"`, 10 s, 1,900
+  characters), each anomaly once by rule and claim `tx:logIndex`, retried, a 429's `retry_after` honoured; a first claim to
   a fresh recipient a warning, 3 or more identities claiming to fresh recipients within one hour critical (the
   keeper's count, `8cf5f409`); the keeper's existing alerts
   relied on for pool liquidity, CTO inactivity and every claim (§3.3; AF-34).
@@ -1158,7 +1182,7 @@ O9, O10, O13 and O14, and added O16–O18. M's rulings of 2026-10-17 closed O17 
 | O15 | The repo record `LANE_REMOVAL.md` §6 says `ark-web` has "no Portal 9 code on any local branch". That is stale against PR #144 (§7). It is not fixed here: this window adds files only | the dev team | `docs/portal9/LANE_REMOVAL.md` §6 |
 | O16 | DefiLlama's existing `arguspad` listing slug (`fees/arguspad`, `projects/arguspad`, cache key, error prefixes): keep it as an identifier, or rename the listing to Argus on DefiLlama's side. AF-33 renames the text, not the slug | M | §3.8 |
 | ~~O17~~ | ~~The token for the two other surfaces PR #144 puts behind `PORTAL9_CLAIM_MONITOR_TOKEN`: the caller-key debug route (DR-OPS-29) and the CTO monitor's JSON (DR-S-23). AF-97 names three surfaces only~~ **CLOSED (M, 2026-10-17): AF-97 extended to all five surfaces, one token each**: `PORTAL9_CLAIM_ANOMALIES_TOKEN`, `PORTAL9_CLAIM_OPERATOR_TOKEN`, `PORTAL9_SERVICE_HEALTH_TOKEN` (service health may be public, status code only), `PORTAL9_CALLER_KEY_DEBUG_TOKEN`, `PORTAL9_CTO_MONITOR_TOKEN`; `PORTAL9_CLAIM_MONITOR_TOKEN` retired | M (ruled) | §3.7 |
-| O18 | Deploy inputs this spec needs and does not invent: the Portal's code hash (AF-31), the paid index node's URL (AF-32), the signing services' addresses (AF-01) | Potato (the hash after deploy) | §5, §3.3 |
+| O18 | Deploy inputs this spec needs and does not invent: the Portal's code hash (AF-31), the paid index node's URL (AF-32), the signing services' addresses (AF-01), the site's server-only copy of the keeper's webhook file (the alert channel, shared with the keeper; AF-34 (b), AF-86) | Potato (the hash after deploy) | §5, §3.3 |
 | ~~O19~~ | ~~The explorer the site links to~~ **CLOSED: `https://arc.etherscan.io`** (M, 2026-10-17). It matches the I11 verification ruling: the Etherscan team verifies the contracts (AF-75). PR #144's "Arcscan" explorer and `arc-scan.org` links are dropped (AF-32) | M (ruled) | §5 "Endpoints"; `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md:234` on `portal9/audit-final-changes` |
 
 ### 6.3 Audit round 2 (2026-10-13)
