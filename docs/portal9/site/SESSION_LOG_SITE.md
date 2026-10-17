@@ -82,3 +82,16 @@ shared `docs/portal9/SESSION_LOG.md` included. The root `SESSION_LOG.md` stays f
     path, 4 expected misses (not repo files).
   - Logged here, as on every earlier site-spec session; the root `SESSION_LOG.md` is untouched. No forge, no anvil.
     Not pushed.
+- **(s8) 2026-10-17, audit-final run C2** (branch `portal9/audit-final-1-site`, after run C's 13 commits). M's rulings
+  of 2026-10-17. Spec only; no PR #144 code, contracts or keeper files edited. One commit per ruling:
+  - Burst count `aef29082`: 3 or more identities claiming to fresh recipients within one hour of block time is
+    critical, replacing "at least 2" (§3.3 (d) and the rule table, §6.1, §6.5); the keeper half of AF-34 (b) and (d)
+    cited to `portal9/audit-final-1-keeper` `8cf5f409` (`IDENTITY_BURST_IDENTITIES = 3`, the `burst` payload).
+  - Explorer `441743c1`: `arc.etherscan.io`, decided (M, 2026-10-17), matching the I11 verification ruling (AF-75);
+    §5 "Endpoints", new §6.2 O19 (closed), §6.5.
+  - AF-97 extended `8fced06c`: one bearer token per surface for the five surfaces that share
+    `PORTAL9_CLAIM_MONITOR_TOKEN` in PR #144, each named (§3.7); O17 closed; O10, §3.3, §6.1 (one item per token),
+    §6.5 and the header updated.
+  - This entry's commit: the §8 link check re-run: 125 distinct paths (new extraction script, not comparable with
+    2026-10-16's 143), 115 found as written, 6 found by their full path, 4 expected misses (not repo files).
+  - Logged here; the root `SESSION_LOG.md` is untouched (`make session-log` passes). No forge, no anvil. Not pushed.

@@ -1272,3 +1272,23 @@ audit round 2 was read at its ref: `59143672` (`origin/portal9/vesting-vault`), 
   `e1fac943:src/ArgusV6Basket.sol:93-95`; `e1fac943:src/ArgusV6Zap.sol:29-31`;
   `e1fac943:script/CheckPortal9.s.sol:184-186`; `keeper/HANDOFF.md` at `f2c99fbc`; and `[SITE]` `b3fdee41`.
 - **Selectors and topics.** The 2026-10-16 corrections add none, so `recompute-selectors.mjs` was not re-run.
+
+**Re-run 2026-10-17 (M's rulings of 2026-10-17: AF-34 (d) burst count, the explorer, AF-97 extended)** over every path
+in the four files of `docs/portal9/site/`.
+- **Method.** As on 2026-10-16, with one more ref: `origin/portal9/audit-final-1-keeper` (`8cf5f409`, the keeper half
+  of AF-34). The paths were extracted by a fresh script, so the count is not comparable with 2026-10-16's: each
+  distinct backticked or linked token that looks like a file path (it has a `/` or a file extension), minus a
+  `[SITE] ` or `<sha>:` prefix and its `:line` suffix, URLs and globs skipped.
+- **Result: 125 distinct paths, 115 found as written.** Of the 10 not found that way:
+  - 6 are found by the full path the same sentence gives: the 4 of 2026-10-16 (`PINS.json`, `SOURCES.json`,
+    `CONTRACTS_TOOLING_FINDINGS.md`, `portal9LaunchCompanions.ts`) and §4's `docs/p8-protocol-fee-2026-10-12.json` and
+    `docs/FOLLOWUP_2026-10-12.md`, cited as the keeper's (`keeper/docs/` on `portal9/keeper-followup`);
+  - 4 are expected, because they are not repo files: `webhook.json`, `operations.json`, `p8.yaml` and
+    `portal9-predicted-addresses.json` (as on 2026-10-16).
+- **Line numbers** are still not checked by the script. Each line cited in the 2026-10-17 changes was re-read at its
+  ref with `git show`: `8cf5f409:keeper/src/modules/p9/monitor.ts` (`IDENTITY_BURST_IDENTITIES = 3`,
+  `IDENTITY_BURST_WINDOW_S = 3_600`, the `burst` payload); `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md:234` on
+  `origin/portal9/audit-final-changes`; and `[SITE]` `b3fdee41`: `lib/portal9ClaimApi.ts:16`,
+  `lib/portal9ClaimSession.ts:8-13`, `:30`, `app/api/portal9/service-health/route.ts:10-16`,
+  `app/api/portal9/caller-key/route.ts:9`, `tools/portal9-cto-monitor/README.md:10`.
+- **Selectors and topics.** The 2026-10-17 changes add none, so `recompute-selectors.mjs` was not re-run.
