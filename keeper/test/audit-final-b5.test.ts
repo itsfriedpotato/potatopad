@@ -4,6 +4,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { parse } from 'yaml';
 import { Store } from '../src/core/store/index.ts';
 import { nullLogger } from '../src/core/log/index.ts';
@@ -97,4 +100,39 @@ test('AF-86 (AF-25): the crank asks p8LanesSettling about its crank lanes before
     const source = readFileSync(join(root, 'src', 'processes', 'crank.ts'), 'utf8');
     assert.match(source, /p8LanesSettling\(store, cfg\.chainId, lanes\.filter\(l => roles\.get\(l\.wallet\) === "crank"\)/);
     assert.match(source, /eligible: eligible\(l\.wallet\), pending: journal\.pending\(l\.wallet\)/);
+});
+
+// ---------------------------------------------------------------- AF-86 item 5 (AF-26b): verify-census prints only a scrubbed message
+
+test('AF-86 (AF-26b): verify-census prints an uncaught error as its scrubbed message only, and exits 1', { timeout: 120_000 }, async () => {
+    const script = join(root, 'scripts', 'verify-census.ts');
+    const run = (url: string) => new Promise<{ code: number | null; stdout: string; stderr: string }>(resolve => {
+        const child = spawn(process.execPath, [script], { cwd: root, env: { PATH: process.env.PATH, NODE_NO_WARNINGS: '1', KEEPER_RPC_URLS: url } });
+        let stdout = '', stderr = '';
+        child.stdout.on('data', c => { stdout += c; }); child.stderr.on('data', c => { stderr += c; });
+        child.on('close', code => resolve({ code, stdout, stderr }));
+    });
+    // A JSON-RPC error body that quotes the request path (the key): thrown as its message, printed scrubbed.
+    const server = createServer((req, res) => {
+        req.resume();
+        req.on('end', () => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -32000, message: `no route ${req.url}` } })); });
+    });
+    await new Promise<void>(ok => server.listen(0, '127.0.0.1', ok));
+    try {
+        const port = (server.address() as AddressInfo).port;
+        const r = await run(`http://127.0.0.1:${port}/SECRETKEY1234567/`);
+        assert.equal(r.code, 1);
+        assert.equal(r.stdout, '');
+        assert.match(r.stderr, /^\{"jsonrpc":"2\.0","id":\d+,"error":\{"code":-32000,"message":"no route [^"]*"\}\}\n$/, 'one line: the message only, no stack');
+        assert.ok(!r.stderr.includes('SECRETKEY') && !r.stderr.includes(`127.0.0.1:${port}`), 'the URL is scrubbed');
+    } finally { server.close(); }
+    // A fetch failure (nothing listening): its message only, never the cause or the stack.
+    const closed = createServer();
+    await new Promise<void>(ok => closed.listen(0, '127.0.0.1', ok));
+    const port = (closed.address() as AddressInfo).port;
+    await new Promise<void>(ok => closed.close(() => ok()));
+    const r = await run(`http://127.0.0.1:${port}/SECRETKEY1234567/`);
+    assert.equal(r.code, 1);
+    assert.equal(r.stderr, 'fetch failed\n');
+    assert.ok(!(r.stdout + r.stderr).includes('SECRETKEY'));
 });
