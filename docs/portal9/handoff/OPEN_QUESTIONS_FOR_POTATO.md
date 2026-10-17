@@ -15,6 +15,15 @@ place. `src/` is still the tag's. It also reads two pinned refs through git, bot
 - the keeper at `f2c99fbc` (branch `portal9/keeper-followup`, PR #152);
 - the site spec at `7c226ee8` (branch `portal9/site-spec`, PR #153's head; one commit on top of `d5ea6a6d`).
 
+**Refreshed 2026-10-17 (session (al-2), run A2)** for M's rulings of 2026-10-17 and the keeper and site runs, read at
+keeper `6941a652` (`portal9/audit-final-1-keeper`, runs B, B2, B3) and site spec `38f03c10`
+(`portal9/audit-final-1-site`, runs C, C2), both local, not pushed. Every value Potato (or M) adds last now has one list,
+with its file and key and what refuses until it is filled: `audit/P9_AUDIT_FINAL_CHANGES.md` §4.8 (register DR-OPS-40).
+For Potato: the three signer addresses (the preflight now also refuses one that is a Safe owner or a role address,
+AF-04), the treasury key holders, the Safe's address and owners, the keeper holder's `KEEPER_HOLDER_KEYSTORES` and
+password file, the Portal code hash the site pins (after deploy) and the five site bearer tokens. Q-14 and Q-17 note
+the changes in place.
+
 What is **not** here:
 - open items the repository already answers (a later decision, or work already done);
 - operational items: who audits, CI billing, Safe owners and threshold, RPC vendors, hosting, scheduling, key custody,
@@ -74,10 +83,10 @@ Sources: site spec header, §0, §1.2, §1.3; register DR-S-30, DR-S-31; `docs/p
 | Q-11 | Site port | Which of PR #144's logged Lows apply in `arguspad` | **Answered in part (AF-95, CONFIRMED 2026-10-16): fix the four (min out, CSP, HSTS, `ws`)**; L3 and API-L3 as before |
 | Q-12 | Indexer | Keep the in-process index runner design? | PR #144's design (DR-OPS-26, DR-OPS-27) |
 | Q-13 | Indexer | Set the index confirmation endpoint? | Off in code; the site spec recommends setting it |
-| Q-14 | Integrations | How the identity signing services work and what they log | ~~Option A as written~~ **Independent services, one key each (M, 2026-10-15; AF-01, AF-70)**; reconciliation off until the logs exist |
+| Q-14 | Integrations | How the identity signing services work and what they log | ~~Option A as written~~ **Independent services, one key each (M, 2026-10-15; AF-01, AF-70)**; reconciliation off until the logs exist; the three addresses are a deploy input (§4.8 of the changes file), none a Safe owner or role address (AF-04) |
 | Q-15 | Config values | The treasury add-on's full address and type | None; no check reads it |
 | Q-16 | Config values | `KEEPER_MAX_GAS` and `KEEPER_MAX_GAS_PRICE_WEI` | No default in code; guidance only |
-| Q-17 | Config values | The keeper's `floorRaw` values and Portal 9 monitor policy | None in the repository; the monitor policy now also needs `twapGuard`'s band, from the deploy measurements (AF-29) |
+| Q-17 | Config values | The keeper's `floorRaw` values and Portal 9 monitor policy | None in the repository; the monitor policy now also needs `twapGuard`'s band, from the deploy measurements (AF-29); the `twapGuard` venues and band are listed with the other deploy inputs (§4.8 of the changes file) |
 | Q-18 | Keeper | Add a vault release job to the keeper? | Not built |
 | Q-19 | Keeper | Turn on the keeper's bond-refresh duty? | **Answered: off (M, 2026-10-16; AF-03, D-1)** |
 | Q-20 | Keeper | Prune or archive old keeper journal rows? | No change |
@@ -311,7 +320,10 @@ Sources: site spec §3.2, §6.2 O13; register DR-S-02.
   (1b) **Which three services, and their addresses** (inputs, added last). (2) Does the X / GitHub add-on in front of
   each service sign whatever it receives, or does it check each claim first? (3) Will the signing services produce
   per-signature logs the claim monitor can reconcile, and in what format? (Whoever runs the services owns the cold-key
-  flag and the reconciliation, AF-34 (c).)
+  flag and the reconciliation, AF-34 (c).) **2026-10-17 (run A2):** the three addresses go in
+  `line.identitySigners.signers` and `addresses.identityColdSigner` (one of them, the backup key that does not sign in
+  normal operation: register DR-S-29, restated for three services, AF-84); the preflight refuses one that is a Safe
+  owner, the deployer, the pauser or another role address (AF-04, `5e61ffe3`); `audit/P9_AUDIT_FINAL_CHANGES.md` §4.8.
 - **Why the code needs it.**
   - Signer-log reconciliation: `[SITE] ark-web/lib/portal9SignerLogs.ts:15-25` (entry format
     `{service, signer, claim {provider, subject, recipient, tokens, nonce, expiry}, digest, signedAt}`), `:35` (off),
@@ -383,6 +395,11 @@ H6 and P9-H4; keeper `docs/audit-step2/round1/h-keys.md`; register DR-K-01, DR-K
   ARGUS's second venues and the `band.warnBps` / `band.criticalBps` thresholds). The band has no default and is refused
   at startup once a venue is watched: set it from the deploy measurements (keeper `HANDOFF.md`, "P9 audit final: keeper
   rows", on `portal9/audit-final-1-keeper`).
+- **2026-10-17 (run A2):** the keys are `twapGuard.venues` (`{ "<quote>": { kind: "v3", pool } | { kind: "v4", manager,
+  key } }`) and `twapGuard.band.warnBps`, `band.criticalBps` (0 < warn ≤ critical ≤ 10,000 bps of the spot), done at
+  keeper `e83704c1`; with no venue the keeper starts and warns `p9:twap-guard-missing:<quote>`. Listed with the other
+  deploy inputs in `audit/P9_AUDIT_FINAL_CHANGES.md` §4.8. The keeper's `operations.json` also takes `rpc.paidNodeHosts`
+  (AF-26b, keeper `f989f13d`): the QuickNode host goes there before the new keeper's first start, or it refuses to start.
 
 - **Context.** The keeper's Portal 9 module needs, per quote and per basket constituent, a raw-unit floor
   (`floorRaw`). Below it the keeper does not push or claim. The Portal 9 monitor also needs a policy file

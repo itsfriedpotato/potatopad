@@ -11,6 +11,14 @@
   what changed: tests and CI (AF-40…AF-46), the deploy tooling and runbook (AF-10…AF-17, AF-61, AF-91, AF-93), the
   documents (AF-70…AF-79) and the register (AF-82). Keeper rows are on `portal9/audit-final-1-keeper`, site rows on
   `portal9/audit-final-1-site`. Each change is marked in place below with its AF row.
+- **Refreshed 2026-10-17 (session (al-2), run A2)** for M's rulings of 2026-10-17 and the reconcile: the USDC canary buys
+  from `tools/portal9-broadcast canary-trade-usdc` (AF-18), the preflight's signer-key check over all three keys
+  (AF-04), the R-ID-3 recovery test with two breached services (AF-83), DR-S-29 restated (AF-84), and one list of the
+  deploy inputs added last (AF-85: `audit/P9_AUDIT_FINAL_CHANGES.md` §4.8). The keeper rows (AF-20…AF-29, AF-24b, AF-24c,
+  AF-26b, AF-26c; AF-28 in part, no hosted run; AF-28b's three residuals queued) are done on
+  `portal9/audit-final-1-keeper` at `6941a652`, and the site rows (AF-30…AF-39, AF-62 / AF-63's copy, AF-94, AF-95,
+  AF-97 with five tokens) on `portal9/audit-final-1-site` at `38f03c10`, each with its commit in the changes file and
+  spec v2.31 §0.23. Both branches are local (not pushed).
 - **For:** Potato's development team and their external auditor. No earlier knowledge of the project is assumed.
 - **Rule used throughout:** every number, address, name and behaviour below comes from the repository at `787c1e40` or
   from the two pinned references. Each section ends with a `Sources:` line. Where the repository is silent, the text
@@ -782,7 +790,7 @@ check and scan, **`LineControl.unpause()`**, sell-back, live acceptance.
 | Tool | Role |
 |---|---|
 | `tools/portal9-deploy` | `launchmath`, `predict`, `bundle`, `check`, `prewire`, `safe-creation`, `etherscan`, `etherscan-launch`; never broadcasts or signs |
-| `tools/portal9-broadcast` | The only way a key broadcasts (`stage-a`, `stage-b`, `canary-trade`, `canary-claim`; **AF-10: `canary-crank` refused, 12.7 is the keeper's driver**); hardware wallet or keystore only; refuses an unapproved config, a stand-in role (AF-93) and a URL as `--rpc-url` (AF-13: `--rpc-url arc`) |
+| `tools/portal9-broadcast` | The only way a key broadcasts (`stage-a`, `stage-b`, `canary-trade`, `canary-claim`; **AF-10: `canary-crank` refused, 12.7 is the keeper's driver**; **AF-18: `canary-trade-usdc`, the three USDC-moving canary buys with cast, 8 rounds, the fill less 1%**); hardware wallet or keystore only; refuses an unapproved config, a stand-in role (AF-93) and a URL as `--rpc-url` (AF-13: `--rpc-url arc`) |
 | `tools/deploy-config/remeasure.py` (AF-11, AF-91) | `freshness`, `diff`, `approve` (banded), `check`: the freshness extension (runbook §3.2) |
 | `tools/deploy-config/verify_batch.py` | `anchors` and `verify`: decodes and binds every call and argument of a Safe batch, checks owners, threshold and the SafeTx hash against an out-of-band anchor sheet |
 | `tools/deploy-config/preflight.py`, `measure.py`, `safe_creation.py` | Input preflight, config re-measure, Safe creation check |

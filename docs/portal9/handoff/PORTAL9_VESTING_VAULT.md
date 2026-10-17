@@ -574,7 +574,8 @@ victim. That lock appears in `locksOf(victim)` forever, and `releaseMany(locksOf
   dividends and does not exclude the vault (e.g. a Portal 8 token) accrues them to the vault as surplus, recoverable only
   by the Safe's `sweep` (spec §15; design §C.12). `exclusionStatus` lets a site warn before such a lock.
 - **Who can reach AF-62 and AF-63:** only the Safe (the sweeper), and only for third-party tokens locked through the
-  site's "Lock tokens for any token" (site spec §2.4, whose copy warns about both, on `portal9/audit-final-1-site`).
+  site's "Lock tokens for any token" (site spec §2.4, whose copy warns about both, on `portal9/audit-final-1-site`,
+  `7777ef49`).
   Portal 9 launch tokens are plain ERC-20s with one entry point, no rebase and no reflection. Accepted, not coded (no
   `src/` change, rule 1; spec v2.31 §15).
 
