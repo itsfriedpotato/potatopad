@@ -113,7 +113,7 @@ test("AF-24b: --pre-deploy checks webhook and p8-source, names the P9 conditions
   assert.equal(handoffMode([]), "full");
   assert.equal(handoffMode(["--pre-deploy"]), "pre-deploy");
   for (const argv of [["--predeploy"], ["--pre-deploy", "--pre-deploy"], ["https://rpc.mainnet.arc.io"]])
-    assert.throws(() => handoffMode(argv), /usage: node scripts\/handoff-check\.ts \[--pre-deploy\]/);
+    assert.throws(() => handoffMode(argv), /usage: node scripts\/handoff-check\.ts \[--pre-deploy \| --post-deploy\]/);
   const dir = mkdtempSync(join(tmpdir(), "gk-handoff-pre-"));
   try {
     // A host as it stands before Portal 9 deploys (HANDOFF step 1): no p9.yaml, no p9MonitorFile.
@@ -144,7 +144,89 @@ test("AF-24b: --pre-deploy checks webhook and p8-source, names the P9 conditions
     const full = cli([]);
     assert.equal(full.status, 1);
     assert.match(full.stderr, /OperatorConfigError: disclosure D-1 conditions missing \(3 of 5\)/);
-    assert.match(cli(["--bogus"]).stderr, /usage: node scripts\/handoff-check\.ts \[--pre-deploy\]/);
+    assert.match(cli(["--bogus"]).stderr, /usage: node scripts\/handoff-check\.ts \[--pre-deploy \| --post-deploy\]/);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test("AF-24c: --pre-deploy refuses once p9.yaml is MONITOR or CRANK, naming --post-deploy", () => {
+  const dir = mkdtempSync(join(tmpdir(), "gk-handoff-pre-on-"));
+  try {
+    const {env, modules} = d1Host(dir);
+    // d1Host has p9.yaml MONITOR: every condition holds, but --pre-deploy must not stand in for the post-deploy gate.
+    const refused = (p9Mode: string) => assert.throws(() => checkHandoff(env, "pre-deploy"), (e: Error) => e.name === "OperatorConfigError"
+      && e.message === `--pre-deploy refused: p9.yaml mode is ${p9Mode}, so the P9 module is on and disclosure D-1's deferred conditions (p9-module-on, p9-deployment, p9-monitor) must be checked; run handoff-check --post-deploy (AF-24c)`);
+    refused("MONITOR");
+    writeFileSync(join(modules, "p9.yaml"), P9_YAML.replace("mode: MONITOR", "mode: CRANK"));
+    refused("CRANK");
+    // OFF (and absent, AF-24b's test) still passes --pre-deploy.
+    writeFileSync(join(modules, "p9.yaml"), "mode: OFF\nsend: false\nparams: {}\n");
+    assert.equal(checkHandoff(env, "pre-deploy").mode, "pre-deploy");
+    // The command line: exit 1 with the message.
+    writeFileSync(join(modules, "p9.yaml"), P9_YAML);
+    const r = spawnSync(process.execPath, [fileURLToPath(new URL("../scripts/handoff-check.ts", import.meta.url)), "--pre-deploy"], {env: {PATH: process.env.PATH, ...env}, encoding: "utf8"});
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /^handoff check failed: OperatorConfigError: --pre-deploy refused: p9\.yaml mode is MONITOR, .*run handoff-check --post-deploy \(AF-24c\); inspect host config locally\n$/);
+    assert.equal(r.stdout, "");
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test("AF-24c: --post-deploy runs every full-mode check on a sending host and skips only the sending-off refusals", () => {
+  assert.equal(handoffMode(["--post-deploy"]), "post-deploy");
+  for (const argv of [["--post-deploy", "--pre-deploy"], ["--postdeploy"]])
+    assert.throws(() => handoffMode(argv), /usage: node scripts\/handoff-check\.ts \[--pre-deploy \| --post-deploy\]/);
+  const dir = mkdtempSync(join(tmpdir(), "gk-handoff-post-"));
+  try {
+    const {env, operations, ops, control, modules, monitor} = d1Host(dir);
+    const ok = {webhook: "ok", "p9-module-on": "ok", "p9-deployment": "ok", "p9-monitor": "ok", "p8-source": "ok"};
+    assert.deepEqual(checkHandoff(env, "post-deploy"), {chainId: 5042, endpoints: 1, modules: ["p6p7", "p9"],
+      wallets: {crank: 1, holder: 0, hub: 0}, send: false, mode: "post-deploy", d1: ok});
+    // A host already sending (P6/P7 after the 72 h run, P8 failover on at cutover, AF-25). Synthetic key files: the
+    // check stats them and opens none.
+    const key = join(dir, "crank.json"), pass = join(dir, "password"), holderKey = join(dir, "holder.json"), holderPass = join(dir, "holder-password");
+    for (const f of [key, holderKey]) writeFileSync(f, "{}");
+    for (const f of [pass, holderPass]) writeFileSync(f, "synthetic-password");
+    writeFileSync(control, JSON.stringify({send: true, modules: {p6p7: true, p8: true, p9: false, ops: false}}));
+    writeFileSync(join(modules, "p6p7.yaml"), "mode: CRANK\nsend: true\nparams: {}\n");
+    writeFileSync(join(modules, "p8.yaml"), P8_YAML.replace("mode: OFF\nsend: false", "mode: CRANK\nsend: true"));
+    const sending = {...env, KEEPER_SEND: "1", KEEPER_RPC_SEND_URLS: "https://rpc.mainnet.arc.io", KEEPER_KEYSTORES: key,
+      KEEPER_PASSWORD_FILE: pass, KEEPER_MAX_GAS: "3000000", KEEPER_MAX_GAS_PRICE_WEI: "1000000000000",
+      // A sending service always runs the holder, which needs its own keystores (supervisor/environment.ts).
+      KEEPER_HOLDER_KEYSTORES: holderKey, KEEPER_HOLDER_PASSWORD_FILE: holderPass};
+    let line: ReturnType<typeof checkHandoff> | undefined;
+    try { line = checkHandoff(sending, "post-deploy"); }
+    catch (e) { assert.fail(`--post-deploy refused a sending host: ${(e as Error).message}`); }
+    assert.deepEqual(line, {chainId: 5042, endpoints: 1, modules: ["p6p7", "p8", "p9"], wallets: {crank: 1, holder: 0, hub: 0},
+      send: true, mode: "post-deploy", d1: ok});
+    // The full mode still refuses the same host (the sending-off gate).
+    assert.throws(() => checkHandoff(sending), /KEEPER_SEND=0/);
+    // Every other check stands: all five D-1 conditions ...
+    writeFileSync(monitor, JSON.stringify({...MONITOR, unknown: true}));
+    assert.throws(() => checkHandoff(sending, "post-deploy"), (e: Error) => e.name === "OperatorConfigError"
+      && /^disclosure D-1 conditions missing \(1 of 5\): p9-monitor: /.test(e.message));
+    writeFileSync(monitor, JSON.stringify(MONITOR));
+    writeFileSync(operations, JSON.stringify({...ops, webhookFile: undefined}));
+    assert.throws(() => checkHandoff(sending, "post-deploy"), /\(1 of 5\): webhook: /);
+    writeFileSync(operations, JSON.stringify(ops));
+    writeFileSync(join(modules, "p9.yaml"), "mode: OFF\nsend: false\nparams: {}\n");
+    assert.throws(() => checkHandoff(sending, "post-deploy"), /p9-module-on: /);
+    writeFileSync(join(modules, "p9.yaml"), P9_YAML);
+    // ... the RPC host allowlist (AF-26b), the key files existing, and a well-formed send.json.
+    assert.throws(() => checkHandoff({...sending, KEEPER_RPC_URLS: "https://rpc.mainnet.arc.io,https://paid-node.example.com/KEY",
+      KEEPER_RPC_SEND_URLS: "https://rpc.mainnet.arc.io"}, "post-deploy"), /RPC endpoints refused \(AF-26b\)/);
+    assert.throws(() => checkHandoff({...sending, KEEPER_KEYSTORES: join(dir, "missing.json")}, "post-deploy"), /ENOENT/);
+    writeFileSync(control, JSON.stringify({send: "yes", modules: {p6p7: true}}));
+    assert.throws(() => checkHandoff(sending, "post-deploy"), /every switch must be true or false/);
+    writeFileSync(control, JSON.stringify({send: true, modules: {p6p7: true, bogus: true}}));
+    assert.throws(() => checkHandoff(sending, "post-deploy"), /every switch must be true or false/);
+    writeFileSync(control, JSON.stringify({send: true, modules: {p6p7: true, p8: true}}));
+    // The command line.
+    const r = spawnSync(process.execPath, [fileURLToPath(new URL("../scripts/handoff-check.ts", import.meta.url)), "--post-deploy"], {env: {PATH: process.env.PATH, ...sending}, encoding: "utf8"});
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(JSON.parse(r.stdout), line);
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }
