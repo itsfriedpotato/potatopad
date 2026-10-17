@@ -165,7 +165,7 @@ test("AF-24c: --pre-deploy refuses once p9.yaml is MONITOR or CRANK, naming --po
     assert.equal(checkHandoff(env, "pre-deploy").mode, "pre-deploy");
     // The command line: exit 1 with the message.
     writeFileSync(join(modules, "p9.yaml"), P9_YAML);
-    const r = spawnSync(process.execPath, [fileURLToPath(new URL("../scripts/handoff-check.ts", import.meta.url)), "--pre-deploy"], {env: {PATH: process.env.PATH, ...env}, encoding: "utf8"});
+    const r = spawnSync(process.execPath, [fileURLToPath(new URL("../scripts/handoff-check.ts", import.meta.url)), "--pre-deploy"], {env: {PATH: process.env.PATH, ...env, NODE_NO_WARNINGS: "1"}, encoding: "utf8"});
     assert.equal(r.status, 1);
     assert.match(r.stderr, /^handoff check failed: OperatorConfigError: --pre-deploy refused: p9\.yaml mode is MONITOR, .*run handoff-check --post-deploy \(AF-24c\); inspect host config locally\n$/);
     assert.equal(r.stdout, "");

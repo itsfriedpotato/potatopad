@@ -304,9 +304,9 @@ test("--help: every operator script the checklist names prints usage, environmen
     const d = dir();
     try {
       const r = spawnSync(process.execPath, [join(root, "scripts", `${name}.ts`), flag], { cwd: d, encoding: "utf8", timeout: 30_000,
-        env: { PATH: process.env.PATH, KEEPER_DB_PATH: join(d, "keeper.sqlite"), KEEPER_RPC_URLS: "http://127.0.0.1:9", KEEPER_CHAIN_ID: "5042" } });
+        env: { PATH: process.env.PATH, KEEPER_DB_PATH: join(d, "keeper.sqlite"), KEEPER_RPC_URLS: "http://127.0.0.1:9", KEEPER_CHAIN_ID: "5042", NODE_NO_WARNINGS: "1" } });
       assert.equal(r.status, 0, `${name} ${flag}: ${r.stderr}`);
-      assert.equal(r.stderr, "", name);
+      assert.equal(r.stderr, "", name); // AF-86: NODE_NO_WARNINGS, so Node 24.11's SQLite ExperimentalWarning is not stderr
       for (const part of ["Usage:", "Environment", "Examples:", "Exit codes:", `scripts/${name}.ts`]) assert.ok(r.stdout.includes(part), `${name} help lacks ${part}`);
       assert.deepEqual(readdirSync(d), [], `${name} ${flag} wrote a file`);
     } finally { rmSync(d, { recursive: true, force: true }); }
