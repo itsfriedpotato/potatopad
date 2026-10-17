@@ -12,6 +12,7 @@ import { raiseAlert, resolveAlert } from '../src/core/alerts/index.ts';
 import { recordP8Pass, p8CutoverReadiness, P8_PASS_STALE_MS } from '../src/modules/p8/operations.ts';
 import { SendControl, HOLDER_P9_GATE_ALERT } from '../src/core/supervisor/send-control.ts';
 import { checkHolderP9Gate, dividendPushedByHolder, holderGate } from '../src/modules/holders/control.ts';
+import { PORTALS } from '../src/modules/p6p7/discover.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const dir = (tag: string) => mkdtempSync(join(tmpdir(), `keeper-b4-${tag}-`));
@@ -133,4 +134,47 @@ test('AF-86 (AF-22): on a reload the conflict keeps the crank\'s P9 gate open, s
         assert.equal(checkHolderP9Gate(store, nullLogger, control, 'reload'), null);
         assert.equal(store.db.get<{ state: string }>('SELECT state FROM alerts WHERE key=?', HOLDER_P9_GATE_ALERT)!.state, 'resolved');
     } finally { store.close(); rmSync(d, { recursive: true, force: true }); }
+});
+
+// ---------------------------------------------------------------- AF-86 item 5 (AF-24): holder and ledger need the webhook
+
+test('AF-86 (AF-24): the holder and the ledger refuse to start without a valid webhook, the crank\'s rule', () => {
+    const d = dir('hl'), modules = join(d, 'modules'), ops = join(d, 'operations.json'), BOT = 'https://127.0.0.1:9/bot123:SECRET/sendMessage';
+    try {
+        mkdirSync(modules);
+        writeFileSync(join(d, 'api-token'), 'a'.repeat(32));
+        writeFileSync(join(d, 'send.json'), JSON.stringify({ send: false, modules: { p6p7: false, p9: false, ops: false } }));
+        writeFileSync(join(d, 'holders.json'), JSON.stringify({ p6p7FromBlock: { [PORTALS[0]!]: 1 }, p9: false, intervalMs: 1000, scanSpan: 100 }));
+        writeFileSync(join(d, 'ledger.json'), JSON.stringify({ output: join(d, 'ledger.js'), confirmations: 1, pageSpan: 10, intervalMs: 1000, legacy: false, v3: false }));
+        writeFileSync(join(modules, 'p6p7.yaml'), 'mode: MONITOR\nsend: false\nparams: {}\n');
+        const base = { apiTokenFile: join(d, 'api-token'), port: 8787, wallets: [], sendControlFile: join(d, 'send.json'), holderFile: join(d, 'holders.json'), ledgerFile: join(d, 'ledger.json') };
+        // Loopback port 9 refuses: were any RPC request made, it would fail at once and nothing would leave the machine.
+        const env = { PATH: process.env.PATH, NODE_NO_WARNINGS: '1', KEEPER_CHAIN_ID: '5042', KEEPER_DB_PATH: join(d, 'state.sqlite'), KEEPER_SEND: '0',
+            KEEPER_RPC_URLS: 'http://127.0.0.1:9', KEEPER_MODULES_DIR: modules, KEEPER_OPERATIONS_FILE: ops };
+        const run = (proc: string, e: NodeJS.ProcessEnv = env) => spawnSync(process.execPath, [join(root, 'src/processes', proc)], { env: e, encoding: 'utf8', timeout: 30_000 });
+        for (const proc of ['holder.ts', 'ledger.ts']) {
+            writeFileSync(ops, JSON.stringify(base));
+            const missing = run(proc);
+            assert.notEqual(missing.status, 0, proc);
+            assert.match(missing.stderr, /every keeper mode requires an alert channel \(AF-24\)/, proc);
+            // An invalid webhook is refused too (H-1), naming the field and never the token.
+            writeFileSync(join(d, 'webhook.json'), JSON.stringify({ kind: 'telegram', url: BOT }));
+            writeFileSync(ops, JSON.stringify({ ...base, webhookFile: join(d, 'webhook.json') }));
+            const invalid = run(proc);
+            assert.notEqual(invalid.status, 0, proc);
+            assert.match(invalid.stderr, /telegram requires chatId/, proc);
+            assert.ok(!(invalid.stderr + invalid.stdout).includes('SECRET'), `${proc}: the bot token is never printed`);
+        }
+        // The ledger with its policy on argv and no operations file at all is refused the same way.
+        const { KEEPER_OPERATIONS_FILE: _ops, ...noOps } = env;
+        const bare = spawnSync(process.execPath, [join(root, 'src/processes/ledger.ts'), join(d, 'ledger.json')], { env: noOps, encoding: 'utf8', timeout: 30_000 });
+        assert.notEqual(bare.status, 0);
+        assert.match(bare.stderr, /every keeper mode requires an alert channel \(AF-24\): set KEEPER_OPERATIONS_FILE/);
+        // Both still start-check in that order: with a valid webhook neither stops on the alert channel.
+        writeFileSync(join(d, 'webhook.json'), JSON.stringify({ kind: 'telegram', url: BOT, chatId: '-100123' }));
+        writeFileSync(ops, JSON.stringify({ ...base, webhookFile: join(d, 'webhook.json'), rpc: { paidNodeHosts: [] } }));
+        const holder = spawnSync(process.execPath, [join(root, 'src/processes/holder.ts')], { env: { ...env, KEEPER_RPC_URLS: 'https://5042.rpc.thirdweb.com' }, encoding: 'utf8', timeout: 30_000 });
+        assert.match(holder.stderr, /config-invalid:rpcHosts|not an official Arc host/, 'past the webhook check, refused on the host allowlist');
+        assert.ok(!/alert channel/.test(holder.stderr));
+    } finally { rmSync(d, { recursive: true, force: true }); }
 });

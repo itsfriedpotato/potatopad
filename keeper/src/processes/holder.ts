@@ -6,7 +6,7 @@ import { loadConfig } from '../core/config/index.ts';
 import { Store } from '../core/store/index.ts';
 import { RpcPool } from '../core/rpc/pool.ts';
 import { createLogger } from '../core/log/index.ts';
-import { operationsConfig, checkRpcHosts } from '../core/supervisor/config.ts';
+import { operationsConfig, checkRpcHosts, webhook } from '../core/supervisor/config.ts';
 import { SendControl } from '../core/supervisor/send-control.ts';
 import { heartbeat, loop, onShutdownSignals } from '../core/supervisor/index.ts';
 import { alertText } from '../core/alerts/index.ts';
@@ -35,6 +35,10 @@ onShutdownSignals(() => abort.abort(), log);
 const rpc = new RpcPool({ chainId: cfg.chainId, endpoints: cfg.rpc.endpoints, timeoutMs: cfg.rpc.timeoutMs, deadlineMs: cfg.rpc.deadlineMs, logger: log });
 const runtime = new HolderRuntime(store, rpc, policy);
 try {
+    // AF-86 (AF-24): the crank's rule, before any RPC request: a valid alert channel (webhook() refuses an invalid
+    // file), or no start. The holder's alerts reach the operator only through it.
+    if (!webhook(ops))
+        throw Error('every keeper mode requires an alert channel (AF-24): set webhookFile in operations.json');
     // AF-26b (b): every endpoint on an official Arc host or a pinned paid-node host; refused before any request.
     checkRpcHosts(store, log, cfg.rpc.endpoints.map(e => e.url), ops);
     if (Object.keys(policy.p6p7FromBlock).length && (!cfg.modules.p6p7 || cfg.modules.p6p7.mode === 'OFF'))
