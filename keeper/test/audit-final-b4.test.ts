@@ -16,6 +16,8 @@ import { recordP8Pass, p8CutoverReadiness, P8_PASS_STALE_MS } from '../src/modul
 import { SendControl, HOLDER_P9_GATE_ALERT } from '../src/core/supervisor/send-control.ts';
 import { checkHolderP9Gate, dividendPushedByHolder, holderGate } from '../src/modules/holders/control.ts';
 import { PORTALS } from '../src/modules/p6p7/discover.ts';
+import { allowedRpcUrls } from '../scripts/rpc-env.ts';
+import { probeArgs } from '../scripts/probe.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const dir = (tag: string) => mkdtempSync(join(tmpdir(), `keeper-b4-${tag}-`));
@@ -267,4 +269,24 @@ test('AF-86 (AF-26b): verify-census takes its endpoint from KEEPER_RPC_URLS on t
         const evidence = gunzipSync(readFileSync(join(d, 'test', 'fixtures', 'census-independent-2026-10-06.json.gz'))).toString();
         for (const text of [r.out, JSON.stringify(report), evidence]) assert.ok(!text.includes('SECRETKEY'), 'the key is never printed or written');
     } finally { server.close(); rmSync(d, { recursive: true, force: true }); }
+});
+
+// ---------------------------------------------------------------- AF-86 item 8: https, http only for loopback
+
+test('AF-86: allowedRpcUrls requires https, allowing plain http only to a loopback IP literal', () => {
+    assert.deepEqual(allowedRpcUrls({ KEEPER_RPC_URLS: 'https://rpc.mainnet.arc.io,http://127.0.0.1:8545,http://[::1]:8545' }),
+        ['https://rpc.mainnet.arc.io', 'http://127.0.0.1:8545', 'http://[::1]:8545']);
+    assert.throws(() => allowedRpcUrls({ KEEPER_RPC_URLS: 'https://rpc.mainnet.arc.io,http://rpc.drpc.mainnet.arc.io' }),
+        /refused \(AF-26b\): KEEPER_RPC_URLS endpoint\[1\]: host rpc\.drpc\.mainnet\.arc\.io must use https/);
+    assert.throws(() => allowedRpcUrls({ KEEPER_RPC_URLS: 'ws://127.0.0.1:8545' }), /endpoint\[0\]: host 127\.0\.0\.1 must use https/);
+    const d = dir('http-paid');
+    try {
+        writeFileSync(join(d, 'operations.json'), JSON.stringify({ apiTokenFile: join(d, 'api-token'), port: 8787, wallets: [], rpc: { paidNodeHosts: ['paid-node.example.com'] } }));
+        const env = { KEEPER_OPERATIONS_FILE: join(d, 'operations.json') };
+        assert.throws(() => allowedRpcUrls({ ...env, KEEPER_RPC_URLS: 'http://paid-node.example.com/v1/SECRETTOKEN0123456789' }), (e: Error) =>
+            /host paid-node\.example\.com must use https/.test(e.message) && !e.message.includes('SECRETTOKEN'));
+        assert.deepEqual(allowedRpcUrls({ ...env, KEEPER_RPC_URLS: 'https://paid-node.example.com/v1/SECRETTOKEN0123456789' }), ['https://paid-node.example.com/v1/SECRETTOKEN0123456789']);
+    } finally { rmSync(d, { recursive: true, force: true }); }
+    // The scripts that share it (probe.ts here) refuse the same way.
+    assert.throws(() => probeArgs([], { KEEPER_RPC_URLS: 'http://rpc.mainnet.arc.io' }), /must use https/);
 });

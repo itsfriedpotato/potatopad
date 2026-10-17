@@ -5,7 +5,7 @@
  * file's rpc.paidNodeHosts (read when KEEPER_OPERATIONS_FILE is set; otherwise none), or a loopback IP literal. Every
  * URL and its token-bearing parts are registered as secrets, so scrub() removes them from what the script prints.
  */
-import { registerUrlSecrets, rpcHostProblems } from "../src/core/config/index.ts";
+import { isLoopbackHost, registerUrlSecrets, rpcHostProblems } from "../src/core/config/index.ts";
 import { operationsConfig } from "../src/core/supervisor/config.ts";
 
 export function scriptRpcUrls(argv: readonly string[], env: NodeJS.ProcessEnv): string[] {
@@ -16,13 +16,20 @@ export function scriptRpcUrls(argv: readonly string[], env: NodeJS.ProcessEnv): 
 
 /**
  * AF-26c (a): KEEPER_RPC_URLS on the AF-26b allowlist, registered as secrets. Shared with probe.ts, finality-probe.ts
- * and cutover-compare.ts shadow, which parse their own argv.
+ * and cutover-compare.ts shadow, which parse their own argv. AF-86: https, or http to a loopback IP literal only.
  */
 export function allowedRpcUrls(env: NodeJS.ProcessEnv): string[] {
   const urls = (env["KEEPER_RPC_URLS"] ?? "").split(/[\s,]+/).filter(Boolean);
   if (!urls.length) throw Error("KEEPER_RPC_URLS is required (https://rpc.mainnet.arc.io, https://rpc.drpc.mainnet.arc.io, and the paid node; it is never printed)");
   const paid = env["KEEPER_OPERATIONS_FILE"] ? operationsConfig(env["KEEPER_OPERATIONS_FILE"]).rpc?.paidNodeHosts ?? [] : [];
   const problems = rpcHostProblems(urls, paid);
+  // AF-86 (run B4): https only; plain http only to a loopback IP literal (a local anvil). Index and host, never the URL.
+  urls.forEach((url, i) => {
+    let u: URL;
+    try { u = new URL(url); } catch { return; }
+    if (u.protocol !== "https:" && !(u.protocol === "http:" && isLoopbackHost(u.hostname)))
+      problems.push(`KEEPER_RPC_URLS endpoint[${i}]: host ${u.hostname.toLowerCase()} must use https (plain http only to a loopback IP literal)`);
+  });
   if (problems.length) throw Error(`refused (AF-26b): ${problems.join("; ")}`);
   registerUrlSecrets(urls);
   return urls;
