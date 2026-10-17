@@ -771,8 +771,10 @@ contract CanaryPortal9SafeBundles is Portal9Canary {
 ///         AF-10 (P9 audit final changes; `R2 J4`): on Arc (a config without `_standIns`) a canary whose buy moves Arc
 ///         USDC (the USDC launch, and a basket with a USDC constituent: its mint moves USDC) is NOT bought here: forge
 ///         simulates every broadcast call first (DEPLOY-10's gas dry run, `_gasLimitFor`), and revm cannot run Arc
-///         USDC's 0x1800 precompile. Those buys run from the keeper's driver (runbook 12.5); each is listed as
-///         `PORTAL9_CANARY_KEEPER_BUY <name> <token>`. A rehearsal (`_standIns`, the anvil USDC stand-in) buys all.
+///         USDC's 0x1800 precompile. AF-18 (M 2026-10-17): those buys run from `tools/portal9-broadcast
+///         canary-trade-usdc` (cast against the node; runbook 12.5); each is listed as `PORTAL9_CANARY_KEEPER_BUY
+///         <name> <token>` (the AF-10 name, kept: the cast tool's list must equal it). A rehearsal (`_standIns`, the
+///         anvil USDC stand-in) buys all.
 contract CanaryPortal9Trade is Portal9Canary {
     function run() external {
         (Portal9Cfg memory c, Portal9Line memory l, ArgusV6Portal portal) = _ctx();
@@ -790,7 +792,7 @@ contract CanaryPortal9Trade is Portal9Canary {
             require(portal.isPortal9Launch(token), "Portal9 canary: execute the canary Safe bundles first");
             if (onArc && _movesArcUsdc(c, l, q[i])) {
                 console2.log(string.concat("PORTAL9_CANARY_KEEPER_BUY ", names[i], " ", vm.toString(token)));
-                continue; // AF-10: the keeper's driver buys it (runbook 12.5)
+                continue; // AF-10 / AF-18: tools/portal9-broadcast canary-trade-usdc buys it (runbook 12.5)
             }
             uint256 amount = _buyRaw(l, q[i], usd);
             if (ArgusV6BasketFactory(l.basketFactory).isBasket(q[i])) _mintFor(ArgusV6Basket(q[i]), trader, amount);

@@ -2295,7 +2295,7 @@ keeper fills or departs from.
 
 ## Ops (deploy operations, infrastructure, process)
 
-#### DR-OPS-01 · Identity signers, option A: one service holds 2 of 3 keys; the third is cold
+#### DR-OPS-01 · Identity signers: three independent signing services, 2-of-3 (option A withdrawn; AF-01, AF-70)
 **M** · SAFE (`setSignerSet`, no redeploy) · ★
 - **Decision.** `IdentityClaims` stays as audited (`MIN_THRESHOLD` 2): production set 3 signers, threshold 2. Potato's
   **one** signing service holds **2 of the 3** keys; the **third is held cold** as the backup, in
