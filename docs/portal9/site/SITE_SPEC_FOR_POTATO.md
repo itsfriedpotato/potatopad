@@ -10,7 +10,8 @@
   **Corrected 2026-10-16** for the audit-final changes (scope final, M 2026-10-16; `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md`
   on `portal9/audit-final-changes`), rows AF-30 … AF-39, AF-62, AF-63, AF-94, AF-95 and AF-97: §6.5.
   **Corrected 2026-10-17** for M's rulings of 2026-10-17: the fresh-recipient burst is 3 identities (AF-34 (d), §3.3);
-  the explorer is `arc.etherscan.io` (§5, §6.2 O19).
+  the explorer is `arc.etherscan.io` (§5, §6.2 O19); AF-97 extended to five bearer tokens, one per surface (§3.7,
+  §6.2 O17).
 - **Why it exists.** M's ruling **G5** (2026-10-12): the ark-web UI is frozen, and the site becomes a spec that Potato
   ports into the Argus site Potato runs. G5 was OPEN with M until then (`POTATO_HANDOFF.md` (0.5) row 13; spec v2.30
   §0.22 D, C8). The recommendation on record there is what this file carries out: ship the portable logic (launch
@@ -650,7 +651,7 @@ What it must do (spec §8.5: the official RPC's limits are 10,000 blocks and 20,
   payload (`identities`, `claims`, `windowSeconds`, `note`). The port uses the same count and window.
 
 The rules (an external poller reads `GET /api/portal9/claims/anomalies` behind a bearer token of ≥ 32 characters,
-DR-S-12, that gates this JSON only: §3.7, AF-97):
+DR-S-12, `PORTAL9_CLAIM_ANOMALIES_TOKEN`, that gates this JSON only: §3.7, AF-97):
 
 | Rule | Severity | Fires when |
 |---|---|---|
@@ -748,23 +749,32 @@ These are builder defaults:
 They apply only if the port keeps the in-process indexer design (DR-OPS-26). **Alert on the health route**:
 otherwise the indexes can stop silently (the DR-OPS-27 risk).
 
-**Three bearer tokens, one per surface** (AF-97, CONFIRMED by M 2026-10-16; DR-OPS-27 amended). In PR #144 one token,
-`PORTAL9_CLAIM_MONITOR_TOKEN`, gates the anomalies JSON, the operator page and service health, so one leaked token
-exposes all three (`[SITE] ark-web/app/api/portal9/service-health/route.ts:10-16`; `lib/portal9ClaimApi.ts`;
-`app/portal9/claims/monitor/page.tsx`). In the port:
+**One bearer token per surface, five in all** (AF-97, CONFIRMED by M 2026-10-16, **extended by M 2026-10-17** to
+every surface that shares the token; DR-OPS-27 amended). In PR #144 one token, `PORTAL9_CLAIM_MONITOR_TOKEN`, gates
+five surfaces, so one leaked token exposes all five:
+- the anomalies JSON (`[SITE] ark-web/lib/portal9ClaimApi.ts:16`);
+- the operator page, whose browser login exchanges the token for a session cookie MACed with it
+  (`[SITE] ark-web/lib/portal9ClaimSession.ts:8-13`; `app/portal9/claims/monitor/page.tsx`);
+- service health (`[SITE] ark-web/app/api/portal9/service-health/route.ts:10-16`);
+- the caller-key debug route (DR-OPS-29: "the operator bearer (the claim monitor token)", `[SITE]
+  ark-web/app/api/portal9/caller-key/route.ts:9`);
+- the CTO monitor's JSON (DR-S-23, the follow-up PR, not built in #144: "behind the same `PORTAL9_CLAIM_MONITOR_TOKEN`
+  gate", `[SITE] ark-web/tools/portal9-cto-monitor/README.md:10`).
 
-| Surface | Access |
-|---|---|
-| The anomalies JSON (`GET /api/portal9/claims/anomalies`, §3.3) | its own bearer token, ≥ 32 characters (DR-S-12) |
-| The operator page (the claim-monitor page) | a second, different token |
-| Service health (`GET /api/portal9/service-health`) | a third, different token for the detailed answer. **It may be public with no detail**: unauthenticated, it returns only the status code (200 or 503) and no body that names an index, a block, an error or a config value |
+In the port each surface has its own token variable:
 
-The three are distinct secrets, none derived from another, each rotated on its own (the variable names are the
-port's). Two more surfaces sit behind the same token in PR #144 and AF-97 does not name them: the debug route
-`GET /api/portal9/caller-key` (DR-OPS-29: "the operator bearer (the claim monitor token)", `[SITE]
-ark-web/app/api/portal9/caller-key/route.ts:9`) and the CTO monitor's JSON (DR-S-23; `[SITE]
-ark-web/tools/portal9-cto-monitor/README.md:10`).
-Which token each takes is **OPEN (M)** (§6.2 O17); neither may fall back to one of the three above by default.
+| Surface | Token variable | Access |
+|---|---|---|
+| The anomalies JSON (`GET /api/portal9/claims/anomalies`, §3.3) | `PORTAL9_CLAIM_ANOMALIES_TOKEN` | bearer only, ≥ 32 characters (DR-S-12); the operator page's session cookie is refused here, as in #144 (M, 2026-10-06 (h)) |
+| The operator page (the claim-monitor page, `/portal9/claims/monitor`) | `PORTAL9_CLAIM_OPERATOR_TOKEN` | the browser login and the session cookie's MAC key use this token only |
+| Service health (`GET /api/portal9/service-health`) | `PORTAL9_SERVICE_HEALTH_TOKEN` | the detailed answer only. **It may be public with no detail**: unauthenticated, it returns only the status code (200 or 503) and no body that names an index, a block, an error or a config value |
+| The caller-key debug route (`GET /api/portal9/caller-key`, DR-OPS-29) | `PORTAL9_CALLER_KEY_DEBUG_TOKEN` | bearer only, and still off unless `PORTAL9_DEBUG_CALLER_KEY=1` |
+| The CTO monitor's JSON (DR-S-23; the follow-up PR, §6.2 O11) | `PORTAL9_CTO_MONITOR_TOKEN` | bearer only, when the CTO monitor is built |
+
+The five are distinct secrets, none derived from another, each ≥ 32 characters (#144's
+`PORTAL9_CLAIM_MONITOR_TOKEN_MIN_LENGTH`, `[SITE] ark-web/lib/portal9ClaimSession.ts:30`) and each rotated on its own.
+A surface whose token is unset or too short answers 503, as in #144; it never falls back to another surface's token.
+`PORTAL9_CLAIM_MONITOR_TOKEN` is retired: the port does not read it (§6.2 O17).
 
 ### 3.8 The product name is "Argus" (AF-33, S3)
 
@@ -1081,14 +1091,22 @@ Portable logic (§3):
   reconciliation off until those services supply the logs and its two stated limits are closed (§3.3, §3.4; AF-34).
 - [ ] DR-S-27's four fixed Lows done in the port: the opening-buy minimum, CSP with nonces and no `'unsafe-inline'`,
   HSTS on, no WalletConnect dependency (so no `ws` High); the other three triaged (§3.6; AF-95).
-- [ ] Three bearer tokens: anomalies JSON, operator page, service health (which may be public with no detail);
-  DR-OPS-27's other defaults kept or replaced, with alerting on the health route (§3.7; AF-97).
+- [ ] Five bearer tokens, one per surface, distinct, each ≥ 32 characters, none falling back to another (§3.7; AF-97,
+  M 2026-10-16, extended 2026-10-17):
+  - [ ] the anomalies JSON: `PORTAL9_CLAIM_ANOMALIES_TOKEN`, bearer only;
+  - [ ] the operator page: `PORTAL9_CLAIM_OPERATOR_TOKEN` (login and session MAC key);
+  - [ ] service health: `PORTAL9_SERVICE_HEALTH_TOKEN` for detail; unauthenticated, the status code only;
+  - [ ] the caller-key debug route (DR-OPS-29): `PORTAL9_CALLER_KEY_DEBUG_TOKEN`, and still off unless
+    `PORTAL9_DEBUG_CALLER_KEY=1`;
+  - [ ] the CTO monitor's JSON (DR-S-23), when built: `PORTAL9_CTO_MONITOR_TOKEN`;
+  - [ ] `PORTAL9_CLAIM_MONITOR_TOKEN` not read by the port.
+- [ ] DR-OPS-27's other defaults kept or replaced, with alerting on the health route (§3.7).
 - [ ] Every item in §7 fixed in the port, not inherited from #144.
 
 ### 6.2 OPEN items that touch the site
 
 Each item is open at this commit unless struck through. The 2026-10-16 audit-final rows closed or narrowed O6, O8,
-O9, O10, O13 and O14, and added O16–O18. M's rulings of 2026-10-17 record O19 (closed).
+O9, O10, O13 and O14, and added O16–O18. M's rulings of 2026-10-17 closed O17 and record O19 (closed).
 
 | # | Item | Owner | Source |
 |---|---|---|---|
@@ -1101,14 +1119,14 @@ O9, O10, O13 and O14, and added O16–O18. M's rulings of 2026-10-17 record O19 
 | O7 | The wording of the "fixed forever" warning, and of every message in Appendix A (all draft) | Potato; M where it is a disclosure (E4) | §2.1; Appendix A |
 | ~~O8~~ | ~~**G4**: the identity signer arrangement~~ **CLOSED: three independent signing services, 2-of-3, not option A** (AF-01; `R2 J1` I4, M 2026-10-15, confirmed 2026-10-16). Still an input: the three service addresses and which is the cold key (AF-01 INPUT) | Potato (the addresses) | spec §0.22 D, C8; `POTATO_HANDOFF.md` (0.5) row 6; audit-final AF-01 |
 | O9 | Who runs the claim-monitor service itself (spec §13 ID1). ~~The three off-chain monitors (S1); who builds the cold-key rule (DR-S-29)~~ **decided (AF-34)**: the keeper's alerts are the alerting path, the claim monitor posts to the keeper's webhook, and the cold-key flag and signer-log reconciliation belong to whoever runs the three signing services (§3.3, §3.4) | owner per G9 (M) | spec §8.2; `POTATO_HANDOFF.md` (0.5) rows 12, 14; AF-34 |
-| O10 | **G9**: who "the dev team" is. ~~That covers the builder defaults DR-S-06, DR-S-27 and DR-OPS-27, which M has not reviewed~~ **Those three are decided** (M, 2026-10-16): DR-S-06 indexes Transfer and Swap (AF-94), DR-S-27's four Lows are fixed (AF-95), DR-OPS-27 takes three tokens (AF-97) | M | `POTATO_HANDOFF.md` (0.5) row 14; AF-94, AF-95, AF-97 |
+| O10 | **G9**: who "the dev team" is. ~~That covers the builder defaults DR-S-06, DR-S-27 and DR-OPS-27, which M has not reviewed~~ **Those three are decided** (M, 2026-10-16): DR-S-06 indexes Transfer and Swap (AF-94), DR-S-27's four Lows are fixed (AF-95), DR-OPS-27 takes one token per surface, five in all (AF-97; extended by M 2026-10-17, O17) | M | `POTATO_HANDOFF.md` (0.5) row 14; AF-94, AF-95, AF-97 |
 | O11 | The CTO monitor (deferred; M's three questions: the inactivity window, who sends the 3-day notice, IDENTITY launches; D1 has since made IDENTITY launches ineligible) | M | DR-S-22, DR-S-23 |
 | O12 | **G8 / SITE-3**: are the `argus-keeper` writes on? Deploying #144's `railway.json` changes every service that uses it | Potato | `POTATO_HANDOFF.md` (0.5) row 9; DR-OPS-31 |
 | O13 | DR-S-02's second endpoint (recommended in production; an official one, §5 "Endpoints", AF-32); DR-OPS-29's staging probe (not run) | Potato | DR-S-02, DR-OPS-29 |
 | O14 | The port's triage of DR-S-27's three remaining Lows (L3, I1, API-L3); the other four are fixed (AF-95) | Potato | §3.6 |
 | O15 | The repo record `LANE_REMOVAL.md` §6 says `ark-web` has "no Portal 9 code on any local branch". That is stale against PR #144 (§7). It is not fixed here: this window adds files only | the dev team | `docs/portal9/LANE_REMOVAL.md` §6 |
 | O16 | DefiLlama's existing `arguspad` listing slug (`fees/arguspad`, `projects/arguspad`, cache key, error prefixes): keep it as an identifier, or rename the listing to Argus on DefiLlama's side. AF-33 renames the text, not the slug | M | §3.8 |
-| O17 | The token for the two other surfaces PR #144 puts behind `PORTAL9_CLAIM_MONITOR_TOKEN`: the caller-key debug route (DR-OPS-29) and the CTO monitor's JSON (DR-S-23). AF-97 names three surfaces only | M | §3.7 |
+| ~~O17~~ | ~~The token for the two other surfaces PR #144 puts behind `PORTAL9_CLAIM_MONITOR_TOKEN`: the caller-key debug route (DR-OPS-29) and the CTO monitor's JSON (DR-S-23). AF-97 names three surfaces only~~ **CLOSED (M, 2026-10-17): AF-97 extended to all five surfaces, one token each**: `PORTAL9_CLAIM_ANOMALIES_TOKEN`, `PORTAL9_CLAIM_OPERATOR_TOKEN`, `PORTAL9_SERVICE_HEALTH_TOKEN` (service health may be public, status code only), `PORTAL9_CALLER_KEY_DEBUG_TOKEN`, `PORTAL9_CTO_MONITOR_TOKEN`; `PORTAL9_CLAIM_MONITOR_TOKEN` retired | M (ruled) | §3.7 |
 | O18 | Deploy inputs this spec needs and does not invent: the Portal's code hash (AF-31), the paid index node's URL (AF-32), the signing services' addresses (AF-01) | Potato (the hash after deploy) | §5, §3.3 |
 | ~~O19~~ | ~~The explorer the site links to~~ **CLOSED: `https://arc.etherscan.io`** (M, 2026-10-17). It matches the I11 verification ruling: the Etherscan team verifies the contracts (AF-75). PR #144's "Arcscan" explorer and `arc-scan.org` links are dropped (AF-32) | M (ruled) | §5 "Endpoints"; `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md:234` on `portal9/audit-final-changes` |
 
@@ -1170,7 +1188,7 @@ below is RULED or CONFIRMED there). Where each landed in this file:
 | AF-39, AF-94 | latest − 32, not "finalized head"; Transfer and Swap indexed for R-CTO-7 | §3.2, §3.5 |
 | AF-62, AF-63 | "Lock tokens" copy: double entry points; rebase and reflection yield | §2.4 |
 | AF-95 | DR-S-27: the minimum out, CSP nonces, HSTS, no WalletConnect / `ws` | §3.6, Appendix B.5 |
-| AF-97 | Three bearer tokens; service health may be public with no detail | §3.7, §3.3 |
+| AF-97 | One bearer token per surface, five in all (extended by M 2026-10-17 to the caller-key route and the CTO monitor's JSON); service health may be public with no detail | §3.7, §3.3, §6.2 O17 |
 
 ## 7. Where PR #144 contradicts the current spec (listed, not fixed)
 
