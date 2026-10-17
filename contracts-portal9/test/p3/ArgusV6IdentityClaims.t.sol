@@ -382,18 +382,21 @@ contract ArgusV6IdentityClaimsTest is P3Base {
         assertEq(quote.balanceOf(ALICE), 140e6);
     }
 
-    /// @notice R-ID-3 / ID-2, the compromised-signer recovery (10-08 implementation review, item 9, "I4"), in the shape
-    ///         the decisions register's option A (identity signers; withdrawn in spec v2.31: with independent services
-    ///         this is two breached services) leaves open: ONE service holds two of the three keys (signers 0 and
-    ///         1), the
-    ///         third (2) is cold. The service is compromised: its two keys sign a claim of the identity's whole owed
-    ///         balance to the attacker. Recovery by the runbook rule (spec v2.29 §0.21 item 6; the register's ID-2 entry): the Safe
-    ///         pauses, rotates the WHOLE set (the cold key plus two new keys) while paused, then unpauses.
+    /// @notice R-ID-3 / ID-2, the compromised-signer recovery (10-08 implementation review, item 9, "I4"), with the
+    ///         three keys held by THREE INDEPENDENT signing services, one key each (spec v2.31 R-ID-3; AF-01, AF-70; AF-83,
+    ///         2026-10-17: this test modelled option A, one service holding two keys, until then). Services A and B hold
+    ///         signers 0 and 1 and sign in normal operation; service C holds signer 2, the backup key that does not
+    ///         (`identityColdSigner`, DR-S-29). A claim needs TWO breaches:
+    ///         - A alone is breached: its one signature is `WrongSignatureCount(1, 2)`; nothing moves;
+    ///         - B is breached too (a second, separate breach): the attacker now holds two keys and signs the identity's
+    ///           whole owed balance to itself. Recovery by the runbook rule (spec §0.21 item 6; the register's ID-2
+    ///           entry): the Safe pauses, replaces the two breached services' keys while paused (C's key stays: it was
+    ///           not breached), then unpauses;
     ///         - paused: the attacker's claim is `SigningPaused`; so is it after the rotation, until the unpause;
-    ///         - after the unpause, the attacker's pre-signed claim, a fresh one by the same two keys, and one key of
-    ///           theirs paired with a new honest key are each `BadSignature` (the old keys are no longer signers);
-    ///         - nothing moved meanwhile, and a claim by the cold key and a new key pays the identity's recipient the
-    ///           whole owed balance; the attacker holds nothing.
+    ///         - after the unpause, the attacker's pre-signed claim, a fresh one by the same two keys, and one breached
+    ///           key paired with a new honest key are each `BadSignature` (the breached keys are no longer signers);
+    ///         - nothing moved meanwhile, and a claim by C's key and a new key pays the identity's recipient the whole
+    ///           owed balance; the attacker holds nothing.
     function test_R_ID_3_compromisedServiceRecovery() public {
         address eve = address(0xE7E);
         L memory l = _idLaunch(X, SUBJ);
@@ -401,18 +404,27 @@ contract ArgusV6IdentityClaimsTest is P3Base {
         address[] memory t = _one(address(l.token));
         bytes32 key = _key(X, SUBJ);
         assertEq(ic.owedTo(key, t[0]), 140e6);
-        // The attacker's claim, signed by the two hot keys (signers 0 and 1, ascending).
         Claim memory evil = _claimStruct(X, SUBJ, eve, t);
-        uint256[] memory hot = new uint256[](2);
-        (hot[0], hot[1]) = (0, 1);
-        bytes[] memory evilSigs = _sigs(evil, hot);
+        // First breach: service A's key (signer 0) alone. One signature is not a claim.
+        bytes[] memory one = new bytes[](1);
+        one[0] = _sign(signerKeys[0], ic.claimDigest(evil));
+        vm.prank(eve);
+        vm.expectRevert(
+            abi.encodeWithSelector(IArgusV6IdentityClaims.WrongSignatureCount.selector, uint256(1), uint256(2))
+        );
+        ic.claim(evil, one);
+        assertEq(ic.owedTo(key, t[0]), 140e6, "one breached service moves nothing");
+        // Second, separate breach: service B's key (signer 1). The attacker's claim, signed by A's and B's keys.
+        uint256[] memory breached = new uint256[](2);
+        (breached[0], breached[1]) = (0, 1);
+        bytes[] memory evilSigs = _sigs(evil, breached);
         // Detection: the Safe pauses.
         vm.prank(SAFE);
         ic.setPaused(true);
         vm.prank(eve);
         vm.expectRevert(IArgusV6IdentityClaims.SigningPaused.selector);
         ic.claim(evil, evilSigs);
-        // Rotation while paused: the cold key (signer 2) and two new keys, threshold 2.
+        // Rotation while paused: C's key (signer 2, not breached) and new keys for A and B, threshold 2.
         uint256[3] memory nk = [signerKeys[2], uint256(0xC0FFEE01), uint256(0xC0FFEE02)];
         for (uint256 i = 1; i < 3; ++i) {
             for (uint256 j = i; j > 0 && vm.addr(nk[j]) < vm.addr(nk[j - 1]); --j) {
@@ -425,22 +437,22 @@ contract ArgusV6IdentityClaimsTest is P3Base {
         }
         vm.prank(SAFE);
         ic.setSignerSet(s, 2);
-        assertFalse(ic.isSigner(signerAddrs[0]), "hot key 0 removed");
-        assertFalse(ic.isSigner(signerAddrs[1]), "hot key 1 removed");
-        assertTrue(ic.isSigner(signerAddrs[2]), "the cold key stays");
+        assertFalse(ic.isSigner(signerAddrs[0]), "service A's breached key removed");
+        assertFalse(ic.isSigner(signerAddrs[1]), "service B's breached key removed");
+        assertTrue(ic.isSigner(signerAddrs[2]), "service C's key stays");
         assertEq(keccak256(abi.encode(ic.signers())), keccak256(abi.encode(s)));
         vm.prank(eve);
         vm.expectRevert(IArgusV6IdentityClaims.SigningPaused.selector);
         ic.claim(evil, evilSigs); // still paused until the Safe unpauses
         vm.prank(SAFE);
         ic.setPaused(false);
-        // The old keys no longer count: the pre-signed claim, a fresh one, and an old key beside a new one.
+        // The breached keys no longer count: the pre-signed claim, a fresh one, and a breached key beside a new one.
         vm.prank(eve);
         vm.expectRevert(abi.encodeWithSelector(IArgusV6IdentityClaims.BadSignature.selector, uint256(0)));
         ic.claim(evil, evilSigs);
         vm.warp(vm.getBlockTimestamp() + 1);
         Claim memory evil2 = _claimStruct(X, SUBJ, eve, t);
-        bytes[] memory evil2Sigs = _sigs(evil2, hot);
+        bytes[] memory evil2Sigs = _sigs(evil2, breached);
         vm.expectRevert(abi.encodeWithSelector(IArgusV6IdentityClaims.BadSignature.selector, uint256(0)));
         ic.claim(evil2, evil2Sigs);
         uint256 newKey = nk[0] == signerKeys[2] ? nk[1] : nk[0];
@@ -454,7 +466,7 @@ contract ArgusV6IdentityClaimsTest is P3Base {
         ic.claim(evil2, mixed);
         assertEq(ic.owedTo(key, t[0]), 140e6, "nothing moved");
         assertEq(quote.balanceOf(eve), 0);
-        // The honest claim under the new set: the cold key and a new key, ascending.
+        // The honest claim under the new set: C's key and a new key, ascending.
         Claim memory c = _claimStruct(X, SUBJ, ALICE, t);
         bytes32 d = ic.claimDigest(c);
         (uint256 h0, uint256 h1) =
@@ -474,8 +486,8 @@ contract ArgusV6IdentityClaimsTest is P3Base {
     ///         signature (`WrongSignatureCount(1, 2)`), and with a key it does not hold it cannot complete a pair (a
     ///         stand-in key is `BadSignature`). Recovery replaces that one service's key (`setSignerSet`, no
     ///         redeploy) without stopping the other two: their pair still pays the identity's recipient, and the old key
-    ///         no longer counts. (`test_R_ID_3_compromisedServiceRecovery` keeps the withdrawn option-A shape: two keys in one
-    ///         breached service, i.e. two breaches here.)
+    ///         no longer counts. (`test_R_ID_3_compromisedServiceRecovery` covers two breached services and the
+    ///         recovery when the attacker holds two keys, AF-83.)
     function test_R_ID_3_oneIndependentServiceCannotSignAlone() public {
         address eve = address(0xE7E);
         L memory l = _idLaunch(X, SUBJ);
