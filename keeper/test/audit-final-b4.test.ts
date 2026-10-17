@@ -4,7 +4,10 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { gunzipSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { Store } from '../src/core/store/index.ts';
 import { nullLogger } from '../src/core/log/index.ts';
@@ -213,4 +216,55 @@ test('AF-86 (AF-29): a refused twapGuard band raises config-invalid:p9MonitorFil
             assert.match(JSON.parse(delivery!.value).lastError, /alert delivery failed: network or timeout/);
         } finally { store.close(); }
     } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+// ---------------------------------------------------------------- AF-86 item 7 (AF-26b): verify-census
+
+test('AF-86 (AF-26b): verify-census takes its endpoint from KEEPER_RPC_URLS on the allowlist, records endpointLabel, never the URL', { timeout: 120_000 }, async () => {
+    const script = join(root, 'scripts', 'verify-census.ts'), fixture = join(root, 'test', 'fixtures', 'census-2026-10-06.json.gz');
+    const run = (env: NodeJS.ProcessEnv, cwd = root, args: string[] = []) => new Promise<{ code: number | null; out: string }>(resolve => {
+        const child = spawn(process.execPath, [script, ...args], { cwd, env: { PATH: process.env.PATH, NODE_NO_WARNINGS: '1', ...env } });
+        let out = '';
+        child.stdout.on('data', c => { out += c; }); child.stderr.on('data', c => { out += c; });
+        child.on('close', code => resolve({ code, out }));
+    });
+    // Refused before any request: an off-list host, a URL on argv, the retired VERIFY_RPC, nothing set.
+    let r = await run({ KEEPER_RPC_URLS: 'https://5042.rpc.thirdweb.com/SECRETTOKEN0123456789' });
+    assert.notEqual(r.code, 0);
+    assert.match(r.out, /refused \(AF-26b\): KEEPER_RPC_URLS endpoint\[0\]: host 5042\.rpc\.thirdweb\.com/);
+    assert.ok(!r.out.includes('SECRETTOKEN'));
+    r = await run({ KEEPER_RPC_URLS: 'https://rpc.mainnet.arc.io' }, root, ['https://rpc.mainnet.arc.io']);
+    assert.match(r.out, /a URL on the command line is refused/);
+    r = await run({ VERIFY_RPC: 'https://5042.rpc.thirdweb.com', KEEPER_RPC_URLS: 'https://rpc.mainnet.arc.io' });
+    assert.match(r.out, /VERIFY_RPC is retired/);
+    r = await run({});
+    assert.match(r.out, /KEEPER_RPC_URLS is required/);
+    // A full run against a loopback replay of the pinned transcript, its URL keyed like a paid node's: the report and
+    // the evidence name endpoint[0] and the host, and nothing printed or written holds the key.
+    const f = JSON.parse(gunzipSync(readFileSync(fixture)).toString()) as { header: unknown; transcript: { method: string; params: unknown[]; result: unknown }[] };
+    const replay = new Map(f.transcript.filter(t => t.method === 'eth_call').map(t => [JSON.stringify(t.params), t.result]));
+    const server = createServer((req, res) => {
+        let body = '';
+        req.on('data', c => { body += c; });
+        req.on('end', () => {
+            const q = JSON.parse(body) as { id: number; method: string; params: unknown[] };
+            const result = q.method === 'eth_chainId' ? '0x13b2' : q.method === 'eth_getBlockByNumber' ? f.header : replay.get(JSON.stringify(q.params));
+            res.setHeader('content-type', 'application/json');
+            res.end(JSON.stringify(result === undefined ? { jsonrpc: '2.0', id: q.id, error: { code: -32000, message: 'not recorded' } } : { jsonrpc: '2.0', id: q.id, result }));
+        });
+    });
+    await new Promise<void>(ok => server.listen(0, '127.0.0.1', ok));
+    const d = dir('verify');
+    try {
+        mkdirSync(join(d, 'docs')); mkdirSync(join(d, 'test', 'fixtures'), { recursive: true });
+        const port = (server.address() as AddressInfo).port;
+        r = await run({ KEEPER_RPC_URLS: `http://127.0.0.1:${port}/SECRETKEY1234567/` }, d, [fixture]);
+        assert.equal(r.code, 0, r.out);
+        const report = JSON.parse(readFileSync(join(d, 'docs', 'census-independent-2026-10-06.json'), 'utf8'));
+        assert.equal(report.endpoint, `endpoint[0] 127.0.0.1:${port}`);
+        assert.equal(report.url, undefined);
+        assert.equal(report.withinOneDollar, true);
+        const evidence = gunzipSync(readFileSync(join(d, 'test', 'fixtures', 'census-independent-2026-10-06.json.gz'))).toString();
+        for (const text of [r.out, JSON.stringify(report), evidence]) assert.ok(!text.includes('SECRETKEY'), 'the key is never printed or written');
+    } finally { server.close(); rmSync(d, { recursive: true, force: true }); }
 });

@@ -1,10 +1,17 @@
 /** Independent read + manual word decoding. Deliberately imports no keeper readers,
- * registry, metadata or bucket math. Uses the exact pinned requests as wire evidence. */
+ * registry, metadata or bucket math. Uses the exact pinned requests as wire evidence.
+ * AF-86 (AF-26b, run B4): the endpoint is KEEPER_RPC_URLS's first, on the keeper's host allowlist (scriptRpcUrls; the
+ * old VERIFY_RPC took any host); the report names it as endpointLabel (`endpoint[0] <host>`), never the URL, and
+ * everything printed or written is scrubbed. */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { gunzipSync, gzipSync } from 'node:zlib';
+import { scrub } from '../src/core/log/index.ts';
+import { endpointLabel, scriptRpcUrls } from './rpc-env.ts';
+if (process.env['VERIFY_RPC'] !== undefined)
+    throw new Error('VERIFY_RPC is retired (AF-86): set KEEPER_RPC_URLS (an official Arc endpoint, or the paid node pinned in rpc.paidNodeHosts)');
+const url = scriptRpcUrls(process.argv.slice(2), process.env)[0]!;
 const input = process.argv[2] ?? 'test/fixtures/census-2026-10-06.json.gz';
 const f = JSON.parse(gunzipSync(readFileSync(input)).toString());
-const url = process.env['VERIFY_RPC'] ?? 'https://rpc.mainnet.arc.io';
 const results: unknown[] = [];
 const calls = new Map<string, string | null>();
 const w = (h: string, byte: number) => BigInt('0x' + h.slice(2 + byte * 2, 2 + byte * 2 + 64));
@@ -55,7 +62,7 @@ for (const t of f.transcript) {
         calls.set(target.toLowerCase() + ':' + cd.toLowerCase(), ok ? '0x' + h.slice(2 + (bd + 32) * 2, 2 + (bd + 32 + rl) * 2) : null);
     }
     if (results.length % 50 === 0)
-        console.log(JSON.stringify({ verifiedRequests: results.length }));
+        console.log(scrub(JSON.stringify({ verifiedRequests: results.length })));
 }
 // Independent metadata in the reference swarm; prices copied from recorded inputs, never current-price claims.
 const decimals: Record<string, number> = {
@@ -86,9 +93,9 @@ for (const s of f.states) {
     }
 }
 const differences = Object.fromEntries(Object.entries(totals).map(([k, v]) => [k, Math.abs(v - f.summary.usd[k])]));
-const report = { input, url, block: f.block, blockHash: header.hash, launches: f.states.length, at: new Date().toISOString(), totals, differences, withinOneDollar: Object.values(differences).every(d => d <= 1), requests: results.length };
-writeFileSync('docs/census-independent-2026-10-06.json', JSON.stringify(report, null, 2) + '\n');
-writeFileSync('test/fixtures/census-independent-2026-10-06.json.gz', gzipSync(JSON.stringify({ report, results })));
-console.log(JSON.stringify(report));
+const report = { input, endpoint: endpointLabel(url, 0), block: f.block, blockHash: header.hash, launches: f.states.length, at: new Date().toISOString(), totals, differences, withinOneDollar: Object.values(differences).every(d => d <= 1), requests: results.length };
+writeFileSync('docs/census-independent-2026-10-06.json', scrub(JSON.stringify(report, null, 2)) + '\n');
+writeFileSync('test/fixtures/census-independent-2026-10-06.json.gz', gzipSync(scrub(JSON.stringify({ report, results }))));
+console.log(scrub(JSON.stringify(report)));
 if (!report.withinOneDollar)
     process.exitCode = 1;
