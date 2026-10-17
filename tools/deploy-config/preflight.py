@@ -537,7 +537,14 @@ def main(argv=None):
                         "tools/deploy-config/remeasure.py approve --config ... --approval ...)")
     elif "_standIns" not in cfg:  # AF-91 (and AF-11's extension)
         try:
-            problems += remeasure.approval_problems(cfg, remeasure.load(approval))
+            rec = remeasure.load(approval)
+            problems += remeasure.approval_problems(cfg, rec)
+            # AF-86 run A4 item 2 (DEPLOY-15): the approval is of this exact file, as every broadcast checks
+            want, got = rec.get("sha256"), remeasure.approval_sha256(a.config)
+            if want != got:
+                problems.append(f"the approval's sha256 {want} is not the config's {got} (the 0x form; DEPLOY-15): "
+                                + ("nothing is approved yet" if want is None else "the config changed since M "
+                                   "approved it") + "; every broadcast refuses until M approves this file")
         except (AttributeError, TypeError, KeyError, ValueError) as e:
             problems.append(f"the approval file could not be read against the config ({type(e).__name__}: {e})")
     # PH-L10: the forge scripts and tools/portal9-deploy honour these; a PASS must be for the file they will build from.

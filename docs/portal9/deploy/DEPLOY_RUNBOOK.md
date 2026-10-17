@@ -374,7 +374,8 @@ value with the last approved one: each price pool's `twapWindow` within 2× (and
 `minLiquidity` within 4×, each quote's `minCrankRaw` and each basket unit amount within 2×, `priceReadGasCap` exactly.
 A value outside its band (a decimal slip is 10×) is refused until M names it (`--accept quotes.EURC.minCrankRaw`, the
 path `diff` prints); the approval records it under `outOfBand`, and the preflight refuses an approval file that holds
-an out-of-band change M did not accept. The first approval at P7 has no previous approval with values: pass
+an out-of-band change M did not accept, and (AF-86 run A4 item 2) a production config whose approval's `sha256` is
+not the config file's own (`"0x"` + its sha256; null included), as every broadcast refuses. The first approval at P7 has no previous approval with values: pass
 `--baseline` the config before the re-measure (`git show "$AUDIT":docs/portal9/deploy/portal9-deploy-config.json`).
 
 **Where the deploy stands decides what follows** (re-measured values change no address: the salts and constructor

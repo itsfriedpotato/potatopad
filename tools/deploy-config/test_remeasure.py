@@ -180,6 +180,38 @@ class ApprovalBesideTheConfig(unittest.TestCase):
         self.assertIsNone(rm.load(rm.APPROVAL)["sha256"], "the committed approval is untouched")
 
 
+class ApprovalHash(unittest.TestCase):
+    """AF-86 run A4 item 2: for a production config, the preflight reports an offline problem when the approval's
+    sha256 is not the config file's (the 0x form forge and the broadcaster check, DEPLOY-15), null included."""
+
+    def test_AF_86_A4_item2_the_preflight_refuses_an_approval_of_another_file(self):
+        d = tempfile.mkdtemp(prefix="af86-a4-")
+        cfg = write(d, "portal9-deploy-config.json", COMMITTED)
+        approval = write(d, "portal9-deploy-config.approval.json", {"sha256": None})
+
+        def run():
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                pf.main(["--config", cfg])
+            return out.getvalue()
+        self.assertIn("approval's sha256 None is not the config's 0x", run())
+        self.assertIn("nothing is approved yet", run())
+        rm.approve(cfg, approval, "M", baseline_path=cfg)
+        self.assertNotIn("approval's sha256", run())
+        # the same values, other bytes (a key reordered, whitespace): approval_problems passes, the hash does not
+        with open(cfg, "a") as f:
+            f.write("\n")
+        self.assertEqual(rm.approval_problems(rm.load(cfg), rm.load(approval)), [])
+        out = run()
+        self.assertIn(f"approval's sha256 {rm.load(approval)['sha256']} is not the config's "
+                      f"{rm.approval_sha256(cfg)}", out)
+        self.assertIn("the config changed since M approved it", out)
+        # a rehearsal config has no approval and no hash problem
+        reh = dict(COMMITTED, _standIns={})
+        write(d, "portal9-deploy-config.json", reh)
+        self.assertNotIn("approval's sha256", run())
+
+
 class FreshnessExtension(unittest.TestCase):
     """AF-15 (the deploy's own tests for AF-11): the freshness gate refuses at 170,001 blocks and passes after the
     extension procedure (re-measure at the head, M's approval of the new config, the preflight again)."""
