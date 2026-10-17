@@ -625,8 +625,10 @@ What it must do (spec §8.5: the official RPC's limits are 10,000 blocks and 20,
 - **Pages** of at most 9,000 blocks (default 2,000), up to **latest − 32**: the head is the `latest` block number,
   less a 32-block reorg margin (AF-39, `R2 J6`, `J9`; ruled, a fix). It is not a "finalized" head: PR #144 reads
   `getBlockNumber()` and stops at `head − REORG_MARGIN`, `REORG_MARGIN = 32n` (`[SITE]
-  ark-web/lib/portal9EventIndexer.ts:30`, `:171-174`), and no `finalized` tag is read. The port keeps latest − 32;
-  call it that in its own docs and status output.
+  ark-web/lib/portal9EventIndexer.ts:30`, `:171-174`), and the event indexer reads no `finalized` tag. The port
+  keeps latest − 32; call it that in its own docs and status output. (The identity owed batch's pin to the
+  `finalized` block, `[SITE] ark-web/lib/portal9IdentityOwedBatch.ts:61`, is a single live read, not an index page,
+  and is unchanged.)
 - **Two queries per page:**
   1. the singletons by address, the **vault included** (it is a singleton, §1.3);
   2. the per-launch parts and baskets **by topic only**.
