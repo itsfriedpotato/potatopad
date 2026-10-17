@@ -56,6 +56,8 @@ services:
       - keeper-state:/state
       - /etc/argus-keeper/operations.json:/config/operations.json:ro
       - /etc/argus-keeper/ledger.json:/config/ledger.json:ro
+      # AF-86 (AF-24): the ledger refuses to start without operations.json webhookFile; the crank's path, this file only.
+      - /etc/argus-keeper/secrets/webhook.json:/secrets/webhook.json:ro
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]

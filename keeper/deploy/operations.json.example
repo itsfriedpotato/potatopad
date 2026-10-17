@@ -2,5 +2,6 @@
   "apiTokenFile": "/secrets/api-token",
   "port": 8787,
   "wallets": [],
+  "webhookFile": "/secrets/webhook.json",
   "sendControlFile": "/config/send.json"
 }
