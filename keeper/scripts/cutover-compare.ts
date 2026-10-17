@@ -19,6 +19,7 @@ import { p8CutoverReadiness } from "../src/modules/p8/operations.ts";
  * shorter: /healthz was green again 183.6 s after a whole-service kill -9 (AUDIT_STEP2_2026-10-06.md §8). */
 export const GAP_MAX_MS = 10 * 60_000;
 import { helpRequested } from "./help.ts";
+import { allowedRpcUrls } from "./rpc-env.ts";
 
 export const HELP = `Usage:
   node scripts/cutover-compare.ts shadow --wallets 0xOLD1,0xOLD2 --from 2026-10-08T00:00:00Z --to 2026-10-09T00:00:00Z
@@ -73,6 +74,9 @@ Environment:
   KEEPER_DB_PATH   required; the keeper store (/state/keeper.sqlite on Railway)
   KEEPER_RPC_URLS  required for shadow; as the service has it (needs historical state: eth_getTransactionCount
                    and eth_getBlockByNumber at past blocks)
+  KEEPER_OPERATIONS_FILE  optional; its rpc.paidNodeHosts are the paid-node hosts allowed (AF-26b). Every
+                   KEEPER_RPC_URLS host must be rpc.mainnet.arc.io, rpc.drpc.mainnet.arc.io, one of those, or a
+                   loopback IP literal, or shadow refuses before any request (AF-26c).
   KEEPER_CHAIN_ID  optional, default 5042
 
 Examples:
@@ -128,8 +132,8 @@ export async function shadow(argv: string[], env: NodeJS.ProcessEnv, deps?: Shad
   try {
     const since = historySince(ro.store);
     const chain = deps?.chain ?? await (async () => {
-      const urls = (env.KEEPER_RPC_URLS ?? "").split(/[\s,]+/).filter(Boolean);
-      if (!urls.length) throw Error("KEEPER_RPC_URLS is required for shadow");
+      // AF-26c (a): the keeper's host allowlist, and every URL registered so the logger's scrub() removes it.
+      const urls = allowedRpcUrls(env);
       pool = new RpcPool({ chainId: env.KEEPER_CHAIN_ID ? Number(env.KEEPER_CHAIN_ID) : ARC_MAINNET_CHAIN_ID, endpoints: urls.map((url, priority) => ({ url, priority, canSend: false })),
         logger: createLogger({ level: "error", sink: (l) => process.stderr.write(l + "\n") }) });
       await pool.start();

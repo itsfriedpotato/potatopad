@@ -275,10 +275,13 @@ export function parseModuleYaml(name: string, text: string, problems: string[]):
  * Day-one D1 item 11: RPC URLs carry provider API keys (in the path or query). Register the full URL and its
  * token-bearing parts as secrets so scrub() removes them from EVERY log line and alert payload, not only the ones
  * that already pass through safeUrl. registerSecret ignores values under 8 chars (e.g. "v2"). AF-26: the read-only
- * probe scripts, which build their own pool, register theirs the same way.
+ * probe scripts, which build their own pool, register theirs the same way. AF-26c (b): a bare official Arc endpoint
+ * (https, an official host, no port, user, path, query or fragment) carries no key, so it is not registered and
+ * prints as its host name (https://rpc.mainnet.arc.io) instead of [redacted]; every other URL is registered as before.
  */
 export function registerUrlSecrets(urls: readonly string[]): void {
   for (const url of urls) {
+    if (isBareOfficialRpcUrl(url)) continue;
     registerSecret(url);
     try {
       const u = new URL(url);
@@ -292,6 +295,14 @@ export function registerUrlSecrets(urls: readonly string[]): void {
 
 /** Arc's official RPC hosts (spec v2.30 §0.21 item 2c), the deploy tooling's OFFICIAL_ENDPOINTS (AF-13). */
 export const OFFICIAL_ARC_RPC_HOSTS = ["rpc.mainnet.arc.io", "rpc.drpc.mainnet.arc.io"] as const;
+
+/** AF-26c (b): an official Arc endpoint with nothing that could hold a key: no port, user, path, query or fragment. */
+export function isBareOfficialRpcUrl(url: string): boolean {
+  let u: URL;
+  try { u = new URL(url); } catch { return false; }
+  return u.protocol === "https:" && (OFFICIAL_ARC_RPC_HOSTS as readonly string[]).includes(u.hostname.toLowerCase())
+    && !u.port && !u.username && !u.password && (u.pathname === "/" || u.pathname === "") && !u.search && !u.hash;
+}
 
 /** A loopback IP literal (127.0.0.0/8, ::1): a local anvil (rehearsal, soak, tests). Never a name (R2-T-4). */
 export function isLoopbackHost(hostname: string): boolean {

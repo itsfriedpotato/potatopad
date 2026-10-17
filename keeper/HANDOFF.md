@@ -436,7 +436,10 @@ It sends only read methods (the pool refuses anything else), runs the keeper's s
 and no `KEEPER_RPC_CAPS`, against the keeper's 15 s; a timeout on a size rung counts as "too big", so a slow endpoint
 can measure a little larger here than in the keeper), then one
 windowed `eth_getLogs` over native USDC `Transfer`. Endpoint names are printed as `https://host/…`, so the JSON can be
-shared; the URL with its token is never printed. Exit 1 with `error.name: "AllEndpointsFailed"` and
+shared; the URL with its token is never printed. Since AF-26c (2026-10-17) a bare official endpoint is printed as
+itself (`https://rpc.mainnet.arc.io`, not `[redacted]`), and `probe.ts`, `finality-probe.ts` and `cutover-compare.ts
+shadow` refuse, before any request, a `KEEPER_RPC_URLS` host that is not official, in `rpc.paidNodeHosts` (read from
+`KEEPER_OPERATIONS_FILE`, set on Railway) or a loopback IP literal. Exit 1 with `error.name: "AllEndpointsFailed"` and
 `no endpoint is active on chain 5042` means the URL did not answer or is not Arc mainnet. Read `probes[0]`:
 
 | Field | Good | What else means |

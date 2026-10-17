@@ -11,6 +11,14 @@ import { operationsConfig } from "../src/core/supervisor/config.ts";
 export function scriptRpcUrls(argv: readonly string[], env: NodeJS.ProcessEnv): string[] {
   if (argv.some(a => a.includes("://")))
     throw Error("a URL on the command line is refused: endpoint URLs are read from KEEPER_RPC_URLS only (AF-26b)");
+  return allowedRpcUrls(env);
+}
+
+/**
+ * AF-26c (a): KEEPER_RPC_URLS on the AF-26b allowlist, registered as secrets. Shared with probe.ts, finality-probe.ts
+ * and cutover-compare.ts shadow, which parse their own argv.
+ */
+export function allowedRpcUrls(env: NodeJS.ProcessEnv): string[] {
   const urls = (env["KEEPER_RPC_URLS"] ?? "").split(/[\s,]+/).filter(Boolean);
   if (!urls.length) throw Error("KEEPER_RPC_URLS is required (https://rpc.mainnet.arc.io, https://rpc.drpc.mainnet.arc.io, and the paid node; it is never printed)");
   const paid = env["KEEPER_OPERATIONS_FILE"] ? operationsConfig(env["KEEPER_OPERATIONS_FILE"]).rpc?.paidNodeHosts ?? [] : [];

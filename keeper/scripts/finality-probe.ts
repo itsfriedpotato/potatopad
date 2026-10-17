@@ -8,12 +8,13 @@
  *   KEEPER_RPC_URLS=… node scripts/finality-probe.ts OUT.json [--first]
  *
  * AF-26 (K3, standing rule): the endpoints come from KEEPER_RPC_URLS, never argv, and are never printed: each is
- * named `endpoint[i]` with its https://host/… form, and the line and the JSON are scrubbed of every URL.
+ * named `endpoint[i]` with its https://host/… form, and the line and the JSON are scrubbed of every URL. AF-26c: hosts
+ * on the keeper's allowlist only; a bare official endpoint prints as itself (https://rpc.mainnet.arc.io).
  */
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { safeUrl, scrub } from "../src/core/log/index.ts";
-import { registerUrlSecrets } from "../src/core/config/index.ts";
+import { allowedRpcUrls } from "./rpc-env.ts";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { helpRequested } from "./help.ts";
@@ -73,11 +74,15 @@ line per endpoint:
   endpoint[0] https://host/… chain=0x13b2 safe-gaps=[…] finalized-gaps=[…]
 Endpoint URLs are read from KEEPER_RPC_URLS only (a URL on the command line is refused) and are never
 printed: the line and the JSON name each endpoint by its index and https://host/… form, and both are
-scrubbed of every URL and its token-bearing parts (AF-26).
+scrubbed of every URL and its token-bearing parts (AF-26); a bare official endpoint is named as itself,
+e.g. endpoint[1] https://rpc.mainnet.arc.io (AF-26c).
 
 Environment:
   KEEPER_RPC_URLS  required: the paid node first, then the official Arc endpoints (https://rpc.mainnet.arc.io,
                    https://rpc.drpc.mainnet.arc.io; spec v2.30 §0.21 item 2c). On Railway it is already set.
+  KEEPER_OPERATIONS_FILE  optional; its rpc.paidNodeHosts are the paid-node hosts allowed (AF-26b). Every
+                   KEEPER_RPC_URLS host must be rpc.mainnet.arc.io, rpc.drpc.mainnet.arc.io, one of those, or a
+                   loopback IP literal, or the script refuses before any request (AF-26c).
   SAMPLES          rounds per endpoint (default 12)
   SPACING_MS       milliseconds between rounds (default 5000)
 
@@ -86,7 +91,8 @@ Examples:
 
 Exit codes:
   0  OUT.json written (an endpoint that failed shows its errors inside it)
-  1  usage error (missing OUT.json, no KEEPER_RPC_URLS, or a URL or other argument on the command line), or
+  1  usage error (missing OUT.json, no KEEPER_RPC_URLS, a host off the allowlist, or a URL or other argument on
+     the command line), or
      OUT.json could not be written
 `;
 
@@ -95,9 +101,8 @@ export function finalityArgs(argv: readonly string[], env: NodeJS.ProcessEnv): {
   const [out, ...rest] = argv;
   if (!out || out.startsWith("-") || /^[a-z]+:\/\//i.test(out)) throw Error("usage: finality-probe.ts OUT.json [--first]");
   if (rest.some(a => a !== "--first")) throw Error("only OUT.json and --first are accepted: endpoint URLs are read from KEEPER_RPC_URLS, never from the command line");
-  const all = (env["KEEPER_RPC_URLS"] ?? "").split(/[\s,]+/).filter(Boolean);
-  if (!all.length) throw Error("KEEPER_RPC_URLS is required (it is never printed)");
-  registerUrlSecrets(all);
+  // AF-26c (a): the keeper's host allowlist (official Arc hosts, operations.json rpc.paidNodeHosts, loopback IPs).
+  const all = allowedRpcUrls(env);
   return { out, urls: rest.includes("--first") ? all.slice(0, 1) : all };
 }
 
