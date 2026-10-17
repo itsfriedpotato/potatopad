@@ -576,10 +576,11 @@ the port must do:
      `fee <= p.maxLaunchFee`, with the terms hash still equal (`TermsChanged` otherwise). A seed that moved within the
      bound is not a reason to refuse. Over the bound, refuse with "prepare again". (`[SITE]
      ark-web/lib/portal9Preflight.ts:59-60` already checks the preflight this way.)
-   - **USDC is exact by construction.** The EIP-3009 `value` is `seed + openingBuyQuote + fee` (`:255`), so a USDC
-     seed or fee that changed after signing changes the amount the authorization covers, and USDC refuses it. That
-     comes from the contract and needs no extra check from the site. With USDC, the site's local recompute still uses
-     the fresh seed and fee.
+   - **USDC keeps PR #144's equality at send.** The EIP-3009 `value` is `seed + openingBuyQuote + fee` (`:255`), so
+     the signed authorization covers one exact seed and fee. For USDC the port keeps PR #144's check that the fresh
+     seed and fee equal the signed ones (`[SITE] ark-web/lib/portal9Authorization.ts:83-85`), at preparation and again
+     at send. A seed or fee that differs from the signed one means the authorization no longer matches the amount the
+     launch needs: refuse with "prepare again", and never send it for USDC to refuse on chain.
    - **The fee leg's shape.** The Permit2 batch form exists only while the fee is non-zero (item 3). If the fee moves
      between 0 and non-zero after signing, the signed shape no longer matches; refuse and prepare again.
 3. **The authorization.**
@@ -1057,7 +1058,8 @@ Launch form:
 - [ ] The whole launch is simulated before any signature (§8.1).
 - [ ] A `launchesPaused()` banner (§1.8).
 - [ ] The seed check is `seed <= maxSeedQuote` (and `fee <= maxLaunchFee`), at preparation and at send, for every quote
-  but USDC; never the exact seed (§3.1 item 2; AF-30).
+  but USDC; never the exact seed (§3.1 item 2; AF-30). For USDC, PR #144's equality is kept at send: a seed or fee
+  that differs from the signed one refuses with "prepare again" (AF-86).
 - [ ] Basket seeds: the "zap first" step (constituents, `Basket.mint`) before signing; then the exact Permit2
   approvals: the quote for `maxSeedQuote + openingBuyQuote`, USDC for `maxLaunchFee` when a fee is due (§3.1 item 3;
   AF-35).
