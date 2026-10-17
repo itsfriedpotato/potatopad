@@ -790,12 +790,21 @@ Builder-logged, not shown to M one by one. **Four are now fixed in the port, not
   lock (§2.1 item 3; AF-36).
 - **CSP without `'unsafe-inline'`**: `script-src` uses a per-response nonce (`'nonce-…'`) and no `'unsafe-inline'`. PR #144 keeps `'unsafe-inline'` because of its inline scripts and
   says a nonce "would force every page dynamic" (`[SITE] ark-web/next.config.js:3-8`, `:18`). The port accepts that
-  cost.
-- **HSTS on**: every response carries `Strict-Transport-Security` (its `max-age` is the port's choice).
-  PR #144 sets none (`[SITE] ark-web/next.config.js`, no such header).
+  cost. How (AF-86):
+  - the CSP is set **per request in middleware**, with a **fresh random nonce of at least 128 bits** for each
+    response, on `script-src 'self' 'nonce-…'` plus GA's origin (`https://www.googletagmanager.com`, as #144's
+    `next.config.js:14`). **Never in `next.config.js` `headers()`**, which is static: a nonce there would be the same
+    on every response, which is no nonce at all;
+  - **every inline script carries the nonce** (the theme script, GA's init, page scripts, and Next's own, which
+    take it from the request's CSP header);
+  - `style-src` is unchanged (`'self' 'unsafe-inline'`, #144's `:19`).
+- **HSTS on**: every response carries `Strict-Transport-Security` with **`max-age=31536000` at least** (one year).
+  `includeSubDomains` only if every subdomain serves HTTPS. **No `preload`** without M (M's ruling, 2026-10-17): the
+  preload list is hard to leave. PR #144 sets none (`[SITE] ark-web/next.config.js`, no such header).
 - **The unwired WalletConnect dependency removed**: `@rainbow-me/rainbowkit` and `wagmi` (`[SITE]
   ark-web/package.json:23`, `:30`) are unwired (wallets are injected, `next.config.js:9-10`), and they carry the `ws`
-  that `npm audit` reports as High. The port does not install them, and its `npm audit` shows no High.
+  that `npm audit` reports as High. The port does not install them, nor `@tanstack/react-query` (`:24`), wagmi's
+  companion, which no file in `ark-web/` imports. Its `npm audit` shows no High.
 
 These carry over as known issues:
 - USDC trades reserve no gas (L3);
@@ -1187,8 +1196,11 @@ Portable logic (§3):
   while a claim may alert from both the keeper and the port (§3.3; AF-34, AF-86).
 - [ ] The cold-key flag and signer-log reconciliation owned by whoever runs the three independent signing services;
   reconciliation off until those services supply the logs and its two stated limits are closed (§3.3, §3.4; AF-34).
-- [ ] DR-S-27's four fixed Lows done in the port: the opening-buy minimum, CSP with nonces and no `'unsafe-inline'`,
-  HSTS on, no WalletConnect dependency (so no `ws` High); the other three triaged (§3.6; AF-95).
+- [ ] DR-S-27's four fixed Lows done in the port: the opening-buy minimum, CSP with nonces and no `'unsafe-inline'`
+  (set per request in middleware, a fresh nonce of ≥ 128 bits, never in `next.config.js` `headers()`; every inline
+  script nonced), HSTS on (`max-age` ≥ 31,536,000; `includeSubDomains` only if every subdomain is HTTPS; no
+  `preload` without M), no WalletConnect dependency and no `@tanstack/react-query` (so no `ws` High); the other three
+  triaged (§3.6; AF-95, AF-86).
 - [ ] Five bearer tokens, one per surface, distinct, each ≥ 32 characters, none falling back to another (§3.7; AF-97,
   M 2026-10-16, extended 2026-10-17):
   - [ ] the anomalies JSON: `PORTAL9_CLAIM_ANOMALIES_TOKEN`, bearer only;
