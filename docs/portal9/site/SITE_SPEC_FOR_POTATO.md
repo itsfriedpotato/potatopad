@@ -9,6 +9,7 @@
   §0, §1.7, §5, §6.1, §6.2 O3, §6.4, §7 X8, Appendix B.
   **Corrected 2026-10-16** for the audit-final changes (scope final, M 2026-10-16; `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md`
   on `portal9/audit-final-changes`), rows AF-30 … AF-39, AF-62, AF-63, AF-94, AF-95 and AF-97: §6.5.
+  **Corrected 2026-10-17** for M's rulings of 2026-10-17: the fresh-recipient burst is 3 identities (AF-34 (d), §3.3).
 - **Why it exists.** M's ruling **G5** (2026-10-12): the ark-web UI is frozen, and the site becomes a spec that Potato
   ports into the Argus site Potato runs. G5 was OPEN with M until then (`POTATO_HANDOFF.md` (0.5) row 13; spec v2.30
   §0.22 D, C8). The recommendation on record there is what this file carries out: ship the portable logic (launch
@@ -631,17 +632,21 @@ What it must do (spec §8.5: the official RPC's limits are 10,000 blocks and 20,
   - every identity claim: `p9:identity:<tx>:<logIndex>`, warn, with `recipientChanged` and `large` in the payload
     (`:494`).
 - **(b) The claim monitor alerts through the keeper's webhook.** It no longer "sends no alerts" (DR-S-09, superseded
-  on this point). Every anomaly it raises is posted to the webhook the keeper uses (`webhook.json`, named by
+  on this point). The keeper half is done: every `p9:identity:*` alert, info included, is delivered through that
+  webhook (`portal9/audit-final-1-keeper` `8cf5f409`). Every anomaly it raises is posted to the webhook the keeper uses (`webhook.json`, named by
   `operations.json` `webhookFile`: `keeper/HANDOFF.md:183`, `:224`, `:228`), with its rule, severity, token, claim
   transaction and recipient. The anomalies JSON stays, for the external poller, which still advances to `judged.throughBlock` (DR-S-12, with its own
   token: §3.7).
 - **(c) Owners.** The cold-key flag below (DR-S-29) and signer-log reconciliation (§3.4) are owned by **whoever runs the
   three independent signing services** (AF-01; `R2 J1` I4, M 2026-10-15, confirmed 2026-10-16). Those services hold the
   signer logs, and they are the only party who can tell a signature they made from one they did not.
-- **(d) Fresh recipients.** A first claim to a fresh recipient is a **warning**. Several of them within one hour, from
-  several identities, are **critical**. An identity drain looks exactly like a burst of first claims to fresh
-  recipients (RV1 D3). The keeper's `p9:identity` alert rates such a claim "info when small and unchanged" today; it
-  must follow the same rule (AF-34's keeper half; not on this branch).
+- **(d) Fresh recipients.** A first claim to a fresh recipient is a **warning**. **3 or more identities claiming to
+  fresh recipients within one hour of block time are critical** (M, 2026-10-17: the burst count is 3). An identity
+  drain looks exactly like a burst of first claims to fresh recipients (RV1 D3). The keeper half is done on
+  `portal9/audit-final-1-keeper` `8cf5f409`: `keeper/src/modules/p9/monitor.ts` marks a claim to a recipient no
+  earlier claim paid as `freshRecipient` (a warning), and when `IDENTITY_BURST_IDENTITIES = 3` distinct identities
+  have such claims within `IDENTITY_BURST_WINDOW_S = 3_600` of block time, raises the claim critical with a `burst`
+  payload (`identities`, `claims`, `windowSeconds`, `note`). The port uses the same count and window.
 
 The rules (an external poller reads `GET /api/portal9/claims/anomalies` behind a bearer token of ≥ 32 characters,
 DR-S-12, that gates this JSON only: §3.7, AF-97):
@@ -657,7 +662,7 @@ DR-S-12, that gates this JSON only: §3.7, AF-97):
 | `large-claim` | medium | `amount ≥ PORTAL9_CLAIM_LARGE_THRESHOLD_QUOTE_<quote>` (raw quote units; off unless set; DR-S-10) |
 | `signer-log-unmatched` | high | disabled (§3.4) |
 | `fresh-recipient-claim` (**new**, AF-34 (d)) | **warning** | the first claim paid to a recipient that no earlier indexed `Claimed` or `IdentityPaid` paid |
-| `fresh-recipient-burst` (**new**, AF-34 (d)) | **critical** | within one hour (by block timestamp), several `fresh-recipient-claim`s from several distinct identity keys. "Several" is at least 2; keep the count a named value (the rule names here are the port's) |
+| `fresh-recipient-burst` (**new**, AF-34 (d)) | **critical** | within one hour (3,600 s, by block timestamp), `fresh-recipient-claim`s from **3 or more** distinct identity keys (M, 2026-10-17). Keep the count and the window named values, equal to the keeper's `IDENTITY_BURST_IDENTITIES = 3` and `IDENTITY_BURST_WINDOW_S = 3_600` (`8cf5f409`) (the rule names here are the port's) |
 | `cold-key-claim` (**new to the port**, DR-S-29) | high (DR-S-29 says "an anomaly"; no severity is ruled) | the claim's signers, recovered from its calldata against `claimDigest(c)`, include the cold identity key (below) |
 
 States (DR-S-07, DR-S-14): Claimable is the live `owedTo`; Claimed is the contract's `claimedFrom`; also Dust claim
@@ -1066,7 +1071,8 @@ Portable logic (§3):
 - [ ] ERC-20 `Transfer` for launch tokens and PoolManager `Swap` for launch pools indexed, for R-CTO-7 (§3.5; AF-39,
   AF-94).
 - [ ] The claim-monitor rules and the access rules ported; anomalies posted to the keeper's webhook; a first claim to
-  a fresh recipient a warning, several in one hour from several identities critical; the keeper's existing alerts
+  a fresh recipient a warning, 3 or more identities claiming to fresh recipients within one hour critical (the
+  keeper's count, `8cf5f409`); the keeper's existing alerts
   relied on for pool liquidity, CTO inactivity and every claim (§3.3; AF-34).
 - [ ] The cold-key flag and signer-log reconciliation owned by whoever runs the three independent signing services;
   reconciliation off until those services supply the logs and its two stated limits are closed (§3.3, §3.4; AF-34).
@@ -1152,7 +1158,7 @@ below is RULED or CONFIRMED there). Where each landed in this file:
 | AF-31 | The Portal pinned by the manifest address plus its code hash, at startup | §5 |
 | AF-32 | Official Arc RPC and explorer pinned; the index RPC is the paid node; `rpc.arc-scan.org` and `arc.drpc.org` dropped, and dropped by the port from PR #144's files | §5 "Endpoints", §3.2 |
 | AF-33 | "ArgusPad" → "Argus", the staged DefiLlama and GeckoTerminal texts included | §3.8; header, §3.6, §3.7, §6, Appendix B |
-| AF-34 | The keeper's alerts as the alerting path; the claim monitor through the keeper's webhook; owners of the cold-key flag and reconciliation; fresh-recipient severities | §3.3, §3.4 |
+| AF-34 | The keeper's alerts as the alerting path; the claim monitor through the keeper's webhook; owners of the cold-key flag and reconciliation; fresh-recipient severities, the burst at 3 identities (M, 2026-10-17; keeper half `8cf5f409`) | §3.3, §3.4 |
 | AF-35 | "Zap first" for basket seeds; the Permit2 approval; defaults `maxSeedQuote` × 1.02 and `maxLaunchFee` exact; the trade path | §3.1 item 3, Appendix B.7 |
 | AF-36 | The opening buy's `minTokensOut` = quote less slippage, with or without a dev lock | §2.1 item 3, §3.6 |
 | AF-37 | Two hops can't be enforced on aggregators; the site routes launch-pool trades itself; the Zap floor on every Zap call | §1.7, Appendix B.7 |
