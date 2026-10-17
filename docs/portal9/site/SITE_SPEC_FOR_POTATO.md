@@ -9,7 +9,8 @@
   §0, §1.7, §5, §6.1, §6.2 O3, §6.4, §7 X8, Appendix B.
   **Corrected 2026-10-16** for the audit-final changes (scope final, M 2026-10-16; `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md`
   on `portal9/audit-final-changes`), rows AF-30 … AF-39, AF-62, AF-63, AF-94, AF-95 and AF-97: §6.5.
-  **Corrected 2026-10-17** for M's rulings of 2026-10-17: the fresh-recipient burst is 3 identities (AF-34 (d), §3.3).
+  **Corrected 2026-10-17** for M's rulings of 2026-10-17: the fresh-recipient burst is 3 identities (AF-34 (d), §3.3);
+  the explorer is `arc.etherscan.io` (§5, §6.2 O19).
 - **Why it exists.** M's ruling **G5** (2026-10-12): the ark-web UI is frozen, and the site becomes a spec that Potato
   ports into the Argus site Potato runs. G5 was OPEN with M until then (`POTATO_HANDOFF.md` (0.5) row 13; spec v2.30
   §0.22 D, C8). The recommendation on record there is what this file carries out: ship the portable logic (launch
@@ -931,7 +932,9 @@ on the read: a fee can be set at any time.
   or rate-limit the 9,000-block pages (§3.2). The paid node's URL is a deploy input (Potato), held in the server's
   environment, and never printed or sent to the browser.
 - **Explorer.** Transaction, token and address links go to `https://arc.etherscan.io`, the explorer where the line is
-  verified (spec v2.30 §8.4c, "Etherscan (arc.etherscan.io)"; the Etherscan handover, AF-75).
+  verified (spec v2.30 §8.4c, "Etherscan (arc.etherscan.io)"). **Decided (M, 2026-10-17; §6.2 O19):** it matches the
+  I11 verification ruling, under which the Etherscan team verifies the contracts after a one-time handover
+  (`docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md:234` on `portal9/audit-final-changes`; AF-75).
 - **Dropped everywhere: `rpc.arc-scan.org` / `arc-scan.org` and `arc.drpc.org`.** This spec names them only to say
   that they are dropped. **The port must drop them from every PR #144 file it takes.** At `b3fdee41` they occur in 41
   files under `ark-web/`, among them `lib/arc.ts:16-17` (the chain's default RPC and its "Arcscan" explorer),
@@ -1085,7 +1088,7 @@ Portable logic (§3):
 ### 6.2 OPEN items that touch the site
 
 Each item is open at this commit unless struck through. The 2026-10-16 audit-final rows closed or narrowed O6, O8,
-O9, O10, O13 and O14, and added O16–O18.
+O9, O10, O13 and O14, and added O16–O18. M's rulings of 2026-10-17 record O19 (closed).
 
 | # | Item | Owner | Source |
 |---|---|---|---|
@@ -1107,6 +1110,7 @@ O9, O10, O13 and O14, and added O16–O18.
 | O16 | DefiLlama's existing `arguspad` listing slug (`fees/arguspad`, `projects/arguspad`, cache key, error prefixes): keep it as an identifier, or rename the listing to Argus on DefiLlama's side. AF-33 renames the text, not the slug | M | §3.8 |
 | O17 | The token for the two other surfaces PR #144 puts behind `PORTAL9_CLAIM_MONITOR_TOKEN`: the caller-key debug route (DR-OPS-29) and the CTO monitor's JSON (DR-S-23). AF-97 names three surfaces only | M | §3.7 |
 | O18 | Deploy inputs this spec needs and does not invent: the Portal's code hash (AF-31), the paid index node's URL (AF-32), the signing services' addresses (AF-01) | Potato (the hash after deploy) | §5, §3.3 |
+| ~~O19~~ | ~~The explorer the site links to~~ **CLOSED: `https://arc.etherscan.io`** (M, 2026-10-17). It matches the I11 verification ruling: the Etherscan team verifies the contracts (AF-75). PR #144's "Arcscan" explorer and `arc-scan.org` links are dropped (AF-32) | M (ruled) | §5 "Endpoints"; `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md:234` on `portal9/audit-final-changes` |
 
 ### 6.3 Audit round 2 (2026-10-13)
 
@@ -1156,7 +1160,7 @@ below is RULED or CONFIRMED there). Where each landed in this file:
 |---|---|---|
 | AF-30 | The seed check is `seed <= maxSeedQuote`, not the exact seed | §3.1 item 2, Appendix B.1 |
 | AF-31 | The Portal pinned by the manifest address plus its code hash, at startup | §5 |
-| AF-32 | Official Arc RPC and explorer pinned; the index RPC is the paid node; `rpc.arc-scan.org` and `arc.drpc.org` dropped, and dropped by the port from PR #144's files | §5 "Endpoints", §3.2 |
+| AF-32 | Official Arc RPC and explorer pinned; the index RPC is the paid node; `rpc.arc-scan.org` and `arc.drpc.org` dropped, and dropped by the port from PR #144's files; the explorer `arc.etherscan.io` decided (M, 2026-10-17) | §5 "Endpoints", §3.2, §6.2 O19 |
 | AF-33 | "ArgusPad" → "Argus", the staged DefiLlama and GeckoTerminal texts included | §3.8; header, §3.6, §3.7, §6, Appendix B |
 | AF-34 | The keeper's alerts as the alerting path; the claim monitor through the keeper's webhook; owners of the cold-key flag and reconciliation; fresh-recipient severities, the burst at 3 identities (M, 2026-10-17; keeper half `8cf5f409`) | §3.3, §3.4 |
 | AF-35 | "Zap first" for basket seeds; the Permit2 approval; defaults `maxSeedQuote` × 1.02 and `maxLaunchFee` exact; the trade path | §3.1 item 3, Appendix B.7 |
