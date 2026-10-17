@@ -486,7 +486,7 @@ contract ArgusV6IdentityClaimsTest is P3Base {
     ///         signature (`WrongSignatureCount(1, 2)`), and with a key it does not hold it cannot complete a pair (a
     ///         stand-in key is `BadSignature`). Recovery replaces that one service's key (`setSignerSet`, no
     ///         redeploy) without stopping the other two: their pair still pays the identity's recipient, and the old key
-    ///         no longer counts. (`test_R_ID_3_compromisedServiceRecovery` covers two breached services and the
+    ///         no longer counts (a claim it signs reverts, AF-86 item 13). (`test_R_ID_3_compromisedServiceRecovery` covers two breached services and the
     ///         recovery when the attacker holds two keys, AF-83.)
     function test_R_ID_3_oneIndependentServiceCannotSignAlone() public {
         address eve = address(0xE7E);
@@ -527,6 +527,17 @@ contract ArgusV6IdentityClaimsTest is P3Base {
         assertTrue(ic.isSigner(signerAddrs[1]) && ic.isSigner(signerAddrs[2]), "the other two services' keys stay");
         Claim memory c = _claimStruct(X, SUBJ, ALICE, t);
         bytes32 dc = ic.claimDigest(c);
+        // AF-86 item 13: the rotated-out key no longer counts, even beside a current one (the breached service's
+        // signature is refused where it stands in the pair).
+        (uint256 o0, uint256 o1) = vm.addr(signerKeys[0]) < vm.addr(signerKeys[1])
+            ? (signerKeys[0], signerKeys[1])
+            : (signerKeys[1], signerKeys[0]);
+        bytes[] memory old = new bytes[](2);
+        (old[0], old[1]) = (_sign(o0, dc), _sign(o1, dc));
+        vm.expectRevert(
+            abi.encodeWithSelector(IArgusV6IdentityClaims.BadSignature.selector, o0 == signerKeys[0] ? 0 : 1)
+        );
+        ic.claim(c, old);
         (uint256 h0, uint256 h1) = vm.addr(signerKeys[1]) < vm.addr(signerKeys[2])
             ? (signerKeys[1], signerKeys[2])
             : (signerKeys[2], signerKeys[1]);
