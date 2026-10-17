@@ -7,10 +7,11 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Store } from '../src/core/store/index.ts';
-import { nullLogger } from '../src/core/log/index.ts';
+import { nullLogger, scrub } from '../src/core/log/index.ts';
 import { OFFICIAL_ARC_RPC_HOSTS, isLoopbackHost, rpcHostProblems } from '../src/core/config/index.ts';
 import { checkRpcHosts, operationsConfig } from '../src/core/supervisor/config.ts';
 import { checkHandoff } from '../scripts/handoff-check.ts';
+import { endpointLabel, scriptRpcUrls } from '../scripts/rpc-env.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 // Loopback port 9 refuses: a startup delivery attempt fails at once and nothing leaves the machine.
@@ -105,4 +106,41 @@ test('AF-26b (b): handoff-check refuses an endpoint off the allowlist and accept
         // Past the host check, the hand-off now fails on disclosure D-1 (no P9 or P8 config here), not on the endpoints.
         assert.throws(() => checkHandoff(h.env), /disclosure D-1 conditions missing/);
     } finally { rmSync(h.d, { recursive: true, force: true }); }
+});
+
+// ---------------------------------------------------------------- AF-26b (a)
+
+test('AF-26b (a): the evidence scripts read endpoints from KEEPER_RPC_URLS on the allowlist, never argv, and register them as secrets', () => {
+    assert.throws(() => scriptRpcUrls(['out.json.gz', 'https://rpc.mainnet.arc.io'], {}), /a URL on the command line is refused/);
+    assert.throws(() => scriptRpcUrls([], {}), /KEEPER_RPC_URLS is required/);
+    assert.throws(() => scriptRpcUrls([], { KEEPER_RPC_URLS: 'https://5042.rpc.thirdweb.com' }), /refused \(AF-26b\): KEEPER_RPC_URLS endpoint\[0\]: host 5042\.rpc\.thirdweb\.com/);
+    assert.deepEqual(scriptRpcUrls(['--full'], { KEEPER_RPC_URLS: 'https://rpc.mainnet.arc.io,https://rpc.drpc.mainnet.arc.io' }), ['https://rpc.mainnet.arc.io', 'https://rpc.drpc.mainnet.arc.io']);
+    // The paid node passes only when the operations file pins its host; its key is then scrubbed from any output.
+    assert.throws(() => scriptRpcUrls([], { KEEPER_RPC_URLS: PAID }), /host paid-node\.example\.com/);
+    const d = dir('script-ops');
+    try {
+        const ops = join(d, 'operations.json');
+        writeFileSync(ops, JSON.stringify({ apiTokenFile: join(d, 'api-token'), port: 8787, wallets: [], rpc: { paidNodeHosts: ['paid-node.example.com'] } }));
+        assert.deepEqual(scriptRpcUrls([], { KEEPER_RPC_URLS: PAID, KEEPER_OPERATIONS_FILE: ops }), [PAID]);
+        assert.ok(!scrub(`fetch ${PAID} failed`).includes('SECRETTOKEN'));
+    } finally { rmSync(d, { recursive: true, force: true }); }
+    assert.equal(endpointLabel(PAID, 1), 'endpoint[1] paid-node.example.com');
+});
+
+test('AF-26b (a): gk4-prices, gk4-fork and census have no built-in endpoint, and refuse an off-list host or an argv URL before any request', () => {
+    for (const script of ['gk4-prices.ts', 'gk4-fork.ts', 'census.ts']) {
+        const source = readFileSync(join(root, 'scripts', script), 'utf8');
+        assert.ok(!/thirdweb|arc-scan|arc\.drpc\.org|PRICE_RPC|FORK_RPC|CENSUS_RPC/.test(source), `${script}: no third-party endpoint or URL variable`);
+        assert.ok(!/['"]https?:\/\/(?!127\.0\.0\.1:)/.test(source), `${script}: no URL literal (gk4-fork's loopback send guard aside)`);
+        assert.match(source, /scriptRpcUrls\(process\.argv\.slice\(2\), process\.env\)/);
+        const run = (args: string[], urls: string) => spawnSync(process.execPath, [join(root, 'scripts', script), ...args], { cwd: root, encoding: 'utf8', timeout: 30_000,
+            env: { PATH: process.env.PATH, KEEPER_RPC_URLS: urls } });
+        const offList = run([], 'https://rpc.mainnet.arc.io,https://5042.rpc.thirdweb.com/SECRETTOKEN0123456789');
+        assert.notEqual(offList.status, 0, script);
+        assert.match(offList.stderr, /refused \(AF-26b\): KEEPER_RPC_URLS endpoint\[1\]: host 5042\.rpc\.thirdweb\.com/, script);
+        assert.ok(!(offList.stderr + offList.stdout).includes('SECRETTOKEN'), `${script}: the key is never printed`);
+        const argvUrl = run(['https://rpc.mainnet.arc.io'], 'https://rpc.mainnet.arc.io');
+        assert.notEqual(argvUrl.status, 0, script);
+        assert.match(argvUrl.stderr, /a URL on the command line is refused/, script);
+    }
 });

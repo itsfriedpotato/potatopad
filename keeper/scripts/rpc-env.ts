@@ -1,0 +1,26 @@
+/**
+ * AF-26b (a) (M, 2026-10-17): endpoints for the read-only evidence scripts (gk4-prices, gk4-fork, census). Official Arc
+ * endpoints only, plus the paid node, all from KEEPER_RPC_URLS; never a built-in list, never a URL on the command line.
+ * Each host passes the keeper's own allowlist (AF-26b (b)): an official Arc host, a host pinned in the operations
+ * file's rpc.paidNodeHosts (read when KEEPER_OPERATIONS_FILE is set; otherwise none), or a loopback IP literal. Every
+ * URL and its token-bearing parts are registered as secrets, so scrub() removes them from what the script prints.
+ */
+import { registerUrlSecrets, rpcHostProblems } from "../src/core/config/index.ts";
+import { operationsConfig } from "../src/core/supervisor/config.ts";
+
+export function scriptRpcUrls(argv: readonly string[], env: NodeJS.ProcessEnv): string[] {
+  if (argv.some(a => a.includes("://")))
+    throw Error("a URL on the command line is refused: endpoint URLs are read from KEEPER_RPC_URLS only (AF-26b)");
+  const urls = (env["KEEPER_RPC_URLS"] ?? "").split(/[\s,]+/).filter(Boolean);
+  if (!urls.length) throw Error("KEEPER_RPC_URLS is required (https://rpc.mainnet.arc.io, https://rpc.drpc.mainnet.arc.io, and the paid node; it is never printed)");
+  const paid = env["KEEPER_OPERATIONS_FILE"] ? operationsConfig(env["KEEPER_OPERATIONS_FILE"]).rpc?.paidNodeHosts ?? [] : [];
+  const problems = rpcHostProblems(urls, paid);
+  if (problems.length) throw Error(`refused (AF-26b): ${problems.join("; ")}`);
+  registerUrlSecrets(urls);
+  return urls;
+}
+
+/** An endpoint as the scripts print it: its index and host, never the scheme-and-path form scrub() would redact whole. */
+export function endpointLabel(url: string, index: number): string {
+  return `endpoint[${index}] ${new URL(url).host}`;
+}
