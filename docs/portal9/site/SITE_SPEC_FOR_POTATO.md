@@ -17,6 +17,11 @@
   Swap queries (§3.5); the opening-buy quote by `eth_simulateV1` (§2.1); USDC's equality at send and the launch
   steps' order (§3.1); the alert channel, identity alert severities and the severity scale (§3.3); the token rules
   (§3.7); CSP and HSTS (§3.6); the Portal address source and the RPC host allowlist (§5); Appendix B; §6.5.
+  **Corrected 2026-10-17 (run C4)** for the last citations: AF-86 is cited to its row,
+  `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md` §4.9 on `portal9/audit-final-1` (`cbcd0e7d`), wherever it appears;
+  the keeper's `p9:identity-burst:<firstTs>` alert is cited at its commit, `portal9/audit-final-1-keeper` `849dc8d1`
+  (run B4) (§3.3, §8); the dev team's ruling of 2026-10-17 that every high anomaly, `cold-key-claim` included, pages
+  the webhook as critical (§3.3, §6.1).
 - **Why it exists.** M's ruling **G5** (2026-10-12): the ark-web UI is frozen, and the site becomes a spec that Potato
   ports into the Argus site Potato runs. G5 was OPEN with M until then (`POTATO_HANDOFF.md` (0.5) row 13; spec v2.30
   §0.22 D, C8). The recommendation on record there is what this file carries out: ship the portable logic (launch
@@ -599,7 +604,7 @@ the port must do:
    **The steps PR #144 leaves out, and the defaults (AF-35, S4; text ruled, a fix; defaults CONFIRMED by M,
    2026-10-16).** PR #144's launch form requests no approval ("This page does not request approvals", `[SITE]
    ark-web/app/create/portal9/Portal9LaunchForm.tsx:376-378`); it only reports the Permit2 allowance. The port runs
-   these steps **in this order** (AF-86): **the defaults → "zap first" → the Permit2 approvals → the `minTokensOut`
+   these steps **in this order** (AF-86, `P9_AUDIT_FINAL_CHANGES.md` §4.9): **the defaults → "zap first" → the Permit2 approvals → the `minTokensOut`
    quote → the decoded preview → the typed-data signature**. Each step needs the one before it: the approvals and
    the basket amount are sized by the defaults, and the quote's simulation needs the creator to hold the quote.
    1. **Defaults** (CONFIRMED, M, 2026-10-16):
@@ -674,9 +679,12 @@ What it must do (spec §8.5: the official RPC's limits are 10,000 blocks and 20,
     quote's large threshold; with no threshold set for the quote it is never info), its recipient unchanged and
     already paid by an earlier claim; **warn** when it is large or unpriced, its recipient changed, or
     the recipient is fresh; **critical** in a burst (3 identities within 3,600 s, (d) below). The keeper's run B4
-    (AF-86) adds a dedicated critical `p9:identity-burst:<firstTs>` alert, one per burst beside the per-claim alerts
-    (`keeper/src/modules/p9/monitor.ts:364-377` in the keeper worktree, **not yet committed** at `6ef4bfaf`, the
-    branch head when this was written; re-cite it at its commit).
+    (AF-86, `P9_AUDIT_FINAL_CHANGES.md` §4.9) adds a dedicated critical `p9:identity-burst:<firstTs>` alert, one per burst beside the per-claim alerts
+    (`849dc8d1:keeper/src/modules/p9/monitor.ts:364-380`, `burstAlert`; on `portal9/audit-final-1-keeper`): an
+    event whose payload is `identities`, `claims` (the claims' `tx:logIndex`), `firstTs` (the burst's first claim's
+    block time, the key's suffix), `windowSeconds` (3,600) and `note`; a burst overlapping an earlier burst alert's
+    claims reuses its key, the claims merged. Each burst claim's own `p9:identity:*` payload names it in
+    `burst.alert` (`:347-352`).
 - **One claim can alert twice.** The identity claim is watched on both sides: the keeper's `p9:identity:*` above and
   the port's claim monitor (§3.3 rules, (b)) each raise their own alert for the same claim, on the same shared channel.
   (a)'s "no second copy" covers **pool liquidity and CTO inactivity only**. The two claim alerts are not de-duplicated
@@ -688,7 +696,7 @@ What it must do (spec §8.5: the official RPC's limits are 10,000 blocks and 20,
   transaction and recipient. The anomalies JSON stays, for the external poller, which still advances to `judged.throughBlock` (DR-S-12, with its own
   token: §3.7).
 
-  **The site's copy of the channel** (AF-86). The site holds its own copy of the keeper's webhook file, a **server-only
+  **The site's copy of the channel** (AF-86, `P9_AUDIT_FINAL_CHANGES.md` §4.9). The site holds its own copy of the keeper's webhook file, a **server-only
   secret** (a deploy input, §6.2 O18). The channel is **shared with the keeper**: the same chat receives both, and a
   leak of either copy exposes it. Rules:
   - It is never a `NEXT_PUBLIC_` variable and never reaches the browser bundle, a log line or an error text. A parse
@@ -741,11 +749,17 @@ DR-S-12, `PORTAL9_CLAIM_ANOMALIES_TOKEN`, that gates this JSON only: §3.7, AF-9
 | `signer-log-unmatched` | high | disabled (§3.4) |
 | `fresh-recipient-claim` (**new**, AF-34 (d)) | **medium** | the first claim paid to a recipient that no earlier indexed `Claimed` or `IdentityPaid` paid |
 | `fresh-recipient-burst` (**new**, AF-34 (d)) | **critical** | within one hour (block times in [t − 3,600, t], inclusive), `fresh-recipient-claim`s from **3 or more** distinct identity keys (M, 2026-10-17). Keep the count and the window named values, equal to the keeper's `IDENTITY_BURST_IDENTITIES = 3` and `IDENTITY_BURST_WINDOW_S = 3_600` (`8cf5f409`) (the rule names here are the port's) |
-| `cold-key-claim` (**new to the port**, DR-S-29) | high (DR-S-29 says "an anomaly"; no severity is ruled) | the claim's signers, recovered from its calldata against `claimDigest(c)`, include the cold identity key (below) |
+| `cold-key-claim` (**new to the port**, DR-S-29) | high, paged as **critical** on the webhook: a claim signed with the cold key is treated as a likely compromise (the dev team, 2026-10-17; DR-S-29 itself says only "an anomaly") | the claim's signers, recovered from its calldata against `claimDigest(c)`, include the cold identity key (below) |
 
-**The severity scale** (the dev team's ruling, 2026-10-17; AF-86): **low < medium < high < critical**, and critical
+**The severity scale** (the dev team's ruling, 2026-10-17; AF-86 (`P9_AUDIT_FINAL_CHANGES.md` §4.9)): **low < medium < high < critical**, and critical
 is used by `fresh-recipient-burst` only. `fresh-recipient-claim` is medium. On the webhook (§3.3 (b)), which has the
 keeper's three levels: **low → `info`, medium → `warn`, high and critical → `critical`**.
+
+**Every high anomaly pages as critical** (the dev team's ruling, 2026-10-17): each rule of severity high above
+(`claim-without-signer-setup`, `claim-without-identity-setup` above amount 0, `amount-mismatch`,
+`payment-without-claim`, `signer-log-unmatched` when enabled, and `cold-key-claim`) is posted to the webhook as
+`critical`, never downgraded to `warn`. **`cold-key-claim` included:** a claim signed with the cold identity key is
+treated as a likely compromise of that key, not a routine anomaly.
 
 States (DR-S-07, DR-S-14): Claimable is the live `owedTo`; Claimed is the contract's `claimedFrom`; also Dust claim
 and Never claimed.
@@ -754,6 +768,8 @@ and Never claimed.
 the signers from each claim's calldata against `claimDigest(c)` (DR-S-29; R-ID-11). **Owner: whoever runs the three
 independent signing services** (AF-34 (c)). The signer arrangement is settled: three independent services, 2-of-3
 (AF-01; G4 closed). Which key is the cold one, and the three addresses, are deploy inputs (AF-01 is INPUT: Potato).
+A cold-key claim is high and **pages the webhook as critical**: it is treated as a likely compromise of the cold key
+(the dev team, 2026-10-17; the severity scale above).
 
 ### 3.4 Signer-log reconciliation (Appendix B.4)
 
@@ -806,7 +822,7 @@ Builder-logged, not shown to M one by one. **Four are now fixed in the port, not
   lock (§2.1 item 3; AF-36).
 - **CSP without `'unsafe-inline'`**: `script-src` uses a per-response nonce (`'nonce-…'`) and no `'unsafe-inline'`. PR #144 keeps `'unsafe-inline'` because of its inline scripts and
   says a nonce "would force every page dynamic" (`[SITE] ark-web/next.config.js:3-8`, `:18`). The port accepts that
-  cost. How (AF-86):
+  cost. How (AF-86, `P9_AUDIT_FINAL_CHANGES.md` §4.9):
   - the CSP is set **per request in middleware**, with a **fresh random nonce of at least 128 bits** for each
     response, on `script-src 'self' 'nonce-…'` plus GA's origin (`https://www.googletagmanager.com`, as #144's
     `next.config.js:14`). **Never in `next.config.js` `headers()`**, which is static: a nonce there would be the same
@@ -876,7 +892,7 @@ ark-web/tools/portal9-cto-monitor/README.md:10`: "an operator page and a JSON en
 sixth secret under the rules here. It never reuses `PORTAL9_CTO_MONITOR_TOKEN` (the JSON's) or
 `PORTAL9_CLAIM_OPERATOR_TOKEN` (the claim monitor's page).
 
-**How every surface compares its token** (AF-86; as PR #144 does: `[SITE] ark-web/lib/portal9ClaimSession.ts:31`,
+**How every surface compares its token** (AF-86, `P9_AUDIT_FINAL_CHANGES.md` §4.9; as PR #144 does: `[SITE] ark-web/lib/portal9ClaimSession.ts:31`,
 `:41-45`; `[SITE] ark-web/lib/portal9ClaimApi.ts:16-19`):
 - the configured token and the presented one are **printable non-space ASCII only** (`/^[\x21-\x7e]+$/`); a configured
   token of any other shape counts as unset;
@@ -1052,7 +1068,7 @@ on the read: a fee can be set at any time.
   constructor argument, the Safe, DEPLOY-16: `e1fac943:contracts-portal9/script/CheckPortal9.s.sol:184-188`. The
   Portal's hash is recorded only after that checker has passed.)
 - An environment address that differs from the manifest's is refused. It is never preferred.
-- **The browser gets the Portal's address only from the checked source** (AF-86): either the server serves it after
+- **The browser gets the Portal's address only from the checked source** (AF-86, `P9_AUDIT_FINAL_CHANGES.md` §4.9): either the server serves it after
   the code-hash check above, or the build reads the same manifest and runs the same check at build time. A bundle
   whose inlined address (`NEXT_PUBLIC_PORTAL9_ADDRESS`) differs from the checked `.portal.address` is refused: the
   server compares them at startup and does not serve such a bundle.
@@ -1076,7 +1092,7 @@ on the read: a fee can be set at any time.
   `app/create/portal9/Portal9LaunchForm.tsx:396`, `:405` and `app/portal9/token/[address]/*.tsx`, and `DEPLOYING.md:154`,
   `:299`, `:325` (list them with `git grep -l -e 'arc-scan\.org' -e 'arc\.drpc\.org' origin/codex/argus-portal9-site --
   ark-web`). A copied file with no endpoint of its own falls back to nothing, never to a public default.
-- **The host allowlist, enforced at startup and at build** (AF-86; matching the keeper's AF-26b,
+- **The host allowlist, enforced at startup and at build** (AF-86, `P9_AUDIT_FINAL_CHANGES.md` §4.9; matching the keeper's AF-26b,
   `6ef4bfaf:keeper/HANDOFF.md:235`, `f989f13d`). The site refuses any RPC URL whose host is not
   `rpc.mainnet.arc.io`, `rpc.drpc.mainnet.arc.io` or the pinned paid-node host (a deploy input, §6.2 O18; host only,
   like the keeper's `operations.json` `rpc.paidNodeHosts`). That covers every URL it is given, **the overrides
@@ -1145,12 +1161,12 @@ Contracts and ABIs:
 - [ ] The Portal pinned by the manifest's `.portal.address` plus its code hash (recorded from the chain after the
   checker passes), checked at startup and on every config reload; the site refuses to start on a mismatch, and an
   environment address that differs is refused; the browser gets the address only from the checked source, and a
-  bundle whose inlined address differs is refused (§5; AF-31, AF-86).
+  bundle whose inlined address differs is refused (§5; AF-31, AF-86 (`P9_AUDIT_FINAL_CHANGES.md` §4.9)).
 - [ ] Endpoints official only: RPC `https://rpc.mainnet.arc.io` (second official endpoint `rpc.drpc.mainnet.arc.io`),
   `PORTAL9_INDEX_RPC_URL` the paid node, explorer links to `https://arc.etherscan.io`; `rpc.arc-scan.org`,
   `arc-scan.org` and `arc.drpc.org` dropped from every PR #144 file taken (§5 "Endpoints"; AF-32). At startup and
   at build, any RPC URL (`NEXT_PUBLIC_ARC_RPC_URL` and `ARC_RPC_URL` included) whose host is not one of the two
-  official hosts or the pinned paid-node host is refused, as the keeper's AF-26b (AF-86).
+  official hosts or the pinned paid-node host is refused, as the keeper's AF-26b (AF-86, `P9_AUDIT_FINAL_CHANGES.md` §4.9).
 - [ ] The name is "Argus" everywhere, the staged GeckoTerminal and DefiLlama texts included (§3.8; AF-33).
 - [ ] Appendix A's error selectors pinned by the site itself, computed from the vendored ABIs (`PINS.json` has no
   errors; §5 "How the selectors were computed").
@@ -1169,7 +1185,7 @@ Launch form:
 - [ ] A `launchesPaused()` banner (§1.8).
 - [ ] The seed check is `seed <= maxSeedQuote` (and `fee <= maxLaunchFee`), at preparation and at send, for every quote
   but USDC; never the exact seed (§3.1 item 2; AF-30). For USDC, PR #144's equality is kept at send: a seed or fee
-  that differs from the signed one refuses with "prepare again" (AF-86).
+  that differs from the signed one refuses with "prepare again" (AF-86, `P9_AUDIT_FINAL_CHANGES.md` §4.9).
 - [ ] Basket seeds: the "zap first" step (constituents, `Basket.mint`) before signing; then the exact Permit2
   approvals: the quote for `maxSeedQuote + openingBuyQuote`, USDC for `maxLaunchFee` when a fee is due (§3.1 item 3;
   AF-35).
@@ -1178,7 +1194,7 @@ Launch form:
 - [ ] The opening buy's `minTokensOut` = its quote less the site's slippage, with or without a dev lock; never 0 when
   there is an opening buy (`openingBuyQuote > 0`); with no opening buy it is 0 and unused (`ArgusV6Portal.sol:498`).
   The quote from `eth_simulateV1` (the approvals, then the plain `launch(p)` with `minTokensOut = 0`, reading
-  `OpeningBuy.tokensOut`), never a plain `eth_call` (§2.1 item 3; AF-36, AF-86).
+  `OpeningBuy.tokensOut`), never a plain `eth_call` (§2.1 item 3; AF-36, AF-86 (`P9_AUDIT_FINAL_CHANGES.md` §4.9)).
 
 Token page and vault:
 - [ ] "Dev supply locked" badge from the launch receipt's `Locked` (depositor = Portal) + `getLock` / `releasable` /
@@ -1193,7 +1209,7 @@ Token page and vault:
   from `Locked.amount` (§2.4).
 - [ ] "Lock tokens" warns, for any token but a Portal 9 launch token, that the Safe can sweep the locked amount of a
   double-entry-point token, and that rebase or reflection yield is surplus only the Safe can sweep; a launch
-  token is detected with `Portal.isPortal9Launch(token)` (§2.4; AF-62, AF-63, AF-86).
+  token is detected with `Portal.isPortal9Launch(token)` (§2.4; AF-62, AF-63, AF-86 (`P9_AUDIT_FINAL_CHANGES.md` §4.9)).
 - [ ] "Apply for takeover" hidden while `identityKeyOf(token) != 0` (§1.6, §2.5).
 
 Trading and disclosures:
@@ -1223,22 +1239,23 @@ Portable logic (§3):
 - [ ] ERC-20 `Transfer` for launch tokens and PoolManager `Swap` for launch pools indexed, for R-CTO-7: `Transfer` by
   the launch tokens' addresses in chunks of 500, never by topic alone; `Swap` in its own query (the PoolManager,
   topic1 = pool ids in chunks of 500), never in the singleton query; a capped answer refuses the page (§3.5; AF-39,
-  AF-94, AF-86).
+  AF-94, AF-86 (`P9_AUDIT_FINAL_CHANGES.md` §4.9)).
 - [ ] The claim-monitor rules and the access rules ported; anomalies posted to the keeper's webhook, through the
   site's own server-only copy of the webhook file (never `NEXT_PUBLIC_`, never in the bundle, logs or errors),
   validated as the keeper's `validateWebhook`, sent as the keeper sends (https, `redirect: "error"`, 10 s, 1,900
   characters), each anomaly once by rule and claim `tx:logIndex`, retried, a 429's `retry_after` honoured; a first claim to
   a fresh recipient medium, 3 or more identities claiming to fresh recipients within [t − 3,600, t] critical (the
   keeper's count, `8cf5f409`); the severity scale low < medium < high < critical mapped to the webhook as info, warn,
-  critical, critical; the keeper's existing alerts relied on for pool liquidity and CTO inactivity (no second copy),
-  while a claim may alert from both the keeper and the port (§3.3; AF-34, AF-86).
+  critical, critical, every high anomaly (`cold-key-claim` included) paged as critical (the dev team, 2026-10-17);
+  the keeper's existing alerts relied on for pool liquidity and CTO inactivity (no second copy),
+  while a claim may alert from both the keeper and the port (§3.3; AF-34, AF-86 (`P9_AUDIT_FINAL_CHANGES.md` §4.9)).
 - [ ] The cold-key flag and signer-log reconciliation owned by whoever runs the three independent signing services;
   reconciliation off until those services supply the logs and its two stated limits are closed (§3.3, §3.4; AF-34).
 - [ ] DR-S-27's four fixed Lows done in the port: the opening-buy minimum, CSP with nonces and no `'unsafe-inline'`
   (set per request in middleware, a fresh nonce of ≥ 128 bits, never in `next.config.js` `headers()`; every inline
   script nonced), HSTS on (`max-age` ≥ 31,536,000; `includeSubDomains` only if every subdomain is HTTPS; no
   `preload` without M), no WalletConnect dependency and no `@tanstack/react-query` (so no `ws` High); the other three
-  triaged (§3.6; AF-95, AF-86).
+  triaged (§3.6; AF-95, AF-86 (`P9_AUDIT_FINAL_CHANGES.md` §4.9)).
 - [ ] Five bearer tokens, one per surface, distinct, each ≥ 32 characters, none falling back to another (§3.7; AF-97,
   M 2026-10-16, extended 2026-10-17):
   - [ ] the anomalies JSON: `PORTAL9_CLAIM_ANOMALIES_TOKEN`, bearer only;
@@ -1253,7 +1270,7 @@ Portable logic (§3):
     `PORTAL9_CLAIM_OPERATOR_TOKEN`;
   - [ ] every surface compares as PR #144 does: printable non-space ASCII, both sides SHA-256 then `timingSafeEqual`,
     checked first, unset or short 503, wrong or missing 401, both no-store; the site refuses to start if two tokens
-    are equal (§3.7; AF-86).
+    are equal (§3.7; AF-86 (`P9_AUDIT_FINAL_CHANGES.md` §4.9)).
 - [ ] DR-OPS-27's other defaults kept or replaced, with alerting on the health route (§3.7).
 - [ ] Every item in §7 fixed in the port, not inherited from #144.
 
@@ -1269,7 +1286,7 @@ O9, O10, O13 and O14, and added O16–O18. M's rulings of 2026-10-17 closed O17 
 | ~~O3~~ | ~~**C10**: `BOND_READ_RESERVE` and everything derived from it~~ **CLOSED: C10 ruled 2026-10-12, commit `3339d39f`** (reserve 187,000, history); **R2-C-2 ruled 2026-10-13, commit `b41aa913`**: reserve 204,000, headroom 804,000, latch threshold ~542,500, at most two hops (§0, §1.7); **DR-C-95 ruled 2026-10-13 (option D)**: reserve stays 204,000; UR one and two hops guaranteed; three or more hops and every Zap sell accepted limits; Zap sells sent with ≥ 2,300,000 gas (§0, §1.7); **Zap buys ruled 2026-10-14 (M, final)**: covered without the 20% margin, and the 2,300,000 floor applies to every Zap call, buys included (§0, §1.7) | M (ruled) | `portal9/vesting-vault` `b41aa913`; register DR-C-94 (and DR-C-90) there; DR-C-95 and the RA-C-1 measurement at `6981aef7` |
 | O4 | **C1**: ~~the regenerated ABIs and predicted addresses~~ (done: vendored at `e8faa2af` (first `96fb5094`), `.anvil` regenerated `91e262cc`, again `7735dfd6`, §5); still open: the mainnet manifest (`.line.VestingVault`, `.line.LaunchMath`, …) and M's approval of the config hash (DEPLOY-15) | the dev team, then M | spec §0.22 D, C1; `docs/portal9/V5.md` §8 |
 | O5 | **C9**: ~~the disclosure text~~ (final: D-1, §4) and ~~who monitors~~ (the keeper, D-1; fixed after audit round 2, §4); still open: the placement (§4 proposes three places) and whether the site reads the live fee | M / Potato | spec §0.22 D, C9; DISCLOSURES.md D-1 on `portal9/vesting-vault` |
-| O6 | The E19 details no ruling covers: the share slider's default; date or duration input for type (a); ~~requiring a real `minTokensOut` with a dev lock~~ (ruled: AF-36, every opening buy, §2.1 item 3); ~~the method of the opening-buy quote~~ (specified: `eth_simulateV1`, §2.1 item 3; AF-86); whether the badge shows `lockedTotal`; the fully-released badge wording; Release on the token page for any visitor; spam-lock filtering beyond pagination | Potato (the badge items with M) | §2.1–§2.3 |
+| O6 | The E19 details no ruling covers: the share slider's default; date or duration input for type (a); ~~requiring a real `minTokensOut` with a dev lock~~ (ruled: AF-36, every opening buy, §2.1 item 3); ~~the method of the opening-buy quote~~ (specified: `eth_simulateV1`, §2.1 item 3; AF-86 (`P9_AUDIT_FINAL_CHANGES.md` §4.9)); whether the badge shows `lockedTotal`; the fully-released badge wording; Release on the token page for any visitor; spam-lock filtering beyond pagination | Potato (the badge items with M) | §2.1–§2.3 |
 | O7 | The wording of the "fixed forever" warning, and of every message in Appendix A (all draft) | Potato; M where it is a disclosure (E4) | §2.1; Appendix A |
 | ~~O8~~ | ~~**G4**: the identity signer arrangement~~ **CLOSED: three independent signing services, 2-of-3, not option A** (AF-01; `R2 J1` I4, M 2026-10-15, confirmed 2026-10-16). Still an input: the three service addresses and which is the cold key (AF-01 INPUT) | Potato (the addresses) | spec §0.22 D, C8; `POTATO_HANDOFF.md` (0.5) row 6; audit-final AF-01 |
 | O9 | Who runs the claim-monitor service itself (spec §13 ID1). ~~The three off-chain monitors (S1); who builds the cold-key rule (DR-S-29)~~ **decided (AF-34)**: the keeper's alerts are the alerting path, the claim monitor posts to the keeper's webhook, and the cold-key flag and signer-log reconciliation belong to whoever runs the three signing services (§3.3, §3.4) | owner per G9 (M) | spec §8.2; `POTATO_HANDOFF.md` (0.5) rows 12, 14; AF-34 |
@@ -1281,7 +1298,7 @@ O9, O10, O13 and O14, and added O16–O18. M's rulings of 2026-10-17 closed O17 
 | O15 | The repo record `LANE_REMOVAL.md` §6 says `ark-web` has "no Portal 9 code on any local branch". That is stale against PR #144 (§7). It is not fixed here: this window adds files only | the dev team | `docs/portal9/LANE_REMOVAL.md` §6 |
 | O16 | DefiLlama's existing `arguspad` listing slug (`fees/arguspad`, `projects/arguspad`, cache key, error prefixes): keep it as an identifier, or rename the listing to Argus on DefiLlama's side. AF-33 renames the text, not the slug | M | §3.8 |
 | ~~O17~~ | ~~The token for the two other surfaces PR #144 puts behind `PORTAL9_CLAIM_MONITOR_TOKEN`: the caller-key debug route (DR-OPS-29) and the CTO monitor's JSON (DR-S-23). AF-97 names three surfaces only~~ **CLOSED (M, 2026-10-17): AF-97 extended to all five surfaces, one token each**: `PORTAL9_CLAIM_ANOMALIES_TOKEN`, `PORTAL9_CLAIM_OPERATOR_TOKEN`, `PORTAL9_SERVICE_HEALTH_TOKEN` (service health may be public, status code only), `PORTAL9_CALLER_KEY_DEBUG_TOKEN`, `PORTAL9_CTO_MONITOR_TOKEN`; `PORTAL9_CLAIM_MONITOR_TOKEN` retired | M (ruled) | §3.7 |
-| O18 | Deploy inputs this spec needs and does not invent: the Portal's code hash (AF-31), the paid index node's URL (AF-32), the signing services' addresses (AF-01), the site's server-only copy of the keeper's webhook file (the alert channel, shared with the keeper; AF-34 (b), AF-86), the five bearer tokens (`PORTAL9_CLAIM_ANOMALIES_TOKEN`, `PORTAL9_CLAIM_OPERATOR_TOKEN`, `PORTAL9_SERVICE_HEALTH_TOKEN`, `PORTAL9_CALLER_KEY_DEBUG_TOKEN`, `PORTAL9_CTO_MONITOR_TOKEN`; distinct, each ≥ 32 characters; AF-97) | Potato (the hash after deploy) | §5, §3.3, §3.7 |
+| O18 | Deploy inputs this spec needs and does not invent: the Portal's code hash (AF-31), the paid index node's URL (AF-32), the signing services' addresses (AF-01), the site's server-only copy of the keeper's webhook file (the alert channel, shared with the keeper; AF-34 (b), AF-86 (`P9_AUDIT_FINAL_CHANGES.md` §4.9)), the five bearer tokens (`PORTAL9_CLAIM_ANOMALIES_TOKEN`, `PORTAL9_CLAIM_OPERATOR_TOKEN`, `PORTAL9_SERVICE_HEALTH_TOKEN`, `PORTAL9_CALLER_KEY_DEBUG_TOKEN`, `PORTAL9_CTO_MONITOR_TOKEN`; distinct, each ≥ 32 characters; AF-97) | Potato (the hash after deploy) | §5, §3.3, §3.7 |
 | ~~O19~~ | ~~The explorer the site links to~~ **CLOSED: `https://arc.etherscan.io`** (M, 2026-10-17). It matches the I11 verification ruling: the Etherscan team verifies the contracts (AF-75). PR #144's "Arcscan" explorer and `arc-scan.org` links are dropped (AF-32) | M (ruled) | §5 "Endpoints"; the ruling: `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md` §3.2 row 10 on `portal9/audit-final-1`; I11: `:234` on `portal9/audit-final-changes` |
 
 ### 6.3 Audit round 2 (2026-10-13)
@@ -1328,7 +1345,10 @@ DR-C-95 option D (re-audit RA-C-1, contracts). Where each landed in this file:
 `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md` on `portal9/audit-final-changes` (scope final, M 2026-10-16; every row
 below is RULED or CONFIRMED there). M's rulings of 2026-10-17 (the burst count, the explorer, AF-97 extended) are
 recorded in the same file's §3.2 row 10 on `portal9/audit-final-1` (`2e9e5ad3`), and the dev team's of 2026-10-17 in
-row 11 there. Where each landed in this file:
+row 11 there. AF-86 is the same file's §4.9 on `portal9/audit-final-1` (`cbcd0e7d`): its rows (1)…(15) are run A3's
+fixes; the site's (run C3) and the keeper's (run B4) are cited there by section, on their branches. The dev team's
+ruling of 2026-10-17 that every high anomaly, `cold-key-claim` included, pages the webhook as critical is recorded
+here (§3.3), from run C4's brief; the changes file at `cbcd0e7d` does not carry it. Where each landed in this file:
 
 | Row | Change | Where |
 |---|---|---|
@@ -1345,7 +1365,7 @@ row 11 there. Where each landed in this file:
 | AF-62, AF-63 | "Lock tokens" copy: double entry points; rebase and reflection yield | §2.4 |
 | AF-95 | DR-S-27: the minimum out, CSP nonces, HSTS, no WalletConnect / `ws` | §3.6, Appendix B.5 |
 | AF-97 | One bearer token per surface, five in all (extended by M 2026-10-17 to the caller-key route and the CTO monitor's JSON); service health may be public with no detail | §3.7, §3.3, §6.2 O17 |
-| AF-86 (site) | The independent review of `portal9/audit-final-1-site` at `38f03c10` (run C3): `Swap` in its own query and `Transfer` by address only; the opening-buy quote by `eth_simulateV1`, `minTokensOut` 0 only with no opening buy; USDC's equality at send; the launch steps' order and `Basket.amountsFor`; the site's server-only copy of the alert channel, the `p9:identity:*` severities, the claim that alerts twice, the severity scale and the freshness difference; service health's public status code, the CTO operator page's token, the token comparison rules; CSP per request with a fresh nonce, HSTS; `.portal.address` and the browser's Portal address; the RPC host allowlist; Appendix B; citations | §2.1, §2.4, §3.1, §3.2, §3.3, §3.5, §3.6, §3.7, §5, §6.1, §6.2 O6 and O18, Appendix B |
+| AF-86 (site) | `P9_AUDIT_FINAL_CHANGES.md` §4.9 (`cbcd0e7d`). The independent review of `portal9/audit-final-1-site` at `38f03c10` (run C3): `Swap` in its own query and `Transfer` by address only; the opening-buy quote by `eth_simulateV1`, `minTokensOut` 0 only with no opening buy; USDC's equality at send; the launch steps' order and `Basket.amountsFor`; the site's server-only copy of the alert channel, the `p9:identity:*` severities, the claim that alerts twice, the severity scale and the freshness difference; service health's public status code, the CTO operator page's token, the token comparison rules; CSP per request with a fresh nonce, HSTS; `.portal.address` and the browser's Portal address; the RPC host allowlist; Appendix B; citations | §2.1, §2.4, §3.1, §3.2, §3.3, §3.5, §3.6, §3.7, §5, §6.1, §6.2 O6 and O18, Appendix B |
 
 ## 7. Where PR #144 contradicts the current spec (listed, not fixed)
 
@@ -1450,7 +1470,7 @@ in the four files of `docs/portal9/site/`.
   `app/api/portal9/caller-key/route.ts:9`, `tools/portal9-cto-monitor/README.md:10`.
 - **Selectors and topics.** The 2026-10-17 changes add none, so `recompute-selectors.mjs` was not re-run.
 
-**Re-run 2026-10-17 (run C3: the independent review's fixes, AF-86)** over every path in the four files of
+**Re-run 2026-10-17 (run C3: the independent review's fixes, AF-86 (`P9_AUDIT_FINAL_CHANGES.md` §4.9))** over every path in the four files of
 `docs/portal9/site/`.
 - **Method.** As on 2026-10-17 (run C2), with a rewritten script (not committed; the count is not comparable with
   C2's 125): each distinct backticked or linked token that looks like a file path (a `/` or a file extension), minus a
@@ -1477,9 +1497,33 @@ in the four files of `docs/portal9/site/`.
   `script/CheckPortal9.s.sol:184-188`, `:492`; `script/CanaryPortal9.s.sol:227`;
   `script/DeployPortal9Portal.s.sol:67`; `8cf5f409:keeper/src/modules/p9/monitor.ts:303-304`, `:321-323`, `:326`;
   `6ef4bfaf:keeper/src/core/supervisor/config.ts:124`; `6ef4bfaf:keeper/src/core/alerts/engine.ts:76`, `:156-160`,
-  `:165-170`; `6ef4bfaf:keeper/HANDOFF.md:235`; the keeper worktree's uncommitted `monitor.ts:364-377`;
+  `:165-170`; `6ef4bfaf:keeper/HANDOFF.md:235`; `monitor.ts:364-377` as read in the keeper worktree (committed since
+  as `849dc8d1`; re-read there in run C4, below);
   `portal9/audit-final-1:docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md` §3.2 rows 10, 11; and `[SITE]` `b3fdee41`:
   `lib/portal9Authorization.ts:83-85`, `lib/portal9ClaimSession.ts:31`, `:41-45`, `lib/portal9ClaimApi.ts:16-19`,
   `lib/portal9IdentityOwedBatch.ts:61`, `tools/portal9-cto-monitor/README.md:10`, `package.json:23-24`, `:30`,
   `next.config.js:14`, `:18-19`, `lib/arc.ts:16`, `lib/rpc.ts:42`, `lib/rpcEndpoints.ts:38`.
 - **Selectors and topics.** Run C3 adds none, so `recompute-selectors.mjs` was not re-run.
+
+**Re-run 2026-10-17 (run C4: the last citations)** over every path in the four files of `docs/portal9/site/`.
+- **Method.** As in run C3, with a rewritten script (not committed; the count is not comparable with C3's 173): the
+  refs are those of run C3 with `portal9/audit-final-1-keeper` now at `594e6212`, plus `849dc8d1` and
+  `portal9/audit-final-1` at `cbcd0e7d`; the prefixes add `keeper/`; tokens that start with `/`, `@`, `~` or `^`
+  (routes, packages, home paths, a regular expression) are skipped as not paths. `GIT_NO_LAZY_FETCH=1`.
+- **Result: 171 distinct tokens.** 12 are branch names, not paths; each resolves as a ref. Of the **159 paths, 141
+  were found as written.** Of the 18 not found that way:
+  - 13 are found by the full path the same sentence gives: run C3's eleven (`PINS.json`, `SOURCES.json`,
+    `CONTRACTS_TOOLING_FINDINGS.md`, `portal9LaunchCompanions.ts`, `fees/arguspad`, `projects/arguspad`,
+    `ArgusV6Portal.sol`, `CanaryPortal9.s.sol`, `DeployPortal9Portal.s.sol`, `engine.ts`, `monitor.ts`); this run's
+    bare `P9_AUDIT_FINAL_CHANGES.md` (`docs/portal9/audit/` at `cbcd0e7d`, as the header and §6.5 give it); and
+    Appendix B's `../../contracts-portal9/src`, relative to `[SITE]` `ark-web/lib/` (the tree `contracts-portal9/src`
+    at `b3fdee41`);
+  - 1 is not a path: `vault.lock`, the vault's `lock` call (Appendix A, §1), matched by its extension;
+  - 4 are expected, because they are not repo files: `webhook.json`, `operations.json`, `p8.yaml` and
+    `portal9-predicted-addresses.json` (as before).
+- **Line numbers** are still not checked by the script. Each line cited in run C4 was re-read at its ref with `git
+  show`: `849dc8d1:keeper/src/modules/p9/monitor.ts:364-380` (`burstAlert`: the key `p9:identity-burst:<firstTs>`,
+  critical, `{ event: true }`, the payload `identities`, `claims`, `firstTs`, `windowSeconds`, `note`) and `:347-352`
+  (the claim's `burst.alert`); the file is unchanged at the keeper branch head `594e6212`; and
+  `cbcd0e7d:docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md` §4.9 (`:409-428`, the AF-86 row and its items (1)…(15)).
+- **Selectors and topics.** Run C4 adds none, so `recompute-selectors.mjs` was not re-run.

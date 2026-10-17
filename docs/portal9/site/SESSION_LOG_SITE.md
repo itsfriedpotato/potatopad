@@ -115,3 +115,18 @@ shared `docs/portal9/SESSION_LOG.md` included. The root `SESSION_LOG.md` stays f
   - This entry's commit: the header, §6.5's AF-86 row, and the §8 link check: 173 tokens, 12 of them branch names;
     161 paths, 145 found as written, 12 by their full path, 4 expected misses (not repo files).
   - Logged here; the root `SESSION_LOG.md` is untouched (`make session-log` passes). No forge, no anvil. Not pushed.
+- **(s10) 2026-10-17, audit-final run C4** (branch `portal9/audit-final-1-site`, from `fd6a8730`). The last citation
+  fixes. Spec and appendices only; no PR #144 code, contracts or keeper files edited. One commit:
+  - The keeper's `p9:identity-burst:<firstTs>` alert, committed in run B4 as `portal9/audit-final-1-keeper`
+    `849dc8d1`, is cited there (§3.3, §8): `monitor.ts:364-380` (`burstAlert`) and `:347-352`, re-read at `849dc8d1`
+    (key, critical, an event; payload `identities`, `claims`, `firstTs`, `windowSeconds`, `note`); unchanged at the
+    branch head `594e6212`. The spec's two "uncommitted" / "not yet committed" mentions are replaced; (s9)'s, above,
+    is left as the record of that run.
+  - AF-86 cited to its row, `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md` §4.9 on `portal9/audit-final-1`
+    (`cbcd0e7d`): 22 inline mentions (20 in the spec, 2 in Appendix B), the header, and §6.5 (intro and row).
+  - The dev team's ruling (2026-10-17): every high anomaly, `cold-key-claim` included, pages the webhook as critical;
+    a claim signed with the cold key is treated as a likely compromise (§3.3 rules table, severity scale and cold-key
+    paragraph; §6.1). Recorded from run C4's brief; the changes file at `cbcd0e7d` does not carry it.
+  - The §8 link check: 171 tokens, 12 of them branch names; 159 paths, 141 found as written, 13 by their full path,
+    1 not a path (`vault.lock`), 4 expected misses (not repo files).
+  - Logged here; the root `SESSION_LOG.md` is untouched (`make session-log` passes). No forge, no anvil. Not pushed.
