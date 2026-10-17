@@ -425,3 +425,52 @@ test('AF-86 (AF-34): identityBurst slides a one-hour window over both sides of t
     assert.equal(rows[0]!.count, 2);
     f.store.close();
 });
+
+// AF-86 (run B5): a rollback that orphans claims recomputes the p9:identity-burst alert naming them.
+test('AF-86 (AF-34): a reorg orphaning burst claims recomputes the burst alert: still a burst keeps the survivors, otherwise resolved and marked orphanedAt', async () => {
+    const T0 = 1_000_000n, burstKey = `p9:identity-burst:${T0 + 11n * 60n}`;
+    const scan = async () => {
+        const f = fixture(), claimed = event('IdentityClaims', 'Claimed');
+        f.module.header = async (b: bigint) => ({ hash: H, timestamp: toHex(T0 + b * 60n) }); // a minute a block: all in one hour
+        // Four identities, each to a fresh recipient, at blocks 11 to 14: a burst from block 13, joined by 14.
+        const logs = [11n, 12n, 13n, 14n].map(b => log(claimed, { provider: H, subject: b, recipient: a(0x50 + Number(b)), token: launch.token, quote: launch.quote, amount: 1n }, a(20), b, b));
+        f.reader.rpc.request = async <T>(_method: string, params?: unknown[]) => {
+            const q = params![0] as { fromBlock: string; toBlock: string };
+            return logs.filter(l => BigInt(l.blockNumber!) >= BigInt(q.fromBlock) && BigInt(l.blockNumber!) <= BigInt(q.toBlock)) as T;
+        };
+        await f.monitor.identity(20n, 10_000);
+        const id = (b: bigint) => `${TX}:${toHex(b)}`;
+        assert.deepEqual(JSON.parse(f.store.db.get<{ payload: string }>('SELECT payload FROM alerts WHERE key=?', burstKey)!.payload).claims, [11n, 12n, 13n, 14n].map(id));
+        return { f, id };
+    };
+    // A reorg below block `cut`: a canonical checkpoint at the cut, every block above it replaced.
+    const reorg = async (f: ReturnType<typeof fixture>, cut: bigint) => {
+        f.store.db.run('INSERT INTO p9_monitor_checkpoints(stream,block,hash) VALUES(?,?,?)', 'identity:history', Number(cut), H.toLowerCase());
+        f.module.header = async (b: bigint) => ({ hash: b <= cut ? H : TX, timestamp: toHex(T0 + b * 60n) });
+        await f.monitor.recover('identity:history', f.monitor.cursor('identity:history')!, 50_000);
+        const row = f.store.db.get<{ state: string; payload: string }>('SELECT state,payload FROM alerts WHERE key=?', burstKey)!;
+        return { state: row.state, payload: JSON.parse(row.payload) };
+    };
+    {   // Block 14 orphaned: 11, 12 and 13 are still three identities within the hour.
+        const { f, id } = await scan();
+        const burst = await reorg(f, 13n);
+        assert.deepEqual(burst.payload.claims, [11n, 12n, 13n].map(id));
+        assert.equal(burst.payload.identities, 3);
+        assert.deepEqual(burst.payload.orphanedClaims, [id(14n)]);
+        assert.equal(burst.payload.orphanedAt, undefined, 'still a burst');
+        f.store.close();
+    }
+    {   // Blocks 13 and 14 orphaned: two identities left, no burst.
+        const { f, id } = await scan();
+        const burst = await reorg(f, 12n);
+        assert.equal(burst.state, 'resolved');
+        assert.equal(burst.payload.orphanedAt, 50_000);
+        assert.deepEqual(burst.payload.claims, [11n, 12n].map(id));
+        assert.equal(burst.payload.identities, 2);
+        assert.deepEqual(burst.payload.orphanedClaims, [13n, 14n].map(id));
+        // The claims' own alerts: the orphaned ones resolved and marked, as before.
+        const marked = f.store.db.all<{ key: string }>("SELECT key FROM alerts WHERE key LIKE 'p9:identity:%' AND json_extract(payload,'$.orphanedAt') IS NOT NULL ORDER BY key").map(r => r.key);
+        assert.deepEqual(marked, [13n, 14n].map(b => `p9:identity:${id(b)}`).sort());
+        f.store.close();
+    }
+});

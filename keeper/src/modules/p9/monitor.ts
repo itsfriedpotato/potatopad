@@ -234,7 +234,8 @@ export class P9Monitor {
      * newest one still canonical (none: back to the deployment floor), then in ONE transaction,
      * after admitReorgRecovery and only if the cursor is unchanged: rewind every stream of the
      * group there and roll back what was derived from the orphaned range (identity: claim
-     * evidence, the claims' alerts are resolved and marked orphanedAt, identity:<key> falls back to
+     * evidence, the claims' alerts are resolved and marked orphanedAt, a p9:identity-burst alert naming them is
+     * recomputed from the surviving claims (AF-86, run B5), identity:<key> falls back to
      * the newest surviving claim, lastPoll; buys: evidence, the activity aggregate falls back to the
      * newest surviving buy, the cto:<token> snapshot is dropped). A refused (rate-limited) recovery
      * deletes nothing and raises the critical p9-reorg-loop alert.
@@ -263,9 +264,25 @@ export class P9Monitor {
             // range go; the rescan keeps them again. Slot0 reads of newly known pools are state, not stream: kept.
             db.run('DELETE FROM p9_monitor_evidence WHERE grp=? AND block>?', FEE_UNKNOWN, last);
         } else if (group.name === 'identity') {
-            for (const e of db.all<{ key: string }>("SELECT key FROM p9_monitor_evidence WHERE grp='identity' AND block>?", last))
-                db.run("UPDATE alerts SET state='resolved',payload=json_set(payload,'$.orphanedAt',?) WHERE key=?", now, `p9:identity:${e.key}`);
+            const orphaned = new Set(db.all<{ key: string }>("SELECT key FROM p9_monitor_evidence WHERE grp='identity' AND block>?", last).map(e => e.key));
+            for (const key of orphaned)
+                db.run("UPDATE alerts SET state='resolved',payload=json_set(payload,'$.orphanedAt',?) WHERE key=?", now, `p9:identity:${key}`);
             db.run("DELETE FROM p9_monitor_evidence WHERE grp='identity' AND block>?", last);
+            // AF-86 (run B5): a burst alert naming an orphaned claim is recomputed from the claims that survive. Still a
+            // burst: its claims and identities are those survivors'. No longer one: resolved and marked orphanedAt, as
+            // the claims' alerts are. Either way the orphaned claims move to orphanedClaims; a rescan raises it again.
+            for (const alert of db.all<{ key: string; payload: string }>("SELECT key,payload FROM alerts WHERE key LIKE 'p9:identity-burst:%'")) {
+                const payload = JSON.parse(alert.payload) as { claims?: string[]; orphanedClaims?: string[] };
+                const claims = payload.claims ?? [];
+                if (!claims.some(c => orphaned.has(c))) continue;
+                const left = claims.filter(c => !orphaned.has(c));
+                const rows = left.flatMap(c => db.all<{ subject: string; key: string; ts: number }>("SELECT subject,key,json_extract(value,'$.ts') ts FROM p9_monitor_evidence WHERE grp='identity' AND key=?", c));
+                const burst = rows.some(r => identityBurst(rows, r.ts) !== null);
+                const next = { ...payload, claims: left, identities: new Set(rows.map(r => r.subject)).size,
+                    orphanedClaims: [...(payload.orphanedClaims ?? []), ...claims.filter(c => orphaned.has(c))], ...(burst ? {} : { orphanedAt: now }) };
+                if (burst) db.run('UPDATE alerts SET payload=? WHERE key=?', JSON.stringify(next), alert.key);
+                else db.run("UPDATE alerts SET state='resolved',resolved_at=coalesce(resolved_at,?),payload=? WHERE key=?", now, JSON.stringify(next), alert.key);
+            }
             for (const state of db.all<{ key: string; value: string }>("SELECT key,value FROM p9_monitor_state WHERE key LIKE 'identity:0x%'")) {
                 if (BigInt((JSON.parse(state.value) as IdentityEvidence).block) <= BigInt(last)) continue;
                 const left = db.all<{ value: string }>("SELECT value FROM p9_monitor_evidence WHERE grp='identity' AND subject=?", state.key.slice('identity:'.length)).map(r => JSON.parse(r.value) as IdentityEvidence);
