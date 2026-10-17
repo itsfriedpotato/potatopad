@@ -43,6 +43,7 @@
 #               R15b Q5) `make ci` itself excludes the fork suites (deterministic, no network). Since R16d (v2.22 R16a
 #               Q3) and IA-0 (v2.23 R17d Q5) every fork test reads ARC_RPC_URL only, through test/arc/ArcForkRpc.sol,
 #               and lives under a fork/ directory: unset, a fork test fails at setUp, and `make ci` opens no fork.
+#               Before the build: `make mutate-check` (seconds; AF-86 item 3, so a stale mutant list cannot hide).
 #   invariants  `FOUNDRY_PROFILE=ci make fullline-invariants`: test/fullline/ArgusV6FullLineInvariant.t.sol alone
 #               under ci (512 x 500), in parallel with the gate (v2.23 §0.15 R16d Q1). Since 2026-10-12 (y) the file also
 #               holds the dev-lock (vesting vault) invariants VV and the dev-lock actions (release / releaseMany by any
@@ -116,6 +117,10 @@ jobs:
         run: |
           forge --version
           python3 --version
+      # AF-86 item 3 (independent review, 2026-10-17): seconds, no forge run, before the build. `make mutate-check` had
+      # gone stale unseen (three mutants matched no source); now a stale mutant list fails the gate in its first minute.
+      - name: make mutate-check (every mutant's text matches its source exactly once)
+        run: make mutate-check
       - name: Swap for the cold via-IR build (prints nproc, free, df)
         run: bash ../.github/scripts/portal9-ci.sh swap
       - name: Restore the forge build cache
