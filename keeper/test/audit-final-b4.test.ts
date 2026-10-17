@@ -178,3 +178,39 @@ test('AF-86 (AF-24): the holder and the ledger refuse to start without a valid w
         assert.ok(!/alert channel/.test(holder.stderr));
     } finally { rmSync(d, { recursive: true, force: true }); }
 });
+
+// ---------------------------------------------------------------- AF-86 item 6 (AF-29): a startup refusal is delivered
+
+test('AF-86 (AF-29): a refused twapGuard band raises config-invalid:p9MonitorFile and the crank delivers it before exiting', () => {
+    const a = (n: number) => '0x' + n.toString(16).padStart(40, '0');
+    const d = dir('band'), modules = join(d, 'modules'), ops = join(d, 'operations.json'), monitor = join(d, 'p9-monitor.json');
+    try {
+        mkdirSync(modules);
+        writeFileSync(join(d, 'api-token'), 'a'.repeat(32));
+        writeFileSync(join(d, 'send.json'), JSON.stringify({ send: false, modules: { p6p7: false, p9: false, ops: false } }));
+        // Loopback port 9 refuses: the delivery attempt fails at once and nothing leaves the machine.
+        writeFileSync(join(d, 'webhook.json'), JSON.stringify({ kind: 'telegram', url: 'https://127.0.0.1:9/bot123:SECRET/sendMessage', chatId: '-100123' }));
+        // Synthetic addresses only. A venue is watched with no band: refused (AF-29: the band has no default).
+        writeFileSync(monitor, JSON.stringify({ identityClaims: a(20), deploymentBlock: '10', identityLargeRaw: { [a(5)]: '100' }, routerPendingRaw: { [a(5)]: '50' },
+            maxTxAgeMs: 1000, maxPassAgeMs: 2000, identityPollMs: 10000, identityHeadLookbackBlocks: '10', readers: { [a(60)]: { mode: 'v3' } }, priceFactories: [],
+            twapGuard: { venues: { [a(5)]: { kind: 'v3', pool: a(70) } } } }));
+        writeFileSync(join(modules, 'p9.yaml'), `mode: MONITOR\nsend: false\nparams:\n${['portal', 'executor', 'router', 'creatorRegistry', 'desk', 'lineControl', 'quoteRegistry']
+            .map((k, i) => `  ${k}: "${a(0x100 + i)}"\n`).join('')}  deploymentBlock: "10"\n  floorRaw:\n    "${a(5)}": "1"\n`);
+        writeFileSync(ops, JSON.stringify({ apiTokenFile: join(d, 'api-token'), port: 8787, wallets: [{ address: a(0x300), role: 'crank', gasFloorWei: '0' }],
+            sendControlFile: join(d, 'send.json'), webhookFile: join(d, 'webhook.json'), p9MonitorFile: monitor }));
+        const env = { PATH: process.env.PATH, NODE_NO_WARNINGS: '1', KEEPER_CHAIN_ID: '5042', KEEPER_DB_PATH: join(d, 'state.sqlite'), KEEPER_SEND: '0',
+            KEEPER_RPC_URLS: 'http://127.0.0.1:9', KEEPER_MODULES_DIR: modules, KEEPER_OPERATIONS_FILE: ops };
+        const r = spawnSync(process.execPath, [join(root, 'src/processes/crank.ts')], { env, encoding: 'utf8', timeout: 30_000 });
+        assert.notEqual(r.status, 0);
+        assert.ok(!(r.stdout + r.stderr).includes('SECRET'), 'the bot token is never printed');
+        const store = Store.open(join(d, 'state.sqlite'));
+        try {
+            const alert = store.db.get<{ severity: string; state: string }>("SELECT severity,state FROM alerts WHERE key='config-invalid:p9MonitorFile'");
+            assert.equal(alert?.state, 'firing', r.stderr);
+            // The delivery was attempted before the exit (it used to run only from the alerts job, never reached).
+            const delivery = store.db.get<{ value: string }>("SELECT value FROM keeper_runtime WHERE key='alerts:delivery'");
+            assert.ok(delivery, 'a startup delivery was attempted');
+            assert.match(JSON.parse(delivery!.value).lastError, /alert delivery failed: network or timeout/);
+        } finally { store.close(); }
+    } finally { rmSync(d, { recursive: true, force: true }); }
+});

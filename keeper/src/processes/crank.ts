@@ -65,7 +65,15 @@ const stopBootHeartbeat = heartbeat(store, "keeper-crank", fatal, 30_000, { phas
 onShutdownSignals(() => controller.abort(), log);
 const rpc = new RpcPool({ chainId: cfg.chainId, endpoints: cfg.rpc.endpoints, timeoutMs: cfg.rpc.timeoutMs, deadlineMs: cfg.rpc.deadlineMs, logger: log });
 const roles = new Map<string, string>();
+// AF-86 (AF-29, AF-24): the alert channel is built first, so every startup refusal after it (a refused p9 monitor
+// policy's config-invalid:p9MonitorFile included) is delivered before the crank exits (the catch below).
+let hook: ReturnType<typeof webhook>;
+let starting = true;
 try {
+    // Day-one D1 item 7: a misconfigured webhook is still refused at startup (H-1): webhook() throws and the
+    // crank crash-loops, which shows on /healthz (the remaining channel). A FAILING (but valid) channel is
+    // surfaced separately as alert-delivery-failing in the health check (status.ts).
+    hook = webhook(ops);
     const ledger = ops.ledgerFile ? ledgerPolicy(ops.ledgerFile) : undefined;
     // Unsupported modules cannot silently claim that their requested work is running.
     for (const [name, module] of Object.entries(cfg.modules)) {
@@ -92,21 +100,11 @@ try {
     const p8Watch = monitors ? c9.watcher : undefined;
     stateC9Watch(store, log, Boolean(monitors), c9.source);
     const p9Head = p9 && monitors ? new HeadFollower(store, rpc, p9Follower(p9.module, monitors.monitor.policy.identityClaims, () => setRuntime(store, "p9:head-gap", Number(getRuntime(store, "p9:head-gap") ?? 0) + 1))) : undefined;
-    // Day-one D1 item 7: a misconfigured webhook is still refused at startup (H-1): webhook() throws and the
-    // crank crash-loops, which shows on /healthz (the remaining channel). A FAILING (but valid) channel is
-    // surfaced separately as alert-delivery-failing in the health check (status.ts).
-    const hook = webhook(ops);
     // AF-26b (b): every endpoint on an official Arc host or a pinned paid-node host; refused before any request.
-    try { checkRpcHosts(store, log, cfg.rpc.endpoints.map(e => e.url), ops); }
-    catch (error) {
-        if (hook) await deliverAlerts(store, hook).catch(e => log.warn("startup alert delivery failed", { error: alertText(e) }));
-        throw error;
-    }
+    checkRpcHosts(store, log, cfg.rpc.endpoints.map(e => e.url), ops);
     // AF-22: the holder policy owns P9 dividends but send.json leaves the holder lane off with P9 on: refused, loudly.
-    if (checkHolderP9Gate(store, log, control, "startup")) {
-        if (hook) await deliverAlerts(store, hook).catch(error => log.warn("startup alert delivery failed", { error: alertText(error) }));
+    if (checkHolderP9Gate(store, log, control, "startup"))
         throw new Error("refused: holder policy p9 true with send.json holders off (AF-22, alert holder-p9-gate-off)");
-    }
     // G-8, widened by AF-24 (R2 J5): every mode needs a valid alert channel, a monitor-only crank (KEEPER_SEND=0,
     // modules MONITOR) included: its alerts are its only output, and disclosure D-1 promises that Argus monitors.
     // webhook() above has already refused an invalid file (H-1); this refuses a missing one.
@@ -209,6 +207,7 @@ try {
     for (const key of ["crank:dispatch-at", "crank:rpc-ok-at", ...(p9 ? ["p9:discovered-at", "p9:planned-at"] : [])]) setRuntime(store, key, runningAt);
     if (!p9) store.db.run("DELETE FROM keeper_runtime WHERE key IN ('p9:discovered-at','p9:planned-at')");
     setRuntime(store, "crank:running-since", runningAt);
+    starting = false;
     await runCrank(store, {
         head: async () => { const results = await Promise.allSettled([p6?.follow(), p9Head?.tick(await rpc.blockNumber())]); const failed = results.find(r => r.status === "rejected"); if (failed?.status === "rejected")
             throw failed.reason; },
@@ -422,6 +421,11 @@ try {
             if (r.rows || r.alerts || r.targetHistory) log.info("retention", { ...r, windowDays: cfg.retentionDays });
         },
     }, controller.signal, log, fatal, rpc);
+}
+catch (error) {
+    // AF-86: a startup refusal's alerts (config-invalid:*, holder-p9-gate-off, …) go out before the crank exits.
+    if (starting && hook) await deliverAlerts(store, hook).catch(e => log.warn("startup alert delivery failed", { error: alertText(e) }));
+    throw error;
 }
 finally {
     stopBootHeartbeat();
