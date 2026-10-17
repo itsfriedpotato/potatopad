@@ -22,6 +22,9 @@
   the keeper's `p9:identity-burst:<firstTs>` alert is cited at its commit, `portal9/audit-final-1-keeper` `849dc8d1`
   (run B4) (§3.3, §8); the dev team's ruling of 2026-10-17 that every high anomaly, `cold-key-claim` included, pages
   the webhook as critical (§3.3, §6.1).
+  **Corrected 2026-10-17 (run C4 follow-up)** for the burst window: the port's `fresh-recipient-burst` is the keeper's
+  rule since `849dc8d1`, any 3,600 s window with fresh claims from 3 or more identities, looked for both ways around
+  each fresh claim (§3.3 (d) and rules table, §6.1, Appendix B; AF-86, `P9_AUDIT_FINAL_CHANGES.md` §4.9).
 - **Why it exists.** M's ruling **G5** (2026-10-12): the ark-web UI is frozen, and the site becomes a spec that Potato
   ports into the Argus site Potato runs. G5 was OPEN with M until then (`POTATO_HANDOFF.md` (0.5) row 13; spec v2.30
   §0.22 D, C8). The recommendation on record there is what this file carries out: ship the portable logic (launch
@@ -725,9 +728,20 @@ What it must do (spec §8.5: the official RPC's limits are 10,000 blocks and 20,
   `portal9/audit-final-1-keeper` `8cf5f409`: `keeper/src/modules/p9/monitor.ts` marks a claim to a recipient no
   earlier claim paid as `freshRecipient` (a warning), and when `IDENTITY_BURST_IDENTITIES = 3` distinct identities
   have such claims within `IDENTITY_BURST_WINDOW_S = 3_600` of block time, raises the claim critical with a `burst`
-  payload (`identities`, `claims`, `windowSeconds`, `note`). The port uses the same count and window: for a claim at
-  block time `t`, the window is **[t − 3,600, t], both ends inclusive** (the keeper's `BETWEEN ts − 3600 AND ts`,
-  `8cf5f409:keeper/src/modules/p9/monitor.ts:321-323`).
+  payload (`identities`, `claims`, `windowSeconds`, `note`). **The port's rule is the keeper's, as of keeper
+  `849dc8d1`** (run B4, AF-86, `P9_AUDIT_FINAL_CHANGES.md` §4.9; on `portal9/audit-final-1-keeper`): the same
+  `IDENTITY_BURST_IDENTITIES = 3` and `IDENTITY_BURST_WINDOW_S = 3_600`
+  (`849dc8d1:keeper/src/modules/p9/monitor.ts:106`) and the same window. **A burst is any 3,600 s window of block
+  time, both ends inclusive, that holds fresh claims from 3 or more distinct identities, whichever order the claims
+  are recorded in.** When a fresh claim at block time `t` is recorded, the port **looks both ways**: it reads the
+  fresh claims with block times in **[t − 3,600, t + 3,600]**, slides a 3,600 s window over them (one starting at
+  each claim's block time `s`, covering [s, s + 3,600]), and raises the burst for any such window that contains `t`
+  and qualifies; of several, the one with the most distinct identities, the earliest on a tie (the keeper's
+  `identityBurst`, `:108-128`, called on the evidence `BETWEEN ts − 3600 AND ts + 3600`, `:342-346`). Looking
+  forward matters because a claim can be recorded after a later one (a history backfill, a re-index): the last
+  claim of a burst to be recorded always sees the others, so the burst is raised whatever the order. The window used
+  until run B4, [t − 3,600, t] (`8cf5f409:keeper/src/modules/p9/monitor.ts:321-323`), missed a burst whose later
+  claims were recorded first; it is replaced.
   **An accepted freshness difference** (the dev team, 2026-10-17; `portal9/audit-final-1` (`2e9e5ad3`)
   `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md` §3.2 row 11): the keeper counts a recipient as fresh against **only
   the claims it recorded** (`:303-304`), while the port counts it against **every indexed `Claimed` and
@@ -748,7 +762,7 @@ DR-S-12, `PORTAL9_CLAIM_ANOMALIES_TOKEN`, that gates this JSON only: §3.7, AF-9
 | `large-claim` | medium | `amount ≥ PORTAL9_CLAIM_LARGE_THRESHOLD_QUOTE_<quote>` (raw quote units; off unless set; DR-S-10) |
 | `signer-log-unmatched` | high | disabled (§3.4) |
 | `fresh-recipient-claim` (**new**, AF-34 (d)) | **medium** | the first claim paid to a recipient that no earlier indexed `Claimed` or `IdentityPaid` paid |
-| `fresh-recipient-burst` (**new**, AF-34 (d)) | **critical** | within one hour (block times in [t − 3,600, t], inclusive), `fresh-recipient-claim`s from **3 or more** distinct identity keys (M, 2026-10-17). Keep the count and the window named values, equal to the keeper's `IDENTITY_BURST_IDENTITIES = 3` and `IDENTITY_BURST_WINDOW_S = 3_600` (`8cf5f409`) (the rule names here are the port's) |
+| `fresh-recipient-burst` (**new**, AF-34 (d)) | **critical** | any 3,600 s window of block time (both ends inclusive) holds `fresh-recipient-claim`s from **3 or more** distinct identity keys (M, 2026-10-17), whichever order the claims are recorded in: when a fresh claim at block time `t` is recorded, look both ways (the fresh claims in [t − 3,600, t + 3,600]) and raise the burst for any qualifying window that contains it ((d) above). The same rule as the keeper's: keep the count and the window named values, equal to `IDENTITY_BURST_IDENTITIES = 3` and `IDENTITY_BURST_WINDOW_S = 3_600` (`849dc8d1:keeper/src/modules/p9/monitor.ts:106`, `:108-128`, `:342-346`) (the rule names here are the port's) |
 | `cold-key-claim` (**new to the port**, DR-S-29) | high, paged as **critical** on the webhook: a claim signed with the cold key is treated as a likely compromise (the dev team, 2026-10-17; DR-S-29 itself says only "an anomaly") | the claim's signers, recovered from its calldata against `claimDigest(c)`, include the cold identity key (below) |
 
 **The severity scale** (the dev team's ruling, 2026-10-17; AF-86 (`P9_AUDIT_FINAL_CHANGES.md` §4.9)): **low < medium < high < critical**, and critical
@@ -1244,8 +1258,10 @@ Portable logic (§3):
   site's own server-only copy of the webhook file (never `NEXT_PUBLIC_`, never in the bundle, logs or errors),
   validated as the keeper's `validateWebhook`, sent as the keeper sends (https, `redirect: "error"`, 10 s, 1,900
   characters), each anomaly once by rule and claim `tx:logIndex`, retried, a 429's `retry_after` honoured; a first claim to
-  a fresh recipient medium, 3 or more identities claiming to fresh recipients within [t − 3,600, t] critical (the
-  keeper's count, `8cf5f409`); the severity scale low < medium < high < critical mapped to the webhook as info, warn,
+  a fresh recipient medium, 3 or more identities claiming to fresh recipients within any 3,600 s window critical,
+  whichever order the claims are recorded in (on each fresh claim at `t`, look both ways over [t − 3,600, t + 3,600]
+  and raise the burst for any qualifying window that contains it: the keeper's rule and `IDENTITY_BURST_*`
+  constants, `849dc8d1:keeper/src/modules/p9/monitor.ts`); the severity scale low < medium < high < critical mapped to the webhook as info, warn,
   critical, critical, every high anomaly (`cold-key-claim` included) paged as critical (the dev team, 2026-10-17);
   the keeper's existing alerts relied on for pool liquidity and CTO inactivity (no second copy),
   while a claim may alert from both the keeper and the port (§3.3; AF-34, AF-86 (`P9_AUDIT_FINAL_CHANGES.md` §4.9)).
@@ -1527,3 +1543,20 @@ in the four files of `docs/portal9/site/`.
   (the claim's `burst.alert`); the file is unchanged at the keeper branch head `594e6212`; and
   `cbcd0e7d:docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md` §4.9 (`:409-428`, the AF-86 row and its items (1)…(15)).
 - **Selectors and topics.** Run C4 adds none, so `recompute-selectors.mjs` was not re-run.
+
+**Re-run 2026-10-17 (run C4 follow-up: the burst window)** over every path in the four files of `docs/portal9/site/`.
+- **Method.** Run C4's script, unchanged, with the same refs (`portal9/audit-final-1-keeper` is now at `c10cc6c6`).
+- **Result: 172 distinct tokens.** 12 are branch names, not paths; each resolves as a ref. Of the **160 paths, 142
+  were found as written.** The 18 not found that way are run C4's 18: 13 found by the full path the same sentence
+  gives, 1 not a path (`vault.lock`) and 4 expected misses (not repo files). The script gives the same 172, 160 and
+  142 on the files as committed at `020b0a25`, before this follow-up, so the one more path and the one more found
+  than run C4 records are not this follow-up's.
+- **Line numbers** are still not checked by the script. Each line cited in this follow-up was re-read at its ref with
+  `git show`: `849dc8d1:keeper/src/modules/p9/monitor.ts:106` (`IDENTITY_BURST_IDENTITIES = 3,
+  IDENTITY_BURST_WINDOW_S = 3_600`), `:108-128` (`identityBurst`: the fresh evidence sorted by block time, a window
+  `[s, s + 3,600]` from each claim, those containing `ts`, the most identities and the earliest on a tie, at least 3)
+  and `:342-346` (the claim recorded first, then the evidence `BETWEEN ts − 3600 AND ts + 3600`). At the keeper
+  branch head `c10cc6c6` the constants, `identityBurst` and that query are unchanged; the file is not: `48ca3524`
+  (run B5, AF-86 item 4) adds a rollback that recomputes a `p9:identity-burst` alert naming orphaned claims, which
+  moves run C4's `:347-352` and `:364-380` down by 17 lines there. This spec cites `849dc8d1`, where they hold.
+- **Selectors and topics.** This follow-up adds none, so `recompute-selectors.mjs` was not re-run.

@@ -130,3 +130,19 @@ shared `docs/portal9/SESSION_LOG.md` included. The root `SESSION_LOG.md` stays f
   - The §8 link check: 171 tokens, 12 of them branch names; 159 paths, 141 found as written, 13 by their full path,
     1 not a path (`vault.lock`), 4 expected misses (not repo files).
   - Logged here; the root `SESSION_LOG.md` is untouched (`make session-log` passes). No forge, no anvil. Not pushed.
+- **(s11) 2026-10-17, audit-final run C4 follow-up** (branch `portal9/audit-final-1-site`, from `020b0a25`). One
+  alignment fix, AF-86 (`P9_AUDIT_FINAL_CHANGES.md` §4.9). Spec and appendices only; no PR #144 code, contracts or
+  keeper files edited. One commit:
+  - The port's `fresh-recipient-burst` window, still [t − 3,600, t] after run C4, is the keeper's rule since
+    `849dc8d1` (run B4): a burst is any 3,600 s window with fresh claims from 3 or more distinct identities, whichever
+    order the claims are recorded in; on each fresh claim at `t`, look both ways over [t − 3,600, t + 3,600] and raise
+    the burst for any qualifying window that contains it. Stated as the same rule as the keeper's `IDENTITY_BURST_*`
+    constants (`849dc8d1:keeper/src/modules/p9/monitor.ts:106`, `:108-128`, `:342-346`). Changed in §3.3 (d), the
+    rules table, §6.1, Appendix B's claim-monitor row (it carried the same window) and the header.
+  - Found, not changed: the keeper branch head is now `c10cc6c6`; `48ca3524` (run B5) changes `monitor.ts` (a rollback
+    recomputes the burst alert), leaving the burst rule as it is but moving run C4's cited lines `:347-352` and
+    `:364-380` down by 17 there. The spec cites `849dc8d1`, where they hold; recorded in §8.
+  - The §8 link check: 172 tokens, 12 of them branch names; 160 paths, 142 found as written, 13 by their full path,
+    1 not a path (`vault.lock`), 4 expected misses (not repo files). The same script gives the same counts at
+    `020b0a25`, so the one more path than run C4 recorded (159, 141) predates this change.
+  - Logged here; the root `SESSION_LOG.md` is untouched (`make session-log` passes). No forge, no anvil. Not pushed.
