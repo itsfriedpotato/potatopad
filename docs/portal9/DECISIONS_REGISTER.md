@@ -1578,6 +1578,13 @@ unless marked ★.
   at the live price] (was 1.5 ×); the anchor sheet carries each canary's live values (`liveValues`) for the signers to
   compare out of band; the 7-day deadline bound is kept. Reason: the ranges exist for price movement between building
   and signing, and minutes of drift rarely exceed 10%; beyond it the batch is rebuilt (runbook §6.3).
+- **Note (AF-86 item 8, independent review, 2026-10-17): the effective margin is about 4.5%, not 10%.** The generator
+  already writes `maxSeedQuote` as the seed plus 5% (`CanaryPortal9.s.sol` `_withTol(seed, _tolBps())`,
+  `CANARY_SEED_TOLERANCE_BPS` 500), so `1.05 × seed at generation ≤ 1.10 × live seed` holds only while the live seed
+  is at least 105 / 110 of the seed at generation: `verify_batch` refuses once the live seed has **fallen** by about
+  4.5% (1 − 105/110 = 4.55%) between generation and verification. (A rise passes `verify_batch`; the launch itself
+  then reverts once the live seed is above `maxSeedQuote`, 5% over the seed at generation.) The bound is unchanged (M's AF-16 ruling); a refusal at that point means the batch is rebuilt (runbook
+  §6.3), which `verify_batch` now accepts by its " (rebuilt, runbook 6.3)" name (AF-86 item 7).
 
 #### DR-D-40 · RA-T-3, RA-T-5, RA-T-6, RA-T-9, RA-T-10, RA-T-11: loopback, guard tests, redaction, audit binding, the pre-wire nonce
 **M** (2026-10-13, re-audit ruling 3: fixed) · CODE
