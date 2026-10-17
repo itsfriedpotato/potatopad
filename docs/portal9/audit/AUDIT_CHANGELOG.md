@@ -377,6 +377,31 @@ the map records no fix commit for most rows (question 6); the commits given are 
 
 ## Entries
 
+### 2026-10-17 (al-2) — the P9 audit final changes, run A2: the USDC canary tool, the signer-key check, the reconcile
+
+Source: [`P9_AUDIT_FINAL_CHANGES.md`](P9_AUDIT_FINAL_CHANGES.md), M's rulings of 2026-10-17 (§3.2 row 10) and the dev
+team's of 2026-10-17 (row 11). Branch `portal9/audit-final-1`, after run A (`3e647343`); not pushed. **No `src/`
+change** (`contracts-portal9/src/` still byte-identical to the audit tag `e1fac943`) and no `script/` change. Commits:
+`70f53284` (AF-18), `5e61ffe3` (AF-04), `e2fd5e7d`, `85750818` (AF-83), `08318a59` (register; AF-84), `832245fe`
+(the changes file: new rows, §4.8 deploy inputs, the reconcile), `19c70591` (spec v2.31 §0.23), `40a227a7` (hand-off),
+and the records commit after them.
+- **Findings' statuses are unchanged here.** No master-table row moves (AF-48 still WAITING on the external audit).
+- **AF-18:** `tools/portal9-broadcast canary-trade-usdc` sends the three USDC-moving canary buys with cast under the
+  forge path's rules (8 rounds one block apart, the fill less 1%, DEPLOY-13 / DEPLOY-15, `--rpc-url arc`); runbook
+  12.5 (b) replaces run A's by-hand fallback. 13 tests; not run against Arc.
+- **AF-04:** the preflight refuses a signer key that is a Safe owner (offline and live), the deployer, the pauser or
+  another role address (DR-D-08 over all three keys). 2 tests.
+- **AF-83:** `test_R_ID_3_compromisedServiceRecovery` models three independent services, two breached.
+- **The reconcile:** every keeper row (AF-20…AF-29; AF-24b, AF-24c, AF-26b, AF-26c, AF-28b new) and site row
+  (AF-30…AF-39, AF-34 (a)…(d), AF-62 / AF-63's copy, AF-94, AF-95, AF-97 with five tokens) marked from the branches'
+  own records (keeper `portal9/audit-final-1-keeper` `6941a652`, site `portal9/audit-final-1-site` `38f03c10`).
+  AF-28 is DONE in part (the keeper suite green locally at `12da2158`: 689 tests, 688 pass, 1 skipped; no hosted run);
+  AF-28b's #1, #2 and #6 are QUEUED for the next keeper pass.
+- **Checks at the end of the run** (16 GB machine; `make build` / `make ci` not run): `make session-log` ok;
+  `check-reqs --strict` PASS (119 / 119; 28 / 28 amended requirements dated); `make audit-index` 778 rows, 0 misses;
+  `make pytests` deploy-config 292, eventscan 61, crank replay 6, check-reqs 18; `ArgusV6IdentityClaims` 26 / 26. Fork
+  suites not run (no `ARC_RPC_URL`). New index rows: `AUDIT_TEST_INDEX.md` §24 (16).
+
 ### 2026-10-16 (al) — the P9 audit final changes, run A: tests, deploy tooling, runbook, spec v2.31, register
 
 Source: [`P9_AUDIT_FINAL_CHANGES.md`](P9_AUDIT_FINAL_CHANGES.md) (scope final, M, 2026-10-16), from `R2` and M's rulings

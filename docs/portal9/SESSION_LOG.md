@@ -1409,3 +1409,59 @@ Earlier entries are in the root `SESSION_LOG.md` (frozen after `97536097`; never
   deploy-config 277, eventscan 61, crank replay 6, check-reqs 18; `tools/check-reqs --strict` PASS (119 / 119, 28 / 28
   amended dated); `make audit-index` 762 rows, 0 misses; `make session-log` ok.
 - **Tools installed outside the repo:** Slither 0.11.6 in a scratch Python 3.12 venv (AF-49); nothing committed from it.
+
+## 2026-10-16 (al-B) — P9 audit final, run B: keeper (AF-20…AF-29, AF-34 (b), (d))
+
+_Copied verbatim by run A2 (2026-10-17) from the keeper branch's history: `git show 47031d72:docs/portal9/SESSION_LOG.md` (`portal9/audit-final-1-keeper`; the file was removed there by `56a72145`, M's ruling of 2026-10-17)._
+
+- **Scope:** `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md` (`portal9/audit-final-changes`, scope final, M 2026-10-16),
+  keeper rows only. Keeper code and keeper docs, plus the keeper's own CI workflow fixture; no contracts, no
+  `contracts-portal9/`, no site files; root `SESSION_LOG.md` untouched; nothing pushed. Bond refresh stays OFF (AF-03).
+- **Baseline** (`f2c99fbc`, Node 24.21.0, `npm ci`): typecheck clean; `npm test` 655 tests, 654 pass, 0 fail, 1 skipped
+  (real-snapshot import), 85 s.
+- **Commits:** AF-20 `2ea22531` basket bond-refresh proof per constituent; AF-21 `782943d5` skip-reason receipts are
+  no-ops for the degraded-mode backoff; AF-22 `b24c0ac5` holder policy p9 with send.json holders off refused (startup,
+  reload), critical `holder-p9-gate-off`; AF-23 `998c1b39` `wallet-underfunded` band warning; AF-24 `441e3814` webhook
+  required in every mode, `handoff-check` requires D-1's five conditions; AF-25 `34f0fa6a` P8 failover on at cutover,
+  `cutover-compare.ts preflight`; AF-26 `fccbb177` + `920b0329` official endpoints only, URLs from env, never argv or
+  printed; AF-29 `e83704c1` TWAP-versus-spot alert, `twapGuard.band` required with no default; AF-34 `8cf5f409` fresh
+  recipient warns, 3 identities in an hour critical, delivered through the webhook; AF-27 and the record in
+  `keeper/HANDOFF.md` "P9 audit final: keeper rows (2026-10-16)" (with this entry).
+- **Decisions recorded** (HANDOFF): AF-25 (failover on, preflight before the old keeper stops), AF-27 (one launch per
+  pass, bound B(N) = 4·N·(1 s + t_pass); B(9) ≈ 73 s at 1.03 s, ≈ 372 s at 9.32 s; revisit near the 1,200-block bucket
+  window), AF-29 (band from the deploy measurements, two levels, venue against a USD quote), AF-34 (3 identities, 1 h of
+  block time).
+- **D-1's five conditions (AF-24):** webhook; P9 module on; P9 deployment params; P9 monitor file; `p8.yaml` with
+  `params.portal` and `params.fromBlock`. Derived from the code (R2 J5's own list is not in the repo).
+- **After** (`920b0329`): typecheck clean; `npm test` 673 tests, 672 pass, 0 fail, 1 skipped, 84 s; `test:a6` 1/1
+  (256 s); SIGKILL store test (100 kills) 1/1. Hosted CI blocked (AF-28: waits on M's runner decision); the CI `image`
+  job (Docker) not run, its new synthetic config checked locally against `handoff-check`.
+
+## 2026-10-17 (al-2) — P9 audit final, run A2: contracts follow-up (AF-04, AF-18, AF-83…AF-85) and the reconcile
+
+- **Branch:** `portal9/audit-final-1`, after run A's 8 commits (`3e647343`); not pushed. The tag
+  `portal9-audit-2026-10-14` (`e1fac943`) is not moved. **No `src/` change** (`git diff 3e647343 --
+  contracts-portal9/src` empty), no `script/` change. Untouched: the root `SESSION_LOG.md`. The keeper and site
+  branches were read with `git log` / `git show` only, never edited from here.
+- **Run B's entry** is the (al-B) entry above, copied verbatim from the keeper branch's history (`47031d72`), where
+  `56a72145` removed the file.
+- **Commits:** `70f53284` (AF-18: `tools/portal9-broadcast canary-trade-usdc`; runbook 12.5 (b)), `5e61ffe3` (AF-04:
+  the preflight's signer-key check), `e2fd5e7d` and `85750818` (AF-83: the R-ID-3 recovery test), `08318a59`
+  (register: DR-D-47, DR-K-21…23, DR-OPS-40 new, 15 updated; AF-84), `832245fe` (the changes file: §3.2 rows 10 and 11,
+  the new rows, §4.8 deploy inputs (AF-85), every keeper and site status), `19c70591` (spec v2.31 §0.23), `40a227a7`
+  (the four hand-off documents), and this entry's records commit (`AUDIT_TEST_INDEX.md` §24, `AUDIT_CHANGELOG.md`
+  (al-2), this log).
+- **Keeper runs B2 and B3** (`portal9/audit-final-1-keeper`, head `6941a652`): their log is `keeper/HANDOFF.md`
+  "Run B2 (2026-10-17)" (AF-26b `f989f13d`, `b11d498b`; AF-24b `c7d2804e`; the session-log removal `56a72145`; record
+  `552fc3ef`; `npm test` 681 / 680 pass at `56a72145`) and "Run B3 (2026-10-17)" (AF-24c `738fc15a`; AF-26c
+  `e5955943`, `12da2158`; record `6941a652`; `npm test` 689 tests, 688 pass, 0 fail, 1 skipped at `12da2158`).
+- **Site run C2** (`portal9/audit-final-1-site`, head `38f03c10`): its log is `docs/portal9/site/SESSION_LOG_SITE.md`
+  (s8) (the burst count `aef29082`, the explorer `441743c1`, AF-97 extended `8fced06c`, the link check `38f03c10`);
+  run C is (s7) there.
+- **Machine:** 16 GB RAM; no full build. The one forge build here was incremental (one test file; peak 2.8 GB). No
+  `ARC_RPC_URL`: no fork suite, and `canary-trade-usdc` was tested against a fake cast node only.
+- **Checks (final):** `make session-log` ok; `tools/check-reqs --strict` PASS (119 / 119; 28 / 28 amended dated);
+  `make audit-index` 778 rows, 0 misses; `make pytests` deploy-config 292, eventscan 61, crank replay 6, check-reqs 18;
+  `forge test --match-path test/p3/ArgusV6IdentityClaims.t.sol` 26 passed, 0 failed (at `e2fd5e7d` and `85750818`).
+  `make mutate-check` fails on 3 entries (`ra-t5-prewire-run` PR1–PR3, `script/CheckPortal9.s.sol`), stale since
+  run A's `eab9113d`; not fixed here (listed).
