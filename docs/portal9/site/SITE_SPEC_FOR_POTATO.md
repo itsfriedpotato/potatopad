@@ -1059,6 +1059,14 @@ on the read: a fee can be set at any time.
   `app/create/portal9/Portal9LaunchForm.tsx:396`, `:405` and `app/portal9/token/[address]/*.tsx`, and `DEPLOYING.md:154`,
   `:299`, `:325` (list them with `git grep -l -e 'arc-scan\.org' -e 'arc\.drpc\.org' origin/codex/argus-portal9-site --
   ark-web`). A copied file with no endpoint of its own falls back to nothing, never to a public default.
+- **The host allowlist, enforced at startup and at build** (AF-86; matching the keeper's AF-26b,
+  `6ef4bfaf:keeper/HANDOFF.md:235`, `f989f13d`). The site refuses any RPC URL whose host is not
+  `rpc.mainnet.arc.io`, `rpc.drpc.mainnet.arc.io` or the pinned paid-node host (a deploy input, §6.2 O18; host only,
+  like the keeper's `operations.json` `rpc.paidNodeHosts`). That covers every URL it is given, **the overrides
+  included**: PR #144's `NEXT_PUBLIC_ARC_RPC_URL` (`[SITE] ark-web/lib/arc.ts:16`, inlined into the browser bundle,
+  so it is checked at build) and `ARC_RPC_URL` (`[SITE] ark-web/lib/rpc.ts:42`, `lib/rpcEndpoints.ts:38`), as well
+  as `PORTAL9_INDEX_RPC_URL` and the DR-S-02 second endpoint. The refusal names the variable and the host, never the
+  URL (a paid node's URL carries its key).
 
 **ABIs the site needs** (contract-side: what §1–§4 call or decode):
 
@@ -1123,7 +1131,9 @@ Contracts and ABIs:
   bundle whose inlined address differs is refused (§5; AF-31, AF-86).
 - [ ] Endpoints official only: RPC `https://rpc.mainnet.arc.io` (second official endpoint `rpc.drpc.mainnet.arc.io`),
   `PORTAL9_INDEX_RPC_URL` the paid node, explorer links to `https://arc.etherscan.io`; `rpc.arc-scan.org`,
-  `arc-scan.org` and `arc.drpc.org` dropped from every PR #144 file taken (§5 "Endpoints"; AF-32).
+  `arc-scan.org` and `arc.drpc.org` dropped from every PR #144 file taken (§5 "Endpoints"; AF-32). At startup and
+  at build, any RPC URL (`NEXT_PUBLIC_ARC_RPC_URL` and `ARC_RPC_URL` included) whose host is not one of the two
+  official hosts or the pinned paid-node host is refused, as the keeper's AF-26b (AF-86).
 - [ ] The name is "Argus" everywhere, the staged GeckoTerminal and DefiLlama texts included (§3.8; AF-33).
 - [ ] Appendix A's error selectors pinned by the site itself, computed from the vendored ABIs (`PINS.json` has no
   errors; §5 "How the selectors were computed").
