@@ -617,3 +617,55 @@ the key is. Pass the **caller of `launch`** (or the permit signer) as the first 
 wallet, even for a contract launcher whose wallet is its creator of record. The canaries are unchanged (the Safe is
 launcher and payout wallet). The committed `.anvil` rehearsal set still predates both builds (§10): the next full
 rehearsal regenerates it.
+
+## 12. AF-121 and AF-122 (run A5c, 2026-10-19): `Launched` names the launcher
+
+AF-121 (`audit/P9_AUDIT_FINAL_CHANGES.md` §4.10; spec v2.32 §0.24, R-POR-9) appends `address launcher` to `Launched`
+(`IArgusV6Portal.sol`, `ArgusV6LaunchMath.emitLaunched`, the Portal's call). AF-122 applies the two
+`ArgusV6Types.sol` comments run A5b held back (§11): with `bytecode_hash = "ipfs"` they change the metadata of every
+contract that imports the file, which is almost all of the line.
+
+**Sizes** (`make sizes`, run A5c; gate 24,000): **Portal 21,254** (margin **2,746**; 3,322 to EIP-170; run A5b
+21,225), **LaunchMath 13,070** (margin 10,930; run A5b 13,041), **PartsFactory 22,930** (margin **1,070**; 1,646;
+unchanged), TokenFactory 11,806 and HookFactory 18,354 (unchanged). Every other figure in §10's table is unchanged.
+`make sizes` OK.
+
+**Predicted addresses** (the same rehearsal config, Safe `0xa9bf…95c5` and creation transaction as §10 and §11;
+`tools/portal9-deploy predict`, run A5c, written outside the repository). Every contract but the VestingVault moves:
+AF-122's comments move each importer of `ArgusV6Types.sol` (directly or through an interface) and those whose
+constructor arguments name a moved address; AF-121 moves the Portal and LaunchMath on its own as well. The two were
+built together, so the table does not separate them. The VestingVault imports neither, and its unchanged address
+confirms the config is the one §10 and §11 used. The production LaunchMath address (same salt and deployer) is
+`0x50B1E69522704f0cec1b0Bf3f41D0e9a9DF1E916`.
+
+| Contract | Run A5b (§11) | Run A5c | |
+|---|---|---|---|
+| AeroLiteTwapReader | `0x64416e1E02479263021Ee5Af9766de72d19b046D` | `0x4636314f9C77F83dFf96422e7bc9F4241cc051E3` | moved |
+| BasketFactory | `0x266B3F1688e52488bC530f703da5A2D2BE4Cdc84` | `0x32b66790067eF2062ac51b9cDE77d171b71360a5` | moved |
+| CreatorRegistry | `0xaE763cAF3BE5803bfFD1457B7348a977416E0D08` | `0x1166D8aD2e7E9D3540562737dBcF4E0B1e0b88cf` | moved |
+| FeeRouter | `0xa7e8E73f468a4C9F2cCa49e2188CbF47b7ED9f36` | `0xeBaadD8683b529A17aceD837D9bda9E62055007e` | moved |
+| HookFactory | `0xda3EB4b24eEAa090F7393409c066513290cEbf95` | `0x200af1095882957F2BADD4B1260FEd13E61E8408` | moved |
+| IdentityClaims | `0x587b3779cF90564071045d1e537E9c929d89946f` | `0x742BB3E000581556C57052d44044782b2EAEc8FC` | moved |
+| LaneExecutor | `0x5B2Fa20b7DbD784b58e4Ce035709db545e6D5e55` | `0xE74ecc2a41EF2DC9f3153e2e9Dbde0a8A9b088ec` | moved |
+| LaunchMath | `0x4D6BdAcCC1FdcD5C8626367E4F2C62fD0Edf96b9` | `0x50B1E69522704f0cec1b0Bf3f41D0e9a9DF1E916` | moved |
+| LineControl | `0x59d24e3A3Aed44B3008Dea11b7d25C945bE9795f` | `0xcB04593C61CA23660CE7ee770F1211f1Ee9EDC8C` | moved |
+| PartsFactory | `0x8bf93C6689250485ab7Fd409bCb017f1ed6bfb5C` | `0x909F736206466656d009698491FD2d4CB5f19492` | moved |
+| QuoteRegistry | `0x83b13B8BfC1d5B6C8892B1Ab0f992Afbe58F61b9` | `0x543cF4cd5FB10c1e1B4037Dd971844a84054226b` | moved |
+| TakeoverDesk | `0x4F993eBBf43abAc116ea78AB7215ac4c7B0B2417` | `0xEa22A4Ac5052f4Ca9e7F3807ea0f10875eC78C4A` | moved |
+| TokenFactory | `0x547F1BBd5d807c99dBA994B968d1B383afe00121` | `0xC7158E7Ce3C6DC28F1d1A383ff8a5390952fCbC0` | moved |
+| UniV3TwapReader | `0xEd8CF0a70e43b730eb1Ac63e8c76aB30049c930F` | `0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f` | moved |
+| UniV4SpotReader | `0xfFE659393D1fAcd2981E14AE6336A71D72dde997` | `0x820904BFc33130cDc332909f369104530eB77199` | moved |
+| VestingVault | `0x7fE811677013Efa292B5213533AcF8fE3B2Ff78b` | `0x7fE811677013Efa292B5213533AcF8fE3B2Ff78b` | same |
+| Zap | `0xeeD131B8bEcBAF06A58fa5bFDD43e4488BFab080` | `0xD37D1f235B3950c383f9C4E2414Cd67b0712a836` | moved |
+| Portal | `0x69D95eb6D012052EBa277F81E2867DAc45DeC843` | `0xedB5e89801B764cC39ae75DF1F356d67Dc6A3574` | moved |
+
+**For the keeper and site syncs:** `Launched` is now
+`Launched(address indexed token, address indexed creator, address indexed quote, bytes32 poolId, address hook,
+address escrow, address locker, uint256 positionId, uint8 payoutMode, bytes32 payoutHash, bytes32 identityKey,
+uint16 buyTax, uint16 sellTax, uint16[4] alloc, uint16 treasuryBps, int24 tickStart, int24 tickBond,
+uint256 quotePriceUsd, uint256 launchFee, address launcher)`, topic0
+`0x9ad211c1348d630e40d203775284d9a4f7fb8a8fd5afc7395c3525bbcd210c73` (was
+`0xbeab4017325c44f2a1b045bfaae7f7b9beb9852acc7ebbe0a1620cb79dc24a4c`). Its data is 20 words, and the first 19 are at
+their old offsets. Show `launcher` as "launched by"; `creator` is the creator of record only, and a contract launcher
+can make it any address. The canaries are unchanged: the Safe is both launcher and creator. The committed `.anvil`
+rehearsal set still predates all three builds (§10); the next full rehearsal regenerates it.
