@@ -119,7 +119,7 @@ describe("config: shipped examples", () => {
       const c = loadConfig({ ...env, KEEPER_MODULES_DIR: dir });
       assert.equal(c.chainId, 5042);
       assert.equal(c.send, false);
-      assert.equal(c.rpc.endpoints.length, 2, "AF-26: the official Arc endpoints only");
+      assert.equal(c.rpc.endpoints.length, 1, "AF-26, AF-114 (R3): the official Arc endpoint only (drpc retired)");
       assert.equal(c.modules.p6p7!.mode, "MONITOR");
       assert.equal(maySend(c, "p6p7"), false);
     });
