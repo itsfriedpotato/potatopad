@@ -1,7 +1,7 @@
 # Portal 9: decisions change log
 
 Every decision taken while Portal 9 was built, in one place, grouped by area and in date order. It is written for
-Potato's dev team and their external auditor. It restates `docs/portal9/DECISIONS_REGISTER.md` (all 248 entries and
+Potato's dev team and their external auditor. It restates `docs/portal9/DECISIONS_REGISTER.md` (all 255 entries and
 the 22 confirmation-ledger rows) in plain words, and adds the audit dispositions that were owner decisions but have no
 register entry. The register stays the record: where this file and the register (or a file the register cites)
 differ, the register and its cited file win.
@@ -17,6 +17,9 @@ again 2026-10-17 (session (al-2), run A2; AF-81 for M's rulings of 2026-10-17):*
 DR-OPS-40) and 15 updated (DR-D-08, DR-D-43, DR-K-10, DR-K-17…20, DR-S-06, DR-S-27, DR-S-29, DR-S-34, DR-OPS-27,
 DR-OPS-28, DR-OPS-37, DR-OPS-39). Keeper facts from here on are read at `6941a652` (`portal9/audit-final-1-keeper`,
 runs B, B2, B3; local, not pushed) and site-spec facts at `38f03c10` (`portal9/audit-final-1-site`, runs C, C2; local).
+**Refreshed again 2026-10-19 (session (am), run A5) for audit round 3 (`R3`; spec v2.32 §0.24):** 7 new decisions
+(DR-C-101…105, DR-D-48, DR-OPS-41: J10, J11, the takeover fee, the dust, the Zap, the extension after bundle 1, dRPC)
+in each area's last subsection; the contract changes are in `src/` (the audit tag no longer matches the line).
 
 Sources: `docs/portal9/DECISIONS_REGISTER.md` (header, "How to read an entry", "Counts", "Top 10", the full register
 and its index); `docs/portal9/audit/AUDIT_CHANGELOG.md` (master findings table and dated entries);
@@ -28,11 +31,11 @@ at keeper ref `f2c99fbc`: `docs/portal9/audit/round2/KEEPER_SITE_FINDINGS.md` an
 
 1. [The ten decisions that most shape the system](#top-ten)
 2. [How to read this](#how-to-read)
-3. [Contracts](#contracts) (DR-C-01 to DR-C-100, then the confirmation ledger L-C-01 to L-C-22)
-4. [Deploy tooling](#deploy-tooling) (DR-D-01 to DR-D-47)
+3. [Contracts](#contracts) (DR-C-01 to DR-C-105, then the confirmation ledger L-C-01 to L-C-22)
+4. [Deploy tooling](#deploy-tooling) (DR-D-01 to DR-D-48)
 5. [Site](#site) (DR-S-01 to DR-S-38)
 6. [Keeper](#keeper) (DR-K-01 to DR-K-23)
-7. [Ops](#ops) (DR-OPS-01 to DR-OPS-40)
+7. [Ops](#ops) (DR-OPS-01 to DR-OPS-41)
 8. [Audit dispositions not in the register](#audit-dispositions)
 9. [Counts](#counts)
 
@@ -1074,6 +1077,45 @@ The dev team's decisions M confirmed as written, and M's rulings, of the P9 audi
 - **Why:** The same reach as DR-C-99: third-party tokens only, and only the Safe can move it.
 - Source: DR-C-100; `R2 J8`; `16906f6b`. `audit/P9_AUDIT_FINAL_CHANGES.md`; session (al), 2026-10-16, `portal9/audit-final-1`.
 
+### 3.13 Audit round 3 (2026-10-19)
+
+M's rulings on `R3` (Andrew's heavy pass, round 3), every recommendation taken (M, 2026-10-19).
+
+<a id="dr-c-101"></a>
+#### DR-C-101 · J10 (DL25): the opening buy may cross the bond
+- **Date:** 2026-10-19 (audit round 3, run A5). **Who:** Argus (M) (RULED 2026-10-17). **Change:** REDEPLOY.
+- **Decided:** The Portal no longer refuses an opening buy that leaves the pool at or past the bond (`BundleCrossedTheBond` removed); `minTokensOut` still binds. The bond latches on the first public-class swap of the next block, never within the launch.
+- **Why:** The check refused a creator's own large opening buy and protected nobody: the bond is a badge, and the buyer has `minTokensOut`.
+- Source: DR-C-101; `R3` J10; `audit/P9_AUDIT_FINAL_CHANGES.md` §4.10; spec v2.32 §0.24; session (am), 2026-10-19, `portal9/audit-final-1`.
+
+<a id="dr-c-102"></a>
+#### DR-C-102 · J11 (DL26): a contract launcher names its creator of record
+- **Date:** 2026-10-19 (audit round 3, run A5). **Who:** Argus (M) (RULED 2026-10-17; SPLIT and IDENTITY 2026-10-19). **Change:** REDEPLOY.
+- **Decided:** On `launch`, a contract (or a constructor) launching a WALLET launch makes `payout.wallet` the creator of record and the key of the launch's addresses; a zero wallet or a SPLIT is refused (`ContractLauncherWithoutWallet`); an IDENTITY launch keeps the launcher; EOAs and `launchWithPermit` are unchanged.
+- **Why:** A contract launcher became the creator of record, which could keep a launch takeover-proof while the person behind it had no claim.
+- Source: DR-C-102; `R3` J11; `audit/P9_AUDIT_FINAL_CHANGES.md` §4.10; spec v2.32 §0.24; session (am), 2026-10-19, `portal9/audit-final-1`.
+
+<a id="dr-c-103"></a>
+#### DR-C-103 · A rejected takeover application's fee goes to the router
+- **Date:** 2026-10-19 (audit round 3, run A5). **Who:** Argus (M) (RULED 2026-10-18). **Change:** REDEPLOY.
+- **Decided:** `reject` and `rejectAll` refund the deposit and credit the 250 USDC fee to the router; expiry and cancellation refund both; approval is unchanged.
+- **Why:** Contest griefing cost only a locked deposit; it now costs 250 USDC per round.
+- Source: DR-C-103; `R3`; `audit/P9_AUDIT_FINAL_CHANGES.md` §4.10; spec v2.32 §0.24; session (am), 2026-10-19, `portal9/audit-final-1`.
+
+<a id="dr-c-104"></a>
+#### DR-C-104 · Dust sells in second 0 (accepted)
+- **Date:** 2026-10-19 (audit round 3, run A5). **Who:** Argus (M) (RULED 2026-10-18). **Change:** DOC.
+- **Decided:** No change: a sell of under 100 base units of the quote in the surcharge window can pay up to its whole gross, because the tax rounds up and the surcharge down.
+- **Why:** Dust only.
+- Source: DR-C-104; `R3`; `audit/P9_AUDIT_FINAL_CHANGES.md` §4.10; spec v2.32 §0.24; session (am), 2026-10-19, `portal9/audit-final-1`.
+
+<a id="dr-c-105"></a>
+#### DR-C-105 · The Zap: its amount error, and the pool whitelist policy
+- **Date:** 2026-10-19 (audit round 3, run A5). **Who:** Argus (M) (RULED 2026-10-18). **Change:** REDEPLOY / SAFE.
+- **Decided:** A launch-leg amount above int256's maximum reverts with the checked cast's error; the Safe whitelists standard Uniswap v3 and Aero Lite pools only, since a whitelisted pool can take up to a call's slack.
+- **Why:** A correct error, and a rule that matches what a whitelisted pool can do.
+- Source: DR-C-105; `R3`; `audit/P9_AUDIT_FINAL_CHANGES.md` §4.10; spec v2.32 §0.24; session (am), 2026-10-19, `portal9/audit-final-1`.
+
 ## 4. Deploy tooling
 
 The deploy tooling is `contracts-portal9/script/` (forge scripts), `tools/portal9-deploy`, `tools/portal9-broadcast`
@@ -1513,6 +1555,16 @@ The dev team's decisions M confirmed as written, and M's rulings, of the P9 audi
 - **Why:** Forge cannot broadcast a buy that moves Arc USDC (DR-D-43), and a by-hand recipe repeated 24 times on deploy day loses those guarantees.
 - **Not run against Arc yet:** its first real use is the deploy, after the rehearsal at the deploy head.
 - Source: DR-D-47; `tools/portal9-broadcast`, `test_portal9_broadcast.py` (13 tests); runbook 12.5 (b); `70f53284`. `audit/P9_AUDIT_FINAL_CHANGES.md` AF-18; session (al-2), 2026-10-17, `portal9/audit-final-1`.
+
+
+### 4.2 Audit round 3 (2026-10-19)
+
+<a id="dr-d-48"></a>
+#### DR-D-48 · The freshness extension after bundle 1 moves `measuredAtBlock` only
+- **Date:** 2026-10-19 (audit round 3, run A5). **Who:** Argus (M) (R3 recommendation, confirmed 2026-10-19). **Change:** CODE (tooling) / DOC.
+- **Decided:** After bundle 1 (the Safe's nonce at least 1), the extension changes only `measuredAtBlock` and M approves the new hash with every value exact; also in round 3: the canary dry run (AF-109), the recovery script's bounds (AF-111), the stdjson job's `AUDIT` (AF-108).
+- **Why:** After bundle 1 the values are on chain and the checker compares them one by one.
+- Source: DR-D-48; `R3`; `audit/P9_AUDIT_FINAL_CHANGES.md` §4.10; spec v2.32 §0.24; session (am), 2026-10-19, `portal9/audit-final-1`.
 
 ## 5. Site
 
@@ -2433,6 +2485,16 @@ The dev team's decisions M confirmed as written, and M's rulings, of the P9 audi
 - **Why:** One list for deploy prep, so no input is found missing by a refusal on deploy day.
 - Source: DR-OPS-40; `audit/P9_AUDIT_FINAL_CHANGES.md` §4.8 (each input's file, key and refusal); session (al-2), 2026-10-17.
 
+
+### 7.2 Audit round 3 (2026-10-19)
+
+<a id="dr-ops-41"></a>
+#### DR-OPS-41 · dRPC retired: `rpc.mainnet.arc.io` plus the pinned paid node
+- **Date:** 2026-10-19 (audit round 3, run A5). **Who:** Argus (M) (RULED 2026-10-16). **Change:** CODE (tooling) / CFG.
+- **Decided:** `rpc.drpc.mainnet.arc.io` leaves every allowlist and config; the second RPC is the paid node.
+- **Why:** M retired it; its free plan also refused 1,000-block log ranges.
+- Source: DR-OPS-41; M, 2026-10-16; `audit/P9_AUDIT_FINAL_CHANGES.md` §4.10; spec v2.32 §0.24; session (am), 2026-10-19, `portal9/audit-final-1`.
+
 ## 8. Audit dispositions not in the register
 
 This section covers audit findings whose disposition was an owner decision: accepted, or fixed in a way Argus (M)
@@ -2633,21 +2695,21 @@ and the entries of 2026-10-13 and 2026-10-14); `docs/portal9/audit/round2/CONTRA
 <a id="counts"></a>
 ## 9. Counts
 
-Counted on 2026-10-17 (session (al-2); was 2026-10-16) from the register (`grep -c '^#### DR-'` per area, `grep -c '^| L-C-'`) and from this file
+Counted on 2026-10-19 (session (am); was 2026-10-17) from the register (`grep -c '^#### DR-'` per area, `grep -c '^| L-C-'`) and from this file
 (entry anchors per area).
 
 | Area | Register | This file |
 |---|---|---|
-| Contracts (DR-C) | 100 | 100 |
-| Deploy tooling (DR-D) | 47 | 47 |
+| Contracts (DR-C) | 105 | 105 |
+| Deploy tooling (DR-D) | 48 | 48 |
 | Site (DR-S) | 38 | 38 |
 | Keeper (DR-K) | 23 | 23 |
-| Ops (DR-OPS) | 40 | 40 |
-| **Total register entries** | **248** | **248** |
+| Ops (DR-OPS) | 41 | 41 |
+| **Total register entries** | **255** | **255** |
 | Confirmation ledger (L-C) | 22 | 22 |
 | Audit dispositions added (not in the register) | — | 16 |
 
-Who decided, over the 248 entries (the register's index): Argus (M) 188; the builder (not reviewed) 22 (DR-K-23: the dev
+Who decided, over the 255 entries (the register's index): Argus (M) 195 (7 of them audit round 3's, 2026-10-19); the builder (not reviewed) 22 (DR-K-23: the dev
 team's dispositions, M informed); Argus (M) with the builder 13 (DR-K-21, DR-K-22 among them); the builder, confirmed by Argus (M) 21 (16 of them the P9 audit final changes, 2026-10-16); Potato 2; split (the builder confirmed by Argus (M) for one part,
 Argus (M) for the other: DR-C-47) 1; open 1 (DR-OPS-31). Several decided entries still carry an open sub-item: the
 treasury add-on check (DR-D-26), the Safe owners and threshold (DR-D-25), and ~~the signer arrangement under review (DR-OPS-01)~~ the three signer addresses (DR-OPS-37, an input) and the CI

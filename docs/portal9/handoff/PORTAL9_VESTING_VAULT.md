@@ -18,6 +18,11 @@ rounding sentence corrected (each tranche is the floor or the ceiling of `amount
 double-entry-point exception (AF-62) and rebase / reflection yield as surplus (AF-63); §8.3 records AF-61…AF-63 as
 accepted. §8.2's gas figures stand (AF-45 closed: `R2`'s cold run matched them). The vault itself is unchanged.
 
+**Refreshed 2026-10-19 (session (am), run A5; audit round 3, AF-100; spec v2.32):** the Portal no longer checks the
+bond after the opening buy (J10: the opening buy may cross the bond), so §4's step 3 is the slippage check only; the
+dev lock path past the bond is tested (`test_R_POR_5_devLockOpeningBuyPastTheBond`). The vault is unchanged; the
+Portal's line numbers below are at `e1fac943`.
+
 ---
 
 ## Terms
@@ -450,8 +455,8 @@ There is no separate beneficiary field: the beneficiary is `LaunchParams.opening
 1. No opening buy → return (`:498`).
 2. `locking = devLock.count != 0` (`:499`). With a lock, the swap's output goes to **the Portal itself**; without one,
    straight to `openingBuyRecipient` (`:500`).
-3. The bond check (`BundleCrossedTheBond`) and the slippage check (`out < minTokensOut` → `Slippage`) run on the **full**
-   output (`:501-503`).
+3. ~~The bond check (`BundleCrossedTheBond`) and~~ The slippage check (`out < minTokensOut` → `Slippage`) runs on the
+   **full** output (`:501-503`; v2.32, AF-100: the bond check is removed, the opening buy may cross the bond).
 4. With a lock, the Portal calls `ArgusV6LaunchMath.devLock(token, _w.vestingVault, out, openingBuyRecipient, devLock)`
    (`:504`). It runs by DELEGATECALL, so the approval, the deposit and the transfer below are made by the Portal
    (`src/libraries/ArgusV6LaunchMath.sol:457-462`).

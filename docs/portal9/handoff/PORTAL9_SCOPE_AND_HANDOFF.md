@@ -5,7 +5,15 @@
   `2e350dd8`, cleaned at `e1fac943`, and corrected after the tag in a docs-only commit (session log (aj-3)); `src/`,
   `script/`, `tools/` and the tests are unchanged by it. Read-only references, both pushed: keeper `f2c99fbc` (PR #152)
   and site spec `7c226ee8` (PR #153's head).
-- **Tag:** use `portal9-audit-2026-10-14` to name the audited state.
+- **Tag:** use `portal9-audit-2026-10-14` to name the audited state. **Since audit round 3 (2026-10-19) the line's
+  `src/` differs from the tag** (AF-100…AF-103: the Portal, the TakeoverDesk, the Zap); a new tag is run A6's.
+- **Refreshed 2026-10-19 (session (am), run A5) for audit round 3** (`R3`; `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md`
+  §4.10; spec **v2.32** §0.24; M confirmed every R3 recommendation): **J10** the opening buy may cross the bond
+  (AF-100); **J11** a contract launcher's creator of record is its WALLET payout wallet (AF-101); a rejected takeover's
+  fee goes to the router (AF-102); the Zap's amount error and whitelist policy (AF-103, AF-105); the dust sells
+  accepted (AF-104); dRPC retired (AF-107); the deploy tooling's round-3 fixes (AF-108…AF-111); everything derived from
+  the build regenerated (AF-112). The keeper (run B6, AF-113…AF-116) and site (run C5, AF-117…AF-119) rows are on
+  their branches. Each change is marked in place below.
 - **Refreshed 2026-10-16 for the P9 audit final changes** (session (al), branch `portal9/audit-final-1`; source of truth
   `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md`, spec **v2.31** §0.23; AF-81). `src/` is unchanged (still the tag's);
   what changed: tests and CI (AF-40…AF-46), the deploy tooling and runbook (AF-10…AF-17, AF-61, AF-91, AF-93), the
@@ -69,7 +77,7 @@
 | **Crank** | A permissionless call to the lane executor that spends a launch's burn or liquidity budget by buying the launch token. |
 | **CTO** | "Community takeover": a holder applies, with a deposit, to take over an abandoned launch's creator stream; the Safe approves. |
 | **Payout modes** | `WALLET` (one address), `SPLIT` (2–10 addresses), `IDENTITY` (an X or GitHub account, paid through signed claims). |
-| **Creator of record** | The wallet that created the launch. Its claims count as activity that blocks a CTO. |
+| **Creator of record** | The wallet that created the launch (the permit signer on `launchWithPermit`; since v2.32, a contract launcher's WALLET payout wallet, J11, AF-101). Its claims count as activity that blocks a CTO. |
 | **Dev lock** | An optional lock, at launch, of part of the opening buy's tokens in the vesting vault. |
 | **Vesting vault** | `ArgusV6VestingVault`: a singleton that holds any ERC-20 under fixed vesting schedules. |
 | **CREATE2** | Deployment at an address computed in advance from a salt and the init code. |
@@ -403,9 +411,9 @@ admitted quote's symbol, exact bytes), `tokenSalt`, `hookSalt` (mined for bits `
 | 6 | Token exclusions, then frozen: PoolManager, PositionManager, Portal, escrow, locker, hook, lane executor, vesting vault, TakeoverDesk, IdentityClaims, FeeRouter, `0x…dEaD` | — |
 | 7, 7b | Bind token, snipe list, escrow (snapshots `treasuryBps`, `alloc`, quote, `minCrankRaw`, router, executor, registries); anchor the ticks in USD from `priceUsd(quote)` | `SharesMismatch`, `PriceUnavailable` |
 | 8 | Initialise the pool (dynamic fee, tick spacing 200); seed the whole supply single-sided into the locker | `SeedFailed` |
-| 9–10 | `CreatorRegistry.bind`; bind the bond and dividend share in the hook | per §6.9; `SharesNotWired` |
+| 9–10 | `CreatorRegistry.bind` (the creator of record: `msg.sender`, the permit signer, or, for a contract launcher's WALLET launch, `payout.wallet`: J11, AF-101); bind the bond and dividend share in the hook | per §6.9; `SharesNotWired`; `ContractLauncherWithoutWallet` (before step 0b's pull) |
 | 11 | **Seed buy (mandatory):** $0.01 of the quote (0.01 USDC on USDC), ≤ `maxSeedQuote`, fee-exempt, tokens to `0x…dEaD` | `SeedTooExpensive`, `SeedFailed` |
-| 12 | **Opening buy (optional):** taxed, surcharge-exempt; no bond crossing; `out ≥ minTokensOut`. With a dev lock, `locked = floor(out × lockBps / 10,000)` goes into the vault for the recipient, the rest liquid | `BundleCrossedTheBond`, `Slippage`, vault refusals |
+| 12 | **Opening buy (optional):** taxed, surcharge-exempt; ~~no bond crossing;~~ may cross the bond (J10, AF-100, spec v2.32); `out ≥ minTokensOut`. With a dev lock, `locked = floor(out × lockBps / 10,000)` goes into the vault for the recipient, the rest liquid | ~~`BundleCrossedTheBond`~~ (removed, AF-100), `Slippage`, vault refusals |
 | 13 | Record `LaunchRecord`; emit `Launched` | — |
 
 **Quote kinds.** `TOKEN` or `BASKET` (`QuoteRegistry.kind`). USDC is `isUsd` (priced at $1). The seven quotes at
@@ -420,8 +428,9 @@ in it, so a Safe change between preview and launch makes the launch refuse. `pre
 are not hashed (they move with the price); `maxSeedQuote` and `minTokensOut` bound them. `devLock` is not in the terms
 hash; it is signed through `launchDigest`.
 
-**Opening buy.** One recipient (`MAX_BUNDLE` 1), no size cap below the bond (accepted, AR-3). The swap amount is a
-checked cast (`SafeCast.toInt256`).
+**Opening buy.** One recipient (`MAX_BUNDLE` 1), no size cap ~~below the bond (accepted, AR-3)~~; **since v2.32 it may
+cross the bond** (J10, AF-100; AR-3 struck). It never latches the bond itself: the first public-class swap of the
+next block does (the latch compares the block-opening tick). The swap amount is a checked cast (`SafeCast.toInt256`).
 
 **Gas.** Spec gate: typical launch target ≤ 12,000,000, hard limit ≤ 12,500,000; worst case ≤ 15,000,000 and ≤ 50% of
 Arc's block gas limit. Recorded for the dev lock (p1d unit): no lock 11,484,457 typical / 12,935,879 worst; worst with a
@@ -548,7 +557,9 @@ Covering every Zap sell by the 20% rule would need 1,010,000, above Argus (M)'s 
 - **Takeover desk.** `applyForTakeover(token, tweetId, contact)` pulls 10% of supply (`holdBps` 1,000) and a 250 USDC
   fee. `approve(token, appId)` (Safe) requires exactly one open application, `minAge` passed, not lapsed (14 days), and
   no payee activity for `inactivityWindow` (3 days); atomically it hands the stream to the applicant, burns 5% of supply
-  (`burnBps` 500) and returns the rest of the deposit. Refunds are pull balances. Identity-mode launches are not
+  (`burnBps` 500) and returns the rest of the deposit. Refunds are pull balances: the deposit always, the fee too on an
+  expiry or a cancellation; **on a rejection the fee goes to the router** (v2.32, AF-102: a contest griefer pays 250
+  USDC per round). Identity-mode launches are not
   takeover-eligible (`IdentityLaunchNotTakeoverEligible`, Delta D1 I11). Deploy values: deploy config `.line.takeoverDesk`.
 
 ### 4.8 Pause and LineControl
@@ -644,7 +655,7 @@ unit tests (`INVARIANT_COVERAGE.md` §5).
 | I-8 | Exclusions change only in the launch tx and via `markPool` | `invariant_I_8_exclusionsFrozen` | §1 |
 | I-9 | CREATE2 targets fold in Portal and caller; salts not reusable; factories Portal-only | `invariant_I_9_factoriesPortalOnly` (refusal must be exactly `NotPortal`) | salt reuse: P1d tests |
 | I-10 | Identity claims: signed recipient only, owed only, threshold signers, no replay, paused pays nothing | `invariant_I_10_identityClaims` | `p3/ArgusV6IdentityClaimsInvariant.t.sol` |
-| I-11 | CTO rules, activity sources, full refunds, `expire` available | `invariant_I_11_cto` | `p2b/ArgusV6TakeoverDeskInvariant.t.sol` |
+| I-11 | CTO rules, activity sources, refunds (the deposit; the fee unless rejected, AF-102), `expire` available | `invariant_I_11_cto` | `p2b/ArgusV6TakeoverDeskInvariant.t.sol` |
 | I-12 | Lane executor bounds (bucket, bound, `MIN_FILL`, `minCrankRaw`, skips, `MAX_STEP`, one crank per K) | `invariant_I_12_laneExecutor` | `testFuzz_I_12_perGroupLevels`, `testFuzz_I_12_twoCranksPerBlock`; "quiet pools always crank": P4 tests |
 | I-13 | The pause affects only `launch` | `invariant_I_13_pauseAffectsOnlyLaunch` (refusal must be exactly `LaunchesPaused`) | — |
 | I-14 | Basket fully collateralised; exact mint/redeem; Zap empty after a tx | `invariant_I_14_basketCollateralisedZapEmpty` | `p2b/ArgusV6BasketInvariant.t.sol` |
@@ -680,7 +691,7 @@ Signed off by Argus (M) on the dates given in spec §15.
 | Entry | What is accepted | Consequence |
 |---|---|---|
 | AR-2 | Snipe-listed EOAs may buy from launch block + 1 | They skip the surcharge in the 3-second window |
-| AR-3 | The opening buy is uncapped below the bond | Up to about 76% of supply can go to the opening buy |
+| ~~AR-3~~ | ~~The opening buy is uncapped below the bond~~ **Struck in v2.32 (J10, AF-100):** the opening buy is uncapped and may cross the bond | ~~Up to about 76% of supply can go to the opening buy~~ |
 | AR-4 | The Safe is the final authority on CTOs | Trust in the Safe |
 | AR-5 | Circle (or any issuer) may blocklist an address | A blocked recipient's own payout reverts; nobody else's does |
 | Safe instant powers | Recovery, reassignment, migration, emergency sweep, router wallets and ratio, fee share | Notices are policy, not code |
@@ -701,7 +712,8 @@ Signed off by Argus (M) on the dates given in spec §15.
 | No launch-price limit | No limit beyond R-QR-3's rules | A held, stale or thin-quote price is not checked on chain |
 | Instant price-pool change (DEC-8) | The Safe can change price pools at once | A wrong source can mark every unbonded launch on that quote bonded, permanently |
 | Creator of record keeps a launch CTO-proof | A free claim every 3 days blocks CTO | Remedy: the Safe moves the payee with `recoverLeg` on request |
-| Contest griefing | A 10% holder can re-apply after each rejection | Costs the griefer one 10% deposit per round; the Safe rejects then approves in one batch |
+| Contest griefing | A 10% holder can re-apply after each rejection | Costs the griefer one 10% deposit per round (returned) and, since v2.32 (AF-102), the 250 USDC fee per round (kept, to the router); the Safe rejects then approves in one batch |
+| Dust sells in second 0 (v2.32, AF-104) | The tax rounds up and the surcharge rounds down | A sell of under 100 base units of the quote in the surcharge window can pay up to its whole gross |
 | Snipe list keys on `tx.origin` | A listed bundler exempts everything it carries | Creator's choice |
 | ARGUS taxes its own v3 pool transfers | A USDC/ARGUS basket's Zap sell delivers constituents, not USDC | — |
 | FEES-7, FEES-4 | Accepted as Low / Info, skipped (2026-10-07) | No change |
@@ -803,7 +815,8 @@ canary carries a partial dev lock (half of a $50 opening buy locked for the Safe
 those tokens (Argus (M), 2026-10-12, DR-OPS-34).
 
 **The event scans:** `--stage configured` after step 10 and `--stage final` at 12.11, each twice on two independent
-official RPCs with the same `--to-block`; both must be `CLEAN` with equal log totals; the final scan expects exactly one
+allowed RPCs with the same `--to-block` (since dRPC's retirement, AF-107: the paid node and `rpc.mainnet.arc.io`); both
+must be `CLEAN` with equal log totals; the final scan expects exactly one
 Portal-deposited `Locked`.
 
 **Inputs the deploy config still needs** (`docs/portal9/deploy/portal9-deploy-config.json`, null or empty today):
@@ -819,7 +832,7 @@ The config's `.spec` and `.status` fields are informational and still read v2.18
 `ARGUS_PORTAL9_PRD_FINAL_v2.18_2026-10-03.md`, `.status` "APPROVED (v2.18 §0.10) …"; `portal9-deploy-config.anvil.json`'s
 `.spec` is the same); they are left as they are, since the config's sha256 is part of the deploy gate.
 
-**Runbook §1 rows not in the config:** row 8 (a paid `ARC_RPC_URL` and a second official RPC, `ARC_RPC_URL_2`), row 16
+**Runbook §1 rows not in the config:** row 8 (a paid `ARC_RPC_URL` and a second RPC, `ARC_RPC_URL_2`: the paid node and `rpc.mainnet.arc.io`, one each, since dRPC's retirement, AF-107), row 16
 (the audited commit `$AUDIT`, after the external audit), row 17 (funding), row 18 (confirm the Portal 1–7 treasury EOA and
 the Portal 8 treasury Safe, and who holds their keys). Row 10 (the old lock vault) is removed. Potato's questions about
 these inputs are in [`OPEN_QUESTIONS_FOR_POTATO.md`](OPEN_QUESTIONS_FOR_POTATO.md).

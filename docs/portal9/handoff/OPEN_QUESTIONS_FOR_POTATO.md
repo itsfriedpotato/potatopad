@@ -11,7 +11,15 @@ pushed). This file was written at `2e350dd8`, cleaned at `e1fac943`, and correct
 (session log (aj-3)); `src/`, `script/`, `tools/` and the tests are unchanged by it. **Refreshed 2026-10-16 (session (al),
 `portal9/audit-final-1`) for the P9 audit final changes (`docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md`; spec v2.31
 §0.23):** Q-14 and Q-19 are answered by M's rulings, and Q-03, Q-09, Q-11 and Q-17 by rows M confirmed; each says so in
-place. `src/` is still the tag's. It also reads two pinned refs through git, both pushed:
+place. ~~`src/` is still the tag's.~~ **Refreshed 2026-10-19 (session (am), run A5) for audit round 3 (`R3`;
+`P9_AUDIT_FINAL_CHANGES.md` §4.10; spec v2.32 §0.24):** `src/` now differs from the tag (AF-100…AF-103). What the site
+port must follow: the opening buy may cross the bond, so no cap or warning at the bond (J10); a **contract wallet**
+sending `launch` must name a non-zero **`payout.wallet`** (WALLET mode), which becomes the creator of record and keys
+the token, escrow, locker and hook predictions; a contract's SPLIT launch is refused
+(`ContractLauncherWithoutWallet()`) and its IDENTITY launch keeps the wallet as creator (J11); a rejected takeover
+applicant's 250 USDC fee is not refunded (AF-102). dRPC is retired (AF-107): the deploy's second RPC is the paid node,
+so the config's `rpc.paidNodeHosts` (an input) is now required for the event scans as well. It also reads two pinned
+refs through git, both pushed:
 - the keeper at `f2c99fbc` (branch `portal9/keeper-followup`, PR #152);
 - the site spec at `7c226ee8` (branch `portal9/site-spec`, PR #153's head; one commit on top of `d5ea6a6d`).
 
