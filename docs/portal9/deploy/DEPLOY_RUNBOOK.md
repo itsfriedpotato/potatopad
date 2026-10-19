@@ -118,7 +118,11 @@ full `v4Key`, the price venues, the DEX factories and kind ids, the baskets' con
 `arc_constants.py` (`python3 tools/deploy-config/arc_constants.py --write-sol`; `--check-sol` verifies it), and `make
 ci` fails while they differ: one source of truth. The Python checks pin the same values first (`tools/portal9-deploy` refuses before every subcommand). The same checks pin each v4 cross-check pool's full `v4Key` (forge builds the pool from it, not from
 `poolId`), the DEX factories' `kindId`, the standard baskets' constituent addresses and the Zap whitelist, which the
-Safe bundles send to the chain. Every mixed-case address must pass its EIP-55 checksum, and a `0X` prefix is refused;
+Safe bundles send to the chain. **The Zap whitelist rule (AF-105, `R3`; M 2026-10-18; register DR-C-105):** the Safe
+whitelists **standard Uniswap v3 and Aero Lite pools only**, each confirmed against its factory (the pool is the
+factory's `getPool` for its two tokens and fee or tick spacing, and its code is the factory's pool code), at deploy and
+on every later `setPoolWhitelisted`: a whitelisted pool is paid whatever its swap callback asks in the leg's input
+token, so a non-standard pool could take up to the call's slack (AF-103). Every mixed-case address must pass its EIP-55 checksum, and a `0X` prefix is refused;
 an all-one-case address (lowercase or uppercase) carries no checksum and is allowed: each operator input in that form
 is printed as a `NOTE:` line (paste the checksummed form where you have it), the measured rest as one count line. A
 JSON key that appears twice in an object is refused (readers may disagree on which value wins). **A known-value
