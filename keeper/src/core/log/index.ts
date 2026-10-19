@@ -98,6 +98,11 @@ function clean(v: unknown, depth: number, seen: WeakSet<object>): unknown {
   return out;
 }
 
+/** What the logger would print for `v`: Secret values, secret-named fields and registered secret values redacted. */
+export function redactFields(v: unknown): unknown {
+  return clean(v, 0, new WeakSet());
+}
+
 export type Sink = (line: string) => void;
 
 export interface Logger {

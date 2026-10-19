@@ -11,6 +11,9 @@ import { P9Planner } from '../src/modules/p9/planner.ts';
 import { P9Module } from '../src/modules/p9/module.ts';
 import { p9Action } from '../src/modules/p9/receipts.ts';
 import type { ReceiptLike } from '../src/core/verify/index.ts';
+import { raiseAlert } from '../src/core/alerts/index.ts';
+import { createLogger, Secret, registerSecret, _clearRegisteredSecrets } from '../src/core/log/index.ts';
+import { registerUrlSecrets } from '../src/core/config/index.ts';
 import { event } from '../src/modules/p9/abi.ts';
 import { proveAction } from '../src/modules/p9/events.ts';
 
@@ -103,4 +106,34 @@ test('B6 #2: a crank receipt from a block below the stored hold\'s block leaves 
     await module.receipt(buy, skipped(150, 2), launch);
     assert.equal(hold().next_block, 151);
     s.close();
+});
+
+// ---------------------------------------------------------------- B6 #3: alert payloads are scrubbed before they are stored
+
+test('B6 #3: an alert payload quoting an RPC URL and a key is STORED redacted (and logged the same), not only sent redacted', () => {
+    _clearRegisteredSecrets();
+    try {
+        const s = Store.open(':memory:'), lines: string[] = [];
+        const KEY = 'qn' + 'K3yQ'.repeat(8), PRIV = '0x' + 'ab'.repeat(32), RPC = `https://paid-node.example.com/${KEY}/?apikey=${KEY}`;
+        registerUrlSecrets([RPC]); // as config does for every KEEPER_RPC_URLS entry
+        registerSecret('7700000000:BOT_TOKEN_SECRET_VALUE'); // a webhook bot token, registered by the webhook config
+        raiseAlert(s, createLogger({ sink: l => lines.push(l) }), 'rpc:unreachable:test', 'critical', {
+            error: `fetch failed: ${RPC} (timeout)`,
+            unregistered: 'see https://other.example.org/v2/SECRETPATH?token=abc then retry',
+            nested: { privateKey: PRIV, apiKey: 'plain-api-key-value', authorization: 'Bearer abcdefgh12345678', wrapped: new Secret('wrapped-secret-value') },
+            note: 'webhook 7700000000:BOT_TOKEN_SECRET_VALUE refused',
+            token: TOKEN, amount: 5n,
+        }, 1_000);
+        const stored = s.db.get<{ payload: string }>("SELECT payload FROM alerts WHERE key='rpc:unreachable:test'")!.payload;
+        for (const leak of [KEY, PRIV, 'plain-api-key-value', 'abcdefgh12345678', 'wrapped-secret-value', 'BOT_TOKEN_SECRET_VALUE', 'SECRETPATH', 'token=abc', 'paid-node.example.com/q'])
+            assert.ok(!stored.includes(leak), `stored payload leaks ${leak}: ${stored}`);
+        const p = JSON.parse(stored);
+        assert.equal(p.error, 'fetch failed: [redacted] (timeout)', 'a registered RPC URL is redacted whole');
+        assert.equal(p.unregistered, 'see https://other.example.org/… then retry', 'an unregistered URL keeps its scheme and host only');
+        assert.deepEqual(p.nested, { privateKey: '[redacted]', apiKey: '[redacted]', authorization: '[redacted]', wrapped: '[redacted]' });
+        assert.equal(p.token, TOKEN, 'a P9 token address is not a secret');
+        assert.equal(p.amount, '5');
+        for (const leak of [KEY, PRIV, 'SECRETPATH']) assert.ok(!lines.join('\n').includes(leak));
+        s.close();
+    } finally { _clearRegisteredSecrets(); }
 });

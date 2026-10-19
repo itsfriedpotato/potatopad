@@ -1,7 +1,7 @@
 import { decodeEventLog, encodeAbiParameters, keccak256, isAddress, zeroAddress, parseAbiItem, parseAbiParameters, toEventSelector } from 'viem';
 import type { Address, Hex } from 'viem';
 import type { Store } from '../../core/store/index.ts';
-import { raiseAlert, resolveAlert } from '../../core/alerts/index.ts';
+import { alertPayloadJson, raiseAlert, resolveAlert } from '../../core/alerts/index.ts';
 import type { Severity } from '../../core/alerts/index.ts';
 import { getRuntime, setRuntime } from '../../core/api/observations.ts';
 import { nullLogger } from '../../core/log/index.ts';
@@ -280,8 +280,8 @@ export class P9Monitor {
                 const burst = rows.some(r => identityBurst(rows, r.ts) !== null);
                 const next = { ...payload, claims: left, identities: new Set(rows.map(r => r.subject)).size,
                     orphanedClaims: [...(payload.orphanedClaims ?? []), ...claims.filter(c => orphaned.has(c))], ...(burst ? {} : { orphanedAt: now }) };
-                if (burst) db.run('UPDATE alerts SET payload=? WHERE key=?', JSON.stringify(next), alert.key);
-                else db.run("UPDATE alerts SET state='resolved',resolved_at=coalesce(resolved_at,?),payload=? WHERE key=?", now, JSON.stringify(next), alert.key);
+                if (burst) db.run('UPDATE alerts SET payload=? WHERE key=?', alertPayloadJson(next), alert.key);
+                else db.run("UPDATE alerts SET state='resolved',resolved_at=coalesce(resolved_at,?),payload=? WHERE key=?", now, alertPayloadJson(next), alert.key);
             }
             for (const state of db.all<{ key: string; value: string }>("SELECT key,value FROM p9_monitor_state WHERE key LIKE 'identity:0x%'")) {
                 if (BigInt((JSON.parse(state.value) as IdentityEvidence).block) <= BigInt(last)) continue;
