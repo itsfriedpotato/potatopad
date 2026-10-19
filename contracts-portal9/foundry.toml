@@ -79,9 +79,9 @@ runs = 512
 depth = 500
 
 [rpc_endpoints]
-# Arc mainnet (5042). Set ARC_RPC_URL (the paid node, or an official Arc endpoint: https://rpc.mainnet.arc.io,
-# https://rpc.drpc.mainnet.arc.io) and pass `--rpc-url arc`: the URL never goes on a command line (AF-13, P9 audit
-# final changes; official Arc endpoints only).
+# Arc mainnet (5042). Set ARC_RPC_URL (the paid node, or the official Arc endpoint https://rpc.mainnet.arc.io; dRPC is
+# retired, AF-107, M 2026-10-16) and pass `--rpc-url arc`: the URL never goes on a command line (AF-13, P9 audit final
+# changes; official Arc endpoints only).
 arc = "${ARC_RPC_URL}"
 
 [fmt]
