@@ -3,7 +3,10 @@
 Part of [`SITE_SPEC_FOR_POTATO.md`](SITE_SPEC_FOR_POTATO.md). Written 2026-10-12 at `dfbe2b19`
 (`portal9/site-spec`). **Corrected 2026-10-13** (audit round 2: R2-S-2, R2-S-8): every selector below recomputed with
 viem from the vendored ABIs (main file §5, "How the selectors were computed"); A.3's `IdentityLaunchNotTakeoverEligible`
-fixed, A.2's `SafeERC20FailedOperation` added.
+fixed, A.2's `SafeERC20FailedOperation` added. **Corrected 2026-10-19 (run C6)** against the final contract build,
+`portal9/audit-final-1` at `45f3f996` (`contracts-portal9/out`, `cast sig`): every selector below re-checked and
+unchanged; A.1 gains `ContractLauncherWithoutWallet()` (AF-101) and drops nothing it listed; `BundleCrossedTheBond`
+(never listed here) is gone from the build (AF-100); the Zap now raises `SafeCastOverflowedUintToInt` (AF-103).
 
 **How to read it.**
 - **Selector** = the first 4 bytes of the revert data: the keccak of the canonical signature. Computed 2026-10-13 with
@@ -30,7 +33,8 @@ fixed, A.2's `SafeERC20FailedOperation` added.
 | `BadDevLock()` | `0x7c13a140` | Portal, §5 step 3: with `devLock.count == 0`, one of `lockBps`, `firstUnlockAfter`, `interval` is non-zero; or with `count != 0`, `lockBps` is 0 or above 10,000 (`src/ArgusV6Portal.sol:376-379`, R-VV-13) | "The dev-lock settings are inconsistent. Turn the lock off, or choose a locked share between 0.01% and 100%." |
 | `DevLockWithoutBuy()` | `0xdcefb266` | Portal, §5 step 3: `devLock.count != 0` and `openingBuyQuote == 0` (`src/ArgusV6Portal.sol:380`) | "A dev lock locks part of your opening buy. Add an opening buy, or turn the lock off." |
 | `DevLockTransferFailed()` | `0x5f0c9684` | `ArgusV6LaunchMath.devLock`: the launch token's `approve` to the vault, or the liquid `transfer` to the recipient, returned false (`src/libraries/ArgusV6LaunchMath.sol:94`, `:465`, `:468`; spec §5 step 12) | "The launch could not hand the locked tokens to the vesting vault. Nothing was launched and no funds moved, apart from gas." |
-| `SafeCastOverflowedUintToInt(uint256)` | `0x24775e06` | OpenZeppelin `SafeCast`, raised by the Portal on the seed or opening-buy amount (Delta D1 I8b; spec §5 step 12) | "The seed or opening-buy amount is too large." |
+| `SafeCastOverflowedUintToInt(uint256)` | `0x24775e06` | OpenZeppelin `SafeCast`, raised by the Portal on the seed or opening-buy amount (Delta D1 I8b; spec §5 step 12); since AF-103 also by the Zap on a launch-leg amount above int256's maximum, where it raised `ZeroAmount` (`45f3f996:contracts-portal9/src/ArgusV6Zap.sol`, `_swapLaunch`) | "The seed or opening-buy amount is too large." (Zap: "The amount is too large.") |
+| `ContractLauncherWithoutWallet()` | `0x2be2bdbd` | Portal `launch` only, **new in run A5** (AF-101, J11; spec v2.32 R-CR-1b): the caller is a contract (`msg.sender` has code, or `msg.sender != tx.origin`), the payout is not IDENTITY, and `payout.wallet` is zero, which a SPLIT payout always is (`45f3f996:contracts-portal9/src/ArgusV6Portal.sol:193-196`). Checked before the launch fee or anything else moves. Never raised by `launchWithPermit` or for an EOA | "A contract launching in WALLET mode must set a payout wallet; SPLIT is not allowed from a contract." The form prevents it (main file §2.1 "Creator of record"); the message covers a send that gets past the form |
 
 ## A.2 The vesting vault (`59143672:src/interfaces/IArgusV6VestingVault.sol:53-72`)
 
@@ -71,5 +75,7 @@ The lock's beneficiary cannot be changed; the release can be tried again later."
 | `IdentityLaunchNotTakeoverEligible(address token)` | **`0x6500431a`** (was given as `0xda817e19`, the no-argument form's selector; corrected 2026-10-13, R2-S-2) | `TakeoverDesk.applyForTakeover` when `CreatorRegistry.identityKeyOf(token) != 0` (`src/ArgusV6TakeoverDesk.sol:161-166`; spec §0.21 item 1g, R-CTO-3) | Hide "apply for takeover" (main file §1.6, §2.5). If it is still hit (a race with a reassign), message (draft, OPEN: Potato): "Launches paid to a social identity cannot be taken over." |
 | `DuplicateWiredAddress(address)` | `0x65f93275` | Portal `wire` only (Delta D1 I8a) | Decode only (the index's `Wired` checks); never user-facing |
 
-Every other error PR #144 decodes is taken again from the vendored ABIs (main file §5); this appendix does not
-re-verify them.
+Every other error PR #144 decodes is taken again from the contracts build (main file §5; since run C6 the vendored set
+at `e8faa2af` predates the Portal's ABI); this appendix does not re-verify them. **Removed (run C6):**
+`BundleCrossedTheBond()` (AF-100, J10) is in no ABI of the build at `45f3f996`; the opening buy may cross the bond, so
+the decoder drops it and no message names it.

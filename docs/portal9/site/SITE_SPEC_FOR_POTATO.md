@@ -106,9 +106,13 @@ entry DR-C-95 at that commit; the vesting branch's own records of the ruling are
 - **The launch form** shows four shares. Nothing shows or decodes a lock lane.
 - **`previewTerms(address,uint16,uint16,uint16[4])`** is `0x78a639da`. It returns `(hash, seedAmountNow, treasuryBps,
   launchFee, priceUsed)` (`src/interfaces/IArgusV6Portal.sol:149-152`).
-- **`Launched`** carries `uint16[4] alloc`, so its topic0 is new:
-  `0xbeab4017325c44f2a1b045bfaae7f7b9beb9852acc7ebbe0a1620cb79dc24a4c` (`LANE_REMOVAL.md` §6, recomputed in this window
-  from `src/interfaces/IArgusV6Portal.sol:91-111`). `OpeningBuy` is unchanged: `0xb695ac4a…8b69` (recomputed).
+- **`Launched`** carries `uint16[4] alloc`, and since run A5c (AF-121; spec v2.32 R-POR-9) it ends with **`address
+  launcher`**, last and **unindexed** (`token`, `creator`, `quote` hold the three indexed slots). Its topic0 is
+  **`0x9ad211c1348d630e40d203775284d9a4f7fb8a8fd5afc7395c3525bbcd210c73`**, its data **20 words** (`uint16[4]` inline),
+  the first 19 at the offsets they had before (`45f3f996:contracts-portal9/src/interfaces/IArgusV6Portal.sol:98-119`;
+  recomputed in run C6 with `cast sig-event` from `contracts-portal9/out` at `45f3f996`, §5). It was
+  `0xbeab4017325c44f2a1b045bfaae7f7b9beb9852acc7ebbe0a1620cb79dc24a4c` from the lane removal until AF-121
+  (`LANE_REMOVAL.md` §6), and an index keyed on that value sees no Portal 9 launch. `OpeningBuy` is unchanged: `0xb695ac4a…8b69` (recomputed, run C6).
 - **The lane executor.** `bucketState` returns a **4-tuple** `(levelBuy, levelLiq, bucketBlock, cap)` (spec §0.22 A,
   E16). The executor's `Locked`, `LockDeferred`, `retryLock`, `lockPending` and `InsufficientGasForVault` are deleted
   (`LANE_REMOVAL.md` §6). An index that decodes them must drop them. The BUY group only burns (spec §0.22 B "Lane
@@ -261,7 +265,11 @@ address comes from the mainnet manifest, which exists only after deploy (§5; R2
 
 Verified in this window with `cast sig` over the canonical signatures built from `src/types/ArgusV6Types.sol` (enum
 `PayoutMode` = `uint8`). That is a hash; no build was run. **Re-verified 2026-10-13 with viem against the vendored ABIs
-(§5, "How the selectors were computed"): all current and historical values in this table are right.**
+(§5, "How the selectors were computed"): all current and historical values in this table are right.** **Re-verified
+2026-10-19 (run C6) with `cast sig` from the finished build of `portal9/audit-final-1` at `45f3f996`
+(`contracts-portal9/out`, each function also against the artifact's `methodIdentifiers`): unchanged.** AF-100…AF-103
+and AF-120…AF-122 change no function signature the site calls; `LaunchParams` keeps its shape (AF-122 edits its
+comments only).
 
 ```
 LaunchParams = (string,string,bytes32,bytes32,bytes32,uint16,uint16,uint16[4],address,
@@ -279,6 +287,13 @@ PermitData   = (address,uint256,bytes)
 PR #144 was written before both changes, so it uses the oldest of these values (§7).
 
 ### 1.5 New errors
+
+**Run C6 (2026-10-19), from the build at `45f3f996`:** the Portal gains **`ContractLauncherWithoutWallet()`
+(`0x2be2bdbd`)** (AF-101, J11: a contract sending `launch` with a WALLET payout whose wallet is zero, or with a SPLIT
+payout; `45f3f996:contracts-portal9/src/ArgusV6Portal.sol:193-196`, checked before the launch fee moves), and loses
+**`BundleCrossedTheBond()`** (AF-100, J10): it is in no ABI of the build, so the decoder drops it and no copy names it.
+The Zap's launch leg now reverts `SafeCastOverflowedUintToInt` (`0x24775e06`, the selector the Portal already raises)
+where it reverted `ZeroAmount` (AF-103). Appendix A carries all three.
 
 There are new errors in the Portal (`BadDevLock`, `DevLockWithoutBuy`), in `ArgusV6LaunchMath`
 (`DevLockTransferFailed`), in the vault (15 declared in `59143672:src/interfaces/IArgusV6VestingVault.sol:53-72`; the
@@ -1194,7 +1209,7 @@ on the read: a fee can be set at any time.
 
 | Contract | Why | New since PR #144 |
 |---|---|---|
-| `ArgusV6Portal` | `launch`, `launchWithPermit`, `previewTerms`, `isReserved`, `launches`, `isPortal9Launch`, `Launched`, `OpeningBuy`, `Wired`, errors | new selectors, `DevLock`, `uint16[4]`, new errors. **The Portal ABI carries no `DevLockTransferFailed` and no vault error**: the launch decoder merges the Portal ABI, the vault ABI and LaunchMath's error (Appendix A) |
+| `ArgusV6Portal` | `launch`, `launchWithPermit`, `previewTerms`, `isReserved`, `launches`, `isPortal9Launch`, `Launched`, `OpeningBuy`, `Wired`, errors | new selectors, `DevLock`, `uint16[4]`, new errors; **run C6:** `Launched` with `launcher` (20 data words, topic0 `0x9ad211c1…210c73`), `ContractLauncherWithoutWallet` in, `BundleCrossedTheBond` out (§1.1, §1.5): take this ABI from the build at `45f3f996`, not from the vendored set at `e8faa2af`, which predates both. **The Portal ABI carries no `DevLockTransferFailed` and no vault error**: the launch decoder merges the Portal ABI, the vault ABI and LaunchMath's error (Appendix A) |
 | `ArgusV6LaunchMath` | `launchDigest` (view), `DevLockTransferFailed` (`0x5f0c9684`) | the error; `launchDigest` over the new `p`. **Not vendored**: from the contracts build |
 | **`ArgusV6VestingVault`** | §1.3 in full | **new** |
 | `ArgusV6LineControl` | `launchesPaused`, `launchFee`, events | `DexFactoryKindCorrected` |
@@ -1235,6 +1250,30 @@ Command: `ARGUS_REPO=. KEEPER_REF=portal9/keeper-followup VIEM=$PWD/keeper/node_
 <path>/recompute-selectors.mjs` from a checkout of the repository (`VIEM` must be an absolute path: it is loaded with
 a dynamic `import`). Ruling DR-C-95 adds a gas figure, not a selector: nothing new to recompute.
 
+**Re-run 2026-10-19 (run C6), against the final contract build.** Source: `portal9/audit-final-1` at **`45f3f996`**,
+its finished build `contracts-portal9/out` (each `src/` file's keccak in the Portal artifact's metadata equals that
+commit's file; nothing built in this run). Every value was recomputed with **`cast sig`** (functions, errors) and
+**`cast sig-event`** (events) over the canonical signature read from the `out/` ABI, each function also checked
+against the artifact's `methodIdentifiers`; the historical "was" values and the vault salt from their text. Script:
+[`recompute-selectors-c6.py`](recompute-selectors-c6.py) (`OUT=<…>/contracts-portal9/out python3 …`), which
+supersedes `recompute-selectors.mjs` (its vendored ABIs predate AF-121, so its `Launched` row no longer holds).
+**Result: 60 checked, 0 not matching after this run's edits; one value changed, one added, one removed:**
+- `Launched` topic0 `0xbeab4017325c44f2a1b045bfaae7f7b9beb9852acc7ebbe0a1620cb79dc24a4c` →
+  **`0x9ad211c1348d630e40d203775284d9a4f7fb8a8fd5afc7395c3525bbcd210c73`** (AF-121; §1.1, §6.1, §7 X6);
+- new: `ContractLauncherWithoutWallet()` **`0x2be2bdbd`** (AF-101; §1.5, Appendix A.1);
+- removed: `BundleCrossedTheBond()` (AF-100), absent from every ABI of the build;
+- unchanged: `launch` `0x5c093a86`, `launchWithPermit` `0x4ec8cc7f`, `previewTerms` `0x78a639da`, `OpeningBuy`,
+  library `launchDigest` `0xcd922998` (and the tuple form `0xada931b5`), the vault's 14 calls and views, 3 events and
+  17 errors, the Portal's `BadDevLock`, `DevLockWithoutBuy`, `SafeCastOverflowedUintToInt`, `ZeroAddress`,
+  `DuplicateWiredAddress`, LaunchMath's `DevLockTransferFailed`, the desk's `IdentityLaunchNotTakeoverEligible`, and
+  every historical value.
+
+**The ABIs after run C6.** The vendored set at `e8faa2af` (`keeper/abi/p9/`) predates run A5's build: its Portal ABI
+has the old `Launched` and `BundleCrossedTheBond` and lacks `ContractLauncherWithoutWallet`, and its `PINS.json` pins
+the old topic0. Take every ABI from the build of the contracts commit that is deployed (today `45f3f996`), or from a
+keeper re-vendoring of that build once the keeper's sync has made one (not checked in this run); never from
+`e8faa2af`.
+
 ## 6. Checklist for Potato, and the OPEN items that touch the site
 
 ### 6.1 Checklist
@@ -1243,7 +1282,11 @@ Contracts and ABIs:
 - [ ] ABIs taken from the vendored set at `e8faa2af` (`keeper/abi/p9/`) or the contracts build at the deployed commit,
   not from PR #144 or this commit's stale `.anvil` files (§5).
 - [ ] Selectors pinned: `launch` `0x5c093a86`, `launchWithPermit` `0x4ec8cc7f`, `previewTerms` `0x78a639da` (§1.4).
-- [ ] `Launched` topic0 `0xbeab4017…4a4c`; vault `Locked` / `Released` / `SurplusSwept` topic0s (§1.1, §1.3).
+- [ ] `Launched` topic0 `0x9ad211c1348d630e40d203775284d9a4f7fb8a8fd5afc7395c3525bbcd210c73` (20 data words,
+  `launcher` last, unindexed; AF-121; was `0xbeab4017…4a4c`); vault `Locked` / `Released` / `SurplusSwept` topic0s
+  (§1.1, §1.3).
+- [ ] `ContractLauncherWithoutWallet()` (`0x2be2bdbd`) decoded with its message; `BundleCrossedTheBond` decoded and
+  shown nowhere (§1.5, Appendix A.1).
 - [ ] The event catalogue regenerated: executor `Locked`/`LockDeferred` out, vault events and
   `DexFactoryKindCorrected` in; DR-S-06's count recomputed (§1.8, §3.5).
 - [ ] Every address from `.line.<Name>` of the mainnet manifest, `VestingVault` and `LaunchMath` included (§5).
@@ -1490,7 +1533,7 @@ something the port must **not** inherit.
 | X3 | The manifest parser **requires `.lockVault`**; the deployment check reads `LaneExecutor.lockVault()`; the deployment identity hashes `lockVault=`; `Wired` is decoded with a `lockVault` field | The executor has no `lockVault` (lane removal); slot 7 is `vestingVault` (E18); the manifest has `.line.VestingVault`, and a manifest naming `lockVault` is refused (`docs/portal9/V5.md` §2.3). The `Wired` topic0 is the same (same types), but its field name changed | `ark-web/lib/portal9EventIndexer.ts:59`, `:87-88`; `ark-web/lib/portal9EventIndexStore.ts:48`; `ark-web/lib/portal9EventCatalog.ts:64` |
 | X4 | Catalogues and decodes the executor's `Locked(address,uint256,uint256,address)` and `LockDeferred`; the buybacks page shows "lane activity" from them | Both are deleted (§1.1). `Locked` now belongs to the vault, with a different signature (§1.3) | `ark-web/lib/portal9EventCatalog.ts:101-102`; `ark-web/lib/portal9ExecutorIndexer.ts:9`, `:12`, `:34`; `ark-web/app/portal9/buybacks/page.tsx:32` |
 | X5 | Reads `laneBudget(4)` ("Lock") on the token page. All five lanes are read in one `Promise.all`, so `laneBudget(4)` reverting (the new escrow's enum decode) fails the **whole** lane panel, not only the Lock row; the page's `allSettled` hides it | No fifth lane (`src/types/ArgusV6Types.sol:21-26`) | `ark-web/lib/portal9LaneBudgets.ts:4`, `:14-16`; `ark-web/app/portal9/token/[address]/page.tsx:55`, `:67` |
-| X6 | `Launched` and the escrow's `Bound` with `uint16[5]`: wrong topic0s | `Launched` `0xbeab4017…4a4c`; `Bound` changed too (`LANE_REMOVAL.md` §6) | `ark-web/lib/portal9EventCatalog.ts:61`, `:181`; `ark-web/lib/portal9Indexer.ts:6`; `ark-web/lib/portal9LaunchCompanions.ts:7` |
+| X6 | `Launched` and the escrow's `Bound` with `uint16[5]`: wrong topic0s | `Launched` `0x9ad211c1…210c73` since AF-121 (run C6; `uint16[4]` and `launcher` last; `0xbeab4017…4a4c` between the lane removal and AF-121); `Bound` changed too (`LANE_REMOVAL.md` §6) | `ark-web/lib/portal9EventCatalog.ts:61`, `:181`; `ark-web/lib/portal9Indexer.ts:6`; `ark-web/lib/portal9LaunchCompanions.ts:7` |
 | X7 | The catalogue is "106 pairs over 18 contracts" and has no vault, and no `DexFactoryKindCorrected` (its LineControl list); its test pins it to the ref's pre-lane-removal `contracts-portal9/src` | The vault's three events and `DexFactoryKindCorrected` are new; the count changes (§1.8, §3.5) | `ark-web/lib/portal9EventIndexer.ts:10`; `ark-web/lib/portal9EventCatalog.test.ts:21`; `ark-web/lib/portal9EventCatalog.ts:66-72` |
 | X8 | `PORTAL9_BOND_READ_HEADROOM = 660_000n` (the comment says reserve 60k); the Zap's sends use the same formula with no floor | 804,000 = 600,000 + 204,000 (**R2-C-2 ruled 2026-10-13, commit `b41aa913`**; §1.7). **Every Zap call, buys included,** additionally carries at least 2,300,000 gas (`PORTAL9_ZAP_MIN_GAS`, **DR-C-95 ruled 2026-10-13**, option D; buys 2026-10-14; §1.7) | `ark-web/lib/portal9Trade.ts:389-393`; the Zap's limit `ark-web/lib/portal9Zap.ts:455` |
 | X9 | The protocol-fee line is shown **only when the pool's live `protocolFee` ≠ 0**, with the pre-C9 text | Enabled on Arc since block 24,430,314, and settable on any pool at any time; M ruled a disclosure, final text D-1 (§4) | `ark-web/lib/portal9TradeCopy.ts:31-39`; `ark-web/app/portal9/token/[address]/TradeControls.tsx:244` |
