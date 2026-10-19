@@ -377,6 +377,31 @@ the map records no fix commit for most rows (question 6); the commits given are 
 
 ## Entries
 
+### 2026-10-19 (am) — the P9 audit final changes, run A5: audit round 3 (`R3`)
+
+Source: M's run-A5 brief; `R3` (Andrew's heavy pass, round 3) and M's rulings on it, every R3 recommendation taken
+(2026-10-19); rows AF-100…AF-119 of [`P9_AUDIT_FINAL_CHANGES.md`](P9_AUDIT_FINAL_CHANGES.md) §4.10. Branch
+`portal9/audit-final-1`, after `5a2a0f3c`; not pushed; the tag `portal9-audit-2026-10-14` not moved, no new tag (A6).
+**`src/` changed** (the no-`src/` rule ends for AF-100…AF-103 only). Commits: `62d6ba50` (§4.10 rows), `c3981e95` (AF-100), `be84bdbb` (AF-101), `d30d1d1e` (AF-102), `bf45a47a`
+  (AF-103), `b3982be3` (AF-104), `29089c6a` (AF-105), `546ff088` (AF-106), `d82c841c` and `52a045c9` (AF-107),
+  `13155653` (AF-108), `2de0473c` and `be43191b` (AF-109), `250cf1fb` (AF-110), `686712d9` (AF-111), `6c748904`
+  (AF-112), `f906ad04` (spec v2.32), `479635e7` (register), `9cd176d0` (hand-off docs), and this records commit
+  (the §4.10 statuses, §1, `AUDIT_TEST_INDEX.md` §27, `AUDIT_CHANGELOG.md` (am), this log).
+- **Contracts:** J10 (DL25) the opening buy may cross the bond (`BundleCrossedTheBond` removed; the latch, measured:
+  the next block's first public swap); J11 (DL26) a contract launcher's WALLET launch names `payout.wallet` as creator
+  of record and `_predict`'s key (`ContractLauncherWithoutWallet` for a zero wallet or a SPLIT; IDENTITY unchanged);
+  a rejected takeover's fee goes to the router; the Zap's amount error. Spec v2.32 §0.24; register DR-C-101…DR-C-105.
+- **Accepted, no code:** dust sells in second 0 (R-HOOK-5, DR-C-104), measured.
+- **Findings' statuses are unchanged here.** No master-table row moves; the external audit (AF-48) reviews the new
+  `src/` changes with the rest.
+- **Deploy tooling:** dRPC retired (DR-OPS-41); the `stdjson` job's `AUDIT`; `canary-trade-usdc --simulate` as the
+  deploy-day dry run; the freshness extension after bundle 1 (DR-D-48); §6.3's script bounded.
+- **Not run:** `make ci`, the fork suites and AF-110's rehearsal-fork test (no `ARC_RPC_URL`); the new forge mutants
+  (listed, valid). The `.anvil` rehearsal set predates the new bytecode (the next rehearsal regenerates it).
+- **Checks at the end of the run:** `make test` 70 suites, 679 / 679; `check-reqs --strict` PASS (31 / 31 amended);
+  `make audit-index` 817 rows, 0 misses; `make pytests` 322 / 61 / 6 / 18; `make mutate-check` 456 valid; pymutate 229
+  valid. New index rows: `AUDIT_TEST_INDEX.md` §27 (19); four rows renamed (AF-100).
+
 ### 2026-10-17 (al-4) — the P9 audit final changes, run A4: the last AF-86 fixes and the keeper / site records
 
 Source: M's run-A4 brief; rows AF-86 (16)…(19), (K-B4), (K-B5), (S-C3), (S-C4) and §3.2 row 12 of

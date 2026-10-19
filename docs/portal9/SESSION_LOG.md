@@ -1523,3 +1523,62 @@ _Copied verbatim by run A2 (2026-10-17) from the keeper branch's history: `git s
 - **Checks (final):** `make session-log` ok; `tools/check-reqs --strict` PASS (119 / 119; 28 / 28 amended dated);
   `make audit-index` 798 rows, 0 misses; `make pytests` deploy-config 306, eventscan 61, crank replay 6, check-reqs 18;
   `make mutate-check` 40 lists, 450 mutants, all valid; `pymutate --check` 9 lists, 229 mutants, all valid.
+
+## 2026-10-19 (am) — P9 audit final, run A5: audit round 3 (R3): contracts, tooling, spec v2.32
+
+- **Branch:** `portal9/audit-final-1`, from `5a2a0f3c` (run A4's records); `git status` clean at the start; not
+  pushed. The tag `portal9-audit-2026-10-14` (`e1fac943`) is not moved and no new tag is made (run A6's). Untouched:
+  the root `SESSION_LOG.md`.
+- **Brief:** M's run-A5 brief: `R3` (Andrew's heavy pass, round 3, 2026-10-17 / 18) and M's rulings on it (J10, J11
+  2026-10-17; the takeover fee, the dust sells, the Zap legs 2026-10-18; dRPC retired 2026-10-16); M confirmed every R3
+  recommendation on 2026-10-19. **The no-`src/` rule ends for AF-100…AF-103 only.** `R3`'s page is not in the repo.
+- **M's answer in this session (2026-10-19), J11's modes:** a contract launcher's WALLET launch names `payout.wallet`;
+  a SPLIT is refused (no single recipient); an IDENTITY launch (the directed-launch rule) keeps the launcher.
+- **Commits:** `62d6ba50` (§4.10 rows), `c3981e95` (AF-100), `be84bdbb` (AF-101), `d30d1d1e` (AF-102), `bf45a47a`
+  (AF-103), `b3982be3` (AF-104), `29089c6a` (AF-105), `546ff088` (AF-106), `d82c841c` and `52a045c9` (AF-107),
+  `13155653` (AF-108), `2de0473c` and `be43191b` (AF-109), `250cf1fb` (AF-110), `686712d9` (AF-111), `6c748904`
+  (AF-112), `f906ad04` (spec v2.32), `479635e7` (register), `9cd176d0` (hand-off docs), and this records commit
+  (the §4.10 statuses, §1, `AUDIT_TEST_INDEX.md` §27, `AUDIT_CHANGELOG.md` (am), this log)
+- **J10 latch, measured** (`test_J10_openingBuyPastTheBondLatchesOnTheNextBlocksFirstPublicSwap`, a priced 18-decimal
+  quote and USDC): the launch never latches; a public buy later in the launch block does not latch (the latch compares
+  the block-opening tick, and the launch block opened at the start tick); the next block's first public-class swap
+  (here a small sell) latches, `Bonded` at that block's opening tick.
+- **Dust sells (AF-104), measured:** in second 0 at 1%/1% on USDC, sells of gross 2, 5, 10, 21, 43, 87 base units paid
+  tax 1 plus surcharge 1, 4, 9, 20, 42, 85: their whole gross; a zero-gross sell reverts.
+- **Build (16 GB machine, Foundry 1.7.1):** incremental `forge build -D warnings` after the `src/` edits: 113 files,
+  23 min 44 s, **peak resident 9.19 GB** (`/usr/bin/time -l`: maximum resident set 9,193,259,008 bytes), swap grew to
+  about 16 GB, default threads (no `--threads 1` needed); it compiled, then lint stopped it on two `bytes4(err)` casts in
+  the new Zap test (annotated); the rebuild (2 files) passed in 42 s. `make test`: 230 s, peak resident 2.9 GB.
+- **Sizes** (`forge build --sizes`; gate 24,000): Portal 21,208 (margin 2,792; 3,368 to EIP-170; hand-off 21,234),
+  PartsFactory 22,930 (1,070; 1,646), TakeoverDesk 9,856 (14,144), Zap 7,891 (16,109), VestingVault 5,460; `make sizes`
+  OK. Predictions recomputed (deploy-scripts report §10): seven line contracts (CreatorRegistry, HookFactory,
+  LaneExecutor, LaunchMath, PartsFactory, TakeoverDesk, Zap) and the Portal move. The committed `.anvil` rehearsal set
+  is **not** regenerated (its canary bundles need a fork; a partial regeneration fails `verify_batch`).
+- **Checks (final):** `forge build -D warnings` ok; `make test` **70 suites, 679 tests, 0 failed** (the full-line
+  invariants at the default profile included; the desk's new `invariant_R_CTO_5_routerOwedApprovedAndRejectedFees`
+  256 × 500, 0 reverts); `make sizes` ok; `make pytests` deploy-config 322, eventscan 61, crank replay 6, check-reqs
+  18; `tools/check-reqs --strict` PASS (119 / 119; 31 / 31 amended dated); `make audit-index` 817 rows, 0 misses;
+  `make mutate-check` 40 lists, 456 mutants, all valid; `pymutate --check` 229 valid (AB9 re-anchored, killed alone);
+  `make session-log` ok.
+- **Not run:** `make ci` and the fork suites (no `ARC_RPC_URL`); AF-110's rehearsal-fork test (skipped: Andrew's
+  round 4); forge mutation runs of the new mutants (P21b…P21e, D6b, D6c, Z-AF103; listed and valid, not run: each
+  needs a via-IR rebuild); the canary `.anvil` bundles (they read a deployed line: a rehearsal fork).
+- **Found, not fixed (for M and the external audit):**
+  1. **AF-101 opens a salt-squatting front-run.** The creator is no longer always the caller, and the predicted
+     token, escrow, locker and hook are keyed on it. Anyone can launch from a contract with a victim's wallet as
+     `payout.wallet` and the victim's salts, name and symbol (seen in the mempool, or announced), at the victim's
+     predicted addresses with the attacker's taxes, allocation, snipe list and opening buy. The victim's own launch then
+     reverts `TokenSaltUsed`. The attacker pays the launch, and the victim is payee and creator of record. A fix would key
+     the CREATE2 salts on the caller as well (a `src/` change and a new ruling).
+  2. **Site run C5's AF-119 (a) says such a launch "may show as bonded from its first block".** Measured here: never
+     within the launch block; the first public swap of the next block latches. Run C6 should take the measured wording.
+  3. **Row numbering:** the brief names the keeper and site rows AF-113…AF-118; the branches use AF-113…AF-116 (keeper
+     B6) and AF-117…AF-119 (site C5). §4.10 records the branches' numbers.
+  4. **LaunchMath's address moves with the Portal interface** (its metadata hash covers `IArgusV6Portal.sol`): any
+     interface edit moves the library and the four line contracts that name it. Worth stating for the auditors.
+  5. **`cast estimate` takes no state overrides** (Foundry 1.7.1), so AF-109's basket mint is an `eth_call` under
+     overridden allowances, not an estimate, and a token whose allowance is not a plain mapping (possibly Arc USDC's
+     precompile-backed view) prints `SKIPPED`. Check on deploy day which constituents skip.
+  6. **The committed `.anvil` rehearsal set predates AF-100…AF-103** until the next full rehearsal regenerates it.
+  7. **J11 and smart-account users:** a contract wallet (a Safe, a 4337 or EIP-7702 account) can no longer make a SPLIT
+     launch with plain `launch` (only through `launchWithPermit` as the signer, or WALLET mode).
