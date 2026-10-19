@@ -469,6 +469,86 @@ check ran in `npm test` on trees staged from each Dockerfile (passes; fails, nam
 6. A webhook on a loopback IP literal passes validation on any host, as the tests need; in production it fails every
    delivery, which G-7 reports after `DELIVERY_FAILING_MS`.
 
+## Run B7 (2026-10-19)
+
+The keeper synced to the final Portal 9 contract build (P9 audit final changes, phase 2), on
+`portal9/audit-final-1-keeper`, from `765185f3`. Commits prefixed `Keeper audit-final (run B7)`, one per item; not
+pushed. Same rules as runs B to B6: keeper only, no RPC or network call, no RPC URL on any command line, bond refresh
+stays **OFF**, synthetic addresses only, Node 24 (24.21.0). The root `SESSION_LOG.md` is untouched.
+
+**Contracts vendored:** `~/argus/p9-af-contracts`, `portal9/audit-final-1` at
+**`45f3f996070da561dccc3e6bba324cb7a66d2c42`**, its finished build `contracts-portal9/out` (run A5c, Foundry 1.7.1;
+not rebuilt here). Read first: the deploy-scripts report §12, spec v2.32 §0.24 and R-POR-9, `P9_AUDIT_FINAL_CHANGES.md`
+§4.10 (AF-100 to AF-122). Every first-party compiler input matched its keccak256 (no stale artifact). Re-run under
+Node 24 after the commits: byte-identical.
+
+**PINS diff** (`PINS.json`, functions and events; still 486 pins). Changed: none (a changed signature is a remove plus
+an add). Removed: `ArgusV6Portal` `Launched(address,address,address,bytes32,address,address,address,uint256,uint8,
+bytes32,bytes32,uint16,uint16,uint16[4],uint16,int24,int24,uint256,uint256)` `0xbeab4017…dc24a4c`. Added:
+`ArgusV6Portal` `Launched(…,uint256,uint256,address)` **`0x9ad211c1348d630e40d203775284d9a4f7fb8a8fd5afc7395c3525bbcd210c73`**
+(AF-121). Outside `PINS.json` (errors and names): `BundleCrossedTheBond()` removed (AF-100);
+`ContractLauncherWithoutWallet()` added (AF-101); `hookInitCodeHash`, `predictEscrow`, `predictToken` name their first
+argument `launcher` (was `creator`; AF-120; same selectors). Only `ArgusV6Portal.json` changed; the other eleven ABIs
+are byte-identical (the TakeoverDesk's AF-102 is behaviour only). `SOURCES.json`: the commit and the moved source
+hashes.
+
+| Item | Commit | Change |
+|---|---|---|
+| 1 | `d0c40dff` | `scripts/vendor-p9.ts` takes the source commit as a **required third argument** (no default; `rev-parse --verify <rev>^{commit}`); the hard-coded `e8faa2af` is gone. `abi/p9/*.json`, `PINS.json`, `SOURCES.json` regenerated; the commit and topic0 pins in `p9.test.ts` / `lane-removal.test.ts`. (Alone, this commit fails the old 19-word launch vector in `p9.test.ts` by design: the strict decoder refuses it; 2a replaces it.) |
+| 2a (AF-121) | `3575536b` | `P9Reader.decodeLaunch` returns `LaunchedArgs` (creator and launcher side by side), strict 20-word decode, refuses the old shape and a zero launcher. Tests: the literal vector is 20 words (creator from topic 2, launcher from the last word, the first 19 at their old offsets) in `p9.test.ts`; topic0 in `lane-removal.test.ts`; a full round-trip in `vault-delta.test.ts`. `soak/contracts/SoakMocks.sol`: `Launched` and its emit carry `launcher` (msg.sender); `soak/artifacts/SoakMocks.json` rebuilt with `node soak/build-mocks.ts` (`--check` passes, fidelity clean); soak `LaunchInfo` records `creator` and `launcher`. Row B above: vendored at `45f3f996`. |
+| 2b (J11, AF-101, AF-120) | `3676926f` | `scripts/rehearse-p9.ts` `checkLaunchedBy`: every canary's `Launched.launcher` must be the Safe (one log per token); `creatorOfRecord == Safe` alone proved nothing about who launched. The report records `launcher` beside `creator`. Comments at the two creator-of-record reads. The uses are listed below. |
+| 2c (J10, AF-100) | `8a17c08e` | No error map, alert or test named `BundleCrossedTheBond` (revert names come from the ABIs, which lost it in item 1). No keeper check reads the bond from the tick: the bond-refresh duty asks the hook's `bonded()`. New test: a launch-block buy past the bond with `bonded()` false is still unbonded (refreshed within the band); `bonded()` true (the next block's first public swap) stops it. |
+| 2d (AF-101) | `3e802f65` | `ContractLauncherWithoutWallet()` decodes from the vendored Portal ABI; `revertName` and the `reverted:<token>:<group>` payload say `ContractLauncherWithoutWallet()`. Test in `vault-delta.test.ts` (and `BundleCrossedTheBond()` decodes from no line ABI). |
+| 2e (AF-102) | `12285ce3` | The keeper never modelled a refund: it expires lapsed PENDING applications and plans `withdrawRouterFees` whenever the live `routerFeesOwed` is non-zero, proved by `RouterFeesWithdrawn` with no expected amount, so a rejection's fee just makes the crank's amount larger. Nothing expected the fee back on REJECTED. New `test/audit-final-b7.test.ts`. Soak mock fix: `SoakDesk.expire` set status 3 (REJECTED in `IArgusV6TakeoverDesk.Status`); now 4 (EXPIRED); artifact rebuilt. |
+| 2f | — | Nothing else: the PINS diff is `Launched` only, and the keeper calls none of the renamed prediction views. |
+| 3 #2 (B6 #2) | `891f3809` | **Migration 021**: `p9_groups.hold_block`, the block a crank group's hold was decided at (nullable). `P9Store.schedule` takes it (every caller passes its planning or receipt block); `P9Module.receipt` ignores a crank receipt, skipped or EXECUTED, whose block is below the stored hold's block (no reschedule, no state read). Same block or newer applies; a pre-021 hold (NULL) is not compared. Test in `audit-final-b7.test.ts`; the migration-count pins move 20 → 21. |
+| 3 #3 (B6 #3) | `ffbfa863` | `raiseAlert` stores `alertPayloadJson(payload)`: the logger's rules (new export `redactFields`: `Secret` values, secret-named fields, every registered secret value: RPC URLs, their query values and path segments, the webhook token) plus every URL reduced to scheme and host (`safeUrl`), registered or not. The log line is the stored payload; the identity-burst recompute writes through it too. Test: a payload with a registered RPC URL and its key, an unregistered URL, `privateKey` / `apiKey` / `authorization` / `Secret` fields and a bot token is stored and logged redacted. |
+| — | (this record) | This section. |
+
+**Creator vs launcher, every P9 use.** *Launcher* (the address key, who launched): `P9Reader.decodeLaunch`'s
+`launcher`; `rehearse-p9.ts` `checkLaunchedBy` and the report's `launcher`; soak `LaunchInfo.launcher` and the mock's
+`Launched`. The keeper predicts no address and derives no salt (it never calls `predictToken` / `predictEscrow` /
+`predictLocker` / `hookInitCodeHash`), so nothing else keys on the launcher. *Creator of record* (ownership, payouts,
+the CreatorRegistry): `P9Planner.assertWallets` (R-CR-7: `creatorOfRecord` and `payeesOf`); `P9Planner.creators`
+(`claimCreatorLeg` per payee); `events.ts` `CreatorClaimed` proof (`byCreatorOfRecord` must be false); `receipts.ts`
+`claimCreator*` overload checks; `status.ts` `creatorAccrued` / `creatorDrawn`; `monitor.ts` CTO snapshot
+(`creatorOfRecord`, `payeesOf`, `identityKeyOf`, `lastActive`) and `payeesOf` for the activity read; `follower.ts`
+(CreatorRegistry events); `isolation.ts` and the R-CR-7 notes; `rehearse-p9.ts` `creatorOfRecord == Safe`; the
+decoded `creator`. (The `creator` columns of `launches` / cutover / P8 are Portal 6/7/8, not P9.)
+
+**No new config keys or environment variables.** New: migration `021.sql` (applied on the next start of any
+process that opens the store), `test/audit-final-b7.test.ts`, the exports `LaunchedArgs`, `checkLaunchedBy`,
+`P9Store.holdBlock`, `alertPayloadJson`, `redactFields`. No new alert keys. `scripts/vendor-p9.ts` now needs the
+commit argument.
+
+**Checks (local; hosted CI still blocked, AF-28).** At `ffbfa863`, macOS, Node 24.21.0
+(`/opt/homebrew/opt/node@24`): `npm run typecheck` clean; `npm test` **736 tests, 735 pass, 0 fail, 1 skipped** (the
+real-snapshot import, as before), 88 s (run B6: 728, 727 pass, 1 skipped); `npm run test:a6` 1/1 (241 s);
+`handoff-check` on the CI `image` job's synthetic fixture, run without Docker (paths outside `/config`, the RPC URL in
+a script's environment, never on a command line): full mode SEND=0 exit 0 with the expected line, SEND=1 refused,
+`--pre-deploy` exit 0 (the three P9 conditions deferred), `--post-deploy` exit 0 (all five `ok`);
+`node soak/build-mocks.ts --check` matches; `soak/lib/fidelity.ts` no mismatches. **`deploy/image-test.sh`: not run:
+no Docker** (the daemon is not running on this Mac).
+
+**Found, not fixed (for M).**
+1. The P9 registry (`p9_launches`) is filled from the Portal's `launches(token)` record, which carries neither the
+   creator nor the launcher, so no keeper store records either for a P9 launch; "launcher next to creator" is in the
+   decoded event, the soak's `LaunchInfo` and the rehearsal report. Storing both would need a `Launched` log scan in
+   discovery (and reorg handling for it).
+2. `rehearse-p9.ts` now requires a `Launched` log per launch with the new topic0, so it fails against the committed
+   `.anvil` rehearsal set, which predates the run A5 / A5b / A5c builds (deploy-scripts report §10, §12); the next
+   full rehearsal (run A6) regenerates it.
+3. The bond-refresh duty skips an unbonded launch whose reference tick is past the bond by more than
+   `BOND_NEAR_TICKS` (its band is symmetric). Unchanged by J10, but J10 makes that state reachable in the launch block
+   itself; the latch then prices on the stored bond price. The duty stays OFF.
+4. 3 #2 also ignores an older **EXECUTED** receipt (not only a skipped one): it is older evidence than a hold decided
+   from fresher views. A same-block receipt still applies.
+5. 3 #3 reduces URLs in alert payloads only. Log lines keep the logger's rules (registered values, names, `Secret`),
+   so an unregistered URL with a key in its path can still reach a log line. Alert rows stored before `ffbfa863` are
+   not rewritten.
+6. This Mac's default `node` is 26.10.0, outside `engines` (`>=24.11.0 <25`); every recorded figure above is from Node
+   24.21.0.
+
 ## Potato checklist (2026-10-06h)
 
 > **Cutover from the old keeper: [`docs/CUTOVER_RUNBOOK.md`](docs/CUTOVER_RUNBOOK.md)** (2026-10-07). It starts
