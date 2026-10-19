@@ -232,7 +232,7 @@ contract SoakDesk {
     function expire(uint256 appId) external {
         App storage a = apps[appId];
         if (a.status != 1) { noops += 1; return; }
-        a.status = 3; settled += 1;
+        a.status = 4; settled += 1; // EXPIRED (IArgusV6TakeoverDesk.Status: 3 is REJECTED)
         uint256[] storage ids = open[a.token];
         for (uint256 i = 0; i < ids.length; i++) if (ids[i] == appId) { ids[i] = ids[ids.length - 1]; ids.pop(); break; }
         emit Expired(appId);
