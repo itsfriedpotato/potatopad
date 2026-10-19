@@ -2,7 +2,7 @@
  * The public RPC serves reads. Every mutating request asserts loopback +31337.
  * AF-26b (a): the fork endpoint comes from KEEPER_RPC_URLS, never this script's argv. AF-86 (run B4): anvil 1.7.1 takes
  * no fork URL from the environment, so anvil gets exactly one --fork-url, the first bare official Arc endpoint
- * (https://rpc.mainnet.arc.io or https://rpc.drpc.mainnet.arc.io, nothing that can hold a key); a paid or keyed URL
+ * (https://rpc.mainnet.arc.io, nothing that can hold a key; AF-114: the drpc host is retired); a paid or keyed URL
  * never reaches anvil's argv, and the script refuses when KEEPER_RPC_URLS has no bare official endpoint. */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { scrub } from '../src/core/log/index.ts';
@@ -20,7 +20,7 @@ import { readLaunchPrice } from '../src/modules/p6p7/price.ts';
 const forkUrls = scriptRpcUrls(process.argv.slice(2), process.env);
 const forkUrl = forkUrls.filter(isBareOfficialRpcUrl)[0];
 if (!forkUrl) {
-    console.error('refused (AF-86): KEEPER_RPC_URLS has no bare official Arc endpoint (https://rpc.mainnet.arc.io or https://rpc.drpc.mainnet.arc.io); anvil is given only one of those, never a paid or keyed URL');
+    console.error('refused (AF-86): KEEPER_RPC_URLS has no bare official Arc endpoint (https://rpc.mainnet.arc.io); anvil is given only that, never a paid or keyed URL');
     process.exit(1);
 }
 const f = JSON.parse(gunzipSync(readFileSync('test/fixtures/census-2026-10-06.json.gz')).toString());

@@ -293,8 +293,9 @@ export function registerUrlSecrets(urls: readonly string[]): void {
   }
 }
 
-/** Arc's official RPC hosts (spec v2.30 §0.21 item 2c), the deploy tooling's OFFICIAL_ENDPOINTS (AF-13). */
-export const OFFICIAL_ARC_RPC_HOSTS = ["rpc.mainnet.arc.io", "rpc.drpc.mainnet.arc.io"] as const;
+/** Arc's official RPC hosts (spec v2.30 §0.21 item 2c), the deploy tooling's OFFICIAL_ENDPOINTS (AF-13). AF-114 (R3):
+ * rpc.drpc.mainnet.arc.io is retired (M, 2026-10-16), so rpc.mainnet.arc.io is the only one. */
+export const OFFICIAL_ARC_RPC_HOSTS = ["rpc.mainnet.arc.io"] as const;
 
 /** AF-26c (b): an official Arc endpoint with nothing that could hold a key: no port, user, path, query or fragment. */
 export function isBareOfficialRpcUrl(url: string): boolean {

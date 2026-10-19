@@ -78,10 +78,10 @@ scrubbed of every URL and its token-bearing parts (AF-26); a bare official endpo
 e.g. endpoint[1] https://rpc.mainnet.arc.io (AF-26c).
 
 Environment:
-  KEEPER_RPC_URLS  required: the paid node first, then the official Arc endpoints (https://rpc.mainnet.arc.io,
-                   https://rpc.drpc.mainnet.arc.io; spec v2.30 §0.21 item 2c). On Railway it is already set.
+  KEEPER_RPC_URLS  required: the paid node first, then the official Arc endpoint (https://rpc.mainnet.arc.io;
+                   spec v2.30 §0.21 item 2c; the drpc endpoint is retired, AF-114). On Railway it is already set.
   KEEPER_OPERATIONS_FILE  optional; its rpc.paidNodeHosts are the paid-node hosts allowed (AF-26b). Every
-                   KEEPER_RPC_URLS host must be rpc.mainnet.arc.io, rpc.drpc.mainnet.arc.io, one of those, or a
+                   KEEPER_RPC_URLS host must be rpc.mainnet.arc.io, one of those, or a
                    loopback IP literal, or the script refuses before any request (AF-26c).
   SAMPLES          rounds per endpoint (default 12)
   SPACING_MS       milliseconds between rounds (default 5000)

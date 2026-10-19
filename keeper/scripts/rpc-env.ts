@@ -20,7 +20,7 @@ export function scriptRpcUrls(argv: readonly string[], env: NodeJS.ProcessEnv): 
  */
 export function allowedRpcUrls(env: NodeJS.ProcessEnv): string[] {
   const urls = (env["KEEPER_RPC_URLS"] ?? "").split(/[\s,]+/).filter(Boolean);
-  if (!urls.length) throw Error("KEEPER_RPC_URLS is required (https://rpc.mainnet.arc.io, https://rpc.drpc.mainnet.arc.io, and the paid node; it is never printed)");
+  if (!urls.length) throw Error("KEEPER_RPC_URLS is required (https://rpc.mainnet.arc.io and the paid node; it is never printed)");
   const paid = env["KEEPER_OPERATIONS_FILE"] ? operationsConfig(env["KEEPER_OPERATIONS_FILE"]).rpc?.paidNodeHosts ?? [] : [];
   const problems = rpcHostProblems(urls, paid);
   // AF-86 (run B4): https only; plain http only to a loopback IP literal (a local anvil). Index and host, never the URL.

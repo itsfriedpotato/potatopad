@@ -186,20 +186,20 @@ test('AF-25: cutover-compare preflight reads the store read-only and exits 0 onl
 
 // ---------------------------------------------------------------- AF-26
 
-const OFFICIAL = new Set(['rpc.mainnet.arc.io', 'rpc.drpc.mainnet.arc.io']); // spec v2.30 §0.21 item 2c
+const OFFICIAL = new Set(['rpc.mainnet.arc.io']); // spec v2.30 §0.21 item 2c; AF-114 (R3): drpc retired
 test('AF-26: keeper.env.example, probe.ts and finality-probe.ts name official Arc endpoints only', () => {
     for (const f of ['config/keeper.env.example', 'scripts/probe.ts', 'scripts/finality-probe.ts']) {
         const text = readFileSync(join(root, f), 'utf8');
-        assert.doesNotMatch(text, /thirdweb|arc-scan|arc\.drpc\.org/, f);
+        assert.doesNotMatch(text, /thirdweb|arc-scan|arc\.drpc\.org|https?:\/\/rpc\.drpc\.mainnet/, f);
         for (const [, host] of text.matchAll(/https?:\/\/([a-z0-9.-]+\.[a-z]{2,})/gi))
             if (!['api.telegram.org', 'discord.com'].includes(host!)) assert.ok(OFFICIAL.has(host!.toLowerCase()), `${f}: ${host} is not an official Arc endpoint`);
     }
     const example = readFileSync(join(root, 'config/keeper.env.example'), 'utf8');
-    assert.equal(/^KEEPER_RPC_URLS=(.*)$/m.exec(example)![1], 'https://rpc.mainnet.arc.io,https://rpc.drpc.mainnet.arc.io');
+    assert.equal(/^KEEPER_RPC_URLS=(.*)$/m.exec(example)![1], 'https://rpc.mainnet.arc.io');
 });
 
 test('AF-26: the probes read endpoints from KEEPER_RPC_URLS only and refuse a URL on the command line', () => {
-    const env = { KEEPER_RPC_URLS: 'https://rpc.mainnet.arc.io,https://rpc.drpc.mainnet.arc.io' };
+    const env = { KEEPER_RPC_URLS: 'https://rpc.mainnet.arc.io,http://127.0.0.1:8545' };
     assert.deepEqual(probeArgs(['--blocks', '100'], env), { urls: env.KEEPER_RPC_URLS.split(','), blocks: 100 });
     assert.throws(() => probeArgs(['https://rpc.mainnet.arc.io'], env), /never from the command line/);
     assert.throws(() => probeArgs(['--blocks', 'x'], env), /never from the command line/);

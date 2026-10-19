@@ -10,7 +10,7 @@
  * are at least `launchCount()` read before the walk (a launch during the walk only adds). Each phase reads at the head
  * it records (Arc nodes keep little history, so one old pinned block is not served for minutes of reads).
  * protocolFee = slot0 bits 184..207 (v4 Slot0: sqrtPriceX96 160 | tick 24 | protocolFee 24 | lpFee 24).
- * Only the two official endpoints are used (spec §0.21 item 2c); a URL is never printed, only its host.
+ * Only the official endpoint is used (spec §0.21 item 2c; AF-114 retired the drpc one); a URL is never printed, only its host.
  */
 import { writeFileSync } from 'node:fs';
 import { decodeFunctionResult, encodeAbiParameters, encodeFunctionData, keccak256, parseAbi, parseAbiParameters } from 'viem';
@@ -26,7 +26,8 @@ export const HELP = `Usage:
 Read-only. Reads the Uniswap v4 protocol fee of every Portal 8 pool on Arc (official RPCs, eth_call only) and prints
 one JSON report: the pools with a nonzero fee (both directions, in pips; 1,000 = 0.1%) and the count at zero.`;
 
-export const OFFICIAL_RPCS = ['https://rpc.mainnet.arc.io', 'https://rpc.drpc.mainnet.arc.io'] as const;
+// AF-114 (R3): rpc.drpc.mainnet.arc.io is retired (M, 2026-10-16).
+export const OFFICIAL_RPCS = ['https://rpc.mainnet.arc.io'] as const;
 export const PORTAL8: Address = '0xeed7559b8a6abf64427dc41cb5cc6400109c5d93';
 export const POOL_MANAGER: Address = '0x8366a39cc670b4001a1121b8f6a443a643e40951';
 export const POSITION_MANAGER: Address = '0x6049c9a0e26405c0985f9e3685c87d0ae917f82b';

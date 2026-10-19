@@ -75,7 +75,7 @@ Environment:
   KEEPER_RPC_URLS  required for shadow; as the service has it (needs historical state: eth_getTransactionCount
                    and eth_getBlockByNumber at past blocks)
   KEEPER_OPERATIONS_FILE  optional; its rpc.paidNodeHosts are the paid-node hosts allowed (AF-26b). Every
-                   KEEPER_RPC_URLS host must be rpc.mainnet.arc.io, rpc.drpc.mainnet.arc.io, one of those, or a
+                   KEEPER_RPC_URLS host must be rpc.mainnet.arc.io, one of those, or a
                    loopback IP literal, or shadow refuses before any request (AF-26c).
   KEEPER_CHAIN_ID  optional, default 5042
 

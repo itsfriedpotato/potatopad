@@ -46,12 +46,12 @@ the document is scrubbed of every URL; a bare official endpoint appears as itsel
 https://rpc.mainnet.arc.io (AF-26c). Writes no file itself. A URL on the command line is refused.
 
 Environment:
-  KEEPER_RPC_URLS  required, comma or space separated: the paid node first, then the official Arc endpoints
-                   (https://rpc.mainnet.arc.io, https://rpc.drpc.mainnet.arc.io; spec v2.30 §0.21 item 2c).
+  KEEPER_RPC_URLS  required, comma or space separated: the paid node first, then the official Arc endpoint
+                   (https://rpc.mainnet.arc.io; spec v2.30 §0.21 item 2c; the drpc endpoint is retired, AF-114).
                    On Railway it is already set (QuickNode first), so probes[0] is QuickNode and no token
                    is typed.
   KEEPER_OPERATIONS_FILE  optional; its rpc.paidNodeHosts are the paid-node hosts allowed (AF-26b). Every
-                   KEEPER_RPC_URLS host must be rpc.mainnet.arc.io, rpc.drpc.mainnet.arc.io, one of those, or a
+                   KEEPER_RPC_URLS host must be rpc.mainnet.arc.io, one of those, or a
                    loopback IP literal, or the script refuses before any request (AF-26c).
 
 Read probes[0]: outcome "active", chainId 5042, caps.simulate "supported" (HANDOFF step 2 table).

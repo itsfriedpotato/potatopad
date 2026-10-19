@@ -103,3 +103,26 @@ test('AF-113 (R3): the CI image job builds both Dockerfiles and runs the image t
     assert.match(ci, /run: keeper\/deploy\/image-test\.sh "\$IMAGE" "\$IMAGE_PLAIN"/);
     assert.ok(!/for s in handoff-check lane-resume/.test(ci), 'the hardcoded --help loop is replaced');
 });
+
+// ---------------------------------------------------------------- AF-114 (R3): the drpc endpoint is retired
+
+test('AF-114 (R3): rpc.drpc.mainnet.arc.io is off the allowlist and named by no help text, example or script default', async () => {
+    const { OFFICIAL_ARC_RPC_HOSTS, rpcHostProblems, isBareOfficialRpcUrl } = await import('../src/core/config/index.ts');
+    const { allowedRpcUrls } = await import('../scripts/rpc-env.ts');
+    const { OFFICIAL_RPCS } = await import('../scripts/p8-protocol-fees.ts');
+    assert.deepEqual([...OFFICIAL_ARC_RPC_HOSTS], ['rpc.mainnet.arc.io']);
+    assert.deepEqual([...OFFICIAL_RPCS], ['https://rpc.mainnet.arc.io']);
+    const DRPC = 'https://rpc.drpc.mainnet.arc.io';
+    assert.match(rpcHostProblems([DRPC])[0]!, /endpoint\[0\]: host rpc\.drpc\.mainnet\.arc\.io is not an official Arc host \(rpc\.mainnet\.arc\.io\)/);
+    assert.equal(isBareOfficialRpcUrl(DRPC), false, 'so it is registered as a secret like any other URL');
+    assert.throws(() => allowedRpcUrls({ KEEPER_RPC_URLS: `https://rpc.mainnet.arc.io,${DRPC}` }), /endpoint\[1\]: host rpc\.drpc\.mainnet\.arc\.io/);
+    // The allowlist is rpc.mainnet.arc.io, rpc.paidNodeHosts and loopback IP literals; nothing else names drpc as usable.
+    assert.deepEqual(rpcHostProblems(['https://rpc.mainnet.arc.io', 'https://paid-node.example.com/v1/K', 'http://127.0.0.1:8545'], ['paid-node.example.com']), []);
+    for (const f of ['src/core/config/index.ts', 'config/keeper.env.example', 'scripts/p8-protocol-fees.ts', 'scripts/probe.ts', 'scripts/finality-probe.ts',
+        'scripts/cutover-compare.ts', 'scripts/rpc-env.ts', 'scripts/gk4-fork.ts', 'docs/GK-5_OPERATIONS.md'])
+        assert.doesNotMatch(readFileSync(join(root, f), 'utf8'), /https:\/\/rpc\.drpc\.mainnet\.arc\.io|rpc\.drpc\.mainnet\.arc\.io(?!.{0,40}retired)/s, f);
+    for (const s of ['probe', 'finality-probe', 'cutover-compare']) {
+        const { HELP } = await import(`../scripts/${s}.ts`) as { HELP: string };
+        assert.ok(!HELP.includes('https://rpc.drpc'), s);
+    }
+});

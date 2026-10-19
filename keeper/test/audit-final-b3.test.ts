@@ -17,7 +17,7 @@ import { shadow } from '../scripts/cutover-compare.ts';
 import { allowedRpcUrls } from '../scripts/rpc-env.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const OFFICIAL = ['https://rpc.mainnet.arc.io', 'https://rpc.drpc.mainnet.arc.io'];
+const OFFICIAL = ['https://rpc.mainnet.arc.io']; // AF-114 (R3): the drpc endpoint is retired
 const PAID = 'https://paid-node.example.com/v1/SECRETTOKEN0123456789';
 const OFF_LIST = 'https://5042.rpc.thirdweb.com/SECRETTOKEN0123456789';
 const dir = (tag: string) => mkdtempSync(join(tmpdir(), `keeper-b3-${tag}-`));
@@ -36,7 +36,7 @@ test('AF-26c (a): probe.ts and finality-probe.ts apply the AF-26b host allowlist
     assert.throws(() => finalityArgs(['out.json'], offList), refused);
     // --first does not skip the check on the endpoints it leaves out.
     assert.throws(() => finalityArgs(['out.json', '--first'], offList), refused);
-    for (const url of ['http://localhost:8545', 'https://rpc.mainnet.arc.io.evil.example', 'https://arc.drpc.org'])
+    for (const url of ['http://localhost:8545', 'https://rpc.mainnet.arc.io.evil.example', 'https://arc.drpc.org', 'https://rpc.drpc.mainnet.arc.io'])
         assert.throws(() => probeArgs([], { KEEPER_RPC_URLS: url }), /refused \(AF-26b\)/, url);
     // Official hosts and loopback IP literals pass; a paid node only when operations.json pins its host.
     assert.deepEqual(probeArgs([], { KEEPER_RPC_URLS: OFFICIAL.join(',') }).urls, OFFICIAL);
@@ -83,14 +83,14 @@ test('AF-26c (a): cutover-compare shadow applies the allowlist before it builds 
 // ---------------------------------------------------------------- AF-26c (b)
 
 test('AF-26c (b): a bare official endpoint is not a secret; a paid node, a path, a key, a port or a user still are', () => {
-    for (const url of [...OFFICIAL, 'https://rpc.mainnet.arc.io/', 'https://RPC.DRPC.MAINNET.ARC.IO']) assert.equal(isBareOfficialRpcUrl(url), true, url);
+    for (const url of [...OFFICIAL, 'https://rpc.mainnet.arc.io/', 'https://RPC.MAINNET.ARC.IO']) assert.equal(isBareOfficialRpcUrl(url), true, url);
     for (const url of ['https://rpc.mainnet.arc.io/v1/KEY0123456789', 'https://rpc.mainnet.arc.io/?key=KEY0123456789', 'https://rpc.mainnet.arc.io:8443',
         'https://user:pass@rpc.mainnet.arc.io', 'https://rpc.mainnet.arc.io/#KEY0123456789', 'http://rpc.mainnet.arc.io', 'https://paid-node.example.com',
-        PAID, 'http://127.0.0.1:8545', 'not a url'])
+        PAID, 'http://127.0.0.1:8545', 'not a url', 'https://rpc.drpc.mainnet.arc.io'])
         assert.equal(isBareOfficialRpcUrl(url), false, url);
     const bareSecretHost = 'https://paid-node.example.com', officialWithKey = 'https://rpc.mainnet.arc.io/v1/OFFICIALKEY0123456789';
     registerUrlSecrets([...OFFICIAL, PAID, bareSecretHost, officialWithKey]);
-    // The two official hosts print as their host name, alone and in an endpoint label ...
+    // The official host prints as its host name, alone and in an endpoint label ...
     for (const url of OFFICIAL) {
         assert.equal(scrub(safeUrl(url)), url);
         assert.equal(scrub(`endpoint[1] ${safeUrl(url)} chain=0x13b2`), `endpoint[1] ${url} chain=0x13b2`);
@@ -123,6 +123,6 @@ test("AF-26c (b): the keeper's own logs and pool labels name the official hosts,
 test('AF-26c (b): the probes print a bare official endpoint as itself (the scripts register through the shared helper)', () => {
     // finality-probe names each endpoint `endpoint[i] ${safeUrl(url)}` and scrubs it; probe labels its pool by safeUrl.
     const urls = allowedRpcUrls({ KEEPER_RPC_URLS: OFFICIAL.join(',') });
-    assert.deepEqual(urls.map((u, i) => scrub(`endpoint[${i}] ${safeUrl(u)}`)), ['endpoint[0] https://rpc.mainnet.arc.io', 'endpoint[1] https://rpc.drpc.mainnet.arc.io']);
+    assert.deepEqual(urls.map((u, i) => scrub(`endpoint[${i}] ${safeUrl(u)}`)), ['endpoint[0] https://rpc.mainnet.arc.io']);
     assert.equal(scrub(JSON.stringify({ endpoint: safeUrl(OFFICIAL[0]!) })), '{"endpoint":"https://rpc.mainnet.arc.io"}');
 });

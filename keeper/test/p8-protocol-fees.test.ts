@@ -5,10 +5,11 @@ import { encodeAbiParameters, keccak256, parseAbiParameters, toHex } from 'viem'
 import type { Address, Hex } from 'viem';
 import { officialRpc, poolIdOf, poolIdPrefixOf, protocolFeeOfSlot0, slot0Slot } from '../scripts/p8-protocol-fees.ts';
 
-test('only the two official Arc RPCs are accepted, never with a path, query or credentials (a keyed URL)', () => {
+test('only the official Arc RPC is accepted, never with a path, query or credentials (a keyed URL)', () => {
     assert.equal(officialRpc('https://rpc.mainnet.arc.io'), 'https://rpc.mainnet.arc.io');
-    assert.equal(officialRpc('https://rpc.drpc.mainnet.arc.io/'), 'https://rpc.drpc.mainnet.arc.io');
-    for (const bad of ['https://arc.drpc.org', 'http://rpc.mainnet.arc.io', 'https://rpc.mainnet.arc.io/SECRETTOKEN', 'https://u:p@rpc.mainnet.arc.io', 'https://rpc.mainnet.arc.io/?key=1', 'https://x.quiknode.pro/abc/'])
+    assert.equal(officialRpc('https://rpc.mainnet.arc.io/'), 'https://rpc.mainnet.arc.io');
+    // AF-114 (R3): rpc.drpc.mainnet.arc.io is retired (M, 2026-10-16).
+    for (const bad of ['https://rpc.drpc.mainnet.arc.io', 'https://arc.drpc.org', 'http://rpc.mainnet.arc.io', 'https://rpc.mainnet.arc.io/SECRETTOKEN', 'https://u:p@rpc.mainnet.arc.io', 'https://rpc.mainnet.arc.io/?key=1', 'https://x.quiknode.pro/abc/'])
         assert.throws(() => officialRpc(bad), (e: Error) => /not an official Arc RPC/.test(e.message) && !e.message.includes('SECRETTOKEN') && !e.message.includes('abc'));
 });
 

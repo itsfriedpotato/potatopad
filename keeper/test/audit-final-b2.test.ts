@@ -23,10 +23,10 @@ const firing = (store: Store, key: string) => store.db.get<{ severity: string; p
 // ---------------------------------------------------------------- AF-26b (b)
 
 test('AF-26b (b): an endpoint must be on an official Arc host, a pinned paid-node host or a loopback IP literal', () => {
-    assert.deepEqual([...OFFICIAL_ARC_RPC_HOSTS], ['rpc.mainnet.arc.io', 'rpc.drpc.mainnet.arc.io']);
-    assert.deepEqual(rpcHostProblems(['https://rpc.mainnet.arc.io', 'https://RPC.DRPC.mainnet.arc.io:443/', 'http://127.0.0.1:8545', 'http://[::1]:8545']), []);
+    assert.deepEqual([...OFFICIAL_ARC_RPC_HOSTS], ['rpc.mainnet.arc.io']); // AF-114 (R3): drpc retired
+    assert.deepEqual(rpcHostProblems(['https://rpc.mainnet.arc.io', 'https://RPC.MAINNET.arc.io:443/', 'http://127.0.0.1:8545', 'http://[::1]:8545']), []);
     // The round-1 endpoints and a name for loopback are refused (R2-T-4: an IP literal only).
-    for (const url of ['https://5042.rpc.thirdweb.com', 'https://arc.drpc.org', 'https://rpc.arc-scan.org', 'http://localhost:8545', 'https://rpc.mainnet.arc.io.evil.example', 'https://127.0.0.1.evil.example'])
+    for (const url of ['https://5042.rpc.thirdweb.com', 'https://arc.drpc.org', 'https://rpc.drpc.mainnet.arc.io', 'https://rpc.arc-scan.org', 'http://localhost:8545', 'https://rpc.mainnet.arc.io.evil.example', 'https://127.0.0.1.evil.example'])
         assert.equal(rpcHostProblems([url]).length, 1, url);
     // The paid node passes only when its host is pinned; the problem names the host and index, never the path or key.
     const [problem] = rpcHostProblems(['https://rpc.mainnet.arc.io', PAID]);
@@ -114,7 +114,7 @@ test('AF-26b (a): the evidence scripts read endpoints from KEEPER_RPC_URLS on th
     assert.throws(() => scriptRpcUrls(['out.json.gz', 'https://rpc.mainnet.arc.io'], {}), /a URL on the command line is refused/);
     assert.throws(() => scriptRpcUrls([], {}), /KEEPER_RPC_URLS is required/);
     assert.throws(() => scriptRpcUrls([], { KEEPER_RPC_URLS: 'https://5042.rpc.thirdweb.com' }), /refused \(AF-26b\): KEEPER_RPC_URLS endpoint\[0\]: host 5042\.rpc\.thirdweb\.com/);
-    assert.deepEqual(scriptRpcUrls(['--full'], { KEEPER_RPC_URLS: 'https://rpc.mainnet.arc.io,https://rpc.drpc.mainnet.arc.io' }), ['https://rpc.mainnet.arc.io', 'https://rpc.drpc.mainnet.arc.io']);
+    assert.deepEqual(scriptRpcUrls(['--full'], { KEEPER_RPC_URLS: 'https://rpc.mainnet.arc.io,http://127.0.0.1:8545' }), ['https://rpc.mainnet.arc.io', 'http://127.0.0.1:8545']);
     // The paid node passes only when the operations file pins its host; its key is then scrubbed from any output.
     assert.throws(() => scriptRpcUrls([], { KEEPER_RPC_URLS: PAID }), /host paid-node\.example\.com/);
     const d = dir('script-ops');

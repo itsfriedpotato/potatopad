@@ -503,7 +503,7 @@ secret mount (R-SEC-2) is not available on the one shared volume (unverified on 
 
 | File (suggested path) | Content | Read by |
 |---|---|---|
-| `/state/config/operations.json` | `{"apiTokenFile":"/state/secrets/api-token","port":8787,"wallets":[],"webhookFile":"/state/secrets/webhook.json","sendControlFile":"/state/config/send.json"}`. Optional fields: `p9MonitorFile` (required once `p9.yaml` is not `OFF`), `holderFile`, `ledgerFile`, `hubTopups` `{"enabled":bool,"reserveWei":"…"}`, `rpc` `{"paidNodeHosts":["<the paid node's host>"]}` (AF-26b: host only, no scheme, port, path or key; absent or `[]` means none, so only `rpc.mainnet.arc.io` and `rpc.drpc.mainnet.arc.io` may appear in `KEEPER_RPC_URLS`). Unknown fields are refused. `wallets[]` entries are `{"address":"0x…","role":"crank"\|"holder"\|"hub","gasFloorWei":"…"}`; at most one hub. | `KEEPER_OPERATIONS_FILE` |
+| `/state/config/operations.json` | `{"apiTokenFile":"/state/secrets/api-token","port":8787,"wallets":[],"webhookFile":"/state/secrets/webhook.json","sendControlFile":"/state/config/send.json"}`. Optional fields: `p9MonitorFile` (required once `p9.yaml` is not `OFF`), `holderFile`, `ledgerFile`, `hubTopups` `{"enabled":bool,"reserveWei":"…"}`, `rpc` `{"paidNodeHosts":["<the paid node's host>"]}` (AF-26b: host only, no scheme, port, path or key; absent or `[]` means none, so only `rpc.mainnet.arc.io` may appear in `KEEPER_RPC_URLS`; AF-114 retired `rpc.drpc.mainnet.arc.io`). Unknown fields are refused. `wallets[]` entries are `{"address":"0x…","role":"crank"\|"holder"\|"hub","gasFloorWei":"…"}`; at most one hub. | `KEEPER_OPERATIONS_FILE` |
 | `/state/config/send.json` | `{"send":false,"modules":{"p6p7":false,"p9":false,"ops":false}}` (allowed module keys: `p6p7`, `p8`, `p9`, `ops`, `holders`). **Read on every signature**: setting `"send": false` stops all signing without a restart; malformed or missing also stops it. | `sendControlFile` |
 | `/state/config/modules/<module>.yaml` | `mode: CRANK\|MONITOR\|OFF`, `send: true\|false`, `params: {…}`, modules `legacy`, `p6p7`, `p8`, `p9`, `v3`. First run: `p6p7.yaml` = `mode: MONITOR`, `send: false`, `params: {}` (p6p7 refuses any params); `p9` absent or `mode: OFF` until P9-H1. | `KEEPER_MODULES_DIR` |
 | `/state/secrets/api-token` | ≥ 24 characters (the CI job uses 32 random bytes as hex) | `apiTokenFile` |
@@ -630,8 +630,8 @@ required. Before AF-26 the finality line and JSON carried the full URL, token in
    2–4 cannot hold, so **since AF-24b (2026-10-17) this step uses `--pre-deploy`**: it checks conditions 1 (`webhook`)
    and 5 (`p8-source`), which need no Portal 9 address, and names 2–4 as "deferred until deploy". The post-deploy
    check (`--post-deploy`, AF-24c) is step 6, once P9-H1 is filled. `p8.yaml` (`mode: OFF` is enough) with `params.portal` and `params.fromBlock` is
-   therefore needed from the first start. Since AF-26b, every `KEEPER_RPC_URLS` host must be `rpc.mainnet.arc.io`,
-   `rpc.drpc.mainnet.arc.io` or in `operations.json` `rpc.paidNodeHosts`: **put the QuickNode host there** (host only),
+   therefore needed from the first start. Since AF-26b, every `KEEPER_RPC_URLS` host must be `rpc.mainnet.arc.io`
+   or in `operations.json` `rpc.paidNodeHosts` (AF-114: `rpc.drpc.mainnet.arc.io` is retired and refused): **put the QuickNode host there** (host only),
    or the keeper refuses to start (`config-invalid:rpcHosts`).
 2. In the service shell: `node /app/scripts/handoff-check.ts --pre-deploy` (the image's `WORKDIR` is `/app`; the
    commands in step 5 use the same absolute form). Offline: it reads config and checks files, makes no RPC call,

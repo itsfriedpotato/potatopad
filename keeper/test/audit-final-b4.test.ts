@@ -277,8 +277,8 @@ test('AF-86 (AF-26b): verify-census takes its endpoint from KEEPER_RPC_URLS on t
 test('AF-86: allowedRpcUrls requires https, allowing plain http only to a loopback IP literal', () => {
     assert.deepEqual(allowedRpcUrls({ KEEPER_RPC_URLS: 'https://rpc.mainnet.arc.io,http://127.0.0.1:8545,http://[::1]:8545' }),
         ['https://rpc.mainnet.arc.io', 'http://127.0.0.1:8545', 'http://[::1]:8545']);
-    assert.throws(() => allowedRpcUrls({ KEEPER_RPC_URLS: 'https://rpc.mainnet.arc.io,http://rpc.drpc.mainnet.arc.io' }),
-        /refused \(AF-26b\): KEEPER_RPC_URLS endpoint\[1\]: host rpc\.drpc\.mainnet\.arc\.io must use https/);
+    assert.throws(() => allowedRpcUrls({ KEEPER_RPC_URLS: 'https://rpc.mainnet.arc.io,http://rpc.mainnet.arc.io' }),
+        /refused \(AF-26b\): KEEPER_RPC_URLS endpoint\[1\]: host rpc\.mainnet\.arc\.io must use https/);
     assert.throws(() => allowedRpcUrls({ KEEPER_RPC_URLS: 'ws://127.0.0.1:8545' }), /endpoint\[0\]: host 127\.0\.0\.1 must use https/);
     const d = dir('http-paid');
     try {
