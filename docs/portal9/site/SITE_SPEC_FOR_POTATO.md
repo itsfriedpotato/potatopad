@@ -508,6 +508,15 @@ wallet, a migrator, or a call from a constructor.
         msg.sender`), which is why the approvals come first;
      4. read `OpeningBuy.tokensOut` from the simulated logs (`e1fac943:src/interfaces/IArgusV6Portal.sol:115`).
 
+     **The entry point** (run C6; §3.1 item 5). For a `launch` send, step 3 is that send's `launch(p)`, from the
+     sending wallet (a contract wallet included: its WALLET payout and `payout.wallet` exactly as they will be sent),
+     so the quote runs the send's own code path. For a `launchWithPermit` send it is a quote only: the signature does
+     not exist yet, so it runs `launch(p)` **from the signer**, the same address key, so the same token, pool, hook
+     and swaps, and the same `tokensOut`. It never gates the send; the signed `launchWithPermit` is simulated before
+     sending (§3.1 item 5). One case differs: for a **contract signer** (ERC-1271) with a **SPLIT** payout, the plain
+     `launch` from it reverts `ContractLauncherWithoutWallet` (J11 applies to `launch` only), while the permit send
+     is allowed; take that quote by the fallback below, never by changing `p`'s payout for the simulation.
+
      **Why not `eth_call`.** A plain `eth_call` of `launch(p)` returns only the token address (`returns (address)`,
      `:184`) and no logs, so it cannot give `tokensOut`; and state overrides for the quote's balance and allowance
      miss the fee leg, which is a second token (USDC). **Fallback** when the official RPC (§5 "Endpoints") lacks
@@ -535,8 +544,11 @@ wallet, a migrator, or a call from a constructor.
 - **The decoded launch preview must show the dev lock.** It shows the share, the schedule (absolute ≈ dates) and the
   beneficiary, because `devLock` is signed inside the opaque digest (DR-S-21: the site shows the decoded launch
   details before a `launchWithPermit` signature; §1.2).
-- **Simulate the whole launch** (`eth_estimateGas`) before asking for any signature (spec §8.1). A vault refusal shows
-  up there. The migrated-identity check stays (spec §8.1).
+- **Simulate the whole launch** before asking for any signature (spec §8.1), **through the entry point that will be
+  sent** (run C6; §3.1 item 5 "The same entry point"): for a `launch` send, `launch(p)` itself, from the sending
+  wallet, with the same `p`; for a `launchWithPermit` send, which cannot be simulated before its signature exists,
+  the pre-signature check is the `eth_simulateV1` run of item 3 below, and the gate is the simulation of the signed
+  `launchWithPermit` (§3.1 item 5). A vault refusal shows up there. The migrated-identity check stays (spec §8.1).
 - **Build the digest with the new struct.** Either call `ArgusV6LaunchMath.launchDigest(p, portal, signer, seed, fee)`
   (a `view`, callable directly: `src/libraries/ArgusV6LaunchMath.sol:181-195`), or re-encode `p` with the
   `(uint16,uint32,uint32,uint16)` tuple at field 15 (§1.4). Which one PR #144 does: §3.1.
@@ -791,7 +803,18 @@ the port must do:
 4. **The decoded preview gate** (DR-S-21). It is shown before the typed-data signature and must show every field,
    **the dev lock included** (§2.1).
 5. **The estimate after the typed-data signature** (DR-S-16). A pre-signature estimate cannot reach step 9.
-   - Simulate the **signed** `launchWithPermit` from the sending wallet, under `min(15,000,000, block gas limit / 2)`.
+   - **The same entry point** (run C6). Every simulation that gates a send (`eth_estimateGas`, then `eth_call`) is
+     the exact call that will be sent: the same function, the same arguments (`p`, and for a permit the same
+     `PermitData` with its signature), from the same wallet, to the same Portal, with the gas limit derived from that
+     estimate; the sent calldata is byte-equal to the simulated calldata. `launch` and `launchWithPermit` are never
+     simulated one for the other: they differ in who the creator of record is (J11 applies to `launch` only), in who
+     pays (the caller, or the Portal from the signer's authorization) and in their reverts
+     (`ContractLauncherWithoutWallet` on `launch`; the signature checks on `launchWithPermit`). The same holds for
+     every Zap call (a buy, a sell, the "zap first" constituent buys) and for `Basket.mint`: each is simulated
+     through the exact function, arguments and gas floor (§1.7) that will be sent.
+   - Simulate the **signed** `launchWithPermit` from the sending wallet, under `min(15,000,000, block gas limit / 2)`;
+     for a contract wallet's `launch` (§2.1), simulate that `launch(p)` from the wallet, under the same ceiling, after
+     its approvals to the Portal are in place.
    - The simulation must return the predicted token (`[SITE] ark-web/lib/portal9Execution.ts:8-44`), predicted for
      the address key (item 1; AF-120): the signer here, the sending wallet for a `launch`.
    - Every figure shown is an estimate (spec §8.1).
@@ -1379,7 +1402,10 @@ Launch form:
 - [ ] The beneficiary = `openingBuyRecipient`, pre-filled, editable, reserved addresses refused (§2.1).
 - [ ] The "fixed forever" warning is shown and acknowledged before signing (E4).
 - [ ] The decoded permit preview shows the dev lock (DR-S-21).
-- [ ] The whole launch is simulated before any signature (§8.1).
+- [ ] The whole launch is simulated before any signature (§8.1), and every simulation that gates a send uses the
+  entry point that will be sent: `launch` for `launch`, the signed `launchWithPermit` for `launchWithPermit`, the
+  exact Zap function for a Zap call, with the same arguments, sender and calldata; never one for the other (§2.1,
+  §3.1 item 5; run C6).
 - [ ] A `launchesPaused()` banner (§1.8).
 - [ ] The seed check is `seed <= maxSeedQuote` (and `fee <= maxLaunchFee`), at preparation and at send, for every quote
   but USDC; never the exact seed (§3.1 item 2; AF-30). For USDC, PR #144's equality is kept at send: a seed or fee
