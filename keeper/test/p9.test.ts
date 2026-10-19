@@ -66,17 +66,28 @@ test('discovery preserves Portal9 struct, pagination and one snapshot; failed re
     await assert.rejects(new P9Reader({ async request<T>() { return '0x' as T; } }, B).discover(1n), /no code/);
     assert.throws(() => poolMap([launch, launch]), /duplicate/);
 });
-test('literal ABI launch vector decodes signed ticks and rejects foreign/removed logs', () => {
+test('literal ABI launch vector (20 data words, AF-121) decodes signed ticks, creator and launcher apart, and rejects foreign/removed/old-shape logs', () => {
     const reader = new P9Reader({ async request<T>() { throw Error('unused'); } }, B);
+    const L = ('0x' + '55'.repeat(20)) as Address; // a contract launcher whose WALLET launch names A... as creator of record
     const topics = [toEventSelector(event('Portal', 'Launched')), ('0x' + A.slice(2).padStart(64, '0')), ('0x' + C.slice(2).padStart(64, '0')), ('0x' + C.slice(2).padStart(64, '0'))] as Hex[];
-    const data = encodeAbiParameters(parseAbiParameters('bytes32,address,address,address,uint256,uint8,bytes32,bytes32,uint16,uint16,uint16[4],uint16,int24,int24,uint256,uint256'), [P, B, C, B, 1n, 0, P, P, 100, 200, [1000, 3000, 3000, 3000], 3000, -100, 100, 100000000n, 10n]);
+    const old = 'bytes32,address,address,address,uint256,uint8,bytes32,bytes32,uint16,uint16,uint16[4],uint16,int24,int24,uint256,uint256';
+    const values = [P, B, C, B, 1n, 0, P, P, 100, 200, [1000, 3000, 3000, 3000], 3000, -100, 100, 100000000n, 10n] as const;
+    const data = encodeAbiParameters(parseAbiParameters(`${old},address`), [...values, L]);
+    assert.equal((data.length - 2) / 64, 20, '20 data words');
     const log = { address: B, topics, data };
     const d = reader.decodeLaunch(log);
     assert.equal(d.token, A);
+    assert.equal(d.creator, C, 'creator of record: the second indexed topic');
+    assert.equal(d.launcher, L, 'launcher: the last data word');
     assert.equal(d.tickStart, -100);
     assert.equal(d.positionId, 1n);
+    assert.equal(d.launchFee, 10n, 'the first 19 words keep their offsets');
     assert.throws(() => reader.decodeLaunch({ ...log, address: C }));
     assert.throws(() => reader.decodeLaunch({ ...log, removed: true }));
+    // The pre-AF-121 shape (19 words, topic0 0xbeab4017…) is refused, by topic0 and by data size.
+    assert.throws(() => reader.decodeLaunch({ ...log, data: encodeAbiParameters(parseAbiParameters(old), values) }));
+    assert.throws(() => reader.decodeLaunch({ ...log, topics: ['0xbeab4017325c44f2a1b045bfaae7f7b9beb9852acc7ebbe0a1620cb79dc24a4c', ...topics.slice(1)] as Hex[] }));
+    assert.throws(() => reader.decodeLaunch({ ...log, data: encodeAbiParameters(parseAbiParameters(`${old},address`), [...values, ('0x' + '00'.repeat(20)) as Address]) }), /launcher/);
 });
 function makeLog(e: AbiEvent, args: Record<string, unknown>, address = B): Log {
     return { address, topics: encodeEventTopics({ abi: [e], eventName: e.name, args }) as Hex[], data: encodeAbiParameters(e.inputs.filter(i => !i.indexed), e.inputs.filter(i => !i.indexed).map(i => args[i.name!])) };

@@ -76,7 +76,8 @@ export interface Deployment {
 /** Arc (5042), measured 2026-10-06 on two endpoints: eth_getCode at the canonical Multicall3 address. */
 export const MULTICALL3 = "0xca11bde05977b3631167028862be2a173976ca11" as Address;
 export const ARC_MULTICALL3 = { codeBytes: 3808, sha256Prefix: "2756d7c52baee85c" };
-export interface LaunchInfo { token: Address; escrow: Address; poolId: Hex; salt: Hex; positionId: bigint; holders: Address[] }
+/** creator: the creator of record; launcher: the address key, who launched (AF-121). The soak's EOA workload is both. */
+export interface LaunchInfo { token: Address; escrow: Address; poolId: Hex; salt: Hex; positionId: bigint; holders: Address[]; creator: Address; launcher: Address }
 
 export class Workload {
   readonly anvil: ChainHandle;
@@ -197,8 +198,9 @@ export class Workload {
       try {
         const d = decodeEventLog({ abi: abiOf("SoakPortal"), data: log.data, topics: log.topics });
         if (d.eventName === "Launched") {
-          const a = d.args as unknown as { token: Address; escrow: Address; poolId: Hex };
-          const info = { token: a.token.toLowerCase() as Address, escrow: a.escrow.toLowerCase() as Address, poolId: a.poolId, salt, positionId, holders: [] };
+          const a = d.args as unknown as { token: Address; escrow: Address; poolId: Hex; creator: Address; launcher: Address };
+          const info = { token: a.token.toLowerCase() as Address, escrow: a.escrow.toLowerCase() as Address, poolId: a.poolId, salt, positionId, holders: [],
+            creator: a.creator.toLowerCase() as Address, launcher: a.launcher.toLowerCase() as Address };
           this.launches.push(info);
           return info;
         }
