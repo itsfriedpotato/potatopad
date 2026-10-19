@@ -1633,3 +1633,53 @@ _Copied verbatim by run A2 (2026-10-17) from the keeper branch's history: `git s
      keeper sync follow the deploy-scripts report §11.
   5. **Comment-only edits to shared sources move addresses** (run A5's item 4, widened: the types file reaches
      LineControl and the readers). Worth stating for the auditors and for any edit before deploy.
+
+## 2026-10-19 (am-2) — P9 audit final, run A5c: `Launched` names the launcher (AF-121, AF-122; run A5b's finding 1)
+
+- **Branch:** `portal9/audit-final-1`, from `f06c18cc` (run A5b's records, 27 commits ahead of origin); `git status`
+  clean at the start; not pushed. The tag `portal9-audit-2026-10-14` is not moved and no new tag is made. Untouched:
+  the root `SESSION_LOG.md`. Official Arc endpoints only (no RPC used); no invented addresses (the rehearsal Safe
+  `0xa9bf19e9…95c5` and its creation transaction `0x73a66869…aa19` are the committed run's,
+  `portal9-rehearsal-log.anvil.txt`, as in run A5b).
+- **Brief:** M's ruling of 2026-10-19 on run A5b's finding 1: `Launched` also emits the real launcher. `src/` changes
+  allowed for AF-121 and AF-122 only.
+- **AF-121:** `Launched(..., uint256 launchFee, address launcher)`, the address key (`Ctx.launcher`) appended last and
+  unindexed: `token`, `creator` and `quote` already take the three indexed slots, and appending keeps every earlier
+  data word at its offset. topic0 `0x9ad211c1348d630e40d203775284d9a4f7fb8a8fd5afc7395c3525bbcd210c73` (`cast
+  sig-event`, Foundry 1.7.1; was `0xbeab4017…dc24a4c`). `emitLaunched` takes `launcher` after `creator`, in
+  `LaunchedData`'s last slot; the Portal passes `c.launcher`.
+- **AF-122:** the two types comments run A5b reverted (`80d3c884`) are back. Predicted addresses: everything but the
+  VestingVault moves (the deploy-scripts report §12).
+- **Commits:** `b9c0bb52` (AF-121: `src`, tests, P21g), `8edc146f` (AF-122), `24f0c12d` (eventscan, `launch_verify.py`,
+  `portal9-deploy`), `64008ba9` (spec), `b85d16b2` (register DR-C-106), `f4fb6c38` (hand-off), `aefed700` (report §12),
+  and this records commit (§4.10 rows AF-121 and AF-122, §1, `AUDIT_TEST_INDEX.md` §29, `AUDIT_CHANGELOG.md` (am-2),
+  this log).
+- **Build (Foundry 1.7.1):** full `forge build -D warnings`, 151 files, 22 min 34 s; `make test` 4 min 11 s.
+- **Predictions:** `tools/portal9-deploy predict` needs a config with `addresses.safe` and `safeCreationTx` set, and
+  forge reads only under `docs/portal9` (`fs_permissions`). So a filled copy of the committed anvil config went in the
+  git-ignored `docs/portal9/deploy/etherscan/a5c-tmp/` (Safe and creation transaction from the rehearsal log), was
+  run, then deleted. The unchanged VestingVault address matches run A5b's, which confirms the config.
+- **Mutation:** P21g (`launcher: creator`) was run by hand, as for P21f: a scratch copy of `contracts-portal9` with
+  `out/` and `cache/`, P21g's exact find / replace, and `forge test` on the AF-121, full-launch and permit tests
+  (incremental, 66 s, peak resident 3.0 GB). **KILLED**: 2 of 7 fail, the contract WALLET and impersonation tests (the
+  EOA and permit tests pass under it: launcher = creator there). The copy was deleted. `make mutate-check`: 458 valid.
+- **Checks (final):** `forge build -D warnings` ok; `make test` **70 suites, 688 tests, 0 failed** (683 + 5 AF-121);
+  `make sizes` ok, Portal 21,254 (margin 2,746; 3,322 to EIP-170), LaunchMath 13,070 (10,930), PartsFactory 22,930
+  (1,070; 1,646); `make pytests` deploy-config 323, eventscan 62, crank replay 6, check-reqs 18; `tools/check-reqs
+  --strict` PASS (119 / 119; 32 / 32 amended dated); `make audit-index` 830 rows, 0 misses; `make
+  mutate-check` 40 lists, 458 mutants, all valid; `pymutate --check` 229 valid; `make session-log` ok.
+- **Not run:** `make ci` and the fork suites (no `ARC_RPC_URL`); the `.anvil` rehearsal set (a rehearsal fork).
+- **Found, not fixed:**
+  1. **The keeper's and the site's `Launched` decoders are on their own branches** (`portal9/audit-final-1-keeper`,
+     `portal9/audit-final-1-site`; not read here). Both must take the new topic0 and the 20-word data before they
+     run against this line, or they see no launches. The signature is in report §12 and the spec's R-POR-9.
+  2. **`ark-web` on this branch** is the earlier site (no Portal 9 `Launched` decoder found); untouched.
+  3. **`launch_verify.py`'s fixture is now reshaped twice** (`_four_lane`, then `_with_launcher`): it predates the lane
+     removal and AF-121, pending the next rehearsal, like the `.anvil` set.
+  4. **`tools/p4b-crank-replay/fetch/fetch_consts.py`'s `T_LAUNCHED`** is an earlier Portal's eight-field `Launched`, not
+     Portal 9's; left as it is (a replay of that line).
+  5. **The mutation runner still cannot skip a list's fork suites** (run A5b's item 3), so P21g, like P21f, was killed
+     by hand.
+  6. **`check-reqs --strict` warns that tests cite the off-chain R-CTO-8**; not from this run.
+  7. **A one-line comment moved 17 of the 18 predicted addresses** (AF-122), which confirms run A5b's item 5: any later
+     edit to a shared source, comment or not, regenerates every prediction and every bundle.

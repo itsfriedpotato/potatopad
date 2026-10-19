@@ -377,6 +377,29 @@ the map records no fix commit for most rows (question 6); the commits given are 
 
 ## Entries
 
+### 2026-10-19 (am-2) — the P9 audit final changes, run A5c: `Launched` names the launcher (AF-121, AF-122)
+
+Source: M's run-A5c brief and ruling (2026-10-19) on run A5b's finding 1; rows AF-121 and AF-122 of
+[`P9_AUDIT_FINAL_CHANGES.md`](P9_AUDIT_FINAL_CHANGES.md) §4.10. Branch `portal9/audit-final-1`, after `f06c18cc`; not
+pushed; the tag `portal9-audit-2026-10-14` not moved, no new tag. **`src/` changed** for these two items only.
+Commits: `b9c0bb52` (AF-121: `src`, tests, mutant P21g), `8edc146f` (AF-122), `24f0c12d` (the off-chain decoders),
+`64008ba9` (spec v2.32), `b85d16b2` (register DR-C-106), `f4fb6c38` (hand-off docs), `aefed700` (the deploy-scripts
+report §12), and this records commit.
+- **Contracts:** `Launched` ends with `address launcher` (the address key: the caller, or the permit signer),
+  unindexed; new topic0 `0x9ad211c1348d630e40d203775284d9a4f7fb8a8fd5afc7395c3525bbcd210c73`. A contract naming any
+  address as creator of record can no longer pass as that address's launch on the log. The types' comments name the
+  launcher (they move every predicted address but the VestingVault's).
+- **Findings' statuses are unchanged here.** No master-table row moves; the external audit (AF-48) reviews AF-121 with
+  the rest of the round-3 `src/` changes.
+- **Off chain:** eventscan, `launch_verify.py` and `portal9-deploy` decode the new event; the keeper and site syncs take
+  the signature and topic0 from the deploy-scripts report §12.
+- **Mutation:** P21g (the creator in `launcher`'s place) KILLED by hand in a scratch copy (2 of 7 tests fail); the
+  runner refuses the portal list without `ARC_RPC_URL`.
+- **Checks at the end of the run:** `forge build -D warnings` ok; `make test` 70 suites, 688 / 688; `make sizes` ok
+  (Portal 21,254, margin 2,746; LaunchMath 13,070; PartsFactory 22,930, 1,070); `make pytests` 323 / 62 / 6 / 18;
+  `check-reqs --strict` PASS (119 / 119; 32 / 32 amended); `make mutate-check` 458 valid; pymutate 229 valid; `make audit-index` 830 rows, 0 misses. New
+  index rows: `AUDIT_TEST_INDEX.md` §29 (7).
+
 ### 2026-10-19 (am-1) — the P9 audit final changes, run A5b: J11's address key (AF-120)
 
 Source: the dev team's run-A5b brief (2026-10-19; M may veto), fixing run A5's finding 1; row AF-120 of
