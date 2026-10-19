@@ -25,12 +25,13 @@
   **Corrected 2026-10-17 (run C4 follow-up)** for the burst window: the port's `fresh-recipient-burst` is the keeper's
   rule since `849dc8d1`, any 3,600 s window with fresh claims from 3 or more identities, looked for both ways around
   each fresh claim (§3.3 (d) and rules table, §6.1, Appendix B; AF-86, `P9_AUDIT_FINAL_CHANGES.md` §4.9).
-  **Corrected 2026-10-19 (run C5)** for audit round 3 (Andrew's heavy pass, "R3"; M confirmed on 2026-10-19: take
-  every R3 recommendation): AF-117, the spec source bound to v2.32 (run A5, `portal9/audit-final-1`) and J3's restated
-  latch rule (§0, §1.7); AF-118, dRPC retired (M, 2026-10-16): the RPC allowlist is `rpc.mainnet.arc.io` plus the
-  pinned paid-node host (§5, §6.1, §6.2 O13); AF-119 (a), J10: the opening buy may cross the bond (§1.2, §1.7, §2.1);
-  AF-119 (b), J11: a contract on `launch` names the creator-fee recipient, the creator of record (§2.1, §3.1); §6.6. Behaviour only: the selectors, errors and addresses of run A5's build are synced in run
-  C6.
+  **Corrected 2026-10-19 (run C5)** for audit round 3 (Andrew's heavy pass, "R3"; M confirmed on 2026-10-19: take every
+  R3 recommendation): AF-117, the spec source bound to v2.32 (run A5, `portal9/audit-final-1`) and J3's restated latch
+  rule (§0, §1.7); AF-118, dRPC retired (M, 2026-10-16): the RPC allowlist is `rpc.mainnet.arc.io` plus the pinned
+  paid-node host (§5, §6.1, §6.2 O13); AF-119 (a), J10: the opening buy may cross the bond (§1.2, §1.7, §2.1); AF-119
+  (b), J11: a contract on `launch` names the creator-fee recipient, the creator of record (§2.1, §3.1); AF-119 (c), the
+  takeover fee kept on a rejection, refunded on expiry or cancellation, the deposit always returned, told before paying
+  (§2.5); §6.6. Behaviour only: the selectors, errors and addresses of run A5's build are synced in run C6.
 - **Why it exists.** M's ruling **G5** (2026-10-12): the ark-web UI is frozen, and the site becomes a spec that Potato
   ports into the Argus site Potato runs. G5 was OPEN with M until then (`POTATO_HANDOFF.md` (0.5) row 13; spec v2.30
   §0.22 D, C8). The recommendation on record there is what this file carries out: ship the portable logic (launch
@@ -591,6 +592,30 @@ disclosure):
 
 Hide it while `CreatorRegistry.identityKeyOf(token) != 0` (§1.6). Applications are made at `cto.argus.world` (spec
 §8.1). The CTO monitor is a separate follow-up (DR-S-22, DR-S-23). It is not part of this spec.
+
+**What an applicant pays, and what comes back** (AF-119 (c), R3; spec v2.32 R-CTO-5). `applyForTakeover` pulls a
+**deposit** of `holdBps` (1,000, i.e. 10%) of the supply in the launch token and the **fee**, 250 USDC, both from the
+parameters snapshotted into the application (`e1fac943:src/interfaces/IArgusV6TakeoverDesk.sol:9-10`, `:38-44`).
+Read both from the desk's current parameters for the copy; never hard-code 250. The outcomes:
+
+| Outcome | The 250 USDC fee | The deposit |
+|---|---|---|
+| **Approved** by the team | kept (credited to the fee router) | `burnBps` (500, 5% of the supply) burned, the rest returned |
+| **Rejected** by the team | **kept** (new in R3) | **always returned** |
+| **Expired** (14 days, `lapse`) | refunded | returned |
+| **Cancelled** (the registry's recovery, reassign or migrate, `cancelAll`) | refunded | returned |
+
+Refunds are never pushed: they are credited and the applicant withdraws them (`withdrawRefund`, R-CTO-5).
+
+**The copy is shown before the applicant pays**, next to the "Apply for takeover" action and again on the
+application step at `cto.argus.world`, before the `applyForTakeover` transaction (and before any USDC or token
+approval for it). Draft (OPEN: Potato; M if it counts as a disclosure): "Applying costs a {fee} USDC fee and a
+deposit of {deposit} {symbol} (10% of the supply). If the team rejects your application, the {fee} USDC fee is kept
+and your deposit is returned. If your application expires after 14 days or is cancelled, the fee and the deposit are
+both refunded. If it is approved, the fee is kept, {burned} {symbol} (5% of the supply) are burned and the rest of
+the deposit is returned. Refunds are not sent automatically: withdraw them from this page." Any refund text after
+the fact (a rejected, expired or cancelled application) states the same split: on a rejection, "deposit returned,
+fee kept"; never "refunded in full".
 
 ## 3. The portable logic to carry over from PR #144
 
@@ -1279,6 +1304,8 @@ Token page and vault:
   double-entry-point token, and that rebase or reflection yield is surplus only the Safe can sweep; a launch
   token is detected with `Portal.isPortal9Launch(token)` (§2.4; AF-62, AF-63, AF-86 (`P9_AUDIT_FINAL_CHANGES.md` §4.9)).
 - [ ] "Apply for takeover" hidden while `identityKeyOf(token) != 0` (§1.6, §2.5).
+- [ ] Before an applicant pays: the fee (250 USDC) is kept on a rejection and refunded on expiry or cancellation; the
+  deposit is always returned on a rejection; refunds are withdrawn, not pushed (§2.5; AF-119 (c)).
 
 Trading and disclosures:
 - [ ] `PORTAL9_BOND_READ_HEADROOM` = `BOND_READ_GAS + BOND_READ_RESERVE`, a named value, 804,000 (R2-C-2 ruled 2026-10-13, commit `b41aa913`) (§1.7).
@@ -1449,6 +1476,7 @@ addresses of A5's build are synced in run C6.
 | AF-118 | dRPC retired (M, 2026-10-16): no dRPC endpoint anywhere; the RPC allowlist is `rpc.mainnet.arc.io` plus the pinned paid-node host; the DR-S-02 second endpoint is the paid node | §5 "Endpoints", §6.1, §6.2 O13 |
 | AF-119 (a) | J10: the opening buy may cross the bond; no site cap or warning at the bond; such a launch may show as bonded from its first block | §1.2, §2.1 item 3, §1.7 |
 | AF-119 (b) | J11: a contract launching through `launch` (smart wallet, Safe, EIP-7702 wallet, migrator) must name the creator-fee recipient, which becomes the creator of record; the form requires it for those wallets; the token, escrow and locker predictions use it as the creator; EOAs and `launchWithPermit` unchanged | §2.1 "Creator of record", §3.1 items 1 and 5 |
+| AF-119 (c) | The takeover fee: 250 USDC kept when the team rejects, refunded on expiry or cancellation; the deposit always returned on a rejection; the applicant told before paying, and refund text to match | §2.5, §6.1 |
 
 ## 7. Where PR #144 contradicts the current spec (listed, not fixed)
 
