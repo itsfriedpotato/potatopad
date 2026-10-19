@@ -17,7 +17,9 @@ port must follow: the opening buy may cross the bond, so no cap or warning at th
 sending `launch` must name a non-zero **`payout.wallet`** (WALLET mode), which becomes the creator of record ~~and keys
 the token, escrow, locker and hook predictions~~ (**AF-120, run A5b:** the predictions stay keyed on the contract that
 sends `launch`: pass the sender to `predictToken`, `predictEscrow`, `hookInitCodeHash` and `tools/mine-hook-salt
---launcher`, never the wallet); a contract's SPLIT launch is refused
+--launcher`, never the wallet; **AF-121, run A5c:** `Launched` now ends with `address launcher`, topic0
+`0x9ad211c1348d630e40d203775284d9a4f7fb8a8fd5afc7395c3525bbcd210c73`: the site's sync decodes it and shows **`launcher`**
+as "launched by", since `creator` can name anyone a contract chooses); a contract's SPLIT launch is refused
 (`ContractLauncherWithoutWallet()`) and its IDENTITY launch keeps the wallet as creator (J11); a rejected takeover
 applicant's 250 USDC fee is not refunded (AF-102). dRPC is retired (AF-107): the deploy's second RPC is the paid node,
 so the config's `rpc.paidNodeHosts` (an input) is now required for the event scans as well. It also reads two pinned

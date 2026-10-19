@@ -22,6 +22,8 @@ runs B, B2, B3; local, not pushed) and site-spec facts at `38f03c10` (`portal9/a
 in each area's last subsection; the contract changes are in `src/` (the audit tag no longer matches the line).
 **Updated 2026-10-19 (session (am-1), run A5b):** DR-C-102 (AF-120: the address key is the launcher; the payout wallet
 is the creator of record only).
+**Updated 2026-10-19 (session (am-2), run A5c):** DR-C-106 is new (AF-121: `Launched` names the launcher, M's ruling
+of 2026-10-19); DR-C-102 notes it.
 
 Sources: `docs/portal9/DECISIONS_REGISTER.md` (header, "How to read an entry", "Counts", "Top 10", the full register
 and its index); `docs/portal9/audit/AUDIT_CHANGELOG.md` (master findings table and dated entries);
@@ -33,7 +35,7 @@ at keeper ref `f2c99fbc`: `docs/portal9/audit/round2/KEEPER_SITE_FINDINGS.md` an
 
 1. [The ten decisions that most shape the system](#top-ten)
 2. [How to read this](#how-to-read)
-3. [Contracts](#contracts) (DR-C-01 to DR-C-105, then the confirmation ledger L-C-01 to L-C-22)
+3. [Contracts](#contracts) (DR-C-01 to DR-C-106, then the confirmation ledger L-C-01 to L-C-22)
 4. [Deploy tooling](#deploy-tooling) (DR-D-01 to DR-D-48)
 5. [Site](#site) (DR-S-01 to DR-S-38)
 6. [Keeper](#keeper) (DR-K-01 to DR-K-23)
@@ -1117,6 +1119,13 @@ M's rulings on `R3` (Andrew's heavy pass, round 3), every recommendation taken (
 - **Decided:** A launch-leg amount above int256's maximum reverts with the checked cast's error; the Safe whitelists standard Uniswap v3 and Aero Lite pools only, since a whitelisted pool can take up to a call's slack.
 - **Why:** A correct error, and a rule that matches what a whitelisted pool can do.
 - Source: DR-C-105; `R3`; `audit/P9_AUDIT_FINAL_CHANGES.md` §4.10; spec v2.32 §0.24; session (am), 2026-10-19, `portal9/audit-final-1`.
+
+<a id="dr-c-106"></a>
+#### DR-C-106 · `Launched` names the launcher
+- **Date:** 2026-10-19 (run A5c). **Who:** Argus (M) (RULED 2026-10-19, run A5b's finding 1). **Change:** REDEPLOY.
+- **Decided:** `Launched` ends with `address launcher` (unindexed; the three indexed slots stay `token`, `creator`, `quote`): the caller of `launch`, or the permit signer. `creator` stays the creator of record. New topic0 `0x9ad211c1…210c73`. The types' comments name the launcher too (AF-122).
+- **Why:** A contract can name anyone as its creator of record, so `Launched.creator` alone could make a launch look like someone else's; now the log says who launched.
+- Source: DR-C-106; `audit/P9_AUDIT_FINAL_CHANGES.md` §4.10 (AF-121, AF-122); spec v2.32 §0.24, R-POR-9; session (am-2), 2026-10-19, `portal9/audit-final-1`.
 
 ## 4. Deploy tooling
 

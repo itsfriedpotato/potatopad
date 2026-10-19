@@ -7,7 +7,8 @@
   and site spec `7c226ee8` (PR #153's head).
 - **Tag:** use `portal9-audit-2026-10-14` to name the audited state. **Since audit round 3 (2026-10-19) the line's
   `src/` differs from the tag** (AF-100…AF-103: the Portal, the TakeoverDesk, the Zap; AF-120: the Portal and the
-  factories' parameter names); a new tag is run A6's.
+  factories' parameter names; AF-121 / AF-122: the `Launched` event, LaunchMath, and the types' comments); a new tag
+  is run A6's.
 - **Refreshed 2026-10-19 (session (am), run A5) for audit round 3** (`R3`; `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md`
   §4.10; spec **v2.32** §0.24; M confirmed every R3 recommendation): **J10** the opening buy may cross the bond
   (AF-100); **J11** a contract launcher's creator of record is its WALLET payout wallet (AF-101); a rejected takeover's
@@ -19,6 +20,11 @@
   two roles are separate. The **address key** of a launch's token, escrow, locker and hook is always the launcher
   (the caller of `launch`, a contract too, or the permit signer); the **creator of record** is as J11 ruled (a contract
   launcher's WALLET payout wallet). The prediction views take the launcher; `tools/mine-hook-salt --launcher`.
+- **Refreshed again 2026-10-19 (session (am-2), run A5c) for AF-121 / AF-122** (run A5b's finding 1; M's ruling):
+  `Launched` ends with **`address launcher`** (unindexed), so the log names who launched even when the creator of
+  record is someone else (a contract can name any address as its payout wallet). New topic0
+  `0x9ad211c1348d630e40d203775284d9a4f7fb8a8fd5afc7395c3525bbcd210c73`, 20 data words; the keeper's and the site's
+  syncs decode it. `ArgusV6Types.sol`'s comments name the launcher (AF-122).
 - **Refreshed 2026-10-16 for the P9 audit final changes** (session (al), branch `portal9/audit-final-1`; source of truth
   `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md`, spec **v2.31** §0.23; AF-81). `src/` is unchanged (still the tag's);
   what changed: tests and CI (AF-40…AF-46), the deploy tooling and runbook (AF-10…AF-17, AF-61, AF-91, AF-93), the
@@ -82,7 +88,7 @@
 | **Crank** | A permissionless call to the lane executor that spends a launch's burn or liquidity budget by buying the launch token. |
 | **CTO** | "Community takeover": a holder applies, with a deposit, to take over an abandoned launch's creator stream; the Safe approves. |
 | **Payout modes** | `WALLET` (one address), `SPLIT` (2–10 addresses), `IDENTITY` (an X or GitHub account, paid through signed claims). |
-| **Creator of record** | The wallet that created the launch (the permit signer on `launchWithPermit`; since v2.32, a contract launcher's WALLET payout wallet, J11, AF-101). Its claims count as activity that blocks a CTO. It never keys the launch's addresses: the launcher does (AF-120). |
+| **Creator of record** | The wallet that created the launch (the permit signer on `launchWithPermit`; since v2.32, a contract launcher's WALLET payout wallet, J11, AF-101). Its claims count as activity that blocks a CTO. It never keys the launch's addresses: the launcher does (AF-120). It is not proof of who launched: `Launched.launcher` is (AF-121). |
 | **Dev lock** | An optional lock, at launch, of part of the opening buy's tokens in the vesting vault. |
 | **Vesting vault** | `ArgusV6VestingVault`: a singleton that holds any ERC-20 under fixed vesting schedules. |
 | **CREATE2** | Deployment at an address computed in advance from a salt and the init code. |
@@ -421,7 +427,7 @@ admitted quote's symbol, exact bytes), `tokenSalt`, `hookSalt` (mined for bits `
 | 9–10 | `CreatorRegistry.bind` (the creator of record: `msg.sender`, the permit signer, or, for a contract launcher's WALLET launch, `payout.wallet`: J11, AF-101); bind the bond and dividend share in the hook | per §6.9; `SharesNotWired`; `ContractLauncherWithoutWallet` (before step 0b's pull) |
 | 11 | **Seed buy (mandatory):** $0.01 of the quote (0.01 USDC on USDC), ≤ `maxSeedQuote`, fee-exempt, tokens to `0x…dEaD` | `SeedTooExpensive`, `SeedFailed` |
 | 12 | **Opening buy (optional):** taxed, surcharge-exempt; ~~no bond crossing;~~ may cross the bond (J10, AF-100, spec v2.32); `out ≥ minTokensOut`. With a dev lock, `locked = floor(out × lockBps / 10,000)` goes into the vault for the recipient, the rest liquid | ~~`BundleCrossedTheBond`~~ (removed, AF-100), `Slippage`, vault refusals |
-| 13 | Record `LaunchRecord`; emit `Launched` | — |
+| 13 | Record `LaunchRecord`; emit `Launched` (its last field, `launcher`, is the address key: who launched, AF-121) | — |
 
 **Quote kinds.** `TOKEN` or `BASKET` (`QuoteRegistry.kind`). USDC is `isUsd` (priced at $1). The seven quotes at
 deploy are USDC, EURC, cirBTC, XAUM, WETH, ARGUS, GBPA; the two standard baskets are `bUSDC-EURC` (USDC, EURC) and
