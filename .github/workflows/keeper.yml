@@ -93,6 +93,7 @@ jobs:
     env:
       KEEPER_SEND: '0'
       IMAGE: argus-keeper-ci:${{ github.run_id }}-${{ github.run_attempt }}
+      IMAGE_PLAIN: argus-keeper-ci-plain:${{ github.run_id }}-${{ github.run_attempt }}
       VOLUME: keeper-ci-state-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -105,6 +106,10 @@ jobs:
           dockerfile=$(sed -n 's/^dockerfilePath = "\(.*\)"$/\1/p' railway.toml)
           test "$dockerfile" = "deploy/Dockerfile.railway"
           docker build --file "$dockerfile" --tag "$IMAGE" .
+      # AF-113 (R3): the compose/systemd image too, so a script left out of either Dockerfile fails here.
+      - name: Build the plain image (deploy/Dockerfile; local only, no push)
+        working-directory: keeper
+        run: docker build --file deploy/Dockerfile --tag "$IMAGE_PLAIN" .
       # AF-24: handoff-check also requires disclosure D-1's five operating conditions (a valid webhook, the P9 module
       # on with its deployment params and monitor policy, a Portal 8 source). Synthetic addresses, mirroring
       # keeper/test/handoff-check.test.ts; the webhook is never called (handoff-check is offline, --network none).
@@ -175,14 +180,10 @@ jobs:
           # F-5 (2026-10-07): an online backup of that store, verified, on the same volume.
           box node scripts/store-backup.ts --out /state/backups/ci.sqlite
           box node scripts/store-restore.ts --verify /state/backups/ci.sqlite
-      # 2026-10-07: every operator script shipped in the image answers --help (exit 0) without the volume.
-      - name: Operator scripts answer --help inside the image
-        run: |
-          set -euo pipefail
-          for s in handoff-check lane-resume registry-quarantine reorg-alert-clear store-backup store-restore probe finality-probe cutover-compare; do
-            out=$(docker run --rm --network none --read-only --tmpfs /tmp --user 1000:1000 "$IMAGE" node "scripts/$s.ts" --help)
-            case "$out" in "Usage:"*) ;; *) echo "$s --help printed no usage"; exit 1 ;; esac
-          done
+      # AF-113 (R3; was the 2026-10-07 --help loop): in both images every scripts/ file imports and every operator
+      # command answers --help, without the volume. The same test runs locally: keeper/deploy/image-test.sh.
+      - name: Every operator script imports and starts inside both images
+        run: keeper/deploy/image-test.sh "$IMAGE" "$IMAGE_PLAIN"
       # Volume bootstrap (HANDOFF step 0): with KEEPER_BOOTSTRAP set the service stays up and runs nothing.
       - name: Bootstrap mode stays up with nothing running
         run: |
@@ -203,4 +204,4 @@ jobs:
         run: |
           docker rm --force "keeper-ci-bootstrap-${{ github.run_id }}" >/dev/null 2>&1 || true
           docker volume rm --force "$VOLUME" || true
-          docker image rm --force "$IMAGE" || true
+          docker image rm --force "$IMAGE" "$IMAGE_PLAIN" || true
