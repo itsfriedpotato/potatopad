@@ -27,7 +27,7 @@ struct PortalWiring {
 /// @notice The only caller of the factories. No owner and no admin functions (R-POR-1); the deployer-only one-shot
 ///         wiring setters of §10 step 2 are the only exception (R-POR-11). Phase P1 (§12).
 /// @dev P1d names (PORTAL9_P1D1_REPORT.md "new names"): `PortalWiring`, `wire`, `Wired`, `wired`, `deployer`,
-///      `NotDeployer`, `AlreadyWired`, `WiringMismatch`, `ZeroAddress`; `hookInitCodeHash(creator, partsSalt, quote,
+///      `NotDeployer`, `AlreadyWired`, `WiringMismatch`, `ZeroAddress`; `hookInitCodeHash(launcher, partsSalt, quote,
 ///      buyTaxBps, sellTaxBps)`; the §5 step 3 errors below the step-0..13 block.
 ///      P1d-2 (R8) names: `launchDigest`, `isLaunchPart`; `PermitData` (in the types file) replaces the P0
 ///      placeholder; `LAUNCH_TYPEHASH`, `WITNESS_TYPEHASH`, `WITNESS_TYPE_STRING` live in `ArgusV6LaunchMath`.
@@ -124,13 +124,13 @@ interface IArgusV6Portal {
     /// @notice One transaction, all-or-nothing (§5). Refusal order per R-POR-3. Pulls only from `msg.sender`'s own
     ///         allowance; `msg.sender` is the creator of record (R-POR-13), except that a contract launcher
     ///         (`msg.sender.code.length != 0 || msg.sender != tx.origin`) of a WALLET launch names `p.payout.wallet`
-    ///         (v2.32, AF-101, J11; a SPLIT is refused, `ContractLauncherWithoutWallet`); the creator keys the
-    ///         predicted token, escrow, locker and hook.
+    ///         (v2.32, AF-101, J11; a SPLIT is refused, `ContractLauncherWithoutWallet`). AF-120: the predicted token,
+    ///         escrow, locker and hook are keyed on `msg.sender` (the launcher) always, never on the payout wallet.
     function launch(LaunchParams calldata p) external returns (address token);
 
     /// @notice R-POR-13 (v2.5, v2.11 C22): the one-signature launch. Anyone may submit; the launch is exactly `p`, for
-    ///         `d.signer`, who is its creator of record and its only payer. USDC: EIP-3009 `receiveWithAuthorization`
-    ///         only, `to = Portal`, `value` = seed + opening buy + launch fee, `nonce = launchDigest`, `validAfter = 0`,
+    ///         `d.signer`, who is its creator of record, its address key (AF-120) and its only payer. USDC: EIP-3009
+    ///         `receiveWithAuthorization` only, `to = Portal`, `value` = seed + opening buy + launch fee, `nonce = launchDigest`, `validAfter = 0`,
     ///         `validBefore = p.deadline`. Other quotes: one Permit2 `permitWitnessTransferFrom` (batch with a USDC leg
     ///         when a launch fee is due), witness `ArgusV6LaunchWitness(launchDigest)`. No EIP-2612 `permit`, no
     ///         allowance, no fallback. Refusals: §5 steps 0-3 (and the pre-deploy step 5 / 11 checks), then the
@@ -165,19 +165,21 @@ interface IArgusV6Portal {
     /// @notice R-POR-8 v2.13 (Q-D10): true for every launched hook, escrow and locker (recorded at §5 step 13).
     function isLaunchPart(address addr) external view returns (bool);
 
-    /// @notice R-POR-10 / R-FAC-2: token address = CREATE2(keccak(portal, creator, tokenSalt)).
-    function predictToken(address creator, bytes32 tokenSalt, string calldata name, string calldata symbol)
+    /// @notice R-POR-10 / R-FAC-2: token address = CREATE2(keccak(portal, launcher, tokenSalt)). `launcher` is the
+    ///         address key (AF-120): the caller of `launch` (a contract launcher too, whatever its payout wallet) or
+    ///         the signer of `launchWithPermit`; never the creator of record when the two differ.
+    function predictToken(address launcher, bytes32 tokenSalt, string calldata name, string calldata symbol)
         external
         view
         returns (address);
 
-    /// @notice R-POR-10 / R-FAC-2 (v2.5: `partsSalt`, not `hookSalt`).
-    function predictEscrow(address creator, bytes32 partsSalt) external view returns (address);
+    /// @notice R-POR-10 / R-FAC-2 (v2.5: `partsSalt`, not `hookSalt`). `launcher` is the address key (AF-120).
+    function predictEscrow(address launcher, bytes32 partsSalt) external view returns (address);
 
     /// @notice R-POR-10 / R-FAC-3: the hook's init-code hash for this launch (fixed before mining: it embeds the
     ///         Portal, the predicted escrow and locker, and the PositionManager). A miner searches `hookSalt` until
-    ///         CREATE2(hookFactory, hookSalt, this hash) has low 14 bits 0x28EC.
-    function hookInitCodeHash(address creator, bytes32 partsSalt, address quote, uint16 buyTaxBps, uint16 sellTaxBps)
+    ///         CREATE2(hookFactory, hookSalt, this hash) has low 14 bits 0x28EC. `launcher`: the address key (AF-120).
+    function hookInitCodeHash(address launcher, bytes32 partsSalt, address quote, uint16 buyTaxBps, uint16 sellTaxBps)
         external
         view
         returns (bytes32);

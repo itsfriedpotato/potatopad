@@ -3,24 +3,24 @@
 `forge script` with no RPC URL, no --broadcast and no key, against this repo's own build of the line.
 
 A launch's hook lands at CREATE2(HookFactory, hookSalt, keccak256(ArgusV6TaxHook creation code ++ abi.encode(config))).
-The config embeds the Portal, the launch's predicted escrow and locker (from the creator and partsSalt), the quote and
+The config embeds the Portal, the launch's predicted escrow and locker (from the launcher and partsSalt), the quote and
 the two taxes, so it is fixed before mining. The miner returns the first salt >= --start whose hook address has low 14
 bits exactly 0x28EC (the hook's permission bits since v2.24, BEFORE_DONATE added); the Portal refuses any other
 with HookMismatch.
 
 Usage (line addresses from a JSON file, or each as a flag; flags win):
-  tools/mine-hook-salt --line line.json --creator 0x.. --parts-salt 0x.. --quote 0x.. --buy 300 --sell 500
+  tools/mine-hook-salt --line line.json --launcher 0x.. --parts-salt 0x.. --quote 0x.. --buy 300 --sell 500
   tools/mine-hook-salt --hook-factory 0x.. --init-code-hash 0x..        # mine against a known init-code hash
 
 line.json keys: portal, hookFactory, partsFactory, poolManager, positionManager, feeRouter, laneExecutor, quoteRegistry.
 
-  --creator     the creator of record, which keys the token, escrow, locker and hook (AF-101, J11, spec v2.32):
-                on launch(), an EOA launcher (msg.sender == tx.origin, no code) is the creator; a CONTRACT launcher
-                (code, or a constructor call: msg.sender != tx.origin) of a WALLET launch names payout.wallet, and of
-                an IDENTITY launch stays the creator; a contract launcher's SPLIT launch is refused on chain
-                (ContractLauncherWithoutWallet). On launchWithPermit() it is the SIGNER (never the relayer).
-  --launcher, --contract-launcher, --payout-mode, --payout-wallet
-                instead of --creator: resolve the creator by that rule (creator_of_record below)
+  --launcher    the ADDRESS KEY, which keys the token, escrow, locker and hook (AF-120, spec v2.32 R-POR-10): on
+                launch() the caller (msg.sender), an EOA or a contract alike, whatever its payout wallet; on
+                launchWithPermit() the SIGNER (never the relayer). It is not always the creator of record: a contract
+                launcher's WALLET launch makes payout.wallet the creator of record (AF-101, J11), but the addresses
+                stay the contract's. --creator is the old name of this flag and means the same.
+  --contract-launcher, --payout-mode, --payout-wallet
+                refused since AF-120 (they resolved AF-101's wallet key, which let anyone take a wallet's addresses)
   --parts-salt  the launch's partsSalt (bytes32); the escrow and locker addresses come from it
   --quote       the quote token address
   --buy/--sell  buyTaxBps / sellTaxBps (100..1000)
@@ -29,7 +29,7 @@ line.json keys: portal, hookFactory, partsFactory, poolManager, positionManager,
 
 Output: hookSalt (bytes32), the hook address, the init-code hash, and the predicted escrow and locker.
 The init-code hash is right only for a build from the SAME sources and compiler settings (contracts-portal9/foundry.toml,
-frozen for the line) as the deployed factories. Cross-check it once against the Portal's hookInitCodeHash(creator,
+frozen for the line) as the deployed factories. Cross-check it once against the Portal's hookInitCodeHash(launcher,
 partsSalt, quote, buyTaxBps, sellTaxBps) view, or mine with --init-code-hash taken from that view.
 """
 import argparse, json, os, re, subprocess, sys
@@ -45,20 +45,13 @@ def die(msg):
     sys.exit(f"mine-hook-salt: {msg}")
 
 
-def creator_of_record(launcher, contract_launcher, payout_mode, payout_wallet=None):
-    """The creator plain `launch` keys the predicted addresses on (AF-101, J11; spec v2.32 R-CR-1b): `launcher` for an EOA
-    launcher or an IDENTITY launch; `payout_wallet` for a contract launcher's WALLET launch. A contract launcher's SPLIT
-    launch (or a WALLET one with no wallet) is refused on chain, `ContractLauncherWithoutWallet`: raises ValueError.
-    For `launchWithPermit`, pass the signer as an EOA launcher."""
-    mode = payout_mode.upper()
-    if mode not in ("WALLET", "SPLIT", "IDENTITY"):
-        raise ValueError(f"payout mode {payout_mode!r} is not WALLET, SPLIT or IDENTITY")
-    if not contract_launcher or mode == "IDENTITY":
-        return launcher
-    if mode == "SPLIT" or not payout_wallet or int(payout_wallet, 16) == 0:
-        raise ValueError("a contract launcher's launch needs a non-zero payout wallet (WALLET mode): the Portal refuses "
-                         "it with ContractLauncherWithoutWallet (AF-101)")
-    return payout_wallet
+def address_key(launcher):
+    """The address `launch` / `launchWithPermit` keys the predicted token, escrow, locker and hook on (AF-120; spec v2.32
+    R-POR-10): the caller of `launch` (EOA or contract), or the permit signer. Always the launcher; the payout wallet and
+    the creator of record (AF-101) never enter it. Returns the checked address."""
+    if not launcher or not ADDR.match(launcher):
+        raise ValueError("--launcher must be a 0x-prefixed address (the caller of launch, or the permit signer)")
+    return launcher
 
 
 def main():
@@ -66,11 +59,11 @@ def main():
     ap.add_argument("--line")
     for k in LINE_KEYS:
         ap.add_argument("--" + re.sub(r"([A-Z])", lambda m: "-" + m.group(1).lower(), k), dest=k)
-    ap.add_argument("--creator")
     ap.add_argument("--launcher")
-    ap.add_argument("--contract-launcher", action="store_true")
-    ap.add_argument("--payout-mode", choices=["WALLET", "SPLIT", "IDENTITY"])
-    ap.add_argument("--payout-wallet")
+    ap.add_argument("--creator")  # the old name of --launcher
+    ap.add_argument("--contract-launcher", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--payout-mode", help=argparse.SUPPRESS)
+    ap.add_argument("--payout-wallet", help=argparse.SUPPRESS)
     ap.add_argument("--parts-salt")
     ap.add_argument("--quote")
     ap.add_argument("--buy", type=int)
@@ -80,17 +73,12 @@ def main():
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
 
-    if a.launcher or a.contract_launcher or a.payout_mode or a.payout_wallet:
-        if a.creator:
-            die("give --creator, or --launcher with --payout-mode (and --contract-launcher, --payout-wallet), not both")
-        if not a.launcher or not ADDR.match(a.launcher) or not a.payout_mode:
-            die("--launcher (an address) and --payout-mode are required to resolve the creator (AF-101)")
-        if a.payout_wallet and not ADDR.match(a.payout_wallet):
-            die("--payout-wallet must be a 0x-prefixed address")
-        try:
-            a.creator = creator_of_record(a.launcher, a.contract_launcher, a.payout_mode, a.payout_wallet)
-        except ValueError as e:
-            die(str(e))
+    if a.contract_launcher or a.payout_mode or a.payout_wallet:
+        die("--contract-launcher, --payout-mode and --payout-wallet are gone (AF-120): the addresses are keyed on the "
+            "launcher alone (the caller of launch, or the permit signer); pass it as --launcher")
+    if a.creator and a.launcher and a.creator.lower() != a.launcher.lower():
+        die("--creator is the old name of --launcher; give one")
+    a.launcher = a.launcher or a.creator
 
     line = {}
     if a.line:
@@ -110,9 +98,12 @@ def main():
         missing = [k for k in LINE_KEYS if not ADDR.match(line.get(k, ""))]
         if missing:
             die("missing or malformed line address(es): " + ", ".join(missing))
-        for name, v in (("--creator", a.creator), ("--quote", a.quote)):
-            if not v or not ADDR.match(v):
-                die(f"{name} must be a 0x-prefixed address")
+        try:
+            launcher = address_key(a.launcher)
+        except ValueError as e:
+            die(str(e))
+        if not a.quote or not ADDR.match(a.quote):
+            die("--quote must be a 0x-prefixed address")
         if not a.parts_salt or not B32.match(a.parts_salt):
             die("--parts-salt must be a 0x-prefixed bytes32")
         for name, v in (("--buy", a.buy), ("--sell", a.sell)):
@@ -121,7 +112,7 @@ def main():
         tup = "(" + ",".join(line[k] for k in LINE_KEYS) + ")"
         sig = ("run((address,address,address,address,address,address,address,address),"
                "address,bytes32,address,uint16,uint16,uint256)")
-        args = [tup, a.creator, a.parts_salt, a.quote, str(a.buy), str(a.sell), str(a.start)]
+        args = [tup, launcher, a.parts_salt, a.quote, str(a.buy), str(a.sell), str(a.start)]
 
     # No --rpc-url, no --broadcast, no key: a local simulation of pure functions.
     cmd = ["forge", "script", "script/MineHookSalt.s.sol:MineHookSalt", "--sig", sig] + args + ["--json"]

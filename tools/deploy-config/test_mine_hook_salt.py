@@ -1,6 +1,7 @@
-"""AF-101 (J11; spec v2.32 R-CR-1b): `tools/mine-hook-salt` resolves the creator plain `launch` keys the predicted
-addresses on, as the Portal does: the launcher for an EOA or an IDENTITY launch, the payout wallet for a contract
-launcher's WALLET launch, and a refusal for a contract launcher's SPLIT launch or zero wallet."""
+"""AF-120 (A5 finding 1; spec v2.32 R-POR-10): `tools/mine-hook-salt` keys the hook's init code on the launcher alone,
+as the Portal does: the caller of `launch` (an EOA or a contract, whatever its payout wallet) or the permit signer. The
+AF-101 flags that resolved a contract launcher's payout wallet as the key are refused, so a stale caller cannot mine
+for a wallet's addresses. `--creator` stays as the old name of `--launcher`."""
 import contextlib
 import io
 import os
@@ -16,45 +17,50 @@ _l.exec_module(mhs)
 
 L = "0x" + "11" * 20
 W = "0x" + "22" * 20
-Z = "0x" + "00" * 20
 
 
-class AF101CreatorOfRecord(unittest.TestCase):
-    def test_eoa_launcher_is_the_creator(self):
-        for mode in ("WALLET", "SPLIT", "IDENTITY"):
-            self.assertEqual(mhs.creator_of_record(L, False, mode, W), L)
+def run_main(argv):
+    """Runs the CLI with `argv`; returns the SystemExit code (None when main() returned)."""
+    old = sys.argv
+    sys.argv = ["mine-hook-salt"] + argv
+    try:
+        with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            mhs.main()
+    except SystemExit as e:
+        return e.code
+    finally:
+        sys.argv = old
+    return None
 
-    def test_contract_launcher_wallet_launch_names_the_payout_wallet(self):
-        self.assertEqual(mhs.creator_of_record(L, True, "WALLET", W), W)
-        self.assertEqual(mhs.creator_of_record(L, True, "wallet", W), W)
 
-    def test_contract_launcher_identity_launch_keeps_the_launcher(self):
-        self.assertEqual(mhs.creator_of_record(L, True, "IDENTITY"), L)
+class AF120AddressKey(unittest.TestCase):
+    def test_the_key_is_the_launcher(self):
+        self.assertEqual(mhs.address_key(L), L)
 
-    def test_contract_launcher_split_or_zero_wallet_refused(self):
-        for mode, wallet in (("SPLIT", None), ("SPLIT", W), ("WALLET", None), ("WALLET", Z)):
-            with self.assertRaisesRegex(ValueError, "ContractLauncherWithoutWallet"):
-                mhs.creator_of_record(L, True, mode, wallet)
+    def test_a_bad_launcher_is_refused(self):
+        for bad in (None, "", "0x12", W + "00"):
+            with self.assertRaises(ValueError):
+                mhs.address_key(bad)
 
-    def test_bad_mode_refused(self):
-        with self.assertRaises(ValueError):
-            mhs.creator_of_record(L, False, "LOCK")
+    def test_af101_wallet_resolution_is_gone(self):
+        self.assertFalse(hasattr(mhs, "creator_of_record"))
 
-    def test_cli_refuses_creator_with_launcher_and_split_contract_launch(self):
-        cases = [
-            ["--creator", L, "--launcher", L, "--payout-mode", "WALLET"],
-            ["--launcher", L, "--contract-launcher", "--payout-mode", "SPLIT"],
-            ["--contract-launcher", "--payout-mode", "WALLET", "--payout-wallet", W],
-        ]
-        for argv in cases:
-            old = sys.argv
-            sys.argv = ["mine-hook-salt"] + argv
-            try:
-                with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as cm:
-                    mhs.main()
-                self.assertIn("mine-hook-salt:", str(cm.exception.code))
-            finally:
-                sys.argv = old
+    def test_cli_refuses_the_af101_flags(self):
+        for argv in (["--launcher", L, "--contract-launcher"],
+                     ["--launcher", L, "--payout-mode", "WALLET", "--payout-wallet", W],
+                     ["--launcher", L, "--payout-wallet", W]):
+            code = run_main(argv)
+            self.assertIn("AF-120", str(code))
+
+    def test_cli_refuses_two_different_keys(self):
+        self.assertIn("old name of --launcher", str(run_main(["--creator", W, "--launcher", L])))
+
+    def test_cli_needs_a_launcher(self):
+        line = ["--" + k for k in ("portal", "hook-factory", "parts-factory", "pool-manager", "position-manager",
+                                   "fee-router", "lane-executor", "quote-registry")]
+        argv = [x for k in line for x in (k, L)] + ["--parts-salt", "0x" + "00" * 32, "--quote", W, "--buy", "300",
+                                                     "--sell", "300"]
+        self.assertIn("--launcher must be", str(run_main(argv)))
 
 
 if __name__ == "__main__":

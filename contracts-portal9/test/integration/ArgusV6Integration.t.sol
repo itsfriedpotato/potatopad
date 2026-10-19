@@ -506,8 +506,12 @@ contract ArgusV6IntegrationTest is IntegrationUnitBase {
     /// @dev A contract launcher funded for `p`'s seed and opening buy (and USDC for a launch fee).
     function _launcher(LaunchParams memory p) internal returns (AF101Launcher l) {
         l = new AF101Launcher();
-        _give(p.quote, address(l), p.openingBuyQuote + 1_000 * 10 ** 6);
-        if (p.quote != USDC) _give(USDC, address(l), 1_000e6);
+        _fundLauncher(address(l), p);
+    }
+
+    function _fundLauncher(address l, LaunchParams memory p) internal {
+        _give(p.quote, l, p.openingBuyQuote + 1_000 * 10 ** 6);
+        if (p.quote != USDC) _give(USDC, l, 1_000e6);
     }
 
     /// @notice AF-101 (J11, M 2026-10-17; R-CR-1b): a contract launcher (code at `msg.sender`) must name its creator of
@@ -529,24 +533,25 @@ contract ArgusV6IntegrationTest is IntegrationUnitBase {
         _assertBound(t, p.payout, CREATOR);
     }
 
-    /// @notice AF-101 (J11): a contract launcher with payout WALLET(W) makes W the creator of record, and W keys the
-    ///         predicted addresses; the launcher stays the payer. The three creator-keyed reads: (1) the registry's
+    /// @notice AF-101 (J11): a contract launcher with payout WALLET(W) makes W the creator of record; the launcher stays
+    ///         the payer and, since AF-120, the address key (the hook salt is mined for the launcher, not for W). The three creator-keyed reads: (1) the registry's
     ///         `creatorOfRecord` is W, not the launcher; (2) claim rights: the launcher's `claimCreator` is not a
     ///         creator-of-record claim (`byCreatorOfRecord` false) and does not mark the launch active; (3) takeover
     ///         eligibility: with the launcher claiming every day, a CTO is still approved after three quiet days (as
     ///         creator of record the launcher would have kept the launch CTO-proof, §15), and the creator of record
     ///         moves to the winner.
     ///         Cites R-CR-1b (spec v2.32 §0.24, AF-101: the payout wallet is a contract launcher's creator of record).
-    ///         Cites R-POR-10 (spec v2.32 §0.24, AF-101: `predictToken` / `predictEscrow` keyed on that creator).
+    ///         Cites R-POR-10 (spec v2.32 §0.24, AF-120: `predictToken` / `predictEscrow` keyed on the launcher).
     function test_AF101_contractLauncherNamesItsCreatorOfRecord() public {
-        LaunchParams memory p = _params(W, USDC, _wallet(W));
-        AF101Launcher l = _launcher(p);
+        AF101Launcher l = new AF101Launcher();
+        LaunchParams memory p = _params(address(l), USDC, _wallet(W));
+        _fundLauncher(address(l), p);
         uint256 before = _usdc(address(l));
         (, uint256 seed,,,) = portal.previewTerms(p.quote, p.buyTaxBps, p.sellTaxBps, p.alloc);
         vm.prank(address(0xE0A), address(0xE0A));
         address t = l.launch(portal, p);
-        assertEq(t, portal.predictToken(W, p.tokenSalt, p.name, p.symbol), "the token is keyed on W");
-        assertEq(portal.launches(t).escrow, portal.predictEscrow(W, p.partsSalt), "the escrow is keyed on W");
+        assertEq(t, portal.predictToken(address(l), p.tokenSalt, p.name, p.symbol), "the token: the launcher's key");
+        assertEq(portal.launches(t).escrow, portal.predictEscrow(address(l), p.partsSalt), "the escrow: the same");
         assertEq(before - _usdc(address(l)), seed + p.openingBuyQuote, "the launcher paid");
         _assertBound(t, p.payout, W); // (1)
         assertTrue(registry.creatorOfRecord(t) != address(l));
@@ -594,14 +599,16 @@ contract ArgusV6IntegrationTest is IntegrationUnitBase {
     }
 
     /// @notice AF-101 (J11): a call from a constructor (no code yet, `msg.sender != tx.origin`) is a contract launcher
-    ///         too: with WALLET(W) the creator of record is W; with a SPLIT the constructor's launch is refused.
+    ///         too: with WALLET(W) the creator of record is W (the addresses keyed on the constructing contract,
+    ///         AF-120); with a SPLIT the constructor's launch is refused.
     ///         Cites R-CR-1b (spec v2.32 §0.24, AF-101: a constructor-time call counts as a contract launcher).
     function test_AF101_constructorTimeCallIsAContractLauncher() public {
-        LaunchParams memory p = _params(W, USDC, _wallet(W));
         address next = vm.computeCreateAddress(address(this), vm.getNonce(address(this)));
+        LaunchParams memory p = _params(next, USDC, _wallet(W));
         _give(USDC, next, p.openingBuyQuote + 1_000e6);
         AF101CtorLauncher c = new AF101CtorLauncher(portal, p); // tx.origin is the test's default sender
         assertEq(address(c), next);
+        assertEq(c.token(), portal.predictToken(next, p.tokenSalt, p.name, p.symbol), "keyed on the contract");
         _assertBound(c.token(), p.payout, W);
 
         LaunchParams memory q = _params(W, USDC, _split(2, 0));
@@ -629,6 +636,191 @@ contract ArgusV6IntegrationTest is IntegrationUnitBase {
         address u = l.launch(portal, q);
         assertEq(u, portal.predictToken(address(l), q.tokenSalt, q.name, q.symbol));
         _assertBound(u, q.payout, address(l));
+    }
+
+    // ================================================================ AF-120 (A5 finding 1): the address key
+    address constant VICTIM = address(0xF1C7);
+    address constant ATTACKER = address(0xBAD);
+
+    /// @dev Where `p` lands when `launcher` launches it: token, escrow, locker, hook (the views, keyed on the launcher).
+    function _where(LaunchParams memory p, address launcher) internal view returns (address[4] memory a) {
+        a[0] = portal.predictToken(launcher, p.tokenSalt, p.name, p.symbol);
+        a[1] = portal.predictEscrow(launcher, p.partsSalt);
+        a[2] = partsFactory.predictLocker(launcher, p.partsSalt);
+        bytes32 h = portal.hookInitCodeHash(launcher, p.partsSalt, p.quote, p.buyTaxBps, p.sellTaxBps);
+        a[3] = vm.computeCreate2Address(p.hookSalt, h, address(hookFactory));
+    }
+
+    function _assertAt(address token, address[4] memory a) internal view {
+        LaunchRecord memory r = portal.launches(token);
+        assertEq(token, a[0], "token");
+        assertEq(r.escrow, a[1], "escrow");
+        assertEq(r.locker, a[2], "locker");
+        assertEq(r.hook, a[3], "hook");
+    }
+
+    /// @dev The attacker's copy of `p`: the victim's salts, name, symbol and payout, its own taxes, snipe list and
+    ///      opening buy, its hook salt mined for itself (the best the attacker can do).
+    function _hijack(LaunchParams memory p, AF101Launcher a) internal returns (LaunchParams memory q) {
+        q = _params(address(a), p.quote, p.payout);
+        q.tokenSalt = p.tokenSalt;
+        q.partsSalt = p.partsSalt;
+        q.name = p.name;
+        q.symbol = p.symbol;
+        q.buyTaxBps = 1_000;
+        q.sellTaxBps = 1_000;
+        q.snipeList = new address[](1);
+        q.snipeList[0] = VICTIM;
+        q.openingBuyQuote = 500e6;
+        q.openingBuyRecipient = ATTACKER;
+        _finalize(q, address(a));
+        _fundLauncher(address(a), q);
+    }
+
+    /// @notice AF-120 (A5 finding 1): a contract naming a victim EOA's wallet, with the victim's salts, name and
+    ///         symbol, cannot take the victim's announced addresses. Its exact replay of the victim's params is refused
+    ///         (`HookMismatch`: the victim's hook salt was mined for the victim's escrow and locker); re-mined for
+    ///         itself, it lands at its own addresses (keyed on it). The victim's own launch then succeeds at the
+    ///         addresses it predicted. (Before AF-120 the attacker got the victim's addresses with its own taxes, snipe
+    ///         list and opening buy, and the victim's launch reverted `TokenSaltUsed`.)
+    ///         Cites R-POR-10 (spec v2.32 §0.24, AF-120: the addresses are keyed on the caller, not the payout wallet).
+    ///         Cites R-CR-1b (spec v2.32 §0.24, AF-120: the address key and the creator of record are separate).
+    function test_AF120_hijackOfAnEoaVictimLandsElsewhere() public {
+        LaunchParams memory p = _params(VICTIM, USDC, _wallet(VICTIM));
+        address[4] memory v = _where(p, VICTIM);
+        AF101Launcher a = _launcher(p);
+        vm.prank(ATTACKER, ATTACKER);
+        vm.expectRevert(IArgusV6Portal.HookMismatch.selector);
+        a.launch(portal, p);
+
+        LaunchParams memory q = _hijack(p, a);
+        vm.prank(ATTACKER, ATTACKER);
+        address t = a.launch(portal, q);
+        _assertAt(t, _where(q, address(a)));
+        for (uint256 i; i < 4; ++i) {
+            assertTrue(_where(q, address(a))[i] != v[i], "none of the victim's addresses");
+        }
+
+        (address u,) = _launch(p, VICTIM);
+        _assertAt(u, v);
+        _assertBound(u, p.payout, VICTIM);
+    }
+
+    /// @notice AF-120: the same for a victim that is itself a contract launcher (WALLET(W), its addresses keyed on it):
+    ///         another contract naming the same wallet, salts, name and symbol lands elsewhere, and the victim
+    ///         contract's launch then succeeds at its predicted addresses, W its creator of record.
+    ///         Cites R-POR-10 (spec v2.32 §0.24, AF-120: a contract launcher's addresses are keyed on the contract).
+    function test_AF120_hijackOfAContractVictimLandsElsewhere() public {
+        AF101Launcher victim = new AF101Launcher();
+        LaunchParams memory p = _params(address(victim), USDC, _wallet(W));
+        _fundLauncher(address(victim), p);
+        address[4] memory v = _where(p, address(victim));
+        AF101Launcher a = _launcher(p);
+        vm.prank(ATTACKER, ATTACKER);
+        vm.expectRevert(IArgusV6Portal.HookMismatch.selector);
+        a.launch(portal, p);
+
+        LaunchParams memory q = _hijack(p, a);
+        vm.prank(ATTACKER, ATTACKER);
+        address t = a.launch(portal, q);
+        _assertAt(t, _where(q, address(a)));
+        assertTrue(t != v[0] && portal.launches(t).escrow != v[1], "not the victim's addresses");
+
+        vm.prank(VICTIM, VICTIM);
+        address u = victim.launch(portal, p);
+        _assertAt(u, v);
+        _assertBound(u, p.payout, W);
+    }
+
+    /// @notice AF-120: a migrator-style contract launcher (launches for many creators, each its payout wallet). Its
+    ///         addresses are keyed on the contract: predictable with the views before the launch, and independent of
+    ///         the payout wallet (the views take no wallet; a second launch for another wallet with fresh salts lands at
+    ///         its own predicted addresses). The creator of record is the payout wallet W, and the three creator-keyed
+    ///         reads follow W: (1) `creatorOfRecord`; (2) claim rights: W's `claimCreator` is the creator of record's
+    ///         and marks the launch active, the migrator's is a third party's and does not; (3) takeover eligibility:
+    ///         W claiming daily keeps the launch CTO-proof (`PayeeStillActive`).
+    ///         Cites R-CR-1b (spec v2.32 §0.24, AF-120: the payout wallet is the creator of record, the launcher the key).
+    ///         Cites R-POR-10 (spec v2.32 §0.24, AF-120: the prediction views take the launcher).
+    function test_AF120_migratorKeyedOnTheContractCreatorIsTheWallet() public {
+        AF101Launcher m = new AF101Launcher();
+        LaunchParams memory p = _params(address(m), USDC, _wallet(W));
+        _fundLauncher(address(m), p);
+        address[4] memory at = _where(p, address(m));
+        vm.prank(ATTACKER, ATTACKER); // any EOA drives the migrator
+        address t = m.launch(portal, p);
+        _assertAt(t, at);
+        _assertBound(t, p.payout, W); // (1)
+
+        LaunchParams memory p2 = _params(address(m), USDC, _wallet(W2));
+        _fundLauncher(address(m), p2);
+        address[4] memory at2 = _where(p2, address(m));
+        vm.prank(ATTACKER, ATTACKER);
+        address t2 = m.launch(portal, p2);
+        _assertAt(t2, at2);
+        _assertBound(t2, p2.payout, W2);
+
+        // (2) Claim rights.
+        ArgusV6Escrow esc = _escrow(t);
+        _afterWindow();
+        _trade(t, TRADER, 1_000e6);
+        uint256 active = registry.lastActive(t);
+        vm.warp(vm.getBlockTimestamp() + 1 hours);
+        vm.prank(address(m));
+        esc.claimCreator();
+        assertEq(registry.lastActive(t), active, "the migrator's claim is no activity");
+        vm.prank(W);
+        esc.claimCreator();
+        assertEq(registry.lastActive(t), vm.getBlockTimestamp(), "W's claim is the creator of record's");
+
+        // (3) Takeover eligibility: W's daily claims keep the launch CTO-proof.
+        _swap(APPLICANT, t, true, 600e6);
+        _give(USDC, APPLICANT, 250e6);
+        vm.startPrank(APPLICANT);
+        IERC20(t).approve(address(desk), type(uint256).max);
+        IERC20(USDC).approve(address(desk), type(uint256).max);
+        uint256 id = desk.applyForTakeover(t, 1, "tg:@new");
+        vm.stopPrank();
+        for (uint256 d; d < 3; ++d) {
+            vm.warp(vm.getBlockTimestamp() + 1 days);
+            vm.prank(W);
+            esc.claimCreator();
+        }
+        vm.prank(SAFE);
+        vm.expectRevert(IArgusV6TakeoverDesk.PayeeStillActive.selector);
+        desk.approve(t, id);
+        assertEq(registry.creatorOfRecord(t), W);
+    }
+
+    /// @notice AF-120: EOA and `launchWithPermit` addresses are unchanged by the fix: keyed on the EOA launcher and on
+    ///         the signer (never the relayer), by the R-FAC-2 formula itself, rebuilt here from the factories' init-code
+    ///         hashes (CREATE2 over `keccak256(abi.encode(portal, key, salt))`), whatever the payout wallet.
+    ///         Cites R-POR-10 (spec v2.32 §0.24, AF-120: EOA and permit launches keyed as before).
+    function test_AF120_eoaAndPermitAddressesUnchanged() public {
+        address signer = vm.addr(SIGNER_PK);
+        for (uint256 e; e < 2; ++e) {
+            address key = e == 0 ? CREATOR : signer;
+            LaunchParams memory p = _params(key, USDC, _wallet(W));
+            address[4] memory want;
+            want[0] = vm.computeCreate2Address(
+                keccak256(abi.encode(address(portal), key, p.tokenSalt)),
+                tokenFactory.tokenInitCodeHash(p.name, p.symbol),
+                address(tokenFactory)
+            );
+            want[1] = vm.computeCreate2Address(
+                keccak256(abi.encode(address(portal), key, p.partsSalt)),
+                partsFactory.escrowInitCodeHash(),
+                address(partsFactory)
+            );
+            want[2] = vm.computeCreate2Address(
+                keccak256(abi.encode(address(portal), key, p.partsSalt, "locker")),
+                partsFactory.lockerInitCodeHash(),
+                address(partsFactory)
+            );
+            want[3] = _where(p, key)[3];
+            (address t,) = e == 0 ? _launch(p, CREATOR) : _launchWithPermit3009(p, SIGNER_PK);
+            _assertAt(t, want);
+            _assertBound(t, p.payout, key);
+        }
     }
 
     // ================================================================ helpers

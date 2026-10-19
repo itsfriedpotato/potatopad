@@ -180,6 +180,13 @@
    "replace": "if (msg.sender.code.length != 0 || msg.sender != tx.origin) {"
   },
   {
+   "id": "P21f",
+   "file": "src/ArgusV6Portal.sol",
+   "desc": "AF-120 (A5 finding 1): a contract launcher's addresses keyed on payout.wallet again (the hijack)",
+   "find": "        (Terms memory t, Ctx memory c) = _prepare(p, msg.sender);\n        c.creator = creator;\n",
+   "replace": "        (Terms memory t, Ctx memory c) = _prepare(p, creator);\n"
+  },
+  {
    "id": "P22",
    "file": "src/ArgusV6Portal.sol",
    "desc": "§5 step 12: the opening buy's minTokensOut not enforced",

@@ -300,7 +300,8 @@ abstract contract Portal9Canary is Portal9Bundles {
 
     /// @notice The canary launch's parameters for `creator` (the Safe): default canary name, symbol, taxes and
     ///         allocation, payout WALLET = the creator, no snipe list, no opening buy, the hook salt mined for the
-    ///         creator. `maxSeedQuote` = the seed read now plus `CANARY_SEED_TOLERANCE_BPS` (default 500 = 5%, v2.22
+    ///         creator (the Safe is also the launcher, the address key the prediction views take: AF-120 changes nothing
+    ///         for the canaries). `maxSeedQuote` = the seed read now plus `CANARY_SEED_TOLERANCE_BPS` (default 500 = 5%, v2.22
     ///         R17c Q1, rounded up), and the Safe approves exactly `maxSeedQuote`. R17c measured why it cannot be the seed
     ///         exactly: the TWAP-priced seeds moved by one raw unit within minutes on the static anvil fork (EURC 8,885 ->
     ///         8,886), and a launch with `maxSeedQuote` below the live seed reverts `SeedTooExpensive`. Mainnet signing
