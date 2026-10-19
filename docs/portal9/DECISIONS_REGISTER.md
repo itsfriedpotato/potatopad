@@ -21,7 +21,7 @@ DR-S-24, DR-D-05, DR-D-20, DR-D-23, DR-D-24, DR-D-39, DR-D-21, DR-C-19, DR-C-40,
 DR-OPS-28 and the Top 10 are updated; and **M's rulings of 2026-10-17 and the dev team's of 2026-10-17 (M informed), recorded in
 session (al-2) on `portal9/audit-final-1`** (run A2: the reconcile with the keeper runs B, B2, B3 and the site runs C,
 C2): DR-D-47, DR-K-21…DR-K-23 and DR-OPS-40 are new; DR-D-08, DR-D-43, DR-K-10, DR-K-17…DR-K-20, DR-S-06, DR-S-27,
-DR-S-29, DR-S-34, DR-OPS-27, DR-OPS-28, DR-OPS-37 and DR-OPS-39 are updated. Entries marked **OPEN (owner)** are decisions not yet taken.
+DR-S-29, DR-S-34, DR-OPS-27, DR-OPS-28, DR-OPS-37 and DR-OPS-39 are updated; and **audit round 3 (`R3`) and M's rulings of 2026-10-16…19, recorded in session (am) on `portal9/audit-final-1`** (run A5; spec v2.32 §0.24): DR-C-101…DR-C-105, DR-D-48 and DR-OPS-41 are new (J10 = DL25, J11 = DL26, the takeover fee, the dust, the Zap, the extension after bundle 1, dRPC); DR-D-11, DR-S-02 and DR-OPS-13 (AF-106, C21) are updated. Entries marked **OPEN (owner)** are decisions not yet taken.
 
 ## How to read an entry
 
@@ -75,15 +75,15 @@ Counted from this file's entry headings (`grep -c '^#### DR-'` per area) and led
 
 | Area | Entries | ★ worth review |
 |---|---|---|
-| contracts | 100 | 50 |
-| deploy tooling | 47 | 30 |
+| contracts | 105 | 53 |
+| deploy tooling | 48 | 31 |
 | site | 38 | 26 |
 | keeper | 23 | 18 |
-| ops | 40 | 31 |
-| **total** | **248** | **155** |
+| ops | 41 | 32 |
+| **total** | **255** | **160** |
 
 Plus 22 contract confirmation ledger rows (L-C-01…L-C-22), each grouping one or more confirmed answers.
-By who decided (the index's Who column, after run A2, session (al-2), 2026-10-17): M 188, B 22, M / B 13, M✓B 21,
+By who decided (the index's Who column, after run A5, session (am), 2026-10-19): M 195, B 22, M / B 13, M✓B 21, OPEN 1, P 2, M✓B / M 1 (7 new, M: DR-C-101…DR-C-105, DR-D-48, DR-OPS-41, audit round 3's rulings). After run A2, session (al-2), 2026-10-17: M 188, B 22, M / B 13, M✓B 21,
 OPEN 1, P 2, M✓B / M 1 (5 new: DR-D-47 and DR-OPS-40, M; DR-K-21 and DR-K-22, M / B: M's rulings with the dev team's
 follow-ups; DR-K-23, B: the dev team's dispositions, M informed). After the P9 audit final changes, session (al), 2026-10-16: M 186, B 21,
 M / B 11, M✓B 21, OPEN 1, P 2, M✓B / M 1 (22 new: 6 M, the rulings; 16 M✓B, the dev team's decisions M confirmed
@@ -1113,6 +1113,60 @@ M's rulings on the vault: the 2026-10-10 design decisions, G1–G3c, and E1–E2
 - **Recorded.** `R2 J8`; `16906f6b`. `audit/P9_AUDIT_FINAL_CHANGES.md`; session (al), 2026-10-16, `portal9/audit-final-1`.
 - **Reason.** The same reach as DR-C-99: third-party tokens only, and only the Safe can move it.
 
+### Audit round 3 (`R3`; session (am), spec v2.32 §0.24)
+
+#### DR-C-101 · J10 (DL25): the opening buy may cross the bond
+**M (RULED 2026-10-17, J10; R3 recommendations confirmed 2026-10-19; AF-100)** · REDEPLOY · ★
+- **Decision.** `_buys` (§5 step 12) no longer refuses an opening buy that leaves the pool tick at or past the bond
+  (`BundleCrossedTheBond` and its `getSlot0` read deleted); `minTokensOut` (`Slippage`) stays, and the opening buy stays
+  OPENING (taxed, surcharge-exempt). R-POR-5's first sentence and AR-3 are struck. **The latch follows R-HOOK-7 as
+  written** (the dev team, 2026-10-19), measured: the launch never latches; a public swap later in the launch block
+  does not either (the block opened at the start tick); the next block's first public-class swap latches.
+- **Recorded.** `R3` J10; `audit/P9_AUDIT_FINAL_CHANGES.md` §4.10; spec v2.32 §0.24; session (am), 2026-10-19, `portal9/audit-final-1`; `test/p1d/ArgusV6Portal.t.sol` (`test_R_POR_5_R_MCAP_6_openingBuyMayCrossTheBond`,
+  `test_J10_openingBuyPastTheBondLatchesOnTheNextBlocksFirstPublicSwap`, `test_R_POR_5_devLockOpeningBuyPastTheBond`).
+- **Reason.** The bond check refused a creator's own large opening buy for no protection anyone needed: the bond is a
+  badge, and the buyer is protected by `minTokensOut`.
+
+#### DR-C-102 · J11 (DL26): a contract launcher names its creator of record
+**M (RULED 2026-10-17, J11; SPLIT and IDENTITY 2026-10-19; AF-101)** · REDEPLOY · ★
+- **Decision.** On plain `launch`, a contract launcher (`msg.sender.code.length != 0 || msg.sender != tx.origin`, a
+  constructor call included) of a WALLET launch makes `payout.wallet` the creator of record and the key of the predicted
+  token, escrow, locker and hook; a zero wallet or a SPLIT launch reverts `ContractLauncherWithoutWallet()` before
+  anything moves; an IDENTITY launch (the directed-launch rule) keeps the launcher. The payer stays `msg.sender`. EOA
+  launchers and `launchWithPermit` (the signer) are unchanged. `tools/mine-hook-salt` resolves the creator the same way.
+- **Recorded.** `R3` J11; `audit/P9_AUDIT_FINAL_CHANGES.md` §4.10; spec v2.32 §0.24; session (am), 2026-10-19, `portal9/audit-final-1`; `test/integration/ArgusV6Integration.t.sol` (`test_AF101_…`, four tests: the registry's
+  creator of record, the launcher's claim not counted, a CTO approved past the launcher's daily claims).
+- **Reason.** A contract launcher (a launchpad, a factory, a smart wallet driven by someone else) became the creator
+  of record and could keep a launch CTO-proof, or be an inert one, while the person behind the launch had no claim.
+  **Risk noted (run A5):** the creator is no longer always the caller, so a third party can launch from a contract with
+  someone's wallet as payout and the same salts, taking that wallet's predicted addresses (it pays the launch, and the
+  wallet is the payee); see the session (am) record.
+
+#### DR-C-103 · A rejected takeover application's fee goes to the router
+**M (RULED 2026-10-18; AF-102)** · REDEPLOY · ★
+- **Decision.** `reject` and `rejectAll` refund the deposit and credit the fee to `routerFeesOwed` (paid by
+  `withdrawRouterFees`); `expire` and `cancelAll` refund both; `approve` is unchanged. R-CTO-5: "the deposit, plus the
+  fee unless the application was rejected".
+- **Recorded.** `R3`; `audit/P9_AUDIT_FINAL_CHANGES.md` §4.10; spec v2.32 §0.24; session (am), 2026-10-19, `portal9/audit-final-1`; the desk's unit, integration and invariant tests (`invariant_R_CTO_5_routerOwedApprovedAndRejectedFees`).
+- **Reason.** Contest griefing (§15) was free but for a locked deposit: a griefer now pays 250 USDC per round.
+
+#### DR-C-104 · Dust sells in second 0 (accepted)
+**M (RULED 2026-10-18: accepted; AF-104)** · DOC
+- **Decision.** No code change. The tax rounds up and the surcharge rounds down, so a sell in the surcharge window
+  whose gross quote is under 100 base units can pay more than 9,900 bps of its gross, up to all of it; a sell whose
+  rounded-up tax would take its whole gross reverts. Recorded in R-HOOK-5.
+- **Recorded.** `R3` (`ArgusV6FeeMath.sol:39`, `ArgusV6TaxHook.sol:607-611`); `audit/P9_AUDIT_FINAL_CHANGES.md` §4.10; spec v2.32 §0.24; session (am), 2026-10-19, `portal9/audit-final-1`; `test_R_HOOK_5_dustSellInSecondZero`.
+- **Reason.** Dust only: the seller of under 100 base units loses at most those units.
+
+#### DR-C-105 · The Zap: the amount error, and the whitelist policy
+**M (RULED 2026-10-18; AF-103, AF-105)** · REDEPLOY (the error) / SAFE (the policy)
+- **Decision.** A launch-leg amount above int256's maximum reverts `SafeCastOverflowedUintToInt`, not `ZeroAmount`.
+  A whitelisted pool is paid whatever its callback asks, so it can take up to the call's slack (the header said only
+  a leg's `minOut` could fail); **the Safe whitelists standard Uniswap v3 and Aero Lite pools only**, each confirmed
+  against its factory (runbook, spec §7).
+- **Recorded.** `R3` (`src/ArgusV6Zap.sol:181`); `audit/P9_AUDIT_FINAL_CHANGES.md` §4.10; spec v2.32 §0.24; session (am), 2026-10-19, `portal9/audit-final-1`; `test_AF103_launchLegAboveInt256MaxIsSafeCastError`.
+- **Reason.** A correct error, and a whitelist rule that matches what a whitelisted pool can do.
+
 ### Contracts: confirmations ledger
 
 Rows where M confirmed the builder's as-built behaviour ("Confirmed", "Accepted as built"). For each: **who M✓B**,
@@ -1292,6 +1346,9 @@ unless marked ★.
   `rpc.drpc.mainnet.arc.io`; no rotation on HTTP 429); no paid key in committed files (DEPLOY-9, DR-D-30).
   `TOOLING_D1` item 3; spec v2.29 §10 step 5. Where this conflicts with the LAN-node clause above, the official-only
   rule is the later ruling.
+- **(am) Update.** M, 2026-10-16 (AF-107, DR-OPS-41): **dRPC retired**: ~~`rpc.drpc.mainnet.arc.io`~~ leaves the list;
+  the official endpoint is `rpc.mainnet.arc.io`, and the two RPCs are the paid node (its host pinned in
+  `rpc.paidNodeHosts`) and `rpc.mainnet.arc.io`.
 
 #### DR-D-12 · Safe checks fail closed; IA3-005 accepted without a measured pre-fix red
 **M** · SCRIPT
@@ -1656,6 +1713,19 @@ unless marked ★.
 - **Reason.** Forge cannot broadcast a buy that moves Arc USDC on mainnet (revm cannot run the precompile, DR-D-43), and a by-hand `cast` recipe repeated 24 times on deploy day loses the forge path's guarantees.
 - **Not run.** Against Arc (no `ARC_RPC_URL` in run A2): its first real use is the deploy, after the rehearsal at the deploy head.
 
+#### DR-D-48 · The freshness extension after bundle 1: `measuredAtBlock` only
+**M (R3 recommendation, confirmed 2026-10-19; AF-110)** · CODE (tooling) / DOC · ★
+- **Decision.** Once the Safe's `nonce()` is at least 1 (bundle 1 wrote the measured values on chain), the freshness
+  extension is `remeasure.py extend` (only `measuredAtBlock` moves, byte for byte) and `approve --extension` (every
+  pinned value exactly the previous approval's); a full re-measure is refused as an extension, and the preflight refuses
+  an extension approval whose values moved. Before bundle 1 the full re-measure (DR-D-42's procedure) stays. Also in
+  run A5's tooling: `canary-trade-usdc --simulate` is the deploy-day dry run (AF-109); runbook §6.3's script bounds its
+  words (AF-111); the `stdjson` job exports `AUDIT` (AF-108).
+- **Recorded.** `R3`; `audit/P9_AUDIT_FINAL_CHANGES.md` §4.10; spec v2.32 §0.24; session (am), 2026-10-19, `portal9/audit-final-1`; `test_remeasure.py` (`AF110ExtensionAfterBundle1`; `AF110RehearsalFork` needs `ARC_RPC_URL`:
+  not run in run A5); runbook §3.2.
+- **Reason.** After bundle 1 the checker compares chain and config value by value, so re-measured values would make it
+  refuse, and only new Safe transactions could undo that.
+
 ## Site (PR #144, `ark-web/`)
 
 Paths are `[SITE]` at `306a0c6b` unless marked. `PR144k:N` is the site PR body (k), line N; `SL` =
@@ -1680,6 +1750,9 @@ Paths are `[SITE]` at `306a0c6b` unless marked. `PR144k:N` is the site PR body (
 - **Recorded.** M, 2026-10-06 (d): `PR144k:630-637`; `ark-web/tools/portal9-indexer/endpoints.ts`. **Reason.** A
   non-canonical chain-5042 endpoint could otherwise halt an index. **Risk accepted.** Off by default
   (`ark-web/DEPLOYING.md:236`: "optional but recommended"). Potato should set it in production.
+- **(am) Update.** dRPC is retired (M, 2026-10-16; DR-OPS-41): the second endpoint is never `rpc.drpc.mainnet.arc.io`;
+  under the official-endpoints rule it is `rpc.mainnet.arc.io` or the pinned paid node, whichever the primary is not
+  (site spec AF-118, run C5).
 
 #### DR-S-03 · Q3: the events API stays public, with caps
 **M** · CFG · ★
@@ -2684,6 +2757,16 @@ keeper fills or departs from.
   `keeper/HANDOFF.md` "Run B2", "Run B3"; site spec §5, §3.7. session (al-2), 2026-10-17.
 - **Reason.** One list for the deploy-prep checklist, so no input is found missing by a refusal on deploy day.
 
+#### DR-OPS-41 · dRPC retired: the allowlist is `rpc.mainnet.arc.io` plus the pinned paid node
+**M (RULED 2026-10-16; AF-107)** · CODE (tooling) / CFG · ★
+- **Decision.** `rpc.drpc.mainnet.arc.io` is no longer an official endpoint: the tooling's allowlist is
+  `rpc.mainnet.arc.io` plus the config's `rpc.paidNodeHosts`; both deploy configs' `rpc.endpoints` hold
+  `rpc.mainnet.arc.io` only; the second, independent RPC for the event scans is the paid node (`ARC_RPC_URL` /
+  `ARC_RPC_URL_2`). Spec v2.31's I9a text is kept as struck history in v2.32 (§0.21 item 2c, §10 step 5). The keeper
+  (run B6, AF-114) and the site spec (run C5, AF-118) do the same on their branches.
+- **Recorded.** M, 2026-10-16; `R3`; `audit/P9_AUDIT_FINAL_CHANGES.md` §4.10; spec v2.32 §0.24; session (am), 2026-10-19, `portal9/audit-final-1`; `tools/deploy-config/test_rpc.py` (`test_AF_107_drpc_is_retired`).
+- **Reason.** M retired it; its free plan also refused 1,000-block `eth_getLogs` ranges (measured 2026-10-10).
+
 ## Index
 
 | ID | Area | Decision | Who | Change | Review |
@@ -2788,6 +2871,11 @@ keeper fills or departs from.
 | DR-C-98 | contracts | `wire`'s vault slot vs the PoolManager / PositionManager / FeeRouter / Portal: enforced off chain | M✓B | SCRIPT |  |
 | DR-C-99 | contracts | Double-entry-point token in the vault: sweepable through its second address (accepted Info) | M✓B | DOC |  |
 | DR-C-100 | contracts | Rebase / reflection yield on a locked token is sweepable surplus (accepted) | M✓B | DOC |  |
+| DR-C-101 | contracts | J10 (DL25): the opening buy may cross the bond; latches on the next block's first public swap | M | REDEPLOY | ★ |
+| DR-C-102 | contracts | J11 (DL26): a contract launcher's creator of record is its WALLET payout wallet (SPLIT refused, IDENTITY unchanged) | M | REDEPLOY | ★ |
+| DR-C-103 | contracts | A rejected takeover application's fee goes to the router | M | REDEPLOY | ★ |
+| DR-C-104 | contracts | Dust sells in second 0 can pay up to their whole gross (accepted) | M | DOC |  |
+| DR-C-105 | contracts | The Zap's amount error; the whitelist holds standard Uniswap v3 and Aero Lite pools only | M | REDEPLOY / SAFE |  |
 | DR-D-01 | deploy tooling | The deploy tooling is the only supported path (tool-first rule) | M | DOC | ★ |
 | DR-D-02 | deploy tooling | J-R2-SC accepted: forge never verifies `safeCreationTx` (superseded (u): I6, the forge gate verifies it) | M | SCRIPT | ★ |
 | DR-D-03 | deploy tooling | Canary path trusts the predicted line on a direct forge run | M | SCRIPT | ★ |
@@ -2835,6 +2923,7 @@ keeper fills or departs from.
 | DR-D-45 | deploy tooling | No RPC URL on a command line (`--rpc-url arc`); `ARC_RPC_URL` only on an official or pinned host | M | CODE / DOC | ★ |
 | DR-D-46 | deploy tooling | Slither's reentrancy detectors on `src/`: 27 results, no defect | M✓B | DOC |  |
 | DR-D-47 | deploy tooling | The USDC canary buys from `canary-trade-usdc` (cast), not forge | M | CODE / DOC | ★ |
+| DR-D-48 | deploy tooling | The freshness extension after bundle 1 moves `measuredAtBlock` only | M | CODE / DOC | ★ |
 | DR-S-01 | site | Q1: a halted index is cleared only by the halt-clear tool | M | CODE | ★ |
 | DR-S-02 | site | Q2: optional second endpoint before an index halts | M | CFG | ★ |
 | DR-S-03 | site | Q3: the events API stays public, with caps | M | CFG | ★ |
@@ -2936,5 +3025,6 @@ keeper fills or departs from.
 | DR-OPS-38 | ops | CI ready for a large / self-hosted runner; standard JSON published; the runner is M's decision | M | CFG | ★ |
 | DR-OPS-39 | ops | One bearer token per surface (five since 2026-10-17) | M✓B | CFG |  |
 | DR-OPS-40 | ops | The deploy inputs added last, each with its file and its refusal | M | CFG | ★ |
+| DR-OPS-41 | ops | dRPC retired: `rpc.mainnet.arc.io` plus the pinned paid node | M | CODE / CFG | ★ |
 
 Ledger rows L-C-01…L-C-22: see "Contracts: confirmations ledger" (who M✓B, change REDEPLOY, review no).
