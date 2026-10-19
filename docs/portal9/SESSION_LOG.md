@@ -1582,3 +1582,54 @@ _Copied verbatim by run A2 (2026-10-17) from the keeper branch's history: `git s
   6. **The committed `.anvil` rehearsal set predates AF-100…AF-103** until the next full rehearsal regenerates it.
   7. **J11 and smart-account users:** a contract wallet (a Safe, a 4337 or EIP-7702 account) can no longer make a SPLIT
      launch with plain `launch` (only through `launchWithPermit` as the signer, or WALLET mode).
+
+## 2026-10-19 (am-1) — P9 audit final, run A5b: J11's address key (AF-120, run A5's finding 1)
+
+- **Branch:** `portal9/audit-final-1`, from `2b97d8d8` (run A5's records, 20 commits ahead of origin); `git status`
+  clean at the start; not pushed. The tag `portal9-audit-2026-10-14` is not moved and no new tag is made. Untouched:
+  the root `SESSION_LOG.md`. Official Arc endpoints only (no RPC used); no invented addresses (the rehearsal Safe and
+  its creation transaction are the committed run's, `portal9-rehearsal-log.anvil.txt`).
+- **Brief:** the dev team's fix of run A5's finding 1 (2026-10-19; M may veto): separate AF-101's two roles. `src/`
+  changes allowed for this fix only.
+- **Creator-use classification** (`src/`): *address key* (`Ctx.launcher`): `_predict`'s four predictions and the
+  in-flight `LaunchRecord` parts it records; `_deployAndBind`'s `deployToken` / `deployEscrow` / `deployLocker` (the
+  hook through `_hookConfig`'s escrow and locker); the views `predictToken`, `predictEscrow`, `hookInitCodeHash` and
+  the PartsFactory's `predictLocker`; the factories' `_salt`, `_escrowSalt`, `_lockerSalt`. *Creator of record*
+  (`Ctx.creator`): `CreatorRegistry.bind` (step 9) and `Launched`'s indexed `creator` (`ArgusV6LaunchMath.emitLaunched`).
+  Neither: the payer (`Ctx.payer`, `msg.sender` or the Portal); `ContractLauncherWithoutWallet` (still on `launch`,
+  before the fee pull). The token, escrow and locker store no creator; `LaunchRecord` has no creator field; the escrow
+  reads the registry's `creatorOfRecord`.
+- **Commits:** `6e6ce852` (the fix, tests, tools, P21f), `742bd557` (spec), `7085e7c4` (register), `c6459ef5`
+  (hand-off), `80d3c884` (types comments reverted), `09481f84` (report §11), and this records commit (§4.10 row AF-120
+  and §1, `AUDIT_TEST_INDEX.md` §28, `AUDIT_CHANGELOG.md` (am-1), this log).
+- **The types-file revert:** the first build also edited two comments in `src/types/ArgusV6Types.sol`; the predictions
+  then moved LineControl, FeeRouter, QuoteRegistry, the three readers, BasketFactory and IdentityClaims too (the ipfs
+  metadata hash covers every imported source). Reverted; the address key is stated on the views and factories.
+- **Build (16 GB, Foundry 1.7.1):** full `forge build -D warnings`, 151 files, 22 min 52 s (and 22 min 48 s after the
+  revert); `make test` 3 min 47 s.
+- **Mutation:** `make mutate TARGET=portal ONLY=P21f` refuses without `ARC_RPC_URL` (the portal list includes
+  `test/p1d/fork/`). Run by hand instead: a copy of `contracts-portal9` in the scratchpad, P21f's exact find / replace,
+  `forge test` on the AF tests (incremental, 38 s, peak resident 3.1 GB): **KILLED**, 5 of 8 fail (the EOA hijack's
+  exact replay no longer reverts; the contract-launcher tests revert `HookMismatch`, their salts mined for the
+  launcher). The copy was deleted.
+- **Checks (final):** `forge build -D warnings` ok; `make test` **70 suites, 683 tests, 0 failed**; `make sizes` ok,
+  Portal 21,225 (margin 2,775; 3,351 to EIP-170), PartsFactory 22,930 (1,070; 1,646); `make pytests` deploy-config 322,
+  eventscan 61, crank replay 6, check-reqs 18; `tools/check-reqs --strict` PASS (119 / 119; 32 / 32 amended dated);
+  `make audit-index` 823 rows, 0 misses; `make mutate-check` 40 lists, 457 mutants, all valid; `pymutate --check` 229
+  valid; `make session-log` ok.
+- **Not run:** `make ci` and the fork suites (no `ARC_RPC_URL`); the other new forge mutants of run A5; the `.anvil`
+  rehearsal set (a rehearsal fork).
+- **Found, not fixed:**
+  1. **Creator-of-record impersonation stays possible.** Anyone can launch from a contract, at its own addresses, a
+     token naming a victim's wallet (with the victim's name and symbol), so `Launched.creator` and the registry name
+     the victim. The victim only gains (the creator fees, a claim that counts), but an indexer or the site must not
+     read `Launched.creator` as "who launched": the address key is in no event (the transaction's caller of the
+     Portal, from a trace).
+  2. **`ArgusV6Types.sol`'s comments still say `keccak(portal, creator, tokenSalt)`** (`LaunchParams.tokenSalt`) and
+     "the creator of record" for `PermitData.signer`; left for the next edit that changes the file anyway.
+  3. **The mutation runner has no way to skip a list's fork suites**, so the portal list (P21b…P21f) cannot run without
+     `ARC_RPC_URL`.
+  4. **The site's AF-119 (b) and the keeper** may still describe the wallet as the key (not read here): run C6 and the
+     keeper sync follow the deploy-scripts report §11.
+  5. **Comment-only edits to shared sources move addresses** (run A5's item 4, widened: the types file reaches
+     LineControl and the readers). Worth stating for the auditors and for any edit before deploy.

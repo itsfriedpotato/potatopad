@@ -377,6 +377,30 @@ the map records no fix commit for most rows (question 6); the commits given are 
 
 ## Entries
 
+### 2026-10-19 (am-1) — the P9 audit final changes, run A5b: J11's address key (AF-120)
+
+Source: the dev team's run-A5b brief (2026-10-19; M may veto), fixing run A5's finding 1; row AF-120 of
+[`P9_AUDIT_FINAL_CHANGES.md`](P9_AUDIT_FINAL_CHANGES.md) §4.10. Branch `portal9/audit-final-1`, after `2b97d8d8`; not
+pushed; the tag `portal9-audit-2026-10-14` not moved, no new tag. **`src/` changed** for this fix only. Commits:
+`6e6ce852` (the fix, tests, tools, mutant P21f), `742bd557` (spec v2.32), `7085e7c4` (register DR-C-102), `c6459ef5`
+(hand-off docs), `80d3c884` (the types-file comments reverted), `09481f84` (the deploy-scripts report §11), and this
+records commit.
+- **Contracts:** AF-101 keyed a contract launcher's token, escrow, locker and hook on `payout.wallet`, so a third party
+  could take any wallet's announced addresses (an EOA's too) and make its launch revert `TokenSaltUsed`. Now the
+  address key is always the launcher (`msg.sender`, or the permit signer) and the payout wallet is the creator of
+  record only. EOA and permit addresses unchanged. Spec v2.32 R-CR-1b, R-POR-10, §5 steps 4, 5, 9 (and J10's measured
+  latch in §5 step 12 and R-HOOK-7).
+- **Findings' statuses are unchanged here.** No master-table row moves; the external audit (AF-48) reviews AF-120 with
+  the rest of the round-3 `src/` changes.
+- **Off-chain predictors:** the views' first argument is the launcher; `tools/mine-hook-salt --launcher`; AF-101's
+  wallet flags refused. The keeper and site syncs follow (the deploy-scripts report §11).
+- **Mutation:** P21f (the wallet key again) KILLED by hand in a scratch copy (5 of 8 AF tests fail); the runner refuses
+  the portal list without `ARC_RPC_URL`.
+- **Checks at the end of the run:** `forge build -D warnings` ok; `make test` 70 suites, 683 / 683; `make sizes` ok
+  (Portal 21,225, margin 2,775; PartsFactory 22,930, 1,070); `make pytests` 322 / 61 / 6 / 18; `check-reqs --strict`
+  PASS (119 / 119; 32 / 32 amended); `make mutate-check` 457 valid; pymutate 229 valid. New index rows:
+  `AUDIT_TEST_INDEX.md` §28 (6); one §27 row repointed (the AF-101 resolver test is gone).
+
 ### 2026-10-19 (am) — the P9 audit final changes, run A5: audit round 3 (`R3`)
 
 Source: M's run-A5 brief; `R3` (Andrew's heavy pass, round 3) and M's rulings on it, every R3 recommendation taken
