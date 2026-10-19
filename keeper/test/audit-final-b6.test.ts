@@ -1,7 +1,7 @@
 /** P9 audit round 3, run B6 (R3: AF-113 to AF-116 on portal9/audit-final-1-keeper at c10cc6c6). */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,9 +15,12 @@ import { getRuntime } from '../src/core/api/observations.ts';
 import { status } from '../src/core/api/status.ts';
 import { validateWebhook, webhook, WEBHOOK_HOSTS } from '../src/core/supervisor/config.ts';
 import { rawKeyProblems } from '../src/core/signer/env.ts';
-import { loadConfig, registerUrlSecrets } from '../src/core/config/index.ts';
+import { ConfigError, endpointIdentity, loadConfig, registerUrlSecrets } from '../src/core/config/index.ts';
 import { checkHandoff } from '../scripts/handoff-check.ts';
 import { checkCrankModules } from '../src/processes/crank-modules.ts';
+import { MIGRATIONS_DIR, readMigrations, StoreError } from '../src/core/store/index.ts';
+import { P9Store } from '../src/modules/p9/persistence.ts';
+import { operationsConfig } from '../src/core/supervisor/config.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const DOCKERFILES = ['deploy/Dockerfile', 'deploy/Dockerfile.railway'];
@@ -328,3 +331,134 @@ function handoffHost(dir: string) {
 }
 
 const loadModules = (env: NodeJS.ProcessEnv) => loadConfig(env).modules;
+
+// ---------------------------------------------------------------- AF-116 (R3): the smaller items
+
+/** loadConfig's problems for an env, or [] when it loads. */
+const problemsOf = (env: NodeJS.ProcessEnv): string[] => {
+    try { loadConfig(env); return []; } catch (e) { if (e instanceof ConfigError) return e.problems; throw e; }
+};
+const BASE = { KEEPER_DB_PATH: ':memory:', KEEPER_CHAIN_ID: '5042' };
+
+test('AF-116 (a): one node spelled four ways is one endpoint: refused as a duplicate, so it cannot count twice', () => {
+    const spellings = ['https://paid-node.example.com/v1/KEY0123456789', 'https://PAID-NODE.example.com:443/v1/KEY0123456789/',
+        'https://paid-node.example.com/v1/%4BEY0123456789', 'https://Paid-Node.Example.Com/v1/KEY0123456789'];
+    assert.equal(new Set(spellings.map(endpointIdentity)).size, 1);
+    // A different path, query, port or scheme is a different endpoint.
+    for (const other of ['https://paid-node.example.com/v2/KEY0123456789', 'https://paid-node.example.com/v1/KEY0123456789?x=1',
+        'https://paid-node.example.com:8443/v1/KEY0123456789', 'https://paid-node.example.com/v1/key0123456789'])
+        assert.notEqual(endpointIdentity(other), endpointIdentity(spellings[0]!), other);
+    const problems = problemsOf({ ...BASE, KEEPER_RPC_URLS: spellings.join(',') });
+    assert.deepEqual(problems, [1, 2, 3].map(i =>
+        `KEEPER_RPC_URLS: duplicate https://paid-node.example.com/…: endpoint[${i}] is endpoint[0] spelled another way (AF-116: one node counts once)`));
+    assert.ok(!problems.join('').includes('KEY0123456789'));
+    // The two-endpoint settle rule and the gas cross-check count pool endpoints: two distinct nodes load as two.
+    assert.equal(loadConfig({ ...BASE, KEEPER_RPC_URLS: `https://rpc.mainnet.arc.io,${spellings[0]}` }).rpc.endpoints.length, 2);
+    // A send URL spelled differently from its read URL still names it (and makes it a send endpoint).
+    const c = loadConfig({ ...BASE, KEEPER_RPC_URLS: `https://rpc.mainnet.arc.io,${spellings[0]}`, KEEPER_RPC_SEND_URLS: spellings[1] });
+    assert.deepEqual(c.rpc.endpoints.map(e => e.canSend), [false, true]);
+});
+
+test('AF-116 (b): KEEPER_RPC_CAPS refuses a bad spec whole instead of half-parsing it', () => {
+    const env = (caps: string) => ({ ...BASE, KEEPER_RPC_URLS: 'https://rpc.mainnet.arc.io', KEEPER_RPC_CAPS: caps });
+    assert.deepEqual(loadConfig(env('rpc.mainnet.arc.io=logs:1000/batch:3')).rpc.endpoints[0], { url: 'https://rpc.mainnet.arc.io', priority: 0, canSend: false, logsMaxRange: 1000, batchMax: 3 });
+    for (const [caps, why] of [
+        ['rpc.mainnet.arc.io=logs:100=5', /entry\[0\]: cannot parse \(expected host=cap:n\/cap:n, one "="\)/],
+        ['rpc.mainnet.arc.io=logs:1:2', /entry\[0\] rpc\.mainnet\.arc\.io: bad value for logs/],
+        ['rpc.mainnet.arc.io=logs:100;RPC.mainnet.arc.io=batch:2', /entry\[1\] rpc\.mainnet\.arc\.io: host listed twice/],
+        ['rpc.mainnet.arc.io=logs:100/logs:50', /entry\[0\] rpc\.mainnet\.arc\.io: cap logs given twice/],
+        ['rpc.mainnet.arc.io=logs:100/', /entry\[0\] rpc\.mainnet\.arc\.io: unknown cap \(unnamed\)/],
+        ['rpc.mainnet.arc.io=speed:9', /unknown cap speed/],
+        ['rpc.mainnet.arc.io=logs:0', /bad value for logs/],
+        ['https://rpc.mainnet.arc.io/v1/K=logs:1', /entry\[0\]: the key must be a host name/],
+    ] as const) {
+        const problems = problemsOf(env(caps));
+        assert.ok(problems.some(p => why.test(p)), `${caps}: ${problems.join(' | ')}`);
+    }
+});
+
+test('AF-116 (c): a gap in schema_migrations is refused by version, not passed by row count', () => {
+    const d = mkdtempSync(join(tmpdir(), 'gk-b6-mig-'));
+    try {
+        const mig = join(d, 'migrations');
+        mkdirSync(mig);
+        copyFileSync(join(MIGRATIONS_DIR, '001.sql'), join(mig, '001.sql'));
+        writeFileSync(join(mig, '002.sql'), 'CREATE TABLE b2 (x INTEGER) STRICT;');
+        writeFileSync(join(mig, '003.sql'), 'CREATE TABLE b3 (x INTEGER) STRICT;');
+        const db = join(d, 'k.sqlite');
+        Store.open(db, { migrationsDir: mig }).close();
+        // A database with versions 1, 3 (two rows; 2 missing): the old count check would apply nothing and run on.
+        const s = Store.open(db, { migrationsDir: mig });
+        s.db.run('DELETE FROM schema_migrations WHERE version = 2');
+        s.close();
+        assert.throws(() => Store.open(db, { migrationsDir: mig }), (e: unknown) => e instanceof StoreError && /schema_migrations has a gap: version 2 is missing but 3 \(003\.sql\) is applied/.test((e as Error).message));
+    } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('AF-116 (c): a .sql file off the numbering rule (0021.sql, 21.sql, 021.SQL) is refused, not skipped', () => {
+    for (const bad of ['0021.sql', '21.sql', '021.SQL', '021 name.sql', 'x021.sql']) {
+        const d = mkdtempSync(join(tmpdir(), 'gk-b6-num-'));
+        try {
+            writeFileSync(join(d, '001.sql'), 'SELECT 1;');
+            writeFileSync(join(d, bad), 'SELECT 1;');
+            assert.throws(() => readMigrations(d), (e: unknown) => e instanceof StoreError && (e as Error).message.startsWith(`migration file ${bad} does not match the numbering rule`), bad);
+        } finally { rmSync(d, { recursive: true, force: true }); }
+    }
+    const d = mkdtempSync(join(tmpdir(), 'gk-b6-num-'));
+    try {
+        for (const ok of ['001.sql', '002-name.sql', '003_name.sql', 'README.md', 'notes.txt']) writeFileSync(join(d, ok), 'SELECT 1;');
+        assert.deepEqual(readMigrations(d).map(m => m.name), ['001.sql', '002-name.sql', '003_name.sql']);
+        assert.equal(readMigrations().length, 20, 'the shipped migrations all follow the rule');
+    } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('AF-116 (d): a no-op receipt from an older block does not shorten a no-op hold already in force', () => {
+    const store = Store.open(':memory:');
+    try {
+        const p = new P9Store(store), token = `0x${'7'.repeat(40)}` as const;
+        p.recordNoopBackoff(token, 'crankBuy', 1_000n, 10n); // next 1,010
+        p.recordNoopBackoff(token, 'crankBuy', 1_005n, 10n); // count 2: next 1,025
+        assert.equal(p.noopBackoffDue(token, 'crankBuy', 1_024n), false);
+        // A late-settled receipt from block 900: 900 + 40 = 940 would have reopened the target at once.
+        assert.equal(p.recordNoopBackoff(token, 'crankBuy', 900n, 10n), 3);
+        assert.equal(p.noopBackoffDue(token, 'crankBuy', 1_024n), false, 'the hold to 1,025 stands');
+        assert.equal(p.noopBackoffDue(token, 'crankBuy', 1_025n), true);
+        // A newer receipt still lengthens it.
+        p.recordNoopBackoff(token, 'crankBuy', 1_030n, 10n); // count 4: 1,030 + 80
+        assert.equal(p.noopBackoffDue(token, 'crankBuy', 1_109n), false);
+    } finally { store.close(); }
+});
+
+test('AF-116 (d): the zero address is refused as an inventory wallet', () => {
+    const d = mkdtempSync(join(tmpdir(), 'gk-b6-zero-'));
+    try {
+        const file = join(d, 'operations.json');
+        const ops = (address: string) => writeFileSync(file, JSON.stringify({ apiTokenFile: join(d, 't'), port: 8787, wallets: [{ address, role: 'crank', gasFloorWei: '0' }] }));
+        ops(`0x${'0'.repeat(39)}1`);
+        operationsConfig(file);
+        ops(`0x${'0'.repeat(40)}`);
+        assert.throws(() => operationsConfig(file), /the zero address is not an inventory wallet/);
+    } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('AF-116 (d): one keystore spelled two ways, or two files of one address, is refused before any key is opened', () => {
+    const d = mkdtempSync(join(tmpdir(), 'gk-b6-ks-'));
+    try {
+        const sender = { ...BASE, KEEPER_RPC_URLS: 'https://rpc.mainnet.arc.io', KEEPER_RPC_SEND_URLS: 'https://rpc.mainnet.arc.io',
+            KEEPER_PASSWORD_FILE: join(d, 'pw'), KEEPER_MAX_GAS: '3000000', KEEPER_MAX_GAS_PRICE_WEI: '100000000000' };
+        const k = (name: string, address: string) => { writeFileSync(join(d, name), JSON.stringify({ address, crypto: {} })); return join(d, name); };
+        const a = k('a.json', 'aa'.repeat(20)), b = k('b.json', 'bb'.repeat(20)), sameKey = k('c.json', `0x${'AA'.repeat(20)}`);
+        mkdirSync(join(d, 'sub'));
+        symlinkSync(a, join(d, 'link.json'));
+        assert.deepEqual(problemsOf({ ...sender, KEEPER_KEYSTORES: `${a},${b}` }), []);
+        for (const [list, why] of [
+            [`${a},${d}/sub/../a.json`, /entries \[0\] and \[1\] are the same file/],
+            [`${a},${join(d, 'link.json')}`, /entries \[0\] and \[1\] are the same file/],
+            [`${b},${a},${sameKey}`, /entries \[1\] and \[2\] hold the same address/],
+        ] as const) {
+            const problems = problemsOf({ ...sender, KEEPER_KEYSTORES: list });
+            assert.ok(problems.some(p => why.test(p)), problems.join(' | '));
+            assert.ok(!problems.join('').includes(d), 'names entry indexes, never a path');
+        }
+    } finally { rmSync(d, { recursive: true, force: true }); }
+});

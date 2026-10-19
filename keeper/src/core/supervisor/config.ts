@@ -62,6 +62,9 @@ export function operationsConfig(file: string): OperationsConfig {
     for (const wallet of c.wallets) {
         if (!wallet || Object.keys(wallet).some(k => !["address", "role", "gasFloorWei"].includes(k)) || !isAddress(wallet.address, { strict: false }) || !["crank", "holder", "hub"].includes(wallet.role) || typeof wallet.gasFloorWei !== "string" || !/^\d+$/.test(wallet.gasFloorWei))
             throw new Error("invalid gas wallet");
+        // AF-116 (d) (R3): no key signs for the zero address, so a lane or a balance alert for it is a config mistake.
+        if (/^0x0{40}$/i.test(wallet.address))
+            throw new Error("invalid gas wallet: the zero address is not an inventory wallet");
     }
     if (new Set(c.wallets.map(w => w.address.toLowerCase())).size !== c.wallets.length || c.wallets.filter(w => w.role === "hub").length > 1)
         throw new Error("duplicate wallet or multiple hubs");
