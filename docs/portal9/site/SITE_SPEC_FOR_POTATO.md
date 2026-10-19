@@ -1407,8 +1407,8 @@ Contracts and ABIs:
 - [ ] `Launched` topic0 `0x9ad211c1348d630e40d203775284d9a4f7fb8a8fd5afc7395c3525bbcd210c73` (20 data words,
   `launcher` last, unindexed; AF-121; was `0xbeab4017…4a4c`); vault `Locked` / `Released` / `SurplusSwept` topic0s
   (§1.1, §1.3).
-- [ ] `ContractLauncherWithoutWallet()` (`0x2be2bdbd`) decoded with its message; `BundleCrossedTheBond` decoded and
-  shown nowhere (§1.5, Appendix A.1).
+- [ ] `ContractLauncherWithoutWallet()` (`0x2be2bdbd`) decoded with its message; `BundleCrossedTheBond` dropped from the
+  decoder and shown nowhere (§1.5, Appendix A.1).
 - [ ] The event catalogue regenerated: executor `Locked`/`LockDeferred` out, vault events and
   `DexFactoryKindCorrected` in; DR-S-06's count recomputed (§1.8, §3.5).
 - [ ] Every address from `.line.<Name>` of the mainnet manifest, `VestingVault` and `LaunchMath` included (§5); no
@@ -1858,3 +1858,32 @@ in the four files of `docs/portal9/site/`.
   `P9_AUDIT_FINAL_CHANGES.md` AF-73 read at `5a2a0f3c` (`:375`).
 - **Selectors and topics.** This run adds none (behaviour only; A5's are synced in run C6), so
   `recompute-selectors.mjs` was not re-run.
+
+**Run C6 (2026-10-19): the grep for the old values, over the whole site branch** (`git grep -I -e beab4017 -e
+BundleCrossedTheBond -e 'v2\.31'`, at this run's item-8 commit `91634b36`). Every hit is fixed or justified:
+- **This directory, fixed or kept on purpose.** `0xbeab4017…` remains only where it is named as the old topic0
+  (§1.1 "It was …", §5 run C6's change list, §6.1 "was …", §7 X6, the superseded `recompute-selectors.mjs` row with
+  its new header note, and `recompute-selectors-c6.py`'s history check). `BundleCrossedTheBond` remains only as
+  removed (§1.2 step 1's citation of `e1fac943:src/ArgusV6Portal.sol:502`, §1.5, §5, §6.1, Appendix A, the C6 script's
+  absence check) and in run C5's §8 record above (a line read at `e1fac943`, history). `v2.31` remains only in §0's
+  rule that an earlier-version citation is to that version. The root `SESSION_LOG.md` has no hit and is
+  byte-identical to `975360975f3c`.
+- **Outside this directory, not edited (docs only, site spec only).** `contracts-portal9/src/ArgusV6Portal.sol:52`,
+  `:502`, `src/interfaces/IArgusV6Portal.sol:54`, `test/p1d/ArgusV6Portal.t.sol:278`, `:475`, `:487`,
+  `tools/mutate/mutants/portal.json:158`: this branch's copy of the contracts, from before run A5 (last changed here in
+  `81ff8416`); the final code is `portal9/audit-final-1` (`45f3f996`), where the error is gone, and the copy is
+  replaced when the branches meet. `tools/portal9-eventscan/README.md:180`, `tests/fixtures/clean_logs.json` (4),
+  `tests/test_eventscan.py:607`: the same, the eventscan as before AF-121 (`24f0c12d` updates it on the contracts
+  branch). `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.8…v2.30` (one each), `LANE_REMOVAL.md:208`,
+  `PORTAL9_P1D1_REPORT.md` (2), `PORTAL9_P1D2_REPORT.md:501`, `VAULT_AND_LANE_REMOVAL_DESIGN.md:329`: dated records
+  of earlier versions, true when written. `portal8-baseline/ArgusV5Portal/ArgusV5Portal.std.json`: Portal 8's own
+  source, a different contract.
+- **Line numbers** cited by run C6 were re-read at `45f3f996` with `git show`: `contracts-portal9/src/ArgusV6Portal.sol`
+  `:129-132` (`launcher`, `creator` in `Ctx`), `:193-196` (the contract-launcher rule and `ContractLauncherWithoutWallet`),
+  `:199`, `:211` (`_prepare` with `msg.sender`, with `d.signer`), `:248` (`bind(…, c.creator)`), `:319-326`
+  (`_predict(p, launcher)`), `:416-419` (the deploys on `c.launcher`), `:591-594` (`emitLaunched` with `c.creator`,
+  `c.launcher`), `:641-655` (`hookInitCodeHash(launcher, …)`); `src/interfaces/IArgusV6Portal.sol:98-119` (`Launched`,
+  `launcher` at `:118`); `src/ArgusV6TakeoverDesk.sol:205-212` (approval: `routerFeesOwed += fee`), `:330-337`
+  (`_refund`: REJECTED credits the fee to `routerFeesOwed`). The `[SITE]` paths added (§7 X18, X19; Appendix B) were
+  found at `b3fdee41`; every other path run C6 adds resolves at its ref.
+
