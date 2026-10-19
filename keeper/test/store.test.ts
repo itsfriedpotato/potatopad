@@ -20,7 +20,7 @@ describe("store: migrations", () => {
     for (const t of PRD_TABLES) assert.ok(tables.some((x) => x.name === t && x.strict === 1), `${t} STRICT`);
     assert.equal(s.db.get<{ journal_mode: string }>("PRAGMA journal_mode")!.journal_mode, "wal");
     assert.equal(s.db.get<{ synchronous: number }>("PRAGMA synchronous")!.synchronous, 2, "FULL");
-    assert.equal(s.applied.length, 20);
+    assert.equal(s.applied.length, 21);
     s.close();
     rmSync(d, { recursive: true });
   });
@@ -41,7 +41,7 @@ describe("store: migrations", () => {
     s.close();
     s = Store.open(f);
     assert.equal(s.getCursor("p6p7", "topic", "0xabc"), 100);
-    assert.equal(s.db.all("SELECT * FROM schema_migrations").length, 20);
+    assert.equal(s.db.all("SELECT * FROM schema_migrations").length, 21);
     s.close();
     rmSync(d, { recursive: true });
   });

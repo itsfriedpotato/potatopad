@@ -8,6 +8,9 @@ import { P9Store } from '../src/modules/p9/persistence.ts';
 import { P9Reader } from '../src/modules/p9/read.ts';
 import type { Launch, Log } from '../src/modules/p9/read.ts';
 import { P9Planner } from '../src/modules/p9/planner.ts';
+import { P9Module } from '../src/modules/p9/module.ts';
+import { p9Action } from '../src/modules/p9/receipts.ts';
+import type { ReceiptLike } from '../src/core/verify/index.ts';
 import { event } from '../src/modules/p9/abi.ts';
 import { proveAction } from '../src/modules/p9/events.ts';
 
@@ -15,8 +18,8 @@ const a = (n: number) => ('0x' + n.toString(16).padStart(40, '0')) as Address;
 const W = a(99), TOKEN = a(1), DESK = a(12), ROUTER = a(10);
 const launch: Launch = { token: TOKEN, hook: a(4), escrow: a(2), locker: a(5), quote: a(6), poolId: ('0x' + '11'.repeat(32)) as Hex, positionId: 1n, tickStart: -1, tickBond: 1, tokenIsToken0: true };
 const addresses = { executor: a(3), router: ROUTER, creatorRegistry: a(11), desk: DESK, lineControl: a(13), quoteRegistry: a(14) };
-const log = (name: string, args: Record<string, unknown>, address: Address = DESK): Log => {
-    const e = event('TakeoverDesk', name), bare = e.inputs.filter(i => !i.indexed);
+const log = (name: string, args: Record<string, unknown>, address: Address = DESK, contract: 'TakeoverDesk' | 'LaneExecutor' = 'TakeoverDesk'): Log => {
+    const e = event(contract, name), bare = e.inputs.filter(i => !i.indexed);
     return { address, topics: encodeEventTopics({ abi: [e], eventName: name, args }) as Hex[], data: encodeAbiParameters(bare, bare.map(i => args[i.name!])) };
 };
 
@@ -61,4 +64,43 @@ test('AF-102: only a PENDING application past its lapse is expired; REJECTED, EX
     const out = await f.p.desk(launch, 100n, 1_000n);
     assert.deepEqual(out.map(x => x.targets[0]), ['desk:expire:1']);
     f.s.close();
+});
+
+// ---------------------------------------------------------------- B6 #2: an older skipped-crank receipt never shortens a hold
+
+test('B6 #2: a crank receipt from a block below the stored hold\'s block leaves p9_groups alone; a newer one moves it', async () => {
+    const s = Store.open(':memory:'), store = new P9Store(s), EX = addresses.executor;
+    const reader = new P9Reader({ async request<T>() { return '0x0' as T; } }, a(9));
+    let stateReads = 0;
+    reader.state = async () => { stateReads++; return { block: 0n, launchState: [0n, 0, 0, 0], bucketState: [0, 0, 0, 0n], bucketLevelsNow: [0n, 0n, 0n, 0n], budgets: { burn: 10n, liquidity: 0n }, minCrankRaw: 1n } as unknown as Awaited<ReturnType<P9Reader['state']>>; };
+    const planner = new P9Planner(reader, store, addresses, [W], { floorRaw: { [launch.quote]: 1n }, rateBlocks: 10n, bucketWindow: 1200n, creatorEpochPage: 2 },
+        { async simulate() { return { status: '0x1', blockNumber: '0x1', logs: [] }; } });
+    const module = new P9Module(planner), buy = p9Action('crankBuy', EX, [TOKEN], `${TOKEN}:crankBuy`, { token: TOKEN });
+    const hold = () => s.db.get<{ next_block: number; reason: string; hold_block: number | null }>('SELECT next_block,reason,hold_block FROM p9_groups WHERE token=? AND group_id=0', TOKEN)!;
+    const skipped = (block: number, reason: number): ReceiptLike => ({ status: '0x1', blockNumber: '0x' + block.toString(16), logs: [
+        log('CrankSkipped', { token: TOKEN, group: 0, reason }, EX, 'LaneExecutor'), log('CrankSkipped', { token: TOKEN, group: 1, reason }, EX, 'LaneExecutor')] });
+    const cranked = (block: number): ReceiptLike => ({ status: '0x1', blockNumber: '0x' + block.toString(16), logs: [0, 1].map(group =>
+        log('Cranked', { token: TOKEN, group, refTick: 0, anchorTickUp: 0, bucketCharge: 1n, bucketLevel: 2n }, EX, 'LaneExecutor')) });
+
+    // A pass at block 200 holds the BUY group until 500 (BUCKET).
+    planner.reschedule(TOKEN, 0, 3, 200n, 0n, 0n, 0n);
+    store.schedule(TOKEN, 0, 500n, 'BUCKET', 200n);
+    assert.deepEqual({ ...hold() }, { next_block: 500, reason: 'BUCKET', hold_block: 200 });
+    // A ROOM skip receipt from block 150 (settled late) would schedule 151: ignored, and no state read for it.
+    await module.receipt(buy, skipped(150, 2), launch);
+    assert.deepEqual({ ...hold() }, { next_block: 500, reason: 'BUCKET', hold_block: 200 });
+    assert.equal(stateReads, 0);
+    // An older EXECUTED receipt is older evidence too.
+    await module.receipt(buy, cranked(199), launch);
+    assert.equal(hold().next_block, 500);
+    // The same block, or a newer one, still moves it (the receipt is at least as new as the hold).
+    await module.receipt(buy, skipped(200, 2), launch);
+    assert.deepEqual({ ...hold() }, { next_block: 201, reason: 'ROOM: re-simulate after head/sell pressure', hold_block: 200 });
+    await module.receipt(buy, cranked(210), launch);
+    assert.deepEqual({ ...hold() }, { next_block: 220, reason: 'EXECUTED', hold_block: 210 });
+    // A hold written before migration 021 has no hold_block: nothing to compare, the receipt applies as before.
+    s.db.run('UPDATE p9_groups SET next_block=900, hold_block=NULL WHERE token=?', TOKEN);
+    await module.receipt(buy, skipped(150, 2), launch);
+    assert.equal(hold().next_block, 151);
+    s.close();
 });

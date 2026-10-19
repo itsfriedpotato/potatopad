@@ -66,7 +66,7 @@ test('H22c: a replaced P9 launch is quarantined with a critical alert; nothing i
     // State owed to L2 before the reorg: holders, a scan, a group schedule, an epoch cursor, monitor/plan runtime, a journal-free dirty mark.
     r.store.applyTransfers(L(2).token, 50n, 100n, ('0x' + 'ab'.repeat(32)) as Hex, [], 50n);
     r.s.db.run("INSERT INTO holders(source,holder,share,changed_block,updated_at) VALUES(?,?,?,?,?)", L(2).token.toLowerCase(), a(0x77), '0', 100, 1);
-    r.store.schedule(L(2).token, 0, 120n, 'EXECUTED');
+    r.store.schedule(L(2).token, 0, 120n, 'EXECUTED', 110n);
     r.s.db.run('INSERT INTO p9_epoch_cursors(token,next_epoch) VALUES(?,?)', L(2).token.toLowerCase(), '3');
     setRuntime(r.s, `p9:lanes:${L(2).token.toLowerCase()}`, { block: '100', at: 1, quote: a(6), lanes: {} });
     const tables = ['holders', 'p9_scans', 'p9_groups', 'p9_epoch_cursors', 'keeper_runtime', 'tx_journal'];

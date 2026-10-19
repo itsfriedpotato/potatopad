@@ -243,9 +243,12 @@ export class P9Module {
         const result = verifyP9(receipt, action.proof, action.kind), block = BigInt(receipt.blockNumber);
         const hasSkipReason = (result.details as OutcomeDetail[] | undefined)?.some(x => x.status === 'skipped' && x.reason !== undefined) === true;
         if (action.kind === 'crankBuy' || action.kind === 'crankLiquidity') {
-            const group = action.kind === 'crankBuy' ? 0 : 1;
-            if (result.verdict === 'proved')
-                this.planner.store.schedule(l.token, group, block + this.planner.policy.rateBlocks, 'EXECUTED');
+            const group = action.kind === 'crankBuy' ? 0 : 1, held = this.planner.store.holdBlock(l.token, group);
+            // Run B7 (B6 #2): a receipt from a block below the stored hold's block (settled late, or a newer pass
+            // already re-read the views) is older evidence than that hold: it never moves it, in either direction.
+            if (held !== undefined && block < held) { /* keep the newer hold */ }
+            else if (result.verdict === 'proved')
+                this.planner.store.schedule(l.token, group, block + this.planner.policy.rateBlocks, 'EXECUTED', block);
             else if (hasSkipReason) {
                 const skipped = (result.details as OutcomeDetail[]).find(x => x.status === 'skipped')!;
                 const state = await this.planner.reader.state(this.planner.addresses.executor, l, block);

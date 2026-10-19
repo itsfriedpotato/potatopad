@@ -123,7 +123,7 @@ export class P9Planner {
                 continue;
             const last = BigInt(stamps[group === 0 ? 2 : 3]);
             if (block < last + this.policy.rateBlocks) {
-                this.store.schedule(l.token, group, last + this.policy.rateBlocks, 'RATE');
+                this.store.schedule(l.token, group, last + this.policy.rateBlocks, 'RATE', block);
                 continue;
             }
             const kind = group === 0 ? 'crankBuy' : 'crankLiquidity';
@@ -151,7 +151,7 @@ export class P9Planner {
                     // used to be dropped silently. Back it off instead of re-simulating every pass, and once it
                     // has failed twice in a row raise an alert carrying the token, crank group and revert data.
                     const fails = this.store.recordCrankSimFail(l.token, group, block);
-                    this.store.schedule(l.token, group, block + this.policy.rateBlocks, `SIM-FAIL x${fails} backoff`);
+                    this.store.schedule(l.token, group, block + this.policy.rateBlocks, `SIM-FAIL x${fails} backoff`, block);
                     if (fails >= 2)
                         raiseAlert(this.store.store, nullLogger, `reverted:${l.token}:${group}`, 'warn',
                             { token: l.token, group, fails, revert: simulation.revert ?? null, verdict: verdict.verdict, unproved: verdict.unproved }, Date.now());
@@ -162,16 +162,16 @@ export class P9Planner {
     }
     reschedule(token: Address, group: 0 | 1, reason: number, block: bigint, last: bigint, level: bigint, cap: bigint) {
         if (reason === 0)
-            this.store.schedule(token, group, block + 1n, 'DUST: re-read budget');
+            this.store.schedule(token, group, block + 1n, 'DUST: re-read budget', block);
         else if (reason === 1)
-            this.store.schedule(token, group, last + this.policy.rateBlocks > block ? last + this.policy.rateBlocks : block + 1n, 'RATE');
+            this.store.schedule(token, group, last + this.policy.rateBlocks > block ? last + this.policy.rateBlocks : block + 1n, 'RATE', block);
         else if (reason === 2)
-            this.store.schedule(token, group, block + 1n, 'ROOM: re-simulate after head/sell pressure');
+            this.store.schedule(token, group, block + 1n, 'ROOM: re-simulate after head/sell pressure', block);
         else if (reason === 3) {
             // Conservatively wait for full current group allowance; no float division or invented trade sizing.
             const deficit = cap > level ? cap - level : 0n;
             const wait = cap > 0n ? (deficit * this.policy.bucketWindow + cap - 1n) / cap : 1n;
-            this.store.schedule(token, group, block + (wait > 0n ? wait : 1n), 'BUCKET');
+            this.store.schedule(token, group, block + (wait > 0n ? wait : 1n), 'BUCKET', block);
         }
         else
             throw Error('unknown CrankSkipped reason');

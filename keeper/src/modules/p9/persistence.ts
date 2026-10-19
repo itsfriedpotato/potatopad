@@ -117,8 +117,14 @@ export class P9Store {
         }>('SELECT next_block FROM p9_groups WHERE token=? AND group_id=?', token.toLowerCase(), group);
         return !row || BigInt(row.next_block) <= block;
     }
-    schedule(token: Address, group: 0 | 1, next: bigint, reason: string): void {
-        this.store.db.run('INSERT INTO p9_groups(token,group_id,next_block,reason) VALUES(?,?,?,?) ON CONFLICT(token,group_id) DO UPDATE SET next_block=excluded.next_block,reason=excluded.reason', token.toLowerCase(), group, number(next), reason);
+    /** `at`: the block the hold was decided at (the planning block, or the receipt's block). */
+    schedule(token: Address, group: 0 | 1, next: bigint, reason: string, at: bigint): void {
+        this.store.db.run('INSERT INTO p9_groups(token,group_id,next_block,reason,hold_block) VALUES(?,?,?,?,?) ON CONFLICT(token,group_id) DO UPDATE SET next_block=excluded.next_block,reason=excluded.reason,hold_block=excluded.hold_block', token.toLowerCase(), group, number(next), reason, number(at));
+    }
+    /** The block the stored hold was decided at; undefined without a hold, or for one written before migration 021. */
+    holdBlock(token: Address, group: 0 | 1): bigint | undefined {
+        const row = this.store.db.get<{ hold_block: number | null }>('SELECT hold_block FROM p9_groups WHERE token=? AND group_id=?', token.toLowerCase(), group);
+        return row?.hold_block == null ? undefined : BigInt(row.hold_block);
     }
     /**
      * Day-one D1 follow-up: per-(token, kind) backoff for silent no-ops seen while the eth_call fallback is
