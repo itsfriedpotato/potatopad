@@ -14,7 +14,13 @@ Usage (line addresses from a JSON file, or each as a flag; flags win):
 
 line.json keys: portal, hookFactory, partsFactory, poolManager, positionManager, feeRouter, laneExecutor, quoteRegistry.
 
-  --creator     the launcher: msg.sender of launch(), or the SIGNER of launchWithPermit() (never the relayer)
+  --creator     the creator of record, which keys the token, escrow, locker and hook (AF-101, J11, spec v2.32):
+                on launch(), an EOA launcher (msg.sender == tx.origin, no code) is the creator; a CONTRACT launcher
+                (code, or a constructor call: msg.sender != tx.origin) of a WALLET launch names payout.wallet, and of
+                an IDENTITY launch stays the creator; a contract launcher's SPLIT launch is refused on chain
+                (ContractLauncherWithoutWallet). On launchWithPermit() it is the SIGNER (never the relayer).
+  --launcher, --contract-launcher, --payout-mode, --payout-wallet
+                instead of --creator: resolve the creator by that rule (creator_of_record below)
   --parts-salt  the launch's partsSalt (bytes32); the escrow and locker addresses come from it
   --quote       the quote token address
   --buy/--sell  buyTaxBps / sellTaxBps (100..1000)
@@ -39,12 +45,32 @@ def die(msg):
     sys.exit(f"mine-hook-salt: {msg}")
 
 
+def creator_of_record(launcher, contract_launcher, payout_mode, payout_wallet=None):
+    """The creator plain `launch` keys the predicted addresses on (AF-101, J11; spec v2.32 R-CR-1b): `launcher` for an EOA
+    launcher or an IDENTITY launch; `payout_wallet` for a contract launcher's WALLET launch. A contract launcher's SPLIT
+    launch (or a WALLET one with no wallet) is refused on chain, `ContractLauncherWithoutWallet`: raises ValueError.
+    For `launchWithPermit`, pass the signer as an EOA launcher."""
+    mode = payout_mode.upper()
+    if mode not in ("WALLET", "SPLIT", "IDENTITY"):
+        raise ValueError(f"payout mode {payout_mode!r} is not WALLET, SPLIT or IDENTITY")
+    if not contract_launcher or mode == "IDENTITY":
+        return launcher
+    if mode == "SPLIT" or not payout_wallet or int(payout_wallet, 16) == 0:
+        raise ValueError("a contract launcher's launch needs a non-zero payout wallet (WALLET mode): the Portal refuses "
+                         "it with ContractLauncherWithoutWallet (AF-101)")
+    return payout_wallet
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--line")
     for k in LINE_KEYS:
         ap.add_argument("--" + re.sub(r"([A-Z])", lambda m: "-" + m.group(1).lower(), k), dest=k)
     ap.add_argument("--creator")
+    ap.add_argument("--launcher")
+    ap.add_argument("--contract-launcher", action="store_true")
+    ap.add_argument("--payout-mode", choices=["WALLET", "SPLIT", "IDENTITY"])
+    ap.add_argument("--payout-wallet")
     ap.add_argument("--parts-salt")
     ap.add_argument("--quote")
     ap.add_argument("--buy", type=int)
@@ -53,6 +79,18 @@ def main():
     ap.add_argument("--init-code-hash")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
+
+    if a.launcher or a.contract_launcher or a.payout_mode or a.payout_wallet:
+        if a.creator:
+            die("give --creator, or --launcher with --payout-mode (and --contract-launcher, --payout-wallet), not both")
+        if not a.launcher or not ADDR.match(a.launcher) or not a.payout_mode:
+            die("--launcher (an address) and --payout-mode are required to resolve the creator (AF-101)")
+        if a.payout_wallet and not ADDR.match(a.payout_wallet):
+            die("--payout-wallet must be a 0x-prefixed address")
+        try:
+            a.creator = creator_of_record(a.launcher, a.contract_launcher, a.payout_mode, a.payout_wallet)
+        except ValueError as e:
+            die(str(e))
 
     line = {}
     if a.line:

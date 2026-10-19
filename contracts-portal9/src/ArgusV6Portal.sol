@@ -33,7 +33,7 @@ import {IArgusV6BasketFactory} from "./interfaces/IArgusV6Baskets.sol";
 import {ArgusV6Fees} from "./libraries/ArgusV6Fees.sol";
 import {ArgusV6LaunchMath} from "./libraries/ArgusV6LaunchMath.sol";
 import {
-    LaunchParams, PermitData, LaunchRecord, EscrowBinding, TaxHookConfig, Lane, DevLock
+    LaunchParams, PermitData, LaunchRecord, EscrowBinding, TaxHookConfig, Lane, DevLock, PayoutMode
 } from "./types/ArgusV6Types.sol";
 
 // R-POR-11 (v2.13 Q-D3): the getters the wiring cross-check reads (IPortalBound, IRegistryWiring, IDeskWiring) moved
@@ -126,7 +126,8 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
     }
 
     struct Ctx {
-        address creator; // the creator of record: `msg.sender` on `launch`, the signer on `launchWithPermit`
+        address creator; // the creator of record: `msg.sender` on `launch` (a contract launcher's payout wallet,
+        // AF-101), the signer on `launchWithPermit`
         address payer; // who pays the seed and opening buy: `msg.sender` (transferFrom) or the Portal (transfer)
         address token;
         address escrow;
@@ -181,9 +182,18 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
     /// @inheritdoc IArgusV6Portal
     function launch(LaunchParams calldata p) external nonReentrant returns (address) {
         uint256 fee = _open(p);
+        // v2.32 (AF-101, J11; R-CR-1b): a contract launcher (code, or a constructor: `msg.sender != tx.origin`) names
+        // its creator of record: the payout wallet, never zero, which also keys the predicted addresses. An IDENTITY
+        // launch keeps the launcher (it has no claim path there); a SPLIT names no single wallet, so it is refused.
+        // An EOA launcher is the creator, as before. The payer is `msg.sender` either way.
+        address creator = msg.sender;
+        if ((msg.sender.code.length != 0 || msg.sender != tx.origin) && p.payout.mode != PayoutMode.IDENTITY) {
+            creator = p.payout.wallet;
+            if (creator == address(0)) revert ContractLauncherWithoutWallet();
+        }
         // Step 0b: the launch fee, in USDC, from the launcher straight to the FeeRouter (R-LC-5).
         if (fee != 0 && !_pull(USDC, msg.sender, feeRouter, fee)) revert LaunchFeeUnpaid();
-        (Terms memory t, Ctx memory c) = _prepare(p, msg.sender);
+        (Terms memory t, Ctx memory c) = _prepare(p, creator);
         c.payer = msg.sender;
         return _execute(p, c, t, fee);
     }
@@ -227,7 +237,8 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
         _deployAndBind(p, c, t);
         // Steps 7b-8: USD anchoring (R-MCAP-2), the pool, the whole supply single-sided into the locker.
         _openPool(c, t);
-        // Step 9: the payout config (R-CR-1); the launcher (or the permit signer) is the creator of record (R-CR-1b).
+        // Step 9: the payout config (R-CR-1); the launcher (a contract launcher's payout wallet, AF-101; or the permit
+        // signer) is the creator of record (R-CR-1b).
         IArgusV6CreatorRegistry(_w.creatorRegistry).bind(c.token, p.payout, c.creator);
         // Step 10: the USD-anchored bond and the dividend share (R-MCAP-7, R-HOOK-6).
         IArgusV6TaxHook(c.hook).bindBond(c.tickBond);

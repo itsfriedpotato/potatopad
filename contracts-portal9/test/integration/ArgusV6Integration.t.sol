@@ -2,6 +2,9 @@
 pragma solidity 0.8.26;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {Vm} from "forge-std/Vm.sol";
+import {ArgusV6Portal} from "../../src/ArgusV6Portal.sol";
+import {IArgusV6Escrow} from "../../src/interfaces/IArgusV6Escrow.sol";
 import {ArgusV6Escrow} from "../../src/ArgusV6Escrow.sol";
 import {ArgusV6CreatorRegistry} from "../../src/ArgusV6CreatorRegistry.sol";
 import {IArgusV6Portal} from "../../src/interfaces/IArgusV6Portal.sol";
@@ -491,6 +494,135 @@ contract ArgusV6IntegrationTest is IntegrationUnitBase {
         portal.launch(p);
     }
 
+    // ================================================================ AF-101 (J11): contract launchers
+    /// @dev A contract launcher funded for `p`'s seed and opening buy (and USDC for a launch fee).
+    function _launcher(LaunchParams memory p) internal returns (AF101Launcher l) {
+        l = new AF101Launcher();
+        _give(p.quote, address(l), p.openingBuyQuote + 1_000 * 10 ** 6);
+        if (p.quote != USDC) _give(USDC, address(l), 1_000e6);
+    }
+
+    /// @notice AF-101 (J11, M 2026-10-17; R-CR-1b): a contract launcher (code at `msg.sender`) must name its creator of
+    ///         record. A SPLIT names no single payout wallet, so it is refused `ContractLauncherWithoutWallet` before
+    ///         anything moves (also with `p.payout.wallet` set to an address alongside the split: the shape check comes
+    ///         later and is not reached). The same split launched by an EOA is accepted, unchanged.
+    ///         Cites R-CR-1b (spec v2.32 §0.24, AF-101: a contract launcher names its creator of record).
+    function test_AF101_contractLauncherWithoutWalletRefused() public {
+        LaunchParams memory p = _params(W, USDC, _split(2, 0));
+        AF101Launcher l = _launcher(p);
+        uint256 before = _usdc(address(l));
+        vm.prank(address(0xE0A), address(0xE0A)); // any EOA sends the call; the Portal sees the contract
+        vm.expectRevert(IArgusV6Portal.ContractLauncherWithoutWallet.selector);
+        l.launch(portal, p);
+        assertEq(_usdc(address(l)), before, "nothing moved");
+        // The EOA path is unchanged: the same split launched by CREATOR (finalized for it) binds with CREATOR.
+        _finalize(p, CREATOR);
+        (address t,) = _launch(p, CREATOR);
+        _assertBound(t, p.payout, CREATOR);
+    }
+
+    /// @notice AF-101 (J11): a contract launcher with payout WALLET(W) makes W the creator of record, and W keys the
+    ///         predicted addresses; the launcher stays the payer. The three creator-keyed reads: (1) the registry's
+    ///         `creatorOfRecord` is W, not the launcher; (2) claim rights: the launcher's `claimCreator` is not a
+    ///         creator-of-record claim (`byCreatorOfRecord` false) and does not mark the launch active; (3) takeover
+    ///         eligibility: with the launcher claiming every day, a CTO is still approved after three quiet days (as
+    ///         creator of record the launcher would have kept the launch CTO-proof, §15), and the creator of record
+    ///         moves to the winner.
+    ///         Cites R-CR-1b (spec v2.32 §0.24, AF-101: the payout wallet is a contract launcher's creator of record).
+    ///         Cites R-POR-10 (spec v2.32 §0.24, AF-101: `predictToken` / `predictEscrow` keyed on that creator).
+    function test_AF101_contractLauncherNamesItsCreatorOfRecord() public {
+        LaunchParams memory p = _params(W, USDC, _wallet(W));
+        AF101Launcher l = _launcher(p);
+        uint256 before = _usdc(address(l));
+        (, uint256 seed,,,) = portal.previewTerms(p.quote, p.buyTaxBps, p.sellTaxBps, p.alloc);
+        vm.prank(address(0xE0A), address(0xE0A));
+        address t = l.launch(portal, p);
+        assertEq(t, portal.predictToken(W, p.tokenSalt, p.name, p.symbol), "the token is keyed on W");
+        assertEq(portal.launches(t).escrow, portal.predictEscrow(W, p.partsSalt), "the escrow is keyed on W");
+        assertEq(before - _usdc(address(l)), seed + p.openingBuyQuote, "the launcher paid");
+        _assertBound(t, p.payout, W); // (1)
+        assertTrue(registry.creatorOfRecord(t) != address(l));
+
+        // (2) The launcher's claim is a third party's: not by the creator of record, no activity.
+        ArgusV6Escrow esc = _escrow(t);
+        _afterWindow();
+        _trade(t, TRADER, 1_000e6);
+        uint256 active = registry.lastActive(t);
+        vm.warp(vm.getBlockTimestamp() + 1 hours);
+        vm.recordLogs();
+        vm.prank(address(l));
+        esc.claimCreator();
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        bool seen;
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter == address(esc) && logs[i].topics[0] == IArgusV6Escrow.CreatorClaimed.selector) {
+                (,, bool selfActive, bool byCor) = abi.decode(logs[i].data, (address, uint256, bool, bool));
+                assertFalse(selfActive);
+                assertFalse(byCor, "the launcher is not the creator of record");
+                seen = true;
+            }
+        }
+        assertTrue(seen);
+        assertEq(registry.lastActive(t), active, "no activity from the launcher");
+
+        // (3) Takeover: the launcher claims daily; the CTO is approved after three quiet days of W.
+        uint256 hold = IERC20(t).totalSupply() * 1_000 / 10_000;
+        _swap(APPLICANT, t, true, 600e6);
+        assertGe(IERC20(t).balanceOf(APPLICANT), hold);
+        _give(USDC, APPLICANT, 250e6);
+        vm.startPrank(APPLICANT);
+        IERC20(t).approve(address(desk), type(uint256).max);
+        IERC20(USDC).approve(address(desk), type(uint256).max);
+        uint256 id = desk.applyForTakeover(t, 1, "tg:@new");
+        vm.stopPrank();
+        for (uint256 d; d < 3; ++d) {
+            vm.warp(vm.getBlockTimestamp() + 1 days);
+            vm.prank(address(l));
+            esc.claimCreator();
+        }
+        vm.prank(SAFE);
+        desk.approve(t, id);
+        assertEq(registry.creatorOfRecord(t), APPLICANT, "the CTO moved the creator of record");
+    }
+
+    /// @notice AF-101 (J11): a call from a constructor (no code yet, `msg.sender != tx.origin`) is a contract launcher
+    ///         too: with WALLET(W) the creator of record is W; with a SPLIT the constructor's launch is refused.
+    ///         Cites R-CR-1b (spec v2.32 §0.24, AF-101: a constructor-time call counts as a contract launcher).
+    function test_AF101_constructorTimeCallIsAContractLauncher() public {
+        LaunchParams memory p = _params(W, USDC, _wallet(W));
+        address next = vm.computeCreateAddress(address(this), vm.getNonce(address(this)));
+        _give(USDC, next, p.openingBuyQuote + 1_000e6);
+        AF101CtorLauncher c = new AF101CtorLauncher(portal, p); // tx.origin is the test's default sender
+        assertEq(address(c), next);
+        _assertBound(c.token(), p.payout, W);
+
+        LaunchParams memory q = _params(W, USDC, _split(2, 0));
+        next = vm.computeCreateAddress(address(this), vm.getNonce(address(this)));
+        _give(USDC, next, q.openingBuyQuote + 1_000e6);
+        vm.expectRevert(IArgusV6Portal.ContractLauncherWithoutWallet.selector);
+        new AF101CtorLauncher(portal, q);
+    }
+
+    /// @notice AF-101 (J11): unchanged paths. (a) An EOA launcher (`msg.sender == tx.origin`, no code) of WALLET(W) is
+    ///         its own creator of record, and the addresses are keyed on it, not on W. (b) An IDENTITY launch by a
+    ///         contract launcher (the directed-launch rule) keeps the launcher as creator of record, as before.
+    ///         Cites R-CR-1b (spec v2.32 §0.24, AF-101: EOA and IDENTITY launches unchanged).
+    function test_AF101_eoaAndIdentityLaunchesUnchanged() public {
+        LaunchParams memory p = _params(CREATOR, USDC, _wallet(W));
+        (address t,) = _launch(p, CREATOR);
+        assertEq(t, portal.predictToken(CREATOR, p.tokenSalt, p.name, p.symbol));
+        _assertBound(t, p.payout, CREATOR);
+
+        LaunchParams memory q = _params(address(0), USDC, _identity(X, SUBJECT));
+        AF101Launcher l = new AF101Launcher();
+        _finalize(q, address(l));
+        _give(USDC, address(l), q.openingBuyQuote + 1_000e6);
+        vm.prank(address(0xE0A), address(0xE0A));
+        address u = l.launch(portal, q);
+        assertEq(u, portal.predictToken(address(l), q.tokenSalt, q.name, q.symbol));
+        _assertBound(u, q.payout, address(l));
+    }
+
     // ================================================================ helpers
     function _assertBound(address token, PayoutConfig memory want, address creator) internal view {
         LaunchRecord memory r = portal.launches(token);
@@ -505,5 +637,23 @@ contract ArgusV6IntegrationTest is IntegrationUnitBase {
         } else {
             assertEq(registry.payeesOf(token).length, want.mode == PayoutMode.WALLET ? 1 : want.split.length);
         }
+    }
+}
+
+/// @notice AF-101: a contract that launches with its own funds (the payer); its creator of record is the payout wallet.
+contract AF101Launcher {
+    function launch(ArgusV6Portal portal, LaunchParams calldata p) external returns (address) {
+        IERC20(p.quote).approve(address(portal), type(uint256).max);
+        return portal.launch(p);
+    }
+}
+
+/// @notice AF-101: a launch from a constructor (`msg.sender` has no code yet, but `msg.sender != tx.origin`).
+contract AF101CtorLauncher {
+    address public token;
+
+    constructor(ArgusV6Portal portal, LaunchParams memory p) {
+        IERC20(p.quote).approve(address(portal), type(uint256).max);
+        token = portal.launch(p);
     }
 }

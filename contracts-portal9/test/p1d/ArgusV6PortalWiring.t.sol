@@ -104,7 +104,7 @@ contract ArgusV6PortalWiringTest is P1dBase {
         assertFalse(f.portal.wired());
         // Unwired: launch refuses as paused (step 0), whatever the params.
         LaunchParams memory p = _params(CREATOR, USDC);
-        vm.prank(CREATOR);
+        vm.prank(CREATOR, CREATOR); // an EOA launcher (AF-101)
         vm.expectRevert(IArgusV6Portal.LaunchesPaused.selector);
         f.portal.launch(p);
 
@@ -462,7 +462,7 @@ contract ArgusV6PortalWiringTest is P1dBase {
         );
         assertTrue(uint160(next) & 0x3FFF != 0x28EC);
         _fund(q.quote, CREATOR, 1e40);
-        vm.prank(CREATOR);
+        vm.prank(CREATOR, CREATOR); // an EOA launcher (AF-101)
         vm.expectRevert(IArgusV6Portal.HookMismatch.selector);
         portal.launch(q);
     }
@@ -515,7 +515,7 @@ contract ArgusV6PortalWiringTest is P1dBase {
                 p.hookSalt = bytes32(uint256(salt) + 1);
                 assertFalse(HookSaltMiner.hasFlags(_create2(address(hookFactory), p.hookSalt, h)));
                 _fund(p.quote, creator, 1e40);
-                vm.prank(creator);
+                vm.prank(creator, creator); // an EOA launcher (AF-101)
                 vm.expectRevert(IArgusV6Portal.HookMismatch.selector);
                 portal.launch(p);
             } else {
@@ -533,12 +533,12 @@ contract ArgusV6PortalWiringTest is P1dBase {
         LaunchParams memory p = _params(CREATOR, quotes[0]);
         _launch(p, CREATOR);
         // The same creator re-using its token salt.
-        vm.prank(CREATOR);
+        vm.prank(CREATOR, CREATOR); // an EOA launcher (AF-101)
         vm.expectRevert(IArgusV6Portal.TokenSaltUsed.selector);
         portal.launch(p);
         // A new token salt but the same parts salt (escrow and locker exist).
         p.tokenSalt = keccak256("fresh token salt");
-        vm.prank(CREATOR);
+        vm.prank(CREATOR, CREATOR); // an EOA launcher (AF-101)
         vm.expectRevert(IArgusV6Portal.PartsSaltUsed.selector);
         portal.launch(p);
 
@@ -559,7 +559,7 @@ contract ArgusV6PortalWiringTest is P1dBase {
                 err = IArgusV6Portal.HookMismatch.selector;
             }
             vm.etch(target, hex"00");
-            vm.prank(CREATOR);
+            vm.prank(CREATOR, CREATOR); // an EOA launcher (AF-101)
             vm.expectRevert(err);
             portal.launch(q);
         }

@@ -52,6 +52,9 @@ interface IArgusV6Portal {
     error SharesNotWired(); // §5 step 10
     error SeedTooExpensive(); // §5 step 11, R-POR-6
     error Slippage(); // §5 step 12, R-POR-5
+    // v2.32 (AF-101, J11): a contract launcher on `launch` names a non-zero payout wallet, its creator of record
+    // (a SPLIT names none); IDENTITY launches are exempt.
+    error ContractLauncherWithoutWallet();
     // §5 step 12, the dev lock (refused at step 3, before any deploy): `count == 0` with any other field set, or
     // `count != 0` with `lockBps` outside [1, 10,000]. A bad schedule is the vault's refusal, inside the launch.
     error BadDevLock();
@@ -119,7 +122,10 @@ interface IArgusV6Portal {
 
     // ---------------------------------------------------------------- launch
     /// @notice One transaction, all-or-nothing (§5). Refusal order per R-POR-3. Pulls only from `msg.sender`'s own
-    ///         allowance; `msg.sender` is the creator of record (R-POR-13).
+    ///         allowance; `msg.sender` is the creator of record (R-POR-13), except that a contract launcher
+    ///         (`msg.sender.code.length != 0 || msg.sender != tx.origin`) of a WALLET launch names `p.payout.wallet`
+    ///         (v2.32, AF-101, J11; a SPLIT is refused, `ContractLauncherWithoutWallet`); the creator keys the
+    ///         predicted token, escrow, locker and hook.
     function launch(LaunchParams calldata p) external returns (address token);
 
     /// @notice R-POR-13 (v2.5, v2.11 C22): the one-signature launch. Anyone may submit; the launch is exactly `p`, for
