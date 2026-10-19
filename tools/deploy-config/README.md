@@ -35,10 +35,11 @@ cd contracts-portal9 && forge test --match-path test/deploy/fork/ArgusV6DeployCo
 ```
 
 - **Official endpoints only (Tooling D1 I9a, M 2026-10-08):** `ARC_RPC_URL`, if set, is tried first; then
-  `https://rpc.mainnet.arc.io` (1,000-block getLogs, measured 2026-10-10) and `https://rpc.drpc.mainnet.arc.io` (its
-  free plan refuses 1,000-block ranges, so it is second). `rpc.py` refuses any other endpoint (a loopback fork is
-  allowed for the rehearsal) before a request; the preflight and `tools/portal9-deploy` refuse any other `--rpc-url`.
-  Messages print the host only.
+  `https://rpc.mainnet.arc.io` (1,000-block getLogs, measured 2026-10-10). AF-107 (M, 2026-10-16): dRPC
+  (`rpc.drpc.mainnet.arc.io`) is retired; `ARC_RPC_URL` / `ARC_RPC_URL_2` must be on `rpc.mainnet.arc.io` or a host the
+  config pins in `rpc.paidNodeHosts`. `rpc.py` refuses any other endpoint (a loopback fork is allowed for the
+  rehearsal) before a request; the preflight and `tools/portal9-deploy` refuse any other `--rpc-url`. Messages print
+  the host only.
 - Every response at a fixed block is cached under `$TMPDIR/portal9-deploy-config-cache`; a re-run at the same blocks
   makes one request (`eth_chainId`). Log chunks are aligned to 1,000-block boundaries, so a head run reuses the pin's.
 - 429s and rate-limit errors back off exponentially (1 s doubling to 60 s) and retry the **same** endpoint (I9a); only

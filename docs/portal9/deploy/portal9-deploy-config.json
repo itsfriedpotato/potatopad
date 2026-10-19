@@ -116,8 +116,7 @@
   },
   "rpc": {
     "endpoints": [
-      "https://rpc.mainnet.arc.io",
-      "https://rpc.drpc.mainnet.arc.io"
+      "https://rpc.mainnet.arc.io"
     ],
     "methods": "eth_call, eth_getLogs, eth_getBlockByNumber, eth_getStorageAt, eth_chainId, eth_blockNumber (read-only)",
     "paidNodeHosts": []

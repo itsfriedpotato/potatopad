@@ -14,6 +14,28 @@ from test_preflight import STUB2, StubRpc, filled, has
 
 COMMITTED = rm.load(rm.CONFIG)
 
+# AF-107 (M, 2026-10-16): dRPC is retired, so the second, independent RPC (--rpc-url-2) is the paid node, pinned by the
+# config's rpc.paidNodeHosts and passed as ARC_RPC_URL_2 (the first may be the official rpc.mainnet.arc.io). These tests
+# pin a stand-in host for the whole module.
+SECOND = "https://paid.example/v2/KEY2"
+_PINNED = {}
+
+
+def setUpModule():
+    import rpc as _rpc
+    _PINNED["hosts"], _PINNED["env"] = _rpc.paid_hosts, os.environ.get("ARC_RPC_URL_2")
+    _rpc.paid_hosts = lambda path=None: {"paid.example"}
+    os.environ["ARC_RPC_URL_2"] = SECOND
+
+
+def tearDownModule():
+    import rpc as _rpc
+    _rpc.paid_hosts = _PINNED["hosts"]
+    if _PINNED["env"] is None:
+        os.environ.pop("ARC_RPC_URL_2", None)
+    else:
+        os.environ["ARC_RPC_URL_2"] = _PINNED["env"]
+
 
 def write(d, name, obj):
     p = os.path.join(d, name)
@@ -222,7 +244,7 @@ class FreshnessExtension(unittest.TestCase):
         head = mab + 170_001
         age, limit, left = rm.freshness(c, head)
         self.assertEqual((age, limit, left), (170_001, 170_000, -1))
-        live = pf.live_problems(c, StubRpc(head=head), "https://rpc.mainnet.arc.io", "https://rpc.drpc.mainnet.arc.io",
+        live = pf.live_problems(c, StubRpc(head=head), "https://rpc.mainnet.arc.io", SECOND,
                                 version=lambda u: "", rpc2=STUB2)
         self.assertTrue(has(live, "170,001 blocks below the RPC's head"), live)
         # the extension: re-measured at the head (values moved by ordinary market movement), approved by M
@@ -234,7 +256,7 @@ class FreshnessExtension(unittest.TestCase):
         approval = write(d, "approval.json", {"sha256": None})
         rm.approve(cfg, approval, "M", baseline_path=before)
         self.assertEqual(rm.freshness(ext, head)[2], 170_000)
-        live = pf.live_problems(ext, StubRpc(head=head), "https://rpc.mainnet.arc.io", "https://rpc.drpc.mainnet.arc.io",
+        live = pf.live_problems(ext, StubRpc(head=head), "https://rpc.mainnet.arc.io", SECOND,
                                 version=lambda u: "", rpc2=STUB2)
         self.assertFalse(has(live, "blocks below the RPC's head"), live)
         self.assertEqual(rm.approval_problems(ext, rm.load(approval)), [])

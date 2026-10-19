@@ -3,9 +3,9 @@ import json, os, time, urllib.request, urllib.error, hashlib
 OUT = os.path.join(os.environ["TMPDIR"], "r10", "p8logs")
 CACHE = os.path.join(OUT, "cache")
 os.makedirs(CACHE, exist_ok=True)
-# Tooling D1 I9a (M, 2026-10-08): ARC_RPC_URL or Arc's official endpoints only (rpc.mainnet.arc.io serves 1,000-block
-# getLogs, measured 2026-10-10; rpc.drpc.mainnet.arc.io's free plan refuses them).
-URLS = [os.environ["ARC_RPC_URL"]] if os.environ.get("ARC_RPC_URL") else ["https://rpc.mainnet.arc.io", "https://rpc.drpc.mainnet.arc.io"]
+# Tooling D1 I9a (M, 2026-10-08): ARC_RPC_URL or Arc's official endpoint only (rpc.mainnet.arc.io serves 1,000-block
+# getLogs, measured 2026-10-10). AF-107 (M, 2026-10-16): dRPC (rpc.drpc.mainnet.arc.io) retired.
+URLS = [os.environ["ARC_RPC_URL"]] if os.environ.get("ARC_RPC_URL") else ["https://rpc.mainnet.arc.io"]
 STATS_F = os.path.join(OUT, "rpc_stats.json")
 STATS = json.load(open(STATS_F)) if os.path.exists(STATS_F) else {"calls": 0, "http429": 0, "errors": 0, "by_url": {}, "wall": 0.0}
 _last = [0.0]

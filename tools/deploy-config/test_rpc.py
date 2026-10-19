@@ -80,7 +80,7 @@ class OfficialOnly(unittest.TestCase):
             os.environ["ARC_RPC_URL"] = self.env
 
     def test_defaults_are_the_official_endpoints(self):
-        self.assertEqual(rpc.DEFAULT_ENDPOINTS, ["https://rpc.mainnet.arc.io", "https://rpc.drpc.mainnet.arc.io"])
+        self.assertEqual(rpc.DEFAULT_ENDPOINTS, ["https://rpc.mainnet.arc.io"])  # AF-107: dRPC retired
         self.assertEqual(rpc.Rpc(cache_dir=self.dir).endpoints, rpc.DEFAULT_ENDPOINTS)
         os.environ["ARC_RPC_URL"] = "https://paid.example/v2/KEY"
         real = rpc.paid_hosts
@@ -160,9 +160,41 @@ class OfficialOnly(unittest.TestCase):
                 rpc.Rpc(endpoints=[u], cache_dir=self.dir)
             self.assertIn("Tooling D1 I9a", str(cm.exception))
             self.assertNotIn("KEY7", str(cm.exception))
-        for u in ("https://rpc.mainnet.arc.io/", "https://RPC.DRPC.MAINNET.ARC.IO"):
+        for u in ("https://rpc.mainnet.arc.io/", "https://RPC.MAINNET.ARC.IO"):
             rpc.Rpc(endpoints=[u], cache_dir=self.dir)  # allowed
         rpc.Rpc(endpoints=["http://127.0.0.1:8545"], cache_dir=self.dir, rehearsal=True)  # a rehearsal's fork
+
+    def test_AF_107_drpc_is_retired(self):
+        """AF-107 (M, 2026-10-16): dRPC is no longer an official endpoint. rpc.drpc.mainnet.arc.io is refused before any
+        request, as an endpoint and as ARC_RPC_URL / ARC_RPC_URL_2 (its host is not official and not pinned); the
+        allowlist is rpc.mainnet.arc.io plus the config's rpc.paidNodeHosts."""
+        urllib.request.urlopen = lambda *a, **k: self.fail("no request may be made")
+        self.assertEqual(rpc.official_hosts(), {"rpc.mainnet.arc.io"})
+        for u in ("https://rpc.drpc.mainnet.arc.io", "https://RPC.DRPC.MAINNET.ARC.IO/", "https://rpc.drpc.mainnet.arc.io/KEY"):
+            self.assertFalse(rpc.endpoint_allowed(u), u)
+            with self.assertRaises(rpc.RpcError) as cm:
+                rpc.Rpc(endpoints=[u], cache_dir=self.dir)
+            self.assertIn("host rpc.drpc.mainnet.arc.io", str(cm.exception))
+        real = rpc.paid_hosts
+        rpc.paid_hosts = lambda path=None: set()
+        try:
+            for var in ("ARC_RPC_URL", "ARC_RPC_URL_2"):
+                os.environ[var] = "https://rpc.drpc.mainnet.arc.io/v2/KEY"
+                self.assertFalse(rpc.env_host_allowed(os.environ[var]), var)
+                self.assertFalse(rpc.endpoint_allowed(os.environ[var]), var)
+                os.environ.pop(var)
+            # A pinned paid host still passes; the official one always does.
+            rpc.paid_hosts = lambda path=None: {"paid.example"}
+            os.environ["ARC_RPC_URL_2"] = "https://paid.example/v2/KEY"
+            self.assertTrue(rpc.endpoint_allowed("https://paid.example/v2/KEY"))
+            self.assertTrue(rpc.endpoint_allowed("https://rpc.mainnet.arc.io"))
+        finally:
+            rpc.paid_hosts = real
+            os.environ.pop("ARC_RPC_URL_2", None)
+        for name in ("portal9-deploy-config.json", "portal9-deploy-config.anvil.json"):
+            with open(os.path.join(os.path.dirname(os.path.dirname(HERE)), "docs", "portal9", "deploy", name)) as f:
+                eps = json.load(f)["rpc"]["endpoints"]
+            self.assertEqual(eps, ["https://rpc.mainnet.arc.io"], name)
 
     def test_R2_T_4_loopback_is_a_real_ip_literal_only(self):
         """Audit round 2 R2-T-4: a host that merely starts with 127. (a DNS name) was allowed as loopback."""
@@ -227,8 +259,16 @@ class OfficialOnly(unittest.TestCase):
     def test_rate_limit_error_retries_the_same_endpoint(self):
         self.assertEqual(self._flaky("Too many requests, rate limit exceeded"), [rpc.OFFICIAL_ENDPOINTS[0]] * 2)
 
-    def test_5xx_moves_to_the_next_official_endpoint(self):
-        self.assertEqual(self._flaky(503), rpc.OFFICIAL_ENDPOINTS)
+    def test_5xx_moves_to_the_next_allowed_endpoint(self):
+        """A 5xx moves on: from a pinned paid ARC_RPC_URL to the official endpoint (AF-107: the only official one)."""
+        real = rpc.paid_hosts
+        rpc.paid_hosts = lambda path=None: {"paid.example"}
+        os.environ["ARC_RPC_URL"] = "https://paid.example/v2/KEY"
+        try:
+            self.assertEqual(self._flaky(503), ["https://paid.example/v2/KEY"] + rpc.OFFICIAL_ENDPOINTS)
+        finally:
+            rpc.paid_hosts = real
+            os.environ.pop("ARC_RPC_URL", None)
 
 
 class NoKeysCommitted(unittest.TestCase):

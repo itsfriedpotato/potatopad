@@ -190,12 +190,14 @@ transactionHash, logIndex), so a chunk an RPC serves twice, or a retried chunk, 
 
 ## RPC behaviour
 
-**Tooling D1 I9a (M, 2026-10-08): official endpoints only.** The scan accepts `ARC_RPC_URL` and Arc's official
-`https://rpc.mainnet.arc.io` and `https://rpc.drpc.mainnet.arc.io`; any other `--rpc-url` (or `rpc.endpoints` entry) is
-refused before a request, host only in the message. A 429 or rate-limit message backs off and retries the **same**
-endpoint; only a 5xx / network error rotates. Measured 2026-10-10 (one 1,000-block `eth_getLogs`): `rpc.mainnet.arc.io`
-serves it; `rpc.drpc.mainnet.arc.io`'s free plan answers code 35 `"ranges over 10000 blocks are not supported on free
-plan"`, which the halving absorbs.
+**Tooling D1 I9a (M, 2026-10-08): official endpoints only.** The scan accepts `ARC_RPC_URL` / `ARC_RPC_URL_2` on Arc's
+official host or a host the config pins in `rpc.paidNodeHosts`, and Arc's official `https://rpc.mainnet.arc.io`; any
+other `--rpc-url` (or `rpc.endpoints` entry) is refused before a request, host only in the message. ~~and
+`https://rpc.drpc.mainnet.arc.io`~~ (AF-107, M 2026-10-16: dRPC retired). A 429 or rate-limit message backs off and
+retries the **same** endpoint; only a 5xx / network error rotates. Measured 2026-10-10 (one 1,000-block `eth_getLogs`):
+`rpc.mainnet.arc.io` serves it; `rpc.drpc.mainnet.arc.io`'s free plan answered code 35 `"ranges over 10000 blocks are
+not supported on free plan"` (history; retired). With two endpoints for the cross-check, the second is the paid node
+(`arc2`), now that dRPC is gone.
 
 Historical (2026-10-05, read-only; third-party endpoints the tooling no longer uses):
 

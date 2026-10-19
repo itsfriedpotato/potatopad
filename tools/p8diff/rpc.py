@@ -15,9 +15,9 @@ import urllib.request
 ROOT = os.path.join(os.environ["TMPDIR"], "r16b")
 CACHE = os.path.join(ROOT, "cache")
 os.makedirs(CACHE, exist_ok=True)
-# Tooling D1 I9a (M, 2026-10-08): ARC_RPC_URL or Arc's official endpoints only (rpc.mainnet.arc.io serves 1,000-block
-# getLogs, measured 2026-10-10; rpc.drpc.mainnet.arc.io's free plan refuses them).
-URLS = [os.environ["ARC_RPC_URL"]] if os.environ.get("ARC_RPC_URL") else ["https://rpc.mainnet.arc.io", "https://rpc.drpc.mainnet.arc.io"]
+# Tooling D1 I9a (M, 2026-10-08): ARC_RPC_URL or Arc's official endpoint only (rpc.mainnet.arc.io serves 1,000-block
+# getLogs, measured 2026-10-10). AF-107 (M, 2026-10-16): dRPC (rpc.drpc.mainnet.arc.io) retired.
+URLS = [os.environ["ARC_RPC_URL"]] if os.environ.get("ARC_RPC_URL") else ["https://rpc.mainnet.arc.io"]
 ALLOWED = {"eth_chainId", "eth_blockNumber", "eth_getLogs", "eth_call", "eth_getBlockByNumber"}
 STATS = {"calls": 0, "cached": 0, "http429": 0, "errors": 0}
 _last = [0.0]

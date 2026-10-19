@@ -7,15 +7,16 @@
   same block makes no requests. `eth_blockNumber` is never cached. The key includes the endpoints' chain id (one
   uncached eth_chainId per instance) and the endpoint list, so a cache written for one chain, or for a local fork,
   never answers another (2026-10-06 (i), Low 8). A fully cached re-run therefore still makes that one request.
-- Tooling D1 I9a (M, 2026-10-08): official endpoints only. An endpoint is ARC_RPC_URL, https://rpc.mainnet.arc.io or
-  https://rpc.drpc.mainnet.arc.io; anything else raises before a request is made. A loopback node (a local anvil fork,
+- Tooling D1 I9a (M, 2026-10-08): official endpoints only. An endpoint is ARC_RPC_URL or https://rpc.mainnet.arc.io;
+  anything else raises before a request is made. AF-107 (M, 2026-10-16: dRPC retired): https://rpc.drpc.mainnet.arc.io
+  is no longer an official endpoint and is refused like any other host. A loopback node (a local anvil fork,
   itself forked from one of those; audit round 2 R2-T-4: only an IP literal in 127.0.0.0/8 or ::1, never a host name)
   is accepted ONLY for a rehearsal (`rehearsal=True`, which a tool passes only for a config with `_standIns`;
   re-audit RA-T-3): with the production config every tool refuses it, so no "on-chain" fact is read from a node the
   operator or an attacker runs. The official endpoints match exactly (scheme, host, path; case and a trailing slash aside). A 429 or a JSON-RPC rate-limit error backs off exponentially
   and retries the SAME endpoint; only a 5xx / network error moves to the next allowed endpoint. Measured 2026-10-10:
-  rpc.mainnet.arc.io serves 1,000-block eth_getLogs ranges, rpc.drpc.mainnet.arc.io's free plan refuses them, so it is
-  second.
+  rpc.mainnet.arc.io serves 1,000-block eth_getLogs ranges. The allowlist is that host plus the config's pinned
+  rpc.paidNodeHosts (AF-107).
 - AF-13 (P9 audit final changes; `R2 J4`; the official-endpoints rule): no RPC URL on any command line. A tool's
   `--rpc-url` takes the alias `arc` (the URL in ARC_RPC_URL; `arc2`: ARC_RPC_URL_2), never a URL (`rpc_arg`): argv is
   readable by every process on the machine and lands in shell history. A forge command line gets the alias too
@@ -35,8 +36,9 @@ import urllib.request
 
 READ_METHODS = {"eth_call", "eth_getLogs", "eth_getBlockByNumber", "eth_getStorageAt", "eth_getCode", "eth_chainId",
                 "eth_blockNumber", "eth_getTransactionByHash", "eth_getTransactionReceipt"}
-# Tooling D1 I9a: Arc's official endpoints, the only defaults (rpc.mainnet.arc.io first: it serves 1,000-block logs).
-OFFICIAL_ENDPOINTS = ["https://rpc.mainnet.arc.io", "https://rpc.drpc.mainnet.arc.io"]
+# Tooling D1 I9a: Arc's official endpoint, the only default (it serves 1,000-block logs). AF-107 (M, 2026-10-16): dRPC
+# (rpc.drpc.mainnet.arc.io) is retired; the allowlist is this host plus the config's pinned rpc.paidNodeHosts.
+OFFICIAL_ENDPOINTS = ["https://rpc.mainnet.arc.io"]
 DEFAULT_ENDPOINTS = OFFICIAL_ENDPOINTS
 RATE_LIMIT_MARKERS = ("rate", "limit exceeded", "too many")
 

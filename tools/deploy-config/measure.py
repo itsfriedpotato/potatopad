@@ -15,7 +15,7 @@ Usage (from the repo root; Python 3 standard library only):
 
 A HAND-RUN TOOL (v2.24 §0.16, IA-0 Q2), like tools/p4b-crank-replay, tools/portal8-baseline and tools/v4-pin (v2.23
 §0.15 R16d Q4): CI and `make` never run it. Its RPCs (Tooling D1 I9a, M 2026-10-08): ARC_RPC_URL first if set, then
-Arc's official https://rpc.mainnet.arc.io and https://rpc.drpc.mainnet.arc.io, nothing else (rpc.py refuses any other);
+Arc's official https://rpc.mainnet.arc.io, nothing else (rpc.py refuses any other; AF-107: dRPC retired, M 2026-10-16);
 a 429 backs off and retries the same endpoint, only a 5xx / network error moves on. The fork tests read ARC_RPC_URL
 only (test/arc/ArcForkRpc.sol) and fail without it.
 

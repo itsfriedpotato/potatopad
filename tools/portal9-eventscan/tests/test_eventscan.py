@@ -563,7 +563,7 @@ class TestChunking(unittest.TestCase):
         def transport(url, body, timeout):
             urls.append(url)
             return chain(url, body, timeout)
-        c = scan.Client(["https://rpc.mainnet.arc.io", "https://rpc.drpc.mainnet.arc.io"], 5042, transport=transport,
+        c = scan.Client(["https://rpc.mainnet.arc.io", OFFICIAL_2], 5042, transport=transport,
                         sleep=lambda s: None, log=lambda s: None)
         c.head()
         self.assertEqual(set(urls), {"https://rpc.mainnet.arc.io"}, urls)
@@ -693,7 +693,19 @@ def run_multi(chains, events=None, stage="final", frm=1, to=1000, chunk=1000):
         return code, json.load(f), lines
 
 
-OFFICIAL_1, OFFICIAL_2 = "https://rpc.mainnet.arc.io", "https://rpc.drpc.mainnet.arc.io"
+# AF-107 (M, 2026-10-16): dRPC is retired, so the cross-check's second endpoint is the paid node (ARC_RPC_URL_2 on a
+# host pinned in rpc.paidNodeHosts): a stand-in host, pinned for this module.
+OFFICIAL_1, OFFICIAL_2 = "https://rpc.mainnet.arc.io", "https://paid.example/v2/KEY2"
+_PINNED = {}
+
+
+def setUpModule():
+    _PINNED["hosts"] = eventscan.deploy_rpc.paid_hosts
+    eventscan.deploy_rpc.paid_hosts = lambda path=None: {"paid.example"}
+
+
+def tearDownModule():
+    eventscan.deploy_rpc.paid_hosts = _PINNED["hosts"]
 
 
 class TestR2ThirdPartyLocks(unittest.TestCase):
@@ -809,7 +821,7 @@ class TestR2EndpointsAndSchedule(unittest.TestCase):
         lagging = FakeChain(None, head=999)
         code, rep, lines = run_multi({OFFICIAL_1: lagging, OFFICIAL_2: FakeChain(None)})
         self.assertEqual((code, rep["differences"]), (0, []), lines)
-        self.assertEqual(rep["endpoints"], ["rpc.drpc.mainnet.arc.io"])
+        self.assertEqual(rep["endpoints"], ["paid.example"])
         self.assertTrue(any("DROPPED, its head 999 is below --to-block 1000" in ln for ln in lines), lines)
         self.assertEqual([m for m, _ in lagging.calls if m == "eth_getLogs"], [])
 
@@ -820,7 +832,7 @@ class TestR2EndpointsAndSchedule(unittest.TestCase):
         code, rep, lines = run_multi({OFFICIAL_1: short, OFFICIAL_2: FakeChain(None)})
         self.assertEqual((code, rep["differences"]), (0, []), lines)
         self.assertEqual(rep["logs"]["total"], len(all_events()))
-        self.assertEqual(rep["endpoints"], ["rpc.drpc.mainnet.arc.io"])
+        self.assertEqual(rep["endpoints"], ["paid.example"])
         self.assertEqual(rep["rpc"]["crossChecked"], 1)
         self.assertTrue(any("DROPPED, it answered 1..1000 with" in ln for ln in lines), lines)
         # neither answer contains the other: an error (exit 2), never a guess

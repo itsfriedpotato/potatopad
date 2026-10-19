@@ -10,9 +10,8 @@
   retries the SAME endpoint; only a 5xx / network error rotates (Tooling D1 I9a: the endpoints are ARC_RPC_URL and
   Arc's official ones only, eventscan.py refuses any other).
 - A range refusal halves the chunk and retries both halves; a one-block range that is still refused is an error.
-  Measured 2026-10-10 (Tooling D1 I9a): rpc.mainnet.arc.io serves a 1,000-block range; rpc.drpc.mainnet.arc.io's free
-  plan answers "ranges over 10000 blocks are not supported on free plan" (code 35) for 1,000 blocks, which halving
-  absorbs.
+  Measured 2026-10-10 (Tooling D1 I9a): rpc.mainnet.arc.io serves a 1,000-block range (rpc.drpc.mainnet.arc.io's free
+  plan answered code 35 for 1,000 blocks; retired as an endpoint, AF-107, M 2026-10-16).
 - Logs are de-duplicated by (blockHash, transactionHash, logIndex), so an overlap or a retried chunk never counts a log
   twice; `removed: true` logs are dropped; a log outside the asked range or address set is an error, and so is an
   answer that is not a list (R2-T-10: exit 2, not 1).
