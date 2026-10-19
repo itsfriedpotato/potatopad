@@ -49,9 +49,12 @@
 
 **Truth rule.** Every behavior, number, selector, event, error or address below is taken from one of these sources,
 and the source is cited next to it:
-- **Spec**: the current spec, **v2.32 (run A5, `portal9/audit-final-1`)**, cited by section (§5, §6.13, §8, §15,
-  §0.22) (AF-117; run C6 checks its file name once A5 has written it). A citation that names an earlier version
-  ("spec v2.30 §…", "spec v2.31 …") is to that version, with its line numbers, and stays as written.
+- **Spec**: the current spec, **v2.32**, the file
+  **`docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.32_2026-10-19.md` on `portal9/audit-final-1`** (read at `45f3f996`; last
+  changed in `64008ba9`, run A5c; it is not on this branch, whose newest spec file is v2.30), cited by section (§5,
+  §6.13, §8, §15, §0.22, §0.24) (AF-117; file name bound in run C6). A bare "spec §…" or "spec v2.32 …" is to that
+  file. A citation that names an earlier version ("spec v2.30 §…", "spec v2.31 …") is to that version, with its line
+  numbers, and stays as written; none of them is the current spec.
 - **Register**: `docs/portal9/DECISIONS_REGISTER.md`, cited by ID (DR-S-nn, DR-OPS-nn, DR-C-nn).
 - **Source**: `contracts-portal9/src/` at `dfbe2b19`, cited as `src/<file>:<line>`. The 2026-10-13 corrections cite
   `origin/portal9/vesting-vault` at `59143672` (its `contracts-portal9/` is identical to `96fb5094`, where the keeper's
@@ -1619,7 +1622,7 @@ addresses of A5's build are synced in run C6.
 
 | Row | Change | Where |
 |---|---|---|
-| AF-117 | The spec source is v2.32 (run A5, `portal9/audit-final-1`; run C6 checks its file name). J3 restated with refresh off (`P9_AUDIT_FINAL_CHANGES.md` AF-73): any swap latches while the shared price is fresh, otherwise only a read-capable swap of about 542,500 gas or more; 11.4% of swaps read-capable; median gap 35 s on an active pool, 266 s in the worst tenth; the badge latches on the next read-capable swap, every Argus-site trade included. The withdrawn rule "under 542,500 gas skips the read" is removed | §0 (truth rule, named values), §1.7, §6.2 O3 |
+| AF-117 | The spec source is v2.32 (run A5, `portal9/audit-final-1`; run C6 bound the file name: `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.32_2026-10-19.md`, §0). J3 restated with refresh off (`P9_AUDIT_FINAL_CHANGES.md` AF-73): any swap latches while the shared price is fresh, otherwise only a read-capable swap of about 542,500 gas or more; 11.4% of swaps read-capable; median gap 35 s on an active pool, 266 s in the worst tenth; the badge latches on the next read-capable swap, every Argus-site trade included. The withdrawn rule "under 542,500 gas skips the read" is removed | §0 (truth rule, named values), §1.7, §6.2 O3 |
 | AF-118 | dRPC retired (M, 2026-10-16): no dRPC endpoint anywhere; the RPC allowlist is `rpc.mainnet.arc.io` plus the pinned paid-node host; the DR-S-02 second endpoint is the paid node | §5 "Endpoints", §6.1, §6.2 O13 |
 | AF-119 (a) | J10: the opening buy may cross the bond; no site cap or warning at the bond. Run C5's "may show as bonded from its first block" is withdrawn in run C6 (item 2): the badge never latches inside the launch block; the next block's first public-class swap latches it (R-HOOK-7, DR-C-101) | §1.2, §2.1 item 3, §1.7 |
 | AF-119 (b) | J11: a contract launching through `launch` (smart wallet, Safe, EIP-7702 wallet, migrator) must name the creator-fee recipient, which becomes the creator of record; the form requires it for those wallets. Run C5's "the token, escrow and locker predictions use it as the creator" is withdrawn in run C6 (item 3; AF-120): every prediction uses the address key, the caller or the permit signer, never the payout wallet; EOAs and `launchWithPermit` unchanged | §2.1 "Creator of record", §3.1 items 1 and 5 |
