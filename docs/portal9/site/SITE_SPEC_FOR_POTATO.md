@@ -28,7 +28,8 @@
   **Corrected 2026-10-19 (run C5)** for audit round 3 (Andrew's heavy pass, "R3"; M confirmed on 2026-10-19: take
   every R3 recommendation): AF-117, the spec source bound to v2.32 (run A5, `portal9/audit-final-1`) and J3's restated
   latch rule (§0, §1.7); AF-118, dRPC retired (M, 2026-10-16): the RPC allowlist is `rpc.mainnet.arc.io` plus the
-  pinned paid-node host (§5, §6.1, §6.2 O13); §6.6. Behaviour only: the selectors, errors and addresses of run A5's build are synced in run
+  pinned paid-node host (§5, §6.1, §6.2 O13); AF-119 (a), J10: the opening buy may cross the bond (§1.2, §1.7, §2.1);
+  §6.6. Behaviour only: the selectors, errors and addresses of run A5's build are synced in run
   C6.
 - **Why it exists.** M's ruling **G5** (2026-10-12): the ark-web UI is frozen, and the site becomes a spec that Potato
   ports into the Argus site Potato runs. G5 was OPEN with M until then (`POTATO_HANDOFF.md` (0.5) row 13; spec v2.30
@@ -140,7 +141,9 @@ The site's encoder must put it exactly there.
   pre-check it with `checkSchedule`** (§2.1).
 
 **Execution, §5 step 12** (`src/ArgusV6Portal.sol:499-506`; `src/libraries/ArgusV6LaunchMath.sol:463-469`):
-1. The opening buy's output comes to the Portal. The bond check and `minTokensOut` run on the **full** output.
+1. The opening buy's output comes to the Portal. `minTokensOut` runs on the **full** output. **The opening buy may
+   cross the bond** (J10, AF-119 (a); spec v2.32 §5 step 12): the Portal no longer refuses a bundle that ends at or
+   past the bond tick (it reverted `BundleCrossedTheBond` at `e1fac943:src/ArgusV6Portal.sol:502`).
 2. `locked = floor(out × lockBps / 10,000)` is approved to the vault, and `vault.lock(token, locked,
    openingBuyRecipient, firstUnlockAfter, interval, count)` runs. The depositor is the Portal and the beneficiary is the
    recipient.
@@ -345,7 +348,8 @@ because a vault refusal bubbles up through the launch (Appendix A, "Where the re
   port adds the floor to every Zap call. Zap **buys**: their measured need (198,995) is under the reserve but without
   the 20% margin, a thin-margin case; M ruled on 2026-10-14 (final) that the same 2,300,000 floor applies to them
   (register DR-C-95 on `portal9/vesting-vault`).
-- "Bonded" is shown only while it is true (spec §8.1).
+- "Bonded" is shown only while it is true (spec §8.1). A launch whose opening buy crossed the bond may be bonded
+  from its first block (J10, AF-119 (a); §2.1 item 3): the token page shows it as bonded then, like any other.
 
 ### 1.8 Other Delta D1 changes the site sees
 
@@ -409,8 +413,13 @@ beneficiary's locks and Release, and (d) "lock tokens" for any token. §2.5 adds
      `eth_simulateV1`: `debug_traceCall` of the same calls with a tracer that records logs, or the pool math. The
      simulation needs the creator to hold the seed, the opening buy and the fee; otherwise it reverts, and the form
      says so before any signature.
-   - Re-quote whenever the seed, the opening buy or the taxes change. The bond check and `minTokensOut` both run on
-     the **full** output (§1.2 step 1), so the lock share does not change the minimum.
+   - Re-quote whenever the seed, the opening buy or the taxes change. `minTokensOut` runs on the **full** output
+     (§1.2 step 1), so the lock share does not change the minimum.
+   - **No cap at the bond** (J10, AF-119 (a)). The opening buy may cross the bond, so the form neither caps the
+     opening buy at the amount that reaches the bond nor warns that it would revert there. A launch whose opening buy
+     crosses the bond **may show as bonded from its first block** (the latch, §1.7); the form may say so, as a fact,
+     not a refusal (draft: "This opening buy takes the price past the bond: the launch may show as bonded from its
+     first block.").
    - **A non-USD quote can pass the seed check and still revert `Slippage`.** A 1–2% move of the quote's price
      between the quote and the send stays within `seed <= maxSeedQuote` (2% headroom, §3.1 item 3), yet moves the
      opening buy's output past the 1% default slippage, so the launch reverts `Slippage`
@@ -1407,6 +1416,7 @@ addresses of A5's build are synced in run C6.
 
 | Row | Change | Where |
 |---|---|---|
+| AF-119 (a) | J10: the opening buy may cross the bond; no site cap or warning at the bond; such a launch may show as bonded from its first block | §1.2, §2.1 item 3, §1.7 |
 | AF-118 | dRPC retired (M, 2026-10-16): no dRPC endpoint anywhere; the RPC allowlist is `rpc.mainnet.arc.io` plus the pinned paid-node host; the DR-S-02 second endpoint is the paid node | §5 "Endpoints", §6.1, §6.2 O13 |
 | AF-117 | The spec source is v2.32 (run A5, `portal9/audit-final-1`; run C6 checks its file name). J3 restated with refresh off (`P9_AUDIT_FINAL_CHANGES.md` AF-73): any swap latches while the shared price is fresh, otherwise only a read-capable swap of about 542,500 gas or more; 11.4% of swaps read-capable; median gap 35 s on an active pool, 266 s in the worst tenth; the badge latches on the next read-capable swap, every Argus-site trade included. The withdrawn rule "under 542,500 gas skips the read" is removed | §0 (truth rule, named values), §1.7, §6.2 O3 |
 
