@@ -54,6 +54,22 @@ test('duty is OFF by default (no policy) and for every disqualifying signal', as
     assert.equal((await planner({ cadenceBlocks: 100n }, { ...NEAR, effectiveRefTick: 80 }).p.bondRefresh(launch, 1000n)).length, 0, 'tick 20 away, outside the 10-tick near band');
 });
 
+test('J10 (AF-100): a launch-block buy past the bond is not a latch; the duty reads bonded() and never infers it from the tick', async () => {
+    // The opening buy left the pool past the bond tick (100) but nothing latched: the launch never latches and the launch
+    // block's public swaps do not either; the next block's first public swap does. Until the hook says bonded, the
+    // launch is unbonded to the keeper whatever its tick.
+    const reads: string[] = [];
+    const f = planner({ cadenceBlocks: 100n }, { ...NEAR, effectiveRefTick: 105 });
+    const call = f.p.reader.call;
+    f.p.reader.call = async <T>(...args: Parameters<P9Reader['call']>): Promise<T> => { reads.push(args[2]); return call(...args) as Promise<T>; };
+    assert.equal((await f.p.bondRefresh(launch, 1000n)).length, 1, 'past the bond, within the band, not bonded: still refreshed');
+    assert.ok(reads.includes('bonded'));
+    assert.equal((await planner({ cadenceBlocks: 100n }, { ...NEAR, effectiveRefTick: 105, bonded: true }).p.bondRefresh(launch, 1000n)).length, 0, 'latched (next block): no refresh');
+    // Far past the bond (outside BOND_NEAR_TICKS) is unchanged by J10: the band rule, as for any large public swap.
+    assert.equal((await planner({ cadenceBlocks: 100n }, { ...NEAR, effectiveRefTick: 200 }).p.bondRefresh(launch, 1000n)).length, 0);
+    assert.ok(!abis.Portal.some(i => i.type === 'error' && i.name === 'BundleCrossedTheBond'), 'AF-100: the error left the Portal');
+});
+
 test('config switch defaults OFF; enabling is config-only and the cadence must stay under 120 blocks', () => {
     const base = {
         rpc: { async request<T>() { return '0x0' as T; } }, store: Store.open(':memory:'), wallets: [W], maxGas: 1_000_000n,
