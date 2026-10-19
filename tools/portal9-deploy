@@ -743,7 +743,7 @@ def cmd_etherscan_launch(a):
         outdir = os.path.join(ETHERSCAN, "launches", ev["token"])
         os.makedirs(outdir, exist_ok=True)
         index = {"compiler": "v0.8.26+commit.8a97fa7a", "chainId": cid, "portal": portal.lower(), "block": block,
-                 "launch": {k: ev[k] for k in ("token", "creator", "quote", "poolId", "blockNumber",
+                 "launch": {k: ev[k] for k in ("token", "creator", "launcher", "quote", "poolId", "blockNumber",
                                                "transactionHash")}, "parts": {}}
         print(f"launch {ev['token']} (Launched in block {ev['blockNumber']:,}, tx {ev['transactionHash']}); read at "
               f"block {block:,}")

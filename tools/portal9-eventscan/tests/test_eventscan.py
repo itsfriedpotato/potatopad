@@ -173,7 +173,7 @@ def canary_events():
                     "escrow": a("e5"), "locker": a("10"), "positionId": 1 + i, "payoutMode": 0,
                     "payoutHash": "0x" + "88" * 32, "identityKey": Z32, "buyTax": 300, "sellTax": 300,
                     "alloc": [2000, 4000, 2000, 2000], "treasuryBps": 3000, "tickStart": -887220,
-                    "tickBond": -600, "quotePriceUsd": 10 ** 18, "launchFee": 0}
+                    "tickBond": -600, "quotePriceUsd": 10 ** 18, "launchFee": 0, "launcher": SAFE}
         out += [
             (blk, "LineControl", "LaunchesPausedSet", {"oldPaused": True, "newPaused": False, "by": SAFE}),
             (blk, "QuoteRegistry", "BondPriceUpdated", {"quote": q, "price": 10 ** 18, "updatedAt": blk}),
@@ -419,12 +419,23 @@ class TestDifferences(unittest.TestCase):
     def test_admin_action_and_foreign_launch(self):
         evs = all_events() + [(600, "IdentityClaims", "IdentityEmergencySweep",
                                {"token": USDC, "to": a("66"), "amount": 1})]
-        launched = dict(canary_events()[2][3], token=a("71"), creator=a("66"))
+        launched = dict(canary_events()[2][3], token=a("71"), creator=a("66"), launcher=a("66"))
         evs.append((601, "Portal", "Launched", launched))
         code, rep, _, _ = run(events=evs)
         self.assertEqual((code, kinds(rep)), (1, [("EXTRA", "adminActions"), ("EXTRA", "launches")]))
         self.assertEqual([x["note"] for x in rep["differences"] if x["registry"] == "launches"],
                          ["a launch whose creator is not the Safe"])
+
+    def test_impersonated_creator_launch(self):
+        """AF-121 (v2.32): a contract's WALLET launch naming the Safe as creator of record is not a canary: `Launched`
+        names the real launcher, and a launch the Safe did not make is reported even though `creator` is the Safe."""
+        launched = dict(canary_events()[2][3], token=a("71"), creator=SAFE, launcher=a("66"))
+        evs = all_events() + [(601, "Portal", "Launched", launched)]
+        code, rep, _, _ = run(events=evs)
+        self.assertEqual((code, kinds(rep)), (1, [("EXTRA", "launches")]))
+        x = next(x for x in rep["differences"] if x["registry"] == "launches")
+        self.assertEqual(x["note"], "a launch naming the Safe as creator that the Safe did not launch")
+        self.assertEqual(x["actual"]["launcher"], a("66"))
 
     def test_missing_canary(self):
         evs = [e for e in all_events() if not (e[2] == "Launched" and e[3]["quote"] == BASKET)]
@@ -905,9 +916,10 @@ class TestTableAndCodec(unittest.TestCase):
         """Values from `cast sig-event` (foundry 1.7.1), 2026-10-05."""
         self.assertEqual(TABLE["QuoteRegistry"]["PricePoolsSet"]["topic0"],
                          "0x6c093067471a1699bb58c6414fe20817489bd3331707e4ac93796bfbab79fe01")
-        # Lane removal (2026-10-10): `uint16[4] alloc`; `cast sig-event` (foundry 1.7.1), 2026-10-10.
+        # Lane removal (2026-10-10): `uint16[4] alloc`; AF-121 (v2.32, 2026-10-19): `address launcher` appended;
+        # `cast sig-event` (foundry 1.7.1), 2026-10-19. Before AF-121: 0xbeab4017...dc24a4c.
         self.assertEqual(TABLE["Portal"]["Launched"]["topic0"],
-                         "0xbeab4017325c44f2a1b045bfaae7f7b9beb9852acc7ebbe0a1620cb79dc24a4c")
+                         "0x9ad211c1348d630e40d203775284d9a4f7fb8a8fd5afc7395c3525bbcd210c73")
 
     def test_every_event_classified_and_registry_events_named(self):
         for role, evs in TABLE.items():

@@ -399,7 +399,9 @@ def replay(events, defaults):
         elif e["cls"] == ADMIN:
             st["admin"].append(dict(ref(e), event=f"{c}.{n}", args=a))
         elif e["cls"] == LAUNCH:
-            st["launches"].append(dict(ref(e), token=a["token"], creator=a["creator"], quote=a["quote"]))
+            # AF-121 (v2.32): `launcher` is who launched; `creator` (the creator of record) can name anyone.
+            st["launches"].append(dict(ref(e), token=a["token"], creator=a["creator"], launcher=a["launcher"],
+                                       quote=a["quote"]))
         elif e["cls"] == WIRING:
             st["wiring"].setdefault(f"{c}.{n}", []).append(dict(ref(e), args=a))
         elif n == "QuoteAdmitted":
@@ -656,7 +658,8 @@ def compare(exp, st):
     # --- launches, per stage
     if exp["stage"] == "configured":
         for x in st["launches"]:
-            d("EXTRA", "launches", x["token"], actual={"creator": x["creator"], "quote": x["quote"]},
+            d("EXTRA", "launches", x["token"],
+              actual={"creator": x["creator"], "launcher": x["launcher"], "quote": x["quote"]},
               at={k: x[k] for k in ("block", "tx", "logIndex")}, note="--stage configured expects no launch yet")
     else:
         want = set(want_quotes)
@@ -667,6 +670,12 @@ def compare(exp, st):
             if lo(x["creator"]) != exp["safe"]:
                 d("EXTRA", "launches", x["token"], actual={"creator": x["creator"], "quote": q}, at=at,
                   note="a launch whose creator is not the Safe")
+            elif lo(x["launcher"]) != exp["safe"]:
+                # AF-121: a contract launcher's WALLET launch can name the Safe as creator of record; a canary is the
+                # Safe's only if the Safe also launched it.
+                d("EXTRA", "launches", x["token"], actual={"creator": x["creator"], "launcher": x["launcher"],
+                                                           "quote": q}, at=at,
+                  note="a launch naming the Safe as creator that the Safe did not launch")
             elif q not in want:
                 d("EXTRA", "launches", x["token"], actual={"quote": q}, at=at, note="a canary on a quote not expected")
             elif q in seen:
