@@ -20,6 +20,8 @@ runs B, B2, B3; local, not pushed) and site-spec facts at `38f03c10` (`portal9/a
 **Refreshed again 2026-10-19 (session (am), run A5) for audit round 3 (`R3`; spec v2.32 §0.24):** 7 new decisions
 (DR-C-101…105, DR-D-48, DR-OPS-41: J10, J11, the takeover fee, the dust, the Zap, the extension after bundle 1, dRPC)
 in each area's last subsection; the contract changes are in `src/` (the audit tag no longer matches the line).
+**Updated 2026-10-19 (session (am-1), run A5b):** DR-C-102 (AF-120: the address key is the launcher; the payout wallet
+is the creator of record only).
 
 Sources: `docs/portal9/DECISIONS_REGISTER.md` (header, "How to read an entry", "Counts", "Top 10", the full register
 and its index); `docs/portal9/audit/AUDIT_CHANGELOG.md` (master findings table and dated entries);
@@ -1091,7 +1093,7 @@ M's rulings on `R3` (Andrew's heavy pass, round 3), every recommendation taken (
 <a id="dr-c-102"></a>
 #### DR-C-102 · J11 (DL26): a contract launcher names its creator of record
 - **Date:** 2026-10-19 (audit round 3, run A5). **Who:** Argus (M) (RULED 2026-10-17; SPLIT and IDENTITY 2026-10-19). **Change:** REDEPLOY.
-- **Decided:** On `launch`, a contract (or a constructor) launching a WALLET launch makes `payout.wallet` the creator of record and the key of the launch's addresses; a zero wallet or a SPLIT is refused (`ContractLauncherWithoutWallet`); an IDENTITY launch keeps the launcher; EOAs and `launchWithPermit` are unchanged.
+- **Decided:** On `launch`, a contract (or a constructor) launching a WALLET launch makes `payout.wallet` the creator of record ~~and the key of the launch's addresses~~; a zero wallet or a SPLIT is refused (`ContractLauncherWithoutWallet`); an IDENTITY launch keeps the launcher; EOAs and `launchWithPermit` are unchanged. **Updated 2026-10-19 (session (am-1), run A5b; AF-120, the dev team):** the launch's addresses are keyed on the launcher (the caller, or the permit signer), never on the wallet, so nobody can take a wallet's announced addresses.
 - **Why:** A contract launcher became the creator of record, which could keep a launch takeover-proof while the person behind it had no claim.
 - Source: DR-C-102; `R3` J11; `audit/P9_AUDIT_FINAL_CHANGES.md` §4.10; spec v2.32 §0.24; session (am), 2026-10-19, `portal9/audit-final-1`.
 

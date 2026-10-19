@@ -14,8 +14,10 @@ pushed). This file was written at `2e350dd8`, cleaned at `e1fac943`, and correct
 place. ~~`src/` is still the tag's.~~ **Refreshed 2026-10-19 (session (am), run A5) for audit round 3 (`R3`;
 `P9_AUDIT_FINAL_CHANGES.md` §4.10; spec v2.32 §0.24):** `src/` now differs from the tag (AF-100…AF-103). What the site
 port must follow: the opening buy may cross the bond, so no cap or warning at the bond (J10); a **contract wallet**
-sending `launch` must name a non-zero **`payout.wallet`** (WALLET mode), which becomes the creator of record and keys
-the token, escrow, locker and hook predictions; a contract's SPLIT launch is refused
+sending `launch` must name a non-zero **`payout.wallet`** (WALLET mode), which becomes the creator of record ~~and keys
+the token, escrow, locker and hook predictions~~ (**AF-120, run A5b:** the predictions stay keyed on the contract that
+sends `launch`: pass the sender to `predictToken`, `predictEscrow`, `hookInitCodeHash` and `tools/mine-hook-salt
+--launcher`, never the wallet); a contract's SPLIT launch is refused
 (`ContractLauncherWithoutWallet()`) and its IDENTITY launch keeps the wallet as creator (J11); a rejected takeover
 applicant's 250 USDC fee is not refunded (AF-102). dRPC is retired (AF-107): the deploy's second RPC is the paid node,
 so the config's `rpc.paidNodeHosts` (an input) is now required for the event scans as well. It also reads two pinned

@@ -6,7 +6,8 @@
   `script/`, `tools/` and the tests are unchanged by it. Read-only references, both pushed: keeper `f2c99fbc` (PR #152)
   and site spec `7c226ee8` (PR #153's head).
 - **Tag:** use `portal9-audit-2026-10-14` to name the audited state. **Since audit round 3 (2026-10-19) the line's
-  `src/` differs from the tag** (AF-100…AF-103: the Portal, the TakeoverDesk, the Zap); a new tag is run A6's.
+  `src/` differs from the tag** (AF-100…AF-103: the Portal, the TakeoverDesk, the Zap; AF-120: the Portal and the
+  factories' parameter names); a new tag is run A6's.
 - **Refreshed 2026-10-19 (session (am), run A5) for audit round 3** (`R3`; `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md`
   §4.10; spec **v2.32** §0.24; M confirmed every R3 recommendation): **J10** the opening buy may cross the bond
   (AF-100); **J11** a contract launcher's creator of record is its WALLET payout wallet (AF-101); a rejected takeover's
@@ -14,6 +15,10 @@
   accepted (AF-104); dRPC retired (AF-107); the deploy tooling's round-3 fixes (AF-108…AF-111); everything derived from
   the build regenerated (AF-112). The keeper (run B6, AF-113…AF-116) and site (run C5, AF-117…AF-119) rows are on
   their branches. Each change is marked in place below.
+- **Refreshed again 2026-10-19 (session (am-1), run A5b) for AF-120** (run A5's finding 1, the dev team's fix): J11's
+  two roles are separate. The **address key** of a launch's token, escrow, locker and hook is always the launcher
+  (the caller of `launch`, a contract too, or the permit signer); the **creator of record** is as J11 ruled (a contract
+  launcher's WALLET payout wallet). The prediction views take the launcher; `tools/mine-hook-salt --launcher`.
 - **Refreshed 2026-10-16 for the P9 audit final changes** (session (al), branch `portal9/audit-final-1`; source of truth
   `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md`, spec **v2.31** §0.23; AF-81). `src/` is unchanged (still the tag's);
   what changed: tests and CI (AF-40…AF-46), the deploy tooling and runbook (AF-10…AF-17, AF-61, AF-91, AF-93), the
@@ -77,7 +82,7 @@
 | **Crank** | A permissionless call to the lane executor that spends a launch's burn or liquidity budget by buying the launch token. |
 | **CTO** | "Community takeover": a holder applies, with a deposit, to take over an abandoned launch's creator stream; the Safe approves. |
 | **Payout modes** | `WALLET` (one address), `SPLIT` (2–10 addresses), `IDENTITY` (an X or GitHub account, paid through signed claims). |
-| **Creator of record** | The wallet that created the launch (the permit signer on `launchWithPermit`; since v2.32, a contract launcher's WALLET payout wallet, J11, AF-101). Its claims count as activity that blocks a CTO. |
+| **Creator of record** | The wallet that created the launch (the permit signer on `launchWithPermit`; since v2.32, a contract launcher's WALLET payout wallet, J11, AF-101). Its claims count as activity that blocks a CTO. It never keys the launch's addresses: the launcher does (AF-120). |
 | **Dev lock** | An optional lock, at launch, of part of the opening buy's tokens in the vesting vault. |
 | **Vesting vault** | `ArgusV6VestingVault`: a singleton that holds any ERC-20 under fixed vesting schedules. |
 | **CREATE2** | Deployment at an address computed in advance from a salt and the init code. |
@@ -298,9 +303,11 @@ Sources: `docs/portal9/POTATO_HANDOFF.md` (0), (a), (f); `docs/portal9/audit/rou
   `0xeb6fe444…0604`, `"argus.portal9.v1:Portal"` `0x8a5f3408…e679`, each equal to the config's `.deploy.salts`. The
   address is `keccak256(0xff ‖ deployer ‖ salt ‖ keccak256(initCode))` (`_c2Address`), so it depends on the constructor
   arguments (the Safe, pauser, deployer, wallets) and on the exact bytecode.
-- **Per-launch contracts** use salts that fold in the Portal and the creator (R-FAC-2): token
-  `keccak(portal, creator, tokenSalt)`; escrow `keccak(portal, creator, partsSalt)`; locker
-  `keccak(portal, creator, partsSalt, "locker")`. The **hook salt is mined per launch**, off-chain, so the hook address
+- **Per-launch contracts** use salts that fold in the Portal and the launcher (R-FAC-2): token
+  `keccak(portal, launcher, tokenSalt)`; escrow `keccak(portal, launcher, partsSalt)`; locker
+  `keccak(portal, launcher, partsSalt, "locker")`. The launcher is the caller of `launch` (an EOA or a contract,
+  whatever its payout wallet) or the signer of `launchWithPermit`, never the creator of record when the two differ
+  (AF-120; the views' first argument). The **hook salt is mined per launch**, off-chain, so the hook address
   carries the permission bits `0x28EC` (`tools/mine-hook-salt`, `script/MineHookSalt.s.sol`, `script/HookSaltMiner.sol`).
   The hook's init code embeds the Portal, the predicted escrow and locker, and the PositionManager.
 - `tools/portal9-deploy predict` writes `docs/portal9/deploy/portal9-predicted-addresses.json`, the only source of
@@ -407,7 +414,7 @@ admitted quote's symbol, exact bytes), `tokenSalt`, `hookSalt` (mined for bits `
 | 1 | Quote admitted, not revoked, `decimals()` re-read, price available (skipped for USDC) | `QuoteNotAdmitted`, `QuoteRevoked`, `DecimalsMismatch`, `PriceUnavailable` |
 | 2 | Recompute the terms hash; must equal `expectedTermsHash` | `TermsChanged(expected, actual)` |
 | 3 | Validate params: taxes, an exact dividend share, name, symbol, snipe list, payout config, dev lock | named errors; `BadDevLock`, `DevLockWithoutBuy` |
-| 4–5 | Deploy token, escrow, locker, hook | `TokenSaltUsed`, `HookMismatch` |
+| 4–5 | Deploy token, escrow, locker, hook, keyed on the launcher (`msg.sender`, or the permit signer; never the payout wallet, AF-120) | `TokenSaltUsed`, `HookMismatch` |
 | 6 | Token exclusions, then frozen: PoolManager, PositionManager, Portal, escrow, locker, hook, lane executor, vesting vault, TakeoverDesk, IdentityClaims, FeeRouter, `0x…dEaD` | — |
 | 7, 7b | Bind token, snipe list, escrow (snapshots `treasuryBps`, `alloc`, quote, `minCrankRaw`, router, executor, registries); anchor the ticks in USD from `priceUsd(quote)` | `SharesMismatch`, `PriceUnavailable` |
 | 8 | Initialise the pool (dynamic fee, tick spacing 200); seed the whole supply single-sided into the locker | `SeedFailed` |
