@@ -378,6 +378,33 @@ an out-of-band change M did not accept, and (AF-86 run A4 item 2) a production c
 not the config file's own (`"0x"` + its sha256; null included), as every broadcast refuses. The first approval at P7 has no previous approval with values: pass
 `--baseline` the config before the re-measure (`git show "$AUDIT":docs/portal9/deploy/portal9-deploy-config.json`).
 
+**After bundle 1: the extension mode (AF-110, R3; the Safe's `nonce()` is 1 or more).** Bundle 1 (Safe tx nonce 0)
+writes the measured values on chain: each quote's price pools (`twapWindow`, `minLiquidity`), its `minCrankRaw`, the
+baskets' units. From then on the checker compares the chain with the config value by value (`CheckPortal9`:
+`minCrankRaw`, each pool's `twapWindow` and `minLiquidity`), so a full re-measure, which moves those values, makes
+`check` refuse and cannot be undone without new Safe transactions. **Never run `measure.py --write` once `nonce()` is
+1 or more.** Instead, move only `measuredAtBlock`; every value stays as M approved it and as bundle 1 wrote it:
+
+```bash
+# Machine: the deploy Mac, the clean clone at $AUDIT, repo root. Read-only RPC; no key.
+cast call "$(jq -r .addresses.safe docs/portal9/deploy/portal9-deploy-config.json)" "nonce()(uint256)" --rpc-url arc  # >= 1
+python3 tools/deploy-config/remeasure.py extend --rpc-url arc     # measuredAtBlock -> the head; no other byte changes;
+#   refuses while nonce() is 0 (then the full re-measure above is the procedure)
+git diff docs/portal9/deploy/portal9-deploy-config.json           # M reads it: exactly one line, measuredAtBlock
+# M approves the new hash (values exact: no band, no --accept; refused if any pinned value moved):
+python3 tools/deploy-config/remeasure.py approve --by M --extension
+python3 tools/deploy-config/preflight.py --rpc-url arc --rpc-url-2 arc2   # PASSED again
+git add docs/portal9/deploy/portal9-deploy-config.json docs/portal9/deploy/portal9-deploy-config.approval.json
+git commit -m "Portal 9 deploy: measuredAtBlock extended to <head> after bundle 1 (runbook §3.2, AF-110)"
+```
+
+The approval records `extension` (the new `measuredAtBlock`); the preflight refuses an extension approval whose values
+are not exactly the previous approval's. `--rpc-url-2 arc2` is the paid node (`ARC_RPC_URL_2`, its host pinned in
+`rpc.paidNodeHosts`) when `arc` is the official endpoint, or the other way round: since dRPC's retirement (AF-107, M
+2026-10-16) `rpc.mainnet.arc.io` is the only official endpoint. Tested offline (`test_remeasure.py`
+`AF110ExtensionAfterBundle1`); the rehearsal-fork test (`AF110RehearsalFork`) runs only with `ARC_RPC_URL` set and was
+not run in run A5 (no Arc RPC): Andrew's round 4.
+
 **Where the deploy stands decides what follows** (re-measured values change no address: the salts and constructor
 arguments are not measured; `prewire` and `check` re-derive the predictions and stop on any difference):
 - **Before stage A:** continue from §3 step 3 (`predict`, `bundle`, `etherscan --verify`) with the new config.
@@ -387,8 +414,9 @@ arguments are not measured; `prewire` and `check` re-derive the predictions and 
   re-anchor it (§3.1): a bundle built from the old config carries the old values.
 - **Paused mid-stage** (a partial stage A or B broadcast): finish the stage first as §8 says (its re-run skips what
   exists and refuses a changed value), with the extension done before the re-run, so the gate's freshness check passes.
-- **After a canary has launched** (`nonce()` 4–11): the canary batches still to execute keep their signed values
-  (§6.3 handles a price move); the extension only lets the remaining forge and checker steps run again.
+- **After bundle 1** (`nonce()` 1 or more, a canary launched or not): the extension mode above, never a full
+  re-measure (AF-110). The batches still to execute keep their signed values (§6.3 handles a price move); the
+  extension only lets the remaining forge and checker steps run again.
 
 ## 4. Predicted addresses: the one source of every address
 

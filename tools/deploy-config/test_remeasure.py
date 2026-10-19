@@ -5,6 +5,7 @@ import copy
 import io
 import json
 import os
+import shutil
 import tempfile
 import unittest
 
@@ -272,3 +273,141 @@ class FreshnessExtension(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AF110ExtensionAfterBundle1(unittest.TestCase):
+    """AF-110 (R3): after bundle 1 (the Safe's nonce() >= 1) the measured values are on chain, so the freshness
+    extension moves only measuredAtBlock (byte for byte the only change), and M's approval of the new hash keeps every
+    pinned value exactly; the preflight refuses an extension approval whose values moved."""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp(prefix="af110-")
+        self.cfg = filled()
+        self.path = write(self.d, "config.json", self.cfg)
+        self.approval = write(self.d, "approval.json", {"sha256": None})
+        self.base = write(self.d, "base.json", self.cfg)
+        rm.approve(self.path, self.approval, "M", baseline_path=self.base)  # the approval bundle 1 was built from
+
+    def stub(self, nonce, head=None):
+        from test_preflight import STUB_HEAD, safe_calls
+        return StubRpc(calls=safe_calls([], nonce=nonce), head=STUB_HEAD if head is None else head)
+
+    def test_refused_before_bundle_1(self):
+        with self.assertRaises(rm.Refused) as cm:
+            rm.extend(self.path, self.stub(0))
+        self.assertIn("re-measure in full", str(cm.exception))
+        self.assertEqual(rm.load(self.path), self.cfg, "nothing written")
+
+    def test_moves_only_measured_at_block(self):
+        before = open(self.path).read()
+        old, new, nonce = rm.extend(self.path, self.stub(4))
+        after = open(self.path).read()
+        self.assertEqual((old, nonce), (self.cfg["measuredAtBlock"], 4))
+        from test_preflight import STUB_HEAD
+        self.assertEqual(new, STUB_HEAD)
+        diff = [(a, b) for a, b in zip(before.splitlines(), after.splitlines()) if a != b]
+        self.assertEqual(len(before.splitlines()), len(after.splitlines()))
+        self.assertEqual(diff, [(f'  "measuredAtBlock": {old},', f'  "measuredAtBlock": {new},')])
+        c = rm.load(self.path)
+        self.assertEqual(c["safeChecks"]["measuredAtBlock"], self.cfg["safeChecks"]["measuredAtBlock"], "not moved")
+        self.assertEqual(rm.pinned_values(c), rm.pinned_values(self.cfg), "the values bundle 1 wrote stay")
+        with self.assertRaises(rm.Refused):  # nothing to extend twice at the same head
+            rm.extend(self.path, self.stub(4))
+        with self.assertRaises(rm.Refused):  # never above the head
+            rm.extend(self.path, self.stub(4), block=new + 10 ** 9)
+
+    def test_approval_of_the_extension_keeps_the_values_exactly(self):
+        from test_preflight import STUB_HEAD
+        c0 = rm.load(self.path)
+        head = c0["measuredAtBlock"] + 170_001
+        live = pf.live_problems(c0, StubRpc(head=head), "https://rpc.mainnet.arc.io", SECOND, version=lambda u: "",
+                                rpc2=STUB2)
+        self.assertTrue(has(live, "170,001 blocks below the RPC's head"), live)
+        rm.extend(self.path, self.stub(1, head=head))
+        with self.assertRaises(rm.Refused):  # an extension takes no --accept
+            rm.approve(self.path, self.approval, "M", accept=["priceReadGasCap"], extension=True)
+        rec = rm.approve(self.path, self.approval, "M", extension=True)
+        self.assertEqual(rec["extension"]["measuredAtBlock"], head)
+        self.assertEqual(rec["values"], rec["previous"]["values"])
+        c = rm.load(self.path)
+        self.assertEqual(rm.approval_problems(c, rm.load(self.approval)), [])
+        live = pf.live_problems(c, StubRpc(head=head), "https://rpc.mainnet.arc.io", SECOND, version=lambda u: "",
+                                rpc2=STUB2)
+        self.assertFalse(has(live, "blocks below the RPC's head"), live)
+        # A full re-measure after bundle 1 (the values moved) cannot be approved as an extension ...
+        write(self.d, "config.json", moved(c))
+        with self.assertRaises(rm.Refused) as cm:
+            rm.approve(self.path, self.approval, "M", extension=True)
+        self.assertIn("keeps every value bundle 1 wrote", str(cm.exception))
+        # ... and an approval file marked as an extension whose values moved is refused by the preflight's check.
+        bad = rm.load(self.approval)
+        bad["values"] = rm.pinned_values(moved(c))
+        self.assertTrue(any("extension after bundle 1" in p for p in rm.approval_problems(moved(c), bad)))
+
+
+@unittest.skipUnless(os.environ.get("ARC_RPC_URL") and shutil.which("anvil"),
+                     "AF-110 rehearsal-fork test: needs ARC_RPC_URL and anvil (Andrew's round 4 when unset here)")
+class AF110RehearsalFork(unittest.TestCase):
+    """AF-110 on a loopback anvil fork of Arc at the rehearsal block (23,926,200): a Safe whose nonce() is 1 (a stub
+    at the rehearsal config's Safe address: bundle 1 executed) lets `remeasure.py extend` move measuredAtBlock to the
+    fork's head and nothing else; at nonce() 0 it refuses. anvil takes the fork URL on its own argv (anvil 1.7.1 reads
+    none from the environment, as keeper run B4 measured); it is never printed."""
+    BLOCK = 23_926_200
+    NONCE1 = "0x600160005260206000f3"  # returns uint256(1) for any call
+    NONCE0 = "0x600060005260206000f3"
+
+    def setUp(self):
+        import socket
+        import subprocess
+        import time
+        import urllib.request
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            self.port = s.getsockname()[1]
+        self.url = f"http://127.0.0.1:{self.port}"
+        self.anvil = subprocess.Popen(
+            ["anvil", "--fork-url", os.environ["ARC_RPC_URL"], "--fork-block-number", str(self.BLOCK), "--port",
+             str(self.port), "--chain-id", "5042", "--silent"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(120):
+            try:
+                body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "eth_chainId", "params": []}).encode()
+                req = urllib.request.Request(self.url, body, {"Content-Type": "application/json"})
+                urllib.request.urlopen(req, timeout=2).read()
+                break
+            except OSError:
+                time.sleep(0.5)
+        else:
+            self.anvil.kill()
+            self.skipTest("anvil did not start")
+
+    def tearDown(self):
+        self.anvil.kill()
+        self.anvil.wait()
+
+    def rpc(self, method, params):
+        import urllib.request
+        body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
+        r = json.loads(urllib.request.urlopen(urllib.request.Request(self.url, body, {"Content-Type":
+                                                                                      "application/json"})).read())
+        return r["result"]
+
+    def test_extension_on_the_rehearsal_fork(self):
+        safe = "0x00000000000000000000000000000000005afe10"
+        d = tempfile.mkdtemp(prefix="af110-fork-")
+        cfg = rm.load(os.path.join(rm.DEPLOY, "portal9-deploy-config.anvil.json"))
+        cfg["addresses"]["safe"] = safe
+        path = write(d, "portal9-deploy-config.anvil.json", cfg)
+        self.rpc("anvil_mine", ["0x5"])
+        head = int(self.rpc("eth_blockNumber", []), 16)
+        self.rpc("anvil_setCode", [safe, self.NONCE0])
+        out = io.StringIO()
+        with contextlib.redirect_stderr(out):
+            self.assertEqual(rm.main(["extend", "--rpc-url", self.url, "--config", path]), 1)
+        self.assertIn("re-measure in full", out.getvalue())
+        self.rpc("anvil_setCode", [safe, self.NONCE1])
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(rm.main(["extend", "--rpc-url", self.url, "--config", path]), 0)
+        after = rm.load(path)
+        self.assertEqual(after["measuredAtBlock"], head)
+        cfg["measuredAtBlock"] = head
+        self.assertEqual(after, cfg, "only measuredAtBlock moved")

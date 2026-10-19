@@ -19,8 +19,19 @@ repeated by anyone.
     python3 tools/deploy-config/remeasure.py diff --against OLD.json    # what the re-measure changed, with the bands
     python3 tools/deploy-config/remeasure.py approve --by M [--accept PATH ...] [--baseline OLD.json]
     python3 tools/deploy-config/remeasure.py check                       # the approval against the config (offline)
+    python3 tools/deploy-config/remeasure.py extend --rpc-url arc        # AF-110: after bundle 1, move measuredAtBlock only
+    python3 tools/deploy-config/remeasure.py approve --by M --extension  # AF-110: M approves it; the values stay exact
+
+AF-110 (R3). Once bundle 1 has executed (the Safe's `nonce()` is at least 1) the measured values are on chain (the
+QuoteRegistry's price pools, liquidity floors and minCrankRaw, the baskets' units), and the checker compares the chain
+with the config value by value (CheckPortal9: `minCrankRaw`, each pool's `twapWindow` and `minLiquidity`). A full
+re-measure would move those values and the checker would then refuse. The extension mode moves ONLY `measuredAtBlock`
+to the head (the file's other bytes unchanged), refuses while `nonce()` is 0 (before bundle 1 the full re-measure is
+the procedure), and `approve --extension` records M's approval of the new hash only if every pinned value is exactly
+the previous approval's; the preflight refuses an extension approval whose values moved.
 """
 import argparse
+import copy
 import datetime
 import hashlib
 import json
@@ -141,15 +152,23 @@ def approval_problems(cfg, approval):
         p.append(f"the approval's values are not this config's ({', '.join(changed[:5])}"
                  f"{' ...' if len(changed) > 5 else ''}): re-measured since the approval? (AF-91)")
     base = (approval.get("previous") or {}).get("values")
+    if approval.get("extension") is not None:  # AF-110: an extension moves no value
+        if not isinstance(base, dict) or base != vals or approval.get("outOfBand"):
+            p.append("the approval is an extension after bundle 1 (AF-110), but its values are not exactly the previous "
+                     "approval's: re-measured values cannot follow bundle 1 onto the chain")
+        if approval["extension"].get("measuredAtBlock") != cfg.get("measuredAtBlock"):
+            p.append("the extension approval's measuredAtBlock is not the config's (AF-110)")
     if isinstance(base, dict):
         accepted = set((approval.get("outOfBand") or {}).keys())
         p += [f"{msg} (AF-91: the approval accepted it without --accept)" for _, msg in band_problems(base, vals, accepted)]
     return p
 
 
-def approve(cfg_path, approval_path, by, accept=(), baseline_path=None, now=None):
+def approve(cfg_path, approval_path, by, accept=(), baseline_path=None, now=None, extension=False):
     """Record M's approval of the config at `cfg_path`: its sha256 and pinned values, the previous approval kept. Every
-    value outside its band of the previous approved value must be named in `accept` (M's explicit approval)."""
+    value outside its band of the previous approved value must be named in `accept` (M's explicit approval). AF-110:
+    `extension` (after bundle 1) approves a config whose pinned values are EXACTLY the previous approval's (only
+    `measuredAtBlock` moved); no band, no `accept`."""
     if not by:
         raise Refused("--by NAME: who approves (M)")
     cfg = load(cfg_path)
@@ -165,6 +184,13 @@ def approve(cfg_path, approval_path, by, accept=(), baseline_path=None, now=None
     else:
         raise Refused("no previous approval with values: pass --baseline <the config before the re-measure> (the "
                       "committed one: git show HEAD:docs/portal9/deploy/portal9-deploy-config.json) (AF-91)")
+    if extension:
+        if accept:
+            raise Refused("--extension takes no --accept: an extension changes no measured value (AF-110)")
+        moved_ = sorted(k for k in set(prev["values"]) | set(vals) if prev["values"].get(k) != vals.get(k))
+        if moved_:
+            raise Refused("an extension after bundle 1 keeps every value bundle 1 wrote; these moved (AF-110): "
+                          + ", ".join(moved_[:8]) + (" ..." if len(moved_) > 8 else ""))
     out = band_problems(prev["values"], vals)
     missing = [msg for k, msg in out if k not in accept]
     if missing:
@@ -180,10 +206,63 @@ def approve(cfg_path, approval_path, by, accept=(), baseline_path=None, now=None
         "outOfBand": {k: {"from": prev["values"].get(k), "to": vals.get(k)} for k, _ in out if k in accept},
         "previous": prev,
     }
+    if extension:
+        rec["extension"] = {"measuredAtBlock": cfg["measuredAtBlock"], "note": "AF-110: after bundle 1, measuredAtBlock "
+                            "only; every pinned value is the previous approval's"}
     with open(approval_path, "w") as f:
         json.dump(rec, f, indent=2)
         f.write("\n")
     return rec
+
+
+# ------------------------------------------------------------------------------------------------ AF-110: extension
+NONCE_SELECTOR = "0xaffed0e0"  # nonce()
+# The top-level key only (two-space indent, as measure.py writes it): safeChecks.measuredAtBlock is the Safe code-hash
+# measurement's block and is not moved.
+MAB_RE = re.compile(r'(?m)^(  "measuredAtBlock"\s*:\s*)(\d+)')
+
+
+def safe_nonce(cfg, rpc):
+    """The Safe's live `nonce()` (an eth_call at latest)."""
+    safe = (cfg.get("addresses") or {}).get("safe")
+    if not isinstance(safe, str) or not re.fullmatch(r"0x[0-9a-fA-F]{40}", safe):
+        raise Refused("addresses.safe is not set: the extension mode reads the Safe's nonce()")
+    ret = rpc.call("eth_call", [{"to": safe, "data": NONCE_SELECTOR}, "latest"], cache=False)
+    try:
+        return int(ret, 16)
+    except (TypeError, ValueError):
+        raise Refused(f"the Safe's nonce() answered {ret!r}, not a number")
+
+
+def extend(cfg_path, rpc, block=None):
+    """AF-110: move `measuredAtBlock` (and nothing else, byte for byte) to the head (or `block`, not above it), once the
+    Safe's nonce() is at least 1. Returns (old block, new block, nonce)."""
+    with open(cfg_path) as f:
+        text = f.read()
+    cfg = json.loads(text)
+    nonce = safe_nonce(cfg, rpc)
+    if nonce < 1:
+        raise Refused(f"the Safe's nonce() is {nonce}: bundle 1 has not executed, so nothing measured is on chain yet; "
+                      "re-measure in full instead (runbook §3.2, AF-11)")
+    head = int(rpc.call("eth_blockNumber", [], cache=False), 16)
+    new = head if block is None else int(block)
+    if new > head:
+        raise Refused(f"--block {new:,} is above the chain's head {head:,}")
+    old = cfg["measuredAtBlock"]
+    if not isinstance(old, int) or new <= old:
+        raise Refused(f"measuredAtBlock {old!r} is not below the new block {new:,}: nothing to extend")
+    hits = MAB_RE.findall(text)
+    if len(hits) != 1 or int(hits[0][1]) != old:
+        raise Refused("the config does not hold exactly one top-level \"measuredAtBlock\" number (two-space indent)")
+    out = MAB_RE.sub(lambda m: m.group(1) + str(new), text, count=1)
+    after = json.loads(out)
+    before = copy.deepcopy(cfg)
+    before["measuredAtBlock"] = new
+    if after != before:  # belt and braces: the only change is that one number
+        raise Refused("internal: the extension changed more than measuredAtBlock")
+    with open(cfg_path, "w") as f:
+        f.write(out)
+    return old, new, nonce
 
 
 # ------------------------------------------------------------------------------------------------ AF-11: freshness
@@ -230,8 +309,13 @@ def main(argv=None):
     a.add_argument("--by", required=True)
     a.add_argument("--accept", action="append", default=[], help="a pinned value M approves outside its band")
     a.add_argument("--baseline", help="the config before the re-measure (needed when no approval has values yet)")
+    a.add_argument("--extension", action="store_true", help="AF-110: after bundle 1; the values must not move")
     a.add_argument("--config", default=CONFIG)
     a.add_argument("--approval", help="default: the one beside --config (approval_for)")
+    e = sub.add_parser("extend")
+    e.add_argument("--rpc-url", required=True, type=rpc_mod.rpc_arg, help="`arc` (ARC_RPC_URL; AF-13)")
+    e.add_argument("--block", type=int, help="the new measuredAtBlock (default: the head)")
+    e.add_argument("--config", default=CONFIG)
     c = sub.add_parser("check")
     c.add_argument("--config", default=CONFIG)
     c.add_argument("--approval", help="default: the one beside --config (approval_for)")
@@ -260,8 +344,17 @@ def main(argv=None):
             for _, msg in bands:
                 print(f"  OUT OF BAND: {msg}")
             return 0
+        if args.cmd == "extend":
+            cfg = load(args.config)
+            r = rpc_mod.Rpc(endpoints=[rpc_mod.require_allowed(args.rpc_url, "--rpc-url", "_standIns" in cfg)],
+                            rehearsal="_standIns" in cfg)
+            old, new, nonce = extend(args.config, r, args.block)
+            print(f"extended {os.path.basename(args.config)}: measuredAtBlock {old:,} -> {new:,} (the Safe's nonce() "
+                  f"{nonce}); no other byte changed. Next: M approves it (`approve --by M --extension`), then the "
+                  "preflight (runbook §3.2, AF-110)")
+            return 0
         if args.cmd == "approve":
-            rec = approve(args.config, args.approval, args.by, args.accept, args.baseline)
+            rec = approve(args.config, args.approval, args.by, args.accept, args.baseline, extension=args.extension)
             print(f"approved {os.path.basename(args.config)} sha256 {rec['sha256']} by {rec['approvedBy']} at "
                   f"{rec['approvedAt']}; {len(rec['values'])} pinned values; out of band, accepted: "
                   f"{sorted(rec['outOfBand']) or 'none'}")
