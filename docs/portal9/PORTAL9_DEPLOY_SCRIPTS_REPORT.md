@@ -499,3 +499,73 @@ hand, in the Transaction Builder or the Safe UI's contract interaction, **always
 - **Changed:** `tools/deploy-config/{measure.py, README.md}`, `docs/portal9/deploy/portal9-deploy-config.json` (the `deploy` block), `docs/portal9/README.md` (one row), `docs/portal9/REQUIREMENTS.md` (R-POR-11 notes only).
 - **Not written** (needs the null addresses): `portal9-predicted-addresses.json`, `portal9-safe-bundle-*.json`, the constructor args.
 - **Nothing to delete.** Build output `out/linked`, `cache/linked` is git-ignored; scratch is under `$TMPDIR`.
+
+## 10. Audit round 3 (AF-112, run A5, 2026-10-19): the build changed
+
+AF-100…AF-103 change the Portal, the TakeoverDesk and the Zap (`audit/P9_AUDIT_FINAL_CHANGES.md` §4.10; spec v2.32
+§0.24), so everything derived from the build moves. The figures above (§3.1's library address, §6's gas, the R17 /
+R18 runs) predate it and are kept as written.
+
+**Sizes** (`forge build --sizes -D warnings`, run A5; the line's gate is 24,000 bytes, `make sizes`, EIP-170's 24,576
+in the last column). The Portal was 21,234 at the hand-off (`R2 runs`); PartsFactory and VestingVault are unchanged.
+
+| Contract | Runtime (bytes) | Margin to 24,000 | Margin to 24,576 |
+|---|---|---|---|
+| ArgusV6AeroLiteTwapReader | 3,913 | 20,087 | 20,663 |
+| ArgusV6Basket | 4,383 | 19,617 | 20,193 |
+| ArgusV6BasketFactory | 9,209 | 14,791 | 15,367 |
+| ArgusV6CreatorRegistry | 12,022 | 11,978 | 12,554 |
+| ArgusV6Escrow | 14,900 | 9,100 | 9,676 |
+| ArgusV6FeeRouter | 5,112 | 18,888 | 19,464 |
+| ArgusV6HookFactory | 18,354 | 5,646 | 6,222 |
+| ArgusV6IdentityClaims | 12,079 | 11,921 | 12,497 |
+| ArgusV6LaneExecutor | 17,465 | 6,535 | 7,111 |
+| ArgusV6LaunchMath | 13,041 | 10,959 | 11,535 |
+| ArgusV6LineControl | 2,342 | 21,658 | 22,234 |
+| ArgusV6Locker | 5,639 | 18,361 | 18,937 |
+| ArgusV6PartsFactory | 22,930 | 1,070 | 1,646 |
+| ArgusV6Portal | 21,208 | 2,792 | 3,368 |
+| ArgusV6QuoteRegistry | 13,664 | 10,336 | 10,912 |
+| ArgusV6TakeoverDesk | 9,856 | 14,144 | 14,720 |
+| ArgusV6TaxHook | 15,429 | 8,571 | 9,147 |
+| ArgusV6Token | 7,853 | 16,147 | 16,723 |
+| ArgusV6TokenFactory | 11,806 | 12,194 | 12,770 |
+| ArgusV6UniV3TwapReader | 3,917 | 20,083 | 20,659 |
+| ArgusV6UniV4SpotReader | 1,966 | 22,034 | 22,610 |
+| ArgusV6VestingVault | 5,460 | 18,540 | 19,116 |
+| ArgusV6Zap | 7,891 | 16,109 | 16,685 |
+
+**Predicted addresses (the rehearsal config, its Safe `0xa9bf…95c5` and creation transaction as in the committed
+run; `tools/portal9-deploy predict`, run A5).** The TakeoverDesk and the Zap move with their bytecode; LaunchMath moves
+because its metadata hash covers `IArgusV6Portal.sol` (it imports `PortalWiring`), and every contract whose
+constructor arguments name a moved address moves with it. The production LaunchMath address (same salt and deployer)
+is `0xf7051538cccb7225048c97a5adbdc08733c84497` (§3.1's `0x4593…5331` is from R17, before later builds; the committed rehearsal set has `0x7b2b…4Adb`).
+
+| Contract | Before (committed rehearsal set) | After (run A5's build) | |
+|---|---|---|---|
+| AeroLiteTwapReader | `0x64416e1E02479263021Ee5Af9766de72d19b046D` | `0x64416e1E02479263021Ee5Af9766de72d19b046D` | same |
+| BasketFactory | `0x266B3F1688e52488bC530f703da5A2D2BE4Cdc84` | `0x266B3F1688e52488bC530f703da5A2D2BE4Cdc84` | same |
+| CreatorRegistry | `0xbc2d1B493a52800f021B86f49A82362D147d7535` | `0x15595bbde004661b87b8f3Dd5A05742a791da9C8` | moved |
+| FeeRouter | `0xa7e8E73f468a4C9F2cCa49e2188CbF47b7ED9f36` | `0xa7e8E73f468a4C9F2cCa49e2188CbF47b7ED9f36` | same |
+| HookFactory | `0xc20d79601Cd03cE00d5e09EF01C1B1FD44915066` | `0xa3cEC4976a96844e5c170811fdd3C34f64e8b6d9` | moved |
+| IdentityClaims | `0x587b3779cF90564071045d1e537E9c929d89946f` | `0x587b3779cF90564071045d1e537E9c929d89946f` | same |
+| LaneExecutor | `0xc530441eeab824A6925abD4EE58fd5273D3E4f4a` | `0x8440Bb4088357a528D840e50429A9ae52E4aE1e9` | moved |
+| LaunchMath | `0x7b2bcf472068b9AE46b2eE8C8EF607BEc21A4Adb` | `0xf7051538CcCB7225048c97A5aDBDC08733c84497` | moved |
+| LineControl | `0x59d24e3A3Aed44B3008Dea11b7d25C945bE9795f` | `0x59d24e3A3Aed44B3008Dea11b7d25C945bE9795f` | same |
+| PartsFactory | `0x7E8655Ba2c32c8c08F036fB16D29f10ccd04E663` | `0x10b9b8E20f24795F7c1ACb1d19757E0F337888f6` | moved |
+| QuoteRegistry | `0x83b13B8BfC1d5B6C8892B1Ab0f992Afbe58F61b9` | `0x83b13B8BfC1d5B6C8892B1Ab0f992Afbe58F61b9` | same |
+| TakeoverDesk | `0x55d6868d9E17180a46B85221fA36FD0e51F700D5` | `0x598A12eaECb26c0025305d997d3bA3ecE32682EE` | moved |
+| TokenFactory | `0xb1dfa46EEa95165b2708672676501E4CB1931167` | `0xb1dfa46EEa95165b2708672676501E4CB1931167` | same |
+| UniV3TwapReader | `0xEd8CF0a70e43b730eb1Ac63e8c76aB30049c930F` | `0xEd8CF0a70e43b730eb1Ac63e8c76aB30049c930F` | same |
+| UniV4SpotReader | `0xfFE659393D1fAcd2981E14AE6336A71D72dde997` | `0xfFE659393D1fAcd2981E14AE6336A71D72dde997` | same |
+| VestingVault | `0x7fE811677013Efa292B5213533AcF8fE3B2Ff78b` | `0x7fE811677013Efa292B5213533AcF8fE3B2Ff78b` | same |
+| Zap | `0x8CAa855B49125390afa6Db615849cb6865C3720D` | `0xeeD131B8bEcBAF06A58fa5bFDD43e4488BFab080` | moved |
+| Portal | `0x92C9A0Ebf2242C3fD354acAC51aad529c6E0142b` | `0x1d97F7c969067F68e3F900676f85d0Fce7BC21b9` | moved |
+
+**Not regenerated in run A5 (no `ARC_RPC_URL`).** The committed rehearsal set (`portal9-predicted-addresses.anvil.json`,
+the configure and baskets bundles, the nine canary bundles, the anchors and `portal9-rehearsal-log.anvil.txt`) is one
+consistent run and stays as it is: the canary bundles read the deployed line (the Portal's predictions, the hook salts
+mined against it), which only a rehearsal on an Arc fork can produce, and a half-regenerated set fails `verify_batch`'s
+target checks. `predict` and `bundle` were run and give the table above; **the whole set is regenerated by the next
+full rehearsal** (`tools/portal9-rehearsal --fresh all`, Andrew's round 4 / run A6), and the deploy's own `predict`
+and `bundle` (runbook §5.3) always recompute from the build. The fork gas figures (§6) are re-measured there too.
