@@ -148,7 +148,13 @@ The site's encoder must put it exactly there.
 **Execution, §5 step 12** (`src/ArgusV6Portal.sol:499-506`; `src/libraries/ArgusV6LaunchMath.sol:463-469`):
 1. The opening buy's output comes to the Portal. `minTokensOut` runs on the **full** output. **The opening buy may
    cross the bond** (J10, AF-119 (a); spec v2.32 §5 step 12): the Portal no longer refuses a bundle that ends at or
-   past the bond tick (it reverted `BundleCrossedTheBond` at `e1fac943:src/ArgusV6Portal.sol:502`).
+   past the bond tick (it reverted `BundleCrossedTheBond` at `e1fac943:src/ArgusV6Portal.sol:502`; the error is gone
+   from the build, §1.5). **An opening buy past the bond does not latch it.** The bond never latches inside the
+   launch block: not on the launch itself (the seed and the opening buy are not public-class swaps, R-HOOK-7), and
+   not on a public swap later in that block (the latch compares the block-opening tick, R-MCAP-7, and the launch
+   block opened at the start tick). **The next block's first public-class swap latches it** (spec v2.32 §5 step 12,
+   R-HOOK-7; register DR-C-101; measured by run A5,
+   `test_J10_openingBuyPastTheBondLatchesOnTheNextBlocksFirstPublicSwap`).
 2. `locked = floor(out × lockBps / 10,000)` is approved to the vault, and `vault.lock(token, locked,
    openingBuyRecipient, firstUnlockAfter, interval, count)` runs. The depositor is the Portal and the beneficiary is the
    recipient.
@@ -364,8 +370,11 @@ because a vault refusal bubbles up through the launch (Appendix A, "Where the re
   port adds the floor to every Zap call. Zap **buys**: their measured need (198,995) is under the reserve but without
   the 20% margin, a thin-margin case; M ruled on 2026-10-14 (final) that the same 2,300,000 floor applies to them
   (register DR-C-95 on `portal9/vesting-vault`).
-- "Bonded" is shown only while it is true (spec §8.1). A launch whose opening buy crossed the bond may be bonded
-  from its first block (J10, AF-119 (a); §2.1 item 3): the token page shows it as bonded then, like any other.
+- "Bonded" is shown only while it is true (spec §8.1), read from the hook's `bonded`, never inferred from the price.
+  A launch whose opening buy crossed the bond (J10, AF-119 (a); §1.2 step 1, §2.1 item 3) is **never bonded inside
+  its launch block**, not by the launch and not by a later public swap in that block; **the next block's first
+  public-class swap latches it** (R-HOOK-7, DR-C-101; §1.2 step 1). The token page shows it as not bonded until then,
+  and bonded from that swap on, like any other launch.
 
 ### 1.8 Other Delta D1 changes the site sees
 
@@ -453,10 +462,11 @@ CreatorRegistry's `bind` (`:232-233`).
    - Re-quote whenever the seed, the opening buy or the taxes change. `minTokensOut` runs on the **full** output
      (§1.2 step 1), so the lock share does not change the minimum.
    - **No cap at the bond** (J10, AF-119 (a)). The opening buy may cross the bond, so the form neither caps the
-     opening buy at the amount that reaches the bond nor warns that it would revert there. A launch whose opening buy
-     crosses the bond **may show as bonded from its first block** (the latch, §1.7); the form may say so, as a fact,
-     not a refusal (draft: "This opening buy takes the price past the bond: the launch may show as bonded from its
-     first block.").
+     opening buy at the amount that reaches the bond nor warns that it would revert there. The bond does **not**
+     latch in the launch block: the launch itself never latches it, nor does a public swap later in that block; the
+     next block's first public-class swap does (§1.2 step 1, §1.7; R-HOOK-7, DR-C-101). The form may say so, as a
+     fact, not a refusal (draft: "This opening buy takes the price past the bond. The launch shows as bonded from the
+     first public trade in a later block, not in its launch block.").
    - **A non-USD quote can pass the seed check and still revert `Slippage`.** A 1–2% move of the quote's price
      between the quote and the send stays within `seed <= maxSeedQuote` (2% headroom, §3.1 item 3), yet moves the
      opening buy's output past the 1% default slippage, so the launch reverts `Slippage`
@@ -1517,7 +1527,7 @@ addresses of A5's build are synced in run C6.
 |---|---|---|
 | AF-117 | The spec source is v2.32 (run A5, `portal9/audit-final-1`; run C6 checks its file name). J3 restated with refresh off (`P9_AUDIT_FINAL_CHANGES.md` AF-73): any swap latches while the shared price is fresh, otherwise only a read-capable swap of about 542,500 gas or more; 11.4% of swaps read-capable; median gap 35 s on an active pool, 266 s in the worst tenth; the badge latches on the next read-capable swap, every Argus-site trade included. The withdrawn rule "under 542,500 gas skips the read" is removed | §0 (truth rule, named values), §1.7, §6.2 O3 |
 | AF-118 | dRPC retired (M, 2026-10-16): no dRPC endpoint anywhere; the RPC allowlist is `rpc.mainnet.arc.io` plus the pinned paid-node host; the DR-S-02 second endpoint is the paid node | §5 "Endpoints", §6.1, §6.2 O13 |
-| AF-119 (a) | J10: the opening buy may cross the bond; no site cap or warning at the bond; such a launch may show as bonded from its first block | §1.2, §2.1 item 3, §1.7 |
+| AF-119 (a) | J10: the opening buy may cross the bond; no site cap or warning at the bond. Run C5's "may show as bonded from its first block" is withdrawn in run C6 (item 2): the badge never latches inside the launch block; the next block's first public-class swap latches it (R-HOOK-7, DR-C-101) | §1.2, §2.1 item 3, §1.7 |
 | AF-119 (b) | J11: a contract launching through `launch` (smart wallet, Safe, EIP-7702 wallet, migrator) must name the creator-fee recipient, which becomes the creator of record; the form requires it for those wallets; the token, escrow and locker predictions use it as the creator; EOAs and `launchWithPermit` unchanged | §2.1 "Creator of record", §3.1 items 1 and 5 |
 | AF-119 (c) | The takeover fee: 250 USDC kept when the team rejects, refunded on expiry or cancellation; the deposit always returned on a rejection; the applicant told before paying, and refund text to match | §2.5, §6.1 |
 
