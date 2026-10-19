@@ -32,6 +32,12 @@
   (b), J11: a contract on `launch` names the creator-fee recipient, the creator of record (§2.1, §3.1); AF-119 (c), the
   takeover fee kept on a rejection, refunded on expiry or cancellation, the deposit always returned, told before paying
   (§2.5); §6.6. Behaviour only: the selectors, errors and addresses of run A5's build are synced in run C6.
+  **Corrected 2026-10-19 (run C6)**: synced to the final contract build, `portal9/audit-final-1` at `45f3f996` (runs
+  A5, A5b, A5c; P9 audit final changes §4.10, AF-100…AF-122): `Launched`'s topic0 and `launcher`,
+  `ContractLauncherWithoutWallet`, `BundleCrossedTheBond` removed (§1.1, §1.5, §5, Appendix A); J10's latch (§1.2,
+  §1.7, §2.1); predictions on the address key, never the payout wallet (§2.1, §3.1); "Launched by" vs the creator of
+  record (§1.9); the same entry point simulated as sent (§2.1, §3.1); the takeover fee on a rejection (§2.5); the spec
+  file name (§0); §5's addresses against the deploy-scripts report §12; §6.7, §8.
 - **Why it exists.** M's ruling **G5** (2026-10-12): the ark-web UI is frozen, and the site becomes a spec that Potato
   ports into the Argus site Potato runs. G5 was OPEN with M until then (`POTATO_HANDOFF.md` (0.5) row 13; spec v2.30
   §0.22 D, C8). The recommendation on record there is what this file carries out: ship the portable logic (launch
@@ -1654,6 +1660,25 @@ addresses of A5's build are synced in run C6.
 | AF-119 (a) | J10: the opening buy may cross the bond; no site cap or warning at the bond. Run C5's "may show as bonded from its first block" is withdrawn in run C6 (item 2): the badge never latches inside the launch block; the next block's first public-class swap latches it (R-HOOK-7, DR-C-101) | §1.2, §2.1 item 3, §1.7 |
 | AF-119 (b) | J11: a contract launching through `launch` (smart wallet, Safe, EIP-7702 wallet, migrator) must name the creator-fee recipient, which becomes the creator of record; the form requires it for those wallets. Run C5's "the token, escrow and locker predictions use it as the creator" is withdrawn in run C6 (item 3; AF-120): every prediction uses the address key, the caller or the permit signer, never the payout wallet; EOAs and `launchWithPermit` unchanged | §2.1 "Creator of record", §3.1 items 1 and 5 |
 | AF-119 (c) | The takeover fee: 250 USDC kept when the team rejects, refunded on expiry or cancellation; the deposit always returned on a rejection; the applicant told before paying, and refund text to match | §2.5, §6.1 |
+
+### 6.7 Run C6: the final contract build (2026-10-19)
+
+The site half of the P9 audit final changes, phase 2 (`P9_AUDIT_FINAL_CHANGES.md` §4.10, AF-117…AF-119 "pending (run
+C6)", and AF-120…AF-122), from `portal9/audit-final-1` at **`45f3f996`**: its finished build `contracts-portal9/out`,
+the deploy-scripts report §12, spec v2.32 (§0.24, §5 step 13, R-POR-9, R-CR-1b, Appendix A) and register DR-C-101…
+DR-C-106. One commit per item:
+
+| Item | Change | Where | Commit |
+|---|---|---|---|
+| 1 | Selectors and topics recomputed with `cast` from `out/`: `Launched` `0xbeab4017…4a4c` → `0x9ad211c1…210c73` (20 data words, `launcher` last, unindexed); `ContractLauncherWithoutWallet()` `0x2be2bdbd` new, with its message; `BundleCrossedTheBond` removed; the Zap's `SafeCastOverflowedUintToInt`; every other value unchanged | §1.1, §1.4, §1.5, §5, §6.1, §7 X6, Appendix A, `recompute-selectors-c6.py` | `7b4b7ff3` |
+| 2 | J10: the bond never latches inside the launch block; the next block's first public-class swap latches it; run C5's "bonded from its first block" withdrawn | §1.2, §1.7, §2.1 item 3, §6.6 | `d512b766` |
+| 3 | Every prediction keyed on the address key (the caller of `launch`, or the permit signer), never the payout wallet (AF-120); a contract's SPLIT not offered | §2.1, §3.1 items 1 and 5, §6.1, §6.6, Appendix B.1 | `6bd0be01` |
+| 4 | "Launched by" = `Launched.launcher`; the indexed `creator` is the creator of record; creator pages and CreatorRegistry views use the creator; both shown when they differ (AF-121) | §1.9, §6.1, §7 X18, X19 | `63a98a72` |
+| 5 | Each send simulated through its own entry point (`launch`, the signed `launchWithPermit`, the exact Zap call) | §2.1, §3.1 item 5, §6.1, Appendix B.1, B.7 | `14ad86d0` |
+| 6 | A rejected takeover: the deposit refunded, the fee not (to `routerFeesOwed`); expiry and cancellation refund both; the copy fixed | §2.5, §6.1 | `79df35c1` |
+| 7 | The spec bound to `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.32_2026-10-19.md` | §0, §6.6 | `a1889bbc` |
+| 8 | §5 against report §12: every prediction moved but the VestingVault's; no rehearsal address used; LaunchMath's predicted production address `0x50B1E695…E916`; the code-hash rules unchanged | §1.3, §5, §6.1 | `91634b36` |
+| 9 | The grep for `0xbeab4017`, `BundleCrossedTheBond`, `v2.31`, every hit fixed or justified | §8 | `9bc748db` |
 
 ## 7. Where PR #144 contradicts the current spec (listed, not fixed)
 

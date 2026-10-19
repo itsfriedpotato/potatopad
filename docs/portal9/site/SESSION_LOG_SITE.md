@@ -166,3 +166,24 @@ shared `docs/portal9/SESSION_LOG.md` included. The root `SESSION_LOG.md` stays f
   - The §8 link check: 303 tokens, 12 branch names; 291 paths, 250 found; the 41 not found are the same 41 as at
     `6750c798` (none added by this run).
   - Logged here; the root `SESSION_LOG.md` is untouched (`make session-log` passes). No forge, no anvil. Not pushed.
+- **(s13) 2026-10-19, run C6: the final contract build** (branch `portal9/audit-final-1-site`, from `22c02650`). The P9
+  audit final changes, phase 2: the site spec synced to `portal9/audit-final-1` at **`45f3f996`** (runs A5, A5b, A5c),
+  its finished build `contracts-portal9/out` (each `src/` file's keccak in the Portal artifact's metadata equals that
+  commit's; nothing built), the deploy-scripts report §12, spec v2.32 (§0.24, §5 step 13, R-POR-9, R-CR-1b, Appendix A),
+  register DR-C-101…DR-C-106 and `P9_AUDIT_FINAL_CHANGES.md` §4.10. Spec and appendices only; no PR #144 code,
+  contracts or keeper files edited. No RPC, no network call, no forge build. One commit per item:
+  - Item 1 (`7b4b7ff3`): 60 values recomputed with `cast sig` / `cast sig-event` (`recompute-selectors-c6.py`).
+    Changed: `Launched` topic0 `0xbeab4017325c44f2a1b045bfaae7f7b9beb9852acc7ebbe0a1620cb79dc24a4c` →
+    `0x9ad211c1348d630e40d203775284d9a4f7fb8a8fd5afc7395c3525bbcd210c73`. New: `ContractLauncherWithoutWallet()`
+    `0x2be2bdbd` (message: "A contract launching in WALLET mode must set a payout wallet; SPLIT is not allowed from a
+    contract."). Removed: `BundleCrossedTheBond`. Every other value unchanged.
+  - Item 2 (`d512b766`) J10's latch; item 3 (`6bd0be01`) predictions on the address key; item 4 (`63a98a72`) §1.9
+    "Launched by"; item 5 (`14ad86d0`) the same entry point simulated; item 6 (`79df35c1`) the takeover fee on a
+    rejection; item 7 (`a1889bbc`) the spec file name; item 8 (`91634b36`) §5 against report §12; item 9
+    (`9bc748db`) the grep, every hit fixed or justified (§8).
+  - Run C5's (s12) lines above ("such a launch may show as bonded from its first block"; "the predictions use it")
+    are its record and stay; both are withdrawn in the spec (items 2, 3).
+  - Found, not fixed: the vendored keeper ABIs at `e8faa2af` predate AF-121 (the site must take the Portal ABI from
+    the build until the keeper re-vendors); this branch's copies of the contracts and the eventscan predate run A5
+    (§8); PR #144's hook-salt miner names the address key `creator` (§7 X19).
+  - Logged here; the root `SESSION_LOG.md` is untouched (`make session-log` passes). No forge, no anvil. Not pushed.
