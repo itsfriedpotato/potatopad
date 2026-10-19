@@ -1655,3 +1655,27 @@ in the four files of `docs/portal9/site/`.
   (run B5, AF-86 item 4) adds a rollback that recomputes a `p9:identity-burst` alert naming orphaned claims, which
   moves run C4's `:347-352` and `:364-380` down by 17 lines there. This spec cites `849dc8d1`, where they hold.
 - **Selectors and topics.** This follow-up adds none, so `recompute-selectors.mjs` was not re-run.
+
+**Re-run 2026-10-19 (run C5: audit round 3, AF-117 … AF-119)** over every path in the four files of `docs/portal9/site/`.
+- **Method.** A new script (not committed; its counts are not comparable with run C4's): every backticked or linked
+  token that looks like a path, each `:line` variant counted on its own; a `<sha>:path` token resolved at that commit,
+  any other at `HEAD`, `[SITE]` `b3fdee41`, `portal9/vesting-vault`, `portal9/audit-final-1` (`5a2a0f3c`),
+  `portal9/audit-final-1-keeper` (`c10cc6c6`), `portal9/audit-final-changes`, `portal9/keeper-followup`, `849dc8d1`,
+  `e1fac943` and `cbcd0e7d`, as written or under `contracts-portal9/`, `contracts-portal9/src/`, `docs/portal9/`,
+  `docs/portal9/site/`, `keeper/` or `ark-web/`. `GIT_NO_LAZY_FETCH=1`. Run on the files at `6750c798` (before this
+  run) and as committed now.
+- **Result.** Before: 301 tokens, 12 branch names, 289 paths, 248 found. Now: **303 tokens, 12 branch names, 291
+  paths, 250 found.** The 41 not found are the **same 41** both times, so this run adds none: run C4's 13 found by
+  the full path the same sentence gives and its 4 expected misses (not repo files), with their `:line` variants;
+  `vault.lock`'s kind of token (URLs, `src/<file>:<line>` templates, globs, `origin/portal9/…`, webhook URL shapes),
+  which are not paths; and `[SITE]` integration files cited below `ark-web/integrations/` (found there). The change:
+  `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.30_2026-10-12.md` is no longer cited as a path (§0 binds the spec to v2.32,
+  which run A5 writes; run C6 checks its file name, so it is not cited as a path yet), and three are added, all found:
+  `e1fac943:src/ArgusV6Portal.sol` (`:304-309`, `:502`) and `e1fac943:src/interfaces/IArgusV6TakeoverDesk.sol`.
+- **Line numbers** re-read at `e1fac943` with `git show`: `contracts-portal9/src/ArgusV6Portal.sol:502` (`revert
+  BundleCrossedTheBond()`), `:304-309` (`_predict`: `predictToken`, `predictEscrow`, `predictLocker` for `creator`),
+  `:232-233` (step 9, `bind(c.token, p.payout, c.creator)`); `src/interfaces/IArgusV6TakeoverDesk.sol:9-10` (holdBps
+  1,000, burnBps 500, fee 250 USDC, lapse 14 days) and `:38-44` (`applyForTakeover` pulls the deposit and the fee).
+  `P9_AUDIT_FINAL_CHANGES.md` AF-73 read at `5a2a0f3c` (`:375`).
+- **Selectors and topics.** This run adds none (behaviour only; A5's are synced in run C6), so
+  `recompute-selectors.mjs` was not re-run.

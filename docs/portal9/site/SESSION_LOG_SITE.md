@@ -146,3 +146,23 @@ shared `docs/portal9/SESSION_LOG.md` included. The root `SESSION_LOG.md` stays f
     1 not a path (`vault.lock`), 4 expected misses (not repo files). The same script gives the same counts at
     `020b0a25`, so the one more path than run C4 recorded (159, 141) predates this change.
   - Logged here; the root `SESSION_LOG.md` is untouched (`make session-log` passes). No forge, no anvil. Not pushed.
+- **(s12) 2026-10-19, audit round 3, run C5** (branch `portal9/audit-final-1-site`, from `6750c798`). Andrew's heavy
+  pass round 3 (`R3`); M confirmed on 2026-10-19: take every R3 recommendation. Spec and appendices only; behaviour
+  only, while the contracts change in parallel (run A5, `portal9/audit-final-1`); A5's selectors, errors and
+  addresses are synced in run C6. One commit per row:
+  - AF-117 (`12806445`): the spec source bound to v2.32 (run A5, `portal9/audit-final-1`; run C6 checks the file
+    name); J3 restated with refresh off (`P9_AUDIT_FINAL_CHANGES.md` AF-73): any swap latches while the shared price
+    is fresh, otherwise only a read-capable swap of about 542,500 gas or more; 11.4% read-capable; median gap 35 s,
+    266 s in the worst tenth; the badge latches on the next read-capable swap, every Argus-site trade included. The
+    withdrawn "under 542,500 gas skips the read" removed (§0, §1.7, §6.2 O3).
+  - AF-118 (`9898cdc3`): dRPC retired (M, 2026-10-16); the allowlist is `rpc.mainnet.arc.io` plus the pinned
+    paid-node host; the DR-S-02 second endpoint is the paid node (§5, §6.1, §6.2 O13).
+  - AF-119 (a) (`c53c4de6`): J10, the opening buy may cross the bond; no cap or warning at the bond; such a launch may
+    show as bonded from its first block (§1.2, §1.7, §2.1).
+  - AF-119 (b) (`5c3ca55b`): J11, a contract sending `launch` names the mandatory creator-fee recipient, the creator
+    of record; the form requires it; the predictions use it; EOAs and `launchWithPermit` unchanged (§2.1, §3.1, §6.1).
+  - AF-119 (c) (`541ad089`): the takeover fee kept on a rejection, refunded on expiry or cancellation; the deposit
+    always returned on a rejection; the applicant told before paying (§2.5, §6.1).
+  - The §8 link check: 303 tokens, 12 branch names; 291 paths, 250 found; the 41 not found are the same 41 as at
+    `6750c798` (none added by this run).
+  - Logged here; the root `SESSION_LOG.md` is untouched (`make session-log` passes). No forge, no anvil. Not pushed.
