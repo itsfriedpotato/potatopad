@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -131,6 +132,30 @@ class CanaryRebuild(unittest.TestCase):
         code, out = self.run_script("USDC", NEW=os.path.join(self.d, "x.json"), NEW_MAX=1, NEW_NEEDS="1")
         self.assertNotEqual(code, 0)
         self.assertIn("basket canary only", out)
+
+    def test_AF_111_new_words_are_bounded_and_the_deadline_is_future(self):
+        """AF-111 (R3): the rebuild refuses NEW_MAX or a NEW_NEEDS amount outside (0, 2**256) (zero, negative or too
+        wide: `format(v, "064x")` would write a longer word or a minus sign and shift every word after it), and a
+        NEW_DEADLINE that is not in the future; nothing is written."""
+        out_path = os.path.join(self.d, "af111.json")
+        bad = [("USDC", {"NEW_MAX": 0}, "NEW_MAX must be"), ("USDC", {"NEW_MAX": -5}, "NEW_MAX must be"),
+               ("USDC", {"NEW_MAX": 2 ** 256}, "NEW_MAX must be"),
+               ("EURC", {"NEW_MAX": 2 ** 256 - 44435065}, "NEW_MAX must be"),  # NEW_MAX + the opening buy overflows
+               ("bUSDC-EURC", {"NEW_MAX": 10 ** 18, "NEW_NEEDS": "500000,0"}, "NEW_NEEDS amount"),
+               ("bUSDC-EURC", {"NEW_MAX": 10 ** 18, "NEW_NEEDS": f"500000,{2 ** 256}"}, "NEW_NEEDS amount"),
+               ("bUSDC-EURC", {"NEW_MAX": 10 ** 18, "NEW_NEEDS": "-1,444217"}, "NEW_NEEDS amount"),
+               ("USDC", {"NEW_MAX": 10_000, "NEW_DEADLINE": int(time.time()) - 60}, "NEW_DEADLINE must be"),
+               ("USDC", {"NEW_MAX": 10_000, "NEW_DEADLINE": 0}, "NEW_DEADLINE must be")]
+        for name, new, msg in bad:
+            if os.path.exists(out_path):
+                os.remove(out_path)
+            code, out = self.run_script(name, NEW=out_path, **new)
+            self.assertNotEqual(code, 0, (name, new, out))
+            self.assertIn(msg, out, (name, new))
+            self.assertFalse(os.path.exists(out_path), "nothing written")
+        # The largest valid words pass: 2**256 - 1 and a deadline a minute ahead.
+        changed, new, _ = self.rebuild("USDC", 2 ** 256 - 1, NEW_DEADLINE=int(time.time()) + 60)
+        self.assertEqual(int(new[2][22], 16), 2 ** 256 - 1)
 
 
 if __name__ == "__main__":

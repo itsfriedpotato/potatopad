@@ -712,7 +712,7 @@ time is past `DEADLINE`. Anything else is a stop, a `Slippage()` revert included
 The script (`$TMPDIR/rebuild-canary.py`; run from the repository root; Python 3 standard library only):
 
 ```python
-import importlib.machinery, importlib.util, json, os, sys
+import importlib.machinery, importlib.util, json, os, sys, time
 # AF-12: Portal.launch(LaunchParams) = 0x5c093a86. Its calldata words after the selector: word 0 is the tuple's offset
 # (0x20), then LaunchParams' head in field order (spec v2.30 R-POR-2): 15 openingBuyQuote, 17 minTokensOut,
 # 22 maxSeedQuote, 23 expectedTermsHash, 24 deadline.
@@ -738,8 +738,13 @@ print(f"QUOTE={tx[A[0]]['to']} OLD_MAX={old} TERMS=0x{lw[TERMS]} DEADLINE={int(l
 if "NEW" not in os.environ:
     sys.exit(0)
 NEW_MAX = int(os.environ["NEW_MAX"]); NEEDS = [int(x) for x in os.environ.get("NEW_NEEDS", "").split(",") if x]
+# AF-111 (R3): every new word is a uint256 > 0 (format(v, "064x") would write a longer word, or a minus sign), and a new
+# deadline is in the future (a past one makes the rebuilt launch revert LaunchExpired).
+assert 0 < NEW_MAX < 2 ** 256 and NEW_MAX + opening < 2 ** 256, "NEW_MAX must be > 0 and < 2**256"
+assert all(0 < n < 2 ** 256 for n in NEEDS), "every NEW_NEEDS amount must be > 0 and < 2**256"
 edits = [(A[0], 1, NEW_MAX + opening), (L[0], MAX, NEW_MAX)]
 if os.environ.get("NEW_DEADLINE"):
+    assert time.time() < int(os.environ["NEW_DEADLINE"]) < 2 ** 256, "NEW_DEADLINE must be in the future"
     edits.append((L[0], DEADLINE, int(os.environ["NEW_DEADLINE"])))
 if M:
     assert len(M) == 1 and int(W(tx[M[0]]["data"])[0], 16) == old, "Basket.mint is not maxSeedQuote"
@@ -794,7 +799,8 @@ No new signature.
    them).
 3. `export NEW=docs/portal9/deploy/portal9-safe-bundle-canary-$NAME.rebuilt.json NEW_MAX NEW_NEEDS NEW_DEADLINE`, then
    `python3 "$TMPDIR/rebuild-canary.py"` again. It prints every word it changes (`call i, word j: old -> new`), refuses
-   (`AssertionError`) if the batch does not have the expected shape or if anything besides those words would change,
+   (`AssertionError`) if `NEW_MAX` or a `NEW_NEEDS` amount is not in (0, 2^256), if `NEW_DEADLINE` is not in the future
+   (AF-111), if the batch does not have the expected shape or if anything besides those words would change,
    and writes the rebuilt batch with `meta.checksum` from `tools/portal9-deploy`'s own Transaction Builder checksum.
 4. Two people check the printout before anyone signs: exactly two words change (`approve(Portal)` and
    `Portal.launch`'s `maxSeedQuote`), three with a new deadline, and for a basket also `Basket.mint` and one per
