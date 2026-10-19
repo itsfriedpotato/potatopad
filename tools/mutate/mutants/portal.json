@@ -152,13 +152,6 @@
    "replace": "            w.identityClaims,\n            w.identityClaims\n        ];"
   },
   {
-   "id": "P21",
-   "file": "src/ArgusV6Portal.sol",
-   "desc": "§5 step 12: the opening buy may cross the bond",
-   "find": "        if (c.q0 ? tick <= c.tickBond : tick >= c.tickBond) revert BundleCrossedTheBond();\n",
-   "replace": ""
-  },
-  {
    "id": "P22",
    "file": "src/ArgusV6Portal.sol",
    "desc": "§5 step 12: the opening buy's minTokensOut not enforced",

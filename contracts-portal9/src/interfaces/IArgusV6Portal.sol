@@ -51,7 +51,6 @@ interface IArgusV6Portal {
     error SeedFailed(); // §5 steps 8 and 11
     error SharesNotWired(); // §5 step 10
     error SeedTooExpensive(); // §5 step 11, R-POR-6
-    error BundleCrossedTheBond(); // §5 step 12, R-POR-5
     error Slippage(); // §5 step 12, R-POR-5
     // §5 step 12, the dev lock (refused at step 3, before any deploy): `count == 0` with any other field set, or
     // `count != 0` with `lockBps` outside [1, 10,000]. A bad schedule is the vault's refusal, inside the launch.

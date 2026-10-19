@@ -10,7 +10,6 @@ import {IHooks} from "v4-core/interfaces/IHooks.sol";
 import {IUnlockCallback} from "v4-core/interfaces/callback/IUnlockCallback.sol";
 import {Hooks} from "v4-core/libraries/Hooks.sol";
 import {LPFeeLibrary} from "v4-core/libraries/LPFeeLibrary.sol";
-import {StateLibrary} from "v4-core/libraries/StateLibrary.sol";
 import {TickMath} from "v4-core/libraries/TickMath.sol";
 import {FullMath} from "v4-core/libraries/FullMath.sol";
 import {PoolKey} from "v4-core/types/PoolKey.sol";
@@ -49,8 +48,9 @@ import {
 ///         REFUSAL ORDER (R-POR-3): §5's order, and every refusal before any deploy where possible. Steps 0-3 run in
 ///         order; then, still before any deploy, step 5's `HookMismatch` (the hook address is predictable) and step
 ///         11's `SeedTooExpensive` (the seed is known from the step-1 price). What is left after the deploys can only
-///         fail on the swaps themselves (`BundleCrossedTheBond`, `Slippage`) or on a broken invariant between this
-///         line's own contracts (`SharesMismatch`, `SeedFailed`, `SharesNotWired`).
+///         fail on the swaps themselves (`Slippage`, the pull and cast errors) or on a broken invariant between this
+///         line's own contracts (`SharesMismatch`, `SeedFailed`, `SharesNotWired`). v2.32 (AF-100, J10): the opening
+///         buy may cross the bond; `BundleCrossedTheBond` is gone.
 ///
 ///         FUNDS (R-POR-6, R-POR-13): plain `launch` pulls ONLY from `msg.sender`'s own allowance, by ERC-20
 ///         `transferFrom`, never native value: the launch fee in USDC (`0x3600`) straight to the FeeRouter, and the
@@ -65,8 +65,6 @@ import {
 ///         (`isPortal9Launch`), hook, escrow and locker (`isLaunchPart`, recorded at step 13) are reserved for every
 ///         launch, line-wide.
 contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransient {
-    using StateLibrary for IPoolManager;
-
     // ---------------------------------------------------------------- constants (R-MCAP-1, R-POR-4, R-POR-5, R-POR-6)
     /// @notice First field of `termsHash` (R-POR-4). P1d value: 9, for Portal 9.
     uint256 public constant PORTAL_VERSION = 9;
@@ -490,16 +488,15 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
         // Step 11: the seed buy, SEED (fully exempt), tokens to dEaD (R-POR-6, PORTAL-06).
         uint256 burned = _swap(c, SEED, t.seed, DEAD);
         emit SeedBurned(c.token, t.seed, burned);
-        // Step 12: the optional opening buy, OPENING (taxed, surcharge-exempt), one recipient (R-POR-5). With a dev
-        // lock the output comes to the Portal first (excluded, so no dividend effect) and the checks below run on the
-        // FULL output; then the linked library (DELEGATECALL) locks `lockBps` of it in the vesting vault for the
-        // recipient and sends the rest to the recipient liquid. A vault refusal reverts the whole launch.
+        // Step 12: the optional opening buy, OPENING (taxed, surcharge-exempt), one recipient (R-POR-5). v2.32 (AF-100,
+        // J10): it may cross the bond; only `minTokensOut` bounds it. With a dev lock the output comes to the Portal
+        // first (excluded, so no dividend effect) and the check below runs on the FULL output; then the linked library
+        // (DELEGATECALL) locks `lockBps` of it in the vesting vault for the recipient and sends the rest to the
+        // recipient liquid. A vault refusal reverts the whole launch.
         uint256 q = p.openingBuyQuote;
         if (q == 0) return;
         bool locking = p.devLock.count != 0;
         uint256 out = _swap(c, OPENING, q, locking ? address(this) : p.openingBuyRecipient);
-        (, int24 tick,,) = poolManager.getSlot0(c.key.toId());
-        if (c.q0 ? tick <= c.tickBond : tick >= c.tickBond) revert BundleCrossedTheBond();
         if (out < p.minTokensOut) revert Slippage();
         if (locking) ArgusV6LaunchMath.devLock(c.token, _w.vestingVault, out, p.openingBuyRecipient, p.devLock);
         // Unchanged by a dev lock (ruling E12, amended): the recipient and the FULL output.
