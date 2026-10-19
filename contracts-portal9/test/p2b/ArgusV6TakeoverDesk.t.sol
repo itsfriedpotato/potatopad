@@ -642,6 +642,9 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
     }
 
     // ================================================================ R-CTO-5 refunds (never pushed)
+    /// @notice R-CTO-5 (v2.32, AF-102, R3; M 2026-10-18): `reject` credits the deposit to the applicant's pull balance
+    ///         and the fee to the router (`routerFeesOwed`), which `withdrawRouterFees` pays; nothing is pushed.
+    ///         Cites R-CTO-5 (spec v2.32 §0.24, AF-102: the deposit, plus the fee unless rejected).
     function test_R_CTO_5_reject() public {
         L memory l = _walletLaunch();
         address t = address(l.token);
@@ -652,16 +655,17 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
         vm.expectEmit(address(desk));
         emit IArgusV6TakeoverDesk.RefundCredited(ALICE, t, HOLD);
         vm.expectEmit(address(desk));
-        emit IArgusV6TakeoverDesk.RefundCredited(ALICE, address(usdc), FEE);
-        vm.expectEmit(address(desk));
         emit IArgusV6TakeoverDesk.Rejected(t, id);
+        vm.recordLogs();
         vm.prank(SAFE);
         desk.reject(t, id);
+        assertEq(vm.getRecordedLogs().length, 2, "no RefundCredited for the fee");
         // Nothing was pushed.
         assertEq(l.token.balanceOf(ALICE), 0);
         assertEq(usdc.balanceOf(ALICE), 0);
         assertEq(desk.refundOf(ALICE, t), HOLD);
-        assertEq(desk.refundOf(ALICE, address(usdc)), FEE);
+        assertEq(desk.refundOf(ALICE, address(usdc)), 0, "AF-102: the fee is kept");
+        assertEq(desk.routerFeesOwed(), FEE, "AF-102: credited to the router");
         assertEq(uint8(desk.applicationOf(id).status), uint8(IArgusV6TakeoverDesk.Status.REJECTED));
         vm.prank(SAFE);
         vm.expectRevert(abi.encodeWithSelector(IArgusV6TakeoverDesk.NotPending.selector, id));
@@ -669,20 +673,25 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
         vm.prank(SAFE);
         vm.expectRevert(abi.encodeWithSelector(IArgusV6TakeoverDesk.UnknownApplication.selector, id));
         desk.reject(address(1), id);
-        // Pull: both assets in one call, with their events.
+        // Pull: the deposit, with its event.
         vm.expectEmit(address(desk));
         emit IArgusV6TakeoverDesk.RefundWithdrawn(ALICE, t, HOLD);
-        vm.expectEmit(address(desk));
-        emit IArgusV6TakeoverDesk.RefundWithdrawn(ALICE, address(usdc), FEE);
         vm.prank(ALICE);
         desk.withdrawRefund();
         assertEq(l.token.balanceOf(ALICE), HOLD, "deposit returned in full");
-        assertEq(usdc.balanceOf(ALICE), FEE, "fee returned in full");
+        assertEq(usdc.balanceOf(ALICE), 0, "the fee is not returned");
         assertEq(desk.refundAssetsOf(ALICE).length, 0);
         vm.prank(ALICE);
         desk.withdrawRefund(); // nothing owed: a no-op
+        // The router is paid the rejected fee.
+        desk.withdrawRouterFees();
+        assertEq(usdc.balanceOf(ROUTER), FEE);
+        assertEq(desk.routerFeesOwed(), 0);
+        assertEq(usdc.balanceOf(address(desk)), 0);
     }
 
+    /// @notice R-CTO-5 (v2.32, AF-102): `rejectAll` refunds every deposit and credits every fee to the router.
+    ///         Cites R-CTO-5 (spec v2.32 §0.24, AF-102).
     function test_R_CTO_5_rejectAll() public {
         L memory l = _walletLaunch();
         address t = address(l.token);
@@ -703,11 +712,16 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
         desk.rejectAll(t);
         assertEq(desk.pendingOf(t).length, 0);
         assertEq(desk.refundOf(ALICE, t) + desk.refundOf(BOB, t) + desk.refundOf(CAROL, t), 3 * HOLD);
-        assertEq(desk.refundOf(BOB, address(usdc)), FEE);
+        assertEq(desk.refundOf(BOB, address(usdc)), 0, "AF-102: no fee refund");
+        assertEq(desk.routerFeesOwed(), 3 * FEE, "AF-102: three fees to the router");
         vm.prank(SAFE);
         desk.rejectAll(t); // empty: a no-op
+        desk.withdrawRouterFees();
+        assertEq(usdc.balanceOf(ROUTER), 3 * FEE);
     }
 
+    /// @notice R-CTO-5: `expire` refunds both the deposit and the fee (unchanged by AF-102), nothing to the router.
+    ///         Cites R-CTO-5 (spec v2.32 §0.24, AF-102: expiry still refunds the fee).
     function test_R_CTO_5_expire() public {
         L memory l = _walletLaunch();
         address t = address(l.token);
@@ -724,6 +738,7 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
         assertEq(uint8(desk.applicationOf(id).status), uint8(IArgusV6TakeoverDesk.Status.EXPIRED));
         assertEq(desk.refundOf(ALICE, t), HOLD);
         assertEq(desk.refundOf(ALICE, address(usdc)), FEE);
+        assertEq(desk.routerFeesOwed(), 0, "an expired fee is refunded, not the router's");
         assertEq(l.token.balanceOf(ALICE), 0, "never pushed");
         vm.expectRevert(abi.encodeWithSelector(IArgusV6TakeoverDesk.NotPending.selector, id));
         desk.expire(id);
@@ -732,7 +747,8 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
     }
 
     /// @notice R-CTO-5: `cancelAll` is registry-only; every registry path that must cancel does (R-CR-3, R-CR-3b,
-    ///         R-CR-5), and the CTO itself does not (Q-P2A-6).
+    ///         R-CR-5), and the CTO itself does not (Q-P2A-6). A cancellation refunds the fee too (AF-102 unchanged).
+    ///         Cites R-CTO-5 (spec v2.32 §0.24, AF-102: cancelAll still refunds both).
     function test_R_CTO_5_cancelAllRegistryOnly() public {
         L memory l = _walletLaunch();
         address t = address(l.token);
@@ -751,6 +767,8 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
         vm.prank(SAFE);
         registry.recoverLeg(t, 0, address(0xD00D));
         assertEq(uint8(desk.applicationOf(id).status), uint8(IArgusV6TakeoverDesk.Status.CANCELLED));
+        assertEq(desk.refundOf(ALICE, address(usdc)), FEE, "the fee refunded");
+        assertEq(desk.routerFeesOwed(), 0);
         assertEq(l.token.balanceOf(ALICE), 0, "never pushed");
 
         // An approved payout change cancels.
@@ -797,10 +815,17 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
         desk.withdrawRefundToken(t);
         assertEq(l.token.balanceOf(ALICE), HOLD);
         assertEq(desk.refundOf(ALICE, t), 0);
-        assertEq(desk.refundOf(ALICE, address(usdc)), FEE);
+        assertEq(desk.refundOf(ALICE, address(usdc)), 0, "a rejected fee is the router's (AF-102)");
         vm.prank(ALICE);
         desk.withdrawRefundToken(t); // nothing owed: a no-op
-        // The listed assets survive until `withdrawRefund`, which pays the rest and clears the list.
+        // An expiry refunds both: USDC is listed too. The listed assets survive until `withdrawRefund`, which pays the
+        // rest and clears the list.
+        id = _apply(l, ALICE);
+        vm.warp(vm.getBlockTimestamp() + 14 days);
+        desk.expire(id);
+        vm.prank(ALICE);
+        desk.withdrawRefundToken(t);
+        assertEq(desk.refundOf(ALICE, address(usdc)), FEE);
         assertEq(desk.refundAssetsOf(ALICE).length, 2);
         vm.prank(ALICE);
         desk.withdrawRefund();
@@ -810,7 +835,7 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
         id = _apply(l, ALICE);
         vm.prank(SAFE);
         desk.reject(t, id);
-        assertEq(desk.refundAssetsOf(ALICE).length, 2);
+        assertEq(desk.refundAssetsOf(ALICE).length, 1, "a reject lists the deposit only");
     }
 
     // ================================================================ R-CTO-6 no early withdrawal
@@ -875,7 +900,9 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
         vm.prank(ALICE);
         desk.withdrawRefundToken(t);
         assertEq(l.token.balanceOf(ALICE), 4 * HOLD);
-        assertEq(desk.refundOf(ALICE, address(usdc)), 4 * FEE);
+        // AF-102: the two rejected fees are the router's; the expired and the cancelled ones are refunded.
+        assertEq(desk.refundOf(ALICE, address(usdc)), 2 * FEE);
+        assertEq(desk.routerFeesOwed(), 2 * FEE);
         // A blocklisted winner is approved too: approve moves no USDC.
         uint256 a5 = _apply_unblocked(l, ALICE);
         vm.warp(vm.getBlockTimestamp() + 3 days);
@@ -902,7 +929,7 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
         usdc.setBlocked(ROUTER, false);
         usdc.setBlocked(address(desk), false);
         desk.withdrawRouterFees();
-        assertEq(usdc.balanceOf(ROUTER), FEE);
+        assertEq(usdc.balanceOf(ROUTER), 2 * FEE, "the approved and (AF-102) the rejected fee");
     }
 
     /// @dev Apply while USDC blocks `who` or the desk: lift the block for the pull only.

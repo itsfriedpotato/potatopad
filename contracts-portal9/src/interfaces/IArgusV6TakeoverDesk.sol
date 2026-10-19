@@ -11,7 +11,8 @@ pragma solidity 0.8.26;
 ///         - `approve` needs exactly one open application, `minAge`, not lapsed, and
 ///           `now >= lastActive + inactivityWindow` (R-CTO-4); on-chain activity hard-blocks a CTO.
 ///         - Rejections, expiry and cancellations never push funds: pull refunds only (R-CTO-5); no early
-///           withdrawal (R-CTO-6).
+///           withdrawal (R-CTO-6). The deposit always comes back; the fee too, unless the application was rejected
+///           (v2.32, AF-102: then it is credited to the router, as on `approve`).
 /// @dev v2.9: the entry point is `applyForTakeover` (`apply` is a reserved word in Solidity; P0 Q-CTO-1) and the
 ///      R-CTO-4 error is `PayeeStillActive` (the registry's `PayeeActive` EVENT keeps its name; P0 Q-NAME-1).
 ///      Not yet named by the PRD: the CTO-parameter setters (R-CTO-2, §7) and their events - P2 names them.
@@ -47,7 +48,9 @@ interface IArgusV6TakeoverDesk {
     /// @notice Atomically: `registry.ctoApply`, burn `burnBps` of supply to 0x...dEaD, return the rest of the
     ///         deposit, credit the fee to the router as a pull balance (v2.5, I-11).
     function approve(address token, uint256 appId) external;
+    /// @notice R-CTO-5 (v2.32, AF-102): refunds the deposit as a pull balance; the fee is credited to the router.
     function reject(address token, uint256 appId) external;
+    /// @notice As `reject`, for every unresolved application on `token`.
     function rejectAll(address token) external;
 
     // ---------------------------------------------------------------- permissionless / registry (R-CTO-5)
@@ -141,7 +144,7 @@ interface IArgusV6TakeoverDesk {
 
     /// @notice R-CTO-5: the caller's pull balance in one asset (if another asset cannot be paid to it).
     function withdrawRefundToken(address asset) external;
-    /// @notice R-CTO-4 step 4: permissionless; pays the router its credited fees.
+    /// @notice R-CTO-4 step 4: permissionless; pays the router its credited fees (approved and, since v2.32, rejected).
     function withdrawRouterFees() external;
 
     function params() external view returns (Params memory);

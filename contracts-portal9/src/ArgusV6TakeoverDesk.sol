@@ -31,8 +31,10 @@ import {ArgusV6SafeOwned} from "./base/ArgusV6SafeOwned.sol";
 ///         `burnBps` of supply to 0x...dEaD, return the rest of the deposit, credit the fee to the router as a pull
 ///         balance. No USDC moves inside `approve`, so a blocklisted router or desk cannot revert it (I-11).
 ///
-///         REFUNDS (R-CTO-5, R-CTO-6): reject, rejectAll, expire and cancelAll never push funds: each credits the full
-///         deposit and fee to the applicant's pull balance (`withdrawRefund`). The applicant cannot withdraw early.
+///         REFUNDS (R-CTO-5, R-CTO-6): reject, rejectAll, expire and cancelAll never push funds: each credits the
+///         deposit to the applicant's pull balance (`withdrawRefund`), and the fee too unless the application was
+///         rejected: v2.32 (AF-102) a rejected application's fee is credited to the router like an approved one's
+///         (`routerFeesOwed`, paid by `withdrawRouterFees`). The applicant cannot withdraw early.
 contract ArgusV6TakeoverDesk is IArgusV6TakeoverDesk, ArgusV6SafeOwned, ReentrancyGuardTransient {
     using SafeERC20 for IERC20;
 
@@ -323,13 +325,15 @@ contract ArgusV6TakeoverDesk is IArgusV6TakeoverDesk, ArgusV6SafeOwned, Reentran
         if (a.status != Status.PENDING) revert NotPending(appId);
     }
 
-    /// @dev R-CTO-5: never pushes. Credits the full deposit and fee to the applicant's pull balances.
+    /// @dev R-CTO-5: never pushes. Credits the full deposit to the applicant's pull balances; the fee goes back too on
+    ///      EXPIRED and CANCELLED, and to the router on REJECTED (v2.32, AF-102: a rejected applicant pays the fee).
     function _refund(uint256 appId, Status status) internal {
         Application storage a = _apps[appId];
         a.status = status;
         _removePending(a.token, appId);
         _credit(a.applicant, a.token, a.deposit);
-        _credit(a.applicant, address(usdc), a.snap.fee);
+        if (status == Status.REJECTED) routerFeesOwed += a.snap.fee;
+        else _credit(a.applicant, address(usdc), a.snap.fee);
     }
 
     function _credit(address applicant, address asset, uint256 amount) internal {

@@ -298,7 +298,9 @@ contract ArgusV6IntegrationTest is IntegrationUnitBase {
     }
 
     /// @notice R-CTO-4 contest: two open applications block `approve` (Contested); the Safe rejects one (its deposit
-    ///         and fee become pull refunds); a payee heartbeat then blocks again; after a quiet window the other wins.
+    ///         becomes a pull refund; v2.32 AF-102: its fee goes to the router); a payee heartbeat then blocks again;
+    ///         after a quiet window the other wins (its fee to the router too).
+    ///         Cites R-CTO-5 (spec v2.32 §0.24, AF-102: a rejected applicant pays the fee).
     function test_e2e_ctoContested() public {
         (address t,) = _launch(_params(CREATOR, USDC, _wallet(W)), CREATOR);
         _afterWindow();
@@ -323,10 +325,13 @@ contract ArgusV6IntegrationTest is IntegrationUnitBase {
         desk.reject(t, ids[1]);
         vm.stopPrank();
         assertEq(desk.refundOf(APPLICANT2, t), hold);
-        assertEq(desk.refundOf(APPLICANT2, USDC), 250e6);
+        assertEq(desk.refundOf(APPLICANT2, USDC), 0, "AF-102: a rejected applicant's fee is not refunded");
+        assertEq(desk.routerFeesOwed(), 250e6, "AF-102: it is the router's");
+        uint256 tokensBefore = IERC20(t).balanceOf(APPLICANT2);
         vm.prank(APPLICANT2);
         desk.withdrawRefund();
-        assertEq(_usdc(APPLICANT2), 250e6);
+        assertEq(_usdc(APPLICANT2), 0);
+        assertEq(IERC20(t).balanceOf(APPLICANT2) - tokensBefore, hold, "the deposit came back");
         // The payee wakes up: blocked again.
         vm.prank(W);
         registry.heartbeat(t, 0);
@@ -337,6 +342,9 @@ contract ArgusV6IntegrationTest is IntegrationUnitBase {
         vm.prank(SAFE);
         desk.approve(t, ids[0]);
         assertEq(registry.configOf(t).wallet, APPLICANT);
+        assertEq(desk.routerFeesOwed(), 500e6, "the rejected and the approved fee");
+        desk.withdrawRouterFees();
+        assertEq(_usdc(address(router)), 500e6);
     }
 
     // ================================================================ 4. identity: claim, reassign, migrate, relaunch

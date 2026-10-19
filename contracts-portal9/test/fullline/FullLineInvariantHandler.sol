@@ -1190,8 +1190,7 @@ contract FullLineHandler is Test {
             _bad("Safe reject of a pending application reverted");
             return;
         }
-        refundedIn[t] += a.deposit;
-        refundedIn[USDC] += a.snap.fee;
+        refundedIn[t] += a.deposit; // v2.32 (AF-102): a rejected application's fee is the router's, not refunded
     }
 
     /// @notice I-11: `expire` is always available after the lapse, and refunds in full.
