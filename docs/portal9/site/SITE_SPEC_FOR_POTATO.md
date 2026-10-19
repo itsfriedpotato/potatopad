@@ -27,7 +27,8 @@
   each fresh claim (§3.3 (d) and rules table, §6.1, Appendix B; AF-86, `P9_AUDIT_FINAL_CHANGES.md` §4.9).
   **Corrected 2026-10-19 (run C5)** for audit round 3 (Andrew's heavy pass, "R3"; M confirmed on 2026-10-19: take
   every R3 recommendation): AF-117, the spec source bound to v2.32 (run A5, `portal9/audit-final-1`) and J3's restated
-  latch rule (§0, §1.7); §6.6. Behaviour only: the selectors, errors and addresses of run A5's build are synced in run
+  latch rule (§0, §1.7); AF-118, dRPC retired (M, 2026-10-16): the RPC allowlist is `rpc.mainnet.arc.io` plus the
+  pinned paid-node host (§5, §6.1, §6.2 O13); §6.6. Behaviour only: the selectors, errors and addresses of run A5's build are synced in run
   C6.
 - **Why it exists.** M's ruling **G5** (2026-10-12): the ark-web UI is frozen, and the site becomes a spec that Potato
   ports into the Argus site Potato runs. G5 was OPEN with M until then (`POTATO_HANDOFF.md` (0.5) row 13; spec v2.30
@@ -1102,9 +1103,10 @@ on the read: a fee can be set at any time.
   server compares them at startup and does not serve such a bundle.
 
 **Endpoints: official Arc only** (AF-32, `R2 J1`, `J6`; the standing rule; ruled).
-- **RPC.** The browser and the site's reads use the official Arc RPC, `https://rpc.mainnet.arc.io`. The second
-  official endpoint, `rpc.drpc.mainnet.arc.io`, may be the DR-S-02 second endpoint (the two official RPCs of I9a,
-  spec v2.30 §0.21 item 2c; register DR-D-11 (u)).
+- **RPC.** The browser and the site's reads use the official Arc RPC, `https://rpc.mainnet.arc.io`. It is the only
+  official RPC: the dRPC endpoint that spec v2.30 §0.21 item 2c and register DR-D-11 (u) list as I9a's second official
+  RPC is **retired** (M, 2026-10-16; AF-118), and the site names or uses it nowhere. The DR-S-02 second endpoint, when
+  set, is the pinned paid node (the allowlist below; §6.2 O13).
 - **The index RPC is the paid node** (`PORTAL9_INDEX_RPC_URL`; DR-OPS-28 said "paid or keyed"). Free endpoints refuse
   or rate-limit the 9,000-block pages (§3.2). The paid node's URL is a deploy input (Potato), held in the server's
   environment, and never printed or sent to the browser.
@@ -1122,7 +1124,7 @@ on the read: a fee can be set at any time.
   ark-web`). A copied file with no endpoint of its own falls back to nothing, never to a public default.
 - **The host allowlist, enforced at startup and at build** (AF-86, `P9_AUDIT_FINAL_CHANGES.md` §4.9; matching the keeper's AF-26b,
   `6ef4bfaf:keeper/HANDOFF.md:235`, `f989f13d`). The site refuses any RPC URL whose host is not
-  `rpc.mainnet.arc.io`, `rpc.drpc.mainnet.arc.io` or the pinned paid-node host (a deploy input, §6.2 O18; host only,
+  `rpc.mainnet.arc.io` or the pinned paid-node host (a deploy input, §6.2 O18; host only,
   like the keeper's `operations.json` `rpc.paidNodeHosts`). That covers every URL it is given, **the overrides
   included**: PR #144's `NEXT_PUBLIC_ARC_RPC_URL` (`[SITE] ark-web/lib/arc.ts:16`, inlined into the browser bundle,
   so it is checked at build) and `ARC_RPC_URL` (`[SITE] ark-web/lib/rpc.ts:42`, `lib/rpcEndpoints.ts:38`), as well
@@ -1190,11 +1192,11 @@ Contracts and ABIs:
   checker passes), checked at startup and on every config reload; the site refuses to start on a mismatch, and an
   environment address that differs is refused; the browser gets the address only from the checked source, and a
   bundle whose inlined address differs is refused (§5; AF-31, AF-86 (`P9_AUDIT_FINAL_CHANGES.md` §4.9)).
-- [ ] Endpoints official only: RPC `https://rpc.mainnet.arc.io` (second official endpoint `rpc.drpc.mainnet.arc.io`),
+- [ ] Endpoints official only: RPC `https://rpc.mainnet.arc.io` (the only official RPC; dRPC retired, AF-118),
   `PORTAL9_INDEX_RPC_URL` the paid node, explorer links to `https://arc.etherscan.io`; `rpc.arc-scan.org`,
   `arc-scan.org` and `arc.drpc.org` dropped from every PR #144 file taken (§5 "Endpoints"; AF-32). At startup and
-  at build, any RPC URL (`NEXT_PUBLIC_ARC_RPC_URL` and `ARC_RPC_URL` included) whose host is not one of the two
-  official hosts or the pinned paid-node host is refused, as the keeper's AF-26b (AF-86, `P9_AUDIT_FINAL_CHANGES.md` §4.9).
+  at build, any RPC URL (`NEXT_PUBLIC_ARC_RPC_URL` and `ARC_RPC_URL` included) whose host is not
+  `rpc.mainnet.arc.io` or the pinned paid-node host is refused, as the keeper's AF-26b (AF-86, `P9_AUDIT_FINAL_CHANGES.md` §4.9).
 - [ ] The name is "Argus" everywhere, the staged GeckoTerminal and DefiLlama texts included (§3.8; AF-33).
 - [ ] Appendix A's error selectors pinned by the site itself, computed from the vendored ABIs (`PINS.json` has no
   errors; §5 "How the selectors were computed").
@@ -1323,7 +1325,7 @@ O9, O10, O13 and O14, and added O16–O18. M's rulings of 2026-10-17 closed O17 
 | O10 | **G9**: who "the dev team" is. ~~That covers the builder defaults DR-S-06, DR-S-27 and DR-OPS-27, which M has not reviewed~~ **Those three are decided** (M, 2026-10-16): DR-S-06 indexes Transfer and Swap (AF-94), DR-S-27's four Lows are fixed (AF-95), DR-OPS-27 takes one token per surface, five in all (AF-97; extended by M 2026-10-17, O17) | M | `POTATO_HANDOFF.md` (0.5) row 14; AF-94, AF-95, AF-97 |
 | O11 | The CTO monitor (deferred; M's three questions: the inactivity window, who sends the 3-day notice, IDENTITY launches; D1 has since made IDENTITY launches ineligible) | M | DR-S-22, DR-S-23 |
 | O12 | **G8 / SITE-3**: are the `argus-keeper` writes on? Deploying #144's `railway.json` changes every service that uses it | Potato | `POTATO_HANDOFF.md` (0.5) row 9; DR-OPS-31 |
-| O13 | DR-S-02's second endpoint (recommended in production; an official one, §5 "Endpoints", AF-32); DR-OPS-29's staging probe (not run) | Potato | DR-S-02, DR-OPS-29 |
+| O13 | DR-S-02's second endpoint (recommended in production; on the allowlist, so the pinned paid node now that dRPC is retired, §5 "Endpoints", AF-32, AF-118); DR-OPS-29's staging probe (not run) | Potato | DR-S-02, DR-OPS-29 |
 | O14 | The port's triage of DR-S-27's three remaining Lows (L3, I1, API-L3); the other four are fixed (AF-95) | Potato | §3.6 |
 | O15 | The repo record `LANE_REMOVAL.md` §6 says `ark-web` has "no Portal 9 code on any local branch". That is stale against PR #144 (§7). It is not fixed here: this window adds files only | the dev team | `docs/portal9/LANE_REMOVAL.md` §6 |
 | O16 | DefiLlama's existing `arguspad` listing slug (`fees/arguspad`, `projects/arguspad`, cache key, error prefixes): keep it as an identifier, or rename the listing to Argus on DefiLlama's side. AF-33 renames the text, not the slug | M | §3.8 |
@@ -1405,6 +1407,7 @@ addresses of A5's build are synced in run C6.
 
 | Row | Change | Where |
 |---|---|---|
+| AF-118 | dRPC retired (M, 2026-10-16): no dRPC endpoint anywhere; the RPC allowlist is `rpc.mainnet.arc.io` plus the pinned paid-node host; the DR-S-02 second endpoint is the paid node | §5 "Endpoints", §6.1, §6.2 O13 |
 | AF-117 | The spec source is v2.32 (run A5, `portal9/audit-final-1`; run C6 checks its file name). J3 restated with refresh off (`P9_AUDIT_FINAL_CHANGES.md` AF-73): any swap latches while the shared price is fresh, otherwise only a read-capable swap of about 542,500 gas or more; 11.4% of swaps read-capable; median gap 35 s on an active pool, 266 s in the worst tenth; the badge latches on the next read-capable swap, every Argus-site trade included. The withdrawn rule "under 542,500 gas skips the read" is removed | §0 (truth rule, named values), §1.7, §6.2 O3 |
 
 ## 7. Where PR #144 contradicts the current spec (listed, not fixed)
