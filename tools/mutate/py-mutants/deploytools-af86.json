@@ -70,9 +70,9 @@
   {
    "id": "AB9",
    "file": "tools/portal9-broadcast",
-   "find": "        short = max(amount - held, 0)",
-   "replace": "        short = amount",
-   "desc": "AF-86 item 5: a resumed basket canary mints the full amount again"
+   "find": "\n        short = max(amount - held, 0)",
+   "replace": "\n        short = amount",
+   "desc": "AF-86 item 5: a resumed basket canary mints the full amount again (re-anchored in run A5 with its line start: AF-109's dry run has the same line, indented deeper)"
   },
   {
    "id": "AB10",
