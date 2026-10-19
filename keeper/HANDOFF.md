@@ -418,6 +418,57 @@ crank-source assertion follows item 3. Item 6's test was also run without the fi
    profile, not `ledger`.
 6. The B4 list's #6 (the recorded `url` in `docs/census-independent-2026-10-06.json` and its fixture) stands.
 
+## Run B6 (2026-10-19)
+
+Keeper fixes from Andrew's heavy pass round 3 ("R3") on `portal9/audit-final-1-keeper` (draft PR), from `c10cc6c6`;
+M confirmed on 2026-10-19: take every R3 recommendation. Commits prefixed `Keeper audit-final:`, each citing its AF row
+and R3; not pushed. Same rules as runs B to B5: keeper only, official Arc endpoints only, no RPC URL or key printed or on
+any command line, bond refresh stays **OFF**, no addresses invented (synthetic ones and `paid-node.example.com` in
+tests), Node 24. The root `SESSION_LOG.md` is untouched and `docs/portal9/SESSION_LOG.md` not recreated. The contract
+ABIs are **not** re-vendored here (run A5 changes the contracts in parallel; run B7 syncs them).
+
+| Row | Commit | Change |
+|---|---|---|
+| AF-113 (R3 High) | `9179ac26` | `deploy/Dockerfile` and `deploy/Dockerfile.railway` copy `scripts/rpc-env.ts`, which `probe.ts`, `finality-probe.ts` and `cutover-compare.ts` import (AF-26c): without it all three failed at import in the image, so the K2 cutover preflight could not run on Railway and the CI `image` job's `--help` loop failed. Every shipped script's import closure was checked: only `src/`, `node:` built-ins and the runtime dependencies (`viem`, `yaml`). New image test: `deploy/image-check.mts` runs inside a built image (imports every `scripts/` file, starts every operator command with `--help`); `deploy/image-test.sh` builds both Dockerfiles and runs it in each, or checks given image tags. The CI `image` job also builds `deploy/Dockerfile` and runs the test against both images (in place of the hardcoded loop). `npm test` checks the COPY lists' import closure and replays the check without Docker on a tree staged from each Dockerfile. |
+| AF-114 | `4ba6bf3a`, `96527d89` | `rpc.drpc.mainnet.arc.io` is retired (M, 2026-10-16). `OFFICIAL_ARC_RPC_HOSTS` and `p8-protocol-fees.ts` `OFFICIAL_RPCS` are `rpc.mainnet.arc.io` only, so the keeper (`config-invalid:rpcHosts`), `handoff-check` and every script on `rpc-env.ts` refuse the drpc host, and it is registered as a secret like any other URL. **The allowlist is `rpc.mainnet.arc.io`, `rpc.paidNodeHosts` and loopback IP literals.** `keeper.env.example` (`KEEPER_RPC_URLS=https://rpc.mainnet.arc.io`), the help of `probe`, `finality-probe` and `cutover-compare`, `rpc-env.ts`, `gk4-fork.ts`, `docs/GK-5_OPERATIONS.md` and steps 0 and 3.1 above follow. Measurement evidence and the run records above are left as recorded. |
+| AF-115 | `7bf1c8cb` | (a) The webhook host is pinned: exactly `api.telegram.org` (Telegram) or `discord.com` (Discord), default port, plus a loopback IP literal for tests (`WEBHOOK_HOSTS`); a look-alike (`discord.com.evil.example`) is refused at startup and by `handoff-check`, naming the rule, never the URL. (b) `deliverAlerts` keeps the distinct alerts refused since the last delivery (`alerts:delivery` `refusedKeys`), across passes: two with no delivery between them set `failingSince` (G-7), so a dead channel whose alerts arrive one at a time turns `/healthz` unhealthy; one poison message alone still does not. (c) R-SND-5: the value is normalised (trailing `# comment`, surrounding quotes, `0X`) before the 32-byte hex check; names also match `PRIVATE-KEY`, `PRIVKEY`, `SIGNER_KEY`, `DEPLOYER_PK`, `RECOVERY_PHRASE`. (d) The crank's module checks are `src/processes/crank-modules.ts` `checkCrankModules`, run by the crank and by `handoff-check` (every mode): `v3.yaml` in MONITOR without a ledger policy, or `p6p7.yaml` with params, fails the check as it fails the crank. (e) `registerUrlSecrets` registers each query value (`?apikey=K` registers K) and each path segment decoded and encoded; the webhook registers the Telegram bot token on its own; the crank catches a config refusal at start and prints only `keeper-crank refused to start: <scrubbed message>` (no stack); `KEEPER_RPC_CAPS` problems name the entry index and a host-shaped key only (a pasted URL was echoed lower-cased, past the scrub); `deliverAlerts` and `notifyDirect` scrub the body (round-2 L-3). |
+| AF-116 | `c9b7fd7f` | (a) `endpointIdentity` (scheme and host in lower case, no default port, unreserved `%`-escapes decoded, no trailing slash): an endpoint with the identity of an earlier one is **refused** as that endpoint spelled another way (as an exact duplicate always was), so one node cannot count twice for the two-endpoint settle rule or the gas price cross-check; `KEEPER_RPC_SEND_URLS` matches its read URL by identity. (b) `KEEPER_RPC_CAPS` is parsed whole or refused: one `=`, each cap exactly `name:n` (known name, whole number ≥ 1), a cap once per host, a host once. (c) `Store.open` refuses a gap in `schema_migrations` (versions must be 1..n; the count check let 1, 2, 4 skip 3); `readMigrations` refuses a `.sql` file off the numbering rule (`0021.sql`, `21.sql`, `021.SQL`). (d) `recordNoopBackoff` keeps the later `next_block` (an older no-op receipt cannot shorten a hold); `operations.json` refuses the zero address as a wallet; `KEEPER_KEYSTORES` entries are compared by resolved path (realpath) and by the address their JSON states (not decrypted). |
+| — | (this record) | This section. |
+
+**No new config keys or environment variables.** Changed: the official host list is `rpc.mainnet.arc.io` only
+(**deploy input:** if Railway's `KEEPER_RPC_URLS` lists `https://rpc.drpc.mainnet.arc.io`, remove it before the next
+start, or the keeper refuses to start; not checked from here); the webhook host is pinned; `KEEPER_RPC_CAPS`, `KEEPER_RPC_URLS` (same node twice),
+`KEEPER_KEYSTORES` (same file or address twice), a zero-address wallet and an off-rule migration file are refused where
+they were accepted. The `alerts:delivery` runtime record gains `refusedKeys`. New files: `deploy/image-check.mts`,
+`deploy/image-test.sh`, `src/processes/crank-modules.ts`. No new alert keys.
+
+**Tests (local; hosted CI still blocked, AF-28).** At `c9b7fd7f`, macOS, Node 24.21.0 (`/opt/homebrew/opt/node@24`),
+anvil 1.7.1: typecheck clean; `npm test` **728 tests, 727 pass, 0 fail, 1 skipped** (the real-snapshot import, as
+before), 88 s (run B5: 707, 706 pass); `npm run test:a6` 1/1 (282 s); `GK_CRASH_KILLS=100` SIGKILL store test 1/1
+(16 s); `docker compose --profile holders --profile ledger config` exit 0 (`env_file` pointed at an empty scratch file,
+as in run B5). New tests: `test/audit-final-b6.test.ts` (21). Older tests that used drpc as a second official endpoint
+use a loopback literal or the pinned paid node. **The image test was not run in Docker:** Docker Desktop was started
+but its daemon never answered on this Mac (runs B to B5 recorded the same), so neither image was built here. The same
+check ran in `npm test` on trees staged from each Dockerfile (passes; fails, naming the three commands, without
+`rpc-env.ts`). Run `keeper/deploy/image-test.sh` where Docker works, or let the CI `image` job run it.
+
+**Found, not fixed (for M).**
+1. `src/core/supervisor/environment.ts` keeps crank and holder keystore paths apart with `path.resolve`, not
+   `realpath`, so a symlink passes it. Not exploitable as a second lane: the wallet roles in `operations.json` bind
+   one address to one role and both processes refuse a keystore whose address has another role.
+2. Same class as AF-116 (d)'s first item: a skip-reason receipt (`module.ts` `receipt` → `planner.reschedule` →
+   `P9Store.schedule`) overwrites `p9_groups.next_block`; one from an older block (ROOM: `block + 1`) can shorten a
+   newer `EXECUTED` hold. Only the no-op backoff was in scope.
+3. Alert payloads are stored as raised (`raiseAlert`); only the log line and, since AF-115 (e), the webhook body are
+   scrubbed. `/status` lists alert keys only, so nothing is served, but the store file on the volume can hold a URL an
+   alert payload quoted.
+4. AF-116 (a) refuses a second spelling rather than dropping it silently, as exact duplicates always were: a
+   `KEEPER_RPC_URLS` that lists one node twice now stops the start (`config-invalid` path), it does not run on one.
+5. The keystore address comparison uses the `address` field of the keystore JSON; a keystore without one is compared
+   by path only until the crank or holder opens it (both refuse a second lane on one address then).
+6. A webhook on a loopback IP literal passes validation on any host, as the tests need; in production it fails every
+   delivery, which G-7 reports after `DELIVERY_FAILING_MS`.
+
 ## Potato checklist (2026-10-06h)
 
 > **Cutover from the old keeper: [`docs/CUTOVER_RUNBOOK.md`](docs/CUTOVER_RUNBOOK.md)** (2026-10-07). It starts
