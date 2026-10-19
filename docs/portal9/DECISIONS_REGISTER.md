@@ -1128,19 +1128,29 @@ M's rulings on the vault: the 2026-10-10 design decisions, G1–G3c, and E1–E2
   badge, and the buyer is protected by `minTokensOut`.
 
 #### DR-C-102 · J11 (DL26): a contract launcher names its creator of record
-**M (RULED 2026-10-17, J11; SPLIT and IDENTITY 2026-10-19; AF-101)** · REDEPLOY · ★
+**M (RULED 2026-10-17, J11; SPLIT and IDENTITY 2026-10-19; AF-101) · the dev team (the address key, 2026-10-19;
+AF-120; M may veto)** · REDEPLOY · ★
 - **Decision.** On plain `launch`, a contract launcher (`msg.sender.code.length != 0 || msg.sender != tx.origin`, a
-  constructor call included) of a WALLET launch makes `payout.wallet` the creator of record and the key of the predicted
-  token, escrow, locker and hook; a zero wallet or a SPLIT launch reverts `ContractLauncherWithoutWallet()` before
+  constructor call included) of a WALLET launch makes `payout.wallet` the creator of record ~~and the key of the
+  predicted token, escrow, locker and hook~~; a zero wallet or a SPLIT launch reverts `ContractLauncherWithoutWallet()` before
   anything moves; an IDENTITY launch (the directed-launch rule) keeps the launcher. The payer stays `msg.sender`. EOA
-  launchers and `launchWithPermit` (the signer) are unchanged. `tools/mine-hook-salt` resolves the creator the same way.
+  launchers and `launchWithPermit` (the signer) are unchanged. ~~`tools/mine-hook-salt` resolves the creator the same
+  way.~~ **Two roles (AF-120, run A5b):** the **address key** (`_predict`, the factories' deploy and predict calls,
+  the hook's init code; the views' first argument, `launcher`) is always the caller of `launch`, or the permit signer;
+  the **creator of record** (`CreatorRegistry.bind`, `Launched.creator`, every creator-keyed read) is as above. For an
+  EOA and on `launchWithPermit` the two are the same address, as before. `tools/mine-hook-salt` takes `--launcher`.
 - **Recorded.** `R3` J11; `audit/P9_AUDIT_FINAL_CHANGES.md` §4.10; spec v2.32 §0.24; session (am), 2026-10-19, `portal9/audit-final-1`; `test/integration/ArgusV6Integration.t.sol` (`test_AF101_…`, four tests: the registry's
-  creator of record, the launcher's claim not counted, a CTO approved past the launcher's daily claims).
+  creator of record, the launcher's claim not counted, a CTO approved past the launcher's daily claims); AF-120:
+  session (am-1), run A5b, `test_AF120_…` (four tests: a hijack of an EOA's and of a contract's launch lands elsewhere
+  and the victim's launch then succeeds; a migrator's addresses keyed on it with W the creator of record; EOA and
+  permit addresses by the R-FAC-2 formula), mutant P21f.
 - **Reason.** A contract launcher (a launchpad, a factory, a smart wallet driven by someone else) became the creator
   of record and could keep a launch CTO-proof, or be an inert one, while the person behind the launch had no claim.
-  **Risk noted (run A5):** the creator is no longer always the caller, so a third party can launch from a contract with
+  ~~**Risk noted (run A5):** the creator is no longer always the caller, so a third party can launch from a contract with
   someone's wallet as payout and the same salts, taking that wallet's predicted addresses (it pays the launch, and the
-  wallet is the payee); see the session (am) record.
+  wallet is the payee); see the session (am) record.~~ **Closed by AF-120:** that address hijack (an EOA's addresses
+  too, with the attacker's taxes, snipe list and opening buy, the victim's launch then reverting `TokenSaltUsed`) is
+  gone: naming a wallet makes it the creator of record, never the owner of its addresses.
 
 #### DR-C-103 · A rejected takeover application's fee goes to the router
 **M (RULED 2026-10-18; AF-102)** · REDEPLOY · ★
@@ -2872,7 +2882,7 @@ keeper fills or departs from.
 | DR-C-99 | contracts | Double-entry-point token in the vault: sweepable through its second address (accepted Info) | M✓B | DOC |  |
 | DR-C-100 | contracts | Rebase / reflection yield on a locked token is sweepable surplus (accepted) | M✓B | DOC |  |
 | DR-C-101 | contracts | J10 (DL25): the opening buy may cross the bond; latches on the next block's first public swap | M | REDEPLOY | ★ |
-| DR-C-102 | contracts | J11 (DL26): a contract launcher's creator of record is its WALLET payout wallet (SPLIT refused, IDENTITY unchanged) | M | REDEPLOY | ★ |
+| DR-C-102 | contracts | J11 (DL26): a contract launcher's creator of record is its WALLET payout wallet (SPLIT refused, IDENTITY unchanged); the addresses stay keyed on the launcher (AF-120) | M; the dev team (AF-120) | REDEPLOY | ★ |
 | DR-C-103 | contracts | A rejected takeover application's fee goes to the router | M | REDEPLOY | ★ |
 | DR-C-104 | contracts | Dust sells in second 0 can pay up to their whole gross (accepted) | M | DOC |  |
 | DR-C-105 | contracts | The Zap's amount error; the whitelist holds standard Uniswap v3 and Aero Lite pools only | M | REDEPLOY / SAFE |  |
