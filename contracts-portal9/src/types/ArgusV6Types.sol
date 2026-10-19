@@ -96,7 +96,7 @@ struct DevLock {
 struct LaunchParams {
     string name; // <= 64 bytes (§5 step 3)
     string symbol; // <= 16 bytes, != any admitted quote's symbol (§5 step 3)
-    bytes32 tokenSalt; // token CREATE2: keccak(portal, launcher, tokenSalt) (R-FAC-2; the launcher, AF-120)
+    bytes32 tokenSalt; // token CREATE2: keccak(portal, creator, tokenSalt) (R-FAC-2)
     bytes32 hookSalt; // mined for permission bits 0x28EC, incl. BEFORE_DONATE (R-HOOK-1 v2.24, R-FAC-2)
     bytes32 partsSalt; // escrow/locker CREATE2 (R-FAC-2, v2.5)
     uint16 buyTaxBps; // [100, 1,000] (R-HOOK-2, R-HOOK-2b)
@@ -124,7 +124,7 @@ struct LaunchParams {
 ///        `signer`, spender the Portal, `deadline = p.deadline`, permitted `p.maxSeedQuote + p.openingBuyQuote` of the
 ///        quote (and `p.maxLaunchFee` of USDC), witness `ArgusV6LaunchWitness(bytes32 launchDigest)`.
 struct PermitData {
-    address signer; // the creator of record (R-CR-1b) and the address key (AF-120); never the relayer
+    address signer; // the creator of record (R-CR-1b); never the relayer
     uint256 nonce; // Permit2's unordered nonce (non-USDC quotes only)
     bytes signature; // EIP-3009 or Permit2 signature by `signer`
 }
