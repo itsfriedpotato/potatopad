@@ -2444,8 +2444,9 @@ keeper fills or departs from.
   §0.21 item 4, §8.4c.
 - **Update (P9 audit final changes, session (al), 2026-10-16; AF-75; M's I11 ruling of 2026-10-08, as `R2 J1` restates it):** "Closed: the
   Etherscan team takes over verification after a one-time handover of the contracts; it scales." The team submits the
-  inputs by hand once (runbook §5); after that handover the Etherscan team verifies. **C21** (the round-1 review's
-  verification item, which appears nowhere else in this repo) is **closed** by this ruling. Sourcify was dropped from
+  inputs by hand once (runbook §5); after that handover the Etherscan team verifies. **C21** ~~(the round-1 review's
+  verification item, which appears nowhere else in this repo)~~ is **closed** by this ruling. **AF-106 (`R3`, run A5,
+  2026-10-19):** C21 is item 21 of the spec v2.8 review (2026-10-02), "Verification: the requirements are not written", closed 2026-10-08 with the Etherscan handover ruling. Sourcify was dropped from
   spec §10 step 5 in v2.29.
 
 #### DR-OPS-14 · X and GitHub at launch; other providers later (DEC-5)

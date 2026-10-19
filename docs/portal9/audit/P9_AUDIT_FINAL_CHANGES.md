@@ -253,7 +253,7 @@ complete table, as `R2 J1` restates it:
 
 Notes:
 
-- **C21** appears nowhere in this repo. It is a round-1 review item. AF-75 closes it by name and quotes `R2`'s wording.
+- **C21** ~~appears nowhere in this repo. It is a round-1 review item.~~ is item 21 of the spec v2.8 review (2026-10-02), "Verification: the requirements are not written", closed 2026-10-08 with the Etherscan handover ruling (AF-106, `R3`). AF-75 closes it by name and quotes `R2`'s wording.
 - **S2–S4 and K3** have "no text anywhere (M to supply)" (spec v2.30 §0.22 C8). This file takes `R2 J5` and `R2 J6`
   as their content, and S1 is "the three off-chain monitors" (§0.22 C8).
 
@@ -375,7 +375,7 @@ Nothing to do.
 | AF-72 | **R-CR-1b** states the accepted risk: a hacked launcher asks the team, and the Safe moves the payee with `recoverLeg` (already in §0.21 item 3 and DR-C-61; check the requirement's own text). | spec v2.31 R-CR-1b | RULED → **DONE (`c54676f7`)** |
 | AF-73 | **I-15 and §15 restated.** They say swaps under about 542,500 gas never latch; in the code they latch whenever the shared price is fresh → the latch condition (any swap latches while the shared price is fresh; otherwise only a read-capable swap of about 542,500 gas or more) and the accepted lag with refresh off (11.4% of swaps read-capable; 35 s median gap on an active pool, 266 s in the worst tenth; latching on the next read-capable swap, including every Argus-site trade). | spec v2.31 I-15, §15, R-MCAP-7 | RULED → **DONE (`c54676f7`)** |
 | AF-74 | **I8:** `correctDexFactoryKind` recorded as option E; "unused" is not checked on chain; accepted. | register (new DR-C), spec §0.23 | RULED → **DONE (`a5c81a89`)**: DR-C-96 |
-| AF-75 | **I11 verification:** DR-OPS-13 records that the Etherscan team takes over verification after a one-time handover; close C21 (the round-1 item, quoted from `R2`); drop Sourcify from §10 step 5. | register DR-OPS-13, spec §10 | RULED → **DONE (`a5c81a89`)**: DR-OPS-13; Sourcify was already dropped from §10 step 5 in v2.29 |
+| AF-75 | **I11 verification:** DR-OPS-13 records that the Etherscan team takes over verification after a one-time handover; close C21 ~~(the round-1 item, quoted from `R2`)~~ (item 21 of the spec v2.8 review (2026-10-02), "Verification: the requirements are not written", closed 2026-10-08 with the Etherscan handover ruling; AF-106); drop Sourcify from §10 step 5. | register DR-OPS-13, spec §10 | RULED → **DONE (`a5c81a89`)**: DR-OPS-13; Sourcify was already dropped from §10 step 5 in v2.29 |
 | AF-76 | **I11 takeovers:** spec R-CTO-3 and §3 say identity launches cannot be taken over. | spec v2.31 | RULED → **Already at HEAD: no change** (spec v2.29 R-CTO-3 and §3, Delta D1 I11, already say identity launches cannot be taken over) |
 | AF-77 | **I11 forfeits:** recorded as an open reporting item: "Fix later: the DefiLlama adapter labels forfeits as dividends; on chain they go to the platform." DR-S-24 updated. | register DR-S-24, spec §15 | RULED → **DONE (`c54676f7`, `a5c81a89`)** |
 | AF-78 | **§0.22 I8c** is called both MOOT (line 761) and "Still OPEN (M)" (line 773) → MOOT (M, 2026-10-12; DR-C-87), and the OPEN clause is struck. | spec v2.31 | RULED → **DONE (`c54676f7`)** |
