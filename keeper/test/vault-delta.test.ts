@@ -95,3 +95,11 @@ test('Portal Launched (AF-121, contracts 45f3f996): the dev-lock-era fields plus
     const d = decodeEventLog({ abi: abis.Portal, topics: encodeEventTopics({ abi: [e], eventName: 'Launched', args }) as [Hex, ...Hex[]], data, strict: true });
     assert.deepEqual(d.args, args);
 });
+
+test('ContractLauncherWithoutWallet (AF-101) is named in a revert; BundleCrossedTheBond (AF-100) is gone from every line ABI', () => {
+    const data = encodeErrorResult({ abi: abis.Portal, errorName: 'ContractLauncherWithoutWallet' });
+    assert.equal(data, toFunctionSelector('ContractLauncherWithoutWallet()'));
+    assert.equal(revertName(data), 'ContractLauncherWithoutWallet()');
+    assert.equal(revertName(toFunctionSelector('BundleCrossedTheBond()')), undefined);
+    for (const abi of Object.values(abis)) assert.ok(!abi.some(i => i.type === 'error' && i.name === 'BundleCrossedTheBond'));
+});
