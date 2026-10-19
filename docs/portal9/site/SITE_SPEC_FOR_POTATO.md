@@ -109,7 +109,8 @@ entry DR-C-95 at that commit; the vesting branch's own records of the ruling are
 - **`Launched`** carries `uint16[4] alloc`, and since run A5c (AF-121; spec v2.32 R-POR-9) it ends with **`address
   launcher`**, last and **unindexed** (`token`, `creator`, `quote` hold the three indexed slots). Its topic0 is
   **`0x9ad211c1348d630e40d203775284d9a4f7fb8a8fd5afc7395c3525bbcd210c73`**, its data **20 words** (`uint16[4]` inline),
-  the first 19 at the offsets they had before (`45f3f996:contracts-portal9/src/interfaces/IArgusV6Portal.sol:98-119`;
+  the first 19 at the offsets they had before; what the site shows from `launcher` and `creator`: §1.9
+  (`45f3f996:contracts-portal9/src/interfaces/IArgusV6Portal.sol:98-119`;
   recomputed in run C6 with `cast sig-event` from `contracts-portal9/out` at `45f3f996`, §5). It was
   `0xbeab4017325c44f2a1b045bfaae7f7b9beb9852acc7ebbe0a1620cb79dc24a4c` from the lane removal until AF-121
   (`LANE_REMOVAL.md` §6), and an index keyed on that value sees no Portal 9 launch. `OpeningBuy` is unchanged: `0xb695ac4a…8b69` (recomputed, run C6).
@@ -386,6 +387,40 @@ because a vault refusal bubbles up through the launch (Appendix A, "Where the re
   lane removal deleted two executor events, and the vault adds three. **Regenerate the event catalogue from the new
   ABIs** (DR-S-06, §3.5). Do not carry over the count "106".
 
+### 1.9 `Launched` names who launched (AF-121; spec v2.32 R-POR-9, R-CR-1b; register DR-C-106)
+
+Since J11 (§2.1 "Creator of record and address key") a contract's WALLET launch makes its `payout.wallet` the creator
+of record, and a contract can name **any** address there: a victim, or a famous address that never launched. So
+`Launched` now carries both roles (`45f3f996:contracts-portal9/src/interfaces/IArgusV6Portal.sol:98-119`; emitted by
+`ArgusV6LaunchMath.emitLaunched` with `c.creator` and `c.launcher`, `45f3f996:contracts-portal9/src/ArgusV6Portal.sol:591-594`):
+- **`launcher`** (the 20th field, last, unindexed): who launched, the address key: `msg.sender` on `launch`, the
+  signer on `launchWithPermit`. **The site shows it as "Launched by".** It is the only field that proves who launched.
+- **`creator`** (indexed, topic2): the **creator of record** (R-CR-1b): the launcher, or a contract's WALLET-launch
+  `payout.wallet`. It decides whose claims count as activity, and nothing else (it never receives fees). **The site
+  shows it as "Creator of record"**, never as "launched by", "deployer" or "created by".
+- `launcher == creator` on every EOA launch, every `launchWithPermit` and every IDENTITY launch; they differ only when
+  a contract sent `launch` with a WALLET payout naming another address.
+
+**Where each one is used.**
+- **"Launched by"** (the token page header, the launches list, the launch receipt panel): `Launched.launcher`, read
+  from the indexed event by its data offset (word 19, after `launchFee`). Never infer it from `tx.from` (wrong for a
+  contract driven by an EOA, and for a relayed permit launch; DR-C-106 "Alternatives").
+- **The creator pages and every CreatorRegistry view** (a creator's profile, "launches by this creator", the claim and
+  activity panels, the CTO activity rules, `creatorOfRecord` reads): the **creator of record**, i.e. the indexed
+  `Launched.creator` at launch and the registry's live value after (the creator of record follows `recoverLeg`, an
+  approved payout request, a CTO and an identity reassign, R-CR-1b). An index query "launches by creator X" filters
+  on topic2 = X.
+- **A launcher's own history** ("launched by this address"), if the site offers one, filters the indexed launches on
+  `launcher`; it is a separate list from the creator page.
+
+**When the two differ, the site shows both, and says so.** On the token page and in any list row: "Launched by
+{launcher}" and, on its own line, "Creator of record: {creator}", with a marker on the creator line; draft (OPEN:
+Potato): "Named as creator of record by the launcher, a contract. This does not show that {creator} launched this
+token." On the creator page of `{creator}`, such a launch is listed with the same marker and "Launched by {launcher}",
+so an address named by someone else is never presented as having launched it. When they are equal, one line is
+enough: "Launched by {launcher} (creator of record)". A name, avatar or verified badge attached to the creator is
+never carried over to "Launched by".
+
 ## 2. The UI M ruled (E19; register DR-S-30)
 
 E19 (spec §0.22 A; design §E row 19) has four parts: (a) the launch form, (b) the token page badge, (c) the
@@ -412,7 +447,7 @@ A5b the Portal separates two roles (`45f3f996:contracts-portal9/src/ArgusV6Porta
   deploys `:416-419`) and `hookInitCodeHash(launcher, …)` (`:641-655`). It is **always the caller of `launch`**
   (`msg.sender`, an EOA or a contract, whatever its payout) **or the signer of `launchWithPermit`** (`:199`,
   `:211`), **never the payout wallet** and never the relayer.
-- **The creator of record** is what `CreatorRegistry.bind` (`:246-248`) and `Launched.creator` record (spec v2.32 R-POR-9). It is
+- **The creator of record** is what `CreatorRegistry.bind` (`:246-248`) and `Launched.creator` record (§1.9). It is
   the address key, except for a contract's WALLET launch through `launch`, where it is `payout.wallet` (`:193-196`).
 
 | Who sends what | Address key (every prediction) | Creator of record |
@@ -1379,6 +1414,9 @@ Token page and vault:
 - [ ] "Lock tokens" warns, for any token but a Portal 9 launch token, that the Safe can sweep the locked amount of a
   double-entry-point token, and that rebase or reflection yield is surplus only the Safe can sweep; a launch
   token is detected with `Portal.isPortal9Launch(token)` (§2.4; AF-62, AF-63, AF-86 (`P9_AUDIT_FINAL_CHANGES.md` §4.9)).
+- [ ] "Launched by" = `Launched.launcher` (never `tx.from`, never `creator`); "Creator of record" = `Launched.creator`
+  / the registry; the creator pages and CreatorRegistry views use the creator of record; a launch whose two differ
+  shows both, the creator line marked as named by the launcher (§1.9; AF-121).
 - [ ] "Apply for takeover" hidden while `identityKeyOf(token) != 0` (§1.6, §2.5).
 - [ ] Before an applicant pays: the fee (250 USDC) is kept on a rejection and refunded on expiry or cancellation; the
   deposit is always returned on a rejection; refunds are withdrawn, not pushed (§2.5; AF-119 (c)).
@@ -1578,6 +1616,8 @@ something the port must **not** inherit.
 | X15 | No address variable for the vault | The vault is a line contract the site calls (§1.3, §5) | `ark-web/DEPLOYING.md:171-199` |
 | X16 | An **always-shown** trade line: "A trader pays exactly the configured tax, 1–10% per leg, in the quote asset, plus only the documented 3-second anti-snipe surcharge. **No base or pool fee.**" (`when: "always"`). Fixing X9 alone leaves this line contradicting D-1 on the same panel | With Uniswap's protocol fee on (D-1, §4) a trade may also pay up to 0.1% per direction to the fee controller, taken in the launch token on a sell. **Fix:** the line defers to D-1, e.g. "…plus only the documented 3-second anti-snipe surcharge. Argus charges no base or pool fee; Uniswap's protocol fee, which Argus does not control, may apply (see the disclosure)" (draft; D-1's facts are final). Related, lower risk (Argus's own fees): `ark-web/integrations/defillama/portal9Fees.ts:14`, `ark-web/integrations/defillama/upstream/dimension-adapters/fees/arguspad/index.ts:649` (R2-S-3) | `ark-web/lib/portal9TradeCopy.ts:11-12` |
 | X17 | The token page's "Launch transactions" panel shows "Opening buy recipient" and "**Opening tokens out**" = `OpeningBuy.tokensOut`, i.e. the full output as received by the recipient | With a dev lock, `tokensOut` is the **full** output and the locked part went to the vault (`src/interfaces/IArgusV6Portal.sol:112-115`; `src/ArgusV6Portal.sol:504-506`). **Fix:** show "tokens out (total)", "locked in the vault: `Locked.amount` (lock #id)" and "received liquid by the recipient: `tokensOut − Locked.amount`" (§1.2, §2.1 "After inclusion") (R2-S-4). **The data must be indexed first (RA-S-1):** the panel's `companion.record.opening` comes from the launch companion indexer, which decodes only the Portal's launch events and skips every receipt log whose address is not the Portal, so `Locked` is never seen. The companion must also take, from the same launch receipt, the log with address = the vault (`.line.VestingVault`), topic0 = `Locked` (`0x0f3475a9…`, §1.3), topic2 = the launched token and `depositor` = the Portal (§2.2 steps 1-5), and store its `id` and `amount` with the opening buy | `ark-web/app/portal9/token/[address]/page.tsx:269-271`; the companion indexer `ark-web/lib/portal9LaunchCompanions.ts:9-12` (`PORTAL_LAUNCH_EVENTS`), `:93-94` (the Portal-only log filter) |
+| X18 | Decodes `Launched` with 19 fields (no `launcher`) and shows the indexed `creator` as the launch's creator ("Creator {row.creator}" in the launches list) | `Launched` has 20 data words since AF-121, `launcher` last; "Launched by" is `launcher`, `creator` is the creator of record only, and a launch whose two differ shows both (§1.1, §1.9) | `ark-web/lib/portal9Indexer.ts:6`, `:37`, `:48`; `ark-web/lib/portal9EventCatalog.ts:61`; `ark-web/lib/portal9LaunchCompanions.ts:7`; `ark-web/app/portal9/launches/page.tsx:42` |
+| X19 | The hook-salt miner's input is named `creator` ("the wallet that will send `launch()`") | It is the **address key**: the sender of `launch` or the permit signer, never the payout wallet (§2.1; AF-120); `tools/mine-hook-salt --launcher` | `ark-web/lib/hookSalt/hook-salt-miner.mjs:219` |
 
 Not a contradiction, but noted: #144's launch gas ceiling `min(15,000,000, block gas limit / 2)`
 (`ark-web/lib/portal9Execution.ts:8-14`) still covers the dev-lock launch (≤ 13,277,446; spec §0.22 C).
