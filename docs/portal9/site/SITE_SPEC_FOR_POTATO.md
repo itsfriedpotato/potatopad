@@ -405,26 +405,46 @@ beneficiary's locks and Release, and (d) "lock tokens" for any token. §2.5 adds
 | **Beneficiary** | `openingBuyRecipient` | Pre-filled with the connected wallet and editable before signing (E3). There is no separate field: it is the opening-buy recipient, which then gets the liquid part and is the lock's beneficiary (§1.2). Refuse a reserved address before signing (spec §8.1 "Refuse reserved payees"; `Portal.isReserved(token, addr)`; error `ReservedAddress`) |
 | **"Fixed forever" warning** | — | Shown next to the beneficiary and acknowledged before signing (E4; spec §15 "Fixed beneficiary"). It must say: the beneficiary can never be changed, by anyone, Argus included; if that wallet's keys are lost, the locked tokens can never be released to anyone. Final wording: **OPEN (Potato; M if it counts as a disclosure)** |
 
-**Creator of record** (J11, AF-119 (b); spec v2.32 R-CR-1b). Who the Portal records as the creator decides the
-token's, escrow's and locker's CREATE2 addresses (`_predict(p, creator)`: `predictToken(creator, …)`,
-`predictEscrow(creator, …)`, `predictLocker(creator, …)`, `e1fac943:src/ArgusV6Portal.sol:304-309`) and the
-CreatorRegistry's `bind` (`:232-233`).
-- **An EOA sending `launch`:** unchanged, the creator is `msg.sender`.
-- **`launchWithPermit`:** unchanged, the creator is the signer (an ERC-1271 wallet included).
-- **A contract sending `launch`** (a smart wallet, a Safe, an EIP-7702 wallet, or a migrator contract): the
-  **creator-fee recipient is mandatory** and **becomes the creator of record**, not the calling wallet. The form tells
-  the two apart before the preflight: the sending wallet has code (`eth_getCode` non-empty at the latest block; an
-  EIP-7702 wallet's code is its delegation designator, `0xef0100` followed by an address, and counts as code). For
-  such a wallet on `launch`, the form **requires** the creator-fee recipient (no default from the wallet that would
-  hide the rule; refuse before signing when it is empty, zero or reserved, `isReserved`), and labels it as the
-  launch's creator of record: draft: "Launching from a contract wallet: this address becomes the launch's creator and
-  receives the creator fees." The field's name in `LaunchParams` and the error for a missing one come with A5's build
-  (run C6).
-- **Every prediction uses the creator of record of the call actually sent**: the preflight's `predictToken` and the
-  escrow and locker predictions (§3.1 item 1), the hook salt mined against them, and the token the simulation must
-  return (§3.1 item 5). For a contract wallet on `launch` that is the creator-fee recipient, never the wallet. The
-  `minTokensOut` quote's simulation of `launch(p)` ("Live preview" item 3 below) is a `launch` from the creator too, so for a contract
-  wallet it must carry the same recipient, or it predicts other addresses than the send.
+**Creator of record and address key** (J11, AF-119 (b); AF-101, AF-120; spec v2.32 R-CR-1b, R-POR-10). Since run
+A5b the Portal separates two roles (`45f3f996:contracts-portal9/src/ArgusV6Portal.sol:129-132`):
+- **The address key** decides the token's, escrow's, locker's and hook's CREATE2 addresses: `_predict(p, launcher)`,
+  i.e. `predictToken(launcher, …)`, `predictEscrow(launcher, …)`, `predictLocker(launcher, …)` (`:319-326`; the
+  deploys `:416-419`) and `hookInitCodeHash(launcher, …)` (`:641-655`). It is **always the caller of `launch`**
+  (`msg.sender`, an EOA or a contract, whatever its payout) **or the signer of `launchWithPermit`** (`:199`,
+  `:211`), **never the payout wallet** and never the relayer.
+- **The creator of record** is what `CreatorRegistry.bind` (`:246-248`) and `Launched.creator` record (spec v2.32 R-POR-9). It is
+  the address key, except for a contract's WALLET launch through `launch`, where it is `payout.wallet` (`:193-196`).
+
+| Who sends what | Address key (every prediction) | Creator of record |
+|---|---|---|
+| An EOA sends `launch` | the EOA | the EOA |
+| `launchWithPermit` (any sender) | the signer (an ERC-1271 wallet included) | the signer |
+| A contract sends `launch`, WALLET payout | **the contract** | `payout.wallet` (zero refused, `ContractLauncherWithoutWallet`) |
+| A contract sends `launch`, SPLIT payout | — | refused, `ContractLauncherWithoutWallet` (no single wallet) |
+| A contract sends `launch`, IDENTITY payout | the contract | the contract (the directed-launch rule) |
+
+"A contract" is `msg.sender` with code or `msg.sender != tx.origin` (`:193`): a smart wallet, a Safe, an EIP-7702
+wallet, a migrator, or a call from a constructor.
+- **The form.** It tells the cases apart before the preflight: the sending wallet has code (`eth_getCode` non-empty
+  at the latest block; an EIP-7702 wallet's code is its delegation designator, `0xef0100` followed by an address, and
+  counts as code). For such a wallet on `launch`:
+  - WALLET payout: the payout wallet (`payout.wallet`, `PayoutConfig.wallet`) is **required** (no default from the
+    sending wallet that would hide the rule; refuse before signing when it is empty, zero or reserved, `isReserved`),
+    and labelled as the launch's creator of record: draft: "Launching from a contract wallet: this address becomes
+    the launch's creator of record and receives the creator fees. The token's address still comes from your wallet.";
+  - SPLIT payout: **not offered**; the form says why (Appendix A.1's message for `ContractLauncherWithoutWallet`);
+  - IDENTITY payout: unchanged.
+- **Every prediction uses the address key of the call actually sent** (AF-120): the preflight's `predictToken`, the
+  escrow and locker predictions and `hookInitCodeHash` (§3.1 item 1), the hook salt mined against them
+  (`tools/mine-hook-salt --launcher <address key>`; it refuses the payout-wallet flags, AF-120), and the token the
+  simulation must return (§3.1 item 5). **Never the payout wallet**, even for a contract whose payout wallet is its
+  creator of record, and never the creator of record when the two differ. Example: a Safe `S` sends `launch` with a
+  WALLET payout naming `W`: the token is `predictToken(S, tokenSalt, name, symbol)`, the escrow
+  `predictEscrow(S, partsSalt)`, the creator of record `W`. Another contract naming the same `W` with the same salts
+  gets other addresses, so nobody can take `S`'s announced addresses by naming its wallet. On `launchWithPermit` the
+  key is the signer, whichever wallet sends.
+- The `minTokensOut` quote's simulation ("Live preview" item 3 below) runs from the same address key as the send, so
+  it builds the same token, pool and hook (§3.1 item 5, "the same entry point").
 
 **Live preview** (E19: "from `checkSchedule` / `vestedAt`").
 1. On every change, `eth_call` **`vault.checkSchedule(firstUnlockAfter, interval, count)`**. A revert is decoded to its
@@ -658,10 +678,11 @@ the port must do:
    - wiring;
    - `launchesPaused` (§1.8);
    - a fresh `previewTerms` (new selector);
-   - `predictToken`, `isReserved` (snipes, payees, recipient). The creator passed to `predictToken` (and to the
-     escrow and locker predictions) is the creator of record (§2.1 "Creator of record"; J11, AF-119 (b)): the signer
-     on `launchWithPermit`, `msg.sender` for an EOA on `launch`, and the mandatory creator-fee recipient for a
-     contract on `launch`;
+   - `predictToken`, `isReserved` (snipes, payees, recipient). The first argument of `predictToken` (and of
+     `predictEscrow`, `predictLocker` and `hookInitCodeHash`) is the **address key** (§2.1 "Creator of record and
+     address key"; AF-120, spec v2.32 R-POR-10): the signer on `launchWithPermit`, and `msg.sender` on `launch`, an
+     EOA or a contract alike. It is **never the payout wallet**, even when a contract's payout wallet is the creator
+     of record;
    - the quote-symbol check;
    - for IDENTITY payouts, `isProvider` and **`migratedTo(key)`**. A launch on a migrated-away key reverts at step 9
      after ~10.3M gas (spec §8.1, §15).
@@ -737,7 +758,7 @@ the port must do:
 5. **The estimate after the typed-data signature** (DR-S-16). A pre-signature estimate cannot reach step 9.
    - Simulate the **signed** `launchWithPermit` from the sending wallet, under `min(15,000,000, block gas limit / 2)`.
    - The simulation must return the predicted token (`[SITE] ark-web/lib/portal9Execution.ts:8-44`), predicted for
-     the creator of record (item 1; J11).
+     the address key (item 1; AF-120): the signer here, the sending wallet for a `launch`.
    - Every figure shown is an estimate (spec §8.1).
 
 ### 3.2 The getLogs split (Appendix B.2; reading of SITE-30/31, OPEN: M)
@@ -1337,10 +1358,12 @@ Launch form:
   there is an opening buy (`openingBuyQuote > 0`); with no opening buy it is 0 and unused (`ArgusV6Portal.sol:498`).
   The quote from `eth_simulateV1` (the approvals, then the plain `launch(p)` with `minTokensOut = 0`, reading
   `OpeningBuy.tokensOut`), never a plain `eth_call` (§2.1 item 3; AF-36, AF-86 (`P9_AUDIT_FINAL_CHANGES.md` §4.9)).
-- [ ] A contract wallet (code at its address, an EIP-7702 delegation included) sending `launch` must give the
-  creator-fee recipient, which is the creator of record; the token, escrow and locker predictions, and the token the
-  simulation must return, use that recipient; EOAs on `launch` and `launchWithPermit` (the signer) unchanged (§2.1
-  "Creator of record", §3.1; J11, AF-119 (b)).
+- [ ] A contract wallet (code at its address, an EIP-7702 delegation included) sending `launch` with a WALLET payout
+  must give `payout.wallet`, which is the creator of record; SPLIT is not offered to it; IDENTITY unchanged (§2.1;
+  J11, AF-119 (b), AF-101).
+- [ ] Every address prediction (`predictToken`, `predictEscrow`, `predictLocker`, `hookInitCodeHash`, the mined hook
+  salt, the token the simulation must return) uses the **address key**: the caller of `launch` or the permit signer,
+  **never the payout wallet** (§2.1 "Creator of record and address key", §3.1 items 1 and 5; AF-120).
 
 Token page and vault:
 - [ ] "Dev supply locked" badge from the launch receipt's `Locked` (depositor = Portal) + `getLock` / `releasable` /
@@ -1528,7 +1551,7 @@ addresses of A5's build are synced in run C6.
 | AF-117 | The spec source is v2.32 (run A5, `portal9/audit-final-1`; run C6 checks its file name). J3 restated with refresh off (`P9_AUDIT_FINAL_CHANGES.md` AF-73): any swap latches while the shared price is fresh, otherwise only a read-capable swap of about 542,500 gas or more; 11.4% of swaps read-capable; median gap 35 s on an active pool, 266 s in the worst tenth; the badge latches on the next read-capable swap, every Argus-site trade included. The withdrawn rule "under 542,500 gas skips the read" is removed | §0 (truth rule, named values), §1.7, §6.2 O3 |
 | AF-118 | dRPC retired (M, 2026-10-16): no dRPC endpoint anywhere; the RPC allowlist is `rpc.mainnet.arc.io` plus the pinned paid-node host; the DR-S-02 second endpoint is the paid node | §5 "Endpoints", §6.1, §6.2 O13 |
 | AF-119 (a) | J10: the opening buy may cross the bond; no site cap or warning at the bond. Run C5's "may show as bonded from its first block" is withdrawn in run C6 (item 2): the badge never latches inside the launch block; the next block's first public-class swap latches it (R-HOOK-7, DR-C-101) | §1.2, §2.1 item 3, §1.7 |
-| AF-119 (b) | J11: a contract launching through `launch` (smart wallet, Safe, EIP-7702 wallet, migrator) must name the creator-fee recipient, which becomes the creator of record; the form requires it for those wallets; the token, escrow and locker predictions use it as the creator; EOAs and `launchWithPermit` unchanged | §2.1 "Creator of record", §3.1 items 1 and 5 |
+| AF-119 (b) | J11: a contract launching through `launch` (smart wallet, Safe, EIP-7702 wallet, migrator) must name the creator-fee recipient, which becomes the creator of record; the form requires it for those wallets. Run C5's "the token, escrow and locker predictions use it as the creator" is withdrawn in run C6 (item 3; AF-120): every prediction uses the address key, the caller or the permit signer, never the payout wallet; EOAs and `launchWithPermit` unchanged | §2.1 "Creator of record", §3.1 items 1 and 5 |
 | AF-119 (c) | The takeover fee: 250 USDC kept when the team rejects, refunded on expiry or cancellation; the deposit always returned on a rejection; the applicant told before paying, and refund text to match | §2.5, §6.1 |
 
 ## 7. Where PR #144 contradicts the current spec (listed, not fixed)
