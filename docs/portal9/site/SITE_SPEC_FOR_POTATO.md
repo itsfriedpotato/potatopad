@@ -269,7 +269,8 @@ permanent sink (R-VV-10).
 `.line.VestingVault`, where the deploy script also reads it (`59143672:contracts-portal9/script/Portal9DeployBase.sol:1292`; it was `:1247` at
 `dfbe2b19`). The committed `docs/portal9/deploy/portal9-predicted-addresses.anvil.json` was regenerated (`91e262cc`): at
 `59143672` it names `VestingVault` (lines 19, 40) and no `lockVault`. It is the local rehearsal's; the production
-address comes from the mainnet manifest, which exists only after deploy (§5; R2-S-11).
+address comes from the mainnet manifest, which exists only after deploy (§5; R2-S-11). Of the line, only the vault's
+predicted address is unchanged by the final builds (deploy-scripts report §12, run C6; §5).
 
 ### 1.4 Selectors
 
@@ -1243,6 +1244,29 @@ on the read: a fee can be set at any time.
   `portal9/vesting-vault`: the HookFactory's predicted address moved). It serves the local rehearsal only.
 - **Production addresses** come from the mainnet manifest, which exists only after deploy. That is what remains.
 
+**The build changed after the regeneration (run C6, 2026-10-19; the deploy-scripts report
+`docs/portal9/PORTAL9_DEPLOY_SCRIPTS_REPORT.md` §10-§12 on `portal9/audit-final-1`, read at `45f3f996`).** Runs A5
+(AF-100…AF-103), A5b (AF-120) and A5c (AF-121, AF-122) changed the Portal, LaunchMath, the TakeoverDesk, the Zap,
+the factories' parameter names and the comments of `ArgusV6Types.sol`; with `bytecode_hash = "ipfs"` that moves the
+metadata, and so the CREATE2 address, of every contract importing them. Report §12's predictions (the **rehearsal**
+config, its Safe `0xa9bf…95c5`; `tools/portal9-deploy predict`, run A5c) move **every contract but the
+VestingVault**, whose address is unchanged (it imports neither file). So:
+- **No address in this spec is a production value**, and this spec quotes none of report §10-§12's rehearsal
+  predictions: they are keyed on the rehearsal Safe and are not the mainnet's. The committed `.anvil` set (above, and
+  §1.3 "Address") predates all three builds (report §10, "Not regenerated in run A5"); the next full rehearsal
+  (run A6) regenerates it. It is still the local rehearsal's only.
+- **Production addresses stay "filled at deploy"**: every `.line.<Name>` and `.portal.address` from the mainnet
+  manifest, checked as below. The one production value report §12 gives is **LaunchMath**'s,
+  **`0x50B1E69522704f0cec1b0Bf3f41D0e9a9DF1E916`** (the production salt and deployer, run A5c's build; run A5 had
+  `0xf7051538…4497` and run A5b `0x4D6BdAcC…96b9`, both superseded). It is a prediction from the build at
+  `45f3f996`: it holds only if that is the deployed build, and the manifest's `.line.LaunchMath` remains the
+  source; a manifest value that differs from it means another build was deployed, which the code-hash and wiring
+  checks below must then confirm.
+- **Code hashes.** None changes this spec's rule: the Portal's code hash is recorded from the chain after the deploy
+  checker passes (it carries constructor immutables and moved with every build, so no value is given here); the
+  checker pins the vault's runtime code against a local build (DEPLOY-16), and the VestingVault's bytecode is
+  unchanged by runs A5-A5c (its predicted address did not move).
+
 **Addresses.**
 - Take each one from the manifest, `.line.<Name>`, with the names of `deploy.order`
   (`59143672:docs/portal9/deploy/portal9-deploy-config.json:808-827`): LineControl, QuoteRegistry, FeeRouter,
@@ -1387,7 +1411,10 @@ Contracts and ABIs:
   shown nowhere (§1.5, Appendix A.1).
 - [ ] The event catalogue regenerated: executor `Locked`/`LockDeferred` out, vault events and
   `DexFactoryKindCorrected` in; DR-S-06's count recomputed (§1.8, §3.5).
-- [ ] Every address from `.line.<Name>` of the mainnet manifest, `VestingVault` and `LaunchMath` included (§5).
+- [ ] Every address from `.line.<Name>` of the mainnet manifest, `VestingVault` and `LaunchMath` included (§5); no
+  rehearsal prediction (deploy-scripts report §10-§12) used as a production address; LaunchMath's predicted production
+  address for the build at `45f3f996` is `0x50B1E69522704f0cec1b0Bf3f41D0e9a9DF1E916`, the manifest's value rules
+  (§5; run C6).
 - [ ] The Portal pinned by the manifest's `.portal.address` plus its code hash (recorded from the chain after the
   checker passes), checked at startup and on every config reload; the site refuses to start on a mismatch, and an
   environment address that differs is refused; the browser gets the address only from the checked source, and a
