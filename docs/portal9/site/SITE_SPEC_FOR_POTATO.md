@@ -29,7 +29,7 @@
   every R3 recommendation): AF-117, the spec source bound to v2.32 (run A5, `portal9/audit-final-1`) and J3's restated
   latch rule (§0, §1.7); AF-118, dRPC retired (M, 2026-10-16): the RPC allowlist is `rpc.mainnet.arc.io` plus the
   pinned paid-node host (§5, §6.1, §6.2 O13); AF-119 (a), J10: the opening buy may cross the bond (§1.2, §1.7, §2.1);
-  §6.6. Behaviour only: the selectors, errors and addresses of run A5's build are synced in run
+  AF-119 (b), J11: a contract on `launch` names the creator-fee recipient, the creator of record (§2.1, §3.1); §6.6. Behaviour only: the selectors, errors and addresses of run A5's build are synced in run
   C6.
 - **Why it exists.** M's ruling **G5** (2026-10-12): the ark-web UI is frozen, and the site becomes a spec that Potato
   ports into the Argus site Potato runs. G5 was OPEN with M until then (`POTATO_HANDOFF.md` (0.5) row 13; spec v2.30
@@ -380,6 +380,27 @@ beneficiary's locks and Release, and (d) "lock tokens" for any token. §2.5 adds
 | **Beneficiary** | `openingBuyRecipient` | Pre-filled with the connected wallet and editable before signing (E3). There is no separate field: it is the opening-buy recipient, which then gets the liquid part and is the lock's beneficiary (§1.2). Refuse a reserved address before signing (spec §8.1 "Refuse reserved payees"; `Portal.isReserved(token, addr)`; error `ReservedAddress`) |
 | **"Fixed forever" warning** | — | Shown next to the beneficiary and acknowledged before signing (E4; spec §15 "Fixed beneficiary"). It must say: the beneficiary can never be changed, by anyone, Argus included; if that wallet's keys are lost, the locked tokens can never be released to anyone. Final wording: **OPEN (Potato; M if it counts as a disclosure)** |
 
+**Creator of record** (J11, AF-119 (b); spec v2.32 R-CR-1b). Who the Portal records as the creator decides the
+token's, escrow's and locker's CREATE2 addresses (`_predict(p, creator)`: `predictToken(creator, …)`,
+`predictEscrow(creator, …)`, `predictLocker(creator, …)`, `e1fac943:src/ArgusV6Portal.sol:304-309`) and the
+CreatorRegistry's `bind` (`:232-233`).
+- **An EOA sending `launch`:** unchanged, the creator is `msg.sender`.
+- **`launchWithPermit`:** unchanged, the creator is the signer (an ERC-1271 wallet included).
+- **A contract sending `launch`** (a smart wallet, a Safe, an EIP-7702 wallet, or a migrator contract): the
+  **creator-fee recipient is mandatory** and **becomes the creator of record**, not the calling wallet. The form tells
+  the two apart before the preflight: the sending wallet has code (`eth_getCode` non-empty at the latest block; an
+  EIP-7702 wallet's code is its delegation designator, `0xef0100` followed by an address, and counts as code). For
+  such a wallet on `launch`, the form **requires** the creator-fee recipient (no default from the wallet that would
+  hide the rule; refuse before signing when it is empty, zero or reserved, `isReserved`), and labels it as the
+  launch's creator of record: draft: "Launching from a contract wallet: this address becomes the launch's creator and
+  receives the creator fees." The field's name in `LaunchParams` and the error for a missing one come with A5's build
+  (run C6).
+- **Every prediction uses the creator of record of the call actually sent**: the preflight's `predictToken` and the
+  escrow and locker predictions (§3.1 item 1), the hook salt mined against them, and the token the simulation must
+  return (§3.1 item 5). For a contract wallet on `launch` that is the creator-fee recipient, never the wallet. The
+  `minTokensOut` quote's simulation of `launch(p)` ("Live preview" item 3 below) is a `launch` from the creator too, so for a contract
+  wallet it must carry the same recipient, or it predicts other addresses than the send.
+
 **Live preview** (E19: "from `checkSchedule` / `vestedAt`").
 1. On every change, `eth_call` **`vault.checkSchedule(firstUnlockAfter, interval, count)`**. A revert is decoded to its
    message (Appendix A.2) and blocks the signature (E9, spec §15 "Late schedule refusal").
@@ -587,7 +608,10 @@ the port must do:
    - wiring;
    - `launchesPaused` (§1.8);
    - a fresh `previewTerms` (new selector);
-   - `predictToken`, `isReserved` (snipes, payees, recipient);
+   - `predictToken`, `isReserved` (snipes, payees, recipient). The creator passed to `predictToken` (and to the
+     escrow and locker predictions) is the creator of record (§2.1 "Creator of record"; J11, AF-119 (b)): the signer
+     on `launchWithPermit`, `msg.sender` for an EOA on `launch`, and the mandatory creator-fee recipient for a
+     contract on `launch`;
    - the quote-symbol check;
    - for IDENTITY payouts, `isProvider` and **`migratedTo(key)`**. A launch on a migrated-away key reverts at step 9
      after ~10.3M gas (spec §8.1, §15).
@@ -662,7 +686,8 @@ the port must do:
    **the dev lock included** (§2.1).
 5. **The estimate after the typed-data signature** (DR-S-16). A pre-signature estimate cannot reach step 9.
    - Simulate the **signed** `launchWithPermit` from the sending wallet, under `min(15,000,000, block gas limit / 2)`.
-   - The simulation must return the predicted token (`[SITE] ark-web/lib/portal9Execution.ts:8-44`).
+   - The simulation must return the predicted token (`[SITE] ark-web/lib/portal9Execution.ts:8-44`), predicted for
+     the creator of record (item 1; J11).
    - Every figure shown is an estimate (spec §8.1).
 
 ### 3.2 The getLogs split (Appendix B.2; reading of SITE-30/31, OPEN: M)
@@ -1234,6 +1259,10 @@ Launch form:
   there is an opening buy (`openingBuyQuote > 0`); with no opening buy it is 0 and unused (`ArgusV6Portal.sol:498`).
   The quote from `eth_simulateV1` (the approvals, then the plain `launch(p)` with `minTokensOut = 0`, reading
   `OpeningBuy.tokensOut`), never a plain `eth_call` (§2.1 item 3; AF-36, AF-86 (`P9_AUDIT_FINAL_CHANGES.md` §4.9)).
+- [ ] A contract wallet (code at its address, an EIP-7702 delegation included) sending `launch` must give the
+  creator-fee recipient, which is the creator of record; the token, escrow and locker predictions, and the token the
+  simulation must return, use that recipient; EOAs on `launch` and `launchWithPermit` (the signer) unchanged (§2.1
+  "Creator of record", §3.1; J11, AF-119 (b)).
 
 Token page and vault:
 - [ ] "Dev supply locked" badge from the launch receipt's `Locked` (depositor = Portal) + `getLock` / `releasable` /
@@ -1416,9 +1445,10 @@ addresses of A5's build are synced in run C6.
 
 | Row | Change | Where |
 |---|---|---|
-| AF-119 (a) | J10: the opening buy may cross the bond; no site cap or warning at the bond; such a launch may show as bonded from its first block | §1.2, §2.1 item 3, §1.7 |
-| AF-118 | dRPC retired (M, 2026-10-16): no dRPC endpoint anywhere; the RPC allowlist is `rpc.mainnet.arc.io` plus the pinned paid-node host; the DR-S-02 second endpoint is the paid node | §5 "Endpoints", §6.1, §6.2 O13 |
 | AF-117 | The spec source is v2.32 (run A5, `portal9/audit-final-1`; run C6 checks its file name). J3 restated with refresh off (`P9_AUDIT_FINAL_CHANGES.md` AF-73): any swap latches while the shared price is fresh, otherwise only a read-capable swap of about 542,500 gas or more; 11.4% of swaps read-capable; median gap 35 s on an active pool, 266 s in the worst tenth; the badge latches on the next read-capable swap, every Argus-site trade included. The withdrawn rule "under 542,500 gas skips the read" is removed | §0 (truth rule, named values), §1.7, §6.2 O3 |
+| AF-118 | dRPC retired (M, 2026-10-16): no dRPC endpoint anywhere; the RPC allowlist is `rpc.mainnet.arc.io` plus the pinned paid-node host; the DR-S-02 second endpoint is the paid node | §5 "Endpoints", §6.1, §6.2 O13 |
+| AF-119 (a) | J10: the opening buy may cross the bond; no site cap or warning at the bond; such a launch may show as bonded from its first block | §1.2, §2.1 item 3, §1.7 |
+| AF-119 (b) | J11: a contract launching through `launch` (smart wallet, Safe, EIP-7702 wallet, migrator) must name the creator-fee recipient, which becomes the creator of record; the form requires it for those wallets; the token, escrow and locker predictions use it as the creator; EOAs and `launchWithPermit` unchanged | §2.1 "Creator of record", §3.1 items 1 and 5 |
 
 ## 7. Where PR #144 contradicts the current spec (listed, not fixed)
 
