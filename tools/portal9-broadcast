@@ -43,8 +43,11 @@ Usage (from anywhere; runbook §3 / §6):
         (--ledger | --trezor | --account NAME) [--safe-nonce N] [--simulate]
     tools/portal9-broadcast canary-trade-usdc --rpc-url arc --sender <canaryTrader> (--ledger | --trezor | --account NAME)
         [--safe-nonce N (default 13)] [--simulate] [--start-round R [--start-at NAME]]
---simulate runs the same script without --broadcast (nothing is sent); for canary-trade-usdc it reads the three
-canaries and prints the plan, sending nothing. --start-round / --start-at resume canary-trade-usdc after a stop, at the
+--simulate runs the same script without --broadcast (nothing is sent); for canary-trade-usdc it is the deploy-day
+dry run (AF-109): with the production config and the real node it reads the three canaries and runs every read of a
+round, sending nothing: the live price and the buy amount, the trader's balances, a `cast estimate` of every approval the
+real run sends, each basket's `mint` as an eth_call with the trader's constituent allowances overridden (state diff),
+and the fill read with the trader's Permit2 allowance overridden (state diff), its fill and minimum out printed. --start-round / --start-at resume canary-trade-usdc after a stop, at the
 round and canary its STOP line names.
 """
 import argparse
@@ -248,6 +251,11 @@ DYNAMIC_FEE, TICK_SPACING = 0x800000, 200  # `_key`
 TOO_LITTLE = pd.rpc_mod.selector("V4TooLittleReceived(uint256,uint256)")  # 0x8b063d73 (runbook §6.1 B)
 MAX_U128 = 2 ** 128 - 1
 NEXT_BLOCK_TIMEOUT_S = 300
+# AF-109: canonical Permit2's storage: SignatureTransfer's `nonceBitmap` is slot 0, AllowanceTransfer's
+# `allowance[owner][token][spender]` (PackedAllowance: amount uint160 | expiration uint48 | nonce uint48) is slot 1.
+PERMIT2_ALLOWANCE_SLOT = 1
+ALLOWANCE_PROBE_SLOTS = 32  # an ERC-20's `allowance` mapping slot, found by probing (a plain mapping in slot 0..31)
+PROBE_VALUE = 0x5A17_0000_0000_0000_0000_0000_0000_A109
 
 
 class Stopped(Exception):
@@ -346,15 +354,29 @@ class Node:
         p = self.run(["cast", *args, "--rpc-url", self.rpc], cwd=pd.PROJ, env=self.env, capture_output=True, text=True)
         return p.returncode, pd.scrub(p.stdout or ""), pd.scrub(p.stderr or "")
 
-    def call(self, to, data):
-        code, out, err = self.cast("call", to, "0x" + data.hex(), "--from", self.sender)
+    @staticmethod
+    def _overrides(overrides):
+        """AF-109: `cast call --override-state-diff address:slot:value,...` (the other slots kept)."""
+        if not overrides:
+            return []
+        return ["--override-state-diff", ",".join(f"{a}:0x{s:064x}:0x{v:064x}" for a, s, v in overrides)]
+
+    def call(self, to, data, overrides=None):
+        code, out, err = self.cast("call", to, "0x" + data.hex(), "--from", self.sender, *self._overrides(overrides))
         if code != 0:
             raise Stopped(f"cast call to {to} failed: {(err or out).strip()[-400:]}")
         return out.strip()
 
-    def revert_data(self, to, data):
+    def estimate(self, to, data):
+        """AF-109: `cast estimate` as the trader; nothing is sent."""
+        code, out, err = self.cast("estimate", to, "0x" + data.hex(), "--from", self.sender)
+        if code != 0:
+            raise Stopped(f"cast estimate to {to} failed: {(err or out).strip()[-400:]}")
+        return int(out.strip().split()[0])
+
+    def revert_data(self, to, data, overrides=None):
         """The call's custom-error data when it reverts, else None (the call succeeded)."""
-        code, out, err = self.cast("call", to, "0x" + data.hex(), "--from", self.sender)
+        code, out, err = self.cast("call", to, "0x" + data.hex(), "--from", self.sender, *self._overrides(overrides))
         if code == 0:
             return None
         m = re.search(r"0x[0-9a-fA-F]{8}(?:[0-9a-fA-F]{64})*", (err + out).split("data:", 1)[-1])
@@ -557,6 +579,94 @@ def _stop_line(rnd, at, sent, e, trader, canaries, swap_mined=False):
                    f"--sender {trader} <wallet> --start-round {rnd} --start-at {at}")
 
 
+def _slot(key, base):
+    """A mapping entry's slot: keccak256(abi.encode(key, base))."""
+    return int.from_bytes(pd.keccak256(_w(key) + _w(base)), "big")
+
+
+def permit2_allowance_slot(owner, token, spender):
+    """AF-109: Permit2's `allowance[owner][token][spender]` slot."""
+    return _slot(spender, _slot(token, _slot(owner, PERMIT2_ALLOWANCE_SLOT)))
+
+
+def erc20_allowance_override(node, token, owner, spender, value):
+    """AF-109: (token, slot, value) that sets `allowance(owner, spender)` to `value` in an eth_call, found by probing
+    each mapping slot 0..31 in both key orders (a token whose allowance is not a plain mapping in its own storage, or a
+    precompile view, returns None)."""
+    sel = calldata("allowance(address,address)", S(owner), S(spender))
+    for base in range(ALLOWANCE_PROBE_SLOTS):
+        for slot in (_slot(spender, _slot(owner, base)), _slot(owner, _slot(spender, base))):
+            try:
+                got = _words(node.call(token, sel, [(token, slot, PROBE_VALUE)]))
+            except Stopped:
+                return None
+            if got and got[0] == PROBE_VALUE:
+                return (token, slot, value)
+    return None
+
+
+def dry_run(node, canaries, registry, ur, permit2, trader, out):
+    """AF-109: the deploy-day mainnet dry run (`--simulate`): every read a round makes, on the real node, and nothing
+    sent. Per canary: the live price and the buy amount; for a basket, the shortfall, each constituent's balance, a
+    `cast estimate` of each constituent approval, and `mint` as an eth_call with the trader's constituent allowances to
+    the basket overridden; the trader's quote balance (a basket's after the mint); a `cast estimate` of the quote's
+    approve(Permit2); and the fill read with the trader's Permit2 allowance (quote, Universal Router) overridden, its fill
+    and the minimum out (the fill less 1%, never zero). A stop names the canary; a mint whose constituent allowance
+    cannot be overridden is reported SKIPPED (checked live by the real run), never passed."""
+    skipped = 0
+    head_ts = node.head()[1]
+    for c in canaries:
+        price = _words(node.call(registry, calldata("priceUsd(address)", S(c.quote))))[0]
+        amount = buy_raw(node, registry, c.quote)
+        gas = []
+        mint_note, quote_bal = "", None
+        if c.constituents:
+            held = _words(node.call(c.quote, calldata("balanceOf(address)", S(trader))))[0]
+            short = max(amount - held, 0)
+            if short:
+                n, need = _dyn_out(node.call(c.quote, calldata("amountsFor(uint256,bool)", S(short), S(True))))
+                ovr = []
+                for cs, x in zip(c.constituents, need[:n]):
+                    bal = _words(node.call(cs, calldata("balanceOf(address)", S(trader))))[0]
+                    if bal < x:
+                        raise Stopped(f"{c.name}: the trader holds {bal} of constituent {cs}, under the mint's {x} "
+                                      "(the canary-fund batch, 12.1)")
+                    gas.append(node.estimate(cs, calldata("approve(address,uint256)", S(c.quote), S(x))))
+                    ovr.append(erc20_allowance_override(node, cs, trader, c.quote, x))
+                if None in ovr:
+                    skipped += 1
+                    mint_note = (f" mint {short} SKIPPED (a constituent's allowance storage is not a plain mapping: "
+                                 "the real run checks the mint live)")
+                    quote_bal = held + short
+                else:
+                    node.call(c.quote, calldata("mint(uint256,address)", S(short), S(trader)), ovr)
+                    mint_note = f" mint {short} ok"
+                    quote_bal = held + short
+            else:
+                mint_note = f" mint 0 (holds {held})"
+                quote_bal = held
+        if quote_bal is None:
+            quote_bal = _words(node.call(c.quote, calldata("balanceOf(address)", S(trader))))[0]
+        if quote_bal < amount:
+            raise Stopped(f"{c.name}: the trader would hold {quote_bal} of the quote, under the buy's {amount} (12.1)")
+        gas.append(node.estimate(c.quote, calldata("approve(address,uint256)", S(permit2), S(amount))))
+        deadline = head_ts + DEADLINE_SECONDS
+        p2 = (permit2, permit2_allowance_slot(trader, c.quote, ur), amount | (deadline << 160))
+        data = node.revert_data(ur, swap_calldata(c.quote, c.token, c.hook, c.token_is_token0, amount, MAX_U128,
+                                                  deadline), [p2])
+        if not (isinstance(data, str) and data.lower().startswith(TOO_LITTLE) and len(data) == 2 + 8 + 128):
+            raise Stopped(f"the {c.name} dry-run fill read did not revert with V4TooLittleReceived: {data}")
+        fill = _words("0x" + data[10:])[1]
+        min_out = fill * (10_000 - CANARY_SLIPPAGE_BPS) // 10_000
+        if min_out == 0:
+            raise Stopped(f"the {c.name} buy quotes {fill} tokens out; a zero minimum is refused (DEPLOY-11)")
+        print(f"PORTAL9_CANARY_USDC_DRYRUN {c.name} {c.token} quote {c.quote} price {price} buy raw {amount}"
+              f"{mint_note} fill {fill} min out {min_out} approve gas {','.join(map(str, gas))}", file=out)
+    print(f"portal9-broadcast: {USDC_STEP} --simulate: the dry run read {len(canaries)} canaries, nothing sent"
+          + (f"; {skipped} mint(s) SKIPPED" if skipped else ""), file=out)
+    return 0
+
+
 def run_usdc_buys(a, cfg, node, out, sleep=time.sleep, predicted=None, progress=None):
     with open(predicted or pd.PREDICTED) as f:
         registry = json.load(f)["line"]["QuoteRegistry"]
@@ -569,11 +679,15 @@ def run_usdc_buys(a, cfg, node, out, sleep=time.sleep, predicted=None, progress=
     print(f"portal9-broadcast: {USDC_STEP}: {len(canaries)} canaries "
           + ", ".join(f"{c.name} {c.token}" for c in canaries)
           + f"; rounds {a.start_round}..{CANARY_BUYS}, from {trader}", file=out)
-    if a.simulate:
+    if a.simulate:  # AF-109: the deploy-day dry run (every read of a round, nothing sent)
         for c in canaries:
             print(f"PORTAL9_CANARY_USDC_PLAN {c.name} {c.token} quote {c.quote} buy raw "
                   f"{buy_raw(node, registry, c.quote)}", file=out)
-        return 0
+        try:
+            return dry_run(node, canaries, registry, ur, permit2, trader, out)
+        except Stopped as e:
+            print(f"portal9-broadcast: {USDC_STEP} --simulate: STOP: {e} (nothing was sent)", file=out)
+            return 1
     last, sent = None, 0
     progress = {} if progress is None else progress
     progress["sent"] = 0

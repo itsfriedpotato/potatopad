@@ -342,6 +342,7 @@ class FakeCast:
         self.bal, self.p2, self.pending = dict(held or {}), None, 0
         self.safe_moves_after, self.estimate_fail, self.other_tx, self.estimates = safe_moves_after, estimate_fail, \
             other_tx, 0
+        self.ovr, self.overridden = {}, []
 
     def sleep(self, s):
         self.block += 1
@@ -359,6 +360,12 @@ class FakeCast:
             pending = cmd[2:4] == ["--block", "pending"]
             return ok(f"{self.nonce + (self.pending if pending else 0)}\n")
         data = bytes.fromhex(cmd[3][2:])
+        self.ovr = {}  # AF-109: --override-state-diff address:slot:value,...
+        if "--override-state-diff" in cmd:
+            for e in cmd[cmd.index("--override-state-diff") + 1].split(","):
+                a, sl, v = e.split(":")
+                self.ovr[(a.lower(), int(sl, 16))] = int(v, 16)
+            self.overridden.append((verb, to.lower(), data[:4].hex(), dict(self.ovr)))
         if verb == "estimate":
             self.estimates += 1
             if self.estimate_fail == self.estimates:
@@ -430,6 +437,17 @@ class FakeCast:
         if sel == s("nonce()"):
             moved = self.safe_moves_after is not None and len(self.sends) >= self.safe_moves_after
             return ok(hexw(14 if moved else 13))
+        if sel == s("allowance(address,address)"):  # AF-109: a plain mapping at ALLOWANCE_BASE[token], if any
+            base = ALLOWANCE_BASE.get(to)
+            slot = None if base is None else pb._slot(addr(w[1]), pb._slot(addr(w[0]), base))
+            return ok(hexw(self.ovr.get((to, slot), 0)))
+        if sel == s("mint(uint256,address)"):  # AF-109: the dry run's eth_call, only under the allowance overrides
+            n_, need = w[0] // 2 + 1, w[0] * 3
+            for cst, x in zip(bask[to][1], (n_, need)):
+                slot = pb._slot(to, pb._slot(addr(w[1]), ALLOWANCE_BASE[cst.lower()]))
+                if self.ovr.get((cst.lower(), slot), 0) < x:
+                    return argparse.Namespace(returncode=1, stdout="", stderr="Error: transfer amount exceeds allowance")
+            return ok("0x")
         if sel == s("execute(bytes,bytes[],uint256)"):
             if self.fill_error:
                 return argparse.Namespace(returncode=1, stdout="", stderr=self.fill_error)
@@ -440,6 +458,8 @@ class FakeCast:
 
 
 QUOTES = {"EURC": EURC, "ARGUS": ARGUS}
+# AF-109: each constituent's `allowance` mapping slot in the fake (ARGUS: not a plain mapping, so the probe finds none).
+ALLOWANCE_BASE = {USDC.lower(): 3, EURC.lower(): 9}
 
 
 class AF18UsdcCanaryBuys(unittest.TestCase):
@@ -795,6 +815,46 @@ class AF18UsdcCanaryBuys(unittest.TestCase):
         self.assertEqual(len([ln for ln in out.splitlines() if ln.startswith("PORTAL9_CANARY_USDC_PLAN ")]), 3)
         self.assertIn("PORTAL9_CANARY_USDC_PLAN USDC", out)
         self.assertIn(" buy raw 50000000", out)  # $50 at $1, 6 decimals
+
+    def test_AF_109_the_dry_run_reads_a_whole_round_and_sends_nothing(self):
+        """AF-109 (R3): `--simulate` is the deploy-day mainnet dry run: per canary the live price, the balances, a cast
+        estimate of every approval, each basket's mint as an eth_call under the trader's constituent allowances
+        (overridden: the slot probed), and the fill read under the trader's Permit2 allowance (overridden at Permit2's
+        slot 1 mapping, amount and expiration); nothing is sent, no `cast send` runs."""
+        fake = FakeCast()
+        code, out = self.run_buys(fake, simulate=True)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(fake.sends, [])
+        self.assertFalse([c for c in fake.argv if c[1] == "send"], "no cast send")
+        self.assertTrue(all(c[-2:] == ["--rpc-url", "arc"] for c in fake.argv), "the alias on every command line")
+        dry = {ln.split()[1]: ln for ln in out.splitlines() if ln.startswith("PORTAL9_CANARY_USDC_DRYRUN ")}
+        self.assertEqual(sorted(dry), ["USDC", "bUSDC-ARGUS", "bUSDC-EURC"])
+        for ln in dry.values():
+            self.assertIn(f" fill {FILL} min out {FILL * 99 // 100} ", ln)
+        self.assertIn(" price 1000000000000000000 buy raw 50000000 fill", dry["USDC"])
+        self.assertRegex(dry["bUSDC-EURC"], r" mint \d+ ok ")
+        self.assertIn("SKIPPED", dry["bUSDC-ARGUS"])  # ARGUS's allowance is not a plain mapping in the fake
+        self.assertIn("1 mint(s) SKIPPED", out)
+        self.assertEqual(fake.estimates, 1 + 3 + 3, "approve(Permit2) each; two constituent approvals per basket")
+        trader, ur, p2 = A["canaryTrader"].lower(), self.cfg["addresses"]["universalRouter"], pb.pd.arc_constants.PERMIT2
+        fills = [o for verb, to, sel, o in fake.overridden if sel == pb.pd.rpc_mod.selector("execute(bytes,bytes[],uint256)")[2:]]
+        self.assertEqual(len(fills), 3)
+        for o, quote in zip(fills, [USDC, "0x" + "b1" * 20, "0x" + "b3" * 20]):
+            slot = pb.permit2_allowance_slot(trader, quote, ur)
+            v = o[(p2.lower(), slot)]
+            self.assertEqual(v & (2 ** 160 - 1), 50_000_000 if quote == USDC else 25 * 10 ** 18)
+            self.assertEqual(v >> 160, fake.ts + pb.DEADLINE_SECONDS, "expiration: the deadline")
+        mints = [(to, o) for verb, to, sel, o in fake.overridden if sel == pb.pd.rpc_mod.selector("mint(uint256,address)")[2:]]
+        self.assertEqual([to for to, _ in mints], ["0x" + "b1" * 20], "only the basket whose allowances were found")
+
+    def test_AF_109_the_dry_run_stops_without_sending(self):
+        fake = FakeCast(fill_error="Error: execution reverted: custom error 0xdeadbeef")
+        code, out = self.run_buys(fake, simulate=True)
+        self.assertEqual(code, 1)
+        self.assertIn("--simulate: STOP: the USDC dry-run fill read did not revert with V4TooLittleReceived", out)
+        self.assertIn("(nothing was sent)", out)
+        self.assertEqual(fake.sends, [])
+        self.assertFalse([c for c in fake.argv if c[1] == "send"])
 
     def test_AF_18_a_canary_set_that_is_not_the_configs_is_refused(self):
         c = cfg()
