@@ -688,26 +688,32 @@ Hide it while `CreatorRegistry.identityKeyOf(token) != 0` (§1.6). Applications 
 **What an applicant pays, and what comes back** (AF-119 (c), R3; spec v2.32 R-CTO-5). `applyForTakeover` pulls a
 **deposit** of `holdBps` (1,000, i.e. 10%) of the supply in the launch token and the **fee**, 250 USDC, both from the
 parameters snapshotted into the application (`e1fac943:src/interfaces/IArgusV6TakeoverDesk.sol:9-10`, `:38-44`).
-Read both from the desk's current parameters for the copy; never hard-code 250. The outcomes:
+Read both from the desk's current parameters for the copy; never hard-code 250. The outcomes (run C6, against the
+final build: `45f3f996:contracts-portal9/src/ArgusV6TakeoverDesk.sol:330-337`, `_refund`: the deposit is credited to
+the applicant on every outcome it handles, and the fee too unless the status is REJECTED, when `routerFeesOwed +=
+fee`; approval `:205-212`; register DR-C-103; spec v2.32 R-CTO-5):
 
 | Outcome | The 250 USDC fee | The deposit |
 |---|---|---|
-| **Approved** by the team | kept (credited to the fee router) | `burnBps` (500, 5% of the supply) burned, the rest returned |
-| **Rejected** by the team | **kept** (new in R3) | **always returned** |
-| **Expired** (14 days, `lapse`) | refunded | returned |
-| **Cancelled** (the registry's recovery, reassign or migrate, `cancelAll`) | refunded | returned |
+| **Approved** by the team | **not refunded**: credited to the router (`routerFeesOwed`) | `burnBps` (500, 5% of the supply) burned, the rest refunded |
+| **Rejected** by the team (`reject`, `rejectAll`) | **not refunded**: credited to the router (`routerFeesOwed`, paid out by `withdrawRouterFees`); new in R3 (AF-102) | **refunded** |
+| **Expired** (14 days, `lapse`; `expire`) | refunded | refunded |
+| **Cancelled** (the registry's recovery, reassign or migrate, `cancelAll`) | refunded | refunded |
 
-Refunds are never pushed: they are credited and the applicant withdraws them (`withdrawRefund`, R-CTO-5).
+Refunds are never pushed: they are credited and the applicant withdraws them (`withdrawRefund`, R-CTO-5). The fee
+that goes to the router is never shown as "kept by the team" or "refundable"; it is the router's, like an approved
+application's.
 
 **The copy is shown before the applicant pays**, next to the "Apply for takeover" action and again on the
 application step at `cto.argus.world`, before the `applyForTakeover` transaction (and before any USDC or token
 approval for it). Draft (OPEN: Potato; M if it counts as a disclosure): "Applying costs a {fee} USDC fee and a
-deposit of {deposit} {symbol} (10% of the supply). If the team rejects your application, the {fee} USDC fee is kept
-and your deposit is returned. If your application expires after 14 days or is cancelled, the fee and the deposit are
-both refunded. If it is approved, the fee is kept, {burned} {symbol} (5% of the supply) are burned and the rest of
-the deposit is returned. Refunds are not sent automatically: withdraw them from this page." Any refund text after
-the fact (a rejected, expired or cancelled application) states the same split: on a rejection, "deposit returned,
-fee kept"; never "refunded in full".
+deposit of {deposit} {symbol} (10% of the supply). If the team rejects your application, your deposit is refunded
+but the {fee} USDC fee is not: it goes to the Argus fee router. If your application expires after 14 days or is
+cancelled, the fee and the deposit are both refunded. If it is approved, the fee goes to the fee router, {burned}
+{symbol} (5% of the supply) are burned and the rest of the deposit is refunded. Refunds are not sent automatically:
+withdraw them from this page." Any refund text after the fact states the same split: on a rejection, "Deposit
+refunded. The {fee} USDC fee is not refunded (it went to the fee router)."; on an expiry or a cancellation, "Fee and
+deposit refunded."; never "refunded in full" for a rejection.
 
 ## 3. The portable logic to carry over from PR #144
 
@@ -1444,8 +1450,9 @@ Token page and vault:
   / the registry; the creator pages and CreatorRegistry views use the creator of record; a launch whose two differ
   shows both, the creator line marked as named by the launcher (§1.9; AF-121).
 - [ ] "Apply for takeover" hidden while `identityKeyOf(token) != 0` (§1.6, §2.5).
-- [ ] Before an applicant pays: the fee (250 USDC) is kept on a rejection and refunded on expiry or cancellation; the
-  deposit is always returned on a rejection; refunds are withdrawn, not pushed (§2.5; AF-119 (c)).
+- [ ] Before an applicant pays, and again after the fact: on a rejection the deposit is refunded and the fee (250
+  USDC) is not (it goes to the router, `routerFeesOwed`); on expiry or cancellation both are refunded; refunds are
+  withdrawn, not pushed (§2.5; AF-119 (c), AF-102, DR-C-103).
 
 Trading and disclosures:
 - [ ] `PORTAL9_BOND_READ_HEADROOM` = `BOND_READ_GAS + BOND_READ_RESERVE`, a named value, 804,000 (R2-C-2 ruled 2026-10-13, commit `b41aa913`) (§1.7).
