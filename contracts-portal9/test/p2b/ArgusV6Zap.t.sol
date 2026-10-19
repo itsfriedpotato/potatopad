@@ -2,6 +2,7 @@
 pragma solidity 0.8.26;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 import {PoolManager} from "v4-core/PoolManager.sol";
 import {IHooks} from "v4-core/interfaces/IHooks.sol";
 import {Currency} from "v4-core/types/Currency.sol";
@@ -116,6 +117,35 @@ contract ArgusV6ZapTest is P2bBasketsBase {
         s.outToken = address(c6);
         vm.expectRevert(abi.encodeWithSelector(IArgusV6Zap.BadPayToken.selector, address(c6)));
         zap.sell(s);
+    }
+
+    /// @notice AF-103 (R3, cosmetic): a launch-leg amount above int256's maximum reverts with the checked cast's own
+    ///         error, `SafeCastOverflowedUintToInt(amount)` (before v2.32 it reverted `ZeroAmount`, the wrong error),
+    ///         before the PoolManager is unlocked; the largest castable amount gets past the cast. Shown on `sell`,
+    ///         whose launch leg comes first (a buy cannot mint 2^255 basket units).
+    ///         Cites R-BSK-5 (spec v2.32 §0.24, AF-103).
+    function test_AF103_launchLegAboveInt256MaxIsSafeCastError() public {
+        IArgusV6Zap.SellParams memory s;
+        s.launchKey = key;
+        s.deadline = block.timestamp;
+        uint256[2] memory huge = [uint256(type(int256).max) + 1, type(uint256).max];
+        for (uint256 i; i < 2; ++i) {
+            s.tokensIn = huge[i];
+            vm.prank(USER);
+            vm.expectRevert(abi.encodeWithSelector(SafeCast.SafeCastOverflowedUintToInt.selector, huge[i]));
+            zap.sell(s);
+        }
+        // int256's maximum itself casts: the call gets as far as the PoolManager (this fixture's pool is not
+        // initialised, so the swap reverts there, with a different error).
+        s.tokensIn = uint256(type(int256).max);
+        vm.prank(USER);
+        (bool ok, bytes memory err) = address(zap).call(abi.encodeCall(zap.sell, (s)));
+        assertFalse(ok);
+        // casting to 'bytes4' is safe: it reads the revert data's selector (its first four bytes)
+        // forge-lint: disable-next-line(unsafe-typecast)
+        assertTrue(bytes4(err) != SafeCast.SafeCastOverflowedUintToInt.selector, "past the cast");
+        // forge-lint: disable-next-line(unsafe-typecast)
+        assertTrue(bytes4(err) != IArgusV6Zap.ZeroAmount.selector);
     }
 
     /// @notice R-BSK-5: the v3 callback pays only the pool the Zap is swapping on right now; a direct call (or any other

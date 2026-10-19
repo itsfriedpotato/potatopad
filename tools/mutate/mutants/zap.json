@@ -104,6 +104,13 @@
    "desc": "buy: the launch leg is settled from the caller instead of the Zap's minted basket",
    "find": "        tokensOut = _swapLaunch(p.launchKey, basketIs0, p.basketAmount, address(this), p.recipient);\n",
    "replace": "        tokensOut = _swapLaunch(p.launchKey, basketIs0, p.basketAmount, msg.sender, p.recipient);\n"
+  },
+  {
+   "id": "Z-AF103",
+   "file": "src/ArgusV6Zap.sol",
+   "desc": "AF-103: the launch leg's amount cast unchecked (wraps above int256's maximum)",
+   "find": "        int256 amountSpecified = -SafeCast.toInt256(amountIn);\n",
+   "replace": "        // forge-lint: disable-next-line(unsafe-typecast)\n        int256 amountSpecified = -int256(amountIn);\n"
   }
  ]
 }
