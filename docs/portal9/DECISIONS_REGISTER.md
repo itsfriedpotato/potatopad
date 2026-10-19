@@ -21,7 +21,7 @@ DR-S-24, DR-D-05, DR-D-20, DR-D-23, DR-D-24, DR-D-39, DR-D-21, DR-C-19, DR-C-40,
 DR-OPS-28 and the Top 10 are updated; and **M's rulings of 2026-10-17 and the dev team's of 2026-10-17 (M informed), recorded in
 session (al-2) on `portal9/audit-final-1`** (run A2: the reconcile with the keeper runs B, B2, B3 and the site runs C,
 C2): DR-D-47, DR-K-21…DR-K-23 and DR-OPS-40 are new; DR-D-08, DR-D-43, DR-K-10, DR-K-17…DR-K-20, DR-S-06, DR-S-27,
-DR-S-29, DR-S-34, DR-OPS-27, DR-OPS-28, DR-OPS-37 and DR-OPS-39 are updated; and **audit round 3 (`R3`) and M's rulings of 2026-10-16…19, recorded in session (am) on `portal9/audit-final-1`** (run A5; spec v2.32 §0.24): DR-C-101…DR-C-105, DR-D-48 and DR-OPS-41 are new (J10 = DL25, J11 = DL26, the takeover fee, the dust, the Zap, the extension after bundle 1, dRPC); DR-D-11, DR-S-02 and DR-OPS-13 (AF-106, C21) are updated. Entries marked **OPEN (owner)** are decisions not yet taken.
+DR-S-29, DR-S-34, DR-OPS-27, DR-OPS-28, DR-OPS-37 and DR-OPS-39 are updated; and **audit round 3 (`R3`) and M's rulings of 2026-10-16…19, recorded in session (am) on `portal9/audit-final-1`** (run A5; spec v2.32 §0.24): DR-C-101…DR-C-105, DR-D-48 and DR-OPS-41 are new (J10 = DL25, J11 = DL26, the takeover fee, the dust, the Zap, the extension after bundle 1, dRPC); DR-D-11, DR-S-02 and DR-OPS-13 (AF-106, C21) are updated; and **M's ruling of 2026-10-19 on run A5b's finding 1, recorded in session (am-2) on `portal9/audit-final-1`** (run A5c; spec v2.32 §0.24, AF-121): DR-C-106 is new (`Launched` names the launcher); DR-C-102 is updated. Entries marked **OPEN (owner)** are decisions not yet taken.
 
 ## How to read an entry
 
@@ -75,15 +75,15 @@ Counted from this file's entry headings (`grep -c '^#### DR-'` per area) and led
 
 | Area | Entries | ★ worth review |
 |---|---|---|
-| contracts | 105 | 53 |
+| contracts | 106 | 54 |
 | deploy tooling | 48 | 31 |
 | site | 38 | 26 |
 | keeper | 23 | 18 |
 | ops | 41 | 32 |
-| **total** | **255** | **160** |
+| **total** | **256** | **161** |
 
 Plus 22 contract confirmation ledger rows (L-C-01…L-C-22), each grouping one or more confirmed answers.
-By who decided (the index's Who column, after run A5, session (am), 2026-10-19): M 195, B 22, M / B 13, M✓B 21, OPEN 1, P 2, M✓B / M 1 (7 new, M: DR-C-101…DR-C-105, DR-D-48, DR-OPS-41, audit round 3's rulings). After run A2, session (al-2), 2026-10-17: M 188, B 22, M / B 13, M✓B 21,
+By who decided (the index's Who column, after run A5c, session (am-2), 2026-10-19): M 196, B 22, M / B 13, M✓B 21, OPEN 1, P 2, M✓B / M 1 (1 new, M: DR-C-106). After run A5, session (am), 2026-10-19: M 195, B 22, M / B 13, M✓B 21, OPEN 1, P 2, M✓B / M 1 (7 new, M: DR-C-101…DR-C-105, DR-D-48, DR-OPS-41, audit round 3's rulings). After run A2, session (al-2), 2026-10-17: M 188, B 22, M / B 13, M✓B 21,
 OPEN 1, P 2, M✓B / M 1 (5 new: DR-D-47 and DR-OPS-40, M; DR-K-21 and DR-K-22, M / B: M's rulings with the dev team's
 follow-ups; DR-K-23, B: the dev team's dispositions, M informed). After the P9 audit final changes, session (al), 2026-10-16: M 186, B 21,
 M / B 11, M✓B 21, OPEN 1, P 2, M✓B / M 1 (22 new: 6 M, the rulings; 16 M✓B, the dev team's decisions M confirmed
@@ -1150,7 +1150,9 @@ AF-120; M may veto)** · REDEPLOY · ★
   someone's wallet as payout and the same salts, taking that wallet's predicted addresses (it pays the launch, and the
   wallet is the payee); see the session (am) record.~~ **Closed by AF-120:** that address hijack (an EOA's addresses
   too, with the attacker's taxes, snipe list and opening buy, the victim's launch then reverting `TokenSaltUsed`) is
-  gone: naming a wallet makes it the creator of record, never the owner of its addresses.
+  gone: naming a wallet makes it the creator of record, never the owner of its addresses. **Still open after AF-120
+  (run A5b's finding 1), closed by DR-C-106 (AF-121):** the creator of record can name anyone, so `Launched.creator`
+  and the registry could make a launch look like a victim's; `Launched` now also names the launcher.
 
 #### DR-C-103 · A rejected takeover application's fee goes to the router
 **M (RULED 2026-10-18; AF-102)** · REDEPLOY · ★
@@ -1176,6 +1178,28 @@ AF-120; M may veto)** · REDEPLOY · ★
   against its factory (runbook, spec §7).
 - **Recorded.** `R3` (`src/ArgusV6Zap.sol:181`); `audit/P9_AUDIT_FINAL_CHANGES.md` §4.10; spec v2.32 §0.24; session (am), 2026-10-19, `portal9/audit-final-1`; `test_AF103_launchLegAboveInt256MaxIsSafeCastError`.
 - **Reason.** A correct error, and a whitelist rule that matches what a whitelisted pool can do.
+
+#### DR-C-106 · `Launched` names the launcher
+**M (RULED 2026-10-19, run A5b's finding 1; AF-121)** · REDEPLOY · ★
+- **Decision.** `Launched` ends with `address launcher`: the address key (`Ctx.launcher`), `msg.sender` on `launch`,
+  the signer on `launchWithPermit`. Unindexed (`token`, `creator`, `quote` already take the three indexed slots);
+  every earlier field keeps its order and data offset. `creator` stays the creator of record (R-CR-1b). New topic0
+  `0x9ad211c1348d630e40d203775284d9a4f7fb8a8fd5afc7395c3525bbcd210c73` (was `0xbeab4017…dc24a4c`); 20 data words.
+  Off-chain: "launched by" reads `launcher`; `creator` is the creator of record only. With it, AF-122: the types'
+  stale `keccak(portal, creator, tokenSalt)` comments name the launcher (they move every importing contract's
+  metadata, applied now since nothing is deployed).
+- **Recorded.** Run A5b's finding 1; M's ruling, 2026-10-19; `audit/P9_AUDIT_FINAL_CHANGES.md` §4.10 (AF-121, AF-122);
+  spec v2.32 §0.24, §5 step 13, R-POR-9, R-CR-1b; session (am-2), run A5c, `portal9/audit-final-1`;
+  `test/integration/ArgusV6Integration.t.sol` (`test_AF121_…`: the topic0, an EOA launch, a contract's WALLET launch, a
+  permit launch, an impersonation launch), mutant P21g; `tools/portal9-eventscan` (a canary naming the Safe as
+  creator that the Safe did not launch is reported), `tools/deploy-config/launch_verify.py`.
+- **Alternatives.** Leave `Launched` as it was and let indexers read the transaction's sender (wrong for a contract
+  launcher driven by an EOA, and for a relayed permit launch); index `launcher` (no free slot: it would drop `quote`'s
+  index); a separate event (one more log per launch, and two events to join).
+- **Reason.** Since AF-101 / AF-120 a contract can launch naming any address as creator of record (a victim, a famous
+  address), and `Launched.creator` and the registry then name that address; no event said who actually launched.
+- **Risk accepted.** `creator` alone still names whoever the launcher chose; indexers and the site must show
+  `launcher` for "launched by".
 
 ### Contracts: confirmations ledger
 
@@ -2886,6 +2910,7 @@ keeper fills or departs from.
 | DR-C-103 | contracts | A rejected takeover application's fee goes to the router | M | REDEPLOY | ★ |
 | DR-C-104 | contracts | Dust sells in second 0 can pay up to their whole gross (accepted) | M | DOC |  |
 | DR-C-105 | contracts | The Zap's amount error; the whitelist holds standard Uniswap v3 and Aero Lite pools only | M | REDEPLOY / SAFE |  |
+| DR-C-106 | contracts | `Launched` names the launcher (`address launcher`, unindexed, last); the types' comments name the launcher (AF-121, AF-122) | M | REDEPLOY | ★ |
 | DR-D-01 | deploy tooling | The deploy tooling is the only supported path (tool-first rule) | M | DOC | ★ |
 | DR-D-02 | deploy tooling | J-R2-SC accepted: forge never verifies `safeCreationTx` (superseded (u): I6, the forge gate verifies it) | M | SCRIPT | ★ |
 | DR-D-03 | deploy tooling | Canary path trusts the predicted line on a direct forge run | M | SCRIPT | ★ |
