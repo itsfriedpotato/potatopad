@@ -89,7 +89,12 @@ interface IArgusV6Portal {
     error DuplicateWiredAddress(address addr);
 
     // ---------------------------------------------------------------- events (R-POR-9, PORTAL-06)
-    /// @notice Every term of a launch, for indexers (R-POR-9; v2.5 adds the price used and the fee paid).
+    /// @notice Every term of a launch, for indexers (R-POR-9; v2.5 adds the price used and the fee paid). `creator` is
+    ///         the creator of record (R-CR-1b): a contract launcher's payout wallet can name ANY address, so it never
+    ///         proves who launched. `launcher` (v2.32, AF-121; unindexed, the three indexed slots are taken) is the
+    ///         address key, the one who actually launched: `msg.sender` on `launch`, the signer on `launchWithPermit`.
+    ///         `launcher == creator` except for a contract launcher's WALLET launch (AF-101). Appended last, so every
+    ///         earlier data word keeps its offset.
     event Launched(
         address indexed token,
         address indexed creator,
@@ -109,7 +114,8 @@ interface IArgusV6Portal {
         int24 tickStart,
         int24 tickBond,
         uint256 quotePriceUsd,
-        uint256 launchFee
+        uint256 launchFee,
+        address launcher
     );
     /// @notice Optional opening buy (§5 step 12). One recipient (`MAX_BUNDLE = 1`, R-POR-5). Unchanged by a dev lock
     ///         (owner ruling E12, amended): `recipient` is `openingBuyRecipient` and `tokensOut` the FULL output; the

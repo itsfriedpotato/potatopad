@@ -187,6 +187,13 @@
    "replace": "        (Terms memory t, Ctx memory c) = _prepare(p, creator);\n"
   },
   {
+   "id": "P21g",
+   "file": "src/libraries/ArgusV6LaunchMath.sol",
+   "desc": "AF-121 (A5b finding 1): Launched's launcher field dropped (emits the creator of record in its place)",
+   "find": "            launcher: launcher\n",
+   "replace": "            launcher: creator\n"
+  },
+  {
    "id": "P22",
    "file": "src/ArgusV6Portal.sol",
    "desc": "§5 step 12: the opening buy's minTokensOut not enforced",

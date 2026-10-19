@@ -129,7 +129,7 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
         address launcher; // the ADDRESS KEY (AF-120): `msg.sender` on `launch`, the signer on `launchWithPermit`; it
         // alone keys the predicted token, escrow, locker and hook, so nobody can take another launcher's addresses
         address creator; // the CREATOR OF RECORD (R-CR-1b): the launcher, or a contract launcher's payout wallet
-        // (AF-101); `bind` and `Launched` take it
+        // (AF-101); `bind` and `Launched.creator` take it (`Launched.launcher` is the address key, AF-121)
         address payer; // who pays the seed and opening buy: `msg.sender` (transferFrom) or the Portal (transfer)
         address token;
         address escrow;
@@ -588,9 +588,10 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
         isLaunchPart[c.locker] = true;
 
         // `Launched` (R-POR-9): encoded and emitted in the linked library (R-POR-12 size pass, DELEGATECALL, so the
-        // log carries this Portal's address); same data and topics as before, only the bytes moved.
+        // log carries this Portal's address). v2.32 (AF-121): it names both the creator of record and the launcher
+        // (the address key), so a contract naming someone else as creator cannot pass as that someone's launch.
         ArgusV6LaunchMath.emitLaunched(
-            p, c.token, c.creator, _w.creatorRegistry, poolId, c.hook, c.escrow, c.locker, c.positionId,
+            p, c.token, c.creator, c.launcher, _w.creatorRegistry, poolId, c.hook, c.escrow, c.locker, c.positionId,
             t.treasuryBps, c.tickStart, c.tickBond, t.price, fee
         );
     }

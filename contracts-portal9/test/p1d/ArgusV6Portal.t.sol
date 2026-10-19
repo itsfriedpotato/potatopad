@@ -62,6 +62,7 @@ contract ArgusV6PortalTest is P1dBase {
         int24 tickBond;
         uint256 quotePriceUsd;
         uint256 launchFee;
+        address launcher; // v2.32 (AF-121)
     }
 
     struct Data {
@@ -81,6 +82,7 @@ contract ArgusV6PortalTest is P1dBase {
         int24 tickBond;
         uint256 quotePriceUsd;
         uint256 launchFee;
+        address launcher; // v2.32 (AF-121)
     }
 
     function _launchedLog(Vm.Log[] memory logs) internal view returns (Launched_ memory e) {
@@ -106,6 +108,7 @@ contract ArgusV6PortalTest is P1dBase {
                 e.tickBond = d.tickBond;
                 e.quotePriceUsd = d.quotePriceUsd;
                 e.launchFee = d.launchFee;
+                e.launcher = d.launcher;
                 return e;
             }
         }
@@ -197,6 +200,7 @@ contract ArgusV6PortalTest is P1dBase {
         assertEq(e.tickBond, r.tickBond);
         assertEq(e.quotePriceUsd, p.quote == USDC ? 1e18 : 2e18);
         assertEq(e.launchFee, 0);
+        assertEq(e.launcher, CREATOR, "launcher = the EOA creator (AF-121)");
         // R-POR-10: the record and the listing.
         assertEq(r.quote, p.quote);
         assertEq(r.poolId, e.poolId);

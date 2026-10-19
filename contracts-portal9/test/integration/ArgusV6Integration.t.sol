@@ -823,6 +823,128 @@ contract ArgusV6IntegrationTest is IntegrationUnitBase {
         }
     }
 
+    // ================================================================ AF-121 (A5b finding 1): `Launched` names the launcher
+    /// @dev `Launched`'s 17 data fields (v2.32: `launcher` appended to the 16 before it).
+    struct LaunchedData21 {
+        bytes32 poolId;
+        address hook;
+        address escrow;
+        address locker;
+        uint256 positionId;
+        PayoutMode payoutMode;
+        bytes32 payoutHash;
+        bytes32 identityKey;
+        uint16 buyTax;
+        uint16 sellTax;
+        uint16[4] alloc;
+        uint16 treasuryBps;
+        int24 tickStart;
+        int24 tickBond;
+        uint256 quotePriceUsd;
+        uint256 launchFee;
+        address launcher;
+    }
+
+    /// @dev `cast sig-event` (foundry 1.7.1, 2026-10-19) of the v2.32 signature; before AF-121 it was 0xbeab4017...
+    bytes32 constant LAUNCHED_TOPIC0 = 0x9ad211c1348d630e40d203775284d9a4f7fb8a8fd5afc7395c3525bbcd210c73;
+
+    /// @dev The one `Launched` log of the recorded logs, decoded; checks topic0 and the data length (20 words), and
+    ///      that the data agrees with the Portal's record of `token`. Returns (creator topic, launcher field).
+    function _launched(address token) internal returns (address creator, address launcher) {
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        uint256 n;
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter != address(portal) || logs[i].topics[0] != LAUNCHED_TOPIC0) continue;
+            ++n;
+            assertEq(logs[i].topics.length, 4, "three indexed fields: token, creator, quote");
+            assertEq(address(uint160(uint256(logs[i].topics[1]))), token, "topic 1: token");
+            creator = address(uint160(uint256(logs[i].topics[2])));
+            assertEq(address(uint160(uint256(logs[i].topics[3]))), portal.launches(token).quote, "topic 3: quote");
+            assertEq(logs[i].data.length, 20 * 32, "17 data fields, 20 words (uint16[4] inline)");
+            LaunchedData21 memory d = abi.decode(logs[i].data, (LaunchedData21));
+            LaunchRecord memory r = portal.launches(token);
+            assertEq(d.hook, r.hook, "hook");
+            assertEq(d.escrow, r.escrow, "escrow");
+            assertEq(d.locker, r.locker, "locker");
+            assertEq(d.positionId, r.positionId, "positionId");
+            assertEq(d.payoutHash, keccak256(abi.encode(registry.configOf(token))), "payoutHash");
+            launcher = d.launcher;
+        }
+        assertEq(n, 1, "one Launched");
+    }
+
+    /// @notice AF-121 (M 2026-10-19): `Launched` has a new topic0 (`address launcher` appended; three indexed slots
+    ///         already taken, so it is data), equal to the interface event's selector and to the signature's hash.
+    ///         Cites R-POR-9 (spec v2.32 §0.24, AF-121: `Launched` names the launcher).
+    function test_AF121_launchedTopic0() public pure {
+        assertEq(IArgusV6Portal.Launched.selector, LAUNCHED_TOPIC0);
+        assertEq(
+            keccak256(
+                "Launched(address,address,address,bytes32,address,address,address,uint256,uint8,bytes32,bytes32,uint16,"
+                "uint16,uint16[4],uint16,int24,int24,uint256,uint256,address)"
+            ),
+            LAUNCHED_TOPIC0
+        );
+    }
+
+    /// @notice AF-121: an EOA launch names the EOA as both creator (topic) and launcher (data).
+    ///         Cites R-POR-9 (spec v2.32 §0.24, AF-121: an EOA's launcher is its creator).
+    function test_AF121_eoaLaunchLauncherIsCreator() public {
+        LaunchParams memory p = _params(CREATOR, USDC, _wallet(W));
+        vm.recordLogs();
+        (address t,) = _launch(p, CREATOR);
+        (address creator, address launcher) = _launched(t);
+        assertEq(creator, CREATOR, "creator");
+        assertEq(launcher, CREATOR, "launcher = creator");
+    }
+
+    /// @notice AF-121: a contract launcher's WALLET launch: `creator` is the payout wallet W (the creator of record,
+    ///         AF-101), `launcher` the contract (the address key, AF-120), never the EOA that drove it.
+    ///         Cites R-POR-9 (spec v2.32 §0.24, AF-121: `launcher` is the contract, `creator` the payout wallet).
+    function test_AF121_contractWalletLaunchNamesTheContract() public {
+        AF101Launcher l = new AF101Launcher();
+        LaunchParams memory p = _params(address(l), USDC, _wallet(W));
+        _fundLauncher(address(l), p);
+        vm.recordLogs();
+        vm.prank(address(0xE0A), address(0xE0A));
+        address t = l.launch(portal, p);
+        (address creator, address launcher) = _launched(t);
+        assertEq(creator, W, "creator = the payout wallet");
+        assertEq(launcher, address(l), "launcher = the contract");
+        assertEq(registry.creatorOfRecord(t), W);
+    }
+
+    /// @notice AF-121: `launchWithPermit` names the signer as launcher (and creator), never the relayer.
+    ///         Cites R-POR-9 (spec v2.32 §0.24, AF-121: the signer is the launcher on `launchWithPermit`).
+    function test_AF121_permitLaunchNamesTheSigner() public {
+        address signer = vm.addr(SIGNER_PK);
+        LaunchParams memory p = _params(signer, USDC, _wallet(W));
+        vm.recordLogs();
+        (address t,) = _launchWithPermit3009(p, SIGNER_PK);
+        (address creator, address launcher) = _launched(t);
+        assertEq(launcher, signer, "launcher = the signer");
+        assertEq(creator, signer, "creator = the signer");
+        assertTrue(launcher != RELAYER, "never the relayer");
+    }
+
+    /// @notice AF-121 (A5b finding 1): impersonation. ATTACKER's contract launches naming VICTIM as its payout wallet,
+    ///         so `Launched.creator` and the registry name VICTIM, who never launched; `Launched.launcher` names the
+    ///         attacker's contract, so an indexer can tell the launch is not VICTIM's.
+    ///         Cites R-CR-1b (spec v2.32 §0.24, AF-121: the creator of record can name anyone; `launcher` is who launched).
+    function test_AF121_impersonationLaunchNamesTheImpersonator() public {
+        AF101Launcher a = new AF101Launcher();
+        LaunchParams memory p = _params(address(a), USDC, _wallet(VICTIM));
+        _fundLauncher(address(a), p);
+        vm.recordLogs();
+        vm.prank(ATTACKER, ATTACKER);
+        address t = a.launch(portal, p);
+        (address creator, address launcher) = _launched(t);
+        assertEq(creator, VICTIM, "creator: the named victim");
+        assertEq(registry.creatorOfRecord(t), VICTIM, "the registry names the victim too");
+        assertEq(launcher, address(a), "launcher: the impersonator's contract");
+        assertTrue(launcher != VICTIM && launcher != ATTACKER);
+    }
+
     // ================================================================ helpers
     function _assertBound(address token, PayoutConfig memory want, address creator) internal view {
         LaunchRecord memory r = portal.launches(token);
