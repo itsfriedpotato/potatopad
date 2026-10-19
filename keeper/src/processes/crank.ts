@@ -1,4 +1,4 @@
-import { ledgerPolicy } from "../modules/ledger/runtime.ts";
+import { checkCrankModules } from "./crank-modules.ts";
 import { P8Runtime } from "../modules/p8/runtime.ts";
 import { p8LanesSettling, p8LiveGate, p8Snapshot, recordP8Pass } from "../modules/p8/operations.ts";
 import { serviceHeartbeats } from "../core/supervisor/environment.ts";
@@ -10,7 +10,7 @@ import type { Address } from "viem";
 import { loadConfig } from "../core/config/index.ts";
 import { Store } from "../core/store/index.ts";
 import { RpcPool } from "../core/rpc/pool.ts";
-import { createLogger } from "../core/log/index.ts";
+import { createLogger, scrub } from "../core/log/index.ts";
 import { operationsConfig, webhook, readConfigFile, checkRpcHosts } from "../core/supervisor/config.ts";
 import { heartbeat, onShutdownSignals } from "../core/supervisor/index.ts";
 import { runCrank } from "../core/supervisor/crank.ts";
@@ -44,7 +44,15 @@ import { bindCaller, p9Group, P9_GROUPS } from "../modules/p9/receipts.ts";
 import { pruneJournal } from "../core/store/retention.ts";
 import { holderPolicy } from "../modules/holders/runtime.ts";
 import { checkHolderP9Gate, dividendPushedByHolder } from "../modules/holders/control.ts";
-const cfg = loadConfig(), ops = operationsConfig(process.env.KEEPER_OPERATIONS_FILE ?? "");
+// AF-115 (e) (R3): a config refusal (KEEPER_RPC_CAPS included) prints its scrubbed message only, never a stack or
+// cause: loadConfig has registered the endpoint URLs as secrets by the time it refuses.
+const { cfg, ops } = (() => {
+    try { return { cfg: loadConfig(), ops: operationsConfig(process.env.KEEPER_OPERATIONS_FILE ?? "") }; }
+    catch (error) {
+        process.stderr.write(`keeper-crank refused to start: ${scrub(error instanceof Error ? `${error.name}: ${error.message}` : String(error))}\n`);
+        process.exit(1);
+    }
+})();
 if (cfg.send && !ops.sendControlFile)
     throw new Error("sending requires a live sendControlFile");
 // Day-one D1 item 4: the crank yields P9 dividend pushes to the holder service only when the holder
@@ -74,17 +82,8 @@ try {
     // crank crash-loops, which shows on /healthz (the remaining channel). A FAILING (but valid) channel is
     // surfaced separately as alert-delivery-failing in the health check (status.ts).
     hook = webhook(ops);
-    const ledger = ops.ledgerFile ? ledgerPolicy(ops.ledgerFile) : undefined;
-    // Unsupported modules cannot silently claim that their requested work is running.
-    for (const [name, module] of Object.entries(cfg.modules)) {
-        if (module?.mode === "OFF") continue;
-        if (name === "legacy" || name === "v3") {
-            if (!ledger?.[name] || module.mode !== "MONITOR" || module.send || Object.keys(module.params).length)
-                throw Error(`${name} requires matching read-only ledger policy and empty params`);
-        } else if (!["p6p7", "p8", "p9"].includes(name)) throw new Error(`module ${name} runtime is not installed`);
-    }
-    if (cfg.modules.p6p7 && Object.keys(cfg.modules.p6p7.params).length)
-        throw new Error("p6p7 runtime currently uses PRD defaults; unknown params refused");
+    // Unsupported modules cannot silently claim that their requested work is running (AF-115 (d): shared with handoff-check).
+    checkCrankModules(cfg.modules, ops);
     const p6 = cfg.modules.p6p7 && cfg.modules.p6p7.mode !== "OFF" ? new P6P7Runtime(store, rpc) : undefined;
     const p8 = cfg.modules.p8 && cfg.modules.p8.mode !== "OFF" ? new P8Runtime(store, rpc, cfg.modules.p8.params, log) : undefined;
     const p9 = cfg.modules.p9 && cfg.modules.p9.mode !== "OFF" ? createP9Runtime({ rpc, store, params: cfg.modules.p9.params, wallets: ops.wallets.map(w => w.address.toLowerCase() as Address), maxGas: cfg.sender?.gas.maxGas ?? 30000000n, multicall: cfg.rpc.multicall as Address | null, log }) : undefined;

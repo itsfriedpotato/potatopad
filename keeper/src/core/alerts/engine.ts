@@ -1,6 +1,6 @@
 import type { Store } from "../store/index.ts";
 import type { Logger } from "../log/index.ts";
-import { nullLogger } from "../log/index.ts";
+import { nullLogger, scrub } from "../log/index.ts";
 import type { KeeperStatus } from "../api/status.ts";
 import { getRuntime, setRuntime } from "../api/observations.ts";
 import { raiseAlert, resolveAlert } from "./index.ts";
@@ -85,14 +85,20 @@ function channelBody(hook: Webhook, message: string): Record<string, unknown> {
 export async function notifyDirect(hook: Webhook, message: string, send: typeof fetch = fetch): Promise<void> {
   if (new URL(hook.url).protocol !== "https:") throw new Error("alert webhook requires HTTPS");
   if (hook.kind === "telegram" && !hook.chatId) throw new Error("Telegram chat id required");
-  const response = await send(hook.url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(channelBody(hook, message.slice(0, 1900))), signal: AbortSignal.timeout(10_000), redirect: "error" });
+  // AF-115 (e) (R3, round-2 L-3): the body is scrubbed of every registered secret (an RPC URL in an error), as the log line is.
+  const response = await send(hook.url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(channelBody(hook, scrub(message).slice(0, 1900))), signal: AbortSignal.timeout(10_000), redirect: "error" });
   const ok = response.ok && (hook.kind !== "telegram" || (await response.json().catch(() => ({})) as { ok?: boolean }).ok === true);
   await response.body?.cancel().catch(() => undefined);
   if (!ok) throw new Error(`alert delivery HTTP ${response.status}`);
 }
 
-/** Delivery state (G-7): when the channel last worked, and since when it has been failing. */
-export interface DeliveryState { okAt?: number; failingSince?: number | undefined; retryAt?: number | undefined; lastError?: string }
+/**
+ * Delivery state (G-7): when the channel last worked, and since when it has been failing. AF-115 (b) (R3):
+ * `refusedKeys`, the distinct alerts the channel refused since its last delivery, across passes.
+ */
+export interface DeliveryState { okAt?: number; failingSince?: number | undefined; retryAt?: number | undefined; lastError?: string; refusedKeys?: string[] }
+/** AF-115 (b): this many distinct alerts refused with no delivery between them is the channel failing, not the messages. */
+export const REFUSED_CHANNEL_KEYS = 2;
 export const DELIVERY_KEY = "alerts:delivery";
 /** G-7: a channel failing this long makes the keeper unhealthy (api/status.ts). */
 export const DELIVERY_FAILING_MS = 300_000;
@@ -151,9 +157,11 @@ export async function deliverAlerts(store: Store, hook: Webhook, now = Date.now(
     errors.push(why);
     setRuntime(store, DELIVERY_KEY, { ...state, failingSince: state.failingSince ?? now, lastError: why, ...(retryAt !== undefined ? { retryAt } : {}) } satisfies DeliveryState, now);
   };
-  let delivered = 0, refusedRows = 0;
+  let delivered = 0;
+  const refusedKeys = new Set(state.refusedKeys ?? []);
   for (const row of rows) {
-    const message = JSON.stringify({ service: "Argus Keeper", alert: row.key, severity: row.severity, ...(row.count > 1 ? { count: row.count } : {}), data: JSON.parse(row.payload) }).slice(0, 1900);
+    // AF-115 (e) (R3, round-2 L-3): scrubbed like the log line, so a payload quoting a registered RPC URL never leaves.
+    const message = scrub(JSON.stringify({ service: "Argus Keeper", alert: row.key, severity: row.severity, ...(row.count > 1 ? { count: row.count } : {}), data: JSON.parse(row.payload) })).slice(0, 1900);
     const body = channelBody(hook, message);
     let response: Response;
     try {
@@ -180,7 +188,7 @@ export async function deliverAlerts(store: Store, hook: Webhook, now = Date.now(
     if (hook.kind === "discord" || refused) await response.body?.cancel().catch(() => undefined);
     if (refused) {
       errors.push(refused);
-      refusedRows++;
+      refusedKeys.add(row.key);
       const fails = row.fails + 1;
       store.db.run("UPDATE alerts SET fails=?, parked_at=? WHERE key=? AND state='firing'", fails, fails >= POISON_FAILS ? now : null, row.key);
       // Review round 1 (M4): a parked undeliverable-alert alert never spawns another one.
@@ -195,12 +203,22 @@ export async function deliverAlerts(store: Store, hook: Webhook, now = Date.now(
     delivered++;
     setRuntime(store, DELIVERY_KEY, { okAt: now } satisfies DeliveryState, now);
     state.failingSince = undefined; state.retryAt = undefined;
+    refusedKeys.clear();
   }
-  // Review round 1 (M4): when the channel refuses EVERY message it was given (a wrong chat id answers 400
-  // to all of them), that is the channel failing, not each message: /healthz must see it (G-7).
-  // One message refused alone is that message (parked after POISON_FAILS); two or more, and nothing delivered, is the channel.
-  if (delivered === 0 && refusedRows >= 2 && refusedRows === rows.length && !state.failingSince)
-    setRuntime(store, DELIVERY_KEY, { ...state, failingSince: now, lastError: "every message refused" } satisfies DeliveryState, now);
+  // Review round 1 (M4): when the channel refuses every message it is given (a wrong chat id answers 400 to all of
+  // them), that is the channel failing, not each message: /healthz must see it (G-7). One message refused alone is
+  // that message (parked after POISON_FAILS); two or more distinct ones, and nothing delivered, is the channel.
+  // AF-115 (b) (R3): counted across passes since the last delivery, so a dead channel whose alerts arrive one at a
+  // time (each pass refuses one, then parks it) also turns /healthz unhealthy.
+  const before = state.refusedKeys ?? [];
+  if (refusedKeys.size !== before.length || [...refusedKeys].some(k => !before.includes(k))) {
+    const current = getRuntime<DeliveryState>(store, DELIVERY_KEY) ?? {};
+    const failing = refusedKeys.size >= REFUSED_CHANNEL_KEYS;
+    setRuntime(store, DELIVERY_KEY, {
+      ...current, refusedKeys: [...refusedKeys].slice(-16),
+      ...(failing && !current.failingSince ? { failingSince: now, lastError: "every message refused" } : {}),
+    } satisfies DeliveryState, now);
+  }
   if (errors.length) throw new Error([...new Set(errors)].join("; "));
   return delivered;
 }

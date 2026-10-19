@@ -9,6 +9,7 @@ import { Store } from "../src/core/store/index.ts";
 import { createP9Runtime } from "../src/modules/p9/runtime.ts";
 import { createP9MonitorRuntime } from "../src/modules/p9/monitor-runtime.ts";
 import { p8Config } from "../src/modules/p8/config.ts";
+import { checkCrankModules } from "../src/processes/crank-modules.ts";
 import type { KeeperConfig } from "../src/core/config/index.ts";
 import type { OperationsConfig } from "../src/core/supervisor/config.ts";
 import { helpRequested } from "./help.ts";
@@ -194,6 +195,9 @@ export function checkHandoff(input: NodeJS.ProcessEnv, mode: HandoffMode = "full
     ...(holderEnv.KEEPER_KEYSTORES ?? "").split(/[,\n]/).filter(Boolean).map(p => [p, "holder keystore"])] as const) {
     if (path) regularFile(path, label);
   }
+  // AF-115 (d) (R3): the crank's own module checks, so a module file the crank refuses (v3.yaml without a ledgerFile,
+  // p6p7.yaml with params) fails here too (after the files above are known to exist). Its messages name the module only.
+  checkCrankModules(cfg.modules, ops);
   // AF-24: the hand-off fails unless every condition D-1's last sentence rests on holds. AF-24b: before Portal 9 is
   // deployed, only those that need none of its addresses; the others are named as deferred.
   const checked = mode === "pre-deploy" ? D1_PRE_DEPLOY : D1_CONDITIONS;

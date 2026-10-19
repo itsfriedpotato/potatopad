@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { isAddress } from "viem";
 import { registerSecret } from "../log/index.ts";
-import { rpcHostProblems } from "../config/index.ts";
+import { isLoopbackHost, rpcHostProblems } from "../config/index.ts";
 import type { Logger } from "../log/index.ts";
 import type { Store } from "../store/index.ts";
 import { raiseAlert, resolveAlert, alertText } from "../alerts/index.ts";
@@ -114,6 +114,9 @@ export class OperatorConfigError extends Error {
         this.name = "OperatorConfigError";
     }
 }
+/** AF-115 (a) (R3): the one host each channel delivers to, matched exactly (a look-alike such as discord.com.evil.example
+ * is refused). A loopback IP literal (any port) is accepted for tests and local drills only. */
+export const WEBHOOK_HOSTS = { telegram: "api.telegram.org", discord: "discord.com" } as const;
 /** H-1: Telegram chat ids are integers (negative for groups and channels) or a public `@channelname`. */
 const TELEGRAM_CHAT_ID = /^(-?[1-9][0-9]{0,19}|@[A-Za-z][A-Za-z0-9_]{4,31})$/;
 /**
@@ -135,6 +138,9 @@ export function validateWebhook(raw: unknown): Webhook {
     try { url = new URL(h.url as string); } catch { return fail("url is not a valid URL"); }
     if (url.protocol !== "https:") fail("url must be https");
     if (url.username || url.password) fail("url must not carry credentials before the host");
+    const host = url.hostname.toLowerCase();
+    if (!isLoopbackHost(host) && (host !== WEBHOOK_HOSTS[kind] || url.port))
+        fail(`${kind} url host must be exactly ${WEBHOOK_HOSTS[kind]}, default port (AF-115)`);
     if (kind === "telegram") {
         // The keeper POSTs {chat_id, text} to url as given: it must be the full sendMessage URL.
         if (!/^\/bot[^/]+\/sendMessage\/?$/i.test(url.pathname)) fail("telegram url must be the full https://api.telegram.org/bot<BOT_TOKEN>/sendMessage URL");
@@ -157,6 +163,22 @@ export function webhook(config: OperationsConfig): Webhook | undefined {
         throw error;
     }
     const url = (raw as { url?: unknown } | null)?.url;
-    if (typeof url === "string" && url) registerSecret(url);
+    if (typeof url === "string" && url) registerWebhookSecrets(url);
     return validateWebhook(raw);
+}
+/**
+ * The webhook URL and its token-bearing parts as secrets. AF-115 (e) (R3): also each path segment and the Telegram bot
+ * token on its own (`/bot<TOKEN>/sendMessage` registers <TOKEN>, which an error or a Telegram reply can quote without
+ * the `bot` prefix); the Discord token is a path segment. registerSecret skips values under 8 characters.
+ */
+export function registerWebhookSecrets(url: string): void {
+    registerSecret(url);
+    let u: URL;
+    try { u = new URL(url); } catch { return; }
+    for (const segment of u.pathname.split("/")) {
+        registerSecret(segment);
+        if (/^bot./i.test(segment)) registerSecret(segment.slice(3));
+        try { registerSecret(decodeURIComponent(segment)); } catch { /* not percent-encoded */ }
+    }
+    if (u.search) registerSecret(u.search.slice(1));
 }

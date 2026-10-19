@@ -201,27 +201,38 @@ type CapEntry = { logsMaxRange?: number; batchMax?: number; logsMaxTopics?: numb
  * Keyed by host so the value never repeats a URL path that may carry an API key. Every limit is also
  * measured at startup; a configured value can only lower what the probe measured.
  */
+/** A KEEPER_RPC_CAPS key: host[:port] (a name or a bracketed IPv6 literal), never a scheme, path or key. */
+const CAPS_HOST = /^(\[[0-9a-f:.]+\]|[a-z0-9-]+(\.[a-z0-9-]+)*)(:\d{1,5})?$/i;
+
 function caps(problems: string[], raw: string | undefined): Map<string, CapEntry> {
   const m = new Map<string, CapEntry>();
-  for (const part of String(raw ?? "").split(";").map((s) => s.trim()).filter(Boolean)) {
+  String(raw ?? "").split(";").map((s) => s.trim()).filter(Boolean).forEach((part, i) => {
+    // AF-115 (e) (R3): a problem names the entry's index, and its host only once it is host-shaped: an entry keyed by a
+    // pasted URL would otherwise be echoed (lower-cased, so the registered URL secret no longer matches it).
+    const at = `KEEPER_RPC_CAPS entry[${i}]`;
     const [host, spec] = part.split("=");
     if (!host || !spec) {
-      problems.push(`KEEPER_RPC_CAPS: cannot parse ${JSON.stringify(part)}`);
-      continue;
+      problems.push(`${at}: cannot parse (expected host=cap:n/cap:n)`);
+      return;
+    }
+    if (!CAPS_HOST.test(host)) {
+      problems.push(`${at}: the key must be a host name (host[:port] only, never a URL)`);
+      return;
     }
     const entry: CapEntry = {};
     for (const kv of spec.split("/")) {
       const [k, v] = kv.split(":");
       const n = Number(v);
-      if (!v || !/^\d+$/.test(v) || n < 1) problems.push(`KEEPER_RPC_CAPS: ${host}: bad value ${JSON.stringify(kv)}`);
+      const name = /^[a-z]{1,16}$/.test(k ?? "") ? k : "(unnamed)";
+      if (!v || !/^\d+$/.test(v) || n < 1) problems.push(`${at} ${host}: bad value for ${name}`);
       else if (k === "logs") entry.logsMaxRange = n;
       else if (k === "batch") entry.batchMax = n;
       else if (k === "topics") entry.logsMaxTopics = n;
       else if (k === "addresses") entry.logsMaxAddresses = n;
-      else problems.push(`KEEPER_RPC_CAPS: ${host}: unknown cap ${JSON.stringify(k)}`);
+      else problems.push(`${at} ${host}: unknown cap ${name}`);
     }
     m.set(host.toLowerCase(), entry);
-  }
+  });
   return m;
 }
 
@@ -285,12 +296,22 @@ export function registerUrlSecrets(urls: readonly string[]): void {
     registerSecret(url);
     try {
       const u = new URL(url);
-      for (const segment of u.pathname.split("/")) registerSecret(segment);
+      // AF-115 (e) (R3): a percent-encoded path key in both forms (an error may quote either), and each query
+      // value on its own (?apikey=K registers K, raw and decoded), besides the whole query string.
+      for (const segment of u.pathname.split("/")) { registerSecret(segment); registerSecret(decoded(segment)); }
       if (u.search) registerSecret(u.search.slice(1));
-      if (u.username) registerSecret(u.username);
-      if (u.password) registerSecret(u.password);
+      for (const pair of u.search.slice(1).split("&")) {
+        const value = pair.slice(pair.indexOf("=") + 1);
+        if (pair.includes("=")) { registerSecret(value); registerSecret(decoded(value.replace(/\+/g, " "))); }
+      }
+      for (const part of [u.username, u.password]) if (part) { registerSecret(part); registerSecret(decoded(part)); }
     } catch { /* an unparsable URL is refused by its caller; a parse failure here cannot leak a token */ }
   }
+}
+
+/** decodeURIComponent, or the text as given when it is not valid percent-encoding. */
+function decoded(text: string): string {
+  try { return decodeURIComponent(text); } catch { return text; }
 }
 
 /** Arc's official RPC hosts (spec v2.30 §0.21 item 2c), the deploy tooling's OFFICIAL_ENDPOINTS (AF-13). AF-114 (R3):
