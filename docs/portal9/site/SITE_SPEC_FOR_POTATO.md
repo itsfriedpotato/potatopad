@@ -25,6 +25,10 @@
   **Corrected 2026-10-17 (run C4 follow-up)** for the burst window: the port's `fresh-recipient-burst` is the keeper's
   rule since `849dc8d1`, any 3,600 s window with fresh claims from 3 or more identities, looked for both ways around
   each fresh claim (§3.3 (d) and rules table, §6.1, Appendix B; AF-86, `P9_AUDIT_FINAL_CHANGES.md` §4.9).
+  **Corrected 2026-10-19 (run C5)** for audit round 3 (Andrew's heavy pass, "R3"; M confirmed on 2026-10-19: take
+  every R3 recommendation): AF-117, the spec source bound to v2.32 (run A5, `portal9/audit-final-1`) and J3's restated
+  latch rule (§0, §1.7); §6.6. Behaviour only: the selectors, errors and addresses of run A5's build are synced in run
+  C6.
 - **Why it exists.** M's ruling **G5** (2026-10-12): the ark-web UI is frozen, and the site becomes a spec that Potato
   ports into the Argus site Potato runs. G5 was OPEN with M until then (`POTATO_HANDOFF.md` (0.5) row 13; spec v2.30
   §0.22 D, C8). The recommendation on record there is what this file carries out: ship the portable logic (launch
@@ -42,7 +46,9 @@
 
 **Truth rule.** Every behavior, number, selector, event, error or address below is taken from one of these sources,
 and the source is cited next to it:
-- **Spec**: `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.30_2026-10-12.md`, cited by section (§5, §6.13, §8, §15, §0.22).
+- **Spec**: the current spec, **v2.32 (run A5, `portal9/audit-final-1`)**, cited by section (§5, §6.13, §8, §15,
+  §0.22) (AF-117; run C6 checks its file name once A5 has written it). A citation that names an earlier version
+  ("spec v2.30 §…", "spec v2.31 …") is to that version, with its line numbers, and stays as written.
 - **Register**: `docs/portal9/DECISIONS_REGISTER.md`, cited by ID (DR-S-nn, DR-OPS-nn, DR-C-nn).
 - **Source**: `contracts-portal9/src/` at `dfbe2b19`, cited as `src/<file>:<line>`. The 2026-10-13 corrections cite
   `origin/portal9/vesting-vault` at `59143672` (its `contracts-portal9/` is identical to `96fb5094`, where the keeper's
@@ -82,7 +88,7 @@ entry DR-C-95 at that commit; the vesting branch's own records of the ruling are
 |---|---|---|---|
 | `BOND_READ_RESERVE` | **204,000** gas (was 187,000 at C10, 186,000 at Delta D1 I14) | `e8faa2af:contracts-portal9/src/ArgusV6TaxHook.sol:105` | **R2-C-2 ruled 2026-10-13, commit `b41aa913`**: worst two-hop tail 169,752 (the Portal 9 pool first, a sell, token = currency1) × 1.2 = 203,703, rounded up to the next 1,000; the single-hop worst over C10's 24 layouts stays 155,214 (register DR-C-94 on `portal9/vesting-vault`) |
 | `PORTAL9_BOND_READ_HEADROOM` (the site's) | **804,000** gas = `BOND_READ_GAS` 600,000 (`e8faa2af:contracts-portal9/src/ArgusV6TaxHook.sol:96`) + `BOND_READ_RESERVE` 204,000 | register DR-C-94 ("headroom `BOND_READ_GAS + BOND_READ_RESERVE` = **804,000** (was 787,000)") on `portal9/vesting-vault`; formula spec §6.15 | **R2-C-2 ruled 2026-10-13, commit `b41aa913`** (derived) |
-| The latch threshold (a swap below it skips the bond read) | about **542,500** gas, buy and sell, for a single hop (was ~525,000 at 187,000); a two-hop route's threshold is higher by the first hop's gas, which the headroom rule covers (RA-S-5) | register DR-C-94 on `portal9/vesting-vault`: "Read threshold (2,500 grid) ~542,500 buy and sell (was ~525,000)" | **R2-C-2 ruled 2026-10-13, commit `b41aa913`** (derived) |
+| The read threshold (a swap that can run the bond read when the shared price is stale) | about **542,500** gas, buy and sell, for a single hop (was ~525,000 at 187,000); a two-hop route's threshold is higher by the first hop's gas, which the headroom rule covers (RA-S-5). It is **not** a latch threshold: any swap latches while the shared price is fresh (J3, AF-73; §1.7) | register DR-C-94 on `portal9/vesting-vault`: "Read threshold (2,500 grid) ~542,500 buy and sell (was ~525,000)" | **R2-C-2 ruled 2026-10-13, commit `b41aa913`** (derived) |
 | The route rule | Universal Router routes through a Portal 9 pool go over **at most two hops** (the Portal 9 pool first or last) | register DR-C-94: the ≥ 20% margin (I-16) covers single-hop and two-hop routes; three or more hops are an accepted limit (measured three-hop tail 223,732, above the reserve); DR-C-95 (M, 2026-10-13, option D) keeps it | **R2-C-2 ruled 2026-10-13**; **DR-C-95 ruled 2026-10-13** (§1.7) |
 | `PORTAL9_ZAP_MIN_GAS` (the site's; was `PORTAL9_ZAP_SELL_MIN_GAS`) | **2,300,000** gas: the floor of **every Zap call's** gas limit, buys included | DR-C-95, option D (M, 2026-10-13): the level at which the worst Zap sell (three legs, paying USDC) completes against a registry that burns its whole stipend; RA-C-1 measurement at `6981aef7`. Extended to Zap buys by M, 2026-10-14 (buys need 198,995: covered at 204,000 without the 20% margin) | **DR-C-95 ruled 2026-10-13; buys 2026-10-14** (§1.7). Every Zap sell is otherwise an accepted limit (a revert, no loss) |
 
@@ -297,9 +303,17 @@ because a vault refusal bubbles up through the launch (Appendix A, "Where the re
 - **Make it a named value, derived from the two contract constants, and never a literal.** C10 changed
   `BOND_READ_RESERVE` twice already (186,000 → 187,000 at C10, 187,000 → 204,000 at R2-C-2, §0); the contracts at the
   deployed commit decide.
-- Why it matters: a swap sent with less than about 542,500 gas, buy or sell (single hop; the route rule's headroom covers the two-hop case, whose estimate includes the first hop's gas; RA-S-5) (R2-C-2 ruled 2026-10-13, commit `b41aa913`; DR-C-94), skips the bond read, so the
-  bonded badge can lag. That lag is an accepted risk (I7, no `confirmBond()`; spec §15 "Live-USD bond"). "The Argus
-  site's swaps carry enough gas to latch" (§15) holds only with the headroom above.
+- Why it matters: **when the bond latches** (J3 restated, refresh off; `P9_AUDIT_FINAL_CHANGES.md` AF-73 on
+  `portal9/audit-final-1`; spec v2.32 I-15, §15). The earlier rule here, that a swap under about 542,500 gas skips
+  the read and never latches, is withdrawn: the code latches whenever the shared price is fresh.
+  - **Any swap latches while the shared price is fresh.** Otherwise only a **read-capable** swap latches: one of
+    about **542,500** gas or more, buy or sell (single hop; the route rule's headroom covers the two-hop case, whose
+    estimate includes the first hop's gas; RA-S-5; R2-C-2 ruled 2026-10-13, commit `b41aa913`; DR-C-94).
+  - With the keeper's bond refresh **off** (M, 2026-10-16), about **11.4%** of swaps are read-capable. The median gap
+    between read-capable swaps on an active pool is **35 s**, and **266 s** in the worst tenth of pools.
+  - So the bonded badge latches on the **next read-capable swap**, which includes **every Argus-site trade** (the
+    headroom above makes each one read-capable). That lag is an accepted risk (I7, no `confirmBond()`; spec §15
+    "Live-USD bond"). "The Argus site's swaps carry enough gas to latch" (§15) holds only with the headroom above.
 - **Route rule (R2-C-2, DR-C-94; kept by DR-C-95, M 2026-10-13, option D).** The site, and any router it uses, sends a
   Universal Router route through a Portal 9 pool over **at most two hops**, the Portal 9 pool first or last. The reserve
   covers the tail after the bond read by ≥ 20% (I-16) only for single-hop and two-hop routes (two-hop worst 169,752,
@@ -1299,7 +1313,7 @@ O9, O10, O13 and O14, and added O16–O18. M's rulings of 2026-10-17 closed O17 
 |---|---|---|---|
 | ~~O1~~ | ~~Record the G5 ruling (the site becomes a spec for Potato). Its text is not in the repo~~ **CLOSED: recorded** in the PRD v2.30 table A row G5 (line 745) and §0.22 (line 833) on `portal9/vesting-vault` (`7a047eeb`; R2-S-11) | M (recorded) | this window's brief; `POTATO_HANDOFF.md` (0.5) row 13 |
 | O2 | The texts of SITE-30/31 and SITE-50/51/53, or a confirmation of the mapping in §3.2 / §3.3 | M | `POTATO_HANDOFF.md` (0.5) row 13 |
-| ~~O3~~ | ~~**C10**: `BOND_READ_RESERVE` and everything derived from it~~ **CLOSED: C10 ruled 2026-10-12, commit `3339d39f`** (reserve 187,000, history); **R2-C-2 ruled 2026-10-13, commit `b41aa913`**: reserve 204,000, headroom 804,000, latch threshold ~542,500, at most two hops (§0, §1.7); **DR-C-95 ruled 2026-10-13 (option D)**: reserve stays 204,000; UR one and two hops guaranteed; three or more hops and every Zap sell accepted limits; Zap sells sent with ≥ 2,300,000 gas (§0, §1.7); **Zap buys ruled 2026-10-14 (M, final)**: covered without the 20% margin, and the 2,300,000 floor applies to every Zap call, buys included (§0, §1.7) | M (ruled) | `portal9/vesting-vault` `b41aa913`; register DR-C-94 (and DR-C-90) there; DR-C-95 and the RA-C-1 measurement at `6981aef7` |
+| ~~O3~~ | ~~**C10**: `BOND_READ_RESERVE` and everything derived from it~~ **CLOSED: C10 ruled 2026-10-12, commit `3339d39f`** (reserve 187,000, history); **R2-C-2 ruled 2026-10-13, commit `b41aa913`**: reserve 204,000, headroom 804,000, read threshold ~542,500 (not a latch threshold: J3 restated, AF-73, §1.7), at most two hops (§0, §1.7); **DR-C-95 ruled 2026-10-13 (option D)**: reserve stays 204,000; UR one and two hops guaranteed; three or more hops and every Zap sell accepted limits; Zap sells sent with ≥ 2,300,000 gas (§0, §1.7); **Zap buys ruled 2026-10-14 (M, final)**: covered without the 20% margin, and the 2,300,000 floor applies to every Zap call, buys included (§0, §1.7) | M (ruled) | `portal9/vesting-vault` `b41aa913`; register DR-C-94 (and DR-C-90) there; DR-C-95 and the RA-C-1 measurement at `6981aef7` |
 | O4 | **C1**: ~~the regenerated ABIs and predicted addresses~~ (done: vendored at `e8faa2af` (first `96fb5094`), `.anvil` regenerated `91e262cc`, again `7735dfd6`, §5); still open: the mainnet manifest (`.line.VestingVault`, `.line.LaunchMath`, …) and M's approval of the config hash (DEPLOY-15) | the dev team, then M | spec §0.22 D, C1; `docs/portal9/V5.md` §8 |
 | O5 | **C9**: ~~the disclosure text~~ (final: D-1, §4) and ~~who monitors~~ (the keeper, D-1; fixed after audit round 2, §4); still open: the placement (§4 proposes three places) and whether the site reads the live fee | M / Potato | spec §0.22 D, C9; DISCLOSURES.md D-1 on `portal9/vesting-vault` |
 | O6 | The E19 details no ruling covers: the share slider's default; date or duration input for type (a); ~~requiring a real `minTokensOut` with a dev lock~~ (ruled: AF-36, every opening buy, §2.1 item 3); ~~the method of the opening-buy quote~~ (specified: `eth_simulateV1`, §2.1 item 3; AF-86 (`P9_AUDIT_FINAL_CHANGES.md` §4.9)); whether the badge shows `lockedTotal`; the fully-released badge wording; Release on the token page for any visitor; spam-lock filtering beyond pagination | Potato (the badge items with M) | §2.1–§2.3 |
@@ -1382,6 +1396,16 @@ here (§3.3), from run C4's brief; the changes file at `cbcd0e7d` does not carry
 | AF-95 | DR-S-27: the minimum out, CSP nonces, HSTS, no WalletConnect / `ws` | §3.6, Appendix B.5 |
 | AF-97 | One bearer token per surface, five in all (extended by M 2026-10-17 to the caller-key route and the CTO monitor's JSON); service health may be public with no detail | §3.7, §3.3, §6.2 O17 |
 | AF-86 (site) | `P9_AUDIT_FINAL_CHANGES.md` §4.9 (`cbcd0e7d`). The independent review of `portal9/audit-final-1-site` at `38f03c10` (run C3): `Swap` in its own query and `Transfer` by address only; the opening-buy quote by `eth_simulateV1`, `minTokensOut` 0 only with no opening buy; USDC's equality at send; the launch steps' order and `Basket.amountsFor`; the site's server-only copy of the alert channel, the `p9:identity:*` severities, the claim that alerts twice, the severity scale and the freshness difference; service health's public status code, the CTO operator page's token, the token comparison rules; CSP per request with a fresh nonce, HSTS; `.portal.address` and the browser's Portal address; the RPC host allowlist; Appendix B; citations | §2.1, §2.4, §3.1, §3.2, §3.3, §3.5, §3.6, §3.7, §5, §6.1, §6.2 O6 and O18, Appendix B |
+
+### 6.6 Audit round 3 (2026-10-19)
+
+Andrew's heavy pass, round 3 (`R3`); M confirmed on 2026-10-19: take every R3 recommendation. The contracts change in
+parallel (run A5, `portal9/audit-final-1`). This file carries the **behaviour** now; the selectors, errors and
+addresses of A5's build are synced in run C6.
+
+| Row | Change | Where |
+|---|---|---|
+| AF-117 | The spec source is v2.32 (run A5, `portal9/audit-final-1`; run C6 checks its file name). J3 restated with refresh off (`P9_AUDIT_FINAL_CHANGES.md` AF-73): any swap latches while the shared price is fresh, otherwise only a read-capable swap of about 542,500 gas or more; 11.4% of swaps read-capable; median gap 35 s on an active pool, 266 s in the worst tenth; the badge latches on the next read-capable swap, every Argus-site trade included. The withdrawn rule "under 542,500 gas skips the read" is removed | §0 (truth rule, named values), §1.7, §6.2 O3 |
 
 ## 7. Where PR #144 contradicts the current spec (listed, not fixed)
 
