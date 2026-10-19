@@ -971,8 +971,8 @@ dev team's ruling on J10's latch (2026-10-19): R-HOOK-7 as written. The register
 J11 as **DL26** (DR-C-102), the takeover fee (DR-C-103), the dust (DR-C-104), the Zap (DR-C-105), dRPC (DR-OPS-41) and
 the extension after bundle 1 (DR-D-48).
 
-**Contract changes (the no-`src/` rule ends for AF-100…AF-103 only, M 2026-10-19; and for AF-120, run A5b, the dev
-team's fix of 2026-10-19).** The bytecode of the Portal, the
+**Contract changes (the no-`src/` rule ends for AF-100…AF-103 only, M 2026-10-19; for AF-120, run A5b, the dev
+team's fix of 2026-10-19; and for AF-121 and AF-122, run A5c, M's ruling of 2026-10-19).** The bytecode of the Portal, the
 TakeoverDesk and the Zap changes, so the audit tag `portal9-audit-2026-10-14` (`e1fac943`) no longer matches the line;
 a new tag is run A6's. Everything derived from the build is regenerated (AF-112). Run A5's commits are on
 `portal9/audit-final-1` (session (am)); the keeper and site rows are on their branches.
@@ -995,6 +995,8 @@ a new tag is run A6's. Everything derived from the build is regenerated (AF-112)
 | [AF-113…AF-116](audit/P9_AUDIT_FINAL_CHANGES.md#410-audit-round-3-r3) | **Keeper, run B6** (`portal9/audit-final-1-keeper`) | §8 | keeper; pending |
 | [AF-117…AF-119](audit/P9_AUDIT_FINAL_CHANGES.md#410-audit-round-3-r3) | **Site spec, run C5** (`portal9/audit-final-1-site`): v2.32 bound, dRPC retired, J10, J11, the takeover fee | §8 | site spec; pending (run C6) |
 | [AF-120](audit/P9_AUDIT_FINAL_CHANGES.md#410-audit-round-3-r3) | **J11 address key: the caller, not the payout wallet** (run A5's finding 1; the dev team's fix, 2026-10-19). AF-101 keyed a contract launcher's token, escrow, locker and hook on `payout.wallet`, so anyone could launch from a contract naming a victim's wallet (an EOA's too) with the victim's salts, name and symbol, take the victim's announced addresses with its own taxes, snipe list and opening buy, and make the victim's launch revert `TokenSaltUsed`. Now the **address key** (`_predict`, the factories' deploy and predict calls, the hook's init code) is always the launcher: `msg.sender` on `launch`, the signer on `launchWithPermit`; the **creator of record** (`CreatorRegistry.bind`, `Launched.creator`, every creator-keyed read) stays as J11 ruled. The prediction views take the launcher (`predictToken(launcher, …)`, `predictEscrow`, `predictLocker`, `hookInitCodeHash`); `tools/mine-hook-salt` takes `--launcher` and refuses AF-101's wallet flags. EOA and permit addresses unchanged | §5 steps 4, 5, 9; R-CR-1b, R-POR-10 | `src/ArgusV6Portal.sol`, the factories (parameter names), `tools/mine-hook-salt` |
+| [AF-121](audit/P9_AUDIT_FINAL_CHANGES.md#410-audit-round-3-r3) | **`Launched` names the launcher** (run A5b's finding 1; M's ruling, 2026-10-19). Since AF-120 a contract launcher's creator of record is its `payout.wallet`, which can be **any** address, so `Launched.creator` and the registry could name a victim (or a famous address) who never launched, and no event said who did. `Launched` now ends with **`address launcher`** (the address key: `msg.sender` on `launch`, the signer on `launchWithPermit`), unindexed (the three indexed slots are `token`, `creator`, `quote`); every earlier field keeps its order and data offset. New topic0 **`0x9ad211c1348d630e40d203775284d9a4f7fb8a8fd5afc7395c3525bbcd210c73`** (was `0xbeab4017…dc24a4c`). Indexers and the keeper and site syncs read `launcher` for "launched by" and `creator` for the creator of record only | §5 step 13, R-POR-9, R-CR-1b | `src/interfaces/IArgusV6Portal.sol`, `src/libraries/ArgusV6LaunchMath.sol` (`emitLaunched`), `src/ArgusV6Portal.sol`; `tools/portal9-eventscan`, `tools/deploy-config/launch_verify.py`, `tools/portal9-deploy` |
+| [AF-122](audit/P9_AUDIT_FINAL_CHANGES.md#410-audit-round-3-r3) | **`ArgusV6Types.sol`'s stale comments**: `LaunchParams.tokenSalt` says `keccak(portal, launcher, tokenSalt)` and `PermitData.signer` names the address key (AF-120). Comments only, but with `bytecode_hash = "ipfs"` they move the metadata (and so the predicted address) of every contract importing the file; held back in run A5b, applied in A5c since nothing is deployed | — | `src/types/ArgusV6Types.sol` |
 
 
 ## 1. Summary
@@ -1173,7 +1175,7 @@ opening buy, and the burn~~/lock~~/liquidity lanes.
 | 10 | Hook: bind the bond (USD-anchored, R-MCAP-7) and dividend share | `SharesNotWired` |
 | 11 | **Seed buy (mandatory):** compute the seed amount (§6.1 R-POR-6), require `≤ p.maxSeedQuote`, pull it from `msg.sender`, swap as `SEED` (fully fee-exempt), send the tokens to `0x000000000000000000000000000000000000dEaD` | `SeedTooExpensive`, `SeedFailed` |
 | 12 | **Opening buy (optional):** pull `p.openingBuyQuote`, swap as `OPENING` (taxed, surcharge-exempt), ~~require no bond crossing and~~ require `out ≥ p.minTokensOut` (**v2.32, J10 / DL25, AF-100:** it may cross the bond); deliver to `p.openingBuyRecipient`. **v2.29 (Delta D1 I8b):** the swap amount is a checked cast (`SafeCast.toInt256`), as is the seed's. **v2.30 (§0.22; E10 overridden, E12 amended; R-VV-13):** with a dev lock (`p.devLock.count != 0`) the output comes to the Portal and the ~~bond and~~ `minTokensOut` check~~s~~ run~~s~~ on the **full** output; then `ArgusV6LaunchMath.devLock` (DELEGATECALL) approves exactly `locked = floor(out × lockBps / 10,000)` to the vesting vault, calls `vault.lock(token, locked, openingBuyRecipient, firstUnlockAfter, interval, count)` (depositor the Portal, beneficiary the recipient) and transfers `out − locked`, if any, to the recipient, liquid. `OpeningBuy` is unchanged: recipient = `openingBuyRecipient`, `tokensOut` = the full output; the vault's `Locked` carries the locked part. Any vault refusal reverts the whole launch. **v2.32, the latch (AF-100, measured by run A5, `test_J10_…`; R-HOOK-7):** an opening buy past the bond does not latch: the bond never latches within the launch, nor later in the launch block; the first public-class swap of the next block latches | ~~`BundleCrossedTheBond`~~ (removed, v2.32), `Slippage`, `SafeCastOverflowedUintToInt` (v2.29); v2.30: the vault's refusals (R-VV-2, R-VV-3), `DevLockTransferFailed` |
-| 13 | Record `LaunchRecord` (incl. quote, pool id and **`positionId`**, v2.0). Emit `Launched` with every term | — |
+| 13 | Record `LaunchRecord` (incl. quote, pool id and **`positionId`**, v2.0). Emit `Launched` with every term (R-POR-9) and, **v2.32 (AF-121)**, the **launcher** (the address key of steps 4-5), beside the creator of record of step 9 | — |
 
 The creator's approval of the quote covers the seed and the opening buy, plus the launch fee on a USDC quote. On any
 other quote, a non-zero launch fee also needs a USDC approval (or, with `launchWithPermit`, the Permit2 batch
@@ -1254,10 +1256,18 @@ launches in one transaction.
   
   It is exported as a view (`isReserved(token, addr)`) for the registry and the desk (PORTAL-04).
 - **R-POR-9 MUST.** `Launched(token, creator, quote, poolId, hook, escrow, locker, positionId, payoutMode, payoutHash,
-  identityKey, buyTax, sellTax, alloc, treasuryBps, tickStart, tickBond, quotePriceUsd, launchFee)` (v2.5: the price
-  used and the fee paid, for indexers). `OpeningBuy(token, recipient,
+  identityKey, buyTax, sellTax, alloc, treasuryBps, tickStart, tickBond, quotePriceUsd, launchFee, launcher)` (v2.5: the price
+  used and the fee paid, for indexers; `token`, `creator` and `quote` indexed). `OpeningBuy(token, recipient,
   quoteIn, tokensOut)`. `SeedBurned(token, quoteIn, tokensBurned)` (PORTAL-06).
   - **v2.30:** `OpeningBuy` is unchanged with a dev lock (recipient = `openingBuyRecipient`, `tokensOut` = the full output; E12 amended). The same transaction carries the vault's `Locked(id, token, beneficiary, depositor = the Portal, amount = locked, firstUnlock, interval, count)` (R-VV-10). Since V0, `Launched` is emitted by `ArgusV6LaunchMath.emitLaunched` in the Portal's context (DELEGATECALL): the Portal's address, `IArgusV6Portal.Launched.selector` (`SESSION_LOG.md` (x); `V5.md` §2.5).
+  - **v2.32 (AF-121, run A5b's finding 1; M 2026-10-19):** `launcher` (last, unindexed: the three indexed slots are
+    taken) is the **address key**, the one who actually launched: `msg.sender` on `launch`, the signer on
+    `launchWithPermit`. `creator` is the creator of record (R-CR-1b), which a contract launcher's WALLET launch sets to
+    `payout.wallet`, any address it names; so `creator` never proves who launched, `launcher` does. `launcher ==
+    creator` on every EOA, permit and IDENTITY launch. Signature `Launched(address,address,address,bytes32,address,
+    address,address,uint256,uint8,bytes32,bytes32,uint16,uint16,uint16[4],uint16,int24,int24,uint256,uint256,address)`,
+    topic0 `0x9ad211c1348d630e40d203775284d9a4f7fb8a8fd5afc7395c3525bbcd210c73`; 20 data words (`uint16[4]` inline), the
+    first 19 at the offsets they had before.
 - **R-POR-10 MUST.** Views: `predictToken(creator, tokenSalt, name, symbol)`, `predictEscrow(creator, partsSalt)`,
   `hookInitCodeHash(...)`, `launches(token)`, `isPortal9Launch(token)`, and (v2.5) `launchCount()` and `tokenAt(i)`
   so launches can be listed. ~~**v2.32 (J11, DL26; AF-101):** `creator` is the creator of record of R-CR-1b, which on
@@ -1812,7 +1822,9 @@ launches in one transaction.
     `msg.sender != tx.origin`, which a call from a constructor is) names its creator of record: on a WALLET launch it
     is `payout.wallet` (the creator-fee recipient), ~~which also keys the predicted token, escrow, locker and hook
     (R-POR-10)~~ **(AF-120: the creator of record only; the addresses stay keyed on the launcher, R-POR-10, so naming
-    a wallet gives no claim to that wallet's addresses)**; a zero wallet, or a SPLIT launch (no single recipient), is refused `ContractLauncherWithoutWallet()`
+    a wallet gives no claim to that wallet's addresses)**. **(AF-121, M 2026-10-19: the creator of record can name
+    anyone, a victim or a famous address that never launched; it is not evidence of who launched. `Launched.launcher`
+    (R-POR-9) is: the address key, the caller or the permit signer)**; a zero wallet, or a SPLIT launch (no single recipient), is refused `ContractLauncherWithoutWallet()`
     before anything moves; an **IDENTITY** launch (the directed-launch rule) keeps the launcher (M, 2026-10-19). The
     payer stays `msg.sender`. An EOA launcher and `launchWithPermit` are unchanged.
   - **Follows the wallet it names:** when `recoverLeg` or an approved payout request replaces an address equal to the
@@ -3386,7 +3398,8 @@ and a much larger audit surface. Not recommended for v1 (**BSK-2**).
   every R3 recommendation taken): J10 (DL25), the opening buy may cross the bond (R-POR-5's first sentence and AR-3
   struck; the latch measured: the next block's first public swap); J11 (DL26), a contract launcher's creator of record
   is its WALLET payout wallet (R-CR-1b, R-POR-10; SPLIT refused, IDENTITY unchanged; AF-120, run A5b: the addresses
-  stay keyed on the launcher, the wallet is the creator of record only); a rejected takeover's fee goes to
+  stay keyed on the launcher, the wallet is the creator of record only; AF-121, run A5c: `Launched` appends `launcher`,
+  so the one who launched is on the log whatever creator of record it names (R-POR-9; AF-122 the types' comments)); a rejected takeover's fee goes to
   the router (R-CTO-5, §15 "Contest griefing"); the Zap's amount error; the dust sells in second 0 accepted (R-HOOK-5);
   the Zap whitelist policy (§7); C21 named; dRPC retired (§0.21 item 2c and §10 step 5 kept as struck history); the
   deploy tooling's round-3 fixes (the stdjson job's `AUDIT`, the canary dry run, the extension after bundle 1, the
