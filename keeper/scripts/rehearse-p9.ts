@@ -16,6 +16,7 @@ import type { Action } from '../src/core/sender/index.ts';
 import { Journal } from '../src/core/journal/index.ts';
 import { GasPlanner } from '../src/core/gas/index.ts';
 import { createP9Runtime } from '../src/modules/p9/runtime.ts';
+import type { LaunchedArgs } from '../src/modules/p9/read.ts';
 import { reconcileP9Receipts } from '../src/modules/p9/operations.ts';
 import { createP9Verifier } from '../src/modules/p9/simulation.ts';
 export const REHEARSAL_KEEPER = '0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266' as Address;
@@ -111,6 +112,26 @@ export function deploymentBindings(config: any, predicted: any, deploymentBlock:
     const line = predicted.line;
     return { safe, quotes, baskets, expectedLaunches: quotes.length + baskets.length, params: { portal: addr(predicted.portal?.address), executor: addr(line?.LaneExecutor), router: addr(line?.FeeRouter), creatorRegistry: addr(line?.CreatorRegistry), desk: addr(line?.TakeoverDesk), lineControl: addr(line?.LineControl), quoteRegistry: addr(line?.QuoteRegistry), deploymentBlock, floorRaw: Object.fromEntries(quotes.map(q => [q, '1'])) as Record<string, string> } };
 }
+/**
+ * AF-121 (J11, AF-120): `creatorOfRecord` is the creator of record only: a contract launcher's WALLET launch names any
+ * `payout.wallet`, so a launch naming the Safe proves nothing about who launched. `Launched.launcher` (the address key:
+ * the caller or the permit signer) does: every canary must have been launched by the Safe itself.
+ */
+export function checkLaunchedBy(logs: readonly LaunchedArgs[], tokens: readonly Address[], safe: Address) {
+    const by = new Map<string, string>();
+    for (const l of logs) {
+        if (by.has(l.token.toLowerCase()))
+            throw Error('two Launched logs for one token');
+        by.set(l.token.toLowerCase(), l.launcher.toLowerCase());
+    }
+    for (const t of tokens) {
+        const launcher = by.get(t.toLowerCase());
+        if (launcher === undefined)
+            throw Error(`launch ${t} has no Launched log in the scanned range`);
+        if (launcher !== safe.toLowerCase())
+            throw Error(`launch ${t} names the Safe as creator of record but was launched by ${launcher}`);
+    }
+}
 export async function rehearsalLane(local: LocalAnvil, store: Store, pool: RpcPool, maxGas = 30000000n) {
     await local.guard();
     const signer = new LocalSigner(local);
@@ -165,7 +186,7 @@ export async function runRehearsal(options: RehearsalOptions) {
     const store = Store.open(options.database), pool = rehearsalPool(local);
     let lane: Lane | undefined;
     const evidence: unknown[] = [];
-    const report: Record<string, unknown> = { scope: 'local-Anvil-only', liveDeploymentAcceptance: false, keeper: REHEARSAL_KEEPER, creator: bindings.safe, expectedLaunches: bindings.expectedLaunches, discoveredLaunches: 0, passesCompleted: 0, actions: evidence, dutiesNotDemonstrated: ['canary-population full fork until run', 'identity recovery/CTO lifecycle', 'hosted restart and seven-day operation'] };
+    const report: Record<string, unknown> = { scope: 'local-Anvil-only', liveDeploymentAcceptance: false, keeper: REHEARSAL_KEEPER, creator: bindings.safe, launcher: bindings.safe, expectedLaunches: bindings.expectedLaunches, discoveredLaunches: 0, passesCompleted: 0, actions: evidence, dutiesNotDemonstrated: ['canary-population full fork until run', 'identity recovery/CTO lifecycle', 'hosted restart and seven-day operation'] };
     try {
         console.log(JSON.stringify({ measurement: 'local rehearsal RPC probe', probes: await pool.start() }));
         const initial = BigInt(await pool.blockNumber());
@@ -183,6 +204,7 @@ export async function runRehearsal(options: RehearsalOptions) {
         console.log(JSON.stringify({ measurement: 'P9 local launchCount plus production discovery', block: String(initial), count: String(count), records: launches.length, expected }));
         if (count !== BigInt(expected) || launches.length !== expected)
             throw Error(`${expected} actual local launches required (one per admitted quote and basket in the config)`);
+        checkLaunchedBy(await runtime.reader.launchLogs(BigInt(options.deploymentBlock), initial), launches.map(l => l.token), bindings.safe);
         const remaining = new Set(bindings.quotes), baskets = new Set(bindings.baskets.map(x => x.join(':')));
         for (const l of launches) {
             const creator = await runtime.reader.call<Address>('CreatorRegistry', bindings.params.creatorRegistry, 'creatorOfRecord', [l.token], initial);

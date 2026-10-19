@@ -89,7 +89,8 @@ export class P9Planner {
         throw Error('unknown quote floor'); return value; }
     forbidden(address: Address) { return this.wallets.some(w => w.toLowerCase() === address.toLowerCase()); }
     /** R-CR-7 for the given launches only. C-1/C-3: callers pass the ONE launch they plan, so one
-     * launch naming a keeper wallet (or one unreadable launch) stops that launch alone, in O(1) reads. */
+     * launch naming a keeper wallet (or one unreadable launch) stops that launch alone, in O(1) reads.
+     * J11 / AF-121: the creator of record (payouts, the registry), not `Launched.launcher` (the address key). */
     async assertWallets(launches: readonly Launch[], block: bigint): Promise<void> {
         for (const l of launches) {
             const [creator, payees] = await Promise.all([

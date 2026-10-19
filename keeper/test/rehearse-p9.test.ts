@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { LocalAnvil, localUrl, deploymentBindings, rehearsalLane, submitAndProve, runRehearsal, REHEARSAL_KEEPER } from '../scripts/rehearse-p9.ts';
+import { LocalAnvil, localUrl, deploymentBindings, rehearsalLane, submitAndProve, runRehearsal, checkLaunchedBy, REHEARSAL_KEEPER } from '../scripts/rehearse-p9.ts';
+import type { LaunchedArgs } from '../src/modules/p9/read.ts';
 import { Store } from '../src/core/store/index.ts';
 import { RpcPool } from '../src/core/rpc/pool.ts';
 import { Anvil } from './fakes/anvil.ts';
@@ -143,4 +144,12 @@ test('driver opens actual production discovery and refuses zero local launches b
         anvil.stop();
         rmSync(dir, { recursive: true });
     }
+});
+test('AF-121: a canary names the Safe as creator of record AND was launched by it; a contract naming the Safe is refused', () => {
+    const safe = a(10), t1 = a(30), t2 = a(31), impostor = a(40);
+    const log = (token: Address, launcher: Address) => ({ token, creator: safe, quote: a(1), launcher }) as LaunchedArgs;
+    checkLaunchedBy([log(t1, safe), log(t2, safe)], [t1, t2], safe);
+    assert.throws(() => checkLaunchedBy([log(t1, safe), log(t2, impostor)], [t1, t2], safe), /launched by/);
+    assert.throws(() => checkLaunchedBy([log(t1, safe)], [t1, t2], safe), /no Launched log/);
+    assert.throws(() => checkLaunchedBy([log(t1, safe), log(t1, safe)], [t1], safe), /two Launched logs/);
 });

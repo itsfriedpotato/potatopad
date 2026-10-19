@@ -446,6 +446,7 @@ export class P9Monitor {
     }
     async cto(l: Launch, block: bigint) {
         const p = this.module.planner, at = num(BigInt((await this.module.header(block)).timestamp));
+        // `creator` is the creator of record (J11 / AF-121: ownership and takeover), never the launcher.
         const [payees, creator, identityKey, active, contested, ids] = await Promise.all([
             p.reader.call<Address[]>('CreatorRegistry', p.addresses.creatorRegistry, 'payeesOf', [l.token], block),
             p.reader.call<Address>('CreatorRegistry', p.addresses.creatorRegistry, 'creatorOfRecord', [l.token], block),
