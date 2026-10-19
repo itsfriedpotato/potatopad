@@ -17,11 +17,11 @@ const A = ('0x' + '11'.repeat(20)) as Address, B = ('0x' + '22'.repeat(20)) as A
 const P = ('0x' + '44'.repeat(32)) as Hex;
 const launch: Launch = { token: A, hook: B, escrow: C, locker: B, quote: C, poolId: P, positionId: 1n, tickStart: -100, tickBond: 100, tokenIsToken0: true };
 const load = (f: string) => readFileSync(fileURLToPath(new URL(`../abi/p9/${f}`, import.meta.url)), 'utf8');
-console.log('GK12 population: 12 real production ABIs / 486 function-event pins from source-verified e8faa2af artifacts; live P9 deployment population unavailable (not deployed per handoff). Tests below are synthetic mechanisms, not live acceptance.');
+console.log('GK12 population: 12 real production ABIs / 486 function-event pins from source-verified 45f3f996 artifacts (run A5c build); live P9 deployment population unavailable (not deployed per handoff). Tests below are synthetic mechanisms, not live acceptance.');
 test('all vendored ABI bytes and 486 selectors/topics remain source-pinned (the post-regeneration vendoring, no deltas)', () => {
     const sources = JSON.parse(load('SOURCES.json')), pins = JSON.parse(load('PINS.json'));
     let n = 0;
-    assert.equal(sources.commit, 'e8faa2af1c2522964573bb6d38031b1c22c8c9b6');
+    assert.equal(sources.commit, '45f3f996070da561dccc3e6bba324cb7a66d2c42');
     // Every vendored file is a contract the keeper speaks, and the vesting vault is one of them (no hand-written ABI left).
     assert.ok(VENDORED.includes('VestingVault'));
     assert.deepEqual(Object.keys(sources.files).sort(), VENDORED.map(c => `ArgusV6${c}.json`).sort());
@@ -39,8 +39,8 @@ test('all vendored ABI bytes and 486 selectors/topics remain source-pinned (the 
     }
     assert.equal(n, 486);
     assert.equal(toFunctionSelector('launchCount()'), '0x27cca59f');
-    // Lane removal: the keeper decodes the current (uint16[4]) Launched, LANE_REMOVAL.md §6.
-    assert.equal(toEventSelector(event('Portal', 'Launched')), '0xbeab4017325c44f2a1b045bfaae7f7b9beb9852acc7ebbe0a1620cb79dc24a4c');
+    // AF-121: Launched ends with `address launcher` (uint16[4] alloc since the lane removal); the deploy-scripts report §12.
+    assert.equal(toEventSelector(event('Portal', 'Launched')), '0x9ad211c1348d630e40d203775284d9a4f7fb8a8fd5afc7395c3525bbcd210c73');
 });
 test('discovery preserves Portal9 struct, pagination and one snapshot; failed reads never become zero', async () => {
     const seen: unknown[][] = [];

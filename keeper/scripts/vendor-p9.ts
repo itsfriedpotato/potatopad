@@ -4,10 +4,10 @@ import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import { keccak256, toHex, toFunctionSelector, toEventSelector } from 'viem';
 import { formatAbiItem } from 'viem/utils';
-const [repo, out] = process.argv.slice(2);
-if (!repo || !out)
-    throw Error('usage: node scripts/vendor-p9.ts SOURCE_REPO COMPILED_OUT');
-const commit = execFileSync('git', ['--no-optional-locks', '-C', repo, 'rev-parse', 'e8faa2af1c2522964573bb6d38031b1c22c8c9b6']).toString().trim();
+const [repo, out, rev] = process.argv.slice(2);
+if (!repo || !out || !rev)
+    throw Error('usage: node scripts/vendor-p9.ts SOURCE_REPO COMPILED_OUT SOURCE_COMMIT');
+const commit = execFileSync('git', ['--no-optional-locks', '-C', repo, 'rev-parse', '--verify', `${rev}^{commit}`]).toString().trim();
 const names = ['Portal', 'LaneExecutor', 'Escrow', 'Token', 'FeeRouter', 'TakeoverDesk', 'TaxHook', 'QuoteRegistry', 'CreatorRegistry', 'IdentityClaims', 'LineControl', 'VestingVault'];
 const files: Record<string, unknown> = {};
 const pins: Record<string, Record<string, string>> = {};
@@ -49,6 +49,6 @@ for (const name of names) {
         }
     }
 }
-writeFileSync(resolve(dest, 'SOURCES.json'), JSON.stringify({ commit, artifactProvenance: 'contracts-portal9, contracts-only build (forge build --skip test --skip script, scratch out); every first-party compiler input matched pinned git source keccak256', files }, null, 2) + '\n');
+writeFileSync(resolve(dest, 'SOURCES.json'), JSON.stringify({ commit, artifactProvenance: 'contracts-portal9 compiled out/ (not rebuilt by this script); every first-party compiler input matched pinned git source keccak256', files }, null, 2) + '\n');
 writeFileSync(resolve(dest, 'PINS.json'), JSON.stringify(pins, null, 2) + '\n');
 console.log(`Verified ${names.length} real contract ABIs against ${commit}; ${Object.values(pins).reduce((n, p) => n + Object.keys(p).length, 0)} function/event pins.`);

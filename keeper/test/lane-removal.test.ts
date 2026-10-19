@@ -40,7 +40,8 @@ test('the keeper ABI has no lock lane: retryLock, lockVault, LOCK_VAULT_GAS, Loc
 });
 
 test('lane-removal selectors and topics equal LANE_REMOVAL.md §6 (the vendored ABIs, checked against the doc)', () => {
-    assert.equal(toEventSelector(event('Portal', 'Launched')), '0xbeab4017325c44f2a1b045bfaae7f7b9beb9852acc7ebbe0a1620cb79dc24a4c');
+    // AF-121 (contracts 45f3f996): `address launcher` appended; was 0xbeab4017…dc24a4c.
+    assert.equal(toEventSelector(event('Portal', 'Launched')), '0x9ad211c1348d630e40d203775284d9a4f7fb8a8fd5afc7395c3525bbcd210c73');
     assert.equal(toEventSelector(event('Escrow', 'Bound')), '0x4e3e21a314cd47ce8f9b195ddaa43f8c014292650ad828504ddab09f639bb02e');
     assert.equal(toFunctionSelector(fn(abis.Portal, 'previewTerms')!), '0x78a639da');
     assert.equal(toFunctionSelector(fn(abis.Escrow, 'bind')!), '0x81fdf1fe');

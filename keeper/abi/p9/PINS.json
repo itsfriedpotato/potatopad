@@ -32,7 +32,7 @@
     "unlockCallback(bytes)": "0x91dd7346",
     "wire((address,address,address,address,address,address,address,address,address,address))": "0xad4ea356",
     "wired()": "0x39d57b02",
-    "Launched(address,address,address,bytes32,address,address,address,uint256,uint8,bytes32,bytes32,uint16,uint16,uint16[4],uint16,int24,int24,uint256,uint256)": "0xbeab4017325c44f2a1b045bfaae7f7b9beb9852acc7ebbe0a1620cb79dc24a4c",
+    "Launched(address,address,address,bytes32,address,address,address,uint256,uint8,bytes32,bytes32,uint16,uint16,uint16[4],uint16,int24,int24,uint256,uint256,address)": "0x9ad211c1348d630e40d203775284d9a4f7fb8a8fd5afc7395c3525bbcd210c73",
     "OpeningBuy(address,address,uint256,uint256)": "0xb695ac4af2b34c8481e16007ca9268230c5943047ca4f2a9267803c5657a8b69",
     "SeedBurned(address,uint256,uint256)": "0x7396b004fda007a5eb14a9050e6b7f6fe57047984dd1a921eeb5623cf637c7d4",
     "Wired((address,address,address,address,address,address,address,address,address,address))": "0xd844574aedbbdaab62002387fd2f3622c2c91446e051de4c445665c24a2f2e0a"
