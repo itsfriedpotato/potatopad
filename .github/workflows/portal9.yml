@@ -300,6 +300,10 @@ jobs:
       - name: make build (forge build -D warnings; memory logged every 30 s)
         run: bash ../.github/scripts/portal9-ci.sh build
       - name: make stdjson-bundle (every input recompiled to the build's creation bytecode)
+        # AF-108: tools/portal9-deploy refuses the production config unless AUDIT is the commit being built (PH-2),
+        # a full 40-hex hash: the dispatched commit's, which is what this job checked out.
+        env:
+          AUDIT: ${{ github.sha }}
         run: make stdjson-bundle
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

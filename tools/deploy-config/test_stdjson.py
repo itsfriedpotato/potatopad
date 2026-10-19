@@ -175,5 +175,35 @@ class SolcPath(Exits):
         self.refused(pd.solc_path, {"PORTAL9_SOLC": os.path.join(self.d, "absent")}, cands, None, want="does not run")
 
 
+
+class AF108WorkflowExportsAudit(unittest.TestCase):
+    """AF-108 (R3): the `stdjson` job's `make stdjson-bundle` runs tools/portal9-deploy on the production config, which
+    refuses unless AUDIT is a full commit hash equal to the checkout (PH-2). The step exports AUDIT as the dispatched
+    commit's full hash (`github.sha`), so the job can pass on GitHub; and that hash form is the one PH-2 accepts."""
+    WORKFLOW = os.path.join(pd.REPO, ".github", "workflows", "portal9.yml")
+
+    def _job(self, name):
+        lines = open(self.WORKFLOW, encoding="utf-8").read().split("\n")
+        start = lines.index(f"  {name}:")
+        end = next((i for i in range(start + 1, len(lines)) if lines[i][:3].strip() and not lines[i].startswith("   ")
+                    and lines[i].startswith("  ") and lines[i].rstrip().endswith(":")), len(lines))
+        return lines[start:end]
+
+    def test_stdjson_bundle_step_exports_audit_as_the_dispatched_commit(self):
+        job = self._job("stdjson")
+        run = next(i for i, ln in enumerate(job) if ln.strip() == "run: make stdjson-bundle")
+        step = next(i for i in range(run, -1, -1) if job[i].lstrip().startswith("- "))
+        body = job[step:run + 1]
+        self.assertIn("env:", [ln.strip() for ln in body], body)
+        self.assertIn("AUDIT: ${{ github.sha }}", [ln.strip() for ln in body], body)
+        self.assertIn("github.event_name == 'workflow_dispatch'", "\n".join(job), "never on a pull request")
+
+    def test_a_full_commit_hash_passes_ph2_and_a_short_one_does_not(self):
+        head = pd.git("rev-parse", "HEAD").stdout.strip()
+        self.assertRegex(head, r"^[0-9a-f]{40}$")
+        self.assertNotIn("not a full 40-hex-digit commit hash", " ".join(pd.audit_problems(head)))
+        self.assertIn("not a full 40-hex-digit commit hash", " ".join(pd.audit_problems(head[:12])))
+        self.assertIn("not a full 40-hex-digit commit hash", " ".join(pd.audit_problems("HEAD")))
+
 if __name__ == "__main__":
     unittest.main()
