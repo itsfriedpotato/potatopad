@@ -10,6 +10,7 @@ import {TickMath} from "v4-core/libraries/TickMath.sol";
 import {PoolKey} from "v4-core/types/PoolKey.sol";
 import {PoolId} from "v4-core/types/PoolId.sol";
 import {BalanceDelta} from "v4-core/types/BalanceDelta.sol";
+import {SwapParams} from "v4-core/types/PoolOperation.sol";
 import {FullMath} from "v4-core/libraries/FullMath.sol";
 import {ArgusV6Token} from "../../src/ArgusV6Token.sol";
 import {ArgusV6Escrow} from "../../src/ArgusV6Escrow.sol";
@@ -577,6 +578,66 @@ contract ArgusV6PortalTest is P1dBase {
         assertEq(IERC20(token).balanceOf(address(vault)), locked, "the locked half in the vault");
         assertEq(IERC20(token).balanceOf(RECIPIENT), out - locked, "the rest liquid");
         assertEq(vault.lockedTotal(token), locked);
+    }
+
+    /// @notice AF-104 (R3; accepted, M 2026-10-18; no code change): a dust SELL in second 0. The tax on the quote
+    ///         output rounds UP (`quoteFeeFromGross`, R-HOOK-11) and the surcharge rounds DOWN (`_surcharge`), so a
+    ///         sell whose gross quote is under 100 base units can pay more than R-HOOK-5's 9,900 bps of its gross, up
+    ///         to all of it, never more; a sell whose rounded-up tax would take its whole gross reverts. A normal sell
+    ///         in the same second stays within the cap.
+    ///         Cites R-HOOK-5 (spec v2.32 §0.24, AF-104: the dust case recorded as accepted).
+    function test_R_HOOK_5_dustSellInSecondZero() public {
+        LaunchParams memory p = _params(CREATOR, USDC);
+        p.openingBuyRecipient = RECIPIENT;
+        p.openingBuyQuote = 100e6;
+        _finalize(p, CREATOR);
+        address token = _launch(p, CREATOR);
+        ArgusV6TaxHook h = ArgusV6TaxHook(portal.launches(token).hook);
+        (PoolKey memory k, bool q0) = _key(token);
+        bool overCap;
+        uint256 amount = 1e18; // about 2-5 base units of USDC at this price
+        for (uint256 i; i < 12; ++i) {
+            vm.recordLogs();
+            // forge-lint: disable-next-line(unsafe-typecast)
+            _swap(RECIPIENT, k, q0, false, -int256(amount));
+            (uint256 gross, uint256 fee, uint256 sur) = _sellFee(h, vm.getRecordedLogs());
+            assertLe(fee + sur, gross, "never more than the gross");
+            if ((fee + sur) * 10_000 > gross * 9_900) overCap = true;
+            amount *= 2;
+        }
+        assertTrue(overCap, "a dust sell pays above 9,900 bps of its gross (accepted)");
+        // A sell of a tenth of a token, worth under one base unit: gross 0, which the rounded-up tax would take
+        // whole; refused (`_swap`'s own mint and approvals ran above, so the trader's swap is the next call).
+        SwapParams memory sp;
+        sp.zeroForOne = !q0; // a sell pays the token in
+        sp.amountSpecified = -1e17;
+        sp.sqrtPriceLimitX96 = sp.zeroForOne ? TickMath.MIN_SQRT_PRICE + 1 : TickMath.MAX_SQRT_PRICE - 1;
+        vm.prank(RECIPIENT, RECIPIENT);
+        vm.expectRevert();
+        trader.swap(k, sp);
+        // A normal sell in second 0: within the cap.
+        vm.recordLogs();
+        // forge-lint: disable-next-line(unsafe-typecast)
+        _swap(RECIPIENT, k, q0, false, -int256(1_000_000e18));
+        (uint256 g2, uint256 f2, uint256 s2) = _sellFee(h, vm.getRecordedLogs());
+        assertGt(s2, 0, "second 0: the surcharge applies");
+        assertLe((f2 + s2) * 10_000, g2 * 9_900 + 10_000, "within the cap (one unit of rounding)");
+    }
+
+    /// @dev The sell's (gross quote, tax, surcharge) from its `FeeBooked` (gross = the trader's net + both).
+    function _sellFee(ArgusV6TaxHook h, Vm.Log[] memory logs) internal view returns (uint256 gross, uint256 fee, uint256 sur) {
+        uint256 net;
+        for (uint256 k; k < logs.length; ++k) {
+            if (logs[k].emitter == address(h) && logs[k].topics[0] == IArgusV6TaxHook.FeeBooked.selector) {
+                (,, fee,,,, sur) = abi.decode(logs[k].data, (bool, bool, uint256, uint256, uint256, uint256, uint256));
+            }
+            if (logs[k].emitter == USDC && logs[k].topics[0] == keccak256("Transfer(address,address,uint256)")
+                && address(uint160(uint256(logs[k].topics[1]))) == address(pm)
+                && address(uint160(uint256(logs[k].topics[2]))) == RECIPIENT) {
+                net = abi.decode(logs[k].data, (uint256));
+            }
+        }
+        gross = net + fee + sur;
     }
 
     /// @notice Delta D1 (I8b, owner ruling 2026-10-08): the opening buy's `-amountIn` is a checked `SafeCast.toInt256`.
