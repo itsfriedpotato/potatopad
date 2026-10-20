@@ -7,8 +7,19 @@
   and site spec `7c226ee8` (PR #153's head).
 - **Tag:** use `portal9-audit-2026-10-14` to name the audited state. **Since audit round 3 (2026-10-19) the line's
   `src/` differs from the tag** (AF-100…AF-103: the Portal, the TakeoverDesk, the Zap; AF-120: the Portal and the
-  factories' parameter names; AF-121 / AF-122: the `Launched` event, LaunchMath, and the types' comments); a new tag
-  is run A6's.
+  factories' parameter names; AF-121 / AF-122: the `Launched` event, LaunchMath, and the types' comments); ~~a new tag
+  is run A6's~~ **the new audit tag is `portal9-audit-2026-10-19`** (run A6, below).
+- **Closed 2026-10-19 (session (am-3), run A6): the final heads.** The P9 audit final changes are reconciled
+  (`docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md` §4.11: every row AF-01…AF-137 with its final status; the rows still
+  open or waiting, each with its owner).
+  - **Contracts, tooling, docs:** `portal9/audit-final-1`, the commit tagged **`portal9-audit-2026-10-19`** (annotated,
+    local, not pushed): this branch's tip after run A6's records commit. Its `contracts-portal9/src/` is byte-identical
+    to `45f3f996` (run A5c), so the predicted addresses in the deploy-scripts report §12 stand.
+  - **Keeper:** `portal9/audit-final-1-keeper` at **`e84f5648`** (run B7; ABIs vendored at `45f3f996`).
+  - **Site spec:** `portal9/audit-final-1-site` at **`8d47e8f3`** (run C6).
+  - **Spec:** `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.32_2026-10-19.md`. **Changelog:**
+    `docs/portal9/audit/AUDIT_CHANGELOG.md` (entry (am-3)).
+  - **Superseded:** `portal9-audit-2026-10-14` (`e1fac943`) names the round-2 state; it is not moved.
 - **Refreshed 2026-10-19 (session (am), run A5) for audit round 3** (`R3`; `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md`
   §4.10; spec **v2.32** §0.24; M confirmed every R3 recommendation): **J10** the opening buy may cross the bond
   (AF-100); **J11** a contract launcher's creator of record is its WALLET payout wallet (AF-101); a rejected takeover's
@@ -232,7 +243,7 @@ Notes:
 
 - Contracts: `contracts-portal9/src/` is byte-identical at `e8faa2af`, `da133857` and `787c1e40` (no `src/` change since
   the bond-read reserve became 204,000 at `b41aa913`).
-- Tag: `portal9-audit-2026-10-14` = `e1fac943` (annotated, pushed). `contracts-portal9/src/`, `script/` and `test/`, and the
+- Tag (round 2): `portal9-audit-2026-10-14` = `e1fac943` (annotated, pushed; superseded, not moved, by `portal9-audit-2026-10-19`, run A6, §0 above). `contracts-portal9/src/`, `script/` and `test/`, and the
   root `tools/`, are identical at `6981aef7`, `787c1e40` and `e1fac943` (`git diff` over them is empty).
 
 ### 2.3 Build settings (frozen)
