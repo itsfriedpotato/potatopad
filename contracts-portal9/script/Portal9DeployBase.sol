@@ -393,8 +393,12 @@ abstract contract Portal9DeployBase is Script {
                 "eth_call",
                 string.concat('[{"data":"', vm.toString(_blockhashProbe(block.number - 1)), '"},"latest"]')
             );
-            // forge-lint: disable-next-line(unsafe-typecast)
-            if (h.length == 32) nodeHash = bytes32(h);
+            // AF-136: the probe answers a zero byte, then the hash (33 bytes); anything else ties nothing
+            if (h.length == 33 && h[0] == 0x00) {
+                assembly ("memory-safe") {
+                    nodeHash := mload(add(h, 33))
+                }
+            }
         }
         return _rehearsalNodeProblem(url, version, nodeHash, forkHash);
     }
@@ -431,10 +435,11 @@ abstract contract Portal9DeployBase is Script {
         return true;
     }
 
-    /// @notice R2-T-8: init code that returns `blockhash(n)` when run by `eth_call` (no `to`): PUSH32 n, BLOCKHASH,
-    ///         PUSH0, MSTORE, PUSH1 32, PUSH0, RETURN.
+    /// @notice R2-T-8: init code that returns `blockhash(n)` when run by `eth_call` (no `to`), after a zero byte: PUSH32
+    ///         n, BLOCKHASH, PUSH1 1, MSTORE, PUSH1 33, PUSH0, RETURN. AF-136: the returned bytes are "deployed" code,
+    ///         and EIP-3541 refuses code starting with 0xEF, so the bare 32-byte hash failed 1 time in 256.
     function _blockhashProbe(uint256 n) internal pure returns (bytes memory) {
-        return abi.encodePacked(hex"7f", n, hex"405f5260205ff3");
+        return abi.encodePacked(hex"7f", n, hex"4060015260215ff3");
     }
 
     /// @dev `vm.rpc(url, method, params)` as a view (as `_rpcView`); "" on any failure (a refusal, never a skip).

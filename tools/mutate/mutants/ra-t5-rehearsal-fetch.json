@@ -1,5 +1,5 @@
 {
- "contract": "Re-audit RA-T-5 (2026-10-13): `_localRehearsalProblem`'s fetch path (the version decode, the probe's eth_call, the node hash). Killed by RehearsalGuard's fetch harness.",
+ "contract": "Re-audit RA-T-5 (2026-10-13): `_localRehearsalProblem`'s fetch path (the version decode, the probe's eth_call, the node hash). AF-136 (2026-10-19): the answer is a zero byte, then the hash (RF1, RF2 re-pointed; RF5, RF6). Killed by RehearsalGuard's fetch harness.",
  "file": "script/Portal9DeployBase.sol",
  "tests": [
   "test/deploy/RehearsalGuard.t.sol"
@@ -8,14 +8,14 @@
   {
    "id": "RF1",
    "desc": "RA-T-5: the node's hash is taken to be the fork's (the tie never fails)",
-   "find": "            if (h.length == 32) nodeHash = bytes32(h);",
-   "replace": "            nodeHash = forkHash;"
+   "find": "            if (h.length == 33 && h[0] == 0x00) {\n                assembly (\"memory-safe\") {\n                    nodeHash := mload(add(h, 33))\n                }\n            }\n",
+   "replace": "            nodeHash = forkHash;\n"
   },
   {
    "id": "RF2",
-   "desc": "RA-T-5: any 32-plus-byte answer ties (a long answer's first word is read)",
-   "find": "            if (h.length == 32) nodeHash = bytes32(h);",
-   "replace": "            if (h.length >= 32) nodeHash = bytes32(h);"
+   "desc": "RA-T-5: any 33-plus-byte answer ties (a long answer's bytes 1..32 are read)",
+   "find": "            if (h.length == 33 && h[0] == 0x00) {",
+   "replace": "            if (h.length >= 33 && h[0] == 0x00) {"
   },
   {
    "id": "RF3",
@@ -28,6 +28,18 @@
    "desc": "RA-T-5: the probe is run at the pending block, not the latest",
    "find": "vm.toString(_blockhashProbe(block.number - 1)), '\"},\"latest\"]')",
    "replace": "vm.toString(_blockhashProbe(block.number - 1)), '\"},\"pending\"]')"
+  },
+  {
+   "id": "RF5",
+   "desc": "AF-136: the node hash is decoded from offset 0 (the zero byte read as the hash's first)",
+   "find": "                    nodeHash := mload(add(h, 33))",
+   "replace": "                    nodeHash := mload(add(h, 32))"
+  },
+  {
+   "id": "RF6",
+   "desc": "AF-136: the answer's leading byte is not checked to be zero",
+   "find": "            if (h.length == 33 && h[0] == 0x00) {",
+   "replace": "            if (h.length == 33) {"
   }
  ]
 }
