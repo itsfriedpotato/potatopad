@@ -21,43 +21,9 @@ with open(os.path.join(HERE, "fixtures", "launch-verify-usdc-canary.json")) as _
     FX = json.load(_f)
 
 
-def _four_lane(fx):
-    """Lane removal (2026-10-10): the fixture was captured before it (five-lane `Launched`, 20 data words) and is
-    PENDING REGENERATION with the next rehearsal (docs/portal9/LANE_REMOVAL.md). Until then its one recorded
-    `Launched` log is re-shaped to today's ABI: topic0 of the `uint16[4]` signature, and the old LOCK share (alloc[4])
-    folded into BURN (alloc[1]), the same rule the Solidity tests used. Every other recorded response is unchanged."""
-    keys = [k for k in fx["rpc"] if '"eth_getLogs"' in k]
-    assert len(keys) == 1, keys
-    old = keys[0]
-    logs = []
-    for log in fx["rpc"].pop(old):
-        w = lv.words(log["data"])
-        assert len(w) == 20, "the recorded fixture is already four-lane: delete _four_lane"
-        w[11] = lv.word(lv.as_uint(w[11]) + lv.as_uint(w[14]))
-        del w[14]
-        logs.append(dict(log, topics=[lv.LAUNCHED] + log["topics"][1:], data="0x" + b"".join(w).hex()))
-    q = json.loads(old)
-    q[1][0]["topics"][0] = lv.LAUNCHED
-    fx["rpc"][json.dumps(q, sort_keys=True)] = logs
-    return fx
-
-
-def _with_launcher(fx):
-    """AF-121 (v2.32, 2026-10-19): `Launched` appends `address launcher`. The fixture predates it (PENDING
-    REGENERATION with the next rehearsal, like _four_lane); its launch is the Safe's own, so launcher = creator (topic
-    2) is appended and topic0 moved to today's signature."""
-    for k in [k for k in fx["rpc"] if '"eth_getLogs"' in k]:
-        logs = []
-        for log in fx["rpc"][k]:
-            w = lv.words(log["data"])
-            assert len(w) == 19, "the recorded fixture already has `launcher`: delete _with_launcher"
-            logs.append(dict(log, topics=[lv.LAUNCHED] + log["topics"][1:],
-                             data="0x" + b"".join(w).hex() + log["topics"][2][2:]))
-        fx["rpc"][k] = logs
-    return fx
-
-
-FX = _with_launcher(_four_lane(FX))
+# The fixture was re-captured by run A6 (2026-10-19, session (am-3)) from the rehearsal of contracts 45f3f996's build:
+# today's four-lane `Launched` with `address launcher` (AF-121), 20 data words. The reshaping helpers that bridged the
+# older capture (`_four_lane`, lane removal 2026-10-10; `_with_launcher`, AF-121) are gone with it.
 STUB_CODE = "0x6080"  # collect only requires code to exist; the runtime proof is tested on the real Locker below
 
 

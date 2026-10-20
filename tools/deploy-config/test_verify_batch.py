@@ -340,7 +340,10 @@ def no_network():
 
 
 # ---------------------------------------------------------------- re-audit RA-T-2: every argument bound
-FIX_INIT_HASH = "0x8376fcdf4922bc13dc3830cd61ea020d53aa964cfc79d9444b7c667d3b4b5c56"  # its first hook salt is 101
+# keccak256(b"verify_batch test stub hook init code 31"): its first hook salt under the .anvil HookFactory is 166 (run A6
+# regenerated the .anvil set at 45f3f996's build; the earlier stub hash 0x8376fcdf…5c56 gave 101 under the old factory
+# and 10,764 under this one)
+FIX_INIT_HASH = "0x657b9640c3fde5f66c02c3fa8261ad6e67766c4e9584adf1eaa5c911d4e147fc"
 ATTACKER = "0x" + "a7" * 20
 
 
@@ -598,7 +601,9 @@ class ArgumentsBound(unittest.TestCase):
         now; the production config refuses a bundle without it; a rehearsal one without it is only noted."""
         import tempfile
         b = load(CONFIGURE)
-        self.assertIsNotNone(vb.check_predicted_binding(b, PREDICTED, rehearsal=True))  # the committed .anvil bundles
+        self.assertIsNone(vb.check_predicted_binding(b, PREDICTED, rehearsal=True))  # the committed .anvil set is bound
+        del b["meta"]["portal9PredictedSha256"]  # a bundle from before AF-93 (the .anvil set before run A6)
+        self.assertIsNotNone(vb.check_predicted_binding(b, PREDICTED, rehearsal=True))
         with self.assertRaisesRegex(vb.Refused, "names no predicted file"):
             vb.check_predicted_binding(b, PREDICTED, rehearsal=False)
         b["meta"]["portal9PredictedSha256"] = vb.file_sha256(PREDICTED)

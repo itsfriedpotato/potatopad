@@ -65,6 +65,11 @@ class NoUrlInAnyCommand(unittest.TestCase):
         self.assertIn('export FOUNDRY_CONFIG="$PWD/contracts-portal9/foundry.toml"', s)
 
 
+# The EURC dev-lock canary's opening buy in the committed rehearsal batch (`openingBuyQuote`; run A6 regenerated the
+# .anvil set at 45f3f996's build, 2026-10-19; it was 44,435,065 before).
+EURC_OPENING = 44426180
+
+
 class CanaryRebuild(unittest.TestCase):
     """AF-12: runbook §6.3's script on the committed rehearsal batches (the same calls a mainnet batch has)."""
 
@@ -113,7 +118,7 @@ class CanaryRebuild(unittest.TestCase):
         code, out = self.run_script("EURC")
         self.assertEqual(code, 0, out)  # the pre-AF-12 script stopped here: approve = maxSeedQuote + openingBuyQuote
         f = self.fields(out)
-        self.assertEqual(int(f["OPENING"]), 44435065)
+        self.assertEqual(int(f["OPENING"]), EURC_OPENING)
         self.assertGreater(int(f["MIN_OUT"]), 0)
         code, out = self.run_script("bUSDC-EURC")
         self.assertEqual(code, 0, out)
@@ -125,7 +130,7 @@ class CanaryRebuild(unittest.TestCase):
         self.assertEqual(int(new[2][22], 16), 10_000)
         changed, new, meta = self.rebuild("EURC", 9_999, NEW_DEADLINE=2_000_000_000)
         self.assertEqual(changed, [(0, 1), (2, 22), (2, 24)])
-        self.assertEqual(int(new[0][1], 16), 9_999 + 44435065, "EURC: approve = NEW_MAX + the opening buy")
+        self.assertEqual(int(new[0][1], 16), 9_999 + EURC_OPENING, "EURC: approve = NEW_MAX + the opening buy")
         self.assertTrue(meta["name"].endswith("(rebuilt, runbook 6.3)"))
         changed, new, _ = self.rebuild("bUSDC-EURC", 10 ** 18, NEW_NEEDS="500000,444217")
         self.assertEqual(sorted({i for i, _ in changed}), [0, 1, 2, 3, 5])  # 2 constituent approves, mint, approve, launch
@@ -140,7 +145,7 @@ class CanaryRebuild(unittest.TestCase):
         out_path = os.path.join(self.d, "af111.json")
         bad = [("USDC", {"NEW_MAX": 0}, "NEW_MAX must be"), ("USDC", {"NEW_MAX": -5}, "NEW_MAX must be"),
                ("USDC", {"NEW_MAX": 2 ** 256}, "NEW_MAX must be"),
-               ("EURC", {"NEW_MAX": 2 ** 256 - 44435065}, "NEW_MAX must be"),  # NEW_MAX + the opening buy overflows
+               ("EURC", {"NEW_MAX": 2 ** 256 - EURC_OPENING}, "NEW_MAX must be"),  # NEW_MAX + the opening buy overflows
                ("bUSDC-EURC", {"NEW_MAX": 10 ** 18, "NEW_NEEDS": "500000,0"}, "NEW_NEEDS amount"),
                ("bUSDC-EURC", {"NEW_MAX": 10 ** 18, "NEW_NEEDS": f"500000,{2 ** 256}"}, "NEW_NEEDS amount"),
                ("bUSDC-EURC", {"NEW_MAX": 10 ** 18, "NEW_NEEDS": "-1,444217"}, "NEW_NEEDS amount"),
