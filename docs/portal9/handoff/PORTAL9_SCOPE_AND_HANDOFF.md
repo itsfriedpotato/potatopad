@@ -9,11 +9,18 @@
   `src/` differs from the tag** (AF-100…AF-103: the Portal, the TakeoverDesk, the Zap; AF-120: the Portal and the
   factories' parameter names; AF-121 / AF-122: the `Launched` event, LaunchMath, and the types' comments); ~~a new tag
   is run A6's~~ **the new audit tag is `portal9-audit-2026-10-19`** (run A6, below).
+- **Updated 2026-10-19 (session (am-4), run A6b): the contracts head moves, the tag is re-made.** Run A6b fixed AF-136
+  (`9e28c23e`: the rehearsal gate's block-hash probe returns `0x00 ‖ hash`, so EIP-3541 never refuses an `0xEF…` hash;
+  `script/` and `test/` only) and re-proved the build (forced full build, `make ci` with `ARC_RPC_URL`, `make
+  test-fork` 199 / 199, a full rehearsal whose `.anvil` set equals run A6's apart from fork-time values). The local
+  tag **`portal9-audit-2026-10-19`** was deleted (it was never pushed) and made again, annotated, on this branch's tip
+  after run A6b's hand-off commit; `src/` is still `45f3f996`'s. Keeper **`e84f5648`** and site spec **`8d47e8f3`**
+  unchanged. Changelog entry (am-4). Still WAITING: AF-123 and AF-130 (Andrew's round 4), AF-48 (the external audit).
 - **Closed 2026-10-19 (session (am-3), run A6): the final heads.** The P9 audit final changes are reconciled
   (`docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md` §4.11: every row AF-01…AF-137 with its final status; the rows still
   open or waiting, each with its owner).
   - **Contracts, tooling, docs:** `portal9/audit-final-1`, the commit tagged **`portal9-audit-2026-10-19`** (annotated,
-    local, not pushed): this branch's tip after run A6's records commit. Its `contracts-portal9/src/` is byte-identical
+    local, not pushed): this branch's tip after run A6's records commit (re-made on run A6b's tip, above). Its `contracts-portal9/src/` is byte-identical
     to `45f3f996` (run A5c), so the predicted addresses in the deploy-scripts report §12 stand.
   - **Keeper:** `portal9/audit-final-1-keeper` at **`e84f5648`** (run B7; ABIs vendored at `45f3f996`).
   - **Site spec:** `portal9/audit-final-1-site` at **`8d47e8f3`** (run C6).

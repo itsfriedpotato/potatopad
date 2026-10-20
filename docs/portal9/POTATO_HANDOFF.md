@@ -28,8 +28,9 @@
 
 ## Start here (2026-10-14): the four hand-off documents
 
-> **Final heads (2026-10-19, run A6, session (am-3)).** Contracts: `portal9/audit-final-1`, the commit tagged
-> **`portal9-audit-2026-10-19`** (local, not pushed; `src/` = `45f3f996`'s). Keeper: `portal9/audit-final-1-keeper`
+> **Final heads (2026-10-19, run A6, session (am-3); the contracts head moved by run A6b, session (am-4)).**
+> Contracts: `portal9/audit-final-1`, the commit tagged **`portal9-audit-2026-10-19`** (local, not pushed; re-made on
+> run A6b's tip after its AF-136 fix `9e28c23e`, `script/` and `test/` only; `src/` = `45f3f996`'s). Keeper: `portal9/audit-final-1-keeper`
 > **`e84f5648`**. Site spec: `portal9/audit-final-1-site` **`8d47e8f3`**. Spec:
 > [`ARGUS_PORTAL9_PRD_FINAL_v2.32_2026-10-19.md`](ARGUS_PORTAL9_PRD_FINAL_v2.32_2026-10-19.md). Changelog:
 > [`audit/AUDIT_CHANGELOG.md`](audit/AUDIT_CHANGELOG.md). What stays open or waiting, with owners:
