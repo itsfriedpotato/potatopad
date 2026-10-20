@@ -1683,3 +1683,53 @@ _Copied verbatim by run A2 (2026-10-17) from the keeper branch's history: `git s
   6. **`check-reqs --strict` warns that tests cite the off-chain R-CTO-8**; not from this run.
   7. **A one-line comment moved 17 of the 18 predicted addresses** (AF-122), which confirms run A5b's item 5: any later
      edit to a shared source, comment or not, regenerates every prediction and every bundle.
+
+## 2026-10-19 (am-3) — P9 audit final, run A6: the close (reconcile, rehearsal set, final checks, the new audit tag)
+
+- **Branch:** `portal9/audit-final-1`, from `45f3f996` (run A5c's records); `git status` clean at the start; not pushed
+  (no branch, no tag). The tag `portal9-audit-2026-10-14` (`e1fac943`) is not moved. Untouched: the root
+  `SESSION_LOG.md`, `contracts-portal9/src/` (`git diff 45f3f996 HEAD -- contracts-portal9/src` empty), and the keeper
+  and site worktrees (read and tested only; both `git status` clean at their heads). Official Arc endpoints only:
+  `ARC_RPC_URL` (host `rpc.mainnet.arc.io`) through `--rpc-url arc` for the tools; anvil and the AF-110 test take it on
+  anvil's own argv (anvil reads no fork URL from the environment), never printed.
+- **Brief:** M's run-A6 brief (2026-10-19): reconcile `P9_AUDIT_FINAL_CHANGES.md`, regenerate the rehearsal set, the
+  final checks, the records, and the new audit tag.
+- **Heads read:** keeper `portal9/audit-final-1-keeper` **`e84f5648`** (run B7, as expected), site
+  `portal9/audit-final-1-site` **`8d47e8f3`** (run C6, as expected). All 31 commits the brief names (B6 6, B7 9, C5 6,
+  C6 10) are ancestors of their heads; none missing.
+- **Commits:** `3135b845` (item 2: the `.anvil` set, the anchor sheets, the keeper and `launch_verify` fixtures, the
+  tests pinned to them, runbook §9 (A6)), `acd385e2` (item 1: the reconcile, §4.11), `594ca5c6` (item 3: AF-137, a test
+  helper `view`), the records commit (`AUDIT_CHANGELOG.md` (am-3), `AUDIT_TEST_INDEX.md` §30, AF-137 and §6 in the
+  reconcile, this log), and the hand-off commit.
+- **Reconcile:** AF-113…AF-122 DONE with their keeper and site commits; AF-28b's queued items DONE (keeper `fbb58631`,
+  run B4); C6's "stale keeper ABIs" closed by B7 (`d0c40dff`). Final statuses of AF-01…AF-122 (101 rows): DONE 92,
+  CLOSED 3, DONE in part 3, INPUT 2, WAITING 1; not final: AF-01 (Potato), AF-28 (M), AF-46 (M), AF-47 (Andrew), AF-48
+  (M), AF-96 (Potato). New rows AF-123…AF-137 (§4.11).
+- **Rehearsal:** `tools/portal9-rehearsal --fresh all`, fresh anvil 1.7.1 fork of Arc at 23,926,200 (`127.0.0.1:8571`),
+  `REHEARSAL_KEEPER_ROOT=~/argus/p9-af-keeper/keeper` (`e84f5648`), Node 24.21.0, `FOUNDRY_SKIP` every `test/`
+  directory but `test/rehearsal`; 23:47–23:51 UTC; every step passed (figures: runbook §9 (A6)). Eventscan `--stage
+  final` to the block before the unpause: 194 logs, CLEAN, cross-checked; `etherscan-launch --verify` 36 / 36;
+  `checkLaunchedBy` passed; every canary's `Launched.launcher` and creator is the Safe `0xa9bf19e9…95c5`. **Peak
+  memory:** forge 2.95 GB resident (largest process), sampled total 2.6 GB, anvil 0.39 GB. Attempts discarded: (1) the
+  block-hash probe refused on a `0xEF…` hash at `canary-bUSDC-ARGUS` (AF-136); (2) one `-32603` at `gas` left a
+  transaction pending. Each attempt's changed files went to the scratchpad and the committed set was restored first.
+  The anvil node stopped (confirmed gone) and its `~/.foundry/anvil/tmp` state (796 MB) was removed.
+- **Regenerated and committed:** the `.anvil` predictions (all 18 equal to report §12), bundles 1–2, eleven canary
+  bundles with sidecars, both anchor sheets (`verify_batch.py anchors` from the run's config; 13 / 13 equal the
+  executed digests), the keeper fixture, the log section, `launch_verify.py`'s fixture (re-captured from the USDC
+  canary; `_four_lane` / `_with_launcher` removed). Tests pinned to the old set moved with it: `test_verify_batch`'s stub
+  hook init hash and AF-93's binding, `test_runbook`'s `EURC_OPENING`. The anvil config keeps its placeholder Safe.
+- **Checks (final):** forced full `forge build -D warnings` (341 files): failed once on AF-137's warning, ok after
+  `594ca5c6` (1,357 s, 9.97 GB); `make test` 70 suites, 688 / 688; `make sizes` ok (Portal 21,254, margin 2,746;
+  LaunchMath 13,070; PartsFactory 22,930, 1,070); `make pytests` 323 / 62 / 6 / 18; `check-reqs --strict` PASS (119 /
+  119; 32 / 32); `make audit-index` 0 misses; `make mutate-check` 458 valid; `pymutate --check` 229 valid; `make
+  session-log` ok; **`make ci` with `ARC_RPC_URL`: passes** (359 s). `make test-fork`: 26 suites, 199 / 199 after 8
+  suites that failed on the endpoint alone (429, `-32603`) were re-run one at a time. AF-110's fork test passes (2 / 2).
+  Keeper at `e84f5648` under Node 24: typecheck clean, `npm test` 736, 735 pass, 1 skipped.
+- **Found, not fixed:**
+  1. **The rehearsal gate's block-hash probe** fails about 1 in 256 gated calls (AF-136, OPEN, M): a `script/` fix.
+  2. **The official endpoint rate-limits fork bursts** (HTTP 429, `-32603 internal error` on account reads, also at
+     anvil's genesis with its ten default accounts): the fork suites and AF-110's test need a re-run on a transient
+     failure; the full `make test-fork` does not pass in one go against `rpc.mainnet.arc.io` from this Mac.
+  3. **An incremental `forge build -D warnings` does not re-report a cached file's warning** (AF-137): only a forced
+     or clean build is evidence for the gate.

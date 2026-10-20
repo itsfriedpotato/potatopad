@@ -155,7 +155,7 @@ hand-off.
   (AF-70…AF-82)
 - **The audit tag.** `portal9-audit-2026-10-19` on this branch's tip after run A6 (local, not pushed), with keeper
   `e84f5648`, site spec `8d47e8f3` and spec v2.32; `src/` is `45f3f996`'s. It supersedes `portal9-audit-2026-10-14`
-  (`e1fac943`, not moved). What stays open or waiting is §4.11 (AF-123…AF-136 and six earlier rows).
+  (`e1fac943`, not moved). What stays open or waiting is §4.11 (AF-123, AF-125…AF-136, and six earlier rows).
 
 ---
 
@@ -525,7 +525,7 @@ table):
 | AF-47 | INPUT | Andrew | `R2`'s eight review tests, the evidence files R2-1…R2-6, the run logs and the Slither report |
 | AF-48 | WAITING | M (manages the external audit) | The external audit verifies or reopens the 64 round-2 and re-audit findings, reviews `618640bb` and the round-3 `src/` changes (AF-100…AF-103, AF-120…AF-122) |
 | AF-96 | INPUT | Potato | Who holds the Portal 1–7 treasury key and each Portal 8 Safe owner key (§4.8 #2) |
-| AF-123…AF-136 | OPEN or WAITING | below | The residuals of runs A5c, B7, C6 and A6 |
+| AF-123, AF-125…AF-136 | OPEN or WAITING | below | The residuals of runs A5c, B7, C6 and A6 (AF-124 and AF-137 are DONE in run A6) |
 
 **The residuals (new rows).** From the last three runs' found-not-fixed lists (contracts run A5c, session (am-2);
 keeper run B7, `keeper/HANDOFF.md` "Run B7", "Found, not fixed"; site run C6, `SESSION_LOG_SITE.md` (s13), site spec
@@ -548,6 +548,7 @@ No row needs a `src/` change.
 | AF-134 | **An ERC-1271 signer with a SPLIT payout takes the fallback quote**: the plain `launch` from a contract signer reverts `ContractLauncherWithoutWallet` (J11 applies to `launch` only) while its `launchWithPermit` is allowed, so the site's opening-buy quote for that case uses the spec's fallback, never a changed payout; the send itself is simulated through `launchWithPermit` | site run C6 (item 5, `14ad86d0`); site spec §2.1 (the opening-buy quote) | OPEN (the port implements the fallback) | Potato |
 | AF-135 | **The new site copy is a draft**: every UI string the site spec marks **draft** (15 places; runs C5 and C6 added the "Launched by" / "Creator of record" pair (§1.9) and the contract-wallet launch text (§2.1)) needs Potato's approval, and M's for anything that is a disclosure (`DISCLOSURES.md`) | site runs C5, C6; site spec §0 ("Draft UI copy is marked **draft**") | OPEN | Potato (M for disclosures) |
 | AF-136 | **The rehearsal's block-hash probe refuses when `blockhash(n − 1)` starts with `0xEF`** (found by run A6): `Portal9DeployBase._requireLocalRehearsal` runs `_blockhashProbe` (init code that returns the 32-byte hash as contract code) through `eth_call`, and EIP-3541 refuses returned code beginning with `0xEF` (`CreateContractStartingWithEF`), so a gated forge step on a rehearsal fork fails about 1 time in 256; run A6's first attempt stopped at `canary-bUSDC-ARGUS` on it (`blockhash(23,926,279)` = `0xeff72301…`). Rehearsal only (the gate runs for a `_standIns` config); a fresh fork passes. Fix (tooling, `script/`): return the hash after a leading zero byte (or by `RETURN` of 33 bytes) and decode from offset 1. Not changed in run A6 (it would move no address, but no tooling change was in the brief) | run A6 | OPEN | M |
+| AF-137 | **A full `forge build -D warnings` failed** (found by run A6): a forced build of all 341 files stopped on Warning (2018), `test/integration/ArgusV6Integration.t.sol:853`, the AF-121 helper `_launched` can be `view` (forge-std's `getRecordedLogs` is `view`); run A5c added it (`b9c0bb52`), and its "build ok" was incremental, which does not re-report a cached file's warning, so the hosted gate on a clean checkout would have failed `make ci`'s first build step → **`view`**; test only, no address moves. The full rebuild then passes (341 files, 1,357 s, peak 9.97 GB) | run A6 | **DONE (`594ca5c6`)** | — |
 
 ---
 
@@ -611,6 +612,25 @@ submodules):
 | `make mutate-check` | 40 lists, 448 mutants, all valid |
 | `R2`'s targeted tests | As in AF-47. One reviewer expectation was refuted: a 1-wei opening buy reverts inside the pool before the vault, so `locked == 0` can't be reached through the Portal |
 
+
+**Run A6's final checks** (2026-10-19, session (am-3); macOS 16 GB, Foundry 1.7.1, at `594ca5c6` and the records
+commit; `src/` = `45f3f996`'s):
+
+| Check | Result |
+|---|---|
+| `forge build -D warnings` | Forced full build (341 files): first **failed** on one test warning (AF-137); after `594ca5c6`, **ok**, 1,357 s, peak 9.97 GB |
+| `make test` | 70 suites, **688 / 688**, 279 s |
+| `make sizes` | ok: Portal 21,254 (margin 2,746), LaunchMath 13,070, PartsFactory 22,930 (1,070), TakeoverDesk 9,856, Zap 7,891, VestingVault 5,460 |
+| `make pytests` | deploy-config 323, eventscan 62, crank replay 6, check-reqs 18 |
+| `tools/check-reqs --strict` | PASS, 119 / 119; amended since v2.29: 32 / 32 |
+| `make audit-index` | 0 misses (830 rows; 836 with `AUDIT_TEST_INDEX.md` §30) |
+| `make mutate-check` / `pymutate --check` | 40 lists, 458 mutants / 9 lists, 229: all valid |
+| `make session-log` | ok (the frozen blob) |
+| `make ci` (`ARC_RPC_URL` set) | **passes**, 359 s |
+| `make test-fork` (not in `make ci`) | 26 suites, **199 / 199** in the end: 8 suites failed in the first pass on the official endpoint only (HTTP 429, `-32603`), each passed alone (§4.11: none needs a change) |
+| The rehearsal (runbook §9 (A6)) | every step passed; eventscan CLEAN; `launch_verify` 36 / 36; `checkLaunchedBy` passed; every `Launched.launcher` the Safe |
+| Keeper (`e84f5648`, read-only, Node 24.21.0) | `npm run typecheck` clean; `npm test` 736, 735 pass, 0 fail, 1 skipped |
+
 ---
 
 ## 7. How a code run uses this file
@@ -644,4 +664,4 @@ submodules):
 | 2026-10-19 | Run A5 (`portal9/audit-final-1`, session (am)): §4.10, audit round 3 (`R3`; M confirmed every R3 recommendation, 2026-10-19), rows AF-100…AF-119; the no-`src/` rule ends for AF-100…AF-103 only. |
 | 2026-10-19 | Run A5b (`portal9/audit-final-1`, session (am-1)): row AF-120 (run A5's finding 1, the dev team's fix; M may veto), DONE; AF-101's row names the two roles; §1's sizes; the no-`src/` rule also ends for AF-120. |
 | 2026-10-19 | Run A5c (`portal9/audit-final-1`, session (am-2)): rows AF-121 (`Launched` names the launcher; M's ruling on run A5b's finding 1) and AF-122 (the types' comments), DONE; §1's sizes; the no-`src/` rule also ends for AF-121 and AF-122. |
-| 2026-10-19 | Run A6 (`portal9/audit-final-1`, session (am-3)): the reconcile. Keeper rows AF-113…AF-116 DONE (runs B6, B7, read at `e84f5648`), site rows AF-117…AF-119 DONE (runs C5, C6, read at `8d47e8f3`), AF-120…AF-122 synced; AF-28b's queued items DONE (keeper `fbb58631`); AF-110's fork test run; AF-112 DONE (the `.anvil` set regenerated, `3135b845`); §1 and §4.8 #6 follow; §4.11: every row's final status, the rows not final with owners, and the residual rows AF-123…AF-136; the audit tag `portal9-audit-2026-10-19`. No `src/` change. |
+| 2026-10-19 | Run A6 (`portal9/audit-final-1`, session (am-3)): the reconcile. Keeper rows AF-113…AF-116 DONE (runs B6, B7, read at `e84f5648`), site rows AF-117…AF-119 DONE (runs C5, C6, read at `8d47e8f3`), AF-120…AF-122 synced; AF-28b's queued items DONE (keeper `fbb58631`); AF-110's fork test run; AF-112 DONE (the `.anvil` set regenerated, `3135b845`); §1 and §4.8 #6 follow; §4.11: every row's final status, the rows not final with owners, and the residual rows AF-123…AF-137 (AF-137, the full build's warning, fixed `594ca5c6`); the audit tag `portal9-audit-2026-10-19`. No `src/` change. |

@@ -377,6 +377,37 @@ the map records no fix commit for most rows (question 6); the commits given are 
 
 ## Entries
 
+### 2026-10-19 (am-3) — the P9 audit final changes, run A6: the close (reconcile, rehearsal set, final checks, the new audit tag)
+
+Source: M's run-A6 brief (2026-10-19); [`P9_AUDIT_FINAL_CHANGES.md`](P9_AUDIT_FINAL_CHANGES.md) §4.10, §4.11. Branch
+`portal9/audit-final-1`, after `45f3f996`; not pushed. **No `src/` change** (`git diff 45f3f996 HEAD --
+contracts-portal9/src` empty: the predicted addresses of the deploy-scripts report §12 stand). The tag
+`portal9-audit-2026-10-14` (`e1fac943`) is not moved; the new annotated tag **`portal9-audit-2026-10-19`** is made on
+this branch's tip after this run's last commit, locally (not pushed). Commits: `3135b845` (the rehearsal set),
+`acd385e2` (the reconcile), `594ca5c6` (a test helper `view`), and the records and hand-off commits after this one.
+- **Reconcile:** keeper `portal9/audit-final-1-keeper` read at **`e84f5648`** (runs B6, B7) and site
+  `portal9/audit-final-1-site` at **`8d47e8f3`** (runs C5, C6); all 31 cited commits are ancestors of their heads.
+  AF-113…AF-122 DONE with their keeper and site commits; AF-28b's queued items DONE (keeper `fbb58631`); AF-110's fork
+  test run; AF-112 DONE. Every row has its final status (101 rows: DONE 92, CLOSED 3, DONE in part 3, INPUT 2, WAITING
+  1); the rows not final, each with its owner: AF-01 (Potato), AF-28 (M), AF-46 (M), AF-47 (Andrew), AF-48 (M, the
+  external audit), AF-96 (Potato). New rows AF-123…AF-137: the residuals of runs A5c, B7, C6 and A6 (AF-124 and AF-137
+  DONE here; the rest OPEN or WAITING, owners M, Potato or Andrew's round 4).
+- **Findings' statuses are unchanged here.** No master-table row moves; the external audit (AF-48) reviews the
+  round-3 `src/` changes with the rest.
+- **The rehearsal (runbook §9 (A6)):** `tools/portal9-rehearsal --fresh all` on a fresh anvil fork of Arc at
+  23,926,200 (official `ARC_RPC_URL`), the keeper's driver at `e84f5648`: every step passed; stage A 17 / 38,232,544
+  gas, stage B 9 / 5,386,836, `CheckPortal9` 264 / 0, nine canaries with the EURC dev lock, 8 × 33 trades, the keeper
+  9 / 9 launches, 30 passes, 80 sends all proved, `checkLaunchedBy` passed, unpause at nonce 15. The final scan 194
+  logs CLEAN (cross-checked); `etherscan-launch --verify` 36 / 36 parts; every canary's `Launched.launcher` is the Safe
+  (`0xa9bf19e9…95c5`), and so is its creator. Peak memory: forge 2.95 GB resident. The `.anvil` set, both anchor
+  sheets, the keeper fixture and `launch_verify.py`'s fixture regenerated (`3135b845`). Two earlier attempts were
+  discarded: the block-hash probe's `0xEF` refusal (AF-136, OPEN) and one transient `-32603` from the endpoint.
+- **Found and fixed (AF-137, `594ca5c6`):** a forced full `forge build -D warnings` failed on Warning (2018) in
+  `test/integration/ArgusV6Integration.t.sol:853` (run A5c's `_launched` can be `view`); run A5c's build was
+  incremental. Test only.
+- **Checks at the end of the run:** `forge build -D warnings` ok: forced full build after `594ca5c6`, 341 files, 1,357 s, peak 9.97 GB (the first forced build failed on AF-137's warning); `make test` 70 suites, 688 / 688 (279 s, 3.1 GB); `make sizes` ok, Portal 21,254 (margin 2,746 to the 24,000 gate), LaunchMath 13,070, PartsFactory 22,930 (1,070), TakeoverDesk 9,856, Zap 7,891, VestingVault 5,460; `make pytests` deploy-config 323, eventscan 62, crank replay 6, check-reqs 18; `tools/check-reqs --strict` PASS (119 / 119; 32 / 32 amended dated); `make audit-index` 830 rows, 0 misses (836 with §30, at the records commit); `make mutate-check` 40 lists, 458 mutants, all valid; `pymutate --check` 9 lists, 229, all valid; `make session-log` ok. **`make ci` with `ARC_RPC_URL` set: passes** (session-log, build, sizes, test 688 / 688, reqs-strict, audit-index, pytests; 359 s). **The fork suites (`make test-fork`, not part of `make ci`):** 26 suites; the first pass 161 passed, 14 failed, every failure the official endpoint (HTTP 429 `rate limit exceeded`, `-32603 internal error`, or a CREATE2 call failing on such a read) in 8 suites (ArgusV6DeployScripts, ArgusV6FullLineFork, ArgusV6P1dFork, BondLatchGasSweep, BondReadMultiHop, IA3FindingsFork, IAVAFork, P8DiffSurchargeFork); each passed run alone with `--threads 1` (IAVAFork and P8DiffSurchargeFork on their second try): **199 / 199 in the end**. Keeper (read-only, `e84f5648`, Node 24.21.0): `npm run typecheck` clean; `npm test` 736, 735 pass, 0 fail, 1 skipped.
+- **New index rows:** `AUDIT_TEST_INDEX.md` §30 (6).
+
 ### 2026-10-19 (am-2) — the P9 audit final changes, run A5c: `Launched` names the launcher (AF-121, AF-122)
 
 Source: M's run-A5c brief and ruling (2026-10-19) on run A5b's finding 1; rows AF-121 and AF-122 of
