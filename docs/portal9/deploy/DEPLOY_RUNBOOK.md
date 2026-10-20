@@ -953,6 +953,29 @@ no quote is admitted) until 12.11; abandoning means "do not continue", not "undo
 
 ## 9. Dry-run evidence (2026-10-06, local anvil fork; (g) added below; the V5 line rehearsed 2026-10-12, below; audit round 2's gates rehearsed 2026-10-13; R2-C-2's reserve 204,000 rehearsed 2026-10-13; the final keeper rehearsed 2026-10-14, first below)
 
+### (A6b) AF-136's fix rehearsed: the `.anvil` set unchanged (2026-10-20 UTC, run A6b, session (am-4))
+
+The same procedure as (A6), on contracts `9e28c23e` (AF-136: the rehearsal gate's block-hash probe returns
+`0x00 ‖ blockhash(n)`, so EIP-3541 no longer refuses an `0xEF…` hash; `script/` and `test/` only, `src/` =
+`45f3f996`'s): `tools/portal9-rehearsal --fresh all` on one fresh anvil 1.7.1 fork of Arc at **23,926,200**
+(`127.0.0.1:8571`, the (V5) flags, `ARC_RPC_URL` official host on anvil's argv), `FOUNDRY_SKIP` for every `test/`
+directory but `test/rehearsal`, the keeper's driver from `portal9/audit-final-1-keeper` **`e84f5648`** at 12.7
+(`REHEARSAL_KEEPER_ROOT` the keeper worktree, node 24.21.0). **One attempt**, 02:57–03:01 UTC, every step passed, no
+endpoint error. The figures equal (A6)'s: stage A 17 transactions, 38,232,544 gas; stage B 9, 5,386,836;
+`CheckPortal9` 264 / 0; the nine canaries, 8 × 33 trades, `PORTAL9_CANARY_CONVERGED 9/9` at 23,926,621; the keeper
+9 / 9 launches, 30 passes, the same 350 actions (80 sends, as (A6)); claims at nonce 14, unpause at 15. Peak resident memory
+(sampled every 2 s): forge 2.13 GB, anvil 0.40 GB, node 0.35 GB, all sampled processes 2.82 GB.
+
+**Compared with (A6)'s committed set:** byte-identical: the predictions (all 18 equal report §12), bundles 1–2, the
+canary-fund and claims bundles. Differing only in fork-time values, so **nothing was committed** (the set stays
+(A6)'s, `3135b845`): the nine canary launch bundles and sidecars (the launch `deadline` 1,791,572,663 →
+1,791,572,673, the checksum with it; the bUSDC-ARGUS launch's `expectedTermsHash` too, because that basket's
+`minCrankRaw` is "$1 of basket at the admission price" and ARGUS is TWAP-priced: 1,000,049,997,500,124,926 in (A6),
+1,000,099,994,999,999,963 here; recomputing the hash with (A6)'s value gives (A6)'s `0x6478d058…` exactly); the keeper
+fixture (`finishedAt` and the random `actionId`s only); the anvil config (the run's own Safe, creation transaction
+and stand-in signers, as in every run). The run's log section and its Safe state and sqlite went to the run's
+scratchpad, not to this log. anvil stopped; its `~/.foundry/anvil/tmp` state (796 MB, 1 entry) removed.
+
 ### (A6) The final build rehearsed, the `.anvil` set regenerated (2026-10-19, run A6, session (am-3))
 
 `tools/portal9-rehearsal --fresh all` on one fresh anvil 1.7.1 fork of Arc at **23,926,200** (`127.0.0.1:8571`,

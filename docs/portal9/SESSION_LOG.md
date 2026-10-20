@@ -1733,3 +1733,47 @@ _Copied verbatim by run A2 (2026-10-17) from the keeper branch's history: `git s
      failure; the full `make test-fork` does not pass in one go against `rpc.mainnet.arc.io` from this Mac.
   3. **An incremental `forge build -D warnings` does not re-report a cached file's warning** (AF-137): only a forced
      or clean build is evidence for the gate.
+
+## 2026-10-19 (am-4) — P9 audit final, run A6b: the rehearsal's block-hash probe (AF-136), re-proved, the tag re-made
+
+- **Branch:** `portal9/audit-final-1`, from `fe49483b` (run A6's hand-off); `git status` clean at the start; not pushed
+  (no branch, no tag). Untouched: the root `SESSION_LOG.md`, `contracts-portal9/src/` (`git diff 45f3f996 HEAD --
+  contracts-portal9/src` empty), the keeper and site worktrees (the keeper's driver run at 12.7 only; both `git status`
+  clean at `e84f5648` and `8d47e8f3`). Official Arc endpoint only: `ARC_RPC_URL` through `--rpc-url arc` and on anvil's
+  own argv, never printed (anvil's output kept redacted).
+- **Brief:** M's run-A6b brief (2026-10-19): fix AF-136, re-prove it, re-make the local audit tag on the fixed commit.
+- **Commits:** `9e28c23e` (item 1: the probe, its tests, the mutants), the records commit (`P9_AUDIT_FINAL_CHANGES.md`
+  AF-136 DONE, §1, §4.11, §6, §8; `AUDIT_CHANGELOG.md` (am-4); `AUDIT_TEST_INDEX.md` §31; runbook §9 (A6b); this log),
+  and the hand-off commit. Item 2 committed nothing: the rehearsal regenerated no real change.
+- **The fix:** `_blockhashProbe` was `7f <n> 40 5f 52 60 20 5f f3` (return the 32-byte hash as code), refused by
+  EIP-3541 on an `0xEF…` hash; now `7f <n> 40 60 01 52 60 21 5f f3` (return `0x00 ‖ hash`, 33 bytes), and
+  `_localRehearsalProblem` ties only `h.length == 33 && h[0] == 0x00`, the hash `mload(add(h, 33))`. Two new tests,
+  two moved to the 33-byte form (RehearsalGuard 7 / 7); mutants RG11, RF5, RF6 new and RG9, RF1, RF2 re-pointed, 11 / 11
+  and 6 / 6 killed (RG11 by `test_AF_136_aHashStartingWithEFPassesTheGate` and the probe test).
+- **Rehearsal (runbook §9 (A6b)):** one attempt on a fresh fork at 23,926,200, keeper `e84f5648`, Node 24.21.0,
+  02:57–03:01 UTC: every step passed, no 429 or `-32603`. Byte-identical to (A6): the predictions (18, report §12),
+  bundles 1–2, canary-fund, claims. Fork-time only: nine canary launch bundles and sidecars (deadline +10 s; the
+  bUSDC-ARGUS terms hash through the basket's `minCrankRaw`, set from ARGUS's TWAP at admission: recomputing with
+  (A6)'s logged value gives (A6)'s hash), the keeper fixture (`actionId`s, `finishedAt`), the anvil config (the run's
+  Safe). Committed set restored; the log section, Safe state and sqlite went to the scratchpad. Peak memory: forge
+  2.13 GB resident, anvil 0.40 GB, node 0.35 GB, sampled total 2.82 GB. anvil stopped; `~/.foundry/anvil/tmp` (796 MB,
+  1 entry) removed.
+- **Checks:** forced full `forge build -D warnings` 341 files ok, 1,376 s, max resident 9.47 GB; `make test` 70
+  suites, 690 / 690 (217 s); `make sizes` ok (unchanged); `make pytests` 323 / 62 / 6 / 18; `check-reqs --strict` PASS
+  (119 / 119; 32 / 32); `make audit-index` 0 misses; `make mutate-check` 461 valid; `pymutate --check` 229 valid; `make
+  session-log` ok; **`make ci` with `ARC_RPC_URL`: passes** (375 s); `make test-fork` 26 suites, **199 / 199 in one
+  pass** (49 s, no re-run).
+- **Tag:** `git ls-remote --tags origin portal9-audit-2026-10-19` empty (only `-10-14` is on origin), so the local tag
+  was deleted and made again, annotated, on this branch's tip after the hand-off commit; `portal9-audit-2026-10-14`
+  (`e1fac943`) untouched.
+- **Found, not fixed:**
+  1. **`make test-fork` passed in one go this time** (A6's found #2 said it does not against the official endpoint):
+     the pinned-block reads were most likely served by Foundry's local RPC cache (`~/.foundry/cache/rpc`, 71 MB). A
+     clean machine should still expect A6's 429s.
+  2. **A canary bundle on a TWAP-priced basket is never byte-reproducible across rehearsals**: the basket's
+     `minCrankRaw` comes from the live price at admission, so bUSDC-ARGUS's `expectedTermsHash` moves with fork time
+     (as every launch deadline does). Comparisons of the `.anvil` set must allow it.
+  3. **`forge fmt --check` reports 13 diffs in `script/Portal9DeployBase.sol`**, the same 13 at `fe49483b`: none in
+     the lines this run changed, and `fmt-check` is not in `make ci`.
+  4. **3 of the run's 797 local blocks have `0xEF…` hashes** (23,926,216, 23,926,427, 23,926,789); which block each
+     gated call probed was not pinned down, so the live run is not claimed as a hit; the unit test is the proof.

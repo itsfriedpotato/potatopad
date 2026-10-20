@@ -153,9 +153,10 @@ hand-off.
   - Spec v2.31 carries all of this.
 
   (AF-70…AF-82)
-- **The audit tag.** `portal9-audit-2026-10-19` on this branch's tip after run A6 (local, not pushed), with keeper
-  `e84f5648`, site spec `8d47e8f3` and spec v2.32; `src/` is `45f3f996`'s. It supersedes `portal9-audit-2026-10-14`
-  (`e1fac943`, not moved). What stays open or waiting is §4.11 (AF-123, AF-125…AF-136, and six earlier rows).
+- **The audit tag.** `portal9-audit-2026-10-19` on this branch's tip after run A6b (local, not pushed; re-made there
+  after run A6b's AF-136 fix, in `script/` only), with keeper `e84f5648`, site spec `8d47e8f3` and spec v2.32; `src/`
+  is `45f3f996`'s. It supersedes `portal9-audit-2026-10-14` (`e1fac943`, not moved). What stays open or waiting is
+  §4.11 (AF-123, AF-125…AF-135, and six earlier rows).
 
 ---
 
@@ -494,7 +495,7 @@ is run A6's). The dev team's ruling on AF-100's latch (2026-10-19): it follows R
 branches at their heads, keeper `portal9/audit-final-1-keeper` **`e84f5648`** (run B7) and site
 `portal9/audit-final-1-site` **`8d47e8f3`** (run C6); every commit the rows cite was confirmed an ancestor of its
 branch's head (`git merge-base --is-ancestor`), none missing. The audit tag of this state is
-**`portal9-audit-2026-10-19`** (local, not pushed); it supersedes `portal9-audit-2026-10-14` (`e1fac943`, not moved).
+**`portal9-audit-2026-10-19`** (local, not pushed; re-made on run A6b's tip after the AF-136 fix); it supersedes `portal9-audit-2026-10-14` (`e1fac943`, not moved).
 `contracts-portal9/src/` is byte-identical to `45f3f996` (`git diff 45f3f996 HEAD -- contracts-portal9/src` is empty),
 so the predicted addresses of the deploy-scripts report §12 stand.
 
@@ -525,7 +526,7 @@ table):
 | AF-47 | INPUT | Andrew | `R2`'s eight review tests, the evidence files R2-1…R2-6, the run logs and the Slither report |
 | AF-48 | WAITING | M (manages the external audit) | The external audit verifies or reopens the 64 round-2 and re-audit findings, reviews `618640bb` and the round-3 `src/` changes (AF-100…AF-103, AF-120…AF-122) |
 | AF-96 | INPUT | Potato | Who holds the Portal 1–7 treasury key and each Portal 8 Safe owner key (§4.8 #2) |
-| AF-123, AF-125…AF-136 | OPEN or WAITING | below | The residuals of runs A5c, B7, C6 and A6 (AF-124 and AF-137 are DONE in run A6) |
+| AF-123, AF-125…AF-135 | OPEN or WAITING | below | The residuals of runs A5c, B7, C6 and A6 (AF-124 and AF-137 are DONE in run A6, AF-136 in run A6b) |
 
 **The residuals (new rows).** From the last three runs' found-not-fixed lists (contracts run A5c, session (am-2);
 keeper run B7, `keeper/HANDOFF.md` "Run B7", "Found, not fixed"; site run C6, `SESSION_LOG_SITE.md` (s13), site spec
@@ -547,7 +548,7 @@ No row needs a `src/` change.
 | AF-133 | **PR #144's hook-salt miner names the address key `creator`** (`ark-web/lib/hookSalt/hook-salt-miner.mjs:219`, "the wallet that will send `launch()`"); it is the address key (the sender of `launch` or the permit signer, never the payout wallet; AF-120); rename it in the port (`tools/mine-hook-salt --launcher`) | site run C6; site spec §7 X19 | OPEN | Potato |
 | AF-134 | **An ERC-1271 signer with a SPLIT payout takes the fallback quote**: the plain `launch` from a contract signer reverts `ContractLauncherWithoutWallet` (J11 applies to `launch` only) while its `launchWithPermit` is allowed, so the site's opening-buy quote for that case uses the spec's fallback, never a changed payout; the send itself is simulated through `launchWithPermit` | site run C6 (item 5, `14ad86d0`); site spec §2.1 (the opening-buy quote) | OPEN (the port implements the fallback) | Potato |
 | AF-135 | **The new site copy is a draft**: every UI string the site spec marks **draft** (15 places; runs C5 and C6 added the "Launched by" / "Creator of record" pair (§1.9) and the contract-wallet launch text (§2.1)) needs Potato's approval, and M's for anything that is a disclosure (`DISCLOSURES.md`) | site runs C5, C6; site spec §0 ("Draft UI copy is marked **draft**") | OPEN | Potato (M for disclosures) |
-| AF-136 | **The rehearsal's block-hash probe refuses when `blockhash(n − 1)` starts with `0xEF`** (found by run A6): `Portal9DeployBase._requireLocalRehearsal` runs `_blockhashProbe` (init code that returns the 32-byte hash as contract code) through `eth_call`, and EIP-3541 refuses returned code beginning with `0xEF` (`CreateContractStartingWithEF`), so a gated forge step on a rehearsal fork fails about 1 time in 256; run A6's first attempt stopped at `canary-bUSDC-ARGUS` on it (`blockhash(23,926,279)` = `0xeff72301…`). Rehearsal only (the gate runs for a `_standIns` config); a fresh fork passes. Fix (tooling, `script/`): return the hash after a leading zero byte (or by `RETURN` of 33 bytes) and decode from offset 1. Not changed in run A6 (it would move no address, but no tooling change was in the brief) | run A6 | OPEN | M |
+| AF-136 | **The rehearsal's block-hash probe refuses when `blockhash(n − 1)` starts with `0xEF`** (found by run A6): `Portal9DeployBase._requireLocalRehearsal` runs `_blockhashProbe` (init code that returns the 32-byte hash as contract code) through `eth_call`, and EIP-3541 refuses returned code beginning with `0xEF` (`CreateContractStartingWithEF`), so a gated forge step on a rehearsal fork fails about 1 time in 256; run A6's first attempt stopped at `canary-bUSDC-ARGUS` on it (`blockhash(23,926,279)` = `0xeff72301…`). Rehearsal only (the gate runs for a `_standIns` config); a fresh fork passes. Fix (tooling, `script/`): return the hash after a leading zero byte (or by `RETURN` of 33 bytes) and decode from offset 1. Not changed in run A6 (it would move no address, but no tooling change was in the brief). **Run A6b (session (am-4)) fixed it (`9e28c23e`):** the probe returns `0x00 ‖ blockhash(n)` (PUSH1 1 MSTORE, RETURN 33 bytes), and `_localRehearsalProblem` ties only a 33-byte answer whose first byte is zero, the hash read from offset 1; the rest of the gate unchanged. Tests `test_AF_136_aHashStartingWithEFPassesTheGate` (an `0xEF…` hash set by `vm.setBlockhash`: the old probe's CREATE fails, the new one passes the gate) and `test_AF_136_aWrongHashIsStillRefused`; mutants RG11 (the leading byte removed), RF5, RF6 new, RG9, RF1, RF2 re-pointed, all killed. `script/` and `test/` only: no address moves, the `.anvil` set re-rehearsed unchanged (runbook §9 (A6b)) | run A6 | OPEN → **DONE (`9e28c23e`)** | M → done by run A6b |
 | AF-137 | **A full `forge build -D warnings` failed** (found by run A6): a forced build of all 341 files stopped on Warning (2018), `test/integration/ArgusV6Integration.t.sol:853`, the AF-121 helper `_launched` can be `view` (forge-std's `getRecordedLogs` is `view`); run A5c added it (`b9c0bb52`), and its "build ok" was incremental, which does not re-report a cached file's warning, so the hosted gate on a clean checkout would have failed `make ci`'s first build step → **`view`**; test only, no address moves. The full rebuild then passes (341 files, 1,357 s, peak 9.97 GB) | run A6 | **DONE (`594ca5c6`)** | — |
 
 ---
@@ -631,6 +632,23 @@ commit; `src/` = `45f3f996`'s):
 | The rehearsal (runbook §9 (A6)) | every step passed; eventscan CLEAN; `launch_verify` 36 / 36; `checkLaunchedBy` passed; every `Launched.launcher` the Safe |
 | Keeper (`e84f5648`, read-only, Node 24.21.0) | `npm run typecheck` clean; `npm test` 736, 735 pass, 0 fail, 1 skipped |
 
+**Run A6b's checks** (2026-10-19/20 UTC, session (am-4); the same Mac, at `9e28c23e`, AF-136's fix; `src/` =
+`45f3f996`'s, so the predictions of the deploy-scripts report §12 stand):
+
+| Check | Result |
+|---|---|
+| `forge build --force -D warnings` | 341 files, **ok**, 1,376 s, max resident 9.47 GB (peak footprint 4.08 GB) |
+| `make test` | 70 suites, **690 / 690** (688 + the two AF-136 tests), 217 s |
+| `make sizes` | ok, unchanged: Portal 21,254 (margin 2,746), LaunchMath 13,070, PartsFactory 22,930 (1,070), TakeoverDesk 9,856, Zap 7,891, VestingVault 5,460 |
+| `make pytests` | deploy-config 323, eventscan 62, crank replay 6, check-reqs 18 |
+| `tools/check-reqs --strict` | PASS, 119 / 119; amended since v2.29: 32 / 32 |
+| `make audit-index` | 0 misses (836 rows; 838 with `AUDIT_TEST_INDEX.md` §31) |
+| `make mutate-check` / `pymutate --check` | 40 lists, 461 mutants (RG11, RF5, RF6 new) / 9 lists, 229: all valid; `deploygates-r2-rehearsal` 11 / 11 and `ra-t5-rehearsal-fetch` 6 / 6 killed |
+| `make session-log` | ok (the frozen blob) |
+| `make ci` (`ARC_RPC_URL` set) | **passes**, 375 s |
+| `make test-fork` | 26 suites, **199 / 199** in one pass, 49 s (no suite needed a re-run) |
+| The rehearsal (runbook §9 (A6b)) | one attempt, every step passed; the regenerated `.anvil` set equals run A6's apart from fork-time values (no file committed) |
+
 ---
 
 ## 7. How a code run uses this file
@@ -665,3 +683,4 @@ commit; `src/` = `45f3f996`'s):
 | 2026-10-19 | Run A5b (`portal9/audit-final-1`, session (am-1)): row AF-120 (run A5's finding 1, the dev team's fix; M may veto), DONE; AF-101's row names the two roles; §1's sizes; the no-`src/` rule also ends for AF-120. |
 | 2026-10-19 | Run A5c (`portal9/audit-final-1`, session (am-2)): rows AF-121 (`Launched` names the launcher; M's ruling on run A5b's finding 1) and AF-122 (the types' comments), DONE; §1's sizes; the no-`src/` rule also ends for AF-121 and AF-122. |
 | 2026-10-19 | Run A6 (`portal9/audit-final-1`, session (am-3)): the reconcile. Keeper rows AF-113…AF-116 DONE (runs B6, B7, read at `e84f5648`), site rows AF-117…AF-119 DONE (runs C5, C6, read at `8d47e8f3`), AF-120…AF-122 synced; AF-28b's queued items DONE (keeper `fbb58631`); AF-110's fork test run; AF-112 DONE (the `.anvil` set regenerated, `3135b845`); §1 and §4.8 #6 follow; §4.11: every row's final status, the rows not final with owners, and the residual rows AF-123…AF-137 (AF-137, the full build's warning, fixed `594ca5c6`); the audit tag `portal9-audit-2026-10-19`. No `src/` change. |
+| 2026-10-19 | Run A6b (`portal9/audit-final-1`, session (am-4)): AF-136 DONE (`9e28c23e`: the rehearsal's block-hash probe returns `0x00 ‖ hash`; `script/` and `test/` only); §1, §4.11 and §6 follow; the audit tag `portal9-audit-2026-10-19` re-made (local) on run A6b's tip. No `src/` change. |

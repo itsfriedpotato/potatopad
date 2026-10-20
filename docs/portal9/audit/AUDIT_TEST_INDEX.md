@@ -1424,3 +1424,18 @@ earlier rows on the same tests (§19, §22, §27, §29) stand. **6 rows.**
 | AF-112 | `../tools/deploy-config/test_verify_batch.py::ArgumentsBound.test_AF_93_a_bundle_is_bound_to_its_predicted_file` | python unit | `python3 -m unittest discover -s ../tools/deploy-config -p 'test_verify_batch.py'` | the pre-A6 assertion (the committed bundles unbound) on the regenerated set | 3135b845 [A6-py] | the committed `.anvil` bundles carry `meta.portal9PredictedSha256` of the committed predictions; a copy without it is only noted |
 | AF-112 | `../tools/deploy-config/test_runbook.py::CanaryRebuild.test_AF_12_reads_the_current_launch_and_the_dev_lock` | python unit | `python3 -m unittest discover -s ../tools/deploy-config -p 'test_runbook.py'` | the old opening buy 44,435,065 on the regenerated EURC batch | 3135b845 [A6-py] | runbook §6.3's script reads the regenerated EURC dev-lock batch: `OPENING` 44,426,180 (`EURC_OPENING`) |
 | AF-110 | `../tools/deploy-config/test_remeasure.py::AF110RehearsalFork.test_extension_on_the_rehearsal_fork` | python fork | `ARC_RPC_URL` set; `python3 -m unittest test_remeasure.AF110RehearsalFork` from `../tools/deploy-config` | not run before (no `ARC_RPC_URL` in run A5) | 3135b845 [A6-fork] | on an anvil fork at 23,926,200: `extend` moves only `measuredAtBlock` with the Safe at `nonce()` 1, refuses at 0; 2 / 2 (a first attempt skipped: the endpoint's `-32603` on one genesis account read) |
+
+## 31. P9 audit final changes, run A6b: the rehearsal's block-hash probe (2026-10-19)
+
+Row AF-136 of [`P9_AUDIT_FINAL_CHANGES.md`](P9_AUDIT_FINAL_CHANGES.md) §4.11, session (am-4). **No `src/` change**
+(`git diff 45f3f996 HEAD -- contracts-portal9/src` empty); the fix is in `script/Portal9DeployBase.sol` only: the probe
+returns a zero byte, then the hash (33 bytes), and the fetch path reads the hash from offset 1. Evidence: **[A6b-forge]**
+`make test` at `9e28c23e` (70 suites, 690 / 690) after a forced full `forge build -D warnings`; mutants RG9, RG11
+(`deploygates-r2-rehearsal`, 11 / 11 killed) and RF1, RF2, RF5, RF6 (`ra-t5-rehearsal-fetch`, 6 / 6 killed). The two
+earlier rows on the probe and the fetch path (`test_R2_T_8_theProbeReturnsTheBlockHash`,
+`test_RA_T_5_theFetchPathReadsTheNodeAndTiesItsHash`) now assert the 33-byte form; they stand. **2 rows.**
+
+| ID | Test | Kind | Run (from `contracts-portal9/`) | Fails on | Passes on | Source |
+|---|---|---|---|---|---|---|
+| AF-136 | `test/deploy/RehearsalGuard.t.sol::test_AF_136_aHashStartingWithEFPassesTheGate` | regression (no fork) | `forge test --match-path test/deploy/RehearsalGuard.t.sol --match-test '^test_AF_136_aHashStartingWithEFPassesTheGate\('` | the bare 32-byte probe (`fe49483b`; mutant RG11 KILLED), the hash read from offset 0 (RF5 KILLED) | 9e28c23e [A6b-forge] | `vm.setBlockhash(99, 0xeff72301…)`: the old probe's CREATE fails (EIP-3541) and passes on any other first byte; the new probe runs, returns `0x00 ‖ hash`, and the fetch path answered with it accepts the node |
+| AF-136 | `test/deploy/RehearsalGuard.t.sol::test_AF_136_aWrongHashIsStillRefused` | regression (no fork) | `forge test --match-path test/deploy/RehearsalGuard.t.sol --match-test '^test_AF_136_aWrongHashIsStillRefused\('` | the first byte unchecked (RF6 KILLED), the tie skipped (RF1 KILLED) | 9e28c23e [A6b-forge] | on an `0xEF…` fork hash: the probe's answer for another block, the hash after a non-zero byte, and the old 32-byte answer are each refused ("does not see the chain"); `0x00 ‖ hash` is accepted |

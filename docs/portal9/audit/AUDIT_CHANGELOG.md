@@ -377,6 +377,37 @@ the map records no fix commit for most rows (question 6); the commits given are 
 
 ## Entries
 
+### 2026-10-19 (am-4) — the P9 audit final changes, run A6b: the rehearsal's block-hash probe (AF-136), the tag re-made
+
+Source: M's run-A6b brief (2026-10-19); row AF-136 of [`P9_AUDIT_FINAL_CHANGES.md`](P9_AUDIT_FINAL_CHANGES.md) §4.11.
+Branch `portal9/audit-final-1`, after `fe49483b` (run A6); not pushed. **No `src/` change** (`git diff 45f3f996 HEAD --
+contracts-portal9/src` empty: the predicted addresses of the deploy-scripts report §12 stand). The local tag
+**`portal9-audit-2026-10-19`** (never pushed; confirmed absent from `origin` first) is deleted and made again, annotated,
+on this branch's tip after this run's last commit; `portal9-audit-2026-10-14` (`e1fac943`) is not moved. Commits:
+`9e28c23e` (the fix, its tests and mutants), this records commit, and the hand-off commit.
+- **The fix (AF-136, `9e28c23e`):** `Portal9DeployBase._blockhashProbe` returned the 32-byte `blockhash(n)` as init
+  code's returned code, which EIP-3541 refuses when it starts with `0xEF`, so about 1 gated rehearsal call in 256
+  failed. It now returns `0x00 ‖ hash` (`PUSH32 n BLOCKHASH PUSH1 1 MSTORE PUSH1 33 PUSH0 RETURN`), and
+  `_localRehearsalProblem` ties only a 33-byte answer whose first byte is zero, reading the hash from offset 1. The
+  rest of the gate (loopback, `anvil/`, the tie, the refusal text) is unchanged. Rehearsal only: the gate runs for a
+  `_standIns` config, never on Arc.
+- **Tests:** `test_AF_136_aHashStartingWithEFPassesTheGate` and `test_AF_136_aWrongHashIsStillRefused` (new);
+  `test_R2_T_8_theProbeReturnsTheBlockHash` and `test_RA_T_5_theFetchPathReadsTheNodeAndTiesItsHash` moved to the
+  33-byte form. **Mutants:** RG11 (the leading byte removed), RF5 (decoded from offset 0), RF6 (the first byte
+  unchecked) new; RG9, RF1, RF2 re-pointed; `deploygates-r2-rehearsal` 11 / 11, `ra-t5-rehearsal-fetch` 6 / 6 killed.
+- **Findings' statuses are unchanged.** No master-table row moves.
+- **The rehearsal (runbook §9 (A6b)):** `tools/portal9-rehearsal --fresh all` on a fresh fork, keeper `e84f5648`, Node
+  24: one attempt, every step passed, (A6)'s figures. The regenerated set equals (A6)'s except fork-time values (the
+  canary launch deadlines, +10 s; bUSDC-ARGUS's terms hash through its TWAP-priced `minCrankRaw`; the keeper
+  fixture's ids and time; the config's run-filled Safe): **nothing committed**. Peak memory: forge 2.13 GB resident,
+  all sampled 2.82 GB.
+- **Checks:** forced full `forge build -D warnings` 341 files ok (1,376 s, 9.47 GB max resident); `make test` 70
+  suites, 690 / 690; `make sizes` ok (unchanged); `make pytests` 323 / 62 / 6 / 18; `check-reqs --strict` PASS (119 /
+  119; 32 / 32); `make audit-index` 0 misses; `make mutate-check` 40 lists, 461 mutants; `pymutate --check` 229; `make
+  session-log` ok; **`make ci` with `ARC_RPC_URL`: passes** (375 s); `make test-fork` 26 suites, **199 / 199 in one
+  pass** (49 s).
+- **New index rows:** `AUDIT_TEST_INDEX.md` §31 (2).
+
 ### 2026-10-19 (am-3) — the P9 audit final changes, run A6: the close (reconcile, rehearsal set, final checks, the new audit tag)
 
 Source: M's run-A6 brief (2026-10-19); [`P9_AUDIT_FINAL_CHANGES.md`](P9_AUDIT_FINAL_CHANGES.md) §4.10, §4.11. Branch
