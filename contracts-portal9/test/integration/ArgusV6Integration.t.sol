@@ -850,7 +850,7 @@ contract ArgusV6IntegrationTest is IntegrationUnitBase {
 
     /// @dev The one `Launched` log of the recorded logs, decoded; checks topic0 and the data length (20 words), and
     ///      that the data agrees with the Portal's record of `token`. Returns (creator topic, launcher field).
-    function _launched(address token) internal returns (address creator, address launcher) {
+    function _launched(address token) internal view returns (address creator, address launcher) {
         Vm.Log[] memory logs = vm.getRecordedLogs();
         uint256 n;
         for (uint256 i; i < logs.length; ++i) {
