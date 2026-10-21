@@ -114,7 +114,9 @@ audit-index:
 # silently. measure.py has no unit tests of its own; any test_*.py added beside it is picked up.
 # ../tools/p4b-crank-replay since the 10-08 backlog window (item 6: the replay's exit status); ../tools/check-reqs-tests
 # since the regeneration window (M 2026-10-12: a citation is a test function's name or its adjacent comment block).
-PYTEST_DIRS := ../tools/deploy-config ../tools/portal9-eventscan/tests ../tools/p4b-crank-replay ../tools/check-reqs-tests
+# ../tools/mutate since run A8 (session (am-6)): test_mutate.py, the runner's --no-fork mode (AF-143).
+PYTEST_DIRS := ../tools/deploy-config ../tools/portal9-eventscan/tests ../tools/p4b-crank-replay ../tools/check-reqs-tests \
+	../tools/mutate
 pytests:
 	@set -e; for d in $(PYTEST_DIRS); do \
 		out=$$(python3 -m unittest discover -s "$$d" -p 'test_*.py' 2>&1) || { echo "$$out"; echo "pytests: $$d FAILED" >&2; exit 1; }; \
