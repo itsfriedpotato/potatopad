@@ -17,7 +17,8 @@
 # added 9 GB of swap (12,287 MB in all). Their last memory lines before the kill read used=7913MB avail=24MB
 # swap_used=12287MB/12287MB: 7.9 GB of RAM and all of the swap full. Both were then shut down mid-build, exit 143.
 # The cold via-IR compile needs more than 8 GB, so the heavy jobs take their runner from the repository variable
-# PORTAL9_RUNNER (one label: a >= 16 GB GitHub larger runner or a self-hosted runner). Unset, they run on
+# PORTAL9_RUNNER (one label: a self-hosted runner, or a GitHub larger runner of at least 64 GB: AF-46, below;
+# "a >= 16 GB larger runner" here was stale, corrected 2026-10-21, run A7). Unset, they run on
 # ubuntu-24.04 exactly as before. The swap/build/diag steps use sudo, nproc, free and dmesg, so the runner must be
 # Linux with passwordless sudo.
 #
