@@ -14,7 +14,8 @@
   and corrected the status of `portal9-audit-2026-10-19` (on `origin` since 2026-10-20, tag object `15dc369a`). Run
   A8's local tag (on `f3a4db60`, never pushed) was deleted and made again on the new tip.
   - **Contracts, tooling, docs:** `portal9/audit-final-1`, the commit tagged **`portal9-audit-2026-10-21`** (annotated,
-    local, not pushed): this branch's tip after run A9's records commit (the tag message gives its hash).
+    ~~local, not pushed~~ **corrected 2026-10-21 (run A10):** on `origin`, tag object `3253f21f` → `67caa621`): this
+    branch's tip after run A9's records commit, `67caa621fed53c2586a66d9d6df3e415ba30d76e` (the tag message gives it too).
     `contracts-portal9/src` and `script` are identical to `portal9-audit-2026-10-19` (`3fe7f7b7`), so the bytecode and
     every predicted address (the deploy-scripts report §12) are unchanged.
   - **Keeper:** `portal9/audit-final-1-keeper` at **`379218e2`** (run B9, `keeper/HANDOFF.md` "Run B9").

@@ -30,9 +30,10 @@
 
 > **Final heads (2026-10-21, run A8, session (am-6); re-made by run A9, session (am-7)): the hand-off tag
 > `portal9-audit-2026-10-21`.**
-> Contracts: `portal9/audit-final-1`, the commit tagged **`portal9-audit-2026-10-21`** (annotated, local, not pushed):
-> this branch's tip after run A9's records commit (the tag message and the session log (am-7) give its hash; run A8's
-> tag on `f3a4db60` was deleted, never pushed, and made again there).
+> Contracts: `portal9/audit-final-1`, the commit tagged **`portal9-audit-2026-10-21`** (annotated, ~~local, not
+> pushed~~ **corrected 2026-10-21 (run A10):** on `origin`, tag object `3253f21f` → `67caa621`): this branch's tip after
+> run A9's records commit, `67caa621fed53c2586a66d9d6df3e415ba30d76e` (the tag message and the session log (am-7) give
+> it too; run A8's tag on `f3a4db60` was deleted, never pushed, and made again there).
 > `contracts-portal9/src` and `script` are identical to `portal9-audit-2026-10-19` (`3fe7f7b7`; `src/` = `45f3f996`'s),
 > so the bytecode and every predicted address are unchanged. Keeper: `portal9/audit-final-1-keeper` ~~`09850bac`~~
 > **`379218e2`** (run B9). Site spec: `portal9/audit-final-1-site` **`f7618e8d`** (run C7). Spec:
