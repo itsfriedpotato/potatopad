@@ -1763,7 +1763,8 @@ _Copied verbatim by run A2 (2026-10-17) from the keeper branch's history: `git s
   (119 / 119; 32 / 32); `make audit-index` 0 misses; `make mutate-check` 461 valid; `pymutate --check` 229 valid; `make
   session-log` ok; **`make ci` with `ARC_RPC_URL`: passes** (375 s); `make test-fork` 26 suites, **199 / 199 in one
   pass** (49 s, no re-run).
-- **Tag:** `git ls-remote --tags origin portal9-audit-2026-10-19` empty (only `-10-14` is on origin), so the local tag
+- **Tag:** `git ls-remote --tags origin portal9-audit-2026-10-19` empty (only `-10-14` is on origin; **corrected
+  2026-10-21 (am-7), run A9:** true then; pushed to `origin` 2026-10-20, tag object `15dc369a` → `3fe7f7b7`), so the local tag
   was deleted and made again, annotated, on this branch's tip after the hand-off commit; `portal9-audit-2026-10-14`
   (`e1fac943`) untouched.
 - **Found, not fixed:**

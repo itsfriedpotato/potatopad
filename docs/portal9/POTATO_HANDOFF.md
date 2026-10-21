@@ -40,7 +40,7 @@
 > (`3fe7f7b7`), which is not moved (nor `portal9-audit-2026-10-14`, `e1fac943`).
 >
 > ~~**Final heads (2026-10-19, run A6, session (am-3); the contracts head moved by run A6b, session (am-4)).**
-> Contracts: `portal9/audit-final-1`, the commit tagged **`portal9-audit-2026-10-19`** (local, not pushed; re-made on
+> Contracts: `portal9/audit-final-1`, the commit tagged **`portal9-audit-2026-10-19`** (local, not pushed (**corrected 2026-10-21, run A9:** on `origin` since 2026-10-20, tag object `15dc369a` → `3fe7f7b7`); re-made on
 > run A6b's tip after its AF-136 fix `9e28c23e`, `script/` and `test/` only; `src/` = `45f3f996`'s). Keeper: `portal9/audit-final-1-keeper`
 > **`e84f5648`**. Site spec: `portal9/audit-final-1-site` **`8d47e8f3`**. Spec:
 > [`ARGUS_PORTAL9_PRD_FINAL_v2.32_2026-10-19.md`](ARGUS_PORTAL9_PRD_FINAL_v2.32_2026-10-19.md). Changelog:

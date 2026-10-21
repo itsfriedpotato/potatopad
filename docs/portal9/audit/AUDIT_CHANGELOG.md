@@ -433,7 +433,8 @@ address moves; the tag `portal9-audit-2026-10-19` is neither moved nor re-made. 
 Source: M's run-A6b brief (2026-10-19); row AF-136 of [`P9_AUDIT_FINAL_CHANGES.md`](P9_AUDIT_FINAL_CHANGES.md) §4.11.
 Branch `portal9/audit-final-1`, after `fe49483b` (run A6); not pushed. **No `src/` change** (`git diff 45f3f996 HEAD --
 contracts-portal9/src` empty: the predicted addresses of the deploy-scripts report §12 stand). The local tag
-**`portal9-audit-2026-10-19`** (never pushed; confirmed absent from `origin` first) is deleted and made again, annotated,
+**`portal9-audit-2026-10-19`** (never pushed; confirmed absent from `origin` first; **corrected 2026-10-21 (run A9):** pushed
+to `origin` 2026-10-20, tag object `15dc369a` → `3fe7f7b7`, not moved) is deleted and made again, annotated,
 on this branch's tip after this run's last commit; `portal9-audit-2026-10-14` (`e1fac943`) is not moved. Commits:
 `9e28c23e` (the fix, its tests and mutants), this records commit, and the hand-off commit.
 - **The fix (AF-136, `9e28c23e`):** `Portal9DeployBase._blockhashProbe` returned the 32-byte `blockhash(n)` as init
@@ -465,7 +466,8 @@ Source: M's run-A6 brief (2026-10-19); [`P9_AUDIT_FINAL_CHANGES.md`](P9_AUDIT_FI
 `portal9/audit-final-1`, after `45f3f996`; not pushed. **No `src/` change** (`git diff 45f3f996 HEAD --
 contracts-portal9/src` empty: the predicted addresses of the deploy-scripts report §12 stand). The tag
 `portal9-audit-2026-10-14` (`e1fac943`) is not moved; the new annotated tag **`portal9-audit-2026-10-19`** is made on
-this branch's tip after this run's last commit, locally (not pushed). Commits: `3135b845` (the rehearsal set),
+this branch's tip after this run's last commit, locally (not pushed; re-made in run A6b, pushed to `origin` 2026-10-20,
+corrected in run A9). Commits: `3135b845` (the rehearsal set),
 `acd385e2` (the reconcile), `594ca5c6` (a test helper `view`), and the records and hand-off commits after this one.
 - **Reconcile:** keeper `portal9/audit-final-1-keeper` read at **`e84f5648`** (runs B6, B7) and site
   `portal9/audit-final-1-site` at **`8d47e8f3`** (runs C5, C6); all 31 cited commits are ancestors of their heads.

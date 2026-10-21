@@ -171,7 +171,7 @@ hand-off.
   - Spec v2.31 carries all of this.
 
   (AF-70…AF-82)
-- **The audit tag.** ~~`portal9-audit-2026-10-19` on this branch's tip after run A6b (local, not pushed; re-made there
+- **The audit tag.** ~~`portal9-audit-2026-10-19` on this branch's tip after run A6b (local, not pushed then; on `origin` since 2026-10-20, corrected in run A9, §4.11; re-made there
   after run A6b's AF-136 fix, in `script/` only), with keeper `e84f5648`, site spec `8d47e8f3` and spec v2.32; `src/`
   is `45f3f996`'s. It supersedes `portal9-audit-2026-10-14` (`e1fac943`, not moved). What stays open or waiting is
   §4.11 (AF-123, AF-125…AF-135, and six earlier rows).~~ **Since run A8 (2026-10-21): the hand-off tag
@@ -518,7 +518,8 @@ is run A6's). The dev team's ruling on AF-100's latch (2026-10-19): it follows R
 branches at their heads, keeper `portal9/audit-final-1-keeper` **`e84f5648`** (run B7) and site
 `portal9/audit-final-1-site` **`8d47e8f3`** (run C6); every commit the rows cite was confirmed an ancestor of its
 branch's head (`git merge-base --is-ancestor`), none missing. The audit tag of this state is
-**`portal9-audit-2026-10-19`** (local, not pushed; re-made on run A6b's tip after the AF-136 fix); it supersedes `portal9-audit-2026-10-14` (`e1fac943`, not moved).
+**`portal9-audit-2026-10-19`** (~~local, not pushed~~; re-made on run A6b's tip after the AF-136 fix); it supersedes `portal9-audit-2026-10-14` (`e1fac943`, not moved).
+**Corrected 2026-10-21 (run A9):** `portal9-audit-2026-10-19` is on `origin` (tag object `15dc369a` → `3fe7f7b7`, pushed 2026-10-20; `git ls-remote --tags origin "portal9-audit-*"`), not moved; "local, not pushed" was true at run A6b and stale from 2026-10-20 (run A7's records repeated it).
 `contracts-portal9/src/` is byte-identical to `45f3f996` (`git diff 45f3f996 HEAD -- contracts-portal9/src` is empty),
 so the predicted addresses of the deploy-scripts report §12 stand.
 
@@ -935,6 +936,6 @@ commit; `src/` = `45f3f996`'s):
 | 2026-10-19 | Run A5b (`portal9/audit-final-1`, session (am-1)): row AF-120 (run A5's finding 1, the dev team's fix; M may veto), DONE; AF-101's row names the two roles; §1's sizes; the no-`src/` rule also ends for AF-120. |
 | 2026-10-19 | Run A5c (`portal9/audit-final-1`, session (am-2)): rows AF-121 (`Launched` names the launcher; M's ruling on run A5b's finding 1) and AF-122 (the types' comments), DONE; §1's sizes; the no-`src/` rule also ends for AF-121 and AF-122. |
 | 2026-10-19 | Run A6 (`portal9/audit-final-1`, session (am-3)): the reconcile. Keeper rows AF-113…AF-116 DONE (runs B6, B7, read at `e84f5648`), site rows AF-117…AF-119 DONE (runs C5, C6, read at `8d47e8f3`), AF-120…AF-122 synced; AF-28b's queued items DONE (keeper `fbb58631`); AF-110's fork test run; AF-112 DONE (the `.anvil` set regenerated, `3135b845`); §1 and §4.8 #6 follow; §4.11: every row's final status, the rows not final with owners, and the residual rows AF-123…AF-137 (AF-137, the full build's warning, fixed `594ca5c6`); the audit tag `portal9-audit-2026-10-19`. No `src/` change. |
-| 2026-10-19 | Run A6b (`portal9/audit-final-1`, session (am-4)): AF-136 DONE (`9e28c23e`: the rehearsal's block-hash probe returns `0x00 ‖ hash`; `script/` and `test/` only); §1, §4.11 and §6 follow; the audit tag `portal9-audit-2026-10-19` re-made (local) on run A6b's tip. No `src/` change. |
+| 2026-10-19 | Run A6b (`portal9/audit-final-1`, session (am-4)): AF-136 DONE (`9e28c23e`: the rehearsal's block-hash probe returns `0x00 ‖ hash`; `script/` and `test/` only); §1, §4.11 and §6 follow; the audit tag `portal9-audit-2026-10-19` re-made (local) on run A6b's tip (pushed to `origin` 2026-10-20, tag object `15dc369a`; corrected in run A9). No `src/` change. |
 | 2026-10-21 | Run A7 (`portal9/audit-final-1`, session (am-5)): §4.12, rows AF-138…AF-144 (the runbook, the deploy-scripts report, the hand-off and `DECISIONS_TREE.md` §6, spec v2.32, §4.8 and DR-OPS-40, the mutation runner's `--no-fork`, `deploy.requiredAddresses` documented), each DONE with its commit; AF-123 DONE in part (its full run WAITING); §4.8 rows 4–6 corrected; §6, run A7's checks. No `src/` or `script/` change; the tag not moved. |
 | 2026-10-21 | Run A8 (`portal9/audit-final-1`, session (am-6)): §4.13, keeper run B8 (`09850bac`, AF-145…AF-152) and site run C7 (`f7618e8d`, AF-153…AF-159) reconciled, each DONE with its commits; B8's residuals AF-160…AF-164; AF-129 DONE (B8 `ba59bd2c`); AF-130 adds B8's compose change; §4.8 row 6 and AF-142 no longer pending B8; AF-118 / DR-S-02's second endpoint `rpc.mainnet.arc.io`; §1 and the counts; every row not final, with its owner (22); run A8's own rows AF-165…AF-168 and AF-144 aligned; §6, run A8's checks. No `src/` or `script/` change. |
