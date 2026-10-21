@@ -1,5 +1,5 @@
 # =============================================================================
-# keeper: the Global Keeper package (keeper/) on every pull request into arc-chain.
+# keeper: the Global Keeper package (keeper/) on every pull request into arc-chain or a portal9/** branch.
 #
 # Before this file, keeper/ had no CI: fee-orchestration.yml tests only
 # contracts-ark/tools/keeper/service, and contracts-ark.yml (and portal9.yml on the
@@ -39,8 +39,10 @@ name: keeper
 
 on:
   pull_request:
+    # Run B8: also every PR into a portal9/** branch, as portal9.yml (Portal 9 integration branches) triggers.
     branches:
       - arc-chain
+      - 'portal9/**'
   push:
     branches:
       - arc-chain
