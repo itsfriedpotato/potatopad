@@ -15,7 +15,9 @@ open or waiting have owners (§4.11); the audit tag is `portal9-audit-2026-10-19
 keeper run B8 (`09850bac`) and site run C7 (`f7618e8d`) (§4.13, AF-145…AF-164), cleared run A7's leftovers, and made
 the hand-off tag `portal9-audit-2026-10-21`; again no `src/` or `script/` change. **Run A9 (2026-10-21, session
 (am-7))** reconciled keeper run B9 (`379218e2`; AF-160, AF-162, AF-164 DONE; its residuals AF-169…AF-172) (§4.14) and
-re-made the hand-off tag on its tip; again no `src/` or `script/` change.
+re-made the hand-off tag on its tip; again no `src/` or `script/` change. **Run A10 (2026-10-21, session (am-8))**
+corrected the last stale lines before the hand-off (§4.15, AF-173…AF-175: the tag's status, the external audit's scope,
+`$AUDIT`'s form); docs only, no audited path changed, no tag moved.
 
 ## Contents
 
@@ -31,6 +33,7 @@ re-made the hand-off tag on its tip; again no `src/` or `script/` change.
   - [4.12 Run A7: stale documents and the mutation runner's fork skip (2026-10-21)](#412-run-a7-stale-documents-and-the-mutation-runners-fork-skip-2026-10-21)
   - [4.13 Run A8: keeper run B8, site run C7 and the hand-off tag (2026-10-21)](#413-run-a8-keeper-run-b8-site-run-c7-and-the-hand-off-tag-2026-10-21)
   - [4.14 Run A9: keeper run B9 and the re-made hand-off tag (2026-10-21)](#414-run-a9-keeper-run-b9-and-the-re-made-hand-off-tag-2026-10-21)
+  - [4.15 Run A10: the last stale lines before the hand-off (2026-10-21)](#415-run-a10-the-last-stale-lines-before-the-hand-off-2026-10-21)
 - [5. The builder defaults and the dev team's open items: decisions](#5-the-builder-defaults-and-the-dev-teams-open-items-decisions)
 - [6. Test results and the external audit](#6-test-results-and-the-external-audit)
 - [7. How a code run uses this file](#7-how-a-code-run-uses-this-file)
@@ -766,7 +769,7 @@ By owner: M 10 (AF-28, AF-46, AF-48, AF-125, AF-127, AF-128, AF-131, AF-161, AF-
 AF-126, AF-132, AF-133, AF-134, AF-135, AF-163), Andrew 3 (AF-47, AF-123, AF-130). WAITING or INPUT (for the tag's
 message): AF-01, AF-28, AF-46, AF-47, AF-48, AF-96, AF-123, AF-130 (unchanged).
 
-**Every row's status after run A9** (AF-01…AF-172: 151 rows, counted as in §4.11):
+**Every row's status after run A9** (AF-01…AF-172: 151 rows, counted as in §4.11; superseded by run A10's count, §4.15):
 
 | Status | Count | Since run A8's count (§4.13) |
 |---|---|---|
@@ -776,6 +779,33 @@ message): AF-01, AF-28, AF-46, AF-47, AF-48, AF-96, AF-123, AF-130 (unchanged).
 | **INPUT** | 2 | unchanged (AF-47, AF-96) |
 | **WAITING** | 2 | unchanged (AF-48, AF-130) |
 | **OPEN** | 13 | 14, − AF-160, AF-162, AF-164, + AF-170, AF-171 |
+
+### 4.15 Run A10: the last stale lines before the hand-off (2026-10-21)
+
+**Run A10** (`portal9/audit-final-1`, session (am-8); M's run-A10 brief, 2026-10-21) corrects three stale statements in
+the hand-off documents. **Docs only:** `git diff 67caa621 HEAD` is empty for every `AUDITED_PATHS` entry
+(`tools/portal9-deploy:282-284`), so the bytecode, every predicted address and the tooling are unchanged. No tag is made,
+moved or deleted; nothing is pushed. No RPC was used.
+
+| ID | Stale statement | Change | Status |
+|---|---|---|---|
+| AF-173 | **The hand-off tag `portal9-audit-2026-10-21` is "annotated, local, not pushed"** (`POTATO_HANDOFF.md` final heads, `PORTAL9_SCOPE_AND_HANDOFF.md` run-A9 heads, §1). It is on `origin`: tag object `3253f21f` → `67caa621` (`git ls-remote --tags origin "portal9-audit-*"`) | Dated corrections at each line, with the full hash `67caa621fed53c2586a66d9d6df3e415ba30d76e`. Records of what an earlier run saw (run A8's tag on `f3a4db60`, never pushed; `AUDIT_CHANGELOG.md` (am-6), (am-7); the session log) are kept as written | **DONE (`35112cf7`)** |
+| AF-174 | **The external audit's scope is `portal9-audit-2026-10-19`** (`POTATO_HANDOFF.md` (0.5) row 5; `DECISIONS_TREE.md` §6, the external auditor's row; `DECISIONS_REGISTER.md` names no scope). `$AUDIT` binds `AUDITED_PATHS`, which include the four tools paths, and `tools/portal9-deploy`, `tools/deploy-config` and `tools/portal9-eventscan` changed after `3fe7f7b7` (run A8, `71b22b5d`, `d6b6a83e`; `tools/portal9-broadcast` did not) | The scope is the tree at `portal9-audit-2026-10-21` (`67caa621`): `contracts-portal9/src` and `script`, byte-identical to `3fe7f7b7`'s, plus the other audited paths; in row 5, AF-48 and `DECISIONS_TREE.md` §6. M's ruling (the audit follows the code, M manages it; 2026-10-16) unchanged | **DONE (`9ae665ef`)** |
+| AF-175 | **`$AUDIT` is "the audited commit"**, with no form (runbook §1 row 16; the deploy-scripts report §5.3 step 1) | It must be the full 40-hex hash: `audit_problems` refuses a tag name, a branch or a short hash (`tools/portal9-deploy:305-306`). Today's value `67caa621fed53c2586a66d9d6df3e415ba30d76e`, the hand-off tag's commit, subject to the external audit | **DONE (`472d5a89`)** |
+
+**Every row that is not final after run A10:** §4.14's list, unchanged (21 rows: M 10, Potato 8, Andrew 3). AF-48 stays
+WAITING (M), now with its scope.
+
+**Every row's status after run A10** (AF-01…AF-175: 154 rows, counted as in §4.11):
+
+| Status | Count | Since run A9's count (§4.14) |
+|---|---|---|
+| **DONE** | 128 | 125, + AF-173, AF-174, AF-175 |
+| **CLOSED** | 5 | unchanged |
+| **DONE in part** | 4 | unchanged (AF-01, AF-28, AF-46, AF-123) |
+| **INPUT** | 2 | unchanged (AF-47, AF-96) |
+| **WAITING** | 2 | unchanged (AF-48, AF-130) |
+| **OPEN** | 13 | unchanged |
 
 ---
 
@@ -919,6 +949,17 @@ commit; `src/` = `45f3f996`'s):
 | `git ls-remote --tags origin "portal9-audit-*"` | `-10-14` (`eb47c11f` → `e1fac943`) and `-10-19` (`15dc369a` → `3fe7f7b7`); no `-10-21` |
 | `git diff 3fe7f7b7 HEAD -- contracts-portal9/src contracts-portal9/script` | empty |
 
+**Run A10's checks** (2026-10-21, session (am-8); the same Mac; no RPC; docs only):
+
+| Check | Result |
+|---|---|
+| `make pytests` | deploy-config 324, eventscan 62, crank replay 6, check-reqs 18, mutate 12: all pass |
+| `tools/check-reqs --strict` | PASS, 119 / 119; amended since v2.29: 32 / 32 |
+| `make audit-index` | 0 misses (851 rows, `AUDIT_TEST_INDEX.md` unchanged) |
+| `make session-log` | ok (the frozen blob `90ece721`) |
+| `git diff 67caa621 HEAD -- <path>`, each `AUDITED_PATHS` entry (`contracts-portal9/foundry.toml`, `src`, `script`, `lib`, `remappings.txt`; `tools/portal9-deploy`, `tools/portal9-broadcast`, `tools/deploy-config`, `tools/portal9-eventscan`) | empty, all nine |
+| `git ls-remote --tags origin "portal9-audit-*"` | unchanged through the run: `-10-14` (`eb47c11f` → `e1fac943`), `-10-19` (`15dc369a` → `3fe7f7b7`), `-10-21` (`3253f21f` → `67caa621`) |
+
 ---
 
 ## 7. How a code run uses this file
@@ -957,3 +998,4 @@ commit; `src/` = `45f3f996`'s):
 | 2026-10-21 | Run A7 (`portal9/audit-final-1`, session (am-5)): §4.12, rows AF-138…AF-144 (the runbook, the deploy-scripts report, the hand-off and `DECISIONS_TREE.md` §6, spec v2.32, §4.8 and DR-OPS-40, the mutation runner's `--no-fork`, `deploy.requiredAddresses` documented), each DONE with its commit; AF-123 DONE in part (its full run WAITING); §4.8 rows 4–6 corrected; §6, run A7's checks. No `src/` or `script/` change; the tag not moved. |
 | 2026-10-21 | Run A8 (`portal9/audit-final-1`, session (am-6)): §4.13, keeper run B8 (`09850bac`, AF-145…AF-152) and site run C7 (`f7618e8d`, AF-153…AF-159) reconciled, each DONE with its commits; B8's residuals AF-160…AF-164; AF-129 DONE (B8 `ba59bd2c`); AF-130 adds B8's compose change; §4.8 row 6 and AF-142 no longer pending B8; AF-118 / DR-S-02's second endpoint `rpc.mainnet.arc.io`; §1 and the counts; every row not final, with its owner (22); run A8's own rows AF-165…AF-168 and AF-144 aligned; §6, run A8's checks. No `src/` or `script/` change. |
 | 2026-10-21 | Run A9 (`portal9/audit-final-1`, session (am-7)): §4.14, keeper run B9 (`379218e2`) reconciled: AF-160 (`1943a957`), AF-162 (`125b7153`), AF-164 (`aa623940`) DONE; B9's residuals AF-169 and AF-172 CLOSED, AF-170 and AF-171 OPEN (accepted, M); the counts (151 rows) and every row not final, with its owner (21); `portal9-audit-2026-10-19`'s status corrected (on `origin` since 2026-10-20; §1, §4.11, §8); §1's keeper and tag; §6, run A9's checks; the hand-off tag `portal9-audit-2026-10-21` re-made on run A9's tip. No `src/` or `script/` change. |
+| 2026-10-21 | Run A10 (`portal9/audit-final-1`, session (am-8)): §4.15, rows AF-173 (the hand-off tag is on `origin`, `3253f21f` → `67caa621`; §1, `35112cf7`), AF-174 (the external audit's scope is the tree at `portal9-audit-2026-10-21`; AF-48, `9ae665ef`) and AF-175 (`$AUDIT` is the full 40-hex hash, today `67caa621…`; `472d5a89`), each DONE; the counts (154 rows); §6, run A10's checks. Docs only: no `AUDITED_PATHS` change, no tag moved. |

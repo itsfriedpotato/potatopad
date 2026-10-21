@@ -1886,3 +1886,27 @@ _Copied verbatim by run A2 (2026-10-17) from the keeper branch's history: `git s
   deleted and made again, annotated, on this branch's tip after this commit; `-10-19` and `-10-14` untouched.
 - **Found, not fixed:** none new. The OPEN rows stand with their owners (§4.14); AF-170 and AF-171 are accepted, M may
   veto.
+
+## 2026-10-21 (am-8) — P9 audit final, run A10: the last stale lines before the hand-off (AF-173…AF-175)
+
+- **Branch:** `portal9/audit-final-1`, from `67caa621` (run A9; the tag `portal9-audit-2026-10-21`, both on `origin`);
+  `git status` clean at the start; not pushed. Docs only. Untouched: the root `SESSION_LOG.md`, every `AUDITED_PATHS`
+  entry (`tools/portal9-deploy:282-284`; `git diff 67caa621 HEAD -- <path>` empty for all nine), and every tag. No RPC.
+- **Brief:** M's run-A10 brief (2026-10-21): the tag's status, the external audit's scope, `$AUDIT`'s form.
+- **Commits:** `35112cf7` (item 1), `9ae665ef` (item 2), `472d5a89` (item 3), and the records commit (item 4: §4.15
+  AF-173…AF-175, §6 run A10's checks, §8; `AUDIT_CHANGELOG.md` (am-8); this log).
+- **Item 1 (AF-173):** `git ls-remote`: `portal9-audit-2026-10-21` = tag object `3253f21f` → `67caa621`. "Local, not
+  pushed" for it corrected at `POTATO_HANDOFF.md` :33, `PORTAL9_SCOPE_AND_HANDOFF.md` :16-17 and P9_AUDIT_FINAL_CHANGES
+  §1 (:178-179). Kept as written: run A8's block (its tag on `f3a4db60` was never pushed), `AUDIT_CHANGELOG.md` (am-6)
+  and (am-7), and this log's (am-7), records of what those runs saw.
+- **Item 2 (AF-174):** `git rev-parse 3fe7f7b7:<path>` vs `67caa621:<path>`: `tools/portal9-deploy`,
+  `tools/deploy-config`, `tools/portal9-eventscan` differ (run A8, `71b22b5d`, `d6b6a83e`); `tools/portal9-broadcast`,
+  `foundry.toml`, `src`, `script`, `lib` equal. So the scope is the tree at `67caa621`. Row 5, AF-48 and
+  `DECISIONS_TREE.md` §6 say so; `DECISIONS_REGISTER.md` has no scope entry. M's ruling unchanged.
+- **Item 3 (AF-175):** `audit_problems` (`tools/portal9-deploy:305-306`) refuses anything but `[0-9a-f]{40}`. Runbook
+  row 16 and the report §5.3 step 1 say so, with today's value `67caa621fed53c2586a66d9d6df3e415ba30d76e`.
+- **Checks:** `make pytests` deploy-config 324, eventscan 62, crank replay 6, check-reqs 18, mutate 12;
+  `tools/check-reqs --strict` PASS (119 / 119; 32 / 32); `make audit-index` 0 misses (851); `make session-log` ok;
+  the nine `AUDITED_PATHS` diffs against `67caa621` empty; `git ls-remote --tags origin "portal9-audit-*"` unchanged
+  (`-10-14`, `-10-19`, `-10-21` → `67caa621`).
+- **Found, not fixed:** none. The 21 rows not final stand with their owners (§4.14).

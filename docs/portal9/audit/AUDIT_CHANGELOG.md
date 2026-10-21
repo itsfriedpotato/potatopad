@@ -377,6 +377,30 @@ the map records no fix commit for most rows (question 6); the commits given are 
 
 ## Entries
 
+### 2026-10-21 (am-8) — the P9 audit final changes, run A10: the last stale lines before the hand-off (AF-173…AF-175)
+
+Source: M's run-A10 brief (2026-10-21); rows AF-173…AF-175 (§4.15) of
+[`P9_AUDIT_FINAL_CHANGES.md`](P9_AUDIT_FINAL_CHANGES.md). Branch `portal9/audit-final-1`, from `67caa621` (run A9, the
+commit of `portal9-audit-2026-10-21`); not pushed. **Docs only:** `git diff 67caa621 HEAD` is empty for each
+`AUDITED_PATHS` entry (`tools/portal9-deploy:282-284`). No tag made, moved or deleted. No RPC used. Commits: `35112cf7`
+(1), `9ae665ef` (2), `472d5a89` (3), and this records commit.
+- **The tag status (AF-173):** `portal9-audit-2026-10-21` is on `origin` (tag object `3253f21f` → `67caa621`), not
+  "annotated, local, not pushed"; corrected in `POTATO_HANDOFF.md`, `PORTAL9_SCOPE_AND_HANDOFF.md` and
+  P9_AUDIT_FINAL_CHANGES §1. This file's (am-6) "(annotated, local)" and (am-7) entries record what those runs saw and
+  are kept as written.
+- **The external audit's scope (AF-174):** the tree at `portal9-audit-2026-10-21` (`67caa621`), not
+  `portal9-audit-2026-10-19`: `$AUDIT` binds `AUDITED_PATHS`, and three of its four tools paths changed after `3fe7f7b7`
+  (run A8). `contracts-portal9/src` and `script` are byte-identical to `3fe7f7b7`'s. In `POTATO_HANDOFF.md` (0.5) row
+  5, AF-48 and `DECISIONS_TREE.md` §6; `DECISIONS_REGISTER.md` names no scope. M's ruling (the audit follows the code,
+  M manages it) unchanged.
+- **`$AUDIT`'s form (AF-175):** the full 40-hex hash (`tools/portal9-deploy:305-306` refuses a tag name, a branch or a
+  short hash); today `67caa621fed53c2586a66d9d6df3e415ba30d76e`, subject to the external audit. Runbook §1 row 16, the
+  deploy-scripts report §5.3 step 1.
+- **Not final after run A10:** 21 rows, unchanged (§4.14).
+- **Findings' statuses are unchanged.** No master-table row moves.
+- **Checks:** §6, run A10's checks.
+- **New index rows:** none.
+
 ### 2026-10-21 (am-7) — the P9 audit final changes, run A9: keeper run B9 reconciled, the hand-off tag re-made (AF-160, AF-162, AF-164, AF-169…AF-172)
 
 Source: M's run-A9 brief (2026-10-21); rows AF-160, AF-162, AF-164 (§4.13) and AF-169…AF-172 (§4.14) of
