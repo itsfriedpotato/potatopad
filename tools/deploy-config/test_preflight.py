@@ -741,6 +741,23 @@ class VestingVaultV5(unittest.TestCase):
             self.assertNotIn("lockVault", d["requiredAddresses"], name)
             self.assertNotIn("lockVault", json.dumps(d["_comment"]).replace("no lockVault input", ""), name)
 
+    def test_AF_144_required_addresses_are_one_list(self):
+        """AF-144 (run A8): deploy.requiredAddresses, as measure.py writes it and as both committed configs carry it, is
+        the preflight's REQUIRED_ADDRESSES (the seven, canaryTrader and keeper included), from one list."""
+        import inspect
+        import measure
+        seven = ["safe", "pauser", "deployer", "buybackWallet", "teamWallet", "canaryTrader", "keeper"]
+        self.assertIs(pf.REQUIRED_ADDRESSES, measure.REQUIRED_ADDRESSES)
+        self.assertEqual(pf.REQUIRED_ADDRESSES, seven)
+        self.assertEqual(measure.REQUIRED_ADDRESSES, measure.INPUT_ADDRESSES + measure.CANARY_ADDRESSES)
+        self.assertIn('"requiredAddresses": REQUIRED_ADDRESSES,', inspect.getsource(measure.build_config))
+        for name in ("portal9-deploy-config.json", "portal9-deploy-config.anvil.json"):
+            self.assertEqual(load(name)["deploy"]["requiredAddresses"], seven, name)
+        old = {"addresses": {k: "0x" + f"{i + 1:040x}" for i, k in enumerate(seven)}}
+        new = {"addresses": {}}
+        measure.keep_inputs(new, old)  # --write keeps every required address it lists
+        self.assertEqual({k: new["addresses"].get(k) for k in seven}, old["addresses"])
+
     def test_a_leftover_lock_vault_input_is_refused(self):
         c = filled()
         c["addresses"]["lockVault"] = addr("old-vault")

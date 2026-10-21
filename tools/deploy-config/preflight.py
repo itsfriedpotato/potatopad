@@ -45,6 +45,7 @@ import rpc as rpc_mod  # noqa: E402  (Tooling D1 I9a: the official-endpoint rule
 import arc_constants  # noqa: E402
 import safe_creation  # noqa: E402
 import remeasure  # noqa: E402  (AF-91: the approval's values within their bands)
+import measure  # noqa: E402  (AF-144: REQUIRED_ADDRESSES, the one list)
 
 REPO = os.path.dirname(os.path.dirname(HERE))
 CONFIG = os.path.join(REPO, "docs", "portal9", "deploy", "portal9-deploy-config.json")
@@ -67,9 +68,11 @@ TREASURY_ADD_ON = "treasuryAddOn"  # Tooling D1 DEPLOY-5..8: null until Potato s
 COLD_SIGNER = "identityColdSigner"
 COLD_SIGNER_NOT = ("deployer", "pauser", "keeper", "canaryTrader", "buybackWallet", "teamWallet")
 
-# Every address the preflight requires, with the input it is (DEPLOY_RUNBOOK.md §1).
+# Every address the preflight requires, with the input it is (DEPLOY_RUNBOOK.md §1): safe, pauser, deployer,
+# buybackWallet, teamWallet, canaryTrader, keeper. AF-144 (run A8): measure.py's list, which --write also puts in the
+# config's deploy.requiredAddresses, so the two cannot drift.
 # Vesting vault V5 (design E15): no lockVault input; the vault is a stage-A contract (CREATE2, constructor (Safe)).
-REQUIRED_ADDRESSES = ["safe", "pauser", "deployer", "buybackWallet", "teamWallet", "canaryTrader", "keeper"]
+REQUIRED_ADDRESSES = measure.REQUIRED_ADDRESSES
 
 # Anvil's ten default accounts (the public test mnemonic) and every stand-in this repo uses (the anvil config, the
 # rehearsal, test/deploy/ArgusV6DeployScripts.t.sol). Lower-case.

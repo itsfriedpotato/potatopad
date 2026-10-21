@@ -851,7 +851,9 @@
       "pauser",
       "deployer",
       "buybackWallet",
-      "teamWallet"
+      "teamWallet",
+      "canaryTrader",
+      "keeper"
     ],
     "requiredCode": [
       "safe"

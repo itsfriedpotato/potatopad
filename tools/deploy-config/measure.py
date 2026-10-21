@@ -187,6 +187,10 @@ DEPLOY_COMMENT = ("R17 deploy scripts: every contract through addresses.create2D
 INPUT_ADDRESSES = ["safe", "pauser", "deployer", "buybackWallet", "teamWallet"]
 # v2.22 R17c Q5: kept from the existing file on --write, like INPUT_ADDRESSES; required by the canary only
 CANARY_ADDRESSES = ["canaryTrader", "keeper"]
+# AF-144 (run A8): every address the preflight requires, the one list: --write puts it in deploy.requiredAddresses, and
+# preflight.py's REQUIRED_ADDRESSES is this list, so the config's field and the preflight cannot drift (before run A8
+# the field was INPUT_ADDRESSES, 5 of the 7).
+REQUIRED_ADDRESSES = INPUT_ADDRESSES + CANARY_ADDRESSES
 # IA-R3c 3: addresses.hotKeys, every EOA that signs operationally (canary trader, keeper or crank keys, desk ops). The
 # deploy gate and the checker refuse any of them as a Safe owner. Empty here; M fills it; kept on --write. IA-R3d 1:
 # the gate and the checker also refuse a non-null canaryTrader or keeper as an owner, listed here or not.
@@ -908,7 +912,7 @@ def build_config(pin, pin_pools, pin_flags, head, head_check, rpc_note, safe_che
             "order": DEPLOY_ORDER,
             "salts": {n: "0x" + keccak256(f"{SALT_NAMESPACE}:{n}".encode()).hex() for n in DEPLOY_ORDER},
             "usdc": USDC,
-            "requiredAddresses": INPUT_ADDRESSES,
+            "requiredAddresses": REQUIRED_ADDRESSES,
             "requiredCode": ["safe"],
         },
         "flags": pin_flags,
