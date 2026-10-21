@@ -9,7 +9,24 @@
   `src/` differs from the tag** (AF-100…AF-103: the Portal, the TakeoverDesk, the Zap; AF-120: the Portal and the
   factories' parameter names; AF-121 / AF-122: the `Launched` event, LaunchMath, and the types' comments); ~~a new tag
   is run A6's~~ **the new audit tag is `portal9-audit-2026-10-19`** (run A6, below).
-- **Updated 2026-10-21 (session (am-6), run A8): the hand-off tag `portal9-audit-2026-10-21`.** Run A8 reconciled
+- **Updated 2026-10-21 (session (am-7), run A9): keeper run B9, the hand-off tag re-made.** Run A9 reconciled keeper
+  run B9 (`docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md` §4.14: AF-160, AF-162, AF-164 DONE; residuals AF-169…AF-172)
+  and corrected the status of `portal9-audit-2026-10-19` (on `origin` since 2026-10-20, tag object `15dc369a`). Run
+  A8's local tag (on `f3a4db60`, never pushed) was deleted and made again on the new tip.
+  - **Contracts, tooling, docs:** `portal9/audit-final-1`, the commit tagged **`portal9-audit-2026-10-21`** (annotated,
+    local, not pushed): this branch's tip after run A9's records commit (the tag message gives its hash).
+    `contracts-portal9/src` and `script` are identical to `portal9-audit-2026-10-19` (`3fe7f7b7`), so the bytecode and
+    every predicted address (the deploy-scripts report §12) are unchanged.
+  - **Keeper:** `portal9/audit-final-1-keeper` at **`379218e2`** (run B9, `keeper/HANDOFF.md` "Run B9").
+  - **Site spec:** `portal9/audit-final-1-site` at **`f7618e8d`** (run C7, site spec §6.8; unchanged).
+  - **Spec:** `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.32_2026-10-19.md`. **Changelog:** `docs/portal9/audit/AUDIT_CHANGELOG.md`
+    (entry (am-7)).
+  - **Superseded:** `portal9-audit-2026-10-19` (`3fe7f7b7`, on `origin`), not moved; `portal9-audit-2026-10-14`
+    (`e1fac943`), not moved.
+  - **Still WAITING or INPUT:** AF-01 (Potato), AF-28 and AF-46 (M), AF-47 (Andrew), AF-48 (M), AF-96 (Potato), AF-123
+    and AF-130 (Andrew's round 4); the OPEN rows and their owners are in §4.14.
+- **Updated 2026-10-21 (session (am-6), run A8): the hand-off tag `portal9-audit-2026-10-21`** (superseded by run A9's
+  heads, above). Run A8 reconciled
   keeper run B8 and site run C7 (`docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md` §4.13, AF-145…AF-164) and cleared run
   A7's leftovers (tooling and documents only).
   - **Contracts, tooling, docs:** `portal9/audit-final-1`, the commit tagged **`portal9-audit-2026-10-21`** (annotated,

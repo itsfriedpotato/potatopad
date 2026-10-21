@@ -6,8 +6,8 @@ the 22 confirmation-ledger rows) in plain words, and adds the audit dispositions
 register entry. The register stays the record: where this file and the register (or a file the register cites)
 differ, the register and its cited file win.
 
-**Since 2026-10-21 (run A8, session (am-6)):** the hand-off tag is **`portal9-audit-2026-10-21`** on
-`portal9/audit-final-1` (keeper `portal9/audit-final-1-keeper` `09850bac`, site spec `portal9/audit-final-1-site`
+**Since 2026-10-21 (run A8, session (am-6); re-made by run A9, session (am-7)):** the hand-off tag is **`portal9-audit-2026-10-21`** on
+`portal9/audit-final-1` (keeper `portal9/audit-final-1-keeper` `379218e2` (run B9), site spec `portal9/audit-final-1-site`
 `f7618e8d`, spec v2.32); the heads are listed in `PORTAL9_SCOPE_AND_HANDOFF.md` at the top. Before it, the repository state: the audited code was the tag `portal9-audit-2026-10-14` = `e1fac943` (branch `portal9/vesting-vault`, PR #151;
 pushed). This file was written at `2e350dd8`, cleaned at `e1fac943`, and corrected after the tag in a docs-only commit
 (session log (aj-3)); `src/`, `script/`, `tools/` and the tests are unchanged by it. **Refreshed 2026-10-16 (session (al),

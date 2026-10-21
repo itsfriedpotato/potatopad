@@ -28,16 +28,18 @@
 
 ## Start here (2026-10-14): the four hand-off documents
 
-> **Final heads (2026-10-21, run A8, session (am-6)): the hand-off tag `portal9-audit-2026-10-21`.**
+> **Final heads (2026-10-21, run A8, session (am-6); re-made by run A9, session (am-7)): the hand-off tag
+> `portal9-audit-2026-10-21`.**
 > Contracts: `portal9/audit-final-1`, the commit tagged **`portal9-audit-2026-10-21`** (annotated, local, not pushed):
-> this branch's tip after run A8's records commit (the tag message and the session log (am-6) give its hash).
+> this branch's tip after run A9's records commit (the tag message and the session log (am-7) give its hash; run A8's
+> tag on `f3a4db60` was deleted, never pushed, and made again there).
 > `contracts-portal9/src` and `script` are identical to `portal9-audit-2026-10-19` (`3fe7f7b7`; `src/` = `45f3f996`'s),
-> so the bytecode and every predicted address are unchanged. Keeper: `portal9/audit-final-1-keeper` **`09850bac`**
-> (run B8). Site spec: `portal9/audit-final-1-site` **`f7618e8d`** (run C7). Spec:
+> so the bytecode and every predicted address are unchanged. Keeper: `portal9/audit-final-1-keeper` ~~`09850bac`~~
+> **`379218e2`** (run B9). Site spec: `portal9/audit-final-1-site` **`f7618e8d`** (run C7). Spec:
 > [`ARGUS_PORTAL9_PRD_FINAL_v2.32_2026-10-19.md`](ARGUS_PORTAL9_PRD_FINAL_v2.32_2026-10-19.md). Changelog:
-> [`audit/AUDIT_CHANGELOG.md`](audit/AUDIT_CHANGELOG.md) (am-6). What stays open or waiting, with owners:
-> [`audit/P9_AUDIT_FINAL_CHANGES.md`](audit/P9_AUDIT_FINAL_CHANGES.md) §4.13. It supersedes `portal9-audit-2026-10-19`
-> (`3fe7f7b7`), which is not moved (nor `portal9-audit-2026-10-14`, `e1fac943`).
+> [`audit/AUDIT_CHANGELOG.md`](audit/AUDIT_CHANGELOG.md) (am-6), (am-7). What stays open or waiting, with owners:
+> [`audit/P9_AUDIT_FINAL_CHANGES.md`](audit/P9_AUDIT_FINAL_CHANGES.md) §4.14 (21 rows). It supersedes `portal9-audit-2026-10-19`
+> (`3fe7f7b7`, on `origin`), which is not moved (nor `portal9-audit-2026-10-14`, `e1fac943`).
 >
 > ~~**Final heads (2026-10-19, run A6, session (am-3); the contracts head moved by run A6b, session (am-4)).**
 > Contracts: `portal9/audit-final-1`, the commit tagged **`portal9-audit-2026-10-19`** (local, not pushed (**corrected 2026-10-21, run A9:** on `origin` since 2026-10-20, tag object `15dc369a` → `3fe7f7b7`); re-made on

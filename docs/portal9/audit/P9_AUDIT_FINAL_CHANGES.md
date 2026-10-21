@@ -175,11 +175,13 @@ hand-off.
   after run A6b's AF-136 fix, in `script/` only), with keeper `e84f5648`, site spec `8d47e8f3` and spec v2.32; `src/`
   is `45f3f996`'s. It supersedes `portal9-audit-2026-10-14` (`e1fac943`, not moved). What stays open or waiting is
   §4.11 (AF-123, AF-125…AF-135, and six earlier rows).~~ **Since run A8 (2026-10-21): the hand-off tag
-  `portal9-audit-2026-10-21`** on this branch's tip after run A8 (local, not pushed), with keeper `09850bac` (run B8),
-  site spec `f7618e8d` (run C7) and spec v2.32. `contracts-portal9/src` and `script` are identical to
-  `portal9-audit-2026-10-19` (`3fe7f7b7`; `src/` = `45f3f996`'s), so the bytecode and every predicted address are
-  unchanged. It supersedes `portal9-audit-2026-10-19`, which is not moved (nor `portal9-audit-2026-10-14`). What stays
-  open or waiting: §4.13's list (22 rows, with owners).
+  `portal9-audit-2026-10-21`**, re-made by run A9 (2026-10-21) on this branch's tip after run A9's records (local, not
+  pushed; run A8's local tag on `f3a4db60` was deleted and made again), with keeper ~~`09850bac` (run B8)~~
+  **`379218e2` (run B9)**, site spec `f7618e8d` (run C7) and spec v2.32. `contracts-portal9/src` and `script` are
+  identical to `portal9-audit-2026-10-19` (`3fe7f7b7`; `src/` = `45f3f996`'s), so the bytecode and every predicted
+  address are unchanged. It supersedes `portal9-audit-2026-10-19` (on `origin` since 2026-10-20), which is not moved (nor
+  `portal9-audit-2026-10-14`). What stays open or waiting: ~~§4.13's list (22 rows)~~ §4.14's list (21 rows, with
+  owners).
 
 ---
 
