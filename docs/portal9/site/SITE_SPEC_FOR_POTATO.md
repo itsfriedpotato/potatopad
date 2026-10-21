@@ -855,7 +855,7 @@ What it must do (spec §8.5: the official RPC's limits are 10,000 blocks and 20,
   (audit IX-M4, IX-R2-4). A capped answer from Argus's own emitters refuses the page.
 - **No automatic bisection.** A range refusal or a capped page stops with "lower `PORTAL9_EVENTS_PAGE_BLOCKS`".
 - **The range-limit classifier** (`portal9IsLogRangeLimit`), as in Appendix B.2.
-- **The halt rules.** DR-S-01 (halt-clear tool only), DR-S-02 (optional second endpoint, which Potato should set), DR-S-04
+- **The halt rules.** DR-S-01 (halt-clear tool only), DR-S-02 (optional second endpoint, `PORTAL9_INDEX_CONFIRM_RPC_URL`, which Potato should set), DR-S-04
   (readers refuse an index older than 900 s) and DR-S-05 (a reorg behind the checkpoint halts; no rewind).
 - **Arc USDC logs `Transfer` twice** (from `0x3600000000000000000000000000000000000000`, 6 decimals, and
   `0xfffffffffffffffffffffffffffffffffffffffe`, 18 decimals; a native-value transfer logs only the second): read both and de-duplicate (spec §8.5).
@@ -897,7 +897,8 @@ What it must do (spec §8.5: the official RPC's limits are 10,000 blocks and 20,
   token: §3.7).
 
   **The site's copy of the channel** (AF-86, `P9_AUDIT_FINAL_CHANGES.md` §4.9). The site holds its own copy of the keeper's webhook file, a **server-only
-  secret** (a deploy input, §6.2 O18). The channel is **shared with the keeper**: the same chat receives both, and a
+  secret** (a deploy input, §6.2 O18), at the path in `PORTAL9_ALERT_WEBHOOK_FILE` (a proposed name, §5 "The inputs
+  this spec describes, by name"). The channel is **shared with the keeper**: the same chat receives both, and a
   leak of either copy exposes it. Rules:
   - It is never a `NEXT_PUBLIC_` variable and never reaches the browser bundle, a log line or an error text. A parse
     error never quotes the file (it holds the bot token), as in the keeper (`6ef4bfaf:keeper/src/core/supervisor/config.ts`,
@@ -1106,7 +1107,8 @@ A surface whose token is unset or too short answers 503, as in #144; it never fa
 **The CTO operator page.** PR #144 also plans an operator page for the CTO monitor, beside its JSON (`[SITE]
 ark-web/tools/portal9-cto-monitor/README.md:10`: "an operator page and a JSON endpoint behind the same
 `PORTAL9_CLAIM_MONITOR_TOKEN` gate"). When the CTO monitor is built (§6.2 O11), that page gets **its own token**, a
-sixth secret under the rules here. It never reuses `PORTAL9_CTO_MONITOR_TOKEN` (the JSON's) or
+sixth secret under the rules here: `PORTAL9_CTO_OPERATOR_TOKEN` (a proposed name, §5 "The inputs this spec describes,
+by name"). It never reuses `PORTAL9_CTO_MONITOR_TOKEN` (the JSON's) or
 `PORTAL9_CLAIM_OPERATOR_TOKEN` (the claim monitor's page).
 
 **How every surface compares its token** (AF-86, `P9_AUDIT_FINAL_CHANGES.md` §4.9; as PR #144 does: `[SITE] ark-web/lib/portal9ClaimSession.ts:31`,
@@ -1120,7 +1122,7 @@ sixth secret under the rules here. It never reuses `PORTAL9_CTO_MONITOR_TOKEN` (
   above; its public status code needs none);
 - both answers are **`Cache-Control: no-store`**.
 
-**The site refuses to start if any two of the five tokens are equal** (and the CTO operator page's, once it
+**The site refuses to start if any two of the five tokens are equal** (and the CTO operator page's, `PORTAL9_CTO_OPERATOR_TOKEN`, once it
 exists), so one leaked value can never open two surfaces.
 
 ### 3.8 The product name is "Argus" (AF-33, S3)
@@ -1352,12 +1354,23 @@ VestingVault**, whose address is unchanged (it imports neither file). So:
   ark-web`). A copied file with no endpoint of its own falls back to nothing, never to a public default.
 - **The host allowlist, enforced at startup and at build** (AF-86, `P9_AUDIT_FINAL_CHANGES.md` §4.9; matching the keeper's AF-26b,
   `6ef4bfaf:keeper/HANDOFF.md:235`, `f989f13d`). The site refuses any RPC URL whose host is not
-  `rpc.mainnet.arc.io` or the pinned paid-node host (a deploy input, §6.2 O18; host only,
-  like the keeper's `operations.json` `rpc.paidNodeHosts`). That covers every URL it is given, **the overrides
+  `rpc.mainnet.arc.io` or the pinned paid-node host (a deploy input, §6.2 O18; host only, like the keeper's
+  `operations.json` `rpc.paidNodeHosts`; held in `PORTAL9_RPC_PAID_NODE_HOSTS`, a proposed name, below). That covers every URL it is given, **the overrides
   included**: PR #144's `NEXT_PUBLIC_ARC_RPC_URL` (`[SITE] ark-web/lib/arc.ts:16`, inlined into the browser bundle,
   so it is checked at build) and `ARC_RPC_URL` (`[SITE] ark-web/lib/rpc.ts:42`, `lib/rpcEndpoints.ts:38`), as well
-  as `PORTAL9_INDEX_RPC_URL` and the DR-S-02 second endpoint. The refusal names the variable and the host, never the
-  URL (a paid node's URL carries its key).
+  as `PORTAL9_INDEX_RPC_URL` and the DR-S-02 second endpoint, `PORTAL9_INDEX_CONFIRM_RPC_URL`. The refusal names the
+  variable and the host, never the URL (a paid node's URL carries its key).
+
+**The inputs this spec describes, by name** (run C7). Where PR #144 has a variable, the port keeps its name. Where it
+has none, the name below is **proposed**: Potato may rename it, and the spec's rules follow the input, not the name.
+
+| Input | Variable | Name from | Rules |
+|---|---|---|---|
+| The vesting vault's address (§1.3; §7 X15) | `NEXT_PUBLIC_PORTAL9_VESTING_VAULT_ADDRESS` | **proposed**, in #144's pattern (`NEXT_PUBLIC_PORTAL9_CREATOR_REGISTRY_ADDRESS`, `…_EXECUTOR_ADDRESS`, `…_TAKEOVER_DESK_ADDRESS`, `…_ZAP_ADDRESS`; Appendix B.6) | read per request on the server, as #144 reads the others; must equal the manifest's `.line.VestingVault` and the Portal's wiring slot 7 (`PortalWiring.vestingVault`), checked as every line address (above) |
+| The paid-node host allowlist (above) | `PORTAL9_RPC_PAID_NODE_HOSTS` | **proposed** (the keeper's key is `operations.json` `rpc.paidNodeHosts`) | server-only; host names only (no scheme, port, path or key), comma-separated, lower-cased and trimmed; empty = only `rpc.mainnet.arc.io`; checked at startup and at build |
+| The DR-S-02 second endpoint (§3.2; §6.2 O13) | `PORTAL9_INDEX_CONFIRM_RPC_URL` | **#144's**, not proposed: `[SITE] ark-web/DEPLOYING.md:249`, `ark-web/tools/portal9-indexer/endpoints.ts:25-29`, `ark-web/lib/serverRpcEnv.ts:15`; register DR-S-02 | server-only; off by default; must differ from `PORTAL9_INDEX_RPC_URL` (#144 refuses an equal one, `endpoints.ts:29`); under the host allowlist |
+| The site's copy of the keeper's webhook file (§3.3 (b)) | `PORTAL9_ALERT_WEBHOOK_FILE` | **proposed** (the keeper's key is `operations.json` `webhookFile`) | server-only, never `NEXT_PUBLIC_`; the **path** of a JSON file in the keeper's webhook shape, never the JSON or URL inline; validated as the keeper's `validateWebhook` at startup (§3.3) |
+| The CTO operator page's token, the sixth (§3.7) | `PORTAL9_CTO_OPERATOR_TOKEN` | **proposed** | as the five (§3.7): ≥ 32 characters, distinct from every other token, never `PORTAL9_CTO_MONITOR_TOKEN` or `PORTAL9_CLAIM_OPERATOR_TOKEN`; only once the CTO operator page is built |
 
 **ABIs the site needs** (contract-side: what §1–§4 call or decode):
 
@@ -1550,7 +1563,7 @@ Portable logic (§3):
   topic1 = pool ids in chunks of 500), never in the singleton query; a capped answer refuses the page (§3.5; AF-39,
   AF-94, AF-86 (`P9_AUDIT_FINAL_CHANGES.md` §4.9)).
 - [ ] The claim-monitor rules and the access rules ported; anomalies posted to the keeper's webhook, through the
-  site's own server-only copy of the webhook file (never `NEXT_PUBLIC_`, never in the bundle, logs or errors),
+  site's own server-only copy of the webhook file (`PORTAL9_ALERT_WEBHOOK_FILE`, proposed; never `NEXT_PUBLIC_`, never in the bundle, logs or errors),
   validated as the keeper's `validateWebhook`, sent as the keeper sends (https, `redirect: "error"`, 10 s, 1,900
   characters), each anomaly once by rule and claim `tx:logIndex`, retried, a 429's `retry_after` honoured; a first claim to
   a fresh recipient medium, 3 or more identities claiming to fresh recipients within any 3,600 s window critical,
@@ -1577,7 +1590,7 @@ Portable logic (§3):
     `PORTAL9_DEBUG_CALLER_KEY=1`;
   - [ ] the CTO monitor's JSON (DR-S-23), when built: `PORTAL9_CTO_MONITOR_TOKEN`;
   - [ ] `PORTAL9_CLAIM_MONITOR_TOKEN` not read by the port;
-  - [ ] the CTO operator page, when built, has its own token, never `PORTAL9_CTO_MONITOR_TOKEN` or
+  - [ ] the CTO operator page, when built, has its own token (`PORTAL9_CTO_OPERATOR_TOKEN`, proposed), never `PORTAL9_CTO_MONITOR_TOKEN` or
     `PORTAL9_CLAIM_OPERATOR_TOKEN`;
   - [ ] every surface compares as PR #144 does: printable non-space ASCII, both sides SHA-256 then `timingSafeEqual`,
     checked first, unset or short 503, wrong or missing 401, both no-store; the site refuses to start if two tokens
@@ -1604,12 +1617,12 @@ O9, O10, O13 and O14, and added O16–O18. M's rulings of 2026-10-17 closed O17 
 | O10 | **G9**: who "the dev team" is. ~~That covers the builder defaults DR-S-06, DR-S-27 and DR-OPS-27, which M has not reviewed~~ **Those three are decided** (M, 2026-10-16): DR-S-06 indexes Transfer and Swap (AF-94; §3.5), DR-S-27's four Lows are fixed (AF-95), DR-OPS-27 takes one token per surface, five in all (AF-97; extended by M 2026-10-17, O17) | M | `POTATO_HANDOFF.md` (0.5) row 14; AF-94, AF-95, AF-97; register DR-S-06 (its 2026-10-16 and 2026-10-17 updates), DR-S-37, on `portal9/audit-final-1` at `3fe7f7b7` |
 | O11 | The CTO monitor (deferred; M's three questions: the inactivity window, who sends the 3-day notice, IDENTITY launches; D1 has since made IDENTITY launches ineligible) | M | DR-S-22, DR-S-23 |
 | O12 | **G8 / SITE-3**: are the `argus-keeper` writes on? Deploying #144's `railway.json` changes every service that uses it | Potato | `POTATO_HANDOFF.md` (0.5) row 9; DR-OPS-31 |
-| O13 | DR-S-02's second endpoint (recommended in production; on the allowlist, so the pinned paid node now that dRPC is retired, §5 "Endpoints", AF-32, AF-118); DR-OPS-29's staging probe (not run) | Potato | DR-S-02, DR-OPS-29 |
+| O13 | DR-S-02's second endpoint, `PORTAL9_INDEX_CONFIRM_RPC_URL` (#144's name; recommended in production; on the allowlist, so the pinned paid node now that dRPC is retired, §5 "Endpoints", AF-32, AF-118); DR-OPS-29's staging probe (not run) | Potato | DR-S-02, DR-OPS-29 |
 | O14 | The port's triage of DR-S-27's three remaining Lows (L3, I1, API-L3); the other four are fixed (AF-95) | Potato | §3.6 |
 | O15 | The repo record `LANE_REMOVAL.md` §6 says `ark-web` has "no Portal 9 code on any local branch". That is stale against PR #144 (§7). It is not fixed here: this window adds files only | the dev team | `docs/portal9/LANE_REMOVAL.md` §6 |
 | O16 | DefiLlama's existing `arguspad` listing slug (`fees/arguspad`, `projects/arguspad`, cache key, error prefixes): keep it as an identifier, or rename the listing to Argus on DefiLlama's side. AF-33 renames the text, not the slug | M | §3.8 |
 | ~~O17~~ | ~~The token for the two other surfaces PR #144 puts behind `PORTAL9_CLAIM_MONITOR_TOKEN`: the caller-key debug route (DR-OPS-29) and the CTO monitor's JSON (DR-S-23). AF-97 names three surfaces only~~ **CLOSED (M, 2026-10-17): AF-97 extended to all five surfaces, one token each**: `PORTAL9_CLAIM_ANOMALIES_TOKEN`, `PORTAL9_CLAIM_OPERATOR_TOKEN`, `PORTAL9_SERVICE_HEALTH_TOKEN` (service health may be public, status code only), `PORTAL9_CALLER_KEY_DEBUG_TOKEN`, `PORTAL9_CTO_MONITOR_TOKEN`; `PORTAL9_CLAIM_MONITOR_TOKEN` retired | M (ruled) | §3.7 |
-| O18 | Deploy inputs this spec needs and does not invent: the Portal's code hash (AF-31), the paid index node's URL (AF-32), the signing services' addresses (AF-01), the site's server-only copy of the keeper's webhook file (the alert channel, shared with the keeper; AF-34 (b), AF-86 (`P9_AUDIT_FINAL_CHANGES.md` §4.9)), the five bearer tokens (`PORTAL9_CLAIM_ANOMALIES_TOKEN`, `PORTAL9_CLAIM_OPERATOR_TOKEN`, `PORTAL9_SERVICE_HEALTH_TOKEN`, `PORTAL9_CALLER_KEY_DEBUG_TOKEN`, `PORTAL9_CTO_MONITOR_TOKEN`; distinct, each ≥ 32 characters; AF-97) | Potato (the hash after deploy) | §5, §3.3, §3.7 |
+| O18 | Deploy inputs this spec needs and does not invent: the Portal's code hash (AF-31), the paid index node's URL (`PORTAL9_INDEX_RPC_URL`, AF-32) and its host (`PORTAL9_RPC_PAID_NODE_HOSTS`, proposed), the signing services' addresses (AF-01), the site's server-only copy of the keeper's webhook file (`PORTAL9_ALERT_WEBHOOK_FILE`, proposed; the alert channel, shared with the keeper; AF-34 (b), AF-86 (`P9_AUDIT_FINAL_CHANGES.md` §4.9)), the five bearer tokens (`PORTAL9_CLAIM_ANOMALIES_TOKEN`, `PORTAL9_CLAIM_OPERATOR_TOKEN`, `PORTAL9_SERVICE_HEALTH_TOKEN`, `PORTAL9_CALLER_KEY_DEBUG_TOKEN`, `PORTAL9_CTO_MONITOR_TOKEN`; distinct, each ≥ 32 characters; AF-97) | Potato (the hash after deploy) | §5, §3.3, §3.7 |
 | ~~O19~~ | ~~The explorer the site links to~~ **CLOSED: `https://arc.etherscan.io`** (M, 2026-10-17). It matches the I11 verification ruling: the Etherscan team verifies the contracts (AF-75). PR #144's "Arcscan" explorer and `arc-scan.org` links are dropped (AF-32) | M (ruled) | §5 "Endpoints"; the ruling: `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md` §3.2 row 10 on `portal9/audit-final-1`; I11: `:234` on `portal9/audit-final-changes` |
 
 ### 6.3 Audit round 2 (2026-10-13)
@@ -1732,7 +1745,7 @@ something the port must **not** inherit.
 | X12 | No dev-lock UI: no toggle, schedule, beneficiary warning or `checkSchedule` preview; no badge, locks view, Release or "lock tokens" | E19 / DR-S-30 (§2) | `ark-web/app/create/portal9/Portal9LaunchForm.tsx` (absent) |
 | X13 | Does not decode the new errors (`BadDevLock`, `DevLockWithoutBuy`, the vault's errors, `IdentityLaunchNotTakeoverEligible`, …) | Appendix A | grep over `ark-web` at the ref: none found |
 | X14 | The read-only "CTO desk" panel shows on every launch, IDENTITY launches included. There is no "apply" action, so this does not break the I11 rule, but the panel describes a desk the launch cannot use | IDENTITY launches cannot be taken over (§1.6) | `ark-web/app/portal9/token/[address]/page.tsx:86-93`, `:250-261` |
-| X15 | No address variable for the vault | The vault is a line contract the site calls (§1.3, §5) | `ark-web/DEPLOYING.md:171-199` |
+| X15 | No address variable for the vault | The vault is a line contract the site calls (§1.3, §5). Add `NEXT_PUBLIC_PORTAL9_VESTING_VAULT_ADDRESS` (a proposed name, §5 "The inputs this spec describes, by name"), equal to `.line.VestingVault` and the Portal's wiring slot 7 | `ark-web/DEPLOYING.md:171-199` |
 | X16 | An **always-shown** trade line: "A trader pays exactly the configured tax, 1–10% per leg, in the quote asset, plus only the documented 3-second anti-snipe surcharge. **No base or pool fee.**" (`when: "always"`). Fixing X9 alone leaves this line contradicting D-1 on the same panel | With Uniswap's protocol fee on (D-1, §4) a trade may also pay up to 0.1% per direction to the fee controller, taken in the launch token on a sell. **Fix:** the line defers to D-1, e.g. "…plus only the documented 3-second anti-snipe surcharge. Argus charges no base or pool fee; Uniswap's protocol fee, which Argus does not control, may apply (see the disclosure)" (draft; D-1's facts are final). Related, lower risk (Argus's own fees): `ark-web/integrations/defillama/portal9Fees.ts:14`, `ark-web/integrations/defillama/upstream/dimension-adapters/fees/arguspad/index.ts:649` (R2-S-3) | `ark-web/lib/portal9TradeCopy.ts:11-12` |
 | X17 | The token page's "Launch transactions" panel shows "Opening buy recipient" and "**Opening tokens out**" = `OpeningBuy.tokensOut`, i.e. the full output as received by the recipient | With a dev lock, `tokensOut` is the **full** output and the locked part went to the vault (`src/interfaces/IArgusV6Portal.sol:112-115`; `src/ArgusV6Portal.sol:504-506`). **Fix:** show "tokens out (total)", "locked in the vault: `Locked.amount` (lock #id)" and "received liquid by the recipient: `tokensOut − Locked.amount`" (§1.2, §2.1 "After inclusion") (R2-S-4). **The data must be indexed first (RA-S-1):** the panel's `companion.record.opening` comes from the launch companion indexer, which decodes only the Portal's launch events and skips every receipt log whose address is not the Portal, so `Locked` is never seen. The companion must also take, from the same launch receipt, the log with address = the vault (`.line.VestingVault`), topic0 = `Locked` (`0x0f3475a9968a25c3ab9337f554dd8a8c2b7502fa723d021ae46330b62cd4b043`, §1.3), topic2 = the launched token and `depositor` = the Portal (§2.2 steps 1-5), and store its `id` and `amount` with the opening buy | `ark-web/app/portal9/token/[address]/page.tsx:269-271`; the companion indexer `ark-web/lib/portal9LaunchCompanions.ts:9-12` (`PORTAL_LAUNCH_EVENTS`), `:93-94` (the Portal-only log filter) |
 | X18 | Decodes `Launched` with 19 fields (no `launcher`) and shows the indexed `creator` as the launch's creator ("Creator {row.creator}" in the launches list) | `Launched` has 20 data words since AF-121, `launcher` last; "Launched by" is `launcher`, `creator` is the creator of record only, and a launch whose two differ shows both (§1.1, §1.9) | `ark-web/lib/portal9Indexer.ts:6`, `:37`, `:48`; `ark-web/lib/portal9EventCatalog.ts:61`; `ark-web/lib/portal9LaunchCompanions.ts:7`; `ark-web/app/portal9/launches/page.tsx:42` |

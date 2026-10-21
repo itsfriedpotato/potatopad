@@ -64,9 +64,13 @@ the current contracts (spec §1 of the main file).
 
 ## B.6 Addresses and configuration in PR #144
 
-- Per-request environment (`DEPLOYING.md:171-199`): `NEXT_PUBLIC_PORTAL9_ADDRESS`, `_TOKEN_FACTORY`, `_HOOK_FACTORY`,
-  `_IDENTITY_CLAIMS`, `_QUOTE_REGISTRY`, `_LAUNCH_MATH` (unset = signing off), `_CREATOR_REGISTRY_ADDRESS`,
-  `_EXECUTOR_ADDRESS`, `_TAKEOVER_DESK_ADDRESS`, `_ZAP_ADDRESS`. **There is no vault variable**, so one must be added.
+- Per-request environment (`DEPLOYING.md:171-199`, the list at `:180-189`): `NEXT_PUBLIC_PORTAL9_ADDRESS`,
+  `NEXT_PUBLIC_PORTAL9_TOKEN_FACTORY`, `NEXT_PUBLIC_PORTAL9_HOOK_FACTORY`, `NEXT_PUBLIC_PORTAL9_IDENTITY_CLAIMS`,
+  `NEXT_PUBLIC_PORTAL9_QUOTE_REGISTRY`, `NEXT_PUBLIC_PORTAL9_LAUNCH_MATH` (unset = signing off),
+  `NEXT_PUBLIC_PORTAL9_CREATOR_REGISTRY_ADDRESS`, `NEXT_PUBLIC_PORTAL9_EXECUTOR_ADDRESS`,
+  `NEXT_PUBLIC_PORTAL9_TAKEOVER_DESK_ADDRESS`, `NEXT_PUBLIC_PORTAL9_ZAP_ADDRESS`. **There is no vault variable**, so one
+  must be added: `NEXT_PUBLIC_PORTAL9_VESTING_VAULT_ADDRESS` (a proposed name in the same pattern; Potato may rename
+  it; main §5 "The inputs this spec describes, by name", §7 X15).
   **Change (AF-31, AF-32, AF-86 (`P9_AUDIT_FINAL_CHANGES.md` §4.9)):** `NEXT_PUBLIC_PORTAL9_ADDRESS` must equal the manifest's `.portal.address`, whose
   code hash is checked (main §5); a bundle with any other address is refused. The RPC overrides
   (`NEXT_PUBLIC_ARC_RPC_URL`, `ARC_RPC_URL`) take official Arc hosts only, or the pinned paid-node host (main §5
