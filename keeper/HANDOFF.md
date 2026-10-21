@@ -551,6 +551,56 @@ no Docker** (the daemon is not running on this Mac).
 6. This Mac's default `node` is 26.10.0, outside `engines` (`>=24.11.0 <25`); every recorded figure above is from Node
    24.21.0.
 
+## Run B8 (2026-10-21)
+
+The keeper's last fixes before the Potato hand-off, on `portal9/audit-final-1-keeper`, from `e84f5648`. Commits
+prefixed `Keeper audit-final (run B8)`, one per item; not pushed. Same rules as runs B to B7: keeper only, no RPC or
+network call, no URL on any command line, bond refresh stays **OFF**, synthetic addresses only, Node 24 (24.21.0). The
+root `SESSION_LOG.md` is untouched. Historical evidence files that record old URLs are left as they are.
+
+| Item | Commit | Change |
+|---|---|---|
+| 1 | `cccbc33e` | `handoff-check` builds and checks the holder environment only when `operations.json` sets `holderFile`, as `src/processes/service.ts` starts the holder only then. A sending host with no `holderFile` and no holder keystores passes (it printed a bare `handoff check failed: Error`). With a `holderFile`, the holder's refusals are now `HolderEnvironmentError` (`src/core/supervisor/environment.ts`, fixed text, no path), shown by `handoff-check` as `OperatorConfigError: holderFile is set, so the service starts the holder, which refuses: HolderEnvironmentError: Sending holder service requires KEEPER_HOLDER_KEYSTORES`. Step 3.5's list, step 6 and B3's finding 2 corrected. Tests in `test/handoff-check.test.ts`. |
+| 2 | `317b6a6c` | `cutover-compare.ts` writes its report and its failure message through `scrub()` (new exported `main`) (B3 #4). `allowedRpcUrls` names an unreadable operations file by its error code (`KEEPER_OPERATIONS_FILE cannot be read (ENOENT)`), never its path; a JSON error by name only (B3 #5). |
+| 3 (AF-129) | `ba59bd2c` | The logger reduces every URL in a log line (message and every field, any depth) by `safeUrl`, registered or not, after its three existing rules: `withoutUrls`, moved from `core/alerts` to `core/log`, so log lines and stored alert payloads follow one rule. A `file:` URL (a stack frame's module path: no host, no key) is kept, in both. **No migration for alert rows stored before `ffbfa863`:** they exist only in test and rehearsal stores, never in production, because this keeper has not been deployed. |
+| 4 | `12205d9a` | Crank and holder keystore paths are compared by realpath (a path that does not exist yet keeps its resolved form), so a symlink to the crank's file, or a symlinked directory above it, is refused (B6 #1). B6 #5 left as is: **Foundry 1.7.1's `cast wallet new` writes `crypto`, `id` and `version`, no `address`** (checked in this run with a throwaway key in a scratch directory, deleted), as `src/core/signer/keystore.ts` already recorded on 2026-10-05; refusing a keystore without an address would refuse every key Potato creates. Such keystores are compared by path (now realpath) and, once opened, by the derived address. Tests for both. |
+| 5 (B5 #1, #2) | `a2f0b1c4` | The identity rollback also recomputes a surviving claim's own `p9:identity:*` alert's `burst` (claims, identities, `orphanedClaims`; `burst.orphanedAt` when the survivors are no longer a burst; the claim's alert itself stays). A burst that still holds takes its earliest surviving claim's time as payload `firstTs`; the key, the alert's identity, keeps the first one. Orphaned claims' alerts are resolved with `resolved_at` set. |
+| 5 (B5 #3) | `bde516c2` | The crank records `settling: true` on a P8 tick that planned nothing because every crank lane was settling our own P8 send. The cutover preflight still blocks when the last plan is over 120 s old, but then says the lane is still settling its P8 send, not "no P8 transaction can go out". `lastPlannedAt` keeps its meaning. |
+| 5 (B5 #5) | `6d85b79d` | Compose: `keeper-crank` and `keeper-holder` get the webhook file and their own `secrets/crank` or `secrets/holder` only; an empty tmpfs hides `/config/secrets`. Neither sees the API token or the other role's keystores. Layout in `docs/GK-5_OPERATIONS.md`; `docs/RAILWAY.md` names both profiles (`holders`, `ledger`). |
+| 6 | `e7b92200` | `POTATO_HOST_HANDOFF_DRAFT.md`: `finality-probe.ts /state/finality-quicknode.json --first`. `CUTOVER_RUNBOOK.md`: without `eth_simulateV1`, the degraded fallback with `rpc:simulate-fallback`. 1.4's raw-key list matches `src/core/signer/env.ts` `RAW_KEY_NAME` (PRIVKEY, SIGNER_KEY, DEPLOYER_PK, RECOVERY_PHRASE, the hyphenated forms, the value normalisation). P9-H5 closed (vendored by run B7 at `45f3f996`; the deploy uses that build or re-vendors at `$AUDIT`); §0's count: 8 DONE, 24 POTATO INPUT. `keeper.env.example`: 125 gwei. The shadow length is open item C3 in step 5, row C3 and runbook §A.1, with 72 h and 24 h and their reasons. |
+| 7 | `75e2ac48` | Examples with placeholder addresses and no secrets: `config/modules/p8.yaml.example`, `p9.yaml.example` (bondRefresh off), `deploy/p9-monitor.json.example` (twapGuard band shown), `webhook-telegram.json.example`, `webhook-discord.json.example`, `holders.json.example`, `ledger.json.example`, and `deploy/EXAMPLES.md` (where each goes, what to replace; the monitor's band, thresholds, tiers and venues are deploy-day measurements). `send.json.example` lists `p8` and `holders`; `operations.json.example` has `rpc.paidNodeHosts`. `test/examples.test.ts` loads every example through the real validators and runs `handoff-check` (full and `--post-deploy`) on a host built from them. |
+| 8 | `33054a3e` | `.github/workflows/keeper.yml` also runs on pull requests into `portal9/**`, as `portal9.yml` does. YAML parsed locally only. |
+| — | (this record) | This section. |
+
+**No new config keys or environment variables.** New: `HolderEnvironmentError`, `withoutUrls` (moved), the
+`P8PassRecord.settling` field, `cutover-compare.ts` `main`, `test/audit-final-b8.test.ts`, `test/examples.test.ts`, the
+example files and `deploy/EXAMPLES.md`. No new alert keys, no migration. Compose's secrets layout changed (item 5).
+
+**Checks (local; hosted CI still blocked, AF-28).** macOS, Node 24.21.0 (`/opt/homebrew/opt/node@24`): `npm run
+typecheck` clean; `npm test` **745 tests, 744 pass, 0 fail, 1 skipped** (the real-snapshot import, as before), 88 s
+(run B7: 736, 735 pass, 1 skipped); `npm run test:a6` 1/1; `handoff-check` on the CI `image` job's synthetic fixture,
+run without Docker (paths outside `/config`, the RPC URL in the script's environment): full mode SEND=0 exit 0 with the
+expected line, SEND=1 refused; `--pre-deploy` exit 0 with the expected line (the three P9 conditions deferred), and
+refused against `p9.yaml` MONITOR naming `--post-deploy`; `--post-deploy` exit 0 (all five `ok`), SEND=0 and SEND=1
+with no `holderFile` and no holder keystores (item 1). **`deploy/image-test.sh`: not run: no Docker** (the daemon is
+not running on this Mac), so item 5's compose change is checked by the compose test only.
+
+**Found, not fixed (for M).**
+1. `handoff-check`'s other refusals that are plain `Error`s (`first host run must use KEEPER_SEND=0`, `API token file is
+   too short`, `invalid send control file`, …) still print as `handoff check failed: Error`. The CI job relies on the
+   SEND=1 refusal naming no cause; their messages name no path either and could become `OperatorConfigError`.
+2. Item 5 (B5 #5) is not run under Docker: the tmpfs over `/config/secrets` inside a read-only bind mount, and the
+   `docker compose config` render, are unverified here. Existing compose hosts must move their keystores into
+   `secrets/crank/` and `secrets/holder/` and update `keeper.env`'s paths.
+3. Item 3 keeps `file:` URLs, in logs and now in stored alert payloads too (run B7 reduced them there).
+4. B5 #1: a per-claim alert raised as critical because of a burst stays critical after its burst is gone (only its
+   payload changes); the burst alert's key keeps its first `firstTs`.
+5. Item 7: `holders.json.example`'s start blocks are `0` (placeholders: each must cover its portal's tracker history),
+   and `--post-deploy` needs at least one keeper wallet, so the example's empty `wallets[]` passes the full mode and
+   `--pre-deploy` only.
+6. `docs/RAILWAY.md`'s systemd sentence names `argus-keeper@holder` but not `argus-keeper@ledger`.
+7. The K-1 audit text (§0) still quotes "the example's 200 gwei": a record of the finding, left as written.
+
 ## Potato checklist (2026-10-06h)
 
 > **Cutover from the old keeper: [`docs/CUTOVER_RUNBOOK.md`](docs/CUTOVER_RUNBOOK.md)** (2026-10-07). It starts
