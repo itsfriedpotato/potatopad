@@ -163,6 +163,19 @@ recorded values are not this config's, or that took a pinned value outside its b
 **It is a pre-check, not the gate:** the forge gate, `safe-creation`
 and the checker still run at their steps. ~~**Against the committed config today it refuses with 13 problems offline and 14 with both RPCs** (re-measured 2026-10-06 (j); were 12 / 12 in (h) and (i)).~~ **Corrected 2026-10-21 (run A7):** **against the committed config it refuses with 15 problems offline** (re-run offline in run A7 at `3fe7f7b7`): the seven required role addresses, `safeCreationTx` and the cold key null (9), `safeOwners` and `safeThreshold` null (2), `measuredAtBlock` still the R12b pin, the signer set empty, the approval's sha256 null, and "no --rpc-url"; the counts below predate the `safeOwners` / `safeThreshold`, approval and AF-04 checks. **The live count is not re-measured (run A7)**; the anvil config refuses 21 offline (run A7). The (j) record, kept: (j) adds `.addresses.identityColdSigner is null` (both modes) and, live, the freshness refusal `measuredAtBlock 23,926,200 is 747,409 blocks below the RPC's head 24,673,609, more than the limit 170,000` (thirdweb's head at the (j) run). With the RPCs, "no --rpc-url" is replaced by "addresses.safe None is not an address: the live Safe checks and the creation check did not run" (PH-4); both RPCs pass. The anvil config: 20 (was 19). Listed in §9.
 
+**`deploy.requiredAddresses` lists 5 addresses; the preflight requires 7 (documented 2026-10-21, run A7, AF-144; left
+as is on purpose).** The config's `deploy.requiredAddresses` (`portal9-deploy-config.json:849-855`: `safe`, `pauser`,
+`deployer`, `buybackWallet`, `teamWallet`) is written by `measure.py` from its `INPUT_ADDRESSES`
+(`tools/deploy-config/measure.py:187`, `:911`): the addresses stage A and B need. `canaryTrader` and `keeper` are its
+`CANARY_ADDRESSES` (`:189`, "required by the canary only", v2.22 R17c Q5), kept on `--write` the same way. The
+preflight requires all seven (`REQUIRED_ADDRESSES`, `tools/deploy-config/preflight.py:71`), because the deploy as a
+whole needs them; the forge gate checks the canary pair at the canary (`_requireCanaryReady`). **Nothing checks
+against the config's list:** no forge script or tool reads `deploy.requiredAddresses` (only `measure.py` writes it, and
+`test_preflight.py` asserts that it names no `lockVault` and that `requiredCode` is `["safe"]`). Why it is not aligned:
+a hand edit would be undone by step 1's mandatory re-measure (`measure.py --write` rewrites the list from
+`INPUT_ADDRESSES`) and would show in M's diff as a change; aligning the generator is a tooling change outside run A7.
+So: fill all seven (§1 rows 1, 4–7, 11, 12); the preflight's list is the one that refuses.
+
 ## 3. Deploy order, Safe transactions and expected nonces
 
 **Shell setup (AF-13, once per deploy shell; P9 audit final changes, 2026-10-16).** No command below carries an RPC
