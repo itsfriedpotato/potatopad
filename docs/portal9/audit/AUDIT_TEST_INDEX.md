@@ -1465,3 +1465,17 @@ tests), `test/p1d/fork/ArgusV6P1dFork.t.sol` skipped and named. `tools/mutate/` 
 | AF-123 | `../tools/mutate/test_mutate.py::Cli.test_AF_123_without_no_fork_a_fork_list_still_needs_ARC_RPC_URL` | tool unit (no forge) | `python3 -m unittest test_mutate.Cli.test_AF_123_without_no_fork_a_fork_list_still_needs_ARC_RPC_URL` from `../tools/mutate` | the refusal lifted for the default run | cca71b78 [A7-py] | without `ARC_RPC_URL` and without `--no-fork`, a fork list is refused before any clone, and the message names `--no-fork` |
 | AF-123 | `../tools/mutate/test_mutate.py::Cli.test_AF_123_no_fork_needs_no_ARC_RPC_URL_and_undecided_is_not_a_pass` | tool unit (no forge) | `python3 -m unittest test_mutate.Cli.test_AF_123_no_fork_needs_no_ARC_RPC_URL_and_undecided_is_not_a_pass` from `../tools/mutate` | `--no-fork` refused without `ARC_RPC_URL`, or exit 0 with an UNDECIDED mutant | cca71b78 [A7-py] | `--no-fork` runs without `ARC_RPC_URL`; exit 1 with an UNDECIDED mutant, 0 when all are killed |
 | AF-123 | `../tools/mutate/test_mutate.py::Cli.test_AF_123_with_ARC_RPC_URL_the_full_run_proceeds_as_before` | tool unit (no forge) | `python3 -m unittest test_mutate.Cli.test_AF_123_with_ARC_RPC_URL_the_full_run_proceeds_as_before` from `../tools/mutate` | a default run that exits differently | cca71b78 [A7-py] | with `ARC_RPC_URL` and no `--no-fork`: exit 0 when killed, 1 when one survives, as before |
+
+## 33. P9 audit final changes, run A8: `deploy.requiredAddresses` is the preflight's list (2026-10-21)
+
+Row AF-144 (aligned in run A8, item 2c) of [`P9_AUDIT_FINAL_CHANGES.md`](P9_AUDIT_FINAL_CHANGES.md) §4.12 / §4.13,
+session (am-6). **No `src/` or `script/` change.** `measure.py`'s `REQUIRED_ADDRESSES` (`INPUT_ADDRESSES +
+CANARY_ADDRESSES`, the seven) is what `--write` puts in `deploy.requiredAddresses`, and `preflight.py`'s
+`REQUIRED_ADDRESSES` is that list; both committed configs carry the seven. Evidence: **[A8-py]** `make pytests` at
+`d6b6a83e`, deploy-config 324 (323 + this test); the `.anvil` predictions (a filled, git-ignored copy of the anvil
+config) and bundles 1–2 regenerate byte for byte; `make test` 70 suites, 690 / 690. Since run A8 (item 2a,
+`af02f958`) `make pytests` also runs `../tools/mutate` (§32's 12 tests). **1 row.**
+
+| ID | Test | Kind | Run (from `contracts-portal9/`) | Fails on | Passes on | Source |
+|---|---|---|---|---|---|---|
+| AF-144 | `../tools/deploy-config/test_preflight.py::VestingVaultV5.test_AF_144_required_addresses_are_one_list` | tool unit (no forge) | `python3 -m unittest test_preflight.VestingVaultV5.test_AF_144_required_addresses_are_one_list` from `../tools/deploy-config` | `3fe7f7b7`: `measure.py` has no `REQUIRED_ADDRESSES`, writes `INPUT_ADDRESSES` (5), and both configs list 5 | d6b6a83e [A8-py] | the preflight's list is `measure.py`'s (the same object), the seven in order; `build_config` writes it; both committed configs carry it; `keep_inputs` keeps each of the seven on `--write` |

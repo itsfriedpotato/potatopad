@@ -377,6 +377,29 @@ the map records no fix commit for most rows (question 6); the commits given are 
 
 ## Entries
 
+### 2026-10-21 (am-6) — the P9 audit final changes, run A8: keeper run B8 and site run C7 reconciled, run A7's leftovers, the hand-off tag (AF-145…AF-168)
+
+Source: M's run-A8 brief (2026-10-21); rows AF-145…AF-168 of [`P9_AUDIT_FINAL_CHANGES.md`](P9_AUDIT_FINAL_CHANGES.md)
+§4.13, and AF-118, AF-129, AF-130, AF-142, AF-144. Branch `portal9/audit-final-1`, from `d7ccc1ed` (run A7); not
+pushed. **No `src/` or `script/` change** (`git diff 3fe7f7b7 HEAD -- contracts-portal9/src contracts-portal9/script`
+empty), so no address moves. The hand-off tag **`portal9-audit-2026-10-21`** (annotated, local) is made on this
+branch's tip after this commit; `portal9-audit-2026-10-19` and `portal9-audit-2026-10-14` are not moved. No RPC used.
+Commits: `af02f958` (2a), `71b22b5d` (2b), `d6b6a83e` (2c), `36aca614` (2e), `887e11f2` (1), `156d6b68` (3),
+`a4945a79` (2d), and this records commit.
+- **The reconcile (AF-145…AF-164):** keeper run B8 read at `09850bac` (11 commits after `e84f5648`) and site run C7
+  at `f7618e8d` (7 after `8d47e8f3`), every commit confirmed an ancestor. AF-129 DONE (B8 `ba59bd2c`: every URL in a
+  log line reduced to scheme and host); §4.8 row 6 and AF-142 done by B8 `cccbc33e`; AF-130 adds B8's compose change,
+  untested under Docker; AF-118 / DR-S-02 (am-6): the second endpoint is `rpc.mainnet.arc.io` while the paid node is
+  the index primary (C7 `a55e0c02`). B8's found-not-fixed items are AF-160…AF-164.
+- **Run A7's leftovers (AF-165…AF-168, AF-144):** `make pytests` runs `tools/mutate`; no URL on argv in any help text;
+  `deploy.requiredAddresses` and the preflight share one 7-address list (AF-144 aligned; predictions and bundles
+  unchanged byte for byte); `DECISIONS_TREE.md` re-checked row by row (17 corrected, 35 added, 256); bundle 1's gas
+  2,524,016 measured for 31 calls (run A6's rehearsal record).
+- **Not final after run A8:** 22 rows (M 11, Potato 8, Andrew 3), listed in §4.13.
+- **Findings' statuses are unchanged.** No master-table row moves.
+- **Checks:** §6, run A8's checks.
+- **New index rows:** `AUDIT_TEST_INDEX.md` §33 (1).
+
 ### 2026-10-21 (am-5) — the P9 audit final changes, run A7: stale hand-off lines, the mutation runner's fork skip (AF-138…AF-144)
 
 Source: M's run-A7 brief (2026-10-21); rows AF-138…AF-144 of [`P9_AUDIT_FINAL_CHANGES.md`](P9_AUDIT_FINAL_CHANGES.md)

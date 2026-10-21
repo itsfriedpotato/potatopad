@@ -584,7 +584,7 @@ HEAD -- contracts-portal9/src contracts-portal9/script` empty), so no address mo
 | AF-141 | **Spec v2.32:** §0.21 row 2j (`:660`) and §10 step 6 (`:2856`) said the keeper is stopped during step 12.7; §13 ID1 (`:2960`) led with v2.27's option-A text → **the keeper is not stopped** (AF-10; runbook 12.7, §3.0 item 6); **ID1 states the independent-services decision** (AF-01, AF-70), option A struck; a §0.24 note lists both. The file name and version are kept | `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.32_2026-10-19.md` | run A7 brief, item 4 | **DONE (`6eeb3124`)** |
 | AF-142 | **§4.8 and DR-OPS-40:** rows 4–5 and DR-OPS-40 had M supply the paid node's host; row 6 said a sending service always starts the holder → **Potato gives M the QuickNode host and M fills both files**; row 6: the service starts the holder only with `holderFile`, and only `handoff-check --post-deploy` needed the keystores regardless, which keeper run B8 fixes: ~~**pending B8** (its item 1 is `cccbc33e` on `portal9/audit-final-1-keeper`, head `317b6a6c`, not yet reconciled here)~~ **done by B8 `cccbc33e`, reconciled in run A8** (§4.8 row 6, AF-145) | this file §4.8, `docs/portal9/DECISIONS_REGISTER.md` DR-OPS-40 | run A7 brief, item 5 | **DONE (`953fe225`)**; row 6's fix itself is keeper run B8's (`cccbc33e`, AF-145, DONE) |
 | AF-143 | **AF-123's tooling part: the mutation runner cannot skip a list's fork suites** → **`tools/mutate/mutate.py --no-fork`**: each list's `/fork/` suites dropped from the `--match-path` glob and `ARC_RPC_URL` removed from forge's environment (the refusal without `ARC_RPC_URL` is lifted for that run only); the log, `results.json` (`skippedForkSuites`), the summary and the final lines name every skipped suite; a mutant the non-fork tests do not kill is **UNDECIDED**, never SURVIVED, out of the score's denominator, and the run exits 1; a list of fork suites only is reported as not run. Without `--no-fork` nothing changes. 12 unit tests (`tools/mutate/test_mutate.py`, `AUDIT_TEST_INDEX.md` §32). **Proofs:** portal P21f and P21g with `--no-fork` and no `ARC_RPC_URL`: **both KILLED** (7 and 2 failing tests; `test/p1d/fork/ArgusV6P1dFork.t.sol` named as skipped; baseline 92 / 92; 387 s). The default path: the runner at `3fe7f7b7` and the new one give the same verdicts and glob on `feerouter` R1, R2 (§6, run A7's checks); no live run with `ARC_RPC_URL` | `tools/mutate/mutate.py`, `tools/mutate/test_mutate.py` | AF-123; run A7 brief, item 6 | **DONE (`cca71b78`)** |
-| AF-144 | **`deploy.requiredAddresses`** (production config `:849-855`) lists 5 addresses; the preflight requires 7 (`REQUIRED_ADDRESSES`, `preflight.py:71`, adds `canaryTrader` and `keeper`) → **left, and documented in runbook §2**: no forge script or tool reads the field (`measure.py` writes it from `INPUT_ADDRESSES`, the stage A/B inputs, `:187`, `:911`; `canaryTrader` and `keeper` are its `CANARY_ADDRESSES`; `test_preflight.py` asserts only that it names no `lockVault`). Aligning the config alone would change no prediction, bundle or test, but step 1's mandatory re-measure rewrites the list to 5, and aligning `measure.py` is a tooling change outside run A7 | `docs/portal9/deploy/DEPLOY_RUNBOOK.md` §2 | run A7 brief, item 7 | **DONE (`9ab6d528`)**: documented, not aligned |
+| AF-144 | **`deploy.requiredAddresses`** (production config `:849-855`) lists 5 addresses; the preflight requires 7 (`REQUIRED_ADDRESSES`, `preflight.py:71`, adds `canaryTrader` and `keeper`) → **left, and documented in runbook §2**: no forge script or tool reads the field (`measure.py` writes it from `INPUT_ADDRESSES`, the stage A/B inputs, `:187`, `:911`; `canaryTrader` and `keeper` are its `CANARY_ADDRESSES`; `test_preflight.py` asserts only that it names no `lockVault`). Aligning the config alone would change no prediction, bundle or test, but step 1's mandatory re-measure rewrites the list to 5, and aligning `measure.py` is a tooling change outside run A7 | `docs/portal9/deploy/DEPLOY_RUNBOOK.md` §2 | run A7 brief, item 7 | **DONE (`9ab6d528`)**: documented, not aligned. **Aligned in run A8 (`d6b6a83e`, item 2c):** `measure.py`'s `REQUIRED_ADDRESSES` (`INPUT_ADDRESSES + CANARY_ADDRESSES`, the 7) is what `--write` puts in `deploy.requiredAddresses`, and `preflight.py`'s `REQUIRED_ADDRESSES` is that list, so they cannot drift; both configs carry the 7; test `test_AF_144_required_addresses_are_one_list`; the `.anvil` predictions and bundles 1–2 regenerate byte for byte; runbook §2 updated |
 
 **Left alone on purpose (run A7 brief, item 8):** the `treasuryAddOn` check (it cannot be written until Potato gives
 the add-on's full address and type, Q-15; DR-D-26), and the config's `.spec` / `.status` fields (left on purpose, SH
@@ -642,6 +642,15 @@ a record of the finding, left as written: no row. None needs a `src/` change. Ru
 | AF-163 | **`holders.json.example`'s start blocks are `0`** (placeholders: each must cover its portal's tracker history), and `--post-deploy` needs at least one keeper wallet, so the example's empty `wallets[]` passes the full mode and `--pre-deploy` only | B8 found #5 | OPEN (deploy-day values) | Potato |
 | AF-164 | **`docs/RAILWAY.md`'s systemd sentence names `argus-keeper@holder` but not `argus-keeper@ledger`** | B8 found #6 | OPEN | M (keeper docs) |
 
+**Run A8's own items** (M's run-A8 brief, item 2: run A7's leftovers):
+
+| ID | Change | Files | Status |
+|---|---|---|---|
+| AF-165 | **`make pytests` runs `../tools/mutate`** (`PYTEST_DIRS`), so `test_mutate.py`'s 12 tests run in `make pytests` and `make ci` (run A7's found #1) | `contracts-portal9/Makefile` | **DONE (`af02f958`)** |
+| AF-166 | **No URL on argv in any help text:** `preflight.py`'s docstring showed `--rpc-url "$ARC_RPC_URL"`, which AF-13's tools refuse; now the environment plus `--rpc-url arc --rpc-url-2 arc2`. Also `portal9-deploy`'s, `safe_creation.py`'s, `verify_batch.py`'s and `eventscan.py`'s usage (`--rpc-url URL` → `arc`) and two READMEs (run A7's found #3) | `tools/` | **DONE (`71b22b5d`)** |
+| AF-167 | **`DECISIONS_TREE.md` re-checked row by row** against the register and §4.11: 17 rows corrected, the 35 entries added since 2026-10-14 (256), §6 re-checked (12 open: M 5, Potato 7), the counts (run A7's found #4) | `docs/portal9/DECISIONS_TREE.md` | **DONE (`a4945a79`)** |
+| AF-168 | **Bundle 1's gas measured:** 2,524,016 for its 31 calls (run A6's committed rehearsal log, the Safe transaction at nonce 1; bundle 2 2,884,576), not R17's 2,008,555 for 27 (run A7's found #5) | the runbook (step 6, §9 (A6)), the deploy-scripts report (§1, §5.3, §6) | **DONE (`36aca614`)** |
+
 **Every row that is not final after run A8** (not DONE, CLOSED, RULED or CONFIRMED), with its owner: 22 rows.
 
 | Row | Status | Owner |
@@ -673,11 +682,11 @@ By owner: M 11 (AF-28, AF-46, AF-48, AF-125, AF-127, AF-128, AF-131, AF-160, AF-
 AF-96, AF-126, AF-132, AF-133, AF-134, AF-135, AF-163), Andrew 3 (AF-47, AF-123, AF-130). WAITING or INPUT (for the
 tag's message): AF-01, AF-28, AF-46, AF-47, AF-48, AF-96, AF-123, AF-130.
 
-**Every row's status after run A8** (AF-01…AF-164: 143 rows, counted as in §4.11; AF-145…AF-164 are this section's):
+**Every row's status after run A8** (AF-01…AF-168: 147 rows, counted as in §4.11; AF-145…AF-168 are this section's):
 
 | Status | Count | Since run A6's count (§4.11, AF-01…AF-122) |
 |---|---|---|
-| **DONE** | 118 | 92, + AF-124, AF-129, AF-136, AF-137, AF-138…AF-144, AF-145…AF-159 |
+| **DONE** | 122 | 92, + AF-124, AF-129, AF-136, AF-137, AF-138…AF-144, AF-145…AF-159, AF-165…AF-168 |
 | **CLOSED** | 3 | unchanged |
 | **DONE in part** | 4 | AF-01, AF-28, AF-46, + AF-123 |
 | **INPUT** | 2 | unchanged (AF-47, AF-96) |
@@ -796,6 +805,22 @@ commit; `src/` = `45f3f996`'s):
 | The default path, the runner at `3fe7f7b7` against the new one (`--target feerouter --only R1,R2`, no `--no-fork`) | the same glob, R1 and R2 KILLED by both, `results.json` equal but for seconds; without `ARC_RPC_URL` both refuse the portal list before cloning. **No live run with `ARC_RPC_URL`** (none on this machine) |
 | `git diff 3fe7f7b7 HEAD -- contracts-portal9/src contracts-portal9/script` | empty |
 
+**Run A8's checks** (2026-10-21, session (am-6); the same Mac; no RPC; `src/` and `script/` = `3fe7f7b7`'s):
+
+| Check | Result |
+|---|---|
+| `make pytests` (with `../tools/mutate`, AF-165) | deploy-config 324 (+ AF-144's test), eventscan 62, crank replay 6, check-reqs 18, mutate 12 |
+| `tools/check-reqs --strict` | PASS, 119 / 119; amended since v2.29: 32 / 32 |
+| `make audit-index` | 0 misses (851 rows with `AUDIT_TEST_INDEX.md` §33) |
+| `make mutate-check` / `pymutate --check` | 40 lists, 461 mutants / 9 lists, 229: all valid |
+| `make session-log` | ok (the frozen blob) |
+| `make test` (the configs' 7 addresses) | 70 suites, **690 / 690**, 244 s |
+| `tools/portal9-deploy predict` on a filled, git-ignored copy of the anvil config (the rehearsal Safe `0xA9BF19e95cD5a03ab4E7D8aa0b7f4F7e357395c5`, creation `0x73a66869…eaa19`; deleted after) | **byte-identical** to the committed `portal9-predicted-addresses.anvil.json` (17 line contracts and the Portal); `bundle` (offline) rewrote bundles 1–2's `.anvil` files with no change |
+| `preflight.py` offline | production config 15 problems, anvil config 21 (as run A7) |
+| Keeper `09850bac` (read only, Node 24.21.0) | `npm run typecheck` clean; `npm test` 745, 744 pass, 0 fail, 1 skipped, 88 s |
+| Site `f7618e8d` (read only) | `recompute-selectors-c6.py` against this build: **79 checked, 0 not matching** |
+| `git diff 3fe7f7b7 HEAD -- contracts-portal9/src contracts-portal9/script` | empty |
+
 ---
 
 ## 7. How a code run uses this file
@@ -832,4 +857,4 @@ commit; `src/` = `45f3f996`'s):
 | 2026-10-19 | Run A6 (`portal9/audit-final-1`, session (am-3)): the reconcile. Keeper rows AF-113…AF-116 DONE (runs B6, B7, read at `e84f5648`), site rows AF-117…AF-119 DONE (runs C5, C6, read at `8d47e8f3`), AF-120…AF-122 synced; AF-28b's queued items DONE (keeper `fbb58631`); AF-110's fork test run; AF-112 DONE (the `.anvil` set regenerated, `3135b845`); §1 and §4.8 #6 follow; §4.11: every row's final status, the rows not final with owners, and the residual rows AF-123…AF-137 (AF-137, the full build's warning, fixed `594ca5c6`); the audit tag `portal9-audit-2026-10-19`. No `src/` change. |
 | 2026-10-19 | Run A6b (`portal9/audit-final-1`, session (am-4)): AF-136 DONE (`9e28c23e`: the rehearsal's block-hash probe returns `0x00 ‖ hash`; `script/` and `test/` only); §1, §4.11 and §6 follow; the audit tag `portal9-audit-2026-10-19` re-made (local) on run A6b's tip. No `src/` change. |
 | 2026-10-21 | Run A7 (`portal9/audit-final-1`, session (am-5)): §4.12, rows AF-138…AF-144 (the runbook, the deploy-scripts report, the hand-off and `DECISIONS_TREE.md` §6, spec v2.32, §4.8 and DR-OPS-40, the mutation runner's `--no-fork`, `deploy.requiredAddresses` documented), each DONE with its commit; AF-123 DONE in part (its full run WAITING); §4.8 rows 4–6 corrected; §6, run A7's checks. No `src/` or `script/` change; the tag not moved. |
-| 2026-10-21 | Run A8 (`portal9/audit-final-1`, session (am-6)): §4.13, keeper run B8 (`09850bac`, AF-145…AF-152) and site run C7 (`f7618e8d`, AF-153…AF-159) reconciled, each DONE with its commits; B8's residuals AF-160…AF-164; AF-129 DONE (B8 `ba59bd2c`); AF-130 adds B8's compose change; §4.8 row 6 and AF-142 no longer pending B8; AF-118 / DR-S-02's second endpoint `rpc.mainnet.arc.io`; §1 and the counts; every row not final, with its owner (22). No `src/` or `script/` change. |
+| 2026-10-21 | Run A8 (`portal9/audit-final-1`, session (am-6)): §4.13, keeper run B8 (`09850bac`, AF-145…AF-152) and site run C7 (`f7618e8d`, AF-153…AF-159) reconciled, each DONE with its commits; B8's residuals AF-160…AF-164; AF-129 DONE (B8 `ba59bd2c`); AF-130 adds B8's compose change; §4.8 row 6 and AF-142 no longer pending B8; AF-118 / DR-S-02's second endpoint `rpc.mainnet.arc.io`; §1 and the counts; every row not final, with its owner (22); run A8's own rows AF-165…AF-168 and AF-144 aligned; §6, run A8's checks. No `src/` or `script/` change. |

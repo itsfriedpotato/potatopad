@@ -1820,3 +1820,39 @@ _Copied verbatim by run A2 (2026-10-17) from the keeper branch's history: `git s
   4. **`DECISIONS_TREE.md` §6 also said K2, S1 and S2–S4 were OPEN**; corrected with the hand-off (item 3), its count
      now 15 open; the other rows were not re-checked.
   5. **Bundle 1's gas (2,008,555) is R17's, for 27 calls**; the 31-call bundle's gas was not re-measured here.
+
+## 2026-10-21 (am-6) — P9 audit final, run A8: keeper run B8 and site run C7 reconciled, run A7's leftovers, the hand-off tag
+
+- **Branch:** `portal9/audit-final-1`, from `d7ccc1ed` (run A7); `git status` clean at the start; not pushed (no
+  branch, no tag). Untouched: the root `SESSION_LOG.md`, `contracts-portal9/src/` and `script/` (`git diff 3fe7f7b7
+  HEAD -- contracts-portal9/src contracts-portal9/script` empty), and the keeper and site worktrees (read only, `git
+  -C`; both still clean at the end). No RPC.
+- **Brief:** M's run-A8 brief (2026-10-21): record the final fix runs, clear run A7's leftovers, make the hand-off tag.
+- **Commits:** `af02f958` (item 2a, AF-165), `71b22b5d` (2b, AF-166), `d6b6a83e` (2c, AF-144 aligned), `36aca614`
+  (2e, AF-168), `887e11f2` (item 1, the reconcile: §4.13 AF-145…AF-164; AF-129, AF-130, AF-142, §4.8 row 6, AF-118,
+  register DR-S-02 (am-6)), `156d6b68` (item 3, the hand-off documents), `a4945a79` (2d, AF-167, `DECISIONS_TREE.md`),
+  and the records commit (item 6: §4.13's own rows AF-165…AF-168, AF-144, §6 run A8's checks, §8;
+  `AUDIT_CHANGELOG.md` (am-6); `AUDIT_TEST_INDEX.md` §33; this log).
+- **Item 1:** keeper `rev-parse HEAD` = `09850bac` and site = `f7618e8d`, as expected; all 11 B8 commits and 7 C7
+  commits exist and are ancestors of their heads (and are the only commits since `e84f5648` / `8d47e8f3`). Rows
+  AF-145…AF-152 (B8), AF-153…AF-159 (C7), residuals AF-160…AF-164 (B8 found #1, #3–#6; #2 into AF-130; #7 a record).
+- **Item 2c:** `measure.py` `REQUIRED_ADDRESSES = INPUT_ADDRESSES + CANARY_ADDRESSES`, written as
+  `deploy.requiredAddresses`; `preflight.py` imports it. Both configs carry the 7. `predict` on a filled copy of the
+  anvil config in the git-ignored `docs/portal9/deploy/etherscan/a8-tmp/` (the rehearsal Safe `0xA9BF19e9…95c5` and its
+  creation transaction from the log): **byte-identical** to the committed `.anvil` predictions; offline `bundle`
+  rewrote bundles 1–2's `.anvil` files with no change; the copy deleted. `make test` 70 suites, 690 / 690.
+- **Item 2e:** run A6's committed rehearsal log: bundle 1, one Safe transaction at nonce 1, **gasUsed 2,524,016**, 31
+  calls (the `.anvil` configure bundle has 31); bundle 2 2,884,576; signer set 238,241.
+- **Item 2d:** delegated to a helper agent, then spot-checked (`[rpc_endpoints]` is `arc` only; the keeper's
+  ProtocolFeeUpdated monitor exists at `09850bac`; 256 rows).
+- **Checks:** `make pytests` deploy-config 324, eventscan 62, crank replay 6, check-reqs 18, mutate 12;
+  `tools/check-reqs --strict` PASS (119 / 119; 32 / 32); `make audit-index` 0 misses (851 rows with §33); `make mutate-check` 40
+  lists, 461 mutants; `pymutate --check` 9 lists, 229, all valid; `make session-log` ok; keeper `npm run typecheck`
+  clean, `npm test` 745 / 744 pass / 0 fail / 1 skipped; site `recompute-selectors-c6.py` 79 checked, 0 not matching;
+  the src/script diff empty.
+- **Found, not fixed:**
+  1. **`portal9-audit-2026-10-19` is on `origin`** (`git ls-remote --tags origin`: the same tag object `15dc369a` →
+     `3fe7f7b7`), while runs A6b and A7 call it "local, not pushed". Not moved; the new tag is local only.
+  2. **The B8 residuals** AF-160…AF-164 (keeper, M; AF-163 Potato) stay OPEN.
+  3. `DECISIONS_TREE.md` counts the same signer input three times (DR-OPS-01, DR-OPS-37, §6 G4); CI billing's owner
+     differs between the hand-off (Potato) and §4.11 (M, for the runner and hosted runs).
