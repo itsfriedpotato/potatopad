@@ -2785,11 +2785,20 @@ keeper fills or departs from.
   but the treasury key holders (a runbook step, §1 row 18) has a tool or service that refuses until it is filled: the three identity signer addresses, `identityColdSigner` among them (Potato); the treasury key
   holders (AF-96, Potato); the Safe's address and owners (Potato); the deploy config's `rpc.paidNodeHosts` (M); the
   keeper's `operations.json` `rpc.paidNodeHosts` with the QuickNode host (M); the keeper holder's
-  `KEEPER_HOLDER_KEYSTORES` and password file; the Portal code hash the site pins (after deploy); the AF-29
+  `KEEPER_HOLDER_KEYSTORES` and password file (needed only when the keeper's `operations.json` sets `holderFile`;
+  see the update below); the Portal code hash the site pins (after deploy); the AF-29
   `twapGuard` venues and bands (from the deploy measurements); the five site bearer tokens (Potato).
 - **Recorded.** `audit/P9_AUDIT_FINAL_CHANGES.md` §4.8 (each input's file and key, and what refuses); runbook §1;
   `keeper/HANDOFF.md` "Run B2", "Run B3"; site spec §5, §3.7. session (al-2), 2026-10-17.
 - **Reason.** One list for the deploy-prep checklist, so no input is found missing by a refusal on deploy day.
+- **Corrected 2026-10-21 (run A7, AF-142; `audit/P9_AUDIT_FINAL_CHANGES.md` §4.8 rows 4–6).** (1) **The paid node's
+  host:** Potato gives M the QuickNode host (host only, no key), and M fills it in both places: the deploy config's
+  `rpc.paidNodeHosts` (before M approves the re-measured config: it is part of the approved sha256) and the keeper's
+  `operations.json` `rpc.paidNodeHosts` (before the new keeper's first start on Railway); "(M)" above means M fills
+  them, from Potato's host (runbook §1 row 8). (2) **The holder keystores:** the service starts the holder only when
+  `operations.json` sets `holderFile`, so the keystores and password file are needed only then; only
+  `handoff-check --post-deploy` required them on every sending host, which keeper run B8 fixes (pending B8:
+  `portal9/audit-final-1-keeper` `cccbc33e`, not yet reconciled).
 
 #### DR-OPS-41 · dRPC retired: the allowlist is `rpc.mainnet.arc.io` plus the pinned paid node
 **M (RULED 2026-10-16; AF-107)** · CODE (tooling) / CFG · ★
