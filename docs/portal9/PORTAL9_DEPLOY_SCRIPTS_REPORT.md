@@ -18,7 +18,7 @@
     2026-10-16: all seven quotes are admitted at deploy since Tooling D1 I2, M's I2 ruling; the R17 fork test of this
     summary ran five).
   - ~~XAUM and GBPA are absent.~~ (XAUM and GBPA were absent at R17; both are admitted since Tooling D1 I2.)
-- **Gas:** deploy **37,677,782** execution gas (stages A+B, 25 transactions). With an estimated ~3.45M intrinsic gas that is **~41.1M**. Bundle 1: 27 transactions, 2,008,555. Bundle 2: 2,934,858 (§6). **Corrected 2026-10-21 (run A7):** these are R17's; the final line measured **43,619,380 gas for 26 deploy transactions** (stage A 17, 38,232,544; stage B 9, 5,386,836; runs A6 / A6b), so fund the deploy key with ~50M (§5.1), and bundle 1 is **31 calls** (Tooling D1 I2).
+- **Gas:** deploy **37,677,782** execution gas (stages A+B, 25 transactions). With an estimated ~3.45M intrinsic gas that is **~41.1M**. Bundle 1: 27 transactions, 2,008,555. Bundle 2: 2,934,858 (§6). **Corrected 2026-10-21 (run A7):** these are R17's; the final line measured **43,619,380 gas for 26 deploy transactions** (stage A 17, 38,232,544; stage B 9, 5,386,836; runs A6 / A6b), so fund the deploy key with ~50M (§5.1), and bundle 1 is **31 calls** (Tooling D1 I2); **bundle 1's 31 calls executed in 2,524,016 gas** and bundle 2's 6 in 2,884,576 (run A6's rehearsal, `portal9-rehearsal-log.anvil.txt`; corrected 2026-10-21, run A8).
 - **Measured finding (shapes the procedure):** compiling with `--libraries` changes **every** contract's CBOR metadata hash, `ArgusV6LaunchMath`'s own included (`677df5f4…` linked vs `443e22ca…` plain). So the line is deployed from the plain build and only the Portal from the linked build (§3.1).
 
 ## 2. The merge
@@ -292,7 +292,8 @@ replaces IA-R3b's "`forge clean` before every build", which cost about 2 hours o
    - the Safe loads `portal9-safe-bundle-configure.json` in the Transaction Builder (its checksum validates);
    - the signers check it against `portal9-safe-bundle-configure.md`;
    - execute: ~~27 transactions~~ **31 calls** in one batch (corrected 2026-10-21, run A7: 31 since Tooling D1 I2, as
-     the generated `portal9-safe-bundle-configure.md` says), ~2.8M gas. `pause()` comes first.
+     the generated `portal9-safe-bundle-configure.md` says), ~~~2.8M gas~~ **2,524,016 gas** measured in run A6's
+     rehearsal (corrected 2026-10-21, run A8). `pause()` comes first.
 7. **Fund the Safe** for bundle 2: 1.0 USDC, 0.444217 EURC, 31.10 ARGUS (from the treasury, v2.20 Q6; each test transfer returns to the Safe).
 8. **Bundle 2:** `portal9-safe-bundle-baskets.json`, 6 transactions, ~3.1M gas.
 9. **Signer set:** the Safe calls `IdentityClaims.setSignerSet(<line.identitySigners.signers>, 2)` (3 signers,
@@ -464,8 +465,8 @@ hand, in the Transaction Builder or the Safe UI's contract interaction, **always
 | **Total, stages A+B (execution)** | **37,677,782** |
 | + intrinsic (25 × 21,000 + calldata, estimated from init-code sizes) | ~3,451,000 |
 | **≈ total** | **~41.1M** (the largest single transaction, PartsFactory, ~4.9M ≪ the 30M block) |
-| Bundle 1 (27 Safe transactions, execution; R17. **Corrected 2026-10-21 (run A7):** 31 calls since Tooling D1 I2, its gas not re-measured here) | 2,008,555 |
-| Bundle 2 (6, execution) | 2,934,858 |
+| Bundle 1 (27 Safe transactions, execution; R17. **Corrected 2026-10-21 (run A7):** 31 calls since Tooling D1 I2. **Corrected 2026-10-21 (run A8):** the 31 calls measured: **2,524,016**, the Safe transaction's gas used at nonce 1 in run A6's rehearsal, `portal9-rehearsal-log.anvil.txt`) | ~~2,008,555~~ **2,524,016** |
+| Bundle 2 (6, execution; run A8: **2,884,576** in run A6's rehearsal, R17's figure kept) | 2,934,858 |
 | Launch, one per quote: USDC / EURC / cirBTC / WETH / ARGUS | 10,603,436 / 10,605,583 / 10,633,035 / 10,619,224 / 10,606,907 |
 | Launch, baskets: USDC/EURC / USDC/ARGUS | 10,626,215 / 10,623,421 (all ≤ 12M, §9.2) |
 
