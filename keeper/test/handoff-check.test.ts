@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync, mkdirSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -48,8 +48,9 @@ test("offline handoff validates a SEND=0 host without reading keys or calling RP
     assert.throws(() => checkHandoff({...env, KEEPER_SEND: "1"}), /KEEPER_SEND=0/);
     writeFileSync(control, JSON.stringify({send: true, modules: {p6p7: false}}));
     assert.throws(() => checkHandoff(env), /switches must be false/);
+    // Run B9 item 1: an unknown switch is a malformed send.json (SendControlFileError), not a switch left on.
     writeFileSync(control, JSON.stringify({send: false, modules: {unknown: false}}));
-    assert.throws(() => checkHandoff(env), /switches must be false/);
+    assert.throws(() => checkHandoff(env), /SendControlFileError: invalid send control file: .*modules may name only p6p7, p8, p9, ops, holders/);
     writeFileSync(control, JSON.stringify({send: false, modules: {p6p7: false}}));
     // Run B8 item 1: the holder environment is checked only when operations.json sets holderFile (as the service).
     writeFileSync(join(dir, "holders.json"), "{}");
@@ -303,6 +304,121 @@ test("Run B8 item 1: the holder environment is checked only when holderFile is s
     writeFileSync(control, JSON.stringify({send: false, modules: {p6p7: false, p9: false, ops: false}}));
     writeFileSync(join(modules, "p6p7.yaml"), "mode: MONITOR\nsend: false\nparams: {}\n");
     assert.equal(checkHandoff(env).send, false);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test("Run B9 item 1 (AF-160): every refusal prints its name and reason, never a URL, key or path", () => {
+  const dir = mkdtempSync(join(tmpdir(), "gk-handoff-named-"));
+  try {
+    const {env, operations, ops, token, control, modules} = d1Host(dir);
+    const script = fileURLToPath(new URL("../scripts/handoff-check.ts", import.meta.url));
+    const cli = (e: NodeJS.ProcessEnv, args: string[] = []) =>
+      spawnSync(process.execPath, [script, ...args], {env: {PATH: process.env.PATH, NODE_NO_WARNINGS: "1", ...e}, encoding: "utf8"});
+    const seen = new Set<string>();
+    const refused = (name: string, reason: RegExp, e: NodeJS.ProcessEnv = env, args: string[] = []) => {
+      const r = cli(e, args);
+      assert.equal(r.status, 1, `${name}: ${r.stdout}`);
+      assert.equal(r.stdout, "");
+      const m = /^handoff check failed: (\w+): (.+); inspect host config locally\n$/.exec(r.stderr);
+      assert.ok(m, `named refusal line: ${r.stderr}`);
+      assert.equal(m[1], name, r.stderr);
+      assert.match(m[2]!, reason);
+      for (const leak of [dir, tmpdir(), "://", "SECRET", "PATHKEY", "a".repeat(32)]) assert.ok(!r.stderr.includes(leak), `${name} prints ${leak}: ${r.stderr}`);
+      assert.doesNotMatch(r.stderr, /(^|\s)\/\w/, `${name} prints a path: ${r.stderr}`);
+      seen.add(name);
+    };
+    const reset = () => {
+      writeFileSync(operations, JSON.stringify(ops)); writeFileSync(token, "a".repeat(32));
+      writeFileSync(control, JSON.stringify({send: false, modules: {p6p7: false, p9: false, ops: false}}));
+      writeFileSync(join(modules, "p6p7.yaml"), "mode: MONITOR\nsend: false\nparams: {}\n");
+    };
+    assert.equal(cli(env).status, 0);
+
+    refused("UsageError", /^usage: node scripts\/handoff-check\.ts/, env, ["--bogus"]);
+    refused("WrongChainError", /^handoff requires Arc chain 5042: KEEPER_CHAIN_ID is 31337, set KEEPER_CHAIN_ID=5042$/,
+      {...env, KEEPER_CHAIN_ID: "31337", KEEPER_RETENTION_DAYS: "7"});
+    // The sending-off gate: KEEPER_SEND=1, a module's send: true, a send.json switch that is true.
+    refused("SendNotOffError", /^first host run must use KEEPER_SEND=0: KEEPER_SEND is 1 \(.*--post-deploy\)$/, {...env, KEEPER_SEND: "1"});
+    writeFileSync(join(modules, "p6p7.yaml"), "mode: CRANK\nsend: true\nparams: {}\n");
+    refused("SendNotOffError", /^p6p7 must have send: false for the first host run: p6p7\.yaml has send: true/);
+    reset();
+    writeFileSync(control, JSON.stringify({send: true, modules: {p6p7: true, p9: false}}));
+    refused("SendNotOffError", /^all send control switches must be false for the first host run: true in send\.json: send, modules\.p6p7 /);
+    reset();
+    // Settings the hand-off needs.
+    refused("MissingSettingError", /^KEEPER_OPERATIONS_FILE is required: set it to the path of operations\.json$/, {...env, KEEPER_OPERATIONS_FILE: undefined});
+    writeFileSync(operations, JSON.stringify({...ops, sendControlFile: undefined}));
+    refused("MissingSettingError", /^sendControlFile is required for host handoff: operations\.json has none$/);
+    writeFileSync(operations, JSON.stringify({...ops, p9MonitorFile: undefined}));
+    refused("MissingSettingError", /^Portal 9 requires p9MonitorFile: p9\.yaml mode is MONITOR and operations\.json has no p9MonitorFile$/);
+    reset();
+    // Files: missing, not regular, by setting and code.
+    refused("HostFileError", /^KEEPER_OPERATIONS_FILE names a file that cannot be read \(ENOENT\)$/, {...env, KEEPER_OPERATIONS_FILE: join(dir, "missing.json")});
+    writeFileSync(operations, JSON.stringify({...ops, apiTokenFile: join(dir, "missing-token")}));
+    refused("HostFileError", /^operations\.json apiTokenFile names a file that cannot be read \(ENOENT\)$/);
+    writeFileSync(operations, JSON.stringify({...ops, apiTokenFile: modules}));
+    refused("HostFileError", /^operations\.json apiTokenFile is not a regular file$/);
+    writeFileSync(operations, JSON.stringify({...ops, holderFile: join(dir, "missing-holders.json")}));
+    refused("HostFileError", /^operations\.json holderFile names a file that cannot be read \(ENOENT\)$/);
+    reset();
+    const key = join(dir, "crank.json"), pass = join(dir, "password");
+    writeFileSync(key, "{}"); writeFileSync(pass, "synthetic-password");
+    const sending = {...env, KEEPER_SEND: "1", KEEPER_RPC_SEND_URLS: "https://rpc.mainnet.arc.io", KEEPER_KEYSTORES: `${key},${join(dir, "missing-key.json")}`,
+      KEEPER_PASSWORD_FILE: pass, KEEPER_MAX_GAS: "3000000", KEEPER_MAX_GAS_PRICE_WEI: "1000000000000"};
+    refused("HostFileError", /^KEEPER_KEYSTORES\[1\] names a file that cannot be read \(ENOENT\)$/, sending, ["--post-deploy"]);
+    // operations.json itself.
+    writeFileSync(operations, "{\"apiTokenFile\": SECRET");
+    refused("OperationsFileError", /^KEEPER_OPERATIONS_FILE is not valid JSON$/);
+    writeFileSync(operations, JSON.stringify({...ops, bogus: true}));
+    refused("OperationsFileError", /^operations\.json: unknown operations field$/);
+    writeFileSync(operations, JSON.stringify({...ops, wallets: [{address: "0x" + "0".repeat(40), role: "crank", gasFloorWei: "0"}]}));
+    refused("OperationsFileError", /^operations\.json: invalid gas wallet: the zero address is not an inventory wallet$/);
+    reset();
+    // The API token, never read: its size only.
+    writeFileSync(token, "SECRET-short");
+    refused("ApiTokenTooShortError", /^API token file is too short: operations\.json apiTokenFile holds fewer than 24 bytes/);
+    reset();
+    // send.json.
+    writeFileSync(control, "{\"send\": fals");
+    refused("SendControlFileError", /^operations\.json sendControlFile is not valid JSON$/);
+    writeFileSync(control, "[]");
+    refused("SendControlFileError", /^invalid send control file: it must be an object with only "send" and "modules"$/);
+    writeFileSync(control, JSON.stringify({send: false, modules: {p6p7: "no"}}));
+    refused("SendControlFileError", /^invalid send control file: every switch must be true or false, and modules may name only p6p7, p8, p9, ops, holders$/);
+    refused("SendControlFileError", /every switch must be true or false/, env, ["--post-deploy"]);
+    reset();
+    // The ledger policy (read only by the crank's module checks).
+    const ledger = join(dir, "ledger.json");
+    writeFileSync(operations, JSON.stringify({...ops, ledgerFile: ledger}));
+    writeFileSync(ledger, "{\"output\": \"SECRET");
+    refused("LedgerPolicyError", /^operations\.json ledgerFile is not valid JSON$/);
+    writeFileSync(ledger, JSON.stringify({output: join(dir, "SECRET.js")}));
+    refused("LedgerPolicyError", /^operations\.json ledgerFile: invalid ledger policy$/);
+    reset();
+    // loadConfig's problems, with every URL and path reduced.
+    refused("KeeperConfigError", /^invalid config \(2\): KEEPER_RPC_URLS: <url> must be https \(http only for localhost\); KEEPER_RPC_URLS needs at least one endpoint$/,
+      {...env, KEEPER_RPC_URLS: "http://paid-node.example.com/PATHKEY"});
+    refused("KeeperConfigError", /^invalid config \(1\): KEEPER_MODULES_DIR <path> does not exist$/, {...env, KEEPER_MODULES_DIR: join(dir, "nope")});
+    assert.deepEqual([...seen].sort(), ["ApiTokenTooShortError", "HostFileError", "KeeperConfigError", "LedgerPolicyError", "MissingSettingError",
+      "OperationsFileError", "SendControlFileError", "SendNotOffError", "UsageError", "WrongChainError"]);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test("Run B9 item 1 (AF-160): the CI image job expects the SEND=1 run's named refusal, and the check prints it", () => {
+  const dir = mkdtempSync(join(tmpdir(), "gk-handoff-ci-"));
+  try {
+    const ci = readFileSync(fileURLToPath(new URL("../../.github/workflows/keeper.yml", import.meta.url)), "utf8");
+    const pattern = /case "\$refused" in \*"(handoff check failed: [^"]+)"\*\) ;; \*\) echo "SEND=1 failed for another reason"/.exec(ci)?.[1];
+    assert.equal(pattern, "handoff check failed: SendNotOffError: first host run must use KEEPER_SEND=0: KEEPER_SEND is 1 ");
+    const {env} = d1Host(dir);
+    const r = spawnSync(process.execPath, [fileURLToPath(new URL("../scripts/handoff-check.ts", import.meta.url))],
+      {env: {PATH: process.env.PATH, ...env, KEEPER_SEND: "1"}, encoding: "utf8"});
+    assert.equal(r.status, 1);
+    assert.ok(r.stderr.includes(pattern!), r.stderr);
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }

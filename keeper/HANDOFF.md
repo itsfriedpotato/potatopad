@@ -824,11 +824,14 @@ required. Before AF-26 the finality line and JSON carried the full URL, token in
    commands in step 5 use the same absolute form). Offline: it reads config and checks files, makes no RPC call,
    opens no key, writes nothing. Success is one line:
    `{"chainId":5042,"endpoints":N,"modules":["p6p7"],"wallets":{"crank":0,"holder":0,"hub":0},"send":false,"mode":"pre-deploy","d1":{"webhook":"ok","p9-module-on":"deferred until deploy","p9-deployment":"deferred until deploy","p9-monitor":"deferred until deploy","p8-source":"ok"}}`.
-   Failure prints only `handoff check failed: <ErrorName>; inspect host config locally` (exit 1; `ConfigError` for env
-   and YAML problems, `SyntaxError` for bad JSON, `Error` for `operations.json`, missing files and the script's own
-   checks; it never prints a path or URL). The one exception (2026-10-07): an `OperatorConfigError`, written to name no
-   path, URL or secret, adds its message, e.g. `handoff check failed: OperatorConfigError: webhook file: telegram
-   requires chatId (…); inspect host config locally` (H-1). It also runs from a bootstrap-mode shell (step 0).
+   Failure prints `handoff check failed: <RefusalName>: <reason>; inspect host config locally` (exit 1). Since run B9
+   every refusal is named and its reason names the setting to fix, never a path, URL or secret: `KeeperConfigError`
+   (env and YAML problems, URLs and paths shown as `<url>` and `<path>`), `HostFileError` (a configured file missing,
+   unreadable or not a regular file, by its setting and error code, e.g. `KEEPER_KEYSTORES[0] names a file that cannot
+   be read (ENOENT)`), `OperationsFileError`, `SendControlFileError`, `LedgerPolicyError`, `ApiTokenTooShortError`,
+   `MissingSettingError`, `SendNotOffError`, `WrongChainError`, `UsageError`, and `OperatorConfigError` for the webhook
+   file (e.g. `webhook file: telegram requires chatId (…)`, H-1), the RPC host allowlist, the module checks and the
+   D-1 conditions. It also runs from a bootstrap-mode shell (step 0).
    **It does not test what UID 1000 can read.** The image runs as root until `service.ts` drops to UID 1000, and a
    shell in the service is most likely root (unverified on Railway), so the check can pass on root-owned 0600 files
    that the service then cannot open (EACCES at startup). Check ownership too (Debian coreutils syntax; not run here):

@@ -2,9 +2,10 @@
 import { statSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadConfig, rpcHostProblems } from "../src/core/config/index.ts";
+import { ConfigError, loadConfig, rpcHostProblems } from "../src/core/config/index.ts";
 import { OperatorConfigError, operationsConfig, webhook } from "../src/core/supervisor/config.ts";
 import { childEnvironment, HolderEnvironmentError } from "../src/core/supervisor/environment.ts";
+import { scrub } from "../src/core/log/index.ts";
 import { Store } from "../src/core/store/index.ts";
 import { createP9Runtime } from "../src/modules/p9/runtime.ts";
 import { createP9MonitorRuntime } from "../src/modules/p9/monitor-runtime.ts";
@@ -58,9 +59,10 @@ Exit codes:
      "send" is KEEPER_SEND as set, "mode":"pre-deploy" and "d1":{"webhook":"ok","p8-source":"ok",
      "p9-module-on":"deferred until deploy",…}; with --post-deploy "send" as set, "mode":"post-deploy" and every "d1"
      condition "ok"
-  1  "handoff check failed: <ErrorName>; inspect host config locally" on stderr. Only an
-     OperatorConfigError (e.g. the webhook file) adds its message, which names no path, URL or secret.
-     Any argument but --pre-deploy or --post-deploy (or --help) is a usage error, exit 1.
+  1  "handoff check failed: <RefusalName>: <reason>; inspect host config locally" on stderr. Every refusal
+     is named (SendNotOffError, HostFileError, ApiTokenTooShortError, SendControlFileError, ...) and its
+     reason names the setting to fix, never a path, URL or secret. Any argument but --pre-deploy or
+     --post-deploy (or --help) is a UsageError, exit 1.
 `;
 
 /** AF-24: the five operating conditions under which disclosure D-1's last sentence holds, in order. */
@@ -117,10 +119,57 @@ export function missingD1Conditions(cfg: Pick<KeeperConfig, "modules">, ops: Ope
   return missing.filter(m => only.some(c => m.startsWith(`${c}: `)));
 }
 
+/**
+ * Run B9 item 1 (AF-160): every refusal handoff-check makes, by name. Each is an OperatorConfigError, so the command
+ * line prints its name and message; each message names the setting to fix (an environment variable, an operations.json
+ * field, a module file), never a path, URL or secret.
+ */
+const refusal = (name: string) => class extends OperatorConfigError {
+  constructor(message: string) { super(message); this.name = name; }
+};
+/** An argument other than --pre-deploy, --post-deploy or --help. */
+export const UsageError = refusal("UsageError");
+/** KEEPER_CHAIN_ID is not Arc mainnet (5042). */
+export const WrongChainError = refusal("WrongChainError");
+/** The full mode's sending-off gate: KEEPER_SEND=1, a module's send: true, or a send.json switch that is true. */
+export const SendNotOffError = refusal("SendNotOffError");
+/** A setting the hand-off needs is absent (KEEPER_OPERATIONS_FILE, sendControlFile, p9MonitorFile). */
+export const MissingSettingError = refusal("MissingSettingError");
+/** A configured file is missing, unreadable or not a regular file; named by its setting and the error code. */
+export const HostFileError = refusal("HostFileError");
+/** operations.json is not valid JSON or fails its validator. */
+export const OperationsFileError = refusal("OperationsFileError");
+/** The API token file is shorter than the API's 24-byte minimum. */
+export const ApiTokenTooShortError = refusal("ApiTokenTooShortError");
+/** send.json is not valid JSON, not an object, or has a key or switch the gate does not know. */
+export const SendControlFileError = refusal("SendControlFileError");
+/** operations.json ledgerFile is not valid JSON or not a valid ledger policy. */
+export const LedgerPolicyError = refusal("LedgerPolicyError");
+/** loadConfig's problems (KEEPER_* variables, module files), each with any URL or path reduced. */
+export const KeeperConfigError = refusal("KeeperConfigError");
+
+const errorCode = (error: unknown) => (error as { code?: unknown } | null)?.code;
+
 function regularFile(path: string, label: string): number {
-  const stat = statSync(path);
-  if (!stat.isFile()) throw Error(`${label} is not a regular file`);
+  let stat;
+  try { stat = statSync(path); }
+  catch (error) { throw new HostFileError(`${label} names a file that cannot be read (${String(errorCode(error) ?? "unreadable")})`); }
+  if (!stat.isFile()) throw new HostFileError(`${label} is not a regular file`);
   return stat.size;
+}
+
+/** A configured JSON file's content; a read error by its code only, a parse error by name (it can quote the file). */
+function readJson(path: string, label: string, Refusal: new (message: string) => OperatorConfigError): unknown {
+  let text: string;
+  try { text = readFileSync(path, "utf8"); }
+  catch (error) { throw new HostFileError(`${label} names a file that cannot be read (${String(errorCode(error) ?? "unreadable")})`); }
+  try { return JSON.parse(text); }
+  catch { throw new Refusal(`${label} is not valid JSON`); }
+}
+
+/** URLs and absolute paths in a loadConfig problem, reduced (registered secrets are scrubbed first). */
+export function safeProblem(problem: string): string {
+  return scrub(problem).replace(/\b[a-z][a-z0-9+.-]*:\/\/\S*/gi, "<url>").replace(/(^|[\s'"(=])\/[^\s'"),;]*/g, "$1<path>");
 }
 
 /** Run B8 item 1: the holder's environment as the service builds it; a refusal is shown by name and fixed text. */
@@ -146,7 +195,7 @@ export function handoffMode(argv: readonly string[]): HandoffMode {
   if (argv.length === 0) return "full";
   if (argv.length === 1 && argv[0] === "--pre-deploy") return "pre-deploy";
   if (argv.length === 1 && argv[0] === "--post-deploy") return "post-deploy";
-  throw new OperatorConfigError("usage: node scripts/handoff-check.ts [--pre-deploy | --post-deploy]");
+  throw new UsageError("usage: node scripts/handoff-check.ts [--pre-deploy | --post-deploy]");
 }
 
 export function checkHandoff(input: NodeJS.ProcessEnv, mode: HandoffMode = "full"): HandoffResult {
@@ -155,8 +204,15 @@ export function checkHandoff(input: NodeJS.ProcessEnv, mode: HandoffMode = "full
   delete env.KEEPER_BOOTSTRAP;
   // The service launcher removes holder-only variables before strict child config loads.
   // Check that same boundary here, including the disjoint path assertion.
-  const cfg = loadConfig(childEnvironment("crank", env));
-  if (cfg.chainId !== 5042) throw Error("handoff requires Arc chain 5042");
+  let cfg: KeeperConfig;
+  try { cfg = loadConfig(childEnvironment("crank", env)); }
+  catch (error) {
+    if (error instanceof ConfigError)
+      throw new KeeperConfigError(`invalid config (${error.problems.length}): ${error.problems.map(safeProblem).join("; ")}`);
+    // A module file or directory the loader could not read (it names the path): by its code only.
+    throw new HostFileError(`KEEPER_MODULES_DIR or a module file in it cannot be read (${String(errorCode(error) ?? "unreadable")})`);
+  }
+  if (cfg.chainId !== 5042) throw new WrongChainError(`handoff requires Arc chain 5042: KEEPER_CHAIN_ID is ${cfg.chainId}, set KEEPER_CHAIN_ID=5042`);
   // AF-24c: once the P9 module is on, the conditions --pre-deploy defers are checkable and must be checked.
   const p9Mode = cfg.modules.p9?.mode;
   if (mode === "pre-deploy" && (p9Mode === "MONITOR" || p9Mode === "CRANK"))
@@ -165,14 +221,19 @@ export function checkHandoff(input: NodeJS.ProcessEnv, mode: HandoffMode = "full
   // so it skips only the refusals that require sending to be off; every other check stands. AF-86 (run B4): so does
   // --pre-deploy, for the host between step 3.5 (sending on) and Portal 9's deploy; it still refuses P9 on (above).
   const sendingOff = mode === "full";
-  if (sendingOff && cfg.send) throw Error("first host run must use KEEPER_SEND=0");
+  const sendingOn = "a host that already sends is checked with --pre-deploy or --post-deploy";
+  if (sendingOff && cfg.send) throw new SendNotOffError(`first host run must use KEEPER_SEND=0: KEEPER_SEND is 1 (${sendingOn})`);
   for (const module of Object.values(cfg.modules)) {
-    if (sendingOff && module?.send) throw Error(`${module.name} must have send: false for the first host run`);
+    if (sendingOff && module?.send) throw new SendNotOffError(`${module.name} must have send: false for the first host run: ${module.name}.yaml has send: true (${sendingOn})`);
   }
   const operationsFile = env.KEEPER_OPERATIONS_FILE;
-  if (!operationsFile) throw Error("KEEPER_OPERATIONS_FILE is required");
-  regularFile(operationsFile, "operations file");
-  const ops = operationsConfig(operationsFile);
+  if (!operationsFile) throw new MissingSettingError("KEEPER_OPERATIONS_FILE is required: set it to the path of operations.json");
+  regularFile(operationsFile, "KEEPER_OPERATIONS_FILE");
+  readJson(operationsFile, "KEEPER_OPERATIONS_FILE", OperationsFileError);
+  let ops: OperationsConfig;
+  try { ops = operationsConfig(operationsFile); }
+  // Its validator's messages are fixed text (no value, path or secret).
+  catch (error) { throw new OperationsFileError(`operations.json: ${error instanceof Error ? error.message : "invalid"}`); }
   // Run B8 item 1: the service starts the holder only when operations.json sets holderFile
   // (src/processes/service.ts), so its environment is built and checked only then.
   const holderEnv = ops.holderFile ? holderEnvironment(env) : {};
@@ -182,34 +243,50 @@ export function checkHandoff(input: NodeJS.ProcessEnv, mode: HandoffMode = "full
   if (hosts.length) throw new OperatorConfigError(`RPC endpoints refused (AF-26b): ${hosts.join("; ")}`);
   // A token shorter than 24 bytes cannot satisfy the API's minimum length.
   // The runtime checks the trimmed token; this offline check never reads it.
-  if (regularFile(ops.apiTokenFile, "API token file") < 24) throw Error("API token file is too short");
-  if (!ops.sendControlFile) throw Error("sendControlFile is required for host handoff");
-  regularFile(ops.sendControlFile, "send control file");
-  const control = JSON.parse(readFileSync(ops.sendControlFile, "utf8")) as unknown;
+  if (regularFile(ops.apiTokenFile, "operations.json apiTokenFile") < 24)
+    throw new ApiTokenTooShortError("API token file is too short: operations.json apiTokenFile holds fewer than 24 bytes, and the API requires a token of at least 24 characters");
+  if (!ops.sendControlFile) throw new MissingSettingError("sendControlFile is required for host handoff: operations.json has none");
+  regularFile(ops.sendControlFile, "operations.json sendControlFile");
+  const control = readJson(ops.sendControlFile, "operations.json sendControlFile", SendControlFileError);
   if (!control || typeof control !== "object" || Array.isArray(control)
-      || Object.keys(control).some(k => !["send", "modules"].includes(k))) throw Error("invalid send control file");
+      || Object.keys(control).some(k => !["send", "modules"].includes(k)))
+    throw new SendControlFileError("invalid send control file: it must be an object with only \"send\" and \"modules\"");
   const gate = control as {send?: unknown; modules?: unknown};
-  const switchOk = (v: unknown) => sendingOff ? v === false : typeof v === "boolean";
-  if (!switchOk(gate.send) || !gate.modules || typeof gate.modules !== "object" || Array.isArray(gate.modules)
-      || Object.entries(gate.modules).some(([k, v]) => !["p6p7", "p8", "p9", "ops", "holders"].includes(k) || !switchOk(v)))
-    throw Error(sendingOff ? "all send control switches must be false" : "invalid send control file: every switch must be true or false");
+  const switches = ["p6p7", "p8", "p9", "ops", "holders"];
+  if (typeof gate.send !== "boolean" || !gate.modules || typeof gate.modules !== "object" || Array.isArray(gate.modules)
+      || Object.entries(gate.modules).some(([k, v]) => !switches.includes(k) || typeof v !== "boolean"))
+    throw new SendControlFileError(`invalid send control file: every switch must be true or false, and modules may name only ${switches.join(", ")}`);
+  const on = [...(gate.send ? ["send"] : []), ...Object.entries(gate.modules).filter(([, v]) => v).map(([k]) => `modules.${k}`)];
+  if (sendingOff && on.length)
+    throw new SendNotOffError(`all send control switches must be false for the first host run: true in send.json: ${on.join(", ")} (${sendingOn})`);
   if (cfg.modules.p9?.mode !== "OFF" && cfg.modules.p9 && !ops.p9MonitorFile)
-    throw Error("Portal 9 requires p9MonitorFile");
+    throw new MissingSettingError(`Portal 9 requires p9MonitorFile: p9.yaml mode is ${cfg.modules.p9.mode} and operations.json has no p9MonitorFile`);
   // H-1: the crank refuses a webhook file it could never deliver through; refuse it here first.
   if (ops.webhookFile) {
-    regularFile(ops.webhookFile, "webhook");
-    webhook(ops);
+    regularFile(ops.webhookFile, "operations.json webhookFile");
+    // Its validator's refusals are OperatorConfigErrors; a read error names the path, so by its code only.
+    try { webhook(ops); }
+    catch (error) {
+      if (error instanceof OperatorConfigError) throw error;
+      throw new HostFileError(`operations.json webhookFile names a file that cannot be read (${String(errorCode(error) ?? "unreadable")})`);
+    }
   }
-  for (const [path, label] of [[ops.holderFile, "holder"],
-    [ops.ledgerFile, "ledger"], [ops.p9MonitorFile, "Portal 9 monitor"],
-    [cfg.sender?.passwordFile, "keystore password"], [holderEnv.KEEPER_PASSWORD_FILE, "holder keystore password"],
-    ...(cfg.sender?.keystores ?? []).map(p => [p, "keystore"]),
-    ...(holderEnv.KEEPER_KEYSTORES ?? "").split(/[,\n]/).filter(Boolean).map(p => [p, "holder keystore"])] as const) {
+  for (const [path, label] of [[ops.holderFile, "operations.json holderFile"],
+    [ops.ledgerFile, "operations.json ledgerFile"], [ops.p9MonitorFile, "operations.json p9MonitorFile"],
+    [cfg.sender?.passwordFile, "KEEPER_PASSWORD_FILE"], [holderEnv.KEEPER_PASSWORD_FILE, "KEEPER_HOLDER_PASSWORD_FILE"],
+    ...(cfg.sender?.keystores ?? []).map((p, i) => [p, `KEEPER_KEYSTORES[${i}]`]),
+    ...(holderEnv.KEEPER_KEYSTORES ?? "").split(/[,\n]/).filter(Boolean).map((p, i) => [p, `KEEPER_HOLDER_KEYSTORES[${i}]`])] as const) {
     if (path) regularFile(path, label);
   }
   // AF-115 (d) (R3): the crank's own module checks, so a module file the crank refuses (v3.yaml without a ledgerFile,
   // p6p7.yaml with params) fails here too (after the files above are known to exist). Its messages name the module only.
-  checkCrankModules(cfg.modules, ops);
+  if (ops.ledgerFile) readJson(ops.ledgerFile, "operations.json ledgerFile", LedgerPolicyError);
+  try { checkCrankModules(cfg.modules, ops); }
+  catch (error) {
+    if (error instanceof OperatorConfigError) throw error;
+    // Only ledgerPolicy throws otherwise; the file was read and parsed above, so this is its validator.
+    throw new LedgerPolicyError(`operations.json ledgerFile: ${error instanceof Error ? error.message : "invalid ledger policy"}`);
+  }
   // AF-24: the hand-off fails unless every condition D-1's last sentence rests on holds. AF-24b: before Portal 9 is
   // deployed, only those that need none of its addresses; the others are named as deferred.
   const checked = mode === "pre-deploy" ? D1_PRE_DEPLOY : D1_CONDITIONS;
@@ -229,8 +306,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     process.stdout.write(JSON.stringify(checkHandoff(process.env, handoffMode(process.argv.slice(2)))) + "\n");
   } catch (cause) {
     // Config errors may embed operator paths or endpoint URLs with credentials. Only an
-    // OperatorConfigError is written to name no path, URL or secret, so only its message is shown.
-    const what = cause instanceof OperatorConfigError ? `${cause.name}: ${cause.message}` : cause instanceof Error ? cause.name : "Error";
+    // OperatorConfigError is written to name no path, URL or secret, so only its message is shown; anything else
+    // (none is known, run B9 item 1) by name and error code.
+    const code = errorCode(cause);
+    const what = cause instanceof OperatorConfigError ? `${cause.name}: ${cause.message}`
+      : `${cause instanceof Error ? cause.name : "Error"}${typeof code === "string" ? ` (${code})` : ""}`;
     process.stderr.write(`handoff check failed: ${what}; inspect host config locally\n`);
     process.exitCode = 1;
   }
