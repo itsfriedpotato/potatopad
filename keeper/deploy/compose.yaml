@@ -13,9 +13,12 @@ services:
     volumes:
       - keeper-state:/state
       - /etc/argus-keeper:/config:ro
-      - /etc/argus-keeper/secrets:/secrets:ro
+      # Run B8 item 5 (B5 #5): each role sees only its own secrets: the webhook file and secrets/crank (the crank
+      # keystores and their password file). The secrets directory under /config is hidden by an empty tmpfs.
+      - /etc/argus-keeper/secrets/webhook.json:/secrets/webhook.json:ro
+      - /etc/argus-keeper/secrets/crank:/secrets/crank:ro
     read_only: true
-    tmpfs: [/tmp]
+    tmpfs: [/tmp, /config/secrets]
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     stop_grace_period: 30s
@@ -34,9 +37,11 @@ services:
     volumes:
       - keeper-state:/state
       - /etc/argus-keeper:/config:ro
-      - /etc/argus-keeper/secrets:/secrets:ro
+      # Run B8 item 5 (B5 #5): the webhook file and secrets/holder (the holder keystores and their password file) only.
+      - /etc/argus-keeper/secrets/webhook.json:/secrets/webhook.json:ro
+      - /etc/argus-keeper/secrets/holder:/secrets/holder:ro
     read_only: true
-    tmpfs: [/tmp]
+    tmpfs: [/tmp, /config/secrets]
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     stop_grace_period: 30s

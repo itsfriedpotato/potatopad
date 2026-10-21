@@ -41,9 +41,17 @@ test('AF-86 (AF-24): every compose service can read the files it requires at sta
     const ledger = compose.services['keeper-ledger']!.volumes;
     assert.ok(ledger.includes(`/etc/argus-keeper/secrets/webhook.json:${ops.webhookFile}:ro`));
     assert.ok(!ledger.some(v => v.startsWith('/etc/argus-keeper/secrets:')), 'the ledger does not see the keystore password');
-    // The crank and holder keystores and password files live in /secrets (KEEPER_*KEYSTORES in keeper.env), and send.json in /config.
-    for (const service of ['keeper-crank', 'keeper-holder']) {
-        assert.ok(readable(service, '/secrets/keystore-password') && readable(service, '/secrets/holder-keystore-password'), `${service}: keystores`);
+    // The crank and holder keystores and password files live in /secrets/<role> (KEEPER_*KEYSTORES in keeper.env), and send.json in /config.
+    // Run B8 item 5 (B5 #5): each role reads its own only; neither reads the api token, and /config/secrets is hidden.
+    const own = { 'keeper-crank': '/secrets/crank', 'keeper-holder': '/secrets/holder' } as const;
+    for (const [service, dir] of Object.entries(own)) {
+        assert.ok(readable(service, `${dir}/keystore-password`) && readable(service, `${dir}/key01`), `${service}: its keystores`);
+        const other = service === 'keeper-crank' ? own['keeper-holder'] : own['keeper-crank'];
+        assert.ok(!readable(service, `${other}/keystore-password`), `${service}: not the other role's keystores`);
+        assert.ok(!readable(service, ops.apiTokenFile!), `${service}: not the api token`);
+        assert.ok(!compose.services[service]!.volumes.some(v => v.startsWith('/etc/argus-keeper/secrets:')), `${service}: not the whole secrets directory`);
+        const svc = compose.services[service] as unknown as { tmpfs: string[] };
+        assert.ok(svc.tmpfs.includes('/config/secrets'), `${service}: /config/secrets hidden by an empty tmpfs`);
         assert.ok(readable(service, ops.sendControlFile!), `${service}: send.json`);
     }
 });
