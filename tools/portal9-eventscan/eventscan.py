@@ -13,7 +13,7 @@ Python 3 standard library only.
   tools/portal9-eventscan/eventscan.py --dry-run
       Print the event / topic0 table derived from contracts-portal9/src (no network) and exit.
   tools/portal9-eventscan/eventscan.py --from-block <first deploy block> --to-block <checker block> --stage final
-      [--rpc-url URL ...] [--config PATH] [--predicted PATH] [--report PATH] [--chunk N]
+      [--rpc-url arc [--rpc-url arc2]] [--config PATH] [--predicted PATH] [--report PATH] [--chunk N]
 
 Exit 0: no difference. Exit 1: at least one EXTRA, MISSING, CHANGED or UNKNOWN entry. Exit 2: bad input or RPC failure.
 """

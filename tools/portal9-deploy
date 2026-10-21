@@ -10,7 +10,7 @@ Subcommands (run from anywhere; Python 3 standard library only):
                                     build) and the exact `--libraries` flag stage B must be compiled with.
   tools/portal9-deploy predict      R17 3a: stage A (plain build) + stage B (linked build) predictions; prints the table
                                     and writes docs/portal9/deploy/portal9-predicted-addresses.json.
-  tools/portal9-deploy bundle [--rpc-url URL --safe-nonce N]
+  tools/portal9-deploy bundle [--rpc-url arc --safe-nonce N]
                                     R17 3c: writes docs/portal9/deploy/portal9-safe-bundle-configure.json and
                                     portal9-safe-bundle-baskets.json: exactly the Safe Transaction Builder schema (to,
                                     value, data per transaction; meta.description a summary; meta.checksum as the
@@ -30,7 +30,7 @@ Subcommands (run from anywhere; Python 3 standard library only):
                                     Refuses while addresses.canaryTrader or addresses.keeper is null. --safe-nonce
                                     (required with --rpc-url; IA-F3b) is the Safe's expected nonce() (runbook §5.3
                                     step 12.2: 3).
-  tools/portal9-deploy check --rpc-url URL --safe-nonce N
+  tools/portal9-deploy check --rpc-url arc --safe-nonce N
                                     R17 3d / IA3-006 (v2.24 §0.16): the READ-ONLY checker, both halves: CheckPortal9 on
                                     the plain build (the line re-predicted, wiring, every config value, the Safe, the
                                     signer set) and CheckPortal9Portal on the linked build (the Portal's CREATE2
@@ -41,14 +41,14 @@ Subcommands (run from anywhere; Python 3 standard library only):
                                     --safe-nonce N (required) is the number of Safe transactions executed by then, which
                                     the Safe's nonce() must equal (gate check 14, via PORTAL9_SAFE_NONCE): 3 at step 10,
                                     14 at step 12.11 (Tooling D1 I2: nine canaries), plus every rejection the Safe executed (runbook §5.3).
-  tools/portal9-deploy prewire --rpc-url URL [--safe-nonce N]
+  tools/portal9-deploy prewire --rpc-url arc [--safe-nonce N]
                                     Audit round 2 R2-T-3: after stage A, BEFORE stage B's irreversible Portal.wire:
                                     the predicted file equals the predictions recomputed now (as `bundle` checks), and
                                     CheckPortal9PreWire (plain build, read-only) finds every line address with code and
                                     the vault this build's ArgusV6VestingVault(Safe) (DEPLOY-16). tools/portal9-broadcast
                                     stage-b runs it first. --safe-nonce N (re-audit RA-T-11; default 0) is the Safe's
                                     expected nonce() (gate check 14), as for `check`.
-  tools/portal9-deploy safe-creation --rpc-url URL
+  tools/portal9-deploy safe-creation --rpc-url arc
                                     IA-F3b: verifies addresses.safeCreationTx OFF CHAIN (tools/deploy-config/
                                     safe_creation.py; read-only RPC, no forge): the Safe UI's createProxyWithNonce on
                                     the version's canonical SafeProxyFactory, setup's delegatecall none or exactly
@@ -66,7 +66,7 @@ Subcommands (run from anywhere; Python 3 standard library only):
                                     NOT COMMITTED (spec v2.20 §0.12 R17 Q12; the folder is git-ignored): the inputs go
                                     stale with any source change (e.g. ESCROW-03). Generate them with --verify at the
                                     audit tag and again at P7, from a clean checkout of the commit being deployed.
-  tools/portal9-deploy etherscan-launch --rpc-url URL --token T [T ...] [--from-block N] [--verify]
+  tools/portal9-deploy etherscan-launch --rpc-url arc --token T [T ...] [--from-block N] [--verify]
                                     Runbook §5 item 4 (v2.12 DEC-6, §8.4c): per launch, the standard-JSON input and the
                                     ABI-encoded constructor args of its token, hook, escrow and locker, into
                                     docs/portal9/deploy/etherscan/launches/<token>/ (git-ignored, as above). READ-ONLY:

@@ -63,7 +63,7 @@ Any other log refuses. The gate's check 15 (`nonce() == 0` at stages A and B) th
 
 ```bash
 python3 tools/deploy-config/safe_creation.py --samples        # the 13 SAFE_PROXY_SAMPLES creations, decoded: 13 / 13
-python3 tools/portal9-deploy safe-creation --rpc-url "$ARC_RPC_URL"   # the deploy check; refuses while null
+python3 tools/portal9-deploy safe-creation --rpc-url arc            # the deploy check (ARC_RPC_URL exported); refuses while null
 python3 -m unittest discover -s tools/deploy-config -p 'test_*.py'    # offline; fixtures/ (4 real Arc creations, the PoC)
 ```
 
@@ -87,7 +87,7 @@ the signers out of band; runbook §3.1 has the procedure.
 ```bash
 python3 tools/deploy-config/verify_batch.py anchors --bundle <b.json> --nonce <n> --out <sheet.json>
 python3 tools/deploy-config/verify_batch.py verify --bundle <b.json> --nonce <n> --anchors <sheet.json> \
-    --safe-tx <proposed.json> --rpc-url "$ARC_RPC_URL"
+    --safe-tx <proposed.json> --rpc-url arc    # ARC_RPC_URL exported; never a URL on argv (AF-13)
 ```
 
 ## What is measured, per pool, at each block

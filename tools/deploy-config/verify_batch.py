@@ -39,8 +39,8 @@ by the person it should be is a phone call, not a tool.
 
 Usage (from the repo root; the forge build must exist for the ABIs: `cd contracts-portal9 && forge build script`):
     python3 tools/deploy-config/verify_batch.py anchors --bundle B.json [--bundle B2.json ...] --nonce N --out SHEET
-                                                [--rpc-url URL]
-    python3 tools/deploy-config/verify_batch.py verify --bundle B.json --nonce N --anchors SHEET --rpc-url URL
+                                                [--rpc-url arc]
+    python3 tools/deploy-config/verify_batch.py verify --bundle B.json --nonce N --anchors SHEET --rpc-url arc
                                                 [--safe-tx TX.json] [--config PATH] [--predicted PATH]
 Exit 0 only when every check passed (the decoded calls are printed either way).
 """

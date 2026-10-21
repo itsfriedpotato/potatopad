@@ -30,10 +30,10 @@ safeToL2Setups) from the same measure.py SAFE_PROXY_FACTORIES / SAFE_TO_L2_SETUP
 receipt, or any failed point exits 1 (every failure printed).
 
 Usage (from the repo root):
-    python3 tools/deploy-config/safe_creation.py [--config <path>] [--rpc-url URL]   # verify addresses.safeCreationTx
+    python3 tools/deploy-config/safe_creation.py [--config <path>] [--rpc-url arc]   # verify addresses.safeCreationTx
     python3 tools/deploy-config/safe_creation.py --samples                          # IA-F3b measurement: decode the
                                                     # creation of every measure.py SAFE_PROXY_SAMPLES proxy
-tools/portal9-deploy runs the first form as `safe-creation --rpc-url URL`, and before `check`. Tests:
+tools/portal9-deploy runs the first form as `safe-creation --rpc-url arc`, and before `check`. Tests:
 python3 -m unittest discover -s tools/deploy-config -p 'test_*.py'.
 """
 import argparse

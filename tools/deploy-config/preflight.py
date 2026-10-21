@@ -8,7 +8,8 @@ and `tools/portal9-deploy check`). Python 3 standard library only; keccak-256 an
 rpc.py beside it.
 
     python3 tools/deploy-config/preflight.py                          # offline: the config alone
-    python3 tools/deploy-config/preflight.py --rpc-url "$ARC_RPC_URL" --rpc-url-2 "$ARC_RPC_URL_2"
+    # ARC_RPC_URL and ARC_RPC_URL_2 in the environment (runbook §2), never a URL on argv (AF-13):
+    python3 tools/deploy-config/preflight.py --rpc-url arc --rpc-url-2 arc2
                                                                       # + live reads on Arc (chain, code, the Safe)
 
 Offline it refuses: any null outside the by-design list (`BY_DESIGN_NULL`), a stand-in or anvil address, a
