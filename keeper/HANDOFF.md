@@ -158,7 +158,7 @@ AF-20 fixes the basket proof so the switch works for baskets when it is turned o
 | AF-34 (b), (d) | `8cf5f409` | A claim to a recipient no earlier claim paid is a warning (`freshRecipient`); 3 or more identities claiming to fresh recipients within one hour of block time is critical (`burst` in the payload). Every claim alert goes through the webhook (crank delivery, every severity; AF-24 makes the webhook mandatory). |
 
 **New config keys.**
-- **`twapGuard`** in the P9 monitor file (`p9MonitorFile`, AF-29): `{ band: { warnBps, criticalBps }, venues: { "<quote>": { kind: "v3", pool } | { kind: "v4", manager, key: { currency0, currency1, fee, tickSpacing, hooks } } } }`. `band` is required with no default as soon as `venues` names a quote; 0 < `warnBps` ≤ `criticalBps` ≤ 10,000 basis points of the spot. **Set the band from the deploy measurements**; example with placeholders only in `config/keeper.env.example`.
+- **`twapGuard`** in the P9 monitor file (`p9MonitorFile`, AF-29): `{ band: { warnBps, criticalBps }, venues: { "<quote>": { kind: "v3", pool } | { kind: "v4", manager, key: { currency0, currency1, fee, tickSpacing, hooks } } } }`. `band` is required with no default as soon as `venues` names a quote; 0 < `warnBps` ≤ `criticalBps` ≤ 10,000 basis points of the spot. **Set the band from the deploy measurements**; example with placeholders only in `config/keeper.env.example`. *Note (run B10, 2026-10-21): since run B8 item 7 (`75e2ac48`) the copyable example is `deploy/p9-monitor.json.example` (`deploy/EXAMPLES.md`).*
 - No new environment variables. `send.json`, `operations.json` and the module YAML keys are unchanged; what changed is
   which combinations start: a crank needs `webhookFile` in every mode (AF-24), and holder policy `p9: true` needs
   `send.json` `holders: true` whenever `p9` is true (AF-22).
@@ -420,6 +420,11 @@ crank-source assertion follows item 3. Item 6's test was also run without the fi
    profile, not `ledger`.
 6. The B4 list's #6 (the recorded `url` in `docs/census-independent-2026-10-06.json` and its fixture) stands.
 
+*Note (run B10, 2026-10-21): item 1's "the crank and holder see the whole `/secrets`" and #5 describe compose before
+run B8 item 5 (`6d85b79d`): the crank and holder now get the webhook file and their own `secrets/crank` or
+`secrets/holder` only, and a tmpfs hides `/config/secrets` (`docs/GK-5_OPERATIONS.md`). #5's `docs/RAILWAY.md`
+profile sentence was fixed in run B8 item 5 and its systemd sentence in run B9 item 3. Do not copy this layout.*
+
 ## Run B6 (2026-10-19)
 
 Keeper fixes from Andrew's heavy pass round 3 ("R3") on `portal9/audit-final-1-keeper` (draft PR), from `c10cc6c6`;
@@ -600,6 +605,8 @@ not running on this Mac), so item 5's compose change is checked by the compose t
    `--pre-deploy` only.
 6. `docs/RAILWAY.md`'s systemd sentence names `argus-keeper@holder` but not `argus-keeper@ledger`.
 7. The K-1 audit text (§0) still quotes "the example's 200 gwei": a record of the finding, left as written.
+
+*Note (run B10, 2026-10-21): #1 was fixed by run B9 item 1 (every refusal is named) and #6 by run B9 item 3.*
 
 ## Run B9 (2026-10-21)
 
@@ -1295,7 +1302,7 @@ against a local anvil started with `--chain-id 5042`. Full transcript: `docs/HAN
 
 | Command | Offline mode used | Result |
 |---|---|---|
-| `node scripts/handoff-check.ts` | its normal mode (offline by design), SEND=0 config | `{"chainId":5042,"endpoints":2,"modules":["p6p7"],"wallets":{"crank":0,"holder":0,"hub":0},"send":false}`, exit 0. With `KEEPER_SEND=1`: `handoff check failed: Error; inspect host config locally`, exit 1. |
+| `node scripts/handoff-check.ts` | its normal mode (offline by design), SEND=0 config | `{"chainId":5042,"endpoints":2,"modules":["p6p7"],"wallets":{"crank":0,"holder":0,"hub":0},"send":false}`, exit 0. With `KEEPER_SEND=1`: `handoff check failed: Error; inspect host config locally`, exit 1. *Note (run B10, 2026-10-21): since run B9 item 1 that line is `handoff check failed: SendNotOffError: first host run must use KEEPER_SEND=0: KEEPER_SEND is 1 (…); inspect host config locally` (step 3.2).* |
 | `node scripts/probe.ts --blocks N` | `KEEPER_RPC_URLS` = local anvil (chain 5042) | exit 0; `outcome active`, `chainId 5042`, caps `logsMaxRange 10000`, `logsMaxTopics 32`, `logsMaxAddresses 100`, `historyDepth "full"`, `batchMax 50`, `simulate "supported"`, `finalized true`, `incomplete []`. |
 | same | anvil behind a proxy answering -32601 to `eth_simulateV1` | exit 0; `simulate "unsupported"`; snapshot `unsupported: ["eth_simulateV1"]`. |
 | same | `KEEPER_RPC_URLS=http://127.0.0.1:9` (nothing listening) | exit 1; `AllEndpointsFailed: start: no endpoint is active on chain 5042`. |
@@ -1456,7 +1463,7 @@ Of the 32 rows counted above: 8 DONE, 24 POTATO INPUT, 0 ENGINEERING GAP.
      - **G-4** (was soak L1): `/healthz` is 200 through a crank crash loop.
    - **K-1 (Low), for H6:** set `KEEPER_MAX_GAS_PRICE_WEI` to about 3–5× the measured market price. The example's 200 gwei
      is 8× the measured 25 gwei, and a single endpoint's `eth_gasPrice` can move the signed price anywhere up to the
-     ceiling.
+     ceiling. *Note (run B10, 2026-10-21): the example is 125 gwei since run B8 item 6 (`e7b92200`); 1.4 has the range.*
 5. **Audit step 3a (2026-10-06f): phases 1 and 2 of the step-2 fix plan.** Commits `93e7e8ad`, `6bb810b3`,
    `ae321c8a`, `e0a98a97`, plus `d7633171` (F-4: crank and api opening the store together no longer race to apply a
    new migration; the soak hit it on the upgrade to 017). All 5 Highs and every phase 1–2 Medium are fixed; 35 of the 47 step-2 repros are
