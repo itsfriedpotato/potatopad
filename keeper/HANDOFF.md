@@ -601,6 +601,70 @@ not running on this Mac), so item 5's compose change is checked by the compose t
 6. `docs/RAILWAY.md`'s systemd sentence names `argus-keeper@holder` but not `argus-keeper@ledger`.
 7. The K-1 audit text (§0) still quotes "the example's 200 gwei": a record of the finding, left as written.
 
+## Run B9 (2026-10-21)
+
+The keeper's three remaining fixable items before the Potato hand-off, on `portal9/audit-final-1-keeper`, from
+`09850bac`. Commits prefixed `Keeper audit-final (run B9)`, one per item; not pushed. Same rules as run B8: keeper only,
+no RPC or network call, no URL on any command line (the fixture's RPC URL is set inside a script's environment), Node 24
+(24.21.0). The root `SESSION_LOG.md` is untouched.
+
+| Item | Commit | Change |
+|---|---|---|
+| 1 (AF-160, B8 #1) | `1943a957` | Every plain `Error` `handoff-check` could surface is a named `OperatorConfigError` subclass (`scripts/handoff-check.ts`), so the command line prints `handoff check failed: <Name>: <reason>; inspect host config locally`. Each reason names the setting to fix, never a path, URL or secret; the old text stays as its prefix. `statSync`/`readFileSync` errors (they named the path) become `HostFileError` by setting and code; `operations.json`'s validator errors `OperationsFileError`; `send.json` and the ledger policy's JSON errors are named by setting; `loadConfig`'s `ConfigError` (printed by name only) becomes `KeeperConfigError` with its problems, URLs as `<url>` and paths as `<path>`. A malformed `send.json` (unknown switch, non-boolean) is now `SendControlFileError`, apart from a switch left on (`SendNotOffError`). CI job `image` expects the SEND=1 run's `SendNotOffError: first host run must use KEEPER_SEND=0: KEEPER_SEND is 1` line, not any failure line (this also settles L-c8: the refusal is the sending-off gate, not `loadConfig`). Step 3's failure text updated. |
+| 2 (AF-162, B8 #4) | `125b7153` | Identity rollback (`src/modules/p9/monitor.ts`): a surviving claim alert whose recorded burst named an orphaned claim has its burst recomputed from the fresh claims that still stand around it, as at raise time (its recorded burst can predate claims the backfill added), and its **severity** with it: `critical` while in a burst, else its own (`warn`/`info`, `claimSeverity`, the raise rule). A burst alert that still holds is **re-keyed** to `p9:identity-burst:<earliest surviving claim's time>` (payload `firstTs` too) and the claims' `burst.alert` follow; one that no longer holds resolves (as before). |
+| 3 (AF-164, B8 #6) | `aa623940` | `docs/RAILWAY.md`: systemd starts `argus-keeper@holder` (`holderFile`) and `argus-keeper@ledger` (`ledgerFile`); the opening paragraph names the ledger child `service.ts` starts with `ledgerFile`; the isolation paragraph names the ledger's environment (no signer configuration, `KEEPER_SEND=0`) and the `keeper-ledger` heartbeat in health. The compose sentence already named both profiles. |
+| — | (this record) | This section. |
+
+**Named refusals (item 1), old text → new.** Every line is `handoff check failed: <Name>: <reason>; inspect host config locally`.
+
+| Name | Before (printed as `Error`, reason hidden) | Now |
+|---|---|---|
+| `UsageError` | `OperatorConfigError: usage: …` | `usage: node scripts/handoff-check.ts [--pre-deploy \| --post-deploy]` |
+| `WrongChainError` | `handoff requires Arc chain 5042` | `handoff requires Arc chain 5042: KEEPER_CHAIN_ID is N, set KEEPER_CHAIN_ID=5042` |
+| `SendNotOffError` | `first host run must use KEEPER_SEND=0` | `first host run must use KEEPER_SEND=0: KEEPER_SEND is 1 (a host that already sends is checked with --pre-deploy or --post-deploy)` |
+| `SendNotOffError` | `<m> must have send: false for the first host run` | `<m> must have send: false for the first host run: <m>.yaml has send: true (…)` |
+| `SendNotOffError` | `all send control switches must be false` | `all send control switches must be false for the first host run: true in send.json: send, modules.p6p7 (…)` |
+| `MissingSettingError` | `KEEPER_OPERATIONS_FILE is required` | `KEEPER_OPERATIONS_FILE is required: set it to the path of operations.json` |
+| `MissingSettingError` | `sendControlFile is required for host handoff` | `sendControlFile is required for host handoff: operations.json has none` |
+| `MissingSettingError` | `Portal 9 requires p9MonitorFile` | `Portal 9 requires p9MonitorFile: p9.yaml mode is MONITOR and operations.json has no p9MonitorFile` |
+| `HostFileError` | `ENOENT: no such file or directory, stat '<path>'` / `<label> is not a regular file` | `<setting> names a file that cannot be read (ENOENT)` / `<setting> is not a regular file`; `<setting>` is `KEEPER_OPERATIONS_FILE`, `operations.json apiTokenFile`, `… sendControlFile`, `… webhookFile`, `… holderFile`, `… ledgerFile`, `… p9MonitorFile`, `KEEPER_PASSWORD_FILE`, `KEEPER_HOLDER_PASSWORD_FILE`, `KEEPER_KEYSTORES[i]`, `KEEPER_HOLDER_KEYSTORES[i]`; a module directory or file the loader cannot read: `KEEPER_MODULES_DIR or a module file in it cannot be read (CODE)` |
+| `OperationsFileError` | `SyntaxError` / `operations config must be object`, `unknown operations field`, `invalid gas wallet…`, … | `KEEPER_OPERATIONS_FILE is not valid JSON` / `operations.json: <the validator's fixed text>` |
+| `ApiTokenTooShortError` | `API token file is too short` | `API token file is too short: operations.json apiTokenFile holds fewer than 24 bytes, and the API requires a token of at least 24 characters` |
+| `SendControlFileError` | `SyntaxError` / `invalid send control file` / (full mode) `all send control switches must be false` for a malformed file | `operations.json sendControlFile is not valid JSON` / `invalid send control file: it must be an object with only "send" and "modules"` / `invalid send control file: every switch must be true or false, and modules may name only p6p7, p8, p9, ops, holders` |
+| `LedgerPolicyError` | `SyntaxError` / `invalid ledger policy` | `operations.json ledgerFile is not valid JSON` / `operations.json ledgerFile: invalid ledger policy` |
+| `KeeperConfigError` | `ConfigError` (name only) | `invalid config (N): <problem>; …`, URLs as `<url>`, paths as `<path>`, registered secrets scrubbed |
+
+Unchanged, already printed with their reason: `OperatorConfigError` for the webhook validator (H-1), the RPC host
+allowlist (AF-26b), the crank's module checks (AF-115 (d)), the D-1 conditions (AF-24), `--pre-deploy` with P9 on
+(AF-24c) and the holder's refusals (run B8 item 1).
+
+**No new config keys, environment variables, alert keys or migrations.** New: the ten refusal classes and `safeProblem`
+(`scripts/handoff-check.ts`), `claimSeverity` (`src/modules/p9/monitor.ts`), `test/audit-final-b9.test.ts`. Changed:
+CI job `image`'s SEND=1 expectation; a burst alert's key can now change on rollback.
+
+**Checks (local; hosted CI still blocked, AF-28).** macOS, Node 24.21.0 (`/opt/homebrew/opt/node@24`): `npm run
+typecheck` clean; `npm test` **749 tests, 748 pass, 0 fail, 1 skipped** (the real-snapshot import, as before), 89 s
+(run B8: 745, 744 pass, 1 skipped; +2 in `test/handoff-check.test.ts`, +1 in `test/p9-monitor.test.ts`, +1 in
+`test/audit-final-b9.test.ts`); `npm run test:a6` 1/1; `handoff-check` on the CI `image` job's synthetic fixture, run
+without Docker (paths outside `/config`, the RPC URL in the script's environment): full mode SEND=0 exit 0 with the
+expected line, SEND=1 refused with `SendNotOffError: first host run must use KEEPER_SEND=0: KEEPER_SEND is 1 (…)`;
+`--pre-deploy` exit 0 with the expected line, and refused against `p9.yaml` MONITOR naming `--post-deploy`;
+`--post-deploy` exit 0 at SEND=0 and SEND=1 (all five `ok`). On the same fixture: a short token
+`ApiTokenTooShortError`, a true switch `SendNotOffError`, a broken `send.json` `SendControlFileError`, a bad argument
+`UsageError`. **`deploy/image-test.sh`: not run: no Docker** (the daemon is not running on this Mac).
+
+**Found, not fixed (for M).**
+1. Historical evidence still shows the old bare line: §C's `handoff-check` row (`With KEEPER_SEND=1: handoff check
+   failed: Error`) and `docs/HANDOFF_COMMANDS_2026-10-06h.md`. Records of what ran then; left as written.
+2. Item 2: a burst whose new key is already held by another alert row keeps its old key (payload `firstTs` updated).
+   A claim alert lowered from `critical` is not re-announced (the webhook re-sends on escalation only); the lower
+   severity shows in the row and `/status`.
+3. Item 1: `KeeperConfigError` prints a YAML parse error's first line as the loader records it (the `yaml` library's
+   first line names the position, not content); the refusals that were already `OperatorConfigError` keep that
+   generic name.
+4. Run B8's #2 (compose tmpfs under Docker), #3 (`file:` URLs kept), #5 (example start blocks, empty `wallets[]`) and
+   #7 (K-1 quote) stand as recorded.
+
 ## Potato checklist (2026-10-06h)
 
 > **Cutover from the old keeper: [`docs/CUTOVER_RUNBOOK.md`](docs/CUTOVER_RUNBOOK.md)** (2026-10-07). It starts
