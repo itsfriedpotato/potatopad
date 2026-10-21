@@ -18,7 +18,7 @@
     2026-10-16: all seven quotes are admitted at deploy since Tooling D1 I2, M's I2 ruling; the R17 fork test of this
     summary ran five).
   - ~~XAUM and GBPA are absent.~~ (XAUM and GBPA were absent at R17; both are admitted since Tooling D1 I2.)
-- **Gas:** deploy **37,677,782** execution gas (stages A+B, 25 transactions). With an estimated ~3.45M intrinsic gas that is **~41.1M**. Bundle 1: 27 transactions, 2,008,555. Bundle 2: 2,934,858 (§6).
+- **Gas:** deploy **37,677,782** execution gas (stages A+B, 25 transactions). With an estimated ~3.45M intrinsic gas that is **~41.1M**. Bundle 1: 27 transactions, 2,008,555. Bundle 2: 2,934,858 (§6). **Corrected 2026-10-21 (run A7):** these are R17's; the final line measured **43,619,380 gas for 26 deploy transactions** (stage A 17, 38,232,544; stage B 9, 5,386,836; runs A6 / A6b), so fund the deploy key with ~50M (§5.1), and bundle 1 is **31 calls** (Tooling D1 I2).
 - **Measured finding (shapes the procedure):** compiling with `--libraries` changes **every** contract's CBOR metadata hash, `ArgusV6LaunchMath`'s own included (`677df5f4…` linked vs `443e22ca…` plain). So the line is deployed from the plain build and only the Portal from the linked build (§3.1).
 
 ## 2. The merge
@@ -59,6 +59,9 @@ Process note: I first resolved with `git checkout --ours`, which took our whole 
 | `tools/deploy-config/measure.py` | Adds the config's `deploy` block (order, salts `keccak256("argus.portal9.v1:<name>")`, USDC, required lists). `--write` now keeps input addresses already filled. JSON regenerated from the cache, byte-identical on re-run |
 
 ### 3.3 Safe bundle 1 (configure), 27 transactions
+
+**Corrected 2026-10-21 (run A7):** **31 calls today** (Tooling D1 I2: all seven quotes admitted at deploy and six `setPricePools`; the list
+below is R17's, kept as written; runbook §3 step 6).
 
 1. `LineControl.pause()`: **added by me, conservative** (Q1). Idempotent. Nothing in either bundle unpauses.
 2. Price venues and readers: `setPriceReader` + `setPriceVenue` for v3 TWAP, Aero Lite TWAP and v4 spot (6 transactions); `setPriceReadGasCap(150000)`.
@@ -162,13 +165,13 @@ cd contracts-portal9 && forge script script/DeployPortal9Line.s.sol:DeployPortal
 | Safe creation transaction | `addresses.safeCreationTx` (committed `null`) | IA-F3b: the hash of the transaction that created `addresses.safe`, copied from the Safe UI or the explorer. `tools/portal9-deploy safe-creation` refuses while it is null, and refuses unless that transaction is exactly the Safe UI's creation (§5.3 step 4). IA-M2 (IA-F3b Q1): **every forge entry point** (both stages, their predictions, the bundles, both checkers, the canary) also refuses a config that sets `addresses.safe` with this field null, so a forgotten hash cannot reach stage A; forge only checks that it is recorded, `safe-creation` verifies it. `measure.py --write` keeps it |
 | Pauser | `addresses.pauser` | a separate key; can only pause; not a Safe owner (the gate refuses it, IA-R3b Q3) |
 | Deploy key | `addresses.deployer` | not the hot EOA; signs stages A and B only |
-| Hot keys | `addresses.hotKeys` (a list; committed empty) | every EOA that signs operationally: the canary trader, keeper or crank keys, desk ops. M fills it with the deploy addresses. None may be a Safe owner, null, or the Safe (the gate and the checker refuse; IA-R3c 3). The gate and the checker check `hotKeys` ∪ {`canaryTrader`, `keeper`} (each when non-null), so those two need not be listed; listing them too is harmless (IA-R3d 1). `measure.py --write` keeps it |
+| Hot keys | `addresses.hotKeys` (a list; committed empty) | every EOA that signs operationally: the canary trader, keeper or crank keys, desk ops. ~~M fills it with the deploy addresses.~~ **Corrected 2026-10-21 (run A7):** **a Potato input** (runbook §1 row 13, "Other hot keys"; empty is allowed). None may be a Safe owner, null, or the Safe (the gate and the checker refuse; IA-R3c 3). The gate and the checker check `hotKeys` ∪ {`canaryTrader`, `keeper`} (each when non-null), so those two need not be listed; listing them too is harmless (IA-R3d 1). `measure.py --write` keeps it |
 | Buyback / team wallets | `addresses.buybackWallet`, `teamWallet` | FeeRouter constructor + bundle 1 |
 | ~~Lock vault~~ | ~~`addresses.lockVault`~~ | ~~Redbullish's, deployed and verified first (§10 step 3.4, DEC-4); must have code~~ **v2.30 (V5): removed.** The vesting vault is deployed in stage A with the line (spec v2.30 §10 step 3 item 4); the key is refused (`V5.md` §2.3) |
 | Re-measured values (P7) | `tools/deploy-config/measure.py --block <head> --no-head --write`, approved by M (`--config <path>` for a file other than the mainnet config, IA-R3d 2) | v2.18 §0.10 |
 | Basket funding | the Safe holds bundle 2's unit amounts | §3.3 |
 | Signer set (3, threshold 2) | `line.identitySigners.signers` (3 addresses, ascending); the Safe calls `IdentityClaims.setSignerSet` with them **before** the checker, which requires them (§5.3 steps 9-10) | v2.14, IA3-006 |
-| A funded deploy key | ~41.1M gas of USDC (Arc gas) for 25 transactions | §6 |
+| A funded deploy key | ~~about 41.1M gas of USDC (Arc gas) for 25 transactions~~ **Corrected 2026-10-21 (run A7):** **~50M gas of USDC** (Arc gas): the final line measured **43,619,380 gas for 26 transactions** (stage A 17, 38,232,544; stage B 9, 5,386,836; runs A6 and A6b, runbook §9), plus a 15% margin (runbook §1 row 5) | §6 (R17's figures) |
 | Canary trader | `addresses.canaryTrader`: a team wallet M names (not the Safe, checked; not the deploy key). Null refuses at the canary (its scripts and `bundle --rpc-url`), not at the deploy stages. Non-null, it is a hot key: the gate and the checker refuse it as a Safe owner (IA-R3d 1) | v2.22 R17c Q5, IA-R3d |
 | Keeper | `addresses.keeper`: the production keeper wallet, so the canary proves its real path (not the Safe, checked). Same null rule; same hot-key rule (IA-R3d 1) | v2.22 R17c Q5, IA-R3d |
 | Canary funding | the treasury → the Safe: each canary seed (1 cent of each quote; the baskets' constituents for theirs) plus the trader's buys, which the Safe sends on in its canary-fund Safe transaction (~$2,940: 8 × $50 per launch at the live price + 5%, a basket's as constituents) | v2.21 R18 Q3, v2.22 R17c Q5 |
@@ -288,7 +291,8 @@ replaces IA-R3b's "`forge clean` before every build", which cost about 2 hours o
 6. **Bundle 1:**
    - the Safe loads `portal9-safe-bundle-configure.json` in the Transaction Builder (its checksum validates);
    - the signers check it against `portal9-safe-bundle-configure.md`;
-   - execute: 27 transactions in one batch, ~2.8M gas. `pause()` comes first.
+   - execute: ~~27 transactions~~ **31 calls** in one batch (corrected 2026-10-21, run A7: 31 since Tooling D1 I2, as
+     the generated `portal9-safe-bundle-configure.md` says), ~2.8M gas. `pause()` comes first.
 7. **Fund the Safe** for bundle 2: 1.0 USDC, 0.444217 EURC, 31.10 ARGUS (from the treasury, v2.20 Q6; each test transfer returns to the Safe).
 8. **Bundle 2:** `portal9-safe-bundle-baskets.json`, 6 transactions, ~3.1M gas.
 9. **Signer set:** the Safe calls `IdentityClaims.setSignerSet(<line.identitySigners.signers>, 2)` (3 signers,
@@ -460,7 +464,7 @@ hand, in the Transaction Builder or the Safe UI's contract interaction, **always
 | **Total, stages A+B (execution)** | **37,677,782** |
 | + intrinsic (25 × 21,000 + calldata, estimated from init-code sizes) | ~3,451,000 |
 | **≈ total** | **~41.1M** (the largest single transaction, PartsFactory, ~4.9M ≪ the 30M block) |
-| Bundle 1 (27 Safe transactions, execution) | 2,008,555 |
+| Bundle 1 (27 Safe transactions, execution; R17. **Corrected 2026-10-21 (run A7):** 31 calls since Tooling D1 I2, its gas not re-measured here) | 2,008,555 |
 | Bundle 2 (6, execution) | 2,934,858 |
 | Launch, one per quote: USDC / EURC / cirBTC / WETH / ARGUS | 10,603,436 / 10,605,583 / 10,633,035 / 10,619,224 / 10,606,907 |
 | Launch, baskets: USDC/EURC / USDC/ARGUS | 10,626,215 / 10,623,421 (all ≤ 12M, §9.2) |
