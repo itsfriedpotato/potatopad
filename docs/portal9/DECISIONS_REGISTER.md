@@ -1787,6 +1787,10 @@ Paths are `[SITE]` at `306a0c6b` unless marked. `PR144k:N` is the site PR body (
 - **(am) Update.** dRPC is retired (M, 2026-10-16; DR-OPS-41): the second endpoint is never `rpc.drpc.mainnet.arc.io`;
   under the official-endpoints rule it is `rpc.mainnet.arc.io` or the pinned paid node, whichever the primary is not
   (site spec AF-118, run C5).
+- **(am-6) Update (run A8, 2026-10-21; site run C7, `a55e0c02`, P9 audit final AF-158).** With the paid node as the
+  index primary, the second endpoint is **`rpc.mainnet.arc.io`** (the allowlisted endpoint the primary is not; #144
+  refuses one equal to the primary), set as #144's own `PORTAL9_INDEX_CONFIRM_RPC_URL` (site spec §5, run C7
+  `60d05ad3`). Run C5's reading "the DR-S-02 second endpoint is the paid node" is withdrawn in the site spec.
 
 #### DR-S-03 · Q3: the events API stays public, with caps
 **M** · CFG · ★
