@@ -13,7 +13,9 @@ open or waiting have owners (§4.11); the audit tag is `portal9-audit-2026-10-19
 (am-5))** corrected the hand-off documents' stale lines and gave the mutation runner its skip-fork mode (§4.12); no
 `src/` or `script/` change, so the tag still matches the line's code. **Run A8 (2026-10-21, session (am-6))** reconciled
 keeper run B8 (`09850bac`) and site run C7 (`f7618e8d`) (§4.13, AF-145…AF-164), cleared run A7's leftovers, and made
-the hand-off tag `portal9-audit-2026-10-21`; again no `src/` or `script/` change.
+the hand-off tag `portal9-audit-2026-10-21`; again no `src/` or `script/` change. **Run A9 (2026-10-21, session
+(am-7))** reconciled keeper run B9 (`379218e2`; AF-160, AF-162, AF-164 DONE; its residuals AF-169…AF-172) (§4.14) and
+re-made the hand-off tag on its tip; again no `src/` or `script/` change.
 
 ## Contents
 
@@ -28,6 +30,7 @@ the hand-off tag `portal9-audit-2026-10-21`; again no `src/` or `script/` change
   - [4.11 Run A6: the final statuses and the residuals (2026-10-19)](#411-run-a6-the-final-statuses-and-the-residuals-2026-10-19)
   - [4.12 Run A7: stale documents and the mutation runner's fork skip (2026-10-21)](#412-run-a7-stale-documents-and-the-mutation-runners-fork-skip-2026-10-21)
   - [4.13 Run A8: keeper run B8, site run C7 and the hand-off tag (2026-10-21)](#413-run-a8-keeper-run-b8-site-run-c7-and-the-hand-off-tag-2026-10-21)
+  - [4.14 Run A9: keeper run B9 and the re-made hand-off tag (2026-10-21)](#414-run-a9-keeper-run-b9-and-the-re-made-hand-off-tag-2026-10-21)
 - [5. The builder defaults and the dev team's open items: decisions](#5-the-builder-defaults-and-the-dev-teams-open-items-decisions)
 - [6. Test results and the external audit](#6-test-results-and-the-external-audit)
 - [7. How a code run uses this file](#7-how-a-code-run-uses-this-file)
@@ -131,6 +134,9 @@ hand-off.
   - Since run B8 (`09850bac`, §4.13): `handoff-check` checks the holder only with `holderFile`, every URL in a log
     line is reduced to scheme and host (AF-129), keystores compared by realpath, the identity rollback and the P8
     settling state fixed, compose gives each role only its own secrets, and every config file has a checked example.
+  - Since run B9 (`379218e2`, §4.14): every `handoff-check` refusal is named (`<Name>: <reason>`, AF-160), the identity
+    rollback recomputes a claim's severity and re-keys a holding burst (AF-162), and `docs/RAILWAY.md` names the
+    ledger's systemd unit (AF-164).
 
   (AF-20…AF-29, AF-24b, AF-24c, AF-26b, AF-26c; run B3's residuals: AF-28b; `R3`: AF-113…AF-116)
 - **Site spec.**
@@ -543,7 +549,7 @@ table):
 | AF-47 | INPUT | Andrew | `R2`'s eight review tests, the evidence files R2-1…R2-6, the run logs and the Slither report |
 | AF-48 | WAITING | M (manages the external audit) | The external audit verifies or reopens the 64 round-2 and re-audit findings, reviews `618640bb` and the round-3 `src/` changes (AF-100…AF-103, AF-120…AF-122) |
 | AF-96 | INPUT | Potato | Who holds the Portal 1–7 treasury key and each Portal 8 Safe owner key (§4.8 #2) |
-| AF-123, AF-125…AF-135 | OPEN or WAITING | below | The residuals of runs A5c, B7, C6 and A6 (AF-124 and AF-137 are DONE in run A6, AF-136 in run A6b; AF-123 DONE in part in run A7, its full run WAITING; **AF-129 DONE by keeper run B8, reconciled in run A8**). Run A8's list of every row not final, with the B8 residuals AF-160…AF-164: §4.13 |
+| AF-123, AF-125…AF-135 | OPEN or WAITING | below | The residuals of runs A5c, B7, C6 and A6 (AF-124 and AF-137 are DONE in run A6, AF-136 in run A6b; AF-123 DONE in part in run A7, its full run WAITING; **AF-129 DONE by keeper run B8, reconciled in run A8**). Run A8's list of every row not final, with the B8 residuals AF-160…AF-164: §4.13; **run A9's (21 rows; AF-160, AF-162, AF-164 DONE by keeper run B9, the B9 residuals AF-169…AF-172) and the counts after it: §4.14** |
 
 **The residuals (new rows).** From the last three runs' found-not-fixed lists (contracts run A5c, session (am-2);
 keeper run B7, `keeper/HANDOFF.md` "Run B7", "Found, not fixed"; site run C6, `SESSION_LOG_SITE.md` (s13), site spec
@@ -636,11 +642,11 @@ a record of the finding, left as written: no row. None needs a `src/` change. Ru
 
 | ID | Residual | Source | Status | Owner |
 |---|---|---|---|---|
-| AF-160 | **`handoff-check`'s other refusals that are plain `Error`s** (`first host run must use KEEPER_SEND=0`, `API token file is too short`, `invalid send control file`, …) still print as `handoff check failed: Error`; their messages name no path and could become `OperatorConfigError` (the CI job relies on the SEND=1 refusal naming no cause) | B8 found #1 | OPEN | M (keeper) |
+| AF-160 | **`handoff-check`'s other refusals that are plain `Error`s** (`first host run must use KEEPER_SEND=0`, `API token file is too short`, `invalid send control file`, …) still print as `handoff check failed: Error`; their messages name no path and could become `OperatorConfigError` (the CI job relies on the SEND=1 refusal naming no cause) | B8 found #1 | ~~OPEN~~ **DONE (`1943a957`, keeper run B9; run A9, §4.14)** | M (keeper) |
 | AF-161 | **`file:` URLs are kept**, in log lines and now in stored alert payloads too (run B7 had reduced them there): a stack frame's module path, with no host and no key | B8 found #3 | OPEN (accepted as is by the dev team; M may veto) | M |
-| AF-162 | **A per-claim alert raised critical because of a burst stays critical** after its burst is gone (only its payload changes); the burst alert's key keeps its first `firstTs` | B8 found #4 (B5 #1) | OPEN | M |
+| AF-162 | **A per-claim alert raised critical because of a burst stays critical** after its burst is gone (only its payload changes); the burst alert's key keeps its first `firstTs` | B8 found #4 (B5 #1) | ~~OPEN~~ **DONE (`125b7153`, keeper run B9; run A9, §4.14)** | M |
 | AF-163 | **`holders.json.example`'s start blocks are `0`** (placeholders: each must cover its portal's tracker history), and `--post-deploy` needs at least one keeper wallet, so the example's empty `wallets[]` passes the full mode and `--pre-deploy` only | B8 found #5 | OPEN (deploy-day values) | Potato |
-| AF-164 | **`docs/RAILWAY.md`'s systemd sentence names `argus-keeper@holder` but not `argus-keeper@ledger`** | B8 found #6 | OPEN | M (keeper docs) |
+| AF-164 | **`docs/RAILWAY.md`'s systemd sentence names `argus-keeper@holder` but not `argus-keeper@ledger`** | B8 found #6 | ~~OPEN~~ **DONE (`aa623940`, keeper run B9; run A9, §4.14)** | M (keeper docs) |
 
 **Run A8's own items** (M's run-A8 brief, item 2: run A7's leftovers):
 
@@ -652,6 +658,7 @@ a record of the finding, left as written: no row. None needs a `src/` change. Ru
 | AF-168 | **Bundle 1's gas measured:** 2,524,016 for its 31 calls (run A6's committed rehearsal log, the Safe transaction at nonce 1; bundle 2 2,884,576), not R17's 2,008,555 for 27 (run A7's found #5) | the runbook (step 6, §9 (A6)), the deploy-scripts report (§1, §5.3, §6) | **DONE (`36aca614`)** |
 
 **Every row that is not final after run A8** (not DONE, CLOSED, RULED or CONFIRMED), with its owner: 22 rows.
+(Superseded by run A9's list, §4.14: AF-160, AF-162 and AF-164 are DONE since keeper run B9.)
 
 | Row | Status | Owner |
 |---|---|---|
@@ -682,7 +689,7 @@ By owner: M 11 (AF-28, AF-46, AF-48, AF-125, AF-127, AF-128, AF-131, AF-160, AF-
 AF-96, AF-126, AF-132, AF-133, AF-134, AF-135, AF-163), Andrew 3 (AF-47, AF-123, AF-130). WAITING or INPUT (for the
 tag's message): AF-01, AF-28, AF-46, AF-47, AF-48, AF-96, AF-123, AF-130.
 
-**Every row's status after run A8** (AF-01…AF-168: 147 rows, counted as in §4.11; AF-145…AF-168 are this section's):
+**Every row's status after run A8** (AF-01…AF-168: 147 rows, counted as in §4.11; AF-145…AF-168 are this section's; superseded by run A9's count, §4.14):
 
 | Status | Count | Since run A6's count (§4.11, AF-01…AF-122) |
 |---|---|---|
@@ -692,6 +699,79 @@ tag's message): AF-01, AF-28, AF-46, AF-47, AF-48, AF-96, AF-123, AF-130.
 | **INPUT** | 2 | unchanged (AF-47, AF-96) |
 | **WAITING** | 2 | AF-48, + AF-130 |
 | **OPEN** | 14 | AF-125…AF-128, AF-131…AF-135, AF-160…AF-164 |
+
+### 4.14 Run A9: keeper run B9 and the re-made hand-off tag (2026-10-21)
+
+**Run A9** (`portal9/audit-final-1`, session (am-7); M's run-A9 brief, 2026-10-21) records keeper run B9 and re-makes
+the hand-off tag `portal9-audit-2026-10-21` on this branch's new tip. **No `src/` or `script/` change** (`git diff
+3fe7f7b7 HEAD -- contracts-portal9/src contracts-portal9/script` empty), so the bytecode and every predicted address are
+unchanged. No RPC was used. The keeper was read from its worktree, read only (`git -C`), at its head
+`portal9/audit-final-1-keeper` **`379218e2`** (run B9, `keeper/HANDOFF.md` "Run B9 (2026-10-21)"; the 4 commits after
+`09850bac`: `1943a957`, `125b7153`, `aa623940`, `379218e2`, each an ancestor of the head, none missing). The site is
+still at **`f7618e8d`** (run C7; no commit since run A8).
+
+**Keeper run B9** (from `09850bac`; keeper only, no RPC, Node 24.21.0; the record `379218e2`). Its checks: `npm run
+typecheck` clean, `npm test` 749 tests, 748 pass, 0 fail, 1 skipped (run A9's re-run: §6); `deploy/image-test.sh` not
+run (no Docker, AF-130). It closes three of run B8's residuals (§4.13):
+
+| Row | B9 item | Change | Status |
+|---|---|---|---|
+| AF-160 | 1 | Every plain `Error` `handoff-check` could surface is a named `OperatorConfigError` subclass (`UsageError`, `WrongChainError`, `SendNotOffError`, `MissingSettingError`, `HostFileError`, `OperationsFileError`, `ApiTokenTooShortError`, `SendControlFileError`, `LedgerPolicyError`, `KeeperConfigError`), printed `handoff check failed: <Name>: <reason>; inspect host config locally`; each reason names the setting, never a path, URL or secret. CI job `image` expects the SEND=1 run's `SendNotOffError: first host run must use KEEPER_SEND=0: KEEPER_SEND is 1` line | **DONE (`1943a957`, `portal9/audit-final-1-keeper`)** |
+| AF-162 | 2 | Identity rollback: a surviving claim alert whose burst named an orphaned claim has its burst **and severity** recomputed (`claimSeverity`: `critical` while in a burst, else its own); a burst that still holds is re-keyed to `p9:identity-burst:<earliest surviving claim's time>` (payload `firstTs` too), one that no longer holds resolves | **DONE (`125b7153`)** |
+| AF-164 | 3 | `docs/RAILWAY.md`: systemd starts `argus-keeper@holder` (`holderFile`) and `argus-keeper@ledger` (`ledgerFile`); the opening and isolation paragraphs name the ledger child, its environment and its `keeper-ledger` heartbeat | **DONE (`aa623940`)**; the record `379218e2` |
+
+**Run B9's found-not-fixed items** (`keeper/HANDOFF.md` "Run B9", "Found, not fixed"; B9's #2 is two items here, #2
+and #3). B9's own #4 (run B8's #2, #3, #5, #7 stand as recorded: AF-130, AF-161, AF-163, no row) adds no row. None
+needs a `src/` change.
+
+| ID | Residual | Source | Status | Owner |
+|---|---|---|---|---|
+| AF-169 | **Historical evidence keeps the bare line** `handoff check failed: Error` (`keeper/HANDOFF.md` §C's `handoff-check` row, `docs/HANDOFF_COMMANDS_2026-10-06h.md`): records of what ran then, left as written | B9 found #1 | **CLOSED** (kept as a record) | — |
+| AF-170 | **A burst alert keeps its old key when another alert row already holds the new one** (`p9:identity-burst:<earliest surviving claim's time>`); its payload `firstTs` is updated | B9 found #2 (first part) | OPEN (accepted) | M |
+| AF-171 | **No new webhook message when a claim alert drops from `critical`**: by design, the webhook re-sends on escalation only; the lower severity shows in the alert row and `/status` | B9 found #2 (second part) | OPEN (accepted, by design) | M |
+| AF-172 | **`KeeperConfigError` prints a YAML parse error's position, not its content** (the `yaml` library's first line, as the loader records it); the refusals already `OperatorConfigError` keep that name | B9 found #3 | **CLOSED** (as intended: no file content in a refusal) | — |
+
+**Every row that is not final after run A9** (not DONE, CLOSED, RULED or CONFIRMED), with its owner: 21 rows (run A8's
+22, less AF-160, AF-162, AF-164, plus AF-170, AF-171).
+
+| Row | Status | Owner |
+|---|---|---|
+| AF-01 | DONE in part · INPUT | Potato (the three independent signing services' addresses, §4.8 #1) |
+| AF-28 | DONE in part · INPUT | M (one green hosted keeper run; billing, AF-46's runner) |
+| AF-46 | DONE in part · INPUT | M (the runner for the hosted contract jobs) |
+| AF-47 | INPUT | Andrew (`R2`'s tests, evidence files, logs, Slither report) |
+| AF-48 | WAITING | M (manages the external audit) |
+| AF-96 | INPUT | Potato (the treasury key holders, §4.8 #2) |
+| AF-123 | DONE in part · WAITING | Andrew's round 4 (the full portal list with `ARC_RPC_URL`) |
+| AF-125 | OPEN (a standing rule until deploy) | M |
+| AF-126 | OPEN | Potato (the Safe, §4.8 #3; then the production predictions) |
+| AF-127 | OPEN | M |
+| AF-128 | OPEN (only if the bond refresh is switched on) | M |
+| AF-130 | WAITING | Andrew's round 4, or the CI `image` job once hosted CI runs (AF-28) |
+| AF-131 | OPEN (accepted as is; M may veto) | M |
+| AF-132 | OPEN (at the merge) | Potato |
+| AF-133 | OPEN | Potato |
+| AF-134 | OPEN (the port implements the fallback) | Potato |
+| AF-135 | OPEN | Potato (M for disclosures) |
+| AF-161 | OPEN (accepted as is; M may veto) | M |
+| AF-163 | OPEN (deploy-day values) | Potato |
+| AF-170 | OPEN (accepted) | M |
+| AF-171 | OPEN (accepted, by design) | M |
+
+By owner: M 10 (AF-28, AF-46, AF-48, AF-125, AF-127, AF-128, AF-131, AF-161, AF-170, AF-171), Potato 8 (AF-01, AF-96,
+AF-126, AF-132, AF-133, AF-134, AF-135, AF-163), Andrew 3 (AF-47, AF-123, AF-130). WAITING or INPUT (for the tag's
+message): AF-01, AF-28, AF-46, AF-47, AF-48, AF-96, AF-123, AF-130 (unchanged).
+
+**Every row's status after run A9** (AF-01…AF-172: 151 rows, counted as in §4.11):
+
+| Status | Count | Since run A8's count (§4.13) |
+|---|---|---|
+| **DONE** | 125 | 122, + AF-160, AF-162, AF-164 |
+| **CLOSED** | 5 | 3, + AF-169, AF-172 |
+| **DONE in part** | 4 | unchanged (AF-01, AF-28, AF-46, AF-123) |
+| **INPUT** | 2 | unchanged (AF-47, AF-96) |
+| **WAITING** | 2 | unchanged (AF-48, AF-130) |
+| **OPEN** | 13 | 14, − AF-160, AF-162, AF-164, + AF-170, AF-171 |
 
 ---
 
