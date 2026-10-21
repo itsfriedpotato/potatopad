@@ -806,7 +806,8 @@ node -e 'const h=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
 Expect `telegram ok` and the message in the chat. Verified offline against a local fake Telegram (§C).
 
 **1.6 Required checks.** `.github/workflows/keeper.yml` has two jobs, **`test`** and **`image`** (workflow `keeper`, every
-PR into `arc-chain`, no paths filter, so they are safe to require). Make both required status checks on `arc-chain`
+PR into `arc-chain` or a `portal9/**` branch (the latter since run B8, `33054a3e`), no paths filter, so they are safe
+to require). Make both required status checks on `arc-chain`
 branch protection, and enable Railway's "wait for CI" option on the service if Potato deploys from GitHub (Railway
 setting, unverified here). **Neither job has ever run:** on PR #142 head `c5adaba8` every check failed in 2–4 s with
 "The job was not started because recent account payments have failed or your spending limit needs to be increased"
@@ -1595,7 +1596,8 @@ M's later instruction (2026-10-06) added the workflow: pull requests into `arc-c
 reasoning as `contracts-ark.yml`), Node 24.11.0 (the Docker pin), `npm ci`, typecheck, `npm test`, `npm run test:a6`,
 anvil from foundry v1.7.1, actions pinned by commit SHA. On a runner `test/ledger.test.ts`'s real-snapshot test is
 **skipped** (the snapshot lives outside the repository). It has not yet run on GitHub. A push needs a token with the
-`workflow` scope. The historical proposal follows.
+`workflow` scope. *Note (run B10, 2026-10-21): since run B8 (`33054a3e`, AF-152) the workflow also runs on pull
+requests into `portal9/**` branches, as `portal9.yml` does (1.6).* The historical proposal follows.
 
 **The cost to know first.** `contracts-ark.yml` runs on **every** pull request by design. Its comment says a path
 filter on a required check is a hole. So every keeper PR also pays for the forge lane. The proposal below does not
