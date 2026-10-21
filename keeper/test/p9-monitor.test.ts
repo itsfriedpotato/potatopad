@@ -492,3 +492,72 @@ test('AF-86 (AF-34): a reorg orphaning burst claims recomputes the burst alert: 
         f.store.close();
     }
 });
+
+// Run B9 item 2 (AF-162): an identity rollback recomputes each surviving claim's severity and the burst alert's key.
+test('Run B9 item 2 (AF-162): a rollback returns claims no longer in a burst to their own severity and re-keys a burst that holds to its earliest surviving claim', async () => {
+    const T0 = 1_000_000n, claimed = event('IdentityClaims', 'Claimed');
+    // Head blocks 25-27 (identities 3-5) are scanned first and form the burst, keyed at block 25's time. The history
+    // backfill then adds the older blocks 11 and 12 (identities 1, 2) and, with `extra`, 13 (identity 6): each is
+    // raised critical with the burst it joins, and the burst alert keeps its first key.
+    const at: Record<string, bigint> = { '11': T0, '12': T0 + 100n, '13': T0 + 150n, '25': T0 + 200n, '26': T0 + 300n, '27': T0 + 400n };
+    const scan = async (extra: boolean) => {
+        const f = fixture();
+        f.module.header = async (b: bigint) => ({ hash: H, timestamp: toHex(at[String(b)] ?? T0 + b * 600n) });
+        const blocks: [bigint, bigint][] = [[11n, 1n], [12n, 2n], ...(extra ? [[13n, 6n] as [bigint, bigint]] : []), [25n, 3n], [26n, 4n], [27n, 5n]];
+        const logs = blocks.map(([b, subject]) => log(claimed, { provider: H, subject, recipient: a(0x60 + Number(b)), token: launch.token, quote: launch.quote, amount: 1n }, a(20), b, b));
+        f.reader.rpc.request = async <T>(_method: string, params?: unknown[]) => {
+            const q = params![0] as { fromBlock: string; toBlock: string };
+            return logs.filter(l => BigInt(l.blockNumber!) >= BigInt(q.fromBlock) && BigInt(l.blockNumber!) <= BigInt(q.toBlock)) as T;
+        };
+        await f.monitor.identity(30n, 10_000);
+        return f;
+    };
+    const id = (b: bigint) => `${TX}:${toHex(b)}`;
+    const rows = (f: ReturnType<typeof fixture>) => f.store.db.all<{ key: string; severity: string; state: string; payload: string }>("SELECT key,severity,state,payload FROM alerts WHERE key LIKE 'p9:identity%' ORDER BY key")
+        .map(r => ({ ...r, payload: JSON.parse(r.payload) }));
+    const claim = (f: ReturnType<typeof fixture>, b: bigint) => rows(f).find(r => r.key === `p9:identity:${id(b)}`)!;
+    const reorg = async (f: ReturnType<typeof fixture>, cut: bigint) => {
+        f.store.db.run('INSERT INTO p9_monitor_checkpoints(stream,block,hash) VALUES(?,?,?)', 'identity:history', Number(cut), H.toLowerCase());
+        f.module.header = async (b: bigint) => ({ hash: b <= cut ? H : TX, timestamp: toHex(at[String(b)] ?? T0 + b * 600n) });
+        await f.monitor.recover('identity:history', f.monitor.cursor('identity:history')!, 50_000);
+    };
+    const firstKey = `p9:identity-burst:${T0 + 200n}`;
+    {   // Below the threshold: blocks 25-27 orphaned leave identities 1 and 2.
+        const f = await scan(false);
+        assert.deepEqual([11n, 12n, 25n, 26n, 27n].map(b => claim(f, b).severity), ['critical', 'critical', 'warn', 'warn', 'critical']);
+        assert.deepEqual(rows(f).filter(r => r.key.startsWith('p9:identity-burst:')).map(r => r.key), [firstKey]);
+        await reorg(f, 24n);
+        for (const b of [11n, 12n]) {
+            const c = claim(f, b);
+            assert.equal(c.severity, 'warn', `claim ${b}: its own severity (a fresh recipient), no longer critical`);
+            assert.equal(c.payload.burst.orphanedAt, 50_000);
+            assert.equal(c.payload.orphanedAt, undefined, 'the claim itself stands');
+        }
+        const bursts = rows(f).filter(r => r.key.startsWith('p9:identity-burst:'));
+        assert.deepEqual(bursts.map(r => [r.key, r.state, r.payload.orphanedAt]), [[firstKey, 'resolved', 50_000]], 'the burst alert resolves');
+        f.store.close();
+    }
+    {   // Still a burst: blocks 25-27 orphaned leave identities 1, 2 and 6, from block 11's time.
+        const f = await scan(true);
+        await reorg(f, 24n);
+        const newKey = `p9:identity-burst:${T0}`;
+        const bursts = rows(f).filter(r => r.key.startsWith('p9:identity-burst:'));
+        assert.deepEqual(bursts.map(r => [r.key, r.state, r.severity]), [[newKey, 'firing', 'critical']], 'the burst holds, re-keyed to its earliest surviving claim');
+        assert.deepEqual([bursts[0]!.payload.firstTs, bursts[0]!.payload.identities, bursts[0]!.payload.orphanedAt], [Number(T0), 3, undefined]);
+        assert.deepEqual([...bursts[0]!.payload.claims].sort(), [11n, 12n, 13n].map(id).sort());
+        for (const b of [11n, 12n, 13n]) {
+            const c = claim(f, b);
+            assert.equal(c.severity, 'critical', `claim ${b} is still in the burst`);
+            assert.deepEqual([c.payload.burst.alert, c.payload.burst.firstTs, c.payload.burst.orphanedAt], [newKey, Number(T0), undefined]);
+        }
+        f.store.close();
+    }
+    {   // No rollback of a claim (the reorg is above every claim): nothing changes.
+        const f = await scan(true);
+        const before = rows(f);
+        await reorg(f, 28n);
+        assert.deepEqual(rows(f), before);
+        assert.ok(before.some(r => r.key === firstKey) && before.filter(r => r.severity === 'critical').length >= 4);
+        f.store.close();
+    }
+});

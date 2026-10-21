@@ -126,6 +126,9 @@ export function identityBurst(rows: readonly { subject: string; key: string; ts:
     }
     return best;
 }
+/** A claim alert's severity without a burst: fresh recipient, changed recipient or a large (or unpriced) amount warn. */
+const claimSeverity = (p: { freshRecipient?: unknown; recipientChanged?: unknown; large?: unknown }): Severity =>
+    p.freshRecipient || p.recipientChanged || p.large !== false ? 'warn' : 'info';
 const newerClaim = (x: IdentityEvidence, y: IdentityEvidence) => BigInt(x.block) > BigInt(y.block) || BigInt(x.block) === BigInt(y.block) && BigInt(x.index) > BigInt(y.index);
 
 export class P9Monitor {
@@ -279,8 +282,10 @@ export class P9Monitor {
             // AF-86 (run B5): a burst alert naming an orphaned claim is recomputed from the claims that survive. Still a
             // burst: its claims and identities are those survivors'. No longer one: resolved and marked orphanedAt, as
             // the claims' alerts are. Either way the orphaned claims move to orphanedClaims; a rescan raises it again.
-            // Run B8 item 5 (B5 #1): a burst that holds takes its earliest survivor's time as firstTs (the key, the alert's
-            // identity, keeps the first one).
+            // Run B8 item 5 (B5 #1): a burst that holds takes its earliest survivor's time as firstTs. Run B9 item 2 (AF-162):
+            // its key too (`p9:identity-burst:<firstTs>`), unless another alert already holds that key; the claims'
+            // alerts follow the rename (payload.burst.alert).
+            const renamed = new Map<string, string>();
             for (const alert of db.all<{ key: string; payload: string }>("SELECT key,payload FROM alerts WHERE key LIKE 'p9:identity-burst:%'")) {
                 const payload = JSON.parse(alert.payload) as { claims?: string[]; orphanedClaims?: string[]; firstTs?: number };
                 const claims = payload.claims ?? [];
@@ -288,20 +293,38 @@ export class P9Monitor {
                 const r = survivors(claims);
                 const next = { ...payload, claims: r.left, identities: r.identities, orphanedClaims: [...(payload.orphanedClaims ?? []), ...r.gone],
                     ...(r.burst ? { firstTs: r.firstTs } : { orphanedAt: now }) };
-                if (r.burst) db.run('UPDATE alerts SET payload=? WHERE key=?', alertPayloadJson(next), alert.key);
-                else db.run("UPDATE alerts SET state='resolved',resolved_at=coalesce(resolved_at,?),payload=? WHERE key=?", now, alertPayloadJson(next), alert.key);
+                if (r.burst) {
+                    const key = `p9:identity-burst:${r.firstTs}`;
+                    const rekey = key !== alert.key && !db.get('SELECT 1 FROM alerts WHERE key=?', key);
+                    db.run('UPDATE alerts SET key=?,payload=? WHERE key=?', rekey ? key : alert.key, alertPayloadJson(next), alert.key);
+                    if (rekey) renamed.set(alert.key, key);
+                } else db.run("UPDATE alerts SET state='resolved',resolved_at=coalesce(resolved_at,?),payload=? WHERE key=?", now, alertPayloadJson(next), alert.key);
             }
             // Run B8 item 5 (B5 #1): a surviving claim's own alert carries its burst too (payload.burst); it is recomputed
             // the same way, and marked burst.orphanedAt when the survivors are no longer a burst. The claim's alert stays.
+            // Run B9 item 2 (AF-162): its burst and severity are recomputed from the fresh claims that still stand around
+            // it, as when it was raised (its recorded burst can predate claims the backfill added since): critical while it
+            // is in a burst, otherwise the claim's own severity (warn or info, as raised without a burst).
             for (const alert of db.all<{ key: string; payload: string }>("SELECT key,payload FROM alerts WHERE key LIKE 'p9:identity:0x%' AND json_extract(payload,'$.burst') IS NOT NULL")) {
-                if (orphaned.has(alert.key.slice('p9:identity:'.length))) continue;
-                const payload = JSON.parse(alert.payload) as { burst: { claims?: string[]; orphanedClaims?: string[]; firstTs?: number } };
+                const claim = alert.key.slice('p9:identity:'.length);
+                if (orphaned.has(claim)) continue;
+                const payload = JSON.parse(alert.payload) as { burst: { claims?: string[]; orphanedClaims?: string[]; firstTs?: number; identities?: number; alert?: string };
+                    freshRecipient?: boolean; recipientChanged?: boolean; large?: boolean | null };
                 const claims = payload.burst.claims ?? [];
-                if (!claims.some(c => orphaned.has(c))) continue;
-                const r = survivors(claims);
-                const burst = { ...payload.burst, claims: r.left, identities: r.identities, orphanedClaims: [...(payload.burst.orphanedClaims ?? []), ...r.gone],
-                    ...(r.burst ? { firstTs: r.firstTs } : { orphanedAt: now }) };
-                db.run('UPDATE alerts SET payload=? WHERE key=?', alertPayloadJson({ ...payload, burst }), alert.key);
+                const alertKey = payload.burst.alert !== undefined ? renamed.get(payload.burst.alert) : undefined;
+                if (!claims.some(c => orphaned.has(c))) {
+                    if (alertKey) db.run('UPDATE alerts SET payload=? WHERE key=?', alertPayloadJson({ ...payload, burst: { ...payload.burst, alert: alertKey } }), alert.key);
+                    continue;
+                }
+                const r = survivors(claims), ts = db.get<{ ts: number | null }>("SELECT json_extract(value,'$.ts') ts FROM p9_monitor_evidence WHERE grp='identity' AND key=?", claim)?.ts;
+                const held = typeof ts === 'number' ? identityBurst(db.all<{ subject: string; key: string; ts: number }>(
+                    "SELECT subject,key,json_extract(value,'$.ts') ts FROM p9_monitor_evidence WHERE grp='identity' AND json_extract(value,'$.fresh')=1 AND json_extract(value,'$.ts') BETWEEN ? AND ?",
+                    ts - IDENTITY_BURST_WINDOW_S, ts + IDENTITY_BURST_WINDOW_S), ts) : null;
+                const orphanedClaims = [...(payload.burst.orphanedClaims ?? []), ...r.gone];
+                const burst = held
+                    ? { ...payload.burst, claims: held.claims, identities: held.identities, firstTs: held.firstTs, orphanedClaims, ...(alertKey ? { alert: alertKey } : {}) }
+                    : { ...payload.burst, claims: r.left, identities: r.identities, orphanedClaims, ...(alertKey ? { alert: alertKey } : {}), orphanedAt: now };
+                db.run('UPDATE alerts SET severity=?,payload=? WHERE key=?', held ? 'critical' : claimSeverity(payload), alertPayloadJson({ ...payload, burst }), alert.key);
             }
             for (const state of db.all<{ key: string; value: string }>("SELECT key,value FROM p9_monitor_state WHERE key LIKE 'identity:0x%'")) {
                 if (BigInt((JSON.parse(state.value) as IdentityEvidence).block) <= BigInt(last)) continue;
@@ -383,7 +406,7 @@ export class P9Monitor {
                         ts - IDENTITY_BURST_WINDOW_S, ts + IDENTITY_BURST_WINDOW_S), ts) : null;
                     const burstKey = burst ? this.burstAlert(burst, now) : null;
                     // Every claim is promptly visible (through the webhook, AF-34 (b)); unknown pricing never suppresses the monitor.
-                    raiseAlert(this.store, this.log, alertKey, burst ? 'critical' : fresh || unusual || large !== false ? 'warn' : 'info',
+                    raiseAlert(this.store, this.log, alertKey, burst ? 'critical' : claimSeverity({ freshRecipient: fresh, recipientChanged: unusual, large }),
                         { ...args, amount: args.amount.toString(), subject: args.subject.toString(), large, recipientChanged: unusual, freshRecipient: fresh, block: log.blockNumber,
                           ...(burst ? { burst: { identities: burst.identities, claims: burst.claims, firstTs: burst.firstTs, windowSeconds: IDENTITY_BURST_WINDOW_S, alert: burstKey,
                               note: IDENTITY_BURST_NOTE } } : {}) }, now);
