@@ -997,9 +997,15 @@ A cold-key claim is high and **pages the webhook as critical**: it is treated as
 
 ### 3.5 DR-S-06: "every Portal 9 event" (Appendix B.5)
 
-- Builder reading, not confirmed by M: spec §8.5's "every Portal 9 event" = the contracts' own events.
+- **Decided (M, 2026-10-16; §6.2 O10).** Register DR-S-06 on `portal9/audit-final-1` (read at `3fe7f7b7`,
+  `docs/portal9/DECISIONS_REGISTER.md:1812-1822`): its update of session (al), 2026-10-16, records AF-39 and AF-94 as
+  CONFIRMED (the site indexes ERC-20 `Transfer` and PoolManager `Swap` for launch tokens and pools, DR-S-37, graded
+  **M✓B, CONFIRMED 2026-10-16**), and its update of session (al-2), 2026-10-17, records it done in this spec (`f16dec3f`; §3.5,
+  §3.2). History: the entry began as a builder reading, not confirmed by M (its grade line still reads **B**):
+  spec §8.5's "every Portal 9 event" = the contracts' own 106 events, with `Transfer` and `Swap` unindexed. M's
+  confirmation replaced that reading; it is not open.
 - **Change: index ERC-20 `Transfer` and PoolManager `Swap` for launch tokens and pools** (AF-39 and AF-94, CONFIRMED by
-  M 2026-10-16; DR-S-06 amended). The CTO payee-buy rule (R-CTO-7: a buy delivered to a payee proves the launch is not
+  M 2026-10-16; DR-S-06 amended, DR-S-37). The CTO payee-buy rule (R-CTO-7: a buy delivered to a payee proves the launch is not
   abandoned, spec v2.30 §3) needs them, and PR #144 does not index them: today the CTO monitor reads them itself
   (DR-S-23's two array filters). In the port:
   - `Transfer(address,address,uint256)` from every Portal 9 launch token (the launch's `token`, known from
@@ -1578,7 +1584,7 @@ O9, O10, O13 and O14, and added O16–O18. M's rulings of 2026-10-17 closed O17 
 | O7 | The wording of the "fixed forever" warning, and of every message in Appendix A (all draft) | Potato; M where it is a disclosure (E4) | §2.1; Appendix A |
 | ~~O8~~ | ~~**G4**: the identity signer arrangement~~ **CLOSED: three independent signing services, 2-of-3, not option A** (AF-01; `R2 J1` I4, M 2026-10-15, confirmed 2026-10-16). Still an input: the three service addresses and which is the cold key (AF-01 INPUT) | Potato (the addresses) | spec §0.22 D, C8; `POTATO_HANDOFF.md` (0.5) row 6; audit-final AF-01 |
 | O9 | Who runs the claim-monitor service itself (spec §13 ID1). ~~The three off-chain monitors (S1); who builds the cold-key rule (DR-S-29)~~ **decided (AF-34)**: the keeper's alerts are the alerting path, the claim monitor posts to the keeper's webhook, and the cold-key flag and signer-log reconciliation belong to whoever runs the three signing services (§3.3, §3.4) | owner per G9 (M) | spec §8.2; `POTATO_HANDOFF.md` (0.5) rows 12, 14; AF-34 |
-| O10 | **G9**: who "the dev team" is. ~~That covers the builder defaults DR-S-06, DR-S-27 and DR-OPS-27, which M has not reviewed~~ **Those three are decided** (M, 2026-10-16): DR-S-06 indexes Transfer and Swap (AF-94), DR-S-27's four Lows are fixed (AF-95), DR-OPS-27 takes one token per surface, five in all (AF-97; extended by M 2026-10-17, O17) | M | `POTATO_HANDOFF.md` (0.5) row 14; AF-94, AF-95, AF-97 |
+| O10 | **G9**: who "the dev team" is. ~~That covers the builder defaults DR-S-06, DR-S-27 and DR-OPS-27, which M has not reviewed~~ **Those three are decided** (M, 2026-10-16): DR-S-06 indexes Transfer and Swap (AF-94; §3.5), DR-S-27's four Lows are fixed (AF-95), DR-OPS-27 takes one token per surface, five in all (AF-97; extended by M 2026-10-17, O17) | M | `POTATO_HANDOFF.md` (0.5) row 14; AF-94, AF-95, AF-97; register DR-S-06 (its 2026-10-16 and 2026-10-17 updates), DR-S-37, on `portal9/audit-final-1` at `3fe7f7b7` |
 | O11 | The CTO monitor (deferred; M's three questions: the inactivity window, who sends the 3-day notice, IDENTITY launches; D1 has since made IDENTITY launches ineligible) | M | DR-S-22, DR-S-23 |
 | O12 | **G8 / SITE-3**: are the `argus-keeper` writes on? Deploying #144's `railway.json` changes every service that uses it | Potato | `POTATO_HANDOFF.md` (0.5) row 9; DR-OPS-31 |
 | O13 | DR-S-02's second endpoint (recommended in production; on the allowlist, so the pinned paid node now that dRPC is retired, §5 "Endpoints", AF-32, AF-118); DR-OPS-29's staging probe (not run) | Potato | DR-S-02, DR-OPS-29 |
