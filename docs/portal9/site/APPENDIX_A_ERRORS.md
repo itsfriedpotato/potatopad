@@ -9,10 +9,14 @@ unchanged; A.1 gains `ContractLauncherWithoutWallet()` (AF-101) and drops nothin
 (never listed here) is gone from the build (AF-100); the Zap now raises `SafeCastOverflowedUintToInt` (AF-103).
 
 **How to read it.**
-- **Selector** = the first 4 bytes of the revert data: the keccak of the canonical signature. Computed 2026-10-13 with
-  viem from the vendored ABIs at `origin/portal9/keeper-followup` (`keeper/abi/p9/`; LaunchMath's error from its source
-  at `59143672`, it is not vendored); a hash, nothing built. **`keeper/abi/p9/PINS.json` pins functions and events only,
-  no errors: the site pins these itself, computed from the ABIs, never typed by hand.** The spec's own figures agree
+- **Selector** = the first 4 bytes of the revert data: the keccak of the canonical signature. Every value below is
+  computed from the ABIs of the build of the deployed contracts commit (today `portal9/audit-final-1` at `3fe7f7b7`,
+  whose `contracts-portal9/src/` is `45f3f996`'s; `contracts-portal9/out`, `cast sig`, `recompute-selectors-c6.py`,
+  re-run in run C7), never from the set vendored at `e8faa2af`, which predates run A5 (main file §5). History: first
+  computed 2026-10-13 with viem from that vendored set (LaunchMath's error from its source at `59143672`); re-checked
+  in run C6 against the build, unchanged. **`keeper/abi/p9/PINS.json` pins functions and events only, no errors (at
+  `e8faa2af` and at keeper run B7's `d0c40dff`, the re-vendoring at `45f3f996`): the site pins these itself, computed
+  from the build's ABIs, never typed by hand.** The spec's own figures agree
   where it gives them (spec v2.30 §0.22 C: `BadDevLock` `0x7c13a140`, `DevLockWithoutBuy` `0xdcefb266`).
 - **Raised by / when** is the contract condition, cited to the source. It is the only part of this table that is
   normative.
@@ -75,7 +79,7 @@ The lock's beneficiary cannot be changed; the release can be tried again later."
 | `IdentityLaunchNotTakeoverEligible(address token)` | **`0x6500431a`** (was given as `0xda817e19`, the no-argument form's selector; corrected 2026-10-13, R2-S-2) | `TakeoverDesk.applyForTakeover` when `CreatorRegistry.identityKeyOf(token) != 0` (`src/ArgusV6TakeoverDesk.sol:161-166`; spec §0.21 item 1g, R-CTO-3) | Hide "apply for takeover" (main file §1.6, §2.5). If it is still hit (a race with a reassign), message (draft, OPEN: Potato): "Launches paid to a social identity cannot be taken over." |
 | `DuplicateWiredAddress(address)` | `0x65f93275` | Portal `wire` only (Delta D1 I8a) | Decode only (the index's `Wired` checks); never user-facing |
 
-Every other error PR #144 decodes is taken again from the contracts build (main file §5; since run C6 the vendored set
-at `e8faa2af` predates the Portal's ABI); this appendix does not re-verify them. **Removed (run C6):**
+Every other error PR #144 decodes is taken again from the contracts build (main file §5: the build of the deployed commit;
+the set vendored at `e8faa2af` predates the Portal's ABI); this appendix does not re-verify them. **Removed (run C6):**
 `BundleCrossedTheBond()` (AF-100, J10) is in no ABI of the build at `45f3f996`; the opening buy may cross the bond, so
 the decoder drops it and no message names it.

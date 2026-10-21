@@ -45,9 +45,11 @@
   the lane-removal and dev-lock changes as a spec. **The G5 ruling is recorded** in the PRD v2.30 on
   `portal9/vesting-vault` (table A row G5, line 745, and §0.22, line 833; since `7a047eeb`). It is not at this
   branch's base `dfbe2b19`, which predates it (R2-S-11).
-- **What it is not.** It is not code, an ABI or an address list. The ABIs are the ones vendored at `e8faa2af`
-  (`keeper/abi/p9/` on `portal9/keeper-followup`; first vendored at `96fb5094`, re-vendored at `e8faa2af` on
-  2026-10-13 with every ABI byte-identical); production addresses come from the mainnet manifest (§5).
+- **What it is not.** It is not code, an ABI or an address list. Every ABI comes from the build of the contracts
+  commit that is deployed (today `portal9/audit-final-1` at `3fe7f7b7`, whose `contracts-portal9/src/` is identical
+  to `45f3f996`'s, the build this spec was synced to), never from the set vendored at `e8faa2af`, which predates run
+  A5 (§5 "The ABIs after run C6"). The keeper's vendored set is at `45f3f996` too since keeper run B7 (`d0c40dff`,
+  `keeper/abi/p9/` on `portal9/audit-final-1-keeper`). Production addresses come from the mainnet manifest (§5).
 - **Appendices.** [`APPENDIX_A_ERRORS.md`](APPENDIX_A_ERRORS.md) lists every new error with its selector and a draft
   message. [`APPENDIX_B_PR144_LOGIC.md`](APPENDIX_B_PR144_LOGIC.md) gives the PR #144 locations for §3, file by file.
 
@@ -1243,8 +1245,9 @@ on the read: a fee can be set at any time.
   `keeper/abi/p9/` on `portal9/keeper-followup` (first at `96fb5094`; re-vendored at `e8faa2af`, the R2-C-2 reserve,
   every ABI and `PINS.json` byte-identical), with `PINS.json` (486 pins: 386 function selectors and 100 event
   topics, **no errors**) and `SOURCES.json` (per-file sha256 and first-party source hashes). `59143672` has the same
-  `contracts-portal9/` as `96fb5094`; `e8faa2af`'s `src/` differs from both only in the TaxHook's reserve constant. Take them
-  from there, not from PR #144.
+  `contracts-portal9/` as `96fb5094`; `e8faa2af`'s `src/` differs from both only in the TaxHook's reserve constant. That
+  was the source until run A5; since run C6 it is not (it predates AF-121): take every ABI from the build of the
+  deployed commit, as below ("The ABIs after run C6"), and never from PR #144.
 - **Predicted addresses:** the local `.anvil` file is regenerated (`91e262cc`): at `59143672` it names `VestingVault`
   (lines 19, 40) and no `lockVault`. It was regenerated again for the 204,000 reserve (`7735dfd6` on
   `portal9/vesting-vault`: the HookFactory's predicted address moved). It serves the local rehearsal only.
@@ -1352,7 +1355,8 @@ VestingVault**, whose address is unchanged (it imports neither file). So:
 
 **Pin them.** The site must refuse to start when an ABI's selectors or topics do not match the pins in §1.4 and §1.3.
 Every §1.3 / §1.4 value matches `keeper/abi/p9/PINS.json`. **`PINS.json` pins no errors**, so Appendix A's selectors are
-pinned nowhere upstream: the site pins them itself, computed from the vendored ABIs (below), never typed by hand.
+pinned nowhere upstream: the site pins them itself, computed from the ABIs of the deployed commit's build (below),
+never typed by hand.
 PR #144's own pinning is in §3 and Appendix B.
 
 **How the selectors were computed** (audit round 2, R2-S-2; 2026-10-13). Every selector and topic in this file and in
@@ -1398,17 +1402,21 @@ supersedes `recompute-selectors.mjs` (its vendored ABIs predate AF-121, so its `
 
 **The ABIs after run C6.** The vendored set at `e8faa2af` (`keeper/abi/p9/`) predates run A5's build: its Portal ABI
 has the old `Launched` and `BundleCrossedTheBond` and lacks `ContractLauncherWithoutWallet`, and its `PINS.json` pins
-the old topic0. Take every ABI from the build of the contracts commit that is deployed (today `45f3f996`), or from a
-keeper re-vendoring of that build once the keeper's sync has made one (not checked in this run); never from
-`e8faa2af`.
+the old topic0. Take every ABI from the build of the contracts commit that is deployed (today `3fe7f7b7`, whose
+`contracts-portal9/src/` is identical to `45f3f996`'s: `git diff 45f3f996 3fe7f7b7 -- contracts-portal9/src` is
+empty), never from `e8faa2af`. **Run C7:** the keeper has re-vendored that build: keeper run B7, `d0c40dff` on
+`portal9/audit-final-1-keeper` (`keeper/abi/p9/SOURCES.json` `"commit": "45f3f996070da561dccc3e6bba324cb7a66d2c42"`; its `PINS.json` pins the
+20-word `Launched` and still no errors). It is a copy of the same build, not a second source: where the two differ,
+the build rules.
 
 ## 6. Checklist for Potato, and the OPEN items that touch the site
 
 ### 6.1 Checklist
 
 Contracts and ABIs:
-- [ ] ABIs taken from the vendored set at `e8faa2af` (`keeper/abi/p9/`) or the contracts build at the deployed commit,
-  not from PR #144 or this commit's stale `.anvil` files (§5).
+- [ ] Every ABI taken from the contracts build at the deployed commit (today `3fe7f7b7`, `src/` identical to
+  `45f3f996`'s; the keeper's copy at `d0c40dff`, run B7, is the same build), never from the set vendored at
+  `e8faa2af`, PR #144 or this commit's stale `.anvil` files (§5).
 - [ ] Selectors pinned: `launch` `0x5c093a86`, `launchWithPermit` `0x4ec8cc7f`, `previewTerms` `0x78a639da` (§1.4).
 - [ ] `Launched` topic0 `0x9ad211c1348d630e40d203775284d9a4f7fb8a8fd5afc7395c3525bbcd210c73` (20 data words,
   `launcher` last, unindexed; AF-121; was `0xbeab4017…4a4c`); vault `Locked` / `Released` / `SurplusSwept` topic0s
@@ -1431,8 +1439,8 @@ Contracts and ABIs:
   at build, any RPC URL (`NEXT_PUBLIC_ARC_RPC_URL` and `ARC_RPC_URL` included) whose host is not
   `rpc.mainnet.arc.io` or the pinned paid-node host is refused, as the keeper's AF-26b (AF-86, `P9_AUDIT_FINAL_CHANGES.md` §4.9).
 - [ ] The name is "Argus" everywhere, the staged GeckoTerminal and DefiLlama texts included (§3.8; AF-33).
-- [ ] Appendix A's error selectors pinned by the site itself, computed from the vendored ABIs (`PINS.json` has no
-  errors; §5 "How the selectors were computed").
+- [ ] Appendix A's error selectors pinned by the site itself, computed from the ABIs of the deployed commit's build,
+  never from the set vendored at `e8faa2af` (`PINS.json` has no errors; §5 "How the selectors were computed").
 
 Launch form:
 - [ ] Four-share allocation with the exact dividend rule (§1.1).
@@ -1564,7 +1572,7 @@ O9, O10, O13 and O14, and added O16–O18. M's rulings of 2026-10-17 closed O17 
 | ~~O1~~ | ~~Record the G5 ruling (the site becomes a spec for Potato). Its text is not in the repo~~ **CLOSED: recorded** in the PRD v2.30 table A row G5 (line 745) and §0.22 (line 833) on `portal9/vesting-vault` (`7a047eeb`; R2-S-11) | M (recorded) | this window's brief; `POTATO_HANDOFF.md` (0.5) row 13 |
 | O2 | The texts of SITE-30/31 and SITE-50/51/53, or a confirmation of the mapping in §3.2 / §3.3 | M | `POTATO_HANDOFF.md` (0.5) row 13 |
 | ~~O3~~ | ~~**C10**: `BOND_READ_RESERVE` and everything derived from it~~ **CLOSED: C10 ruled 2026-10-12, commit `3339d39f`** (reserve 187,000, history); **R2-C-2 ruled 2026-10-13, commit `b41aa913`**: reserve 204,000, headroom 804,000, read threshold ~542,500 (not a latch threshold: J3 restated, AF-73, §1.7), at most two hops (§0, §1.7); **DR-C-95 ruled 2026-10-13 (option D)**: reserve stays 204,000; UR one and two hops guaranteed; three or more hops and every Zap sell accepted limits; Zap sells sent with ≥ 2,300,000 gas (§0, §1.7); **Zap buys ruled 2026-10-14 (M, final)**: covered without the 20% margin, and the 2,300,000 floor applies to every Zap call, buys included (§0, §1.7) | M (ruled) | `portal9/vesting-vault` `b41aa913`; register DR-C-94 (and DR-C-90) there; DR-C-95 and the RA-C-1 measurement at `6981aef7` |
-| O4 | **C1**: ~~the regenerated ABIs and predicted addresses~~ (done: vendored at `e8faa2af` (first `96fb5094`), `.anvil` regenerated `91e262cc`, again `7735dfd6`, §5); still open: the mainnet manifest (`.line.VestingVault`, `.line.LaunchMath`, …) and M's approval of the config hash (DEPLOY-15) | the dev team, then M | spec §0.22 D, C1; `docs/portal9/V5.md` §8 |
+| O4 | **C1**: ~~the regenerated ABIs and predicted addresses~~ (done: vendored at `e8faa2af` (first `96fb5094`), superseded by the build at the deployed commit since run C6 and re-vendored at `45f3f996` by keeper run B7 (`d0c40dff`); `.anvil` regenerated `91e262cc`, again `7735dfd6`, §5); still open: the mainnet manifest (`.line.VestingVault`, `.line.LaunchMath`, …) and M's approval of the config hash (DEPLOY-15) | the dev team, then M | spec §0.22 D, C1; `docs/portal9/V5.md` §8 |
 | O5 | **C9**: ~~the disclosure text~~ (final: D-1, §4) and ~~who monitors~~ (the keeper, D-1; fixed after audit round 2, §4); still open: the placement (§4 proposes three places) and whether the site reads the live fee | M / Potato | spec §0.22 D, C9; DISCLOSURES.md D-1 on `portal9/vesting-vault` |
 | O6 | The E19 details no ruling covers: the share slider's default; date or duration input for type (a); ~~requiring a real `minTokensOut` with a dev lock~~ (ruled: AF-36, every opening buy, §2.1 item 3); ~~the method of the opening-buy quote~~ (specified: `eth_simulateV1`, §2.1 item 3; AF-86 (`P9_AUDIT_FINAL_CHANGES.md` §4.9)); whether the badge shows `lockedTotal`; the fully-released badge wording; Release on the token page for any visitor; spam-lock filtering beyond pagination | Potato (the badge items with M) | §2.1–§2.3 |
 | O7 | The wording of the "fixed forever" warning, and of every message in Appendix A (all draft) | Potato; M where it is a disclosure (E4) | §2.1; Appendix A |
