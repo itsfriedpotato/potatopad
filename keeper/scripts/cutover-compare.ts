@@ -7,7 +7,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { RpcPool } from "../src/core/rpc/pool.ts";
-import { createLogger } from "../src/core/log/index.ts";
+import { createLogger, scrub } from "../src/core/log/index.ts";
 import { ARC_MAINNET_CHAIN_ID } from "../src/core/config/index.ts";
 
 import { IncompleteError, blockAtOrAfter, classifyTx, compare, oldKeeperGas, poolChain, uptimeGaps, walletTransactions } from "../src/core/cutover/shadow.ts";
@@ -264,13 +264,21 @@ export async function cutoverCompare(argv: string[], env: NodeJS.ProcessEnv, dep
   throw Error("give a mode: shadow, acceptance, inflight or preflight (see --help)");
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url) && !helpRequested(process.argv.slice(2), HELP)) {
+/**
+ * Run B8 item 2 (B3 #4): the command line. Everything it writes, the report and the failure message, goes through
+ * scrub(), which removes every URL (and its token-bearing parts) allowedRpcUrls registered. Returns the exit code.
+ */
+export async function main(argv: string[], env: NodeJS.ProcessEnv, io: { out(s: string): void; err(s: string): void }, deps?: ShadowDeps): Promise<number> {
   try {
-    const { code, report } = await cutoverCompare(process.argv.slice(2), process.env);
-    process.stdout.write(JSON.stringify(report, null, 2) + "\n");
-    process.exitCode = code;
+    const { code, report } = await cutoverCompare(argv, env, deps);
+    io.out(scrub(JSON.stringify(report, null, 2)) + "\n");
+    return code;
   } catch (cause) {
-    process.stderr.write(`cutover-compare failed: ${cause instanceof Error ? cause.message : String(cause)}\n`);
-    process.exitCode = 1;
+    io.err(`cutover-compare failed: ${scrub(cause instanceof Error ? cause.message : String(cause))}\n`);
+    return 1;
   }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url) && !helpRequested(process.argv.slice(2), HELP)) {
+  process.exitCode = await main(process.argv.slice(2), process.env, { out: s => process.stdout.write(s), err: s => process.stderr.write(s) });
 }

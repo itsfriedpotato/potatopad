@@ -21,7 +21,7 @@ export function scriptRpcUrls(argv: readonly string[], env: NodeJS.ProcessEnv): 
 export function allowedRpcUrls(env: NodeJS.ProcessEnv): string[] {
   const urls = (env["KEEPER_RPC_URLS"] ?? "").split(/[\s,]+/).filter(Boolean);
   if (!urls.length) throw Error("KEEPER_RPC_URLS is required (https://rpc.mainnet.arc.io and the paid node; it is never printed)");
-  const paid = env["KEEPER_OPERATIONS_FILE"] ? operationsConfig(env["KEEPER_OPERATIONS_FILE"]).rpc?.paidNodeHosts ?? [] : [];
+  const paid = env["KEEPER_OPERATIONS_FILE"] ? operationsPaidHosts(env["KEEPER_OPERATIONS_FILE"]) : [];
   const problems = rpcHostProblems(urls, paid);
   // AF-86 (run B4): https only; plain http only to a loopback IP literal (a local anvil). Index and host, never the URL.
   urls.forEach((url, i) => {
@@ -33,6 +33,21 @@ export function allowedRpcUrls(env: NodeJS.ProcessEnv): string[] {
   if (problems.length) throw Error(`refused (AF-26b): ${problems.join("; ")}`);
   registerUrlSecrets(urls);
   return urls;
+}
+
+/**
+ * Run B8 item 2 (B3 #5): rpc.paidNodeHosts from the operations file. A file that cannot be read or parsed is named by
+ * its error code only (the fs error quotes the path; a JSON error can quote content); the validator's own messages are
+ * fixed text and pass through.
+ */
+function operationsPaidHosts(file: string): string[] {
+  try { return operationsConfig(file).rpc?.paidNodeHosts ?? []; }
+  catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code) throw Error(`KEEPER_OPERATIONS_FILE cannot be read (${code})`);
+    if (error instanceof SyntaxError) throw Error("KEEPER_OPERATIONS_FILE is not valid JSON");
+    throw error;
+  }
 }
 
 /** An endpoint as the scripts print it: its index and host, never the scheme-and-path form scrub() would redact whole. */
