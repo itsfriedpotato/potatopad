@@ -305,6 +305,8 @@ paths mapped to the fixture directory); all four assertions held, including the 
 2. A sending service always starts the holder (`src/processes/service.ts:57`), which refuses `KEEPER_SEND=1` without
    `KEEPER_HOLDER_KEYSTORES` (`src/core/supervisor/environment.ts:38`); so `--post-deploy` refuses a sending host
    without holder keystores and their password file. Step 3.5's list of what sending needs does not name them.
+   (Corrected in run B8 item 1: the service starts the holder only when `holderFile` is set, and `handoff-check` now
+   matches it.)
 3. Paid-node hosts: a paid URL with a path (QuickNode's form) still prints as `https://<host>/…` (host visible, key
    scrubbed), as before, and B2's `endpointLabel` prints `endpoint[i] <host>`. A paid URL with no path stays
    `[redacted]` whole. If the ruling's "paid-node hosts stay scrubbed" means the host name itself, that is not done.
@@ -810,9 +812,12 @@ required. Before AF-26 the finality line and JSON carried the full URL, token in
    - `KEEPER_KEYSTORES`, `KEEPER_PASSWORD_FILE`, `KEEPER_MAX_GAS`, `KEEPER_MAX_GAS_PRICE_WEI` and a non-empty
      `KEEPER_RPC_SEND_URLS`;
    - every keystore address in `operations.json` `wallets[]`;
-   - `KEEPER_HOLDER_KEYSTORES` and its password file `KEEPER_HOLDER_PASSWORD_FILE`: a sending service always starts
-     the holder (`src/processes/service.ts`), which refuses `KEEPER_SEND=1` without its own keystores
-     (`src/core/supervisor/environment.ts`), so a sending start without them fails (run B3 finding 2);
+   - when `operations.json` sets `holderFile`, `KEEPER_HOLDER_KEYSTORES` and its password file
+     `KEEPER_HOLDER_PASSWORD_FILE`: the service starts the holder only when `holderFile` is set
+     (`src/processes/service.ts`), and the holder refuses `KEEPER_SEND=1` without its own keystores
+     (`src/core/supervisor/environment.ts`, `HolderEnvironmentError`), so a sending start with a `holderFile` and
+     without them fails. Without a `holderFile` no holder runs and neither variable is needed (run B8 item 1;
+     `handoff-check` checks the holder the same way);
    - `webhookFile` set (a sending crank refuses to start without it, G-8; since AF-24 every crank does, and since
      AF-86 the holder and the ledger too);
    - `sendControlFile` set (refused without it);
@@ -832,8 +837,8 @@ required. Before AF-26 the finality line and JSON carried the full URL, token in
    module's `send: true`, a `send.json` switch that is true; `send.json` must still be well formed), because by then the
    keeper may already be sending (P6/P7 after the 72 h run, the P8 failover on at cutover, AF-25). A sending host's
    files are checked as the service would start them: `KEEPER_KEYSTORES` and `KEEPER_PASSWORD_FILE`, and
-   `KEEPER_HOLDER_KEYSTORES` with `KEEPER_HOLDER_PASSWORD_FILE` (a sending service always runs the holder); each is
-   stat-ed, none is opened. Success is the step-2 line with `"send"` as `KEEPER_SEND` is set, `"mode":"post-deploy"`
+   `KEEPER_HOLDER_KEYSTORES` with `KEEPER_HOLDER_PASSWORD_FILE` when `holderFile` is set (the service runs the holder
+   only then; run B8 item 1); each is stat-ed, none is opened. Success is the step-2 line with `"send"` as `KEEPER_SEND` is set, `"mode":"post-deploy"`
    and every `d1` condition `"ok"`:
    `{"chainId":5042,"endpoints":N,"modules":[…,"p9"],"wallets":{…},"send":true,"mode":"post-deploy","d1":{"webhook":"ok","p9-module-on":"ok","p9-deployment":"ok","p9-monitor":"ok","p8-source":"ok"}}`.
    The full mode (no flag) is unchanged and still refuses a sending host.

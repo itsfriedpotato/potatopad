@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig, rpcHostProblems } from "../src/core/config/index.ts";
 import { OperatorConfigError, operationsConfig, webhook } from "../src/core/supervisor/config.ts";
-import { childEnvironment } from "../src/core/supervisor/environment.ts";
+import { childEnvironment, HolderEnvironmentError } from "../src/core/supervisor/environment.ts";
 import { Store } from "../src/core/store/index.ts";
 import { createP9Runtime } from "../src/modules/p9/runtime.ts";
 import { createP9MonitorRuntime } from "../src/modules/p9/monitor-runtime.ts";
@@ -123,6 +123,16 @@ function regularFile(path: string, label: string): number {
   return stat.size;
 }
 
+/** Run B8 item 1: the holder's environment as the service builds it; a refusal is shown by name and fixed text. */
+function holderEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  try { return childEnvironment("holder", env); }
+  catch (error) {
+    if (error instanceof HolderEnvironmentError)
+      throw new OperatorConfigError(`holderFile is set, so the service starts the holder, which refuses: ${error.name}: ${error.message}`);
+    throw error;
+  }
+}
+
 export type HandoffMode = "full" | "pre-deploy" | "post-deploy";
 /** The full mode's line is unchanged; `--pre-deploy` and `--post-deploy` add `mode` and each D-1 condition's state. */
 type HandoffResult = { chainId: number; endpoints: number; modules: string[]; wallets: Record<string, number>; send: boolean;
@@ -156,8 +166,6 @@ export function checkHandoff(input: NodeJS.ProcessEnv, mode: HandoffMode = "full
   // --pre-deploy, for the host between step 3.5 (sending on) and Portal 9's deploy; it still refuses P9 on (above).
   const sendingOff = mode === "full";
   if (sendingOff && cfg.send) throw Error("first host run must use KEEPER_SEND=0");
-  const holderEnv = childEnvironment("holder", env);
-  if (env.KEEPER_HOLDER_KEYSTORES) loadConfig(holderEnv);
   for (const module of Object.values(cfg.modules)) {
     if (sendingOff && module?.send) throw Error(`${module.name} must have send: false for the first host run`);
   }
@@ -165,6 +173,10 @@ export function checkHandoff(input: NodeJS.ProcessEnv, mode: HandoffMode = "full
   if (!operationsFile) throw Error("KEEPER_OPERATIONS_FILE is required");
   regularFile(operationsFile, "operations file");
   const ops = operationsConfig(operationsFile);
+  // Run B8 item 1: the service starts the holder only when operations.json sets holderFile
+  // (src/processes/service.ts), so its environment is built and checked only then.
+  const holderEnv = ops.holderFile ? holderEnvironment(env) : {};
+  if (ops.holderFile && env.KEEPER_HOLDER_KEYSTORES) loadConfig(holderEnv);
   // AF-26b (b): the crank, holder and ledger refuse an endpoint off the official Arc hosts and rpc.paidNodeHosts.
   const hosts = rpcHostProblems(cfg.rpc.endpoints.map(e => e.url), ops.rpc?.paidNodeHosts ?? []);
   if (hosts.length) throw new OperatorConfigError(`RPC endpoints refused (AF-26b): ${hosts.join("; ")}`);

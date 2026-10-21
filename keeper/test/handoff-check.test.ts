@@ -16,22 +16,23 @@ const P8_YAML = `mode: OFF\nsend: false\nparams:\n  portal: "${a(0x200)}"\n  fro
 const MONITOR = {identityClaims: a(20), deploymentBlock: "10", identityLargeRaw: {[a(5)]: "100"}, routerPendingRaw: {[a(5)]: "50"},
   maxTxAgeMs: 1000, maxPassAgeMs: 2000, identityPollMs: 10000, identityHeadLookbackBlocks: "10", readers: {[a(60)]: {mode: "v3"}}, priceFactories: [{factory: a(80), kind: "v3", tiers: [3000]}]};
 /** A SEND=0 host on which every one of disclosure D-1's five conditions holds (AF-24). */
-function d1Host(dir: string) {
+function d1Host(dir: string, write = true) {
   const operations = join(dir, "operations.json"), token = join(dir, "api-token"), hook = join(dir, "webhook.json");
   const control = join(dir, "send.json"), modules = join(dir, "modules"), monitor = join(dir, "p9-monitor.json");
+  const ops = {apiTokenFile: token, port: 8787, wallets: [{address: a(0x300), role: "crank", gasFloorWei: "0"}], sendControlFile: control, webhookFile: hook, p9MonitorFile: monitor};
+  const env: NodeJS.ProcessEnv = {KEEPER_CHAIN_ID: "5042", KEEPER_DB_PATH: join(dir, "state.sqlite"),
+    KEEPER_SEND: "0", KEEPER_RPC_URLS: "https://rpc.mainnet.arc.io", KEEPER_MODULES_DIR: modules,
+    KEEPER_OPERATIONS_FILE: operations};
+  if (!write) return {env, operations, ops, token, control, modules, monitor, hook};
   writeFileSync(token, "a".repeat(32));
   writeFileSync(control, JSON.stringify({send: false, modules: {p6p7: false, p9: false, ops: false}}));
   writeFileSync(hook, JSON.stringify({kind: "telegram", url: "https://api.telegram.org/bot1:SECRET/sendMessage", chatId: "-100123"}));
   writeFileSync(monitor, JSON.stringify(MONITOR));
-  const ops = {apiTokenFile: token, port: 8787, wallets: [{address: a(0x300), role: "crank", gasFloorWei: "0"}], sendControlFile: control, webhookFile: hook, p9MonitorFile: monitor};
   writeFileSync(operations, JSON.stringify(ops));
   mkdirSync(modules);
   writeFileSync(join(modules, "p6p7.yaml"), "mode: MONITOR\nsend: false\nparams: {}\n");
   writeFileSync(join(modules, "p9.yaml"), P9_YAML);
   writeFileSync(join(modules, "p8.yaml"), P8_YAML);
-  const env: NodeJS.ProcessEnv = {KEEPER_CHAIN_ID: "5042", KEEPER_DB_PATH: join(dir, "state.sqlite"),
-    KEEPER_SEND: "0", KEEPER_RPC_URLS: "https://rpc.mainnet.arc.io", KEEPER_MODULES_DIR: modules,
-    KEEPER_OPERATIONS_FILE: operations};
   return {env, operations, ops, token, control, modules, monitor, hook};
 }
 
@@ -50,8 +51,11 @@ test("offline handoff validates a SEND=0 host without reading keys or calling RP
     writeFileSync(control, JSON.stringify({send: false, modules: {unknown: false}}));
     assert.throws(() => checkHandoff(env), /switches must be false/);
     writeFileSync(control, JSON.stringify({send: false, modules: {p6p7: false}}));
+    // Run B8 item 1: the holder environment is checked only when operations.json sets holderFile (as the service).
+    writeFileSync(join(dir, "holders.json"), "{}");
+    writeFileSync(env.KEEPER_OPERATIONS_FILE!, JSON.stringify({...d1Host(dir, false).ops, holderFile: join(dir, "holders.json")}));
     assert.throws(() => checkHandoff({...env, KEEPER_HOLDER_KEYSTORES: join(dir, "holder-key")}),
-      /KEEPER_HOLDER_PASSWORD_FILE/);
+      /HolderEnvironmentError: Holder keystores require KEEPER_HOLDER_PASSWORD_FILE/);
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }
@@ -194,7 +198,7 @@ test("AF-24c: --post-deploy runs every full-mode check on a sending host and ski
     writeFileSync(join(modules, "p8.yaml"), P8_YAML.replace("mode: OFF\nsend: false", "mode: CRANK\nsend: true"));
     const sending = {...env, KEEPER_SEND: "1", KEEPER_RPC_SEND_URLS: "https://rpc.mainnet.arc.io", KEEPER_KEYSTORES: key,
       KEEPER_PASSWORD_FILE: pass, KEEPER_MAX_GAS: "3000000", KEEPER_MAX_GAS_PRICE_WEI: "1000000000000",
-      // A sending service always runs the holder, which needs its own keystores (supervisor/environment.ts).
+      // Synthetic holder keystores: unused here (no holderFile, so no holder runs; run B8 item 1), checked if present.
       KEEPER_HOLDER_KEYSTORES: holderKey, KEEPER_HOLDER_PASSWORD_FILE: holderPass};
     let line: ReturnType<typeof checkHandoff> | undefined;
     try { line = checkHandoff(sending, "post-deploy"); }
@@ -262,6 +266,43 @@ test("AF-86 (B3 #1): --pre-deploy accepts a sending host between step 3.5 and Po
     writeFileSync(operations, JSON.stringify(ops));
     writeFileSync(join(modules, "p9.yaml"), P9_YAML);
     assert.throws(() => checkHandoff(sending, "pre-deploy"), /--pre-deploy refused: p9\.yaml mode is MONITOR, .*--post-deploy \(AF-24c\)/);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test("Run B8 item 1: the holder environment is checked only when holderFile is set, as the service starts the holder", () => {
+  const dir = mkdtempSync(join(tmpdir(), "gk-handoff-holder-"));
+  try {
+    const {env, operations, ops, control, modules} = d1Host(dir);
+    const key = join(dir, "crank.json"), pass = join(dir, "password"), holders = join(dir, "holders.json");
+    writeFileSync(key, "{}"); writeFileSync(pass, "synthetic-password"); writeFileSync(holders, "{}");
+    writeFileSync(control, JSON.stringify({send: true, modules: {p6p7: true, p9: false, ops: false}}));
+    writeFileSync(join(modules, "p6p7.yaml"), "mode: CRANK\nsend: true\nparams: {}\n");
+    // A sending host with no holder keystores at all.
+    const sending = {...env, KEEPER_SEND: "1", KEEPER_RPC_SEND_URLS: "https://rpc.mainnet.arc.io", KEEPER_KEYSTORES: key,
+      KEEPER_PASSWORD_FILE: pass, KEEPER_MAX_GAS: "3000000", KEEPER_MAX_GAS_PRICE_WEI: "1000000000000"};
+    // No holderFile: the service starts no holder, so the check passes (it threw a bare "Error" before run B8).
+    assert.equal(checkHandoff(sending, "post-deploy").send, true);
+    // holderFile set: the holder runs and refuses KEEPER_SEND=1 without its own keystores; handoff-check refuses by name.
+    writeFileSync(operations, JSON.stringify({...ops, holderFile: holders}));
+    let error: Error | undefined;
+    try { checkHandoff(sending, "post-deploy"); } catch (e) { error = e as Error; }
+    assert.equal(error?.name, "OperatorConfigError");
+    assert.match(error!.message, /holderFile is set, so the service starts the holder, which refuses: HolderEnvironmentError: Sending holder service requires KEEPER_HOLDER_KEYSTORES/);
+    assert.ok(!error!.message.includes(dir), "names no path");
+    // The command line shows the name and the reason, never a bare "Error".
+    const r = spawnSync(process.execPath, [fileURLToPath(new URL("../scripts/handoff-check.ts", import.meta.url)), "--post-deploy"], {env: {PATH: process.env.PATH, ...sending}, encoding: "utf8"});
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /^handoff check failed: OperatorConfigError: holderFile is set, .*HolderEnvironmentError: Sending holder service requires KEEPER_HOLDER_KEYSTORES; inspect host config locally\n$/);
+    // With the holder's keystores and password the same host passes.
+    const holderKey = join(dir, "holder.json"), holderPass = join(dir, "holder-password");
+    writeFileSync(holderKey, "{}"); writeFileSync(holderPass, "synthetic-password");
+    assert.equal(checkHandoff({...sending, KEEPER_HOLDER_KEYSTORES: holderKey, KEEPER_HOLDER_PASSWORD_FILE: holderPass}, "post-deploy").send, true);
+    // SEND=0 with a holderFile and no holder keystores: a dry holder, accepted (the service runs it the same way).
+    writeFileSync(control, JSON.stringify({send: false, modules: {p6p7: false, p9: false, ops: false}}));
+    writeFileSync(join(modules, "p6p7.yaml"), "mode: MONITOR\nsend: false\nparams: {}\n");
+    assert.equal(checkHandoff(env).send, false);
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }
