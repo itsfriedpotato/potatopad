@@ -1,13 +1,14 @@
 /** P9 audit final, phase 2, run B8: the keeper's last fixes before the Potato hand-off. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { Store } from '../src/core/store/index.ts';
 import { _clearRegisteredSecrets, createLogger, safeUrl, withoutUrls } from '../src/core/log/index.ts';
 import { alertPayloadJson } from '../src/core/alerts/index.ts';
-import { registerUrlSecrets } from '../src/core/config/index.ts';
+import { loadConfig, registerUrlSecrets } from '../src/core/config/index.ts';
+import { childEnvironment, HolderEnvironmentError } from '../src/core/supervisor/environment.ts';
 import { IncompleteError } from '../src/core/cutover/shadow.ts';
 import type { ChainReader } from '../src/core/cutover/shadow.ts';
 import { main as cutoverMain } from '../scripts/cutover-compare.ts';
@@ -88,5 +89,55 @@ test('B8 item 3 (AF-129): every URL in a log line is reduced to scheme and host 
         assert.equal(withoutUrls('https://h.example.com/K?x=1'), safeUrl('https://h.example.com/K?x=1'));
     } finally {
         _clearRegisteredSecrets();
+    }
+});
+
+// ---------------------------------------------------------------- item 4: keystore identity
+/** The shape Foundry 1.7.1's `cast wallet new` writes (checked in run B8): crypto, id, version, and no address. */
+const FOUNDRY_KEYSTORE = (id: string) => JSON.stringify({ crypto: { cipher: 'aes-128-ctr', cipherparams: { iv: '00'.repeat(16) }, ciphertext: '11'.repeat(32),
+    kdf: 'scrypt', kdfparams: { dklen: 32, n: 8192, p: 1, r: 8, salt: '22'.repeat(32) }, mac: '33'.repeat(32) }, id, version: 3 });
+
+test('B8 item 4 (B6 #1): crank and holder keystore paths are compared by realpath, so a symlink is the same keystore', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'gk-b8-real-'));
+    try {
+        const crank = join(dir, 'keys', 'crank01'), holder = join(dir, 'keys', 'holder01');
+        mkdirSync(join(dir, 'keys'));
+        writeFileSync(crank, FOUNDRY_KEYSTORE('a')); writeFileSync(holder, FOUNDRY_KEYSTORE('b'));
+        symlinkSync(crank, join(dir, 'alias-file'));
+        symlinkSync(join(dir, 'keys'), join(dir, 'alias-dir'));
+        const env = { KEEPER_SEND: '1', KEEPER_KEYSTORES: crank, KEEPER_HOLDER_PASSWORD_FILE: join(dir, 'holder-password') };
+        // Distinct files: accepted, and the holder gets only its own list.
+        assert.equal(childEnvironment('holder', { ...env, KEEPER_HOLDER_KEYSTORES: holder }).KEEPER_KEYSTORES, holder);
+        // A symlink to the crank's file, or the file reached through a symlinked directory: path.resolve saw two paths.
+        for (const alias of [join(dir, 'alias-file'), join(dir, 'alias-dir', 'crank01')]) {
+            assert.notEqual(resolve(alias), resolve(crank));
+            assert.throws(() => childEnvironment('holder', { ...env, KEEPER_HOLDER_KEYSTORES: `${holder},${alias}` }),
+                (e: Error) => e instanceof HolderEnvironmentError && /must be separate/.test(e.message));
+        }
+        // A path that does not exist yet still compares by its resolved form.
+        assert.throws(() => childEnvironment('holder', { ...env, KEEPER_KEYSTORES: join(dir, 'missing'), KEEPER_HOLDER_KEYSTORES: join(dir, 'keys', '..', 'missing') }), HolderEnvironmentError);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('B8 item 4 (B6 #5): cast wallet new (Foundry 1.7.1) writes no address, so an address-less keystore is accepted and compared by path', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'gk-b8-noaddr-'));
+    try {
+        const k1 = join(dir, 'crank01'), k2 = join(dir, 'crank02'), pass = join(dir, 'password');
+        // Same bytes in two files: with no address field nothing ties them, and both are accepted until opened.
+        writeFileSync(k1, FOUNDRY_KEYSTORE('same')); writeFileSync(k2, FOUNDRY_KEYSTORE('same')); writeFileSync(pass, 'synthetic');
+        symlinkSync(k1, join(dir, 'alias'));
+        const env = { KEEPER_CHAIN_ID: '5042', KEEPER_DB_PATH: join(dir, 'state.sqlite'), KEEPER_RPC_URLS: 'https://rpc.mainnet.arc.io', KEEPER_RPC_SEND_URLS: 'https://rpc.mainnet.arc.io', KEEPER_SEND: '0',
+            KEEPER_PASSWORD_FILE: pass, KEEPER_MAX_GAS: '3000000', KEEPER_MAX_GAS_PRICE_WEI: '1000000000000' };
+        assert.deepEqual(loadConfig({ ...env, KEEPER_KEYSTORES: `${k1},${k2}` }).sender?.keystores, [k1, k2]);
+        // By path (realpath): the same file under two names is refused, address or not.
+        assert.throws(() => loadConfig({ ...env, KEEPER_KEYSTORES: `${k1},${join(dir, 'alias')}` }), /same file: one key, one lane/);
+        // A keystore that states an address is still compared by it.
+        const withAddress = (f: string) => writeFileSync(f, JSON.stringify({ ...JSON.parse(FOUNDRY_KEYSTORE('x')), address: '1'.repeat(40) }));
+        withAddress(k1); withAddress(k2);
+        assert.throws(() => loadConfig({ ...env, KEEPER_KEYSTORES: `${k1},${k2}` }), /hold the same address/);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
     }
 });

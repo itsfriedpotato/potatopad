@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 
 export type ServiceRole = "crank" | "api" | "holder" | "ledger";
@@ -16,8 +17,13 @@ export class HolderEnvironmentError extends Error {
   }
 }
 const paths = (value: string | undefined) => (value ?? "").split(/[,\n]/).map(p => p.trim()).filter(Boolean);
+/**
+ * Run B8 item 4 (B6 #1): a keystore path as the file it names, so a symlink (to the file or a directory above it) is
+ * the same keystore. A path that does not exist yet keeps its resolved form; the signer refuses it when it opens it.
+ */
+const real = (path: string) => { try { return realpathSync.native(path); } catch { return resolve(path); } };
 
-/** Only paths cross this boundary; no password file or keystore is read here. */
+/** Only paths cross this boundary; no password file or keystore is read here (realpath stats, never opens). */
 /**
  * Step 3b (steady RSS ≤ 300 MiB): every keeper child runs with a small V8 young generation. The default
  * semi-space lets each process hold tens of MiB of short-lived garbage between scavenges; the keeper's
@@ -42,8 +48,8 @@ export function childEnvironment(role: ServiceRole, input: NodeJS.ProcessEnv): N
   for (const key of orchestration) delete output[key];
   if (role === "holder") {
     const holders = paths(input.KEEPER_HOLDER_KEYSTORES);
-    const cranks = new Set(paths(input.KEEPER_KEYSTORES).map(p => resolve(p)));
-    if (holders.some(p => cranks.has(resolve(p)))) throw new HolderEnvironmentError("Holder and crank keystore paths must be separate");
+    const cranks = new Set(paths(input.KEEPER_KEYSTORES).map(real));
+    if (holders.some(p => cranks.has(real(p)))) throw new HolderEnvironmentError("Holder and crank keystore paths must be separate");
     if (holders.length === 0) {
       if (input.KEEPER_SEND === "1") throw new HolderEnvironmentError("Sending holder service requires KEEPER_HOLDER_KEYSTORES");
       for (const key of signerSettings) delete output[key];
