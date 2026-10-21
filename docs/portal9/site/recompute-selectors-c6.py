@@ -5,6 +5,11 @@
 #
 #   OUT=<checkout of portal9/audit-final-1>/contracts-portal9/out python3 docs/portal9/site/recompute-selectors-c6.py
 #
+# Run C7 (2026-10-21) adds the values the docs give in full (topics, the vault salt, USDC, the rehearsal Safe,
+# LaunchMath's predictions, the PoolManager; later items add the chain ID and the Universal Router), read from the
+# contracts branch with `git show` (REF, default 3fe7f7b7) and required to appear in full in the docs, and a check that
+# no hex value in the three spec files is shortened.
+#
 # Each line: ok / DIFF / NEW, the item, the canonical signature from the ABI, the computed value, the value in the docs
 # (after run C6), and for functions the artifact's own methodIdentifiers entry as a cross-check. Historical "was"
 # values are hashed from their signature text (they are not in the ABI) in the second block.
@@ -37,7 +42,7 @@ R('0x5c093a86','launch', fn(P,'launch'))
 R('0x4ec8cc7f','launchWithPermit', fn(P,'launchWithPermit'))
 R('0x78a639da','previewTerms', fn(P,'previewTerms'))
 R('0x9ad211c1348d630e40d203775284d9a4f7fb8a8fd5afc7395c3525bbcd210c73','Launched (20 data words, launcher last; AF-121)', ev(P,'Launched'))
-R('0xb695ac4a…8b69','OpeningBuy', ev(P,'OpeningBuy'))
+R('0xb695ac4af2b34c8481e16007ca9268230c5943047ca4f2a9267803c5657a8b69','OpeningBuy (full since run C7)', ev(P,'OpeningBuy'))
 R('0x7c13a140','BadDevLock', er(P,'BadDevLock'))
 R('0xdcefb266','DevLockWithoutBuy', er(P,'DevLockWithoutBuy'))
 R('0x24775e06','SafeCastOverflowedUintToInt (Portal)', er(P,'SafeCastOverflowedUintToInt'))
@@ -78,6 +83,41 @@ HIST = [('0xcd922998', 'launchDigest(LaunchParams,address,address,uint256,uint25
 for doc, s, k in HIST:
     v = cast(k, s); bad += v != doc
     print('ok   ' if v == doc else 'DIFF ', 'was/text', '|', s[:60] + ('…' if len(s) > 60 else ''), '|', v, '| doc', doc)
-v = cast('keccak', 'argus.portal9.v1:VestingVault'); bad += not (v.startswith('0xeb6fe444') and v.endswith('0604'))
-print('vault salt', v)
-print(f'{len(rows) + len(HIST) + 1} checked, {bad} not matching')
+v = cast('keccak', 'argus.portal9.v1:VestingVault'); SALT = '0xeb6fe444a546b08c048fa9870fae9a8dab0796980b8e20bbbb585ea7d8710604'
+bad += v != SALT
+print('ok   ' if v == SALT else 'DIFF ', 'vault salt (full since run C7)', '|', v, '| doc', SALT)
+# Run C7 (2026-10-21): the values the docs now give in full, each read or computed from the contracts branch
+# (`git show REF:<path>`, REF = 3fe7f7b7 by default, the repository being OUT's grandparent), and each required to
+# appear, in full, in the site docs (this script's directory). Addresses compare case-insensitively; the docs give
+# them as their source does.
+import re
+REPO = os.environ.get('REPO', os.path.dirname(os.path.dirname(os.path.abspath(OUT)))); REF = os.environ.get('REF', '3fe7f7b7')
+def show(path): return subprocess.run(['git', '-C', REPO, 'show', f'{REF}:{path}'], capture_output=True, text=True, check=True).stdout
+def grab(path, pat): m = re.search(pat, show(path)); return m.group(1) if m else '?'
+HERE = os.path.dirname(os.path.abspath(__file__))
+DOCS = ''.join(open(os.path.join(HERE, f)).read() for f in ('SITE_SPEC_FOR_POTATO.md', 'APPENDIX_A_ERRORS.md', 'APPENDIX_B_PR144_LOGIC.md'))
+CFG = json.loads(show('docs/portal9/deploy/portal9-deploy-config.json'))
+RPT = 'docs/portal9/PORTAL9_DEPLOY_SCRIPTS_REPORT.md'
+FULL = [
+    ('OpeningBuy topic0', cast('sig-event', 'OpeningBuy(address,address,uint256,uint256)'), '0xb695ac4af2b34c8481e16007ca9268230c5943047ca4f2a9267803c5657a8b69'),
+    ('vault salt', cast('keccak', 'argus.portal9.v1:VestingVault'), SALT),
+    ('Launched topic0 (AF-121)', ev(P, 'Launched')[1], '0x9ad211c1348d630e40d203775284d9a4f7fb8a8fd5afc7395c3525bbcd210c73'),
+    ('vault Locked topic0', ev(V, 'Locked')[1], '0x0f3475a9968a25c3ab9337f554dd8a8c2b7502fa723d021ae46330b62cd4b043'),
+    ('USDC (Portal.USDC)', grab('contracts-portal9/src/ArgusV6Portal.sol', r'address public constant USDC = (0x[0-9a-fA-F]{40})'), '0x3600000000000000000000000000000000000000'),
+    ('USDC (LaunchMath.USDC)', grab('contracts-portal9/src/libraries/ArgusV6LaunchMath.sol', r'address internal constant USDC = (0x[0-9a-fA-F]{40})'), '0x3600000000000000000000000000000000000000'),
+    ('USDC 18-decimal log address (spec v2.32 §8)', grab('docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.32_2026-10-19.md', r'one from\s+`(0x[0-9a-fA-F]{40})` \(18 decimals\)'), '0xfffffffffffffffffffffffffffffffffffffffe'),
+    ('Permit2 (LaunchMath)', grab('contracts-portal9/src/libraries/ArgusV6LaunchMath.sol', r'PERMIT2 =\s*(?:IPermit2\()?(0x[0-9a-fA-F]{40})'), '0x000000000022D473030F116dDEE9F6B43aC78BA3'),
+    ('rehearsal Safe (predicted-addresses .anvil)', grab('docs/portal9/deploy/portal9-predicted-addresses.anvil.json', r'"safe": "(0x[0-9a-fA-F]{40})"'), '0xA9BF19e95cD5a03ab4E7D8aa0b7f4F7e357395c5'),
+    ('LaunchMath production prediction, run A5 (report §10)', grab(RPT, r'\| LaunchMath \| `0x[0-9a-fA-F]{40}` \| `(0x[0-9a-fA-F]{40})`'), '0xf7051538CcCB7225048c97A5aDBDC08733c84497'),
+    ('LaunchMath production prediction, run A5b (report §11)', grab(RPT, r'\| LaunchMath \| `0xf7051538[0-9a-fA-F]{32}` \| `(0x[0-9a-fA-F]{40})`'), '0x4D6BdAcCC1FdcD5C8626367E4F2C62fD0Edf96b9'),
+    ('LaunchMath production prediction, run A5c (report §12)', grab(RPT, r'\| LaunchMath \| `0x4D6BdAcC[0-9a-fA-F]{32}` \| `(0x[0-9a-fA-F]{40})`'), '0x50B1E69522704f0cec1b0Bf3f41D0e9a9DF1E916'),
+    ('PoolManager (deploy config addresses.poolManager)', CFG['addresses']['poolManager'], '0x8366a39CC670B4001A1121B8F6A443A643e40951'),
+]
+for label, got, doc in FULL:
+    hit = got.lower() == doc.lower() and doc in DOCS
+    bad += not hit
+    print('ok   ' if hit else 'DIFF ', 'C7 full', label, '|', got, '| doc', doc, '' if doc in DOCS else '(NOT IN DOCS)')
+SHORT = re.findall(r'0x[0-9a-fA-F]+(?:…|\.\.\.)[0-9a-fA-F]*', DOCS)
+bad += len(SHORT)
+print('ok   ' if not SHORT else 'DIFF ', 'C7 no shortened hex value in the three spec files', SHORT)
+print(f'{len(rows) + len(HIST) + 1 + len(FULL) + 1} checked, {bad} not matching')
