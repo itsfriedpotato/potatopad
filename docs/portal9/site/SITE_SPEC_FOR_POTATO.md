@@ -1283,6 +1283,22 @@ VestingVault**, whose address is unchanged (it imports neither file). So:
   checker pins the vault's runtime code against a local build (DEPLOY-16), and the VestingVault's bytecode is
   unchanged by runs A5-A5c (its predicted address did not move).
 
+**The chain and Arc's fixed addresses** (run C7; read at `3fe7f7b7`, the deploy config
+`docs/portal9/deploy/portal9-deploy-config.json` and `contracts-portal9/script/Portal9ArcConstants.sol`):
+- **Chain ID `5042`** (Arc mainnet): the config's `chainId` (`:5`), pinned as `CHAIN_ID` (`Portal9ArcConstants.sol:13`);
+  the deploy scripts refuse any other (`script/Portal9DeployBase.sol:253`, `:829-834`). Every digest and EIP-712 domain the
+  site builds names it: the launch digest's `chainId`, the USDC EIP-3009 domain and the Permit2 domain (§3.1;
+  Appendix B.1, where PR #144's fingerprint already requires chain 5042).
+- **Universal Router `0x4fcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1`**: the config's `addresses.universalRouter`
+  (`:144`), pinned as `UNIVERSAL_ROUTER` (`Portal9ArcConstants.sol:22`) and required equal to it by the deploy scripts
+  (`Portal9DeployBase.sol:837`); the Portal's immutable `universalRouter()` (`src/ArgusV6Portal.sol:103`, set in the
+  constructor). The site's router is this address, and the trade path refuses a market whose Portal's
+  `universalRouter()` differs (Appendix B.7).
+- **PoolManager `0x8366a39CC670B4001A1121B8F6A443A643e40951`**: `addresses.poolManager`, `POOL_MANAGER`
+  (`Portal9ArcConstants.sol:20`); §3.5, §4.
+- USDC `0x3600000000000000000000000000000000000000` and Permit2 `0x000000000022D473030F116dDEE9F6B43aC78BA3` are
+  constants of the contracts (`src/ArgusV6Portal.sol:93`, `src/libraries/ArgusV6LaunchMath.sol:96-97`; Appendix B.6).
+
 **Addresses.**
 - Take each one from the manifest, `.line.<Name>`, with the names of `deploy.order`
   (`59143672:docs/portal9/deploy/portal9-deploy-config.json:808-827`): LineControl, QuoteRegistry, FeeRouter,

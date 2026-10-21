@@ -6,7 +6,7 @@
 #   OUT=<checkout of portal9/audit-final-1>/contracts-portal9/out python3 docs/portal9/site/recompute-selectors-c6.py
 #
 # Run C7 (2026-10-21) adds the values the docs give in full (topics, the vault salt, USDC, the rehearsal Safe,
-# LaunchMath's predictions, the PoolManager; later items add the chain ID and the Universal Router), read from the
+# LaunchMath's predictions, the PoolManager; item 4 adds the chain ID and the Universal Router), read from the
 # contracts branch with `git show` (REF, default 3fe7f7b7) and required to appear in full in the docs, and a check that
 # no hex value in the three spec files is shortened.
 #
@@ -112,9 +112,15 @@ FULL = [
     ('LaunchMath production prediction, run A5b (report §11)', grab(RPT, r'\| LaunchMath \| `0xf7051538[0-9a-fA-F]{32}` \| `(0x[0-9a-fA-F]{40})`'), '0x4D6BdAcCC1FdcD5C8626367E4F2C62fD0Edf96b9'),
     ('LaunchMath production prediction, run A5c (report §12)', grab(RPT, r'\| LaunchMath \| `0x4D6BdAcC[0-9a-fA-F]{32}` \| `(0x[0-9a-fA-F]{40})`'), '0x50B1E69522704f0cec1b0Bf3f41D0e9a9DF1E916'),
     ('PoolManager (deploy config addresses.poolManager)', CFG['addresses']['poolManager'], '0x8366a39CC670B4001A1121B8F6A443A643e40951'),
+    ('PoolManager (Portal9ArcConstants.POOL_MANAGER)', grab('contracts-portal9/script/Portal9ArcConstants.sol', r'POOL_MANAGER = (0x[0-9a-fA-F]{40})'), '0x8366a39CC670B4001A1121B8F6A443A643e40951'),
+    ('Universal Router (deploy config addresses.universalRouter)', CFG['addresses']['universalRouter'], '0x4fcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1'),
+    ('Universal Router (Portal9ArcConstants.UNIVERSAL_ROUTER)', grab('contracts-portal9/script/Portal9ArcConstants.sol', r'UNIVERSAL_ROUTER = (0x[0-9a-fA-F]{40})'), '0x4fcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1'),
+    ('chain ID (deploy config chainId)', str(CFG['chainId']), 'Chain ID `5042`'),
+    ('chain ID (Portal9ArcConstants.CHAIN_ID)', grab('contracts-portal9/script/Portal9ArcConstants.sol', r'CHAIN_ID = (\d+)'), 'Chain ID `5042`'),
 ]
 for label, got, doc in FULL:
-    hit = got.lower() == doc.lower() and doc in DOCS
+    want = doc.split('`')[1] if doc.startswith('Chain ID') else doc
+    hit = got.lower() == want.lower() and doc in DOCS
     bad += not hit
     print('ok   ' if hit else 'DIFF ', 'C7 full', label, '|', got, '| doc', doc, '' if doc in DOCS else '(NOT IN DOCS)')
 SHORT = re.findall(r'0x[0-9a-fA-F]+(?:…|\.\.\.)[0-9a-fA-F]*', DOCS)
