@@ -73,7 +73,7 @@ what the GK still has in flight (rollback, §D).
 Nothing needs coordinating: at `KEEPER_SEND=0` with no keystores the GK has no lanes and signs nothing (HANDOFF 1.4,
 3.5). The old keeper keeps running unchanged.
 
-### A.1 Length: 24 h of clean comparison (recommended)
+### A.1 Length: open item C3 (Potato with M): 24 h or 72 h
 
 - **A 24 h window contains one full P6/P7 census.** The full pass runs at most once every 24 h
   (`src/modules/p6p7/runtime.ts`, `scan(full)`; `CENSUS_MS` 86,400,000 in `discover.ts`); the tail pass runs every
@@ -84,11 +84,10 @@ Nothing needs coordinating: at `KEEPER_SEND=0` with no keystores the GK has no l
 - **It can be re-run later.** `target_history` keeps closed rows for `KEEPER_RETENTION_DAYS` (default 14), so a
   window can be compared again with other flags.
 
-**Conflict to settle (M):** HANDOFF H10 asks for a **72 h** SEND=0 run "with persistent restarts". The 24 h shadow
-does not replace it unless M says so. If H10 stands, run the comparison over each of the three 24 h days. All three
-must pass, and at least one GK restart (a redeploy) falls inside them, since H10 asks for restarts.
-Recommendation: run the 72 h, because the restarts are the part a 24 h run does not test. The period Potato
-actually uses goes in HANDOFF §D row C3.
+**Open item C3 (Potato with M); neither figure is chosen here.** The reasons for **24 h** are above. HANDOFF H10 asks
+for a **72 h** SEND=0 run "with persistent restarts": the restarts are the part a 24 h run does not test. If 72 h
+stands, run the comparison over each of the three 24 h days; all three must pass, and at least one GK restart (a
+redeploy) falls inside them. The period chosen goes in HANDOFF §D row C3.
 
 ### A.2 What the shadow must show, and where to read it
 
@@ -293,8 +292,9 @@ themselves (60 s) and matter only to the GK.
   duties). Enabling it is HANDOFF P9-H1: `p9.yaml` (`params.portal`, `executor`, `router`, `creatorRegistry`,
   `desk`, `lineControl`, `quoteRegistry`, `deploymentBlock`, `floorRaw`), `operations.json` `p9MonitorFile`, then
   `mode: CRANK`, `send: true` and `send.json` `modules.p9: true`. The deploy config's `keeper` address (H8) is a GK
-  wallet, and no GK wallet may be any launch's creator or payee (`p9:r-cr-7:<token>`). `eth_simulateV1` must be
-  served (HANDOFF step 2), or P9 stops with `rpc:simulate-unsupported`.
+  wallet, and no GK wallet may be any launch's creator or payee (`p9:r-cr-7:<token>`). `eth_simulateV1` should be
+  served (HANDOFF step 2); without it P9 runs only in the degraded mode on the `eth_call` fallback, with the critical
+  `rpc:simulate-fallback` alert (DR-K-13; `rpc:simulate-unsupported` no longer exists).
 - **P9 acceptance** uses the same command: criteria C.2–C.5 read the whole journal, P9 included. C.1 is P6/P7 only.
   For P9 read `/status` (the P9 entry in `portals[]`) and the P9 alerts: `p9:plan-error:*`, `p9:refusing:*`,
   `p9:buy-backlog:*`, `p9:keeper-tx-stale`, `p9:keeper-pass-stale`, `p9-reorg-loop:*`.

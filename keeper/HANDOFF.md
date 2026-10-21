@@ -259,7 +259,7 @@ tests: `test/audit-final-b2.test.ts` (7) and one in `test/handoff-check.test.ts`
 
 **Found, not fixed (for M).**
 1. Step 3.6 (the full check after deploy) refuses `KEEPER_SEND=1` and any `send.json` switch that is true, as the full
-   mode always has. By the time Portal 9 deploys, the keeper may already send (P6/P7 after the 72 h run; P8 failover
+   mode always has. By the time Portal 9 deploys, the keeper may already send (P6/P7 after the SEND=0 run (its length: C3); P8 failover
    on at cutover, AF-25), so the full check cannot run against the live service's config as it stands. It needs a
    ruling: a sending-host variant of the full mode, or the check run against a SEND=0 copy of the config.
 2. Since AF-26 (run B), `probe.ts` and `finality-probe.ts` show each official endpoint as `[redacted]`: an official URL
@@ -649,8 +649,12 @@ secret mount (R-SEC-2) is not available on the one shared volume (unverified on 
 is withdrawn: `railway.toml` keeps its start command, and no image or config edit is needed.
 
 **1.4 Variables** (exact names; an unknown `KEEPER_*` variable, any variable whose whole value is 64 hex characters with or
-without `0x`, and any variable whose name matches `private_key`, `mnemonic`, `seed_phrase`, `ARK_KEEPER_KEY` or
-`FEE_DURABLE_KEY` is a startup error of the crank (and holder, ledger) child; this applies to Railway-injected variables
+without `0x` (`0X` too; after removing a trailing `# comment` and one pair of surrounding quotes, as an env file can leave
+them), and any variable whose name contains, in any case, `private_key`, `privatekey` or `private-key`, `privkey`,
+`signer_key`, `signerkey` or `signer-key` (not `signer_keystore`), `deployer_pk`, `deployerpk` or `deployer-pk`,
+`recovery_phrase`, `recoveryphrase` or `recovery-phrase`, `mnemonic`, `seed_phrase`, `seedphrase` or `seed-phrase`, or
+whose whole name is `ARK_KEEPER_KEY` or `FEE_DURABLE_KEY` (or their hyphenated forms; `src/core/signer/env.ts`
+`RAW_KEY_NAME`) is a startup error of the crank (and holder, ledger) child; this applies to Railway-injected variables
 too, and whether any of them is 64 hex was not checked. The service and API stay up, the crank child exits and is
 restarted in a loop (`keeper child crank: closed (1); restarting` in the logs), `/healthz` turns 503 and the external
 monitor pages; no keeper alert is sent, because only the crank delivers them):
@@ -669,7 +673,7 @@ monitor pages; no keeper alert is sent, because only the crank delivers them):
 | `KEEPER_KEYSTORES` | `/state/keys/crank01,…` (comma or newline separated). Each keystore must be listed in `wallets[]` as `crank` or `hub`. | for sending; leave unset for the SEND=0 run |
 | `KEEPER_PASSWORD_FILE` | `/state/secrets/keystore-password` | with `KEEPER_KEYSTORES` |
 | `KEEPER_MAX_GAS` | P9 sends are signed at exactly this gas (O-15, decided: §A). The example is `3000000`. | with `KEEPER_KEYSTORES` |
-| `KEEPER_MAX_GAS_PRICE_WEI` | 3–5× the measured market price (K-1): Arc measured 25 gwei, so `75000000000`–`125000000000`. The example's 200 gwei is 8×. | with `KEEPER_KEYSTORES` |
+| `KEEPER_MAX_GAS_PRICE_WEI` | 3–5× the measured market price (K-1): Arc measured 25 gwei, so `75000000000`–`125000000000`. The example uses 125 gwei (5×; it was 200 gwei, 8×, until run B8). | with `KEEPER_KEYSTORES` |
 | `KEEPER_HOLDER_KEYSTORES`, `KEEPER_HOLDER_PASSWORD_FILE` | holder lane paths, disjoint from the crank's | when `holderFile` is set and sending |
 | Optional, with defaults | `KEEPER_LOG_LEVEL` (`info`), `KEEPER_RPC_CAPS` (lower-only, `host=logs:N/batch:N/topics:N/addresses:N`), `KEEPER_RPC_TIMEOUT_MS` (15000), `KEEPER_RPC_DEADLINE_MS` (30000), `KEEPER_MULTICALL3` (canonical address; `off`), `KEEPER_RETENTION_DAYS` (14, min 7), `KEEPER_ARCHIVE_DIR` (unset); with keystores only: `KEEPER_GAS_MARGIN_PCT` (120), `KEEPER_GAS_PRICE_HEADROOM_PCT` (110), `KEEPER_GAS_FLOOR_WEI` (0), `KEEPER_TX_DROP_MS` (30000), `KEEPER_LEASE_TTL_MS` (60000, ≥ 2 × deadline), `KEEPER_CONFIRM_DEPTH` (1) | — |
 | **Never set** | `KEEPER_LEASE_GENERATION`, `KEEPER_LEASE_DEAD_GENERATIONS` (the service wrapper sets them for its own children) | — |
@@ -805,7 +809,9 @@ required. Before AF-26 the finality line and JSON carried the full URL, token in
    `alert-delivery-failing`. Right after a start it is 503 for a while (step 4).
    `/status` adds `portals[]` (`registrySeen` vs `registryExpected`, `censusAt`, `tailAt`, `targets`, backlog values),
    `wallets[]`, `sends`, `successRate10m`, `lastSuccessfulSendAt`, `alerts` (critical first) and `alertsFiring`.
-5. **The 72 h SEND=0 run (H10)** with persistent restarts, compared with the existing swarm at the same blocks
+5. **The SEND=0 run (H10)** with persistent restarts, for the length open item C3 settles (Potato with M: 72 h, H10's
+   figure, for the restarts a shorter run does not test; or 24 h, the runbook's §A.1, one full P6/P7 census and every
+   hour of the day once), compared with the existing swarm at the same blocks
    (the comparison is `cutover-compare.ts shadow`, `docs/CUTOVER_RUNBOOK.md` §A; switching on follows its §B). Then,
    for sending, every one of these must hold (each is checked by the code; any one missing means nothing signs):
    - `KEEPER_SEND=1`;
@@ -835,7 +841,7 @@ required. Before AF-26 the finality line and JSON carried the full URL, token in
    `node /app/scripts/handoff-check.ts --post-deploy`. It runs every check of the full mode, all five of disclosure
    D-1's conditions included (AF-24), and skips only the refusals that require sending to be off (`KEEPER_SEND=1`, a
    module's `send: true`, a `send.json` switch that is true; `send.json` must still be well formed), because by then the
-   keeper may already be sending (P6/P7 after the 72 h run, the P8 failover on at cutover, AF-25). A sending host's
+   keeper may already be sending (P6/P7 after the SEND=0 run (its length: C3), the P8 failover on at cutover, AF-25). A sending host's
    files are checked as the service would start them: `KEEPER_KEYSTORES` and `KEEPER_PASSWORD_FILE`, and
    `KEEPER_HOLDER_KEYSTORES` with `KEEPER_HOLDER_PASSWORD_FILE` when `holderFile` is set (the service runs the holder
    only then; run B8 item 1); each is stat-ed, none is opened. Success is the step-2 line with `"send"` as `KEEPER_SEND` is set, `"mode":"post-deploy"`
@@ -1224,10 +1230,10 @@ against a local anvil started with `--chain-id 5042`. Full transcript: `docs/HAN
 | H23 | external: `GET /healthz` with the `apiTokenFile` bearer | open (step 4) |
 | P9-H1 | `KEEPER_MODULES_DIR/p9.yaml` `params.{portal,executor,router,creatorRegistry,desk,lineControl,quoteRegistry,deploymentBlock,floorRaw}` (optional `creatorEpochPage`, `dexFactories[{address,kind,fromBlock}]`); `operations.json` `p9MonitorFile` | open |
 | P9-H4 | `KEEPER_MAX_GAS` (must cover the measured worst P9 action plus bond-refresh headroom) | open (measurement) |
-| P9-H5 | none: re-vendor `abi/p9/` with `scripts/vendor-p9.ts` against the final contract commit (a development step, not a host command; not run here) | open |
+| P9-H5 | none: `abi/p9/` vendored by run B7 at contracts **`45f3f996`** (run A5c build). The deploy must use that commit's build; if it deploys a later commit (`$AUDIT`), re-vendor first: `node scripts/vendor-p9.ts <contracts repo> <its contracts-portal9/out> $AUDIT`, then `npm test` | **closed** (run B7; recorded run B8) |
 | C1 | **The old keeper's wallet addresses** (every address its Railway service sends from, Portals 6/7/8): `cutover-compare.ts shadow --wallets 0x…,0x…`; also the §0 item 4 disjointness check in `docs/CUTOVER_RUNBOOK.md` | open (Potato; added 2026-10-07) |
 | C2 | **The old keeper's Railway service name** (and any cron schedule on it): the service stopped in runbook §B step 1 and restarted in §D step 4 | open (Potato; added 2026-10-07) |
-| C3 | **The shadow-period length**: recommended 24 h of clean comparison (runbook §A.1: one full P6/P7 census per 24 h, every hour of day once); if H10's 72 h stands, three clean 24 h windows with at least one GK restart | open (Potato with M; added 2026-10-07) |
+| C3 | **The shadow-period length, open (Potato with M).** Two figures stand: **72 h** (H10: the SEND=0 run "with persistent restarts", because restarts are what a shorter run does not test) and **24 h** (runbook §A.1: one full P6/P7 census per 24 h, and every hour of the day once). If 72 h stands: three clean 24 h comparison windows with at least one GK restart. This file and the runbook defer to C3 | open (Potato with M; added 2026-10-07) |
 
 
 ## 0. Reconciliation against the code (2026-10-06, branch `codex/argus-gk5`)
@@ -1261,6 +1267,9 @@ Every POTATO INPUT row is mapped to its exact config or env name in the checklis
 service name, the shadow-period length; checklist §D, `docs/CUTOVER_RUNBOOK.md`). The population is now **32 rows**:
 7 DONE, 25 POTATO INPUT, 0 ENGINEERING GAP. H9 (cutover order) and H10 (the SEND=0 run) now have a procedure
 (runbook §B and §A); both stay POTATO INPUT until run.
+
+Run B8 (2026-10-21): **P9-H5** moves from POTATO INPUT to DONE (run B7 vendored `abi/p9/` at contracts `45f3f996`).
+Of the 32 rows counted above: 8 DONE, 24 POTATO INPUT, 0 ENGINEERING GAP.
 
 **M's rulings (2026-10-06, recorded 2026-10-06b):**
 1. **H22a.** When a reorg replaces or removes a P6/P7 launch, the keeper does **not** delete that launch's state. It
@@ -1423,7 +1432,7 @@ service name, the shadow-period length; checklist §D, `docs/CUTOVER_RUNBOOK.md`
 | P9-H2 | DONE | `src/modules/p9/module.ts:30-46` pages `P9Reader` into `p9_launches` with an atomic cursor and anchor (`src/modules/p9/persistence.ts:44`). It is wired in `src/processes/crank.ts:166`. Tests: `test/p9-actions.test.ts:38,352`. |
 | P9-H3 | DONE | A P9 action without the semantic verifier is refused before signing (`src/core/sender/index.ts:224-225`). A P9 action without final-gas preflight is refused (`:497`). P9 receipts go only through `verifyP9`/`proveAction`, never the topic-only `verifyReceipt` (`:566`). The production plugin is `createP9Verifier` (`src/modules/p9/simulation.ts:44`), installed at `src/processes/crank.ts:86`. Tests: `test/p9-sender.test.ts:16,43,97`, `test/p9-actions.test.ts:258`, `test/rehearse-p9.test.ts:52`. |
 | P9-H4 | POTATO INPUT | Real-vault and deployed-contract gas (Redbullish vault, GK-15 against the real deployment). |
-| P9-H5 | POTATO INPUT | `scripts/vendor-p9.ts` and the drift tests exist. The blank is the final contract commit to re-vendor against. |
+| P9-H5 | DONE (run B7) | Vendored at contracts `45f3f996` (run A5c build). The deploy must use that commit's build, or re-vendor at `$AUDIT` with `scripts/vendor-p9.ts` first. |
 | H23 | POTATO INPUT | Added 2026-10-06e (audit step 2, G-3): an external liveness monitor. See §1. Its prerequisite G-4 was fixed in audit step 3a (2026-10-06f). |
 | H24 | DONE | Added 2026-10-06f (audit step 3a, A-1/H1): the nonce-gap operator path. `scripts/lane-resume.ts --fill-gap N`, `src/core/sender/resume.ts` (`kind` `fill-gap`, `migrations/017.sql`), `src/core/sender/index.ts` (`#checkGap`, `#operatorFillGap`). Tests: `test/audit/step3a.test.ts` "A-1 operator path …", `test/audit/a-sender.test.ts` "A-1 (H1) …". See §3. |
 
@@ -1536,7 +1545,7 @@ It has no network access to Arc and no secrets. The mainnet probe stays a manual
 | P9-H2 | **DONE (GK-13/GK-5).** `P9Module.discover` pages `P9Reader` into `p9_launches` with an atomic cursor and block anchor, called each pass by `src/processes/crank.ts`. Since 2026-10-06 it re-anchors automatically after a reorg that left the registry unchanged (H22). | — |
 | P9-H3 | **DONE (GK-13).** Every `p9` action and receipt goes through the semantic verifier (`verifyP9` → `proveAction`). The lane refuses to sign P9 work without that verifier or without the final-gas `eth_simulateV1` preflight (`createP9Verifier`). A receipt included without the plugin stays `no-proof` after restart. Tests: `p9-sender.test.ts`, `p9-actions.test.ts` "production P9 verifier …", `rehearse-p9.test.ts`. | — |
 | P9-H4 | **POTATO INPUT.** Measure each actual contract action and vault gas floor in GK-15 / real-vault R13. GK-12 sim gas vectors are integration checks, not deployment measurements. Keep one action per transaction. | Crank bundling and production gas sizing. |
-| P9-H5 | **POTATO INPUT** (final contract commit). Re-vendor/check ABIs on every contract merge. `scripts/vendor-p9.ts` verifies every first-party compiler input against the pinned git commit, writes hashes plus selectors/topics. Review pin changes; tests do not establish that a newer contract deployment still matches the old pin. | Contract upgrade/release integration. |
+| P9-H5 | **Closed (run B7, vendored at contracts `45f3f996`)**: the deploy must use that commit's build, or re-vendor at `$AUDIT` first. Re-vendor/check ABIs on every contract merge. `scripts/vendor-p9.ts` verifies every first-party compiler input against the pinned git commit, writes hashes plus selectors/topics. Review pin changes; tests do not establish that a newer contract deployment still matches the old pin. | Contract upgrade/release integration. |
 
 Silent no-op policy: pre-read known-empty withdrawRouterFees / already-excluded markPool / optional bond refresh and skip dispatch. A missing event after dispatch is **no-proof**, even if an earlier pre-read was empty. A BasketUnwrapFailed receipt is **deferred**, not successful completion. Creator claims require both `selfActive` and `byCreatorOfRecord` false, and match token, leg, payee and caller; GK-13 enumerates each expected leg for multi-leg calls. Optional bond refresh remains off unless enabled by the operator's final policy. (2026-10-12, Keeper follow-up: `retryLock` and `LockDeferred` were removed with the LOCK lane.)
 
