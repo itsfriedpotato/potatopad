@@ -1857,3 +1857,32 @@ _Copied verbatim by run A2 (2026-10-17) from the keeper branch's history: `git s
   2. **The B8 residuals** AF-160…AF-164 (keeper, M; AF-163 Potato) stay OPEN.
   3. `DECISIONS_TREE.md` counts the same signer input three times (DR-OPS-01, DR-OPS-37, §6 G4); CI billing's owner
      differs between the hand-off (Potato) and §4.11 (M, for the runner and hosted runs).
+
+## 2026-10-21 (am-7) — P9 audit final, run A9: keeper run B9 reconciled, the tag status corrected, the hand-off tag re-made
+
+- **Branch:** `portal9/audit-final-1`, from `f3a4db60` (run A8); `git status` clean at the start; not pushed (no
+  branch, no tag). Untouched: the root `SESSION_LOG.md`, `contracts-portal9/src/` and `script/` (`git diff 3fe7f7b7
+  HEAD -- contracts-portal9/src contracts-portal9/script` empty), and the keeper and site worktrees (read only, `git
+  -C`; the keeper's tests run in place, both still clean at the end). No RPC.
+- **Brief:** M's run-A9 brief (2026-10-21): record keeper run B9 and re-make the hand-off tag on the final heads.
+- **Commits:** `1e3636ff` (item 1, the reconcile: §4.14), `13563feb` (item 2, the tag status), `5f1eef01` (item 3, the
+  hand-off documents), and the records commit (item 4: §6 run A9's checks, §8; `AUDIT_CHANGELOG.md` (am-7); this log).
+- **Item 1:** keeper `rev-parse HEAD` = `379218e2`, as expected; `1943a957`, `125b7153`, `aa623940`, `379218e2` exist,
+  are ancestors of the head and are the only commits since `09850bac`. Site still `f7618e8d`. AF-160, AF-162, AF-164
+  DONE; AF-169…AF-172 from B9's found #1–#3 (#2 split in two); B9's #4 (B8's residuals stand) adds no row. Counts: 151
+  rows; DONE 125, CLOSED 5, DONE in part 4, INPUT 2, WAITING 2, OPEN 13. Not final: 21 (M 10, Potato 8, Andrew 3).
+- **Item 2:** `git ls-remote --tags origin "portal9-audit-*"`: `-10-14` and `-10-19` (`15dc369a` → `3fe7f7b7`). Every
+  "local, not pushed" / "never pushed" for `-10-19` given a dated note (it was true at run A6b, stale from the push on
+  2026-10-20); records of what a run saw then are kept, with the note beside them.
+- **Item 3:** `POTATO_HANDOFF.md`, `PORTAL9_SCOPE_AND_HANDOFF.md` (a new run-A9 bullet; run A8's marked superseded),
+  the runbook header, `OPEN_QUESTIONS_FOR_POTATO.md`, `PORTAL9_DECISIONS_CHANGELOG.md`, `PORTAL9_VESTING_VAULT.md`,
+  P9_AUDIT_FINAL_CHANGES §1: keeper `379218e2`, site `f7618e8d`, the tag on run A9's tip.
+- **Checks:** `make pytests` deploy-config 324, eventscan 62, crank replay 6, check-reqs 18, mutate 12;
+  `tools/check-reqs --strict` PASS (119 / 119; 32 / 32); `make audit-index` 0 misses (851); `make mutate-check` 40
+  lists, 461 mutants; `pymutate --check` 9 lists, 229, all valid; `make session-log` ok; keeper (Node 24.21.0) `npm run
+  typecheck` clean, `npm test` 749 / 748 pass / 0 fail / 1 skipped (89 s); site `recompute-selectors-c6.py` 79
+  checked, 0 not matching; the src/script diff empty.
+- **Tag:** `git ls-remote --tags origin portal9-audit-2026-10-21` empty, so run A8's local tag (on `f3a4db60`) is
+  deleted and made again, annotated, on this branch's tip after this commit; `-10-19` and `-10-14` untouched.
+- **Found, not fixed:** none new. The OPEN rows stand with their owners (§4.14); AF-170 and AF-171 are accepted, M may
+  veto.

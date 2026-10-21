@@ -904,6 +904,20 @@ commit; `src/` = `45f3f996`'s):
 | Site `f7618e8d` (read only) | `recompute-selectors-c6.py` against this build: **79 checked, 0 not matching** |
 | `git diff 3fe7f7b7 HEAD -- contracts-portal9/src contracts-portal9/script` | empty |
 
+**Run A9's checks** (2026-10-21, session (am-7); the same Mac; no RPC; `src/` and `script/` = `3fe7f7b7`'s):
+
+| Check | Result |
+|---|---|
+| `make pytests` | deploy-config 324, eventscan 62, crank replay 6, check-reqs 18, mutate 12: all pass |
+| `tools/check-reqs --strict` | PASS, 119 / 119; amended since v2.29: 32 / 32 |
+| `make audit-index` | 0 misses (851 rows, `AUDIT_TEST_INDEX.md` unchanged) |
+| `make mutate-check` / `pymutate --check` | 40 lists, 461 mutants / 9 lists, 229: all valid |
+| `make session-log` | ok (the frozen blob `90ece721`) |
+| Keeper `379218e2` (read only, Node 24.21.0) | `npm run typecheck` clean; `npm test` **749, 748 pass, 0 fail, 1 skipped**, 89 s (as run B9's record) |
+| Site `f7618e8d` (read only) | `recompute-selectors-c6.py` against this build: **79 checked, 0 not matching** |
+| `git ls-remote --tags origin "portal9-audit-*"` | `-10-14` (`eb47c11f` → `e1fac943`) and `-10-19` (`15dc369a` → `3fe7f7b7`); no `-10-21` |
+| `git diff 3fe7f7b7 HEAD -- contracts-portal9/src contracts-portal9/script` | empty |
+
 ---
 
 ## 7. How a code run uses this file
@@ -941,3 +955,4 @@ commit; `src/` = `45f3f996`'s):
 | 2026-10-19 | Run A6b (`portal9/audit-final-1`, session (am-4)): AF-136 DONE (`9e28c23e`: the rehearsal's block-hash probe returns `0x00 ‖ hash`; `script/` and `test/` only); §1, §4.11 and §6 follow; the audit tag `portal9-audit-2026-10-19` re-made (local) on run A6b's tip (pushed to `origin` 2026-10-20, tag object `15dc369a`; corrected in run A9). No `src/` change. |
 | 2026-10-21 | Run A7 (`portal9/audit-final-1`, session (am-5)): §4.12, rows AF-138…AF-144 (the runbook, the deploy-scripts report, the hand-off and `DECISIONS_TREE.md` §6, spec v2.32, §4.8 and DR-OPS-40, the mutation runner's `--no-fork`, `deploy.requiredAddresses` documented), each DONE with its commit; AF-123 DONE in part (its full run WAITING); §4.8 rows 4–6 corrected; §6, run A7's checks. No `src/` or `script/` change; the tag not moved. |
 | 2026-10-21 | Run A8 (`portal9/audit-final-1`, session (am-6)): §4.13, keeper run B8 (`09850bac`, AF-145…AF-152) and site run C7 (`f7618e8d`, AF-153…AF-159) reconciled, each DONE with its commits; B8's residuals AF-160…AF-164; AF-129 DONE (B8 `ba59bd2c`); AF-130 adds B8's compose change; §4.8 row 6 and AF-142 no longer pending B8; AF-118 / DR-S-02's second endpoint `rpc.mainnet.arc.io`; §1 and the counts; every row not final, with its owner (22); run A8's own rows AF-165…AF-168 and AF-144 aligned; §6, run A8's checks. No `src/` or `script/` change. |
+| 2026-10-21 | Run A9 (`portal9/audit-final-1`, session (am-7)): §4.14, keeper run B9 (`379218e2`) reconciled: AF-160 (`1943a957`), AF-162 (`125b7153`), AF-164 (`aa623940`) DONE; B9's residuals AF-169 and AF-172 CLOSED, AF-170 and AF-171 OPEN (accepted, M); the counts (151 rows) and every row not final, with its owner (21); `portal9-audit-2026-10-19`'s status corrected (on `origin` since 2026-10-20; §1, §4.11, §8); §1's keeper and tag; §6, run A9's checks; the hand-off tag `portal9-audit-2026-10-21` re-made on run A9's tip. No `src/` or `script/` change. |

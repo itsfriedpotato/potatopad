@@ -377,6 +377,33 @@ the map records no fix commit for most rows (question 6); the commits given are 
 
 ## Entries
 
+### 2026-10-21 (am-7) — the P9 audit final changes, run A9: keeper run B9 reconciled, the hand-off tag re-made (AF-160, AF-162, AF-164, AF-169…AF-172)
+
+Source: M's run-A9 brief (2026-10-21); rows AF-160, AF-162, AF-164 (§4.13) and AF-169…AF-172 (§4.14) of
+[`P9_AUDIT_FINAL_CHANGES.md`](P9_AUDIT_FINAL_CHANGES.md). Branch `portal9/audit-final-1`, from `f3a4db60` (run A8); not
+pushed. **No `src/` or `script/` change** (`git diff 3fe7f7b7 HEAD -- contracts-portal9/src contracts-portal9/script`
+empty), so no address moves. Run A8's local tag `portal9-audit-2026-10-21` (on `f3a4db60`; confirmed absent from
+`origin` first) is deleted and made again, annotated, on this branch's tip after this commit; `portal9-audit-2026-10-19`
+and `portal9-audit-2026-10-14` are not moved. No RPC used. Commits: `1e3636ff` (1), `13563feb` (2), `5f1eef01` (3), and
+this records commit.
+- **The reconcile:** keeper run B9 read at `379218e2` (4 commits after `09850bac`, each an ancestor); site still at
+  `f7618e8d`. AF-160 DONE (`1943a957`: every `handoff-check` refusal named, `<Name>: <reason>`), AF-162 DONE
+  (`125b7153`: the identity rollback recomputes a claim's severity and re-keys a holding burst), AF-164 DONE
+  (`aa623940`: `docs/RAILWAY.md` names `argus-keeper@ledger`). B9's found-not-fixed items: AF-169 (old records keep
+  the bare `Error` line) CLOSED, kept as a record; AF-170 (a burst keeps its old key when another alert holds the new
+  one) OPEN, accepted (M); AF-171 (no new webhook message when an alert drops from critical; the lower severity shows
+  in `/status`) OPEN, accepted by design (M); AF-172 (`KeeperConfigError` prints a YAML error's position, not its
+  content) CLOSED, as intended.
+- **The tag status:** `portal9-audit-2026-10-19` is on `origin` (tag object `15dc369a` → `3fe7f7b7`, pushed
+  2026-10-20), not "local, not pushed" as runs A6b and A7 recorded (run A8's found #1); corrected with dated notes
+  (P9_AUDIT_FINAL_CHANGES §1, §4.11, §8; `POTATO_HANDOFF.md`; `PORTAL9_SCOPE_AND_HANDOFF.md`; this file's (am-3) and
+  (am-4); the session log (am-4)).
+- **The hand-off documents** name keeper `379218e2`, site `f7618e8d` and the re-made tag.
+- **Not final after run A9:** 21 rows (M 10, Potato 8, Andrew 3), listed in §4.14.
+- **Findings' statuses are unchanged.** No master-table row moves.
+- **Checks:** §6, run A9's checks.
+- **New index rows:** none.
+
 ### 2026-10-21 (am-6) — the P9 audit final changes, run A8: keeper run B8 and site run C7 reconciled, run A7's leftovers, the hand-off tag (AF-145…AF-168)
 
 Source: M's run-A8 brief (2026-10-21); rows AF-145…AF-168 of [`P9_AUDIT_FINAL_CHANGES.md`](P9_AUDIT_FINAL_CHANGES.md)
