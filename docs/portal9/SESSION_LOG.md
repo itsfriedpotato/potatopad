@@ -1777,3 +1777,46 @@ _Copied verbatim by run A2 (2026-10-17) from the keeper branch's history: `git s
      the lines this run changed, and `fmt-check` is not in `make ci`.
   4. **3 of the run's 797 local blocks have `0xEF…` hashes** (23,926,216, 23,926,427, 23,926,789); which block each
      gated call probed was not pinned down, so the live run is not claimed as a hit; the unit test is the proof.
+
+## 2026-10-21 (am-5) — P9 audit final, run A7: stale hand-off lines and the mutation runner's fork skip (AF-138…AF-144)
+
+- **Branch:** `portal9/audit-final-1`, from `3fe7f7b7` (run A6b's hand-off, tagged `portal9-audit-2026-10-19`);
+  `git status` clean at the start; not pushed; no tag moved or re-made. Untouched: the root `SESSION_LOG.md`,
+  `contracts-portal9/src/` and `script/` (`git diff 3fe7f7b7 HEAD -- contracts-portal9/src contracts-portal9/script`
+  empty). No RPC: `ARC_RPC_URL` was not set on this machine.
+- **Brief:** M's run-A7 brief (2026-10-21): correct the stale documents before the Potato hand-off, give the mutation
+  runner a way to skip a list's fork suites (AF-123), check `deploy.requiredAddresses`, and log what is left alone.
+- **Commits:** `6fb86a54` (item 1, AF-138, the runbook), `0050ed12` (item 2, AF-139, the deploy-scripts report),
+  `1defac3c` (item 3, AF-140, the hand-off, `DECISIONS_TREE.md` §6, the workflow comment), `6eeb3124` (item 4, AF-141,
+  spec v2.32), `953fe225` (item 5, AF-142, §4.8 and DR-OPS-40), `9ab6d528` (item 7, AF-144, runbook §2),
+  `cca71b78` (item 6, AF-143, `mutate.py --no-fork` and its tests), and the records commit (item 9:
+  `P9_AUDIT_FINAL_CHANGES.md` §4.12, AF-123, §4.11, §6, §8; `AUDIT_CHANGELOG.md` (am-5); `AUDIT_TEST_INDEX.md` §32;
+  this log).
+- **Item 1, the preflight re-run:** `preflight.py` offline on the production config at `3fe7f7b7`: **15 problems**
+  (the seven required role addresses, `safeCreationTx` and `identityColdSigner` null; `safeOwners`, `safeThreshold`
+  null; `measuredAtBlock` the R12b pin; the signer set empty; the approval's sha256 null; no `--rpc-url`), exit 1; the
+  anvil config 21. The live count is not re-measured.
+- **Item 6, the proofs:** (1) `mutate.py --target portal --only P21f,P21g --no-fork`, `ARC_RPC_URL` unset: the
+  skipped suite `test/p1d/fork/ArgusV6P1dFork.t.sol` named in the log, the summary and stdout; baseline 92 / 92 on six
+  non-fork suites; **P21f KILLED** (7 failing, `test_AF120_hijackOfAContractVictimLandsElsewhere` among them), **P21g
+  KILLED** (2, `test_AF121_contractWalletLaunchNamesTheContract`, `test_AF121_impersonationLaunchNamesTheImpersonator`);
+  exit 0, 387 s. (2) The default path: no `ARC_RPC_URL` here, so no live full run (none was possible: the brief needs no RPC). Instead, the runner as it was at `3fe7f7b7` and the new one, on the same default (no `--no-fork`) run, `--target feerouter --only R1,R2`: the same `--match-path` glob, R1 and R2 KILLED by both, `results.json` equal apart from seconds, exit 0 both; and on `--target portal` without `ARC_RPC_URL` both refuse before cloning (the new message adds the `--no-fork` hint). The 12 unit tests cover the `ARC_RPC_URL`-set path (glob, environment, verdicts, exit code unchanged). (3) 12 unit tests (`tools/mutate/test_mutate.py`), 12 / 12.
+- **Item 7, `deploy.requiredAddresses`:** read by nothing (only `measure.py` writes it, from `INPUT_ADDRESSES`;
+  `test_preflight.py` asserts it names no `lockVault`); aligning the config would change no prediction, bundle or test,
+  but step 1's mandatory re-measure rewrites it to 5, and `measure.py` is outside this run's allowed files: **left,
+  documented in runbook §2**.
+- **Item 8, left alone:** the `treasuryAddOn` check (it cannot be written until Potato gives the add-on's address and
+  type, Q-15), and the config's `.spec` / `.status` fields (left on purpose, SH §8).
+- **Checks:** `make pytests` deploy-config 323, eventscan 62, crank replay 6, check-reqs 18; `tools/mutate/test_mutate.py` 12 / 12 (not in `make pytests`); `tools/check-reqs --strict` PASS (119 / 119; amended since v2.29 32 / 32); `make audit-index` 0 misses (850 rows with §32); `make mutate-check` 40 lists, 461 mutants, all valid; `pymutate --check` 9 lists, 229, all valid; `make session-log` ok (the frozen blob); `git diff 3fe7f7b7 HEAD -- contracts-portal9/src contracts-portal9/script` empty. No forge build (the mutation runs compiled incrementally in their scratch clones); no `make test` / `make ci` (no `src/`, `script/` or `test/` change).
+- **Found, not fixed:**
+  1. **`tools/mutate/test_mutate.py` is not in `make pytests`:** `PYTEST_DIRS` (`contracts-portal9/Makefile:117`) does
+     not list `../tools/mutate`, so neither `make pytests` nor `make ci` runs the 12 tests; the Makefile was outside
+     this run's allowed files. A one-line change adds it.
+  2. **Keeper run B8 is on the keeper branch but not reconciled here:** `portal9/audit-final-1-keeper` is at
+     `317b6a6c` (B8 items 1–2, `cccbc33e`, `317b6a6c`), while the hand-off's "Final heads" and §4.11 still name
+     `e84f5648`. §4.8 row 6 is marked pending B8.
+  3. **`preflight.py`'s docstring still shows `--rpc-url "$ARC_RPC_URL"`** (its `--help`), which AF-13's tools refuse
+     (they take the `arc` / `arc2` aliases); the runbook's command is right.
+  4. **`DECISIONS_TREE.md` §6 also said K2, S1 and S2–S4 were OPEN**; corrected with the hand-off (item 3), its count
+     now 15 open; the other rows were not re-checked.
+  5. **Bundle 1's gas (2,008,555) is R17's, for 27 calls**; the 31-call bundle's gas was not re-measured here.

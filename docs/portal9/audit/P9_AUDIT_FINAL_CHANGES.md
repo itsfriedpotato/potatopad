@@ -9,7 +9,9 @@ this file does not replace it.
 **Started:** 2026-10-15, by Argus (M). **Status: scope final** (M, 2026-10-16). `R2` as updated 2026-10-15 22:22 UTC is
 the last input, every decision is settled (§2), and the code runs start. The external audit follows the code; M
 manages it (§6). **Closed by run A6 (2026-10-19, session (am-3)):** every row has its final status, and the rows still
-open or waiting have owners (§4.11); the audit tag is `portal9-audit-2026-10-19`.
+open or waiting have owners (§4.11); the audit tag is `portal9-audit-2026-10-19`. **Run A7 (2026-10-21, session
+(am-5))** corrected the hand-off documents' stale lines and gave the mutation runner its skip-fork mode (§4.12); no
+`src/` or `script/` change, so the tag still matches the line's code.
 
 ## Contents
 
@@ -22,6 +24,7 @@ open or waiting have owners (§4.11); the audit tag is `portal9-audit-2026-10-19
   - [4.9 Independent review fixes (AF-86, 2026-10-17)](#49-independent-review-fixes-af-86-2026-10-17)
   - [4.10 Audit round 3 (R3)](#410-audit-round-3-r3)
   - [4.11 Run A6: the final statuses and the residuals (2026-10-19)](#411-run-a6-the-final-statuses-and-the-residuals-2026-10-19)
+  - [4.12 Run A7: stale documents and the mutation runner's fork skip (2026-10-21)](#412-run-a7-stale-documents-and-the-mutation-runners-fork-skip-2026-10-21)
 - [5. The builder defaults and the dev team's open items: decisions](#5-the-builder-defaults-and-the-dev-teams-open-items-decisions)
 - [6. Test results and the external audit](#6-test-results-and-the-external-audit)
 - [7. How a code run uses this file](#7-how-a-code-run-uses-this-file)
@@ -526,7 +529,7 @@ table):
 | AF-47 | INPUT | Andrew | `R2`'s eight review tests, the evidence files R2-1…R2-6, the run logs and the Slither report |
 | AF-48 | WAITING | M (manages the external audit) | The external audit verifies or reopens the 64 round-2 and re-audit findings, reviews `618640bb` and the round-3 `src/` changes (AF-100…AF-103, AF-120…AF-122) |
 | AF-96 | INPUT | Potato | Who holds the Portal 1–7 treasury key and each Portal 8 Safe owner key (§4.8 #2) |
-| AF-123, AF-125…AF-135 | OPEN or WAITING | below | The residuals of runs A5c, B7, C6 and A6 (AF-124 and AF-137 are DONE in run A6, AF-136 in run A6b) |
+| AF-123, AF-125…AF-135 | OPEN or WAITING | below | The residuals of runs A5c, B7, C6 and A6 (AF-124 and AF-137 are DONE in run A6, AF-136 in run A6b; AF-123 DONE in part in run A7, its full run WAITING) |
 
 **The residuals (new rows).** From the last three runs' found-not-fixed lists (contracts run A5c, session (am-2);
 keeper run B7, `keeper/HANDOFF.md` "Run B7", "Found, not fixed"; site run C6, `SESSION_LOG_SITE.md` (s13), site spec
@@ -535,7 +538,7 @@ No row needs a `src/` change.
 
 | ID | Residual | Source | Status | Owner |
 |---|---|---|---|---|
-| AF-123 | **The mutation runner cannot skip a list's fork suites**, so the portal list (P21b…P21g) cannot run without `ARC_RPC_URL`; P21f and P21g were each killed by hand in a scratch copy (AF-120, AF-121). Round 4: run the portal list through the runner with `ARC_RPC_URL` on a machine with the memory for it, or M adds a skip-fork option | run A5c (am-2) found #5; run A5b found #3 | WAITING | Andrew's round 4 |
+| AF-123 | **The mutation runner cannot skip a list's fork suites**, so the portal list (P21b…P21g) cannot run without `ARC_RPC_URL`; P21f and P21g were each killed by hand in a scratch copy (AF-120, AF-121). Round 4: run the portal list through the runner with `ARC_RPC_URL` on a machine with the memory for it, or M adds a skip-fork option. **Run A7 (session (am-5)) added the skip-fork option (AF-143, `cca71b78`):** `mutate.py --no-fork` runs a list against its non-fork suites only, without `ARC_RPC_URL`, names every skipped suite, and calls a mutant that only the skipped suites could kill UNDECIDED, never SURVIVED. **P21f and P21g are KILLED through the runner** that way with no `ARC_RPC_URL` (portal list, `test/p1d/fork/ArgusV6P1dFork.t.sol` skipped; 7 and 2 failing tests) | run A5c (am-2) found #5; run A5b found #3 | WAITING → **DONE in part (`cca71b78`)**: the skip-fork option and the two kills by the runner. WAITING: the full portal list (P21b…P21g) with `ARC_RPC_URL`, fork suite included | Andrew's round 4 (the full run) |
 | AF-124 | **`launch_verify.py`'s fixture waits for a rehearsal** (reshaped twice: `_four_lane`, `_with_launcher`). **Run A6 regenerated it** from the rehearsal's USDC canary (20-word `Launched` with `launcher`, block 23,926,996) and removed both reshaping helpers: `test_launch_verify` 23 / 23 | run A5c (am-2) found #3 | WAITING → **DONE (`3135b845`)** | Andrew's round 4 → done by run A6 |
 | AF-125 | **Any edit to a shared source moves the predicted addresses**, a comment included (`bytecode_hash = "ipfs"`: AF-122's comment moved 17 of 18), so every prediction, bundle, anchor sheet and the `.anvil` rehearsal set would regenerate. **The `src/` freeze holds until the deploy**: any later `src/` edit needs M's ruling, a row here, and a re-run of run A6's regeneration | run A5c (am-2) found #7; run A5b found #5 | OPEN (a standing rule until deploy) | M |
 | AF-126 | **`tools/portal9-deploy predict` needs a filled config** (`addresses.safe`, `addresses.safeCreationTx`; forge reads only under `docs/portal9`): the production predictions exist only once the Safe is created (§4.8 #3); run A5c's report §12 used a filled copy of the anvil config, deleted after | run A5c (am-2) Predictions | OPEN | Potato (the Safe, §4.8 #3) |
@@ -550,6 +553,28 @@ No row needs a `src/` change.
 | AF-135 | **The new site copy is a draft**: every UI string the site spec marks **draft** (15 places; runs C5 and C6 added the "Launched by" / "Creator of record" pair (§1.9) and the contract-wallet launch text (§2.1)) needs Potato's approval, and M's for anything that is a disclosure (`DISCLOSURES.md`) | site runs C5, C6; site spec §0 ("Draft UI copy is marked **draft**") | OPEN | Potato (M for disclosures) |
 | AF-136 | **The rehearsal's block-hash probe refuses when `blockhash(n − 1)` starts with `0xEF`** (found by run A6): `Portal9DeployBase._requireLocalRehearsal` runs `_blockhashProbe` (init code that returns the 32-byte hash as contract code) through `eth_call`, and EIP-3541 refuses returned code beginning with `0xEF` (`CreateContractStartingWithEF`), so a gated forge step on a rehearsal fork fails about 1 time in 256; run A6's first attempt stopped at `canary-bUSDC-ARGUS` on it (`blockhash(23,926,279)` = `0xeff72301…`). Rehearsal only (the gate runs for a `_standIns` config); a fresh fork passes. Fix (tooling, `script/`): return the hash after a leading zero byte (or by `RETURN` of 33 bytes) and decode from offset 1. Not changed in run A6 (it would move no address, but no tooling change was in the brief). **Run A6b (session (am-4)) fixed it (`9e28c23e`):** the probe returns `0x00 ‖ blockhash(n)` (PUSH1 1 MSTORE, RETURN 33 bytes), and `_localRehearsalProblem` ties only a 33-byte answer whose first byte is zero, the hash read from offset 1; the rest of the gate unchanged. Tests `test_AF_136_aHashStartingWithEFPassesTheGate` (an `0xEF…` hash set by `vm.setBlockhash`: the old probe's CREATE fails, the new one passes the gate) and `test_AF_136_aWrongHashIsStillRefused`; mutants RG11 (the leading byte removed), RF5, RF6 new, RG9, RF1, RF2 re-pointed, all killed. `script/` and `test/` only: no address moves, the `.anvil` set re-rehearsed unchanged (runbook §9 (A6b)) | run A6 | OPEN → **DONE (`9e28c23e`)** | M → done by run A6b |
 | AF-137 | **A full `forge build -D warnings` failed** (found by run A6): a forced build of all 341 files stopped on Warning (2018), `test/integration/ArgusV6Integration.t.sol:853`, the AF-121 helper `_launched` can be `view` (forge-std's `getRecordedLogs` is `view`); run A5c added it (`b9c0bb52`), and its "build ok" was incremental, which does not re-report a cached file's warning, so the hosted gate on a clean checkout would have failed `make ci`'s first build step → **`view`**; test only, no address moves. The full rebuild then passes (341 files, 1,357 s, peak 9.97 GB) | run A6 | **DONE (`594ca5c6`)** | — |
+
+### 4.12 Run A7: stale documents and the mutation runner's fork skip (2026-10-21)
+
+**Run A7** (`portal9/audit-final-1`, session (am-5); M's run-A7 brief, 2026-10-21) corrected the hand-off documents'
+lines that contradicted the final state, each in place with a dated "Corrected 2026-10-21 (run A7)" note where the
+document keeps a history, and closed the tooling part of AF-123. **No `src/` or `script/` change** (`git diff 3fe7f7b7
+HEAD -- contracts-portal9/src contracts-portal9/script` empty), so no address moves and the audit tag
+`portal9-audit-2026-10-19` (not moved, not re-made) still matches the line's code. No RPC was used.
+
+| ID | Current → final | Files | Source | Status |
+|---|---|---|---|---|
+| AF-138 | **The deploy runbook's stale lines.** The header named `codex/argus-portal9-integration` and spec v2.26; §1 row 5 ~42M deploy-key gas; row 8 had Potato fill `rpc.paidNodeHosts`; row 17 R17d's ~$2,940 (seven canaries); §2 "13 offline / 14 live" (before the `safeOwners` / `safeThreshold`, approval and AF-04 checks); steps 4–5 the V5 gas; the price-read cap at config `:343`; §3.2 AF-110's fork test "not run"; §5 "17: the 16 `line.*`", 28 / 28 launch parts, Sourcify; §6.3 "not yet dry-run on the fork" → **the final state**: `portal9/audit-final-1`, spec v2.32, the tag; **43,619,380 gas measured** (stage A 38,232,544 + stage B 5,386,836, runs A6 / A6b) and ~50M with a 15% margin; Potato gives M the QuickNode host and M fills the deploy config and the keeper's `operations.json` (§4.8 rows 4–5); **~$3,780** for the nine canaries' buys (9 × 8 × $50 + 500 bps, from the committed `portal9-safe-bundle-canary-fund.anvil.md`), the exact totals from the production canary-fund bundle after 12.2; bundle 2's amounts from `portal9-safe-bundle-baskets.md` after the re-measure (the known-values note, step 7); **15 problems offline** (re-run in run A7; the live count not re-measured; the anvil config 21); steps 4–5 the final gas; `:327`; AF-110 2 / 2 in run A6; 18 contracts, 36 / 36 parts (§9 (A6)), no Sourcify (AF-75); §6.3 dry-run on the fork in `R3`'s B2 pass (nine bundles read, three rebuilt) | `docs/portal9/deploy/DEPLOY_RUNBOOK.md` | run A7 brief, item 1 | **DONE (`6fb86a54`)** |
+| AF-139 | **The deploy-scripts report:** bundle 1 "27 transactions" (§1, §3.3, §5.3 step 6, §6), the deploy key ~41.1M gas for 25 transactions (§1, §5.1), hot keys filled by M (§5.1) → **31 calls** (Tooling D1 I2; R17's list and gas kept, marked), the measured 43,619,380 gas for 26 transactions (~50M with the margin), hot keys a Potato input (runbook §1 row 13) | `docs/portal9/PORTAL9_DEPLOY_SCRIPTS_REPORT.md` | run A7 brief, item 2 | **DONE (`0050ed12`)** |
+| AF-140 | **The hand-off:** the CI runner "≥ 16 GB" ((b) item 2, and `.github/workflows/portal9.yml:19-20`'s comment); freshness "checked at the preflight only" ((b) item 9); the (0.5) table's K2 OPEN and every row's status from 2026-10-12 → **self-hosted, or hosted with at least 64 GB** (AF-46; the workflow change is a comment only); **the preflight and the forge gate's `_requireFresh`**; a status column for every (0.5) row: K2 decided (AF-25; M, 2026-10-16), S1 and S2–S4 covered by the site rows (AF-32…AF-35), the auditor WAITING with M (AF-48), the rest as `DECISIONS_TREE.md` §6. `DECISIONS_TREE.md` §6's K2, S1 and S2–S4 / K3 rows and its count follow (15 open) | `docs/portal9/POTATO_HANDOFF.md`, `docs/portal9/DECISIONS_TREE.md`, `.github/workflows/portal9.yml` (comment) | run A7 brief, item 3 | **DONE (`1defac3c`)** |
+| AF-141 | **Spec v2.32:** §0.21 row 2j (`:660`) and §10 step 6 (`:2856`) said the keeper is stopped during step 12.7; §13 ID1 (`:2960`) led with v2.27's option-A text → **the keeper is not stopped** (AF-10; runbook 12.7, §3.0 item 6); **ID1 states the independent-services decision** (AF-01, AF-70), option A struck; a §0.24 note lists both. The file name and version are kept | `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.32_2026-10-19.md` | run A7 brief, item 4 | **DONE (`6eeb3124`)** |
+| AF-142 | **§4.8 and DR-OPS-40:** rows 4–5 and DR-OPS-40 had M supply the paid node's host; row 6 said a sending service always starts the holder → **Potato gives M the QuickNode host and M fills both files**; row 6: the service starts the holder only with `holderFile`, and only `handoff-check --post-deploy` needed the keystores regardless, which keeper run B8 fixes: **pending B8** (its item 1 is `cccbc33e` on `portal9/audit-final-1-keeper`, head `317b6a6c`, not yet reconciled here) | this file §4.8, `docs/portal9/DECISIONS_REGISTER.md` DR-OPS-40 | run A7 brief, item 5 | **DONE (`953fe225`)**; row 6's fix itself is keeper run B8's |
+| AF-143 | **AF-123's tooling part: the mutation runner cannot skip a list's fork suites** → **`tools/mutate/mutate.py --no-fork`**: each list's `/fork/` suites dropped from the `--match-path` glob and `ARC_RPC_URL` removed from forge's environment (the refusal without `ARC_RPC_URL` is lifted for that run only); the log, `results.json` (`skippedForkSuites`), the summary and the final lines name every skipped suite; a mutant the non-fork tests do not kill is **UNDECIDED**, never SURVIVED, out of the score's denominator, and the run exits 1; a list of fork suites only is reported as not run. Without `--no-fork` nothing changes. 12 unit tests (`tools/mutate/test_mutate.py`, `AUDIT_TEST_INDEX.md` §32). **Proofs:** portal P21f and P21g with `--no-fork` and no `ARC_RPC_URL`: **both KILLED** (7 and 2 failing tests; `test/p1d/fork/ArgusV6P1dFork.t.sol` named as skipped; baseline 92 / 92; 387 s). The default path: the runner at `3fe7f7b7` and the new one give the same verdicts and glob on `feerouter` R1, R2 (§6, run A7's checks); no live run with `ARC_RPC_URL` | `tools/mutate/mutate.py`, `tools/mutate/test_mutate.py` | AF-123; run A7 brief, item 6 | **DONE (`cca71b78`)** |
+| AF-144 | **`deploy.requiredAddresses`** (production config `:849-855`) lists 5 addresses; the preflight requires 7 (`REQUIRED_ADDRESSES`, `preflight.py:71`, adds `canaryTrader` and `keeper`) → **left, and documented in runbook §2**: no forge script or tool reads the field (`measure.py` writes it from `INPUT_ADDRESSES`, the stage A/B inputs, `:187`, `:911`; `canaryTrader` and `keeper` are its `CANARY_ADDRESSES`; `test_preflight.py` asserts only that it names no `lockVault`). Aligning the config alone would change no prediction, bundle or test, but step 1's mandatory re-measure rewrites the list to 5, and aligning `measure.py` is a tooling change outside run A7 | `docs/portal9/deploy/DEPLOY_RUNBOOK.md` §2 | run A7 brief, item 7 | **DONE (`9ab6d528`)**: documented, not aligned |
+
+**Left alone on purpose (run A7 brief, item 8):** the `treasuryAddOn` check (it cannot be written until Potato gives
+the add-on's full address and type, Q-15; DR-D-26), and the config's `.spec` / `.status` fields (left on purpose, SH
+§8).
 
 ---
 
@@ -649,6 +674,20 @@ commit; `src/` = `45f3f996`'s):
 | `make test-fork` | 26 suites, **199 / 199** in one pass, 49 s (no suite needed a re-run) |
 | The rehearsal (runbook §9 (A6b)) | one attempt, every step passed; the regenerated `.anvil` set equals run A6's apart from fork-time values (no file committed) |
 
+**Run A7's checks** (2026-10-21, session (am-5); the same Mac; no RPC; `src/` and `script/` = `3fe7f7b7`'s):
+
+| Check | Result |
+|---|---|
+| `make pytests` | deploy-config 323, eventscan 62, crank replay 6, check-reqs 18 |
+| `tools/mutate/test_mutate.py` (AF-143; not in `make pytests`) | 12 / 12 |
+| `tools/check-reqs --strict` | PASS, 119 / 119; amended since v2.29: 32 / 32 |
+| `make audit-index` | 0 misses (850 rows with `AUDIT_TEST_INDEX.md` §32) |
+| `make mutate-check` / `pymutate --check` | 40 lists, 461 mutants / 9 lists, 229: all valid |
+| `make session-log` | ok (the frozen blob) |
+| `mutate.py --target portal --only P21f,P21g --no-fork`, no `ARC_RPC_URL` | **P21f KILLED (7 failing), P21g KILLED (2)**; `test/p1d/fork/ArgusV6P1dFork.t.sol` skipped and named; baseline 92 / 92; 387 s |
+| The default path, the runner at `3fe7f7b7` against the new one (`--target feerouter --only R1,R2`, no `--no-fork`) | the same glob, R1 and R2 KILLED by both, `results.json` equal but for seconds; without `ARC_RPC_URL` both refuse the portal list before cloning. **No live run with `ARC_RPC_URL`** (none on this machine) |
+| `git diff 3fe7f7b7 HEAD -- contracts-portal9/src contracts-portal9/script` | empty |
+
 ---
 
 ## 7. How a code run uses this file
@@ -684,3 +723,4 @@ commit; `src/` = `45f3f996`'s):
 | 2026-10-19 | Run A5c (`portal9/audit-final-1`, session (am-2)): rows AF-121 (`Launched` names the launcher; M's ruling on run A5b's finding 1) and AF-122 (the types' comments), DONE; §1's sizes; the no-`src/` rule also ends for AF-121 and AF-122. |
 | 2026-10-19 | Run A6 (`portal9/audit-final-1`, session (am-3)): the reconcile. Keeper rows AF-113…AF-116 DONE (runs B6, B7, read at `e84f5648`), site rows AF-117…AF-119 DONE (runs C5, C6, read at `8d47e8f3`), AF-120…AF-122 synced; AF-28b's queued items DONE (keeper `fbb58631`); AF-110's fork test run; AF-112 DONE (the `.anvil` set regenerated, `3135b845`); §1 and §4.8 #6 follow; §4.11: every row's final status, the rows not final with owners, and the residual rows AF-123…AF-137 (AF-137, the full build's warning, fixed `594ca5c6`); the audit tag `portal9-audit-2026-10-19`. No `src/` change. |
 | 2026-10-19 | Run A6b (`portal9/audit-final-1`, session (am-4)): AF-136 DONE (`9e28c23e`: the rehearsal's block-hash probe returns `0x00 ‖ hash`; `script/` and `test/` only); §1, §4.11 and §6 follow; the audit tag `portal9-audit-2026-10-19` re-made (local) on run A6b's tip. No `src/` change. |
+| 2026-10-21 | Run A7 (`portal9/audit-final-1`, session (am-5)): §4.12, rows AF-138…AF-144 (the runbook, the deploy-scripts report, the hand-off and `DECISIONS_TREE.md` §6, spec v2.32, §4.8 and DR-OPS-40, the mutation runner's `--no-fork`, `deploy.requiredAddresses` documented), each DONE with its commit; AF-123 DONE in part (its full run WAITING); §4.8 rows 4–6 corrected; §6, run A7's checks. No `src/` or `script/` change; the tag not moved. |

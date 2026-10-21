@@ -377,6 +377,34 @@ the map records no fix commit for most rows (question 6); the commits given are 
 
 ## Entries
 
+### 2026-10-21 (am-5) — the P9 audit final changes, run A7: stale hand-off lines, the mutation runner's fork skip (AF-138…AF-144)
+
+Source: M's run-A7 brief (2026-10-21); rows AF-138…AF-144 of [`P9_AUDIT_FINAL_CHANGES.md`](P9_AUDIT_FINAL_CHANGES.md)
+§4.12, and AF-123 (§4.11). Branch `portal9/audit-final-1`, from `3fe7f7b7` (run A6b's hand-off); not pushed. **No
+`src/` or `script/` change** (`git diff 3fe7f7b7 HEAD -- contracts-portal9/src contracts-portal9/script` empty), so no
+address moves; the tag `portal9-audit-2026-10-19` is neither moved nor re-made. No RPC used. Commits: `6fb86a54`
+(AF-138), `0050ed12` (AF-139), `1defac3c` (AF-140), `6eeb3124` (AF-141), `953fe225` (AF-142), `cca71b78` (AF-143),
+`9ab6d528` (AF-144), and this records commit.
+- **Documents (AF-138…AF-142):** the runbook (the branch, spec v2.32 and the tag; the measured deploy-key gas
+  43,619,380 and ~50M with a margin; the paid node's host from Potato, filled by M in both files; the nine canaries'
+  funding ~$3,780; bundle 2's amounts after the re-measure; the preflight's 15 offline problems, re-run; the final
+  gas at steps 4–5; the price-read cap at `:327`; AF-110's fork test 2 / 2; 18 contracts and 36 / 36 parts; no
+  Sourcify; §6.3 dry-run in `R3`'s B2 pass); the deploy-scripts report (bundle 1 is 31 calls; the gas; hot keys a
+  Potato input); the hand-off (the runner self-hosted or ≥ 64 GB, and the workflow comment; freshness in the forge
+  gate too; every (0.5) status, K2 decided) and `DECISIONS_TREE.md` §6; spec v2.32 (the keeper is not stopped at
+  12.7; ID1 restated; a §0.24 note); §4.8 rows 4–6 and DR-OPS-40 (the holder keystores pending keeper run B8).
+- **The mutation runner (AF-143, AF-123):** `mutate.py --no-fork` runs a list's non-fork suites only, without
+  `ARC_RPC_URL`, names the skipped suites in the log, `results.json`, the summary and the final lines, and calls a
+  mutant that only the skipped suites could kill UNDECIDED, never SURVIVED. Proof: portal P21f and P21g **KILLED**
+  with no `ARC_RPC_URL` (7 and 2 failing tests). AF-123 DONE in part; the full portal list with `ARC_RPC_URL` stays
+  Andrew's round 4.
+- **`deploy.requiredAddresses` (AF-144):** 5 in the config, 7 in the preflight; nothing reads the config's list, but
+  the re-measure rewrites it, so it is documented in runbook §2, not aligned.
+- **Left alone (brief item 8):** the `treasuryAddOn` check (Q-15) and the config's `.spec` / `.status` fields (SH §8).
+- **Findings' statuses are unchanged.** No master-table row moves.
+- **Checks:** `make pytests` deploy-config 323, eventscan 62, crank replay 6, check-reqs 18; `tools/mutate/test_mutate.py` 12 / 12 (not in `make pytests`); `tools/check-reqs --strict` PASS (119 / 119; amended since v2.29 32 / 32); `make audit-index` 0 misses (850 rows with §32); `make mutate-check` 40 lists, 461 mutants, all valid; `pymutate --check` 9 lists, 229, all valid; `make session-log` ok (the frozen blob); `git diff 3fe7f7b7 HEAD -- contracts-portal9/src contracts-portal9/script` empty. No forge build (the mutation runs compiled incrementally in their scratch clones); no `make test` / `make ci` (no `src/`, `script/` or `test/` change).
+- **New index rows:** `AUDIT_TEST_INDEX.md` §32 (12).
+
 ### 2026-10-19 (am-4) — the P9 audit final changes, run A6b: the rehearsal's block-hash probe (AF-136), the tag re-made
 
 Source: M's run-A6b brief (2026-10-19); row AF-136 of [`P9_AUDIT_FINAL_CHANGES.md`](P9_AUDIT_FINAL_CHANGES.md) §4.11.
