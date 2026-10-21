@@ -47,12 +47,15 @@ export function p8Snapshot(runtime: P8Runtime, now = Date.now()): PortalSnapshot
 export const P8_PASS_KEY = 'p8:cutover-pass';
 export type P8Stall = 'no-idle-lane' | 'underfunded';
 export interface P8PassRecord { at: number; live: boolean; reason: string | null; launches: number; streak: number; liveSince: number | null;
-    lastPlannedAt: number | null; stall: P8Stall | null; crankWallets: string[] }
-export function recordP8Pass(store: Store, tick: { live: boolean; reason?: string; launches: number; planned: boolean; stall?: P8Stall; crankWallets?: readonly string[] }, now = Date.now()): P8PassRecord {
+    lastPlannedAt: number | null; stall: P8Stall | null; crankWallets: string[];
+    /** Run B8 item 5 (B5 #3): this tick planned nothing because every crank lane was settling our own P8 send. */
+    settling?: boolean }
+export function recordP8Pass(store: Store, tick: { live: boolean; reason?: string; launches: number; planned: boolean; stall?: P8Stall; settling?: boolean; crankWallets?: readonly string[] }, now = Date.now()): P8PassRecord {
     const prev = getRuntime<P8PassRecord>(store, P8_PASS_KEY);
     const keep = tick.live && prev?.live === true;
     const planned = tick.planned && !tick.stall;
     const common = { at: now, launches: tick.launches, lastPlannedAt: planned ? now : prev?.lastPlannedAt ?? null, stall: tick.stall ?? null,
+        settling: tick.live && !tick.stall && tick.settling === true,
         crankWallets: [...(tick.crankWallets ?? prev?.crankWallets ?? [])].map(w => w.toLowerCase()) };
     const record: P8PassRecord = tick.live
         ? { ...common, live: true, reason: null, streak: tick.stall ? 0 : (keep ? prev!.streak : 0) + (planned ? 1 : 0), liveSince: keep ? prev!.liveSince : now }
@@ -94,7 +97,9 @@ export function p8CutoverReadiness(store: Store, now = Date.now()): { oldKeeperS
         else if (p8.streak < p8.launches) reasons.push(`not a full pass yet: ${p8.streak} of ${p8.launches} Portal 8 launches planned with the gate open in a row` +
             (p8.stall ? ` (the last tick could not send: ${p8.stall === 'underfunded' ? 'a send was refused as underfunded' : 'no idle crank lane'})` : ''));
         if (p8.live && p8.launches > 0 && (p8.lastPlannedAt == null || now - p8.lastPlannedAt > P8_PASS_STALE_MS))
+            // Run B8 item 5 (B5 #3): a P8 send pending past 120 s (rebroadcasting) still blocks, but is named as that.
             reasons.push(p8.lastPlannedAt == null ? 'no Portal 8 launch has been planned yet'
+                : p8.settling ? `the last Portal 8 launch was planned ${Math.round((now - p8.lastPlannedAt) / 1000)} s ago and every crank lane is still settling its P8 send (pending, rebroadcast): wait for the receipt`
                 : `the last Portal 8 launch was planned ${Math.round((now - p8.lastPlannedAt) / 1000)} s ago: no P8 transaction can go out`);
     }
     const gatedP8Nonces = store.db.all<{ key: string; payload: string }>("SELECT key,payload FROM alerts WHERE key LIKE 'module-gated:%' AND state='firing'")

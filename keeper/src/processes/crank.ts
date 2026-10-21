@@ -265,7 +265,7 @@ try {
                 if (!lane) {
                     const settling = p8LanesSettling(store, cfg.chainId, lanes.filter(l => roles.get(l.wallet) === "crank")
                         .map(l => ({ wallet: l.wallet, halted: l.halted, eligible: eligible(l.wallet), pending: journal.pending(l.wallet) })));
-                    recordP8Pass(store, { live: true, launches: launches.length, planned: false, ...(settling ? {} : { stall: "no-idle-lane" as const }), crankWallets });
+                    recordP8Pass(store, { live: true, launches: launches.length, planned: false, ...(settling ? { settling } : { stall: "no-idle-lane" as const }), crankWallets });
                     return;
                 }
                 const launch = launches[p8Index++ % launches.length]!;
