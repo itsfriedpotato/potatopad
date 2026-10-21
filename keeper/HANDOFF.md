@@ -672,6 +672,38 @@ expected line, SEND=1 refused with `SendNotOffError: first host run must use KEE
 4. Run B8's #2 (compose tmpfs under Docker), #3 (`file:` URLs kept), #5 (example start blocks, empty `wallets[]`) and
    #7 (K-1 quote) stand as recorded.
 
+## Run B10 (2026-10-21)
+
+The last stale lines in the keeper docs before the Potato hand-off, on `portal9/audit-final-1-keeper`, from
+`379218e2`. Commits prefixed `Keeper audit-final (run B10)`, one per item; not pushed. **Docs only:** nothing under
+`src/`, `scripts/`, `test/`, `deploy/*.example`, `config/*.example`, the Dockerfiles or the workflows changed. No RPC or
+network call. The root `SESSION_LOG.md` is untouched. Historical run records are left as written, with a dated note
+where they contradict runs B8 or B9.
+
+| Item | Commit | Change |
+|---|---|---|
+| 1 | `71cc399e` | 1.6: workflow `keeper` runs on every PR into `arc-chain` **or a `portal9/**` branch** (run B8 item 8, `33054a3e`). §4 (2026-10-06) gets a dated note; `docs/POTATO_HOST_HANDOFF_DRAFT.md`'s evidence paragraph says the same. |
+| 2 | `a6242c2b` | 1.3's `send.json` lists all five module keys (`p6p7`, `p8`, `p9`, `ops`, `holders`), as `deploy/send.json.example` and `deploy/EXAMPLES.md`: a missing key keeps that module closed. No other full `send.json` shape is quoted in this file, `docs/CUTOVER_RUNBOOK.md`, `docs/RAILWAY.md` or `docs/POTATO_HOST_HANDOFF_DRAFT.md` (the runbook names single switches only). |
+| 3 | `dc3698bb` | `deploy/EXAMPLES.md` row for `config/keeper.env.example`: on Railway it maps to the service variables (1.4; Compose `/etc/argus-keeper/keeper.env`), validated by `loadConfig` in `test/config.test.ts`; replace the paths (Railway: 1.4's values) and `KEEPER_RPC_URLS`; 1.4 also needs `KEEPER_OPERATIONS_FILE` and `PORT`, which the file does not set. |
+| 4 | `a4da1b71` | `docs/RAILWAY.md`: "sending mode requires explicit holder paths" only with `holderFile` set (run B8 item 1). Dated notes on records that contradict B8/B9: the 2026-10-16 `twapGuard` key (the example is now `deploy/p9-monitor.json.example`), run B5 item 1 and found #5 (compose secrets before B8 item 5), run B8 found #1 and #6 (fixed by B9), §0's K-1 "200 gwei" (125 gwei since B8), §C's SEND=1 line and `docs/HANDOFF_COMMANDS_2026-10-06h.md` (now `SendNotOffError`, B9 item 1). |
+| — | (this record) | This section. |
+
+**No new config keys, environment variables, alert keys or migrations; no code change.**
+
+**Checks (local; hosted CI still blocked, AF-28).** macOS, Node 24.21.0 (`/opt/homebrew/opt/node@24`): `npm run
+typecheck` clean; `npm test` **749 tests, 748 pass, 0 fail, 1 skipped** (the real-snapshot import), 88 s, as run B9
+(`test/examples.test.ts` checks `deploy/EXAMPLES.md` names every shipped `deploy/` and `config/modules/` example);
+`git diff 379218e2 HEAD --stat` lists `.md` files only.
+
+**Found, not fixed (for M).**
+1. The task named "HANDOFF step 1.2" for the variables; the variables are 1.4 (1.2 is the volume). The new row
+   points at 1.4.
+2. `config/keeper.env.example` uses Compose/systemd paths (`/etc/argus-keeper/…`, `/var/lib/argus-keeper/…`,
+   `/run/secrets/…`) and sets neither `KEEPER_OPERATIONS_FILE` nor `PORT`; it is not a Railway copy. Out of scope for a
+   docs-only run (`config/*.example`); the row says what to change.
+3. `docs/POTATO_HOST_HANDOFF_DRAFT.md` step 3 says only that a failure "prints no secret values"; it does not name
+   the refusal format of run B9 (not a contradiction, left).
+
 ## Potato checklist (2026-10-06h)
 
 > **Cutover from the old keeper: [`docs/CUTOVER_RUNBOOK.md`](docs/CUTOVER_RUNBOOK.md)** (2026-10-07). It starts
