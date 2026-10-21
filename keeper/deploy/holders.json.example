@@ -1,0 +1,10 @@
+{
+  "p6p7FromBlock": {
+    "0xa5628a11c412596e1f63b75a2c0284f843c549d6": 0,
+    "0xb021be536808f551b31789422fd28a6c9c6e97da": 0
+  },
+  "p9": false,
+  "p8": false,
+  "intervalMs": 1000,
+  "scanSpan": 1000
+}

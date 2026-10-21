@@ -3,5 +3,6 @@
   "port": 8787,
   "wallets": [],
   "webhookFile": "/secrets/webhook.json",
-  "sendControlFile": "/config/send.json"
+  "sendControlFile": "/config/send.json",
+  "rpc": { "paidNodeHosts": ["paid-node.example.com"] }
 }

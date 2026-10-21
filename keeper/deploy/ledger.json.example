@@ -1,0 +1,1 @@
+{ "output": "/state/ledger/ledger-data.js", "confirmations": 12, "pageSpan": 1000, "intervalMs": 15000, "legacy": false, "v3": false }

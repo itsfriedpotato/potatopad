@@ -1,0 +1,16 @@
+{
+  "identityClaims": "0x0000000000000000000000000000000000000921",
+  "deploymentBlock": "0",
+  "identityLargeRaw": { "0x0000000000000000000000000000000000000911": "1000000000" },
+  "routerPendingRaw": { "0x0000000000000000000000000000000000000911": "1000000000" },
+  "maxTxAgeMs": 600000,
+  "maxPassAgeMs": 600000,
+  "identityPollMs": 10000,
+  "identityHeadLookbackBlocks": "1000",
+  "readers": { "0x0000000000000000000000000000000000000931": { "mode": "v3" } },
+  "priceFactories": [{ "factory": "0x0000000000000000000000000000000000000941", "kind": "v3", "tiers": [500, 3000] }],
+  "twapGuard": {
+    "band": { "warnBps": 200, "criticalBps": 500 },
+    "venues": { "0x0000000000000000000000000000000000000911": { "kind": "v3", "pool": "0x0000000000000000000000000000000000000951" } }
+  }
+}

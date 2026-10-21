@@ -1,0 +1,13 @@
+# Portal 8 module (copy to <KEEPER_MODULES_DIR>/p8.yaml). Placeholder addresses only: replace every 0x00…08xx.
+# Any mode, OFF included, makes Portal 8 pools discoverable for the C9 protocol-fee watch (disclosure D-1, p8-source).
+mode: OFF       # CRANK | MONITOR | OFF. The failover crank (AF-25) is CRANK with send: true and failover below.
+send: false     # true requires mode: CRANK, KEEPER_SEND=1 and send.json modules.p8 true
+params:
+  portal: "0x0000000000000000000000000000000000000801"   # the Portal 8 contract (placeholder)
+  fromBlock: 0                                         # its deployment block (placeholder)
+  thresholds: {}                                       # optional: quote address -> positive raw amount (decimal string)
+  failover:
+    enabled: false                                     # true only with teamDecision and floors (AF-25)
+    # teamDecision: "<who decided, when>"              # required when enabled
+    # floors:                                          # required when enabled: quote address -> positive raw floor
+    #   "0x0000000000000000000000000000000000000802": "1000000"
