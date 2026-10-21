@@ -1,7 +1,8 @@
 # Portal 9 deploy runbook (P7, Arc mainnet): the hand-off pack for Potato
 
 - **Date:** 2026-10-06. **Branch:** ~~`codex/argus-portal9-integration` (PR #143, base `arc-chain`)~~
-  `portal9/audit-final-1`, the commit tagged `portal9-audit-2026-10-19`. **Spec:** ~~v2.26
+  `portal9/audit-final-1`, the commit tagged ~~`portal9-audit-2026-10-19`~~ **`portal9-audit-2026-10-21`** (run A8, 2026-10-21; `src/` and
+  `script/` identical to `portal9-audit-2026-10-19`'s, so every address and bundle below stands). **Spec:** ~~v2.26
   (`docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.26_2026-10-06.md`)~~ v2.32
   (`docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.32_2026-10-19.md`), §10 deployment, §11 migration, §8.4 / §8.4c.
   **Corrected 2026-10-21 (run A7):** the branch, the spec and the tag, and the stale lines run A7 found (AF-138: §1 rows 5, 8, 17, the

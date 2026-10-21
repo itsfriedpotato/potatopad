@@ -2,7 +2,7 @@
 
 This document describes `ArgusV6VestingVault`, the contract that holds Portal 9's optional "dev lock", and how a launch
 creates that lock. It is written for readers who have never seen this project. Every statement points at the file it
-rests on. The audited code is the tag `portal9-audit-2026-10-14` = `e1fac943` (branch `portal9/vesting-vault`, PR #151;
+rests on. **Since 2026-10-21 (run A8, session (am-6)):** the hand-off tag is **`portal9-audit-2026-10-21`** on `portal9/audit-final-1` (keeper `portal9/audit-final-1-keeper` `09850bac`, site spec `portal9/audit-final-1-site` `f7618e8d`, spec v2.32); the heads are listed in `PORTAL9_SCOPE_AND_HANDOFF.md` at the top. The vault is unchanged by it. Before it, the audited code was the tag `portal9-audit-2026-10-14` = `e1fac943` (branch `portal9/vesting-vault`, PR #151;
 pushed). This file was written at `2e350dd8`, cleaned at `e1fac943`, and corrected after the tag in a docs-only commit
 (session log (aj-3)); `src/`, `script/`, `tools/` and the tests are unchanged by it. Line numbers are at commit
 `787c1e40`; `src/`, `script/`, `test/` and the root `tools/` are identical at the tag (`git diff 787c1e40 e1fac943`
