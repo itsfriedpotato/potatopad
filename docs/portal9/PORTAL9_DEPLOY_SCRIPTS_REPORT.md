@@ -240,7 +240,11 @@ replaces IA-R3b's "`forge clean` before every build", which cost about 2 hours o
   in IA-R3.
 
 1. **A fresh clone at the audit commit, then the inputs** (§5.1):
-   - `git clone` the repository into a new directory, `export AUDIT=<the audited commit>` and
+   - `git clone` the repository into a new directory, `export AUDIT=<the audited commit>` (**corrected 2026-10-21
+     (run A10):** the full 40-hex commit hash: `audit_problems` in `tools/portal9-deploy` refuses a tag name, a
+     branch or a short hash (`tools/portal9-deploy:305-306`); today's value: `67caa621fed53c2586a66d9d6df3e415ba30d76e`,
+     the commit of the hand-off tag `portal9-audit-2026-10-21`, subject to the external audit (if it needs changes,
+     `$AUDIT` is the commit it signs off)) and
      `git checkout "$AUDIT"` (detached; never reuse a checkout that has built before: its `out/` and `cache/` may
      predate a settings change, as above), then `git submodule update --init --recursive` and
      `cd contracts-portal9 && forge clean` (the one `forge clean`; keep `AUDIT` set in this shell for every assert);
