@@ -453,24 +453,42 @@ test('AF-86 (AF-34): a reorg orphaning burst claims recomputes the burst alert: 
     };
     {   // Block 14 orphaned: 11, 12 and 13 are still three identities within the hour.
         const { f, id } = await scan();
+        // Run B8 item 5 (B5 #1): as the history backfill can leave them (a claim recorded after a later one): the burst
+        // alert's firstTs earlier than any claim it names, and claim 13's own alert naming claim 14 in its burst.
+        f.store.db.run("UPDATE alerts SET payload=json_set(payload,'$.firstTs',1) WHERE key=?", burstKey);
+        f.store.db.run("UPDATE alerts SET payload=json_set(payload,'$.burst.claims',json(?)) WHERE key=?", JSON.stringify([11n, 12n, 13n, 14n].map(id)), `p9:identity:${id(13n)}`);
         const burst = await reorg(f, 13n);
         assert.deepEqual(burst.payload.claims, [11n, 12n, 13n].map(id));
         assert.equal(burst.payload.identities, 3);
         assert.deepEqual(burst.payload.orphanedClaims, [id(14n)]);
         assert.equal(burst.payload.orphanedAt, undefined, 'still a burst');
+        assert.equal(burst.payload.firstTs, Number(T0 + 11n * 60n), 'firstTs: the earliest surviving claim (the key keeps its own)');
+        const own = JSON.parse(f.store.db.get<{ payload: string }>('SELECT payload FROM alerts WHERE key=?', `p9:identity:${id(13n)}`)!.payload);
+        assert.deepEqual(own.burst.claims, [11n, 12n, 13n].map(id), "a surviving claim's own alert drops the orphaned claim from its burst");
+        assert.equal(own.burst.identities, 3);
+        assert.deepEqual(own.burst.orphanedClaims, [id(14n)]);
+        assert.equal(own.burst.orphanedAt, undefined);
+        assert.equal(own.orphanedAt, undefined, 'the claim itself survives');
         f.store.close();
     }
     {   // Blocks 13 and 14 orphaned: two identities left, no burst.
         const { f, id } = await scan();
+        // Run B8 item 5 (B5 #1): claim 12's own alert carrying the burst (as a backfill can leave it).
+        f.store.db.run("UPDATE alerts SET payload=json_set(payload,'$.burst',json(?)) WHERE key=?", JSON.stringify({ claims: [11n, 12n, 13n].map(id), identities: 3 }), `p9:identity:${id(12n)}`);
         const burst = await reorg(f, 12n);
+        const own = JSON.parse(f.store.db.get<{ payload: string }>('SELECT payload FROM alerts WHERE key=?', `p9:identity:${id(12n)}`)!.payload);
+        assert.deepEqual([own.burst.claims, own.burst.identities, own.burst.orphanedClaims, own.burst.orphanedAt, own.orphanedAt],
+            [[11n, 12n].map(id), 2, [id(13n)], 50_000, undefined], 'no longer a burst: burst.orphanedAt; the claim itself survives');
         assert.equal(burst.state, 'resolved');
         assert.equal(burst.payload.orphanedAt, 50_000);
         assert.deepEqual(burst.payload.claims, [11n, 12n].map(id));
         assert.equal(burst.payload.identities, 2);
         assert.deepEqual(burst.payload.orphanedClaims, [13n, 14n].map(id));
-        // The claims' own alerts: the orphaned ones resolved and marked, as before.
-        const marked = f.store.db.all<{ key: string }>("SELECT key FROM alerts WHERE key LIKE 'p9:identity:%' AND json_extract(payload,'$.orphanedAt') IS NOT NULL ORDER BY key").map(r => r.key);
-        assert.deepEqual(marked, [13n, 14n].map(b => `p9:identity:${id(b)}`).sort());
+        // The claims' own alerts: the orphaned ones resolved and marked, as before, and (run B8 item 5, B5 #2) with resolved_at.
+        const marked = f.store.db.all<{ key: string; state: string; resolved_at: number | null }>("SELECT key,state,resolved_at FROM alerts WHERE key LIKE 'p9:identity:%' AND json_extract(payload,'$.orphanedAt') IS NOT NULL ORDER BY key");
+        assert.deepEqual(marked.map(r => r.key), [13n, 14n].map(b => `p9:identity:${id(b)}`).sort());
+        for (const r of marked) assert.deepEqual([r.state, r.resolved_at], ['resolved', 50_000]);
+        assert.equal(f.store.db.get<{ n: number }>("SELECT count(*) n FROM alerts WHERE state='resolved' AND resolved_at IS NULL")!.n, 0, 'no resolved row without resolved_at');
         f.store.close();
     }
 });
