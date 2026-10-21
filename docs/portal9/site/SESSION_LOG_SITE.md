@@ -187,3 +187,30 @@ shared `docs/portal9/SESSION_LOG.md` included. The root `SESSION_LOG.md` stays f
     the build until the keeper re-vendors); this branch's copies of the contracts and the eventscan predate run A5
     (§8); PR #144's hook-salt miner names the address key `creator` (§7 X19).
   - Logged here; the root `SESSION_LOG.md` is untouched (`make session-log` passes). No forge, no anvil. Not pushed.
+- **(s14) 2026-10-21, run C7: the stale lines before the Potato hand-off** (branch `portal9/audit-final-1-site`, from
+  `8d47e8f3`). Against `portal9/audit-final-1` at **`3fe7f7b7`** (its `contracts-portal9/src/` identical to
+  `45f3f996`'s; tag `portal9-audit-2026-10-19`), its build `contracts-portal9/out`, keeper run B7 (`d0c40dff`), the
+  register, spec v2.32 (unchanged since `45f3f996`) and `[SITE]` `b3fdee41`, read with `git show` and `cast`. Spec,
+  appendices and the C6 script only; no PR #144 code, contracts or keeper files edited. No RPC, no forge build. One
+  commit per item:
+  - Item 1 (`feaa3a96`): every ABI from the build of the deployed commit, never `e8faa2af`; the keeper's re-vendoring
+    at `45f3f996` (B7, `d0c40dff`) a copy of the same build. Item 2 (`2d0d2841`): §3.5 DR-S-06 decided, as O10, cited
+    to the register (DR-S-06's 2026-10-16 / 17 updates, DR-S-37).
+  - Item 3 (`7eb1232b`): values made full: `OpeningBuy` topic0, the vault salt, USDC (§3.2, Appendix B.1, B.6), Arc's
+    18-decimal USDC log address, the rehearsal Safe, LaunchMath's A5 / A5b / A5c predictions, `Launched`'s current and
+    pre-AF-121 topic0s where shortened (§5 table, §6.1, §6.7, §7 X6, §8), the vault's `Locked` topic0 (§7 X17).
+  - Item 4 (`4cc89d26`): chain ID 5042 and the Universal Router `0x4fcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1` in §5,
+    the router in Appendix B.7.
+  - Item 5 (`60d05ad3`): named (proposed, Potato may rename) `NEXT_PUBLIC_PORTAL9_VESTING_VAULT_ADDRESS`,
+    `PORTAL9_RPC_PAID_NODE_HOSTS`, `PORTAL9_ALERT_WEBHOOK_FILE`, `PORTAL9_CTO_OPERATOR_TOKEN`; the second endpoint is
+    #144's own `PORTAL9_INDEX_CONFIRM_RPC_URL`; #144's ten `NEXT_PUBLIC_PORTAL9_*` address variables in full.
+  - Item 6 (`a55e0c02`): the DR-S-02 second endpoint corrected to `rpc.mainnet.arc.io` while the paid node is the
+    primary (register DR-S-02 (am); run C5's (s12) "the DR-S-02 second endpoint is the paid node" above is its record
+    and stays, withdrawn in the spec); §3.5's `Launched` with `launcher`; the `.anvil` set regenerated in `3135b845`;
+    run C6's grep redone: 73 hits in 40 files, each fixed or justified (§8).
+  - `recompute-selectors-c6.py` (`OUT=~/argus/p9-af-contracts/contracts-portal9/out`): **79 checked, 0 not matching**
+    (run C6's 60, and 19 added: the values made full, the chain ID, the router, and no shortened hex value in the
+    three spec files).
+  - Found, not fixed: none of this run's own. Open elsewhere, with owners: AF-132…AF-135 (§6.8); the mainnet manifest
+    and the Portal's code hash (deploy inputs, §6.2 O4, O18).
+  - Logged here; the root `SESSION_LOG.md` is untouched (`make session-log` passes). No forge, no anvil. Not pushed.
