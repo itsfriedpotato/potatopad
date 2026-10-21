@@ -5,7 +5,7 @@
  * rule lifted from service/notifications.mjs.
  */
 import type { Store } from "../store/index.ts";
-import { redactFields, safeUrl } from "../log/index.ts";
+import { redactFields, withoutUrls } from "../log/index.ts";
 import type { Logger } from "../log/index.ts";
 
 export type Severity = "info" | "warn" | "critical";
@@ -19,18 +19,11 @@ export type Severity = "info" | "warn" | "critical";
 export const EVENT_PREFIXES: readonly string[] = ["p9:identity:", "silent-noop:", "reverted:", "holders:", "oldest-target", "lease-lapsed:", "p9-receipt:", "alert-undeliverable:"];
 export const isEventKey = (key: string) => EVENT_PREFIXES.some((p) => key.startsWith(p));
 
-const URL_IN_TEXT = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi;
-const withoutUrls = (v: unknown): unknown =>
-  typeof v === "string" ? v.replace(URL_IN_TEXT, (u) => safeUrl(u))
-    : Array.isArray(v) ? v.map(withoutUrls)
-    : v !== null && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, withoutUrls(x)]))
-    : v;
-
 /**
  * Run B7 (B6 found-not-fixed #3): an alert payload as it may be STORED, not only logged or sent. The logger's rules
  * (Secret values, secret-named fields such as privateKey / apiKey / authorization, every registered secret value:
  * RPC URLs, their keys and path segments, the webhook token), and every URL reduced to scheme and host (`safeUrl`),
- * registered or not, since vendors put keys in the path and query.
+ * registered or not, since vendors put keys in the path and query (`withoutUrls`, shared with the logger: AF-129).
  */
 export function alertPayloadJson(payload: Record<string, unknown>): string {
   return JSON.stringify(withoutUrls(redactFields(payload)));

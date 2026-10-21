@@ -17,7 +17,8 @@
  * every hash the operator needs or lets keys through.
  *
  * URLs are reduced to scheme + host by `safeUrl`, because RPC vendors put API
- * keys in the path and query.
+ * keys in the path and query. Since AF-129 (run B8) the logger applies it to
+ * every URL in every line (`withoutUrls`), registered or not.
  */
 import { inspect } from "node:util";
 
@@ -103,6 +104,19 @@ export function redactFields(v: unknown): unknown {
   return clean(v, 0, new WeakSet());
 }
 
+const URL_IN_TEXT = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi;
+/**
+ * AF-129 (run B8): every URL in a string reduced by `safeUrl` (scheme and host, "/…" for a path), registered or not,
+ * at any depth. The rule alert payloads are stored by (run B7) and the logger prints by. A `file:` URL is a local
+ * module path (stack frames), carries no host or vendor key, and is kept.
+ */
+export function withoutUrls(v: unknown): unknown {
+  return typeof v === "string" ? v.replace(URL_IN_TEXT, (u) => /^file:/i.test(u) ? u : safeUrl(u))
+    : Array.isArray(v) ? v.map(withoutUrls)
+    : v !== null && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, withoutUrls(x)]))
+    : v;
+}
+
 export type Sink = (line: string) => void;
 
 export interface Logger {
@@ -122,8 +136,9 @@ export function createLogger(
   const base = opts.base ?? {};
   const emit = (level: Level, msg: string, fields?: Record<string, unknown>) => {
     if (ORDER[level] < min) return;
-    const rec = clean({ ...base, ...fields }, 0, new WeakSet()) as Record<string, unknown>;
-    sink(JSON.stringify({ ts: new Date(now()).toISOString(), level, msg: scrub(msg), ...rec }));
+    // AF-129: the logger's three rules, then every URL reduced to scheme and host (withoutUrls).
+    const rec = withoutUrls(clean({ ...base, ...fields }, 0, new WeakSet())) as Record<string, unknown>;
+    sink(JSON.stringify({ ts: new Date(now()).toISOString(), level, msg: withoutUrls(scrub(msg)), ...rec }));
   };
   return {
     debug: (m, f) => emit("debug", m, f),
