@@ -2,10 +2,12 @@
 
 Copy each file, drop `.example`, and replace every placeholder. No file here holds a secret or a deploy value:
 addresses of the form `0x00…08xx` (Portal 8) and `0x00…09xx` (Portal 9) are placeholders, and so is every block number
-`0`. `test/examples.test.ts` loads every file below through the keeper's own validators, so they cannot go stale.
+`0`. `test/examples.test.ts` loads every file below through the keeper's own validators, so they cannot go stale
+(`config/keeper.env.example` is loaded by `test/config.test.ts`).
 
 | Example | Copy to (Railway, HANDOFF 1.3) | Validated by | Placeholders to replace |
 |---|---|---|---|
+| `config/keeper.env.example` | not a file on Railway: the service's variables (HANDOFF 1.4; Compose: `/etc/argus-keeper/keeper.env`) | `loadConfig` | the paths for your layout (Railway: 1.4's values, e.g. `KEEPER_DB_PATH=/state/keeper.sqlite`, `KEEPER_MODULES_DIR=/state/config/modules`); `KEEPER_RPC_URLS` with the paid node first, as a sealed variable. 1.4 also needs `KEEPER_OPERATIONS_FILE` and `PORT`, which this file does not set (Compose sets the first itself). The signer variables stay commented out for the SEND=0 run |
 | `deploy/operations.json.example` | `/state/config/operations.json` (`KEEPER_OPERATIONS_FILE`) | `operationsConfig` | the paths for your layout; `wallets[]`; `rpc.paidNodeHosts` (the paid node's host only: no scheme, port, path or key). Add `p9MonitorFile`, `holderFile`, `ledgerFile` only when that file exists: `holderFile` starts the holder, `ledgerFile` the ledger |
 | `deploy/send.json.example` | `sendControlFile` | `SendControl`, `handoff-check` | none. Every switch is present and `false`: a missing key is not a switch-off, it is refused by name |
 | `config/modules/p6p7.yaml.example` | `<KEEPER_MODULES_DIR>/p6p7.yaml` | `loadConfig` | none (`params` must stay `{}`) |
