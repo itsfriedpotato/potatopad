@@ -13,16 +13,24 @@ Verdicts:
   EQUIVALENT  survived, and the list records why no test can kill it
   STILLBORN   the mutant did not compile (not counted in the score)
   TIMEOUT     the test set ran past --timeout (counted as killed, flagged)
+  UNDECIDED   --no-fork only: the non-fork tests passed, and the list's fork suites, the only tests left that could
+              kill it, were skipped; never called SURVIVED (AF-123). Re-run the list with ARC_RPC_URL to decide it
 
-Score per target = killed / (generated - stillborn - equivalent).
+Score per target = killed / (generated - stillborn - equivalent - undecided).
 
 A kill by fuzz / invariant tests only is seed-dependent: results.json and the summary record every killing test, the
 flag `fuzzOnly` and the run's fuzz seed (IA-R3c 6). A list whose test set includes a fork suite (a `/fork/` path) needs
 ARC_RPC_URL: without it the runner refuses before cloning anything.
 
+--no-fork (AF-123, run A7) runs each list against its non-fork suites only, with ARC_RPC_URL removed from forge's
+environment (so the result is the same whether or not the shell has it): the log, results.json (`skippedForkSuites`),
+the summary and the final lines name every skipped suite, a mutant the non-fork tests do not kill is UNDECIDED (above),
+and a list whose suites are all fork suites is reported as not run. Without --no-fork nothing changes.
+
 Usage (from contracts-portal9/, or via `make mutate [TARGET=feerouter] [JOBS=2]`):
   python3 ../tools/mutate/mutate.py --all [--jobs 2] [--summary ../docs/portal9/audit/mutation/SUMMARY.md]
   python3 ../tools/mutate/mutate.py --target feerouter --only R1,R7
+  python3 ../tools/mutate/mutate.py --target portal --only P21f,P21g --no-fork   # no ARC_RPC_URL needed
   python3 ../tools/mutate/mutate.py --check        # validate every list against the sources (no forge run)
 
 Invariant suites run at --invariant-runs / --invariant-depth (default 32 / 100) through FOUNDRY_INVARIANT_RUNS and
@@ -103,6 +111,8 @@ def run_tests(proj, glob, args, log):
     env["FOUNDRY_INVARIANT_RUNS"] = str(args.invariant_runs)
     env["FOUNDRY_INVARIANT_DEPTH"] = str(args.invariant_depth)
     env.pop("FOUNDRY_PROFILE", None)
+    if args.no_fork:  # AF-123: the non-fork run never depends on the shell's RPC
+        env.pop("ARC_RPC_URL", None)
     cmd = ["forge", "test", "--match-path", glob]
     t0 = time.time()
     try:
@@ -170,13 +180,32 @@ def fork_globs(spec):
     return [t for t in tests if "/fork/" in t]
 
 
+def test_glob(spec, no_fork=False):
+    """(the --match-path glob, the fork suites skipped). Without --no-fork: the list's whole test set, as always."""
+    if not no_fork:
+        return (spec["tests"] if isinstance(spec["tests"], str) else "{" + ",".join(spec["tests"]) + "}"), []
+    skipped = fork_globs(spec)
+    tests = [t for t in ([spec["tests"]] if isinstance(spec["tests"], str) else spec["tests"]) if t not in skipped]
+    if not tests:
+        return None, skipped
+    return (tests[0] if len(tests) == 1 else "{" + ",".join(tests) + "}"), skipped
+
+
 def run_target(spec, proj, args, log, only):
-    glob = spec["tests"] if isinstance(spec["tests"], str) else "{" + ",".join(spec["tests"]) + "}"
+    glob, skipped = test_glob(spec, args.no_fork)
+    if skipped:
+        log.write(f"\n--no-fork: fork suites skipped for {spec['key']}: {', '.join(skipped)}\n")
+    if glob is None:
+        return {"key": spec["key"], "error": "not run: --no-fork, and every suite of its test set is a fork suite",
+                "results": [], "skippedForkSuites": skipped}
     log.write(f"\n=== {spec['key']} ({spec['contract']}) tests: {glob}\n")
     rc, out, dt = run_tests(proj, glob, args, log)
     if rc != 0:
         log.write(out[-4000:])
-        return {"key": spec["key"], "error": f"baseline test set is not green (rc={rc})", "results": []}
+        r = {"key": spec["key"], "error": f"baseline test set is not green (rc={rc})", "results": []}
+        if skipped:
+            r["skippedForkSuites"] = skipped
+        return r
     log.write(f"baseline green in {dt:.0f}s\n")
     results = []
     for m in spec["mutants"]:
@@ -201,6 +230,9 @@ def run_target(spec, proj, args, log, only):
         v = classify(rc, out)
         if v == "SURVIVED" and m.get("equivalent"):
             v = "EQUIVALENT"
+        elif v == "SURVIVED" and skipped:
+            # AF-123: the non-fork tests passed, so only the skipped fork suites could still kill it.
+            v = "UNDECIDED"
         failed = failing_tests(out) if v in ("KILLED",) else {}
         killers = sorted(failed)
         # IA-R3c 6 (W2's Q8): a kill by fuzz / invariant tests only depends on the run's seed: record every killer's
@@ -217,16 +249,21 @@ def run_target(spec, proj, args, log, only):
         log.write(f"{m['id']:>6} {v:<10} {dt:5.0f}s  {m['desc']}  {' '.join(killers if fuzz_only else killers[:3])}{tag}\n")
         if v == "STILLBORN":
             log.write("\n".join(l for l in out.splitlines() if "Error" in l)[:2000] + "\n")
+        if v == "UNDECIDED":
+            log.write(f"{m['id']}: UNDECIDED: not killed by the non-fork tests; skipped: {', '.join(skipped)}\n")
         log.flush()
         print(f"[{spec['key']}] {m['id']} {v} ({dt:.0f}s)", flush=True)
-    return {"key": spec["key"], "results": results}
+    r = {"key": spec["key"], "results": results}
+    if skipped:
+        r["skippedForkSuites"] = skipped
+    return r
 
 
 def score(results):
     n = len(results)
     c = {k: sum(1 for r in results if r["verdict"] == k)
-         for k in ("KILLED", "SURVIVED", "EQUIVALENT", "STILLBORN", "TIMEOUT")}
-    denom = n - c["STILLBORN"] - c["EQUIVALENT"]
+         for k in ("KILLED", "SURVIVED", "EQUIVALENT", "STILLBORN", "TIMEOUT", "UNDECIDED")}
+    denom = n - c["STILLBORN"] - c["EQUIVALENT"] - c["UNDECIDED"]
     return n, c, denom
 
 
@@ -253,9 +290,14 @@ def write_summary(path, specs, reports, args, base):
          f"Generated by `tools/mutate/mutate.py` on {datetime.date.today().isoformat()}, sources at `{git_head()}`. "
          f"Invariant suites at runs {args.invariant_runs} / depth {args.invariant_depth} (mutation-run override). "
          f"Run log: `{_shown(base)}/log.txt` (scratch, not committed). Re-run: `make mutate` in `contracts-portal9/`.", "",
-         "Score = killed / (generated - stillborn - equivalent). TIMEOUT counts as killed.", "",
-         "| Target | Contract | Generated | Killed | Survived | Equivalent | Stillborn | Score |",
-         "|---|---|---|---|---|---|---|---|"]
+         "Score = killed / (generated - stillborn - equivalent). TIMEOUT counts as killed.", ""]
+    if args.no_fork:
+        L[-2] = "Score = killed / (generated - stillborn - equivalent - undecided). TIMEOUT counts as killed."
+        L += ["**`--no-fork` run (AF-123): each list ran against its non-fork suites only, without `ARC_RPC_URL`.** "
+              "The fork suites skipped are named per list; a mutant they alone could kill is UNDECIDED, not SURVIVED.",
+              ""]
+    L += ["| Target | Contract | Generated | Killed | Survived | Equivalent | Stillborn | Score |",
+          "|---|---|---|---|---|---|---|---|"]
     for s in specs:
         r = by.get(s["key"])
         if not r or r.get("error"):
@@ -263,16 +305,28 @@ def write_summary(path, specs, reports, args, base):
             continue
         n, c, d = score(r["results"])
         k = c["KILLED"] + c["TIMEOUT"]
+        u = f" ({c['UNDECIDED']} undecided: fork suites skipped)" if c["UNDECIDED"] else ""
         L.append(f"| {s['key']} | {s['contract']} | {n} | {k} | {c['SURVIVED']} | {c['EQUIVALENT']} | "
-                 f"{c['STILLBORN']} | {k}/{d} |")
+                 f"{c['STILLBORN']} | {k}/{d}{u} |")
     for s in specs:
         r = by.get(s["key"])
-        if not r or r.get("error"):
+        if not r:
             continue
-        L += ["", f"## {s['key']}: {s['contract']}", "", f"Test set: `{s['tests'] if isinstance(s['tests'], str) else ', '.join(s['tests'])}`", "",
-              "| ID | Mutant | Verdict | Killed by (first failing tests) |", "|---|---|---|---|"]
+        if r.get("skippedForkSuites"):
+            skipped = ", ".join(f"`{t}`" for t in r["skippedForkSuites"])
+            if r.get("error"):
+                L += ["", f"## {s['key']}: {s['contract']}", "", f"{r['error']}. Fork suites skipped: {skipped}"]
+                continue
+        if r.get("error"):
+            continue
+        L += ["", f"## {s['key']}: {s['contract']}", "", f"Test set: `{s['tests'] if isinstance(s['tests'], str) else ', '.join(s['tests'])}`", ""]
+        if r.get("skippedForkSuites"):
+            L += [f"Fork suites skipped (`--no-fork`): {skipped}", ""]
+        L += ["| ID | Mutant | Verdict | Killed by (first failing tests) |", "|---|---|---|---|"]
         for x in r["results"]:
             note = x["equivalent"] if x["verdict"] == "EQUIVALENT" else ", ".join(f"`{t}`" for t in x["killedBy"])
+            if x["verdict"] == "UNDECIDED":
+                note = "not killed by the non-fork tests; only the skipped fork suites could kill it"
             if x.get("fuzzOnly"):
                 note += f" (fuzz-only kill, seed `{x.get('fuzzSeed') or 'not printed'}`)"
             L.append(f"| {x['id']} | {x['desc']} (`{os.path.basename(x['file'])}`) | {x['verdict']} | {note} |")
@@ -294,6 +348,9 @@ def main():
     ap.add_argument("--invariant-depth", type=int, default=100)
     ap.add_argument("--summary", help="write the markdown summary here")
     ap.add_argument("--results", help="also write the raw results JSON here")
+    ap.add_argument("--no-fork", action="store_true",
+                    help="AF-123: run each list against its non-fork suites only, without ARC_RPC_URL (skipped suites "
+                         "are reported; a mutant only they could kill is UNDECIDED)")
     args = ap.parse_args()
 
     specs = load_lists(None if args.all or args.check else args.target.split(","))
@@ -306,12 +363,13 @@ def main():
     only = set(args.only.split(",")) if args.only else None
     # IA-R3c 6 (W2's Q8): a list whose test set includes a fork suite cannot run without ARC_RPC_URL (every fork suite
     # reads it, with no public fallback: its baseline would fail at setUp, after the scratch clones). Fail fast.
-    if not os.environ.get("ARC_RPC_URL"):
+    if not os.environ.get("ARC_RPC_URL") and not args.no_fork:
         forked = [f"{s['key']} ({', '.join(fork_globs(s))})" for s in specs if fork_globs(s)]
         if forked:
             die("ARC_RPC_URL is not set, and these lists' test sets include fork suites (test/*/fork/*), which read Arc "
                 "mainnet through it:\n  " + "\n  ".join(forked) + "\nexport ARC_RPC_URL=<an Arc RPC endpoint> and "
-                "re-run, or pick other targets with --target.")
+                "re-run, pick other targets with --target, or pass --no-fork to run their non-fork suites only "
+                "(AF-123).")
 
     tmp = os.environ.get("TMPDIR") or tempfile.gettempdir()
     base = os.path.join(tmp, "argus-mutate", datetime.datetime.now().strftime("%Y%m%d-%H%M%S"))
@@ -342,14 +400,17 @@ def main():
         write_summary(args.summary, specs, reports, args, base)
     bad = 0
     for r in reports:
+        if r.get("skippedForkSuites"):
+            print(f"mutate: {r['key']}: --no-fork skipped {', '.join(r['skippedForkSuites'])}")
         if r.get("error"):
             print(f"mutate: {r['key']}: {r['error']}")
             bad = 1
             continue
         n, c, d = score(r["results"])
+        u = f", undecided {c['UNDECIDED']} (fork suites skipped: re-run with ARC_RPC_URL)" if c["UNDECIDED"] else ""
         print(f"mutate: {r['key']}: {n} mutants, killed {c['KILLED'] + c['TIMEOUT']}/{d}, survived {c['SURVIVED']}, "
-              f"equivalent {c['EQUIVALENT']}, stillborn {c['STILLBORN']}")
-        bad |= c["SURVIVED"] != 0
+              f"equivalent {c['EQUIVALENT']}, stillborn {c['STILLBORN']}{u}")
+        bad |= c["SURVIVED"] != 0 or c["UNDECIDED"] != 0
     print(f"mutate: log {base}/log.txt")
     sys.exit(1 if bad else 0)
 
