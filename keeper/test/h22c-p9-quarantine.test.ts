@@ -112,7 +112,7 @@ test('H22c: a replaced P9 launch is quarantined with a critical alert; nothing i
     const visited: string[] = [];
     const monitor = { module: r.m, store: r.s, log: { info() {}, warn() {}, error() {} }, condition() {}, put() {}, get() { return undefined; }, freshness() {},
         buys: async (l: Launch) => { visited.push(l.token); }, caughtUp: () => true, cto: async () => {}, lanes: async () => {}, solvency: async () => {},
-        router: async () => {}, prices: async () => {} } as unknown as P9Monitor;
+        router: async () => {}, prices: async () => {}, quotes: async () => {} } as unknown as P9Monitor;
     await new P9MonitorRunner(monitor).pass(101n, 1);
     assert.deepEqual(visited.sort(), [L(1), L(3), L(4), L(5)].map(l => l.token.toLowerCase()).sort());
     // Full reconciliation still completes over every recorded position and marks only active launches dirty.

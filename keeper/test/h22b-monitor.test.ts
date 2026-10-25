@@ -194,7 +194,7 @@ test('H22b review: after a refused recovery cto() cannot clear cto-inactive from
     const stub = { module: { planner: { store: { launches: () => [launch] }, reader: { async call() { throw Error('not needed'); } }, addresses: {} } },
         store: f.store, log: nullLogger, condition() {}, put() {}, get() { return undefined; }, freshness() {},
         async buys() { throw Error('repeated monitor reorg recovery refused (rate limit)'); }, caughtUp: () => false,
-        async cto() { ctoCalls++; }, async lanes() {}, async solvency() {}, async router() {}, async prices() {} } as unknown as P9Monitor;
+        async cto() { ctoCalls++; }, async lanes() {}, async solvency() {}, async router() {}, async prices() {}, async quotes() {} } as unknown as P9Monitor;
     const result = await new P9MonitorRunner(stub).pass(13n, now);
     assert.equal(ctoCalls, 0);
     assert.ok(result.errors.some(e => e.target === `cto:${launch.token}` && /not canonical/.test(e.error)));

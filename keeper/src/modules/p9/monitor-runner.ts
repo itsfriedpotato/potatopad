@@ -30,6 +30,9 @@ export class P9MonitorRunner {
         // C9: Uniswap v4 protocol-fee updates on any Portal 9 / Portal 8 pool the keeper knows (critical). R2-K-3: it runs
         // before the population check, so Portal 8 pools are watched before the first Portal 9 launch exists.
         await run('v4-protocol-fee', () => m.protocolFees(block, now));
+        // Run B11 item 2: the admitted quotes (the USD set) and each configured PoolManager's hookless pools, cursored.
+        await run('quotes', () => m.quotes(block, now));
+        for (const manager of m.policy?.v4Managers ?? []) await run(`v4-pools:${manager}`, () => m.v4Pools(manager, block, now));
         if (launches.length === 0) throw Error('empty P9 population is not a completed monitor pass');
         for (const l of launches) {
             let buysCanonical = false;

@@ -13,6 +13,8 @@ import { bucketQuote, sqrtAtTick } from './monitor-math.ts';
 import { deviationBps, spotUsd } from './monitor-twap-guard.ts';
 import type { TwapGuard } from './monitor-twap-guard.ts';
 import { admitReorgRecovery, recoverWithLimit, reorgRecoveryRefused, settleReorgAlert } from './reorg.ts';
+import { INITIALIZE, QUOTES_STREAM, SCAN_CHUNKS_PER_PASS, V4_POOLS, v4PoolsStream } from './monitor-route.ts';
+import type { AdmittedQuote, RouteCandidate, V4PoolRecord } from './monitor-route.ts';
 
 // Opened source: pinned v4-core IPoolManager.sol Swap declaration and StateLibrary slot6.
 export const SWAP = parseAbiItem('event Swap(bytes32 indexed id,address indexed sender,int128 amount0,int128 amount1,uint160 sqrtPriceX96,uint128 liquidity,int24 tick,uint24 fee)');
@@ -25,7 +27,8 @@ export interface PricePool {
  * measured harmonic-window/current liquidity and verified alternative pool identity. */
 export interface LiquidityMonitor {
     measure(pool: PricePool, block: bigint): Promise<bigint>;
-    alternatives(quote: Address, registered: readonly PricePool[], block: bigint): Promise<readonly { id: string; liquidity: bigint; comparableTo: string }[]>;
+    /** Run B11 item 2: verified QUOTE/USD candidates on every configured venue, each measured by the reader of its venue kind. */
+    alternatives(quote: Address, registered: readonly PricePool[], usd: readonly Address[], block: bigint): Promise<readonly RouteCandidate[]>;
 }
 export interface MonitorPolicy {
     identityClaims: Address;
@@ -46,6 +49,8 @@ export interface MonitorPolicy {
      * a draining pool is seen before it reaches the floor the registry refuses to price below.
      */
     warnRatio?: number | undefined;
+    /** Run B11 item 2 (A11 (e)): the Uniswap v4 PoolManagers whose hookless pools are enumerated (`priceFactories` entries of kind `v4`). */
+    v4Managers?: readonly Address[] | undefined;
 }
 /** Run B11 item 1: the default `warnRatio`. */
 export const PRICE_WARN_RATIO = 1.5;
@@ -352,6 +357,11 @@ export class P9Monitor {
                 if (to) this.put('identity:lastPoll', { block: String(last) }, now);
                 else db.run("DELETE FROM p9_monitor_state WHERE key='identity:lastPoll'");
             }
+        } else if (group.name === QUOTES_STREAM) {
+            // Run B11 item 2: the admitted-quote set is derived only from the stream; the rescan records the survivors again.
+            db.run('DELETE FROM p9_monitor_evidence WHERE grp=? AND block>?', QUOTES_STREAM, last);
+        } else if (group.name.startsWith(`${V4_POOLS}:`)) {
+            db.run('DELETE FROM p9_monitor_evidence WHERE grp=? AND subject=? AND block>?', V4_POOLS, group.name.slice(V4_POOLS.length + 1), last);
         } else {
             const token = group.name.slice('buys:'.length).toLowerCase();
             const gone = new Map<string, { actor: string; kind: string; at: number }>();
@@ -730,27 +740,83 @@ export class P9Monitor {
                 payload: { measured: measured.toString(), minimum: pool.minLiquidity.toString(), warnRatio, warnBelow: (pool.minLiquidity * warnPpm / 1_000_000n).toString(),
                     note: 'this route pool\'s liquidity is nearing the floor the registry refuses to price below: open the runbook\'s "add or replace a price pool" procedure (the Safe decides; the keeper never sends for it)' } });
         }
-        const deeper = new Map<string, { liquidity: bigint; registered: bigint; active: boolean }>();
-        for (const alt of await this.policy.liquidity.alternatives(quote, pools, block)) {
-            const registered = measurements.get(alt.comparableTo);
-            if (registered === undefined || alt.liquidity < 0n) throw Error('unverified/incomparable deeper pool');
-            const key = `p9:deeper-pool:${quote}:${alt.id}`;
-            // One candidate can be comparable to several references. Any inferior
-            // registered reference warrants the alarm; iteration order cannot clear it.
-            const old = deeper.get(key);
-            const active=alt.liquidity>registered;
-            // Different references may use different windows: keep a positive
-            // comparison as its own witness rather than mixing liquidity values.
-            if (!old || (!old.active && active)) deeper.set(key, { liquidity: alt.liquidity, registered, active });
+        // Run B11 item 2 (A11 (b), (c), (e)): candidates on every configured venue, bound to their venue kind's reader; no
+        // registered pool of the same kind is needed. Any registered pool a candidate beats warrants the alarm.
+        const weakest = [...measurements.values()].reduce((m, x) => x < m ? x : m);
+        const candidates = await this.policy.liquidity.alternatives(quote, pools, this.usdQuotes(), block);
+        const deeper = new Map<string, RouteCandidate>();
+        for (const alt of candidates) {
+            if (alt.liquidity < 0n) throw Error('unverified deeper pool');
+            if (deeper.has(alt.id)) throw Error('duplicate route candidate');
+            deeper.set(alt.id, alt);
         }
-        for (const [key, value] of deeper) conditions.push({ key, active: value.active,
-            payload: { liquidity: value.liquidity.toString(), registered: value.registered.toString() } });
+        for (const [id, alt] of deeper) conditions.push({ key: `p9:deeper-pool:${quote}:${id}`, active: alt.liquidity > weakest,
+            payload: { liquidity: alt.liquidity.toString(), registered: weakest.toString(), kind: alt.kind, venue: alt.venue, reader: alt.reader, tier: alt.tier, ...(alt.pool ? { pool: alt.pool } : { poolId: alt.poolId }) } });
         this.store.tx(() => {
             const keys = conditions.map(c => c.key), old = this.get<{ keys?: string[] }>(`prices:${quote}`);
             for (const key of old?.keys ?? []) if (!keys.includes(key)) this.condition(key, false, 0, now);
             for (const c of conditions) this.condition(c.key, c.active, 0, now, c.payload);
-            this.put(`prices:${quote}`, { block, measured: Object.fromEntries(measurements), keys }, now);
+            this.put(`prices:${quote}`, { block, measured: Object.fromEntries(measurements), keys,
+                candidates: candidates.map(c => ({ id: c.id, kind: c.kind, venue: c.venue, tier: c.tier, liquidity: c.liquidity })) }, now);
         });
+    }
+    /** `scan` one chunk at a time until the stream is caught up or `chunks` chunks were read this pass (a bounded backfill). */
+    private async catchUp(chunks: number, scan: () => Promise<boolean>) {
+        let read = 0;
+        for (let i = 0; i < chunks; i++) { if (!await scan()) break; read++; }
+        return read;
+    }
+    /**
+     * Run B11 item 2 (and 4): the registry's `QuoteAdmitted` logs from `deploymentBlock`, one cursored stream. They are
+     * the admitted quotes (every one is route-monitored, launched or not: item 4) and the USD set the candidates are
+     * searched against. Reorg-checked like every monitor stream (scan/recover; the rollback drops the orphaned rows).
+     */
+    async quotes(to: bigint, now = Date.now()) {
+        const admitted = event('QuoteRegistry', 'QuoteAdmitted'), registry = this.module.planner.addresses.quoteRegistry;
+        return this.catchUp(SCAN_CHUNKS_PER_PASS, () => this.scan(QUOTES_STREAM, registry, [toEventSelector(admitted)], to, async logs => {
+            const rows = logs.map(l => ({ l, args: decodeEventLog({ abi: [admitted], topics: l.topics as [Hex, ...Hex[]], data: l.data, strict: true }).args as unknown as { quote: Address; kind: number; isUsd: boolean; decimals: number } }));
+            return () => {
+                for (const { l, args } of rows) {
+                    const quote = args.quote.toLowerCase(), record: AdmittedQuote = { quote: quote as Address, kind: Number(args.kind), isUsd: args.isUsd, decimals: Number(args.decimals), block: BigInt(l.blockNumber!).toString() };
+                    this.store.db.run('INSERT INTO p9_monitor_evidence(grp,key,block,subject,value) VALUES(?,?,?,?,?) ON CONFLICT(grp,key) DO UPDATE SET block=excluded.block,subject=excluded.subject,value=excluded.value',
+                        QUOTES_STREAM, quote, num(BigInt(l.blockNumber!)), quote, stringify(record));
+                }
+            };
+        }, 1000n, this.policy.deploymentBlock, now));
+    }
+    /** The admitted quotes the stream has recorded so far (a quote admitted twice keeps its latest record). */
+    admittedQuotes(): AdmittedQuote[] {
+        return this.store.db.all<{ value: string }>('SELECT value FROM p9_monitor_evidence WHERE grp=? ORDER BY block,key', QUOTES_STREAM).map(r => JSON.parse(r.value) as AdmittedQuote);
+    }
+    /** The USD quotes (`isUsd`) among them: the other side every route candidate must trade the quote against. */
+    usdQuotes(): Address[] { return this.admittedQuotes().filter(q => q.isUsd).map(q => q.quote); }
+    /**
+     * Run B11 item 2 (A11 (e)): the hookless pools a Uniswap v4 PoolManager initialized since `deploymentBlock`, from
+     * its `Initialize` logs, one cursored stream per manager (`v4-pools:<manager>`): each pass reads only the blocks
+     * after the cursor, after a one-time backfill of at most SCAN_CHUNKS_PER_PASS chunks per pass. The `eth_getLogs`
+     * window is the monitor's (1,000 blocks) and goes through the pool's windowing, so KEEPER_RPC_CAPS holds. A pool
+     * with a hook is never recorded: it cannot be a price route.
+     */
+    async v4Pools(manager: Address, to: bigint, now = Date.now()) {
+        const m = manager.toLowerCase() as Address;
+        return this.catchUp(SCAN_CHUNKS_PER_PASS, () => this.scan(v4PoolsStream(m), m, [toEventSelector(INITIALIZE)], to, async logs => {
+            const pools: { l: MonitorLog; record: V4PoolRecord }[] = [];
+            for (const l of logs) {
+                const d = decodeEventLog({ abi: [INITIALIZE], topics: l.topics as [Hex, ...Hex[]], data: l.data, strict: true }).args;
+                if (d.hooks.toLowerCase() !== zeroAddress) continue;
+                pools.push({ l, record: { poolId: d.id.toLowerCase() as Hex, currency0: d.currency0.toLowerCase() as Address, currency1: d.currency1.toLowerCase() as Address,
+                    fee: Number(d.fee), tickSpacing: Number(d.tickSpacing), block: BigInt(l.blockNumber!).toString() } });
+            }
+            return () => {
+                for (const { l, record } of pools)
+                    this.store.db.run('INSERT INTO p9_monitor_evidence(grp,key,block,subject,value) VALUES(?,?,?,?,?) ON CONFLICT(grp,key) DO UPDATE SET block=excluded.block,subject=excluded.subject,value=excluded.value',
+                        V4_POOLS, record.poolId, num(BigInt(l.blockNumber!)), m, stringify(record));
+            };
+        }, 1000n, this.policy.deploymentBlock, now));
+    }
+    /** The recorded hookless pools of a manager. */
+    v4PoolsOf(manager: Address): V4PoolRecord[] {
+        return this.store.db.all<{ value: string }>('SELECT value FROM p9_monitor_evidence WHERE grp=? AND subject=? ORDER BY block,key', V4_POOLS, manager.toLowerCase()).map(r => JSON.parse(r.value) as V4PoolRecord);
     }
 
     /**

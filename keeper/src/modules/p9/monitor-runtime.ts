@@ -1,12 +1,12 @@
 import { isAddress, zeroAddress } from 'viem';
 import type { Address } from 'viem';
 import type { P9Module } from './module.ts';
-import { P9Monitor, PRICE_WARN_RATIO, poolIdentity, warnRatioPpm } from './monitor.ts';
-import type { PricePool } from './monitor.ts';
+import { P9Monitor, PRICE_WARN_RATIO, warnRatioPpm } from './monitor.ts';
 import { P9MonitorRunner } from './monitor-runner.ts';
 import { parseTwapGuard } from './monitor-twap-guard.ts';
 import { StandardLiquidityMonitor } from './monitor-liquidity.ts';
-import type { AlternativePool, LiquidityBinding } from './monitor-liquidity.ts';
+import type { CandidateSource, LiquidityBinding } from './monitor-liquidity.ts';
+import type { RouteCandidateSource } from './monitor-route.ts';
 
 /** Separate from transaction params: monitoring never enables signing. Explicit
  * reader implementations and bounded factory tiers are operator deployment inputs.
@@ -57,9 +57,17 @@ export function createP9MonitorRuntime(module: P9Module, input: unknown) {
         else throw Error('unsupported liquidity reader binding');
     }
     if (!Array.isArray(p.priceFactories)) throw Error('explicit priceFactories required');
-    const factories = p.priceFactories.map(value => {
-        const f = object(value, ['factory', 'kind', 'tiers']);
+    // Run B11 item 2: a v3 or Aerodrome CL factory with its tiers, or (`kind: "v4"`) a Uniswap v4 PoolManager whose
+    // hookless QUOTE/USD pools are read from its Initialize logs (no tiers: a v4 pool is any fee and tick spacing).
+    type Factory = { kind: 'v3' | 'cl'; factory: Address; tiers: number[] } | { kind: 'v4'; manager: Address };
+    const factories: Factory[] = p.priceFactories.map((value): Factory => {
+        const f = object(value, ['factory', 'kind', 'tiers', 'manager']);
+        if (f.kind === 'v4') {
+            if (f.factory !== undefined || f.tiers !== undefined) throw Error('a v4 price venue names its manager only (no factory or tiers)');
+            return { kind: 'v4', manager: address(f.manager) };
+        }
         if (f.kind !== 'v3' && f.kind !== 'cl') throw Error('unsupported price factory schema');
+        if (f.manager !== undefined) throw Error('only a v4 price venue names a manager');
         if (!Array.isArray(f.tiers) || f.tiers.length === 0 || f.tiers.length > 100) throw Error('bounded price tiers required');
         const kind: 'v3' | 'cl' = f.kind;
         const tiers = f.tiers.map(value => {
@@ -70,25 +78,36 @@ export function createP9MonitorRuntime(module: P9Module, input: unknown) {
         if (new Set(tiers).size !== tiers.length) throw Error('duplicate price tier');
         return { factory: address(f.factory), kind, tiers };
     });
-    if (new Set(factories.map(f => f.factory)).size !== factories.length) throw Error('duplicate price factory');
+    const venueAddress = (f: Factory) => f.kind === 'v4' ? f.manager : f.factory;
+    if (new Set(factories.map(venueAddress)).size !== factories.length) throw Error('duplicate price factory');
+    const v4Managers = factories.flatMap(f => f.kind === 'v4' ? [f.manager] : []);
     const planner = module.planner;
-    const candidates = async (quote: Address, block: bigint): Promise<AlternativePool[]> => {
-        const [pools] = await planner.reader.call<readonly [PricePool[], number]>('QuoteRegistry', planner.addresses.quoteRegistry, 'pricePools', [quote], block);
-        const result: AlternativePool[] = [];
-        for (const factory of factories) {
-            const [approved, kind] = await planner.reader.call<readonly [boolean, string]>('QuoteRegistry', planner.addresses.quoteRegistry, 'priceVenues', [factory.factory], block);
-            if (!approved) continue;
-            for (const ref of pools) {
-                if (ref.kind.toLowerCase() !== kind.toLowerCase() || readers[ref.reader.toLowerCase()]?.mode !== 'v3') continue;
-                const t0 = await planner.external<Address>(ref.pool, 'function token0() view returns (address)', 'token0', [], block);
-                const t1 = await planner.external<Address>(ref.pool, 'function token1() view returns (address)', 'token1', [], block);
-                for (const tier of factory.tiers) {
-                    const pool = await planner.external<Address>(factory.factory,
-                        factory.kind === 'v3' ? 'function getPool(address,address,uint24) view returns (address)' : 'function getPool(address,address,int24) view returns (address)',
+    /**
+     * Run B11 item 2 (A11 (b), (c)): for the quote, every configured factory's QUOTE/USD pool at every configured tier,
+     * for every USD quote the registry admitted, whatever venue the registered route pools are on; and every recorded
+     * hookless v4 pool of a configured manager that trades the quote against a USD quote. Each is verified in
+     * StandardLiquidityMonitor.alternatives before any comparison.
+     */
+    const candidates: CandidateSource = async (quote, usd, block) => {
+        const result: RouteCandidateSource[] = [], q = quote.toLowerCase() as Address;
+        for (const f of factories) {
+            if (f.kind === 'v4') {
+                for (const pool of monitor.v4PoolsOf(f.manager)) {
+                    const sides = [pool.currency0.toLowerCase(), pool.currency1.toLowerCase()];
+                    if (sides.includes(q) && sides.some(s => s !== q && usd.some(u => u.toLowerCase() === s)))
+                        result.push({ kind: 'v4', manager: f.manager, ...pool });
+                }
+                continue;
+            }
+            for (const u of usd) {
+                const [t0, t1] = BigInt(q) < BigInt(u) ? [q, u] : [u, q];
+                for (const tier of f.tiers) {
+                    const pool = await planner.external<Address>(f.factory,
+                        f.kind === 'v3' ? 'function getPool(address,address,uint24) view returns (address)' : 'function getPool(address,address,int24) view returns (address)',
                         'getPool', [t0, t1, tier], block);
                     if (!isAddress(pool)) throw Error('invalid candidate pool address');
-                    if (pool.toLowerCase() === zeroAddress || pools.some(p => p.pool.toLowerCase() === pool.toLowerCase())) continue;
-                    result.push({ pool, factory: factory.factory, kind: factory.kind, comparableTo: poolIdentity(ref) });
+                    if (pool.toLowerCase() === zeroAddress) continue;
+                    result.push({ kind: f.kind, pool: pool.toLowerCase() as Address, factory: f.factory, tier });
                 }
             }
         }
@@ -99,7 +118,7 @@ export function createP9MonitorRuntime(module: P9Module, input: unknown) {
         identityClaims: address(p.identityClaims), deploymentBlock: integer(p.deploymentBlock),
         identityLargeRaw: rawMap(p.identityLargeRaw), routerPendingRaw: rawMap(p.routerPendingRaw),
         maxTxAgeMs: number(p.maxTxAgeMs), maxPassAgeMs: number(p.maxPassAgeMs),
-        identityPollMs: number(p.identityPollMs), identityHeadLookbackBlocks: integer(p.identityHeadLookbackBlocks), liquidity, twapGuard, warnRatio,
+        identityPollMs: number(p.identityPollMs), identityHeadLookbackBlocks: integer(p.identityHeadLookbackBlocks), liquidity, twapGuard, warnRatio, v4Managers,
     });
     return { monitor, runner: new P9MonitorRunner(monitor), identityPollMs: monitor.policy.identityPollMs };
 }
