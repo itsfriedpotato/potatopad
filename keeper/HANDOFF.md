@@ -704,6 +704,87 @@ typecheck` clean; `npm test` **749 tests, 748 pass, 0 fail, 1 skipped** (the rea
 3. `docs/POTATO_HOST_HANDOFF_DRAFT.md` step 3 says only that a failure "prints no secret values"; it does not name
    the refusal format of run B9 (not a contradiction, left).
 
+## Run B11 (2026-10-25)
+
+The keeper's price-route monitoring gaps found by contracts run A11, on `portal9/audit-final-1-keeper`, from
+`0220297c`. Commits prefixed `Keeper audit-final (run B11)`, one per item; not pushed. Keeper only; no RPC or network
+call (fakes and fixtures in every test); no URL on any command line (the fixture's RPC URL is set inside a script's
+environment); Node 24 (24.21.0). The root `SESSION_LOG.md` is untouched. **M's rulings (2026-10-25):** WETH is not
+admitted at deploy (the Safe admits it later); EURC gets a second TWAP route pool (Uniswap v3 fee 500); adding a price
+pool always stays a Safe decision: the keeper alerts and never sends anything for it.
+
+| Item | Commit | Change |
+|---|---|---|
+| 1 (A11 (a)) | `3eb75d53` | `p9:price-liquidity-warn:<quote>:<pool>` (warn): active while a route pool's measured liquidity is under `warnRatio` × its `minLiquidity`; beside the floor alert (both hold below the floor). `warnRatio` from the monitor file, default 1.5, refused unless above 1 (and at most 100), by `createP9MonitorRuntime` and by the monitor constructor. |
+| 2 (A11 (b), (c), (e)) | `c06397f7` | Candidates on every configured venue, with no registered pool of the same kind: for a quote, every configured factory's QUOTE/USD pool at every configured tier, for every USD quote the registry admitted (the new cursored `quotes` stream of `QuoteAdmitted` logs from `deploymentBlock`, reorg-checked like every monitor stream), whatever venue the registered pools are on; each candidate bound to the reader of its venue kind (`priceVenues` → `priceReader` → the monitor file's `readers`; a missing or wrong-mode binding is a configuration error, never a skip) and verified against its factory as before. `priceFactories` gains `{ "kind": "v4", "manager" }`: the PoolManager's hookless pools are read from its `Initialize` logs into the `v4-pools:<manager>` stream (one-time backfill of at most 8 chunks of 1,000 blocks per pass, then only new blocks; a hooked pool is never recorded; a candidate's pool id is recomputed from its key). The scans go through the pool's `eth_getLogs` windowing, so `KEEPER_RPC_CAPS` holds. New `src/modules/p9/monitor-route.ts`. |
+| 3 (A11 (d)) | `9aeb6415` | Pools compared in dollars: a v3/CL pool by its TVL (both balances in USD), a v4 pool by its in-range notional (the dollars its in-range liquidity releases over a ±2 % move, 198 ticks each way), both at the route's primary price (the registry TWAP, or the primary pool's spot when the registry cannot price). `p9:deeper-pool:<quote>:<pool>` keeps its key and holds for a candidate better in dollars than the weakest registered pool. New `p9:route-thin:<quote>` (warn): fewer than 3 route pools and a candidate over `routeThinUsd` (default 30000) in price agreement with the primary within the quote's `maxDeviationBps` over the route's TWAP window (band 0: the `twapGuard` band's `warnBps`, else 100 bps). |
+| 4 (A11 (f)) | `b004d36e` | Every admitted non-USD token quote's route is checked, launched or not (a revoked quote is left alone; no router read for an unlaunched quote), at most every `routeCheckBlocks` blocks (default 600, about 5 min at Arc's 0.5 s blocks), keyed on the quote's last `prices:<quote>` block, so a failed check is retried next pass; a launched quote's TWAP guard still runs every pass. An empty population is still not a completed pass (its routes are checked first). |
+| 5 | `030c283f` | `deploy/p9-monitor.json.example`: the production `priceFactories` (below), the v4 reader placeholder bound to the manager, the three new keys at their defaults; `deploy/EXAMPLES.md` says which values are production and which stay deploy-day measurements; §6's Portal 9 alert table (below); `test/examples.test.ts` still loads every example through the real validators and checks the production venues. |
+| 6, 7, 8 | (this record) | Tests (in the items' commits), checks and the report-only list below. |
+
+**New config keys (monitor file, `p9MonitorFile`; all optional with defaults).**
+
+| Key | Default | Rule | Meaning |
+|---|---|---|---|
+| `warnRatio` | 1.5 | a number above 1, at most 100 | `p9:price-liquidity-warn` under `warnRatio` × `minLiquidity` |
+| `routeThinUsd` | 30000 | a whole number of dollars, at least 1 | the dollar bar a candidate passes for `p9:route-thin` |
+| `routeCheckBlocks` | 600 | a whole number of blocks, 1 to 1,000,000 | a quote's route check runs at most every this many blocks |
+| `priceFactories[]` entry `{ "kind": "v4", "manager" }` | — | names its manager only (no `factory`, no `tiers`); an address once across all entries | the Uniswap v4 PoolManager whose hookless QUOTE/USD pools are candidates; its reader must be bound `{ "mode": "v4", "manager" }` in `readers` |
+
+The production `priceFactories` (in the example): `[{"factory":"0xf0db7b58379503491d857dB50AC9ece64c653918","kind":"v3","tiers":[100,500,3000,10000]},
+{"factory":"0xb89Df768aF2CFE637ceB352c587Fe8edAf491d03","kind":"cl","tiers":[1,10,50,100,200,2000]},
+{"kind":"v4","manager":"0x8366a39CC670B4001A1121B8F6A443A643e40951"}]`. No new environment variable, no migration (the new
+streams use `p9_monitor_cursors`, `p9_monitor_checkpoints` and `p9_monitor_evidence` groups `quotes` and `v4-pools`).
+
+**Alerts (§6 Portal 9 table).** New: `p9:price-liquidity-warn:<quote>:<pool>` (warn), `p9:route-thin:<quote>` (warn),
+`p9:monitor-error:quotes` and `p9:monitor-error:v4-pools:<manager>` (warn, the two new streams). Changed:
+`p9:deeper-pool:<quote>:<pool>` (same key; dollars, not raw liquidity; any approved venue, v4 included);
+`p9:price-liquidity:<quote>:<pool>` (unchanged logic; its row now says what the floor means). Each asks the operator to
+open the Portal 9 runbook's "add or replace a price pool" procedure (being added by contracts run A12): the Safe decides,
+the keeper never sends. The alert payloads carry the candidate (`kind`, `venue`, `reader`, `tier`, the pool or pool id,
+`usd`, `priceUsd`, `deviationBps`, `priceSource`) so the Safe can register it without a second look-up.
+
+**Checks (local; hosted CI still blocked, AF-28).** macOS, Node 24.21.0 (`/opt/homebrew/opt/node@24`): `npm run
+typecheck` clean; `npm test` **760 tests, 759 pass, 0 fail, 1 skipped** (the real-snapshot import, as before), 88.5 s
+(run B10: 749, 748 pass, 1 skipped; +11 in `test/audit-final-b11.test.ts`; `test/p9-monitor.test.ts` keeps its count,
+four of its price tests rewritten for the candidate shape); `npm run test:a6` 1/1; `handoff-check` on the CI `image`
+job's synthetic fixture, run without Docker (paths in a scratch directory, the RPC URL in the script's environment):
+full mode SEND=0 exit 0 with the expected line, SEND=1 refused with `SendNotOffError`; `--pre-deploy` exit 0 with the
+expected line against `modules-pre-deploy`, and refused against `p9.yaml` MONITOR naming `--post-deploy`;
+`--post-deploy` exit 0 at SEND=0 and SEND=1 (all five `ok`), also with the B11 keys and a v4 venue in the fixture's
+monitor file; `warnRatio: 1` is refused by name (`p9-monitor: warnRatio must be a number above 1`).
+
+**Item 8 (report only, not changed): keeper lines that assume nine canaries, seven quotes at deploy, or WETH at deploy.**
+- `scripts/rehearse-p9.ts:101-102`: comment "since Tooling D1 I2: seven quotes and two baskets, nine launches" (the count itself comes from the deploy config).
+- `test/rehearse-p9.test.ts:15` (the GK15 banner: "seven admitted quotes plus two baskets = nine canary launches"), `:17-19` (the comment and `QUOTES` list name WETH among the seven admitted at deploy), `:26` (test name "seven-quote / nine-launch"), `:58-59` ("the current, nine"; `expectedLaunches` 9 for the full config).
+- `HANDOFF.md:119` ("nine canary launches", "9 / 9 cranked"), `:205-206` ("Day 1 has nine canary launches (N = 9, 36 planning passes)").
+- `docs/FOLLOWUP_2026-10-12.md:163` ("the nine-launch driver"), `:171` ("nine canary launches", "today 7 + 2 = 9").
+- `docs/GK-15_DRIVER.md:5` (five admitted quotes including WETH), `:24` ("seven canary launches").
+- `docs/POTATO_HOST_HANDOFF_DRAFT.md:41` ("proved seven canaries").
+- Not P9 deploy assumptions, listed for completeness: `test/p6p7.test.ts:50` ("all seven quotes" is the Portal 6/7 metadata table), `scripts/census.ts:61` and `src/modules/p6p7/buckets.ts:15` (WETH in the Portal 6/7 valuation tables).
+
+**Found, not fixed (for M).**
+1. `p9:price-liquidity` (the floor) stays `warn`, as before; below it the registry refuses to price, so every launch on
+   the quote stops pricing: arguably `critical`. Not changed (not asked); the new warning is `warn` as specified.
+2. The v4 "in-range notional" is defined here as the ±2 % depth (`V4_DEPTH_TICKS` 198) with the in-range liquidity
+   assumed to span that range: a narrower position is overstated, never understated. TVL (v3/CL) and depth (v4) are
+   different measures by construction, as the task specified.
+3. Price agreement uses the quote's `maxDeviationBps`; a single-source quote's band is 0 (PRICE-1), so the
+   `twapGuard` band's `warnBps` is used when configured, else `ROUTE_AGREEMENT_FLOOR_BPS` (100). Without that fallback
+   EURC's fee-500 pool could never qualify.
+4. The `v4-pools` stream records every hookless pool the manager initialized since `deploymentBlock` (any pair), so a
+   quote admitted later (WETH) finds pools initialized before its admission; the table is bounded by the chain, not by
+   config (no prune). A pool initialized before `deploymentBlock` is not seen.
+5. A candidate's venue must be approved in the registry (`priceVenues`), as before: an unapproved venue's pools are
+   invisible (approving one is itself a Safe decision). The USD set is the registry's `isUsd` quotes: a v4 pool against
+   the native currency (address 0) is not a candidate.
+6. A v3/CL candidate whose oracle cannot observe the route's window (a fresh pool) is priced at spot and says so
+   (`priceSource: "spot"`); a current-price (v4-only) route prices every candidate at spot.
+7. An unlaunched quote's TWAP guard runs with its route check (at most every `routeCheckBlocks`), not every pass;
+   a launched quote's runs every pass, as before.
+8. `docs/GK-14_REPORT.md:29` describes the pre-B11 `priceFactories` shape (a historical report; left). §6's header still
+   says "63 key patterns" (a 2026-10-06h count; left).
+
 ## Potato checklist (2026-10-06h)
 
 > **Cutover from the old keeper: [`docs/CUTOVER_RUNBOOK.md`](docs/CUTOVER_RUNBOOK.md)** (2026-10-07). It starts
