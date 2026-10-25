@@ -72,6 +72,12 @@ contract Portal9CanaryHarness is Portal9Canary {
     ///      for them; ToolingD1GateFork tests the creation check itself. No script overrides it.
     function _verifySafeCreation(Portal9Cfg memory) internal view override {}
 
+    /// @dev TEST-ONLY (run A12): no canary manifest; the canary set is the config's (a committed production manifest
+    ///      with skipped or dropped canaries must not reach this suite).
+    function _manifestPath() internal pure override returns (string memory) {
+        return "";
+    }
+
     function multiSend() external pure returns (address) {
         return MULTISEND_CALL_ONLY;
     }

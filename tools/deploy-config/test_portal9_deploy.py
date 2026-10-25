@@ -762,3 +762,127 @@ class PredictionsCurrent(Exits):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CanaryManifest(Exits):
+    """Run A12 (M, 2026-10-25): the canary manifest `bundle --rpc-url` writes, --skip-unpriced, the nonce plan and
+    `canary-manifest --drop` (runbook §6.3's shifted-nonce path)."""
+
+    def cfg(self):
+        return {"quoteOrder": ["USDC", "EURC", "WETH", "GBPA"],
+                "quotes": {"USDC": {"admitAtDeploy": True}, "EURC": {"admitAtDeploy": True},
+                           "WETH": {"admitAtDeploy": False}, "GBPA": {"admitAtDeploy": True}}}
+
+    def set(self):
+        return {"block": 100, "canaries": [
+            {"name": "USDC", "quote": "0x" + "01" * 20, "token": "0x" + "a1" * 20, "file": "canary-USDC"},
+            {"name": "EURC", "quote": "0x" + "02" * 20, "token": "0x" + "a2" * 20, "file": "canary-EURC"},
+            {"name": "bUSDC-EURC", "quote": "0x" + "03" * 20, "token": "0x" + "a3" * 20, "file": "canary-bUSDC-EURC"}],
+            "skipped": [{"name": "GBPA", "quote": "0x" + "04" * 20, "reason": "priceUsd not ok at block 100"}]}
+
+    def test_the_nonce_plan_follows_the_set_from_the_build_nonce(self):
+        man = pd.canary_manifest(self.set(), 3, self.cfg(), ("GBPA",))
+        self.assertEqual([c["safeTxNonce"] for c in man["canaries"]], [3, 4, 5])
+        self.assertEqual([c["kind"] for c in man["canaries"]], ["quote", "quote", "basket"])
+        self.assertEqual((man["fund"]["safeTxNonce"], man["fund"]["nonceAfter"]), (6, 7))
+        self.assertEqual((man["claims"]["safeTxNonce"], man["claims"]["nonceAfter"]), (7, 8))
+        self.assertEqual((man["unpause"]["safeTxNonce"], man["unpause"]["nonceAfter"]), (8, 9))
+        self.assertEqual(man["counts"], {"canaries": 3, "quotes": 2, "baskets": 1, "skipped": 1, "dropped": 0,
+                                         "admittedQuotesInConfig": 3})
+        self.assertEqual(man["steps"]["12.6 PORTAL9_CANARY_CONVERGED"], "3/3")
+        self.assertEqual(man["steps"]["12.11 check --safe-nonce (nonce() after the claims)"], 8)
+        self.assertEqual(man["skipped"][0]["name"], "GBPA")
+        self.assertIn("--skip-unpriced GBPA", man["generatedBy"])
+        self.assertTrue(man["canaries"][0]["file"].endswith(f"portal9-safe-bundle-canary-USDC{pd.VARIANT}.json"))
+
+    def test_the_committed_set_gives_eight_canaries_and_nonces_3_to_10(self):
+        """The runbook's plan since run A12: eight canaries at Safe tx nonces 3-10, the fund at 11, the claims at 12,
+        the unpause at 13 (nonce() 14 after)."""
+        names = ["USDC", "EURC", "cirBTC", "XAUM", "ARGUS", "GBPA", "bUSDC-EURC", "bUSDC-ARGUS"]
+        s = {"block": 1, "canaries": [{"name": n, "quote": "0x" + "00" * 20, "token": "0x" + "00" * 20, "file": f"canary-{n}"}
+                                      for n in names], "skipped": []}
+        c = {"quoteOrder": ["USDC", "EURC", "cirBTC", "XAUM", "WETH", "ARGUS", "GBPA"],
+             "quotes": {q: {"admitAtDeploy": q != "WETH"} for q in ["USDC", "EURC", "cirBTC", "XAUM", "WETH", "ARGUS", "GBPA"]}}
+        man = pd.canary_manifest(s, 3, c)
+        self.assertEqual([x["safeTxNonce"] for x in man["canaries"]], list(range(3, 11)))
+        self.assertEqual((man["fund"]["safeTxNonce"], man["claims"]["safeTxNonce"], man["unpause"]["safeTxNonce"]), (11, 12, 13))
+        self.assertEqual(man["unpause"]["nonceAfter"], 14)
+        self.assertEqual(man["counts"]["canaries"], 8)
+        self.assertEqual(man["steps"]["12.5 canary-trade --safe-nonce (nonce() after the fund)"], 12)
+
+    def test_a_stale_skip_flag_is_refused(self):
+        s = self.set()
+        s["skipped"] = []
+        self.refused(pd.canary_manifest, s, 3, self.cfg(), ("GBPA",), want="named no skipped canary")
+        self.refused(pd.canary_manifest, {"canaries": "x"}, 3, self.cfg(), want="not what this tool reads")
+
+    def test_drop_shifts_every_later_nonce_and_rebuilds_the_claims(self):
+        man = pd.canary_manifest(self.set(), 3, self.cfg(), ("GBPA",))
+        claims = {"chainId": "5042", "meta": {"name": "Portal 9 canary claims (10 step 6)", "description": "",
+                                               "createdFromSafeAddress": "0x" + "5a" * 20, "checksum": "0x0"},
+                  "transactions": [{"to": "0x" + f"e{i}" * 20, "value": "0", "data": "0x" + "ab" * 4} for i in (1, 2, 3)]}
+        out, rebuilt = pd.drop_canary(man, "EURC", "SeedTooExpensive at nonce 4, block 200; M dropped it", claims)
+        self.assertEqual([c["name"] for c in out["canaries"]], ["USDC", "bUSDC-EURC"])
+        self.assertEqual([c["safeTxNonce"] for c in out["canaries"]], [3, 4])
+        self.assertEqual((out["fund"]["safeTxNonce"], out["claims"]["safeTxNonce"], out["unpause"]["safeTxNonce"]), (5, 6, 7))
+        self.assertEqual(out["dropped"][0]["name"], "EURC")
+        self.assertEqual(out["dropped"][0]["droppedSafeTxNonce"], 4)
+        self.assertEqual(out["counts"], {"canaries": 2, "quotes": 1, "baskets": 1, "skipped": 1, "dropped": 1,
+                                         "admittedQuotesInConfig": 3})
+        self.assertTrue(out["claims"]["file"].endswith(f"portal9-safe-bundle-canary-claims.rebuilt{pd.VARIANT}.json"))
+        self.assertEqual([t["to"] for t in rebuilt["transactions"]], [claims["transactions"][0]["to"], claims["transactions"][2]["to"]])
+        self.assertEqual(rebuilt["meta"]["name"], "Portal 9 canary claims (10 step 6) (rebuilt, runbook 6.3)")
+        self.assertEqual(rebuilt["meta"]["checksum"], pd.tx_builder_checksum(rebuilt))
+        self.assertEqual(claims["meta"]["checksum"], "0x0")  # the input is not changed in place
+        self.refused(pd.drop_canary, man, "XAUM", "r", claims, want="is not a canary of the manifest")
+        bad = dict(claims, transactions=claims["transactions"][:2])
+        self.refused(pd.drop_canary, man, "EURC", "r", bad, want="calls, the manifest")
+        one = pd.canary_manifest({"block": 1, "canaries": self.set()["canaries"][:1], "skipped": []}, 3, self.cfg())
+        self.refused(pd.drop_canary, one, "USDC", "r", dict(claims, transactions=claims["transactions"][:1]),
+                     want="the last canary")
+
+    def test_skip_unpriced_needs_rpc_and_distinct_symbols(self):
+        """main(): --skip-unpriced applies to the canary bundles (--rpc-url); a repeated or malformed name is refused."""
+        import sys
+        real = sys.argv
+        try:
+            for argv, want in ((["x", "bundle", "--skip-unpriced", "WETH"], "pass --rpc-url"),
+                               (["x", "bundle", "--rpc-url", "http://127.0.0.1:8545", "--safe-nonce", "3",
+                                 "--skip-unpriced", "WETH", "--skip-unpriced", "WETH"], "distinct quote")):
+                sys.argv = argv
+                self.refused(pd.main, want=want)
+        finally:
+            sys.argv = real
+
+    def test_the_tool_passes_the_manifest_and_skip_list_to_forge(self):
+        """run(): PORTAL9_CANARY_MANIFEST always; PORTAL9_CANARY_SKIP_UNPRICED only from --skip-unpriced (a shell
+        variable of that name is dropped)."""
+        seen = {}
+        real_run = pd.subprocess.run
+
+        def fake(cmd, cwd=None, env=None, capture_output=None, text=None):
+            seen.update(env)
+            return pd.subprocess.CompletedProcess(cmd, 0, "", "")
+        saved = pd.SKIP_UNPRICED
+        pd.subprocess.run = fake
+        try:
+            os.environ[pd.SKIP_UNPRICED_ENV] = "stale"
+            pd.run(["forge", "build"])
+            self.assertNotIn(pd.SKIP_UNPRICED_ENV, seen)
+            self.assertEqual(seen["PORTAL9_CANARY_MANIFEST"], os.path.abspath(pd.MANIFEST))
+            pd.SKIP_UNPRICED = ("WETH", "GBPA")
+            pd.run(["forge", "build"])
+            self.assertEqual(seen[pd.SKIP_UNPRICED_ENV], "WETH,GBPA")
+        finally:
+            pd.subprocess.run = real_run
+            pd.SKIP_UNPRICED = saved
+            os.environ.pop(pd.SKIP_UNPRICED_ENV, None)
+
+    def test_load_manifest_refuses_a_missing_or_short_file(self):
+        import tempfile
+        d = tempfile.mkdtemp()
+        self.refused(pd.load_manifest, os.path.join(d, "none.json"), want="run `bundle")
+        p = os.path.join(d, "m.json")
+        with open(p, "w") as f:
+            json.dump({"canaries": []}, f)
+        self.refused(pd.load_manifest, p, want="has no `skipped`")

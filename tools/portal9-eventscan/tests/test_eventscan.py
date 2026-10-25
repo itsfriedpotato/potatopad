@@ -8,6 +8,7 @@ cancel out in the comparison. `fixtures/clean_logs.json` freezes the encoded log
 """
 import copy
 import json
+import tempfile
 import os
 import sys
 import unittest
@@ -992,3 +993,52 @@ class TestRealConfig(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestCanaryManifest(unittest.TestCase):
+    """Run A12 (M, 2026-10-25): the canary manifest's skipped / dropped canaries have no launch at --stage final; the
+    quotes stay admitted. Without the manifest the same scan is MISSING a launch."""
+
+    def manifest(self, skipped=(), dropped=()):
+        d = tempfile.mkdtemp(prefix="p9-a12-manifest-")
+        p = os.path.join(d, "portal9-canary-manifest.json")
+        with open(p, "w") as f:
+            json.dump({"skipped": [{"name": n} for n in skipped], "dropped": [{"name": n} for n in dropped]}, f)
+        return p
+
+    def scan(self, events, manifest=None):
+        logs = to_logs(events)
+        chain = FakeChain(logs)
+        lines = []
+        report = os.path.join(os.environ.get("TMPDIR", "/tmp"), "portal9-eventscan-test-manifest.json")
+        argv = ["--from-block", "1", "--to-block", "1000", "--stage", "final", "--config", CONFIG, "--predicted",
+                PREDICTED, *rpc_argv("https://rpc.mainnet.arc.io"), "--chunk", "1000", "--report", report]
+        if manifest:
+            argv += ["--canary-manifest", manifest]
+        code = eventscan.run(eventscan.parse_args(argv), transport=chain, sleep=lambda s: None, log=lines.append)
+        with open(report) as f:
+            return code, json.load(f), lines
+
+    def test_a_skipped_canary_has_no_launch_and_the_scan_is_clean(self):
+        evs = [e for e in all_events() if not (e[2] in ("Launched", "SeedBurned") and e[3].get("token") == "0x" + "72" * 20)]
+        code, rep, _ = self.scan(evs)  # ARGUS's canary (token 0x72..) missing, no manifest
+        self.assertEqual((code, kinds(rep)), (1, [("MISSING", "launches")]))
+        code, rep, lines = self.scan(evs, self.manifest(skipped=("ARGUS",)))
+        self.assertEqual((code, rep["differences"]), (0, []), "\n".join(lines))
+        code, rep, _ = self.scan(evs, self.manifest(dropped=("ARGUS",)))
+        self.assertEqual((code, rep["differences"]), (0, []))
+        # the manifest excludes the launch only: an ARGUS canary that still exists is an EXTRA
+        code, rep, _ = self.scan(all_events(), self.manifest(skipped=("ARGUS",)))
+        self.assertEqual((code, kinds(rep)), (1, [("EXTRA", "launches")]))
+
+    def test_helpers(self):
+        self.assertEqual(eventscan.canary_manifest_excluded(None), ())
+        self.assertEqual(eventscan.canary_manifest_excluded(self.manifest(("b", "a"), ("a",))), ("a", "b"))
+        self.assertEqual(os.path.basename(eventscan.manifest_beside("/x/portal9-deploy-config.anvil.json")),
+                         "portal9-canary-manifest.anvil.json")
+        self.assertIsNone(eventscan.manifest_beside(CONFIG))
+        p = self.manifest()
+        with open(p, "w") as f:
+            json.dump({"skipped": 1}, f)
+        with self.assertRaises(eventscan.InputError):
+            eventscan.canary_manifest_excluded(p)

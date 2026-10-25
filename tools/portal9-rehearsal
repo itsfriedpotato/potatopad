@@ -32,6 +32,8 @@ PROJ="$ROOT/contracts-portal9"
 DEPLOY="$ROOT/docs/portal9/deploy"
 export PORTAL9_CONFIG="$DEPLOY/portal9-deploy-config.anvil.json"
 export PORTAL9_PREDICTED="$DEPLOY/portal9-predicted-addresses.anvil.json"
+# Run A12: the canary manifest `bundle --rpc-url` writes (the canary set and the Safe nonce plan every later step reads)
+export PORTAL9_CANARY_MANIFEST="$DEPLOY/portal9-canary-manifest.anvil.json"
 LOG="$DEPLOY/portal9-rehearsal-log.anvil.txt"
 SAFE_STATE="$DEPLOY/portal9-rehearsal-safe-state.anvil.json"
 SAFE_HELPER="$ROOT/tools/deploy-config/rehearsal_safe.py"
@@ -84,12 +86,16 @@ refresh_nonce() {
   fi
 }
 refresh_nonce
-expect_nonce() { # config 3, launches 12, trader 13, claims 14, unpause 15 (runbook 12.3-12.11: nine canary launches since Tooling D1 I2)
-  local got
+expect_nonce() { # config 3; from the canaries on, the manifest's plan (run A12): nonce() after the canaries, the fund,
+  local got         # the claims and the unpause come from portal9-canary-manifest.anvil.json, never a constant
   got=$(cast call "$SAFE" 'nonce()(uint256)' --rpc-url "$RPC" | cut -d' ' -f1)
   [[ "${PORTAL9_SAFE_NONCE:-}" == "$1" && "$got" == "$1" ]] ||
     { echo "Safe nonce mismatch at $2: state ${PORTAL9_SAFE_NONCE:-unset}, chain $got, want $1"; exit 1; }
   log "$2  Safe nonce = $got"
+}
+manifest() { # a value of the canary manifest (run A12): manifest '.fund.nonceAfter', manifest '.counts.canaries'
+  [[ -f "$PORTAL9_CANARY_MANIFEST" ]] || { echo "no canary manifest ${PORTAL9_CANARY_MANIFEST#"$ROOT"/}: run canarybundle first"; exit 1; }
+  jq -r "$1" "$PORTAL9_CANARY_MANIFEST"
 }
 safe_exec() {
   python3 "$SAFE_HELPER" --rpc "$RPC" --state "$SAFE_STATE" exec "$SAFE" "$@" | tee -a "$LOG"
@@ -300,12 +306,13 @@ step_fundcanary() { # the Safe (stand-in for the treasury), from real holders: t
     "$H_GBPA $GBPA 2002000000"
 }
 
-step_canarybundle() { # read-only against the local node: the seven canary batches, the canary-fund and claims batches
-  guard
+step_canarybundle() { # read-only against the local node: one canary batch per admitted quote and basket (eight since
+  guard               # run A12), the canary-fund and claims batches, and the canary manifest (the set built, the nonce plan)
   need_canary
   paused true canaryBundle
   log "canaryBundle	tools/portal9-deploy bundle --rpc-url $RPC --safe-nonce $PORTAL9_SAFE_NONCE"
   python3 "$ROOT/tools/portal9-deploy" bundle --rpc-url "$RPC" --safe-nonce "$PORTAL9_SAFE_NONCE" | sed 's/^/    /' | tee -a "$LOG" >/dev/null
+  log "canaryBundle	manifest ${PORTAL9_CANARY_MANIFEST#"$ROOT"/}: $(manifest '.counts.canaries') canaries ($(manifest '.counts.quotes') quotes + $(manifest '.counts.baskets') baskets), $(manifest '.counts.skipped') skipped; nonce() after the canaries $(manifest '.fund.safeTxNonce'), after the fund $(manifest '.fund.nonceAfter'), after the claims $(manifest '.claims.nonceAfter'), after the unpause $(manifest '.unpause.nonceAfter')"
 }
 
 exec_batch() { # step file: one canonical Safe transaction through MultiSendCallOnly
@@ -325,8 +332,8 @@ EOF
   safe_exec "$MULTISEND" 0 "$(cast calldata "multiSend(bytes)" "$packed")" 1
 }
 
-canary_files() { # the canary batches in the bundle order (quotes, then baskets), not the claims
-  python3 - "$DEPLOY" <<'EOF'
+canary_files() { # the canary batches in the manifest's order (run A12: the set actually built), not the claims
+  python3 - "$DEPLOY" "$PORTAL9_CANARY_MANIFEST" <<'EOF'
 import json, sys, os
 d, man = sys.argv[1], json.load(open(sys.argv[2]))
 for c in man["canaries"]:
@@ -375,14 +382,15 @@ step_canary() { # each canary batch as ONE Safe transaction; paused before and a
   python3 -c '
 import sys, json
 safe = sys.argv[1].lower()
+want = json.load(open(sys.argv[3]))["counts"]["canaries"]  # run A12: the manifest, never a constant (8 today: 6 quotes + 2 baskets)
 rows = [l.split() for l in sys.stdin if "PORTAL9_CANARY_TOKEN" in l]
 assert len(rows) == want, (len(rows), want, rows)
 assert all(r[3].lower() == safe and r[4].lower() == safe for r in rows), rows
 locks = [l.split() for l in sys.argv[2].splitlines() if "PORTAL9_CANARY_DEVLOCK" in l]
 assert len(locks) == 1 and locks[0][1] == "EURC", locks  # V5: the EURC canary dev lock (CanaryPortal9Status checks it)
-' "$SAFE" "$out" <<<"$out" || { echo "a canary launch is missing, its creator of record or payee is not the Safe, or the EURC canary has no dev lock"; exit 1; }
+' "$SAFE" "$out" "$PORTAL9_CANARY_MANIFEST" <<<"$out" || { echo "a canary launch is missing, its creator of record or payee is not the Safe, or the EURC canary has no dev lock"; exit 1; }
   grep PORTAL9_CANARY_DEVLOCK <<<"$out" | sed 's/^ */canary	/' | tee -a "$LOG" >/dev/null
-  expect_nonce 12 canary
+  expect_nonce "$(manifest '.fund.safeTxNonce')" canary
 }
 
 trader_balances() { # tag: the trader's balance of each canary-fund token, logged; prints "token=balance" per line
@@ -418,7 +426,7 @@ step_fundtrader() { # R17d (v2.22 R17c Q5): the Safe funds the canary trader wit
     log "fundTrader	$t: trader received $want (= the batch's amount)"
   done
   paused true fundTrader
-  expect_nonce 13 fundTrader
+  expect_nonce "$(manifest '.fund.nonceAfter')" fundTrader
 }
 
 step_trade() { # 8 buys per launch by the trader, one block apart, after the hook's 3-second window; still paused
@@ -513,7 +521,7 @@ step_claim() { # the Safe's creator claim on every canary launch: ONE Safe trans
   exec_batch claim "$DEPLOY/portal9-safe-bundle-canary-claims.anvil.json"
   after=$(cast call $USDC 'balanceOf(address)(uint256)' "$SAFE" --rpc-url "$RPC" | cut -d' ' -f1)
   log "claim	the Safe's USDC: $before -> $after"
-  expect_nonce 14 claim
+  expect_nonce "$(manifest '.claims.nonceAfter')" claim
 }
 
 step_dryrun() { # §10 step 6's CTO and recovery dry-runs: eth_call only (no transaction), from the desk and the Safe
@@ -539,7 +547,7 @@ step_unpause() { # the Safe unpauses for good, after the canary passed (§10 ste
   paused true unpause
   send unpause "$SAFE" "$(pred "c['line']['LineControl']")" "unpause()"
   paused false unpause
-  expect_nonce 15 unpause
+  expect_nonce "$(manifest '.unpause.nonceAfter')" unpause
 }
 
 STEPS=(node usdc gas standins predict stageA stageB bundle1 fundsafe bundle2 signers check fundcanary canarybundle

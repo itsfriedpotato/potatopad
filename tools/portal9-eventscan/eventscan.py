@@ -21,6 +21,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 import tempfile
 
@@ -258,8 +259,28 @@ def load_inputs(config_path, predicted_path):
     return cfg, pred, contracts
 
 
-def expected_state(cfg, contracts, stage, dev_lock=None):
-    """The registries' final state the config implies at the given stage."""
+def canary_manifest_excluded(path):
+    """Run A12: the canary manifest's `skipped` and `dropped` names (no canary launch expected on them); () without a
+    file. The quotes stay admitted (bundle 1 admitted them): only the launch comparison excludes them."""
+    if not path or not os.path.exists(path):
+        return ()
+    with open(path) as f:
+        man = json.load(f)
+    if not isinstance(man.get("skipped"), list) or not isinstance(man.get("dropped"), list):
+        raise InputError(f"{os.path.basename(path)} is not a canary manifest (skipped, dropped)")
+    return tuple(sorted({x["name"] for x in man["skipped"]} | {x["name"] for x in man["dropped"]}))
+
+
+def manifest_beside(cfg_path):
+    """The canary manifest beside a config (portal9-canary-manifest<variant>.json), or None."""
+    d, base = os.path.split(os.path.abspath(cfg_path))
+    m = re.fullmatch(r"portal9-deploy-config(\.[a-z0-9]+)?\.json", base)
+    return os.path.join(d, f"portal9-canary-manifest{m.group(1) or ''}.json") if m else None
+
+
+def expected_state(cfg, contracts, stage, dev_lock=None, canary_excluded=()):
+    """The registries' final state the config implies at the given stage. Run A12: `canary_excluded` (the manifest's
+    skipped and dropped canaries) have no launch at --stage final; everything else about them is unchanged."""
     dev_lock = dev_lock or canary_dev_lock()
     a = cfg["addresses"]
     line = cfg["line"]
@@ -302,6 +323,7 @@ def expected_state(cfg, contracts, stage, dev_lock=None):
         # V5: the dev-lock canary: its quote's address (the canary token is the Safe's launch on it) and its terms
         "devLock": dict(dev_lock, quoteAddress=lo(cfg["quotes"][dev_lock["quote"]]["address"]), portal=portal),
         "quotes": quotes, "notAdmittedInConfig": not_admitted, "pricePools": pools,
+        "canaryExcluded": sorted(set(canary_excluded)),
         "priceVenues": venues, "priceReaders": readers, "priceReadGasCap": int(cfg["priceReadGasCap"]),
         "basketFactory": contracts["BasketFactory"], "baskets": baskets,
         "dexFactories": {lo(d["factory"]): int(d["kindId"]) for d in line["dexFactories"]},
@@ -662,7 +684,8 @@ def compare(exp, st):
               actual={"creator": x["creator"], "launcher": x["launcher"], "quote": x["quote"]},
               at={k: x[k] for k in ("block", "tx", "logIndex")}, note="--stage configured expects no launch yet")
     else:
-        want = set(want_quotes)
+        excluded = set(exp.get("canaryExcluded") or [])  # run A12: the manifest's skipped / dropped canaries
+        want = {a for a, w in want_quotes.items() if w["name"] not in excluded}
         seen = {}
         for x in st["launches"]:
             at = {k: x[k] for k in ("block", "tx", "logIndex")}
@@ -755,7 +778,8 @@ def run(args, transport=None, sleep=None, log=print):
         return 0
     cfg, pred, contracts = load_inputs(args.config, args.predicted)
     try:
-        exp = expected_state(cfg, contracts, args.stage)
+        excluded = canary_manifest_excluded(args.canary_manifest or manifest_beside(args.config))  # run A12
+        exp = expected_state(cfg, contracts, args.stage, canary_excluded=excluded)
     except KeyError as e:
         raise InputError(f"{args.config} has no {e} (the scan needs every field bundle 1 and the checker use)")
     defaults = source_defaults(args.src)
@@ -846,6 +870,8 @@ def parse_args(argv):
                         "official endpoints are accepted (Tooling D1 I9a)")
     p.add_argument("--config", default=DEFAULT_CONFIG)
     p.add_argument("--predicted", default=DEFAULT_PREDICTED)
+    p.add_argument("--canary-manifest", help="run A12: the canary manifest (default: the one beside --config when it "
+                                             "exists); its skipped / dropped canaries have no launch at --stage final")
     p.add_argument("--report", help="JSON report path (default $TMPDIR/portal9-eventscan-<from>-<to>.json)")
     p.add_argument("--chunk", type=int, default=1000,
                    help="blocks per eth_getLogs (rpc.mainnet.arc.io serves 1,000, measured 2026-10-10)")

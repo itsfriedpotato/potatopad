@@ -1,0 +1,12 @@
+{
+  "_comment": "TEST-ONLY fixture (run A12): a canary manifest with one skipped and one dropped canary, read by test/deploy/CanaryManifest.t.sol.",
+  "safeNonceAtBuild": 3,
+  "canaries": [
+    {"name": "USDC", "kind": "quote", "quote": "0x3600000000000000000000000000000000000000", "token": "0x0000000000000000000000000000000000000071", "file": "portal9-safe-bundle-canary-USDC.json", "safeTxNonce": 3, "nonceAfter": 4}
+  ],
+  "skipped": [{"name": "XAUM", "quote": "0x178b01f61CBeA1D2a5581Fe1621Be607835EC349", "reason": "priceUsd not ok at block 1"}],
+  "dropped": [{"name": "bUSDC-ARGUS", "quote": "0x0000000000000000000000000000000000000bb1", "reason": "SeedTooExpensive at nonce 9", "droppedSafeTxNonce": 9}],
+  "fund": {"file": "portal9-safe-bundle-canary-fund.json", "safeTxNonce": 4, "nonceAfter": 5},
+  "claims": {"file": "portal9-safe-bundle-canary-claims.json", "safeTxNonce": 5, "nonceAfter": 6},
+  "unpause": {"safeTxNonce": 6, "nonceAfter": 7}
+}

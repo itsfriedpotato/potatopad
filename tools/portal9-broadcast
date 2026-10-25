@@ -153,9 +153,11 @@ def build_command(a, cfg, env):
     if over:
         raise Refused(f"{over} set: the production config takes no CANARY_* override (DEPLOY-12)")
     run_env = {k: v for k, v in env.items() if not k.startswith("CANARY_") and k != "PORTAL9_SAFE_NONCE"}
+    run_env["PORTAL9_CANARY_MANIFEST"] = os.path.abspath(pd.MANIFEST)  # run A12: the canary set is the manifest's
     if needs_nonce:
         if a.safe_nonce is None:
-            raise Refused(f"{a.step} needs --safe-nonce N (the Safe's nonce() at this step)")
+            raise Refused(f"{a.step} needs --safe-nonce N (the Safe's nonce() at this step: the canary manifest's "
+                          "fund.nonceAfter at 12.5, `tools/portal9-deploy canary-manifest`; run A12)")
         run_env["PORTAL9_SAFE_NONCE"] = str(a.safe_nonce)
         run_env["CANARY_CREATOR"] = cfg["addresses"]["safe"]
     cmd = ["forge", "script", script]
@@ -244,7 +246,9 @@ CANARY_BUY_USD = 50  # `_buyUsd()`'s default; a production config takes no CANAR
 CANARY_SLIPPAGE_BPS = 100  # Portal9DeployBase.sol `_minOut`: the quote less 1%, never zero (DEPLOY-11)
 GAS_HEADROOM_PCT, GAS_HEADROOM_FLAT = 130, 25_000  # Portal9DeployBase.sol `_gasLimitFrom` (DEPLOY-10)
 CANARY_NAME, CANARY_SYMBOL, CANARY_SALT_NS = "Portal9 Canary", "CNRY", "argus.portal9.canary.v1"
-USDC_SAFE_NONCE = 13  # AF-86 item 6: runbook 12.5's Safe nonce (canary-trade's --safe-nonce 13); --safe-nonce overrides
+USDC_SAFE_NONCE = 12  # AF-86 item 6: runbook 12.5's Safe nonce with the committed canary set (run A12: eight canaries,
+#   the fund at Safe tx nonce 11, so nonce() 12 at 12.5; 13 with nine before run A12). The canary manifest's
+#   fund.nonceAfter is the source (`safe_nonce` reads it when the file exists); --safe-nonce overrides both.
 DEADLINE_SECONDS = 3600  # `_buy`: the Permit2 expiration and the router deadline, block time + 1 hours
 V4_SWAP, V4_ACTIONS = b"\x10", b"\x06\x0c\x0f"  # SWAP_EXACT_IN_SINGLE, SETTLE_ALL, TAKE_ALL
 DYNAMIC_FEE, TICK_SPACING = 0x800000, 200  # `_key`
@@ -747,7 +751,14 @@ def require_fresh(cfg, node):
 
 
 def safe_nonce(a):
-    return USDC_SAFE_NONCE if a.safe_nonce is None else a.safe_nonce
+    """12.5's Safe nonce(): --safe-nonce, else the canary manifest's fund.nonceAfter (run A12), else USDC_SAFE_NONCE."""
+    if a.safe_nonce is not None:
+        return a.safe_nonce
+    try:
+        with open(pd.MANIFEST) as f:
+            return int(json.load(f)["fund"]["nonceAfter"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return USDC_SAFE_NONCE
 
 
 def require_safe_nonce(cfg, node, want):

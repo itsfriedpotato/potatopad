@@ -30,6 +30,23 @@ Subcommands (run from anywhere; Python 3 standard library only):
                                     Refuses while addresses.canaryTrader or addresses.keeper is null. --safe-nonce
                                     (required with --rpc-url; IA-F3b) is the Safe's expected nonce() (runbook §5.3
                                     step 12.2: 3).
+                                    Run A12 (M, 2026-10-25): it also writes THE CANARY MANIFEST,
+                                    portal9-canary-manifest.json: the canary set actually built (one row per canary with
+                                    its token, file and Safe transaction nonce), the quotes skipped, the fund, claims
+                                    and unpause nonces and the counts every later step reads (12.3's order and nonces,
+                                    12.5's and 12.6's --safe-nonce, 12.6's converged N/N, 12.7's keeper count, 12.11's
+                                    check --safe-nonce, the final eventscan's launch set). A quote that cannot price
+                                    (QuoteRegistry.priceUsd not ok: its pool under its floor) refuses the whole build,
+                                    naming the quote, unless named in --skip-unpriced QUOTE (one flag per skipped quote;
+                                    never silent): then the other canaries are built and the manifest records the skip.
+  tools/portal9-deploy canary-manifest [--drop QUOTE --reason TEXT]
+                                    Run A12: prints the manifest's nonce plan and counts (offline). --drop QUOTE: a
+                                    canary whose Safe batch reverted after the build because its quote drained (runbook
+                                    §6.3, the shifted-nonce path; M decides first): moves it to `dropped`, shifts every
+                                    later nonce down by one, and rebuilds the claims batch without its escrow
+                                    (portal9-safe-bundle-canary-claims.rebuilt.json, meta.name "(rebuilt, runbook
+                                    6.3)"; the signed fund batch is kept as it is). No config value changes (AF-110);
+                                    the remaining batches are re-anchored at the shifted nonces (verify_batch.py anchors).
   tools/portal9-deploy check --rpc-url arc --safe-nonce N
                                     R17 3d / IA3-006 (v2.24 §0.16): the READ-ONLY checker, both halves: CheckPortal9 on
                                     the plain build (the line re-predicted, wiring, every config value, the Safe, the
@@ -39,8 +56,9 @@ Subcommands (run from anywhere; Python 3 standard library only):
                                     right before the final unpause (PORTAL9_DEPLOY_SCRIPTS_REPORT.md §5.3).
                                     IA-F3b: first verifies the Safe's creation transaction (safe-creation, below);
                                     --safe-nonce N (required) is the number of Safe transactions executed by then, which
-                                    the Safe's nonce() must equal (gate check 14, via PORTAL9_SAFE_NONCE): 3 at step 10,
-                                    14 at step 12.11 (Tooling D1 I2: nine canaries), plus every rejection the Safe executed (runbook §5.3).
+                                    the Safe's nonce() must equal (gate check 14, via PORTAL9_SAFE_NONCE): 3 at step 10;
+                                    at step 12.11 the canary manifest's claims.nonceAfter (13 with the eight canaries of
+                                    run A12; 14 with nine before it), plus every rejection the Safe executed (runbook §5.3).
   tools/portal9-deploy prewire --rpc-url arc [--safe-nonce N]
                                     Audit round 2 R2-T-3: after stage A, BEFORE stage B's irreversible Portal.wire:
                                     the predicted file equals the predictions recomputed now (as `bundle` checks), and
@@ -138,6 +156,9 @@ _base = os.path.basename(CONFIG)
 _m = re.fullmatch(r"portal9-deploy-config(\.[a-z0-9]+)?\.json", _base)
 VARIANT = (_m.group(1) or "") if _m else "." + hashlib.sha256(_base.encode()).hexdigest()[:8]
 PREDICTED = os.environ.get("PORTAL9_PREDICTED", os.path.join(DEPLOY, f"portal9-predicted-addresses{VARIANT}.json"))
+# Run A12: the canary manifest, beside the predicted file, named like it (`.anvil` for the rehearsal).
+MANIFEST = os.environ.get("PORTAL9_CANARY_MANIFEST", os.path.join(DEPLOY, f"portal9-canary-manifest{VARIANT}.json"))
+SKIP_UNPRICED_ENV = "PORTAL9_CANARY_SKIP_UNPRICED"  # CanaryPortal9.s.sol SKIP_UNPRICED_ENV (set here only)
 ETHERSCAN = os.path.join(DEPLOY, "etherscan")
 LIB_ID = "src/libraries/ArgusV6LaunchMath.sol:ArgusV6LaunchMath"
 LINKED = ["--out", "out/linked", "--cache-path", "cache/linked"]
@@ -445,6 +466,7 @@ def require_arc_rpc(url, cfg=None, version=preflight.client_version, chain_id=rp
 
 
 SAFE_NONCE = None  # IA-F3b: --safe-nonce, passed to forge as PORTAL9_SAFE_NONCE (gate check 14)
+SKIP_UNPRICED = ()  # run A12: bundle --skip-unpriced, passed to the canary bundle script as PORTAL9_CANARY_SKIP_UNPRICED
 
 
 def run(cmd, rpc=None):
@@ -462,9 +484,13 @@ def run(cmd, rpc=None):
             env.pop(k, None)
     env["PORTAL9_CONFIG"] = os.path.abspath(CONFIG)
     env["PORTAL9_PREDICTED"] = os.path.abspath(PREDICTED)
+    env["PORTAL9_CANARY_MANIFEST"] = os.path.abspath(MANIFEST)  # run A12: the later canary scripts read the set from it
     env.pop("PORTAL9_SAFE_NONCE", None)  # IA-F3b: only --safe-nonce sets it, never a stale shell variable
     if SAFE_NONCE is not None:
         env["PORTAL9_SAFE_NONCE"] = str(SAFE_NONCE)
+    env.pop(SKIP_UNPRICED_ENV, None)  # run A12: only bundle --skip-unpriced sets it, never a stale shell variable
+    if SKIP_UNPRICED:
+        env[SKIP_UNPRICED_ENV] = ",".join(SKIP_UNPRICED)
     p = subprocess.run(cmd, cwd=PROJ, env=env, capture_output=True, text=True)
     if p.returncode != 0:  # R2-T-5: forge's output and the command line, every URL redacted (the RPC may be keyed)
         sys.stderr.write(scrub(p.stdout[-4000:] + p.stderr[-4000:]))
@@ -621,6 +647,175 @@ def cmd_bundle(a):
     out = run(["forge", "script", "script/CanaryPortal9.s.sol:CanaryPortal9SafeBundles"], rpc=a.rpc_url)
     for b in marker(out, "PORTAL9_SAFE_BUNDLE_CANARY"):
         write_bundle(f"portal9-safe-bundle-{b['file']}", b["batch"], b["notes"])
+    # Run A12: the canary manifest, from the set the script built (PORTAL9_CANARY_SET) and --safe-nonce.
+    cfg = json.load(open(CONFIG))
+    man = canary_manifest(marker(out, "PORTAL9_CANARY_SET"), a.safe_nonce, cfg, SKIP_UNPRICED)
+    for sk in man["skipped"]:
+        print(f"canary SKIPPED (--skip-unpriced): {sk['name']} {sk['quote']}: {sk['reason']}")
+    write_json(MANIFEST, man)
+    print_plan(man)
+
+
+# ---------------------------------------------------------------- run A12: the canary manifest
+def nonce_plan(first, canaries, fund_file="portal9-safe-bundle-canary-fund", claims_file="portal9-safe-bundle-canary-claims"):
+    """Safe transaction nonces from `first` (12.2's --safe-nonce, the nonce() when the canaries start): one per canary
+    in order, then the canary-fund batch, the claims batch and the unpause. `nonceAfter` is the Safe's nonce() once that
+    transaction executed, which `--safe-nonce` / PORTAL9_SAFE_NONCE take at the steps that follow it."""
+    rows = []
+    for i, c in enumerate(canaries):
+        rows.append(dict(c, safeTxNonce=first + i, nonceAfter=first + i + 1))
+    n = first + len(canaries)
+    fund = {"file": f"{fund_file}{VARIANT}.json", "safeTxNonce": n, "nonceAfter": n + 1}
+    claims = {"file": f"{claims_file}{VARIANT}.json", "safeTxNonce": n + 1, "nonceAfter": n + 2}
+    unpause = {"safeTxNonce": n + 2, "nonceAfter": n + 3}
+    steps = {
+        "12.2 bundle --safe-nonce": first,
+        "12.3 canary Safe tx nonces": [r["safeTxNonce"] for r in rows],
+        "12.3 nonce() after the last canary": n,
+        "12.4 fund Safe tx nonce": fund["safeTxNonce"],
+        "12.5 canary-trade --safe-nonce (nonce() after the fund)": fund["nonceAfter"],
+        "12.6 PORTAL9_SAFE_NONCE": fund["nonceAfter"],
+        "12.6 PORTAL9_CANARY_CONVERGED": f"{len(rows)}/{len(rows)}",
+        "12.7 keeper launches cranked": len(rows),
+        "12.8 claims Safe tx nonce": claims["safeTxNonce"],
+        "12.10 etherscan-launch tokens": len(rows),
+        "12.11 check --safe-nonce (nonce() after the claims)": claims["nonceAfter"],
+        "12.11 unpause Safe tx nonce": unpause["safeTxNonce"],
+        "12.11 nonce() after the unpause": unpause["nonceAfter"],
+        "final eventscan Launched expected": len(rows),
+    }
+    return rows, fund, claims, unpause, steps
+
+
+def canary_manifest(canary_set, first, cfg, skip_flags=()):
+    """The manifest from the canary bundle script's PORTAL9_CANARY_SET (its block, canaries and skipped quotes)."""
+    if not isinstance(canary_set, dict) or not isinstance(canary_set.get("canaries"), list):
+        sys.exit("portal9-deploy: the canary script's PORTAL9_CANARY_SET is not what this tool reads")
+    canaries = [{"name": c["name"], "kind": "quote" if c["name"] in cfg["quotes"] else "basket", "quote": c["quote"],
+                 "token": c["token"], "file": f"portal9-safe-bundle-{c['file']}{VARIANT}.json"}
+                for c in canary_set["canaries"]]
+    skipped = list(canary_set.get("skipped") or [])
+    names = {c["name"] for c in canaries} | {s["name"] for s in skipped}
+    stale = sorted(set(skip_flags) - {s["name"] for s in skipped})
+    if stale:  # the script refuses a listed quote that prices; this is the belt
+        sys.exit(f"portal9-deploy: --skip-unpriced {stale} named no skipped canary; drop the flag")
+    quotes = [c["name"] for c in canaries if c["kind"] == "quote"]
+    baskets = [c["name"] for c in canaries if c["kind"] == "basket"]
+    rows, fund, claims, unpause, steps = nonce_plan(first, canaries)
+    return {
+        "_comment": ("Run A12 (M, 2026-10-25): the canary set tools/portal9-deploy bundle --rpc-url actually built, "
+                     "and the Safe transaction nonces that follow from it. Every later step reads its count and nonce "
+                     "here, never from a constant: 12.3's order and nonces, 12.5's and 12.6's --safe-nonce, 12.6's "
+                     "converged N/N, 12.7's keeper count, 12.8's claims, 12.11's check --safe-nonce, the final "
+                     "eventscan's launch set (runbook 3, 6, 6.3). `skipped`: quotes that could not price at the build "
+                     "and were named in --skip-unpriced (never silent). `dropped`: canaries whose batch reverted after "
+                     "the build (a drained quote; runbook 6.3) and were dropped by `canary-manifest --drop`, every later "
+                     "nonce shifted down by one. The forge canary scripts exclude both lists from the canary set."),
+        "generatedBy": "tools/portal9-deploy bundle --rpc-url arc --safe-nonce " + str(first)
+                       + "".join(f" --skip-unpriced {n}" for n in skip_flags),
+        "builtAtBlock": canary_set.get("block"),
+        "safeNonceAtBuild": first,
+        "counts": {"canaries": len(rows), "quotes": len(quotes), "baskets": len(baskets), "skipped": len(skipped),
+                   "dropped": 0, "admittedQuotesInConfig": sum(1 for q in cfg["quoteOrder"]
+                                                              if cfg["quotes"][q]["admitAtDeploy"])},
+        "canaries": rows,
+        "skipped": skipped,
+        "dropped": [],
+        "fund": fund,
+        "claims": claims,
+        "unpause": unpause,
+        "steps": steps,
+        "_names": sorted(names),
+    }
+
+
+def print_plan(man):
+    print(f"canary manifest: {man['counts']['canaries']} canaries ({man['counts']['quotes']} quotes + "
+          f"{man['counts']['baskets']} baskets), {man['counts']['skipped']} skipped, {man['counts']['dropped']} dropped; "
+          f"built at block {man.get('builtAtBlock')}, Safe nonce() {man['safeNonceAtBuild']} at the build")
+    for c in man["canaries"]:
+        print(f"  Safe tx nonce {c['safeTxNonce']:>3} -> nonce() {c['nonceAfter']:>3}  {c['name']:12} {c['file']}")
+    for sk in man["skipped"]:
+        print(f"  skipped  {sk['name']:12} {sk['reason']}")
+    for d in man["dropped"]:
+        print(f"  dropped  {d['name']:12} {d['reason']}")
+    print(f"  Safe tx nonce {man['fund']['safeTxNonce']:>3} -> nonce() {man['fund']['nonceAfter']:>3}  canary fund   {man['fund']['file']}")
+    print(f"  Safe tx nonce {man['claims']['safeTxNonce']:>3} -> nonce() {man['claims']['nonceAfter']:>3}  claims        {man['claims']['file']}")
+    print(f"  Safe tx nonce {man['unpause']['safeTxNonce']:>3} -> nonce() {man['unpause']['nonceAfter']:>3}  LineControl.unpause()")
+    for k, v in man["steps"].items():
+        print(f"  {k}: {v}")
+
+
+def load_manifest(path=None):
+    path = path or MANIFEST
+    try:
+        with open(path) as f:
+            man = json.load(f)
+    except (OSError, ValueError) as e:
+        sys.exit(f"portal9-deploy: cannot read the canary manifest {os.path.relpath(path, REPO)} ({e}); run `bundle "
+                 "--rpc-url arc --safe-nonce N` first (step 12.2)")
+    for k in ("canaries", "skipped", "dropped", "fund", "claims", "unpause", "safeNonceAtBuild"):
+        if k not in man:
+            sys.exit(f"portal9-deploy: the canary manifest has no `{k}`")
+    return man
+
+
+def drop_canary(man, name, reason, claims_batch):
+    """Run A12 / runbook §6.3's shifted-nonce path: `name`'s batch reverted after the build (its quote drained) and M
+    decided to drop it. Returns (the new manifest, the rebuilt claims batch without its escrow). Every nonce after it
+    moves down by one; nothing else changes (no config value: AF-110)."""
+    rows = [c for c in man["canaries"] if c["name"] != name]
+    gone = [c for c in man["canaries"] if c["name"] == name]
+    if len(gone) != 1:
+        sys.exit(f"portal9-deploy: {name!r} is not a canary of the manifest ({[c['name'] for c in man['canaries']]})")
+    if not rows:
+        sys.exit("portal9-deploy: refusing to drop the last canary")
+    first = man["safeNonceAtBuild"]
+    base = [{k: c[k] for k in ("name", "kind", "quote", "token", "file")} for c in rows]
+    new_rows, fund, claims, unpause, steps = nonce_plan(first, base)
+    out = dict(man)
+    out["canaries"], out["fund"], out["claims"], out["unpause"], out["steps"] = new_rows, fund, claims, unpause, steps
+    out["dropped"] = list(man["dropped"]) + [dict(gone[0], reason=reason, droppedSafeTxNonce=gone[0]["safeTxNonce"])]
+    out["counts"] = dict(man["counts"], canaries=len(new_rows), dropped=len(out["dropped"]),
+                         quotes=sum(1 for c in new_rows if c["kind"] == "quote"),
+                         baskets=sum(1 for c in new_rows if c["kind"] == "basket"))
+    out["claims"]["file"] = os.path.basename(rebuilt_claims_name())
+    # the claims batch without the dropped canary's escrow: the claims batch has one claimCreator() per canary, in order
+    txs = claims_batch["transactions"]
+    if len(txs) != len(man["canaries"]):
+        sys.exit(f"portal9-deploy: the claims batch has {len(txs)} calls, the manifest {len(man['canaries'])} canaries")
+    i = [c["name"] for c in man["canaries"]].index(name)
+    rebuilt = dict(claims_batch, transactions=txs[:i] + txs[i + 1:], meta=dict(claims_batch["meta"]))
+    suffix = " (rebuilt, runbook 6.3)"
+    if not rebuilt["meta"]["name"].endswith(suffix):
+        rebuilt["meta"]["name"] += suffix
+    rebuilt["meta"]["checksum"] = tx_builder_checksum(rebuilt)
+    return out, rebuilt
+
+
+def rebuilt_claims_name():
+    return os.path.join(DEPLOY, f"portal9-safe-bundle-canary-claims.rebuilt{VARIANT}.json")
+
+
+def cmd_canary_manifest(a):
+    man = load_manifest()
+    if not a.drop:
+        print_plan(man)
+        return
+    if not a.reason:
+        sys.exit("portal9-deploy: canary-manifest --drop needs --reason (why M dropped it: the revert, the block)")
+    claims_path = os.path.join(DEPLOY, man["claims"]["file"])
+    try:
+        claims_batch = json.load(open(claims_path))
+    except (OSError, ValueError) as e:
+        sys.exit(f"portal9-deploy: cannot read the claims batch {man['claims']['file']} ({e})")
+    out, rebuilt = drop_canary(man, a.drop, a.reason, claims_batch)
+    write_json(rebuilt_claims_name(), rebuilt)
+    out["generatedBy"] += f" ; canary-manifest --drop {a.drop}"
+    write_json(MANIFEST, out)
+    print_plan(out)
+    print(f"dropped {a.drop}: every later Safe transaction nonce moved down by one; re-anchor the remaining batches at "
+          "the shifted nonces (verify_batch.py anchors, runbook 6.3 step 5) before anyone signs")
 
 
 def standard_json(meta):
@@ -859,11 +1054,19 @@ def main():
     b = sub.add_parser("bundle")
     b.add_argument("--rpc-url", type=rpc_mod.rpc_arg, help="read-only: also write the canary bundles from the deployed line (R17c)")
     b.add_argument("--safe-nonce", type=int, help="with --rpc-url: the Safe's expected nonce() (IA-F3b; step 12.2: 3)")
+    b.add_argument("--skip-unpriced", action="append", default=[], metavar="QUOTE",
+                   help="run A12: build the other canaries without this quote, which cannot price now (one flag per "
+                        "skipped quote; recorded in the manifest; never silent)")
     b.set_defaults(f=cmd_bundle)
+    cm = sub.add_parser("canary-manifest")
+    cm.add_argument("--drop", metavar="QUOTE", help="run A12 / runbook 6.3: drop a canary whose batch reverted (M decides)")
+    cm.add_argument("--reason", help="with --drop: why (the revert, the block, M's decision)")
+    cm.set_defaults(f=cmd_canary_manifest)
     c = sub.add_parser("check")
     c.add_argument("--rpc-url", type=rpc_mod.rpc_arg, required=True, help="read-only: the chain to check (forge script simulation)")
     c.add_argument("--safe-nonce", type=int, required=True,
-                   help="IA-F3b: the Safe transactions executed by now (runbook §5.3: 3 at step 10, 12 at step 12.11)")
+                   help="IA-F3b: the Safe transactions executed by now (runbook §5.3: 3 at step 10; at step 12.11 the canary "
+                        "manifest's claims.nonceAfter, 13 with eight canaries)")
     c.set_defaults(f=cmd_check)
     pw = sub.add_parser("prewire")
     pw.add_argument("--rpc-url", type=rpc_mod.rpc_arg, required=True, help="read-only: after stage A, before stage B (R2-T-3)")
@@ -886,6 +1089,13 @@ def main():
     a = ap.parse_args()
     if getattr(a, "rpc_url", None) and a.cmd == "bundle" and a.safe_nonce is None:
         sys.exit("portal9-deploy: bundle --rpc-url needs --safe-nonce N (IA-F3b; runbook §5.3 step 12.2: 3)")
+    if a.cmd == "bundle" and a.skip_unpriced:
+        if not a.rpc_url:
+            sys.exit("portal9-deploy: --skip-unpriced applies to the canary bundles only: pass --rpc-url arc --safe-nonce N")
+        bad = [n for n in a.skip_unpriced if not re.fullmatch(r"[A-Za-z][A-Za-z0-9-]*", n)]
+        if bad or len(set(a.skip_unpriced)) != len(a.skip_unpriced):
+            sys.exit(f"portal9-deploy: --skip-unpriced takes distinct quote or basket symbols, not {a.skip_unpriced}")
+        globals()["SKIP_UNPRICED"] = tuple(a.skip_unpriced)
     if getattr(a, "safe_nonce", None) is not None:
         if a.safe_nonce < 0:
             sys.exit("portal9-deploy: --safe-nonce must be >= 0")

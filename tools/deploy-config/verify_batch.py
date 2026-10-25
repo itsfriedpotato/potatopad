@@ -23,6 +23,13 @@ batch, computes its EIP-712 SafeTx hash (domain: chain id and the Safe), and ref
      config with `_standIns`, re-audit RA-T-3): the chain is 5042, the Safe's
      `getOwners()` equals the config's owners (as a set), `getThreshold()` its threshold, and `nonce()` is at most
      `--nonce` (a queued batch signs ahead; the Safe executes nonces in order);
+  9. run A12 (M, 2026-10-25): the canary set is the manifest's (`--canary-manifest`, default
+     `portal9-canary-manifest<variant>.json` beside the config when it exists): a quote `skipped` at the build or
+     `dropped` after it (runbook 6.3) has no canary, claim or (dropped only: the signed fund batch stands) fund share;
+     and a "price pools" bundle (`price_pools.py bundle`: the Safe admits a quote later or changes a quote's pools,
+     runbook 6.4 / 6.5) is re-derived from the config it names and checked against the registry's rules: 1 to 3 pools,
+     the primary a TWAP, at most one v4 pool, never a v4 pool next to two TWAPs, every TWAP window >= 600 s, band 0
+     for one pool and in (0, 10,000] for more, `minLiquidity` > 0.
   8. audit round 2 R2-T-7: every call's `to` is a KNOWN address: the predicted line and Portal, the config's quotes,
      basket constituents and pinned infrastructure (create2Deployer, poolManager, positionManager, universalRouter,
      argusFeeOnTransferException), or, read on chain, a basket of the line's BasketFactory (`isBasket`) or a Portal 9
@@ -406,6 +413,116 @@ def batch_kind(batch):
     return ({"fund": "fund", "claims": "claims"}.get(name, "canary")), name
 
 
+# ---------------------------------------------------------------- run A12: the canary manifest
+def manifest_for(cfg_path):
+    """The canary manifest beside a config: `portal9-canary-manifest<variant>.json` for `portal9-deploy-config<variant>
+    .json` (the committed one's is portal9-canary-manifest.json)."""
+    d, base = os.path.split(os.path.abspath(cfg_path))
+    m = re.fullmatch(r"portal9-deploy-config(\.[a-z0-9]+)?\.json", base)
+    return os.path.join(d, f"portal9-canary-manifest{m.group(1) or ''}.json") if m else None
+
+
+def load_manifest(path):
+    """The manifest's excluded names: (skipped, dropped), each a set of canary names; ({}, {}) without a file."""
+    if not path or not os.path.exists(path):
+        return set(), set()
+    with open(path) as f:
+        man = json.load(f)
+    if not isinstance(man.get("skipped"), list) or not isinstance(man.get("dropped"), list):
+        raise Refused(f"{os.path.basename(path)} is not a canary manifest (skipped, dropped)")
+    return {x["name"] for x in man["skipped"]}, {x["name"] for x in man["dropped"]}
+
+
+_MANIFEST = {"skipped": set(), "dropped": set(), "path": None}
+
+
+def use_manifest(path):
+    """Run A12: the canary checks exclude the manifest's skipped and dropped canaries."""
+    _MANIFEST["skipped"], _MANIFEST["dropped"] = load_manifest(path)
+    _MANIFEST["path"] = path if path and os.path.exists(path) else None
+
+
+def pool_rule_problems(pools, band):
+    """Run A12: the registry's setPricePools rules (ArgusV6QuoteRegistry.setPricePools, _validatePool) and the deploy
+    floors, offline: 1 to MAX_PRICE_POOLS pools; the primary a TWAP; at most one v4 (current-price-only) pool; never a
+    v4 pool next to two TWAPs (PRICE-1's rule, runbook); every TWAP window >= MIN_TWAP_WINDOW_S; band 0 for one pool,
+    in (0, 10,000] for more; every minLiquidity > 0; no duplicate pool."""
+    p = []
+    n = len(pools)
+    if not 1 <= n <= MAX_PRICE_POOLS:
+        p.append(f"{n} pools, not 1 to {MAX_PRICE_POOLS} (R-QR-3)")
+        return p
+    venues = [x.get("venue") for x in pools]
+    twaps = sum(1 for v in venues if v in TWAP_VENUES)
+    v4s = sum(1 for v in venues if v == "UNI_V4_SPOT")
+    if any(v not in TWAP_VENUES + ("UNI_V4_SPOT",) for v in venues):
+        p.append(f"an unknown venue in {venues}")
+    if venues and venues[0] not in TWAP_VENUES:
+        p.append("the primary (first) pool is not a TWAP (PrimaryMustBeTwap)")
+    if v4s > 1:
+        p.append(f"{v4s} v4 pools, at most one (TooManyCurrentPricePools)")
+    if v4s == 1 and twaps >= 2:
+        p.append("a v4 pool next to two TWAPs (PRICE-1's rule: the median could sit on the v4 spot)")
+    for i, x in enumerate(pools):
+        if x.get("venue") in TWAP_VENUES and not (type(x.get("twapWindow")) is int and x["twapWindow"] >= MIN_TWAP_WINDOW_S):
+            p.append(f"pools[{i}].twapWindow {x.get('twapWindow')!r} under {MIN_TWAP_WINDOW_S} s (DEPLOY-17)")
+        if x.get("venue") == "UNI_V4_SPOT" and x.get("twapWindow") not in (0, None):
+            p.append(f"pools[{i}] is a v4 pool with a window {x.get('twapWindow')!r} (R-QR-3: 0)")
+        try:
+            if int(x.get("minLiquidity")) <= 0:
+                p.append(f"pools[{i}].minLiquidity {x.get('minLiquidity')!r} is not > 0")
+        except (TypeError, ValueError):
+            p.append(f"pools[{i}].minLiquidity {x.get('minLiquidity')!r} is not an integer")
+    keys = [(lo(x.get("pool") or ZERO), lo(x.get("poolId") or "")) for x in pools]
+    if len(set(keys)) != len(keys):
+        p.append("a pool is listed twice (DuplicatePool)")
+    if not (type(band) is int):
+        p.append(f"maxDeviationBps {band!r} is not an integer")
+    elif n == 1 and band != 0:
+        p.append(f"one pool with maxDeviationBps {band}, not 0 (BadMaxDeviation)")
+    elif n > 1 and not 0 < band <= 10_000:
+        p.append(f"{n} pools with maxDeviationBps {band}, not in (0, 10000] (BadMaxDeviation)")
+    return p
+
+
+def pool_specs(q):
+    """A config quote's pricePools as setPricePools' PricePoolSpec tuples (as expected_configure encodes them)."""
+    return [{"factory": lo(s["factory"]), "pool": lo(s.get("pool") or ZERO),
+             "v4Key": {"currency0": lo(s["v4Key"]["currency0"]), "currency1": lo(s["v4Key"]["currency1"]),
+                       "fee": int(s["v4Key"]["fee"]), "tickSpacing": int(s["v4Key"]["tickSpacing"]),
+                       "hooks": lo(s["v4Key"]["hooks"])},
+             "twapWindow": int(s["twapWindow"]), "minLiquidity": int(s["minLiquidity"])} for s in q["pricePools"]]
+
+
+PPS_SIG = "setPricePools(address,(address,address,(address,address,uint24,int24,address),uint32,uint128)[],uint16)"
+
+
+def expected_pricepools(cfg, predicted, sigs, name, admit):
+    """Run A12 (price_pools.py bundle): [admitQuote(quote, TOKEN, isUsd, minCrankRaw, flags)] when `admit`, then
+    setPricePools(quote, the config's pools, its band), re-derived from the config the signer passes (`--config`: the
+    re-measured temp config of runbook 6.4 / 6.5), after the registry's rules on those pools."""
+    qr = (predicted.get("line") or {}).get("QuoteRegistry")
+    if not qr:
+        raise Refused("the predicted file has no line.QuoteRegistry")
+    q = (cfg.get("quotes") or {}).get(name)
+    if not isinstance(q, dict):
+        raise Refused(f"price pools {name}: the config has no quote {name!r}")
+    if q.get("isUsd"):
+        raise Refused(f"price pools {name}: a USD quote has no pools (UsdQuoteHasNoPools)")
+    bad = pool_rule_problems(q.get("pricePools") or [], q.get("maxDeviationBps"))
+    if bad:
+        raise Refused(f"price pools {name}: the config's pools break the registry's rules: " + "; ".join(bad))
+    out = []
+    if admit:
+        if q.get("admitAtDeploy"):
+            raise Refused(f"price pools {name} (runbook 6.4): the config says admitAtDeploy true, so bundle 1 admitted "
+                          "it; a later admission is for a quote with admitAtDeploy false")
+        out.append((qr, calldata(sigs, "admitQuote(address,uint8,bool,uint256,uint8)",
+                                 [lo(q["address"]), 0, bool(q["isUsd"]), int(q["minCrankRaw"]), int(q["flags"])])))
+    out.append((qr, calldata(sigs, PPS_SIG, [lo(q["address"]), pool_specs(q), int(q["maxDeviationBps"])])))
+    return out
+
+
 def expected_configure(cfg, predicted, sigs):
     """Portal9Bundles._configureTxs from the config and the predicted line (script/Portal9SafeBundle.s.sol)."""
     L = predicted.get("line") or {}
@@ -478,15 +595,18 @@ def ret(rpc, to, sig, types, args=(), argtypes=()):
         raise Refused(f"{sig} on {to} did not answer ({e})")
 
 
-def canary_quotes(cfg, predicted, rpc):
-    """CanaryPortal9 `_quotes`: every admitAtDeploy quote in quoteOrder, then every basket of the line's factory."""
+def canary_quotes(cfg, predicted, rpc, include_dropped=False):
+    """CanaryPortal9 `_quotes`: every admitAtDeploy quote in quoteOrder, then every basket of the line's factory. Run
+    A12: minus the manifest's `skipped` canaries (never built) and, unless `include_dropped`, its `dropped` ones (built
+    and anchored, dropped after their batch reverted: the signed fund batch still carries their share, runbook 6.3)."""
     q = [(n, lo(cfg["quotes"][n]["address"])) for n in cfg["quoteOrder"] if cfg["quotes"][n]["admitAtDeploy"]]
     bf = predicted["line"]["BasketFactory"]
     n = ret(rpc, bf, "basketCount()", ["uint256"])[0]
     for i in range(n):
         b = ret(rpc, bf, "basketAt(uint256)", ["address"], [i], ["uint256"])[0]
         q.append((ret(rpc, b, "symbol()", ["string"])[0], lo(b)))
-    return q
+    out = _MANIFEST["skipped"] | (set() if include_dropped else _MANIFEST["dropped"])
+    return [(n, a) for n, a in q if n not in out]
 
 
 def is_basket(rpc, predicted, a):
@@ -631,7 +751,7 @@ def check_fund(batch, cfg, predicted, sigs, rpc):
     if not re.fullmatch(r"0x[0-9a-f]{40}", trader):
         raise Refused("addresses.canaryTrader is null: the fund bundle has no recipient")
     need, order = {}, []
-    for _, q in canary_quotes(cfg, predicted, rpc):
+    for _, q in canary_quotes(cfg, predicted, rpc, include_dropped=True):  # run A12: the fund batch predates a drop
         per = buy_raw(rpc, predicted, q)
         parts = [(q, per)] if not is_basket(rpc, predicted, q) else \
             list(zip(constituents(rpc, q), amounts_for(rpc, q, per)))
@@ -679,6 +799,11 @@ def check_arguments(batch, cfg, predicted, idx, rpc=None, live=None):
         same_calls(batch, expected_configure(cfg, predicted, sigs), "configure")
     elif kind == "baskets":
         same_calls(batch, expected_baskets(cfg, predicted, sigs), "baskets")
+    elif kind in ("pricepools", "pricepools-admit"):  # run A12: offline, from the config the signer names
+        same_calls(batch, expected_pricepools(cfg, predicted, sigs, name, kind == "pricepools-admit"), f"price pools {name}")
+    elif kind == "canary" and name in _MANIFEST["skipped"] | _MANIFEST["dropped"]:
+        raise Refused(f"canary {name} is {'skipped' if name in _MANIFEST['skipped'] else 'dropped'} in the canary manifest "
+                      f"({os.path.basename(_MANIFEST['path'] or '')}): its batch is not to be signed (run A12)")
     elif rpc is None:
         raise Refused(f"the {kind} bundle's arguments are read on chain (the escrows, the live seed and prices, the hook "
                       "init code): pass --rpc-url (RA-T-2)")
@@ -885,6 +1010,8 @@ def main(argv=None):
         p.add_argument("--nonce", type=int, required=True, help="the Safe nonce (anchors: of the first --bundle)")
         p.add_argument("--config", default=CONFIG)
         p.add_argument("--predicted", default=PREDICTED)
+        p.add_argument("--canary-manifest", help="run A12: the canary manifest (default: the one beside --config, "
+                                                 "portal9-canary-manifest<variant>.json, when it exists)")
         p.add_argument("--multisend", default=None, help=argparse.SUPPRESS)
         p.add_argument("--rpc-url", type=rpc_mod.rpc_arg,  # AF-13: `arc`, never a URL
                        help="verify: required (R2-T-7); anchors: needed for a basket or escrow target")
@@ -901,6 +1028,10 @@ def main(argv=None):
         if a.cmd == "verify" and len(a.bundle) != 1:
             raise Refused("verify takes one --bundle")
         a.multisend = a.multisend or multisend_call_only()
+        use_manifest(a.canary_manifest or manifest_for(a.config))  # run A12
+        if _MANIFEST["path"]:
+            print(f"canary manifest: {os.path.basename(_MANIFEST['path'])} (skipped {sorted(_MANIFEST['skipped'])}, "
+                  f"dropped {sorted(_MANIFEST['dropped'])})")
         return a.f(a)
     except (Refused, RpcError, OSError, ValueError, KeyError, TypeError) as e:
         print(f"Portal9 verify-batch REFUSED: {e}")
