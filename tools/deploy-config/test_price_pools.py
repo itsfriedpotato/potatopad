@@ -1,0 +1,171 @@
+"""price_pools.py and verify_batch.py's "price pools" kind (run A12, M 2026-10-25): the Safe batch that admits a quote
+later (runbook 6.4, WETH) or changes a quote's pools (runbook 6.5), built offline from a config and bound to the
+registry's rules; the canary manifest's skipped / dropped canaries in verify_batch. Stdlib only, offline."""
+import contextlib
+import io
+import json
+import os
+import tempfile
+import unittest
+
+import price_pools as pp
+import verify_batch as vb
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+DEPLOY = os.path.join(os.path.dirname(os.path.dirname(HERE)), "docs", "portal9", "deploy")
+PREDICTED = os.path.join(DEPLOY, "portal9-predicted-addresses.anvil.json")
+HAS_BUILD = os.path.isdir(vb.OUT) and any(n.startswith("ArgusV6") for n in os.listdir(vb.OUT))
+
+
+def cfg():
+    with open(os.path.join(DEPLOY, "portal9-deploy-config.json")) as f:
+        c = json.load(f)
+    with open(os.path.join(DEPLOY, "portal9-deploy-config.anvil.json")) as f:
+        c["addresses"] = json.load(f)["addresses"]
+    c["addresses"]["safe"] = "0x" + "5a" * 20
+    c["quotes"]["WETH"]["admitAtDeploy"] = False  # run A12's committed state, pinned here whatever the file says
+    return c
+
+
+class Rules(unittest.TestCase):
+    def two(self):
+        return [{"venue": "AERO_LITE_TWAP", "twapWindow": 600, "minLiquidity": "5", "pool": "0x" + "0a" * 20},
+                {"venue": "UNI_V3_TWAP", "twapWindow": 960, "minLiquidity": "7", "pool": "0x" + "0b" * 20}]
+
+    def test_the_registrys_rules(self):
+        P = self.two()
+        v4 = {"venue": "UNI_V4_SPOT", "twapWindow": 0, "minLiquidity": "1", "pool": "0x" + "00" * 20, "poolId": "0x" + "1" * 64}
+        self.assertEqual(vb.pool_rule_problems(P, 25), [])
+        self.assertEqual(vb.pool_rule_problems([P[0]], 0), [])
+        self.assertEqual(vb.pool_rule_problems([P[0], v4], 25), [])  # TWAP + v4: allowed (R-QR-3)
+        self.assertIn("not 1 to 3", vb.pool_rule_problems([], 0)[0])
+        self.assertIn("not 1 to 3", vb.pool_rule_problems(P + P, 25)[0])
+        self.assertIn("PrimaryMustBeTwap", vb.pool_rule_problems([v4, P[0]], 25)[0])
+        self.assertIn("TooManyCurrentPricePools", vb.pool_rule_problems([P[0], v4, dict(v4, poolId="0x" + "2" * 64)], 25)[0])
+        self.assertIn("v4 pool next to two TWAPs", vb.pool_rule_problems(P + [v4], 25)[0])
+        self.assertIn("under 600 s", vb.pool_rule_problems([dict(P[0], twapWindow=599)], 0)[0])
+        self.assertIn("not > 0", vb.pool_rule_problems([dict(P[0], minLiquidity="0")], 0)[0])
+        self.assertIn("DuplicatePool", vb.pool_rule_problems([P[0], dict(P[0])], 25)[0])
+        self.assertIn("BadMaxDeviation", vb.pool_rule_problems([P[0]], 25)[0])
+        self.assertIn("BadMaxDeviation", vb.pool_rule_problems(P, 0)[0])
+        self.assertIn("BadMaxDeviation", vb.pool_rule_problems(P, 10_001)[0])
+
+    def test_the_committed_routes_pass_the_rules(self):
+        c = cfg()
+        for name, q in c["quotes"].items():
+            if q["isUsd"]:
+                continue
+            self.assertEqual(vb.pool_rule_problems(q["pricePools"], q["maxDeviationBps"]), [], name)
+
+    def test_check_refuses_the_wrong_admission_state_and_bad_pools(self):
+        c = cfg()
+        self.assertFalse(c["quotes"]["WETH"]["admitAtDeploy"])
+        pp.check(c, "WETH", admit=True)  # 6.4: admitted later
+        pp.check(c, "EURC", admit=False)  # 6.5: pools of an admitted quote
+        with self.assertRaisesRegex(vb.Refused, "pass --admit"):
+            pp.check(c, "WETH", admit=False)
+        with self.assertRaisesRegex(vb.Refused, "bundle 1 admitted it"):
+            pp.check(c, "EURC", admit=True)
+        with self.assertRaisesRegex(vb.Refused, "USD quote"):
+            pp.check(c, "USDC", admit=False)
+        with self.assertRaisesRegex(vb.Refused, "no quote"):
+            pp.check(c, "GOLD", admit=False)
+        c["quotes"]["EURC"]["maxDeviationBps"] = 20_000  # above 10,000 (two pools), or non-zero (one pool): either way refused
+        with self.assertRaisesRegex(vb.Refused, "BadMaxDeviation"):
+            pp.check(c, "EURC", admit=False)
+
+    def test_batch_kind_names_the_two_procedures(self):
+        self.assertEqual(vb.batch_kind({"meta": {"name": "Portal 9 price pools WETH (runbook 6.4)"}}), ("pricepools-admit", "WETH"))
+        self.assertEqual(vb.batch_kind({"meta": {"name": "Portal 9 price pools EURC (runbook 6.5)"}}), ("pricepools", "EURC"))
+        with self.assertRaises(vb.Refused):
+            vb.batch_kind({"meta": {"name": "Portal 9 price pools EURC (runbook 6.6)"}})
+
+
+class Manifest(unittest.TestCase):
+    def test_manifest_for_follows_the_config_variant(self):
+        self.assertEqual(os.path.basename(vb.manifest_for("/d/portal9-deploy-config.json")), "portal9-canary-manifest.json")
+        self.assertEqual(os.path.basename(vb.manifest_for("/d/portal9-deploy-config.anvil.json")), "portal9-canary-manifest.anvil.json")
+        self.assertIsNone(vb.manifest_for("/d/other.json"))
+
+    def test_load_manifest_and_use_manifest(self):
+        d = tempfile.mkdtemp()
+        p = os.path.join(d, "portal9-canary-manifest.json")
+        with open(p, "w") as f:
+            json.dump({"skipped": [{"name": "WETH"}], "dropped": [{"name": "GBPA"}]}, f)
+        self.assertEqual(vb.load_manifest(p), ({"WETH"}, {"GBPA"}))
+        self.assertEqual(vb.load_manifest(os.path.join(d, "none.json")), (set(), set()))
+        with open(p, "w") as f:
+            json.dump({"skipped": "x"}, f)
+        with self.assertRaises(vb.Refused):
+            vb.load_manifest(p)
+        try:
+            vb.use_manifest(os.path.join(d, "none.json"))
+            self.assertEqual(vb._MANIFEST["path"], None)
+        finally:
+            vb.use_manifest(None)
+
+    def test_a_skipped_or_dropped_canary_batch_is_refused(self):
+        d = tempfile.mkdtemp()
+        p = os.path.join(d, "portal9-canary-manifest.json")
+        with open(p, "w") as f:
+            json.dump({"skipped": [{"name": "XAUM"}], "dropped": []}, f)
+        try:
+            vb.use_manifest(p)
+            with self.assertRaisesRegex(vb.Refused, "XAUM is skipped"):
+                vb.check_arguments({"meta": {"name": "Portal 9 canary XAUM (10 step 6)"}, "transactions": []}, cfg(), {}, {}, rpc=None)
+        finally:
+            vb.use_manifest(None)
+
+
+@unittest.skipUnless(HAS_BUILD, "no build in contracts-portal9/out (forge build script)")
+class Bundle(unittest.TestCase):
+    def test_bundle_builds_the_admission_and_verify_batch_rederives_it(self):
+        c = cfg()
+        with open(PREDICTED) as f:
+            pred = json.load(f)
+        batch, notes = pp.build(c, pred, "WETH", True, PREDICTED)
+        self.assertEqual(len(batch["transactions"]), 2)
+        self.assertEqual(batch["meta"]["name"], "Portal 9 price pools WETH (runbook 6.4)")
+        self.assertTrue(all(t["to"] == pred["line"]["QuoteRegistry"] for t in batch["transactions"]))
+        self.assertEqual(batch["transactions"][0]["data"][:10], vb.selector("admitQuote(address,uint8,bool,uint256,uint8)"))
+        self.assertEqual(batch["transactions"][1]["data"][:10], vb.selector(vb.PPS_SIG))
+        self.assertEqual(batch["meta"]["checksum"], pp.deploy_tool().tx_builder_checksum(batch))
+        idx = vb.abi_index()
+        self.assertEqual(vb.check_arguments(batch, c, pred, idx), "pricepools-admit")
+        lines, tx = vb.check_batch(batch, c, idx, vb.names(c, pred), vb.multisend_call_only())
+        self.assertEqual(len(lines), 2)
+        # a changed pool, band or admission argument is refused
+        bad = json.loads(json.dumps(batch))
+        bad["transactions"] = bad["transactions"][1:]
+        with self.assertRaises(vb.Refused):
+            vb.check_arguments(bad, c, pred, idx)
+        c2 = json.loads(json.dumps(c))
+        c2["quotes"]["WETH"]["pricePools"][0]["twapWindow"] = 660
+        with self.assertRaises(vb.Refused):
+            vb.check_arguments(batch, c2, pred, idx)
+        # 6.5: setPricePools only, EURC's two pools
+        b5, _ = pp.build(c, pred, "EURC", False, PREDICTED)
+        self.assertEqual((len(b5["transactions"]), b5["meta"]["name"]), (1, "Portal 9 price pools EURC (runbook 6.5)"))
+        self.assertEqual(vb.check_arguments(b5, c, pred, idx), "pricepools")
+
+    def test_cli_check_and_bundle(self):
+        d = tempfile.mkdtemp()
+        cp = os.path.join(d, "portal9-deploy-config.json")
+        with open(cp, "w") as f:
+            json.dump(cfg(), f)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(pp.main(["check", "--config", cp, "--quote", "WETH", "--admit"]), 0)
+            self.assertEqual(pp.main(["check", "--config", cp, "--quote", "WETH"]), 1)
+            self.assertEqual(pp.main(["bundle", "--config", cp, "--quote", "WETH", "--admit", "--predicted", PREDICTED,
+                                      "--out", os.path.join(d, "b.json")]), 0)
+        self.assertIn("every registry rule holds", out.getvalue())
+        self.assertIn("REFUSED", out.getvalue())
+        with open(os.path.join(d, "b.json")) as f:
+            b = json.load(f)
+        self.assertEqual(len(b["transactions"]), 2)
+        self.assertTrue(os.path.exists(os.path.join(d, "b.md")))
+
+
+if __name__ == "__main__":
+    unittest.main()

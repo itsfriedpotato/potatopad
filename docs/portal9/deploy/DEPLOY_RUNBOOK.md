@@ -884,7 +884,83 @@ canary-fund batch, check again that the Safe holds each of its transfer amounts.
   `canary-trade-usdc` sends buy by buy, so its STOP line names the round and canary it stopped at.
 
 Never run 12.2, `CanaryPortal9SafeBundles` or any canary forge script outside §3's list to recover, and never
-hand-edit any other batch.
+hand-edit any other batch (the drop's rebuilt claims batch is the tool's, `canary-manifest --drop`).
+
+### 6.4 Admitting WETH after deploy (run A12, M's ruling 2026-10-25)
+
+WETH is a known, not-admitted quote at deploy (`quotes.WETH.admitAtDeploy` false, `notAdmittedReason`): run A11
+measured its only pool, the Aero Lite WETH/USDC pool `0x6F302dECb49fB30B2D2c609BDD16e04e7Dd096FC`, at 0.743x its
+committed liquidity floor at head 27,832,504, so `priceUsd(WETH)` was not ok, and no second WETH/USDC pool qualified on
+any venue (the enumeration, §6.5 step 2). **The Safe admits it later, when a re-measure shows the pool passes R-QR-4
+with at least 1.5x headroom** (`HEADROOM_FLAG`). No basket uses WETH, so nothing else waits on it. Three steps, each a
+record in the deploy session log:
+
+**1. A read-only re-measure, on a temp config** (the committed config is not touched; `measure.py --write` on it is
+never run after bundle 1, AF-110):
+
+```bash
+# Machine: the deploy Mac, the clean clone at $AUDIT, repo root, the §3 shell setup. Read-only RPC; no key.
+cp docs/portal9/deploy/portal9-deploy-config.json "$TMPDIR/weth-admit/portal9-deploy-config.json"   # mkdir -p first
+H=$(cast block-number --rpc-url arc)
+python3 tools/deploy-config/measure.py --config "$TMPDIR/weth-admit/portal9-deploy-config.json" --block "$H" --no-head \
+  --write --measurements "$TMPDIR/weth-admit/measurements.json"
+#   prints the admission table: the WETH row of the Aero Lite pool must read `eligible`, its `headrm` (headroom, the
+#   smaller of L now / floor and harmonic L / floor) >= 1.5, its `$@win` (cost to move 5% over the window) and TVL;
+#   `flags:` must hold no WETH line (no "headroom ... (< 1.5x)", no "ROUTE POOL NOT ELIGIBLE")
+python3 tools/deploy-config/remeasure.py routes --measurements "$TMPDIR/weth-admit/measurements.json"   # 0 WETH warnings
+python3 tools/deploy-config/remeasure.py diff --against docs/portal9/deploy/portal9-deploy-config.json \
+  --config "$TMPDIR/weth-admit/portal9-deploy-config.json"      # M reads the WETH lines: twapWindow, minLiquidity, minCrankRaw
+python3 tools/deploy-config/price_pools.py check --config "$TMPDIR/weth-admit/portal9-deploy-config.json" --quote WETH --admit
+```
+
+The temp config carries `quotes.WETH` re-measured at `$H` (its `twapWindow`, `minLiquidity`, `minCrankRaw`,
+`priceUsd1e18AtPin`), with `admitAtDeploy` still false: it is the **argument source** of step 2. Record `$H`, the WETH
+row of the admission table and the `diff` lines. **Stop** if the row is not eligible, its headroom is under 1.5, or a
+flag names WETH: WETH waits.
+
+**2. M decides, then one Safe batch, verified before signing** (§3.1; the batch is built offline from the temp config
+and bound to it, so a changed value is refused):
+
+```bash
+python3 tools/deploy-config/price_pools.py bundle --config "$TMPDIR/weth-admit/portal9-deploy-config.json" --quote WETH \
+  --admit --out docs/portal9/deploy/portal9-safe-bundle-price-pools-WETH.json
+#   ONE Safe transaction, 2 calls, both to the predicted QuoteRegistry (`.line.QuoteRegistry`):
+#   1. admitQuote(WETH 0x128cC466B61f542da60c70e3aA11c10e19B84EDB, TOKEN, isUsd=false, minCrankRaw=<quotes.WETH.minCrankRaw>,
+#      flags=0)                                            (R-QR-1; the arguments as bundle 1 would have sent them)
+#   2. setPricePools(WETH, [{AERO_LITE_TWAP factory 0xb89Df768…, pool 0x6F302dEC…, v4Key zero, twapWindow
+#      <quotes.WETH.pricePools[0].twapWindow>, minLiquidity <quotes.WETH.pricePools[0].minLiquidity>}], maxDeviationBps 0)
+#                                                          (R-QR-3 / R-QR-4; one pool, so band 0)
+N=$(cast call "$SAFE" "nonce()(uint256)" --rpc-url arc | cut -d' ' -f1)
+python3 tools/deploy-config/verify_batch.py anchors --config "$TMPDIR/weth-admit/portal9-deploy-config.json" \
+  --bundle docs/portal9/deploy/portal9-safe-bundle-price-pools-WETH.json --nonce "$N" --out "$TMPDIR/weth-admit/anchors.json"
+# each signer (§3.1 step 4), with the same --config: verify_batch re-derives both calls from the temp config and checks
+# the registry's rules (1-3 pools, the primary a TWAP, at most one v4, never a v4 beside two TWAPs, window >= 600 s,
+# band 0 for one pool, minLiquidity > 0), then the owners, threshold, nonce and the SafeTx hash against the sheet:
+python3 tools/deploy-config/verify_batch.py verify --config "$TMPDIR/weth-admit/portal9-deploy-config.json" \
+  --bundle docs/portal9/deploy/portal9-safe-bundle-price-pools-WETH.json --nonce "$N" --anchors <the sheet, out of band> \
+  --safe-tx <the Safe UI's proposal> --rpc-url arc
+```
+
+The batch's `meta.name` is `Portal 9 price pools WETH (runbook 6.4)`; `verify_batch` reads the kind from it. A batch
+whose config says `admitAtDeploy` true, or whose pools break a rule, is refused at both `check` and `verify`.
+
+**3. The post-execution check** (read-only; record each):
+
+```bash
+QR=$(jq -r .line.QuoteRegistry docs/portal9/deploy/portal9-predicted-addresses.json); WETH=0x128cC466B61f542da60c70e3aA11c10e19B84EDB
+cast call "$QR" "admitted(address)(bool)" "$WETH" --rpc-url arc                       # true
+cast call "$QR" "minCrankRaw(address)(uint256)" "$WETH" --rpc-url arc                 # = the temp config's quotes.WETH.minCrankRaw
+cast call "$QR" "pricePools(address)((bytes32,address,address,bytes32,uint32,uint128,bool,bool,uint8)[],uint16)" "$WETH" --rpc-url arc
+#   one entry: the Aero pool, the temp config's twapWindow and minLiquidity; band 0
+cast call "$QR" "priceUsd(address)(uint256,uint256,bool)" "$WETH" --rpc-url arc      # ok = true, a live price
+```
+
+Then a keeper pass showing WETH's pool measured (`p9:price-liquidity:WETH:<id>` inactive, the pool above its floor in
+the keeper's `/status`; run A12's report-only item names what the keeper at `0220297c` emits). `CheckPortal9` is a
+deploy-time check (its `admitAtDeploy` branch expects WETH **not** admitted) and is not re-run after this step. The
+follow-up PR records the admission: `measure.py`'s `NOT_AT_DEPLOY` keeps WETH (the deploy-time fact, the config's
+`admitAtDeploy` is history, never rewritten) and the runbook notes the date, nonce and transaction hash here.
+
 
 ## 7. Portal 1–8 treasury forwarding into the router (A4)
 

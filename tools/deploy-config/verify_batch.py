@@ -331,8 +331,14 @@ HOOK_FLAGS_MASK, HOOK_FLAGS = (1 << 14) - 1, 0x28EC  # script/HookSaltMiner.sol 
 # AF-86 item 7: a batch rebuilt by runbook §6.3 keeps its kind; its name gains " (rebuilt, runbook 6.3)" (that suffix
 # only), so it still gets every check of its kind (AF-16's live bounds included).
 REBUILT_SUFFIX = " (rebuilt, runbook 6.3)"
-NAME_RE = re.compile(r"^Portal 9 (configure \(10 step 4\)|standard baskets|canary (.+?) \(10 step 6\))"
+# Run A12: a "price pools" bundle (price_pools.py): `Portal 9 price pools <QUOTE> (runbook 6.4)` admits the quote and
+# sets its pools (the WETH admission); `(runbook 6.5)` sets the pools of an admitted quote.
+NAME_RE = re.compile(r"^Portal 9 (configure \(10 step 4\)|standard baskets|canary (.+?) \(10 step 6\)"
+                     r"|price pools (.+?) \(runbook 6\.([45])\))"
                      + f"(?:{re.escape(REBUILT_SUFFIX)})?$")
+MAX_PRICE_POOLS = 3  # ArgusV6QuoteRegistry.MAX_PRICE_POOLS (R-QR-3: 1 to 3 pools)
+TWAP_VENUES = ("UNI_V3_TWAP", "AERO_LITE_TWAP")
+MIN_TWAP_WINDOW_S = 600  # Tooling D1 I5 / DEPLOY-17 (arc_constants.MIN_TWAP_WINDOW_S)
 
 
 def canary_constants(script=CANARY_SCRIPT):
@@ -394,6 +400,8 @@ def batch_kind(batch):
         return "configure", None
     if m.group(1) == "standard baskets":
         return "baskets", None
+    if m.group(1).startswith("price pools"):
+        return ("pricepools-admit" if m.group(4) == "4" else "pricepools"), m.group(3)
     name = m.group(2)
     return ({"fund": "fund", "claims": "claims"}.get(name, "canary")), name
 
