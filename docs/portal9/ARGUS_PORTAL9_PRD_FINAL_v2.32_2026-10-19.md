@@ -1759,7 +1759,13 @@ launches in one transaction.
   | GBPA | Aero Lite `0x5e9331bf2731887556f7064cebca00ba6d0b02ae` | none |
 
   **v2.29 (PRICE-1, §0.21 item 2b):** the line has **7 price pools** (was 9): one each for WETH, EURC, ARGUS, XAUM and
-  GBPA, two for cirBTC. All seven quotes are admitted at deploy (I2, item 2a).
+  GBPA, two for cirBTC. All seven quotes are admitted at deploy (I2, item 2a). **Amended 2026-10-25 (run A12, M's
+  rulings of 2026-10-25; `audit/P9_AUDIT_FINAL_CHANGES.md` §4.16, register DR-C-107, DR-C-108): the line still has 7
+  price pools at deploy, now two for EURC (the Aero Lite pool, primary, and the Uniswap v3 fee-500 pool
+  `0x6fd5f2fb831940dcd61a98c5b3acb7d8c6f3bfc1`, band 25 bps; PRICE-1 reversed for EURC only), two for cirBTC, one each
+  for ARGUS, XAUM and GBPA; WETH's one pool is measured and configured but not set at deploy, because WETH is not
+  admitted at deploy (I2 reversed for WETH only: its pool sat at 0.743x its liquidity floor at run A11's head
+  27,832,504); the Safe admits WETH later (runbook §6.4). Six quotes at deploy, eight canaries.**
 
   **Admission is the Safe's decision.** The team's one measure is the liquidity in the price pool, with a bar of
   $30,000–$50,000. **v2.29 (I2):** this is the **only** admission test; the $10k window test and the trade-count test

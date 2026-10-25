@@ -83,7 +83,7 @@ Counted from this file's entry headings (`grep -c '^#### DR-'` per area) and led
 | **total** | **256** | **161** |
 
 Plus 22 contract confirmation ledger rows (L-C-01…L-C-22), each grouping one or more confirmed answers.
-By who decided (the index's Who column, after run A5c, session (am-2), 2026-10-19): M 196, B 22, M / B 13, M✓B 21, OPEN 1, P 2, M✓B / M 1 (1 new, M: DR-C-106). After run A5, session (am), 2026-10-19: M 195, B 22, M / B 13, M✓B 21, OPEN 1, P 2, M✓B / M 1 (7 new, M: DR-C-101…DR-C-105, DR-D-48, DR-OPS-41, audit round 3's rulings). After run A2, session (al-2), 2026-10-17: M 188, B 22, M / B 13, M✓B 21,
+By who decided (the index's Who column, after run A12, session (am-9), 2026-10-25): M 198, B 22, M / B 13, M✓B 21, OPEN 1, P 2, M✓B / M 1 (2 new, M: DR-C-107, DR-C-108). After run A5c, session (am-2), 2026-10-19: M 196, B 22, M / B 13, M✓B 21, OPEN 1, P 2, M✓B / M 1 (1 new, M: DR-C-106). After run A5, session (am), 2026-10-19: M 195, B 22, M / B 13, M✓B 21, OPEN 1, P 2, M✓B / M 1 (7 new, M: DR-C-101…DR-C-105, DR-D-48, DR-OPS-41, audit round 3's rulings). After run A2, session (al-2), 2026-10-17: M 188, B 22, M / B 13, M✓B 21,
 OPEN 1, P 2, M✓B / M 1 (5 new: DR-D-47 and DR-OPS-40, M; DR-K-21 and DR-K-22, M / B: M's rulings with the dev team's
 follow-ups; DR-K-23, B: the dev team's dispositions, M informed). After the P9 audit final changes, session (al), 2026-10-16: M 186, B 21,
 M / B 11, M✓B 21, OPEN 1, P 2, M✓B / M 1 (22 new: 6 M, the rulings; 16 M✓B, the dev team's decisions M confirmed
@@ -756,6 +756,10 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
   risk, in spec v2.31 §15:** EURC's pool sits at 1.32× its liquidity floor; moving ARGUS's pool 5% costs about $3,289 at
   the floor; a manipulated TWAP sets start caps and bond levels for every launch on that quote, and nothing on chain
   catches it. The off-chain guard is DR-K-20 (AF-29). The Safe can restore a two-pool route (`setPricePools`).
+- **Update (run A12, session (am-9), 2026-10-25; M's ruling of 2026-10-25): reversed for EURC only, DR-C-108.** EURC
+  prices from two TWAP pools (the Aero Lite pool primary, the Uniswap v3 fee-500 pool, band 25 bps); ARGUS stays
+  TWAP-only. The rule "never a v4 route next to two TWAPs" is unchanged and is now checked by `verify_batch.py` on
+  every price-pools batch (runbook §6.5).
 
 #### DR-C-61 · The non-payee creator-of-record dead end is accepted (I3)
 **M** · SPEC · ★
@@ -2924,6 +2928,8 @@ keeper fills or departs from.
 | DR-C-104 | contracts | Dust sells in second 0 can pay up to their whole gross (accepted) | M | DOC |  |
 | DR-C-105 | contracts | The Zap's amount error; the whitelist holds standard Uniswap v3 and Aero Lite pools only | M | REDEPLOY / SAFE |  |
 | DR-C-106 | contracts | `Launched` names the launcher (`address launcher`, unindexed, last); the types' comments name the launcher (AF-121, AF-122) | M | REDEPLOY | ★ |
+| DR-C-107 | contracts | WETH is not admitted at deploy (its pool at 0.743x its floor, run A11); the Safe admits it later, runbook §6.4 (I2 reversed for WETH only; AF-176, AF-177) | M | CFG / SAFE | ★ |
+| DR-C-108 | contracts | EURC prices from two TWAP pools (Aero Lite primary, Uniswap v3 fee 500), band 25 bps (PRICE-1 reversed for EURC only; AF-178) | M | CFG / SAFE | ★ |
 | DR-D-01 | deploy tooling | The deploy tooling is the only supported path (tool-first rule) | M | DOC | ★ |
 | DR-D-02 | deploy tooling | J-R2-SC accepted: forge never verifies `safeCreationTx` (superseded (u): I6, the forge gate verifies it) | M | SCRIPT | ★ |
 | DR-D-03 | deploy tooling | Canary path trusts the predicted line on a direct forge run | M | SCRIPT | ★ |

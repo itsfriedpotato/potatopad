@@ -162,9 +162,15 @@ NOT_AT_DEPLOY = {
 # R-QR-4 routes. Two-pool band: R-QR-3 "0.25% for cirBTC". Tooling D1 (PRICE-1, M's ruling 2026-10-08): EURC and ARGUS
 # are TWAP-only (one pool, band 0, as setPricePools requires for one pool); their v4 spot cross-checks (SPEC_V4_IDS) are
 # no longer routes. Runbook rule: never add a v4 route next to two TWAPs.
+# Run A12 (M's ruling 2026-10-25, reversing PRICE-1 for EURC only): EURC gets a second TWAP pool, the Uniswap v3 fee-500
+# EURC/USDC pool (UNI_V3_FACTORY.getPool(EURC, USDC, 500), read 2026-10-25; it had code and cardinality 1,000 at the pin
+# block, window ceiling 999 s), with maxDeviationBps 25. The Aero Lite pool stays primary (first). Run A11 measured the v3
+# pool at $76k TVL, passing admission, and the two pools agreeing within 9 bps over 7 days. ARGUS stays TWAP-only. The
+# rule "never a v4 route next to two TWAPs" still holds (test_arc_constants.py checks every route).
 ROUTES = {
     "WETH": {"pools": [("AERO", "0x6F302dECb49fB30B2D2c609BDD16e04e7Dd096FC")], "maxDeviationBps": 0},
-    "EURC": {"pools": [("AERO", "0xbe080aC37ad1305DFCc9521F5e6F68CFDc41B7fa")], "maxDeviationBps": 0},
+    "EURC": {"pools": [("AERO", "0xbe080aC37ad1305DFCc9521F5e6F68CFDc41B7fa"),
+                       ("V3", "0x6fd5F2fb831940DcD61A98c5B3aCB7D8C6f3bFc1")], "maxDeviationBps": 25},
     "cirBTC": {"pools": [("V3", "0x82916bee18fCEF517B26C72d7Cb5F13694E1dB41"),
                          ("AERO", "0xd945cAEe4635BcD7FB8A9fA74dC1D0c4C1472782")], "maxDeviationBps": 25},
     "ARGUS": {"pools": [("V3", "0x6A3bAcAa6493734c1Ac221EBF42CF530A96C1e02")], "maxDeviationBps": 0},

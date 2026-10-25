@@ -201,16 +201,17 @@ class Configs(unittest.TestCase):
         """L11 (pymutate I5, which survived the regeneration window's full run): no route has a v4 pool since Tooling D1
         PRICE-1, so the v4 pool-id check is dormant. With EURC's pre-PRICE-1 v4 route put back ((500, 10), whose id is
         SPEC_V4_IDS["EURC"]), the right pool passes and a wrong pool id is refused."""
+        n = len(measure.ROUTES["EURC"]["pools"])  # the route's TWAP pools (two since run A12); the v4 pool goes after them
         route = dict(measure.ROUTES["EURC"], pools=[*measure.ROUTES["EURC"]["pools"], ("V4", (500, 10))])
         with mock.patch.dict(measure.ROUTES, {"EURC": route}):
-            exp = ac.expected_pools("EURC")[1]
+            exp = ac.expected_pools("EURC")[n]
             self.assertEqual(exp["poolId"], measure.SPEC_V4_IDS["EURC"])
             c = load("portal9-deploy-config.json")
             pools = c["quotes"]["EURC"]["pricePools"]
             pool = dict(pools[0], venue=exp["kind"], factory=exp["factory"], pool=ac.ZERO, poolId=exp["poolId"],
                         v4Key=exp["v4Key"])
             pools.append(pool)
-            at = ".quotes.EURC.pricePools[1].poolId"
+            at = f".quotes.EURC.pricePools[{n}].poolId"
             self.assertEqual([x for x in ac.infra_problems(c) if at in x], [])
             self.assertFalse(any("shape" in x for x in ac.infra_problems(c)), ac.infra_problems(c))
             pool["poolId"] = "0x" + "2" * 64
@@ -226,12 +227,16 @@ class Configs(unittest.TestCase):
 
 
     def test_price1_eurc_and_argus_are_twap_only(self):
-        """Tooling D1 PRICE-1 (M, 2026-10-08): EURC and ARGUS have one TWAP pool each and band 0; no route anywhere
-        puts a v4 spot pool next to two TWAPs; the committed configs agree."""
-        for sym in ("EURC", "ARGUS"):
-            self.assertEqual([v for v, _ in measure.ROUTES[sym]["pools"]], [measure.ROUTES[sym]["pools"][0][0]])
-            self.assertIn(measure.ROUTES[sym]["pools"][0][0], ("V3", "AERO"))
-            self.assertEqual(measure.ROUTES[sym]["maxDeviationBps"], 0)
+        """Tooling D1 PRICE-1 (M, 2026-10-08): EURC and ARGUS had one TWAP pool each and band 0. Run A12 (M,
+        2026-10-25) reverses it for EURC only: EURC prices from two TWAP pools, the Aero Lite pool primary (first) and
+        the Uniswap v3 fee-500 pool 0x6fd5F2fb..., band 25 bps; ARGUS stays TWAP-only. No route anywhere puts a v4
+        spot pool next to two TWAPs; the committed configs agree. (The function keeps its indexed name.)"""
+        self.assertEqual([v for v, _ in measure.ROUTES["ARGUS"]["pools"]], ["V3"])
+        self.assertEqual(measure.ROUTES["ARGUS"]["maxDeviationBps"], 0)
+        eurc = measure.ROUTES["EURC"]
+        self.assertEqual([v for v, _ in eurc["pools"]], ["AERO", "V3"])
+        self.assertEqual(eurc["pools"][1][1], "0x6fd5F2fb831940DcD61A98c5B3aCB7D8C6f3bFc1")
+        self.assertEqual(eurc["maxDeviationBps"], 25)
         for sym, r in measure.ROUTES.items():
             venues = [v for v, _ in r["pools"]]
             self.assertFalse("V4" in venues and venues.count("V3") + venues.count("AERO") >= 2, sym)
@@ -292,7 +297,8 @@ class Configs(unittest.TestCase):
         self.assertEqual(ac.floor_problems(c), [])
         c["quotes"]["EURC"]["pricePools"].append(dict(c["quotes"]["EURC"]["pricePools"][0], venue="UNI_V4_SPOT",
                                                       twapWindow=0))
-        self.assertTrue(any(".quotes.EURC.pricePools[1].venue is 'UNI_V4_SPOT', not a TWAP" in x
+        i = len(c["quotes"]["EURC"]["pricePools"]) - 1  # 2 since run A12 (EURC on two TWAP pools)
+        self.assertTrue(any(f".quotes.EURC.pricePools[{i}].venue is 'UNI_V4_SPOT', not a TWAP" in x
                             for x in ac.floor_problems(c)))
         with open(ac.SOL_PATH) as f:
             sol = f.read()
