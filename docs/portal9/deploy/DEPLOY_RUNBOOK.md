@@ -1023,6 +1023,45 @@ deploy-time check (its `admitAtDeploy` branch expects WETH **not** admitted) and
 follow-up PR records the admission: `measure.py`'s `NOT_AT_DEPLOY` keeps WETH (the deploy-time fact, the config's
 `admitAtDeploy` is history, never rewritten) and the runbook notes the date, nonce and transaction hash here.
 
+### 6.5 Adding or replacing a price pool after deploy (run A12, M's ruling 2026-10-25)
+
+**Adding a pool always stays a Safe decision; no tool submits a transaction.** The six steps, each recorded in the
+deploy session log:
+
+1. **An alert opens it.** The keeper's `p9:price-liquidity:<quote>:<id>` (a route pool's measured liquidity under its
+   `minLiquidity`) or `p9:deeper-pool:<quote>:<id>` (a deeper pool than the route's exists on a venue), or the
+   warn-level forms the brief names for a later keeper, `p9:price-liquidity-warn` and `p9:route-thin` (not emitted by
+   the keeper at `0220297c`: run A12's report-only item). A `remeasure.py routes` warning from a freshness re-measure
+   (§3.2) opens it too.
+2. **A read-only re-measure with the factory enumeration, on a temp config.** As §6.4 step 1, for the quote `Q`, with
+   the committed config copied to `$TMPDIR/pool-<Q>/portal9-deploy-config.json` and `measure.py --config <it> --block $H
+   --no-head --write --measurements <it>.measurements.json`. The admission table prints **every** `Q`/USDC pool the
+   venues hold at `$H` (Uniswap v3 at every enabled fee tier, Aero Lite at every tick spacing, the hookless v4 pools of
+   the PoolManager's index), each with its verdict, balances, liquidity, cardinality, proposed window and floor,
+   manipulation cost and headroom, and the winner. To propose a route change, edit **the temp config's**
+   `quotes.<Q>.pricePools` and `maxDeviationBps` by hand to the proposed pools (the values from the table's rows:
+   `twapWindow`, `minLiquidity`; never the committed config), then `price_pools.py check --config <temp> --quote <Q>`
+   (the registry's rules). **Record:** `$H`, the admission table (the whole `admission.<Q>` block of the measurements
+   file), the proposed pools and the proposed band. Rules: 1 to 3 pools; the primary a TWAP; at most one v4 pool; never
+   a v4 pool next to two TWAPs; every TWAP window ≥ 600 s; band 0 for one pool, in (0, 10,000] for more (25 bps is the
+   committed two-TWAP band).
+3. **M decides** (the table, the proposal, the band; the winner is advice, never a change by itself).
+4. **The Safe `setPricePools` bundle, verified with `verify_batch.py`:** `python3 tools/deploy-config/price_pools.py
+   bundle --config <temp> --quote <Q> --out docs/portal9/deploy/portal9-safe-bundle-price-pools-<Q>.json` (ONE Safe
+   transaction, one call: `QuoteRegistry.setPricePools(<Q>, <pools>, <band>)`; `meta.name` `Portal 9 price pools <Q>
+   (runbook 6.5)`), then §3.1 with `--config <temp>` on `anchors` and every signer's `verify`: `verify_batch.py` re-derives
+   the call from the temp config and refuses unless the pools pass **the 1–3 pool rule, the primary is a TWAP, at most one
+   v4 pool, and never a v4 pool next to two TWAPs** (and the window floor, the band rule, `minLiquidity` > 0, no
+   duplicate), then the owners, threshold, nonce and SafeTx hash as for every batch. `setPricePools` clears the quote's
+   shared bond price (R-QR-7): the next crank reads the new primary pool.
+5. **The post-execution check and a keeper pass:** `cast call <QuoteRegistry> "pricePools(address)(...)" <Q>` shows
+   exactly the proposed pools and band; `priceUsd(<Q>)` is ok; then one keeper pass showing the new pool measured
+   (`p9:price-liquidity:<Q>:<new id>` evaluated, inactive) and the alert of step 1 cleared.
+6. **The same change applied to the tooling, in a follow-up PR:** `measure.py` `ROUTES[<Q>]` (and `maxDeviationBps`),
+   `python3 tools/deploy-config/arc_constants.py --write-sol` (the regenerated `script/Portal9ArcConstants.sol`), the
+   committed config re-measured **at the pin** for the record of what the tooling expects (`measure.py --head-block
+   24004120 --write`, as run A12 did; after bundle 1 the deploy no longer reads it, AF-110), `test_arc_constants.py` and
+   the runbook's §1 "Price sources". `script/` and `tools/deploy-config` are audited paths: the PR moves `$AUDIT`.
 
 ## 7. Portal 1–8 treasury forwarding into the router (A4)
 
