@@ -4,12 +4,12 @@
   "createdAt": 1790967813000,
   "meta": {
     "name": "Portal 9 canary claims (10 step 6)",
-    "description": "Portal 9 canary claims (spec v2.22 10 step 6), ONE Safe transaction of 9 calls: claimCreator on each canary launch's escrow (pays the Safe). Run after the canary buys and cranks, while launches are still paused. Per-transaction notes: the .md file beside this bundle.",
+    "description": "Portal 9 canary claims (spec v2.22 10 step 6), ONE Safe transaction of 8 calls: claimCreator on each canary launch's escrow (pays the Safe). Run after the canary buys and cranks, while launches are still paused. Per-transaction notes: the .md file beside this bundle.",
     "txBuilderVersion": "1.16.5",
     "createdFromSafeAddress": "0xA9BF19e95cD5a03ab4E7D8aa0b7f4F7e357395c5",
     "createdFromOwnerAddress": "",
     "portal9PredictedSha256": "7b62a9ab6b5911b7afd1f5abcc1abe3fe8cc1028c45082ed086f4039ec8a3943",
-    "checksum": "0x8c2d210795e2efdd19adde2797f532b2bc4f8fd640f1bb06c85377ca29e03885"
+    "checksum": "0xcc832a47646440830c2a66cee4f8fdbb7b17ddf4e4dd98a55d05416d7c8c804f"
   },
   "transactions": [
     {
@@ -29,11 +29,6 @@
     },
     {
       "to": "0xAFDf87E3702746E3A5c63B0B2Fe18d622c281258",
-      "value": "0",
-      "data": "0x232adc65"
-    },
-    {
-      "to": "0xFC7dA6ED274182154D47B12BD13cf5eaeeb4B8A1",
       "value": "0",
       "data": "0x232adc65"
     },

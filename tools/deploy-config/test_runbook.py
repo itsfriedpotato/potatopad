@@ -67,7 +67,7 @@ class NoUrlInAnyCommand(unittest.TestCase):
 
 # The EURC dev-lock canary's opening buy in the committed rehearsal batch (`openingBuyQuote`; run A6 regenerated the
 # .anvil set at 45f3f996's build, 2026-10-19; it was 44,435,065 before).
-EURC_OPENING = 44426180
+EURC_OPENING = 44421737
 
 
 class CanaryRebuild(unittest.TestCase):

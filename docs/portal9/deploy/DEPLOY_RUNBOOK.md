@@ -1179,6 +1179,40 @@ no quote is admitted) until 12.11; abandoning means "do not continue", not "undo
 
 ## 9. Dry-run evidence (2026-10-06, local anvil fork; (g) added below; the V5 line rehearsed 2026-10-12, below; audit round 2's gates rehearsed 2026-10-13; R2-C-2's reserve 204,000 rehearsed 2026-10-13; the final keeper rehearsed 2026-10-14, first below)
 
+### (A12) Six quotes, eight canaries, EURC on two pools: the `.anvil` set regenerated (2026-10-25 UTC, run A12, session (am-9))
+
+`tools/portal9-rehearsal --fresh all` on a fresh anvil 1.7.1 fork of Arc at 23,926,200 (`127.0.0.1:8571`; `ARC_RPC_URL`
+the official host, on anvil's own argv), `REHEARSAL_KEEPER_ROOT` a clean worktree of the keeper at **`0220297c`** (run
+B10; made with `git worktree add`, removed after), Node 24.21.0, `FOUNDRY_SKIP` every `test/` directory but
+`test/rehearsal`; 23:28–23:32 UTC, 3 min 57 s wall; every step passed in one attempt. The regenerated `.anvil` set is
+committed: the configs (re-measured at the pin with the fixed head 24,004,120: EURC on two pools, WETH not admitted),
+bundles 1–2, **eight** canary bundles and sidecars (the WETH files removed), the fund and claims bundles, **the canary
+manifest** `portal9-canary-manifest.anvil.json`, the two anchor sheets (regenerated with `verify_batch.py anchors` against
+the fork after the run, with the rehearsal Safe and its owners in a temp copy of the config: bundles 1–2 at nonces 0–1,
+the eight canaries, the fund and the claims at nonces 3–12, every argument re-derived or bounded, AF-16's live values
+printed), the keeper report and this log's section. The predicted file is byte-identical (`src/` unchanged).
+
+| Step | Result |
+|---|---|
+| Predictions and bundles 1–2 | `portal9-predicted-addresses.anvil.json` equals the recomputed predictions (17 line contracts, the Portal `0xedB5e898…3574`); bundle 1 **29 calls** (6 `admitQuote`, 5 `setPricePools`, EURC's with two pools), bundle 2 6 |
+| Stage A / pre-wire / stage B | 17 transactions, **38,232,544 gas** / 36 checks, 0 mismatches / 9 transactions, **5,386,836 gas** (as (A6), (A6b): the bytecode is unchanged) |
+| Bundle 1 / bundle 2 / signer set | Safe nonces 1 / 2 / 3: **2,338,555** gas (29 calls; (A6): 2,524,016 for 31) / 2,966,329 / 238,241 |
+| Checker (step 10) | `CheckPortal9`: **256 checks, 0 mismatches** (264 with nine canaries: WETH's admission rows gone, EURC's second pool added) |
+| 12.2 | `bundle --rpc-url --safe-nonce 3`: 10 canary files (8 launches, fund, claims) and **the manifest: 8 canaries (6 quotes + 2 baskets), 0 skipped; nonce() after the canaries 11, after the fund 12, after the claims 13, after the unpause 14**; built at block 23,926,252 |
+| 12.3 | 8 canary Safe transactions, Safe tx nonces **3–10** (`nonce()` 4…11), **11.21–11.84M gas**; before and after each `launchesPaused` true, a trader `launch` reverts `LaunchesPaused`, every allowance to the Portal 0; `PORTAL9_CANARY_DEVLOCK EURC 0xc89428a0…bc52 1 9417192158183172683371295 0 1791054460` (the EURC canary token and vault lock id are (A6)'s; the amount follows EURC's two-pool price) |
+| 12.4 | the fund bundle at nonce **11** (`nonce()` 12), **6 transfers** (USDC, EURC, cirBTC, XAUM, ARGUS, GBPA), 327,237 gas; the trader received exactly the batch's amounts |
+| 12.5 | 8 rounds × **30** transactions (8 canaries; 33 with nine), all status 1 (3.95M, 3.55M, then 2.92M gas a round) |
+| REHEARSAL-ONLY: the audit's two attacks | as (A6): a stranger's 1-wei WETH lock for itself and its lock of 1 raw unit of the EURC canary token for the Safe (`lockCount` 3, `lockCountOf(Safe)` 2); `PORTAL9_CANARY_OTHER_LOCKS EURC 1` |
+| 12.6 | `PORTAL9_CANARY_CONVERGED 8/8` after 100 mined blocks (block 23,926,643) |
+| 12.7 | the keeper's driver at **`0220297c`**: **`expectedLaunches` 8 (from the config's admitted quotes and baskets) = 8 discovered = the manifest's `counts.canaries`**; 30 passes, 0 refusals, **71 sends, all included and proved** (`crankBuy` 8, `crankLiquidity` 8, `pushTreasury` 8, `claimDividendsFor` 9, `claimCreatorLeg` 8, `redeem` 8, `distribute` 8, `withdraw` 14; 80 with nine canaries) |
+| 12.8–12.9 | the claims bundle at nonce **12** (`nonce()` 13; 844,020 gas; nothing left: the keeper's `claimCreatorLeg` paid first, the Safe's USDC 1,169,565,004 before and after); dry-runs 8 / 8 |
+| 12.11 | the unpause at nonce **13**: `launchesPaused` false, Safe `nonce()` **14** (the manifest's `unpause.nonceAfter`) |
+| Totals | **14 Safe executions** (bundles 1–2, the signer set, 8 canaries, the fund, the claims, the unpause); the trader's 240 buys and the keeper's 71 sends all status 1 |
+
+Not run here: the event scans and `etherscan-launch --verify` (run A6's evidence stands for the unchanged bytecode; the
+eventscan's expected launch set now follows the manifest, `test_eventscan.py` `TestCanaryManifest`). Raw log: this
+run's section of `portal9-rehearsal-log.anvil.txt` (headed `# A12 rehearsal log`).
+
 ### (A6b) AF-136's fix rehearsed: the `.anvil` set unchanged (2026-10-20 UTC, run A6b, session (am-4))
 
 The same procedure as (A6), on contracts `9e28c23e` (AF-136: the rehearsal gate's block-hash probe returns
