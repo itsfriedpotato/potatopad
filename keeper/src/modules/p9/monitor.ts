@@ -40,7 +40,20 @@ export interface MonitorPolicy {
     liquidity: LiquidityMonitor;
     /** AF-29: TWAP-versus-spot guard (monitor-file `twapGuard`); absent means no venue is configured. */
     twapGuard?: TwapGuard | undefined;
+    /**
+     * Run B11 item 1 (A11 (a)): `p9:price-liquidity-warn` is active while a route pool's measured liquidity is under
+     * `warnRatio` × its `minLiquidity` (monitor-file `warnRatio`, default PRICE_WARN_RATIO, refused unless above 1), so
+     * a draining pool is seen before it reaches the floor the registry refuses to price below.
+     */
+    warnRatio?: number | undefined;
 }
+/** Run B11 item 1: the default `warnRatio`. */
+export const PRICE_WARN_RATIO = 1.5;
+/** `warnRatio` as parts per million, for the BigInt comparison against `minLiquidity`. */
+export const warnRatioPpm = (ratio: number) => {
+    if (typeof ratio !== 'number' || !Number.isFinite(ratio) || ratio <= 1 || ratio > 100) throw Error('warnRatio must be a number above 1 (and at most 100)');
+    return BigInt(Math.round(ratio * 1_000_000));
+};
 const stringify = (v: unknown) => JSON.stringify(v, (_k, x) => typeof x === 'bigint' ? x.toString() : x);
 const num = (n: bigint) => { const x = Number(n); if (!Number.isSafeInteger(x) || x < 0) throw Error('unsafe monitor number'); return x; };
 export const poolIdentity = (p: PricePool) => `${p.reader.toLowerCase()}:${p.pool.toLowerCase()}:${p.poolId.toLowerCase()}`;
@@ -143,6 +156,7 @@ export class P9Monitor {
             throw Error('identity polling must be 1..30000ms');
         for (const age of [policy.maxTxAgeMs, policy.maxPassAgeMs]) if (!Number.isSafeInteger(age) || age <= 0) throw Error('explicit keeper age thresholds required');
         for (const value of [...Object.values(policy.identityLargeRaw), ...Object.values(policy.routerPendingRaw)]) if (value <= 0n) throw Error('positive explicit raw thresholds required');
+        warnRatioPpm(policy.warnRatio ?? PRICE_WARN_RATIO);
         this.seedLegacyEvidence();
     }
     /**
@@ -704,12 +718,17 @@ export class P9Monitor {
         if (pools.length === 0) throw Error('non-USD quote has no registered price pool');
         const measurements = new Map<string, bigint>();
         const conditions: { key: string; active: boolean; payload: Record<string, unknown> }[] = [];
+        const warnRatio = this.policy.warnRatio ?? PRICE_WARN_RATIO, warnPpm = warnRatioPpm(warnRatio);
         for (const pool of pools) {
             const id = poolIdentity(pool), measured = await this.policy.liquidity.measure(pool, block);
             if (measured < 0n || measurements.has(id)) throw Error('invalid/duplicate liquidity measurement');
             measurements.set(id, measured);
             conditions.push({ key: `p9:price-liquidity:${quote}:${id}`, active: measured < pool.minLiquidity,
                 payload: { measured: measured.toString(), minimum: pool.minLiquidity.toString() } });
+            // Run B11 item 1 (A11 (a)): the warning before the floor, beside the floor alert (both hold below the floor).
+            conditions.push({ key: `p9:price-liquidity-warn:${quote}:${id}`, active: measured * 1_000_000n < pool.minLiquidity * warnPpm,
+                payload: { measured: measured.toString(), minimum: pool.minLiquidity.toString(), warnRatio, warnBelow: (pool.minLiquidity * warnPpm / 1_000_000n).toString(),
+                    note: 'this route pool\'s liquidity is nearing the floor the registry refuses to price below: open the runbook\'s "add or replace a price pool" procedure (the Safe decides; the keeper never sends for it)' } });
         }
         const deeper = new Map<string, { liquidity: bigint; registered: bigint; active: boolean }>();
         for (const alt of await this.policy.liquidity.alternatives(quote, pools, block)) {

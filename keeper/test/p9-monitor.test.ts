@@ -146,7 +146,8 @@ test('price liquidity and verified deeper-pool alarms preserve exact source iden
     f.reader.call = async <T>() => [[pool], 0] as T;
     f.policy.liquidity.alternatives = async () => [{ id: 'alternative', liquidity: 6n, comparableTo: poolIdentity(pool) }] as never;
     await f.monitor.prices(launch.quote, 10n, 1);
-    assert.equal(f.store.db.get<{ n: number }>("SELECT count(*) n FROM alerts WHERE state='firing'")!.n, 2);
+    // Run B11 item 1: below the floor the warning (p9:price-liquidity-warn) holds beside the floor alert and the deeper pool.
+    assert.equal(f.store.db.get<{ n: number }>("SELECT count(*) n FROM alerts WHERE state='firing'")!.n, 3);
     f.store.close();
 });
 test('incomplete buy history cannot certify CTO inactivity; current canonical activity can resolve', async () => {
@@ -170,7 +171,7 @@ test('price pass is atomic on partial failure and resolves a removed alternative
     f.policy.liquidity.measure = async () => 100n;
     f.policy.liquidity.alternatives = async () => { throw Error('partial response'); };
     await assert.rejects(f.monitor.prices(launch.quote, 11n, 2), /partial/);
-    assert.equal(f.store.db.get<{n:number}>("SELECT count(*) n FROM alerts WHERE state='firing'")!.n, 2);
+    assert.equal(f.store.db.get<{n:number}>("SELECT count(*) n FROM alerts WHERE state='firing'")!.n, 3); // B11 item 1: the warning too
     f.policy.liquidity.alternatives = async () => [];
     await f.monitor.prices(launch.quote, 12n, 3);
     assert.equal(f.store.db.get<{n:number}>("SELECT count(*) n FROM alerts WHERE state='firing'")!.n, 0);

@@ -1,7 +1,7 @@
 import { isAddress, zeroAddress } from 'viem';
 import type { Address } from 'viem';
 import type { P9Module } from './module.ts';
-import { P9Monitor, poolIdentity } from './monitor.ts';
+import { P9Monitor, PRICE_WARN_RATIO, poolIdentity, warnRatioPpm } from './monitor.ts';
 import type { PricePool } from './monitor.ts';
 import { P9MonitorRunner } from './monitor-runner.ts';
 import { parseTwapGuard } from './monitor-twap-guard.ts';
@@ -41,7 +41,11 @@ export function createP9MonitorRuntime(module: P9Module, input: unknown) {
         return out;
     };
     const p = object(input, ['identityClaims', 'deploymentBlock', 'identityLargeRaw', 'routerPendingRaw',
-        'maxTxAgeMs', 'maxPassAgeMs', 'identityPollMs', 'identityHeadLookbackBlocks', 'readers', 'priceFactories', 'twapGuard']);
+        'maxTxAgeMs', 'maxPassAgeMs', 'identityPollMs', 'identityHeadLookbackBlocks', 'readers', 'priceFactories', 'twapGuard', 'warnRatio']);
+    // Run B11 item 1: `warnRatio` (default PRICE_WARN_RATIO) is a JSON number above 1; anything else is refused whole.
+    const warnRatio = p.warnRatio === undefined ? PRICE_WARN_RATIO : p.warnRatio;
+    if (typeof warnRatio !== 'number') throw Error('warnRatio must be a number above 1');
+    warnRatioPpm(warnRatio);
     // AF-29: a monitor file that watches a quote's TWAP against a second venue must set the band (no default).
     const twapGuard = parseTwapGuard(p.twapGuard);
     const readers: Record<string, LiquidityBinding> = {};
@@ -95,7 +99,7 @@ export function createP9MonitorRuntime(module: P9Module, input: unknown) {
         identityClaims: address(p.identityClaims), deploymentBlock: integer(p.deploymentBlock),
         identityLargeRaw: rawMap(p.identityLargeRaw), routerPendingRaw: rawMap(p.routerPendingRaw),
         maxTxAgeMs: number(p.maxTxAgeMs), maxPassAgeMs: number(p.maxPassAgeMs),
-        identityPollMs: number(p.identityPollMs), identityHeadLookbackBlocks: integer(p.identityHeadLookbackBlocks), liquidity, twapGuard,
+        identityPollMs: number(p.identityPollMs), identityHeadLookbackBlocks: integer(p.identityHeadLookbackBlocks), liquidity, twapGuard, warnRatio,
     });
     return { monitor, runner: new P9MonitorRunner(monitor), identityPollMs: monitor.policy.identityPollMs };
 }
