@@ -405,3 +405,78 @@ test('B11 item 3: p9:deeper-pool no longer fires on raw L alone: a v4 pool with 
     assert.equal(f.alert(key)?.state, 'firing');
     f.store.close();
 });
+
+// Item 4 (A11 (f)): every admitted quote's route is monitored, launched or not, at most every routeCheckBlocks blocks.
+import { P9MonitorRunner } from '../src/modules/p9/monitor-runner.ts';
+import { ROUTE_CHECK_BLOCKS } from '../src/modules/p9/monitor-route.ts';
+import { routeCheckBlocks } from '../src/modules/p9/monitor.ts';
+
+test('B11 item 4: a quote with no launch is still checked (route and TWAP guard), at most every routeCheckBlocks blocks; a revoked quote is left alone', async () => {
+    const f = fixture(), WETH = a(8), BASKET = a(9);
+    const admitted = event('QuoteRegistry', 'QuoteAdmitted');
+    const logs = [mkLog(admitted, { quote: USDC, kind: 0, isUsd: true, decimals: 6, symbolHash: H, minCrankRaw: 1n, flags: 0 }, a(15), 10n, 0n),
+        mkLog(admitted, { quote: QUOTE, kind: 0, isUsd: false, decimals: 6, symbolHash: H, minCrankRaw: 1n, flags: 0 }, a(15), 11n, 0n),
+        mkLog(admitted, { quote: WETH, kind: 0, isUsd: false, decimals: 18, symbolHash: H, minCrankRaw: 1n, flags: 0 }, a(15), 12n, 0n),
+        mkLog(admitted, { quote: BASKET, kind: 1, isUsd: false, decimals: 6, symbolHash: H, minCrankRaw: 1n, flags: 0 }, a(15), 13n, 0n)];
+    f.reader.rpc.request = logsBy(logs);
+    let revoked: string[] = [];
+    f.reader.call = async <T>(...[_c, _to, name, args]: Parameters<P9Reader['call']>) => ({
+        poolManager: a(30), isUsd: String(args[0]).toLowerCase() === USDC, kind: String(args[0]).toLowerCase() === BASKET ? 1 : 0, revoked: revoked.includes(String(args[0]).toLowerCase()),
+    } as Record<string, unknown>)[name] as T;
+    const priced: [string, bigint][] = [], guarded: [string, bigint][] = [];
+    f.monitor.prices = async (quote, block) => { priced.push([quote, block]); f.monitor.put(`prices:${quote}`, { block, keys: [] }, 1); };
+    f.monitor.twapGuard = async (quote, block) => { guarded.push([quote, block]); };
+    const runner = new P9MonitorRunner(f.monitor);
+    // No launch at all: the pass is still not a completed pass, but the admitted non-USD token quotes' routes were checked
+    // (not USDC, not the basket), and their TWAP guards ran.
+    await assert.rejects(runner.pass(100n, 1000), /empty P9 population/);
+    assert.deepEqual(priced, [[QUOTE, 100n], [WETH, 100n]]);
+    assert.deepEqual(guarded, [[QUOTE, 100n], [WETH, 100n]]);
+    assert.equal(f.store.db.get<{ n: number }>("SELECT count(*) n FROM alerts WHERE key LIKE 'p9:monitor-error:%' AND state='firing'")!.n, 0, 'no step failed');
+    // Cadence: 10 blocks on, nothing; ROUTE_CHECK_BLOCKS on, checked again.
+    assert.equal(ROUTE_CHECK_BLOCKS, 600);
+    priced.length = 0; guarded.length = 0;
+    await assert.rejects(runner.pass(110n, 2000), /empty/);
+    assert.deepEqual([priced, guarded], [[], []]);
+    await assert.rejects(runner.pass(700n, 3000), /empty/);
+    assert.deepEqual(priced, [[QUOTE, 700n], [WETH, 700n]]);
+    // A revoked quote is not checked (and raises nothing).
+    revoked = [WETH];
+    priced.length = 0;
+    await assert.rejects(runner.pass(1300n, 4000), /empty/);
+    assert.deepEqual(priced, [[QUOTE, 1300n]]);
+    assert.equal(f.store.db.get<{ n: number }>("SELECT count(*) n FROM alerts WHERE key LIKE 'p9:monitor-error:%' AND state='firing'")!.n, 0);
+    // The policy's cadence (a short one) is honoured.
+    const quick = new P9Monitor(f.module, { ...f.policy, routeCheckBlocks: 5 });
+    quick.prices = f.monitor.prices; quick.twapGuard = f.monitor.twapGuard;
+    priced.length = 0;
+    await assert.rejects(new P9MonitorRunner(quick).pass(1305n, 5000), /empty/);
+    assert.deepEqual(priced, [[QUOTE, 1305n]]);
+    // With a launch on the quote: the route check keeps its cadence, the TWAP guard runs every pass (as before), and the
+    // quote is not checked twice; the unlaunched quote is still checked.
+    revoked = [];
+    f.store.db.run('INSERT INTO p9_launches(portal,launch_index,token,pool_id,record,block) VALUES(?,?,?,?,?,?)', a(0x100), 0, launch.token, launch.poolId, JSON.stringify({ ...launch, positionId: '1' }), 1310);
+    priced.length = 0; guarded.length = 0;
+    const r = await runner.pass(1310n, 6000);
+    assert.equal(r.launches, 1);
+    assert.deepEqual(priced, [[WETH, 1310n]], 'the launched quote was checked at 1305: not due; WETH (last checked at 700, revoked since) is');
+    assert.deepEqual(guarded, [[QUOTE, 1310n], [WETH, 1310n]], 'the launched quote\'s guard runs every pass; the unlaunched quote\'s with its route check');
+    priced.length = 0; guarded.length = 0;
+    await runner.pass(1320n, 7000);
+    assert.deepEqual([priced, guarded], [[], [[QUOTE, 1320n]]], 'neither route is due; the launched quote\'s guard still runs');
+    priced.length = 0; guarded.length = 0;
+    await runner.pass(1910n, 8000);
+    assert.deepEqual(priced, [[QUOTE, 1910n], [WETH, 1910n]]);
+    assert.deepEqual(guarded, [[QUOTE, 1910n], [WETH, 1910n]]);
+    f.store.close();
+});
+
+test('B11 item 4: routeCheckBlocks comes from the monitor config, default 600, a whole number of blocks', () => {
+    const f = fixture();
+    assert.equal(createP9MonitorRuntime(f.module, CONFIG).monitor.policy.routeCheckBlocks, 600);
+    assert.equal(createP9MonitorRuntime(f.module, { ...CONFIG, routeCheckBlocks: 120 }).monitor.policy.routeCheckBlocks, 120);
+    for (const bad of [0, -1, 1.5, '600', null, 1_000_001]) assert.throws(() => createP9MonitorRuntime(f.module, { ...CONFIG, routeCheckBlocks: bad }), /routeCheckBlocks must be a whole number of blocks/, String(bad));
+    assert.equal(routeCheckBlocks(1), 1);
+    assert.throws(() => new P9Monitor(f.module, { ...f.policy, routeCheckBlocks: 0 }), /routeCheckBlocks/);
+    f.store.close();
+});

@@ -34,6 +34,11 @@ export const ROUTE_POOLS_TARGET = 3;
 /** The default dollar bar a candidate must pass (monitor-file `routeThinUsd`, whole dollars). */
 export const ROUTE_THIN_USD = 30_000;
 /**
+ * Run B11 item 4: a quote's route check runs at most every this many blocks (monitor-file `routeCheckBlocks`), not every
+ * pass: about 5 min at Arc's ~0.5 s blocks, ten monitor passes. A failed check is retried next pass (no block is recorded).
+ */
+export const ROUTE_CHECK_BLOCKS = 600;
+/**
  * The in-range notional of a v4 pool (A11 (d)): the USD value its in-range liquidity releases over a price move of
  * ±2 % (198 ticks each way; the position is assumed to span that range, so a narrower one is overstated, never
  * understated). A v3 or Aerodrome CL pool's measure is its TVL (both token balances, in USD).

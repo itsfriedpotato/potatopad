@@ -1,12 +1,12 @@
 import { isAddress, zeroAddress } from 'viem';
 import type { Address } from 'viem';
 import type { P9Module } from './module.ts';
-import { P9Monitor, PRICE_WARN_RATIO, routeThinUsd, warnRatioPpm } from './monitor.ts';
+import { P9Monitor, PRICE_WARN_RATIO, routeCheckBlocks, routeThinUsd, warnRatioPpm } from './monitor.ts';
 import { P9MonitorRunner } from './monitor-runner.ts';
 import { parseTwapGuard } from './monitor-twap-guard.ts';
 import { StandardLiquidityMonitor } from './monitor-liquidity.ts';
 import type { CandidateSource, LiquidityBinding } from './monitor-liquidity.ts';
-import { ROUTE_THIN_USD } from './monitor-route.ts';
+import { ROUTE_CHECK_BLOCKS, ROUTE_THIN_USD } from './monitor-route.ts';
 import type { RouteCandidateSource } from './monitor-route.ts';
 
 /** Separate from transaction params: monitoring never enables signing. Explicit
@@ -42,7 +42,7 @@ export function createP9MonitorRuntime(module: P9Module, input: unknown) {
         return out;
     };
     const p = object(input, ['identityClaims', 'deploymentBlock', 'identityLargeRaw', 'routerPendingRaw',
-        'maxTxAgeMs', 'maxPassAgeMs', 'identityPollMs', 'identityHeadLookbackBlocks', 'readers', 'priceFactories', 'twapGuard', 'warnRatio', 'routeThinUsd']);
+        'maxTxAgeMs', 'maxPassAgeMs', 'identityPollMs', 'identityHeadLookbackBlocks', 'readers', 'priceFactories', 'twapGuard', 'warnRatio', 'routeThinUsd', 'routeCheckBlocks']);
     // Run B11 item 1: `warnRatio` (default PRICE_WARN_RATIO) is a JSON number above 1; anything else is refused whole.
     const warnRatio = p.warnRatio === undefined ? PRICE_WARN_RATIO : p.warnRatio;
     if (typeof warnRatio !== 'number') throw Error('warnRatio must be a number above 1');
@@ -51,6 +51,10 @@ export function createP9MonitorRuntime(module: P9Module, input: unknown) {
     const thinUsd = p.routeThinUsd === undefined ? ROUTE_THIN_USD : p.routeThinUsd;
     if (typeof thinUsd !== 'number') throw Error('routeThinUsd must be a whole number of dollars, at least 1');
     routeThinUsd(thinUsd);
+    // Run B11 item 4: `routeCheckBlocks` (default ROUTE_CHECK_BLOCKS) is a whole number of blocks.
+    const checkBlocks = p.routeCheckBlocks === undefined ? ROUTE_CHECK_BLOCKS : p.routeCheckBlocks;
+    if (typeof checkBlocks !== 'number') throw Error('routeCheckBlocks must be a whole number of blocks from 1 to 1000000');
+    routeCheckBlocks(checkBlocks);
     // AF-29: a monitor file that watches a quote's TWAP against a second venue must set the band (no default).
     const twapGuard = parseTwapGuard(p.twapGuard);
     const readers: Record<string, LiquidityBinding> = {};
@@ -123,7 +127,7 @@ export function createP9MonitorRuntime(module: P9Module, input: unknown) {
         identityClaims: address(p.identityClaims), deploymentBlock: integer(p.deploymentBlock),
         identityLargeRaw: rawMap(p.identityLargeRaw), routerPendingRaw: rawMap(p.routerPendingRaw),
         maxTxAgeMs: number(p.maxTxAgeMs), maxPassAgeMs: number(p.maxPassAgeMs),
-        identityPollMs: number(p.identityPollMs), identityHeadLookbackBlocks: integer(p.identityHeadLookbackBlocks), liquidity, twapGuard, warnRatio, v4Managers, routeThinUsd: thinUsd,
+        identityPollMs: number(p.identityPollMs), identityHeadLookbackBlocks: integer(p.identityHeadLookbackBlocks), liquidity, twapGuard, warnRatio, v4Managers, routeThinUsd: thinUsd, routeCheckBlocks: checkBlocks,
     });
     return { monitor, runner: new P9MonitorRunner(monitor), identityPollMs: monitor.policy.identityPollMs };
 }

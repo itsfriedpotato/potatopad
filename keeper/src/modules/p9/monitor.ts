@@ -13,7 +13,7 @@ import { bucketQuote, sqrtAtTick } from './monitor-math.ts';
 import { deviationBps, spotUsd } from './monitor-twap-guard.ts';
 import type { TwapGuard } from './monitor-twap-guard.ts';
 import { admitReorgRecovery, recoverWithLimit, reorgRecoveryRefused, settleReorgAlert } from './reorg.ts';
-import { INITIALIZE, QUOTES_STREAM, ROUTE_AGREEMENT_FLOOR_BPS, ROUTE_POOLS_TARGET, ROUTE_THIN_USD, SCAN_CHUNKS_PER_PASS, V4_POOLS, dollarsE18, v4PoolsStream, wholeUsd } from './monitor-route.ts';
+import { INITIALIZE, QUOTES_STREAM, ROUTE_AGREEMENT_FLOOR_BPS, ROUTE_CHECK_BLOCKS, ROUTE_POOLS_TARGET, ROUTE_THIN_USD, SCAN_CHUNKS_PER_PASS, V4_POOLS, dollarsE18, v4PoolsStream, wholeUsd } from './monitor-route.ts';
 import type { AdmittedQuote, RouteCandidate, RouteContext, V4PoolRecord } from './monitor-route.ts';
 
 // Opened source: pinned v4-core IPoolManager.sol Swap declaration and StateLibrary slot6.
@@ -57,7 +57,14 @@ export interface MonitorPolicy {
     v4Managers?: readonly Address[] | undefined;
     /** Run B11 item 3: the dollar bar a candidate passes for `p9:route-thin` (monitor-file `routeThinUsd`, whole dollars, default ROUTE_THIN_USD). */
     routeThinUsd?: number | undefined;
+    /** Run B11 item 4: a quote's route check runs at most every this many blocks (monitor-file `routeCheckBlocks`, default ROUTE_CHECK_BLOCKS). */
+    routeCheckBlocks?: number | undefined;
 }
+/** Run B11 item 4: `routeCheckBlocks` is a positive whole number of blocks, at most 1,000,000. */
+export const routeCheckBlocks = (blocks: number) => {
+    if (typeof blocks !== 'number' || !Number.isSafeInteger(blocks) || blocks < 1 || blocks > 1_000_000) throw Error('routeCheckBlocks must be a whole number of blocks from 1 to 1000000');
+    return blocks;
+};
 /** Run B11 item 1: the default `warnRatio`. */
 export const PRICE_WARN_RATIO = 1.5;
 /** Run B11 item 3: `routeThinUsd` is a whole-dollar number, at least 1. */
@@ -174,6 +181,7 @@ export class P9Monitor {
         for (const value of [...Object.values(policy.identityLargeRaw), ...Object.values(policy.routerPendingRaw)]) if (value <= 0n) throw Error('positive explicit raw thresholds required');
         warnRatioPpm(policy.warnRatio ?? PRICE_WARN_RATIO);
         routeThinUsd(policy.routeThinUsd ?? ROUTE_THIN_USD);
+        routeCheckBlocks(policy.routeCheckBlocks ?? ROUTE_CHECK_BLOCKS);
         this.seedLegacyEvidence();
     }
     /**
