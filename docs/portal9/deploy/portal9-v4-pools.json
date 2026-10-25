@@ -1,0 +1,2617 @@
+{
+  "_comment": "Run A12: every hookless QUOTE/USDC Uniswap v4 pool initialised on Arc's PoolManager up to cursorBlock, from its Initialize logs (tools/deploy-config/measure.py scan_v4_pools). A re-run scans only from cursorBlock + 1 (never from genesis); pools initialised after the measuring block are ignored for that block. Candidates only: no route is changed by this file.",
+  "cursorBlock": 24004120,
+  "initializeLogsSeen": 241180,
+  "pools": {
+    "0x00249788c078f4e8dc7be3df48e558d8c3776a383aff1a8d8576f8e6806d5140": {
+      "id": "0x00249788c078f4e8dc7be3df48e558d8c3776a383aff1a8d8576f8e6806d5140",
+      "currency0": "0x178b01f61cbea1d2a5581fe1621be607835ec349",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 200000,
+      "tickSpacing": 2000,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21590503,
+      "quote": "XAUM"
+    },
+    "0x0024da3e71e0340d533373c34e0e818b043ddee98cf7a9f29162ecc7996740c2": {
+      "id": "0x0024da3e71e0340d533373c34e0e818b043ddee98cf7a9f29162ecc7996740c2",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 11000,
+      "tickSpacing": 110,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21355086,
+      "quote": "ARGUS"
+    },
+    "0x037e11c4285e6c2e4772545619cd302be225020ea44497ca147bcf73a31defde": {
+      "id": "0x037e11c4285e6c2e4772545619cd302be225020ea44497ca147bcf73a31defde",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 350000,
+      "tickSpacing": 100,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21067177,
+      "quote": "ARGUS"
+    },
+    "0x0393ddf6dea847ebe97b8e2195f795377ef7fcd09b1fa48e6592d6180cfde82c": {
+      "id": "0x0393ddf6dea847ebe97b8e2195f795377ef7fcd09b1fa48e6592d6180cfde82c",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 8500,
+      "tickSpacing": 85,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21321961,
+      "quote": "ARGUS"
+    },
+    "0x063a53592be6f6f3cb56b122356c1d1792060ef394840d6a81e50fd0ed62e198": {
+      "id": "0x063a53592be6f6f3cb56b122356c1d1792060ef394840d6a81e50fd0ed62e198",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 4000,
+      "tickSpacing": 40,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21520294,
+      "quote": "ARGUS"
+    },
+    "0x086130a69903e7daee423ddc80f39a066824c0319b8a7d374ac9feb8d3e2deb8": {
+      "id": "0x086130a69903e7daee423ddc80f39a066824c0319b8a7d374ac9feb8d3e2deb8",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 12200,
+      "tickSpacing": 122,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21430283,
+      "quote": "ARGUS"
+    },
+    "0x08a09cb1e651fdd85bc6213a1b5d91d03aed6c56130bc8c462d51ef01b2d3df6": {
+      "id": "0x08a09cb1e651fdd85bc6213a1b5d91d03aed6c56130bc8c462d51ef01b2d3df6",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 2540,
+      "tickSpacing": 25,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 22269234,
+      "quote": "ARGUS"
+    },
+    "0x09c1dbb69b126faf6d8bf050bf95003ea50a7b931190e4f8ad7842b8367961b7": {
+      "id": "0x09c1dbb69b126faf6d8bf050bf95003ea50a7b931190e4f8ad7842b8367961b7",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 800000,
+      "tickSpacing": 8000,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21086957,
+      "quote": "EURC"
+    },
+    "0x0a143f6bdcafe96f13c34695044462d26523898bf5b79f29dc963e738502f84e": {
+      "id": "0x0a143f6bdcafe96f13c34695044462d26523898bf5b79f29dc963e738502f84e",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 5420,
+      "tickSpacing": 54,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21190461,
+      "quote": "ARGUS"
+    },
+    "0x0beb37c6e9e90c89a2d05cb9e6122790d45d53401d74555a25e7aba47df1aafe": {
+      "id": "0x0beb37c6e9e90c89a2d05cb9e6122790d45d53401d74555a25e7aba47df1aafe",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 9900,
+      "tickSpacing": 99,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21122918,
+      "quote": "ARGUS"
+    },
+    "0x0cf40b915fe3ef8373cf27feec37959a2bacbc8ddf1cb744a6f23b4174b96d07": {
+      "id": "0x0cf40b915fe3ef8373cf27feec37959a2bacbc8ddf1cb744a6f23b4174b96d07",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 700000,
+      "tickSpacing": 7000,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21105394,
+      "quote": "ARGUS"
+    },
+    "0x0d6eb615dbda455590d7b05c997672fb62e4e7b60cc789c95c5ab8a8511284ce": {
+      "id": "0x0d6eb615dbda455590d7b05c997672fb62e4e7b60cc789c95c5ab8a8511284ce",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 790000,
+      "tickSpacing": 7900,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21119965,
+      "quote": "EURC"
+    },
+    "0x0dc6799925405002d946f93d70c36f3400345a6e07e5633ad6b29cc31fa0011c": {
+      "id": "0x0dc6799925405002d946f93d70c36f3400345a6e07e5633ad6b29cc31fa0011c",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 200000,
+      "tickSpacing": 2000,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 23052894,
+      "quote": "ARGUS"
+    },
+    "0x0e3778957c57c367e7ea5513122d3e300a1ee635166e22d07c284b01dcea1f95": {
+      "id": "0x0e3778957c57c367e7ea5513122d3e300a1ee635166e22d07c284b01dcea1f95",
+      "currency0": "0x128cc466b61f542da60c70e3aa11c10e19b84edb",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 2500,
+      "tickSpacing": 25,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21195319,
+      "quote": "WETH"
+    },
+    "0x104607c9ef4a967314ad719bf32592c37f13a2bfe1fa06e35585ef56fddad5b2": {
+      "id": "0x104607c9ef4a967314ad719bf32592c37f13a2bfe1fa06e35585ef56fddad5b2",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 300000,
+      "tickSpacing": 3000,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 23439333,
+      "quote": "ARGUS"
+    },
+    "0x12d64f5f98bb9727db49469571e84e00a7bf68f81f823ce5850e3e20888bb1fc": {
+      "id": "0x12d64f5f98bb9727db49469571e84e00a7bf68f81f823ce5850e3e20888bb1fc",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 10002,
+      "tickSpacing": 100,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21093182,
+      "quote": "ARGUS"
+    },
+    "0x15a356e20f32fe3707a5080e2106349148cc14ad2de59e4af961f1021737b86d": {
+      "id": "0x15a356e20f32fe3707a5080e2106349148cc14ad2de59e4af961f1021737b86d",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 190,
+      "tickSpacing": 2,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21206406,
+      "quote": "EURC"
+    },
+    "0x15b616a8f3125dc7ef47e6440c21bcf6d6918cab14b8e7c01d7ce577dcb6a77d": {
+      "id": "0x15b616a8f3125dc7ef47e6440c21bcf6d6918cab14b8e7c01d7ce577dcb6a77d",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 43000,
+      "tickSpacing": 430,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21090709,
+      "quote": "ARGUS"
+    },
+    "0x16ca54fb29a172344e516ad3dba6073e9fbf8b1af9030ef6a36d9818e0e49281": {
+      "id": "0x16ca54fb29a172344e516ad3dba6073e9fbf8b1af9030ef6a36d9818e0e49281",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 18400,
+      "tickSpacing": 184,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 22459944,
+      "quote": "EURC"
+    },
+    "0x17f26952857081b16d4e44217c953b14a234ca1d89bc44313cb824950dbc848f": {
+      "id": "0x17f26952857081b16d4e44217c953b14a234ca1d89bc44313cb824950dbc848f",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 13500,
+      "tickSpacing": 135,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 22896122,
+      "quote": "ARGUS"
+    },
+    "0x19dd01e0198ac66bcbe561bd70f3164263ef831d9da524b9adaa5606b05f3bfa": {
+      "id": "0x19dd01e0198ac66bcbe561bd70f3164263ef831d9da524b9adaa5606b05f3bfa",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 5000,
+      "tickSpacing": 50,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21155767,
+      "quote": "EURC"
+    },
+    "0x1a74f375d23c9bac2f5a85b9957502202841ce75c8744b59f704d2be791fdcc3": {
+      "id": "0x1a74f375d23c9bac2f5a85b9957502202841ce75c8744b59f704d2be791fdcc3",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 8000,
+      "tickSpacing": 80,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21096372,
+      "quote": "ARGUS"
+    },
+    "0x1ca424f36ff388879b05b74c5ef6128a1214e9128f5e4107da8c1f5fe39ebdf6": {
+      "id": "0x1ca424f36ff388879b05b74c5ef6128a1214e9128f5e4107da8c1f5fe39ebdf6",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 8630,
+      "tickSpacing": 86,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21285189,
+      "quote": "ARGUS"
+    },
+    "0x1d17d032156c75a672e5fade5062fb31d90931ddb0bd0afcf4613f7062f3fba2": {
+      "id": "0x1d17d032156c75a672e5fade5062fb31d90931ddb0bd0afcf4613f7062f3fba2",
+      "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 879900,
+      "tickSpacing": 8799,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21981330,
+      "quote": "cirBTC"
+    },
+    "0x1de5e5cf327fc68e20fe3faabc7f92c1b3762314f139161988922787aa3ec9ab": {
+      "id": "0x1de5e5cf327fc68e20fe3faabc7f92c1b3762314f139161988922787aa3ec9ab",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 300,
+      "tickSpacing": 3,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21168836,
+      "quote": "EURC"
+    },
+    "0x1e64abb9b614a2e19884593907941eab40444f0fbcec29476c7b004fa0a12f7c": {
+      "id": "0x1e64abb9b614a2e19884593907941eab40444f0fbcec29476c7b004fa0a12f7c",
+      "currency0": "0x178b01f61cbea1d2a5581fe1621be607835ec349",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 110000,
+      "tickSpacing": 1100,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21234940,
+      "quote": "XAUM"
+    },
+    "0x1e725af60f0132a64c2d3b171b2eb495288f969bea0672dadc9d4761a6e39674": {
+      "id": "0x1e725af60f0132a64c2d3b171b2eb495288f969bea0672dadc9d4761a6e39674",
+      "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 11290,
+      "tickSpacing": 113,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 22214336,
+      "quote": "cirBTC"
+    },
+    "0x1f6b6849fc4848832ca6fe3360b32227e5c12e79229e927db8db3f7333a82a0d": {
+      "id": "0x1f6b6849fc4848832ca6fe3360b32227e5c12e79229e927db8db3f7333a82a0d",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 880000,
+      "tickSpacing": 8800,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21152452,
+      "quote": "ARGUS"
+    },
+    "0x1fb8e0d094fdf20c7c0f257f2ec3da53ee009e22cae724a8f4207b075bdf8344": {
+      "id": "0x1fb8e0d094fdf20c7c0f257f2ec3da53ee009e22cae724a8f4207b075bdf8344",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 38655,
+      "tickSpacing": 387,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21189476,
+      "quote": "ARGUS"
+    },
+    "0x1fce29812ee9f92a6c91ee668d12ca2d0a6c360961628e8550170dbf6a3b9191": {
+      "id": "0x1fce29812ee9f92a6c91ee668d12ca2d0a6c360961628e8550170dbf6a3b9191",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 33000,
+      "tickSpacing": 330,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21092435,
+      "quote": "ARGUS"
+    },
+    "0x222b450ea61607da2cffe0a84abf1e05ca5cca0e7885103feab2783bdd61f9e2": {
+      "id": "0x222b450ea61607da2cffe0a84abf1e05ca5cca0e7885103feab2783bdd61f9e2",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 10500,
+      "tickSpacing": 105,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21086414,
+      "quote": "ARGUS"
+    },
+    "0x2299f106ac13105f5e4ba1e364e07fc2f0fbf84d823d83195827cfa98da0257d": {
+      "id": "0x2299f106ac13105f5e4ba1e364e07fc2f0fbf84d823d83195827cfa98da0257d",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 13,
+      "tickSpacing": 1,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21679497,
+      "quote": "EURC"
+    },
+    "0x23073eb99b345891725f99808ec3980c16a3a16afee02d13b23d143f4f6ac4d9": {
+      "id": "0x23073eb99b345891725f99808ec3980c16a3a16afee02d13b23d143f4f6ac4d9",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 6550,
+      "tickSpacing": 66,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21104332,
+      "quote": "ARGUS"
+    },
+    "0x24964bb498986d00a66d8159b6caed5bd2dd9e569667f25d112035dc5bff2d53": {
+      "id": "0x24964bb498986d00a66d8159b6caed5bd2dd9e569667f25d112035dc5bff2d53",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 5000,
+      "tickSpacing": 50,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 22849391,
+      "quote": "ARGUS"
+    },
+    "0x24c23930fde8b06a1f76b7214f7b29022369dd63b9496fa4d40134ab85f1da66": {
+      "id": "0x24c23930fde8b06a1f76b7214f7b29022369dd63b9496fa4d40134ab85f1da66",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 2000,
+      "tickSpacing": 20,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21119735,
+      "quote": "EURC"
+    },
+    "0x2524c1f36fea3ebde50686b5ab8d888831779eae7439db5fd837fcbf59f05dee": {
+      "id": "0x2524c1f36fea3ebde50686b5ab8d888831779eae7439db5fd837fcbf59f05dee",
+      "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 75,
+      "tickSpacing": 1,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21089929,
+      "quote": "cirBTC"
+    },
+    "0x25479996a48145b0779a1af3c27c200f464216c4beb78eb0549e7a535ac2ce9d": {
+      "id": "0x25479996a48145b0779a1af3c27c200f464216c4beb78eb0549e7a535ac2ce9d",
+      "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 4890,
+      "tickSpacing": 49,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 22192407,
+      "quote": "cirBTC"
+    },
+    "0x26a00fd68aa91b8864489ec272e1b9e0cd5fd1a275c7dc1f43b5035a4a35d30d": {
+      "id": "0x26a00fd68aa91b8864489ec272e1b9e0cd5fd1a275c7dc1f43b5035a4a35d30d",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 770000,
+      "tickSpacing": 7700,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21120157,
+      "quote": "EURC"
+    },
+    "0x2743e64aecde457ee5a386b5d9f89ae84f27e1f656364b150d1c380ac0efce40": {
+      "id": "0x2743e64aecde457ee5a386b5d9f89ae84f27e1f656364b150d1c380ac0efce40",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 888880,
+      "tickSpacing": 8889,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21167220,
+      "quote": "ARGUS"
+    },
+    "0x277ee17ce1b8d104c7199bc4352a9b58467a585c8ae1b1bd735af7fce16b1a8d": {
+      "id": "0x277ee17ce1b8d104c7199bc4352a9b58467a585c8ae1b1bd735af7fce16b1a8d",
+      "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 2500,
+      "tickSpacing": 25,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21081907,
+      "quote": "cirBTC"
+    },
+    "0x27af1f58cba04bca6b7a378b6cc1e34674a6e3374a4cd9b7c133c87ee5e80a0e": {
+      "id": "0x27af1f58cba04bca6b7a378b6cc1e34674a6e3374a4cd9b7c133c87ee5e80a0e",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 35000,
+      "tickSpacing": 350,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21119468,
+      "quote": "ARGUS"
+    },
+    "0x27e8e7403c4d2d31f48f30760cb3f3a30c415bcda181d8fbb702a959bc79c775": {
+      "id": "0x27e8e7403c4d2d31f48f30760cb3f3a30c415bcda181d8fbb702a959bc79c775",
+      "currency0": "0x128cc466b61f542da60c70e3aa11c10e19b84edb",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 50000,
+      "tickSpacing": 500,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21086806,
+      "quote": "WETH"
+    },
+    "0x283f1300b7376e57c2cb8f0013ee9dae9dca8ea8a7e3f855bc492f948c7271b2": {
+      "id": "0x283f1300b7376e57c2cb8f0013ee9dae9dca8ea8a7e3f855bc492f948c7271b2",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 9330,
+      "tickSpacing": 93,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21284277,
+      "quote": "ARGUS"
+    },
+    "0x2a0a665b9848811023514ae527d23880e1a9e66fcf8f9055f472d3f6fce4fb74": {
+      "id": "0x2a0a665b9848811023514ae527d23880e1a9e66fcf8f9055f472d3f6fce4fb74",
+      "currency0": "0x178b01f61cbea1d2a5581fe1621be607835ec349",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 19000,
+      "tickSpacing": 190,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21680344,
+      "quote": "XAUM"
+    },
+    "0x2a5be17cc123330cf22c6def5572a59ae423f7ebd9d2df7ce455f7055829d104": {
+      "id": "0x2a5be17cc123330cf22c6def5572a59ae423f7ebd9d2df7ce455f7055829d104",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 8870,
+      "tickSpacing": 89,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21100670,
+      "quote": "ARGUS"
+    },
+    "0x2b9cda87ca346662e7d1ec3468404303d4d2739f6f80954b66383e6acc0faab4": {
+      "id": "0x2b9cda87ca346662e7d1ec3468404303d4d2739f6f80954b66383e6acc0faab4",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 740000,
+      "tickSpacing": 7400,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21151790,
+      "quote": "ARGUS"
+    },
+    "0x2c8ed22f73cc6a1167c53f1a08d6c871288f225a1c53ba925dc5652ce8e09ece": {
+      "id": "0x2c8ed22f73cc6a1167c53f1a08d6c871288f225a1c53ba925dc5652ce8e09ece",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbbe6aab0ed76e90aea0d1cd978ec231c8adcdf8b",
+      "fee": 900000,
+      "tickSpacing": 9000,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21170531,
+      "quote": "GBPA"
+    },
+    "0x2ef26e0a6166976e5cb2f1082f17fde57829d8ea807a1680e0db53cdbe47344b": {
+      "id": "0x2ef26e0a6166976e5cb2f1082f17fde57829d8ea807a1680e0db53cdbe47344b",
+      "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 300000,
+      "tickSpacing": 3000,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21086811,
+      "quote": "cirBTC"
+    },
+    "0x309fa5b423dc8f6906abab3f02b29963447e1d13a284cad20928933471670434": {
+      "id": "0x309fa5b423dc8f6906abab3f02b29963447e1d13a284cad20928933471670434",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 35666,
+      "tickSpacing": 357,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21138339,
+      "quote": "ARGUS"
+    },
+    "0x319255f3c23355501c9c7d2977d055b8740f84272cbbfc27af770d537fe07af4": {
+      "id": "0x319255f3c23355501c9c7d2977d055b8740f84272cbbfc27af770d537fe07af4",
+      "currency0": "0x178b01f61cbea1d2a5581fe1621be607835ec349",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 98000,
+      "tickSpacing": 980,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21657178,
+      "quote": "XAUM"
+    },
+    "0x3233b766882e8c915dcdf5c9a92d0fac9da2ac7d78eb0683a01afea396382a68": {
+      "id": "0x3233b766882e8c915dcdf5c9a92d0fac9da2ac7d78eb0683a01afea396382a68",
+      "currency0": "0x178b01f61cbea1d2a5581fe1621be607835ec349",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 800000,
+      "tickSpacing": 8000,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21236199,
+      "quote": "XAUM"
+    },
+    "0x3246aaad723132d7e057e06559f3dd9efd24e72f2d2f821f2d0941f80e377445": {
+      "id": "0x3246aaad723132d7e057e06559f3dd9efd24e72f2d2f821f2d0941f80e377445",
+      "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 500000,
+      "tickSpacing": 5000,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21086771,
+      "quote": "cirBTC"
+    },
+    "0x32ebf880c43d32a06203cdae55042b58b5c26a9d9f4222d61c85fc695b6e3da1": {
+      "id": "0x32ebf880c43d32a06203cdae55042b58b5c26a9d9f4222d61c85fc695b6e3da1",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 10006,
+      "tickSpacing": 100,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21092584,
+      "quote": "ARGUS"
+    },
+    "0x345dd7d044342a8d7fd8a1fecec7ada6526857911b9aa8642801448b4ed8c9b8": {
+      "id": "0x345dd7d044342a8d7fd8a1fecec7ada6526857911b9aa8642801448b4ed8c9b8",
+      "currency0": "0x128cc466b61f542da60c70e3aa11c10e19b84edb",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 375,
+      "tickSpacing": 4,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 23665123,
+      "quote": "WETH"
+    },
+    "0x34a6c6d65b39ddb81c802edd55697de4e218c713951e51dbdec17458889be6d2": {
+      "id": "0x34a6c6d65b39ddb81c802edd55697de4e218c713951e51dbdec17458889be6d2",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 890000,
+      "tickSpacing": 8900,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21097770,
+      "quote": "ARGUS"
+    },
+    "0x38f626f333de71e2c9c392d036c452909d579ec27ee4ed467e662fdbd0d53e6f": {
+      "id": "0x38f626f333de71e2c9c392d036c452909d579ec27ee4ed467e662fdbd0d53e6f",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 12,
+      "tickSpacing": 1,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21679358,
+      "quote": "EURC"
+    },
+    "0x3b6771085ef14966e22a665ffb97d3a2bae0f70d3f54e08029de7455c570a3af": {
+      "id": "0x3b6771085ef14966e22a665ffb97d3a2bae0f70d3f54e08029de7455c570a3af",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 36610,
+      "tickSpacing": 366,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21093497,
+      "quote": "ARGUS"
+    },
+    "0x3bbec4961c22b01bf59fae55aa26bb27a09af34464c08703d732455d1cca0458": {
+      "id": "0x3bbec4961c22b01bf59fae55aa26bb27a09af34464c08703d732455d1cca0458",
+      "currency0": "0x128cc466b61f542da60c70e3aa11c10e19b84edb",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 2000,
+      "tickSpacing": 20,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 22161277,
+      "quote": "WETH"
+    },
+    "0x3c140efe0ce4fc7ed329291c14549098533e10718dee30b7557784358a8cc9b3": {
+      "id": "0x3c140efe0ce4fc7ed329291c14549098533e10718dee30b7557784358a8cc9b3",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 7000,
+      "tickSpacing": 70,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21226656,
+      "quote": "EURC"
+    },
+    "0x3c326fb0cffd08874e397df02b71661a6c687435886cce549765bef8c4289887": {
+      "id": "0x3c326fb0cffd08874e397df02b71661a6c687435886cce549765bef8c4289887",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 880000,
+      "tickSpacing": 17600,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21597793,
+      "quote": "ARGUS"
+    },
+    "0x3c87be19fbaa01ea70da6061ee3c5df628cb67c50ce34d231f53d1a87e9a2489": {
+      "id": "0x3c87be19fbaa01ea70da6061ee3c5df628cb67c50ce34d231f53d1a87e9a2489",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 38000,
+      "tickSpacing": 380,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21134931,
+      "quote": "ARGUS"
+    },
+    "0x3c932cf9f077a1ba95ecd1f2d9b4c4d3321d59e0318e7115a2913e9220ca8ce8": {
+      "id": "0x3c932cf9f077a1ba95ecd1f2d9b4c4d3321d59e0318e7115a2913e9220ca8ce8",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 11000,
+      "tickSpacing": 110,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21412656,
+      "quote": "EURC"
+    },
+    "0x3d5c64491dd10ea891f1680087d5cc4d2a9db1b64b1bae4a2c7726114a513401": {
+      "id": "0x3d5c64491dd10ea891f1680087d5cc4d2a9db1b64b1bae4a2c7726114a513401",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 80000,
+      "tickSpacing": 800,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21172233,
+      "quote": "ARGUS"
+    },
+    "0x3ea6b7b26be95fe10a955be70e85f5b36ba7c29216e7097b89ec4bbbaebf5b95": {
+      "id": "0x3ea6b7b26be95fe10a955be70e85f5b36ba7c29216e7097b89ec4bbbaebf5b95",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 7851,
+      "tickSpacing": 79,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21210326,
+      "quote": "ARGUS"
+    },
+    "0x3f1f3b132aab8ba212aa50cc3c1ceea42bd2f2ffc83e7fb1b56d5e1ce62cf002": {
+      "id": "0x3f1f3b132aab8ba212aa50cc3c1ceea42bd2f2ffc83e7fb1b56d5e1ce62cf002",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 18400,
+      "tickSpacing": 184,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21211367,
+      "quote": "ARGUS"
+    },
+    "0x3f96cc5b21ddfa595ac7d90d59b68c6223ae3e8710d8686a435d4f0a9dc74308": {
+      "id": "0x3f96cc5b21ddfa595ac7d90d59b68c6223ae3e8710d8686a435d4f0a9dc74308",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 804273,
+      "tickSpacing": 16085,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21170872,
+      "quote": "ARGUS"
+    },
+    "0x3feaccecece9c307d21b78b2107bc7deda486a86852eede01602b377e926c018": {
+      "id": "0x3feaccecece9c307d21b78b2107bc7deda486a86852eede01602b377e926c018",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 9666,
+      "tickSpacing": 97,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21130326,
+      "quote": "ARGUS"
+    },
+    "0x410767936fe8b5d4f8f433d6983759001591c49034a394e8b9a90573c2f33c71": {
+      "id": "0x410767936fe8b5d4f8f433d6983759001591c49034a394e8b9a90573c2f33c71",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 240000,
+      "tickSpacing": 2400,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21092941,
+      "quote": "ARGUS"
+    },
+    "0x42a34e3fbbd20c8b99cefaf18efe62ce89aeef7e9c5c0f4a46522d6e19e5fe4f": {
+      "id": "0x42a34e3fbbd20c8b99cefaf18efe62ce89aeef7e9c5c0f4a46522d6e19e5fe4f",
+      "currency0": "0x178b01f61cbea1d2a5581fe1621be607835ec349",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 99000,
+      "tickSpacing": 990,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21650813,
+      "quote": "XAUM"
+    },
+    "0x43d6152184604afd6b042b10581732773f38a3b78a853f162fbe22d78473da24": {
+      "id": "0x43d6152184604afd6b042b10581732773f38a3b78a853f162fbe22d78473da24",
+      "currency0": "0x128cc466b61f542da60c70e3aa11c10e19b84edb",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 1500,
+      "tickSpacing": 15,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 22307018,
+      "quote": "WETH"
+    },
+    "0x44da78b8897dcc5bb6fede5aa72525049deed7108d6fe6a8f168135dd9aa0756": {
+      "id": "0x44da78b8897dcc5bb6fede5aa72525049deed7108d6fe6a8f168135dd9aa0756",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 851000,
+      "tickSpacing": 8510,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21119963,
+      "quote": "EURC"
+    },
+    "0x458ea32a1cbbb3a3278a54c9afb68392403936edcc8ad065d7768edcf2de2155": {
+      "id": "0x458ea32a1cbbb3a3278a54c9afb68392403936edcc8ad065d7768edcf2de2155",
+      "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 7530,
+      "tickSpacing": 75,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 22067757,
+      "quote": "cirBTC"
+    },
+    "0x46143a32fece3a9790d8ab0ba469c9ffab0ba45c21d3f9c7678745d52648cdc3": {
+      "id": "0x46143a32fece3a9790d8ab0ba469c9ffab0ba45c21d3f9c7678745d52648cdc3",
+      "currency0": "0x178b01f61cbea1d2a5581fe1621be607835ec349",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 850000,
+      "tickSpacing": 8500,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21235317,
+      "quote": "XAUM"
+    },
+    "0x462487a45d534d6785bf03c935ffadd314860bf534dcca7db7fad206a70f1cbb": {
+      "id": "0x462487a45d534d6785bf03c935ffadd314860bf534dcca7db7fad206a70f1cbb",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 4710,
+      "tickSpacing": 47,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 22107832,
+      "quote": "ARGUS"
+    },
+    "0x465c0f8a1e19f3deb5b4ef6f9117fba68bad5857ab234b534e22b24257420dfb": {
+      "id": "0x465c0f8a1e19f3deb5b4ef6f9117fba68bad5857ab234b534e22b24257420dfb",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 110000,
+      "tickSpacing": 1100,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21386495,
+      "quote": "ARGUS"
+    },
+    "0x47edf7f7d82de668a289e731345201e710278941a368ea91fa273179b2a3b9ae": {
+      "id": "0x47edf7f7d82de668a289e731345201e710278941a368ea91fa273179b2a3b9ae",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 19950,
+      "tickSpacing": 200,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21087641,
+      "quote": "ARGUS"
+    },
+    "0x4a0020ab129bafd3b55e81650f7e72c88a2cb71d8344fd6ba6ed94b87020ba93": {
+      "id": "0x4a0020ab129bafd3b55e81650f7e72c88a2cb71d8344fd6ba6ed94b87020ba93",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 36000,
+      "tickSpacing": 360,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21241180,
+      "quote": "ARGUS"
+    },
+    "0x4c61609272a1dd68918aeffc3788c62859628e59182818bcbcaae7eb43a8735a": {
+      "id": "0x4c61609272a1dd68918aeffc3788c62859628e59182818bcbcaae7eb43a8735a",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 320000,
+      "tickSpacing": 3200,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21097564,
+      "quote": "ARGUS"
+    },
+    "0x4cac2d93a85c1e0a5480b02cedf6b0ca1fab05fe6d6232d647c27634d9b0b96f": {
+      "id": "0x4cac2d93a85c1e0a5480b02cedf6b0ca1fab05fe6d6232d647c27634d9b0b96f",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 790000,
+      "tickSpacing": 60,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21442265,
+      "quote": "ARGUS"
+    },
+    "0x51ae8f4bc408a0a91aea5133fc2fe3fdf8ae33a8d674ed8c4df0a5809429a1ee": {
+      "id": "0x51ae8f4bc408a0a91aea5133fc2fe3fdf8ae33a8d674ed8c4df0a5809429a1ee",
+      "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 890000,
+      "tickSpacing": 8900,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21693645,
+      "quote": "cirBTC"
+    },
+    "0x538dcdc52e562a40de24b4e0f859cead2adebe4e3a0a70d287e8f1a929f90db0": {
+      "id": "0x538dcdc52e562a40de24b4e0f859cead2adebe4e3a0a70d287e8f1a929f90db0",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 81000,
+      "tickSpacing": 810,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21217424,
+      "quote": "ARGUS"
+    },
+    "0x55d4a70aa930b0793a3094a3a4d3bbcaf0415b300493e72a986d9cc8d3da62e6": {
+      "id": "0x55d4a70aa930b0793a3094a3a4d3bbcaf0415b300493e72a986d9cc8d3da62e6",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 10000,
+      "tickSpacing": 100,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21155356,
+      "quote": "EURC"
+    },
+    "0x55f30b4bc4cc90a4da4101a8cc7a67f97c1ae7d61af0a1bf8baf64d49b34818d": {
+      "id": "0x55f30b4bc4cc90a4da4101a8cc7a67f97c1ae7d61af0a1bf8baf64d49b34818d",
+      "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 807695,
+      "tickSpacing": 16154,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21273737,
+      "quote": "cirBTC"
+    },
+    "0x572622646befa89a19841e2ad9d3e0aad671463fe7366cb8446012f779e14387": {
+      "id": "0x572622646befa89a19841e2ad9d3e0aad671463fe7366cb8446012f779e14387",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 10550,
+      "tickSpacing": 106,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 22102890,
+      "quote": "EURC"
+    },
+    "0x5907df28d5183471ed60548747253f2dbe0f3eaa15cfc5677db94195e7d0d242": {
+      "id": "0x5907df28d5183471ed60548747253f2dbe0f3eaa15cfc5677db94195e7d0d242",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 6340,
+      "tickSpacing": 63,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21242150,
+      "quote": "EURC"
+    },
+    "0x596b558298f7398edfc6579a32354f34544b403944dd5c4b05377a5993629eb2": {
+      "id": "0x596b558298f7398edfc6579a32354f34544b403944dd5c4b05377a5993629eb2",
+      "currency0": "0x178b01f61cbea1d2a5581fe1621be607835ec349",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 480,
+      "tickSpacing": 5,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 22332695,
+      "quote": "XAUM"
+    },
+    "0x5979ac98f6cc8812600814b8dfca402cca108ca944191d020415ebfa3bc2fdd3": {
+      "id": "0x5979ac98f6cc8812600814b8dfca402cca108ca944191d020415ebfa3bc2fdd3",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 7120,
+      "tickSpacing": 71,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 22192775,
+      "quote": "EURC"
+    },
+    "0x5a5d1fe991921a5818b5424bde3188d5d9cf6eadc3423539305a88b839949f8b": {
+      "id": "0x5a5d1fe991921a5818b5424bde3188d5d9cf6eadc3423539305a88b839949f8b",
+      "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 5100,
+      "tickSpacing": 51,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21412507,
+      "quote": "cirBTC"
+    },
+    "0x5afbdbb4c5e067955a7b20a55bb9e82f4c82f6aaa809e612cc61ec46e5c814ab": {
+      "id": "0x5afbdbb4c5e067955a7b20a55bb9e82f4c82f6aaa809e612cc61ec46e5c814ab",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 950000,
+      "tickSpacing": 9500,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21613932,
+      "quote": "EURC"
+    },
+    "0x5bc836d96ba8214c7c93e62c35b5c5e94632962b533640161bfadb2cafe62336": {
+      "id": "0x5bc836d96ba8214c7c93e62c35b5c5e94632962b533640161bfadb2cafe62336",
+      "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 8520,
+      "tickSpacing": 85,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21840922,
+      "quote": "cirBTC"
+    },
+    "0x5ca7a0c93d3f6193a0dfe9e461c44710023d41edb53fe6a78e158c4463bb27ee": {
+      "id": "0x5ca7a0c93d3f6193a0dfe9e461c44710023d41edb53fe6a78e158c4463bb27ee",
+      "currency0": "0x178b01f61cbea1d2a5581fe1621be607835ec349",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 10000,
+      "tickSpacing": 100,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21240090,
+      "quote": "XAUM"
+    },
+    "0x5d2e779e79efb4ef65ba260717986ef7a55afbf6e7c207e6c1160aa080943b0b": {
+      "id": "0x5d2e779e79efb4ef65ba260717986ef7a55afbf6e7c207e6c1160aa080943b0b",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 60000,
+      "tickSpacing": 600,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 22601199,
+      "quote": "ARGUS"
+    },
+    "0x5d83d34f7c33d0551613474759d859d817bbd5f1076b23da4cfef8c5912053a1": {
+      "id": "0x5d83d34f7c33d0551613474759d859d817bbd5f1076b23da4cfef8c5912053a1",
+      "currency0": "0x178b01f61cbea1d2a5581fe1621be607835ec349",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 2500,
+      "tickSpacing": 25,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 22497601,
+      "quote": "XAUM"
+    },
+    "0x5e62c38ad102f8605bc8a07b66024b61a308881a239248c1fb6fb781bb55de9c": {
+      "id": "0x5e62c38ad102f8605bc8a07b66024b61a308881a239248c1fb6fb781bb55de9c",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 180,
+      "tickSpacing": 2,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 22388285,
+      "quote": "EURC"
+    },
+    "0x5f01a1e43895c6a916f4ad9f4eef96534428faffbfefa60670a18f7a8775ff08": {
+      "id": "0x5f01a1e43895c6a916f4ad9f4eef96534428faffbfefa60670a18f7a8775ff08",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 8900,
+      "tickSpacing": 89,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21130748,
+      "quote": "ARGUS"
+    },
+    "0x5f88a6a48203fee77091224632f103e91690ef56df557a7ab4302afcc6a3c98c": {
+      "id": "0x5f88a6a48203fee77091224632f103e91690ef56df557a7ab4302afcc6a3c98c",
+      "currency0": "0x128cc466b61f542da60c70e3aa11c10e19b84edb",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 9000,
+      "tickSpacing": 90,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21888148,
+      "quote": "WETH"
+    },
+    "0x5fb81675fc0b9b5bdbd3544e1ec44771c4ffc5dd9c986dc2595b0bdf710c45fc": {
+      "id": "0x5fb81675fc0b9b5bdbd3544e1ec44771c4ffc5dd9c986dc2595b0bdf710c45fc",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 29588,
+      "tickSpacing": 296,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21170018,
+      "quote": "ARGUS"
+    },
+    "0x66620a98a8e8d39ad6b042b275668720152a060c22c9758e30644f5c8f727d9b": {
+      "id": "0x66620a98a8e8d39ad6b042b275668720152a060c22c9758e30644f5c8f727d9b",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 6000,
+      "tickSpacing": 60,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21174969,
+      "quote": "ARGUS"
+    },
+    "0x66e8f5dd5c1028fa984883dad4ee895e1a00b27ec2d1e1700c9e2f2c871205f1": {
+      "id": "0x66e8f5dd5c1028fa984883dad4ee895e1a00b27ec2d1e1700c9e2f2c871205f1",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 10000,
+      "tickSpacing": 100,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21093559,
+      "quote": "ARGUS"
+    },
+    "0x67e707e103a2b34b2376d726419d478e900aaab9171e301b63abad116f2934c5": {
+      "id": "0x67e707e103a2b34b2376d726419d478e900aaab9171e301b63abad116f2934c5",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 880030,
+      "tickSpacing": 17600,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21127782,
+      "quote": "EURC"
+    },
+    "0x68154b7606681309781d7a2933362d5ce041fe9a8d7b90143a34134145908146": {
+      "id": "0x68154b7606681309781d7a2933362d5ce041fe9a8d7b90143a34134145908146",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 41000,
+      "tickSpacing": 410,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21136405,
+      "quote": "ARGUS"
+    },
+    "0x68ce2e4703d811994181dc7639a4612a2f334b5cb9fdb81e657155792ee9b248": {
+      "id": "0x68ce2e4703d811994181dc7639a4612a2f334b5cb9fdb81e657155792ee9b248",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 3000,
+      "tickSpacing": 60,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21136146,
+      "quote": "ARGUS"
+    },
+    "0x69340e0d37643d5561db4c481cb1010f20ee908537f29399787b3a0aa7cb2c6e": {
+      "id": "0x69340e0d37643d5561db4c481cb1010f20ee908537f29399787b3a0aa7cb2c6e",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 35888,
+      "tickSpacing": 359,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21376829,
+      "quote": "ARGUS"
+    },
+    "0x695a27fd8a8add349d35f4ff58c6591515a172958fc55380e872e67181cb8024": {
+      "id": "0x695a27fd8a8add349d35f4ff58c6591515a172958fc55380e872e67181cb8024",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 100000,
+      "tickSpacing": 1000,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21080942,
+      "quote": "ARGUS"
+    },
+    "0x696017dbe89c987e3958b675eb2b4059e48442c8df92a18a609c1cd30debbfb9": {
+      "id": "0x696017dbe89c987e3958b675eb2b4059e48442c8df92a18a609c1cd30debbfb9",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 900000,
+      "tickSpacing": 9000,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21082685,
+      "quote": "EURC"
+    },
+    "0x69d6bf7008349c6ede548cd13235daf62f3c1cbbd146542133f4d45e0384de32": {
+      "id": "0x69d6bf7008349c6ede548cd13235daf62f3c1cbbd146542133f4d45e0384de32",
+      "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 6150,
+      "tickSpacing": 62,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 22102711,
+      "quote": "cirBTC"
+    },
+    "0x69ee941cb2c914c3e4c2b7bd75001162ec0c99e24b906152564e9e275e43512c": {
+      "id": "0x69ee941cb2c914c3e4c2b7bd75001162ec0c99e24b906152564e9e275e43512c",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 150000,
+      "tickSpacing": 1500,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21092894,
+      "quote": "ARGUS"
+    },
+    "0x6a7eb71d0d8c3a5832a822c0d5ec8cdf074d28b08656927ac9a985b4fe0bb1d2": {
+      "id": "0x6a7eb71d0d8c3a5832a822c0d5ec8cdf074d28b08656927ac9a985b4fe0bb1d2",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 9000,
+      "tickSpacing": 90,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21080608,
+      "quote": "EURC"
+    },
+    "0x6a84e31a580613870faac6205806411b351acea8edde3855f9c3676deff18123": {
+      "id": "0x6a84e31a580613870faac6205806411b351acea8edde3855f9c3676deff18123",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbbe6aab0ed76e90aea0d1cd978ec231c8adcdf8b",
+      "fee": 800000,
+      "tickSpacing": 8000,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 22510408,
+      "quote": "GBPA"
+    },
+    "0x6aba60ddc01df1f52916a3240c596afb7a5403b4b9de3934d1ea4f61b5d923f7": {
+      "id": "0x6aba60ddc01df1f52916a3240c596afb7a5403b4b9de3934d1ea4f61b5d923f7",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 9710,
+      "tickSpacing": 97,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21693405,
+      "quote": "ARGUS"
+    },
+    "0x6ae5f2d7eb9bd6b2aa6b793bfc40c1e6257e58003e02532c7a2d2e3038f5d285": {
+      "id": "0x6ae5f2d7eb9bd6b2aa6b793bfc40c1e6257e58003e02532c7a2d2e3038f5d285",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 39800,
+      "tickSpacing": 398,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21153455,
+      "quote": "ARGUS"
+    },
+    "0x6b02f7055c8bf05bbe94dae72efb6b58672e3733d5ef3382980e96b7af209f0c": {
+      "id": "0x6b02f7055c8bf05bbe94dae72efb6b58672e3733d5ef3382980e96b7af209f0c",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 12500,
+      "tickSpacing": 125,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21200879,
+      "quote": "ARGUS"
+    },
+    "0x6c44ac899b1a85f8909f207db5f3f01bf55b4776966396b9110146c909e09cd5": {
+      "id": "0x6c44ac899b1a85f8909f207db5f3f01bf55b4776966396b9110146c909e09cd5",
+      "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 1000,
+      "tickSpacing": 10,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21156359,
+      "quote": "cirBTC"
+    },
+    "0x6caf46904e90e515f6f2265b166db559947fb6144c11c0a4ebfbf52fd8fdbe1a": {
+      "id": "0x6caf46904e90e515f6f2265b166db559947fb6144c11c0a4ebfbf52fd8fdbe1a",
+      "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 5000,
+      "tickSpacing": 50,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21155973,
+      "quote": "cirBTC"
+    },
+    "0x6cd6eb3b2f7a528b710606c8bf0a678a5eeed59e4c31d70d7d6fd81602a434c4": {
+      "id": "0x6cd6eb3b2f7a528b710606c8bf0a678a5eeed59e4c31d70d7d6fd81602a434c4",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 100,
+      "tickSpacing": 1,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21095740,
+      "quote": "ARGUS"
+    },
+    "0x6dd58eee190783819e630d11f8d43e0528745e6e8a6ec520d77f7aa990b8f530": {
+      "id": "0x6dd58eee190783819e630d11f8d43e0528745e6e8a6ec520d77f7aa990b8f530",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 898900,
+      "tickSpacing": 8989,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21640604,
+      "quote": "EURC"
+    },
+    "0x6e2bc741e6f11add36b214e69c292bf8eaa6eca1efa27974d7dd8dec9d267706": {
+      "id": "0x6e2bc741e6f11add36b214e69c292bf8eaa6eca1efa27974d7dd8dec9d267706",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 36888,
+      "tickSpacing": 369,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21088791,
+      "quote": "ARGUS"
+    },
+    "0x6ec48ff145f0817fba2d779277d9888231c2ab3f8aaf14eebd1477818a9d3050": {
+      "id": "0x6ec48ff145f0817fba2d779277d9888231c2ab3f8aaf14eebd1477818a9d3050",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 7700,
+      "tickSpacing": 77,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21200410,
+      "quote": "ARGUS"
+    },
+    "0x6f296e95012da36c1c9249e91d08ea560e33dc685b66c42baa7437e55c165546": {
+      "id": "0x6f296e95012da36c1c9249e91d08ea560e33dc685b66c42baa7437e55c165546",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 999990,
+      "tickSpacing": 10000,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21371932,
+      "quote": "ARGUS"
+    },
+    "0x7039cd69c66b0e72c6b40f991dd66c710a6d5ab32c7bf2a1db0a3fc107ffaba5": {
+      "id": "0x7039cd69c66b0e72c6b40f991dd66c710a6d5ab32c7bf2a1db0a3fc107ffaba5",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 4500,
+      "tickSpacing": 45,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21287266,
+      "quote": "ARGUS"
+    },
+    "0x71c7ab2179a0a6a242097fe50e8087075cfc26c95ad7403163488648b95527aa": {
+      "id": "0x71c7ab2179a0a6a242097fe50e8087075cfc26c95ad7403163488648b95527aa",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 38600,
+      "tickSpacing": 386,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21674054,
+      "quote": "ARGUS"
+    },
+    "0x772b7c34a3335e9ed06ca87b55482a5b65e53e44617bb9c6b9359df595488385": {
+      "id": "0x772b7c34a3335e9ed06ca87b55482a5b65e53e44617bb9c6b9359df595488385",
+      "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 6340,
+      "tickSpacing": 63,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21242753,
+      "quote": "cirBTC"
+    },
+    "0x795af6d452847303a669a40687a3afa1cdd5f24f64f786c2c9a66136ff876a40": {
+      "id": "0x795af6d452847303a669a40687a3afa1cdd5f24f64f786c2c9a66136ff876a40",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 2500,
+      "tickSpacing": 25,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21083151,
+      "quote": "EURC"
+    },
+    "0x7a79e0cee013d14a245a072233d332dcd5360971bd9312c223b9d631d8795628": {
+      "id": "0x7a79e0cee013d14a245a072233d332dcd5360971bd9312c223b9d631d8795628",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 13500,
+      "tickSpacing": 135,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21777118,
+      "quote": "EURC"
+    },
+    "0x7c08e8f60b09d374bd9df3ad5dc625e01e38757fd046181d7f5aa48831ed169d": {
+      "id": "0x7c08e8f60b09d374bd9df3ad5dc625e01e38757fd046181d7f5aa48831ed169d",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 250000,
+      "tickSpacing": 100,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21063632,
+      "quote": "ARGUS"
+    },
+    "0x7c0ea0380c1ec6ee138396f88807610ed82c10c8003c291eeb92161a25662500": {
+      "id": "0x7c0ea0380c1ec6ee138396f88807610ed82c10c8003c291eeb92161a25662500",
+      "currency0": "0x178b01f61cbea1d2a5581fe1621be607835ec349",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 50000,
+      "tickSpacing": 500,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21238187,
+      "quote": "XAUM"
+    },
+    "0x7e0e830d3d8205ebd4b308285829a9053de6180ee72cbcb877e3bb3235dd3ee7": {
+      "id": "0x7e0e830d3d8205ebd4b308285829a9053de6180ee72cbcb877e3bb3235dd3ee7",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 21680,
+      "tickSpacing": 217,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21244791,
+      "quote": "ARGUS"
+    },
+    "0x806a996bd62702c2b64ff856c650ed1f55d60a6db28706cc3041ab1f99c9fc82": {
+      "id": "0x806a996bd62702c2b64ff856c650ed1f55d60a6db28706cc3041ab1f99c9fc82",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 46000,
+      "tickSpacing": 460,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 23351681,
+      "quote": "ARGUS"
+    },
+    "0x81d2d143a30e6e6f2c2d002b55446f229de8a4c1277cc67efca020f73c7569b3": {
+      "id": "0x81d2d143a30e6e6f2c2d002b55446f229de8a4c1277cc67efca020f73c7569b3",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 17500,
+      "tickSpacing": 175,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21130455,
+      "quote": "ARGUS"
+    },
+    "0x820a7a93e46689e67af06428e4ae7eac58ed56ebbd4ce089d529768f1adee522": {
+      "id": "0x820a7a93e46689e67af06428e4ae7eac58ed56ebbd4ce089d529768f1adee522",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 9500,
+      "tickSpacing": 95,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21370482,
+      "quote": "EURC"
+    },
+    "0x830a8dabee22801011a13551da39a86dd79b7d7bc3548478c8001ca672991aad": {
+      "id": "0x830a8dabee22801011a13551da39a86dd79b7d7bc3548478c8001ca672991aad",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 5300,
+      "tickSpacing": 53,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21576562,
+      "quote": "EURC"
+    },
+    "0x837cc7a937bdf0339b8072c759e04ba7f85240300b34af9fa646e2c2cc39225e": {
+      "id": "0x837cc7a937bdf0339b8072c759e04ba7f85240300b34af9fa646e2c2cc39225e",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 4400,
+      "tickSpacing": 44,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21296807,
+      "quote": "ARGUS"
+    },
+    "0x83cfd25610b9dba37c8079b50596a9089de8a1641d3377a55345a04054649567": {
+      "id": "0x83cfd25610b9dba37c8079b50596a9089de8a1641d3377a55345a04054649567",
+      "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 9900,
+      "tickSpacing": 99,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21197148,
+      "quote": "cirBTC"
+    },
+    "0x85ff2b5048d26bbdf37e249333b59891605149a4a5476cea5c93050501e0f83d": {
+      "id": "0x85ff2b5048d26bbdf37e249333b59891605149a4a5476cea5c93050501e0f83d",
+      "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 1500,
+      "tickSpacing": 15,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 22346522,
+      "quote": "cirBTC"
+    },
+    "0x866022420cb1005dbd417134199481fe31feac2cd9fbf873d48976f6aca2f66e": {
+      "id": "0x866022420cb1005dbd417134199481fe31feac2cd9fbf873d48976f6aca2f66e",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 8990,
+      "tickSpacing": 90,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21098065,
+      "quote": "ARGUS"
+    },
+    "0x8860966d5e23056825ebbff3189fa65f8d706f944486e1c2c0017a8ade19cf4d": {
+      "id": "0x8860966d5e23056825ebbff3189fa65f8d706f944486e1c2c0017a8ade19cf4d",
+      "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 100000,
+      "tickSpacing": 2000,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21156643,
+      "quote": "cirBTC"
+    },
+    "0x8bea76455993403109a779601c4141ac89d161af0273d43ce185c3c15edf6832": {
+      "id": "0x8bea76455993403109a779601c4141ac89d161af0273d43ce185c3c15edf6832",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 75,
+      "tickSpacing": 1,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21086210,
+      "quote": "EURC"
+    },
+    "0x8ccbc13c46bb48a8476eebeebdad10e1f0b79a47aae81bd7922e3ec6097e1216": {
+      "id": "0x8ccbc13c46bb48a8476eebeebdad10e1f0b79a47aae81bd7922e3ec6097e1216",
+      "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 9500,
+      "tickSpacing": 95,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21370706,
+      "quote": "cirBTC"
+    },
+    "0x8d1edfb186e252a552593a2c25a634278c24eddfb8c953c13cfbd0c5a45915f1": {
+      "id": "0x8d1edfb186e252a552593a2c25a634278c24eddfb8c953c13cfbd0c5a45915f1",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 9050,
+      "tickSpacing": 91,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21840365,
+      "quote": "EURC"
+    },
+    "0x8d250e20e9a7d020dd0b0c6e410c1b24a8689930d699e4c7fda215a53be3da5b": {
+      "id": "0x8d250e20e9a7d020dd0b0c6e410c1b24a8689930d699e4c7fda215a53be3da5b",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 30000,
+      "tickSpacing": 300,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21626454,
+      "quote": "ARGUS"
+    },
+    "0x900046e3d44096317dc74beedf0a5d7f6a0305b32d12d4279133a34b009b1d6b": {
+      "id": "0x900046e3d44096317dc74beedf0a5d7f6a0305b32d12d4279133a34b009b1d6b",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 8140,
+      "tickSpacing": 81,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 22030472,
+      "quote": "ARGUS"
+    },
+    "0x91fc628007a1437db9dc693cea24e8cbaf2fa34dde6eba542cb1a82ac9bbf604": {
+      "id": "0x91fc628007a1437db9dc693cea24e8cbaf2fa34dde6eba542cb1a82ac9bbf604",
+      "currency0": "0x128cc466b61f542da60c70e3aa11c10e19b84edb",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 990000,
+      "tickSpacing": 9900,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21413916,
+      "quote": "WETH"
+    },
+    "0x92478084d201e28018df3603da2e29935e72980eaa19befb477f2b3cbb8eccb7": {
+      "id": "0x92478084d201e28018df3603da2e29935e72980eaa19befb477f2b3cbb8eccb7",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 999900,
+      "tickSpacing": 9999,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21151594,
+      "quote": "ARGUS"
+    },
+    "0x94efcc9f5eaede51bae971a6b06fed6037f06081766b6e83fe56e4fe7b5e7a6a": {
+      "id": "0x94efcc9f5eaede51bae971a6b06fed6037f06081766b6e83fe56e4fe7b5e7a6a",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 12000,
+      "tickSpacing": 120,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21200870,
+      "quote": "ARGUS"
+    },
+    "0x960f4b52b6033c7d4fdc9a706830148332bb4c87be2dd45b1e5f07589ea3dee1": {
+      "id": "0x960f4b52b6033c7d4fdc9a706830148332bb4c87be2dd45b1e5f07589ea3dee1",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 7380,
+      "tickSpacing": 74,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21935659,
+      "quote": "EURC"
+    },
+    "0x982a2b7b9579b513d540dbd31d70c605ab861797d870841d78561b86e20f59d7": {
+      "id": "0x982a2b7b9579b513d540dbd31d70c605ab861797d870841d78561b86e20f59d7",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 988900,
+      "tickSpacing": 9889,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21416307,
+      "quote": "ARGUS"
+    },
+    "0x98a422fc36d8ccd4475a041adad10caa0b2909b24e605e0d39684287eb4d9561": {
+      "id": "0x98a422fc36d8ccd4475a041adad10caa0b2909b24e605e0d39684287eb4d9561",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 400000,
+      "tickSpacing": 4000,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21083735,
+      "quote": "ARGUS"
+    },
+    "0x99d260e299b505583545c60bffae97c623278d6023771da6f1fda7142bffc01b": {
+      "id": "0x99d260e299b505583545c60bffae97c623278d6023771da6f1fda7142bffc01b",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 17700,
+      "tickSpacing": 177,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21438320,
+      "quote": "EURC"
+    },
+    "0x9a039be74406fca721e8bfc4047440d430f237f2e55e94cae216127b633c035a": {
+      "id": "0x9a039be74406fca721e8bfc4047440d430f237f2e55e94cae216127b633c035a",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 10850,
+      "tickSpacing": 109,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 22569587,
+      "quote": "ARGUS"
+    },
+    "0x9ac5eb661ee402fc6a86a4a78be71827fe7b1ae89ca1bf5a9131fddca0770d79": {
+      "id": "0x9ac5eb661ee402fc6a86a4a78be71827fe7b1ae89ca1bf5a9131fddca0770d79",
+      "currency0": "0x178b01f61cbea1d2a5581fe1621be607835ec349",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 500000,
+      "tickSpacing": 5000,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 22955233,
+      "quote": "XAUM"
+    },
+    "0x9acc27d57736634cd2c5f5b9f8ae319f7386609e1f21d19f2e0165efe56475b4": {
+      "id": "0x9acc27d57736634cd2c5f5b9f8ae319f7386609e1f21d19f2e0165efe56475b4",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 981500,
+      "tickSpacing": 9815,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21502412,
+      "quote": "ARGUS"
+    },
+    "0x9b37ef74b29778c9af73d683291f5983e6700b29d19ec4dc91ae9825fae57646": {
+      "id": "0x9b37ef74b29778c9af73d683291f5983e6700b29d19ec4dc91ae9825fae57646",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 700000,
+      "tickSpacing": 7000,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21142304,
+      "quote": "EURC"
+    },
+    "0x9c272f1c632c353408ce9b2348755c83c10918208352814adcfbb3f697599b13": {
+      "id": "0x9c272f1c632c353408ce9b2348755c83c10918208352814adcfbb3f697599b13",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 38580,
+      "tickSpacing": 386,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21142602,
+      "quote": "ARGUS"
+    },
+    "0x9cacb6e48af596a558623ef0a8025ecda9b1fe415b501bb2d325670bd91b4df9": {
+      "id": "0x9cacb6e48af596a558623ef0a8025ecda9b1fe415b501bb2d325670bd91b4df9",
+      "currency0": "0x128cc466b61f542da60c70e3aa11c10e19b84edb",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 900000,
+      "tickSpacing": 9000,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21168025,
+      "quote": "WETH"
+    },
+    "0x9d02ae0224250f687048ba312a4991e2ff44f177c67d8621c5d904d16f683c8f": {
+      "id": "0x9d02ae0224250f687048ba312a4991e2ff44f177c67d8621c5d904d16f683c8f",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 600000,
+      "tickSpacing": 6000,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21753049,
+      "quote": "EURC"
+    },
+    "0x9d30067cb89ede6e9496dc608cc1ba372a306c5770d0f68b74b712cfd8d1ff14": {
+      "id": "0x9d30067cb89ede6e9496dc608cc1ba372a306c5770d0f68b74b712cfd8d1ff14",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 200,
+      "tickSpacing": 2,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21119933,
+      "quote": "EURC"
+    },
+    "0x9d74b15c68194e9202720c59bbe397824c6685a185fe7935f6a16719b7962c1d": {
+      "id": "0x9d74b15c68194e9202720c59bbe397824c6685a185fe7935f6a16719b7962c1d",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 36660,
+      "tickSpacing": 367,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 23493991,
+      "quote": "ARGUS"
+    },
+    "0x9f0418c88553597e2c020d027e6299ea64dee34e0e886452f1d369b19ad34a6c": {
+      "id": "0x9f0418c88553597e2c020d027e6299ea64dee34e0e886452f1d369b19ad34a6c",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 36699,
+      "tickSpacing": 367,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21117051,
+      "quote": "ARGUS"
+    },
+    "0x9f1e8ffb8c8304c9e7fd375c59c4d9031bea5710af9b091b6f21bd1de67aa457": {
+      "id": "0x9f1e8ffb8c8304c9e7fd375c59c4d9031bea5710af9b091b6f21bd1de67aa457",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 10,
+      "tickSpacing": 1,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21679129,
+      "quote": "EURC"
+    },
+    "0x9fb1cf2a3d2ed5305f3c851ffe3c259fc4cdeb063dd9b44ceda4a10a59d755e0": {
+      "id": "0x9fb1cf2a3d2ed5305f3c851ffe3c259fc4cdeb063dd9b44ceda4a10a59d755e0",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 9120,
+      "tickSpacing": 91,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21095978,
+      "quote": "ARGUS"
+    },
+    "0xa0150f40d15ccb5f7f5b60ae2915c2e67df9b026d839b3c45f82fce2157cfad2": {
+      "id": "0xa0150f40d15ccb5f7f5b60ae2915c2e67df9b026d839b3c45f82fce2157cfad2",
+      "currency0": "0x128cc466b61f542da60c70e3aa11c10e19b84edb",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 480000,
+      "tickSpacing": 4800,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21708338,
+      "quote": "WETH"
+    },
+    "0xa06913de0033fc04409c1bc3f6b88e9a4ee6b68f0f6dcbc3cd33bec490ea68ff": {
+      "id": "0xa06913de0033fc04409c1bc3f6b88e9a4ee6b68f0f6dcbc3cd33bec490ea68ff",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 35288,
+      "tickSpacing": 353,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21262933,
+      "quote": "ARGUS"
+    },
+    "0xa1863de671ab436a68a7b1f8072f3baf93e6e2609764272634b89897ab82d66c": {
+      "id": "0xa1863de671ab436a68a7b1f8072f3baf93e6e2609764272634b89897ab82d66c",
+      "currency0": "0x128cc466b61f542da60c70e3aa11c10e19b84edb",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 25000,
+      "tickSpacing": 250,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 23666536,
+      "quote": "WETH"
+    },
+    "0xa32f59cbf9411c34d28062d1bf04716d8b6c97a816f8fa585f8835709173f040": {
+      "id": "0xa32f59cbf9411c34d28062d1bf04716d8b6c97a816f8fa585f8835709173f040",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 2800,
+      "tickSpacing": 28,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21183020,
+      "quote": "ARGUS"
+    },
+    "0xa59b36d3b854916e0492905d5c140c1393ef6124ea1c29e2b47a7cd8887553a3": {
+      "id": "0xa59b36d3b854916e0492905d5c140c1393ef6124ea1c29e2b47a7cd8887553a3",
+      "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 4830,
+      "tickSpacing": 48,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21935865,
+      "quote": "cirBTC"
+    },
+    "0xa5cd3d0dba413658dd536eff9a949eaa1f957a7bd11f26d66f577162a0c302d4": {
+      "id": "0xa5cd3d0dba413658dd536eff9a949eaa1f957a7bd11f26d66f577162a0c302d4",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 9686,
+      "tickSpacing": 97,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21133980,
+      "quote": "ARGUS"
+    },
+    "0xa7d4ebcc194a9cb50e7392bfc00e97bb61e211ac63d25499f31279bf0b3b15bc": {
+      "id": "0xa7d4ebcc194a9cb50e7392bfc00e97bb61e211ac63d25499f31279bf0b3b15bc",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 9400,
+      "tickSpacing": 94,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 22297028,
+      "quote": "ARGUS"
+    },
+    "0xa83fd0f065a3f928bd4702c2cfc499a26290c0ab052ae3d49935c55e17cb8f59": {
+      "id": "0xa83fd0f065a3f928bd4702c2cfc499a26290c0ab052ae3d49935c55e17cb8f59",
+      "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 790000,
+      "tickSpacing": 60,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21442637,
+      "quote": "cirBTC"
+    },
+    "0xa845411ce5e64fa79b6269325923ea031c517b8413afee52cb4e621b87588f2b": {
+      "id": "0xa845411ce5e64fa79b6269325923ea031c517b8413afee52cb4e621b87588f2b",
+      "currency0": "0x178b01f61cbea1d2a5581fe1621be607835ec349",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 990000,
+      "tickSpacing": 9900,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21261009,
+      "quote": "XAUM"
+    },
+    "0xad937cac86ac45087f0445f80cb66e85b29416483ac030263c184dc7558a9fe9": {
+      "id": "0xad937cac86ac45087f0445f80cb66e85b29416483ac030263c184dc7558a9fe9",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 36689,
+      "tickSpacing": 367,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21100186,
+      "quote": "ARGUS"
+    },
+    "0xadf98c87bc0a10cc7c3ee6b57bf2edf42ea909884d77ec9f218c4715c1a8b0ab": {
+      "id": "0xadf98c87bc0a10cc7c3ee6b57bf2edf42ea909884d77ec9f218c4715c1a8b0ab",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 8330,
+      "tickSpacing": 83,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21292964,
+      "quote": "ARGUS"
+    },
+    "0xaed056ab2ca05afc1b79e294e4d465144fb309c4f87244339fb4e3f6c84baee5": {
+      "id": "0xaed056ab2ca05afc1b79e294e4d465144fb309c4f87244339fb4e3f6c84baee5",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 12330,
+      "tickSpacing": 123,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21189793,
+      "quote": "ARGUS"
+    },
+    "0xaf25c8fc1fc8bbc2dafcc39f12873d7f316e27757ca4701930ffcf5814908ea4": {
+      "id": "0xaf25c8fc1fc8bbc2dafcc39f12873d7f316e27757ca4701930ffcf5814908ea4",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 36986,
+      "tickSpacing": 370,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21128324,
+      "quote": "ARGUS"
+    },
+    "0xafe00822fb53820d7d82977ec6f153c0295996f2d9e4bff535af3992d7c5e07a": {
+      "id": "0xafe00822fb53820d7d82977ec6f153c0295996f2d9e4bff535af3992d7c5e07a",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 20000,
+      "tickSpacing": 200,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21087774,
+      "quote": "ARGUS"
+    },
+    "0xb0367de4aea79c4a26e72bf37e9b06e46966d1241cd6aef31f2ee86c581ffc1a": {
+      "id": "0xb0367de4aea79c4a26e72bf37e9b06e46966d1241cd6aef31f2ee86c581ffc1a",
+      "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 9240,
+      "tickSpacing": 92,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21786246,
+      "quote": "cirBTC"
+    },
+    "0xb3f441e8871840ecfcb284e5cbb5b9c21a50e961e1c50109bdced25e429f00cc": {
+      "id": "0xb3f441e8871840ecfcb284e5cbb5b9c21a50e961e1c50109bdced25e429f00cc",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 9850,
+      "tickSpacing": 99,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21088887,
+      "quote": "ARGUS"
+    },
+    "0xb55fa9a4fae0fbdbe8d4da0c7526586f6f4d94f9e60b9959eb14633dc1d59b9a": {
+      "id": "0xb55fa9a4fae0fbdbe8d4da0c7526586f6f4d94f9e60b9959eb14633dc1d59b9a",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 15000,
+      "tickSpacing": 150,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21105090,
+      "quote": "ARGUS"
+    },
+    "0xb719c0380663cc4b6a4642ce64fab1e4d9674437a5da9786bb064141f1204a37": {
+      "id": "0xb719c0380663cc4b6a4642ce64fab1e4d9674437a5da9786bb064141f1204a37",
+      "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 20,
+      "tickSpacing": 1,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21288845,
+      "quote": "cirBTC"
+    },
+    "0xb7c7bd36f8b19b7e6e60e412f31dfabc0f595e6c3ecc63ac20e8e15abbfe2fd8": {
+      "id": "0xb7c7bd36f8b19b7e6e60e412f31dfabc0f595e6c3ecc63ac20e8e15abbfe2fd8",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 21000,
+      "tickSpacing": 210,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21152479,
+      "quote": "ARGUS"
+    },
+    "0xb8156a6acb728f189c664b60d989aff30e154968d12bb8f427bdc95857bffb73": {
+      "id": "0xb8156a6acb728f189c664b60d989aff30e154968d12bb8f427bdc95857bffb73",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 10600,
+      "tickSpacing": 106,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21088092,
+      "quote": "ARGUS"
+    },
+    "0xb975733743abcffdc62507fe36eac83ad0d3600cb6ed4731cf62d32ad12a4425": {
+      "id": "0xb975733743abcffdc62507fe36eac83ad0d3600cb6ed4731cf62d32ad12a4425",
+      "currency0": "0x128cc466b61f542da60c70e3aa11c10e19b84edb",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 2300,
+      "tickSpacing": 23,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 22502227,
+      "quote": "WETH"
+    },
+    "0xb99ea8bf4bfe612dea9f6cf41ee2220d1946eb06765c30d0ceefdef0271b7239": {
+      "id": "0xb99ea8bf4bfe612dea9f6cf41ee2220d1946eb06765c30d0ceefdef0271b7239",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 10040,
+      "tickSpacing": 100,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21089599,
+      "quote": "ARGUS"
+    },
+    "0xba9840bc80d525071b6f1c36fccf13c9f1c630a1e6e6edf07ebf17df8425a66d": {
+      "id": "0xba9840bc80d525071b6f1c36fccf13c9f1c630a1e6e6edf07ebf17df8425a66d",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 9810,
+      "tickSpacing": 98,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21281510,
+      "quote": "ARGUS"
+    },
+    "0xbbe265a6972523e0a7201f6296482e92cba638c5a0b22ac4c78e686da4a0285b": {
+      "id": "0xbbe265a6972523e0a7201f6296482e92cba638c5a0b22ac4c78e686da4a0285b",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 1000,
+      "tickSpacing": 10,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21156150,
+      "quote": "EURC"
+    },
+    "0xbcea14f0fe0189c424c3f0fbfa0214da71e7cc6727e2892d0703cb70ef8590ab": {
+      "id": "0xbcea14f0fe0189c424c3f0fbfa0214da71e7cc6727e2892d0703cb70ef8590ab",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 34258,
+      "tickSpacing": 343,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21132846,
+      "quote": "ARGUS"
+    },
+    "0xbe11a0f3defc164666fb7534975a97e5def501d36218ebc95d2281d4f74ef49f": {
+      "id": "0xbe11a0f3defc164666fb7534975a97e5def501d36218ebc95d2281d4f74ef49f",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 9000,
+      "tickSpacing": 90,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21092497,
+      "quote": "ARGUS"
+    },
+    "0xbf9466ff4db897d06ed39af14367e3e934b4470b154e9636bccf6614596fda5e": {
+      "id": "0xbf9466ff4db897d06ed39af14367e3e934b4470b154e9636bccf6614596fda5e",
+      "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 7000,
+      "tickSpacing": 70,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21227013,
+      "quote": "cirBTC"
+    },
+    "0xc019b0603eacdd1b70eba21b7352d6614daf5395f4cf048166c93d0dcd9d65af": {
+      "id": "0xc019b0603eacdd1b70eba21b7352d6614daf5395f4cf048166c93d0dcd9d65af",
+      "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 2450,
+      "tickSpacing": 25,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 22193532,
+      "quote": "cirBTC"
+    },
+    "0xc0254fec12d761c1297865ad969f681c0328ae687889aebe67a53be6bd16900b": {
+      "id": "0xc0254fec12d761c1297865ad969f681c0328ae687889aebe67a53be6bd16900b",
+      "currency0": "0x128cc466b61f542da60c70e3aa11c10e19b84edb",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 490,
+      "tickSpacing": 5,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 22734164,
+      "quote": "WETH"
+    },
+    "0xc0a2b745b561c282fa59f5c0c751d52d785ede55c2d2e7a6cf85c6699b0af434": {
+      "id": "0xc0a2b745b561c282fa59f5c0c751d52d785ede55c2d2e7a6cf85c6699b0af434",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 904000,
+      "tickSpacing": 9040,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21717405,
+      "quote": "ARGUS"
+    },
+    "0xc189a3c98d019faf5498fbf8b0fcb566c3866140f3815afafb859621855d7f98": {
+      "id": "0xc189a3c98d019faf5498fbf8b0fcb566c3866140f3815afafb859621855d7f98",
+      "currency0": "0x128cc466b61f542da60c70e3aa11c10e19b84edb",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 880000,
+      "tickSpacing": 8800,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21181084,
+      "quote": "WETH"
+    },
+    "0xc28a1c158752bfff216957aa4a763fc6039640eb56d4a1c317d3fbbe842a84c0": {
+      "id": "0xc28a1c158752bfff216957aa4a763fc6039640eb56d4a1c317d3fbbe842a84c0",
+      "currency0": "0x128cc466b61f542da60c70e3aa11c10e19b84edb",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 75,
+      "tickSpacing": 1,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21188756,
+      "quote": "WETH"
+    },
+    "0xc2e11a05bee416d06bbd17a9fbe61edbf10114768c97dd351e07d8ec715b1eb7": {
+      "id": "0xc2e11a05bee416d06bbd17a9fbe61edbf10114768c97dd351e07d8ec715b1eb7",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 11111,
+      "tickSpacing": 111,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21522843,
+      "quote": "ARGUS"
+    },
+    "0xc51518ddb5387899ff66119f9b6a58db37f1acdcdc6c32365b9a1be048298a61": {
+      "id": "0xc51518ddb5387899ff66119f9b6a58db37f1acdcdc6c32365b9a1be048298a61",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 36868,
+      "tickSpacing": 369,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21096886,
+      "quote": "ARGUS"
+    },
+    "0xc6e1605ebdf096b78e66405da257a11800d6ed4308f9f65ba06677f7e0060f30": {
+      "id": "0xc6e1605ebdf096b78e66405da257a11800d6ed4308f9f65ba06677f7e0060f30",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 375,
+      "tickSpacing": 4,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21154175,
+      "quote": "EURC"
+    },
+    "0xc741c78a5104dca81f25a726064b543898c04cdf10aaeaf6e3ecbb344ef7f0fb": {
+      "id": "0xc741c78a5104dca81f25a726064b543898c04cdf10aaeaf6e3ecbb344ef7f0fb",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 79000,
+      "tickSpacing": 100,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21108797,
+      "quote": "ARGUS"
+    },
+    "0xc955cbfb9d03cde6f78901a81740264f895b9c00025beb9115cf2d7b86b3ee5a": {
+      "id": "0xc955cbfb9d03cde6f78901a81740264f895b9c00025beb9115cf2d7b86b3ee5a",
+      "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 3000,
+      "tickSpacing": 30,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21152502,
+      "quote": "cirBTC"
+    },
+    "0xc96ec046f0c094414e175ee751c1319dc2f22e685be5935e3406adbde85e6dda": {
+      "id": "0xc96ec046f0c094414e175ee751c1319dc2f22e685be5935e3406adbde85e6dda",
+      "currency0": "0x178b01f61cbea1d2a5581fe1621be607835ec349",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 9000,
+      "tickSpacing": 90,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21637392,
+      "quote": "XAUM"
+    },
+    "0xcbecbe6881ddede16dd9143e2e238f72872c75d48efe9067c3bbcfcd97a4f0e3": {
+      "id": "0xcbecbe6881ddede16dd9143e2e238f72872c75d48efe9067c3bbcfcd97a4f0e3",
+      "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 999999,
+      "tickSpacing": 10000,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 22078394,
+      "quote": "cirBTC"
+    },
+    "0xcdc4130dad4f2fa6a660d07d701439313c9b9f16fe4dc11c0598c42921ac984f": {
+      "id": "0xcdc4130dad4f2fa6a660d07d701439313c9b9f16fe4dc11c0598c42921ac984f",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 10720,
+      "tickSpacing": 107,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 23511631,
+      "quote": "EURC"
+    },
+    "0xce432ab09b0e0469b5a730bbfd48858f37a4638846463ba3b24b64369eabe4af": {
+      "id": "0xce432ab09b0e0469b5a730bbfd48858f37a4638846463ba3b24b64369eabe4af",
+      "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 10000,
+      "tickSpacing": 100,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21155567,
+      "quote": "cirBTC"
+    },
+    "0xcfe79f3838c42094c9d272ab91f8183a7b02ca0043e47d6ce5b809127c173e19": {
+      "id": "0xcfe79f3838c42094c9d272ab91f8183a7b02ca0043e47d6ce5b809127c173e19",
+      "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 100,
+      "tickSpacing": 1,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21288733,
+      "quote": "cirBTC"
+    },
+    "0xd066b146449d056f43f4c6fad90d22e29e98ad128754e9d1e0eb6f4a94a360ec": {
+      "id": "0xd066b146449d056f43f4c6fad90d22e29e98ad128754e9d1e0eb6f4a94a360ec",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 760000,
+      "tickSpacing": 7600,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21174328,
+      "quote": "EURC"
+    },
+    "0xd07dec1272c0ef018aa5093b155cfe5a34963cbef10b27ec6cf36ffd1a83c709": {
+      "id": "0xd07dec1272c0ef018aa5093b155cfe5a34963cbef10b27ec6cf36ffd1a83c709",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 9800,
+      "tickSpacing": 98,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21200717,
+      "quote": "ARGUS"
+    },
+    "0xd0ab4614a0541ea26790fd5b6d5d1fe019335d1b90e6e6c27bef23059151c67e": {
+      "id": "0xd0ab4614a0541ea26790fd5b6d5d1fe019335d1b90e6e6c27bef23059151c67e",
+      "currency0": "0x178b01f61cbea1d2a5581fe1621be607835ec349",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 880000,
+      "tickSpacing": 8800,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21270500,
+      "quote": "XAUM"
+    },
+    "0xd164e68d7810c88a422d665727889685f9e69ffeb43a523292ca8054be6f940e": {
+      "id": "0xd164e68d7810c88a422d665727889685f9e69ffeb43a523292ca8054be6f940e",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 10000,
+      "tickSpacing": 200,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21273045,
+      "quote": "ARGUS"
+    },
+    "0xd170f86834a1f94b3a0f56a09af9272ba82adc13b9200bd962d9e3520038fda0": {
+      "id": "0xd170f86834a1f94b3a0f56a09af9272ba82adc13b9200bd962d9e3520038fda0",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 4460,
+      "tickSpacing": 45,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21285729,
+      "quote": "ARGUS"
+    },
+    "0xd2a6280d679c1edbd33c0f6cb762ed230aece1bfe2ffaa4d7290aaf28c8eec40": {
+      "id": "0xd2a6280d679c1edbd33c0f6cb762ed230aece1bfe2ffaa4d7290aaf28c8eec40",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 10300,
+      "tickSpacing": 200,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21290837,
+      "quote": "ARGUS"
+    },
+    "0xd368f3319c8eb8c0007d61a5bf53024da120e38ed7534a952ed0f937f713bc16": {
+      "id": "0xd368f3319c8eb8c0007d61a5bf53024da120e38ed7534a952ed0f937f713bc16",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 37700,
+      "tickSpacing": 377,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21089288,
+      "quote": "ARGUS"
+    },
+    "0xd38a719812973a04b7c2a5fde43ea8c5f27cb3bd4a419bb27f5a380bfedb5ff9": {
+      "id": "0xd38a719812973a04b7c2a5fde43ea8c5f27cb3bd4a419bb27f5a380bfedb5ff9",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 100,
+      "tickSpacing": 1,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21123222,
+      "quote": "EURC"
+    },
+    "0xd4d25a5384c34a8d8163c4e79a86f54ad3b3198032990921162d1a12fa0ef1d7": {
+      "id": "0xd4d25a5384c34a8d8163c4e79a86f54ad3b3198032990921162d1a12fa0ef1d7",
+      "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 9000,
+      "tickSpacing": 90,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21081249,
+      "quote": "cirBTC"
+    },
+    "0xd72e823e5ddb2f83d024ce547bbedbb5abba9c24be971b880f32e2075a5f324e": {
+      "id": "0xd72e823e5ddb2f83d024ce547bbedbb5abba9c24be971b880f32e2075a5f324e",
+      "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 10700,
+      "tickSpacing": 107,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21438559,
+      "quote": "cirBTC"
+    },
+    "0xd7e64cc6c78fbaee73d29e01e4549b7b0f18ca4a12b580f7258cdd6eba962173": {
+      "id": "0xd7e64cc6c78fbaee73d29e01e4549b7b0f18ca4a12b580f7258cdd6eba962173",
+      "currency0": "0x128cc466b61f542da60c70e3aa11c10e19b84edb",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 870000,
+      "tickSpacing": 8700,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21935011,
+      "quote": "WETH"
+    },
+    "0xd88d1abf61abca0b141af974ae26a7b7df6e896b3f24404e44e5a6315caa4c8f": {
+      "id": "0xd88d1abf61abca0b141af974ae26a7b7df6e896b3f24404e44e5a6315caa4c8f",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 810230,
+      "tickSpacing": 8102,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21139982,
+      "quote": "ARGUS"
+    },
+    "0xd8f6f213f343f2bc9bc734d285338c87192768e32a51136efb5bf657d003df57": {
+      "id": "0xd8f6f213f343f2bc9bc734d285338c87192768e32a51136efb5bf657d003df57",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 10800,
+      "tickSpacing": 108,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21086836,
+      "quote": "ARGUS"
+    },
+    "0xda4c33031b1cdc77f77cd44cd9a73b0f30f207d51cdf6f79045231b050eb151d": {
+      "id": "0xda4c33031b1cdc77f77cd44cd9a73b0f30f207d51cdf6f79045231b050eb151d",
+      "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 8940,
+      "tickSpacing": 89,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 22460212,
+      "quote": "cirBTC"
+    },
+    "0xdc28ab5088be31e4586dbe652f7bd35b26b3340bd3933f80fbc09c174c4904d0": {
+      "id": "0xdc28ab5088be31e4586dbe652f7bd35b26b3340bd3933f80fbc09c174c4904d0",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 50000,
+      "tickSpacing": 200,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21066106,
+      "quote": "ARGUS"
+    },
+    "0xdd12ef66d6ea9e0ac8928d8f8c0c2ba9df8c680f1b87d6a1d8c0a3dd4a5b91e4": {
+      "id": "0xdd12ef66d6ea9e0ac8928d8f8c0c2ba9df8c680f1b87d6a1d8c0a3dd4a5b91e4",
+      "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 800000,
+      "tickSpacing": 8000,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21086724,
+      "quote": "cirBTC"
+    },
+    "0xdd8ec668253e301e5afce3ae3e6b36ecca1935dfa03a8c7caa0eab1528056a8e": {
+      "id": "0xdd8ec668253e301e5afce3ae3e6b36ecca1935dfa03a8c7caa0eab1528056a8e",
+      "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 5500,
+      "tickSpacing": 55,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21575977,
+      "quote": "cirBTC"
+    },
+    "0xdd9da42901118c475e6efb78117100e611c675e2c53bc801c4d2bfdd504b2e8d": {
+      "id": "0xdd9da42901118c475e6efb78117100e611c675e2c53bc801c4d2bfdd504b2e8d",
+      "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 375,
+      "tickSpacing": 4,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21086388,
+      "quote": "cirBTC"
+    },
+    "0xdda220b076877ddf31f3945dba353b96eb46f60f350f5c806e089af3e1e33ec9": {
+      "id": "0xdda220b076877ddf31f3945dba353b96eb46f60f350f5c806e089af3e1e33ec9",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 900000,
+      "tickSpacing": 9000,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21689360,
+      "quote": "ARGUS"
+    },
+    "0xde14d95fdcdbf81333247e5b134d8a0098bb7b3401dedd63e7fc000ce0c99b22": {
+      "id": "0xde14d95fdcdbf81333247e5b134d8a0098bb7b3401dedd63e7fc000ce0c99b22",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 750000,
+      "tickSpacing": 7500,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21142527,
+      "quote": "ARGUS"
+    },
+    "0xdf3ec21f1731721341320755e2e558c4a9b91077e6d3f7b8133a5e5d81fcbc24": {
+      "id": "0xdf3ec21f1731721341320755e2e558c4a9b91077e6d3f7b8133a5e5d81fcbc24",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 9750,
+      "tickSpacing": 98,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21281004,
+      "quote": "ARGUS"
+    },
+    "0xdf4145d5537cf4862c3e333a56ff70042f59932d5d2b8582f6087ab1a39689fe": {
+      "id": "0xdf4145d5537cf4862c3e333a56ff70042f59932d5d2b8582f6087ab1a39689fe",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 888000,
+      "tickSpacing": 8880,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21268669,
+      "quote": "ARGUS"
+    },
+    "0xe1d1d8b856413403a4099128ae9fe31163fa7bef83e99bb6741263fc558d7766": {
+      "id": "0xe1d1d8b856413403a4099128ae9fe31163fa7bef83e99bb6741263fc558d7766",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 298,
+      "tickSpacing": 3,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21174021,
+      "quote": "EURC"
+    },
+    "0xe233c4e44ae63d48cdb3b8a17fa18ef76bf80ee85d6b621e92b29c7788a24f17": {
+      "id": "0xe233c4e44ae63d48cdb3b8a17fa18ef76bf80ee85d6b621e92b29c7788a24f17",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 38800,
+      "tickSpacing": 388,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21178054,
+      "quote": "ARGUS"
+    },
+    "0xe2b651ffbacc2eca03d192b7cfa04dfe391e9d6b6355b5124221ddaf21bed365": {
+      "id": "0xe2b651ffbacc2eca03d192b7cfa04dfe391e9d6b6355b5124221ddaf21bed365",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 999999,
+      "tickSpacing": 10000,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21151867,
+      "quote": "ARGUS"
+    },
+    "0xe52088c190c5ddb42d12832826164e85bb76899aae22815fbc79f36bb703cc2b": {
+      "id": "0xe52088c190c5ddb42d12832826164e85bb76899aae22815fbc79f36bb703cc2b",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 500000,
+      "tickSpacing": 5000,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21076816,
+      "quote": "ARGUS"
+    },
+    "0xe59a5f9a62bf7d473736d3c2fe2b610a67251242fba68be9601487fd3b594d3b": {
+      "id": "0xe59a5f9a62bf7d473736d3c2fe2b610a67251242fba68be9601487fd3b594d3b",
+      "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 11000,
+      "tickSpacing": 110,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21413088,
+      "quote": "cirBTC"
+    },
+    "0xe787849c5dbeabb904e395def75022c347f45ee845918ec8856e29e4b950df87": {
+      "id": "0xe787849c5dbeabb904e395def75022c347f45ee845918ec8856e29e4b950df87",
+      "currency0": "0x178b01f61cbea1d2a5581fe1621be607835ec349",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 920100,
+      "tickSpacing": 9201,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21890436,
+      "quote": "XAUM"
+    },
+    "0xe9e43e6b7bf99e93777b513db99c9da246e3d591896c1928888427776de5177d": {
+      "id": "0xe9e43e6b7bf99e93777b513db99c9da246e3d591896c1928888427776de5177d",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 6500,
+      "tickSpacing": 65,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21096651,
+      "quote": "ARGUS"
+    },
+    "0xe9fa2a39500fdc78436d584c9ce99f6caddf0ace980923edfc2eaa09da2cee78": {
+      "id": "0xe9fa2a39500fdc78436d584c9ce99f6caddf0ace980923edfc2eaa09da2cee78",
+      "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 900000,
+      "tickSpacing": 9000,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21082964,
+      "quote": "cirBTC"
+    },
+    "0xeb0fd02fb8044d5514fb6e165ee134fd547eff0378bb33b76f4b81d8b03bd1ae": {
+      "id": "0xeb0fd02fb8044d5514fb6e165ee134fd547eff0378bb33b76f4b81d8b03bd1ae",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 500,
+      "tickSpacing": 10,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 2571955,
+      "quote": "EURC"
+    },
+    "0xeb7fd29ffadf886d17cdd1da94c84abd773f039f1da7b8d404c3ef2b1019abf8": {
+      "id": "0xeb7fd29ffadf886d17cdd1da94c84abd773f039f1da7b8d404c3ef2b1019abf8",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 984560,
+      "tickSpacing": 9846,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21696306,
+      "quote": "ARGUS"
+    },
+    "0xeb9331ce3edb9b7ef46da54a3718ef7c0a7dfc8decd186a22b8c72e7e65b72e4": {
+      "id": "0xeb9331ce3edb9b7ef46da54a3718ef7c0a7dfc8decd186a22b8c72e7e65b72e4",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 375,
+      "tickSpacing": 4,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21094153,
+      "quote": "ARGUS"
+    },
+    "0xebde8959fac1a0a1f837189e7f00f40566f4c1fc6efa3b3c987222222fd31455": {
+      "id": "0xebde8959fac1a0a1f837189e7f00f40566f4c1fc6efa3b3c987222222fd31455",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 40000,
+      "tickSpacing": 200,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21066675,
+      "quote": "ARGUS"
+    },
+    "0xed7d036fc9b063630b7433a2597ee6144867655aa0796763ddafb9ee8f598ed9": {
+      "id": "0xed7d036fc9b063630b7433a2597ee6144867655aa0796763ddafb9ee8f598ed9",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 9500,
+      "tickSpacing": 95,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21088546,
+      "quote": "ARGUS"
+    },
+    "0xee219f844bb5cbb8389db4faa927ab2ee0a8f015a750f83e23e0184f1538b50a": {
+      "id": "0xee219f844bb5cbb8389db4faa927ab2ee0a8f015a750f83e23e0184f1538b50a",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 880000,
+      "tickSpacing": 8800,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21268086,
+      "quote": "EURC"
+    },
+    "0xeec8e04b9a685d232625c5159fc1ed2cb68fbf8c2291aebf8a77e793aa4e3fb2": {
+      "id": "0xeec8e04b9a685d232625c5159fc1ed2cb68fbf8c2291aebf8a77e793aa4e3fb2",
+      "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 3150,
+      "tickSpacing": 32,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21242341,
+      "quote": "cirBTC"
+    },
+    "0xf0d98a8bb7a80fcdacafaab932f0a21dde089f655da539f4017974096c9e1693": {
+      "id": "0xf0d98a8bb7a80fcdacafaab932f0a21dde089f655da539f4017974096c9e1693",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 39100,
+      "tickSpacing": 391,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21144150,
+      "quote": "ARGUS"
+    },
+    "0xf201fa904cc6fa723e938ce4a3b4f9dd3b75394b95d5302d91168d1ccf283c25": {
+      "id": "0xf201fa904cc6fa723e938ce4a3b4f9dd3b75394b95d5302d91168d1ccf283c25",
+      "currency0": "0x128cc466b61f542da60c70e3aa11c10e19b84edb",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 500000,
+      "tickSpacing": 5000,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21180764,
+      "quote": "WETH"
+    },
+    "0xf3645f230bc11840d79d445c72bed0391c4732a259c2a1b605fd5165bbdad5ca": {
+      "id": "0xf3645f230bc11840d79d445c72bed0391c4732a259c2a1b605fd5165bbdad5ca",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 870000,
+      "tickSpacing": 8700,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 22106760,
+      "quote": "EURC"
+    },
+    "0xf38ec6467eea8482d8bc154218ad3f92b0821a23f3ad9fb915f6de7d1046027c": {
+      "id": "0xf38ec6467eea8482d8bc154218ad3f92b0821a23f3ad9fb915f6de7d1046027c",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 75,
+      "tickSpacing": 1,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21094860,
+      "quote": "ARGUS"
+    },
+    "0xf39255c1d723640e4dc38a46b1bedda5a1a78f71fa4cdd0e818519c39c484f4a": {
+      "id": "0xf39255c1d723640e4dc38a46b1bedda5a1a78f71fa4cdd0e818519c39c484f4a",
+      "currency0": "0x128cc466b61f542da60c70e3aa11c10e19b84edb",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 20000,
+      "tickSpacing": 200,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21190252,
+      "quote": "WETH"
+    },
+    "0xf4abc2ba92b4ff189a92f7f241ceffcee8f8993f116dd5a443900d0ed4a95e55": {
+      "id": "0xf4abc2ba92b4ff189a92f7f241ceffcee8f8993f116dd5a443900d0ed4a95e55",
+      "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 880000,
+      "tickSpacing": 8800,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21268170,
+      "quote": "cirBTC"
+    },
+    "0xf6327d8464f090f8054daad438ecb682decb159f91307418aeef13e9824402a0": {
+      "id": "0xf6327d8464f090f8054daad438ecb682decb159f91307418aeef13e9824402a0",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 2500,
+      "tickSpacing": 25,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21084187,
+      "quote": "ARGUS"
+    },
+    "0xf67fc9103506b4d2ab3f5fe57dd8b5bf1f566e460dfe466503c2410c00b36d09": {
+      "id": "0xf67fc9103506b4d2ab3f5fe57dd8b5bf1f566e460dfe466503c2410c00b36d09",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 299,
+      "tickSpacing": 3,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21171914,
+      "quote": "EURC"
+    },
+    "0xf6d372c82e31bdee2a9f50239d3fa8b05393e19b3d32b436f96671eca49ebf88": {
+      "id": "0xf6d372c82e31bdee2a9f50239d3fa8b05393e19b3d32b436f96671eca49ebf88",
+      "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 9600,
+      "tickSpacing": 96,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21777346,
+      "quote": "cirBTC"
+    },
+    "0xf77dcc99ff598ee0c39366c31788e879346e490614c311d337d43a4a54be3751": {
+      "id": "0xf77dcc99ff598ee0c39366c31788e879346e490614c311d337d43a4a54be3751",
+      "currency0": "0x128cc466b61f542da60c70e3aa11c10e19b84edb",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 2100,
+      "tickSpacing": 21,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 22197367,
+      "quote": "WETH"
+    },
+    "0xf77f1e35906d6e457f0b124e91f60e6e1fa41bf6eeb707be700bd63a9bd03df2": {
+      "id": "0xf77f1e35906d6e457f0b124e91f60e6e1fa41bf6eeb707be700bd63a9bd03df2",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 32322,
+      "tickSpacing": 323,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21188531,
+      "quote": "ARGUS"
+    },
+    "0xf78715c332611601a466f7f00dc90749af8993e0e620b45b12e67a971ce50192": {
+      "id": "0xf78715c332611601a466f7f00dc90749af8993e0e620b45b12e67a971ce50192",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 20,
+      "tickSpacing": 1,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21123353,
+      "quote": "EURC"
+    },
+    "0xf84b0ee652bb535910828dd12ddb3182fc9a35b3e4aaa01ef3a74eb25289ddb2": {
+      "id": "0xf84b0ee652bb535910828dd12ddb3182fc9a35b3e4aaa01ef3a74eb25289ddb2",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 36989,
+      "tickSpacing": 370,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21092320,
+      "quote": "ARGUS"
+    },
+    "0xf92513c445ada5d2c6c991e22ac7c679fc4f409c8d48599cc8ae811413a1f5ae": {
+      "id": "0xf92513c445ada5d2c6c991e22ac7c679fc4f409c8d48599cc8ae811413a1f5ae",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 38810,
+      "tickSpacing": 388,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21079819,
+      "quote": "ARGUS"
+    },
+    "0xf9a7d535a7d2c0b6aa57c7a58fea5e9236f0fc3298dc0f29d45d28b6a5c13738": {
+      "id": "0xf9a7d535a7d2c0b6aa57c7a58fea5e9236f0fc3298dc0f29d45d28b6a5c13738",
+      "currency0": "0x128cc466b61f542da60c70e3aa11c10e19b84edb",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 1000,
+      "tickSpacing": 10,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21845746,
+      "quote": "WETH"
+    },
+    "0xfb761016c8554cd895cd2db1b243b5be3d601ddb2d980f32593768787345ee0a": {
+      "id": "0xfb761016c8554cd895cd2db1b243b5be3d601ddb2d980f32593768787345ee0a",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 4350,
+      "tickSpacing": 44,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21786455,
+      "quote": "EURC"
+    },
+    "0xfb8548b4ff27561d87480be6a9eaa54ed70e4acbf0573bcc3474e791b9fc4df7": {
+      "id": "0xfb8548b4ff27561d87480be6a9eaa54ed70e4acbf0573bcc3474e791b9fc4df7",
+      "currency0": "0x128cc466b61f542da60c70e3aa11c10e19b84edb",
+      "currency1": "0x3600000000000000000000000000000000000000",
+      "fee": 2900,
+      "tickSpacing": 29,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 22494227,
+      "quote": "WETH"
+    },
+    "0xfcfe35a013979f68fad4c62e6cf53f898faf5e43c7c710abd556fe77ec6a6e23": {
+      "id": "0xfcfe35a013979f68fad4c62e6cf53f898faf5e43c7c710abd556fe77ec6a6e23",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 5240,
+      "tickSpacing": 52,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 22067948,
+      "quote": "EURC"
+    },
+    "0xfd729a7685a6575523769d0e6be7a756223cb2e67a6f652cd51ce2cd71b04460": {
+      "id": "0xfd729a7685a6575523769d0e6be7a756223cb2e67a6f652cd51ce2cd71b04460",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 971100,
+      "tickSpacing": 9711,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 22074961,
+      "quote": "ARGUS"
+    },
+    "0xfe1fdbbbba12b7143109cf5fbbbb113f80dc6c0f752986cafdf7538468195360": {
+      "id": "0xfe1fdbbbba12b7143109cf5fbbbb113f80dc6c0f752986cafdf7538468195360",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "fee": 8350,
+      "tickSpacing": 84,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 22214139,
+      "quote": "EURC"
+    },
+    "0xff13a52f478593755c73ba0d46376f98f7d80878a610715a83a584015b30089a": {
+      "id": "0xff13a52f478593755c73ba0d46376f98f7d80878a610715a83a584015b30089a",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xbbe6aab0ed76e90aea0d1cd978ec231c8adcdf8b",
+      "fee": 990000,
+      "tickSpacing": 9900,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 22510894,
+      "quote": "GBPA"
+    },
+    "0xff678893d69e8d7609cd7f4284025353b480ccc3dd7c727d7fb26f0842411680": {
+      "id": "0xff678893d69e8d7609cd7f4284025353b480ccc3dd7c727d7fb26f0842411680",
+      "currency0": "0x3600000000000000000000000000000000000000",
+      "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "fee": 8880,
+      "tickSpacing": 89,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "initializedAtBlock": 21098526,
+      "quote": "ARGUS"
+    }
+  }
+}

@@ -413,3 +413,40 @@ class AF110RehearsalFork(unittest.TestCase):
         self.assertEqual(after["measuredAtBlock"], head)
         cfg["measuredAtBlock"] = head
         self.assertEqual(after, cfg, "only measuredAtBlock moved")
+
+
+class RoutesWarning(unittest.TestCase):
+    """Run A12: `remeasure.py routes` compares the committed routes with the enumerated winners; a warning only."""
+
+    def test_route_warnings_name_a_better_pool_and_an_ineligible_route_pool(self):
+        adm = {"EURC": {"routes": ["0xa"], "winner": "0xb", "winnerOutsideRoutes": True, "candidates": [
+            {"key": "0xb", "venue": "UNI_V3_TWAP", "feeOrTickSpacing": 500, "costAtWindowUsd": 12_000.4,
+             "poolTvlUsd": 76_000, "headroom": 2.1, "route": False, "eligible": True, "notEligible": []},
+            {"key": "0xa", "venue": "AERO_LITE_TWAP", "route": True, "eligible": False, "notEligible": ["liquidity 0 now"]}]},
+            "ARGUS": {"routes": ["0xc"], "winner": "0xc", "winnerOutsideRoutes": False, "candidates": [
+                {"key": "0xc", "venue": "UNI_V3_TWAP", "route": True, "eligible": True, "notEligible": []}]}}
+        w = rm.route_warnings({"admission": adm})
+        self.assertEqual(len(w), 2)
+        self.assertIn("EURC: a better-qualifying pool exists outside the committed route", w[0])
+        self.assertIn("the operator brings it to M (runbook 6.5)", w[0])
+        self.assertIn("EURC: the committed route pool AERO_LITE_TWAP 0xa is not eligible: liquidity 0 now", w[1])
+        self.assertEqual(rm.route_warnings({"admission": {"ARGUS": adm["ARGUS"]}}), [])
+        self.assertEqual(rm.route_warnings({}), [])
+
+    def test_routes_cli_is_a_warning_only(self):
+        d = tempfile.mkdtemp()
+        p = os.path.join(d, "m.json")
+        with open(p, "w") as f:
+            json.dump({"admission": {"EURC": {"routes": ["0xa"], "winner": "0xb", "winnerOutsideRoutes": True,
+                                               "candidates": [{"key": "0xb", "venue": "UNI_V3_TWAP", "route": False,
+                                                               "eligible": True, "notEligible": []}]}}}, f)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(rm.main(["routes", "--measurements", p]), 0)  # never a refusal
+        self.assertIn("WARNING EURC", out.getvalue())
+        self.assertIn("1 warning(s); the committed routes are unchanged", out.getvalue())
+        with open(p, "w") as f:
+            json.dump({"proposal": {}}, f)
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(rm.main(["routes", "--measurements", p]), 0)
+        self.assertIn("no admission table", out.getvalue())

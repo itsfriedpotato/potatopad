@@ -12,6 +12,16 @@ Usage (from the repo root; Python 3 standard library only):
     python3 tools/deploy-config/measure.py --no-head               # pin only
     python3 tools/deploy-config/measure.py --safe-only --write     # only the safeChecks block (IA-R3b), nothing else
     python3 tools/deploy-config/measure.py --config <path> ...     # IA-R3d 2: read and write another config file
+    python3 tools/deploy-config/measure.py --no-enumerate          # run A12: skip the factory enumeration (smoke runs)
+
+Factory enumeration (run A12, M 2026-10-25): for every token quote the run enumerates EVERY QUOTE/USDC pool the venues
+hold at the measuring block (Uniswap v3: getPool at every fee tier feeAmountTickSpacing enables; Aero Lite: getPool at
+every tickSpacings() value; Uniswap v4: the hookless pools from the PoolManager's Initialize logs, kept in
+docs/portal9/deploy/portal9-v4-pools.json with an incremental cursor so a re-run scans only new blocks), scores each with
+measure() and propose(), and prints a per-quote admission table (`admission` in the measurements file). A pool with
+cardinality <= 1, no initialized observation, zero liquidity, or an observation history under the 600 s window floor is
+"not eligible", never a crash. ROUTES stays the committed selection: enumeration never changes a route by itself (the
+operator chooses, runbook 6.5), and the run fails if a ROUTES pool is not among the enumerated live pools.
 
 A HAND-RUN TOOL (v2.24 §0.16, IA-0 Q2), like tools/p4b-crank-replay, tools/portal8-baseline and tools/v4-pin (v2.23
 §0.15 R16d Q4): CI and `make` never run it. Its RPCs (Tooling D1 I9a, M 2026-10-08): ARC_RPC_URL first if set, then
@@ -46,7 +56,10 @@ HEADROOM_FLAG = 1.5  # flag a pool whose current (or harmonic-over-window) L is 
 WINDOW_FLOOR_S = 600  # never propose a shorter window (the P1a-P2b tested value; ~ the bond's 1,200-block interval)
 WINDOW_STEP_S = 60  # windows are whole minutes
 HISTORY_DAYS = 7
-LOG_CHUNK = 1_000  # rpc.mainnet.arc.io serves 1,000-block getLogs (2026-10-10); aligned so pin and head share the cache
+# rpc.mainnet.arc.io serves 10,000-block eth_getLogs ranges (measured 2026-10-25, run A11; it served 1,000 on 2026-10-10 and
+# this was 1,000 until run A12). Chunks are aligned to multiples of it, so the pin and the head share the cache. A range the
+# host refuses as too large is halved on the fly (_logs_split).
+LOG_CHUNK = 10_000
 MIN_CRANK_USD = 1  # §0 item 12 / R-QR-1: ~$1 of the quote
 BASKET_USD_EACH = 0.5  # standard baskets: $0.50 of each constituent per whole basket (a $1 basket at the pin)
 
@@ -187,6 +200,18 @@ FLAG_FEE_ON_TRANSFER = 2  # ArgusV6QuoteRegistry.FLAG_FEE_ON_TRANSFER; ARGUS is 
 STANDARD_BASKETS = [("USDC/EURC 50/50", "bUSDC-EURC", ["USDC", "EURC"]),
                     ("USDC/ARGUS 50/50", "bUSDC-ARGUS", ["USDC", "ARGUS"])]
 
+# ---------------------------------------------------------------- factory enumeration (run A12, M 2026-10-25)
+# Uniswap v3: the fee tiers probed through `feeAmountTickSpacing(fee)` (0 = the tier is not enabled on this factory; Arc's
+# factory enables 100 / 1, 500 / 10, 3000 / 60, 10000 / 200, read 2026-10-25). Aero Lite: every `tickSpacings()` value.
+V3_FEE_TIERS = (100, 500, 3_000, 10_000)
+# The PoolManager's first block with code (eth_getCode binary search, 2026-10-25): the v4 Initialize scan starts here
+# once; later runs continue from the index file's cursor.
+POOL_MANAGER_FROM_BLOCK = 1_948_056
+V4_POOL_INDEX_PATH = os.path.join(REPO, "docs", "portal9", "deploy", "portal9-v4-pools.json")
+# R-QR-4's admission measure: the spec's $30,000-$50,000 pool balances. A pool below the lower figure is "not eligible"
+# in the admission table (advisory: a ROUTES pool below it is flagged, never refused; M rules on routes).
+TVL_FLOOR_USD = 30_000
+
 # ---------------------------------------------------------------- deploy (R17, §10 steps 2-3)
 # Every contract deployed through the CREATE2 deployer, in §10 step 3's order. Vesting vault V5 (design E15): the vesting
 # vault is deployed at stage A (step 3 item 4, constructor (addresses.safe)); there is no lock-vault input any more.
@@ -232,12 +257,16 @@ SEL = {k: selector(v) for k, v in {
     "token0": "token0()", "token1": "token1()", "fee": "fee()", "tickSpacing": "tickSpacing()",
     "liquidity": "liquidity()", "slot0": "slot0()", "observations": "observations(uint256)",
     "observe": "observe(uint32[])", "decimals": "decimals()", "symbol": "symbol()",
-    "balanceOf": "balanceOf(address)"}.items()}
+    "balanceOf": "balanceOf(address)",
+    # run A12: factory enumeration
+    "feeAmountTickSpacing": "feeAmountTickSpacing(uint24)", "getPoolV3": "getPool(address,address,uint24)",
+    "getPoolAero": "getPool(address,address,int24)", "tickSpacings": "tickSpacings()"}.items()}
 T_SWAP = topic("Swap(address,address,int256,int256,uint160,uint128,int24)")
 T_MINT = topic("Mint(address,address,int24,int24,uint128,uint256,uint256)")
 T_BURN = topic("Burn(address,int24,int24,uint128,uint256,uint256)")
 T_SWAP4 = topic("Swap(bytes32,address,int128,int128,uint160,uint128,int24,uint24)")
 T_MODLIQ = topic("ModifyLiquidity(bytes32,address,int24,int24,int256,bytes32)")
+T_INIT4 = topic("Initialize(bytes32,address,address,uint24,int24,address,uint160,int24)")  # run A12: v4 pool enumeration
 V4_POOLS_SLOT = 6  # v4-core StateLibrary.POOLS_SLOT; liquidity at +3
 
 
@@ -348,6 +377,127 @@ class Chain:
 def v4_pool_id(quote, fee, spacing):
     a, b = sorted([USDC.lower(), quote.lower()])
     return "0x" + keccak256(addr_word(a) + addr_word(b) + enc_uint(fee) + enc_uint(spacing) + bytes(32)).hex(), a, b
+
+
+# ---------------------------------------------------------------- factory enumeration (run A12)
+def word_addr(w):
+    """A 32-byte ABI word as a checksummed-free 0x address string (lower case)."""
+    return "0x" + w.to_bytes(32, "big")[12:].hex()
+
+
+def enumerate_factory_pools(ch, quote, block):
+    """Every QUOTE/USDC pool the two TWAP factories hold at `block`: Uniswap v3 `getPool` at every fee tier that
+    `feeAmountTickSpacing` enables (V3_FEE_TIERS; 0 = disabled), Aero Lite `getPool` at every `tickSpacings()` value.
+    Returns [(kind, pool address, fee or tick spacing)] in probe order; a zero pool address is "no pool"."""
+    out = []
+    for fee in V3_FEE_TIERS:
+        spacing = signed(ch.call_words(UNI_V3_FACTORY, SEL["feeAmountTickSpacing"] + enc_uint(fee).hex(), block)[0], 256)
+        if spacing == 0:
+            continue
+        w = ch.call_words(UNI_V3_FACTORY, SEL["getPoolV3"] + addr_word(quote).hex() + addr_word(USDC).hex()
+                          + enc_uint(fee).hex(), block)
+        if w and w[0]:
+            out.append(("V3", word_addr(w[0]), fee))
+    w = ch.call_words(AERO_LITE_FACTORY, SEL["tickSpacings"], block)  # int24[]: offset, length, items
+    spacings = [signed(x, 256) for x in w[2:2 + w[1]]] if len(w) >= 2 else []
+    for sp in spacings:
+        w = ch.call_words(AERO_LITE_FACTORY, SEL["getPoolAero"] + addr_word(quote).hex() + addr_word(USDC).hex()
+                          + enc_uint(sp).hex(), block)
+        if w and w[0]:
+            out.append(("AERO", word_addr(w[0]), sp))
+    return out
+
+
+def load_v4_index(path=V4_POOL_INDEX_PATH):
+    """The hookless-pool index with its cursor; empty (cursor POOL_MANAGER_FROM_BLOCK - 1) when the file is absent."""
+    if os.path.exists(path):
+        with open(path) as f:
+            idx = json.load(f)
+        if type(idx.get("cursorBlock")) is not int or not isinstance(idx.get("pools"), dict):
+            raise SystemExit(f"measure.py: {path} is not a v4 pool index (cursorBlock, pools)")
+        return idx
+    return {"cursorBlock": POOL_MANAGER_FROM_BLOCK - 1, "pools": {}, "initializeLogsSeen": 0}
+
+
+def decode_initialize(lg):
+    """One PoolManager Initialize log -> {id, currency0, currency1, fee, tickSpacing, hooks, initializedAtBlock}."""
+    t, d = lg["topics"], words(lg["data"])
+    return {"id": t[1].lower(), "currency0": "0x" + t[2][26:].lower(), "currency1": "0x" + t[3][26:].lower(),
+            "fee": d[0], "tickSpacing": signed(d[1], 256), "hooks": word_addr(d[2]),
+            "initializedAtBlock": int(lg["blockNumber"], 16)}
+
+
+def known_quote_of(c0, c1):
+    """The config quote symbol a hookless USDC pair prices, or None (not a USDC pair, or not a known quote)."""
+    if USDC.lower() not in (c0, c1):
+        return None
+    other = c1 if c0 == USDC.lower() else c0
+    for sym, a in QUOTES.items():
+        if sym != "USDC" and a.lower() == other:
+            return sym
+    return None
+
+
+def scan_v4_pools(rpc, block, index):
+    """Extend the index from its cursor to `block` with every hookless QUOTE/USDC pool initialised in between (the
+    PoolManager's Initialize logs, LOG_CHUNK blocks at a time). Returns (index, scanned block count). A run at a block
+    below the cursor scans nothing: enumerate_v4_pools filters by initializedAtBlock."""
+    start = index["cursorBlock"] + 1
+    if block <= index["cursorBlock"]:
+        return index, 0
+    logs = chunked_logs(rpc, POOL_MANAGER, [[T_INIT4]], start, block)
+    index["initializeLogsSeen"] = index.get("initializeLogsSeen", 0) + len(logs)
+    for lg in logs:
+        p = decode_initialize(lg)
+        q = known_quote_of(p["currency0"], p["currency1"])
+        if q is None or int(p["hooks"], 16) != 0:
+            continue
+        p["quote"] = q
+        index["pools"][p["id"]] = p
+    index["cursorBlock"] = block
+    index["_comment"] = ("Run A12: every hookless QUOTE/USDC Uniswap v4 pool initialised on Arc's PoolManager up to "
+                         "cursorBlock, from its Initialize logs (tools/deploy-config/measure.py scan_v4_pools). A re-run "
+                         "scans only from cursorBlock + 1 (never from genesis); pools initialised after the measuring "
+                         "block are ignored for that block. Candidates only: no route is changed by this file.")
+    return index, block - start + 1
+
+
+def save_v4_index(index, path=V4_POOL_INDEX_PATH):
+    with open(path, "w") as f:
+        json.dump({"_comment": index.get("_comment", ""), "cursorBlock": index["cursorBlock"],
+                   "initializeLogsSeen": index.get("initializeLogsSeen", 0),
+                   "pools": dict(sorted(index["pools"].items()))}, f, indent=2)
+        f.write("\n")
+
+
+def enumerate_v4_pools(index, quote, block):
+    """The index's hookless QUOTE/USDC pools initialised at or before `block`, as (pool id, fee, tick spacing)."""
+    return [(p["id"], p["fee"], p["tickSpacing"]) for p in sorted(index["pools"].values(), key=lambda x: x["id"])
+            if p.get("quote") == quote and p["initializedAtBlock"] <= block]
+
+
+def route_key(q, kind, ref):
+    """The measurement key of a ROUTES entry: the pool address (lower case) or the v4 pool id."""
+    return v4_pool_id(QUOTES[q], *ref)[0] if kind == "V4" else ref.lower()
+
+
+def enumerate_candidates(ch, block, v4_index):
+    """key -> (quote, kind, ref, fee or tick spacing) for every live QUOTE/USDC pool of every token quote at `block`.
+    Refuses (SystemExit) unless every ROUTES pool is among them."""
+    cands = {}
+    for q in QUOTE_ORDER:
+        if q == "USDC":
+            continue
+        for kind, pool, fs in enumerate_factory_pools(ch, QUOTES[q], block):
+            cands[pool.lower()] = (q, kind, pool, fs)
+        for pid, fee, spacing in enumerate_v4_pools(v4_index, q, block):
+            cands[pid] = (q, "V4", (fee, spacing), fee)
+    missing = [f"{q} {kind} {ref}" for q, route in ROUTES.items() for kind, ref in route["pools"]
+               if route_key(q, kind, ref) not in cands]
+    if missing:
+        raise SystemExit(f"measure.py: ROUTES pool(s) not among the factories' live QUOTE/USDC pools at block {block:,}: "
+                         + "; ".join(missing))
+    return cands
 
 
 # ---------------------------------------------------------------- 7-day liquidity history from logs
@@ -508,7 +658,10 @@ def round_cost_usd(L, sqrt_p, fee_ppm, quote_is_token0, move_bps, usd_per_token1
 
 
 # ---------------------------------------------------------------- measurement
-def measure(rpc, block, log_progress=True):
+def measure(rpc, block, log_progress=True, v4_index=None):
+    """Every ROUTES pool and (run A12, when `v4_index` is given) every enumerated QUOTE/USDC candidate pool at `block`:
+    state, 7-day liquidity history, balances. Each pool entry carries `route` (a ROUTES pool) and `index` (its position
+    in the route, None for a candidate)."""
     ch = Chain(rpc)
     ts = ch.ts(block)
     span = 200_000
@@ -530,6 +683,17 @@ def measure(rpc, block, log_progress=True):
                 v4_pools.append((q, i, pid, ref, c0, c1))
             else:
                 twap_pools.append((q, i, kind, ref))
+    if v4_index is not None:  # run A12: the enumerated candidates beside the routes (a route pool is never duplicated)
+        routed = {route_key(q, kind, ref) for q, route in ROUTES.items() for kind, ref in route["pools"]}
+        for key, (q, kind, ref, _fs) in enumerate_candidates(ch, block, v4_index).items():
+            if key in routed:
+                continue
+            if kind == "V4":
+                pid, c0, c1 = v4_pool_id(QUOTES[q], *ref)
+                v4_pools.append((q, None, pid, ref, c0, c1))
+            else:
+                twap_pools.append((q, None, kind, ref))
+        print(f"  enumerated {len(twap_pools) + len(v4_pools)} QUOTE/USDC pools ({len(routed)} routed)", flush=True)
 
     # history logs (shared, chunk-aligned)
     print("  fetching TWAP-pool logs ...", flush=True)
@@ -546,20 +710,28 @@ def measure(rpc, block, log_progress=True):
         fee = ch.call_words(pool, SEL["fee"], block)[0]
         spacing = signed(ch.call_words(pool, SEL["tickSpacing"], block)[0], 256)
         st = ch.v3_state(pool, kind, block)
-        oldest_i = (st["observationIndex"] + 1) % st["cardinality"]
-        ob = ch.observation(pool, oldest_i, block)
-        if not ob["initialized"]:
-            ob = ch.observation(pool, 0, block)
+        # Run A12 (the cardinality guard): a pool with cardinality 0 or an uninitialised oldest slot has no observation
+        # history to read; it is recorded as such and propose() marks it "not eligible" instead of dividing by a zero
+        # window (run A11 crashed propose() on a cardinality-1 pool).
+        if st["cardinality"] == 0:
+            ob = {"blockTimestamp": ts, "initialized": False}
+        else:
+            oldest_i = (st["observationIndex"] + 1) % st["cardinality"]
+            ob = ch.observation(pool, oldest_i, block)
+            if not ob["initialized"]:
+                ob = ch.observation(pool, 0, block)
         bal0 = ch.call_words(t0, SEL["balanceOf"] + bytes(12).hex() + pool[2:].lower(), block)[0]
         bal1 = ch.call_words(t1, SEL["balanceOf"] + bytes(12).hex() + pool[2:].lower(), block)[0]
-        st0 = ch.v3_state(pool, kind, frm)
+        # a candidate pool created after the history's first block has no state there: its series starts at L = 0
+        st0 = ch.v3_state(pool, kind, frm) if len(rpc.code(pool, frm)) > 2 else {"liquidity": 0, "tick": st["tick"]}
         evs = [e for e in v3ev if e["pool"] == key]
         segs, l_end = liquidity_series(st0["liquidity"], st0["tick"], evs, frm, block)
         swaps = sorted({e["block"] for e in evs if e["type"] == "swap"})
         out["pools"][key] = {
-            "quote": q, "index": i, "venue": VENUE[kind][0], "factory": VENUE[kind][1], "pool": pool,
-            "token0": t0, "token1": t1, "quoteIsToken0": t0.lower() == QUOTES[q].lower(), "feePpm": fee,
+            "quote": q, "index": i, "route": i is not None, "venue": VENUE[kind][0], "factory": VENUE[kind][1],
+            "pool": pool, "token0": t0, "token1": t1, "quoteIsToken0": t0.lower() == QUOTES[q].lower(), "feePpm": fee,
             "tickSpacing": spacing, **st, "oldestObservationAgeS": ts - ob["blockTimestamp"],
+            "observationInitialized": ob["initialized"],
             "balance0": bal0, "balance1": bal1,
             "liquidity7d": weighted_stats(segs), "reconstructedEndL": l_end, "_segs": segs,
             "reconstructionMatches": l_end == st["liquidity"], "swaps7d": sum(1 for e in evs if e["type"] == "swap"),
@@ -572,7 +744,7 @@ def measure(rpc, block, log_progress=True):
         segs, l_end = liquidity_series(st0["liquidity"], st0["tick"], evs, frm, block)
         swaps = sorted({e["block"] for e in evs if e["type"] == "swap"})
         out["pools"][pid] = {
-            "quote": q, "index": i, "venue": "UNI_V4_SPOT", "factory": POOL_MANAGER, "poolId": pid,
+            "quote": q, "index": i, "route": i is not None, "venue": "UNI_V4_SPOT", "factory": POOL_MANAGER, "poolId": pid,
             "v4Key": {"currency0": c0, "currency1": c1, "fee": fee, "tickSpacing": spacing, "hooks": "0x" + "00" * 20},
             "token0": c0, "token1": c1, "quoteIsToken0": c0 == QUOTES[q].lower(), "feePpm": fee, "tickSpacing": spacing,
             **st, "liquidity7d": weighted_stats(segs), "reconstructedEndL": l_end,
@@ -591,15 +763,29 @@ def propose(m, ch):
     pools_out = {}
     for key, p in m["pools"].items():
         q = p["quote"]
+        fl = flags if p.get("route", True) else []  # run A12: a candidate's verdict is its table row, never a flag
         qdec = m["quotes"][q]["decimals"]
         spot = usd_per_whole_token(p["sqrtPriceX96"], p["quoteIsToken0"], qdec)
         # token1 raw -> USD: token1 is USDC (quote is token0) or the quote (quote is token1)
         usd_per_token1_raw = 1e-6 if p["quoteIsToken0"] else (spot / 1e18) / 10 ** qdec
         lmin, lmed = p["liquidity7d"]["min"], p["liquidity7d"]["median"]
-        row = {"quote": q, "venue": p["venue"], "spotUsd": spot / 1e18}
+        row = {"quote": q, "venue": p["venue"], "route": p.get("route", True), "spotUsd": spot / 1e18}
         if "balance0" in p:  # pool token balances in USD (R-QR-4's admission measure: $30,000-$50,000)
             qbal, ubal = (p["balance0"], p["balance1"]) if p["quoteIsToken0"] else (p["balance1"], p["balance0"])
             row["poolTvlUsd"] = round(qbal * spot / 1e18 / 10 ** qdec + ubal / 1e6, 2)
+        row["eligible"], row["notEligible"] = eligibility(p, row)
+        if not row["eligible"] and p["venue"] != "UNI_V4_SPOT" and not twap_readable(p):
+            # Run A12: no observation history to propose a window from (cardinality <= 1, an uninitialised slot, or a
+            # ceiling under the 600 s floor): the TWAP arithmetic below would divide by a zero window. A route pool in
+            # this state is flagged; a candidate is simply not eligible.
+            row.update({"cardinality": p.get("cardinality"), "cardinalityNext": p.get("cardinalityNext"),
+                        "oldestObservationAgeS": p.get("oldestObservationAgeS"), "twapWindow": None,
+                        "minLiquidity": None, "headroom": None, "feasible": False,
+                        "reason": "not eligible: " + "; ".join(row["notEligible"])})
+            if p.get("route", True):
+                flags.append(f"{q} {p['venue']} {key}: ROUTE POOL NOT ELIGIBLE: {'; '.join(row['notEligible'])}")
+            pools_out[key] = row
+            continue
         if p["venue"] == "UNI_V4_SPOT":
             ml = min(int(lmed * MIN_LIQ_FRACTION), p["liquidity"])
             row.update({"altMinLiquidity25pctP5": min(int(p["liquidity7d"]["p5"] * MIN_LIQ_FRACTION), p["liquidity"]),
@@ -644,12 +830,15 @@ def propose(m, ch):
                 "reason": (f"cost ${per_round:,.0f}/push at 7-day-min L, arb every {t_arb:,.1f}s -> needs "
                            f"{w_needed:,.0f}s; floor {WINDOW_FLOOR_S}s; max {wmax}s (card-1 / oldest obs)")})
             if not feasible:
-                flags.append(f"{q} {p['venue']} {key}: no window <= {wmax}s reaches ${TARGET_COST_USD:,} "
-                             f"(needs ~{w_needed:,.0f}s at the 7-day minimum L); proposed the maximum {wmax_step}s")
+                fl.append(f"{q} {p['venue']} {key}: no window <= {wmax}s reaches ${TARGET_COST_USD:,} "
+                          f"(needs ~{w_needed:,.0f}s at the 7-day minimum L); proposed the maximum {wmax_step}s")
             if cost_at_floor < TARGET_COST_USD:
-                flags.append(f"{q} {p['venue']} {key}: at the minLiquidity floor the window costs only "
-                             f"${cost_at_floor:,.0f} to move {MOVE_BPS / 100:.0f}%")
+                fl.append(f"{q} {p['venue']} {key}: at the minLiquidity floor the window costs only "
+                          f"${cost_at_floor:,.0f} to move {MOVE_BPS / 100:.0f}%")
         row["headroom"] = headroom(p["liquidity"], row.get("harmonicLAtWindow"), row["minLiquidity"])
+        if not p.get("route", True):  # a candidate: its table row is what matters; no flag lines
+            pools_out[key] = row
+            continue
         if row["headroom"]["min"] < HEADROOM_FLAG:
             flags.append(f"{q} {p['venue']} {key}: headroom {row['headroom']['min']:.2f}x its floor (< {HEADROOM_FLAG}x)")
         if lmin < 0.1 * lmed:
@@ -662,10 +851,102 @@ def propose(m, ch):
     return pools_out, flags
 
 
+def twap_readable(p):
+    """Run A12: whether a TWAP pool has an observation history a window can be proposed from: cardinality > 1, an
+    initialised oldest observation and a ceiling (cardinality - 1, the oldest observation's age, whole minutes) of at
+    least the 600 s floor. False means propose() must not run the window arithmetic (it divides by the window)."""
+    card = p.get("cardinality") or 0
+    if card <= 1 or not p.get("observationInitialized", True):
+        return False
+    wmax = min(card - 1, p.get("oldestObservationAgeS") or 0)
+    return (wmax // WINDOW_STEP_S) * WINDOW_STEP_S >= WINDOW_FLOOR_S
+
+
+def eligibility(p, row):
+    """Run A12, the admission table's verdict for one pool: (eligible, reasons). A TWAP pool is eligible when it has a
+    readable observation history (twap_readable), liquidity now and a 7-day median above 0, and pool balances of at
+    least TVL_FLOOR_USD (R-QR-4). A v4 pool is never eligible as a route on its own (R-QR-3: a cross-check only, and
+    PRICE-1's rule keeps it away from two TWAPs); it is listed with liquidity > 0 as "cross-check only"."""
+    why = []
+    if p["venue"] == "UNI_V4_SPOT":
+        why.append("v4 spot: cross-check only (R-QR-3), never a route beside two TWAPs (PRICE-1)")
+        if p["liquidity"] == 0:
+            why.append("liquidity 0")
+        return False, why
+    card = p.get("cardinality") or 0
+    if card <= 1:
+        why.append(f"cardinality {card} <= 1: no observation history")
+    elif not p.get("observationInitialized", True):
+        why.append("the oldest observation slot is not initialised")
+    elif not twap_readable(p):
+        wmax = min(card - 1, p.get("oldestObservationAgeS") or 0)
+        why.append(f"window ceiling {wmax}s (cardinality-1 / oldest observation) under the {WINDOW_FLOOR_S} s floor")
+    if p["liquidity"] == 0:
+        why.append("liquidity 0 now")
+    if p["liquidity7d"]["median"] == 0:
+        why.append("7-day median L is 0")
+    tvl = row.get("poolTvlUsd")
+    if tvl is not None and tvl < TVL_FLOOR_USD:
+        why.append(f"pool balances ${tvl:,.0f} under R-QR-4's ${TVL_FLOOR_USD:,}")
+    return not why, why
+
+
+def admission(m, pools):
+    """Run A12: the per-quote admission table. For each token quote, every measured pool (the ROUTES pools and the
+    enumerated candidates) with its verdict, and the winner: the eligible TWAP pool with the highest manipulation cost
+    at its proposed window (ties: the larger balances). `winnerOutsideRoutes` says a better-qualifying pool exists
+    outside the committed route; it changes nothing (the operator chooses, runbook 6.5; remeasure.py routes warns)."""
+    out = {}
+    for q in QUOTE_ORDER:
+        if q == "USDC":
+            continue
+        cands = []
+        for key, p in m["pools"].items():
+            if p["quote"] != q:
+                continue
+            r = pools[key]
+            cands.append({
+                "key": key, "venue": r["venue"], "route": p.get("route", True), "index": p.get("index"),
+                "feeOrTickSpacing": p["feePpm"] if r["venue"] == "UNI_V3_TWAP" else p["tickSpacing"],
+                "eligible": r["eligible"], "notEligible": r["notEligible"], "poolTvlUsd": r.get("poolTvlUsd"),
+                "liquidityNow": str(p["liquidity"]), "liquidity7dMedian": str(p["liquidity7d"]["median"]),
+                "swapBlocks7d": p["swapBlocks7d"], "cardinality": p.get("cardinality"),
+                "oldestObservationAgeS": p.get("oldestObservationAgeS"), "twapWindow": r.get("twapWindow"),
+                "minLiquidity": None if r.get("minLiquidity") is None else str(r["minLiquidity"]),
+                "costAtWindowUsd": r.get("costAtWindowUsd"), "feasible": r.get("feasible"),
+                "headroom": None if not r.get("headroom") else r["headroom"]["min"]})
+        cands.sort(key=lambda c: (not c["eligible"], -(c["costAtWindowUsd"] or 0), -(c["poolTvlUsd"] or 0), c["key"]))
+        elig = [c for c in cands if c["eligible"] and c["venue"] != "UNI_V4_SPOT"]
+        winner = elig[0]["key"] if elig else None
+        routes = [c["key"] for c in sorted((c for c in cands if c["route"]), key=lambda c: c["index"])]
+        out[q] = {"routes": routes, "winner": winner, "winnerOutsideRoutes": winner is not None and winner not in routes,
+                  "candidates": cands}
+    return out
+
+
+def print_admission(tag, adm):
+    print(f"\n== admission table, {tag} (run A12: every QUOTE/USDC pool the venues hold; ROUTES unchanged by this table)")
+    for q, a in adm.items():
+        print(f"  {q}: route {a['routes']}; winner {a['winner']}"
+              + ("  <- OUTSIDE THE COMMITTED ROUTE (the operator chooses, runbook 6.5)" if a["winnerOutsideRoutes"] else ""))
+        print(f"    {'rt':2} {'venue':15} {'fee/sp':>7} {'pool / id':44} {'TVL $':>11} {'L now':>10} {'swapblk':>7} "
+              f"{'card':>5} {'win':>5} {'$@win':>11} {'headrm':>6}  verdict")
+        for c in a["candidates"]:
+            print(f"    {'R' if c['route'] else '-':2} {c['venue']:15} {c['feeOrTickSpacing']:>7} {c['key'][:44]:44} "
+                  f"{(c['poolTvlUsd'] or 0):>11,.0f} {int(c['liquidityNow']):>10.3g} {c['swapBlocks7d']:>7} "
+                  f"{(c['cardinality'] if c['cardinality'] is not None else '-'):>5} "
+                  f"{(c['twapWindow'] if c['twapWindow'] is not None else '-'):>5} "
+                  f"{(c['costAtWindowUsd'] or 0):>11,.0f} {(c['headroom'] if c['headroom'] is not None else '-'):>6}  "
+                  f"{'eligible' if c['eligible'] else 'not eligible: ' + '; '.join(c['notEligible'])}")
+
+
 def headroom(l_now, h_window, floor):
     """L now / floor and (TWAP) harmonic-mean L over the window / floor; `min` is the smaller (the reader compares the
     harmonic value for a TWAP pool and current L for v4; current L leads the harmonic one down in a drain). Ratios are
-    rounded to 4 decimals so the JSON is stable."""
+    rounded to 4 decimals so the JSON is stable. A zero floor (a dead candidate pool) gives infinite ratios, never a
+    division error (run A12)."""
+    if floor == 0:
+        return {"lNowOverFloor": math.inf, "harmonicOverFloor": None if h_window is None else math.inf, "min": math.inf}
     out = {"lNowOverFloor": round(l_now / floor, 4),
            "harmonicOverFloor": None if h_window is None else round(h_window / floor, 4)}
     out["min"] = min(v for v in (out["lNowOverFloor"], out["harmonicOverFloor"]) if v is not None)
@@ -677,7 +958,7 @@ def quote_prices(m, pools):
     prices = {"USDC": 10 ** 18}
     for q, route in ROUTES.items():
         twaps = [int(pools[k]["twapUsd"] * 1e18) for k, p in m["pools"].items()
-                 if p["quote"] == q and p["venue"] != "UNI_V4_SPOT"]
+                 if p["quote"] == q and p["venue"] != "UNI_V4_SPOT" and p.get("route", True)]
         prices[q] = sum(twaps) // len(twaps)
     return prices
 
@@ -824,7 +1105,8 @@ def build_config(pin, pin_pools, pin_flags, head, head_check, rpc_note, safe_che
             qo["notAdmittedReason"] = NOT_AT_DEPLOY[q]
         if q != "USDC":
             qo["maxDeviationBps"] = ROUTES[q]["maxDeviationBps"]
-            for key, p in sorted(((k, p) for k, p in pin["pools"].items() if p["quote"] == q), key=lambda kp: kp[1]["index"]):
+            for key, p in sorted(((k, p) for k, p in pin["pools"].items() if p["quote"] == q and p.get("route", True)),
+                                 key=lambda kp: kp[1]["index"]):
                 r = pin_pools[key]
                 e = {"venue": p["venue"], "factory": p["factory"], "twapWindow": r["twapWindow"],
                      "minLiquidity": str(r["minLiquidity"])}
@@ -867,7 +1149,7 @@ def build_config(pin, pin_pools, pin_flags, head, head_check, rpc_note, safe_che
         for c in cs:
             if c == "USDC":
                 continue
-            prim = next(p for p in pin["pools"].values() if p["quote"] == c and p["index"] == 0)
+            prim = next(p for p in pin["pools"].values() if p["quote"] == c and p.get("route", True) and p["index"] == 0)
             if prim["pool"] not in zap:
                 zap.append(prim["pool"])
     return {
@@ -940,16 +1222,18 @@ def build_config(pin, pin_pools, pin_flags, head, head_check, rpc_note, safe_che
 
 def summarize(tag, m, pools):
     print(f"\n== {tag}: block {m['block']:,} (ts {m['timestamp']})")
-    print(f"{'quote':7} {'venue':15} {'card':>5} {'next':>5} {'oldest':>7} {'L now':>11} {'L7 min':>11} {'L7 med':>11} "
-          f"{'L7 max':>11} {'swapblk':>7} {'win':>5} {'minLiq':>11} {'$@win':>12} {'$@floor':>10} {'TVL $':>11}")
+    print(f"{'quote':7} {'venue':15} {'rt':2} {'card':>5} {'next':>5} {'oldest':>7} {'L now':>11} {'L7 min':>11} "
+          f"{'L7 med':>11} {'L7 max':>11} {'swapblk':>7} {'win':>5} {'minLiq':>11} {'$@win':>12} {'$@floor':>10} {'TVL $':>11}")
     for k, p in m["pools"].items():
         r = pools[k]
         l7 = p["liquidity7d"]
-        print(f"{p['quote']:7} {p['venue']:15} {p.get('cardinality', '-'):>5} {p.get('cardinalityNext', '-'):>5} "
-              f"{p.get('oldestObservationAgeS', '-'):>7} {p['liquidity']:>11.3g} {l7['min']:>11.3g} {l7['median']:>11.3g} "
-              f"{l7['max']:>11.3g} {p['swapBlocks7d']:>7} {r['twapWindow']:>5} {r['minLiquidity']:>11.3g} "
-              f"{r.get('costAtWindowUsd', 0):>12,.0f} {r.get('costAtFloorUsd', 0):>10,.0f} {r.get('poolTvlUsd', 0):>11,.0f}"
-              f"{'' if p['reconstructionMatches'] else '  (recon!=)'}")
+        win = r["twapWindow"] if r.get("twapWindow") is not None else "-"
+        ml = f"{r['minLiquidity']:>11.3g}" if r.get("minLiquidity") is not None else f"{'-':>11}"
+        print(f"{p['quote']:7} {p['venue']:15} {'R' if p.get('route', True) else '-':2} {p.get('cardinality', '-'):>5} "
+              f"{p.get('cardinalityNext', '-'):>5} {p.get('oldestObservationAgeS', '-'):>7} {p['liquidity']:>11.3g} "
+              f"{l7['min']:>11.3g} {l7['median']:>11.3g} {l7['max']:>11.3g} {p['swapBlocks7d']:>7} {win:>5} {ml} "
+              f"{r.get('costAtWindowUsd') or 0:>12,.0f} {r.get('costAtFloorUsd') or 0:>10,.0f} {r.get('poolTvlUsd') or 0:>11,.0f}"
+              f"{'' if p['reconstructionMatches'] else '  (recon!=)'}{'' if r['eligible'] else '  (not eligible)'}")
 
 
 def keep_inputs(cfg, old_cfg):
@@ -966,6 +1250,11 @@ def keep_inputs(cfg, old_cfg):
     hosts = (old_cfg.get("rpc") or {}).get("paidNodeHosts")
     if hosts:  # AF-13: the paid node's pinned host is an input, kept like the addresses
         cfg.setdefault("rpc", {})["paidNodeHosts"] = hosts
+    if "_standIns" in old_cfg:  # run A12: a rehearsal config keeps its own header; the generated comment moves aside
+        new = {"_comment": old_cfg["_comment"], "_standIns": old_cfg["_standIns"], "_committedComment": cfg["_comment"]}
+        new.update({k: v for k, v in cfg.items() if k != "_comment"})
+        new["status"] = old_cfg.get("status", new["status"])
+        return new
     return cfg
 
 
@@ -981,6 +1270,11 @@ def main():
     ap.add_argument("--history-days", type=float, default=HISTORY_DAYS, help="liquidity history length (default 7)")
     ap.add_argument("--safe-only", action="store_true",
                     help="measure only the safeChecks block at --block; with --write, replace only that block")
+    ap.add_argument("--no-enumerate", action="store_true",
+                    help="run A12: skip the factory enumeration and the admission table (smoke runs only)")
+    ap.add_argument("--v4-index", default=V4_POOL_INDEX_PATH,
+                    help=f"run A12: the hookless v4 pool index with its scan cursor (default "
+                         f"{os.path.relpath(V4_POOL_INDEX_PATH, REPO)}); rewritten whenever the cursor advances")
     args = ap.parse_args()
     globals()["HISTORY_DAYS"] = args.history_days
     path = os.path.abspath(args.config)  # IA-R3d 2: --write reads and writes this file (its addresses kept as before)
@@ -1004,20 +1298,41 @@ def main():
             print(f"wrote safeChecks in {shown} ({os.path.getsize(path):,} bytes)")
         print(f"done in {time.time() - t0:.0f}s; {rpc.requests} requests, {rpc.cache_hits} cache hits")
         return
+    hb = None if args.no_head else (args.head_block or rpc.head())
+    v4_index = None
+    if not args.no_enumerate:  # run A12: the v4 pool index scanned once up to the higher block
+        v4_index = load_v4_index(args.v4_index)
+        print(f"scanning the PoolManager's Initialize logs from block {v4_index['cursorBlock'] + 1:,} to "
+              f"{max(args.block, hb or 0):,} (the v4 pool index; a re-run starts at the cursor)", flush=True)
+        v4_index, scanned = scan_v4_pools(rpc, max(args.block, hb or 0), v4_index)
+        if scanned:
+            save_v4_index(v4_index, args.v4_index)
+            print(f"  scanned {scanned:,} blocks; {len(v4_index['pools'])} hookless QUOTE/USDC pools in the index "
+                  f"({v4_index.get('initializeLogsSeen', 0)} Initialize logs seen); wrote "
+                  f"{os.path.relpath(args.v4_index, REPO) if os.path.abspath(args.v4_index).startswith(REPO) else args.v4_index}")
+        else:
+            print(f"  cursor {v4_index['cursorBlock']:,} already covers it; {len(v4_index['pools'])} pools in the index")
     print(f"measuring at the proposal block {args.block:,}")
-    pin, pin_ch = measure(rpc, args.block)
+    pin, pin_ch = measure(rpc, args.block, v4_index=v4_index)
     pin_pools, pin_flags = propose(pin, pin_ch)
     summarize("proposal block", pin, pin_pools)
-    head_check, head = None, None
+    pin_adm = admission(pin, pin_pools) if v4_index is not None else None
+    if pin_adm is not None:
+        print_admission(f"block {args.block:,}", pin_adm)
+    head_check, head, head_adm = None, None, None
     if not args.no_head:
-        hb = args.head_block or rpc.head()
         print(f"\nmeasuring at the head {hb:,}")
-        head, head_ch = measure(rpc, hb)
+        head, head_ch = measure(rpc, hb, v4_index=v4_index)
         head_pools, head_flags = propose(head, head_ch)
         summarize("head (proposed values re-checked)", head, head_pools)
-        # the proposal block's values must still hold at the head
+        head_adm = admission(head, head_pools) if v4_index is not None else None
+        if head_adm is not None:
+            print_admission(f"head {hb:,}", head_adm)
+        # the proposal block's values must still hold at the head (the ROUTES pools; candidates are table rows only)
         problems, head_room = [], {}
         for k, p in head["pools"].items():
+            if not p.get("route", True) or k not in pin_pools:
+                continue
             r = pin_pools[k]
             hl = None
             if p["venue"] != "UNI_V4_SPOT":
@@ -1034,14 +1349,14 @@ def main():
         head_check = {"block": head["block"], "timestamp": head["timestamp"], "proposedValuesHold": not problems,
                       "problems": problems, "headroomOfPinFloors": head_room, "headProposalWouldBe": {
                           k: {"twapWindow": head_pools[k]["twapWindow"], "minLiquidity": str(head_pools[k]["minLiquidity"])}
-                          for k in head_pools}}
+                          for k in head_pools if head["pools"][k].get("route", True)}}
         print("\nhead check:", "proposed values hold" if not problems else problems)
     for mm in (pin, head):
         for pp in (mm or {}).get("pools", {}).values():
             pp.pop("_segs", None)
     with open(args.measurements, "w") as f:
         json.dump({"proposalBlock": pin, "proposal": pin_pools, "flags": pin_flags, "head": head,
-                   "headCheck": head_check}, f, indent=1, default=str)
+                   "headCheck": head_check, "admission": pin_adm, "headAdmission": head_adm}, f, indent=1, default=str)
     print(f"\nmeasurements: {args.measurements}")
     print("flags:" if pin_flags else "flags: none")
     for fl in pin_flags:
@@ -1065,7 +1380,7 @@ def main():
     if args.write:
         if os.path.exists(path):  # keep the input addresses M or the team filled in (v2.18 Q6)
             with open(path) as f:
-                keep_inputs(cfg, json.load(f))
+                cfg = keep_inputs(cfg, json.load(f))  # run A12: a rehearsal config comes back re-headed
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w") as f:
             json.dump(cfg, f, indent=2)

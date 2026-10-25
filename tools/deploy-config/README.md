@@ -15,7 +15,8 @@ Python 3 standard library only (`rpc.py` carries a pure-Python keccak-256 for th
 From the repo root:
 
 ```bash
-# Values at the pin (23,926,200) plus a re-check at the current head; prints the tables, writes nothing
+# Values at the pin (23,926,200) plus a re-check at the current head; prints the tables and the admission table
+# (run A12: every QUOTE/USDC pool the venues hold), writes nothing but the v4 pool index's cursor
 python3 tools/deploy-config/measure.py
 
 # The committed file: pin 23,926,200, head fixed at 24,004,120 (byte-identical on a re-run from the cache)
@@ -41,10 +42,34 @@ cd contracts-portal9 && forge test --match-path test/deploy/fork/ArgusV6DeployCo
   rehearsal) before a request; the preflight and `tools/portal9-deploy` refuse any other `--rpc-url`. Messages print
   the host only.
 - Every response at a fixed block is cached under `$TMPDIR/portal9-deploy-config-cache`; a re-run at the same blocks
-  makes one request (`eth_chainId`). Log chunks are aligned to 1,000-block boundaries, so a head run reuses the pin's.
+  makes one request (`eth_chainId`). Log chunks are aligned to 10,000-block boundaries (`LOG_CHUNK`, run A12; 1,000
+  before it), so a head run reuses the pin's.
 - 429s and rate-limit errors back off exponentially (1 s doubling to 60 s) and retry the **same** endpoint (I9a); only
-  a 5xx / network error moves to the next official endpoint.
-- A full 7-day run is ~2,400 `eth_getLogs` calls at the pin and ~150 more at a head ~75k blocks later.
+  a 5xx / network error moves to the next official endpoint. **Measured 2026-10-25 (runs A11, A12):** the official
+  host serves 10,000-block `eth_getLogs` ranges and rate-limits bursts (a 429 about every second request at the
+  client's 0.15 s interval), so a run proceeds at roughly one request per second.
+- A full 7-day run is ~240 `eth_getLogs` calls at the pin (120 chunks for the TWAP pools, 120 for the PoolManager) and
+  ~16 more at a head ~75k blocks later (~2,400 and ~150 with 1,000-block chunks). The first run also scans the
+  PoolManager's `Initialize` logs from its deployment block 1,948,056 to the head for the v4 pool index (~2,200 chunks
+  once; later runs continue from the index's cursor).
+- **Factory enumeration (run A12, M 2026-10-25).** For every token quote the run enumerates every QUOTE/USDC pool the
+  venues hold at the measuring block: Uniswap v3 `getPool` at every fee tier `feeAmountTickSpacing` enables (100, 500,
+  3000, 10000 on Arc), Aero Lite `getPool` at every `tickSpacings()` value, and the hookless Uniswap v4 pools from the
+  PoolManager's `Initialize` logs (`docs/portal9/deploy/portal9-v4-pools.json`, with an incremental cursor: a re-run
+  scans from the cursor, never from genesis; pools initialised after the measuring block are ignored for that block).
+  Every pool is measured and scored like a route pool (the 7-day history, the proposed window and floor, the
+  manipulation cost) and printed in a per-quote **admission table** (`admission` in the measurements file): the
+  verdict per pool (eligible, or why not: cardinality <= 1 or no initialised observation, a window ceiling under the
+  600 s floor, liquidity 0, a 7-day median of 0, balances under R-QR-4's $30,000; a v4 pool is a cross-check only), the
+  winner (the eligible TWAP pool with the highest cost at its window), and whether the winner lies outside the
+  committed route. **ROUTES stays the committed selection:** the table changes nothing; the run fails only if a
+  ROUTES pool is not among the enumerated live pools. `remeasure.py routes --measurements <file>` prints the
+  comparison as warnings (never a refusal); the operator brings a better pool to M (runbook §6.5). `--no-enumerate`
+  skips it (smoke runs).
+- **The cardinality guard (run A12; run A11 found the crash):** a pool with cardinality <= 1, an uninitialised oldest
+  observation, or an observation history under the 600 s window floor gets no window proposal (the arithmetic divides
+  by the window); it is "not eligible" in the table, and a ROUTES pool in that state is flagged `ROUTE POOL NOT
+  ELIGIBLE`.
 - `--measurements <path>` keeps the raw per-pool numbers (default `$TMPDIR/portal9-deploy-measurements.json`).
 - `--history-days` shortens the history (smoke runs only; the proposal uses 7).
 

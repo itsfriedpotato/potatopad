@@ -21,6 +21,12 @@ repeated by anyone.
     python3 tools/deploy-config/remeasure.py check                       # the approval against the config (offline)
     python3 tools/deploy-config/remeasure.py extend --rpc-url arc        # AF-110: after bundle 1, move measuredAtBlock only
     python3 tools/deploy-config/remeasure.py approve --by M --extension  # AF-110: M approves it; the values stay exact
+    python3 tools/deploy-config/remeasure.py routes --measurements M.json  # run A12: the committed routes vs the winners
+
+Run A12 (M, 2026-10-25). `routes` reads the measurements file measure.py wrote (its `admission` table: every QUOTE/USDC
+pool the venues hold, scored) and WARNS when a better-qualifying pool exists outside a committed route, or a committed
+route pool is not eligible. A warning only, never a refusal (exit 0): enumeration never changes a route; the operator
+brings it to M (runbook 6.5).
 
 AF-110 (R3). Once bundle 1 has executed (the Safe's `nonce()` is at least 1) the measured values are on chain (the
 QuoteRegistry's price pools, liquidity floors and minCrankRaw, the baskets' units), and the checker compares the chain
@@ -296,9 +302,33 @@ def diff(old, new):
     return changed, band_problems(pinned_values(old), pinned_values(new))
 
 
+# ------------------------------------------------------------------------------------------------ run A12: the routes
+def route_warnings(measurements, key="admission"):
+    """Every quote whose admission table (measure.py `admission`) names a winner outside the committed route, or whose
+    route pool is not eligible. Warnings only."""
+    adm = (measurements or {}).get(key) or {}
+    out = []
+    for q, a in adm.items():
+        cands = {c["key"]: c for c in a.get("candidates") or []}
+        if a.get("winnerOutsideRoutes") and a.get("winner") in cands:
+            w = cands[a["winner"]]
+            out.append(f"WARNING {q}: a better-qualifying pool exists outside the committed route {a.get('routes')}: "
+                       f"{w['venue']} {w['key']} (fee / tick spacing {w.get('feeOrTickSpacing')}; cost "
+                       f"${w.get('costAtWindowUsd') or 0:,.0f} to move 5% over its window, balances "
+                       f"${w.get('poolTvlUsd') or 0:,.0f}, headroom {w.get('headroom')}). The route stays as committed: "
+                       "the operator brings it to M (runbook 6.5); no tool changes a route")
+        for c in a.get("candidates") or []:
+            if c.get("route") and not c.get("eligible"):
+                out.append(f"WARNING {q}: the committed route pool {c['venue']} {c['key']} is not eligible: "
+                           + "; ".join(c.get("notEligible") or []))
+    return out
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("routes")
+    r.add_argument("--measurements", required=True, help="the file measure.py wrote (--measurements; its `admission`)")
     f = sub.add_parser("freshness")
     f.add_argument("--rpc-url", required=True, type=rpc_mod.rpc_arg, help="`arc` (ARC_RPC_URL; AF-13)")
     f.add_argument("--config", default=CONFIG)
@@ -323,6 +353,17 @@ def main(argv=None):
     if getattr(args, "approval", "") is None:  # AF-86 item 10: the approval that goes with --config
         args.approval = approval_for(args.config)
     try:
+        if args.cmd == "routes":  # run A12: warnings only, exit 0
+            m = load(args.measurements)
+            if not m.get("admission"):
+                print("remeasure routes: the measurements file has no admission table (measure.py ran with "
+                      "--no-enumerate, or predates run A12); nothing compared")
+                return 0
+            warns = route_warnings(m)
+            for w in warns:
+                print(w)
+            print(f"remeasure routes: {len(warns)} warning(s); the committed routes are unchanged (the operator chooses)")
+            return 0
         if args.cmd == "freshness":
             cfg = load(args.config)
             r = rpc_mod.Rpc(endpoints=[rpc_mod.require_allowed(args.rpc_url, "--rpc-url", "_standIns" in cfg)],

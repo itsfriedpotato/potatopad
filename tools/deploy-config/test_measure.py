@@ -1,0 +1,282 @@
+"""measure.py, run A12 (M, 2026-10-25): WETH out at deploy, EURC's second TWAP pool, the 10,000-block log chunk, the
+cardinality guard, the factory enumeration (Uniswap v3 fee tiers, Aero Lite tick spacings, the v4 Initialize index with
+its cursor) and the per-quote admission table. Offline, stdlib only: every chain read is a stub."""
+import contextlib
+import io
+import json
+import os
+import tempfile
+import unittest
+
+import measure as m
+
+AERO_EURC = "0xbe080aC37ad1305DFCc9521F5e6F68CFDc41B7fa"
+V3_EURC = "0x6fd5F2fb831940DcD61A98c5B3aCB7D8C6f3bFc1"
+USDC = m.USDC.lower()
+
+
+def w(x):
+    return int(x) % (1 << 256)
+
+
+class Rulings(unittest.TestCase):
+    def test_log_chunk_is_the_hosts_10000_blocks(self):
+        self.assertEqual(m.LOG_CHUNK, 10_000)
+
+    def test_weth_is_not_at_deploy_with_its_reason(self):
+        self.assertEqual(list(m.NOT_AT_DEPLOY), ["WETH"])
+        self.assertIn("0x6F302dECb49fB30B2D2c609BDD16e04e7Dd096FC", m.NOT_AT_DEPLOY["WETH"])
+        self.assertIn("runbook 6.4", m.NOT_AT_DEPLOY["WETH"])
+        self.assertIn("WETH", m.ROUTES)  # its route is still measured
+
+    def test_eurc_prices_from_two_twap_pools_aero_primary(self):
+        self.assertEqual(m.ROUTES["EURC"], {"pools": [("AERO", AERO_EURC), ("V3", V3_EURC)], "maxDeviationBps": 25})
+        self.assertEqual(m.route_key("EURC", "V3", V3_EURC), V3_EURC.lower())
+
+    def test_no_route_has_a_v4_pool_next_to_two_twaps(self):
+        for q, r in m.ROUTES.items():
+            venues = [v for v, _ in r["pools"]]
+            self.assertFalse("V4" in venues and venues.count("V3") + venues.count("AERO") >= 2, q)
+            self.assertNotEqual(venues[0], "V4", q)
+            self.assertLessEqual(len(venues), 3, q)
+
+
+class CardinalityGuard(unittest.TestCase):
+    def pool(self, card=1000, age=5000, init=True, liq=10, med=10):
+        return {"venue": "UNI_V3_TWAP", "cardinality": card, "oldestObservationAgeS": age, "observationInitialized": init,
+                "liquidity": liq, "liquidity7d": {"median": med}}
+
+    def test_twap_readable_needs_cardinality_over_one_and_a_600s_ceiling(self):
+        self.assertTrue(m.twap_readable(self.pool()))
+        self.assertFalse(m.twap_readable(self.pool(card=1)))
+        self.assertFalse(m.twap_readable(self.pool(card=0)))
+        self.assertFalse(m.twap_readable(self.pool(init=False)))
+        self.assertFalse(m.twap_readable(self.pool(age=599)))  # the ceiling rounds down to 540 s < 600
+        self.assertTrue(m.twap_readable(self.pool(card=601, age=600)))
+        self.assertFalse(m.twap_readable(self.pool(card=600, age=600)))  # card - 1 = 599
+
+    def test_eligibility_reasons(self):
+        self.assertEqual(m.eligibility(self.pool(), {"poolTvlUsd": 76_000}), (True, []))
+        ok, why = m.eligibility(self.pool(card=1), {"poolTvlUsd": 76_000})
+        self.assertFalse(ok)
+        self.assertEqual(why, ["cardinality 1 <= 1: no observation history"])
+        ok, why = m.eligibility(self.pool(liq=0, med=0), {"poolTvlUsd": 1_000})
+        self.assertFalse(ok)
+        self.assertEqual(why, ["liquidity 0 now", "7-day median L is 0", "pool balances $1,000 under R-QR-4's $30,000"])
+        ok, why = m.eligibility({"venue": "UNI_V4_SPOT", "liquidity": 5, "liquidity7d": {"median": 5}}, {})
+        self.assertFalse(ok)
+        self.assertIn("cross-check only", why[0])
+
+    def test_headroom_with_a_zero_floor_never_divides(self):
+        self.assertEqual(m.headroom(5, None, 0)["min"], float("inf"))
+        self.assertEqual(m.headroom(5, 4, 2), {"lNowOverFloor": 2.5, "harmonicOverFloor": 2.0, "min": 2.0})
+
+    def test_propose_marks_a_cardinality_one_candidate_not_eligible_instead_of_dividing_by_zero(self):
+        """Run A11's crash: a cardinality-1 pool. The route pool beside it is still proposed."""
+        route = {"quote": "EURC", "index": 0, "route": True, "venue": "AERO_LITE_TWAP", "pool": AERO_EURC,
+                 "quoteIsToken0": False, "feePpm": 500, "tickSpacing": 10, "sqrtPriceX96": int(1.06 * 2 ** 96),
+                 "cardinality": 1000, "cardinalityNext": 1000, "oldestObservationAgeS": 999, "observationInitialized": True,
+                 "liquidity": 10 ** 14, "balance0": 40_000 * 10 ** 6, "balance1": 36_000 * 10 ** 6,
+                 "liquidity7d": {"min": 10 ** 13, "p5": 5 * 10 ** 13, "median": 10 ** 14, "max": 2 * 10 ** 14,
+                                 "blocks": 100, "blocksBelow10pctOfMedian": 0},
+                 "_segs": [(10 ** 14, 1_200_000)], "reconstructedEndL": 10 ** 14, "reconstructionMatches": True,
+                 "swaps7d": 100, "swapBlocks7d": 100, "liquidityEvents7d": 0}
+        dead = dict(route, index=None, route=False, venue="UNI_V3_TWAP", pool="0x" + "ab" * 20, cardinality=1,
+                    cardinalityNext=1, oldestObservationAgeS=0, liquidity=5, balance0=1, balance1=1,
+                    liquidity7d={"min": 0, "p5": 0, "median": 0, "max": 5, "blocks": 100, "blocksBelow10pctOfMedian": 0})
+        meas = {"block": 1, "timestamp": 1_790_000_000, "historyBlocks": 1_200_000, "blockTimeS": 0.5,
+                "quotes": {"EURC": {"decimals": 6}}, "pools": {AERO_EURC.lower(): route, dead["pool"]: dead}}
+
+        class Ch:
+            def twap(self, pool, window, block):
+                self.called = (pool, window)
+                return 600, 9 * 10 ** 13
+        ch = Ch()
+        pools, flags = m.propose(meas, ch)
+        self.assertEqual(ch.called[0], AERO_EURC)  # never the dead pool: no division by its zero window
+        d = pools[dead["pool"]]
+        self.assertFalse(d["eligible"])
+        self.assertIsNone(d["twapWindow"])
+        self.assertIn("cardinality 1 <= 1", d["reason"])
+        self.assertTrue(pools[AERO_EURC.lower()]["eligible"])
+        self.assertGreaterEqual(pools[AERO_EURC.lower()]["twapWindow"], m.WINDOW_FLOOR_S)
+        self.assertFalse(any("ROUTE POOL NOT ELIGIBLE" in f for f in flags))  # a candidate: a table row, not a flag
+        adm = m.admission(meas, pools)["EURC"]
+        self.assertEqual(adm["routes"], [AERO_EURC.lower()])
+        self.assertEqual(adm["winner"], AERO_EURC.lower())
+        self.assertFalse(adm["winnerOutsideRoutes"])
+        self.assertEqual([c["eligible"] for c in adm["candidates"]], [True, False])
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            m.print_admission("test", {"EURC": adm})
+            m.summarize("t", meas, pools)
+        self.assertIn("not eligible: cardinality 1 <= 1", buf.getvalue())
+
+    def test_a_route_pool_that_is_not_eligible_is_flagged(self):
+        route = {"quote": "WETH", "index": 0, "route": True, "venue": "AERO_LITE_TWAP", "pool": "0x" + "cd" * 20,
+                 "quoteIsToken0": False, "feePpm": 500, "tickSpacing": 10, "sqrtPriceX96": 2 ** 96, "cardinality": 1,
+                 "cardinalityNext": 1, "oldestObservationAgeS": 0, "observationInitialized": True, "liquidity": 5,
+                 "balance0": 1, "balance1": 1, "liquidity7d": {"min": 0, "p5": 0, "median": 0, "max": 5, "blocks": 1,
+                                                                "blocksBelow10pctOfMedian": 0}, "_segs": [(5, 1)],
+                 "reconstructedEndL": 5, "reconstructionMatches": True, "swaps7d": 0, "swapBlocks7d": 0,
+                 "liquidityEvents7d": 0}
+        meas = {"block": 1, "historyBlocks": 10, "blockTimeS": 0.5, "quotes": {"WETH": {"decimals": 18}},
+                "pools": {route["pool"]: route}}
+        pools, flags = m.propose(meas, None)  # ch is never used for a pool without a readable window
+        self.assertTrue(any("ROUTE POOL NOT ELIGIBLE" in f for f in flags), flags)
+        self.assertFalse(pools[route["pool"]]["eligible"])
+
+
+class FakeChain:
+    """call_words for the two factories: enabled fee tiers, getPool answers, tickSpacings."""
+    def __init__(self, v3=None, aero=None, spacings=(1, 50, 100, 200, 2000, 10), tiers=(1, 10, 60, 200)):
+        self.v3, self.aero, self.spacings, self.tiers = v3 or {}, aero or {}, spacings, tiers
+        self.calls = []
+
+    def call_words(self, to, data, block):
+        self.calls.append((to, data[:10]))
+        sel = data[:10]
+        if sel == m.SEL["feeAmountTickSpacing"]:
+            fee = int(data[10:], 16)
+            return [w(dict(zip(m.V3_FEE_TIERS, self.tiers)).get(fee, 0))]
+        if sel == m.SEL["getPoolV3"]:
+            fee = int(data[10 + 128:], 16)
+            return [int(self.v3.get(fee, "0x0"), 16)]
+        if sel == m.SEL["tickSpacings"]:
+            return [32, len(self.spacings)] + [w(x) for x in self.spacings]
+        if sel == m.SEL["getPoolAero"]:
+            sp = m.signed(int(data[10 + 128:], 16), 256)
+            return [int(self.aero.get(sp, "0x0"), 16)]
+        raise AssertionError(data)
+
+
+class Enumeration(unittest.TestCase):
+    def test_v3_and_aero_pools_at_every_enabled_tier_and_spacing(self):
+        ch = FakeChain(v3={500: V3_EURC, 3000: "0x" + "11" * 20}, aero={1: AERO_EURC, 2000: "0x" + "22" * 20},
+                       tiers=(0, 10, 60, 200))  # fee 100 disabled
+        got = m.enumerate_factory_pools(ch, m.QUOTES["EURC"], 1)
+        self.assertEqual(got, [("V3", V3_EURC.lower(), 500), ("V3", "0x" + "11" * 20, 3000),
+                               ("AERO", AERO_EURC.lower(), 1), ("AERO", "0x" + "22" * 20, 2000)])
+        self.assertEqual(sum(1 for _, s in ch.calls if s == m.SEL["getPoolV3"]), 3)  # not the disabled tier
+        self.assertEqual(sum(1 for _, s in ch.calls if s == m.SEL["getPoolAero"]), 6)
+
+    def init_log(self, c0, c1, fee, spacing, hooks, block, pid=None):
+        pid = pid or m.v4_pool_id(c1 if c0 == USDC else c0, fee, spacing)[0]
+        pad = lambda a: "0x" + "00" * 12 + a[2:].lower()  # noqa: E731
+        data = "0x" + "".join(format(w(x), "064x") for x in (fee, spacing, int(hooks, 16), 2 ** 96, 0))
+        return {"topics": [m.T_INIT4, pid, pad(c0), pad(c1)], "data": data, "blockNumber": hex(block),
+                "logIndex": "0x0", "address": m.POOL_MANAGER}
+
+    def test_v4_index_scans_from_the_cursor_and_keeps_hookless_known_pairs_only(self):
+        eurc = m.QUOTES["EURC"].lower()
+        logs = [self.init_log(USDC, eurc, 500, 10, "0x" + "00" * 20, 2_000_100),
+                self.init_log(USDC, eurc, 3000, 60, "0x" + "ab" * 20, 2_000_200),  # hooked: not a candidate
+                self.init_log(USDC, "0x" + "99" * 20, 500, 10, "0x" + "00" * 20, 2_000_300),  # not a known quote
+                self.init_log("0x" + "12" * 20, "0x" + "13" * 20, 500, 10, "0x" + "00" * 20, 2_000_400),  # no USDC
+                self.init_log(m.QUOTES["WETH"].lower(), USDC, 100, 1, "0x" + "00" * 20, 2_050_000)]
+
+        class Rpc:
+            requests = cache_hits = 0
+            ranges = []
+
+            def logs(self, address, topics, frm, to):
+                self.ranges.append((frm, to))
+                return [lg for lg in logs if frm <= int(lg["blockNumber"], 16) <= to]
+        rpc = Rpc()
+        idx = m.load_v4_index(os.path.join(tempfile.mkdtemp(), "none.json"))
+        self.assertEqual(idx["cursorBlock"], m.POOL_MANAGER_FROM_BLOCK - 1)
+        idx, n = m.scan_v4_pools(rpc, 2_060_000, idx)
+        self.assertEqual(n, 2_060_000 - m.POOL_MANAGER_FROM_BLOCK + 1)
+        self.assertEqual(rpc.ranges[0][0], (m.POOL_MANAGER_FROM_BLOCK // m.LOG_CHUNK) * m.LOG_CHUNK)
+        self.assertEqual(idx["cursorBlock"], 2_060_000)
+        self.assertEqual(idx["initializeLogsSeen"], 5)
+        self.assertEqual(sorted(p["quote"] for p in idx["pools"].values()), ["EURC", "WETH"])
+        # a re-run at a block below the cursor scans nothing; above it, only the new blocks
+        rpc.ranges.clear()
+        idx, n = m.scan_v4_pools(rpc, 2_059_000, idx)
+        self.assertEqual((n, rpc.ranges), (0, []))
+        idx, n = m.scan_v4_pools(rpc, 2_070_000, idx)
+        self.assertEqual((n, rpc.ranges[0][0]), (10_000, 2_060_000))
+        # the pin filter: a pool initialised after the measuring block is not a candidate there
+        self.assertEqual([p[0] for p in m.enumerate_v4_pools(idx, "WETH", 2_040_000)], [])
+        self.assertEqual(len(m.enumerate_v4_pools(idx, "WETH", 2_050_000)), 1)
+        self.assertEqual(m.enumerate_v4_pools(idx, "EURC", 2_070_000), [(m.v4_pool_id(eurc, 500, 10)[0], 500, 10)])
+        d = tempfile.mkdtemp()
+        m.save_v4_index(idx, os.path.join(d, "i.json"))
+        back = m.load_v4_index(os.path.join(d, "i.json"))
+        self.assertEqual((back["cursorBlock"], sorted(back["pools"])), (2_070_000, sorted(idx["pools"])))
+
+    def test_a_bad_index_file_is_refused(self):
+        d = tempfile.mkdtemp()
+        with open(os.path.join(d, "i.json"), "w") as f:
+            json.dump({"pools": []}, f)
+        with self.assertRaises(SystemExit):
+            m.load_v4_index(os.path.join(d, "i.json"))
+
+    def test_candidates_cover_every_quote_and_a_missing_route_pool_refuses(self):
+        v3 = {q: {} for q in m.QUOTES}
+        ch = FakeChain(v3={500: V3_EURC}, aero={1: AERO_EURC})  # every quote answers these two (a stub)
+        idx = {"cursorBlock": 10, "pools": {}}
+        with self.assertRaises(SystemExit) as e:
+            m.enumerate_candidates(ch, 1, idx)
+        self.assertIn("ROUTES pool(s) not among the factories' live QUOTE/USDC pools", str(e.exception))
+        self.assertIn("cirBTC", str(e.exception))
+
+        class Every(FakeChain):  # every ROUTES pool answered by its factory
+            def call_words(self, to, data, block):
+                sel = data[:10]
+                if sel in (m.SEL["getPoolV3"], m.SEL["getPoolAero"]):
+                    quote = "0x" + data[10 + 24:10 + 64]
+                    q = next(s for s, a in m.QUOTES.items() if a.lower() == quote)
+                    kind = "V3" if sel == m.SEL["getPoolV3"] else "AERO"
+                    key = int(data[10 + 128:], 16)
+                    key = m.signed(key, 256) if kind == "AERO" else key
+                    for k, ref in m.ROUTES.get(q, {"pools": []})["pools"]:
+                        if k == kind and ((kind == "V3" and key == 500) or (kind == "AERO" and key == 1)):
+                            return [int(ref, 16)]
+                    return [0]
+                return super().call_words(to, data, block)
+        cands = m.enumerate_candidates(Every(), 1, idx)
+        for q, r in m.ROUTES.items():
+            for kind, ref in r["pools"]:
+                self.assertIn(m.route_key(q, kind, ref), cands)
+        self.assertEqual(cands[V3_EURC.lower()][:3], ("EURC", "V3", V3_EURC.lower()))
+
+
+class KeepInputs(unittest.TestCase):
+    def test_a_rehearsal_config_keeps_its_header_and_the_generated_comment_moves_aside(self):
+        new = {"_comment": "generated", "status": "APPROVED", "addresses": {"safe": None}, "x": 1}
+        old = {"_comment": "LOCAL ANVIL ONLY", "_standIns": {"safe": "stand-in"}, "_committedComment": "old",
+               "status": "R18 rehearsal", "addresses": {"safe": "0x" + "01" * 20}}
+        out = m.keep_inputs(json.loads(json.dumps(new)), old)
+        self.assertEqual(list(out)[:3], ["_comment", "_standIns", "_committedComment"])
+        self.assertEqual((out["_comment"], out["_committedComment"], out["status"]), ("LOCAL ANVIL ONLY", "generated", "R18 rehearsal"))
+        self.assertEqual(out["addresses"]["safe"], "0x" + "01" * 20)
+        self.assertEqual(out["x"], 1)
+        plain = m.keep_inputs(json.loads(json.dumps(new)), {"addresses": {}})
+        self.assertNotIn("_standIns", plain)
+
+
+class CommittedConfigs(unittest.TestCase):
+    def test_both_configs_carry_weth_not_admitted_and_eurc_on_two_pools(self):
+        for name in ("portal9-deploy-config.json", "portal9-deploy-config.anvil.json"):
+            with open(os.path.join(m.REPO, "docs", "portal9", "deploy", name)) as f:
+                c = json.load(f)
+            self.assertIs(c["quotes"]["WETH"]["admitAtDeploy"], False, name)
+            self.assertEqual(c["quotes"]["WETH"]["notAdmittedReason"], m.NOT_AT_DEPLOY["WETH"], name)
+            self.assertEqual([p["pool"] for p in c["quotes"]["EURC"]["pricePools"]], [AERO_EURC, V3_EURC], name)
+            self.assertEqual(c["quotes"]["EURC"]["maxDeviationBps"], 25, name)
+            self.assertEqual(sum(1 for q in c["quoteOrder"] if c["quotes"][q]["admitAtDeploy"]), 6, name)
+            self.assertIn("Six quotes", c["_committedComment" if "_standIns" in c else "_comment"], name)
+
+    def test_the_v4_pool_index_is_committed_with_its_cursor(self):
+        idx = m.load_v4_index()
+        self.assertGreaterEqual(idx["cursorBlock"], 24_004_120)  # the fixed head of the committed measurement
+        for p in idx["pools"].values():
+            self.assertEqual(int(p["hooks"], 16), 0)
+            self.assertIn(m.USDC.lower(), (p["currency0"], p["currency1"]))
+            self.assertIn(p["quote"], m.QUOTES)
+
+
+if __name__ == "__main__":
+    unittest.main()
