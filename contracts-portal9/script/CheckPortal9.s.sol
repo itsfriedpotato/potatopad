@@ -48,7 +48,8 @@ interface ISafeOwned9 {
 ///         LINKED build); the Portal's immutables; every wiring link and one-shot is locked; the R-POR-11 cross-check
 ///         passed; the router's basket factory answers `isBasket(0) == false`; every config value on chain equals the
 ///         file (every price-pool field, the desk settings, the signer set: 3 signers, threshold 2); every
-///         `admitAtDeploy: false` quote is not admitted (none since Tooling D1 I2: all seven are); launches are paused; the Safe is a Safe v1.4.1 or
+///         `admitAtDeploy: false` quote is not admitted (WETH since run A12, M 2026-10-25; the count comes from the
+///         config, never a constant); launches are paused; the Safe is a Safe v1.4.1 or
 ///         v1.5.0 proxy with the §7 shape, its own code the recorded SafeProxy code of its version (IA-F3, V-A-02),
 ///         running the recorded singleton and handler code, its `nonce()` exactly `PORTAL9_SAFE_NONCE` (IA-F3b: the
 ///         Safe transactions the runbook expects by then; unset fails), with no pauser or hot key
@@ -319,14 +320,18 @@ abstract contract Portal9Checker is Portal9Bundles, Portal9PortalStage {
         }
         string[] memory qs = _quoteOrder(c);
         uint256 admittedCount;
+        uint256 expectedAdmitted;
         for (uint256 i; i < qs.length; ++i) {
             string memory q = string.concat(".quotes.", qs[i]);
             address a = vm.parseJsonAddress(c.json, string.concat(q, ".address"));
             if (!_atDeploy(c, qs[i])) {
-                _ok(!reg.admitted(a), string.concat(qs[i], " NOT admitted at deploy (v2.18 0.10)"));
+                // Run A12: WETH is such a quote at deploy (M, 2026-10-25); the Safe admits it later (runbook 6.4), after
+                // which this deploy-time check no longer applies to it.
+                _ok(!reg.admitted(a), string.concat(qs[i], " NOT admitted at deploy (v2.18 0.10; run A12: WETH)"));
                 continue;
             }
-            ++admittedCount;
+            ++expectedAdmitted;
+            if (reg.admitted(a)) ++admittedCount;
             _ok(reg.admitted(a) && !reg.revoked(a), string.concat(qs[i], " admitted, not revoked"));
             _ok(reg.kind(a) == QuoteKind.TOKEN, string.concat(qs[i], " kind TOKEN"));
             _ok(reg.isUsd(a) == vm.parseJsonBool(c.json, string.concat(q, ".isUsd")), string.concat(qs[i], " isUsd"));
@@ -356,7 +361,8 @@ abstract contract Portal9Checker is Portal9Bundles, Portal9PortalStage {
                 _checkPool(c, l, qs[i], a, j, pools[j], s[j]);
             }
         }
-        _eqU(admittedCount, 7, "all seven quotes admitted at deploy (Tooling D1 I2)");
+        // Run A12: the count is the config's (`admitAtDeploy` true: six since WETH is admitted later), never a constant.
+        _eqU(admittedCount, expectedAdmitted, "every admitAtDeploy quote admitted (the config's count; run A12)");
         _eqU(fr.buybackBps(), vm.parseJsonUint(c.json, ".line.buybackBps"), "FeeRouter.buybackBps");
         _eqA(fr.buybackWallet(), c.buybackWallet, "FeeRouter.buybackWallet");
         _eqA(fr.teamWallet(), c.teamWallet, "FeeRouter.teamWallet");

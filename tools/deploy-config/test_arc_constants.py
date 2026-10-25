@@ -235,26 +235,42 @@ class Configs(unittest.TestCase):
         for sym, r in measure.ROUTES.items():
             venues = [v for v, _ in r["pools"]]
             self.assertFalse("V4" in venues and venues.count("V3") + venues.count("AERO") >= 2, sym)
+            self.assertIn(venues[0], ("V3", "AERO"), sym)  # the primary is a TWAP
+            self.assertEqual(r["maxDeviationBps"] == 0, len(venues) == 1, sym)  # band 0 iff one pool
         for name in ("portal9-deploy-config.json", "portal9-deploy-config.anvil.json"):
             c = load(name)
-            for sym in ("EURC", "ARGUS"):
-                self.assertEqual(c["quotes"][sym]["maxDeviationBps"], 0, (name, sym))
-                self.assertEqual([p["venue"] for p in c["quotes"][sym]["pricePools"]],
-                                 [ac.expected_pools(sym)[0]["kind"]], (name, sym))
+            self.assertEqual(c["quotes"]["ARGUS"]["maxDeviationBps"], 0, name)
+            self.assertEqual([p["venue"] for p in c["quotes"]["ARGUS"]["pricePools"]], ["UNI_V3_TWAP"], name)
+            self.assertEqual(c["quotes"]["EURC"]["maxDeviationBps"], 25, name)
+            self.assertEqual([p["venue"] for p in c["quotes"]["EURC"]["pricePools"]], ["AERO_LITE_TWAP", "UNI_V3_TWAP"], name)
+            self.assertEqual([p["pool"] for p in c["quotes"]["EURC"]["pricePools"]],
+                             [eurc["pools"][0][1], eurc["pools"][1][1]], name)
             self.assertEqual(ac.infra_problems(c), [], name)
 
 
     def test_i2_all_seven_quotes_admitted_at_deploy(self):
-        """Tooling D1 I2 (M, 2026-10-07): every quote is admitAtDeploy, with no notAdmittedReason, in the generator,
-        the generated Solidity and both committed configs."""
-        self.assertEqual(measure.NOT_AT_DEPLOY, {})
-        self.assertTrue(all(ac.quote_fields(q)["admitAtDeploy"] for q in measure.QUOTE_ORDER))
+        """Tooling D1 I2 (M, 2026-10-07): every quote was admitAtDeploy. Run A12 (M, 2026-10-25) reverses it for WETH
+        only: WETH is a known, not-admitted quote (admitAtDeploy false, a notAdmittedReason naming run A11's reading,
+        its one pool still measured) in the generator, the generated Solidity and both committed configs; the other six
+        are admitted with no reason. (The function keeps its indexed name; the count it pins is six.)"""
+        self.assertEqual(list(measure.NOT_AT_DEPLOY), ["WETH"])
+        self.assertIn("0.743x", measure.NOT_AT_DEPLOY["WETH"])
+        self.assertIn("27,832,504", measure.NOT_AT_DEPLOY["WETH"])
+        admitted = [q for q in measure.QUOTE_ORDER if q != "WETH"]
+        self.assertEqual([q for q in measure.QUOTE_ORDER if ac.quote_fields(q)["admitAtDeploy"]], admitted)
+        self.assertFalse(ac.quote_fields("WETH")["admitAtDeploy"])
         with open(ac.SOL_PATH) as f:
-            self.assertEqual(f.read().count(", false, true, "), 6)  # six non-USD quotes, each admitted
+            sol = f.read()
+        self.assertEqual(sol.count(", false, true, "), 5)  # five non-USD quotes admitted
+        self.assertEqual(sol.count(", false, false, "), 1)  # WETH: not admitted at deploy
+        self.assertIn('Quote("WETH", 0x128cC466B61f542da60c70e3aA11c10e19B84EDB, false, false, 0, 0);', sol)
         for name in ("portal9-deploy-config.json", "portal9-deploy-config.anvil.json"):
             c = load(name)
-            self.assertEqual([q for q in c["quoteOrder"] if c["quotes"][q]["admitAtDeploy"] is True], measure.QUOTE_ORDER)
-            self.assertFalse(any("notAdmittedReason" in q for q in c["quotes"].values()), name)
+            self.assertEqual([q for q in c["quoteOrder"] if c["quotes"][q]["admitAtDeploy"] is True], admitted, name)
+            self.assertIs(c["quotes"]["WETH"]["admitAtDeploy"], False, name)
+            self.assertEqual(c["quotes"]["WETH"]["notAdmittedReason"], measure.NOT_AT_DEPLOY["WETH"], name)
+            self.assertEqual(len(c["quotes"]["WETH"]["pricePools"]), 1, name)  # its route is still measured
+            self.assertEqual([q for q, v in c["quotes"].items() if "notAdmittedReason" in v], ["WETH"], name)
 
 
     def test_i5_gas_cap_and_twap_window_floors(self):

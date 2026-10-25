@@ -291,11 +291,12 @@ fund() { # step to: "holder token amount" ... (skipped when already held)
 step_fundcanary() { # the Safe (stand-in for the treasury), from real holders: the canary seeds (1 cent each), the
   guard            # baskets' constituents for theirs, and the trader's buys, which the Safe passes on in its canary-fund
   #                  batch (R17d). Generous: the batches approve and send exactly what they need. V5: the EURC
-  #                  canary's opening buy ($50, the dev lock's) comes from the same EURC funding. All seven quotes
+  #                  canary's opening buy ($50, the dev lock's) comes from the same EURC funding. The six admitted quotes
   #                  (Tooling D1 I2 admitted XAUM and GBPA; their funding was missing until the V5 regeneration, when
-  #                  the XAUM canary batch reverted for want of the seed): ~$2,000 of each.
+  #                  the XAUM canary batch reverted for want of the seed; run A12, M 2026-10-25: WETH is not admitted at
+  #                  deploy, so it is not funded and has no canary): ~$2,000 of each.
   fund fundCanary "$SAFE" "$H_USDC $USDC 2002000000" "$H_EURC $EURC 2002000000" "$H_CIRBTC $CIRBTC 2010000" \
-    "$H_XAUM $XAUM 501000000000000000" "$H_WETH $WETH 501000000000000000" "$H_ARGUS $ARGUS 150100000000000000000000" \
+    "$H_XAUM $XAUM 501000000000000000" "$H_ARGUS $ARGUS 150100000000000000000000" \
     "$H_GBPA $GBPA 2002000000"
 }
 
@@ -303,7 +304,7 @@ step_canarybundle() { # read-only against the local node: the seven canary batch
   guard
   need_canary
   paused true canaryBundle
-  log "canaryBundle	tools/portal9-deploy bundle --rpc-url $RPC"
+  log "canaryBundle	tools/portal9-deploy bundle --rpc-url $RPC --safe-nonce $PORTAL9_SAFE_NONCE"
   python3 "$ROOT/tools/portal9-deploy" bundle --rpc-url "$RPC" --safe-nonce "$PORTAL9_SAFE_NONCE" | sed 's/^/    /' | tee -a "$LOG" >/dev/null
 }
 
@@ -327,11 +328,9 @@ EOF
 canary_files() { # the canary batches in the bundle order (quotes, then baskets), not the claims
   python3 - "$DEPLOY" <<'EOF'
 import json, sys, os
-d = sys.argv[1]
-c = json.load(open(os.path.join(d, "portal9-deploy-config.anvil.json")))
-names = [q for q in c["quoteOrder"] if c["quotes"][q]["admitAtDeploy"]] + [b["symbol"] for b in c["baskets"]]
-for n in names:
-    print(os.path.join(d, f"portal9-safe-bundle-canary-{n}.anvil.json"))
+d, man = sys.argv[1], json.load(open(sys.argv[2]))
+for c in man["canaries"]:
+    print(os.path.join(d, c["file"]))
 EOF
 }
 
@@ -374,10 +373,10 @@ step_canary() { # each canary batch as ONE Safe transaction; paused before and a
     { echo "$out" | tail -20; exit 1; }
   grep PORTAL9_CANARY_TOKEN <<<"$out" | sed 's/^ */canary	/' | tee -a "$LOG" >/dev/null
   python3 -c '
-import sys
+import sys, json
 safe = sys.argv[1].lower()
 rows = [l.split() for l in sys.stdin if "PORTAL9_CANARY_TOKEN" in l]
-assert len(rows) == 9, rows  # seven quotes + two baskets (Tooling D1 I2)
+assert len(rows) == want, (len(rows), want, rows)
 assert all(r[3].lower() == safe and r[4].lower() == safe for r in rows), rows
 locks = [l.split() for l in sys.argv[2].splitlines() if "PORTAL9_CANARY_DEVLOCK" in l]
 assert len(locks) == 1 and locks[0][1] == "EURC", locks  # V5: the EURC canary dev lock (CanaryPortal9Status checks it)
@@ -470,7 +469,7 @@ step_converge() { # mine until every launch's reference tick equals its pool tic
     out=$(cd "$PROJ" && CANARY_CREATOR=$SAFE forge script script/CanaryPortal9.s.sol:CanaryPortal9Status --rpc-url "$RPC" 2>&1)
     if grep -q "PORTAL9_CANARY_CONVERGED \([0-9]*\)/\1$" <<<"$out"; then
       log "converge	after $mined mined blocks (block $(cast block-number --rpc-url "$RPC")): $(grep PORTAL9_CANARY_CONVERGED <<<"$out")"
-      grep -E "^\s+(USDC|EURC|cirBTC|WETH|ARGUS|b)" <<<"$out" | sed 's/^/    /' | tee -a "$LOG" >/dev/null
+      grep -E "^\s+(USDC|EURC|cirBTC|XAUM|WETH|ARGUS|GBPA|b)" <<<"$out" | sed 's/^/    /' | tee -a "$LOG" >/dev/null
       return
     fi
     mine 50 1

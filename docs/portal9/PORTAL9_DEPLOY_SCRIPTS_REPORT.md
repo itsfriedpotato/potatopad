@@ -60,13 +60,14 @@ Process note: I first resolved with `git checkout --ours`, which took our whole 
 
 ### 3.3 Safe bundle 1 (configure), 27 transactions
 
-**Corrected 2026-10-21 (run A7):** **31 calls today** (Tooling D1 I2: all seven quotes admitted at deploy and six `setPricePools`; the list
+**Corrected 2026-10-21 (run A7):** ~~**31 calls today**~~ **29 calls since run A12 (2026-10-25: six quotes admitted at deploy, five `setPricePools`; EURC's carries two pools)** (Tooling D1 I2: all seven quotes admitted at deploy and six `setPricePools`; the list
 below is R17's, kept as written; runbook §3 step 6).
 
 1. `LineControl.pause()`: **added by me, conservative** (Q1). Idempotent. Nothing in either bundle unpauses.
 2. Price venues and readers: `setPriceReader` + `setPriceVenue` for v3 TWAP, Aero Lite TWAP and v4 spot (6 transactions); `setPriceReadGasCap(150000)`.
 3. `admitQuote` for the five `admitAtDeploy` quotes, with `isUsd`, `minCrankRaw` and flags (ARGUS `FLAG_FEE_ON_TRANSFER`).
-4. `setPricePools` for EURC, cirBTC, WETH and ARGUS: routes, windows, v2.18 floors and bands.
+4. `setPricePools` for EURC, cirBTC, WETH and ARGUS: routes, windows, v2.18 floors and bands. (**Run A12:** for EURC
+   (two pools, band 25), cirBTC, XAUM, ARGUS and GBPA; not WETH, which is not admitted at deploy.)
 5. `setLaunchFee(0)`, `setTreasuryBps(3000)`, three `addDexFactory` calls.
 6. QuoteRegistry and FeeRouter `setBasketFactory`.
 7. Two `Zap.setPoolWhitelisted` calls.
@@ -193,6 +194,18 @@ R17c (v2.21) it runs the canary as Safe transactions in the §5.3 order below (`
 ### 5.3 P7, Arc mainnet (updated after R18)
 
 > **v2.30 (2026-10-12):** this section predates Tooling D1 I2 (it says seven canaries and nonces 10–12; the runbook's §3 table has nine and 12–15) and V5. The V5 changes are noted in place (steps 1, 12.1, 12.6, 12.11); the runbook (`deploy/DEPLOY_RUNBOOK.md` §3, §6) carries the current step list, including the Safe's canary dev-lock tokens and the OPEN USDC canary-buy quote.
+>
+> **Run A12 (2026-10-25, M's rulings of 2026-10-25; `audit/P9_AUDIT_FINAL_CHANGES.md` §4.16):** **six quotes at deploy
+> and eight canaries.** WETH is not admitted at deploy (its only pool sat at 0.743x its floor at run A11's head
+> 27,832,504; the Safe admits it later, runbook §6.4), and EURC prices from two TWAP pools (Aero Lite primary, Uniswap v3
+> fee-500 `0x6fd5F2fb831940DcD61A98c5B3aCB7D8C6f3bFc1`, band 25). Bundle 1 is **29 calls** (6 `admitQuote`, 5
+> `setPricePools`); the canaries are USDC, EURC, cirBTC, XAUM, ARGUS, GBPA, bUSDC-EURC, bUSDC-ARGUS at Safe tx nonces
+> **3–10**, the fund at **11** (`nonce()` 12 at 12.5–12.7), the claims at **12** (`nonce()` 13 at 12.11), the unpause
+> at **13** (`nonce()` 14 after). **Every count and nonce below is now read from the canary manifest**
+> `portal9-canary-manifest.json` that `tools/portal9-deploy bundle --rpc-url arc --safe-nonce 3` writes at 12.2
+> (`tools/portal9-deploy canary-manifest` prints the plan): a quote that cannot price at 12.2 refuses the build unless
+> named in `--skip-unpriced <QUOTE>`, and a canary dropped after a revert (`canary-manifest --drop`, runbook §6.3)
+> shifts every later nonce down by one. The nine-canary numbers below are kept as written for the record.
 >
 > **AF-12 (P9 audit final changes, run A, 2026-10-16; `R2 J4`, ruled "fix all"): rewritten in place against the
 > current line and nonce plan.** Nine canaries (seven quotes, two baskets; Tooling D1 I2) at Safe tx nonces 3–11

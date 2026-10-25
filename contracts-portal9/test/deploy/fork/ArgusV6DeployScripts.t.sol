@@ -293,7 +293,7 @@ contract Portal9DeployHarness is Portal9Checker {
 ///         CLEARLY LABELLED TEST-ONLY stand-ins for the addresses the config leaves null (Safe, pauser, deploy key,
 ///         buyback / team wallets; V5: the vesting vault is a stage-A contract). Prediction == deployment through Arc's real CREATE2 deployer; the
 ///         Safe bundles applied by pranking the Safe; the checker passes, then fails on one tampered value; after the
-///         Safe sets a stand-in signer set and unpauses, one launch on each of the seven quotes and on each standard
+///         Safe sets a stand-in signer set and unpauses, one launch on each of the six admitted quotes and on each standard
 ///         basket (Tooling D1 I2: XAUM and GBPA admitted); every script refuses to run on the committed (null-address) config.
 contract ArgusV6DeployScriptsTest is SafeV141Fixture {
     uint256 constant PIN = 23_926_200;
@@ -776,8 +776,8 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
         assertEq(h.preWire(cfg, l), 0, "every tamper undone: passes again");
     }
 
-    /// @notice R17 4: after the Safe sets a stand-in 2-of-3 signer set and unpauses, one launch on each of the seven
-    ///         quotes and on each standard basket.
+    /// @notice R17 4: after the Safe sets a stand-in 2-of-3 signer set and unpauses, one launch on each of the six
+    ///         admitted quotes (run A12: WETH is admitted later) and on each standard basket.
     function test_deployScripts_launchEveryQuoteAndBasket() public {
         (Portal9Line memory l, address portal) = _deployConfigured();
         vm.startPrank(testSafe);
@@ -796,7 +796,7 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
             emit log_named_uint(string.concat("launch gas on ", qs[i]), g);
             ++launched;
         }
-        assertEq(launched, 7, "seven quotes (Tooling D1 I2)");
+        assertEq(launched, 6, "six quotes (Tooling D1 I2 minus WETH, run A12)");
         ArgusV6BasketFactory bf = ArgusV6BasketFactory(l.basketFactory);
         for (uint256 i; i < bf.basketCount(); ++i) {
             ArgusV6Basket b = ArgusV6Basket(bf.basketAt(i));
@@ -815,7 +815,7 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
             assertTrue(ArgusV6Portal(portal).isPortal9Launch(token));
             emit log_named_uint(string.concat("launch gas on basket ", b.symbol()), g);
         }
-        assertEq(ArgusV6Portal(portal).launchCount(), 9, "seven quotes + two baskets");
+        assertEq(ArgusV6Portal(portal).launchCount(), 8, "six quotes + two baskets (run A12)");
     }
 
     /// @notice R17c / R17d (v2.22 §10 step 6, R18 Q1, R17c Q2 / Q5): the canary as Safe transactions. After bundles 1
@@ -841,7 +841,7 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
         address multiSend = k.multiSend();
         assertGt(multiSend.code.length, 0, "MultiSendCallOnly v1.4.1 is on Arc");
         (address[] memory q, string[] memory names) = k.quotes(cfg, l);
-        assertEq(q.length, 9, "seven quotes + two standard baskets");
+        assertEq(q.length, 8, "six quotes + two standard baskets (run A12: WETH is admitted later)");
         address[] memory tokens = new address[](q.length);
         bool[] memory isBasket = new bool[](q.length);
         uint256 deadline = vm.getBlockTimestamp() + 7 days;
@@ -906,8 +906,9 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
             tokens[i] = token;
         }
         // Tooling D1 I2 (434e12d) admitted XAUM and GBPA: nine canary launches, seven quotes + two baskets (`q.length`
-        // above). This literal was 7 since then (stale, pre-existing at 57a308e); V5 adds no launch.
-        assertEq(ArgusV6Portal(portal).launchCount(), 9, "seven quotes + two baskets");
+        // above). This literal was 7 since then (stale, pre-existing at 57a308e); V5 adds no launch. Run A12 (M,
+        // 2026-10-25): eight, WETH is admitted later (runbook 6.4).
+        assertEq(ArgusV6Portal(portal).launchCount(), 8, "six quotes + two baskets (run A12)");
 
         // R17c Q5: the canary-fund batch, ONE Safe transaction from the treasury (the Safe is given the totals here,
         // as the treasury stand-in), pays the trader exactly the batch's amounts.
@@ -924,8 +925,9 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
             sent[i] = IERC20(fund[i].to).balanceOf(address(k));
         }
         // Tooling D1 I2: seven quotes, so seven tokens to fund (one transfer per token; the baskets' constituents
-        // USDC, EURC and ARGUS are among them). This literal was 5 since then (stale, pre-existing at 57a308e).
-        assertEq(fund.length, 7, "USDC, EURC, cirBTC, XAUM, WETH, ARGUS, GBPA (the baskets' constituents are among them)");
+        // USDC, EURC and ARGUS are among them). This literal was 5 since then (stale, pre-existing at 57a308e). Run A12:
+        // six (no WETH canary).
+        assertEq(fund.length, 6, "USDC, EURC, cirBTC, XAUM, ARGUS, GBPA (the baskets' constituents are among them; run A12)");
         {
             bytes memory fundBatch = k.multiSendCall(fund);
             uint256 gf = gasleft();

@@ -8,6 +8,22 @@
   **Corrected 2026-10-21 (run A7):** the branch, the spec and the tag, and the stale lines run A7 found (AF-138: §1 rows 5, 8, 17, the
   known-values note, §2's counts, §3 steps 4, 5 and 7, the price-read cap's line, §3.2, §5 items 2, 4 and 5, §6.3),
   each marked where it stands.
+- **Run A12 (2026-10-25, M's rulings of 2026-10-25; `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md` §4.16): six quotes
+  at deploy, eight canaries, EURC on two pools, the canary manifest.** WETH is **not admitted at deploy** (run A11 found
+  its only pool at 0.743x its liquidity floor at head 27,832,504, so `priceUsd(WETH)` was not ok and no second WETH/USDC
+  pool qualified; Tooling D1 I2 reversed for WETH only): the Safe admits it later by **§6.4**. EURC prices from **two
+  TWAP pools** (Aero Lite primary, Uniswap v3 fee-500 `0x6fd5F2fb831940DcD61A98c5B3aCB7D8C6f3bFc1`, band 25 bps;
+  PRICE-1 reversed for EURC only). Bundle 1 is 29 calls; the canaries are **eight** (USDC, EURC, cirBTC, XAUM, ARGUS,
+  GBPA, bUSDC-EURC, bUSDC-ARGUS) at Safe tx nonces **3–10**, the fund at 11, the claims at 12, the unpause at 13
+  (`nonce()` 14 after). **Every count and nonce from 12.3 on is read from the canary manifest**
+  `docs/portal9/deploy/portal9-canary-manifest.json`, written at 12.2 by `tools/portal9-deploy bundle` (the canary set
+  actually built; `tools/portal9-deploy canary-manifest` prints the plan): a quote that cannot price at 12.2 refuses the
+  build unless named in `--skip-unpriced <QUOTE>` (never silent; §6.3), and a canary whose batch reverts after the build
+  because its quote drained is dropped by `canary-manifest --drop` with every later nonce shifted (§6.3). **§6.5** is the
+  procedure for adding or replacing a price pool (an alert, a read-only re-measure with the factory enumeration, M's
+  decision, a Safe `setPricePools` bundle verified by `verify_batch.py`, the post-execution check, the follow-up PR).
+  `script/` and `tools/deploy-config` changed in this run, so **the next hand-off tag's audit scope includes them**
+  (the `$AUDIT` commit changes; `contracts-portal9/src` did not, so every predicted address stands).
 - **What this is.** The P7 sequence in the order Potato and the Safe signers run it, built only from what already
   exists. **The authoritative command text is `docs/portal9/PORTAL9_DEPLOY_SCRIPTS_REPORT.md` §5.3** (written in R17,
   updated through IA-F3b and IA-M2). This runbook adds the inputs list (§1), a preflight (§2), the Safe-nonce table
@@ -99,7 +115,7 @@ Every row is checked by the preflight (§2) unless it says otherwise; the forge 
 | 14 | **Launch fee** | `line.launchFee` | 0 | spec §10 step 4: `launchFee = 0`. The preflight refuses any other value; a fee needs M's spec ruling first. Same for `treasuryBps` 3,000 and `buybackBps` 8,000 |
 | 15 | **Re-measured config** at the head, approved by M | the whole file (`measure.py --block <head> --no-head --write`) | still at the R12b pin 23,926,200 | preflight refuses `measuredAtBlock` absent, not an integer, ≤ 23,926,200, or (live) above the RPC's head; and a `headCheck` whose `proposedValuesHold` is not `true` ((i)). **Freshness ((j), M's ruling 3): live, `measuredAtBlock` may be at most 170,000 blocks below the RPC's head (~24 h at ~0.508 s per block); older is refused: re-measure.** **Since Tooling D1 I9b the forge gate (`_requireReady`, every stage, checker and canary entry point) refuses the same against `block.number`, and a `measuredAtBlock` above the head.** An optional top-level `measuredAtBlockMaxAge` (blocks, 1 to 170,000) may only LOWER that limit; any other value is refused offline and the live check keeps 170,000. `measure.py --write` keeps it, and keeps `addresses.identityColdSigner`. Plan the re-measure, M's diff approval and the preflight inside one day. `--no-head` writes `"headCheck": null`, which the preflight admits by design (PH-5; before, the runbook's own command produced a config it refused). **Re-measure before filling row 9:** `--write` keeps filled addresses but resets `line.identitySigners.signers` to `[]` (fails closed: the preflight then refuses). M approves the diff (§5.3 step 1) |
 | 16 | **The audited commit** `$AUDIT` | the shell (`export AUDIT=…`), §5.3 | n/a | external audit gate (§9.3, P6) passed; `foundry.toml` asserted unchanged before every build. `tools/portal9-deploy` refuses the production config without `AUDIT`, or when the checkout differs from it (PH-2). **Corrected 2026-10-21 (run A10):** the full 40-hex commit hash: `audit_problems` in `tools/portal9-deploy` refuses a tag name, a branch or a short hash (`tools/portal9-deploy:305-306`). Today's value: `67caa621fed53c2586a66d9d6df3e415ba30d76e`, the commit of the hand-off tag `portal9-audit-2026-10-21`, subject to the external audit (if it needs changes, `$AUDIT` is the commit it signs off) |
-| 17 | **Funding** | the treasury, at the steps below | n/a | deploy key gas (#5); bundle 2's basket amounts (step 7, read from `portal9-safe-bundle-baskets.md`, generated after the re-measure); canary seeds + the trader's buys (step 12.1, totals in `portal9-safe-bundle-canary-fund.md`, ~~about $2,940 in R17d~~ **Corrected 2026-10-21 (run A7):** ~$2,940 was R17d's seven canaries; for the **nine** it is **~$3,780** of the trader's buys (9 × 8 buys × $50 + 500 bps, the rule of the committed `portal9-safe-bundle-canary-fund.anvil.md`), plus the EURC canary's $50 opening buy and the seeds (about $0.01 each in the rehearsal); **the exact totals come from the production `portal9-safe-bundle-canary-fund.md` after 12.2**, which prices them at that block, so fund 12.1 with a margin); the trader's own USDC gas |
+| 17 | **Funding** | the treasury, at the steps below | n/a | deploy key gas (#5); bundle 2's basket amounts (step 7, read from `portal9-safe-bundle-baskets.md`, generated after the re-measure); canary seeds + the trader's buys (step 12.1, totals in `portal9-safe-bundle-canary-fund.md`, ~~about $2,940 in R17d~~ **Corrected 2026-10-21 (run A7):** ~$2,940 was R17d's seven canaries; **run A12 (2026-10-25): the canary trader buys for eight canaries (no WETH canary: WETH is not admitted at deploy, §6.4), six quotes funded, read the totals from `portal9-safe-bundle-canary-fund.md` once 12.2 has written it;** for the ~~**nine**~~ it is **~$3,780** of the trader's buys (9 × 8 buys × $50 + 500 bps, the rule of the committed `portal9-safe-bundle-canary-fund.anvil.md`), plus the EURC canary's $50 opening buy and the seeds (about $0.01 each in the rehearsal); **the exact totals come from the production `portal9-safe-bundle-canary-fund.md` after 12.2**, which prices them at that block, so fund 12.1 with a margin); the trader's own USDC gas |
 | 18 | **Portal 1–7 treasury EOA and Portal 8 treasury Safe**: confirm the two addresses (§7; both re-read live at block 24,639,000, 2026-10-06 (h)), and supply who holds the EOA's key and **which person holds each of the Safe's 4 owner keys** (the owner addresses and the 3-of-4 threshold are now read live, §7; the key holders are not in the repo or on chain) | not in the config: §7 is a post-deploy step, not a deploy input, so the preflight does not check it | n/a | by hand, before §7: re-read owners/threshold (§7 command) and confirm they still equal §7's table |
 
 **Identity verification in front of the signing service (row 9).** The X / GitHub verification that decides whether
@@ -143,11 +159,19 @@ window fields (`quotes.<Q>.pricePools[i].measured.*`) and for `headCheck.headroo
 The preflight skips exactly these (`BY_DESIGN_NULL` in `preflight.py`) and reports any other null. Since Tooling D1
 (PRICE-1) no route has a v4 pool, so the committed config has none of them.
 
-**Price sources (Tooling D1 PRICE-1, M's ruling 2026-10-08).** EURC and ARGUS are **TWAP-only**: one pool each (EURC the
-Aero TWAP, ARGUS the v3 TWAP), band (`maxDeviationBps`) 0, as `setPricePools` requires for one pool. Their former v4
-spot cross-checks are not routes. **Rule: never add a v4 route next to two TWAPs** (a three-pool route whose median
-can sit on the v4 spot price). Any later route change is a Safe `setPricePools` M rules on first, and the tooling's
-`measure.py` `ROUTES` (and the regenerated `script/Portal9ArcConstants.sol`) change with it.
+**Price sources (Tooling D1 PRICE-1, M's ruling 2026-10-08; run A12, M's rulings 2026-10-25).** ~~EURC and ARGUS are
+**TWAP-only**: one pool each (EURC the Aero TWAP, ARGUS the v3 TWAP), band (`maxDeviationBps`) 0, as `setPricePools`
+requires for one pool.~~ **Run A12:** ARGUS is TWAP-only (the v3 pool, band 0); **EURC prices from two TWAP pools**, the
+Aero Lite pool `0xbe080aC37ad1305DFCc9521F5e6F68CFDc41B7fa` (primary) and the Uniswap v3 fee-500 pool
+`0x6fd5F2fb831940DcD61A98c5B3aCB7D8C6f3bFc1` (the v3 factory's `getPool(EURC, USDC, 500)`; cardinality 1,000 at the pin
+block, $76k balances and a 9 bps agreement with the Aero pool over 7 days at run A11's head), band 25 bps (PRICE-1
+reversed for EURC only). **WETH is not admitted at deploy** (I2 reversed for WETH only): its one pool, the Aero Lite
+WETH/USDC pool, is configured (`quotes.WETH`, `admitAtDeploy` false, `notAdmittedReason`) but bundle 1 sends no
+`admitQuote` or `setPricePools` for it; §6.4 admits it later. Their former v4 spot cross-checks are not routes. **Rule:
+never add a v4 route next to two TWAPs** (a three-pool route whose median can sit on the v4 spot price). Any later
+route change is a Safe `setPricePools` M rules on first (**§6.5**: the procedure, with the factory enumeration's
+admission table), and the tooling's `measure.py` `ROUTES` (and the regenerated `script/Portal9ArcConstants.sol`) change
+with it in a follow-up PR.
 
 ## 2. Preflight (read-only; run before step 1 is committed, and again before stage A)
 
@@ -239,7 +263,7 @@ This rule overrides §4 and §5.3 of the deploy-scripts report where they differ
 | 3 | M | `tools/portal9-deploy predict`, `bundle`, `etherscan --verify` (offline) | — | 0 | §4; every contract `recompiledEqual: true` |
 | 4 | M | `tools/portal9-deploy safe-creation --rpc-url arc`, then stage A simulate, then broadcast (both via `tools/portal9-broadcast stage-a [--simulate]`, §3.0; ~~**17 transactions, 38,214,353 gas in the V5 rehearsal** (§9 (V5); 16 and 36,372,511 before the vault)~~ **Corrected 2026-10-21 (run A7):** **17 transactions, 38,232,544 gas** in the final rehearsals (§9 (A6), (A6b))) | — | 0 | prints `Safe creation verified`; each of the 17 `line.*` addresses in the predicted file has code (`cast code`) |
 | 5 | M | `tools/portal9-deploy prewire --rpc-url arc` (audit round 2 R2-T-3, read-only; `portal9-broadcast stage-b` runs it again itself; re-audit RA-T-11: `--safe-nonce N`, default 0, is the Safe's expected `nonce()` as for `check`; stage B itself still expects 0, IA-F3b, so a rejection executed before stage B stops the deploy there: re-plan with M), then stage B simulate, then broadcast (`tools/portal9-broadcast stage-b [--simulate]`, §3.0; 9 transactions, ~~**5,382,528 gas in the V5 rehearsal** (5,593,728 before)~~ **Corrected 2026-10-21 (run A7):** **5,386,836 gas** in the final rehearsals (§9 (A6), (A6b)); ends with `portal.wire`) | — | 0 | prewire prints `Portal9 pre-wire check passed`; the Portal has code at `portal.address`; no quote admitted, so no launch can start |
-| 6 | Safe | **Bundle 1** `portal9-safe-bundle-configure.json` (31 calls since Tooling D1 I2: 7 `admitQuote` + 6 `setPricePools`; `pause()` first), checked against its `.md`; its `setPriceReadGasCap` call must be **≥ 150,000** ("Price-read gas cap" below). **Gas: 2,524,016** executed for the 31 calls (run A6's rehearsal, Safe nonce 1, `portal9-rehearsal-log.anvil.txt`; added 2026-10-21, run A8; R17's 2,008,555 was for 27) | 0 | 1 | `launchesPaused()` = `true`; `priceReadGasCap()` ≥ 150,000 |
+| 6 | Safe | **Bundle 1** `portal9-safe-bundle-configure.json` (~~31 calls since Tooling D1 I2: 7 `admitQuote` + 6 `setPricePools`~~ **29 calls since run A12: 6 `admitQuote` + 5 `setPricePools` (EURC's with two pools); no WETH call**; `pause()` first), checked against its `.md`; its `setPriceReadGasCap` call must be **≥ 150,000** ("Price-read gas cap" below). **Gas: 2,524,016** executed for the 31 calls (run A6's rehearsal, Safe nonce 1, `portal9-rehearsal-log.anvil.txt`; added 2026-10-21, run A8; R17's 2,008,555 was for 27; run A12's rehearsal measures the 29, §9 (A12)) | 0 | 1 | `launchesPaused()` = `true`; `priceReadGasCap()` ≥ 150,000; `admitted(WETH)` = `false` |
 | 7 | treasury | Fund the Safe with bundle 2's amounts (`portal9-safe-bundle-baskets.md`; **Corrected 2026-10-21 (run A7):** the file step 3 generated from the re-measured config, whose basket unit amounts the re-measure sets) | — | 1 | Safe balances ≥ the approve amounts |
 | 8 | Safe | **Bundle 2** `portal9-safe-bundle-baskets.json` (6 calls) | 1 | 2 | the Safe's constituent balances are back (each test transfer returns) |
 | 9 | Safe | `IdentityClaims.setSignerSet(<line.identitySigners.signers>, 2)` (Safe UI contract interaction) | 2 | 3 | `cast call <IdentityClaims> "signers()(address[])"` = the config's 3 |
@@ -503,7 +527,7 @@ arguments are not measured; `prewire` and `check` re-derive the predictions and 
    immutable slots masked. `--verify` repeats both on solc 0.8.26's recompilation of the emitted file, and requires the
    recompiled creation code to equal the build's: `recompiledEqual: true`. Any `false` exits 1. **Proven on the
    rehearsal's 7 canary launches (2026-10-06 (g), local fork): 28/28 parts `recompiledEqual: true`** (§9); **Corrected 2026-10-21 (run A7):** and on
-   the final line's **nine** canary launches, **36 / 36 parts** (§9 (A6)).
+   the final line's **nine** canary launches, **36 / 36 parts** (§9 (A6)); **run A12: eight canaries, 32 parts** (§9 (A12)).
    On the explorer, per part: the same form as item 2, the file `<Part>.standard-input.json`, the contract name and the
    constructor arguments from `index.json`. Seed **one** launch (the USDC canary); check that a second launch's pages
    show the similar-match.
@@ -626,7 +650,7 @@ for T in $(jq -r '.transactions[].to' "$FUND"; echo "$BASKETS"); do
 done
 ```
 
-The canary-fund batch names the 7 quotes the trader was funded in (USDC, EURC, cirBTC, XAUM, WETH, ARGUS, GBPA; Tooling D1 I2); the baskets are
+The canary-fund batch names the ~~7~~ **6** quotes the trader was funded in (USDC, EURC, cirBTC, XAUM, ARGUS, GBPA; Tooling D1 I2; **run A12: no WETH**); the baskets are
 the two basket quotes the basket launches sell into. Basket tokens may be returned as they are, or redeemed by the
 treasury later. The trader's native USDC kept for gas (`GAS_RESERVE`) is not part of this step: on Arc the USDC ERC-20 and the gas balance are one balance, so the loop leaves the reserve and prints it (PH-L7; the (g) fork run could not see this, its USDC was `ArcUsdcAnvilStandIn` with gas in anvil ETH). Return the reserve last, by hand, to the same `TREASURY`, leaving only that transfer's gas. **If 12.1 was funded from
 more than one wallet** (e.g. ARGUS from the dev wallet), the ruling names "the wallet" in the singular: stop and ask M
@@ -840,7 +864,7 @@ No new signature.
    `isPortal9Launch` true, `nonce()` N+1, and for EURC 12.6's `PORTAL9_CANARY_DEVLOCK` line. Record the rebuilt file,
    its checksum and the transaction hash in the deploy session log.
 
-**4. The batches after it.** Before executing each later canary batch (nonces N+1 … 11), run step 1 for it: if its
+**4. The batches after it.** Before executing each later canary batch (nonces N+1 … ~~11~~ 10), run step 1 for it: if its
 seed is still within its `OLD_MAX` and its deadline holds, execute it as signed; otherwise steps 2–3 at its own nonce.
 The canary-fund (12.4, nonce 12) and claims (12.8, nonce 13) batches are never rebuilt this way; before executing the
 canary-fund batch, check again that the Safe holds each of its transfer amounts.

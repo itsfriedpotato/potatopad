@@ -25,7 +25,8 @@ import {ArcForkRpc} from "../../arc/ArcForkRpc.sol";
 
 /// @notice Spec v2.18 §0 item 10b / §0.10 / §10 steps 3-4: the approved deploy config, applied exactly, on an Arc
 ///         mainnet fork at the block it was measured at (23,926,200, the line's pin). Only the quotes with
-///         `admitAtDeploy` true are admitted: all seven since Tooling D1 I2 (XAUM and GBPA included).
+///         `admitAtDeploy` true are admitted: six since run A12 (M, 2026-10-25): Tooling D1 I2 admitted all seven, run
+///         A12 takes WETH out (its pool under its floor at run A11's head; admitted later by the Safe, runbook 6.4).
 ///         Reads docs/portal9/deploy/portal9-deploy-config.json (written by tools/deploy-config/measure.py), deploys
 ///         LineControl + QuoteRegistry + the three readers + FeeRouter + BasketFactory + Zap, applies every value in the
 ///         file, and checks: every quote prices ok (and every registered pool reads on its own, so a two-pool quote
@@ -280,12 +281,23 @@ contract ArgusV6DeployConfigTest is Test {
         }
     }
 
-    /// @notice Tooling D1 I2 (M, 2026-10-07): all seven quotes are admitted at deploy. XAUM and GBPA (v2.18 Q2 / Q3's
+    /// @notice Tooling D1 I2 (M, 2026-10-07): all seven quotes were admitted at deploy. XAUM and GBPA (v2.18 Q2 / Q3's
     ///         exclusions, the $10k window and trade-count tests) are `admitAtDeploy` true with no `notAdmittedReason`,
-    ///         one TWAP pool each, and the registry admits them like the other five.
+    ///         one TWAP pool each, and the registry admits them like the others. Run A12 (M, 2026-10-25): WETH is NOT
+    ///         admitted at deploy (`admitAtDeploy` false, a `notAdmittedReason`, its route still measured: one pool), so
+    ///         six quotes are admitted and the registry does not admit WETH; EURC prices from two TWAP pools, band 25.
+    ///         (The function keeps its indexed name; the count it pins is the config's.)
     function test_deployConfig_allSevenAdmitted() public view {
         address xaum = 0x178b01f61CBeA1D2a5581Fe1621Be607835EC349;
         address gbpa = 0xbBe6aAB0Ed76e90AeA0d1cd978EC231c8AdCDF8b;
+        address weth = 0x128cC466B61f542da60c70e3aA11c10e19B84EDB;
+        assertEq(vm.parseJsonAddress(json, ".quotes.WETH.address"), weth);
+        assertFalse(vm.parseJsonBool(json, ".quotes.WETH.admitAtDeploy"), "WETH not at deploy (run A12)");
+        assertTrue(vm.keyExistsJson(json, ".quotes.WETH.notAdmittedReason"), "WETH carries its reason (run A12)");
+        assertFalse(reg.admitted(weth), "WETH not admitted (run A12)");
+        assertEq(_len(".quotes.WETH.pricePools"), 1, "WETH's route is still measured (one pool)");
+        assertEq(_len(".quotes.EURC.pricePools"), 2, "EURC: two TWAP pools (run A12)");
+        assertEq(vm.parseJsonUint(json, ".quotes.EURC.maxDeviationBps"), 25, "EURC band 25 bps (run A12)");
         assertEq(vm.parseJsonAddress(json, ".quotes.XAUM.address"), xaum);
         assertEq(vm.parseJsonAddress(json, ".quotes.GBPA.address"), gbpa);
         assertTrue(vm.parseJsonBool(json, ".quotes.XAUM.admitAtDeploy"), "XAUM at deploy (Tooling D1 I2)");
@@ -299,11 +311,11 @@ contract ArgusV6DeployConfigTest is Test {
         uint256 admittedCount;
         for (uint256 i; i < quoteOrder.length; ++i) {
             address quote = vm.parseJsonAddress(json, string.concat(".quotes.", quoteOrder[i], ".address"));
-            assertTrue(_atDeploy(i), quoteOrder[i]);
+            assertEq(_atDeploy(i), quote != weth, quoteOrder[i]); // run A12: every quote but WETH
             assertEq(reg.admitted(quote), _atDeploy(i), quoteOrder[i]);
             if (_atDeploy(i)) ++admittedCount;
         }
-        assertEq(admittedCount, 7, "all seven quotes at deploy (Tooling D1 I2)");
+        assertEq(admittedCount, 6, "six quotes at deploy (Tooling D1 I2 minus WETH, run A12)");
     }
 
     /// @notice R-BSK-2 / R-BSK-3: every standard basket creates through the Safe-only factory and prices within 0.5% of

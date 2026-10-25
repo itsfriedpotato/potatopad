@@ -956,7 +956,9 @@ class TestTableAndCodec(unittest.TestCase):
 class TestRealConfig(unittest.TestCase):
     def test_mainnet_config_expected_set_matches_bundle1(self):
         """The committed mainnet config (addresses filled from the anvil config) implies exactly bundle 1's entries:
-        7 quotes (Tooling D1 I2), 6 setPricePools (7 pools, PRICE-1), 3 venues and readers, 3 DEX factories, 2 Zap pools, 2 baskets."""
+        6 quotes (Tooling D1 I2 minus WETH, run A12), 5 setPricePools (7 pools: EURC's two since run A12, cirBTC's two,
+        one each for ARGUS, XAUM, GBPA), 3 venues and readers, 3 DEX factories, 2 Zap pools, 2 baskets; WETH is the one
+        quote the config knows and does not admit."""
         dep = os.path.join(REPO, "docs", "portal9", "deploy")
         with open(os.path.join(dep, "portal9-deploy-config.json")) as f:
             cfg = json.load(f)
@@ -967,14 +969,17 @@ class TestRealConfig(unittest.TestCase):
         # regenerated with the rehearsal, design F.3).
         contracts = {r: v.lower() for r, v in C.items()}
         exp = eventscan.expected_state(cfg, contracts, "final")
-        self.assertEqual(sorted(q["name"] for q in exp["quotes"].values()), ["ARGUS", "EURC", "GBPA", "USDC", "WETH", "XAUM", "cirBTC"])
-        self.assertEqual(len(exp["pricePools"]), 6)
-        self.assertEqual(sum(len(p["pools"]) for p in exp["pricePools"].values()), 7)  # PRICE-1: no v4 pools
+        self.assertEqual(sorted(q["name"] for q in exp["quotes"].values()), ["ARGUS", "EURC", "GBPA", "USDC", "XAUM", "cirBTC"])
+        self.assertEqual(len(exp["pricePools"]), 5)
+        self.assertEqual(sum(len(p["pools"]) for p in exp["pricePools"].values()), 7)  # PRICE-1: no v4 pools; A12: EURC 2
+        eurc = next(p for a, p in exp["pricePools"].items() if a == "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1")
+        self.assertEqual((len(eurc["pools"]), eurc["maxDeviationBps"]), (2, 25))
         self.assertEqual((len(exp["priceVenues"]), len(exp["priceReaders"])), (3, 3))
         self.assertEqual(len(exp["dexFactories"]), 3)
         self.assertEqual(len(exp["zapPools"]), 2)
         self.assertEqual([b["symbol"] for b in exp["baskets"]], ["bUSDC-EURC", "bUSDC-ARGUS"])
-        self.assertEqual(exp["notAdmittedInConfig"], {})
+        self.assertEqual(exp["notAdmittedInConfig"], {"0x128cc466b61f542da60c70e3aa11c10e19b84edb": "WETH"})
+        self.assertEqual(exp["canaryExcluded"], [])
 
     def test_source_defaults(self):
         d = eventscan.source_defaults()

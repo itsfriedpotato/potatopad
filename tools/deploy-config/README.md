@@ -123,12 +123,20 @@ python3 tools/deploy-config/verify_batch.py verify --bundle <b.json> --nonce <n>
      is flagged.
 4. **v4 cross-check pools**: `twapWindow = 0` (R-QR-3); `minLiquidity` by rule 3; no cost estimate (a v4 pool can be
    moved and restored inside one transaction, which is why it never prices alone). **Since Tooling D1 (PRICE-1, M,
-   2026-10-08) no route has one:** EURC and ARGUS are TWAP-only (one pool, band 0). Never add a v4 route next to two
-   TWAPs.
-4a. **Admission at deploy**: each quote carries `admitAtDeploy`. **Tooling D1 I2 (M, 2026-10-07): all seven are
+   2026-10-08) no route has one:** ~~EURC and ARGUS are TWAP-only (one pool, band 0)~~ **run A12 (M, 2026-10-25,
+   reversing PRICE-1 for EURC only): EURC prices from two TWAP pools, the Aero Lite pool (primary) and the Uniswap v3
+   fee-500 pool `0x6fd5F2fb831940DcD61A98c5B3aCB7D8C6f3bFc1`, band 25 bps; ARGUS stays TWAP-only (one pool, band 0).**
+   Never add a v4 route next to two TWAPs.
+4a. **Admission at deploy**: each quote carries `admitAtDeploy`. **Tooling D1 I2 (M, 2026-10-07): all seven were
    `true`.** The v2.18 Q2 / Q3 exclusions of XAUM and GBPA (the $10k window test, the trade-count test) no longer
    gate admission; rule 2's $10k target still proposes windows and flags a pool whose ceiling misses it (advisory). The
-   deploy scripts and the fork test admit only `admitAtDeploy` quotes; the checker expects 7.
+   deploy scripts and the fork test admit only `admitAtDeploy` quotes; the checker expects the config's count.
+   **Run A12 (M, 2026-10-25, reversing I2 for WETH only): WETH is `false`** with a `notAdmittedReason` (run A11 measured
+   its only pool at 0.743x its committed floor at block 27,832,504, so `priceUsd(WETH)` is not ok, and no second
+   WETH/USDC pool qualified on any venue); its route is still measured. **Six quotes at deploy; the Safe admits WETH
+   later** (runbook §6.4: a read-only re-measure showing the pool passes R-QR-4 with at least 1.5x headroom, then one
+   Safe batch `admitQuote` + `setPricePools` built by `price_pools.py bundle --quote WETH --admit` and verified by
+   `verify_batch.py`).
 5. **`minCrankRaw`** = `ceil($1 / price)` in raw units, at the price the registry computes from the proposed pools at
    the block (1 pool: its TWAP; two TWAPs: their mean; TWAP + v4: the TWAP). USDC = `1e6`.
 6. **Baskets** (v2.18 Q4): **USDC/EURC and USDC/ARGUS only**, $0.50 of each constituent per whole basket at the
