@@ -60,7 +60,16 @@ test('B8 item 7: every example loads through the real validators, and a host bui
         assert.equal(p8Config(cfg.modules.p8!.params).failover.enabled, false);
         assert.deepEqual((cfg.modules.p9!.params as { bondRefresh: unknown }).bondRefresh, { enabled: false }, 'bond refresh off');
         // The P9 monitor's twapGuard band is set (no default, AF-29).
-        assert.deepEqual(parseTwapGuard(JSON.parse(readFileSync(ex('deploy/p9-monitor.json.example'), 'utf8')).twapGuard)?.band, { warnBps: 200, criticalBps: 500 });
+        const monitorExample = JSON.parse(readFileSync(ex('deploy/p9-monitor.json.example'), 'utf8')) as Record<string, unknown>;
+        assert.deepEqual(parseTwapGuard(monitorExample.twapGuard)?.band, { warnBps: 200, criticalBps: 500 });
+        // Run B11 item 5: the production price venues (Arc's v3 and Aerodrome CL factories with their tiers, the v4 PoolManager)
+        // and the route-monitor keys at their defaults; the v4 reader placeholder is bound to that manager.
+        assert.deepEqual(monitorExample.priceFactories, [
+            { factory: '0xf0db7b58379503491d857dB50AC9ece64c653918', kind: 'v3', tiers: [100, 500, 3000, 10000] },
+            { factory: '0xb89Df768aF2CFE637ceB352c587Fe8edAf491d03', kind: 'cl', tiers: [1, 10, 50, 100, 200, 2000] },
+            { kind: 'v4', manager: '0x8366a39CC670B4001A1121B8F6A443A643e40951' }]);
+        assert.deepEqual([monitorExample.warnRatio, monitorExample.routeThinUsd, monitorExample.routeCheckBlocks], [1.5, 30000, 600]);
+        assert.deepEqual((monitorExample.readers as Record<string, unknown>)['0x0000000000000000000000000000000000000932'], { mode: 'v4', manager: '0x8366a39CC670B4001A1121B8F6A443A643e40951' });
         // The whole host, as the first SEND=0 run and the post-deploy gate check it.
         assert.equal(checkHandoff(env).send, false);
         const post = checkHandoff(env, 'post-deploy');
