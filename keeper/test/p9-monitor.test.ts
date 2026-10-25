@@ -9,6 +9,8 @@ import { P9Planner } from '../src/modules/p9/planner.ts';
 import { P9Module } from '../src/modules/p9/module.ts';
 import { P9Monitor, SWAP, identityBurst, poolIdentity } from '../src/modules/p9/monitor.ts';
 import type { MonitorLog, PricePool } from '../src/modules/p9/monitor.ts';
+import type { RouteCandidate } from '../src/modules/p9/monitor-route.ts';
+import { wholeUsd } from '../src/modules/p9/monitor-route.ts';
 import { P9MonitorRunner } from '../src/modules/p9/monitor-runner.ts';
 import { createP9MonitorRuntime } from '../src/modules/p9/monitor-runtime.ts';
 import { StandardLiquidityMonitor } from '../src/modules/p9/monitor-liquidity.ts';
@@ -33,10 +35,12 @@ function fixture() {
     const module = new P9Module(planner);
     module.header = async () => ({ hash: H, timestamp: toHex(300000n) });
     const policy = { identityClaims: a(20), deploymentBlock: 10n, identityLargeRaw: { [launch.quote]: 100n }, routerPendingRaw: { [launch.quote]: 50n }, maxTxAgeMs: 1000, maxPassAgeMs: 2000, identityPollMs: 10000, identityHeadLookbackBlocks: 10n,
-        liquidity: { async measure() { return 5n; }, async alternatives() { return []; } } };
+        liquidity: { async measure() { return 5n; }, async dollars() { return 5n * 10n ** 18n; }, async spot() { return 10n ** 18n; }, async alternatives(): Promise<RouteCandidate[]> { return []; } } };
     const monitor = new P9Monitor(module, policy);
     return { store, ps, reader, planner, module, policy, monitor };
 }
+/** Run B11 item 3: a verified route candidate as the adapter returns it, `usd` in 1e18 dollars, in price agreement with the route. */
+const candidate = (id: string, usd: bigint, over: Partial<RouteCandidate> = {}): RouteCandidate => ({ id, kind: 'v3', venue: a(80), reader: a(60), quoteIsToken0: true, usdToken: a(6), tier: 500, usd, measure: 'tvl', price: 10n ** 18n, priceSource: 'twap', deviationBps: 0n, pool: id as Address, ...over });
 console.log('GK14 provenance:11 pinned production ABIs, 9 monitored pinned contract surfaces plus PoolManager Swap and external liquidity views, source-pinned escrow liability and bucket formulas. Configured P9 deployment bindings in these offline fixtures=0 (no live census); synthetic vectors only, no notification transport.');
 test('durable empty-bucket clock has exact30min boundary, unknown preserves, recovery resolves', () => {
     const f = fixture();
@@ -144,7 +148,7 @@ test('price liquidity and verified deeper-pool alarms preserve exact source iden
     const f = fixture();
     const pool: PricePool = { reader: a(60), currentPriceOnly: false, kind: H, pool: a(61), poolId: H, quoteIsToken0: true, usdDecimals: 6, twapWindow: 10, minLiquidity: 10n };
     f.reader.call = async <T>() => [[pool], 0] as T;
-    f.policy.liquidity.alternatives = async () => [{ id: 'alternative', liquidity: 6n, comparableTo: poolIdentity(pool) }] as never;
+    f.policy.liquidity.alternatives = async () => [candidate('alternative', 6n * 10n ** 18n)];
     await f.monitor.prices(launch.quote, 10n, 1);
     // Run B11 item 1: below the floor the warning (p9:price-liquidity-warn) holds beside the floor alert and the deeper pool.
     assert.equal(f.store.db.get<{ n: number }>("SELECT count(*) n FROM alerts WHERE state='firing'")!.n, 3);
@@ -166,7 +170,7 @@ test('price pass is atomic on partial failure and resolves a removed alternative
     const f = fixture();
     const pool: PricePool = { reader: a(60), currentPriceOnly: false, kind: H, pool: a(61), poolId: H, quoteIsToken0: true, usdDecimals: 6, twapWindow: 10, minLiquidity: 10n };
     f.reader.call = async <T>() => [[pool], 0] as T;
-    f.policy.liquidity.alternatives = async () => [{ id: 'alternative', liquidity: 6n, comparableTo: poolIdentity(pool) }] as never;
+    f.policy.liquidity.alternatives = async () => [candidate('alternative', 6n * 10n ** 18n)];
     await f.monitor.prices(launch.quote, 10n, 1);
     f.policy.liquidity.measure = async () => 100n;
     f.policy.liquidity.alternatives = async () => { throw Error('partial response'); };
@@ -192,15 +196,17 @@ test('runtime strict parsing and automatic approved factory candidate verificati
     const config={identityClaims:a(20),deploymentBlock:'10',identityLargeRaw:{[a(5)]:'100'},routerPendingRaw:{[a(5)]:'50'},maxTxAgeMs:1000,maxPassAgeMs:2000,identityPollMs:10000,identityHeadLookbackBlocks:'10',readers:{[a(60)]:{mode:'v3'}},priceFactories:[{factory:a(80),kind:'v3',tiers:[3000]}]};
     let approved=true, factory=a(80);
     // Run B11 item 2: the venue's approval and kind, the reader of that kind (bound in `readers`), its mode.
-    f.reader.call=async <T>(...[_c,_to,name]:Parameters<P9Reader['call']>)=>({pricePools:[[pool],0],priceVenues:[approved,K3],priceReader:a(60),isCurrentPriceOnly:false} as Record<string,unknown>)[name] as T;
-    f.planner.external=async <T>(...[_to,_sig,name]: Parameters<P9Planner['external']>)=>({token0:a(5),token1:USDC,getPool:a(62),factory,fee:3000,observe:[[0n,0n],[0n,(10n<<128n)/1000n]]}[name] as T);
+    f.reader.call=async <T>(...[_c,_to,name]:Parameters<P9Reader['call']>)=>({pricePools:[[pool],0],priceVenues:[approved,K3],priceReader:a(60),isCurrentPriceOnly:false,decimals:6} as Record<string,unknown>)[name] as T;
+    // Run B11 item 3: the candidate's TVL (1 quote + 1 USDC at $1 = $2) and its TWAP price (tick 0: $1, in agreement).
+    f.planner.external=async <T>(...[_to,_sig,name]: Parameters<P9Planner['external']>)=>({token0:a(5),token1:USDC,getPool:a(62),factory,fee:3000,observe:[[0n,0n],[0n,(10n<<128n)/1000n]],balanceOf:1_000_000n}[name] as T);
+    const ctx={usd:[USDC],quoteUsd:10n**18n,quoteDecimals:6,agreementBps:100n,twapWindow:10};
     const runtime=createP9MonitorRuntime(f.module,config);
-    const candidates=await runtime.monitor.policy.liquidity.alternatives(a(5),[pool],[USDC],10n);
-    assert.equal(candidates.length,1);assert.equal(candidates[0]!.liquidity,1000n);
-    assert.deepEqual([candidates[0]!.id,candidates[0]!.kind,candidates[0]!.venue,candidates[0]!.reader,candidates[0]!.tier,candidates[0]!.usd],[a(62),'v3',a(80),a(60),3000,USDC]);
-    approved=false; assert.deepEqual(await runtime.monitor.policy.liquidity.alternatives(a(5),[pool],[USDC],10n),[]);
+    const candidates=await runtime.monitor.policy.liquidity.alternatives(a(5),[pool],ctx,10n);
+    assert.equal(candidates.length,1);assert.equal(wholeUsd(candidates[0]!.usd),'2');
+    assert.deepEqual([candidates[0]!.id,candidates[0]!.kind,candidates[0]!.venue,candidates[0]!.reader,candidates[0]!.tier,candidates[0]!.usdToken,candidates[0]!.measure,candidates[0]!.priceSource,candidates[0]!.deviationBps],[a(62),'v3',a(80),a(60),3000,USDC,'tvl','twap',0n]);
+    approved=false; assert.deepEqual(await runtime.monitor.policy.liquidity.alternatives(a(5),[pool],ctx,10n),[]);
     approved=true; factory=a(81);
-    await assert.rejects(runtime.monitor.policy.liquidity.alternatives(a(5),[pool],[USDC],10n),/pair\/factory mismatch/,'the pool must name the factory it was enumerated from');
+    await assert.rejects(runtime.monitor.policy.liquidity.alternatives(a(5),[pool],ctx,10n),/pair\/factory mismatch/,'the pool must name the factory it was enumerated from');
     assert.throws(()=>createP9MonitorRuntime(f.module,{...config,identityPollMs:60000}),/polling/);
     assert.throws(()=>createP9MonitorRuntime(f.module,{...config,unknown:true}),/unknown/);
     assert.throws(()=>createP9MonitorRuntime(f.module,{...config,priceFactories:[{factory:a(80),kind:'algebra',tiers:[1]}]}),/unsupported/);
@@ -252,14 +258,13 @@ test('deeper venue warning fires against the weakest registered pool whatever th
     const first:PricePool={reader:a(60),currentPriceOnly:false,kind:H,pool:a(61),poolId:H,quoteIsToken0:true,usdDecimals:6,twapWindow:10,minLiquidity:1n};
     const second={...first,pool:a(62),twapWindow:100};
     f.reader.call=async<T>()=>[[first,second],0] as T;
-    f.monitor.policy.liquidity.measure=async(pool)=>pool.twapWindow===10?100n:50n;
-    const candidate=(id:string,liquidity:bigint)=>({id,kind:'v4' as const,venue:a(70),reader:a(71),quoteIsToken0:true,usd:a(6),tier:500,liquidity,poolId:H});
-    const alternatives=[candidate('deeper',60n),candidate('shallower',40n)];
+    f.monitor.policy.liquidity.dollars=async(pool)=>(pool.twapWindow===10?100n:50n)*10n**18n;
+    const alternatives=[candidate('deeper',60n*10n**18n,{kind:'v4',poolId:H}),candidate('shallower',40n*10n**18n,{kind:'v4',poolId:H})];
     for(const rows of [alternatives,[...alternatives].reverse()]){
         f.monitor.policy.liquidity.alternatives=async()=>rows;
         await f.monitor.prices(launch.quote,10n,1);
-        assert.equal(f.store.db.get<{state:string}>("SELECT state FROM alerts WHERE key=?",`p9:deeper-pool:${launch.quote}:deeper`)!.state,'firing','60 beats the weakest registered pool (50)');
-        assert.equal(f.store.db.get("SELECT state FROM alerts WHERE key=?",`p9:deeper-pool:${launch.quote}:shallower`),undefined,'40 beats neither');
+        assert.equal(f.store.db.get<{state:string}>("SELECT state FROM alerts WHERE key=?",`p9:deeper-pool:${launch.quote}:deeper`)!.state,'firing','$60 beats the weakest registered pool ($50)');
+        assert.equal(f.store.db.get("SELECT state FROM alerts WHERE key=?",`p9:deeper-pool:${launch.quote}:shallower`),undefined,'$40 beats neither');
     }
     f.store.close();
 });

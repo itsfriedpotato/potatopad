@@ -12,7 +12,7 @@ import { P9Store } from '../src/modules/p9/persistence.ts';
 import { P9Reader } from '../src/modules/p9/read.ts';
 import { P9Planner } from '../src/modules/p9/planner.ts';
 import { P9Module } from '../src/modules/p9/module.ts';
-import { P9Monitor, PRICE_WARN_RATIO, poolIdentity, warnRatioPpm } from '../src/modules/p9/monitor.ts';
+import { P9Monitor, PRICE_WARN_RATIO, poolIdentity, slot0Slot, warnRatioPpm } from '../src/modules/p9/monitor.ts';
 import type { PricePool } from '../src/modules/p9/monitor.ts';
 import { createP9MonitorRuntime } from '../src/modules/p9/monitor-runtime.ts';
 import type { Launch } from '../src/modules/p9/read.ts';
@@ -32,7 +32,7 @@ function fixture() {
     const module = new P9Module(planner);
     module.header = async () => ({ hash: H, timestamp: toHex(300000n) });
     const policy = { identityClaims: a(20), deploymentBlock: 10n, identityLargeRaw: { [launch.quote]: 100n }, routerPendingRaw: { [launch.quote]: 50n }, maxTxAgeMs: 1000, maxPassAgeMs: 2000, identityPollMs: 10000, identityHeadLookbackBlocks: 10n,
-        liquidity: { async measure() { return 5n; }, async alternatives() { return []; } } };
+        liquidity: { async measure() { return 5n; }, async dollars() { return 5n * 10n ** 18n; }, async spot() { return 10n ** 18n; }, async alternatives(): Promise<RouteCandidate[]> { return []; } } };
     const monitor = new P9Monitor(module, policy);
     const alert = (key: string) => store.db.get<{ state: string; severity: string; payload: string }>('SELECT state,severity,payload FROM alerts WHERE key=?', key);
     return { store, ps, reader, planner, module, policy, monitor, alert };
@@ -87,9 +87,12 @@ test('B11 item 1: warnRatio comes from the monitor config, default 1.5, refused 
 });
 
 // Item 2 (A11 (b), (c), (e)): candidates on every configured venue, with no registered pool of the same kind.
+// Item 3 (A11 (d)): pools compared in dollars (TVL for v3/CL, in-range notional for v4); p9:route-thin.
 import { encodeAbiParameters, encodeEventTopics, zeroAddress } from 'viem';
 import type { AbiEvent } from 'viem';
-import { INITIALIZE, QUOTES_STREAM, V4_POOLS, SCAN_CHUNKS_PER_PASS, v4PoolsStream } from '../src/modules/p9/monitor-route.ts';
+import { INITIALIZE, QUOTES_STREAM, V4_POOLS, SCAN_CHUNKS_PER_PASS, ROUTE_THIN_USD, ROUTE_POOLS_TARGET, ROUTE_AGREEMENT_FLOOR_BPS, V4_DEPTH_TICKS, depthUsd, tvlUsd, twapSqrt, v4PoolsStream, wholeUsd } from '../src/modules/p9/monitor-route.ts';
+import type { RouteCandidate, RouteContext } from '../src/modules/p9/monitor-route.ts';
+import { sqrtAtTick } from '../src/modules/p9/monitor-math.ts';
 import { v4PoolId } from '../src/modules/p9/monitor-twap-guard.ts';
 import type { MonitorLog } from '../src/modules/p9/monitor.ts';
 import { event } from '../src/modules/p9/abi.ts';
@@ -98,7 +101,7 @@ import { RpcPool } from '../src/core/rpc/pool.ts';
 import { loadConfig } from '../src/core/config/index.ts';
 import { FakeEndpoint, fakeNet, FakeClock } from './fakes/arc.ts';
 
-const TX = ('0x' + '22'.repeat(32)) as Hex;
+const E18 = 10n ** 18n, TX = ('0x' + '22'.repeat(32)) as Hex;
 const K3 = ('0x' + 'a3'.repeat(32)) as Hex, KCL = ('0x' + 'c1'.repeat(32)) as Hex, K4 = ('0x' + 'b4'.repeat(32)) as Hex;
 const V3_FACTORY = a(80), CL_FACTORY = a(81), MANAGER = a(90), V3_READER = a(60), CL_READER = a(61), V4_READER = a(62);
 const V3_POOL = a(0x70), CL_POOL = a(0x71);
@@ -113,62 +116,72 @@ const ROUTE_CONFIG = { ...CONFIG, readers: { [V3_READER]: { mode: 'v3' }, [CL_RE
     priceFactories: [{ factory: V3_FACTORY, kind: 'v3', tiers: [100, 500, 3000, 10000] }, { factory: CL_FACTORY, kind: 'cl', tiers: [1, 10, 50, 100, 200, 2000] }, { kind: 'v4', manager: MANAGER }] };
 const VENUES: Record<string, [boolean, Hex]> = { [V3_FACTORY]: [true, K3], [CL_FACTORY]: [true, KCL], [MANAGER]: [true, K4] };
 const READERS: Record<string, Address> = { [K3]: V3_READER, [KCL]: CL_READER, [K4]: V4_READER };
-/** The registry as the adapter reads it, plus one QuoteAdmitted log each for the quote and USDC (the USD set). */
-function registry(f: ReturnType<typeof fixture>, pools: PricePool[]) {
+const CTX: RouteContext = { usd: [USDC], quoteUsd: E18, quoteDecimals: 6, agreementBps: 100n, twapWindow: 10 };
+/** The registry as the adapter reads it (the quote prices at $1 with band `maxDeviationBps`), plus one QuoteAdmitted log each for the quote and USDC. */
+function registry(f: ReturnType<typeof fixture>, pools: PricePool[], maxDeviationBps = 0, priceUsd: [bigint, bigint, boolean] = [E18, 1n, true]) {
     f.reader.call = async <T>(...[_c, _to, name, args]: Parameters<P9Reader['call']>) => ({
-        pricePools: [pools, 0], priceVenues: VENUES[String(args[0]).toLowerCase()] ?? [false, '0x'], priceReader: READERS[String(args[0]).toLowerCase()] ?? zeroAddress,
-        isCurrentPriceOnly: args[0] === K4,
+        pricePools: [pools, maxDeviationBps], priceVenues: VENUES[String(args[0]).toLowerCase()] ?? [false, '0x'], priceReader: READERS[String(args[0]).toLowerCase()] ?? zeroAddress,
+        isCurrentPriceOnly: args[0] === K4, decimals: 6, priceUsd,
     } as Record<string, unknown>)[name] as T;
     const admitted = event('QuoteRegistry', 'QuoteAdmitted');
-    const logs = [mkLog(admitted, { quote: USDC, kind: 0, isUsd: true, decimals: 6, symbolHash: H, minCrankRaw: 1n, flags: 0 }, a(15), 10n, 0n),
+    return [mkLog(admitted, { quote: USDC, kind: 0, isUsd: true, decimals: 6, symbolHash: H, minCrankRaw: 1n, flags: 0 }, a(15), 10n, 0n),
         mkLog(admitted, { quote: QUOTE, kind: 0, isUsd: false, decimals: 6, symbolHash: H, minCrankRaw: 1n, flags: 0 }, a(15), 11n, 0n)];
-    return logs;
 }
-/** The chain's view calls: pools' tokens, factories, tiers and the factories' getPool answers (zero where no pool exists). */
-function chain(f: ReturnType<typeof fixture>, pools: Record<string, { factory: Address; tier: number; kind: 'v3' | 'cl' }>, l = 1000n) {
+interface ChainPool { factory: Address; tier: number; kind: 'v3' | 'cl'; /** [quote, USDC] raw balances (6 decimals) */ balances?: [bigint, bigint]; /** the pool's mean tick over the window */ tick?: number }
+/** The chain's view calls: pools' tokens, factories, tiers, balances and oracles, the factories' getPool answers (zero where no pool exists), v4 storage words. */
+function chain(f: ReturnType<typeof fixture>, pools: Record<string, ChainPool>, slots: Record<string, bigint> = {}) {
     const calls: string[] = [];
     f.planner.external = async <T>(...[to, _sig, name, args]: Parameters<P9Planner['external']>) => {
         calls.push(`${to}:${name}`);
-        const pool = pools[to.toLowerCase()];
         if (name === 'getPool') {
             const hit = Object.entries(pools).find(([, p]) => p.factory.toLowerCase() === to.toLowerCase() && p.tier === Number(args[2]));
             return (hit ? hit[0] : zeroAddress) as T;
         }
-        if (name === 'extsload') return toHex(l, { size: 32 }) as T;
+        if (name === 'extsload') return toHex(slots[String(args[0]).toLowerCase()] ?? 0n, { size: 32 }) as T;
+        if (name === 'balanceOf') {
+            const pool = pools[String(args[0]).toLowerCase()];
+            if (!pool) throw Error(`balance of an unknown pool ${String(args[0])}`);
+            return (to.toLowerCase() === QUOTE ? pool.balances?.[0] ?? 0n : pool.balances?.[1] ?? 0n) as T;
+        }
+        const pool = pools[to.toLowerCase()];
         if (!pool) throw Error(`unexpected view ${name} on ${to}`);
-        return ({ token0: QUOTE, token1: USDC, factory: pool.factory, fee: pool.tier, tickSpacing: pool.tier, observe: [[0n, 0n], [0n, (10n << 128n) / l]], liquidity: l } as Record<string, unknown>)[name] as T;
+        const tick = pool.tick ?? 0;
+        return ({ token0: QUOTE, token1: USDC, factory: pool.factory, fee: pool.tier, tickSpacing: pool.tier, observe: [[0n, BigInt(tick) * 10n], [0n, (10n << 128n) / 1000n]], slot0: [sqrtAtTick(tick), tick] } as Record<string, unknown>)[name] as T;
     };
     return calls;
 }
+const logsBy = (logs: MonitorLog[]) => async <T>(_m: string, params?: unknown[]) => { const q = params![0] as { address: string; fromBlock: string; toBlock: string };
+    return logs.filter(x => x.address.toLowerCase() === q.address.toLowerCase() && BigInt(x.blockNumber!) >= BigInt(q.fromBlock) && BigInt(x.blockNumber!) <= BigInt(q.toBlock)) as T; };
+const usd = (whole: number) => BigInt(whole) * E18;
+const raw6 = (whole: number) => BigInt(whole) * 1_000_000n;
 
 test('B11 item 2: an Aero-only quote finds a qualifying v3 pool, and a v3-only quote finds an Aero pool (no same-kind reference needed)', async () => {
     const f = fixture();
     const aeroOnly = v3Pool({ reader: CL_READER, kind: KCL, pool: CL_POOL, minLiquidity: 10n });
-    const logs = registry(f, [aeroOnly]);
-    f.reader.rpc.request = async <T>(_m: string, params?: unknown[]) => { const q = params![0] as { address: string; fromBlock: string; toBlock: string };
-        return logs.filter(x => x.address.toLowerCase() === q.address.toLowerCase() && BigInt(x.blockNumber!) >= BigInt(q.fromBlock) && BigInt(x.blockNumber!) <= BigInt(q.toBlock)) as T; };
+    f.reader.rpc.request = logsBy(registry(f, [aeroOnly]));
     await f.monitor.quotes(20n, 1);
     assert.deepEqual(f.monitor.usdQuotes(), [USDC], 'the USD set comes from the registry\'s QuoteAdmitted logs');
     assert.deepEqual(f.monitor.admittedQuotes().map(q => [q.quote, q.kind, q.isUsd, q.decimals]), [[USDC, 0, true, 6], [QUOTE, 0, false, 6]]);
-    const calls = chain(f, { [V3_POOL]: { factory: V3_FACTORY, tier: 500, kind: 'v3' }, [CL_POOL]: { factory: CL_FACTORY, tier: 50, kind: 'cl' } });
+    const calls = chain(f, { [V3_POOL]: { factory: V3_FACTORY, tier: 500, kind: 'v3', balances: [raw6(20_000), raw6(20_000)] }, [CL_POOL]: { factory: CL_FACTORY, tier: 50, kind: 'cl', balances: [raw6(2_000), raw6(2_000)] } });
     const runtime = createP9MonitorRuntime(f.module, ROUTE_CONFIG);
-    // Aero-only route: the v3 factory's EURC/USDC fee-500 pool is found, bound to the v3 kind's reader, measured over the route's window.
-    let found = await runtime.monitor.policy.liquidity.alternatives(QUOTE, [aeroOnly], f.monitor.usdQuotes(), 20n);
-    assert.deepEqual(found.map(c => [c.id, c.kind, c.venue, c.reader, c.tier, c.liquidity]), [[V3_POOL, 'v3', V3_FACTORY, V3_READER, 500, 1000n]]);
+    // Aero-only route: the v3 factory's EURC/USDC fee-500 pool is found, bound to the v3 kind's reader, its TVL in dollars, its TWAP price in agreement.
+    let found = await runtime.monitor.policy.liquidity.alternatives(QUOTE, [aeroOnly], CTX, 20n);
+    assert.deepEqual(found.map(c => [c.id, c.kind, c.venue, c.reader, c.tier, wholeUsd(c.usd), c.measure, c.priceSource, c.deviationBps]), [[V3_POOL, 'v3', V3_FACTORY, V3_READER, 500, '40000', 'tvl', 'twap', 0n]]);
     assert.equal(calls.filter(c => c.endsWith(':getPool')).length, 11, 'every configured tier of both factories was asked (4 v3 + 6 CL), plus the found pool\'s factory confirmation');
     // v3-only route: the Aero pool is the candidate.
     const v3Only = v3Pool({ reader: V3_READER, kind: K3, pool: V3_POOL, minLiquidity: 10n });
-    found = await runtime.monitor.policy.liquidity.alternatives(QUOTE, [v3Only], f.monitor.usdQuotes(), 20n);
-    assert.deepEqual(found.map(c => [c.id, c.kind, c.venue, c.reader, c.tier]), [[CL_POOL, 'cl', CL_FACTORY, CL_READER, 50]]);
-    // Through prices() (the registry still answers the Aero-only route): the v3 candidate beats the registered pool's
-    // liquidity (1000 > 5): p9:deeper-pool, keyed by the pool address as before.
-    runtime.monitor.policy.liquidity.measure = async pool => pool.pool.toLowerCase() === CL_POOL ? 5n : 1000n; // the candidate is measured through the same adapter
+    found = await runtime.monitor.policy.liquidity.alternatives(QUOTE, [v3Only], CTX, 20n);
+    assert.deepEqual(found.map(c => [c.id, c.kind, c.venue, c.reader, c.tier, wholeUsd(c.usd)]), [[CL_POOL, 'cl', CL_FACTORY, CL_READER, 50, '4000']]);
+    // Through prices() (the registry still answers the Aero-only route, $4,000 of TVL): the v3 candidate's $40,000 beats it:
+    // p9:deeper-pool, keyed by the pool address as before; and the route is thin (one pool) with a qualifying candidate.
     await runtime.monitor.prices(QUOTE, 20n, 2);
-    assert.equal(f.alert(`p9:deeper-pool:${QUOTE}:${V3_POOL}`)?.state, 'firing');
-    assert.deepEqual([JSON.parse(f.alert(`p9:deeper-pool:${QUOTE}:${V3_POOL}`)!.payload).kind, JSON.parse(f.alert(`p9:deeper-pool:${QUOTE}:${V3_POOL}`)!.payload).venue], ['v3', V3_FACTORY]);
+    const deeper = f.alert(`p9:deeper-pool:${QUOTE}:${V3_POOL}`);
+    assert.equal(deeper?.state, 'firing');
+    assert.deepEqual([JSON.parse(deeper!.payload).kind, JSON.parse(deeper!.payload).venue, JSON.parse(deeper!.payload).usd, JSON.parse(deeper!.payload).registeredUsd], ['v3', V3_FACTORY, '40000', '4000']);
+    assert.equal(f.alert(`p9:route-thin:${QUOTE}`)?.state, 'firing');
     // A venue whose kind's reader has no binding in the monitor file is a configuration error, not a silent skip.
     const unbound = createP9MonitorRuntime(f.module, { ...ROUTE_CONFIG, readers: { [V3_READER]: { mode: 'v3' } } });
-    await assert.rejects(unbound.monitor.policy.liquidity.alternatives(QUOTE, [v3Only], f.monitor.usdQuotes(), 20n), /reader binding missing for venue/);
+    await assert.rejects(unbound.monitor.policy.liquidity.alternatives(QUOTE, [v3Only], CTX, 20n), /reader binding missing for venue/);
     f.store.close();
 });
 
@@ -177,25 +190,27 @@ test('B11 item 2: a hooked v4 pool is never a candidate; a hookless QUOTE/USDC p
     const key = (fee: number, hooks: Address, c0 = QUOTE, c1 = USDC) => ({ currency0: c0, currency1: c1, fee, tickSpacing: 10, hooks });
     const hookless = key(500, zeroAddress), hooked = key(3000, a(0x99)), other = key(500, zeroAddress, a(7), USDC);
     const init = (k: ReturnType<typeof key>, block: bigint, index: bigint) => mkLog(INITIALIZE, { id: v4PoolId(k), ...k, sqrtPriceX96: 1n << 96n, tick: 0 }, MANAGER, block, index);
-    const logs = [...registry(f, [v3Pool({ reader: V3_READER, kind: K3, pool: V3_POOL, minLiquidity: 10n })]), init(hookless, 12n, 0n), init(hooked, 12n, 1n), init(other, 13n, 0n)];
-    f.reader.rpc.request = async <T>(_m: string, params?: unknown[]) => { const q = params![0] as { address: string; fromBlock: string; toBlock: string };
-        return logs.filter(x => x.address.toLowerCase() === q.address.toLowerCase() && BigInt(x.blockNumber!) >= BigInt(q.fromBlock) && BigInt(x.blockNumber!) <= BigInt(q.toBlock)) as T; };
+    const registered = v3Pool({ reader: V3_READER, kind: K3, pool: V3_POOL, minLiquidity: 10n });
+    f.reader.rpc.request = logsBy([...registry(f, [registered]), init(hookless, 12n, 0n), init(hooked, 12n, 1n), init(other, 13n, 0n)]);
     await f.monitor.quotes(20n, 1);
     assert.equal(await f.monitor.v4Pools(MANAGER, 20n, 1), 1, 'one chunk read');
     const recorded = f.monitor.v4PoolsOf(MANAGER);
     assert.deepEqual(recorded.map(p => [p.poolId, p.fee, p.currency0, p.currency1]), [[v4PoolId(hookless), 500, QUOTE, USDC], [v4PoolId(other), 500, a(7), USDC]], 'the hooked pool is not recorded');
     assert.equal(f.store.db.get<{ n: number }>('SELECT count(*) n FROM p9_monitor_evidence WHERE grp=?', V4_POOLS)!.n, 2);
-    chain(f, { [V3_POOL]: { factory: V3_FACTORY, tier: 500, kind: 'v3' } }, 777n);
+    // The v4 pool at $1 (sqrtPriceX96 = 2^96) with 1e12 of in-range liquidity.
+    const slot0 = slot0Slot(v4PoolId(hookless)), liquiditySlot = toHex(BigInt(slot0) + 3n, { size: 32 });
+    chain(f, { [V3_POOL]: { factory: V3_FACTORY, tier: 500, kind: 'v3', balances: [raw6(1), raw6(1)] } }, { [slot0]: 1n << 96n, [liquiditySlot]: 10n ** 12n });
     const runtime = createP9MonitorRuntime(f.module, ROUTE_CONFIG);
-    const found = await runtime.monitor.policy.liquidity.alternatives(QUOTE, [v3Pool({ reader: V3_READER, kind: K3, pool: V3_POOL })], f.monitor.usdQuotes(), 20n);
-    assert.deepEqual(found.map(c => [c.id, c.kind, c.venue, c.reader, c.tier, c.liquidity, c.quoteIsToken0]), [[v4PoolId(hookless), 'v4', MANAGER, V4_READER, 500, 777n, true]], 'only the hookless QUOTE/USDC pool (the other quote\'s pool is not this quote\'s)');
+    const found = await runtime.monitor.policy.liquidity.alternatives(QUOTE, [registered], CTX, 20n);
+    assert.deepEqual(found.map(c => [c.id, c.kind, c.venue, c.reader, c.tier, c.quoteIsToken0, c.measure, c.priceSource, c.deviationBps, c.usd]),
+        [[v4PoolId(hookless), 'v4', MANAGER, V4_READER, 500, true, 'depth', 'spot', 0n, depthUsd(1n << 96n, 10n ** 12n, true, 6, 6, E18)]], 'only the hookless QUOTE/USDC pool (the other quote\'s pool is not this quote\'s)');
     // A record whose id does not hash from its key is refused (it could name another pool).
     f.store.db.run("UPDATE p9_monitor_evidence SET value=json_set(value,'$.fee',501) WHERE grp=? AND key=?", V4_POOLS, v4PoolId(hookless));
-    await assert.rejects(runtime.monitor.policy.liquidity.alternatives(QUOTE, [v3Pool({ reader: V3_READER, kind: K3, pool: V3_POOL })], f.monitor.usdQuotes(), 20n), /pool id does not match its key/);
+    await assert.rejects(runtime.monitor.policy.liquidity.alternatives(QUOTE, [registered], CTX, 20n), /pool id does not match its key/);
     // The manager must be an approved venue bound to a v4 reader of that manager.
     const wrong = createP9MonitorRuntime(f.module, { ...ROUTE_CONFIG, readers: { ...ROUTE_CONFIG.readers, [V4_READER]: { mode: 'v4', manager: a(91) } } });
     f.store.db.run("UPDATE p9_monitor_evidence SET value=json_set(value,'$.fee',500) WHERE grp=? AND key=?", V4_POOLS, v4PoolId(hookless));
-    await assert.rejects(wrong.monitor.policy.liquidity.alternatives(QUOTE, [v3Pool({ reader: V3_READER, kind: K3, pool: V3_POOL })], f.monitor.usdQuotes(), 20n), /another mode/);
+    await assert.rejects(wrong.monitor.policy.liquidity.alternatives(QUOTE, [registered], CTX, 20n), /another mode/);
     // The config shape: a v4 entry names its manager only.
     assert.throws(() => createP9MonitorRuntime(f.module, { ...ROUTE_CONFIG, priceFactories: [{ kind: 'v4', manager: MANAGER, tiers: [1] }] }), /manager only/);
     assert.throws(() => createP9MonitorRuntime(f.module, { ...ROUTE_CONFIG, priceFactories: [{ kind: 'v3', factory: V3_FACTORY, tiers: [500], manager: MANAGER }] }), /only a v4/);
@@ -248,7 +263,6 @@ test('B11 item 2: the v4 cursor reads only new blocks after the one-time backfil
     await f.monitor.quotes(3000n, 7);
     assert.deepEqual(f.monitor.admittedQuotes().map(q => q.quote), [USDC, a(8)]);
     f.store.db.run('INSERT INTO p9_monitor_checkpoints(stream,block,hash) VALUES(?,?,?)', QUOTES_STREAM, 2000, H.toLowerCase());
-    f.module.header = async (b: bigint) => ({ hash: b <= 2000n ? H : TX, timestamp: toHex(300000n) });
     f.store.db.run('UPDATE p9_monitor_cursors SET hash=? WHERE stream=?', TX.toLowerCase(), QUOTES_STREAM);
     f.store.db.run('UPDATE p9_monitor_checkpoints SET hash=? WHERE stream=? AND block=3000', TX.toLowerCase(), QUOTES_STREAM);
     f.module.header = async (b: bigint) => ({ hash: b <= 2000n ? H : H.replace('11', '33') as Hex, timestamp: toHex(300000n) });
@@ -275,5 +289,119 @@ test('B11 item 2: the v4 backfill stays within KEEPER_RPC_CAPS (the pool windows
     assert.ok(spans.every(s => s <= 100), `every request within the cap: ${spans.join(',')}`);
     assert.equal(spans.reduce((n, s) => n + s, 0), 2500, 'the whole range, once');
     assert.equal(f.monitor.cursor(v4PoolsStream(MANAGER))!.block, 2509);
+    f.store.close();
+});
+
+// Item 3 (A11 (d)): the dollar measure, p9:route-thin, p9:deeper-pool in dollars.
+test('B11 item 3: the dollar measures: TVL (v3/CL), in-range notional over ±2 % (v4), the TWAP tick of an observation', () => {
+    // 1,000 EURC at $1.08 plus 500 USDC: $1,580.
+    assert.equal(tvlUsd(raw6(1_000), 6, raw6(500), 6, 1_080_000_000_000_000_000n), usd(1_580));
+    // An 18-decimal quote at $0.25: 4 whole tokens are $1.
+    assert.equal(tvlUsd(4n * E18, 18, 0n, 6, 250_000_000_000_000_000n), E18);
+    // v4 at $1 (equal decimals, sqrtPriceX96 = 2^96) with L = 1e12: the two sides of a ±2 % move hold about 0.99 % and
+    // 0.985 % of L each (raw, 6 decimals), so about $19,800; the quote side is valued at the route's price.
+    assert.equal(V4_DEPTH_TICKS, 198);
+    const depth = depthUsd(1n << 96n, 10n ** 12n, true, 6, 6, E18);
+    assert.ok(depth > usd(19_700) && depth < usd(19_900), wholeUsd(depth));
+    assert.equal(depthUsd(1n << 96n, 10n ** 12n, true, 6, 6, 2n * E18) > depth, true, 'a dearer quote: the quote side is worth more');
+    assert.equal(depthUsd(1n << 96n, 10n ** 12n, false, 6, 6, E18), depth, 'symmetric at $1');
+    assert.equal(depthUsd(1n << 96n, 0n, true, 6, 6, E18), 0n, 'no in-range liquidity: nothing');
+    assert.throws(() => depthUsd(0n, 1n, true, 6, 6, E18), /uninitialized/);
+    // A11 (d): twice the raw L is not twice the dollars across venues: this v4 pool with 2e12 of L holds under $40k of
+    // depth while a v3 pool with any L and $100k of balances holds $100k.
+    assert.ok(depthUsd(1n << 96n, 2n * 10n ** 12n, true, 6, 6, E18) < tvlUsd(raw6(50_000), 6, raw6(50_000), 6, E18));
+    // OracleLibrary.consult: the mean tick rounds toward negative infinity.
+    assert.equal(twapSqrt([0n, 2_000n], 10), sqrtAtTick(200));
+    assert.equal(twapSqrt([0n, -15n], 10), sqrtAtTick(-2));
+    assert.equal(twapSqrt([0n, 15n], 10), sqrtAtTick(1));
+    assert.throws(() => twapSqrt([0n], 10), /partial/);
+    assert.deepEqual([ROUTE_THIN_USD, ROUTE_POOLS_TARGET, ROUTE_AGREEMENT_FLOOR_BPS], [30_000, 3, 100]);
+});
+
+test('B11 item 3: p9:route-thin fires for EURC-like data (one route pool, a $40k fee-500 v3 pool in agreement) and not when the candidate fails the dollar bar or disagrees beyond the band', async () => {
+    const f = fixture(), REG = a(0x72);
+    // EURC today: one TWAP pool (v3 fee 3000), maxDeviationBps 0 (PRICE-1); the agreement band falls back to the floor (100 bps).
+    const registered = v3Pool({ reader: V3_READER, kind: K3, pool: REG, minLiquidity: 10n });
+    f.reader.rpc.request = logsBy(registry(f, [registered], 0));
+    await f.monitor.quotes(20n, 1);
+    const runtime = createP9MonitorRuntime(f.module, ROUTE_CONFIG);
+    const pools = (candidateTvl: number, tick = 0): Record<string, ChainPool> => ({
+        [REG]: { factory: V3_FACTORY, tier: 3000, kind: 'v3', balances: [raw6(60_000), raw6(60_000)] },
+        [V3_POOL]: { factory: V3_FACTORY, tier: 500, kind: 'v3', balances: [raw6(candidateTvl / 2), raw6(candidateTvl / 2)], tick } });
+    const thin = () => f.alert(`p9:route-thin:${QUOTE}`), deeper = () => f.alert(`p9:deeper-pool:${QUOTE}:${V3_POOL}`);
+    // Fires: $40,000 ≥ $30,000, TWAP price $1 against the registry's $1.
+    chain(f, pools(40_000));
+    await runtime.monitor.prices(QUOTE, 20n, 2);
+    assert.deepEqual([thin()?.state, thin()?.severity], ['firing', 'warn']);
+    const payload = JSON.parse(thin()!.payload);
+    assert.deepEqual([payload.routePools, payload.target, payload.routeThinUsd, payload.agreementBps, payload.candidates.length], [1, 3, '30000', 100, 1]);
+    assert.deepEqual([payload.candidates[0].pool, payload.candidates[0].kind, payload.candidates[0].tier, payload.candidates[0].usd, payload.candidates[0].deviationBps, payload.candidates[0].priceSource], [V3_POOL, 'v3', 500, '40000', '0', 'twap']);
+    assert.match(payload.note, /add or replace a price pool/);
+    assert.equal(deeper(), undefined, '$40k does not beat the registered pool\'s $120k');
+    // Not when the candidate fails the dollar bar ($20,000).
+    chain(f, pools(20_000));
+    await runtime.monitor.prices(QUOTE, 21n, 3);
+    assert.equal(thin()?.state, 'resolved');
+    assert.equal(runtime.monitor.get<{ candidates: { usd: string }[] }>(`prices:${QUOTE}`)!.candidates[0]!.usd, '20000', 'the candidate is still recorded, below the bar');
+    // Not when it disagrees beyond the band: a mean tick of 200 is about +2.02 % against the registry's price.
+    chain(f, pools(40_000, 200));
+    await runtime.monitor.prices(QUOTE, 22n, 4);
+    assert.equal(thin()?.state, 'resolved');
+    assert.ok(Number(runtime.monitor.get<{ candidates: { deviationBps: string }[] }>(`prices:${QUOTE}`)!.candidates[0]!.deviationBps) > 100, 'recorded with its deviation');
+    // The quote's own band when it has one (300 bps): the same candidate agrees.
+    f.reader.rpc.request = logsBy(registry(f, [registered], 300));
+    await runtime.monitor.prices(QUOTE, 23n, 5);
+    assert.equal(thin()?.state, 'firing');
+    assert.equal(JSON.parse(thin()!.payload).agreementBps, 300);
+    // A route of three pools is not thin, whatever the candidates.
+    f.reader.rpc.request = logsBy(registry(f, [registered, { ...registered, pool: a(0x73) }, { ...registered, pool: a(0x74) }], 300));
+    chain(f, { ...pools(40_000), [a(0x73)]: { factory: V3_FACTORY, tier: 10000, kind: 'v3', balances: [raw6(1), raw6(1)] }, [a(0x74)]: { factory: V3_FACTORY, tier: 100, kind: 'v3', balances: [raw6(1), raw6(1)] } });
+    await runtime.monitor.prices(QUOTE, 24n, 6);
+    assert.equal(thin()?.state, 'resolved');
+    assert.equal(deeper()?.state, 'firing', 'but $40k beats the weakest registered pool ($2)');
+    // The route-thin bar comes from the monitor config (default 30000; refused unless a whole number of dollars).
+    assert.equal(runtime.monitor.policy.routeThinUsd, 30_000);
+    assert.equal(createP9MonitorRuntime(f.module, { ...ROUTE_CONFIG, routeThinUsd: 50_000 }).monitor.policy.routeThinUsd, 50_000);
+    for (const bad of [0, -1, 1.5, '30000', null]) assert.throws(() => createP9MonitorRuntime(f.module, { ...ROUTE_CONFIG, routeThinUsd: bad }), /routeThinUsd must be a whole number of dollars/, String(bad));
+    f.store.close();
+});
+
+test('B11 item 3: p9:deeper-pool no longer fires on raw L alone: a v4 pool with twice the raw L and $9.7k of depth does not beat a $100k v3 pool; the registry price falls back to the primary\'s spot', async () => {
+    const f = fixture(), REG = a(0x72);
+    const registered = v3Pool({ reader: V3_READER, kind: K3, pool: REG, minLiquidity: 10n });
+    const k = { currency0: QUOTE, currency1: USDC, fee: 500, tickSpacing: 10, hooks: zeroAddress }, poolId = v4PoolId(k);
+    f.reader.rpc.request = logsBy([...registry(f, [registered]), mkLog(INITIALIZE, { id: poolId, ...k, sqrtPriceX96: 1n << 96n, tick: 0 }, MANAGER, 12n, 0n)]);
+    await f.monitor.quotes(20n, 1);
+    await f.monitor.v4Pools(MANAGER, 20n, 1);
+    const runtime = createP9MonitorRuntime(f.module, ROUTE_CONFIG);
+    // The registered v3 pool: harmonic L 1,000 (observe), $100k of balances. The v4 pool: L 2,000 (twice the raw L) at $1.
+    const slot0 = slot0Slot(poolId), liquiditySlot = toHex(BigInt(slot0) + 3n, { size: 32 });
+    const L = 2_000n, depth = depthUsd(1n << 96n, L, true, 6, 6, E18);
+    assert.ok(depth < E18, 'twice the raw L holds under a dollar of ±2 % depth at these magnitudes');
+    chain(f, { [REG]: { factory: V3_FACTORY, tier: 3000, kind: 'v3', balances: [raw6(50_000), raw6(50_000)] } }, { [slot0]: 1n << 96n, [liquiditySlot]: L });
+    await runtime.monitor.prices(QUOTE, 20n, 2);
+    const key = `p9:deeper-pool:${QUOTE}:${poolId}`;
+    assert.equal(f.alert(key), undefined, 'not deeper in dollars');
+    const state = runtime.monitor.get<{ measured: Record<string, string>; usd: Record<string, string>; candidates: { id: string; usd: string; measure: string }[] }>(`prices:${QUOTE}`)!;
+    assert.deepEqual(Object.values(state.measured), ['1000']);
+    assert.deepEqual(Object.values(state.usd), ['100000']);
+    assert.deepEqual(state.candidates.map(c => [c.id, c.usd, c.measure]), [[poolId, '0', 'depth']]);
+    // A11 (d)'s case in dollars: $9.7k of depth against a $100k pool is not deeper; the same depth against a $5k pool is.
+    const L97 = 10n ** 12n * 9_700n / 19_800n; // about $9.7k of ±2 % depth at $1
+    chain(f, { [REG]: { factory: V3_FACTORY, tier: 3000, kind: 'v3', balances: [raw6(50_000), raw6(50_000)] } }, { [slot0]: 1n << 96n, [liquiditySlot]: L97 });
+    await runtime.monitor.prices(QUOTE, 21n, 3);
+    assert.equal(f.alert(key), undefined);
+    chain(f, { [REG]: { factory: V3_FACTORY, tier: 3000, kind: 'v3', balances: [raw6(2_500), raw6(2_500)] } }, { [slot0]: 1n << 96n, [liquiditySlot]: L97 });
+    await runtime.monitor.prices(QUOTE, 22n, 4);
+    assert.equal(f.alert(key)?.state, 'firing');
+    const payload = JSON.parse(f.alert(key)!.payload);
+    assert.deepEqual([payload.kind, payload.measure, payload.registeredUsd, payload.poolId], ['v4', 'depth', '5000', poolId]);
+    assert.ok(Number(payload.usd) > 9_600 && Number(payload.usd) < 9_800, payload.usd);
+    assert.equal(f.alert(`p9:route-thin:${QUOTE}`)?.state ?? 'none', 'none', '$9.7k is under the $30k bar');
+    // When the registry cannot price the quote (a drained route), the primary pool's spot prices the dollars instead.
+    registry(f, [registered], 0, [0n, 0n, false]);
+    await runtime.monitor.prices(QUOTE, 23n, 5);
+    assert.equal(runtime.monitor.get<{ quoteUsd: string }>(`prices:${QUOTE}`)!.quoteUsd, E18.toString(), 'slot0 at tick 0: $1');
+    assert.equal(f.alert(key)?.state, 'firing');
     f.store.close();
 });

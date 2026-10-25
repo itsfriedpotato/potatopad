@@ -54,7 +54,7 @@ function fixture() {
     const module = new P9Module(planner);
     module.header = async (block: bigint) => { headers++; return { hash: hashes.get(block) ?? H, timestamp: toHex(ts(block)) }; };
     const policy = { identityClaims: a(20), deploymentBlock: 10n, identityLargeRaw: { [launch.quote]: 100n }, routerPendingRaw: { [launch.quote]: 50n }, maxTxAgeMs: 1000, maxPassAgeMs: 2000, identityPollMs: 10000, identityHeadLookbackBlocks: 10n,
-        liquidity: { async measure() { return 5n; }, async alternatives() { return []; } } };
+        liquidity: { async measure() { return 5n; }, async dollars() { return 5n * 10n ** 18n; }, async spot() { return 10n ** 18n; }, async alternatives() { return []; } } };
     const monitor = new P9Monitor(module, policy);
     /** A canonical payee buy in its own transaction: pool-manager Swap plus the direct Transfer. */
     const buy = (tx: Hex, block: bigint) => {

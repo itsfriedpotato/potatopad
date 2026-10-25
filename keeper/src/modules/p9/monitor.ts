@@ -13,8 +13,8 @@ import { bucketQuote, sqrtAtTick } from './monitor-math.ts';
 import { deviationBps, spotUsd } from './monitor-twap-guard.ts';
 import type { TwapGuard } from './monitor-twap-guard.ts';
 import { admitReorgRecovery, recoverWithLimit, reorgRecoveryRefused, settleReorgAlert } from './reorg.ts';
-import { INITIALIZE, QUOTES_STREAM, SCAN_CHUNKS_PER_PASS, V4_POOLS, v4PoolsStream } from './monitor-route.ts';
-import type { AdmittedQuote, RouteCandidate, V4PoolRecord } from './monitor-route.ts';
+import { INITIALIZE, QUOTES_STREAM, ROUTE_AGREEMENT_FLOOR_BPS, ROUTE_POOLS_TARGET, ROUTE_THIN_USD, SCAN_CHUNKS_PER_PASS, V4_POOLS, dollarsE18, v4PoolsStream, wholeUsd } from './monitor-route.ts';
+import type { AdmittedQuote, RouteCandidate, RouteContext, V4PoolRecord } from './monitor-route.ts';
 
 // Opened source: pinned v4-core IPoolManager.sol Swap declaration and StateLibrary slot6.
 export const SWAP = parseAbiItem('event Swap(bytes32 indexed id,address indexed sender,int128 amount0,int128 amount1,uint160 sqrtPriceX96,uint128 liquidity,int24 tick,uint24 fee)');
@@ -27,8 +27,12 @@ export interface PricePool {
  * measured harmonic-window/current liquidity and verified alternative pool identity. */
 export interface LiquidityMonitor {
     measure(pool: PricePool, block: bigint): Promise<bigint>;
-    /** Run B11 item 2: verified QUOTE/USD candidates on every configured venue, each measured by the reader of its venue kind. */
-    alternatives(quote: Address, registered: readonly PricePool[], usd: readonly Address[], block: bigint): Promise<readonly RouteCandidate[]>;
+    /** Run B11 item 3: the pool in dollars (1e18): TVL for a v3/CL pool, in-range notional for a v4 pool, at the route's primary price. */
+    dollars(pool: PricePool, quote: Address, ctx: RouteContext, block: bigint): Promise<bigint>;
+    /** The pool's spot price of the quote (1e18 dollars per whole quote): the primary price when the registry cannot price. */
+    spot(pool: PricePool, quoteDecimals: number, block: bigint): Promise<bigint>;
+    /** Run B11 items 2 and 3: verified QUOTE/USD candidates on every configured venue, bound to their venue kind's reader, in dollars and priced against the primary. */
+    alternatives(quote: Address, registered: readonly PricePool[], ctx: RouteContext, block: bigint): Promise<readonly RouteCandidate[]>;
 }
 export interface MonitorPolicy {
     identityClaims: Address;
@@ -51,9 +55,16 @@ export interface MonitorPolicy {
     warnRatio?: number | undefined;
     /** Run B11 item 2 (A11 (e)): the Uniswap v4 PoolManagers whose hookless pools are enumerated (`priceFactories` entries of kind `v4`). */
     v4Managers?: readonly Address[] | undefined;
+    /** Run B11 item 3: the dollar bar a candidate passes for `p9:route-thin` (monitor-file `routeThinUsd`, whole dollars, default ROUTE_THIN_USD). */
+    routeThinUsd?: number | undefined;
 }
 /** Run B11 item 1: the default `warnRatio`. */
 export const PRICE_WARN_RATIO = 1.5;
+/** Run B11 item 3: `routeThinUsd` is a whole-dollar number, at least 1. */
+export const routeThinUsd = (usd: number) => {
+    if (typeof usd !== 'number' || !Number.isSafeInteger(usd) || usd < 1) throw Error('routeThinUsd must be a whole number of dollars, at least 1');
+    return usd;
+};
 /** `warnRatio` as parts per million, for the BigInt comparison against `minLiquidity`. */
 export const warnRatioPpm = (ratio: number) => {
     if (typeof ratio !== 'number' || !Number.isFinite(ratio) || ratio <= 1 || ratio > 100) throw Error('warnRatio must be a number above 1 (and at most 100)');
@@ -162,6 +173,7 @@ export class P9Monitor {
         for (const age of [policy.maxTxAgeMs, policy.maxPassAgeMs]) if (!Number.isSafeInteger(age) || age <= 0) throw Error('explicit keeper age thresholds required');
         for (const value of [...Object.values(policy.identityLargeRaw), ...Object.values(policy.routerPendingRaw)]) if (value <= 0n) throw Error('positive explicit raw thresholds required');
         warnRatioPpm(policy.warnRatio ?? PRICE_WARN_RATIO);
+        routeThinUsd(policy.routeThinUsd ?? ROUTE_THIN_USD);
         this.seedLegacyEvidence();
     }
     /**
@@ -723,41 +735,69 @@ export class P9Monitor {
             this.condition(`p9:router-pending:${asset}:${leg}`, threshold === undefined ? null : raw > threshold, 0, now, { raw: raw.toString(), threshold: threshold?.toString() ?? null });
         }
     }
+    /**
+     * The quote's route: its registered price pools, each measured (harmonic TWAP liquidity, or current L for a v4
+     * pool) against its floor (`p9:price-liquidity`) and the warning ratio (`p9:price-liquidity-warn`, item 1), and in
+     * dollars (item 3: TVL for v3/CL, in-range notional for v4) against every verified candidate on every configured
+     * venue (item 2). `p9:deeper-pool:<quote>:<pool>` holds for a candidate better in dollars than the weakest
+     * registered pool; `p9:route-thin:<quote>` holds while the route has fewer than ROUTE_POOLS_TARGET pools and a
+     * candidate passes the dollar bar (`routeThinUsd`) and agrees with the route's primary within the quote's
+     * `maxDeviationBps` (band 0: the twapGuard band's warnBps, else ROUTE_AGREEMENT_FLOOR_BPS). Both ask the Safe to open
+     * the runbook's "add or replace a price pool" procedure (contracts run A12); the keeper never sends for it.
+     */
     async prices(quote: Address, block: bigint, now = Date.now()) {
-        const [pools] = await this.module.planner.reader.call<readonly [PricePool[], number]>('QuoteRegistry', this.module.planner.addresses.quoteRegistry, 'pricePools', [quote], block);
+        const p = this.module.planner, reg = p.addresses.quoteRegistry, q = quote.toLowerCase() as Address;
+        const [pools, maxDeviationBps] = await p.reader.call<readonly [PricePool[], number]>('QuoteRegistry', reg, 'pricePools', [q], block);
         if (pools.length === 0) throw Error('non-USD quote has no registered price pool');
         const measurements = new Map<string, bigint>();
-        const conditions: { key: string; active: boolean; payload: Record<string, unknown> }[] = [];
+        const conditions: { key: string; active: boolean; payload: Record<string, unknown>; severity?: Severity }[] = [];
         const warnRatio = this.policy.warnRatio ?? PRICE_WARN_RATIO, warnPpm = warnRatioPpm(warnRatio);
         for (const pool of pools) {
             const id = poolIdentity(pool), measured = await this.policy.liquidity.measure(pool, block);
             if (measured < 0n || measurements.has(id)) throw Error('invalid/duplicate liquidity measurement');
             measurements.set(id, measured);
-            conditions.push({ key: `p9:price-liquidity:${quote}:${id}`, active: measured < pool.minLiquidity,
+            conditions.push({ key: `p9:price-liquidity:${q}:${id}`, active: measured < pool.minLiquidity,
                 payload: { measured: measured.toString(), minimum: pool.minLiquidity.toString() } });
             // Run B11 item 1 (A11 (a)): the warning before the floor, beside the floor alert (both hold below the floor).
-            conditions.push({ key: `p9:price-liquidity-warn:${quote}:${id}`, active: measured * 1_000_000n < pool.minLiquidity * warnPpm,
+            conditions.push({ key: `p9:price-liquidity-warn:${q}:${id}`, active: measured * 1_000_000n < pool.minLiquidity * warnPpm,
                 payload: { measured: measured.toString(), minimum: pool.minLiquidity.toString(), warnRatio, warnBelow: (pool.minLiquidity * warnPpm / 1_000_000n).toString(),
                     note: 'this route pool\'s liquidity is nearing the floor the registry refuses to price below: open the runbook\'s "add or replace a price pool" procedure (the Safe decides; the keeper never sends for it)' } });
         }
+        // Run B11 item 3: the route's primary price (the registry TWAP launches price from; the primary pool's spot when
+        // the registry cannot price, so a drained route is still measured), decimals, the agreement band, the USD set.
+        const quoteDecimals = Number(await p.reader.call<number>('QuoteRegistry', reg, 'decimals', [q], block));
+        const [twap, , ok] = await p.reader.call<readonly [bigint, bigint, boolean]>('QuoteRegistry', reg, 'priceUsd', [q], block);
+        const quoteUsd = ok && twap > 0n ? twap : await this.policy.liquidity.spot(pools[0]!, quoteDecimals, block);
+        const band = Number(maxDeviationBps) > 0 ? Number(maxDeviationBps) : this.policy.twapGuard?.band.warnBps ?? ROUTE_AGREEMENT_FLOOR_BPS;
+        const ctx: RouteContext = { usd: this.usdQuotes(), quoteUsd, quoteDecimals, agreementBps: BigInt(band), twapWindow: pools.find(x => !x.currentPriceOnly && x.twapWindow > 0)?.twapWindow ?? 0 };
+        const dollars = new Map<string, bigint>();
+        for (const pool of pools) dollars.set(poolIdentity(pool), await this.policy.liquidity.dollars(pool, q, ctx, block));
+        const weakest = [...dollars.values()].reduce((m, x) => x < m ? x : m);
         // Run B11 item 2 (A11 (b), (c), (e)): candidates on every configured venue, bound to their venue kind's reader; no
-        // registered pool of the same kind is needed. Any registered pool a candidate beats warrants the alarm.
-        const weakest = [...measurements.values()].reduce((m, x) => x < m ? x : m);
-        const candidates = await this.policy.liquidity.alternatives(quote, pools, this.usdQuotes(), block);
-        const deeper = new Map<string, RouteCandidate>();
+        // registered pool of the same kind is needed. Any registered pool a candidate beats in dollars warrants the alarm.
+        const candidates = await this.policy.liquidity.alternatives(q, pools, ctx, block);
+        const seen = new Set<string>();
         for (const alt of candidates) {
-            if (alt.liquidity < 0n) throw Error('unverified deeper pool');
-            if (deeper.has(alt.id)) throw Error('duplicate route candidate');
-            deeper.set(alt.id, alt);
+            if (alt.usd < 0n || alt.deviationBps < 0n) throw Error('unverified route candidate');
+            if (seen.has(alt.id)) throw Error('duplicate route candidate');
+            seen.add(alt.id);
         }
-        for (const [id, alt] of deeper) conditions.push({ key: `p9:deeper-pool:${quote}:${id}`, active: alt.liquidity > weakest,
-            payload: { liquidity: alt.liquidity.toString(), registered: weakest.toString(), kind: alt.kind, venue: alt.venue, reader: alt.reader, tier: alt.tier, ...(alt.pool ? { pool: alt.pool } : { poolId: alt.poolId }) } });
+        const describe = (c: RouteCandidate) => ({ id: c.id, kind: c.kind, venue: c.venue, reader: c.reader, tier: c.tier, usd: wholeUsd(c.usd), measure: c.measure,
+            priceUsd: c.price.toString(), priceSource: c.priceSource, deviationBps: c.deviationBps.toString(), usdToken: c.usdToken, quoteIsToken0: c.quoteIsToken0, ...(c.pool ? { pool: c.pool } : { poolId: c.poolId }) });
+        for (const alt of candidates) conditions.push({ key: `p9:deeper-pool:${q}:${alt.id}`, active: alt.usd > weakest,
+            payload: { ...describe(alt), registeredUsd: wholeUsd(weakest), note: 'an unregistered pool holds more dollars than a registered route pool: open the runbook\'s "add or replace a price pool" procedure (the Safe decides; the keeper never sends for it)' } });
+        // Run B11 item 3: the route is thin and a candidate would qualify.
+        const bar = dollarsE18(routeThinUsd(this.policy.routeThinUsd ?? ROUTE_THIN_USD));
+        const qualifying = candidates.filter(c => c.usd >= bar && c.deviationBps <= ctx.agreementBps);
+        conditions.push({ key: `p9:route-thin:${q}`, active: pools.length < ROUTE_POOLS_TARGET && qualifying.length > 0,
+            payload: { routePools: pools.length, target: ROUTE_POOLS_TARGET, routeThinUsd: wholeUsd(bar), agreementBps: band, quoteUsd: quoteUsd.toString(), candidates: qualifying.map(describe),
+                note: 'this quote prices from fewer than three pools and a qualifying pool exists (over the dollar bar, in price agreement with the route): open the runbook\'s "add or replace a price pool" procedure (the Safe decides; the keeper never sends for it)' } });
         this.store.tx(() => {
-            const keys = conditions.map(c => c.key), old = this.get<{ keys?: string[] }>(`prices:${quote}`);
+            const keys = conditions.map(c => c.key), old = this.get<{ keys?: string[] }>(`prices:${q}`);
             for (const key of old?.keys ?? []) if (!keys.includes(key)) this.condition(key, false, 0, now);
-            for (const c of conditions) this.condition(c.key, c.active, 0, now, c.payload);
-            this.put(`prices:${quote}`, { block, measured: Object.fromEntries(measurements), keys,
-                candidates: candidates.map(c => ({ id: c.id, kind: c.kind, venue: c.venue, tier: c.tier, liquidity: c.liquidity })) }, now);
+            for (const c of conditions) this.condition(c.key, c.active, 0, now, c.payload, c.severity ?? 'warn');
+            this.put(`prices:${q}`, { block, measured: Object.fromEntries(measurements), usd: Object.fromEntries([...dollars].map(([k, v]) => [k, wholeUsd(v)])), quoteUsd, agreementBps: band, keys,
+                candidates: candidates.map(describe) }, now);
         });
     }
     /** `scan` one chunk at a time until the stream is caught up or `chunks` chunks were read this pass (a bounded backfill). */

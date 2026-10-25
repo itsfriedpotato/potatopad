@@ -1,5 +1,6 @@
 import { parseAbiItem } from 'viem';
 import type { Address, Hex } from 'viem';
+import { sqrtAtTick } from './monitor-math.ts';
 
 /**
  * Run B11 (contracts run A11; M's rulings 2026-10-25): the price-route monitor's shared pieces. Adding or replacing a
@@ -28,11 +29,76 @@ export type RouteCandidateSource =
     | { kind: 'v3' | 'cl'; pool: Address; factory: Address; tier: number }
     | { kind: 'v4'; manager: Address; poolId: Hex; currency0: Address; currency1: Address; fee: number; tickSpacing: number };
 
+/** Run B11 item 3: a quote with fewer route pools than this, and a qualifying candidate, is `p9:route-thin`. */
+export const ROUTE_POOLS_TARGET = 3;
+/** The default dollar bar a candidate must pass (monitor-file `routeThinUsd`, whole dollars). */
+export const ROUTE_THIN_USD = 30_000;
+/**
+ * The in-range notional of a v4 pool (A11 (d)): the USD value its in-range liquidity releases over a price move of
+ * ±2 % (198 ticks each way; the position is assumed to span that range, so a narrower one is overstated, never
+ * understated). A v3 or Aerodrome CL pool's measure is its TVL (both token balances, in USD).
+ */
+export const V4_DEPTH_TICKS = 198;
+/**
+ * Price agreement: within the quote's `maxDeviationBps`. A single-source quote's band is 0 (PRICE-1: nothing to agree
+ * with), so the twapGuard band's `warnBps` is used when configured, else this floor.
+ */
+export const ROUTE_AGREEMENT_FLOOR_BPS = 100;
+const E18 = 10n ** 18n;
+const pow10 = (n: number) => { if (!Number.isInteger(n) || n < 0 || n > 36) throw Error('unusable token decimals'); return 10n ** BigInt(n); };
+/** A USD token amount in raw units, as 1e18 dollars. */
+export const usdE18 = (raw: bigint, usdDecimals: number) => raw * E18 / pow10(usdDecimals);
+/** A quote amount in raw units at `quoteUsd` (1e18 dollars per whole quote), as 1e18 dollars. */
+export const quoteE18 = (raw: bigint, quoteDecimals: number, quoteUsd: bigint) => raw * quoteUsd / pow10(quoteDecimals);
+/** TVL (v3, Aerodrome CL): both balances in 1e18 dollars. */
+export function tvlUsd(quoteRaw: bigint, quoteDecimals: number, usdRaw: bigint, usdDecimals: number, quoteUsd: bigint): bigint {
+    if (quoteRaw < 0n || usdRaw < 0n || quoteUsd < 0n) throw Error('negative balance or price');
+    return quoteE18(quoteRaw, quoteDecimals, quoteUsd) + usdE18(usdRaw, usdDecimals);
+}
+/**
+ * In-range notional (v4): with in-range liquidity L at sqrtPriceX96, the token1 a buyer pays to move the price up
+ * V4_DEPTH_TICKS (L·Δ√P / 2^96) plus the token0 a seller pays to move it down as far (L·Δ√P·2^96 / (√P·√P_lo)), in dollars.
+ */
+export function depthUsd(sqrtPriceX96: bigint, liquidity: bigint, quoteIsToken0: boolean, quoteDecimals: number, usdDecimals: number, quoteUsd: bigint): bigint {
+    if (sqrtPriceX96 <= 0n) throw Error('uninitialized v4 pool (zero price)');
+    if (liquidity < 0n) throw Error('negative liquidity');
+    const q96 = 1n << 96n, r = sqrtAtTick(V4_DEPTH_TICKS);
+    const hi = sqrtPriceX96 * r / q96, lo = sqrtPriceX96 * q96 / r;
+    const amount1 = liquidity * (hi - sqrtPriceX96) / q96;
+    const amount0 = liquidity * (sqrtPriceX96 - lo) * q96 / (sqrtPriceX96 * lo);
+    const [quoteRaw, usdRaw] = quoteIsToken0 ? [amount0, amount1] : [amount1, amount0];
+    return tvlUsd(quoteRaw, quoteDecimals, usdRaw, usdDecimals, quoteUsd);
+}
+/** The arithmetic-mean tick of an `observe([window, 0])` answer (OracleLibrary.consult rounds toward negative infinity), as sqrtPriceX96. */
+export function twapSqrt(tickCumulatives: readonly bigint[], window: number): bigint {
+    if (tickCumulatives.length !== 2 || !Number.isInteger(window) || window <= 0) throw Error('partial price observation');
+    const delta = tickCumulatives[1]! - tickCumulatives[0]!, w = BigInt(window);
+    let tick = delta / w;
+    if (delta < 0n && delta % w !== 0n) tick -= 1n;
+    return sqrtAtTick(Number(tick));
+}
+/** 1e18 dollars as whole dollars (rounded down), for payloads. */
+export const wholeUsd = (usd: bigint) => (usd / E18).toString();
+export const dollarsE18 = (whole: number) => BigInt(Math.round(whole)) * E18;
+
+/** What the route monitor hands the adapter for one quote's pass: the USD set, the route's primary price and decimals, the agreement band, the TWAP window. */
+export interface RouteContext {
+    usd: readonly Address[];
+    /** 1e18 dollars per whole quote: the registry's TWAP (`priceUsd`), or the primary pool's spot when the registry cannot price. */
+    quoteUsd: bigint;
+    quoteDecimals: number;
+    agreementBps: bigint;
+    /** The registered route's TWAP window (its first TWAP pool's), 0 for a current-price route. */
+    twapWindow: number;
+}
+
 /**
  * A verified alternative route pool for a quote: the venue checked in the registry (`priceVenues`), the candidate
  * bound to the reader of its venue kind (`priceReader(kind)`, then the monitor file's `readers`), its identity
  * confirmed (v3/CL: `factory()`, `token0()`/`token1()`, `fee()`/`tickSpacing()` and the factory's `getPool`; v4: the
- * pool id recomputed from its key), and its liquidity measured by that reader.
+ * pool id recomputed from its key), measured in dollars (`usd`: TVL for v3/CL, in-range notional for v4) and priced
+ * (`price`, 1e18 dollars per whole quote: the TWAP over the route's window where the venue has one, else spot) against
+ * the route's primary (`deviationBps`).
  */
 export interface RouteCandidate {
     /** The alert key's pool part: the pool address (v3/CL) or the pool id (v4), lower case. */
@@ -41,9 +107,13 @@ export interface RouteCandidate {
     venue: Address;
     reader: Address;
     quoteIsToken0: boolean;
-    usd: Address;
+    usdToken: Address;
     tier: number;
-    liquidity: bigint;
+    usd: bigint;
+    measure: 'tvl' | 'depth';
+    price: bigint;
+    priceSource: 'twap' | 'spot';
+    deviationBps: bigint;
     pool?: Address;
     poolId?: Hex;
 }
