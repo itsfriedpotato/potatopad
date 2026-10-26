@@ -9,6 +9,7 @@ import { scrub } from "../src/core/log/index.ts";
 import { Store } from "../src/core/store/index.ts";
 import { createP9Runtime } from "../src/modules/p9/runtime.ts";
 import { createP9MonitorRuntime } from "../src/modules/p9/monitor-runtime.ts";
+import { parseTwapGuard } from "../src/modules/p9/monitor-twap-guard.ts";
 import { p8Config } from "../src/modules/p8/config.ts";
 import { checkCrankModules } from "../src/processes/crank-modules.ts";
 import type { KeeperConfig } from "../src/core/config/index.ts";
@@ -42,7 +43,10 @@ CRANK: once the P9 module is on, the deferred conditions must be checked, with -
 (step 3.5, before Portal 9 deploys); send.json must still be well formed.
 --post-deploy (AF-24c; HANDOFF step 3.6, after Portal 9 deploys, when the keeper may already be sending): every check
 of the full mode, all five conditions included, but not the refusals that require sending to be off (KEEPER_SEND=1, a
-module's send: true, a send.json switch that is true); send.json must still be well formed.
+module's send: true, a send.json switch that is true); send.json must still be well formed. It also refuses
+(TwapGuardBandError, run B14) when the P9 module is on and p9MonitorFile sets no twapGuard.band: the automatic TWAP
+guard (AF-29) chooses a second venue for every one-pool quote but compares nothing until the band is set from the
+deploy measurements.
 It does NOT test what UID 1000 can read (the bootstrap-mode log does; HANDOFF step 0).
 The full mode refuses KEEPER_SEND=1 and any send switch that is true, by design. It ignores
 KEEPER_BOOTSTRAP, so it also runs from a bootstrap-mode shell.
@@ -60,7 +64,7 @@ Exit codes:
      "p9-module-on":"deferred until deploy",…}; with --post-deploy "send" as set, "mode":"post-deploy" and every "d1"
      condition "ok"
   1  "handoff check failed: <RefusalName>: <reason>; inspect host config locally" on stderr. Every refusal
-     is named (SendNotOffError, HostFileError, ApiTokenTooShortError, SendControlFileError, ...) and its
+     is named (SendNotOffError, HostFileError, ApiTokenTooShortError, SendControlFileError, TwapGuardBandError, ...) and its
      reason names the setting to fix, never a path, URL or secret. Any argument but --pre-deploy or
      --post-deploy (or --help) is a UsageError, exit 1.
 `;
@@ -147,6 +151,14 @@ export const SendControlFileError = refusal("SendControlFileError");
 export const LedgerPolicyError = refusal("LedgerPolicyError");
 /** loadConfig's problems (KEEPER_* variables, module files), each with any URL or path reduced. */
 export const KeeperConfigError = refusal("KeeperConfigError");
+/**
+ * Run B14 item 1 (AF-29; M, 2026-10-26): `--post-deploy` with the P9 module on and no `twapGuard.band` in the monitor
+ * file. The band is a deploy-day measurement with no default; without it the automatic TWAP guard chooses and shows
+ * a venue for every one-pool quote (XAUM, ARGUS, GBPA at deploy; WETH once admitted) but compares nothing, and
+ * `p9:twap-guard-missing:<quote>` holds with the reason "no band". The full and `--pre-deploy` modes do not refuse:
+ * the band cannot exist before the deploy measurements.
+ */
+export const TwapGuardBandError = refusal("TwapGuardBandError");
 
 const errorCode = (error: unknown) => (error as { code?: unknown } | null)?.code;
 
@@ -292,6 +304,15 @@ export function checkHandoff(input: NodeJS.ProcessEnv, mode: HandoffMode = "full
   const checked = mode === "pre-deploy" ? D1_PRE_DEPLOY : D1_CONDITIONS;
   const missing = missingD1Conditions(cfg, ops, checked);
   if (missing.length) throw new OperatorConfigError(`disclosure D-1 conditions missing (${missing.length} of ${checked.length}${mode === "pre-deploy" ? `, pre-deploy; deferred until deploy: ${D1_DEFERRED_UNTIL_DEPLOY.join(", ")}` : ""}): ${missing.join("; ")}`);
+  // Run B14 item 1: after the deploy, a one-pool quote's guard needs the band (the automatic venue is chosen without it,
+  // but nothing is compared until the band is set from the deploy measurements, AF-29).
+  if (mode === "post-deploy" && p9Mode !== undefined && p9Mode !== "OFF" && ops.p9MonitorFile) {
+    let band: unknown;
+    try { band = parseTwapGuard((JSON.parse(readFileSync(ops.p9MonitorFile, "utf8")) as { twapGuard?: unknown }).twapGuard).band; }
+    catch { band = undefined; } // an unreadable or invalid monitor file was already refused as p9-monitor above
+    if (band === undefined)
+      throw new TwapGuardBandError(`Portal 9 is on (p9.yaml mode ${p9Mode}) and p9MonitorFile sets no twapGuard.band: every one-pool quote (XAUM, ARGUS, GBPA at deploy; WETH once admitted) has its second venue chosen automatically but nothing is compared until the band is set from the deploy measurements (AF-29, no default); set twapGuard.band.warnBps and band.criticalBps`);
+  }
   const wallets = {crank: 0, holder: 0, hub: 0};
   for (const wallet of ops.wallets) wallets[wallet.role]++;
   const result: HandoffResult = {chainId: cfg.chainId, endpoints: cfg.rpc.endpoints.length,

@@ -10,8 +10,8 @@ import type { P9Module } from './module.ts';
 import type { Launch, Log } from './read.ts';
 import { event } from './abi.ts';
 import { bucketQuote, sqrtAtTick } from './monitor-math.ts';
-import { deviationBps, spotUsd } from './monitor-twap-guard.ts';
-import type { TwapGuard } from './monitor-twap-guard.ts';
+import { TWAP_AUTO_MIN_USD, autoVenueOf, chooseGuardVenue, deviationBps, spotUsd } from './monitor-twap-guard.ts';
+import type { AutoGuardChoice, AutoGuardState, TwapGuard, TwapVenue } from './monitor-twap-guard.ts';
 import { admitReorgRecovery, recoverWithLimit, reorgRecoveryRefused, settleReorgAlert } from './reorg.ts';
 import { INITIALIZE, QUOTES_STREAM, ROUTE_AGREEMENT_FLOOR_BPS, ROUTE_CHECK_BLOCKS, ROUTE_POOLS_TARGET, ROUTE_THIN_USD, SCAN_CHUNKS_PER_PASS, V4_POOLS, V4_POOL_MANAGER_FIRST_BLOCK, dollarsE18, v4BackfillSpan, v4PoolsStream, wholeUsd } from './monitor-route.ts';
 import type { AdmittedQuote, RouteCandidate, RouteContext, V4PoolRecord } from './monitor-route.ts';
@@ -45,7 +45,10 @@ export interface MonitorPolicy {
     identityPollMs: number;
     identityHeadLookbackBlocks: bigint;
     liquidity: LiquidityMonitor;
-    /** AF-29: TWAP-versus-spot guard (monitor-file `twapGuard`); absent means no venue is configured. */
+    /**
+     * AF-29: TWAP-versus-spot guard (monitor-file `twapGuard`): the band, the manual pins and (run B14 item 1) the
+     * automatic choice's dollar bar `autoMinUsd`; absent means no band, no pin and the default bar.
+     */
     twapGuard?: TwapGuard | undefined;
     /**
      * Run B11 item 1 (A11 (a)): `p9:price-liquidity-warn` is active while a route pool's measured liquidity is under
@@ -171,6 +174,14 @@ export function identityBurst(rows: readonly { subject: string; key: string; ts:
 /** A claim alert's severity without a burst: fresh recipient, changed recipient or a large (or unpriced) amount warn. */
 const claimSeverity = (p: { freshRecipient?: unknown; recipientChanged?: unknown; large?: unknown }): Severity =>
     p.freshRecipient || p.recipientChanged || p.large !== false ? 'warn' : 'info';
+/** A verified route candidate as payloads, `prices:<quote>` and the automatic TWAP guard record it (dollars whole, prices 1e18). */
+const describeCandidate = (c: RouteCandidate) => ({ id: c.id, kind: c.kind, venue: c.venue, reader: c.reader, tier: c.tier, usd: wholeUsd(c.usd), measure: c.measure,
+    priceUsd: c.price.toString(), priceSource: c.priceSource, deviationBps: c.deviationBps.toString(), usdToken: c.usdToken, quoteIsToken0: c.quoteIsToken0,
+    ...(c.pool ? { pool: c.pool } : { poolId: c.poolId, tickSpacing: c.tickSpacing }) });
+/** The venue part of an automatic choice, for alerts and `/status`. */
+const venueOfChoice = (c: AutoGuardChoice) => ({ kind: c.kind, venue: c.venue, ...(c.pool ? { pool: c.pool } : { poolId: c.poolId }), usd: c.usd, measure: c.measure });
+/** Run B14 item 1: the one event alert raised when a quote's automatic guard venue changes. */
+export const TWAP_GUARD_VENUE_ALERT = 'p9:twap-guard-venue';
 const newerClaim = (x: IdentityEvidence, y: IdentityEvidence) => BigInt(x.block) > BigInt(y.block) || BigInt(x.block) === BigInt(y.block) && BigInt(x.index) > BigInt(y.index);
 
 export class P9Monitor {
@@ -802,7 +813,7 @@ export class P9Monitor {
         const quoteDecimals = Number(await p.reader.call<number>('QuoteRegistry', reg, 'decimals', [q], block));
         const [twap, , ok] = await p.reader.call<readonly [bigint, bigint, boolean]>('QuoteRegistry', reg, 'priceUsd', [q], block);
         const quoteUsd = ok && twap > 0n ? twap : await this.policy.liquidity.spot(pools[0]!, quoteDecimals, block);
-        const band = Number(maxDeviationBps) > 0 ? Number(maxDeviationBps) : this.policy.twapGuard?.band.warnBps ?? ROUTE_AGREEMENT_FLOOR_BPS;
+        const band = Number(maxDeviationBps) > 0 ? Number(maxDeviationBps) : this.policy.twapGuard?.band?.warnBps ?? ROUTE_AGREEMENT_FLOOR_BPS;
         const ctx: RouteContext = { usd: this.usdQuotes(), quoteUsd, quoteDecimals, agreementBps: BigInt(band), twapWindow: pools.find(x => !x.currentPriceOnly && x.twapWindow > 0)?.twapWindow ?? 0 };
         const dollars = new Map<string, bigint>();
         for (const pool of pools) dollars.set(poolIdentity(pool), await this.policy.liquidity.dollars(pool, q, ctx, block));
@@ -816,8 +827,7 @@ export class P9Monitor {
             if (seen.has(alt.id)) throw Error('duplicate route candidate');
             seen.add(alt.id);
         }
-        const describe = (c: RouteCandidate) => ({ id: c.id, kind: c.kind, venue: c.venue, reader: c.reader, tier: c.tier, usd: wholeUsd(c.usd), measure: c.measure,
-            priceUsd: c.price.toString(), priceSource: c.priceSource, deviationBps: c.deviationBps.toString(), usdToken: c.usdToken, quoteIsToken0: c.quoteIsToken0, ...(c.pool ? { pool: c.pool } : { poolId: c.poolId }) });
+        const describe = describeCandidate;
         for (const alt of candidates) conditions.push({ key: `p9:deeper-pool:${q}:${alt.id}`, active: alt.usd > weakest,
             payload: { ...describe(alt), registeredUsd: wholeUsd(weakest), note: 'an unregistered pool holds more dollars than a registered route pool: open the runbook\'s "add or replace a price pool" procedure (the Safe decides; the keeper never sends for it)' } });
         // Run B11 item 3: the route is thin and a candidate would qualify.
@@ -832,7 +842,61 @@ export class P9Monitor {
             for (const c of conditions) this.condition(c.key, c.active, 0, now, c.payload, c.severity ?? 'warn');
             this.put(`prices:${q}`, { block, measured: Object.fromEntries(measurements), usd: Object.fromEntries([...dollars].map(([k, v]) => [k, wholeUsd(v)])), quoteUsd, agreementBps: band, keys,
                 candidates: candidates.map(describe) }, now);
+            // Run B14 item 1: the one-pool quote's second venue is chosen from these same candidates, in the same transaction.
+            this.selectGuard(q, pools.length, candidates, ctx.agreementBps, block, now);
         });
+    }
+    /** Run B14 item 1: the quote's persisted automatic-guard record (`twap-auto:<quote>`), as of its last route check. */
+    autoGuard(quote: Address): AutoGuardState | undefined { return this.get<AutoGuardState>(`twap-auto:${quote.toLowerCase()}`); }
+    /** Run B14 item 1: the v4 PoolManagers whose hookless-pool backfill (`v4-pools:<manager>`) has not reached `block`: their candidates are only partly known. */
+    v4BackfillBehind(block: bigint): { manager: Address; cursor: number | null }[] {
+        return (this.policy.v4Managers ?? []).flatMap(m => this.caughtUp(v4PoolsStream(m), block) ? [] : [{ manager: m.toLowerCase() as Address, cursor: this.cursor(v4PoolsStream(m))?.block ?? null }]);
+    }
+    /**
+     * Run B14 item 1 (M, 2026-10-26: every quote gets the same protection with no per-token setup): the automatic
+     * choice of a one-pool quote's second venue, from the route check's verified candidates (every configured venue
+     * and tier, the hookless v4 pools of the backfill, each checked against the registry's `priceVenues`, bound to a
+     * reader, verified against its factory and valued in dollars at the route's primary), by `chooseGuardVenue`: at
+     * least `twapGuard.autoMinUsd` dollars, in agreement with the route's primary within the agreement band (the guard
+     * band's `warnBps`; the 100 bps floor with no band), v3/CL with a usable oracle before v3/CL at spot before v4,
+     * the deepest within the class, kept while eligible, replaced only by a better class or a pool at least twice as
+     * deep. A route of two or more pools needs no guard (the registry cross-checks them): the choice is dropped; a
+     * pinned quote (`twapGuard.venues`) makes none. Persisted per quote; every change is the event alert
+     * `p9:twap-guard-venue:<quote>` (warn: chosen, switched, dropped, pinned). When nothing qualifies the reason is
+     * kept for `p9:twap-guard-missing`, and a v4 backfill still behind is named rather than read as "none".
+     */
+    selectGuard(quote: Address, routePools: number, candidates: readonly RouteCandidate[], agreementBps: bigint, block: bigint, now: number): AutoGuardState {
+        const q = quote.toLowerCase() as Address, prior = this.autoGuard(q), current = prior?.choice ?? null;
+        const minUsd = dollarsE18(this.policy.twapGuard?.autoMinUsd ?? TWAP_AUTO_MIN_USD), behind = this.v4BackfillBehind(block);
+        const base = { block: block.toString(), at: now, candidates: candidates.length };
+        let next: AutoGuardState, change: 'chosen' | 'switched' | 'dropped' | 'pinned' | null = null, why = '';
+        if (this.policy.twapGuard?.venues[q]) {
+            next = { ...base, choice: null, reason: 'pinned: twapGuard.venues names this quote\'s second venue (a manual pin wins over the automatic choice)', eligible: 0 };
+            if (current) { change = 'pinned'; why = next.reason; }
+        } else if (routePools !== 1) {
+            next = { ...base, choice: null, reason: `the route has ${routePools} price pools: the registry cross-checks them within its deviation band, so no second venue is needed`, eligible: 0 };
+            if (current) { change = 'dropped'; why = next.reason; }
+        } else {
+            const d = chooseGuardVenue(current, candidates, minUsd, agreementBps);
+            const notCaughtUp = behind.length ? `the v4 backfill is not caught up (${behind.map(b => `manager ${b.manager} at block ${b.cursor ?? 'none'} of ${block.toString()}`).join(', ')}): the hookless v4 pools are only partly known yet` : '';
+            if (d.candidate) {
+                const c = d.candidate, keptChoice = d.change === 'kept' ? current! : null;
+                const choice: AutoGuardChoice = { ...describeCandidate(c), v4Only: d.v4Only, why: keptChoice ? keptChoice.why : d.why,
+                    chosenAt: keptChoice ? keptChoice.chosenAt : now, chosenBlock: keptChoice ? keptChoice.chosenBlock : block.toString() };
+                next = { ...base, choice, reason: d.why, eligible: d.eligible };
+                if (d.change !== 'kept') { change = d.change; why = d.why; }
+            } else {
+                next = { ...base, choice: null, reason: notCaughtUp ? `${notCaughtUp}; ${d.why}` : d.why, eligible: d.eligible };
+                if (current) { change = 'dropped'; why = next.reason; }
+            }
+        }
+        this.put(`twap-auto:${q}`, next, now);
+        if (change) raiseAlert(this.store, this.log, `${TWAP_GUARD_VENUE_ALERT}:${q}`, 'warn', { quote: q, change, from: current ? venueOfChoice(current) : null, to: next.choice ? venueOfChoice(next.choice) : null,
+            why, v4Only: next.choice?.v4Only ?? false, block: block.toString(), autoMinUsd: wholeUsd(minUsd), agreementBps: agreementBps.toString(),
+            note: change === 'dropped' && !next.choice && routePools === 1 ? 'the quote is unguarded until a candidate qualifies again (p9:twap-guard-missing holds meanwhile)'
+                : next.choice?.v4Only ? 'a v4 pool is the guard venue because no v3/CL pool qualified: its depth is in-range notional over ±2 % and can overstate a narrow position (AF-193)'
+                : 'the TWAP guard now compares the registry TWAP against this venue; nothing is sent for it' }, now, { event: true });
+        return next;
     }
     /** `scan` one chunk at a time until the stream is caught up or `chunks` chunks were read this pass (a bounded backfill). */
     private async catchUp(chunks: number, scan: () => Promise<boolean>) {
@@ -922,31 +986,53 @@ export class P9Monitor {
 
     /**
      * AF-29 (PRICE-1 guard): the registry's TWAP price of `quote` (what launches price from) against its spot price on
-     * the configured second venue. `p9:twap-deviation:<quote>` is a warning above band.warnBps and critical above
-     * band.criticalBps (the same alert escalates). A single-source quote (one price pool, deviation band 0: PRICE-1)
-     * with no venue configured raises the warn `p9:twap-guard-missing:<quote>` instead of passing unguarded.
+     * its second venue. `p9:twap-deviation:<quote>` is a warning above band.warnBps and critical above
+     * band.criticalBps (the same alert escalates). Run B14 item 1: the venue is the manual pin (`twapGuard.venues`,
+     * wins, compared whatever the route) or else the automatic choice of a one-pool quote (`selectGuard`, made at each
+     * route check); a one-pool quote with neither raises the warn `p9:twap-guard-missing:<quote>` with the reason
+     * (no candidate above the bar, none agreeing, the v4 backfill behind, no route check yet, or "no band": the band
+     * is a deploy-day measurement, AF-29, so an automatic choice is made and shown but not compared until it is set).
+     * A route of two or more pools is cross-checked by the registry: no guard, and an automatic choice is dropped. The
+     * state of every quote's guard is `/status` `twapGuard[]` (`keeper_runtime` `p9:twap-guard:<quote>`).
      */
     async twapGuard(quote: Address, block: bigint, now = Date.now()) {
-        const p = this.module.planner, q = quote.toLowerCase() as Address, venue = this.policy.twapGuard?.venues[q];
+        const p = this.module.planner, q = quote.toLowerCase() as Address, pinned = this.policy.twapGuard?.venues[q], band = this.policy.twapGuard?.band;
         const key = `p9:twap-deviation:${q}`, missing = `p9:twap-guard-missing:${q}`;
-        if (!venue) {
-            const [pools, maxDeviationBps] = await p.reader.call<readonly [PricePool[], number]>('QuoteRegistry', p.addresses.quoteRegistry, 'pricePools', [q], block);
-            this.condition(missing, pools.length === 1 && Number(maxDeviationBps) === 0, 0, now,
-                { note: 'this quote prices from one TWAP pool with no on-chain cross-check (PRICE-1) and the monitor file names no second venue for it (twapGuard.venues): a manipulated TWAP would not be seen' });
+        const [pools, maxDeviationBps] = await p.reader.call<readonly [PricePool[], number]>('QuoteRegistry', p.addresses.quoteRegistry, 'pricePools', [q], block);
+        const singlePool = pools.length === 1;
+        // A route that grew to two or more pools since its last route check drops the automatic choice now, not at the next check.
+        if (!pinned && !singlePool && this.autoGuard(q)?.choice) this.selectGuard(q, pools.length, [], 0n, block, now);
+        const auto = this.autoGuard(q), choice = pinned ? null : auto?.choice ?? null;
+        const venue: TwapVenue | undefined = pinned ?? (singlePool && choice ? autoVenueOf(q, choice) : undefined);
+        const source = pinned ? 'manual' : venue ? 'auto' : null;
+        const status = (extra: Record<string, unknown>) => setRuntime(this.store, `p9:twap-guard:${q}`, { quote: q, block: block.toString(), routePools: pools.length, maxDeviationBps: Number(maxDeviationBps),
+            needsGuard: !pinned && singlePool, source, venue: venue ? (venue.kind === 'v3' ? { kind: 'v3', pool: venue.pool } : { kind: 'v4', manager: venue.manager, poolId: venue.poolId }) : null,
+            choice, autoReason: pinned ? null : auto?.reason ?? null, autoCheckedBlock: pinned ? null : auto?.block ?? null, band: band ?? null, missing: null, deviationBps: null, ...extra, at: now }, now);
+        if (!pinned && !singlePool) {
+            this.condition(missing, false, 0, now);
             this.condition(key, false, 0, now);
+            status({});
             return;
         }
+        const unguarded = (reason: string, extra: Record<string, unknown> = {}) => {
+            this.condition(missing, true, 0, now, { quote: q, reason, routePools: pools.length, ...extra,
+                note: 'this quote prices from one TWAP pool with no on-chain cross-check (PRICE-1): a manipulated TWAP would not be seen until a second venue is compared. The guard picks its venue from the route monitor\'s candidates (run B14); twapGuard.venues pins one by hand' });
+            this.condition(key, false, 0, now);
+            status({ missing: reason });
+        };
+        if (!venue) return unguarded(auto ? auto.reason : 'no route check of this quote yet (the venue is chosen at its first route check)', { candidates: auto?.candidates ?? null, eligible: auto?.eligible ?? null, autoMinUsd: this.policy.twapGuard?.autoMinUsd ?? TWAP_AUTO_MIN_USD });
+        if (!band) return unguarded('no band: twapGuard.band is a deploy-day measurement with no default (AF-29); the chosen venue is shown in /status but not compared until band.warnBps and band.criticalBps are set', { choice: choice ? venueOfChoice(choice) : null });
         this.condition(missing, false, 0, now);
-        const band = this.policy.twapGuard!.band;
         const [twap, , ok] = await p.reader.call<readonly [bigint, bigint, boolean]>('QuoteRegistry', p.addresses.quoteRegistry, 'priceUsd', [q], block);
         if (!ok || twap <= 0n) throw Error('twapGuard: the registry TWAP price read failed');
         const spot = await spotUsd(p, q, venue, block);
         const deviation = deviationBps(twap, spot.price);
-        const payload = { quote: q, twapUsd: twap.toString(), spotUsd: spot.price.toString(), deviationBps: deviation.toString(), warnBps: band.warnBps, criticalBps: band.criticalBps,
-            venue: venue.kind === 'v3' ? { kind: 'v3', pool: venue.pool } : { kind: 'v4', manager: venue.manager, poolId: venue.poolId },
+        const payload = { quote: q, twapUsd: twap.toString(), spotUsd: spot.price.toString(), deviationBps: deviation.toString(), warnBps: band.warnBps, criticalBps: band.criticalBps, source,
+            venue: venue.kind === 'v3' ? { kind: 'v3', pool: venue.pool } : { kind: 'v4', manager: venue.manager, poolId: venue.poolId }, ...(choice ? { chosen: { usd: choice.usd, measure: choice.measure, kind: choice.kind, v4Only: choice.v4Only, why: choice.why, chosenAt: choice.chosenAt } } : {}),
             note: 'the TWAP launches price from differs from the second venue\'s spot price: a manipulated TWAP sets start caps and bond levels for every launch on this quote. The pauser can pause() new launches.' };
         this.condition(key, deviation > BigInt(band.warnBps), 0, now, payload, deviation > BigInt(band.criticalBps) ? 'critical' : 'warn');
-        this.put(`twap:${q}`, { block, twapUsd: twap, spotUsd: spot.price, deviationBps: deviation }, now);
+        this.put(`twap:${q}`, { block, twapUsd: twap, spotUsd: spot.price, deviationBps: deviation, source }, now);
+        status({ deviationBps: deviation.toString(), twapUsd: twap.toString(), spotUsd: spot.price.toString() });
     }
 
     freshness(lastTx: number | null, lastFinishedPass: number | null, now = Date.now()) {

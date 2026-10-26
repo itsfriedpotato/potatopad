@@ -144,4 +144,6 @@ export interface RouteCandidate {
     deviationBps: bigint;
     pool?: Address;
     poolId?: Hex;
+    /** v4 only: the key's tick spacing (run B14: the automatic TWAP guard rebuilds the pool key from the candidate). */
+    tickSpacing?: number;
 }

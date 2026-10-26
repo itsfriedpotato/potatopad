@@ -125,7 +125,7 @@ export class StandardLiquidityMonitor implements LiquidityMonitor {
                 const price = usdFromSqrtPrice(sqrt, quoteIsToken0, ctx.quoteDecimals, uDec);
                 out.push({ id: c.poolId.toLowerCase(), kind: 'v4', venue: c.manager.toLowerCase() as Address, reader: bound.reader, quoteIsToken0, usdToken, tier: c.fee,
                     usd: depthUsd(sqrt, BigInt(raw) & ((1n << 128n) - 1n), quoteIsToken0, ctx.quoteDecimals, uDec, ctx.quoteUsd), measure: 'depth',
-                    price, priceSource: 'spot', deviationBps: deviationBps(price, ctx.quoteUsd), poolId: c.poolId.toLowerCase() as Hex });
+                    price, priceSource: 'spot', deviationBps: deviationBps(price, ctx.quoteUsd), poolId: c.poolId.toLowerCase() as Hex, tickSpacing: c.tickSpacing });
                 continue;
             }
             if (known.has(c.pool.toLowerCase())) continue;

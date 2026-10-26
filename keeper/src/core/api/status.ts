@@ -72,6 +72,8 @@ export const STATUS_SQL = {
   sends: "SELECT wallet,attempts,proved FROM tx_journal_wallet_stats ORDER BY wallet",
   /** The v4 backfill rows by key range (a LIKE prefix would scan keeper_runtime, which holds a row per P9 receipt). */
   v4Pools: "SELECT value FROM keeper_runtime WHERE key>='p9:v4-pools:' AND key<'p9:v4-pools;' ORDER BY key",
+  /** Run B14 item 1: every quote's TWAP guard state (`p9:twap-guard:<quote>`), by key range as above. */
+  twapGuard: "SELECT value FROM keeper_runtime WHERE key>='p9:twap-guard:' AND key<'p9:twap-guard;' ORDER BY key",
 } as const;
 
 /**
@@ -150,6 +152,10 @@ export function status(store: Store, required = ["keeper-crank", "keeper-api"], 
     // Run B12 item 1: each v4 PoolManager's hookless-pool stream (`p9:v4-pools:<manager>`): fromBlock, cursor, head,
     // remainingBlocks, caughtUp, chunkSpan, chunksRead, passesLeft, pools, at. Empty until the monitor's first pass.
     v4Pools: store.db.all<{ value: string }>(STATUS_SQL.v4Pools).map(r => JSON.parse(r.value) as Record<string, unknown>),
+    // Run B14 item 1: each monitored quote's TWAP guard (`p9:twap-guard:<quote>`): routePools, needsGuard, source (manual
+    // pin, auto, or null), venue, choice (the automatic choice: pool, dollars, why, chosenAt, v4Only), autoReason, band,
+    // missing (the reason while p9:twap-guard-missing holds), deviationBps, at. Empty until the monitor's first pass.
+    twapGuard: store.db.all<{ value: string }>(STATUS_SQL.twapGuard).map(r => JSON.parse(r.value) as Record<string, unknown>),
     sends, successRate10m: recent.total ? recent.proved / recent.total : null,
     resolved10m: recent.total, lastSuccessfulSendAt: last,
     // G-1: critical first, capped; `alertsFiring` is the full count.

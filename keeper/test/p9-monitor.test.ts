@@ -275,8 +275,9 @@ const isqrt = (n: bigint) => { if (n < 2n) return n; let x = n, y = (x + 1n) / 2
 const sqrtFor = (num: bigint, den: bigint) => isqrt(num * (1n << 192n) / den);
 test('AF-29: twapGuard config: the band is required (no default) once a venue is watched; strict shapes', () => {
     const USDC = a(0x36), Q = a(5);
-    assert.equal(parseTwapGuard(undefined), undefined);
-    assert.equal(parseTwapGuard({ band: { warnBps: 100, criticalBps: 300 } }), undefined, 'a band with nothing watched is valid and inert');
+    // Run B14 item 1: an absent key is the defaults (no band, no pin, the 30,000-dollar bar); a band with no pin is kept for the automatic choice.
+    assert.deepEqual(parseTwapGuard(undefined), { venues: {}, autoMinUsd: 30_000 });
+    assert.deepEqual(parseTwapGuard({ band: { warnBps: 100, criticalBps: 300 } }), { band: { warnBps: 100, criticalBps: 300 }, venues: {}, autoMinUsd: 30_000 }, 'a band with nothing pinned is valid and kept');
     assert.throws(() => parseTwapGuard({ venues: { [Q]: { kind: 'v3', pool: a(70) } } }), /twapGuard\.band is required .*no default/);
     const ok = parseTwapGuard({ band: { warnBps: 100, criticalBps: 300 }, venues: { [Q]: { kind: 'v3', pool: a(70) } } })!;
     assert.deepEqual(ok.band, { warnBps: 100, criticalBps: 300 });
@@ -292,7 +293,7 @@ test('AF-29: twapGuard config: the band is required (no default) once a venue is
     const f = fixture();
     const config = { identityClaims: a(20), deploymentBlock: '10', identityLargeRaw: { [a(5)]: '100' }, routerPendingRaw: { [a(5)]: '50' }, maxTxAgeMs: 1000, maxPassAgeMs: 2000, identityPollMs: 10000, identityHeadLookbackBlocks: '10', readers: { [a(60)]: { mode: 'v3' } }, priceFactories: [] };
     assert.throws(() => createP9MonitorRuntime(f.module, { ...config, twapGuard: { venues: { [Q]: { kind: 'v3', pool: a(70) } } } }), /band is required/);
-    assert.equal(createP9MonitorRuntime(f.module, { ...config, twapGuard: { band: { warnBps: 50, criticalBps: 150 }, venues: { [Q]: { kind: 'v3', pool: a(70) } } } }).monitor.policy.twapGuard!.band.criticalBps, 150);
+    assert.equal(createP9MonitorRuntime(f.module, { ...config, twapGuard: { band: { warnBps: 50, criticalBps: 150 }, venues: { [Q]: { kind: 'v3', pool: a(70) } } } }).monitor.policy.twapGuard!.band!.criticalBps, 150);
     f.store.close();
 });
 

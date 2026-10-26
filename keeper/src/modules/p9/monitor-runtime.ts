@@ -55,7 +55,8 @@ export function createP9MonitorRuntime(module: P9Module, input: unknown) {
     const checkBlocks = p.routeCheckBlocks === undefined ? ROUTE_CHECK_BLOCKS : p.routeCheckBlocks;
     if (typeof checkBlocks !== 'number') throw Error('routeCheckBlocks must be a whole number of blocks from 1 to 1000000');
     routeCheckBlocks(checkBlocks);
-    // AF-29: a monitor file that watches a quote's TWAP against a second venue must set the band (no default).
+    // AF-29: a monitor file that pins a quote's second venue must set the band (no default). Run B14 item 1: without a
+    // pin the key may be absent; the guard then chooses its own venue per one-pool quote (`autoMinUsd`, default 30000).
     const twapGuard = parseTwapGuard(p.twapGuard);
     const readers: Record<string, LiquidityBinding> = {};
     for (const [key, value] of Object.entries(object(p.readers))) {

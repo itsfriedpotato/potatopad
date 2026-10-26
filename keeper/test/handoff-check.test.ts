@@ -14,7 +14,9 @@ const P9_YAML = `mode: MONITOR\nsend: false\nparams:\n${["portal", "executor", "
   .map((k, i) => `  ${k}: "${a(0x100 + i)}"\n`).join("")}  deploymentBlock: "10"\n  floorRaw:\n    "${a(5)}": "1"\n`;
 const P8_YAML = `mode: OFF\nsend: false\nparams:\n  portal: "${a(0x200)}"\n  fromBlock: 1\n`;
 const MONITOR = {identityClaims: a(20), deploymentBlock: "10", identityLargeRaw: {[a(5)]: "100"}, routerPendingRaw: {[a(5)]: "50"},
-  maxTxAgeMs: 1000, maxPassAgeMs: 2000, identityPollMs: 10000, identityHeadLookbackBlocks: "10", readers: {[a(60)]: {mode: "v3"}}, priceFactories: [{factory: a(80), kind: "v3", tiers: [3000]}]};
+  maxTxAgeMs: 1000, maxPassAgeMs: 2000, identityPollMs: 10000, identityHeadLookbackBlocks: "10", readers: {[a(60)]: {mode: "v3"}}, priceFactories: [{factory: a(80), kind: "v3", tiers: [3000]}],
+  // Run B14 item 1: --post-deploy requires the TWAP guard band once Portal 9 is on (a deploy-day measurement, AF-29).
+  twapGuard: {band: {warnBps: 200, criticalBps: 500}}};
 /** A SEND=0 host on which every one of disclosure D-1's five conditions holds (AF-24). */
 function d1Host(dir: string, write = true) {
   const operations = join(dir, "operations.json"), token = join(dir, "api-token"), hook = join(dir, "webhook.json");
