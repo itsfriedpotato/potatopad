@@ -888,10 +888,12 @@ test('B13 item 3: the holder census reads every launch in batches of 100 tokens 
 });
 
 test('B13 item 3: the holder process runs the batched census every tick, at the widest span the endpoints take, and records it for /status', () => {
-    const holder = readFileSync(join(root, 'src', 'processes', 'holder.ts'), 'utf8');
-    assert.match(holder, /const span = Math\.min\(LOGS_RANGE_CEILING, Math\.max\(policy\.scanSpan, rpc\.logsRangeMax\(\)\)\);/);
-    assert.match(holder, /await p8\.reader\.censusHolders\(launches, block, \{ span, budget: P8_HOLDER_PAGES_PER_TICK \}\)/);
-    assert.match(holder, /setRuntime\(store, 'holders:p8'/);
-    assert.doesNotMatch(holder, /followHolders\(launch/);
+    // Run B14 item 2: the tick body lives in src/modules/holders/p8.ts (holderP8Tick), called by the holder's loop.
+    const holder = readFileSync(join(root, 'src', 'processes', 'holder.ts'), 'utf8'), tick = readFileSync(join(root, 'src', 'modules', 'holders', 'p8.ts'), 'utf8');
+    assert.match(holder, /loop\('holder-p8', async \(\) => \{\s*await holderP8Tick\(\{ p8, store, rpc, policy, mode: p8Mode, gate: \(\) => moduleGate\('p8'\), lanes, deferred, nextIndex: \(\) => p8Index\+\+ \}\);/);
+    assert.match(tick, /const span = Math\.min\(LOGS_RANGE_CEILING, Math\.max\(policy\.scanSpan, rpc\.logsRangeMax\(\)\)\);/);
+    assert.match(tick, /await p8\.reader\.censusHolders\(launches, block, \{ span, budget: P8_HOLDER_PAGES_PER_TICK \}\)/);
+    assert.match(tick, /setRuntime\(store, 'holders:p8'/);
+    assert.doesNotMatch(holder + tick, /followHolders\(launch/);
     assert.equal(P8_HOLDER_PAGES_PER_TICK, 8);
 });

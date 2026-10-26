@@ -29,6 +29,11 @@ import { GUARD_SWITCH_FACTOR, TWAP_AUTO_MIN_USD, autoVenueOf, chooseGuardVenue, 
 import type { AutoGuardState } from '../src/modules/p9/monitor-twap-guard.ts';
 import { event } from '../src/modules/p9/abi.ts';
 import { checkHandoff } from '../scripts/handoff-check.ts';
+import { HOLDER_P8_VALUES, holderPolicy } from '../src/modules/holders/runtime.ts';
+import { HOLDER_P8_CENSUS_REASON, holderGateReason, holderModuleGate } from '../src/modules/holders/control.ts';
+import { holderP8Tick } from '../src/modules/holders/p8.ts';
+import type { Launch as P8Launch } from '../src/modules/p8/store.ts';
+import type { Action, SubmitResult } from '../src/core/sender/index.ts';
 
 const a = (n: number) => ('0x' + n.toString(16).padStart(40, '0')) as Address;
 const H = ('0x' + '11'.repeat(32)) as Hex, E18 = 10n ** 18n;
@@ -430,4 +435,130 @@ test('B14 item 1: the monitor-file example pins nothing and keeps the band; the 
     assert.match(handoff, /\| `p9:twap-guard-missing:<quote>` \| warn \| .*Run B14 item 1/);
     assert.match(examples, /`twapGuard\.autoMinUsd`/);
     assert.match(examples, /`twapGuard\.venues`.*(pin|pins)/);
+});
+
+// ---------------------------------------------------------------- item 2: census-only Portal 8 holders
+
+test('B14 item 2: holderFile p8 is true (census and pushes), false or "census" (census only); anything else is refused by name', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'gk-b14-holders-'));
+    try {
+        const file = (p8: unknown) => { const f = join(dir, 'holders.json'); writeFileSync(f, JSON.stringify({ p6p7FromBlock: {}, p9: true, ...(p8 === undefined ? {} : { p8 }), intervalMs: 1000, scanSpan: 1000 })); return f; };
+        assert.deepEqual([holderPolicy(file('census')).p8, holderPolicy(file('census')).p8Push], [true, false]);
+        assert.deepEqual([holderPolicy(file(true)).p8, holderPolicy(file(true)).p8Push], [true, true]);
+        assert.deepEqual([holderPolicy(file(false)).p8, holderPolicy(file(false)).p8Push], [false, false]);
+        assert.deepEqual([holderPolicy(file(undefined)).p8, holderPolicy(file(undefined)).p8Push], [false, false]);
+        assert.equal(HOLDER_P8_VALUES, 'true, false or "census"');
+        for (const bad of ['Census', 'push', 'true', 1, null, {}]) assert.throws(() => holderPolicy(file(bad)), /^Error: invalid holder p8 flag: holderFile p8 must be true, false or "census"$/, JSON.stringify(bad));
+        // A policy of census mode alone (no P6/P7 start, no P9) is a configured module.
+        writeFileSync(join(dir, 'holders.json'), JSON.stringify({ p6p7FromBlock: {}, p9: false, p8: 'census', intervalMs: 1000, scanSpan: 1000 }));
+        assert.equal(holderPolicy(join(dir, 'holders.json')).p8, true);
+        // The shipped example is census mode.
+        const example = holderPolicy(join(fileURLToPath(new URL('..', import.meta.url)), 'deploy', 'holders.json.example'));
+        assert.deepEqual([example.p8, example.p8Push], [true, false]);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('B14 item 2: the holder module gate: census mode with holders, p8 and p9 all true never opens p8 (and says why); p8: true opens it; P9 holder pushes are unaffected', () => {
+    const allOn = { allowed: () => true, closedReason: () => null };
+    const census = { p9: true, p8Push: false }, push = { p9: true, p8Push: true };
+    assert.deepEqual([holderModuleGate(allOn, census, () => true, 'p8'), holderModuleGate(allOn, census, () => true, 'p9'), holderModuleGate(allOn, census, () => true, 'holders')], [false, true, true]);
+    assert.deepEqual([holderModuleGate(allOn, push, () => true, 'p8'), holderModuleGate(allOn, push, () => false, 'p8'), holderModuleGate(allOn, push, () => true, 'p9')], [true, false, true]);
+    assert.equal(holderModuleGate({ allowed: m => m !== 'p8' }, push, () => true, 'p8'), false, 'send.json p8 false');
+    assert.equal(holderModuleGate({ allowed: m => m !== 'holders' }, push, () => true, 'p8'), false, 'send.json holders false');
+    assert.equal(holderModuleGate(allOn, { p9: false, p8Push: true }, () => true, 'p9'), false);
+    assert.equal(holderGateReason(allOn, true, () => true, 'p8', true), HOLDER_P8_CENSUS_REASON);
+    assert.match(holderGateReason(allOn, true, () => false, 'p8', false), /P8 live gate is closed/);
+    assert.match(holderGateReason(allOn, true, () => undefined, 'p8'), /policy\.p8 is false/, 'the old four-argument call is unchanged');
+});
+
+test('B14 item 2: the holder P8 tick in census mode runs the census and records it (mode census) and never plans or submits a push, whatever send.json says; in push mode it plans and submits; the rotation and the underfunded deferral as before', async () => {
+    const store = Store.open(':memory:');
+    try {
+        const launch = (i: number) => ({ token: a(0x10000 + i), creator: a(2), hook: a(3), escrow: a(4), locker: a(5), positionId: String(i), tickStart: 0, tickBond: 200, tokenIsToken0: true, quote: USDC, payout: USDC, quoteDecimals: 6, poolId: H, burn: a(7), liquidity: a(8), lock: a(9) } as P8Launch);
+        const launches = [launch(0), launch(1)], censusCalls: unknown[] = [], plans: string[] = [], submits: string[] = [];
+        const census = { head: 100, span: 10_000, maxEmitters: 100, budget: 8, requests: 1, pages: 1, launches: 2, caughtUp: 2, behind: 0, minCursor: 100, behindBlocks: 0, reset: [], estimatedTicksLeft: 0 };
+        const action = (token: string): Action => ({ module: 'p8', kind: 'claimDividendsFor', to: a(4), data: '0x', targets: [`p8:${token}`], proof: [] });
+        const p8 = { db: { launches: () => launches }, reader: { async censusHolders(ls: readonly P8Launch[], head: number, o: unknown) { censusCalls.push([ls.length, head, o]); return census; } },
+            async plan(l: P8Launch) { plans.push(l.token); return { actions: [action(l.token)] }; } };
+        let refuse: SubmitResult | null = null;
+        const lane = { wallet: a(0x300), halted: undefined, hasPending: () => false, async submit(x: Action) { submits.push(x.targets[0]!); return refuse ?? { status: 'submitted', actionId: 'a', id: 1, hash: '0x', nonce: 0, send: 'sent' } as unknown as SubmitResult; } };
+        const rpc = { async blockNumber() { return 100; }, logsRangeMax: () => 10_000 }, deferred = new Map<string, number>();
+        let index = 0, now = 1000;
+        const tick = (mode: 'census' | 'push', gate = true) => holderP8Tick({ p8, store, rpc, policy: { intervalMs: 1000, scanSpan: 1000 }, mode, gate: () => gate, lanes: [lane], deferred, nextIndex: () => index++, now: () => now });
+        // Census mode, every switch open: the census runs, nothing is planned.
+        let r = await tick('census');
+        assert.deepEqual([r.census?.caughtUp, r.planned, r.submitted, plans, submits], [2, null, null, [], []]);
+        assert.deepEqual(censusCalls, [[2, 100, { span: 10_000, budget: 8 }]], 'the widest span the endpoints take, the 8-window budget');
+        assert.deepEqual(getRuntime<{ mode: string; caughtUp: number; intervalMs: number; at: number }>(store, 'holders:p8'), { ...census, mode: 'census', intervalMs: 1000, at: 1000 });
+        assert.equal((status(store, [], 2000) as unknown as { p8Holders: { mode: string } }).p8Holders.mode, 'census');
+        await tick('census'); await tick('census');
+        assert.deepEqual([plans, submits, index], [[], [], 0], 'the rotation does not move either');
+        // Push mode with the gate open: one launch's plan in rotation, submitted; the gate closed: census only.
+        r = await tick('push');
+        assert.deepEqual([r.planned, r.submitted?.status, plans, submits], [launches[0]!.token, 'submitted', [launches[0]!.token], [`p8:${launches[0]!.token}`]]);
+        assert.equal(getRuntime<{ mode: string }>(store, 'holders:p8')!.mode, 'push');
+        r = await tick('push', false);
+        assert.deepEqual([r.planned, plans.length], [null, 1]);
+        r = await tick('push');
+        assert.equal(r.planned, launches[1]!.token, 'the rotation');
+        // Underfunded: the wallet is deferred 30 s and nothing more is tried on it.
+        refuse = { status: 'refused', reason: 'underfunded', detail: 'x' } as SubmitResult;
+        r = await tick('push');
+        assert.deepEqual([r.submitted?.status, deferred.get(lane.wallet)], ['refused', now + 30000]);
+        r = await tick('push');
+        assert.deepEqual([r.planned, r.census?.launches], [null, 2], 'deferred: the census still ran, no lane for the plan');
+        // No launch yet: nothing at all.
+        launches.length = 0;
+        assert.deepEqual(await tick('push'), { census: null, planned: null, submitted: null });
+    } finally { store.close(); }
+});
+
+test('B14 item 2: the holder process starts the P8 runtime for census mode with p8.yaml present (any mode), requires the module enabled only for pushes, and routes the gate and its reason through census mode', () => {
+    const holder = readFileSync(join(fileURLToPath(new URL('..', import.meta.url)), 'src', 'processes', 'holder.ts'), 'utf8');
+    assert.match(holder, /if \(policy\.p8 && !cfg\.modules\.p8\) throw Error\("holder P8 requires p8\.yaml \(params\.portal and params\.fromBlock; mode OFF is enough for the census\)"\);/);
+    assert.match(holder, /if \(policy\.p8Push && cfg\.modules\.p8!\.mode === "OFF"\) throw Error\("holder P8 requires enabled p8 module"\);/);
+    assert.match(holder, /const p8Mode = policy\.p8Push \? "push" : "census";/);
+    assert.match(holder, /const moduleGate = \(module: string\) => holderModuleGate\(control, policy, \(\) => !!p8 && p8LiveGate\(p8\.config\), module\);/);
+    assert.match(holder, /holderGateReason\(control, policy\.p9, \(\) => p8 \? p8LiveGate\(p8\.config\) : undefined, module, !!p8 && !policy\.p8Push\)/);
+    assert.doesNotMatch(holder, /p8\.plan\(/, 'the process plans nothing itself: the tick does, in push mode only');
+});
+
+test('B14 item 2: handoff-check validates holderFile through holderPolicy (HolderPolicyError by name, no path); census mode is accepted', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'gk-b14-holderfile-'));
+    try {
+        const operations = join(dir, 'operations.json'), modules = join(dir, 'modules'), monitor = join(dir, 'p9-monitor.json'), holders = join(dir, 'holders.json');
+        writeFileSync(join(dir, 'api-token'), 'a'.repeat(32));
+        writeFileSync(join(dir, 'send.json'), JSON.stringify({ send: false, modules: { p6p7: false, p9: false, ops: false } }));
+        writeFileSync(join(dir, 'webhook.json'), JSON.stringify({ kind: 'telegram', url: 'https://api.telegram.org/bot1:SECRET/sendMessage', chatId: '-100123' }));
+        writeFileSync(monitor, JSON.stringify({ identityClaims: a(20), deploymentBlock: '10', identityLargeRaw: { [a(5)]: '100' }, routerPendingRaw: { [a(5)]: '50' }, maxTxAgeMs: 1000, maxPassAgeMs: 2000, identityPollMs: 10000, identityHeadLookbackBlocks: '10',
+            readers: { [a(60)]: { mode: 'v3' } }, priceFactories: [{ factory: a(80), kind: 'v3', tiers: [3000] }], twapGuard: { band: { warnBps: 200, criticalBps: 500 } } }));
+        writeFileSync(operations, JSON.stringify({ apiTokenFile: join(dir, 'api-token'), port: 8787, wallets: [{ address: a(0x300), role: 'crank', gasFloorWei: '0' }], sendControlFile: join(dir, 'send.json'), webhookFile: join(dir, 'webhook.json'), p9MonitorFile: monitor, holderFile: holders }));
+        mkdirSync(modules);
+        writeFileSync(join(modules, 'p6p7.yaml'), 'mode: MONITOR\nsend: false\nparams: {}\n');
+        writeFileSync(join(modules, 'p9.yaml'), `mode: MONITOR\nsend: false\nparams:\n${['portal', 'executor', 'router', 'creatorRegistry', 'desk', 'lineControl', 'quoteRegistry'].map((k, i) => `  ${k}: "${a(0x100 + i)}"\n`).join('')}  deploymentBlock: "10"\n  floorRaw:\n    "${a(5)}": "1"\n`);
+        writeFileSync(join(modules, 'p8.yaml'), `mode: OFF\nsend: false\nparams:\n  portal: "${a(0x200)}"\n  fromBlock: 1\n`);
+        const env: NodeJS.ProcessEnv = { KEEPER_CHAIN_ID: '5042', KEEPER_DB_PATH: join(dir, 'state.sqlite'), KEEPER_SEND: '0', KEEPER_RPC_URLS: 'https://rpc.mainnet.arc.io', KEEPER_MODULES_DIR: modules, KEEPER_OPERATIONS_FILE: operations };
+        const policy = (p8: unknown) => writeFileSync(holders, JSON.stringify({ p6p7FromBlock: {}, p9: false, p8, intervalMs: 1000, scanSpan: 1000 }));
+        policy('census');
+        assert.equal(checkHandoff(env).send, false);
+        assert.equal(checkHandoff(env, 'post-deploy').mode, 'post-deploy');
+        policy(true);
+        assert.equal(checkHandoff(env).send, false);
+        policy('push');
+        assert.throws(() => checkHandoff(env), (e: Error) => e.name === 'HolderPolicyError' && e.message === 'operations.json holderFile: invalid holder p8 flag: holderFile p8 must be true, false or "census"');
+        writeFileSync(holders, '{');
+        assert.throws(() => checkHandoff(env), (e: Error) => e.name === 'HolderPolicyError' && e.message === 'operations.json holderFile: not valid JSON');
+        writeFileSync(holders, JSON.stringify({ p6p7FromBlock: {}, p9: false, intervalMs: 1000, scanSpan: 1000 }));
+        assert.throws(() => checkHandoff(env, 'post-deploy'), /HolderPolicyError: operations.json holderFile: no holder modules configured/);
+        policy('push');
+        const r = spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/handoff-check.ts', import.meta.url))], { env: { PATH: process.env.PATH, ...env }, encoding: 'utf8' });
+        assert.equal(r.status, 1);
+        assert.match(r.stderr, /^handoff check failed: HolderPolicyError: operations.json holderFile: invalid holder p8 flag: holderFile p8 must be true, false or "census"; inspect host config locally\n$/);
+        assert.ok(!r.stderr.includes(dir));
+        // The docs name the mode.
+        const root = fileURLToPath(new URL('..', import.meta.url));
+        assert.match(readFileSync(join(root, 'deploy', 'EXAMPLES.md'), 'utf8'), /`"census"` \(the example's value\)/);
+        assert.match(readFileSync(join(root, 'docs', 'CUTOVER_RUNBOOK.md'), 'utf8'), /`holderFile` `p8: "census"`/);
+        assert.match(readFileSync(join(root, 'HANDOFF.md'), 'utf8'), /Run B14 item 2 \(2026-10-26\):\*\* until then `holderFile` carries `p8: "census"`/);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
 });

@@ -70,14 +70,25 @@ what the GK still has in flight (rollback, §D).
      alone, C2) until the GK's holder path can find every Portal 8 holder and is proved. Run B13 item 3 gives the
      holder process a batched, bounded census (`P8Reader.censusHolders`: 100 tokens per `eth_getLogs`, windows of the
      widest span the endpoints take, 8 windows a tick; `/status` `p8Holders`); before it, one launch's one page a
-     tick could not converge at Portal 8's launch rate. **Proof before switching `holderFile` `p8: true` on with
-     `send.json` `modules.holders: true`:** (1) `p8Holders.behind` is 0 and `caughtUp` equals `launches` for a full
-     day while launches keep being found (`estimatedTicksLeft` 0, no `reset` in that day); (2) a 24 h window of the
-     old keeper's `claimDividendsFor` recipients (its sends over that window, `cutover-compare.ts shadow`) is within
-     the GK's `holders` rows for those tokens (every recipient the old keeper paid is a holder the GK knows);
-     (3) one P8 pass of the holder planner at `modules.holders: false` planned pushes (the plans are logged, nothing
-     sent). Until then run with no P8 entry in `holderFile`, or `p8: true` with `modules.holders: false` (the census
-     runs, nothing pushes). Stopping the old keeper's dividend pushes before that proof leaves Portal 8 holders unpaid.
+     tick could not converge at Portal 8's launch rate. **Run B14 item 2 (2026-10-26): the census runs in census
+     mode, `holderFile` `p8: "census"`** (the holder census runs and `/status` `p8Holders` reports it with
+     `mode: "census"`; no Portal 8 dividend push is ever planned or sent, whatever `send.json` says), so it runs and is
+     proved on this host while the Portal 9 holder pushes are on (`modules.holders: true`), which `p8: true` with
+     `modules.holders: false` could not. **Proof before switching `holderFile` to `p8: true`** (census and pushes,
+     gated by `send.json` `holders` and `p8` and the P8 live gate): (1) `p8Holders.behind` is 0 and `caughtUp` equals
+     `launches` for a full day while launches keep being found (`estimatedTicksLeft` 0, no `reset` in that day);
+     (2) a 24 h window of the old keeper's `claimDividendsFor` recipients (its sends over that window,
+     `cutover-compare.ts shadow`) is within the GK's `holders` rows for those tokens (every recipient the old keeper
+     paid is a holder the GK knows); ~~(3) one P8 pass of the holder planner at `modules.holders: false` planned
+     pushes (the plans are logged, nothing sent)~~ (3) run B14: census mode plans nothing, so the planner's first
+     proof is its first pushes: switch to `p8: true` at a quiet hour, watch `/status` `sends[]` and the
+     `silent-noop:p8:*`, `reverted:p8:*`, `module-gated:*` and `p8:*` alerts for the first rotation, then stop the old
+     keeper's `claimDividendsFor` schedule (C2); a short overlap costs paid no-ops (criterion C.2 counts them), the
+     gap the other way leaves pending dividends claimable later, not lost. ~~Until then run with no P8 entry in
+     `holderFile`, or `p8: true` with `modules.holders: false` (the census runs, nothing pushes).~~ Until then run
+     with `p8: "census"` (or no P8 entry); `p8: true` with `modules.holders: false` still only runs the census, but
+     on this host `modules.holders` is true for Portal 9. Stopping the old keeper's dividend pushes before that proof
+     leaves Portal 8 holders unpaid.
    - **H11, Portal 7 conversion.** The GK's P6/P7 duties are `collect()` on the locker, `distribute()` and
      `claim(creator)` on the splitter. If the old keeper converts through another call (for example a keeper
      forwarder), those transactions show as `unclassified` in the shadow, and taking them over is a code change.
@@ -231,8 +242,9 @@ transaction it already broadcast.
    **Run B13 (2026-10-26): except its Portal 8 dividend pushes** (§0 item 5): what stops here is its cranking
    (Portals 6/7/8 cranks, treasury and creator claims); its `claimDividendsFor` schedule for Portal 8 keeps running
    (a scheduled run or a service kept for that alone, named in C2) until the GK's holder census is proved. The GK
-   never pushes Portal 8 dividends while `holderFile` has no P8 entry or `modules.holders` is false, so the two do
-   not overlap in work (criterion C.2 is unaffected).
+   never pushes Portal 8 dividends while `holderFile` has no P8 entry, has `p8: "census"` (run B14: the census only,
+   whatever `send.json` says) or `modules.holders` is false, so the two do not overlap in work (criterion C.2 is
+   unaffected).
 2. **Confirm no in-flight transactions from its wallets.** On Potato's machine, for each old wallet, on two
    independent endpoints:
    ```sh

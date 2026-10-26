@@ -17,6 +17,8 @@ const MONITOR = {identityClaims: a(20), deploymentBlock: "10", identityLargeRaw:
   maxTxAgeMs: 1000, maxPassAgeMs: 2000, identityPollMs: 10000, identityHeadLookbackBlocks: "10", readers: {[a(60)]: {mode: "v3"}}, priceFactories: [{factory: a(80), kind: "v3", tiers: [3000]}],
   // Run B14 item 1: --post-deploy requires the TWAP guard band once Portal 9 is on (a deploy-day measurement, AF-29).
   twapGuard: {band: {warnBps: 200, criticalBps: 500}}};
+/** Run B14 item 2: handoff-check validates holderFile through holderPolicy, so the fixtures write a valid one (census only). */
+const HOLDERS = JSON.stringify({p6p7FromBlock: {}, p9: false, p8: "census", intervalMs: 1000, scanSpan: 1000});
 /** A SEND=0 host on which every one of disclosure D-1's five conditions holds (AF-24). */
 function d1Host(dir: string, write = true) {
   const operations = join(dir, "operations.json"), token = join(dir, "api-token"), hook = join(dir, "webhook.json");
@@ -55,7 +57,7 @@ test("offline handoff validates a SEND=0 host without reading keys or calling RP
     assert.throws(() => checkHandoff(env), /SendControlFileError: invalid send control file: .*modules may name only p6p7, p8, p9, ops, holders/);
     writeFileSync(control, JSON.stringify({send: false, modules: {p6p7: false}}));
     // Run B8 item 1: the holder environment is checked only when operations.json sets holderFile (as the service).
-    writeFileSync(join(dir, "holders.json"), "{}");
+    writeFileSync(join(dir, "holders.json"), HOLDERS);
     writeFileSync(env.KEEPER_OPERATIONS_FILE!, JSON.stringify({...d1Host(dir, false).ops, holderFile: join(dir, "holders.json")}));
     assert.throws(() => checkHandoff({...env, KEEPER_HOLDER_KEYSTORES: join(dir, "holder-key")}),
       /HolderEnvironmentError: Holder keystores require KEEPER_HOLDER_PASSWORD_FILE/);
@@ -283,7 +285,7 @@ test("Run B8 item 1: the holder environment is checked only when holderFile is s
   try {
     const {env, operations, ops, control, modules} = d1Host(dir);
     const key = join(dir, "crank.json"), pass = join(dir, "password"), holders = join(dir, "holders.json");
-    writeFileSync(key, "{}"); writeFileSync(pass, "synthetic-password"); writeFileSync(holders, "{}");
+    writeFileSync(key, "{}"); writeFileSync(pass, "synthetic-password"); writeFileSync(holders, HOLDERS);
     writeFileSync(control, JSON.stringify({send: true, modules: {p6p7: true, p9: false, ops: false}}));
     writeFileSync(join(modules, "p6p7.yaml"), "mode: CRANK\nsend: true\nparams: {}\n");
     // A sending host with no holder keystores at all.

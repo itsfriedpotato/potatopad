@@ -11,6 +11,7 @@ import { createP9Runtime } from "../src/modules/p9/runtime.ts";
 import { createP9MonitorRuntime } from "../src/modules/p9/monitor-runtime.ts";
 import { parseTwapGuard } from "../src/modules/p9/monitor-twap-guard.ts";
 import { p8Config } from "../src/modules/p8/config.ts";
+import { holderPolicy } from "../src/modules/holders/runtime.ts";
 import { checkCrankModules } from "../src/processes/crank-modules.ts";
 import type { KeeperConfig } from "../src/core/config/index.ts";
 import type { OperationsConfig } from "../src/core/supervisor/config.ts";
@@ -47,6 +48,8 @@ module's send: true, a send.json switch that is true); send.json must still be w
 (TwapGuardBandError, run B14) when the P9 module is on and p9MonitorFile sets no twapGuard.band: the automatic TWAP
 guard (AF-29) chooses a second venue for every one-pool quote but compares nothing until the band is set from the
 deploy measurements.
+When operations.json sets holderFile, the holder policy is validated as the holder parses it (run B14: p8 is true,
+false or "census"; HolderPolicyError otherwise).
 It does NOT test what UID 1000 can read (the bootstrap-mode log does; HANDOFF step 0).
 The full mode refuses KEEPER_SEND=1 and any send switch that is true, by design. It ignores
 KEEPER_BOOTSTRAP, so it also runs from a bootstrap-mode shell.
@@ -64,7 +67,8 @@ Exit codes:
      "p9-module-on":"deferred until deploy",…}; with --post-deploy "send" as set, "mode":"post-deploy" and every "d1"
      condition "ok"
   1  "handoff check failed: <RefusalName>: <reason>; inspect host config locally" on stderr. Every refusal
-     is named (SendNotOffError, HostFileError, ApiTokenTooShortError, SendControlFileError, TwapGuardBandError, ...) and its
+     is named (SendNotOffError, HostFileError, ApiTokenTooShortError, SendControlFileError, TwapGuardBandError,
+     HolderPolicyError, ...) and its
      reason names the setting to fix, never a path, URL or secret. Any argument but --pre-deploy or
      --post-deploy (or --help) is a UsageError, exit 1.
 `;
@@ -149,6 +153,8 @@ export const ApiTokenTooShortError = refusal("ApiTokenTooShortError");
 export const SendControlFileError = refusal("SendControlFileError");
 /** operations.json ledgerFile is not valid JSON or not a valid ledger policy. */
 export const LedgerPolicyError = refusal("LedgerPolicyError");
+/** Run B14 item 2: operations.json holderFile is not valid JSON or not a valid holder policy (`holderPolicy`: p8 is true, false or "census", ...). */
+export const HolderPolicyError = refusal("HolderPolicyError");
 /** loadConfig's problems (KEEPER_* variables, module files), each with any URL or path reduced. */
 export const KeeperConfigError = refusal("KeeperConfigError");
 /**
@@ -289,6 +295,12 @@ export function checkHandoff(input: NodeJS.ProcessEnv, mode: HandoffMode = "full
     ...(cfg.sender?.keystores ?? []).map((p, i) => [p, `KEEPER_KEYSTORES[${i}]`]),
     ...(holderEnv.KEEPER_KEYSTORES ?? "").split(/[,\n]/).filter(Boolean).map((p, i) => [p, `KEEPER_HOLDER_KEYSTORES[${i}]`])] as const) {
     if (path) regularFile(path, label);
+  }
+  // Run B14 item 2: the holder's policy file as the holder parses it (p8: true, false or "census"; the intervals, the
+  // P6/P7 starts); its validator's messages are fixed text, a parse error is named without quoting the file.
+  if (ops.holderFile) {
+    try { holderPolicy(ops.holderFile); }
+    catch (error) { throw new HolderPolicyError(`operations.json holderFile: ${error instanceof SyntaxError ? "not valid JSON" : error instanceof Error ? error.message : "invalid holder policy"}`); }
   }
   // AF-115 (d) (R3): the crank's own module checks, so a module file the crank refuses (v3.yaml without a ledgerFile,
   // p6p7.yaml with params) fails here too (after the files above are known to exist). Its messages name the module only.

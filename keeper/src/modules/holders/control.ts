@@ -8,13 +8,26 @@ export function holderGate(control: { allowed(module: string): boolean }, p9Enab
     return control.allowed('holders') && (module === 'holders' ? control.allowed('p6p7') : module === 'p9' && p9Enabled && control.allowed('p9'));
 }
 
+/**
+ * The holder process's module gate (src/processes/holder.ts): `p8` sends only when the policy owns the pushes
+ * (run B14 item 2: holderFile `p8: true`, never `"census"`), send.json's `holders` and `p8` are true and the P8 live
+ * gate is open; every other module as `holderGate`.
+ */
+export function holderModuleGate(control: { allowed(module: string): boolean }, policy: { p9: boolean; p8Push?: boolean | undefined }, p8Live: () => boolean, module: string): boolean {
+    if (module === 'p8') return policy.p8Push === true && control.allowed('holders') && control.allowed('p8') && p8Live();
+    return holderGate(control, policy.p9, module);
+}
+/** Run B14 item 2: the reason the holder's P8 gate is closed in census mode (holderFile `p8: "census"`). */
+export const HOLDER_P8_CENSUS_REASON = 'the holder policy runs Portal 8 in census mode (holderFile p8: "census"): the holder census runs and no dividend push is planned, whatever send.json says';
+
 /** RA-K-1: why `holderGate` (or the holder's P8 gate) is closed for `module`, for the `module-gated` alert. */
-export function holderGateReason(control: { closedReason(module: string): string | null }, p9Enabled: boolean, p8Live: () => boolean | undefined, module: string): string {
+export function holderGateReason(control: { closedReason(module: string): string | null }, p9Enabled: boolean, p8Live: () => boolean | undefined, module: string, p8Census = false): string {
     const own = control.closedReason('holders');
     if (own) return own;
     if (module === 'holders') return control.closedReason('p6p7') ?? 'the p6p7 gate is closed';
     if (module === 'p9') return p9Enabled ? control.closedReason('p9') ?? 'the p9 gate is closed' : 'the holder policy does not own P9 (policy.p9 is false)';
     if (module === 'p8') {
+        if (p8Census) return HOLDER_P8_CENSUS_REASON;
         const live = p8Live();
         return control.closedReason('p8') ?? (live === undefined ? 'the holder policy does not own P8 (policy.p8 is false)' : 'the P8 live gate is closed: p8.yaml mode or send no longer allows sending, failover is not allowed, or its params changed since start');
     }
