@@ -759,7 +759,9 @@ export class P9Monitor {
     }
     /**
      * The quote's route: its registered price pools, each measured (harmonic TWAP liquidity, or current L for a v4
-     * pool) against its floor (`p9:price-liquidity`) and the warning ratio (`p9:price-liquidity-warn`, item 1), and in
+     * pool) against its floor (`p9:price-liquidity`: run B12 item 2, B11 found #1: critical when no other route pool of
+     * the quote is still above its own floor, since the registry then refuses to price the quote and every launch on it
+     * stops; warn while another route pool still prices it) and the warning ratio (`p9:price-liquidity-warn`, item 1), and in
      * dollars (item 3: TVL for v3/CL, in-range notional for v4) against every verified candidate on every configured
      * venue (item 2). `p9:deeper-pool:<quote>:<pool>` holds for a candidate better in dollars than the weakest
      * registered pool; `p9:route-thin:<quote>` holds while the route has fewer than ROUTE_POOLS_TARGET pools and a
@@ -778,8 +780,18 @@ export class P9Monitor {
             const id = poolIdentity(pool), measured = await this.policy.liquidity.measure(pool, block);
             if (measured < 0n || measurements.has(id)) throw Error('invalid/duplicate liquidity measurement');
             measurements.set(id, measured);
-            conditions.push({ key: `p9:price-liquidity:${q}:${id}`, active: measured < pool.minLiquidity,
-                payload: { measured: measured.toString(), minimum: pool.minLiquidity.toString() } });
+        }
+        // Run B12 item 2 (B11 found #1): the floor alert's severity. The registry prices the quote from its route pools
+        // above their floors; with none left it refuses to price and every launch on the quote stops, so a pool below
+        // its floor is critical when no other route pool is still above its own floor, and warn while one still prices.
+        const aboveFloor = pools.filter(pool => measurements.get(poolIdentity(pool))! >= pool.minLiquidity).length;
+        for (const pool of pools) {
+            const id = poolIdentity(pool), measured = measurements.get(id)!;
+            const alone = aboveFloor === 0;
+            conditions.push({ key: `p9:price-liquidity:${q}:${id}`, active: measured < pool.minLiquidity, severity: alone ? 'critical' : 'warn',
+                payload: { measured: measured.toString(), minimum: pool.minLiquidity.toString(), routePools: pools.length, otherPoolsAboveFloor: aboveFloor,
+                    note: alone ? 'no route pool of this quote is above its floor: the registry refuses to price the quote and every launch on it stops pricing; open the runbook\'s "add or replace a price pool" procedure now (the Safe decides; the keeper never sends for it)'
+                        : 'this route pool is below the floor the registry prices from; another route pool still prices the quote: open the runbook\'s "add or replace a price pool" procedure (the Safe decides; the keeper never sends for it)' } });
             // Run B11 item 1 (A11 (a)): the warning before the floor, beside the floor alert (both hold below the floor).
             conditions.push({ key: `p9:price-liquidity-warn:${q}:${id}`, active: measured * 1_000_000n < pool.minLiquidity * warnPpm,
                 payload: { measured: measured.toString(), minimum: pool.minLiquidity.toString(), warnRatio, warnBelow: (pool.minLiquidity * warnPpm / 1_000_000n).toString(),

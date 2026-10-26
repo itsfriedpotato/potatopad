@@ -228,3 +228,52 @@ test('B12 item 1: the full backfill from 1,948,056 at the default budget: the pa
     assert.equal(passes(27_800_000n, 10_000n), 324);
     assert.equal(passes(1_948_056n, 1_000n), 1, 'a head at the origin itself is one chunk');
 });
+
+// Item 2 (B11 found #1): the floor alert's severity.
+const v3Pool = (over: Partial<PricePool> = {}): PricePool => ({ reader: V3_READER, currentPriceOnly: false, kind: H, pool: a(61), poolId: H, quoteIsToken0: true, usdDecimals: 6, twapWindow: 10, minLiquidity: 100n, ...over });
+test('B12 item 2: p9:price-liquidity is warn while another route pool still prices the quote, critical when none is above its floor; it de-escalates when a pool recovers', async () => {
+    const f = fixture(), p1 = v3Pool({ pool: a(61), minLiquidity: 100n }), p2 = v3Pool({ pool: a(62), poolId: ('0x' + '22'.repeat(32)) as Hex, minLiquidity: 200n });
+    const key = (p: PricePool) => `p9:price-liquidity:${QUOTE}:${poolIdentity(p)}`;
+    const measured: Record<string, bigint> = { [a(61)]: 50n, [a(62)]: 250n };
+    f.reader.call = async <T>() => [[p1, p2], 0] as T;
+    f.policy.liquidity.measure = async pool => measured[pool.pool]!;
+    // One of two below its floor: the other still prices the quote: warn.
+    await f.monitor.prices(QUOTE, 1_000n, 1);
+    assert.deepEqual([f.alert(key(p1))?.state, f.alert(key(p1))?.severity], ['firing', 'warn']);
+    assert.equal(f.alert(key(p2)), undefined, 'the pool above its floor has no floor alert');
+    let payload = JSON.parse(f.alert(key(p1))!.payload);
+    assert.deepEqual([payload.measured, payload.minimum, payload.routePools, payload.otherPoolsAboveFloor], ['50', '100', 2, 1]);
+    assert.match(payload.note, /another route pool still prices the quote/);
+    // Both below their floors: the registry cannot price the quote: both critical.
+    measured[a(62)] = 199n;
+    await f.monitor.prices(QUOTE, 1_001n, 2);
+    for (const p of [p1, p2]) {
+        assert.deepEqual([f.alert(key(p))?.state, f.alert(key(p))?.severity], ['firing', 'critical'], p.pool);
+        payload = JSON.parse(f.alert(key(p))!.payload);
+        assert.equal(payload.otherPoolsAboveFloor, 0);
+        assert.match(payload.note, /every launch on it stops pricing/);
+    }
+    // The second pool recovers: its alert resolves, the first de-escalates to warn.
+    measured[a(62)] = 200n;
+    await f.monitor.prices(QUOTE, 1_002n, 3);
+    assert.equal(f.alert(key(p2))?.state, 'resolved', 'exactly the floor is not below it');
+    assert.deepEqual([f.alert(key(p1))?.state, f.alert(key(p1))?.severity], ['firing', 'warn']);
+    // Both recover: both resolved.
+    measured[a(61)] = 100n;
+    await f.monitor.prices(QUOTE, 1_003n, 4);
+    assert.deepEqual([f.alert(key(p1))?.state, f.alert(key(p2))?.state], ['resolved', 'resolved']);
+    f.store.close();
+});
+test('B12 item 2: a single-pool route below its floor is critical (no other pool can price the quote); the warning beside it stays warn', async () => {
+    const f = fixture(), p1 = v3Pool({ minLiquidity: 100n }), id = poolIdentity(p1);
+    f.reader.call = async <T>() => [[p1], 0] as T;
+    f.policy.liquidity.measure = async () => 99n;
+    await f.monitor.prices(QUOTE, 1_000n, 1);
+    assert.deepEqual([f.alert(`p9:price-liquidity:${QUOTE}:${id}`)?.state, f.alert(`p9:price-liquidity:${QUOTE}:${id}`)?.severity], ['firing', 'critical']);
+    assert.deepEqual([f.alert(`p9:price-liquidity-warn:${QUOTE}:${id}`)?.state, f.alert(`p9:price-liquidity-warn:${QUOTE}:${id}`)?.severity], ['firing', 'warn'], 'B11 item 1\'s warning keeps its severity');
+    assert.equal(JSON.parse(f.alert(`p9:price-liquidity:${QUOTE}:${id}`)!.payload).otherPoolsAboveFloor, 0);
+    f.policy.liquidity.measure = async () => 100n;
+    await f.monitor.prices(QUOTE, 1_001n, 2);
+    assert.equal(f.alert(`p9:price-liquidity:${QUOTE}:${id}`)?.state, 'resolved');
+    f.store.close();
+});

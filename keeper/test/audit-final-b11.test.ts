@@ -60,10 +60,11 @@ test('B11 item 1: p9:price-liquidity-warn fires at 1.49x minLiquidity and not at
     measured = 150n;
     await f.monitor.prices(QUOTE, 12n, 3);
     assert.equal(f.alert(warn)?.state, 'resolved', 'exactly the ratio is not under it');
-    // Below the floor both hold: the warning never replaces the floor alert.
+    // Below the floor both hold: the warning never replaces the floor alert. Run B12 item 2: this is the quote's only
+    // route pool, so the floor alert is critical (no other pool prices the quote); the warning stays warn.
     measured = 99n;
     await f.monitor.prices(QUOTE, 13n, 4);
-    assert.deepEqual([f.alert(warn)?.state, f.alert(floor)?.state, f.alert(floor)?.severity], ['firing', 'firing', 'warn']);
+    assert.deepEqual([f.alert(warn)?.state, f.alert(warn)?.severity, f.alert(floor)?.state, f.alert(floor)?.severity], ['firing', 'warn', 'firing', 'critical']);
     // The policy's ratio is honoured (2.0: 199 warns, 201 does not).
     const wide = new P9Monitor(f.module, { ...f.policy, warnRatio: 2 });
     measured = 199n;
