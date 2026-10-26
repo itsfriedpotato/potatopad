@@ -961,3 +961,18 @@ class CanaryManifest(Exits):
         with open(p, "w") as f:
             json.dump(out, f)
         self.assertEqual(pd.load_manifest(p, self.cfg())["counts"]["dropped"], 1)
+    def test_A13_the_committed_anvil_manifest_names_the_rehearsal_chain_and_its_predicted_safe(self):
+        """The committed `.anvil` manifest (regenerated in run A13) carries both fields: chain 5042 and the rehearsal's
+        Safe, the one the predicted file names (the committed anvil config keeps its placeholder; the rehearsal writes
+        the created Safe into the config before `bundle --rpc-url`)."""
+        man = json.load(open(os.path.join(pd.DEPLOY, "portal9-canary-manifest.anvil.json")))
+        pred = json.load(open(os.path.join(pd.DEPLOY, "portal9-predicted-addresses.anvil.json")))
+        self.assertEqual(man["chainId"], 5042)
+        self.assertEqual(man["safe"].lower(), pred["safe"].lower())
+        self.assertEqual(pd.manifest_identity_problems(man, 5042, [
+            json.load(open(os.path.join(pd.DEPLOY, c["file"]))) for c in man["canaries"]]), [])
+        anvil = json.load(open(os.path.join(pd.DEPLOY, "portal9-deploy-config.anvil.json")))
+        self.assertEqual(pd.load_manifest(os.path.join(pd.DEPLOY, "portal9-canary-manifest.anvil.json"),
+                                          dict(anvil, addresses=dict(anvil["addresses"], safe=pred["safe"])))["counts"]["canaries"], 8)
+        self.refused(pd.load_manifest, os.path.join(pd.DEPLOY, "portal9-canary-manifest.anvil.json"), anvil,
+                     want="is for Safe")  # the placeholder Safe is not the manifest's

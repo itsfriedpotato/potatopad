@@ -1186,6 +1186,48 @@ no quote is admitted) until 12.11; abandoning means "do not continue", not "undo
 
 ## 9. Dry-run evidence (2026-10-06, local anvil fork; (g) added below; the V5 line rehearsed 2026-10-12, below; audit round 2's gates rehearsed 2026-10-13; R2-C-2's reserve 204,000 rehearsed 2026-10-13; the final keeper rehearsed 2026-10-14, first below)
 
+### (A13) The final keeper (`14a9c77d`) at 12.7 reads the manifest; the manifest names its chain and Safe (2026-10-26 UTC, run A13, session (am-10))
+
+`tools/portal9-rehearsal --fresh all` on a fresh anvil 1.7.1 fork of Arc at 23,926,200 (`127.0.0.1:8571`; `ARC_RPC_URL`
+the official host, on anvil's own argv), `REHEARSAL_KEEPER_ROOT` a clean temporary worktree of the keeper at
+**`14a9c77d`** (run B12; `git worktree add`, `npm ci` 17 packages, removed after), Node 24.21.0, `FOUNDRY_SKIP` every
+`test/` directory but `test/rehearsal`. **Two attempts.** Attempt 1 (01:48 UTC) stopped at the first step after `node`
+(`usdc`): the fork's first upstream account fetch answered `-32603 internal error` (the official host; the forge-side
+error names the USDC implementation `0xC6AD…3cA6`); the anvil was stopped, its state removed, and a fresh fork started.
+**Attempt 2 (01:50–01:54 UTC, 3 min 53 s wall): every step passed in one pass.** `predict`: the predicted file equals
+the recomputed predictions (byte-identical to the committed one, as since `3fe7f7b7`); bundle 1 13,726 bytes (29
+calls), bundle 2 3,888 bytes, as in (A12).
+
+| Step | Result |
+|---|---|
+| stage A / B | 17 tx, 38,232,544 gas / `prewire` 36 / 0, then 9 tx, 5,386,836 gas (unchanged since (A12)) |
+| bundle 1, 2 | Safe tx nonces 0, 1: 2,338,555 and 2,966,090 gas; `nonce()` 1, 2 |
+| `check` | `Portal9 check passed`, **256 / 0** |
+| signers | Safe tx nonce 2 → `nonce()` 3 |
+| 12.2 `bundle --rpc-url --safe-nonce 3` | the manifest: **8 canaries (6 quotes + 2 baskets), 0 skipped, 0 dropped; built at block 23,926,252, Safe `nonce()` 3; chain 5042, Safe `0xa9bf…95c5`** (the two fields are new in run A13; the tool checked them against the fork's `eth_chainId` and every canary batch before writing) |
+| 12.3 the eight canaries | Safe tx nonces 3–10, 11.21–11.84 M gas each (USDC 11,211,643; EURC 11,836,191; cirBTC 11,366,524; XAUM 11,215,316; ARGUS 11,277,635; GBPA 11,271,919; bUSDC-EURC 11,530,780; bUSDC-ARGUS 11,453,512); `launchesPaused` true before and after each; `allowance(Safe, Portal)` 0 after each |
+| 12.4 fund | Safe tx nonce 11 (327,237 gas): six transfers to the trader; `nonce()` 12 = the manifest's `fund.nonceAfter` |
+| 12.5 trades | 8 × 30 = 240 buys, all status 1 |
+| 12.6 | `PORTAL9_CANARY_CONVERGED 8/8` after 100 mined blocks (block 23,926,643) |
+| 12.7 | the keeper's driver at **`14a9c77d`**: **`expectedLaunchesFrom` `manifest`** (`canaryManifest` = the `.anvil` manifest, `canaries` its eight, `skippedCanaries` and `droppedCanaries` empty), **8 expected = 8 discovered**; 30 passes, 0 refusals, **71 sends, all proved** (`crankBuy` 8, `crankLiquidity` 8, `pushTreasury` 8, `claimDividendsFor` 9, `claimCreatorLeg` 8, `redeem` 8, `distribute` 8, `withdraw` 14; all five duties proved on each of the eight launches); the driver accepted the regenerated manifest with its `chainId` and `safe` (it refuses either when they are not the deployment's) |
+| 12.8 claims | Safe tx nonce 12 (844,020 gas): the Safe's USDC 1,169,622,756 before and after (nothing to claim yet, as in every rehearsal); `nonce()` 13 |
+| dry runs | `ctoApply` from the desk and `recoverLeg` from the Safe: ok on all eight, the creator of record still the Safe |
+| 12.11 unpause | Safe tx nonce 13 (60,544 gas); `launchesPaused` false; **`nonce()` 14** = the manifest's `unpause.nonceAfter` |
+
+**What is committed from this run, and what is not.** The regenerated `.anvil` set was compared with (A12)'s value by
+value. **Committed (real changes):** `portal9-canary-manifest.anvil.json` (`chainId` 5042 and `safe` added, the
+`_comment` says so; every other value identical, `builtAtBlock` 23,926,252 included), `portal9-keeper-rehearsal.anvil.json`
+(the driver's new fields `expectedLaunchesFrom`, `canaryManifest`, `canaries`, `skippedCanaries`, `droppedCanaries`; the
+same 71 sends and journal; new `actionId`s and `finishedAt`), and this log. **Not committed (fork-time values only, so
+(A12)'s files are kept):** the eight canary batches and the fund batch with their sidecars differed only in the launch
+deadline word (1791572849 → 1791572689), the price-dependent amounts the fork's clock moves (the EURC opening buy
+44,421,737 → 44,419,516 and its `minTokensOut`; the ARGUS, XAUM and EURC seeds and approvals; the baskets' mint amounts
+and the terms hash; the fund's five transfer amounts) and, from those, `meta.checksum`; the USDC, GBPA and cirBTC
+batches differed in the deadline alone. So both anchor sheets stand, `test_runbook.py`'s pin (44421737) stands, and the
+claims batch did not change at all. `portal9-deploy-config.anvil.json` keeps its committed placeholder Safe (the run
+writes the created Safe, its creation transaction and the stand-in signers into it; restored), the predicted file is
+byte-identical, and the run's `.sqlite` and Safe-state files were removed.
+
 ### (A12) Six quotes, eight canaries, EURC on two pools: the `.anvil` set regenerated (2026-10-25 UTC, run A12, session (am-9))
 
 `tools/portal9-rehearsal --fresh all` on a fresh anvil 1.7.1 fork of Arc at 23,926,200 (`127.0.0.1:8571`; `ARC_RPC_URL`
