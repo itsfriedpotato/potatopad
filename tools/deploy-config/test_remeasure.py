@@ -347,6 +347,152 @@ class AF110ExtensionAfterBundle1(unittest.TestCase):
         self.assertTrue(any("extension after bundle 1" in p for p in rm.approval_problems(moved(c), bad)))
 
 
+class A14PreflightSafeNonce(unittest.TestCase):
+    """Run A14 (AF-202): the preflight after bundle 1. Until run A14 `preflight.py` refused any Safe whose nonce() was
+    not 0, so runbook §3.2's extension (`extend`, `approve --extension`, then the preflight) could never pass it.
+    `--safe-nonce N` (default 0) is accepted above 0 only when the approval beside the config is an extension approval;
+    the live nonce() must then equal N exactly; a normal approval, no approval or a rehearsal config keeps expecting 0;
+    nonce-0 behaviour is unchanged."""
+
+    ARC = "https://rpc.mainnet.arc.io"
+    CODE = "0x60016002"
+
+    def setUp(self):
+        from test_preflight import addr
+        self.d = tempfile.mkdtemp(prefix="af202-")
+        self.cfg = filled()  # the committed safeChecks (canonical, PH-7): the stub's code is hashed to its 1.4.1 entry
+        self.owners = [addr("owner1"), addr("owner2")]  # addresses.safeOwners of filled()
+        self.path = write(self.d, "config.json", self.cfg)
+        self.approval = write(self.d, "config.approval.json", {"sha256": None})  # remeasure.approval_for(config)
+        self.base = write(self.d, "base.json", self.cfg)
+        rm.approve(self.path, self.approval, "M", baseline_path=self.base)  # the approval bundle 1 was built from
+
+    def stub(self, nonce, head=None):
+        from test_preflight import STUB_HEAD, safe_calls
+        return StubRpc(code=self.CODE, calls=safe_calls(self.owners, nonce=nonce),
+                       head=STUB_HEAD if head is None else head)
+
+    @contextlib.contextmanager
+    def canonical_stub_code(self):
+        """The stub's eth_getCode answer hashes to the committed SafeProxy 1.4.1 runtime hash (every other input is
+        hashed for real), so the config's canonical safeChecks stay as committed and the live code-hash check passes."""
+        real = pf.keccak256
+        canon = bytes.fromhex(self.cfg["safeChecks"]["proxyCodeHashes"][0][2:])
+        pf.keccak256 = lambda b: canon if b == bytes.fromhex(self.CODE[2:]) else real(b)
+        try:
+            yield
+        finally:
+            pf.keccak256 = real
+
+    def live(self, nonce, **kw):
+        with self.canonical_stub_code():
+            return pf.live_problems(rm.load(self.path), self.stub(nonce), self.ARC, SECOND, version=lambda u: "",
+                                    rpc2=STUB2, **kw)
+
+    def main(self, argv, nonce):
+        """pf.main with its live reads answered by the stub (the network is never touched); returns (exit, output)."""
+        real, old_env = pf.live_problems, os.environ.get("ARC_RPC_URL")
+        pf.live_problems = lambda cfg, rpc, url, url2, **kw: real(cfg, self.stub(nonce), url, url2,
+                                                                  version=lambda u: "", rpc2=STUB2, **kw)
+        os.environ["ARC_RPC_URL"] = self.ARC  # AF-13: the aliases on the command line, the URLs in the environment
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out), self.canonical_stub_code():
+                code = pf.main(["--config", self.path, "--rpc-url", "arc", "--rpc-url-2", "arc2"] + argv)
+        finally:
+            pf.live_problems = real
+            os.environ.pop("ARC_RPC_URL") if old_env is None else os.environ.__setitem__("ARC_RPC_URL", old_env)
+        return code, out.getvalue()
+
+    def extend(self, nonce):
+        from test_preflight import STUB_HEAD
+        rm.extend(self.path, self.stub(nonce, head=STUB_HEAD))
+        return rm.approve(self.path, self.approval, "M", extension=True)
+
+    def refusals(self, out):
+        return [ln.strip()[len("REFUSED: "):] for ln in out.splitlines() if ln.strip().startswith("REFUSED: ")]
+
+    def test_A14_the_extension_passes_the_live_check_at_the_safes_nonce(self):
+        rec = self.extend(4)
+        self.assertIsNotNone(rec.get("extension"))
+        self.assertEqual(pf.expected_safe_nonce(4, rec), (4, []))
+        p = self.live(4, safe_nonce=4)
+        self.assertFalse(has(p, "nonce()"), p)
+        code, out = self.main(["--safe-nonce", "4"], nonce=4)
+        r = self.refusals(out)
+        self.assertFalse(any("nonce()" in x or "--safe-nonce" in x or "extension" in x for x in r), r)
+        # the stub cannot serve the creation transaction: that one refusal is the whole list (as in test_preflight's
+        # test_good_safe_still_needs_its_creation_tx), so nothing else loosened or tightened
+        self.assertEqual(len(r), 1, r)
+        self.assertIn("creation transaction", r[0])
+        self.assertEqual(code, 1)
+
+    def test_A14_a_normal_approval_refuses_safe_nonce_above_0_and_keeps_expecting_0(self):
+        rec = rm.load(self.approval)
+        self.assertIsNone(rec.get("extension"))
+        expected, p = pf.expected_safe_nonce(3, rec)
+        self.assertEqual(expected, 0)
+        self.assertTrue(has(p, "--safe-nonce 3 above 0 is accepted only after bundle 1"), p)
+        self.assertTrue(has(p, "not an extension approval"), p)
+        code, out = self.main(["--safe-nonce", "3"], nonce=3)
+        self.assertEqual(code, 1)
+        r = self.refusals(out)
+        self.assertTrue(has(r, "--safe-nonce 3 above 0 is accepted only"), r)
+        self.assertTrue(has(r, "the Safe's nonce() is 3, not 0: it has executed a transaction before bundle 1"), r)
+
+    def test_A14_the_live_nonce_must_equal_N_exactly(self):
+        self.extend(4)
+        for live_nonce in (3, 5, 0):
+            p = self.live(live_nonce, safe_nonce=4)
+            self.assertTrue(has(p, f"the Safe's nonce() is {live_nonce}, not 4: a Safe transaction executed since"), p)
+            code, out = self.main(["--safe-nonce", "4"], nonce=live_nonce)
+            self.assertEqual(code, 1)
+            self.assertIn(f"the Safe's nonce() is {live_nonce}, not 4", out)
+        self.assertFalse(has(self.live(4, safe_nonce=4), "nonce()"))
+
+    def test_A14_nonce_0_behaviour_is_unchanged(self):
+        self.assertEqual(pf.expected_safe_nonce(0, rm.load(self.approval)), (0, []))
+        p = self.live(2)  # no safe_nonce: the default
+        self.assertTrue(has(p, "the Safe's nonce() is 2, not 0: it has executed a transaction before bundle 1 (gate check 15)"), p)
+        self.assertFalse(has(self.live(0), "nonce()"))
+        code, out = self.main([], nonce=2)  # no --safe-nonce on the command line
+        self.assertIn("nonce() is 2, not 0", out)
+        code, out = self.main([], nonce=0)
+        self.assertNotIn("nonce()", out)
+        # an extension approval with --safe-nonce left at 0 (or 0 given) still expects 0: nothing is implied
+        self.extend(4)
+        self.assertEqual(pf.expected_safe_nonce(0, rm.load(self.approval)), (0, []))
+        for argv in ([], ["--safe-nonce", "0"]):
+            code, out = self.main(argv, nonce=4)
+            self.assertIn("the Safe's nonce() is 4, not 0", out)
+        # a negative value is refused by name and expects 0
+        expected, p = pf.expected_safe_nonce(-1, rm.load(self.approval))
+        self.assertEqual(expected, 0)
+        self.assertTrue(has(p, "--safe-nonce -1 is not a whole number"), p)
+        code, out = self.main(["--safe-nonce", "-1"], nonce=4)
+        self.assertIn("--safe-nonce -1 is not a whole number", out)
+        self.assertIn("the Safe's nonce() is 4, not 0", out)
+
+    def test_A14_no_approval_or_a_rehearsal_config_refuses_safe_nonce_above_0(self):
+        expected, p = pf.expected_safe_nonce(2, None)
+        self.assertEqual(expected, 0)
+        self.assertTrue(has(p, "absent, unreadable or a rehearsal config's"), p)
+        self.assertEqual(pf.expected_safe_nonce(2, {"sha256": None, "extension": None})[0], 0)  # null: no extension
+        # a rehearsal config: DEPLOY-15 skips the approval, so there is never an extension approval to accept N
+        anvil = os.path.join(pf.REPO, "docs", "portal9", "deploy", "portal9-deploy-config.anvil.json")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(pf.main(["--config", anvil, "--safe-nonce", "2"]), 1)
+        self.assertIn("REFUSED: --safe-nonce 2 above 0 is accepted only after bundle 1", out.getvalue())
+        self.assertIn("absent, unreadable or a rehearsal config's", out.getvalue())
+        # an unreadable approval file (AF-91's shape check raises) refuses it too
+        write(self.d, "config.approval.json", {"sha256": "0x" + "ab" * 32, "values": "not a dict"})
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(pf.main(["--config", self.path, "--safe-nonce", "2"]), 1)
+        self.assertIn("--safe-nonce 2 above 0 is accepted only", out.getvalue())
+
+
 @unittest.skipUnless(os.environ.get("ARC_RPC_URL") and shutil.which("anvil"),
                      "AF-110 rehearsal-fork test: needs ARC_RPC_URL and anvil (Andrew's round 4 when unset here)")
 class AF110RehearsalFork(unittest.TestCase):

@@ -126,9 +126,9 @@
   {
    "id": "F17",
    "file": "tools/deploy-config/preflight.py",
-   "find": "    if nonce != 0:",
+   "find": "    if nonce != safe_nonce:",
    "replace": "    if False:",
-   "desc": "a used Safe (nonce > 0) admitted"
+   "desc": "a used Safe (nonce > 0) admitted (run A14, AF-202: the line compares with the expected nonce, 0 by default)"
   },
   {
    "id": "F18",

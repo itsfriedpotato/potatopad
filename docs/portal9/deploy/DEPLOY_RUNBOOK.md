@@ -186,6 +186,8 @@ It prints one `REFUSED:` line per problem and `Portal9 preflight REFUSED: N prob
 checks as a problem, so it never passes offline. It also prints `NOTE:` lines (never a refusal) for all-lowercase
 addresses, which carry no EIP-55 checksum. **AF-91:** with an approved config it also refuses an approval whose
 recorded values are not this config's, or that took a pinned value outside its band without M's `--accept` (§3.2).
+**Run A14 (2026-10-26, AF-202):** `--safe-nonce N` (default 0) for the preflight after bundle 1's freshness extension
+(§3.2): accepted above 0 only with an extension approval; the live `nonce()` must equal N exactly.
 **It is a pre-check, not the gate:** the forge gate, `safe-creation`
 and the checker still run at their steps. ~~**Against the committed config today it refuses with 13 problems offline and 14 with both RPCs** (re-measured 2026-10-06 (j); were 12 / 12 in (h) and (i)).~~ **Corrected 2026-10-21 (run A7):** **against the committed config it refuses with 15 problems offline** (re-run offline in run A7 at `3fe7f7b7`): the seven required role addresses, `safeCreationTx` and the cold key null (9), `safeOwners` and `safeThreshold` null (2), `measuredAtBlock` still the R12b pin, the signer set empty, the approval's sha256 null, and "no --rpc-url"; the counts below predate the `safeOwners` / `safeThreshold`, approval and AF-04 checks. **The live count is not re-measured (run A7)**; the anvil config refuses 21 offline (run A7). The (j) record, kept: (j) adds `.addresses.identityColdSigner is null` (both modes) and, live, the freshness refusal `measuredAtBlock 23,926,200 is 747,409 blocks below the RPC's head 24,673,609, more than the limit 170,000` (thirdweb's head at the (j) run). With the RPCs, "no --rpc-url" is replaced by "addresses.safe None is not an address: the live Safe checks and the creation check did not run" (PH-4); both RPCs pass. The anvil config: 20 (was 19). Listed in §9.
 
@@ -439,13 +441,25 @@ python3 tools/deploy-config/remeasure.py extend --rpc-url arc     # measuredAtBl
 git diff docs/portal9/deploy/portal9-deploy-config.json           # M reads it: exactly one line, measuredAtBlock
 # M approves the new hash (values exact: no band, no --accept; refused if any pinned value moved):
 python3 tools/deploy-config/remeasure.py approve --by M --extension
-python3 tools/deploy-config/preflight.py --rpc-url arc --rpc-url-2 arc2   # PASSED again
+N=$(cast call "$(jq -r .addresses.safe docs/portal9/deploy/portal9-deploy-config.json)" "nonce()(uint256)" --rpc-url arc | cut -d' ' -f1)
+python3 tools/deploy-config/preflight.py --rpc-url arc --rpc-url-2 arc2 --safe-nonce "$N"   # PASSED again
+#   run A14 (AF-202): --safe-nonce N is the Safe's live nonce(); accepted above 0 only with the extension approval
+#   just recorded; nonce() must equal N exactly; before run A14 this preflight refused every nonce() but 0
 git add docs/portal9/deploy/portal9-deploy-config.json docs/portal9/deploy/portal9-deploy-config.approval.json
 git commit -m "Portal 9 deploy: measuredAtBlock extended to <head> after bundle 1 (runbook §3.2, AF-110)"
 ```
 
 The approval records `extension` (the new `measuredAtBlock`); the preflight refuses an extension approval whose values
-are not exactly the previous approval's. `--rpc-url-2 arc2` is the paid node (`ARC_RPC_URL_2`, its host pinned in
+are not exactly the previous approval's. **Run A14 (2026-10-26, AF-202): the preflight after bundle 1.** ~~The block
+above ended in `preflight.py --rpc-url arc --rpc-url-2 arc2` and "PASSED again"~~: until run A14 `preflight.py` refused
+any Safe whose `nonce()` was not 0 ("it has executed a transaction before bundle 1 (gate check 15)") with no extension
+exemption, so the extension could never pass it (the AF-110 tests checked only that the freshness refusal went away).
+Now `--safe-nonce N` (default 0; the meaning of `tools/portal9-deploy check --safe-nonce N`) names the expected
+`nonce()`: above 0 it is accepted **only** when the approval beside the config is an extension approval (the
+`approve --extension` just run), and the live `nonce()` must then equal N exactly (a Safe transaction executed since
+refuses by name: read `nonce()` again and pass the live value). A normal approval, no approval (a rehearsal config) or
+an unreadable one keeps expecting 0 and refuses the option by name; every other live check is unchanged
+(`test_remeasure.py` `A14PreflightSafeNonce`; mutants `tools/mutate/py-mutants/deploytools-a14.json`). `--rpc-url-2 arc2` is the paid node (`ARC_RPC_URL_2`, its host pinned in
 `rpc.paidNodeHosts`) when `arc` is the official endpoint, or the other way round: since dRPC's retirement (AF-107, M
 2026-10-16) `rpc.mainnet.arc.io` is the only official endpoint. Tested offline (`test_remeasure.py`
 `AF110ExtensionAfterBundle1`); the rehearsal-fork test (`AF110RehearsalFork`) runs only with `ARC_RPC_URL` set ~~and was

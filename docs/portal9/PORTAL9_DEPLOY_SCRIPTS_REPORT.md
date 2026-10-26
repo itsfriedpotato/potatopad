@@ -272,7 +272,12 @@ replaces IA-R3b's "`forge clean` before every build", which cost about 2 hours o
    - ~~M approves the diff; commit.~~ **AF-91:** `python3 tools/deploy-config/remeasure.py diff --against <the
      committed config>`, M reads it, then `python3 tools/deploy-config/remeasure.py approve --by M --baseline <the
      committed config> [--accept <path> ...]` (a pinned value outside its band needs M's `--accept`); commit the
-     config and the approval file. A deploy that later runs past 170,000 blocks: runbook §3.2 (AF-11).
+     config and the approval file. A deploy that later runs past 170,000 blocks: runbook §3.2 (AF-11). **Run A14
+     (2026-10-26, AF-202):** after bundle 1 (the Safe's `nonce()` 1 or more) the extension is `remeasure.py extend
+     --rpc-url arc`, `remeasure.py approve --by M --extension` (AF-110), then `preflight.py --rpc-url arc --rpc-url-2
+     arc2 --safe-nonce <nonce()>`: the preflight expected `nonce()` 0 whatever the approval said, so until run A14 the
+     extension could not pass it; `--safe-nonce N` above 0 is accepted only with an extension approval beside the
+     config, and the live `nonce()` must equal N exactly (every other check unchanged).
    - Unset `PORTAL9_CONFIG` / `PORTAL9_PREDICTED`.
 2. **Rehearse the filled config** (optional, R18 Q6): a copy as `portal9-deploy-config.anvil.json` with the head as the
    pin, then `tools/portal9-rehearsal all` (**AF-17:** `--fresh all` for a second run in the same checkout).

@@ -11,6 +11,9 @@ rpc.py beside it.
     # ARC_RPC_URL and ARC_RPC_URL_2 in the environment (runbook §2), never a URL on argv (AF-13):
     python3 tools/deploy-config/preflight.py --rpc-url arc --rpc-url-2 arc2
                                                                       # + live reads on Arc (chain, code, the Safe)
+    python3 tools/deploy-config/preflight.py --rpc-url arc --rpc-url-2 arc2 --safe-nonce N
+                                                                      # run A14 (AF-202): after bundle 1 only, with an
+                                                                      # extension approval (AF-110): nonce() must be N
 
 Offline it refuses: any null outside the by-design list (`BY_DESIGN_NULL`), a stand-in or anvil address, a
 rehearsal-marked config, the wrong chain id, an un-re-measured config (still at the R12b pin), the identity signer set
@@ -21,7 +24,10 @@ a mixed-case address that fails its EIP-55 checksum, and a headCheck whose propo
 every all-lowercase input address (no checksum). With --rpc-url it also refuses: an RPC that is not chain 5042 or is a local
 node (anvil, hardhat, ganache), no code at the Safe, a Safe whose own code is not a listed SafeProxy
 runtime, whose VERSION() is not 1.4.1 / 1.5.0, whose threshold is < 2, which an operational key owns, whose nonce() is
-not 0, or whose creation transaction does not verify (safe_creation.py, IA-F3b), a measuredAtBlock above the
+not the expected one (0, the default, before bundle 1, gate check 15; run A14, AF-202: `--safe-nonce N` above 0 is
+accepted only when the approval beside the config is an extension approval after bundle 1, AF-110, runbook §3.2, and
+then nonce() must equal N exactly, as `tools/portal9-deploy check --safe-nonce`; every other check is unchanged), or
+whose creation transaction does not verify (safe_creation.py, IA-F3b), a measuredAtBlock above the
 RPC's head or more than MAX_MEASURE_AGE_BLOCKS (~24 h) below it ((j), M's ruling 3), and an identity cold signer that
 is a Safe owner ((j), M's ruling 4). Offline, (j) also refuses a measuredAtBlockMaxAge that would raise that limit, and
 an addresses.identityColdSigner that is absent, not one of the three signers, or any of the deployer, the pauser, the
@@ -417,7 +423,27 @@ def max_measure_age(cfg):
     return m if type(m) is int and 0 < m <= MAX_MEASURE_AGE_BLOCKS else MAX_MEASURE_AGE_BLOCKS
 
 
-def live_problems(cfg, rpc, url, url2=None, version=client_version, rpc2=lambda u: Rpc(endpoints=[u])):
+def expected_safe_nonce(n, approval):
+    """Run A14 (AF-202): the Safe's nonce() the live check expects, and the problems with `--safe-nonce N`.
+    0 (the default) before bundle 1: gate check 15 (nothing executed since the creation transaction). N above 0 is the
+    freshness extension after bundle 1 (AF-110, runbook §3.2): accepted only when `approval` (the record beside the
+    config, as remeasure.load reads it) is an extension approval (`approve --by M --extension`); the live nonce() must
+    then equal N exactly, as `tools/portal9-deploy check --safe-nonce N`. Anything else keeps expecting 0, so a normal
+    approval, no approval (a rehearsal config: DEPLOY-15 skips it) or an unreadable one never loosens the check."""
+    if type(n) is not int or n < 0:
+        return 0, [f"--safe-nonce {n!r} is not a whole number (0, or the Safe's nonce() after bundle 1)"]
+    if n == 0:
+        return 0, []
+    if not isinstance(approval, dict) or approval.get("extension") is None:
+        why = "absent, unreadable or a rehearsal config's" if approval is None else "not an extension approval"
+        return 0, [f"--safe-nonce {n} above 0 is accepted only after bundle 1, when the approval beside the config "
+                   f"is an extension approval (tools/deploy-config/remeasure.py approve --by M --extension; AF-110, "
+                   f"runbook §3.2, AF-202); the approval is {why}: the live check keeps expecting nonce() 0"]
+    return n, []
+
+
+def live_problems(cfg, rpc, url, url2=None, version=client_version, rpc2=lambda u: Rpc(endpoints=[u]),
+                  safe_nonce=0):
     p = []
     add = p.append
     for flag, u in (("--rpc-url", url), ("--rpc-url-2", url2)):  # Tooling D1 I9a: official endpoints only
@@ -510,8 +536,11 @@ def live_problems(cfg, rpc, url, url2=None, version=client_version, rpc2=lambda 
         if is_address(s) and s.lower() in owners and s.lower() != cold:
             add(f"line.identitySigners signer {s.lower()} is a Safe owner on chain (AF-04, DR-D-08: no signer key is "
                 "a Safe owner key)")
-    if nonce != 0:
-        add(f"the Safe's nonce() is {nonce}, not 0: it has executed a transaction before bundle 1 (gate check 15)")
+    if nonce != safe_nonce:
+        add(f"the Safe's nonce() is {nonce}, not {safe_nonce}: "
+            + ("it has executed a transaction before bundle 1 (gate check 15)" if safe_nonce == 0 else
+               "a Safe transaction executed since the extension's nonce was read, or --safe-nonce is wrong (AF-202): "
+               "read nonce() again and pass the live value; the extension approval itself stands"))
     try:
         safe_creation.verify_config(cfg, rpc)
     except safe_creation.Refused as e:
@@ -528,6 +557,10 @@ def main(argv=None):
                     help="read-only: the deploy RPC, `arc` (ARC_RPC_URL, M's paid endpoint; AF-13: never a URL)")
     ap.add_argument("--rpc-url-2", type=rpc_mod.rpc_arg,
                     help="read-only: the second, independent RPC for the event scans, `arc2` (ARC_RPC_URL_2)")
+    ap.add_argument("--safe-nonce", type=int, default=0,
+                    help="the Safe's expected nonce() (default 0, before bundle 1). Run A14 (AF-202): above 0 only for "
+                         "the freshness extension after bundle 1 (AF-110, runbook §3.2), with an extension approval "
+                         "beside the config; the live nonce() must equal it exactly")
     a = ap.parse_args(argv)
     try:
         cfg = arc_constants.load_config(a.config)
@@ -536,6 +569,7 @@ def main(argv=None):
         return 1
     problems = offline_problems(cfg)
     approval = remeasure.approval_for(a.config)  # AF-86 item 10: the approval beside --config, not always the default
+    rec = None  # AF-202: the approval record, for --safe-nonce (None: absent, unreadable or a rehearsal config's)
     if "_standIns" not in cfg and not os.path.exists(approval):
         problems.append(f"no approval file {os.path.basename(approval)} beside the config (DEPLOY-15, AF-91: "
                         "tools/deploy-config/remeasure.py approve --config ... --approval ...)")
@@ -550,7 +584,10 @@ def main(argv=None):
                                 + ("nothing is approved yet" if want is None else "the config changed since M "
                                    "approved it") + "; every broadcast refuses until M approves this file")
         except (AttributeError, TypeError, KeyError, ValueError) as e:
+            rec = None
             problems.append(f"the approval file could not be read against the config ({type(e).__name__}: {e})")
+    expected_nonce, nonce_problems = expected_safe_nonce(a.safe_nonce, rec)  # AF-202
+    problems += nonce_problems
     # PH-L10: the forge scripts and tools/portal9-deploy honour these; a PASS must be for the file they will build from.
     for var in ("PORTAL9_CONFIG", "PORTAL9_PREDICTED"):
         if os.environ.get(var):
@@ -561,7 +598,7 @@ def main(argv=None):
                         f"({', '.join(rpc_mod.OFFICIAL_ENDPOINTS)}; Tooling D1 I9a): the live checks did not run")
     elif a.rpc_url:
         try:
-            problems += live_problems(cfg, Rpc(endpoints=[a.rpc_url]), a.rpc_url, a.rpc_url_2)
+            problems += live_problems(cfg, Rpc(endpoints=[a.rpc_url]), a.rpc_url, a.rpc_url_2, safe_nonce=expected_nonce)
         except (AttributeError, TypeError, KeyError, IndexError, ValueError) as e:  # round 2: a refusal, not a traceback
             problems.append(f"the live checks could not read the config's shape ({type(e).__name__}: {e})")
     else:

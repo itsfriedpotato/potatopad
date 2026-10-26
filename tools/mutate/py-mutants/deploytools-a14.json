@@ -1,0 +1,64 @@
+{
+ "_comment": "Run A14 (M, 2026-10-26; AF-202): the preflight after bundle 1. `--safe-nonce N` (default 0) is accepted above 0 only when the approval beside the config is an extension approval (AF-110); the live nonce() must then equal N exactly; a normal approval, no approval or a rehearsal config keeps expecting 0 (gate check 15). One guard per mutant; killed by tools/deploy-config/test_remeasure.py A14PreflightSafeNonce (and test_preflight.py's nonce-0 tests).",
+ "tests": [
+  "python3",
+  "-m",
+  "unittest",
+  "discover",
+  "-s",
+  "tools/deploy-config",
+  "-p",
+  "test_*.py"
+ ],
+ "mutants": [
+  {
+   "id": "A14-1",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "    if nonce != safe_nonce:\n",
+   "replace": "    if nonce != 0:\n",
+   "desc": "the live check ignores --safe-nonce: the extension after bundle 1 can never pass the preflight (the defect before run A14)"
+  },
+  {
+   "id": "A14-2",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "    if not isinstance(approval, dict) or approval.get(\"extension\") is None:\n",
+   "replace": "    if not isinstance(approval, dict) or approval.get(\"extension\") is not None:\n",
+   "desc": "the gate is inverted: a normal approval lets N through and an extension approval is refused"
+  },
+  {
+   "id": "A14-3",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "    if not isinstance(approval, dict) or approval.get(\"extension\") is None:\n",
+   "replace": "    if False:\n",
+   "desc": "--safe-nonce N above 0 is accepted with a normal approval, no approval or a rehearsal config: the nonce check loosens before bundle 1"
+  },
+  {
+   "id": "A14-4",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "        return 0, [f\"--safe-nonce {n} above 0 is accepted only after bundle 1, when the approval beside the config \"\n",
+   "replace": "        return n, [f\"--safe-nonce {n} above 0 is accepted only after bundle 1, when the approval beside the config \"\n",
+   "desc": "the refusal is printed but the live check still expects N: a normal approval at N > 0 no longer reports nonce() is N, not 0"
+  },
+  {
+   "id": "A14-5",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "    if type(n) is not int or n < 0:\n",
+   "replace": "    if type(n) is not int:\n",
+   "desc": "a negative --safe-nonce is not refused by name"
+  },
+  {
+   "id": "A14-6",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "            problems += live_problems(cfg, Rpc(endpoints=[a.rpc_url]), a.rpc_url, a.rpc_url_2, safe_nonce=expected_nonce)\n",
+   "replace": "            problems += live_problems(cfg, Rpc(endpoints=[a.rpc_url]), a.rpc_url, a.rpc_url_2, safe_nonce=a.safe_nonce)\n",
+   "desc": "main passes the command-line value straight to the live check, bypassing the extension-approval gate"
+  },
+  {
+   "id": "A14-7",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "    if n == 0:\n        return 0, []\n",
+   "replace": "    if n == 0:\n        return 0, []\n    if approval is None:\n        return n, []\n",
+   "desc": "no approval (a rehearsal config, or an unreadable file) lets N through"
+  }
+ ]
+}

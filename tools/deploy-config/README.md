@@ -73,6 +73,31 @@ cd contracts-portal9 && forge test --match-path test/deploy/fork/ArgusV6DeployCo
 - `--measurements <path>` keeps the raw per-pool numbers (default `$TMPDIR/portal9-deploy-measurements.json`).
 - `--history-days` shortens the history (smoke runs only; the proposal uses 7).
 
+## The preflight (runbook §2) and the freshness extension after bundle 1 (runbook §3.2)
+
+`preflight.py` lists every reason the config is not ready for P7 (offline: the file; with `--rpc-url arc --rpc-url-2
+arc2`: the chain, the code at the Safe, the Safe's shape, its `nonce()` and its creation transaction). It expects the
+Safe's `nonce()` to be **0** (gate check 15: nothing executed since the creation transaction). **Run A14 (2026-10-26,
+AF-202):** after bundle 1 the freshness extension (`remeasure.py extend`, then `approve --by M --extension`, AF-110)
+is followed by the preflight again, and the Safe's `nonce()` is then 1 or more, so until run A14 that preflight could
+never pass. `--safe-nonce N` (default 0) names the expected `nonce()`, with the meaning of `tools/portal9-deploy check
+--safe-nonce N`: above 0 it is accepted **only** when the approval beside the config is an extension approval
+(`approve --extension` wrote `extension`); the live `nonce()` must then equal N exactly (a Safe transaction executed
+since the extension's nonce was read refuses, with its resume: read `nonce()` again and pass the live value). A normal
+approval, no approval (a rehearsal config: DEPLOY-15 skips it) or an unreadable one keeps expecting 0 and refuses the
+option by name, so nothing else loosens; every other live check is unchanged.
+
+```bash
+python3 tools/deploy-config/preflight.py --rpc-url arc --rpc-url-2 arc2                 # before bundle 1: nonce() 0
+python3 tools/deploy-config/remeasure.py extend --rpc-url arc                           # after bundle 1 (AF-110)
+python3 tools/deploy-config/remeasure.py approve --by M --extension
+python3 tools/deploy-config/preflight.py --rpc-url arc --rpc-url-2 arc2 --safe-nonce <nonce()>   # PASSED again
+```
+
+Tests: `test_remeasure.py` `A14PreflightSafeNonce` (the extension passes at N; a normal approval at N > 0, a live
+nonce that differs from N and a negative N are refused; nonce-0 behaviour unchanged); mutants
+`tools/mutate/py-mutants/deploytools-a14.json`.
+
 ## The Safe's creation transaction (IA-F3b)
 
 `safe_creation.py` verifies `addresses.safeCreationTx` off chain (read-only: `eth_getTransactionByHash`,
