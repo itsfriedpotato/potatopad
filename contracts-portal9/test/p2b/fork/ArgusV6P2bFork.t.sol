@@ -618,13 +618,13 @@ contract ArgusV6P2bForkTest is Test {
         p.minTokensOut = type(uint256).max;
         // The P1b Arc USDC mock moves native balances by cheatcode, which a revert does not undo: re-fund each try.
         vm.stopPrank();
-        ArcUsdc.deal6(USER, p.payAmount);
+        ArcUsdc.give6(USER, p.payAmount);
         vm.startPrank(USER, USER);
         vm.expectPartialRevert(IArgusV6Zap.Slippage.selector);
         zap.buy(p);
         p.minTokensOut = 1;
         vm.stopPrank();
-        ArcUsdc.deal6(USER, p.payAmount);
+        ArcUsdc.give6(USER, p.payAmount);
         vm.startPrank(USER, USER);
         zap.buy(p);
         IArgusV6Zap.SellParams memory s;

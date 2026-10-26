@@ -336,7 +336,7 @@ abstract contract P4bForkBase is Test {
 
     // ================================================================ trading (public, taxed)
     function _deal(address quote, address who, uint256 amount) internal {
-        if (quote == USDC) ArcUsdc.deal6(who, amount);
+        if (quote == USDC) ArcUsdc.give6(who, amount);
         else deal(quote, who, IERC20(quote).balanceOf(who) + amount);
     }
 

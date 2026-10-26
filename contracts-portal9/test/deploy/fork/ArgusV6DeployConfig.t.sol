@@ -182,7 +182,7 @@ contract ArgusV6DeployConfigTest is Test {
             address[] memory cs = vm.parseJsonAddressArray(json, string.concat(b, ".constituentAddresses"));
             uint256[] memory us = vm.parseJsonUintArray(json, string.concat(b, ".unitAmounts"));
             for (uint256 j; j < cs.length; ++j) {
-                if (cs[j] == USDC) ArcUsdc.deal6(SAFE, us[j]);
+                if (cs[j] == USDC) ArcUsdc.give6(SAFE, us[j]);
                 else deal(cs[j], SAFE, us[j]);
                 vm.prank(SAFE);
                 IERC20(cs[j]).approve(address(basketFactory), us[j]);

@@ -16,6 +16,18 @@
 # stopped at stage A on it), and `--fresh` (first argument: tools/portal9-rehearsal --fresh all) moves the previous
 # run's Safe-state file aside (renamed with a UTC timestamp, never deleted) so a second run in the same checkout starts
 # clean; without it the run refuses at `standins`, naming the file.
+# Run A15 (2026-10-26; Andrew's round-6 R6): REHEARSAL_USDC=native runs the same rehearsal on an Arc Foundry anvil fork
+# (Circle's `arc-anvil`, circlefin/arc-foundry v0.8.0-2 = foundry 1.7.1-dev; anvil_nodeInfo.network "arc"), where Arc's
+# USDC precompiles run, so step `usdc` installs NO stand-in and every USDC move is the real implementation's. Plain
+# forge (the pinned 1.7.1) still simulates every forge script locally in its own revm, where the precompile is the
+# 0xef marker, so the forge trade rounds buy only the canaries whose buy moves no USDC (production's shape, runbook
+# 12.5 (a): a temp manifest lists the USDC-moving ones as dropped for that step only) and the three USDC-moving
+# canaries are bought by `tools/portal9-broadcast canary-trade-usdc`'s own code (12.5 (b): `run_usdc_buys`, the
+# `--simulate` dry run first, then the 8 rounds of real buys through `cast send` from the unlocked stand-in trader).
+# The CLI entry point itself refuses a rehearsal config (DEPLOY-12) and a loopback node (RA-T-3), by design, so the
+# mode imports the module and runs the gates that are live here (freshness, the Safe's nonce before every round, the
+# canary set against the config, every send's estimate) and names the production-only ones it skips. Default:
+# REHEARSAL_USDC=standin, plain anvil, as before; a node of the other kind is refused in either mode.
 set -euo pipefail
 export TMPDIR="${TMPDIR:-/tmp}"
 FRESH=0
@@ -23,6 +35,8 @@ if [[ "${1:-}" == --fresh ]]; then FRESH=1; shift; fi
 
 RPC=${REHEARSAL_RPC:-http://127.0.0.1:8545}
 [[ "$RPC" =~ ^http://127\.0\.0\.1:[0-9]+/?$ ]] || { echo "local loopback RPC required"; exit 1; }
+USDC_MODE=${REHEARSAL_USDC:-standin} # standin (plain anvil, the ArcUsdcAnvilStandIn) | native (an Arc Foundry anvil; run A15)
+[[ "$USDC_MODE" == standin || "$USDC_MODE" == native ]] || { echo "REHEARSAL_USDC must be standin or native, not $USDC_MODE"; exit 1; }
 # Audit round 2 R2-T-8: the forge gate skips DEPLOY-15 for this `_standIns` config only when REHEARSAL_RPC names a
 # loopback anvil that sees the same chain as forge's RPC (Portal9DeployBase._requireLocalRehearsal; re-audit RA-T-1:
 # the tie does not prove that chain is a local fork, accepted).
@@ -108,10 +122,19 @@ need_canary() {
 }
 
 guard() {
-  local v id
+  local v id net
   v=$(cast rpc web3_clientVersion --rpc-url "$RPC" | tr -d '"')
   id=$(cast chain-id --rpc-url "$RPC")
   [[ "$v" == anvil/* && "$id" == 5042 ]] || { echo "refusing: $RPC is not a local anvil on chain 5042 ($v, $id)"; exit 1; }
+  # Run A15: the two USDC modes never mix. An Arc Foundry anvil reports anvil_nodeInfo.network "arc" (plain anvil has no
+  # such field); REHEARSAL_USDC=native needs it (the precompile runs there), the stand-in mode refuses it (the stand-in
+  # would hide the precompile).
+  net=$(cast rpc anvil_nodeInfo --rpc-url "$RPC" | jq -r '.network // "plain"')
+  if [[ "$USDC_MODE" == native ]]; then
+    [[ "$net" == arc ]] || { echo "refusing: REHEARSAL_USDC=native needs an Arc Foundry anvil (anvil_nodeInfo.network arc; this node: $net)"; exit 1; }
+  else
+    [[ "$net" != arc ]] || { echo "refusing: $RPC is an Arc Foundry anvil (network arc); run with REHEARSAL_USDC=native, or start plain anvil for the stand-in"; exit 1; }
+  fi
 }
 
 log() { printf '%s\n' "$*" | tee -a "$LOG"; }
@@ -168,13 +191,18 @@ step_node() {
   guard
   # Appends (R17c): each run starts a new section, so earlier runs stay in the log.
   [[ -s "$LOG" ]] && log ""
-  log "# ${RUN_LABEL:-R18} rehearsal log ($(date -u +%Y-%m-%dT%H:%MZ)); node $(cast rpc web3_clientVersion --rpc-url "$RPC"), chain 5042, block $(cast block-number --rpc-url "$RPC")"
+  log "# ${RUN_LABEL:-R18} rehearsal log ($(date -u +%Y-%m-%dT%H:%MZ)); node $(cast rpc web3_clientVersion --rpc-url "$RPC"), chain 5042, block $(cast block-number --rpc-url "$RPC"); USDC mode $USDC_MODE (anvil_nodeInfo.network $(cast rpc anvil_nodeInfo --rpc-url "$RPC" | jq -r '.network // "plain"'), hardfork $(cast rpc anvil_nodeInfo --rpc-url "$RPC" | jq -r '.hardFork // "?"'))"
   log "# step	tx	gas	status	command"
 }
 
-step_usdc() { # rehearsal-only: Arc's USDC precompile cannot run on anvil (measured: OpcodeNotFound in 0x1800...0000)
-  guard
+step_usdc() { # rehearsal-only: Arc's USDC precompile cannot run on PLAIN anvil (measured: OpcodeNotFound in 0x1800...0000);
+  guard        # Arc Foundry's anvil runs it (run A15), and then no stand-in is installed (REHEARSAL_USDC=native)
   local code
+  if [[ "$USDC_MODE" == native ]]; then
+    log "usdc	REHEARSAL_USDC=native: NO stand-in installed; the node runs Arc's USDC precompiles (0x1800...0000 code $(cast code 0x1800000000000000000000000000000000000000 --rpc-url "$RPC"), the real implementation $USDC_IMPL behind the proxy $USDC)"
+    log "usdc	check: balanceOf(holder) = $(cast call $USDC 'balanceOf(address)(uint256)' $H_USDC --rpc-url "$RPC") (native/1e12 = $(python3 -c "print($(cast balance $H_USDC --rpc-url "$RPC") // 10**12)"))"
+    return
+  fi
   code=$(cd "$PROJ" && forge inspect ArcUsdcAnvilStandIn deployedBytecode)
   cast rpc anvil_setCode "$USDC_IMPL" "$code" --rpc-url "$RPC" >/dev/null
   log "usdc	anvil_setCode $USDC_IMPL <ArcUsdcAnvilStandIn runtime, $(((${#code} - 2) / 2)) bytes> (REHEARSAL-ONLY; the proxy $USDC is kept)"
@@ -184,7 +212,11 @@ step_usdc() { # rehearsal-only: Arc's USDC precompile cannot run on anvil (measu
 step_gas() { # native gas from a real holder to every stand-in that sends a transaction
   guard
   need_canary
-  for a in "$OPERATOR:5" "$DEPLOYER:10" "$TRADER:5" "$KEEPER:20" "$OWNER:2" "$OWNER2:2"; do
+  # Run A15 (Andrew's round-6 R7): the Safe owners get 5 USDC of gas each, not 2. Gas is paid in USDC on Arc (one
+  # balance: 1 "ether" here is 1 USDC), and with the real precompile (REHEARSAL_USDC=native) the fork's base fee is 20 gwei
+  # (gas price 21 gwei), so one Safe execution of a ~11.5 M-gas canary batch costs ~0.24 USDC: 2 USDC ran out at the tenth
+  # of the owner's 14 executions (bundles 1-2, the signer set, 8 canaries, the fund, the claims, the unpause; ~3.4 USDC).
+  for a in "$OPERATOR:5" "$DEPLOYER:10" "$TRADER:5" "$KEEPER:20" "$OWNER:5" "$OWNER2:5"; do
     send gas "$H_USDC" "${a%%:*}" --value "${a##*:}ether"
   done
   # Arc's forked native-USDC balance presents the keeper's 20ether transfer as
@@ -434,10 +466,86 @@ step_trade() { # 8 buys per launch by the trader, one block apart, after the hoo
   need_canary
   paused true trade
   mine 10 1
+  if [[ "$USDC_MODE" == native ]]; then # run A15: production's split (runbook 12.5 (a) and (b)) on the Arc Foundry fork
+    trade_native
+    return
+  fi
   for i in 1 2 3 4 5 6 7 8; do
     CANARY_CREATOR=$SAFE fscript "trade$i" "$TRADER" script/CanaryPortal9.s.sol:CanaryPortal9Trade
     mine 1 1
   done
+}
+
+# Run A15: 12.5 as production runs it. (a) forge's CanaryPortal9Trade x 8 rounds buys the canaries whose buy moves no Arc
+# USDC: plain forge simulates each script locally in revm, where the precompile is the 0xef marker, so on this fork it
+# cannot buy the USDC-moving ones even though the NODE could execute them; the script skips a canary only on a production
+# config, so this step hands it a temp copy of the manifest with the USDC-moving canaries in `dropped` (the real manifest
+# is untouched; every other step reads it). (b) the three USDC-moving canaries (the USDC launch, bUSDC-EURC, bUSDC-ARGUS:
+# the set `usdc_canaries` reads on chain and checks against the config) are bought by tools/portal9-broadcast's own
+# canary-trade-usdc code: the `--simulate` dry run (every read of a round, AF-109) and then `run_usdc_buys` (8 rounds,
+# one block apart, $50 at the live price, the exact fill less 1%, `cast estimate` x 130% + 25,000, the Safe's nonce()
+# read again before every round), through `cast send --unlocked` from the stand-in trader against this loopback node.
+# The CLI gates that are production-only are not run here and are named in the log.
+trade_native() {
+  # The temp copy lives beside the real manifest: forge reads it through vm.isFile / vm.readFile, and foundry.toml's
+  # fs_permissions allow the deploy folder, not $TMPDIR (measured in run A15: "not allowed to be accessed").
+  local tmpman="$DEPLOY/portal9-canary-manifest.anvil.native-forge-rounds.TEMP.json" i
+  python3 - "$ROOT" "$RPC" "$TRADER" "$PORTAL9_CANARY_MANIFEST" "$tmpman" "$LOG" <<'PYUSDC'
+import json, os, sys
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
+root, rpc, trader, manifest, tmpman, log = sys.argv[1:7]
+ld = SourceFileLoader("portal9_broadcast", os.path.join(root, "tools", "portal9-broadcast"))
+pb = module_from_spec(spec_from_loader("portal9_broadcast", ld)); ld.exec_module(pb)
+cfg = json.load(open(pb.pd.CONFIG))
+node = pb.Node(rpc, trader, ["--unlocked"], dict(os.environ))
+usdc = pb.usdc_canaries(cfg, node, pb.pd.PREDICTED)  # the set on chain, checked against the config (refuses otherwise)
+m = json.load(open(manifest))
+m["dropped"] = list(m.get("dropped") or []) + [
+    {"name": c.name, "token": c.token, "reason": "REHEARSAL_USDC=native: bought by canary-trade-usdc's path, not forge"}
+    for c in usdc]
+m["_comment"] = "TEMP COPY for the forge trade rounds of a REHEARSAL_USDC=native run (run A15): never committed"
+json.dump(m, open(tmpman, "w"), indent=2)
+with open(log, "a") as f:
+    print("trade\tREHEARSAL_USDC=native: forge buys " + ", ".join(n for n in m["_names"] if n not in {c.name for c in usdc})
+          + "; canary-trade-usdc's path buys " + ", ".join(c.name for c in usdc)
+          + f" (temp manifest {os.path.relpath(tmpman, root)} for the forge rounds only)", file=f)
+PYUSDC
+  for i in 1 2 3 4 5 6 7 8; do
+    CANARY_CREATOR=$SAFE PORTAL9_CANARY_MANIFEST="$tmpman" fscript "trade$i" "$TRADER" script/CanaryPortal9.s.sol:CanaryPortal9Trade
+    mine 1 1
+  done
+  rm -f "$tmpman"
+  log "tradeUsdc	tools/portal9-broadcast canary-trade-usdc's code (run_usdc_buys) against $RPC from the unlocked trader $TRADER; gates run live: usdc_canaries (the set vs the config), require_fresh (AF-11), require_safe_nonce before every round (the manifest's fund.nonceAfter $(manifest '.fund.nonceAfter')), every send's cast estimate; production-only gates NOT run (they refuse a rehearsal config or a loopback by design): signer_checks / DEPLOY-12 and the wallet flag (--unlocked here), require_approved / DEPLOY-15, require_build_settings, require_audit_binding, require_known_arc, require_arc_rpc / RA-T-3, require_predictions_current, require_offline_clean / AF-93"
+  python3 - "$ROOT" "$RPC" "$TRADER" "$LOG" <<'PYUSDC'
+import json, os, subprocess, sys, types
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
+root, rpc, trader, log = sys.argv[1:5]
+ld = SourceFileLoader("portal9_broadcast", os.path.join(root, "tools", "portal9-broadcast"))
+pb = module_from_spec(spec_from_loader("portal9_broadcast", ld)); ld.exec_module(pb)
+cfg = json.load(open(pb.pd.CONFIG))
+class Tee:  # the module's print(..., file=out) lines, to stdout and to the log with the step prefix
+    def __init__(self, f): self.f, self.buf = f, ""
+    def write(self, s):
+        sys.stdout.write(s); self.buf += s
+        while "\n" in self.buf:
+            line, self.buf = self.buf.split("\n", 1)
+            self.f.write("tradeUsdc\t" + line + "\n")
+    def flush(self): sys.stdout.flush(); self.f.flush()
+def mine(_seconds):  # the driver waits for a new block between rounds (wait_next_block); this local node mines on request
+    subprocess.run(["cast", "rpc", "anvil_mine", "0x1", "0x1", "--rpc-url", rpc], check=True, capture_output=True)
+with open(log, "a") as f:
+    out = Tee(f)
+    node = pb.Node(rpc, trader, ["--unlocked"], dict(os.environ))
+    pb.require_fresh(cfg, node)  # AF-11, live
+    a = types.SimpleNamespace(simulate=True, start_round=1, start_at=None, safe_nonce=None, sender=trader)
+    rc = pb.run_usdc_buys(a, cfg, node, out, sleep=mine, predicted=pb.pd.PREDICTED)
+    if rc != 0: sys.exit("canary-trade-usdc --simulate (the dry run) did not pass")
+    a.simulate = False
+    rc = pb.run_usdc_buys(a, cfg, node, out, sleep=mine, predicted=pb.pd.PREDICTED)
+    if rc != 0: sys.exit("canary-trade-usdc's buys did not all pass")
+PYUSDC
 }
 
 # REHEARSAL-ONLY (audit round 2 R2-T-1 / R2-T-2), never in production: the audit's two planted-lock attacks after the

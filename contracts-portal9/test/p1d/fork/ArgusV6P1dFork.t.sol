@@ -198,7 +198,7 @@ contract ArgusV6P1dForkTest is Test, PermitSigning {
 
     // ================================================================ helpers
     function _fund(address quote, address who, uint256 amount) internal {
-        if (quote == USDC) ArcUsdc.deal6(who, amount);
+        if (quote == USDC) ArcUsdc.give6(who, amount);
         else deal(quote, who, IERC20(quote).balanceOf(who) + amount);
         vm.prank(who);
         IERC20(quote).approve(address(portal), type(uint256).max);
@@ -271,7 +271,7 @@ contract ArgusV6P1dForkTest is Test, PermitSigning {
     function _swap(address token, bool isBuy, int256 amount) internal returns (BalanceDelta d) {
         (PoolKey memory k, bool q0) = _key(token);
         address q = portal.launches(token).quote;
-        if (q == USDC) ArcUsdc.deal6(TRADER, 1_000_000e6);
+        if (q == USDC) ArcUsdc.give6(TRADER, 1_000_000e6);
         else deal(q, TRADER, 1_000_000e6);
         vm.startPrank(TRADER, TRADER);
         IERC20(q).approve(address(trader), type(uint256).max);
@@ -313,7 +313,7 @@ contract ArgusV6P1dForkTest is Test, PermitSigning {
         vm.prank(SAFE);
         lineControl.setLaunchFee(2e6);
         address signer = vm.addr(SIGNER_PK);
-        ArcUsdc.deal6(signer, 1_000e6);
+        ArcUsdc.give6(signer, 1_000e6);
         for (uint256 o; o < 2; ++o) {
             LaunchParams memory p = _forkPermitParams(signer, USDC, o == 0);
             (bytes32 dg, uint256 total) = _forkDigest(p, signer);
@@ -351,7 +351,7 @@ contract ArgusV6P1dForkTest is Test, PermitSigning {
         lineControl.setLaunchFee(2e6);
         address signer = vm.addr(SIGNER_PK);
         deal(EURC, signer, 1_000e6);
-        ArcUsdc.deal6(signer, 100e6);
+        ArcUsdc.give6(signer, 100e6);
         vm.startPrank(signer);
         IERC20(EURC).approve(PERMIT2_ADDR, type(uint256).max);
         IERC20(USDC).approve(PERMIT2_ADDR, type(uint256).max);
@@ -427,7 +427,7 @@ contract ArgusV6P1dForkTest is Test, PermitSigning {
         // launchWithPermit, Permit2 batch.
         address signer = vm.addr(SIGNER_PK);
         deal(EURC, signer, 1_000e6);
-        ArcUsdc.deal6(signer, 100e6);
+        ArcUsdc.give6(signer, 100e6);
         vm.startPrank(signer);
         IERC20(EURC).approve(PERMIT2_ADDR, type(uint256).max);
         IERC20(USDC).approve(PERMIT2_ADDR, type(uint256).max);
@@ -465,7 +465,7 @@ contract ArgusV6P1dForkTest is Test, PermitSigning {
 
         address signer = vm.addr(SIGNER_PK);
         // EIP-3009, USDC, 100%, type (a).
-        ArcUsdc.deal6(signer, 1_000e6);
+        ArcUsdc.give6(signer, 1_000e6);
         LaunchParams memory u = _forkPermitParams(signer, USDC, false);
         u.devLock = DevLock(10_000, 90 days, 0, 1);
         (bytes32 dg, uint256 total) = _forkDigest(u, signer);

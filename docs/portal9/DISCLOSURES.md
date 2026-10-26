@@ -57,6 +57,7 @@ can deliver an alert. `R2 J5` found that these conditions were not required toge
 | Which pools carry a fee (Portal 8's included) | not established for 24,430,314–24,730,313 (19 events, pools not identified); from 24,730,314 to 25,673,989: **none is a Portal 9 or Portal 8 pool** (all three are hookless static-fee pools; Portal 8 pools carry `ArgusV5TaxHook`, Portal 9 pools their own hook and the dynamic-fee flag, `ArgusV4Portal`'s are 1% / spacing 200; Portal 9 is not deployed) | spec v2.30 §0.22 C9; `SESSION_LOG.md` (ad) |
 | Measured effect on a Portal 9 pool at 0.1% / 0.1% (EURC launch, Arc fork, both orderings) | buy of 100 EURC at a 3% buy tax: tax unchanged (3,000,000 raw), ~0.096% fewer tokens (97,000 raw EURC accrued to the protocol); sell of half at a 5% sell tax: tax 2,476,288 → 2,471,340 raw, quote out 147,049,466 → 146,955,454 raw | `test/p1d/fork/ArgusV6P1dFork.t.sol::test_fork_v4ProtocolFee` (NatSpec and log) |
 | Why Argus cannot stop it | the hook overrides only the LP fee (to 0, R-HOOK-1); the protocol fee is the PoolManager's | spec v2.30 §15 "Uniswap v4 protocol fee", §0.21 item 7 |
+| **Exact-output buys (run A15, 2026-10-26; Andrew's round-6 R5)** | on an exact-output buy with a protocol fee on, the tax also covers the protocol fee (at most 0.001% of the buy): the trader pays it inside the tax, not on top of it; the text above ("on top of the token's buy tax") describes the exact-input buy the site routes. The spec's §15 paragraph says so at the next bump | round 6 (2026-10-24 to 26), recorded in `audit/P9_AUDIT_FINAL_CHANGES.md` AF-225 |
 
 **Monitoring (owner: the keeper).** An alert on every `ProtocolFeeUpdated(PoolId indexed id, uint24 protocolFee)`
 (topic0 `0xe9c42593e71f84403b84352cd168d693e2c9fcd1fdbcc3feb21d92b43e6696f9`, `cast keccak`) from Arc's PoolManager whose
@@ -65,3 +66,24 @@ can deliver an alert. `R2 J5` found that these conditions were not required toge
 verifies 24,730,314 → 25,673,989 (session (ad)); until the keeper scans it, the range **25,673,990 → head** is
 unverified (the keeper checks every pool's current fee when it first learns the pool, and alerts on every later
 update).
+
+## D-2. A wallet on Circle's USDC blocklist cannot be paid until it is unblocked (round-6 O4; run A15, 2026-10-26)
+
+**Text for the site and the launch docs:**
+
+> Portal 9 pays out in USDC and in the other quote tokens on Arc. Circle keeps a blocklist for USDC on Arc, and Arc
+> enforces it on every USDC move. If your wallet is on that list, USDC cannot move to it or from it: you cannot withdraw
+> a takeover deposit or claim your dividends, and nobody can move them for you, not Argus, not the token's creator, not
+> the Argus Safe. Nothing is lost: what you are owed stays recorded, and once Circle unblocks the wallet everything is
+> paid in full. The same holds for a creator's payout wallet and for Argus's own fee wallets.
+
+**Facts behind it:**
+
+| Fact | Value | Source |
+|---|---|---|
+| Arc's USDC blocklist | enforced at runtime on every move: a `transfer` or `transferFrom` whose sender or recipient is blocklisted reverts (state rolls back, the gas is consumed); a transaction from a blocklisted sender is rejected by the RPC node before the mempool; `Blocklisted` / `UnBlocklisted` events on the USDC contract `0x3600…0000` publish the list | docs.arc.io: Concepts > Execution layer (the Native Coin Control precompile `0x1800…0001`, "address blocklist for the native coin"), Integrate > Wallet integration, Infrastructure > "Monitor Blocklist Compliance" |
+| The revert a payout sees | `Error("Blacklistable: account is blacklisted")`, bubbled raw by SafeERC20 out of the Portal 9 call; the keeper decodes it as AR-5 and raises `p9:ar-5:<target>` (warn) with the leg, the payer and the recipient, holds the target unsimulated for about an hour and never sends it; it resolves when a later simulation proves | keeper run B13 `ea1caab6`; spec v2.32 §15 risk register AR-5 |
+| Why nothing is lost | every payout is a pull from the launch's escrow against a recorded entitlement (ESCROW-01; lane entitlements = share × receipts − drawn); a failed payout changes nothing; the takeover deposit stays in the desk's application record | spec v2.32 §6 escrow, R-CTO-4 / R-CTO-5 |
+| Measured by round 6 (2026-10-24 to 26, Arc fork) | a blocklisted wallet could not withdraw its takeover deposit or its dividends, and nothing could move them for it; after unblocking everything was paid in full | Andrew's round-6 report, O4 (`audit/P9_AUDIT_FINAL_CHANGES.md` AF-213) |
+| The line's own wallets | a launch fee above zero with a blocklisted fee router stops every launch: the Safe sets the fee to zero or moves the router (O5; runbook §6.6, a rule for any later `setLaunchFee`); native dust sweeping hands a blocked team share to the buyback leg (under a millionth of a dollar; R9) | round-6 O5, R9 (AF-214, AF-229) |
+| How the site shows it | the text above on the claim, dividend and takeover pages, and in the launch docs; the site may test a wallet with `isBlacklisted(address)` on `0x3600…0000` before a claim and show the line when it is true | `handoff/OPEN_QUESTIONS_FOR_POTATO.md` Q-29 |

@@ -1778,7 +1778,7 @@ unless marked ★.
 **M (RULED 2026-10-15, `R2 J4`: fix all; AF-10)** · SCRIPT / DOC · ★
 - **Decision.** On Arc, `CanaryPortal9Trade` buys only the canaries whose buy moves no Arc USDC and lists the others (`PORTAL9_CANARY_KEEPER_BUY`: USDC, bUSDC-EURC, bUSDC-ARGUS) for the keeper's driver; `CanaryPortal9Crank` and `tools/portal9-broadcast canary-crank` refuse a production config: 12.7 is the production keeper's own cranking (the keeper is not stopped; DEPLOY-14 retired).
 - **Recorded.** `R2 J4`; runbook 12.5, 12.7, §3.0; deploy-scripts report §5.3; `eab9113d`. `audit/P9_AUDIT_FINAL_CHANGES.md`; session (al), 2026-10-16, `portal9/audit-final-1`.
-- **Reason.** Arc's USDC is a view over the 0x1800 precompile, which revm does not execute: forge's gas dry run (DEPLOY-10) cannot simulate any step that moves it, so those steps could not broadcast on mainnet.
+- **Reason.** Arc's USDC is a view over the 0x1800 precompile, which revm does not execute: forge's gas dry run (DEPLOY-10) cannot simulate any step that moves it, so those steps could not broadcast on mainnet. **Run A15 (2026-10-26; round-6 R6):** PLAIN Foundry's revm; Circle's Arc Foundry (v0.8.0-2) runs the precompile, and the rehearsal's `REHEARSAL_USDC=native` mode proved 12.5 on an `arc-anvil` fork (runbook §9 (A15)); the deploy tools pin plain Foundry 1.7.1, so the decision stands.
 - ~~**Open.** The keeper's canary-buy command for the three USDC-moving canaries is not built (the keeper rows did not include it); until it is, the runbook's by-hand `cast` fallback (§6.1 B in the buy direction) applies.~~ **Closed by AF-18 (M, 2026-10-17; DR-D-47):** the three are bought by `tools/portal9-broadcast canary-trade-usdc` (cast), not the keeper; the by-hand fallback is gone from runbook 12.5.
 
 #### DR-D-44 · Freshness extension: a deploy past 170,000 blocks re-measures, M approves again, the preflight re-runs
@@ -1803,7 +1803,7 @@ unless marked ★.
 **M (RULED 2026-10-17, AF-18)** · CODE (tooling) / DOC · ★
 - **Decision.** The three canaries whose buy moves Arc USDC (the USDC launch, bUSDC-EURC and bUSDC-ARGUS, whose basket mint moves USDC) are bought by `canary-trade-usdc`, which sends exactly those buys with `cast` against the real node (which runs the 0x1800 precompile): the same 8 rounds one block apart, the same $50 buy at the live `priceUsd`, the same minimum out (the Universal Router's exact fill, read with an impossible minimum as `V4TooLittleReceived`, less 1%, never zero; DEPLOY-11), DEPLOY-13's wallet rule (hardware wallet or keystore), DEPLOY-15's approved-config hash and every gate of `canary-trade`, `--rpc-url arc` on every cast command line (no URL in argv, AF-13), and each send's gas limit `cast estimate` × 130% + 25,000 (DEPLOY-10). The forge path (`canary-trade`) keeps the other six canaries. The set it reads on chain must equal the config's (the USDC quote and each config basket with a USDC constituent).
 - **Recorded.** M, 2026-10-17; `tools/portal9-broadcast`, `test_portal9_broadcast.py` (`AF18UsdcCanaryBuys`, 13 tests: a fake cast node, the encoder against cast's own, the mirrored constants read back from the forge scripts); runbook 12.5 (b); `70f53284`. `audit/P9_AUDIT_FINAL_CHANGES.md`; session (al-2), 2026-10-17, `portal9/audit-final-1`.
-- **Reason.** Forge cannot broadcast a buy that moves Arc USDC on mainnet (revm cannot run the precompile, DR-D-43), and a by-hand `cast` recipe repeated 24 times on deploy day loses the forge path's guarantees.
+- **Reason.** Forge cannot broadcast a buy that moves Arc USDC on mainnet (revm cannot run the precompile, DR-D-43), and a by-hand `cast` recipe repeated 24 times on deploy day loses the forge path's guarantees. **Run A15 (2026-10-26; round-6 R6):** plain Foundry's; Arc Foundry's runs it (DR-D-43's run-A15 note); `canary-trade-usdc`'s own code was run on an `arc-anvil` fork for the first time in run A15 (runbook §9 (A15)).
 - **Not run.** Against Arc (no `ARC_RPC_URL` in run A2): its first real use is the deploy, after the rehearsal at the deploy head.
 
 #### DR-D-48 · The freshness extension after bundle 1: `measuredAtBlock` only
@@ -2817,7 +2817,7 @@ keeper fills or departs from.
 - **Recorded.** Spec v2.30 §0.22 A (N1), D (C3); spec §10 step 6; runbook §6.1, 12.12.
 
 #### DR-OPS-35 · The EURC canary carries the dev lock; 12.1 funds its opening buy before 12.2
-**M✓B** (2026-10-12: M's ruling on the builder's V5 choice; V5, design §F.2 V5; EURC because forge cannot simulate an Arc USDC transfer) · DOC
+**M✓B** (2026-10-12: M's ruling on the builder's V5 choice; V5, design §F.2 V5; EURC because forge cannot simulate an Arc USDC transfer: **plain Foundry's forge; Arc Foundry's can, run A15, 2026-10-26, round-6 R6; the choice stands**) · DOC
 - **Decision.** One canary (EURC, the second) makes a $50 opening buy at the live price with `DevLock(5,000, 1 day, 1 day, 7)`; its DEPLOY-11 minimum comes from a reverted dry run, so the Safe must hold the EURC seed and the opening buy when 12.2 generates the bundles. The final event scan expects exactly one `Locked`; 12.6 prints `PORTAL9_CANARY_DEVLOCK`.
 - **Recorded.** Spec v2.30 §0.22 B (V5), §10 step 6; `V5.md` §2.6; runbook 12.1, 12.2, 12.6, 12.11; `b10654b`.
 

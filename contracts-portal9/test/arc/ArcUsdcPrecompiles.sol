@@ -8,9 +8,15 @@ import {Vm} from "forge-std/Vm.sol";
 /// ============================================================================================================
 ///  WHY. On Arc, the USDC ERC-20 `0x3600...0000` is a proxy whose implementation keeps NO balances in storage: it
 ///  forwards every move to a node precompile at `0x1800...0000`. On chain that address holds the single byte `0xef`, a
-///  marker the Arc client recognises and revm does not, so on a Foundry fork every `0x3600` transfer dies
-///  (`OpcodeNotFound`). P1a measured exactly this (PORTAL9_P1A_REPORT.md §2). These mocks are etched over the markers
-///  so the REAL USDC proxy and implementation run unmodified on the fork.
+///  marker the Arc client recognises and revm does not, so on a PLAIN Foundry fork (forge / anvil 1.7.1, the project's
+///  pinned toolchain) every `0x3600` transfer dies (`OpcodeNotFound`). P1a measured exactly this (PORTAL9_P1A_REPORT.md
+///  §2). These mocks are etched over the markers so the REAL USDC proxy and implementation run unmodified on the fork.
+///  **Plain Foundry only (run A15, 2026-10-26; Andrew's round-6 R6):** Circle's Arc Foundry (`circlefin/arc-foundry`,
+///  v0.8.0-2 = foundry 1.7.1-dev `d497bee`, installed beside the pinned toolchain as `arc-forge` / `arc-cast` /
+///  `arc-anvil`) runs Arc's precompiles: on an `arc-anvil` fork of Arc at 23,926,200 a holder's `transfer` of 1 USDC
+///  executed (status 1, 73,746 gas) with Arc's double `Transfer` log, and the deploy rehearsal ran its USDC path on it
+///  with no stand-in (`tools/portal9-rehearsal`, `REHEARSAL_USDC=native`; runbook §9 (A15)). These mocks are for the
+///  plain toolchain the build and the deploy tools pin.
 ///
 ///  PROVENANCE. The audit's 270-test harness (which ships its own mocks) is NOT on this machine (P0 §7.5; searched
 ///  again in P1b: no `audit` folder under ~/Desktop/Agent Mac/outputs holds Solidity). These are minimal mocks written
@@ -33,13 +39,30 @@ import {Vm} from "forge-std/Vm.sol";
 ///       - then, from `0x3600...0000`, the amount in 6 decimals (67,435).
 ///     The real implementation emits the second one itself. The mock precompile reproduces the first by calling a
 ///     log emitter etched at `0xffff...fffe`, during the precompile call, so the order matches the chain.
-///  3. `0x1800...0001` blocklist precompile: `isBlocklisted(address)` (a STATICCALL from the implementation, on the
-///     SPENDER of `transferFrom` only), with a test setter.
+///  3. `0x1800...0001`, Arc's **Native Coin Control** precompile ("Address blocklist for the native coin": docs.arc.io,
+///     Concepts > Execution layer): `isBlocklisted(address)` (selector `0x8e204c43`), a STATICCALL from the
+///     implementation, with a test setter. **What the implementation asks it, measured on an Arc Foundry fork at
+///     23,926,200 (run A15, 2026-10-26, `debug_traceCall` with the call tracer):** `transferFrom` asks ONCE, about the
+///     SPENDER (`msg.sender`) only, before the move; `transfer` does not ask at all; the proxy's `isBlacklisted(address)`
+///     view forwards the asked address to it. **What Arc's USDC blocklist actually does** (docs.arc.io, Integrate >
+///     Wallet integration and Infrastructure > "Monitor Blocklist Compliance"): it is enforced at runtime on EVERY
+///     move: a `transfer` or `transferFrom` whose SENDER or RECIPIENT is blocklisted reverts (state rolls back, the gas
+///     is consumed); a transaction from a blocklisted sender is rejected by the RPC node before the mempool; the
+///     `Blocklisted` / `UnBlocklisted` events on `0x3600...0000` publish the list. That from / to enforcement is done
+///     inside the Native Coin Authority precompile (`0x1800...0000`, the move itself; item 1), not through a call the
+///     implementation makes, so it is NOT modelled here: the mock's `transfer(from, to, amount18)` moves native balance
+///     for any `from` and `to`, and `setBlocked` only answers the spender question above. A test about a blocklisted
+///     holder (AR-5; round 6's O4: a blocklisted wallet cannot withdraw its takeover deposit or its dividends until
+///     unblocked, and nothing can move them for it) must model that revert itself (a precompile mock that refuses, as
+///     contracts-ark's `NativeRejector` does for native payouts). Before run A15 this item read "on the SPENDER of
+///     `transferFrom` only" as if that were the whole blocklist.
 ///
 ///  WHAT IS NOT MODELLED (do not over-trust these mocks)
 ///  - Native-value transfers (`call{value:}`) emit Arc's 18-decimal log at the node level, below the EVM. revm has no
 ///    hook for it, so on a fork a native send emits NO log at all. Only ERC-20 (`0x3600`) moves get the double log.
-///  - Arc's node-level blocklist on native value transfers (the second of Arc's two blocklists). Not emulable.
+///  - The from / to blocklist on every USDC move, ERC-20 or native value, enforced by the Native Coin Authority
+///    (item 3), and the RPC node's pre-mempool rejection of a blocklisted sender. Not emulated: `setBlocked` affects the
+///    `transferFrom` spender check only.
 ///  - `vm.deal` is not journaled: a balance moved by the mock SURVIVES a reverting frame. A test that expects a USDC
 ///    move inside a reverting call must snapshot around it (`vm.snapshotState` / `revertToState`).
 ///  - `0x1800...0002` and above also hold the `0xef` marker on chain; nothing on the P1b paths reaches them. A test
@@ -124,8 +147,18 @@ library ArcUsdc {
         return (ArcNativeUsdcPrecompileMock(payable(NATIVE)), ArcBlocklistPrecompileMock(BLOCKLIST));
     }
 
-    /// @notice Give `who` `amount6` of USDC (6 decimals) by setting its native balance (one balance on Arc).
+    /// @notice Give `who` EXACTLY `amount6` of USDC (6 decimals) by SETTING its native balance (one balance on Arc).
+    ///         Run A15 (2026-10-26; Andrew's round-6 R8): it sets, as this comment always said. Before run A15 it ADDED
+    ///         (`who.balance + amount6 * 1e12`) while every fork fixture's `_give` passed `balanceOf(who) + amount` into
+    ///         it, so funding an address twice doubled what it already held (no assertion depended on it: the fork suites
+    ///         pass unchanged). To add, pass `balanceOf(who) + amount` (the fixtures) or use `give6`.
+    ///         `test/arc/fork/ArcUsdcDeal6Fork.t.sol` pins both.
     function deal6(address who, uint256 amount6) internal {
+        VM.deal(who, amount6 * 1e12);
+    }
+
+    /// @notice Add `amount6` of USDC (6 decimals) to `who` (the additive form; `balanceOf == balance / 1e12` on Arc).
+    function give6(address who, uint256 amount6) internal {
         VM.deal(who, who.balance + amount6 * 1e12);
     }
 }

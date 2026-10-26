@@ -112,7 +112,7 @@ contract ArgusV6P3ForkTest is Test {
         // One taxed swap's booking: the fee lands in the escrow as 6909 claims only.
         address payer = address(0xBA1E);
         uint256 fee = 1_000e6;
-        if (quote == USDC) ArcUsdc.deal6(payer, fee);
+        if (quote == USDC) ArcUsdc.give6(payer, fee);
         else deal(quote, payer, fee);
         vm.prank(payer);
         IERC20(quote).approve(address(hook), fee);

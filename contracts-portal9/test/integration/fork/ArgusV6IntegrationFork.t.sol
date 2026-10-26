@@ -69,7 +69,7 @@ contract ArgusV6IntegrationForkTest is IntegrationBase {
     }
 
     function _give(address asset, address who, uint256 amount) internal override {
-        if (asset == USDC) ArcUsdc.deal6(who, amount);
+        if (asset == USDC) ArcUsdc.give6(who, amount);
         else deal(asset, who, IERC20(asset).balanceOf(who) + amount);
     }
 

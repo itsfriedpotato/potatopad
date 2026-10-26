@@ -112,6 +112,14 @@ Sources: site spec header, §0, §1.2, §1.3; register DR-S-30, DR-S-31; `docs/p
 | Q-19 | Keeper | Turn on the keeper's bond-refresh duty? | **Answered: off (M, 2026-10-16; AF-03, D-1)** |
 | Q-20 | Keeper | Prune or archive old keeper journal rows? | No change |
 | Q-21 | Keeper | Which Portal 7 conversion call is live? | The converter the keeper implements |
+| Q-22 | Site port (round 6, S1 High) | The RPC transport drops a revert's error data, so every browser quote fails | None in the repository: fix in the port (§6) |
+| Q-23 | Site port (round 6, S2) | The DefiLlama adapter: five lanes and the old launch event | None: read four lanes, decode the 20-word `Launched`, isolate the Portal 9 branch |
+| Q-24 | Site port (round 6, S3) | `eth_simulateV1` / `debug_traceCall` unsupported on the official host; the relay limits requests, not calls | None: quote server-side through the paid node, pool maths as the fallback; count calls, scope log queries, refuse state overrides |
+| Q-25 | Site port (round 6, S4) | Six smaller items (the explorer fallback, the sign-in domain and origin, the takeover page's fee and controls, the lanes panel, the badge copy, a finite seed bound) | None: each as listed in §6 |
+| Q-26 | Claim signing service (round 6, C1) | A claim of more than about 36 tokens with five keys owed exceeds one Arc transaction | None: split into two transactions and simulate before signing |
+| Q-27 | Site copy (round 6, R2, R3) | Creator guidance: a migrator sells from second 3 or is snipe-listed; the snipe list holds only the creator's own wallets | The texts in §6 |
+| Q-28 | Site copy (round 6, R4; run A15) | The badge copy: the latch ticks and the gas a swap needs above its estimate to latch | The texts in §6 |
+| Q-29 | Site copy (round 6, O4) | Where the D-2 blocklist disclosure appears | `DISCLOSURES.md` D-2's three places (§6) |
 
 ## 1. Site port (`arguspad`)
 
@@ -518,3 +526,106 @@ Sources: keeper `f2c99fbc:keeper/HANDOFF.md` §A item 2 (lines 538-541); keeper 
 - **Answer:**
 
 Sources: keeper `f2c99fbc:keeper/HANDOFF.md` Day-one D1 intro, §D row H11 (line 755), §2 row H11 (line 989).
+
+## 6. Round 6 (Andrew's test pass, 2026-10-24 to 26; recorded in run A15, 2026-10-26)
+
+What Andrew's round 6 found in the frozen site code (`b3fdee41`, driven headless through every Portal 9 flow on an Arc
+fork, 27 test groups), in the claim signing service, and in the copy. None is a contract change (the freeze holds).
+Each is Potato's: the port, the service, or the texts. Recorded with owners and status in
+`audit/P9_AUDIT_FINAL_CHANGES.md` §4.19 (AF-217…AF-225). The site branch (`portal9/audit-final-1-site`, `f7618e8d`) was
+not edited by run A15.
+
+### Q-22 · S1 (High): the RPC transport drops a revert's error data, so every browser quote fails
+
+- **Context.** The frozen site code's transport (`lib/rpc.ts:148-150`) rethrows a failed `eth_call` without the error's
+  `data` and `code`. The trade quote is read from a deliberate revert (the exact fill arrives as `V4TooLittleReceived`,
+  runbook §6.1 B; AF-37 / the site spec §4), so with the data dropped every quote fails, on every node.
+- **Question.** In the port, does the transport keep `error.data` and `error.code` on the thrown error, and is the quote
+  tested through the real transport?
+- **Why the code needs it.** Without it no trade panel quotes; a stub transport in tests hides it.
+- **Our default.** Keep both fields on the error (and the raw body), and test the quote through the real transport
+  against the fork (round 6's harness did).
+- **Answer:**
+
+### Q-23 · S2 (Medium): the DefiLlama adapter reads five lanes and keys on the old launch event
+
+- **Context.** The adapter reads five lanes where the tag has four (the lane removal, spec v2.30) and keys on the old
+  `Launched` event (AF-121: it now has 20 words and ends with `launcher`, topic0 `0x9ad211c1…0c73`). Filling in Portal 9
+  as frozen would blank the whole Argus fees page, Portals 3 to 8 included.
+- **Question.** Read four lanes, decode the 20-word `Launched`, and isolate the Portal 9 branch so an error there never
+  blanks the earlier portals?
+- **Our default.** Yes to all three; the Portal 9 branch behind its own try / catch, the other portals' numbers never
+  waiting on it.
+- **Answer:**
+
+### Q-24 · S3 (Medium): `eth_simulateV1` and `debug_traceCall` are unsupported on the official host; the relay's limits
+
+- **Context.** Both return "not supported" on `https://rpc.mainnet.arc.io`, and the site's relay refuses them. The relay
+  limits requests, not calls: one request with 50 unscoped log queries returned 64 MB.
+- **Question.** Quote the opening buy server-side through the paid node (`rpc.paidNodeHosts`, the deploy's second RPC;
+  AF-107) with pool maths as the fallback? Count calls (not requests), require an address in every log query, and refuse
+  state overrides in the relay?
+- **Our default.** Yes to each.
+- **Answer:**
+
+### Q-25 · S4 (smaller): six items
+
+1. `rpc.arc-scan.org` is still a fallback, with six explorer links per token page: it is retired (AF-118 / DR-S-02); use
+   the official host and the paid node, one explorer.
+2. The sign-in message names the old domain and accepts a foreign origin: use `https://argus.world`, refuse any other.
+3. The takeover page shows the current fee instead of the kept one (the fee is snapshotted at application, AF-102) and
+   has no expire or withdraw controls: show the application's own fee; add both controls.
+4. Lock-lane leftovers hide the lanes panel (the lane removal, spec v2.30): remove them.
+5. The badge copy should say a swap needs gas above its estimate to latch: round 6 says about 100,000 for a plain quote;
+   run A15 measured about 341,000 to 348,000 above the lowest passing limit for the two-pool EURC basket at the committed
+   cap (Q-28; `audit/P9_AUDIT_FINAL_CHANGES.md` AF-247).
+6. The launch form must sign a finite seed bound (`maxSeedQuote`, R-POR-6; the fork tests' permit path signs the live
+   seed × 2), never `type(uint256).max`.
+
+- **Answer:**
+
+### Q-26 · C1: a claim of more than about 36 tokens with five keys owed exceeds one Arc transaction
+
+- **Context.** Measured by round 6: 40 tokens 18.0 M gas, 50 tokens 22.5 M, against Arc's 16,777,216 per-transaction
+  cap; 50 tokens on one key needs 10.0 M and is fine.
+- **Question.** Does the claim signing service split such a claim into two transactions and simulate before signing?
+- **Our default.** Yes: split by token count so each transaction simulates under the cap with margin (`eth_estimateGas`
+  on the paid node; `eth_simulateV1` where supported, Q-24), and sign only what simulated.
+- **Answer:**
+
+### Q-27 · Creator guidance in the launch form and docs (R2, R3)
+
+- **Texts.** (R2) "If you plan to sell some of your opening buy, wait until **3 seconds** after the launch, or put the
+  selling wallet on your snipe list before launching. Inside the first 3 seconds the anti-snipe surcharge applies to
+  every public sale: selling 10% of a $39,164 opening buy at second 0 pays about 24,524 USDC of surcharge." (R3) "Your
+  snipe list is for wallets **you** control. Never list a shared relayer, bundler or exchange wallet: a listed address
+  exempts **every** buy it submits, for anyone." (The list keys on `tx.origin`: spec §15, v2.29 §0.21 item 7.)
+- **Default.** Both texts, on the launch form beside the snipe-list field and in the launch docs; the spec's §5 step 3
+  note at the next bump.
+- **Answer:**
+
+### Q-28 · The badge copy (R4; run A15)
+
+- **Texts.** "The bond badge latches on the first public swap after the price has held past the bond level: one tick
+  past the raw bond tick for quotes up to $100 a unit, two ticks up to $1,000,000 a unit." And: "A swap latches the badge
+  only if it carries enough gas for the price read." **The figure (run A15, measured on the fork for a sparsely traded
+  bUSDC-EURC launch, `test/fullline/fork/BasketEurcTwoPoolGas.t.sol`):** at the committed cap 150,000 the swap must carry
+  about **455,000 gas, about 341,000 (a buy) to 348,000 (a sell) above the lowest limit at which it passes** (what a
+  wallet's estimate gives; the read is skipped there, the badge not latched); at a 350,000 cap 670,000 (about 556,000 to
+  565,000 above), at 500,000 832,500 (about 718,000 to 728,000 above). Round 6's "about 100,000 above its estimate" is
+  the single-quote figure; the copy should name the live cap's figure, and the site may read `priceReadGasCap()`.
+  `audit/P9_AUDIT_FINAL_CHANGES.md` AF-247.
+- **Default.** Both, on the token page's badge tooltip.
+- **Answer:**
+
+### Q-29 · Where the D-2 blocklist disclosure appears (O4)
+
+- **Context.** `DISCLOSURES.md` D-2 (run A15): a wallet on Circle's USDC blocklist cannot be paid until it is unblocked;
+  nothing is lost.
+- **Question.** Where does the site show it?
+- **Our default.** On the claim, dividend and takeover pages (near the action), and in the launch docs; the site may test
+  the connected wallet with `isBlacklisted(address)` on `0x3600…0000` before a claim and show the line when it is true.
+- **Answer:**
+
+Sources: Andrew's round-6 report (2026-10-24 to 26), as recorded in `audit/P9_AUDIT_FINAL_CHANGES.md` §4.19; `DISCLOSURES.md`
+D-1 (the R5 note) and D-2; runbook §3.1 (O2), §3 (the cap), §6.6 (the fee and the treasury share).

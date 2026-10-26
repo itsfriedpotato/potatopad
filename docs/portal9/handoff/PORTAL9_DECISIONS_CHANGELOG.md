@@ -1543,7 +1543,7 @@ The dev team's decisions M confirmed as written, and M's rulings, of the P9 audi
 #### DR-D-43 · The USDC canary buys (12.5) and the canary cranks (12.7) run from the keeper's driver, not forge
 - **Date:** 2026-10-16 (P9 audit final changes). **Who:** Argus (M) (RULED 2026-10-15, `R2 J4`: fix all; AF-10). **Change:** SCRIPT / DOC.
 - **Decided:** On Arc, `CanaryPortal9Trade` buys only the canaries whose buy moves no Arc USDC and lists the others (`PORTAL9_CANARY_KEEPER_BUY`: USDC, bUSDC-EURC, bUSDC-ARGUS) for the keeper's driver; `CanaryPortal9Crank` and `tools/portal9-broadcast canary-crank` refuse a production config: 12.7 is the production keeper's own cranking (the keeper is not stopped; DEPLOY-14 retired).
-- **Why:** Arc's USDC is a view over the 0x1800 precompile, which revm does not execute: forge's gas dry run (DEPLOY-10) cannot simulate any step that moves it, so those steps could not broadcast on mainnet.
+- **Why:** Arc's USDC is a view over the 0x1800 precompile, which revm does not execute: forge's gas dry run (DEPLOY-10) cannot simulate any step that moves it, so those steps could not broadcast on mainnet. **Run A15 (2026-10-26; round-6 R6):** plain Foundry's revm; Arc Foundry's runs it (runbook §9 (A15)); the deploy tools pin plain Foundry, so the decision stands.
 - ~~**Open:** The keeper's canary-buy command for the three USDC-moving canaries is not built (the keeper rows did not include it); until it is, the runbook's by-hand `cast` fallback (§6.1 B in the buy direction) applies.~~ **Closed by AF-18 (M, 2026-10-17): the three are bought by `tools/portal9-broadcast canary-trade-usdc` (DR-D-47); the by-hand fallback is gone.**
 - Source: DR-D-43; `R2 J4`; runbook 12.5, 12.7, §3.0; deploy-scripts report §5.3; `eab9113d`. `audit/P9_AUDIT_FINAL_CHANGES.md`; session (al), 2026-10-16, `portal9/audit-final-1`.
 
@@ -1572,7 +1572,7 @@ The dev team's decisions M confirmed as written, and M's rulings, of the P9 audi
 #### DR-D-47 · The USDC canary buys (12.5) from `tools/portal9-broadcast canary-trade-usdc`, cast against the node
 - **Date:** 2026-10-17 (run A2). **Who:** Argus (M) (RULED 2026-10-17, AF-18). **Change:** CODE (tooling) / DOC.
 - **Decided:** The three canaries whose buy moves Arc USDC (the USDC launch, bUSDC-EURC, bUSDC-ARGUS) are bought by `canary-trade-usdc` with `cast` against the node, under the forge path's rules: 8 rounds one block apart, $50 at the live price, the minimum out the router's exact fill less 1% (never zero), a hardware wallet or keystore only, the approved-config hash and every gate of `canary-trade`, `--rpc-url arc` on every cast command line, each gas limit `cast estimate` × 130% + 25,000. The forge path keeps the other six.
-- **Why:** Forge cannot broadcast a buy that moves Arc USDC (DR-D-43), and a by-hand recipe repeated 24 times on deploy day loses those guarantees.
+- **Why:** Forge cannot broadcast a buy that moves Arc USDC (DR-D-43), and a by-hand recipe repeated 24 times on deploy day loses those guarantees. **Run A15 (2026-10-26; round-6 R6):** plain Foundry's; Arc Foundry's runs it; the deploy tools pin plain Foundry.
 - **Not run against Arc yet:** its first real use is the deploy, after the rehearsal at the deploy head.
 - Source: DR-D-47; `tools/portal9-broadcast`, `test_portal9_broadcast.py` (13 tests); runbook 12.5 (b); `70f53284`. `audit/P9_AUDIT_FINAL_CHANGES.md` AF-18; session (al-2), 2026-10-17, `portal9/audit-final-1`.
 
@@ -2460,7 +2460,8 @@ Sources: register "Ops (deploy operations, infrastructure, process)", DR-OPS-01 
 - **Decided:** one canary (EURC) makes a $50 opening buy with a dev lock of 50% in 7 daily tranches; EURC because forge
   cannot simulate an Arc USDC transfer. The Safe must hold the EURC seed and opening buy when the bundles are generated;
   the final event scan expects exactly one `Locked` event.
-- **Other options:** none recorded. A USDC canary for the dev lock (not recorded at the time; forge cannot simulate it).
+- **Other options:** none recorded. A USDC canary for the dev lock (not recorded at the time; forge cannot simulate it:
+  **plain Foundry's forge; Arc Foundry's can, run A15, 2026-10-26, round-6 R6; the EURC choice stands**).
 - Source: DR-OPS-35; spec v2.30 §0.22 B (V5), §10 step 6; `V5.md` §2.6; `RB` 12.1, 12.2, 12.6, 12.11.
 
 <a id="dr-ops-36"></a>

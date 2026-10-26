@@ -188,7 +188,7 @@ below ~542,500 gas skips the read. The local `.anvil` artifacts were regenerated
 | M | G9: who "the dev team" is, per item ((0.5) 14) | every "dev team" owner in this file and the tree |
 | M | G10: the heads-up to Potato that the lock lane is gone and the contracts changed again (pending send) | Potato reviews against stale contracts until sent |
 | M | The texts of S2, S3, S4 and K3 (no text anywhere) | carried as IDs only |
-| ~~M~~ closed | ~~How the USDC canary buys at 12.5 are quoted and sent (pre-existing: forge cannot simulate an Arc USDC transfer)~~ **Closed: `tools/portal9-broadcast canary-trade-usdc` sends them with cast (AF-18, M 2026-10-17; runbook 12.5 (b))** | 12.5 on the real chain |
+| ~~M~~ closed | ~~How the USDC canary buys at 12.5 are quoted and sent (pre-existing: forge cannot simulate an Arc USDC transfer)~~ **Closed: `tools/portal9-broadcast canary-trade-usdc` sends them with cast (AF-18, M 2026-10-17; runbook 12.5 (b))**; "forge cannot simulate" is plain Foundry's forge (run A15, 2026-10-26, round-6 R6: Arc Foundry's can; the tool's code first run on an `arc-anvil` fork in run A15, runbook §9 (A15)) | 12.5 on the real chain |
 | M | Approve the regenerated config hash (DEPLOY-15) | stage A refuses an unapproved config |
 | dev team | The regeneration window: predicted addresses, `.anvil` bundles, anchor sheet, rehearsal fixture and log | every address, bundle and anchor is stale until then |
 | dev team | Keeper (re-inventory against PR #145) and site (PR #144: the dev-lock UI, E19; the ABIs and selectors) | the keeper and site still speak the pre-vault ABIs |
