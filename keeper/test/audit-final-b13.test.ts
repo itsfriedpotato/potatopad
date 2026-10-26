@@ -15,7 +15,9 @@ import { ConfigError, loadConfig } from '../src/core/config/index.ts';
 import { ARC_MAX_TX_GAS, GasPlanner, GasRefusal } from '../src/core/gas/index.ts';
 import { AGGREGATE3, MULTICALL_READ_GAS, MulticallReader } from '../src/core/rpc/multicall.ts';
 import { P9Simulator, revertText } from '../src/modules/p9/simulation.ts';
-import { status } from '../src/core/api/status.ts';
+import { health, recordSnapshot, status, STATUS_SQL } from '../src/core/api/status.ts';
+import { apiServer } from '../src/core/api/index.ts';
+import { once } from 'node:events';
 import { getRuntime, setRuntime } from '../src/core/api/observations.ts';
 import { WalletLease } from '../src/core/sender/lease.ts';
 import { awaitLeasesFree, leaseWaitKey } from '../src/core/sender/duplicate.ts';
@@ -475,4 +477,113 @@ test('B13 item 6: the crank and the holder wait for their wallets\' leases befor
     assert.ok(hw > 0 && hw < holder.indexOf("heartbeat(store, 'keeper-holder'"));
     // A real second sender is still the lane's on-chain verdict (nothing here touches it): the key is unchanged.
     assert.match(readFileSync(join(root, 'src', 'core', 'sender', 'index.ts'), 'utf8'), /return `second-sender:\$\{this\.#d\.journal\.chainId\}:\$\{this\.wallet\}`;/);
+});
+
+// ---------------------------------------------------------------- item 7: /healthz and /status never scan the journal
+
+/** A large synthetic journal: many wallets, every state, verdicts only on included rows (the table's CHECK), spread in time. */
+function syntheticJournal(store: Store, rows: number, now: number) {
+    const wallets = Array.from({ length: 6 }, (_, i) => a(0x700 + i));
+    const states = ['included', 'included', 'included', 'dropped', 'replaced', 'pending'] as const;
+    const verdicts = ['proved', 'proved', 'no-proof', 'reverted', 'partial'] as const;
+    store.tx(db => {
+        for (let i = 0; i < rows; i++) {
+            const state = states[i % states.length]!, wallet = wallets[i % wallets.length]!;
+            const verdict = state === 'included' ? verdicts[i % verdicts.length]! : null;
+            const updated = now - ((i * 7919) % 3_600_000);
+            db.run(`INSERT INTO tx_journal (chain_id,wallet,nonce,hash,raw,targets,state,block,created_at,updated_at,module,kind,action_id,to_addr,calldata,gas,gas_price,proof,out,send_status,broadcasts,receipt_status,verdict,replaced_by,settled)
+                VALUES (5042,?,?,?,'0x','[]',?,?,?,?,'p9','crankBuy',?,?,'0x',21000,'1','[]',?,'accepted',1,?,?,?,1)`,
+                wallet, i, '0x' + i.toString(16).padStart(64, '0'), state, state === 'included' ? 100 + i : null, updated - 1, updated,
+                `act-${i}`, a(3), state === 'dropped' ? 0 : 1, state === 'included' ? 1 : null, verdict, state === 'replaced' ? '0x' + 'ee'.repeat(32) : null);
+            if (i % 3 === 0) db.run('INSERT INTO keeper_runtime(key,value,at) VALUES(?,?,?)', `p9:receipt:${i}`, 'true', updated);
+        }
+    });
+    return wallets;
+}
+/** What the pre-B13 status() computed, as literal SQL: the comparison baseline. */
+const OLD_SQL = {
+    recent: "SELECT count(*) total,coalesce(sum(verdict='proved'),0) proved FROM tx_journal WHERE updated_at>=? AND state IN ('included','dropped','replaced')",
+    lastProved: "SELECT max(updated_at) at FROM tx_journal WHERE verdict='proved'",
+    sends: "SELECT wallet,count(*) attempts,coalesce(sum(verdict='proved'),0) proved FROM tx_journal GROUP BY wallet",
+    v4Pools: "SELECT value FROM keeper_runtime WHERE key LIKE 'p9:v4-pools:%' ORDER BY key",
+};
+const plan = (store: Store, sql: string, params: (string | number)[] = []) => store.db.all<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`, ...params).map(r => r.detail);
+
+test('B13 item 7: on a 30,000-row journal /status answers from indexes and trigger-kept counters, identical to the old scans; /healthz never touches the journal', () => {
+    const store = Store.open(':memory:'), now = 20_000_000;
+    try {
+        const wallets = syntheticJournal(store, 30_000, now);
+        setRuntime(store, 'p9:v4-pools:' + a(90), { manager: a(90), caughtUp: true }, now);
+        setRuntime(store, 'p9:v4-pools-other', { not: 'a pool stream' }, now);
+        store.heartbeat('keeper-crank', 1, now, { phase: 'running' }); store.heartbeat('keeper-api', 2, now);
+        recordSnapshot(store, { portals: [], wallets: [], dailyBurnUsd: null }, now);
+        const plain = <T>(rows: T[]) => rows.map(r => ({ ...r }));
+        // Outputs identical to the scans.
+        const s = status(store, undefined, now);
+        const old = store.db.get<{ total: number; proved: number }>(OLD_SQL.recent, now - 600_000)!;
+        assert.equal(s.resolved10m, old.total);
+        assert.equal(s.successRate10m, old.proved / old.total);
+        assert.ok(old.total > 1000, 'the window holds thousands of rows');
+        assert.equal(s.lastSuccessfulSendAt, store.db.get<{ at: number }>(OLD_SQL.lastProved)!.at);
+        assert.deepEqual(plain(s.sends), plain(store.db.all(OLD_SQL.sends)));
+        assert.equal(s.sends.length, wallets.length);
+        assert.deepEqual(s.v4Pools, store.db.all<{ value: string }>(OLD_SQL.v4Pools).map(r => JSON.parse(r.value)));
+        assert.equal(s.v4Pools.length, 1);
+        // The counters follow every write path: an inclusion (verdict set), a demotion (verdict cleared), retention's delete.
+        store.db.run("UPDATE tx_journal SET state='included',block=5,receipt_status=1,verdict='proved',updated_at=? WHERE state='pending' AND wallet=?", now, wallets[0]!);
+        store.db.run("UPDATE tx_journal SET state='replaced',replaced_by='0xab',block=NULL,receipt_status=NULL,verdict=NULL WHERE verdict='no-proof' AND wallet=?", wallets[1]!);
+        store.db.run("DELETE FROM tx_journal WHERE wallet=? AND nonce<3000", wallets[2]!);
+        store.db.run("DELETE FROM tx_journal WHERE wallet=?", wallets[3]!);
+        store.db.run("UPDATE tx_journal SET wallet=? WHERE wallet=? AND nonce<600", wallets[5]!, wallets[4]!);
+        assert.deepEqual(plain(status(store, undefined, now).sends), plain(store.db.all(OLD_SQL.sends)));
+        assert.equal(status(store, undefined, now).lastSuccessfulSendAt, now);
+        // The query plans: no scan of tx_journal or keeper_runtime (the stats table and the alerts index are bounded).
+        for (const [name, sql] of Object.entries(STATUS_SQL)) {
+            const lines = plan(store, sql, name === 'recent' ? [now - 600_000] : []);
+            assert.ok(lines.length > 0, name);
+            for (const line of lines) assert.doesNotMatch(line, /SCAN (tx_journal|keeper_runtime)\b(?!_wallet_stats)/, `${name}: ${line}`);
+            if (name !== 'sends') assert.ok(lines.some(l => /USING (COVERING )?INDEX|USING PRIMARY KEY|SEARCH/.test(l)), `${name}: ${lines.join(' | ')}`);
+        }
+        assert.match(plan(store, STATUS_SQL.recent, [now - 600_000]).join(' '), /tx_journal_state_updated/);
+        assert.match(plan(store, STATUS_SQL.lastProved).join(' '), /tx_journal_proved_updated/);
+        // The old queries did scan (the reason for the item), on the same store.
+        assert.ok(plan(store, OLD_SQL.sends).some(l => /SCAN tx_journal\b/.test(l)));
+        assert.ok(plan(store, OLD_SQL.lastProved).every(l => !/USING (COVERING )?INDEX/.test(l)), 'the old last-proved read used no index');
+        // /healthz: health() reads heartbeats and keeper_runtime keys only; its output is the status's health fields.
+        const seen: string[] = [];
+        const db = store.db, get = db.get.bind(db), all = db.all.bind(db);
+        db.get = ((sql: string, ...p: unknown[]) => { seen.push(sql); return get(sql, ...(p as never[])); }) as typeof db.get;
+        db.all = ((sql: string, ...p: unknown[]) => { seen.push(sql); return all(sql, ...(p as never[])); }) as typeof db.all;
+        const h = health(store, undefined, now);
+        db.get = get; db.all = all;
+        assert.ok(seen.length > 0 && seen.every(q => !/tx_journal|alerts\b/.test(q)), seen.join('\n'));
+        assert.ok(seen.every(q => !/LIKE/.test(q)), 'no LIKE scan');
+        const full = status(store, undefined, now);
+        assert.deepEqual({ healthy: h.healthy, unhealthy: h.unhealthy, heartbeat: h.heartbeat }, { healthy: full.healthy, unhealthy: full.unhealthy, heartbeat: full.heartbeat });
+        assert.equal(h.healthy, true);
+        // A bound in practice: 200 /status reads on this journal, well under a second on this machine (the scans were the item).
+        const t0 = performance.now();
+        for (let i = 0; i < 200; i++) status(store, undefined, now);
+        const ms = performance.now() - t0;
+        assert.ok(ms < 5_000, `200 status reads took ${ms.toFixed(0)} ms`);
+    } finally { store.close(); }
+});
+
+test('B13 item 7: /healthz is served by health() and /status by status(), both bodies as before', async () => {
+    const store = Store.open(':memory:'), token = 'x'.repeat(32);
+    const server = apiServer(store, token, ['keeper-api']);
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const port = (server.address() as { port: number }).port;
+    const get = async (path: string) => { const r = await fetch(`http://127.0.0.1:${port}${path}`, { headers: { authorization: `Bearer ${token}` } }); return { status: r.status, body: await r.json() as Record<string, unknown> }; };
+    try {
+        store.heartbeat('keeper-api', 2, Date.now());
+        const healthz = await get('/healthz');
+        assert.equal(healthz.status, 200);
+        assert.deepEqual(Object.keys(healthz.body).sort(), ['healthy', 'heartbeat', 'unhealthy']);
+        const full = await get('/status');
+        assert.equal(full.status, 200);
+        for (const key of ['sends', 'successRate10m', 'resolved10m', 'lastSuccessfulSendAt', 'v4Pools', 'alerts', 'alertsFiring', 'portals', 'wallets', 'c9', 'ledger']) assert.ok(key in full.body, key);
+        assert.deepEqual(full.body.heartbeat, healthz.body.heartbeat);
+    } finally { server.closeAllConnections(); await new Promise<void>(r => server.close(() => r())); store.close(); }
 });

@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import type { Store } from "../store/index.ts";
-import { status } from "./status.ts";
+import { health, status } from "./status.ts";
 
 export function apiServer(store: Store, token: string, required?: string[]) {
   if (token.length < 24) throw new Error("API bearer must contain at least 24 characters");
@@ -17,9 +17,15 @@ export function apiServer(store: Store, token: string, required?: string[]) {
       res.writeHead(404); res.end(JSON.stringify({ error: "not found" })); return;
     }
     try {
-      const result = status(store, required);
-      res.writeHead(req.url === "/healthz" && !result.healthy ? 503 : 200);
-      res.end(JSON.stringify(req.url === "/healthz" ? { healthy: result.healthy, unhealthy: result.unhealthy, heartbeat: result.heartbeat } : result));
+      // Run B13 item 7: /healthz reads heartbeats and runtime markers only (health); /status adds the bounded journal figures.
+      if (req.url === "/healthz") {
+        const result = health(store, required);
+        res.writeHead(result.healthy ? 200 : 503);
+        res.end(JSON.stringify({ healthy: result.healthy, unhealthy: result.unhealthy, heartbeat: result.heartbeat }));
+        return;
+      }
+      res.writeHead(200);
+      res.end(JSON.stringify(status(store, required)));
     } catch {
       res.writeHead(503); res.end(JSON.stringify({ error: "state unavailable" }));
     }
