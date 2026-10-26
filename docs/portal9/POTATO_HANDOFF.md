@@ -28,6 +28,19 @@
 
 ## Start here (2026-10-14): the four hand-off documents
 
+> **Run A12 (2026-10-25, session (am-9); M's rulings of 2026-10-25): six quotes at deploy, eight canaries, EURC on two
+> pools.** WETH is not admitted at deploy (run A11 found its only pool at 0.743x its liquidity floor): the Safe admits it
+> later by runbook §6.4. EURC prices from two TWAP pools (Aero Lite primary, Uniswap v3 fee 500, band 25). The canary set
+> and every Safe nonce from 12.3 on come from the canary manifest `tools/portal9-deploy bundle` writes (eight canaries at
+> Safe tx nonces 3–10, the fund at 11, the claims at 12, the unpause at 13); a quote that cannot price refuses the build
+> unless named in `--skip-unpriced`; a drained canary is dropped with the nonces shifted (§6.3). Runbook §6.5 is the
+> procedure for adding or replacing a price pool (alert, re-measure with the factory enumeration, M's decision, a Safe
+> `setPricePools` bundle verified by `verify_batch.py`, the post-execution check, the follow-up PR). **The commit tagged
+> `portal9-audit-2026-10-21` (`67caa621`) is no longer this branch's tip: `contracts-portal9/script` and
+> `tools/deploy-config` changed (`contracts-portal9/src` did not, so every predicted address stands), so the next
+> hand-off tag's audit scope includes the changed `script/` and `tools/deploy-config`.** Details:
+> `audit/P9_AUDIT_FINAL_CHANGES.md` §4.16, register DR-C-107 and DR-C-108, the session log (am-9).
+>
 > **Final heads (2026-10-21, run A8, session (am-6); re-made by run A9, session (am-7)): the hand-off tag
 > `portal9-audit-2026-10-21`.**
 > Contracts: `portal9/audit-final-1`, the commit tagged **`portal9-audit-2026-10-21`** (annotated, ~~local, not
@@ -89,7 +102,7 @@ are local and not pushed. **Bringing the chain into #143 is M's step (OPEN, M).*
 | What | In one line | Record |
 |---|---|---|
 | **Delta D1** (2026-10-09) | Seven owner-ruled contract changes: price-read gas floor 150,000 on chain (closes F1), bond-read reserve 186,000 (187,000 since C10, 2026-10-12; **204,000 since R2-C-2, 2026-10-13** (DR-C-94): single- and two-hop routes, 3+ hops an accepted limit; site headroom 804,000), ten distinct wired addresses, the checked cast, one DEX-factory kind correction, LineControl paused at construction, IDENTITY launches not takeover-eligible | `DELTA_D1.md`; spec §0.21 item 1 |
-| **Tooling D1** (2026-10-10) | Twelve deploy-tooling items: all seven quotes at deploy, EURC and ARGUS TWAP-only, official RPCs only, freshness in the gate, stage B re-runnable, the Safe's creation verified in forge, `verify_batch.py` + anchor sheet, the Portal 8 treasury Safe refused as team / buyback, `tools/portal9-broadcast` | `TOOLING_D1.md`; spec §0.21 item 2 |
+| **Tooling D1** (2026-10-10) | Twelve deploy-tooling items: all seven quotes at deploy (**run A12, 2026-10-25: six; WETH is admitted later, DR-C-107**), EURC and ARGUS TWAP-only (**run A12: EURC on two TWAP pools, DR-C-108**), official RPCs only, freshness in the gate, stage B re-runnable, the Safe's creation verified in forge, `verify_batch.py` + anchor sheet, the Portal 8 treasury Safe refused as team / buyback, `tools/portal9-broadcast` | `TOOLING_D1.md`; spec §0.21 item 2 |
 | **Lane removal** (2026-10-10) | No buyback-and-lock: `Lane.LOCK` deleted, `alloc` four shares, the BUY group burns only; IA3-008 closed by removal | `LANE_REMOVAL.md`; spec §0.21 item 10 |
 | **Vesting vault V0–V5** (2026-10-11/12) | The Portal size pass (21,234 bytes, 2,766 under 24,000); `ArgusV6VestingVault` (built in house: G1, Redbullish out); the optional **partial** dev lock of the opening buy; the vault in stage A; the EURC canary carries a dev lock | `SESSION_LOG.md` (x), (y), (z); `V5.md`; spec §0.22 |
 | **Spec v2.30** (2026-10-12) | §6.13 rewritten (R-LV-1 removed, R-VV-1…R-VV-13); every vault ruling in §0.22 | spec §0.22 |

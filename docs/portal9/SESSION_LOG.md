@@ -1910,3 +1910,80 @@ _Copied verbatim by run A2 (2026-10-17) from the keeper branch's history: `git s
   the nine `AUDITED_PATHS` diffs against `67caa621` empty; `git ls-remote --tags origin "portal9-audit-*"` unchanged
   (`-10-14`, `-10-19`, `-10-21` → `67caa621`).
 - **Found, not fixed:** none. The 21 rows not final stand with their owners (§4.14).
+
+## 2026-10-25 (am-9) — P9 audit final, run A12: Portal 9's price routes after run A11 (AF-176…AF-183)
+
+- **Branch:** `portal9/audit-final-1`, from `ce96e4b9` (run A10); `git status` clean at the start; not pushed; no tag
+  made, moved or deleted. Untouched: the root `SESSION_LOG.md`, `contracts-portal9/src/` (`git diff 3fe7f7b7 HEAD --
+  contracts-portal9/src` empty; the 18 predicted addresses unchanged), `~/argus/p9-af-keeper` (keeper run B11 was
+  working there; the rehearsal used a separate clean worktree of `0220297c`, made with `git worktree add` and removed at
+  the end) and the site worktree (read only). **Changed audited paths:** `contracts-portal9/script`,
+  `tools/deploy-config`, `tools/portal9-deploy`, `tools/portal9-broadcast`, `tools/portal9-eventscan`: the next
+  hand-off tag's audit scope includes them. RPC: `ARC_RPC_URL` (the official host) through `--rpc-url arc`; it serves
+  10,000-block `eth_getLogs` ranges and 429s about every second request, so the full measurement ran at about one
+  request per second (3,319 s for 5,248 requests; the v4 `Initialize` scan 2,207 chunks once).
+- **Brief:** M's run-A12 brief (2026-10-25): WETH not admitted at deploy (I2 reversed for WETH only), EURC's second
+  TWAP pool (PRICE-1 reversed for EURC only), build all three: the factory enumeration in `measure.py`, a canary fallback
+  in the tooling, a runbook procedure for adding or replacing a price pool.
+- **Commits:** `5fe844f6` (item 1, WETH out at deploy), `243ecc15` (item 2, the WETH admission procedure, `price_pools.py`,
+  `verify_batch.py`'s price-pools kind), `1f477c6c` (item 3, EURC's second pool: the re-measured configs, the generated
+  constants, the spec line, register DR-C-107 and DR-C-108; `7af169ad`, its follow-up: the IA3 fixtures `test/ia/fixtures/j-*`
+  regenerated from the new config, found by `make test`), `09ce25ec` (item 4, the enumeration, the cardinality guard,
+  `LOG_CHUNK`, `remeasure.py routes`, the v4 pool index), `817341cb` (item 5, the canary manifest, `--skip-unpriced`, the
+  drained-quote path, the manifest in every later step), `b0907906` (item 6, runbook §6.5), `71afa269` (item 7, the
+  rehearsal's regenerated `.anvil` set and fixtures, runbook §9 (A12)), and the records commit (item 9; item 8 is report
+  only). Items 1 and 3 share one re-measure: commit 1 carries `measure.py`'s `NOT_AT_DEPLOY` and the count pins, commit 3
+  the regenerated configs and constants, so `make ci` is green from commit 3 on, not between.
+- **Item 1:** `NOT_AT_DEPLOY["WETH"]` with run A11's reason; the config keeps WETH (`admitAtDeploy` false,
+  `notAdmittedReason`, its pool measured); `CheckPortal9` counts the config's admitted quotes; bundle 1 29 calls; eight
+  canaries at Safe tx nonces 3–10, the fund 11, the claims 12, the unpause 13 (`nonce()` 14); the funding rows, the
+  deploy-scripts report, every test that pinned seven or nine. No basket uses WETH (USDC/EURC, USDC/ARGUS).
+- **Item 2:** runbook §6.4 with the exact calls and their argument sources (the temp config's `quotes.WETH`);
+  `price_pools.py bundle --quote WETH --admit`; `verify_batch.py` kind "price pools" (`pool_rule_problems`).
+- **Item 3:** the v3 fee-500 EURC/USDC pool `0x6fd5F2fb831940DcD61A98c5B3aCB7D8C6f3bFc1` (`getPool(EURC, USDC, 500)`;
+  44,287 hex chars of code and cardinality 1,000 at the pin, observation 0 at ts 1790703274, ceiling 999 s: enough
+  history for the 600 s floor). Both configs re-measured at the pin with the fixed head 24,004,120 (the cache was empty).
+  Diff (`remeasure.py diff`, 65 changed values): EURC's second pool (window 960 s, floor 517,077,775,894; at the pin
+  $45,957 balances, cost $1,129 to move 5% over the window, flagged as not reaching $10,000, headroom 15.8), EURC's price
+  1125575077889346560 → 1125687641025010880 (the two-TWAP mean) and `minCrankRaw` 888435 → 888346, `maxDeviationBps`
+  0 → 25, WETH's `admitAtDeploy` and `notAdmittedReason`, the EURC-derived bUSDC-EURC unit 444217 → 444173 (and its
+  expected value), the flags (two new EURC v3 lines), the head check's rows for the new pool, `rpc.methods` (the
+  generator's text). **Every other quote's values unchanged.** The anvil config: the same 65 (its `_standIns` header
+  kept: `keep_inputs` re-heads a rehearsal config). `arc_constants.py --write-sol`: `Quote("EURC", …, 25)`,
+  `Quote("WETH", …, false, false, 0, 0)`, 8 `pricePools()` rows. The spec's "7 price pools" line amended in place.
+- **Item 4:** the enumeration (v3 fee tiers 100/500/3000/10000, Aero spacings 1/50/100/200/2000/10, the hookless v4
+  pools: 261 of 241,180 `Initialize` logs from the PoolManager's deployment block 1,948,056, cursor 24,004,120 in
+  `docs/portal9/deploy/portal9-v4-pools.json`); 280 pools scored at the pin (8 routed): every winner is the committed
+  route; the candidates are not eligible (cardinality ≤ 1, dust, or v4 cross-checks); the cardinality guard;
+  `LOG_CHUNK` 10,000; `remeasure.py routes`; 14 tests in `test_measure.py`, 2 in `test_remeasure.py`.
+- **Item 5:** `CanaryPortal9.s.sol` `_buildSet` / `_quotes` (the skip list, the manifest), `tools/portal9-deploy bundle
+  --skip-unpriced`, the manifest and `canary-manifest --drop`, `tools/portal9-broadcast` (12.5's nonce from the
+  manifest), `tools/portal9-rehearsal` (counts and nonces from the manifest), `verify_batch.py` and the eventscan
+  (skipped / dropped excluded); runbook §6.3 (the drained-quote path, step 5) and its stop table, §8; 7 tests in
+  `test_portal9_deploy.py`, 3 forge tests, 2 eventscan tests; 28 mutants (`deploytools-a12.json`).
+- **Item 6:** runbook §6.5, the six steps.
+- **Item 7:** `tools/portal9-rehearsal --fresh all` on a fresh anvil 1.7.1 fork of Arc at 23,926,200 with a clean worktree of the keeper at `0220297c` (Node 24.21.0; `git worktree add`, removed after), 3 min 57 s, every step passed in one attempt: bundle 1 29 calls (2,338,555 gas), stage A 17 tx 38,232,544 gas and stage B 9 tx 5,386,836 gas (unchanged), `CheckPortal9` 256 / 0, the manifest 8 canaries (6 quotes + 2 baskets, 0 skipped), eight canary Safe transactions at nonces 3–10 (11.21–11.84M gas), the fund at 11 (6 transfers), `PORTAL9_CANARY_CONVERGED 8/8` after 100 blocks, the keeper's `rehearse-p9` `expectedLaunches` 8 (from the config's admitted quotes and baskets) = 8 discovered = the manifest's count, 30 passes, 0 refusals, 71 sends all proved, the claims at 12, the unpause at 13 (`nonce()` 14); the `.anvil` set regenerated (the WETH canary files removed, the manifest added, both anchor sheets regenerated against the fork), the predicted file byte-identical (runbook §9 (A12))
+- **Checks:** `forge build --force -D warnings` 342 files ok, 1,442 s solc (1,445 s wall), max resident 8.74 GB, peak
+  footprint 4.11 GB; `make test` 71 suites, 693 / 693 (234 s); `make ci` (`ARC_RPC_URL` set) passes, 6 min 12 s; `make
+  test-fork` 26 suites, 198 / 199 in the first pass (53 s; `test_deployScripts_launchEveryQuoteAndBasket` on an endpoint
+  `-32603`), the one re-run alone PASS (4.4 s): 199 / 199; `make pytests` deploy-config 358, eventscan 64, crank replay 6,
+  check-reqs 18, mutate 12; `tools/check-reqs --strict` PASS (119 / 119; 32 / 32); `make audit-index` 0 misses (864 rows,
+  §34); `make mutate-check` 40 lists, 461 mutants; `pymutate --check` 10 lists, 257 mutants, all valid; `make session-log`
+  ok (the frozen blob `90ece721`); `git diff 3fe7f7b7 HEAD -- contracts-portal9/src` empty; the 18 predicted addresses
+  (`portal9-predicted-addresses.anvil.json`) byte-identical to `3fe7f7b7`'s.
+- **Item 8 (report only):** keeper `0220297c`: `keeper/scripts/rehearse-p9.ts:102`; `keeper/test/rehearse-p9.test.ts:15,
+  :17-18, :26, :33, :63, :139`; `keeper/docs/FOLLOWUP_2026-10-12.md:163, :171, :175`; `keeper/docs/GK-15_DRIVER.md:5`;
+  nothing outside `keeper/` on that branch. Site `f7618e8d`: §4.16's AF-183 list (its copies of this branch's older
+  files). The keeper's `p9:price-liquidity-warn` and `p9:route-thin` do not exist at `0220297c` (`p9:price-liquidity`
+  and `p9:deeper-pool` do).
+- **Found, not fixed:**
+  1. The official host rate-limits bursts (a 429 about every second request): a first enumeration costs ~55 min; the
+     cursor and the cache make re-runs fast. `measure.py --no-enumerate` skips it.
+  2. The keeper's `rehearse-p9` expects one launch per admitted quote and basket from the config: a skipped or dropped
+     canary makes its count differ from the manifest's until the keeper reads the manifest (AF-183, M / the dev team).
+  3. The committed configs' `rpc.methods` text lacked `eth_getCode` (the generator writes it since IA-R3b); now written.
+  4. `test/ia/fixtures/j-*-config.json` are hand-maintained copies of the committed config plus one deviation each, so a
+     re-measure silently strands them until `make test` fails at `_requireMeasuredPins` (regenerated here, `7af169ad`); a
+     generator for them would remove the step.
+  5. `_quotes` in the fork test harness points at no manifest (`_manifestPath` override): a committed production manifest
+     with a skipped canary would otherwise change the fork tests' canary set.

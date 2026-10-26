@@ -9,6 +9,22 @@
   `src/` differs from the tag** (AF-100…AF-103: the Portal, the TakeoverDesk, the Zap; AF-120: the Portal and the
   factories' parameter names; AF-121 / AF-122: the `Launched` event, LaunchMath, and the types' comments); ~~a new tag
   is run A6's~~ **the new audit tag is `portal9-audit-2026-10-19`** (run A6, below).
+- **Updated 2026-10-25 (session (am-9), run A12): Portal 9's price routes after run A11.** M's rulings of 2026-10-25:
+  **WETH is not admitted at deploy** (its only pool at 0.743x its floor at head 27,832,504; the Safe admits it later,
+  runbook §6.4; Tooling D1 I2 reversed for WETH only, register DR-C-107) and **EURC prices from two TWAP pools** (Aero
+  Lite primary, Uniswap v3 fee-500 `0x6fd5F2fb831940DcD61A98c5B3aCB7D8C6f3bFc1`, band 25; PRICE-1 reversed for EURC
+  only, DR-C-108). So: **six quotes at deploy, eight canaries** (USDC, EURC, cirBTC, XAUM, ARGUS, GBPA, bUSDC-EURC,
+  bUSDC-ARGUS) at Safe tx nonces 3–10, the fund at 11, the claims at 12, the unpause at 13 (`nonce()` 14), bundle 1
+  29 calls. `tools/portal9-deploy bundle` writes **the canary manifest** (the set built, the nonce plan; a quote that
+  cannot price refuses the build unless named in `--skip-unpriced`; `canary-manifest --drop` for a drained quote,
+  runbook §6.3); `measure.py` enumerates every QUOTE/USDC pool of the three venues and prints an admission table
+  (`remeasure.py routes` warns on a better pool); runbook §6.5 is the procedure for adding or replacing a price pool;
+  `price_pools.py` builds the Safe batch `verify_batch.py` verifies. **Contracts, tooling, docs:** `portal9/audit-final-1`
+  past `67caa621`: `contracts-portal9/script` and `tools/deploy-config` changed, `contracts-portal9/src` did not (the
+  bytecode and every predicted address stand), so **the next hand-off tag's audit scope includes the changed `script/`
+  and `tools/deploy-config`**; no tag made or moved in run A12. Keeper and site: unchanged (`0220297c` run B10,
+  `f7618e8d`); their lines that still say seven quotes, nine canaries or EURC on one pool are listed in
+  `audit/P9_AUDIT_FINAL_CHANGES.md` §4.16 (report only).
 - **Updated 2026-10-21 (session (am-7), run A9): keeper run B9, the hand-off tag re-made.** Run A9 reconciled keeper
   run B9 (`docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md` §4.14: AF-160, AF-162, AF-164 DONE; residuals AF-169…AF-172)
   and corrected the status of `portal9-audit-2026-10-19` (on `origin` since 2026-10-20, tag object `15dc369a`). Run
@@ -119,7 +135,7 @@
 | **Portal 8 / Portal 9** | Argus launchpad generations on Arc (chain id 5042). Portal 9 is new; Portal 8 is the one it replaces for new launches. |
 | **V6 line** | Portal 9's contracts. Every contract is named `ArgusV6…`. |
 | **Launch** | One `ArgusV6Portal.launch` (or `launchWithPermit`) transaction. It creates a token, its hook, escrow and locker, and a Uniswap v4 pool. |
-| **Quote** | The asset a launch trades against: USDC, EURC, cirBTC, XAUM, WETH, ARGUS, GBPA, or a basket. |
+| **Quote** | The asset a launch trades against: USDC, EURC, cirBTC, XAUM, WETH, ARGUS, GBPA, or a basket (run A12: WETH is admitted after deploy, runbook §6.4). |
 | **Basket** | An ERC-20 that holds fixed amounts of 2–3 admitted quotes per unit; it can be a quote itself. |
 | **Leg** | A buy or a sell. |
 | **Tax** | The creator's fee per leg, 100–1,000 basis points (1–10%), paid in the quote. |
@@ -479,8 +495,9 @@ admitted quote's symbol, exact bytes), `tokenSalt`, `hookSalt` (mined for bits `
 | 12 | **Opening buy (optional):** taxed, surcharge-exempt; ~~no bond crossing;~~ may cross the bond (J10, AF-100, spec v2.32); `out ≥ minTokensOut`. With a dev lock, `locked = floor(out × lockBps / 10,000)` goes into the vault for the recipient, the rest liquid | ~~`BundleCrossedTheBond`~~ (removed, AF-100), `Slippage`, vault refusals |
 | 13 | Record `LaunchRecord`; emit `Launched` (its last field, `launcher`, is the address key: who launched, AF-121) | — |
 
-**Quote kinds.** `TOKEN` or `BASKET` (`QuoteRegistry.kind`). USDC is `isUsd` (priced at $1). The seven quotes at
-deploy are USDC, EURC, cirBTC, XAUM, WETH, ARGUS, GBPA; the two standard baskets are `bUSDC-EURC` (USDC, EURC) and
+**Quote kinds.** `TOKEN` or `BASKET` (`QuoteRegistry.kind`). USDC is `isUsd` (priced at $1). ~~The seven quotes at
+deploy are USDC, EURC, cirBTC, XAUM, WETH, ARGUS, GBPA~~ **The six quotes at deploy are USDC, EURC, cirBTC, XAUM, ARGUS,
+GBPA; WETH is a known quote the Safe admits later (run A12, 2026-10-25, DR-C-107)**; the two standard baskets are `bUSDC-EURC` (USDC, EURC) and
 `bUSDC-ARGUS` (USDC, ARGUS) (deploy config).
 
 **Terms hash and preview.** `termsHash = keccak256(abi.encode(PORTAL_VERSION, treasuryBps, launchFee, quote,
@@ -641,7 +658,7 @@ bundle 1 (idempotent) and the final step is `LineControl.unpause()` after the ca
   enforced on chain since Delta D1 I5), with a 64/63 gas-starvation guard.
 - **Shared bond price:** one stored price per quote from its primary pool, reused by every launch on that quote;
   `refreshBondPrice(quote)` is permissionless; `setPricePools` clears it.
-- **Deploy routes (Tooling D1 PRICE-1, Argus (M), 2026-10-08):** EURC and ARGUS are TWAP-only (one pool each, band 0);
+- **Deploy routes (Tooling D1 PRICE-1, Argus (M), 2026-10-08; run A12, 2026-10-25: EURC on two TWAP pools, Aero Lite primary and Uniswap v3 fee 500, band 25, DR-C-108; ARGUS TWAP-only):** ~~EURC and ARGUS are TWAP-only (one pool each, band 0)~~;
   rule: never add a v4 route next to two TWAPs.
 - Safe changes to price pools are instant and reach every existing launch's bond level (accepted, §15).
 
@@ -872,8 +889,12 @@ check and scan, **`LineControl.unpause()`**, sell-back, live acceptance.
 | `tools/portal9-eventscan` | Read-only log replay, `--stage configured` and `--stage final`, run twice on two RPCs |
 | `tools/portal9-rehearsal` | The whole path on a loopback anvil fork with stand-in accounts |
 
-**The canaries:** nine Safe launches (USDC, EURC, cirBTC, XAUM, WETH, ARGUS, GBPA, bUSDC-EURC, bUSDC-ARGUS) at Safe
-nonces 3–11, a fund batch (nonce 12), a claims batch (nonce 13), then the unpause (nonce 14 → `nonce()` 15). The EURC
+**The canaries:** ~~nine Safe launches (USDC, EURC, cirBTC, XAUM, WETH, ARGUS, GBPA, bUSDC-EURC, bUSDC-ARGUS) at Safe
+nonces 3–11, a fund batch (nonce 12), a claims batch (nonce 13), then the unpause (nonce 14 → `nonce()` 15)~~ **eight
+Safe launches since run A12 (USDC, EURC, cirBTC, XAUM, ARGUS, GBPA, bUSDC-EURC, bUSDC-ARGUS; no WETH canary) at Safe
+nonces 3–10, a fund batch (nonce 11), a claims batch (nonce 12), then the unpause (nonce 13 → `nonce()` 14); every
+count and nonce from the canary manifest `tools/portal9-deploy bundle` writes (a skipped or dropped canary shifts
+them, runbook §6.3)**. The EURC
 canary carries a partial dev lock (half of a $50 opening buy locked for the Safe in 7 daily tranches); the Safe keeps
 those tokens (Argus (M), 2026-10-12, DR-OPS-34).
 

@@ -21,7 +21,7 @@ DR-S-24, DR-D-05, DR-D-20, DR-D-23, DR-D-24, DR-D-39, DR-D-21, DR-C-19, DR-C-40,
 DR-OPS-28 and the Top 10 are updated; and **M's rulings of 2026-10-17 and the dev team's of 2026-10-17 (M informed), recorded in
 session (al-2) on `portal9/audit-final-1`** (run A2: the reconcile with the keeper runs B, B2, B3 and the site runs C,
 C2): DR-D-47, DR-K-21…DR-K-23 and DR-OPS-40 are new; DR-D-08, DR-D-43, DR-K-10, DR-K-17…DR-K-20, DR-S-06, DR-S-27,
-DR-S-29, DR-S-34, DR-OPS-27, DR-OPS-28, DR-OPS-37 and DR-OPS-39 are updated; and **audit round 3 (`R3`) and M's rulings of 2026-10-16…19, recorded in session (am) on `portal9/audit-final-1`** (run A5; spec v2.32 §0.24): DR-C-101…DR-C-105, DR-D-48 and DR-OPS-41 are new (J10 = DL25, J11 = DL26, the takeover fee, the dust, the Zap, the extension after bundle 1, dRPC); DR-D-11, DR-S-02 and DR-OPS-13 (AF-106, C21) are updated; and **M's ruling of 2026-10-19 on run A5b's finding 1, recorded in session (am-2) on `portal9/audit-final-1`** (run A5c; spec v2.32 §0.24, AF-121): DR-C-106 is new (`Launched` names the launcher); DR-C-102 is updated. Entries marked **OPEN (owner)** are decisions not yet taken.
+DR-S-29, DR-S-34, DR-OPS-27, DR-OPS-28, DR-OPS-37 and DR-OPS-39 are updated; and **audit round 3 (`R3`) and M's rulings of 2026-10-16…19, recorded in session (am) on `portal9/audit-final-1`** (run A5; spec v2.32 §0.24): DR-C-101…DR-C-105, DR-D-48 and DR-OPS-41 are new (J10 = DL25, J11 = DL26, the takeover fee, the dust, the Zap, the extension after bundle 1, dRPC); DR-D-11, DR-S-02 and DR-OPS-13 (AF-106, C21) are updated; and **M's ruling of 2026-10-19 on run A5b's finding 1, recorded in session (am-2) on `portal9/audit-final-1`** (run A5c; spec v2.32 §0.24, AF-121): DR-C-106 is new (`Launched` names the launcher); DR-C-102 is updated; and **M's rulings of 2026-10-25 on Portal 9's price routes after run A11, recorded in session (am-9) on `portal9/audit-final-1`** (run A12; `audit/P9_AUDIT_FINAL_CHANGES.md` §4.16): DR-C-107 (WETH is not admitted at deploy; Tooling D1 I2 reversed for WETH only) and DR-C-108 (EURC prices from two TWAP pools, band 25; PRICE-1 reversed for EURC only) are new; DR-C-60 and DR-OPS-10 carry a dated note. Entries marked **OPEN (owner)** are decisions not yet taken.
 
 ## How to read an entry
 
@@ -1204,6 +1204,61 @@ AF-120; M may veto)** · REDEPLOY · ★
   address), and `Launched.creator` and the registry then name that address; no event said who actually launched.
 - **Risk accepted.** `creator` alone still names whoever the launcher chose; indexers and the site must show
   `launcher` for "launched by".
+
+#### DR-C-107 · WETH is not admitted at deploy; the Safe admits it later (I2 reversed for WETH only)
+**M (RULED 2026-10-25, run A12; run A11's readings)** · CFG (before deploy) / SAFE (`admitQuote` + `setPricePools`, after; runbook §6.4) · ★
+- **Decision.** WETH stays a known quote in the deploy config (`quotes.WETH`, its one route pool measured) with
+  `admitAtDeploy` false and a `notAdmittedReason`; bundle 1 sends no `admitQuote` or `setPricePools` for it, and there
+  is no WETH canary. Six quotes are admitted at deploy, eight canaries launch. **The Safe admits WETH later** when a
+  read-only re-measure shows its pool passes R-QR-4 with at least 1.5x headroom: one Safe batch, `admitQuote(WETH, …)`
+  then `setPricePools(WETH, …)`, built from the re-measured temp config by `tools/deploy-config/price_pools.py bundle
+  --quote WETH --admit`, verified by `verify_batch.py` (kind "price pools"), then a post-execution check (runbook §6.4).
+  Reverses Tooling D1 I2's "all seven at deploy" for WETH only; XAUM and GBPA stay admitted.
+- **Reason.** Run A11 (read-only, head 27,832,504, 2026-10-25): WETH's only pool, the Aero Lite WETH/USDC pool
+  `0x6F302dECb49fB30B2D2c609BDD16e04e7Dd096FC`, sat at 0.743x its committed liquidity floor, so `priceUsd(WETH)` was not
+  ok (R-QR-3's floor pauses the quote), and no second WETH/USDC pool qualified on any venue (the factory enumeration).
+  An admitted quote that cannot price would have refused the canary build (and, before run A12, lost every canary
+  file: `CanaryPortal9.s.sol` wrote none). No basket uses WETH (the standard baskets are USDC/EURC and USDC/ARGUS).
+- **Recorded.** `audit/P9_AUDIT_FINAL_CHANGES.md` §4.16 (AF-176, AF-177); `tools/deploy-config/measure.py`
+  `NOT_AT_DEPLOY`; the committed configs (`quotes.WETH.admitAtDeploy` false, `notAdmittedReason`); the generated
+  `script/Portal9ArcConstants.sol` (`Quote("WETH", …, false, false, 0, 0)`); `CheckPortal9` (the admitted count is the
+  config's, never a constant); runbook header, §1 row 17 and "Price sources", §3 (bundle 1: 29 calls; the nonce plan
+  from 12.3), §6.4; the deploy-scripts report §5.3; spec v2.32 R-QR-4's pool table (amended in place); DR-OPS-10 (dated
+  note); `test_arc_constants.py`, `test_measure.py`, `ArgusV6DeployConfig.t.sol`, `ArgusV6DeployScripts.t.sol`.
+- **Alternatives.** Admit WETH at deploy and let the quote pause itself under its floor (the canary build then fails,
+  or, with the skip, launches no WETH canary; the first public WETH launch would wait on the pool anyway); lower WETH's
+  floor (a measured value M approved, and the pool was below it: the floor is doing its job); find a second WETH/USDC
+  pool (none qualifies, run A11).
+- **Risk accepted.** None new: WETH launches wait for the admission; nothing on chain changes until the Safe acts.
+- **How to change it.** Before the deploy: `measure.py` `NOT_AT_DEPLOY` and a re-measure (an audited path: a new
+  `$AUDIT`). After it: runbook §6.4 (a Safe batch); the deploy-time config is history and is not rewritten.
+
+#### DR-C-108 · EURC prices from two TWAP pools, band 25 bps (PRICE-1 reversed for EURC only)
+**M (RULED 2026-10-25, run A12; run A11's readings)** · CFG (before deploy) / SAFE (`setPricePools`, after; runbook §6.5) · ★
+- **Decision.** EURC's route is the Aero Lite EURC/USDC pool `0xbe080aC37ad1305DFCc9521F5e6F68CFDc41B7fa` (primary)
+  **and** the Uniswap v3 fee-500 EURC/USDC pool `0x6fd5F2fb831940DcD61A98c5B3aCB7D8C6f3bFc1` (`UNI_V3_FACTORY.getPool(EURC,
+  USDC, 500)`), `maxDeviationBps` 25 (R-QR-3's two-TWAP mean, within 0.25%). ARGUS stays TWAP-only (one pool, band 0).
+  The rule "never a v4 route next to two TWAPs" (DR-C-60) is unchanged. The line still has 7 price pools at deploy (EURC
+  2, cirBTC 2, ARGUS, XAUM, GBPA 1 each; WETH's one pool configured, not set: DR-C-107).
+- **Reason.** Run A11: EURC's Aero pool sat at 1.146x its floor (DR-C-60 recorded 1.32x at the pin: thin and falling);
+  the v3 fee-500 pool had $76k balances, passed admission, and agreed with the Aero pool within 9 bps at most over 7
+  days. The v3 pool existed at the pin block 23,926,200 with cardinality 1,000 and a 999 s window ceiling, so the
+  committed config carries both pools measured at the pin, re-approved by M (AF-91's bands: a new value is accepted
+  explicitly). A second TWAP halves the single-source risk DR-C-60 recorded (spec v2.31 §15) and lets the quote keep
+  pricing when one pool pauses under its floor only if both agree; it is not a v4 cross-check.
+- **Recorded.** `audit/P9_AUDIT_FINAL_CHANGES.md` §4.16 (AF-178); `measure.py` `ROUTES["EURC"]`; the committed configs
+  (`quotes.EURC.pricePools` two entries, `maxDeviationBps` 25); the generated `script/Portal9ArcConstants.sol`
+  (`pricePools()`, `Quote("EURC", …, 25)`); runbook §1 "Price sources", §3 bundle 1; the deploy-scripts report §5.3;
+  spec v2.32 R-QR-4's pool table (amended in place); `test_arc_constants.py`, `test_measure.py`,
+  `ArgusV6DeployConfig.t.sol`; the `.anvil` set regenerated with EURC on two pools.
+- **Alternatives.** Keep EURC TWAP-only and admit it later like WETH (its pool still priced: 1.146x); replace the Aero
+  pool with the v3 pool (the Aero pool is the deeper, longer-lived one, and the Zap whitelist's EURC pool); a v4
+  cross-check beside the Aero pool (PRICE-1's exposure).
+- **Risk accepted.** A 25 bps band between two thin pools can refuse an EURC launch during a divergence (the two agreed
+  within 9 bps over 7 days); the keeper's DR-K-20 guard still watches the primary against a second venue.
+- **How to change it.** Before the deploy: `measure.py` `ROUTES` and a re-measure (a new `$AUDIT`). After it: runbook
+  §6.5 (a Safe `setPricePools` batch built by `price_pools.py`, verified by `verify_batch.py`; the tooling follows in a
+  PR).
 
 ### Contracts: confirmations ledger
 
@@ -3048,7 +3103,7 @@ keeper fills or departs from.
 | DR-OPS-07 | ops | Sell-back parameters | B | DOC | ★ |
 | DR-OPS-08 | ops | The trade panel's sell path is driven once by hand after deploy | M | DOC | ★ |
 | DR-OPS-09 | ops | Liquidity floors: 25% of the 7-day median L for every pool | M | CFG (before deploy) / SAFE (after) | ★ |
-| DR-OPS-10 | ops | ~~Five quotes at deploy; XAUM and GBPA not admitted~~ Seven quotes at deploy; liquidity is the only admission test (u, I2) | M | CFG / SAFE | ★ |
+| DR-OPS-10 | ops | ~~Five quotes at deploy; XAUM and GBPA not admitted~~ ~~Seven quotes at deploy~~ Six quotes at deploy (run A12: WETH admitted later, DR-C-107); liquidity is the only admission test (u, I2) | M | CFG / SAFE | ★ |
 | DR-OPS-11 | ops | TWAP windows, `minCrankRaw` and the window test (the window test no longer gates admission, (u)) | M | CFG (before deploy) / SAFE (after) | ★ |
 | DR-OPS-12 | ops | Standard baskets USDC/EURC and USDC/ARGUS, $1 unit | M | SAFE |  |
 | DR-OPS-13 | ops | No verification service; the Etherscan team verifies after a one-time manual handover; no Sourcify (DEC-6; (u)) | M | — |  |

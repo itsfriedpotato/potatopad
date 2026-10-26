@@ -107,8 +107,12 @@ hand-off.
   as accepted, with reasons, and none is coded (AF-60…AF-63).
 - **Identity signers.** The 2-of-3 signer keys are held by **independent services**, not option A. GOV-02 stays
   "reduced and accepted", on an independent 2-of-3 set (AF-01).
-- **Day-1 price routes.** EURC and ARGUS each price from one TWAP pool, with no v4 cross-check (PRICE-1). This is now
-  recorded as M's ruling of 2026-10-15, and the single-source risk is in §15 with its figures (AF-02).
+- **Day-1 price routes.** ~~EURC and ARGUS each price from one TWAP pool, with no v4 cross-check (PRICE-1).~~ **Run A12
+  (M, 2026-10-25): EURC prices from two TWAP pools (Aero Lite primary, Uniswap v3 fee 500, band 25; PRICE-1 reversed
+  for EURC only, DR-C-108); ARGUS stays TWAP-only; WETH is not admitted at deploy (its pool under its floor at run
+  A11's head; the Safe admits it later, runbook §6.4; I2 reversed for WETH only, DR-C-107): six quotes at deploy,
+  eight canaries.** PRICE-1 is recorded as M's ruling of 2026-10-15, and the single-source risk is in §15 with its
+  figures (AF-02).
 - **Bond badge.** It latches on the next read-capable swap. With the 204,000 reserve, about 11.4% of swaps can read.
   The keeper's bond refresh stays **off** at deploy (M, 2026-10-16; §2 D-1); it can be switched on later with no
   redeploy.
@@ -119,8 +123,14 @@ hand-off.
   - The §6.3 canary recovery is rewritten against the current ABI.
   - Every command reads the RPC through the `arc` alias, with no URL in argv.
   - Runbook §8 says launches are paused from construction.
+  - Since run A12 (§4.16): the canary set and every Safe nonce from 12.3 on come from the canary manifest
+    `tools/portal9-deploy bundle` writes (eight canaries at nonces 3–10, the fund at 11, the claims at 12, the unpause
+    at 13); a quote that cannot price at 12.2 refuses the build unless named in `--skip-unpriced`; a drained canary
+    is dropped with the nonces shifted (§6.3); `measure.py` enumerates every QUOTE/USDC pool of the three venues and
+    prints an admission table; runbook §6.4 admits WETH later and §6.5 adds or replaces a price pool
+    (`price_pools.py`, `verify_batch.py`'s pool rules).
 
-  (AF-10…AF-15, AF-18)
+  (AF-10…AF-15, AF-18; AF-176…AF-182)
 - **Keeper.**
   - The four Mediums are fixed: basket bond-refresh proof, skipped cranks in degraded mode, the silent holder-gate stop,
     and the under-funded lane band.
@@ -807,6 +817,43 @@ WAITING (M), now with its scope.
 | **WAITING** | 2 | unchanged (AF-48, AF-130) |
 | **OPEN** | 13 | unchanged |
 
+### 4.16 Run A12: Portal 9's price routes after run A11 (2026-10-25)
+
+**Run A12** (`portal9/audit-final-1`, session (am-9); M's run-A12 brief and rulings, 2026-10-25) acts on run A11's
+read-only findings (head 27,832,504): WETH's only pool at 0.743x its committed floor, EURC's Aero pool at 1.146x with a
+qualifying second pool, a canary build that lost every file when one quote could not price, and `measure.py`'s
+division by zero on a cardinality-1 pool. **`contracts-portal9/src` is unchanged** (`git diff 3fe7f7b7 HEAD --
+contracts-portal9/src` empty; the 18 predicted addresses stand); **`contracts-portal9/script`, `tools/deploy-config`
+and `tools/portal9-deploy` changed**, so the next hand-off tag's audit scope includes them. No tag made, moved or
+deleted; nothing pushed; the root `SESSION_LOG.md` untouched. RPC: `ARC_RPC_URL` (the official host) through
+`--rpc-url arc` / `rpc.py`; the keeper rehearsed from a clean worktree of `0220297c` (removed at the end).
+
+| ID | Item | Change | Where | Status |
+|---|---|---|---|---|
+| AF-176 | **WETH out at deploy** (M, 2026-10-25; Tooling D1 I2 reversed for WETH only). Run A11: its only pool at 0.743x its floor, `priceUsd(WETH)` not ok, no second WETH/USDC pool on any venue | `measure.py` `NOT_AT_DEPLOY["WETH"]` with its reason; the config keeps WETH as a known, not-admitted quote (`admitAtDeploy` false, `notAdmittedReason`, its pool measured); six admitted quotes, eight canaries: `CheckPortal9` counts the config's admitted quotes (no constant), `Portal9SafeBundle` / `CanaryPortal9` comments, `ArgusV6DeployConfig.t.sol` (six, WETH not admitted, EURC two pools), `ArgusV6DeployScripts.t.sol` (6 launches, 8 canaries, 6 fund tokens), `test_arc_constants.py`, `test_verify_batch.py` (bundle 1: 29 calls), `test_eventscan.py` (6 quotes, 5 `setPricePools`, WETH `notAdmittedInConfig`), `test_remeasure.py`; the runbook (header, §1 row 17 and "Price sources", §3 rows 6 and 12.2–12.13: Safe tx nonces 3–10, fund 11, claims 12, unpause 13; §5 item 4; §6; §6.1; §6.3), the deploy-scripts report §5.3, the spec v2.32 R-QR-4 table (dated in place), the hand-off documents, `tools/portal9-rehearsal` (no WETH funding, counts from the manifest). No basket uses WETH (USDC/EURC, USDC/ARGUS) | `tools/deploy-config/measure.py`, `script/CheckPortal9.s.sol`, `script/Portal9SafeBundle.s.sol`, the tests, the docs | **DONE (`5fe844f6`)**; register DR-C-107 |
+| AF-177 | **The WETH admission procedure** (runbook §6.4): a read-only re-measure on a temp config (the admission table's WETH row eligible, headroom ≥ 1.5, `remeasure.py routes` clean, `diff`), M's decision, ONE Safe batch `admitQuote(WETH, TOKEN, false, minCrankRaw, 0)` + `setPricePools(WETH, [the Aero pool, window, floor], 0)` built from the temp config by **`tools/deploy-config/price_pools.py bundle --quote WETH --admit`** (meta.name `Portal 9 price pools WETH (runbook 6.4)`), anchored and verified by `verify_batch.py` (new kind "price pools": both calls re-derived from `--config`, the registry's rules checked), then the post-execution check (`admitted`, `minCrankRaw`, `pricePools`, `priceUsd` ok) and a keeper pass | runbook §6.4; `tools/deploy-config/price_pools.py` (new), `verify_batch.py` (`pool_rule_problems`, `expected_pricepools`, `NAME_RE`), `test_price_pools.py` | **DONE (`243ecc15`)** |
+| AF-178 | **EURC's second pool** (M, 2026-10-25; PRICE-1 reversed for EURC only): the Uniswap v3 fee-500 EURC/USDC pool **`0x6fd5F2fb831940DcD61A98c5B3aCB7D8C6f3bFc1`** (`getPool(EURC, USDC, 500)`; code and cardinality 1,000 at the pin, window ceiling 999 s, so enough history), beside the Aero pool (primary), `maxDeviationBps` 25; never a v4 route next to two TWAPs (checked). Both configs re-measured at the pin 23,926,200 with the fixed head 24,004,120 (the cache was empty: 10,000-block chunks): the diff is EURC's second pool and WETH's admission fields only; every other quote's values unchanged (`remeasure.py diff`: DIFFLINES). `arc_constants.py --write-sol` regenerated `script/Portal9ArcConstants.sol` (`Quote("EURC", …, 25)`, `Quote("WETH", …, false, false, 0, 0)`, 8 `pricePools()` rows) | `measure.py` `ROUTES["EURC"]`; `docs/portal9/deploy/portal9-deploy-config.json`, `.anvil.json`; `script/Portal9ArcConstants.sol`; spec v2.32 (the "7 price pools" line amended in place); register DR-C-108; the IA3 fixtures `test/ia/fixtures/j-*-config.json` regenerated from the new config with their single deviations | **DONE (`1f477c6c`, `7af169ad`)** |
+| AF-179 | **`measure.py` factory enumeration**: every QUOTE/USDC pool per token quote (Uniswap v3 `getPool` at every fee tier `feeAmountTickSpacing` enables; Aero Lite `getPool` at every `tickSpacings()` value; the hookless v4 pools from the PoolManager's `Initialize` logs in `docs/portal9/deploy/portal9-v4-pools.json` with an incremental cursor from the PoolManager's deployment block 1,948,056), each scored by `measure()` / `propose()`; **the cardinality guard** (cardinality ≤ 1, no initialised observation, a ceiling under the 600 s floor, liquidity or median 0, balances under $30,000: "not eligible", never a crash); the per-quote **admission table** (printed, `admission` in the measurements file); ROUTES unchanged by it, the run fails if a ROUTES pool is not among the live pools; **`LOG_CHUNK` 10,000** (the host's measured range, a commented constant); `remeasure.py routes` warns (never refuses) when a better-qualifying pool exists; `keep_inputs` keeps a rehearsal config's `_standIns` | `measure.py`, `remeasure.py`, `portal9-v4-pools.json`, `test_measure.py`, `test_remeasure.py`, the README | **DONE (`09ce25ec`)** |
+| AF-180 | **The canary fallback and the manifest**: `bundle --rpc-url arc --safe-nonce N` refuses, naming the quote, when a canary quote cannot price (before: no canary file at all) unless `--skip-unpriced <QUOTE>` names it (one flag per quote; a listed quote that prices is refused; `PORTAL9_CANARY_SKIP_UNPRICED` set by the tool only); it writes **`portal9-canary-manifest.json`** (the set built with each canary's token, file and Safe tx nonce; `skipped`; `dropped`; the fund, claims and unpause nonces; `steps`: every later step's count and nonce). Every later step reads it: the forge canary scripts (`_quotes` excludes `skipped` and `dropped`: 12.6's N/N, the trades, the claims), `tools/portal9-broadcast` (12.5's default nonce), the rehearsal (`expect_nonce`, the canary count), `verify_batch.py` (a skipped / dropped canary batch is refused; the claims re-derived without it), the eventscan (`--canary-manifest`, default beside the config: no `Launched` expected on them). **The drained-quote path** (runbook §6.3 step 5): `canary-manifest --drop <QUOTE> --reason …` shifts every later nonce down by one and rebuilds the claims batch without the dropped escrow (`portal9-safe-bundle-canary-claims.rebuilt.json`, "(rebuilt, runbook 6.3)"); the signed fund batch stands; no config value changes (AF-110); the remaining batches are re-anchored. Tests: `test_portal9_deploy.py` `CanaryManifest`, `test/deploy/CanaryManifest.t.sol`, `test_eventscan.py` `TestCanaryManifest`, `test_price_pools.py` `Manifest`; mutants `deploytools-a12.json` (28) | `script/CanaryPortal9.s.sol`, `tools/portal9-deploy`, `tools/portal9-broadcast`, `tools/portal9-rehearsal`, `tools/portal9-eventscan/eventscan.py`, `verify_batch.py`; runbook §3, §6.3 and its stop table, §8 | **DONE (`817341cb`)** |
+| AF-181 | **Adding or replacing a price pool** (runbook §6.5): (1) an alert opens it (`p9:price-liquidity`, `p9:deeper-pool`; the brief's `p9:price-liquidity-warn` and `p9:route-thin` are not emitted by the keeper at `0220297c`: AF-183); (2) a read-only re-measure with the enumeration on a temp config, recording the block, the admission table and the proposed band; (3) M decides; (4) `price_pools.py bundle --quote <Q>` → ONE `setPricePools` call, verified by `verify_batch.py` (the 1–3 pool rule, the primary a TWAP, at most one v4, never a v4 beside two TWAPs, the window floor, the band rule); (5) the post-execution check and a keeper pass; (6) ROUTES and the generated constants in a follow-up PR. No tool submits a transaction | runbook §6.5 | **DONE (`b0907906`)** |
+| AF-182 | **Rehearsal and checks**: `tools/portal9-rehearsal --fresh all` with the clean keeper worktree (`0220297c`), Node 24: `tools/portal9-rehearsal --fresh all` on a fresh anvil 1.7.1 fork of Arc at 23,926,200 with a clean worktree of the keeper at `0220297c` (Node 24.21.0; `git worktree add`, removed after), 3 min 57 s, every step passed in one attempt: bundle 1 29 calls (2,338,555 gas), stage A 17 tx 38,232,544 gas and stage B 9 tx 5,386,836 gas (unchanged), `CheckPortal9` 256 / 0, the manifest 8 canaries (6 quotes + 2 baskets, 0 skipped), eight canary Safe transactions at nonces 3–10 (11.21–11.84M gas), the fund at 11 (6 transfers), `PORTAL9_CANARY_CONVERGED 8/8` after 100 blocks, the keeper's `rehearse-p9` `expectedLaunches` 8 (from the config's admitted quotes and baskets) = 8 discovered = the manifest's count, 30 passes, 0 refusals, 71 sends all proved, the claims at 12, the unpause at 13 (`nonce()` 14); the `.anvil` set regenerated (the WETH canary files removed, the manifest added, both anchor sheets regenerated against the fork), the predicted file byte-identical (runbook §9 (A12)); the checks in §6 | §6, §9 (A12) of the runbook | **DONE (`71afa269`)** |
+| AF-183 | **Report only (keeper `0220297c`, site `f7618e8d`)**: every line that still says seven quotes at deploy, nine canaries, WETH at deploy or EURC on one pool (session log (am-9), the final report). Keeper: `keeper/scripts/rehearse-p9.ts:102` (comment), `keeper/test/rehearse-p9.test.ts:15, :17-18, :26, :33, :63, :139` (nine launches / seven quotes in its fixture and expectations), `keeper/docs/FOLLOWUP_2026-10-12.md:163, :171, :175`, `keeper/docs/GK-15_DRIVER.md:5` (five quotes incl. WETH); the keeper's `rehearse-p9` takes `expectedLaunches` from the config's admitted quotes and baskets, so it agrees with an unskipped manifest without a change. Site branch (`f7618e8d`; the monorepo at an older base, so its copies of this branch's files carry the pre-A12 lines): `contracts-portal9/script/CheckPortal9.s.sol:51, :334`; `script/Portal9ArcConstants.sol:123` (WETH admitted); `script/Portal9SafeBundle.s.sol:28`; `test/deploy/fork/ArgusV6DeployConfig.t.sol:28, :283, :306`; `test/deploy/fork/ArgusV6DeployScripts.t.sol:270, :723, :742, :768, :832, :834, :850, :852`; `docs/portal9/deploy/DEPLOY_RUNBOOK.md:116, :188, :189, :192, :196, :449, :515`; `docs/portal9/deploy/portal9-deploy-config.json:2` ("All seven quotes are admitted"); `docs/portal9/deploy/portal9-safe-bundle-canary-WETH.anvil.json`, `.md` (a WETH canary); `docs/portal9/POTATO_HANDOFF.md:54`; `docs/portal9/TOOLING_D1.md:12, :14, :31-32, :73`; `docs/portal9/V5.md:141`; `docs/portal9/DECISIONS_REGISTER.md:715, :1709, :1711, :1987, :2100`; `docs/portal9/DECISIONS_TREE.md:141, :317`; `docs/portal9/audit/AUDIT_CHANGELOG.md:223, :225`; `docs/portal9/audit/AUDIT_PACKAGE_DRAFT.md:207`; `tools/deploy-config/measure.py:148, :153, :856`; `tools/deploy-config/README.md:125, :127`; `tools/portal9-deploy:43`; `tools/portal9-eventscan/tests/test_eventscan.py:644, :655`; `tools/portal9-rehearsal:64, :262, :343, :407`; the spec copies v2.29 and v2.30 (11 lines each; v2.31 and v2.32 are not on that branch). The site spec itself (`docs/portal9/site/*.md`) pins none of the four (only `SITE_SPEC_FOR_POTATO.md:777` mentions a WETH seed). Not edited here (their branches) | — | **OPEN** (keeper: M / the dev team; site: Potato) |
+
+**Every row that is not final after run A12:** §4.14's 21 rows plus AF-183 (report only: the keeper's and the site's
+stale count lines; keeper M / the dev team, site Potato): 22 (M 11, Potato 9, Andrew 3). AF-48 stays WAITING (M), its
+scope now the next hand-off tag (`script/` and `tools/deploy-config` changed in run A12).
+
+**Every row's status after run A12** (AF-01…AF-183: 162 rows, counted as in §4.11):
+
+| Status | Count | Since run A10's count (§4.15) |
+|---|---|---|
+| **DONE** | 135 | 128, + AF-176…AF-182 |
+| **CLOSED** | 5 | unchanged |
+| **DONE in part** | 4 | unchanged (AF-01, AF-28, AF-46, AF-123) |
+| **INPUT** | 2 | unchanged (AF-47, AF-96) |
+| **WAITING** | 2 | unchanged (AF-48, AF-130) |
+| **OPEN** | 14 | 13, + AF-183 |
+
 ---
 
 ## 5. The builder defaults and the dev team's open items: decisions
@@ -960,6 +1007,23 @@ commit; `src/` = `45f3f996`'s):
 | `git diff 67caa621 HEAD -- <path>`, each `AUDITED_PATHS` entry (`contracts-portal9/foundry.toml`, `src`, `script`, `lib`, `remappings.txt`; `tools/portal9-deploy`, `tools/portal9-broadcast`, `tools/deploy-config`, `tools/portal9-eventscan`) | empty, all nine |
 | `git ls-remote --tags origin "portal9-audit-*"` | unchanged through the run: `-10-14` (`eb47c11f` → `e1fac943`), `-10-19` (`15dc369a` → `3fe7f7b7`), `-10-21` (`3253f21f` → `67caa621`) |
 
+**Run A12's checks** (2026-10-25, session (am-9); the same Mac; `ARC_RPC_URL` the official host; `src/` = `3fe7f7b7`'s,
+`script/` and `tools/deploy-config` changed):
+
+| Check | Result |
+|---|---|
+| `forge build --force -D warnings` | 342 files, **ok**, 1,442 s solc (1,445 s wall), max resident 8.74 GB (peak footprint 4.11 GB); `script/` and the tests only, `src/` unchanged |
+| `make test` | 71 suites, **693 / 693** (690 + `CanaryManifest.t.sol`'s 3), 234 s |
+| `make ci` (`ARC_RPC_URL` set) | **passes**, 372 s (6 min 12 s): session-log, build (no warnings), sizes unchanged (Portal 21,254, PartsFactory 22,930, LaunchMath 13,070), test 693 / 693, reqs-strict, audit-index, pytests |
+| `make test-fork` | 26 suites, **198 / 199** in the first pass (53 s): `test_deployScripts_launchEveryQuoteAndBasket` failed on the official endpoint only (`-32603 internal error` fetching an account), re-run alone **PASS** (4.4 s, gas 174,541,679): **199 / 199** |
+| `make pytests` | deploy-config **358** (324 + 34: `test_measure` 14, `test_price_pools` 11, `CanaryManifest` 7, `RoutesWarning` 2), eventscan **64** (62 + `TestCanaryManifest` 2), crank replay 6, check-reqs 18, mutate 12: all pass |
+| `tools/check-reqs --strict` | PASS, 119 / 119; amended since v2.29: 32 / 32 |
+| `make audit-index` | 0 misses (864 rows with `AUDIT_TEST_INDEX.md` §34's 13; 851 before) |
+| `make mutate-check` / `pymutate --check` | 40 lists, 461 mutants / **10 lists, 257 mutants** (`deploytools-a12.json`'s 28 new): all valid |
+| `make session-log` | ok (the frozen blob `90ece721`) |
+| The rehearsal (runbook §9 (A12)) | every step passed in one attempt, 3 min 57 s; eight canaries, converged 8/8, the keeper 8 / 8 with 71 sends proved; details above and in §9 (A12) |
+| `git diff 3fe7f7b7 HEAD -- contracts-portal9/src` | empty; the 18 predicted addresses (`portal9-predicted-addresses.anvil.json`) unchanged |
+
 ---
 
 ## 7. How a code run uses this file
@@ -999,3 +1063,4 @@ commit; `src/` = `45f3f996`'s):
 | 2026-10-21 | Run A8 (`portal9/audit-final-1`, session (am-6)): §4.13, keeper run B8 (`09850bac`, AF-145…AF-152) and site run C7 (`f7618e8d`, AF-153…AF-159) reconciled, each DONE with its commits; B8's residuals AF-160…AF-164; AF-129 DONE (B8 `ba59bd2c`); AF-130 adds B8's compose change; §4.8 row 6 and AF-142 no longer pending B8; AF-118 / DR-S-02's second endpoint `rpc.mainnet.arc.io`; §1 and the counts; every row not final, with its owner (22); run A8's own rows AF-165…AF-168 and AF-144 aligned; §6, run A8's checks. No `src/` or `script/` change. |
 | 2026-10-21 | Run A9 (`portal9/audit-final-1`, session (am-7)): §4.14, keeper run B9 (`379218e2`) reconciled: AF-160 (`1943a957`), AF-162 (`125b7153`), AF-164 (`aa623940`) DONE; B9's residuals AF-169 and AF-172 CLOSED, AF-170 and AF-171 OPEN (accepted, M); the counts (151 rows) and every row not final, with its owner (21); `portal9-audit-2026-10-19`'s status corrected (on `origin` since 2026-10-20; §1, §4.11, §8); §1's keeper and tag; §6, run A9's checks; the hand-off tag `portal9-audit-2026-10-21` re-made on run A9's tip. No `src/` or `script/` change. |
 | 2026-10-21 | Run A10 (`portal9/audit-final-1`, session (am-8)): §4.15, rows AF-173 (the hand-off tag is on `origin`, `3253f21f` → `67caa621`; §1, `35112cf7`), AF-174 (the external audit's scope is the tree at `portal9-audit-2026-10-21`; AF-48, `9ae665ef`) and AF-175 (`$AUDIT` is the full 40-hex hash, today `67caa621…`; `472d5a89`), each DONE; the counts (154 rows); §6, run A10's checks. Docs only: no `AUDITED_PATHS` change, no tag moved. |
+| 2026-10-25 | Run A12 (`portal9/audit-final-1`, session (am-9)): §4.16, Portal 9's price routes after run A11 (M's rulings of 2026-10-25): AF-176 WETH out at deploy (`5fe844f6`), AF-177 the WETH admission procedure and `price_pools.py` (`243ecc15`), AF-178 EURC's second TWAP pool and the re-measured configs (`1f477c6c`, the IA3 fixtures `7af169ad`), AF-179 `measure.py`'s factory enumeration, cardinality guard and `LOG_CHUNK` 10,000 (`09ce25ec`), AF-180 the canary manifest, `--skip-unpriced` and the drained-quote path (`817341cb`), AF-181 runbook §6.5 (`b0907906`), AF-182 the rehearsal and the regenerated `.anvil` set (`71afa269`), AF-183 the keeper's and site's stale lines (report only, OPEN); the counts (162 rows); §6, run A12's checks. **`script/` and `tools/deploy-config` changed** (no `src/` change); the next hand-off tag's audit scope includes them. No tag made or moved. |
