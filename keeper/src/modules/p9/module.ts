@@ -15,6 +15,7 @@ import { activeP9Quarantine, applyP9Clear, isP9Quarantined, quarantineP9Position
 import { clearRequests, P9_MODULE, refuseClear } from '../../core/registry/quarantine.ts';
 import { raiseAlert } from '../../core/alerts/index.ts';
 import { nullLogger } from '../../core/log/index.ts';
+import { ar5Held, ar5Revert, clearAr5 } from './ar5.ts';
 /** O-8 (step 3b): how long a header read may be reused by a later read of the same block in the same pass. */
 export const HEADER_CACHE_MS = 2_000;
 export class P9Module {
@@ -211,19 +212,25 @@ export class P9Module {
             target: string;
             reason: string;
         }[] = [];
-        const seen = new Set<string>();
+        const seen = new Set<string>(), held: string[] = [];
         const unique = candidates.filter(action => {
             const target = action.targets[0]!;
             if (seen.has(target))
                 return false;
             seen.add(target);
+            // Run B13 item 5: a target whose payout reverted on a blocklist (AR-5) waits out its hold unsimulated.
+            if (ar5Held(p.store.store, target, block)) { held.push(target); return false; }
             return true;
         });
         // O-4: the proving simulations run SIMULATE_CONCURRENCY at a time; verdicts are applied in candidate order.
         const verdicts = await mapLimit(unique, SIMULATE_CONCURRENCY, async (action) => {
             try {
                 p9Verifier.validate(action, wallet);
-                return await p.verified(action, wallet, block) ? undefined : 'simulation did not prove completion';
+                const v = await p.verifiedWith(action, wallet, block);
+                if (v.proved) { clearAr5(p.store.store, action.targets[0]!); return undefined; }
+                // Run B13 item 5: the blocklist revert is named, alerted once and held; any other revert as before.
+                if (await p.noteAr5(l, action, v.revert, block)) return `AR-5: blocklisted (${ar5Revert(v.revert)!.message})`;
+                return 'simulation did not prove completion';
             }
             catch (error) {
                 return String(error);
@@ -237,7 +244,7 @@ export class P9Module {
                 refused.push({ target: action.targets[0]!, reason });
         });
         p.store.store.db.run('INSERT INTO p9_epoch_cursors(token,next_epoch) VALUES(?,?) ON CONFLICT(token) DO UPDATE SET next_epoch=excluded.next_epoch', l.token.toLowerCase(), creators.nextEpoch.toString());
-        return { actions, refused, block };
+        return { actions, refused, held, block };
     }
     async receipt(action: SendAction, receipt: ReceiptLike, l: Launch) {
         const result = verifyP9(receipt, action.proof, action.kind), block = BigInt(receipt.blockNumber);

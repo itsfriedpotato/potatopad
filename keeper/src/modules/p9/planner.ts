@@ -9,6 +9,7 @@ import { p9Action, verifyP9 } from './receipts.ts';
 import type { OutcomeDetail } from './receipts.ts';
 import { firing, raiseAlert, resolveAlert } from '../../core/alerts/index.ts';
 import { nullLogger } from '../../core/log/index.ts';
+import { AR5_HOLD_BLOCKS, ar5Parties, ar5Revert, clearAr5, holdAr5 } from './ar5.ts';
 export interface P9Addresses {
     executor: Address;
     router: Address;
@@ -108,8 +109,35 @@ export class P9Planner {
         return decodeFunctionResult({ abi, functionName: name, data: result }) as T;
     }
     async verified(action: SendAction, wallet: Address, block: bigint): Promise<boolean> {
+        return (await this.verifiedWith(action, wallet, block)).proved;
+    }
+    /** Run B13 item 5: the verdict with the simulation's revert text, so a caller can name an AR-5 revert. */
+    async verifiedWith(action: SendAction, wallet: Address, block: bigint): Promise<{ proved: boolean; revert: string | undefined }> {
         const receipt = await this.simulator.simulate(action, wallet, block);
-        return verifyP9(receipt, action.proof, action.kind).verdict === 'proved';
+        return { proved: verifyP9(receipt, action.proof, action.kind).verdict === 'proved', revert: receipt.revert };
+    }
+    /**
+     * Run B13 item 5: which of `addresses` the quote's issuer blocklisted, by the quote's own `isBlacklisted(address)`
+     * (Circle's FiatToken; Arc's WETH answers through the USDC blocklist). Null when the quote has no such read.
+     */
+    async blocklisted(quote: Address, addresses: readonly (Address | null)[], block: bigint): Promise<Address[] | null> {
+        const out: Address[] = [];
+        for (const address of addresses) {
+            if (address === null) continue;
+            try {
+                if (await this.external<boolean>(quote, 'function isBlacklisted(address) view returns (bool)', 'isBlacklisted', [address], block)) out.push(address);
+            } catch { return null; }
+        }
+        return out;
+    }
+    /** Run B13 item 5: an AR-5 revert of `action`'s simulation holds its target and raises `p9:ar-5:<target>`. */
+    async noteAr5(l: Launch, action: SendAction, revert: string | undefined, block: bigint): Promise<boolean> {
+        const ar5 = ar5Revert(revert);
+        if (!ar5) return false;
+        const parties = ar5Parties(action, l, this.addresses.router);
+        const blocklisted = await this.blocklisted(l.quote, [parties.from, parties.to], block);
+        holdAr5(this.store.store, nullLogger, { target: action.targets[0]!, token: l.token, parties, blocklisted, message: ar5.message, revert, block });
+        return true;
     }
     /** Fresh views remain authoritative; receipt skip reasons only delay the next simulation. */
     async cranks(l: Launch, wallet: Address, block: bigint): Promise<SendAction[]> {
@@ -137,6 +165,12 @@ export class P9Planner {
             const verdict = verifyP9(simulation, action.proof, action.kind);
             if (verdict.verdict === 'proved') {
                 out.push(action);
+                this.store.clearCrankSimFail(l.token, group);
+                clearAr5(this.store.store, action.targets[0]!);
+            }
+            else if (await this.noteAr5(l, action, simulation.revert, block)) {
+                // Run B13 item 5: a blocklisted escrow (AR-5) cannot pay the lane: hold the group about an hour, no streak.
+                this.store.schedule(l.token, group, block + AR5_HOLD_BLOCKS, `AR-5: blocklisted (${ar5Revert(simulation.revert)!.message})`, block);
                 this.store.clearCrankSimFail(l.token, group);
             }
             else {

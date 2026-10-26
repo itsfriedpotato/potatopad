@@ -13,6 +13,7 @@ import { PORTALS } from '../p6p7/discover.ts';
 import type { Action, SubmitResult } from '../../core/sender/index.ts';
 import type { P9Module } from '../p9/module.ts';
 import { p9Action } from '../p9/receipts.ts';
+import { ar5Held, clearAr5 } from '../p9/ar5.ts';
 import { TRACKER } from './abi.ts';
 import { HolderStore } from './store.ts';
 import { HolderFollower } from './follower.ts';
@@ -187,8 +188,14 @@ export class HolderRuntime {
                     throw Error('P9 holder launch quarantined or unregistered');
                 await this.assertP9(p9, block, [launch]);
                 action = p9Action('claimDividendsFor', first.source, [first.holder!], first.target, { holder: first.holder!, caller: wallet });
-                if (!await p9.planner.verified(action, wallet, block))
+                // Run B13 item 5: a blocklisted holder (AR-5) waits out its hold (about an hour) with one alert, not a 30 s retry.
+                if (ar5Held(this.db.store, first.target, block)) { this.db.defer(first.target, now + 3_600_000); return undefined; }
+                const verdict = await p9.planner.verifiedWith(action, wallet, block);
+                if (!verdict.proved) {
+                    if (await p9.planner.noteAr5(launch, action, verdict.revert, block)) { this.db.defer(first.target, now + 3_600_000); return undefined; }
                     throw Error('P9 holder semantic simulation did not prove payout');
+                }
+                clearAr5(this.db.store, first.target);
                 // H22c: the launch may have been quarantined while this job was simulated.
                 if (!p9.planner.store.launches().some(l => l.escrow.toLowerCase() === first.source.toLowerCase()))
                     throw Error('P9 holder launch quarantined or unregistered');

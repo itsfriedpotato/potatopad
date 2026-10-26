@@ -8,13 +8,21 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { encodeFunctionResult } from 'viem';
+import { encodeAbiParameters, encodeErrorResult, encodeEventTopics, encodeFunctionResult, parseAbiItem, toFunctionSelector } from 'viem';
 import type { Address, Hex } from 'viem';
 import { Store } from '../src/core/store/index.ts';
 import { ConfigError, loadConfig } from '../src/core/config/index.ts';
 import { ARC_MAX_TX_GAS, GasPlanner, GasRefusal } from '../src/core/gas/index.ts';
 import { AGGREGATE3, MULTICALL_READ_GAS, MulticallReader } from '../src/core/rpc/multicall.ts';
-import { P9Simulator } from '../src/modules/p9/simulation.ts';
+import { P9Simulator, revertText } from '../src/modules/p9/simulation.ts';
+import { AR5_HOLD_BLOCKS, ar5Held, ar5Parties, ar5Revert } from '../src/modules/p9/ar5.ts';
+import { P9Store } from '../src/modules/p9/persistence.ts';
+import { P9Reader } from '../src/modules/p9/read.ts';
+import type { Launch as P9Launch } from '../src/modules/p9/read.ts';
+import { P9Planner } from '../src/modules/p9/planner.ts';
+import { P9Module } from '../src/modules/p9/module.ts';
+import { p9Action } from '../src/modules/p9/receipts.ts';
+import { event } from '../src/modules/p9/abi.ts';
 import { nullLogger } from '../src/core/log/index.ts';
 import { raiseAlert, resolveAlert } from '../src/core/alerts/index.ts';
 import { P8_PASS_STALE_MS, P8_UNPLANNED_PREFIX, p8CutoverReadiness, p8PassWindowMs, recordP8Pass } from '../src/modules/p8/operations.ts';
@@ -235,4 +243,168 @@ test('B13 item 4: no gas limit the keeper sets or derives can exceed the cap (pl
     // The processes' default simulator gas (no sender config) is the cap, and the rehearsal lane's too.
     for (const file of ['src/processes/crank.ts', 'src/processes/holder.ts']) assert.match(readFileSync(join(root, file), 'utf8'), /maxGas: cfg\.sender\?\.gas\.maxGas \?\? ARC_MAX_TX_GAS/);
     assert.doesNotMatch(readFileSync(join(root, 'scripts', 'rehearse-p9.ts'), 'utf8'), /30000000n/);
+});
+
+// ---------------------------------------------------------------- item 5: a blocklisted escrow or recipient (AR-5)
+
+/** Circle's FiatToken revert, bubbled raw by SafeERC20 through the Portal 9 call: what eth_simulateV1 answers in `calls[0].error`. */
+const BLOCKLIST_MESSAGE = 'Blacklistable: account is blacklisted';
+const BLOCKLIST_DATA = encodeErrorResult({ abi: [parseAbiItem('error Error(string)')], errorName: 'Error', args: [BLOCKLIST_MESSAGE] });
+const BLOCKLIST_ERROR = { code: 3, message: `execution reverted: ${BLOCKLIST_MESSAGE}`, data: BLOCKLIST_DATA };
+
+test('B13 item 5: the wrapped USDC blocklist revert inside a Portal 9 simulation decodes as AR-5; other reverts do not', async () => {
+    // Through the real simulator: the revert text it keeps on the receipt is what ar5Revert reads.
+    const W = a(0x99), EX = a(3);
+    const rpc = { async request<T>(m: string): Promise<T> {
+        if (m === 'eth_getBlockByNumber') return { timestamp: '0x64' } as T;
+        return [{ number: '0xb', calls: [{ status: '0x0', error: BLOCKLIST_ERROR }] }] as T; } };
+    const receipt = await new P9Simulator(rpc, 1_000_000n).simulate({ module: 'p9', kind: 'crankBuy', to: EX, data: '0x', targets: ['t'], proof: [] }, W, 10n);
+    assert.equal(receipt.status, '0x0');
+    assert.deepEqual(ar5Revert(receipt.revert), { message: BLOCKLIST_MESSAGE });
+    assert.match(receipt.revert!, /"error":"Error\(Blacklistable: account is blacklisted\)"/);
+    // The eth_call fallback keeps only the message: still named.
+    assert.deepEqual(ar5Revert(revertText({ code: 3, message: `execution reverted: ${BLOCKLIST_MESSAGE}` })), { message: BLOCKLIST_MESSAGE });
+    // A line custom error, a data-less revert, a panic, no revert: not AR-5.
+    assert.equal(ar5Revert(revertText({ code: 3, message: 'execution reverted', data: '0x' + 'ab'.repeat(4) })), undefined);
+    assert.equal(ar5Revert(revertText({ code: -32000, message: 'execution reverted' })), undefined);
+    assert.equal(ar5Revert(revertText({ code: 3, message: 'execution reverted', data: encodeErrorResult({ abi: [parseAbiItem('error Error(string)')], errorName: 'Error', args: ['BudgetExceeded'] }) })), undefined);
+    assert.equal(ar5Revert(undefined), undefined);
+    // The parties of each payout kind: where the quote moves from, and to whom.
+    const l: P9Launch = { token: a(0x101), hook: a(0x201), escrow: a(0x301), locker: a(0x401), quote: a(6), poolId: H, positionId: 1n, tickStart: -1, tickBond: 1, tokenIsToken0: true };
+    const ROUTER = a(10);
+    assert.deepEqual(ar5Parties(p9Action('crankBuy', EX, [l.token], `${l.token}:crankBuy`, { token: l.token }), l, ROUTER), { leg: 'burn', from: l.escrow, to: EX });
+    assert.deepEqual(ar5Parties(p9Action('claimDividendsFor', l.escrow, [a(30)], `${l.token}:dividend:${a(30)}`, { holder: a(30), caller: W }), l, ROUTER), { leg: 'dividend', from: l.escrow, to: a(30) });
+    assert.deepEqual(ar5Parties(p9Action('claimCreatorLeg', l.escrow, [1n, 0n], `${l.token}:creator:1:0`, { token: l.token, leg: 0n, payee: a(20), caller: W }), l, ROUTER), { leg: 'creator', from: l.escrow, to: a(20) });
+    assert.deepEqual(ar5Parties(p9Action('pushTreasury', l.escrow, [], `${l.token}:treasury`, {}), l, ROUTER), { leg: 'treasury', from: l.escrow, to: ROUTER });
+    assert.deepEqual(ar5Parties(p9Action('withdraw', ROUTER, [1, l.quote], `router:withdraw:1:${l.quote}`, { leg: 1, token: l.quote }), l, ROUTER), { leg: 'router:1', from: ROUTER, to: null });
+});
+
+/** The simulated Portal 9 of test/audit/c-crank.test.ts, with a simulator that answers per target and an isBlacklisted read. */
+function ar5Rig(blocked: Set<string>) {
+    const PORTAL = a(9), W = a(99), EX = a(3), ROUTER = a(10);
+    const L = (n: number): P9Launch => ({ token: a(0x100 + n), hook: a(0x200 + n), escrow: a(0x300 + n), locker: a(0x400 + n), quote: a(6), poolId: ('0x' + n.toString(16).padStart(64, '0')) as Hex, positionId: BigInt(n), tickStart: -1, tickBond: 1, tokenIsToken0: true });
+    const registry = [L(1), L(2)];
+    const s = Store.open(':memory:'), store = new P9Store(s);
+    const SEL = toFunctionSelector('isBlacklisted(address)');
+    const reader = new P9Reader({ async request<T>(method: string, params: unknown[] = []): Promise<T> {
+        const call = params[0] as { data?: string } | undefined;
+        if (method === 'eth_call' && call?.data?.startsWith(SEL)) {
+            const who = ('0x' + call.data.slice(-40)).toLowerCase();
+            return ('0x' + (blocked.has(who) ? '1' : '0').padStart(64, '0')) as T;
+        }
+        return (method === 'eth_call' ? '0x' + '00'.repeat(32) : '0x0') as T; } }, PORTAL);
+    reader.call = async <T>(...[contract, , name]: Parameters<P9Reader['call']>): Promise<T> => {
+        if (name === 'launchCount') return BigInt(registry.length) as T;
+        if (contract === 'TakeoverDesk' && name === 'pendingOf') return [] as T;
+        if (name === 'legOwed') return [a(20), 10000, 10n] as T;
+        if (name === 'epochInfo') return [0, 10n, [a(20)], [10000]] as T;
+        return ({ creatorOfRecord: a(22), payeesOf: [a(20)], currentEpoch: 2n, isExcluded: false, pendingOf: 10n,
+            launchState: [0n, 0, 0, 0], bucketState: [0, 0, 0, 0n], bucketLevelsNow: [0n, 0n, 0n, 0n], laneBudget: 0n, minCrankRaw: 1n,
+            owedTreasury: 0n, poolForfeitOwed: 0n, dividendSurplusOwed: 0n, poolManager: a(15), allocated: 0n, kind: 0, pending: 0n, routerFeesOwed: 0n } as Record<string, unknown>)[name] as T;
+    };
+    reader.discover = async (block, start = 0n, limit = 100) => ({ status: 'configured' as const, total: BigInt(registry.length), next: BigInt(Math.min(registry.length, Number(start) + limit)), launches: registry.slice(Number(start), Number(start) + limit), block });
+    const simulated: string[] = [];
+    const reverting = new Set<string>();
+    const planner = new P9Planner(reader, store, { executor: EX, router: ROUTER, creatorRegistry: a(11), desk: a(12), lineControl: a(13), quoteRegistry: a(14) }, [W],
+        { floorRaw: { [a(6)]: 1n }, rateBlocks: 10n, bucketWindow: 1200n, creatorEpochPage: 2 },
+        { async simulate(action) {
+            simulated.push(action.targets[0]!);
+            if (reverting.has(action.targets[0]!)) return { status: '0x0', blockNumber: '0xb', logs: [], revert: revertText(BLOCKLIST_ERROR) };
+            // Proved: the action's own proving event (a minimal receipt the verifier accepts for a dividend claim).
+            return { status: '0x1', blockNumber: '0xb', logs: proofLogs(action) };
+        } });
+    const m = new P9Module(planner);
+    m.header = async (b: bigint) => ({ hash: ('0x' + '1'.padStart(32, '0') + b.toString(16).padStart(32, '0')) as Hex, timestamp: '0x64' });
+    return { registry, s, store, m, planner, simulated, reverting, W, EX, ROUTER };
+}
+/** A receipt log proving `action` (DividendClaimed for a dividend push; the other kinds here never prove). */
+function proofLogs(action: { kind: string; to: string; proof: { semantic?: string }[] }) {
+    if (action.kind !== 'claimDividendsFor') return [];
+    const d = JSON.parse(action.proof[0]!.semantic!) as { match: { holder: string; caller: string } };
+    const abi = event('Escrow', 'DividendClaimed');
+    const args: Record<string, unknown> = { holder: d.match.holder, caller: d.match.caller, amount: 10n, amountQuote: 10n, quote: 10n, paid: 10n, token: a(0x101) };
+    return [{ address: action.to, topics: encodeEventTopics({ abi: [abi], eventName: abi.name, args }) as string[], data: encodeAbiParameters(abi.inputs.filter(i => !i.indexed), abi.inputs.filter(i => !i.indexed).map(i => args[i.name!])) }];
+}
+
+test('B13 item 5: a blocklisted holder\'s dividend push is alerted once as p9:ar-5:<target> with the token, leg and addresses, held an hour, never sent; the next pass does not simulate it', async () => {
+    const HOLDER = a(0x30), OTHER = a(0x31);
+    const r = ar5Rig(new Set([HOLDER]));
+    const l = r.registry[0]!, target = `${l.token}:dividend:${HOLDER}`;
+    try {
+        await r.m.discover(100n);
+        r.store.store.db.run('INSERT INTO holders(source,holder,share,changed_block,updated_at) VALUES(?,?,?,?,?),(?,?,?,?,?)', l.token, HOLDER, '0', 1, 1, l.token, OTHER, '0', 1, 1);
+        r.reverting.add(target);
+        const first = await r.m.plan(l, r.W, 101n);
+        assert.deepEqual(first.refused.filter(x => x.target === target), [{ target, reason: `AR-5: blocklisted (${BLOCKLIST_MESSAGE})` }]);
+        assert.ok(first.refused.every(x => x.target === target || !/AR-5/.test(x.reason)), 'only that target is AR-5');
+        assert.deepEqual(first.actions.map(x => x.targets[0]), [`${l.token}:dividend:${OTHER}`], 'nobody else\'s payout is affected');
+        assert.deepEqual(first.held, []);
+        const alert = r.s.db.get<{ severity: string; payload: string; count: number }>("SELECT severity,payload,count FROM alerts WHERE key=? AND state='firing'", `p9:ar-5:${target}`);
+        assert.ok(alert, 'the named alert');
+        assert.equal(alert!.severity, 'warn');
+        const payload = JSON.parse(alert!.payload) as Record<string, unknown>;
+        assert.equal(payload.token, l.token);
+        assert.equal(payload.leg, 'dividend');
+        assert.equal(payload.from, l.escrow);
+        assert.equal(payload.to, HOLDER);
+        assert.deepEqual(payload.blocklisted, [HOLDER], 'the quote\'s isBlacklisted names the recipient, not the escrow');
+        assert.equal(payload.revert, BLOCKLIST_MESSAGE);
+        assert.equal(payload.retryBlock, (101n + AR5_HOLD_BLOCKS).toString());
+        assert.ok(ar5Held(r.s, target, 101n + AR5_HOLD_BLOCKS - 1n));
+        assert.ok(!ar5Held(r.s, target, 101n + AR5_HOLD_BLOCKS));
+        // No retry storm: the next passes neither simulate nor refuse the held target (so no p9:refusing backoff either).
+        r.simulated.length = 0;
+        const second = await r.m.plan(l, r.W, 102n);
+        assert.deepEqual(second.held, [target]);
+        assert.deepEqual(second.refused.filter(x => x.target === target), [], 'a held target is not refused (no p9:refusing backoff for it)');
+        assert.ok(!r.simulated.includes(target), 'held: not simulated');
+        assert.ok(r.simulated.includes(`${l.token}:dividend:${OTHER}`));
+        assert.equal(r.s.db.get<{ count: number }>('SELECT count FROM alerts WHERE key=?', `p9:ar-5:${target}`)!.count, 1, 'alerted once');
+        // After the hold: simulated again; still blocklisted re-raises the same condition (count 2, no new row).
+        r.simulated.length = 0;
+        const third = await r.m.plan(l, r.W, 101n + AR5_HOLD_BLOCKS);
+        assert.ok(r.simulated.includes(target));
+        assert.equal(third.refused.filter(x => x.target === target).length, 1);
+        assert.equal(r.s.db.get<{ count: number }>('SELECT count FROM alerts WHERE key=?', `p9:ar-5:${target}`)!.count, 2);
+        // Unblocked: the simulation proves, the hold clears and the alert resolves.
+        r.reverting.delete(target);
+        const fourth = await r.m.plan(l, r.W, 101n + 2n * AR5_HOLD_BLOCKS);
+        assert.ok(fourth.actions.some(x => x.targets[0] === target));
+        assert.equal(r.s.db.get<{ state: string }>('SELECT state FROM alerts WHERE key=?', `p9:ar-5:${target}`)!.state, 'resolved');
+        assert.ok(!ar5Held(r.s, target, 0n));
+    } finally { r.s.close(); }
+});
+
+test('B13 item 5: a blocklisted escrow (its cranks revert inside drawBudget) holds that crank group an hour with the alert, not the SIM-FAIL streak and reverted:<token>:<group>', async () => {
+    const r = ar5Rig(new Set());
+    const l = r.registry[1]!, target = `${l.token}:crankBuy`;
+    const blocked = new Set([l.escrow]);
+    try {
+        await r.m.discover(100n);
+        // The BUY group is due with budget: the planner simulates crankBuy, which reverts on the escrow's blocklist.
+        const original = r.planner.reader.state.bind(r.planner.reader);
+        r.planner.reader.state = async (executor, launch, block) => {
+            const st = await original(executor, launch, block);
+            return { ...st, budgets: { ...st.budgets, burn: 100n }, launchState: [0n, 0, 0, 0] as const, minCrankRaw: 1n, bucketLevelsNow: [10n, 10n, 100n, 100n] as const };
+        };
+        r.reverting.add(target);
+        // The quote's isBlacklisted answers true for the escrow.
+        r.planner.blocklisted = async (_q, addresses) => addresses.filter((x): x is Address => x !== null && blocked.has(x));
+        const cranks = await r.planner.cranks(l, r.W, 200n);
+        assert.deepEqual(cranks, []);
+        const group = r.s.db.get<{ next_block: number; reason: string }>('SELECT next_block,reason FROM p9_groups WHERE token=? AND group_id=0', l.token)!;
+        assert.equal(BigInt(group.next_block), 200n + AR5_HOLD_BLOCKS);
+        assert.match(group.reason, /^AR-5: blocklisted \(Blacklistable/);
+        const payload = JSON.parse(r.s.db.get<{ payload: string }>("SELECT payload FROM alerts WHERE key=? AND state='firing'", `p9:ar-5:${target}`)!.payload) as Record<string, unknown>;
+        assert.equal(payload.leg, 'burn');
+        assert.equal(payload.from, l.escrow);
+        assert.equal(payload.to, r.EX);
+        assert.deepEqual(payload.blocklisted, [l.escrow]);
+        assert.equal(r.s.db.get("SELECT 1 FROM alerts WHERE key=?", `reverted:${l.token}:0`), undefined, 'not an unexplained revert');
+        assert.equal(r.s.db.get("SELECT 1 FROM keeper_runtime WHERE key=?", `p9:crank-simfail:${l.token}:0`), undefined, 'no SIM-FAIL streak');
+        // Not due again until the hold ends: the group is skipped without a simulation.
+        r.simulated.length = 0;
+        assert.deepEqual(await r.planner.cranks(l, r.W, 201n), []);
+        assert.deepEqual(r.simulated, []);
+    } finally { r.s.close(); }
 });
