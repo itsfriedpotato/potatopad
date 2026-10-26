@@ -1243,6 +1243,7 @@ Process, health and alert channel:
 | `keeper-unhealthy` | critical | `/healthz` unhealthy for 60 s while every process is alive; payload `reasons` | Act on the reasons (step 3.4 list). |
 | `observations-stale` | warn | The crank's observation snapshot is over 120 s old | Crank logs; RPC reachability. |
 | `alert-undeliverable:<key>` | critical, event | Telegram refused that message 5 times; it is parked | Check the bot and chat. The parked alert is in `/status`. |
+| `crank-duplicate`, `holder-duplicate` | warn | Run B13 item 6: a second sending crank (or holder) has waited longer than two lease TTLs (2 min at the default) for wallet leases another live process of its kind holds: two services on one store. A redeploy overlap never reaches this: the new process waits, before it writes any heartbeat, start or progress marker, until the old one releases its leases (SIGTERM, or the TTL), so the live process's health stays its own and nothing pages. Payload: `waitingMs`, `wallets`, `holders` (owner, pid, host, heartbeat age). Resolves by itself once the leases are free (the waiting process then starts) | Stop the process that should not run (compose or systemd against the same store, a second service on the volume). The waiting one needs nothing. |
 
 Sending:
 

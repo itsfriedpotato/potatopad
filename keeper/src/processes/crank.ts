@@ -25,6 +25,7 @@ import { isP9Quarantined } from "../modules/p9/quarantine.ts";
 import { alertText, raiseAlert, resolveAlert } from "../core/alerts/index.ts";
 import { ARC_MAX_TX_GAS, GasPlanner } from "../core/gas/index.ts";
 import { Lane, WalletLease } from "../core/sender/index.ts";
+import { awaitLeasesFree } from "../core/sender/duplicate.ts";
 import type { Action, SubmitResult } from "../core/sender/index.ts";
 import { Journal } from "../core/journal/index.ts";
 import { openKeystore } from "../core/signer/index.ts";
@@ -62,6 +63,14 @@ const p9DividendsByHolder = ops.holderFile ? holderPolicy(ops.holderFile).p9 : f
 const control = new SendControl(ops.sendControlFile ?? "", process.env, p9DividendsByHolder);
 const log = createLogger({ level: cfg.logLevel });
 const store = Store.open(cfg.dbPath), controller = new AbortController();
+onShutdownSignals(() => controller.abort(), log);
+// Run B13 item 6: a sending crank whose wallets another live crank still leases (a redeploy overlap) waits here, before
+// it writes a heartbeat or a start the health check reads; a wait past two lease TTLs is alerted as crank-duplicate.
+if (cfg.send && cfg.sender) {
+    const wait = await awaitLeasesFree(store, log, { process: "crank", chainId: cfg.chainId, ttlMs: cfg.sender.leaseTtlMs, signal: controller.signal,
+        wallets: ops.wallets.filter(w => w.role !== "holder").map(w => w.address.toLowerCase()) });
+    if (wait.aborted) { store.close(); process.exit(0); }
+}
 const lanes: Lane[] = [];
 /** B-3: every exit path releases the leases first (a fatal heartbeat used to exit with them held). */
 const releaseAll = () => { for (const lane of lanes) { try { lane.close(); } catch { /* store may be gone */ } } };
@@ -70,7 +79,6 @@ const fatal = () => { releaseAll(); process.exit(1); };
 // recorded, so a crash loop that reaches its run loop between crashes is still visible (3 starts in 5 min).
 setRuntime(store, "crank:starts", [...(getRuntime<number[]>(store, "crank:starts") ?? []).filter(t => Date.now() - t <= 3_600_000).slice(-9), Date.now()]);
 const stopBootHeartbeat = heartbeat(store, "keeper-crank", fatal, 30_000, { phase: "boot" });
-onShutdownSignals(() => controller.abort(), log);
 const rpc = new RpcPool({ chainId: cfg.chainId, endpoints: cfg.rpc.endpoints, timeoutMs: cfg.rpc.timeoutMs, deadlineMs: cfg.rpc.deadlineMs, logger: log });
 const roles = new Map<string, string>();
 // AF-86 (AF-29, AF-24): the alert channel is built first, so every startup refusal after it (a refused p9 monitor

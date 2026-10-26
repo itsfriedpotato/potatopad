@@ -15,6 +15,10 @@ import { ConfigError, loadConfig } from '../src/core/config/index.ts';
 import { ARC_MAX_TX_GAS, GasPlanner, GasRefusal } from '../src/core/gas/index.ts';
 import { AGGREGATE3, MULTICALL_READ_GAS, MulticallReader } from '../src/core/rpc/multicall.ts';
 import { P9Simulator, revertText } from '../src/modules/p9/simulation.ts';
+import { status } from '../src/core/api/status.ts';
+import { getRuntime, setRuntime } from '../src/core/api/observations.ts';
+import { WalletLease } from '../src/core/sender/lease.ts';
+import { awaitLeasesFree, leaseWaitKey } from '../src/core/sender/duplicate.ts';
 import { AR5_HOLD_BLOCKS, ar5Held, ar5Parties, ar5Revert } from '../src/modules/p9/ar5.ts';
 import { P9Store } from '../src/modules/p9/persistence.ts';
 import { P9Reader } from '../src/modules/p9/read.ts';
@@ -407,4 +411,68 @@ test('B13 item 5: a blocklisted escrow (its cranks revert inside drawBudget) hol
         assert.deepEqual(await r.planner.cranks(l, r.W, 201n), []);
         assert.deepEqual(r.simulated, []);
     } finally { r.s.close(); }
+});
+
+// ---------------------------------------------------------------- item 6: a refused duplicate crank
+
+test('B13 item 6: a redeploy overlap: the second crank waits for the leases without writing a heartbeat, a start or an alert; a duplicate past two TTLs is alerted once; a lapsed holder does not hold it', async () => {
+    const store = Store.open(':memory:'), chainId = 5042, W = a(0x51), V = a(0x52);
+    let t = 10_000_000;
+    const now = () => t;
+    try {
+        // The live crank: a running heartbeat and a start of its own, and W's lease.
+        store.heartbeat('keeper-crank', 4242, t - 5_000, { phase: 'running' });
+        setRuntime(store, 'crank:starts', [t - 100_000], t - 100_000);
+        const live = new WalletLease(store, chainId, W, { ttlMs: 60_000, now });
+        live.acquire();
+        let polls = 0;
+        const sleep = async (ms: number) => { t += ms; polls++; if (polls === 3) live.release(); };
+        const r = await awaitLeasesFree(store, nullLogger, { process: 'crank', chainId, wallets: [W, V], ttlMs: 60_000, signal: new AbortController().signal, now, sleep });
+        assert.deepEqual(r, { waitedMs: 3_000, aborted: false, polls: 3 });
+        // Nothing the health check reads was touched: the live crank's heartbeat and starts are its own; no alert.
+        assert.deepEqual(store.db.all("SELECT process,pid,at FROM heartbeats").map(r => ({ ...r })), [{ process: 'keeper-crank', pid: 4242, at: t - 5_000 - 3_000 }]);
+        assert.deepEqual(getRuntime(store, 'crank:starts'), [t - 100_000 - 3_000]);
+        assert.equal(store.db.get("SELECT 1 FROM alerts WHERE key='crank-duplicate'"), undefined);
+        assert.equal(getRuntime(store, leaseWaitKey('crank')), undefined, 'the wait marker is removed once free');
+        assert.equal(status(store, ['keeper-crank'], t).heartbeat[0]!.healthy, true, 'the live crank stays healthy');
+        // A duplicate that outlasts two TTLs (two services on one store): one warn alert, re-raised never, resolved when free.
+        live.acquire();
+        const abort = new AbortController();
+        polls = 0;
+        // The other process keeps renewing its lease (it is alive); the clock runs 30 s per poll.
+        const slow = async (ms: number) => { t += ms * 30; live.renew(); polls++; if (polls === 10) abort.abort(); };
+        const d = await awaitLeasesFree(store, nullLogger, { process: 'crank', chainId, wallets: [W, V], ttlMs: 60_000, signal: abort.signal, now, sleep: slow });
+        assert.equal(d.aborted, true);
+        assert.ok(d.waitedMs >= 120_000);
+        const alert = store.db.get<{ severity: string; count: number; payload: string }>("SELECT severity,count,payload FROM alerts WHERE key='crank-duplicate' AND state='firing'");
+        assert.ok(alert);
+        assert.equal(alert!.severity, 'warn');
+        assert.equal(alert!.count, 1, 'alerted once, not per attempt');
+        const payload = JSON.parse(alert!.payload) as { wallets: string[]; holders: { wallet: string; pid: number }[] };
+        assert.deepEqual(payload.wallets, [W]);
+        assert.equal(payload.holders[0]!.pid, process.pid);
+        assert.deepEqual(store.db.all("SELECT process,pid FROM heartbeats").map(r => ({ ...r })), [{ process: 'keeper-crank', pid: 4242 }], 'still only the live crank');
+        // Free again: the next wait returns at once and resolves the alert; a lapsed heartbeat (a dead holder) never holds.
+        live.release();
+        assert.equal((await awaitLeasesFree(store, nullLogger, { process: 'crank', chainId, wallets: [W, V], ttlMs: 60_000, signal: new AbortController().signal, now, sleep })).polls, 0);
+        assert.equal(store.db.get<{ state: string }>("SELECT state FROM alerts WHERE key='crank-duplicate'")!.state, 'resolved');
+        live.acquire();
+        t += 60_001;
+        assert.equal((await awaitLeasesFree(store, nullLogger, { process: 'holder', chainId, wallets: [W], ttlMs: 60_000, signal: new AbortController().signal, now, sleep })).polls, 0, 'TTL lapsed: the lane takes it at open');
+    } finally { store.close(); }
+});
+
+test('B13 item 6: the crank and the holder wait for their wallets\' leases before any heartbeat, start or progress marker is written', () => {
+    const crank = readFileSync(join(root, 'src', 'processes', 'crank.ts'), 'utf8');
+    const wait = crank.indexOf('await awaitLeasesFree(store, log, { process: "crank"');
+    assert.ok(wait > 0);
+    assert.ok(wait < crank.indexOf('setRuntime(store, "crank:starts"'), 'before the start is recorded');
+    assert.ok(wait < crank.indexOf('heartbeat(store, "keeper-crank", fatal, 30_000, { phase: "boot" })'), 'before the boot heartbeat');
+    assert.ok(crank.indexOf('onShutdownSignals(() => controller.abort(), log)') < wait, 'a SIGTERM while waiting ends the wait');
+    assert.match(crank, /if \(wait\.aborted\) \{ store\.close\(\); process\.exit\(0\); \}/);
+    const holder = readFileSync(join(root, 'src', 'processes', 'holder.ts'), 'utf8');
+    const hw = holder.indexOf("await awaitLeasesFree(store, log, { process: 'holder'");
+    assert.ok(hw > 0 && hw < holder.indexOf("heartbeat(store, 'keeper-holder'"));
+    // A real second sender is still the lane's on-chain verdict (nothing here touches it): the key is unchanged.
+    assert.match(readFileSync(join(root, 'src', 'core', 'sender', 'index.ts'), 'utf8'), /return `second-sender:\$\{this\.#d\.journal\.chainId\}:\$\{this\.wallet\}`;/);
 });
