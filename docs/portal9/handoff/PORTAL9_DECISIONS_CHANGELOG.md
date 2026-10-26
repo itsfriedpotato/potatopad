@@ -2411,7 +2411,10 @@ Sources: register "Ops (deploy operations, infrastructure, process)", DR-OPS-01 
 - **Date:** 2026-10-07. **Who:** Argus (M). **Change:** DOC (the runbook); CFG (Portal 8 enablement).
 - **Decided:** the Global Keeper first runs in shadow (not sending) beside the old keeper, then takes over alone. The
   shadow lasts 72 h as three 24 h comparison windows with at least one restart; Portal 8 must be enabled in the Global
-  Keeper's crank and holder paths before the old keeper stops, or Portal 8's cranks and dividend claims stop.
+  Keeper's crank and holder paths before the old keeper stops, or Portal 8's cranks and dividend claims stop. **Run A15
+  (2026-10-26; M, following Andrew's round-6 O1; keeper run B13):** narrowed to the crank path: the old keeper's cranks
+  stop after the set-based cutover preflight; its Portal 8 dividend pushes keep running until the Global Keeper's holder
+  census is proved (register DR-OPS-20's run-A15 note; the keeper's `CUTOVER_RUNBOOK.md` §0 item 5).
 - **Other options:** none recorded. A direct switch with no shadow (not recorded at the time).
 - **Later changes:** decoupled from the Portal 9 launch in spec v2.29 (2026-10-10): at launch the Global Keeper runs
   Portal 9 only and the old keepers keep Portals 6–8 and the treasury `split()`; the cutover is a later, separate step.

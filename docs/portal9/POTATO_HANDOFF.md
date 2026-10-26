@@ -303,7 +303,13 @@ The owner's list, reordered where a step depends on another: the `argus-keeper` 
    - **hard step: enable Portal 8 in the Global Keeper's crank and holder paths before the old keeper stops** (H12;
      runbook §0 item 5 lists the settings: `p8.yaml` `mode: CRANK`, `send: true`, failover with a team decision and
      floors, `send.json` `modules.p8` and `modules.holders`, the holder file, holder wallets and keystores). Otherwise
-     stopping the old keeper stops Portal 8's cranks and dividend claims;
+     stopping the old keeper stops Portal 8's cranks and dividend claims. **Run A15 (2026-10-26; M's decision of
+     2026-10-26, following Andrew's round-6 O1; keeper run B13 `bbade053`):** the hard step is the **crank** path; **the
+     old keeper's Portal 8 dividend pushes keep running after the crank cutover** (C2 names its dividend schedule apart
+     from its cranks) **until the Global Keeper's holder census is proved** (keeper `docs/CUTOVER_RUNBOOK.md` §0 item 5:
+     `p8Holders.behind` 0 and `caughtUp` = `launches` for a full day, the old keeper's 24 h of `claimDividendsFor`
+     recipients within the keeper's `holders` rows, one holder planner pass with `modules.holders: false`); register
+     DR-OPS-20's run-A15 note, `audit/P9_AUDIT_FINAL_CHANGES.md` AF-210 / AF-243;
    - then the runbook's §B sequence, §C acceptance window and §D rollback.
 5. **The existing `argus-keeper` Railway service: confirm its start command. A Potato input (M, 2026-10-07; register
    DR-OPS-31).** It is ark-web's fills indexer, not the

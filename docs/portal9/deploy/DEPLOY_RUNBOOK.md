@@ -1692,9 +1692,21 @@ the steps below.
    has been open with the registry complete while every known Portal 8 launch was planned once in a row (a full pass),
    and no `module-gated` alert is firing for a P8 nonce. Anything else (exit non-zero, `false`) is a wait, never a
    stop of the old keeper. Record the output in the deploy session log.
-3. **Only then stop the old keeper** (keeper runbook §B steps 1–2): stop the Railway keeper, confirm nothing in
-   flight (`cutover-compare.ts inflight`), then switch Portals 6 and 7 on in the Global Keeper (§B step 3).
+3. **Only then stop the old keeper's cranks** (keeper runbook §B steps 1–2): stop the Railway keeper's cranking, confirm nothing in
+   flight (`cutover-compare.ts inflight`), then switch Portals 6 and 7 on in the Global Keeper (§B step 3). **Run A15
+   (2026-10-26; M's decision of 2026-10-26, following Andrew's round-6 O1; keeper run B13 `bbade053`): the old keeper's
+   Portal 8 dividend pushes are NOT stopped here.** They keep running (its dividend schedule kept, or its service kept
+   for them alone: C2 names it apart from its cranks) until the Global Keeper's holder path has found every Portal 8
+   holder and is proved: `p8Holders.behind` 0 and `caughtUp` = `launches` for a full day while launches keep being
+   found, a 24 h window of the old keeper's `claimDividendsFor` recipients within the keeper's `holders` rows, one holder
+   planner pass at `modules.holders: false` (keeper `docs/CUTOVER_RUNBOOK.md` §0 item 5; the batched census is B13
+   `e1001068`: before it the holder's walk could not converge, about 68 days and falling behind). Stopping the pushes
+   before that proof leaves Portal 8 holders unpaid. Register DR-OPS-20's run-A15 note.
 4. **Acceptance window** (keeper runbook §C, 24–72 h): `cutover-compare.ts acceptance`; its rollback is §D.
 
-Never stop the old keeper before step 2 passes, and never give the old keeper Portal 9.
+Never stop the old keeper's cranks before step 2 passes, never stop its Portal 8 dividend pushes before the holder proof
+above (run A15), and never give the old keeper Portal 9. Since keeper run B13 the preflight is set-based (every launch
+the registry knows planned once in the current live window; a restart inside the window keeps the set; a launch found
+after "stoppable" makes it false again until planned, `p8:launch-unplanned` after a pass window): a count of passes no
+longer satisfies it.
 

@@ -184,7 +184,7 @@ Chosen as the most consequential, or the cheapest to change now (a Safe call or 
 | 6 | DR-K-01 | **O-15**: the keeper signs every Portal 9 send at `KEEPER_MAX_GAS` | Drives how much every keeper lane must hold; departs from spec §8.4; "charged on gas used" unmeasured on Arc | Keeper code + re-audit |
 | 7 | DR-OPS-18, DR-K-02 | **QuickNode Enterprise** as the RPC, and `eth_simulateV1` as the keeper's mandatory preflight | If QuickNode does not serve `eth_simulateV1`, Portal 9 cranking does not run | Enable the method or add an endpoint (CFG); a fallback is keeper code |
 | 8 | DR-OPS-09, DR-OPS-10, DR-OPS-11 | **Deploy config**: liquidity floors at 25% of the 7-day median L; ~~five quotes (XAUM, GBPA left out)~~ ~~**seven quotes** (all admitted at deploy since Tooling D1 I2, M's I2 ruling; AF-71)~~ **six quotes at deploy** (run A12, 2026-10-25: WETH admitted later, DR-C-107; noted 2026-10-26, run A14); re-measured values bounded by bands (AF-91, DR-D-05); TWAP windows; `minCrankRaw` $1 | Decides which quotes can launch and when launches pause on a drained pool | CFG before deploy; Safe calls after |
-| 9 | DR-OPS-20, DR-OPS-21, DR-K-18 | **Keeper cutover**: shadow first, then Global-only; the shadow is 72 h as three 24 h windows with at least one restart; Portal 8 enabled in the Global Keeper's crank and holder paths before the old keeper stops (M, 2026-10-07); **AF-25 (CONFIRMED 2026-10-16): the P8 failover crank on at cutover, and the old keeper stoppable only after the cutover preflight saw the P8 module live for a full pass** (runbook §10) | The runbook (`keeper/docs/CUTOVER_RUNBOOK.md`, `[KFIX]` `c683d1e3`) is on #142 since `2da61d50` (read (o)); if the Portal 8 step is skipped, stopping the old keeper stops Portal 8's cranks and dividend claims | DOC |
+| 9 | DR-OPS-20, DR-OPS-21, DR-K-18 | **Keeper cutover**: shadow first, then Global-only; the shadow is 72 h as three 24 h windows with at least one restart; Portal 8 enabled in the Global Keeper's crank and holder paths before the old keeper stops (M, 2026-10-07); **AF-25 (CONFIRMED 2026-10-16): the P8 failover crank on at cutover, and the old keeper stoppable only after the cutover preflight saw the P8 module live for a full pass** (runbook §10). **Run A15 (2026-10-26; M, following round-6 O1): "stoppable" is the old keeper's cranks; its Portal 8 dividend pushes keep running until the keeper's holder census is proved** (DR-OPS-20's run-A15 note; keeper run B13) | The runbook (`keeper/docs/CUTOVER_RUNBOOK.md`, `[KFIX]` `c683d1e3`) is on #142 since `2da61d50` (read (o)); if the Portal 8 step is skipped, stopping the old keeper stops Portal 8's cranks and dividend claims | DOC |
 | 10 | DR-C-81, DR-C-66, DR-OPS-34 | **(aa) The partial dev lock and its fixed beneficiary**; the Safe **holds** its canary dev-lock tokens (M, 2026-10-12; was: under the sell-back rule, a gap open). Was: DR-C-35, DR-OPS-04 ("one lock vault", superseded) | What launchers can lock and for whom, forever | REDEPLOY (the lock); DOC (the canary tokens) |
 
 Next in line: DR-S-22, DR-S-23 (CTO monitor deferred and "buy monitor" dropped; in the Top 10 until (o), moved down
@@ -2671,13 +2671,28 @@ keeper fills or departs from.
      a team option. The crank duties need `p8.yaml` `mode: CRANK`, `send: true`, failover enabled with a team
      decision and floors, and `send.json` `modules.p8: true`; dividend claims need the holder process as well
      (`holderFile` with a P8 entry, holder-role wallets and keystores, `modules.holders: true`) and `KEEPER_SEND=1`.
+     **Run A15 (2026-10-26; M's decision of 2026-10-26, following Andrew's round-6 O1; keeper run B13 items 3 and 11,
+     found #12):** item 2 is narrowed to the **crank** path: the old keeper's **cranks** stop only after the cutover
+     preflight (AF-25 / DR-K-18, unchanged; set-based since B13 `7b032c76`); **its Portal 8 dividend pushes keep
+     running after the crank cutover** (its dividend schedule kept, or its service kept for them alone: C2 names it
+     apart from its cranks) **until the Global Keeper's holder path can find every Portal 8 holder and is proved.**
+     Before B13 the holder's one-launch-one-page walk could not converge (about 68 days, and falling behind about 12×
+     faster than it scanned at Portal 8's launch rate); B13 `e1001068` gives it a batched, bounded census
+     (`P8Reader.censusHolders`, `/status` `p8Holders`). The proof before `holderFile` `p8: true` with
+     `modules.holders: true` (keeper `docs/CUTOVER_RUNBOOK.md` §0 item 5, `eff39bfd`): `p8Holders.behind` 0 and
+     `caughtUp` = `launches` for a full day while launches keep being found; a 24 h window of the old keeper's
+     `claimDividendsFor` recipients within the keeper's `holders` rows; one holder planner pass at
+     `modules.holders: false`. Stopping the old keeper's dividend pushes before that proof leaves Portal 8 holders
+     unpaid. `audit/P9_AUDIT_FINAL_CHANGES.md` AF-210, AF-243.
 - **Recorded.** `[KFIX]` `keeper/docs/CUTOVER_RUNBOOK.md` at `c683d1e3` (committed on `codex/argus-gk5-handoff-fixes`,
   6 commits ahead of `3d9ed679`; on GitHub since #142's head `2da61d50` merged it, read (o)): §A.1 (the 24 h window and the H10 conflict, lines
   69-84), §0 item 5 (H12, lines 42-59), §B (the sequence: stop the old keeper, confirm nothing in flight, switch the
   GK on), §C (acceptance window), §D (rollback), §E (Portal 9: the GK is its only keeper; nothing to shadow). `HO`
   H10, H12 and §D row C3 (at `c683d1e3`: lines 603, 605, 618). `GKPRD` §10–§11 (phase exits, `GKPRD:441-456`).
 - **Risk.** If the Portal 8 step is skipped, stopping the old keeper stops Portal 8's cranks and dividend claims. The
-  runbook's own limits stand (its §F: QuickNode historical state and a real shadow run are unmeasured).
+  runbook's own limits stand (its §F: QuickNode historical state and a real shadow run are unmeasured). **Run A15
+  (2026-10-26):** the dividend part of that risk is why the pushes stay with the old keeper until the census is proved
+  (the note above).
 - **How to change.** DOC (the runbook); the Portal 8 enablement is CFG on the GK service.
 
 #### DR-OPS-21 · 72 h `KEEPER_SEND=0` run before `KEEPER_SEND=1`
