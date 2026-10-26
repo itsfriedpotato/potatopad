@@ -1228,7 +1228,9 @@ required. Before AF-26 the finality line and JSON carried the full URL, token in
    comparison windows, all three passing, with at least one keeper restart (a redeploy) inside them** (contracts
    `DECISIONS_REGISTER.md` DR-OPS-20 item 1 and DR-OPS-21), compared with the existing swarm at the same blocks
    (the comparison is `cutover-compare.ts shadow`, `docs/CUTOVER_RUNBOOK.md` §A; switching on follows its §B). Then,
-   for sending, every one of these must hold (each is checked by the code; any one missing means nothing signs):
+   for sending, every one of these must hold ~~(each is checked by the code; any one missing means nothing signs)~~
+   (run B14, AF-238: each but the last is checked by the code, and any one of those missing means nothing signs; the
+   last is Potato's to prove, the code cannot see it):
    - `KEEPER_SEND=1`;
    - `KEEPER_KEYSTORES`, `KEEPER_PASSWORD_FILE`, `KEEPER_MAX_GAS`, `KEEPER_MAX_GAS_PRICE_WEI` and a non-empty
      `KEEPER_RPC_SEND_URLS`;
@@ -1243,7 +1245,12 @@ required. Before AF-26 the finality line and JSON carried the full URL, token in
      AF-86 the holder and the ledger too);
    - `sendControlFile` set (refused without it);
    - the module's YAML is `mode: CRANK` with `send: true`;
-   - `send.json` has `"send": true` and that module `true`.
+   - `send.json` has `"send": true` and that module `true`;
+   - **the external dead-man monitor of step 4 (H23) live and paging on a channel separate from the keeper's bot:
+     REQUIRED before `KEEPER_SEND=1` (AF-238, M 2026-10-26; run B14).** The api process's alert watchdog (run B13)
+     covers a wedged or dead crank only; nothing in the keeper can page when the whole service, its host or the
+     webhook channel is down. Not checked by the code: `handoff-check` prints one reminder line on stderr after its
+     full and `--post-deploy` success line, and verifies nothing about it.
 
    Before Portal 9 deploys, check the sending config with `node /app/scripts/handoff-check.ts --pre-deploy` (AF-86:
    it accepts a sending host; the full mode does not); after, with `--post-deploy` (6.).
@@ -1262,7 +1269,10 @@ required. Before AF-26 the finality line and JSON carried the full URL, token in
    only then; run B8 item 1); each is stat-ed, none is opened. Success is the step-2 line with `"send"` as `KEEPER_SEND` is set, `"mode":"post-deploy"`
    and every `d1` condition `"ok"`:
    `{"chainId":5042,"endpoints":N,"modules":[…,"p9"],"wallets":{…},"send":true,"mode":"post-deploy","d1":{"webhook":"ok","p9-module-on":"ok","p9-deployment":"ok","p9-monitor":"ok","p8-source":"ok"}}`.
-   The full mode (no flag) is unchanged and still refuses a sending host.
+   The full mode (no flag) is unchanged and still refuses a sending host. Since run B14 both the full and the
+   `--post-deploy` success line are followed by one reminder line on stderr (AF-238: the external dead-man monitor of
+   step 4 is required before `KEEPER_SEND=1`; the check cannot see it), and `--post-deploy` refuses
+   (`TwapGuardBandError`) when `p9MonitorFile` sets no `twapGuard.band` (run B14 item 1).
 
 ### 4. External dead-man monitor (H23)
 
@@ -1274,10 +1284,18 @@ required. Before AF-26 the finality line and JSON carried the full URL, token in
 > delivers again the moment it recovers (`src/core/alerts/watchdog.ts`). A wedged crank therefore pages on Telegram
 > within about 2.5 min (`heartbeat:keeper-crank` critical, or `keeper-unhealthy` after its 60 s). **This monitor still
 > stands:** it is the only page when the whole service is down (the api too), when the Telegram channel itself fails
-> (`alert-delivery-failing`), or when the operations file has no valid webhook (the watchdog is then off). The text
-> below is unchanged.
+> (`alert-delivery-failing`), or when the operations file has no valid webhook (the watchdog is then off). ~~The text
+> below is unchanged.~~
 
-Only the crank delivers alerts, so a dead or crash-looping crank cannot report itself. Run a monitor outside Railway that:
+> **Run B14 item 3, AF-238 (M, 2026-10-26): this monitor is REQUIRED before `KEEPER_SEND=1`**, beside the api
+> process's alert watchdog of run B13, because the watchdog cannot page when the whole service, its host or the
+> webhook channel is down. It is Potato's to run and to prove (step 3.5's list names it); `handoff-check` cannot see
+> it and only reminds of it (one line on stderr after the full and `--post-deploy` success line). `cutover-compare.ts
+> shadow` does not check it either.
+
+~~Only the crank delivers alerts, so a dead or crash-looping crank cannot report itself.~~ Since run B13 the api
+process's watchdog delivers the keeper's alerts when the crank is wedged; the monitor outside Railway is still the only
+page when the service itself is down, and is required before sending (AF-238). Run a monitor outside Railway that:
 - polls `GET https://<service domain>/healthz` with `Authorization: Bearer <token>` every **≤ 30 s**;
 - pages on a channel **separate from the keeper's Telegram bot**;
 - treats non-200, a timeout and no answer alike.
@@ -1664,7 +1682,7 @@ against a local anvil started with `--chain-id 5042`. Full transcript: `docs/HAN
 | H16 | none (code constant `bumpPct` 115, `src/core/sender/index.ts:129`) | open (measurement) |
 | H18 | none (measured): `historyDepth` and `logsMaxRange` in step 2; `/status` `portals[].registrySeen` vs `registryExpected` | open (measurement on QuickNode) |
 | H20 | `KEEPER_RPC_CAPS=rpc.mainnet.arc.io=topics:N` only if the re-measure shows a cap below the probe's | open (measurement; that public endpoint only) |
-| H23 | external: `GET /healthz` with the `apiTokenFile` bearer | open (step 4) |
+| H23 | external: `GET /healthz` with the `apiTokenFile` bearer | open (step 4); **required before `KEEPER_SEND=1` (AF-238, M 2026-10-26; run B14)** |
 | P9-H1 | `KEEPER_MODULES_DIR/p9.yaml` `params.{portal,executor,router,creatorRegistry,desk,lineControl,quoteRegistry,deploymentBlock,floorRaw}` (optional `creatorEpochPage`, `dexFactories[{address,kind,fromBlock}]`); `operations.json` `p9MonitorFile` | open |
 | P9-H4 | `KEEPER_MAX_GAS` (must cover the measured worst P9 action plus bond-refresh headroom) | open (measurement) |
 | P9-H5 | none: `abi/p9/` vendored by run B7 at contracts **`45f3f996`** (run A5c build). The deploy must use that commit's build; if it deploys a later commit (`$AUDIT`), re-vendor first: `node scripts/vendor-p9.ts <contracts repo> <its contracts-portal9/out> $AUDIT`, then `npm test` | **closed** (run B7; recorded run B8) |
@@ -1870,7 +1888,7 @@ Of the 32 rows counted above: 8 DONE, 24 POTATO INPUT, 0 ENGINEERING GAP.
 | P9-H3 | DONE | A P9 action without the semantic verifier is refused before signing (`src/core/sender/index.ts:224-225`). A P9 action without final-gas preflight is refused (`:497`). P9 receipts go only through `verifyP9`/`proveAction`, never the topic-only `verifyReceipt` (`:566`). The production plugin is `createP9Verifier` (`src/modules/p9/simulation.ts:44`), installed at `src/processes/crank.ts:86`. Tests: `test/p9-sender.test.ts:16,43,97`, `test/p9-actions.test.ts:258`, `test/rehearse-p9.test.ts:52`. |
 | P9-H4 | POTATO INPUT | Real-vault and deployed-contract gas (Redbullish vault, GK-15 against the real deployment). |
 | P9-H5 | DONE (run B7) | Vendored at contracts `45f3f996` (run A5c build). The deploy must use that commit's build, or re-vendor at `$AUDIT` with `scripts/vendor-p9.ts` first. |
-| H23 | POTATO INPUT | Added 2026-10-06e (audit step 2, G-3): an external liveness monitor. See §1. Its prerequisite G-4 was fixed in audit step 3a (2026-10-06f). |
+| H23 | POTATO INPUT | Added 2026-10-06e (audit step 2, G-3): an external liveness monitor. See §1. Its prerequisite G-4 was fixed in audit step 3a (2026-10-06f). **AF-238 (M, 2026-10-26; run B14): mandatory before `KEEPER_SEND=1`**, beside the api process's alert watchdog of run B13, which cannot page when the whole service, its host or the webhook channel is down. |
 | H24 | DONE | Added 2026-10-06f (audit step 3a, A-1/H1): the nonce-gap operator path. `scripts/lane-resume.ts --fill-gap N`, `src/core/sender/resume.ts` (`kind` `fill-gap`, `migrations/017.sql`), `src/core/sender/index.ts` (`#checkGap`, `#operatorFillGap`). Tests: `test/audit/step3a.test.ts` "A-1 operator path …", `test/audit/a-sender.test.ts` "A-1 (H1) …". See §3. |
 
 ## 1. Infrastructure and secrets (Potato's side)
@@ -1884,7 +1902,7 @@ Of the 32 rows counted above: 8 DONE, 24 POTATO INPUT, 0 ENGINEERING GAP.
 | H5 | **Which endpoints receive broadcasts** (`KEEPER_RPC_SEND_URLS`) | GK-2 | GK-6 | A broadcast goes to all of them in parallel (R-RPC-6). At least the paid endpoint and one independent public one. |
 | H6 | **Gas ceilings** `KEEPER_MAX_GAS`, `KEEPER_MAX_GAS_PRICE_WEI` | GK-2 | GK-6 | **O-15 decided 2026-10-06h (M): P9 sends keep being signed at `KEEPER_MAX_GAS`** (checklist §A): size it for the largest P9 action plus bond-refresh headroom, and fund each lane for `KEEPER_MAX_GAS` × price per send. Required; there are no defaults. Measured on Arc: base fee pinned at 20 gwei, `eth_gasPrice` 25 gwei, cranks paid 20–48 gwei, and the PRD saw 117 gwei on 09-15. A price ceiling under the market means nothing sends, by design. |
 | H7 | **Telegram bot token + chat id** | M, GK-2 | GK-5 alerts delivery | GK-2 records alerts in the store (`second-sender:*` critical, `silent-noop:*`, `reverted:*`, `stuck:*`); GK-5 delivers them. **Since audit step 3a (G-8) a crank with `KEEPER_SEND=1` refuses to start without `webhookFile`**, and a channel that refuses or fails every message for 5 min turns `/healthz` red (G-7). |
-| H23 | **External liveness monitor (dead-man switch)** | audit step 2 (G-3), 2026-10-06e | GK-6 | `docs/RAILWAY.md` delegates liveness to "an authenticated external monitor", but none is named in `docs/POTATO_HOST_HANDOFF_DRAFT.md`. A dead or crash-looping crank cannot alert, because only the crank delivers alerts. The monitor polls `/healthz` with the API bearer every 30 s or less and pages on a channel **separate from the keeper's own bot** when non-200 answers (or no answer) persist (checklist step 4: notify after 2, page after 5 min). Optionally the keeper also pushes a heartbeat to the monitor, sent only when healthy. **G-4 is fixed (audit step 3a, 2026-10-06f, `ae321c8a`):** `/healthz` answers 503 with an `unhealthy` list when the crank never reached its run loop, is crash-looping, has a halted lane, has stale observations or progress markers, or its alert channel has failed for 5 min. Measured on the soak: non-200 1.5 s after a crank crash loop began (`audit-b4-crank-crashloop-healthz`). After a start it is 503 until the new crank reaches its run loop and its observations and progress markers are fresh; from the crank's 3rd start within 5 min it stays 503 until the crank has run 2 min (the crash-loop rule; corrected 2026-10-06h, it does not apply to a single restart). Measured after a whole-service kill -9: 200 again after 183.6 s. The monitor's page threshold should allow for that (checklist step 4: page after 5 min). What remains is Potato's: the monitor itself and its channel. |
+| H23 | **External liveness monitor (dead-man switch)** | audit step 2 (G-3), 2026-10-06e | GK-6 | `docs/RAILWAY.md` delegates liveness to "an authenticated external monitor", but none is named in `docs/POTATO_HOST_HANDOFF_DRAFT.md`. ~~A dead or crash-looping crank cannot alert, because only the crank delivers alerts.~~ Run B13 item 10: the api process's watchdog delivers when the crank is wedged; **AF-238 (M, 2026-10-26; run B14): this monitor is mandatory before `KEEPER_SEND=1`**, because no keeper process can page when the whole service, its host or the webhook channel is down. The monitor polls `/healthz` with the API bearer every 30 s or less and pages on a channel **separate from the keeper's own bot** when non-200 answers (or no answer) persist (checklist step 4: notify after 2, page after 5 min). Optionally the keeper also pushes a heartbeat to the monitor, sent only when healthy. **G-4 is fixed (audit step 3a, 2026-10-06f, `ae321c8a`):** `/healthz` answers 503 with an `unhealthy` list when the crank never reached its run loop, is crash-looping, has a halted lane, has stale observations or progress markers, or its alert channel has failed for 5 min. Measured on the soak: non-200 1.5 s after a crank crash loop began (`audit-b4-crank-crashloop-healthz`). After a start it is 503 until the new crank reaches its run loop and its observations and progress markers are fresh; from the crank's 3rd start within 5 min it stays 503 until the crank has run 2 min (the crash-loop rule; corrected 2026-10-06h, it does not apply to a single restart). Measured after a whole-service kill -9: 200 again after 183.6 s. The monitor's page threshold should allow for that (checklist step 4: page after 5 min). What remains is Potato's: the monitor itself and its channel. |
 
 ## 2. Contract and cutover decisions
 

@@ -22,7 +22,9 @@ what the GK still has in flight (rollback, §D).
 ## 0. Before the shadow phase
 
 1. **HANDOFF steps 0–4 done**, the GK running at `KEEPER_SEND=0` with `p6p7.yaml` `mode: MONITOR`, `send: false`,
-   no keystore variables, the external monitor (step 4) live. P9 `OFF` (§E).
+   no keystore variables, the external monitor (step 4) live (**required before `KEEPER_SEND=1`: AF-238, M 2026-10-26,
+   run B14; the api watchdog of run B13 cannot page when the whole service, its host or the webhook channel is down**).
+   P9 `OFF` (§E).
 2. **This build deployed.** It adds migration 020: `target_history` (what the GK planned) and `crank_uptime` (when
    its crank was running), both described in §A.3. The shadow record starts when 020 is applied: any part of a
    window before that, or while the crank was not running, reports `uncovered` and the run exits 3.
@@ -258,7 +260,9 @@ transaction it already broadcast.
    node /app/scripts/cutover-compare.ts shadow --wallets 0xOLD1,0xOLD2 --from "$STOP" --to "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
    ```
    Every `wallets[].startNonce` must equal its `endNonce` (no transaction since `STOP`).
-3. **Switch the GK's sending on** exactly as HANDOFF step 3.5: keystore variables (`KEEPER_KEYSTORES`,
+3. **Switch the GK's sending on** exactly as HANDOFF step 3.5: **the external dead-man monitor (HANDOFF step 4, H23)
+   live and paging on a channel separate from the keeper's bot (AF-238, M 2026-10-26; run B14: required before
+   `KEEPER_SEND=1`; nothing in the keeper checks it)**, keystore variables (`KEEPER_KEYSTORES`,
    `KEEPER_PASSWORD_FILE`, `KEEPER_MAX_GAS`, `KEEPER_MAX_GAS_PRICE_WEI`, `KEEPER_RPC_SEND_URLS`), funded wallets,
    `p6p7.yaml` `mode: CRANK` and `send: true`, `send.json` `"send": true` and `"p6p7": true` (P8 is already on since
    step 0; leave it), `KEEPER_SEND=1`, redeploy. If hub top-ups are used, also `operations.json` `hubTopups.enabled: true` and

@@ -28,7 +28,7 @@ import type { RouteCandidate } from '../src/modules/p9/monitor-route.ts';
 import { GUARD_SWITCH_FACTOR, TWAP_AUTO_MIN_USD, autoVenueOf, chooseGuardVenue, guardClass, parseTwapGuard, v4PoolId } from '../src/modules/p9/monitor-twap-guard.ts';
 import type { AutoGuardState } from '../src/modules/p9/monitor-twap-guard.ts';
 import { event } from '../src/modules/p9/abi.ts';
-import { checkHandoff } from '../scripts/handoff-check.ts';
+import { H23_REMINDER, checkHandoff } from '../scripts/handoff-check.ts';
 import { HOLDER_P8_VALUES, holderPolicy } from '../src/modules/holders/runtime.ts';
 import { HOLDER_P8_CENSUS_REASON, holderGateReason, holderModuleGate } from '../src/modules/holders/control.ts';
 import { holderP8Tick } from '../src/modules/holders/p8.ts';
@@ -560,5 +560,50 @@ test('B14 item 2: handoff-check validates holderFile through holderPolicy (Holde
         assert.match(readFileSync(join(root, 'deploy', 'EXAMPLES.md'), 'utf8'), /`"census"` \(the example's value\)/);
         assert.match(readFileSync(join(root, 'docs', 'CUTOVER_RUNBOOK.md'), 'utf8'), /`holderFile` `p8: "census"`/);
         assert.match(readFileSync(join(root, 'HANDOFF.md'), 'utf8'), /Run B14 item 2 \(2026-10-26\):\*\* until then `holderFile` carries `p8: "census"`/);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ---------------------------------------------------------------- item 3: AF-238, the external dead-man monitor is required before sending (docs; one reminder line)
+
+test('B14 item 3 (AF-238): handoff-check prints one reminder line on stderr after the full and --post-deploy success line (never with --pre-deploy), and the docs say the monitor is required before KEEPER_SEND=1', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'gk-b14-h23-'));
+    try {
+        const operations = join(dir, 'operations.json'), modules = join(dir, 'modules'), monitor = join(dir, 'p9-monitor.json'), pre = join(dir, 'modules-pre-deploy');
+        writeFileSync(join(dir, 'api-token'), 'a'.repeat(32));
+        writeFileSync(join(dir, 'send.json'), JSON.stringify({ send: false, modules: { p6p7: false, p9: false, ops: false } }));
+        writeFileSync(join(dir, 'webhook.json'), JSON.stringify({ kind: 'telegram', url: 'https://api.telegram.org/bot1:SECRET/sendMessage', chatId: '-100123' }));
+        writeFileSync(monitor, JSON.stringify({ identityClaims: a(20), deploymentBlock: '10', identityLargeRaw: { [a(5)]: '100' }, routerPendingRaw: { [a(5)]: '50' }, maxTxAgeMs: 1000, maxPassAgeMs: 2000, identityPollMs: 10000, identityHeadLookbackBlocks: '10',
+            readers: { [a(60)]: { mode: 'v3' } }, priceFactories: [{ factory: a(80), kind: 'v3', tiers: [3000] }], twapGuard: { band: { warnBps: 200, criticalBps: 500 } } }));
+        writeFileSync(operations, JSON.stringify({ apiTokenFile: join(dir, 'api-token'), port: 8787, wallets: [{ address: a(0x300), role: 'crank', gasFloorWei: '0' }], sendControlFile: join(dir, 'send.json'), webhookFile: join(dir, 'webhook.json'), p9MonitorFile: monitor }));
+        mkdirSync(modules); mkdirSync(pre);
+        for (const d of [modules, pre]) {
+            writeFileSync(join(d, 'p6p7.yaml'), 'mode: MONITOR\nsend: false\nparams: {}\n');
+            writeFileSync(join(d, 'p8.yaml'), `mode: OFF\nsend: false\nparams:\n  portal: "${a(0x200)}"\n  fromBlock: 1\n`);
+        }
+        writeFileSync(join(modules, 'p9.yaml'), `mode: MONITOR\nsend: false\nparams:\n${['portal', 'executor', 'router', 'creatorRegistry', 'desk', 'lineControl', 'quoteRegistry'].map((k, i) => `  ${k}: "${a(0x100 + i)}"\n`).join('')}  deploymentBlock: "10"\n  floorRaw:\n    "${a(5)}": "1"\n`);
+        const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, KEEPER_CHAIN_ID: '5042', KEEPER_DB_PATH: join(dir, 'state.sqlite'), KEEPER_SEND: '0', KEEPER_RPC_URLS: 'https://rpc.mainnet.arc.io', KEEPER_MODULES_DIR: modules, KEEPER_OPERATIONS_FILE: operations };
+        const cli = (args: string[], over: NodeJS.ProcessEnv = {}) => spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/handoff-check.ts', import.meta.url)), ...args], { env: { ...env, ...over }, encoding: 'utf8' });
+        const line = `${H23_REMINDER}\n`;
+        assert.match(H23_REMINDER, /^reminder \(AF-238; not checked here\): the external dead-man monitor \(HANDOFF step 4, H23\) .* is required before KEEPER_SEND=1; handoff-check cannot see it$/);
+        const full = cli([]);
+        assert.deepEqual([full.status, full.stdout, full.stderr], [0, '{"chainId":5042,"endpoints":1,"modules":["p6p7","p9"],"wallets":{"crank":1,"holder":0,"hub":0},"send":false}\n', line], 'the success line is unchanged on stdout; the reminder is on stderr');
+        const post = cli(['--post-deploy']);
+        assert.deepEqual([post.status, post.stderr], [0, line]);
+        assert.match(post.stdout, /^\{"chainId":5042,.*"mode":"post-deploy","d1":\{"webhook":"ok","p9-module-on":"ok","p9-deployment":"ok","p9-monitor":"ok","p8-source":"ok"\}\}\n$/);
+        const preDeploy = cli(['--pre-deploy'], { KEEPER_MODULES_DIR: pre });
+        assert.deepEqual([preDeploy.status, preDeploy.stderr], [0, ''], 'before the deploy the step is not due yet: no reminder');
+        const refused = cli([], { KEEPER_SEND: '1' });
+        assert.equal(refused.status, 1);
+        assert.doesNotMatch(refused.stderr, /reminder/, 'a refusal carries no reminder');
+        // The docs: HANDOFF step 3.5's list, step 4, §D H23; the runbook §0 and §B step 3; the Potato draft.
+        const root = fileURLToPath(new URL('..', import.meta.url)), read = (p: string) => readFileSync(join(root, p), 'utf8');
+        const handoff = read('HANDOFF.md');
+        assert.match(handoff, /REQUIRED before `KEEPER_SEND=1` \(AF-238, M 2026-10-26; run B14\)\.\*\* The api process's alert watchdog \(run B13\)/);
+        assert.match(handoff, /\*\*Run B14 item 3, AF-238 \(M, 2026-10-26\): this monitor is REQUIRED before `KEEPER_SEND=1`\*\*/);
+        assert.match(handoff, /~~Only the crank delivers alerts, so a dead or crash-looping crank cannot report itself\.~~/);
+        assert.match(handoff, /\| H23 \| external: `GET \/healthz` with the `apiTokenFile` bearer \| open \(step 4\); \*\*required before `KEEPER_SEND=1` \(AF-238, M 2026-10-26; run B14\)\*\* \|/);
+        assert.match(read('docs/CUTOVER_RUNBOOK.md'), /required before `KEEPER_SEND=1`: AF-238, M 2026-10-26,\n   run B14/);
+        assert.match(read('docs/CUTOVER_RUNBOOK.md'), /3\. \*\*Switch the GK's sending on\*\* exactly as HANDOFF step 3\.5: \*\*the external dead-man monitor \(HANDOFF step 4, H23\)/);
+        assert.match(read('docs/POTATO_HOST_HANDOFF_DRAFT.md'), /## Before any live sending\n\n- \*\*Run the external dead-man monitor \(HANDOFF step 4, H23\) before `KEEPER_SEND=1`: required \(AF-238, M 2026-10-26;\n  run B14\)\.\*\*/);
     } finally { rmSync(dir, { recursive: true, force: true }); }
 });

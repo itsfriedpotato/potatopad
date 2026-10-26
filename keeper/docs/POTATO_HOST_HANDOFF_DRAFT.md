@@ -28,6 +28,11 @@ Source: `iRedFox/ArgusPad` draft PR #142, including the offline host preflight a
 
 ## Before any live sending
 
+- **Run the external dead-man monitor (HANDOFF step 4, H23) before `KEEPER_SEND=1`: required (AF-238, M 2026-10-26;
+  run B14).** It polls `/healthz` with the API bearer at most every 30 s and pages on a channel separate from the
+  keeper's own bot. The api process's alert watchdog (run B13) covers a wedged or dead crank only; nothing in the
+  keeper can page when the whole service, its host or the webhook channel is down. `handoff-check` cannot see the
+  monitor: after its full and `--post-deploy` success line it prints one reminder line on stderr and verifies nothing.
 - Finish the 72-hour SEND=0 comparison required by GK-6, with actual paid RPC and persistent restart state. Verify complete Portal 6/7 enumeration rather than treating the recorded newest-3,000 sample as a full census.
 - Generate fresh host-owned keystores, mount password files read-only, and prove crank/holder paths and wallet addresses are disjoint. Keep the hub key separate. Record every address and role in `operations.json`.
 - Resolve H11/H12 (live Portal 7 converter and Portal 8 keeper), the legacy-keeper overlap, and send endpoint capabilities H13–H16.

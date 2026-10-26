@@ -61,6 +61,9 @@ Environment (the service's own):
 Examples:
   node /app/scripts/handoff-check.ts
 
+After the full and --post-deploy success line, one reminder line on stderr (run B14, AF-238): the external dead-man
+monitor (HANDOFF step 4, H23) is required before KEEPER_SEND=1; this check cannot see it and verifies nothing about it.
+
 Exit codes:
   0  one JSON line: {"chainId":5042,"endpoints":N,"modules":[...],"wallets":{...},"send":false}; with --pre-deploy
      "send" is KEEPER_SEND as set, "mode":"pre-deploy" and "d1":{"webhook":"ok","p8-source":"ok",
@@ -73,6 +76,12 @@ Exit codes:
      --post-deploy (or --help) is a UsageError, exit 1.
 `;
 
+/**
+ * Run B14 item 3 (AF-238, M 2026-10-26): the external dead-man monitor is required before KEEPER_SEND=1. An offline check
+ * cannot see a monitor outside the host, so this is a reminder on stderr after the full and --post-deploy success line,
+ * never a verdict.
+ */
+export const H23_REMINDER = "reminder (AF-238; not checked here): the external dead-man monitor (HANDOFF step 4, H23) polling /healthz and paging on a channel separate from the keeper's bot is required before KEEPER_SEND=1; handoff-check cannot see it";
 /** AF-24: the five operating conditions under which disclosure D-1's last sentence holds, in order. */
 export const D1_CONDITIONS = ["webhook", "p9-module-on", "p9-deployment", "p9-monitor", "p8-source"] as const;
 export type D1Condition = (typeof D1_CONDITIONS)[number];
@@ -336,7 +345,10 @@ export function checkHandoff(input: NodeJS.ProcessEnv, mode: HandoffMode = "full
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url) && !helpRequested(process.argv.slice(2), HELP)) {
   try {
-    process.stdout.write(JSON.stringify(checkHandoff(process.env, handoffMode(process.argv.slice(2)))) + "\n");
+    const mode = handoffMode(process.argv.slice(2));
+    process.stdout.write(JSON.stringify(checkHandoff(process.env, mode)) + "\n");
+    // Run B14 item 3: the reminder is not part of the success line (stdout is compared exactly by the CI image job).
+    if (mode !== "pre-deploy") process.stderr.write(H23_REMINDER + "\n");
   } catch (cause) {
     // Config errors may embed operator paths or endpoint URLs with credentials. Only an
     // OperatorConfigError is written to name no path, URL or secret, so only its message is shown; anything else
