@@ -408,8 +408,15 @@ H6 and P9-H4; keeper `docs/audit-step2/round1/h-keys.md`; register DR-K-01, DR-K
 
 ### Q-17 · The keeper's `floorRaw` values and Portal 9 monitor policy
 
-- **2026-10-16 (AF-29, CONFIRMED; register DR-K-20):** the Portal 9 monitor file also takes `twapGuard` (EURC's and
-  ARGUS's second venues and the `band.warnBps` / `band.criticalBps` thresholds). The band has no default and is refused
+- **2026-10-16 (AF-29, CONFIRMED; register DR-K-20):** the Portal 9 monitor file also takes `twapGuard` (~~EURC's and
+  ARGUS's second venues~~ and the `band.warnBps` / `band.criticalBps` thresholds). **Corrected 2026-10-26 (run A14,
+  AF-204):** EURC prices from two TWAP pools since run A12 (band 25), so it needs no guard venue; the committed config's
+  one-pool quotes, each with `maxDeviationBps` 0, are **XAUM, ARGUS and GBPA** (and **WETH** once admitted, runbook §6.4),
+  and no repo file names a `twapGuard` venue for XAUM, GBPA or WETH. What the committed files hold as second venues:
+  no second TWAP pool for any of the three (the config lists one route pool each; run A12's enumeration found every
+  non-route candidate not eligible at the pin: cardinality ≤ 1, dust, or a v4 cross-check); hookless Uniswap v4
+  QUOTE/USDC pools in `docs/portal9/deploy/portal9-v4-pools.json` (candidates only, no committed depth): XAUM 16, GBPA 3,
+  WETH 20 (ARGUS 132). **Which venue, if any, guards each of the three is M's decision**; none is added here. The band has no default and is refused
   at startup once a venue is watched: set it from the deploy measurements (keeper `HANDOFF.md`, "P9 audit final: keeper
   rows", on `portal9/audit-final-1-keeper`).
 - **2026-10-17 (run A2):** the keys are `twapGuard.venues` (`{ "<quote>": { kind: "v3", pool } | { kind: "v4", manager,

@@ -16,7 +16,8 @@
   - Bundles applied by pranking the stand-in Safe. The checker passes, then reports exactly 1 mismatch after one tampered value.
   - One launch on each of the ~~five~~ **seven** quotes and on each standard basket, 10.60M–10.63M gas each (AF-71,
     2026-10-16: all seven quotes are admitted at deploy since Tooling D1 I2, M's I2 ruling; the R17 fork test of this
-    summary ran five).
+    summary ran five; **run A12, 2026-10-25: six at deploy, WETH admitted later by runbook §6.4, so the test launches
+    on six quotes and two baskets; noted 2026-10-26, run A14**).
   - ~~XAUM and GBPA are absent.~~ (XAUM and GBPA were absent at R17; both are admitted since Tooling D1 I2.)
 - **Gas:** deploy **37,677,782** execution gas (stages A+B, 25 transactions). With an estimated ~3.45M intrinsic gas that is **~41.1M**. Bundle 1: 27 transactions, 2,008,555. Bundle 2: 2,934,858 (§6). **Corrected 2026-10-21 (run A7):** these are R17's; the final line measured **43,619,380 gas for 26 deploy transactions** (stage A 17, 38,232,544; stage B 9, 5,386,836; runs A6 / A6b), so fund the deploy key with ~50M (§5.1), and bundle 1 is **31 calls** (Tooling D1 I2); **bundle 1's 31 calls executed in 2,524,016 gas** and bundle 2's 6 in 2,884,576 (run A6's rehearsal, `portal9-rehearsal-log.anvil.txt`; corrected 2026-10-21, run A8).
 - **Measured finding (shapes the procedure):** compiling with `--libraries` changes **every** contract's CBOR metadata hash, `ArgusV6LaunchMath`'s own included (`677df5f4…` linked vs `443e22ca…` plain). So the line is deployed from the plain build and only the Portal from the linked build (§3.1).
@@ -205,7 +206,9 @@ R17c (v2.21) it runs the canary as Safe transactions in the §5.3 order below (`
 > `portal9-canary-manifest.json` that `tools/portal9-deploy bundle --rpc-url arc --safe-nonce 3` writes at 12.2
 > (`tools/portal9-deploy canary-manifest` prints the plan): a quote that cannot price at 12.2 refuses the build unless
 > named in `--skip-unpriced <QUOTE>`, and a canary dropped after a revert (`canary-manifest --drop`, runbook §6.3)
-> shifts every later nonce down by one. The nine-canary numbers below are kept as written for the record.
+> shifts every later nonce down by one. ~~The nine-canary numbers below are kept as written for the record.~~ **Run A14
+> (2026-10-26, AF-203):** the step bodies below now carry the eight-canary, manifest-driven values (the runbook says
+> this section wins where they differ, runbook "What this is"); the nine-canary text stays struck through.
 >
 > **AF-12 (P9 audit final changes, run A, 2026-10-16; `R2 J4`, ruled "fix all"): rewritten in place against the
 > current line and nonce plan.** Nine canaries (seven quotes, two baskets; Tooling D1 I2) at Safe tx nonces 3–11
@@ -330,9 +333,14 @@ replaces IA-R3b's "`forge clean` before every build", which cost about 2 hours o
     (MultiSendCallOnly). From this section: steps 1-5 none (0, also enforced at stages A and B); step 6 bundle 1 (1);
     step 7 is a transfer *to* the Safe (none); step 8 bundle 2 (2); step 9 the signer set (3). So **3 at step 10 and
     step 12.2**; ~~step 12.3's seven canary files (10) and step 12.4's fund (**11 at steps 12.5-12.7**); step 12.8's
-    claims (**12 at step 12.11**).~~ **AF-12 (nine canaries since Tooling D1 I2):** step 12.3's nine canary files at
+    claims (**12 at step 12.11**).~~ ~~**AF-12 (nine canaries since Tooling D1 I2):** step 12.3's nine canary files at
     Safe tx nonces 3–11 (`nonce()` 12 after them), step 12.4's fund at nonce 12 (**13 at steps 12.5–12.7**), step 12.8's
-    claims at nonce 13 (**14 at step 12.11**), the unpause at nonce 14 (`nonce()` 15). AF-93: from `--safe-nonce 2` on,
+    claims at nonce 13 (**14 at step 12.11**), the unpause at nonce 14 (`nonce()` 15).~~ **Run A14 (2026-10-26, AF-203;
+    eight canaries since run A12, every value from the canary manifest):** step 12.3's eight canary files at the
+    manifest's `canaries[].safeTxNonce` (Safe tx nonces 3–10; `nonce()` 11 after them), step 12.4's fund at
+    `fund.safeTxNonce` 11 (**`fund.nonceAfter` 12 at steps 12.5–12.7**), step 12.8's claims at `claims.safeTxNonce` 12
+    (**`claims.nonceAfter` 13 at step 12.11**), the unpause at `unpause.safeTxNonce` 13 (`unpause.nonceAfter`, `nonce()` 14);
+    a skipped or dropped canary shifts every later nonce down by one. AF-93: from `--safe-nonce 2` on,
     the checker refuses zero baskets. Add one for every rejection the Safe executes (§5.4 burns a nonce this way), and record
     each in the session log. A Safe transaction that reverts as a whole uses no nonce. A mismatch is a stop: find the
     unexpected Safe transaction in the Safe's history before anything else.
@@ -359,8 +367,9 @@ replaces IA-R3b's "`forge clean` before every build", which cost about 2 hours o
     2. **Write the canary batches** (read-only, nothing sent; after the checker, while paused). **Assert `foundry.toml` first** (the `git diff --quiet "$AUDIT"` line above; exit 0), then
        `tools/portal9-deploy bundle --rpc-url arc --safe-nonce 3`. It refuses while `addresses.canaryTrader` or
        `addresses.keeper` is null. It writes `portal9-safe-bundle-canary-<name>.json` per admitted quote and standard
-       basket (~~USDC, EURC, cirBTC, WETH, ARGUS, bUSDC-EURC, bUSDC-ARGUS~~ **nine since Tooling D1 I2:** USDC, EURC,
-       cirBTC, XAUM, WETH, ARGUS, GBPA, bUSDC-EURC, bUSDC-ARGUS; **AF-93:** each file's `meta.portal9PredictedSha256`
+       basket (~~USDC, EURC, cirBTC, WETH, ARGUS, bUSDC-EURC, bUSDC-ARGUS~~ ~~**nine since Tooling D1 I2:** USDC, EURC,
+       cirBTC, XAUM, WETH, ARGUS, GBPA, bUSDC-EURC, bUSDC-ARGUS~~ **eight since run A12 (run A14, 2026-10-26): USDC, EURC,
+       cirBTC, XAUM, ARGUS, GBPA, bUSDC-EURC, bUSDC-ARGUS, the manifest's `canaries[]`; no WETH canary**; **AF-93:** each file's `meta.portal9PredictedSha256`
        names the predicted file it was built from), `portal9-safe-bundle-canary-fund.json` and
        `portal9-safe-bundle-canary-claims.json`, each with its `.md`. Each canary file is ONE Safe transaction of **5
        calls** (v2.22 §10 step 6): `approve(Portal, maxSeedQuote)` → `LineControl.unpause()` → `Portal.launch` (the
@@ -377,10 +386,12 @@ replaces IA-R3b's "`forge clean` before every build", which cost about 2 hours o
        the price rises more than 5% before execution, the whole Safe transaction reverts and nothing changes;
        regenerate and re-sign. Each launch's deadline is 7 days from the read block (`CANARY_DEADLINE_SECONDS`).
        The canary-fund file is ONE Safe transaction of one `transfer(canaryTrader, amount)` per token (~~5: USDC, EURC,
-       cirBTC, WETH, ARGUS~~ 7 since Tooling D1 I2: the seven quotes; the baskets' constituents are among them): for each quote, 8 × $50 at the live price
+       cirBTC, WETH, ARGUS~~ ~~7 since Tooling D1 I2: the seven quotes~~ **6 since run A12 (run A14, 2026-10-26): USDC, EURC,
+       cirBTC, XAUM, ARGUS, GBPA**; the baskets' constituents are among them): for each quote, 8 × $50 at the live price
        (`QuoteRegistry.priceUsd`), rounded up, plus the same 5%; for each basket, 8 × the constituents that minting one
        buy's basket units pulls, plus 5%. Its `.md` gives the per-launch breakdown of each amount.
-    3. **The Safe executes the ~~seven~~ nine canary files** (Safe tx nonces 3–11), one Safe transaction each (fork
+    3. **The Safe executes the ~~seven~~ ~~nine~~ eight canary files** (~~Safe tx nonces 3–11~~ **Safe tx nonces 3–10, each at
+       its manifest `safeTxNonce`; run A14, 2026-10-26**), one Safe transaction each (fork
        test: 10.66M–10.69M gas for a quote's 5 calls, 10.83M for a basket's 8; the final rehearsal, 11.21–11.75M; under
        Arc's 30M block; MultiSendCallOnly v1.4.1). A batch that reverts after an earlier canary launched: runbook §6.3. Between them
        launches are paused, anyone else's `launch` reverts `LaunchesPaused`, and after each
@@ -395,21 +406,25 @@ replaces IA-R3b's "`forge clean` before every build", which cost about 2 hours o
        apart, after the hook's 3-second window. **Assert `foundry.toml` first** (the `git diff --quiet "$AUDIT"` line above; exit 0) before each run:
        ~~`PORTAL9_SAFE_NONCE=11 CANARY_CREATOR=<safe> forge script script/CanaryPortal9.s.sol:CanaryPortal9Trade --rpc-url "$ARC_RPC_URL" --sender <canaryTrader> --broadcast --slow <wallet flag>`~~
        **Since Tooling D1, AF-10 and AF-13:** `tools/portal9-broadcast canary-trade --rpc-url arc --sender
-       <canaryTrader> <wallet flag> --safe-nonce 13` ($50 per buy at the live price through Arc's UniversalRouter,
+       <canaryTrader> <wallet flag> --safe-nonce 12` (~~13~~ **run A14, 2026-10-26: the manifest's `fund.nonceAfter`, 12
+       with eight canaries**) ($50 per buy at the live price through Arc's UniversalRouter,
        6-field v4 struct, each buy's minimum out its quote less 1%; only `launch` is paused, I-13). On Arc it buys the
-       six canaries whose buy moves no Arc USDC and lists the other three (`PORTAL9_CANARY_KEEPER_BUY`: USDC,
+       ~~six~~ **five** canaries whose buy moves no Arc USDC (EURC, cirBTC, XAUM, ARGUS, GBPA; no WETH canary since run A12) and lists the other three (`PORTAL9_CANARY_KEEPER_BUY`: USDC,
        bUSDC-EURC, bUSDC-ARGUS) ~~, which the keeper's driver buys (runbook 12.5)~~: forge's gas dry run cannot execute
        Arc USDC's precompile. **AF-18 (M, 2026-10-17):** those three are bought by `tools/portal9-broadcast
        canary-trade-usdc --rpc-url arc --sender <canaryTrader> <wallet flag>` (cast against the node: the same 8 rounds
        one block apart, the same minimum out, wallet rule and approved-config check; runbook 12.5 (b)).
-    6. **Wait for the references** (**Assert `foundry.toml` first** (the `git diff --quiet "$AUDIT"` line above; exit 0) before each run): `PORTAL9_SAFE_NONCE=13 CANARY_CREATOR=<safe> forge script script/CanaryPortal9.s.sol:CanaryPortal9Status --rpc-url arc`
-       (read-only; AF-12: nonce 13, not 11) until `PORTAL9_CANARY_CONVERGED 9/9` (~~7/7~~). Its `PORTAL9_CANARY_TOKEN <name> <token> <creator> <payee>`
+    6. **Wait for the references** (**Assert `foundry.toml` first** (the `git diff --quiet "$AUDIT"` line above; exit 0) before each run): `PORTAL9_SAFE_NONCE=12 CANARY_CREATOR=<safe> forge script script/CanaryPortal9.s.sol:CanaryPortal9Status --rpc-url arc`
+       (read-only; ~~AF-12: nonce 13, not 11~~ **run A14, 2026-10-26: `PORTAL9_SAFE_NONCE` = the manifest's `fund.nonceAfter`,
+       12 with eight canaries; read it from the manifest, never a constant**) until `PORTAL9_CANARY_CONVERGED N/N`, N = the
+       manifest's `counts.canaries` (**8/8**; ~~9/9~~, ~~7/7~~). Its `PORTAL9_CANARY_TOKEN <name> <token> <creator> <payee>`
        lines must show the Safe twice. **v2.30:** plus one `PORTAL9_CANARY_DEVLOCK <name> <token> <id> <amount> <released> <firstUnlock>` line (the EURC canary's dev lock; checked by the script; runbook 12.6).
     7. **Every lane cranked by the keeper** ~~(`addresses.keeper`; the script refuses any other sender; …): `PORTAL9_SAFE_NONCE=11 CANARY_CREATOR=<safe> forge script script/CanaryPortal9.s.sol:CanaryPortal9Crank --rpc-url "$ARC_RPC_URL" --sender <keeper> --broadcast --slow <wallet flag>`.~~
        **AF-10 (`R2 J4`):** from the keeper's driver (the production keeper, `addresses.keeper`, its Portal 9 module
        cranking; as in every rehearsal since (ag)), not forge: the USDC launch's crank moves Arc USDC, which forge's
        gas dry run cannot execute. `CanaryPortal9Crank` refuses a production config; `tools/portal9-broadcast
-       canary-crank` is refused. The keeper is not stopped. Check its journal: 9 / 9 launches, every send proved.
+       canary-crank` is refused. The keeper is not stopped. Check its journal: ~~9 / 9~~ **N / N (8 / 8 with eight
+       canaries; run A14, 2026-10-26: the keeper's driver takes N from the manifest since keeper run B12)** launches, every send proved.
     8. **The Safe's creator claim:** the Safe executes `portal9-safe-bundle-canary-claims.json` (one Safe transaction,
        `claimCreator()` on each canary escrow; pays the Safe).
     9. **The CTO and recovery dry-runs**, `eth_call` only (no transaction, no state change), per canary token from step
@@ -419,7 +434,7 @@ replaces IA-R3b's "`forge clean` before every build", which cost about 2 hours o
        Each must return without a revert; `creatorOfRecord(<token>)` is still the Safe afterwards.
     10. Seed the per-launch exact-match verifications from the canary's contracts (§10 step 5).
     11. **The checker again, then the Safe unpauses for good** (IA3-006, v2.24 §0.16). **Assert `foundry.toml` first** (the `git diff --quiet "$AUDIT"` line above; exit 0), then `tools/portal9-deploy check
-        --rpc-url arc --safe-nonce 14` (AF-12: ~~12~~) must pass (both builds, the signer set included) immediately before the Safe's
+        --rpc-url arc --safe-nonce 13` (~~AF-12: 14~~ ~~12~~ **run A14, 2026-10-26: the manifest's `claims.nonceAfter`, 13 with eight canaries**) must pass (both builds, the signer set included) immediately before the Safe's
         `LineControl.unpause()`; `launchesPaused()` then prints `false`. A failing checker means no unpause.
         **Between the checker and the unpause: the event scan, `--stage final`**, the same way as step 10: `TO` taken
         after this checker passed, run twice against two different RPCs with the same `--to-block`, reports

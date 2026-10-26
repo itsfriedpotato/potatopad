@@ -207,7 +207,9 @@ The auditor should treat these as known and accepted. A finding that only restat
 3. Order: LineControl → QuoteRegistry → FeeRouter → **lock vault (verified first)** → LaneExecutor → IdentityClaims →
    CreatorRegistry → TakeoverDesk → TokenFactory / PartsFactory / HookFactory → price readers, BasketFactory, Zap →
    **`ArgusV6LaunchMath`, then the Portal linked to it** → one-shot setters and the cross-check.
-4. Configure: price venues; the seven quotes (USDC, EURC, cirBTC, XAUM, WETH, ARGUS, GBPA) with the R-QR-4 routes;
+4. Configure: price venues; ~~the seven quotes (USDC, EURC, cirBTC, XAUM, WETH, ARGUS, GBPA)~~ **six quotes at deploy
+   (USDC, EURC, cirBTC, XAUM, ARGUS, GBPA; WETH is admitted later by runbook §6.4: run A12, 2026-10-25, DR-C-107; noted
+   2026-10-26, run A14)** with the R-QR-4 routes (EURC on two TWAP pools);
    `launchFee = 0`; `treasuryBps = 3000`; providers `x`, `github`; the identity signer set (3, threshold 2) before unpause;
    router wallets; DEX factories for `markPool`.
 5. Reproducible build (below). Verify all sources, byte-match, run the wiring checks. Seed one exact-match verification

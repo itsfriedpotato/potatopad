@@ -42,7 +42,7 @@ Usage (from anywhere; runbook §3 / §6):
     tools/portal9-broadcast {stage-a,stage-b,canary-trade,canary-claim} --rpc-url arc --sender ADDR
         (--ledger | --trezor | --account NAME) [--safe-nonce N] [--simulate]
     tools/portal9-broadcast canary-trade-usdc --rpc-url arc --sender <canaryTrader> (--ledger | --trezor | --account NAME)
-        [--safe-nonce N (default 13)] [--simulate] [--start-round R [--start-at NAME]]
+        [--safe-nonce N (default: the manifest's fund.nonceAfter, 12 with eight canaries)] [--simulate] [--start-round R [--start-at NAME]]
 --simulate runs the same script without --broadcast (nothing is sent); for canary-trade-usdc it is the deploy-day
 dry run (AF-109): with the production config and the real node it reads the three canaries and runs every read of a
 round, sending nothing: the live price and the buy amount, the trader's balances, a `cast estimate` of every approval the
@@ -762,7 +762,8 @@ def safe_nonce(a):
 
 
 def require_safe_nonce(cfg, node, want):
-    """AF-86 item 6 (forge's `_expectedSafeNonce`): the Safe's nonce() is this step's (13 at 12.5, or --safe-nonce).
+    """AF-86 item 6 (forge's `_expectedSafeNonce`): the Safe's nonce() is this step's (the manifest's fund.nonceAfter at
+    12.5, 12 with eight canaries; 13 with nine before run A12; or --safe-nonce; the text corrected in run A14, AF-203).
     Run A4 item 1: read again before every round (`run_usdc_buys`), so a Safe transaction executed mid-step stops it."""
     got = _words(node.call(cfg["addresses"]["safe"], calldata("nonce()")))[0]
     if got != want:

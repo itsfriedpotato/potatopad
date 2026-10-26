@@ -21,8 +21,9 @@
     `tools/portal9-deploy` changed in runs A12 and A13**, so **the tag's audit scope includes them** (AF-48, AF-201).
   - **Keeper:** `portal9/audit-final-1-keeper` at **`14a9c77d`** (run B12, `keeper/HANDOFF.md` "Run B11", "Run B12").
     **Its first v4 pool backfill** (from the PoolManager's first block 1,948,056) takes about 3,230 monitor passes, about
-    27 h, at the default 1,000-block chunk, or about 324 passes at a 10,000-block `eth_getLogs` range: run it during the
-    keeper's `SEND=0` shadow period, before deploy day; `/status` `v4Pools[].passesLeft` shows the real count (AF-189, AF-197).
+    27 h, at the default 1,000-block chunk, or about 324 passes at a 10,000-block `eth_getLogs` range: ~~run it during the
+    keeper's `SEND=0` shadow period, before deploy day~~; `/status` `v4Pools[].passesLeft` shows the real count (AF-189, AF-197).
+    **Corrected 2026-10-26 (run A14, AF-205):** it cannot run in the `SEND=0` shadow before deploy day: the backfill runs inside the Portal 9 monitor (keeper `src/modules/p9/monitor-runner.ts:36`, the `v4-pools:<manager>` target), monitors exist only when `p9.yaml` is not `OFF` (`src/processes/crank.ts:89-95`), the P9 runtime needs the deployed addresses, and `handoff-check --pre-deploy` refuses `p9.yaml` `MONITOR` / `CRANK` (`scripts/handoff-check.ts:216-219`; all read at `14a9c77d`). **It starts when Portal 9 goes to `MONITOR` right after stage B** (runbook §10): at a 10,000-block `eth_getLogs` range (about 324 passes, about 2.7 h) it can finish before 12.7; at the default 1,000-block chunk (about 3,230 passes, about 27 h) the route alerts are incomplete until it does (`/status` `v4Pools[].caughtUp`, `passesLeft`); `KEEPER_RPC_CAPS` can only lower the range.
   - **Site spec:** `portal9/audit-final-1-site` at **`f7618e8d`** (run C7; unchanged, re-checked).
   - **Spec:** `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.32_2026-10-19.md`. **Changelog:** `docs/portal9/audit/AUDIT_CHANGELOG.md`
     (entry (am-10)).
