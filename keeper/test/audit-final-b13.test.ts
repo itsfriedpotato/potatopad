@@ -21,6 +21,10 @@ import { once } from 'node:events';
 import { getRuntime, setRuntime } from '../src/core/api/observations.ts';
 import { WalletLease } from '../src/core/sender/lease.ts';
 import { awaitLeasesFree, leaseWaitKey } from '../src/core/sender/duplicate.ts';
+import { DEFAULT_LANE_OPTIONS, SKIP_RUN_ALERT_DEFAULT } from '../src/core/sender/index.ts';
+import type { ReceiptLike } from '../src/core/verify/index.ts';
+import { verifyP9 } from '../src/modules/p9/receipts.ts';
+import { createP9Runtime } from '../src/modules/p9/runtime.ts';
 import { loop } from '../src/core/supervisor/index.ts';
 import { Rig } from './fakes/rig.ts';
 import { FakeClock } from './fakes/arc.ts';
@@ -642,4 +646,83 @@ test('B13 item 8: the crank and the holder release their leases in the shutdown 
     const holder = readFileSync(join(root, 'src', 'processes', 'holder.ts'), 'utf8');
     assert.match(holder, /onShutdownSignals\(\(\) => \{ abort\.abort\(\); releaseAll\(\); \}, log\);/);
     assert.ok(holder.indexOf('const lanes: Lane[] = [];') < holder.indexOf('onShutdownSignals('));
+});
+
+// ---------------------------------------------------------------- item 9: a front-run crank skip
+
+/** A P9 crank receipt: Cranked (proved) or CrankSkipped with a reason (explained), from the executor. */
+function crankReceipt(token: Address, executor: Address, kind: 'crankBuy' | 'crankLiquidity', outcome: 'cranked' | number, block: number): ReceiptLike {
+    const group = kind === 'crankBuy' ? 0 : 1;
+    const abi = outcome === 'cranked' ? event('LaneExecutor', 'Cranked') : event('LaneExecutor', 'CrankSkipped');
+    const args: Record<string, unknown> = outcome === 'cranked'
+        ? { token, group, refTick: 0, anchorTickUp: 0, bucketCharge: 5n, bucketLevel: 5n }
+        : { token, group, reason: outcome };
+    const log = { address: executor, topics: encodeEventTopics({ abi: [abi], eventName: abi.name, args }) as string[], data: encodeAbiParameters(abi.inputs.filter(i => !i.indexed), abi.inputs.filter(i => !i.indexed).map(i => args[i.name!])) };
+    return { status: '0x1', blockNumber: '0x' + block.toString(16), logs: [log] };
+}
+
+test('B13 item 9: a skipped crank is not a silent no-op: a single skip raises nothing, a run of skips raises skip-run:p9:<target> at the configured threshold, a proved crank clears it', async () => {
+    const chain = new SimChain(), ep = new SimEndpoint('https://b13skip.sim', chain), clock = new FakeClock();
+    const TOKEN = a(0x101), EX = a(3);
+    // The lane's P9 verifier is the real one; the receipt the chain gives back is chosen per send.
+    let outcome: 'cranked' | number = 1;
+    let block = 100;
+    const rig = await Rig.open({ chainId: SIM_CHAIN_ID, transport: simNet(ep), urls: [{ url: ep.url, canSend: true }], now: clock.now, sleep: clock.sleep, lane: { skipRunAlert: 3 } });
+    try {
+        const lane = await rig.lane(0, { semanticVerifiers: { p9: { validate() { /* any */ }, async preflight() { /* the final-gas simulation passes */ },
+            verify: (rc, proof, kind) => verifyP9({ ...rc, ...crankReceipt(TOKEN, EX, kind as 'crankBuy', outcome, ++block) }, proof, kind) } } });
+        const action = p9Action('crankBuy', EX, [TOKEN], `${TOKEN}:crankBuy`, { token: TOKEN });
+        const send = async () => {
+            const r = await lane.submit({ ...action, to: WORK, data: workData(workId(block + 1)) });
+            assert.equal(r.status, 'submitted', JSON.stringify(r));
+            chain.mine(); await lane.tick(); chain.mine(); await lane.tick();
+        };
+        const key = `skip-run:p9:${TOKEN}:crankBuy`;
+        const firingKey = (k: string) => rig.store.db.get<{ payload: string; count: number }>("SELECT payload,count FROM alerts WHERE key=? AND state='firing'", k);
+        // One skip (RATE: another sender cranked first): logged, counted, no alert of any kind.
+        await send();
+        assert.equal(firingKey('silent-noop:p9:crankBuy'), undefined, 'not a silent no-op');
+        assert.equal(firingKey(key), undefined, 'a single skip does not alert');
+        assert.equal(getRuntime<{ run: number }>(rig.store, key)?.run, 1, 'counted');
+        await send();
+        assert.equal(firingKey(key), undefined, 'two skips: under the threshold of 3');
+        // The third in a row: the run alert, once (a condition), with the run and the last skip's reason.
+        await send();
+        const alert = firingKey(key);
+        assert.ok(alert, 'a long run of skips alerts');
+        const payload = JSON.parse(alert!.payload) as { run: number; threshold: number; lastReason: number; target: string };
+        assert.equal(payload.run, 3);
+        assert.equal(payload.threshold, 3);
+        assert.equal(payload.lastReason, 1);
+        assert.equal(payload.target, `${TOKEN}:crankBuy`);
+        assert.equal(alert!.count, 1);
+        await send();
+        assert.equal(firingKey(key)!.count, 2, 'the same condition, not a new alert per skip');
+        assert.equal(firingKey('silent-noop:p9:crankBuy'), undefined);
+        // A proved crank clears the run and resolves the alert; the next skip starts at one.
+        outcome = 'cranked';
+        await send();
+        assert.equal(firingKey(key), undefined);
+        assert.equal(rig.store.db.get<{ state: string }>('SELECT state FROM alerts WHERE key=?', key)!.state, 'resolved');
+        assert.equal(rig.store.db.get('SELECT 1 FROM keeper_runtime WHERE key=?', key), undefined);
+        outcome = 2;
+        await send();
+        assert.equal(getRuntime<{ run: number }>(rig.store, key)?.run, 1, 'a new run starts at one');
+        assert.equal(firingKey(key), undefined);
+    } finally { rig.close(); }
+});
+
+test('B13 item 9: the threshold is config: p9.yaml crankSkipRunAlert (default 5, a whole number from 2 to 1000, refused outside), carried to the crank\'s lanes; a lane option outside the range is refused too', () => {
+    const store = Store.open(':memory:');
+    const params = (extra: Record<string, unknown>) => ({ portal: a(9), executor: a(3), router: a(10), creatorRegistry: a(11), desk: a(12), lineControl: a(13), quoteRegistry: a(14), deploymentBlock: '10', floorRaw: { [a(6)]: '1' }, ...extra });
+    const rpc = { async request<T>(): Promise<T> { throw Error('offline'); } };
+    try {
+        assert.equal(createP9Runtime({ rpc, store, params: params({}), wallets: [a(99)], maxGas: 1n }).crankSkipRunAlert, SKIP_RUN_ALERT_DEFAULT);
+        assert.equal(SKIP_RUN_ALERT_DEFAULT, 5);
+        assert.equal(createP9Runtime({ rpc, store, params: params({ crankSkipRunAlert: 12 }), wallets: [a(99)], maxGas: 1n }).crankSkipRunAlert, 12);
+        for (const bad of [1, 0, -3, 1001, 2.5, '5', true]) assert.throws(() => createP9Runtime({ rpc, store, params: params({ crankSkipRunAlert: bad }), wallets: [a(99)], maxGas: 1n }), /P9 crankSkipRunAlert must be a whole number from 2 to 1000/, String(bad));
+        assert.equal(DEFAULT_LANE_OPTIONS.skipRunAlert, 5);
+        assert.match(readFileSync(join(root, 'src', 'processes', 'crank.ts'), 'utf8'), /skipRunAlert: p9\.crankSkipRunAlert/);
+        assert.match(readFileSync(join(root, 'config', 'modules', 'p9.yaml.example'), 'utf8'), /crankSkipRunAlert: 5/);
+    } finally { store.close(); }
 });

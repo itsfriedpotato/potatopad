@@ -121,7 +121,18 @@ export interface LaneOptions {
   confirmDepth: number;
   /** A-1: how long the chain's count must stay behind an included nonce, receipt gone everywhere, before re-opening it. */
   gapMs: number;
+  /**
+   * Run B13 item 9: an included send whose unproved targets the verifier explains as skipped (a P9 `CrankSkipped`: another
+   * sender cranked first, or the state moved) is not a silent no-op; it is counted per target, and `skip-run:<module>:<target>`
+   * (warn) fires once the run of consecutive skips reaches this many. A proved send for the target clears the run.
+   */
+  skipRunAlert: number;
 }
+
+/** Run B13 item 9: the default run of consecutive skipped sends of one target before `skip-run:<module>:<target>` fires. */
+export const SKIP_RUN_ALERT_DEFAULT = 5;
+export const SKIP_RUN_ALERT_MIN = 2, SKIP_RUN_ALERT_MAX = 1_000;
+export const skipRunKey = (module: string, target: string) => `skip-run:${module}:${target}`;
 
 export const DEFAULT_LANE_OPTIONS: LaneOptions = {
   dropMs: 30_000,
@@ -131,6 +142,7 @@ export const DEFAULT_LANE_OPTIONS: LaneOptions = {
   foreignGraceMs: 10_000,
   confirmDepth: 1,
   gapMs: 30_000,
+  skipRunAlert: SKIP_RUN_ALERT_DEFAULT,
 };
 
 /** Review round 2 (H-2): an inclusion unsettled this long raises a critical alert. */
@@ -226,6 +238,8 @@ export class Lane {
     this.#d = { now: Date.now, hooks: {}, ...d, log: (d.log ?? nullLogger).child({ wallet: this.wallet }) } as LaneInternals;
     this.opts = { ...DEFAULT_LANE_OPTIONS, ...d.options };
     if (this.opts.bumpPct < 110) throw new Error("bumpPct must be ≥ 110 (nodes refuse smaller replacement bumps)");
+    if (!Number.isInteger(this.opts.skipRunAlert) || this.opts.skipRunAlert < SKIP_RUN_ALERT_MIN || this.opts.skipRunAlert > SKIP_RUN_ALERT_MAX)
+      throw new Error(`skipRunAlert must be a whole number from ${SKIP_RUN_ALERT_MIN} to ${SKIP_RUN_ALERT_MAX}`);
   }
 
   get halted(): string | undefined {
@@ -1114,11 +1128,43 @@ export class Lane {
     resolveAlert(store, `stuck:${journal.chainId}:${this.wallet}:${row.nonce}`, this.#d.now());
     resolveAlert(store, this.nonceGapKey(row.nonce), this.#d.now());
     log.info("tx included", { nonce: row.nonce, hash: row.hash, block, verdict: v.verdict });
-    if (v.verdict === "no-proof" || v.verdict === "partial")
+    // Run B13 item 9: a skip the verifier explains (every unproved target has a `skipped` detail with a reason: a P9
+    // CrankSkipped after a front-run, or a state that moved) is retried by the planner at the next eligible block and
+    // counted here; only a long run of skips alerts (`skip-run`), never each one as a silent no-op.
+    const details = (v.details as { target: string; status: string; reason?: number }[] | undefined) ?? [];
+    const explained = v.unproved.length > 0 && v.unproved.every((t) => details.some((d) => d.target === t && d.status === "skipped" && d.reason !== undefined));
+    for (const target of v.proved) this.#skipRun(row.module, target, null, row);
+    if (explained) {
+      for (const target of v.unproved) this.#skipRun(row.module, target, details.find((d) => d.target === target && d.status === "skipped")!.reason!, row);
+    }
+    else if (v.verdict === "no-proof" || v.verdict === "partial")
       raiseAlert(store, log, `silent-noop:${row.module}:${row.kind}`, "warn",
         { hash: row.hash, verdict: v.verdict, unproved: v.unproved, note: "included and succeeded, but the proving event is missing" }, this.#d.now(), { event: true });
     else if (v.verdict === "reverted")
       raiseAlert(store, log, `reverted:${row.module}:${row.kind}`, "warn", { hash: row.hash, note: "simulation passed, execution reverted" }, this.#d.now(), { event: true });
+  }
+
+  /**
+   * Run B13 item 9: the run of consecutive skipped sends of one target (`keeper_runtime` `skip-run:<module>:<target>`):
+   * `reason` null is a proved send, which clears the run and resolves its alert; a skip adds one and, at the configured
+   * run, raises `skip-run:<module>:<target>` (warn, a condition: once, then on the usual backoff while the run goes on).
+   */
+  #skipRun(module: string, target: string, reason: number | null, row: JournalRow): void {
+    const { store, log } = this.#d;
+    const key = skipRunKey(module, target);
+    if (reason === null) {
+      if (store.db.run("DELETE FROM keeper_runtime WHERE key=?", key).changes > 0) resolveAlert(store, key, this.#d.now());
+      return;
+    }
+    const prev = store.db.get<{ value: string }>("SELECT value FROM keeper_runtime WHERE key=?", key);
+    const run = (prev ? Number((JSON.parse(prev.value) as { run: number }).run) : 0) + 1;
+    const now = this.#d.now();
+    store.db.run("INSERT INTO keeper_runtime(key,value,at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,at=excluded.at",
+      key, JSON.stringify({ run, lastHash: row.hash, lastBlock: row.block, lastReason: reason, since: prev ? (JSON.parse(prev.value) as { since?: number }).since ?? now : now }), now);
+    log.info("send skipped on chain; retried at the next eligible block", { module, target, reason, run, hash: row.hash });
+    if (run >= this.opts.skipRunAlert)
+      raiseAlert(store, log, key, "warn", { module, target, run, threshold: this.opts.skipRunAlert, lastHash: row.hash, lastReason: reason,
+        note: "this target's sends keep being skipped on chain (another sender did the work first, or the state moved before inclusion); each one is retried at the next eligible block. A long run means paid no-ops: check what else cranks it" }, now);
   }
 
   #foreign(nonce: number, why: string, kind: "second-sender" | "idle-foreign"): void {

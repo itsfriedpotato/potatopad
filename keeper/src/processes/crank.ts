@@ -149,7 +149,8 @@ try {
                     ? (module !== "ops" ? `a hub lane sends only ops, not ${module}` : "hub top-ups are disabled (operations.json hubTopups.enabled is not true)")
                     : module === "p8" ? (!p8 ? "the P8 module is not running in this crank (p8.yaml mode OFF or absent)" : "the P8 live gate is closed: p8.yaml mode or send no longer allows sending, failover is not allowed, or its params changed since start")
                     : `a crank lane does not send ${module}`),
-                options: { dropMs: cfg.sender.dropMs, confirmDepth: cfg.sender.confirmDepth }, semanticVerifiers: { ops: nativeTopupVerifier, ...(p8 ? { p8: p8.verifier } : {}), ...(p9 ? { p9: p9.verifier } : {}) } });
+                // Run B13 item 9: p9.yaml's crankSkipRunAlert (default 5) is the run of on-chain skips before skip-run:p9:<target>.
+                options: { dropMs: cfg.sender.dropMs, confirmDepth: cfg.sender.confirmDepth, ...(p9 ? { skipRunAlert: p9.crankSkipRunAlert } : {}) }, semanticVerifiers: { ops: nativeTopupVerifier, ...(p8 ? { p8: p8.verifier } : {}), ...(p9 ? { p9: p9.verifier } : {}) } });
             // B-3: registered before open(), so a failed open is released on the way out.
             lanes.push(lane);
             roles.set(lane.wallet, wallet.role);

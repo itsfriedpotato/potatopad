@@ -14,6 +14,7 @@ import { P9Planner } from './planner.ts';
 import { P9Module } from './module.ts';
 import { P9Simulator, createP9Verifier, markSimulateFallback } from './simulation.ts';
 import { nullLogger } from '../../core/log/index.ts';
+import { SKIP_RUN_ALERT_DEFAULT, SKIP_RUN_ALERT_MAX, SKIP_RUN_ALERT_MIN } from '../../core/sender/index.ts';
 
 /** Explicit operator deployment bindings. Undefined configuration means disabled. */
 export function createP9Runtime(input: {
@@ -30,7 +31,7 @@ export function createP9Runtime(input: {
     if (!p || typeof p !== 'object' || Array.isArray(p)) throw Error('P9 params required');
     const params = p as Record<string, unknown>;
     const addressKeys = ['portal', 'executor', 'router', 'creatorRegistry', 'desk', 'lineControl', 'quoteRegistry'] as const;
-    const allowed = new Set<string>([...addressKeys, 'deploymentBlock', 'floorRaw', 'creatorEpochPage', 'dexFactories', 'bondRefresh']);
+    const allowed = new Set<string>([...addressKeys, 'deploymentBlock', 'floorRaw', 'creatorEpochPage', 'dexFactories', 'bondRefresh', 'crankSkipRunAlert']);
     for (const key of Object.keys(params)) if (!allowed.has(key)) throw Error(`unknown P9 param: ${key}`);
     const address = (key: string): Address => {
         const value = params[key];
@@ -60,6 +61,10 @@ export function createP9Runtime(input: {
         executor: address('executor'), router: address('router'), creatorRegistry: address('creatorRegistry'),
         desk: address('desk'), lineControl: address('lineControl'), quoteRegistry: address('quoteRegistry'),
     };
+    // Run B13 item 9: the run of consecutive on-chain skips of one crank target before `skip-run:p9:<target>` fires.
+    const crankSkipRunAlert = params.crankSkipRunAlert ?? SKIP_RUN_ALERT_DEFAULT;
+    if (!Number.isInteger(crankSkipRunAlert) || Number(crankSkipRunAlert) < SKIP_RUN_ALERT_MIN || Number(crankSkipRunAlert) > SKIP_RUN_ALERT_MAX)
+        throw Error(`P9 crankSkipRunAlert must be a whole number from ${SKIP_RUN_ALERT_MIN} to ${SKIP_RUN_ALERT_MAX}`);
     const creatorEpochPage = params.creatorEpochPage ?? 2;
     if (typeof creatorEpochPage !== 'number') throw Error('P9 creatorEpochPage must be an integer');
     // Day-one D1 item 1: bond-refresh insurance duty. DEFAULTS OFF — absent, or enabled: false, means the
@@ -95,5 +100,5 @@ export function createP9Runtime(input: {
             fromBlock: integer(binding.fromBlock, 'factory fromBlock') };
     });
     return { module, store, reader, deploymentBlock, verifier: createP9Verifier(rpc, onFallback),
-        factories: new P9FactoryFollower(module, factories) };
+        factories: new P9FactoryFollower(module, factories), crankSkipRunAlert: Number(crankSkipRunAlert) };
 }
