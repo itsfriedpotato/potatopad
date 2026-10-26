@@ -786,6 +786,80 @@ monitor file; `warnRatio: 1` is refused by name (`p9-monitor: warnRatio must be 
 8. `docs/GK-14_REPORT.md:29` describes the pre-B11 `priceFactories` shape (a historical report; left). §6's header still
    says "63 key patterns" (a 2026-10-06h count; left).
 
+## Run B12 (2026-10-25)
+
+Three follow-ups from keeper run B11, on `portal9/audit-final-1-keeper` from `382950ed`, before the next hand-off tag.
+Commits prefixed `Keeper audit-final (run B12)`, one per item; not pushed. Keeper only; no RPC or network call (fakes and
+fixtures in every test); no URL on any command line (the handoff-check fixture's RPC URL is set inside its script's
+environment); Node 24 (24.21.0). The root `SESSION_LOG.md` is untouched; the contracts worktree at `0220297c` (run A12)
+is untouched. **M's rulings (2026-10-25), for context:** six quotes at deploy (WETH is not admitted; the Safe admits it
+later); eight canaries (USDC, EURC, cirBTC, XAUM, ARGUS, GBPA, bUSDC-EURC, bUSDC-ARGUS); EURC on two TWAP pools.
+
+| Item | Commit | Change |
+|---|---|---|
+| 1 (B11 found #4) | `be0953e0` | **v4 pools that predate Portal 9.** Each v4 `priceFactories` entry takes `v4FromBlock` (a decimal block string, like `deploymentBlock`); default **1,948,056**, the PoolManager's first block on Arc (`V4_POOL_MANAGER_FIRST_BLOCK`; source below). The `v4-pools:<manager>` stream starts there, not at `deploymentBlock` (`scan` takes a per-stream origin; the `quotes` stream keeps `deploymentBlock`: the registry did not exist before it). The one-time backfill stays bounded: at most `SCAN_CHUNKS_PER_PASS` (8) chunks per pass; a chunk is the monitor's 1,000 blocks unless the RPC pool's effective `eth_getLogs` range allows more (`v4BackfillSpan`: the measured cap, lowered by `KEEPER_RPC_CAPS` `logs:<n>` and by a learned refusal, read through the new `RpcPool.logsRangeMax` / `ReadRpc.logsRange`; at most 10,000, the scan ceiling), so the budget is 8,000 blocks per pass by default and rises only when the caps allow (80,000 at a 10,000-block range), always 8 requests per pass when a chunk fits the range; a chunk the range does not fit is windowed by the pool as before. The cursor is committed per chunk (`p9_monitor_cursors`, as before), so a restart resumes where the last pass stopped. `keeper_runtime` `p9:v4-pools:<manager>` and `/status` `v4Pools[]` show the backfill (below). A v4 stream with no canonical checkpoint left rescans from its own origin and the `p9-reorg:monitor:v4-pools:<manager>` alert's `rescanFrom` is that block, not "deployment floor". `deploy/p9-monitor.json.example` carries `"v4FromBlock": "1948056"` (a production value, `deploy/EXAMPLES.md`); `test/examples.test.ts` pins it. |
+| 2 (B11 found #1) | `0ec0f851` | **The floor alert's severity.** `p9:price-liquidity:<quote>:<pool>` keeps its key and is **critical** when no other route pool of the quote is above its own floor (the registry then refuses to price the quote and every launch on it stops pricing), **warn** while another route pool still prices the quote; it escalates and de-escalates as the other pools move (payload: `measured`, `minimum`, `routePools`, `otherPoolsAboveFloor`, `note`). `p9:price-liquidity-warn` stays warn. §6 row updated. |
+| 3 (B11 item 8) | `f4f57519` | **Six quotes and eight canaries.** `scripts/rehearse-p9.ts:101-102` comment (the count is the binding's `quotes.length + baskets.length`, never a constant); `test/rehearse-p9.test.ts`: the fixture is six admitted quotes plus two baskets with WETH present but `admitAtDeploy: false` (eight; the driver's refusal names 8), a seven-quote binding (WETH admitted later) still gives nine, the pre-I2 shape seven, a third basket nine; `HANDOFF.md:119` (the 2026-10-13 nine, annotated) and `:205-206` (B(8) ≈ 65 s / ≈ 330 s; N = 9 once WETH is admitted); §6's header recount (83 key patterns in 73 rows, a row's comma-separated keys counted apart; 63 was the 2026-10-06h count); `docs/GK-14_REPORT.md:29` (the v4 entry, `v4FromBlock`, the B11 keys). Dated notes, no rewrite: `docs/FOLLOWUP_2026-10-12.md` (a note under the "Post-regeneration window" heading and in the `994ddf95` row), `docs/GK-15_DRIVER.md` (population paragraph, step 2), `docs/POTATO_HOST_HANDOFF_DRAFT.md` ("proved seven canaries"). |
+| 4 | (this record) | Checks below. |
+
+**New config key (monitor file, `p9MonitorFile`).**
+
+| Key | Default | Rule | Meaning |
+|---|---|---|---|
+| `priceFactories[]` v4 entry `v4FromBlock` | `"1948056"` | a decimal block number string; only on a `{ "kind": "v4" }` entry (refused by name elsewhere) | where the manager's `v4-pools` stream starts: the one-time backfill of its hookless pools begins here |
+
+**The `v4FromBlock` source (checked against the repo).** 1,948,056 is the PoolManager `0x8366…0951`'s deployment block on
+Arc in every contracts-ark source that names it: `src/ArgusV4Portal.sol:224` ("PoolManager deployment block 1,948,056"),
+`AUDIT_V4_DEPLOY_SCRIPT.md:129,138` (born block 1,948,056 at 2026-05-27T00:02:19Z, CREATE2 through the deterministic
+deployer, verified by `eth_getCode` empty at 1,000,000 and 24,009 bytes at 1,948,056; the PositionManager at 1,948,068
+and StateView at 1,948,075), `V4_LAUNCH_TOKEN_REPORT.md:288,741` ("bisected, confirming the Portal's own figure exactly"),
+`V4_PORTAL_REPORT.md:84` (found by binary search on `eth_getCode`), `tools/audit-v4-token/census-6909.mjs:13` and
+`tools/remediate-v4-token/census-6909-independent.mjs:32` (`FROM = 1_948_056`), `ARGUS_V4_LAUNCH_TOKEN_VERIFICATION.md:587-594`.
+No source disagrees. No pool can be initialized before the manager exists, so no earlier block needs reading. Not
+re-verified against the chain in this run (no RPC call).
+
+**The backfill: passes and `/status`.** Passes = ⌈(head − 1,948,056 + 1) / (chunk span × 8)⌉, the head being the one at the
+first pass. At the default budget (1,000-block chunks, 8,000 blocks per pass): the head on 2026-10-25 is **about 27.8 M**
+(estimated, no RPC call: from the two dated blocks in contracts-ark, 1,948,056 at 2026-05-27T00:02Z and 12,936,873 at
+2026-07-30T05:29Z, 1.98 blocks/s), so **about 3,230 passes**; the supervisor runs the monitor pass every 30 s
+(`src/core/supervisor/crank.ts` `p9-monitor`), so **about 27 h** of wall clock plus pass time, 8 `eth_getLogs` requests per
+pass (plus two header reads per chunk). When the pool's range allows 10,000-block chunks (nothing in `KEEPER_RPC_CAPS`
+below it, the probe ladder measured 10,000): about 324 passes, about 2.7 h; at 5,000: about 647 passes, 5.4 h. A chain
+with 50,000 blocks from the origin takes 7 passes at the default (`test/audit-final-b12.test.ts` walks them). While it
+runs, `/status` `v4Pools` has one entry per manager: `{ manager, fromBlock: "1948056", cursor, head, remainingBlocks,
+caughtUp: false, chunkSpan, chunksPerPass: 8, chunksRead, passesLeft, pools, at }`; `caughtUp: true`, `remainingBlocks: "0"`
+and `passesLeft: 0` once done, then `chunksRead` is the new blocks' chunks (0 or 1 a pass). Until then the route checks see
+only the pools recorded so far: a `p9:deeper-pool` or `p9:route-thin` for a pool initialized late in the range appears
+when the backfill reaches it (the route alerts do not say the backfill is incomplete; `/status` does). A failed chunk
+raises `p9:monitor-error:v4-pools:<manager>` (warn) and is retried next pass; the cursor never moves past a failed chunk.
+
+**Alerts (§6 Portal 9 table).** Changed: `p9:price-liquidity:<quote>:<pool>` is critical / warn as above (the same key
+escalates). No new key.
+
+**Checks (local; hosted CI still blocked, AF-28).** macOS, Node 24.21.0 (`/opt/homebrew/opt/node@24`): `npm run
+typecheck` clean; `npm test` **770 tests, 769 pass, 0 fail, 1 skipped** (the real-snapshot import, as before), 88.6 s
+(run B11: 760, 759 pass, 1 skipped; +10 in `test/audit-final-b12.test.ts`: 8 for item 1, 2 for item 2; one B11 assertion
+updated for item 2: a single-pool route below its floor is now critical); `npm run test:a6` 1/1 (235 s); `handoff-check` on
+the CI `image` job's synthetic fixture (`keeper.yml`), run without Docker (paths in a scratch directory, the RPC URL in the
+script's environment): full mode SEND=0 exit 0 with the expected line, SEND=1 refused with `SendNotOffError` by the
+sending-off gate; `--pre-deploy` exit 0 with the expected `d1` line against `modules-pre-deploy`, and refused against
+`p9.yaml` MONITOR naming `--post-deploy`; `--post-deploy` exit 0 at SEND=0 and SEND=1 (all five `ok`), also with the B11
+keys, a v4 venue bound to its reader and `"v4FromBlock": "1948056"` in the fixture's monitor file; `v4FromBlock` on a v3
+entry refused by name (`p9-monitor: only a v4 price venue names v4FromBlock`).
+
+**Found, not fixed (for M).**
+1. The pass count above rests on an estimated head (no RPC call in this run); the keeper reports the real figure in
+   `/status` `v4Pools[].passesLeft` from its first pass.
+2. During the backfill the route alerts for a quote are computed from the v4 pools recorded so far and do not say so;
+   `/status` `v4Pools[].caughtUp` does. A deeper pool initialized in 2026 is found within the backfill's hours.
+3. The chunk span follows the pool's range at the start of each pass; a range learned lower mid-pass (a refusal) is
+   windowed by the pool for the rest of that pass and lowers the span next pass. Requests stay within the cap either way.
+4. Other streams' reorg alerts still say `rescanFrom: "deployment floor"` when no checkpoint is canonical (unchanged;
+   only the v4 stream names its own origin, because only it has one).
+5. `test/p6p7.test.ts:50` "all seven quotes" is the Portal 6/7 metadata table (as B11 said); `scripts/census.ts:61` and
+   `src/modules/p6p7/buckets.ts:15` keep WETH in the Portal 6/7 valuation tables. Not P9 deploy assumptions; left.
+6. `docs/GK-15_DRIVER.md:5` keeps its "andUSDC" typo (a historical doc; the dated note was added beside it, as asked).
+
 ## Potato checklist (2026-10-06h)
 
 > **Cutover from the old keeper: [`docs/CUTOVER_RUNBOOK.md`](docs/CUTOVER_RUNBOOK.md)** (2026-10-07). It starts
