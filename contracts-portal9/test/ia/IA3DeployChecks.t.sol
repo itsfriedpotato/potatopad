@@ -1372,7 +1372,7 @@ contract IA3DeployChecksTest is Test {
             ".quotes.EURC.isUsd",
             ".quotes.USDC.admitAtDeploy",
             ".quotes.ARGUS.flags",
-            ".quotes.cirBTC.maxDeviationBps",
+            ".quotes.EURC.maxDeviationBps", // run A12: EURC's band is 25 too and comes first in the file
             ".quoteOrder[0]",
             ".quotes.WETH.pricePools[0]",
             ".quotes.EURC.pricePools[0]",
