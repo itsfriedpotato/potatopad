@@ -377,6 +377,45 @@ the map records no fix commit for most rows (question 6); the commits given are 
 
 ## Entries
 
+### 2026-10-26 (am-12) — the P9 audit final changes, run A15: Andrew's round 6, keeper run B13, Circle's Arc Foundry, the two-pool EURC basket's gas (AF-209…AF-248)
+
+Source: M's run-A15 brief (2026-10-26) with Andrew's round-6 report (2026-10-24 to 26) as he wrote it, and the keeper's
+`HANDOFF.md` "Run B13 (2026-10-26)" at `bbade053`; rows AF-209…AF-248 (§4.19) of
+[`P9_AUDIT_FINAL_CHANGES.md`](P9_AUDIT_FINAL_CHANGES.md). Branch `portal9/audit-final-1`, from `cc6a2b41` (run A14,
+`portal9-audit-2026-10-26`); not pushed; **no audited path changed, so the tag stays and `$AUDIT` is `cc6a2b41`**; no tag
+made or moved (`git ls-remote` on 2026-10-26: `-10-25` and `-10-26` are on `origin`). RPC: `ARC_RPC_URL` the official host
+(from `rpc.py`'s `OFFICIAL_ENDPOINTS`, never typed), on each anvil's argv and through `--rpc-url arc`; no broadcast. The
+keeper (`bbade053`) and site (`f7618e8d`) worktrees read with `git -C` only; the rehearsals and the keeper checks used a
+clean temporary worktree of `bbade053`, removed after. Commits: `75a2b635` (1), `e57a166e` (2), `b5f7d3fe` (3), `c6dde1ff`
+(4), `f6955738` (5), and this records commit (6).
+- **Round 6 (AF-209…AF-230):** no contract defect at any severity; the freeze holds. Its heads (`3fe7f7b7`, keeper
+  `e84f5648`, site `b3fdee41`), results and what it does not cover (it predates runs A7–A14, B8–B13 and C7) recorded; none
+  of his evidence is committed (AF-47); it does not mention the fork-backed mutation run (AF-123); his Docker hour was at
+  `e84f5648`, before the compose change, and B13 had no Docker (AF-130). O1 fixed in the keeper (B13) with M's decision
+  that the old keeper keeps Portal 8's dividend pushes until the holder census is proved; O2 a §3.1 rule (`verify_batch.py`
+  prints the desk's `approve` as `approve(spender, value)`: reported, audited path); O3 / R1 the ≤ 350,000 cap rule with a
+  three-constituent basket (today met); O4 `DISCLOSURES.md` D-2; O5 / O6 runbook §6.6; EIP-7702 live (CLOSED); S1–S4 and
+  C1 Potato's (Q-22…Q-26); R2–R5 and R9 placed (Q-27, Q-28, D-1, §6.6; the spec at the next bump); R6 every current line
+  says "plain Foundry" and the mock's blocklist header is rewritten from an Arc Foundry trace and docs.arc.io; R7 the
+  owners' 5 USDC; R8 `deal6` sets (2 tests); the faucet request OPEN (M).
+- **Keeper run B13 (AF-231…AF-244):** eleven items with their commits (the set-based P8 preflight, reopen on a new launch,
+  the P8 holder census, the `KEEPER_MAX_GAS` bound at 16,777,216, AR-5 decoding, the duplicate-crank wait, the health
+  endpoints, the lease release, skip runs, the alert watchdog, the docs that close AF-206); its 13 found-not-fixed items as
+  rows (nine OPEN for M, one for Potato with M, one DONE here, two CLOSED); the Portal 8 dividend-push notes dated in
+  DR-OPS-20, the Top-10 row 9, `POTATO_HANDOFF.md`, the changelog, the tree and runbook §10.
+- **Arc Foundry (AF-245, AF-246):** v0.8.0-2 installed beside the pinned toolchain; on an `arc-anvil` fork the precompile
+  runs; `tools/portal9-rehearsal` `REHEARSAL_USDC=native` ran the whole rehearsal with no stand-in, `canary-trade-usdc`'s
+  dry run and 24 buys included, the keeper 71 proved, `nonce()` 14; `canary-trade-usdc` needed no change; the `arc-fork`
+  CI job (informational); the fork suites on `arc-forge` 28 suites, 204 / 204.
+- **The two-pool EURC basket (AF-247):** bond refresh one read 110,717 gas; a sparsely traded launch latches at the
+  committed cap with about 455,000 gas on the swap (about 341,000 above its lowest passing limit); the worst launch shape
+  13.27 M: under 15 M and 16,777,216 at every cap; 150,000 is enough; no config change.
+- **Checks (AF-248):** §6 "Run A15's checks" (build 344 files ok, 1,458.8 s solc, `make test` 693 / 693, `make ci` passes, test-fork 28
+  suites 204 / 204, pytests 367 / 64 / 6 / 18 / 12, audit-index 879 / 0, mutate-check 461, pymutate 272, the keeper
+  798 / 797 / 1 skipped, the site selectors 79 / 0; `git diff cc6a2b41 HEAD --` over the nine audited paths empty).
+- **Counts:** 227 rows: DONE 175, CLOSED 8, DONE in part 5, INPUT 2, WAITING 2, OPEN 35; 44 rows not final (M 26,
+  Potato 15, Andrew 3).
+
 ### 2026-10-26 (am-11) — the P9 audit final changes, run A14: the preflight after bundle 1, the stale hand-off lines, the hand-off tag `portal9-audit-2026-10-26` (AF-202…AF-208)
 
 Source: M's run-A14 brief (2026-10-26; a hand-off review's findings); rows AF-202…AF-208 (§4.18) of

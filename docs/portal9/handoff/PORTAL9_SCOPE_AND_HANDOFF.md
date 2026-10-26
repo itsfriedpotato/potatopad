@@ -9,6 +9,21 @@
   `src/` differs from the tag** (AF-100…AF-103: the Portal, the TakeoverDesk, the Zap; AF-120: the Portal and the
   factories' parameter names; AF-121 / AF-122: the `Launched` event, LaunchMath, and the types' comments); ~~a new tag
   is run A6's~~ **the new audit tag is `portal9-audit-2026-10-19`** (run A6, below).
+- **Updated 2026-10-26 (session (am-12), run A15): Andrew's round 6 and keeper run B13 recorded, his runbook rules added,
+  the native-USDC canary path rehearsed on Circle's Arc Foundry, the two-pool EURC basket's gas re-measured.** No audited
+  path changed, so the tag stays `portal9-audit-2026-10-26` (`cc6a2b41`; on `origin` with `-10-25`, read 2026-10-26).
+  - **Keeper:** `portal9/audit-final-1-keeper` at **`bbade053`** (run B13; `audit/P9_AUDIT_FINAL_CHANGES.md` §4.19
+    AF-231…AF-244; tests 798 / 797 / 1 skipped). **M's decision (2026-10-26, following Andrew's O1): Portal 8's dividend
+    pushes stay with the old keeper after the crank cutover until the keeper's holder census is proved** (register
+    DR-OPS-20's run-A15 note; the keeper's `CUTOVER_RUNBOOK.md` §0 item 5).
+  - **Andrew's round 6** (2026-10-24 to 26): no contract defect, the freeze holds; the rows AF-209…AF-230; Potato's items
+    `OPEN_QUESTIONS_FOR_POTATO.md` §6 (Q-22…Q-29: the site port's S1–S4, the claim service's C1, the copy).
+  - **Runbook:** §3.1 step 5 (the TakeoverDesk's `approve` decodes like a token approve), §3's cap rule (≤ 350,000 with a
+    three-constituent basket), §6.6 (`launchFee`, `treasuryBps`), §9 (A15); `DISCLOSURES.md` D-2.
+  - **Arc Foundry:** "the USDC precompile cannot be simulated" is plain Foundry's limit; on an `arc-anvil` fork the whole
+    rehearsal ran with no stand-in, `canary-trade-usdc`'s code included (24 buys); the `arc-fork` CI job (informational).
+  - **Still WAITING or INPUT:** unchanged (AF-01, AF-28, AF-46, AF-47, AF-48, AF-96, AF-123, AF-130); the OPEN rows and
+    their owners are in §4.19 (44 rows; new: AF-217…AF-221 (Potato), AF-230 (M), AF-232…AF-241 (M; AF-241 Potato)).
 - **Updated 2026-10-26 (session (am-11), run A14): the preflight after bundle 1, the stale hand-off lines, the hand-off
   tag `portal9-audit-2026-10-26`.** Run A14 fixed `preflight.py` for runbook §3.2's freshness extension after bundle 1
   (`--safe-nonce N`, accepted above 0 only with an extension approval; AF-202), corrected the stale lines a hand-off

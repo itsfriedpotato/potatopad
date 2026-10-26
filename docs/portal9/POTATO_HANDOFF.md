@@ -28,6 +28,32 @@
 
 ## Start here (2026-10-14): the four hand-off documents
 
+> **Run A15 (2026-10-26, session (am-12)): Andrew's round 6 recorded, keeper run B13, Circle's Arc Foundry, the two-pool
+> EURC basket's gas.** The tag is **unchanged**: `portal9-audit-2026-10-26` (`cc6a2b41`), because **no audited path
+> changed** (`contracts-portal9/foundry.toml`, `src`, `script`, `lib`, `remappings.txt`, `tools/portal9-deploy`,
+> `tools/portal9-broadcast`, `tools/deploy-config`, `tools/portal9-eventscan`: `git diff cc6a2b41 HEAD --` empty); `git
+> ls-remote` shows `portal9-audit-2026-10-25` and `portal9-audit-2026-10-26` on `origin` (read 2026-10-26). **Keeper:**
+> `portal9/audit-final-1-keeper` **`bbade053`** (run B13, reconciled in `audit/P9_AUDIT_FINAL_CHANGES.md` §4.19: the
+> set-based P8 preflight, the P8 holder census, the `KEEPER_MAX_GAS` bound at Arc's 16,777,216, AR-5 decoding, the
+> duplicate-crank wait, the health endpoints, the lease release, skip runs, the alert watchdog; its tests 798 / 797 / 1
+> skipped; the tag's message still names `14a9c77d`). **M's decision of 2026-10-26 (following Andrew's round-6 O1):
+> Portal 8's dividend pushes stay with the old keeper after the crank cutover until the keeper's holder census is proved**
+> ((b) item 4 below, register DR-OPS-20, runbook §10). **Andrew's round 6** (2026-10-24 to 26, at contracts `3fe7f7b7`,
+> keeper `e84f5648`, site `b3fdee41`): no contract defect at any severity, the freeze holds; his findings are rows
+> AF-209…AF-230 with owners: the runbook rules are in (§3.1 the TakeoverDesk's `approve` decodes like a token approve;
+> §3 the cap stays ≤ 350,000 while a three-constituent basket is admitted; §6.6 `launchFee` and `treasuryBps`), the
+> disclosure `DISCLOSURES.md` D-2 (a blocklisted wallet is paid once unblocked), and **Potato's items in
+> `handoff/OPEN_QUESTIONS_FOR_POTATO.md` §6 (Q-22…Q-29): the site port's S1 High (the RPC transport drops a revert's
+> error data, so every browser quote fails), S2, S3, S4, the claim signing service's C1 (split a claim above about 36
+> tokens × five keys), and the copy (the migrator and snipe-list guidance, the badge copy with run A15's measured
+> figures, where D-2 appears).** **"Forge cannot simulate Arc USDC" is true of plain Foundry only:** Circle's Arc Foundry
+> (v0.8.0-2) runs the precompile, and run A15 rehearsed the whole deploy on an `arc-anvil` fork with no USDC stand-in,
+> `canary-trade-usdc`'s dry run and 24 buys included (runbook §9 (A15)); the production path is unchanged (the deploy
+> tools pin plain Foundry 1.7.1). **The two-pool EURC basket at the committed cap 150,000:** its bond refresh is one read
+> (110,717 gas), a sparsely traded launch latches its badge when the swap carries about 455,000 gas (about 341,000 above
+> its lowest passing limit; 670,000 at 350,000; 832,500 at 500,000), the worst launch shape is 13.27 M gas: under Arc's
+> 16,777,216 (AF-247). What stays open or waiting, with owners: `audit/P9_AUDIT_FINAL_CHANGES.md` §4.19 (44 rows).
+>
 > **Run A14 (2026-10-26, session (am-11)): the hand-off tag `portal9-audit-2026-10-26`.** Final heads: Contracts:
 > `portal9/audit-final-1`, the commit tagged **`portal9-audit-2026-10-26`** (annotated, local, not pushed): this branch's
 > tip after run A14's records commit (its full hash: `git rev-parse portal9-audit-2026-10-26^{}`, the tag message and the
