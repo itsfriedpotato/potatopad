@@ -1210,6 +1210,61 @@ no quote is admitted) until 12.11; abandoning means "do not continue", not "undo
 
 ## 9. Dry-run evidence (2026-10-06, local anvil fork; (g) added below; the V5 line rehearsed 2026-10-12, below; audit round 2's gates rehearsed 2026-10-13; R2-C-2's reserve 204,000 rehearsed 2026-10-13; the final keeper rehearsed 2026-10-14, first below)
 
+### (A14) The preflight after bundle 1 rehearsed with the extension (2026-10-26 UTC, run A14, session (am-11))
+
+`tools/portal9-rehearsal --fresh all` on a fresh anvil 1.7.1 fork of Arc at 23,926,200 (`127.0.0.1:8571`; `ARC_RPC_URL`
+the official host, taken from `rpc.py`'s `OFFICIAL_ENDPOINTS` and put on anvil's own argv, never typed; `--accounts 0
+--auto-impersonate --chain-id 5042 --hardfork prague --retries 20 --fork-retry-backoff 2000`), `REHEARSAL_KEEPER_ROOT` a
+clean temporary worktree of the keeper at **`14a9c77d`** (`git worktree add`, `npm ci` 17 packages, Node 24.21.0,
+removed after), the build cache warm from this run's `forge build --force`. **Three attempts.** Attempts 1 and 2
+(11:46 and 11:47 UTC, `--compute-units-per-second 100`) stopped at step `usdc`, the fork's first upstream account fetch
+(the USDC implementation `0xC6AD…3cA6`) answering `-32603 internal error` from the official host, the same failure as
+(A13)'s attempt 1; probed by hand, the host answered that account's `eth_getTransactionCount` at the pin five times in a
+row at a 3 s spacing and then refused the next five accounts asked in a burst, so the error is the host under bursts,
+not the account. Each anvil was stopped and its state removed. **Attempt 3 (11:49–11:53 UTC, 3 min 51 s wall) at
+`--compute-units-per-second 25` passed every step in one pass.** `predict`: the predicted file equals the recomputed
+predictions (byte-identical to the committed one, as since `3fe7f7b7`); bundle 1 29 calls, bundle 2 as in (A12).
+
+| Step | Result |
+|---|---|
+| stage A / B | 17 tx, 38,232,544 gas / `prewire` 36 / 0, then 9 tx, 5,386,836 gas (unchanged since (A12)) |
+| bundle 1, 2 | Safe tx nonces 0, 1: **2,338,555** and 2,966,090 gas; `nonce()` 1, 2 |
+| `check` | `Portal9 check passed`, **256 / 0** |
+| signers | Safe tx nonce 2 (238,241 gas) → `nonce()` 3 |
+| 12.2 `bundle --rpc-url --safe-nonce 3` | the manifest: 8 canaries (6 quotes + 2 baskets), 0 skipped, 0 dropped; built at block 23,926,252, Safe `nonce()` 3; chain 5042, Safe `0xa9bf…95c5`: **byte-identical to the committed (A13) manifest** |
+| 12.3 the eight canaries | Safe tx nonces 3–10 (USDC 11,211,643; EURC 11,836,191; cirBTC 11,366,522; XAUM 11,215,316; ARGUS 11,277,635; GBPA 11,271,919; bUSDC-EURC 11,530,780; bUSDC-ARGUS 11,453,512; (A13)'s to within 2 gas); `launchesPaused` true before and after each; `allowance(Safe, Portal)` 0 after each; `PORTAL9_CANARY_DEVLOCK EURC … 1` |
+| 12.4 fund | Safe tx nonce 11 (327,237 gas): six transfers; `nonce()` 12 = the manifest's `fund.nonceAfter` |
+| 12.5 trades | 8 × 30 = 240 buys, all status 1 (2.92–3.95 M gas a round) |
+| 12.6 | `PORTAL9_CANARY_CONVERGED 8/8` after 100 mined blocks (block 23,926,643) |
+| 12.7 | the keeper's driver at `14a9c77d`: `expectedLaunchesFrom` `manifest`, 8 expected = 8 discovered; 30 passes, 0 refusals, **71 sends, all proved** (`crankBuy` 8, `crankLiquidity` 8, the treasury, claim, redeem, distribute and withdraw duties as in (A13)); the report differs from the committed one only in its `actionId`s and `finishedAt` |
+| 12.8 claims | Safe tx nonce 12 (844,020 gas): the Safe's USDC 1,169,633,256 before and after; `nonce()` 13 |
+| dry runs | `ctoApply` from the desk and `recoverLeg` from the Safe: ok on all eight |
+| 12.11 unpause | Safe tx nonce 13 (60,544 gas); `launchesPaused` false; **`nonce()` 14** = the manifest's `unpause.nonceAfter` |
+
+**The freshness extension after bundle 1, end to end (AF-202), on the same fork at `nonce()` 14, in a temp copy of the
+`.anvil` config** (the one the run wrote the created Safe into): `remeasure.py freshness` 810 blocks old, 169,190 left;
+`remeasure.py extend --rpc-url <the loopback>` moved `measuredAtBlock` 23,926,200 → 23,927,010 and no other byte (the
+`diff` is that one line; the Safe's `nonce()` 14 read); `_standIns` stripped from a second copy (DEPLOY-15: a rehearsal
+config is never approved) and `approve --by M --extension --baseline <the copy before>` recorded the extension (25 pinned
+values exact, `outOfBand` none, `extension.measuredAtBlock` 23,927,010); `remeasure.py check` PASSED; `preflight.py
+--safe-nonce 14` offline: nothing about the option, the approval accepted, the 15 refusals all the rehearsal config's
+stand-ins and "no --rpc-url"; the same with a normal approval: `--safe-nonce 14 above 0 is accepted only after bundle
+1 … the approval is not an extension approval`; `--rpc-url` on the loopback: refused before any request (RA-T-3, as
+designed, so the CLI never runs its live checks against a local node). The live Safe checks were then run in process
+against the fork with only the two production-only guards answering (the official-endpoint and local-node refusals
+stay in the list): at `safe_nonce` 14 **no nonce refusal**, the Safe's code hash, `VERSION()` 1.4.1, owners, threshold
+and creation transaction all verified; at `safe_nonce` 0 the list gains exactly `the Safe's nonce() is 14, not 0: it
+has executed a transaction before bundle 1 (gate check 15)`. The scripts and outputs are in the session log (am-11).
+
+**What is committed from this run, and what is not.** The regenerated `.anvil` set was compared with (A13)'s value by
+value. **Committed (a real change):** this log (`portal9-rehearsal-log.anvil.txt`, attempt 3's section; the two aborted
+attempts wrote only their two header lines, not kept). **Not committed (fork-time values only, so (A13)'s files are
+kept):** the manifest and the predicted file are byte-identical; the eight canary batches and the fund batch with their
+sidecars differed only in calldata words (the launch deadline, the price-dependent amounts the fork's clock moves) and
+so `meta.checksum`; the claims batch did not change at all; the keeper report only in its 71 `actionId`s and
+`finishedAt`. So both anchor sheets stand, `test_runbook.py`'s pin (44421737) stands, `portal9-deploy-config.anvil.json`
+keeps its committed placeholder Safe (restored), and the run's `.sqlite` and Safe-state files were removed.
+
 ### (A13) The final keeper (`14a9c77d`) at 12.7 reads the manifest; the manifest names its chain and Safe (2026-10-26 UTC, run A13, session (am-10))
 
 `tools/portal9-rehearsal --fresh all` on a fresh anvil 1.7.1 fork of Arc at 23,926,200 (`127.0.0.1:8571`; `ARC_RPC_URL`
