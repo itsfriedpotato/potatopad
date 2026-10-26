@@ -788,11 +788,11 @@ monitor file; `warnRatio: 1` is refused by name (`p9-monitor: warnRatio must be 
 
 ## Run B12 (2026-10-25)
 
-Three follow-ups from keeper run B11, on `portal9/audit-final-1-keeper` from `382950ed`, before the next hand-off tag.
-Commits prefixed `Keeper audit-final (run B12)`, one per item; not pushed. Keeper only; no RPC or network call (fakes and
-fixtures in every test); no URL on any command line (the handoff-check fixture's RPC URL is set inside its script's
-environment); Node 24 (24.21.0). The root `SESSION_LOG.md` is untouched; the contracts worktree at `0220297c` (run A12)
-is untouched. **M's rulings (2026-10-25), for context:** six quotes at deploy (WETH is not admitted; the Safe admits it
+Four follow-ups from keeper run B11 and contracts run A12, on `portal9/audit-final-1-keeper` from `382950ed`, before
+the next hand-off tag. Commits prefixed `Keeper audit-final (run B12)`, one per item; not pushed. Keeper only; no RPC or
+network call (fakes and fixtures in every test); no URL on any command line (the handoff-check fixture's RPC URL is set
+inside its script's environment); Node 24 (24.21.0). The root `SESSION_LOG.md` is untouched; the contracts worktree
+(`~/argus/p9-af-contracts`, `portal9/audit-final-1` at `6660bfaf`, run A12) was read with `git -C` only and is untouched. **M's rulings (2026-10-25), for context:** six quotes at deploy (WETH is not admitted; the Safe admits it
 later); eight canaries (USDC, EURC, cirBTC, XAUM, ARGUS, GBPA, bUSDC-EURC, bUSDC-ARGUS); EURC on two TWAP pools.
 
 | Item | Commit | Change |
@@ -800,7 +800,8 @@ later); eight canaries (USDC, EURC, cirBTC, XAUM, ARGUS, GBPA, bUSDC-EURC, bUSDC
 | 1 (B11 found #4) | `be0953e0` | **v4 pools that predate Portal 9.** Each v4 `priceFactories` entry takes `v4FromBlock` (a decimal block string, like `deploymentBlock`); default **1,948,056**, the PoolManager's first block on Arc (`V4_POOL_MANAGER_FIRST_BLOCK`; source below). The `v4-pools:<manager>` stream starts there, not at `deploymentBlock` (`scan` takes a per-stream origin; the `quotes` stream keeps `deploymentBlock`: the registry did not exist before it). The one-time backfill stays bounded: at most `SCAN_CHUNKS_PER_PASS` (8) chunks per pass; a chunk is the monitor's 1,000 blocks unless the RPC pool's effective `eth_getLogs` range allows more (`v4BackfillSpan`: the measured cap, lowered by `KEEPER_RPC_CAPS` `logs:<n>` and by a learned refusal, read through the new `RpcPool.logsRangeMax` / `ReadRpc.logsRange`; at most 10,000, the scan ceiling), so the budget is 8,000 blocks per pass by default and rises only when the caps allow (80,000 at a 10,000-block range), always 8 requests per pass when a chunk fits the range; a chunk the range does not fit is windowed by the pool as before. The cursor is committed per chunk (`p9_monitor_cursors`, as before), so a restart resumes where the last pass stopped. `keeper_runtime` `p9:v4-pools:<manager>` and `/status` `v4Pools[]` show the backfill (below). A v4 stream with no canonical checkpoint left rescans from its own origin and the `p9-reorg:monitor:v4-pools:<manager>` alert's `rescanFrom` is that block, not "deployment floor". `deploy/p9-monitor.json.example` carries `"v4FromBlock": "1948056"` (a production value, `deploy/EXAMPLES.md`); `test/examples.test.ts` pins it. |
 | 2 (B11 found #1) | `0ec0f851` | **The floor alert's severity.** `p9:price-liquidity:<quote>:<pool>` keeps its key and is **critical** when no other route pool of the quote is above its own floor (the registry then refuses to price the quote and every launch on it stops pricing), **warn** while another route pool still prices the quote; it escalates and de-escalates as the other pools move (payload: `measured`, `minimum`, `routePools`, `otherPoolsAboveFloor`, `note`). `p9:price-liquidity-warn` stays warn. §6 row updated. |
 | 3 (B11 item 8) | `f4f57519` | **Six quotes and eight canaries.** `scripts/rehearse-p9.ts:101-102` comment (the count is the binding's `quotes.length + baskets.length`, never a constant); `test/rehearse-p9.test.ts`: the fixture is six admitted quotes plus two baskets with WETH present but `admitAtDeploy: false` (eight; the driver's refusal names 8), a seven-quote binding (WETH admitted later) still gives nine, the pre-I2 shape seven, a third basket nine; `HANDOFF.md:119` (the 2026-10-13 nine, annotated) and `:205-206` (B(8) ≈ 65 s / ≈ 330 s; N = 9 once WETH is admitted); §6's header recount (83 key patterns in 73 rows, a row's comma-separated keys counted apart; 63 was the 2026-10-06h count); `docs/GK-14_REPORT.md:29` (the v4 entry, `v4FromBlock`, the B11 keys). Dated notes, no rewrite: `docs/FOLLOWUP_2026-10-12.md` (a note under the "Post-regeneration window" heading and in the `994ddf95` row), `docs/GK-15_DRIVER.md` (population paragraph, step 2), `docs/POTATO_HOST_HANDOFF_DRAFT.md` ("proved seven canaries"). |
-| 4 | (this record) | Checks below. |
+| 4 (A12 found) | `dc11cd59` | **The rehearsal driver reads the canary manifest.** `scripts/rehearse-p9.ts` takes the launches to expect from `portal9-canary-manifest<variant>.json` when one exists (`canaryManifestPath`: an optional eighth CLI argument, else `PORTAL9_CANARY_MANIFEST`, which `tools/portal9-rehearsal` exports, else the sibling of `portal9-predicted-addresses<variant>.json`, the `.anvil` one in a rehearsal; a named manifest that is missing refuses, a missing sibling means none) and from the config's admitted quotes and baskets only when there is none (`configPopulation`). `manifestPopulation` matches the writer's format exactly (fields and refusals below): a skipped or dropped canary is not expected or waited for; on chain the launched tokens must be exactly the manifest's and a basket launch's quote the manifest's. The report records `expectedLaunchesFrom`, `canaryManifest`, `canaries`, `skippedCanaries`, `droppedCanaries`. A12's `.anvil` manifest is copied as `test/fixtures/portal9-canary-manifest.anvil.json`. `docs/GK-15_DRIVER.md` dated notes (entry point, population). |
+| 5 | (this record) | Checks below. |
 
 **New config key (monitor file, `p9MonitorFile`).**
 
@@ -833,19 +834,41 @@ only the pools recorded so far: a `p9:deeper-pool` or `p9:route-thin` for a pool
 when the backfill reaches it (the route alerts do not say the backfill is incomplete; `/status` does). A failed chunk
 raises `p9:monitor-error:v4-pools:<manager>` (warn) and is retried next pass; the cursor never moves past a failed chunk.
 
+**The canary manifest (item 4): the fields used.** Written by `tools/portal9-deploy bundle --rpc-url arc --safe-nonce N`
+at deploy step 12.2 (contracts `6660bfaf`: `canary_manifest`, `nonce_plan`, `drop_canary`, `load_manifest`; the forge
+script's `PORTAL9_CANARY_SET` gives each row's `name`, `quote`, `token` = `Portal.predictToken(Safe, salt, …)`). Read:
+`canaries[]` rows (`name`, `kind` `quote` | `basket`, `quote`, `token`, `file`, `safeTxNonce`, `nonceAfter`), `skipped[]`
+(`name`, `quote`, `reason`), `dropped[]` (a canary row plus `reason`, `droppedSafeTxNonce`), `safeNonceAtBuild`, `fund` /
+`claims` / `unpause` (`safeTxNonce`, `nonceAfter`), `counts` when present (`canaries`, `quotes`, `baskets`, `skipped`,
+`dropped`, `admittedQuotesInConfig`), and `chainId` / `safe` when a writer adds them (A12's writes neither: found #7). Not
+read: `_comment`, `generatedBy`, `builtAtBlock`, `steps`, `_names`, the bundle files. Refused (`canary manifest refused:
+…`): a missing key of `load_manifest`'s seven; a name listed twice; a canary or skipped quote whose `quote` is not this
+config's address for that name; a name that is neither a quote admitted at deploy nor a basket symbol of this config; a
+`kind` that disagrees; a `file` other than `portal9-safe-bundle-canary-<name><variant>.json`; Safe tx nonces not consecutive
+from `safeNonceAtBuild` through the fund, the claims and the unpause; a token twice or not an address; `counts` disagreeing
+with the lists, or `admittedQuotesInConfig` differing from this config's admitted count; a quote or basket admitted here
+that the manifest neither built, skipped nor dropped (a stale manifest); `chainId` ≠ 5042 or `safe` ≠ the bindings' Safe
+when present. On chain: a launched token not in the manifest, or a manifest token not launched (another chain, Safe or
+Portal: `predictToken` names this Portal and Safe), or a basket launch whose quote is not the manifest's. With A12's `.anvil`
+manifest (8 canaries, 0 skipped) against its config the driver expects 8; a manifest skipping one quote 7 (the refusal
+names the manifest's canaries, the skipped one not waited for); a seven-quote binding with no manifest 9; `tools/
+portal9-rehearsal` `step_crank` needs no change (its exported `PORTAL9_CANARY_MANIFEST`, and the sibling rule, find the
+`.anvil` manifest).
+
 **Alerts (§6 Portal 9 table).** Changed: `p9:price-liquidity:<quote>:<pool>` is critical / warn as above (the same key
 escalates). No new key.
 
-**Checks (local; hosted CI still blocked, AF-28).** macOS, Node 24.21.0 (`/opt/homebrew/opt/node@24`): `npm run
-typecheck` clean; `npm test` **770 tests, 769 pass, 0 fail, 1 skipped** (the real-snapshot import, as before), 88.6 s
-(run B11: 760, 759 pass, 1 skipped; +10 in `test/audit-final-b12.test.ts`: 8 for item 1, 2 for item 2; one B11 assertion
-updated for item 2: a single-pool route below its floor is now critical); `npm run test:a6` 1/1 (235 s); `handoff-check` on
-the CI `image` job's synthetic fixture (`keeper.yml`), run without Docker (paths in a scratch directory, the RPC URL in the
-script's environment): full mode SEND=0 exit 0 with the expected line, SEND=1 refused with `SendNotOffError` by the
-sending-off gate; `--pre-deploy` exit 0 with the expected `d1` line against `modules-pre-deploy`, and refused against
-`p9.yaml` MONITOR naming `--post-deploy`; `--post-deploy` exit 0 at SEND=0 and SEND=1 (all five `ok`), also with the B11
-keys, a v4 venue bound to its reader and `"v4FromBlock": "1948056"` in the fixture's monitor file; `v4FromBlock` on a v3
-entry refused by name (`p9-monitor: only a v4 price venue names v4FromBlock`).
+**Checks (item 5; local; hosted CI still blocked, AF-28).** macOS, Node 24.21.0 (`/opt/homebrew/opt/node@24`), at
+`dc11cd59`: `npm run typecheck` clean; `npm test` **776 tests, 775 pass, 0 fail, 1 skipped** (the real-snapshot import, as
+before), 89.3 s (run B11: 760, 759 pass, 1 skipped; +10 in `test/audit-final-b12.test.ts`: 8 for item 1, 2 for item 2; +6
+in `test/rehearse-p9.test.ts` for item 4; one B11 assertion updated for item 2: a single-pool route below its floor is now
+critical); `npm run test:a6` 1/1 (240 s); `handoff-check` on the CI `image` job's synthetic fixture (`keeper.yml`), run
+without Docker (paths in a scratch directory, the RPC URL in the script's environment): full mode SEND=0 exit 0 with the
+expected line, SEND=1 refused with `SendNotOffError` by the sending-off gate; `--pre-deploy` exit 0 with the expected `d1`
+line against `modules-pre-deploy`, and refused against `p9.yaml` MONITOR naming `--post-deploy`; `--post-deploy` exit 0 at
+SEND=0 and SEND=1 (all five `ok`), also with the B11 keys, a v4 venue bound to its reader and `"v4FromBlock": "1948056"` in
+the fixture's monitor file; `v4FromBlock` on a v3 entry refused by name (`p9-monitor: only a v4 price venue names
+v4FromBlock`).
 
 **Found, not fixed (for M).**
 1. The pass count above rests on an estimated head (no RPC call in this run); the keeper reports the real figure in
@@ -859,6 +882,13 @@ entry refused by name (`p9-monitor: only a v4 price venue names v4FromBlock`).
 5. `test/p6p7.test.ts:50` "all seven quotes" is the Portal 6/7 metadata table (as B11 said); `scripts/census.ts:61` and
    `src/modules/p6p7/buckets.ts:15` keep WETH in the Portal 6/7 valuation tables. Not P9 deploy assumptions; left.
 6. `docs/GK-15_DRIVER.md:5` keeps its "andUSDC" typo (a historical doc; the dated note was added beside it, as asked).
+7. The canary manifest carries no `chainId` and no `safe` (A12's `canary_manifest`), so the brief's "refuse a manifest
+   whose chain or Safe differs" is met indirectly: the driver checks both fields when present and otherwise ties the
+   manifest to the deployment by its quote addresses (the config's) and its tokens (the launches found on chain). For
+   contracts run A13: write `chainId` and `safe` into the manifest; the driver already checks them.
+8. For contracts run A13 (report only): `DEPLOY_RUNBOOK.md` §6.3 ("Before 12.7, tell the keeper's operator … until the
+   keeper reads the manifest too", lines 705-708) and 12.7's row ("which equals N unless a quote was skipped or dropped")
+   describe the driver before this item; the keeper's driver now reads the manifest.
 
 ## Potato checklist (2026-10-06h)
 
