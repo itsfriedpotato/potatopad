@@ -12,26 +12,28 @@ import { p9Action } from '../src/modules/p9/receipts.ts';
 import { event } from '../src/modules/p9/abi.ts';
 import { toEventSelector } from 'viem';
 import type { Address } from 'viem';
-console.log('GK15 driver population: the deploy config shape (seven admitted quotes plus two baskets = nine canary launches) as templates, zero newly deployed real P9 launches; one disposable local EVM event fixture below proves sender/receipt mechanism only.');
+console.log('GK15 driver population: the deploy config shape (six admitted quotes plus two baskets = eight canary launches; WETH is admitted later by the Safe, M 2026-10-25) as templates, zero newly deployed real P9 launches; one disposable local EVM event fixture below proves sender/receipt mechanism only.');
 const a = (n: number) => ('0x' + (n + 65536).toString(16).padStart(40, '0')) as Address;
-// The deploy config's shape since Tooling D1 I2: seven quotes admitted at deploy (USDC, EURC, cirBTC, XAUM, WETH, ARGUS,
-// GBPA) plus two baskets (bUSDC-EURC, bUSDC-ARGUS): nine canary launches. An eighth quote not admitted at deploy is ignored.
-const QUOTES = ['USDC', 'EURC', 'cirBTC', 'XAUM', 'WETH', 'ARGUS', 'GBPA'];
+// The deploy config's shape under M's rulings of 2026-10-25 (run B12): six quotes admitted at deploy (USDC, EURC, cirBTC,
+// XAUM, ARGUS, GBPA) plus two baskets (bUSDC-EURC, bUSDC-ARGUS): eight canary launches. WETH is in the config but not
+// admitted at deploy (the Safe admits it later): the binding ignores it until `admitAtDeploy` is set.
+const QUOTES = ['USDC', 'EURC', 'cirBTC', 'XAUM', 'ARGUS', 'GBPA'];
+const WETH = a(7);
 function config(): any {
     const quotes: Record<string, { address: Address; admitAtDeploy: boolean }> = Object.fromEntries(QUOTES.map((q, i) => [q, { address: a(i + 1), admitAtDeploy: true }]));
-    quotes.LATER = { address: a(8), admitAtDeploy: false };
-    return { chainId: 5042, addresses: { safe: a(10), keeper: REHEARSAL_KEEPER }, quoteOrder: Object.keys(quotes), quotes, baskets: [{ symbol: 'bUSDC-EURC', constituentAddresses: [a(1), a(2)] }, { symbol: 'bUSDC-ARGUS', constituentAddresses: [a(1), a(6)] }] };
+    quotes.WETH = { address: WETH, admitAtDeploy: false };
+    return { chainId: 5042, addresses: { safe: a(10), keeper: REHEARSAL_KEEPER }, quoteOrder: Object.keys(quotes), quotes, baskets: [{ symbol: 'bUSDC-EURC', constituentAddresses: [a(1), a(2)] }, { symbol: 'bUSDC-ARGUS', constituentAddresses: [a(1), a(5)] }] };
 }
 function predicted() { return { chainId: 5042, safe: a(10), portal: { address: a(12) }, line: Object.fromEntries(['LaneExecutor', 'FeeRouter', 'CreatorRegistry', 'TakeoverDesk', 'LineControl', 'QuoteRegistry', 'VestingVault'].map((n, i) => [n, a(20 + i)])) }; }
-test('loopback binding and fresh seven-quote / nine-launch deployment artifacts fail closed', () => {
+test('loopback binding and fresh six-quote / eight-launch deployment artifacts fail closed', () => {
     for (const u of ['https://arc.drpc.org', 'http://localhost:8545', 'http://127.0.0.1:8545@evil.test', 'http://127.0.0.1:8545/?x=1', 'http://2130706433:8545', 'http://127.0.0.1:8545/path'])
         assert.throws(() => localUrl(u));
     assert.equal(localUrl('http://127.0.0.1:8545'), 'http://127.0.0.1:8545/');
     const b = deploymentBindings(config(), predicted(), '100');
-    assert.equal(b.quotes.length, 7);
+    assert.equal(b.quotes.length, 6);
     assert.equal(b.baskets.length, 2);
-    assert.equal(b.expectedLaunches, 9);
-    assert.deepEqual(b.quotes, QUOTES.map((_q, i) => a(i + 1)), 'the admitted quotes in quoteOrder; LATER (not admitted) excluded');
+    assert.equal(b.expectedLaunches, 8);
+    assert.deepEqual(b.quotes, QUOTES.map((_q, i) => a(i + 1)), 'the admitted quotes in quoteOrder; WETH (not admitted at deploy) excluded');
     assert.throws(() => deploymentBindings({ ...config(), addresses: { ...config().addresses, safe: REHEARSAL_KEEPER } }, predicted(), '100'));
     assert.throws(() => deploymentBindings(config(), { ...predicted(), safe: a(99) }, '100'));
     // Lane removal / vault V5: a pre-V5 lockVault (config input or predicted) is refused; the vault must be a line contract.
@@ -55,15 +57,24 @@ test('loopback binding and fresh seven-quote / nine-launch deployment artifacts 
 });
 
 test('the expected launch count is the config\'s (admitted quotes plus baskets), never a constant', () => {
-    // The pre-I2 population (five quotes, two baskets) is still a valid config and expects seven; the current, nine.
+    // The deploy population (M, 2026-10-25): six quotes and two baskets, eight. The pre-I2 population (five quotes, two
+    // baskets) is still a valid config and expects seven.
+    assert.equal(deploymentBindings(config(), predicted(), '100').expectedLaunches, 8);
     const pre = config();
     pre.quotes.XAUM.admitAtDeploy = false;
-    pre.quotes.GBPA.admitAtDeploy = false;
     assert.equal(deploymentBindings(pre, predicted(), '100').expectedLaunches, 7);
-    assert.equal(deploymentBindings(config(), predicted(), '100').expectedLaunches, 9);
+    // When the Safe admits WETH later, the same config with `admitAtDeploy` set is a seven-quote binding of nine launches,
+    // WETH last in quoteOrder; the driver follows it with no change.
+    const weth = config();
+    weth.quotes.WETH.admitAtDeploy = true;
+    const seven = deploymentBindings(weth, predicted(), '100');
+    assert.equal(seven.quotes.length, 7);
+    assert.equal(seven.expectedLaunches, 9);
+    assert.deepEqual(seven.quotes, [...QUOTES.map((_q, i) => a(i + 1)), WETH]);
+    assert.equal(seven.params.floorRaw[WETH], '1');
     const three = { ...config(), baskets: [...config().baskets, { constituentAddresses: [a(2), a(3), a(4)] }] };
     const b = deploymentBindings(three, predicted(), '100');
-    assert.equal(b.expectedLaunches, 10);
+    assert.equal(b.expectedLaunches, 9);
     assert.deepEqual(b.baskets[2], [a(2), a(3), a(4)]);
 });
 test('identity is rechecked on every broadcast; wrong chain/client and mutable RPCs refuse', async () => {
@@ -133,10 +144,11 @@ test('driver opens actual production discovery and refuses zero local launches b
         writeFileSync(c, JSON.stringify(config()));
         writeFileSync(p, JSON.stringify(predicted()));
         const before = await anvil.nonce(REHEARSAL_KEEPER);
-        await assert.rejects(runRehearsal({ rpc: anvil.url, config: c, predicted: p, deploymentBlock: '0', database: join(dir, 'keeper.sqlite'), output, passes: 1 }), /9 actual local launches required/);
+        // The refusal names the binding's count (six quotes plus two baskets), not a constant.
+        await assert.rejects(runRehearsal({ rpc: anvil.url, config: c, predicted: p, deploymentBlock: '0', database: join(dir, 'keeper.sqlite'), output, passes: 1 }), /8 actual local launches required/);
         const report = JSON.parse(readFileSync(output, 'utf8'));
         assert.equal(report.discoveredLaunches, 0);
-        assert.equal(report.expectedLaunches, 9);
+        assert.equal(report.expectedLaunches, 8);
         assert.equal(report.completed, undefined);
         assert.equal(await anvil.nonce(REHEARSAL_KEEPER), before);
     }

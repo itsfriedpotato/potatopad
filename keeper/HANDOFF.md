@@ -116,7 +116,7 @@ variables. `/status` `c9` gains `alert` (P9 OFF) and `unknownPoolUpdatesPruned`.
 
 ### The post-regeneration step (a short final step, after the contracts' regeneration window)
 
-**DONE 2026-10-13** at VCOMMIT `96fb5094332cd765c99181beb6fe8e4e8c6467db` (`0af3de4f`: 12 vendored ABIs, 486 pins, `abi-delta.ts` deleted; the one delta difference, `bucketState`'s output names, ruled cosmetic: the vendored ABI wins). Then `994ddf95`: the rehearsal driver takes its launch count from the deploy config (nine canary launches), and the keeper rehearsal fixture was regenerated with it on `portal9/vesting-vault` (`37d41ef4`; 9 / 9 cranked, every duty proved). Record: [`docs/FOLLOWUP_2026-10-12.md`](docs/FOLLOWUP_2026-10-12.md) "Post-regeneration window". The steps as they were specified (**historical, all done**: `abi-delta.ts` no longer exists and the pin count is 486, not 464; R2-K-8):
+**DONE 2026-10-13** at VCOMMIT `96fb5094332cd765c99181beb6fe8e4e8c6467db` (`0af3de4f`: 12 vendored ABIs, 486 pins, `abi-delta.ts` deleted; the one delta difference, `bucketState`'s output names, ruled cosmetic: the vendored ABI wins). Then `994ddf95`: the rehearsal driver takes its launch count from the deploy config (nine canary launches as then configured: seven quotes at deploy plus two baskets; M, 2026-10-25, run B12: six quotes at deploy plus two baskets, eight, nine once the Safe admits WETH; the driver follows the config), and the keeper rehearsal fixture was regenerated with it on `portal9/vesting-vault` (`37d41ef4`; 9 / 9 cranked with that population, every duty proved). Record: [`docs/FOLLOWUP_2026-10-12.md`](docs/FOLLOWUP_2026-10-12.md) "Post-regeneration window". The steps as they were specified (**historical, all done**: `abi-delta.ts` no longer exists and the pin count is 486, not 464; R2-K-8):
 
 It regenerates, from the regenerated `contracts-portal9/out` (the frozen build, 0.8.26,
 via-IR, 200 runs) at the regeneration commit:
@@ -202,8 +202,9 @@ below):** step 3 uses `--pre-deploy`, and the full check is step 3.6.
   not, is planned within **4·N planning passes**, and the worst-case catch-up is
   **B(N) = 4 · N · (1 s + t_pass)**, where t_pass is one planning pass's own duration. Passes skipped because every
   crank lane is busy (O-6) do not count: nothing could be sent in them. Measured t_pass (soak step 1, before batching,
-  `soak/REPORT_2026-10-06.md` M2): median 1.03 s at 0 ms RPC latency, 9.32 s at 150 ms (5 launches). Day 1 has nine
-  canary launches (N = 9, 36 planning passes): **B(9) ≈ 73 s** at 1.03 s, **≈ 372 s** at 9.32 s (the conservative
+  `soak/REPORT_2026-10-06.md` M2): median 1.03 s at 0 ms RPC latency, 9.32 s at 150 ms (5 launches). Day 1 has eight
+  canary launches (M, 2026-10-25: six quotes at deploy plus two baskets; N = 8, 32 planning passes): **B(8) ≈ 65 s** at
+  1.03 s, **≈ 330 s** at 9.32 s; once the Safe admits WETH, N = 9 (36 passes): ≈ 73 s and ≈ 372 s (the conservative
   figure: Multicall3 batching, O-4, cut serial round trips from about 55 to 5–8, so live passes should be faster; not
   re-measured). Only the planning is serial: each plan sends one action per idle lane (C-4). **Revisit** when B(N)
   passes the bucket window, 1,200 blocks ≈ 610 s at 0.508 s a block (DR-D-06): beyond it a launch's crank allowance
@@ -1125,7 +1126,8 @@ the service shell, where `KEEPER_DB_PATH` and `KEEPER_CHAIN_ID` are set if the s
 
 ### 6. Alert catalogue
 
-Every key the code raises (`raiseAlert` and the condition helpers in `src/`, counted 2026-10-06h: 63 key patterns).
+Every key the code raises (`raiseAlert` and the condition helpers in `src/`; counted 2026-10-06h: 63 key patterns;
+recounted 2026-10-25, run B12: 83 key patterns in the 73 rows below, a row's comma-separated keys counted apart).
 **Event** keys are sent once per occurrence and resolve on delivery. **Conditions** re-send at 15 min, 1 h, 4 h, then
 daily while firing, and at once on re-fire or escalation. Delivery is critical first. `/status` lists firing alerts.
 

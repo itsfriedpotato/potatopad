@@ -98,8 +98,10 @@ export function deploymentBindings(config: any, predicted: any, deploymentBlock:
     const vault = addr(predicted.line?.VestingVault);
     if (vault === safe || vault === REHEARSAL_KEEPER)
         throw Error('stale predicted artifacts or wrong rehearsal actors');
-    // The canary population is the deploy config's: one launch per quote admitted at deploy, plus one per basket
-    // (since Tooling D1 I2: seven quotes and two baskets, nine launches). No count is hard-coded here.
+    // The canary population is the deploy config's: one launch per quote admitted at deploy, plus one per basket. M's
+    // ruling of 2026-10-25 (run B12): six quotes are admitted at deploy (USDC, EURC, cirBTC, XAUM, ARGUS, GBPA; WETH is
+    // admitted later by the Safe) plus two baskets, eight launches; nine once WETH is admitted. No count is hard-coded
+    // here: the expected count is this binding's `quotes.length + baskets.length`, whatever the config says.
     if (!Array.isArray(config.quoteOrder) || !Array.isArray(config.baskets))
         throw Error('config needs quoteOrder and baskets');
     const quoteNames = config.quoteOrder.filter((q: string) => config.quotes?.[q]?.admitAtDeploy);
