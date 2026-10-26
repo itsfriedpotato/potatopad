@@ -39,7 +39,7 @@ test('the probe, the recheck and the production simulator send the same request 
     clock.advance(10 * 60_000);
     await pool.recheckSimulate();
     let production: unknown[] = [];
-    await new P9Simulator({ async request<T>(m: string, p: unknown[] = []) { if (m === 'eth_getBlockByNumber') return { timestamp: '0x64' } as T; production = p; return [{ number: '0xb', calls: [{ status: '0x1', logs: [] }] }] as T; } }, 30_000_000n)
+    await new P9Simulator({ async request<T>(m: string, p: unknown[] = []) { if (m === 'eth_getBlockByNumber') return { timestamp: '0x64' } as T; production = p; return [{ number: '0xb', calls: [{ status: '0x1', logs: [] }] }] as T; } }, 16_777_216n)
         .simulate(p9Action('crankBuy', EX, [TOKEN], 'buy', { token: TOKEN }), W, 10n);
     assert.ok(seen.length >= 2, `probe and recheck both asked (${seen.length})`);
     for (const probe of seen) assert.deepEqual(shape(probe), shape(production));

@@ -10,7 +10,7 @@ import { isBareOfficialRpcUrl } from '../src/core/config/index.ts';
 import { scriptRpcUrls } from './rpc-env.ts';
 import { gunzipSync } from 'node:zlib';
 import { Anvil } from '../test/fakes/anvil.ts';
-import { GasPlanner } from '../src/core/gas/index.ts';
+import { ARC_MAX_TX_GAS, GasPlanner } from '../src/core/gas/index.ts';
 import { verifyReceipt } from '../src/core/verify/index.ts';
 import type { ReceiptLike } from '../src/core/verify/index.ts';
 import { action } from '../src/modules/p6p7/actions.ts';
@@ -42,7 +42,7 @@ const results: unknown[] = [];
 const save = () => writeFileSync((process.env['FORK_NON_USDC'] === '1' ? 'docs/GK-4_FORK_EVIDENCE_ARGUS.json' : 'docs/GK-4_FORK_EVIDENCE_CORRECTED.json'), scrub(JSON.stringify({ at: new Date().toISOString(), sourcePin: f.block, chainId: 31337, population: f.states.length, results }, (_k, v) => typeof v === 'bigint' ? v.toString() : v, 2)) + '\n');
 try {
     const from = (await fork.rpc<string[]>('eth_accounts'))[0]!;
-    const gas = new GasPlanner({ request: (method, params) => fork.rpc(method, params) }, { maxGas: 30000000n, maxGasPriceWei: 1000000000000n, marginPct: Number(process.env['FORK_MARGIN'] ?? 120), headroomPct: 110 });
+    const gas = new GasPlanner({ request: (method, params) => fork.rpc(method, params) }, { maxGas: ARC_MAX_TX_GAS, maxGasPriceWei: 1000000000000n, marginPct: Number(process.env['FORK_MARGIN'] ?? 120), headroomPct: 110 });
     for (const [kind, s] of Object.entries(choices)) {
         const snap = await fork.rpc<string>('evm_snapshot');
         const row = { id: results.length + 1, module: 'p6p7', kind, token: s.launch.token } as TargetRow;

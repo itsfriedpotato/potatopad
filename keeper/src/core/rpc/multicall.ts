@@ -1,6 +1,7 @@
 import { decodeFunctionResult, encodeFunctionData, parseAbi } from "viem";
 import type { Address, Hex } from "viem";
 import { AllEndpointsFailed } from "./errors.ts";
+import { ARC_MAX_TX_GAS } from "../gas/cap.ts";
 export interface ReadRpc {
     request(method: string, params: unknown[]): Promise<unknown>;
 }
@@ -13,6 +14,8 @@ export interface ReadResult {
     data: Hex;
 }
 export const MULTICALL3: Address = "0xca11bde05977b3631167028862be2a173976ca11";
+/** Run B13 item 4: a read batch's eth_call gas is Arc's per-transaction cap (was 30,000,000, above it). */
+export const MULTICALL_READ_GAS = `0x${ARC_MAX_TX_GAS.toString(16)}` as const;
 export const AGGREGATE3 = parseAbi(["function aggregate3((address target,bool allowFailure,bytes callData)[] calls) payable returns ((bool success,bytes returnData)[] returnData)"]);
 /** Every request is eth_call, pinned, with an explicit caller. No transaction is sent.
  * Cheap reads cap at 400; collect simulations cap at 40. Failed subcalls remain
@@ -33,7 +36,7 @@ export class MulticallReader {
             for (let attempt = 0; attempt < 3; attempt++) {
                 try {
                     const data = encodeFunctionData({ abi: AGGREGATE3, functionName: "aggregate3", args: [chunk.map(c => ({ target: c.target, allowFailure: true, callData: c.data }))] });
-                    const raw = await this.rpc.request("eth_call", [{ to: this.address, from: this.from, data, gas: "0x1c9c380" }, "0x" + block.toString(16)]);
+                    const raw = await this.rpc.request("eth_call", [{ to: this.address, from: this.from, data, gas: MULTICALL_READ_GAS }, "0x" + block.toString(16)]);
                     if (typeof raw !== "string")
                         throw new Error("aggregate3 response missing");
                     const rows = decodeFunctionResult({ abi: AGGREGATE3, functionName: "aggregate3", data: raw as Hex });

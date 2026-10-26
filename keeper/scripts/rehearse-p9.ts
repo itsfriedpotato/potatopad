@@ -14,7 +14,7 @@ import { Secret, nullLogger } from '../src/core/log/index.ts';
 import { Lane, WalletLease } from '../src/core/sender/index.ts';
 import type { Action } from '../src/core/sender/index.ts';
 import { Journal } from '../src/core/journal/index.ts';
-import { GasPlanner } from '../src/core/gas/index.ts';
+import { ARC_MAX_TX_GAS, GasPlanner } from '../src/core/gas/index.ts';
 import { createP9Runtime } from '../src/modules/p9/runtime.ts';
 import type { LaunchedArgs } from '../src/modules/p9/read.ts';
 import { reconcileP9Receipts } from '../src/modules/p9/operations.ts';
@@ -305,7 +305,7 @@ export function checkLaunchedBy(logs: readonly LaunchedArgs[], tokens: readonly 
             throw Error(`launch ${t} names the Safe as creator of record but was launched by ${launcher}`);
     }
 }
-export async function rehearsalLane(local: LocalAnvil, store: Store, pool: RpcPool, maxGas = 30000000n) {
+export async function rehearsalLane(local: LocalAnvil, store: Store, pool: RpcPool, maxGas = ARC_MAX_TX_GAS) {
     await local.guard();
     const signer = new LocalSigner(local);
     const lane = new Lane({ store, pool, signer, journal: new Journal(store, 5042), lease: new WalletLease(store, 5042, signer.address, { ttlMs: 60000 }), gate: module => module === 'p9',
@@ -375,7 +375,7 @@ export async function runRehearsal(options: RehearsalOptions) {
         const code = await pool.request<string>('eth_getCode', [bindings.safe, 'latest']);
         if (code === '0x')
             throw Error('creator Safe has no code');
-        let runtime = createP9Runtime({ rpc: pool, store, params: bindings.params, wallets: [REHEARSAL_KEEPER], maxGas: 30000000n });
+        let runtime = createP9Runtime({ rpc: pool, store, params: bindings.params, wallets: [REHEARSAL_KEEPER], maxGas: ARC_MAX_TX_GAS });
         await runtime.module.discover(initial);
         const launches = runtime.store.launches();
         const count = await runtime.reader.call<bigint>('Portal', bindings.params.portal, 'launchCount', [], initial);
@@ -414,7 +414,7 @@ export async function runRehearsal(options: RehearsalOptions) {
         }
         if (remaining.size || baskets.size)
             throw Error('incomplete quote/basket coverage');
-        runtime = createP9Runtime({ rpc: pool, store, params: bindings.params, wallets: [REHEARSAL_KEEPER], maxGas: 30000000n });
+        runtime = createP9Runtime({ rpc: pool, store, params: bindings.params, wallets: [REHEARSAL_KEEPER], maxGas: ARC_MAX_TX_GAS });
         await runtime.module.planner.assertWallets(launches, initial);
         lane = await rehearsalLane(local, store, pool);
         if (lane.hasPending())

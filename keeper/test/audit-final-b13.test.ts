@@ -4,17 +4,24 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { encodeFunctionResult } from 'viem';
 import type { Address, Hex } from 'viem';
 import { Store } from '../src/core/store/index.ts';
+import { ConfigError, loadConfig } from '../src/core/config/index.ts';
+import { ARC_MAX_TX_GAS, GasPlanner, GasRefusal } from '../src/core/gas/index.ts';
+import { AGGREGATE3, MULTICALL_READ_GAS, MulticallReader } from '../src/core/rpc/multicall.ts';
+import { P9Simulator } from '../src/modules/p9/simulation.ts';
 import { nullLogger } from '../src/core/log/index.ts';
 import { raiseAlert, resolveAlert } from '../src/core/alerts/index.ts';
 import { P8_PASS_STALE_MS, P8_UNPLANNED_PREFIX, p8CutoverReadiness, p8PassWindowMs, recordP8Pass } from '../src/modules/p8/operations.ts';
 import { P8Store } from '../src/modules/p8/store.ts';
 import type { Launch as P8Launch } from '../src/modules/p8/store.ts';
 
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const a = (n: number) => ('0x' + n.toString(16).padStart(40, '0')) as Address;
 const H = ('0x' + '11'.repeat(32)) as Hex;
 const dirs: string[] = [];
@@ -179,4 +186,53 @@ test('B13 item 2: p8:launch-unplanned:<token> (warn) fires when a found launch s
         recordP8Pass(store, { live: true, known: five, planned: A }, now += 1000);
         assert.equal(firing(store, P8_UNPLANNED_PREFIX + E), undefined);
     } finally { store.close(); }
+});
+
+// ---------------------------------------------------------------- item 4: KEEPER_MAX_GAS bounded by Arc's per-transaction cap
+
+test('B13 item 4: KEEPER_MAX_GAS above 16,777,216 (Arc per-transaction gas cap) is refused by name; the cap itself is accepted', () => {
+    const base = { KEEPER_DB_PATH: '/tmp/k.sqlite', KEEPER_RPC_URLS: 'https://rpc.mainnet.arc.io', KEEPER_RPC_SEND_URLS: 'https://rpc.mainnet.arc.io', KEEPER_KEYSTORES: '/tmp/k.json', KEEPER_PASSWORD_FILE: '/tmp/p', KEEPER_MAX_GAS_PRICE_WEI: '1' };
+    const problems = (env: Record<string, string>) => { try { loadConfig(env); } catch (e) { if (e instanceof ConfigError) return e.problems; throw e; } return []; };
+    assert.equal(ARC_MAX_TX_GAS, 16_777_216n);
+    assert.deepEqual(problems({ ...base, KEEPER_MAX_GAS: '16777217' }).filter(p => /KEEPER_MAX_GAS/.test(p)),
+        ["KEEPER_MAX_GAS must be at most 16777216 (Arc's per-transaction gas cap), got 16777217"]);
+    assert.deepEqual(problems({ ...base, KEEPER_MAX_GAS: '30000000' }).filter(p => /KEEPER_MAX_GAS/.test(p)),
+        ["KEEPER_MAX_GAS must be at most 16777216 (Arc's per-transaction gas cap), got 30000000"]);
+    assert.deepEqual(problems({ ...base, KEEPER_MAX_GAS: '16777216' }).filter(p => /KEEPER_MAX_GAS/.test(p)), []);
+    assert.equal(loadConfig({ ...base, KEEPER_MAX_GAS: '16777216' }).sender!.gas.maxGas, 16_777_216n);
+});
+
+test('B13 item 4: no gas limit the keeper sets or derives can exceed the cap (planner ceiling, per-send gas with margin, P9 floor, simulator, read batches, top-ups)', async () => {
+    const limits = { maxGasPriceWei: 10n, marginPct: 120, headroomPct: 100, balanceFloorWei: 0n };
+    // The planner refuses a ceiling above the cap, so every derived limit is bounded by a ceiling at most the cap.
+    const stub = { async request<T>(m: string, p: unknown[] = []): Promise<T> {
+        if (m === 'eth_call') return '0x' as T;
+        if (m === 'eth_createAccessList') return { accessList: [], gasUsed: (p as [{ data: string }])[0]!.data === '0xbig' ? '0xd00000' : '0x5208' } as T;
+        if (m === 'eth_gasPrice') return '0x1' as T;
+        if (m === 'eth_getBlockByNumber') return null as T;
+        return '0xffffffffffff' as T; } };
+    assert.throws(() => new GasPlanner(stub, { ...limits, maxGas: ARC_MAX_TX_GAS + 1n }), /above Arc's per-transaction gas cap 16777216/);
+    const planner = new GasPlanner(stub, { ...limits, maxGas: ARC_MAX_TX_GAS });
+    // Estimate × margin stays under the ceiling, or is refused: never above it.
+    assert.equal(planner.gasFor(13_000_000n), 15_600_000n);
+    assert.throws(() => planner.gasFor(14_000_000n), (e: unknown) => e instanceof GasRefusal && e.reason === 'gas-ceiling');
+    const W = '0x' + '7'.repeat(40), TO = '0x' + '8'.repeat(40);
+    // A P9 send's floor is the ceiling (O-15): at the cap exactly; a floor above it is refused.
+    assert.equal((await planner.plan({ from: W, to: TO, data: '0x' }, { minGas: ARC_MAX_TX_GAS })).gas, ARC_MAX_TX_GAS);
+    await assert.rejects(planner.plan({ from: W, to: TO, data: '0x' }, { minGas: ARC_MAX_TX_GAS + 1n }), (e: unknown) => e instanceof GasRefusal && e.reason === 'gas-ceiling');
+    // A hub top-up (21,000 gross, × margin) and a large estimate whose margin would cross the cap.
+    assert.equal((await planner.plan({ from: W, to: TO, data: '0x', value: 1n })).gas, 31_500n);
+    await assert.rejects(planner.plan({ from: W, to: TO, data: '0xbig' }), (e: unknown) => e instanceof GasRefusal && e.reason === 'gas-ceiling');
+    // The P9 simulator refuses a gas above the cap and simulates at most at it.
+    assert.throws(() => new P9Simulator(stub, ARC_MAX_TX_GAS + 1n), /above Arc's per-transaction gas cap/);
+    assert.equal(new P9Simulator(stub, ARC_MAX_TX_GAS).maxGas, ARC_MAX_TX_GAS);
+    // Multicall3 read batches ask for the cap, not 30,000,000.
+    let gas: string | undefined;
+    const reads = new MulticallReader({ async request(m: string, p: unknown[]) { gas = (p[0] as { gas: string }).gas; return encodeFunctionResult({ abi: AGGREGATE3, functionName: 'aggregate3', result: [{ success: true, returnData: '0x' }] }); } }, W as Address);
+    await reads.read([{ target: TO as Address, data: '0x' }], 1);
+    assert.equal(gas, MULTICALL_READ_GAS);
+    assert.equal(BigInt(MULTICALL_READ_GAS), ARC_MAX_TX_GAS);
+    // The processes' default simulator gas (no sender config) is the cap, and the rehearsal lane's too.
+    for (const file of ['src/processes/crank.ts', 'src/processes/holder.ts']) assert.match(readFileSync(join(root, file), 'utf8'), /maxGas: cfg\.sender\?\.gas\.maxGas \?\? ARC_MAX_TX_GAS/);
+    assert.doesNotMatch(readFileSync(join(root, 'scripts', 'rehearse-p9.ts'), 'utf8'), /30000000n/);
 });

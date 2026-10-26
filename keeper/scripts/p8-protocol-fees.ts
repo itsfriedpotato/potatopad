@@ -15,7 +15,7 @@
 import { writeFileSync } from 'node:fs';
 import { decodeFunctionResult, encodeAbiParameters, encodeFunctionData, keccak256, parseAbi, parseAbiParameters } from 'viem';
 import type { Address, Hex } from 'viem';
-import { AGGREGATE3, MULTICALL3 } from '../src/core/rpc/multicall.ts';
+import { AGGREGATE3, MULTICALL3, MULTICALL_READ_GAS } from '../src/core/rpc/multicall.ts';
 import { protocolFeeOfSlot0, slot0Slot, splitProtocolFee } from '../src/modules/p9/monitor.ts';
 import { helpRequested } from './help.ts';
 
@@ -94,7 +94,7 @@ export class Rpc {
     /** aggregate3 with allowFailure; a failed subcall comes back as undefined, never as a zero. */
     async many<T>(calls: { to: Address; functionName: string; args: readonly unknown[] }[]): Promise<(T | undefined)[]> {
         const data = encodeFunctionData({ abi: AGGREGATE3, functionName: 'aggregate3', args: [calls.map(c => ({ target: c.to, allowFailure: true, callData: encodeFunctionData({ abi: ABI, functionName: c.functionName as never, args: c.args as never }) }))] });
-        const raw = await this.request<Hex>('eth_call', [{ to: MULTICALL3, data, gas: '0x1c9c380' }, 'latest']);
+        const raw = await this.request<Hex>('eth_call', [{ to: MULTICALL3, data, gas: MULTICALL_READ_GAS }, 'latest']);
         const rows = decodeFunctionResult({ abi: AGGREGATE3, functionName: 'aggregate3', data: raw });
         if (rows.length !== calls.length) throw Error(`partial aggregate3 ${rows.length}/${calls.length}`);
         return rows.map((r, i) => r.success && r.returnData !== '0x' ? decodeFunctionResult({ abi: ABI, functionName: calls[i]!.functionName as never, data: r.returnData }) as T : undefined);

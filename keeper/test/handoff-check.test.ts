@@ -208,6 +208,10 @@ test("AF-24c: --post-deploy runs every full-mode check on a sending host and ski
       send: true, mode: "post-deploy", d1: ok});
     // The full mode still refuses the same host (the sending-off gate).
     assert.throws(() => checkHandoff(sending), /KEEPER_SEND=0/);
+    // Run B13 item 4: KEEPER_MAX_GAS above Arc's per-transaction cap is refused by name, in every mode.
+    assert.throws(() => checkHandoff({...sending, KEEPER_MAX_GAS: "16777217"}, "post-deploy"), (e: Error) => e.name === "KeeperConfigError"
+      && /KEEPER_MAX_GAS must be at most 16777216 \(Arc's per-transaction gas cap\), got 16777217/.test(e.message));
+    assert.equal(checkHandoff({...sending, KEEPER_MAX_GAS: "16777216"}, "post-deploy").send, true);
     // Every other check stands: all five D-1 conditions ...
     writeFileSync(monitor, JSON.stringify({...MONITOR, unknown: true}));
     assert.throws(() => checkHandoff(sending, "post-deploy"), (e: Error) => e.name === "OperatorConfigError"

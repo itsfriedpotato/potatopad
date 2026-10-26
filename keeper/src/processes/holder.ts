@@ -13,7 +13,7 @@ import { alertText } from '../core/alerts/index.ts';
 import { openKeystore } from '../core/signer/index.ts';
 import { Lane, WalletLease } from '../core/sender/index.ts';
 import { Journal } from '../core/journal/index.ts';
-import { GasPlanner } from '../core/gas/index.ts';
+import { ARC_MAX_TX_GAS, GasPlanner } from '../core/gas/index.ts';
 import { raiseAlert } from '../core/alerts/index.ts';
 import { setRuntime } from '../core/api/observations.ts';
 import { createP9Runtime } from '../modules/p9/runtime.ts';
@@ -51,7 +51,7 @@ try {
     if (policy.p8 && (!cfg.modules.p8 || cfg.modules.p8.mode === "OFF")) throw Error("holder P8 requires enabled p8 module");
     const p8 = policy.p8 ? new P8Runtime(store, rpc, cfg.modules.p8!.params, log) : undefined;
     let p8Index = 0;
-    const p9 = policy.p9 ? createP9Runtime({ rpc, store, params: cfg.modules.p9!.params, wallets: ops.wallets.map(w => w.address.toLowerCase() as Address), maxGas: cfg.sender?.gas.maxGas ?? 30000000n }) : undefined;
+    const p9 = policy.p9 ? createP9Runtime({ rpc, store, params: cfg.modules.p9!.params, wallets: ops.wallets.map(w => w.address.toLowerCase() as Address), maxGas: cfg.sender?.gas.maxGas ?? ARC_MAX_TX_GAS }) : undefined;
     await rpc.start();
     if (abort.signal.aborted)
         throw Error('holder startup stopped');

@@ -23,7 +23,7 @@ import { settleSimulateFallbackIfServed } from "../modules/p9/simulation.ts";
 import { c9P8Source, stateC9Watch } from "../modules/p9/c9.ts";
 import { isP9Quarantined } from "../modules/p9/quarantine.ts";
 import { alertText, raiseAlert, resolveAlert } from "../core/alerts/index.ts";
-import { GasPlanner } from "../core/gas/index.ts";
+import { ARC_MAX_TX_GAS, GasPlanner } from "../core/gas/index.ts";
 import { Lane, WalletLease } from "../core/sender/index.ts";
 import type { Action, SubmitResult } from "../core/sender/index.ts";
 import { Journal } from "../core/journal/index.ts";
@@ -86,7 +86,7 @@ try {
     checkCrankModules(cfg.modules, ops);
     const p6 = cfg.modules.p6p7 && cfg.modules.p6p7.mode !== "OFF" ? new P6P7Runtime(store, rpc) : undefined;
     const p8 = cfg.modules.p8 && cfg.modules.p8.mode !== "OFF" ? new P8Runtime(store, rpc, cfg.modules.p8.params, log) : undefined;
-    const p9 = cfg.modules.p9 && cfg.modules.p9.mode !== "OFF" ? createP9Runtime({ rpc, store, params: cfg.modules.p9.params, wallets: ops.wallets.map(w => w.address.toLowerCase() as Address), maxGas: cfg.sender?.gas.maxGas ?? 30000000n, multicall: cfg.rpc.multicall as Address | null, log }) : undefined;
+    const p9 = cfg.modules.p9 && cfg.modules.p9.mode !== "OFF" ? createP9Runtime({ rpc, store, params: cfg.modules.p9.params, wallets: ops.wallets.map(w => w.address.toLowerCase() as Address), maxGas: cfg.sender?.gas.maxGas ?? ARC_MAX_TX_GAS, multicall: cfg.rpc.multicall as Address | null, log }) : undefined;
     if (p9 && !ops.p9MonitorFile)
         throw new Error("P9 runtime requires explicit p9MonitorFile");
     // Day-one D1 item 11: a missing or invalid p9 monitor config raises config-invalid:p9MonitorFile, not a silent crash.

@@ -13,6 +13,7 @@
  * instead of being read.
  */
 import { readFileSync, readdirSync, existsSync, realpathSync } from "node:fs";
+import { ARC_MAX_TX_GAS } from "../gas/cap.ts";
 import { isIPv4 } from "node:net";
 import { join, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
@@ -145,7 +146,12 @@ function senderConfig(problems: string[], env: NodeJS.ProcessEnv): SenderConfig 
   const passwordFile = env["KEEPER_PASSWORD_FILE"] ?? "";
   if (!passwordFile) problems.push("KEEPER_PASSWORD_FILE is required when KEEPER_KEYSTORES is set");
   const maxGasRaw = env["KEEPER_MAX_GAS"];
-  const maxGas = wei(problems, "KEEPER_MAX_GAS", maxGasRaw);
+  let maxGas = wei(problems, "KEEPER_MAX_GAS", maxGasRaw);
+  // Run B13 item 4: above Arc's per-transaction gas cap every Portal 9 send (signed at KEEPER_MAX_GAS, O-15) is refused.
+  if (maxGas !== undefined && maxGas > ARC_MAX_TX_GAS) {
+    problems.push(`KEEPER_MAX_GAS must be at most ${ARC_MAX_TX_GAS} (Arc's per-transaction gas cap), got ${maxGas}`);
+    maxGas = undefined;
+  }
   const maxGasPriceWei = wei(problems, "KEEPER_MAX_GAS_PRICE_WEI", env["KEEPER_MAX_GAS_PRICE_WEI"]);
   const floorRaw = env["KEEPER_GAS_FLOOR_WEI"] ?? "0";
   if (!/^\d+$/.test(floorRaw)) problems.push("KEEPER_GAS_FLOOR_WEI must be nonnegative whole wei");

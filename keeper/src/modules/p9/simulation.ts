@@ -1,5 +1,5 @@
 import type { SemanticVerifier } from '../../core/sender/index.ts';
-import { GasRefusal } from '../../core/gas/index.ts';
+import { ARC_MAX_TX_GAS, GasRefusal } from '../../core/gas/index.ts';
 import { p9Verifier, verifyP9 } from './receipts.ts';
 import { revertName } from './abi.ts';
 import { headerTimestamp, simulateV1Params } from '../../core/rpc/simulate.ts';
@@ -73,8 +73,12 @@ export class P9Simulator implements ActionSimulator {
     fallbackActive = false;
     /** DR-K-13: the degraded-mode alert sink. Without one the fallback is refused (the unsupported error is thrown). */
     readonly onFallback: FallbackHook | undefined;
-    constructor(rpc: ReadRpc, maxGas: bigint, onFallback?: FallbackHook) { if (maxGas <= 0n)
-        throw Error('positive gas ceiling required'); this.rpc = rpc; this.maxGas = maxGas; this.onFallback = onFallback; }
+    constructor(rpc: ReadRpc, maxGas: bigint, onFallback?: FallbackHook) {
+        if (maxGas <= 0n) throw Error('positive gas ceiling required');
+        // Run B13 item 4: a simulation above Arc's per-transaction cap proves nothing about a sendable transaction.
+        if (maxGas > ARC_MAX_TX_GAS) throw Error(`P9 simulation gas ${maxGas} is above Arc's per-transaction gas cap ${ARC_MAX_TX_GAS}`);
+        this.rpc = rpc; this.maxGas = maxGas; this.onFallback = onFallback;
+    }
     async simulate(action: Action, from: Address, parent: bigint): Promise<ReceiptLike> {
         if (parent < 0n || (action.value ?? 0n) !== 0n)
             throw Error('invalid P9 simulation');
