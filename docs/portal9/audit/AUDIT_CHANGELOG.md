@@ -417,7 +417,10 @@ Commits: `5fe844f6` (1), `243ecc15` (2), `1f477c6c` and `7af169ad` (3; the secon
 - **Report only (AF-183, OPEN):** the keeper's (`0220297c`) and the site's (`f7618e8d`) lines that still say seven
   quotes, nine canaries, WETH at deploy or EURC on one pool, with file:line (§4.16). The keeper's `rehearse-p9` takes its
   expected launch count from the config's admitted quotes and baskets, so it agrees with the manifest unless a quote is
-  skipped or dropped. Its `p9:price-liquidity-warn` and `p9:route-thin` alerts do not exist at `0220297c`.
+  skipped or dropped. Its `p9:price-liquidity-warn` and `p9:route-thin` alerts do not exist at `0220297c`. (**Run A13,
+  2026-10-25:** keeper run B12 `dc11cd59` makes the driver read the manifest, and B11 `3eb75d53` / `9aeb6415` add the two
+  alerts; the keeper's stale count lines were fixed by B12 `f4f57519`: §4.17, AF-184, AF-186, AF-191, AF-192. The site's
+  lines stay.)
 - **Not final after run A12:** 22 rows (§4.16). **Findings' statuses are unchanged.** No master-table row moves; the I2
   and PRICE-1 rows above carry a dated note.
 
