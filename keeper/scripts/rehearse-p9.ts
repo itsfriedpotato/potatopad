@@ -1,6 +1,6 @@
 /** Local Anvil rehearsal only. Public default test account; no supplied keys. */
-import { readFileSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isAddress, zeroAddress } from 'viem';
 import type { Address } from 'viem';
@@ -114,6 +114,177 @@ export function deploymentBindings(config: any, predicted: any, deploymentBlock:
     const line = predicted.line;
     return { safe, quotes, baskets, expectedLaunches: quotes.length + baskets.length, params: { portal: addr(predicted.portal?.address), executor: addr(line?.LaneExecutor), router: addr(line?.FeeRouter), creatorRegistry: addr(line?.CreatorRegistry), desk: addr(line?.TakeoverDesk), lineControl: addr(line?.LineControl), quoteRegistry: addr(line?.QuoteRegistry), deploymentBlock, floorRaw: Object.fromEntries(quotes.map(q => [q, '1'])) as Record<string, string> } };
 }
+/** The environment variable `tools/portal9-rehearsal` exports with the manifest's path (contracts run A12). */
+export const CANARY_MANIFEST_ENV = 'PORTAL9_CANARY_MANIFEST';
+/**
+ * Run B12 item 4 (contracts run A12): the canary manifest `tools/portal9-deploy bundle` writes at deploy step 12.2,
+ * `portal9-canary-manifest<variant>.json`, beside the predicted file and named like it (`.anvil` in a rehearsal). It
+ * holds the canary set actually built: a quote skipped with `--skip-unpriced` or a canary dropped later
+ * (`canary-manifest --drop`) is not in it, so the launches to expect are its `canaries`, not the config's admitted
+ * quotes and baskets. The path: an explicit argument, else `PORTAL9_CANARY_MANIFEST` (the rehearsal tool exports it),
+ * else the sibling of the predicted file. A named manifest that is missing refuses; a missing sibling means "none"
+ * (the driver then falls back to the config, `configPopulation`).
+ */
+export function canaryManifestPath(predicted: string, explicit?: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+    const named = explicit ?? env[CANARY_MANIFEST_ENV];
+    if (named !== undefined) {
+        if (!named || !existsSync(named))
+            throw Error(`canary manifest named but missing: ${named}`);
+        return resolve(named);
+    }
+    const m = /^portal9-predicted-addresses((?:\.[a-z0-9]+)?)\.json$/.exec(basename(predicted));
+    if (!m)
+        return undefined;
+    const sibling = join(dirname(resolve(predicted)), `portal9-canary-manifest${m[1]}.json`);
+    return existsSync(sibling) ? sibling : undefined;
+}
+export interface CanaryPopulation {
+    source: 'manifest' | 'config';
+    /** One simple-quote launch per address, and one basket launch per sorted constituent set. */
+    quotes: Address[];
+    baskets: Address[][];
+    /** Manifest only: the basket canary's quote (the basket token) by its constituent key, checked on chain. */
+    basketQuotes?: Record<string, Address>;
+    /** Manifest only: the canaries' tokens (`Portal.predictToken(Safe, salt, …)`, so they name this Portal and Safe). */
+    tokens?: Address[];
+    expectedLaunches: number;
+    canaries: string[];
+    skipped: string[];
+    dropped: string[];
+}
+type Bindings = ReturnType<typeof deploymentBindings>;
+/** No manifest: one launch per quote admitted at deploy and per basket, as the config says. */
+export function configPopulation(bindings: Bindings, config: any): CanaryPopulation {
+    const canaries = [...config.quoteOrder.filter((q: string) => config.quotes[q]?.admitAtDeploy), ...config.baskets.map((b: any, i: number) => typeof b?.symbol === 'string' ? b.symbol : `basket${i}`)];
+    return { source: 'config', quotes: bindings.quotes, baskets: bindings.baskets, expectedLaunches: bindings.expectedLaunches, canaries, skipped: [], dropped: [] };
+}
+const isNonce = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+/**
+ * The manifest's format is `tools/portal9-deploy`'s (`canary_manifest`, `nonce_plan`, `drop_canary`, `load_manifest` on
+ * the contracts branch): `canaries[]` rows `{ name, kind, quote, token, file, safeTxNonce, nonceAfter }` with consecutive
+ * Safe tx nonces from `safeNonceAtBuild`, then `fund`, `claims` and `unpause` continuing the plan; `skipped[]`
+ * `{ name, quote, reason }`; `dropped[]` a canary row plus `reason` and `droppedSafeTxNonce`; `counts` when written by
+ * the tool. The manifest carries no chain id or Safe (checked when a later writer adds `chainId` / `safe`); it is tied
+ * to this deployment by its quotes (each canary's or skipped quote's address must be the config's for that name,
+ * and only a quote admitted here or a basket of this config may appear) and, on chain, by its tokens.
+ */
+export function manifestPopulation(bindings: Bindings, config: any, manifest: any): CanaryPopulation {
+    const fail = (why: string): never => { throw Error(`canary manifest refused: ${why}`); };
+    const maddr = (v: unknown, what: string): Address => {
+        if (typeof v !== 'string' || !isAddress(v) || v.toLowerCase() === zeroAddress)
+            fail(`${what} is not an address`);
+        return (v as string).toLowerCase() as Address;
+    };
+    if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest))
+        fail('not an object');
+    for (const k of ['canaries', 'skipped', 'dropped', 'fund', 'claims', 'unpause', 'safeNonceAtBuild'])
+        if (!Object.hasOwn(manifest, k))
+            fail(`no \`${k}\``);
+    if (!Array.isArray(manifest.canaries) || !Array.isArray(manifest.skipped) || !Array.isArray(manifest.dropped))
+        fail('canaries, skipped and dropped must be lists');
+    if (!isNonce(manifest.safeNonceAtBuild))
+        fail('safeNonceAtBuild is not a Safe nonce');
+    if (manifest.chainId !== undefined && manifest.chainId !== 5042)
+        fail(`chainId ${JSON.stringify(manifest.chainId)} is not the rehearsal chain 5042`);
+    if (manifest.safe !== undefined && maddr(manifest.safe, 'safe') !== bindings.safe)
+        fail(`safe ${manifest.safe} is not the bindings' Safe ${bindings.safe}`);
+    const admitted = new Map<string, Address>();
+    for (const q of config.quoteOrder as string[])
+        if (config.quotes[q]?.admitAtDeploy)
+            admitted.set(q, addr(config.quotes[q].address));
+    const basketParts = new Map<string, Address[]>();
+    (config.baskets as any[]).forEach((b, i) => {
+        if (typeof b?.symbol !== 'string' || !b.symbol || basketParts.has(b.symbol))
+            fail('the config\'s baskets need distinct symbols to be matched by name');
+        basketParts.set(b.symbol, bindings.baskets[i]!);
+    });
+    const seen = new Set<string>();
+    const named = (row: any, list: string) => {
+        if (!row || typeof row.name !== 'string' || !row.name)
+            fail(`a ${list} row has no name`);
+        if (seen.has(row.name))
+            fail(`${row.name} is listed twice`);
+        seen.add(row.name);
+        return row.name as string;
+    };
+    const kindOf = (row: any, n: string): 'quote' | 'basket' => {
+        const q = maddr(row.quote, `${n}'s quote`);
+        if (admitted.has(n)) {
+            if (admitted.get(n) !== q)
+                fail(`${n}'s quote ${row.quote} is not this config's ${admitted.get(n)} (another chain or config?)`);
+            return 'quote';
+        }
+        if (basketParts.has(n))
+            return 'basket';
+        return fail(`${n} is neither a quote admitted at deploy nor a basket of this config`);
+    };
+    const quotes: Address[] = [], baskets: Address[][] = [], tokens: Address[] = [], canaries: string[] = [], basketQuotes: Record<string, Address> = {};
+    let nonce = manifest.safeNonceAtBuild as number;
+    for (const row of manifest.canaries) {
+        const n = named(row, 'canaries'), kind = kindOf(row, n);
+        if (row.kind !== kind)
+            fail(`${n} is a ${kind} here, the manifest says ${JSON.stringify(row.kind)}`);
+        if (typeof row.file !== 'string' || !new RegExp(`^portal9-safe-bundle-canary-${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\.[a-z0-9]+)?\\.json$`).test(row.file))
+            fail(`${n}'s file ${JSON.stringify(row.file)} is not its canary bundle`);
+        if (row.safeTxNonce !== nonce || row.nonceAfter !== nonce + 1)
+            fail(`${n}'s Safe tx nonce ${row.safeTxNonce} -> ${row.nonceAfter} breaks the plan from ${manifest.safeNonceAtBuild}`);
+        nonce++;
+        const token = maddr(row.token, `${n}'s token`);
+        if (tokens.includes(token))
+            fail(`token ${token} twice`);
+        tokens.push(token);
+        canaries.push(n);
+        if (kind === 'quote')
+            quotes.push(admitted.get(n)!);
+        else {
+            const parts = basketParts.get(n)!;
+            baskets.push(parts);
+            basketQuotes[parts.join(':')] = maddr(row.quote, `${n}'s quote`);
+        }
+    }
+    if (!canaries.length)
+        fail('no canary (the tool refuses to drop the last one)');
+    const skipped: string[] = [], dropped: string[] = [];
+    for (const row of manifest.skipped) {
+        const n = named(row, 'skipped');
+        kindOf(row, n);
+        if (typeof row.reason !== 'string' || !row.reason)
+            fail(`${n} skipped without a reason`);
+        skipped.push(n);
+    }
+    for (const row of manifest.dropped) {
+        const n = named(row, 'dropped');
+        kindOf(row, n);
+        maddr(row.token, `${n}'s token`);
+        if (typeof row.reason !== 'string' || !row.reason || !isNonce(row.droppedSafeTxNonce))
+            fail(`${n} dropped without a reason and its droppedSafeTxNonce`);
+        dropped.push(n);
+    }
+    const { fund, claims, unpause } = manifest;
+    if (fund?.safeTxNonce !== nonce || fund?.nonceAfter !== nonce + 1 || claims?.safeTxNonce !== nonce + 1 || claims?.nonceAfter !== nonce + 2 || unpause?.safeTxNonce !== nonce + 2 || unpause?.nonceAfter !== nonce + 3)
+        fail('fund, claims and unpause nonces do not follow the canaries');
+    const counts = manifest.counts;
+    if (counts !== undefined) {
+        if (counts.canaries !== canaries.length || counts.quotes !== quotes.length || counts.baskets !== baskets.length || counts.skipped !== skipped.length || counts.dropped !== dropped.length)
+            fail('counts disagree with the lists');
+        if (counts.admittedQuotesInConfig !== undefined && counts.admittedQuotesInConfig !== admitted.size)
+            fail(`counts.admittedQuotesInConfig ${counts.admittedQuotesInConfig}, but this config admits ${admitted.size} quotes at deploy`);
+    }
+    for (const n of [...admitted.keys(), ...basketParts.keys()])
+        if (!seen.has(n))
+            fail(`${n} is admitted in this config but is neither a canary, skipped nor dropped (a stale manifest?)`);
+    return { source: 'manifest', quotes, baskets, basketQuotes, tokens, expectedLaunches: canaries.length, canaries, skipped, dropped };
+}
+/** On chain, the launched tokens must be exactly the manifest's: `predictToken(Safe, salt, …)` names this Portal and Safe. */
+export function checkManifestTokens(launched: readonly Address[], manifest: readonly Address[]) {
+    const want = new Set(manifest.map(t => t.toLowerCase())), got = new Set(launched.map(t => t.toLowerCase()));
+    for (const t of got)
+        if (!want.has(t))
+            throw Error(`launched token ${t} is not in the canary manifest`);
+    for (const t of want)
+        if (!got.has(t))
+            throw Error(`canary manifest token ${t} was not launched on this deployment (another chain, Safe or Portal?)`);
+}
 /**
  * AF-121 (J11, AF-120): `creatorOfRecord` is the creator of record only: a contract launcher's WALLET launch names any
  * `payout.wallet`, so a launch naming the Safe proves nothing about who launched. `Launched.launcher` (the address key:
@@ -166,6 +337,8 @@ export interface RehearsalOptions {
     database: string;
     output: string;
     passes: number;
+    /** The canary manifest's path; otherwise `PORTAL9_CANARY_MANIFEST`, else the predicted file's sibling, else none. */
+    manifest?: string | undefined;
 }
 /**
  * The rehearsal's one-endpoint pool (exported so the step-3b test drives exactly this construction).
@@ -179,16 +352,21 @@ export function rehearsalPool(local: LocalAnvil) {
 export async function runRehearsal(options: RehearsalOptions) {
     if (!Number.isSafeInteger(options.passes) || options.passes < 1 || options.passes > 300)
         throw Error('passes must be1..300');
-    const paths = [options.config, options.predicted, options.database, options.output].map(p => resolve(p));
+    const manifestPath = canaryManifestPath(options.predicted, options.manifest);
+    const paths = [options.config, options.predicted, options.database, options.output, ...(manifestPath ? [manifestPath] : [])].map(p => resolve(p));
     if (new Set(paths).size !== paths.length)
         throw Error('rehearsal paths must be distinct');
     const local = new LocalAnvil(options.rpc);
     await local.guard();
-    const bindings = deploymentBindings(JSON.parse(readFileSync(options.config, 'utf8')), JSON.parse(readFileSync(options.predicted, 'utf8')), options.deploymentBlock);
+    const config = JSON.parse(readFileSync(options.config, 'utf8'));
+    const bindings = deploymentBindings(config, JSON.parse(readFileSync(options.predicted, 'utf8')), options.deploymentBlock);
+    // Run B12 item 4: the launches to expect are the canary manifest's when one exists (the set actually built at deploy
+    // step 12.2: a skipped or dropped canary is not waited for), the config's admitted quotes and baskets only without one.
+    const population = manifestPath ? manifestPopulation(bindings, config, JSON.parse(readFileSync(manifestPath, 'utf8'))) : configPopulation(bindings, config);
     const store = Store.open(options.database), pool = rehearsalPool(local);
     let lane: Lane | undefined;
     const evidence: unknown[] = [];
-    const report: Record<string, unknown> = { scope: 'local-Anvil-only', liveDeploymentAcceptance: false, keeper: REHEARSAL_KEEPER, creator: bindings.safe, launcher: bindings.safe, expectedLaunches: bindings.expectedLaunches, discoveredLaunches: 0, passesCompleted: 0, actions: evidence, dutiesNotDemonstrated: ['canary-population full fork until run', 'identity recovery/CTO lifecycle', 'hosted restart and seven-day operation'] };
+    const report: Record<string, unknown> = { scope: 'local-Anvil-only', liveDeploymentAcceptance: false, keeper: REHEARSAL_KEEPER, creator: bindings.safe, launcher: bindings.safe, expectedLaunches: population.expectedLaunches, expectedLaunchesFrom: population.source, canaryManifest: manifestPath ?? null, canaries: population.canaries, skippedCanaries: population.skipped, droppedCanaries: population.dropped, discoveredLaunches: 0, passesCompleted: 0, actions: evidence, dutiesNotDemonstrated: ['canary-population full fork until run', 'identity recovery/CTO lifecycle', 'hosted restart and seven-day operation'] };
     try {
         console.log(JSON.stringify({ measurement: 'local rehearsal RPC probe', probes: await pool.start() }));
         const initial = BigInt(await pool.blockNumber());
@@ -202,12 +380,14 @@ export async function runRehearsal(options: RehearsalOptions) {
         const launches = runtime.store.launches();
         const count = await runtime.reader.call<bigint>('Portal', bindings.params.portal, 'launchCount', [], initial);
         report.discoveredLaunches = launches.length;
-        const expected = bindings.expectedLaunches;
-        console.log(JSON.stringify({ measurement: 'P9 local launchCount plus production discovery', block: String(initial), count: String(count), records: launches.length, expected }));
+        const expected = population.expectedLaunches;
+        console.log(JSON.stringify({ measurement: 'P9 local launchCount plus production discovery', block: String(initial), count: String(count), records: launches.length, expected, from: population.source, canaries: population.canaries, skipped: population.skipped, dropped: population.dropped }));
         if (count !== BigInt(expected) || launches.length !== expected)
-            throw Error(`${expected} actual local launches required (one per admitted quote and basket in the config)`);
+            throw Error(`${expected} actual local launches required (${population.source === 'manifest' ? `the canary manifest's canaries: ${population.canaries.join(', ')}` : 'one per admitted quote and basket in the config'})`);
+        if (population.tokens)
+            checkManifestTokens(launches.map(l => l.token), population.tokens);
         checkLaunchedBy(await runtime.reader.launchLogs(BigInt(options.deploymentBlock), initial), launches.map(l => l.token), bindings.safe);
-        const remaining = new Set(bindings.quotes), baskets = new Set(bindings.baskets.map(x => x.join(':')));
+        const remaining = new Set(population.quotes), baskets = new Set(population.baskets.map(x => x.join(':')));
         for (const l of launches) {
             const creator = await runtime.reader.call<Address>('CreatorRegistry', bindings.params.creatorRegistry, 'creatorOfRecord', [l.token], initial);
             if (creator.toLowerCase() !== bindings.safe)
@@ -222,8 +402,11 @@ export async function runRehearsal(options: RehearsalOptions) {
                     Address[],
                     bigint[]
                 ]>('QuoteRegistry', bindings.params.quoteRegistry, 'basketParts', [l.quote], initial);
-                if (!baskets.delete(parts.map(x => x.toLowerCase()).sort().join(':')))
+                const key = parts.map(x => x.toLowerCase()).sort().join(':');
+                if (!baskets.delete(key))
                     throw Error('unexpected/duplicate basket');
+                if (population.basketQuotes && population.basketQuotes[key] !== l.quote.toLowerCase())
+                    throw Error(`basket launch quote ${l.quote} differs from the canary manifest's ${population.basketQuotes[key]}`);
                 bindings.params.floorRaw[l.quote.toLowerCase()] = '1';
             }
             else
@@ -278,8 +461,8 @@ export async function runRehearsal(options: RehearsalOptions) {
     }
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-    const [rpc, config, predicted, deploymentBlock, database, output, passes, ...extra] = process.argv.slice(2);
-    if (!rpc || !config || !predicted || !deploymentBlock || !database || !output || !passes || extra.length)
-        throw Error('usage: node scripts/rehearse-p9.ts RPC CONFIG PREDICTED DEPLOYMENT_BLOCK DATABASE OUTPUT PASSES');
-    await runRehearsal({ rpc, config, predicted, deploymentBlock, database, output, passes: Number(passes) });
+    const [rpc, config, predicted, deploymentBlock, database, output, passes, manifest, ...extra] = process.argv.slice(2);
+    if (!rpc || !config || !predicted || !deploymentBlock || !database || !output || !passes || manifest === '' || extra.length)
+        throw Error('usage: node scripts/rehearse-p9.ts RPC CONFIG PREDICTED DEPLOYMENT_BLOCK DATABASE OUTPUT PASSES [CANARY_MANIFEST]');
+    await runRehearsal({ rpc, config, predicted, deploymentBlock, database, output, passes: Number(passes), manifest });
 }

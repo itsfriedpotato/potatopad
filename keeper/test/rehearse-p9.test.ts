@@ -1,9 +1,9 @@
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, rmSync, copyFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { LocalAnvil, localUrl, deploymentBindings, rehearsalLane, submitAndProve, runRehearsal, checkLaunchedBy, REHEARSAL_KEEPER } from '../scripts/rehearse-p9.ts';
+import { LocalAnvil, localUrl, deploymentBindings, rehearsalLane, submitAndProve, runRehearsal, checkLaunchedBy, REHEARSAL_KEEPER, CANARY_MANIFEST_ENV, canaryManifestPath, configPopulation, manifestPopulation, checkManifestTokens } from '../scripts/rehearse-p9.ts';
 import type { LaunchedArgs } from '../src/modules/p9/read.ts';
 import { Store } from '../src/core/store/index.ts';
 import { RpcPool } from '../src/core/rpc/pool.ts';
@@ -144,11 +144,14 @@ test('driver opens actual production discovery and refuses zero local launches b
         writeFileSync(c, JSON.stringify(config()));
         writeFileSync(p, JSON.stringify(predicted()));
         const before = await anvil.nonce(REHEARSAL_KEEPER);
+        delete process.env[CANARY_MANIFEST_ENV];
         // The refusal names the binding's count (six quotes plus two baskets), not a constant.
         await assert.rejects(runRehearsal({ rpc: anvil.url, config: c, predicted: p, deploymentBlock: '0', database: join(dir, 'keeper.sqlite'), output, passes: 1 }), /8 actual local launches required/);
         const report = JSON.parse(readFileSync(output, 'utf8'));
         assert.equal(report.discoveredLaunches, 0);
         assert.equal(report.expectedLaunches, 8);
+        assert.equal(report.expectedLaunchesFrom, 'config', 'no canary manifest beside a predicted file not named like the tool\'s: the config\'s population');
+        assert.equal(report.canaryManifest, null);
         assert.equal(report.completed, undefined);
         assert.equal(await anvil.nonce(REHEARSAL_KEEPER), before);
     }
@@ -164,4 +167,191 @@ test('AF-121: a canary names the Safe as creator of record AND was launched by i
     assert.throws(() => checkLaunchedBy([log(t1, safe), log(t2, impostor)], [t1, t2], safe), /launched by/);
     assert.throws(() => checkLaunchedBy([log(t1, safe)], [t1, t2], safe), /no Launched log/);
     assert.throws(() => checkLaunchedBy([log(t1, safe), log(t1, safe)], [t1], safe), /two Launched logs/);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Run B12 item 4 (contracts run A12): the canary manifest `tools/portal9-deploy bundle` writes at deploy step 12.2 gives
+// the launches to expect; the config's admitted quotes and baskets only when there is none.
+const BASKETS = ['bUSDC-EURC', 'bUSDC-ARGUS'], ALL = [...QUOTES, ...BASKETS];
+/** A manifest in the tool's shape (`canary_manifest`, `nonce_plan`, `drop_canary` on the contracts branch at 6660bfaf). */
+function manifest(cfg: any, names: string[], opts: { skipped?: string[]; dropped?: string[]; first?: number; variant?: string } = {}): any {
+    const first = opts.first ?? 3, v = opts.variant ?? '', skippedNames = opts.skipped ?? [], droppedNames = opts.dropped ?? [];
+    const quoteOf = (n: string) => cfg.quotes[n]?.address ?? a(0x1000 + cfg.baskets.findIndex((b: any) => b.symbol === n));
+    const row = (n: string, i: number) => ({ name: n, kind: cfg.quotes[n] ? 'quote' : 'basket', quote: quoteOf(n), token: a(0x2000 + i), file: `portal9-safe-bundle-canary-${n}${v}.json`, safeTxNonce: first + i, nonceAfter: first + i + 1 });
+    const canaries = names.map(row), n = first + names.length;
+    const dropped = droppedNames.map((d, i) => ({ ...row(d, 50 + i), reason: `SeedTooExpensive at nonce ${n}`, droppedSafeTxNonce: n }));
+    const skipped = skippedNames.map(q => ({ name: q, quote: quoteOf(q), reason: `priceUsd not ok at block 100 (its pool under its liquidity floor, or a basket constituent is); skipped by --skip-unpriced ${q}` }));
+    return { generatedBy: `tools/portal9-deploy bundle --rpc-url arc --safe-nonce ${first}${skippedNames.map(q => ` --skip-unpriced ${q}`).join('')}`, builtAtBlock: 100, safeNonceAtBuild: first,
+        counts: { canaries: canaries.length, quotes: canaries.filter(c => c.kind === 'quote').length, baskets: canaries.filter(c => c.kind === 'basket').length, skipped: skipped.length, dropped: dropped.length, admittedQuotesInConfig: cfg.quoteOrder.filter((q: string) => cfg.quotes[q].admitAtDeploy).length },
+        canaries, skipped, dropped, fund: { file: `portal9-safe-bundle-canary-fund${v}.json`, safeTxNonce: n, nonceAfter: n + 1 }, claims: { file: `portal9-safe-bundle-canary-claims${v}.json`, safeTxNonce: n + 1, nonceAfter: n + 2 }, unpause: { safeTxNonce: n + 2, nonceAfter: n + 3 },
+        steps: { '12.7 keeper launches cranked': canaries.length }, _names: [...names, ...skippedNames, ...droppedNames].sort() };
+}
+test('B12 item 4: the canary manifest gives the launches to expect: six quotes plus two baskets, WETH not admitted, eight', () => {
+    const cfg = config(), b = deploymentBindings(cfg, predicted(), '100');
+    const pop = manifestPopulation(b, cfg, manifest(cfg, ALL));
+    assert.equal(pop.source, 'manifest');
+    assert.equal(pop.expectedLaunches, 8);
+    assert.deepEqual(pop.canaries, ALL);
+    assert.deepEqual(pop.quotes, QUOTES.map((_q, i) => a(i + 1)), 'the manifest\'s quote canaries, each the config\'s address for that name');
+    assert.deepEqual(pop.baskets, [[a(1), a(2)], [a(1), a(5)]], 'the baskets\' constituent sets, matched by symbol');
+    assert.deepEqual(pop.basketQuotes, { [[a(1), a(2)].join(':')]: a(0x1000), [[a(1), a(5)].join(':')]: a(0x1001) });
+    assert.equal(pop.tokens!.length, 8);
+    assert.deepEqual([pop.skipped, pop.dropped], [[], []]);
+    // The same deployment without a manifest: the config's population, the same eight.
+    const fromConfig = configPopulation(b, cfg);
+    assert.equal(fromConfig.source, 'config');
+    assert.equal(fromConfig.expectedLaunches, 8);
+    assert.deepEqual(fromConfig.canaries, ALL);
+    assert.deepEqual([fromConfig.quotes, fromConfig.baskets], [pop.quotes, pop.baskets]);
+    assert.equal(fromConfig.tokens, undefined);
+});
+test('B12 item 4: a manifest that skipped a quote expects seven, without the skipped canary; a dropped canary likewise', () => {
+    const cfg = config(), b = deploymentBindings(cfg, predicted(), '100');
+    const skipped = manifestPopulation(b, cfg, manifest(cfg, ALL.filter(n => n !== 'XAUM'), { skipped: ['XAUM'] }));
+    assert.equal(skipped.expectedLaunches, 7);
+    assert.deepEqual(skipped.skipped, ['XAUM']);
+    assert.ok(!skipped.quotes.includes(a(4)), 'XAUM\'s launch is not expected: the driver does not wait for it');
+    assert.equal(skipped.quotes.length, 5);
+    assert.equal(skipped.baskets.length, 2);
+    const dropped = manifestPopulation(b, cfg, manifest(cfg, ALL.filter(n => n !== 'bUSDC-ARGUS'), { dropped: ['bUSDC-ARGUS'] }));
+    assert.equal(dropped.expectedLaunches, 7);
+    assert.deepEqual(dropped.dropped, ['bUSDC-ARGUS']);
+    assert.deepEqual(dropped.baskets, [[a(1), a(2)]]);
+    assert.equal(dropped.tokens!.length, 7);
+    // Both at once, the A12 test fixture's shape (one canary left): still a valid manifest.
+    const one = manifestPopulation(b, cfg, manifest(cfg, ['USDC'], { skipped: ['EURC', 'cirBTC', 'XAUM', 'ARGUS', 'GBPA', 'bUSDC-EURC'], dropped: ['bUSDC-ARGUS'] }));
+    assert.equal(one.expectedLaunches, 1);
+});
+test('B12 item 4: the driver reads the manifest beside the predicted file and expects its seven, not the config\'s eight', async () => {
+    const anvil = await Anvil.start(), dir = mkdtempSync(join(tmpdir(), 'gk15-driver-manifest-'));
+    try {
+        await anvil.rpc('anvil_setChainId', [5042]);
+        await anvil.rpc('anvil_setCode', [a(10), '0x00']);
+        await anvil.rpc('anvil_setCode', [a(12), '0x600060005260206000f3']);
+        const cfg = config();
+        const c = join(dir, 'portal9-deploy-config.anvil.json'), p = join(dir, 'portal9-predicted-addresses.anvil.json'), m = join(dir, 'portal9-canary-manifest.anvil.json'), output = join(dir, 'report.json');
+        writeFileSync(c, JSON.stringify(cfg));
+        writeFileSync(p, JSON.stringify(predicted()));
+        writeFileSync(m, JSON.stringify(manifest(cfg, ALL.filter(n => n !== 'XAUM'), { skipped: ['XAUM'], variant: '.anvil' })));
+        delete process.env[CANARY_MANIFEST_ENV];
+        const before = await anvil.nonce(REHEARSAL_KEEPER);
+        await assert.rejects(runRehearsal({ rpc: anvil.url, config: c, predicted: p, deploymentBlock: '0', database: join(dir, 'keeper.sqlite'), output, passes: 1 }), /7 actual local launches required \(the canary manifest's canaries: USDC, EURC, cirBTC, ARGUS, GBPA, bUSDC-EURC, bUSDC-ARGUS\)/);
+        const report = JSON.parse(readFileSync(output, 'utf8'));
+        assert.equal(report.expectedLaunches, 7);
+        assert.equal(report.expectedLaunchesFrom, 'manifest');
+        assert.equal(report.canaryManifest, m);
+        assert.deepEqual(report.skippedCanaries, ['XAUM']);
+        assert.deepEqual(report.droppedCanaries, []);
+        assert.equal(report.discoveredLaunches, 0);
+        assert.equal(await anvil.nonce(REHEARSAL_KEEPER), before);
+        // A mismatched manifest beside the predicted file is refused before anything is read from the chain's contracts.
+        writeFileSync(m, JSON.stringify({ ...manifest(cfg, ALL, { variant: '.anvil' }), chainId: 1 }));
+        await assert.rejects(runRehearsal({ rpc: anvil.url, config: c, predicted: p, deploymentBlock: '0', database: join(dir, 'keeper2.sqlite'), output: join(dir, 'report2.json'), passes: 1 }), /canary manifest refused: chainId 1 is not the rehearsal chain 5042/);
+        // An explicit manifest path wins over the sibling; a named manifest that is missing refuses, it never falls back.
+        const other = join(dir, 'other.json');
+        writeFileSync(other, JSON.stringify(manifest(cfg, ALL.filter(n => n !== 'GBPA'), { skipped: ['GBPA'], variant: '.anvil' })));
+        await assert.rejects(runRehearsal({ rpc: anvil.url, config: c, predicted: p, deploymentBlock: '0', database: join(dir, 'keeper3.sqlite'), output: join(dir, 'report3.json'), passes: 1, manifest: other }), /7 actual local launches required \(the canary manifest's canaries: USDC, EURC, cirBTC, XAUM, ARGUS, bUSDC-EURC, bUSDC-ARGUS\)/);
+        await assert.rejects(runRehearsal({ rpc: anvil.url, config: c, predicted: p, deploymentBlock: '0', database: join(dir, 'keeper4.sqlite'), output: join(dir, 'report4.json'), passes: 1, manifest: join(dir, 'missing.json') }), /canary manifest named but missing/);
+        assert.equal(await anvil.nonce(REHEARSAL_KEEPER), before);
+    }
+    finally {
+        anvil.stop();
+        rmSync(dir, { recursive: true });
+    }
+});
+test('B12 item 4: a seven-quote binding with no manifest still works (the Safe admits WETH later); the manifest path rules', () => {
+    const weth = config();
+    weth.quotes.WETH.admitAtDeploy = true;
+    const b = deploymentBindings(weth, predicted(), '100');
+    const pop = configPopulation(b, weth);
+    assert.equal(pop.source, 'config');
+    assert.equal(pop.expectedLaunches, 9);
+    assert.deepEqual(pop.canaries, [...QUOTES, 'WETH', ...BASKETS]);
+    assert.deepEqual(pop.quotes, [...QUOTES.map((_q, i) => a(i + 1)), WETH]);
+    // A later manifest with WETH among its canaries matches that binding too.
+    assert.equal(manifestPopulation(b, weth, manifest(weth, [...QUOTES, 'WETH', ...BASKETS])).expectedLaunches, 9);
+    // The path: explicit, else PORTAL9_CANARY_MANIFEST, else `portal9-canary-manifest<variant>.json` beside the predicted
+    // file (the tool's naming), else none. A named manifest that is missing refuses.
+    const dir = mkdtempSync(join(tmpdir(), 'gk15-manifest-path-'));
+    try {
+        const p = join(dir, 'portal9-predicted-addresses.anvil.json'), m = join(dir, 'portal9-canary-manifest.anvil.json');
+        writeFileSync(p, '{}');
+        assert.equal(canaryManifestPath(p, undefined, {}), undefined, 'no sibling yet: none');
+        assert.equal(canaryManifestPath(join(dir, 'predicted.json'), undefined, {}), undefined, 'a predicted file not named like the tool\'s: none');
+        writeFileSync(m, '{}');
+        assert.equal(canaryManifestPath(p, undefined, {}), m, 'the .anvil sibling in a rehearsal');
+        assert.equal(canaryManifestPath(join(dir, 'portal9-predicted-addresses.json'), undefined, {}), undefined, 'the production name has no .anvil sibling');
+        assert.equal(canaryManifestPath(join(dir, 'predicted.json'), undefined, { [CANARY_MANIFEST_ENV]: m }), m, 'the rehearsal tool\'s exported path');
+        assert.equal(canaryManifestPath(p, join(dir, 'portal9-canary-manifest.anvil.json'), { [CANARY_MANIFEST_ENV]: join(dir, 'nope.json') }), m, 'an explicit path wins');
+        assert.throws(() => canaryManifestPath(p, undefined, { [CANARY_MANIFEST_ENV]: join(dir, 'nope.json') }), /named but missing/);
+        assert.throws(() => canaryManifestPath(p, join(dir, 'nope.json'), {}), /named but missing/);
+        assert.throws(() => canaryManifestPath(p, undefined, { [CANARY_MANIFEST_ENV]: '' }), /named but missing/);
+    }
+    finally {
+        rmSync(dir, { recursive: true });
+    }
+});
+test('B12 item 4: a manifest of another chain, Safe or config is refused', () => {
+    const cfg = config(), b = deploymentBindings(cfg, predicted(), '100');
+    const refuse = (edit: (m: any) => void, re: RegExp, names: string[] = ALL, opts = {}) => {
+        const m = manifest(cfg, names, opts);
+        edit(m);
+        assert.throws(() => manifestPopulation(b, cfg, m), re);
+    };
+    // The manifest carries no chain id or Safe today (A12's writer); when a writer adds them they are checked.
+    refuse(m => { m.chainId = 1; }, /chainId 1 is not the rehearsal chain 5042/);
+    refuse(m => { m.safe = a(99); }, /safe .* is not the bindings' Safe/);
+    // What ties it to this deployment: every canary's and skipped quote's address is this config's for that name.
+    refuse(m => { m.canaries[0].quote = a(777); }, /USDC's quote .* is not this config's/);
+    refuse(m => { m.skipped[0].quote = a(777); }, /XAUM's quote .* is not this config's/, ALL.filter(n => n !== 'XAUM'), { skipped: ['XAUM'] });
+    refuse(() => { }, /WETH is neither a quote admitted at deploy nor a basket of this config/, [...ALL, 'WETH']);
+    refuse(m => { m.canaries[6].name = 'bUSDC-XAUM'; }, /bUSDC-XAUM is neither/);
+    refuse(m => { m.counts.admittedQuotesInConfig = 7; }, /admittedQuotesInConfig 7, but this config admits 6/);
+    refuse(m => { m.counts.canaries = 9; }, /counts disagree/);
+    // A stale manifest: a quote admitted here that it neither built, skipped nor dropped.
+    refuse(() => { }, /GBPA is admitted in this config but is neither a canary, skipped nor dropped/, ALL.filter(n => n !== 'GBPA'));
+    // The tool's shape, exactly: its required keys, the nonce plan, the kinds, the files, the lists.
+    for (const k of ['canaries', 'skipped', 'dropped', 'fund', 'claims', 'unpause', 'safeNonceAtBuild'])
+        refuse(m => { delete m[k]; }, new RegExp(`no \`${k}\``));
+    refuse(m => { m.canaries[1].safeTxNonce = 9; }, /EURC's Safe tx nonce 9 -> 5 breaks the plan from 3/);
+    refuse(m => { m.fund.safeTxNonce = 12; }, /fund, claims and unpause nonces do not follow/);
+    refuse(m => { m.canaries[0].kind = 'basket'; }, /USDC is a quote here, the manifest says "basket"/);
+    refuse(m => { m.canaries[0].file = 'portal9-safe-bundle-canary-EURC.json'; }, /USDC's file .* is not its canary bundle/);
+    refuse(m => { m.canaries[1].token = m.canaries[0].token; }, /token .* twice/);
+    refuse(m => { m.canaries[0].token = '0x0000000000000000000000000000000000000000'; }, /USDC's token is not an address/);
+    refuse(m => { m.skipped.push({ name: 'USDC', quote: a(1), reason: 'x' }); }, /USDC is listed twice/);
+    refuse(m => { m.skipped[0].reason = ''; }, /XAUM skipped without a reason/, ALL.filter(n => n !== 'XAUM'), { skipped: ['XAUM'] });
+    refuse(m => { delete m.dropped[0].droppedSafeTxNonce; }, /bUSDC-ARGUS dropped without a reason and its droppedSafeTxNonce/, ALL.filter(n => n !== 'bUSDC-ARGUS'), { dropped: ['bUSDC-ARGUS'] });
+    refuse(() => { }, /no canary \(the tool refuses to drop the last one\)/, [], { skipped: ALL });
+    assert.throws(() => manifestPopulation(b, cfg, []), /not an object/);
+    assert.throws(() => manifestPopulation(b, { ...cfg, baskets: cfg.baskets.map((x: any) => ({ ...x, symbol: undefined })) }, manifest(cfg, ALL)), /distinct symbols/);
+    // On chain, the launched tokens must be exactly the manifest's (predictToken(Safe, salt, …) names this Portal and Safe).
+    const tokens = [a(0x2000), a(0x2001)];
+    checkManifestTokens(tokens, tokens);
+    assert.throws(() => checkManifestTokens([a(0x2000), a(0x2002)], tokens), /launched token .* is not in the canary manifest/);
+    assert.throws(() => checkManifestTokens([a(0x2000)], tokens), /canary manifest token .* was not launched on this deployment/);
+});
+test('B12 item 4: A12\'s anvil manifest, as written (fixture copied from the contracts branch at 6660bfaf), is accepted against its config', () => {
+    const real = { USDC: '0x3600000000000000000000000000000000000000', EURC: '0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1', cirBTC: '0x171A4217b86A807A64eB94757Db6849fb4bDbAA0', XAUM: '0x178b01f61CBeA1D2a5581Fe1621Be607835EC349', WETH: '0x128cC466B61f542da60c70e3aA11c10e19B84EDB', ARGUS: '0xeCe5cA8bf9220718E5727754026757512212cb3c', GBPA: '0xbBe6aAB0Ed76e90AeA0d1cd978EC231c8AdCDF8b' };
+    const cfg = { ...config(), quoteOrder: Object.keys(real), quotes: Object.fromEntries(Object.entries(real).map(([q, address]) => [q, { address, admitAtDeploy: q !== 'WETH' }])),
+        baskets: [{ symbol: 'bUSDC-EURC', constituentAddresses: [real.USDC, real.EURC] }, { symbol: 'bUSDC-ARGUS', constituentAddresses: [real.USDC, real.ARGUS] }] };
+    const b = deploymentBindings(cfg, predicted(), '100');
+    const file = join(import.meta.dirname, 'fixtures', 'portal9-canary-manifest.anvil.json');
+    const pop = manifestPopulation(b, cfg, JSON.parse(readFileSync(file, 'utf8')));
+    assert.equal(pop.expectedLaunches, 8);
+    assert.deepEqual(pop.canaries, ['USDC', 'EURC', 'cirBTC', 'XAUM', 'ARGUS', 'GBPA', 'bUSDC-EURC', 'bUSDC-ARGUS']);
+    assert.deepEqual(pop.quotes, ['USDC', 'EURC', 'cirBTC', 'XAUM', 'ARGUS', 'GBPA'].map(q => real[q as keyof typeof real].toLowerCase()));
+    assert.equal(pop.tokens![0], '0x703591fe3e70e8c84888bd916781137cb9d0ac11');
+    assert.equal(pop.basketQuotes![[real.USDC, real.EURC].map(x => x.toLowerCase()).sort().join(':')], '0x8c15bb08a06983db413745cb215d80ff4e5ede31');
+    assert.deepEqual([pop.skipped, pop.dropped], [[], []]);
+    // Named like the tool names it, the rehearsal's `.anvil` manifest is found beside the `.anvil` predicted file.
+    const dir = mkdtempSync(join(tmpdir(), 'gk15-a12-manifest-'));
+    try {
+        copyFileSync(file, join(dir, 'portal9-canary-manifest.anvil.json'));
+        writeFileSync(join(dir, 'portal9-predicted-addresses.anvil.json'), '{}');
+        assert.equal(canaryManifestPath(join(dir, 'portal9-predicted-addresses.anvil.json'), undefined, {}), join(dir, 'portal9-canary-manifest.anvil.json'));
+    }
+    finally {
+        rmSync(dir, { recursive: true });
+    }
 });
