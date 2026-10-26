@@ -64,8 +64,11 @@ test('AF-86 (AF-25): on a single-wallet host, ticks while the lane settles our o
     const lane = (pending: { module: string; kind: string }[], extra: { halted?: string; eligible?: boolean } = {}) =>
         [{ wallet: CRANK, halted: extra.halted, eligible: extra.eligible ?? true, pending }];
     // What the crank's P8 job records: a plan when the lane is idle, else a busy tick (a stall unless the lane is settling).
-    const plan = (at: number) => recordP8Pass(store, { live: true, launches: 2, planned: true, crankWallets: [CRANK] }, at);
-    const busy = (at: number, lanes: ReturnType<typeof lane>) => recordP8Pass(store, { live: true, launches: 2, planned: false,
+    // Run B13 item 1: the record is set-based; plans alternate the two known launches.
+    const A = '0x' + 'a'.repeat(40), B = '0x' + 'b'.repeat(40), known = [A, B];
+    let planIndex = 0;
+    const plan = (at: number) => recordP8Pass(store, { live: true, known, planned: planIndex++ % 2 === 0 ? A : B, crankWallets: [CRANK] }, at);
+    const busy = (at: number, lanes: ReturnType<typeof lane>) => recordP8Pass(store, { live: true, known, planned: false,
         ...(p8LanesSettling(store, 5042, lanes) ? {} : { stall: 'no-idle-lane' as const }), crankWallets: [CRANK] }, at);
     try {
         // Launch A planned and sent; the lane is busy until the receipt; launch B planned and sent; busy again.
@@ -102,7 +105,7 @@ test('AF-86 (AF-25): on a single-wallet host, ticks while the lane settles our o
         resolveAlert(store, `module-gated:5042:${CRANK}:7`, at);
         assert.equal(p8LanesSettling(store, 5042, lane(p8Send)), true);
         // An underfunded refusal still restarts the pass.
-        recordP8Pass(store, { live: true, launches: 2, planned: true, stall: 'underfunded', crankWallets: [CRANK] }, at);
+        recordP8Pass(store, { live: true, known, planned: A, stall: 'underfunded', crankWallets: [CRANK] }, at);
         assert.equal(p8CutoverReadiness(store, at).p8!.streak, 0);
     } finally { store.close(); }
 });

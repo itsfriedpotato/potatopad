@@ -65,8 +65,11 @@ test('AF-86 (AF-26b): gk4-fork gives anvil one bare official endpoint and refuse
 
 test('AF-86 (AF-25): a stalled tick restarts the pass, a stale plan or a crank wallet that cannot send blocks "stoppable"', () => {
     const store = Store.open(':memory:'), t = 5_000_000, CRANK = '0x' + 'C'.repeat(40), HOLDER = '0x' + 'd'.repeat(40);
+    // Run B13 item 1: the record is set-based; a planning tick names its launch (alternating the two known ones).
+    const A = '0x' + 'a'.repeat(40), B = '0x' + 'b'.repeat(40), known = [A, B];
+    let planIndex = 0;
     const live = (at: number, extra: Partial<Parameters<typeof recordP8Pass>[1]> = {}) =>
-        recordP8Pass(store, { live: true, launches: 2, planned: true, crankWallets: [CRANK], ...extra }, at);
+        recordP8Pass(store, { live: true, known, planned: planIndex++ % 2 === 0 ? A : B, crankWallets: [CRANK], ...extra }, at);
     try {
         live(t); live(t + 1);
         assert.equal(p8CutoverReadiness(store, t + 1).oldKeeperStoppable, true);
@@ -86,7 +89,7 @@ test('AF-86 (AF-25): a stalled tick restarts the pass, a stale plan or a crank w
         assert.equal(p8CutoverReadiness(store, t + 7).oldKeeperStoppable, true);
         // Fresh ticks but no plan for longer than P8_PASS_STALE_MS (every tick since found no idle lane, say).
         const late = t + 7 + P8_PASS_STALE_MS + 1;
-        recordP8Pass(store, { live: true, launches: 2, planned: false, crankWallets: [CRANK] }, late);
+        recordP8Pass(store, { live: true, known, planned: false, crankWallets: [CRANK] }, late);
         r = p8CutoverReadiness(store, late);
         assert.equal(r.oldKeeperStoppable, false);
         assert.match(r.reasons.join(' '), /last Portal 8 launch was planned 120 s ago: no P8 transaction can go out/);

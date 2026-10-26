@@ -131,24 +131,30 @@ test('AF-24: a monitor-only crank (KEEPER_SEND=0, modules MONITOR) refuses to st
 
 test('AF-25: the old keeper is stoppable only after the P8 failover crank is live for a full pass, not module-gated, and fresh', () => {
     const store = Store.open(':memory:'), t = 1_000_000;
+    // Run B13 item 1: the pass is set-based; every tick names the known launches and the one planned.
+    const A = '0x' + 'a'.repeat(40), B = '0x' + 'b'.repeat(40), C = '0x' + 'c'.repeat(40), known = [A, B, C];
     try {
         assert.equal(p8CutoverReadiness(store, t).oldKeeperStoppable, false, 'nothing recorded: the GK never ran P8');
-        recordP8Pass(store, { live: false, reason: 'the P8 live gate is closed', launches: 3, planned: false }, t);
+        recordP8Pass(store, { live: false, reason: 'the P8 live gate is closed', known, planned: false }, t);
         assert.match(p8CutoverReadiness(store, t).reasons.join(' '), /not live: the P8 live gate is closed/);
         // Three known launches, planned one per tick with the gate open.
-        recordP8Pass(store, { live: true, launches: 3, planned: true }, t + 1);
-        recordP8Pass(store, { live: true, launches: 3, planned: false, stall: 'no-idle-lane' }, t + 2); // AF-86 (run B4): resets
-        recordP8Pass(store, { live: true, launches: 3, planned: true }, t + 3);
-        recordP8Pass(store, { live: true, launches: 3, planned: true }, t + 3);
-        assert.match(p8CutoverReadiness(store, t + 3).reasons.join(' '), /2 of 3/);
+        recordP8Pass(store, { live: true, known, planned: A }, t + 1);
+        recordP8Pass(store, { live: true, known, planned: false, stall: 'no-idle-lane' }, t + 2); // AF-86 (run B4): resets
+        recordP8Pass(store, { live: true, known, planned: B }, t + 3);
+        recordP8Pass(store, { live: true, known, planned: B }, t + 3);
+        // B13: the same launch twice is one launch planned, not two (the old count said "2 of 3").
+        assert.match(p8CutoverReadiness(store, t + 3).reasons.join(' '), /1 of 3 .*not yet planned: 0xaaaa/);
         // A closed tick part-way restarts the pass.
-        recordP8Pass(store, { live: false, reason: 'send.json modules.p8 is false', launches: 3, planned: false }, t + 4);
-        for (let i = 0; i < 2; i++) recordP8Pass(store, { live: true, launches: 3, planned: true }, t + 5 + i);
+        recordP8Pass(store, { live: false, reason: 'send.json modules.p8 is false', known, planned: false }, t + 4);
+        recordP8Pass(store, { live: true, known, planned: A }, t + 5);
+        recordP8Pass(store, { live: true, known, planned: B }, t + 6);
         assert.equal(p8CutoverReadiness(store, t + 6).oldKeeperStoppable, false, 'the reset counts');
-        recordP8Pass(store, { live: true, launches: 3, planned: true }, t + 7);
+        assert.deepEqual(p8CutoverReadiness(store, t + 6).missing, [C]);
+        recordP8Pass(store, { live: true, known, planned: C }, t + 7);
         const ready = p8CutoverReadiness(store, t + 7);
         assert.equal(ready.oldKeeperStoppable, true, ready.reasons.join('; '));
         assert.equal(ready.p8!.liveSince, t + 5);
+        assert.deepEqual(ready.missing, []);
         // A P8 nonce waiting behind a closed gate (RA-K-1's module-gated) is not live; another module's is irrelevant.
         raiseAlert(store, nullLogger, 'module-gated:5042:0xw:7', 'warn', { module: 'p6p7' }, t + 7);
         assert.equal(p8CutoverReadiness(store, t + 7).oldKeeperStoppable, true);
@@ -159,7 +165,7 @@ test('AF-25: the old keeper is stoppable only after the P8 failover crank is liv
         // A record the crank stopped writing is not evidence.
         assert.match(p8CutoverReadiness(store, t + 7 + P8_PASS_STALE_MS + 1).reasons.join(' '), /not running/);
         // No known launch is not a pass.
-        recordP8Pass(store, { live: true, launches: 0, planned: false }, t + 8);
+        recordP8Pass(store, { live: true, known: [], planned: false }, t + 8);
         assert.match(p8CutoverReadiness(store, t + 8).reasons.join(' '), /no Portal 8 launch/);
     } finally { store.close(); }
 });
@@ -168,14 +174,15 @@ test('AF-25: cutover-compare preflight reads the store read-only and exits 0 onl
     const d = dir('pre'), path = join(d, 'keeper.sqlite'), t = 2_000_000;
     try {
         const store = Store.open(path);
-        recordP8Pass(store, { live: true, launches: 1, planned: false }, t);
+        const A = '0x' + 'a'.repeat(40);
+        recordP8Pass(store, { live: true, known: [A], planned: false }, t);
         store.close();
         const env = { KEEPER_DB_PATH: path };
         const no = await cutoverCompare(['preflight'], env, { chain: undefined as never, now: t + 1 });
         assert.equal(no.code, 2);
         assert.equal((no.report as { oldKeeperStoppable: boolean }).oldKeeperStoppable, false);
         const again = Store.open(path);
-        recordP8Pass(again, { live: true, launches: 1, planned: true }, t + 2);
+        recordP8Pass(again, { live: true, known: [A], planned: A }, t + 2);
         again.close();
         const yes = await cutoverCompare(['preflight'], env, { chain: undefined as never, now: t + 3 });
         assert.equal(yes.code, 0);

@@ -147,22 +147,23 @@ test('B8 item 4 (B6 #5): cast wallet new (Foundry 1.7.1) writes no address, so a
 test('B8 item 5 (B5 #3): a P8 send settling past 120 s still blocks the preflight, named as settling, not "no P8 transaction can go out"', () => {
     const store = Store.open(':memory:'), t = 9_000_000, CRANK = '0x' + 'c'.repeat(40);
     try {
-        recordP8Pass(store, { live: true, launches: 1, planned: true, crankWallets: [CRANK] }, t);
+        const A = '0x' + 'a'.repeat(40);
+        recordP8Pass(store, { live: true, known: [A], planned: A, crankWallets: [CRANK] }, t);
         // Every crank lane settling our own P8 send (what the crank records when p8LanesSettling holds), past 120 s.
         const at = t + P8_PASS_STALE_MS + 30_000;
-        assert.equal(recordP8Pass(store, { live: true, launches: 1, planned: false, settling: true, crankWallets: [CRANK] }, at).settling, true);
+        assert.equal(recordP8Pass(store, { live: true, known: [A], planned: false, settling: true, crankWallets: [CRANK] }, at).settling, true);
         let r = p8CutoverReadiness(store, at);
         assert.equal(r.oldKeeperStoppable, false);
         assert.equal(r.p8!.lastPlannedAt, t);
         assert.match(r.reasons.join(' '), /planned 150 s ago and every crank lane is still settling its P8 send/);
         assert.doesNotMatch(r.reasons.join(' '), /no P8 transaction can go out/);
         // A tick that is neither (a stall) keeps the old wording.
-        recordP8Pass(store, { live: true, launches: 1, planned: false, stall: 'no-idle-lane', crankWallets: [CRANK] }, at + 1);
+        recordP8Pass(store, { live: true, known: [A], planned: false, stall: 'no-idle-lane', crankWallets: [CRANK] }, at + 1);
         r = p8CutoverReadiness(store, at + 1);
         assert.equal(r.p8!.settling, false);
         assert.match(r.reasons.join(' '), /no P8 transaction can go out/);
         // A tick that plans clears it.
-        recordP8Pass(store, { live: true, launches: 1, planned: true, crankWallets: [CRANK] }, at + 2);
+        recordP8Pass(store, { live: true, known: [A], planned: A, crankWallets: [CRANK] }, at + 2);
         assert.equal(p8CutoverReadiness(store, at + 2).oldKeeperStoppable, true);
     } finally { store.close(); }
 });
