@@ -9,6 +9,28 @@
   `src/` differs from the tag** (AF-100…AF-103: the Portal, the TakeoverDesk, the Zap; AF-120: the Portal and the
   factories' parameter names; AF-121 / AF-122: the `Launched` event, LaunchMath, and the types' comments); ~~a new tag
   is run A6's~~ **the new audit tag is `portal9-audit-2026-10-19`** (run A6, below).
+- **Updated 2026-10-26 (session (am-11), run A14): the preflight after bundle 1, the stale hand-off lines, the hand-off
+  tag `portal9-audit-2026-10-26`.** Run A14 fixed `preflight.py` for runbook §3.2's freshness extension after bundle 1
+  (`--safe-nonce N`, accepted above 0 only with an extension approval; AF-202), corrected the stale lines a hand-off
+  review found (AF-203…AF-206: among them the v4 backfill starts at the `MONITOR` step after stage B, AF-205, and the
+  band-0 quotes' guard venue is M's decision, AF-204), re-ran every check and the rehearsal with the extension end to
+  end (AF-207) and made the tag (AF-208).
+  - **Contracts, tooling, docs:** `portal9/audit-final-1`, the commit tagged **`portal9-audit-2026-10-26`** (annotated,
+    local, not pushed): this branch's tip after run A14's records commit (`git rev-parse portal9-audit-2026-10-26^{}`).
+    `contracts-portal9/src` is identical to `portal9-audit-2026-10-19` (`3fe7f7b7`) and `script/` to
+    `portal9-audit-2026-10-25`'s; **`tools/deploy-config` changed again (AF-202) and `tools/portal9-broadcast` in text**,
+    so **the tag's audit scope includes them** (AF-48, AF-208).
+  - **Keeper:** `portal9/audit-final-1-keeper` at **`14a9c77d`** (unchanged). **Its first v4 pool backfill starts when
+    Portal 9 goes to `MONITOR` right after stage B** (it runs inside the Portal 9 monitor, which `handoff-check
+    --pre-deploy` refuses): about 324 passes / about 2.7 h at a 10,000-block `eth_getLogs` range, before 12.7; about
+    3,230 / about 27 h at the default, the route alerts incomplete until `/status` `v4Pools[].caughtUp` (AF-205, AF-197).
+  - **Site spec:** `portal9/audit-final-1-site` at **`f7618e8d`** (unchanged).
+  - **Spec:** `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.32_2026-10-19.md`. **Changelog:** `docs/portal9/audit/AUDIT_CHANGELOG.md`
+    (entry (am-11)).
+  - **Superseded:** `portal9-audit-2026-10-25` (local), `portal9-audit-2026-10-21` (`67caa621`, on `origin`),
+    `portal9-audit-2026-10-19` (`3fe7f7b7`, on `origin`), `portal9-audit-2026-10-14` (`e1fac943`): none moved.
+  - **Still WAITING or INPUT:** unchanged (AF-01, AF-28, AF-46, AF-47, AF-48, AF-96, AF-123, AF-130); the OPEN rows and
+    their owners are in §4.18 (29 rows; new: AF-204 (M), AF-206 (keeper)).
 - **Updated 2026-10-25 (session (am-10), run A13): keeper runs B11 and B12 reconciled, the hand-off tag
   `portal9-audit-2026-10-25`.** Run A13 reconciled keeper runs B11 and B12 (`docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md`
   §4.17: AF-184…AF-192 DONE; the keeper residuals AF-193…AF-197 OPEN for M), gave the canary manifest its `chainId` and

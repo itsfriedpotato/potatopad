@@ -377,6 +377,49 @@ the map records no fix commit for most rows (question 6); the commits given are 
 
 ## Entries
 
+### 2026-10-26 (am-11) — the P9 audit final changes, run A14: the preflight after bundle 1, the stale hand-off lines, the hand-off tag `portal9-audit-2026-10-26` (AF-202…AF-208)
+
+Source: M's run-A14 brief (2026-10-26; a hand-off review's findings); rows AF-202…AF-208 (§4.18) of
+[`P9_AUDIT_FINAL_CHANGES.md`](P9_AUDIT_FINAL_CHANGES.md). Branch `portal9/audit-final-1`, from `95c04a77` (run A13,
+`portal9-audit-2026-10-25`); not pushed; **the hand-off tag `portal9-audit-2026-10-26` made on its tip (annotated, local,
+not pushed)**; no earlier tag moved. **`contracts-portal9/src` and `script/` unchanged** (`git diff 3fe7f7b7 HEAD --
+contracts-portal9/src` empty; the 18 predicted addresses byte-identical); **`tools/deploy-config` changed** (the preflight,
+item 1) and `tools/portal9-broadcast` in text only (item 2d), so the tag's audit scope is its tree. RPC: `ARC_RPC_URL` the
+official host (from `rpc.py`'s `OFFICIAL_ENDPOINTS`, never typed) on anvil's argv and through `--rpc-url arc`. The keeper
+(`14a9c77d`) and site (`f7618e8d`) worktrees read with `git -C` only; the rehearsal and the keeper checks used a clean
+temporary worktree of the keeper, removed after. Commits: `327dd934` (1), `0174e008` (2), `8fb56356` (3), and this
+records commit (4, with the tag after it).
+- **The preflight after bundle 1 (AF-202; the defect):** runbook §3.2's extension (`extend`, `approve --extension`, the
+  preflight) could never pass: `preflight.py` refused any `nonce()` but 0 with no extension exemption, and the AF-110
+  tests checked only the freshness refusal. `--safe-nonce N` (default 0; the meaning of `portal9-deploy check
+  --safe-nonce`): above 0 accepted only when the approval beside the config is an extension approval
+  (`expected_safe_nonce`), the live `nonce()` then equal to N exactly; a normal approval, no approval, a rehearsal
+  config, an unreadable approval or a negative N keeps expecting 0 and is refused by name; every other check unchanged.
+  5 tests (`A14PreflightSafeNonce`), 7 mutants (`deploytools-a14.json`) plus F17 re-pointed, 8 / 8 KILLED; runbook §2,
+  §3.2, the deploy-scripts report, the tooling README. Rehearsed end to end on the fork at `nonce()` 14 (runbook §9 (A14)).
+- **The stale lines (AF-203):** the runbook header and row 16 (the new tag; the hash by `git rev-parse <tag>^{}`), the
+  line cites (`tools/portal9-deploy:330-331`, `:307-309`), §6.4 / §6.5's alert lines (B11 `3eb75d53` / `9aeb6415`, B12
+  `0ec0f851`), the 12.5 gate list and the broadcast's usage text (the manifest's `fund.nonceAfter`, 12), step 6's gas
+  (2,338,555 for 29 calls), §5 item 4 (`claims.nonceAfter` from the manifest), row 17 (~$3,360 for eight), the
+  deploy-scripts report §5.3's step bodies (eight canaries, manifest-driven nonces), and the sweep's six current lines;
+  the rest of the sweep's hits are dated records.
+- **The band-0 quotes (AF-204; OPEN, M):** XAUM, ARGUS and GBPA (WETH once admitted) each price from one pool with
+  `maxDeviationBps` 0; EURC has two pools since run A12. No repo file names a `twapGuard` venue for XAUM, GBPA or WETH;
+  the committed files hold no second TWAP pool for them and 16 / 3 / 20 hookless v4 QUOTE/USDC candidates without
+  committed depth. M decides; none added. AF-194, §4.8 row 8, Q-17 corrected.
+- **The v4 backfill's timing (AF-205):** it cannot run in the `SEND=0` shadow before deploy day (the monitor runs it;
+  monitors need `p9.yaml` not `OFF`; `handoff-check --pre-deploy` refuses that); it starts at the `MONITOR` step after
+  stage B: ~324 passes / ~2.7 h at a 10,000-block range before 12.7, ~3,230 / ~27 h at the default with the route
+  alerts incomplete until `caughtUp`; `KEEPER_RPC_CAPS` can only lower the range. Five places corrected; AF-197 carries it.
+- **C3 (AF-206; OPEN, keeper):** no contracts-branch line still calls the shadow length open (DR-OPS-20 item 1 has M's
+  72 h ruling); keeper `HANDOFF.md` §D row C3 and `docs/CUTOVER_RUNBOOK.md` §A.1 still do, report-only for a keeper run.
+- **Checks and the rehearsal (AF-207):** §6 "Run A14's checks" (build ok, `make test` 693 / 693, `make ci` passes,
+  test-fork 199 / 199, pytests 367 / 64 / 6 / 18 / 12, audit-index 874 / 0, mutate-check 461, pymutate 272, the keeper
+  776 / 775 / 1 skipped, the site selectors 79 / 0); the rehearsal's third attempt passed every step (the first two hit
+  the official host's `-32603` at the fork's first account fetch); only the log committed.
+- **The tag (AF-208):** `portal9-audit-2026-10-26` on this branch's tip after this records commit, local, not pushed;
+  the hand-off documents name it. `portal9-audit-2026-10-25` is not moved.
+
 ### 2026-10-25 (am-10) — the P9 audit final changes, run A13: keeper runs B11 and B12 reconciled, the manifest's chain and Safe, the hand-off tag `portal9-audit-2026-10-25` (AF-184…AF-201)
 
 Source: M's run-A13 brief (2026-10-25); keeper `HANDOFF.md` "Run B11 (2026-10-25)" and "Run B12 (2026-10-25)" at

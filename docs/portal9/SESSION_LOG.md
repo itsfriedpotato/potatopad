@@ -2088,3 +2088,109 @@ _Copied verbatim by run A2 (2026-10-17) from the keeper branch's history: `git s
      is HANDOFF's #7 (its #6 is the spot-priced fresh candidate). §4.17's AF-196 names both.
   5. `verify_batch.py`'s and the eventscan's manifest loaders read `skipped` / `dropped` only and do not check `chainId` /
      `safe` (the batch's own chain and Safe are verified against the config there); `tools/portal9-deploy`'s loader does.
+
+
+## 2026-10-26 (am-11) — P9 audit final, run A14: the preflight after bundle 1, the stale hand-off lines, the hand-off tag `portal9-audit-2026-10-26` (AF-202…AF-208)
+
+- **Branch:** `portal9/audit-final-1`, from `95c04a77` (run A13, `portal9-audit-2026-10-25`); `git status` clean at the
+  start; not pushed; **the annotated tag `portal9-audit-2026-10-26` made on the tip after the records commit, local, not
+  pushed**; no earlier tag moved (`-10-14`, `-10-19`, `-10-21`, `-10-25` as they were). Untouched: the root `SESSION_LOG.md`,
+  `contracts-portal9/src/` (`git diff 3fe7f7b7 HEAD -- contracts-portal9/src` empty; the 18 predicted addresses
+  byte-identical), `contracts-portal9/script/`, `~/argus/p9-af-keeper` (read with `git -C`; the rehearsal and the keeper
+  checks used a clean temporary worktree of `14a9c77d` in the session scratch directory, `git worktree add`, `npm ci` 17
+  packages under Node 24.21.0 from Homebrew's `node@24`, removed at the end) and `~/argus/p9-af-site` (read only; tip
+  `f7618e8d`, its `recompute-selectors-c6.py` run against this build's `out/`). **Changed audited paths:**
+  `tools/deploy-config` (item 1) and `tools/portal9-broadcast` (text only, item 2d). RPC: `ARC_RPC_URL` was not set in
+  this session's environment; the official host was taken from `tools/deploy-config/rpc.py`'s `OFFICIAL_ENDPOINTS`
+  (`export ARC_RPC_URL=$(python3 -c '… print(rpc.OFFICIAL_ENDPOINTS[0])')`, never typed) and used on anvil's argv and
+  through `--rpc-url arc`; `ARC_RPC_URL_2` unavailable (the paid node), so no `--rpc-url-2` run; never printed.
+- **Brief:** M's run-A14 brief (2026-10-26): one tooling defect and the stale lines a hand-off review found, the checks,
+  a new hand-off tag (four items).
+- **Commits:** `327dd934` (item 1, the preflight after bundle 1), `0174e008` (item 2, the stale lines), `8fb56356` (item 3,
+  the rehearsal and the extension end to end), and the records commit (item 4's documents; the tag after it).
+- **Item 1 (AF-202):** `tools/deploy-config/preflight.py` `--safe-nonce N` (default 0): `expected_safe_nonce(n, approval)`
+  accepts N above 0 only when the approval record beside the config is an extension approval (`approve --extension`
+  wrote `extension`), else 0 with a refusal by name (a normal approval, no approval, a rehearsal config, an unreadable
+  file, a negative N); `live_problems(..., safe_nonce)` requires `nonce() == N` exactly (the mismatch names the resume);
+  `main` passes the gated value. Tests `test_remeasure.py` `A14PreflightSafeNonce` (5); deploy-config 367 / 367. Mutants
+  `deploytools-a14.json` (7) + F17 re-pointed: 8 / 8 KILLED (each run of the 367-test suite about 62 s). Runbook §2, §3.2
+  (the block reads N with `cast call … nonce()`), the deploy-scripts report §5.3 step 1, `tools/deploy-config/README.md`.
+- **Item 2 (AF-203…AF-206):** (a)–(h) as the brief lists them, each struck through and dated; (i) AF-194 corrected (XAUM,
+  ARGUS and GBPA are band 0 at deploy), §4.8 row 8 and Q-17 corrected, the second venues reported from the committed
+  files (no second TWAP pool for XAUM, GBPA or WETH; run A12's enumeration found every non-route candidate not
+  eligible; hookless v4 QUOTE/USDC pools in `portal9-v4-pools.json`: XAUM 16, GBPA 3, WETH 20, ARGUS 132; no depth
+  committed) and left as M's decision (AF-204, OPEN); (j) the v4 backfill's timing corrected in `POTATO_HANDOFF.md`,
+  `PORTAL9_SCOPE_AND_HANDOFF.md`, AF-189, AF-197, AF-201 (keeper `monitor-runner.ts:36`, `crank.ts:89-95`,
+  `handoff-check.ts:216-219` read at `14a9c77d`: the backfill starts at the `MONITOR` step after stage B; AF-205); (k) C3:
+  no contracts-branch document still calls it open; keeper `HANDOFF.md` §D row C3 and `docs/CUTOVER_RUNBOOK.md` §A.1
+  do, report-only (AF-206). **The sweep** (seven quotes, nine canaries, WETH at deploy, EURC on one pool, nonces 3–11 /
+  12 / 13 / 14, `67caa621` / `portal9-audit-2026-10-21` as current, outside struck text): fixed `AUDIT_PACKAGE_DRAFT.md:210`,
+  `DECISIONS_TREE.md:397`, `DECISIONS_REGISTER.md:186` and the DR-OPS-10 heading, `REQUIREMENTS.md` R-QR-4's ruling note,
+  `PORTAL9_DEPLOY_SCRIPTS_REPORT.md:18`, the runbook header's AF-12 line. **Left as they are, with the reason:** runbook §9's
+  (A12), (A6b), (A6), (final), (ai), (ah), (ag), (V5), (j), (g) tables and §6.3's dated A7 note (dated rehearsal records);
+  the report's dated AF-12 note (:213) and run-A5 note (:608) and its `MAP`/history lines; `PORTAL9_SCOPE_AND_HANDOFF.md`'s
+  (final) rehearsal table (:1070–1086) and its superseded-tag lines; `V5.md:142`, `TOOLING_D1.md:14, :75`,
+  `PORTAL9_P1A_REPORT.md`, `PORTAL9_P1A_FIXES.md`, `PORTAL9_DEPLOY_CONFIG_PROPOSAL.md` (phase reports of their day);
+  `DECISIONS_REGISTER.md:1538` (a dated 2026-10-16 note) and DR-OPS-10's body (marked history); `P9_AUDIT_FINAL_CHANGES.md`
+  §3.1's I2 ruling row, AF-71, AF-138 and §6's run-A5 rehearsal row (dated records); `POTATO_HANDOFF.md:121` (already
+  annotated by run A12); the `IA_*` and mutation reports' "9/9" (unrelated counts).
+- **Item 3 (AF-207):** `forge build --force -D warnings` 342 files ok, 1,468.5 s solc (1,471 s wall), max resident 9.09 GB,
+  peak footprint 4.11 GB; `make test` 71 suites, 693 / 693 (269 s); `make ci` (`ARC_RPC_URL` set) passes, 401 s (6 min 41 s:
+  session-log, build with no warnings, sizes unchanged (Portal 21,254, PartsFactory 22,930, LaunchMath 13,070), test
+  693 / 693 in 257 s, reqs-strict, audit-index 869 rows / 0 misses at `0174e008`, pytests 467); `make test-fork` 26 suites,
+  199 / 199 in the first pass (169 s; one suite 127 s on the official host); `make pytests` deploy-config 367 (362 + 5),
+  eventscan 64, crank replay 6, check-reqs 18, mutate 12; `tools/check-reqs --strict` PASS (119 / 119; 32 / 32); `make
+  audit-index` 0 misses (874 rows, §36's 5; checked on the records commit); `make mutate-check` 40 lists, 461 mutants;
+  `pymutate --check` 12 lists, 272 mutants, all valid; `make session-log` ok (the frozen blob `90ece721`); the keeper,
+  read-only in the `14a9c77d` worktree (Node 24.21.0): `npm run typecheck` clean, `npm test` 776 tests, 775 pass, 0 fail,
+  1 skipped (90.0 s), the worktree clean after; the site selector check 79 checked, 0 not matching; `git diff 3fe7f7b7
+  HEAD -- contracts-portal9/src` empty; `script/` unchanged since `portal9-audit-2026-10-25`.
+  **The rehearsal** (runbook §9 (A14)): three attempts on fresh anvil 1.7.1 forks at 23,926,200 (`127.0.0.1:8571`, Node
+  24.21.0, the keeper worktree at `14a9c77d`): attempts 1 and 2 (`--compute-units-per-second 100`) stopped at step `usdc`
+  on the official host's `-32603 internal error` at the fork's first account fetch (the host refuses bursts: probed by
+  hand, five spaced `eth_getTransactionCount` answers, then five refusals in a burst); attempt 3 at
+  `--compute-units-per-second 25` (11:49–11:53 UTC, 3 min 51 s) passed every step: stage A 17 tx 38,232,544 gas, stage B
+  9 tx 5,386,836, bundle 1 2,338,555, bundle 2 2,966,090, `check` 256 / 0, the manifest 8 canaries (6 + 2, 0 skipped) with
+  chain 5042 and Safe `0xa9bf…95c5`, **byte-identical to the committed one**, eight canary Safe transactions at nonces
+  3–10 (11.21–11.84 M gas), the fund at 11 (327,237), 240 trades all status 1, `PORTAL9_CANARY_CONVERGED 8/8` after 100
+  blocks, the keeper's driver `expectedLaunchesFrom` `manifest`, 8 = 8, 30 passes, 0 refusals, 71 sends all proved, the
+  claims at 12 (844,020; the Safe's USDC 1,169,633,256 unchanged), eight dry runs ok, the unpause at 13 (60,544),
+  `nonce()` 14. **The extension end to end** on the same fork at `nonce()` 14, in a temp copy of the `.anvil` config:
+  `freshness` 810 blocks old; `extend` 23,926,200 → 23,927,010, one line; `approve --by M --extension` on a copy without
+  `_standIns` (`--baseline` the copy before): 25 pinned values exact, `extension.measuredAtBlock` 23,927,010; `remeasure
+  check` PASSED; `preflight.py --safe-nonce 14` offline: the option accepted (15 refusals, all the rehearsal config's
+  stand-ins and "no --rpc-url"); with a normal approval: `--safe-nonce 14 above 0 is accepted only after bundle 1 … not an
+  extension approval`; `--rpc-url` on the loopback: refused before any request (RA-T-3); the live Safe checks run in
+  process against the fork (the official-endpoint and local-node guards left in the list): at 14 no nonce refusal, the
+  code hash, `VERSION()`, owners, threshold and creation transaction verified; at 0 exactly `the Safe's nonce() is 14, not
+  0: it has executed a transaction before bundle 1 (gate check 15)`. **Committed:** the log (attempt 3's section). **Not
+  committed:** the eight canary batches and the fund batch with sidecars (calldata words and checksums only; the claims
+  batch unchanged), the keeper report (71 `actionId`s and `finishedAt` only), the anvil config (restored), the run's
+  `.sqlite` and Safe-state files (removed); the manifest and the predicted file did not change.
+- **Item 4 (AF-208):** `POTATO_HANDOFF.md` (the run-A14 block; row 5's scope), `PORTAL9_SCOPE_AND_HANDOFF.md` (the run-A14
+  bullet), `OPEN_QUESTIONS_FOR_POTATO.md`, `PORTAL9_VESTING_VAULT.md`, `PORTAL9_DECISIONS_CHANGELOG.md` (the "Since"
+  lines), `DECISIONS_TREE.md` §6, `PORTAL9_DEPLOY_SCRIPTS_REPORT.md` (`$AUDIT`), `P9_AUDIT_FINAL_CHANGES.md` (the header,
+  Contents, §1's tag (run A13's paragraph moved from §2 D-1, where run A13 had left it, to the tag bullet), AF-48, AF-174,
+  AF-175, §4.18 (AF-202…AF-208, the not-final list of 29 with owners, the counts: 187 rows, DONE 153, CLOSED 5, DONE in
+  part 5, INPUT 2, WAITING 2, OPEN 20), §6, §8), `AUDIT_CHANGELOG.md` (am-11), `AUDIT_TEST_INDEX.md` §36 (5 rows), this
+  entry; then the annotated tag `portal9-audit-2026-10-26` on the tip (its name free locally and on `origin` first: `git
+  ls-remote --tags origin 'portal9-audit-2026-10-26*'` empty), message as run A13's: the contracts head in full, keeper
+  `14a9c77d`, site `f7618e8d`, spec v2.32, changelog (am-11), `src/` identical to `3fe7f7b7`'s, the paths changed since
+  `portal9-audit-2026-10-25` (`tools/deploy-config`, `tools/portal9-broadcast` text, the documents), the rows still
+  WAITING, INPUT or OPEN with owners (§4.18); `portal9-audit-2026-10-25` not moved. Not pushed. The run's final report
+  gives the tag's commit hash.
+- **Found, not fixed:**
+  1. The official host answers `-32603 internal error` to bursts of account reads at the pinned block (two of three
+     fresh-fork attempts failed at the first account fetch; a lower `--compute-units-per-second` passed). anvil's
+     `--fork-retry-backoff` does not retry a `-32603`. A rehearsal note for the next run: start anvil at 25 CU/s.
+  2. `preflight.py` never runs its live checks against a loopback node (RA-T-3, by design), so the extension's live
+     nonce check can only be rehearsed in process on a fork, as §9 (A14) did; the CLI path is production-only.
+  3. The `.anvil` canary batches and the keeper report change on every rehearsal in fork-time values and ids only (A13's
+     finding 2 again); a comparison tool that ignores those words would make "commit only real changes" mechanical.
+  4. Run A13 had placed its §1 tag paragraph in `P9_AUDIT_FINAL_CHANGES.md` under §2 D-1's "Background" instead of §1's
+     tag bullet; moved in this run's records commit.
+  5. `tools/deploy-config/fixtures/safe141-runtime.json` holds the factory and the singleton but not the SafeProxy runtime,
+     so a main-level preflight test cannot serve a canonical proxy code from a fixture; `A14PreflightSafeNonce` answers
+     the stub's code hash through the module's `keccak256` name instead (test only).
+  6. `ARC_RPC_URL_2` (the paid node) is not available in this environment, so no `--rpc-url-2` command was run; the
+     preflight's `--rpc-url-2` path is covered by the unit tests only.
