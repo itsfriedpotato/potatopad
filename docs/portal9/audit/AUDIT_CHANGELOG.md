@@ -377,6 +377,60 @@ the map records no fix commit for most rows (question 6); the commits given are 
 
 ## Entries
 
+### 2026-10-25 (am-10) — the P9 audit final changes, run A13: keeper runs B11 and B12 reconciled, the manifest's chain and Safe, the hand-off tag `portal9-audit-2026-10-25` (AF-184…AF-201)
+
+Source: M's run-A13 brief (2026-10-25); keeper `HANDOFF.md` "Run B11 (2026-10-25)" and "Run B12 (2026-10-25)" at
+`14a9c77d`; rows AF-184…AF-201 (§4.17) of [`P9_AUDIT_FINAL_CHANGES.md`](P9_AUDIT_FINAL_CHANGES.md). Branch
+`portal9/audit-final-1`, from `6660bfaf` (run A12); not pushed; **the hand-off tag `portal9-audit-2026-10-25` made on
+its tip (annotated, local, not pushed)**; no earlier tag moved. **`contracts-portal9/src` unchanged** (`git diff 3fe7f7b7
+HEAD -- contracts-portal9/src` empty; the 18 predicted addresses byte-identical); **`tools/portal9-deploy` changed** (item
+1), so the tag's audit scope is its tree: `src/` = `3fe7f7b7`'s, `script/` and `tools/deploy-config` as changed by runs
+A12 and A13. RPC: `ARC_RPC_URL` (the official host) on anvil's argv and through `--rpc-url arc`. The keeper and site
+worktrees read with `git -C` only; the rehearsal used a clean temporary worktree of the keeper at `14a9c77d`, removed
+after. Commits: `141ac79f` (1), `a4464b38` (2), `94894fd8` (3), `31e0c4fd` (4), and this records commit (6; item 5 is the
+checks, item 7 the tag).
+- **The manifest names its chain and Safe (AF-198; keeper run B12 found #7):** `canary_manifest` writes `chainId` and
+  `safe` from the config (never typed or defaulted: a null, zero or malformed value refuses); `bundle --rpc-url` checks
+  them against the RPC's `eth_chainId` and every canary batch's `chainId` / `createdFromSafeAddress` before writing;
+  `load_manifest(path, cfg)` requires both and refuses another chain or Safe (so an A12 manifest is refused by name);
+  `canary-manifest --drop` keeps them. The keeper's driver (`manifestPopulation`) already checked both when present; its
+  test file passes 12 / 12 at `14a9c77d`, and the rehearsal's report is its acceptance of the regenerated `.anvil`
+  manifest. 4 tests (`CanaryManifest` `test_A13_*`) plus one on the committed manifest; 8 mutants (`deploytools-a13.json`).
+- **Runbook lines that predated keeper run B12 (AF-199; B12 found #8):** §6.3's "Before 12.7, tell the keeper's operator"
+  lines and the 12.7 row now say the keeper's `rehearse-p9` takes its expected launches from the manifest (`dc11cd59`)
+  and refuses a manifest of another chain, Safe or config; the old text struck through; (am-9)'s AF-183 paragraph annotated.
+- **Keeper runs B11 and B12 reconciled (AF-184…AF-192; §4.17):** B11 `3eb75d53` `p9:price-liquidity-warn` (`warnRatio`),
+  `c06397f7` candidates on every venue with the v4 `Initialize` stream (`monitor-route.ts`), `9aeb6415` pools compared in
+  dollars and `p9:route-thin` (`routeThinUsd`), `b004d36e` every admitted quote's route checked at `routeCheckBlocks`,
+  `030c283f` the monitor-file keys, the production `priceFactories` and §6's alert table (record `382950ed`); B12
+  `be0953e0` `v4FromBlock` 1,948,056 and the bounded backfill with `/status` `v4Pools[]`, `0ec0f851` the floor alert
+  critical when no other pool prices the quote, `f4f57519` six quotes and eight canaries in the keeper (AF-183's keeper
+  side), `dc11cd59` the rehearsal driver reads the canary manifest (records `432ded6b`, `14a9c77d`). All twelve commits
+  confirmed on the keeper tip. **Found and not fixed, as rows for M (AF-193…AF-197, OPEN):** the v4 in-range notional's
+  ±2 % span, the band fallback at `maxDeviationBps` 0, no native-currency v4 candidates, an unlaunched quote's TWAP guard
+  at the route cadence, and the backfill (an estimated pass count; the route alerts do not say it is incomplete).
+  **The keeper's first v4 backfill: about 3,230 passes (about 27 h) at the default 1,000-block chunk, about 324 at a
+  10,000-block range; to run during the keeper's `SEND=0` shadow period, before deploy day** (the hand-off documents).
+  The site tip is still `f7618e8d`; a grep of `docs/portal9/site/*.md` finds none of the changed counts (AF-183's site part
+  stays OPEN, Potato).
+- **Rehearsal with the final keeper (AF-200; runbook §9 (A13)):** two attempts on fresh anvil 1.7.1 forks of Arc at
+  23,926,200 (the first stopped at step `usdc` on the official host's `-32603 internal error` at the fork's first account
+  fetch); the second, with the keeper worktree at `14a9c77d` (Node 24.21.0), 3 min 53 s, every step passed: stage A
+  17 tx 38,232,544 gas, stage B 9 tx 5,386,836 gas, `CheckPortal9` 256 / 0, the manifest 8 canaries (0 skipped) with
+  `chainId` 5042 and `safe` `0xa9bf…95c5`, eight canary Safe transactions at nonces 3–10, the fund at 11, 240 trades,
+  converged 8/8 after 100 blocks, **the keeper's driver `expectedLaunchesFrom` `manifest`, 8 of 8, 30 passes, 71 sends
+  all proved**, the claims at 12, the unpause at 13 (`nonce()` 14). Committed: the manifest, the keeper report, the log.
+  Not committed: the canary and fund batches, which differed from A12's only in fork-time values (deadline, the
+  price-dependent amounts, the terms hash, hence the checksums), so A12's batches, both anchor sheets and
+  `test_runbook.py`'s pin stand.
+- **Checks (AF-200, §6):** `forge build --force -D warnings` 342 files ok, 1,441.7 s solc (1,444 s wall), max resident 9.91 GB, peak footprint 4.11 GB; `make test` 71 suites, 693 / 693 (241 s); `make ci` (`ARC_RPC_URL` set) passes, 392 s (6 min 32 s; sizes unchanged: Portal 21,254, PartsFactory 22,930, LaunchMath 13,070); `make test-fork` 26 suites, 199 / 199 in the first pass (48 s); `make pytests` deploy-config 362, eventscan 64, crank replay 6, check-reqs 18, mutate 12; `tools/check-reqs --strict` PASS (119 / 119; 32 / 32); `make audit-index` 0 misses (869 rows, §35's 5); `make mutate-check` 40 lists, 461 mutants; `pymutate --check` 11 lists, 265 mutants, all valid; `make session-log` ok; the keeper read-only in the `14a9c77d` worktree (Node 24.21.0): typecheck clean, `npm test` 776 / 775 / 1 skipped; the site selector check 79 / 0; `git diff 3fe7f7b7 HEAD -- contracts-portal9/src` empty, the 18 predicted addresses byte-identical.
+- **The hand-off tag (AF-201):** `portal9-audit-2026-10-25`, annotated, local, not pushed, on this branch's tip after this
+  records commit: contracts head = that commit, keeper `14a9c77d`, site `f7618e8d`, spec v2.32, this entry; `src/`
+  identical to `3fe7f7b7`'s, `script/` and `tools/deploy-config` changed (runs A12, A13); supersedes
+  `portal9-audit-2026-10-21` (on `origin`, not moved). The hand-off documents name the new heads and the tag.
+- **Not final after run A13:** 27 rows (§4.17: M 15, Potato 9, Andrew 3). **Findings' statuses are unchanged.** No
+  master-table row moves.
+
 ### 2026-10-25 (am-9) — the P9 audit final changes, run A12: Portal 9's price routes after run A11 (AF-176…AF-183)
 
 Source: M's run-A12 brief and rulings (2026-10-25), on run A11's read-only findings (head 27,832,504); rows AF-176…AF-183

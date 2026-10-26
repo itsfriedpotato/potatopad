@@ -2,7 +2,10 @@
 
 This document describes `ArgusV6VestingVault`, the contract that holds Portal 9's optional "dev lock", and how a launch
 creates that lock. It is written for readers who have never seen this project. Every statement points at the file it
-rests on. **Since 2026-10-21 (run A8, session (am-6); re-made by run A9, session (am-7)):** the hand-off tag is **`portal9-audit-2026-10-21`** on `portal9/audit-final-1` (keeper `portal9/audit-final-1-keeper` `379218e2` (run B9), site spec `portal9/audit-final-1-site` `f7618e8d`, spec v2.32); the heads are listed in `PORTAL9_SCOPE_AND_HANDOFF.md` at the top. The vault is unchanged by it. Before it, the audited code was the tag `portal9-audit-2026-10-14` = `e1fac943` (branch `portal9/vesting-vault`, PR #151;
+rests on. **Since 2026-10-25 (run A13, session (am-10)):** the hand-off tag is **`portal9-audit-2026-10-25`** on
+`portal9/audit-final-1` (keeper `portal9/audit-final-1-keeper` `14a9c77d` (run B12), site spec `portal9/audit-final-1-site`
+`f7618e8d`, spec v2.32; `contracts-portal9/src` identical to `portal9-audit-2026-10-19`'s, `script/` and `tools/deploy-config`
+changed by runs A12 and A13); the heads are listed in `PORTAL9_SCOPE_AND_HANDOFF.md` at the top. Before it: **since 2026-10-21 (run A8, session (am-6); re-made by run A9, session (am-7)):** the hand-off tag is **`portal9-audit-2026-10-21`** on `portal9/audit-final-1` (keeper `portal9/audit-final-1-keeper` `379218e2` (run B9), site spec `portal9/audit-final-1-site` `f7618e8d`, spec v2.32); the heads are listed in `PORTAL9_SCOPE_AND_HANDOFF.md` at the top. The vault is unchanged by it. Before it, the audited code was the tag `portal9-audit-2026-10-14` = `e1fac943` (branch `portal9/vesting-vault`, PR #151;
 pushed). This file was written at `2e350dd8`, cleaned at `e1fac943`, and corrected after the tag in a docs-only commit
 (session log (aj-3)); `src/`, `script/`, `tools/` and the tests are unchanged by it. Line numbers are at commit
 `787c1e40`; `src/`, `script/`, `test/` and the root `tools/` are identical at the tag (`git diff 787c1e40 e1fac943`

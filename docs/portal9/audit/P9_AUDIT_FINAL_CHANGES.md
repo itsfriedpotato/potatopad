@@ -217,6 +217,13 @@ the switch can be turned on later with no redeploy.
 
 **Background (`R2 J3`).**
 
+  **Run A13 (2026-10-25, session (am-10)): the hand-off tag is `portal9-audit-2026-10-25`** (annotated, local, not
+  pushed), on this branch's tip after run A13's records commit (the tag message gives its hash), with keeper
+  **`14a9c77d`** (run B12), site spec `f7618e8d` (run C7) and spec v2.32. `contracts-portal9/src` is identical to
+  `portal9-audit-2026-10-19`'s (`3fe7f7b7`), so the bytecode and every predicted address are unchanged; **`script/`
+  and `tools/deploy-config` changed in runs A12 and A13** (and `tools/portal9-deploy`), so the external audit's scope is
+  the tree at this tag (AF-48, AF-174, AF-201). It supersedes `portal9-audit-2026-10-21` (`67caa621`, on `origin`),
+  which is not moved (nor `-10-19`, `-10-14`). What stays open or waiting: §4.17's list (27 rows, with owners).
 - The bond-read reserve went from 60,000 to 204,000 (DR-C-54, DR-C-90, DR-C-94, DR-C-95). That closed the revert band
   on one- and two-hop Universal Router routes, and `R2`'s two-hop gas sweep confirms the reserve holds.
 - The side effect: the hook's bond read now runs only when a swap carries about **542,500** gas (about 435,000 in round
@@ -415,7 +422,7 @@ plain corrections with no decision in them; they are RULED under 2026-10-15 ruli
 | AF-45 | **Vault gas.** `R2 J7` called the "worst" figures in `PORTAL9_VESTING_VAULT.md` §8.2 warm. **`R2`'s cold run (2026-10-15) measured every call isolated: worst case 13,144,669 (100% lock) and 13,124,891 (50% lock), "the hand-off's figures exactly"; the caveat is withdrawn.** → **No change**; §8.2 stands. | — | `R2 J7`, `R2 runs` | **CLOSED** (no change needed; `R2`, 2026-10-15) |
 | AF-46 | **CI and reproducibility.** There's been no green hosted run since 2026-10-06; the 856-test figure is a local per-file run (which doesn't deny warnings); standard JSON is unpublished. The build needs 31.5 GB resident plus about 19 GB swap and 1 h 45 min single-threaded (round 1: 53 min, 23.5 GB), so no hosted 16 GB runner can build it → **one green hosted run per job at the deploy head; standard JSON for the deploy commit published with the release.** The runner is **M's decision** (a spend): a self-hosted runner or a large hosted runner of at least 64 GB. | `.github/workflows`, `contracts-portal9/Makefile` (`stdjson`) | `R2 J7`; RV1 I12 | RULED (I12) · runner: **INPUT** (M) → **DONE except the runner (`963890e6`)**: the workflow is ready for a large or self-hosted runner; `make stdjson-bundle` and the `stdjson` job publish the standard JSON. The runner stays INPUT (M) |
 | AF-47 | **`R2`'s targeted tests.** Seven named in `R2 runs` (vault adversarial, dev-lock portal, wire vault slot, deploy freshness, two-hop gas sweep, Zap sell band, I-15 replay); the updated page says **"the eight review tests"** are in `Portal 9/impl/review2/tests/`, so one is unnamed → **ask Andrew for all eight, and commit them as regressions** (each with the outcome `R2` reports). Ask for the evidence files R2-1…R2-6, the run logs and the Slither report too. | `test/review2/` (new) | `R2 runs` | **INPUT** (Andrew) |
-| AF-48 | **Audit record.** 64 round-2 and re-audit findings are all "Fixed-pending-verify" (all fixed except RA-C-1, accepted), and the re-audit's own fix commit `618640bb` was never reviewed → **WAITING:** the external audit (after the code; M manages it) verifies or reopens each, and reviews `618640bb`; the statuses then move in `AUDIT_CHANGELOG.md`. **Scope (run A10, 2026-10-21; AF-174):** the hand-off tag `portal9-audit-2026-10-21` (`67caa621`), not `portal9-audit-2026-10-19`: `tools/portal9-deploy` binds `$AUDIT` to `AUDITED_PATHS` (`tools/portal9-deploy:282-284`), which include `tools/portal9-deploy`, `tools/portal9-broadcast`, `tools/deploy-config` and `tools/portal9-eventscan`, and three of those changed after `3fe7f7b7` (run A8, `71b22b5d`, `d6b6a83e`; `tools/portal9-broadcast` did not). So the audit signs off the tree at `67caa621`: `contracts-portal9/src` and `script`, byte-identical to `3fe7f7b7`'s, plus the other audited paths (`foundry.toml`, `lib` and the four tools paths). | `docs/portal9/audit/AUDIT_CHANGELOG.md` | `R2 J7` | WAITING |
+| AF-48 | **Audit record.** 64 round-2 and re-audit findings are all "Fixed-pending-verify" (all fixed except RA-C-1, accepted), and the re-audit's own fix commit `618640bb` was never reviewed → **WAITING:** the external audit (after the code; M manages it) verifies or reopens each, and reviews `618640bb`; the statuses then move in `AUDIT_CHANGELOG.md`. **Scope (run A10, 2026-10-21; AF-174):** the hand-off tag `portal9-audit-2026-10-21` (`67caa621`), not `portal9-audit-2026-10-19`: `tools/portal9-deploy` binds `$AUDIT` to `AUDITED_PATHS` (`tools/portal9-deploy:282-284`), which include `tools/portal9-deploy`, `tools/portal9-broadcast`, `tools/deploy-config` and `tools/portal9-eventscan`, and three of those changed after `3fe7f7b7` (run A8, `71b22b5d`, `d6b6a83e`; `tools/portal9-broadcast` did not). So the audit signs off the tree at `67caa621`: `contracts-portal9/src` and `script`, byte-identical to `3fe7f7b7`'s, plus the other audited paths (`foundry.toml`, `lib` and the four tools paths). **Scope (run A13, 2026-10-25; AF-201):** the tree at **`portal9-audit-2026-10-25`** (the tag message gives its commit): `src/` still `3fe7f7b7`'s, **`script/`, `tools/deploy-config` and `tools/portal9-deploy` changed in runs A12 and A13** (`5fe844f6`…`31e0c4fd`), `tools/portal9-broadcast` and `tools/portal9-eventscan` in run A12 | `docs/portal9/audit/AUDIT_CHANGELOG.md` | `R2 J7` | WAITING |
 | AF-49 | **Slither reentrancy coverage.** Slither 0.11.6's reentrancy analysis exceeds Python's recursion limit on this code base, so its reentrancy detectors did not run; `R2`'s curated run (28 other detectors, 533 contracts) gave 125 results, none a real defect (`R2 runs`) → **proposed: run the reentrancy detectors alone with a raised recursion limit (or per contract on `src/`), and if they still can't run, state the gap in `AUDIT_PACKAGE_DRAFT.md` for the external auditor.** Reason: reentrancy is the one class the static pass skipped; the vault's guard is covered by tests (`R2`'s vault adversarial test: "re-entrant deposit stopped only by the guard"). | `docs/portal9/audit/AUDIT_PACKAGE_DRAFT.md` | `R2 runs` | CONFIRMED (2026-10-16) → **DONE (`f1d6f3e6`)**: the detectors run on `src/` at the default recursion limit; 27 results, no defect |
 
 ### 4.6 Contract Lows (`R2 J8`; each is the dev team's decision, recorded with a reason; no `src/` change)
@@ -806,8 +813,8 @@ moved or deleted; nothing is pushed. No RPC was used.
 | ID | Stale statement | Change | Status |
 |---|---|---|---|
 | AF-173 | **The hand-off tag `portal9-audit-2026-10-21` is "annotated, local, not pushed"** (`POTATO_HANDOFF.md` final heads, `PORTAL9_SCOPE_AND_HANDOFF.md` run-A9 heads, §1). It is on `origin`: tag object `3253f21f` → `67caa621` (`git ls-remote --tags origin "portal9-audit-*"`) | Dated corrections at each line, with the full hash `67caa621fed53c2586a66d9d6df3e415ba30d76e`. Records of what an earlier run saw (run A8's tag on `f3a4db60`, never pushed; `AUDIT_CHANGELOG.md` (am-6), (am-7); the session log) are kept as written | **DONE (`35112cf7`)** |
-| AF-174 | **The external audit's scope is `portal9-audit-2026-10-19`** (`POTATO_HANDOFF.md` (0.5) row 5; `DECISIONS_TREE.md` §6, the external auditor's row; `DECISIONS_REGISTER.md` names no scope). `$AUDIT` binds `AUDITED_PATHS`, which include the four tools paths, and `tools/portal9-deploy`, `tools/deploy-config` and `tools/portal9-eventscan` changed after `3fe7f7b7` (run A8, `71b22b5d`, `d6b6a83e`; `tools/portal9-broadcast` did not) | The scope is the tree at `portal9-audit-2026-10-21` (`67caa621`): `contracts-portal9/src` and `script`, byte-identical to `3fe7f7b7`'s, plus the other audited paths; in row 5, AF-48 and `DECISIONS_TREE.md` §6. M's ruling (the audit follows the code, M manages it; 2026-10-16) unchanged | **DONE (`9ae665ef`)** |
-| AF-175 | **`$AUDIT` is "the audited commit"**, with no form (runbook §1 row 16; the deploy-scripts report §5.3 step 1) | It must be the full 40-hex hash: `audit_problems` refuses a tag name, a branch or a short hash (`tools/portal9-deploy:305-306`). Today's value `67caa621fed53c2586a66d9d6df3e415ba30d76e`, the hand-off tag's commit, subject to the external audit | **DONE (`472d5a89`)** |
+| AF-174 | **The external audit's scope is `portal9-audit-2026-10-19`** (`POTATO_HANDOFF.md` (0.5) row 5; `DECISIONS_TREE.md` §6, the external auditor's row; `DECISIONS_REGISTER.md` names no scope). `$AUDIT` binds `AUDITED_PATHS`, which include the four tools paths, and `tools/portal9-deploy`, `tools/deploy-config` and `tools/portal9-eventscan` changed after `3fe7f7b7` (run A8, `71b22b5d`, `d6b6a83e`; `tools/portal9-broadcast` did not) | The scope is the tree at `portal9-audit-2026-10-21` (`67caa621`): `contracts-portal9/src` and `script`, byte-identical to `3fe7f7b7`'s, plus the other audited paths; in row 5, AF-48 and `DECISIONS_TREE.md` §6. M's ruling (the audit follows the code, M manages it; 2026-10-16) unchanged. **Run A13:** the scope moves to `portal9-audit-2026-10-25`, whose `script/` and `tools/deploy-config` differ from `3fe7f7b7`'s (AF-201) | **DONE (`9ae665ef`)** |
+| AF-175 | **`$AUDIT` is "the audited commit"**, with no form (runbook §1 row 16; the deploy-scripts report §5.3 step 1) | It must be the full 40-hex hash: `audit_problems` refuses a tag name, a branch or a short hash (`tools/portal9-deploy:305-306`). Today's value `67caa621fed53c2586a66d9d6df3e415ba30d76e`, the hand-off tag's commit, subject to the external audit (**run A13:** the commit of `portal9-audit-2026-10-25`, `git rev-parse portal9-audit-2026-10-25^{}`; AF-201) | **DONE (`472d5a89`)** |
 
 **Every row that is not final after run A10:** §4.14's list, unchanged (21 rows: M 10, Potato 8, Andrew 3). AF-48 stays
 WAITING (M), now with its scope.
@@ -911,6 +918,57 @@ context): one commit per item, keeper only, no RPC call in any test.
 |---|---|---|---|---|
 | AF-198 | **The canary manifest names its chain and Safe** (keeper run B12 found #7): `canary_manifest` writes `chainId` and `safe` from the config (`manifest_identity`: a positive integer and a non-zero address, never typed or defaulted; the production config holds null until the Safe exists, so no manifest before it); `bundle --rpc-url` checks them against the RPC's `eth_chainId` and every canary batch's `chainId` / `createdFromSafeAddress` before writing (`manifest_identity_problems`, refused by name); `load_manifest(path, cfg)` requires both keys and refuses a manifest whose `chainId` or `safe` is not the config's (case-insensitive), so an A12 manifest without them is refused; `canary-manifest --drop` keeps them; `print_plan` shows them. The keeper's driver at `14a9c77d` already checks both when present (`manifestPopulation`): its test file passes 12 / 12 in the clean worktree, and the rehearsal's report (AF-200) is its acceptance of the regenerated `.anvil` manifest. Tests: `test_portal9_deploy.py` `CanaryManifest` `test_A13_*` (5, one added with the regenerated set); mutants `deploytools-a13.json` (8). Runbook header and 12.2 row | `tools/portal9-deploy`, `test_portal9_deploy.py`, `tools/mutate/py-mutants/deploytools-a13.json`, the runbook | **DONE (`141ac79f`; the regenerated `.anvil` manifest in AF-200's commit)** |
 | AF-199 | **Runbook lines that predate keeper run B12** (its found #8): §6.3's "Before 12.7, tell the keeper's operator" lines (the skipped-quote path and step 5's dropped-canary path) and the 12.7 row said the keeper's `rehearse-p9` takes its expected launches from the config's admitted quotes and baskets; since B12 (`dc11cd59`) it takes them from the manifest and refuses a manifest of another chain, Safe or config. The old text struck through, the new dated; `AUDIT_CHANGELOG.md` (am-9)'s AF-183 paragraph carries the dated note; runbook §9 (A12)'s record of the `0220297c` driver is kept as written | runbook §3 row 12.7, §6.3; `AUDIT_CHANGELOG.md` (am-9) | **DONE (`a4464b38`)** |
+| AF-200 | **Rehearsal with the final keeper** (runbook §9 (A13)): `tools/portal9-rehearsal --fresh all` on a fresh anvil 1.7.1 fork of Arc at 23,926,200 with a clean temporary worktree of the keeper at `14a9c77d` (Node 24.21.0; `git worktree add`, `npm ci`, removed after). Two attempts: the first stopped at step `usdc` on the official host's `-32603 internal error` at the fork's first account fetch (anvil stopped, its state removed); the second (01:50–01:54 UTC, 3 min 53 s) passed every step: stage A 17 tx 38,232,544 gas, stage B 9 tx 5,386,836 gas (unchanged), `CheckPortal9` 256 / 0, the manifest 8 canaries (6 quotes + 2 baskets, 0 skipped) **with `chainId` 5042 and `safe` `0xa9bf…95c5`**, eight canary Safe transactions at nonces 3–10 (11.21–11.84 M gas), the fund at 11, 240 trades, `PORTAL9_CANARY_CONVERGED 8/8` after 100 blocks, **the keeper's driver `expectedLaunchesFrom` `manifest`, 8 expected = 8 discovered, 30 passes, 0 refusals, 71 sends all proved** (all five duties on each launch), the claims at 12, the unpause at 13 (`nonce()` 14). Committed: the manifest (the two fields; nothing else changed), the keeper report (the driver's population fields), the log. Not committed: the regenerated canary and fund batches and sidecars, which differed from A12's only in fork-time values (the launch deadline, the price-dependent amounts the fork's clock moves, the terms hash, hence the checksums), so A12's files, both anchor sheets and `test_runbook.py`'s pin stand; the anvil config restored (the run writes the created Safe into it); the predicted file byte-identical | runbook §9 (A13); `portal9-canary-manifest.anvil.json`, `portal9-keeper-rehearsal.anvil.json`, `portal9-rehearsal-log.anvil.txt` | **DONE (`31e0c4fd`)** |
+| AF-201 | **The hand-off tag `portal9-audit-2026-10-25`** (annotated, local, not pushed) on this branch's tip after run A13's records commit (the tag message gives the hash; `git rev-parse portal9-audit-2026-10-25^{}`): contracts head = that commit, keeper `14a9c77d` (run B12), site `f7618e8d` (run C7), spec v2.32, changelog (am-10); `contracts-portal9/src` identical to `3fe7f7b7`'s (`portal9-audit-2026-10-19`), **`script/` and `tools/deploy-config` changed (runs A12, A13)**, so its audit scope includes them; it supersedes `portal9-audit-2026-10-21` (on `origin`, not moved; nor `-10-19`, `-10-14`); the rows still WAITING, INPUT or OPEN with owners are in its message. The hand-off documents (`POTATO_HANDOFF.md`, `PORTAL9_SCOPE_AND_HANDOFF.md`, the three documents that name the tag, `DECISIONS_TREE.md` §6, the deploy-scripts report's `$AUDIT`, §1 here, AF-48 / AF-174 / AF-175) name the new heads and the tag, and **the keeper's first v4 backfill** (about 3,230 passes, about 27 h, at the default 1,000-block chunk; about 324 at a 10,000-block range; to run during the keeper's `SEND=0` shadow period, before deploy day: AF-189, AF-197) | the hand-off documents; `AUDIT_CHANGELOG.md` (am-10); `AUDIT_TEST_INDEX.md` §35; the session log (am-10) | **DONE (the records commit, session (am-10))** |
+
+**Every row that is not final after run A13:** §4.14's 21 rows, less nothing, plus AF-183 (now the site's lines only:
+Potato) and the five keeper residuals AF-193…AF-197 (M): **27** (M 15, Potato 9, Andrew 3). AF-48 stays WAITING (M), its
+scope the tag `portal9-audit-2026-10-25` (AF-201).
+
+| Row | Status | Owner |
+|---|---|---|
+| AF-01 | DONE in part · INPUT | Potato (the three independent signing services' addresses, §4.8 #1) |
+| AF-28 | DONE in part · INPUT | M (one green hosted keeper run; billing, AF-46's runner) |
+| AF-46 | DONE in part · INPUT | M (the runner for the hosted contract jobs) |
+| AF-47 | INPUT | Andrew (`R2`'s tests, evidence files, logs, Slither report) |
+| AF-48 | WAITING | M (manages the external audit; scope: the tree at `portal9-audit-2026-10-25`) |
+| AF-96 | INPUT | Potato (the treasury key holders, §4.8 #2) |
+| AF-123 | DONE in part · WAITING | Andrew's round 4 (the full portal list with `ARC_RPC_URL`) |
+| AF-125 | OPEN (a standing rule until deploy) | M |
+| AF-126 | OPEN | Potato (the Safe, §4.8 #3; then the production predictions) |
+| AF-127 | OPEN | M |
+| AF-128 | OPEN (only if the bond refresh is switched on) | M |
+| AF-130 | WAITING | Andrew's round 4, or the CI `image` job once hosted CI runs (AF-28) |
+| AF-131 | OPEN (accepted as is; M may veto) | M |
+| AF-132 | OPEN (at the merge) | Potato |
+| AF-133 | OPEN | Potato |
+| AF-134 | OPEN (the port implements the fallback) | Potato |
+| AF-135 | OPEN | Potato (M for disclosures) |
+| AF-161 | OPEN (accepted as is; M may veto) | M |
+| AF-163 | OPEN (deploy-day values) | Potato |
+| AF-170 | OPEN (accepted) | M |
+| AF-171 | OPEN (accepted, by design) | M |
+| AF-183 | DONE in part (keeper) · OPEN (the site's stale count lines) | Potato |
+| AF-193 | OPEN (the v4 in-range notional's ±2 % span) | M |
+| AF-194 | OPEN (the band fallback at `maxDeviationBps` 0) | M |
+| AF-195 | OPEN (no native-currency v4 candidates) | M |
+| AF-196 | OPEN (an unlaunched quote's TWAP guard at the route cadence) | M |
+| AF-197 | OPEN (the backfill: run it in the `SEND=0` shadow period; the alerts' silence about it) | M / the keeper's operator |
+
+By owner: M 15 (AF-28, AF-46, AF-48, AF-125, AF-127, AF-128, AF-131, AF-161, AF-170, AF-171, AF-193…AF-197), Potato 9
+(AF-01, AF-96, AF-126, AF-132, AF-133, AF-134, AF-135, AF-163, AF-183), Andrew 3 (AF-47, AF-123, AF-130). WAITING or INPUT
+(for the tag's message): AF-01, AF-28, AF-46, AF-47, AF-48, AF-96, AF-123, AF-130 (unchanged since run A9).
+
+**Every row's status after run A13** (AF-01…AF-201: 180 rows, counted as in §4.11):
+
+| Status | Count | Since run A12's count (§4.16) |
+|---|---|---|
+| **DONE** | 148 | 135, + AF-184…AF-192, AF-198…AF-201 |
+| **CLOSED** | 5 | unchanged |
+| **DONE in part** | 5 | 4, + AF-183 (the keeper side done; the site's lines OPEN, Potato) |
+| **INPUT** | 2 | unchanged (AF-47, AF-96) |
+| **WAITING** | 2 | unchanged (AF-48, AF-130) |
+| **OPEN** | 18 | 14, − AF-183, + AF-193…AF-197 |
 ---
 
 ## 5. The builder defaults and the dev team's open items: decisions
@@ -1081,6 +1139,25 @@ commit; `src/` = `45f3f996`'s):
 | The rehearsal (runbook §9 (A12)) | every step passed in one attempt, 3 min 57 s; eight canaries, converged 8/8, the keeper 8 / 8 with 71 sends proved; details above and in §9 (A12) |
 | `git diff 3fe7f7b7 HEAD -- contracts-portal9/src` | empty; the 18 predicted addresses (`portal9-predicted-addresses.anvil.json`) unchanged |
 
+**Run A13's checks** (2026-10-25/26 UTC, session (am-10); the same Mac; `ARC_RPC_URL` the official host; `src/` = `3fe7f7b7`'s,
+`tools/portal9-deploy` changed; the keeper checks in a clean worktree of `14a9c77d`):
+
+| Check | Result |
+|---|---|
+| `forge build --force -D warnings` | 342 files, **ok** (no warnings), 1,441.7 s solc (1,444 s wall), max resident 9.91 GB (peak footprint 4.11 GB); `src/` unchanged, so only the tests, `script/` and the tooling are new since `3fe7f7b7` |
+| `make test` | 71 suites, **693 / 693**, 241 s |
+| `make ci` (`ARC_RPC_URL` set) | **passes**, 392 s (6 min 32 s): session-log (the frozen blob `90ece721`), build (no warnings), sizes unchanged (Portal 21,254, PartsFactory 22,930, LaunchMath 13,070), test 693 / 693 (251 s), reqs-strict, audit-index (0 misses at `31e0c4fd`'s index; 869 rows, 0 misses again on the records commit), pytests (462) |
+| `make test-fork` | 26 suites, **199 / 199 in the first pass**, 48 s (no endpoint failure this time; run A12 re-ran one) |
+| `make pytests` | deploy-config **362** (358 + 4: `CanaryManifest` `test_A13_*`), eventscan 64, crank replay 6, check-reqs 18, mutate 12: all pass |
+| `tools/check-reqs --strict` | PASS, 119 / 119; amended since v2.29: 32 / 32 |
+| `make audit-index` | 0 misses (**869 rows** with `AUDIT_TEST_INDEX.md` §35's 5; 864 before), checked at the records commit |
+| `make mutate-check` / `pymutate --check` | 40 lists, 461 mutants / **11 lists, 265 mutants** (`deploytools-a13.json`'s 8 new): all valid |
+| `make session-log` | ok (the frozen blob `90ece721`) |
+| The keeper, read-only in the `14a9c77d` worktree (Node 24.21.0) | `npm run typecheck` clean; `npm test` **776 tests, 775 pass, 0 fail, 1 skipped** (90.6 s); `test/rehearse-p9.test.ts` 12 / 12; the worktree clean after |
+| The site selector check (`recompute-selectors-c6.py`, `OUT=` this build's `out/`) | **79 checked, 0 not matching** (the ABIs are unchanged) |
+| The rehearsal (runbook §9 (A13)) | attempt 2 passed every step, 3 min 53 s; eight canaries, converged 8/8, the keeper's driver `expectedLaunchesFrom` `manifest`, 8 / 8, 71 sends proved; attempt 1 stopped on the endpoint's `-32603` |
+| `git diff 3fe7f7b7 HEAD -- contracts-portal9/src` | empty; the 18 predicted addresses (`portal9-predicted-addresses.anvil.json`) byte-identical |
+
 ---
 
 ## 7. How a code run uses this file
@@ -1121,3 +1198,4 @@ commit; `src/` = `45f3f996`'s):
 | 2026-10-21 | Run A9 (`portal9/audit-final-1`, session (am-7)): §4.14, keeper run B9 (`379218e2`) reconciled: AF-160 (`1943a957`), AF-162 (`125b7153`), AF-164 (`aa623940`) DONE; B9's residuals AF-169 and AF-172 CLOSED, AF-170 and AF-171 OPEN (accepted, M); the counts (151 rows) and every row not final, with its owner (21); `portal9-audit-2026-10-19`'s status corrected (on `origin` since 2026-10-20; §1, §4.11, §8); §1's keeper and tag; §6, run A9's checks; the hand-off tag `portal9-audit-2026-10-21` re-made on run A9's tip. No `src/` or `script/` change. |
 | 2026-10-21 | Run A10 (`portal9/audit-final-1`, session (am-8)): §4.15, rows AF-173 (the hand-off tag is on `origin`, `3253f21f` → `67caa621`; §1, `35112cf7`), AF-174 (the external audit's scope is the tree at `portal9-audit-2026-10-21`; AF-48, `9ae665ef`) and AF-175 (`$AUDIT` is the full 40-hex hash, today `67caa621…`; `472d5a89`), each DONE; the counts (154 rows); §6, run A10's checks. Docs only: no `AUDITED_PATHS` change, no tag moved. |
 | 2026-10-25 | Run A12 (`portal9/audit-final-1`, session (am-9)): §4.16, Portal 9's price routes after run A11 (M's rulings of 2026-10-25): AF-176 WETH out at deploy (`5fe844f6`), AF-177 the WETH admission procedure and `price_pools.py` (`243ecc15`), AF-178 EURC's second TWAP pool and the re-measured configs (`1f477c6c`, the IA3 fixtures `7af169ad`), AF-179 `measure.py`'s factory enumeration, cardinality guard and `LOG_CHUNK` 10,000 (`09ce25ec`), AF-180 the canary manifest, `--skip-unpriced` and the drained-quote path (`817341cb`), AF-181 runbook §6.5 (`b0907906`), AF-182 the rehearsal and the regenerated `.anvil` set (`71afa269`), AF-183 the keeper's and site's stale lines (report only, OPEN); the counts (162 rows); §6, run A12's checks. **`script/` and `tools/deploy-config` changed** (no `src/` change); the next hand-off tag's audit scope includes them. No tag made or moved. |
+| 2026-10-25 | Run A13 (`portal9/audit-final-1`, session (am-10)): §4.17, keeper runs B11 and B12 (`14a9c77d`) reconciled: AF-184…AF-192 DONE with the keeper's commits, their found-not-fixed items AF-193…AF-197 OPEN (M); AF-198 the canary manifest's `chainId` and `safe` (`141ac79f`), AF-199 the runbook lines that predated B12 (`a4464b38`), AF-200 the rehearsal with the final keeper (`31e0c4fd`), AF-201 the hand-off tag `portal9-audit-2026-10-25` and the hand-off documents (the records commit); A12's rows AF-180…AF-183 annotated (AF-183 DONE in part: the keeper side); the counts (180 rows) and every row not final with its owner (27); §1's tag; AF-48, AF-174, AF-175's scope notes; §6, run A13's checks. `tools/portal9-deploy` changed (no `src/` or `script/` change); the tag made on this branch's tip, local, not pushed. |

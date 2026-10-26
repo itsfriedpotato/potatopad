@@ -9,6 +9,28 @@
   `src/` differs from the tag** (AF-100…AF-103: the Portal, the TakeoverDesk, the Zap; AF-120: the Portal and the
   factories' parameter names; AF-121 / AF-122: the `Launched` event, LaunchMath, and the types' comments); ~~a new tag
   is run A6's~~ **the new audit tag is `portal9-audit-2026-10-19`** (run A6, below).
+- **Updated 2026-10-25 (session (am-10), run A13): keeper runs B11 and B12 reconciled, the hand-off tag
+  `portal9-audit-2026-10-25`.** Run A13 reconciled keeper runs B11 and B12 (`docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md`
+  §4.17: AF-184…AF-192 DONE; the keeper residuals AF-193…AF-197 OPEN for M), gave the canary manifest its `chainId` and
+  `safe` (AF-198; the keeper's driver checks them), fixed the runbook lines that predated B12 (AF-199), rehearsed with
+  the final keeper (AF-200: the driver's `expectedLaunchesFrom` `manifest`, 8 of 8) and made the tag.
+  - **Contracts, tooling, docs:** `portal9/audit-final-1`, the commit tagged **`portal9-audit-2026-10-25`** (annotated,
+    local, not pushed): this branch's tip after run A13's records commit (the tag message gives its hash).
+    `contracts-portal9/src` is identical to `portal9-audit-2026-10-19` (`3fe7f7b7`), so the bytecode and every predicted
+    address (the deploy-scripts report §12) are unchanged; **`contracts-portal9/script`, `tools/deploy-config` and
+    `tools/portal9-deploy` changed in runs A12 and A13**, so **the tag's audit scope includes them** (AF-48, AF-201).
+  - **Keeper:** `portal9/audit-final-1-keeper` at **`14a9c77d`** (run B12, `keeper/HANDOFF.md` "Run B11", "Run B12").
+    **Its first v4 pool backfill** (from the PoolManager's first block 1,948,056) takes about 3,230 monitor passes, about
+    27 h, at the default 1,000-block chunk, or about 324 passes at a 10,000-block `eth_getLogs` range: run it during the
+    keeper's `SEND=0` shadow period, before deploy day; `/status` `v4Pools[].passesLeft` shows the real count (AF-189, AF-197).
+  - **Site spec:** `portal9/audit-final-1-site` at **`f7618e8d`** (run C7; unchanged, re-checked).
+  - **Spec:** `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.32_2026-10-19.md`. **Changelog:** `docs/portal9/audit/AUDIT_CHANGELOG.md`
+    (entry (am-10)).
+  - **Superseded:** `portal9-audit-2026-10-21` (`67caa621`, on `origin`), not moved; `portal9-audit-2026-10-19`
+    (`3fe7f7b7`, on `origin`), not moved; `portal9-audit-2026-10-14` (`e1fac943`), not moved.
+  - **Still WAITING or INPUT:** AF-01 (Potato), AF-28 and AF-46 (M), AF-47 (Andrew), AF-48 (M), AF-96 (Potato), AF-123
+    and AF-130 (Andrew's round 4); the OPEN rows and their owners are in §4.17 (M: AF-125, AF-127, AF-128, AF-131, AF-161,
+    AF-170, AF-171, AF-193…AF-197; Potato: AF-126, AF-132…AF-135, AF-163, AF-183).
 - **Updated 2026-10-25 (session (am-9), run A12): Portal 9's price routes after run A11.** M's rulings of 2026-10-25:
   **WETH is not admitted at deploy** (its only pool at 0.743x its floor at head 27,832,504; the Safe admits it later,
   runbook §6.4; Tooling D1 I2 reversed for WETH only, register DR-C-107) and **EURC prices from two TWAP pools** (Aero
