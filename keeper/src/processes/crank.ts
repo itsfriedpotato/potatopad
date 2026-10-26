@@ -17,7 +17,7 @@ import { runCrank } from "../core/supervisor/crank.ts";
 import { SendControl } from "../core/supervisor/send-control.ts";
 import { status, recordSnapshot } from "../core/api/status.ts";
 import type { WalletSnapshot } from "../core/api/status.ts";
-import { evaluateAlerts, deliverAlerts } from "../core/alerts/engine.ts";
+import { evaluateAlerts, deliverAlerts, claimDelivery, markAlertPass } from "../core/alerts/engine.ts";
 import { scanP9Factories } from "../modules/p9/factories.ts";
 import { settleSimulateFallbackIfServed } from "../modules/p9/simulation.ts";
 import { c9P8Source, stateC9Watch } from "../modules/p9/c9.ts";
@@ -255,7 +255,10 @@ try {
             await settleSimulateFallbackIfServed(store, log, rpc).catch(error => log.warn("simulate-fallback settle failed", { error: alertText(error) }));
             checkHolderP9Gate(store, log, control, "reload");
             evaluateAlerts(store, log, status(store, serviceHeartbeats(Boolean(ops.holderFile), Boolean(ops.ledgerFile))));
-            if (hook)
+            // Run B13 item 10: the pass is stamped (the api delivers in this crank's place once it goes stale) and
+            // delivery is claimed, so the api's watchdog and this crank never deliver at once.
+            markAlertPass(store);
+            if (hook && claimDelivery(store, "keeper-crank"))
                 await deliverAlerts(store, hook);
         },
         ...(p8 ? {

@@ -1194,6 +1194,17 @@ required. Before AF-26 the finality line and JSON carried the full URL, token in
 
 ### 4. External dead-man monitor (H23)
 
+> **Run B13 item 10 (2026-10-26).** The api process now delivers the keeper's alerts in the crank's place: once the
+> crank's alert pass marker (`alerts:evaluated-at`) is older than 120 s (the crank dead, crash-looping, or alive but
+> frozen with its heartbeat timer still beating and its loops hung), the api's `alert-watchdog` loop (every 30 s)
+> evaluates the heartbeat, progress and unhealthy conditions from the store and sends what is due through the same
+> webhook, under a delivery claim (`alerts:deliverer`) the crank also takes, so nothing is sent twice and the crank
+> delivers again the moment it recovers (`src/core/alerts/watchdog.ts`). A wedged crank therefore pages on Telegram
+> within about 2.5 min (`heartbeat:keeper-crank` critical, or `keeper-unhealthy` after its 60 s). **This monitor still
+> stands:** it is the only page when the whole service is down (the api too), when the Telegram channel itself fails
+> (`alert-delivery-failing`), or when the operations file has no valid webhook (the watchdog is then off). The text
+> below is unchanged.
+
 Only the crank delivers alerts, so a dead or crash-looping crank cannot report itself. Run a monitor outside Railway that:
 - polls `GET https://<service domain>/healthz` with `Authorization: Bearer <token>` every **≤ 30 s**;
 - pages on a channel **separate from the keeper's Telegram bot**;
@@ -1240,7 +1251,7 @@ Process, health and alert channel:
 | Key | Sev. | Meaning | Action |
 |---|---|---|---|
 | `heartbeat:<process>` (`keeper-crank`, `keeper-api`, `keeper-holder`, `keeper-ledger`) | critical | That child's heartbeat is over 120 s old, or it never left boot | Service logs for that child (config error, crash). |
-| `keeper-unhealthy` | critical | `/healthz` unhealthy for 60 s while every process is alive; payload `reasons` | Act on the reasons (step 3.4 list). |
+| `keeper-unhealthy` | critical | `/healthz` unhealthy for 60 s while every process is alive; payload `reasons`. **Run B13 item 10:** this row and `heartbeat:<process>` are also delivered by the api process's watchdog when the crank's alert pass is stale (a wedged crank pages) | Act on the reasons (step 3.4 list). |
 | `observations-stale` | warn | The crank's observation snapshot is over 120 s old | Crank logs; RPC reachability. |
 | `alert-undeliverable:<key>` | critical, event | Telegram refused that message 5 times; it is parked | Check the bot and chat. The parked alert is in `/status`. |
 | `crank-duplicate`, `holder-duplicate` | warn | Run B13 item 6: a second sending crank (or holder) has waited longer than two lease TTLs (2 min at the default) for wallet leases another live process of its kind holds: two services on one store. A redeploy overlap never reaches this: the new process waits, before it writes any heartbeat, start or progress marker, until the old one releases its leases (SIGTERM, or the TTL), so the live process's health stays its own and nothing pages. Payload: `waitingMs`, `wallets`, `holders` (owner, pid, host, heartbeat age). Resolves by itself once the leases are free (the waiting process then starts) | Stop the process that should not run (compose or systemd against the same store, a second service on the volume). The waiting one needs nothing. |

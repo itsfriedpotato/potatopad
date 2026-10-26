@@ -25,6 +25,8 @@ import { DEFAULT_LANE_OPTIONS, SKIP_RUN_ALERT_DEFAULT } from '../src/core/sender
 import type { ReceiptLike } from '../src/core/verify/index.ts';
 import { verifyP9 } from '../src/modules/p9/receipts.ts';
 import { createP9Runtime } from '../src/modules/p9/runtime.ts';
+import { ALERT_PASS_STALE_MS, alertPassStale, claimDelivery, DELIVERER_KEY, DELIVERER_TTL_MS, deliverAlerts, evaluateAlerts, markAlertPass, releaseDelivery } from '../src/core/alerts/engine.ts';
+import { watchdogAlerts } from '../src/core/alerts/watchdog.ts';
 import { loop } from '../src/core/supervisor/index.ts';
 import { Rig } from './fakes/rig.ts';
 import { FakeClock } from './fakes/arc.ts';
@@ -725,4 +727,66 @@ test('B13 item 9: the threshold is config: p9.yaml crankSkipRunAlert (default 5,
         assert.match(readFileSync(join(root, 'src', 'processes', 'crank.ts'), 'utf8'), /skipRunAlert: p9\.crankSkipRunAlert/);
         assert.match(readFileSync(join(root, 'config', 'modules', 'p9.yaml.example'), 'utf8'), /crankSkipRunAlert: 5/);
     } finally { store.close(); }
+});
+
+// ---------------------------------------------------------------- item 10: a wedged crank still pages
+
+test('B13 item 10: the api watchdog delivers the heartbeat and progress alerts once the crank\'s alert pass is stale, under the delivery claim; a recovered crank delivers again at once and nothing is delivered twice', async () => {
+    const store = Store.open(':memory:');
+    const hook = { url: 'https://api.telegram.org/bot1:test/sendMessage', kind: 'telegram' as const, chatId: '-100123' };
+    const posted: string[] = [];
+    const send = (async (_url: unknown, init?: { body?: string }) => { posted.push(String(init?.body)); return new Response(JSON.stringify({ ok: true }), { status: 200 }); }) as unknown as typeof fetch;
+    const required = ['keeper-crank', 'keeper-api'];
+    try {
+        let t = 30_000_000;
+        // The crank is alive but frozen: its heartbeat timer still beats, its loops stopped (progress markers and the alert pass go stale).
+        store.heartbeat('keeper-api', 2, t);
+        store.heartbeat('keeper-crank', 1, t, { phase: 'running' });
+        recordSnapshot(store, { portals: [], wallets: [], dailyBurnUsd: null }, t);
+        for (const key of ['crank:dispatch-at', 'crank:rpc-ok-at']) setRuntime(store, key, t, t);
+        markAlertPass(store, t);
+        assert.equal(claimDelivery(store, 'keeper-crank', t), true);
+        // Fresh: the watchdog does nothing.
+        assert.deepEqual(await watchdogAlerts(store, nullLogger, hook, required, t + 60_000, send), { delivered: 0, skipped: "the crank's alert pass is fresh" });
+        // Five minutes on: the crank's pass is stale; its claim too. The api evaluates and delivers.
+        t += 300_000;
+        store.heartbeat('keeper-crank', 1, t, { phase: 'running' });
+        store.heartbeat('keeper-api', 2, t);
+        assert.equal(alertPassStale(store, t), true);
+        const r = await watchdogAlerts(store, nullLogger, hook, required, t, send);
+        assert.ok(r.delivered >= 1, JSON.stringify(r));
+        assert.ok(posted.some(b => b.includes('observations-stale')), posted.join('\n'));
+        const sentKeys = () => store.db.all<{ key: string }>("SELECT key FROM alerts WHERE state='firing' AND sent_at IS NOT NULL ORDER BY key").map(x => x.key);
+        assert.ok(sentKeys().includes('observations-stale'));
+        assert.equal(getRuntime(store, DELIVERER_KEY), undefined, 'the api releases its claim after the pass');
+        // A dead crank: the heartbeat itself stale (critical heartbeat:keeper-crank), delivered by the api too.
+        t += 130_000;
+        store.heartbeat('keeper-api', 2, t);
+        const before = posted.length;
+        await watchdogAlerts(store, nullLogger, hook, required, t, send);
+        assert.ok(posted.slice(before).some(b => b.includes('heartbeat:keeper-crank') && b.includes('critical')), posted.slice(before).join('\n'));
+        // The crank recovers: it stamps its pass, takes the claim at once (the api released it) and delivers; the rows the api
+        // already sent are not due again, so nothing goes twice.
+        const already = posted.length;
+        markAlertPass(store, t);
+        assert.equal(claimDelivery(store, 'keeper-crank', t), true);
+        evaluateAlerts(store, nullLogger, status(store, required, t), t);
+        assert.equal(await deliverAlerts(store, hook, t, send), 0, 'nothing delivered twice');
+        assert.equal(posted.length, already);
+        assert.deepEqual(await watchdogAlerts(store, nullLogger, hook, required, t, send), { delivered: 0, skipped: "the crank's alert pass is fresh" });
+        // While the api is inside a pass (its claim held), a crank pass finds the claim taken and skips delivery, then takes it after the TTL.
+        t += ALERT_PASS_STALE_MS + 1;
+        assert.equal(claimDelivery(store, 'keeper-api', t), true);
+        assert.equal(claimDelivery(store, 'keeper-crank', t + 1), false, 'the api holds the claim');
+        assert.equal(claimDelivery(store, 'keeper-crank', t + DELIVERER_TTL_MS + 1), true, 'a stale claim is taken');
+        releaseDelivery(store, 'keeper-api');
+    } finally { store.close(); }
+});
+
+test('B13 item 10: the api process runs the watchdog loop on the operations file\'s webhook, and the crank stamps its pass and claims delivery', () => {
+    const api = readFileSync(join(root, 'src', 'processes', 'api.ts'), 'utf8');
+    assert.match(api, /loop\("alert-watchdog", async \(\) => \{ await watchdogAlerts\(store, log, hook, required\); \}, ALERT_WATCHDOG_MS, controller\.signal, log\)/);
+    assert.match(api, /webhook\(config\)/);
+    const crank = readFileSync(join(root, 'src', 'processes', 'crank.ts'), 'utf8');
+    assert.match(crank, /markAlertPass\(store\);\n\s*if \(hook && claimDelivery\(store, "keeper-crank"\)\)\n\s*await deliverAlerts\(store, hook\);/);
 });

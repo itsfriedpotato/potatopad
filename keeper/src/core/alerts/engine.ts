@@ -100,6 +100,40 @@ export interface DeliveryState { okAt?: number; failingSince?: number | undefine
 /** AF-115 (b): this many distinct alerts refused with no delivery between them is the channel failing, not the messages. */
 export const REFUSED_CHANNEL_KEYS = 2;
 export const DELIVERY_KEY = "alerts:delivery";
+/**
+ * Run B13 item 10 (Andrew's round-6 finding: a wedged crank pages nobody). The crank's alert pass stamps this marker
+ * (`alerts:evaluated-at`) each time it runs; the api process delivers in its place once the marker is older than
+ * ALERT_PASS_STALE_MS (the crank is dead, or alive but frozen: its loops hung, its heartbeat timer still beating).
+ * Delivery is claimed (`alerts:deliverer`, a short lease in keeper_runtime taken in one BEGIN IMMEDIATE) so the two
+ * processes never deliver at once: the crank claims every pass and keeps the claim; the api claims only while the
+ * marker is stale and releases its claim after each pass, so a recovered crank delivers again at once and nothing
+ * is sent twice (a row is marked sent inside the one pass that sent it).
+ */
+export const ALERT_PASS_KEY = "alerts:evaluated-at";
+export const ALERT_PASS_STALE_MS = 120_000;
+export const DELIVERER_KEY = "alerts:deliverer";
+export const DELIVERER_TTL_MS = 90_000;
+export function markAlertPass(store: Store, now = Date.now()): void { setRuntime(store, ALERT_PASS_KEY, now, now); }
+/** Is the crank's alert pass stale (never ran, or older than ALERT_PASS_STALE_MS)? */
+export function alertPassStale(store: Store, now = Date.now()): boolean {
+  const at = getRuntime<number>(store, ALERT_PASS_KEY);
+  return typeof at !== "number" || at > now || now - at > ALERT_PASS_STALE_MS;
+}
+/** Take (or renew) the delivery claim for `owner`; false while another owner's claim is younger than its TTL. */
+export function claimDelivery(store: Store, owner: string, now = Date.now(), ttlMs = DELIVERER_TTL_MS): boolean {
+  return store.tx((db) => {
+    const row = db.get<{ value: string }>("SELECT value FROM keeper_runtime WHERE key=?", DELIVERER_KEY);
+    const cur = row ? (JSON.parse(row.value) as { owner: string; at: number }) : undefined;
+    if (cur && cur.owner !== owner && cur.at <= now && now - cur.at <= ttlMs) return false;
+    db.run("INSERT INTO keeper_runtime(key,value,at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,at=excluded.at", DELIVERER_KEY, JSON.stringify({ owner, at: now }), now);
+    return true;
+  });
+}
+/** Give the claim up (the api after each of its passes), so the crank's next pass takes it without waiting out the TTL. */
+export function releaseDelivery(store: Store, owner: string): void {
+  const row = store.db.get<{ value: string }>("SELECT value FROM keeper_runtime WHERE key=?", DELIVERER_KEY);
+  if (row && (JSON.parse(row.value) as { owner: string }).owner === owner) store.db.run("DELETE FROM keeper_runtime WHERE key=?", DELIVERER_KEY);
+}
 /** G-7: a channel failing this long makes the keeper unhealthy (api/status.ts). */
 export const DELIVERY_FAILING_MS = 300_000;
 /** Day-one D1 item 8: gas price above the ceiling for this long alerts, well before send-idle's 15 min. */
