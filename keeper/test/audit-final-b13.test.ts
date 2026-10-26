@@ -8,7 +8,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { encodeAbiParameters, encodeErrorResult, encodeEventTopics, encodeFunctionResult, parseAbiItem, toFunctionSelector } from 'viem';
+import { encodeAbiParameters, encodeErrorResult, encodeEventTopics, encodeFunctionResult, parseAbiItem, toFunctionSelector, zeroAddress } from 'viem';
 import type { Address, Hex } from 'viem';
 import { Store } from '../src/core/store/index.ts';
 import { ConfigError, loadConfig } from '../src/core/config/index.ts';
@@ -44,6 +44,9 @@ import { raiseAlert, resolveAlert } from '../src/core/alerts/index.ts';
 import { P8_PASS_STALE_MS, P8_UNPLANNED_PREFIX, p8CutoverReadiness, p8PassWindowMs, recordP8Pass } from '../src/modules/p8/operations.ts';
 import { P8Store } from '../src/modules/p8/store.ts';
 import type { Launch as P8Launch } from '../src/modules/p8/store.ts';
+import { P8Runtime } from '../src/modules/p8/runtime.ts';
+import { P8_HOLDER_PAGES_PER_TICK } from '../src/modules/p8/reader.ts';
+import type { Log } from '../src/core/rpc/pool.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const a = (n: number) => ('0x' + n.toString(16).padStart(40, '0')) as Address;
@@ -789,4 +792,104 @@ test('B13 item 10: the api process runs the watchdog loop on the operations file
     assert.match(api, /webhook\(config\)/);
     const crank = readFileSync(join(root, 'src', 'processes', 'crank.ts'), 'utf8');
     assert.match(crank, /markAlertPass\(store\);\n\s*if \(hook && claimDelivery\(store, "keeper-crank"\)\)\n\s*await deliverAlerts\(store, hook\);/);
+});
+
+// ---------------------------------------------------------------- item 3: Portal 8 holder discovery, batched and bounded
+
+test('B13 item 3: the holder census reads every launch in batches of 100 tokens per eth_getLogs over wide windows, at most 8 requests a tick, pins each window, keeps per-token cursors, stays at the head, and rescans a cursor whose header is no longer canonical', async () => {
+    const PORTAL = a(0x20), N = 250, FROM = 0;
+    const token = (i: number) => a(0x10000 + i);
+    const launches: P8Launch[] = Array.from({ length: N }, (_, i) => ({ token: token(i), creator: a(2), hook: a(0x30000 + i), escrow: a(0x40000 + i), locker: a(5), positionId: String(i), tickStart: 0, tickBond: 200, tokenIsToken0: true, quote: a(6), payout: a(6), quoteDecimals: 6, poolId: ('0x' + (i + 1).toString(16).padStart(64, '0')) as Hex, burn: a(7), liquidity: a(8), lock: a(9) }));
+    const hashes = new Map<number, Hex>();
+    const hashOf = (b: number) => hashes.get(b) ?? (('0x' + b.toString(16).padStart(64, 'a')) as Hex);
+    const transfer = event('Token', 'Transfer');
+    const transfers: { token: Address; from: Address; to: Address; block: number }[] = [
+        { token: token(0), from: zeroAddress, to: a(0x500), block: 5 }, { token: token(0), from: a(0x500), to: a(0x501), block: 15 },
+        { token: token(120), from: zeroAddress, to: a(0x502), block: 12_000 }, { token: token(249), from: zeroAddress, to: a(0x503), block: 24_999 },
+    ];
+    const filters: { address: string[]; fromBlock: number; toBlock: number }[] = [];
+    const rpc = {
+        async request<T>(method: string, params: unknown[] = []): Promise<T> {
+            if (method === 'eth_getBlockByNumber') { const b = Number(BigInt(params[0] as string)); return { hash: hashOf(b), timestamp: '0x' + b.toString(16) } as T; }
+            throw Error(`unexpected RPC ${method}`);
+        },
+        async getLogs(f: { address?: string | string[]; fromBlock: number; toBlock: number }): Promise<Log[]> {
+            const addresses = Array.isArray(f.address) ? f.address : [f.address!];
+            filters.push({ address: addresses, fromBlock: f.fromBlock, toBlock: f.toBlock });
+            return transfers.filter(t => addresses.includes(t.token) && t.block >= f.fromBlock && t.block <= f.toBlock).map((t, i) => ({
+                address: t.token, topics: encodeEventTopics({ abi: [transfer], eventName: 'Transfer', args: { from: t.from, to: t.to } }) as string[],
+                data: encodeAbiParameters([{ type: 'uint256' }], [1n]), blockNumber: '0x' + t.block.toString(16), blockHash: hashOf(t.block),
+                transactionHash: ('0x' + (i + 1).toString(16).padStart(64, '0')) as Hex, transactionIndex: '0x0', logIndex: '0x' + i.toString(16) }));
+        },
+    };
+    const store = Store.open(':memory:');
+    try {
+        const runtime = new P8Runtime(store, rpc, { portal: PORTAL, fromBlock: FROM, thresholds: {} });
+        for (const l of launches) runtime.db.save(l, 10);
+        const cursorOf = (i: number) => runtime.db.cursor('holders:' + token(i));
+        // 250 launches, head 25,000, 10,000-block windows: 3 groups × 3 windows = 9 requests; 8 per tick.
+        const first = await runtime.reader.censusHolders(launches, 25_000, { span: 10_000 });
+        assert.equal(first.requests, 8);
+        assert.equal(first.pages, 8);
+        assert.equal(first.launches, N);
+        assert.equal(first.caughtUp, 200, 'the first two groups of 100 reached the head in three windows each');
+        assert.equal(first.behind, 50);
+        assert.deepEqual(first.reset, []);
+        assert.equal(first.estimatedTicksLeft, 1);
+        assert.ok(filters.every(f => f.address.length <= 100 && f.toBlock - f.fromBlock + 1 <= 10_000));
+        assert.deepEqual(filters.slice(0, 3).map(f => [f.fromBlock, f.toBlock, f.address.length]), [[0, 9_999, 100], [0, 9_999, 100], [0, 9_999, 50]], 'the furthest-behind window first, every group');
+        assert.equal(cursorOf(0)!.block, 25_000);
+        assert.equal(cursorOf(0)!.hash, hashOf(25_000));
+        assert.equal(cursorOf(249)!.block, 19_999, 'the last group still has its final window to read');
+        const second = await runtime.reader.censusHolders(launches, 25_000, { span: 10_000 });
+        assert.equal(second.requests, 1);
+        assert.equal(second.caughtUp, N);
+        assert.equal(second.behind, 0);
+        assert.equal(second.behindBlocks, 0);
+        assert.equal(second.estimatedTicksLeft, 0);
+        assert.equal(second.minCursor, 25_000);
+        // Every address a Transfer named is a holder of its token (the zero address never is); nothing crosses tokens.
+        assert.deepEqual(runtime.db.holders(token(0)), [a(0x500), a(0x501)]);
+        assert.deepEqual(runtime.db.holders(token(120)), [a(0x502)]);
+        assert.deepEqual(runtime.db.holders(token(249)), [a(0x503)]);
+        assert.deepEqual(runtime.db.holders(token(1)), []);
+        // At the head: one small window per group per tick (3 requests), the cursors follow.
+        filters.length = 0;
+        const third = await runtime.reader.censusHolders(launches, 25_005, { span: 10_000 });
+        assert.equal(third.requests, 3);
+        assert.deepEqual(filters.map(f => [f.fromBlock, f.toBlock]), [[25_001, 25_005], [25_001, 25_005], [25_001, 25_005]]);
+        assert.equal(cursorOf(249)!.block, 25_005);
+        // A head that regressed on the endpoint reads nothing; a cursor whose pinned header changed (a reorg) is reset and rescanned.
+        assert.equal((await runtime.reader.censusHolders(launches, 25_004, { span: 10_000 })).requests, 0);
+        hashes.set(25_005, ('0x' + 'bb'.repeat(32)) as Hex);
+        filters.length = 0;
+        const fourth = await runtime.reader.censusHolders(launches, 25_010, { span: 10_000, budget: 2 });
+        assert.equal(fourth.reset.length, N, 'every cursor was pinned at the reorganised block');
+        assert.equal(fourth.requests, 2);
+        assert.deepEqual(filters.map(f => [f.fromBlock, f.toBlock]), [[0, 9_999], [0, 9_999]], 'rescanned from fromBlock');
+        assert.ok(fourth.behind > 0);
+        // A window whose end header changes under the read is not committed (retried next tick).
+        const racing = { ...rpc, async getLogs(f: Parameters<typeof rpc.getLogs>[0]) { hashes.set(f.toBlock, ('0x' + 'cc'.repeat(32)) as Hex); return rpc.getLogs(f); } };
+        const r2 = new P8Runtime(Store.open(':memory:'), racing, { portal: PORTAL, fromBlock: FROM, thresholds: {} });
+        r2.db.save(launches[0]!, 10);
+        await assert.rejects(r2.reader.censusHolders([launches[0]!], 100, { span: 10_000 }), /P8 scan pin changed/);
+        assert.equal(r2.db.cursor('holders:' + token(0)), undefined);
+        r2.db.store.close();
+        // Bounds are refused, as the single-token walk's are.
+        await assert.rejects(runtime.reader.censusHolders(launches, 10, { span: 10_001 }), /invalid P8 holder census bounds/);
+        await assert.rejects(runtime.reader.censusHolders(launches, 10, { span: 100, maxEmitters: 101 }), /invalid P8 holder census bounds/);
+        await assert.rejects(runtime.reader.censusHolders(launches, 10, { span: 100, budget: 0 }), /invalid P8 holder census bounds/);
+        // /status shows the census the holder records.
+        setRuntime(store, 'holders:p8', { ...second, intervalMs: 1000, at: 1 }, 1);
+        assert.equal((status(store, [], 2) as unknown as { p8Holders: { caughtUp: number } }).p8Holders.caughtUp, N);
+    } finally { store.close(); }
+});
+
+test('B13 item 3: the holder process runs the batched census every tick, at the widest span the endpoints take, and records it for /status', () => {
+    const holder = readFileSync(join(root, 'src', 'processes', 'holder.ts'), 'utf8');
+    assert.match(holder, /const span = Math\.min\(LOGS_RANGE_CEILING, Math\.max\(policy\.scanSpan, rpc\.logsRangeMax\(\)\)\);/);
+    assert.match(holder, /await p8\.reader\.censusHolders\(launches, block, \{ span, budget: P8_HOLDER_PAGES_PER_TICK \}\)/);
+    assert.match(holder, /setRuntime\(store, 'holders:p8'/);
+    assert.doesNotMatch(holder, /followHolders\(launch/);
+    assert.equal(P8_HOLDER_PAGES_PER_TICK, 8);
 });

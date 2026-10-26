@@ -1,4 +1,6 @@
 import { P8Runtime } from "../modules/p8/runtime.ts";
+import { P8_HOLDER_PAGES_PER_TICK } from "../modules/p8/reader.ts";
+import { LOGS_RANGE_CEILING } from "../core/rpc/pool.ts";
 import { p8LiveGate } from "../modules/p8/operations.ts";
 /** Separate holder service: its environment lists only holder keystores. */
 import type { Address } from 'viem';
@@ -114,9 +116,15 @@ try {
         ...(p8 ? [loop('holder-p8', async () => {
             const launches = p8.db.launches();
             if (!launches.length) return;
-            const launch = launches[p8Index++ % launches.length]!, block = await rpc.blockNumber();
-            await p8.reader.followHolders(launch, block, policy.scanSpan);
+            const block = await rpc.blockNumber();
+            // Run B13 item 3: the batched, bounded holder census of EVERY launch each tick (P8_HOLDER_PAGES_PER_TICK windows
+            // of the widest span the endpoints take, at least holders.json scanSpan), reported in /status `p8Holders`;
+            // then one launch's dividend plan in rotation, as before. Pushes stay gated (send.json holders and p8).
+            const span = Math.min(LOGS_RANGE_CEILING, Math.max(policy.scanSpan, rpc.logsRangeMax()));
+            const census = await p8.reader.censusHolders(launches, block, { span, budget: P8_HOLDER_PAGES_PER_TICK });
+            setRuntime(store, 'holders:p8', { ...census, intervalMs: policy.intervalMs, at: Date.now() });
             if (!moduleGate('p8')) return;
+            const launch = launches[p8Index++ % launches.length]!;
             const lane = lanes.find(l => !l.halted && !l.hasPending() && (deferred.get(l.wallet) ?? 0) <= Date.now());
             if (!lane) return;
             const plan = await p8.plan(launch, lane.wallet, block, 'CRANK', true, 'holders');

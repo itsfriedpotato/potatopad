@@ -17,6 +17,21 @@ export function poolKey(token: Address, quote: Address, hook: Address) {
     const tokenIs0 = BigInt(token) < BigInt(quote);
     return { currency0: tokenIs0 ? token : quote, currency1: tokenIs0 ? quote : token, fee: 0x800000, tickSpacing: 200, hooks: hook };
 }
+/** Run B13 item 3: the holder census reads at most this many eth_getLogs windows per holder tick (as the v4 backfill's 8 chunks). */
+export const P8_HOLDER_PAGES_PER_TICK = 8;
+/** Run B13 item 3: tokens per eth_getLogs (the probe ladder's top; the pool splits above an endpoint's measured cap). */
+export const P8_HOLDER_MAX_EMITTERS = 100;
+export interface P8HolderCensus {
+    head: number; span: number; maxEmitters: number; budget: number; requests: number; pages: number; launches: number;
+    /** Launches whose holder cursor is at the head after this tick, and the rest. */
+    caughtUp: number; behind: number;
+    /** The lowest holder cursor (fromBlock − 1 while some launch has none), and how far it is behind the head. */
+    minCursor: number | null; behindBlocks: number;
+    /** Launches whose pinned cursor header was no longer canonical: rescanned from fromBlock. */
+    reset: Address[];
+    /** Ticks the backfill still needs at this budget and span (0 once every launch is at the head). */
+    estimatedTicksLeft: number;
+}
 export class P8Reader {
     readonly rpc: P8Rpc;
     readonly db: P8Store;
@@ -141,6 +156,94 @@ export class P8Reader {
         const scanned = this.db.cursor('launches')?.block === block;
         // RA-K-5: `scanned` (the launch log scan reached the head) lets the C9 watch tell "no launch found" from "not yet".
         return { seen, expected: expected.toString(), complete: BigInt(seen) === expected && scanned, scanned };
+    }
+    /**
+     * Run B13 item 3 (Andrew's round-6 finding: the holder path needed about 68 days to find every Portal 8 holder).
+     * The holder census, batched and bounded: launches are grouped by their holder cursor (every launch starts at
+     * `fromBlock`, so they share one), each group is read `maxEmitters` tokens at a time with ONE eth_getLogs per
+     * window of `span` blocks (the pool splits an address list above the endpoint's cap itself), at most `budget`
+     * requests per tick; the window's end header is pinned before and after the read, every log must be from a token
+     * of the chunk and inside the window, and each token's cursor moves to the window's end in one transaction. The
+     * old one-token-one-page-per-tick walk (`followHolders`, kept for the tests) needed N × Δ/span ticks (N launches,
+     * Δ blocks since fromBlock); this needs ⌈N/maxEmitters⌉ × ⌈Δ/span⌉ requests at `budget` per tick, and then one
+     * request per group per tick to stay at the head. A holder's membership is over-approximating (every address a
+     * Transfer named; `pendingOf` decides the push), so a log from a block that is later reorganised costs nothing;
+     * a cursor whose pinned header is no longer canonical is reset to `fromBlock` (named in `reset`) and rescanned.
+     */
+    async censusHolders(launches: readonly Launch[], head: number, o: { span: number; maxEmitters?: number; budget?: number }): Promise<P8HolderCensus> {
+        const span = o.span, maxEmitters = o.maxEmitters ?? P8_HOLDER_MAX_EMITTERS, budget = o.budget ?? P8_HOLDER_PAGES_PER_TICK;
+        if (!Number.isInteger(span) || span < 1 || span > 10000 || !Number.isInteger(maxEmitters) || maxEmitters < 1 || maxEmitters > 100 || !Number.isInteger(budget) || budget < 1)
+            throw Error('invalid P8 holder census bounds');
+        if (!Number.isSafeInteger(head) || head < 0) throw Error('invalid P8 block');
+        const topic = toEventSelector('Transfer(address,address,uint256)');
+        const headers = new Map<number, Hex>();
+        const pinned = async (block: number) => { let h = headers.get(block); if (h === undefined) { h = (await this.header(block)).hash; headers.set(block, h); } return h; };
+        const reset: Address[] = [];
+        // The launches still behind the head, grouped by the block their holder cursor continues from.
+        const collect = async (first: boolean) => {
+            const groups = new Map<number, Launch[]>();
+            for (const l of launches) {
+                const cur = this.db.cursor('holders:' + l.token);
+                let from = this.config.fromBlock;
+                if (cur) {
+                    if (head < cur.block) continue; // the head regressed on this endpoint: nothing this tick
+                    if (first && (await pinned(cur.block)) !== cur.hash) {
+                        this.db.store.db.run('DELETE FROM p8_cursors WHERE key=?', `${this.config.portal}:holders:${l.token}`);
+                        reset.push(l.token);
+                    }
+                    else from = cur.block + 1;
+                }
+                if (from > head) continue;
+                groups.set(from, [...(groups.get(from) ?? []), l]);
+            }
+            return groups;
+        };
+        let requests = 0, pages = 0;
+        // Window after window while the budget lasts; within a window the furthest-behind group first, so a launch found
+        // late does not wait behind the others.
+        outer: for (let first = true; requests < budget; first = false) {
+            const groups = await collect(first);
+            if (groups.size === 0) break;
+            for (const [from, members] of [...groups.entries()].sort((x, y) => x[0] - y[0])) {
+                const end = Math.min(head, from + span - 1);
+                for (let i = 0; i < members.length; i += maxEmitters) {
+                    if (requests >= budget) break outer;
+                    const chunk = members.slice(i, i + maxEmitters), emitters = new Set(chunk.map(l => l.token));
+                    const endHash = await pinned(end);
+                    const logs = await this.rpc.getLogs({ address: [...emitters], topics: [topic], fromBlock: from, toBlock: end });
+                    requests++;
+                    const holders = new Map<Address, Set<Address>>();
+                    for (const log of logs) {
+                        const token = log.address.toLowerCase() as Address, n = Number(BigInt(log.blockNumber));
+                        if (!emitters.has(token) || log.removed || !Number.isSafeInteger(n) || n < from || n > end || !/^0x[0-9a-f]{64}$/i.test(log.transactionHash))
+                            throw Error('P8 noncanonical holder log');
+                        const args = decodeEventLog({ abi: READ, eventName: 'Transfer', topics: log.topics as [Hex, ...Hex[]], data: log.data as Hex, strict: true }).args;
+                        const set = holders.get(token) ?? new Set<Address>();
+                        for (const h of [args.from, args.to]) if (h.toLowerCase() !== zeroAddress) set.add(address(h));
+                        holders.set(token, set);
+                    }
+                    if ((await this.header(end)).hash !== endHash) throw Error('P8 scan pin changed');
+                    this.db.store.tx(db => {
+                        const now = Date.now();
+                        for (const l of chunk) {
+                            const cur = this.db.cursor('holders:' + l.token);
+                            if ((cur?.block ?? this.config.fromBlock - 1) !== from - 1) throw Error('P8 cursor raced');
+                            for (const h of holders.get(l.token) ?? [])
+                                db.run('INSERT INTO holders(source,holder,share,changed_block,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(source,holder) DO NOTHING', l.token, h, '0', end, now);
+                            this.db.commit('holders:' + l.token, end, endHash);
+                        }
+                    });
+                    pages++;
+                }
+            }
+        }
+        const caughtUp = this.db.store.db.get<{ n: number }>('SELECT count(*) n FROM p8_cursors WHERE key>=? AND key<? AND block>=?', `${this.config.portal}:holders:`, `${this.config.portal}:holders;`, head)!.n;
+        const scanned = this.db.store.db.get<{ n: number; lowest: number | null }>('SELECT count(*) n,min(block) lowest FROM p8_cursors WHERE key>=? AND key<?', `${this.config.portal}:holders:`, `${this.config.portal}:holders;`)!;
+        const minCursor = scanned.n < launches.length ? this.config.fromBlock - 1 : scanned.lowest;
+        const behindBlocks = minCursor === null ? head - this.config.fromBlock + 1 : Math.max(0, head - minCursor);
+        const groupsLeft = Math.ceil(launches.length / maxEmitters);
+        return { head, span, maxEmitters, budget, requests, pages, launches: launches.length, caughtUp, behind: launches.length - caughtUp, minCursor, behindBlocks, reset,
+            estimatedTicksLeft: Math.ceil(groupsLeft * Math.ceil(behindBlocks / span) / budget) };
     }
     async followHolders(l: Launch, block: number, span = 1000) {
         return this.page('holders:' + l.token, l.token, toEventSelector('Transfer(address,address,uint256)'), block, span, async (logs) => {
