@@ -64,6 +64,20 @@ what the GK still has in flight (rollback, §D).
      `cutover-compare.ts preflight` says `oldKeeperStoppable: true` (§B step 0). Reason: stopping the old keeper with
      the failover off leaves Portal 8 launches uncranked with no alert (RV1 §4, I10 cutover). Dividend claims follow
      the holder path above if the team also moves them; the preflight covers the crank duties.
+     **Run B13 (2026-10-26), Portal 8 dividend pushes stay with the old keeper after the crank cutover** (M's
+     decision, following Andrew's O1): stopping the old keeper's cranks (§B step 1) is the AF-25 cutover above and is
+     unaffected; its **dividend pushes keep running** (a separate schedule on its side, or its service kept for them
+     alone, C2) until the GK's holder path can find every Portal 8 holder and is proved. Run B13 item 3 gives the
+     holder process a batched, bounded census (`P8Reader.censusHolders`: 100 tokens per `eth_getLogs`, windows of the
+     widest span the endpoints take, 8 windows a tick; `/status` `p8Holders`); before it, one launch's one page a
+     tick could not converge at Portal 8's launch rate. **Proof before switching `holderFile` `p8: true` on with
+     `send.json` `modules.holders: true`:** (1) `p8Holders.behind` is 0 and `caughtUp` equals `launches` for a full
+     day while launches keep being found (`estimatedTicksLeft` 0, no `reset` in that day); (2) a 24 h window of the
+     old keeper's `claimDividendsFor` recipients (its sends over that window, `cutover-compare.ts shadow`) is within
+     the GK's `holders` rows for those tokens (every recipient the old keeper paid is a holder the GK knows);
+     (3) one P8 pass of the holder planner at `modules.holders: false` planned pushes (the plans are logged, nothing
+     sent). Until then run with no P8 entry in `holderFile`, or `p8: true` with `modules.holders: false` (the census
+     runs, nothing pushes). Stopping the old keeper's dividend pushes before that proof leaves Portal 8 holders unpaid.
    - **H11, Portal 7 conversion.** The GK's P6/P7 duties are `collect()` on the locker, `distribute()` and
      `claim(creator)` on the splitter. If the old keeper converts through another call (for example a keeper
      forwarder), those transactions show as `unclassified` in the shadow, and taking them over is a code change.
@@ -73,7 +87,7 @@ what the GK still has in flight (rollback, §D).
 Nothing needs coordinating: at `KEEPER_SEND=0` with no keystores the GK has no lanes and signs nothing (HANDOFF 1.4,
 3.5). The old keeper keeps running unchanged.
 
-### A.1 Length: open item C3 (Potato with M): 24 h or 72 h
+### A.1 Length: ~~open item C3 (Potato with M): 24 h or 72 h~~ C3 ruled: 72 h as three 24 h windows (M, 2026-10-07; recorded run B13, 2026-10-26)
 
 - **A 24 h window contains one full P6/P7 census.** The full pass runs at most once every 24 h
   (`src/modules/p6p7/runtime.ts`, `scan(full)`; `CENSUS_MS` 86,400,000 in `discover.ts`); the tail pass runs every
@@ -84,10 +98,15 @@ Nothing needs coordinating: at `KEEPER_SEND=0` with no keystores the GK has no l
 - **It can be re-run later.** `target_history` keeps closed rows for `KEEPER_RETENTION_DAYS` (default 14), so a
   window can be compared again with other flags.
 
-**Open item C3 (Potato with M); neither figure is chosen here.** The reasons for **24 h** are above. HANDOFF H10 asks
+~~**Open item C3 (Potato with M); neither figure is chosen here.** The reasons for **24 h** are above. HANDOFF H10 asks
 for a **72 h** SEND=0 run "with persistent restarts": the restarts are the part a 24 h run does not test. If 72 h
 stands, run the comparison over each of the three 24 h days; all three must pass, and at least one GK restart (a
-redeploy) falls inside them. The period chosen goes in HANDOFF §D row C3.
+redeploy) falls inside them. The period chosen goes in HANDOFF §D row C3.~~
+**Ruled by M on 2026-10-07 (recorded here run B13, 2026-10-26): 72 h, run as three 24 h comparison windows (§A.2,
+one `cutover-compare.ts shadow` per day), all three passing, with at least one GK restart (a redeploy) inside
+them; a restart outside the windows does not count.** Source: contracts `docs/portal9/DECISIONS_REGISTER.md`
+DR-OPS-20 item 1 and DR-OPS-21. The reasons for 24 h above are why each window is a day; H10's restarts are why there
+are three. HANDOFF §D row C3 says the same.
 
 ### A.2 What the shadow must show, and where to read it
 
@@ -201,10 +220,19 @@ transaction it already broadcast.
    keeper's own P8 send. Otherwise exit 2 and the `reasons` (gate closed and why, `n of N` launches and the stall
    that reset them, stale record, stale plan, a gated P8 nonce, a crank wallet that cannot send). **Do not start
    step 1 before exit 0.** If it does not get there, fix the reason it names, or abandon the cutover (`"p8": false`, the old
-   keeper keeps running).
+   keeper keeps running). Since run B13 the verdict is set-based (every launch the registry knows now must have been
+   planned in the current live window; `missing` names the rest; a restart inside the window keeps the set, a launch
+   found after the verdict makes it false again until planned; `p8:launch-unplanned:<token>` after a whole pass
+   window). **The old keeper's Portal 8 dividend pushes are not part of this cutover** (§0 item 5, run B13): stop its
+   cranks at step 1, keep its dividend pushes until the GK's holder census is proved.
 1. **Stop the old keeper** (service name: HANDOFF §D row C2). On Railway, remove its active deployment or scale it
    to zero, **and** remove or disable any cron schedule on that service. Railway setting names are unverified
    here, so check in the dashboard that no deployment or scheduled run is left. Note the UTC time `STOP`.
+   **Run B13 (2026-10-26): except its Portal 8 dividend pushes** (§0 item 5): what stops here is its cranking
+   (Portals 6/7/8 cranks, treasury and creator claims); its `claimDividendsFor` schedule for Portal 8 keeps running
+   (a scheduled run or a service kept for that alone, named in C2) until the GK's holder census is proved. The GK
+   never pushes Portal 8 dividends while `holderFile` has no P8 entry or `modules.holders` is false, so the two do
+   not overlap in work (criterion C.2 is unaffected).
 2. **Confirm no in-flight transactions from its wallets.** On Potato's machine, for each old wallet, on two
    independent endpoints:
    ```sh

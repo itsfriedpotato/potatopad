@@ -260,7 +260,7 @@ tests: `test/audit-final-b2.test.ts` (7) and one in `test/handoff-check.test.ts`
 
 **Found, not fixed (for M).**
 1. Step 3.6 (the full check after deploy) refuses `KEEPER_SEND=1` and any `send.json` switch that is true, as the full
-   mode always has. By the time Portal 9 deploys, the keeper may already send (P6/P7 after the SEND=0 run (its length: C3); P8 failover
+   mode always has. By the time Portal 9 deploys, the keeper may already send (P6/P7 after the SEND=0 run (72 h as three 24 h windows, C3 ruled; run B13); P8 failover
    on at cutover, AF-25), so the full check cannot run against the live service's config as it stands. It needs a
    ruling: a sending-host variant of the full mode, or the check run against a SEND=0 copy of the config.
 2. Since AF-26 (run B), `probe.ts` and `finality-probe.ts` show each official endpoint as `[redacted]`: an official URL
@@ -1152,9 +1152,11 @@ required. Before AF-26 the finality line and JSON carried the full URL, token in
    `alert-delivery-failing`. Right after a start it is 503 for a while (step 4).
    `/status` adds `portals[]` (`registrySeen` vs `registryExpected`, `censusAt`, `tailAt`, `targets`, backlog values),
    `wallets[]`, `sends`, `successRate10m`, `lastSuccessfulSendAt`, `alerts` (critical first) and `alertsFiring`.
-5. **The SEND=0 run (H10)** with persistent restarts, for the length open item C3 settles (Potato with M: 72 h, H10's
+5. **The SEND=0 run (H10)** with persistent restarts, ~~for the length open item C3 settles (Potato with M: 72 h, H10's
    figure, for the restarts a shorter run does not test; or 24 h, the runbook's §A.1, one full P6/P7 census and every
-   hour of the day once), compared with the existing swarm at the same blocks
+   hour of the day once),~~ **C3 ruled (M, 2026-10-07; recorded here run B13, 2026-10-26): 72 h, run as three 24 h
+   comparison windows, all three passing, with at least one keeper restart (a redeploy) inside them** (contracts
+   `DECISIONS_REGISTER.md` DR-OPS-20 item 1 and DR-OPS-21), compared with the existing swarm at the same blocks
    (the comparison is `cutover-compare.ts shadow`, `docs/CUTOVER_RUNBOOK.md` §A; switching on follows its §B). Then,
    for sending, every one of these must hold (each is checked by the code; any one missing means nothing signs):
    - `KEEPER_SEND=1`;
@@ -1184,7 +1186,7 @@ required. Before AF-26 the finality line and JSON carried the full URL, token in
    `node /app/scripts/handoff-check.ts --post-deploy`. It runs every check of the full mode, all five of disclosure
    D-1's conditions included (AF-24), and skips only the refusals that require sending to be off (`KEEPER_SEND=1`, a
    module's `send: true`, a `send.json` switch that is true; `send.json` must still be well formed), because by then the
-   keeper may already be sending (P6/P7 after the SEND=0 run (its length: C3), the P8 failover on at cutover, AF-25). A sending host's
+   keeper may already be sending (P6/P7 after the SEND=0 run (72 h as three 24 h windows, C3 ruled; run B13), the P8 failover on at cutover, AF-25). A sending host's
    files are checked as the service would start them: `KEEPER_KEYSTORES` and `KEEPER_PASSWORD_FILE`, and
    `KEEPER_HOLDER_KEYSTORES` with `KEEPER_HOLDER_PASSWORD_FILE` when `holderFile` is set (the service runs the holder
    only then; run B8 item 1); each is stat-ed, none is opened. Success is the step-2 line with `"send"` as `KEEPER_SEND` is set, `"mode":"post-deploy"`
@@ -1583,7 +1585,7 @@ against a local anvil started with `--chain-id 5042`. Full transcript: `docs/HAN
 | H9 | none (procedure): no legacy key in `KEEPER_KEYSTORES`; stop the legacy key, then start the lane | open (M) |
 | H10 | `KEEPER_SEND=0` and `send.json` `"send": false` for 72 h | open |
 | H11 | none: the p6p7 module takes no params (`src/processes/crank.ts:71-72` refuses any). A converter other than the implemented one is a code change. | open (team answer) |
-| H12 | `KEEPER_MODULES_DIR/p8.yaml` (`mode`, `send`, `params.portal`, `params.fromBlock`, `params.thresholds`, `params.failover.{enabled,teamDecision,floors}`) and `send.json` `modules.p8`. **Needed even with `mode: OFF`** (2026-10-13, R2-K-3): `params.portal` and `params.fromBlock` let the C9 watch discover Portal 8 pools; without them `c9:p8-unwatched` (critical) | **Decided (AF-25, M 2026-10-16):** the GK's P8 failover crank is on at cutover, preflight first (runbook §B step 0). Values (floors, the old keeper's wallets) still Potato's |
+| H12 | `KEEPER_MODULES_DIR/p8.yaml` (`mode`, `send`, `params.portal`, `params.fromBlock`, `params.thresholds`, `params.failover.{enabled,teamDecision,floors}`) and `send.json` `modules.p8`. **Needed even with `mode: OFF`** (2026-10-13, R2-K-3): `params.portal` and `params.fromBlock` let the C9 watch discover Portal 8 pools; without them `c9:p8-unwatched` (critical) | **Decided (AF-25, M 2026-10-16):** the GK's P8 failover crank is on at cutover, preflight first (runbook §B step 0). Values (floors, the old keeper's wallets) still Potato's. **Run B13 (2026-10-26), Portal 8 dividend pushes (`claimDividendsFor`): the old keeper keeps pushing them after the crank cutover** (M's decision, following Andrew's O1): the crank cutover (AF-25) is unaffected; the holder path takes them over only once its Portal 8 holder census (run B13 item 3, `/status` `p8Holders`) exists and is proved: `holderFile` `p8: true` with `send.json` `modules.holders: true` only after `p8Holders.behind` is 0 and `caughtUp` equals `launches` through a full day, and a 24 h window of the old keeper's `claimDividendsFor` recipients (its sends, `cutover-compare.ts shadow`) is within the keeper's `holders` rows for those tokens. Until then `holderFile` may carry `p8: true` with `modules.holders: false` (the census runs, nothing pushes), or no P8 entry |
 | H13 | none (measured): `eth_createAccessList` on the send/read endpoints; only the first send answers it (SEND=0 never calls it, nor does the probe) | open (measurement) |
 | H14 | none (measured): the `pending` tag on the endpoints; only the first send answers it | open (measurement) |
 | H15 | none (code): legacy type-0 transactions | open (measurement) |
@@ -1596,7 +1598,7 @@ against a local anvil started with `--chain-id 5042`. Full transcript: `docs/HAN
 | P9-H5 | none: `abi/p9/` vendored by run B7 at contracts **`45f3f996`** (run A5c build). The deploy must use that commit's build; if it deploys a later commit (`$AUDIT`), re-vendor first: `node scripts/vendor-p9.ts <contracts repo> <its contracts-portal9/out> $AUDIT`, then `npm test` | **closed** (run B7; recorded run B8) |
 | C1 | **The old keeper's wallet addresses** (every address its Railway service sends from, Portals 6/7/8): `cutover-compare.ts shadow --wallets 0x…,0x…`; also the §0 item 4 disjointness check in `docs/CUTOVER_RUNBOOK.md` | open (Potato; added 2026-10-07) |
 | C2 | **The old keeper's Railway service name** (and any cron schedule on it): the service stopped in runbook §B step 1 and restarted in §D step 4 | open (Potato; added 2026-10-07) |
-| C3 | **The shadow-period length, open (Potato with M).** Two figures stand: **72 h** (H10: the SEND=0 run "with persistent restarts", because restarts are what a shorter run does not test) and **24 h** (runbook §A.1: one full P6/P7 census per 24 h, and every hour of the day once). If 72 h stands: three clean 24 h comparison windows with at least one GK restart. This file and the runbook defer to C3 | open (Potato with M; added 2026-10-07) |
+| C3 | ~~**The shadow-period length, open (Potato with M).** Two figures stand: **72 h** (H10: the SEND=0 run "with persistent restarts", because restarts are what a shorter run does not test) and **24 h** (runbook §A.1: one full P6/P7 census per 24 h, and every hour of the day once). If 72 h stands: three clean 24 h comparison windows with at least one GK restart. This file and the runbook defer to C3~~ **Ruled (M, 2026-10-07; recorded run B13, 2026-10-26): 72 h, run as three 24 h comparison windows (`cutover-compare.ts shadow`, runbook §A.2), all three passing, with at least one keeper restart (a redeploy) inside them.** Source: contracts `docs/portal9/DECISIONS_REGISTER.md` DR-OPS-20 item 1 and DR-OPS-21 (read with `git -C`, `cc6a2b41`). A restart outside the windows does not count (DR-OPS-21) | **ruled** (M, 2026-10-07; this file and the runbook §A.1 said "open" until run B13) |
 
 
 ## 0. Reconciliation against the code (2026-10-06, branch `codex/argus-gk5`)
