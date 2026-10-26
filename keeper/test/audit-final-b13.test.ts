@@ -21,6 +21,10 @@ import { once } from 'node:events';
 import { getRuntime, setRuntime } from '../src/core/api/observations.ts';
 import { WalletLease } from '../src/core/sender/lease.ts';
 import { awaitLeasesFree, leaseWaitKey } from '../src/core/sender/duplicate.ts';
+import { loop } from '../src/core/supervisor/index.ts';
+import { Rig } from './fakes/rig.ts';
+import { FakeClock } from './fakes/arc.ts';
+import { DONE_TOPIC, SIM_CHAIN_ID, SimChain, SimEndpoint, simNet, WORK, workData, workId } from './fakes/chain.ts';
 import { AR5_HOLD_BLOCKS, ar5Held, ar5Parties, ar5Revert } from '../src/modules/p9/ar5.ts';
 import { P9Store } from '../src/modules/p9/persistence.ts';
 import { P9Reader } from '../src/modules/p9/read.ts';
@@ -586,4 +590,56 @@ test('B13 item 7: /healthz is served by health() and /status by status(), both b
         for (const key of ['sends', 'successRate10m', 'resolved10m', 'lastSuccessfulSendAt', 'v4Pools', 'alerts', 'alertsFiring', 'portals', 'wallets', 'c9', 'ledger']) assert.ok(key in full.body, key);
         assert.deepEqual(full.body.heartbeat, healthz.body.heartbeat);
     } finally { server.closeAllConnections(); await new Promise<void>(r => server.close(() => r())); store.close(); }
+});
+
+// ---------------------------------------------------------------- item 8: the holder's lease on a redeploy during an RPC outage
+
+test('B13 item 8: a shutdown during an RPC outage releases the lane\'s lease at once (before the loops drain), raises no lease-lost, and the closed lane signs nothing', async () => {
+    const chain = new SimChain(), ep = new SimEndpoint('https://b13.sim', chain), clock = new FakeClock();
+    const rig = await Rig.open({ chainId: SIM_CHAIN_ID, transport: simNet(ep), urls: [{ url: ep.url, canSend: true }], now: clock.now, sleep: clock.sleep });
+    try {
+        const lane = await rig.lane(0);
+        lane.startLeaseRenewal();
+        const leases = () => rig.store.db.get<{ n: number }>('SELECT count(*) n FROM wallet_leases')!.n;
+        assert.equal(leases(), 1);
+        // The outage: every read answers 502. A loop (as the holder's holder-scan) is stuck in an RPC call when the signal comes.
+        ep.faults.read5xx = 1;
+        const abort = new AbortController();
+        let loopEnded = false, workStarted = false;
+        const running = loop('holder-scan', async () => { workStarted = true; await rig.pool.blockNumber(); }, 1000, abort.signal, nullLogger).then(() => { loopEnded = true; });
+        while (!workStarted) await new Promise(r => setImmediate(r));
+        // The holder's and the crank's signal handler: abort the loops AND release the leases, in that order, at once.
+        const lanes = [lane];
+        const onSignal = () => { abort.abort(); for (const l of lanes) l.close(); };
+        onSignal();
+        assert.equal(leases(), 0, 'released on the signal, not after the drain');
+        assert.equal(loopEnded, false, 'the loop is still inside its failing RPC call');
+        assert.equal(lane.closed, true);
+        await running;
+        assert.equal(loopEnded, true);
+        // Nothing alerts the release as a loss, nothing signs, nothing renews.
+        assert.equal(rig.store.db.get("SELECT 1 FROM alerts WHERE key LIKE 'lease-lost:%'"), undefined);
+        const refused = await lane.submit({ module: 'p6p7', kind: 'collect', to: WORK, data: workData(workId(1)), targets: ['t1'], proof: [{ target: 't1', address: WORK, topic0: DONE_TOPIC }] });
+        assert.deepEqual(refused, { status: 'refused', reason: 'lease-lost', detail: 'the lane is closed: its lease was released at shutdown' });
+        assert.deepEqual(await lane.tick(), { pending: 0, halted: undefined });
+        clock.advance(120_000);
+        lane.startLeaseRenewal();
+        assert.equal(leases(), 0, 'a closed lane never re-takes its lease');
+        assert.equal(rig.store.db.get("SELECT 1 FROM alerts WHERE key LIKE 'lease-lost:%'"), undefined);
+        lane.close();
+        // The next container's lane takes the wallet immediately, with no TTL to wait out.
+        const next = new WalletLease(rig.store, SIM_CHAIN_ID, lane.wallet, { ttlMs: 60_000, now: clock.now });
+        next.acquire();
+        assert.equal(next.held(), true);
+        next.release();
+    } finally { rig.close(); }
+});
+
+test('B13 item 8: the crank and the holder release their leases in the shutdown signal handler itself', () => {
+    const crank = readFileSync(join(root, 'src', 'processes', 'crank.ts'), 'utf8');
+    assert.match(crank, /onShutdownSignals\(\(\) => \{ controller\.abort\(\); releaseAll\(\); \}, log\);/);
+    assert.ok(crank.indexOf('const lanes: Lane[] = [];') < crank.indexOf('onShutdownSignals('), 'the lanes exist before the handler can run');
+    const holder = readFileSync(join(root, 'src', 'processes', 'holder.ts'), 'utf8');
+    assert.match(holder, /onShutdownSignals\(\(\) => \{ abort\.abort\(\); releaseAll\(\); \}, log\);/);
+    assert.ok(holder.indexOf('const lanes: Lane[] = [];') < holder.indexOf('onShutdownSignals('));
 });

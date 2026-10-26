@@ -215,6 +215,8 @@ export class Lane {
   readonly #gapSince = new Map<number, number>();
   #foreignCheckedAt = 0;
   #renewTimer: NodeJS.Timeout | undefined;
+  /** Run B13 item 8: close() released the lease; the lane signs, broadcasts, renews and alerts nothing after it. */
+  #closed = false;
   /** The chain's nonce when foreign activity at idle was seen; becomes the floor on resume(). */
   #seenLatest: number | undefined;
   readonly stats = { submitted: 0, broadcasts: 0, rebroadcasts: 0, replacements: 0, cancels: 0, included: 0, dropped: 0, foreign: 0 };
@@ -258,7 +260,7 @@ export class Lane {
    * a submit or a tick can never outlast the TTL. Idempotent; stopped by close().
    */
   startLeaseRenewal(intervalMs = Math.max(1_000, Math.floor(this.#d.lease.ttlMs / 4))): void {
-    if (this.#renewTimer) return;
+    if (this.#renewTimer || this.#closed) return;
     this.#renewTimer = setInterval(() => {
       try {
         if (this.#haltKind !== "lease") this.#renewLease();
@@ -276,6 +278,8 @@ export class Lane {
    */
   #renewLease(): boolean {
     const { lease, store, log } = this.#d;
+    // Run B13 item 8: a closed lane released its lease itself; its row being gone is not a loss to alert.
+    if (this.#closed) return false;
     const r = lease.renew();
     if (r.status === "renewed") return true;
     const chain = this.#d.journal.chainId;
@@ -304,11 +308,22 @@ export class Lane {
     this.#haltKind = undefined;
   }
 
-  /** Release the lease. Safe to call more than once and on every exit path (B-3). */
+  /**
+   * Release the lease. Safe to call more than once and on every exit path (B-3). Run B13 item 8: called from the
+   * shutdown signal itself, before the loops drain, so a lane busy in an RPC call during an outage still gives its
+   * lease up at once (not after the drain window and a SIGKILL, when it was left for the TTL, about a minute). A
+   * closed lane refuses every submit, renews nothing and raises no lease-lost; a submit or tick already in flight
+   * finds the lease gone before it signs or broadcasts (assertHeld / held()), as any lost lease.
+   */
   close(): void {
     if (this.#renewTimer) clearInterval(this.#renewTimer);
     this.#renewTimer = undefined;
+    this.#closed = true;
     this.#d.lease.release();
+  }
+
+  get closed(): boolean {
+    return this.#closed;
   }
 
   #secondSenderKey(): string {
@@ -328,6 +343,7 @@ export class Lane {
   async #submit(a: Action): Promise<SubmitResult> {
     const { journal, gas, signer, lease, pool, log } = this.#d;
     const refused = (reason: RefusalReason, detail: string): SubmitResult => ({ status: "refused", reason, detail });
+    if (this.#closed) return refused("lease-lost", "the lane is closed: its lease was released at shutdown");
     if (this.#halted) return refused("halted", this.#halted);
     if (!this.#d.gate(a.module)) return refused("send-off", "module/global SEND is off");
     if (!lease.held()) return refused("lease-lost", "this process does not hold the wallet lease");
@@ -486,6 +502,7 @@ export class Lane {
   /** Heartbeat the lease and resolve what can be resolved. Safe to call any time. */
   tick(): Promise<{ pending: number; halted: string | undefined }> {
     return this.#serial(async () => {
+      if (this.#closed) return { pending: this.#d.journal.pending(this.wallet).length, halted: this.#halted };
       if (this.#haltKind !== "lease") this.#renewLease();
       await this.#reconcile();
       if (this.#haltKind === "second-sender") await this.#recheckForeign();

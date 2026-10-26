@@ -28,16 +28,18 @@ if (cfg.send && !ops.sendControlFile)
     throw Error('holder signing requires live send-control file');
 const policy = holderPolicy(ops.holderFile), control = new SendControl(ops.sendControlFile ?? '', process.env, policy.p9), log = createLogger({ level: cfg.logLevel });
 const store = Store.open(cfg.dbPath), abort = new AbortController();
-onShutdownSignals(() => abort.abort(), log);
+const lanes: Lane[] = [];
+/** B-3: every exit path releases the leases first. */
+const releaseAll = () => { for (const lane of lanes) { try { lane.close(); } catch { /* store may be gone */ } } };
+// Run B13 item 8: the leases are released on the signal itself, not after the loops drain (an RPC outage used to leave
+// a holder's lease behind for about a minute, the TTL); a closed lane signs nothing.
+onShutdownSignals(() => { abort.abort(); releaseAll(); }, log);
 // Run B13 item 6: as the crank, a sending holder waits for its wallets' leases before it writes its heartbeat.
 if (cfg.send && cfg.sender) {
     const wait = await awaitLeasesFree(store, log, { process: 'holder', chainId: cfg.chainId, ttlMs: cfg.sender.leaseTtlMs, signal: abort.signal,
         wallets: ops.wallets.filter(w => w.role === 'holder').map(w => w.address.toLowerCase()) });
     if (wait.aborted) { store.close(); process.exit(0); }
 }
-const lanes: Lane[] = [];
-/** B-3: every exit path releases the leases first. */
-const releaseAll = () => { for (const lane of lanes) { try { lane.close(); } catch { /* store may be gone */ } } };
 const beat = heartbeat(store, 'keeper-holder', () => { releaseAll(); process.exit(1); });
 const rpc = new RpcPool({ chainId: cfg.chainId, endpoints: cfg.rpc.endpoints, timeoutMs: cfg.rpc.timeoutMs, deadlineMs: cfg.rpc.deadlineMs, logger: log });
 const runtime = new HolderRuntime(store, rpc, policy);

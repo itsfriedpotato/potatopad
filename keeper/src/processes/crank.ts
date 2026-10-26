@@ -63,7 +63,12 @@ const p9DividendsByHolder = ops.holderFile ? holderPolicy(ops.holderFile).p9 : f
 const control = new SendControl(ops.sendControlFile ?? "", process.env, p9DividendsByHolder);
 const log = createLogger({ level: cfg.logLevel });
 const store = Store.open(cfg.dbPath), controller = new AbortController();
-onShutdownSignals(() => controller.abort(), log);
+const lanes: Lane[] = [];
+/** B-3: every exit path releases the leases first (a fatal heartbeat used to exit with them held). */
+const releaseAll = () => { for (const lane of lanes) { try { lane.close(); } catch { /* store may be gone */ } } };
+// Run B13 item 8: the leases are released on the signal itself, before the loops drain (a loop stuck in an RPC call
+// during an outage used to hold them until the drain window ended and the TTL lapsed); a closed lane signs nothing.
+onShutdownSignals(() => { controller.abort(); releaseAll(); }, log);
 // Run B13 item 6: a sending crank whose wallets another live crank still leases (a redeploy overlap) waits here, before
 // it writes a heartbeat or a start the health check reads; a wait past two lease TTLs is alerted as crank-duplicate.
 if (cfg.send && cfg.sender) {
@@ -71,9 +76,6 @@ if (cfg.send && cfg.sender) {
         wallets: ops.wallets.filter(w => w.role !== "holder").map(w => w.address.toLowerCase()) });
     if (wait.aborted) { store.close(); process.exit(0); }
 }
-const lanes: Lane[] = [];
-/** B-3: every exit path releases the leases first (a fatal heartbeat used to exit with them held). */
-const releaseAll = () => { for (const lane of lanes) { try { lane.close(); } catch { /* store may be gone */ } } };
 const fatal = () => { releaseAll(); process.exit(1); };
 // G-4: the boot heartbeat says "boot"; /healthz is not green until runCrank says "running". Each start is
 // recorded, so a crash loop that reaches its run loop between crashes is still visible (3 starts in 5 min).
