@@ -1573,7 +1573,7 @@ The dev team's decisions M confirmed as written, and M's rulings, of the P9 audi
 - **Date:** 2026-10-17 (run A2). **Who:** Argus (M) (RULED 2026-10-17, AF-18). **Change:** CODE (tooling) / DOC.
 - **Decided:** The three canaries whose buy moves Arc USDC (the USDC launch, bUSDC-EURC, bUSDC-ARGUS) are bought by `canary-trade-usdc` with `cast` against the node, under the forge path's rules: 8 rounds one block apart, $50 at the live price, the minimum out the router's exact fill less 1% (never zero), a hardware wallet or keystore only, the approved-config hash and every gate of `canary-trade`, `--rpc-url arc` on every cast command line, each gas limit `cast estimate` × 130% + 25,000. The forge path keeps the other six.
 - **Why:** Forge cannot broadcast a buy that moves Arc USDC (DR-D-43), and a by-hand recipe repeated 24 times on deploy day loses those guarantees. **Run A15 (2026-10-26; round-6 R6):** plain Foundry's; Arc Foundry's runs it; the deploy tools pin plain Foundry.
-- **Not run against Arc yet:** its first real use is the deploy, after the rehearsal at the deploy head.
+- **Not run against Arc yet:** its first real use is the deploy, after the rehearsal at the deploy head. **Run A15 (2026-10-26):** its code ran end to end (the dry run, then 24 buys, all status 1) on Circle's Arc Foundry anvil forked at the rehearsal block, where the precompile is real (runbook §9 (A15)); the production entry point's gates stay deploy day's.
 - Source: DR-D-47; `tools/portal9-broadcast`, `test_portal9_broadcast.py` (13 tests); runbook 12.5 (b); `70f53284`. `audit/P9_AUDIT_FINAL_CHANGES.md` AF-18; session (al-2), 2026-10-17, `portal9/audit-final-1`.
 
 

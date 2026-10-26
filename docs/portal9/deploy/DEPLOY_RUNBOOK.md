@@ -1253,7 +1253,82 @@ no quote is admitted) until 12.11; abandoning means "do not continue", not "undo
 | A canary misbehaves after it executed | paused; the canary launch exists | Do not unpause. Canary launches are internal (the Safe is creator); they stay on chain |
 | After 12.11 | open | The pauser or the Safe calls `LineControl.pause()`: stops **new launches only**; existing launches keep trading (§7, I-13). There is no other rollback |
 
-## 9. Dry-run evidence (2026-10-06, local anvil fork; (g) added below; the V5 line rehearsed 2026-10-12, below; audit round 2's gates rehearsed 2026-10-13; R2-C-2's reserve 204,000 rehearsed 2026-10-13; the final keeper rehearsed 2026-10-14, first below)
+## 9. Dry-run evidence (2026-10-06, local anvil fork; (A15) first below: the native-USDC path on Circle's Arc Foundry, run A15, 2026-10-26; (g) added below; the V5 line rehearsed 2026-10-12, below; audit round 2's gates rehearsed 2026-10-13; R2-C-2's reserve 204,000 rehearsed 2026-10-13; the final keeper rehearsed 2026-10-14, first below)
+
+### (A15) The native-USDC canary path on Circle's Arc Foundry, no stand-in; the standard rehearsal with keeper B13 (2026-10-26 UTC, run A15, session (am-12))
+
+**Two rehearsals, both end to end, both with the final keeper `bbade053` (run B13) in a clean temporary worktree
+(`git worktree add`, `npm ci`, Node 24.21.0, removed after).** `ARC_RPC_URL` the official host (from `rpc.py`'s
+`OFFICIAL_ENDPOINTS`, never typed) on each anvil's own argv. Nothing in `src/`, `script/` or the audited tools changed
+(`git diff cc6a2b41 HEAD --` over every audited path is empty), so the predicted file and the manifest are byte-identical
+to the committed ones in both runs.
+
+**1. `REHEARSAL_USDC=native` on Circle's Arc Foundry (Andrew's round-6 R6).** `arc-anvil` from `circlefin/arc-foundry`
+v0.8.0-2 (foundry 1.7.1-dev `d497bee`, installed beside the pinned toolchain at `~/.arc-foundry/v0.8.0-2/bin/`, never on
+PATH: the build and the deploy tools keep plain forge / cast / anvil 1.7.1), a fresh fork of Arc at 23,926,200
+(`127.0.0.1:8573`, `--accounts 0 --auto-impersonate --chain-id 5042 --retries 20 --fork-retry-backoff 2000
+--compute-units-per-second 25`; `web3_clientVersion` `anvil/v1.7.1`, so every `anvil/*` guard passes;
+`anvil_nodeInfo.network` **`arc`**, hardfork Zero6). **Step `usdc` installs NO stand-in: the node runs Arc's USDC
+precompiles** (`0x1800…0000` still the `0xef` marker, the real implementation `0xC6AD…3cA6` behind the proxy; measured
+first by hand: a holder's `transfer` of 1 USDC, status 1, 73,746 gas, Arc's double `Transfer` log, the native balances
+moved). 15:07–15:12 UTC: `tools/portal9-rehearsal --fresh all` passed every step to 12.4 in one pass, stopped at the
+first forge trade round on forge's `fs_permissions` (the mode's temp manifest was in `$TMPDIR`, which forge may not read:
+moved beside the real manifest, the tool's only fix), and the steps `trade` to `unpause` were then run one by one on the
+same fork, all passing.
+
+| Step | Result (native; the plain (A14) figure in brackets where it differs) |
+|---|---|
+| gas | the two stand-in Safe owners get **5 USDC** each (R7; 2 before), the Safe 5, the deployer 10, the trader 5, the keeper 20 then `anvil_setBalance` |
+| standins | the canonical Safe created (259,568 gas) and verified; `nonce()` 0 |
+| stage A / pre-wire / stage B | 17 tx, **38,232,544** gas / 36 / 0 / 9 tx, **5,386,836** (unchanged: the bytecode is `3fe7f7b7`'s) |
+| bundle 1, 2, signers | Safe tx nonces 0, 1, 2: **2,343,358** (2,338,555: the real implementation's `decimals` / balance reads cost a little more than the stand-in's), **2,992,608** (2,966,218), 238,241 |
+| `check` | `Portal9 check passed`, **256 / 0** |
+| 12.2 | the manifest: 8 canaries (6 quotes + 2 baskets), 0 skipped; chain 5042, Safe `0xa9bf…95c5`; **byte-identical to the committed one** |
+| 12.3 | eight canary Safe transactions at nonces **3–10** (USDC 11,201,096 (11,211,643); EURC 11,836,191; cirBTC 11,369,805 (11,366,522); XAUM 11,264,452 (11,215,316); ARGUS 11,277,635; GBPA 11,271,919; bUSDC-EURC 11,516,054 (11,530,780); bUSDC-ARGUS 11,438,739 (11,453,512)): **the USDC canary's launch, seed and opening-buy transfers ran through the real precompile**; `launchesPaused` true before and after each, every `allowance(Safe, Portal)` 0; `PORTAL9_CANARY_DEVLOCK EURC … 1` |
+| 12.4 | the fund at nonce **11**, **314,312** gas (327,237): six transfers, the trader received exactly the batch's amounts (USDC 840,026,242 raw through the precompile) |
+| 12.5 (a) | forge's `CanaryPortal9Trade` × 8 rounds buys the **five** canaries whose buy moves no USDC (ARGUS, EURC, GBPA, XAUM, cirBTC: production's shape, through a temp manifest listing the three USDC-moving ones as dropped, for these rounds only): 15 tx a round (approve, the Permit2 approve, the swap, per canary), 2,208,525; 1,960,158; then ~1,583,000 gas a round |
+| 12.5 (b) | **`tools/portal9-broadcast canary-trade-usdc`'s code (`run_usdc_buys`) against the Arc Foundry node, from the unlocked stand-in trader:** `usdc_canaries` read the set on chain and matched the config (USDC `0x7035…AC11`, bUSDC-EURC `0xb873…1c79`, bUSDC-ARGUS `0x4b41…3CD4`); `require_fresh` (AF-11) and `require_safe_nonce` (12, before every round) passed; **the `--simulate` dry run (AF-109) read all three: `PORTAL9_CANARY_USDC_PLAN` and `_DRYRUN` lines with the live price (USDC 1e18, bUSDC-EURC 0.99995, bUSDC-ARGUS 0.99965), the $50 buy (50,000,000 raw; 50.0025 and 50.0175 units), each basket's `mint` of the shortfall as an `eth_call` with the constituent allowances overridden (`ok`), each approval's `cast estimate` (55,772; 55,832 / 55,831 / 45,933; 55,820 / 49,466 / 45,933), the exact fill read as `V4TooLittleReceived` and the minimum out (the fill less 1%), "the dry run read 3 canaries, nothing sent"**; then **24 real buys** (3 canaries × 8 rounds, one block apart: `wait_next_block` satisfied by `anvil_mine`), each round's `approve(Permit2)`, Permit2 `approve`, the baskets' constituent approvals and `mint` of the shortfall, and the swap at the exact fill less 1%, every send `cast estimate` × 130% + 25,000 then `cast send --unlocked`: **"24 buys, every receipt status 1"** (blocks 23,926,430–23,926,542). The CLI entry point itself was not run: it refuses a rehearsal config (DEPLOY-12) and a loopback node (RA-T-3) by design; the production-only gates it would run first (`signer_checks` and the wallet flag, `require_approved`, `require_build_settings`, `require_audit_binding`, `require_known_arc`, `require_arc_rpc`, `require_predictions_current`, `require_offline_clean`) are named as not run in the log |
+| REHEARSAL-ONLY: the audit's two attacks | as (A14): `lockCount` 3, `lockCountOf(Safe)` 2, `PORTAL9_CANARY_OTHER_LOCKS EURC 1` |
+| 12.6 | `PORTAL9_CANARY_CONVERGED 8/8` after 200 mined blocks (block 23,926,760; 100 in the plain runs: the USDC rounds mined blocks of their own) |
+| 12.7 | the keeper's driver at **`bbade053`** (B13; its rehearsal lane and runtime at `ARC_MAX_TX_GAS` 16,777,216): `expectedLaunchesFrom` `manifest`, 8 expected = 8 discovered; 30 passes, 0 refusals, **71 sends, all proved** (`crankBuy` 8, `crankLiquidity` 8, `pushTreasury` 8, `claimDividendsFor` 9, `claimCreatorLeg` 8, `redeem` 8, `distribute` 8, `withdraw` 14): **the USDC launch's cranks and dividend pushes moved real native USDC** |
+| 12.8–12.9 | the claims at nonce **12** (the Safe's USDC 1,169,633,256 before and after: the keeper's `claimCreatorLeg` paid first, as in (A14)); dry runs 8 / 8 |
+| 12.11 | the unpause at nonce **13** (60,544 gas); `launchesPaused` false; **`nonce()` 14** |
+
+**What this proves and what it does not.** On an EVM that runs Arc's USDC precompile, every USDC-moving step of the
+deploy (the USDC canary's launch, the fund, `canary-trade-usdc`'s 24 buys with their dry run, the keeper's USDC cranks
+and pushes, the claims) executes as the plain rehearsal's stand-in predicted: the same transaction counts, nonces and
+outcomes, the USDC figures the same, the gas within tens of thousands. It does not prove the production entry point's
+gates, the wallet flag (`--ledger` / `--trezor` / `--account`) or the official host: those are deploy day's. The Arc
+Foundry node ran a `Zero6` fork; mainnet is past it.
+
+**2. The standard rehearsal (plain anvil 1.7.1, the stand-in; as (A14)) with keeper `bbade053`.** `127.0.0.1:8574`,
+`--hardfork prague`. Attempts 1 and 2 (25 CU/s) stopped at `usdc` and at `gas` on the official host's `-32603 internal
+error` at a fork's first account fetches (the host under bursts, as (A13) and (A14): the native run had just consumed
+its share). Attempt 3 at `--compute-units-per-second 15` (15:15–15:19 UTC) passed every step to 12.6, then the keeper's
+driver refused with `discovery head regressed`: **the native run's keeper store (`portal9-keeper-rehearsal.anvil.sqlite`,
+cursor at block 23,926,760) was still beside the report**, above this fork's head, which `--fresh` does not move aside
+(found, not fixed: remove the `.sqlite` between rehearsals; (A14) removed it after its run). With it removed, `crank` to
+`unpause` ran on the same fork (15:19–15:20 UTC). Every figure is (A14)'s: stage A 17 tx 38,232,544; stage B 9 tx
+5,386,836; bundle 1 **2,338,555**; bundle 2 2,966,218 (2,966,090); signers 238,241; `check` 256 / 0; the manifest
+byte-identical; the eight canaries at nonces 3–10 with (A14)'s gas to within 2; the fund 327,237; 8 × 30 = 240 trader
+buys all status 1; converged 8/8 after 100 blocks (block 23,926,643); the keeper's driver 8 = 8, 30 passes, 0 refusals,
+**71 sends all proved**; the claims 844,020 (the Safe's USDC unchanged); dry runs 8 / 8; the unpause 60,544, **`nonce()`
+14**.
+
+**3. The fork suites on Arc Foundry's forge (the `arc-fork` CI job's shape, round-6 R6).** `arc-forge test
+--match-path 'test/*/fork/*' --threads 1` with its own `--out out/arc --cache-path cache/arc` (a cold build of the 342
+files: 1,466 s, 9.6 GB resident; the same solc 0.8.26 and settings), `ARC_RPC_URL` the official host: **28 suites, 204 /
+204 in 99.6 s**, the same result as plain forge's `make test-fork` (28 suites, 204 / 204 in 47 s), the cheatcode mocks
+(`test/arc/ArcUsdcPrecompiles.sol`) included. `.github/workflows/portal9.yml`'s new `arc-fork` job runs the same on
+GitHub (informational, `continue-on-error`; the Linux x86_64 archive pinned by its published sha256; never
+`foundry-rs/foundry-toolchain`); hosted CI is still blocked (AF-28), so it has not run there.
+
+**What is committed from these runs, and what is not.** **Committed:** this log's two sections (`# A15-native …`, `# A15
+…`; the two aborted plain attempts wrote only their header lines, not kept). **Not committed** (fork-time values only,
+so (A13)'s files are kept): the eight canary batches and the fund batch with their sidecars (the same calls, targets
+and selectors; the launch deadline and the price-dependent words differ), the keeper report (71 `actionId`s and
+`finishedAt`), the anvil config (the created Safe written into it; restored); the manifest, the predicted file and the
+configure, baskets and claims batches did not change at all. The run's `.sqlite` and Safe-state files were removed.
 
 ### (A14) The preflight after bundle 1 rehearsed with the extension (2026-10-26 UTC, run A14, session (am-11))
 
