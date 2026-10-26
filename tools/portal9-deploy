@@ -39,6 +39,10 @@ Subcommands (run from anywhere; Python 3 standard library only):
                                     (QuoteRegistry.priceUsd not ok: its pool under its floor) refuses the whole build,
                                     naming the quote, unless named in --skip-unpriced QUOTE (one flag per skipped quote;
                                     never silent): then the other canaries are built and the manifest records the skip.
+                                    Run A13 (keeper run B12 found #7): the manifest names its chainId and safe, read
+                                    from the config and checked against the RPC's eth_chainId and every canary batch's
+                                    chainId / createdFromSafeAddress (never typed); load_manifest and the keeper's
+                                    rehearsal driver refuse a manifest whose chain or Safe is not the config's.
   tools/portal9-deploy canary-manifest [--drop QUOTE --reason TEXT]
                                     Run A12: prints the manifest's nonce plan and counts (offline). --drop QUOTE: a
                                     canary whose Safe batch reverted after the build because its quote drained (runbook
@@ -645,11 +649,17 @@ def cmd_bundle(a):
               "and the checker)")
         return
     out = run(["forge", "script", "script/CanaryPortal9.s.sol:CanaryPortal9SafeBundles"], rpc=a.rpc_url)
+    batches = []
     for b in marker(out, "PORTAL9_SAFE_BUNDLE_CANARY"):
         write_bundle(f"portal9-safe-bundle-{b['file']}", b["batch"], b["notes"])
+        batches.append(b["batch"])
     # Run A12: the canary manifest, from the set the script built (PORTAL9_CANARY_SET) and --safe-nonce.
     cfg = json.load(open(CONFIG))
     man = canary_manifest(marker(out, "PORTAL9_CANARY_SET"), a.safe_nonce, cfg, SKIP_UNPRICED)
+    # Run A13: the manifest's chainId and safe (the config's) against the chain and the batches just written.
+    bad = manifest_identity_problems(man, rpc_chain_id(a.rpc_url), batches)
+    if bad:
+        sys.exit("portal9-deploy: REFUSING to write the canary manifest:\n  - " + "\n  - ".join(bad))
     for sk in man["skipped"]:
         print(f"canary SKIPPED (--skip-unpriced): {sk['name']} {sk['quote']}: {sk['reason']}")
     write_json(MANIFEST, man)
@@ -702,6 +712,7 @@ def canary_manifest(canary_set, first, cfg, skip_flags=()):
     quotes = [c["name"] for c in canaries if c["kind"] == "quote"]
     baskets = [c["name"] for c in canaries if c["kind"] == "basket"]
     rows, fund, claims, unpause, steps = nonce_plan(first, canaries)
+    chain_id, safe = manifest_identity(cfg)
     return {
         "_comment": ("Run A12 (M, 2026-10-25): the canary set tools/portal9-deploy bundle --rpc-url actually built, "
                      "and the Safe transaction nonces that follow from it. Every later step reads its count and nonce "
@@ -710,9 +721,15 @@ def canary_manifest(canary_set, first, cfg, skip_flags=()):
                      "eventscan's launch set (runbook 3, 6, 6.3). `skipped`: quotes that could not price at the build "
                      "and were named in --skip-unpriced (never silent). `dropped`: canaries whose batch reverted after "
                      "the build (a drained quote; runbook 6.3) and were dropped by `canary-manifest --drop`, every later "
-                     "nonce shifted down by one. The forge canary scripts exclude both lists from the canary set."),
+                     "nonce shifted down by one. The forge canary scripts exclude both lists from the canary set. "
+                     "`chainId` and `safe` (run A13; keeper run B12 found #7): the chain and the Safe this manifest "
+                     "belongs to, the config's, checked at the build against the RPC's eth_chainId and every canary "
+                     "batch's chainId and createdFromSafeAddress; `canary-manifest`, the later steps and the keeper's "
+                     "rehearsal driver refuse a manifest whose chain or Safe is not the config's."),
         "generatedBy": "tools/portal9-deploy bundle --rpc-url arc --safe-nonce " + str(first)
                        + "".join(f" --skip-unpriced {n}" for n in skip_flags),
+        "chainId": chain_id,
+        "safe": safe,
         "builtAtBlock": canary_set.get("block"),
         "safeNonceAtBuild": first,
         "counts": {"canaries": len(rows), "quotes": len(quotes), "baskets": len(baskets), "skipped": len(skipped),
@@ -729,10 +746,45 @@ def canary_manifest(canary_set, first, cfg, skip_flags=()):
     }
 
 
+ADDRESS_RE = re.compile(r"0x[0-9a-fA-F]{40}")
+
+
+def manifest_identity(cfg):
+    """Run A13: the chain id and Safe the manifest names, read from the config (`chainId`, `addresses.safe`), never
+    typed. Refused unless the chain id is a positive integer and the Safe a non-zero address (the production config
+    holds null until the Safe exists: no manifest before it)."""
+    cid = cfg.get("chainId")
+    if not isinstance(cid, int) or isinstance(cid, bool) or cid <= 0:
+        sys.exit(f"portal9-deploy: the config's chainId is {cid!r}, not a chain id; the manifest names its chain")
+    safe = (cfg.get("addresses") or {}).get("safe")
+    if not isinstance(safe, str) or not ADDRESS_RE.fullmatch(safe) or int(safe, 16) == 0:
+        sys.exit(f"portal9-deploy: the config's addresses.safe is {safe!r}, not an address; the manifest names its Safe")
+    return cid, safe
+
+
+def manifest_identity_problems(man, chain_id, batches=()):
+    """Run A13: why the manifest's `chainId` / `safe` do not match the chain the bundles were built against (`chain_id`,
+    the RPC's eth_chainId) and the canary batches just written (each one's `chainId` and `meta.createdFromSafeAddress`
+    come from the forge script, which read the deployed line). Empty when they agree."""
+    bad = []
+    if man.get("chainId") != chain_id:
+        bad.append(f"the RPC answers chain id {chain_id}, the manifest (the config) names {man.get('chainId')}")
+    safe = man.get("safe")
+    for b in batches:
+        name = (b.get("meta") or {}).get("name")
+        if str(b.get("chainId")) != str(man.get("chainId")):
+            bad.append(f"canary batch {name!r} is for chain {b.get('chainId')}, the manifest names {man.get('chainId')}")
+        got = (b.get("meta") or {}).get("createdFromSafeAddress")
+        if not isinstance(got, str) or not isinstance(safe, str) or got.lower() != safe.lower():
+            bad.append(f"canary batch {name!r} was created from Safe {got}, the manifest names {safe}")
+    return bad
+
+
 def print_plan(man):
     print(f"canary manifest: {man['counts']['canaries']} canaries ({man['counts']['quotes']} quotes + "
           f"{man['counts']['baskets']} baskets), {man['counts']['skipped']} skipped, {man['counts']['dropped']} dropped; "
-          f"built at block {man.get('builtAtBlock')}, Safe nonce() {man['safeNonceAtBuild']} at the build")
+          f"built at block {man.get('builtAtBlock')}, Safe nonce() {man['safeNonceAtBuild']} at the build; "
+          f"chain {man.get('chainId')}, Safe {man.get('safe')}")
     for c in man["canaries"]:
         print(f"  Safe tx nonce {c['safeTxNonce']:>3} -> nonce() {c['nonceAfter']:>3}  {c['name']:12} {c['file']}")
     for sk in man["skipped"]:
@@ -746,7 +798,10 @@ def print_plan(man):
         print(f"  {k}: {v}")
 
 
-def load_manifest(path=None):
+def load_manifest(path=None, cfg=None):
+    """The manifest at `path` (default the config's), refused unless complete and, since run A13, unless its `chainId`
+    and `safe` are the config's (`cfg`, default PORTAL9_CONFIG): a manifest from another chain, another Safe or an
+    older config never drives a nonce plan here."""
     path = path or MANIFEST
     try:
         with open(path) as f:
@@ -754,9 +809,17 @@ def load_manifest(path=None):
     except (OSError, ValueError) as e:
         sys.exit(f"portal9-deploy: cannot read the canary manifest {os.path.relpath(path, REPO)} ({e}); run `bundle "
                  "--rpc-url arc --safe-nonce N` first (step 12.2)")
-    for k in ("canaries", "skipped", "dropped", "fund", "claims", "unpause", "safeNonceAtBuild"):
+    for k in ("canaries", "skipped", "dropped", "fund", "claims", "unpause", "safeNonceAtBuild", "chainId", "safe"):
         if k not in man:
             sys.exit(f"portal9-deploy: the canary manifest has no `{k}`")
+    if cfg is None:
+        with open(CONFIG) as f:
+            cfg = json.load(f)
+    chain_id, safe = manifest_identity(cfg)
+    if man["chainId"] != chain_id:
+        sys.exit(f"portal9-deploy: the canary manifest is for chain {man['chainId']}, the config's is {chain_id}")
+    if not isinstance(man["safe"], str) or man["safe"].lower() != safe.lower():
+        sys.exit(f"portal9-deploy: the canary manifest is for Safe {man['safe']}, the config's is {safe}")
     return man
 
 

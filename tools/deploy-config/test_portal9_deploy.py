@@ -768,10 +768,17 @@ class CanaryManifest(Exits):
     """Run A12 (M, 2026-10-25): the canary manifest `bundle --rpc-url` writes, --skip-unpriced, the nonce plan and
     `canary-manifest --drop` (runbook §6.3's shifted-nonce path)."""
 
-    def cfg(self):
-        return {"quoteOrder": ["USDC", "EURC", "WETH", "GBPA"],
+    SAFE = "0x" + "5a" * 20
+
+    def cfg(self, chain_id=5042, safe=SAFE):
+        return {"chainId": chain_id, "addresses": {"safe": safe},
+                "quoteOrder": ["USDC", "EURC", "WETH", "GBPA"],
                 "quotes": {"USDC": {"admitAtDeploy": True}, "EURC": {"admitAtDeploy": True},
                            "WETH": {"admitAtDeploy": False}, "GBPA": {"admitAtDeploy": True}}}
+
+    def batch(self, chain_id="5042", safe=SAFE, name="Portal 9 canary USDC"):
+        return {"chainId": chain_id, "meta": {"name": name, "createdFromSafeAddress": safe},
+                "transactions": [{"to": "0x" + "e1" * 20, "value": "0", "data": "0x" + "ab" * 4}]}
 
     def set(self):
         return {"block": 100, "canaries": [
@@ -801,7 +808,8 @@ class CanaryManifest(Exits):
         names = ["USDC", "EURC", "cirBTC", "XAUM", "ARGUS", "GBPA", "bUSDC-EURC", "bUSDC-ARGUS"]
         s = {"block": 1, "canaries": [{"name": n, "quote": "0x" + "00" * 20, "token": "0x" + "00" * 20, "file": f"canary-{n}"}
                                       for n in names], "skipped": []}
-        c = {"quoteOrder": ["USDC", "EURC", "cirBTC", "XAUM", "WETH", "ARGUS", "GBPA"],
+        c = {"chainId": 5042, "addresses": {"safe": self.SAFE},
+             "quoteOrder": ["USDC", "EURC", "cirBTC", "XAUM", "WETH", "ARGUS", "GBPA"],
              "quotes": {q: {"admitAtDeploy": q != "WETH"} for q in ["USDC", "EURC", "cirBTC", "XAUM", "WETH", "ARGUS", "GBPA"]}}
         man = pd.canary_manifest(s, 3, c)
         self.assertEqual([x["safeTxNonce"] for x in man["canaries"]], list(range(3, 11)))
@@ -881,8 +889,75 @@ class CanaryManifest(Exits):
     def test_load_manifest_refuses_a_missing_or_short_file(self):
         import tempfile
         d = tempfile.mkdtemp()
-        self.refused(pd.load_manifest, os.path.join(d, "none.json"), want="run `bundle")
+        self.refused(pd.load_manifest, os.path.join(d, "none.json"), self.cfg(), want="run `bundle")
         p = os.path.join(d, "m.json")
         with open(p, "w") as f:
             json.dump({"canaries": []}, f)
-        self.refused(pd.load_manifest, p, want="has no `skipped`")
+        self.refused(pd.load_manifest, p, self.cfg(), want="has no `skipped`")
+        man = pd.canary_manifest(self.set(), 3, self.cfg(), ("GBPA",))
+        del man["chainId"]
+        with open(p, "w") as f:
+            json.dump(man, f)
+        self.refused(pd.load_manifest, p, self.cfg(), want="has no `chainId`")  # run A13: an A12 manifest is refused
+
+    # ---- run A13 (keeper run B12 found #7): the manifest names its chain and Safe
+
+    def test_A13_the_manifest_names_the_configs_chain_and_safe(self):
+        man = pd.canary_manifest(self.set(), 3, self.cfg(), ("GBPA",))
+        self.assertEqual((man["chainId"], man["safe"]), (5042, self.SAFE))
+        self.assertIn("`chainId` and `safe`", man["_comment"])
+        self.assertEqual(pd.manifest_identity(self.cfg(chain_id=1, safe="0x" + "0b" * 20)), (1, "0x" + "0b" * 20))
+        # never typed, never defaulted: a config without them (the production config before the Safe exists) refuses
+        self.refused(pd.canary_manifest, self.set(), 3, self.cfg(safe=None), want="addresses.safe is None, not an address")
+        self.refused(pd.canary_manifest, self.set(), 3, self.cfg(safe="0x" + "00" * 20), want="not an address")
+        self.refused(pd.canary_manifest, self.set(), 3, self.cfg(safe="5a" * 20), want="not an address")
+        self.refused(pd.canary_manifest, self.set(), 3, self.cfg(chain_id=None), want="chainId is None, not a chain id")
+        self.refused(pd.canary_manifest, self.set(), 3, self.cfg(chain_id="5042"), want="not a chain id")
+        self.refused(pd.canary_manifest, self.set(), 3, self.cfg(chain_id=True), want="not a chain id")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            pd.print_plan(man)
+        self.assertIn(f"chain 5042, Safe {self.SAFE}", out.getvalue())
+
+    def test_A13_the_build_checks_the_chain_and_every_canary_batch_against_the_manifest(self):
+        man = pd.canary_manifest(self.set(), 3, self.cfg(), ("GBPA",))
+        checksummed = "0x" + "5A" * 20  # the forge script writes a checksummed address; the config may be lower-case
+        self.assertEqual(pd.manifest_identity_problems(man, 5042, [self.batch(), self.batch(safe=checksummed)]), [])
+        self.assertEqual(pd.manifest_identity_problems(man, 5042, []), [])
+        self.assertEqual(pd.manifest_identity_problems(man, 1, [self.batch()]),
+                         ["the RPC answers chain id 1, the manifest (the config) names 5042"])
+        bad = pd.manifest_identity_problems(man, 5042, [self.batch(chain_id="1"), self.batch(safe="0x" + "0b" * 20),
+                                                        self.batch(safe=None, name="EURC")])
+        self.assertEqual(len(bad), 3)
+        self.assertIn("'Portal 9 canary USDC' is for chain 1, the manifest names 5042", bad[0])
+        self.assertIn(f"was created from Safe 0x{'0b' * 20}, the manifest names {self.SAFE}", bad[1])
+        self.assertIn("'EURC' was created from Safe None", bad[2])
+        # a manifest without the fields (A12's) never passes the build check either
+        self.assertEqual(len(pd.manifest_identity_problems({"canaries": []}, 5042, [self.batch()])), 3)
+
+    def test_A13_load_manifest_refuses_another_chain_or_safe_and_drop_keeps_them(self):
+        import tempfile
+        d = tempfile.mkdtemp()
+        p = os.path.join(d, "m.json")
+        man = pd.canary_manifest(self.set(), 3, self.cfg(), ("GBPA",))
+        with open(p, "w") as f:
+            json.dump(man, f)
+        self.assertEqual(pd.load_manifest(p, self.cfg())["safe"], self.SAFE)
+        self.assertEqual(pd.load_manifest(p, self.cfg(safe="0x" + "5A" * 20))["safe"], self.SAFE)  # case-insensitive
+        self.refused(pd.load_manifest, p, self.cfg(chain_id=1), want="is for chain 5042, the config's is 1")
+        self.refused(pd.load_manifest, p, self.cfg(safe="0x" + "0b" * 20),
+                     want=f"is for Safe {self.SAFE}, the config's is 0x{'0b' * 20}")
+        self.refused(pd.load_manifest, p, self.cfg(safe=None), want="not an address")  # the config's Safe is gone
+        bad = dict(man, safe=5)
+        with open(p, "w") as f:
+            json.dump(bad, f)
+        self.refused(pd.load_manifest, p, self.cfg(), want="is for Safe 5")
+        # canary-manifest --drop keeps both fields (dict(man) copies every key; pinned here)
+        claims = {"chainId": "5042", "meta": {"name": "Portal 9 canary claims (10 step 6)", "description": "",
+                                               "createdFromSafeAddress": self.SAFE, "checksum": "0x0"},
+                  "transactions": [{"to": "0x" + f"e{i}" * 20, "value": "0", "data": "0x" + "ab" * 4} for i in (1, 2, 3)]}
+        out, _ = pd.drop_canary(man, "EURC", "SeedTooExpensive at nonce 4; M dropped it", claims)
+        self.assertEqual((out["chainId"], out["safe"]), (5042, self.SAFE))
+        with open(p, "w") as f:
+            json.dump(out, f)
+        self.assertEqual(pd.load_manifest(p, self.cfg())["counts"]["dropped"], 1)
