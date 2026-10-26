@@ -67,7 +67,8 @@ test('B8 item 7: every example loads through the real validators, and a host bui
         assert.deepEqual(monitorExample.priceFactories, [
             { factory: '0xf0db7b58379503491d857dB50AC9ece64c653918', kind: 'v3', tiers: [100, 500, 3000, 10000] },
             { factory: '0xb89Df768aF2CFE637ceB352c587Fe8edAf491d03', kind: 'cl', tiers: [1, 10, 50, 100, 200, 2000] },
-            { kind: 'v4', manager: '0x8366a39CC670B4001A1121B8F6A443A643e40951' }]);
+            // Run B12 item 1: the v4 stream starts at the PoolManager's first block on Arc (1,948,056), not at deploymentBlock.
+            { kind: 'v4', manager: '0x8366a39CC670B4001A1121B8F6A443A643e40951', v4FromBlock: '1948056' }]);
         assert.deepEqual([monitorExample.warnRatio, monitorExample.routeThinUsd, monitorExample.routeCheckBlocks], [1.5, 30000, 600]);
         assert.deepEqual((monitorExample.readers as Record<string, unknown>)['0x0000000000000000000000000000000000000932'], { mode: 'v4', manager: '0x8366a39CC670B4001A1121B8F6A443A643e40951' });
         // The whole host, as the first SEND=0 run and the post-deploy gate check it.

@@ -115,6 +115,9 @@ export function status(store: Store, required = ["keeper-crank", "keeper-api"], 
       feeCoverage: getRuntime(store, "ledger:coverage:fees") ?? null, transferCoverage: getRuntime(store, "ledger:coverage:treasury-transfers") ?? null },
     // R2-K-3: which pools the C9 protocol-fee watch covers (Portal 9, Portal 8 and its source) and how many.
     c9: getRuntime(store, "c9:watch") ?? null,
+    // Run B12 item 1: each v4 PoolManager's hookless-pool stream (`p9:v4-pools:<manager>`): fromBlock, cursor, head,
+    // remainingBlocks, caughtUp, chunkSpan, chunksRead, passesLeft, pools, at. Empty until the monitor's first pass.
+    v4Pools: store.db.all<{ value: string }>("SELECT value FROM keeper_runtime WHERE key LIKE 'p9:v4-pools:%' ORDER BY key").map(r => JSON.parse(r.value) as Record<string, unknown>),
     sends, successRate10m: recent.total ? recent.proved / recent.total : null,
     resolved10m: recent.total, lastSuccessfulSendAt: last,
     // G-1: critical first, capped; `alertsFiring` is the full count.

@@ -31,7 +31,9 @@ function fixture() {
     const planner = new P9Planner(reader, ps, addresses, [a(99)], { floorRaw: { [launch.quote]: 1n }, rateBlocks: 10n, bucketWindow: 1200n, creatorEpochPage: 2 }, { async simulate() { throw Error('monitor must not simulate/send'); } });
     const module = new P9Module(planner);
     module.header = async () => ({ hash: H, timestamp: toHex(300000n) });
+    // Run B12 item 1: the v4 stream's origin defaults to the real PoolManager's first block (1,948,056); this synthetic chain's manager starts at 10.
     const policy = { identityClaims: a(20), deploymentBlock: 10n, identityLargeRaw: { [launch.quote]: 100n }, routerPendingRaw: { [launch.quote]: 50n }, maxTxAgeMs: 1000, maxPassAgeMs: 2000, identityPollMs: 10000, identityHeadLookbackBlocks: 10n,
+        v4FromBlock: { [a(90)]: 10n },
         liquidity: { async measure() { return 5n; }, async dollars() { return 5n * 10n ** 18n; }, async spot() { return 10n ** 18n; }, async alternatives(): Promise<RouteCandidate[]> { return []; } } };
     const monitor = new P9Monitor(module, policy);
     const alert = (key: string) => store.db.get<{ state: string; severity: string; payload: string }>('SELECT state,severity,payload FROM alerts WHERE key=?', key);

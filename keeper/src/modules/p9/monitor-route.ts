@@ -17,6 +17,29 @@ export const v4PoolsStream = (manager: Address) => `${V4_POOLS}:${manager.toLowe
 export const QUOTES_STREAM = 'quotes';
 /** A one-time backfill from `deploymentBlock` reads at most this many chunks (of the scan span, 1,000 blocks) per pass. */
 export const SCAN_CHUNKS_PER_PASS = 8;
+/**
+ * Run B12 item 1 (B11 found #4): the Uniswap v4 PoolManager's first block on Arc, the default `v4FromBlock` of a v4
+ * `priceFactories` entry. Every hookless QUOTE/USD pool on Arc today predates Portal 9, so the `v4-pools:<manager>`
+ * stream starts here, not at `deploymentBlock`. Source (repo, contracts-ark): `src/ArgusV4Portal.sol` ("PoolManager
+ * deployment block 1,948,056"), `AUDIT_V4_DEPLOY_SCRIPT.md` (born block 1,948,056, 2026-05-27T00:02:19Z, CREATE2 through
+ * the deterministic deployer), `V4_LAUNCH_TOKEN_REPORT.md` ("bisected exactly" on `eth_getCode`), the census tools'
+ * `FROM = 1_948_056`. The PositionManager (1,948,068) and StateView (1,948,075) came 19 blocks later: no pool can be
+ * initialized before the manager exists, so no earlier block needs reading.
+ */
+export const V4_POOL_MANAGER_FIRST_BLOCK = 1_948_056n;
+/**
+ * The v4 backfill's chunk span: the monitor's 1,000 blocks unless the RPC pool's effective `eth_getLogs` range (the
+ * measured cap lowered by KEEPER_RPC_CAPS and by refusals) allows more, up to the scan ceiling (10,000, the pool's
+ * LOGS_RANGE_CEILING). The chunks per pass stay SCAN_CHUNKS_PER_PASS, so a pass is at most 8 `eth_getLogs` requests
+ * when a chunk fits the range (the pool windows a chunk the range does not fit, as before): the budget rises only when
+ * the caps allow it. Default budget 8,000 blocks per pass; 80,000 when every endpoint takes 10,000-block windows.
+ */
+export const V4_BACKFILL_SPAN_MIN = 1_000n, V4_BACKFILL_SPAN_MAX = 10_000n;
+export function v4BackfillSpan(logsRange: number | undefined): bigint {
+    if (logsRange === undefined || !Number.isSafeInteger(logsRange) || logsRange <= 0) return V4_BACKFILL_SPAN_MIN;
+    const r = BigInt(logsRange);
+    return r < V4_BACKFILL_SPAN_MIN ? V4_BACKFILL_SPAN_MIN : r > V4_BACKFILL_SPAN_MAX ? V4_BACKFILL_SPAN_MAX : r;
+}
 
 /** An admitted quote recorded from `QuoteAdmitted` (`kind` 0 token, 1 basket; `isUsd`; `decimals`), and the block. */
 export interface AdmittedQuote { quote: Address; kind: number; isUsd: boolean; decimals: number; block: string }

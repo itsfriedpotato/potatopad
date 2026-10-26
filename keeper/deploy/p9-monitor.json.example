@@ -17,7 +17,7 @@
   "priceFactories": [
     { "factory": "0xf0db7b58379503491d857dB50AC9ece64c653918", "kind": "v3", "tiers": [100, 500, 3000, 10000] },
     { "factory": "0xb89Df768aF2CFE637ceB352c587Fe8edAf491d03", "kind": "cl", "tiers": [1, 10, 50, 100, 200, 2000] },
-    { "kind": "v4", "manager": "0x8366a39CC670B4001A1121B8F6A443A643e40951" }
+    { "kind": "v4", "manager": "0x8366a39CC670B4001A1121B8F6A443A643e40951", "v4FromBlock": "1948056" }
   ],
   "twapGuard": {
     "band": { "warnBps": 200, "criticalBps": 500 },

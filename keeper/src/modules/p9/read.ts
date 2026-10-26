@@ -5,6 +5,8 @@ import { abis, event } from './abi.ts';
 import type { Contract } from './abi.ts';
 export interface ReadRpc {
     request<T = unknown>(method: string, params?: unknown[]): Promise<T>;
+    /** Run B12 item 1: the largest `eth_getLogs` block range some endpoint takes now (KEEPER_RPC_CAPS and refusals included); absent when unknown. */
+    logsRange?(): number;
 }
 export interface Launch {
     token: Address;

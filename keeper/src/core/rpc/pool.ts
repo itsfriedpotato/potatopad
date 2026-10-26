@@ -750,6 +750,15 @@ export class RpcPool {
     }
   }
 
+  /**
+   * Run B12 item 1: the largest eth_getLogs block range some non-disabled endpoint takes now: its measured cap, lowered
+   * by KEEPER_RPC_CAPS (`logs:<n>`) and by a learned refusal, at most LOGS_RANGE_CEILING. 0 when no endpoint serves logs.
+   */
+  logsRangeMax(): number {
+    const now = this.#now();
+    return Math.min(LOGS_RANGE_CEILING, Math.max(0, ...this.#eps.filter((ep) => ep.state !== "disabled" && ep.caps.logsMaxRange >= 1).map((ep) => ep.logsRange(now))));
+  }
+
   /** The largest value of a list cap that some getLogs-capable endpoint takes (provider limits are measured). */
   #maxList(cap: "logsMaxTopics" | "logsMaxAddresses"): number {
     return Math.max(0, ...this.#eps.filter((ep) => ep.state !== "disabled" && ep.caps.logsMaxRange >= 1).map((ep) => ep.caps[cap]));

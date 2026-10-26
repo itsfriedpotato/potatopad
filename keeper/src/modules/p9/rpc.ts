@@ -2,9 +2,11 @@ import type { RpcPool, LogFilter } from '../../core/rpc/pool.ts';
 import type { ReadRpc } from './read.ts';
 
 /** Preserve the pool's adaptive windowing for request-based P9 readers. */
-export function windowedReadRpc(pool: ReadRpc & Partial<Pick<RpcPool, 'getLogs'>>): ReadRpc {
+export function windowedReadRpc(pool: ReadRpc & Partial<Pick<RpcPool, 'getLogs' | 'logsRangeMax'>>): ReadRpc {
     if (!pool.getLogs) return pool;
-    return { async request<T>(method: string, params: unknown[] = []): Promise<T> {
+    // Run B12 item 1: the v4 backfill sizes its chunks by the pool's effective getLogs range (KEEPER_RPC_CAPS holds).
+    const logsRangeMax = pool.logsRangeMax?.bind(pool);
+    return { ...(logsRangeMax ? { logsRange: () => logsRangeMax() } : {}), async request<T>(method: string, params: unknown[] = []): Promise<T> {
         if (method !== 'eth_getLogs') return pool.request<T>(method, params);
         const f = params[0] as Record<string, unknown> | undefined;
         if (params.length !== 1 || !f || typeof f !== 'object' || Array.isArray(f) ||

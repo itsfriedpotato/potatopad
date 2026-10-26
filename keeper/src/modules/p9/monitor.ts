@@ -13,7 +13,7 @@ import { bucketQuote, sqrtAtTick } from './monitor-math.ts';
 import { deviationBps, spotUsd } from './monitor-twap-guard.ts';
 import type { TwapGuard } from './monitor-twap-guard.ts';
 import { admitReorgRecovery, recoverWithLimit, reorgRecoveryRefused, settleReorgAlert } from './reorg.ts';
-import { INITIALIZE, QUOTES_STREAM, ROUTE_AGREEMENT_FLOOR_BPS, ROUTE_CHECK_BLOCKS, ROUTE_POOLS_TARGET, ROUTE_THIN_USD, SCAN_CHUNKS_PER_PASS, V4_POOLS, dollarsE18, v4PoolsStream, wholeUsd } from './monitor-route.ts';
+import { INITIALIZE, QUOTES_STREAM, ROUTE_AGREEMENT_FLOOR_BPS, ROUTE_CHECK_BLOCKS, ROUTE_POOLS_TARGET, ROUTE_THIN_USD, SCAN_CHUNKS_PER_PASS, V4_POOLS, V4_POOL_MANAGER_FIRST_BLOCK, dollarsE18, v4BackfillSpan, v4PoolsStream, wholeUsd } from './monitor-route.ts';
 import type { AdmittedQuote, RouteCandidate, RouteContext, V4PoolRecord } from './monitor-route.ts';
 
 // Opened source: pinned v4-core IPoolManager.sol Swap declaration and StateLibrary slot6.
@@ -55,6 +55,12 @@ export interface MonitorPolicy {
     warnRatio?: number | undefined;
     /** Run B11 item 2 (A11 (e)): the Uniswap v4 PoolManagers whose hookless pools are enumerated (`priceFactories` entries of kind `v4`). */
     v4Managers?: readonly Address[] | undefined;
+    /**
+     * Run B12 item 1 (B11 found #4): where each manager's `v4-pools` stream starts (monitor-file `v4FromBlock` on the
+     * v4 entry, by manager address, lower case); a manager not named starts at V4_POOL_MANAGER_FIRST_BLOCK. The stream
+     * is read from there, not from `deploymentBlock`: every v4 pool on Arc today was initialized before Portal 9.
+     */
+    v4FromBlock?: Readonly<Record<string, bigint>> | undefined;
     /** Run B11 item 3: the dollar bar a candidate passes for `p9:route-thin` (monitor-file `routeThinUsd`, whole dollars, default ROUTE_THIN_USD). */
     routeThinUsd?: number | undefined;
     /** Run B11 item 4: a quote's route check runs at most every this many blocks (monitor-file `routeCheckBlocks`, default ROUTE_CHECK_BLOCKS). */
@@ -230,18 +236,24 @@ export class P9Monitor {
         const since = this.store.db.get<{ since: number }>('SELECT since FROM p9_monitor_conditions WHERE key=?', key)!.since;
         if (now - since >= delayMs) raiseAlert(this.store, this.log, key, severity, { ...payload, since }, now);
     }
+    /**
+     * One chunk of `stream`: the blocks after its cursor (or from `origin`, the deployment floor unless the stream says
+     * otherwise: run B12 item 1, a `v4-pools` stream starts at its `v4FromBlock`), never below `startFloor`, at most
+     * `maxSpan` blocks, up to `to`. Returns false when there is nothing to read.
+     */
     async scan(stream: string, address: Address, topics: (Hex | Hex[] | null)[], to: bigint,
-        consume: (logs: MonitorLog[]) => Promise<() => void>, maxSpan = 1000n, startFloor = this.policy.deploymentBlock, now = Date.now()) {
+        consume: (logs: MonitorLog[]) => Promise<() => void>, maxSpan = 1000n, startFloor?: bigint, now = Date.now(), origin = this.policy.deploymentBlock) {
         if (maxSpan < 1n || maxSpan > 10000n) throw Error('invalid monitor span');
-        const group = monitorGroup(stream);
+        if (origin < 0n) throw Error('invalid monitor origin');
+        const floor = startFloor ?? origin, group = monitorGroup(stream);
         let cursor = this.cursor(stream);
         if (cursor && to < BigInt(cursor.block)) throw Error('monitor head regressed');
         if (cursor && (await this.module.header(BigInt(cursor.block))).hash.toLowerCase() !== cursor.hash) {
             await this.recover(stream, cursor, now);
             cursor = this.cursor(stream);
         }
-        const previous = cursor ? BigInt(cursor.block) + 1n : this.policy.deploymentBlock;
-        const from = previous > startFloor ? previous : startFloor;
+        const previous = cursor ? BigInt(cursor.block) + 1n : origin;
+        const from = previous > floor ? previous : floor;
         if (from > to) {
             settleReorgAlert(this.store, 'monitor', group.name, now);
             return false;
@@ -294,7 +306,9 @@ export class P9Monitor {
             const current = this.cursor(stream);
             if (!current || current.block !== orphaned.block || current.hash !== orphaned.hash) throw Error('monitor cursor changed during recovery');
             const orphanedEvidence = db.get<{ n: number }>('SELECT count(*) n FROM p9_monitor_evidence WHERE grp=? AND block>?', group.name, to?.block ?? -1)!.n;
-            admitReorgRecovery(this.store, 'monitor', group.name, { ...detail, to: to ? { ...to } : null, rescanFrom: to ? to.block + 1 : 'deployment floor', orphanedEvidence }, now);
+            // Run B12 item 1: a v4-pools stream with no canonical checkpoint left rescans from its own origin (`v4FromBlock`).
+            const origin = group.name.startsWith(`${V4_POOLS}:`) ? num(this.v4Origin(group.name.slice(V4_POOLS.length + 1) as Address)) : 'deployment floor';
+            admitReorgRecovery(this.store, 'monitor', group.name, { ...detail, to: to ? { ...to } : null, rescanFrom: to ? to.block + 1 : origin, orphanedEvidence }, now);
             this.rollback(group, to, now);
         }));
     }
@@ -838,16 +852,41 @@ export class P9Monitor {
     }
     /** The USD quotes (`isUsd`) among them: the other side every route candidate must trade the quote against. */
     usdQuotes(): Address[] { return this.admittedQuotes().filter(q => q.isUsd).map(q => q.quote); }
+    /** Run B12 item 1: where a manager's `v4-pools` stream starts (`v4FromBlock`, default the PoolManager's first block on Arc). */
+    v4Origin(manager: Address): bigint {
+        const from = this.policy.v4FromBlock?.[manager.toLowerCase()] ?? V4_POOL_MANAGER_FIRST_BLOCK;
+        if (from < 0n) throw Error('invalid v4FromBlock');
+        return from;
+    }
     /**
-     * Run B11 item 2 (A11 (e)): the hookless pools a Uniswap v4 PoolManager initialized since `deploymentBlock`, from
-     * its `Initialize` logs, one cursored stream per manager (`v4-pools:<manager>`): each pass reads only the blocks
-     * after the cursor, after a one-time backfill of at most SCAN_CHUNKS_PER_PASS chunks per pass. The `eth_getLogs`
-     * window is the monitor's (1,000 blocks) and goes through the pool's windowing, so KEEPER_RPC_CAPS holds. A pool
-     * with a hook is never recorded: it cannot be a price route.
+     * Run B12 item 1: the state of a manager's backfill, for `/status` (`keeper_runtime` key `p9:v4-pools:<manager>`):
+     * the origin, the cursor, the head it was read against, the blocks still to read, whether it is caught up, this
+     * pass's chunk span and chunks read, and (while behind) the passes left at this span and budget.
+     */
+    v4Backfill(manager: Address, to: bigint, span: bigint, read: number, now: number) {
+        const m = manager.toLowerCase() as Address, cursor = this.cursor(v4PoolsStream(m)), origin = this.v4Origin(m);
+        const next = cursor ? BigInt(cursor.block) + 1n : origin, remaining = to >= next ? to - next + 1n : 0n;
+        const perPass = span * BigInt(SCAN_CHUNKS_PER_PASS);
+        const state = { manager: m, fromBlock: origin.toString(), cursor: cursor?.block ?? null, head: to.toString(), remainingBlocks: remaining.toString(),
+            caughtUp: remaining === 0n, chunkSpan: num(span), chunksPerPass: SCAN_CHUNKS_PER_PASS, chunksRead: read,
+            passesLeft: remaining === 0n ? 0 : num((remaining + perPass - 1n) / perPass), pools: this.v4PoolsOf(m).length, at: now };
+        setRuntime(this.store, `p9:${v4PoolsStream(m)}`, state, now);
+        return state;
+    }
+    /**
+     * Run B11 item 2 (A11 (e)): the hookless pools a Uniswap v4 PoolManager initialized, from its `Initialize` logs, one
+     * cursored stream per manager (`v4-pools:<manager>`): each pass reads only the blocks after the cursor, after a
+     * one-time backfill of at most SCAN_CHUNKS_PER_PASS chunks per pass. Run B12 item 1 (B11 found #4): the backfill
+     * starts at the manager's `v4FromBlock` (default V4_POOL_MANAGER_FIRST_BLOCK), not at `deploymentBlock`, so the
+     * pools that predate Portal 9 are seen; its chunk span is the monitor's 1,000 blocks unless the pool's effective
+     * `eth_getLogs` range allows more (`v4BackfillSpan`, at most 10,000), so the per-pass budget rises only when
+     * KEEPER_RPC_CAPS allows; the cursor is persisted per chunk (`p9_monitor_cursors`), so a restart resumes where the
+     * last pass stopped. Every request still goes through the pool's windowing. A pool with a hook is never recorded:
+     * it cannot be a price route. Returns the chunks read; the backfill state is recorded for `/status`.
      */
     async v4Pools(manager: Address, to: bigint, now = Date.now()) {
-        const m = manager.toLowerCase() as Address;
-        return this.catchUp(SCAN_CHUNKS_PER_PASS, () => this.scan(v4PoolsStream(m), m, [toEventSelector(INITIALIZE)], to, async logs => {
+        const m = manager.toLowerCase() as Address, origin = this.v4Origin(m), span = v4BackfillSpan(this.module.planner.reader.rpc.logsRange?.());
+        const read = await this.catchUp(SCAN_CHUNKS_PER_PASS, () => this.scan(v4PoolsStream(m), m, [toEventSelector(INITIALIZE)], to, async logs => {
             const pools: { l: MonitorLog; record: V4PoolRecord }[] = [];
             for (const l of logs) {
                 const d = decodeEventLog({ abi: [INITIALIZE], topics: l.topics as [Hex, ...Hex[]], data: l.data, strict: true }).args;
@@ -860,7 +899,9 @@ export class P9Monitor {
                     this.store.db.run('INSERT INTO p9_monitor_evidence(grp,key,block,subject,value) VALUES(?,?,?,?,?) ON CONFLICT(grp,key) DO UPDATE SET block=excluded.block,subject=excluded.subject,value=excluded.value',
                         V4_POOLS, record.poolId, num(BigInt(l.blockNumber!)), m, stringify(record));
             };
-        }, 1000n, this.policy.deploymentBlock, now));
+        }, span, origin, now, origin));
+        this.v4Backfill(m, to, span, read, now);
+        return read;
     }
     /** The recorded hookless pools of a manager. */
     v4PoolsOf(manager: Address): V4PoolRecord[] {

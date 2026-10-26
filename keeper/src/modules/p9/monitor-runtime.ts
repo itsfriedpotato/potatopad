@@ -6,7 +6,7 @@ import { P9MonitorRunner } from './monitor-runner.ts';
 import { parseTwapGuard } from './monitor-twap-guard.ts';
 import { StandardLiquidityMonitor } from './monitor-liquidity.ts';
 import type { CandidateSource, LiquidityBinding } from './monitor-liquidity.ts';
-import { ROUTE_CHECK_BLOCKS, ROUTE_THIN_USD } from './monitor-route.ts';
+import { ROUTE_CHECK_BLOCKS, ROUTE_THIN_USD, V4_POOL_MANAGER_FIRST_BLOCK } from './monitor-route.ts';
 import type { RouteCandidateSource } from './monitor-route.ts';
 
 /** Separate from transaction params: monitoring never enables signing. Explicit
@@ -68,15 +68,20 @@ export function createP9MonitorRuntime(module: P9Module, input: unknown) {
     if (!Array.isArray(p.priceFactories)) throw Error('explicit priceFactories required');
     // Run B11 item 2: a v3 or Aerodrome CL factory with its tiers, or (`kind: "v4"`) a Uniswap v4 PoolManager whose
     // hookless QUOTE/USD pools are read from its Initialize logs (no tiers: a v4 pool is any fee and tick spacing).
-    type Factory = { kind: 'v3' | 'cl'; factory: Address; tiers: number[] } | { kind: 'v4'; manager: Address };
+    // Run B12 item 1 (B11 found #4): a v4 entry's `v4FromBlock` (a decimal string, like `deploymentBlock`) is where its
+    // `v4-pools` stream starts; the default is the PoolManager's first block on Arc (V4_POOL_MANAGER_FIRST_BLOCK), so
+    // the hookless pools that predate Portal 9 are backfilled. Only a v4 entry may name it.
+    type Factory = { kind: 'v3' | 'cl'; factory: Address; tiers: number[] } | { kind: 'v4'; manager: Address; fromBlock: bigint };
     const factories: Factory[] = p.priceFactories.map((value): Factory => {
-        const f = object(value, ['factory', 'kind', 'tiers', 'manager']);
+        const f = object(value, ['factory', 'kind', 'tiers', 'manager', 'v4FromBlock']);
         if (f.kind === 'v4') {
             if (f.factory !== undefined || f.tiers !== undefined) throw Error('a v4 price venue names its manager only (no factory or tiers)');
-            return { kind: 'v4', manager: address(f.manager) };
+            if (f.v4FromBlock !== undefined && (typeof f.v4FromBlock !== 'string' || !/^(0|[1-9][0-9]*)$/.test(f.v4FromBlock))) throw Error('v4FromBlock must be a decimal block number string');
+            return { kind: 'v4', manager: address(f.manager), fromBlock: f.v4FromBlock === undefined ? V4_POOL_MANAGER_FIRST_BLOCK : BigInt(f.v4FromBlock) };
         }
         if (f.kind !== 'v3' && f.kind !== 'cl') throw Error('unsupported price factory schema');
         if (f.manager !== undefined) throw Error('only a v4 price venue names a manager');
+        if (f.v4FromBlock !== undefined) throw Error('only a v4 price venue names v4FromBlock');
         if (!Array.isArray(f.tiers) || f.tiers.length === 0 || f.tiers.length > 100) throw Error('bounded price tiers required');
         const kind: 'v3' | 'cl' = f.kind;
         const tiers = f.tiers.map(value => {
@@ -90,6 +95,7 @@ export function createP9MonitorRuntime(module: P9Module, input: unknown) {
     const venueAddress = (f: Factory) => f.kind === 'v4' ? f.manager : f.factory;
     if (new Set(factories.map(venueAddress)).size !== factories.length) throw Error('duplicate price factory');
     const v4Managers = factories.flatMap(f => f.kind === 'v4' ? [f.manager] : []);
+    const v4FromBlock = Object.fromEntries(factories.flatMap(f => f.kind === 'v4' ? [[f.manager, f.fromBlock]] : []));
     const planner = module.planner;
     /**
      * Run B11 item 2 (A11 (b), (c)): for the quote, every configured factory's QUOTE/USD pool at every configured tier,
@@ -127,7 +133,7 @@ export function createP9MonitorRuntime(module: P9Module, input: unknown) {
         identityClaims: address(p.identityClaims), deploymentBlock: integer(p.deploymentBlock),
         identityLargeRaw: rawMap(p.identityLargeRaw), routerPendingRaw: rawMap(p.routerPendingRaw),
         maxTxAgeMs: number(p.maxTxAgeMs), maxPassAgeMs: number(p.maxPassAgeMs),
-        identityPollMs: number(p.identityPollMs), identityHeadLookbackBlocks: integer(p.identityHeadLookbackBlocks), liquidity, twapGuard, warnRatio, v4Managers, routeThinUsd: thinUsd, routeCheckBlocks: checkBlocks,
+        identityPollMs: number(p.identityPollMs), identityHeadLookbackBlocks: integer(p.identityHeadLookbackBlocks), liquidity, twapGuard, warnRatio, v4Managers, v4FromBlock, routeThinUsd: thinUsd, routeCheckBlocks: checkBlocks,
     });
     return { monitor, runner: new P9MonitorRunner(monitor), identityPollMs: monitor.policy.identityPollMs };
 }
