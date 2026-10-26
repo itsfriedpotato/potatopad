@@ -1331,6 +1331,7 @@ Holders, Portal 8, legacy and v3:
 | `holders:no-sources` | warn, event | The holder service has zero sources | Check `holderFile`. |
 | `p8:registry-gap` | warn | Portal 8 registry incomplete for 5 min | Logs. |
 | `p8:threshold-missing:<quote>`, `p8:threshold:<token>:<field>`, `p8:stagnant:<token>:<field>`, `p8:read:<token>` | warn | Portal 8 monitor conditions | H12 decides who acts. |
+| `p8:launch-unplanned:<token>` | warn | Run B13 item 2: with the P8 failover crank live (AF-25: `p8.yaml` `CRANK`, `send: true`, failover on, `send.json` `p8: true`), a Portal 8 launch the registry found has not been planned for a whole pass window (`p8PassWindowMs`: three rotations of one launch per tick, at least 10 min) since it was found or since the window began. Payload: `token`, `firstSeenAt`, `windowSince`, `passWindowMs`, `launches`. Resolves when the launch is planned, or when the window breaks (a closed gate, a stall, a module-gated P8 nonce, a stale record: nothing can be planned until it reopens). The preflight (`cutover-compare.ts preflight`) names the same launch in `missing` and says not stoppable | After the old keeper is stopped nothing else cranks that launch: check the crank's P8 job (`/status`, lanes, `wallet-low:*`); before, the preflight already refuses. |
 | `legacy:balance:<emitter>`, `v3:balance:<emitter>` | warn | Ledger balance observations (total holdings, not certified collectable fees) | Informational. |
 
 ### A. Decisions recorded 2026-10-06h (M)

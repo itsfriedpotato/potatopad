@@ -258,15 +258,15 @@ try {
                 const closed = !registry.complete ? "the Portal 8 registry census is not complete" : !p8LiveGate(p8.config)
                     ? "the P8 live gate is closed: p8.yaml mode CRANK, send true, failover enabled with teamDecision and floors, KEEPER_SEND=1, params unchanged since start"
                     : control.closedReason("p8");
-                if (closed) { recordP8Pass(store, { live: false, reason: closed, known, planned: false, crankWallets }); return; }
-                if (!launches.length) { recordP8Pass(store, { live: true, known, planned: false, crankWallets }); return; }
+                if (closed) { recordP8Pass(store, { live: false, reason: closed, known, planned: false, crankWallets }, Date.now(), log); return; }
+                if (!launches.length) { recordP8Pass(store, { live: true, known, planned: false, crankWallets }, Date.now(), log); return; }
                 const lane = idle();
                 // AF-86: a tick with no lane able to send restarts the pass; run B5: unless every crank lane is busy
                 // settling our own P8 send (a single-wallet host between a send and its receipt), which is progress.
                 if (!lane) {
                     const settling = p8LanesSettling(store, cfg.chainId, lanes.filter(l => roles.get(l.wallet) === "crank")
                         .map(l => ({ wallet: l.wallet, halted: l.halted, eligible: eligible(l.wallet), pending: journal.pending(l.wallet) })));
-                    recordP8Pass(store, { live: true, known, planned: false, ...(settling ? { settling } : { stall: "no-idle-lane" as const }), crankWallets });
+                    recordP8Pass(store, { live: true, known, planned: false, ...(settling ? { settling } : { stall: "no-idle-lane" as const }), crankWallets }, Date.now(), log);
                     return;
                 }
                 const launch = launches[p8Index++ % launches.length]!;
@@ -279,7 +279,7 @@ try {
                         if (result.status === "refused" && result.reason === "underfunded") { defer(lane.wallet); underfunded = true; break; }
                     }
                 } finally {
-                    recordP8Pass(store, { live: true, known, planned: launch.token, ...(underfunded ? { stall: "underfunded" as const } : {}), crankWallets });
+                    recordP8Pass(store, { live: true, known, planned: launch.token, ...(underfunded ? { stall: "underfunded" as const } : {}), crankWallets }, Date.now(), log);
                 }
             },
         } : {}),

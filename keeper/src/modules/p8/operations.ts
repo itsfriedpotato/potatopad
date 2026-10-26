@@ -2,6 +2,9 @@ import { loadConfig } from '../../core/config/index.ts';
 import type { PortalSnapshot } from '../../core/api/status.ts';
 import { getRuntime, setRuntime } from '../../core/api/observations.ts';
 import type { Store } from '../../core/store/index.ts';
+import { raiseAlert } from '../../core/alerts/index.ts';
+import { nullLogger } from '../../core/log/index.ts';
+import type { Logger } from '../../core/log/index.ts';
 import { p8Config, failoverAllowed } from './config.ts';
 import type { P8Config } from './config.ts';
 import type { P8Runtime } from './runtime.ts';
@@ -49,7 +52,8 @@ export function p8Snapshot(runtime: P8Runtime, now = Date.now()): PortalSnapshot
  * window), so a count can never pass for the wrong launches. `lastPlannedAt` is the last tick that planned, and
  * `crankWallets` the operations.json crank wallets, for the preflight's wallet alerts.
  * Run B13 item 2: a launch the registry finds later is a row without `planned_at`: the verdict is false again until
- * it is planned.
+ * it is planned, and once it has stayed unplanned for a whole pass window (`p8PassWindowMs`) while the module is
+ * live, `p8:launch-unplanned:<token>` (warn) fires; it resolves when the launch is planned or the window breaks.
  */
 export const P8_PASS_KEY = 'p8:cutover-pass';
 export type P8Stall = 'no-idle-lane' | 'underfunded';
@@ -59,7 +63,7 @@ export interface P8PassRecord { at: number; live: boolean; reason: string | null
     settling?: boolean;
     /** Run B13 item 1: why the planned set was cleared on this tick (null when the window held). */
     windowBrokenBy?: string | null;
-    /** Run B13 item 1: launches known but not planned in this window (the set the preflight still waits for). */
+    /** Run B13 item 2: launches known but not planned in this window (the set the preflight still waits for). */
     unplanned?: number }
 export interface P8Tick {
     live: boolean; reason?: string;
@@ -73,9 +77,16 @@ export interface P8Tick {
 export const P8_TICK_MS = 1000;
 /** The P8 record is evidence only while the crank is writing it (its progress markers go stale after the same 120 s). */
 export const P8_PASS_STALE_MS = 120_000;
+/**
+ * Run B13 item 2: one pass window, the time the rotation needs to reach every launch: three rotations of one launch
+ * per tick (a single-wallet host plans only when its lane is idle, so a rotation takes more than `launches` ticks),
+ * never under 10 minutes.
+ */
+export function p8PassWindowMs(launches: number): number { return Math.max(600_000, 3 * launches * P8_TICK_MS); }
+export const P8_UNPLANNED_PREFIX = 'p8:launch-unplanned:';
 const gatedP8NonceKeys = (store: Store): string[] => store.db.all<{ key: string; payload: string }>("SELECT key,payload FROM alerts WHERE key LIKE 'module-gated:%' AND state='firing'")
     .filter(r => { try { return JSON.parse(r.payload).module === 'p8'; } catch { return false; } }).map(r => r.key);
-export function recordP8Pass(store: Store, tick: P8Tick, now = Date.now()): P8PassRecord {
+export function recordP8Pass(store: Store, tick: P8Tick, now = Date.now(), log: Logger = nullLogger): P8PassRecord {
     const prev = getRuntime<P8PassRecord>(store, P8_PASS_KEY);
     const known = [...new Set(tick.known.map(t => t.toLowerCase()))];
     const planned = tick.planned !== false && !tick.stall ? tick.planned.toLowerCase() : null;
@@ -88,11 +99,13 @@ export function recordP8Pass(store: Store, tick: P8Tick, now = Date.now()): P8Pa
         : null;
     const keep = tick.live && brokenBy === null;
     const liveSince = tick.live ? (keep ? prev!.liveSince : now) : null;
+    const windowMs = p8PassWindowMs(known.length);
     const record = store.tx(db => {
         db.run('INSERT OR IGNORE INTO p8_pass_launches(token,first_seen_at) SELECT value,? FROM json_each(?)', now, JSON.stringify(known));
         if (!keep) db.run('UPDATE p8_pass_launches SET planned_at=NULL WHERE planned_at IS NOT NULL');
         if (planned !== null && tick.live) {
             db.run('INSERT INTO p8_pass_launches(token,first_seen_at,planned_at) VALUES(?,?,?) ON CONFLICT(token) DO UPDATE SET planned_at=excluded.planned_at', planned, now, now);
+            db.run("UPDATE alerts SET state='resolved',resolved_at=? WHERE key=? AND state='firing'", now, P8_UNPLANNED_PREFIX + planned);
         }
         const streak = db.get<{ n: number }>('SELECT count(*) n FROM p8_pass_launches WHERE planned_at IS NOT NULL')!.n;
         const unplanned = db.get<{ n: number }>('SELECT count(*) n FROM p8_pass_launches WHERE planned_at IS NULL')!.n;
@@ -105,6 +118,17 @@ export function recordP8Pass(store: Store, tick: P8Tick, now = Date.now()): P8Pa
         setRuntime(store, P8_PASS_KEY, record, now);
         return record;
     });
+    // Item 2: while the window holds, a launch unplanned for a whole pass window since it was found (or since the
+    // window began) is alerted; a broken window resolves every such alert (nothing can be planned until it reopens).
+    if (keep && liveSince !== null) {
+        const since = now - windowMs;
+        for (const r of store.db.all<{ token: string; first_seen_at: number }>('SELECT token,first_seen_at FROM p8_pass_launches WHERE planned_at IS NULL AND first_seen_at<=? ORDER BY first_seen_at,token LIMIT 50', since)) {
+            if (liveSince > since) break; // the window itself is younger than one pass window
+            raiseAlert(store, log, P8_UNPLANNED_PREFIX + r.token, 'warn', { token: r.token, firstSeenAt: r.first_seen_at, windowSince: liveSince, passWindowMs: windowMs, launches: known.length,
+                note: 'a Portal 8 launch the registry found has not been planned by the P8 failover crank for a whole pass window; after the old keeper is stopped nothing else cranks it' }, now);
+        }
+    }
+    else store.db.run("UPDATE alerts SET state='resolved',resolved_at=? WHERE key LIKE ? AND state='firing'", now, P8_UNPLANNED_PREFIX + '%');
     return record;
 }
 /**
