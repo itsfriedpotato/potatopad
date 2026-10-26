@@ -26,7 +26,10 @@ CREATE TRIGGER tx_journal_stats_update AFTER UPDATE OF wallet, verdict ON tx_jou
     ON CONFLICT (wallet) DO UPDATE SET attempts = attempts + 1, proved = proved + (NEW.verdict IS 'proved');
   DELETE FROM tx_journal_wallet_stats WHERE attempts = 0;
 END;
--- The 10-minute success window reads only rows resolved in the window: (state, updated_at) serves the three states
--- as three index probes. The "last proved send" reads the newest proved inclusion from a one-column partial index.
-CREATE INDEX tx_journal_state_updated ON tx_journal (state, updated_at);
+-- The 10-minute success window reads only rows resolved in the window, one partial index per state (included rows
+-- already have tx_journal_included_at); partial, so no other query's plan changes (a plain (state, updated_at) index
+-- made the planner walk every included row for the per-pass in-flight and receipt queries). The "last proved send"
+-- reads the newest proved inclusion from a one-column partial index.
+CREATE INDEX tx_journal_dropped_at ON tx_journal (updated_at) WHERE state = 'dropped';
+CREATE INDEX tx_journal_replaced_at ON tx_journal (updated_at) WHERE state = 'replaced';
 CREATE INDEX tx_journal_proved_updated ON tx_journal (updated_at) WHERE state = 'included' AND verdict = 'proved';

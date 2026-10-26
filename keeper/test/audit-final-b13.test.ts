@@ -253,12 +253,13 @@ test('B13 item 4: no gas limit the keeper sets or derives can exceed the cap (pl
     // The P9 simulator refuses a gas above the cap and simulates at most at it.
     assert.throws(() => new P9Simulator(stub, ARC_MAX_TX_GAS + 1n), /above Arc's per-transaction gas cap/);
     assert.equal(new P9Simulator(stub, ARC_MAX_TX_GAS).maxGas, ARC_MAX_TX_GAS);
-    // Multicall3 read batches ask for the cap, not 30,000,000.
+    // Multicall3 read batches are eth_calls, never signed: they keep the 30,000,000 the recorded Arc censuses replay
+    // (test/p6p7.test.ts "recorded 3323 real launches replay every read offline at the exact pin"); the cap bounds signed gas.
     let gas: string | undefined;
     const reads = new MulticallReader({ async request(m: string, p: unknown[]) { gas = (p[0] as { gas: string }).gas; return encodeFunctionResult({ abi: AGGREGATE3, functionName: 'aggregate3', result: [{ success: true, returnData: '0x' }] }); } }, W as Address);
     await reads.read([{ target: TO as Address, data: '0x' }], 1);
     assert.equal(gas, MULTICALL_READ_GAS);
-    assert.equal(BigInt(MULTICALL_READ_GAS), ARC_MAX_TX_GAS);
+    assert.equal(BigInt(MULTICALL_READ_GAS), 30_000_000n);
     // The processes' default simulator gas (no sender config) is the cap, and the rehearsal lane's too.
     for (const file of ['src/processes/crank.ts', 'src/processes/holder.ts']) assert.match(readFileSync(join(root, file), 'utf8'), /maxGas: cfg\.sender\?\.gas\.maxGas \?\? ARC_MAX_TX_GAS/);
     assert.doesNotMatch(readFileSync(join(root, 'scripts', 'rehearse-p9.ts'), 'utf8'), /30000000n/);
@@ -552,12 +553,13 @@ test('B13 item 7: on a 30,000-row journal /status answers from indexes and trigg
         assert.equal(status(store, undefined, now).lastSuccessfulSendAt, now);
         // The query plans: no scan of tx_journal or keeper_runtime (the stats table and the alerts index are bounded).
         for (const [name, sql] of Object.entries(STATUS_SQL)) {
-            const lines = plan(store, sql, name === 'recent' ? [now - 600_000] : []);
+            const lines = plan(store, sql, name === 'recent' ? [now - 600_000, now - 600_000, now - 600_000] : []);
             assert.ok(lines.length > 0, name);
             for (const line of lines) assert.doesNotMatch(line, /SCAN (tx_journal|keeper_runtime)\b(?!_wallet_stats)/, `${name}: ${line}`);
             if (name !== 'sends') assert.ok(lines.some(l => /USING (COVERING )?INDEX|USING PRIMARY KEY|SEARCH/.test(l)), `${name}: ${lines.join(' | ')}`);
         }
-        assert.match(plan(store, STATUS_SQL.recent, [now - 600_000]).join(' '), /tx_journal_state_updated/);
+        const recentPlan = plan(store, STATUS_SQL.recent, [now - 600_000, now - 600_000, now - 600_000]).join(' ');
+        for (const index of ['tx_journal_included_at', 'tx_journal_dropped_at', 'tx_journal_replaced_at']) assert.match(recentPlan, new RegExp(index));
         assert.match(plan(store, STATUS_SQL.lastProved).join(' '), /tx_journal_proved_updated/);
         // The old queries did scan (the reason for the item), on the same store.
         assert.ok(plan(store, OLD_SQL.sends).some(l => /SCAN tx_journal\b/.test(l)));

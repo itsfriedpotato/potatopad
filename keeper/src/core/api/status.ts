@@ -63,8 +63,8 @@ export const PROGRESS_MARKERS = ["p9:discovered-at", "p9:planned-at", "crank:dis
 
 /** Run B13 item 7: the queries /status runs on the journal and keeper_runtime, bounded or indexed (migration 023), exported for the plan test. */
 export const STATUS_SQL = {
-  /** Rows resolved in the window: three index probes on (state, updated_at), never a scan. */
-  recent: "SELECT count(*) total,coalesce(sum(verdict='proved'),0) proved FROM tx_journal WHERE state IN ('included','dropped','replaced') AND updated_at>=?",
+  /** Rows resolved in the window: one partial-index probe per state (a dropped or replaced row has no verdict), never a scan. */
+  recent: "SELECT sum(total) total,sum(proved) proved FROM (SELECT count(*) total,coalesce(sum(verdict='proved'),0) proved FROM tx_journal WHERE state='included' AND updated_at>=? UNION ALL SELECT count(*),0 FROM tx_journal WHERE state='dropped' AND updated_at>=? UNION ALL SELECT count(*),0 FROM tx_journal WHERE state='replaced' AND updated_at>=?)",
   /** The newest proved inclusion: the last entry of the partial index (a verdict exists only on an included row); named,
    * because the planner would otherwise walk every included row through (state, updated_at). */
   lastProved: "SELECT max(updated_at) at FROM tx_journal INDEXED BY tx_journal_proved_updated WHERE state='included' AND verdict='proved'",
@@ -131,7 +131,8 @@ export function status(store: Store, required = ["keeper-crank", "keeper-api"], 
   // Run B13 item 7: the bounded reads need migration 023's index and counters (every keeper store has them: Store.open
   // migrates); only a store opened without them (the cutover commands' read-only view of an older store) scans as before.
   const sql = store.db.get("SELECT 1 FROM sqlite_master WHERE type='index' AND name='tx_journal_proved_updated'") ? STATUS_SQL : LEGACY_SQL;
-  const recent = store.db.get<{ total: number; proved: number }>(sql.recent, now - 600_000)!;
+  const since = now - 600_000;
+  const recent = store.db.get<{ total: number; proved: number }>(sql.recent, ...(sql === STATUS_SQL ? [since, since, since] : [since]))!;
   const last = store.db.get<{ at: number | null }>(sql.lastProved)!.at;
   const sends = store.db.all<{ wallet: string; attempts: number; proved: number }>(sql.sends);
   return {
