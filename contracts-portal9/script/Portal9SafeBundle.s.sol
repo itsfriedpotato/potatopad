@@ -26,7 +26,7 @@ struct SafeTx {
 /// @notice Bundle 1 (configure): pause (idempotent: LineControl is paused since its constructor, Delta D1 I9; the step
 ///         is kept so the bundle re-pauses if the pauser unpaused in between, Tooling D1), the three price venues and readers, the price-read gas cap, the
 ///         `admitAtDeploy` quotes (Tooling D1 I2 admitted all seven; run A12, M 2026-10-25: six, WETH is admitted
-///         later by the Safe, runbook 6.4) with their routes, windows, floors and
+///         later by the Safe, runbook 6.4; run A17, M 2026-10-27: five, GBPA too) with their routes, windows, floors and
 ///         `minCrankRaw`, `launchFee`, `treasuryBps`, the DEX factories, the registry's and router's
 ///         `setBasketFactory`, the Zap whitelist, the router wallets.
 ///         Bundle 2 (baskets): per standard basket, the Safe approves each constituent's unit amount and calls

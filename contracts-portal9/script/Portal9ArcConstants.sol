@@ -122,7 +122,7 @@ library Portal9ArcConstants {
         q[3] = Quote("XAUM", 0x178b01f61CBeA1D2a5581Fe1621Be607835EC349, false, true, 0, 0);
         q[4] = Quote("WETH", 0x128cC466B61f542da60c70e3aA11c10e19B84EDB, false, false, 0, 0);
         q[5] = Quote("ARGUS", 0xeCe5cA8bf9220718E5727754026757512212cb3c, false, true, 2, 0);
-        q[6] = Quote("GBPA", 0xbBe6aAB0Ed76e90AeA0d1cd978EC231c8AdCDF8b, false, true, 0, 0);
+        q[6] = Quote("GBPA", 0xbBe6aAB0Ed76e90AeA0d1cd978EC231c8AdCDF8b, false, false, 0, 0);
     }
 
     /// @notice Every quote's price pools in `quotes()` order, then ROUTES order (measure.py ROUTES, VENUE).

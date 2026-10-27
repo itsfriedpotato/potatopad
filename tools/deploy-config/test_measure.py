@@ -24,10 +24,20 @@ class Rulings(unittest.TestCase):
         self.assertEqual(m.LOG_CHUNK, 10_000)
 
     def test_weth_is_not_at_deploy_with_its_reason(self):
-        self.assertEqual(list(m.NOT_AT_DEPLOY), ["WETH"])
+        self.assertIn("WETH", m.NOT_AT_DEPLOY)  # run A17: GBPA too (the next test)
         self.assertIn("0x6F302dECb49fB30B2D2c609BDD16e04e7Dd096FC", m.NOT_AT_DEPLOY["WETH"])
         self.assertIn("runbook 6.4", m.NOT_AT_DEPLOY["WETH"])
         self.assertIn("WETH", m.ROUTES)  # its route is still measured
+
+    def test_gbpa_is_not_at_deploy_with_its_reason(self):
+        """Run A17 (M, 2026-10-27): GBPA out at deploy, as WETH; its Aero Lite route pool drained (run A16b)."""
+        self.assertEqual(list(m.NOT_AT_DEPLOY), ["WETH", "GBPA"])
+        self.assertIn("0x5e9331bf2731887556F7064CEBCA00BA6d0b02AE", m.NOT_AT_DEPLOY["GBPA"])
+        self.assertIn("0xF343caBe8bF938a7E413824CAea37bFD7aFA9708", m.NOT_AT_DEPLOY["GBPA"])
+        self.assertIn("runbook 6.4", m.NOT_AT_DEPLOY["GBPA"])
+        self.assertIn("7 days", m.NOT_AT_DEPLOY["GBPA"])
+        self.assertIn("GBPA", m.ROUTES)  # its route is still measured
+        self.assertFalse(any("GBPA" in cs for _, _, cs in m.STANDARD_BASKETS))  # no basket waits on it
 
     def test_eurc_prices_from_two_twap_pools_aero_primary(self):
         self.assertEqual(m.ROUTES["EURC"], {"pools": [("AERO", AERO_EURC), ("V3", V3_EURC)], "maxDeviationBps": 25})
@@ -266,8 +276,10 @@ class CommittedConfigs(unittest.TestCase):
             self.assertEqual(c["quotes"]["WETH"]["notAdmittedReason"], m.NOT_AT_DEPLOY["WETH"], name)
             self.assertEqual([p["pool"] for p in c["quotes"]["EURC"]["pricePools"]], [AERO_EURC, V3_EURC], name)
             self.assertEqual(c["quotes"]["EURC"]["maxDeviationBps"], 25, name)
-            self.assertEqual(sum(1 for q in c["quoteOrder"] if c["quotes"][q]["admitAtDeploy"]), 6, name)
-            self.assertIn("Six quotes", c["_committedComment" if "_standIns" in c else "_comment"], name)
+            self.assertIs(c["quotes"]["GBPA"]["admitAtDeploy"], False, name)  # run A17
+            self.assertEqual(c["quotes"]["GBPA"]["notAdmittedReason"], m.NOT_AT_DEPLOY["GBPA"], name)
+            self.assertEqual(sum(1 for q in c["quoteOrder"] if c["quotes"][q]["admitAtDeploy"]), 5, name)
+            self.assertIn("Five quotes", c["_committedComment" if "_standIns" in c else "_comment"], name)
 
     def test_the_v4_pool_index_is_committed_with_its_cursor(self):
         idx = m.load_v4_index()

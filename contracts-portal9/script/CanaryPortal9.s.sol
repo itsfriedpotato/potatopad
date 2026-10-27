@@ -53,7 +53,7 @@ interface IUniversalRouterV4 {
 
 /// @title Portal9Canary - §10 step 6 (the canary, spec v2.22 R18 Q1 / R17c) as Safe transactions and forge scripts:
 ///        one launch per admitted quote (`admitAtDeploy`; six since run A12, M 2026-10-25: WETH is admitted later,
-///        runbook 6.4) and per standard basket, each ONE Safe transaction `approve(Portal, maxSeedQuote)`
+///        runbook 6.4; five since run A17, M 2026-10-27: GBPA too) and per standard basket, each ONE Safe transaction `approve(Portal, maxSeedQuote)`
 ///        -> `unpause` -> `launch` (the Safe is the creator; payout WALLET = the Safe) -> `pause` -> `approve(Portal, 0)`,
 ///        so launches are never publicly open before the canary passes and the Safe keeps no allowance to the Portal.
 ///        V5: ONE of them (`DEV_LOCK_QUOTE`) also makes an opening buy with a partial dev lock (`_isDevLockCanary`);

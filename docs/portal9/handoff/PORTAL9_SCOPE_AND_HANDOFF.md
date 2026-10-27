@@ -9,6 +9,12 @@
   `src/` differs from the tag** (AF-100…AF-103: the Portal, the TakeoverDesk, the Zap; AF-120: the Portal and the
   factories' parameter names; AF-121 / AF-122: the `Launched` event, LaunchMath, and the types' comments); ~~a new tag
   is run A6's~~ **the new audit tag is `portal9-audit-2026-10-19`** (run A6, below).
+- **Updated 2026-10-27 (session (am-13), run A17): GBPA out at deploy after Aero's full launch.** M's rulings of
+  2026-10-27: **GBPA is not admitted at deploy** (its Aero Lite route pool drained to Aero's new CL factory
+  `0x7F83235643181E440433400a027618Cd50879751`, read-only runs A16 / A16b; the Safe admits it later, runbook §6.4). So:
+  **five quotes at deploy** (USDC, EURC, cirBTC, XAUM, ARGUS), **two baskets** (bUSDC-EURC, bUSDC-ARGUS), **seven
+  canaries** at Safe tx nonces 3–9, the fund at 10 (5 transfers), the claims at 11, the unpause at 12 (`nonce()` 13),
+  bundle 1 27 calls; every count and nonce from the canary manifest.
 - **Updated 2026-10-26 (session (am-12), run A15): Andrew's round 6 and keeper run B13 recorded, his runbook rules added,
   the native-USDC canary path rehearsed on Circle's Arc Foundry, the two-pool EURC basket's gas re-measured.** No audited
   path changed, so the tag stays `portal9-audit-2026-10-26` (`cc6a2b41`; on `origin` with `-10-25`, read 2026-10-26).
@@ -952,9 +958,11 @@ check and scan, **`LineControl.unpause()`**, sell-back, live acceptance.
 **The canaries:** ~~nine Safe launches (USDC, EURC, cirBTC, XAUM, WETH, ARGUS, GBPA, bUSDC-EURC, bUSDC-ARGUS) at Safe
 nonces 3–11, a fund batch (nonce 12), a claims batch (nonce 13), then the unpause (nonce 14 → `nonce()` 15)~~ **eight
 Safe launches since run A12 (USDC, EURC, cirBTC, XAUM, ARGUS, GBPA, bUSDC-EURC, bUSDC-ARGUS; no WETH canary) at Safe
-nonces 3–10, a fund batch (nonce 11), a claims batch (nonce 12), then the unpause (nonce 13 → `nonce()` 14); every
-count and nonce from the canary manifest `tools/portal9-deploy bundle` writes (a skipped or dropped canary shifts
-them, runbook §6.3)**. The EURC
+nonces 3–10, a fund batch (nonce 11), a claims batch (nonce 12), then the unpause (nonce 13 → `nonce()` 14)** ~~;~~
+**Run A17 (2026-10-27): seven Safe launches (USDC, EURC, cirBTC, XAUM, ARGUS, bUSDC-EURC, bUSDC-ARGUS; no WETH or GBPA
+canary) at Safe nonces 3–9, a fund batch (nonce 10), a claims batch (nonce 11), then the unpause (nonce 12 → `nonce()`
+13); every count and nonce from the canary manifest `tools/portal9-deploy bundle` writes (a skipped or dropped canary
+shifts them, runbook §6.3)**. The EURC
 canary carries a partial dev lock (half of a $50 opening buy locked for the Safe in 7 daily tranches); the Safe keeps
 those tokens (Argus (M), 2026-10-12, DR-OPS-34).
 

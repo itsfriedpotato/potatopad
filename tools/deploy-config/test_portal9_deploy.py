@@ -803,20 +803,22 @@ class CanaryManifest(Exits):
         self.assertTrue(man["canaries"][0]["file"].endswith(f"portal9-safe-bundle-canary-USDC{pd.VARIANT}.json"))
 
     def test_the_committed_set_gives_eight_canaries_and_nonces_3_to_10(self):
-        """The runbook's plan since run A12: eight canaries at Safe tx nonces 3-10, the fund at 11, the claims at 12,
-        the unpause at 13 (nonce() 14 after)."""
-        names = ["USDC", "EURC", "cirBTC", "XAUM", "ARGUS", "GBPA", "bUSDC-EURC", "bUSDC-ARGUS"]
+        """The runbook's plan since run A17 (M, 2026-10-27; GBPA admitted later): seven canaries at Safe tx nonces 3-9,
+        the fund at 10, the claims at 11, the unpause at 12 (nonce() 13 after). Run A12's was eight at 3-10, the fund
+        11, the claims 12, the unpause 13. (The function keeps its indexed name.)"""
+        names = ["USDC", "EURC", "cirBTC", "XAUM", "ARGUS", "bUSDC-EURC", "bUSDC-ARGUS"]
         s = {"block": 1, "canaries": [{"name": n, "quote": "0x" + "00" * 20, "token": "0x" + "00" * 20, "file": f"canary-{n}"}
                                       for n in names], "skipped": []}
         c = {"chainId": 5042, "addresses": {"safe": self.SAFE},
              "quoteOrder": ["USDC", "EURC", "cirBTC", "XAUM", "WETH", "ARGUS", "GBPA"],
-             "quotes": {q: {"admitAtDeploy": q != "WETH"} for q in ["USDC", "EURC", "cirBTC", "XAUM", "WETH", "ARGUS", "GBPA"]}}
+             "quotes": {q: {"admitAtDeploy": q not in ("WETH", "GBPA")}
+                        for q in ["USDC", "EURC", "cirBTC", "XAUM", "WETH", "ARGUS", "GBPA"]}}
         man = pd.canary_manifest(s, 3, c)
-        self.assertEqual([x["safeTxNonce"] for x in man["canaries"]], list(range(3, 11)))
-        self.assertEqual((man["fund"]["safeTxNonce"], man["claims"]["safeTxNonce"], man["unpause"]["safeTxNonce"]), (11, 12, 13))
-        self.assertEqual(man["unpause"]["nonceAfter"], 14)
-        self.assertEqual(man["counts"]["canaries"], 8)
-        self.assertEqual(man["steps"]["12.5 canary-trade --safe-nonce (nonce() after the fund)"], 12)
+        self.assertEqual([x["safeTxNonce"] for x in man["canaries"]], list(range(3, 10)))
+        self.assertEqual((man["fund"]["safeTxNonce"], man["claims"]["safeTxNonce"], man["unpause"]["safeTxNonce"]), (10, 11, 12))
+        self.assertEqual(man["unpause"]["nonceAfter"], 13)
+        self.assertEqual(man["counts"]["canaries"], 7)
+        self.assertEqual(man["steps"]["12.5 canary-trade --safe-nonce (nonce() after the fund)"], 11)
 
     def test_a_stale_skip_flag_is_refused(self):
         s = self.set()

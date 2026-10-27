@@ -25,8 +25,9 @@ import {ArcForkRpc} from "../../arc/ArcForkRpc.sol";
 
 /// @notice Spec v2.18 §0 item 10b / §0.10 / §10 steps 3-4: the approved deploy config, applied exactly, on an Arc
 ///         mainnet fork at the block it was measured at (23,926,200, the line's pin). Only the quotes with
-///         `admitAtDeploy` true are admitted: six since run A12 (M, 2026-10-25): Tooling D1 I2 admitted all seven, run
-///         A12 takes WETH out (its pool under its floor at run A11's head; admitted later by the Safe, runbook 6.4).
+///         `admitAtDeploy` true are admitted: five since run A17 (M, 2026-10-27): Tooling D1 I2 admitted all seven, run
+///         A12 takes WETH out (its pool under its floor at run A11's head; admitted later by the Safe, runbook 6.4),
+///         run A17 takes GBPA out (its Aero Lite pool drained to Aero's new factory, run A16b; runbook 6.4 too).
 ///         Reads docs/portal9/deploy/portal9-deploy-config.json (written by tools/deploy-config/measure.py), deploys
 ///         LineControl + QuoteRegistry + the three readers + FeeRouter + BasketFactory + Zap, applies every value in the
 ///         file, and checks: every quote prices ok (and every registered pool reads on its own, so a two-pool quote
@@ -286,6 +287,7 @@ contract ArgusV6DeployConfigTest is Test {
     ///         one TWAP pool each, and the registry admits them like the others. Run A12 (M, 2026-10-25): WETH is NOT
     ///         admitted at deploy (`admitAtDeploy` false, a `notAdmittedReason`, its route still measured: one pool), so
     ///         six quotes are admitted and the registry does not admit WETH; EURC prices from two TWAP pools, band 25.
+    ///         Run A17 (M, 2026-10-27): GBPA is NOT admitted at deploy either (the same shape as WETH's), so five are.
     ///         (The function keeps its indexed name; the count it pins is the config's.)
     function test_deployConfig_allSevenAdmitted() public view {
         address xaum = 0x178b01f61CBeA1D2a5581Fe1621Be607835EC349;
@@ -301,21 +303,21 @@ contract ArgusV6DeployConfigTest is Test {
         assertEq(vm.parseJsonAddress(json, ".quotes.XAUM.address"), xaum);
         assertEq(vm.parseJsonAddress(json, ".quotes.GBPA.address"), gbpa);
         assertTrue(vm.parseJsonBool(json, ".quotes.XAUM.admitAtDeploy"), "XAUM at deploy (Tooling D1 I2)");
-        assertTrue(vm.parseJsonBool(json, ".quotes.GBPA.admitAtDeploy"), "GBPA at deploy (Tooling D1 I2)");
+        assertFalse(vm.parseJsonBool(json, ".quotes.GBPA.admitAtDeploy"), "GBPA not at deploy (run A17)");
         assertFalse(vm.keyExistsJson(json, ".quotes.XAUM.notAdmittedReason"));
-        assertFalse(vm.keyExistsJson(json, ".quotes.GBPA.notAdmittedReason"));
+        assertTrue(vm.keyExistsJson(json, ".quotes.GBPA.notAdmittedReason"), "GBPA carries its reason (run A17)");
         assertTrue(reg.admitted(xaum), "XAUM admitted");
-        assertTrue(reg.admitted(gbpa), "GBPA admitted");
+        assertFalse(reg.admitted(gbpa), "GBPA not admitted (run A17)");
         assertEq(_len(".quotes.XAUM.pricePools"), 1);
-        assertEq(_len(".quotes.GBPA.pricePools"), 1);
+        assertEq(_len(".quotes.GBPA.pricePools"), 1, "GBPA's route is still measured (one pool)");
         uint256 admittedCount;
         for (uint256 i; i < quoteOrder.length; ++i) {
             address quote = vm.parseJsonAddress(json, string.concat(".quotes.", quoteOrder[i], ".address"));
-            assertEq(_atDeploy(i), quote != weth, quoteOrder[i]); // run A12: every quote but WETH
+            assertEq(_atDeploy(i), quote != weth && quote != gbpa, quoteOrder[i]); // every quote but WETH, GBPA (A17)
             assertEq(reg.admitted(quote), _atDeploy(i), quoteOrder[i]);
             if (_atDeploy(i)) ++admittedCount;
         }
-        assertEq(admittedCount, 6, "six quotes at deploy (Tooling D1 I2 minus WETH, run A12)");
+        assertEq(admittedCount, 5, "five quotes at deploy (Tooling D1 I2 minus WETH, run A12, and GBPA, run A17)");
     }
 
     /// @notice R-BSK-2 / R-BSK-3: every standard basket creates through the Safe-only factory and prices within 0.5% of

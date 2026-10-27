@@ -116,8 +116,9 @@ class Checks(unittest.TestCase):
 
     def test_every_call_of_the_rehearsal_bundles_decodes(self):
         lines, _ = self.check(load(CONFIGURE))
-        # bundle 1: 6 admitQuote + 5 setPricePools since run A12 (WETH admitted later; 7 + 6 = 31 calls before it)
-        self.assertEqual(len(lines), 29)
+        # bundle 1: 5 admitQuote + 4 setPricePools since run A17 (WETH and GBPA admitted later; 29 calls in run A12,
+        # 31 before it)
+        self.assertEqual(len(lines), 27)
         self.assertIn("LineControl pause()", lines[0])
         self.assertIn("admitQuote(", "".join(lines))
         lines, _ = self.check(load(CANARY))

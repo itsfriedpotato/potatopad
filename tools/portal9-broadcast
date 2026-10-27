@@ -42,7 +42,7 @@ Usage (from anywhere; runbook §3 / §6):
     tools/portal9-broadcast {stage-a,stage-b,canary-trade,canary-claim} --rpc-url arc --sender ADDR
         (--ledger | --trezor | --account NAME) [--safe-nonce N] [--simulate]
     tools/portal9-broadcast canary-trade-usdc --rpc-url arc --sender <canaryTrader> (--ledger | --trezor | --account NAME)
-        [--safe-nonce N (default: the manifest's fund.nonceAfter, 12 with eight canaries)] [--simulate] [--start-round R [--start-at NAME]]
+        [--safe-nonce N (default: the manifest's fund.nonceAfter, 11 with seven canaries)] [--simulate] [--start-round R [--start-at NAME]]
 --simulate runs the same script without --broadcast (nothing is sent); for canary-trade-usdc it is the deploy-day
 dry run (AF-109): with the production config and the real node it reads the three canaries and runs every read of a
 round, sending nothing: the live price and the buy amount, the trader's balances, a `cast estimate` of every approval the
@@ -246,8 +246,8 @@ CANARY_BUY_USD = 50  # `_buyUsd()`'s default; a production config takes no CANAR
 CANARY_SLIPPAGE_BPS = 100  # Portal9DeployBase.sol `_minOut`: the quote less 1%, never zero (DEPLOY-11)
 GAS_HEADROOM_PCT, GAS_HEADROOM_FLAT = 130, 25_000  # Portal9DeployBase.sol `_gasLimitFrom` (DEPLOY-10)
 CANARY_NAME, CANARY_SYMBOL, CANARY_SALT_NS = "Portal9 Canary", "CNRY", "argus.portal9.canary.v1"
-USDC_SAFE_NONCE = 12  # AF-86 item 6: runbook 12.5's Safe nonce with the committed canary set (run A12: eight canaries,
-#   the fund at Safe tx nonce 11, so nonce() 12 at 12.5; 13 with nine before run A12). The canary manifest's
+USDC_SAFE_NONCE = 11  # AF-86 item 6: runbook 12.5's Safe nonce with the committed canary set (run A17: seven canaries,
+#   the fund at Safe tx nonce 10, so nonce() 11 at 12.5; 12 with eight in run A12, 13 with nine before). The canary manifest's
 #   fund.nonceAfter is the source (`safe_nonce` reads it when the file exists); --safe-nonce overrides both.
 DEADLINE_SECONDS = 3600  # `_buy`: the Permit2 expiration and the router deadline, block time + 1 hours
 V4_SWAP, V4_ACTIONS = b"\x10", b"\x06\x0c\x0f"  # SWAP_EXACT_IN_SINGLE, SETTLE_ALL, TAKE_ALL
@@ -763,7 +763,8 @@ def safe_nonce(a):
 
 def require_safe_nonce(cfg, node, want):
     """AF-86 item 6 (forge's `_expectedSafeNonce`): the Safe's nonce() is this step's (the manifest's fund.nonceAfter at
-    12.5, 12 with eight canaries; 13 with nine before run A12; or --safe-nonce; the text corrected in run A14, AF-203).
+    12.5, 11 with seven canaries since run A17; 12 with eight in run A12, 13 with nine before; or --safe-nonce; the
+    text corrected in run A14, AF-203).
     Run A4 item 1: read again before every round (`run_usdc_buys`), so a Safe transaction executed mid-step stops it."""
     got = _words(node.call(cfg["addresses"]["safe"], calldata("nonce()")))[0]
     if got != want:

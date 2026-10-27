@@ -436,7 +436,7 @@ class FakeCast:
             return ok(hexw(self.bal.get(to, 0) if to in bask else 10 ** 30))
         if sel == s("nonce()"):
             moved = self.safe_moves_after is not None and len(self.sends) >= self.safe_moves_after
-            return ok(hexw(13 if moved else 12))  # run A12: nonce() 12 at 12.5 (eight canaries; 13 before)
+            return ok(hexw(12 if moved else 11))  # run A17: nonce() 11 at 12.5 (seven canaries; 12 in run A12)
         if sel == s("allowance(address,address)"):  # AF-109: a plain mapping at ALLOWANCE_BASE[token], if any
             base = ALLOWANCE_BASE.get(to)
             slot = None if base is None else pb._slot(addr(w[1]), pb._slot(addr(w[0]), base))
@@ -608,18 +608,18 @@ class AF18UsdcCanaryBuys(unittest.TestCase):
 
     def test_AF_86_item6_the_python_gates_refuse(self):
         """AF-11: the head over max_measure_age(cfg) above measuredAtBlock, or below it; AF-93: an offline problem
-        (a stand-in); the Safe's nonce() not 13 (or --safe-nonce)."""
+        (a stand-in); the Safe's nonce() not 11 (or --safe-nonce; run A17)."""
         a = self.ua()
-        node = pb.Node(a.rpc_url, a.sender, ["--ledger"], {}, run=FakeCast())  # head 1,000; Safe nonce 12 (run A12)
+        node = pb.Node(a.rpc_url, a.sender, ["--ledger"], {}, run=FakeCast())  # head 1,000; Safe nonce 11 (run A17)
         c = dict(self.cfg, measuredAtBlock=1_000 - pb.pd.preflight.max_measure_age(self.cfg))
         pb.require_fresh(c, node)
         with self.assertRaisesRegex(pb.Refused, "over the limit"):
             pb.require_fresh(dict(c, measuredAtBlock=c["measuredAtBlock"] - 1), node)
         with self.assertRaisesRegex(pb.Refused, "above the head"):
             pb.require_fresh(dict(c, measuredAtBlock=1_001), node)
-        pb.require_safe_nonce(self.cfg, node, 12)
-        with self.assertRaisesRegex(pb.Refused, "nonce\\(\\) is 12, not 13"):
-            pb.require_safe_nonce(self.cfg, node, 13)
+        pb.require_safe_nonce(self.cfg, node, 11)
+        with self.assertRaisesRegex(pb.Refused, "nonce\\(\\) is 11, not 12"):
+            pb.require_safe_nonce(self.cfg, node, 12)
         bad = cfg()
         bad["addresses"]["deployer"] = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"  # anvil account 1
         self.assertTrue(pb.pd.preflight.offline_problems(bad))
@@ -638,7 +638,7 @@ class AF18UsdcCanaryBuys(unittest.TestCase):
             self.assertEqual(fake.argv, [])
             saved_clean, pb.require_offline_clean = pb.require_offline_clean, noop
             try:
-                for kw, msg in ((dict(), "Safe's nonce\\(\\) is 12, not 14"),
+                for kw, msg in ((dict(), "Safe's nonce\\(\\) is 11, not 14"),
                                 (dict(measuredAtBlock=1_001), "above the head")):
                     with self.assertRaisesRegex(pb.Refused, msg):
                         pb.usdc_main(self.ua(safe_nonce=14), dict(c, **kw), {},
@@ -737,7 +737,7 @@ class AF18UsdcCanaryBuys(unittest.TestCase):
         fake = FakeCast(safe_moves_after=15)  # round 1 is 15 sends; the Safe executes something before round 2
         code, out = self.run_buys(fake)
         self.assertEqual(code, 1)
-        self.assertIn("STOP in round 2 at USDC after 3 buys: the Safe's nonce() is 13, not 12", out)
+        self.assertIn("STOP in round 2 at USDC after 3 buys: the Safe's nonce() is 12, not 11", out)
         self.assertIn("--start-round 2 --start-at USDC", out)
         self.assertEqual(len(fake.sends), 15)
         fake = FakeCast(safe_moves_after=15)

@@ -71,7 +71,8 @@ H_EURC=0x7b79fd67c7bbc938340f0769bf8a64ab9b43e1d5   # 1,605,156 EURC
 H_CIRBTC=0x04c43c42b7a39604e40859b6f5de46c25cb2b49c # 0.45 cirBTC
 H_WETH=0x15ddce897d76ac39c188ade4d353711a60395315   # 1.43 WETH
 H_ARGUS=0x79c2e3c38893924643b383489c96303988532e3c  # 560,286 ARGUS
-# Since Tooling D1 I2 (XAUM and GBPA admitted; found 2026-10-12, the same way, at the fork block):
+# Since Tooling D1 I2 (XAUM and GBPA admitted; found 2026-10-12, the same way, at the fork block; run A17: GBPA is not
+# admitted at deploy, so H_GBPA funds nothing; kept with WETH's for a later admission's rehearsal):
 H_XAUM=0xa854ec2b611e79c5de3e1e96733a5489c1d11444   # 3.94 XAUM
 H_GBPA=0x811b9026a7638538b29766dd61730950389990c8   # 280,007 GBPA
 USDC=0x3600000000000000000000000000000000000000
@@ -329,17 +330,16 @@ fund() { # step to: "holder token amount" ... (skipped when already held)
 step_fundcanary() { # the Safe (stand-in for the treasury), from real holders: the canary seeds (1 cent each), the
   guard            # baskets' constituents for theirs, and the trader's buys, which the Safe passes on in its canary-fund
   #                  batch (R17d). Generous: the batches approve and send exactly what they need. V5: the EURC
-  #                  canary's opening buy ($50, the dev lock's) comes from the same EURC funding. The six admitted quotes
+  #                  canary's opening buy ($50, the dev lock's) comes from the same EURC funding. The five admitted quotes
   #                  (Tooling D1 I2 admitted XAUM and GBPA; their funding was missing until the V5 regeneration, when
-  #                  the XAUM canary batch reverted for want of the seed; run A12, M 2026-10-25: WETH is not admitted at
-  #                  deploy, so it is not funded and has no canary): ~$2,000 of each.
+  #                  the XAUM canary batch reverted for want of the seed; run A12, M 2026-10-25: WETH, and run A17, M
+  #                  2026-10-27: GBPA are not admitted at deploy, so neither is funded or has a canary): ~$2,000 of each.
   fund fundCanary "$SAFE" "$H_USDC $USDC 2002000000" "$H_EURC $EURC 2002000000" "$H_CIRBTC $CIRBTC 2010000" \
-    "$H_XAUM $XAUM 501000000000000000" "$H_ARGUS $ARGUS 150100000000000000000000" \
-    "$H_GBPA $GBPA 2002000000"
+    "$H_XAUM $XAUM 501000000000000000" "$H_ARGUS $ARGUS 150100000000000000000000"
 }
 
-step_canarybundle() { # read-only against the local node: one canary batch per admitted quote and basket (eight since
-  guard               # run A12), the canary-fund and claims batches, and the canary manifest (the set built, the nonce plan)
+step_canarybundle() { # read-only against the local node: one canary batch per admitted quote and basket (seven since
+  guard               # run A17; eight in run A12), the canary-fund and claims batches, and the canary manifest (the set built, the nonce plan)
   need_canary
   paused true canaryBundle
   log "canaryBundle	tools/portal9-deploy bundle --rpc-url $RPC --safe-nonce $PORTAL9_SAFE_NONCE"

@@ -63,8 +63,10 @@ class Bands(unittest.TestCase):
         v = rm.pinned_values(COMMITTED)
         self.assertEqual(v["priceReadGasCap"], 150_000)
         admitted = [n for n, q in COMMITTED["quotes"].items() if q.get("admitAtDeploy")]
-        self.assertEqual(len(admitted), 6)  # run A12: WETH is admitted later (its pins are not bundle 1's)
+        self.assertEqual(len(admitted), 5)  # run A12: WETH, run A17: GBPA are admitted later (not bundle 1's pins)
         self.assertNotIn("quotes.WETH.minCrankRaw", v)
+        self.assertNotIn("quotes.GBPA.minCrankRaw", v)
+        self.assertNotIn("quotes.GBPA.pricePools[0].minLiquidity", v)
         self.assertIn("quotes.EURC.pricePools[1].twapWindow", v)  # run A12: EURC's second TWAP pool
         for n in admitted:
             self.assertIn(f"quotes.{n}.minCrankRaw", v)

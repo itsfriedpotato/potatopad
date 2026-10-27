@@ -28,6 +28,15 @@
 
 ## Start here (2026-10-14): the four hand-off documents
 
+> **Run A17 (2026-10-27, session (am-13); M's rulings of 2026-10-27): five quotes at deploy, two baskets, seven
+> canaries.** Aero fully launched on Arc on 2026-10-21 with a new CL factory (`0x7F83235643181E440433400a027618Cd50879751`)
+> and liquidity is leaving the Aero Lite factory (read-only runs A16 / A16b). **GBPA is not admitted at deploy** (its
+> Aero Lite route pool held about $17, 0.000263x its floor; the Safe admits it later, runbook §6.4, like WETH). The
+> quotes at deploy are **USDC, EURC, cirBTC, XAUM, ARGUS**; the baskets **bUSDC-EURC, bUSDC-ARGUS**; the canaries
+> **seven** at Safe tx nonces **3–9**, the fund at **10** (5 transfers), the claims at **11**, the unpause at **12**
+> (`nonce()` **13**); bundle 1 **27 calls** (5 `admitQuote`, 4 `setPricePools`). As always the manifest written at
+> 12.2 gives the counts and nonces.
+>
 > **Run A15 (2026-10-26, session (am-12)): Andrew's round 6 recorded, keeper run B13, Circle's Arc Foundry, the two-pool
 > EURC basket's gas.** The tag is **unchanged**: `portal9-audit-2026-10-26` (`cc6a2b41`), because **no audited path
 > changed** (`contracts-portal9/foundry.toml`, `src`, `script`, `lib`, `remappings.txt`, `tools/portal9-deploy`,

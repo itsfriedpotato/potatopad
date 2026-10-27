@@ -187,6 +187,11 @@ python3 tools/deploy-config/verify_batch.py verify --bundle <b.json> --nonce <n>
    later** (runbook §6.4: a read-only re-measure showing the pool passes R-QR-4 with at least 1.5x headroom, then one
    Safe batch `admitQuote` + `setPricePools` built by `price_pools.py bundle --quote WETH --admit` and verified by
    `verify_batch.py`).
+   **Run A17 (M, 2026-10-27): GBPA is `false` too**, with a `notAdmittedReason` (run A16b, block 28,070,266: its Aero
+   Lite route pool held about $17, 0.000263x its committed floor, after its liquidity moved to Aero's new CL factory
+   `0x7F83235643181E440433400a027618Cd50879751`, a venue the registry cannot price from until the Safe approves it); its
+   route is still measured. **Five quotes at deploy** (USDC, EURC, cirBTC, XAUM, ARGUS); the Safe admits GBPA later by
+   the same runbook §6.4 (it has no basket).
 5. **`minCrankRaw`** = `ceil($1 / price)` in raw units, at the price the registry computes from the proposed pools at
    the block (1 pool: its TWAP; two TWAPs: their mean; TWAP + v4: the TWAP). USDC = `1e6`.
 6. **Baskets** (v2.18 Q4): **USDC/EURC and USDC/ARGUS only**, $0.50 of each constituent per whole basket at the

@@ -255,27 +255,35 @@ class Configs(unittest.TestCase):
 
     def test_i2_all_seven_quotes_admitted_at_deploy(self):
         """Tooling D1 I2 (M, 2026-10-07): every quote was admitAtDeploy. Run A12 (M, 2026-10-25) reverses it for WETH
-        only: WETH is a known, not-admitted quote (admitAtDeploy false, a notAdmittedReason naming run A11's reading,
-        its one pool still measured) in the generator, the generated Solidity and both committed configs; the other six
-        are admitted with no reason. (The function keeps its indexed name; the count it pins is six.)"""
-        self.assertEqual(list(measure.NOT_AT_DEPLOY), ["WETH"])
+        and run A17 (M, 2026-10-27) for GBPA: each is a known, not-admitted quote (admitAtDeploy false, a
+        notAdmittedReason naming its reading, its one pool still measured) in the generator, the generated Solidity and
+        both committed configs; the other five are admitted with no reason. (The function keeps its indexed name; the
+        count it pins is five.)"""
+        self.assertEqual(list(measure.NOT_AT_DEPLOY), ["WETH", "GBPA"])
         self.assertIn("0.743x", measure.NOT_AT_DEPLOY["WETH"])
         self.assertIn("27,832,504", measure.NOT_AT_DEPLOY["WETH"])
-        admitted = [q for q in measure.QUOTE_ORDER if q != "WETH"]
+        self.assertIn("0.000263x", measure.NOT_AT_DEPLOY["GBPA"])
+        self.assertIn("28,070,266", measure.NOT_AT_DEPLOY["GBPA"])
+        self.assertIn("0x7F83235643181E440433400a027618Cd50879751", measure.NOT_AT_DEPLOY["GBPA"])
+        admitted = [q for q in measure.QUOTE_ORDER if q not in ("WETH", "GBPA")]
+        self.assertEqual(admitted, ["USDC", "EURC", "cirBTC", "XAUM", "ARGUS"])
         self.assertEqual([q for q in measure.QUOTE_ORDER if ac.quote_fields(q)["admitAtDeploy"]], admitted)
         self.assertFalse(ac.quote_fields("WETH")["admitAtDeploy"])
+        self.assertFalse(ac.quote_fields("GBPA")["admitAtDeploy"])
         with open(ac.SOL_PATH) as f:
             sol = f.read()
-        self.assertEqual(sol.count(", false, true, "), 5)  # five non-USD quotes admitted
-        self.assertEqual(sol.count(", false, false, "), 1)  # WETH: not admitted at deploy
+        self.assertEqual(sol.count(", false, true, "), 4)  # four non-USD quotes admitted
+        self.assertEqual(sol.count(", false, false, "), 2)  # WETH and GBPA: not admitted at deploy
         self.assertIn('Quote("WETH", 0x128cC466B61f542da60c70e3aA11c10e19B84EDB, false, false, 0, 0);', sol)
+        self.assertIn('Quote("GBPA", 0xbBe6aAB0Ed76e90AeA0d1cd978EC231c8AdCDF8b, false, false, 0, 0);', sol)
         for name in ("portal9-deploy-config.json", "portal9-deploy-config.anvil.json"):
             c = load(name)
             self.assertEqual([q for q in c["quoteOrder"] if c["quotes"][q]["admitAtDeploy"] is True], admitted, name)
-            self.assertIs(c["quotes"]["WETH"]["admitAtDeploy"], False, name)
-            self.assertEqual(c["quotes"]["WETH"]["notAdmittedReason"], measure.NOT_AT_DEPLOY["WETH"], name)
-            self.assertEqual(len(c["quotes"]["WETH"]["pricePools"]), 1, name)  # its route is still measured
-            self.assertEqual([q for q, v in c["quotes"].items() if "notAdmittedReason" in v], ["WETH"], name)
+            for q in ("WETH", "GBPA"):
+                self.assertIs(c["quotes"][q]["admitAtDeploy"], False, (name, q))
+                self.assertEqual(c["quotes"][q]["notAdmittedReason"], measure.NOT_AT_DEPLOY[q], (name, q))
+                self.assertEqual(len(c["quotes"][q]["pricePools"]), 1, (name, q))  # its route is still measured
+            self.assertEqual([q for q, v in c["quotes"].items() if "notAdmittedReason" in v], ["WETH", "GBPA"], name)
 
 
     def test_i5_gas_cap_and_twap_window_floors(self):
