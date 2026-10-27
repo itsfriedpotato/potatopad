@@ -2120,6 +2120,7 @@ The dev team's decisions M confirmed as written, and M's rulings, of the P9 audi
 - **Why:** PRICE-1 removed the on-chain cross-check; this catches a manipulated TWAP before more launches price from it.
 - Source: DR-K-20; From AF-02 (DR-C-60); keeper `e83704c1`. `audit/P9_AUDIT_FINAL_CHANGES.md`; session (al), 2026-10-16, `portal9/audit-final-1`.
 - **Update (2026-10-17, session (al-2), run A2):** the keys: `twapGuard: { band: { warnBps, criticalBps }, venues: { "<quote>": { kind: "v3", pool } | { kind: "v4", manager, key } } }` in the P9 monitor file; the band is required once a venue is named (0 < warn ≤ critical ≤ 10,000 bps), the venue's other side a registry USD quote; the venues and band are deploy inputs (DR-OPS-40).
+- **Update (2026-10-27, run A18, AF-269; keeper run B14 `f880b531`, M 2026-10-26):** the keeper picks each one-pool quote's second venue itself, admitted at deploy or later, from the route monitor's verified candidates on venues the registry approves (`priceVenues`): at least `twapGuard.autoMinUsd` (default $30,000), agreeing with the route's primary within `warnBps` (100 bps with no band), v3/CL with a usable oracle before spot-priced v3/CL before v4 (flagged `v4Only`), the deepest within the class, with hysteresis; `twapGuard.venues` is an optional manual pin that wins. The band stays a deploy-day measurement with no default; `handoff-check --post-deploy` refuses without it (`TwapGuardBandError`). So the deploy input is the band (DR-OPS-40); the choices at A16b's head are in `audit/P9_AUDIT_FINAL_CHANGES.md` AF-264.
 
 <a id="dr-k-21"></a>
 #### DR-K-21 · The hand-off check's three modes: `--pre-deploy`, full, `--post-deploy`
@@ -2270,6 +2271,7 @@ Sources: register "Ops (deploy operations, infrastructure, process)", DR-OPS-01 
   dead-man monitor on a separate channel notifies after 60 s and pages after 5 minutes.
 - **Other options:** none recorded. Log-only alerting (not recorded at the time).
 - Source: DR-OPS-24; `HO:240-264`, `:750`.
+- **Update (2026-10-27, run A18, AF-238 / AF-271; Argus (M), 2026-10-26):** the external dead-man monitor (H23) is **required before `KEEPER_SEND=1`**, beside the api process's alert watchdog (keeper run B13), which cannot page when the whole service, its host or the webhook channel is down (keeper `11475196`; `handoff-check` prints a reminder on stderr). The monitor itself stays Potato's input to prove (AF-280).
 
 <a id="dr-ops-27"></a>
 #### DR-OPS-27 · Supervisor and Railway defaults for the site
@@ -2509,7 +2511,7 @@ The dev team's decisions M confirmed as written, and M's rulings, of the P9 audi
 <a id="dr-ops-40"></a>
 #### DR-OPS-40 · The deploy inputs added last, each with its file and what refuses until it is filled
 - **Date:** 2026-10-17 (run A2). **Who:** Argus (M) (RULED 2026-10-16, "plug and play"; listed 2026-10-17, AF-85). **Change:** CFG.
-- **Decided:** Nine values come last: the three identity signer addresses (`identityColdSigner` one of them; Potato); the treasury key holders (Potato); the Safe's address and owners (Potato); the deploy config's `rpc.paidNodeHosts` (M); the keeper's `operations.json` `rpc.paidNodeHosts`, the QuickNode host, before the new keeper's first start (M); the keeper holder's keystores and password file; the Portal code hash the site pins (after deploy); the `twapGuard` venues and bands (from the deploy measurements); the five site bearer tokens (Potato).
+- **Decided:** Nine values come last: the three identity signer addresses (`identityColdSigner` one of them; Potato); the treasury key holders (Potato); the Safe's address and owners (Potato); the deploy config's `rpc.paidNodeHosts` (M); the keeper's `operations.json` `rpc.paidNodeHosts`, the QuickNode host, before the new keeper's first start (M); the keeper holder's keystores and password file; the Portal code hash the site pins (after deploy); the `twapGuard` ~~venues and~~ bands (from the deploy measurements; **run A18, 2026-10-27, AF-269: since keeper run B14 the keeper picks the venues itself, so the input is the band; a venue is an optional manual pin**); the five site bearer tokens (Potato).
 - **Why:** One list for deploy prep, so no input is found missing by a refusal on deploy day.
 - Source: DR-OPS-40; `audit/P9_AUDIT_FINAL_CHANGES.md` §4.8 (each input's file, key and refusal); session (al-2), 2026-10-17.
 

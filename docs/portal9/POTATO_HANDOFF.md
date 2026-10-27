@@ -88,7 +88,8 @@
 > (local), not moved (nor `-10-21`, `-10-19`, `-10-14`). The stale lines a hand-off review found are corrected in place
 > (AF-203…AF-206): among them, **the keeper's first v4 backfill starts when Portal 9 goes to `MONITOR` right after stage
 > B, not in the `SEND=0` shadow** (AF-205, AF-197), and **the `twapGuard` venue for the band-0 quotes XAUM, ARGUS, GBPA
-> (and WETH once admitted) is M's decision** (AF-204). What stays open or waiting, with owners:
+> (and WETH once admitted) is M's decision** (AF-204; **updated 2026-10-27, run A18, AF-269:** since keeper run B14 the keeper picks it, and the deploy-day input is the
+> band). What stays open or waiting, with owners:
 > `audit/P9_AUDIT_FINAL_CHANGES.md` §4.18 (29 rows).
 >
 > **Run A13 (2026-10-25, session (am-10)): the hand-off tag `portal9-audit-2026-10-25`.** Final heads: Contracts:
@@ -341,7 +342,8 @@ The owner's list, reordered where a step depends on another: the `argus-keeper` 
 4. **Railway: the Global Keeper service.** Follow `[KFIX]` `keeper/HANDOFF.md` "Potato checklist" (line 8) in order:
    step 0 volume bootstrap (`KEEPER_BOOTSTRAP=1`, files onto `/state`, then **delete** `KEEPER_BOOTSTRAP`; lines
    20-62), step 1 service from `deploy/Dockerfile.railway` (line 64), step 2 the probe, step 3 `KEEPER_SEND=0` then
-   the 72 h SEND=0 run (H10, line 234) before `SEND=1`, step 4 the external dead-man monitor (line 249), step 5
+   the 72 h SEND=0 run (H10, line 234) before `SEND=1`, step 4 the external dead-man monitor (line 249; **required before `KEEPER_SEND=1`**, M 2026-10-26, AF-238, keeper
+   `11475196`), step 5
    procedures, step 6 the alert catalogue. Give it a name distinct from the existing `argus-keeper` service (item 5).
    **Cutover from the old keeper** (Portals 6/7/8): `[KFIX]` `keeper/docs/CUTOVER_RUNBOOK.md` at `c683d1e3`, with M's
    rulings (2026-10-07; register DR-OPS-20, DR-OPS-21):

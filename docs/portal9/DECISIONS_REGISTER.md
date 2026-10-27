@@ -2461,6 +2461,7 @@ keeper fills or departs from.
   points of the spot; the venue's other side must be a registry USD quote. Alerts: `p9:twap-deviation:<quote>` (warn,
   then critical); `p9:twap-guard-missing:<quote>` (warn) for a single-source quote with no venue. The venues and the
   band are deploy inputs, set from the deploy measurements (DR-OPS-40).
+- **Update (2026-10-27, run A18, AF-269; keeper run B14 `f880b531`, M 2026-10-26):** the keeper picks each one-pool quote's second venue itself, admitted at deploy or later, from the route monitor's verified candidates on venues the registry approves (`priceVenues`): at least `twapGuard.autoMinUsd` (default $30,000), agreeing with the route's primary within `warnBps` (100 bps with no band), v3/CL with a usable oracle before spot-priced v3/CL before v4 (flagged `v4Only`), the deepest within the class, with hysteresis; `twapGuard.venues` is an optional manual pin that wins. The band stays a deploy-day measurement with no default; `handoff-check --post-deploy` refuses without it (`TwapGuardBandError`). So the deploy input is the band (DR-OPS-40); the choices at A16b's head are in `audit/P9_AUDIT_FINAL_CHANGES.md` AF-264.
 
 #### DR-K-21 · The hand-off check's three modes: `--pre-deploy`, full, `--post-deploy`
 **M / B** (AF-24b: M, 2026-10-17; AF-24c: the dev team, 2026-10-17, M informed) · CODE (keeper) · ★
@@ -2776,6 +2777,7 @@ keeper fills or departs from.
 - **Decision.** Sending needs a webhook (G-8); `send.json` is read on every signature as the kill switch; an external
   dead-man monitor on a separate channel (H23) notifies after 60 s and pages after 5 min.
 - **Recorded.** `HO:240-264`, `:750`.
+- **Update (2026-10-27, run A18, AF-238 / AF-271; M, 2026-10-26):** the external dead-man monitor (H23) is **required before `KEEPER_SEND=1`**, beside the api process's alert watchdog (keeper run B13), which cannot page when the whole service, its host or the webhook channel is down: keeper `11475196` (HANDOFF step 3.5's last bullet, step 4, §D H23; `docs/CUTOVER_RUNBOOK.md` §0 item 1, §B step 3; `handoff-check` prints a reminder line on stderr). The monitor itself stays Potato's input to prove (AF-280); runbook 12.7 and §10 step 1.
 
 #### DR-OPS-25 · Keeper operator scripts in the image; the Docker check in CI
 **M** (first five) / **B** (2026-10-07 additions) · CODE
@@ -2918,7 +2920,7 @@ keeper fills or departs from.
   keeper's `operations.json` `rpc.paidNodeHosts` with the QuickNode host (M); the keeper holder's
   `KEEPER_HOLDER_KEYSTORES` and password file (needed only when the keeper's `operations.json` sets `holderFile`;
   see the update below); the Portal code hash the site pins (after deploy); the AF-29
-  `twapGuard` venues and bands (from the deploy measurements); the five site bearer tokens (Potato).
+  `twapGuard` ~~venues and~~ bands (from the deploy measurements; **run A18, 2026-10-27, AF-269: since keeper run B14 the keeper picks the venues itself, so the input is the band; a venue is an optional manual pin**); the five site bearer tokens (Potato).
 - **Recorded.** `audit/P9_AUDIT_FINAL_CHANGES.md` §4.8 (each input's file and key, and what refuses); runbook §1;
   `keeper/HANDOFF.md` "Run B2", "Run B3"; site spec §5, §3.7. session (al-2), 2026-10-17.
 - **Reason.** One list for the deploy-prep checklist, so no input is found missing by a refusal on deploy day.

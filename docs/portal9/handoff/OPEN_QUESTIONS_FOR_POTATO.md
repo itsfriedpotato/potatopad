@@ -111,7 +111,7 @@ Sources: site spec header, §0, §1.2, §1.3; register DR-S-30, DR-S-31; `docs/p
 | Q-14 | Integrations | How the identity signing services work and what they log | ~~Option A as written~~ **Independent services, one key each (M, 2026-10-15; AF-01, AF-70)**; reconciliation off until the logs exist; the three addresses are a deploy input (§4.8 of the changes file), none a Safe owner or role address (AF-04) |
 | Q-15 | Config values | The treasury add-on's full address and type | None; no check reads it |
 | Q-16 | Config values | `KEEPER_MAX_GAS` and `KEEPER_MAX_GAS_PRICE_WEI` | No default in code; guidance only |
-| Q-17 | Config values | The keeper's `floorRaw` values and Portal 9 monitor policy | None in the repository; the monitor policy now also needs `twapGuard`'s band, from the deploy measurements (AF-29); the `twapGuard` venues and band are listed with the other deploy inputs (§4.8 of the changes file) |
+| Q-17 | Config values | The keeper's `floorRaw` values and Portal 9 monitor policy | None in the repository; the monitor policy now also needs `twapGuard`'s band, from the deploy measurements (AF-29); the `twapGuard` venues and band are listed with the other deploy inputs (§4.8 of the changes file). **Run A18 (2026-10-27, AF-269):** since keeper run B14 the keeper picks the venues itself; the deploy-day input is the band (a venue is an optional manual pin) |
 | Q-18 | Keeper | Add a vault release job to the keeper? | Not built |
 | Q-19 | Keeper | Turn on the keeper's bond-refresh duty? | **Answered: off (M, 2026-10-16; AF-03, D-1)** |
 | Q-20 | Keeper | Prune or archive old keeper journal rows? | No change |
@@ -424,6 +424,7 @@ H6 and P9-H4; keeper `docs/audit-step2/round1/h-keys.md`; register DR-K-01, DR-K
 
 ### Q-17 · The keeper's `floorRaw` values and Portal 9 monitor policy
 
+- **2026-10-27 (run A18, AF-269, AF-264):** since keeper run B14 (`f880b531`, M 2026-10-26) the keeper picks each one-pool quote's second venue itself (at least `twapGuard.autoMinUsd`, default $30,000, agreeing with the primary, v3/CL before v4), so the monitor policy's deploy-day `twapGuard` input is **the band** (`warnBps`, `criticalBps`, from the deploy measurements; `handoff-check --post-deploy` refuses without it); a `twapGuard.venues` entry is an optional manual pin. At A16b's head the rule picks a v4 pool for EURC and ARGUS (`v4Only`) and nothing for XAUM (`audit/P9_AUDIT_FINAL_CHANGES.md` AF-264). The notes below are kept for history.
 - **2026-10-16 (AF-29, CONFIRMED; register DR-K-20):** the Portal 9 monitor file also takes `twapGuard` (~~EURC's and
   ARGUS's second venues~~ and the `band.warnBps` / `band.criticalBps` thresholds). **Corrected 2026-10-26 (run A14,
   AF-204):** EURC prices from two TWAP pools since run A12 (band 25), so it needs no guard venue; the committed config's

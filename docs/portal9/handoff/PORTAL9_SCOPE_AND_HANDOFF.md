@@ -45,7 +45,8 @@
   tag `portal9-audit-2026-10-26`.** Run A14 fixed `preflight.py` for runbook §3.2's freshness extension after bundle 1
   (`--safe-nonce N`, accepted above 0 only with an extension approval; AF-202), corrected the stale lines a hand-off
   review found (AF-203…AF-206: among them the v4 backfill starts at the `MONITOR` step after stage B, AF-205, and the
-  band-0 quotes' guard venue is M's decision, AF-204), re-ran every check and the rehearsal with the extension end to
+  band-0 quotes' guard venue is M's decision, AF-204; **updated 2026-10-27, run A18, AF-269:** since keeper run B14 the
+  keeper picks it, and the deploy-day input is the band), re-ran every check and the rehearsal with the extension end to
   end (AF-207) and made the tag (AF-208).
   - **Contracts, tooling, docs:** `portal9/audit-final-1`, the commit tagged **`portal9-audit-2026-10-26`** (annotated,
     ~~local, not pushed~~ (**corrected 2026-10-27, run A17, AF-263:** on `origin`, tag object `7c1533f2` → `cc6a2b41`, the local objects; read with `git ls-remote --tags origin`)): this branch's tip after run A14's records commit (`git rev-parse portal9-audit-2026-10-26^{}`).
