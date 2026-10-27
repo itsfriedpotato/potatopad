@@ -480,6 +480,26 @@ an out-of-band change M did not accept, and (AF-86 run A4 item 2) a production c
 not the config file's own (`"0x"` + its sha256; null included), as every broadcast refuses. The first approval at P7 has no previous approval with values: pass
 `--baseline` the config before the re-measure (`git show "$AUDIT":docs/portal9/deploy/portal9-deploy-config.json`).
 
+**The expected out-of-band values on deploy day (run A17, 2026-10-27, AF-254).** Computed offline from run A16b's
+measurements file (head 28,070,266, 2026-10-27 03:18 UTC; no new RPC): `measure.py`'s proposal at that head under the
+committed routes (five quotes, EURC on its v3 pool alone), against the committed config's pinned values, by
+`remeasure.py`'s bands. **Four values would be out of band**, and M would name each with `--accept`:
+
+| Path (`--accept`) | Committed (pin) | At A16b's head | Factor (band) | Why |
+|---|---|---|---|---|
+| `quotes.ARGUS.minCrankRaw` | 62,202,229,300,080,814,174 | 166,640,961,727,577,199,167 | 2.68x (2x) | ARGUS's price fell about 62.6% (run A16b: $0.016077 at the pin → $0.006016; the 4,440 s TWAP in its measurements file gives $0.006001); $1 of ARGUS is more ARGUS. M accepted ARGUS's price-driven values on deploy day (2026-10-27) |
+| `baskets.bUSDC-ARGUS.unitAmounts[1]` | 31,101,114,650,040,410,112 | 83,320,480,863,788,597,248 | 2.68x (2x) | the same price fall: the basket's $0.50 of ARGUS |
+| `quotes.ARGUS.pricePools[0].twapWindow` | 1,200 s | 4,440 s | 3.7x (2x) | at the lower liquidity no window reaches the $10,000 target (it needs about 13,208 s at the 7-day minimum), so the heuristic proposes the longest the pool's history allows (4,499 s ceiling, whole minutes): advisory, flagged |
+| `quotes.EURC.pricePools[0].minLiquidity` | 517,077,775,894 | 4,069,713,581,935 | 7.87x (4x) | the v3 pool's 7-day median liquidity grew as EURC's liquidity left Aero Lite; the floor is 25% of it (the head's headroom 2.21x) |
+
+Every other pinned value stays in its band at that head; the nearest edges: XAUM's window 960 s → 1,800 s (1.875x of
+2x), cirBTC's Aero Lite floor 0.501x (of 4x), ARGUS's floor 0.655x. The two other values run A16b listed against the
+old config (GBPA's floor, EURC's Aero Lite floor) are not pinned any more (GBPA is admitted later; the Aero Lite pool is
+not a route pool). **This list is for A16b's head only.** A fresh A16b-style read-only check (the factory enumeration
+and `remeasure.py diff` against the committed config, every RPC user serial at the official host) **runs within a day
+of the deploy**; M's `--accept` names exactly the values that check lists out of band, each with its reason; any other
+out-of-band value, or a reason that does not hold, is a stop.
+
 **After bundle 1: the extension mode (AF-110, R3; the Safe's `nonce()` is 1 or more).** Bundle 1 (Safe tx nonce 0)
 writes the measured values on chain: each quote's price pools (`twapWindow`, `minLiquidity`), its `minCrankRaw`, the
 baskets' units. From then on the checker compares the chain with the config value by value (`CheckPortal9`:
@@ -1025,7 +1045,42 @@ the deploy session log.
 Never run 12.2, `CanaryPortal9SafeBundles` or any canary forge script outside §3's list to recover, and never
 hand-edit any other batch (the drop's rebuilt claims batch is the tool's, `canary-manifest --drop`).
 
-### 6.4 Admitting WETH after deploy (run A12, M's ruling 2026-10-25)
+### 6.4 Admitting a quote that was not admitted at deploy: WETH and GBPA (run A12, M's ruling 2026-10-25; generalised in run A17, M's rulings 2026-10-27)
+
+**Run A17 (2026-10-27): the procedure below is the same for every quote with `admitAtDeploy` false: WETH (run A12) and
+GBPA (run A17, DR-C-109).** Read `<Q>` for WETH in it: the temp directory `$TMPDIR/<Q>-admit`, `price_pools.py …
+--quote <Q> --admit`, the batch `portal9-safe-bundle-price-pools-<Q>.json` (`meta.name` `Portal 9 price pools <Q>
+(runbook 6.4)`), the post-execution reads on `<Q>`'s address. **What it checks, in order:** (1) the re-measure's
+admission table: the route pool's row `eligible` (code; cardinality above 1 and an initialised oldest observation; a
+window ceiling of at least 600 s; liquidity and a 7-day median above 0; balances of at least R-QR-4's $30,000), its
+headroom at least 1.5 (the smaller of L now / floor and harmonic L / floor), and no `flags:` line naming `<Q>`; (2)
+`remeasure.py routes`: no warning for `<Q>` (a better pool is a route change: §6.5's step 2 on the same temp config,
+before step 2 here); (3) `remeasure.py diff`: M reads `<Q>`'s `twapWindow`, `minLiquidity` and `minCrankRaw`; (4)
+`price_pools.py check --admit`: `admitAtDeploy` false and the registry's rules (1 to 3 pools, the primary a TWAP, at
+most one v4 pool, never a v4 pool next to two TWAPs, every window at least 600 s, band 0 for one pool, `minLiquidity`
+above 0); (5) `verify_batch.py` re-derives both calls from the temp config at `anchors` and at every signer's `verify`;
+(6) the post-execution reads. **Every route pool must be on an approved price venue**: a factory the Safe approved with
+`setPriceVenue` (at deploy: Uniswap v3 `0xf0db7b58379503491d857dB50AC9ece64c653918`, Aero Lite
+`0xb89Df768aF2CFE637ceB352c587Fe8edAf491d03`, and the v4 PoolManager for cross-checks); `setPricePools` reverts on any
+other factory's pool, and `measure.py` enumerates only those venues.
+
+**What run A16b found (read-only, head 28,070,266, 2026-10-27; AF-255…AF-261): both quotes' best pools are now on
+Aero's new CL factory `0x7F83235643181E440433400a027618Cd50879751`**, which the registry cannot price from until the
+Safe approves it as a venue (run A18 builds that path, before the external audit: the venue batch and its reader,
+`measure.py`'s enumeration of the new factory, and the checks below; nothing in run A17 approves it). WETH's committed
+Aero Lite pool `0x6F302dECb49fB30B2D2c609BDD16e04e7Dd096FC` sat at 0.61x its committed floor; its pool on `0x7F83`,
+`0xad5eea00214715cce97cdc4d0d13e9ee2b57eace`, held about $471k. GBPA's Aero Lite pool
+`0x5e9331bf2731887556F7064CEBCA00BA6d0b02AE` held about $17 (0.000263x); its pool on `0x7F83`,
+`0xF343caBe8bF938a7E413824CAea37bFD7aFA9708`, about $161k. **So both admissions wait for run A18.** **GBPA also waits
+for at least 7 days of history on a pool not dominated by one rebalancing position:** its `0x7F83` pool is one
+manager-run position burned and re-minted every few blocks, with only dust before block 27,957,486, so its in-range
+liquidity drops to dust between a burn and its re-mint (harmonic liquidity 0.107x the committed floor over 840 s and
+0.0017x over 86,400 s at A16b's head), and its 7-day median is not meaningful before about 2026-11-02. The floor rule
+(25% of the 7-day time-weighted median, never above the harmonic liquidity over the window) assumes liquidity that
+stays in range; today's tools do not measure how many positions make it up. **Run A18 extends the tools** (the new
+venue, and for GBPA the history and position-concentration check); until then M reads, for the record, the pool's
+`Mint` / `Burn` log over the 7 days (owner, range, liquidity), as run A16b did.
+
 
 WETH is a known, not-admitted quote at deploy (`quotes.WETH.admitAtDeploy` false, `notAdmittedReason`): run A11
 measured its only pool, the Aero Lite WETH/USDC pool `0x6F302dECb49fB30B2D2c609BDD16e04e7Dd096FC`, at 0.743x its
@@ -1098,9 +1153,10 @@ Then a keeper pass showing WETH's pool measured (`p9:price-liquidity:WETH:<id>` 
 the keeper's `/status`; ~~run A12's report-only item names what the keeper at `0220297c` emits~~ **run A14, 2026-10-26: the final
 keeper `14a9c77d` emits `p9:price-liquidity-warn` and `p9:route-thin` since keeper run B11 (`3eb75d53`, `9aeb6415`), and
 `p9:price-liquidity` is critical when no other route pool prices the quote since B12 (`0ec0f851`)**). `CheckPortal9` is a
-deploy-time check (its `admitAtDeploy` branch expects WETH **not** admitted) and is not re-run after this step. The
-follow-up PR records the admission: `measure.py`'s `NOT_AT_DEPLOY` keeps WETH (the deploy-time fact, the config's
-`admitAtDeploy` is history, never rewritten) and the runbook notes the date, nonce and transaction hash here.
+deploy-time check (its `admitAtDeploy` branch expects WETH **not** admitted, and since run A17 GBPA) and is not re-run
+after this step. The follow-up PR records the admission: `measure.py`'s `NOT_AT_DEPLOY` keeps WETH (the deploy-time fact, the config's
+`admitAtDeploy` is history, never rewritten) and the runbook notes the date, nonce and transaction hash here (the same
+for GBPA, run A17).
 
 ### 6.5 Adding or replacing a price pool after deploy (run A12, M's ruling 2026-10-25)
 
@@ -1145,6 +1201,28 @@ deploy session log:
    committed config re-measured **at the pin** for the record of what the tooling expects (`measure.py --head-block
    24004120 --write`, as run A12 did; after bundle 1 the deploy no longer reads it, AF-110), `test_arc_constants.py` and
    the runbook's §1 "Price sources". `script/` and `tools/deploy-config` are audited paths: the PR moves `$AUDIT`.
+
+**The primary-pool rule (run A17, 2026-10-27; run A16b's EURC finding, AF-252).** The bond path depends on the
+primary pool. A two-pool quote whose primary pool (`pricePools[0]`) falls under its floor **still prices**: the
+registry leaves out a pool under its floor (`_tokenPrice`, `contracts-portal9/src/ArgusV6QuoteRegistry.sol:425-446`),
+so the other pool prices alone. **Its bond refresh fails:** `_refreshBond` reads `pricePools[0]` only (`:498-511`), so
+`refreshBondPrice` returns not ok and the shared bond price ages, and so does every basket bond that uses the quote
+(`_basketBond`, `:476-490`, stops at the first constituent that fails). Run A16b measured exactly this for EURC (its
+Aero Lite primary at 0.044x its floor, its v3 pool at 17.4x) and bUSDC-EURC. **Rule: the primary is the route's most
+stable pool** (the deepest and longest-lived, the least likely to drain), chosen at step 2 and stated in the record;
+**when the primary drains** (its `p9:price-liquidity` or `p9:price-liquidity-warn`, a `remeasure.py routes` warning, or
+a re-measure's flag), **re-order or replace the route promptly**: step 2's re-measure, M, and one `setPricePools` with
+the healthy pool first (step 4), which also clears the shared bond price so the next refresh reads the new primary. Do
+not wait for the other pool to drain too: until the change the quote's launches price but cannot refresh their bond.
+At deploy only cirBTC has two pools (its primary the Uniswap v3 pool, 4.03x its floor at A16b's head; its Aero Lite
+second pool 1.055x, its liquidity moving to `0x86a68d86465bcf19779454e1b4d31368740503c7` on `0x7F83`).
+**The keeper (read at `1a29cae1`, run B14's record on `portal9/audit-final-1-keeper`, read only, AF-253):**
+`p9:price-liquidity:<quote>:<pool>` is `warn`, not critical, while any other route pool of the quote is above its own
+floor, whether or not the drained pool is the primary (`keeper/src/modules/p9/monitor.ts:795-805`, run B12 item 2), and
+its note says another pool still prices the quote; the bond-refresh duty (`keeper/src/modules/p9/planner.ts`
+`bondRefresh`, off by default, D-1) drops a refresh that simulates to `(0,false)` with no alert. So the keeper does
+not page on a drained primary while the other pool prices: a keeper item for a later run, not changed here. Until then
+the operator treats `p9:price-liquidity` on `pricePools[0]` of a two-pool quote as urgent.
 
 ### 6.6 Later Safe changes of `launchFee` and `treasuryBps` (run A15, 2026-10-26; Andrew's round-6 O5, O6)
 

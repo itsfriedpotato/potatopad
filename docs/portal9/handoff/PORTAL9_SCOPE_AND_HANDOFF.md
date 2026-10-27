@@ -40,7 +40,7 @@
   band-0 quotes' guard venue is M's decision, AF-204), re-ran every check and the rehearsal with the extension end to
   end (AF-207) and made the tag (AF-208).
   - **Contracts, tooling, docs:** `portal9/audit-final-1`, the commit tagged **`portal9-audit-2026-10-26`** (annotated,
-    local, not pushed): this branch's tip after run A14's records commit (`git rev-parse portal9-audit-2026-10-26^{}`).
+    ~~local, not pushed~~ (**corrected 2026-10-27, run A17, AF-263:** on `origin`, tag object `7c1533f2` → `cc6a2b41`, the local objects; read with `git ls-remote --tags origin`)): this branch's tip after run A14's records commit (`git rev-parse portal9-audit-2026-10-26^{}`).
     `contracts-portal9/src` is identical to `portal9-audit-2026-10-19` (`3fe7f7b7`) and `script/` to
     `portal9-audit-2026-10-25`'s; **`tools/deploy-config` changed again (AF-202) and `tools/portal9-broadcast` in text**,
     so **the tag's audit scope includes them** (AF-48, AF-208).
@@ -61,7 +61,7 @@
   `safe` (AF-198; the keeper's driver checks them), fixed the runbook lines that predated B12 (AF-199), rehearsed with
   the final keeper (AF-200: the driver's `expectedLaunchesFrom` `manifest`, 8 of 8) and made the tag.
   - **Contracts, tooling, docs:** `portal9/audit-final-1`, the commit tagged **`portal9-audit-2026-10-25`** (annotated,
-    local, not pushed): this branch's tip after run A13's records commit (the tag message gives its hash).
+    ~~local, not pushed~~ (**corrected 2026-10-27, run A17, AF-263:** on `origin`, tag object `6f486d99` → `95c04a77`, the local objects; read with `git ls-remote --tags origin`)): this branch's tip after run A13's records commit (the tag message gives its hash).
     `contracts-portal9/src` is identical to `portal9-audit-2026-10-19` (`3fe7f7b7`), so the bytecode and every predicted
     address (the deploy-scripts report §12) are unchanged; **`contracts-portal9/script`, `tools/deploy-config` and
     `tools/portal9-deploy` changed in runs A12 and A13**, so **the tag's audit scope includes them** (AF-48, AF-201).
