@@ -485,6 +485,20 @@ def pool_rule_problems(pools, band):
     return p
 
 
+def pool_venue_problems(pools):
+    """Run A18: every pool's factory is a KNOWN price venue of the pool's kind (arc_constants KNOWN_VENUES, DEPLOY or
+    POST-DEPLOY: a price-pools batch runs after the deploy, so a venue the Safe approved later by runbook 6.7 is allowed;
+    on chain `verify` also requires the registry to approve it). An unknown factory, or a known one of another kind,
+    is refused: setPricePools would revert on an unapproved venue, and the tooling never proposes an unknown one."""
+    import arc_constants  # noqa: E402  (imported here: it imports measure.py)
+    p = []
+    for i, x in enumerate(pools):
+        why = arc_constants.pool_venue_problem(x.get("venue"), x.get("factory"))
+        if why:
+            p.append(f"pools[{i}]: {why}")
+    return p
+
+
 def pool_specs(q):
     """A config quote's pricePools as setPricePools' PricePoolSpec tuples (as expected_configure encodes them)."""
     return [{"factory": lo(s["factory"]), "pool": lo(s.get("pool") or ZERO),
@@ -512,6 +526,9 @@ def expected_pricepools(cfg, predicted, sigs, name, admit):
     bad = pool_rule_problems(q.get("pricePools") or [], q.get("maxDeviationBps"))
     if bad:
         raise Refused(f"price pools {name}: the config's pools break the registry's rules: " + "; ".join(bad))
+    bad = pool_venue_problems(q.get("pricePools") or [])  # run A18
+    if bad:
+        raise Refused(f"price pools {name}: a pool is not on a known price venue of its kind: " + "; ".join(bad))
     out = []
     if admit:
         if q.get("admitAtDeploy"):
@@ -530,9 +547,15 @@ def expected_configure(cfg, predicted, sigs):
     readers = {"UNI_V3_TWAP": L["UniV3TwapReader"], "AERO_LITE_TWAP": L["AeroLiteTwapReader"],
                "UNI_V4_SPOT": L["UniV4SpotReader"]}
     out = [(lc, calldata(sigs, "pause()", []))]
+    import arc_constants  # noqa: E402  (run A18: the known venues; imported here, it imports measure.py)
     for v in cfg["priceVenues"]:
         if v["kind"] not in readers:
             raise Refused(f"price venue kind {v['kind']!r} has no reader")
+        kv = arc_constants.known_venue(v["factory"])
+        if kv is None or kv["kind"] != v["kind"] or kv["stage"] != arc_constants.DEPLOY:
+            raise Refused(f"configure: priceVenues names {v['kind']} {v['factory']}, which is not a DEPLOY venue of that kind "
+                          f"(arc_constants KNOWN_VENUES{': it is ' + kv['key'] + ', ' + kv['stage'] if kv else ''}); a "
+                          "post-deploy venue is approved after the deploy by its own batch (runbook 6.7), never in bundle 1")
         k = b32(v["kind"])
         out.append((qr, calldata(sigs, "setPriceReader(bytes32,address)", [k, lo(readers[v["kind"]])])))
         out.append((qr, calldata(sigs, "setPriceVenue(address,bytes32,bool)", [lo(v["factory"]), k, True])))

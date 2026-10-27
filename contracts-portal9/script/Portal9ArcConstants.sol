@@ -101,6 +101,15 @@ library Portal9ArcConstants {
         address factory;
     }
 
+    struct KnownVenue {
+        string kind;
+        address factory;
+        address poolImplementation;
+        bytes32 factoryCodeHash;
+        bytes32 poolImplementationCodeHash;
+        bytes32 poolCodeHash;
+    }
+
     struct DexFactory {
         string kind;
         address factory;
@@ -143,6 +152,15 @@ library Portal9ArcConstants {
         v[0] = Venue("UNI_V3_TWAP", 0xf0db7b58379503491d857dB50AC9ece64c653918);
         v[1] = Venue("AERO_LITE_TWAP", 0xb89Df768aF2CFE637ceB352c587Fe8edAf491d03);
         v[2] = Venue("UNI_V4_SPOT", 0x8366a39CC670B4001A1121B8F6A443A643e40951);
+    }
+
+    /// @notice Run A18: the KNOWN post-deploy price venues (arc_constants.py KNOWN_VENUES, stage POST_DEPLOY): never in
+    ///         `priceVenues` (bundle 1); the Safe approves each after the deploy (runbook 6.7). Each with its pins:
+    ///         the factory's runtime code hash, its pool implementation and that implementation's code hash, and
+    ///         the code hash of every pool it creates (an EIP-1167 clone of the implementation).
+    function postDeployVenues() internal pure returns (KnownVenue[] memory v) {
+        v = new KnownVenue[](1);
+        v[0] = KnownVenue("AERO_LITE_TWAP", 0x7F83235643181E440433400a027618Cd50879751, 0x1642634C8CB1C9f1B84c9a1a08534F8c3F4E89f8, 0xa1e59904fa067e5c6dd0fb484a46a61a49eb583dac80777bb51c9544d551af77, 0x041172c7cbffc45627f9dd52727a0124cd6eeb2b5830ab392df54f71a6948693, 0x55e3735acd886d76160bfd959db31dd476e73e46e8a0d70ac36e4c53ef5a2a45);
     }
 
     /// @notice `line.dexFactories`, in measure.py's order (kindId: ArgusV6Types VenueKind).

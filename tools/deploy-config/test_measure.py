@@ -140,14 +140,21 @@ class CardinalityGuard(unittest.TestCase):
 
 
 class FakeChain:
-    """call_words for the two factories: enabled fee tiers, getPool answers, tickSpacings."""
-    def __init__(self, v3=None, aero=None, spacings=(1, 50, 100, 200, 2000, 10), tiers=(1, 10, 60, 200)):
+    """call_words for the known TWAP factories: enabled fee tiers, getPool answers, tickSpacings. Run A18: per CL
+    factory (Aero Lite `aero`, Aero's full-launch factory `aero_cl` with its own spacings); `no_code` lists factories
+    with no code at the block (0x7F83 at the pin)."""
+    def __init__(self, v3=None, aero=None, spacings=(1, 50, 100, 200, 2000, 10), tiers=(1, 10, 60, 200), aero_cl=None,
+                 cl_spacings=(1, 10, 50, 100, 150, 200, 250), no_code=()):
         self.v3, self.aero, self.spacings, self.tiers = v3 or {}, aero or {}, spacings, tiers
+        self.aero_cl, self.cl_spacings, self.no_code = aero_cl or {}, cl_spacings, {a.lower() for a in no_code}
         self.calls = []
+
+    def has_code(self, address, block):
+        return address.lower() not in self.no_code
 
     def call_words(self, to, data, block):
         self.calls.append((to, data[:10]))
-        sel = data[:10]
+        sel, cl = data[:10], to.lower() == m.AERO_CL_FACTORY.lower()
         if sel == m.SEL["feeAmountTickSpacing"]:
             fee = int(data[10:], 16)
             return [w(dict(zip(m.V3_FEE_TIERS, self.tiers)).get(fee, 0))]
@@ -155,10 +162,11 @@ class FakeChain:
             fee = int(data[10 + 128:], 16)
             return [int(self.v3.get(fee, "0x0"), 16)]
         if sel == m.SEL["tickSpacings"]:
-            return [32, len(self.spacings)] + [w(x) for x in self.spacings]
+            sps = self.cl_spacings if cl else self.spacings
+            return [32, len(sps)] + [w(x) for x in sps]
         if sel == m.SEL["getPoolAero"]:
             sp = m.signed(int(data[10 + 128:], 16), 256)
-            return [int(self.aero.get(sp, "0x0"), 16)]
+            return [int((self.aero_cl if cl else self.aero).get(sp, "0x0"), 16)]
         raise AssertionError(data)
 
 
@@ -170,7 +178,48 @@ class Enumeration(unittest.TestCase):
         self.assertEqual(got, [("V3", V3_EURC.lower(), 500), ("V3", "0x" + "11" * 20, 3000),
                                ("AERO", AERO_EURC.lower(), 1), ("AERO", "0x" + "22" * 20, 2000)])
         self.assertEqual(sum(1 for _, s in ch.calls if s == m.SEL["getPoolV3"]), 3)  # not the disabled tier
-        self.assertEqual(sum(1 for _, s in ch.calls if s == m.SEL["getPoolAero"]), 6)
+        aero = [t for t, s in ch.calls if s == m.SEL["getPoolAero"]]
+        self.assertEqual(aero.count(m.AERO_LITE_FACTORY), 6)
+        self.assertEqual(aero.count(m.AERO_CL_FACTORY), 7)  # run A18: 0x7F83 at its seven spacings, no pool here
+
+    def test_A18_every_known_factory_of_a_kind_is_enumerated_post_deploy_marked(self):
+        """Run A18 item 2: Aero's full-launch factory 0x7F83 is enumerated at every one of its spacings (1, 10, 50,
+        100, 150, 200, 250), its pools keyed AERO_CL (a POST-DEPLOY venue); a factory with no code at the block (0x7F83 at
+        the pin) is skipped without a call."""
+        new_eurc = "0x6f57b4c22155cef09f17184c954f227ff0493742"
+        ch = FakeChain(v3={500: V3_EURC}, aero={1: AERO_EURC}, aero_cl={1: new_eurc, 250: "0x" + "33" * 20})
+        got = m.enumerate_factory_pools(ch, m.QUOTES["EURC"], 28_173_121)
+        self.assertEqual(got[-2:], [("AERO_CL", new_eurc, 1), ("AERO_CL", "0x" + "33" * 20, 250)])
+        self.assertEqual([k for k, _, _ in got], ["V3", "AERO", "AERO_CL", "AERO_CL"])
+        ch = FakeChain(v3={500: V3_EURC}, aero={1: AERO_EURC}, aero_cl={1: new_eurc}, no_code=[m.AERO_CL_FACTORY])
+        got = m.enumerate_factory_pools(ch, m.QUOTES["EURC"], m.PIN_BLOCK)
+        self.assertNotIn("AERO_CL", [k for k, _, _ in got])
+        self.assertFalse([t for t, _ in ch.calls if t == m.AERO_CL_FACTORY])  # no call to a factory without code
+        self.assertEqual(m.ALL_VENUES["AERO_CL"], ("AERO_LITE_TWAP", m.AERO_CL_FACTORY))
+        self.assertNotIn("AERO_CL", m.VENUE)  # never a deploy venue
+
+    def test_A18_a_post_deploy_venue_pool_is_never_a_deploy_route(self):
+        """Run A18 item 2: ROUTES may name DEPLOY venues only; measure() refuses before any request otherwise."""
+        self.assertEqual(m.route_venue_problems(), [])
+        bad = dict(m.ROUTES, EURC={"pools": [("V3", V3_EURC), ("AERO_CL", "0x6f57b4c22155cef09f17184c954f227ff0493742")],
+                                   "maxDeviationBps": 25})
+        p = m.route_venue_problems(bad)
+        self.assertEqual(len(p), 1)
+        self.assertIn("POST-DEPLOY venue AERO_CL", p[0])
+        self.assertIn("runbook 6.7", p[0])
+        self.assertIn("unknown venue 'AERO2'", m.route_venue_problems({"X": {"pools": [("AERO2", "0x" + "1" * 40)]}})[0])
+        saved = m.ROUTES
+        try:
+            m.ROUTES = bad
+
+            class NoRpc:
+                def __getattr__(self, name):
+                    raise AssertionError("no request before the route check")
+            with self.assertRaises(SystemExit) as e:
+                m.measure(NoRpc(), 28_173_121)
+            self.assertIn("POST-DEPLOY venue AERO_CL", str(e.exception))
+        finally:
+            m.ROUTES = saved
 
     def init_log(self, c0, c1, fee, spacing, hooks, block, pid=None):
         pid = pid or m.v4_pool_id(c1 if c0 == USDC else c0, fee, spacing)[0]
@@ -240,7 +289,7 @@ class Enumeration(unittest.TestCase):
                 if sel in (m.SEL["getPoolV3"], m.SEL["getPoolAero"]):
                     quote = "0x" + data[10 + 24:10 + 64]
                     q = next(s for s, a in m.QUOTES.items() if a.lower() == quote)
-                    kind = "V3" if sel == m.SEL["getPoolV3"] else "AERO"
+                    kind = "V3" if sel == m.SEL["getPoolV3"] else ("AERO" if to == m.AERO_LITE_FACTORY else "AERO_CL")
                     key = int(data[10 + 128:], 16)
                     key = m.signed(key, 256) if kind == "AERO" else key
                     for k, ref in m.ROUTES.get(q, {"pools": []})["pools"]:
@@ -253,6 +302,44 @@ class Enumeration(unittest.TestCase):
             for kind, ref in r["pools"]:
                 self.assertIn(m.route_key(q, kind, ref), cands)
         self.assertEqual(cands[V3_EURC.lower()][:3], ("EURC", "V3", V3_EURC.lower()))
+
+
+class PostDeployAdmission(unittest.TestCase):
+    """Run A18 item 2: the admission table marks each candidate's venue and whether bundle 1 approves it; a pool on a
+    post-deploy venue is never `winner` (runbook 6.7 first), only `postDeployWinner`."""
+    def pool(self, q, key, venue_key, tvl, cost, route=False, index=None):
+        venue, factory = m.ALL_VENUES[venue_key]
+        return key, {"quote": q, "route": route, "index": index, "venue": venue, "factory": factory, "venueKey": venue_key,
+                     "approvedAtDeploy": venue_key in m.VENUE, "feePpm": 500, "tickSpacing": 1, "liquidity": 10,
+                     "liquidity7d": {"median": 10}, "swapBlocks7d": 5, "cardinality": 900, "oldestObservationAgeS": 9000}, \
+            {"venue": venue, "eligible": True, "notEligible": [], "poolTvlUsd": tvl, "twapWindow": 900,
+             "minLiquidity": 5, "costAtWindowUsd": cost, "feasible": True, "headroom": {"min": 2.0}}
+
+    def test_winner_is_on_a_deploy_venue_and_the_post_deploy_best_is_named_apart(self):
+        rows = [self.pool("EURC", V3_EURC.lower(), "V3", 97_000, 1_000, route=True, index=0),
+                self.pool("EURC", "0x6f57b4c22155cef09f17184c954f227ff0493742", "AERO_CL", 426_000, 50_000),
+                self.pool("EURC", AERO_EURC.lower(), "AERO", 31_000, 500)]
+        meas = {"pools": {k: p for k, p, _ in rows}}
+        adm = m.admission(meas, {k: r for k, _, r in rows})["EURC"]
+        self.assertEqual(adm["winner"], V3_EURC.lower())  # not the deeper 0x7F83 pool
+        self.assertFalse(adm["winnerOutsideRoutes"])
+        self.assertEqual(adm["postDeployWinner"], "0x6f57b4c22155cef09f17184c954f227ff0493742")
+        c = {x["key"]: x for x in adm["candidates"]}["0x6f57b4c22155cef09f17184c954f227ff0493742"]
+        self.assertEqual((c["venueKey"], c["factory"], c["approvedAtDeploy"]), ("AERO_CL", m.AERO_CL_FACTORY, False))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            m.print_admission("test", {"EURC": adm})
+        self.assertIn("AERO_CL*", out.getvalue())
+        self.assertIn("runbook 6.7 first", out.getvalue())
+        self.assertIn("vkey", out.getvalue())
+
+    def test_a_cl_pool_that_is_not_the_pinned_clone_is_not_eligible(self):
+        p = {"venue": "AERO_LITE_TWAP", "cardinality": 900, "oldestObservationAgeS": 9000, "observationInitialized": True,
+             "liquidity": 10, "liquidity7d": {"median": 10}, "poolCodeOk": False, "poolCodeHash": "0x" + "ab" * 32}
+        ok, why = m.eligibility(p, {"poolTvlUsd": 400_000})
+        self.assertFalse(ok)
+        self.assertIn("not the pinned clone", why[0])
+        self.assertEqual(m.eligibility(dict(p, poolCodeOk=True), {"poolTvlUsd": 400_000}), (True, []))
 
 
 class KeepInputs(unittest.TestCase):

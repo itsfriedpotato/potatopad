@@ -154,6 +154,19 @@ class Offline(unittest.TestCase):
         self.assertTrue(has(pf.offline_problems(c), "not a 32-byte transaction hash"))
 
 
+class A18PostDeployVenue(unittest.TestCase):
+    def test_the_preflight_refuses_the_post_deploy_venue_in_the_deploy_config(self):
+        """Run A18 item 2: the preflight's offline problems name Aero's 0x7F83 as a POST-DEPLOY venue when the deploy
+        config lists it as a price venue or uses it in a route pool (arc_constants.infra_problems)."""
+        c = filled()
+        c["priceVenues"][1]["factory"] = "0x7F83235643181E440433400a027618Cd50879751"
+        self.assertTrue(has(pf.offline_problems(c), ".priceVenues[1] is the POST-DEPLOY venue AERO_CL"))
+        c = filled()
+        c["quotes"]["cirBTC"]["pricePools"][1]["factory"] = "0x7F83235643181E440433400a027618Cd50879751"
+        self.assertTrue(has(pf.offline_problems(c), "is the POST-DEPLOY venue AERO_CL"))
+        self.assertEqual(pf.offline_problems(filled()), [])
+
+
 class StubRpc:
     """eth_* answers from a table; no network."""
 

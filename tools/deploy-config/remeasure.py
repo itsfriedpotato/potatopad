@@ -324,6 +324,25 @@ def route_warnings(measurements, key="admission"):
     return out
 
 
+def post_deploy_notes(measurements, key="admission"):
+    """Run A18: every quote whose best eligible pool is on a POST-DEPLOY venue (measure.py `postDeployWinner`: Aero's
+    full-launch factory 0x7F83). A note, never a warning: no route can use that venue until the Safe approves it
+    (runbook 6.7); then 6.5 (or 6.4) proposes the route change on a temp config."""
+    adm = (measurements or {}).get(key) or {}
+    out = []
+    for q, a in adm.items():
+        cands = {c["key"]: c for c in a.get("candidates") or []}
+        k = a.get("postDeployWinner")
+        if k in cands:
+            c = cands[k]
+            out.append(f"NOTE {q}: the best eligible pool is on the POST-DEPLOY venue {c.get('venueKey')} "
+                       f"{c.get('factory')}: {k} (fee / tick spacing {c.get('feeOrTickSpacing')}; balances "
+                       f"${c.get('poolTvlUsd') or 0:,.0f}, cost ${c.get('costAtWindowUsd') or 0:,.0f} to move 5% over its "
+                       f"window, headroom {c.get('headroom')}). Not a route until the Safe approves the venue (runbook "
+                       "6.7); then runbook 6.5 / 6.4")
+    return out
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -362,7 +381,11 @@ def main(argv=None):
             warns = route_warnings(m)
             for w in warns:
                 print(w)
-            print(f"remeasure routes: {len(warns)} warning(s); the committed routes are unchanged (the operator chooses)")
+            notes = post_deploy_notes(m)  # run A18: a better pool on a post-deploy venue, named apart
+            for n in notes:
+                print(n)
+            print(f"remeasure routes: {len(warns)} warning(s), {len(notes)} post-deploy-venue note(s); the committed "
+                  "routes are unchanged (the operator chooses)")
             return 0
         if args.cmd == "freshness":
             cfg = load(args.config)

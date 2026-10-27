@@ -567,6 +567,32 @@ class AF110RehearsalFork(unittest.TestCase):
 class RoutesWarning(unittest.TestCase):
     """Run A12: `remeasure.py routes` compares the committed routes with the enumerated winners; a warning only."""
 
+    def test_A18_a_better_pool_on_a_post_deploy_venue_is_a_note_never_a_warning(self):
+        """Run A18 item 2: measure.py names the best eligible pool on a post-deploy venue (`postDeployWinner`, Aero's
+        0x7F83) apart from `winner`; `routes` prints it as a NOTE (runbook 6.7 first), and it is never a warning."""
+        new = "0x6f57b4c22155cef09f17184c954f227ff0493742"
+        adm = {"EURC": {"routes": ["0x6fd5"], "winner": "0x6fd5", "winnerOutsideRoutes": False, "postDeployWinner": new,
+                        "candidates": [{"key": "0x6fd5", "venue": "UNI_V3_TWAP", "route": True, "eligible": True},
+                                       {"key": new, "venue": "AERO_LITE_TWAP", "venueKey": "AERO_CL",
+                                        "factory": "0x7F83235643181E440433400a027618Cd50879751", "approvedAtDeploy": False,
+                                        "route": False, "eligible": True, "feeOrTickSpacing": 1, "poolTvlUsd": 426_000,
+                                        "costAtWindowUsd": 50_000, "headroom": 3.2}]}}
+        self.assertEqual(rm.route_warnings({"admission": adm}), [])
+        n = rm.post_deploy_notes({"admission": adm})
+        self.assertEqual(len(n), 1)
+        self.assertIn("NOTE EURC", n[0])
+        self.assertIn("POST-DEPLOY venue AERO_CL 0x7F83235643181E440433400a027618Cd50879751", n[0])
+        self.assertIn("runbook 6.7", n[0])
+        self.assertEqual(rm.post_deploy_notes({}), [])
+        d = tempfile.mkdtemp()
+        p = os.path.join(d, "m.json")
+        with open(p, "w") as f:
+            json.dump({"admission": adm}, f)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(rm.main(["routes", "--measurements", p]), 0)
+        self.assertIn("0 warning(s), 1 post-deploy-venue note(s)", out.getvalue())
+
     def test_route_warnings_name_a_better_pool_and_an_ineligible_route_pool(self):
         adm = {"EURC": {"routes": ["0xa"], "winner": "0xb", "winnerOutsideRoutes": True, "candidates": [
             {"key": "0xb", "venue": "UNI_V3_TWAP", "feeOrTickSpacing": 500, "costAtWindowUsd": 12_000.4,
@@ -593,7 +619,7 @@ class RoutesWarning(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             self.assertEqual(rm.main(["routes", "--measurements", p]), 0)  # never a refusal
         self.assertIn("WARNING EURC", out.getvalue())
-        self.assertIn("1 warning(s); the committed routes are unchanged", out.getvalue())
+        self.assertIn("1 warning(s), 0 post-deploy-venue note(s); the committed routes are unchanged", out.getvalue())
         with open(p, "w") as f:
             json.dump({"proposal": {}}, f)
         with contextlib.redirect_stdout(out):

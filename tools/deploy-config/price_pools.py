@@ -60,6 +60,9 @@ def check(cfg, quote, admit):
     bad = vb.pool_rule_problems(q.get("pricePools") or [], q.get("maxDeviationBps"))
     if bad:
         raise vb.Refused(f"{quote}'s pools break the registry's rules: " + "; ".join(bad))
+    bad = vb.pool_venue_problems(q.get("pricePools") or [])  # run A18: known venues only (a post-deploy one allowed)
+    if bad:
+        raise vb.Refused(f"{quote}'s pools are not on known price venues of their kinds: " + "; ".join(bad))
     for k in ("address", "minCrankRaw", "flags", "decimals"):
         if k not in q:
             raise vb.Refused(f"quotes.{quote}.{k} is missing")

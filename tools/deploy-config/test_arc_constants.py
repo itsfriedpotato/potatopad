@@ -182,6 +182,95 @@ class Configs(unittest.TestCase):
             os.remove(f.name)
         self.assertTrue(any("PERMIT2 is None" in p for p in ac.infra_problems(c, script="/nonexistent.sol")))
 
+    # ---------------------------------------------------------------- run A18 item 2: the known venues
+    def test_A18_known_venues_are_measure_pys_venues_by_stage(self):
+        """KNOWN_VENUES' DEPLOY rows are measure.py VENUE in order (bundle 1's priceVenues, one factory per kind), its
+        POST-DEPLOY rows POST_DEPLOY_VENUE; every row names its kind's reader; Aero's 0x7F83 is POST-DEPLOY."""
+        self.assertEqual([(v["key"], v["kind"], v["factory"]) for v in ac.deploy_venues()],
+                         [(k, kind, f) for k, (kind, f) in measure.VENUE.items()])
+        self.assertEqual([(v["key"], v["kind"], v["factory"]) for v in ac.post_deploy_venues()],
+                         [("AERO_CL", "AERO_LITE_TWAP", "0x7F83235643181E440433400a027618Cd50879751")])
+        self.assertEqual(ac.VENUE_FACTORY, {v["kind"]: v["factory"] for v in ac.deploy_venues()})
+        for v in ac.KNOWN_VENUES:
+            self.assertEqual(v["reader"], {"UNI_V3_TWAP": "ArgusV6UniV3TwapReader", "AERO_LITE_TWAP": "ArgusV6AeroLiteTwapReader",
+                                           "UNI_V4_SPOT": "ArgusV6UniV4SpotReader"}[v["kind"]], v["key"])
+        self.assertEqual([v["key"] for v in ac.venues_of_kind("AERO_LITE_TWAP")], ["AERO", "AERO_CL"])
+        self.assertEqual(ac.route_problems(), [])
+
+    def test_A18_each_cl_venues_pool_code_is_the_clone_of_its_pinned_implementation(self):
+        """The pinned poolCodeHash of an Aero CL factory is keccak256 of the EIP-1167 clone of its pinned
+        implementation (what every pool it creates holds); 0x7F83's pins as measured at PIN_VENUES_BLOCK."""
+        for v in ac.KNOWN_VENUES:
+            if v["poolImplementation"] is None:
+                self.assertIsNone(v["poolCodeHash"], v["key"])
+                continue
+            clone = bytes.fromhex("363d3d373d3d3d363d73" + v["poolImplementation"][2:].lower() + "5af43d82803e903d91602b57fd5bf3")
+            self.assertEqual(v["poolCodeHash"], "0x" + ac.keccak256(clone).hex(), v["key"])
+            self.assertEqual(v["poolImplementation"], ac.eip55(v["poolImplementation"]), v["key"])
+        cl = ac.known_venue_by_key("AERO_CL")
+        self.assertEqual((cl["poolImplementation"], cl["tiers"], cl["stage"]),
+                         ("0x1642634C8CB1C9f1B84c9a1a08534F8c3F4E89f8", [1, 10, 50, 100, 150, 200, 250], ac.POST_DEPLOY))
+        self.assertEqual(ac.known_venue_by_key("V3")["poolInitCodeHash"],
+                         "0xe34f199b19b2b4f47f68442619d555527d244f78a3297ea89325f843f87b8b54")
+        with self.assertRaises(KeyError):
+            ac.known_venue_by_key("AERO2")
+
+    def test_A18_an_unknown_factory_or_a_kind_mismatch_is_refused_a_known_one_accepted(self):
+        self.assertIsNone(ac.pool_venue_problem("AERO_LITE_TWAP", "0x7f83235643181e440433400a027618cd50879751"))
+        self.assertIsNone(ac.pool_venue_problem("UNI_V3_TWAP", measure.UNI_V3_FACTORY))
+        self.assertIn("not a known price venue", ac.pool_venue_problem("AERO_LITE_TWAP", "0x" + "7f" * 20))
+        self.assertIn("not a 'UNI_V3_TWAP' venue", ac.pool_venue_problem("UNI_V3_TWAP", measure.AERO_CL_FACTORY))
+        self.assertIn("not a known price venue", ac.pool_venue_problem("AERO_LITE_TWAP", None))
+
+    def test_A18_the_deploy_config_refuses_the_post_deploy_venue_by_name(self):
+        """infra_problems (preflight, tools/portal9-deploy) refuses 0x7F83 in priceVenues and in a route pool by name."""
+        c = load("portal9-deploy-config.json")
+        c["priceVenues"][1]["factory"] = measure.AERO_CL_FACTORY  # in place of Aero Lite
+        p = ac.infra_problems(c)
+        self.assertTrue(any(".priceVenues[1] is the POST-DEPLOY venue AERO_CL" in x for x in p), p)
+        c = load("portal9-deploy-config.json")
+        c["priceVenues"].append({"kind": "AERO_LITE_TWAP", "factory": measure.AERO_CL_FACTORY,
+                                 "reader": "ArgusV6AeroLiteTwapReader"})  # a fourth venue
+        p = ac.infra_problems(c)
+        self.assertTrue(any(".priceVenues[3] is the POST-DEPLOY venue AERO_CL" in x for x in p), p)
+        self.assertTrue(any("priceVenues does not list exactly" in x for x in p), p)
+        c = load("portal9-deploy-config.json")
+        c["quotes"]["cirBTC"]["pricePools"][1]["factory"] = measure.AERO_CL_FACTORY
+        p = ac.infra_problems(c)
+        self.assertTrue(any(".quotes.cirBTC.pricePools[1].factory is the POST-DEPLOY venue AERO_CL" in x for x in p), p)
+        c = load("portal9-deploy-config.json")
+        c["quotes"]["cirBTC"]["pricePools"][1]["factory"] = "0x" + "7f" * 20  # unknown: refused as before
+        self.assertTrue(any(".quotes.cirBTC.pricePools[1].factory is" in x and "measure.py VENUE" in x
+                            for x in ac.infra_problems(c)))
+
+    def test_A18_routes_on_a_post_deploy_venue_refuse_every_config(self):
+        bad = dict(measure.ROUTES, cirBTC={"pools": [measure.ROUTES["cirBTC"]["pools"][0], ("AERO_CL", "0x" + "86" * 20)],
+                                           "maxDeviationBps": 25})
+        with mock.patch.object(measure, "ROUTES", bad):
+            p = ac.infra_problems(load("portal9-deploy-config.json"))
+        self.assertEqual(len(p), 1)
+        self.assertIn("POST-DEPLOY venue AERO_CL", p[0])
+        with mock.patch.dict(measure.VENUE, {"AERO_CL": ("AERO_LITE_TWAP", measure.AERO_CL_FACTORY)}):
+            self.assertTrue(any("is not KNOWN_VENUES' DEPLOY rows" in x for x in ac.route_problems()))
+
+    def test_A18_the_generated_deploy_venues_are_unchanged_and_the_post_deploy_ones_apart(self):
+        """priceVenues() (bundle 1, `_requireMeasuredPins`) returns exactly the three deploy venues, as before run A18;
+        postDeployVenues() is a new function that nothing on the deploy path reads."""
+        sol = ac.solidity()
+        body = sol.split("function priceVenues() internal pure returns (Venue[] memory v) {\n", 1)[1].split("    }\n", 1)[0]
+        self.assertEqual(body, "        v = new Venue[](3);\n"
+                               "        v[0] = Venue(\"UNI_V3_TWAP\", 0xf0db7b58379503491d857dB50AC9ece64c653918);\n"
+                               "        v[1] = Venue(\"AERO_LITE_TWAP\", 0xb89Df768aF2CFE637ceB352c587Fe8edAf491d03);\n"
+                               "        v[2] = Venue(\"UNI_V4_SPOT\", 0x8366a39CC670B4001A1121B8F6A443A643e40951);\n")
+        self.assertIn("function postDeployVenues() internal pure returns (KnownVenue[] memory v) {", sol)
+        self.assertIn('v[0] = KnownVenue("AERO_LITE_TWAP", 0x7F83235643181E440433400a027618Cd50879751, '
+                      "0x1642634C8CB1C9f1B84c9a1a08534F8c3F4E89f8, ", sol)
+        scripts = os.path.join(os.path.dirname(os.path.dirname(HERE)), "contracts-portal9", "script")
+        for n in os.listdir(scripts):
+            if n != "Portal9ArcConstants.sol":
+                with open(os.path.join(scripts, n)) as f:
+                    self.assertNotIn("postDeployVenues", f.read(), n)  # not on the deploy path
+
     def test_an_unknown_quote_a_missing_pool_or_venue_is_refused(self):
         c = load("portal9-deploy-config.json")
         c["quotes"]["DOGE"] = {"address": "0x" + "1" * 40}

@@ -145,6 +145,11 @@ USDC = "0x3600000000000000000000000000000000000000"
 POOL_MANAGER = "0x8366a39CC670B4001A1121B8F6A443A643e40951"
 UNI_V3_FACTORY = "0xf0db7b58379503491d857dB50AC9ece64c653918"
 AERO_LITE_FACTORY = "0xb89Df768aF2CFE637ceB352c587Fe8edAf491d03"
+# Run A18 (M's run-A18 brief, 2026-10-27; AF-255): Aero's full-launch CL factory (Slipstream v1.1.0, created at block
+# 27,050,844). A KNOWN venue of the AERO_LITE_TWAP kind (its pools are read by the same ArgusV6AeroLiteTwapReader), but
+# a POST-DEPLOY one: never in bundle 1's priceVenues and never in ROUTES; the Safe approves it after the deploy (runbook
+# 6.7, M's decision). Its pins (code hashes, pool implementation, tick spacings): arc_constants.py KNOWN_VENUES.
+AERO_CL_FACTORY = "0x7F83235643181E440433400a027618Cd50879751"
 UNI_V2_FACTORY = "0x89e5db8b5aa49aa85ac63f691524311aeb649eba"
 ARGUS_TOKEN = "0xeCe5cA8bf9220718E5727754026757512212cb3c"
 
@@ -213,6 +218,11 @@ SPEC_V4_IDS = {"EURC": "0xeb0fd02fb8044d5514fb6e165ee134fd547eff0378bb33b76f4b81
                "ARGUS": "0xb3f441e8871840ecfcb284e5cbb5b9c21a50e961e1c50109bdced25e429f00cc"}
 VENUE = {"V3": ("UNI_V3_TWAP", UNI_V3_FACTORY), "AERO": ("AERO_LITE_TWAP", AERO_LITE_FACTORY),
          "V4": ("UNI_V4_SPOT", POOL_MANAGER)}
+# Run A18: VENUE is the DEPLOY venues (bundle 1's priceVenues, the only venues a ROUTES pool may name). The POST-DEPLOY
+# venues are known to the tooling (enumerated, measured, shown in the admission table) but approved only after the
+# deploy by a Safe batch (runbook 6.7); a pool on one is never a deploy route (route_venue_problems).
+POST_DEPLOY_VENUE = {"AERO_CL": ("AERO_LITE_TWAP", AERO_CL_FACTORY)}
+ALL_VENUES = {**VENUE, **POST_DEPLOY_VENUE}
 FLAG_FEE_ON_TRANSFER = 2  # ArgusV6QuoteRegistry.FLAG_FEE_ON_TRANSFER; ARGUS is admitted by name (R-QR-6)
 # v2.18 Q4: the v1 standard baskets are USDC/EURC and USDC/ARGUS only, each $1 at the measuring block (0.5 + 0.5).
 STANDARD_BASKETS = [("USDC/EURC 50/50", "bUSDC-EURC", ["USDC", "EURC"]),
@@ -353,6 +363,13 @@ class Chain:
     def ts(self, block):
         return int(self.rpc.block(block)["timestamp"], 16)
 
+    def has_code(self, address, block):
+        """Run A18: whether `address` has code at `block` (a factory created after the pin has none there)."""
+        return len(self.rpc.code(address, block)) > 2
+
+    def code_hash(self, address, block):
+        return "0x" + keccak256(bytes.fromhex(self.rpc.code(address, block)[2:])).hex()
+
     def v3_state(self, pool, kind, block):
         s = self.call_words(pool, SEL["slot0"], block)
         st = {"sqrtPriceX96": s[0], "tick": signed(s[1], 256), "observationIndex": s[2],
@@ -404,26 +421,50 @@ def word_addr(w):
 
 
 def enumerate_factory_pools(ch, quote, block):
-    """Every QUOTE/USDC pool the two TWAP factories hold at `block`: Uniswap v3 `getPool` at every fee tier that
-    `feeAmountTickSpacing` enables (V3_FEE_TIERS; 0 = disabled), Aero Lite `getPool` at every `tickSpacings()` value.
-    Returns [(kind, pool address, fee or tick spacing)] in probe order; a zero pool address is "no pool"."""
+    """Every QUOTE/USDC pool the known TWAP factories hold at `block` (run A18: every factory of every TWAP kind,
+    ALL_VENUES, deploy and post-deploy, in that order): a Uniswap v3 factory's `getPool` at every fee tier that
+    `feeAmountTickSpacing` enables (V3_FEE_TIERS; 0 = disabled), an Aero CL factory's (Aero Lite, and Aero's full-launch
+    factory 0x7F83) `getPool` at every `tickSpacings()` value. A factory with no code at `block` (0x7F83 before block
+    27,050,844, so at the pin) holds no pool. Returns [(venue key, pool address, fee or tick spacing)] in probe order; a
+    zero pool address is "no pool"."""
     out = []
-    for fee in V3_FEE_TIERS:
-        spacing = signed(ch.call_words(UNI_V3_FACTORY, SEL["feeAmountTickSpacing"] + enc_uint(fee).hex(), block)[0], 256)
-        if spacing == 0:
+    for key, (kind, factory) in ALL_VENUES.items():
+        if kind not in ("UNI_V3_TWAP", "AERO_LITE_TWAP") or not ch.has_code(factory, block):
             continue
-        w = ch.call_words(UNI_V3_FACTORY, SEL["getPoolV3"] + addr_word(quote).hex() + addr_word(USDC).hex()
-                          + enc_uint(fee).hex(), block)
-        if w and w[0]:
-            out.append(("V3", word_addr(w[0]), fee))
-    w = ch.call_words(AERO_LITE_FACTORY, SEL["tickSpacings"], block)  # int24[]: offset, length, items
-    spacings = [signed(x, 256) for x in w[2:2 + w[1]]] if len(w) >= 2 else []
-    for sp in spacings:
-        w = ch.call_words(AERO_LITE_FACTORY, SEL["getPoolAero"] + addr_word(quote).hex() + addr_word(USDC).hex()
-                          + enc_uint(sp).hex(), block)
-        if w and w[0]:
-            out.append(("AERO", word_addr(w[0]), sp))
+        if kind == "UNI_V3_TWAP":
+            for fee in V3_FEE_TIERS:
+                spacing = signed(ch.call_words(factory, SEL["feeAmountTickSpacing"] + enc_uint(fee).hex(), block)[0], 256)
+                if spacing == 0:
+                    continue
+                w = ch.call_words(factory, SEL["getPoolV3"] + addr_word(quote).hex() + addr_word(USDC).hex()
+                                  + enc_uint(fee).hex(), block)
+                if w and w[0]:
+                    out.append((key, word_addr(w[0]), fee))
+            continue
+        w = ch.call_words(factory, SEL["tickSpacings"], block)  # int24[]: offset, length, items
+        spacings = [signed(x, 256) for x in w[2:2 + w[1]]] if len(w) >= 2 else []
+        for sp in spacings:
+            w = ch.call_words(factory, SEL["getPoolAero"] + addr_word(quote).hex() + addr_word(USDC).hex()
+                              + enc_uint(sp).hex(), block)
+            if w and w[0]:
+                out.append((key, word_addr(w[0]), sp))
     return out
+
+
+def route_venue_problems(routes=None):
+    """Run A18: every ROUTES pool is on a DEPLOY venue (VENUE). A pool on a post-deploy venue (POST_DEPLOY_VENUE) is
+    never a deploy route: the Safe approves that venue after the deploy (runbook 6.7) and a route moves onto it by 6.5's
+    procedure, on a temp config, never by ROUTES. An unknown venue key is refused too."""
+    p = []
+    for q, r in (ROUTES if routes is None else routes).items():
+        for kind, ref in r["pools"]:
+            if kind in POST_DEPLOY_VENUE:
+                p.append(f"ROUTES[{q}] names {ref} on the POST-DEPLOY venue {kind} ({POST_DEPLOY_VENUE[kind][1]}): never a "
+                         "deploy route (the Safe approves that venue after the deploy, runbook 6.7; the route change is "
+                         "6.5's, on a temp config)")
+            elif kind not in VENUE:
+                p.append(f"ROUTES[{q}] names {ref} on an unknown venue {kind!r} (known deploy venues: {sorted(VENUE)})")
+    return p
 
 
 def load_v4_index(path=V4_POOL_INDEX_PATH):
@@ -676,10 +717,20 @@ def round_cost_usd(L, sqrt_p, fee_ppm, quote_is_token0, move_bps, usd_per_token1
 
 
 # ---------------------------------------------------------------- measurement
+def venue_pin(key):
+    """Run A18: the pinned row of a venue key (arc_constants.py KNOWN_VENUES; imported here, not at the top: it imports
+    this module)."""
+    import arc_constants  # noqa: E402
+    return arc_constants.known_venue_by_key(key)
+
+
 def measure(rpc, block, log_progress=True, v4_index=None):
     """Every ROUTES pool and (run A12, when `v4_index` is given) every enumerated QUOTE/USDC candidate pool at `block`:
     state, 7-day liquidity history, balances. Each pool entry carries `route` (a ROUTES pool) and `index` (its position
     in the route, None for a candidate)."""
+    bad = route_venue_problems()  # run A18: a post-deploy venue's pool is never a deploy route
+    if bad:
+        raise SystemExit("measure.py: " + "; ".join(bad))
     ch = Chain(rpc)
     ts = ch.ts(block)
     span = 200_000
@@ -745,8 +796,15 @@ def measure(rpc, block, log_progress=True, v4_index=None):
         evs = [e for e in v3ev if e["pool"] == key]
         segs, l_end = liquidity_series(st0["liquidity"], st0["tick"], evs, frm, block)
         swaps = sorted({e["block"] for e in evs if e["type"] == "swap"})
+        # Run A18: an Aero CL pool is an EIP-1167 clone of its factory's pinned pool implementation; its code hash is
+        # that clone's (arc_constants KNOWN_VENUES poolCodeHash). Anything else is not eligible (unknown pool code).
+        want_code = venue_pin(kind).get("poolCodeHash")
+        code = {} if want_code is None else {"poolCodeHash": ch.code_hash(pool, block)}
+        if code:
+            code["poolCodeOk"] = code["poolCodeHash"] == want_code
         out["pools"][key] = {
-            "quote": q, "index": i, "route": i is not None, "venue": VENUE[kind][0], "factory": VENUE[kind][1],
+            "quote": q, "index": i, "route": i is not None, "venue": ALL_VENUES[kind][0], "factory": ALL_VENUES[kind][1],
+            "venueKey": kind, "approvedAtDeploy": kind in VENUE, **code,
             "pool": pool, "token0": t0, "token1": t1, "quoteIsToken0": t0.lower() == QUOTES[q].lower(), "feePpm": fee,
             "tickSpacing": spacing, **st, "oldestObservationAgeS": ts - ob["blockTimestamp"],
             "observationInitialized": ob["initialized"],
@@ -763,6 +821,7 @@ def measure(rpc, block, log_progress=True, v4_index=None):
         swaps = sorted({e["block"] for e in evs if e["type"] == "swap"})
         out["pools"][pid] = {
             "quote": q, "index": i, "route": i is not None, "venue": "UNI_V4_SPOT", "factory": POOL_MANAGER, "poolId": pid,
+            "venueKey": "V4", "approvedAtDeploy": True,
             "v4Key": {"currency0": c0, "currency1": c1, "fee": fee, "tickSpacing": spacing, "hooks": "0x" + "00" * 20},
             "token0": c0, "token1": c1, "quoteIsToken0": c0 == QUOTES[q].lower(), "feePpm": fee, "tickSpacing": spacing,
             **st, "liquidity7d": weighted_stats(segs), "reconstructedEndL": l_end,
@@ -899,6 +958,9 @@ def eligibility(p, row):
     elif not twap_readable(p):
         wmax = min(card - 1, p.get("oldestObservationAgeS") or 0)
         why.append(f"window ceiling {wmax}s (cardinality-1 / oldest observation) under the {WINDOW_FLOOR_S} s floor")
+    if p.get("poolCodeOk") is False:  # run A18: an Aero CL pool that is not the pinned clone
+        why.append(f"pool code {p.get('poolCodeHash')} is not the pinned clone of its venue's pool implementation "
+                   "(arc_constants KNOWN_VENUES)")
     if p["liquidity"] == 0:
         why.append("liquidity 0 now")
     if p["liquidity7d"]["median"] == 0:
@@ -925,6 +987,8 @@ def admission(m, pools):
             r = pools[key]
             cands.append({
                 "key": key, "venue": r["venue"], "route": p.get("route", True), "index": p.get("index"),
+                # run A18: the venue (its key and factory) and whether bundle 1 approves it (a DEPLOY venue)
+                "venueKey": p.get("venueKey"), "factory": p.get("factory"), "approvedAtDeploy": p.get("approvedAtDeploy", True),
                 "feeOrTickSpacing": p["feePpm"] if r["venue"] == "UNI_V3_TWAP" else p["tickSpacing"],
                 "eligible": r["eligible"], "notEligible": r["notEligible"], "poolTvlUsd": r.get("poolTvlUsd"),
                 "liquidityNow": str(p["liquidity"]), "liquidity7dMedian": str(p["liquidity7d"]["median"]),
@@ -935,22 +999,30 @@ def admission(m, pools):
                 "headroom": None if not r.get("headroom") else r["headroom"]["min"]})
         cands.sort(key=lambda c: (not c["eligible"], -(c["costAtWindowUsd"] or 0), -(c["poolTvlUsd"] or 0), c["key"]))
         elig = [c for c in cands if c["eligible"] and c["venue"] != "UNI_V4_SPOT"]
-        winner = elig[0]["key"] if elig else None
+        # Run A18: the winner is the best eligible pool on a venue approved at deploy; the best on a post-deploy venue
+        # (runbook 6.7 approves it first) is named apart and is never `winner`.
+        deploy = [c for c in elig if c["approvedAtDeploy"]]
+        post = [c for c in elig if not c["approvedAtDeploy"]]
+        winner = deploy[0]["key"] if deploy else None
         routes = [c["key"] for c in sorted((c for c in cands if c["route"]), key=lambda c: c["index"])]
         out[q] = {"routes": routes, "winner": winner, "winnerOutsideRoutes": winner is not None and winner not in routes,
-                  "candidates": cands}
+                  "postDeployWinner": post[0]["key"] if post else None, "candidates": cands}
     return out
 
 
 def print_admission(tag, adm):
-    print(f"\n== admission table, {tag} (run A12: every QUOTE/USDC pool the venues hold; ROUTES unchanged by this table)")
+    print(f"\n== admission table, {tag} (run A12: every QUOTE/USDC pool the venues hold; ROUTES unchanged by this table; "
+          "run A18: vkey * = a POST-DEPLOY venue, never a deploy route, runbook 6.7)")
     for q, a in adm.items():
         print(f"  {q}: route {a['routes']}; winner {a['winner']}"
-              + ("  <- OUTSIDE THE COMMITTED ROUTE (the operator chooses, runbook 6.5)" if a["winnerOutsideRoutes"] else ""))
-        print(f"    {'rt':2} {'venue':15} {'fee/sp':>7} {'pool / id':44} {'TVL $':>11} {'L now':>10} {'swapblk':>7} "
+              + ("  <- OUTSIDE THE COMMITTED ROUTE (the operator chooses, runbook 6.5)" if a["winnerOutsideRoutes"] else "")
+              + (f"; best on a post-deploy venue {a['postDeployWinner']} (runbook 6.7 first)" if a.get("postDeployWinner")
+                 else ""))
+        print(f"    {'rt':2} {'venue':15} {'vkey':8} {'fee/sp':>7} {'pool / id':44} {'TVL $':>11} {'L now':>10} {'swapblk':>7} "
               f"{'card':>5} {'win':>5} {'$@win':>11} {'headrm':>6}  verdict")
         for c in a["candidates"]:
-            print(f"    {'R' if c['route'] else '-':2} {c['venue']:15} {c['feeOrTickSpacing']:>7} {c['key'][:44]:44} "
+            vk = (c.get("venueKey") or "-") + ("" if c.get("approvedAtDeploy", True) else "*")
+            print(f"    {'R' if c['route'] else '-':2} {c['venue']:15} {vk:8} {c['feeOrTickSpacing']:>7} {c['key'][:44]:44} "
                   f"{(c['poolTvlUsd'] or 0):>11,.0f} {int(c['liquidityNow']):>10.3g} {c['swapBlocks7d']:>7} "
                   f"{(c['cardinality'] if c['cardinality'] is not None else '-'):>5} "
                   f"{(c['twapWindow'] if c['twapWindow'] is not None else '-'):>5} "

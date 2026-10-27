@@ -54,6 +54,90 @@ FIXED = {
     ".addresses.argusFeeOnTransferException": (measure.ARGUS_TOKEN, "measure.py ARGUS_TOKEN"),
 }
 VENUE_FACTORY = {kind: factory for kind, factory in measure.VENUE.values()}  # UNI_V3_TWAP / AERO_LITE_TWAP / UNI_V4_SPOT
+# ---------------------------------------------------------------- the known price venues (run A18, M 2026-10-27)
+# Every factory the tooling knows, per kind, each pinned as measured on Arc (read-only, serial, at PIN_VENUES_BLOCK;
+# run A18 item 2). `stage` DEPLOY: in bundle 1's priceVenues (measure.py VENUE; VENUE_FACTORY above, one per kind, is
+# exactly these). POST-DEPLOY: known, never sent at deploy and never a deploy route; the Safe approves it after the
+# deploy with setPriceVenue(factory, kind, true) (runbook 6.7, M's decision; venues.py builds the batch). The registry
+# keys venues by factory address (ArgusV6QuoteRegistry.setPriceVenue), so a second factory of a kind needs no src change.
+# Pins: `factoryCodeHash` (keccak256 of the factory's runtime code); for an Aero CL factory its `poolImplementation`,
+# that implementation's code hash, and `poolCodeHash`, the code hash of every pool it creates (an EIP-1167 clone of the
+# implementation: measure.py marks a pool with any other code not eligible); for Uniswap v3 the `poolInitCodeHash` its
+# CREATE2 pool addresses use (a v3 pool's runtime holds per-pool immutables, so it has no one code hash); `tiers` the
+# fee tiers (v3: fee -> tick spacing, feeAmountTickSpacing) or tick spacings (Aero CL: tickSpacings(), in the order the
+# factory returns them). v4 pools live in the PoolManager (no pool code).
+PIN_VENUES_BLOCK = 28_173_121
+DEPLOY, POST_DEPLOY = "DEPLOY", "POST_DEPLOY"
+READER = {"UNI_V3_TWAP": "ArgusV6UniV3TwapReader", "AERO_LITE_TWAP": "ArgusV6AeroLiteTwapReader",
+          "UNI_V4_SPOT": "ArgusV6UniV4SpotReader"}  # the reader bundle 1 binds to each kind (setPriceReader)
+KNOWN_VENUES = [
+    {"key": "V3", "kind": "UNI_V3_TWAP", "factory": measure.UNI_V3_FACTORY, "stage": DEPLOY,
+     "factoryCodeHash": "0x621c4819f7b62d7ddb153206bc30950bcc3f5cc9d24c45661f8c2f31dcbd166d",
+     "poolImplementation": None, "poolImplementationCodeHash": None, "poolCodeHash": None,
+     "poolInitCodeHash": "0xe34f199b19b2b4f47f68442619d555527d244f78a3297ea89325f843f87b8b54",
+     "tiers": {100: 1, 500: 10, 3000: 60, 10000: 200}},
+    {"key": "AERO", "kind": "AERO_LITE_TWAP", "factory": measure.AERO_LITE_FACTORY, "stage": DEPLOY,
+     "factoryCodeHash": "0xfcb0b3e8be0294ebf546cc52702f2d1ed8981e64071f2d2e67175f01235ea9aa",
+     "poolImplementation": "0x0Df9fc8730eeC048e9832B31B4bFf4351158e19B",
+     "poolImplementationCodeHash": "0x24af4ff3d49c0a4eeb1ca6aca081d865c0a889d7c239017bdb78fde920ae6e02",
+     "poolCodeHash": "0x50e1b6caa07a55600c82561cbc8620f53a8ac7965be43bb268388f8ef22abfdd", "poolInitCodeHash": None,
+     "tiers": [1, 50, 100, 200, 2000, 10]},
+    # Aero's full-launch CL factory (AF-255): approved in Aero's V3 FactoryRegistry 0xCe44907DC45D3BFa3f5f6035B0e6E8B22D780A42
+    # (isTargetFactoryApproved true at PIN_VENUES_BLOCK) beside Aero Lite, the same owner (a 3-of-7 Safe
+    # 0x42255e3C2d0b71a0b006243148fdF1a71d054cE0) and voter 0x382409fad8503FbCdbB27A4211551fa03e884078, listed as clFactory
+    # in dromos-labs/metadex-slipstream-public deployment-addresses/cl-arc.json (commit cf1ae46f81); created at block
+    # 27,050,844. Its pool implementation's bytecode against the published source: runbook 6.7's evidence (run A18 item 5).
+    {"key": "AERO_CL", "kind": "AERO_LITE_TWAP", "factory": measure.AERO_CL_FACTORY, "stage": POST_DEPLOY,
+     "factoryCodeHash": "0xa1e59904fa067e5c6dd0fb484a46a61a49eb583dac80777bb51c9544d551af77",
+     "poolImplementation": "0x1642634C8CB1C9f1B84c9a1a08534F8c3F4E89f8",
+     "poolImplementationCodeHash": "0x041172c7cbffc45627f9dd52727a0124cd6eeb2b5830ab392df54f71a6948693",
+     "poolCodeHash": "0x55e3735acd886d76160bfd959db31dd476e73e46e8a0d70ac36e4c53ef5a2a45", "poolInitCodeHash": None,
+     "tiers": [1, 10, 50, 100, 150, 200, 250]},
+    {"key": "V4", "kind": "UNI_V4_SPOT", "factory": measure.POOL_MANAGER, "stage": DEPLOY,
+     "factoryCodeHash": "0xbd3881180b547f5fe817545743cfb4343e96b1bc6640dcd70c106b0066e95626",
+     "poolImplementation": None, "poolImplementationCodeHash": None, "poolCodeHash": None, "poolInitCodeHash": None,
+     "tiers": None},
+]
+for _v in KNOWN_VENUES:
+    _v["reader"] = READER[_v["kind"]]
+
+
+def known_venue(factory):
+    """The KNOWN_VENUES row of a factory address (any case), or None: an unknown factory."""
+    return next((v for v in KNOWN_VENUES if isinstance(factory, str) and v["factory"].lower() == factory.lower()), None)
+
+
+def known_venue_by_key(key):
+    """The KNOWN_VENUES row of a measure.py venue key (V3, AERO, AERO_CL, V4); a KeyError for any other key."""
+    for v in KNOWN_VENUES:
+        if v["key"] == key:
+            return v
+    raise KeyError(f"no known venue {key!r}")
+
+
+def venues_of_kind(kind, stage=None):
+    """Every known factory of `kind` (optionally of one stage), in KNOWN_VENUES order."""
+    return [v for v in KNOWN_VENUES if v["kind"] == kind and (stage is None or v["stage"] == stage)]
+
+
+def deploy_venues():
+    return [v for v in KNOWN_VENUES if v["stage"] == DEPLOY]
+
+
+def post_deploy_venues():
+    return [v for v in KNOWN_VENUES if v["stage"] == POST_DEPLOY]
+
+
+def pool_venue_problem(kind, factory):
+    """Run A18: a price pool's (kind, factory) as setPricePools would name it: None when the factory is a known venue of
+    that kind (DEPLOY or POST-DEPLOY), else the refusal. An unknown factory is always refused."""
+    v = known_venue(factory)
+    if v is None:
+        return f"factory {factory!r} is not a known price venue (arc_constants KNOWN_VENUES: " \
+               f"{', '.join(x['key'] + ' ' + x['factory'] for x in KNOWN_VENUES)})"
+    if v["kind"] != kind:
+        return f"factory {factory} is the known {v['kind']} venue {v['key']}, not a {kind!r} venue"
+    return None
 DEX_FACTORY = {"V3_FEE": measure.UNI_V3_FACTORY, "CL_TICKSPACING": measure.AERO_LITE_FACTORY, "V2": measure.UNI_V2_FACTORY}
 DEX_KIND_ID = {"V2": 0, "V3_FEE": 1, "CL_TICKSPACING": 2}  # ArgusV6Types VenueKind, as measure.py writes kindId
 ZERO = "0x" + "0" * 40
@@ -288,6 +372,15 @@ def _sol_measured():
          "        address factory;",
          "    }",
          "",
+         "    struct KnownVenue {",
+         "        string kind;",
+         "        address factory;",
+         "        address poolImplementation;",
+         "        bytes32 factoryCodeHash;",
+         "        bytes32 poolImplementationCodeHash;",
+         "        bytes32 poolCodeHash;",
+         "    }",
+         "",
          "    struct DexFactory {",
          "        string kind;",
          "        address factory;",
@@ -325,6 +418,18 @@ def _sol_measured():
           f"        v = new Venue[]({len(venues)});"]
     for i, (kind, factory) in enumerate(venues):
         o.append(f'        v[{i}] = Venue("{kind}", {eip55(factory)});')
+    post = post_deploy_venues()
+    o += ["    }",
+          "",
+          "    /// @notice Run A18: the KNOWN post-deploy price venues (arc_constants.py KNOWN_VENUES, stage POST_DEPLOY): never in",
+          "    ///         `priceVenues` (bundle 1); the Safe approves each after the deploy (runbook 6.7). Each with its pins:",
+          "    ///         the factory's runtime code hash, its pool implementation and that implementation's code hash, and",
+          "    ///         the code hash of every pool it creates (an EIP-1167 clone of the implementation).",
+          "    function postDeployVenues() internal pure returns (KnownVenue[] memory v) {",
+          f"        v = new KnownVenue[]({len(post)});"]
+    for i, kv in enumerate(post):
+        o.append(f'        v[{i}] = KnownVenue("{kv["kind"]}", {eip55(kv["factory"])}, {eip55(kv["poolImplementation"])}, '
+                 f'{kv["factoryCodeHash"]}, {kv["poolImplementationCodeHash"]}, {kv["poolCodeHash"]});')
     o += ["    }",
           "",
           "    /// @notice `line.dexFactories`, in measure.py's order (kindId: ArgusV6Types VenueKind).",
@@ -402,7 +507,9 @@ def infra_problems(cfg, script=CANARY_SCRIPT):
 
 
 def _infra_problems(cfg, script):
-    p = []
+    p = route_problems()  # run A18: ROUTES on deploy venues only, VENUE / POST_DEPLOY_VENUE = KNOWN_VENUES' stages
+    if p:
+        return p  # the per-quote checks below read ROUTES through VENUE
     add = p.append
     for path, (want, src) in FIXED.items():
         v = _get(cfg, path)
@@ -449,7 +556,11 @@ def _infra_problems(cfg, script):
             if not isinstance(pool, dict) or pool.get("venue") != kind:
                 add(f"{at}.venue is {pool.get('venue') if isinstance(pool, dict) else pool!r}, not {kind} (ROUTES)")
                 continue
-            if not _same(pool.get("factory"), factory):
+            kv = known_venue(pool.get("factory"))
+            if kv is not None and kv["stage"] == POST_DEPLOY:  # run A18
+                add(f"{at}.factory is the POST-DEPLOY venue {kv['key']} {kv['factory']}: never a deploy route (runbook "
+                    "6.7 approves it after the deploy; 6.5 moves a route onto it)")
+            elif not _same(pool.get("factory"), factory):
                 add(f"{at}.factory is {pool.get('factory')!r}, not {factory} (measure.py VENUE)")
             key = pool.get("v4Key")
             key = key if isinstance(key, dict) else {}
@@ -472,6 +583,11 @@ def _infra_problems(cfg, script):
             if set(key) != set(want_key):
                 add(f"{at}.v4Key has keys {sorted(key)}, not {sorted(want_key)}")
     venues = cfg.get("priceVenues")
+    for i, v in enumerate(venues if isinstance(venues, list) else []):  # run A18: a post-deploy venue, named
+        kv = known_venue(v.get("factory")) if isinstance(v, dict) else None
+        if kv is not None and kv["stage"] == POST_DEPLOY:
+            add(f".priceVenues[{i}] is the POST-DEPLOY venue {kv['key']} {kv['factory']}: never in bundle 1's priceVenues "
+                "(the Safe approves it after the deploy, runbook 6.7)")
     if not isinstance(venues, list) or len(venues) != len(VENUE_FACTORY) or \
             {v.get("kind") for v in venues if isinstance(v, dict) and isinstance(v.get("kind"), str)} != set(VENUE_FACTORY):
         add(f"priceVenues does not list exactly the venues {sorted(VENUE_FACTORY)}, once each")
@@ -512,6 +628,18 @@ def _infra_problems(cfg, script):
     if not (isinstance(zap, list) and len(zap) == len(want_zap) and all(_same(z, w) for z, w in zip(zap, want_zap))):
         add(f"zapPoolWhitelist is {zap!r}, not {want_zap} (each basket constituent's primary pool, measure.py)")
     p += floor_problems(cfg)
+    return p
+
+
+def route_problems():
+    """Run A18: measure.py's ROUTES name DEPLOY venues only (measure.route_venue_problems), and its VENUE / POST_DEPLOY_VENUE
+    maps are exactly KNOWN_VENUES' stages, so the deploy tables and the known list cannot drift apart."""
+    p = list(measure.route_venue_problems())
+    want = {v["key"]: (v["kind"], v["factory"].lower()) for v in KNOWN_VENUES}
+    for name, stage, got in (("VENUE", DEPLOY, measure.VENUE), ("POST_DEPLOY_VENUE", POST_DEPLOY, measure.POST_DEPLOY_VENUE)):
+        keys = [v["key"] for v in KNOWN_VENUES if v["stage"] == stage]
+        if list(got) != keys or any((k, f.lower()) != want[key] for key, (k, f) in got.items()):
+            p.append(f"measure.py {name} {got} is not KNOWN_VENUES' {stage} rows {keys}")
     return p
 
 

@@ -70,6 +70,28 @@ cd contracts-portal9 && forge test --match-path test/deploy/fork/ArgusV6DeployCo
   observation, or an observation history under the 600 s window floor gets no window proposal (the arithmetic divides
   by the window); it is "not eligible" in the table, and a ROUTES pool in that state is flagged `ROUTE POOL NOT
   ELIGIBLE`.
+- **Known venues, deploy and post-deploy (run A18, M's brief 2026-10-27; AF-255).** `arc_constants.py` `KNOWN_VENUES`
+  lists every factory the tooling knows, per kind, each pinned as measured on Arc at block 28,173,121 (read-only,
+  serial): the factory's runtime code hash; for an Aero CL factory its `poolImplementation`, that implementation's code
+  hash and `poolCodeHash` (every pool it creates is an EIP-1167 clone of the implementation, so all share one code hash);
+  for Uniswap v3 the CREATE2 `poolInitCodeHash` (`0xe34f…8b54`, the standard one); the fee tiers or tick spacings; the
+  reader of the kind. **`stage` DEPLOY** (Uniswap v3 `0xf0db…4918`, Aero Lite `0xb89D…1d03`, the v4 PoolManager) is
+  bundle 1's `priceVenues`, exactly `measure.py` `VENUE`, unchanged; **`stage` POST_DEPLOY** is Aero's full-launch CL
+  factory `0x7F83235643181E440433400a027618Cd50879751` (Slipstream v1.1.0, the AERO_LITE_TWAP kind, the same reader;
+  implementation `0x1642634C8CB1C9f1B84c9a1a08534F8c3F4E89f8`, tick spacings 1, 10, 50, 100, 150, 200, 250), known to
+  the tooling and **never sent at deploy**: the Safe approves it after the deploy (runbook §6.7, `venues.py`).
+  `measure.py` enumerates **every** known TWAP factory of a kind (`ALL_VENUES`: Uniswap v3, Aero Lite, then `0x7F83` at
+  its spacings; a factory with no code at the measuring block, `0x7F83` at the pin, is skipped), marks each candidate
+  with its venue (`venueKey`, `factory`) and `approvedAtDeploy`, marks an Aero CL pool whose code is not the pinned clone
+  not eligible, and names the winner among deploy venues only; the best eligible pool on a post-deploy venue is
+  `postDeployWinner` (the table's `vkey` column marks it `*`; `remeasure.py routes` prints it as a NOTE, never a
+  warning). **A post-deploy venue's pool is never a deploy route:** `measure.py` refuses a `ROUTES` entry on one before
+  any request, `arc_constants.infra_problems` (the preflight, `tools/portal9-deploy`) refuses `0x7F83` in a config's
+  `priceVenues` or route pools by name, `verify_batch.py` refuses it in the configure bundle, and the forge gate's
+  `_requireMeasuredPins` refuses it (its `priceVenues()` is byte-identical; the new `postDeployVenues()` is read by no
+  deploy script). A price-pools batch (runbook §6.4 / §6.5, after the deploy) accepts a pool on any known venue of its
+  kind, deploy or post-deploy, and refuses an unknown factory or a kind mismatch (`price_pools.py check`,
+  `verify_batch.py`).
 - `--measurements <path>` keeps the raw per-pool numbers (default `$TMPDIR/portal9-deploy-measurements.json`).
 - `--history-days` shortens the history (smoke runs only; the proposal uses 7).
 

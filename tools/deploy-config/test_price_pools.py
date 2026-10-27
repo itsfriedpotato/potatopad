@@ -74,6 +74,26 @@ class Rules(unittest.TestCase):
         with self.assertRaisesRegex(vb.Refused, "BadMaxDeviation"):
             pp.check(c, "EURC", admit=False)
 
+    def test_A18_pools_on_known_venues_only_a_post_deploy_one_allowed(self):
+        """Run A18 item 2: a price-pools batch runs after the deploy, so a pool on Aero's 0x7F83 (POST-DEPLOY, after
+        runbook 6.7) passes the offline check; an unknown factory, or a known one under another kind, is refused."""
+        new = {"venue": "AERO_LITE_TWAP", "factory": "0x7F83235643181E440433400a027618Cd50879751", "pool": "0x6f57b4c22155cef09f17184c954f227ff0493742",
+               "twapWindow": 900, "minLiquidity": "5"}
+        c = cfg()
+        c["quotes"]["EURC"]["pricePools"].append(dict(c["quotes"]["EURC"]["pricePools"][0], **new))
+        c["quotes"]["EURC"]["maxDeviationBps"] = 25
+        self.assertEqual(vb.pool_venue_problems(c["quotes"]["EURC"]["pricePools"]), [])
+        pp.check(c, "EURC", admit=False)
+        bad = json.loads(json.dumps(c))
+        bad["quotes"]["EURC"]["pricePools"][1]["factory"] = "0x" + "7f" * 20
+        with self.assertRaisesRegex(vb.Refused, "not a known price venue"):
+            pp.check(bad, "EURC", admit=False)
+        bad["quotes"]["EURC"]["pricePools"][1].update(factory=new["factory"], venue="UNI_V3_TWAP")
+        with self.assertRaisesRegex(vb.Refused, "not a 'UNI_V3_TWAP' venue"):
+            pp.check(bad, "EURC", admit=False)
+        with self.assertRaisesRegex(vb.Refused, "not on a known price venue"):
+            vb.expected_pricepools(bad, {"line": {"QuoteRegistry": "0x" + "9" * 40}}, {}, "EURC", False)
+
     def test_batch_kind_names_the_two_procedures(self):
         self.assertEqual(vb.batch_kind({"meta": {"name": "Portal 9 price pools WETH (runbook 6.4)"}}), ("pricepools-admit", "WETH"))
         self.assertEqual(vb.batch_kind({"meta": {"name": "Portal 9 price pools EURC (runbook 6.5)"}}), ("pricepools", "EURC"))
@@ -147,6 +167,30 @@ class Bundle(unittest.TestCase):
         b5, _ = pp.build(c, pred, "EURC", False, PREDICTED)
         self.assertEqual((len(b5["transactions"]), b5["meta"]["name"]), (1, "Portal 9 price pools EURC (runbook 6.5)"))
         self.assertEqual(vb.check_arguments(b5, c, pred, idx), "pricepools")
+
+    def test_A18_bundle_1_never_approves_a_post_deploy_venue(self):
+        """Run A18 item 2: the configure bundle's re-derivation refuses a config whose priceVenues names 0x7F83 (in
+        place of Aero Lite, or beside it): a post-deploy venue has its own batch (runbook 6.7)."""
+        with open(PREDICTED) as f:
+            pred = json.load(f)
+        sigs = vb.sig_index(vb.abi_index())
+        c = cfg()
+        c["addresses"].update(buybackWallet="0x" + "b1" * 20, teamWallet="0x" + "b2" * 20)
+        vb.expected_configure(c, pred, sigs)  # the committed venues: fine
+        for change in ("replace", "add"):
+            c2 = json.loads(json.dumps(c))
+            new = {"kind": "AERO_LITE_TWAP", "factory": "0x7F83235643181E440433400a027618Cd50879751",
+                   "reader": "ArgusV6AeroLiteTwapReader"}
+            if change == "replace":
+                c2["priceVenues"][1] = new
+            else:
+                c2["priceVenues"].append(new)
+            with self.assertRaisesRegex(vb.Refused, "not a DEPLOY venue of that kind.*AERO_CL, POST_DEPLOY"):
+                vb.expected_configure(c2, pred, sigs)
+        c2 = json.loads(json.dumps(c))
+        c2["priceVenues"][0]["factory"] = "0x" + "7f" * 20
+        with self.assertRaisesRegex(vb.Refused, "not a DEPLOY venue"):
+            vb.expected_configure(c2, pred, sigs)
 
     def test_cli_check_and_bundle(self):
         d = tempfile.mkdtemp()

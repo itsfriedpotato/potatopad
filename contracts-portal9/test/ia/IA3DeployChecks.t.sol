@@ -1404,6 +1404,44 @@ contract IA3DeployChecksTest is Test {
         h.requireMeasuredPins(k); // restored
     }
 
+    /// @notice Run A18 item 2 (M's run-A18 brief, 2026-10-27): Aero's full-launch CL factory 0x7F83 is a KNOWN venue of
+    ///         the AERO_LITE_TWAP kind, but a POST-DEPLOY one (`Portal9ArcConstants.postDeployVenues()`): the deploy gate
+    ///         keeps refusing it in bundle 1's `priceVenues` (in place of Aero Lite, or as a fourth venue) and in any
+    ///         route pool; the Safe approves it after the deploy by its own batch (runbook 6.7).
+    function test_A18_measuredPinsRefuseThePostDeployVenue() public {
+        Portal9Cfg memory k = h.load(string.concat(vm.projectRoot(), DEPLOY_DIR, "portal9-deploy-config.json"));
+        h.requireMeasuredPins(k); // control
+        string memory j = k.json;
+        ArcK.KnownVenue[] memory post = ArcK.postDeployVenues();
+        assertEq(post.length, 1);
+        assertEq(post[0].factory, 0x7F83235643181E440433400a027618Cd50879751);
+        assertEq(post[0].kind, "AERO_LITE_TWAP");
+        ArcK.Venue[] memory dep = ArcK.priceVenues();
+        for (uint256 i; i < dep.length; ++i) {
+            assertTrue(dep[i].factory != post[0].factory, "a post-deploy venue is never a deploy venue");
+        }
+        string[3] memory from = [
+            string('"kind": "AERO_LITE_TWAP",\n      "factory": "0xb89Df768aF2CFE637ceB352c587Fe8edAf491d03"'),
+            '"venue": "AERO_LITE_TWAP",\n          "factory": "0xb89Df768aF2CFE637ceB352c587Fe8edAf491d03"',
+            '"reader": "ArgusV6UniV4SpotReader"\n    }'
+        ];
+        string[3] memory to = [
+            string('"kind": "AERO_LITE_TWAP",\n      "factory": "0x7F83235643181E440433400a027618Cd50879751"'),
+            '"venue": "AERO_LITE_TWAP",\n          "factory": "0x7F83235643181E440433400a027618Cd50879751"',
+            '"reader": "ArgusV6UniV4SpotReader"\n    },\n    {\n      "kind": "AERO_LITE_TWAP",\n      "factory": '
+            '"0x7F83235643181E440433400a027618Cd50879751",\n      "reader": "ArgusV6AeroLiteTwapReader"\n    }'
+        ];
+        string[3] memory at = [string(".priceVenues[1]"), ".quotes.cirBTC.pricePools[1]", ".priceVenues"];
+        for (uint256 i; i < from.length; ++i) {
+            string memory bad = vm.replace(j, from[i], to[i]);
+            assertTrue(keccak256(bytes(bad)) != keccak256(bytes(j)), string.concat("case did not apply: ", vm.toString(i)));
+            k.json = bad;
+            (bool ok, bytes memory r) = address(h).call(abi.encodeCall(h.requireMeasuredPins, (k)));
+            assertFalse(ok, vm.toString(i));
+            assertEq(r, abi.encodeWithSignature("Error(string)", _measuredErr(at[i])), vm.toString(i));
+        }
+    }
+
     /// @notice (j) r2 verify: the Safe bundle refuses a predicted line that is not this config's CREATE2 predictions,
     ///         so a wallet (or any constructor argument) edited after the predictions cannot reach `setWallets`.
     function test_J_bundleRequiresThePredictedLineOfThisConfig() public {
