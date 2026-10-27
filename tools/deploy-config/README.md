@@ -162,6 +162,29 @@ python3 tools/deploy-config/verify_batch.py verify --bundle <b.json> --nonce <n>
     --safe-tx <proposed.json> --rpc-url arc    # ARC_RPC_URL exported; never a URL on argv (AF-13)
 ```
 
+## Approving a price venue after deploy (run A18; runbook §6.7)
+
+`venues.py` builds, offline, the Safe batch that approves a **known POST-DEPLOY price venue** (`arc_constants.py`
+`KNOWN_VENUES` stage `POST_DEPLOY`: Aero's full-launch CL factory `0x7F83…9751`): ONE Safe transaction, ONE call,
+`QuoteRegistry.setPriceVenue(<factory>, bytes32(<kind>), true)` to the predicted QuoteRegistry, `meta.name` `Portal 9
+price venue approve <KEY> (runbook 6.7)`; a DEPLOY venue (bundle 1's) or an unknown factory is refused. The reverse,
+`--withdraw` (`setPriceVenue(factory, kind, false)`, any known venue), reads every config quote the registry admits and
+its live `pricePools` on chain first and refuses while a live route uses the venue (a TWAP pool's venue is its
+`factory()`, a current-price-only pool's the PoolManager). Why its own tool and not a `price_pools.py` subcommand: a
+venue is registry-wide, not a quote's route; its batch has one call and its own refusals, and `verify_batch.py` binds it
+as its own kind (`venue-approve` / `venue-withdraw`): the call re-derived from the known list (any other factory, kind,
+flag or target refused), and at a signer's `verify` the venue's pins re-read on chain (an approval) or the live routes
+(a withdrawal). A price-pools batch's `verify` also requires every pool's venue approved on chain with its kind
+(`priceVenues`), so a route change onto `0x7F83` passes only after the approval executed.
+
+```bash
+python3 tools/deploy-config/venues.py evidence --factory 0x7F83235643181E440433400a027618Cd50879751 --rpc-url arc
+python3 tools/deploy-config/venues.py check    --factory 0x7F83235643181E440433400a027618Cd50879751
+python3 tools/deploy-config/venues.py bundle   --factory 0x7F83235643181E440433400a027618Cd50879751 --out <b.json>
+python3 tools/deploy-config/venues.py post-check --factory 0x7F83235643181E440433400a027618Cd50879751 --rpc-url arc \
+    --quote EURC --pool 0x6f57b4c22155cef09f17184c954f227ff0493742 --twap-window <w> --min-liquidity 1
+```
+
 ## What is measured, per pool, at each block
 
 | Field | How |

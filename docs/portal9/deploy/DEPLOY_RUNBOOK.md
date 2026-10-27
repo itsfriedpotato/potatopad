@@ -109,6 +109,7 @@
 | Safe bundles | `script/Portal9SafeBundle.s.sol`, `script/CanaryPortal9.s.sol` (`CanaryPortal9SafeBundles`) | Transaction Builder JSON + `.md` notes, checksummed | R17, R17c, R17d |
 | Checker | `script/CheckPortal9.s.sol`, `CheckPortal9Portal.s.sol` | Read-only; both builds | IA3-006 |
 | Canary scripts | `CanaryPortal9Trade`, `CanaryPortal9Status`, `CanaryPortal9Crank`, `CanaryPortal9Claim` | Trader buys (**AF-10:** on Arc only the canaries whose buy moves no Arc USDC; the rest are listed `PORTAL9_CANARY_KEEPER_BUY` and bought by `tools/portal9-broadcast canary-trade-usdc`, AF-18), convergence, cranks (**AF-10: rehearsal only**; on Arc the keeper's driver), fallback claim | R17c/d |
+| **Price pools and venues after deploy (run A12; run A18)** | `tools/deploy-config/price_pools.py`, `tools/deploy-config/venues.py` | `price_pools.py`: the Safe batch that admits a quote later or changes a quote's pools (§6.4, §6.5), a pool on any known venue of its kind; `venues.py` (run A18): the Safe batch that approves a known POST-DEPLOY price venue (Aero's `0x7F83`) or withdraws a venue no live route uses (§6.7), with `evidence` (the venue's pins read live) and `post-check` (the approval executed; a registration simulated from the Safe). Both built offline and verified by `verify_batch.py` | `test_price_pools.py`, `test_venues.py` |
 | **Freshness and bounds (AF-11, AF-91)** | `tools/deploy-config/remeasure.py` | `freshness` (the measurement's age at the head), `diff` (what a re-measure changed, with each pinned value's band), `approve` (M's approval: the sha256, the pinned values and the previous approval), `check` | `test_remeasure.py` |
 | Event scan | `tools/portal9-eventscan/eventscan.py` | Read-only log replay; `--stage configured` / `final` | P7-EVENTSCAN, IA-M2 |
 | Rehearsal | `tools/portal9-rehearsal` | The whole path on a loopback anvil fork, canonical Safe 1.4.1, impersonated owners | R18, GK15 (`R18_GK15_LOCAL_REHEARSAL_2026-10-06.md`) |
@@ -1251,6 +1252,77 @@ refuses any other value at deploy; a change needs M's spec ruling first). For an
 Each change is one Safe transaction, verified as every batch (§3.1), recorded in the deploy session log with the reason
 and the live value read back (`launchFee()`, `treasuryBps()`); `CheckPortal9` compares both with the config, so a change
 outside the config makes the checker report a mismatch until the config and `$AUDIT` follow (§6.5 step 6's rule).
+
+### 6.7 Approving a price venue after deploy (run A18, M's brief 2026-10-27; AF-255)
+
+**M decides; the Safe executes; no tool sends a transaction.** A venue here is a factory in
+`tools/deploy-config/arc_constants.py` `KNOWN_VENUES` with stage `POST_DEPLOY`: today only **Aero's full-launch CL
+factory `0x7F83235643181E440433400a027618Cd50879751`** (Slipstream v1.1.0, created at block 27,050,844; kind
+`AERO_LITE_TWAP`, read by the deployed `ArgusV6AeroLiteTwapReader`, so no `src/` change and no new reader: the registry
+keys venues by factory address, `setPriceVenue(factory, kind, approved)`, `contracts-portal9/src/ArgusV6QuoteRegistry.sol:301-307`).
+Bundle 1 never approves it: the preflight, `verify_batch.py`'s configure re-derivation and the forge gate refuse it
+there (run A18 item 2). Until this procedure has run, no pool on it can be registered (`setPricePools` reverts
+`VenueNotApproved`) and the keeper's guard never chooses one (it reads `priceVenues`, AF-274).
+
+1. **The evidence, each recorded in the deploy session log** (read-only; `$QR` as in §6.4):
+   ```bash
+   NEW=0x7F83235643181E440433400a027618Cd50879751; REG=0xCe44907DC45D3BFa3f5f6035B0e6E8B22D780A42
+   cast call $REG "isTargetFactoryApproved(address)(bool)" $NEW --rpc-url arc        # true: Aero's own FactoryRegistry
+   cast call $NEW "owner()(address)" --rpc-url arc      # 0x42255e3C2d0b71a0b006243148fdF1a71d054cE0 (Aero's 3-of-7 Safe,
+   cast call $NEW "voter()(address)" --rpc-url arc      #   Aero Lite's owner too); voter 0x382409fad8503FbCdbB27A4211551fa03e884078
+   python3 tools/deploy-config/venues.py evidence --factory $NEW --rpc-url arc
+   #   the factory's runtime code hash, poolImplementation() (0x1642634C8CB1C9f1B84c9a1a08534F8c3F4E89f8), its code hash,
+   #   the EIP-1167 clone code every pool holds, tickSpacings() (1, 10, 50, 100, 150, 200, 250), each against the pins
+   #   (arc_constants KNOWN_VENUES, read at block 28,173,121): "evidence: MATCHES every pin"
+   ```
+   and **the published deployment** (dromos-labs/metadex-slipstream-public, `deployment-addresses/cl-arc.json` at commit
+   `cf1ae46f81`: `clFactory` is `0x7F83…9751`) and **the bytecode check** of the pool implementation against Aero's
+   published source (run A18 item 5: `audit/P9_AUDIT_FINAL_CHANGES.md` AF-261 and the §4.21 row for item 5). **Stop** if
+   `evidence` names a difference (the factory or its implementation changed since the pins): M decides, and the pins
+   are re-measured in a PR first (`KNOWN_VENUES`, `--write-sol`; an audited path).
+2. **M decides** (the evidence above; recorded with the date).
+3. **One Safe batch, verified before signing** (§3.1):
+   ```bash
+   python3 tools/deploy-config/venues.py bundle --factory $NEW --out docs/portal9/deploy/portal9-safe-bundle-price-venue-AERO_CL.json
+   #   ONE Safe transaction, ONE call, to the predicted QuoteRegistry (.line.QuoteRegistry):
+   #   setPriceVenue(0x7F83235643181E440433400a027618Cd50879751, bytes32("AERO_LITE_TWAP"), true)
+   #   meta.name `Portal 9 price venue approve AERO_CL (runbook 6.7)`
+   N=$(cast call "$SAFE" "nonce()(uint256)" --rpc-url arc | cut -d' ' -f1)
+   python3 tools/deploy-config/verify_batch.py anchors --bundle docs/portal9/deploy/portal9-safe-bundle-price-venue-AERO_CL.json \
+     --nonce "$N" --out "$TMPDIR/venue-anchors.json"
+   # each signer: verify re-derives the one call from the known list (it refuses any other factory, kind, flag or target,
+   # and a DEPLOY venue), re-reads the venue's pins on chain, then the owners, threshold, nonce and the SafeTx hash
+   python3 tools/deploy-config/verify_batch.py verify --bundle docs/portal9/deploy/portal9-safe-bundle-price-venue-AERO_CL.json \
+     --nonce "$N" --anchors <the sheet, out of band> --safe-tx <the Safe UI's proposal> --rpc-url arc
+   ```
+4. **The post-execution check** (read-only; nothing is sent; record each):
+   ```bash
+   cast call $QR "priceVenues(address)(bool,bytes32)" $NEW --rpc-url arc
+   #   (true, 0x4145524f5f4c4954455f54574150000000000000000000000000000000000000) = (true, bytes32("AERO_LITE_TWAP"))
+   python3 tools/deploy-config/venues.py post-check --factory $NEW --rpc-url arc --quote EURC \
+     --pool 0x6f57b4c22155cef09f17184c954f227ff0493742 --twap-window <a window the pool serves> --min-liquidity 1
+   #   setPricePools(EURC, [that pool on the new venue], 0) passes in an eth_call from the Safe: the registry's
+   #   _validatePool and the reader's confirm(factory, spec) accept a pool on the venue (no route changes)
+   ```
+   No route changes here: every quote keeps pricing from its registered pools until a §6.5 / §6.4 batch moves it.
+5. **The keeper's monitor file** (a keeper change, not this repo's; `audit/P9_AUDIT_FINAL_CHANGES.md` §4.21, the keeper
+   items): a second `cl` entry in `priceFactories` for `0x7F83` at tiers `[1, 10, 50, 100, 150, 200, 250]` (the reader
+   binding is unchanged: the registry binds the same `ArgusV6AeroLiteTwapReader` to the kind), then a restart; the
+   keeper's `/status` then lists `0x7F83`'s pools among each quote's route candidates and guard candidates.
+6. **Then the planned route changes** (§6.5, "After §6.7"), each its own Safe batch with its own measurement gate.
+
+**Withdrawing a venue** (`setPriceVenue(factory, kind, false)`; any known venue): `venues.py bundle --factory <F>
+--withdraw --rpc-url arc --out …` first reads, on chain, every config quote the registry admits and its live
+`pricePools` (a TWAP pool's venue is its `factory()`, a current-price-only pool's the PoolManager it names), and
+**refuses while any live route uses the venue**: the registry keeps pricing a pool on a withdrawn venue (a withdrawal
+stops new registrations only, R-QR-3), so a withdrawal under a live route would leave a route that can never be
+re-registered; re-point the route first (§6.5). `meta.name` `Portal 9 price venue withdraw <KEY> (runbook 6.7)`;
+`verify_batch.py` re-reads the live routes at `anchors` (which then needs `--rpc-url arc`) and at every signer's
+`verify`.
+
+**After execution, the record:** the runbook notes here the date, the Safe nonce and the transaction hash; the tooling
+keeps `0x7F83`'s stage `POST_DEPLOY` (the deploy-time fact; bundle 1 and the gate never send it) and the pins as
+measured.
 
 ## 7. Portal 1–8 treasury forwarding into the router (A4)
 

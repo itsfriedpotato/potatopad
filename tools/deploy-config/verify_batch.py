@@ -340,8 +340,10 @@ HOOK_FLAGS_MASK, HOOK_FLAGS = (1 << 14) - 1, 0x28EC  # script/HookSaltMiner.sol 
 REBUILT_SUFFIX = " (rebuilt, runbook 6.3)"
 # Run A12: a "price pools" bundle (price_pools.py): `Portal 9 price pools <QUOTE> (runbook 6.4)` admits the quote and
 # sets its pools (the WETH admission); `(runbook 6.5)` sets the pools of an admitted quote.
+# Run A18: a "price venue" bundle (venues.py): `Portal 9 price venue approve <KEY> (runbook 6.7)` approves a known
+# POST-DEPLOY venue (setPriceVenue(factory, kind, true)); `withdraw` withdraws a known venue no live route uses.
 NAME_RE = re.compile(r"^Portal 9 (configure \(10 step 4\)|standard baskets|canary (.+?) \(10 step 6\)"
-                     r"|price pools (.+?) \(runbook 6\.([45])\))"
+                     r"|price pools (.+?) \(runbook 6\.([45])\)|price venue (approve|withdraw) (\S+) \(runbook 6\.7\))"
                      + f"(?:{re.escape(REBUILT_SUFFIX)})?$")
 MAX_PRICE_POOLS = 3  # ArgusV6QuoteRegistry.MAX_PRICE_POOLS (R-QR-3: 1 to 3 pools)
 TWAP_VENUES = ("UNI_V3_TWAP", "AERO_LITE_TWAP")
@@ -409,6 +411,8 @@ def batch_kind(batch):
         return "baskets", None
     if m.group(1).startswith("price pools"):
         return ("pricepools-admit" if m.group(4) == "4" else "pricepools"), m.group(3)
+    if m.group(1).startswith("price venue"):  # run A18
+        return f"venue-{m.group(5)}", m.group(6)
     name = m.group(2)
     return ({"fund": "fund", "claims": "claims"}.get(name, "canary")), name
 
@@ -496,6 +500,21 @@ def pool_venue_problems(pools):
         why = arc_constants.pool_venue_problem(x.get("venue"), x.get("factory"))
         if why:
             p.append(f"pools[{i}]: {why}")
+    return p
+
+
+def venue_approval_problems(rpc, predicted, pools):
+    """Run A18, on chain (verify): every pool's factory is approved in the registry with the pool's kind
+    (`priceVenues(factory)` = (true, bytes32(kind))). A pool on a post-deploy venue (runbook 6.7) passes only once the
+    venue batch has executed; setPricePools would revert VenueNotApproved before it."""
+    qr = (predicted.get("line") or {}).get("QuoteRegistry")
+    p = []
+    for i, x in enumerate(pools):
+        r = eth_call(rpc, qr, selector("priceVenues(address)") + word(lo(x.get("factory"))).hex())
+        ok = len(r) == 64 and int.from_bytes(r[:32], "big") == 1 and "0x" + r[32:].hex() == b32(x.get("venue") or "")
+        if not ok:
+            p.append(f"pools[{i}]: the registry does not approve {x.get('factory')} as a {x.get('venue')} venue "
+                     "(priceVenues; a post-deploy venue needs its runbook 6.7 batch executed first)")
     return p
 
 
@@ -824,6 +843,24 @@ def check_arguments(batch, cfg, predicted, idx, rpc=None, live=None):
         same_calls(batch, expected_baskets(cfg, predicted, sigs), "baskets")
     elif kind in ("pricepools", "pricepools-admit"):  # run A12: offline, from the config the signer names
         same_calls(batch, expected_pricepools(cfg, predicted, sigs, name, kind == "pricepools-admit"), f"price pools {name}")
+        if rpc is not None:  # run A18: on chain, every pool's venue is approved with its kind
+            bad = venue_approval_problems(rpc, predicted, cfg["quotes"][name]["pricePools"])
+            if bad:
+                raise Refused(f"price pools {name}: " + "; ".join(bad))
+    elif kind in ("venue-approve", "venue-withdraw"):  # run A18: the known list; a withdrawal reads the live routes
+        import arc_constants  # noqa: E402
+        import venues  # noqa: E402
+        try:
+            v = arc_constants.known_venue_by_key(name)
+        except KeyError:
+            raise Refused(f"price venue {name!r} is not a known venue key (arc_constants KNOWN_VENUES)") from None
+        action = kind.split("-", 1)[1]
+        v = venues.check(cfg, predicted, v["factory"], action, rpc)  # approve: POST-DEPLOY only; withdraw: rpc, no route
+        same_calls(batch, [venues.expected_call(predicted, sigs, v, action)], f"price venue {action} {name}")
+        if action == venues.APPROVE and rpc is not None:  # the signer's verify: the venue's pins read live
+            _, bad = venues.evidence(rpc, v)
+            if bad:
+                raise Refused(f"price venue approve {name}: the venue on chain is not the pinned one: " + "; ".join(bad))
     elif kind == "canary" and name in _MANIFEST["skipped"] | _MANIFEST["dropped"]:
         raise Refused(f"canary {name} is {'skipped' if name in _MANIFEST['skipped'] else 'dropped'} in the canary manifest "
                       f"({os.path.basename(_MANIFEST['path'] or '')}): its batch is not to be signed (run A12)")
