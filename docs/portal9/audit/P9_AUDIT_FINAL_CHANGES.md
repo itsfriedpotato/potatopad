@@ -1269,6 +1269,14 @@ audit-final (run A17)": the §8 row.
 | AF-263 | **The run-A13 / A14 blocks still call `portal9-audit-2026-10-25` and `-10-26` "local, not pushed"** (item 3e): both are on `origin` (`git ls-remote --tags origin`, read 2026-10-27: `6f486d99` → `95c04a77`, `7c1533f2` → `cc6a2b41`, the local objects); dated notes in `POTATO_HANDOFF.md` and `PORTAL9_SCOPE_AND_HANDOFF.md` (§1 already said so, run A15) | hand-off documents | **DONE (item 3)** |
 | AF-264 | **EURC's TWAP-guard candidate at deploy** (found in item 3, report only): keeper run B14 (`f880b531`) picks a one-pool quote's guard venue from candidates on venues approved in `priceVenues`, at least `twapGuard.autoMinUsd` (default $30,000), agreeing with the primary. At A16b's head EURC's best candidate on an approved venue is its old Aero Lite pool at **$29,330** (under the default bar); its other v3 pools are dust, its v4 pools spot-only; the `0x7F83` pool is not on an approved venue. So on deploy day the keeper may report `p9:twap-guard-missing:EURC` ("no candidate above the bar") or fall back to a v4 pool, and the guard M's ruling relies on may be thin until run A18 | keeper config (`twapGuard`), AF-204 | **OPEN** (M: pin a venue in `twapGuard.venues`, lower `autoMinUsd` for EURC, or accept until run A18) |
 
+**Item 4, the rehearsals and the checks.**
+
+| ID | Item | Change | Where | Status |
+|---|---|---|---|---|
+| AF-265 | **The plain rehearsal, five quotes and seven canaries** (item 4): `tools/portal9-rehearsal --fresh all` on a fresh plain anvil 1.7.1 fork of Arc at 23,926,200 (25 CU/s) with a clean worktree of the keeper at its tip `1a29cae1` (run B14; Node 24.21.0), one attempt, 3 min 58 s: stage A 17 tx 38,232,544, stage B 9 tx 5,386,836 (unchanged); bundle 1 **27 calls, 1,937,890** gas (A15: 29, 2,338,555); bundle 2 2,877,581; `check` **230 / 0** (256 / 0); the manifest **7 canaries, 0 skipped**; the canaries at Safe tx nonces **3–9**, the fund at **10** (5 transfers, 278,680), 8 × 27 = 216 trader buys, converged 7/7 after 100 blocks, the keeper's driver 7 = 7 from the manifest, 30 passes, 0 refusals, **62 sends all proved** (A15: 71), the claims at **11** (741,957), the unpause at **12**, **`nonce()` 13**. The `.anvil` set regenerated and committed from it (bundles 1–2, the seven canary bundles and sidecars, the GBPA files removed, fund, claims, the manifest, both anchor sheets re-made with `verify_batch.py anchors` against the fork at nonces 0–1 and 3–11, the keeper report, the log section); the predicted file byte-identical; `test_runbook.py`'s EURC opening buy 44,412,854 | runbook §9 (A17) part 1; `docs/portal9/deploy/*.anvil.*` | **DONE (item 4)** |
+| AF-266 | **The same on Circle's Arc Foundry, no USDC stand-in** (item 4): `REHEARSAL_USDC=native` on an `arc-anvil` v0.8.0-2 fork at 23,926,200 (network `arc`, Zero6), the same keeper, one pass, 3 min 37 s: bundle 1 1,942,693, bundle 2 2,904,099, `check` 230 / 0, the manifest byte-identical to the plain run's, the canaries at 3–9 (the USDC canary through the real precompile), the fund at 10 (265,755), forge's four non-USDC canaries × 8 rounds (12 tx a round), `canary-trade-usdc`'s code: the `--simulate` dry run read all three USDC-moving canaries, then 24 buys every receipt status 1 (the Safe's nonce 11 read before every round), converged 7/7 after 200 blocks, the keeper 7 = 7, 62 sends all proved, the claims at 11, the unpause at 12, `nonce()` 13. Its fork-time files not committed (the log section is) | runbook §9 (A17) part 2 | **DONE (item 4)** |
+| AF-267 | **The checks** (item 4; §6 "Run A17's checks"): build, `make test`, `make ci`, `make test-fork`, every pytest suite, audit-index, mutate-check and pymutate, against run A15's; the first `make ci` and `make test-fork` of the chain found the last two pins of the old route set (`test_portal9_deploy.py`'s committed-manifest count 8; `ArgusV6DeployScripts.t.sol`'s checker case 6, which re-registers EURC's pool 0 through a rogue reader of the Aero Lite kind: EURC's pool 0 is the v3 pool now, so the v3 kind's reader), both fixed in this commit, and the full runs repeated green; `src/` unchanged, the 18 predicted addresses byte-identical | §6 | **DONE (item 4)** |
+
 ## 5. The builder defaults and the dev team's open items: decisions
 
 The I11 ruling: "The dev team decides the testnet question and each of the seven builder defaults, each with a written
@@ -1497,6 +1505,24 @@ the keeper checks in a clean worktree of `bbade053`, Node 24.21.0):
 | The site selector check (`recompute-selectors-c6.py` at `f7618e8d`, `OUT=` this build's `out/`) | **79 checked, 0 not matching** |
 | The rehearsals (runbook §9 (A15)) | **native USDC on Arc Foundry:** every step, the USDC canary and `canary-trade-usdc`'s 24 buys through the real precompile, the keeper 71 sends proved, `nonce()` 14; **plain anvil:** attempt 3 (15 CU/s) every step, (A14)'s figures, 71 proved, `nonce()` 14 (a stale keeper `.sqlite` from the native run stopped the crank once: removed) |
 | `git diff cc6a2b41 HEAD --` over the nine audited paths | **empty, all nine**; `git diff 3fe7f7b7 HEAD -- contracts-portal9/src` empty; the 18 predicted addresses byte-identical; `git ls-remote`: `portal9-audit-2026-10-25` and `-10-26` on `origin`, none moved |
+
+**Run A17's checks** (2026-10-27 UTC, session (am-13); the same Mac (16 GB); `ARC_RPC_URL` the official host (from
+`rpc.py`'s `OFFICIAL_ENDPOINTS`, exported), every RPC user serial; **audited paths changed** (`script/`, `tools/deploy-config`,
+`tools/portal9-broadcast`, `tools/portal9-eventscan`'s tests; §4.20), `src/` unchanged):
+
+| Check | Result (run A15's in brackets) |
+|---|---|
+| `forge build --force -D warnings` | 344 files, **ok** (no warnings), 1,486.5 s solc (1,489 s wall), max resident 9.70 GB (344, ok, 1,458.8 s, 10.09 GB) |
+| `make test` | 71 suites, **693 / 693**, 226 s (693 / 693, 265 s) |
+| `make ci` (`ARC_RPC_URL` set) | **passes**, 418 s (421 s): session-log (the frozen blob `90ece721`), build (no warnings), sizes unchanged (Portal 21,254, PartsFactory 22,930, LaunchMath 13,070), test 693 / 693 (276 s), reqs-strict, audit-index, pytests. The chain's first `make ci` stopped at pytests on `test_portal9_deploy.py`'s committed-manifest count (8, now 7): fixed, and this is the re-run |
+| `make test-fork` | **28 suites, 204 / 204**, 52 s (204 / 204, 47 s). The chain's first pass: 202 / 204 (`test_deployScripts_checkerRefusesEachNewCheck`, the old route's Aero Lite kind, fixed; `test_deployScripts_launchEveryQuoteAndBasket` on the host's `-32603`); the suite alone 9 / 9, then the full re-run above |
+| `make pytests` | deploy-config **368** (367: + `test_gbpa_is_not_at_deploy_with_its_reason`), eventscan 64, crank replay 6, check-reqs 18, mutate 12: all pass |
+| `tools/check-reqs --strict` | PASS, 119 / 119; amended since v2.29: 32 / 32 (unchanged) |
+| `make audit-index` | 0 misses: 879 rows at item 3's commit; **880** with §38's row (the records commit) |
+| `make mutate-check` / `pymutate --check` | 40 lists, 461 mutants / 12 lists, 272 mutants: all valid (unchanged) |
+| The rehearsals (runbook §9 (A17)) | **plain anvil** and **native USDC on Arc Foundry**, each every step in one attempt: 7 canaries at Safe tx nonces 3–9, the fund 10, the claims 11, the unpause 12, `nonce()` 13; the keeper `1a29cae1` 62 sends proved in each |
+| Not run this time | the keeper's `npm test` and the site selector check (A15 ran them: nothing in either repo changed in this run); the fork suites on `arc-forge` |
+| `git diff 3fe7f7b7 HEAD -- contracts-portal9/src` | **empty**; the 18 predicted addresses byte-identical |
 
 ---
 

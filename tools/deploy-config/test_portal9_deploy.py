@@ -975,6 +975,6 @@ class CanaryManifest(Exits):
             json.load(open(os.path.join(pd.DEPLOY, c["file"]))) for c in man["canaries"]]), [])
         anvil = json.load(open(os.path.join(pd.DEPLOY, "portal9-deploy-config.anvil.json")))
         self.assertEqual(pd.load_manifest(os.path.join(pd.DEPLOY, "portal9-canary-manifest.anvil.json"),
-                                          dict(anvil, addresses=dict(anvil["addresses"], safe=pred["safe"])))["counts"]["canaries"], 8)
+                                          dict(anvil, addresses=dict(anvil["addresses"], safe=pred["safe"])))["counts"]["canaries"], 7)  # run A17 (8 in run A13)
         self.refused(pd.load_manifest, os.path.join(pd.DEPLOY, "portal9-canary-manifest.anvil.json"), anvil,
                      want="is for Safe")  # the placeholder Safe is not the manifest's

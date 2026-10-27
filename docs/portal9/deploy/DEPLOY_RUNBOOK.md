@@ -300,7 +300,7 @@ This rule overrides §4 and §5.3 of the deploy-scripts report where they differ
 | 4 | M | `tools/portal9-deploy safe-creation --rpc-url arc`, then stage A simulate, then broadcast (both via `tools/portal9-broadcast stage-a [--simulate]`, §3.0; ~~**17 transactions, 38,214,353 gas in the V5 rehearsal** (§9 (V5); 16 and 36,372,511 before the vault)~~ **Corrected 2026-10-21 (run A7):** **17 transactions, 38,232,544 gas** in the final rehearsals (§9 (A6), (A6b))) | — | 0 | prints `Safe creation verified`; each of the 17 `line.*` addresses in the predicted file has code (`cast code`) |
 | 5 | M | `tools/portal9-deploy prewire --rpc-url arc` (audit round 2 R2-T-3, read-only; `portal9-broadcast stage-b` runs it again itself; re-audit RA-T-11: `--safe-nonce N`, default 0, is the Safe's expected `nonce()` as for `check`; stage B itself still expects 0, IA-F3b, so a rejection executed before stage B stops the deploy there: re-plan with M), then stage B simulate, then broadcast (`tools/portal9-broadcast stage-b [--simulate]`, §3.0; 9 transactions, ~~**5,382,528 gas in the V5 rehearsal** (5,593,728 before)~~ **Corrected 2026-10-21 (run A7):** **5,386,836 gas** in the final rehearsals (§9 (A6), (A6b)); ends with `portal.wire`) | — | 0 | prewire prints `Portal9 pre-wire check passed`; the Portal has code at `portal.address`; no quote admitted, so no launch can start |
 | 6 | Safe | **Bundle 1** `portal9-safe-bundle-configure.json` (~~31 calls since Tooling D1 I2: 7 `admitQuote` + 6 `setPricePools`~~ ~~**29 calls since run A12: 6 `admitQuote` + 5 `setPricePools` (EURC's with two pools); no WETH call**~~ **27 calls
-since run A17: 5 `admitQuote` + 4 `setPricePools`; no WETH or GBPA call**; `pause()` first), checked against its `.md`; its `setPriceReadGasCap` call must be **≥ 150,000** ("Price-read gas cap" below). ~~**Gas: 2,524,016** executed for the 31 calls (run A6's rehearsal, Safe nonce 1, `portal9-rehearsal-log.anvil.txt`; added 2026-10-21, run A8; R17's 2,008,555 was for 27; run A12's rehearsal measures the 29, §9 (A12))~~ ~~**Gas: 2,338,555** executed for the 29 calls (§9 (A12), (A13); run A14, 2026-10-26; 2,524,016 was nine-canary history: run A6's 31 calls; R17's 2,008,555 was for 27)~~ **Gas: A17GAS_B1** executed for the 27 calls (§9 (A17)) | 0 | 1 | `launchesPaused()` = `true`; `priceReadGasCap()` ≥ 150,000; `admitted(WETH)` = `false`; **`admitted(GBPA)` = `false` (run A17)** |
+since run A17: 5 `admitQuote` + 4 `setPricePools`; no WETH or GBPA call**; `pause()` first), checked against its `.md`; its `setPriceReadGasCap` call must be **≥ 150,000** ("Price-read gas cap" below). ~~**Gas: 2,524,016** executed for the 31 calls (run A6's rehearsal, Safe nonce 1, `portal9-rehearsal-log.anvil.txt`; added 2026-10-21, run A8; R17's 2,008,555 was for 27; run A12's rehearsal measures the 29, §9 (A12))~~ ~~**Gas: 2,338,555** executed for the 29 calls (§9 (A12), (A13); run A14, 2026-10-26; 2,524,016 was nine-canary history: run A6's 31 calls; R17's 2,008,555 was for 27)~~ **Gas: 1,937,890** executed for the 27 calls (§9 (A17), plain; 1,942,693 on Arc Foundry) | 0 | 1 | `launchesPaused()` = `true`; `priceReadGasCap()` ≥ 150,000; `admitted(WETH)` = `false`; **`admitted(GBPA)` = `false` (run A17)** |
 | 7 | treasury | Fund the Safe with bundle 2's amounts (`portal9-safe-bundle-baskets.md`; **Corrected 2026-10-21 (run A7):** the file step 3 generated from the re-measured config, whose basket unit amounts the re-measure sets) | — | 1 | Safe balances ≥ the approve amounts |
 | 8 | Safe | **Bundle 2** `portal9-safe-bundle-baskets.json` (6 calls) | 1 | 2 | the Safe's constituent balances are back (each test transfer returns) |
 | 9 | Safe | `IdentityClaims.setSignerSet(<line.identitySigners.signers>, 2)` (Safe UI contract interaction) | 2 | 3 | `cast call <IdentityClaims> "signers()(address[])"` = the config's 3 |
@@ -1361,7 +1361,68 @@ no quote is admitted) until 12.11; abandoning means "do not continue", not "undo
 | A canary misbehaves after it executed | paused; the canary launch exists | Do not unpause. Canary launches are internal (the Safe is creator); they stay on chain |
 | After 12.11 | open | The pauser or the Safe calls `LineControl.pause()`: stops **new launches only**; existing launches keep trading (§7, I-13). There is no other rollback |
 
-## 9. Dry-run evidence (2026-10-06, local anvil fork; (A15) first below: the native-USDC path on Circle's Arc Foundry, run A15, 2026-10-26; (g) added below; the V5 line rehearsed 2026-10-12, below; audit round 2's gates rehearsed 2026-10-13; R2-C-2's reserve 204,000 rehearsed 2026-10-13; the final keeper rehearsed 2026-10-14, first below)
+## 9. Dry-run evidence (2026-10-06, local anvil fork; (A17) first below: five quotes and seven canaries rehearsed both ways, run A17, 2026-10-27; (A15) next: the native-USDC path on Circle's Arc Foundry, run A15, 2026-10-26; (g) added below; the V5 line rehearsed 2026-10-12, below; audit round 2's gates rehearsed 2026-10-13; R2-C-2's reserve 204,000 rehearsed 2026-10-13; the final keeper rehearsed 2026-10-14, first below)
+
+### (A17) Five quotes, seven canaries, EURC on its v3 pool: the `.anvil` set regenerated, rehearsed on plain anvil and on Circle's Arc Foundry (2026-10-27 UTC, run A17, session (am-13))
+
+**Two rehearsals, both end to end in one attempt each, both with the keeper at its tip `1a29cae1` (run B14) in a clean
+temporary worktree** (`git worktree add --detach`, `npm ci`, Node 24.21.0, removed after). `ARC_RPC_URL` the official
+host (from `rpc.py`'s `OFFICIAL_ENDPOINTS`, exported, never typed) on each anvil's own argv, `--compute-units-per-second
+25`, the two runs one after the other (never both nodes on the host at once). The configs are run A17's (GBPA not
+admitted, EURC on the Uniswap v3 fee-500 pool alone, re-measured at the pin), so the bundles changed and **the `.anvil`
+set is regenerated and committed from the plain run** as in (A12): bundles 1–2, the **seven** canary bundles and
+sidecars (the GBPA files removed), the fund and claims bundles, the canary manifest, both anchor sheets (regenerated with
+`verify_batch.py anchors` against the plain fork after its run, with the rehearsal Safe and its two owners in a temp copy
+of the config: bundles 1–2 at nonces 0–1, the seven canaries, the fund and the claims at nonces 3–11, every argument
+re-derived or bounded, AF-16's live values printed), the keeper report and this log's two sections. **The predicted file
+is byte-identical** (`src/` unchanged since `3fe7f7b7`). The run's keeper `.sqlite` and Safe-state files were moved out
+of the repo after each run ((A15)'s found item), and the anvil config's run-time fields (the created Safe, the signer
+set) restored.
+
+**1. Plain anvil 1.7.1, the USDC stand-in** (`127.0.0.1:8574`, `--accounts 0 --auto-impersonate --chain-id 5042
+--retries 20 --fork-retry-backoff 2000 --compute-units-per-second 25 --hardfork prague`), 14:46–14:50 UTC, 3 min 58 s.
+
+| Step | (A17) | (A15) plain |
+|---|---|---|
+| stage A / pre-wire / stage B | 17 tx 38,232,544 / 36 / 0 / 9 tx 5,386,836 | the same |
+| bundle 1 (nonce 0) | **27 calls**, **1,937,890** gas (5 `admitQuote`, 4 `setPricePools`; EURC's one pool) | 29 calls, 2,338,555 |
+| bundle 2 / signers (nonces 1, 2) | 2,877,581 (bUSDC-EURC's units 444,129) / 238,241 | 2,966,218 / 238,241 |
+| `check` | `Portal9 check passed`, **230 / 0** (GBPA's admitted checks and EURC's second pool gone; one "NOT admitted" check for GBPA) | 256 / 0 |
+| 12.2 | the manifest: **7 canaries (5 quotes + 2 baskets), 0 skipped**; `nonce()` after the canaries 10, the fund 11, the claims 12, the unpause 13 | 8; 11 / 12 / 13 / 14 |
+| 12.3 | seven canary Safe transactions at nonces **3–9**: USDC 11,211,643; EURC **11,747,686** (one price pool read); cirBTC 11,357,912; XAUM 11,215,316; ARGUS 11,277,635; bUSDC-EURC **11,442,251**; bUSDC-ARGUS 11,453,512; `launchesPaused` true before and after each, every `allowance(Safe, Portal)` 0; `PORTAL9_CANARY_DEVLOCK EURC … 1` | eight at 3–10 (EURC 11,836,191; GBPA 11,271,919; bUSDC-EURC 11,530,780) |
+| 12.4 | the fund at nonce **10**, **278,680** gas: **five** transfers (USDC, EURC, cirBTC, XAUM, ARGUS), each received exactly | nonce 11, 327,237, six |
+| 12.5 | `CanaryPortal9Trade` × 8 rounds, **27 transactions a round** (216 in all), every receipt status 1 | 30 a round, 240 |
+| REHEARSAL-ONLY: the audit's two attacks | `lockCount` 3, `lockCountOf(Safe)` 2, `PORTAL9_CANARY_OTHER_LOCKS EURC 1` | the same |
+| 12.6 | `PORTAL9_CANARY_CONVERGED 7/7` after 100 mined blocks (block 23,926,615) | 8/8 (23,926,643) |
+| 12.7 | the keeper's driver at **`1a29cae1`**: `expectedLaunchesFrom` `manifest`, **7 expected = 7 discovered**; 30 passes, 0 refusals, **62 sends, all proved** (`crankBuy` 7, `crankLiquidity` 7, `pushTreasury` 7, `claimDividendsFor` 8, `claimCreatorLeg` 7, `redeem` 7, `distribute` 7, `withdraw` 12) | `bbade053`: 8 = 8, 71 sends |
+| 12.8–12.9 | the claims at nonce **11**, 741,957 gas (7 `claimCreator`); dry runs 7 / 7 | nonce 12, 844,020; 8 / 8 |
+| 12.11 | the unpause at nonce **12** (60,544 gas); `launchesPaused` false; **`nonce()` 13** | nonce 13; `nonce()` 14 |
+
+**2. `REHEARSAL_USDC=native` on Circle's Arc Foundry**, no stand-in (`arc-anvil` v0.8.0-2 from `~/.arc-foundry/v0.8.0-2/bin`,
+never on PATH; `127.0.0.1:8573`, the same flags without `--hardfork`; `web3_clientVersion` `anvil/v1.7.1`,
+`anvil_nodeInfo.network` **`arc`**, hardfork Zero6), 14:55–14:59 UTC, 3 min 37 s, every step in one pass ((A15) needed
+one fix on the way, the temp manifest's place; none now).
+
+| Step | (A17) native | (A15) native |
+|---|---|---|
+| stage A / pre-wire / stage B | 17 tx 38,232,544 / 36 / 0 / 9 tx 5,386,836 | the same |
+| bundle 1, 2, signers | nonces 0, 1, 2: **1,942,693** (27 calls), **2,904,099**, 238,241 | 2,343,358 (29), 2,992,608, 238,241 |
+| `check` | **230 / 0** | 256 / 0 |
+| 12.2 | the manifest: 7 canaries, 0 skipped; **byte-identical to the plain run's** (as are bundles 1–2 and the claims bundle) | 8, byte-identical |
+| 12.3 | nonces **3–9**: USDC 11,201,096 (the launch, seed and opening-buy transfers through the real precompile); EURC 11,747,686; cirBTC 11,368,260; XAUM 11,264,452; ARGUS 11,276,782; bUSDC-EURC 11,427,525; bUSDC-ARGUS 11,438,739; `PORTAL9_CANARY_DEVLOCK EURC … 1` | 3–10 (EURC 11,836,191; bUSDC-EURC 11,516,054) |
+| 12.4 | the fund at nonce **10**, **265,755** gas: five transfers (USDC 840,020,900 raw through the precompile) | nonce 11, 314,312, six |
+| 12.5 (a) | forge's `CanaryPortal9Trade` × 8 rounds buys the **four** canaries whose buy moves no USDC (ARGUS, EURC, XAUM, cirBTC; the temp manifest lists the three USDC-moving ones as dropped for these rounds only): **12 transactions a round** (1,746,756; 1,548,375; then ~1,256,000 gas) | five, 15 a round |
+| 12.5 (b) | `tools/portal9-broadcast canary-trade-usdc`'s code (`run_usdc_buys`) from the unlocked stand-in trader: `usdc_canaries`, `require_fresh` and `require_safe_nonce` (**11**, before every round) live; **the `--simulate` dry run read all three** (USDC, bUSDC-EURC, bUSDC-ARGUS: the live price, the $50 buy, each basket's mint as an overridden `eth_call`, each approval's estimate, the fill and the minimum out; nothing sent), then **24 buys, every receipt status 1** (the production-only CLI gates named as not run, as (A15)) | the same three, Safe nonce 12 |
+| 12.6 | `PORTAL9_CANARY_CONVERGED 7/7` after 200 mined blocks (block 23,926,722) | 8/8 (23,926,760) |
+| 12.7 | the keeper's driver at `1a29cae1`: 7 = 7 (manifest), 30 passes, 0 refusals, **62 sends, all proved** (the USDC launch's cranks and pushes native) | 8 = 8, 71 |
+| 12.8–12.9 | the claims at nonce **11**, 737,359 gas (the Safe's USDC 1,169,638,599 before and after: the keeper's `claimCreatorLeg` paid first); dry runs 7 / 7 | nonce 12 |
+| 12.11 | the unpause at nonce **12** (60,544 gas); **`nonce()` 13** | 13; 14 |
+
+**What is committed from these runs.** The plain run's `.anvil` set (listed above) and this log's two sections (`# R18
+rehearsal log (2026-10-27T14:46Z) … USDC mode standin`, `… (2026-10-27T14:55Z) … USDC mode native`). The native run's
+fork-time files (the seven canary batches and the fund batch with their sidecars: the same calls, targets and selectors,
+the launch deadlines and the price-dependent words differ; its keeper report) are not committed; its manifest and the
+configure, baskets and claims batches equalled the plain run's byte for byte.
 
 ### (A15) The native-USDC canary path on Circle's Arc Foundry, no stand-in; the standard rehearsal with keeper B13 (2026-10-26 UTC, run A15, session (am-12))
 

@@ -10398,3 +10398,1269 @@ unpause	launchesPaused = true
 {"hash": "0x216ced09cf83cadc5ee9086cec4d64615792727da3ec0b14f6bb378a82b1f697", "gasUsed": 60544, "nonce": 14, "approvals": ["0xfa1f0ca2785ab5e769618494aacbe47b818008fdf5b1a83d201e3154fd19c105", "0x063ad5b5fd314df78710131f2dbd109c5378bf08aaf774e82cb2920fea460e54"]}
 unpause	launchesPaused = false
 unpause  Safe nonce = 14
+
+# R18 rehearsal log (2026-10-27T14:46Z); node "anvil/v1.7.1", chain 5042, block 23926200; USDC mode standin (anvil_nodeInfo.network plain, hardfork Prague)
+# step	tx	gas	status	command
+usdc	anvil_setCode 0xC6AD664ac6679F4Ce74e10E91449C93Ec1ae3cA6 <ArcUsdcAnvilStandIn runtime, 1633 bytes> (REHEARSAL-ONLY; the proxy 0x3600000000000000000000000000000000000000 is kept)
+usdc	check: balanceOf(holder) = 56762796208 [5.676e10] (native/1e12 = 56762796208)
+gas	tx 0x0011e5131dc712ebb3d748c01e6df4352619f0471a4361730e0d35887a7fb9c6	gas 21000	status 0x1	cast send 0x1818000000000000000000000000000000001818 --value 5ether --from 0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc
+gas	tx 0x3590f7794329d720757b830c3a116ebd86be554f4e2302e2a794573f9d7af0bb	gas 21000	status 0x1	cast send 0xDe91000000000000000000000000000000000DE9 --value 10ether --from 0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc
+gas	tx 0x04b3e0887c7a473431a5dc81f8de09c8f14a9d20c9de254a733afc9bba1db0d8	gas 21000	status 0x1	cast send 0xC4EA700000000000000000000000000000C4EA70 --value 5ether --from 0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc
+gas	tx 0x11a62839e9450dc597acfc49d078478bb6fb2e8e876a64437162d3b5456652be	gas 30360	status 0x1	cast send 0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266 --value 20ether --from 0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc
+gas	tx 0x55c27fb9a93542027298bb626ad84ed50e666ee6be6a19e7cd195367f99ba337	gas 21000	status 0x1	cast send 0x00000000000000000000000000000000000A11CE --value 5ether --from 0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc
+gas	tx 0xbe67806e31f7f1c8ac43b238103540db91db318711ddd639e092602916a164e9	gas 21000	status 0x1	cast send 0x00000000000000000000000000000000000b0b01 --value 5ether --from 0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc
+gas\tlocal anvil_setBalance keeper 0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266 = 1000000000000000000000 wei (REHEARSAL-ONLY)
+{"safe": "0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5", "creationTx": "0x73a66869788e3a1924ebe64f8c0b4f22dcca39de85777369d453ccc37e8eaa19", "gasUsed": 259568}
+gas	tx 0x6b7e5edc2283ccfce58ff3af902f071af871352e01ce16ed1062b88161201592	gas 27329	status 0x1	cast send 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5 --value 5ether --from 0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc
+predict	tools/portal9-deploy predict  (PORTAL9_CONFIG=docs/portal9/deploy/portal9-deploy-config.anvil.json)
+    
+      # contract             address
+      1 AeroLiteTwapReader   0x4636314f9C77F83dFf96422e7bc9F4241cc051E3
+      2 BasketFactory        0x32b66790067eF2062ac51b9cDE77d171b71360a5
+      3 CreatorRegistry      0x1166D8aD2e7E9D3540562737dBcF4E0B1e0b88cf
+      4 FeeRouter            0xeBaadD8683b529A17aceD837D9bda9E62055007e
+      5 HookFactory          0x200af1095882957F2BADD4B1260FEd13E61E8408
+      6 IdentityClaims       0x742BB3E000581556C57052d44044782b2EAEc8FC
+      7 LaneExecutor         0xE74ecc2a41EF2DC9f3153e2e9Dbde0a8A9b088ec
+      8 LaunchMath           0x50B1E69522704f0cec1b0Bf3f41D0e9a9DF1E916
+      9 LineControl          0xcB04593C61CA23660CE7ee770F1211f1Ee9EDC8C
+     10 PartsFactory         0x909F736206466656d009698491FD2d4CB5f19492
+     11 QuoteRegistry        0x543cF4cd5FB10c1e1B4037Dd971844a84054226b
+     12 TakeoverDesk         0xEa22A4Ac5052f4Ca9e7F3807ea0f10875eC78C4A
+     13 TokenFactory         0xC7158E7Ce3C6DC28F1d1A383ff8a5390952fCbC0
+     14 UniV3TwapReader      0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f
+     15 UniV4SpotReader      0x820904BFc33130cDc332909f369104530eB77199
+     16 VestingVault         0x7fE811677013Efa292B5213533AcF8fE3B2Ff78b
+     17 Zap                  0xD37D1f235B3950c383f9C4E2414Cd67b0712a836
+     18 Portal               0xedB5e89801B764cC39ae75DF1F356d67Dc6A3574
+bundle	tools/portal9-deploy bundle
+    wrote docs/portal9/deploy/portal9-safe-bundle-configure.anvil.json (11,762 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-configure.anvil.md (6,091 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-baskets.anvil.json (3,888 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-baskets.anvil.md (2,138 bytes)
+    canary bundles: not written (they read the deployed, configured line: pass --rpc-url after bundle 2 and the checker)
+stageA	forge script script/DeployPortal9Line.s.sol:DeployPortal9Line --rpc-url http://127.0.0.1:8574 --unlocked --sender 0xDe91000000000000000000000000000000000DE9 --broadcast 
+    l: struct Portal9Line Portal9Line({ lineControl: 0xcB04593C61CA23660CE7ee770F1211f1Ee9EDC8C, quoteRegistry: 0x543cF4cd5FB10c1e1B4037Dd971844a84054226b, feeRouter: 0xeBaadD8683b529A17aceD837D9bda9E62055007e, vestingVault: 0x7fE811677013Efa292B5213533AcF8fE3B2Ff78b, laneExecutor: 0xE74ecc2a41EF2DC9f3153e2e9Dbde0a8A9b088ec, identityClaims: 0x742BB3E000581556C57052d44044782b2EAEc8FC, creatorRegistry: 0x1166D8aD2e7E9D3540562737dBcF4E0B1e0b88cf, takeoverDesk: 0xEa22A4Ac5052f4Ca9e7F3807ea0f10875eC78C4A, tokenFactory: 0xC7158E7Ce3C6DC28F1d1A383ff8a5390952fCbC0, partsFactory: 0x909F736206466656d009698491FD2d4CB5f19492, hookFactory: 0x200af1095882957F2BADD4B1260FEd13E61E8408, v3Reader: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f, aeroReader: 0x4636314f9C77F83dFf96422e7bc9F4241cc051E3, v4Reader: 0x820904BFc33130cDc332909f369104530eB77199, basketFactory: 0x32b66790067eF2062ac51b9cDE77d171b71360a5, zap: 0xD37D1f235B3950c383f9C4E2414Cd67b0712a836, launchMath: 0x50B1E69522704f0cec1b0Bf3f41D0e9a9DF1E916 })
+      stage A: deploying the line as 0xDe91000000000000000000000000000000000DE9
+        1. LineControl 0xcB04593C61CA23660CE7ee770F1211f1Ee9EDC8C 1781674
+        2. QuoteRegistry 0x543cF4cd5FB10c1e1B4037Dd971844a84054226b 9114309
+        3. FeeRouter 0xeBaadD8683b529A17aceD837D9bda9E62055007e 3665706
+        4. VestingVault 0x7fE811677013Efa292B5213533AcF8fE3B2Ff78b 3684643
+        5. LaneExecutor 0xE74ecc2a41EF2DC9f3153e2e9Dbde0a8A9b088ec 11787266
+        6. IdentityClaims 0x742BB3E000581556C57052d44044782b2EAEc8FC 8503223
+        7. CreatorRegistry 0x1166D8aD2e7E9D3540562737dBcF4E0B1e0b88cf 8253867
+        8. TakeoverDesk 0xEa22A4Ac5052f4Ca9e7F3807ea0f10875eC78C4A 6830452
+        9. TokenFactory 0xC7158E7Ce3C6DC28F1d1A383ff8a5390952fCbC0 7822640
+        10. PartsFactory 0x909F736206466656d009698491FD2d4CB5f19492 15146657
+        11. HookFactory 0x200af1095882957F2BADD4B1260FEd13E61E8408 12075478
+        12. UniV3TwapReader 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f 2637883
+        13. AeroLiteTwapReader 0x4636314f9C77F83dFf96422e7bc9F4241cc051E3 2635267
+        14. UniV4SpotReader 0x820904BFc33130cDc332909f369104530eB77199 1365403
+        15. BasketFactory 0x32b66790067eF2062ac51b9cDE77d171b71360a5 6144964
+        16. Zap 0xD37D1f235B3950c383f9C4E2414Cd67b0712a836 5315898
+        17. LaunchMath 0x50B1E69522704f0cec1b0Bf3f41D0e9a9DF1E916 8609442
+      stage A gas (execution, simulated): 115374772
+stageA	tx 0x11043f873a1655d4ad7cefbe8ce424ac003f4147469289f62ce6374c99021d58	gas 592365	status 0x1	to 0xcb04593c61ca23660ce7ee770f1211f1ee9edc8c	CREATE2 ArgusV6LineControl
+stageA	tx 0xff609f8a611599fbbf1c61168d0dddfb00090ae898a2d737f4409db9c8f14c37	gas 3036577	status 0x1	to 0x543cf4cd5fb10c1e1b4037dd971844a84054226b	CREATE2 ArgusV6QuoteRegistry
+stageA	tx 0x67dd9e36fea33330b112113445b4cf613e5a337f155f6295a2d739ab85cc9d65	gas 1215982	status 0x1	to 0xebaadd8683b529a17aced837d9bda9e62055007e	CREATE2 ArgusV6FeeRouter
+stageA	tx 0x09bd7bdbf0a7e9fc4e6dca528e6f31dd24fd9be400a46de9dfa7175b068bb94c	gas 1238709	status 0x1	to 0x7fe811677013efa292b5213533acf8fe3b2ff78b	CREATE2 ArgusV6VestingVault
+stageA	tx 0xce06d3c22b2842ac136c9cb79add63976699eaa6bb6059a530f3ab9680329050	gas 3852227	status 0x1	to 0xe74ecc2a41ef2dc9f3153e2e9dbde0a8a9b088ec	CREATE2 ArgusV6LaneExecutor
+stageA	tx 0xf9bc522294b198385cc9769019f01f5212aa1066de7648bdf866b0b20ce2fd1b	gas 2740679	status 0x1	to 0x742bb3e000581556c57052d44044782b2eaec8fc	CREATE2 ArgusV6IdentityClaims
+stageA	tx 0xe0e98e48bfe8133aa17a39cd6c265519ccd69542749f2741621770cd31d83381	gas 2676085	status 0x1	to 0x1166d8ad2e7e9d3540562737dbcf4e0b1e0b88cf	CREATE2 ArgusV6CreatorRegistry
+stageA	tx 0xdb84df9afc3842691a5e064fafd8cc2de462923eb657b70523ce721c3d4957e5	gas 2259243	status 0x1	to 0xea22a4ac5052f4ca9e7f3807ea0f10875ec78c4a	CREATE2 ArgusV6TakeoverDesk
+stageA	tx 0xe37c22470aef572370c7ba87537c1c45cbc7b7f6c4a43c7210238eaa20f0efcc	gas 2611451	status 0x1	to 0xc7158e7ce3c6dc28f1d1a383ff8a5390952fcbc0	CREATE2 ArgusV6TokenFactory
+stageA	tx 0x1fbb8e635a4488f783644a1b34bfe025af0b0f9a8932e6f682b61e4b995f3973	gas 5020448	status 0x1	to 0x909f736206466656d009698491fd2d4cb5f19492	CREATE2 ArgusV6PartsFactory
+stageA	tx 0x5bf446460a157ed146fcdee727232cad7c7196855248d2317b06d3a0c678ecd4	gas 4010193	status 0x1	to 0x200af1095882957f2badd4b1260fed13e61e8408	CREATE2 ArgusV6HookFactory
+stageA	tx 0xe8ce11679360dbf904cb818b4513923545ec75f53ccbae5ddc0a126ac1d9fc46	gas 902253	status 0x1	to 0xad3e6e63ccafe4aff89fad5ea76ea4e26f4e8c6f	CREATE2 ArgusV6UniV3TwapReader
+stageA	tx 0x28db126573581b35ad7818de66f6d4a086d464c3f059810059e8e6867b8148f2	gas 901377	status 0x1	to 0x4636314f9c77f83dff96422e7bc9f4241cc051e3	CREATE2 ArgusV6AeroLiteTwapReader
+stageA	tx 0xf4dcc5dcb3a7d49db0fe2dc0d1056f5b5dbc98c2ee706e84011831653e59f0d2	gas 479907	status 0x1	to 0x820904bfc33130cdc332909f369104530eb77199	CREATE2 ArgusV6UniV4SpotReader
+stageA	tx 0x9a62fe343776357d53264f0720a683a0d73a3349a83054e909245b3f50f0655e	gas 2044911	status 0x1	to 0x32b66790067ef2062ac51b9cde77d171b71360a5	CREATE2 ArgusV6BasketFactory
+stageA	tx 0x058424889d343bc28bfc16aea9077f83cfa15ea8d12e5b32f45fa07e63491280	gas 1766482	status 0x1	to 0xd37d1f235b3950c383f9c4e2414cd67b0712a836	CREATE2 ArgusV6Zap
+stageA	tx 0xcc7f73cae489e6d9dce018ae9c23ceb5b97596aa4e3f2e3f3e0f00bee64b9c33	gas 2883655	status 0x1	to 0x50b1e69522704f0cec1b0bf3f41d0e9a9df1e916	CREATE2 ArgusV6LaunchMath
+stageA	TOTAL 17 transactions	gas 38232544
+stageB	tools/portal9-deploy prewire --rpc-url http://127.0.0.1:8574
+    portal9-deploy: portal9-predicted-addresses.anvil.json equals the recomputed predictions
+    checks: 36 mismatches: 0
+    Portal9 pre-wire check passed (plain build: the predicted line and the vault, before stage B)
+stageB	forge script script/DeployPortal9Portal.s.sol:DeployPortal9Portal --rpc-url http://127.0.0.1:8574 --unlocked --sender 0xDe91000000000000000000000000000000000DE9 --broadcast --libraries src/libraries/ArgusV6LaunchMath.sol:ArgusV6LaunchMath:0x50B1E69522704f0cec1b0Bf3f41D0e9a9DF1E916 --out out/linked --cache-path cache/linked
+      stage B: deploying the Portal and wiring as 0xDe91000000000000000000000000000000000DE9
+        18. Portal 0xedB5e89801B764cC39ae75DF1F356d67Dc6A3574 14168990
+        one-shot setters + portal.wire: R-POR-11 cross-check passed. No quote is admitted yet, so no launch
+        can start; LineControl is paused since its constructor (Delta D1), the Safe bundle re-pauses first (idempotent)
+        and nothing unpauses (10 step 4)
+      stage B gas (execution, simulated): 15348638
+stageB	tx 0x213f3a3f2c9c0027df50aea982ef9374dad76804941bd6fab43c3c305d2f0618	gas 4659152	status 0x1	to 0xedb5e89801b764cc39ae75df1f356d67dc6a3574	CREATE2 ArgusV6Portal
+stageB	tx 0xa42d406753fa5b87f39fb6e45984c20897a565620ca765b78ddabb0cd2b79bba	gas 45137	status 0x1	to 0xe74ecc2a41ef2dc9f3153e2e9dbde0a8a9b088ec	setPortal(address)
+stageB	tx 0xbcccf7ce8f33b587b9ee872f0168eb6ffd7575ed7c1486a594b7cac327ac4cfd	gas 68313	status 0x1	to 0x742bb3e000581556c57052d44044782b2eaec8fc	wire(address,address)
+stageB	tx 0x4a39f0cee36dce61a42b92bab1a6d44700fafb3bb6b552223eabb53e375a0e34	gas 90842	status 0x1	to 0x1166d8ad2e7e9d3540562737dbcf4e0b1e0b88cf	wire(address,address,address)
+stageB	tx 0x9ed61ca18eabb6b3170f858f51de6968ac55f18333ab1336f203dbde1a946450	gas 45737	status 0x1	to 0xea22a4ac5052f4ca9e7f3807ea0f10875ec78c4a	wire(address)
+stageB	tx 0x6870d01643032ebcc3c7e8e09952dae2e0c8fd344ffed3e97d4a53e9924855ed	gas 44969	status 0x1	to 0xc7158e7ce3c6dc28f1d1a383ff8a5390952fcbc0	setPortal(address)
+stageB	tx 0x0324a1a2d53828303ab77cffac37dc6c6c95379218d2676e7d6a39658c320d67	gas 45058	status 0x1	to 0x909f736206466656d009698491fd2d4cb5f19492	setPortal(address)
+stageB	tx 0x5ab2f5db4037cd92d83ebd191e6fb5945c96278eb3aac28f01a19f3d5b67c167	gas 44969	status 0x1	to 0x200af1095882957f2badd4b1260fed13e61e8408	setPortal(address)
+stageB	tx 0x8a5d12556af49fe939a575f2e9eaf7a1b8ff61cc6eebdc6ada6b968bf689b591	gas 342659	status 0x1	to 0xedb5e89801b764cc39ae75df1f356d67dc6a3574	wire((address,address,address,address,address,address,address,address,address,address))
+stageB	TOTAL 9 transactions	gas 5386836
+{"hash": "0xb84c4399fbd2b21ef0af8ead208e14938077e66f7ce2687796d5b7e275291e69", "gasUsed": 1937890, "nonce": 1, "approvals": ["0x53011f8ebd9a0d35acfa225229c95640b5400ae7eb3d37e4fedc14fcf8f707dc", "0x1c2fd1431e73be75aff0e637875367392ab0143a12144621c0f7753f98a2a84a"]}
+bundle1  Safe nonce = 1
+fundSafe	tx 0xc0dd2f0e8782d4662f8a0693006edb08961eda306690d779f9351c9b2d93a19f	gas 81379	status 0x1	cast send 0x3600000000000000000000000000000000000000 transfer(address,uint256) 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5 1000000 --from 0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc
+fundSafe	tx 0xcad59933aefa7bd732e9af3ec53d0ea50389795350cef9bc28867e6fa37514ba	gas 62159	status 0x1	cast send 0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1 transfer(address,uint256) 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5 444217 --from 0x7b79fd67c7bbc938340f0769bf8a64ab9b43e1d5
+fundSafe	tx 0xed49dc4e4b01bbfacc42328544c331442616f022633a155f98a9becad22469b4	gas 67770	status 0x1	cast send 0xeCe5cA8bf9220718E5727754026757512212cb3c transfer(address,uint256) 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5 40000000000000000000 --from 0x79c2e3c38893924643b383489c96303988532e3c
+fundSafe	Safe balances: USDC 6000000 [6e6] EURC 444217 [4.442e5] ARGUS 40000000000000000000 [4e19]
+{"hash": "0x71583d9dabea6231c84b993d362858936eb90ead6da508c080654a59d0809617", "gasUsed": 2877581, "nonce": 2, "approvals": ["0x62f794a53bc701d2db4d306a2c5ed54d8b496ac6e147238843253e1f41ecc5d4", "0x7e139d7aa897623609fbef73ce9647f3aafc08798987f538938e94394338a904"]}
+bundle2  Safe nonce = 2
+{"hash": "0xa20e2e5153ba20078d29d388de007fcb47658f5f4c92833f760150dd978aed50", "gasUsed": 238241, "nonce": 3, "approvals": ["0x2d90e99627c18bfa26b07c2a93df7c909b43b456effb6573be00c871fa8a56cf", "0x37c8ac8910077b1d96414d6aeb512e030625d3ca39f9755b8e31394e2299997d"]}
+signers  Safe nonce = 3
+check	forge script script/CheckPortal9.s.sol:CheckPortal9 --rpc-url http://127.0.0.1:8574
+      checks: 230 mismatches: 0
+      Portal9 check passed (plain build: the line, the config, the Safe)
+fundCanary	tx 0x92cb91efa1f211403588d6e509d8cc28a24a0a4f8a3cd07e164c3397c2c0ff88	gas 47191	status 0x1	cast send 0x3600000000000000000000000000000000000000 transfer(address,uint256) 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5 2002000000 --from 0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc
+fundCanary	tx 0x8e04ec56d0b888cc178608bc62b728deb95e3ab8a6ce010c4ddf9742b36f4a46	gas 45071	status 0x1	cast send 0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1 transfer(address,uint256) 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5 2002000000 --from 0x7b79fd67c7bbc938340f0769bf8a64ab9b43e1d5
+fundCanary	tx 0x29926e6d987d039d8fb9ddc700ce32ce53ce004068f8a2d562238df5892048ea	gas 62159	status 0x1	cast send 0x171A4217b86A807A64eB94757Db6849fb4bDbAA0 transfer(address,uint256) 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5 2010000 --from 0x04c43c42b7a39604e40859b6f5de46c25cb2b49c
+fundCanary	local anvil_setBalance holder 0xa854ec2b611e79c5de3e1e96733a5489c1d11444 = 1000000000000000000 wei for gas (REHEARSAL-ONLY)
+fundCanary	tx 0x7961f8faf68c282b180c8516b3d71de3ab1a0655e04f848630f569a423284a14	gas 58882	status 0x1	cast send 0x178b01f61CBeA1D2a5581Fe1621Be607835EC349 transfer(address,uint256) 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5 501000000000000000 --from 0xa854ec2b611e79c5de3e1e96733a5489c1d11444
+fundCanary	tx 0x7470d1d66593f9e83a56d77173932fac73251350c6b3841fb5f5bfd41033cf08	gas 50682	status 0x1	cast send 0xeCe5cA8bf9220718E5727754026757512212cb3c transfer(address,uint256) 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5 150100000000000000000000 --from 0x79c2e3c38893924643b383489c96303988532e3c
+canaryBundle	launchesPaused = true
+canaryBundle	tools/portal9-deploy bundle --rpc-url http://127.0.0.1:8574 --safe-nonce 3
+    wrote docs/portal9/deploy/portal9-safe-bundle-configure.anvil.json (11,762 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-configure.anvil.md (6,091 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-baskets.anvil.json (3,888 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-baskets.anvil.md (2,138 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-canary-USDC.anvil.json (4,179 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-canary-USDC.anvil.md (1,930 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-canary-EURC.anvil.json (4,304 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-canary-EURC.anvil.md (2,379 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-canary-cirBTC.anvil.json (4,183 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-canary-cirBTC.anvil.md (1,940 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-canary-XAUM.anvil.json (4,179 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-canary-XAUM.anvil.md (1,946 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-canary-ARGUS.anvil.json (4,181 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-canary-ARGUS.anvil.md (1,964 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-canary-bUSDC-EURC.anvil.json (4,929 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-canary-bUSDC-EURC.anvil.md (2,580 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-canary-bUSDC-ARGUS.anvil.json (4,931 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-canary-bUSDC-ARGUS.anvil.md (2,606 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-canary-fund.anvil.json (2,185 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-canary-fund.anvil.md (2,727 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-canary-claims.anvil.json (1,609 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-canary-claims.anvil.md (1,930 bytes)
+    wrote docs/portal9/deploy/portal9-canary-manifest.anvil.json (4,686 bytes)
+    canary manifest: 7 canaries (5 quotes + 2 baskets), 0 skipped, 0 dropped; built at block 23926251, Safe nonce() 3 at the build; chain 5042, Safe 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5
+      Safe tx nonce   3 -> nonce()   4  USDC         portal9-safe-bundle-canary-USDC.anvil.json
+      Safe tx nonce   4 -> nonce()   5  EURC         portal9-safe-bundle-canary-EURC.anvil.json
+      Safe tx nonce   5 -> nonce()   6  cirBTC       portal9-safe-bundle-canary-cirBTC.anvil.json
+      Safe tx nonce   6 -> nonce()   7  XAUM         portal9-safe-bundle-canary-XAUM.anvil.json
+      Safe tx nonce   7 -> nonce()   8  ARGUS        portal9-safe-bundle-canary-ARGUS.anvil.json
+      Safe tx nonce   8 -> nonce()   9  bUSDC-EURC   portal9-safe-bundle-canary-bUSDC-EURC.anvil.json
+      Safe tx nonce   9 -> nonce()  10  bUSDC-ARGUS  portal9-safe-bundle-canary-bUSDC-ARGUS.anvil.json
+      Safe tx nonce  10 -> nonce()  11  canary fund   portal9-safe-bundle-canary-fund.anvil.json
+      Safe tx nonce  11 -> nonce()  12  claims        portal9-safe-bundle-canary-claims.anvil.json
+      Safe tx nonce  12 -> nonce()  13  LineControl.unpause()
+      12.2 bundle --safe-nonce: 3
+      12.3 canary Safe tx nonces: [3, 4, 5, 6, 7, 8, 9]
+      12.3 nonce() after the last canary: 10
+      12.4 fund Safe tx nonce: 10
+      12.5 canary-trade --safe-nonce (nonce() after the fund): 11
+      12.6 PORTAL9_SAFE_NONCE: 11
+      12.6 PORTAL9_CANARY_CONVERGED: 7/7
+      12.7 keeper launches cranked: 7
+      12.8 claims Safe tx nonce: 11
+      12.10 etherscan-launch tokens: 7
+      12.11 check --safe-nonce (nonce() after the claims): 12
+      12.11 unpause Safe tx nonce: 12
+      12.11 nonce() after the unpause: 13
+      final eventscan Launched expected: 7
+canaryBundle	manifest docs/portal9/deploy/portal9-canary-manifest.anvil.json: 7 canaries (5 quotes + 2 baskets), 0 skipped; nonce() after the canaries 10, after the fund 11, after the claims 12, after the unpause 13
+canary-USDC	launchesPaused = true
+canary-USDC	eth_call Portal.launch(<this batch's params>) from the trader 0xC4EA700000000000000000000000000000C4EA70: reverted LaunchesPaused (0x07b3e48e)
+{"hash": "0xcf1e304b4f530aec40f42da62f49c77663f51a3e204e8888a5639443707f733a", "gasUsed": 11211643, "nonce": 4, "approvals": ["0xadc3bdd7d2e9d3b6f6db396c880a6a3e6ae967ca23d99f0bd3ba953ae3b1a2e4", "0x26ab3f9247f622fa0113dcb8031558ea6dd28afe0f78adf70d14850476e2f9a4"]}
+canary-USDC	launchesPaused = true
+canary-USDC	allowance(Safe, Portal) on 0x3600000000000000000000000000000000000000 = 0 (batch of 5 calls)
+canary-EURC	launchesPaused = true
+canary-EURC	eth_call Portal.launch(<this batch's params>) from the trader 0xC4EA700000000000000000000000000000C4EA70: reverted LaunchesPaused (0x07b3e48e)
+{"hash": "0x9c61eada2ccc00f798723836e31eaa81f899f84c3fb3962349d2e91da20d9533", "gasUsed": 11747686, "nonce": 5, "approvals": ["0x9086ed39ebc286c2526a8fcd4662ddf3f1b230361b92d00017c83b154b359b6d", "0xf01ceaf6349385b4b56d8c6ffff2642a4f65abc00e00ff0469467a6336ae9349"]}
+canary-EURC	launchesPaused = true
+canary-EURC	allowance(Safe, Portal) on 0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1 = 0 (batch of 5 calls)
+canary-cirBTC	launchesPaused = true
+canary-cirBTC	eth_call Portal.launch(<this batch's params>) from the trader 0xC4EA700000000000000000000000000000C4EA70: reverted LaunchesPaused (0x07b3e48e)
+{"hash": "0xc06e33263093210a540cab0caf47d76e89ac9a980f8cd06805c3912eb9a1a924", "gasUsed": 11357912, "nonce": 6, "approvals": ["0xcda752b27dcecedc8639c9f678c5d9ed3c11a5e4f7ddb9b278058c0aa9119e12", "0xa3badbbe678e6a29e3ecc020692c6da72fa2c4056c0bede2eaef244df0a2aeb0"]}
+canary-cirBTC	launchesPaused = true
+canary-cirBTC	allowance(Safe, Portal) on 0x171A4217b86A807A64eB94757Db6849fb4bDbAA0 = 0 (batch of 5 calls)
+canary-XAUM	launchesPaused = true
+canary-XAUM	eth_call Portal.launch(<this batch's params>) from the trader 0xC4EA700000000000000000000000000000C4EA70: reverted LaunchesPaused (0x07b3e48e)
+{"hash": "0x9f262df0ba1ed099326739057cac2489fea158d46af7e535ae6bc5bcc6f876cc", "gasUsed": 11215316, "nonce": 7, "approvals": ["0xeb67fa3644e0c0d324063c772cbf882e6c9563a142b17e21738fa4e5e9524f20", "0xb51ad491b8a33c87bef7ec273bfe0c29111778b76051e6cd34e83bf333c0c388"]}
+canary-XAUM	launchesPaused = true
+canary-XAUM	allowance(Safe, Portal) on 0x178b01f61CBeA1D2a5581Fe1621Be607835EC349 = 0 (batch of 5 calls)
+canary-ARGUS	launchesPaused = true
+canary-ARGUS	eth_call Portal.launch(<this batch's params>) from the trader 0xC4EA700000000000000000000000000000C4EA70: reverted LaunchesPaused (0x07b3e48e)
+{"hash": "0xc16e7092f7b5cb94c6282695e2d3beb7e7e463553255bebe86491bc30663b923", "gasUsed": 11277635, "nonce": 8, "approvals": ["0x25d7a19656afcee03ca68baafda9505b9bab5634b457fefd02365b84962a083d", "0xc382066292100d4d99f29cedae7fcc0cbb35ffedf7a86ef41c9a7e71b2f3e0e0"]}
+canary-ARGUS	launchesPaused = true
+canary-ARGUS	allowance(Safe, Portal) on 0xeCe5cA8bf9220718E5727754026757512212cb3c = 0 (batch of 5 calls)
+canary-bUSDC-EURC	launchesPaused = true
+canary-bUSDC-EURC	eth_call Portal.launch(<this batch's params>) from the trader 0xC4EA700000000000000000000000000000C4EA70: reverted LaunchesPaused (0x07b3e48e)
+{"hash": "0x97867e2604495078d03623710839b1913490b26c84461b81248aec4324ddd910", "gasUsed": 11442251, "nonce": 9, "approvals": ["0xa745892d99f840d19636711b9f9f040b1e7c4eaa3b9cb993c8f554f3ac7573c6", "0xd6416ae7a839ad88bde269dd2cf9c08a771f15a7afedab7da36f1d473d52e5de"]}
+canary-bUSDC-EURC	launchesPaused = true
+canary-bUSDC-EURC	allowance(Safe, Portal) on 0x8C15bb08a06983dB413745CB215D80FF4E5Ede31 = 0 (batch of 8 calls)
+canary-bUSDC-EURC	allowance(Safe, basket) on constituent 0x3600000000000000000000000000000000000000 = 0
+canary-bUSDC-EURC	allowance(Safe, basket) on constituent 0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1 = 0
+canary-bUSDC-ARGUS	launchesPaused = true
+canary-bUSDC-ARGUS	eth_call Portal.launch(<this batch's params>) from the trader 0xC4EA700000000000000000000000000000C4EA70: reverted LaunchesPaused (0x07b3e48e)
+{"hash": "0x909a2f9b6ed08f3c02cec03b51002b2d63c1859d91bb98c36d9280ba120fe9e7", "gasUsed": 11453512, "nonce": 10, "approvals": ["0xe19124d94bd59b30ae6db877a7fa60950a52f7ba223fa1f8efbc95245ee8725e", "0xe3580527811bea693701096c8de3d888369560a8062777d017319081a25a9958"]}
+canary-bUSDC-ARGUS	launchesPaused = true
+canary-bUSDC-ARGUS	allowance(Safe, Portal) on 0x5cF7a6722E50f5546f439e00693C3F3Bf89Ce62d = 0 (batch of 8 calls)
+canary-bUSDC-ARGUS	allowance(Safe, basket) on constituent 0x3600000000000000000000000000000000000000 = 0
+canary-bUSDC-ARGUS	allowance(Safe, basket) on constituent 0xeCe5cA8bf9220718E5727754026757512212cb3c = 0
+canary	PORTAL9_CANARY_TOKEN USDC 0x703591fE3E70e8C84888Bd916781137cb9D0AC11 0xA9BF19e95cD5a03ab4E7D8aa0b7f4F7e357395c5 0xA9BF19e95cD5a03ab4E7D8aa0b7f4F7e357395c5
+canary	PORTAL9_CANARY_TOKEN EURC 0xc89428a03329BD84E93Ab93260312cB434deBc52 0xA9BF19e95cD5a03ab4E7D8aa0b7f4F7e357395c5 0xA9BF19e95cD5a03ab4E7D8aa0b7f4F7e357395c5
+canary	PORTAL9_CANARY_TOKEN cirBTC 0x2F1Cc6d346067cfb952Ef0bAf9be3BeD409895F4 0xA9BF19e95cD5a03ab4E7D8aa0b7f4F7e357395c5 0xA9BF19e95cD5a03ab4E7D8aa0b7f4F7e357395c5
+canary	PORTAL9_CANARY_TOKEN XAUM 0xd1E41B50B08E0d5baeE33d92E44E93aA2e2BDf52 0xA9BF19e95cD5a03ab4E7D8aa0b7f4F7e357395c5 0xA9BF19e95cD5a03ab4E7D8aa0b7f4F7e357395c5
+canary	PORTAL9_CANARY_TOKEN ARGUS 0xB531c17Fa17D0bE76B04f4cFe7fF7E35c4d2afd4 0xA9BF19e95cD5a03ab4E7D8aa0b7f4F7e357395c5 0xA9BF19e95cD5a03ab4E7D8aa0b7f4F7e357395c5
+canary	PORTAL9_CANARY_TOKEN bUSDC-EURC 0xB87300505e7d560279Db4f4E2aD68b090c6B1c79 0xA9BF19e95cD5a03ab4E7D8aa0b7f4F7e357395c5 0xA9BF19e95cD5a03ab4E7D8aa0b7f4F7e357395c5
+canary	PORTAL9_CANARY_TOKEN bUSDC-ARGUS 0x4B41909b6aA0D1939B3ad5DEcFE58A1fEC0A3CD4 0xA9BF19e95cD5a03ab4E7D8aa0b7f4F7e357395c5 0xA9BF19e95cD5a03ab4E7D8aa0b7f4F7e357395c5
+canary	PORTAL9_CANARY_DEVLOCK EURC 0xc89428a03329BD84E93Ab93260312cB434deBc52 1 9415344592543257737964249 0 1791054299
+canary  Safe nonce = 10
+fundTrader	launchesPaused = true
+fundTrader	before: trader 0xC4EA700000000000000000000000000000C4EA70 balance of 0x3600000000000000000000000000000000000000 = 5000000
+fundTrader	before: trader 0xC4EA700000000000000000000000000000C4EA70 balance of 0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1 = 0
+fundTrader	before: trader 0xC4EA700000000000000000000000000000C4EA70 balance of 0x171A4217b86A807A64eB94757Db6849fb4bDbAA0 = 0
+fundTrader	before: trader 0xC4EA700000000000000000000000000000C4EA70 balance of 0x178b01f61CBeA1D2a5581Fe1621Be607835EC349 = 0
+fundTrader	before: trader 0xC4EA700000000000000000000000000000C4EA70 balance of 0xeCe5cA8bf9220718E5727754026757512212cb3c = 0
+{"hash": "0x62d928da1d2addd266fa4ccbe00519628441ab5d87ff4732663c18c3a7b64d8b", "gasUsed": 278680, "nonce": 11, "approvals": ["0x53c289e386d2568ef9dff4ce521d5a59d40eabb8cff27e7a9f870865cf4cfe61", "0xcb2f31745c7e312926c6a4c7faf61ad05b91e9781818e890ec04378bf4bbe532"]}
+fundTrader	after: trader 0xC4EA700000000000000000000000000000C4EA70 balance of 0x3600000000000000000000000000000000000000 = 845031400
+fundTrader	after: trader 0xC4EA700000000000000000000000000000C4EA70 balance of 0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1 = 559602062
+fundTrader	after: trader 0xC4EA700000000000000000000000000000C4EA70 balance of 0x171A4217b86A807A64eB94757Db6849fb4bDbAA0 = 498750
+fundTrader	after: trader 0xC4EA700000000000000000000000000000C4EA70 balance of 0x178b01f61CBeA1D2a5581Fe1621Be607835EC349 = 101415280865116664
+fundTrader	after: trader 0xC4EA700000000000000000000000000000C4EA70 balance of 0xeCe5cA8bf9220718E5727754026757512212cb3c = 39197201995963214477107
+fundTrader	0x3600000000000000000000000000000000000000: trader received 840031400 (= the batch's amount)
+fundTrader	0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1: trader received 559602062 (= the batch's amount)
+fundTrader	0x171A4217b86A807A64eB94757Db6849fb4bDbAA0: trader received 498750 (= the batch's amount)
+fundTrader	0x178b01f61CBeA1D2a5581Fe1621Be607835EC349: trader received 101415280865116664 (= the batch's amount)
+fundTrader	0xeCe5cA8bf9220718E5727754026757512212cb3c: trader received 39197201995963214477107 (= the batch's amount)
+fundTrader	launchesPaused = true
+fundTrader  Safe nonce = 11
+trade	launchesPaused = true
+trade1	forge script script/CanaryPortal9.s.sol:CanaryPortal9Trade --rpc-url http://127.0.0.1:8574 --unlocked --sender 0xC4EA700000000000000000000000000000C4EA70 --broadcast 
+        bought on USDC, quote raw / min out: 50000000 18614966808794696029154222
+        bought on EURC, quote raw / min out: 44412854 17953258430147750064478101
+        bought on cirBTC, quote raw / min out: 59372 18682535100212240596477052
+        bought on XAUM, quote raw / min out: 12072040517985900 18671669398651040399997109
+        bought on ARGUS, quote raw / min out: 3111355696209170773661 18677165742390976549147583
+        bought on bUSDC-EURC, quote raw / min out: 49999974056329637288 18476706184051460784849220
+        bought on bUSDC-ARGUS, quote raw / min out: 50009999499900013435 18480341743890529247828047
+trade1	tx 0xfc610dc9e2f67beb1731edf55f01433b9edd6a0f01cf6c4f11d4065aeedf77e0	gas 53073	status 0x1	to 0x3600000000000000000000000000000000000000	approve(address,uint256)
+trade1	tx 0x9223df98d1a251048bea26dc144fb849c6bd280d0b4584bbbe567b790d00df02	gas 47374	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade1	tx 0x49c0b42b3fa75022208ad1f9df64e593fb0d6e00e0a64ee4133bc30da645f084	gas 349247	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade1	tx 0xa446d11f86fc06fdc7b175a91d029edd91b13f577be5b04d16c2abf08cc27df0	gas 55389	status 0x1	to 0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1	approve(address,uint256)
+trade1	tx 0xb88ad2b703978d6d0c9b2caa8b3b277df2a79fe01fd9db335aebd18198dc065c	gas 47602	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade1	tx 0xa3633da6172e6bb4837731522f61500113eae30f51870137c15da64c116dad25	gas 294285	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade1	tx 0xba79c72543e1cc7d0756ab29d63125c33c887a66a689575c18790a2af05b4d89	gas 55365	status 0x1	to 0x171a4217b86a807a64eb94757db6849fb4bdbaa0	approve(address,uint256)
+trade1	tx 0x665f7613e5be91f76a21fd17e1ab1b75268dfb77d7e3a8a298d3cc855fac667d	gas 47578	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade1	tx 0x5f76d0ddc2ac2f6345a4ef6e7d6c88a1ddb235341cbe17e7f4722073aa37312f	gas 350735	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade1	tx 0x937288268272ecbbf6e5b8d0ab54bc9f987037240317d35ffb303bbbd73105bc	gas 51321	status 0x1	to 0x178b01f61cbea1d2a5581fe1621be607835ec349	approve(address,uint256)
+trade1	tx 0xd35dcb02d87d574ccc0622cacb2091cbecaf216c9c06ce4899dff4da9f274d3e	gas 47638	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade1	tx 0xbe8f0707876f1219561b829c516594cb95f8a404a5a4ffa9383619bd8f74d070	gas 347162	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade1	tx 0xe5b86e3a0e5af5f7fbf0cbf864ca37756af828494c05a68bc867f6ef4d3dec9f	gas 49061	status 0x1	to 0xece5ca8bf9220718e5727754026757512212cb3c	approve(address,uint256)
+trade1	tx 0x25728da566fdd20d1dac32782235fea0e33f4687f6367c99bca00a1adad40643	gas 47662	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade1	tx 0x60ff48858b104d76673c7eb002981d4443974562fb5f8bbf3ca6e981006a3a40	gas 352958	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade1	tx 0xa5a399de0db6fa5cec38ce9977d1229f1289d095124896a661201829a1d025f8	gas 53133	status 0x1	to 0x3600000000000000000000000000000000000000	approve(address,uint256)
+trade1	tx 0xad0ee0ead54258768d8473a4f1301bfcfacbe4d05ac17a18d6d3740e150cc5cd	gas 55449	status 0x1	to 0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1	approve(address,uint256)
+trade1	tx 0x6a442a358b9637a6d8dad58a5fdedce94598d43156838f1700c9d7a691c5d2c6	gas 114146	status 0x1	to 0x8c15bb08a06983db413745cb215d80ff4e5ede31	mint(uint256,address)
+trade1	tx 0x2e9cc3494e2c82ce615a3a87ca210a87de0694d2a79a484aba75f037749e98e8	gas 45933	status 0x1	to 0x8c15bb08a06983db413745cb215d80ff4e5ede31	approve(address,uint256)
+trade1	tx 0x847ad7738b7cf6905d354f353408c71ace9db6f7f0df4685a545ef8c4d043a65	gas 47662	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade1	tx 0x54d95bf8405314475a5d7a5a6ce09836b1647b312d74ef8250e7560f181931f5	gas 330371	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade1	tx 0x53d770590282eadc6f936c07fbd5942478a1c659db12337b5daf6e61081797ac	gas 53121	status 0x1	to 0x3600000000000000000000000000000000000000	approve(address,uint256)
+trade1	tx 0x49a17dc30ceab7921ef880a77aa6897daa72dedb54e2a9be1eb5f18272e35c93	gas 49109	status 0x1	to 0xece5ca8bf9220718e5727754026757512212cb3c	approve(address,uint256)
+trade1	tx 0xf64f1b0254ac2b0507803db1f22939b473310cef80bd40eebebdb1f30b11b87f	gas 119055	status 0x1	to 0x5cf7a6722e50f5546f439e00693c3f3bf89ce62d	mint(uint256,address)
+trade1	tx 0xf7ae4e308e1809248e6273b9e30e5c7ddddad8a639ecc824794a9611bacfd677	gas 45921	status 0x1	to 0x5cf7a6722e50f5546f439e00693c3f3bf89ce62d	approve(address,uint256)
+trade1	tx 0x4331953bacf85842ab43879cfa3dd830a2d2dfc5dd6abb4dc7c29ac75ccb3c89	gas 47638	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade1	tx 0x3b790518075b87238dcc8bfeac4c5cecb1dacdb4f43ef11ca8d6e094d38aa18e	gas 331025	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade1	TOTAL 27 transactions	gas 3489013
+trade2	forge script script/CanaryPortal9.s.sol:CanaryPortal9Trade --rpc-url http://127.0.0.1:8574 --unlocked --sender 0xC4EA700000000000000000000000000000C4EA70 --broadcast 
+        bought on USDC, quote raw / min out: 50000000 17927849634064204526895867
+        bought on EURC, quote raw / min out: 44412854 17301651796772155207863795
+        bought on cirBTC, quote raw / min out: 59372 17990467024071498347176284
+        bought on XAUM, quote raw / min out: 12072040517985900 17980398681071790115305088
+        bought on ARGUS, quote raw / min out: 3111666831778791780951 17987257000245284295214342
+        bought on bUSDC-EURC, quote raw / min out: 49999974056329637288 17799665289625274558110039
+        bought on bUSDC-ARGUS, quote raw / min out: 50012499374781282607 17803910449748813201936053
+trade2	tx 0x825882f1e1b4f812a9c58858662be7ee8f6048636081ce94a3f2ca0884b4910a	gas 53073	status 0x1	to 0x3600000000000000000000000000000000000000	approve(address,uint256)
+trade2	tx 0xcd10350710dfb27179a6e152c8e1a387f65be3b3a1bb815863ebc36748828677	gas 30274	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade2	tx 0x3530af019b969116fb1c7020022add5fc3116a2790ed9d9dfa8c5dfd8e6dad92	gas 316460	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade2	tx 0x69e00c44cb50f4d2e99eb498036976bf5cd79eb3f546acc5b2ba04bcd91f6dff	gas 55389	status 0x1	to 0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1	approve(address,uint256)
+trade2	tx 0x3259472c817e865f5038ea8193e2150b5a516fdc5a06fa915c443bebe04f8e78	gas 30502	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade2	tx 0x0e5b7340370dba9cc79da1da1adb899d290cdb2a34eb84272e7d428984859452	gas 265680	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade2	tx 0x42fc2ce4844f749f30de514c944a44a04a9015e78463c53d6fcff409d08ddd50	gas 55365	status 0x1	to 0x171a4217b86a807a64eb94757db6849fb4bdbaa0	approve(address,uint256)
+trade2	tx 0x2181ed7bdf8beaa7faef89896f7ac5f62db2dbfb1bde56e9619cb3e982ace1df	gas 30478	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade2	tx 0x07e141b239f6ceb16b80ed7ffbbc4efd60694df44d0f0ded9bafbfe5e68a6cd8	gas 316904	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade2	tx 0x2c994fdd80ebe5ba16e39a8b53f2316b0f84e03c9fa3a3268aa81cef79eb6525	gas 51321	status 0x1	to 0x178b01f61cbea1d2a5581fe1621be607835ec349	approve(address,uint256)
+trade2	tx 0x56ee139e23039bd9c97f4b697246362ee4b5a9ef8d1972d4146e2ffbb3910da0	gas 30538	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade2	tx 0xc919808fe05223e8abb59565f63ef44a57e3c7b23a179d81e3bf1cfd2643594b	gas 313363	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade2	tx 0xb42b1ddaded075bae92e03fb4f5b13988308651b9747adcf4d38e3d1b212ed34	gas 49061	status 0x1	to 0xece5ca8bf9220718e5727754026757512212cb3c	approve(address,uint256)
+trade2	tx 0x68ac82b3798921265284c8cf21b5b8ca96e184ad7f0a7aa2fcc8d1c9b5e43801	gas 30562	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade2	tx 0x005ccb94158a7de73acc3cc610756b4bc80dd1ab96a9620c044e438de975215b	gas 319212	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade2	tx 0x42daff871497e9ae86018093f884de45e3060ba2cbd28cf415419d815039be85	gas 53133	status 0x1	to 0x3600000000000000000000000000000000000000	approve(address,uint256)
+trade2	tx 0xe669622630df54de3f7a72b07ab2f592be5e2e23eea1e08e99962855c00716de	gas 55449	status 0x1	to 0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1	approve(address,uint256)
+trade2	tx 0xfd9b1710ad3b8230572f69285e8a21dc61d85ccb508ec7f1b8006864b1560f85	gas 114146	status 0x1	to 0x8c15bb08a06983db413745cb215d80ff4e5ede31	mint(uint256,address)
+trade2	tx 0x6b603c3246807950f976d2f0daf1ef72e2110e2fa4d12ab071945fa3bdb4efff	gas 45933	status 0x1	to 0x8c15bb08a06983db413745cb215d80ff4e5ede31	approve(address,uint256)
+trade2	tx 0x0e273ede8eb3c1c99578912ab1619a6c7e33a4d068dd242a8375a08121542db3	gas 30562	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade2	tx 0x877a65ae9eb2db845b277313917eed2b04c25ea05d16e54d1752e0528ea5b368	gas 297485	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade2	tx 0x16ca082654cf49b4ae7d957a7f8c0f0062c01c34cae9ed00da4626c0d4ce6347	gas 53121	status 0x1	to 0x3600000000000000000000000000000000000000	approve(address,uint256)
+trade2	tx 0xd64af4cfc7ac0b7e4dc3c6deee577a8976b977b2fc3c8d2a7609336e3e2d56e7	gas 49109	status 0x1	to 0xece5ca8bf9220718e5727754026757512212cb3c	approve(address,uint256)
+trade2	tx 0x3adb7476c6615eb4ed4d55809b49cf12a1c652aa04a3ae1ad7c72bc9c2567b29	gas 119067	status 0x1	to 0x5cf7a6722e50f5546f439e00693c3f3bf89ce62d	mint(uint256,address)
+trade2	tx 0x28960d95e5a1c77a86fe2dceadda3ec2ebd17cbaf30f0b866bb71cd5b119b720	gas 45933	status 0x1	to 0x5cf7a6722e50f5546f439e00693c3f3bf89ce62d	approve(address,uint256)
+trade2	tx 0x55bbc30888310e21e04b829a24cbca7388ad213cccb6688d5f91152bdcc1e588	gas 30550	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade2	tx 0x5935ac1242a4fd39516b8f6cfb3488fe7d57d603acf45acbeb8ea7be8d298e1b	gas 297203	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade2	TOTAL 27 transactions	gas 3139873
+trade3	forge script script/CanaryPortal9.s.sol:CanaryPortal9Trade --rpc-url http://127.0.0.1:8574 --unlocked --sender 0xC4EA700000000000000000000000000000C4EA70 --broadcast 
+        bought on USDC, quote raw / min out: 50000000 17278087422492285706567355
+        bought on EURC, quote raw / min out: 44412854 16684887586700856728888567
+        bought on cirBTC, quote raw / min out: 59372 17336154668174289004338331
+        bought on XAUM, quote raw / min out: 12072040517985900 17326819046251959283683893
+        bought on ARGUS, quote raw / min out: 3111666831778791780951 17333179576474660899893185
+        bought on bUSDC-EURC, quote raw / min out: 49999974056329637288 17159168018752662502937383
+        bought on bUSDC-ARGUS, quote raw / min out: 50012499374781282607 17163108023914127313841004
+trade3	tx 0x98134c7a5a90c766698024c5fd17faeb4d02ac11f25a7ff9c2263a20fa7f5644	gas 53073	status 0x1	to 0x3600000000000000000000000000000000000000	approve(address,uint256)
+trade3	tx 0x5da98f2cc86e61622610ab5311cd3f67aa10de74c8034f95d5f7614fcdc2dab7	gas 30274	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade3	tx 0x3a0c3c168f073161f30f8610e9c1f35198deff0859a12b739d5e1cb81d615fa9	gas 230868	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade3	tx 0xa3c60c3a539c44bd6d3d9867625babbd2e75aa0dbc1054ae8659cbe3c064b4a5	gas 55389	status 0x1	to 0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1	approve(address,uint256)
+trade3	tx 0x3a41e5b7160960e878cd3b24091d733de583c6fb0eee8c320c388c69acb2021d	gas 30502	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade3	tx 0xc39bc29da060876493c09f99f97268c21a78cf908e88a4e185d263ffef0c4785	gas 231544	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade3	tx 0xf84fbaad5bdf0b3937ea7b024b2ee72154b94ef7d9fe5acf6be453c33ef2d873	gas 55365	status 0x1	to 0x171a4217b86a807a64eb94757db6849fb4bdbaa0	approve(address,uint256)
+trade3	tx 0xbf880dd0840f8a0b30e9d604a8837aba31415a75892ab1673bed3d13b4181df2	gas 30478	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade3	tx 0xc583e399146daacafc6745066600964ed2ce21a64caf5e6923291e2a116b3dd0	gas 230484	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade3	tx 0x9f7d09fbb4f17ad9d6f9bdc60931d3a0c2cd7ce1aacd4c57b0bcc7c0d4247866	gas 51321	status 0x1	to 0x178b01f61cbea1d2a5581fe1621be607835ec349	approve(address,uint256)
+trade3	tx 0x3579e7e6053a2f496ceb9c981a4653ccc6448cf00159134f3d2a4d10c6b384c3	gas 30538	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade3	tx 0x5b96029aa307e86168c26df3f24cb82fbafc5bfc6b0d0029468d1dd53407a1e7	gas 227767	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade3	tx 0xf3bb7944c5d4ae0c58715428ecd0bc6d77d2418e39ce1c9aba0d23ae35c9953e	gas 49061	status 0x1	to 0xece5ca8bf9220718e5727754026757512212cb3c	approve(address,uint256)
+trade3	tx 0x8e235bc66aba3a60fc39f7a95868c73a0480c40eeaab36dfc18bd3396f548abf	gas 30562	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade3	tx 0x9161f502dc1dec388a4efc268cf61cca7720605ac5da32800facba2ee5c2a194	gas 233712	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade3	tx 0x2a052a1414a1e31a85e42e5074b6887e29985f77e26ec318fc7e0e4bcbeb96ef	gas 53133	status 0x1	to 0x3600000000000000000000000000000000000000	approve(address,uint256)
+trade3	tx 0x28a83d7dbc7f85a7d41adb27f6e3710b856b4230cb68f0dfc8d2a7b522fe2712	gas 55449	status 0x1	to 0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1	approve(address,uint256)
+trade3	tx 0xe4cca3daa32b8e18d6d0f9d966244e1536139ed276be5fa270726bdc82a388b5	gas 114146	status 0x1	to 0x8c15bb08a06983db413745cb215d80ff4e5ede31	mint(uint256,address)
+trade3	tx 0xa1a2d5ae97924ad8c6f30211a3d4e59558e89c3fcaab3631729bdd190fd483b3	gas 45933	status 0x1	to 0x8c15bb08a06983db413745cb215d80ff4e5ede31	approve(address,uint256)
+trade3	tx 0x436d29506855bf24f1518128ab8d98e9b6ec17492e8d69122ed204284a870042	gas 30562	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade3	tx 0xe577336196e59edf2516a454c280d461a42965a5e9e7fe4d9b11beb86f53e230	gas 212017	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade3	tx 0xbb6ffe7d450d00fcd1122cdecc833132494a00e8a9f35398dcac5cf38096804a	gas 53121	status 0x1	to 0x3600000000000000000000000000000000000000	approve(address,uint256)
+trade3	tx 0x313df85efb280d1c18a1945ada89719e8605cbeb7beba72daa63cf75c50c2f74	gas 49109	status 0x1	to 0xece5ca8bf9220718e5727754026757512212cb3c	approve(address,uint256)
+trade3	tx 0xdcc318696edb09377916045f844fe202ea298b07771dd4b64a0dd6352013bf3c	gas 119067	status 0x1	to 0x5cf7a6722e50f5546f439e00693c3f3bf89ce62d	mint(uint256,address)
+trade3	tx 0xf3781d1358faf2df1ad2213017540cacf7093c6f25520973d181cc1d5fd3261d	gas 45933	status 0x1	to 0x5cf7a6722e50f5546f439e00693c3f3bf89ce62d	approve(address,uint256)
+trade3	tx 0x6bd6db0120809d6e21a26f2587abec7977d666a541b91518c7f18e8634984a86	gas 30550	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade3	tx 0x1eb65a5612ac350e234fc1c3b3109fc5cb3162ebaf980fea5b63bfdc5ca0986d	gas 211731	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade3	TOTAL 27 transactions	gas 2591689
+trade4	forge script script/CanaryPortal9.s.sol:CanaryPortal9Trade --rpc-url http://127.0.0.1:8574 --unlocked --sender 0xC4EA700000000000000000000000000000C4EA70 --broadcast 
+        bought on USDC, quote raw / min out: 50000000 16663020643971248845433758
+        bought on EURC, quote raw / min out: 44417296 16102107400873576303528967
+        bought on cirBTC, quote raw / min out: 59369 16716045464777156152150678
+        bought on XAUM, quote raw / min out: 12072040517985900 16708239297331045987805489
+        bought on ARGUS, quote raw / min out: 3111977998461969630401 16715783334861364245199406
+        bought on bUSDC-EURC, quote raw / min out: 50002473931335951134 16553443868556739054397380
+        bought on bUSDC-ARGUS, quote raw / min out: 50014999249600060144 16557102810574379973930226
+trade4	tx 0x8dac15db23083f8a169c8383b0f8e040efca7f48ecdd09be88a3918450654c95	gas 53073	status 0x1	to 0x3600000000000000000000000000000000000000	approve(address,uint256)
+trade4	tx 0xcb6816a15b6426dfb5d2269a34571a608e9a3bed0014296c7a076bd6b5535d85	gas 30274	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade4	tx 0x5da0a2362713f352ee1bd958ec7766ca003157357987e9bb77b4977f7c13df4a	gas 230804	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade4	tx 0x5c1f9eb5a6ac10be2a062efe61b0e77c8eec500a628a50e1408602fe08e6ac53	gas 55389	status 0x1	to 0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1	approve(address,uint256)
+trade4	tx 0x08a1a7aa1366694bb8612efff3b31982d7b2aa9ca9ba4a0a88f5386303ea0ed0	gas 30502	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade4	tx 0x0e6cf2023f476badd4284016d3c11ab2dcf2959d7c2391d696856debab43cde4	gas 230596	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade4	tx 0x6326e7ed52e8d34bea381fd78d14d4fbf0ce500dad9f88a5f7e82c223fff2630	gas 55365	status 0x1	to 0x171a4217b86a807a64eb94757db6849fb4bdbaa0	approve(address,uint256)
+trade4	tx 0x897c801d8e2cf74f378fcc1c95e90bf2f345f138f1f11d4cd7cd064b9acf9cdc	gas 30478	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade4	tx 0x9f461deecd70bc60fab55e1ab6f1ad4ebbf38b83a9dd29e13973d2ab03ac47a6	gas 231404	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade4	tx 0x78514f8992260b1749c88e85167c7d959271ffe2b5941a0d7c4acbcc9d9e7e86	gas 51321	status 0x1	to 0x178b01f61cbea1d2a5581fe1621be607835ec349	approve(address,uint256)
+trade4	tx 0x2d7877258570592a04e73d791728e1ea85f531ec5b5299f1fcad5e4766724eba	gas 30538	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade4	tx 0xf132f594d8e556d0c0c927ff52456b1cf8012d581848ec78ea03afc39443584e	gas 226886	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade4	tx 0xf4fef9ab1cb612c75c6cfab7e9a11d1067d14655edbb4b435774a468e8bce7f1	gas 49061	status 0x1	to 0xece5ca8bf9220718e5727754026757512212cb3c	approve(address,uint256)
+trade4	tx 0x3881745622b4845ff6fcec345bc7185ad9a87ff290be8419d763a989ba9baf28	gas 30562	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade4	tx 0x19bdf50077fd8d4e77645b65fcae8d16039810fa7b31380379eb67efc2c0af3a	gas 233644	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade4	tx 0x938416992b91d6e3af38ce3a4f700eacec5a8a07a0be2f49abb08cae2e16225d	gas 53133	status 0x1	to 0x3600000000000000000000000000000000000000	approve(address,uint256)
+trade4	tx 0xf8f2f4949e97f360c6946e9930f3f8bcb6d5edcc8b27751c21930ea66ce6f2c4	gas 55449	status 0x1	to 0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1	approve(address,uint256)
+trade4	tx 0xa97db0ee092ba9be67c18dd60b039a2e9617e8d89cd4e60eb1a83d8ba0d4b169	gas 114146	status 0x1	to 0x8c15bb08a06983db413745cb215d80ff4e5ede31	mint(uint256,address)
+trade4	tx 0x5e9e415c1ff0d18d9d5edf604997b0e3d709650516e92901170fb3718826d141	gas 45933	status 0x1	to 0x8c15bb08a06983db413745cb215d80ff4e5ede31	approve(address,uint256)
+trade4	tx 0x2638314d6012bcccd81f90219c853a828c5e456b934051defca997fcff3b8cd8	gas 30562	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade4	tx 0x4393f243bb462cff92890e5ebeda76452c8ccb6c354c4120e67388add1f792a6	gas 212021	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade4	tx 0x7c034cdbf30e93afa14454d9c6c46efab309fd166c542eb62e69d3e9db049950	gas 53121	status 0x1	to 0x3600000000000000000000000000000000000000	approve(address,uint256)
+trade4	tx 0x81cfe13588c72020a48e5a3fe1fdaa7fa05cf5bdf85b6ab9002c9563625f69d6	gas 49109	status 0x1	to 0xece5ca8bf9220718e5727754026757512212cb3c	approve(address,uint256)
+trade4	tx 0x183ba5fe11d5064999bc3af4b30e5956af88fd1b939cc4ff805dadc2d348e910	gas 119067	status 0x1	to 0x5cf7a6722e50f5546f439e00693c3f3bf89ce62d	mint(uint256,address)
+trade4	tx 0xc28cd72377f424d47fb1eb4375cb4820b6317abe2a4af96a6fdcd89dbe93717e	gas 45933	status 0x1	to 0x5cf7a6722e50f5546f439e00693c3f3bf89ce62d	approve(address,uint256)
+trade4	tx 0x159e84ae88f5e5d6b9153fe8e6891607a92323d2ff6fb075978769262b8e4ea7	gas 30550	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade4	tx 0xd46e0dc4dfb436675fcbb22385f2349f9ee7582566ee00268e85023ed6b9c99e	gas 211703	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade4	TOTAL 27 transactions	gas 2590624
+trade5	forge script script/CanaryPortal9.s.sol:CanaryPortal9Trade --rpc-url http://127.0.0.1:8574 --unlocked --sender 0xC4EA700000000000000000000000000000C4EA70 --broadcast 
+        bought on USDC, quote raw / min out: 50000000 16080222314721057432787710
+        bought on EURC, quote raw / min out: 44417296 15547808254501976065242051
+        bought on cirBTC, quote raw / min out: 59369 16129448804164728505037397
+        bought on XAUM, quote raw / min out: 12072040517985900 16122204219190007012345042
+        bought on ARGUS, quote raw / min out: 3111977998461969630401 16129212050499149111366411
+        bought on bUSDC-EURC, quote raw / min out: 50002473931335951134 15978451795195805111154872
+        bought on bUSDC-ARGUS, quote raw / min out: 50014999249600060144 15981851592285749982779702
+trade5	tx 0x991430f4b6aaef7573e5718202a2d6b09a1a5e020908fdd796634e2005efa388	gas 53073	status 0x1	to 0x3600000000000000000000000000000000000000	approve(address,uint256)
+trade5	tx 0x2245d72b3dcd1eee277ec9bda34352435e928dee9ebdaa12fef717194915f545	gas 30274	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade5	tx 0x5161fc7f43a210426a7b3a69a6a16b212bbe3a3520d489c12bf101450f85f05f	gas 230900	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade5	tx 0xdd037f1fd9d1db2c66903ee190a9dbb6389421c01ede2278046092a4bfdd2e28	gas 55389	status 0x1	to 0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1	approve(address,uint256)
+trade5	tx 0xb642f2ec89acfb5aa2027257f1c280ac1687ca528e3e284e8a707637c6d22bc5	gas 30502	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade5	tx 0x1711d970b444b715e7558b494b5eb04ed39fc30aec390f1621c6d31f8c68200f	gas 231580	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade5	tx 0x7da5e63e5a596e89bc15cabbad9b8b5812df8738abeafda019bb5ab5e49c54f1	gas 55365	status 0x1	to 0x171a4217b86a807a64eb94757db6849fb4bdbaa0	approve(address,uint256)
+trade5	tx 0x694249ed0c40c446da813f4ac954f76758e96fe13b7518bb106de016ddb4d9a8	gas 30478	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade5	tx 0xa7dfcd033c3456bd7d59daa962959b0833cc90afa8fdc4f0e846e2561d2b4d69	gas 231496	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade5	tx 0x896ea07b8ce98cb9cf8edd96e07912cd57bb93a97ac40fac403606eb62921d5a	gas 51321	status 0x1	to 0x178b01f61cbea1d2a5581fe1621be607835ec349	approve(address,uint256)
+trade5	tx 0x5696313239e3c23e5157a5e724557e9fd0e61cfecab94aaca00db1bdf747fad5	gas 30538	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade5	tx 0x944e0a374f0352c8dd079d4193e88507aa5d9d2f6814968d0f726f3bd7b8300d	gas 227863	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade5	tx 0xd9abcfcc580c1a5bcd9f60cf8251f25050438f46c99de3638fefce2a9bdafdd5	gas 49061	status 0x1	to 0xece5ca8bf9220718e5727754026757512212cb3c	approve(address,uint256)
+trade5	tx 0x3ee27ef3e941bb32e51fa33bea8f47f4556f74fc5949c021c4bedc4e4a65f482	gas 30562	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade5	tx 0x82978856c184ff32d7fcba77e6655b8a3a56b2d83cd8a5ed8f502648dbcd3c39	gas 233644	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade5	tx 0xe3b01b158300a7b4d325ff4d72f13661fa66613670749d39d67f5926832bcfc5	gas 53133	status 0x1	to 0x3600000000000000000000000000000000000000	approve(address,uint256)
+trade5	tx 0xce1ab96483d3babd3001aa0ed4a7d350905c602091f285ecea68cdd22c1b3763	gas 55449	status 0x1	to 0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1	approve(address,uint256)
+trade5	tx 0xb9273ef30794fbf9710129b119036e762c586343c11c64be62c3d1e03976164d	gas 114146	status 0x1	to 0x8c15bb08a06983db413745cb215d80ff4e5ede31	mint(uint256,address)
+trade5	tx 0x378388f9859171abf20ef8d0bd8e4b8077d86ef17929035386b8bebdad6b5741	gas 45933	status 0x1	to 0x8c15bb08a06983db413745cb215d80ff4e5ede31	approve(address,uint256)
+trade5	tx 0xe67344dc04267ad6ee985201d003ffe73ca50f39ec6647718e3f34f0e41831dd	gas 30562	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade5	tx 0x9c9754dcab358aaf643b205b3adbfddd6b3cd7638355cdab8b86a47ac0bb39c4	gas 211921	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade5	tx 0x094639e61b43fef9724ee06679b3ef11f4fd30bf77c5c5b0354f4389e319e8df	gas 53121	status 0x1	to 0x3600000000000000000000000000000000000000	approve(address,uint256)
+trade5	tx 0xf64b4bc8182757ad0e5a3c1e397d9dba237fe5b6171b5babc0f498df05fc0ea7	gas 49109	status 0x1	to 0xece5ca8bf9220718e5727754026757512212cb3c	approve(address,uint256)
+trade5	tx 0xb06d07c20a9d5ac34d3e40b864ef5150e2512a0e69884fc4267ba6dd39b8bbbb	gas 119067	status 0x1	to 0x5cf7a6722e50f5546f439e00693c3f3bf89ce62d	mint(uint256,address)
+trade5	tx 0x0da2dc59ce765ecbd281735af475243491863f5b43e2f239725567243a2b1d24	gas 45933	status 0x1	to 0x5cf7a6722e50f5546f439e00693c3f3bf89ce62d	approve(address,uint256)
+trade5	tx 0xf4f3d17ded339414dc70d8670b1af6273a0a8bac27947bced311600265f726aa	gas 30550	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade5	tx 0xdd685d3826887b148a4fcca7b15ede0007b3d10973d7f755a54170841c3d0e2b	gas 210806	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade5	TOTAL 27 transactions	gas 2591776
+trade6	forge script script/CanaryPortal9.s.sol:CanaryPortal9Trade --rpc-url http://127.0.0.1:8574 --unlocked --sender 0xC4EA700000000000000000000000000000C4EA70 --broadcast 
+        bought on USDC, quote raw / min out: 50000000 15527474016354665497254209
+        bought on EURC, quote raw / min out: 44417296 15021646606445002144290654
+        bought on cirBTC, quote raw / min out: 59369 15573196845239832807794084
+        bought on XAUM, quote raw / min out: 12072040517985900 15566470175506294473904827
+        bought on ARGUS, quote raw / min out: 3111977998461969630401 15572983332690935157701654
+        bought on bUSDC-EURC, quote raw / min out: 50002473931335951134 15432907236607347480864526
+        bought on bUSDC-ARGUS, quote raw / min out: 50014999249600060144 15436067809377839468127294
+trade6	tx 0x0a791031d67ae4fa1cd2c40f7fdf861ba8898629fdebced7b45b9852b27c6c38	gas 53073	status 0x1	to 0x3600000000000000000000000000000000000000	approve(address,uint256)
+trade6	tx 0x6a784a5a6736b2a9ccffb82c81ec06a1f9372fa45332c9868316b2cdc5a94c78	gas 30274	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade6	tx 0xb5ea620c08ab31edbe0aff44358a044954db5ab0fc782c4a04b180aa14c04962	gas 230864	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade6	tx 0x93518e0a285fa376e6e78ee60b15afe30708410ae0e481d232caea44c6079560	gas 55389	status 0x1	to 0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1	approve(address,uint256)
+trade6	tx 0x91066d4a7e27b9fd2b4b0e3ea67e73016a411f8ebdf140ace8da06e12308d609	gas 30502	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade6	tx 0x7093637138ddcbe814cf33e684625f28de45f5bcd84c6db53919eb7cd0b2f768	gas 231516	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade6	tx 0x42b9d992ebceaea8bc09948dcb65aa4cd92e89e0ae45461d4fd2b8c9b3292135	gas 55365	status 0x1	to 0x171a4217b86a807a64eb94757db6849fb4bdbaa0	approve(address,uint256)
+trade6	tx 0x2659c02268fdd94d61f0dc176f104a0ebee9bdbeebddfd02e2101f7c43f29e0d	gas 30478	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade6	tx 0xc900533d3f1b4102f93131622a5eb964d5ec4b844fc0ee6fb9746dbf675bdb85	gas 230484	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade6	tx 0x67468f2bb7f917fbce855746f62269c4bb8ebbeb4f0084de66694e1d4f6a1ea5	gas 51321	status 0x1	to 0x178b01f61cbea1d2a5581fe1621be607835ec349	approve(address,uint256)
+trade6	tx 0xe8ae82f7dd7210cecbcf2dea27b3a254b6f4843796fcb2ccd8e7d683f54b7f13	gas 30538	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade6	tx 0x4e7f0f7e913f1b0d2665a90539a22246f17ae556f405939551a17b400b3c5841	gas 227739	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade6	tx 0xb7b165d055f8172481fac60fffa67287780ce8cfabb3e8381707c5402b9809ae	gas 49061	status 0x1	to 0xece5ca8bf9220718e5727754026757512212cb3c	approve(address,uint256)
+trade6	tx 0xb193f82db23c773c15e68a2315e67bc06cc74e4f06aee7758c8b87d89b67f181	gas 30562	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade6	tx 0x05f7d8039d499bdef8232dc81c1505f70b7c058da5eceffd7bbc53df559b4e7c	gas 233676	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade6	tx 0x26a80694448d5c8a2e9341727c32028ae41d9ca8724e2f7c8bdaba5958b80661	gas 53133	status 0x1	to 0x3600000000000000000000000000000000000000	approve(address,uint256)
+trade6	tx 0x719c8632f75409739eaa6e050bc439b374a408ba0f70dc06cc381077982eac42	gas 55449	status 0x1	to 0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1	approve(address,uint256)
+trade6	tx 0xa5e7f7b3bf1a512fcca2b1f3299945d26eb6d7dbf03efab0241407bf3764a4d9	gas 114146	status 0x1	to 0x8c15bb08a06983db413745cb215d80ff4e5ede31	mint(uint256,address)
+trade6	tx 0xe99081d59d4d6d5a37bf7d16c85fe834d349a19c457687fc25ad673e8f18f048	gas 45933	status 0x1	to 0x8c15bb08a06983db413745cb215d80ff4e5ede31	approve(address,uint256)
+trade6	tx 0xdef3b0f61bcf45dced0420088d82194952e61110d6d2a3acbb33cf256bc52c23	gas 30562	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade6	tx 0x5b1862735128dd07e1bf68b8854025e1e83415137deef6cfad4620a0d4989a13	gas 212085	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade6	tx 0x8fd0c625a85d9fb888abafd62ca65aaf41155d6017ea1ce7a2250024a891172b	gas 53121	status 0x1	to 0x3600000000000000000000000000000000000000	approve(address,uint256)
+trade6	tx 0x5399728a1a1b8e786be2b1b3012ac52a09e10f66c8483ec268842f2545879a8d	gas 49109	status 0x1	to 0xece5ca8bf9220718e5727754026757512212cb3c	approve(address,uint256)
+trade6	tx 0xe2ef8163d8e5b40d7724201e5d9bd677d4e45a884d908db86d016cdde542df47	gas 119067	status 0x1	to 0x5cf7a6722e50f5546f439e00693c3f3bf89ce62d	mint(uint256,address)
+trade6	tx 0xe2eefc1c1e5d8c384b4935ae89471a7a7685cadba51af596126eab9e9b7988f0	gas 45933	status 0x1	to 0x5cf7a6722e50f5546f439e00693c3f3bf89ce62d	approve(address,uint256)
+trade6	tx 0x38e09a27d14cc3bf496c734c610e73c858700e0947a58b91297a5a62f3ce871a	gas 30550	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade6	tx 0x258fdae3473b12d1265bc8252e038c6e1f2eb317175a567308a3c01373dafd15	gas 211799	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade6	TOTAL 27 transactions	gas 2591729
+trade7	forge script script/CanaryPortal9.s.sol:CanaryPortal9Trade --rpc-url http://127.0.0.1:8574 --unlocked --sender 0xC4EA700000000000000000000000000000C4EA70 --broadcast 
+        bought on USDC, quote raw / min out: 50000000 15002744751350854872002448
+        bought on EURC, quote raw / min out: 44417296 14521749712872514389898507
+        bought on cirBTC, quote raw / min out: 59369 15045232087125066412853763
+        bought on XAUM, quote raw / min out: 12072040517985900 15038983600028971766285455
+        bought on ARGUS, quote raw / min out: 3112289196261815804506 15046518879352549228529284
+        bought on bUSDC-EURC, quote raw / min out: 50002473931335951134 14914833119387610047308189
+        bought on bUSDC-ARGUS, quote raw / min out: 50017499124343849068 14918505721039038762051611
+trade7	tx 0xa3152245919024329165adbd2efe380b31ad7274002461edbbdcc2ccdc4dd513	gas 53073	status 0x1	to 0x3600000000000000000000000000000000000000	approve(address,uint256)
+trade7	tx 0xad0f4250854c446f3930e2461b4df6ae30c4c4a16cee4f7db7c58bfa0c010eb2	gas 30274	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade7	tx 0x0801a543372e6ca1ad8dfc8cddcc60ac454f6fa2a3593aec7b6e4c94f5bd773c	gas 230896	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade7	tx 0xfe9d12c28245fa1abb6b0bbcae74e6990715e5d810d1d4dcee977756e0749964	gas 55389	status 0x1	to 0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1	approve(address,uint256)
+trade7	tx 0x72347d4afb5ecec944921bc9652db64680acbe7584490e92c97a1062bd08d2f0	gas 30502	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade7	tx 0xf8dab84673d136a72780a8ec9003a6aedd70d03fafd2904f2de0ffd6c69f6be4	gas 231484	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade7	tx 0x084579453dffc65b4055f14405b76d0be42fb4b7ec899da91487eeec2ddbe920	gas 55365	status 0x1	to 0x171a4217b86a807a64eb94757db6849fb4bdbaa0	approve(address,uint256)
+trade7	tx 0x452773cbe59becacf3d41a05a54eb3b70fcc3c0992799c16a8f04be6a5b61f7d	gas 30478	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade7	tx 0xfb8466dd8503d9d68895cab4ac1fe69d4993249cbdd91782120426cd0e081da1	gas 231436	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade7	tx 0xecfba48865ff16d860d99922556b89e801ce4d86ba9b0c2017116bffc652e8ad	gas 51321	status 0x1	to 0x178b01f61cbea1d2a5581fe1621be607835ec349	approve(address,uint256)
+trade7	tx 0xbfd73ddca58fc692df92b215b3204ab2b347d9b8c5346ec08ec1f06ddd2571dc	gas 30538	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade7	tx 0x6c8913878c1b15b62e218496193b650d921f52a0572b0d4032af882c5f49b625	gas 227771	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade7	tx 0x41df5258574d55c92ac1bb048c5d895937b866d38a95db36d6dba62090b743d2	gas 49061	status 0x1	to 0xece5ca8bf9220718e5727754026757512212cb3c	approve(address,uint256)
+trade7	tx 0x7cbad7ab670fa9eeb97d329b5a30d151898c567dd8b12766f733b7deb60d1866	gas 30562	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade7	tx 0x1c7b7f26cb27a2a7bcf397dbb26e6329e47c50e93ab1bd92f2888d555cf78f12	gas 233616	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade7	tx 0x418bea742d05f5e93d9f6654d03aa5c70000fb22714c96013a6a1aa2b14cab8e	gas 53133	status 0x1	to 0x3600000000000000000000000000000000000000	approve(address,uint256)
+trade7	tx 0xc2544fc0b2bc7b2c503aef5784903dcff50c5f9a2456c0339b03c7852fe858ed	gas 55449	status 0x1	to 0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1	approve(address,uint256)
+trade7	tx 0x936834e9230392730d45b2db7a015b2e95f186604e75d1aeedf0a8b299d4a174	gas 114146	status 0x1	to 0x8c15bb08a06983db413745cb215d80ff4e5ede31	mint(uint256,address)
+trade7	tx 0xa515173f6d67935361480369773f8c7ee2892f2e8df089d9973f7aaa60800e91	gas 45933	status 0x1	to 0x8c15bb08a06983db413745cb215d80ff4e5ede31	approve(address,uint256)
+trade7	tx 0x414ecee1927f2993dd84c7d0638bf7358d6736cef18fb369b7c7c7fc04fc909f	gas 30562	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade7	tx 0x107a1edbc566ade8be459bcddaa50e9beb590c0739258f3011e36ffc938d51f1	gas 211072	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade7	tx 0xda5be7204fcf4d4a9734c0d8145aeb3b17df79f2bb5b3203aa100b61520001c1	gas 53121	status 0x1	to 0x3600000000000000000000000000000000000000	approve(address,uint256)
+trade7	tx 0xf811fc85e14b787f415958c4d2fd1a47f27f0ba8ee13048f81247988703528ae	gas 49109	status 0x1	to 0xece5ca8bf9220718e5727754026757512212cb3c	approve(address,uint256)
+trade7	tx 0xa2bcbc8db1e6bb8d4652748e194a9638caf333b45395e7a0a5875b570c6fc6c9	gas 119067	status 0x1	to 0x5cf7a6722e50f5546f439e00693c3f3bf89ce62d	mint(uint256,address)
+trade7	tx 0x6ae84adc68418a6e16e3611fd456f8650c466544ae1deba99948644bd51ca7ea	gas 45933	status 0x1	to 0x5cf7a6722e50f5546f439e00693c3f3bf89ce62d	approve(address,uint256)
+trade7	tx 0xd989975a8df43dc1ca4e5607f1c98f757e57fc6367edef34c2a649222321c719	gas 30550	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade7	tx 0xce0f10f54ad71189d2015550226e72321b0c31e5a1d0d3c9aedee69411bfd1f7	gas 211763	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade7	TOTAL 27 transactions	gas 2591604
+trade8	forge script script/CanaryPortal9.s.sol:CanaryPortal9Trade --rpc-url http://127.0.0.1:8574 --unlocked --sender 0xC4EA700000000000000000000000000000C4EA70 --broadcast 
+        bought on USDC, quote raw / min out: 50000000 14504172257895629221896751
+        bought on EURC, quote raw / min out: 44417296 14046398084873043707574808
+        bought on cirBTC, quote raw / min out: 59369 14543668506441903530423066
+        bought on XAUM, quote raw / min out: 12072040517985900 14537861996314805354709294
+        bought on ARGUS, quote raw / min out: 3112289196261815804506 14544877055933101127409405
+        bought on bUSDC-EURC, quote raw / min out: 50002473931335951134 14422415554270356504545240
+        bought on bUSDC-ARGUS, quote raw / min out: 50017499124343849068 14425835606137884192381430
+trade8	tx 0x01cdc7c0ebac046f65f4aed04df8963d7da622797d0e0cf7e3de492160fb6c0a	gas 53073	status 0x1	to 0x3600000000000000000000000000000000000000	approve(address,uint256)
+trade8	tx 0x9d49f4abd2477edac23f7d921e36950dd70646cec861a230dfcc6bc86cadf193	gas 30274	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade8	tx 0x6b55cb5b278e67ddf8902d2341fecd7c4d1e5d96ed63925168b286760b5e9476	gas 230864	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade8	tx 0x3083461e185bac4dea1b62b90461327acce927dfa95f1522268c9ba1ae8040a5	gas 55389	status 0x1	to 0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1	approve(address,uint256)
+trade8	tx 0x406043c1b2c72309ebb07e5513a53ebfd5efbcd7527acc337c79d5a57087db44	gas 30502	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade8	tx 0xb0279abc46a85cfa6c134a0948f54d3600d92fbc965e1e0d8778756bd988922b	gas 231484	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade8	tx 0xf126be9bdb0d8b96f5e7e9aacbdb78cc22e9acc05344119bae57a7188cf77098	gas 55365	status 0x1	to 0x171a4217b86a807a64eb94757db6849fb4bdbaa0	approve(address,uint256)
+trade8	tx 0x9f60f1ebec8d6a4353fd4026772b90b7f156fb0f77fd556b52fbe9008938d579	gas 30478	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade8	tx 0x7a23ddc846924df8f26596f909f20aac4b469b366ed80437098a16297199162d	gas 231468	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade8	tx 0x7b833ca6b706ffc03605eafb70321db782880bd1f3afcacdc333644516619ed1	gas 51321	status 0x1	to 0x178b01f61cbea1d2a5581fe1621be607835ec349	approve(address,uint256)
+trade8	tx 0x13b902514dbf55aad4f5c6f9be78d6a8ad274123fa5204da368e6be68c3af0f4	gas 30538	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade8	tx 0xcb28bef4c76d05c289a4ba5c1458ce20bdb34b5957f30344ca6b5ed447571d56	gas 226886	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade8	tx 0x23627be0dfc4e28b851a1d863b6c92ca4ba0e6c717a74bea393fc6da5f2ee551	gas 49061	status 0x1	to 0xece5ca8bf9220718e5727754026757512212cb3c	approve(address,uint256)
+trade8	tx 0x43871e139f71c5f49b347451ca97b74b5e0d0a21400c5758cd563fc1908e216a	gas 30562	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade8	tx 0x7330bf6f5d30e3678e91355602b198d9b158670cb789d5043bdb7d5f30eab4ac	gas 232815	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade8	tx 0x1c1e903d48de85166264117464537e60013a53324187b463813b6195f810a78a	gas 53133	status 0x1	to 0x3600000000000000000000000000000000000000	approve(address,uint256)
+trade8	tx 0x0e7b79b6608bb84149049701febe5060fb36fb6b93f98c76f332e93845550426	gas 55449	status 0x1	to 0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1	approve(address,uint256)
+trade8	tx 0xaa22b0aea0343e99e9d10e40d20dcce5c6c6bc60363dc6625c4665d0ca2f81e1	gas 114146	status 0x1	to 0x8c15bb08a06983db413745cb215d80ff4e5ede31	mint(uint256,address)
+trade8	tx 0xa48352c69532a874eaf0d74546777e49d861fbc58141f72155232a617d2fa218	gas 45933	status 0x1	to 0x8c15bb08a06983db413745cb215d80ff4e5ede31	approve(address,uint256)
+trade8	tx 0xfd994816d1ffe577b279ba95d84d5be504102c1fe3d74dae248ade8415aadb23	gas 30562	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade8	tx 0x456d000273cd333ca689333c200518e36aeebc80925b45ac72832f4b8bc686bf	gas 211961	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade8	tx 0x6034cee2b612e91cadea4cd3c6e2353df2ccdb949143ee4b89c15a1f05669026	gas 53121	status 0x1	to 0x3600000000000000000000000000000000000000	approve(address,uint256)
+trade8	tx 0x2c18d5360705795a550e7cfd2bc188a4c9b47e81e89f67df61bea844601d9027	gas 49109	status 0x1	to 0xece5ca8bf9220718e5727754026757512212cb3c	approve(address,uint256)
+trade8	tx 0x12a04761c5ea2126c63f2408d3a0221652406bd2924df2cd836352c3fa4be847	gas 119067	status 0x1	to 0x5cf7a6722e50f5546f439e00693c3f3bf89ce62d	mint(uint256,address)
+trade8	tx 0xe7c5a444db4a8e35afe030e6eee882d34bad4222156719d050bfe64fa497bce5	gas 45933	status 0x1	to 0x5cf7a6722e50f5546f439e00693c3f3bf89ce62d	approve(address,uint256)
+trade8	tx 0xe3ac6caac999ed9786df591b7ff639d75fbb673d15b6568ba70f5de1ebd1f40d	gas 30550	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade8	tx 0x020a5ebbe718fc899df12ca162078c4e994fa50b1389dbab72be591c26e3ad6f	gas 211703	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade8	TOTAL 27 transactions	gas 2590747
+plant	REHEARSAL-ONLY (R2-T-1 / R2-T-2): anvil_setBalance stranger 0x000000000000000000000000000000000000BAD1 (gas); vault 0x7fE811677013Efa292B5213533AcF8fE3B2Ff78b; EURC canary token 0xc89428a03329BD84E93Ab93260312cB434deBc52
+plant	tx 0x5a07e5bb12d4421501f50cad29e7a4d8ba1ee014a53772d8516d90d4cac1d465	gas 87752	status 0x1	cast send 0x128cC466B61f542da60c70e3aA11c10e19B84EDB transfer(address,uint256) 0x000000000000000000000000000000000000BAD1 1 --from 0x15ddce897d76ac39c188ade4d353711a60395315
+plant	tx 0x32ec4885eeb061a10993cdecfda10a35cf7e60cabb0f261a9191331e544e8025	gas 64037	status 0x1	cast send 0x128cC466B61f542da60c70e3aA11c10e19B84EDB approve(address,uint256) 0x7fE811677013Efa292B5213533AcF8fE3B2Ff78b 1 --from 0x000000000000000000000000000000000000BAD1
+plant	tx 0x4e87b7da0e37dbe00479719803d0bc63ff201c426886b54d32c8806dc2215874	gas 263171	status 0x1	cast send 0x7fE811677013Efa292B5213533AcF8fE3B2Ff78b lock(address,uint256,address,uint32,uint32,uint16) 0x128cC466B61f542da60c70e3aA11c10e19B84EDB 1 0x000000000000000000000000000000000000BAD1 604800 0 1 --from 0x000000000000000000000000000000000000BAD1
+plant	tx 0xa889858028e4414b9bacbfedeff739887a6b58977c14a2fcd730d76e39ad799c	gas 94274	status 0x1	cast send 0xc89428a03329BD84E93Ab93260312cB434deBc52 transfer(address,uint256) 0x000000000000000000000000000000000000BAD1 1 --from 0xC4EA700000000000000000000000000000C4EA70
+plant	tx 0xdc9f189d2289f5685d62cc6726b3bf07bb87ee7a164281b405acde2f6b0c73c7	gas 45941	status 0x1	cast send 0xc89428a03329BD84E93Ab93260312cB434deBc52 approve(address,uint256) 0x7fE811677013Efa292B5213533AcF8fE3B2Ff78b 1 --from 0x000000000000000000000000000000000000BAD1
+plant	tx 0x104c87f045d71ff5d334a204dc109de43e1ba0da2a199499efa35604de2ee90a	gas 198214	status 0x1	cast send 0x7fE811677013Efa292B5213533AcF8fE3B2Ff78b lock(address,uint256,address,uint32,uint32,uint16) 0xc89428a03329BD84E93Ab93260312cB434deBc52 1 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5 604800 0 1 --from 0x000000000000000000000000000000000000BAD1
+plant	REHEARSAL-ONLY: vault lockCount 3, lockCountOf(Safe) 2
+plant	PORTAL9_CANARY_DEVLOCK EURC 0xc89428a03329BD84E93Ab93260312cB434deBc52 1 9415344592543257737964249 0 1791054299
+plant	PORTAL9_CANARY_OTHER_LOCKS EURC 1
+converge	after 100 mined blocks (block 23926615):   PORTAL9_CANARY_CONVERGED 7/7
+        USDC: ref 402347 tick 402347 | burn 3360000 liq 1680000 min 1000000
+        EURC: ref 403212 tick 403212 | burn 3357799 liq 1678899 min 888258
+        cirBTC: ref 469737 tick 469737 | burn 3992 liq 1996 min 1188
+        XAUM: ref 209338 tick 209338 | burn 811241122808652 liq 405620561404326 min 241464954440754
+        ARGUS: ref -84738 tick -84738 | burn 209119694680480876622 liq 104559847340240438311 min 62202229300080814174
+        bUSDC-EURC: ref 125967 tick 125967 | burn 3360103251335616809 liq 1680051625667808404 min 999999481126592746
+        bUSDC-ARGUS: ref -125967 tick -125967 | burn 3360965951674383842 liq 1680482975837191921 min 1000099994999999963
+crank	launchesPaused = true
+{"measurement":"local rehearsal RPC probe","probes":[{"endpoint":"http://127.0.0.1:8574","measuredAt":"2026-10-27T14:49:18.239Z","chainId":5042,"head":23926615,"caps":{"logsMaxRange":500,"logsMaxTopics":32,"logsMaxAddresses":100,"historyDepth":"full","batchMax":50,"canSend":true,"simulate":"supported","finalized":true},"calls":9,"ms":145,"outcome":"active","incomplete":[],"notes":[]}]}
+{"measurement":"P9 local launchCount plus production discovery","block":"23926615","count":"7","records":7,"expected":7,"from":"manifest","canaries":["USDC","EURC","cirBTC","XAUM","ARGUS","bUSDC-EURC","bUSDC-ARGUS"],"skipped":[],"dropped":[]}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+crank\tproduction keeper bounded pass complete; inspect per-duty proof counts before claiming GK15 acceptance
+claim	launchesPaused = true
+{"hash": "0x6e783ccbb0cd9b8c78eaf9f0add0405ded6f9273bca822cf7252964474055da0", "gasUsed": 741957, "nonce": 12, "approvals": ["0xd5b049605fc3609ea9d480678d737000c781e3d1fa3bd32cc56ca0e2e57b917c", "0x729e2e5cee43d01837fe91117caba08b84005a75b4c7ee1b9163316ffba33b31"]}
+claim	the Safe's USDC: 1169628099 -> 1169628099
+claim  Safe nonce = 12
+dryrun	launchesPaused = true
+dryrun	USDC: eth_call CreatorRegistry.ctoApply(token, 0x0000000000000000000000000000000000C70C70) from the desk 0xEa22A4Ac5052f4Ca9e7F3807ea0f10875eC78C4A: ok; eth_call recoverLeg(token, 0, 0x00000000000000000000000000000000000ECC0E) from the Safe: ok; creator of record still the Safe
+dryrun	EURC: eth_call CreatorRegistry.ctoApply(token, 0x0000000000000000000000000000000000C70C70) from the desk 0xEa22A4Ac5052f4Ca9e7F3807ea0f10875eC78C4A: ok; eth_call recoverLeg(token, 0, 0x00000000000000000000000000000000000ECC0E) from the Safe: ok; creator of record still the Safe
+dryrun	cirBTC: eth_call CreatorRegistry.ctoApply(token, 0x0000000000000000000000000000000000C70C70) from the desk 0xEa22A4Ac5052f4Ca9e7F3807ea0f10875eC78C4A: ok; eth_call recoverLeg(token, 0, 0x00000000000000000000000000000000000ECC0E) from the Safe: ok; creator of record still the Safe
+dryrun	XAUM: eth_call CreatorRegistry.ctoApply(token, 0x0000000000000000000000000000000000C70C70) from the desk 0xEa22A4Ac5052f4Ca9e7F3807ea0f10875eC78C4A: ok; eth_call recoverLeg(token, 0, 0x00000000000000000000000000000000000ECC0E) from the Safe: ok; creator of record still the Safe
+dryrun	ARGUS: eth_call CreatorRegistry.ctoApply(token, 0x0000000000000000000000000000000000C70C70) from the desk 0xEa22A4Ac5052f4Ca9e7F3807ea0f10875eC78C4A: ok; eth_call recoverLeg(token, 0, 0x00000000000000000000000000000000000ECC0E) from the Safe: ok; creator of record still the Safe
+dryrun	bUSDC-EURC: eth_call CreatorRegistry.ctoApply(token, 0x0000000000000000000000000000000000C70C70) from the desk 0xEa22A4Ac5052f4Ca9e7F3807ea0f10875eC78C4A: ok; eth_call recoverLeg(token, 0, 0x00000000000000000000000000000000000ECC0E) from the Safe: ok; creator of record still the Safe
+dryrun	bUSDC-ARGUS: eth_call CreatorRegistry.ctoApply(token, 0x0000000000000000000000000000000000C70C70) from the desk 0xEa22A4Ac5052f4Ca9e7F3807ea0f10875eC78C4A: ok; eth_call recoverLeg(token, 0, 0x00000000000000000000000000000000000ECC0E) from the Safe: ok; creator of record still the Safe
+unpause	launchesPaused = true
+{"hash": "0xf28edd8065f1dbd61dace9b5f729ccfcad5089bf23b8586f68f3400531dfecd5", "gasUsed": 60544, "nonce": 13, "approvals": ["0xbcf827307dd9b50e2c3ee489962300fcd132cd1a907e9015beccee030374345a", "0xc990dbacd85395583b2d9f639a6a2777b627d03e0ab619c4f79c15d79fc165cb"]}
+unpause	launchesPaused = false
+unpause  Safe nonce = 13
+
+# R18 rehearsal log (2026-10-27T14:55Z); node "anvil/v1.7.1", chain 5042, block 23926200; USDC mode native (anvil_nodeInfo.network arc, hardfork Zero6)
+# step	tx	gas	status	command
+usdc	REHEARSAL_USDC=native: NO stand-in installed; the node runs Arc's USDC precompiles (0x1800...0000 code 0xef, the real implementation 0xC6AD664ac6679F4Ce74e10E91449C93Ec1ae3cA6 behind the proxy 0x3600000000000000000000000000000000000000)
+usdc	check: balanceOf(holder) = 56762796208 [5.676e10] (native/1e12 = 56762796208)
+gas	tx 0x0011e5131dc712ebb3d748c01e6df4352619f0471a4361730e0d35887a7fb9c6	gas 21000	status 0x1	cast send 0x1818000000000000000000000000000000001818 --value 5ether --from 0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc
+gas	tx 0x56f14a39c1f710fbff2b9080415b6bade1b619a0e2baba728e0dd05b8d8adba4	gas 21000	status 0x1	cast send 0xDe91000000000000000000000000000000000DE9 --value 10ether --from 0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc
+gas	tx 0x8d6ca47737cdf7be50a9f56cb65eb16a921855097c0528bcf6c8e0261238fab3	gas 21000	status 0x1	cast send 0xC4EA700000000000000000000000000000C4EA70 --value 5ether --from 0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc
+gas	tx 0x117ea7545adc5c55d0ef320f1954bc7fcd41da6f8f181952fb1c4ded0420008e	gas 30360	status 0x1	cast send 0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266 --value 20ether --from 0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc
+gas	tx 0xb4e73323a3fec46130d239005a5c3bea6b4f3b6835836d3dc5a5c8325e3b07b0	gas 21000	status 0x1	cast send 0x00000000000000000000000000000000000A11CE --value 5ether --from 0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc
+gas	tx 0xec84954599939ba2150471b4af60ae498f4844cf21f49fa954a910edcdd0b27b	gas 21000	status 0x1	cast send 0x00000000000000000000000000000000000b0b01 --value 5ether --from 0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc
+gas\tlocal anvil_setBalance keeper 0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266 = 1000000000000000000000 wei (REHEARSAL-ONLY)
+{"safe": "0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5", "creationTx": "0x91046cdd4c43e0146d9db1c23d8aa75d0ecd1a3ba7ccc72af49d522ba93d7fee", "gasUsed": 259568}
+gas	tx 0x8ca538fa7e0ff886c5067729a5a92139a1e3d352c6de4dbe9c21f162ee429186	gas 27329	status 0x1	cast send 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5 --value 5ether --from 0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc
+predict	tools/portal9-deploy predict  (PORTAL9_CONFIG=docs/portal9/deploy/portal9-deploy-config.anvil.json)
+    
+      # contract             address
+      1 AeroLiteTwapReader   0x4636314f9C77F83dFf96422e7bc9F4241cc051E3
+      2 BasketFactory        0x32b66790067eF2062ac51b9cDE77d171b71360a5
+      3 CreatorRegistry      0x1166D8aD2e7E9D3540562737dBcF4E0B1e0b88cf
+      4 FeeRouter            0xeBaadD8683b529A17aceD837D9bda9E62055007e
+      5 HookFactory          0x200af1095882957F2BADD4B1260FEd13E61E8408
+      6 IdentityClaims       0x742BB3E000581556C57052d44044782b2EAEc8FC
+      7 LaneExecutor         0xE74ecc2a41EF2DC9f3153e2e9Dbde0a8A9b088ec
+      8 LaunchMath           0x50B1E69522704f0cec1b0Bf3f41D0e9a9DF1E916
+      9 LineControl          0xcB04593C61CA23660CE7ee770F1211f1Ee9EDC8C
+     10 PartsFactory         0x909F736206466656d009698491FD2d4CB5f19492
+     11 QuoteRegistry        0x543cF4cd5FB10c1e1B4037Dd971844a84054226b
+     12 TakeoverDesk         0xEa22A4Ac5052f4Ca9e7F3807ea0f10875eC78C4A
+     13 TokenFactory         0xC7158E7Ce3C6DC28F1d1A383ff8a5390952fCbC0
+     14 UniV3TwapReader      0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f
+     15 UniV4SpotReader      0x820904BFc33130cDc332909f369104530eB77199
+     16 VestingVault         0x7fE811677013Efa292B5213533AcF8fE3B2Ff78b
+     17 Zap                  0xD37D1f235B3950c383f9C4E2414Cd67b0712a836
+     18 Portal               0xedB5e89801B764cC39ae75DF1F356d67Dc6A3574
+bundle	tools/portal9-deploy bundle
+    wrote docs/portal9/deploy/portal9-safe-bundle-configure.anvil.json (11,762 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-configure.anvil.md (6,091 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-baskets.anvil.json (3,888 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-baskets.anvil.md (2,138 bytes)
+    canary bundles: not written (they read the deployed, configured line: pass --rpc-url after bundle 2 and the checker)
+stageA	forge script script/DeployPortal9Line.s.sol:DeployPortal9Line --rpc-url http://127.0.0.1:8573 --unlocked --sender 0xDe91000000000000000000000000000000000DE9 --broadcast 
+    l: struct Portal9Line Portal9Line({ lineControl: 0xcB04593C61CA23660CE7ee770F1211f1Ee9EDC8C, quoteRegistry: 0x543cF4cd5FB10c1e1B4037Dd971844a84054226b, feeRouter: 0xeBaadD8683b529A17aceD837D9bda9E62055007e, vestingVault: 0x7fE811677013Efa292B5213533AcF8fE3B2Ff78b, laneExecutor: 0xE74ecc2a41EF2DC9f3153e2e9Dbde0a8A9b088ec, identityClaims: 0x742BB3E000581556C57052d44044782b2EAEc8FC, creatorRegistry: 0x1166D8aD2e7E9D3540562737dBcF4E0B1e0b88cf, takeoverDesk: 0xEa22A4Ac5052f4Ca9e7F3807ea0f10875eC78C4A, tokenFactory: 0xC7158E7Ce3C6DC28F1d1A383ff8a5390952fCbC0, partsFactory: 0x909F736206466656d009698491FD2d4CB5f19492, hookFactory: 0x200af1095882957F2BADD4B1260FEd13E61E8408, v3Reader: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f, aeroReader: 0x4636314f9C77F83dFf96422e7bc9F4241cc051E3, v4Reader: 0x820904BFc33130cDc332909f369104530eB77199, basketFactory: 0x32b66790067eF2062ac51b9cDE77d171b71360a5, zap: 0xD37D1f235B3950c383f9C4E2414Cd67b0712a836, launchMath: 0x50B1E69522704f0cec1b0Bf3f41D0e9a9DF1E916 })
+      stage A: deploying the line as 0xDe91000000000000000000000000000000000DE9
+        1. LineControl 0xcB04593C61CA23660CE7ee770F1211f1Ee9EDC8C 1781674
+        2. QuoteRegistry 0x543cF4cd5FB10c1e1B4037Dd971844a84054226b 9114309
+        3. FeeRouter 0xeBaadD8683b529A17aceD837D9bda9E62055007e 3665706
+        4. VestingVault 0x7fE811677013Efa292B5213533AcF8fE3B2Ff78b 3684643
+        5. LaneExecutor 0xE74ecc2a41EF2DC9f3153e2e9Dbde0a8A9b088ec 11787266
+        6. IdentityClaims 0x742BB3E000581556C57052d44044782b2EAEc8FC 8503223
+        7. CreatorRegistry 0x1166D8aD2e7E9D3540562737dBcF4E0B1e0b88cf 8253867
+        8. TakeoverDesk 0xEa22A4Ac5052f4Ca9e7F3807ea0f10875eC78C4A 6830452
+        9. TokenFactory 0xC7158E7Ce3C6DC28F1d1A383ff8a5390952fCbC0 7822640
+        10. PartsFactory 0x909F736206466656d009698491FD2d4CB5f19492 15146657
+        11. HookFactory 0x200af1095882957F2BADD4B1260FEd13E61E8408 12075478
+        12. UniV3TwapReader 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f 2637883
+        13. AeroLiteTwapReader 0x4636314f9C77F83dFf96422e7bc9F4241cc051E3 2635267
+        14. UniV4SpotReader 0x820904BFc33130cDc332909f369104530eB77199 1365403
+        15. BasketFactory 0x32b66790067eF2062ac51b9cDE77d171b71360a5 6144964
+        16. Zap 0xD37D1f235B3950c383f9C4E2414Cd67b0712a836 5315898
+        17. LaunchMath 0x50B1E69522704f0cec1b0Bf3f41D0e9a9DF1E916 8609442
+      stage A gas (execution, simulated): 115374772
+stageA	tx 0x2a2feaa4df4b1f0adeef1c0db96fbab9084173d6de0fc795e8a6efe127546d3a	gas 592365	status 0x1	to 0xcb04593c61ca23660ce7ee770f1211f1ee9edc8c	CREATE2 ArgusV6LineControl
+stageA	tx 0x6b7bb4e6389c6f03738c1dc46a5f95c14694316dcdf0a8810501daa9f14e8404	gas 3036577	status 0x1	to 0x543cf4cd5fb10c1e1b4037dd971844a84054226b	CREATE2 ArgusV6QuoteRegistry
+stageA	tx 0xb478200fc5fb67e9b1c600557e07a3865161466c7ae05b04aff3a524f98b10c1	gas 1215982	status 0x1	to 0xebaadd8683b529a17aced837d9bda9e62055007e	CREATE2 ArgusV6FeeRouter
+stageA	tx 0xe3fb6caad334a73dd8939078403121d0cf81cbfed402092cae9612745a50aac2	gas 1238709	status 0x1	to 0x7fe811677013efa292b5213533acf8fe3b2ff78b	CREATE2 ArgusV6VestingVault
+stageA	tx 0xf805628f50871673b33a72e69845afcf76c47c017dc693e04a9d668b7a0000ea	gas 3852227	status 0x1	to 0xe74ecc2a41ef2dc9f3153e2e9dbde0a8a9b088ec	CREATE2 ArgusV6LaneExecutor
+stageA	tx 0x2f8d5a1ccc507b658a2ec446f51c5657556f0059dd5c2103354b171377a684ba	gas 2740679	status 0x1	to 0x742bb3e000581556c57052d44044782b2eaec8fc	CREATE2 ArgusV6IdentityClaims
+stageA	tx 0xb95408474969c2968e53352c2f9ff46243e25a57a46cc3079c42b75673d2bf99	gas 2676085	status 0x1	to 0x1166d8ad2e7e9d3540562737dbcf4e0b1e0b88cf	CREATE2 ArgusV6CreatorRegistry
+stageA	tx 0xea0b6872e68318b883026a908240883471a39503ad0b3e65e84f8feb25254cd1	gas 2259243	status 0x1	to 0xea22a4ac5052f4ca9e7f3807ea0f10875ec78c4a	CREATE2 ArgusV6TakeoverDesk
+stageA	tx 0xb7a1574de18a5943172fc358f68b73bcc5935da230c7be0f0e269da262a94e23	gas 2611451	status 0x1	to 0xc7158e7ce3c6dc28f1d1a383ff8a5390952fcbc0	CREATE2 ArgusV6TokenFactory
+stageA	tx 0x4bb6e9ea1d95d566cda19a8314cedb52a0578ced05f126f978406258aa290d42	gas 5020448	status 0x1	to 0x909f736206466656d009698491fd2d4cb5f19492	CREATE2 ArgusV6PartsFactory
+stageA	tx 0x063f06093e4b12cc4ef338f45ae56d19e87c62f076e587c3995a8e44115b8ef9	gas 4010193	status 0x1	to 0x200af1095882957f2badd4b1260fed13e61e8408	CREATE2 ArgusV6HookFactory
+stageA	tx 0x3d5a0dc63b90e66cd4de577c7b6d545875578ea664f10ead6f304731096f52cd	gas 902253	status 0x1	to 0xad3e6e63ccafe4aff89fad5ea76ea4e26f4e8c6f	CREATE2 ArgusV6UniV3TwapReader
+stageA	tx 0x48620aaaf2c64fe4d2089e8c749133e918df0cb01e9b36111d5089a006552ba5	gas 901377	status 0x1	to 0x4636314f9c77f83dff96422e7bc9f4241cc051e3	CREATE2 ArgusV6AeroLiteTwapReader
+stageA	tx 0x3cc5fba15c98b7687cade39755f0a78531625c84e9b4f730354555ddbaf8af3b	gas 479907	status 0x1	to 0x820904bfc33130cdc332909f369104530eb77199	CREATE2 ArgusV6UniV4SpotReader
+stageA	tx 0x2e9949d3279c550e29b40d30f104d62c2bc19838b07a6e8ca1ec41dad979c2c4	gas 2044911	status 0x1	to 0x32b66790067ef2062ac51b9cde77d171b71360a5	CREATE2 ArgusV6BasketFactory
+stageA	tx 0xf90a5a554f3cd28cc01282681395290622c92fde93faa32198191a326f79b1c6	gas 1766482	status 0x1	to 0xd37d1f235b3950c383f9c4e2414cd67b0712a836	CREATE2 ArgusV6Zap
+stageA	tx 0x69a7dfc66208e88b861734738608d30ee6953927803e3c8c3457458b402d4b54	gas 2883655	status 0x1	to 0x50b1e69522704f0cec1b0bf3f41d0e9a9df1e916	CREATE2 ArgusV6LaunchMath
+stageA	TOTAL 17 transactions	gas 38232544
+stageB	tools/portal9-deploy prewire --rpc-url http://127.0.0.1:8573
+    portal9-deploy: portal9-predicted-addresses.anvil.json equals the recomputed predictions
+    checks: 36 mismatches: 0
+    Portal9 pre-wire check passed (plain build: the predicted line and the vault, before stage B)
+stageB	forge script script/DeployPortal9Portal.s.sol:DeployPortal9Portal --rpc-url http://127.0.0.1:8573 --unlocked --sender 0xDe91000000000000000000000000000000000DE9 --broadcast --libraries src/libraries/ArgusV6LaunchMath.sol:ArgusV6LaunchMath:0x50B1E69522704f0cec1b0Bf3f41D0e9a9DF1E916 --out out/linked --cache-path cache/linked
+      stage B: deploying the Portal and wiring as 0xDe91000000000000000000000000000000000DE9
+        18. Portal 0xedB5e89801B764cC39ae75DF1F356d67Dc6A3574 14168990
+        one-shot setters + portal.wire: R-POR-11 cross-check passed. No quote is admitted yet, so no launch
+        can start; LineControl is paused since its constructor (Delta D1), the Safe bundle re-pauses first (idempotent)
+        and nothing unpauses (10 step 4)
+      stage B gas (execution, simulated): 15348638
+stageB	tx 0xedeb985a572cac25cd793599028ca2e4d312245a67ac78cfabf9bb48b4a55713	gas 4659152	status 0x1	to 0xedb5e89801b764cc39ae75df1f356d67dc6a3574	CREATE2 ArgusV6Portal
+stageB	tx 0x0429d16131e4569ef569723f735dc9ff13dd2c44e215860a42f95a9da9c55350	gas 45137	status 0x1	to 0xe74ecc2a41ef2dc9f3153e2e9dbde0a8a9b088ec	setPortal(address)
+stageB	tx 0x664aa91e7bafe84183ca08981e9e5f16cb10a1e73a0c040d8fd9e90205da5268	gas 68313	status 0x1	to 0x742bb3e000581556c57052d44044782b2eaec8fc	wire(address,address)
+stageB	tx 0x88947e741b9fd6eba7b242775a9603960e625d562ba81a43060757ec350729d6	gas 90842	status 0x1	to 0x1166d8ad2e7e9d3540562737dbcf4e0b1e0b88cf	wire(address,address,address)
+stageB	tx 0xc0a9a4d87f3aaefaa59a4f36141a31ab01384ccf8ac65440a01aa0e5c5fa46b6	gas 45737	status 0x1	to 0xea22a4ac5052f4ca9e7f3807ea0f10875ec78c4a	wire(address)
+stageB	tx 0xc63bfddbccb169488c6201c488b4209e75d8609bde8d7511051c31b56f01188d	gas 44969	status 0x1	to 0xc7158e7ce3c6dc28f1d1a383ff8a5390952fcbc0	setPortal(address)
+stageB	tx 0x77468fd37cb770aed7ff70f0cc35961bc9807fac5570ca692a770c14032b2321	gas 45058	status 0x1	to 0x909f736206466656d009698491fd2d4cb5f19492	setPortal(address)
+stageB	tx 0x23ceb68b3b00ab357138488b8e7de198a6016a3ae6eb708493755834cd270ba0	gas 44969	status 0x1	to 0x200af1095882957f2badd4b1260fed13e61e8408	setPortal(address)
+stageB	tx 0xa2919fdefb6297f897323d8f746e48288a1cc9b9316d9a1bb0fb9c645e310f2c	gas 342659	status 0x1	to 0xedb5e89801b764cc39ae75df1f356d67dc6a3574	wire((address,address,address,address,address,address,address,address,address,address))
+stageB	TOTAL 9 transactions	gas 5386836
+{"hash": "0x87181cae268251553c535d4a02ecbf5e95c493ab501cb19890e112670ca6f6f3", "gasUsed": 1942693, "nonce": 1, "approvals": ["0xabddfd0f73569474b23392654f39c96be1ac026cbd28dce0c3ae142674128bae", "0xa86e335a002dbbeca05d91b52448d1b89b9c91fcbc07b91448b24db719c30678"]}
+bundle1  Safe nonce = 1
+fundSafe	tx 0xe158500aaded48d2f4735bf4a516894b7b41fe37797167336786ab767b0f1c9b	gas 48950	status 0x1	cast send 0x3600000000000000000000000000000000000000 transfer(address,uint256) 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5 1000000 --from 0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc
+fundSafe	tx 0x2fedbf3e676ad121bde3a3f4667b560c0b81360ca1704e3b2812679ff80fa9fb	gas 62159	status 0x1	cast send 0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1 transfer(address,uint256) 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5 444217 --from 0x7b79fd67c7bbc938340f0769bf8a64ab9b43e1d5
+fundSafe	tx 0x1714f92ffc4dd84212ecb0d914bd4c76fdc510f58369d93813f2862ded1b61e0	gas 67770	status 0x1	cast send 0xeCe5cA8bf9220718E5727754026757512212cb3c transfer(address,uint256) 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5 40000000000000000000 --from 0x79c2e3c38893924643b383489c96303988532e3c
+fundSafe	Safe balances: USDC 6000000 [6e6] EURC 444217 [4.442e5] ARGUS 40000000000000000000 [4e19]
+{"hash": "0xd46957b0748d180626f9b1e010afabb8b6cd6e51cd9d3f998a2df04d58436514", "gasUsed": 2904099, "nonce": 2, "approvals": ["0x2294544802c11531c3d8d1fee8bcf86d1850ab2ecd360e9fa420f11a28f6ba48", "0x897024aeaf35425773f78fd7f99144fc5144eef2b8184f3b4b847b21e4d0d57c"]}
+bundle2  Safe nonce = 2
+{"hash": "0xeef9a18c28a0445a67bc749302b01d3cb7aa3c78af4d1537befa262a7c5829cf", "gasUsed": 238241, "nonce": 3, "approvals": ["0x441dee840f98c6fcef54461bc3db189b68a82f6921dd6f65a8fca95232ca9f5b", "0x0618fd63b7316734efad8e90242f6079168f5b630ba605a3fba769b7ec4a70a1"]}
+signers  Safe nonce = 3
+check	forge script script/CheckPortal9.s.sol:CheckPortal9 --rpc-url http://127.0.0.1:8573
+      checks: 230 mismatches: 0
+      Portal9 check passed (plain build: the line, the config, the Safe)
+fundCanary	tx 0x359490d6fef1d4400796db25ba266f706ba49b4d2f284d355c80f480069e30e8	gas 48962	status 0x1	cast send 0x3600000000000000000000000000000000000000 transfer(address,uint256) 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5 2002000000 --from 0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc
+fundCanary	tx 0x5c4f7f0552f49fd4d37958972facbeb8acc33f1151f08122d3c8270369501646	gas 45071	status 0x1	cast send 0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1 transfer(address,uint256) 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5 2002000000 --from 0x7b79fd67c7bbc938340f0769bf8a64ab9b43e1d5
+fundCanary	tx 0x3830ec3d335b073e9e536eef99c6ff808bfaaead9a52e01f5b175f82a10da0ac	gas 62159	status 0x1	cast send 0x171A4217b86A807A64eB94757Db6849fb4bDbAA0 transfer(address,uint256) 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5 2010000 --from 0x04c43c42b7a39604e40859b6f5de46c25cb2b49c
+fundCanary	local anvil_setBalance holder 0xa854ec2b611e79c5de3e1e96733a5489c1d11444 = 1000000000000000000 wei for gas (REHEARSAL-ONLY)
+fundCanary	tx 0xef120040c18c291b30b329c9a781873f421419e7687f020d21642f0ef28c9b0e	gas 58882	status 0x1	cast send 0x178b01f61CBeA1D2a5581Fe1621Be607835EC349 transfer(address,uint256) 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5 501000000000000000 --from 0xa854ec2b611e79c5de3e1e96733a5489c1d11444
+fundCanary	tx 0x82e7bd8c88894f9d5330d0360d6ee11720d371abcf192f217cc1bdf334b7e85c	gas 50682	status 0x1	cast send 0xeCe5cA8bf9220718E5727754026757512212cb3c transfer(address,uint256) 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5 150100000000000000000000 --from 0x79c2e3c38893924643b383489c96303988532e3c
+canaryBundle	launchesPaused = true
+canaryBundle	tools/portal9-deploy bundle --rpc-url http://127.0.0.1:8573 --safe-nonce 3
+    wrote docs/portal9/deploy/portal9-safe-bundle-configure.anvil.json (11,762 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-configure.anvil.md (6,091 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-baskets.anvil.json (3,888 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-baskets.anvil.md (2,138 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-canary-USDC.anvil.json (4,179 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-canary-USDC.anvil.md (1,930 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-canary-EURC.anvil.json (4,304 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-canary-EURC.anvil.md (2,379 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-canary-cirBTC.anvil.json (4,183 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-canary-cirBTC.anvil.md (1,940 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-canary-XAUM.anvil.json (4,179 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-canary-XAUM.anvil.md (1,946 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-canary-ARGUS.anvil.json (4,181 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-canary-ARGUS.anvil.md (1,964 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-canary-bUSDC-EURC.anvil.json (4,929 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-canary-bUSDC-EURC.anvil.md (2,580 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-canary-bUSDC-ARGUS.anvil.json (4,931 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-canary-bUSDC-ARGUS.anvil.md (2,606 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-canary-fund.anvil.json (2,185 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-canary-fund.anvil.md (2,727 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-canary-claims.anvil.json (1,609 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-canary-claims.anvil.md (1,930 bytes)
+    wrote docs/portal9/deploy/portal9-canary-manifest.anvil.json (4,686 bytes)
+    canary manifest: 7 canaries (5 quotes + 2 baskets), 0 skipped, 0 dropped; built at block 23926251, Safe nonce() 3 at the build; chain 5042, Safe 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5
+      Safe tx nonce   3 -> nonce()   4  USDC         portal9-safe-bundle-canary-USDC.anvil.json
+      Safe tx nonce   4 -> nonce()   5  EURC         portal9-safe-bundle-canary-EURC.anvil.json
+      Safe tx nonce   5 -> nonce()   6  cirBTC       portal9-safe-bundle-canary-cirBTC.anvil.json
+      Safe tx nonce   6 -> nonce()   7  XAUM         portal9-safe-bundle-canary-XAUM.anvil.json
+      Safe tx nonce   7 -> nonce()   8  ARGUS        portal9-safe-bundle-canary-ARGUS.anvil.json
+      Safe tx nonce   8 -> nonce()   9  bUSDC-EURC   portal9-safe-bundle-canary-bUSDC-EURC.anvil.json
+      Safe tx nonce   9 -> nonce()  10  bUSDC-ARGUS  portal9-safe-bundle-canary-bUSDC-ARGUS.anvil.json
+      Safe tx nonce  10 -> nonce()  11  canary fund   portal9-safe-bundle-canary-fund.anvil.json
+      Safe tx nonce  11 -> nonce()  12  claims        portal9-safe-bundle-canary-claims.anvil.json
+      Safe tx nonce  12 -> nonce()  13  LineControl.unpause()
+      12.2 bundle --safe-nonce: 3
+      12.3 canary Safe tx nonces: [3, 4, 5, 6, 7, 8, 9]
+      12.3 nonce() after the last canary: 10
+      12.4 fund Safe tx nonce: 10
+      12.5 canary-trade --safe-nonce (nonce() after the fund): 11
+      12.6 PORTAL9_SAFE_NONCE: 11
+      12.6 PORTAL9_CANARY_CONVERGED: 7/7
+      12.7 keeper launches cranked: 7
+      12.8 claims Safe tx nonce: 11
+      12.10 etherscan-launch tokens: 7
+      12.11 check --safe-nonce (nonce() after the claims): 12
+      12.11 unpause Safe tx nonce: 12
+      12.11 nonce() after the unpause: 13
+      final eventscan Launched expected: 7
+canaryBundle	manifest docs/portal9/deploy/portal9-canary-manifest.anvil.json: 7 canaries (5 quotes + 2 baskets), 0 skipped; nonce() after the canaries 10, after the fund 11, after the claims 12, after the unpause 13
+canary-USDC	launchesPaused = true
+canary-USDC	eth_call Portal.launch(<this batch's params>) from the trader 0xC4EA700000000000000000000000000000C4EA70: reverted LaunchesPaused (0x07b3e48e)
+{"hash": "0x61f3e92bd6c120b65209fa72f63f75b29335cff3a92b18c34b24501640a0e16f", "gasUsed": 11201096, "nonce": 4, "approvals": ["0x6d38602c996a09d29c416a13fd7297920fd045e31e37116ca10f1efbb05d623e", "0x6eade19f1f0d0cc29d58f94938b1850cff76a103d7243dec79cfec9fff871f0b"]}
+canary-USDC	launchesPaused = true
+canary-USDC	allowance(Safe, Portal) on 0x3600000000000000000000000000000000000000 = 0 (batch of 5 calls)
+canary-EURC	launchesPaused = true
+canary-EURC	eth_call Portal.launch(<this batch's params>) from the trader 0xC4EA700000000000000000000000000000C4EA70: reverted LaunchesPaused (0x07b3e48e)
+{"hash": "0x310ba55dba820ba5856bce323517b0981a55815cf1b8e383ccaa8f9912cd9586", "gasUsed": 11747686, "nonce": 5, "approvals": ["0x546dc149274c7d3435e499bacd01bd6b6f26c9ba45e211220b4512f11ba91720", "0x96168aed17283768d195d3c64fa250083f38f4c61746e3f84bce4c0490a388c3"]}
+canary-EURC	launchesPaused = true
+canary-EURC	allowance(Safe, Portal) on 0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1 = 0 (batch of 5 calls)
+canary-cirBTC	launchesPaused = true
+canary-cirBTC	eth_call Portal.launch(<this batch's params>) from the trader 0xC4EA700000000000000000000000000000C4EA70: reverted LaunchesPaused (0x07b3e48e)
+{"hash": "0x33088cb095298da2970944fd17fc8d526d2ace14257d00fad2b8fdcb2687d7aa", "gasUsed": 11368260, "nonce": 6, "approvals": ["0x1bdf934f53d87061bb84f220910cea115816b66a32292250b70d4fa14cada2c9", "0xeda67e74d31b6955cc854d11aad25521c11cb87250bfebc8a9e20505bde802f6"]}
+canary-cirBTC	launchesPaused = true
+canary-cirBTC	allowance(Safe, Portal) on 0x171A4217b86A807A64eB94757Db6849fb4bDbAA0 = 0 (batch of 5 calls)
+canary-XAUM	launchesPaused = true
+canary-XAUM	eth_call Portal.launch(<this batch's params>) from the trader 0xC4EA700000000000000000000000000000C4EA70: reverted LaunchesPaused (0x07b3e48e)
+{"hash": "0xee01d68c0395f4ce83502070af59898dc91a16bd96cd6f48ce80422b895f2dbc", "gasUsed": 11264452, "nonce": 7, "approvals": ["0x0e17c54e6bd8e4120babf0c9859056d3d975dfe09c1858fa2c34ef4a3309b0fe", "0x299126518df955cd8aee3a4dfebfd4838f9ea63b959114e73777eb4208bc7718"]}
+canary-XAUM	launchesPaused = true
+canary-XAUM	allowance(Safe, Portal) on 0x178b01f61CBeA1D2a5581Fe1621Be607835EC349 = 0 (batch of 5 calls)
+canary-ARGUS	launchesPaused = true
+canary-ARGUS	eth_call Portal.launch(<this batch's params>) from the trader 0xC4EA700000000000000000000000000000C4EA70: reverted LaunchesPaused (0x07b3e48e)
+{"hash": "0x57b3119fc8e8ab2365dc20c36848be0717bb15a5a68d95967cfc9cee42a006eb", "gasUsed": 11276782, "nonce": 8, "approvals": ["0xf6ee078c0f0f481cd713149c749337da4e1a9ca09fee66801afda26a706b237b", "0x60ca60e41d2da458669dc53c42b032c1e79ca8c9b942c8f36f88d04d87903679"]}
+canary-ARGUS	launchesPaused = true
+canary-ARGUS	allowance(Safe, Portal) on 0xeCe5cA8bf9220718E5727754026757512212cb3c = 0 (batch of 5 calls)
+canary-bUSDC-EURC	launchesPaused = true
+canary-bUSDC-EURC	eth_call Portal.launch(<this batch's params>) from the trader 0xC4EA700000000000000000000000000000C4EA70: reverted LaunchesPaused (0x07b3e48e)
+{"hash": "0x7609cda6111b9c8f9d37bf9b95b6e115901904792545db4d6f9e887f846a7634", "gasUsed": 11427525, "nonce": 9, "approvals": ["0x139c78ee1b6af8cbc098f9fe2fa9cf237a115424d98f8b34d404f2effff90083", "0x613b412b8c65cf8d9a852b28db21c2b0a110a35495cfa5038bde510c011960e7"]}
+canary-bUSDC-EURC	launchesPaused = true
+canary-bUSDC-EURC	allowance(Safe, Portal) on 0x8C15bb08a06983dB413745CB215D80FF4E5Ede31 = 0 (batch of 8 calls)
+canary-bUSDC-EURC	allowance(Safe, basket) on constituent 0x3600000000000000000000000000000000000000 = 0
+canary-bUSDC-EURC	allowance(Safe, basket) on constituent 0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1 = 0
+canary-bUSDC-ARGUS	launchesPaused = true
+canary-bUSDC-ARGUS	eth_call Portal.launch(<this batch's params>) from the trader 0xC4EA700000000000000000000000000000C4EA70: reverted LaunchesPaused (0x07b3e48e)
+{"hash": "0x404a44cf710962685950584b5196a46d557727bc504fc40d89aae8ee99b17148", "gasUsed": 11438739, "nonce": 10, "approvals": ["0x7b727c86539a181aa3730c7ad67986af8cfce4e32bc882d98b2b1d03c90f211b", "0xcde3b7d5d59e828caa2772fd399452761db83d3eda42a635558b1e1b83456548"]}
+canary-bUSDC-ARGUS	launchesPaused = true
+canary-bUSDC-ARGUS	allowance(Safe, Portal) on 0x5cF7a6722E50f5546f439e00693C3F3Bf89Ce62d = 0 (batch of 8 calls)
+canary-bUSDC-ARGUS	allowance(Safe, basket) on constituent 0x3600000000000000000000000000000000000000 = 0
+canary-bUSDC-ARGUS	allowance(Safe, basket) on constituent 0xeCe5cA8bf9220718E5727754026757512212cb3c = 0
+canary	PORTAL9_CANARY_TOKEN USDC 0x703591fE3E70e8C84888Bd916781137cb9D0AC11 0xA9BF19e95cD5a03ab4E7D8aa0b7f4F7e357395c5 0xA9BF19e95cD5a03ab4E7D8aa0b7f4F7e357395c5
+canary	PORTAL9_CANARY_TOKEN EURC 0xc89428a03329BD84E93Ab93260312cB434deBc52 0xA9BF19e95cD5a03ab4E7D8aa0b7f4F7e357395c5 0xA9BF19e95cD5a03ab4E7D8aa0b7f4F7e357395c5
+canary	PORTAL9_CANARY_TOKEN cirBTC 0x2F1Cc6d346067cfb952Ef0bAf9be3BeD409895F4 0xA9BF19e95cD5a03ab4E7D8aa0b7f4F7e357395c5 0xA9BF19e95cD5a03ab4E7D8aa0b7f4F7e357395c5
+canary	PORTAL9_CANARY_TOKEN XAUM 0xd1E41B50B08E0d5baeE33d92E44E93aA2e2BDf52 0xA9BF19e95cD5a03ab4E7D8aa0b7f4F7e357395c5 0xA9BF19e95cD5a03ab4E7D8aa0b7f4F7e357395c5
+canary	PORTAL9_CANARY_TOKEN ARGUS 0xB531c17Fa17D0bE76B04f4cFe7fF7E35c4d2afd4 0xA9BF19e95cD5a03ab4E7D8aa0b7f4F7e357395c5 0xA9BF19e95cD5a03ab4E7D8aa0b7f4F7e357395c5
+canary	PORTAL9_CANARY_TOKEN bUSDC-EURC 0xB87300505e7d560279Db4f4E2aD68b090c6B1c79 0xA9BF19e95cD5a03ab4E7D8aa0b7f4F7e357395c5 0xA9BF19e95cD5a03ab4E7D8aa0b7f4F7e357395c5
+canary	PORTAL9_CANARY_TOKEN bUSDC-ARGUS 0x4B41909b6aA0D1939B3ad5DEcFE58A1fEC0A3CD4 0xA9BF19e95cD5a03ab4E7D8aa0b7f4F7e357395c5 0xA9BF19e95cD5a03ab4E7D8aa0b7f4F7e357395c5
+canary	PORTAL9_CANARY_DEVLOCK EURC 0xc89428a03329BD84E93Ab93260312cB434deBc52 1 9415344592543257737964249 0 1791054278
+canary  Safe nonce = 10
+fundTrader	launchesPaused = true
+fundTrader	before: trader 0xC4EA700000000000000000000000000000C4EA70 balance of 0x3600000000000000000000000000000000000000 = 5000000
+fundTrader	before: trader 0xC4EA700000000000000000000000000000C4EA70 balance of 0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1 = 0
+fundTrader	before: trader 0xC4EA700000000000000000000000000000C4EA70 balance of 0x171A4217b86A807A64eB94757Db6849fb4bDbAA0 = 0
+fundTrader	before: trader 0xC4EA700000000000000000000000000000C4EA70 balance of 0x178b01f61CBeA1D2a5581Fe1621Be607835EC349 = 0
+fundTrader	before: trader 0xC4EA700000000000000000000000000000C4EA70 balance of 0xeCe5cA8bf9220718E5727754026757512212cb3c = 0
+{"hash": "0x92af1fd5d7784b1be4dfcbcafb374bb0edaaa2909d146b927bfa51a3324785bd", "gasUsed": 265755, "nonce": 11, "approvals": ["0x21c4f64f6c06ac2e8dec9deaebca147f0373b2388ec3c85f1210994d838fb83d", "0x87f85de82f37e30c28f38ed96c6e69172c9b27841f3588889cf14dad79183f4f"]}
+fundTrader	after: trader 0xC4EA700000000000000000000000000000C4EA70 balance of 0x3600000000000000000000000000000000000000 = 845020900
+fundTrader	after: trader 0xC4EA700000000000000000000000000000C4EA70 balance of 0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1 = 559602062
+fundTrader	after: trader 0xC4EA700000000000000000000000000000C4EA70 balance of 0x171A4217b86A807A64eB94757Db6849fb4bDbAA0 = 498750
+fundTrader	after: trader 0xC4EA700000000000000000000000000000C4EA70 balance of 0x178b01f61CBeA1D2a5581Fe1621Be607835EC349 = 101415280865116664
+fundTrader	after: trader 0xC4EA700000000000000000000000000000C4EA70 balance of 0xeCe5cA8bf9220718E5727754026757512212cb3c = 39193935889064443760079
+fundTrader	0x3600000000000000000000000000000000000000: trader received 840020900 (= the batch's amount)
+fundTrader	0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1: trader received 559602062 (= the batch's amount)
+fundTrader	0x171A4217b86A807A64eB94757Db6849fb4bDbAA0: trader received 498750 (= the batch's amount)
+fundTrader	0x178b01f61CBeA1D2a5581Fe1621Be607835EC349: trader received 101415280865116664 (= the batch's amount)
+fundTrader	0xeCe5cA8bf9220718E5727754026757512212cb3c: trader received 39193935889064443760079 (= the batch's amount)
+fundTrader	launchesPaused = true
+fundTrader  Safe nonce = 11
+trade	launchesPaused = true
+trade	REHEARSAL_USDC=native: forge buys ARGUS, EURC, XAUM, cirBTC; canary-trade-usdc's path buys USDC, bUSDC-EURC, bUSDC-ARGUS (temp manifest docs/portal9/deploy/portal9-canary-manifest.anvil.native-forge-rounds.TEMP.json for the forge rounds only)
+trade1	forge script script/CanaryPortal9.s.sol:CanaryPortal9Trade --rpc-url http://127.0.0.1:8573 --unlocked --sender 0xC4EA700000000000000000000000000000C4EA70 --broadcast 
+        bought on EURC, quote raw / min out: 44412854 17953258430147750064478101
+        bought on cirBTC, quote raw / min out: 59372 18682535100212240596477052
+        bought on XAUM, quote raw / min out: 12072040517985900 18671669383989643597345688
+        bought on ARGUS, quote raw / min out: 3111355696209170773661 18677165757058114695037683
+trade1	tx 0xa69347663350410b2073016a117a8b87a6af592ec09b6b651c0b65121a1c1949	gas 55389	status 0x1	to 0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1	approve(address,uint256)
+trade1	tx 0x4d89288c16a8371e8a3d5ef2a1b252576d9339791cf3622d243fe52131d03213	gas 47602	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade1	tx 0x0b9c281820fb4615fe77ab538f06e3f2ebe432e771aee13759f79fff5804de30	gas 294285	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade1	tx 0x8864f7f1df50120d5da3a68c789acb381dd1fbb2bd4b6e2e89036decf539aea6	gas 55365	status 0x1	to 0x171a4217b86a807a64eb94757db6849fb4bdbaa0	approve(address,uint256)
+trade1	tx 0xf8e7b24df7bba5199f92d3fbdbe925f97f62fd4b67835a1e6e267e88697979a6	gas 47578	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade1	tx 0xca33014ad896f2f469e86706a80395d33a55078416c2a1488e46eab0bb49dc76	gas 350735	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade1	tx 0x9f293cc8d404a376405510a4d98b0f6ef60014c84d2e14b067301fa27d7888f2	gas 51321	status 0x1	to 0x178b01f61cbea1d2a5581fe1621be607835ec349	approve(address,uint256)
+trade1	tx 0xe0bbcffb87e61d92bec429e60968c4e6aa5c7a3214b27101d8c35623265c91cc	gas 47638	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade1	tx 0x940540ef7d49429c595aedc0467bd6c46a00da23a3ed6af24e52b85d5440f7d9	gas 347162	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade1	tx 0x915543d8ca9d03e79ec848c6e0be92baeaa3e2f65565dc61106dff42e594a32e	gas 49061	status 0x1	to 0xece5ca8bf9220718e5727754026757512212cb3c	approve(address,uint256)
+trade1	tx 0x6870c0310c7b754b870f80fbb6f56a232dfc9fc9be70ef93be0054f7809a8ed5	gas 47662	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade1	tx 0x394fd64c22ec19aa99056f78f46ff1272bfae2d4d5f21af03dcb3577ac267ff3	gas 352958	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade1	TOTAL 12 transactions	gas 1746756
+trade2	forge script script/CanaryPortal9.s.sol:CanaryPortal9Trade --rpc-url http://127.0.0.1:8573 --unlocked --sender 0xC4EA700000000000000000000000000000C4EA70 --broadcast 
+        bought on EURC, quote raw / min out: 44412854 17301651796772155207863795
+        bought on cirBTC, quote raw / min out: 59372 17990467024071498347176284
+        bought on XAUM, quote raw / min out: 12072040517985900 17980398667217034447585633
+        bought on ARGUS, quote raw / min out: 3111355696209170773661 17985491771154608219283240
+trade2	tx 0xc6c3a976a947074f9816b9960bebe455938205d94755e5625686e18f5b715cea	gas 55389	status 0x1	to 0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1	approve(address,uint256)
+trade2	tx 0x4ebcf10f2c2dd6a7fd69cc1397a9f189f90df133d3b5bb55eaa51e80ba92fef2	gas 30502	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade2	tx 0x3b7917395e3ff0ffb57803a463b6ef3c69ee9855243a4cfd626863ba3651f6a4	gas 265680	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade2	tx 0xfc593fc325cd88a3007fec8634c590e819efc505c875ac4c1409cdfa5db60278	gas 55365	status 0x1	to 0x171a4217b86a807a64eb94757db6849fb4bdbaa0	approve(address,uint256)
+trade2	tx 0x609e1a5ef27acd851962ce6f3cad77de4a5a0fee21018d59813341e4d12eb3f7	gas 30478	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade2	tx 0x3af1e0ff9f2ee5aa94e2466bb3b0a480a31f1d54e74e155da8cacd91edb1e496	gas 316904	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade2	tx 0xd251e724e4b841cd7f8e2ab12f49511fa1941650f113ffeeaf137f29b20f6e32	gas 51321	status 0x1	to 0x178b01f61cbea1d2a5581fe1621be607835ec349	approve(address,uint256)
+trade2	tx 0xb87114c09e2310ad2543546f8ea70c605260ff15381310b03f2a3d127391770f	gas 30538	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade2	tx 0x6fd2823d4bc503073875f25ce631c8d5d4c0c1f4e2b63971a870d28671281e71	gas 313363	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade2	tx 0x3441934af19fa8940106628e978e602f35ef76d1cf685023e423d720809e2838	gas 49061	status 0x1	to 0xece5ca8bf9220718e5727754026757512212cb3c	approve(address,uint256)
+trade2	tx 0x20f2dd86c0b127d89b2d6f5bf5a090af97bd984be6e27c92fe96bb5e3b15f120	gas 30562	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade2	tx 0xf97a4129118ca679b71f99ef0932c161150dd721f2c1077e6aac8f7f82e7cf05	gas 319212	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade2	TOTAL 12 transactions	gas 1548375
+trade3	forge script script/CanaryPortal9.s.sol:CanaryPortal9Trade --rpc-url http://127.0.0.1:8573 --unlocked --sender 0xC4EA700000000000000000000000000000C4EA70 --broadcast 
+        bought on EURC, quote raw / min out: 44412854 16684887586700856728888567
+        bought on cirBTC, quote raw / min out: 59372 17336154668174289004338331
+        bought on XAUM, quote raw / min out: 12072040517985900 17326819033145738899758758
+        bought on ARGUS, quote raw / min out: 3111355696209170773661 17331541553869234012724921
+trade3	tx 0x0b79db6906889f397af3d81ec1a977cd1cd3d015c818c22bdff2db4697a15785	gas 55389	status 0x1	to 0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1	approve(address,uint256)
+trade3	tx 0xf40cd6b8bb7860323e0938d46353431dab9a564cf2c78f0644d95bf2fe2203f8	gas 30502	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade3	tx 0xc5c4ee0f2001a4102077748362a99847f0cd0361edebc304bd1dc80436672be8	gas 231544	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade3	tx 0x22638f6a56994a7ff20af24fb104402ab7c4ef7178977029dbb4c1b374a19f48	gas 55365	status 0x1	to 0x171a4217b86a807a64eb94757db6849fb4bdbaa0	approve(address,uint256)
+trade3	tx 0xc98e295c42ac7d9c235d2d0c35e9bb5af8057ab9795544aadf6aa382c0a235e8	gas 30478	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade3	tx 0xbed9d2e5f1630193fa5f382f7d6f4aa6845bba188b2aeee12fa420438323f5e4	gas 230484	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade3	tx 0x582fbd5800b0ee7191081ef254f7d79de28c16b670cbf7f127fd2d9450e8afa8	gas 51321	status 0x1	to 0x178b01f61cbea1d2a5581fe1621be607835ec349	approve(address,uint256)
+trade3	tx 0x511a9326ec3aa353864da5874cc92d321cfe7fc377869b5f34583a3fed61b98e	gas 30538	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade3	tx 0xc210c18c6099d1ae81dbefb04a4e405cda63144e1402f06adcad3fe584f7e07b	gas 227767	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade3	tx 0xd59b4211aa76fc94c55629108f25dbadbe87ef108e7d283fed295c86d5c9af58	gas 49061	status 0x1	to 0xece5ca8bf9220718e5727754026757512212cb3c	approve(address,uint256)
+trade3	tx 0xf80779e2a442a3764cf375cc95c6618c4f36e6b1b56304d2aa1a502dc1156fee	gas 30562	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade3	tx 0xf0dcd37668dac4c40501e2f7323c1b7c8abb615884ac1885bc3eade82282d4c6	gas 233712	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade3	TOTAL 12 transactions	gas 1256723
+trade4	forge script script/CanaryPortal9.s.sol:CanaryPortal9Trade --rpc-url http://127.0.0.1:8573 --unlocked --sender 0xC4EA700000000000000000000000000000C4EA70 --broadcast 
+        bought on EURC, quote raw / min out: 44412854 16100525195922974433919935
+        bought on cirBTC, quote raw / min out: 59372 16716900735607286218322218
+        bought on XAUM, quote raw / min out: 12072040517985900 16708239284920394367993068
+        bought on ARGUS, quote raw / min out: 3111355696209170773661 16712620824104138824277012
+trade4	tx 0x5805294decc4a173d5f5dc31666a1b14d9925f1674f6d6b6d6d029df1d2002a5	gas 55389	status 0x1	to 0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1	approve(address,uint256)
+trade4	tx 0xc4a219aa1c221b8a920653285e21eaace780c9341c5f6bc311a5bdb18155678f	gas 30502	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade4	tx 0xcc9e6fa4f4527eb3c7f7506f4e74fa21637c16b8ce38db73f53c3d15801e54ed	gas 230596	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade4	tx 0xbcc607663914cd4715ba298bf99a56f1d7fcaf7fe4aaddb2ff7b9ce166daf75c	gas 55365	status 0x1	to 0x171a4217b86a807a64eb94757db6849fb4bdbaa0	approve(address,uint256)
+trade4	tx 0xe0c9716a1d7877e9322f3ec6faf2c9e0b87c0ef7a67af20eea20516fbbff0b1b	gas 30478	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade4	tx 0x85de12cd2957b6f0d365a8153730f890419b4638be6bf710bde9658853744765	gas 231404	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade4	tx 0xd58aa181930770be2a5cddf5abed1365323940322e2bc31de57a9e64c5b8525e	gas 51321	status 0x1	to 0x178b01f61cbea1d2a5581fe1621be607835ec349	approve(address,uint256)
+trade4	tx 0x150edc2a4bb9ff35ca52b6e7b1032a7645b5ab5c4140995246d17691f4c5b2a8	gas 30538	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade4	tx 0xde83924c7d298f0d4799dacf23151cac675dc3b66b8f13145ace6f9cc35fa1e2	gas 226886	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade4	tx 0x9f71365ba47f6e2826259e807e046ceee2b531201f98f9cadabe4b57c1a69869	gas 49061	status 0x1	to 0xece5ca8bf9220718e5727754026757512212cb3c	approve(address,uint256)
+trade4	tx 0xf4aacf54cac9b698e6691c36208c0dabaa5fa1cbf34af71ad8b669fb365bb122	gas 30562	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade4	tx 0x81fae20c754a6176287ee30cad040cf262fda93130220e4de498683b862fb688	gas 233644	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade4	TOTAL 12 transactions	gas 1255746
+trade5	forge script script/CanaryPortal9.s.sol:CanaryPortal9Trade --rpc-url http://127.0.0.1:8573 --unlocked --sender 0xC4EA700000000000000000000000000000C4EA70 --broadcast 
+        bought on EURC, quote raw / min out: 44412854 15546334038601708425475066
+        bought on cirBTC, quote raw / min out: 59372 16130244574077883710025410
+        bought on XAUM, quote raw / min out: 12072040517985900 16122204207426560988649148
+        bought on ARGUS, quote raw / min out: 3111666831778791780951 16127855953116827931087857
+trade5	tx 0x41e647c31ee1a381210b0f418bfdf537a13618480c1667d8ff9c098a0eec1634	gas 55389	status 0x1	to 0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1	approve(address,uint256)
+trade5	tx 0xe41d80c271f287d3a2274f1b6caf1f88191ce1b2deb90b4152b463ae8da8932e	gas 30502	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade5	tx 0x07ae940549f1a8f771cc25a463a5faf95747daf046e70de85767d3b8ff59412d	gas 231580	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade5	tx 0xc8c8ef41b86fb415c822f0501b20a8317825024cce56d79d9f121eba95ca3692	gas 55365	status 0x1	to 0x171a4217b86a807a64eb94757db6849fb4bdbaa0	approve(address,uint256)
+trade5	tx 0x84726b6f0388a6de2372c86df0199c9518313e186bacf6922d10313917bd0b3f	gas 30478	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade5	tx 0xb9b10a37bf315bff7223fe63b93b267cb9d9dc343e6d538aea04833016fd85e6	gas 231496	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade5	tx 0x93621d83db71d196f24c13745ef3615de04b52a986d8db782c8096383926347f	gas 51321	status 0x1	to 0x178b01f61cbea1d2a5581fe1621be607835ec349	approve(address,uint256)
+trade5	tx 0x99f23ab013cd1606e596c030429eab21ba1f456b14b772eabe8c9d15a44070f6	gas 30538	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade5	tx 0xec1a5cbd21e979006b1b858c171afec65e4eeab73f2a220c04625a7768560694	gas 227863	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade5	tx 0x147f3d09395817ddd47201f2318a421046e53b0bb6ec930eab0226a5f351463e	gas 49061	status 0x1	to 0xece5ca8bf9220718e5727754026757512212cb3c	approve(address,uint256)
+trade5	tx 0x68bec8f7af6f3dbf0e5ecd08dc55ca9b649c6dc2b7041a597b36e1e3ade51797	gas 30562	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade5	tx 0x0e513f72be5402dbf178166219cbe8819fcb060d29a2a5547fdfa215e08768e6	gas 233644	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade5	TOTAL 12 transactions	gas 1257799
+trade6	forge script script/CanaryPortal9.s.sol:CanaryPortal9Trade --rpc-url http://127.0.0.1:8573 --unlocked --sender 0xC4EA700000000000000000000000000000C4EA70 --broadcast 
+        bought on EURC, quote raw / min out: 44412854 15020272227088386194309023
+        bought on cirBTC, quote raw / min out: 59372 15573937691406725636281901
+        bought on XAUM, quote raw / min out: 12072040517985900 15566470164345822347954727
+        bought on ARGUS, quote raw / min out: 3111666831778791780951 15571723861108230540363159
+trade6	tx 0xf6c31003b6667f4949917aaf8f8f9fbb14dca875f79ad4424d64cd8ef31dbd1b	gas 55389	status 0x1	to 0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1	approve(address,uint256)
+trade6	tx 0x3d9aff522aa7d72a306a4007fac9f56e444478679eec89855cc1999fbf805731	gas 30502	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade6	tx 0x69498fd886eb7b5981c71bcccb8eba44ee64ec79c1af8108bd3daba6be90d43f	gas 231516	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade6	tx 0x661543954f1515b629be6027d3c90712fbb5dddada25674a125bd235fe491887	gas 55365	status 0x1	to 0x171a4217b86a807a64eb94757db6849fb4bdbaa0	approve(address,uint256)
+trade6	tx 0x1e78dafe2ec029e4801ce3f940c6ce019765a639a4a26bfb4fb75f730175d8eb	gas 30478	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade6	tx 0x268c3b08407903e0b5e6cee0f401d283071102d071ca1c8cbd7fe3eaba2c999b	gas 230484	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade6	tx 0xf0f5d1ab998532ed654fb130dd7afef99ead6cd2338c730924f86e626f111032	gas 51321	status 0x1	to 0x178b01f61cbea1d2a5581fe1621be607835ec349	approve(address,uint256)
+trade6	tx 0xa2bd580c8df8865d5cd63761815b3670f1388860035582ea610ecc8b7331f2ac	gas 30538	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade6	tx 0xe09ba39d82f7deab978cb8a1a1ba7eb0bedc4027994e8efdd3af6db15ff4f417	gas 227739	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade6	tx 0x98959c3a12aabd3d1b0bd8adf1ab488af3f0a7194e42c67ed2e4b46b27fa897b	gas 49061	status 0x1	to 0xece5ca8bf9220718e5727754026757512212cb3c	approve(address,uint256)
+trade6	tx 0xe2fbe19129bf0ed06bbd6772eeadf9897f7def66244ecde4a955c4bf11fd3738	gas 30562	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade6	tx 0xa0312071c2113dd63dcfab539bb83bf4dcbac786a9fb5d0e9d56ad9022aab4cc	gas 233676	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade6	TOTAL 12 transactions	gas 1256631
+trade7	forge script script/CanaryPortal9.s.sol:CanaryPortal9Trade --rpc-url http://127.0.0.1:8573 --unlocked --sender 0xC4EA700000000000000000000000000000C4EA70 --broadcast 
+        bought on EURC, quote raw / min out: 44412854 14520467734939884581206788
+        bought on cirBTC, quote raw / min out: 59372 15045922176431846291920166
+        bought on XAUM, quote raw / min out: 12072040517985900 15038983589430956911847470
+        bought on ARGUS, quote raw / min out: 3111666831778791780951 15043869628501112762205037
+trade7	tx 0x267e1b84865b8497e2ef28c58baa91be596c303ca8412a2781a856e7c5ccef74	gas 55389	status 0x1	to 0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1	approve(address,uint256)
+trade7	tx 0x68ecd344aa2fb117d4d86d7d744effff3211f5b8d6eefe390bf73b98ed5b75d5	gas 30502	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade7	tx 0xa0dbb52a220852ed2acf0e1087365d06f9817ae5cf86769f2a3c07f477bcacc0	gas 231480	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade7	tx 0x36f0698531ff90c2c42363225e917d8030748698a3190b994e8b6fa205f0645b	gas 55365	status 0x1	to 0x171a4217b86a807a64eb94757db6849fb4bdbaa0	approve(address,uint256)
+trade7	tx 0x4196122ec6f32b191ea57a270048b117ff4a1322d09c1152d033b11165066752	gas 30478	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade7	tx 0x10b7ded6a6179201d3e2d2f2f7e18f712309592290a6c06390fd1b9c0eb91726	gas 231436	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade7	tx 0xeb016662bc14b4b7d25dee7a61c05fde465afaa092926505a2588aae93090372	gas 51321	status 0x1	to 0x178b01f61cbea1d2a5581fe1621be607835ec349	approve(address,uint256)
+trade7	tx 0xadca7b80145ece1361eaf317f572b44b9e5347aecab249d0b0d9fa68f8b26791	gas 30538	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade7	tx 0x3aafb9666d7e0d47b78b11abe1a38c99d0601fb935e21290ee221b901da8529d	gas 227771	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade7	tx 0x9831b06ec7407e184208a4ad436ac92734f4ebd4bfc568d14da668b84d9a58f0	gas 49061	status 0x1	to 0xece5ca8bf9220718e5727754026757512212cb3c	approve(address,uint256)
+trade7	tx 0x75796167837582135a305fddd53f9937a48909703713df00df4f763c73004092	gas 30562	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade7	tx 0x91dc355bf00437484d5a75d0a0f6986cdcba1361f3ec7baec86cbf01abfc8ed7	gas 233648	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade7	TOTAL 12 transactions	gas 1257551
+trade8	forge script script/CanaryPortal9.s.sol:CanaryPortal9Trade --rpc-url http://127.0.0.1:8573 --unlocked --sender 0xC4EA700000000000000000000000000000C4EA70 --broadcast 
+        bought on EURC, quote raw / min out: 44412854 14045201717857026807257035
+        bought on cirBTC, quote raw / min out: 59372 14544311637874566623574542
+        bought on XAUM, quote raw / min out: 12072040517985900 14537861986242077972158245
+        bought on ARGUS, quote raw / min out: 3111666831778791780951 14542408067525747731468547
+trade8	tx 0x4cbce1ca753f24783a8ca179eb1c6e74471f4248070d6417d2c9bf8ab1552612	gas 55389	status 0x1	to 0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1	approve(address,uint256)
+trade8	tx 0xaf27b13279679d0e7e443432baa1741d8ec1572c148ae173dc2eb14566b418bf	gas 30502	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade8	tx 0xfea22f78f1754e8a446061dc036bc58743fc55c1eb5bb9367db1901dc06c77f2	gas 231480	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade8	tx 0x7397c585cfb5038b3c20fd70dbfb64263101321bbaf421de65c3c28928764945	gas 55365	status 0x1	to 0x171a4217b86a807a64eb94757db6849fb4bdbaa0	approve(address,uint256)
+trade8	tx 0x359350dc11bf350b681c9626b4280e775c0d6839a3fc0ef159a06f41360dbb57	gas 30478	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade8	tx 0x40232ad099f3143901df7502c2d502a5fbb0238a914807e91ff57d8a3374b0d4	gas 231432	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade8	tx 0xe0af3cae7b702debcdfec732260461318540435c11cdc37f1f44a1a0a4531065	gas 51321	status 0x1	to 0x178b01f61cbea1d2a5581fe1621be607835ec349	approve(address,uint256)
+trade8	tx 0x4108a12e1485c6c76cb82144fb459f449cf127d79521379ba2618bdf3d8ac846	gas 30538	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade8	tx 0xde456559220c479432d6b38a7e2cceb33cb239211f2c493659c23ec00558661e	gas 226886	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade8	tx 0x1d3b4e99abd0aa80ab5de7d316208bed4f1e33bfc02f0c3f2298d70ccd53b72b	gas 49061	status 0x1	to 0xece5ca8bf9220718e5727754026757512212cb3c	approve(address,uint256)
+trade8	tx 0x148254b535c6ca29685db42c7dafa245c04e180f47d74ecb019386f785551ce0	gas 30562	status 0x1	to 0x000000000022d473030f116ddee9f6b43ac78ba3	approve(address,address,uint160,uint48)
+trade8	tx 0xc971fc133c53169113e83995a106908264aac81b38d867f5bd856c9c43581e5c	gas 232815	status 0x1	to 0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1	execute(bytes,bytes[],uint256)
+trade8	TOTAL 12 transactions	gas 1255829
+tradeUsdc	tools/portal9-broadcast canary-trade-usdc's code (run_usdc_buys) against http://127.0.0.1:8573 from the unlocked trader 0xC4EA700000000000000000000000000000C4EA70; gates run live: usdc_canaries (the set vs the config), require_fresh (AF-11), require_safe_nonce before every round (the manifest's fund.nonceAfter 11), every send's cast estimate; production-only gates NOT run (they refuse a rehearsal config or a loopback by design): signer_checks / DEPLOY-12 and the wallet flag (--unlocked here), require_approved / DEPLOY-15, require_build_settings, require_audit_binding, require_known_arc, require_arc_rpc / RA-T-3, require_predictions_current, require_offline_clean / AF-93
+tradeUsdc	portal9-broadcast: canary-trade-usdc: 3 canaries USDC 0x703591fe3e70e8c84888bd916781137cb9d0ac11, bUSDC-EURC 0xb87300505e7d560279db4f4e2ad68b090c6b1c79, bUSDC-ARGUS 0x4b41909b6aa0d1939b3ad5decfe58a1fec0a3cd4; rounds 1..8, from 0xC4EA700000000000000000000000000000C4EA70
+tradeUsdc	PORTAL9_CANARY_USDC_PLAN USDC 0x703591fe3e70e8c84888bd916781137cb9d0ac11 quote 0x3600000000000000000000000000000000000000 buy raw 50000000
+tradeUsdc	PORTAL9_CANARY_USDC_PLAN bUSDC-EURC 0xb87300505e7d560279db4f4e2ad68b090c6b1c79 quote 0x8c15bb08a06983db413745cb215d80ff4e5ede31 buy raw 49999974056329637288
+tradeUsdc	PORTAL9_CANARY_USDC_PLAN bUSDC-ARGUS 0x4b41909b6aa0d1939b3ad5decfe58a1fec0a3cd4 quote 0x5cf7a6722e50f5546f439e00693c3f3bf89ce62d buy raw 50012499374781282607
+tradeUsdc	PORTAL9_CANARY_USDC_DRYRUN USDC 0x703591fe3e70e8c84888bd916781137cb9d0ac11 quote 0x3600000000000000000000000000000000000000 price 1000000000000000000 buy raw 50000000 fill 18802996776560299019347699 min out 18614966808794696029154222 approve gas 55772
+tradeUsdc	PORTAL9_CANARY_USDC_DRYRUN bUSDC-EURC 0xb87300505e7d560279db4f4e2ad68b090c6b1c79 quote 0x8c15bb08a06983db413745cb215d80ff4e5ede31 price 1000000518873676484 buy raw 49999974056329637288 mint 49999974056329637288 ok fill 18663339579849960388736586 min out 18476706184051460784849220 approve gas 55832,55831,45933
+tradeUsdc	PORTAL9_CANARY_USDC_DRYRUN bUSDC-ARGUS 0x4b41909b6aa0d1939b3ad5decfe58a1fec0a3cd4 quote 0x5cf7a6722e50f5546f439e00693c3f3bf89ce62d price 999750074982503566 buy raw 50012499374781282607 mint 50012499374781282607 ok fill 18667927567600554901229926 min out 18481248291924549352217626 approve gas 55820,49466,45933
+tradeUsdc	portal9-broadcast: canary-trade-usdc --simulate: the dry run read 3 canaries, nothing sent
+tradeUsdc	portal9-broadcast: canary-trade-usdc: 3 canaries USDC 0x703591fe3e70e8c84888bd916781137cb9d0ac11, bUSDC-EURC 0xb87300505e7d560279db4f4e2ad68b090c6b1c79, bUSDC-ARGUS 0x4b41909b6aa0d1939b3ad5decfe58a1fec0a3cd4; rounds 1..8, from 0xC4EA700000000000000000000000000000C4EA70
+tradeUsdc	portal9-broadcast: USDC: sending approve(Permit2, 50000000) of USDC's quote to 0x3600000000000000000000000000000000000000
+tradeUsdc	portal9-broadcast: USDC: sending Permit2 approve(USDC's quote, Universal Router, 50000000) to 0x000000000022D473030F116dDEE9F6B43aC78BA3
+tradeUsdc	portal9-broadcast: USDC: sending the swap (50000000 of USDC's quote for at least 18614966808794696029154222 0x703591fe3e70e8c84888bd916781137cb9d0ac11) to 0x4fcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1
+tradeUsdc	PORTAL9_CANARY_USDC_BUY round 1 USDC 0x703591fe3e70e8c84888bd916781137cb9d0ac11 quote raw 50000000 fill 18802996776560299019347699 min out 18614966808794696029154222 tx 0x553da94775ed365cb7ae919c97fe2f8605a75b0be8e15e8a48249565f1476f35 block 23926392
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending approve(bUSDC-EURC, 24999988) of constituent to 0x3600000000000000000000000000000000000000
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending approve(bUSDC-EURC, 22206439) of constituent to 0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending mint(49999974056329637288, trader) of bUSDC-EURC to 0x8c15bb08a06983db413745cb215d80ff4e5ede31
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending approve(Permit2, 49999974056329637288) of bUSDC-EURC's quote to 0x8c15bb08a06983db413745cb215d80ff4e5ede31
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending Permit2 approve(bUSDC-EURC's quote, Universal Router, 49999974056329637288) to 0x000000000022D473030F116dDEE9F6B43aC78BA3
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending the swap (49999974056329637288 of bUSDC-EURC's quote for at least 18476706184051460784849220 0xb87300505e7d560279db4f4e2ad68b090c6b1c79) to 0x4fcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1
+tradeUsdc	PORTAL9_CANARY_USDC_BUY round 1 bUSDC-EURC 0xb87300505e7d560279db4f4e2ad68b090c6b1c79 quote raw 49999974056329637288 fill 18663339579849960388736586 min out 18476706184051460784849220 tx 0xb7f585edda96397552272767e7e74da121f9024f49ba4ae59c25807425f3d18e block 23926398
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending approve(bUSDC-ARGUS, 25006250) of constituent to 0x3600000000000000000000000000000000000000
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending approve(bUSDC-ARGUS, 1555444476990146999736) of constituent to 0xece5ca8bf9220718e5727754026757512212cb3c
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending mint(50012499374781282607, trader) of bUSDC-ARGUS to 0x5cf7a6722e50f5546f439e00693c3f3bf89ce62d
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending approve(Permit2, 50012499374781282607) of bUSDC-ARGUS's quote to 0x5cf7a6722e50f5546f439e00693c3f3bf89ce62d
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending Permit2 approve(bUSDC-ARGUS's quote, Universal Router, 50012499374781282607) to 0x000000000022D473030F116dDEE9F6B43aC78BA3
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending the swap (50012499374781282607 of bUSDC-ARGUS's quote for at least 18481248291924549352217626 0x4b41909b6aa0d1939b3ad5decfe58a1fec0a3cd4) to 0x4fcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1
+tradeUsdc	PORTAL9_CANARY_USDC_BUY round 1 bUSDC-ARGUS 0x4b41909b6aa0d1939b3ad5decfe58a1fec0a3cd4 quote raw 50012499374781282607 fill 18667927567600554901229926 min out 18481248291924549352217626 tx 0xc72fa9959f26a5b9871bfe8ea94d5b202d195cac4481196a7a3beb109abf1270 block 23926404
+tradeUsdc	portal9-broadcast: USDC: sending approve(Permit2, 50000000) of USDC's quote to 0x3600000000000000000000000000000000000000
+tradeUsdc	portal9-broadcast: USDC: sending Permit2 approve(USDC's quote, Universal Router, 50000000) to 0x000000000022D473030F116dDEE9F6B43aC78BA3
+tradeUsdc	portal9-broadcast: USDC: sending the swap (50000000 of USDC's quote for at least 17927849634064204526895867 0x703591fe3e70e8c84888bd916781137cb9d0ac11) to 0x4fcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1
+tradeUsdc	PORTAL9_CANARY_USDC_BUY round 2 USDC 0x703591fe3e70e8c84888bd916781137cb9d0ac11 quote raw 50000000 fill 18108939024307277299894816 min out 17927849634064204526895867 tx 0x82ee7215181512d60611a98faca82595861987947170dac1eef0740fed988703 block 23926408
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending approve(bUSDC-EURC, 24999988) of constituent to 0x3600000000000000000000000000000000000000
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending approve(bUSDC-EURC, 22206439) of constituent to 0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending mint(49999974056329637288, trader) of bUSDC-EURC to 0x8c15bb08a06983db413745cb215d80ff4e5ede31
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending approve(Permit2, 49999974056329637288) of bUSDC-EURC's quote to 0x8c15bb08a06983db413745cb215d80ff4e5ede31
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending Permit2 approve(bUSDC-EURC's quote, Universal Router, 49999974056329637288) to 0x000000000022D473030F116dDEE9F6B43aC78BA3
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending the swap (49999974056329637288 of bUSDC-EURC's quote for at least 17799665289625274558110039 0xb87300505e7d560279db4f4e2ad68b090c6b1c79) to 0x4fcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1
+tradeUsdc	PORTAL9_CANARY_USDC_BUY round 2 bUSDC-EURC 0xb87300505e7d560279db4f4e2ad68b090c6b1c79 quote raw 49999974056329637288 fill 17979459888510378341525292 min out 17799665289625274558110039 tx 0x8636f1906e73f456f4dad6274bacda8d65312d7f0d5c9d4f66aebb0477e2ac98 block 23926414
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending approve(bUSDC-ARGUS, 25006250) of constituent to 0x3600000000000000000000000000000000000000
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending approve(bUSDC-ARGUS, 1555444476990146999736) of constituent to 0xece5ca8bf9220718e5727754026757512212cb3c
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending mint(50012499374781282607, trader) of bUSDC-ARGUS to 0x5cf7a6722e50f5546f439e00693c3f3bf89ce62d
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending approve(Permit2, 50012499374781282607) of bUSDC-ARGUS's quote to 0x5cf7a6722e50f5546f439e00693c3f3bf89ce62d
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending Permit2 approve(bUSDC-ARGUS's quote, Universal Router, 50012499374781282607) to 0x000000000022D473030F116dDEE9F6B43aC78BA3
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending the swap (50012499374781282607 of bUSDC-ARGUS's quote for at least 17803877534631671227186588 0x4b41909b6aa0d1939b3ad5decfe58a1fec0a3cd4) to 0x4fcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1
+tradeUsdc	PORTAL9_CANARY_USDC_BUY round 2 bUSDC-ARGUS 0x4b41909b6aa0d1939b3ad5decfe58a1fec0a3cd4 quote raw 50012499374781282607 fill 17983714681446132552713726 min out 17803877534631671227186588 tx 0x54afbe590040d9740dcf6e3df7883af859ad64d0087c1110d75e5ce801c8d9ac block 23926420
+tradeUsdc	portal9-broadcast: USDC: sending approve(Permit2, 50000000) of USDC's quote to 0x3600000000000000000000000000000000000000
+tradeUsdc	portal9-broadcast: USDC: sending Permit2 approve(USDC's quote, Universal Router, 50000000) to 0x000000000022D473030F116dDEE9F6B43aC78BA3
+tradeUsdc	portal9-broadcast: USDC: sending the swap (50000000 of USDC's quote for at least 17278087422492285706567355 0x703591fe3e70e8c84888bd916781137cb9d0ac11) to 0x4fcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1
+tradeUsdc	PORTAL9_CANARY_USDC_BUY round 3 USDC 0x703591fe3e70e8c84888bd916781137cb9d0ac11 quote raw 50000000 fill 17452613558073015865219551 min out 17278087422492285706567355 tx 0x406bb5dbd843fd9a362f42db293e68dec7ca20fa268717c8df262f345db91767 block 23926424
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending approve(bUSDC-EURC, 25001237) of constituent to 0x3600000000000000000000000000000000000000
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending approve(bUSDC-EURC, 22207549) of constituent to 0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending mint(50002473931335951134, trader) of bUSDC-EURC to 0x8c15bb08a06983db413745cb215d80ff4e5ede31
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending approve(Permit2, 50002473931335951134) of bUSDC-EURC's quote to 0x8c15bb08a06983db413745cb215d80ff4e5ede31
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending Permit2 approve(bUSDC-EURC's quote, Universal Router, 50002473931335951134) to 0x000000000022D473030F116dDEE9F6B43aC78BA3
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending the swap (50002473931335951134 of bUSDC-EURC's quote for at least 17160010498463189669363012 0xb87300505e7d560279db4f4e2ad68b090c6b1c79) to 0x4fcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1
+tradeUsdc	PORTAL9_CANARY_USDC_BUY round 3 bUSDC-EURC 0xb87300505e7d560279db4f4e2ad68b090c6b1c79 quote raw 50002473931335951134 fill 17333343937841605726629306 min out 17160010498463189669363012 tx 0x8fcb1b2620f48871725c8c9d79aa1d1d5f5c7fa13b24e09d21e0ee42d04812d9 block 23926430
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending approve(bUSDC-ARGUS, 25007500) of constituent to 0x3600000000000000000000000000000000000000
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending approve(bUSDC-ARGUS, 1555522225883496548907) of constituent to 0xece5ca8bf9220718e5727754026757512212cb3c
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending mint(50014999249600060144, trader) of bUSDC-ARGUS to 0x5cf7a6722e50f5546f439e00693c3f3bf89ce62d
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending approve(Permit2, 50014999249600060144) of bUSDC-ARGUS's quote to 0x5cf7a6722e50f5546f439e00693c3f3bf89ce62d
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending Permit2 approve(bUSDC-ARGUS's quote, Universal Router, 50014999249600060144) to 0x000000000022D473030F116dDEE9F6B43aC78BA3
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending the swap (50014999249600060144 of bUSDC-ARGUS's quote for at least 17163919326653891775430119 0x4b41909b6aa0d1939b3ad5decfe58a1fec0a3cd4) to 0x4fcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1
+tradeUsdc	PORTAL9_CANARY_USDC_BUY round 3 bUSDC-ARGUS 0x4b41909b6aa0d1939b3ad5decfe58a1fec0a3cd4 quote raw 50014999249600060144 fill 17337292249145345227707191 min out 17163919326653891775430119 tx 0xc8b20ffb9897a623ac582d121f30c72f6f6b44a596f95c16944189decc4d200a block 23926436
+tradeUsdc	portal9-broadcast: USDC: sending approve(Permit2, 50000000) of USDC's quote to 0x3600000000000000000000000000000000000000
+tradeUsdc	portal9-broadcast: USDC: sending Permit2 approve(USDC's quote, Universal Router, 50000000) to 0x000000000022D473030F116dDEE9F6B43aC78BA3
+tradeUsdc	portal9-broadcast: USDC: sending the swap (50000000 of USDC's quote for at least 16663020643971248845433758 0x703591fe3e70e8c84888bd916781137cb9d0ac11) to 0x4fcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1
+tradeUsdc	PORTAL9_CANARY_USDC_BUY round 4 USDC 0x703591fe3e70e8c84888bd916781137cb9d0ac11 quote raw 50000000 fill 16831333983809342268114908 min out 16663020643971248845433758 tx 0x9cd44c892cd25b462013c7d800b06fa023dc5f534e4dbab90006cb0da8d87278 block 23926440
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending approve(bUSDC-EURC, 25001237) of constituent to 0x3600000000000000000000000000000000000000
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending approve(bUSDC-EURC, 22207549) of constituent to 0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending mint(50002473931335951134, trader) of bUSDC-EURC to 0x8c15bb08a06983db413745cb215d80ff4e5ede31
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending approve(Permit2, 50002473931335951134) of bUSDC-EURC's quote to 0x8c15bb08a06983db413745cb215d80ff4e5ede31
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending Permit2 approve(bUSDC-EURC's quote, Universal Router, 50002473931335951134) to 0x000000000022D473030F116dDEE9F6B43aC78BA3
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending the swap (50002473931335951134 of bUSDC-EURC's quote for at least 16553414350574490632285888 0xb87300505e7d560279db4f4e2ad68b090c6b1c79) to 0x4fcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1
+tradeUsdc	PORTAL9_CANARY_USDC_BUY round 4 bUSDC-EURC 0xb87300505e7d560279db4f4e2ad68b090c6b1c79 quote raw 50002473931335951134 fill 16720620556135849123521099 min out 16553414350574490632285888 tx 0x92be21cb9b4e7cf252acc52605440a11cdc60d7944fba6f87f1768abd96f141a block 23926446
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending approve(bUSDC-ARGUS, 25007500) of constituent to 0x3600000000000000000000000000000000000000
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending approve(bUSDC-ARGUS, 1555522225883496548907) of constituent to 0xece5ca8bf9220718e5727754026757512212cb3c
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending mint(50014999249600060144, trader) of bUSDC-ARGUS to 0x5cf7a6722e50f5546f439e00693c3f3bf89ce62d
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending approve(Permit2, 50014999249600060144) of bUSDC-ARGUS's quote to 0x5cf7a6722e50f5546f439e00693c3f3bf89ce62d
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending Permit2 approve(bUSDC-ARGUS's quote, Universal Router, 50014999249600060144) to 0x000000000022D473030F116dDEE9F6B43aC78BA3
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending the swap (50014999249600060144 of bUSDC-ARGUS's quote for at least 16557043768599111324770522 0x4b41909b6aa0d1939b3ad5decfe58a1fec0a3cd4) to 0x4fcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1
+tradeUsdc	PORTAL9_CANARY_USDC_BUY round 4 bUSDC-ARGUS 0x4b41909b6aa0d1939b3ad5decfe58a1fec0a3cd4 quote raw 50014999249600060144 fill 16724286634948597297748003 min out 16557043768599111324770522 tx 0x0ea542ded13eb5823f5011c62fc6e317cfe18acc304611137af58f5c71301337 block 23926452
+tradeUsdc	portal9-broadcast: USDC: sending approve(Permit2, 50000000) of USDC's quote to 0x3600000000000000000000000000000000000000
+tradeUsdc	portal9-broadcast: USDC: sending Permit2 approve(USDC's quote, Universal Router, 50000000) to 0x000000000022D473030F116dDEE9F6B43aC78BA3
+tradeUsdc	portal9-broadcast: USDC: sending the swap (50000000 of USDC's quote for at least 16080222314721057432787710 0x703591fe3e70e8c84888bd916781137cb9d0ac11) to 0x4fcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1
+tradeUsdc	PORTAL9_CANARY_USDC_BUY round 5 USDC 0x703591fe3e70e8c84888bd916781137cb9d0ac11 quote raw 50000000 fill 16242648802748542861401728 min out 16080222314721057432787710 tx 0x51076ded6d294a65b51d6e14e9ec74b4814b3298a04b01cb71446f891988aa99 block 23926456
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending approve(bUSDC-EURC, 25001237) of constituent to 0x3600000000000000000000000000000000000000
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending approve(bUSDC-EURC, 22207549) of constituent to 0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending mint(50002473931335951134, trader) of bUSDC-EURC to 0x8c15bb08a06983db413745cb215d80ff4e5ede31
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending approve(Permit2, 50002473931335951134) of bUSDC-EURC's quote to 0x8c15bb08a06983db413745cb215d80ff4e5ede31
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending Permit2 approve(bUSDC-EURC's quote, Universal Router, 50002473931335951134) to 0x000000000022D473030F116dDEE9F6B43aC78BA3
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending the swap (50002473931335951134 of bUSDC-EURC's quote for at least 15978423801800164968012338 0xb87300505e7d560279db4f4e2ad68b090c6b1c79) to 0x4fcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1
+tradeUsdc	PORTAL9_CANARY_USDC_BUY round 5 bUSDC-EURC 0xb87300505e7d560279db4f4e2ad68b090c6b1c79 quote raw 50002473931335951134 fill 16139822022020368654557918 min out 15978423801800164968012338 tx 0xdf42e5b90b5e7fb9779a513c8b4f1beda92fd8ffc95404c7e0238f01cbfae53d block 23926462
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending approve(bUSDC-ARGUS, 25007500) of constituent to 0x3600000000000000000000000000000000000000
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending approve(bUSDC-ARGUS, 1555522225883496548907) of constituent to 0xece5ca8bf9220718e5727754026757512212cb3c
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending mint(50014999249600060144, trader) of bUSDC-ARGUS to 0x5cf7a6722e50f5546f439e00693c3f3bf89ce62d
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending approve(Permit2, 50014999249600060144) of bUSDC-ARGUS's quote to 0x5cf7a6722e50f5546f439e00693c3f3bf89ce62d
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending Permit2 approve(bUSDC-ARGUS's quote, Universal Router, 50014999249600060144) to 0x000000000022D473030F116dDEE9F6B43aC78BA3
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending the swap (50014999249600060144 of bUSDC-ARGUS's quote for at least 15981795600486840704317449 0x4b41909b6aa0d1939b3ad5decfe58a1fec0a3cd4) to 0x4fcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1
+tradeUsdc	PORTAL9_CANARY_USDC_BUY round 5 bUSDC-ARGUS 0x4b41909b6aa0d1939b3ad5decfe58a1fec0a3cd4 quote raw 50014999249600060144 fill 16143227879279637075068131 min out 15981795600486840704317449 tx 0x607534a939eefb0ec9e56d519dee47f19c92cf2b30f51333924dc1cee712cbdf block 23926468
+tradeUsdc	portal9-broadcast: USDC: sending approve(Permit2, 50000000) of USDC's quote to 0x3600000000000000000000000000000000000000
+tradeUsdc	portal9-broadcast: USDC: sending Permit2 approve(USDC's quote, Universal Router, 50000000) to 0x000000000022D473030F116dDEE9F6B43aC78BA3
+tradeUsdc	portal9-broadcast: USDC: sending the swap (50000000 of USDC's quote for at least 15527474016354665497254209 0x703591fe3e70e8c84888bd916781137cb9d0ac11) to 0x4fcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1
+tradeUsdc	PORTAL9_CANARY_USDC_BUY round 6 USDC 0x703591fe3e70e8c84888bd916781137cb9d0ac11 quote raw 50000000 fill 15684317188237035855812333 min out 15527474016354665497254209 tx 0x6f3914f9aa253680a067c2781e35e294a5e2dc490b0aa5f19b763ac5f998d120 block 23926472
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending approve(bUSDC-EURC, 25001237) of constituent to 0x3600000000000000000000000000000000000000
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending approve(bUSDC-EURC, 22207549) of constituent to 0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending mint(50002473931335951134, trader) of bUSDC-EURC to 0x8c15bb08a06983db413745cb215d80ff4e5ede31
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending approve(Permit2, 50002473931335951134) of bUSDC-EURC's quote to 0x8c15bb08a06983db413745cb215d80ff4e5ede31
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending Permit2 approve(bUSDC-EURC's quote, Universal Router, 50002473931335951134) to 0x000000000022D473030F116dDEE9F6B43aC78BA3
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending the swap (50002473931335951134 of bUSDC-EURC's quote for at least 15432880664585761470188142 0xb87300505e7d560279db4f4e2ad68b090c6b1c79) to 0x4fcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1
+tradeUsdc	PORTAL9_CANARY_USDC_BUY round 6 bUSDC-EURC 0xb87300505e7d560279db4f4e2ad68b090c6b1c79 quote raw 50002473931335951134 fill 15588768348066425727462770 min out 15432880664585761470188142 tx 0x170b93e0822898064306322b5b3d9f8ee3671c7bacb4a484604af80dce1a278e block 23926478
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending approve(bUSDC-ARGUS, 25007500) of constituent to 0x3600000000000000000000000000000000000000
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending approve(bUSDC-ARGUS, 1555522225883496548907) of constituent to 0xece5ca8bf9220718e5727754026757512212cb3c
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending mint(50014999249600060144, trader) of bUSDC-ARGUS to 0x5cf7a6722e50f5546f439e00693c3f3bf89ce62d
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending approve(Permit2, 50014999249600060144) of bUSDC-ARGUS's quote to 0x5cf7a6722e50f5546f439e00693c3f3bf89ce62d
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending Permit2 approve(bUSDC-ARGUS's quote, Universal Router, 50014999249600060144) to 0x000000000022D473030F116dDEE9F6B43aC78BA3
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending the swap (50014999249600060144 of bUSDC-ARGUS's quote for at least 15436014661216161162313699 0x4b41909b6aa0d1939b3ad5decfe58a1fec0a3cd4) to 0x4fcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1
+tradeUsdc	PORTAL9_CANARY_USDC_BUY round 6 bUSDC-ARGUS 0x4b41909b6aa0d1939b3ad5decfe58a1fec0a3cd4 quote raw 50014999249600060144 fill 15591934001228445618498686 min out 15436014661216161162313699 tx 0x2d2fdc650e435e57c5a43de6cf30c02049d127a873a8d0e01507cf9799b72860 block 23926484
+tradeUsdc	portal9-broadcast: USDC: sending approve(Permit2, 50000000) of USDC's quote to 0x3600000000000000000000000000000000000000
+tradeUsdc	portal9-broadcast: USDC: sending Permit2 approve(USDC's quote, Universal Router, 50000000) to 0x000000000022D473030F116dDEE9F6B43aC78BA3
+tradeUsdc	portal9-broadcast: USDC: sending the swap (50000000 of USDC's quote for at least 15002744751350854872002448 0x703591fe3e70e8c84888bd916781137cb9d0ac11) to 0x4fcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1
+tradeUsdc	PORTAL9_CANARY_USDC_BUY round 7 USDC 0x703591fe3e70e8c84888bd916781137cb9d0ac11 quote raw 50000000 fill 15154287627627126133335807 min out 15002744751350854872002448 tx 0x9fa981e8d7ce20d9115f717559936f0df73bb7bab4f115ce4d64c76139ed40c9 block 23926488
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending approve(bUSDC-EURC, 25001237) of constituent to 0x3600000000000000000000000000000000000000
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending approve(bUSDC-EURC, 22207549) of constituent to 0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending mint(50002473931335951134, trader) of bUSDC-EURC to 0x8c15bb08a06983db413745cb215d80ff4e5ede31
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending approve(Permit2, 50002473931335951134) of bUSDC-EURC's quote to 0x8c15bb08a06983db413745cb215d80ff4e5ede31
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending Permit2 approve(bUSDC-EURC's quote, Universal Router, 50002473931335951134) to 0x000000000022D473030F116dDEE9F6B43aC78BA3
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending the swap (50002473931335951134 of bUSDC-EURC's quote for at least 14914807874116159288414034 0xb87300505e7d560279db4f4e2ad68b090c6b1c79) to 0x4fcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1
+tradeUsdc	PORTAL9_CANARY_USDC_BUY round 7 bUSDC-EURC 0xb87300505e7d560279db4f4e2ad68b090c6b1c79 quote raw 50002473931335951134 fill 15065462499107231604458621 min out 14914807874116159288414034 tx 0x4f1ca181cb7fe1624cda03c01ec6c8ca7568dd57180114a39c841d99e28dfec7 block 23926494
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending approve(bUSDC-ARGUS, 25007500) of constituent to 0x3600000000000000000000000000000000000000
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending approve(bUSDC-ARGUS, 1555522225883496548907) of constituent to 0xece5ca8bf9220718e5727754026757512212cb3c
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending mint(50014999249600060144, trader) of bUSDC-ARGUS to 0x5cf7a6722e50f5546f439e00693c3f3bf89ce62d
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending approve(Permit2, 50014999249600060144) of bUSDC-ARGUS's quote to 0x5cf7a6722e50f5546f439e00693c3f3bf89ce62d
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending Permit2 approve(bUSDC-ARGUS's quote, Universal Router, 50014999249600060144) to 0x000000000022D473030F116dDEE9F6B43aC78BA3
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending the swap (50014999249600060144 of bUSDC-ARGUS's quote for at least 14917722118127310756066818 0x4b41909b6aa0d1939b3ad5decfe58a1fec0a3cd4) to 0x4fcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1
+tradeUsdc	PORTAL9_CANARY_USDC_BUY round 7 bUSDC-ARGUS 0x4b41909b6aa0d1939b3ad5decfe58a1fec0a3cd4 quote raw 50014999249600060144 fill 15068406179926576521279615 min out 14917722118127310756066818 tx 0x3e9f7c977fd83397d3ad6314add3339ae9b0e0286e6725f6e7e95a287721a09d block 23926500
+tradeUsdc	portal9-broadcast: USDC: sending approve(Permit2, 50000000) of USDC's quote to 0x3600000000000000000000000000000000000000
+tradeUsdc	portal9-broadcast: USDC: sending Permit2 approve(USDC's quote, Universal Router, 50000000) to 0x000000000022D473030F116dDEE9F6B43aC78BA3
+tradeUsdc	portal9-broadcast: USDC: sending the swap (50000000 of USDC's quote for at least 14504172257895629221896751 0x703591fe3e70e8c84888bd916781137cb9d0ac11) to 0x4fcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1
+tradeUsdc	PORTAL9_CANARY_USDC_BUY round 8 USDC 0x703591fe3e70e8c84888bd916781137cb9d0ac11 quote raw 50000000 fill 14650679048379423456461365 min out 14504172257895629221896751 tx 0xc2d32a9823fe9ff404d7b8c9201041a1cfaf59bf6fcb58381e0d396290d06eda block 23926504
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending approve(bUSDC-EURC, 25001237) of constituent to 0x3600000000000000000000000000000000000000
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending approve(bUSDC-EURC, 22207549) of constituent to 0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending mint(50002473931335951134, trader) of bUSDC-EURC to 0x8c15bb08a06983db413745cb215d80ff4e5ede31
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending approve(Permit2, 50002473931335951134) of bUSDC-EURC's quote to 0x8c15bb08a06983db413745cb215d80ff4e5ede31
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending Permit2 approve(bUSDC-EURC's quote, Universal Router, 50002473931335951134) to 0x000000000022D473030F116dDEE9F6B43aC78BA3
+tradeUsdc	portal9-broadcast: bUSDC-EURC: sending the swap (50002473931335951134 of bUSDC-EURC's quote for at least 14422391548870191434098433 0xb87300505e7d560279db4f4e2ad68b090c6b1c79) to 0x4fcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1
+tradeUsdc	PORTAL9_CANARY_USDC_BUY round 8 bUSDC-EURC 0xb87300505e7d560279db4f4e2ad68b090c6b1c79 quote raw 50002473931335951134 fill 14568072271586051953634781 min out 14422391548870191434098433 tx 0x32df06c1f05c3d72ca94c83abd068b45f247fff4db33e617bcbbd8f8ef48dc3d block 23926510
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending approve(bUSDC-ARGUS, 25007500) of constituent to 0x3600000000000000000000000000000000000000
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending approve(bUSDC-ARGUS, 1555522225883496548907) of constituent to 0xece5ca8bf9220718e5727754026757512212cb3c
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending mint(50014999249600060144, trader) of bUSDC-ARGUS to 0x5cf7a6722e50f5546f439e00693c3f3bf89ce62d
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending approve(Permit2, 50014999249600060144) of bUSDC-ARGUS's quote to 0x5cf7a6722e50f5546f439e00693c3f3bf89ce62d
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending Permit2 approve(bUSDC-ARGUS's quote, Universal Router, 50014999249600060144) to 0x000000000022D473030F116dDEE9F6B43aC78BA3
+tradeUsdc	portal9-broadcast: bUSDC-ARGUS: sending the swap (50014999249600060144 of bUSDC-ARGUS's quote for at least 14425102503277838998029454 0x4b41909b6aa0d1939b3ad5decfe58a1fec0a3cd4) to 0x4fcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1
+tradeUsdc	PORTAL9_CANARY_USDC_BUY round 8 bUSDC-ARGUS 0x4b41909b6aa0d1939b3ad5decfe58a1fec0a3cd4 quote raw 50014999249600060144 fill 14570810609371554543464095 min out 14425102503277838998029454 tx 0x4a4118c519ee581de8a5daee95507b55656631b8312dd83f673a3b15fd001979 block 23926516
+tradeUsdc	portal9-broadcast: canary-trade-usdc: 24 buys, every receipt status 1
+plant	REHEARSAL-ONLY (R2-T-1 / R2-T-2): anvil_setBalance stranger 0x000000000000000000000000000000000000BAD1 (gas); vault 0x7fE811677013Efa292B5213533AcF8fE3B2Ff78b; EURC canary token 0xc89428a03329BD84E93Ab93260312cB434deBc52
+plant	tx 0x33be552569a90fde9457c82277d3186c8f08ebdd44d1b6491442f2d597864d50	gas 90840	status 0x1	cast send 0x128cC466B61f542da60c70e3aA11c10e19B84EDB transfer(address,uint256) 0x000000000000000000000000000000000000BAD1 1 --from 0x15ddce897d76ac39c188ade4d353711a60395315
+plant	tx 0x3d021bd3c71ff7ca7a6c8cfe4a7e8de76d5cb15f333447491ce8b42c90450141	gas 64037	status 0x1	cast send 0x128cC466B61f542da60c70e3aA11c10e19B84EDB approve(address,uint256) 0x7fE811677013Efa292B5213533AcF8fE3B2Ff78b 1 --from 0x000000000000000000000000000000000000BAD1
+plant	tx 0x22e9523906e53d6f26040fceb7ea34676b9b3175e1b4f37642b114ea8efca3bb	gas 266803	status 0x1	cast send 0x7fE811677013Efa292B5213533AcF8fE3B2Ff78b lock(address,uint256,address,uint32,uint32,uint16) 0x128cC466B61f542da60c70e3aA11c10e19B84EDB 1 0x000000000000000000000000000000000000BAD1 604800 0 1 --from 0x000000000000000000000000000000000000BAD1
+plant	tx 0x9fdd2c97eb338d6689ad32219e7117a7eaf47625b4a7fe8f7bd5baf4cd07fc40	gas 94274	status 0x1	cast send 0xc89428a03329BD84E93Ab93260312cB434deBc52 transfer(address,uint256) 0x000000000000000000000000000000000000BAD1 1 --from 0xC4EA700000000000000000000000000000C4EA70
+plant	tx 0xf9718471e06034b9187e8384afa30ca80236fbd4108389e7b373ebe9b41573e1	gas 45941	status 0x1	cast send 0xc89428a03329BD84E93Ab93260312cB434deBc52 approve(address,uint256) 0x7fE811677013Efa292B5213533AcF8fE3B2Ff78b 1 --from 0x000000000000000000000000000000000000BAD1
+plant	tx 0x414a08a5dc4cf434a217acd57a13906cfddf3149f0b98756b6d21d13e14c88c2	gas 198214	status 0x1	cast send 0x7fE811677013Efa292B5213533AcF8fE3B2Ff78b lock(address,uint256,address,uint32,uint32,uint16) 0xc89428a03329BD84E93Ab93260312cB434deBc52 1 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5 604800 0 1 --from 0x000000000000000000000000000000000000BAD1
+plant	REHEARSAL-ONLY: vault lockCount 3, lockCountOf(Safe) 2
+plant	PORTAL9_CANARY_DEVLOCK EURC 0xc89428a03329BD84E93Ab93260312cB434deBc52 1 9415344592543257737964249 0 1791054278
+plant	PORTAL9_CANARY_OTHER_LOCKS EURC 1
+converge	after 200 mined blocks (block 23926722):   PORTAL9_CANARY_CONVERGED 7/7
+        USDC: ref 402347 tick 402347 | burn 3360000 liq 1680000 min 1000000
+        EURC: ref 403213 tick 403213 | burn 3357612 liq 1678806 min 888258
+        cirBTC: ref 469737 tick 469737 | burn 3992 liq 1996 min 1188
+        XAUM: ref 209338 tick 209338 | burn 811241122808652 liq 405620561404326 min 241464954440754
+        ARGUS: ref -84738 tick -84738 | burn 209093556940395541836 liq 104546778470197770918 min 62202229300080814174
+        bUSDC-EURC: ref 125967 tick 125967 | burn 3360124250285669845 liq 1680062125142834922 min 999999481126592746
+        bUSDC-ARGUS: ref -125967 tick -125967 | burn 3360965951676168580 liq 1680482975838084290 min 1000049997500124926
+crank	launchesPaused = true
+{"measurement":"local rehearsal RPC probe","probes":[{"endpoint":"http://127.0.0.1:8573","measuredAt":"2026-10-27T14:58:24.860Z","chainId":5042,"head":23926722,"caps":{"logsMaxRange":500,"logsMaxTopics":32,"logsMaxAddresses":100,"historyDepth":"full","batchMax":50,"canSend":true,"simulate":"supported","finalized":true},"calls":9,"ms":110,"outcome":"active","incomplete":[],"notes":[]}]}
+{"measurement":"P9 local launchCount plus production discovery","block":"23926722","count":"7","records":7,"expected":7,"from":"manifest","canaries":["USDC","EURC","cirBTC","XAUM","ARGUS","bUSDC-EURC","bUSDC-ARGUS"],"skipped":[],"dropped":[]}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+crank\tproduction keeper bounded pass complete; inspect per-duty proof counts before claiming GK15 acceptance
+claim	launchesPaused = true
+{"hash": "0x8095b06786fbd01ec34852ecf5a8171db49409d498bae4b9a17b04344cc46bb4", "gasUsed": 737359, "nonce": 12, "approvals": ["0x27a2d950c68ec9db857642617a422e578dc35d6f56ee689334f74495e8896772", "0xb32e70ffc614960f34e3925b925093568fda6438d1872260923263953624bfd7"]}
+claim	the Safe's USDC: 1169638599 -> 1169638599
+claim  Safe nonce = 12
+dryrun	launchesPaused = true
+dryrun	USDC: eth_call CreatorRegistry.ctoApply(token, 0x0000000000000000000000000000000000C70C70) from the desk 0xEa22A4Ac5052f4Ca9e7F3807ea0f10875eC78C4A: ok; eth_call recoverLeg(token, 0, 0x00000000000000000000000000000000000ECC0E) from the Safe: ok; creator of record still the Safe
+dryrun	EURC: eth_call CreatorRegistry.ctoApply(token, 0x0000000000000000000000000000000000C70C70) from the desk 0xEa22A4Ac5052f4Ca9e7F3807ea0f10875eC78C4A: ok; eth_call recoverLeg(token, 0, 0x00000000000000000000000000000000000ECC0E) from the Safe: ok; creator of record still the Safe
+dryrun	cirBTC: eth_call CreatorRegistry.ctoApply(token, 0x0000000000000000000000000000000000C70C70) from the desk 0xEa22A4Ac5052f4Ca9e7F3807ea0f10875eC78C4A: ok; eth_call recoverLeg(token, 0, 0x00000000000000000000000000000000000ECC0E) from the Safe: ok; creator of record still the Safe
+dryrun	XAUM: eth_call CreatorRegistry.ctoApply(token, 0x0000000000000000000000000000000000C70C70) from the desk 0xEa22A4Ac5052f4Ca9e7F3807ea0f10875eC78C4A: ok; eth_call recoverLeg(token, 0, 0x00000000000000000000000000000000000ECC0E) from the Safe: ok; creator of record still the Safe
+dryrun	ARGUS: eth_call CreatorRegistry.ctoApply(token, 0x0000000000000000000000000000000000C70C70) from the desk 0xEa22A4Ac5052f4Ca9e7F3807ea0f10875eC78C4A: ok; eth_call recoverLeg(token, 0, 0x00000000000000000000000000000000000ECC0E) from the Safe: ok; creator of record still the Safe
+dryrun	bUSDC-EURC: eth_call CreatorRegistry.ctoApply(token, 0x0000000000000000000000000000000000C70C70) from the desk 0xEa22A4Ac5052f4Ca9e7F3807ea0f10875eC78C4A: ok; eth_call recoverLeg(token, 0, 0x00000000000000000000000000000000000ECC0E) from the Safe: ok; creator of record still the Safe
+dryrun	bUSDC-ARGUS: eth_call CreatorRegistry.ctoApply(token, 0x0000000000000000000000000000000000C70C70) from the desk 0xEa22A4Ac5052f4Ca9e7F3807ea0f10875eC78C4A: ok; eth_call recoverLeg(token, 0, 0x00000000000000000000000000000000000ECC0E) from the Safe: ok; creator of record still the Safe
+unpause	launchesPaused = true
+{"hash": "0x0f54de42d2337a31716555f24bfc6684a3066a7e03b287ed1936a7096d0fb6ba", "gasUsed": 60544, "nonce": 13, "approvals": ["0x75956c4b38e1f38e1862bf0f8b7515ea091bcd13ab78c935cae3bff2ffe5093e", "0x3a054f60b2d26a3848bdcb8e53b099d599263601c4e046c44919b1f3a7eb9ade"]}
+unpause	launchesPaused = false
+unpause  Safe nonce = 13

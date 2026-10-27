@@ -3,15 +3,15 @@
   "generatedBy": "tools/portal9-deploy bundle --rpc-url arc --safe-nonce 3",
   "chainId": 5042,
   "safe": "0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5",
-  "builtAtBlock": 23926252,
+  "builtAtBlock": 23926251,
   "safeNonceAtBuild": 3,
   "counts": {
-    "canaries": 8,
-    "quotes": 6,
+    "canaries": 7,
+    "quotes": 5,
     "baskets": 2,
     "skipped": 0,
     "dropped": 0,
-    "admittedQuotesInConfig": 6
+    "admittedQuotesInConfig": 5
   },
   "canaries": [
     {
@@ -60,22 +60,13 @@
       "nonceAfter": 8
     },
     {
-      "name": "GBPA",
-      "kind": "quote",
-      "quote": "0xbBe6aAB0Ed76e90AeA0d1cd978EC231c8AdCDF8b",
-      "token": "0x132e493B25F63151C92D3c59617a6592DF960543",
-      "file": "portal9-safe-bundle-canary-GBPA.anvil.json",
-      "safeTxNonce": 8,
-      "nonceAfter": 9
-    },
-    {
       "name": "bUSDC-EURC",
       "kind": "basket",
       "quote": "0x8C15bb08a06983dB413745CB215D80FF4E5Ede31",
       "token": "0xB87300505e7d560279Db4f4E2aD68b090c6B1c79",
       "file": "portal9-safe-bundle-canary-bUSDC-EURC.anvil.json",
-      "safeTxNonce": 9,
-      "nonceAfter": 10
+      "safeTxNonce": 8,
+      "nonceAfter": 9
     },
     {
       "name": "bUSDC-ARGUS",
@@ -83,25 +74,25 @@
       "quote": "0x5cF7a6722E50f5546f439e00693C3F3Bf89Ce62d",
       "token": "0x4B41909b6aA0D1939B3ad5DEcFE58A1fEC0A3CD4",
       "file": "portal9-safe-bundle-canary-bUSDC-ARGUS.anvil.json",
-      "safeTxNonce": 10,
-      "nonceAfter": 11
+      "safeTxNonce": 9,
+      "nonceAfter": 10
     }
   ],
   "skipped": [],
   "dropped": [],
   "fund": {
     "file": "portal9-safe-bundle-canary-fund.anvil.json",
-    "safeTxNonce": 11,
-    "nonceAfter": 12
+    "safeTxNonce": 10,
+    "nonceAfter": 11
   },
   "claims": {
     "file": "portal9-safe-bundle-canary-claims.anvil.json",
-    "safeTxNonce": 12,
-    "nonceAfter": 13
+    "safeTxNonce": 11,
+    "nonceAfter": 12
   },
   "unpause": {
-    "safeTxNonce": 13,
-    "nonceAfter": 14
+    "safeTxNonce": 12,
+    "nonceAfter": 13
   },
   "steps": {
     "12.2 bundle --safe-nonce": 3,
@@ -112,26 +103,24 @@
       6,
       7,
       8,
-      9,
-      10
+      9
     ],
-    "12.3 nonce() after the last canary": 11,
-    "12.4 fund Safe tx nonce": 11,
-    "12.5 canary-trade --safe-nonce (nonce() after the fund)": 12,
-    "12.6 PORTAL9_SAFE_NONCE": 12,
-    "12.6 PORTAL9_CANARY_CONVERGED": "8/8",
-    "12.7 keeper launches cranked": 8,
-    "12.8 claims Safe tx nonce": 12,
-    "12.10 etherscan-launch tokens": 8,
-    "12.11 check --safe-nonce (nonce() after the claims)": 13,
-    "12.11 unpause Safe tx nonce": 13,
-    "12.11 nonce() after the unpause": 14,
-    "final eventscan Launched expected": 8
+    "12.3 nonce() after the last canary": 10,
+    "12.4 fund Safe tx nonce": 10,
+    "12.5 canary-trade --safe-nonce (nonce() after the fund)": 11,
+    "12.6 PORTAL9_SAFE_NONCE": 11,
+    "12.6 PORTAL9_CANARY_CONVERGED": "7/7",
+    "12.7 keeper launches cranked": 7,
+    "12.8 claims Safe tx nonce": 11,
+    "12.10 etherscan-launch tokens": 7,
+    "12.11 check --safe-nonce (nonce() after the claims)": 12,
+    "12.11 unpause Safe tx nonce": 12,
+    "12.11 nonce() after the unpause": 13,
+    "final eventscan Launched expected": 7
   },
   "_names": [
     "ARGUS",
     "EURC",
-    "GBPA",
     "USDC",
     "XAUM",
     "bUSDC-ARGUS",

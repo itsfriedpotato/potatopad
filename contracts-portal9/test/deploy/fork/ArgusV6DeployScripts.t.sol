@@ -9,7 +9,7 @@ import {ArgusV6LineControl} from "../../../src/ArgusV6LineControl.sol";
 import {ArgusV6QuoteRegistry} from "../../../src/ArgusV6QuoteRegistry.sol";
 import {ArgusV6IdentityClaims} from "../../../src/ArgusV6IdentityClaims.sol";
 import {ArgusV6BasketFactory} from "../../../src/factories/ArgusV6BasketFactory.sol";
-import {ArgusV6AeroLiteTwapReader} from "../../../src/readers/ArgusV6AeroLiteTwapReader.sol";
+import {ArgusV6UniV3TwapReader} from "../../../src/readers/ArgusV6UniV3TwapReader.sol";
 import {ArgusV6TakeoverDesk} from "../../../src/ArgusV6TakeoverDesk.sol";
 import {IArgusV6BasketFactory} from "../../../src/interfaces/IArgusV6Baskets.sol";
 import {ArgusV6PriceVenueKinds as Kinds} from "../../../src/libraries/ArgusV6PriceVenueKinds.sol";
@@ -609,8 +609,9 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
         assertEq(h.check(cfg, l, portal), 1, "desk fee != config");
         vm.prank(testSafe);
         dk.setFee(250e6);
-        // 6. A price-pool field the old checker never read: EURC's AERO_LITE_TWAP pool re-registered through a reader
-        //    the line did not deploy (the kind's reader is replaced, then the Safe re-sets EURC's pools as bundle 1 did).
+        // 6. A price-pool field the old checker never read: EURC's pool 0 re-registered through a reader the line did
+        //    not deploy (the kind's reader is replaced, then the Safe re-sets EURC's pools as bundle 1 did). Run A17:
+        //    EURC's pool 0 is its UNI_V3_TWAP pool (it was the AERO_LITE_TWAP pool), so the v3 kind's reader is replaced.
         ArgusV6QuoteRegistry reg = ArgusV6QuoteRegistry(l.quoteRegistry);
         address eurc = vm.parseJsonAddress(cfg.json, ".quotes.EURC.address");
         SafeTx[] memory b1 = h.configureTxs(cfg, l);
@@ -621,16 +622,16 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
             if (q == eurc) eurcPools = b1[i].data;
         }
         assertGt(eurcPools.length, 0, "bundle 1 sets EURC's pools");
-        address rogue = address(new ArgusV6AeroLiteTwapReader());
+        address rogue = address(new ArgusV6UniV3TwapReader());
         vm.startPrank(testSafe);
-        reg.setPriceReader(Kinds.AERO_LITE_TWAP, rogue);
+        reg.setPriceReader(Kinds.UNI_V3_TWAP, rogue);
         (bool ok,) = address(reg).call(eurcPools);
         vm.stopPrank();
         assertTrue(ok, "the Safe re-set EURC's pools");
         // 2: the venue kind's reader (as before IA-R3) and EURC pool 0's stored reader (new).
         assertEq(h.check(cfg, l, portal), 2, "the venue's reader and EURC pool 0's reader");
         vm.startPrank(testSafe);
-        reg.setPriceReader(Kinds.AERO_LITE_TWAP, l.aeroReader);
+        reg.setPriceReader(Kinds.UNI_V3_TWAP, l.v3Reader);
         (ok,) = address(reg).call(eurcPools);
         vm.stopPrank();
         assertTrue(ok);

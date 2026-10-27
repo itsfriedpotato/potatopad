@@ -1563,3 +1563,13 @@ same suites on Arc Foundry's forge (28 suites, 204 / 204; runbook §9 (A15) part
 | AF-247 | `test/fullline/fork/BasketEurcTwoPoolGas.t.sol::test_fork_A15_eurcBasket_publicSwapLatches` (a sparsely traded bUSDC-EURC launch: the lowest passing gas limit, the first that refreshes and latches, buy and sell, at each cap; every limit passes; a refreshing swap latches; **the committed cap latches**) | fork (measurement, asserted) | `forge test --match-path test/fullline/fork/BasketEurcTwoPoolGas.t.sol --match-test '^test_fork_A15_eurcBasket_publicSwapLatches\(' -vv` | not stated (would fail only if 150,000 could not latch the basket's badge) | `f6955738` (run A15) | §4.19 |
 | AF-247 | `test/fullline/fork/BasketEurcTwoPoolGas.t.sol::test_fork_A15_eurcBasket_worstLaunchGas` (the worst launch shape on the basket by `launch` and by `launchWithPermit` with a 5 USDC fee, at each cap: under 15,000,000 and Arc's 16,777,216) | fork (measurement, asserted) | `forge test --match-path test/fullline/fork/BasketEurcTwoPoolGas.t.sol --match-test '^test_fork_A15_eurcBasket_worstLaunchGas\(' -vv` | not stated (a measurement) | `f6955738` (run A15) | §4.19 |
 
+## 38. P9 audit final changes, run A17: GBPA out at deploy (2026-10-27)
+
+Row AF-249 of [`P9_AUDIT_FINAL_CHANGES.md`](P9_AUDIT_FINAL_CHANGES.md) §4.20, session (am-13). The other tests run A17
+touched are existing rows whose counts and pools follow the new config (§4.20 AF-249, AF-250, AF-267). Evidence:
+**[A17-py]** `make pytests` (deploy-config 368). **1 row.**
+
+| ID | Test | Kind | Run (from `contracts-portal9/`) | Fails on | Passes on | Source |
+|---|---|---|---|---|---|---|
+| AF-249 | `../tools/deploy-config/test_measure.py::Rulings.test_gbpa_is_not_at_deploy_with_its_reason` (`NOT_AT_DEPLOY` lists WETH then GBPA; GBPA's reason names its Aero Lite pool, its `0x7F83` pool, runbook 6.4 and the 7 days; GBPA keeps its measured route; no standard basket holds it) | python (regression) | `python3 -m unittest discover -s ../tools/deploy-config -p test_measure.py` | `ba11555e` (no GBPA entry) | `35a1f0c3` | [A17-py] |
+
