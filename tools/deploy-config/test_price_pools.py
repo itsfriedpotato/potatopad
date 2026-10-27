@@ -211,5 +211,78 @@ class Bundle(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(d, "b.md")))
 
 
+NEW = "0x7F83235643181E440433400a027618Cd50879751"  # Aero's full-launch CL factory, a POST-DEPLOY venue (runbook 6.7)
+
+
+def new_pool(pool, window=900, floor="1000000"):
+    """A temp-config row on the post-deploy venue, as runbook 6.5's planned changes write it (the table row's values)."""
+    zero = "0x" + "00" * 20
+    return {"venue": "AERO_LITE_TWAP", "factory": NEW, "twapWindow": window, "minLiquidity": floor, "pool": pool,
+            "poolId": "0x" + "00" * 32,
+            "v4Key": {"currency0": zero, "currency1": zero, "fee": 0, "tickSpacing": 0, "hooks": zero}}
+
+
+@unittest.skipUnless(HAS_BUILD, "no build in contracts-portal9/out (forge build script)")
+class A18PlannedRoutes(unittest.TestCase):
+    """Run A18 item 6 (runbook 6.5, "After 6.7"): price_pools.py builds each planned change from a temp config whose
+    pools sit on Aero's 0x7F83, and verify_batch.py re-derives it offline and, on chain, only once the venue is approved."""
+    EURC_NEW = "0x6f57b4c22155cef09f17184c954f227ff0493742"
+    CIRBTC_NEW = "0x86a68d86465bcf19779454e1b4d31368740503c7"
+    WETH_NEW = "0xad5eea00214715cce97cdc4d0d13e9ee2b57eace"
+    GBPA_NEW = "0xf343cabe8bf938a7e413824caea37bfd7afa9708"
+
+    def plan(self):
+        """The four planned temp configs: (quote, admit, config)."""
+        out = []
+        c = cfg()  # 1. EURC [v3 primary, 0x7F83's EURC pool], band 25
+        c["quotes"]["EURC"]["pricePools"].append(new_pool(self.EURC_NEW, 960, "40000000000"))
+        c["quotes"]["EURC"]["maxDeviationBps"] = 25
+        out.append(("EURC", False, c))
+        c = cfg()  # 2. cirBTC: the Aero Lite second pool replaced by 0x7F83's, band 25
+        c["quotes"]["cirBTC"]["pricePools"][1] = new_pool(self.CIRBTC_NEW, 600, "50000000000")
+        out.append(("cirBTC", False, c))
+        c = cfg()  # 3. WETH admitted on 0x7F83's pool alone, band 0
+        c["quotes"]["WETH"]["pricePools"] = [new_pool(self.WETH_NEW, 840, "40000000000000000")]
+        out.append(("WETH", True, c))
+        c = cfg()  # 4. GBPA admitted on its 0x7F83 pool alone, band 0 (once it passes run A18's rules)
+        c["quotes"]["GBPA"]["admitAtDeploy"] = False
+        c["quotes"]["GBPA"]["pricePools"] = [new_pool(self.GBPA_NEW, 840, "3989017985911")]
+        out.append(("GBPA", True, c))
+        return out
+
+    def test_each_planned_change_builds_and_rederives(self):
+        import test_venues
+        with open(PREDICTED) as f:
+            pred = json.load(f)
+        idx = vb.abi_index()
+        for quote, admit, c in self.plan():
+            pp.check(c, quote, admit)
+            batch, notes = pp.build(c, pred, quote, admit, PREDICTED)
+            self.assertEqual(len(batch["transactions"]), 2 if admit else 1, quote)
+            self.assertEqual(batch["meta"]["name"], f"Portal 9 price pools {quote} (runbook {'6.4' if admit else '6.5'})")
+            sig, args = vb.decode_call(batch["transactions"][-1]["data"], idx)
+            self.assertEqual(sig, vb.PPS_SIG)
+            specs, band = args["specs"], args["maxDeviationBps"]
+            self.assertIn(NEW.lower(), [s["factory"] for s in specs], quote)  # a pool on the post-deploy venue
+            if quote in ("EURC", "cirBTC"):  # the v3 pool stays primary (the bond rule), band 25
+                self.assertEqual((specs[0]["factory"], specs[1]["factory"], band),
+                                 ("0xf0db7b58379503491d857db50ac9ece64c653918", NEW.lower(), 25), quote)
+            else:  # a one-pool admission on the new venue, band 0
+                self.assertEqual((len(specs), band), (1, 0), quote)
+            self.assertEqual(vb.check_arguments(batch, c, pred, idx), "pricepools-admit" if admit else "pricepools")
+            q = c["quotes"][quote]
+            approved = {s["factory"]: s["venue"] for s in q["pricePools"]}
+            node = test_venues.FakeNode(pred, approved={k: v for k, v in approved.items() if k.lower() != NEW.lower()})
+            with self.assertRaisesRegex(vb.Refused, "does not approve 0x7F83"):  # the 6.7 batch not executed yet
+                vb.check_arguments(batch, c, pred, idx, rpc=node)
+            node = test_venues.FakeNode(pred, approved=approved)
+            self.assertEqual(vb.check_arguments(batch, c, pred, idx, rpc=node), "pricepools-admit" if admit else "pricepools")
+            # a planned change cannot slip a pool onto an unknown factory or under another kind
+            bad = json.loads(json.dumps(c))
+            bad["quotes"][quote]["pricePools"][-1]["factory"] = "0x" + "7f" * 20
+            with self.assertRaisesRegex(vb.Refused, "not a known price venue"):
+                pp.check(bad, quote, admit)
+
+
 if __name__ == "__main__":
     unittest.main()

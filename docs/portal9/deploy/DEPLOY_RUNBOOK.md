@@ -1068,7 +1068,10 @@ above 0); (5) `verify_batch.py` re-derives both calls from the temp config at `a
 (6) the post-execution reads. **Every route pool must be on an approved price venue**: a factory the Safe approved with
 `setPriceVenue` (at deploy: Uniswap v3 `0xf0db7b58379503491d857dB50AC9ece64c653918`, Aero Lite
 `0xb89Df768aF2CFE637ceB352c587Fe8edAf491d03`, and the v4 PoolManager for cross-checks); `setPricePools` reverts on any
-other factory's pool, and `measure.py` enumerates only those venues.
+other factory's pool, and `measure.py` enumerates only those venues. **Run A18 (2026-10-27):** `measure.py` also
+enumerates the known POST-DEPLOY venue, Aero's full-launch factory `0x7F83…9751` (`vkey` `AERO_CL*` in the table, never
+the `winner`: `postDeployWinner`), and a route may use it once the Safe has approved it (§6.7): `verify_batch.py`'s
+`verify` then reads `priceVenues` on chain and refuses a pool whose venue is not approved with its kind.
 
 **What run A16b found (read-only, head 28,070,266, 2026-10-27; AF-255…AF-261): both quotes' best pools are now on
 Aero's new CL factory `0x7F83235643181E440433400a027618Cd50879751`**, which the registry cannot price from until the
@@ -1215,6 +1218,29 @@ deploy session log:
    committed config re-measured **at the pin** for the record of what the tooling expects (`measure.py --head-block
    24004120 --write`, as run A12 did; after bundle 1 the deploy no longer reads it, AF-110), `test_arc_constants.py` and
    the runbook's §1 "Price sources". `script/` and `tools/deploy-config` are audited paths: the PR moves `$AUDIT`.
+
+**After §6.7: the planned route changes (run A18, M's brief 2026-10-27; written before the deploy).** Once the Safe has
+approved Aero's full-launch factory `0x7F83…9751` as an `AERO_LITE_TWAP` venue (§6.7, its post-execution check done),
+four changes follow, **each its own Safe batch with its own measurement gate at that day's head** (steps 2–5 above):
+a read-only re-measure on a temp config (`measure.py --config <temp> --block $H --no-head --write`), the admission
+table's rows of every pool in the proposed route `eligible`, headroom at least 1.5, no `flags:` line naming the quote,
+their `a18Rules` passing (M reads them while they are advisory, §6.4), `remeasure.py routes`, the two TWAPs of a two-pool
+route agreeing within the band at `$H` (their rows' `twapUsd`), `price_pools.py check`, then the batch built from the
+temp config (`price_pools.py bundle`) and verified (`verify_batch.py`: offline the known venues, at `verify` the venue
+approved on chain), its post-execution reads and a keeper pass. The temp config's rows on the new venue name
+`"venue": "AERO_LITE_TWAP"`, `"factory": "0x7F83235643181E440433400a027618Cd50879751"`, the pool, and the table row's
+`twapWindow` and `minLiquidity`. Steps 1 and 2 in either order; 3 and 4 when their gates pass.
+
+| Step | Quote | The route after | Primary, and why (the bond rule above) | Batch |
+|---|---|---|---|---|
+| 1 | EURC | `[v3 0x6fd5F2fb831940DcD61A98c5B3aCB7D8C6f3bFc1, 0x7F83's EURC/USDC 0x6f57b4c22155cef09f17184c954f227ff0493742 (spacing 1)]`, band **25** | **The v3 pool**: it is EURC's committed, longest-lived pool (cardinality 1,000; 17.4x its floor at run A16b's head) on a venue that has not moved, and the bond refresh and bUSDC-EURC's basket bond read `pricePools[0]` only; `0x7F83`'s pool is deeper (about $426k at A16b's head) but days old, its liquidity just migrated and gauge-incentivised (it can move again). Re-order later, by this procedure, only when the `0x7F83` pool has 7 days of history, passes run A18's rules and has been the steadier of the two. The Zap whitelist (each basket constituent's primary) is unchanged. EURC is cross-checked on chain again (two TWAPs, band 25), and the keeper's TWAP guard drops EURC (a two-pool route needs none; AF-264) | `price_pools.py bundle --quote EURC` (runbook 6.5): one `setPricePools` |
+| 2 | cirBTC | `[v3 0x82916bee18fCEF517B26C72d7Cb5F13694E1dB41, 0x7F83's cirBTC/USDC 0x86a68d86465bcf19779454e1b4d31368740503c7 (spacing 50)]`, band **25**: the Aero Lite second pool `0xd945…2782` replaced | **The v3 pool, unchanged**: the deepest and oldest cirBTC pool ($11.24M, 4.03x its floor at A16b's head); only the second pool moves, off the draining Aero Lite pool (1.055x at A16b's head) | `price_pools.py bundle --quote cirBTC` (6.5): one `setPricePools` |
+| 3 | WETH | `[0x7F83's WETH/USDC 0xad5eea00214715cce97cdc4d0d13e9ee2b57eace (spacing 50)]`, band **0**: admitted (§6.4) | **The only pool**: WETH's committed Aero Lite pool `0x6F30…96FC` sat at 0.61x its floor at A16b's head, and `0x7F83`'s pool held about $471k; a one-pool quote's bond reads that pool. No basket uses WETH. The temp config's `quotes.WETH.pricePools` is that one row; its `minCrankRaw` the table's price (`ceil($1 / twapUsd)` in raw units) | `price_pools.py bundle --quote WETH --admit` (runbook 6.4): `admitQuote` + `setPricePools` |
+| 4 | GBPA | `[0x7F83's GBPA/USDC 0xF343caBe8bF938a7E413824CAea37bFD7aFA9708 (spacing 1)]`, band **0**: admitted (§6.4) | **The only pool, and only once it passes run A18's rules**: at least 7 days of history (it held only dust before block 27,957,486, so not before about 2026-11-03), the 7-day minimum of its window's harmonic liquidity above the floor, and no single position dominating its in-range liquidity (run A16b: one manager-run position burned and re-minted every few blocks). Until then GBPA waits | `price_pools.py bundle --quote GBPA --admit` (6.4): `admitQuote` + `setPricePools` |
+
+`price_pools.py` builds each from a temp config whose pools sit on the post-deploy venue (tested,
+`tools/deploy-config/test_price_pools.py` `A18PlannedRoutes`); after each, the follow-up PR of step 6 records it
+(`measure.py` `ROUTES` for a route change; `NOT_AT_DEPLOY` keeps WETH and GBPA, the deploy-time fact).
 
 **The primary-pool rule (run A17, 2026-10-27; run A16b's EURC finding, AF-252).** The bond path depends on the
 primary pool. A two-pool quote whose primary pool (`pricePools[0]`) falls under its floor **still prices**: the
