@@ -30,6 +30,10 @@ import {BondTailFixture, IUniversalRouterLike} from "./BondLatchGasSweep.t.sol";
 ///         (204,000) for itself; each registry read needs `cap * 64 / 63 + PRICE_READ_GAS_OVERHEAD` left, so the cap
 ///         decides how much gas a swap must carry above its estimate to latch. Measured gas is in-test gas on a warm
 ///         fixture (as the existing launch-gas tests), cold where the test says so.
+///         Run A17 (M, 2026-10-27): the committed EURC route is the v3 fee-500 pool ALONE (band 0; the Aero Lite pool
+///         drained, run A16b), so the fixture applies the committed config's pools whatever their number (`_eurcPools`)
+///         and the test now measures the committed one-pool route; run A15's two-pool figures stay the record (runbook
+///         §9 (A15), AF-247). The contract keeps its indexed name.
 contract BasketEurcTwoPoolGasTest is BondTailFixture {
     address constant UNI_V3_FACTORY = 0xf0db7b58379503491d857dB50AC9ece64c653918;
     uint256 constant ARC_MAX_TX_GAS = 16_777_216;
@@ -45,8 +49,9 @@ contract BasketEurcTwoPoolGasTest is BondTailFixture {
         v3r = ArgusV6UniV3TwapReader(_c2(_salt("UniV3TwapReader", ns), type(ArgusV6UniV3TwapReader).creationCode));
     }
 
-    /// @dev §10 step 4 from the COMMITTED config: USDC ($1) and EURC on its two TWAP pools with their windows, floors
-    ///      and band, the committed cap, then basket 0 (`bUSDC-EURC`) through the real factory with the committed units.
+    /// @dev §10 step 4 from the COMMITTED config: USDC ($1) and EURC on its committed TWAP pools (two in run A15, one
+    ///      since run A17) with their windows, floors and band, the committed cap, then basket 0 (`bUSDC-EURC`) through
+    ///      the real factory with the committed units.
     function _configureQuotes() internal override {
         json = vm.readFile(string.concat(vm.projectRoot(), "/../docs/portal9/deploy/portal9-deploy-config.json"));
         _configureLine();
@@ -58,8 +63,9 @@ contract BasketEurcTwoPoolGasTest is BondTailFixture {
         reg.setPriceReadGasCap(vm.parseJsonUint(json, ".priceReadGasCap"));
         reg.admitQuote(USDC, QuoteKind.TOKEN, true, vm.parseJsonUint(json, ".quotes.USDC.minCrankRaw"), 0);
         reg.admitQuote(EURC, QuoteKind.TOKEN, false, vm.parseJsonUint(json, ".quotes.EURC.minCrankRaw"), 0);
-        PricePoolSpec[] memory specs = new PricePoolSpec[](2);
-        for (uint256 i; i < 2; ++i) {
+        uint256 n = _eurcPools();
+        PricePoolSpec[] memory specs = new PricePoolSpec[](n);
+        for (uint256 i; i < n; ++i) {
             string memory p = string.concat(".quotes.EURC.pricePools[", vm.toString(i), "]");
             specs[i].factory = vm.parseJsonAddress(json, string.concat(p, ".factory"));
             specs[i].pool = vm.parseJsonAddress(json, string.concat(p, ".pool"));
@@ -73,9 +79,9 @@ contract BasketEurcTwoPoolGasTest is BondTailFixture {
         reg.setPricePools(EURC, specs, uint16(vm.parseJsonUint(json, ".quotes.EURC.maxDeviationBps")));
         vm.stopPrank();
         (PricePool[] memory pools,) = reg.pricePools(EURC);
-        assertEq(pools.length, 2, "EURC on two pools (run A12)");
+        assertEq(pools.length, n, "EURC on its committed pools (one since run A17)");
         (,, bool ok) = reg.priceUsd(EURC);
-        assertTrue(ok, "EURC priced on Arc from its two committed TWAP pools");
+        assertTrue(ok, "EURC priced on Arc from its committed TWAP pools");
         address[] memory cs = vm.parseJsonAddressArray(json, ".baskets[0].constituentAddresses");
         uint256[] memory us = vm.parseJsonUintArray(json, ".baskets[0].unitAmounts");
         assertEq(cs[0], USDC);
@@ -84,6 +90,11 @@ contract BasketEurcTwoPoolGasTest is BondTailFixture {
         (uint256 pb,, bool okB) = reg.priceUsd(address(basket));
         assertTrue(okB, "the basket prices");
         assertApproxEqRel(pb, 1e18, 0.01e18, "about $1 a unit");
+    }
+
+    /// @dev The committed config's EURC pool count (run A17: one; run A15 measured two).
+    function _eurcPools() internal view returns (uint256 n) {
+        while (vm.keyExistsJson(json, string.concat(".quotes.EURC.pricePools[", vm.toString(n), "]"))) ++n;
     }
 
     function _caps() internal pure returns (uint256[3] memory c) {
@@ -133,8 +144,8 @@ contract BasketEurcTwoPoolGasTest is BondTailFixture {
     }
 
     // ================================================================ 1. the price reads
-    /// @notice The basket's Portal-path read (two EURC pool reads, the median / band) and its bond refresh (one read,
-    ///         EURC's primary) at each cap, cold. The reads' own gas does not move with the cap (the cap bounds the
+    /// @notice The basket's Portal-path read (one read per committed EURC pool: two and the band in run A15, one since
+    ///         run A17) and its bond refresh (one read, EURC's primary) at each cap, cold. The reads' own gas does not move with the cap (the cap bounds the
     ///         staticcall; the reader uses what it needs); what moves is the headroom a caller must bring.
     function test_fork_A15_eurcBasket_priceReadGas() public {
         uint256[3] memory caps = _caps();
@@ -149,9 +160,9 @@ contract BasketEurcTwoPoolGasTest is BondTailFixture {
             console2.log("  cold refreshBondPrice(bUSDC-EURC) / refreshBondPrice(EURC)", gB, gBE);
             assertLt(gBE, caps[i], "EURC's one bond read under the cap");
             assertLt(gB, caps[i], "the basket's bond refresh is one constituent read: under the cap");
-            // Each of the two Portal-path reads ran under the cap (the registry returned ok), and together with the
-            // composition they fit under twice the cap plus the registry's own work.
-            assertLt(gP, 2 * caps[i] + 60_000, "two capped reads plus the median and the composition");
+            // Each Portal-path read ran under the cap (the registry returned ok), and together with the composition they
+            // fit under the cap per pool plus the registry's own work.
+            assertLt(gP, _eurcPools() * caps[i] + 60_000, "a capped read per pool plus the band and the composition");
         }
     }
 
@@ -272,7 +283,8 @@ contract BasketEurcTwoPoolGasTest is BondTailFixture {
         p.devLock = DevLock(5_000, 1 days, 1 days, 7);
     }
 
-    /// @notice The worst launch shape the Portal allows, on the two-pool EURC basket, at each cap: by `launch`, and by
+    /// @notice The worst launch shape the Portal allows, on the committed EURC basket (two pools in run A15, one since
+    ///         run A17), at each cap: by `launch`, and by
     ///         `launchWithPermit` with a 5 USDC launch fee (the Permit2 batch of the basket and USDC). Against Arc's
     ///         16,777,216 per-transaction cap and the §9.2 ceiling 15,000,000.
     function test_fork_A15_eurcBasket_worstLaunchGas() public {

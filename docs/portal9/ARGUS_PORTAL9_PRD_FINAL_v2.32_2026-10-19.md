@@ -1752,11 +1752,11 @@ launches in one transaction.
   | Quote | Price pool | Second pool |
   |---|---|---|
   | WETH | Aero Lite `0x6f302decb49fb30b2d2c609bdd16e04e7dd096fc` | none |
-  | EURC | Aero Lite `0xbe080ac37ad1305dfcc9521f5e6f68cfdc41b7fa` | none (v2.29 PRICE-1; was ~~Uniswap v4 `0xeb0fd02fb8044d5514fb6e165ee134fd547eff0378bb33b76f4b81d8b03bd1ae` (cross-check)~~) |
+  | EURC | ~~Aero Lite `0xbe080ac37ad1305dfcc9521f5e6f68cfdc41b7fa`~~ **Uniswap v3 fee 500 `0x6fd5f2fb831940dcd61a98c5b3acb7d8c6f3bfc1` (amended 2026-10-27, run A17, DR-C-109)** | none (v2.29 PRICE-1; was ~~Uniswap v4 `0xeb0fd02fb8044d5514fb6e165ee134fd547eff0378bb33b76f4b81d8b03bd1ae` (cross-check)~~; ~~run A12: Uniswap v3 fee 500, band 25~~; run A17: none, band 0) |
   | cirBTC | Uniswap v3 `0x82916bee18fcef517b26c72d7cb5f13694e1db41` | Aero Lite `0xd945caee4635bcd7fb8a9fa74dc1d0c4c1472782` |
   | ARGUS | Uniswap v3 `0x6a3bacaa6493734c1ac221ebf42cf530a96c1e02` | none (v2.29 PRICE-1; was ~~Uniswap v4 `0xb3f441e8871840ecfcb284e5cbb5b9c21a50e961e1c50109bdced25e429f00cc` (cross-check)~~) |
   | XAUM | Uniswap v3 `0x5e82892d361a6c680027a97da2280064b8fc8a52` | none |
-  | GBPA | Aero Lite `0x5e9331bf2731887556f7064cebca00ba6d0b02ae` | none |
+  | GBPA | Aero Lite `0x5e9331bf2731887556f7064cebca00ba6d0b02ae` (**run A17, 2026-10-27: not set at deploy; GBPA is admitted later, DR-C-109**) | none |
 
   **v2.29 (PRICE-1, §0.21 item 2b):** the line has **7 price pools** (was 9): one each for WETH, EURC, ARGUS, XAUM and
   GBPA, two for cirBTC. All seven quotes are admitted at deploy (I2, item 2a). **Amended 2026-10-25 (run A12, M's
@@ -1765,7 +1765,14 @@ launches in one transaction.
   `0x6fd5f2fb831940dcd61a98c5b3acb7d8c6f3bfc1`, band 25 bps; PRICE-1 reversed for EURC only), two for cirBTC, one each
   for ARGUS, XAUM and GBPA; WETH's one pool is measured and configured but not set at deploy, because WETH is not
   admitted at deploy (I2 reversed for WETH only: its pool sat at 0.743x its liquidity floor at run A11's head
-  27,832,504); the Safe admits WETH later (runbook §6.4). Six quotes at deploy, eight canaries.**
+  27,832,504); the Safe admits WETH later (runbook §6.4). Six quotes at deploy, eight canaries.** **Amended 2026-10-27
+  (run A17, M's rulings of 2026-10-27; `audit/P9_AUDIT_FINAL_CHANGES.md` §4.20, register DR-C-109): after Aero's full
+  launch on Arc (2026-10-21, a new CL factory `0x7f83235643181e440433400a027618cd50879751` that is not an approved
+  venue), the line has 5 price pools at deploy: two for cirBTC, one each for EURC (the Uniswap v3 fee-500 pool alone,
+  band 0: its Aero Lite pool drained to 0.044x its floor, and the bond refresh reads the primary only), ARGUS and XAUM.
+  GBPA's one pool is measured and configured but not set at deploy, like WETH's: GBPA is not admitted at deploy (its
+  Aero Lite pool held about $17 at run A16b's head 28,070,266); the Safe admits it later (runbook §6.4). Five quotes at
+  deploy, seven canaries. PRICE-1 and "never a v4 route next to two TWAPs" stand.**
 
   **Admission is the Safe's decision.** The team's one measure is the liquidity in the price pool, with a bar of
   $30,000–$50,000. **v2.29 (I2):** this is the **only** admission test; the $10k window test and the trade-count test
@@ -2821,9 +2828,12 @@ Medium must be fixed or accepted in writing by M. After deploy, a byte-match of 
 4. Configure:
    - approve the three price venues; admit ~~**five** quotes at deploy (USDC, EURC, cirBTC, WETH, ARGUS; v2.18 §0.10: XAUM and GBPA
      wait for a passing re-measure)~~ **all seven quotes at deploy (v2.29, Tooling D1 I2: USDC, EURC, cirBTC, WETH,
-     ARGUS, XAUM, GBPA; 7 price pools, EURC and ARGUS TWAP-only, PRICE-1)** with the R-QR-4 routes and the values in `portal9-deploy-config.json` (re-measured at P7;
+     ARGUS, XAUM, GBPA; 7 price pools, EURC and ARGUS TWAP-only, PRICE-1)** ~~(run A12, 2026-10-25: six, WETH admitted
+     later)~~ **five quotes at deploy (amended 2026-10-27, run A17, DR-C-107, DR-C-109: USDC, EURC, cirBTC, XAUM, ARGUS;
+     WETH and GBPA admitted later by the Safe, runbook §6.4; 5 price pools, EURC, ARGUS and XAUM on one TWAP pool each)**
+     with the R-QR-4 routes and the values in `portal9-deploy-config.json` (re-measured at P7;
      the tooling pins `priceReadGasCap` ≥ 150,000 and every pool a TWAP with a window ≥ 600 s, DEPLOY-17). Bundle 1
-     grows from 27 to 31 calls (`TOOLING_D1.md`);
+     grows from 27 to 31 calls (`TOOLING_D1.md`; **27 again since run A17**: 5 `admitQuote`, 4 `setPricePools`);
    - `launchFee = 0`;
    - `treasuryBps = 3000`;
    - identity providers: `x` and `github` (**DEC-5**, decided); the others are added later by the Safe (add-only, R-ID-1);

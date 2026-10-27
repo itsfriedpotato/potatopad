@@ -14,7 +14,10 @@
   `0x7F83235643181E440433400a027618Cd50879751`, read-only runs A16 / A16b; the Safe admits it later, runbook §6.4). So:
   **five quotes at deploy** (USDC, EURC, cirBTC, XAUM, ARGUS), **two baskets** (bUSDC-EURC, bUSDC-ARGUS), **seven
   canaries** at Safe tx nonces 3–9, the fund at 10 (5 transfers), the claims at 11, the unpause at 12 (`nonce()` 13),
-  bundle 1 27 calls; every count and nonce from the canary manifest.
+  bundle 1 27 calls; every count and nonce from the canary manifest. **EURC prices from its Uniswap v3 fee-500 pool
+  alone** (band 0; DR-C-109): its Aero Lite primary fell to 0.044x its floor and the registry's bond refresh reads the
+  primary only, so EURC's and bUSDC-EURC's bond refresh failed (run A16b). The one-pool quotes at deploy: XAUM, ARGUS,
+  EURC. Aero's new factory is approved later by a Safe batch after deploy (run A18 builds the tooling).
 - **Updated 2026-10-26 (session (am-12), run A15): Andrew's round 6 and keeper run B13 recorded, his runbook rules added,
   the native-USDC canary path rehearsed on Circle's Arc Foundry, the two-pool EURC basket's gas re-measured.** No audited
   path changed, so the tag stays `portal9-audit-2026-10-26` (`cc6a2b41`; on `origin` with `-10-25`, read 2026-10-26).
@@ -562,8 +565,10 @@ admitted quote's symbol, exact bytes), `tokenSalt`, `hookSalt` (mined for bits `
 | 13 | Record `LaunchRecord`; emit `Launched` (its last field, `launcher`, is the address key: who launched, AF-121) | — |
 
 **Quote kinds.** `TOKEN` or `BASKET` (`QuoteRegistry.kind`). USDC is `isUsd` (priced at $1). ~~The seven quotes at
-deploy are USDC, EURC, cirBTC, XAUM, WETH, ARGUS, GBPA~~ **The six quotes at deploy are USDC, EURC, cirBTC, XAUM, ARGUS,
-GBPA; WETH is a known quote the Safe admits later (run A12, 2026-10-25, DR-C-107)**; the two standard baskets are `bUSDC-EURC` (USDC, EURC) and
+deploy are USDC, EURC, cirBTC, XAUM, WETH, ARGUS, GBPA~~ ~~**The six quotes at deploy are USDC, EURC, cirBTC, XAUM, ARGUS,
+GBPA; WETH is a known quote the Safe admits later (run A12, 2026-10-25, DR-C-107)**~~ **The five quotes at deploy are
+USDC, EURC, cirBTC, XAUM, ARGUS; WETH and GBPA are known quotes the Safe admits later (runs A12 and A17, DR-C-107,
+DR-C-109)**; the two standard baskets are `bUSDC-EURC` (USDC, EURC) and
 `bUSDC-ARGUS` (USDC, ARGUS) (deploy config).
 
 **Terms hash and preview.** `termsHash = keccak256(abi.encode(PORTAL_VERSION, treasuryBps, launchFee, quote,
@@ -724,7 +729,7 @@ bundle 1 (idempotent) and the final step is `LineControl.unpause()` after the ca
   enforced on chain since Delta D1 I5), with a 64/63 gas-starvation guard.
 - **Shared bond price:** one stored price per quote from its primary pool, reused by every launch on that quote;
   `refreshBondPrice(quote)` is permissionless; `setPricePools` clears it.
-- **Deploy routes (Tooling D1 PRICE-1, Argus (M), 2026-10-08; run A12, 2026-10-25: EURC on two TWAP pools, Aero Lite primary and Uniswap v3 fee 500, band 25, DR-C-108; ARGUS TWAP-only):** ~~EURC and ARGUS are TWAP-only (one pool each, band 0)~~;
+- **Deploy routes (Tooling D1 PRICE-1, Argus (M), 2026-10-08; ~~run A12, 2026-10-25: EURC on two TWAP pools, Aero Lite primary and Uniswap v3 fee 500, band 25, DR-C-108~~; run A17, 2026-10-27: EURC on its Uniswap v3 fee-500 pool alone, band 0, DR-C-109; ARGUS TWAP-only; one-pool quotes at deploy XAUM, ARGUS, EURC, GBPA and WETH once admitted):** ~~EURC and ARGUS are TWAP-only (one pool each, band 0)~~;
   rule: never add a v4 route next to two TWAPs.
 - Safe changes to price pools are instant and reach every existing launch's bond level (accepted, §15).
 

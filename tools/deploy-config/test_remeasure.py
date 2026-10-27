@@ -67,7 +67,8 @@ class Bands(unittest.TestCase):
         self.assertNotIn("quotes.WETH.minCrankRaw", v)
         self.assertNotIn("quotes.GBPA.minCrankRaw", v)
         self.assertNotIn("quotes.GBPA.pricePools[0].minLiquidity", v)
-        self.assertIn("quotes.EURC.pricePools[1].twapWindow", v)  # run A12: EURC's second TWAP pool
+        self.assertNotIn("quotes.EURC.pricePools[1].twapWindow", v)  # run A17: EURC on one pool (two in run A12)
+        self.assertIn("quotes.cirBTC.pricePools[1].twapWindow", v)  # cirBTC's second pool
         for n in admitted:
             self.assertIn(f"quotes.{n}.minCrankRaw", v)
         self.assertIn("quotes.EURC.pricePools[0].twapWindow", v)

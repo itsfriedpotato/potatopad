@@ -957,8 +957,8 @@ class TestTableAndCodec(unittest.TestCase):
 class TestRealConfig(unittest.TestCase):
     def test_mainnet_config_expected_set_matches_bundle1(self):
         """The committed mainnet config (addresses filled from the anvil config) implies exactly bundle 1's entries:
-        5 quotes (Tooling D1 I2 minus WETH, run A12, and GBPA, run A17), 4 setPricePools (6 pools: EURC's two since run
-        A12, cirBTC's two, one each for ARGUS, XAUM), 3 venues and readers, 3 DEX factories, 2 Zap pools, 2 baskets;
+        5 quotes (Tooling D1 I2 minus WETH, run A12, and GBPA, run A17), 4 setPricePools (5 pools: cirBTC's two, one
+        each for EURC (its v3 pool alone since run A17), ARGUS, XAUM), 3 venues and readers, 3 DEX factories, 2 Zap pools, 2 baskets;
         WETH and GBPA are the quotes the config knows and does not admit."""
         dep = os.path.join(REPO, "docs", "portal9", "deploy")
         with open(os.path.join(dep, "portal9-deploy-config.json")) as f:
@@ -972,9 +972,9 @@ class TestRealConfig(unittest.TestCase):
         exp = eventscan.expected_state(cfg, contracts, "final")
         self.assertEqual(sorted(q["name"] for q in exp["quotes"].values()), ["ARGUS", "EURC", "USDC", "XAUM", "cirBTC"])
         self.assertEqual(len(exp["pricePools"]), 4)
-        self.assertEqual(sum(len(p["pools"]) for p in exp["pricePools"].values()), 6)  # PRICE-1: no v4; A12: EURC 2
+        self.assertEqual(sum(len(p["pools"]) for p in exp["pricePools"].values()), 5)  # PRICE-1: no v4; A17: EURC 1
         eurc = next(p for a, p in exp["pricePools"].items() if a == "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1")
-        self.assertEqual((len(eurc["pools"]), eurc["maxDeviationBps"]), (2, 25))
+        self.assertEqual((len(eurc["pools"]), eurc["maxDeviationBps"]), (1, 0))  # run A17: the v3 pool alone
         self.assertEqual((len(exp["priceVenues"]), len(exp["priceReaders"])), (3, 3))
         self.assertEqual(len(exp["dexFactories"]), 3)
         self.assertEqual(len(exp["zapPools"]), 2)

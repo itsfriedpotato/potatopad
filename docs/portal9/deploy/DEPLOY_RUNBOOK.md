@@ -180,11 +180,23 @@ The preflight skips exactly these (`BY_DESIGN_NULL` in `preflight.py`) and repor
 
 **Price sources (Tooling D1 PRICE-1, M's ruling 2026-10-08; run A12, M's rulings 2026-10-25).** ~~EURC and ARGUS are
 **TWAP-only**: one pool each (EURC the Aero TWAP, ARGUS the v3 TWAP), band (`maxDeviationBps`) 0, as `setPricePools`
-requires for one pool.~~ **Run A12:** ARGUS is TWAP-only (the v3 pool, band 0); **EURC prices from two TWAP pools**, the
+requires for one pool.~~ **Run A12:** ARGUS is TWAP-only (the v3 pool, band 0); ~~**EURC prices from two TWAP pools**, the
 Aero Lite pool `0xbe080aC37ad1305DFCc9521F5e6F68CFDc41B7fa` (primary) and the Uniswap v3 fee-500 pool
 `0x6fd5F2fb831940DcD61A98c5B3aCB7D8C6f3bFc1` (the v3 factory's `getPool(EURC, USDC, 500)`; cardinality 1,000 at the pin
 block, $76k balances and a 9 bps agreement with the Aero pool over 7 days at run A11's head), band 25 bps (PRICE-1
-reversed for EURC only). **WETH is not admitted at deploy** (I2 reversed for WETH only): its one pool, the Aero Lite
+reversed for EURC only).~~ **Run A17 (M, 2026-10-27; DR-C-109): EURC is TWAP-only at deploy, on the Uniswap v3 fee-500
+pool `0x6fd5F2fb831940DcD61A98c5B3aCB7D8C6f3bFc1` alone, band 0; the Aero Lite pool
+`0xbe080aC37ad1305DFCc9521F5e6F68CFDc41B7fa` is no longer a route pool.** The reason (run A16b, read-only, head
+28,070,266): after Aero's full launch (2026-10-21, a new CL factory `0x7F83235643181E440433400a027618Cd50879751`) the
+Aero Lite pool fell to 0.044x its floor ($29k, under R-QR-4's $30,000) while the v3 pool held 17.4x ($97k); the
+registry kept pricing EURC from the v3 pool (it skips a pool under its floor), but the bond refresh reads `pricePools[0]`
+only (`_refreshBond`), so EURC's bond refresh and bUSDC-EURC's basket bond failed (§6.5's primary-pool rule). EURC's
+deepest pool is now on `0x7F83` (`0x6f57…3742`, $426k), which the registry cannot price from until the Safe approves
+the venue (run A18). EURC's committed values (re-measured at the pin 23,926,200, as in run A12): window 960 s, floor
+517,077,775,894, `minCrankRaw` 888,258, price $1.1258002 (the v3 TWAP alone); bUSDC-EURC's EURC unit 444,129; the Zap
+whitelist's EURC pool is the v3 pool (each basket constituent's primary). The keeper's TWAP guard (DR-K-20) covers EURC
+as a one-pool quote (its own second venue since keeper run B14). **The one-pool quotes at deploy: XAUM, ARGUS, EURC
+(GBPA and WETH once admitted); two pools: cirBTC.** **WETH is not admitted at deploy** (I2 reversed for WETH only): its one pool, the Aero Lite
 WETH/USDC pool, is configured (`quotes.WETH`, `admitAtDeploy` false, `notAdmittedReason`) but bundle 1 sends no
 `admitQuote` or `setPricePools` for it; §6.4 admits it later. **Run A17 (M, 2026-10-27): GBPA is not admitted at
 deploy either**, in the same shape (`quotes.GBPA`, `admitAtDeploy` false, `notAdmittedReason`; its Aero Lite pool

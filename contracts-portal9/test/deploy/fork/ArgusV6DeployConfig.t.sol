@@ -287,7 +287,8 @@ contract ArgusV6DeployConfigTest is Test {
     ///         one TWAP pool each, and the registry admits them like the others. Run A12 (M, 2026-10-25): WETH is NOT
     ///         admitted at deploy (`admitAtDeploy` false, a `notAdmittedReason`, its route still measured: one pool), so
     ///         six quotes are admitted and the registry does not admit WETH; EURC prices from two TWAP pools, band 25.
-    ///         Run A17 (M, 2026-10-27): GBPA is NOT admitted at deploy either (the same shape as WETH's), so five are.
+    ///         Run A17 (M, 2026-10-27): GBPA is NOT admitted at deploy either (the same shape as WETH's), so five are;
+    ///         EURC prices from its Uniswap v3 fee-500 pool alone, band 0 (the Aero Lite pool drained, run A16b).
     ///         (The function keeps its indexed name; the count it pins is the config's.)
     function test_deployConfig_allSevenAdmitted() public view {
         address xaum = 0x178b01f61CBeA1D2a5581Fe1621Be607835EC349;
@@ -298,8 +299,13 @@ contract ArgusV6DeployConfigTest is Test {
         assertTrue(vm.keyExistsJson(json, ".quotes.WETH.notAdmittedReason"), "WETH carries its reason (run A12)");
         assertFalse(reg.admitted(weth), "WETH not admitted (run A12)");
         assertEq(_len(".quotes.WETH.pricePools"), 1, "WETH's route is still measured (one pool)");
-        assertEq(_len(".quotes.EURC.pricePools"), 2, "EURC: two TWAP pools (run A12)");
-        assertEq(vm.parseJsonUint(json, ".quotes.EURC.maxDeviationBps"), 25, "EURC band 25 bps (run A12)");
+        assertEq(_len(".quotes.EURC.pricePools"), 1, "EURC: its v3 pool alone (run A17; two in run A12)");
+        assertEq(
+            vm.parseJsonAddress(json, ".quotes.EURC.pricePools[0].pool"),
+            0x6fd5F2fb831940DcD61A98c5B3aCB7D8C6f3bFc1,
+            "EURC's pool: Uniswap v3 fee 500 (run A17)"
+        );
+        assertEq(vm.parseJsonUint(json, ".quotes.EURC.maxDeviationBps"), 0, "EURC band 0: one pool (run A17)");
         assertEq(vm.parseJsonAddress(json, ".quotes.XAUM.address"), xaum);
         assertEq(vm.parseJsonAddress(json, ".quotes.GBPA.address"), gbpa);
         assertTrue(vm.parseJsonBool(json, ".quotes.XAUM.admitAtDeploy"), "XAUM at deploy (Tooling D1 I2)");

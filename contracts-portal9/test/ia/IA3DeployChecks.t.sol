@@ -1372,7 +1372,7 @@ contract IA3DeployChecksTest is Test {
             ".quotes.EURC.isUsd",
             ".quotes.USDC.admitAtDeploy",
             ".quotes.ARGUS.flags",
-            ".quotes.EURC.maxDeviationBps", // run A12: EURC's band is 25 too and comes first in the file
+            ".quotes.cirBTC.maxDeviationBps", // run A17: EURC's band is 0 again, so cirBTC's 25 is the first
             ".quoteOrder[0]",
             ".quotes.WETH.pricePools[0]",
             ".quotes.EURC.pricePools[0]",
@@ -1382,7 +1382,7 @@ contract IA3DeployChecksTest is Test {
             ".priceVenues[2]",
             ".zapPoolWhitelist",
             ".baskets[1].constituentAddresses",
-            ".quotes.EURC.pricePools[0]",
+            ".quotes.cirBTC.pricePools[1]", // run A17: the first Aero Lite pool (EURC's route is its v3 pool alone)
             ".quotes.EURC.pricePools[0]",
             ".quotes.EURC.pricePools[0]",
             ".priceVenues[0]",

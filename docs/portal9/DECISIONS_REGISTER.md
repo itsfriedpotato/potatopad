@@ -21,7 +21,7 @@ DR-S-24, DR-D-05, DR-D-20, DR-D-23, DR-D-24, DR-D-39, DR-D-21, DR-C-19, DR-C-40,
 DR-OPS-28 and the Top 10 are updated; and **M's rulings of 2026-10-17 and the dev team's of 2026-10-17 (M informed), recorded in
 session (al-2) on `portal9/audit-final-1`** (run A2: the reconcile with the keeper runs B, B2, B3 and the site runs C,
 C2): DR-D-47, DR-K-21…DR-K-23 and DR-OPS-40 are new; DR-D-08, DR-D-43, DR-K-10, DR-K-17…DR-K-20, DR-S-06, DR-S-27,
-DR-S-29, DR-S-34, DR-OPS-27, DR-OPS-28, DR-OPS-37 and DR-OPS-39 are updated; and **audit round 3 (`R3`) and M's rulings of 2026-10-16…19, recorded in session (am) on `portal9/audit-final-1`** (run A5; spec v2.32 §0.24): DR-C-101…DR-C-105, DR-D-48 and DR-OPS-41 are new (J10 = DL25, J11 = DL26, the takeover fee, the dust, the Zap, the extension after bundle 1, dRPC); DR-D-11, DR-S-02 and DR-OPS-13 (AF-106, C21) are updated; and **M's ruling of 2026-10-19 on run A5b's finding 1, recorded in session (am-2) on `portal9/audit-final-1`** (run A5c; spec v2.32 §0.24, AF-121): DR-C-106 is new (`Launched` names the launcher); DR-C-102 is updated; and **M's rulings of 2026-10-25 on Portal 9's price routes after run A11, recorded in session (am-9) on `portal9/audit-final-1`** (run A12; `audit/P9_AUDIT_FINAL_CHANGES.md` §4.16): DR-C-107 (WETH is not admitted at deploy; Tooling D1 I2 reversed for WETH only) and DR-C-108 (EURC prices from two TWAP pools, band 25; PRICE-1 reversed for EURC only) are new; DR-C-60 and DR-OPS-10 carry a dated note. Entries marked **OPEN (owner)** are decisions not yet taken.
+DR-S-29, DR-S-34, DR-OPS-27, DR-OPS-28, DR-OPS-37 and DR-OPS-39 are updated; and **audit round 3 (`R3`) and M's rulings of 2026-10-16…19, recorded in session (am) on `portal9/audit-final-1`** (run A5; spec v2.32 §0.24): DR-C-101…DR-C-105, DR-D-48 and DR-OPS-41 are new (J10 = DL25, J11 = DL26, the takeover fee, the dust, the Zap, the extension after bundle 1, dRPC); DR-D-11, DR-S-02 and DR-OPS-13 (AF-106, C21) are updated; and **M's ruling of 2026-10-19 on run A5b's finding 1, recorded in session (am-2) on `portal9/audit-final-1`** (run A5c; spec v2.32 §0.24, AF-121): DR-C-106 is new (`Launched` names the launcher); DR-C-102 is updated; and **M's rulings of 2026-10-25 on Portal 9's price routes after run A11, recorded in session (am-9) on `portal9/audit-final-1`** (run A12; `audit/P9_AUDIT_FINAL_CHANGES.md` §4.16): DR-C-107 (WETH is not admitted at deploy; Tooling D1 I2 reversed for WETH only) and DR-C-108 (EURC prices from two TWAP pools, band 25; PRICE-1 reversed for EURC only) are new; DR-C-60 and DR-OPS-10 carry a dated note; and **M's rulings of 2026-10-27 on Portal 9's price routes after Aero's full launch, recorded in session (am-13) on `portal9/audit-final-1`** (run A17; `audit/P9_AUDIT_FINAL_CHANGES.md` §4.20): DR-C-109 (GBPA is not admitted at deploy, and EURC prices from its Uniswap v3 fee-500 pool alone, band 0) is new; DR-C-60, DR-C-107, DR-C-108, DR-OPS-10 and the Top 10 row 8 carry a dated note. Entries marked **OPEN (owner)** are decisions not yet taken.
 
 ## How to read an entry
 
@@ -75,15 +75,19 @@ Counted from this file's entry headings (`grep -c '^#### DR-'` per area) and led
 
 | Area | Entries | ★ worth review |
 |---|---|---|
-| contracts | 106 | 54 |
+| contracts | 109 | 57 |
 | deploy tooling | 48 | 31 |
 | site | 38 | 26 |
 | keeper | 23 | 18 |
 | ops | 41 | 32 |
-| **total** | **256** | **161** |
+| **total** | **259** | **164** |
+
+**Recounted in run A17 (2026-10-27, session (am-13)):** contracts 109 / 57 ★ and the total 259 / 164 ★ (the index rows
+and the `#### DR-C-` headings agree); the table said 106 / 54 after run A12, which added DR-C-107 and DR-C-108 to the
+index and the who-counts but not here; DR-C-109 is run A17's.
 
 Plus 22 contract confirmation ledger rows (L-C-01…L-C-22), each grouping one or more confirmed answers.
-By who decided (the index's Who column, after run A12, session (am-9), 2026-10-25): M 198, B 22, M / B 13, M✓B 21, OPEN 1, P 2, M✓B / M 1 (2 new, M: DR-C-107, DR-C-108). After run A5c, session (am-2), 2026-10-19: M 196, B 22, M / B 13, M✓B 21, OPEN 1, P 2, M✓B / M 1 (1 new, M: DR-C-106). After run A5, session (am), 2026-10-19: M 195, B 22, M / B 13, M✓B 21, OPEN 1, P 2, M✓B / M 1 (7 new, M: DR-C-101…DR-C-105, DR-D-48, DR-OPS-41, audit round 3's rulings). After run A2, session (al-2), 2026-10-17: M 188, B 22, M / B 13, M✓B 21,
+By who decided (the index's Who column, after run A17, session (am-13), 2026-10-27): M 199, B 22, M / B 13, M✓B 21, OPEN 1, P 2, M✓B / M 1 (1 new, M: DR-C-109). After run A12, session (am-9), 2026-10-25: M 198, B 22, M / B 13, M✓B 21, OPEN 1, P 2, M✓B / M 1 (2 new, M: DR-C-107, DR-C-108). After run A5c, session (am-2), 2026-10-19: M 196, B 22, M / B 13, M✓B 21, OPEN 1, P 2, M✓B / M 1 (1 new, M: DR-C-106). After run A5, session (am), 2026-10-19: M 195, B 22, M / B 13, M✓B 21, OPEN 1, P 2, M✓B / M 1 (7 new, M: DR-C-101…DR-C-105, DR-D-48, DR-OPS-41, audit round 3's rulings). After run A2, session (al-2), 2026-10-17: M 188, B 22, M / B 13, M✓B 21,
 OPEN 1, P 2, M✓B / M 1 (5 new: DR-D-47 and DR-OPS-40, M; DR-K-21 and DR-K-22, M / B: M's rulings with the dev team's
 follow-ups; DR-K-23, B: the dev team's dispositions, M informed). After the P9 audit final changes, session (al), 2026-10-16: M 186, B 21,
 M / B 11, M✓B 21, OPEN 1, P 2, M✓B / M 1 (22 new: 6 M, the rulings; 16 M✓B, the dev team's decisions M confirmed
@@ -183,7 +187,7 @@ Chosen as the most consequential, or the cheapest to change now (a Safe call or 
 | 5 | DR-D-01, DR-D-02 | **Tool-first rule**: the deploy tooling is the only supported path; J-R2-SC (Medium) accepted instead of fixed | Potato runs the deploy; the control is procedural, not code | DOC now; a `script/` fix needs a re-audit |
 | 6 | DR-K-01 | **O-15**: the keeper signs every Portal 9 send at `KEEPER_MAX_GAS` | Drives how much every keeper lane must hold; departs from spec §8.4; "charged on gas used" unmeasured on Arc | Keeper code + re-audit |
 | 7 | DR-OPS-18, DR-K-02 | **QuickNode Enterprise** as the RPC, and `eth_simulateV1` as the keeper's mandatory preflight | If QuickNode does not serve `eth_simulateV1`, Portal 9 cranking does not run | Enable the method or add an endpoint (CFG); a fallback is keeper code |
-| 8 | DR-OPS-09, DR-OPS-10, DR-OPS-11 | **Deploy config**: liquidity floors at 25% of the 7-day median L; ~~five quotes (XAUM, GBPA left out)~~ ~~**seven quotes** (all admitted at deploy since Tooling D1 I2, M's I2 ruling; AF-71)~~ **six quotes at deploy** (run A12, 2026-10-25: WETH admitted later, DR-C-107; noted 2026-10-26, run A14); re-measured values bounded by bands (AF-91, DR-D-05); TWAP windows; `minCrankRaw` $1 | Decides which quotes can launch and when launches pause on a drained pool | CFG before deploy; Safe calls after |
+| 8 | DR-OPS-09, DR-OPS-10, DR-OPS-11 | **Deploy config**: liquidity floors at 25% of the 7-day median L; ~~five quotes (XAUM, GBPA left out)~~ ~~**seven quotes** (all admitted at deploy since Tooling D1 I2, M's I2 ruling; AF-71)~~ ~~**six quotes at deploy** (run A12, 2026-10-25: WETH admitted later, DR-C-107; noted 2026-10-26, run A14)~~ **five quotes at deploy** (run A17, 2026-10-27: GBPA admitted later too, and EURC on its v3 pool alone, DR-C-109); re-measured values bounded by bands (AF-91, DR-D-05); TWAP windows; `minCrankRaw` $1 | Decides which quotes can launch and when launches pause on a drained pool | CFG before deploy; Safe calls after |
 | 9 | DR-OPS-20, DR-OPS-21, DR-K-18 | **Keeper cutover**: shadow first, then Global-only; the shadow is 72 h as three 24 h windows with at least one restart; Portal 8 enabled in the Global Keeper's crank and holder paths before the old keeper stops (M, 2026-10-07); **AF-25 (CONFIRMED 2026-10-16): the P8 failover crank on at cutover, and the old keeper stoppable only after the cutover preflight saw the P8 module live for a full pass** (runbook §10). **Run A15 (2026-10-26; M, following round-6 O1): "stoppable" is the old keeper's cranks; its Portal 8 dividend pushes keep running until the keeper's holder census is proved** (DR-OPS-20's run-A15 note; keeper run B13) | The runbook (`keeper/docs/CUTOVER_RUNBOOK.md`, `[KFIX]` `c683d1e3`) is on #142 since `2da61d50` (read (o)); if the Portal 8 step is skipped, stopping the old keeper stops Portal 8's cranks and dividend claims | DOC |
 | 10 | DR-C-81, DR-C-66, DR-OPS-34 | **(aa) The partial dev lock and its fixed beneficiary**; the Safe **holds** its canary dev-lock tokens (M, 2026-10-12; was: under the sell-back rule, a gap open). Was: DR-C-35, DR-OPS-04 ("one lock vault", superseded) | What launchers can lock and for whom, forever | REDEPLOY (the lock); DOC (the canary tokens) |
 
@@ -760,6 +764,9 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
   prices from two TWAP pools (the Aero Lite pool primary, the Uniswap v3 fee-500 pool, band 25 bps); ARGUS stays
   TWAP-only. The rule "never a v4 route next to two TWAPs" is unchanged and is now checked by `verify_batch.py` on
   every price-pools batch (runbook §6.5).
+- **Update (run A17, session (am-13), 2026-10-27; M's ruling of 2026-10-27): EURC is TWAP-only again, DR-C-109**, on
+  the Uniswap v3 fee-500 pool alone (band 0; the Aero Lite pool drained to Aero's new factory). PRICE-1 and "never a v4
+  route next to two TWAPs" stand. The one-pool quotes at deploy are XAUM, ARGUS and EURC (GBPA and WETH once admitted).
 
 #### DR-C-61 · The non-payee creator-of-record dead end is accepted (I3)
 **M** · SPEC · ★
@@ -1232,6 +1239,9 @@ AF-120; M may veto)** · REDEPLOY · ★
 - **Risk accepted.** None new: WETH launches wait for the admission; nothing on chain changes until the Safe acts.
 - **How to change it.** Before the deploy: `measure.py` `NOT_AT_DEPLOY` and a re-measure (an audited path: a new
   `$AUDIT`). After it: runbook §6.4 (a Safe batch); the deploy-time config is history and is not rewritten.
+- **Update (run A17, session (am-13), 2026-10-27): GBPA joins WETH, DR-C-109.** Five quotes at deploy, seven canaries;
+  "XAUM and GBPA stay admitted" above holds for XAUM only. WETH's best pool is now on Aero's new factory `0x7F83…`
+  (run A16b), so its admission also waits for that venue's approval (run A18; runbook §6.4).
 
 #### DR-C-108 · EURC prices from two TWAP pools, band 25 bps (PRICE-1 reversed for EURC only)
 **M (RULED 2026-10-25, run A12; run A11's readings)** · CFG (before deploy) / SAFE (`setPricePools`, after; runbook §6.5) · ★
@@ -1259,6 +1269,49 @@ AF-120; M may veto)** · REDEPLOY · ★
 - **How to change it.** Before the deploy: `measure.py` `ROUTES` and a re-measure (a new `$AUDIT`). After it: runbook
   §6.5 (a Safe `setPricePools` batch built by `price_pools.py`, verified by `verify_batch.py`; the tooling follows in a
   PR).
+- **Superseded (run A17, session (am-13), 2026-10-27; M's ruling of 2026-10-27): DR-C-109.** EURC prices from the
+  Uniswap v3 fee-500 pool alone, band 0; the Aero Lite pool is no longer a route pool. The text above is history.
+
+#### DR-C-109 · GBPA is not admitted at deploy, and EURC prices from its Uniswap v3 pool alone (after Aero's full launch)
+**M (RULED 2026-10-27, run A17; runs A16 / A16b's readings)** · CFG (before deploy) / SAFE (`admitQuote` + `setPricePools`, `setPricePools`, `setPriceVenue` after; runbook §6.4, §6.5) · ★
+- **Decision.** (1) **GBPA out at deploy**, in DR-C-107's shape: `quotes.GBPA` stays a known quote (its Aero Lite pool
+  measured) with `admitAtDeploy` false and a `notAdmittedReason`; bundle 1 sends no call for it and there is no GBPA
+  canary; the Safe admits it later (runbook §6.4). GBPA has no basket. (2) **EURC on v3 alone:** EURC's route is the
+  Uniswap v3 fee-500 EURC/USDC pool `0x6fd5F2fb831940DcD61A98c5B3aCB7D8C6f3bFc1` only, `maxDeviationBps` 0; the Aero
+  Lite pool `0xbe080aC37ad1305DFCc9521F5e6F68CFDc41B7fa` is no longer a route pool (DR-C-108 superseded). EURC is a
+  one-pool quote, covered by the keeper's TWAP guard (DR-K-20; it picks its own second venue for a one-pool quote since
+  keeper run B14). Five quotes at deploy (USDC, EURC, cirBTC, XAUM, ARGUS), two baskets, seven canaries, bundle 1 27
+  calls; the line has **5 price pools** at deploy (cirBTC 2, EURC, XAUM, ARGUS 1 each). Also ruled the same day:
+  cirBTC unchanged (its primary is its v3 pool); ARGUS's price-driven values accepted by M on deploy day; v4 stays out
+  of every route (PRICE-1, DR-C-60); Aero's new CL factory `0x7F83235643181E440433400a027618Cd50879751` is approved
+  later, by a Safe batch after deploy, with its tooling built in run A18 before the external audit; nothing in run A17
+  approves it or adds a pool on it.
+- **Reason.** Aero fully launched on Arc on 2026-10-21 with a new CL factory (Slipstream v1.1.0; approved in Aero's V3
+  FactoryRegistry `0xCe44907DC45D3BFa3f5f6035B0e6E8B22D780A42` beside Aero Lite, the same 3-of-7 Safe owner and voter;
+  `clFactory` in dromos-labs/metadex-slipstream-public `deployment-addresses/cl-arc.json`), and LPs are leaving Aero Lite.
+  Run A16b (read-only, head 28,070,266, 2026-10-27): GBPA's route pool held about $17 (0.000263x its floor), so
+  `priceUsd(GBPA)` is not ok; its new pool on `0x7F83` (about $161k) is one manager-run position re-minted every few
+  blocks with only dust before block 27,957,486 (harmonic liquidity 0.107x the floor over 840 s, 0.0017x over 86,400 s;
+  a 7-day median not meaningful before about 2026-11-02). EURC's primary, the Aero Lite pool, was at 0.044x its floor
+  ($29k) while the v3 pool held 17.4x ($97k): the registry still priced EURC (it skips a pool under its floor), but its
+  bond refresh reads `pricePools[0]` only (`ArgusV6QuoteRegistry._refreshBond`), so EURC's bond refresh and
+  bUSDC-EURC's basket bond failed.
+- **Recorded.** `audit/P9_AUDIT_FINAL_CHANGES.md` §4.20 (AF-249, AF-250); `measure.py` `NOT_AT_DEPLOY["GBPA"]`,
+  `ROUTES["EURC"]`; both committed configs re-measured at the pin (EURC: price 1.1258002, `minCrankRaw` 888258, window
+  960 s, floor 517,077,775,894; bUSDC-EURC 444129; the Zap whitelist's EURC pool is now the v3 pool, the constituent's
+  primary); the generated `script/Portal9ArcConstants.sol`; runbook header, §1 "Price sources", §3, §6.4, §6.5; the
+  deploy-scripts report; spec v2.32 R-QR-4's table and §10 step 4 (amended in place); the hand-off documents.
+- **Alternatives.** Keep the two-pool EURC route and re-order it (v3 primary, Aero second): the Aero pool is draining
+  and under R-QR-4's $30,000, so it would soon add nothing but a band refusal; add the `0x7F83` pools now (not an
+  approved venue; no tooling until A18; GBPA's pool has no usable history); admit GBPA and let it pause (the canary build
+  refuses an unpriced quote).
+- **Risk accepted.** EURC is single-source at deploy (as in PRICE-1, DR-C-60): a manipulated v3 TWAP sets start caps
+  and bond levels for EURC launches; the keeper's TWAP guard is the off-chain watch. At the pin the v3 pool was the
+  thinner (moving it 5% over its 960 s window cost about $1,129 at the 7-day minimum; flagged), at run A16b's head it is
+  the deeper.
+- **How to change it.** Before the deploy: `measure.py` and a re-measure (an audited path: a new `$AUDIT`). After it:
+  runbook §6.4 (GBPA's admission) and §6.5 (EURC's pools), each a Safe batch built by `price_pools.py` and verified by
+  `verify_batch.py`; a pool on `0x7F83` needs the venue approved first (run A18).
 
 ### Contracts: confirmations ledger
 
@@ -2578,7 +2631,7 @@ keeper fills or departs from.
 - **Recorded.** `SPEC:233` (R12b Q1). **Alternatives.** 25% of the minimum (missed the EURC and GBPA drains).
   **Risk accepted.** EURC's floor has the least headroom (~1.3× current L at the pin).
 
-#### DR-OPS-10 · ~~Five quotes at deploy; XAUM and GBPA not admitted~~ ~~Seven quotes at deploy (u)~~ Six quotes at deploy (run A12, 2026-10-25: WETH admitted later, DR-C-107; noted 2026-10-26, run A14)
+#### DR-OPS-10 · ~~Five quotes at deploy; XAUM and GBPA not admitted~~ ~~Seven quotes at deploy (u)~~ ~~Six quotes at deploy (run A12, 2026-10-25: WETH admitted later, DR-C-107; noted 2026-10-26, run A14)~~ Five quotes at deploy (run A17, 2026-10-27: WETH and GBPA admitted later, DR-C-107, DR-C-109)
 **M** · CFG (before deploy) / SAFE (after) · ★
 - **(u) Superseded.** M, 2026-10-07 (I2): **all seven quotes are admitted at deploy** (XAUM and GBPA too); the $10k
   window test and the trade-count test are removed; the only admission test is price-pool liquidity of $30k–$50k.
@@ -2999,7 +3052,8 @@ keeper fills or departs from.
 | DR-C-105 | contracts | The Zap's amount error; the whitelist holds standard Uniswap v3 and Aero Lite pools only | M | REDEPLOY / SAFE |  |
 | DR-C-106 | contracts | `Launched` names the launcher (`address launcher`, unindexed, last); the types' comments name the launcher (AF-121, AF-122) | M | REDEPLOY | ★ |
 | DR-C-107 | contracts | WETH is not admitted at deploy (its pool at 0.743x its floor, run A11); the Safe admits it later, runbook §6.4 (I2 reversed for WETH only; AF-176, AF-177) | M | CFG / SAFE | ★ |
-| DR-C-108 | contracts | EURC prices from two TWAP pools (Aero Lite primary, Uniswap v3 fee 500), band 25 bps (PRICE-1 reversed for EURC only; AF-178) | M | CFG / SAFE | ★ |
+| DR-C-108 | contracts | EURC prices from two TWAP pools (Aero Lite primary, Uniswap v3 fee 500), band 25 bps (PRICE-1 reversed for EURC only; AF-178; superseded by DR-C-109) | M | CFG / SAFE | ★ |
+| DR-C-109 | contracts | GBPA is not admitted at deploy, and EURC prices from its Uniswap v3 fee-500 pool alone, band 0, after Aero's full launch (runs A16 / A16b; AF-249, AF-250) | M | CFG / SAFE | ★ |
 | DR-D-01 | deploy tooling | The deploy tooling is the only supported path (tool-first rule) | M | DOC | ★ |
 | DR-D-02 | deploy tooling | J-R2-SC accepted: forge never verifies `safeCreationTx` (superseded (u): I6, the forge gate verifies it) | M | SCRIPT | ★ |
 | DR-D-03 | deploy tooling | Canary path trusts the predicted line on a direct forge run | M | SCRIPT | ★ |

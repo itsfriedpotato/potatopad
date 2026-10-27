@@ -40,7 +40,9 @@ class Rulings(unittest.TestCase):
         self.assertFalse(any("GBPA" in cs for _, _, cs in m.STANDARD_BASKETS))  # no basket waits on it
 
     def test_eurc_prices_from_two_twap_pools_aero_primary(self):
-        self.assertEqual(m.ROUTES["EURC"], {"pools": [("AERO", AERO_EURC), ("V3", V3_EURC)], "maxDeviationBps": 25})
+        # Run A17 (M, 2026-10-27): the v3 fee-500 pool alone, band 0; the Aero Lite pool is no longer a route pool.
+        self.assertEqual(m.ROUTES["EURC"], {"pools": [("V3", V3_EURC)], "maxDeviationBps": 0})
+        self.assertNotIn(AERO_EURC, [a for _, a in m.ROUTES["EURC"]["pools"]])
         self.assertEqual(m.route_key("EURC", "V3", V3_EURC), V3_EURC.lower())
 
     def test_no_route_has_a_v4_pool_next_to_two_twaps(self):
@@ -274,8 +276,8 @@ class CommittedConfigs(unittest.TestCase):
                 c = json.load(f)
             self.assertIs(c["quotes"]["WETH"]["admitAtDeploy"], False, name)
             self.assertEqual(c["quotes"]["WETH"]["notAdmittedReason"], m.NOT_AT_DEPLOY["WETH"], name)
-            self.assertEqual([p["pool"] for p in c["quotes"]["EURC"]["pricePools"]], [AERO_EURC, V3_EURC], name)
-            self.assertEqual(c["quotes"]["EURC"]["maxDeviationBps"], 25, name)
+            self.assertEqual([p["pool"] for p in c["quotes"]["EURC"]["pricePools"]], [V3_EURC], name)  # run A17
+            self.assertEqual(c["quotes"]["EURC"]["maxDeviationBps"], 0, name)
             self.assertIs(c["quotes"]["GBPA"]["admitAtDeploy"], False, name)  # run A17
             self.assertEqual(c["quotes"]["GBPA"]["notAdmittedReason"], m.NOT_AT_DEPLOY["GBPA"], name)
             self.assertEqual(sum(1 for q in c["quoteOrder"] if c["quotes"][q]["admitAtDeploy"]), 5, name)

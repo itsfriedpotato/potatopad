@@ -423,7 +423,10 @@ H6 and P9-H4; keeper `docs/audit-step2/round1/h-keys.md`; register DR-K-01, DR-K
 - **2026-10-16 (AF-29, CONFIRMED; register DR-K-20):** the Portal 9 monitor file also takes `twapGuard` (~~EURC's and
   ARGUS's second venues~~ and the `band.warnBps` / `band.criticalBps` thresholds). **Corrected 2026-10-26 (run A14,
   AF-204):** EURC prices from two TWAP pools since run A12 (band 25), so it needs no guard venue; the committed config's
-  one-pool quotes, each with `maxDeviationBps` 0, are **XAUM, ARGUS and GBPA** (and **WETH** once admitted, runbook §6.4),
+  one-pool quotes, each with `maxDeviationBps` 0, are **XAUM, ARGUS and GBPA** (and **WETH** once admitted, runbook §6.4).
+  **Run A17 (2026-10-27, DR-C-109): the one-pool quotes at deploy are XAUM, ARGUS and EURC** (EURC on its Uniswap v3
+  fee-500 pool alone, band 0; GBPA and WETH once admitted, runbook §6.4); the keeper's guard picks its own second venue
+  for each since keeper run B14. The run-A14 text continues, for history:
   and no repo file names a `twapGuard` venue for XAUM, GBPA or WETH. What the committed files hold as second venues:
   no second TWAP pool for any of the three (the config lists one route pool each; run A12's enumeration found every
   non-route candidate not eligible at the pin: cardinality ≤ 1, dust, or a v4 cross-check); hookless Uniswap v4

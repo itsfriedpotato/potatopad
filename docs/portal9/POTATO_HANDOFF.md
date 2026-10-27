@@ -35,7 +35,10 @@
 > quotes at deploy are **USDC, EURC, cirBTC, XAUM, ARGUS**; the baskets **bUSDC-EURC, bUSDC-ARGUS**; the canaries
 > **seven** at Safe tx nonces **3–9**, the fund at **10** (5 transfers), the claims at **11**, the unpause at **12**
 > (`nonce()` **13**); bundle 1 **27 calls** (5 `admitQuote`, 4 `setPricePools`). As always the manifest written at
-> 12.2 gives the counts and nonces.
+> 12.2 gives the counts and nonces. **EURC prices from its Uniswap v3 fee-500 pool alone** (band 0; register DR-C-109):
+> its Aero Lite primary fell to 0.044x its floor, and the bond refresh reads the primary only, so EURC's and
+> bUSDC-EURC's bond refresh failed (run A16b). One-pool quotes at deploy: XAUM, ARGUS, EURC (GBPA and WETH once
+> admitted). Aero's new factory is approved later by a Safe batch after deploy (run A18 builds the tooling).
 >
 > **Run A15 (2026-10-26, session (am-12)): Andrew's round 6 recorded, keeper run B13, Circle's Arc Foundry, the two-pool
 > EURC basket's gas.** The tag is **unchanged**: `portal9-audit-2026-10-26` (`cc6a2b41`), because **no audited path

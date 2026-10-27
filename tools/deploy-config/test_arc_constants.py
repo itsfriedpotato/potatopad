@@ -201,7 +201,7 @@ class Configs(unittest.TestCase):
         """L11 (pymutate I5, which survived the regeneration window's full run): no route has a v4 pool since Tooling D1
         PRICE-1, so the v4 pool-id check is dormant. With EURC's pre-PRICE-1 v4 route put back ((500, 10), whose id is
         SPEC_V4_IDS["EURC"]), the right pool passes and a wrong pool id is refused."""
-        n = len(measure.ROUTES["EURC"]["pools"])  # the route's TWAP pools (two since run A12); the v4 pool goes after them
+        n = len(measure.ROUTES["EURC"]["pools"])  # the route's TWAP pools (two in run A12, one since run A17); v4 after them
         route = dict(measure.ROUTES["EURC"], pools=[*measure.ROUTES["EURC"]["pools"], ("V4", (500, 10))])
         with mock.patch.dict(measure.ROUTES, {"EURC": route}):
             exp = ac.expected_pools("EURC")[n]
@@ -228,15 +228,16 @@ class Configs(unittest.TestCase):
 
     def test_price1_eurc_and_argus_are_twap_only(self):
         """Tooling D1 PRICE-1 (M, 2026-10-08): EURC and ARGUS had one TWAP pool each and band 0. Run A12 (M,
-        2026-10-25) reverses it for EURC only: EURC prices from two TWAP pools, the Aero Lite pool primary (first) and
-        the Uniswap v3 fee-500 pool 0x6fd5F2fb..., band 25 bps; ARGUS stays TWAP-only. No route anywhere puts a v4
-        spot pool next to two TWAPs; the committed configs agree. (The function keeps its indexed name.)"""
+        2026-10-25) reversed it for EURC only (two TWAP pools, the Aero Lite pool primary, band 25 bps). Run A17 (M,
+        2026-10-27): EURC is TWAP-only again, on the Uniswap v3 fee-500 pool 0x6fd5F2fb... alone, band 0 (the Aero Lite
+        pool drained, run A16b); ARGUS stays TWAP-only. No route anywhere puts a v4 spot pool next to two TWAPs; the
+        committed configs agree. (The function keeps its indexed name.)"""
         self.assertEqual([v for v, _ in measure.ROUTES["ARGUS"]["pools"]], ["V3"])
         self.assertEqual(measure.ROUTES["ARGUS"]["maxDeviationBps"], 0)
         eurc = measure.ROUTES["EURC"]
-        self.assertEqual([v for v, _ in eurc["pools"]], ["AERO", "V3"])
-        self.assertEqual(eurc["pools"][1][1], "0x6fd5F2fb831940DcD61A98c5B3aCB7D8C6f3bFc1")
-        self.assertEqual(eurc["maxDeviationBps"], 25)
+        self.assertEqual([v for v, _ in eurc["pools"]], ["V3"])
+        self.assertEqual(eurc["pools"][0][1], "0x6fd5F2fb831940DcD61A98c5B3aCB7D8C6f3bFc1")
+        self.assertEqual(eurc["maxDeviationBps"], 0)
         for sym, r in measure.ROUTES.items():
             venues = [v for v, _ in r["pools"]]
             self.assertFalse("V4" in venues and venues.count("V3") + venues.count("AERO") >= 2, sym)
@@ -246,10 +247,10 @@ class Configs(unittest.TestCase):
             c = load(name)
             self.assertEqual(c["quotes"]["ARGUS"]["maxDeviationBps"], 0, name)
             self.assertEqual([p["venue"] for p in c["quotes"]["ARGUS"]["pricePools"]], ["UNI_V3_TWAP"], name)
-            self.assertEqual(c["quotes"]["EURC"]["maxDeviationBps"], 25, name)
-            self.assertEqual([p["venue"] for p in c["quotes"]["EURC"]["pricePools"]], ["AERO_LITE_TWAP", "UNI_V3_TWAP"], name)
-            self.assertEqual([p["pool"] for p in c["quotes"]["EURC"]["pricePools"]],
-                             [eurc["pools"][0][1], eurc["pools"][1][1]], name)
+            self.assertEqual(c["quotes"]["EURC"]["maxDeviationBps"], 0, name)
+            self.assertEqual([p["venue"] for p in c["quotes"]["EURC"]["pricePools"]], ["UNI_V3_TWAP"], name)
+            self.assertEqual([p["pool"] for p in c["quotes"]["EURC"]["pricePools"]], [eurc["pools"][0][1]], name)
+            self.assertEqual(c["zapPoolWhitelist"][0], eurc["pools"][0][1], name)  # the basket constituent's primary
             self.assertEqual(ac.infra_problems(c), [], name)
 
 
@@ -305,7 +306,7 @@ class Configs(unittest.TestCase):
         self.assertEqual(ac.floor_problems(c), [])
         c["quotes"]["EURC"]["pricePools"].append(dict(c["quotes"]["EURC"]["pricePools"][0], venue="UNI_V4_SPOT",
                                                       twapWindow=0))
-        i = len(c["quotes"]["EURC"]["pricePools"]) - 1  # 2 since run A12 (EURC on two TWAP pools)
+        i = len(c["quotes"]["EURC"]["pricePools"]) - 1  # 1 since run A17 (EURC on its v3 pool alone; 2 in run A12)
         self.assertTrue(any(f".quotes.EURC.pricePools[{i}].venue is 'UNI_V4_SPOT', not a TWAP" in x
                             for x in ac.floor_problems(c)))
         with open(ac.SOL_PATH) as f:

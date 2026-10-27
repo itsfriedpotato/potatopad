@@ -176,6 +176,8 @@ python3 tools/deploy-config/verify_batch.py verify --bundle <b.json> --nonce <n>
    2026-10-08) no route has one:** ~~EURC and ARGUS are TWAP-only (one pool, band 0)~~ **run A12 (M, 2026-10-25,
    reversing PRICE-1 for EURC only): EURC prices from two TWAP pools, the Aero Lite pool (primary) and the Uniswap v3
    fee-500 pool `0x6fd5F2fb831940DcD61A98c5B3aCB7D8C6f3bFc1`, band 25 bps; ARGUS stays TWAP-only (one pool, band 0).**
+   **Run A17 (M, 2026-10-27): EURC is TWAP-only again, on that v3 pool alone, band 0** (the Aero Lite pool drained to
+   0.044x its floor after Aero's full launch, run A16b, and the bond refresh reads the primary only; register DR-C-109).
    Never add a v4 route next to two TWAPs.
 4a. **Admission at deploy**: each quote carries `admitAtDeploy`. **Tooling D1 I2 (M, 2026-10-07): all seven were
    `true`.** The v2.18 Q2 / Q3 exclusions of XAUM and GBPA (the $10k window test, the trade-count test) no longer

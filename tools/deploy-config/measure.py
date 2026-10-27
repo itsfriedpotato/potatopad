@@ -191,10 +191,17 @@ NOT_AT_DEPLOY = {
 # block, window ceiling 999 s), with maxDeviationBps 25. The Aero Lite pool stays primary (first). Run A11 measured the v3
 # pool at $76k TVL, passing admission, and the two pools agreeing within 9 bps over 7 days. ARGUS stays TWAP-only. The
 # rule "never a v4 route next to two TWAPs" still holds (test_arc_constants.py checks every route).
+# Run A17 (M's ruling 2026-10-27): EURC prices from the Uniswap v3 fee-500 pool ALONE (band 0, as setPricePools requires
+# for one pool); the Aero Lite pool is no longer a route pool. Run A16b (head 28,070,266) measured the Aero Lite pool at
+# 0.044x its committed floor ($29k, under R-QR-4's $30,000) as liquidity moved to Aero's new CL factory 0x7F83... (not an
+# approved venue), and the v3 pool at 17.4x ($97k). The registry still priced EURC from the v3 pool, but its bond refresh
+# reads pricePools[0] only (ArgusV6QuoteRegistry _refreshBond), so EURC's bond refresh and bUSDC-EURC's basket bond
+# failed while the primary was under its floor. The v3 pool had code and cardinality 1,000 at the pin (run A12), so the
+# committed config is re-measured at the pin as before. EURC becomes a one-pool quote (the keeper's TWAP guard covers it
+# with its own second venue, keeper run B14). PRICE-1 and "never a v4 route next to two TWAPs" stand.
 ROUTES = {
     "WETH": {"pools": [("AERO", "0x6F302dECb49fB30B2D2c609BDD16e04e7Dd096FC")], "maxDeviationBps": 0},
-    "EURC": {"pools": [("AERO", "0xbe080aC37ad1305DFCc9521F5e6F68CFDc41B7fa"),
-                       ("V3", "0x6fd5F2fb831940DcD61A98c5B3aCB7D8C6f3bFc1")], "maxDeviationBps": 25},
+    "EURC": {"pools": [("V3", "0x6fd5F2fb831940DcD61A98c5B3aCB7D8C6f3bFc1")], "maxDeviationBps": 0},
     "cirBTC": {"pools": [("V3", "0x82916bee18fCEF517B26C72d7Cb5F13694E1dB41"),
                          ("AERO", "0xd945cAEe4635BcD7FB8A9fA74dC1D0c4C1472782")], "maxDeviationBps": 25},
     "ARGUS": {"pools": [("V3", "0x6A3bAcAa6493734c1Ac221EBF42CF530A96C1e02")], "maxDeviationBps": 0},
@@ -1170,9 +1177,9 @@ def build_config(pin, pin_pools, pin_flags, head, head_check, rpc_note, safe_che
                     "the deploy scripts run (v2.18 Q6: they refuse to run while any required one is null). Five quotes "
                     "are admitted at deploy (Tooling D1 I2 admitted all seven; run A12, M 2026-10-25: WETH is not; "
                     "run A17, M 2026-10-27: GBPA is not; see each one's notAdmittedReason; the Safe admits them later, "
-                    "runbook 6.4). EURC prices from two "
-                    "TWAP pools (Aero Lite primary, Uniswap v3 fee 500; maxDeviationBps 25; run A12, reversing PRICE-1 "
-                    "for EURC only).",
+                    "runbook 6.4). EURC prices from the "
+                    "Uniswap v3 fee-500 pool alone (maxDeviationBps 0; run A17, M 2026-10-27; run A12 had two TWAP pools, "
+                    "Aero Lite primary).",
         "spec": "ARGUS_PORTAL9_PRD_FINAL_v2.18_2026-10-03.md",
         "status": "APPROVED (v2.18 §0.10) - values re-measured at P7 and re-approved by M before the Safe applies them",
         "chainId": CHAIN_ID,

@@ -143,7 +143,7 @@ class Bundle(unittest.TestCase):
         c2["quotes"]["WETH"]["pricePools"][0]["twapWindow"] = 660
         with self.assertRaises(vb.Refused):
             vb.check_arguments(batch, c2, pred, idx)
-        # 6.5: setPricePools only, EURC's two pools
+        # 6.5: setPricePools only, EURC's pools (its v3 pool alone since run A17)
         b5, _ = pp.build(c, pred, "EURC", False, PREDICTED)
         self.assertEqual((len(b5["transactions"]), b5["meta"]["name"]), (1, "Portal 9 price pools EURC (runbook 6.5)"))
         self.assertEqual(vb.check_arguments(b5, c, pred, idx), "pricepools")
