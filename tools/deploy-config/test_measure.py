@@ -342,6 +342,73 @@ class PostDeployAdmission(unittest.TestCase):
         self.assertEqual(m.eligibility(dict(p, poolCodeOk=True), {"poolTvlUsd": 400_000}), (True, []))
 
 
+class A18ConcentrationRules(unittest.TestCase):
+    """Run A18 item 4: history, the 7-day harmonic minimum against the floor, and the largest position's share, on
+    fixtures shaped like run A16b's pools: GBPA's on 0x7F83 (one manager position burned and re-minted every few blocks,
+    dust before it started) and EURC's v3 pool (resting liquidity minted before the window, several positions)."""
+    MGR = "0x" + "a1" * 20
+
+    def gbpa_like(self, frm=1_000, to=2_000):
+        """Dust until block 1,500, then one position re-minted at a new range every 5 blocks (burn, then mint)."""
+        evs, lo = [], -10
+        for b in range(1_500, to, 5):  # each re-mint at a new range around the price (tick 0)
+            if b > 1_500:
+                evs.append({"block": b, "key": (b, 0), "type": "mod", "lower": lo, "upper": lo + 20, "delta": -10 ** 9,
+                            "owner": self.MGR})
+                lo = -11 if lo == -10 else -10
+            evs.append({"block": b, "key": (b, 1), "type": "mod", "lower": lo, "upper": lo + 20, "delta": 10 ** 9,
+                        "owner": self.MGR})
+        return 1_000, 0, evs, frm, to  # start L: dust, tick 0
+
+    def eurc_like(self, frm=1_000, to=2_000):
+        """5e12 resting liquidity minted before the window; two LPs add 1e12 and 0.5e12 inside it; swaps."""
+        evs = [{"block": 1_200, "key": (1_200, 0), "type": "mod", "lower": -100, "upper": 100, "delta": 10 ** 12,
+                "owner": "0x" + "b1" * 20},
+               {"block": 1_400, "key": (1_400, 0), "type": "mod", "lower": -50, "upper": 50, "delta": 5 * 10 ** 11,
+                "owner": "0x" + "b2" * 20},
+               {"block": 1_600, "key": (1_600, 0), "type": "swap", "liquidity": 65 * 10 ** 11, "tick": 3}]
+        return 5 * 10 ** 12, 0, evs, frm, to
+
+    def test_one_cycled_position_is_concentrated_and_resting_liquidity_is_not(self):
+        g = m.position_concentration(*self.gbpa_like())
+        self.assertGreater(g["largestShareMean"], 0.95)  # the dust weighs nothing; the one position is ~all the rest
+        self.assertGreater(g["attributedMean"], 0.95)  # and the window's own logs explain it: a reliable reading
+        self.assertGreater(g["liquidityEvents"], 150)  # burned and re-minted every 5 blocks
+        self.assertGreater(g["blocksLargestOver90pct"], 450)
+        e = m.position_concentration(*self.eurc_like())
+        self.assertLess(e["largestShareMean"], 0.2)  # the largest in-window LP holds ~1/6 at most
+        self.assertLess(e["attributedMean"], 0.25)  # most liquidity predates the window: a lower bound only
+        self.assertIsNone(m.position_concentration(0, 0, [], 1, 10))  # never any liquidity: no reading
+
+    def row(self, floor, hmin):
+        return {"minLiquidity": floor, "harmonicMinAtWindow7d": hmin}
+
+    def test_the_three_rules_and_their_defaults(self):
+        self.assertEqual((m.A18_HARMONIC_MIN_OVER_FLOOR, m.A18_MAX_POSITION_SHARE), (1.0, 0.5))
+        conc = m.position_concentration(*self.gbpa_like())
+        gbpa = {"codeAtHistoryStart": True, "positions7d": conc}
+        r = m.a18_rules(gbpa, self.row(3_989_017_985_911, 25_469_788_285))  # A16b: 0.0064x its floor
+        self.assertFalse(r["pass"])
+        self.assertTrue(any(f.startswith("(b)") for f in r["fails"]) and any(f.startswith("(c)") for f in r["fails"]))
+        r = m.a18_rules(dict(gbpa, codeAtHistoryStart=False), self.row(10, 20))
+        self.assertTrue(any(f.startswith("(a)") for f in r["fails"]))
+        eurc = {"codeAtHistoryStart": True, "positions7d": m.position_concentration(*self.eurc_like())}
+        self.assertTrue(m.a18_rules(eurc, self.row(100, 150))["pass"])
+        r = m.a18_rules(eurc, self.row(517_077_775_894, 248_148_882_455))  # EURC's v3 pool at the pin: 0.48x
+        self.assertEqual((r["pass"], r["harmonicMinOverFloor"]), (False, 0.4799))
+        self.assertTrue(m.a18_rules(eurc, self.row(100, 100))["pass"])  # at the floor: passes
+        self.assertIn("(b) no 7-day harmonic minimum", m.a18_rules(eurc, self.row(None, None))["fails"][0])
+
+    def test_the_rules_are_advisory_columns_never_eligibility(self):
+        p = {"venue": "AERO_LITE_TWAP", "cardinality": 900, "oldestObservationAgeS": 9000, "observationInitialized": True,
+             "liquidity": 10, "liquidity7d": {"median": 10}, "codeAtHistoryStart": False}
+        self.assertEqual(m.eligibility(p, {"poolTvlUsd": 400_000}), (True, []))  # (a) failing changes no verdict
+        a = {"pass": False, "fails": ["(b) x"], "historyAtStart": True, "harmonicMinOverFloor": 0.0064,
+             "largestPositionShare": 0.8997, "attributedShare": 0.9}
+        self.assertEqual(m.a18_cols(a).split(), ["yes", "0.0064", "90%", "FAIL"])
+        self.assertEqual(m.a18_cols(None).split(), ["-", "-", "-", "-"])
+
+
 class KeepInputs(unittest.TestCase):
     def test_a_rehearsal_config_keeps_its_header_and_the_generated_comment_moves_aside(self):
         new = {"_comment": "generated", "status": "APPROVED", "addresses": {"safe": None}, "x": 1}

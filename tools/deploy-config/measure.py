@@ -239,6 +239,17 @@ V4_POOL_INDEX_PATH = os.path.join(REPO, "docs", "portal9", "deploy", "portal9-v4
 # R-QR-4's admission measure: the spec's $30,000-$50,000 pool balances. A pool below the lower figure is "not eligible"
 # in the admission table (advisory: a ROUTES pool below it is flagged, never refused; M rules on routes).
 TVL_FLOOR_USD = 30_000
+# Run A18 item 4 (M's brief, 2026-10-27): a pool whose liquidity is one position cycled in and out (GBPA's pool on Aero's
+# 0x7F83, run A16b) must never be admitted. Three rules, each measured per pool from the same 7-day history (README
+# "Rules", rule 7): (a) the pool existed for the whole history (code at its first block: A18_HISTORY_DAYS = the history,
+# 7 days); (b) the 7-day minimum of the window's harmonic-mean liquidity (harmonicMinAtWindow7d) is at least
+# A18_HARMONIC_MIN_OVER_FLOOR x the proposed floor (M's rule: above the floor, no stretch at near zero); (c) the
+# liquidity-weighted share of in-range liquidity held by the largest single position opened in the window (a position
+# = the pool's own key: Mint / Burn owner, lower and upper tick) is at most A18_MAX_POSITION_SHARE. They are ADVISORY
+# (`a18Rules` in the table, never part of `eligible`) until M approves the defaults: at A18_HARMONIC_MIN_OVER_FLOOR 1.0
+# the committed EURC, XAUM and GBPA route pools fail rule (b) at the pin (run A18, item 4; the brief's stop condition).
+A18_HARMONIC_MIN_OVER_FLOOR = 1.0
+A18_MAX_POSITION_SHARE = 0.5
 
 # ---------------------------------------------------------------- deploy (R17, §10 steps 2-3)
 # Every contract deployed through the CREATE2 deployer, in §10 step 3's order. Vesting vault V5 (design E15): the vesting
@@ -603,6 +614,76 @@ def liquidity_series(start_l, start_tick, events, frm, to):
     return segs, l
 
 
+def position_concentration(start_l, start_tick, events, frm, to):
+    """Run A18 item 4, rule (c): the share of in-range liquidity held by the largest single position, from the window's
+    Mint / Burn logs. A position is the pool's own key (owner, lower tick, upper tick): exact for what the pool records,
+    but (1) liquidity minted before the history's first block is not attributed to any position (`attributedMean` says
+    how much of the in-range liquidity the window's own positions explain: a pool older than the window with resting
+    liquidity reads low here, a pool whose liquidity is cycled in and out reads ~1), and (2) positions held through a
+    position manager (one owner, the NPM) that share a range merge into one key (it overstates, never understates).
+    Liquidity-weighted over [frm, to] (each block weighs its in-range liquidity, so a stretch of dust weighs nothing
+    and cannot dilute the share: the measure is the largest position's share of all in-range liquidity-time). Returns
+    the stats (None without any liquidity)."""
+    pos = {}
+    l, tick, cur = start_l, start_tick, frm
+    wsum = share_sum = attr_sum = high = 0
+
+    def seg(blocks):
+        nonlocal wsum, share_sum, attr_sum, high
+        if blocks <= 0 or l <= 0:
+            return
+        inr = [v for (o, lo, up), v in pos.items() if v > 0 and lo <= tick < up]
+        top = min(max(inr, default=0), l)
+        wsum += blocks * l
+        share_sum += top * blocks
+        attr_sum += min(sum(inr), l) * blocks
+        if top >= 0.9 * l:
+            high += blocks
+    opened = set()
+    for ev in events:
+        if ev["block"] > cur:
+            seg(ev["block"] - cur)
+            cur = ev["block"]
+        if ev["type"] == "swap":
+            l, tick = ev["liquidity"], ev["tick"]
+            continue
+        k = (ev.get("owner"), ev["lower"], ev["upper"])
+        if ev["delta"] > 0:
+            opened.add(k)
+        pos[k] = pos.get(k, 0) + ev["delta"]
+        if ev["lower"] <= tick < ev["upper"]:
+            l += ev["delta"]
+    seg(to + 1 - cur)
+    if not wsum:
+        return None
+    return {"largestShareMean": round(share_sum / wsum, 4), "attributedMean": round(attr_sum / wsum, 4),
+            "blocksLargestOver90pct": int(high), "positionsOpened": len(opened),
+            "liquidityEvents": sum(1 for e in events if e["type"] == "mod")}
+
+
+def a18_rules(p, row):
+    """Run A18 item 4: the three rules' verdict for a TWAP pool (advisory; README "Rules", rule 7): (pass, the failed
+    rules, the measured values)."""
+    fails = []
+    hist = p.get("codeAtHistoryStart")
+    if hist is False:
+        fails.append(f"(a) the pool did not exist at the history's first block: under {HISTORY_DAYS:g} days of history")
+    floor, hmin = row.get("minLiquidity"), row.get("harmonicMinAtWindow7d")
+    ratio = None if not floor or hmin is None else round(hmin / floor, 4)
+    if ratio is None:
+        fails.append("(b) no 7-day harmonic minimum at the window (no window, or a history shorter than it)")
+    elif ratio < A18_HARMONIC_MIN_OVER_FLOOR:
+        fails.append(f"(b) the 7-day minimum of the window's harmonic liquidity is {ratio:g}x the floor, under "
+                     f"{A18_HARMONIC_MIN_OVER_FLOOR:g}x")
+    conc = p.get("positions7d")
+    share = None if not conc else conc["largestShareMean"]
+    if share is not None and share > A18_MAX_POSITION_SHARE:
+        fails.append(f"(c) one position held {share:.0%} of the in-range liquidity-time over the window, above "
+                     f"{A18_MAX_POSITION_SHARE:.0%}")
+    return {"pass": not fails, "fails": fails, "historyAtStart": hist, "harmonicMinOverFloor": ratio,
+            "largestPositionShare": share, "attributedShare": None if not conc else conc["attributedMean"]}
+
+
 def weighted_stats(segs):
     segs = [(l, w) for l, w in segs if w > 0]
     tot = sum(w for _, w in segs)
@@ -673,7 +754,8 @@ def decode_v3_events(logs):
         elif t[0] in (T_MINT, T_BURN):
             lo, up = signed(int(t[2], 16), 256), signed(int(t[3], 16), 256)
             amt = d[1] if t[0] == T_MINT else d[0]
-            evs.append({**base, "type": "mod", "lower": lo, "upper": up, "delta": amt if t[0] == T_MINT else -amt})
+            evs.append({**base, "type": "mod", "lower": lo, "upper": up, "delta": amt if t[0] == T_MINT else -amt,
+                        "owner": "0x" + t[1][-40:].lower()})  # run A18: the position's owner (indexed in both events)
     evs.sort(key=lambda e: e["key"])
     return evs
 
@@ -792,7 +874,8 @@ def measure(rpc, block, log_progress=True, v4_index=None):
         bal0 = ch.call_words(t0, SEL["balanceOf"] + bytes(12).hex() + pool[2:].lower(), block)[0]
         bal1 = ch.call_words(t1, SEL["balanceOf"] + bytes(12).hex() + pool[2:].lower(), block)[0]
         # a candidate pool created after the history's first block has no state there: its series starts at L = 0
-        st0 = ch.v3_state(pool, kind, frm) if len(rpc.code(pool, frm)) > 2 else {"liquidity": 0, "tick": st["tick"]}
+        existed = len(rpc.code(pool, frm)) > 2  # run A18 rule (a): the pool existed at the history's first block
+        st0 = ch.v3_state(pool, kind, frm) if existed else {"liquidity": 0, "tick": st["tick"]}
         evs = [e for e in v3ev if e["pool"] == key]
         segs, l_end = liquidity_series(st0["liquidity"], st0["tick"], evs, frm, block)
         swaps = sorted({e["block"] for e in evs if e["type"] == "swap"})
@@ -804,7 +887,8 @@ def measure(rpc, block, log_progress=True, v4_index=None):
             code["poolCodeOk"] = code["poolCodeHash"] == want_code
         out["pools"][key] = {
             "quote": q, "index": i, "route": i is not None, "venue": ALL_VENUES[kind][0], "factory": ALL_VENUES[kind][1],
-            "venueKey": kind, "approvedAtDeploy": kind in VENUE, **code,
+            "venueKey": kind, "approvedAtDeploy": kind in VENUE, **code, "codeAtHistoryStart": existed,
+            "positions7d": position_concentration(st0["liquidity"], st0["tick"], evs, frm, block),
             "pool": pool, "token0": t0, "token1": t1, "quoteIsToken0": t0.lower() == QUOTES[q].lower(), "feePpm": fee,
             "tickSpacing": spacing, **st, "oldestObservationAgeS": ts - ob["blockTimestamp"],
             "observationInitialized": ob["initialized"],
@@ -861,6 +945,7 @@ def propose(m, ch):
                         "reason": "not eligible: " + "; ".join(row["notEligible"])})
             if p.get("route", True):
                 flags.append(f"{q} {p['venue']} {key}: ROUTE POOL NOT ELIGIBLE: {'; '.join(row['notEligible'])}")
+            row["a18Rules"] = a18_rules(p, row)  # run A18 item 4 (advisory): rule (b) has no window here
             pools_out[key] = row
             continue
         if p["venue"] == "UNI_V4_SPOT":
@@ -913,6 +998,8 @@ def propose(m, ch):
                 fl.append(f"{q} {p['venue']} {key}: at the minLiquidity floor the window costs only "
                           f"${cost_at_floor:,.0f} to move {MOVE_BPS / 100:.0f}%")
         row["headroom"] = headroom(p["liquidity"], row.get("harmonicLAtWindow"), row["minLiquidity"])
+        if p["venue"] != "UNI_V4_SPOT":  # run A18 item 4: advisory, never part of `eligible`
+            row["a18Rules"] = a18_rules(p, row)
         if not p.get("route", True):  # a candidate: its table row is what matters; no flag lines
             pools_out[key] = row
             continue
@@ -996,7 +1083,9 @@ def admission(m, pools):
                 "oldestObservationAgeS": p.get("oldestObservationAgeS"), "twapWindow": r.get("twapWindow"),
                 "minLiquidity": None if r.get("minLiquidity") is None else str(r["minLiquidity"]),
                 "costAtWindowUsd": r.get("costAtWindowUsd"), "feasible": r.get("feasible"),
-                "headroom": None if not r.get("headroom") else r["headroom"]["min"]})
+                "headroom": None if not r.get("headroom") else r["headroom"]["min"],
+                # run A18 item 4: the three rules (advisory until M approves the defaults; never part of `eligible`)
+                "a18Rules": r.get("a18Rules")})
         cands.sort(key=lambda c: (not c["eligible"], -(c["costAtWindowUsd"] or 0), -(c["poolTvlUsd"] or 0), c["key"]))
         elig = [c for c in cands if c["eligible"] and c["venue"] != "UNI_V4_SPOT"]
         # Run A18: the winner is the best eligible pool on a venue approved at deploy; the best on a post-deploy venue
@@ -1019,15 +1108,28 @@ def print_admission(tag, adm):
               + (f"; best on a post-deploy venue {a['postDeployWinner']} (runbook 6.7 first)" if a.get("postDeployWinner")
                  else ""))
         print(f"    {'rt':2} {'venue':15} {'vkey':8} {'fee/sp':>7} {'pool / id':44} {'TVL $':>11} {'L now':>10} {'swapblk':>7} "
-              f"{'card':>5} {'win':>5} {'$@win':>11} {'headrm':>6}  verdict")
+              f"{'card':>5} {'win':>5} {'$@win':>11} {'headrm':>6} {'7d':>3} {'hmin/fl':>7} {'top pos':>7} {'A18':>4}  verdict")
         for c in a["candidates"]:
             vk = (c.get("venueKey") or "-") + ("" if c.get("approvedAtDeploy", True) else "*")
             print(f"    {'R' if c['route'] else '-':2} {c['venue']:15} {vk:8} {c['feeOrTickSpacing']:>7} {c['key'][:44]:44} "
                   f"{(c['poolTvlUsd'] or 0):>11,.0f} {int(c['liquidityNow']):>10.3g} {c['swapBlocks7d']:>7} "
                   f"{(c['cardinality'] if c['cardinality'] is not None else '-'):>5} "
                   f"{(c['twapWindow'] if c['twapWindow'] is not None else '-'):>5} "
-                  f"{(c['costAtWindowUsd'] or 0):>11,.0f} {(c['headroom'] if c['headroom'] is not None else '-'):>6}  "
-                  f"{'eligible' if c['eligible'] else 'not eligible: ' + '; '.join(c['notEligible'])}")
+                  f"{(c['costAtWindowUsd'] or 0):>11,.0f} {(c['headroom'] if c['headroom'] is not None else '-'):>6} "
+                  f"{a18_cols(c.get('a18Rules'))}  "
+                  f"{'eligible' if c['eligible'] else 'not eligible: ' + '; '.join(c['notEligible'])}"
+                  + ("" if not c.get("a18Rules") or c["a18Rules"]["pass"] else "; A18: " + "; ".join(c["a18Rules"]["fails"])))
+
+
+def a18_cols(a):
+    """Run A18 item 4: the table's four rule columns (history 7 days, harmonic minimum / floor, the largest position's
+    share, the verdict); a v4 pool has none."""
+    if not a:
+        return f"{'-':>3} {'-':>7} {'-':>7} {'-':>4}"
+    h = {True: "yes", False: "no", None: "-"}[a["historyAtStart"]]
+    r = "-" if a["harmonicMinOverFloor"] is None else f"{a['harmonicMinOverFloor']:.3g}"
+    s = "-" if a["largestPositionShare"] is None else f"{a['largestPositionShare']:.0%}"
+    return f"{h:>3} {r:>7} {s:>7} {'ok' if a['pass'] else 'FAIL':>4}"
 
 
 def headroom(l_now, h_window, floor):

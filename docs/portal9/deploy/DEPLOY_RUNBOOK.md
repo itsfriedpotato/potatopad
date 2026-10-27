@@ -1086,6 +1086,14 @@ liquidity drops to dust between a burn and its re-mint (harmonic liquidity 0.107
 stays in range; today's tools do not measure how many positions make it up. **Run A18 extends the tools** (the new
 venue, and for GBPA the history and position-concentration check); until then M reads, for the record, the pool's
 `Mint` / `Burn` log over the 7 days (owner, range, liquidity), as run A16b did.
+**Run A18 (2026-10-27): the tools are extended.** The venue batch (§6.7, `venues.py`); `measure.py` enumerates
+`0x7F83`'s pools; and each pool's row carries run A18's rule columns (`a18Rules`: the pool's 7 days of history, the
+7-day minimum of the window's harmonic liquidity against the floor, the largest single position's share of in-range
+liquidity; `tools/deploy-config/README.md` "Rules", rule 7). **They are advisory, not part of `eligible`, until M
+approves their defaults** (run A18 found that at the literal threshold the committed EURC, XAUM and GBPA route pools
+fail the harmonic-minimum rule at the pin; `audit/P9_AUDIT_FINAL_CHANGES.md` §4.21, item 4): until then M reads them, and
+**a pool whose `a18Rules` fail is not admitted** (GBPA's condition above). WETH's and GBPA's admissions are steps 3 and
+4 of §6.5's planned sequence after §6.7.
 
 
 WETH is a known, not-admitted quote at deploy (`quotes.WETH.admitAtDeploy` false, `notAdmittedReason`): run A11

@@ -245,6 +245,51 @@ python3 tools/deploy-config/venues.py post-check --factory 0x7F83235643181E44043
    measuring block's prices (a $1 basket), rounded to the nearest raw unit. (The run-1 "other candidates" list is no
    longer written.) Expected USD value and the registry's admission `minCrankRaw` (`ceil(1e36 / price)`) are recorded.
 
+7. **History and concentration (run A18, M's brief 2026-10-27; ADVISORY until M approves the defaults).** A pool whose
+   liquidity is one position cycled in and out (GBPA's pool on Aero's `0x7F83`, run A16b: one manager-run position
+   burned and re-minted every few blocks) must never be admitted. Three rules, measured for every TWAP pool from the
+   same 7-day history, shown in the admission table (`7d`, `hmin/fl`, `top pos`, `A18`; `a18Rules` in the measurements
+   file) and **not part of `eligible`** (run A18's stop: see "At the pin" below):
+   - **(a) 7 days of history:** the pool had code at the history's first block (`codeAtHistoryStart`). *Reliable:* one
+     `eth_getCode` at that block, which `measure.py` already reads. It says nothing about how much liquidity the pool
+     held; (b) does.
+   - **(b) no stretch near zero:** the 7-day minimum of the harmonic-mean liquidity over the pool's window
+     (`harmonicMinAtWindow7d`, the quantity the reader compares with `minLiquidity`) is at least
+     `A18_HARMONIC_MIN_OVER_FLOOR` × the proposed floor (default **1.0**, M's rule: "above the proposed floor").
+     *Reliable at block granularity:* the series is reconstructed from every `Swap`, `Mint` and `Burn` of the week and
+     checked against `liquidity()` at the block (`reconstructionMatches`); a burn and a re-mint inside one block are
+     invisible to it (as to the reader, which samples per second).
+   - **(c) no dominant position:** the share of all in-range liquidity-time over the window held by the largest single
+     position (each block weighs its in-range liquidity, so a stretch of dust weighs nothing and cannot dilute it) is at
+     most `A18_MAX_POSITION_SHARE` (default **0.5**: the committed pools other than GBPA's read 0.03 to 0.32 at the pin). A
+     position is the pool's own key, (owner, lower tick, upper tick), from the week's `Mint` / `Burn` logs.
+     *Measurable, but only as a lower bound, and why:* (1) liquidity minted before the history's first block belongs to
+     no position the logs of the week can name (`attributedShare`, the share the week's own positions explain, says how
+     much is known: ~1 for a pool whose liquidity is cycled in and out, low for one with resting liquidity); a full
+     census needs every `Mint` / `Burn` since the pool's creation (thousands of 2,000-block queries per pool on the
+     official host, run A18 item 8); (2) positions held through a position manager share its address as the owner, so
+     two NPM positions with the same range read as one (it overstates, never understates); telling NPM token ids apart
+     needs the NPM's own `IncreaseLiquidity` / `DecreaseLiquidity` logs joined to the pool's by transaction, which the
+     tool does not read. So (c) reliably flags the cycled pattern (every in-range unit opened in the week, one key at a
+     time) and cannot prove a pool is NOT concentrated.
+   **At the pin (run A18; `measure.py --head-block 24004120` from the cache; the committed configs byte-identical):**
+
+   | Pool | (a) | (b) harmonic min / floor | (c) largest position (attributed) | at the defaults |
+   |---|---|---|---|---|
+   | EURC v3 `0x6fd5…bFc1` (route) | yes | **0.48** | 0.32 (0.45) | fails (b) |
+   | cirBTC v3 `0x8291…db41` (route) | yes | 3.86 | 0.03 (0.03) | passes |
+   | cirBTC Aero Lite `0xd945…2782` (route) | yes | 2.23 | 0.22 (0.53) | passes |
+   | XAUM v3 `0x5E82…8A52` (route) | yes | **0.993** | 0.28 (0.31) | fails (b) |
+   | WETH Aero Lite `0x6F30…96FC` (route, not admitted) | yes | 2.52 | 0.19 (0.38) | passes |
+   | ARGUS v3 `0x6A3b…1e02` (route) | yes | 3.25 | 0.14 (0.20) | passes |
+   | GBPA Aero Lite `0x5e93…02AE` (route, not admitted) | yes | **0.0064** | **0.95** (0.95) | fails (b) and (c) |
+   | EURC Aero Lite `0xbe08…B7fa` (candidate) | yes | 0.079 | 0.57 (0.85) | fails (b) and (c) |
+
+   **So at M's literal threshold (b) fails two deploy routes (EURC's committed transient drain, flagged since run A17;
+   XAUM's floor is its harmonic liquidity now, capped by rule 3, so any dip under it fails) and GBPA's**: by the brief's
+   stop condition the rules are not switched into `eligible`. They are shown, and the runbook's admissions (§6.4) read
+   them; M rules on the defaults (a threshold of 0.25 x the floor would pass both deploy routes and still fail GBPA's).
+
 All knobs are constants at the top of `measure.py`.
 
 **The Safe's proxy code (IA-F3, IA-V-A V-A-02).** `safeChecks.proxyCodeHashes` holds one SafeProxy runtime code hash
