@@ -377,6 +377,36 @@ the map records no fix commit for most rows (question 6); the commits given are 
 
 ## Entries
 
+### 2026-10-27 (am-13) — the P9 audit final changes, run A17: GBPA out and EURC on its v3 pool after Aero's full launch, the rehearsals, the hand-off tag `portal9-audit-2026-10-27` (AF-249…AF-268)
+
+Source: M's run-A17 brief and rulings (2026-10-27) with read-only runs A16 and A16b (head 28,070,266, 2026-10-27 03:18
+UTC); rows AF-249…AF-268 (§4.20) of [`P9_AUDIT_FINAL_CHANGES.md`](P9_AUDIT_FINAL_CHANGES.md). Branch
+`portal9/audit-final-1`, from `ba11555e` (run A15); not pushed; **the hand-off tag `portal9-audit-2026-10-27` made on
+its tip (annotated, local, not pushed)**; `portal9-audit-2026-10-26` not moved. **Audited paths changed**
+(`contracts-portal9/script`, `tools/deploy-config`, `tools/portal9-broadcast`, `tools/portal9-eventscan`'s tests): the
+new tag is the new `$AUDIT`; **`contracts-portal9/src` unchanged** (`git diff 3fe7f7b7 HEAD -- contracts-portal9/src`
+empty), the 18 predicted addresses byte-identical. RPC: `ARC_RPC_URL` the official host (from `rpc.py`'s
+`OFFICIAL_ENDPOINTS`, exported), every RPC user serial, the forks at 25 CU/s; no broadcast. The keeper read with `git -C`
+at `1a29cae1`; the rehearsals used a clean temporary worktree of it, removed after. Commits: `35a1f0c3` (1), `77b08823`
+(2), `5cf05676` (3), `60f108e0` (4), and this records commit (5).
+- **GBPA out at deploy (AF-249)** and **EURC on its Uniswap v3 fee-500 pool alone, band 0 (AF-250)**: register DR-C-109;
+  five quotes at deploy (USDC, EURC, cirBTC, XAUM, ARGUS), two baskets, seven canaries at Safe tx nonces 3–9, the fund
+  10, the claims 11, the unpause 12, `nonce()` 13; bundle 1 27 calls. EURC re-measured at the pin: price 1.1258002,
+  `minCrankRaw` 888,258, window 960 s, floor 517,077,775,894; bUSDC-EURC's EURC unit 444,129; the Zap whitelist's EURC
+  pool the v3 pool.
+- **The runbook after the move (AF-251…AF-254):** §6.4 for every quote not admitted at deploy (both wait for run A18's
+  venue path; GBPA also for 7 days of history not dominated by one position); §6.5's primary-pool rule (the bond
+  refresh reads `pricePools[0]` only); the deploy-day `--accept` list at A16b's head (ARGUS's `minCrankRaw`,
+  bUSDC-ARGUS's unit, ARGUS's window, EURC's v3 floor) and a fresh check within a day of the deploy; the keeper at
+  `1a29cae1` rates a drained primary `warn` while another pool prices (AF-253, OPEN).
+- **Runs A16 / A16b (AF-255…AF-261)**, AF-204's correction (AF-262), the tags on `origin` (AF-263), EURC's TWAP-guard
+  candidate under the keeper's default bar (AF-264, OPEN).
+- **Rehearsals and checks (AF-265…AF-267):** plain and Arc Foundry, each in one attempt, keeper `1a29cae1` 62 sends
+  proved; build ok, `make test` 693 / 693, `make ci` passes, `make test-fork` 204 / 204, pytests 368 / 64 / 6 / 18 / 12,
+  audit-index 880 / 0 (§38), mutate-check 461, pymutate 272.
+- **The tag (AF-268):** `portal9-audit-2026-10-27`; not-final rows 50 (M 32, Potato 15, Andrew 3); 247 rows: DONE 187,
+  CLOSED 10, DONE in part 5, INPUT 2, WAITING 2, OPEN 41.
+
 ### 2026-10-26 (am-12) — the P9 audit final changes, run A15: Andrew's round 6, keeper run B13, Circle's Arc Foundry, the two-pool EURC basket's gas (AF-209…AF-248)
 
 Source: M's run-A15 brief (2026-10-26) with Andrew's round-6 report (2026-10-24 to 26) as he wrote it, and the keeper's

@@ -18,6 +18,14 @@
   alone** (band 0; DR-C-109): its Aero Lite primary fell to 0.044x its floor and the registry's bond refresh reads the
   primary only, so EURC's and bUSDC-EURC's bond refresh failed (run A16b). The one-pool quotes at deploy: XAUM, ARGUS,
   EURC. Aero's new factory is approved later by a Safe batch after deploy (run A18 builds the tooling).
+  - **Contracts, tooling, docs:** `portal9/audit-final-1`, the commit tagged **`portal9-audit-2026-10-27`** (annotated,
+    local, not pushed): this branch's tip after run A17's records commit (`git rev-parse portal9-audit-2026-10-27^{}`; the
+    tag message and the session log (am-13) give it). **The new `$AUDIT`:** `contracts-portal9/src` is identical to
+    `portal9-audit-2026-10-19` (`3fe7f7b7`), so every predicted address stands; `contracts-portal9/script`,
+    `tools/deploy-config`, `tools/portal9-broadcast` and `tools/portal9-eventscan`'s tests changed since
+    `portal9-audit-2026-10-26` (not moved). **Keeper:** `portal9/audit-final-1-keeper` `1a29cae1` (run B14). **Site
+    spec:** `portal9/audit-final-1-site` `f7618e8d`. **Spec:** v2.32. Open or waiting: `audit/P9_AUDIT_FINAL_CHANGES.md`
+    §4.20 (50 rows, with owners).
 - **Updated 2026-10-26 (session (am-12), run A15): Andrew's round 6 and keeper run B13 recorded, his runbook rules added,
   the native-USDC canary path rehearsed on Circle's Arc Foundry, the two-pool EURC basket's gas re-measured.** No audited
   path changed, so the tag stays `portal9-audit-2026-10-26` (`cc6a2b41`; on `origin` with `-10-25`, read 2026-10-26).

@@ -6,7 +6,11 @@ the 22 confirmation-ledger rows) in plain words, and adds the audit dispositions
 register entry. The register stays the record: where this file and the register (or a file the register cites)
 differ, the register and its cited file win.
 
-**Since 2026-10-26 (run A14, session (am-11)):** the hand-off tag is **`portal9-audit-2026-10-26`** on
+**Since 2026-10-27 (run A17, session (am-13)):** the hand-off tag is **`portal9-audit-2026-10-27`** on
+`portal9/audit-final-1` (keeper `portal9/audit-final-1-keeper` `1a29cae1` (run B14), site spec `portal9/audit-final-1-site`
+`f7618e8d`, spec v2.32; `contracts-portal9/src` identical to `portal9-audit-2026-10-19`'s; `script/`, `tools/deploy-config`
+and `tools/portal9-broadcast` changed by run A17: GBPA out at deploy, EURC on its v3 pool alone; its commit: `git rev-parse
+portal9-audit-2026-10-27^{}`). Before it: **since 2026-10-26 (run A14, session (am-11)):** the hand-off tag is **`portal9-audit-2026-10-26`** on
 `portal9/audit-final-1` (keeper `portal9/audit-final-1-keeper` `14a9c77d` (run B12), site spec `portal9/audit-final-1-site`
 `f7618e8d`, spec v2.32; `contracts-portal9/src` identical to `portal9-audit-2026-10-19`'s, `tools/deploy-config` changed again
 by run A14, the preflight's `--safe-nonce`, AF-202; its commit: `git rev-parse portal9-audit-2026-10-26^{}`); the heads are
