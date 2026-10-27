@@ -1339,10 +1339,21 @@ there (run A18 item 2). Until this procedure has run, no pool on it can be regis
    #   _validatePool and the reader's confirm(factory, spec) accept a pool on the venue (no route changes)
    ```
    No route changes here: every quote keeps pricing from its registered pools until a §6.5 / §6.4 batch moves it.
-5. **The keeper's monitor file** (a keeper change, not this repo's; `audit/P9_AUDIT_FINAL_CHANGES.md` §4.21, the keeper
-   items): a second `cl` entry in `priceFactories` for `0x7F83` at tiers `[1, 10, 50, 100, 150, 200, 250]` (the reader
-   binding is unchanged: the registry binds the same `ArgusV6AeroLiteTwapReader` to the kind), then a restart; the
-   keeper's `/status` then lists `0x7F83`'s pools among each quote's route candidates and guard candidates.
+5. **The keeper's monitor file** (`p9MonitorFile`; Potato's deploy input, Q-17; a keeper change, not this repo's;
+   `audit/P9_AUDIT_FINAL_CHANGES.md` §4.21 item 7): a second `cl` entry in `priceFactories`, beside Aero Lite's:
+   ```json
+   { "factory": "0x7F83235643181E440433400a027618Cd50879751", "kind": "cl", "tiers": [1, 10, 50, 100, 150, 200, 250] }
+   ```
+   and **no new reader binding**: `readers` is keyed by the reader the registry binds to a venue KIND
+   (`priceReader(kind)`), and the AERO_LITE_TWAP kind keeps `ArgusV6AeroLiteTwapReader` (its `{ "mode": "v3" }` entry
+   covers both factories). The keeper at `1a29cae1` accepts two `cl` entries (it refuses only two entries naming the same
+   address, `duplicate price factory`, `keeper/src/modules/p9/monitor-runtime.ts:97`; tiers 1 to 100 values below
+   2^23), probes every entry at every tier (`getPool(token0, token1, int24)`, `:107-131`), and checks each candidate in
+   `StandardLiquidityMonitor.alternatives` (`monitor-liquidity.ts`: the venue approved in `priceVenues` with a reader bound
+   to its kind, the pool's `factory()` equal to the entry's, `getPool` confirming it): a factory the registry has not
+   approved yields no candidate, so the entry may go in before this batch executes. Then a restart; `/status` lists
+   `0x7F83`'s pools among each quote's route candidates (`p9:deeper-pool`, `p9:route-thin`) and the TWAP guard's
+   candidates (AF-264, AF-274).
 6. **Then the planned route changes** (§6.5, "After §6.7"), each its own Safe batch with its own measurement gate.
 
 **Withdrawing a venue** (`setPriceVenue(factory, kind, false)`; any known venue): `venues.py bundle --factory <F>

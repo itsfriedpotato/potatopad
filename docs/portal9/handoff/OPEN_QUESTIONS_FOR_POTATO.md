@@ -424,6 +424,11 @@ H6 and P9-H4; keeper `docs/audit-step2/round1/h-keys.md`; register DR-K-01, DR-K
 
 ### Q-17 · The keeper's `floorRaw` values and Portal 9 monitor policy
 
+- **2026-10-27 (run A18, item 7; runbook §6.7 step 5):** once the Safe approves Aero's full-launch CL factory
+  `0x7F83235643181E440433400a027618Cd50879751` as a price venue (runbook §6.7), the monitor file's `priceFactories` gains
+  a second `cl` entry, `{ "factory": "0x7F83235643181E440433400a027618Cd50879751", "kind": "cl", "tiers": [1, 10, 50,
+  100, 150, 200, 250] }`, with no new reader binding (the kind's reader is unchanged); the keeper at `1a29cae1` accepts
+  it (it refuses only a repeated address) and skips its pools while the venue is not approved.
 - **2026-10-27 (run A18, AF-269, AF-264):** since keeper run B14 (`f880b531`, M 2026-10-26) the keeper picks each one-pool quote's second venue itself (at least `twapGuard.autoMinUsd`, default $30,000, agreeing with the primary, v3/CL before v4), so the monitor policy's deploy-day `twapGuard` input is **the band** (`warnBps`, `criticalBps`, from the deploy measurements; `handoff-check --post-deploy` refuses without it); a `twapGuard.venues` entry is an optional manual pin. At A16b's head the rule picks a v4 pool for EURC and ARGUS (`v4Only`) and nothing for XAUM (`audit/P9_AUDIT_FINAL_CHANGES.md` AF-264). The notes below are kept for history.
 - **2026-10-16 (AF-29, CONFIRMED; register DR-K-20):** the Portal 9 monitor file also takes `twapGuard` (~~EURC's and
   ARGUS's second venues~~ and the `band.warnBps` / `band.criticalBps` thresholds). **Corrected 2026-10-26 (run A14,
