@@ -377,6 +377,27 @@ the map records no fix commit for most rows (question 6); the commits given are 
 
 ## Entries
 
+### 2026-10-28 (am-15) — the P9 audit final changes, run A19: keeper run B15 recorded, M's concentration rule, Archery v3 read-only, the DEX-factory question (AF-299…AF-329)
+
+Source: M's run-A19 brief (2026-10-27); rows AF-299…AF-328 (§4.22) of [`P9_AUDIT_FINAL_CHANGES.md`](P9_AUDIT_FINAL_CHANGES.md).
+Branch `portal9/audit-final-1`, from `11030c23` (run A18, the tag `portal9-audit-2026-10-28`); not pushed. **No audited
+path changed** (`git diff 11030c23 HEAD` over `contracts-portal9/foundry.toml`, `src`, `script`, `lib`, `remappings.txt`,
+`tools/portal9-deploy`, `tools/portal9-broadcast`, `tools/deploy-config`, `tools/portal9-eventscan` is empty): `$AUDIT`
+stays `11030c23`, no tag made or moved. RPC: the official host through `rpc.py`'s serial client, read-only; no broadcast.
+Commits: `b8a043b8` (1), `c9163583` (2), `443a480a` (3), `1445ec0c` (4), and this records commit (5).
+- **Keeper run B15 (`ec677d77`; AF-299…AF-313):** `0x7F83` in the monitor (never a candidate before §6.7's approval),
+  `p9:deeper-pool-unapproved`, a drained primary critical and `p9:bond-refresh-failed`, the guard's keep floor; AF-253,
+  AF-273, AF-290 DONE, AF-274 CLOSED, AF-264 updated; nine found-not-fixed rows; runbook §6.4, §6.5, §6.7.
+- **M's concentration rule (AF-314, AF-315; DR-C-110):** (a) 7 days, (b) harmonic minimum >= 0.25x the floor, (c) no
+  position above 80%, for every post-deploy route change; the columns stay advisory, no tool change; the tool's
+  thresholds and README follow at the next audited change.
+- **Archery v3 (AF-316…AF-325):** a Velodrome Slipstream v1 fork owned by one EOA, no published source or audit; read
+  exactly by the deployed Aero Lite reader (the Uniswap v3 reader reverts), so approvable as `AERO_LITE_TWAP` with no
+  `src/` change; its WETH and cirBTC pools pass M's rule, its EURC pool fails; a candidate second pool for WETH behind
+  Aero's `0xad5e…`; adding it is a later audited run and M's decision.
+- **B15's DEX-factory question (AF-326):** `LineControl.dexFactories` feeds only `markPool`; listing `0x7F83` is
+  recommended (at deploy by an audited run, or after by a new verified batch kind).
+
 ### 2026-10-28 (am-14) — the P9 audit final changes, run A18: keeper run B14, Aero's full-launch CL factory as a post-deploy price venue, the official host's limits, the hand-off tag `portal9-audit-2026-10-28` (AF-269…AF-298)
 
 Source: M's run-A18 brief (2026-10-27); rows AF-269…AF-298 (§4.21) of [`P9_AUDIT_FINAL_CHANGES.md`](P9_AUDIT_FINAL_CHANGES.md).

@@ -2422,3 +2422,54 @@ _Copied verbatim by run A2 (2026-10-17) from the keeper branch's history: `git s
   7. A head re-measure on the official host is a 5-hour job (runbook §3.2); the paid node is still unmeasured.
   8. The keeper's own tests and the site selector check were not re-run (neither repo changed); nor the fork suites on
      `arc-forge`.
+
+## 2026-10-28 (am-15) — P9 audit final, run A19: keeper run B15 recorded, M's concentration rule, Archery v3 read-only, B15's DEX-factory question; no audited path changed (AF-299…AF-329)
+
+- **Branch:** `portal9/audit-final-1`, from `11030c23` (run A18, the tag `portal9-audit-2026-10-28`); `git status` clean
+  at the start; not pushed. **No audited path changed**, so `$AUDIT` stays `11030c23` and no tag was made or moved:
+  `git diff 11030c23 HEAD -- contracts-portal9/foundry.toml contracts-portal9/src contracts-portal9/script
+  contracts-portal9/lib contracts-portal9/remappings.txt tools/portal9-deploy tools/portal9-broadcast tools/deploy-config
+  tools/portal9-eventscan` is empty (the `lib` submodules at their recorded commits); only `docs/portal9` changed.
+  RPC: `ARC_RPC_URL` exported from `rpc.py`'s `OFFICIAL_ENDPOINTS` (never typed, never on a command line); every read
+  through `rpc.py`'s serial client from scratch scripts (at least 1 s apart, `eth_getLogs` at most 2,000 blocks and one
+  address, backoff to 10 min), one client at a time; about 8,300 requests. Untouched: the root `SESSION_LOG.md`,
+  `~/argus/p9-af-keeper` (read with `git -C` at `ec677d77`), `~/argus/p9-af-site`.
+- **Commits:** `b8a043b8` (1), `c9163583` (2), `443a480a` (3), `1445ec0c` (4; committed before item 3 because item 3's
+  census was still running), and this records commit (5).
+- **Item 1 (AF-299…AF-313):** keeper run B15 at `ec677d77` (`340877e1`, `f0145e80`, `04996e39`): `0x7F83` in the example
+  monitor file, `p9:deeper-pool-unapproved` (warn; expected at deploy for EURC's `0x6f57` and possibly cirBTC's `0x86a6`),
+  a drained primary critical, `p9:bond-refresh-failed` (critical), the guard's keep floor (3/4 of the bar); 824 / 823 /
+  0 / 1 skipped; nine found-not-fixed rows. AF-253, AF-273, AF-290 DONE, AF-274 CLOSED, AF-264 updated. Runbook §6.4,
+  §6.5 (step 1, the primary-pool rule, "After §6.7"), §6.7; POTATO_HANDOFF, Q-17.
+- **Item 2 (AF-314, AF-315; DR-C-110):** M's rule for every post-deploy route change: (a) 7 days, (b) 7-day harmonic
+  minimum >= 0.25x the floor, (c) no position above 80%; advisory columns, no tool change; a failing deploy route shown
+  to M. From A18's head: every deploy route passes; EURC's upgrade waits (0x6f57 at 0.92); WETH's `0xad5e` passes (c)
+  (0.52) and needs (a), (b) on the day; GBPA waits (0.998; the brief's 95% is the pin figure of its Aero Lite pool).
+  Runbook §3.2, §6.4 (the rule and table), §6.5, §6.7; README left as is (AF-315).
+- **Item 3 (AF-316…AF-325):** Archery v3 at 28,229,236: a Velodrome Slipstream v1 fork (not Uniswap v3; not
+  byte-identical to Aero's build), factory owned by one EOA, no source or audit published; the Uniswap v3 reader reverts
+  on it, the Aero Lite reader reads it exactly (state-override `eth_call`; equal to the wei to the Python maths), so the
+  registry would accept it as `AERO_LITE_TWAP`; WETH ($193k) and cirBTC ($227k) pools pass M's rule (c 0.63 each, by a
+  full census), EURC's ($196k) fails; oracle capped at 659 s. Verdict: a candidate second pool for WETH behind Aero's
+  `0xad5e`, band 25, Aero primary; adding it is a later audited run and M's decision.
+- **Item 4 (AF-326):** `LineControl.dexFactories` (add-only) feeds only `Token.markPool`; the Zap has its own
+  whitelist. Launch-token pools on `0x7F83` cannot be marked until it is listed. Recommended: list it as
+  `CL_TICKSPACING` (at deploy by an audited run, or after by a new verified batch kind). Nothing changed.
+- **Item 5 (AF-327, AF-328):** checks (§6 "Run A19's checks"): `make ci` passes; the runbook test 6 / 6. Records: §4.22,
+  the not-final list (64: M 45, Potato 16, Andrew 3), the counts (308 rows: DONE 224, CLOSED 20, DONE in part 5,
+  INPUT 2, WAITING 2, OPEN 55), §6, §8, the changelog (am-15), POTATO_HANDOFF and PORTAL9_SCOPE_AND_HANDOFF run-A19
+  blocks, register DR-C-110.
+- **Operator slips:** a first `markPool` gas probe sent `eth_call` with 10,000 gas, under the 21,000 intrinsic cost; the
+  host's "intrinsic gas too low" answer was backed off as a transient error (2 s to 32 s) until the script was stopped
+  and re-run at intrinsic + 10,000 / + 30,000. Item 3's 7-day measurement had no v4 pool, which made `measure.py` fetch
+  the week's whole PoolManager log (AF-329).
+- **Found, not fixed:**
+  1. `measure.py`'s `A18` column applies run A18's stricter defaults (1.0, 0.5), not M's 0.25 / 80%; its README rule 7
+     lacks the thresholds (AF-315).
+  2. Rule (c) reads 0.0 for a pool whose liquidity predates the week (no information; a census was needed) (AF-315).
+  3. `measure.py` scans every PoolManager log when it measures no v4 pool (AF-329).
+  4. Archery's oracle cardinality caps its window at 659 s; a 5% move over 600 s costs about $4.6k (AF-322).
+  5. Archery publishes no source; its bytecode was not compared with Velodrome's Slipstream source (AF-324).
+  6. Archery's two WETH positions sit on its position manager; their holders are unknown and may be one LP (AF-321).
+  7. No tool builds a later `addDexFactory` batch, and the list is add-only (AF-326).
+  8. Not re-run (nothing they cover changed): `make test-fork`, the rehearsals, the mutation suites, the keeper's tests.

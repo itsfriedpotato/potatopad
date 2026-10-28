@@ -39,6 +39,15 @@
 > its Aero Lite primary fell to 0.044x its floor, and the bond refresh reads the primary only, so EURC's and
 > bUSDC-EURC's bond refresh failed (run A16b). One-pool quotes at deploy: XAUM, ARGUS, EURC (GBPA and WETH once
 > admitted). Aero's new factory is approved later by a Safe batch after deploy (run A18 builds the tooling).
+> **Run A19 (2026-10-28, session (am-15)): records only; `$AUDIT` is still the commit tagged `portal9-audit-2026-10-28`**
+> (`11030c23`; no audited path changed, no new tag). **Keeper** `ec677d77` (run B15): Aero's `0x7F83` is in the example
+> monitor file (copy it into the production one, Q-17); expect `p9:deeper-pool-unapproved` (warn) for EURC's and
+> cirBTC's `0x7F83` pools from the first route check until the venue is approved (runbook §6.7); a drained primary pool
+> and a failed bond refresh page critical; the guard keeps a choice down to 3/4 of its bar. **M's concentration rule**
+> (DR-C-110): every route change after the deploy needs each pool at 7 days of history, a 7-day harmonic minimum of at
+> least 0.25x its floor and no position above 80%; at the deploy a route that fails one goes to M (runbook §3.2, §6.4).
+> **Archery v3** (read-only): readable by the deployed Aero Lite reader, a possible later second pool for WETH, not a
+> known venue (M's decision, a later audited run). Open or waiting: `audit/P9_AUDIT_FINAL_CHANGES.md` §4.22 (64 rows).
 > **Run A18 (2026-10-28, session (am-14)): the hand-off tag is `portal9-audit-2026-10-28`** (annotated, local, not pushed; it
 > supersedes `-10-27`, which is not moved). Final heads: Contracts: `portal9/audit-final-1`, the commit tagged `portal9-audit-2026-10-28`
 > (its full hash: `git rev-parse portal9-audit-2026-10-28^{}`, the tag message and the session log (am-14)); **it is the new `$AUDIT`**:

@@ -9,6 +9,18 @@
   `src/` differs from the tag** (AF-100…AF-103: the Portal, the TakeoverDesk, the Zap; AF-120: the Portal and the
   factories' parameter names; AF-121 / AF-122: the `Launched` event, LaunchMath, and the types' comments); ~~a new tag
   is run A6's~~ **the new audit tag is `portal9-audit-2026-10-19`** (run A6, below).
+- **Updated 2026-10-28 (session (am-15), run A19): keeper run B15, M's concentration rule, Archery v3 read-only; no new
+  tag.** Docs only: no audited path changed (`git diff 11030c23 HEAD` over them is empty), so **`$AUDIT` is still the
+  commit tagged `portal9-audit-2026-10-28`** (`11030c23`). Keeper run B15 (`ec677d77`) recorded: `0x7F83` in the
+  example monitor file, `p9:deeper-pool-unapproved` (expected for EURC's and cirBTC's `0x7F83` pools until runbook
+  §6.7), a drained primary and a failed bond refresh critical, the guard's keep floor. M's rule for every post-deploy
+  route change: 7 days of history, a 7-day harmonic minimum >= 0.25x the floor, no position above 80% (DR-C-110;
+  advisory columns, no tool change). Archery v3 (a Velodrome Slipstream v1 fork, EOA-owned, no published source or
+  audit): read correctly by the deployed Aero Lite reader, its WETH pool a possible later second pool behind Aero's
+  `0xad5e…`; adding it is a later audited run. `0x7F83` in LineControl's DEX factories recommended (AF-326).
+  - **Contracts, tooling, docs:** `portal9/audit-final-1`, its tip after run A19's records commit; `$AUDIT` and the tag
+    unchanged. Keeper `ec677d77`, site spec `f7618e8d`, spec v2.32. What stays open or waiting:
+    `audit/P9_AUDIT_FINAL_CHANGES.md` §4.22 (64 rows).
 - **Updated 2026-10-28 (session (am-14), run A18): Aero's full-launch CL factory as a post-deploy price venue; the
   hand-off tag `portal9-audit-2026-10-28`.** The deploy is unchanged (`src/` and every deploy artefact identical to run A17's `f74f4dea`;
   both rehearsals at the pin gave run A17's figures). After the deploy the Safe may approve `0x7F83` (runbook §6.7, one

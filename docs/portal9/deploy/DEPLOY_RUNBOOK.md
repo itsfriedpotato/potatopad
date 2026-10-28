@@ -1138,7 +1138,9 @@ proposed route must pass all three, read from the re-measure's admission table a
 - **(b) the 7-day minimum of the window's harmonic liquidity at least 0.25x the proposed floor** (`hmin/fl` >= 0.25;
   `a18Rules.harmonicMinOverFloor`);
 - **(c) no single position above 80% of the pool's in-range liquidity** (`top pos` <= 0.80;
-  `a18Rules.largestPositionShare`, liquidity-weighted over the week; a lower bound, README rule 7).
+  `a18Rules.largestPositionShare`, liquidity-weighted over the week; a lower bound, README rule 7). **A `top pos` with an
+  attributed share near 0 says nothing** (the pool's liquidity all predates the week, as Archery's pools in run A19,
+  AF-315): then (c) needs a Mint / Burn census from the pool's creation before the pool is proposed.
 
 **A pool failing any of them is not proposed.** At the deploy itself (§3.2's re-measure), a deploy route that fails
 one is **shown to M, who decides** (record the decision in the deploy session log); it is never a silent refusal and
