@@ -16,8 +16,9 @@
   §6.7), a drained primary and a failed bond refresh critical, the guard's keep floor. M's rule for every post-deploy
   route change: 7 days of history, a 7-day harmonic minimum >= 0.25x the floor, no position above 80% (DR-C-110;
   advisory columns, no tool change). Archery v3 (a Velodrome Slipstream v1 fork, EOA-owned, no published source or
-  audit): read correctly by the deployed Aero Lite reader, its WETH pool a possible later second pool behind Aero's
-  `0xad5e…`; adding it is a later audited run. `0x7F83` in LineControl's DEX factories recommended (AF-326).
+  audit): read correctly by the deployed Aero Lite reader, ~~its WETH pool a possible later second pool behind Aero's
+  `0xad5e…`; adding it is a later audited run~~ **declined by M, 2026-10-28 (run A20, DR-C-111; runbook §6.7): WETH is
+  admitted on Aero's `0xad5e…` alone**. `0x7F83` in LineControl's DEX factories recommended (AF-326).
   - **Contracts, tooling, docs:** `portal9/audit-final-1`, its tip after run A19's records commit; `$AUDIT` and the tag
     unchanged. Keeper `ec677d77`, site spec `f7618e8d`, spec v2.32. What stays open or waiting:
     `audit/P9_AUDIT_FINAL_CHANGES.md` §4.22 (64 rows).

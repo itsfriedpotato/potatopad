@@ -46,8 +46,9 @@
 > and a failed bond refresh page critical; the guard keeps a choice down to 3/4 of its bar. **M's concentration rule**
 > (DR-C-110): every route change after the deploy needs each pool at 7 days of history, a 7-day harmonic minimum of at
 > least 0.25x its floor and no position above 80%; at the deploy a route that fails one goes to M (runbook §3.2, §6.4).
-> **Archery v3** (read-only): readable by the deployed Aero Lite reader, a possible later second pool for WETH, not a
-> known venue (M's decision, a later audited run). Open or waiting: `audit/P9_AUDIT_FINAL_CHANGES.md` §4.22 (64 rows).
+> **Archery v3** (read-only): readable by the deployed Aero Lite reader, ~~a possible later second pool for WETH, not a
+> known venue (M's decision, a later audited run)~~ **declined by M, 2026-10-28 (run A20, DR-C-111; runbook §6.7):
+> never approved, no pool or keeper entry; WETH is admitted on Aero's `0xad5e…` alone**. Open or waiting: `audit/P9_AUDIT_FINAL_CHANGES.md` §4.22 (64 rows).
 > **Run A18 (2026-10-28, session (am-14)): the hand-off tag is `portal9-audit-2026-10-28`** (annotated, local, not pushed; it
 > supersedes `-10-27`, which is not moved). Final heads: Contracts: `portal9/audit-final-1`, the commit tagged `portal9-audit-2026-10-28`
 > (its full hash: `git rev-parse portal9-audit-2026-10-28^{}`, the tag message and the session log (am-14)); **it is the new `$AUDIT`**:

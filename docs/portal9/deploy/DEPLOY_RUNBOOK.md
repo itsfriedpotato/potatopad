@@ -1495,15 +1495,29 @@ them and nothing names their `0x7F83` pools: their step is §6.4, opened by M af
    not gate this batch; it gates each route change that follows**, pool by pool. At A18's head every `0x7F83` pool was
    under 7 days old (so (a) and (b) fail until it is), and EURC's and GBPA's pools fail (c) as well (§6.4's table).
 
-**Another CL venue on Arc, not known to the tooling: Archery v3 (run A19, read-only at 28,229,236; AF-316…AF-324).**
+**The venues considered (run A20, M's decision 2026-10-28; register DR-C-111).** Approved after the deploy by this
+procedure: **Aero's `0x7F83` only.** **Considered and declined: Archery v3** (`0xc481038c013fe96f38ce7a2dc417b2b1b78b16a4`,
+run A19's read below). M's reasons: one EOA owns the factory and both fee-manager roles; Archery publishes no source and
+no audit, so its bytecode cannot be checked against source as Aero's was (run A18 item 5); its oracle reaches only
+659 s, so a 5% move over 600 s costs about $4.6k, under the $10,000 target (AF-322); and its WETH positions' holders
+are unknown. **No Archery venue, pool or keeper entry is proposed, built or approved.** WETH is admitted after the deploy
+on Aero's `0xad5e…` alone (§6.4; §6.5's "After §6.7" row 3, band 0). **M revisits it only if all of these hold:**
+(1) Archery publishes source that matches the deployed bytecode (the factory, the pool implementation and the clone,
+immutables masked); (2) the factory's owner and both fee-manager roles (`swapFeeManager`, `unstakedFeeManager`) have
+moved to a multisig or a timelock; (3) the pool's oracle cardinality is raised so that its window's 5%-move cost meets
+`TARGET_COST_USD` ($10,000); (4) the pool passes M's concentration rule (DR-C-110, §6.4) on the day. Even then adding it
+is an audited change (AF-324's list) and M's decision first.
+
+**~~Another CL venue on Arc, not known to the tooling~~ Declined by M, 2026-10-28 (above): Archery v3 (run A19, read-only at 28,229,236; AF-316…AF-324).**
 Archery's factory `0xc481038c013fe96f38ce7a2dc417b2b1b78b16a4` is a Velodrome Slipstream v1 fork (6-field `slot0`,
 `getPool(…, int24 tickSpacing)`; not a Uniswap v3 fork), owned by one EOA, with no published source or audit. The
 deployed `ArgusV6AeroLiteTwapReader` reads its pools exactly, so it could be approved as an `AERO_LITE_TWAP` venue
 (never `UNI_V3_TWAP`: that reader reverts on them) with no `src/` change. Its WETH/USDC pool `0x072c…4dc7` (about $193k,
 33.9 days old) and cirBTC/USDC pool `0x9485…f562` (about $227k) pass M's concentration rule; its EURC/USDC pool fails
-it; its oracle caps windows at 659 s. A candidate second pool for WETH, `[0x7F83 0xad5e… primary, Archery 0x072c…]`,
-band 25. **It is not a known venue:** `venues.py` refuses it, and adding it (pins, a fork test, a bytecode check, this
-batch, the keeper's monitor-file entry) is an audited change for a later run, M's decision first (AF-323, AF-324).
+it; its oracle caps windows at 659 s. ~~A candidate second pool for WETH, `[0x7F83 0xad5e… primary, Archery 0x072c…]`,
+band 25.~~ (Run A20: not a candidate; M declined it.) **It is not a known venue:** `venues.py` refuses it, and adding it (pins, a fork test, a bytecode check, this
+batch, the keeper's monitor-file entry) is an audited change for a later run, ~~M's decision first~~ only after the four
+revisit conditions above hold and M decides (AF-323, AF-324; run A20, DR-C-111).
 
 **Not this procedure: LineControl's DEX factories (run A19, AF-326).** A price venue (`QuoteRegistry.priceVenues`) is not a
 `LineControl.dexFactories` entry (R-LC-3, the add-only list `markPool` reads to exclude a launch token's DEX pools from
