@@ -100,7 +100,10 @@
 > (AF-203…AF-206): among them, **the keeper's first v4 backfill starts when Portal 9 goes to `MONITOR` right after stage
 > B, not in the `SEND=0` shadow** (AF-205, AF-197), and **the `twapGuard` venue for the band-0 quotes XAUM, ARGUS, GBPA
 > (and WETH once admitted) is M's decision** (AF-204; **updated 2026-10-27, run A18, AF-269:** since keeper run B14 the keeper picks it, and the deploy-day input is the
-> band). What stays open or waiting, with owners:
+> band; **updated 2026-10-27, run A19, AF-299…AF-302:** keeper run B15 (`ec677d77`) adds `0x7F83` to the example monitor file
+> (copy it into the production `p9MonitorFile`), warns `p9:deeper-pool-unapproved` for EURC's and cirBTC's `0x7F83` pools
+> from the first route check (expected until runbook §6.7), pages critical on a drained primary pool and on a failed bond
+> refresh, and keeps a guard choice down to 3/4 of the bar). What stays open or waiting, with owners:
 > `audit/P9_AUDIT_FINAL_CHANGES.md` §4.18 (29 rows).
 >
 > **Run A13 (2026-10-25, session (am-10)): the hand-off tag `portal9-audit-2026-10-25`.** Final heads: Contracts:

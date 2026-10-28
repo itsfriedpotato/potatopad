@@ -1189,7 +1189,14 @@ cast call "$QR" "priceUsd(address)(uint256,uint256,bool)" "$WETH" --rpc-url arc 
 Then a keeper pass showing WETH's pool measured (`p9:price-liquidity:WETH:<id>` inactive, the pool above its floor in
 the keeper's `/status`; ~~run A12's report-only item names what the keeper at `0220297c` emits~~ **run A14, 2026-10-26: the final
 keeper `14a9c77d` emits `p9:price-liquidity-warn` and `p9:route-thin` since keeper run B11 (`3eb75d53`, `9aeb6415`), and
-`p9:price-liquidity` is critical when no other route pool prices the quote since B12 (`0ec0f851`)**). `CheckPortal9` is a
+`p9:price-liquidity` is critical when no other route pool prices the quote since B12 (`0ec0f851`)**). **Run A19 (2026-10-27;
+keeper run B15, `ec677d77`): no keeper alert opens this procedure** (a quote that is not admitted is never
+route-checked, so neither `p9:deeper-pool` nor `p9:deeper-pool-unapproved` names its pools): M opens it, after §6.7 and
+§3.2's re-measure (§6.5 "After §6.7", steps 3 and 4). After the batch, the admitted quote's first route check covers it:
+its one pool is its primary, so `p9:price-liquidity` on it is critical (B15); and its route pool is never its own TWAP
+guard, so the guard chooses among the other venues' pools (for WETH: the Aero Lite pool `0x6F30…96FC` at 0.61x its floor
+at A16b's head and the hookless v4 pools: a `v4Only` choice or `p9:twap-guard-missing:WETH`; for GBPA most likely
+missing; B15 found #9, AF-312). Record the guard's state from `/status` `twapGuard[]`. `CheckPortal9` is a
 deploy-time check (its `admitAtDeploy` branch expects WETH **not** admitted, and since run A17 GBPA) and is not re-run
 after this step. The follow-up PR records the admission: `measure.py`'s `NOT_AT_DEPLOY` keeps WETH (the deploy-time fact, the config's
 `admitAtDeploy` is history, never rewritten) and the runbook notes the date, nonce and transaction hash here (the same
@@ -1206,7 +1213,17 @@ deploy session log:
    the keeper at `0220297c`: run A12's report-only item~~ **run A14, 2026-10-26: emitted since keeper run B11, `3eb75d53` / `9aeb6415`;
    `p9:price-liquidity` itself is critical when no other route pool prices the quote since B12, `0ec0f851`; final keeper
    `14a9c77d`**). A `remeasure.py routes` warning from a freshness re-measure
-   (§3.2) opens it too.
+   (§3.2) opens it too. **Run A19 (2026-10-27; keeper run B15, `ec677d77`, read with `git -C`): which alert opens
+   which step.** `p9:price-liquidity:<quote>:<pool>` on the route's **primary** (`pricePools[0]`) is **critical** even
+   while another pool still prices the quote (its payload: `primary: true`, `bondRefresh`, the admitted `baskets` using
+   the quote): it opens **this procedure at once, by the primary-pool rule below** (re-order or replace the route; the
+   bond refresh fails until then). On a non-primary pool it is warn while another route pool is above its floor (B12's
+   rule) and opens this procedure at the normal pace. **`p9:bond-refresh-failed:<quote>`** (critical; only with the
+   bond-refresh duty on, off at deploy, D-1) means the same thing seen from the refresh: check the primary's
+   `p9:price-liquidity` and follow the primary-pool rule. `p9:deeper-pool:<quote>:<pool>` and `p9:route-thin` open
+   step 2 here (a deeper pool on an **approved** venue). **`p9:deeper-pool-unapproved:<quote>:<pool>`** (warn) does
+   **not** open this procedure: the pool is on a configured venue the registry has not approved (`setPricePools` would
+   revert `VenueNotApproved`), so it opens **§6.7** (a venue approval, M's decision), and this procedure only after it.
 2. **A read-only re-measure with the factory enumeration, on a temp config.** As §6.4 step 1, for the quote `Q`, with
    the committed config copied to `$TMPDIR/pool-<Q>/portal9-deploy-config.json` and `measure.py --config <it> --block $H
    --no-head --write --measurements <it>.measurements.json`. The admission table prints **every** `Q`/USDC pool the
@@ -1258,6 +1275,13 @@ approved on chain), its post-execution reads and a keeper pass. The temp config'
 | 3 | WETH | `[0x7F83's WETH/USDC 0xad5eea00214715cce97cdc4d0d13e9ee2b57eace (spacing 50)]`, band **0**: admitted (§6.4) | **The only pool**: WETH's committed Aero Lite pool `0x6F30…96FC` sat at 0.61x its floor at A16b's head, and `0x7F83`'s pool held about $471k; a one-pool quote's bond reads that pool. No basket uses WETH. The temp config's `quotes.WETH.pricePools` is that one row; its `minCrankRaw` the table's price (`ceil($1 / twapUsd)` in raw units) | `price_pools.py bundle --quote WETH --admit` (runbook 6.4): `admitQuote` + `setPricePools` |
 | 4 | GBPA | `[0x7F83's GBPA/USDC 0xF343caBe8bF938a7E413824CAea37bFD7aFA9708 (spacing 1)]`, band **0**: admitted (§6.4) | **The only pool, and only once it passes run A18's rules**: at least 7 days of history (it held only dust before block 27,957,486, so not before about 2026-11-03), the 7-day minimum of its window's harmonic liquidity above the floor, and no single position dominating its in-range liquidity (run A16b: one manager-run position burned and re-minted every few blocks). Until then GBPA waits | `price_pools.py bundle --quote GBPA --admit` (6.4): `admitQuote` + `setPricePools` |
 
+**The keeper at each step (run A19; keeper run B15, `ec677d77`).** Step 1 (EURC two-pool): the next route check drops
+EURC's TWAP guard (`p9:twap-guard-venue:EURC` `dropped`: a two-pool route needs none) and `0x6f57…` becomes a route
+pool, so its `p9:deeper-pool` resolves; from then a drained **v3 primary** is critical (`p9:price-liquidity`,
+`primary: true`, `baskets` naming bUSDC-EURC), a drained `0x6f57…` warn while the v3 pool prices. Step 2 (cirBTC):
+the same, with the v3 primary unchanged. Steps 3 and 4: §6.4's keeper paragraph (the quote's one pool is its primary;
+its guard falls to other venues' pools).
+
 `price_pools.py` builds each from a temp config whose pools sit on the post-deploy venue (tested,
 `tools/deploy-config/test_price_pools.py` `A18PlannedRoutes`); after each, the follow-up PR of step 6 records it
 (`measure.py` `ROUTES` for a route change; `NOT_AT_DEPLOY` keeps WETH and GBPA, the deploy-time fact).
@@ -1276,13 +1300,21 @@ the healthy pool first (step 4), which also clears the shared bond price so the 
 not wait for the other pool to drain too: until the change the quote's launches price but cannot refresh their bond.
 At deploy only cirBTC has two pools (its primary the Uniswap v3 pool, 4.03x its floor at A16b's head; its Aero Lite
 second pool 1.055x, its liquidity moving to `0x86a68d86465bcf19779454e1b4d31368740503c7` on `0x7F83`).
-**The keeper (read at `1a29cae1`, run B14's record on `portal9/audit-final-1-keeper`, read only, AF-253):**
+~~**The keeper (read at `1a29cae1`, run B14's record on `portal9/audit-final-1-keeper`, read only, AF-253):**
 `p9:price-liquidity:<quote>:<pool>` is `warn`, not critical, while any other route pool of the quote is above its own
 floor, whether or not the drained pool is the primary (`keeper/src/modules/p9/monitor.ts:795-805`, run B12 item 2), and
 its note says another pool still prices the quote; the bond-refresh duty (`keeper/src/modules/p9/planner.ts`
 `bondRefresh`, off by default, D-1) drops a refresh that simulates to `(0,false)` with no alert. So the keeper does
 not page on a drained primary while the other pool prices: a keeper item for a later run, not changed here. Until then
-the operator treats `p9:price-liquidity` on `pricePools[0]` of a two-pool quote as urgent.
+the operator treats `p9:price-liquidity` on `pricePools[0]` of a two-pool quote as urgent.~~
+**Run A19 (2026-10-27): the keeper pages on a drained primary since keeper run B15** (`f0145e80`; record `ec677d77`,
+read with `git -C`; AF-253 DONE): `p9:price-liquidity:<quote>:<pool>` is **critical whenever the pool is the route's
+primary** and under its floor, even while another pool prices the quote (payload `primary: true`, `bondRefresh`, the
+admitted `baskets` whose composition includes the quote, or `basketsUnknown`); a non-primary pool keeps B12's rule;
+and a bond refresh the keeper attempts that does not prove raises **`p9:bond-refresh-failed:<quote>`** (critical; in
+the simulation or the receipt; resolved by the next proved refresh; never fires while the duty is off, its default at
+deploy, D-1, so on deploy day the primary's `p9:price-liquidity` is the signal, checked every `routeCheckBlocks`). Either
+critical alert is this rule's trigger: re-order or replace the route promptly (step 2 onwards).
 
 ### 6.6 Later Safe changes of `launchFee` and `treasuryBps` (run A15, 2026-10-26; Andrew's round-6 O5, O6)
 
@@ -1317,6 +1349,17 @@ keys venues by factory address, `setPriceVenue(factory, kind, approved)`, `contr
 Bundle 1 never approves it: the preflight, `verify_batch.py`'s configure re-derivation and the forge gate refuse it
 there (run A18 item 2). Until this procedure has run, no pool on it can be registered (`setPricePools` reverts
 `VenueNotApproved`) and the keeper's guard never chooses one (it reads `priceVenues`, AF-274).
+
+**What opens it, and what to expect at deploy (run A19, 2026-10-27; keeper run B15 `340877e1`, record `ec677d77`,
+read with `git -C`).** The keeper's **`p9:deeper-pool-unapproved:<quote>:<pool>`** (warn, informational): a pool on a
+venue in the keeper's monitor file that the registry has not approved, verified and valued as a candidate would be,
+holding more dollars than the route's weakest pool, naming the venue. It is M's prompt to consider this procedure; it
+never pages critical and never changes a route. **Expected from the first route check after the deploy, not a fault:**
+`p9:deeper-pool-unapproved:EURC:0x6f57b4c22155cef09f17184c954f227ff0493742` (about $426k at A16b's head against EURC's v3
+route pool, about $97k), and `p9:deeper-pool-unapproved:cirBTC:0x86a68d86465bcf19779454e1b4d31368740503c7` (about $481k)
+if it holds more than cirBTC's Aero Lite second pool. Both stay active until this procedure's batch executes; the
+next route check after it resolves them (step 5). WETH and GBPA are not admitted at deploy, so no route check runs for
+them and nothing names their `0x7F83` pools: their step is §6.4, opened by M after this procedure and §3.2's re-measure.
 
 1. **The evidence, each recorded in the deploy session log** (read-only; `$QR` as in §6.4):
    ```bash
@@ -1371,9 +1414,17 @@ there (run A18 item 2). Until this procedure has run, no pool on it can be regis
    2^23), probes every entry at every tier (`getPool(token0, token1, int24)`, `:107-131`), and checks each candidate in
    `StandardLiquidityMonitor.alternatives` (`monitor-liquidity.ts`: the venue approved in `priceVenues` with a reader bound
    to its kind, the pool's `factory()` equal to the entry's, `getPool` confirming it): a factory the registry has not
-   approved yields no candidate, so the entry may go in before this batch executes. Then a restart; `/status` lists
+   approved yields no candidate, so the entry may go in before this batch executes. ~~Then a restart;~~ `/status` lists
    `0x7F83`'s pools among each quote's route candidates (`p9:deeper-pool`, `p9:route-thin`) and the TWAP guard's
-   candidates (AF-264, AF-274).
+   candidates (AF-264, AF-274). **Run A19 (2026-10-27): keeper run B15 (`340877e1`) puts this entry in
+   `deploy/p9-monitor.json.example` as a production value, so the production `p9MonitorFile` carries it from the
+   deploy** (copy it from the example; Q-17), and before this batch its pools raise only
+   `p9:deeper-pool-unapproved` (above). **No restart:** `priceVenues` is read at every route check, so within one
+   `routeCheckBlocks` (about 5 min) after the batch executes the keeper (record each): resolves
+   `p9:deeper-pool-unapproved` for EURC's and cirBTC's pools, makes them `p9:deeper-pool` / `p9:route-thin`
+   candidates, and switches EURC's TWAP guard from its v4-only choice (`0xeb0f…d1ae`) to `0x6f57…3742`
+   (`p9:twap-guard-venue:EURC` `switched`, "a better class qualified"; AF-264). ARGUS and XAUM are unchanged (no pool on
+   `0x7F83`). A de-approval takes them out again at the next route check.
 6. **Then the planned route changes** (§6.5, "After §6.7"), each its own Safe batch with its own measurement gate.
 
 **Withdrawing a venue** (`setPriceVenue(factory, kind, false)`; any known venue): `venues.py bundle --factory <F>
