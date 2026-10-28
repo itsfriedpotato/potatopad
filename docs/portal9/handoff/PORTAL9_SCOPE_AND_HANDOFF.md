@@ -9,6 +9,18 @@
   `src/` differs from the tag** (AF-100…AF-103: the Portal, the TakeoverDesk, the Zap; AF-120: the Portal and the
   factories' parameter names; AF-121 / AF-122: the `Launched` event, LaunchMath, and the types' comments); ~~a new tag
   is run A6's~~ **the new audit tag is `portal9-audit-2026-10-19`** (run A6, below).
+- **Updated 2026-10-28 (session (am-16), run A20): M's two decisions of 2026-10-28; no new tag.** Docs only: no
+  audited path changed (`git diff 11030c23 HEAD` over them is empty), so **`$AUDIT` is still the commit tagged
+  `portal9-audit-2026-10-28`** (`11030c23`). (1) Archery v3 is not approved as a price venue (one EOA owns the factory
+  and its fee roles, no source or audit, a 659 s oracle under the $10,000 cost target, unknown LPs); M revisits it only
+  with matching published source, a multisig or timelock owner, a raised cardinality and DR-C-110 passing (DR-C-111).
+  WETH is admitted on Aero's `0xad5e…` alone. (2) Aero's `0x7F83` goes into `LineControl.dexFactories` by one Safe
+  transaction made by hand right after the unpause, runbook step **12.11a**, `addDexFactory(0x7F83…, 2)` at Safe tx
+  nonce 13, so **`nonce()` is 14 at the end** (DR-C-112); bundle 1 and the nonce plan up to the unpause are unchanged.
+  `markPool` has no time bound, so a pool made on `0x7F83` before the listing can still be marked after it.
+  - **Contracts, tooling, docs:** `portal9/audit-final-1`, its tip after run A20's records commit; `$AUDIT` and the tag
+    unchanged. Keeper `ec677d77`, site spec `f7618e8d`, spec v2.32. What stays open or waiting:
+    `audit/P9_AUDIT_FINAL_CHANGES.md` §4.23 (63 rows).
 - **Updated 2026-10-28 (session (am-15), run A19): keeper run B15, M's concentration rule, Archery v3 read-only; no new
   tag.** Docs only: no audited path changed (`git diff 11030c23 HEAD` over them is empty), so **`$AUDIT` is still the
   commit tagged `portal9-audit-2026-10-28`** (`11030c23`). Keeper run B15 (`ec677d77`) recorded: `0x7F83` in the

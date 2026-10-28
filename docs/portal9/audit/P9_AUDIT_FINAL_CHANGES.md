@@ -40,7 +40,11 @@ host's limits in `rpc.py`, and the hand-off tag `portal9-audit-2026-10-28` (§4.
 changed, so the new tag is the new `$AUDIT`. **Run A19 (2026-10-27/28, session (am-15))** records keeper run B15
 (`ec677d77`; AF-253, AF-273, AF-290 DONE), M's concentration rule (DR-C-110; AF-286 ruled), a read-only check of Archery v3
 as a later price venue, and B15's DEX-factory question (§4.22, AF-299…AF-329); **no audited path changed**, so `$AUDIT`
-stays the commit tagged `portal9-audit-2026-10-28` (`11030c23`) and no tag is made or moved.
+stays the commit tagged `portal9-audit-2026-10-28` (`11030c23`) and no tag is made or moved. **Run A20 (2026-10-28, session
+(am-16))** records M's two decisions of 2026-10-28: Archery v3 is not approved as a price venue (DR-C-111), and Aero's
+`0x7F83` goes into LineControl's DEX factories by one Safe transaction right after the unpause, runbook step 12.11a
+(DR-C-112), so the Safe's `nonce()` is 14 at the end (§4.23, AF-330…AF-337); **no audited path changed**, so `$AUDIT`
+stays `11030c23` and no tag is made or moved.
 
 ## Contents
 
@@ -1605,6 +1609,34 @@ read with `git -C`, not edited); no RPC.
 | AF-334 | **Found: an unmarked pool's dividends can be pushed into the pool.** `Escrow.claimDividendsFor(holder)` is permissionless and "pays the holder, never the caller" (`src/ArgusV6Escrow.sol:477-480`); `Token.consumeClaim` has no check for a contract or a pool (`src/ArgusV6Token.sol:188-192`). So before `markPool`, anyone can pay a pool's accrued dividends (in the quote) into the pool, where a Uniswap-v3-style or CL pool counts no unsolicited balance and returns it to nobody; marked, those dividends would have gone to the router. True of every unmarked pool on any factory, at any time (V-A-05's case); 12.11a's gap only widens it for `0x7F83` pools. Bounded by the pool's dividends until it is marked; prompt marking by the keeper is the mitigation | `src` (Token, Escrow) | **OPEN** (M; accept with V-A-05, or a `src` change for a later audit) |
 | AF-335 | **Found: the keeper's production `dexFactories` are not written anywhere.** `keeper/config/modules/p9.yaml.example:19` lists `dexFactories` only as an optional comment, and no contracts document gave the production values; with none the keeper marks **no** launch-token pool on any factory (the watcher is off). The deploy-day `p9.yaml` needs the three deploy-time factories (`line.dexFactories`: `0xf0db…3918` `v3`, `0xb89D…1d03` `cl`, `0x89e5…9eba` `v2`, each with its creation block) and, after 12.11a, `0x7F83` (`cl`, `27050844`). Runbook §6 now names them; the three deploy-time factories' creation blocks were not read (no RPC this run) | keeper `p9.yaml` (Potato's input); runbook §6 | **OPEN** (Potato; read the three creation blocks and write the entries before the keeper's first P9 send) |
 
+**Item 3, the checks and the records.**
+
+| ID | Item | Change | Where | Status |
+|---|---|---|---|---|
+| AF-336 | **The checks** (item 3; §6 "Run A20's checks") | `make ci` passes at `db97392c` (items 1–2): 355 s, session-log (the frozen blob `90ece721`), build, sizes, test **694 / 694** (71 suites, 242 s), reqs-strict PASS, audit-index **889 / 0 misses**, pytests 402 / 64 / 6 / 18 / 12; the runbook test (`test_runbook.py`) 6 / 6 after each item's runbook edit | §6 | **DONE (the records commit)** |
+| AF-337 | **No audited path changed; `$AUDIT` unchanged; no tag** | `git diff 11030c23 HEAD -- contracts-portal9/foundry.toml contracts-portal9/src contracts-portal9/script contracts-portal9/lib contracts-portal9/remappings.txt tools/portal9-deploy tools/portal9-broadcast tools/deploy-config tools/portal9-eventscan` is **empty** (0 bytes); `-- contracts-portal9/src` empty; the run changed `docs/portal9` only. `$AUDIT` stays the commit tagged `portal9-audit-2026-10-28` (`11030c23`); no tag made or moved. The hand-off documents carry a run-A20 block: `POTATO_HANDOFF.md`, `PORTAL9_SCOPE_AND_HANDOFF.md`; the changelog (am-16), the session log (am-16) | the hand-off documents | **DONE (the records commit)** |
+
+**Every row that is not final after run A20:** §4.22's 64 rows less AF-305, AF-322, AF-324, AF-326 (DONE or CLOSED),
+plus AF-333, AF-334 (M) and AF-335 (Potato): **63** (M 43, Potato 17, Andrew 3). AF-48 stays WAITING (M), its scope
+still the tag `portal9-audit-2026-10-28` (no audited path changed).
+
+| Row | Status | Owner |
+|---|---|---|
+| §4.22's list | as there, less AF-305, AF-326 (DONE: M's decision 2, step 12.11a), AF-322, AF-324 (CLOSED: Archery declined); AF-312 annotated | as there |
+| AF-333, AF-334 | OPEN (the event scan reads 12.11a as drift; an unmarked pool's dividends can be pushed into it) | M |
+| AF-335 | OPEN (the keeper's production `dexFactories` entries and the three creation blocks) | Potato |
+
+**Every row's status after run A20** (AF-01…AF-337: 316 rows, counted as in §4.11):
+
+| Status | Count | Since run A19's count (§4.22) |
+|---|---|---|
+| **DONE** | 231 | 224, + AF-305, AF-326, AF-330, AF-331, AF-332, AF-336, AF-337 |
+| **CLOSED** | 22 | 20, + AF-322, AF-324 |
+| **DONE in part** | 5 | unchanged |
+| **INPUT** | 2 | unchanged |
+| **WAITING** | 2 | unchanged |
+| **OPEN** | 54 | 55, − AF-305, AF-322, AF-324, AF-326, + AF-333, AF-334, AF-335 |
+
 ## 5. The builder defaults and the dev team's open items: decisions
 
 The I11 ruling: "The dev team decides the testnet question and each of the seven builder defaults, each with a written
@@ -1852,6 +1884,16 @@ the keeper checks in a clean worktree of `bbade053`, Node 24.21.0):
 | Not run this time | the keeper's `npm test` and the site selector check (A15 ran them: nothing in either repo changed in this run); the fork suites on `arc-forge` |
 | `git diff 3fe7f7b7 HEAD -- contracts-portal9/src` | **empty**; the 18 predicted addresses byte-identical |
 
+**Run A20's checks** (2026-10-28 UTC, session (am-16); the same Mac; **no audited path changed**, so the build, the
+tests and the tools are run A18's code; only `docs/portal9` changed; no RPC):
+
+| Check | Result (run A19's in brackets) |
+|---|---|
+| `make ci` at `db97392c` (items 1–2) | **passes**, 355 s (363 s): session-log (the frozen blob `90ece721`), build, sizes, test **694 / 694** (71 suites, 242 s), reqs-strict PASS, audit-index **889 / 0 misses**, pytests 402 / 64 / 6 / 18 / 12 |
+| `tools/deploy-config/test_runbook.py` | **6 / 6** after each item's runbook edit (6 / 6) |
+| `git diff 11030c23 HEAD` over the audited paths | **empty** (0 bytes); `-- contracts-portal9/src` empty |
+| Not re-run (nothing they cover changed) | `make test-fork`, the rehearsals, `mutate-check` / `pymutate`, the keeper's and the site's checks |
+
 **Run A19's checks** (2026-10-28 UTC, session (am-15); the same Mac; **no audited path changed**, so the build, the
 tests and the tools are run A18's code; only `docs/portal9` changed):
 
@@ -1926,3 +1968,4 @@ tests and the tools are run A18's code; only `docs/portal9` changed):
 | 2026-10-27 | Run A17 (`portal9/audit-final-1`, session (am-13)): §4.20, after Aero's full launch on Arc (runs A16 / A16b): GBPA out at deploy (AF-249) (`35a1f0c3`); EURC on its Uniswap v3 pool alone (AF-250) (`77b08823`); the runbook after the move, §6.4 generalised, §6.5's primary-pool rule, the deploy-day `--accept` list, runs A16 / A16b as AF-255…AF-261, AF-204's correction, the tags on `origin`, the keeper's drained-primary item and EURC's guard candidate (AF-251…AF-264) (`5cf05676`); both rehearsals and the checks (AF-265…AF-267) (`60f108e0`); the hand-off tag `portal9-audit-2026-10-27` (AF-268), the counts (247 rows) and every row not final with its owner (50) (the records commit). **Audited paths changed** (`script/`, `tools/deploy-config`, `tools/portal9-broadcast`, the eventscan's tests): the new tag is the new `$AUDIT`; `src/` unchanged; `portal9-audit-2026-10-26` not moved. |
 | 2026-10-28 | Run A18 (`portal9/audit-final-1`, session (am-14)): §4.21, keeper run B14 recorded (AF-269…AF-283; AF-238 DONE, AF-204 and AF-264 updated) (`10e4e628`); the known-venue tooling (AF-284) (`93db7ba0`); the venue batch and its verifier, runbook §6.7, 24 mutants (AF-285) (`6da78ca7`); the concentration rule, stopped before it gates (AF-286) (`5b63564d`); the fork test and the bytecode check, AF-261 DONE (AF-287, AF-288) (`78e31916`); the planned route changes (AF-289) (`481d4925`); the keeper side (AF-290) (`8483451b`); the official host's limits in `rpc.py` (AF-291) (`2c75dd44`); the rehearsals, the checks and the tag `portal9-audit-2026-10-28` (AF-292…AF-294), found-not-fixed AF-295…AF-298, the not-final list (59) and the counts (277 rows) (the records commit) |
 | 2026-10-28 | Run A19 (`portal9/audit-final-1`, session (am-15)): §4.22, keeper run B15 (`ec677d77`) recorded (AF-299…AF-313; AF-253, AF-273, AF-290 DONE, AF-274 CLOSED, AF-264 updated) (`b8a043b8`); M's concentration rule (AF-314, AF-315; AF-286 ruled; DR-C-110) (`c9163583`); Archery v3 read-only at 28,229,236 (AF-316…AF-325) (`443a480a`); B15's DEX-factory question (AF-326) (`1445ec0c`); the checks, the not-final list (64) and the counts (308 rows), the hand-off documents (AF-327, AF-328), found AF-329 (the records commit); no audited path changed, `$AUDIT` unchanged, no tag |
+| 2026-10-28 | Run A20 (`portal9/audit-final-1`, session (am-16)): §4.23, M's decisions of 2026-10-28: Archery v3 declined, with the four conditions to revisit it (AF-330; DR-C-111; AF-322, AF-324 CLOSED, AF-323 and AF-312 annotated) (`579600d7`); the DEX-factory step: the reads (AF-331), runbook step 12.11a with its signer checklist and the nonces after it (`nonce()` 14 at the end), report §5.3 step 11a (AF-332; DR-C-112; AF-305, AF-326 DONE), found AF-333, AF-334, AF-335 (`db97392c`); the checks, the not-final list (63) and the counts (316 rows), the hand-off documents (AF-336, AF-337) (the records commit); no audited path changed, `$AUDIT` unchanged, no tag |

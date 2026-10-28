@@ -39,6 +39,16 @@
 > its Aero Lite primary fell to 0.044x its floor, and the bond refresh reads the primary only, so EURC's and
 > bUSDC-EURC's bond refresh failed (run A16b). One-pool quotes at deploy: XAUM, ARGUS, EURC (GBPA and WETH once
 > admitted). Aero's new factory is approved later by a Safe batch after deploy (run A18 builds the tooling).
+> **Run A20 (2026-10-28, session (am-16)): M's two decisions; `$AUDIT` is still the commit tagged
+> `portal9-audit-2026-10-28`** (`11030c23`; docs only, no audited path changed, no new tag). **One Safe transaction is
+> added after the unpause, step 12.11a:** `LineControl.addDexFactory(0x7F83235643181E440433400a027618Cd50879751, 2)`
+> (`2` = `CL_TICKSPACING`), made by hand in the Safe UI at Safe tx nonce **13** right after 12.11, so the Safe's
+> `nonce()` is **14** at the end (12.12, 12.13), not 13; it cannot be removed, so the signers run the runbook's
+> six-point "12.11a checklist" (§6). Bundle 1, the manifest and every nonce up to the unpause are unchanged. **Then the
+> keeper's `p9.yaml` `dexFactories`:** the three deploy-time factories (each with its creation block, to be read) and,
+> after 12.11a, `0x7F83` (`kind: cl`, `fromBlock: "27050844"`); with none the keeper marks no launch-token pool (AF-335,
+> yours). **Archery v3 is not approved** as a price venue (DR-C-111): WETH is admitted on Aero's `0xad5e…` alone
+> (runbook §6.4). Open or waiting: `audit/P9_AUDIT_FINAL_CHANGES.md` §4.23 (63 rows).
 > **Run A19 (2026-10-28, session (am-15)): records only; `$AUDIT` is still the commit tagged `portal9-audit-2026-10-28`**
 > (`11030c23`; no audited path changed, no new tag). **Keeper** `ec677d77` (run B15): Aero's `0x7F83` is in the example
 > monitor file (copy it into the production one, Q-17); expect `p9:deeper-pool-unapproved` (warn) for EURC's and

@@ -2473,3 +2473,47 @@ _Copied verbatim by run A2 (2026-10-17) from the keeper branch's history: `git s
   6. Archery's two WETH positions sit on its position manager; their holders are unknown and may be one LP (AF-321).
   7. No tool builds a later `addDexFactory` batch, and the list is add-only (AF-326).
   8. Not re-run (nothing they cover changed): `make test-fork`, the rehearsals, the mutation suites, the keeper's tests.
+
+## 2026-10-28 (am-16) — P9 audit final, run A20: Archery v3 declined, `0x7F83` into LineControl's DEX factories after the unpause (step 12.11a); no audited path changed (AF-330…AF-337)
+
+- **Branch:** `portal9/audit-final-1`, from `8ffe5bf9` (run A19); `git status` clean at the start; not pushed. **No
+  audited path changed**, so `$AUDIT` stays `11030c23` (the tag `portal9-audit-2026-10-28`) and no tag was made or moved:
+  `git diff 11030c23 HEAD -- contracts-portal9/foundry.toml contracts-portal9/src contracts-portal9/script
+  contracts-portal9/lib contracts-portal9/remappings.txt tools/portal9-deploy tools/portal9-broadcast tools/deploy-config
+  tools/portal9-eventscan` is empty; only `docs/portal9` changed. **No RPC** was read. Untouched: the root
+  `SESSION_LOG.md`, `~/argus/p9-af-keeper` (read with `git -C` at `ec677d77`, branch `portal9/audit-final-1-keeper`),
+  `~/argus/p9-af-site`.
+- **Commits:** `579600d7` (1), `db97392c` (2), and this records commit (3).
+- **Item 1 (AF-330; DR-C-111):** M's decision: Archery v3 is not a price venue (EOA owner and fee roles, no source or
+  audit, a 659 s oracle so a 5% move over 600 s costs about $4.6k, unknown LPs). Revisit only with all four: matching
+  published source (immutables masked), owner and fee roles on a multisig or timelock, a raised cardinality meeting the
+  $10,000 target, DR-C-110 passing. WETH on Aero's `0xad5e…` alone. Runbook §6.7 "The venues considered"; AF-322,
+  AF-324 CLOSED; the run-A19 Archery lines in both hand-offs annotated.
+- **Item 2 (AF-331, AF-332; DR-C-112):** the reads: `addDexFactory(address,VenueKind)` `onlySafe`
+  (`ArgusV6LineControl.sol:78-83`), `DexFactoryAdded(address indexed, VenueKind)`, add-only (one kind correction);
+  `CL_TICKSPACING` = 2 (`ArgusV6Types.sol:44-49`, config `kindId` 2, `DEX_KIND_ID`, `Portal9ArcConstants.sol:167-172`,
+  the keeper's `cl: 2`); `markPool` (`ArgusV6Token.sol:254-297`) permissionless, no time bound, reads the listing at
+  the call: **a pool made on `0x7F83` before the listing can be marked after it; the gap does not matter for marking**
+  (no stop). The keeper marks automatically for the factories in its `p9.yaml` `dexFactories`, once listed. Runbook:
+  step 12.11a (`addDexFactory(0x7F83…, 2)` by hand in the Safe UI, to `.line.LineControl`, selector `0x21a8c1cc`, Safe
+  tx nonce 13, `nonce()` 14 after; check `dexFactories` = (`true`, `2`)), §6's six-point signer checklist, the keeper's
+  entry; 12.12, 12.13 at 14; §6.2, §6.3 step 5, §6.7, the header; report §5.3 step 11a. AF-305, AF-326 DONE.
+- **Item 3 (AF-336, AF-337):** checks (§6 "Run A20's checks"): `make ci` at `db97392c` passes (355 s; 694 / 694, audit-index 889 / 0, pytests 402 / 64 / 6 / 18 / 12); the runbook test 6 / 6
+  after each runbook edit. Records: §4.23, the not-final list (63: M 43, Potato 17, Andrew 3), the counts (316 rows:
+  DONE 231, CLOSED 22, DONE in part 5, INPUT 2, WAITING 2, OPEN 54), §6, §8, the register (DR-C-111, DR-C-112; contracts
+  112 / 60 ★, total 262 / 167 ★), the changelog (am-16), POTATO_HANDOFF and PORTAL9_SCOPE_AND_HANDOFF run-A20 blocks.
+- **Operator slip:** item 2's first edit script inserted the AF-331…AF-335 table before an anchor that did not exist yet
+  (it was skipped silently while the status edits applied); caught by a grep before the commit and inserted at §4.23's end.
+- **Found, not fixed:**
+  1. The event scan reports step 12.11a's `0x7F83` as `EXTRA dexFactories` (exit 1) in any range that includes it
+     (AF-333; AF-295's class).
+  2. `Escrow.claimDividendsFor(pool)` lets anyone push an unmarked pool's accrued dividends into the pool, where a CL or
+     v3 pool strands them (AF-334; every unmarked pool, V-A-05's case).
+  3. The keeper's production `p9.yaml` `dexFactories` values (the three deploy-time factories with their creation
+     blocks, then `0x7F83`) are written nowhere; with none the keeper marks no pool (AF-335; the three creation blocks
+     not read, no RPC).
+  4. 12.11a is a hand-built Safe transaction: no tool re-derives or verifies it (the checklist is the control; a
+     `verify_batch.py` kind would be an audited change).
+  5. Pools of the canary tokens on `0x7F83` can exist from 12.3, not only from the unpause; they are marked after
+     12.11a like any other (recorded in the runbook).
+  6. Not re-run (nothing they cover changed): `make test-fork`, the rehearsals, the mutation suites, the keeper's tests.

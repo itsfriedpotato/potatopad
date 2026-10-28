@@ -377,6 +377,22 @@ the map records no fix commit for most rows (question 6); the commits given are 
 
 ## Entries
 
+### 2026-10-28 (am-16) — the P9 audit final changes, run A20: Archery v3 declined, `0x7F83` into LineControl's DEX factories after the unpause (AF-330…AF-337)
+
+Source: M's run-A20 brief and decisions (2026-10-28); rows AF-330…AF-337 (§4.23) of [`P9_AUDIT_FINAL_CHANGES.md`](P9_AUDIT_FINAL_CHANGES.md).
+Branch `portal9/audit-final-1`, from `8ffe5bf9` (run A19); not pushed. **No audited path changed** (`git diff 11030c23
+HEAD` over `contracts-portal9/foundry.toml`, `src`, `script`, `lib`, `remappings.txt`, `tools/portal9-deploy`,
+`tools/portal9-broadcast`, `tools/deploy-config`, `tools/portal9-eventscan` is empty): `$AUDIT` stays `11030c23`, no tag
+made or moved. No RPC; no broadcast. Commits: `579600d7` (1), `db97392c` (2), and this records commit (3).
+- **Archery v3 declined (AF-330; DR-C-111):** M's reasons (EOA owner and fee roles, no source or audit, a 659 s oracle
+  under the $10,000 target, unknown LPs) and the four conditions to revisit; runbook §6.7; AF-322, AF-324 CLOSED.
+- **`0x7F83` into `dexFactories` (AF-331, AF-332; DR-C-112):** `addDexFactory` is Safe-only and add-only (one kind
+  correction); `CL_TICKSPACING` is 2; `markPool` is permissionless with no time bound, so the minutes after the unpause
+  do not block marking. Runbook step 12.11a (by hand in the Safe UI, nonce 13, `nonce()` 14), its six-point signer
+  checklist, the keeper's entry; report §5.3 step 11a; AF-305, AF-326 DONE.
+- **Found (AF-333…AF-335):** the event scan reads 12.11a as `EXTRA dexFactories`; `claimDividendsFor` can push an
+  unmarked pool's dividends into the pool; the keeper's production `dexFactories` are written nowhere.
+
 ### 2026-10-28 (am-15) — the P9 audit final changes, run A19: keeper run B15 recorded, M's concentration rule, Archery v3 read-only, the DEX-factory question (AF-299…AF-329)
 
 Source: M's run-A19 brief (2026-10-27); rows AF-299…AF-328 (§4.22) of [`P9_AUDIT_FINAL_CHANGES.md`](P9_AUDIT_FINAL_CHANGES.md).
