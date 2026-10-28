@@ -1166,7 +1166,9 @@ M's rule, so a pool can read `A18` fail and pass M's rule (a `hmin/fl` between 0
 | WETH `0x7F83` `0xad5e…eace` | §6.5 step 3 | **no** | **0** | 0.52 | **fails (a), (b)**; passes (c) |
 | GBPA `0x7F83` `0xF343…9708` | §6.5 step 4 | **no** | **0** | **0.998** | **fails (a), (b), (c)** |
 
-The `0x7F83` pools fail (a) and (b) only because they are younger than the week (their series starts at zero
+The `0x7F83` pools fail (a) and (b) only because they are younger than the week (run A19, AF-325: created at blocks
+27,060,381–27,063,753, 2026-10-21 05:01–05:29 UTC, so (a) can pass from about 05:01–05:29 UTC 2026-10-28; (b) once the
+week no longer covers a pool's first thin hours, for GBPA not before about 2026-11-03) (their series starts at zero
 liquidity before they existed), so (a) and (b) are decided on the day. **So, plainly:** every deploy route passes; **EURC's
 two-pool upgrade (§6.5 step 1) waits until its `0x7F83` pool has no LP over 80%** (one position held 92% of its in-range
 liquidity-time), as well as its 7 days; **WETH's admission on `0xad5e…` passes (c)** (0.52) **and needs (a) and (b) on the
@@ -1490,6 +1492,16 @@ them and nothing names their `0x7F83` pools: their step is §6.4, opened by M af
    **Run A19 (M, 2026-10-27; DR-C-110): the venue approval itself moves no route, so M's concentration rule (§6.4) does
    not gate this batch; it gates each route change that follows**, pool by pool. At A18's head every `0x7F83` pool was
    under 7 days old (so (a) and (b) fail until it is), and EURC's and GBPA's pools fail (c) as well (§6.4's table).
+
+**Another CL venue on Arc, not known to the tooling: Archery v3 (run A19, read-only at 28,229,236; AF-316…AF-324).**
+Archery's factory `0xc481038c013fe96f38ce7a2dc417b2b1b78b16a4` is a Velodrome Slipstream v1 fork (6-field `slot0`,
+`getPool(…, int24 tickSpacing)`; not a Uniswap v3 fork), owned by one EOA, with no published source or audit. The
+deployed `ArgusV6AeroLiteTwapReader` reads its pools exactly, so it could be approved as an `AERO_LITE_TWAP` venue
+(never `UNI_V3_TWAP`: that reader reverts on them) with no `src/` change. Its WETH/USDC pool `0x072c…4dc7` (about $193k,
+33.9 days old) and cirBTC/USDC pool `0x9485…f562` (about $227k) pass M's concentration rule; its EURC/USDC pool fails
+it; its oracle caps windows at 659 s. A candidate second pool for WETH, `[0x7F83 0xad5e… primary, Archery 0x072c…]`,
+band 25. **It is not a known venue:** `venues.py` refuses it, and adding it (pins, a fork test, a bytecode check, this
+batch, the keeper's monitor-file entry) is an audited change for a later run, M's decision first (AF-323, AF-324).
 
 **Not this procedure: LineControl's DEX factories (run A19, AF-326).** A price venue (`QuoteRegistry.priceVenues`) is not a
 `LineControl.dexFactories` entry (R-LC-3, the add-only list `markPool` reads to exclude a launch token's DEX pools from
