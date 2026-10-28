@@ -147,3 +147,14 @@ export interface RouteCandidate {
     /** v4 only: the key's tick spacing (run B14: the automatic TWAP guard rebuilds the pool key from the candidate). */
     tickSpacing?: number;
 }
+
+/**
+ * Run B15 item 1 (contracts AF-255, AF-290): a QUOTE/USD pool on a configured venue the registry has not approved
+ * (`priceVenues` false: Aero's full-launch CL factory `0x7F83…9751` until the Safe's runbook §6.7 batch). It is verified
+ * and valued exactly as a candidate (its factory confirmed, its dollars and price at the route's primary) but has no
+ * reader (the registry binds none to an unapproved venue) and is never a route, guard or deeper-pool candidate: it only
+ * feeds the informational `p9:deeper-pool-unapproved`.
+ */
+export interface UnapprovedCandidate extends Omit<RouteCandidate, 'reader'> { reader: null }
+/** One route check's candidates: on approved venues, on configured but unapproved ones, and the unapproved pools that failed verification (skipped, named). */
+export interface RouteCandidateSet { approved: RouteCandidate[]; unapproved: UnapprovedCandidate[]; skipped: { id: string; venue: Address; error: string }[] }

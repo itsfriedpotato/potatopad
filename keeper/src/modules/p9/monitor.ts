@@ -14,7 +14,7 @@ import { TWAP_AUTO_MIN_USD, autoVenueOf, chooseGuardVenue, deviationBps, spotUsd
 import type { AutoGuardChoice, AutoGuardState, TwapGuard, TwapVenue } from './monitor-twap-guard.ts';
 import { admitReorgRecovery, recoverWithLimit, reorgRecoveryRefused, settleReorgAlert } from './reorg.ts';
 import { INITIALIZE, QUOTES_STREAM, ROUTE_AGREEMENT_FLOOR_BPS, ROUTE_CHECK_BLOCKS, ROUTE_POOLS_TARGET, ROUTE_THIN_USD, SCAN_CHUNKS_PER_PASS, V4_POOLS, V4_POOL_MANAGER_FIRST_BLOCK, dollarsE18, v4BackfillSpan, v4PoolsStream, wholeUsd } from './monitor-route.ts';
-import type { AdmittedQuote, RouteCandidate, RouteContext, V4PoolRecord } from './monitor-route.ts';
+import type { AdmittedQuote, RouteCandidate, RouteCandidateSet, RouteContext, UnapprovedCandidate, V4PoolRecord } from './monitor-route.ts';
 
 // Opened source: pinned v4-core IPoolManager.sol Swap declaration and StateLibrary slot6.
 export const SWAP = parseAbiItem('event Swap(bytes32 indexed id,address indexed sender,int128 amount0,int128 amount1,uint160 sqrtPriceX96,uint128 liquidity,int24 tick,uint24 fee)');
@@ -33,6 +33,11 @@ export interface LiquidityMonitor {
     spot(pool: PricePool, quoteDecimals: number, block: bigint): Promise<bigint>;
     /** Run B11 items 2 and 3: verified QUOTE/USD candidates on every configured venue, bound to their venue kind's reader, in dollars and priced against the primary. */
     alternatives(quote: Address, registered: readonly PricePool[], ctx: RouteContext, block: bigint): Promise<readonly RouteCandidate[]>;
+    /**
+     * Run B15 item 1: the same candidates and, beside them, the verified pools on configured venues the registry has
+     * not approved (never candidates; `p9:deeper-pool-unapproved` only). Optional: an adapter without it has none.
+     */
+    routeCandidates?(quote: Address, registered: readonly PricePool[], ctx: RouteContext, block: bigint): Promise<RouteCandidateSet>;
 }
 export interface MonitorPolicy {
     identityClaims: Address;
@@ -175,13 +180,15 @@ export function identityBurst(rows: readonly { subject: string; key: string; ts:
 const claimSeverity = (p: { freshRecipient?: unknown; recipientChanged?: unknown; large?: unknown }): Severity =>
     p.freshRecipient || p.recipientChanged || p.large !== false ? 'warn' : 'info';
 /** A verified route candidate as payloads, `prices:<quote>` and the automatic TWAP guard record it (dollars whole, prices 1e18). */
-const describeCandidate = (c: RouteCandidate) => ({ id: c.id, kind: c.kind, venue: c.venue, reader: c.reader, tier: c.tier, usd: wholeUsd(c.usd), measure: c.measure,
+const describeCandidate = <C extends RouteCandidate | UnapprovedCandidate>(c: C) => ({ id: c.id, kind: c.kind, venue: c.venue, reader: c.reader as C['reader'], tier: c.tier, usd: wholeUsd(c.usd), measure: c.measure,
     priceUsd: c.price.toString(), priceSource: c.priceSource, deviationBps: c.deviationBps.toString(), usdToken: c.usdToken, quoteIsToken0: c.quoteIsToken0,
     ...(c.pool ? { pool: c.pool } : { poolId: c.poolId, tickSpacing: c.tickSpacing }) });
 /** The venue part of an automatic choice, for alerts and `/status`. */
 const venueOfChoice = (c: AutoGuardChoice) => ({ kind: c.kind, venue: c.venue, ...(c.pool ? { pool: c.pool } : { poolId: c.poolId }), usd: c.usd, measure: c.measure });
 /** Run B14 item 1: the one event alert raised when a quote's automatic guard venue changes. */
 export const TWAP_GUARD_VENUE_ALERT = 'p9:twap-guard-venue';
+/** Run B15 item 1: a pool on a configured but unapproved venue holds more dollars than the route's weakest pool (informational, warn). */
+export const DEEPER_POOL_UNAPPROVED_ALERT = 'p9:deeper-pool-unapproved';
 const newerClaim = (x: IdentityEvidence, y: IdentityEvidence) => BigInt(x.block) > BigInt(y.block) || BigInt(x.block) === BigInt(y.block) && BigInt(x.index) > BigInt(y.index);
 
 export class P9Monitor {
@@ -820,9 +827,12 @@ export class P9Monitor {
         const weakest = [...dollars.values()].reduce((m, x) => x < m ? x : m);
         // Run B11 item 2 (A11 (b), (c), (e)): candidates on every configured venue, bound to their venue kind's reader; no
         // registered pool of the same kind is needed. Any registered pool a candidate beats in dollars warrants the alarm.
-        const candidates = await this.policy.liquidity.alternatives(q, pools, ctx, block);
+        // Run B15 item 1: and the verified pools on configured venues the registry has not approved, which are never candidates.
+        const found: RouteCandidateSet = this.policy.liquidity.routeCandidates ? await this.policy.liquidity.routeCandidates(q, pools, ctx, block)
+            : { approved: [...await this.policy.liquidity.alternatives(q, pools, ctx, block)], unapproved: [], skipped: [] };
+        const candidates = found.approved, unapproved = found.unapproved;
         const seen = new Set<string>();
-        for (const alt of candidates) {
+        for (const alt of [...candidates, ...unapproved]) {
             if (alt.usd < 0n || alt.deviationBps < 0n) throw Error('unverified route candidate');
             if (seen.has(alt.id)) throw Error('duplicate route candidate');
             seen.add(alt.id);
@@ -830,6 +840,13 @@ export class P9Monitor {
         const describe = describeCandidate;
         for (const alt of candidates) conditions.push({ key: `p9:deeper-pool:${q}:${alt.id}`, active: alt.usd > weakest,
             payload: { ...describe(alt), registeredUsd: wholeUsd(weakest), note: 'an unregistered pool holds more dollars than a registered route pool: open the runbook\'s "add or replace a price pool" procedure (the Safe decides; the keeper never sends for it)' } });
+        // Run B15 item 1 (AF-255, AF-290): the same comparison for a pool on a configured venue the registry has not
+        // approved: informational, so M sees when approving the venue (runbook §6.7) is worth doing. Never a route,
+        // guard or deeper-pool candidate until `priceVenues` approves the venue; then it is one at the next route check
+        // and this key resolves (it leaves the route check's keys).
+        for (const alt of unapproved) conditions.push({ key: `${DEEPER_POOL_UNAPPROVED_ALERT}:${q}:${alt.id}`, active: alt.usd > weakest,
+            payload: { ...describe(alt), approved: false, registeredUsd: wholeUsd(weakest),
+                note: `a pool on the configured venue ${alt.venue}, which the registry has not approved as a price venue (priceVenues false), holds more dollars than a registered route pool. It is not a route, guard or deeper-pool candidate until the Safe approves the venue (runbook §6.7: setPriceVenue); after that it is one at the next route check. Informational: the Safe decides; the keeper never sends for it` } });
         // Run B11 item 3: the route is thin and a candidate would qualify.
         const bar = dollarsE18(routeThinUsd(this.policy.routeThinUsd ?? ROUTE_THIN_USD));
         const qualifying = candidates.filter(c => c.usd >= bar && c.deviationBps <= ctx.agreementBps);
@@ -841,7 +858,7 @@ export class P9Monitor {
             for (const key of old?.keys ?? []) if (!keys.includes(key)) this.condition(key, false, 0, now);
             for (const c of conditions) this.condition(c.key, c.active, 0, now, c.payload, c.severity ?? 'warn');
             this.put(`prices:${q}`, { block, measured: Object.fromEntries(measurements), usd: Object.fromEntries([...dollars].map(([k, v]) => [k, wholeUsd(v)])), quoteUsd, agreementBps: band, keys,
-                candidates: candidates.map(describe) }, now);
+                candidates: candidates.map(describe), unapproved: unapproved.map(describe), unapprovedSkipped: found.skipped }, now);
             // Run B14 item 1: the one-pool quote's second venue is chosen from these same candidates, in the same transaction.
             this.selectGuard(q, pools.length, candidates, ctx.agreementBps, block, now);
         });
