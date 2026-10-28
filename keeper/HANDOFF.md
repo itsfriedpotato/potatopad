@@ -1039,6 +1039,101 @@ and the image job's handoff-check did not run inside it; AF-130's compose-secret
 9. Item 3: B13's found #7 is answered by AF-238; its row stays as the historical record.
 10. For contracts run A16 (report only): the keeper's guard reads any approved v3/CL pool's `slot0` and any hookless v4 pool's storage directly (as the pin did); it does not use the registry's readers for the comparison, so a reader-kind change in the registry does not change what the guard compares.
 
+## Run B15 (2026-10-27)
+
+Three items on `portal9/audit-final-1-keeper` from `1a29cae1` (run B14's record): the keeper items contracts run A18
+handed over (contracts AF-290) after Aero's full launch on Arc: Aero's new CL factory in the monitor (item 1), a drained
+primary pool (item 2, AF-253), the guard after A18 (item 3, AF-264, AF-273). Commits prefixed `Keeper audit-final (run
+B15)`, one per item; not pushed. Keeper only; no RPC or network call (fakes and fixtures in every test); no URL on any
+command line (the handoff-check fixture's RPC URL is set inside its script's environment); no run against mainnet;
+Node 24 (24.21.0). The root `SESSION_LOG.md` is untouched; the contracts worktree (`~/argus/p9-af-contracts`,
+`portal9/audit-final-1` at `11030c23`, tag `portal9-audit-2026-10-28`, run A18) was read with `git -C` only and is
+untouched. **Background (contracts runs A16b, A17, A18; P9_AUDIT_FINAL_CHANGES §4.20, §4.21; runbook §6.4, §6.5, §6.7):**
+Aero launched fully on Arc on 2026-10-21 with a new CL factory, `0x7F83235643181E440433400a027618Cd50879751`
+(Slipstream v1.1.0; tick spacings 1, 10, 50, 100, 150, 200, 250; its pool, library and factory code byte-identical to
+Aero's published source, AF-261), and liquidity is leaving the Aero Lite factory `0xb89D…1d03` for it. It is **not** a
+price venue at deploy: after the deploy the Safe approves it (`setPriceVenue(0x7F83…, AERO_LITE_TWAP, true)`, §6.7,
+with the existing Aero Lite reader) and then moves routes onto its pools one step at a time (§6.5). At deploy: five
+quotes (USDC, EURC, cirBTC, XAUM, ARGUS); EURC, XAUM and ARGUS price from one pool each (band 0); cirBTC from two; WETH
+and GBPA are admitted later (§6.4). The registry's `_refreshBond` reads `pricePools[0]` only
+(`ArgusV6QuoteRegistry.sol:498-511`), so a drained primary fails the bond refresh and every basket bond using the quote
+(`:476-490`) even while `priceUsd` still prices from the other pool.
+
+| Item | Commit | Change |
+|---|---|---|
+| 1 (0x7F83 in the monitor) | `340877e1` | **Config.** `0x7F83…9751` is a second `cl` `priceFactories` entry at its seven spacings, in `deploy/p9-monitor.json.example` and `EXAMPLES.md` as a production value. **No new reader binding, confirmed:** `readers` is keyed by the reader the registry binds to a venue *kind* (`priceVenues(venue)` → kind → `priceReader(kind)`), and the new factory's kind is `AERO_LITE_TWAP`, whose reader is the Aero Lite reader the existing `{ "mode": "v3" }` entry already binds; the parser refuses only one address twice (`duplicate price factory`), never two entries of one kind (tested, and through `handoff-check`: a file naming `0x7F83` twice is refused, `p9-monitor: duplicate price factory`). The entry goes in before the §6.7 batch executes. **Not a candidate until approved, confirmed (B11's rule):** `StandardLiquidityMonitor` keeps a pool as a route, guard or deeper-pool candidate only when its venue is approved in `priceVenues`; tested with the real adapter, the new factory probed at its seven spacings and its pools absent from `alternatives`, `p9:deeper-pool`, `p9:route-thin` and the guard's choice. **Design, the new signal:** `StandardLiquidityMonitor.routeCandidates` returns the approved candidates (what `alternatives` returns, unchanged) and, beside them, the pools on configured venues the registry has not approved, verified and valued exactly as a candidate (`factory()` and `getPool` confirm it, TVL at the route's primary, priced over the route's window where the pool observes) but with no reader (`reader: null`: the registry binds none to an unapproved venue). `prices()` raises **`p9:deeper-pool-unapproved:<quote>:<pool>`** (warn) for such a pool holding more dollars than the route's weakest pool, naming the venue (`venue`, `kind`, `tier`, `usd`, `registeredUsd`, `approved: false`), so M sees when §6.7 is worth doing. It is a condition of the route check: when the venue is approved it leaves the check's keys and resolves, and `p9:deeper-pool` and the guard take the pool over. An unapproved pool that fails verification is skipped and named in `prices:<quote>` (`unapprovedSkipped`: pool, venue, error), never a failed route check (informational only); an approved one still fails the check, as before. Why a separate key rather than `p9:deeper-pool` with a flag: the action differs (a venue approval, §6.7, not a route change, §6.5) and a pool on an unapproved venue cannot be registered (`setPricePools` reverts `VenueNotApproved`). **No restart on approval:** `priceVenues` is read at every route check (the venue cache lives for one call), so the next route check after the batch executes makes the pools candidates; tested (approval, then a de-approval taking them out again). |
+| 2 (AF-253) | `f0145e80` | **Design.** `p9:price-liquidity:<quote>:<pool>` is **critical whenever the pool is the route's primary** (`pricePools[0]`) and under its floor, even while another pool still prices the quote, because the bond refresh then fails; the payload says why: `primary: true`, `bondRefresh` (`BOND_PRIMARY_REASON`: `_refreshBond` reads `pricePools[0]` only, `refreshBondPrice` returns `(0,false)`, the shared bond price ages, the hook's bond check cannot refresh or latch, every basket bond using the quote fails with it) and `baskets` (the admitted baskets, from the `quotes` stream, whose composition includes the quote: `basketParts` read only when the primary is drained; `null` with `basketsUnknown` when it cannot be read, the alert raised regardless). A non-primary pool keeps run B12's rule (critical only when no route pool is above its floor; `primary: false`). A one-pool quote's pool is its primary: critical as today. **The bond refresh, no longer silent.** Where the keeper refreshes a bond (the `refreshBondPrice` duty, `params.bondRefresh`; the keeper reads no bond anywhere else: it never calls `bondPriceUsd`, and the hook's `refreshBond` is not planned, both tested by source), a refresh that does not prove (no `BondPriceUpdated`) raises **`p9:bond-refresh-failed:<quote>`** (critical): in its simulation (`source: simulation`; until now only the plan's refusal "simulation did not prove completion", at most a generic `p9:refusing:<token>` once the launch's plan had been refused five passes in a row) and in its included receipt (`source: receipt`). Payload: `quote`, `token`, `block`, `primaryPool` (a token quote, read from `pricePools`) or `constituents` (a basket, from the action's proof), `reason`, `severityReason`. **Severity critical, and why:** the duty plans a refresh only for an unbonded launch within the hook's `BOND_NEAR_TICKS` of its bond, and the hook's own bond check (`_bondCheck` → `_sharedBondPrice` → `bondPriceUsd` → `_refreshBond`) reads the same primary-pool price: while it fails that launch can neither refresh its bond level nor latch its bond ("a failed read keeps the level, skips the latch"), and a basket stops at its first failing constituent. A simulation that threw (an RPC failure, not an answer) leaves the alert as it is; the next proved refresh (simulation or receipt) resolves it. `P9Planner.noteBondRefresh`, wired in `P9Module.plan` (after the verdicts) and `receipt`. B12's warn test now drains the route's second pool (p2 is the primary); the rule it tests is unchanged. |
+| 3 (AF-264, AF-273) | `04996e39` | **(a) The hysteresis, and the rule.** A candidate is **chosen** only at or above `twapGuard.autoMinUsd`; the current choice is **kept** while it holds at least `GUARD_KEEP_NUM/GUARD_KEEP_DEN` = **3/4 of the bar** (`guardKeepUsd`: $22,500 at the default $30,000). A chosen pool is dropped only after losing a quarter of the bar and, once dropped, chosen again only back at the bar: the two crossings are 25 % of the bar apart, so ARGUS's v4 pool (about $35,500, A18) moving anywhere above $22,500 never changes the choice, and one swinging across the bar is chosen once. A same-class switch still needs 2× (`GUARD_SWITCH_FACTOR`), a better class still replaces a kept choice, agreement is still a condition for choosing, not for keeping (B14). The kept reason says when the choice is under the bar ("under the $30000 bar but above the keep floor $22500 (3/4 of the bar: no flapping at the bar)"). Why a band and not a dwell (N route checks below the bar): a band needs no extra state and also covers a slow drift; why 3/4: the default bar's floor ($22,500) is well under ARGUS's measured $35,501 and still three quarters of what M set as "deep enough". Not configurable (it follows `autoMinUsd`). **(b) Re-evaluation after an approval:** the guard chooses from each route check's candidates (B14), and item 1 makes an approved venue's pools candidates at the next route check, so a `0x7F83` pool can become XAUM's or any quote's guard with no config change: tested through the real adapter in item 1 (XAUM: `p9:twap-guard-missing` "no candidate above $30000 (1 candidate seen)" before, its `0x7F83` pool chosen after, `chosen` event, missing resolved, the guard compares against it), and here with A18's shapes (EURC's v4-only choice switched to its CL pool, "a better class qualified"). **(c)** below. |
+| 4 | (this record) | Checks below. |
+
+**The guard's choices, before and after the venue approval** (A18's offline figures, AF-264, from A16b's measurements at
+28,070,266 under the committed routes, checked here on fixtures shaped like them, `test/audit-final-b15.test.ts`; the
+`0x7F83` pools' dollars from A16b, AF-256; nothing measured in this run):
+
+| Quote | Deploy (no `0x7F83`) | After §6.7 (`0x7F83` approved), routes unchanged | After §6.5's route changes |
+|---|---|---|---|
+| EURC (one pool, v3) | v4 `0xeb0f…d1ae` ($213,364 in-range notional, 1 bp), **`v4Only`** (its Aero Lite pool $29,330 is under the bar) | **CL `0x6f57…3742` ($426k)**: `switched`, "a better class qualified" (a v3/CL pool with a usable oracle; cardinality 900: if its oracle cannot serve the route's window it is priced at spot, class 1, and still beats v4) | step 1 makes EURC `[v3, 0x6f57…]`, two pools: the guard drops EURC (`dropped`, no guard needed) |
+| ARGUS (one pool, v3) | v4 `0xebde…1455` ($35,501, 33 bps), **`v4Only`**, near the bar: kept down to $22,500 (item 3(a)) | unchanged: no ARGUS pool on `0x7F83` (A16b) | unchanged |
+| XAUM (one pool, v3) | **none**: `p9:twap-guard-missing:XAUM` "no candidate above $30000" (nothing above $195) | unchanged: no XAUM pool on `0x7F83` (A16b); one appearing above the bar would be chosen at the next route check | unchanged |
+| cirBTC (two pools) | no guard (the registry cross-checks its two pools) | no guard; `0x86a6…03c7` ($481k) is a `p9:deeper-pool` / `p9:route-thin` candidate | step 2 replaces its Aero Lite second pool with `0x86a6…`: still two pools, no guard |
+| WETH (not admitted) | not route-checked | not route-checked; its `0xad5e…eace` ($471k) is not a candidate of anything until WETH is admitted | step 3 admits WETH on `0xad5e…` **alone**: that pool is its route pool and never its own guard; the guard chooses among the rest (its Aero Lite pool `0x6F30…96FC` at 0.61× its floor, 20 hookless v4 pools of unmeasured depth): a `v4Only` choice or `p9:twap-guard-missing` until one proves deep enough |
+| GBPA (not admitted) | not route-checked | as WETH; `0xF343…9708` ($161k) | step 4 (only once it passes A18's rules) admits GBPA on `0xF343…` alone: as WETH (its Aero Lite pool about $17, 3 v4 pools unmeasured): most likely `p9:twap-guard-missing` |
+
+**(c) Would any `0x7F83` pool replace a v4-only choice?** Only EURC's: `0x6f57…3742` replaces `0xeb0f…d1ae` at the
+first route check after §6.7 (a TWAP-capable CL pool is a better class than any v4 pool, B14's class order; agreement
+with EURC's primary within the band is assumed: A16b's records give its dollars, not its price against the v3 pool),
+until §6.5 step 1 makes EURC a two-pool quote. ARGUS keeps its v4-only choice (no `0x7F83` pool); XAUM stays unguarded.
+cirBTC needs none. WETH and GBPA take their `0x7F83` pools as route pools, so those can never guard them.
+**Expected at deploy, not a fault:** from the first route check, `p9:deeper-pool-unapproved:EURC:0x6f57…3742` ($426k
+against EURC's v3 route pool, about $97k) and, if it holds more than cirBTC's Aero Lite second pool (A16b gives that pool's floor ratio, 1.055×,
+not its dollars), `p9:deeper-pool-unapproved:cirBTC:0x86a6…03c7` ($481k), until §6.7.
+
+**New config keys.** None. A new production value: the second `cl` `priceFactories` entry
+(`{"factory": "0x7F83235643181E440433400a027618Cd50879751", "kind": "cl", "tiers": [1, 10, 50, 100, 150, 200, 250]}`)
+in `p9MonitorFile`, with no reader added. New constants: `GUARD_KEEP_NUM`/`GUARD_KEEP_DEN` (3/4, not configurable). No
+migration; no new environment variable.
+
+**Alerts (§6).** New: `p9:deeper-pool-unapproved:<quote>:<pool>` (warn), `p9:bond-refresh-failed:<quote>`
+(**critical**). Changed: `p9:price-liquidity:<quote>:<pool>` is critical for a drained primary even while another pool
+prices (payload `primary`, `bondRefresh`, `baskets`); `p9:twap-guard-missing` / `p9:twap-guard-venue` follow the keep
+floor (the choice is dropped under 3/4 of the bar, not under the bar). The §6 header recount: 80 rows, 91 key patterns
+(B14: 78, 89).
+
+**Runtime and status surface.** `p9_monitor_state` `prices:<quote>` gains `unapproved` (the unapproved venues' pools as
+the candidates are described, `reader: null`) and `unapprovedSkipped`. `/status`, `/healthz` and `keeper_runtime`
+unchanged (`twapGuard[]` shows a kept in-band choice with its reason). No `handoff-check` change.
+
+**What M needs on §6.7's day.** Nothing in the keeper: the monitor-file entry is already in (put it in the production
+`p9MonitorFile` before the deploy, from the example); after the batch executes the next route check of each quote
+(within `routeCheckBlocks`, about 5 min) makes the pools candidates, resolves `p9:deeper-pool-unapproved`, and EURC's
+guard announces `switched` (`p9:twap-guard-venue:EURC`).
+
+**Checks (item 4; local; hosted CI still blocked, AF-28).** macOS, Node 24.21.0 (`/opt/homebrew/opt/node@24`), at
+`04996e39`: `npm run typecheck` clean; `npm test` **824 tests, 823 pass, 0 fail, 1 skipped** (the real-snapshot import,
+as before), 91.3 s (run B14: 816, 815 pass, 0 fail, 1 skipped; +8 in `test/audit-final-b15.test.ts`: item 1 three,
+item 2 three, item 3 two; B12's warn test and the examples test changed with their items); `npm run test:a6` 1/1 (268 s);
+`handoff-check` on the CI `image` job's synthetic fixture (`keeper.yml`), run without Docker (paths in a scratch
+directory, the RPC URL in the script's environment), its monitor file **with both `cl` entries (Aero Lite and
+`0x7F83…9751`)**: full mode SEND=0 exit 0 with the expected line, an exact match (the H23 reminder on stderr), SEND=1
+refused with `SendNotOffError` by the sending-off gate; `--pre-deploy` exit 0 with the expected `d1` line against
+`modules-pre-deploy`, an exact match (no reminder), and refused against `p9.yaml` MONITOR naming `--post-deploy`;
+`--post-deploy` without `twapGuard.band` refused by name, `TwapGuardBandError` (as B14), then with the band exit 0 at
+SEND=0 and SEND=1 (all five `ok`, the reminder on stderr); a monitor file naming `0x7F83` twice refused (`p9-monitor:
+duplicate price factory`). The CI fixture itself (`keeper.yml`) is unchanged. **Docker: not available on this machine**
+(the client is 29.5.2, the daemon is not running: `docker info` cannot connect to its socket), so the image was not
+built and the image job's handoff-check did not run inside it; AF-130's compose-secrets part stays open.
+
+**Found, not fixed (for M).**
+1. Item 1: the unapproved venue's pools are verified at every route check like the approved ones (per quote and USD quote, seven more `getPool` calls for `0x7F83` and about eight reads per pool found), at most every `routeCheckBlocks`; after §6.7 the cost is the same, as candidates.
+2. Item 1: `p9.yaml` `dexFactories` (LineControl's factories, the `markPool` candidates of launch-token pools) is a separate list, unchanged here: whether `0x7F83` belongs there is LineControl's approval, a contracts/Safe question, not the price monitor's.
+3. Item 1: contracts AF-295 (the event scan reads the post-deploy venue as drift) is on the contracts side; the keeper names the approval only through `p9:deeper-pool-unapproved` resolving and the guard's `switched` event, not as an alert of its own.
+4. Item 2: with the bond-refresh duty off (its default at deploy, AF-03, D-1) `p9:bond-refresh-failed` never fires and `p9:price-liquidity` on the primary is the only signal, checked every `routeCheckBlocks` (about 5 min), not every pass.
+5. Item 2: `p9:bond-refresh-failed:<quote>` is keyed per quote and resolved only by a later proved refresh; if the launch that failed moves out of `BOND_NEAR_TICKS` (or bonds) and no other launch of the quote is near its bond, no refresh is planned and the alert stays firing until one proves (the drained primary's own alert resolves with the route).
+6. Item 2: the hook's bond check also fails through the same read without any keeper action; the keeper cannot see it (no event on a failed read), only the cause (the drained primary) and its own refresh.
+7. Item 3: the keep floor is fixed at 3/4 of `autoMinUsd`; a kept in-band choice is under the bar, so `/status` can show `eligible: 0` beside a choice (its `why` says it is kept in the band).
+8. Item 3: EURC's `0x6f57…` counts as "TWAP-capable" only if its oracle serves EURC's route window (cardinality 900, A16b); if not, it is chosen at spot (class 1), still over the v4 pool; and its agreement with EURC's primary is not in A16b's records (a disagreeing pool is not chosen, and EURC keeps its v4-only choice).
+9. Item 3: after §6.4 WETH's and GBPA's only well-funded pools are their own route pools, so their guards fall to unmeasured v4 pools or stay missing (B14 found #2 for the one-pool quotes; nothing here changes that).
+
 ## Potato checklist (2026-10-06h)
 
 > **Cutover from the old keeper: [`docs/CUTOVER_RUNBOOK.md`](docs/CUTOVER_RUNBOOK.md)** (2026-10-07). It starts
