@@ -2369,3 +2369,56 @@ _Copied verbatim by run A2 (2026-10-17) from the keeper branch's history: `git s
   7. `DECISIONS_TREE.md` has no rows for DR-C-107…DR-C-109 (run A12 added none either).
   8. The keeper's own tests and the site selector check were not re-run (nothing in either repo changed in this run);
      nor the fork suites on `arc-forge`.
+
+## 2026-10-28 (am-14) — P9 audit final, run A18: keeper run B14 recorded, Aero's full-launch CL factory as a post-deploy price venue (the tooling, the venue batch, the fork test, the bytecode check, the planned route changes), a concentration rule stopped before it gates, the official host's limits in `rpc.py`, the hand-off tag `portal9-audit-2026-10-28` (AF-269…AF-298)
+
+- **Branch:** `portal9/audit-final-1`, from `f74f4dea` (run A17, tag `portal9-audit-2026-10-27`); `git status` clean at the
+  start; not pushed. **The hand-off tag `portal9-audit-2026-10-28`** (annotated, local) on this branch's tip after this
+  records commit (its full hash: `git rev-parse portal9-audit-2026-10-28^{}`, and the tag message); no earlier tag moved.
+  RPC: `ARC_RPC_URL` exported from `rpc.py`'s `OFFICIAL_ENDPOINTS` (never typed; on each anvil's argv, as run A17, since
+  anvil reads its fork URL from no variable); every RPC user serial and one at a time (the run's scratch client and then
+  `rpc.py` itself at >= 1 s, `eth_getLogs` at most 2,000 blocks and one address, backoff to 10 min; forge and the forks
+  at 25 CU/s). Untouched: the root `SESSION_LOG.md`, `contracts-portal9/src`, `~/argus/p9-af-keeper` (read with `git -C`
+  at `1a29cae1`; a clean temporary worktree of it for the rehearsals, removed at the end), `~/argus/p9-af-site`.
+- **The hard rule held:** `git diff f74f4dea HEAD -- docs/portal9/deploy` is empty but the runbook (both configs, the
+  predicted file, bundles 1–2, the seven canary batches, the fund and claims, the manifest, both anchor sheets, the v4
+  index, the rehearsal log); `-- contracts-portal9/src` empty; the generated constants' `priceVenues()` byte-identical.
+  The pin re-measure from the cache (fixed head 24,004,120) gave both configs byte-identical after items 2, 4 and 8.
+- **Commits:** `10e4e628` (1), `93db7ba0` (2), `6da78ca7` (3), `5b63564d` (4), `78e31916` (5), `481d4925` (6), `8483451b`
+  (7), `2c75dd44` (8), and this records commit (9).
+- **Item 1 (AF-269…AF-283):** B14's three items and record; ten found-not-fixed; AF-238 DONE; AF-204 and AF-264 updated
+  (AF-264 recomputed offline from run A16b's measurements by the keeper's own rule: EURC v4 `0xeb0f…d1ae` $213,364 and
+  ARGUS v4 `0xebde…1455` $35,501 chosen `v4Only`, XAUM none); the docs that said the guard venue is hand-set or H23
+  optional.
+- **Item 2 (AF-284):** `KNOWN_VENUES`, pinned at 28,173,121 (118 requests); 0x7F83 POST_DEPLOY everywhere refused at
+  deploy; `measure.py` enumerates it.
+- **Item 3 (AF-285):** `venues.py`, `verify_batch.py`'s venue kinds, runbook §6.7; 24 mutants, 24 / 24 killed (A18-9's
+  first form was stillborn, an IndentationError: re-anchored to its whole `raise` and killed by the post-check test).
+- **Item 4 (AF-286):** the three rules; at the pin EURC v3 (b) 0.48, XAUM (b) 0.993, GBPA (b) 0.0064 and (c) 0.95 fail,
+  so by the brief's stop condition the rules are advisory columns, not `eligible`, until M rules on the defaults. A first
+  block-weighted (c) let GBPA's dust stretch dilute the share (a fixture showed it): it is liquidity-weighted.
+- **Item 5 (AF-287, AF-288):** the fork test at 28,173,121, 4 / 4; the bytecode check (CLPool 24,262, its library
+  18,208, the factory 9,494 executable bytes identical; the metadata hash not reproduced).
+- **Item 6 (AF-289), item 7 (AF-290):** runbook §6.5's four planned changes with their primaries; the keeper's
+  monitor-file entry, checked against the keeper's parser; AF-253 and AF-264 as the next keeper run's items.
+- **Item 8 (AF-291):** `rpc.py` serial by default; the head re-measure `measure.py --block 28184551 --no-head` on the
+  official host: 18,002 requests in 18,112 s (19:24:28–00:26:20 UTC), no retry; its out-of-band list is AF-254's four.
+- **Item 9 (AF-292…AF-294):** the rehearsals (runbook §9 (A18)): plain 00:29–00:33 UTC and native 00:36–00:39 UTC, each
+  every step in one attempt (the native run's first fork stopped at its first funding transfer on the host's `-32014`;
+  a fresh fork, then the full run); run A17's figures but the clock-dependent canary gas; the regenerated bundles 1–2,
+  claims, manifest and predicted file byte-identical; nothing committed from them. An operator slip: restoring the
+  `.anvil` set after the plain run, a failed one-liner before the copy let a `git checkout` run first, so the plain run's
+  regenerated files were discarded unsaved (its stdout and the figures above were kept; nothing from it was to be
+  committed). Checks: build 345 ok (1,475 s solc), `make test` 694 / 694, `make test-fork` 208 / 208, pytests 402 / 64 /
+  6 / 18 / 12, check-reqs 119 / 119, audit-index 889 / 0, mutate-check 461, pymutate 296, `make ci` passes (470 s: session-log, build, sizes, test 694 / 694, reqs-strict, audit-index, pytests).
+- **Found, not fixed:**
+  1. The concentration rule does not gate eligibility (AF-286): M rules on its defaults.
+  2. The event scan will read the approved `0x7F83` as an EXTRA venue (AF-295).
+  3. `venues.py`'s withdrawal reads the config's quotes only (AF-296).
+  4. An Aero Lite upgrade would make its new pools "not eligible" until the pins are re-measured (AF-297).
+  5. The published source's metadata hash did not reproduce; the executable code matches (AF-298).
+  6. On today's chain every `0x7F83` pool fails rules (a) and (b) (under 7 days old), and EURC's deepest pool there is one
+     position at 92% of its in-range liquidity-time: §6.5 step 1's gate will not pass until that changes.
+  7. A head re-measure on the official host is a 5-hour job (runbook §3.2); the paid node is still unmeasured.
+  8. The keeper's own tests and the site selector check were not re-run (neither repo changed); nor the fork suites on
+     `arc-forge`.

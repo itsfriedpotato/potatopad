@@ -1573,3 +1573,20 @@ touched are existing rows whose counts and pools follow the new config (§4.20 A
 |---|---|---|---|---|---|---|
 | AF-249 | `../tools/deploy-config/test_measure.py::Rulings.test_gbpa_is_not_at_deploy_with_its_reason` (`NOT_AT_DEPLOY` lists WETH then GBPA; GBPA's reason names its Aero Lite pool, its `0x7F83` pool, runbook 6.4 and the 7 days; GBPA keeps its measured route; no standard basket holds it) | python (regression) | `python3 -m unittest discover -s ../tools/deploy-config -p test_measure.py` | `ba11555e` (no GBPA entry) | `35a1f0c3` | [A17-py] |
 
+## 39. P9 audit final changes, run A18: Aero's full-launch CL factory as a post-deploy price venue (2026-10-28)
+
+Rows AF-284…AF-291 of [`P9_AUDIT_FINAL_CHANGES.md`](P9_AUDIT_FINAL_CHANGES.md) §4.21, session (am-14). Evidence:
+**[A18-py]** `make pytests` (deploy-config 402); **[A18-forge]** `make test`; **[A18-fork]** `make test-fork` (`ARC_RPC_URL`).
+**9 rows.**
+
+| ID | Test | Kind | Run (from `contracts-portal9/`) | Fails on | Passes on | Source |
+|---|---|---|---|---|---|---|
+| AF-284 | `test/ia/IA3DeployChecks.t.sol::test_A18_measuredPinsRefuseThePostDeployVenue` (the forge gate refuses `0x7F83` in place of Aero Lite, as a fourth venue and in a route pool; `postDeployVenues()` names it, `priceVenues()` does not) | forge (regression) | `forge test --match-test test_A18_measuredPinsRefuseThePostDeployVenue` | `f74f4dea` (no `postDeployVenues()`) | `93db7ba0` | [A18-forge] |
+| AF-284 | `../tools/deploy-config/test_arc_constants.py::Configs.test_A18_the_deploy_config_refuses_the_post_deploy_venue_by_name` | python (regression) | `python3 -m unittest discover -s ../tools/deploy-config -p test_arc_constants.py` | `f74f4dea` | `93db7ba0` | [A18-py] |
+| AF-284 | `../tools/deploy-config/test_measure.py::Enumeration.test_A18_every_known_factory_of_a_kind_is_enumerated_post_deploy_marked` | python | `python3 -m unittest discover -s ../tools/deploy-config -p test_measure.py` | `f74f4dea` | `93db7ba0` | [A18-py] |
+| AF-285 | `../tools/deploy-config/test_venues.py::Bundle.test_the_approval_bundle_is_one_call_and_verify_batch_rederives_it` | python (regression) | `python3 -m unittest discover -s ../tools/deploy-config -p test_venues.py` | `f74f4dea` (no `venues.py`) | `6da78ca7` | [A18-py] |
+| AF-285 | `../tools/deploy-config/test_venues.py::Rules.test_a_withdrawal_reads_the_live_routes_and_refuses_a_venue_a_route_uses` | python | as above | `f74f4dea` | `6da78ca7` | [A18-py] |
+| AF-286 | `../tools/deploy-config/test_measure.py::A18ConcentrationRules.test_one_cycled_position_is_concentrated_and_resting_liquidity_is_not` | python | `python3 -m unittest discover -s ../tools/deploy-config -p test_measure.py` | `f74f4dea` | `5b63564d` | [A18-py] |
+| AF-287 | `test/a18/fork/AeroClVenueFork.t.sol::test_A18_theRegistryPricesTheTwoPoolRoutesAfterTheVenueApproval` (and the suite's three others) | forge fork | `forge test --match-path test/a18/fork/AeroClVenueFork.t.sol --threads 1 --compute-units-per-second 25` | `f74f4dea` (no suite) | `78e31916` | [A18-fork] |
+| AF-289 | `../tools/deploy-config/test_price_pools.py::A18PlannedRoutes.test_each_planned_change_builds_and_rederives` | python | `python3 -m unittest discover -s ../tools/deploy-config -p test_price_pools.py` | `f74f4dea` | `481d4925` | [A18-py] |
+| AF-291 | `../tools/deploy-config/test_rpc.py::A18SerialClient.test_a_wide_log_question_is_split_merged_in_chain_order_and_cached_whole` | python (regression) | `python3 -m unittest discover -s ../tools/deploy-config -p test_rpc.py` | `f74f4dea` | `2c75dd44` | [A18-py] |

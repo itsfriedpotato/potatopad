@@ -9,6 +9,16 @@
   `src/` differs from the tag** (AF-100…AF-103: the Portal, the TakeoverDesk, the Zap; AF-120: the Portal and the
   factories' parameter names; AF-121 / AF-122: the `Launched` event, LaunchMath, and the types' comments); ~~a new tag
   is run A6's~~ **the new audit tag is `portal9-audit-2026-10-19`** (run A6, below).
+- **Updated 2026-10-28 (session (am-14), run A18): Aero's full-launch CL factory as a post-deploy price venue; the
+  hand-off tag `portal9-audit-2026-10-28`.** The deploy is unchanged (`src/` and every deploy artefact identical to run A17's `f74f4dea`;
+  both rehearsals at the pin gave run A17's figures). After the deploy the Safe may approve `0x7F83` (runbook §6.7, one
+  `setPriceVenue` batch built by `venues.py` and verified by `verify_batch.py`), then move routes onto it (runbook §6.5:
+  EURC and cirBTC two-pool with v3 primaries, WETH and GBPA admitted on it); its pool code was compared with Aero's
+  published source (every executable byte equal) and proven on a fork. Keeper run B14 recorded (the guard picks its own
+  venue; H23 required before `KEEPER_SEND=1`). `rpc.py` reads the official host serially (runbook §3.2).
+  - **Contracts, tooling, docs:** `portal9/audit-final-1`, the commit tagged **`portal9-audit-2026-10-28`** (annotated, local, not
+    pushed; `git rev-parse portal9-audit-2026-10-28^{}`): **the new `$AUDIT`**. Keeper `1a29cae1`, site spec `f7618e8d`, spec v2.32. What
+    stays open or waiting: `audit/P9_AUDIT_FINAL_CHANGES.md` §4.21 (59 rows).
 - **Updated 2026-10-27 (session (am-13), run A17): GBPA out at deploy after Aero's full launch.** M's rulings of
   2026-10-27: **GBPA is not admitted at deploy** (its Aero Lite route pool drained to Aero's new CL factory
   `0x7F83235643181E440433400a027618Cd50879751`, read-only runs A16 / A16b; the Safe admits it later, runbook §6.4). So:

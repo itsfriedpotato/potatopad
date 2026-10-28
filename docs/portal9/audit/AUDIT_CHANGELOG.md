@@ -377,6 +377,30 @@ the map records no fix commit for most rows (question 6); the commits given are 
 
 ## Entries
 
+### 2026-10-28 (am-14) — the P9 audit final changes, run A18: keeper run B14, Aero's full-launch CL factory as a post-deploy price venue, the official host's limits, the hand-off tag `portal9-audit-2026-10-28` (AF-269…AF-298)
+
+Source: M's run-A18 brief (2026-10-27); rows AF-269…AF-298 (§4.21) of [`P9_AUDIT_FINAL_CHANGES.md`](P9_AUDIT_FINAL_CHANGES.md).
+Branch `portal9/audit-final-1`, from `f74f4dea` (run A17); not pushed; **the hand-off tag `portal9-audit-2026-10-28` made on its tip
+(annotated, local, not pushed)**; no earlier tag moved. **The deploy did not change:** `git diff f74f4dea HEAD --
+docs/portal9/deploy` is empty but the runbook (both configs, the predicted file, bundles 1–2, the canary batches, the
+manifest, both anchor sheets), `-- contracts-portal9/src` empty; both rehearsals at the pin gave run A17's figures (the
+canary launches' clock-dependent gas aside). **Audited paths changed** (`script/` (`postDeployVenues()` only),
+`tools/deploy-config`, tests): the new tag is the new `$AUDIT`. RPC: the official host, every RPC user serial, the forks
+at 25 CU/s; no broadcast. Commits: `10e4e628` (1), `93db7ba0` (2), `6da78ca7` (3), `5b63564d` (4), `78e31916` (5),
+`481d4925` (6), `8483451b` (7), `2c75dd44` (8), and this records commit (9).
+- **Keeper run B14 (AF-269…AF-283):** the guard's automatic venue, the census-only P8 holder mode, AF-238 decided (H23
+  required before `KEEPER_SEND=1`); AF-264 against the keeper's real rule (EURC and ARGUS v4-only choices, XAUM none).
+- **`0x7F83` as a POST-DEPLOY venue (AF-284…AF-290):** pinned per kind in `KNOWN_VENUES`, refused at deploy everywhere,
+  enumerated and marked by `measure.py`; `venues.py` and `verify_batch.py`'s venue kinds (24 mutants killed); runbook
+  §6.7; the fork test at 28,173,121 (4 / 4); the bytecode check (every executable byte of `CLPool`, its library and the
+  factory equal to the published source); runbook §6.5's four planned changes; the keeper's monitor-file entry.
+- **The concentration rule (AF-286):** built and shown; at the pin EURC's and XAUM's deploy routes fail rule (b) at M's
+  literal threshold, so it does not gate `eligible` until M rules on the defaults.
+- **The official host's limits (AF-291):** `rpc.py` serial by default; a head re-measure on the official host took
+  18,002 requests in 5 h 2 min with no retry.
+- **Checks (AF-293):** build 345 ok, `make test` 694 / 694, `make test-fork` 208 / 208, pytests 402 / 64 / 6 / 18 / 12,
+  audit-index 0 misses, mutate-check 461, pymutate 296, `make ci` passes.
+
 ### 2026-10-27 (am-13) — the P9 audit final changes, run A17: GBPA out and EURC on its v3 pool after Aero's full launch, the rehearsals, the hand-off tag `portal9-audit-2026-10-27` (AF-249…AF-268)
 
 Source: M's run-A17 brief and rulings (2026-10-27) with read-only runs A16 and A16b (head 28,070,266, 2026-10-27 03:18
