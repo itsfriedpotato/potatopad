@@ -51,6 +51,13 @@
   at **11**, the unpause at **12** (`nonce()` **13** after), as the canary manifest gives them (§9 (A17)). Nothing in
   this run approves `0x7F83` or adds a pool on it: run A18 builds that path (a Safe batch after deploy). `script/` and
   `tools/` changed again, so the hand-off tag `portal9-audit-2026-10-27` is the new `$AUDIT` (`src/` unchanged).
+- **Run A20 (2026-10-28, M's decisions of 2026-10-28; `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md` §4.23): one Safe
+  transaction after the unpause, step 12.11a.** Aero's full-launch factory `0x7F83235643181E440433400a027618Cd50879751`
+  goes into `LineControl.dexFactories` by **`LineControl.addDexFactory(0x7F83…, 2)`** (`2` = `CL_TICKSPACING`), made by
+  hand in the Safe UI at Safe tx nonce **13** (the manifest's `unpause.nonceAfter`) right after 12.11's unpause, so the
+  Safe's `nonce()` is **14 at the end** (12.12, 12.13), not 13. Bundle 1, the manifest and the nonce plan up to the
+  unpause are unchanged (no audited path changed; `$AUDIT` is still `portal9-audit-2026-10-28`). Archery v3 is not
+  approved as a price venue (§6.7, register DR-C-111).
 - **What this is.** The P7 sequence in the order Potato and the Safe signers run it, built only from what already
   exists. **The authoritative command text is `docs/portal9/PORTAL9_DEPLOY_SCRIPTS_REPORT.md` §5.3** (written in R17,
   updated through IA-F3b and IA-M2). This runbook adds the inputs list (§1), a preflight (§2), the Safe-nonce table
@@ -328,10 +335,11 @@ since run A17: 5 `admitQuote` + 4 `setPricePools`; no WETH or GBPA call**; `paus
 | 12.9 | anyone | CTO and recovery dry-runs, `eth_call` only | — | ~~14~~ ~~13~~ **12** | no revert; `creatorOfRecord` still the Safe |
 | 12.10 | M, team | `tools/portal9-deploy etherscan-launch --rpc-url arc --token <the ~~9~~ ~~8~~ 7 canary tokens, the manifest's `canaries[].token`> --verify` (read-only), then the per-launch seeds by hand (§5 item 4) | — | ~~14~~ ~~13~~ **12** | every part `recompiledEqual: true`; each seed page an exact match |
 | 12.11 | M, Safe | `check --safe-nonce 12` (~~14~~ ~~13~~; the manifest's `claims.nonceAfter`, run A17), event scan `--stage final` twice (it reads the manifest beside the config: a skipped or dropped canary has no `Launched`) (**v2.30:** expects exactly one Portal-deposited vesting-vault `Locked`, the EURC canary's; other depositors' locks are listed as third-party activity, R2-T-1), then **`LineControl.unpause()`** | ~~14~~ ~~13~~ **12** (`unpause.safeTxNonce`) | ~~15~~ ~~14~~ **13** (`unpause.nonceAfter`) | §6 |
-| 12.12 | trader | **Sell-back by hand** (v1 ruling, M 2026-10-06): sell every canary token, return every balance to the wallet that funded 12.1 (§6.1). **v2.30 (M, 2026-10-12, final):** the Safe's EURC canary dev-lock tokens are **not** part of this step: **the Safe holds them** (§6.1, last part) | — | ~~15~~ ~~14~~ **13** | the trader holds 0 of each canary token, quote and basket |
-| 12.13 | Potato | **Post-deploy live acceptance** by hand (§6.2): the trade panel's sell path once | — | ~~15~~ ~~14~~ **13** | §6.2's pass column |
+| 12.11a | Safe | **Run A20 (M, 2026-10-28; register DR-C-112; AF-326): list Aero's full-launch CL factory for `markPool`, right after 12.11's unpause, before 12.12.** ONE Safe transaction **made by hand in the Safe UI** (contract interaction, as step 9's `setSignerSet`; not in bundle 1, no tool builds it): to **`LineControl`** = `jq -r .line.LineControl docs/portal9/deploy/portal9-predicted-addresses.json` (the address 12.11's `check` verified), value 0, call **`addDexFactory(address factory, uint8 kind)`** (selector `0x21a8c1cc`) with `factory` = **`0x7F83235643181E440433400a027618Cd50879751`** and `kind` = **`2`** (`VenueKind.CL_TICKSPACING`, `contracts-portal9/src/types/ArgusV6Types.sol:47`; the config's `kindId` 2, `line.dexFactories`). **Add-only, never removable** (the kind can be corrected once, `correctDexFactoryKind`): every signer runs §6's "12.11a checklist" before signing. After a §6.3 drop the nonce is the manifest's shifted `unpause.nonceAfter` | **13** (`unpause.nonceAfter`) | **14** | `cast call <lc> "dexFactories(address)(bool,uint8)" 0x7F83235643181E440433400a027618Cd50879751 --rpc-url arc` prints `true` and `2`; the receipt holds exactly one `DexFactoryAdded(0x7F83…, 2)` from `<lc>`; `launchesPaused()` still `false`; then the keeper's `p9.yaml` entry (§6) |
+| 12.12 | trader | **Sell-back by hand** (v1 ruling, M 2026-10-06): sell every canary token, return every balance to the wallet that funded 12.1 (§6.1). **v2.30 (M, 2026-10-12, final):** the Safe's EURC canary dev-lock tokens are **not** part of this step: **the Safe holds them** (§6.1, last part) | — | ~~15~~ ~~14~~ ~~13~~ **14** (after 12.11a, run A20) | the trader holds 0 of each canary token, quote and basket |
+| 12.13 | Potato | **Post-deploy live acceptance** by hand (§6.2): the trade panel's sell path once | — | ~~15~~ ~~14~~ ~~13~~ **14** (after 12.11a, run A20) | §6.2's pass column |
 
-Exact commands for every row: §5.3 of the report (steps 1–12.11). Before every command that builds (every
+Exact commands for every row: §5.3 of the report (steps 1–12.11, and 12.11a since run A20). Before every command that builds (every
 `tools/portal9-deploy` subcommand, every `forge script`, the checker), assert
 `git diff --quiet "$AUDIT" -- ':/contracts-portal9/foundry.toml'` exits 0 (§5.3, IA-R3c). The `:/` roots the pathspec at
 the repository top, so it holds from any directory (PH-2: the old `-- foundry.toml` named no file from the repo root
@@ -687,6 +695,59 @@ arguments are not measured; `prewire` and `check` re-derive the predictions and 
      ~~13~~ **12** (the manifest's `unpause.safeTxNonce`; run A17).
   4. `cast call <lc> "launchesPaused()(bool)"` prints `false`; `nonce()` is ~~15~~ ~~14~~ **13** (`unpause.nonceAfter`).
 - A failing checker or a scan difference means **no unpause**.
+- **Step 12.11a, right after the unpause: `0x7F83` into LineControl's DEX factories (run A20; M's decision 2026-10-28,
+  register DR-C-112; AF-326).** One Safe transaction, by hand in the Safe UI, at Safe tx nonce **13** (the manifest's
+  `unpause.nonceAfter`); nothing else between 12.11 and it. `nonce()` is **14** after it, and stays 14 through 12.12
+  and 12.13. **What it does:** `LineControl.addDexFactory(factory, kind)` (`contracts-portal9/src/ArgusV6LineControl.sol:78-83`;
+  `onlySafe`, `src/base/ArgusV6SafeOwned.sol:21-24`) stores `(approved: true, kind)` and emits
+  `DexFactoryAdded(address indexed factory, VenueKind kind)` (`src/interfaces/IArgusV6LineControl.sol:35-36`); it
+  reverts `ZeroAddress` on the zero address and `DexFactoryAlreadyAdded` on a listed factory. **There is no removal**
+  (R-LC-3, add-only); the Safe can correct a listed factory's kind **once** (`correctDexFactoryKind`, `:86-96`). Its one
+  reader is `Token.markPool` (R-TOK-5), so the listing lets anyone exclude a launch token's pools on `0x7F83` from
+  dividends. **12.11a checklist (every signer, before signing; record each in the deploy session log):**
+  1. **Target:** the Safe UI's "To" equals `jq -r .line.LineControl docs/portal9/deploy/portal9-predicted-addresses.json`,
+     the LineControl 12.11's `check` verified; value **0**; operation **CALL** (not DELEGATECALL).
+  2. **Selector:** the data starts `0x21a8c1cc` = `addDexFactory(address,uint8)` (`cast sig "addDexFactory(address,uint8)"`).
+  3. **Both arguments, decoded in the Safe UI against this runbook:** `factory` =
+     `0x7F83235643181E440433400a027618Cd50879751`, `kind` = **`2`** (`CL_TICKSPACING`: `V2` 0, `V3_FEE` 1,
+     `CL_TICKSPACING` 2, `ALGEBRA` 3, `src/types/ArgusV6Types.sol:44-49`; never 1, which would make every `markPool`
+     through it revert). The whole data is exactly
+     `0x21a8c1cc0000000000000000000000007f83235643181e440433400a027618cd508797510000000000000000000000000000000000000000000000000000000000000002`
+     (`cast calldata "addDexFactory(address,uint8)" 0x7F83235643181E440433400a027618Cd50879751 2`).
+  4. **The factory's code hash** against `KNOWN_VENUES`' pin (`tools/deploy-config/arc_constants.py`, key `AERO_CL`,
+     `factoryCodeHash`): `cast codehash 0x7F83235643181E440433400a027618Cd50879751 --rpc-url arc` prints
+     `0xa1e59904fa067e5c6dd0fb484a46a61a49eb583dac80777bb51c9544d551af77`; or §6.7 step 1's
+     `python3 tools/deploy-config/venues.py evidence --factory 0x7F83235643181E440433400a027618Cd50879751 --rpc-url arc`
+     prints `evidence: MATCHES every pin`. **Stop** on a difference: M decides.
+  5. **It is Aero's:** `clFactory` in dromos-labs/metadex-slipstream-public `deployment-addresses/cl-arc.json` (commit
+     `cf1ae46f81`; run A18), and §6.7 step 1's reads (`isTargetFactoryApproved` true in Aero's FactoryRegistry
+     `0xCe44907DC45D3BFa3f5f6035B0e6E8B22D780A42`; `owner()` Aero's 3-of-7 Safe `0x42255e3C2d0b71a0b006243148fdF1a71d054cE0`).
+  6. **State before:** `launchesPaused()` `false` (12.11 executed); the Safe's `nonce()` 13 (`unpause.nonceAfter`);
+     `cast call <lc> "dexFactories(address)(bool,uint8)" 0x7F83235643181E440433400a027618Cd50879751 --rpc-url arc`
+     prints `false` and `0` (not yet listed; bundle 1 lists only `line.dexFactories`' three).
+  **After:** the row's check (`true`, `2`; one `DexFactoryAdded`). Record the date, the nonce and the transaction hash
+  here and in the deploy session log. **The event scan from here on reports `0x7F83` as `EXTRA dexFactories`** (it
+  compares with the deploy-time `line.dexFactories`; AF-333): expected, not a fault, as AF-295's venue drift; 12.11's
+  scans ran before it.
+  **Why the minutes before it do not matter (run A20's reads; AF-331).** `markPool(a)`
+  (`src/ArgusV6Token.sol:262-297`) is permissionless and idempotent and has no time bound: it reads the factory's listing
+  at the call (`dexFactories(factory)`, `:276-277`) and confirms the pool by the factory's own `getPool(t0, t1, int24
+  tickSpacing)` (`:288-289`), so **a launch token's pool created on `0x7F83` before this transaction can be marked once
+  it executes.** Such a pool can exist from the first canary launch (12.3), not only from the unpause. Until it is marked
+  it is an eligible holder (V-A-05): it accrues dividends; at the mark they move to `poolForfeitRaw` (`:304-315`) and
+  reach the router through `Escrow.pushTreasury`. One leak: anyone may call `Escrow.claimDividendsFor(pool)`
+  (`src/ArgusV6Escrow.sol:477-480`, "pays the holder, never the caller") before the mark, which pays the pool's accrued
+  dividends into the pool itself, where a CL pool cannot return them (AF-334; true of every unmarked pool on any factory).
+  **The keeper, after it** (keeper `ec677d77`, read only; the keeper's own change, Potato's input): the keeper marks pools
+  only on the factories in its `p9.yaml` `params.dexFactories` (`keeper/src/modules/p9/factories.ts`; omitted, the
+  watcher is off), and only once `LineControl.dexFactories` lists the factory with the configured kind (`:80-85`: a
+  configured factory not yet listed is reported "configured factory is not approved for cl" at every scan and scanned no
+  further). So add, **after** this transaction executes:
+  `{ address: "0x7F83235643181E440433400a027618Cd50879751", kind: cl, fromBlock: "27050844" }` (the factory's creation
+  block, so pools made before the listing are found, `:107`), beside the deploy-time three
+  (`line.dexFactories`: `0xf0db…3918` `v3`, `0xb89D…1d03` `cl`, `0x89e5…9eba` `v2`, each from its own creation block),
+  applied as the keeper's HANDOFF says for a `p9.yaml` change. The keeper then plans `markPool` for each found pool of a
+  Portal 9 launch not yet excluded (`keeper/src/modules/p9/planner.ts:410-428`), when its module sends.
 
 ### 6.1 Trader sell-back (12.12): by hand in v1
 
@@ -800,7 +861,8 @@ step or proceeds destination is needed. Spec v2.30 §0.22 N1, C3; register DR-OP
 ### 6.2 Post-deploy live acceptance (by hand; step 12.13)
 
 A checklist of the by-hand checks on the live line that no script runs. Record each result (and every transaction
-hash) in the deploy session log.
+hash) in the deploy session log. The Safe's `nonce()` here is **14** (after 12.11a; run A20); neither check sends a
+Safe transaction.
 
 | # | Check | Who | Pass |
 |---|---|---|---|
@@ -1049,7 +1111,8 @@ Then, per remaining batch, §3.1 steps 3–4 at its **new** nonce (`verify --non
 `dropped` canaries are refused by `verify`, so the dropped batch cannot be signed by mistake), and the 12.3–12.11 steps
 continue with the manifest's new numbers: 12.5's and 12.6's `--safe-nonce` is `fund.nonceAfter`, 12.6 converges N/N
 with the new `counts.canaries`, 12.8 executes `claims.file` (the rebuilt one), 12.11's `check --safe-nonce` is
-`claims.nonceAfter` and its scan reads the manifest (no `Launched` expected on the dropped quote). **The signed
+`claims.nonceAfter` and its scan reads the manifest (no `Launched` expected on the dropped quote); **12.11a (run A20)
+is signed at the new `unpause.nonceAfter`**. **The signed
 canary-fund batch is executed as it is** (re-anchored at its new nonce): it still carries the dropped quote's buys,
 which the trader returns at 12.12 with the rest (§6.1; a quote that cannot price cannot be bought, so the trader holds
 it unspent). **Before 12.7, give the keeper's operator the shifted manifest**: ~~with a dropped canary the keeper's
@@ -1522,8 +1585,9 @@ revisit conditions above hold and M decides (AF-323, AF-324; run A20, DR-C-111).
 **Not this procedure: LineControl's DEX factories (run A19, AF-326).** A price venue (`QuoteRegistry.priceVenues`) is not a
 `LineControl.dexFactories` entry (R-LC-3, the add-only list `markPool` reads to exclude a launch token's DEX pools from
 dividends, R-TOK-5). Approving `0x7F83` here does not let `markPool` mark a launch token's pool on it; that needs
-`LineControl.addDexFactory(0x7F83…, CL_TICKSPACING)`, for which no batch tool exists yet (AF-326: M's decision, an
-audited change).
+`LineControl.addDexFactory(0x7F83…, CL_TICKSPACING)`, ~~for which no batch tool exists yet (AF-326: M's decision, an
+audited change)~~ **step 12.11a since run A20 (M, 2026-10-28, DR-C-112): one Safe transaction by hand right after the
+unpause, `kind` 2, with its checklist (§6)**, so it is done before this procedure runs.
 
 **Withdrawing a venue** (`setPriceVenue(factory, kind, false)`; any known venue): `venues.py bundle --factory <F>
 --withdraw --rpc-url arc --out …` first reads, on chain, every config quote the registry admits and its live

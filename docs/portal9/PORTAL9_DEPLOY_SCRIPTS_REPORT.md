@@ -222,6 +222,11 @@ R17c (v2.21) it runs the canary as Safe transactions in the §5.3 order below (`
 > (`nonce()` 13 after), as the rehearsal's manifest gives them (runbook §9 (A17)). The step bodies below carry these
 > values; the eight-canary values stay struck through.
 >
+> **Run A20 (2026-10-28, M's decision of 2026-10-28; `audit/P9_AUDIT_FINAL_CHANGES.md` §4.23, register DR-C-112):**
+> one Safe transaction after the unpause, **step 11a** below: `LineControl.addDexFactory(0x7F83235643181E440433400a027618Cd50879751, 2)`
+> by hand in the Safe UI at Safe tx nonce **13** (`unpause.nonceAfter`), so the Safe's `nonce()` is **14** at the end.
+> Nothing before the unpause changes.
+>
 > **AF-12 (P9 audit final changes, run A, 2026-10-16; `R2 J4`, ruled "fix all"): rewritten in place against the
 > current line and nonce plan.** Nine canaries (seven quotes, two baskets; Tooling D1 I2) at Safe tx nonces 3–11
 > (`nonce()` 4–12 after each), the canary-fund at 12, the claims at 13, the unpause at 14 (`nonce()` 15); the EURC
@@ -356,6 +361,7 @@ replaces IA-R3b's "`forge clean` before every build", which cost about 2 hours o
     the manifest's `canaries[].safeTxNonce` (Safe tx nonces 3–9; `nonce()` 10 after them), step 12.4's fund at
     `fund.safeTxNonce` 10 (**`fund.nonceAfter` 11 at steps 12.5–12.7**), step 12.8's claims at `claims.safeTxNonce` 11
     (**`claims.nonceAfter` 12 at step 12.11**), the unpause at `unpause.safeTxNonce` 12 (`unpause.nonceAfter`, `nonce()` 13);
+    **run A20:** then step 11a's `addDexFactory` at `unpause.nonceAfter` 13 (`nonce()` **14** at the end);
     a skipped or dropped canary shifts every later nonce down by one. AF-93: from `--safe-nonce 2` on,
     the checker refuses zero baskets. Add one for every rejection the Safe executes (§5.4 burns a nonce this way), and record
     each in the session log. A Safe transaction that reverts as a whole uses no nonce. A mismatch is a stop: find the
@@ -462,6 +468,14 @@ replaces IA-R3b's "`forge clean` before every build", which cost about 2 hours o
         Any difference means no unpause, as for the checker. No Safe transaction may run between the scan and the
         unpause (the scan does not see blocks after `--to-block`). Commit both reports on deploy day. Step 12.9's CTO and
         recovery dry-runs stay `eth_call` only; they add no log.
+    11a. **Run A20 (M, 2026-10-28; register DR-C-112): Aero's full-launch CL factory into LineControl's DEX factories,
+        right after the unpause.** One Safe transaction made by hand in the Safe UI (contract interaction, as step 9),
+        at Safe tx nonce `unpause.nonceAfter` (13 with seven canaries): to `<lc>` (`.line.LineControl` of the predicted
+        file), value 0, `addDexFactory(address,uint8)` (selector `0x21a8c1cc`) with
+        `0x7F83235643181E440433400a027618Cd50879751` and `2` (`CL_TICKSPACING`). Add-only: the signers run the runbook's
+        "12.11a checklist" (§6) first. Then
+        `cast call <lc> "dexFactories(address)(bool,uint8)" 0x7F83235643181E440433400a027618Cd50879751 --rpc-url arc`
+        prints `true` and `2`; the Safe's `nonce()` is 14.
 
 ### 5.4 After launch: the Safe approves a payout change (IA2-001, v2.24 §0.16; IA-V-A V-A-09)
 
