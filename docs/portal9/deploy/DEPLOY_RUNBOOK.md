@@ -1491,6 +1491,12 @@ them and nothing names their `0x7F83` pools: their step is §6.4, opened by M af
    not gate this batch; it gates each route change that follows**, pool by pool. At A18's head every `0x7F83` pool was
    under 7 days old (so (a) and (b) fail until it is), and EURC's and GBPA's pools fail (c) as well (§6.4's table).
 
+**Not this procedure: LineControl's DEX factories (run A19, AF-326).** A price venue (`QuoteRegistry.priceVenues`) is not a
+`LineControl.dexFactories` entry (R-LC-3, the add-only list `markPool` reads to exclude a launch token's DEX pools from
+dividends, R-TOK-5). Approving `0x7F83` here does not let `markPool` mark a launch token's pool on it; that needs
+`LineControl.addDexFactory(0x7F83…, CL_TICKSPACING)`, for which no batch tool exists yet (AF-326: M's decision, an
+audited change).
+
 **Withdrawing a venue** (`setPriceVenue(factory, kind, false)`; any known venue): `venues.py bundle --factory <F>
 --withdraw --rpc-url arc --out …` first reads, on chain, every config quote the registry admits and its live
 `pricePools` (a TWAP pool's venue is its `factory()`, a current-price-only pool's the PoolManager it names), and
