@@ -179,13 +179,25 @@ export interface AutoGuardState { choice: AutoGuardChoice | null; reason: string
  */
 export const guardClass = (c: Pick<RouteCandidate, 'kind' | 'priceSource'>) => c.kind === 'v4' ? 2 : c.priceSource === 'twap' ? 0 : 1;
 export const GUARD_SWITCH_FACTOR = 2n;
+/**
+ * Run B15 item 3(a) (B14 found #1, contracts AF-273): the hysteresis band on the dollar bar. A candidate is CHOSEN only
+ * at or above `autoMinUsd`; the current choice is KEPT while it holds at least GUARD_KEEP_NUM/GUARD_KEEP_DEN (3/4) of
+ * the bar ($22,500 at the default $30,000). So a pool that has been chosen is dropped only after losing a quarter of the
+ * bar, and once dropped is chosen again only back at the bar: the two crossings are 25 % of the bar apart, and a pool
+ * moving within that band (ARGUS's v4 pool at about $35,500 against the $30,000 bar, AF-264) never flaps. A same-class
+ * switch still needs GUARD_SWITCH_FACTOR (2×), so two pools cannot flap between them either.
+ */
+export const GUARD_KEEP_NUM = 3n, GUARD_KEEP_DEN = 4n;
+/** The keep floor (1e18 dollars) for a bar of `minUsd` (1e18 dollars). */
+export const guardKeepUsd = (minUsd: bigint) => minUsd * GUARD_KEEP_NUM / GUARD_KEEP_DEN;
 
 export type GuardDecision =
     | { change: 'chosen' | 'switched' | 'kept'; candidate: RouteCandidate; why: string; v4Only: boolean; eligible: number }
     | { change: 'none' | 'dropped'; candidate: null; why: string; v4Only: false; eligible: number };
 
 /**
- * Run B14 item 1, the selection rule (pure). Eligible: at least `minUsd` (1e18 dollars). Choosable: eligible and in
+ * Run B14 item 1, the selection rule (pure). Eligible: at least `minUsd` (1e18 dollars); run B15 item 3(a): the
+ * current choice stays keepable down to `guardKeepUsd(minUsd)` (3/4 of the bar), so it cannot flap at the bar. Choosable: eligible and in
  * price agreement with the route's primary within `agreementBps` (a candidate already disagreeing is never chosen:
  * it would page at once). Order: the best class first (`guardClass`), the deepest within the class. Hysteresis: the
  * current choice is kept while it stays eligible (agreement is a condition for choosing, not for keeping: a venue
@@ -199,7 +211,7 @@ export function chooseGuardVenue(current: Pick<AutoGuardChoice, 'id'> | null, ca
     const eligible = candidates.filter(c => c.usd >= minUsd);
     const choosable = eligible.filter(c => c.deviationBps <= agreementBps)
         .sort((x, y) => guardClass(x) - guardClass(y) || (y.usd > x.usd ? 1 : y.usd < x.usd ? -1 : 0) || (x.id < y.id ? -1 : 1));
-    const best = choosable[0], kept = current ? eligible.find(c => c.id === current.id) : undefined;
+    const keepMin = guardKeepUsd(minUsd), best = choosable[0], kept = current ? candidates.find(c => c.id === current.id && c.usd >= keepMin) : undefined;
     const describe = (c: RouteCandidate) => `${c.kind} pool ${c.pool ?? c.poolId} (${c.measure === 'tvl' ? 'TVL' : 'in-range notional over ±2 %'} $${(c.usd / 10n ** 18n).toString()}, ${c.priceSource === 'twap' ? 'oracle over the route window' : 'spot'}, ${c.deviationBps.toString()} bps from the route)`;
     const classWord = (c: RouteCandidate) => guardClass(c) === 0 ? 'a v3/CL pool with a usable oracle' : guardClass(c) === 1 ? 'a v3/CL pool priced at spot (no usable oracle yet)' : 'a v4 pool: no v3/CL pool qualified';
     const summary = `${candidates.length} candidate${candidates.length === 1 ? '' : 's'}, ${eligible.length} above $${(minUsd / 10n ** 18n).toString()}`;
@@ -207,7 +219,8 @@ export function chooseGuardVenue(current: Pick<AutoGuardChoice, 'id'> | null, ca
         const better = best && (guardClass(best) < guardClass(kept) || (guardClass(best) === guardClass(kept) && best.id !== kept.id && best.usd >= kept.usd * GUARD_SWITCH_FACTOR)) ? best : undefined;
         if (better) return { change: 'switched', candidate: better, v4Only: guardClass(better) === 2,
             why: `${guardClass(better) < guardClass(kept) ? 'a better class qualified' : `at least ${GUARD_SWITCH_FACTOR}× as deep as the current choice`}: ${classWord(better)}, ${describe(better)}; replaced ${describe(kept)} (${summary})`, eligible: eligible.length };
-        return { change: 'kept', candidate: kept, v4Only: guardClass(kept) === 2, why: `kept while eligible: ${describe(kept)} (${summary})`, eligible: eligible.length };
+        const inBand = kept.usd < minUsd ? `; under the $${(minUsd / 10n ** 18n).toString()} bar but above the keep floor $${(keepMin / 10n ** 18n).toString()} (3/4 of the bar: no flapping at the bar)` : '';
+        return { change: 'kept', candidate: kept, v4Only: guardClass(kept) === 2, why: `kept while eligible: ${describe(kept)}${inBand} (${summary})`, eligible: eligible.length };
     }
     if (best) return { change: current ? 'switched' : 'chosen', candidate: best, v4Only: guardClass(best) === 2,
         why: `${current ? 'the current choice stopped qualifying; ' : ''}the deepest choosable candidate, ${classWord(best)}: ${describe(best)} (${summary})`, eligible: eligible.length };

@@ -1,7 +1,7 @@
 /**
  * Run B15 (2026-10-27): the three keeper items contracts run A18 handed over after Aero's full launch on Arc (contracts
  * AF-290): Aero's new CL factory in the monitor (item 1), a drained primary pool (item 2, AF-253), the guard after A18
- * (item 3, AF-264); each item's tests come with its commit. Synthetic fixtures only: no RPC, no network.
+ * (item 3, AF-264). Synthetic fixtures only: no RPC, no network.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -22,7 +22,7 @@ import { createP9MonitorRuntime } from '../src/modules/p9/monitor-runtime.ts';
 import { QUOTES_STREAM } from '../src/modules/p9/monitor-route.ts';
 import type { RouteCandidate } from '../src/modules/p9/monitor-route.ts';
 import { sqrtAtTick } from '../src/modules/p9/monitor-math.ts';
-import { TWAP_AUTO_MIN_USD, v4PoolId } from '../src/modules/p9/monitor-twap-guard.ts';
+import { GUARD_KEEP_DEN, GUARD_KEEP_NUM, TWAP_AUTO_MIN_USD, chooseGuardVenue, guardKeepUsd, v4PoolId } from '../src/modules/p9/monitor-twap-guard.ts';
 import { event } from '../src/modules/p9/abi.ts';
 
 const a = (n: number) => ('0x' + n.toString(16).padStart(40, '0')) as Address;
@@ -346,4 +346,88 @@ test('B15 item 2: a basket\'s failed refresh names its constituents; nothing els
     assert.ok(!/'bondPriceUsd'/.test(src), 'the keeper never calls bondPriceUsd');
     assert.ok(!/p9Action\('refreshBond'/.test(src), 'the hook\'s refreshBond is never planned');
     r.s.close();
+});
+
+// ---------------------------------------------------------------- item 3: the guard after A18 (AF-264)
+
+/** A18's candidates (AF-264, from A16b's measurements at 28,070,266 under the committed routes): ids are A18's pools. */
+const EURC_V4 = '0xeb0fd02fb8044d5514fb6e165ee134fd547eff0378bb33b76f4b81d8b03bd1ae' as Hex, ARGUS_V4 = '0xebde8959fac1a0a1f837189e7f00f40566f4c1fc6efa3b3c987222222fd31455' as Hex;
+const EURC_LITE = '0xbe080ac37ad1305dfcc9521f5e6f68cfdc41b7fa' as Address, EURC_NEW = '0x6f57b4c22155cef09f17184c954f227ff0493742' as Address;
+const CIRBTC_NEW = '0x86a68d86465bcf19779454e1b4d31368740503c7' as Address, WETH_NEW = '0xad5eea00214715cce97cdc4d0d13e9ee2b57eace' as Address, GBPA_NEW = '0xf343cabe8bf938a7e413824caea37bfd7afa9708' as Address;
+const GBPA = a(0x48);
+
+test('B15 item 3: A18\'s figures under this keeper\'s rule: EURC and ARGUS get v4-only guard venues, XAUM none; once 0x7F83 is approved EURC\'s CL pool replaces its v4-only choice (a better class), cirBTC needs no guard, WETH and GBPA (admitted on their 0x7F83 pools) never take their own route pool', async () => {
+    const f = fixture({ twapGuard: { band: { warnBps: 200, criticalBps: 500 }, venues: {}, autoMinUsd: TWAP_AUTO_MIN_USD } });
+    for (const q of [EURC, ARGUS, XAUM]) f.routes[q] = [pool({ pool: a(0x700 + Number(BigInt(q) & 0xffn)) })];
+    f.routes[CIRBTC] = [pool({ pool: a(0x711) }), pool({ pool: a(0x712), poolId: ('0x' + '33'.repeat(32)) as Hex })];
+    // EURC: its old Aero Lite pool $29,330 (under the bar), v3 dust $19, the v4 pool 0xeb0f… $213,364 at 1 bp.
+    f.candidates[EURC] = [cand(EURC_LITE, 29_330, { kind: 'cl', venue: AERO_LITE }), cand(a(0x721), 19), v4cand(EURC_V4, 213_364, 1n)];
+    // ARGUS: the v4 pool 0xebde… $35,501 at 33 bps.
+    f.candidates[ARGUS] = [v4cand(ARGUS_V4, 35_501, 33n), cand(a(0x722), 1_200)];
+    // XAUM: nothing above $195.
+    f.candidates[XAUM] = [cand(a(0x723), 195), cand(a(0x724), 12, { kind: 'cl', venue: AERO_LITE })];
+    f.candidates[CIRBTC] = [cand(a(0x725), 900_000)];
+    // (The guard pass reads only XAUM and cirBTC here: a v4 choice is read through its key, and A18's real pool ids do not
+    // hash from these synthetic token addresses; the guard refuses such a choice by design, B14.)
+    for (const q of [EURC, ARGUS, XAUM, CIRBTC]) await f.monitor.prices(q, 100n, 1000);
+    for (const q of [XAUM, CIRBTC]) await f.monitor.twapGuard(q, 100n, 1000);
+    const g = (q: Address) => f.monitor.autoGuard(q)!;
+    assert.deepEqual([g(EURC).choice!.poolId, g(EURC).choice!.usd, g(EURC).choice!.v4Only, g(EURC).choice!.deviationBps], [EURC_V4, '213364', true, '1']);
+    assert.deepEqual([g(ARGUS).choice!.poolId, g(ARGUS).choice!.usd, g(ARGUS).choice!.v4Only, g(ARGUS).choice!.deviationBps], [ARGUS_V4, '35501', true, '33']);
+    assert.equal(g(XAUM).choice, null);
+    assert.equal(f.payload(`p9:twap-guard-missing:${XAUM}`).reason, 'no candidate above $30000 (2 candidates seen)');
+    assert.match(g(CIRBTC).reason, /^the route has 2 price pools/, 'cirBTC is cross-checked on chain: no guard');
+    // After §6.7: EURC's 0x7F83 pool ($426k, cardinality 900: its oracle serves the route's window) is a CL candidate.
+    f.candidates[EURC] = [...f.candidates[EURC]!, cand(EURC_NEW, 426_000, { kind: 'cl', venue: AERO_CL, reader: AERO_READER, tier: 1 })];
+    f.candidates[CIRBTC] = [...f.candidates[CIRBTC]!, cand(CIRBTC_NEW, 481_000, { kind: 'cl', venue: AERO_CL, reader: AERO_READER, tier: 50 })];
+    for (const q of [EURC, ARGUS, XAUM, CIRBTC]) await f.monitor.prices(q, 700n, 2000);
+    assert.deepEqual([g(EURC).choice!.pool, g(EURC).choice!.v4Only, f.payload(`${TWAP_GUARD_VENUE_ALERT}:${EURC}`).change], [EURC_NEW, false, 'switched']);
+    assert.match(String(f.payload(`${TWAP_GUARD_VENUE_ALERT}:${EURC}`).why), /^a better class qualified: a v3\/CL pool with a usable oracle/);
+    assert.deepEqual([g(ARGUS).choice!.poolId, g(XAUM).choice], [ARGUS_V4, null], 'no 0x7F83 pool for ARGUS or XAUM (A16b): unchanged');
+    assert.equal(g(CIRBTC).choice, null);
+    // Runbook §6.5 step 1: EURC's route becomes [v3 primary, 0x6f57…]: a two-pool route, the guard drops EURC.
+    f.routes[EURC] = [f.routes[EURC]![0]!, pool({ pool: EURC_NEW, poolId: ('0x' + '44'.repeat(32)) as Hex })];
+    await f.monitor.twapGuard(EURC, 701n, 2001);
+    assert.deepEqual([g(EURC).choice, f.payload(`${TWAP_GUARD_VENUE_ALERT}:${EURC}`).change], [null, 'dropped']);
+    // §6.4 steps 3-4: WETH and GBPA admitted on their 0x7F83 pools alone. A route pool is never its own guard candidate
+    // (the adapter leaves registered pools out); with no other pool above the bar each stays missing.
+    f.routes[WETH] = [pool({ pool: WETH_NEW })]; f.routes[GBPA] = [pool({ pool: GBPA_NEW })];
+    f.candidates[WETH] = [cand('0x6f302decb49fb30b2d2c609bdd16e04e7dd096fc' as Address, 12_000, { kind: 'cl', venue: AERO_LITE })]; f.candidates[GBPA] = [cand('0x5e93' + '0'.repeat(36) as Address, 17, { kind: 'cl', venue: AERO_LITE })];
+    for (const q of [WETH, GBPA]) { await f.monitor.prices(q, 700n, 2000); await f.monitor.twapGuard(q, 700n, 2000); }
+    assert.deepEqual([g(WETH).choice, g(GBPA).choice], [null, null]);
+    f.store.close();
+});
+
+test('B15 item 3(a): the keep floor (3/4 of autoMinUsd): ARGUS\'s $35.5k v4 choice is kept through swings below the $30,000 bar and dropped only under $22,500; once dropped it is chosen again only back at the bar; a pool moving inside the band never flaps (one event, no missing toggle)', async () => {
+    assert.deepEqual([GUARD_KEEP_NUM, GUARD_KEEP_DEN, guardKeepUsd(usd(30_000))], [3n, 4n, usd(22_500)]);
+    const bar = usd(30_000), current = { id: ARGUS_KEYED };
+    // The pure rule at the edges.
+    assert.equal(chooseGuardVenue(null, [v4cand(ARGUS_KEYED, 29_999, 33n, false)], bar, 200n).change, 'none', 'not chosen under the bar');
+    assert.equal(chooseGuardVenue(null, [v4cand(ARGUS_KEYED, 30_000, 33n, false)], bar, 200n).change, 'chosen', 'chosen at the bar');
+    const inBand = chooseGuardVenue(current, [v4cand(ARGUS_KEYED, 22_500, 33n, false)], bar, 200n);
+    assert.deepEqual([inBand.change, inBand.candidate?.id, inBand.eligible], ['kept', ARGUS_KEYED, 0]);
+    assert.match(inBand.why, /under the \$30000 bar but above the keep floor \$22500 \(3\/4 of the bar: no flapping at the bar\)/);
+    assert.equal(chooseGuardVenue(current, [v4cand(ARGUS_KEYED, 22_499, 33n, false)], bar, 200n).change, 'dropped', 'dropped under the keep floor');
+    // A kept choice in the band is still replaced by a better class (a CL pool at the bar), as B14.
+    assert.equal(chooseGuardVenue(current, [v4cand(ARGUS_KEYED, 25_000, 33n, false), cand(a(0x730), 30_000)], bar, 200n).change, 'switched');
+    // Through route checks: $35,501, then a swing between $23k and $36k: one choice, no drop, the missing alert never fires.
+    const f = fixture({ twapGuard: { band: { warnBps: 200, criticalBps: 500 }, venues: {}, autoMinUsd: TWAP_AUTO_MIN_USD } });
+    f.routes[ARGUS] = [pool()];
+    const depths = [35_501, 29_000, 33_000, 23_000, 31_000, 22_600, 36_000];
+    for (const [i, d] of depths.entries()) {
+        f.candidates[ARGUS] = [v4cand(ARGUS_KEYED, d, 33n, false)];
+        await f.monitor.prices(ARGUS, BigInt(100 + 600 * i), 1000 + i); await f.monitor.twapGuard(ARGUS, BigInt(100 + 600 * i), 1000 + i);
+        assert.equal(f.monitor.autoGuard(ARGUS)!.choice?.poolId, ARGUS_KEYED, `kept at $${d}`);
+    }
+    assert.equal(f.alert(`${TWAP_GUARD_VENUE_ALERT}:${ARGUS}`)!.count, 1, 'one event: chosen');
+    assert.equal(f.alert(`p9:twap-guard-missing:${ARGUS}`), undefined, 'never unguarded');
+    // Under the keep floor: dropped (one event); back at $29,000 not chosen again; at $30,000 chosen (one event).
+    for (const [i, d] of [22_000, 29_000, 30_000].entries()) {
+        f.candidates[ARGUS] = [v4cand(ARGUS_KEYED, d, 33n, false)];
+        await f.monitor.prices(ARGUS, BigInt(6000 + 600 * i), 2000 + i); await f.monitor.twapGuard(ARGUS, BigInt(6000 + 600 * i), 2000 + i);
+    }
+    assert.equal(f.monitor.autoGuard(ARGUS)!.choice?.poolId, ARGUS_KEYED);
+    assert.equal(f.alert(`${TWAP_GUARD_VENUE_ALERT}:${ARGUS}`)!.count, 3, 'chosen, dropped, chosen');
+    assert.equal(f.alert(`p9:twap-guard-missing:${ARGUS}`)?.state, 'resolved', 'missing held only between the drop and the re-choice');
+    f.store.close();
 });
