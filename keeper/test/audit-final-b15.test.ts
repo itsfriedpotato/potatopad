@@ -8,25 +8,28 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { toHex, zeroAddress } from 'viem';
+import { encodeAbiParameters, encodeEventTopics, toHex, zeroAddress } from 'viem';
 import type { Address, Hex } from 'viem';
 import { Store } from '../src/core/store/index.ts';
 import { P9Store } from '../src/modules/p9/persistence.ts';
 import { P9Reader } from '../src/modules/p9/read.ts';
-import { P9Planner } from '../src/modules/p9/planner.ts';
+import type { Launch } from '../src/modules/p9/read.ts';
+import { BOND_REFRESH_FAILED_ALERT, P9Planner } from '../src/modules/p9/planner.ts';
 import { P9Module } from '../src/modules/p9/module.ts';
-import { DEEPER_POOL_UNAPPROVED_ALERT, TWAP_GUARD_VENUE_ALERT } from '../src/modules/p9/monitor.ts';
-import type { PricePool } from '../src/modules/p9/monitor.ts';
+import { BOND_PRIMARY_REASON, DEEPER_POOL_UNAPPROVED_ALERT, P9Monitor, TWAP_GUARD_VENUE_ALERT, poolIdentity } from '../src/modules/p9/monitor.ts';
+import type { MonitorPolicy, PricePool } from '../src/modules/p9/monitor.ts';
 import { createP9MonitorRuntime } from '../src/modules/p9/monitor-runtime.ts';
 import { QUOTES_STREAM } from '../src/modules/p9/monitor-route.ts';
 import type { RouteCandidate } from '../src/modules/p9/monitor-route.ts';
 import { sqrtAtTick } from '../src/modules/p9/monitor-math.ts';
+import { TWAP_AUTO_MIN_USD, v4PoolId } from '../src/modules/p9/monitor-twap-guard.ts';
+import { event } from '../src/modules/p9/abi.ts';
 
 const a = (n: number) => ('0x' + n.toString(16).padStart(40, '0')) as Address;
 const H = ('0x' + '11'.repeat(32)) as Hex, E18 = 10n ** 18n;
 const usd = (whole: number) => BigInt(whole) * E18, raw6 = (whole: number) => BigInt(whole) * 1_000_000n;
 /** Synthetic quotes and USDC (above USDC's address, so USDC is every pool's token0). */
-const USDC = a(0x36), XAUM = a(0x42);
+const USDC = a(0x36), EURC = a(0x41), XAUM = a(0x42), ARGUS = a(0x43), CIRBTC = a(0x44), WETH = a(0x45), BASKET = a(0x46);
 /** The production venues of deploy/p9-monitor.json.example, lower case (no request is made to them). */
 const V3_FACTORY = '0xf0db7b58379503491d857db50ac9ece64c653918' as Address, AERO_LITE = '0xb89df768af2cfe637ceb352c587fe8edaf491d03' as Address;
 const AERO_CL = '0x7f83235643181e440433400a027618cd50879751' as Address;
@@ -112,6 +115,7 @@ test('B15 item 1: Aero\'s full-launch CL factory is a second `cl` priceFactories
     const examples = readFileSync(join(root, 'deploy', 'EXAMPLES.md'), 'utf8'), handoff = readFileSync(join(root, 'HANDOFF.md'), 'utf8');
     assert.match(examples, /Aero's full-launch CL factory \(`0x7F83…9751`, tick spacings 1\/10\/50\/100\/150\/200\/250/);
     assert.match(handoff, /\| `p9:deeper-pool-unapproved:<quote>:<pool>` \| warn \|/);
+    assert.match(handoff, /\| `p9:bond-refresh-failed:<quote>` \| \*\*critical\*\* \|/);
     f.store.close();
 });
 
@@ -176,4 +180,170 @@ test('B15 item 1: an unapproved pool that fails verification is skipped and name
     f.readers[K_AERO] = V3_READER;
     await assert.rejects(m.prices(XAUM, 700n, 2000), /alternative pool pair\/factory mismatch/);
     f.store.close();
+});
+
+// ---------------------------------------------------------------- the monitor over a fake adapter (B14's shape)
+
+const pool = (over: Partial<PricePool> = {}): PricePool => ({ reader: V3_READER, currentPriceOnly: false, kind: K_V3, pool: a(0x61), poolId: H, quoteIsToken0: true, usdDecimals: 6, twapWindow: 10, minLiquidity: 100n, ...over });
+const cand = (id: Address | Hex, whole: number, over: Partial<RouteCandidate> = {}): RouteCandidate => ({ id: id.toLowerCase(), kind: 'v3', venue: V3_FACTORY, reader: V3_READER, quoteIsToken0: true, usdToken: USDC, tier: 500,
+    usd: usd(whole), measure: 'tvl', price: E18, priceSource: 'twap', deviationBps: 0n, pool: id.toLowerCase() as Address, ...over });
+const MANAGER = '0x8366a39cc670b4001a1121b8f6a443a643e40951' as Address, V4_READER = a(0x932);
+/** A hookless v4 candidate whose id is A18's pool id (AF-264), kind v4, in-range notional, spot-priced. */
+const v4cand = (poolId: Hex, whole: number, deviation: bigint, quoteIsToken0 = true): RouteCandidate => {
+    const { pool: _pool, ...base } = cand(poolId, whole);
+    return { ...base, kind: 'v4', venue: MANAGER, reader: V4_READER, quoteIsToken0, measure: 'depth', priceSource: 'spot', deviationBps: deviation, poolId, tickSpacing: 10 };
+};
+/** ARGUS/USDC fee 500 spacing 10 on the synthetic addresses (USDC is currency0): the id the guard rebuilds from the key, so it can read the pool. */
+const ARGUS_KEYED = v4PoolId({ currency0: USDC, currency1: ARGUS, fee: 500, tickSpacing: 10, hooks: zeroAddress });
+function fixture(over: Partial<MonitorPolicy> = {}) {
+    const store = Store.open(':memory:'), ps = new P9Store(store);
+    const reader = new P9Reader({ async request<T>() { return [] as T; } });
+    const addresses = { executor: a(10), router: a(11), creatorRegistry: a(12), desk: a(13), lineControl: a(14), quoteRegistry: QUOTE_REGISTRY };
+    const planner = new P9Planner(reader, ps, addresses, [a(99)], { floorRaw: { [XAUM]: 1n }, rateBlocks: 10n, bucketWindow: 1200n, creatorEpochPage: 2 }, { async simulate() { throw Error('monitor must not simulate/send'); } });
+    const module = new P9Module(planner);
+    module.header = async () => ({ hash: H, timestamp: toHex(300000n) });
+    const routes: Record<string, PricePool[]> = {}, candidates: Record<string, RouteCandidate[]> = {}, measured: Record<string, bigint> = {}, parts: Record<string, Address[]> = {};
+    let basketReadFails = false;
+    reader.call = async <T>(...[_c, _to, name, args]: Parameters<P9Reader['call']>) => {
+        const q = String(args?.[0] ?? '').toLowerCase();
+        if (name === 'basketParts') { if (basketReadFails) throw Error('basket read refused'); return [parts[q] ?? [], []] as T; }
+        return ({ pricePools: [routes[q] ?? [], (routes[q]?.length ?? 0) > 1 ? 25 : 0], priceUsd: [E18, 1n, true], isUsd: q === USDC, decimals: 6 } as Record<string, unknown>)[name] as T;
+    };
+    planner.external = async <T>(...[_to, _sig, name]: Parameters<P9Planner['external']>) => ({ decimals: 6, token0: XAUM, token1: USDC, slot0: [1n << 96n, 0], extsload: toHex(1n << 96n, { size: 32 }) } as Record<string, unknown>)[name] as T;
+    const policy: MonitorPolicy = { identityClaims: a(20), deploymentBlock: 10n, identityLargeRaw: { [XAUM]: 100n }, routerPendingRaw: { [XAUM]: 50n }, maxTxAgeMs: 1000, maxPassAgeMs: 2000, identityPollMs: 10000, identityHeadLookbackBlocks: 10n,
+        twapGuard: { venues: {}, autoMinUsd: TWAP_AUTO_MIN_USD },
+        liquidity: { async measure(p) { return measured[p.pool.toLowerCase()] ?? 1000n; }, async dollars() { return usd(5_000); }, async spot() { return E18; }, async alternatives(q) { return candidates[q.toLowerCase()] ?? []; } }, ...over };
+    const monitor = new P9Monitor(module, policy);
+    const admit = (quote: Address, kind = 0) => store.db.run('INSERT INTO p9_monitor_evidence(grp,key,block,subject,value) VALUES(?,?,?,?,?)', QUOTES_STREAM, quote, 11, quote, JSON.stringify({ quote, kind, isUsd: quote === USDC, decimals: 6, block: '11' }));
+    const alert = (key: string) => store.db.get<{ state: string; severity: string; payload: string; count: number }>('SELECT state,severity,payload,count FROM alerts WHERE key=?', key);
+    const payload = (key: string) => JSON.parse(alert(key)!.payload) as Record<string, unknown>;
+    return { store, reader, planner, module, policy, monitor, routes, candidates, measured, parts, admit, alert, payload, failBaskets: () => { basketReadFails = true; } };
+}
+
+test('B15 item 2 (AF-253): a two-pool quote whose PRIMARY is under its floor is critical while the other pool still prices it; the payload says why (the bond refresh) and names the basket that uses the quote; a drained second pool stays warn; a one-pool quote is critical as today', async () => {
+    const f = fixture();
+    const PRIMARY = a(0x601), SECOND = a(0x602), ONLY = a(0x603);
+    const p0 = pool({ pool: PRIMARY }), p1 = pool({ pool: SECOND, poolId: ('0x' + '22'.repeat(32)) as Hex });
+    f.routes[EURC] = [p0, p1]; f.routes[XAUM] = [pool({ pool: ONLY })];
+    f.admit(USDC); f.admit(EURC); f.admit(XAUM); f.admit(BASKET, 1); f.admit(a(0x47), 1);
+    f.parts[BASKET] = [USDC, EURC]; f.parts[a(0x47)] = [USDC, CIRBTC];
+    const key = (q: Address, p: PricePool) => `p9:price-liquidity:${q}:${poolIdentity(p)}`;
+    // EURC's primary (pricePools[0]) drained, its second pool at 17x: the quote prices, its bond does not.
+    f.measured[PRIMARY] = 44n; f.measured[SECOND] = 1_740n;
+    await f.monitor.prices(EURC, 100n, 1000);
+    assert.deepEqual([f.alert(key(EURC, p0))?.state, f.alert(key(EURC, p0))?.severity], ['firing', 'critical']);
+    let p = f.payload(key(EURC, p0));
+    assert.deepEqual([p.primary, p.otherPoolsAboveFloor, p.routePools, p.baskets, p.bondRefresh], [true, 1, 2, [BASKET], BOND_PRIMARY_REASON]);
+    assert.match(String(p.bondRefresh), /_refreshBond reads pricePools\[0\] only/);
+    assert.match(String(p.note), /PRIMARY pool \(pricePools\[0\]\).*another route pool still prices the quote, but its bond refresh fails.*runbook §6\.5, the primary-pool rule/);
+    assert.equal(f.alert(key(EURC, p1)), undefined);
+    // The primary recovers, the second pool drains: warn, as before (the bond reads the primary).
+    f.measured[PRIMARY] = 1_000n; f.measured[SECOND] = 50n;
+    await f.monitor.prices(EURC, 700n, 2000);
+    assert.equal(f.alert(key(EURC, p0))?.state, 'resolved');
+    assert.deepEqual([f.alert(key(EURC, p1))?.state, f.alert(key(EURC, p1))?.severity, f.payload(key(EURC, p1)).primary], ['firing', 'warn', false]);
+    assert.match(String(f.payload(key(EURC, p1)).note), /another route pool still prices the quote: open the runbook/);
+    // Both drained: both critical (nothing prices); the primary's payload still carries the bond reason.
+    f.measured[PRIMARY] = 10n;
+    await f.monitor.prices(EURC, 1300n, 3000);
+    assert.deepEqual([f.alert(key(EURC, p0))?.severity, f.alert(key(EURC, p1))?.severity], ['critical', 'critical']);
+    assert.match(String(f.payload(key(EURC, p0)).note), /every launch on it stops pricing/);
+    // A one-pool quote: critical as today; its only pool is its primary; no basket uses it.
+    f.measured[ONLY] = 99n;
+    await f.monitor.prices(XAUM, 100n, 1000);
+    p = f.payload(key(XAUM, f.routes[XAUM]![0]!));
+    assert.deepEqual([f.alert(key(XAUM, f.routes[XAUM]![0]!))?.severity, p.primary, p.baskets, p.otherPoolsAboveFloor], ['critical', true, [], 0]);
+    // The basket composition unreadable: the floor alert is raised regardless, the payload names why the baskets are unknown.
+    f.failBaskets();
+    f.measured[PRIMARY] = 10n; f.measured[SECOND] = 1_740n;
+    await f.monitor.prices(EURC, 1900n, 4000);
+    p = f.payload(key(EURC, p0));
+    assert.deepEqual([f.alert(key(EURC, p0))?.severity, p.baskets], ['critical', null]);
+    assert.match(String(p.basketsUnknown), /basket read refused/);
+    f.store.close();
+});
+
+// ---------------------------------------------------------------- item 2: the bond refresh's failure, through the plan and the receipt
+
+const W = a(99), QUOTE = a(6);
+const bondLaunch: Launch = { token: a(0x101), hook: a(0x201), escrow: a(0x301), locker: a(0x401), quote: QUOTE, poolId: H, positionId: 1n, tickStart: -1, tickBond: 1, tokenIsToken0: true };
+/** BondPriceUpdated(quote, price, updatedAt): the refresh's proving event. */
+function bondLog(quote: Address) {
+    const abi = event('QuoteRegistry', 'BondPriceUpdated'), args: Record<string, unknown> = { quote, price: E18, updatedAt: 100n };
+    return { address: QUOTE_REGISTRY, topics: encodeEventTopics({ abi: [abi], eventName: abi.name, args }) as string[], data: encodeAbiParameters(abi.inputs.filter(i => !i.indexed), abi.inputs.filter(i => !i.indexed).map(i => args[i.name!])) };
+}
+/** The duty on (near the bond, unbonded, a token quote); the simulator answers the refresh with or without BondPriceUpdated, and every other action unproved. */
+function bondRig() {
+    const s = Store.open(':memory:'), store = new P9Store(s);
+    const reader = new P9Reader({ async request<T>(method: string) { return (method === 'eth_call' ? '0x' + '00'.repeat(32) : '0x0') as T; } }, a(9));
+    let refreshWorks = false, refreshThrows = false;
+    reader.call = async <T>(...[contract, , name]: Parameters<P9Reader['call']>): Promise<T> => {
+        if (name === 'launchCount') return 1n as T;
+        if (contract === 'TakeoverDesk' && name === 'pendingOf') return [] as T;
+        if (name === 'legOwed') return [a(20), 10000, 10n] as T;
+        if (name === 'epochInfo') return [0, 10n, [a(20)], [10000]] as T;
+        if (name === 'pricePools') return [[pool({ pool: a(0x6f5) })], 0] as T;
+        return ({ creatorOfRecord: a(22), payeesOf: [a(20)], currentEpoch: 2n, isExcluded: false, pendingOf: 10n, isUsd: false, bonded: false, bondTickLive: [100, 7n], effectiveRefTick: 95, BOND_NEAR_TICKS: 10n,
+            launchState: [0n, 0, 0, 0], bucketState: [0, 0, 0, 0n], bucketLevelsNow: [0n, 0n, 0n, 0n], laneBudget: 0n, minCrankRaw: 1n,
+            owedTreasury: 0n, poolForfeitOwed: 0n, dividendSurplusOwed: 0n, poolManager: a(15), allocated: 0n, kind: 0, pending: 0n, routerFeesOwed: 0n } as Record<string, unknown>)[name] as T;
+    };
+    reader.discover = async (block, start = 0n) => ({ status: 'configured' as const, total: 1n, next: 1n, launches: start === 0n ? [bondLaunch] : [], block });
+    const planner = new P9Planner(reader, store, { executor: a(3), router: a(10), creatorRegistry: a(11), desk: a(12), lineControl: a(13), quoteRegistry: QUOTE_REGISTRY }, [W],
+        { floorRaw: { [QUOTE]: 1n }, rateBlocks: 10n, bucketWindow: 1200n, creatorEpochPage: 2, bondRefresh: { cadenceBlocks: 100n } },
+        { async simulate(action) {
+            if (action.kind !== 'refreshBondPrice') return { status: '0x1', blockNumber: '0xb', logs: [] };
+            if (refreshThrows) throw Error('rpc unavailable');
+            return { status: '0x1', blockNumber: '0xb', logs: refreshWorks ? [bondLog(QUOTE)] : [] };
+        } });
+    const m = new P9Module(planner);
+    m.header = async (b: bigint) => ({ hash: ('0x' + '1'.padStart(32, '0') + b.toString(16).padStart(32, '0')) as Hex, timestamp: '0x64' });
+    return { s, store, m, planner, set: (works: boolean, throws = false) => { refreshWorks = works; refreshThrows = throws; } };
+}
+
+test('B15 item 2 (AF-253): a bond refresh that simulates to (0,false) raises the critical p9:bond-refresh-failed:<quote> with the reason and the primary pool (it was a silent refusal); a simulation that throws changes nothing; a proved refresh resolves it; the included receipt does the same', async () => {
+    const r = bondRig();
+    await r.m.discover(100n);
+    const key = `${BOND_REFRESH_FAILED_ALERT}:${QUOTE}`;
+    const firing = () => r.s.db.get<{ state: string; severity: string; payload: string; count: number }>('SELECT state,severity,payload,count FROM alerts WHERE key=?', key);
+    r.set(false);
+    let plan = await r.m.plan(bondLaunch, W, 100n);
+    const refused = plan.refused.find(x => x.target === `registry:refreshBondPrice:${QUOTE}`);
+    assert.equal(refused?.reason, 'simulation did not prove completion', 'still refused (nothing is sent)');
+    assert.deepEqual([firing()?.state, firing()?.severity], ['firing', 'critical'], 'and now alerted');
+    const p = JSON.parse(firing()!.payload) as Record<string, unknown>;
+    assert.deepEqual([p.quote, p.token, p.source, p.block, p.primaryPool], [QUOTE, bondLaunch.token, 'simulation', '100', a(0x6f5)]);
+    assert.match(String(p.reason), /refreshBondPrice returned \(0,false\): QuoteRegistry\._refreshBond reads the route's primary pool \(pricePools\[0\]\) only/);
+    assert.match(String(p.severityReason), /^critical: the duty refreshes only a launch within BOND_NEAR_TICKS of its bond/);
+    // An RPC failure is not an answer: the alert is left as it is (no recovery implied).
+    r.set(false, true);
+    plan = await r.m.plan(bondLaunch, W, 200n);
+    assert.match(String(plan.refused.find(x => x.target === `registry:refreshBondPrice:${QUOTE}`)?.reason), /rpc unavailable/);
+    assert.equal(firing()?.state, 'firing');
+    // The primary recovers: the next refresh proves and resolves the alert.
+    r.set(true);
+    plan = await r.m.plan(bondLaunch, W, 300n);
+    assert.ok(plan.actions.some(x => x.kind === 'refreshBondPrice'));
+    assert.equal(firing()?.state, 'resolved');
+    // The receipt path: an included refresh with no BondPriceUpdated failed on chain; a proved receipt recovers.
+    const action = plan.actions.find(x => x.kind === 'refreshBondPrice')!;
+    await r.m.receipt(action, { status: '0x1', blockNumber: '0x190', logs: [] } as never, bondLaunch);
+    assert.deepEqual([firing()?.state, JSON.parse(firing()!.payload).source], ['firing', 'receipt']);
+    await r.m.receipt(action, { status: '0x1', blockNumber: '0x191', logs: [{ ...bondLog(QUOTE), blockNumber: '0x191', transactionHash: H, logIndex: '0x0' }] } as never, bondLaunch);
+    assert.equal(firing()?.state, 'resolved');
+    r.s.close();
+});
+
+test('B15 item 2: a basket\'s failed refresh names its constituents; nothing else in the keeper reads a bond (no bondPriceUsd call, no hook refreshBond planned)', async () => {
+    const r = bondRig();
+    const basket = { ...bondLaunch, quote: BASKET };
+    const action = { module: 'p9', kind: 'refreshBondPrice', to: QUOTE_REGISTRY, data: '0x', targets: [`registry:refreshBondPrice:${BASKET}`],
+        proof: [{ target: 't', address: QUOTE_REGISTRY, topic0: H, semantic: JSON.stringify({ version: 1, action: 'refreshBondPrice', match: { quote: BASKET, constituents: `${EURC},${CIRBTC}` } }) }] } as never;
+    await r.planner.noteBondRefresh(basket, action, false, 100n, 'simulation', 1);
+    const p = JSON.parse(r.s.db.get<{ payload: string }>('SELECT payload FROM alerts WHERE key=?', `${BOND_REFRESH_FAILED_ALERT}:${BASKET}`)!.payload) as Record<string, unknown>;
+    assert.deepEqual([p.basket, p.constituents, p.primaryPool], [true, [EURC, CIRBTC], undefined]);
+    const root = fileURLToPath(new URL('..', import.meta.url));
+    const src = ['src/modules/p9/planner.ts', 'src/modules/p9/module.ts', 'src/modules/p9/monitor.ts', 'src/processes/crank.ts'].map(x => readFileSync(join(root, x), 'utf8')).join('\n');
+    assert.ok(!/'bondPriceUsd'/.test(src), 'the keeper never calls bondPriceUsd');
+    assert.ok(!/p9Action\('refreshBond'/.test(src), 'the hook\'s refreshBond is never planned');
+    r.s.close();
 });

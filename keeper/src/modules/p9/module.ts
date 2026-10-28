@@ -16,6 +16,9 @@ import { clearRequests, P9_MODULE, refuseClear } from '../../core/registry/quara
 import { raiseAlert } from '../../core/alerts/index.ts';
 import { nullLogger } from '../../core/log/index.ts';
 import { ar5Held, ar5Revert, clearAr5 } from './ar5.ts';
+
+/** A simulation that ran and did not prove the action's completion (the plan's refusal reason). */
+const NOT_PROVED = 'simulation did not prove completion';
 /** O-8 (step 3b): how long a header read may be reused by a later read of the same block in the same pass. */
 export const HEADER_CACHE_MS = 2_000;
 export class P9Module {
@@ -230,12 +233,17 @@ export class P9Module {
                 if (v.proved) { clearAr5(p.store.store, action.targets[0]!); return undefined; }
                 // Run B13 item 5: the blocklist revert is named, alerted once and held; any other revert as before.
                 if (await p.noteAr5(l, action, v.revert, block)) return `AR-5: blocklisted (${ar5Revert(v.revert)!.message})`;
-                return 'simulation did not prove completion';
+                return NOT_PROVED;
             }
             catch (error) {
                 return String(error);
             }
         });
+        // Run B15 item 2 (AF-253): a bond refresh that does not prove is a failed bond read: alerted, never only a refusal.
+        // A simulation that threw (verdict text other than the not-proved one) is unknown and changes nothing.
+        for (const [i, action] of unique.entries())
+            if (action.kind === 'refreshBondPrice' && (verdicts[i] === undefined || verdicts[i] === NOT_PROVED))
+                await p.noteBondRefresh(l, action, verdicts[i] === undefined, block, 'simulation');
         unique.forEach((action, i) => {
             const reason = verdicts[i];
             if (reason === undefined)
@@ -249,6 +257,9 @@ export class P9Module {
     async receipt(action: SendAction, receipt: ReceiptLike, l: Launch) {
         const result = verifyP9(receipt, action.proof, action.kind), block = BigInt(receipt.blockNumber);
         const hasSkipReason = (result.details as OutcomeDetail[] | undefined)?.some(x => x.status === 'skipped' && x.reason !== undefined) === true;
+        // Run B15 item 2: an included refresh that emitted no BondPriceUpdated failed on chain; a proved one recovers.
+        if (action.kind === 'refreshBondPrice' && (result.verdict === 'proved' || receipt.status === '0x1'))
+            await this.planner.noteBondRefresh(l, action, result.verdict === 'proved', block, 'receipt');
         if (action.kind === 'crankBuy' || action.kind === 'crankLiquidity') {
             const group = action.kind === 'crankBuy' ? 0 : 1, held = this.planner.store.holdBlock(l.token, group);
             // Run B7 (B6 #2): a receipt from a block below the stored hold's block (settled late, or a newer pass

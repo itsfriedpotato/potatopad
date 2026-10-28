@@ -1,7 +1,7 @@
 import { decodeEventLog, encodeAbiParameters, keccak256, isAddress, zeroAddress, parseAbiItem, parseAbiParameters, toEventSelector } from 'viem';
 import type { Address, Hex } from 'viem';
 import type { Store } from '../../core/store/index.ts';
-import { alertPayloadJson, raiseAlert, resolveAlert } from '../../core/alerts/index.ts';
+import { alertPayloadJson, alertText, raiseAlert, resolveAlert } from '../../core/alerts/index.ts';
 import type { Severity } from '../../core/alerts/index.ts';
 import { getRuntime, setRuntime } from '../../core/api/observations.ts';
 import { nullLogger } from '../../core/log/index.ts';
@@ -189,6 +189,8 @@ const venueOfChoice = (c: AutoGuardChoice) => ({ kind: c.kind, venue: c.venue, .
 export const TWAP_GUARD_VENUE_ALERT = 'p9:twap-guard-venue';
 /** Run B15 item 1: a pool on a configured but unapproved venue holds more dollars than the route's weakest pool (informational, warn). */
 export const DEEPER_POOL_UNAPPROVED_ALERT = 'p9:deeper-pool-unapproved';
+/** Run B15 item 2: why a drained primary pool is critical, in its payload (`bondRefresh`). */
+export const BOND_PRIMARY_REASON = 'fails while this pool is below its floor: QuoteRegistry._refreshBond reads pricePools[0] only, so refreshBondPrice returns (0,false), the shared bond price ages, the hook\'s bond check cannot refresh or latch, and every basket bond using this quote fails with it (_basketBond stops at the first constituent that fails)';
 const newerClaim = (x: IdentityEvidence, y: IdentityEvidence) => BigInt(x.block) > BigInt(y.block) || BigInt(x.block) === BigInt(y.block) && BigInt(x.index) > BigInt(y.index);
 
 export class P9Monitor {
@@ -802,13 +804,21 @@ export class P9Monitor {
         // Run B12 item 2 (B11 found #1): the floor alert's severity. The registry prices the quote from its route pools
         // above their floors; with none left it refuses to price and every launch on the quote stops, so a pool below
         // its floor is critical when no other route pool is still above its own floor, and warn while one still prices.
+        // Run B15 item 2 (AF-253): the PRIMARY pool (`pricePools[0]`) below its floor is critical even while another pool
+        // prices: the registry's `_refreshBond` reads the primary only, so `refreshBondPrice` and every bond read of the
+        // quote fail (the shared bond price ages; the hook's bond check cannot latch), and so does every basket bond that
+        // uses the quote (`_basketBond` stops at the first constituent that fails).
         const aboveFloor = pools.filter(pool => measurements.get(poolIdentity(pool))! >= pool.minLiquidity).length;
-        for (const pool of pools) {
+        const primaryDrained = measurements.get(poolIdentity(pools[0]!))! < pools[0]!.minLiquidity;
+        const baskets = primaryDrained ? await this.basketsUsing(q, block) : null;
+        for (const [i, pool] of pools.entries()) {
             const id = poolIdentity(pool), measured = measurements.get(id)!;
-            const alone = aboveFloor === 0;
-            conditions.push({ key: `p9:price-liquidity:${q}:${id}`, active: measured < pool.minLiquidity, severity: alone ? 'critical' : 'warn',
-                payload: { measured: measured.toString(), minimum: pool.minLiquidity.toString(), routePools: pools.length, otherPoolsAboveFloor: aboveFloor,
+            const alone = aboveFloor === 0, primary = i === 0;
+            const bond = primary ? { primary: true, bondRefresh: BOND_PRIMARY_REASON, baskets: baskets?.baskets ?? null, ...(baskets?.error ? { basketsUnknown: baskets.error } : {}) } : { primary: false };
+            conditions.push({ key: `p9:price-liquidity:${q}:${id}`, active: measured < pool.minLiquidity, severity: alone || primary ? 'critical' : 'warn',
+                payload: { measured: measured.toString(), minimum: pool.minLiquidity.toString(), routePools: pools.length, otherPoolsAboveFloor: aboveFloor, ...bond,
                     note: alone ? 'no route pool of this quote is above its floor: the registry refuses to price the quote and every launch on it stops pricing; open the runbook\'s "add or replace a price pool" procedure now (the Safe decides; the keeper never sends for it)'
+                        : primary ? 'this is the route\'s PRIMARY pool (pricePools[0]) and it is below its floor: another route pool still prices the quote, but its bond refresh fails (the registry reads the primary only), so the quote\'s launches cannot refresh or latch their bond, nor can any basket that uses the quote (payload baskets); re-order or replace the route now (contracts runbook §6.5, the primary-pool rule; the Safe decides; the keeper never sends for it)'
                         : 'this route pool is below the floor the registry prices from; another route pool still prices the quote: open the runbook\'s "add or replace a price pool" procedure (the Safe decides; the keeper never sends for it)' } });
             // Run B11 item 1 (A11 (a)): the warning before the floor, beside the floor alert (both hold below the floor).
             conditions.push({ key: `p9:price-liquidity-warn:${q}:${id}`, active: measured * 1_000_000n < pool.minLiquidity * warnPpm,
@@ -862,6 +872,20 @@ export class P9Monitor {
             // Run B14 item 1: the one-pool quote's second venue is chosen from these same candidates, in the same transaction.
             this.selectGuard(q, pools.length, candidates, ctx.agreementBps, block, now);
         });
+    }
+    /**
+     * Run B15 item 2: the admitted baskets (the `quotes` stream, kind 1) whose composition includes `quote`, for the
+     * drained-primary payload. A failed composition read names the error instead (the floor alert is raised regardless).
+     */
+    async basketsUsing(quote: Address, block: bigint): Promise<{ baskets: Address[] | null; error?: string }> {
+        const p = this.module.planner, q = quote.toLowerCase(), out: Address[] = [];
+        try {
+            for (const b of this.admittedQuotes().filter(x => x.kind === 1)) {
+                const [parts] = await p.reader.call<readonly [readonly Address[], readonly bigint[]]>('QuoteRegistry', p.addresses.quoteRegistry, 'basketParts', [b.quote], block);
+                if (parts.some(c => c.toLowerCase() === q)) out.push(b.quote);
+            }
+            return { baskets: out };
+        } catch (error) { return { baskets: null, error: alertText(error) }; }
     }
     /** Run B14 item 1: the quote's persisted automatic-guard record (`twap-auto:<quote>`), as of its last route check. */
     autoGuard(quote: Address): AutoGuardState | undefined { return this.get<AutoGuardState>(`twap-auto:${quote.toLowerCase()}`); }

@@ -235,7 +235,9 @@ test('B12 item 2: p9:price-liquidity is warn while another route pool still pric
     const f = fixture(), p1 = v3Pool({ pool: a(61), minLiquidity: 100n }), p2 = v3Pool({ pool: a(62), poolId: ('0x' + '22'.repeat(32)) as Hex, minLiquidity: 200n });
     const key = (p: PricePool) => `p9:price-liquidity:${QUOTE}:${poolIdentity(p)}`;
     const measured: Record<string, bigint> = { [a(61)]: 50n, [a(62)]: 250n };
-    f.reader.call = async <T>() => [[p1, p2], 0] as T;
+    // Run B15 item 2 (AF-253): a drained PRIMARY (pricePools[0]) is critical even while the other pool prices, so the
+    // pool drained here is the route's second one (p2 is the primary); the rule tested is the non-primary pool's.
+    f.reader.call = async <T>() => [[p2, p1], 0] as T;
     f.policy.liquidity.measure = async pool => measured[pool.pool]!;
     // One of two below its floor: the other still prices the quote: warn.
     await f.monitor.prices(QUOTE, 1_000n, 1);

@@ -55,6 +55,8 @@ export async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (it
 }
 /** O-4 (step 3b): simulations in flight at once per plan (reads are batched separately). */
 export const SIMULATE_CONCURRENCY = 8;
+/** Run B15 item 2 (AF-253): the bond-refresh duty's refresh of a quote failed (simulated, or included, without `BondPriceUpdated`). */
+export const BOND_REFRESH_FAILED_ALERT = 'p9:bond-refresh-failed';
 /** `QuoteKind.BASKET` (ArgusV6Types.sol: `enum QuoteKind { TOKEN, BASKET }`). */
 export const QUOTE_KIND_BASKET = 1;
 export class P9Planner {
@@ -267,6 +269,32 @@ export class P9Planner {
         }
         this.store.scheduleBondRefresh(l.quote, block + cfg.cadenceBlocks);
         return [p9Action('refreshBondPrice', this.addresses.quoteRegistry, [l.quote], `registry:refreshBondPrice:${l.quote}`, match)];
+    }
+    /**
+     * Run B15 item 2 (AF-253): a bond refresh's outcome, where the keeper refreshes a bond (the duty above; the keeper
+     * reads no bond anywhere else: it never calls `bondPriceUsd`, and `refreshBond` on the hook is not planned). A
+     * refresh that does not prove (`refreshBondPrice` returned (0,false): no `BondPriceUpdated`), in its simulation or in
+     * its included receipt, raises `p9:bond-refresh-failed:<quote>` instead of being dropped with the plan's refusals;
+     * a later proved one resolves it. **Critical**, because the duty plans a refresh only for an unbonded launch within
+     * the hook's BOND_NEAR_TICKS of its bond, and the hook's own bond check reads the same shared price through the
+     * same primary-pool read (`bondPriceUsd` → `_refreshBond`, `pricePools[0]` only): while it fails that launch cannot
+     * refresh its bond level or latch its bond (TaxHook `_bondCheck`: "a failed read ... skips the latch"), and for a
+     * basket the first failing constituent stops the whole basket bond. A simulation that threw (an RPC failure, not an
+     * answer) is unknown: the alert is left as it is.
+     */
+    async noteBondRefresh(l: Launch, action: SendAction, proved: boolean, block: bigint, source: 'simulation' | 'receipt', now = Date.now()) {
+        const quote = l.quote.toLowerCase() as Address, key = `${BOND_REFRESH_FAILED_ALERT}:${quote}`;
+        if (proved) { resolveAlert(this.store.store, key, now); return; }
+        let constituents: string[] | null = null, primaryPool: string | null = null;
+        try { const c = (JSON.parse(action.proof[0]?.semantic ?? '{}') as { match?: { constituents?: string } }).match?.constituents; if (c) constituents = c.split(','); } catch { /* the proof is the planner's own */ }
+        if (constituents === null) {
+            try { primaryPool = (await this.reader.call<readonly [readonly { pool: Address; poolId: Hex }[], number]>('QuoteRegistry', this.addresses.quoteRegistry, 'pricePools', [quote], block))[0][0]?.pool.toLowerCase() ?? null; }
+            catch { /* named as unknown below */ }
+        }
+        raiseAlert(this.store.store, nullLogger, key, 'critical', { quote, token: l.token.toLowerCase(), source, block: block.toString(), ...(constituents ? { basket: true, constituents } : { primaryPool }),
+            reason: 'refreshBondPrice returned (0,false): QuoteRegistry._refreshBond reads the route\'s primary pool (pricePools[0]) only, and that read failed (under its floor, or the reader refused it); for a basket, the first constituent whose primary failed',
+            severityReason: 'critical: the duty refreshes only a launch within BOND_NEAR_TICKS of its bond, and the hook\'s bond check reads the same primary-pool price, so while this fails the launch cannot refresh its bond level or latch its bond',
+            note: 'check p9:price-liquidity on the quote\'s primary pool (critical when drained); re-order or replace the route (contracts runbook §6.5, the primary-pool rule). The Safe decides; the keeper never sends for it' }, now);
     }
     /** Bounded epoch pages; caller rotates the returned cursor forever so closed epochs remain claimable. */
     async creators(l: Launch, wallet: Address, block: bigint, startEpoch: bigint) {
