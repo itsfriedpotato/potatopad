@@ -351,6 +351,7 @@ def main(argv=None):
     f = sub.add_parser("freshness")
     f.add_argument("--rpc-url", required=True, type=rpc_mod.rpc_arg, help="`arc` (ARC_RPC_URL; AF-13)")
     f.add_argument("--config", default=CONFIG)
+    rpc_mod.add_rpc_args(f)  # run A18 item 8
     d = sub.add_parser("diff")
     d.add_argument("--against", required=True, help="the config before the re-measure")
     d.add_argument("--config", default=CONFIG)
@@ -365,6 +366,7 @@ def main(argv=None):
     e.add_argument("--rpc-url", required=True, type=rpc_mod.rpc_arg, help="`arc` (ARC_RPC_URL; AF-13)")
     e.add_argument("--block", type=int, help="the new measuredAtBlock (default: the head)")
     e.add_argument("--config", default=CONFIG)
+    rpc_mod.add_rpc_args(e)  # run A18 item 8
     c = sub.add_parser("check")
     c.add_argument("--config", default=CONFIG)
     c.add_argument("--approval", help="default: the one beside --config (approval_for)")
@@ -390,7 +392,7 @@ def main(argv=None):
         if args.cmd == "freshness":
             cfg = load(args.config)
             r = rpc_mod.Rpc(endpoints=[rpc_mod.require_allowed(args.rpc_url, "--rpc-url", "_standIns" in cfg)],
-                            rehearsal="_standIns" in cfg)
+                            rehearsal="_standIns" in cfg, **rpc_mod.rpc_kwargs(args))
             age, limit, left = freshness(cfg, r.head())
             print(f"measuredAtBlock {cfg['measuredAtBlock']:,}: {age:,} blocks old, limit {limit:,}; "
                   f"{left:,} blocks left (~{left * BLOCK_S / 3600:.1f} h at {BLOCK_S} s)")
@@ -411,7 +413,7 @@ def main(argv=None):
         if args.cmd == "extend":
             cfg = load(args.config)
             r = rpc_mod.Rpc(endpoints=[rpc_mod.require_allowed(args.rpc_url, "--rpc-url", "_standIns" in cfg)],
-                            rehearsal="_standIns" in cfg)
+                            rehearsal="_standIns" in cfg, **rpc_mod.rpc_kwargs(args))
             old, new, nonce = extend(args.config, r, args.block)
             print(f"extended {os.path.basename(args.config)}: measuredAtBlock {old:,} -> {new:,} (the Safe's nonce() "
                   f"{nonce}); no other byte changed. Next: M approves it (`approve --by M --extension`), then the "

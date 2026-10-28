@@ -49,8 +49,8 @@
   {
    "id": "A14-6",
    "file": "tools/deploy-config/preflight.py",
-   "find": "            problems += live_problems(cfg, Rpc(endpoints=[a.rpc_url]), a.rpc_url, a.rpc_url_2, safe_nonce=expected_nonce)\n",
-   "replace": "            problems += live_problems(cfg, Rpc(endpoints=[a.rpc_url]), a.rpc_url, a.rpc_url_2, safe_nonce=a.safe_nonce)\n",
+   "find": "            problems += live_problems(cfg, Rpc(endpoints=[a.rpc_url], **rpc_mod.rpc_kwargs(a)), a.rpc_url, a.rpc_url_2, safe_nonce=expected_nonce)\n",
+   "replace": "            problems += live_problems(cfg, Rpc(endpoints=[a.rpc_url], **rpc_mod.rpc_kwargs(a)), a.rpc_url, a.rpc_url_2, safe_nonce=a.safe_nonce)\n",
    "desc": "main passes the command-line value straight to the live check, bypassing the extension-approval gate"
   },
   {

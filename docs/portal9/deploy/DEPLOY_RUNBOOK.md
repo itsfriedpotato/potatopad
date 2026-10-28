@@ -477,6 +477,21 @@ git add docs/portal9/deploy/portal9-deploy-config.json docs/portal9/deploy/porta
 git commit -m "Portal 9 deploy: config re-measured at $H and approved (freshness extension, runbook §3.2)"
 ```
 
+**How long a head re-measure takes (run A18 item 8, 2026-10-27/28; measured on the official host).** Since run A18
+`rpc.py` reads a remote endpoint serially by default (one request a second, every `eth_getLogs` sent at most 2,000
+blocks and one address, any failure that is not an answer backed off to a 10-minute cap; `tools/deploy-config/README.md`),
+which the official host accepts (run A16b needed its own client for this). **Measured:** `measure.py --block 28184551
+--no-head` on a temp config, with the enumeration (296 QUOTE/USDC pools: 26 TWAP pools, 270 hookless v4 pools; the v4
+index scanned from the committed cursor 24,004,120), on `https://rpc.mainnet.arc.io`: **18,002 requests in 18,112 s
+(5 h 2 min), not one retry**: 16,445 `eth_getLogs` pieces (the v4 index about 2,100, about 35 min; the 26 TWAP pools' 7
+days about 13,700, about 4 h; the v4 pools' 7 days about 600) and 1,555 reads (`eth_getStorageAt` 1,105, `eth_call`
+391, `eth_getCode` 57). The paid node (`ARC_RPC_URL` on a pinned `rpc.paidNodeHosts` host; unavailable to run A18, so
+an estimate, not a measurement) takes wider queries: with `--max-rps 20 --log-range 10000 --log-addresses 0` the same
+re-measure is the 659 questions `measure.py` asks plus the 1,555 reads, about 2,200 requests, **about 10 minutes**
+(serial, so latency-bound at about 0.25 s a request). **Plan for it:** a head re-measure on the official host is a
+half-day job (start it the evening before; a re-run at the same block is served from the cache in seconds), the paid
+node's minutes; a pin re-measure from the cache is seconds on either.
+
 **The bounds (AF-91, CONFIRMED by M 2026-10-16: "pin bounds, not values").** `approve` compares every pinned measured
 value with the last approved one: each price pool's `twapWindow` within 2× (and never below 600 s, DEPLOY-17), each
 `minLiquidity` within 4×, each quote's `minCrankRaw` and each basket unit amount within 2×, `priceReadGasCap` exactly.

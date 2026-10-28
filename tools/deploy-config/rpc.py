@@ -17,6 +17,19 @@
   and retries the SAME endpoint; only a 5xx / network error moves to the next allowed endpoint. Measured 2026-10-10:
   rpc.mainnet.arc.io serves 1,000-block eth_getLogs ranges. The allowlist is that host plus the config's pinned
   rpc.paidNodeHosts (AF-107).
+- Run A18 item 8 (M's brief, 2026-10-27; run A16b's limits): the official host refuses bursts (`-32603` / 429 under
+  load) and wide log queries, so a remote endpoint is read SERIALLY by default: at most `max_rps` requests a second
+  (default 1.0: one request, then at least 1 s before the next), every `eth_getLogs` SENT covers at most
+  `max_log_range` blocks (default 2,000) and `max_log_addresses` addresses (default 1), and every failure that is not an
+  answer backs off exponentially (2 s doubling, each wait capped at `max_backoff`, default 600 s) until `give_up_s`
+  (default 3,600 s) has passed for that request. A caller may still ASK for a wider query (measure.py's 10,000-block,
+  multi-address chunks, so its cache keys are unchanged): `logs` serves it from the cache when the same question was
+  answered before, and otherwise splits it into compliant queries, sends them one by one and merges the answers in chain
+  order (block, log index), exactly the order the wide query returns; the merged answer is cached under the wide
+  question too. An answer is never retried: an execution revert, a client error (-32600 / -32601 / -32602 / -32700),
+  or a "result too large" for `eth_getLogs` (raised at once, so a caller can split). A loopback node (a rehearsal fork)
+  is not throttled (`max_rps` defaults to unthrottled there; the caps still apply). The paid node accepts more: pass
+  `--max-rps`, `--log-range`, `--log-addresses` on measure.py / remeasure.py / preflight.py (`add_rpc_args`).
 - AF-13 (P9 audit final changes; `R2 J4`; the official-endpoints rule): no RPC URL on any command line. A tool's
   `--rpc-url` takes the alias `arc` (the URL in ARC_RPC_URL; `arc2`: ARC_RPC_URL_2), never a URL (`rpc_arg`): argv is
   readable by every process on the machine and lands in shell history. A forge command line gets the alias too
@@ -41,6 +54,16 @@ READ_METHODS = {"eth_call", "eth_getLogs", "eth_getBlockByNumber", "eth_getStora
 OFFICIAL_ENDPOINTS = ["https://rpc.mainnet.arc.io"]
 DEFAULT_ENDPOINTS = OFFICIAL_ENDPOINTS
 RATE_LIMIT_MARKERS = ("rate", "limit exceeded", "too many")
+# Run A18 item 8: the official host's limits (run A16b: about 11,100 requests in 3.7 h at >= 1.2 s, single-address
+# 2,000-block eth_getLogs, no error; the 0.15 s spacing and multi-address 10,000-block queries were refused under load).
+DEFAULT_MAX_RPS = 1.0
+DEFAULT_LOG_RANGE = 2_000
+DEFAULT_LOG_ADDRESSES = 1
+MAX_BACKOFF_S = 600
+GIVE_UP_S = 3_600
+CLIENT_ERROR_CODES = (-32600, -32601, -32602, -32700)  # a malformed request: retrying cannot help
+TOO_LARGE_MARKERS = ("block range", "range too", "too many results", "response size", "query returned more than",
+                     "exceeds max", "max results", "result too large", "response too large")
 
 
 class RpcError(Exception):
@@ -168,15 +191,51 @@ def require_allowed(url, what="endpoint", rehearsal=False):
     return url
 
 
+class TooLarge(RpcError):
+    """Run A18: the endpoint refused an eth_getLogs as too large (an answer: the caller splits the range)."""
+
+
+def add_rpc_args(ap):
+    """Run A18 item 8: the transport options of every tool that reads the chain through Rpc (measure.py, remeasure.py,
+    preflight.py). The defaults are what the official host accepts; a paid node may take more."""
+    ap.add_argument("--max-rps", type=float, default=None,
+                    help=f"requests a second, sent one at a time (default {DEFAULT_MAX_RPS} on a remote endpoint, the "
+                         "official host's limit; 0 = unthrottled; a loopback rehearsal node is unthrottled by default)")
+    ap.add_argument("--log-range", type=int, default=DEFAULT_LOG_RANGE,
+                    help=f"blocks per eth_getLogs sent (default {DEFAULT_LOG_RANGE:,}); a wider question is split")
+    ap.add_argument("--log-addresses", type=int, default=DEFAULT_LOG_ADDRESSES,
+                    help=f"addresses per eth_getLogs sent (default {DEFAULT_LOG_ADDRESSES}; 0 = no cap)")
+    return ap
+
+
+def rpc_kwargs(a):
+    """The Rpc keyword arguments of `add_rpc_args`' options."""
+    return {"max_rps": a.max_rps, "max_log_range": a.log_range, "max_log_addresses": a.log_addresses}
+
+
 class Rpc:
-    def __init__(self, endpoints=None, cache_dir=None, min_interval=0.15, verbose=False, rehearsal=False):
+    def __init__(self, endpoints=None, cache_dir=None, min_interval=None, verbose=False, rehearsal=False, max_rps=None,
+                 max_log_range=DEFAULT_LOG_RANGE, max_log_addresses=DEFAULT_LOG_ADDRESSES, max_backoff=MAX_BACKOFF_S,
+                 give_up_s=GIVE_UP_S):
         env = os.environ.get("ARC_RPC_URL")
         self.endpoints = endpoints or ([env] if env else []) + [e for e in DEFAULT_ENDPOINTS if _norm(e) != _norm(env)]
         for e in self.endpoints:
             require_allowed(e, rehearsal=rehearsal)  # RA-T-3: a loopback node only for a rehearsal config
         self.cache_dir = cache_dir or os.path.join(os.environ.get("TMPDIR", "/tmp"), "portal9-deploy-config-cache")
         os.makedirs(self.cache_dir, exist_ok=True)
+        # Run A18 item 8: serial by default on a remote endpoint (1 request a second); `min_interval` (seconds) wins
+        # when given, else `max_rps` (0 = unthrottled); a loopback-only node is unthrottled unless asked.
+        if min_interval is None:
+            local = all(is_loopback(e) for e in self.endpoints)
+            rps = (0 if local else DEFAULT_MAX_RPS) if max_rps is None else max_rps
+            min_interval = 0 if not rps else 1.0 / rps
+        if not (max_log_range is None or (type(max_log_range) is int and max_log_range >= 1)):
+            raise RpcError(f"max_log_range {max_log_range!r}: a whole number of blocks, at least 1")
         self.min_interval = min_interval
+        self.max_log_range = max_log_range
+        self.max_log_addresses = max_log_addresses or None
+        self.max_backoff, self.give_up_s = max_backoff, give_up_s
+        self.backoff_start = 2.0  # the first wait after a failure (doubling to max_backoff)
         self.verbose = verbose
         self._last = 0.0
         self._ep = 0
@@ -193,54 +252,73 @@ class Rpc:
         eps = sorted(e.strip().rstrip("/").lower() for e in self.endpoints)
         return hashlib.sha256(json.dumps([self._chain, eps, method, params], sort_keys=True).encode()).hexdigest()
 
+    def _path(self, method, params):
+        return os.path.join(self.cache_dir, self._key(method, params) + ".json")
+
+    def _cached(self, method, params):
+        """(True, result) when the same question was answered before (counted as a cache hit), else (False, None)."""
+        path = self._path(method, params)
+        if os.path.exists(path):
+            self.cache_hits += 1
+            with open(path) as f:
+                return True, json.load(f)["result"]
+        return False, None
+
+    def _store(self, method, params, result):
+        with open(self._path(method, params), "w") as f:
+            json.dump({"method": method, "params": params, "result": result}, f)
+
     def call(self, method, params, cache=True):
         if method not in READ_METHODS:
             raise RpcError(f"refusing non-read method {method}")
-        path = os.path.join(self.cache_dir, self._key(method, params) + ".json") if cache else None
-        if cache and os.path.exists(path):
-            self.cache_hits += 1
-            with open(path) as f:
-                return json.load(f)["result"]
+        if cache:
+            hit, result = self._cached(method, params)
+            if hit:
+                return result
         body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
-        delay = 1.0
-        for attempt in range(12):
+        delay, t0, failures, waited = self.backoff_start, time.time(), 0, 0.0
+        while True:
             wait = self.min_interval - (time.time() - self._last)
             if wait > 0:
                 time.sleep(wait)
             ep = self.endpoints[self._ep % len(self.endpoints)]
             self._last = time.time()
+            move = True  # run A18: any failure that is not an answer backs off; I9a: a rate limit stays on the endpoint
             try:
                 req = urllib.request.Request(ep, data=body, headers={"content-type": "application/json",
                                                                      "user-agent": "portal9-deploy-config/1"})
                 with urllib.request.urlopen(req, timeout=60) as r:
                     resp = json.loads(r.read())
                 self.requests += 1
+                why = None
             except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, ConnectionError, json.JSONDecodeError) as e:
                 code = getattr(e, "code", None)
-                if self.verbose:
-                    print(f"  rpc {method} {host_of(ep)}: {type(e).__name__} {code or ''} (retry in {delay:.0f}s)")
-                time.sleep(delay)
-                delay = min(delay * 2, 60)
-                if code != 429:  # I9a: a 429 retries the same official endpoint; only 5xx / network errors move on
-                    self._ep += 1
-                continue
-            if "error" in resp:
-                msg = json.dumps(resp["error"])
+                why, move = f"{type(e).__name__} {code or ''}", code != 429  # a 429 retries the same endpoint
+                resp = None
+            if resp is not None and "error" in resp:
+                err = resp["error"]
+                msg = json.dumps(err)
                 low = msg.lower()
-                if any(s in low for s in RATE_LIMIT_MARKERS + ("timeout", "temporar")):
-                    if self.verbose:
-                        print(f"  rpc {method} {host_of(ep)}: {msg} (retry in {delay:.0f}s)")
-                    time.sleep(delay)
-                    delay = min(delay * 2, 60)
-                    if not any(s in low for s in RATE_LIMIT_MARKERS):  # I9a: rate limits stay on this endpoint
-                        self._ep += 1
-                    continue
-                raise RpcError(msg)
-            if cache:
-                with open(path, "w") as f:
-                    json.dump({"method": method, "params": params, "result": resp["result"]}, f)
-            return resp["result"]
-        raise RpcError(f"{method}: gave up after retries")
+                code = err.get("code") if isinstance(err, dict) else None
+                if "revert" in low or code == 3 or code in CLIENT_ERROR_CODES:
+                    raise RpcError(msg)  # an answer: retrying cannot change it
+                if method == "eth_getLogs" and any(s in low for s in TOO_LARGE_MARKERS):
+                    raise TooLarge(msg)  # an answer too: the caller splits the range
+                why, move = msg[:160], not any(s in low for s in RATE_LIMIT_MARKERS)
+            if why is None:
+                if cache:
+                    self._store(method, params, resp["result"])
+                return resp["result"]
+            failures += 1
+            if max(waited, time.time() - t0) + delay > self.give_up_s:  # the waits planned, or the clock
+                raise RpcError(f"{method}: gave up after {failures} failure(s) in {time.time() - t0:.0f} s (last: {why})")
+            if self.verbose:
+                print(f"  rpc {method} {host_of(ep)}: {why} (retry in {delay:.0f}s)", flush=True)
+            time.sleep(delay)
+            waited += delay
+            delay = min(delay * 2, self.max_backoff)
+            if move:  # I9a: only a 5xx / network / server error moves to the next allowed endpoint
+                self._ep += 1
 
     # ------------------------------------------------------------ helpers
     def block(self, n):
@@ -259,7 +337,33 @@ class Rpc:
         return int(self.call("eth_getStorageAt", [addr, hex(slot) if isinstance(slot, int) else slot, hex(block)]), 16)
 
     def logs(self, address, topics, frm, to):
-        return self.call("eth_getLogs", [{"address": address, "topics": topics, "fromBlock": hex(frm), "toBlock": hex(to)}])
+        """eth_getLogs for `address` (one, or a list) over [frm, to]. Run A18: a question the cache has answered is
+        served from it; otherwise the query SENT is split to at most `max_log_addresses` addresses and
+        `max_log_range` blocks each (aligned to multiples of the range, so a later question shares the pieces), the
+        pieces are sent one by one and merged in chain order (block, log index), and the merged answer is cached under
+        the whole question."""
+        params = [{"address": address, "topics": topics, "fromBlock": hex(frm), "toBlock": hex(to)}]
+        hit, result = self._cached("eth_getLogs", params)
+        if hit:
+            return result
+        addrs = address if isinstance(address, list) else [address]
+        cap_a = self.max_log_addresses or len(addrs) or 1
+        cap_r = self.max_log_range
+        if len(addrs) <= cap_a and (cap_r is None or to - frm + 1 <= cap_r):
+            return self.call("eth_getLogs", params)
+        out = []
+        for i in range(0, len(addrs), cap_a):
+            group = addrs[i:i + cap_a]
+            a = group[0] if len(group) == 1 else group
+            start = frm
+            while start <= to:
+                end = to if cap_r is None else min((start // cap_r + 1) * cap_r - 1, to)
+                out.extend(self.call("eth_getLogs", [{"address": a, "topics": topics, "fromBlock": hex(start),
+                                                     "toBlock": hex(end)}]))
+                start = end + 1
+        out.sort(key=lambda lg: (int(lg["blockNumber"], 16), int(lg["logIndex"], 16)))
+        self._store("eth_getLogs", params, out)
+        return out
 
 
 # ---------------------------------------------------------------- keccak-256 (pure Python; hashlib has only SHA3)

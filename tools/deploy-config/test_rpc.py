@@ -271,6 +271,171 @@ class OfficialOnly(unittest.TestCase):
             os.environ.pop("ARC_RPC_URL", None)
 
 
+class BurstRefusingNode:
+    """Run A18 item 8: a fake Arc node on 127.0.0.1 shaped like the official host under load (run A16b): it answers
+    `-32603 internal error` to a request that comes sooner than `gap` seconds after the previous one, refuses an
+    eth_getLogs over more than one address or more than `max_range` blocks ("block range too large"), and serves logs
+    from a fixed set (two addresses, one log every 250 blocks each). Counts every request and every refusal."""
+
+    def __init__(self, gap=0.2, max_range=2_000):
+        import http.server
+        import threading
+        self.gap, self.max_range, self.last, self.lock = gap, max_range, 0.0, threading.Lock()
+        self.requests, self.refused, self.log_queries, self.refuse_all = 0, [], [], False
+        self.addresses = ["0x" + "a1" * 20, "0x" + "b2" * 20]
+        self.all_logs = sorted(({"address": a, "blockNumber": hex(b), "logIndex": hex(i), "topics": ["0x" + "11" * 32],
+                                 "data": "0x"} for i, a in enumerate(self.addresses) for b in range(0, 10_000, 250)),
+                               key=lambda lg: (int(lg["blockNumber"], 16), int(lg["logIndex"], 16)))
+        node = self
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+                out = node.answer(body)
+                data = json.dumps(dict(out, jsonrpc="2.0", id=body.get("id"))).encode()
+                self.send_response(200)
+                self.send_header("content-type", "application/json")
+                self.send_header("content-length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+
+    def answer(self, body):
+        import time as _t
+        with self.lock:
+            now = _t.time()
+            burst = self.refuse_all or (self.requests and now - self.last < self.gap)
+            self.requests += 1
+            self.last = now
+        if burst:
+            self.refused.append("burst")
+            return {"error": {"code": -32603, "message": "internal error"}}
+        m, p = body["method"], body["params"]
+        if m == "eth_chainId":
+            return {"result": "0x13b2"}
+        if m == "eth_call" and p[0].get("data") == "0xdead":
+            return {"error": {"code": 3, "message": "execution reverted"}}
+        if m == "eth_getLogs":
+            f = p[0]
+            addrs = f["address"] if isinstance(f["address"], list) else [f["address"]]
+            frm, to = int(f["fromBlock"], 16), int(f["toBlock"], 16)
+            self.log_queries.append((len(addrs), to - frm + 1))
+            if len(addrs) > 1 or to - frm + 1 > self.max_range:
+                self.refused.append("logs")
+                return {"error": {"code": -32005, "message": "block range too large or too many addresses"}}
+            return {"result": [lg for lg in self.all_logs if lg["address"] in addrs
+                               and frm <= int(lg["blockNumber"], 16) <= to]}
+        return {"result": "0xaa"}
+
+
+class A18SerialClient(unittest.TestCase):
+    """Run A18 item 8 (M's brief, 2026-10-27): the official host's limits built into rpc.py. A remote endpoint is read
+    serially (1 request a second by default), every eth_getLogs SENT covers at most 2,000 blocks and one address (a wider
+    question is split and merged, and cached whole), any failure that is not an answer backs off exponentially to a
+    10-minute cap until the give-up time, and an answer (a revert, a client error, a too-large log query) is never
+    retried. Against a fake node on 127.0.0.1 that refuses bursts and wide log queries."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="rpc-cache-")
+        self.node = BurstRefusingNode()
+
+    def tearDown(self):
+        self.node.close()
+        shutil.rmtree(self.dir)
+
+    def client(self, **kw):
+        return rpc.Rpc(endpoints=[self.node.url], cache_dir=self.dir, rehearsal=True, **kw)
+
+    def test_the_defaults_are_the_official_hosts(self):
+        self.assertEqual((rpc.DEFAULT_MAX_RPS, rpc.DEFAULT_LOG_RANGE, rpc.DEFAULT_LOG_ADDRESSES, rpc.MAX_BACKOFF_S),
+                         (1.0, 2_000, 1, 600))
+        remote = rpc.Rpc(endpoints=["https://rpc.mainnet.arc.io"], cache_dir=self.dir)
+        self.assertEqual((remote.min_interval, remote.max_log_range, remote.max_log_addresses, remote.max_backoff),
+                         (1.0, 2_000, 1, 600))
+        self.assertEqual(self.client().min_interval, 0)  # a loopback rehearsal node is not throttled unless asked
+        self.assertEqual(self.client(max_rps=4).min_interval, 0.25)
+        self.assertEqual(rpc.Rpc(endpoints=["https://rpc.mainnet.arc.io"], cache_dir=self.dir, max_rps=0).min_interval, 0)
+        ap = rpc.add_rpc_args(argparse.ArgumentParser())
+        self.assertEqual(rpc.rpc_kwargs(ap.parse_args([])), {"max_rps": None, "max_log_range": 2_000, "max_log_addresses": 1})
+        self.assertEqual(rpc.rpc_kwargs(ap.parse_args(["--max-rps", "20", "--log-range", "10000", "--log-addresses", "0"])),
+                         {"max_rps": 20.0, "max_log_range": 10_000, "max_log_addresses": 0})
+        with self.assertRaises(rpc.RpcError):
+            self.client(max_log_range=0)
+
+    def test_serial_spacing_passes_where_a_burst_is_refused(self):
+        r = self.client(max_rps=4)  # 0.25 s apart, above the node's 0.2 s
+        for i in range(6):
+            self.assertEqual(r.call("eth_call", [{"to": "0x" + "11" * 20, "data": "0x"}, hex(i)]), "0xaa")
+        self.assertEqual(self.node.refused, [])
+        burst = self.client(min_interval=0)  # the pre-A18 burst: refused, then backed off and served
+        burst.backoff_start = 0.25
+        for i in range(3):
+            self.assertEqual(burst.call("eth_call", [{"to": "0x" + "22" * 20, "data": "0x"}, hex(i)]), "0xaa")
+        self.assertIn("burst", self.node.refused)  # the node refused the burst; the backoff carried it through
+
+    def test_a_wide_log_question_is_split_merged_in_chain_order_and_cached_whole(self):
+        r = self.client(max_rps=4)
+        got = r.logs(self.node.addresses, [["0x" + "11" * 32]], 0, 9_999)  # measure.py's 10,000-block, two-address shape
+        self.assertEqual(got, self.node.all_logs)  # exactly what the wide query would return, in chain order
+        self.assertEqual(self.node.refused, [])
+        self.assertEqual(len(self.node.log_queries), 2 * 5)  # two addresses x five 2,000-block pieces, each sent alone
+        self.assertTrue(all(n == 1 and span <= 2_000 for n, span in self.node.log_queries))
+        sent = r.requests
+        self.assertEqual(r.logs(self.node.addresses, [["0x" + "11" * 32]], 0, 9_999), got)  # the whole question cached
+        self.assertEqual(r.requests, sent)
+        part = r.logs(self.node.addresses[0], [["0x" + "11" * 32]], 2_000, 3_999)  # a piece the split already asked
+        self.assertEqual(r.requests, sent)
+        self.assertEqual(part, [lg for lg in got if lg["address"] == self.node.addresses[0]
+                                and 2_000 <= int(lg["blockNumber"], 16) <= 3_999])
+        wide = rpc.Rpc(endpoints=[self.node.url], cache_dir=tempfile.mkdtemp(prefix="rpc-cache-"), rehearsal=True,
+                       min_interval=0.25, max_log_range=None, max_log_addresses=0)  # no caps: the node refuses it
+        with self.assertRaises(rpc.TooLarge):
+            wide.logs(self.node.addresses, [["0x" + "11" * 32]], 0, 9_999)
+
+    def test_an_answer_is_never_retried_and_a_dead_host_gives_up(self):
+        r = self.client(max_rps=4)
+        r._key("eth_chainId", [])  # the cache key's one chain-id read, first
+        n = self.node.requests
+        with self.assertRaisesRegex(rpc.RpcError, "execution reverted"):
+            r.call("eth_call", [{"to": "0x" + "11" * 20, "data": "0xdead"}, "0x1"])
+        self.assertEqual(self.node.requests, n + 1)  # one request: a revert is an answer
+        self.node.gap = 3_600  # every request now a "burst": the host refuses everything
+        dead = self.client(max_rps=4, give_up_s=1.2)
+        dead.backoff_start = 0.2
+        with self.assertRaisesRegex(rpc.RpcError, "gave up after"):
+            dead.call("eth_call", [{"to": "0x" + "33" * 20, "data": "0x"}, "0x1"], cache=False)
+        self.assertGreaterEqual(len(self.node.refused), 3)  # backed off between attempts (0.2, 0.4, ...)
+
+    def test_the_tools_take_the_transport_options(self):
+        """measure.py, remeasure.py (freshness, extend) and preflight.py take --max-rps, --log-range, --log-addresses."""
+        for argv in (["measure.py"], ["remeasure.py", "freshness"], ["remeasure.py", "extend"], ["preflight.py"]):
+            out = subprocess.run([sys.executable, os.path.join(HERE, argv[0])] + argv[1:] + ["--help"],
+                                 capture_output=True, text=True, timeout=60).stdout
+            for opt in ("--max-rps", "--log-range", "--log-addresses"):
+                self.assertIn(opt, out, argv)
+
+    def test_the_backoff_doubles_to_its_cap(self):
+        waits = []
+        real = rpc.time.sleep
+        rpc.time.sleep = waits.append
+        try:
+            self.node.refuse_all = True
+            r = self.client(min_interval=0, max_backoff=8, give_up_s=40)
+            with self.assertRaises(rpc.RpcError):
+                r.call("eth_call", [{"to": "0x" + "44" * 20, "data": "0x"}, "0x1"], cache=False)
+        finally:
+            rpc.time.sleep = real
+        self.assertEqual(waits[:6], [2.0, 4.0, 8, 8, 8, 8])  # 2 s doubling, each wait capped (600 s by default)
+
+
 class NoKeysCommitted(unittest.TestCase):
     """Tooling D1 DEPLOY-9: no committed Portal 9 file (tools/, docs/portal9/, contracts-portal9/ outside lib/) holds an
     RPC URL that carries a key (a long token in its path or query, or a key=/apikey= parameter). The paths are printed,

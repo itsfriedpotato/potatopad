@@ -48,6 +48,17 @@ cd contracts-portal9 && forge test --match-path test/deploy/fork/ArgusV6DeployCo
   a 5xx / network error moves to the next official endpoint. **Measured 2026-10-25 (runs A11, A12):** the official
   host serves 10,000-block `eth_getLogs` ranges and rate-limits bursts (a 429 about every second request at the
   client's 0.15 s interval), so a run proceeds at roughly one request per second.
+- **The official host's limits, built in (run A18 item 8; run A16b needed its own client).** Under load the official
+  host refuses bursts (`-32603 internal error`, 429) and wide log queries. `rpc.py` therefore reads a remote endpoint
+  **serially by default**: one request a second (`--max-rps 1`), every `eth_getLogs` SENT at most 2,000 blocks
+  (`--log-range`) and one address (`--log-addresses`), and every failure that is not an answer (a revert, a client
+  error, a "too large" log query) backs off exponentially, 2 s doubling, each wait capped at 600 s, until an hour has
+  passed for that request. `measure.py` still ASKS its 10,000-block, multi-address chunks, so a re-run hits the cache
+  keys every earlier run wrote (the committed configs reproduce byte for byte); a question not answered before is split
+  into compliant queries (aligned to 2,000-block boundaries, so later questions share the pieces), sent one by one and
+  merged in chain order, and the merged answer is cached whole. `measure.py`, `remeasure.py` (`freshness`, `extend`)
+  and `preflight.py` take the three options; a loopback rehearsal node is unthrottled unless asked. The paid node takes
+  more: `--max-rps 20 --log-range 10000 --log-addresses 0` (runbook §3.2 gives both timings).
 - A full 7-day run is ~240 `eth_getLogs` calls at the pin (120 chunks for the TWAP pools, 120 for the PoolManager) and
   ~16 more at a head ~75k blocks later (~2,400 and ~150 with 1,000-block chunks). The first run also scans the
   PoolManager's `Initialize` logs from its deployment block 1,948,056 to the head for the v4 pool index (~2,200 chunks

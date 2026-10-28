@@ -561,6 +561,7 @@ def main(argv=None):
                     help="the Safe's expected nonce() (default 0, before bundle 1). Run A14 (AF-202): above 0 only for "
                          "the freshness extension after bundle 1 (AF-110, runbook §3.2), with an extension approval "
                          "beside the config; the live nonce() must equal it exactly")
+    rpc_mod.add_rpc_args(ap)  # run A18 item 8: serial, the official host's limits by default
     a = ap.parse_args(argv)
     try:
         cfg = arc_constants.load_config(a.config)
@@ -598,7 +599,7 @@ def main(argv=None):
                         f"({', '.join(rpc_mod.OFFICIAL_ENDPOINTS)}; Tooling D1 I9a): the live checks did not run")
     elif a.rpc_url:
         try:
-            problems += live_problems(cfg, Rpc(endpoints=[a.rpc_url]), a.rpc_url, a.rpc_url_2, safe_nonce=expected_nonce)
+            problems += live_problems(cfg, Rpc(endpoints=[a.rpc_url], **rpc_mod.rpc_kwargs(a)), a.rpc_url, a.rpc_url_2, safe_nonce=expected_nonce)
         except (AttributeError, TypeError, KeyError, IndexError, ValueError) as e:  # round 2: a refusal, not a traceback
             problems.append(f"the live checks could not read the config's shape ({type(e).__name__}: {e})")
     else:

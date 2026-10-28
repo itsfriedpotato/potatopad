@@ -31,6 +31,13 @@ only (test/arc/ArcForkRpc.sol) and fail without it.
 
 Env: ARC_RPC_URL (optional; tried first). Cache: $TMPDIR/portal9-deploy-config-cache (a re-run at the same block makes
 no requests). The method, every model assumption and its limits: tools/deploy-config/README.md.
+
+Run A18 item 8 (the official host's limits, run A16b): the RPC is read serially, one request a second by default
+(`--max-rps`), and every eth_getLogs SENT covers at most 2,000 blocks (`--log-range`) and one address
+(`--log-addresses`); measure.py still asks its 10,000-block, multi-address chunks (so a run from the cache hits the same
+keys), and rpc.py splits a question it has not answered before into compliant queries and merges the answers in
+chain order. Any failure that is not an answer backs off exponentially to a 10-minute cap. The paid node accepts more
+(runbook §3.2: `--max-rps 20 --log-range 10000 --log-addresses 0`).
 """
 import argparse
 import json
@@ -41,7 +48,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from rpc import OFFICIAL_ENDPOINTS, Rpc, keccak256, selector, topic  # noqa: E402
+from rpc import OFFICIAL_ENDPOINTS, Rpc, add_rpc_args, keccak256, rpc_kwargs, selector, topic  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CONFIG_PATH = os.path.join(REPO, "docs", "portal9", "deploy", "portal9-deploy-config.json")
@@ -1465,6 +1472,7 @@ def main():
                     help="measure only the safeChecks block at --block; with --write, replace only that block")
     ap.add_argument("--no-enumerate", action="store_true",
                     help="run A12: skip the factory enumeration and the admission table (smoke runs only)")
+    add_rpc_args(ap)  # run A18 item 8: serial, 2,000-block single-address logs, backoff (the official host's limits)
     ap.add_argument("--v4-index", default=V4_POOL_INDEX_PATH,
                     help=f"run A12: the hookless v4 pool index with its scan cursor (default "
                          f"{os.path.relpath(V4_POOL_INDEX_PATH, REPO)}); rewritten whenever the cursor advances")
@@ -1473,7 +1481,7 @@ def main():
     path = os.path.abspath(args.config)  # IA-R3d 2: --write reads and writes this file (its addresses kept as before)
     shown = os.path.relpath(path, REPO) if path.startswith(REPO + os.sep) else path
 
-    rpc = Rpc(verbose=True)
+    rpc = Rpc(verbose=True, **rpc_kwargs(args))
     cid = int(rpc.call("eth_chainId", [], cache=False), 16)
     if cid != CHAIN_ID:
         raise SystemExit(f"measure.py: chain id {cid} != {CHAIN_ID}")
