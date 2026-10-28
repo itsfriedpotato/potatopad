@@ -526,6 +526,17 @@ and `remeasure.py diff` against the committed config, every RPC user serial at t
 of the deploy**; M's `--accept` names exactly the values that check lists out of band, each with its reason; any other
 out-of-band value, or a reason that does not hold, is a stop.
 
+**M's concentration rule on the deploy-day re-measure (M, 2026-10-27; register DR-C-110; run A19).** The re-measure's
+admission table shows run A18's three columns for every TWAP pool (`7d`, `hmin/fl`, `top pos`; README rule 7). They are
+**advisory: they do not gate `eligible`, the preflight or any tool, and no tool changes.** M's rule (§6.4): (a) at least
+7 days of history, (b) `hmin/fl` at least 0.25, (c) `top pos` at most 0.80. **Record the three values of every deploy
+route pool. A deploy route that fails any of them is shown to M, who decides** (keep the route and deploy, re-measure
+later, or change the route by an audited change), and the decision goes in the deploy session log; it is never a
+silent refusal. Read the values, not the `A18` column, which applies run A18's stricter defaults (1.0 and 0.5, AF-315).
+At A18's head (28,184,551) every deploy route passed M's rule (§6.4's table: the lowest `hmin/fl` EURC's v3 pool at 1.22,
+the highest `top pos` the same pool's 0.28). For every route change after the deploy the rule is a stop, not a note
+(§6.4, §6.5).
+
 **After bundle 1: the extension mode (AF-110, R3; the Safe's `nonce()` is 1 or more).** Bundle 1 (Safe tx nonce 0)
 writes the measured values on chain: each quote's price pools (`twapWindow`, `minLiquidity`), its `minCrankRaw`, the
 baskets' units. From then on the checker compares the chain with the config value by value (`CheckPortal9`:
@@ -1115,8 +1126,53 @@ venue, and for GBPA the history and position-concentration check); until then M 
 liquidity; `tools/deploy-config/README.md` "Rules", rule 7). **They are advisory, not part of `eligible`, until M
 approves their defaults** (run A18 found that at the literal threshold the committed EURC, XAUM and GBPA route pools
 fail the harmonic-minimum rule at the pin; `audit/P9_AUDIT_FINAL_CHANGES.md` §4.21, item 4): until then M reads them, and
-**a pool whose `a18Rules` fail is not admitted** (GBPA's condition above). WETH's and GBPA's admissions are steps 3 and
-4 of §6.5's planned sequence after §6.7.
+~~**a pool whose `a18Rules` fail is not admitted** (GBPA's condition above).~~ **Run A19: M's rule below replaces this
+sentence.** WETH's and GBPA's admissions are steps 3 and 4 of §6.5's planned sequence after §6.7.
+
+**M's concentration rule (M, 2026-10-27; register DR-C-110; run A19).** For **every post-deploy route change** (an
+admission here, a pool added, replaced or re-ordered by §6.5, every step of §6.5 "After §6.7"), each pool of the
+proposed route must pass all three, read from the re-measure's admission table at that day's head:
+
+- **(a) at least 7 days of history in the pool** (`7d` yes: the pool had code at the history's first block,
+  `codeAtHistoryStart`);
+- **(b) the 7-day minimum of the window's harmonic liquidity at least 0.25x the proposed floor** (`hmin/fl` >= 0.25;
+  `a18Rules.harmonicMinOverFloor`);
+- **(c) no single position above 80% of the pool's in-range liquidity** (`top pos` <= 0.80;
+  `a18Rules.largestPositionShare`, liquidity-weighted over the week; a lower bound, README rule 7).
+
+**A pool failing any of them is not proposed.** At the deploy itself (§3.2's re-measure), a deploy route that fails
+one is **shown to M, who decides** (record the decision in the deploy session log); it is never a silent refusal and
+the tools do not refuse it. **The columns stay advisory: they do not gate `eligible` and no tool changes** (M's
+ruling). **Read the numbers, not the `A18` column:** `measure.py`'s own pass/fail (`A18`, `a18Rules.pass`) still
+applies run A18's defaults (`A18_HARMONIC_MIN_OVER_FLOOR` 1.0, `A18_MAX_POSITION_SHARE` 0.5), which are stricter than
+M's rule, so a pool can read `A18` fail and pass M's rule (a `hmin/fl` between 0.25 and 1.0, or a `top pos` between
+0.5 and 0.8); M's thresholds go into `measure.py` and `tools/deploy-config/README.md` at the next audited change
+(AF-315).
+
+**What the rule says today** (run A18's head re-measure at 28,184,551, 2026-10-28 UTC, AF-286 and AF-291;
+`hmin/fl` and `top pos` as measured; nothing re-measured in run A19 for these pools):
+
+| Pool | Role | (a) 7 days | (b) `hmin/fl` (>= 0.25) | (c) `top pos` (<= 0.80) | M's rule |
+|---|---|---|---|---|---|
+| EURC v3 `0x6fd5…bFc1` | deploy route | yes | 1.22 | 0.28 | **passes** |
+| cirBTC v3 `0x8291…db41` | deploy route (primary) | yes | 3.99 | 0.002 | **passes** |
+| cirBTC Aero Lite `0xd945…2782` | deploy route (second) | yes | 2.26 | 0.14 | **passes** |
+| XAUM v3 `0x5E82…8A52` | deploy route | yes | 4.0 | 0.0 | **passes** |
+| ARGUS v3 `0x6A3b…1e02` | deploy route | yes | 3.79 | 0.003 | **passes** |
+| WETH Aero Lite `0x6F30…96FC` | route, not admitted | yes | 1.99 | 0.13 | **passes** (headroom 2.39 at that head) |
+| GBPA Aero Lite `0x5e93…02AE` | route, not admitted | yes | 1.0 | **0.99** | **fails (c)** (and not eligible: $17) |
+| EURC `0x7F83` `0x6f57…3742` | §6.5 step 1 | **no** | **0** | **0.92** | **fails (a), (b), (c)** |
+| cirBTC `0x7F83` `0x86a6…03c7` | §6.5 step 2 | **no** | **0** | 0.35 | **fails (a), (b)**; passes (c) |
+| WETH `0x7F83` `0xad5e…eace` | §6.5 step 3 | **no** | **0** | 0.52 | **fails (a), (b)**; passes (c) |
+| GBPA `0x7F83` `0xF343…9708` | §6.5 step 4 | **no** | **0** | **0.998** | **fails (a), (b), (c)** |
+
+The `0x7F83` pools fail (a) and (b) only because they are younger than the week (their series starts at zero
+liquidity before they existed), so (a) and (b) are decided on the day. **So, plainly:** every deploy route passes; **EURC's
+two-pool upgrade (§6.5 step 1) waits until its `0x7F83` pool has no LP over 80%** (one position held 92% of its in-range
+liquidity-time), as well as its 7 days; **WETH's admission on `0xad5e…` passes (c)** (0.52) **and needs (a) and (b) on the
+day**; cirBTC's step 2 likewise passes (c) and needs (a) and (b); **GBPA waits** (one manager-run position at 0.998, on
+either pool). (The brief of run A19 quoted GBPA's `0x7F83` pool at 95%: that is the pin figure of GBPA's Aero Lite
+pool; at A18's head the `0x7F83` pool read 0.998. Both fail (c).)
 
 
 WETH is a known, not-admitted quote at deploy (`quotes.WETH.admitAtDeploy` false, `notAdmittedReason`): run A11
@@ -1147,7 +1203,8 @@ python3 tools/deploy-config/price_pools.py check --config "$TMPDIR/weth-admit/po
 The temp config carries `quotes.WETH` re-measured at `$H` (its `twapWindow`, `minLiquidity`, `minCrankRaw`,
 `priceUsd1e18AtPin`), with `admitAtDeploy` still false: it is the **argument source** of step 2. Record `$H`, the WETH
 row of the admission table and the `diff` lines. **Stop** if the row is not eligible, its headroom is under 1.5, or a
-flag names WETH: WETH waits.
+flag names WETH: WETH waits. **Run A19: stop too if the pool fails M's concentration rule** (above: (a) 7 days, (b)
+`hmin/fl` >= 0.25, (c) `top pos` <= 0.80; record the three values).
 
 **2. M decides, then one Safe batch, verified before signing** (§3.1; the batch is built offline from the temp config
 and bound to it, so a changed value is refused):
@@ -1237,7 +1294,9 @@ deploy session log:
    (the registry's rules). **Record:** `$H`, the admission table (the whole `admission.<Q>` block of the measurements
    file), the proposed pools and the proposed band. Rules: 1 to 3 pools; the primary a TWAP; at most one v4 pool; never
    a v4 pool next to two TWAPs; every TWAP window ≥ 600 s; band 0 for one pool, in (0, 10,000] for more (25 bps is the
-   committed two-TWAP band).
+   committed two-TWAP band). **Run A19 (M, 2026-10-27; DR-C-110): every pool of the proposed route must pass M's
+   concentration rule** (§6.4: (a) 7 days of history, (b) `hmin/fl` >= 0.25, (c) `top pos` <= 0.80; read the values, not
+   the `A18` column); a pool that fails any of them is not proposed. **Record** the three values of each pool.
 3. **M decides** (the table, the proposal, the band; the winner is advice, never a change by itself).
 4. **The Safe `setPricePools` bundle, verified with `verify_batch.py`:** `python3 tools/deploy-config/price_pools.py
    bundle --config <temp> --quote <Q> --out docs/portal9/deploy/portal9-safe-bundle-price-pools-<Q>.json` (ONE Safe
@@ -1261,7 +1320,9 @@ approved Aero's full-launch factory `0x7F83…9751` as an `AERO_LITE_TWAP` venue
 four changes follow, **each its own Safe batch with its own measurement gate at that day's head** (steps 2–5 above):
 a read-only re-measure on a temp config (`measure.py --config <temp> --block $H --no-head --write`), the admission
 table's rows of every pool in the proposed route `eligible`, headroom at least 1.5, no `flags:` line naming the quote,
-their `a18Rules` passing (M reads them while they are advisory, §6.4), `remeasure.py routes`, the two TWAPs of a two-pool
+~~their `a18Rules` passing (M reads them while they are advisory, §6.4)~~ **M's concentration rule passing for every
+pool of the proposed route** (run A19, DR-C-110, §6.4: (a), (b) at 0.25x, (c) at 80%; the columns stay advisory and the
+`A18` column applies stricter defaults, so read the values), `remeasure.py routes`, the two TWAPs of a two-pool
 route agreeing within the band at `$H` (their rows' `twapUsd`), `price_pools.py check`, then the batch built from the
 temp config (`price_pools.py bundle`) and verified (`verify_batch.py`: offline the known venues, at `verify` the venue
 approved on chain), its post-execution reads and a keeper pass. The temp config's rows on the new venue name
@@ -1270,10 +1331,10 @@ approved on chain), its post-execution reads and a keeper pass. The temp config'
 
 | Step | Quote | The route after | Primary, and why (the bond rule above) | Batch |
 |---|---|---|---|---|
-| 1 | EURC | `[v3 0x6fd5F2fb831940DcD61A98c5B3aCB7D8C6f3bFc1, 0x7F83's EURC/USDC 0x6f57b4c22155cef09f17184c954f227ff0493742 (spacing 1)]`, band **25** | **The v3 pool**: it is EURC's committed, longest-lived pool (cardinality 1,000; 17.4x its floor at run A16b's head) on a venue that has not moved, and the bond refresh and bUSDC-EURC's basket bond read `pricePools[0]` only; `0x7F83`'s pool is deeper (about $426k at A16b's head) but days old, its liquidity just migrated and gauge-incentivised (it can move again). Re-order later, by this procedure, only when the `0x7F83` pool has 7 days of history, passes run A18's rules and has been the steadier of the two. The Zap whitelist (each basket constituent's primary) is unchanged. EURC is cross-checked on chain again (two TWAPs, band 25), and the keeper's TWAP guard drops EURC (a two-pool route needs none; AF-264) | `price_pools.py bundle --quote EURC` (runbook 6.5): one `setPricePools` |
-| 2 | cirBTC | `[v3 0x82916bee18fCEF517B26C72d7Cb5F13694E1dB41, 0x7F83's cirBTC/USDC 0x86a68d86465bcf19779454e1b4d31368740503c7 (spacing 50)]`, band **25**: the Aero Lite second pool `0xd945…2782` replaced | **The v3 pool, unchanged**: the deepest and oldest cirBTC pool ($11.24M, 4.03x its floor at A16b's head); only the second pool moves, off the draining Aero Lite pool (1.055x at A16b's head) | `price_pools.py bundle --quote cirBTC` (6.5): one `setPricePools` |
-| 3 | WETH | `[0x7F83's WETH/USDC 0xad5eea00214715cce97cdc4d0d13e9ee2b57eace (spacing 50)]`, band **0**: admitted (§6.4) | **The only pool**: WETH's committed Aero Lite pool `0x6F30…96FC` sat at 0.61x its floor at A16b's head, and `0x7F83`'s pool held about $471k; a one-pool quote's bond reads that pool. No basket uses WETH. The temp config's `quotes.WETH.pricePools` is that one row; its `minCrankRaw` the table's price (`ceil($1 / twapUsd)` in raw units) | `price_pools.py bundle --quote WETH --admit` (runbook 6.4): `admitQuote` + `setPricePools` |
-| 4 | GBPA | `[0x7F83's GBPA/USDC 0xF343caBe8bF938a7E413824CAea37bFD7aFA9708 (spacing 1)]`, band **0**: admitted (§6.4) | **The only pool, and only once it passes run A18's rules**: at least 7 days of history (it held only dust before block 27,957,486, so not before about 2026-11-03), the 7-day minimum of its window's harmonic liquidity above the floor, and no single position dominating its in-range liquidity (run A16b: one manager-run position burned and re-minted every few blocks). Until then GBPA waits | `price_pools.py bundle --quote GBPA --admit` (6.4): `admitQuote` + `setPricePools` |
+| 1 | EURC | `[v3 0x6fd5F2fb831940DcD61A98c5B3aCB7D8C6f3bFc1, 0x7F83's EURC/USDC 0x6f57b4c22155cef09f17184c954f227ff0493742 (spacing 1)]`, band **25** | **The v3 pool**: it is EURC's committed, longest-lived pool (cardinality 1,000; 17.4x its floor at run A16b's head) on a venue that has not moved, and the bond refresh and bUSDC-EURC's basket bond read `pricePools[0]` only; `0x7F83`'s pool is deeper (about $426k at A16b's head) but days old, its liquidity just migrated and gauge-incentivised (it can move again). Re-order later, by this procedure, only when the `0x7F83` pool has 7 days of history, passes ~~run A18's rules~~ M's concentration rule (run A19) and has been the steadier of the two. **Run A19: this step waits until `0x6f57…` has no LP above 80% of its in-range liquidity (0.92 at A18's head), besides (a) and (b)**. The Zap whitelist (each basket constituent's primary) is unchanged. EURC is cross-checked on chain again (two TWAPs, band 25), and the keeper's TWAP guard drops EURC (a two-pool route needs none; AF-264) | `price_pools.py bundle --quote EURC` (runbook 6.5): one `setPricePools` |
+| 2 | cirBTC | `[v3 0x82916bee18fCEF517B26C72d7Cb5F13694E1dB41, 0x7F83's cirBTC/USDC 0x86a68d86465bcf19779454e1b4d31368740503c7 (spacing 50)]`, band **25**: the Aero Lite second pool `0xd945…2782` replaced | **The v3 pool, unchanged**: the deepest and oldest cirBTC pool ($11.24M, 4.03x its floor at A16b's head); only the second pool moves, off the draining Aero Lite pool (1.055x at A16b's head). **Run A19 (M's rule): `0x86a6…` passes (c) (0.35 at A18's head) and needs (a) and (b) on the day** | `price_pools.py bundle --quote cirBTC` (6.5): one `setPricePools` |
+| 3 | WETH | `[0x7F83's WETH/USDC 0xad5eea00214715cce97cdc4d0d13e9ee2b57eace (spacing 50)]`, band **0**: admitted (§6.4) | **The only pool**: WETH's committed Aero Lite pool `0x6F30…96FC` sat at 0.61x its floor at A16b's head, and `0x7F83`'s pool held about $471k; a one-pool quote's bond reads that pool. No basket uses WETH. The temp config's `quotes.WETH.pricePools` is that one row; its `minCrankRaw` the table's price (`ceil($1 / twapUsd)` in raw units). **Run A19 (M's rule): `0xad5e…` passes (c) (0.52 at A18's head) and needs (a) and (b) on the day** | `price_pools.py bundle --quote WETH --admit` (runbook 6.4): `admitQuote` + `setPricePools` |
+| 4 | GBPA | `[0x7F83's GBPA/USDC 0xF343caBe8bF938a7E413824CAea37bFD7aFA9708 (spacing 1)]`, band **0**: admitted (§6.4) | **The only pool, and only once it passes ~~run A18's rules~~ M's concentration rule (run A19, DR-C-110)**: at least 7 days of history (it held only dust before block 27,957,486, so not before about 2026-11-03), the 7-day minimum of its window's harmonic liquidity ~~above the floor~~ at least 0.25x the floor, and no single position above 80% of its in-range liquidity (0.998 at A18's head) (run A16b: one manager-run position burned and re-minted every few blocks). Until then GBPA waits | `price_pools.py bundle --quote GBPA --admit` (6.4): `admitQuote` + `setPricePools` |
 
 **The keeper at each step (run A19; keeper run B15, `ec677d77`).** Step 1 (EURC two-pool): the next route check drops
 EURC's TWAP guard (`p9:twap-guard-venue:EURC` `dropped`: a two-pool route needs none) and `0x6f57…` becomes a route
@@ -1426,6 +1487,9 @@ them and nothing names their `0x7F83` pools: their step is §6.4, opened by M af
    (`p9:twap-guard-venue:EURC` `switched`, "a better class qualified"; AF-264). ARGUS and XAUM are unchanged (no pool on
    `0x7F83`). A de-approval takes them out again at the next route check.
 6. **Then the planned route changes** (§6.5, "After §6.7"), each its own Safe batch with its own measurement gate.
+   **Run A19 (M, 2026-10-27; DR-C-110): the venue approval itself moves no route, so M's concentration rule (§6.4) does
+   not gate this batch; it gates each route change that follows**, pool by pool. At A18's head every `0x7F83` pool was
+   under 7 days old (so (a) and (b) fail until it is), and EURC's and GBPA's pools fail (c) as well (§6.4's table).
 
 **Withdrawing a venue** (`setPriceVenue(factory, kind, false)`; any known venue): `venues.py bundle --factory <F>
 --withdraw --rpc-url arc --out …` first reads, on chain, every config quote the registry admits and its live
