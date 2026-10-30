@@ -1134,6 +1134,127 @@ built and the image job's handoff-check did not run inside it; AF-130's compose-
 8. Item 3: EURC's `0x6f57…` counts as "TWAP-capable" only if its oracle serves EURC's route window (cardinality 900, A16b); if not, it is chosen at spot (class 1), still over the v4 pool; and its agreement with EURC's primary is not in A16b's records (a disagreeing pool is not chosen, and EURC keeps its v4-only choice).
 9. Item 3: after §6.4 WETH's and GBPA's only well-funded pools are their own route pools, so their guards fall to unmeasured v4 pools or stay missing (B14 found #2 for the one-pool quotes; nothing here changes that).
 
+## Run B16 (2026-10-30)
+
+Andrew's round-7 report (2026-10-28, keeper `ec677d77`), eight items on `portal9/audit-final-1-keeper` from `ec677d77`
+(run B15's record). Commits prefixed `Keeper audit-final (run B16)`, one per item, each with a test that fails before
+the fix; not pushed. Keeper only; no RPC or network call (fakes and fixtures in every test); no URL on any command
+line; no run against mainnet; Node 24 (24.21.0). The root `SESSION_LOG.md` is untouched; `contracts-portal9/` and
+`tools/` are untouched; the contracts worktree (`~/argus/p9-af-contracts`, `portal9/audit-final-1` at `3dbde45b`, run
+A20) was read with `git -C` and `grep` only (the token factory's CREATE2 prediction, `markPool`, the deploy config's
+`admitAtDeploy`). No tag moved or created.
+
+| Item | Commit | Change |
+|---|---|---|
+| 1 (High: an empty v3 tier aborted the route check) | `0e052d9e` | `StandardLiquidityMonitor.routeCandidates`: an approved venue's pool that cannot be verified or valued (an empty Uniswap v3 pool on an unused fee tier answers `slot0` zero: `twapGuard: zero spot price`, `monitor-liquidity.ts:171-177` through `usdFromSqrtPrice`) is skipped and named (`failed`: pool, venue, kind, tier, error); `prices()` raises **`p9:route-candidate-skipped:<quote>:<pool>`** (warn, a condition of the route check: pool, venue, kind, fee tier, reason). The floor and primary alerts (`p9:price-liquidity`, `p9:price-liquidity-warn`) are committed in their own transaction **before** the primary price is read or the candidates are listed (`monitor.ts` early commit), so nothing later can suppress them; the full commit writes the rest and resolves keys that left. Test: an empty v3 tier next to a drained primary (one-pool XAUM, two-pool cirBTC): the critical fires, the empty pool is named with tier 3000 and its reason, the check completes and the key resolves once the pool is initialised; a later dollar read throwing still leaves the critical. Three older tests that expected an approved candidate's failure to reject the check now assert it is skipped and named. |
+| 2 (Medium, AF-334: pools paid before marked) | `68b99660` | **(a)** `P9Planner.poolGate`: before `claimDividendsFor(holder)` on a holder with code (`eth_getCode` at the plan's block), an `eth_call` of `token.markPool(holder)` from the keeper wallet (`markPool` is permissionless: the token checks `factory()`, LineControl's `dexFactories`, the pair and the factory's lookup, `ArgusV6Token.sol:262-297`): a mark that would succeed is planned **instead of** the payment (one target with the factory scan's mark); a holder that reverts the mark but answers `factory()` with a non-zero address is **not paid** and raises **`p9:unmarkable-pool:<token>:<holder>`** (warn); a contract with no `factory()` (a wallet, a Safe) and an account are paid; an RPC failure (not an answer) throws, nobody is paid that pass. Used by the crank's dividend duty and by the holder process (when it observes a P9 job and again at the send's block). **(b)** `module.plan` lists the marks first (before cranks and dividends), every pass. **(c)** one cursor per `dexFactories` entry, never restarted per launch (below). **(d)** 10,000-block windows where the endpoints take them, Arc's official host's serial rules otherwise (below). |
+| 3 (Medium: keeper-api could not deliver alerts) | `d4b19f7d` | `deploy/compose.yaml`: keeper-api mounts `/etc/argus-keeper/secrets/webhook.json` at `/secrets/webhook.json` read-only (the webhook file only, no keystore), so the run B13 alert watchdog (`src/processes/api.ts:28`) delivers a frozen or dead crank's alerts. Test: every process under `src/processes` that builds the webhook (api, crank, holder, ledger; found from the source) has a compose service that mounts it read-only at `operations.json.example`'s `webhookFile`. The systemd unit and the single-container Railway service needed no change. |
+| 4 (Medium: an unpriceable quote was silent) | `63f886da` | **`p9:quote-unpriced:<quote>`** (critical) whenever `priceUsd` is not ok (or 0), whatever the cause (pools under their floors, or two TWAPs outside the band with every pool deep, which raised nothing before: the route check fell back to the primary's spot, `monitor.ts:831-832`); the spot is context only (`spotUsd`, or `spotError`); committed with the floor alerts, so a primary with no spot cannot hide it. Test: two TWAPs apart on a deep two-pool route (critical, no floor alert), resolved when priced, and an empty primary. |
+| 5 (Medium: the Portal 8 cutover) | `0e7fb24d` | **(a)** `p8SendStall`: a P8 crank tick whose every send was refused or dropped (or whose submit threw) is the stall `refused`, not a planned launch (`crank.ts:286-297`), so the preflight cannot say stoppable after every send was refused. **(b)** census caught-up by cursor lag: `caughtUp` counts cursors within `lagBlocks` of the head (`p8HolderLagBlocks`: one round of the census over every group at about two blocks a tick, doubled, at least 120), `atHead` keeps the old count (`p8/reader.ts:204-246`); 900 launches now report caught up. **(c)** `P8Runtime.plan`: the registry cursor (the crank's discovery head) may be within `P8_REGISTRY_HEAD_LAG_BLOCKS` (120) of the planning block either side; completeness stays the `launchCount` at the planning block; holder push mode no longer throws on every tick (`holders/p8.ts:50, :58`). **(d)** `docs/CUTOVER_RUNBOOK.md`: who pushes Portal 8 dividends, phase by phase (below), proof (1) by cursor lag, the preflight's new stall, and step 2's stop proof (below). |
+| 6 (Low: a truncated `eth_getLogs` lost holders) | `09105cac` | `holderRescanTick` (`src/modules/holders/rescan.ts`): one launch at a time, one window of its `Transfer` logs a tick (one address per request, the census's span), from its origin up to the regular scan's cursor, launch by launch, then over again; a holder the regular scan never recorded is inserted and raised, **`holders:rescan-added:<module>:<token>`** (warn); a failing window **`holders:rescan-error:<module>`** (warn). Run by the holder process after each P9 holder tick and each P8 census tick. |
+| 7 (Low: AR-5) | `dbd58bd8` | `ar5Revert` matches Arc's native USDC's `Error("Blocked address")` (the data and the message alone), `ar5.ts:33-52`. |
+| 8 (docs) | `6aca4be6` | `TwapGuardBandError` (and its doc comment, `EXAMPLES.md`): "(EURC, XAUM and ARGUS at deploy; WETH and GBPA once admitted)", as the deploy config (`portal9-deploy-config.json`: EURC, XAUM, ARGUS one pool each, `admitAtDeploy` true; WETH, GBPA false). |
+| 9 | (this record) | Checks below. |
+
+**Item 2(c): can a launch token's address be known before Portal 9's deployment block? Yes, so the one-time backfill
+applies.** The token factory and the Portal are CREATE2-deployed at addresses the deploy tool predicts from the
+published config (`DEPLOY_RUNBOOK.md` stage A: "17 CREATE2 deploys … each address asserted equal to its
+prediction"), and a token lands at CREATE2(tokenFactory, `keccak256(abi.encode(portal, launcher, tokenSalt))`,
+`keccak256(creationCode ++ abi.encode(name, symbol))`) (`ArgusV6TokenFactory.sol:8-12, 39-45`): a launcher knows its
+token's address before it launches, and before the deploy. A Uniswap v3 or Aerodrome CL factory creates a pool for an
+address with no code. So a pool of a launch token can predate the deployment block. **Design:** the forward cursor
+(`p9_anchors` `factory:<factory>`) starts at max(the factory's creation block, `p9.yaml` `fromBlock`; the deployment
+block); each factory created before the deployment gets ONE one-time backfill from its creation block up to the
+deployment (`factory-backfill:<factory>`), read only after every forward cursor is at the head (no backfill window is
+read while a forward one is behind), and never again. Every `PoolCreated` of the factory is recorded with both tokens
+(migration 024, `p9_factory_pools`), so a launch found later already has its candidates (the rows naming it; 006's
+rows of the old per-launch scan are read too). A reorganised forward anchor drops that factory's rows since its start
+and rescans (`p9-reorg:factory:<factory>`; the backfill is below the deployment and kept). The scan runs in its own
+crank loop (`p9-factories`, 1 s), so its spacing never holds up a plan; a failing factory backs off 1 s, doubling, at
+most 600 s, and stays in `p9-factory-scan` while it waits. `p9.yaml` `dexFactories` `fromBlock` is each factory's
+**creation** block (the example says so; the production values are still AF-335, Potato's).
+
+**Item 2(d): ranges and the official host.** `factoryScanPacing`: whenever an endpoint is `rpc.mainnet.arc.io` (the
+pool may fail over to it at any request), the serial rules: 2,000-block windows, one address per `eth_getLogs` (each
+request names one factory, no token filter), at least 1 s between the scan's requests (headers and approval reads
+included), the backoff above, 8 windows a tick. Otherwise the widest range the pool's endpoints take now
+(`logsRangeMax`, `KEEPER_RPC_CAPS` holds), at most 10,000, no spacing. Progress in `keeper_runtime` `p9:factory-scan`
+(`behind` per factory and phase).
+
+**Item 2: time to a launch's first markPool candidate, before and after.** The report's own parameters were not
+available here, so Andrew's two cases were re-run on a fixed synthetic model (`test/audit-final-b16.test.ts`
+`timeToCandidate`; the "before" figures from the same harness run against `ec677d77`'s `factories.ts`): four
+configured factories (the three deploy-time ones and `0x7F83`), each created 100,000 blocks (about 14 h) before the
+deployment block, the launch's pool created 3,000 blocks after it, the head 5,000 after it, every request (an
+`eth_getLogs`, a header, an approval read) one second apart (the official host's serial rule):
+
+| Launches | Before (`ec677d77`): requests (`eth_getLogs`), ticks | ≈ time at 1 s/request | After: requests (`eth_getLogs`), ticks | time |
+|---|---|---|---|---|
+| 7 | 14,948 (5,824), 104 | about 4.2 h | 28 (8), 1 | 27 s |
+| 200 | 415,616 (166,400), 104 | about 4.8 days | 28 (8), 1 | 27 s |
+
+Before, each (factory, launch) pair scanned from the factory's creation block in 1,000-block chunks with two
+`eth_getLogs` each (both token orderings), so a tick cost 2 × launches × factories requests and a launch found later
+started over; the time grows with the launches and with the blocks since the factory's creation (on Arc's real
+factories, created millions of blocks before the deployment, weeks). After, it depends on neither: a pool created
+after the deployment is found within the forward windows of the first tick (with 10,000-block windows: one window per
+factory, no spacing). The first mark then goes out at that launch's next plan (`module.plan` lists marks first). The
+one-time backfill below the deployment costs about ⌈(deployment − creation) / 2,000⌉ windows of three requests per
+factory on the official host (25,000,000 blocks: about 10.4 h per factory), a fifth of that at 10,000 blocks, and
+starts only once the forward cursors are at the head.
+
+**Item 5(d): who pushes Portal 8 dividends, and the stop proof.** The runbook's §0 item 5 now has a phase table: the
+old keeper pushes them through the shadow, the preflight and from `STOP` (its dividend schedule only, C2) until the
+GK's census is caught up **by cursor lag** for a full day and proof (2) has passed; then `holderFile` `p8: true`, the
+GK's holder wallets from their first clean rotation (proof (3)), and the old keeper's dividend schedule stopped right
+after (a short overlap). **Whether the old keeper's crank and dividend sends share a wallet cannot be checked here**
+(its code and wallets are not in this repo; C1 and C2 are Potato's). Because its dividend pushes keep running after
+`STOP`, a shared wallet's nonce keeps moving, so step 2's proof is now **"no crank transaction since `STOP`"**:
+`cutover-compare.ts shadow` prints `stopProof[]` per wallet (`crankSends`: every transaction that is not purely
+Portal 8 `claimDividendsFor`, unclassified and reverted ones included; `p8DividendSends`; `sharesCrankAndDividends`;
+`stopped`), and every `stopped` must be true; the old "`startNonce` = `endNonce`" rule is struck through and kept for
+a wallet that pushes no dividends; a shadow over the 24 h before `STOP` shows whether a wallet shares.
+
+**New config keys.** None. `p9.yaml` `dexFactories` `fromBlock` now means the factory's creation block (the scan
+starts its forward cursor at max(it, `deploymentBlock`) and reads below the deployment once). New constants:
+`OFFICIAL_SCAN_PACING`, `FACTORY_SCAN_SPAN_MAX`, `FACTORY_SCAN_BACKOFF_MAX_MS`, `P8_HOLDER_LAG_MIN_BLOCKS`,
+`P8_REGISTRY_HEAD_LAG_BLOCKS` (120). Migration 024 (`p9_factory_pools`). No new environment variable.
+
+**Alerts (§6).** New: `p9:route-candidate-skipped:<quote>:<pool>` (warn), `p9:unmarkable-pool:<token>:<holder>`
+(warn), `p9:quote-unpriced:<quote>` (**critical**), `holders:rescan-added:<module>:<token>` and
+`holders:rescan-error:<module>` (warn). Changed: `p9-factory-scan` (per factory, paced, backoff), `p9:ar-5:<target>`
+(also "Blocked address"), `p9-reorg:factory:<factory>` (the subject is the factory, no longer factory:token). The §6
+header recount: 84 rows, 96 key patterns (B15: 80, 91).
+
+**Runtime and status surface.** `keeper_runtime`: `p9:factory-scan`, `holders:rescan:p9`, `holders:rescan:p8`.
+`p9_anchors`: `factory:<factory>`, `factory-backfill:<factory>` (the old `factory:<factory>:<token>` rows are no longer
+read or written). `p9_monitor_state` `prices:<quote>` gains `failed`. `/status` `p8Holders` gains `lagBlocks` and
+`atHead` (`caughtUp` and `behind` by lag). `cutover-compare.ts shadow` gains `stopProof[]`; the preflight's reasons
+can name the stall `refused`. A new crank loop, `p9-factories`. `/healthz` body unchanged.
+
+**Checks (item 9; local; hosted CI still blocked, AF-28).** macOS, Node 24.21.0 (`/opt/homebrew/opt/node@24`), at
+`6aca4be6`: `npm run typecheck` clean; `npm test > /tmp/b16-test.log 2>&1` exit 0: **839 tests, 838 pass, 0 fail, 1
+skipped** (the real-snapshot import, as before), 90.8 s (run B15: 824, 823 pass, 1 skipped; +15 in
+`test/audit-final-b16.test.ts`: item 1 two, item 2 four, items 3, 4, 6, 7 and 8 one each, item 5 four). Every
+item's new test fails against the source before its fix (items 2, 5 and 6 at the import of the new
+module or export, the others on their assertions; items 1, 3, 4 and 7 were run so). Not re-run this time: `npm run test:a6` (the sender is unchanged),
+`handoff-check` in its three modes on the CI fixture (only its unit tests, which pass), Docker (not checked).
+
+**Found, not fixed (for M).**
+1. Item 1: `p9:route-candidate-skipped` is a standing warn for every empty fee tier on an approved venue (cirBTC's and XAUM's at deploy) for as long as the pool stays empty: the report asked for a warning; an "empty pool" exemption (or info severity for `slot0` zero) would quiet it. M's call.
+2. Item 2(a): a contract holder that answers `factory()` but is not a pool (some smart wallets) is not paid and alerted (`p9:unmarkable-pool`): by the rule asked for; the alert names it.
+3. Item 2(a): the gate costs one `eth_getCode` per payable holder per plan (and two `eth_call`s for a holder with code); a gate read that fails (an RPC failure) fails that launch's plan for the pass, as any planner read does.
+4. Item 2(c): `p9_factory_pools` keeps every pool the configured factories ever create (all of Arc's Uniswap v3 and Aero CL pools), not only launch pools: bounded by the chain's history, not by config.
+5. Item 2(d): the 1 s spacing is the factory scan's own; the keeper's other loops (planning, the monitor, the holder census) are not spaced by it on the official host (the pool's 429 handling applies to them, as before). The official rules apply whenever any endpoint is the official host, even beside a paid node (conservative).
+6. Item 2: the 7- and 200-launch figures are this run's synthetic model (the report's parameters were not available here); Andrew's own figures may differ in Δ and factory count, not in the shape (before: ∝ launches × factories × blocks since creation; after: independent of launches).
+7. Item 5(b): `lagBlocks` assumes about two Arc blocks a 1 s holder tick; a `holders.json` `intervalMs` far above 1 s makes a real round longer than the tolerance (not configurable).
+8. Item 5(c): the tolerance applies to the crank's own P8 plans too (they plan at the registry cursor, 0 apart, so nothing changes for them).
+9. Item 5(d): whether the old keeper's cranks and dividend pushes share a wallet stays unknown until Potato runs the pre-`STOP` shadow (C1, C2).
+10. Item 6: a P8 rescan round over about 14,000 launches at 10,000-block windows and 1,000,000 blocks each takes about 1.4 M ticks (16 days at 1 s): a safety net, found within one round; the rescan's own `eth_getLogs` could be truncated too (the next round repeats it).
+11. Item 7: the exact on-chain shape of Arc USDC's blocked-address revert was not measured (no RPC this run): matched by the text "Blocked address" in an `Error(string)` or the message; a custom error with its own selector would not match.
+12. Item 8: `scripts/rehearse-p9.ts:102` and `test/rehearse-p9.test.ts:18` still say six quotes are admitted at deploy, GBPA included; the deploy config has GBPA `admitAtDeploy` false. Outside item 8 (the rehearsal binding's counts); not changed.
+13. Session log: run B2 (`56a72145`) removed `docs/portal9/SESSION_LOG.md` from this branch (the integration log is the contracts branch's, which run A copies keeper entries into) and runs B3 to B6 noted it "not recreated". This run's instructions asked for a "Run B16" entry there, so it is recreated in its own commit (the record commit's successor), easy to drop if the integration log should stay on the contracts branch only.
+
 ## Potato checklist (2026-10-06h)
 
 > **Cutover from the old keeper: [`docs/CUTOVER_RUNBOOK.md`](docs/CUTOVER_RUNBOOK.md)** (2026-10-07). It starts
