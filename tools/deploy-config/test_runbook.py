@@ -166,3 +166,47 @@ class CanaryRebuild(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class R4PricePoolsSignature(unittest.TestCase):
+    """Run A21 (R4, Andrew's round 7): runbook §6.4 step 3 read `pricePools(address)` with its struct fields in the wrong
+    order. Every `pricePools(address)(...)` signature in the runbook must be the view's ABI output, read from the
+    build (QuoteRegistry.pricePools returns PricePool[] and the band; PricePoolSpec is setPricePools' input)."""
+
+    def abi_output(self):
+        art = os.path.join(REPO, "contracts-portal9", "out", "ArgusV6QuoteRegistry.sol", "ArgusV6QuoteRegistry.json")
+        if not os.path.exists(art):
+            self.skipTest("no build (cd contracts-portal9 && forge build)")
+        with open(art) as f:
+            fn = next(x for x in json.load(f)["abi"] if x.get("name") == "pricePools")
+
+        def canon(i):
+            t = i["type"]
+            return "(" + ",".join(canon(c) for c in i["components"]) + ")" + t[5:] if t.startswith("tuple") else t
+        return "(" + ",".join(canon(o) for o in fn["outputs"]) + ")"
+
+    def test_R4_every_pricePools_signature_is_the_views_abi(self):
+        want = self.abi_output()
+        self.assertEqual(want, "((address,bool,bytes32,address,bytes32,bool,uint8,uint32,uint128)[],uint16)")
+        sigs = re.findall(r'"pricePools\(address\)(\(.*?\)\[\],uint16\))"', procedure())
+        self.assertGreaterEqual(len(sigs), 2)
+        self.assertEqual(sorted(set(sigs)), [want])
+        self.assertNotIn("(bytes32,address,address,bytes32,uint32,uint128,bool,bool,uint8)", procedure())
+
+    def test_R4_a_round_trip_through_the_runbook_signature(self):
+        """An encoded PricePool[] and band decode through the runbook's type string field by field (the minimal ABI
+        codec, as cast abi-decode would; §9 (A21) records the cast call on the rehearsal fork)."""
+        want = self.abi_output()
+        sys.path.insert(0, os.path.join(REPO, "tools", "portal9-eventscan"))
+        import abi as codec
+        types = re.findall(r"[a-z0-9]+", want[2:want.index(")")])
+        tree = [("array", ("tuple", [(f"f{i}", ("elem", t)) for i, t in enumerate(types)]), None), ("elem", "uint16")]
+        entry = {"f0": "0x" + "0e" * 20, "f1": False, "f2": "0x" + b"AERO_LITE_TWAP".hex().ljust(64, "0"),
+                 "f3": "0x" + "ad" * 20, "f4": "0x" + "00" * 32, "f5": True, "f6": 6, "f7": 960, "f8": 123456789}
+        raw = codec.encode(tree, [[entry], 0])
+        pools, band = codec.decode(tree, raw)
+        got = {k: ("0x" + bytes(v).hex() if isinstance(v, (bytes, bytearray)) else v) for k, v in pools[0].items()}
+        self.assertEqual({k: (v.lower() if isinstance(v, str) else v) for k, v in got.items()},
+                         {k: (v.lower() if isinstance(v, str) else v) for k, v in entry.items()})
+        self.assertEqual(band, 0)
+        self.assertEqual(types, ["address", "bool", "bytes32", "address", "bytes32", "bool", "uint8", "uint32", "uint128"])

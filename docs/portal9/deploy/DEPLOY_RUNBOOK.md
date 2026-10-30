@@ -1413,8 +1413,13 @@ sha256 with M's decision in the deploy session log (an approval of the temp conf
 QR=$(jq -r .line.QuoteRegistry docs/portal9/deploy/portal9-predicted-addresses.json); WETH=0x128cC466B61f542da60c70e3aA11c10e19B84EDB
 cast call "$QR" "admitted(address)(bool)" "$WETH" --rpc-url arc                       # true
 cast call "$QR" "minCrankRaw(address)(uint256)" "$WETH" --rpc-url arc                 # = the temp config's quotes.WETH.minCrankRaw
-cast call "$QR" "pricePools(address)((bytes32,address,address,bytes32,uint32,uint128,bool,bool,uint8)[],uint16)" "$WETH" --rpc-url arc
-#   one entry: the Aero pool, the temp config's twapWindow and minLiquidity; band 0
+cast call "$QR" "pricePools(address)((address,bool,bytes32,address,bytes32,bool,uint8,uint32,uint128)[],uint16)" "$WETH" --rpc-url arc
+#   one entry: the Aero pool, the temp config's twapWindow and minLiquidity; band 0. Run A21 (R4; Andrew's round 7):
+#   the view returns PricePool[] (src/types/ArgusV6Types.sol:167-177: reader, currentPriceOnly, kind, pool, poolId,
+#   quoteIsToken0, usdDecimals, twapWindow, minLiquidity) and the band; the signature before run A21 read them in
+#   another order. Each entry: (reader, false, bytes32("AERO_LITE_TWAP"), the pool, 0x00…, quoteIsToken0, 6,
+#   twapWindow, minLiquidity). setPricePools' INPUT is PricePoolSpec (:155-161: factory, pool, v4Key, twapWindow,
+#   minLiquidity); verify_batch.py decodes that one from the batch.
 cast call "$QR" "priceUsd(address)(uint256,uint256,bool)" "$WETH" --rpc-url arc      # ok = true, a live price
 ```
 
@@ -1486,7 +1491,7 @@ deploy session log:
    `--admit`; the config's `admitAtDeploy` stays false, the deploy-time fact), and an admitted quote is never admitted
    twice. `verify_batch.py verify` (always on chain) refuses a 6.5 batch for a quote the registry does not admit and a
    6.4 batch for one it does. Offline, the config's `admitAtDeploy` decides, as before.
-5. **The post-execution check and a keeper pass:** `cast call <QuoteRegistry> "pricePools(address)(...)" <Q>` shows
+5. **The post-execution check and a keeper pass:** `cast call <QuoteRegistry> "pricePools(address)((address,bool,bytes32,address,bytes32,bool,uint8,uint32,uint128)[],uint16)" <Q> --rpc-url arc` (§6.4 step 3's signature, run A21) shows
    exactly the proposed pools and band; `priceUsd(<Q>)` is ok; then one keeper pass showing the new pool measured
    (`p9:price-liquidity:<Q>:<new id>` evaluated, inactive) and the alert of step 1 cleared.
 6. **The same change applied to the tooling, in a follow-up PR:** `measure.py` `ROUTES[<Q>]` (and `maxDeviationBps`),
