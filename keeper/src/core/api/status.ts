@@ -148,7 +148,8 @@ export function status(store: Store, required = ["keeper-crank", "keeper-api"], 
     c9: getRuntime(store, "c9:watch") ?? null,
     // Run B13 item 3: the holder process's Portal 8 holder census (`holders:p8`): head, span, requests, launches, caughtUp,
     // behind, minCursor, behindBlocks, reset, estimatedTicksLeft, intervalMs, at; run B14 item 2: `mode` (`census` or `push`,
-    // holderFile p8). Null until the holder's first P8 tick.
+    // holderFile p8); run B16 item 5(b): `lagBlocks`, `atHead`; run B16b item 2: `blocksPerTick` (what `lagBlocks` is
+    // derived from). Null until the holder's first P8 tick.
     p8Holders: getRuntime(store, "holders:p8") ?? null,
     // Run B12 item 1: each v4 PoolManager's hookless-pool stream (`p9:v4-pools:<manager>`): fromBlock, cursor, head,
     // remainingBlocks, caughtUp, chunkSpan, chunksRead, passesLeft, pools, at. Empty until the monitor's first pass.

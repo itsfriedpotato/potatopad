@@ -564,3 +564,69 @@ test('B16b item 1: an uninitialised or empty pool on an approved venue (slot0 ze
     assert.equal(emptyLogs().length, 2);
     f.store.close();
 });
+
+// ---------------------------------------------------------------- run B16b item 2: the caught-up lag follows the holder tick
+
+import { ARC_BLOCK_MS, p8HolderBlocksPerTick } from '../src/modules/p8/reader.ts';
+import { holderP8Tick } from '../src/modules/holders/p8.ts';
+import type { HolderP8Source } from '../src/modules/holders/p8.ts';
+
+test('B16b item 2: p8HolderLagBlocks is derived from holders.json intervalMs and the block time (B16 assumed two blocks a 1 s tick): intervalMs 1000 gives B16\'s value, 10000 ten times it (the 120-block floor kept), a measured head advance above the configured one widens it; the census at 900 launches reports caught up at both (and 2,000 launches at 60 s, where B16\'s fixed 120 did not), driven through the holder tick', async () => {
+    const b16 = (n: number) => Math.max(P8_HOLDER_LAG_MIN_BLOCKS, 4 * Math.ceil(Math.ceil(n / 100) / 8));   // run B16's formula
+    assert.equal(ARC_BLOCK_MS, 500);
+    assert.deepEqual([p8HolderBlocksPerTick(1000), p8HolderBlocksPerTick(10000), p8HolderBlocksPerTick(100), p8HolderBlocksPerTick(1000, 500, 7)], [2, 20, 1, 7]);
+    for (const n of [900, 14_000, 40_000]) {
+        assert.equal(p8HolderLagBlocks(n, 100, 8, p8HolderBlocksPerTick(1000)), b16(n), `${n}: 1 s is B16's value`);
+        assert.equal(p8HolderLagBlocks(n, 100, 8, p8HolderBlocksPerTick(10000)), 10 * b16(n), `${n}: 10 s is proportionally larger`);
+        assert.ok(p8HolderLagBlocks(n, 100, 8, 1) >= P8_HOLDER_LAG_MIN_BLOCKS, 'the floor is kept');
+    }
+    const portal = a(0x20);
+    const launches: P8Launch[] = Array.from({ length: 2000 }, (_, i) => ({ token: a(0x10000 + i), creator: a(2), hook: a(0x30000 + i), escrow: a(0x40000 + i), locker: a(5), positionId: String(i), tickStart: 0,
+        tickBond: 200, tokenIsToken0: true, quote: a(6), payout: a(6), quoteDecimals: 6, poolId: toHex(i + 1, { size: 32 }), burn: a(7), liquidity: a(8), lock: a(9) }));
+    for (const [N, intervalMs] of [[900, 1000], [900, 10000], [2000, 60000]] as const) {
+        const rpc = {
+            async request<T>(method: string, params: unknown[] = []): Promise<T> {
+                if (method === 'eth_getBlockByNumber') { const b = Number(BigInt(params[0] as string)); return { hash: toHex(b + 1, { size: 32 }), timestamp: '0x1' } as T; }
+                throw Error(`unexpected RPC ${method}`);
+            },
+            async getLogs(): Promise<never[]> { return []; },
+        };
+        const store = Store.open(':memory:');
+        try {
+            const runtime = new P8Runtime(store, rpc, { portal, fromBlock: 0, thresholds: {} });
+            for (const l of launches.slice(0, N)) runtime.db.save(l, 10);
+            const perTick = intervalMs / ARC_BLOCK_MS;
+            let head = 1_000, clock = 5_000_000;
+            const tick = () => holderP8Tick({ p8: runtime as unknown as HolderP8Source, store, rpc: { async blockNumber() { return head; }, logsRangeMax: () => 10_000 },
+                policy: { intervalMs, scanSpan: 10_000 }, mode: 'census', gate: () => false, lanes: [], deferred: new Map(), nextIndex: () => 0, now: () => clock });
+            const seen: { caughtUp: number; lag: number; perTick: number; withinB16: number }[] = [];
+            await tick();
+            for (let t = 0; t < 30; t++) {
+                head += perTick; clock += intervalMs;
+                const { census } = await tick();
+                const withinB16 = store.db.get<{ n: number }>('SELECT count(*) n FROM p8_cursors WHERE key>=? AND key<? AND block>=?', `${portal}:holders:`, `${portal}:holders;`, head - b16(N))!.n;
+                seen.push({ caughtUp: census!.caughtUp, lag: census!.lagBlocks, perTick: census!.blocksPerTick, withinB16 });
+            }
+            const last = seen.at(-1)!;
+            assert.deepEqual([last.perTick, last.lag], [perTick, intervalMs / 1000 * b16(N)], `${intervalMs} ms: derived from the tick`);
+            assert.ok(seen.slice(2).every(x => x.caughtUp === N), `${intervalMs} ms: every launch caught up on every tick once the backfill is done`);
+            // At the holders.json maximum (60 s, 120 blocks a tick), 2,000 launches (twenty groups, three ticks a round) lag
+            // up to 240 blocks: B16's fixed 120 silently failed proof (1); the derived tolerance does not.
+            if (intervalMs === 60000) assert.ok(seen.slice(2).some(x => x.withinB16 < N), 'B16\'s fixed lag would not count every launch caught up');
+            else assert.ok(seen.slice(2).every(x => x.withinB16 === N));
+        } finally { store.close(); }
+    }
+    // The head advance measured between consecutive ticks widens it when the tick is slower than configured (a slow census).
+    let opts: { blocksPerTick?: number } = {};
+    const store = Store.open(':memory:');
+    try {
+        const fake = { db: { launches: () => launches.slice(0, 1) }, reader: { async censusHolders(_l: readonly P8Launch[], head: number, o: { blocksPerTick?: number }) { opts = o; return { head } as never; } }, async plan() { return { actions: [] }; } };
+        let head = 100, clock = 0;
+        const tick = () => holderP8Tick({ p8: fake as unknown as HolderP8Source, store, rpc: { async blockNumber() { return head; }, logsRangeMax: () => 1000 },
+            policy: { intervalMs: 1000, scanSpan: 1000 }, mode: 'census', gate: () => false, lanes: [], deferred: new Map(), nextIndex: () => 0, now: () => clock });
+        await tick(); assert.equal(opts.blocksPerTick, 2, 'no previous tick: configured');
+        head += 9; clock += 1000; await tick(); assert.equal(opts.blocksPerTick, 9, 'measured 9 blocks since the previous tick');
+        head += 1; clock += 1000; await tick(); assert.equal(opts.blocksPerTick, 2, 'never below the configured value');
+        head += 500; clock += 3_600_000; await tick(); assert.equal(opts.blocksPerTick, 2, 'not consecutive (a restart): configured');
+    } finally { store.close(); }
+});

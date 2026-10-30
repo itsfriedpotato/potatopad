@@ -23,13 +23,28 @@ export const P8_HOLDER_PAGES_PER_TICK = 8;
 export const P8_HOLDER_MAX_EMITTERS = 100;
 /** Run B16 item 5(b): the smallest caught-up lag, in blocks (about a minute of Arc blocks). */
 export const P8_HOLDER_LAG_MIN_BLOCKS = 120;
+/** Run B16b item 2: Arc's configured block time (about 0.5 s), for the blocks a holder tick spans. */
+export const ARC_BLOCK_MS = 500;
+/** Run B16b item 2: B16's floor in ticks (120 blocks at two blocks a 1 s tick): the floor scales with the blocks a tick spans. */
+export const P8_HOLDER_LAG_MIN_TICKS = 60;
+/**
+ * Run B16b item 2: the blocks one holder tick spans: ⌈holders.json `intervalMs` / the block time⌉ (two at 1 s and Arc's
+ * 0.5 s blocks, B16's assumption), or the head's advance measured between two consecutive ticks when that is more (a
+ * slow census, or faster blocks): a slower tick widens the tolerance, it never silently fails proof (1).
+ */
+export function p8HolderBlocksPerTick(intervalMs: number, blockMs = ARC_BLOCK_MS, measured?: number): number {
+    if (!(intervalMs > 0) || !(blockMs > 0)) throw Error('invalid P8 holder tick or block time');
+    return Math.max(1, Math.ceil(intervalMs / blockMs), measured !== undefined && Number.isSafeInteger(measured) && measured > 0 ? measured : 0);
+}
 /**
  * Run B16 item 5(b): how far behind the head a holder cursor may be and still count as caught up: the blocks one round
- * of the census over every group takes at the head (⌈groups / budget⌉ ticks at about two Arc blocks a 1 s tick), doubled
- * for slack, at least P8_HOLDER_LAG_MIN_BLOCKS. 14,000 launches: 140 groups, 18 ticks a round, 72 blocks, so 120.
+ * of the census over every group takes at the head (⌈groups / budget⌉ ticks), doubled for slack, at least
+ * P8_HOLDER_LAG_MIN_BLOCKS. Run B16b item 2: in blocks of `blocksPerTick` (`p8HolderBlocksPerTick`, B16's two by
+ * default), and at least P8_HOLDER_LAG_MIN_TICKS ticks, so the whole tolerance is proportional to the tick: at a 1 s
+ * tick it is B16's value (14,000 launches: 140 groups, 18 ticks a round, 72 blocks, so 120); at a 10 s tick ten times it.
  */
-export function p8HolderLagBlocks(launches: number, maxEmitters = P8_HOLDER_MAX_EMITTERS, budget = P8_HOLDER_PAGES_PER_TICK): number {
-    return Math.max(P8_HOLDER_LAG_MIN_BLOCKS, 4 * Math.ceil(Math.ceil(launches / maxEmitters) / budget));
+export function p8HolderLagBlocks(launches: number, maxEmitters = P8_HOLDER_MAX_EMITTERS, budget = P8_HOLDER_PAGES_PER_TICK, blocksPerTick = 2): number {
+    return Math.max(P8_HOLDER_LAG_MIN_BLOCKS, P8_HOLDER_LAG_MIN_TICKS * blocksPerTick, 2 * blocksPerTick * Math.ceil(Math.ceil(launches / maxEmitters) / budget));
 }
 export interface P8HolderCensus {
     head: number; span: number; maxEmitters: number; budget: number; requests: number; pages: number; launches: number;
@@ -41,6 +56,8 @@ export interface P8HolderCensus {
     caughtUp: number; behind: number;
     /** Run B16 item 5(b): the lag that still counts as caught up (`p8HolderLagBlocks`), and the launches exactly at the head. */
     lagBlocks: number; atHead: number;
+    /** Run B16b item 2: the blocks a holder tick spans, that `lagBlocks` was derived from (`p8HolderBlocksPerTick`). */
+    blocksPerTick: number;
     /** The lowest holder cursor (fromBlock − 1 while some launch has none), and how far it is behind the head. */
     minCursor: number | null; behindBlocks: number;
     /** Launches whose pinned cursor header was no longer canonical: rescanned from fromBlock. */
@@ -186,9 +203,10 @@ export class P8Reader {
      * Transfer named; `pendingOf` decides the push), so a log from a block that is later reorganised costs nothing;
      * a cursor whose pinned header is no longer canonical is reset to `fromBlock` (named in `reset`) and rescanned.
      */
-    async censusHolders(launches: readonly Launch[], head: number, o: { span: number; maxEmitters?: number; budget?: number }): Promise<P8HolderCensus> {
-        const span = o.span, maxEmitters = o.maxEmitters ?? P8_HOLDER_MAX_EMITTERS, budget = o.budget ?? P8_HOLDER_PAGES_PER_TICK;
-        if (!Number.isInteger(span) || span < 1 || span > 10000 || !Number.isInteger(maxEmitters) || maxEmitters < 1 || maxEmitters > 100 || !Number.isInteger(budget) || budget < 1)
+    async censusHolders(launches: readonly Launch[], head: number, o: { span: number; maxEmitters?: number; budget?: number; blocksPerTick?: number }): Promise<P8HolderCensus> {
+        const span = o.span, maxEmitters = o.maxEmitters ?? P8_HOLDER_MAX_EMITTERS, budget = o.budget ?? P8_HOLDER_PAGES_PER_TICK, blocksPerTick = o.blocksPerTick ?? 2;
+        if (!Number.isInteger(span) || span < 1 || span > 10000 || !Number.isInteger(maxEmitters) || maxEmitters < 1 || maxEmitters > 100 || !Number.isInteger(budget) || budget < 1
+            || !Number.isSafeInteger(blocksPerTick) || blocksPerTick < 1)
             throw Error('invalid P8 holder census bounds');
         if (!Number.isSafeInteger(head) || head < 0) throw Error('invalid P8 block');
         const topic = toEventSelector('Transfer(address,address,uint256)');
@@ -254,14 +272,14 @@ export class P8Reader {
             }
         }
         // Run B16 item 5(b): caught up is judged on the cursor's lag, not on being exactly at the head.
-        const lagBlocks = p8HolderLagBlocks(launches.length, maxEmitters, budget);
+        const lagBlocks = p8HolderLagBlocks(launches.length, maxEmitters, budget, blocksPerTick);
         const count = (from: number) => this.db.store.db.get<{ n: number }>('SELECT count(*) n FROM p8_cursors WHERE key>=? AND key<? AND block>=?', `${this.config.portal}:holders:`, `${this.config.portal}:holders;`, from)!.n;
         const caughtUp = count(head - lagBlocks), atHead = count(head);
         const scanned = this.db.store.db.get<{ n: number; lowest: number | null }>('SELECT count(*) n,min(block) lowest FROM p8_cursors WHERE key>=? AND key<?', `${this.config.portal}:holders:`, `${this.config.portal}:holders;`)!;
         const minCursor = scanned.n < launches.length ? this.config.fromBlock - 1 : scanned.lowest;
         const behindBlocks = minCursor === null ? head - this.config.fromBlock + 1 : Math.max(0, head - minCursor);
         const groupsLeft = Math.ceil(launches.length / maxEmitters);
-        return { head, span, maxEmitters, budget, requests, pages, launches: launches.length, caughtUp, behind: launches.length - caughtUp, lagBlocks, atHead, minCursor, behindBlocks, reset,
+        return { head, span, maxEmitters, budget, requests, pages, launches: launches.length, caughtUp, behind: launches.length - caughtUp, lagBlocks, atHead, blocksPerTick, minCursor, behindBlocks, reset,
             estimatedTicksLeft: behindBlocks <= lagBlocks && caughtUp === launches.length ? 0 : Math.ceil(groupsLeft * Math.ceil(behindBlocks / span) / budget) };
     }
     async followHolders(l: Launch, block: number, span = 1000) {

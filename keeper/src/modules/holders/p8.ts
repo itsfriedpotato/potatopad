@@ -1,16 +1,16 @@
 import type { Address } from 'viem';
 import type { Store } from '../../core/store/index.ts';
 import type { Action, SubmitResult } from '../../core/sender/index.ts';
-import { setRuntime } from '../../core/api/observations.ts';
+import { getRuntime, setRuntime } from '../../core/api/observations.ts';
 import { LOGS_RANGE_CEILING } from '../../core/rpc/pool.ts';
-import { P8_HOLDER_PAGES_PER_TICK } from '../p8/reader.ts';
+import { P8_HOLDER_PAGES_PER_TICK, p8HolderBlocksPerTick } from '../p8/reader.ts';
 import type { P8HolderCensus } from '../p8/reader.ts';
 import type { Launch } from '../p8/store.ts';
 
 /** What the holder's Portal 8 tick needs of the P8 runtime: the launch registry, the census reader, the planner. */
 export interface HolderP8Source {
     db: { launches(): Launch[] };
-    reader: { censusHolders(launches: readonly Launch[], head: number, o: { span: number; budget?: number }): Promise<P8HolderCensus> };
+    reader: { censusHolders(launches: readonly Launch[], head: number, o: { span: number; budget?: number; blocksPerTick?: number }): Promise<P8HolderCensus> };
     plan(l: Launch, wallet: Address, block: number, mode: string, send: boolean, scope: 'holders'): Promise<{ actions: Action[] }>;
 }
 /** A holder lane as the tick drives it. */
@@ -49,8 +49,13 @@ export async function holderP8Tick(input: HolderP8TickInput): Promise<{ census: 
     if (!launches.length) return { census: null, planned: null, submitted: null };
     const block = await rpc.blockNumber();
     const span = Math.min(LOGS_RANGE_CEILING, Math.max(policy.scanSpan, rpc.logsRangeMax()));
-    const census = await p8.reader.censusHolders(launches, block, { span, budget: P8_HOLDER_PAGES_PER_TICK });
-    setRuntime(store, 'holders:p8', { ...census, mode: input.mode, intervalMs: policy.intervalMs, at: now() });
+    // Run B16b item 2: the caught-up lag is derived from the tick: holders.json intervalMs over Arc's block time, or the
+    // head's advance since the previous tick when that tick was the last one (within three intervals) and it is more.
+    const prev = getRuntime<{ head?: number; at?: number }>(store, 'holders:p8'), at = now();
+    const measured = prev?.head !== undefined && prev.at !== undefined && at - prev.at <= 3 * policy.intervalMs && block > prev.head ? block - prev.head : undefined;
+    const blocksPerTick = p8HolderBlocksPerTick(policy.intervalMs, undefined, measured);
+    const census = await p8.reader.censusHolders(launches, block, { span, budget: P8_HOLDER_PAGES_PER_TICK, blocksPerTick });
+    setRuntime(store, 'holders:p8', { ...census, mode: input.mode, intervalMs: policy.intervalMs, at });
     if (input.mode !== 'push' || !input.gate()) return { census, planned: null, submitted: null };
     const launch = launches[input.nextIndex() % launches.length]!;
     const lane = lanes.find(l => !l.halted && !l.hasPending() && (deferred.get(l.wallet) ?? 0) <= now());

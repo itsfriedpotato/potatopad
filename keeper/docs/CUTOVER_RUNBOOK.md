@@ -97,6 +97,12 @@ what the GK still has in flight (rollback, §D).
      all of them at once, so proof (1) could not pass (`atHead` keeps the old count, for information). Holder push
      mode (`p8: true`) plans at the holder's own head, within `P8_REGISTRY_HEAD_LAG_BLOCKS` (120) of the crank's
      registry cursor either side; before run B16 it required the two to be equal and threw on every tick.
+     **Run B16b (2026-10-30):** `lagBlocks` follows the holder tick: it is counted in the blocks one tick spans
+     (`p8Holders.blocksPerTick`: ⌈`holders.json` `intervalMs` / 500 ms⌉, Arc's block time, or the head's advance
+     measured since the previous tick when that is more), at least 60 ticks of them and at least 120 blocks. At
+     `intervalMs` 1000 it is run B16's value (120 up to about 24,000 launches); at 10000 it is ten times that. Before
+     run B16b it assumed two blocks a tick whatever `intervalMs` said, so a slow tick (2,000 launches at 60 s: cursors
+     up to 240 blocks behind) could never pass proof (1); now a slower tick widens the tolerance instead.
 
      **Who pushes Portal 8 dividends, phase by phase (run B16).** One wallet set pushes them at any time, except the
      short overlap at the switch:
