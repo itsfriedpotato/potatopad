@@ -1,10 +1,17 @@
 import { encodeAbiParameters, keccak256, parseAbiParameters, toHex, zeroAddress, isAddress } from 'viem';
 import type { Address, Hex } from 'viem';
+import { isTransportFailure } from './planner.ts';
 import type { P9Planner } from './planner.ts';
 import type { LiquidityMonitor, PricePool } from './monitor.ts';
 import { deviationBps, usdFromSqrtPrice, v4PoolId } from './monitor-twap-guard.ts';
 import { depthUsd, tvlUsd, twapSqrt } from './monitor-route.ts';
 import type { RouteCandidate, RouteCandidateSet, RouteCandidateSource, RouteContext } from './monitor-route.ts';
+
+/**
+ * Run B16b item 1: a candidate pool that is uninitialised (`sqrtPriceX96` zero) or empty (in-range liquidity zero and
+ * no TWAP history): an answer about the pool, not a failure to read it.
+ */
+export class EmptyPoolError extends Error {}
 
 export type LiquidityBinding = { mode: 'v3' } | { mode: 'v4'; manager: Address };
 /** Run B11 item 2: the candidate source enumerates QUOTE/USD pools on every configured venue, whatever the registered pools' kinds. */
@@ -16,7 +23,7 @@ const v4Slots = (poolId: Hex) => {
 };
 const EXTSLOAD = 'function extsload(bytes32) view returns (bytes32)', SLOT0 = 'function slot0() view returns (uint160 sqrtPriceX96, int24 tick)';
 const TOKEN0 = 'function token0() view returns (address)', TOKEN1 = 'function token1() view returns (address)', BALANCE = 'function balanceOf(address) view returns (uint256)';
-const OBSERVE = 'function observe(uint32[]) view returns (int56[],uint160[])';
+const OBSERVE = 'function observe(uint32[]) view returns (int56[],uint160[])', LIQUIDITY = 'function liquidity() view returns (uint128)';
 /** Explicit reader bindings: never guess arbitrary registered reader implementations.
  * V3/CL observes the registered TWAP window. V4 reads current L from StateLibrary.
  * Run B11 item 2 (A11 (b), (c), (e)): candidates come from every configured venue (v3 and Aerodrome CL factories at
@@ -110,6 +117,7 @@ export class StandardLiquidityMonitor implements LiquidityMonitor {
      * approves after deploy (runbook §6.7) yields candidates at the next route check with no restart. An unapproved
      * pool that fails verification is skipped and named, never a failed route check: it is informational only.
      * Run B16 item 1: so is an approved one (`failed`, alerted by the monitor as `p9:route-candidate-skipped`).
+     * Run B16b item 1: except an empty one (`empty`, logged once by the monitor, never alerted).
      */
     async routeCandidates(quote: Address, registered: readonly PricePool[], ctx: RouteContext, block: bigint): Promise<RouteCandidateSet> {
         const q = quote.toLowerCase() as Address, usdSet = new Set(ctx.usd.map(u => u.toLowerCase()));
@@ -119,7 +127,7 @@ export class StandardLiquidityMonitor implements LiquidityMonitor {
             if (!decimals.has(token)) decimals.set(token, this.planner.reader.call<number>('QuoteRegistry', this.planner.addresses.quoteRegistry, 'decimals', [token], block).then(Number));
             return decimals.get(token)!;
         };
-        const out: RouteCandidateSet = { approved: [], unapproved: [], skipped: [], failed: [] };
+        const out: RouteCandidateSet = { approved: [], unapproved: [], skipped: [], failed: [], empty: [] };
         for (const c of await this.candidates(q, ctx.usd, block)) {
             const venueAddress = c.kind === 'v4' ? c.manager : c.factory;
             const bound = await this.venue(venueAddress, c.kind, block, venues);
@@ -130,7 +138,10 @@ export class StandardLiquidityMonitor implements LiquidityMonitor {
                     const found = await this.verify(c, q, usdSet, known, ctx, block, usdDecimals);
                     if (found) out.approved.push({ ...found, reader: bound.reader });
                 } catch (error) {
-                    out.failed!.push({ id: (c.kind === 'v4' ? c.poolId : c.pool).toLowerCase(), venue: venueAddress.toLowerCase() as Address, kind: c.kind,
+                    // Run B16b item 1: an uninitialised or empty pool is not a failure (any other error still is).
+                    if (error instanceof EmptyPoolError) out.empty!.push({ id: (c.kind === 'v4' ? c.poolId : c.pool).toLowerCase(), venue: venueAddress.toLowerCase() as Address,
+                        kind: c.kind, tier: c.kind === 'v4' ? c.fee : c.tier, reason: error.message });
+                    else out.failed!.push({ id: (c.kind === 'v4' ? c.poolId : c.pool).toLowerCase(), venue: venueAddress.toLowerCase() as Address, kind: c.kind,
                         tier: c.kind === 'v4' ? c.fee : c.tier, error: (error instanceof Error ? error.message : String(error)).slice(0, 200) });
                 }
                 continue;
@@ -155,10 +166,14 @@ export class StandardLiquidityMonitor implements LiquidityMonitor {
             // The pool id is the key's hash (hookless: hooks is the zero address), so the record cannot name another pool.
             if (v4PoolId({ currency0: c.currency0, currency1: c.currency1, fee: c.fee, tickSpacing: c.tickSpacing, hooks: zeroAddress }).toLowerCase() !== c.poolId.toLowerCase()) throw Error('v4 candidate pool id does not match its key');
             const quoteIsToken0 = sides[0] === q, usdToken = (quoteIsToken0 ? sides[1] : sides[0]) as Address, uDec = await usdDecimals(usdToken);
-            const [sqrt, raw] = await Promise.all([this.sqrtPrice('v4', c.manager, c.poolId, block), this.call<Hex>(c.manager, EXTSLOAD, 'extsload', [v4Slots(c.poolId).liquidity], block)]);
+            const [slot0, raw] = await Promise.all([this.call<Hex>(c.manager, EXTSLOAD, 'extsload', [v4Slots(c.poolId).slot0], block), this.call<Hex>(c.manager, EXTSLOAD, 'extsload', [v4Slots(c.poolId).liquidity], block)]);
+            const sqrt = BigInt(slot0) & ((1n << 160n) - 1n), liquidity = BigInt(raw) & ((1n << 128n) - 1n);
+            // Run B16b item 1: a hookless v4 pool keeps no TWAP, so zero in-range liquidity is empty.
+            if (sqrt === 0n) throw new EmptyPoolError('uninitialised: sqrtPriceX96 is zero');
+            if (liquidity === 0n) throw new EmptyPoolError('empty: in-range liquidity is zero and the pool keeps no TWAP');
             const price = usdFromSqrtPrice(sqrt, quoteIsToken0, ctx.quoteDecimals, uDec);
             return { id: c.poolId.toLowerCase(), kind: 'v4', venue: c.manager.toLowerCase() as Address, quoteIsToken0, usdToken, tier: c.fee,
-                usd: depthUsd(sqrt, BigInt(raw) & ((1n << 128n) - 1n), quoteIsToken0, ctx.quoteDecimals, uDec, ctx.quoteUsd), measure: 'depth',
+                usd: depthUsd(sqrt, liquidity, quoteIsToken0, ctx.quoteDecimals, uDec, ctx.quoteUsd), measure: 'depth',
                 price, priceSource: 'spot', deviationBps: deviationBps(price, ctx.quoteUsd), poolId: c.poolId.toLowerCase() as Hex, tickSpacing: c.tickSpacing };
         }
         if (known.has(c.pool.toLowerCase())) return null;
@@ -181,7 +196,14 @@ export class StandardLiquidityMonitor implements LiquidityMonitor {
             if (ctx.twapWindow <= 0) throw Error('current-price route');
             const [tickCumulatives] = await this.call<readonly [bigint[], bigint[]]>(c.pool, OBSERVE, 'observe', [[ctx.twapWindow, 0]], block);
             sqrt = twapSqrt(tickCumulatives, ctx.twapWindow); priceSource = 'twap';
-        } catch { sqrt = await this.sqrtPrice('v3', c.pool, '0x', block); }
+        } catch (error) {
+            sqrt = await this.sqrtPrice('v3', c.pool, '0x', block);
+            // Run B16b item 1: an uninitialised pool (slot0 zero), or one with no TWAP history (observe answered with a
+            // revert, not an RPC failure) and zero in-range liquidity, is empty.
+            if (sqrt === 0n) throw new EmptyPoolError('uninitialised: slot0 sqrtPriceX96 is zero');
+            if (ctx.twapWindow > 0 && !isTransportFailure(error) && await this.call<bigint>(c.pool, LIQUIDITY, 'liquidity', [], block) === 0n)
+                throw new EmptyPoolError('empty: in-range liquidity is zero and the pool has no TWAP history');
+        }
         const price = usdFromSqrtPrice(sqrt, quoteIsToken0, ctx.quoteDecimals, uDec);
         return { id: c.pool.toLowerCase(), kind: c.kind, venue: c.factory.toLowerCase() as Address, quoteIsToken0, usdToken, tier,
             usd: tvlUsd(quoteRaw, ctx.quoteDecimals, usdRaw, uDec, ctx.quoteUsd), measure: 'tvl', price, priceSource, deviationBps: deviationBps(price, ctx.quoteUsd), pool: c.pool.toLowerCase() as Address };

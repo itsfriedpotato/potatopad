@@ -8,11 +8,13 @@ import { StandardLiquidityMonitor } from './monitor-liquidity.ts';
 import type { CandidateSource, LiquidityBinding } from './monitor-liquidity.ts';
 import { ROUTE_CHECK_BLOCKS, ROUTE_THIN_USD, V4_POOL_MANAGER_FIRST_BLOCK } from './monitor-route.ts';
 import type { RouteCandidateSource } from './monitor-route.ts';
+import { nullLogger } from '../../core/log/index.ts';
+import type { Logger } from '../../core/log/index.ts';
 
 /** Separate from transaction params: monitoring never enables signing. Explicit
  * reader implementations and bounded factory tiers are operator deployment inputs.
  */
-export function createP9MonitorRuntime(module: P9Module, input: unknown) {
+export function createP9MonitorRuntime(module: P9Module, input: unknown, log: Logger = nullLogger) {
     const object = (value: unknown, allowed?: readonly string[]): Record<string, unknown> => {
         if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('monitor object required');
         const out = value as Record<string, unknown>;
@@ -135,6 +137,6 @@ export function createP9MonitorRuntime(module: P9Module, input: unknown) {
         identityLargeRaw: rawMap(p.identityLargeRaw), routerPendingRaw: rawMap(p.routerPendingRaw),
         maxTxAgeMs: number(p.maxTxAgeMs), maxPassAgeMs: number(p.maxPassAgeMs),
         identityPollMs: number(p.identityPollMs), identityHeadLookbackBlocks: integer(p.identityHeadLookbackBlocks), liquidity, twapGuard, warnRatio, v4Managers, v4FromBlock, routeThinUsd: thinUsd, routeCheckBlocks: checkBlocks,
-    });
+    }, log);
     return { monitor, runner: new P9MonitorRunner(monitor), identityPollMs: monitor.policy.identityPollMs };
 }

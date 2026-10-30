@@ -27,7 +27,8 @@ const K_V3 = ('0x' + '56'.repeat(32)) as Hex, QUOTE_REGISTRY = a(15);
 
 // ---------------------------------------------------------------- the real adapter over a synthetic registry and chain (B15's rig)
 
-interface ChainPool { factory: Address; tier: number; quote: Address; balances: [bigint, bigint]; /** created but never initialised: slot0 zero, observe reverts */ empty?: boolean }
+interface ChainPool { factory: Address; tier: number; quote: Address; balances: [bigint, bigint]; /** created but never initialised: slot0 zero, observe reverts */ empty?: boolean;
+    /** B16b: initialised, but observe reverts (no TWAP history) */ noHistory?: boolean; /** B16b: in-range liquidity (default 1e18) */ liquidity?: bigint; /** B16b: token0 throws this */ fail?: string }
 const CONFIG = { identityClaims: a(20), deploymentBlock: '10', identityLargeRaw: { [XAUM]: '100' }, routerPendingRaw: { [XAUM]: '50' }, maxTxAgeMs: 1000, maxPassAgeMs: 2000,
     identityPollMs: 10000, identityHeadLookbackBlocks: '10', readers: { [V3_READER]: { mode: 'v3' } },
     priceFactories: [{ factory: V3_FACTORY, kind: 'v3', tiers: [100, 500, 3000, 10000] }],
@@ -61,8 +62,9 @@ function rig() {
         }
         const p = pools[t];
         if (!p) throw Error(`unexpected view ${name} on ${to}`);
-        if (p.empty && name === 'observe') throw Error('execution reverted: OLD');
-        return ({ token0: USDC, token1: p.quote, factory: p.factory, fee: p.tier, tickSpacing: p.tier, observe: [[0n, 0n], [0n, (10n << 128n) / 1000n]],
+        if ((p.empty || p.noHistory) && name === 'observe') throw Error('execution reverted: OLD');
+        if (p.fail && name === 'token0') throw Error(p.fail);
+        return ({ liquidity: p.empty ? 0n : p.liquidity ?? E18, token0: USDC, token1: p.quote, factory: p.factory, fee: p.tier, tickSpacing: p.tier, observe: [[0n, 0n], [0n, (10n << 128n) / 1000n]],
             slot0: p.empty ? [0n, 0] : [sqrtAtTick(0), 0] } as Record<string, unknown>)[name] as T;
     };
     const admit = (quote: Address, isUsd = false) => store.db.run('INSERT INTO p9_monitor_evidence(grp,key,block,subject,value) VALUES(?,?,?,?,?)', QUOTES_STREAM, quote, 11, quote,
@@ -78,7 +80,7 @@ function rig() {
     return { store, planner, module, routes, pools, admit, routePool, alert, payload, setPriceUsd: (v: readonly [bigint, bigint, boolean]) => { priceUsd = v; } };
 }
 
-test('B16 item 1: an empty Uniswap v3 pool on an unused fee tier next to a drained primary: the route check still raises the critical p9:price-liquidity (the floor is committed before the candidates are listed) and names the empty pool (p9:route-candidate-skipped, warn: pool, fee tier, reason); the pass is not aborted', async () => {
+test('B16 item 1 (B16b): an empty Uniswap v3 pool on an unused fee tier next to a drained primary: the route check still raises the critical p9:price-liquidity (the floor is committed before the candidates are listed) and the empty pool raises no key (B16b: recorded as empty, not p9:route-candidate-skipped); the pass is not aborted', async () => {
     for (const twoPools of [false, true]) {
         const f = rig();
         const PRIMARY = a(0x601), SECOND = a(0x602), EMPTY = a(0x603);
@@ -91,15 +93,20 @@ test('B16 item 1: an empty Uniswap v3 pool on an unused fee tier next to a drain
         await m.prices(quote, 100n, 1000);
         const floor = f.alert(`p9:price-liquidity:${quote}:${poolIdentity(f.routes[quote]![0]!)}`);
         assert.deepEqual([floor?.state, floor?.severity], ['firing', 'critical'], 'the drained primary\'s critical fires');
+        // Run B16b item 1: the empty tier raises no warn key; it is recorded as empty in the route check's state.
         const skipped = `${ROUTE_CANDIDATE_SKIPPED_ALERT}:${quote}:${EMPTY}`;
-        assert.deepEqual([f.alert(skipped)?.state, f.alert(skipped)?.severity], ['firing', 'warn']);
-        const p = f.payload(skipped);
-        assert.deepEqual([p.pool, p.venue, p.kind, p.tier, p.reason], [EMPTY, V3_FACTORY, 'v3', 3000, 'twapGuard: zero spot price']);
-        assert.ok(m.get(`prices:${quote}`), 'the route check completed (its block recorded)');
-        // The pool is initialised later: the skipped key leaves with the next route check.
+        assert.equal(f.alert(skipped), undefined, 'an empty tier raises no p9:route-candidate-skipped');
+        const state = m.get<{ keys: string[]; empty: { id: string; tier: number; reason: string }[] }>(`prices:${quote}`);
+        assert.ok(state, 'the route check completed (its block recorded)');
+        assert.deepEqual(state!.empty.map(e => [e.id, e.tier, e.reason]), [[EMPTY, 3000, 'uninitialised: slot0 sqrtPriceX96 is zero']]);
+        assert.ok(!state!.keys.some(k => k.includes(EMPTY)), 'no alert key is kept for the empty pool');
+        // The pool is initialised later: it is a normal candidate at the next route check.
         f.pools[EMPTY]!.empty = false; f.pools[EMPTY]!.balances = [raw6(1), raw6(1)];
         await m.prices(quote, 700n, 2000);
-        assert.equal(f.alert(skipped)?.state, 'resolved');
+        const after = m.get<{ keys: string[]; empty: unknown[]; candidates: { pool?: string }[] }>(`prices:${quote}`)!;
+        assert.deepEqual([after.empty, after.candidates.map(c => c.pool)], [[], [EMPTY]]);
+        assert.ok(after.keys.includes(`p9:deeper-pool:${quote}:${EMPTY}`));
+        assert.equal(f.alert(skipped), undefined);
         f.store.close();
     }
 });
@@ -512,4 +519,48 @@ test('B16 item 8: TwapGuardBandError and EXAMPLES.md name the deploy config\'s o
         assert.match(text, /\(EURC, XAUM and ARGUS at deploy; WETH and GBPA once admitted/, file);
         assert.doesNotMatch(text, /GBPA at deploy/, file);
     }
+});
+
+// ---------------------------------------------------------------- run B16b item 1: an empty pool is not a warning
+
+import { createLogger } from '../src/core/log/index.ts';
+
+test('B16b item 1: an uninitialised or empty pool on an approved venue (slot0 zero; or in-range liquidity zero with no TWAP history) is logged once at info level as "empty, skipped" and keeps no alert key; any other failure (an RPC error) stays p9:route-candidate-skipped (warn); a pool with zero liquidity but TWAP history, or one that fills later, is a normal candidate', async () => {
+    const f = rig();
+    const PRIMARY = a(0x621), UNINIT = a(0x622), DRY = a(0x623), BROKEN = a(0x624), QUIET = a(0x625);
+    f.routes[XAUM] = [f.routePool(XAUM, PRIMARY, 500, 10n ** 9n)];
+    f.admit(XAUM);
+    f.pools[UNINIT] = { factory: V3_FACTORY, tier: 3000, quote: XAUM, balances: [0n, 0n], empty: true };
+    f.pools[DRY] = { factory: V3_FACTORY, tier: 100, quote: XAUM, balances: [0n, 0n], noHistory: true, liquidity: 0n };
+    f.pools[BROKEN] = { factory: V3_FACTORY, tier: 10000, quote: XAUM, balances: [0n, 0n], fail: 'RPC: request timed out' };
+    const lines: Record<string, unknown>[] = [];
+    const m = createP9MonitorRuntime(f.module, CONFIG, createLogger({ level: 'info', sink: line => lines.push(JSON.parse(line)) })).monitor;
+    const emptyLogs = () => lines.filter(l => l.msg === 'p9: route candidate empty, skipped');
+    await m.prices(XAUM, 100n, 1000);
+    const floor = f.alert(`p9:price-liquidity:${XAUM}:${poolIdentity(f.routes[XAUM]![0]!)}`);
+    assert.deepEqual([floor?.state, floor?.severity], ['firing', 'critical'], 'the floor and primary alerts are unchanged');
+    for (const pool of [UNINIT, DRY]) assert.equal(f.alert(`${ROUTE_CANDIDATE_SKIPPED_ALERT}:${XAUM}:${pool}`), undefined, `${pool}: no warn`);
+    const byPool = (x: unknown[], y: unknown[]) => String(x[1]).localeCompare(String(y[1]));
+    assert.deepEqual(emptyLogs().map(l => [l.level, l.pool, l.tier, l.reason]).sort(byPool), [
+        ['info', UNINIT, 3000, 'uninitialised: slot0 sqrtPriceX96 is zero'],
+        ['info', DRY, 100, 'empty: in-range liquidity is zero and the pool has no TWAP history'],
+    ].sort(byPool));
+    // Any other failure stays the B16 warning.
+    const broken = `${ROUTE_CANDIDATE_SKIPPED_ALERT}:${XAUM}:${BROKEN}`;
+    assert.deepEqual([f.alert(broken)?.state, f.alert(broken)?.severity, f.payload(broken).reason], ['firing', 'warn', 'RPC: request timed out']);
+    // Once per pool: the next route check logs nothing new and still keeps no key for the empty pools.
+    await m.prices(XAUM, 700n, 2000);
+    assert.equal(emptyLogs().length, 2, 'logged once per pool');
+    const state = m.get<{ keys: string[]; empty: { id: string }[] }>(`prices:${XAUM}`)!;
+    assert.ok(!state.keys.some(k => k.includes(UNINIT) || k.includes(DRY)));
+    // Zero in-range liquidity WITH TWAP history is not empty: valued as a candidate.
+    f.pools[QUIET] = { factory: V3_FACTORY, tier: 3000, quote: XAUM, balances: [raw6(1), raw6(1)], liquidity: 0n };
+    delete f.pools[UNINIT];
+    // The dry pool fills later: a normal candidate at the next route check.
+    f.pools[DRY]!.liquidity = E18; f.pools[DRY]!.balances = [raw6(1), raw6(1)];
+    await m.prices(XAUM, 1300n, 3000);
+    const after = m.get<{ empty: unknown[]; candidates: { pool?: string }[] }>(`prices:${XAUM}`)!;
+    assert.deepEqual([after.empty, after.candidates.map(c => c.pool).sort()], [[], [DRY, QUIET].sort()]);
+    assert.equal(emptyLogs().length, 2);
+    f.store.close();
 });

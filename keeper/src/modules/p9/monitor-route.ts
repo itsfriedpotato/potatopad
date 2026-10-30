@@ -162,7 +162,14 @@ export interface UnapprovedCandidate extends Omit<RouteCandidate, 'reader'> { re
  */
 export interface FailedCandidate { id: string; venue: Address; kind: 'v3' | 'cl' | 'v4'; tier: number; error: string }
 /**
- * One route check's candidates: on approved venues, on configured but unapproved ones, the unapproved pools that failed
- * verification (skipped, named) and (run B16 item 1, optional for older adapters) the approved ones that failed.
+ * Run B16b item 1: an approved venue's pool that is uninitialised or empty (`sqrtPriceX96` zero, or in-range liquidity
+ * zero with no TWAP history): not a candidate and not a failure. Logged once at info level, never alerted; it is a
+ * normal candidate again from the first route check that finds it non-empty.
  */
-export interface RouteCandidateSet { approved: RouteCandidate[]; unapproved: UnapprovedCandidate[]; skipped: { id: string; venue: Address; error: string }[]; failed?: FailedCandidate[] }
+export interface EmptyCandidate { id: string; venue: Address; kind: 'v3' | 'cl' | 'v4'; tier: number; reason: string }
+/**
+ * One route check's candidates: on approved venues, on configured but unapproved ones, the unapproved pools that failed
+ * verification (skipped, named) and (run B16 item 1, optional for older adapters) the approved ones that failed, and
+ * (run B16b item 1) the approved ones that are empty.
+ */
+export interface RouteCandidateSet { approved: RouteCandidate[]; unapproved: UnapprovedCandidate[]; skipped: { id: string; venue: Address; error: string }[]; failed?: FailedCandidate[]; empty?: EmptyCandidate[] }

@@ -861,12 +861,17 @@ export class P9Monitor {
         // Run B15 item 1: and the verified pools on configured venues the registry has not approved, which are never candidates.
         const found: RouteCandidateSet = this.policy.liquidity.routeCandidates ? await this.policy.liquidity.routeCandidates(q, pools, ctx, block)
             : { approved: [...await this.policy.liquidity.alternatives(q, pools, ctx, block)], unapproved: [], skipped: [] };
-        const candidates = found.approved, unapproved = found.unapproved, failed = found.failed ?? [];
-        // Run B16 item 1: an approved venue's pool that could not be verified or valued is skipped and named (warn), never
-        // an aborted route check: an empty v3 pool on an unused fee tier (cirBTC's and XAUM's) answers slot0 zero.
+        const candidates = found.approved, unapproved = found.unapproved, failed = found.failed ?? [], empty = found.empty ?? [];
+        // Run B16b item 1: an uninitialised or empty pool on an approved venue (an unused fee tier) is not a warning: it is
+        // logged once at info level (when it first appears in this quote's route check state) and keeps no alert key; the
+        // first route check that finds it non-empty evaluates it as a normal candidate.
+        const wasEmpty = new Set((this.get<{ empty?: { id: string }[] }>(`prices:${q}`)?.empty ?? []).map(e => e.id));
+        for (const e of empty) if (!wasEmpty.has(e.id)) this.log.info('p9: route candidate empty, skipped', { quote: q, pool: e.id, venue: e.venue, kind: e.kind, tier: e.tier, reason: e.reason });
+        // Run B16 item 1: an approved venue's pool that could not be verified or valued (an RPC error, a revert, bad data)
+        // is skipped and named (warn), never an aborted route check. Run B16b item 1: an empty one is not (above).
         for (const f of failed) conditions.push({ key: `${ROUTE_CANDIDATE_SKIPPED_ALERT}:${q}:${f.id}`, active: true,
             payload: { pool: f.id, venue: f.venue, kind: f.kind, tier: f.tier, reason: f.error,
-                note: 'a pool on an approved price venue could not be verified or valued (for example an empty pool on an unused fee tier) and was skipped this route check; the route\'s own floor alerts are unaffected. Informational unless the pool should be a candidate' } });
+                note: 'a pool on an approved price venue could not be verified or valued (an RPC error, a revert, or data that does not match its factory or key; an empty pool is not this alert) and was skipped this route check; the route\'s own floor alerts are unaffected. Look at the reason: the pool is not compared with the route until it verifies' } });
         const seen = new Set<string>();
         for (const alt of [...candidates, ...unapproved]) {
             if (alt.usd < 0n || alt.deviationBps < 0n) throw Error('unverified route candidate');
@@ -894,7 +899,7 @@ export class P9Monitor {
             for (const key of old?.keys ?? []) if (!keys.includes(key)) this.condition(key, false, 0, now);
             for (const c of conditions.slice(early)) this.condition(c.key, c.active, 0, now, c.payload, c.severity ?? 'warn');
             this.put(`prices:${q}`, { block, measured: Object.fromEntries(measurements), usd: Object.fromEntries([...dollars].map(([k, v]) => [k, wholeUsd(v)])), quoteUsd, agreementBps: band, keys,
-                candidates: candidates.map(describe), unapproved: unapproved.map(describe), unapprovedSkipped: found.skipped, failed }, now);
+                candidates: candidates.map(describe), unapproved: unapproved.map(describe), unapprovedSkipped: found.skipped, failed, empty }, now);
             // Run B14 item 1: the one-pool quote's second venue is chosen from these same candidates, in the same transaction.
             this.selectGuard(q, pools.length, candidates, ctx.agreementBps, block, now);
         });
