@@ -502,3 +502,14 @@ test('B16 item 7: Arc USDC\'s "Blocked address" revert is decoded as AR-5, from 
     assert.equal(ar5Revert(revertText({ code: 3, message: 'execution reverted: Address blocked by owner of pool', data: '0x' })), undefined);
     assert.equal(ar5Revert(revertText({ code: 3, message: 'execution reverted', data: encodeErrorResult({ abi: [parseAbiItem('error Error(string)')], errorName: 'Error', args: ['insufficient balance'] }) })), undefined);
 });
+
+// ---------------------------------------------------------------- item 8: TwapGuardBandError names the deploy config's one-pool quotes
+
+test('B16 item 8: TwapGuardBandError and EXAMPLES.md name the deploy config\'s one-pool quotes (EURC, XAUM, ARGUS at deploy; WETH and GBPA admitAtDeploy false), not GBPA at deploy', () => {
+    const root = fileURLToPath(new URL('..', import.meta.url));
+    for (const file of [join(root, 'scripts', 'handoff-check.ts'), join(root, 'deploy', 'EXAMPLES.md')]) {
+        const text = readFileSync(file, 'utf8');
+        assert.match(text, /\(EURC, XAUM and ARGUS at deploy; WETH and GBPA once admitted/, file);
+        assert.doesNotMatch(text, /GBPA at deploy/, file);
+    }
+});

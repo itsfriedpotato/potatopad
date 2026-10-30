@@ -405,7 +405,7 @@ test('B14 item 1: handoff-check --post-deploy refuses by name (TwapGuardBandErro
         const env: NodeJS.ProcessEnv = { KEEPER_CHAIN_ID: '5042', KEEPER_DB_PATH: join(dir, 'state.sqlite'), KEEPER_SEND: '0', KEEPER_RPC_URLS: 'https://rpc.mainnet.arc.io', KEEPER_MODULES_DIR: modules, KEEPER_OPERATIONS_FILE: operations };
         assert.equal(checkHandoff(env).send, false, 'the full mode (the band cannot exist before the deploy measurements)');
         assert.throws(() => checkHandoff(env, 'post-deploy'), (e: Error) => e.name === 'TwapGuardBandError'
-            && e.message === 'Portal 9 is on (p9.yaml mode MONITOR) and p9MonitorFile sets no twapGuard.band: every one-pool quote (XAUM, ARGUS, GBPA at deploy; WETH once admitted) has its second venue chosen automatically but nothing is compared until the band is set from the deploy measurements (AF-29, no default); set twapGuard.band.warnBps and band.criticalBps');
+            && e.message === 'Portal 9 is on (p9.yaml mode MONITOR) and p9MonitorFile sets no twapGuard.band: every one-pool quote (EURC, XAUM and ARGUS at deploy; WETH and GBPA once admitted) has its second venue chosen automatically but nothing is compared until the band is set from the deploy measurements (AF-29, no default); set twapGuard.band.warnBps and band.criticalBps');
         // The band set: accepted. A band with no pin is a valid monitor file (AF-29's refusal is for a pin without a band).
         writeFileSync(monitor, JSON.stringify({ ...policy, twapGuard: { band: { warnBps: 200, criticalBps: 500 } } }));
         assert.equal(checkHandoff(env, 'post-deploy').mode, 'post-deploy');

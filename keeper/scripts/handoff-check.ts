@@ -169,7 +169,8 @@ export const KeeperConfigError = refusal("KeeperConfigError");
 /**
  * Run B14 item 1 (AF-29; M, 2026-10-26): `--post-deploy` with the P9 module on and no `twapGuard.band` in the monitor
  * file. The band is a deploy-day measurement with no default; without it the automatic TWAP guard chooses and shows
- * a venue for every one-pool quote (XAUM, ARGUS, GBPA at deploy; WETH once admitted) but compares nothing, and
+ * a venue for every one-pool quote (EURC, XAUM and ARGUS at deploy; WETH and GBPA once admitted: the deploy config's
+ * admitAtDeploy false, run B16 item 8) but compares nothing, and
  * `p9:twap-guard-missing:<quote>` holds with the reason "no band". The full and `--pre-deploy` modes do not refuse:
  * the band cannot exist before the deploy measurements.
  */
@@ -332,7 +333,7 @@ export function checkHandoff(input: NodeJS.ProcessEnv, mode: HandoffMode = "full
     try { band = parseTwapGuard((JSON.parse(readFileSync(ops.p9MonitorFile, "utf8")) as { twapGuard?: unknown }).twapGuard).band; }
     catch { band = undefined; } // an unreadable or invalid monitor file was already refused as p9-monitor above
     if (band === undefined)
-      throw new TwapGuardBandError(`Portal 9 is on (p9.yaml mode ${p9Mode}) and p9MonitorFile sets no twapGuard.band: every one-pool quote (XAUM, ARGUS, GBPA at deploy; WETH once admitted) has its second venue chosen automatically but nothing is compared until the band is set from the deploy measurements (AF-29, no default); set twapGuard.band.warnBps and band.criticalBps`);
+      throw new TwapGuardBandError(`Portal 9 is on (p9.yaml mode ${p9Mode}) and p9MonitorFile sets no twapGuard.band: every one-pool quote (EURC, XAUM and ARGUS at deploy; WETH and GBPA once admitted) has its second venue chosen automatically but nothing is compared until the band is set from the deploy measurements (AF-29, no default); set twapGuard.band.warnBps and band.criticalBps`);
   }
   const wallets = {crank: 0, holder: 0, hub: 0};
   for (const wallet of ops.wallets) wallets[wallet.role]++;
