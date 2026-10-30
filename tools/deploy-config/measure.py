@@ -630,8 +630,23 @@ def position_concentration(start_l, start_tick, events, frm, to):
     position manager (one owner, the NPM) that share a range merge into one key (it overstates, never understates).
     Liquidity-weighted over [frm, to] (each block weighs its in-range liquidity, so a stretch of dust weighs nothing
     and cannot dilute the share: the measure is the largest position's share of all in-range liquidity-time). Returns
-    the stats (None without any liquidity)."""
-    pos = {}
+    the stats (None without any liquidity).
+    Run A21 (T5; Andrew's round 7: rule (c) "under-reads a position that is live at the week's start", measure.py:658-660):
+    a position minted before the window and burned inside it used to start at 0 and go negative at its burn, so it was
+    never counted while it held the pool's liquidity (and a re-mint after the burn counted from below zero). Now each
+    key starts the window holding at least what the window's own events show it held then (the deepest its running sum
+    goes below zero, `seededAtStart`), so it counts from the window's first block; a position never touched in the
+    window stays unattributed (the lower bound, `attributedMean`)."""
+    pos, run, low = {}, {}, {}
+    for ev in events:  # run A21 (T5): the liquidity each key must have held at the window's start
+        if ev["type"] != "swap":
+            k = (ev.get("owner"), ev["lower"], ev["upper"])
+            run[k] = run.get(k, 0) + ev["delta"]
+            low[k] = min(low.get(k, 0), run[k])
+    for k, m in low.items():
+        if m < 0:
+            pos[k] = -m
+    seeded = len(pos)
     l, tick, cur = start_l, start_tick, frm
     wsum = share_sum = attr_sum = high = 0
 
@@ -663,9 +678,23 @@ def position_concentration(start_l, start_tick, events, frm, to):
     seg(to + 1 - cur)
     if not wsum:
         return None
-    return {"largestShareMean": round(share_sum / wsum, 4), "attributedMean": round(attr_sum / wsum, 4),
-            "blocksLargestOver90pct": int(high), "positionsOpened": len(opened),
+    return {"largestShareMean": ceil4(share_sum / wsum), "largestShareExact": share_sum / wsum,
+            "attributedMean": round(attr_sum / wsum, 4), "blocksLargestOver90pct": int(high),
+            "positionsOpened": len(opened), "seededAtStart": seeded,
             "liquidityEvents": sum(1 for e in events if e["type"] == "mod")}
+
+
+def floor4(x):
+    """Run A21 (T5): 4 decimals toward the failing side of a ">= threshold" rule (rule (b)): 0.24996 reads 0.2499, never
+    0.25. The comparison itself uses the exact value."""
+    import math
+    return math.floor(x * 10_000) / 10_000
+
+
+def ceil4(x):
+    """Run A21 (T5): 4 decimals toward the failing side of a "<= threshold" rule (rule (c)): 0.80001 reads 0.8001."""
+    import math
+    return math.ceil(x * 10_000) / 10_000
 
 
 def a18_rules(p, row):
@@ -676,17 +705,19 @@ def a18_rules(p, row):
     if hist is False:
         fails.append(f"(a) the pool did not exist at the history's first block: under {HISTORY_DAYS:g} days of history")
     floor, hmin = row.get("minLiquidity"), row.get("harmonicMinAtWindow7d")
-    ratio = None if not floor or hmin is None else round(hmin / floor, 4)
-    if ratio is None:
+    exact = None if not floor or hmin is None else hmin / int(floor)  # run A21 (T5): compared unrounded
+    ratio = None if exact is None else floor4(exact)
+    if exact is None:
         fails.append("(b) no 7-day harmonic minimum at the window (no window, or a history shorter than it)")
-    elif ratio < A18_HARMONIC_MIN_OVER_FLOOR:
-        fails.append(f"(b) the 7-day minimum of the window's harmonic liquidity is {ratio:g}x the floor, under "
+    elif exact < A18_HARMONIC_MIN_OVER_FLOOR:
+        fails.append(f"(b) the 7-day minimum of the window's harmonic liquidity is {ratio:.4f}x the floor, under "
                      f"{A18_HARMONIC_MIN_OVER_FLOOR:g}x")
     conc = p.get("positions7d")
     share = None if not conc else conc["largestShareMean"]
-    if share is not None and share > A18_MAX_POSITION_SHARE:
-        fails.append(f"(c) one position held {share:.0%} of the in-range liquidity-time over the window, above "
-                     f"{A18_MAX_POSITION_SHARE:.0%}")
+    share_exact = None if not conc else conc.get("largestShareExact", share)
+    if share_exact is not None and share_exact > A18_MAX_POSITION_SHARE:
+        fails.append(f"(c) one position held {share:.4f} of the in-range liquidity-time over the window, above "
+                     f"{A18_MAX_POSITION_SHARE:g}")
     return {"pass": not fails, "fails": fails, "historyAtStart": hist, "harmonicMinOverFloor": ratio,
             "largestPositionShare": share, "attributedShare": None if not conc else conc["attributedMean"]}
 
@@ -1134,8 +1165,9 @@ def a18_cols(a):
     if not a:
         return f"{'-':>3} {'-':>7} {'-':>7} {'-':>4}"
     h = {True: "yes", False: "no", None: "-"}[a["historyAtStart"]]
-    r = "-" if a["harmonicMinOverFloor"] is None else f"{a['harmonicMinOverFloor']:.3g}"
-    s = "-" if a["largestPositionShare"] is None else f"{a['largestPositionShare']:.0%}"
+    # run A21 (T5): 4 decimals, rounded toward the failing side (floor4 / ceil4), never `.3g` / `.0%`
+    r = "-" if a["harmonicMinOverFloor"] is None else f"{a['harmonicMinOverFloor']:.4f}"
+    s = "-" if a["largestPositionShare"] is None else f"{a['largestPositionShare']:.4f}"
     return f"{h:>3} {r:>7} {s:>7} {'ok' if a['pass'] else 'FAIL':>4}"
 
 

@@ -287,6 +287,10 @@ python3 tools/deploy-config/venues.py post-check --factory 0x7F83235643181E44043
      needs the NPM's own `IncreaseLiquidity` / `DecreaseLiquidity` logs joined to the pool's by transaction, which the
      tool does not read. So (c) reliably flags the cycled pattern (every in-range unit opened in the week, one key at a
      time) and cannot prove a pool is NOT concentrated.
+     **Run A21 (T5; Andrew's round 7):** a position live at the week's start and burned in it is now counted from the
+     week's first block (each key starts holding at least what its own burns show it held then, `seededAtStart`; before,
+     it started at 0 and was never counted). (b) and (c) compare the exact ratio and share; the JSON and the table carry
+     4 decimals rounded toward the failing side (`floor4` for (b), `ceil4` for (c)): 0.24996 reads `0.2499`, never `0.25`.
    **At the pin (run A18; `measure.py --head-block 24004120` from the cache; the committed configs byte-identical):**
 
    | Pool | (a) | (b) harmonic min / floor | (c) largest position (attributed) | at the defaults |

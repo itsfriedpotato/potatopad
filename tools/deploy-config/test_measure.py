@@ -405,7 +405,7 @@ class A18ConcentrationRules(unittest.TestCase):
         self.assertEqual(m.eligibility(p, {"poolTvlUsd": 400_000}), (True, []))  # (a) failing changes no verdict
         a = {"pass": False, "fails": ["(b) x"], "historyAtStart": True, "harmonicMinOverFloor": 0.0064,
              "largestPositionShare": 0.8997, "attributedShare": 0.9}
-        self.assertEqual(m.a18_cols(a).split(), ["yes", "0.0064", "90%", "FAIL"])
+        self.assertEqual(m.a18_cols(a).split(), ["yes", "0.0064", "0.8997", "FAIL"])  # run A21 (T5): 4 dp, not 90%
         self.assertEqual(m.a18_cols(None).split(), ["-", "-", "-", "-"])
 
 
@@ -448,3 +448,54 @@ class CommittedConfigs(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class T5ConcentrationRule(unittest.TestCase):
+    """Run A21 (T5, Andrew's round 7): rule (c) under-read a position live at the week's start (measure.py:658-660), and
+    the table rounded 0.2496 to 0.25, showing a fail as a pass for (b). Now a position the window's own burns show was
+    live at its start counts from its first block, and the rules compare unrounded and print 4 decimals rounded toward
+    the failing side."""
+    LP = "0x" + "c1" * 20
+
+    def rebalanced(self, frm=1_000, to=2_000):
+        """All in-range liquidity (1e12) is ONE position minted before the window; at block 1,500 its owner burns it and
+        re-mints the same amount at a new range (a rebalance)."""
+        evs = [{"block": 1_500, "type": "mod", "lower": -10, "upper": 10, "delta": -10 ** 12, "owner": self.LP},
+               {"block": 1_500, "type": "mod", "lower": -11, "upper": 9, "delta": 10 ** 12, "owner": self.LP}]
+        return 10 ** 12, 0, evs, frm, to
+
+    def test_T5_a_position_live_at_the_window_start_is_counted(self):
+        c = m.position_concentration(*self.rebalanced())
+        self.assertEqual(c["seededAtStart"], 1)
+        self.assertGreater(c["largestShareMean"], 0.999)  # one position the whole week (before run A21: 0.5)
+        self.assertGreater(c["attributedMean"], 0.999)  # before run A21: 0.5
+        r = m.a18_rules({"codeAtHistoryStart": True, "positions7d": c}, {"minLiquidity": 10, "harmonicMinAtWindow7d": 20})
+        self.assertTrue(any(f.startswith("(c)") for f in r["fails"]))  # 1.0 > 0.5: one position held it all
+        # a position minted before the window and never touched in it stays unattributed (the lower bound)
+        resting = m.position_concentration(10 ** 12, 0, [], 1_000, 2_000)
+        self.assertEqual((resting["largestShareMean"], resting["attributedMean"], resting["seededAtStart"]), (0, 0, 0))
+        # a burn of part of a pre-window position seeds only what the window shows (here 4e11 of it)
+        part = m.position_concentration(10 ** 12, 0, [{"block": 1_500, "type": "mod", "lower": -10, "upper": 10,
+                                                        "delta": -4 * 10 ** 11, "owner": self.LP}], 1_000, 2_000)
+        self.assertAlmostEqual(part["largestShareExact"], (0.4 * 500 + 0) / (500 + 0.6 * 501), places=6)
+
+    def test_T5_compared_unrounded_and_printed_toward_the_fail(self):
+        saved = (m.A18_HARMONIC_MIN_OVER_FLOOR, m.A18_MAX_POSITION_SHARE)
+        m.A18_HARMONIC_MIN_OVER_FLOOR, m.A18_MAX_POSITION_SHARE = 0.25, 0.80  # M's rule (DR-C-110)
+        try:
+            p = {"codeAtHistoryStart": True,
+                 "positions7d": {"largestShareMean": m.ceil4(0.80004), "largestShareExact": 0.80004, "attributedMean": 1}}
+            r = m.a18_rules(p, {"minLiquidity": 100_000, "harmonicMinAtWindow7d": 24_996})  # 0.24996x the floor
+            self.assertFalse(r["pass"])
+            self.assertEqual((r["harmonicMinOverFloor"], r["largestPositionShare"]), (0.2499, 0.8001))
+            self.assertTrue(any(f.startswith("(b)") and "0.2499x" in f for f in r["fails"]), r["fails"])
+            self.assertTrue(any(f.startswith("(c)") and "0.8001" in f for f in r["fails"]), r["fails"])
+            self.assertEqual(m.a18_cols(r).split(), ["yes", "0.2499", "0.8001", "FAIL"])  # was "0.25" and "80%"
+            ok = m.a18_rules({"codeAtHistoryStart": True, "positions7d": {"largestShareMean": 0.8, "largestShareExact": 0.8,
+                                                                         "attributedMean": 1}},
+                             {"minLiquidity": 4, "harmonicMinAtWindow7d": 1})  # exactly at both thresholds: passes
+            self.assertTrue(ok["pass"], ok["fails"])
+            self.assertEqual(m.a18_cols(ok).split()[1:3], ["0.2500", "0.8000"])
+        finally:
+            m.A18_HARMONIC_MIN_OVER_FLOOR, m.A18_MAX_POSITION_SHARE = saved
+        self.assertEqual((m.floor4(0.24996), m.ceil4(0.80001), m.floor4(0.4799067)), (0.2499, 0.8001, 0.4799))
