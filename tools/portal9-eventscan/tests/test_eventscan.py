@@ -1043,3 +1043,133 @@ class TestCanaryManifest(unittest.TestCase):
             json.dump({"skipped": 1}, f)
         with self.assertRaises(eventscan.InputError):
             eventscan.canary_manifest_excluded(p)
+
+
+# ---- run A21 (T6, Andrew's round 7): the post-unpause stage
+F7 = "0x7f83235643181e440433400a027618cd50879751"
+AERO_LITE = k32("AERO_LITE_TWAP")
+
+
+def post_manifest(**kw):
+    m = {"skipped": [], "dropped": [], "dexFactory": {"step": "12.11a", "factory": F7, "kind": 2},
+         "priceVenue": {"step": "12.11b", "factory": F7, "venueKind": "AERO_LITE_TWAP"}}
+    m.update(kw)
+    p = os.path.join(tempfile.mkdtemp(), "portal9-canary-manifest.json")
+    with open(p, "w") as f:
+        json.dump(m, f)
+    return p
+
+
+def post_events(after="12.11b"):
+    evs = all_events() + [(500, "LineControl", "LaunchesPausedSet", {"oldPaused": True, "newPaused": False, "by": SAFE})]
+    if after in ("12.11a", "12.11b"):
+        evs.append((501, "LineControl", "DexFactoryAdded", {"factory": F7, "kind": 2}))
+    if after == "12.11b":
+        evs.append((502, "QuoteRegistry", "PriceVenueSet", {"factory": F7, "oldApproved": False, "oldKind": Z32,
+                                                            "newApproved": True, "newKind": AERO_LITE}))
+    return evs
+
+
+def run_post(events, after, manifest=None):
+    logs = to_logs(events)
+    lines = []
+    report = os.path.join(os.environ.get("TMPDIR", "/tmp"), "portal9-eventscan-test-post.json")
+    args = eventscan.parse_args(["--from-block", "1", "--to-block", "1000", "--stage", "post-unpause", "--after", after,
+                                 "--config", CONFIG, "--predicted", PREDICTED, "--canary-manifest",
+                                 manifest or post_manifest(), *rpc_argv("https://rpc.mainnet.arc.io"), "--report",
+                                 report])
+    code = eventscan.run(args, transport=FakeChain(logs), sleep=lambda s: None, log=lines.append)
+    with open(report) as f:
+        return code, json.load(f), lines
+
+
+class TestT6PostUnpause(unittest.TestCase):
+    """Run A21 (T6): --stage final fails once 12.11 unpaused and reports 12.11a's factory as EXTRA (AF-333); the
+    post-unpause stage expects the unpause, then exactly one DexFactoryAdded(0x7F83…, 2) after 12.11a and exactly one
+    PriceVenueSet(0x7F83…, false, 0, true, AERO_LITE_TWAP) after 12.11b (from the canary manifest); launches by anyone
+    but the Safe (with their dev locks) and trades are listed, never differences."""
+
+    def test_T6_final_fails_after_the_unpause_and_12_11a(self):
+        code, rep, _, _ = run(events=post_events("12.11a"))
+        self.assertEqual((code, kinds(rep)), (1, [("CHANGED", "pause"), ("EXTRA", "dexFactories")]))
+
+    def test_T6_clean_after_each_step(self):
+        for after in ("12.11", "12.11a", "12.11b"):
+            code, rep, lines = run_post(post_events(after), after)
+            self.assertEqual((code, rep["differences"]), (0, []), (after, lines))
+            self.assertEqual(rep["inputs"]["after"], after)
+            self.assertFalse(rep["expected"]["launchesPaused"])
+        self.assertEqual(rep["expected"]["dexFactories"][F7], 2)
+        self.assertEqual(rep["expected"]["priceVenues"][F7], AERO_LITE)
+
+    def test_T6_a_step_missing_or_not_yet_expected(self):
+        code, rep, _ = run_post(post_events("12.11a"), "12.11b")  # 12.11b expected, not executed
+        self.assertEqual((code, kinds(rep)), (1, [("MISSING", "priceVenues"), ("MISSING", "priceVenues")]))
+        code, rep, _ = run_post(post_events("12.11"), "12.11a")
+        self.assertEqual((code, kinds(rep)), (1, [("MISSING", "dexFactories"), ("MISSING", "dexFactories")]))
+        code, rep, _ = run_post(post_events("12.11b"), "12.11a")  # an approval not yet expected
+        self.assertEqual((code, kinds(rep)), (1, [("EXTRA", "priceVenues")]))
+        code, rep, _ = run_post(all_events(), "12.11")  # still paused
+        self.assertEqual((code, kinds(rep)), (1, [("CHANGED", "pause")]))
+
+    def test_T6_exactly_one_event_of_the_right_shape(self):
+        evs = post_events("12.11b")
+        evs[-2] = (501, "LineControl", "DexFactoryAdded", {"factory": F7, "kind": 1})
+        code, rep, _ = run_post(evs, "12.11b")
+        self.assertIn(("CHANGED", "dexFactories"), kinds(rep))
+        self.assertTrue(any(x["key"] == f"{F7}.12.11a" for x in rep["differences"]))
+        evs = post_events("12.11b") + [
+            (503, "QuoteRegistry", "PriceVenueSet", {"factory": F7, "oldApproved": True, "oldKind": AERO_LITE,
+                                                    "newApproved": False, "newKind": AERO_LITE}),
+            (504, "QuoteRegistry", "PriceVenueSet", {"factory": F7, "oldApproved": False, "oldKind": AERO_LITE,
+                                                    "newApproved": True, "newKind": AERO_LITE})]
+        code, rep, _ = run_post(evs, "12.11b")  # withdrawn and approved again: the end state matches, the events do not
+        self.assertEqual((code, kinds(rep)), (1, [("CHANGED", "priceVenues")]))
+        evs = post_events("12.11b")
+        evs.append((505, "LineControl", "DexFactoryKindCorrected", {"factory": F7, "oldKind": 2, "newKind": 2}))
+        code, rep, _ = run_post(evs, "12.11b")
+        self.assertIn(("CHANGED", "dexFactories"), kinds(rep))
+
+    def test_T6_third_party_launches_locks_and_trades_are_listed(self):
+        stranger = a("66")
+        tok = a("81")  # not a canary token (those are 0x70…, 0x71…, 0x72…, 0x73…)
+        launched = dict(canary_events()[2][3], token=tok, creator=stranger, launcher=stranger, quote=EURC)
+        evs = post_events("12.11b") + [(600, "Portal", "Launched", launched)] + [
+            (600, "VestingVault", "Locked", dict(dev_lock_events(600, tok)[0][3], beneficiary=stranger)),
+            (601, "Zap", "ZapBuy", {k: 0 for k in []} or TABLE_ARGS("Zap", "ZapBuy"))]
+        impersonated = dict(launched, token=a("82"), creator=SAFE, launcher=stranger)  # AF-121's shape, after unpause
+        evs.append((602, "Portal", "Launched", impersonated))
+        code, rep, lines = run_post(evs, "12.11b")
+        self.assertEqual((code, rep["differences"]), (0, []), lines)
+        self.assertEqual(sorted(x["token"] for x in rep["thirdPartyLaunches"]), sorted([tok, a("82")]))
+        self.assertEqual([x["token"] for x in rep["thirdPartyLocks"]], [tok])
+        self.assertTrue(any(ln.startswith("third-party launch (activity, not compared)") for ln in lines))
+        # the Safe launching again after the unpause is still a difference
+        again = dict(canary_events()[2][3], token=a("83"))
+        code, rep, _ = run_post(post_events("12.11b") + [(603, "Portal", "Launched", again)], "12.11b")
+        self.assertEqual((code, kinds(rep)), (1, [("EXTRA", "launches")]))
+
+    def test_T6_arguments_and_the_manifest(self):
+        base = ["--from-block", "1", "--to-block", "10", "--config", CONFIG]
+        with self.assertRaises(SystemExit):
+            eventscan.parse_args(base + ["--stage", "post-unpause"])
+        with self.assertRaises(SystemExit):
+            eventscan.parse_args(base + ["--stage", "final", "--after", "12.11a"])
+        with self.assertRaisesRegex(eventscan.InputError, "no dexFactory / priceVenue"):
+            eventscan.post_unpause_plan(post_manifest(dexFactory=None), "12.11a")
+        with self.assertRaisesRegex(eventscan.InputError, "none beside the config"):
+            eventscan.post_unpause_plan(None, "12.11a")
+        self.assertEqual(eventscan.post_unpause_plan(post_manifest(), "12.11"),
+                         {"after": "12.11", "dexFactory": None, "priceVenue": None})
+
+
+def TABLE_ARGS(role, name):
+    """Zero arguments for an event of the table (an ACTIVITY event: a trade)."""
+    def zero(t):
+        if t[0] == "elem":
+            return {"address": ZERO, "bool": False}.get(t[1], 0 if not t[1].startswith("bytes") else
+                                                        ("0x" if t[1] == "bytes" else "0x" + "00" * int(t[1][5:])))
+        if t[0] == "array":
+            return []
+        return {k: zero(v) for k, v in t[1]}
+    return {p["name"]: zero(p["tree"]) for p in TABLE[role][name]["params"]}

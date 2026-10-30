@@ -749,8 +749,16 @@ arguments are not measured; `prewire` and `check` re-derive the predictions and 
      by hand** in the Safe UI (Andrew: a verified batch kind can follow in a later audited run; register DR-C-112).
   **After:** the row's check (`true`, `2`; one `DexFactoryAdded`). Record the date, the nonce and the transaction hash
   here and in the deploy session log. **The event scan from here on reports `0x7F83` as `EXTRA dexFactories`** (it
-  compares with the deploy-time `line.dexFactories`; AF-333): expected, not a fault, as AF-295's venue drift; 12.11's
+  compares with the deploy-time `line.dexFactories`; AF-333): ~~expected, not a fault~~ with `--stage final`, as AF-295's venue drift; 12.11's
   scans ran before it.
+  **Run A21 (T6; Andrew's round 7): the post-unpause stage.** From 12.11 on, the scan and the checker have a stage for
+  the line as it is after the unpause, so neither fails nor reports 12.11a as drift: `tools/portal9-eventscan/eventscan.py
+  ... --stage post-unpause --after 12.11a` (and `--after 12.11b` after 12.11b) expects `launchesPaused` false, exactly
+  one `DexFactoryAdded(0x7F83…, 2)` and, after 12.11b, exactly one `PriceVenueSet(0x7F83…, false, 0, true,
+  AERO_LITE_TWAP)`, both read from the canary manifest's `dexFactory` / `priceVenue`; launches (and their dev locks) by
+  anyone but the Safe, and trades, are listed, never differences. `tools/portal9-deploy check --rpc-url arc --safe-nonce
+  <the step's nonceAfter> --stage post-unpause --after 12.11a|12.11b` checks the same on the views (the factory listed
+  with its kind, the venue approved with its kind, and not before their steps). AF-333 is closed by this stage.
   **Why the minutes before it do not matter (run A20's reads; AF-331).** `markPool(a)`
   (`src/ArgusV6Token.sol:262-297`) is permissionless and idempotent and has no time bound: it reads the factory's listing
   at the call (`dexFactories(factory)`, `:276-277`) and confirms the pool by the factory's own `getPool(t0, t1, int24

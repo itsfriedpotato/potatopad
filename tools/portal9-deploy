@@ -64,7 +64,7 @@ Subcommands (run from anywhere; Python 3 standard library only):
                                     Safe's live domain (domainSeparator(), the EIP-712 encoding) and by the Safe's own
                                     getTransactionHash(...) eth_call; refused unless both agree. Sent to every signer
                                     out of band; a signer signs only if the hardware wallet shows exactly this hash.
-  tools/portal9-deploy check --rpc-url arc --safe-nonce N
+  tools/portal9-deploy check --rpc-url arc --safe-nonce N [--stage post-unpause --after 12.11|12.11a|12.11b]
                                     R17 3d / IA3-006 (v2.24 §0.16): the READ-ONLY checker, both halves: CheckPortal9 on
                                     the plain build (the line re-predicted, wiring, every config value, the Safe, the
                                     signer set) and CheckPortal9Portal on the linked build (the Portal's CREATE2
@@ -76,6 +76,9 @@ Subcommands (run from anywhere; Python 3 standard library only):
                                     the Safe's nonce() must equal (gate check 14, via PORTAL9_SAFE_NONCE): 3 at step 10;
                                     at step 12.11 the canary manifest's claims.nonceAfter (13 with the eight canaries of
                                     run A12; 14 with nine before it), plus every rejection the Safe executed (runbook §5.3).
+                                    Run A21 (T6): --stage post-unpause --after <step> checks the line after 12.11's
+                                    unpause (launches unpaused) and the canary manifest's 12.11a / 12.11b as executed
+                                    by then (PORTAL9_CHECK_STAGE / PORTAL9_CHECK_AFTER).
   tools/portal9-deploy prewire --rpc-url arc [--safe-nonce N]
                                     Audit round 2 R2-T-3: after stage A, BEFORE stage B's irreversible Portal.wire:
                                     the predicted file equals the predictions recomputed now (as `bundle` checks), and
@@ -484,6 +487,7 @@ def require_arc_rpc(url, cfg=None, version=preflight.client_version, chain_id=rp
 
 SAFE_NONCE = None  # IA-F3b: --safe-nonce, passed to forge as PORTAL9_SAFE_NONCE (gate check 14)
 SKIP_UNPRICED = ()  # run A12: bundle --skip-unpriced, passed to the canary bundle script as PORTAL9_CANARY_SKIP_UNPRICED
+CHECK_AFTER = None  # run A21 (T6): check --stage post-unpause --after <step>, passed as PORTAL9_CHECK_STAGE / _AFTER
 
 
 def run(cmd, rpc=None):
@@ -505,6 +509,10 @@ def run(cmd, rpc=None):
     env.pop("PORTAL9_SAFE_NONCE", None)  # IA-F3b: only --safe-nonce sets it, never a stale shell variable
     if SAFE_NONCE is not None:
         env["PORTAL9_SAFE_NONCE"] = str(SAFE_NONCE)
+    for k in ("PORTAL9_CHECK_STAGE", "PORTAL9_CHECK_AFTER"):  # run A21 (T6): only check --stage sets them
+        env.pop(k, None)
+    if CHECK_AFTER is not None:
+        env["PORTAL9_CHECK_STAGE"], env["PORTAL9_CHECK_AFTER"] = "post-unpause", CHECK_AFTER
     env.pop(SKIP_UNPRICED_ENV, None)  # run A12: only bundle --skip-unpriced sets it, never a stale shell variable
     if SKIP_UNPRICED:
         env[SKIP_UNPRICED_ENV] = ",".join(SKIP_UNPRICED)
@@ -1370,6 +1378,12 @@ def main():
     cm.set_defaults(f=cmd_canary_manifest)
     c = sub.add_parser("check")
     c.add_argument("--rpc-url", type=rpc_mod.rpc_arg, required=True, help="read-only: the chain to check (forge script simulation)")
+    c.add_argument("--stage", choices=["deploy", "post-unpause"], default="deploy",
+                   help="run A21 (T6): deploy (default; up to 12.11's unpause, launches paused) or post-unpause (after "
+                        "12.11; with --after)")
+    c.add_argument("--after", choices=["12.11", "12.11a", "12.11b"],
+                   help="with --stage post-unpause: the last post-unpause step executed (the canary manifest's "
+                        "dexFactory / priceVenue are checked as executed by then)")
     c.add_argument("--safe-nonce", type=int, required=True,
                    help="IA-F3b: the Safe transactions executed by now (runbook §5.3: 3 at step 10; at step 12.11 the canary "
                         "manifest's claims.nonceAfter, 13 with eight canaries)")
@@ -1406,6 +1420,10 @@ def main():
         if bad or len(set(a.skip_unpriced)) != len(a.skip_unpriced):
             sys.exit(f"portal9-deploy: --skip-unpriced takes distinct quote or basket symbols, not {a.skip_unpriced}")
         globals()["SKIP_UNPRICED"] = tuple(a.skip_unpriced)
+    if a.cmd == "check":  # run A21 (T6)
+        if (a.stage == "post-unpause") != (a.after is not None):
+            sys.exit("portal9-deploy: check --after is required with --stage post-unpause, and only with it")
+        globals()["CHECK_AFTER"] = a.after
     if getattr(a, "safe_nonce", None) is not None:
         if a.safe_nonce < 0:
             sys.exit("portal9-deploy: --safe-nonce must be >= 0")

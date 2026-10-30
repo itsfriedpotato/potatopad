@@ -1180,3 +1180,43 @@ class R2SafeTxHash(Exits):
         with open(os.path.join(d, self.man["priceVenue"]["file"]), "w") as f:
             json.dump({"transactions": [{"to": to, "value": "0", "data": data[:-1] + "0"}]}, f)
         self.refused(pd.post_unpause_call, self.man, self.pred, "12.11b", want="is not the manifest's 12.11b call")
+
+
+class T6CheckStage(Exits):
+    """Run A21 (T6): `check --stage post-unpause --after <step>` reaches CheckPortal9 as PORTAL9_CHECK_STAGE /
+    PORTAL9_CHECK_AFTER; a stale shell variable never does; --after only with the post-unpause stage."""
+
+    def test_T6_the_stage_reaches_forge_and_only_from_the_flag(self):
+        seen = {}
+        real_run = pd.subprocess.run
+
+        def fake(cmd, cwd=None, env=None, capture_output=None, text=None):
+            seen.clear()
+            seen.update(env)
+            return pd.subprocess.CompletedProcess(cmd, 0, "", "")
+        saved = pd.CHECK_AFTER
+        pd.subprocess.run = fake
+        try:
+            os.environ["PORTAL9_CHECK_STAGE"], os.environ["PORTAL9_CHECK_AFTER"] = "post-unpause", "12.11b"
+            pd.run(["forge", "build"])
+            self.assertNotIn("PORTAL9_CHECK_STAGE", seen)
+            self.assertNotIn("PORTAL9_CHECK_AFTER", seen)
+            pd.CHECK_AFTER = "12.11a"
+            pd.run(["forge", "build"])
+            self.assertEqual((seen["PORTAL9_CHECK_STAGE"], seen["PORTAL9_CHECK_AFTER"]), ("post-unpause", "12.11a"))
+        finally:
+            pd.subprocess.run = real_run
+            pd.CHECK_AFTER = saved
+            os.environ.pop("PORTAL9_CHECK_STAGE", None)
+            os.environ.pop("PORTAL9_CHECK_AFTER", None)
+
+    def test_T6_after_goes_with_the_post_unpause_stage(self):
+        real = sys.argv
+        try:
+            for argv in (["x", "check", "--rpc-url", "http://127.0.0.1:8545", "--safe-nonce", "13", "--stage",
+                          "post-unpause"],
+                         ["x", "check", "--rpc-url", "http://127.0.0.1:8545", "--safe-nonce", "13", "--after", "12.11a"]):
+                sys.argv = argv
+                self.refused(pd.main, want="--after is required with --stage post-unpause, and only with it")
+        finally:
+            sys.argv = real

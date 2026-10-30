@@ -21,6 +21,7 @@ import {QuoteKind, PricePool, PricePoolSpec, VenueKind} from "../src/types/Argus
 import {Portal9Cfg, Portal9Line} from "./Portal9DeployBase.sol";
 import {Portal9Bundles} from "./Portal9SafeBundle.s.sol";
 import {Portal9PortalStage} from "./Portal9PortalStage.sol";
+import {Portal9ArcConstants} from "./Portal9ArcConstants.sol";
 
 /// @notice The Portal's views the checker reads: the wiring flag and its constructor immutables (IA3-006).
 interface IPortal9View {
@@ -123,9 +124,79 @@ abstract contract Portal9Checker is Portal9Bundles, Portal9PortalStage {
             _checkConfig(c, expected);
             _checkBaskets(c, expected);
         }
-        _ok(ArgusV6LineControl(expected.lineControl).launchesPaused(), "launches are paused (LineControl)");
+        uint8 post = _postUnpauseStep();
+        if (post == 0) {
+            _ok(ArgusV6LineControl(expected.lineControl).launchesPaused(), "launches are paused (LineControl)");
+        } else {
+            _checkPostUnpause(expected, post, linePart ? vm.readFile(_manifestFile()) : "");
+        }
         console2.log("checks:", _checks, "mismatches:", _fails);
         return _fails;
+    }
+
+    /// @notice Run A21 (T6, Andrew's round 7: the checker "fail[s] after the unpause and do[es] not see 12.11a's
+    ///         factory"). `PORTAL9_CHECK_STAGE` unset or `deploy`: every check up to the final unpause (launches paused;
+    ///         0). `post-unpause` with `PORTAL9_CHECK_AFTER` `12.11` (1), `12.11a` (2) or `12.11b` (3): launches unpaused,
+    ///         and the canary manifest's 12.11a / 12.11b (`dexFactory`, `priceVenue`) as executed by then. Anything else
+    ///         reverts (`tools/portal9-deploy check --stage post-unpause --after <step>` sets both).
+    string internal constant CHECK_STAGE_ENV = "PORTAL9_CHECK_STAGE";
+    string internal constant CHECK_AFTER_ENV = "PORTAL9_CHECK_AFTER";
+
+    function _postUnpauseStep() internal view virtual returns (uint8) {
+        return _stepOf(vm.envOr(CHECK_STAGE_ENV, string("deploy")), vm.envOr(CHECK_AFTER_ENV, string("")));
+    }
+
+    function _stepOf(string memory stage_, string memory after_) internal pure returns (uint8) {
+        bytes32 stage = keccak256(bytes(stage_));
+        if (stage == keccak256("deploy")) return 0;
+        require(stage == keccak256("post-unpause"), "Portal9: PORTAL9_CHECK_STAGE is deploy or post-unpause");
+        bytes32 a = keccak256(bytes(after_));
+        if (a == keccak256("12.11")) return 1;
+        if (a == keccak256("12.11a")) return 2;
+        require(a == keccak256("12.11b"), "Portal9: PORTAL9_CHECK_AFTER is 12.11, 12.11a or 12.11b");
+        return 3;
+    }
+
+    /// @notice The canary manifest (`PORTAL9_CANARY_MANIFEST`, else the production file), as the canary scripts read it.
+    function _manifestFile() internal view virtual returns (string memory) {
+        return vm.envOr(
+            "PORTAL9_CANARY_MANIFEST",
+            string.concat(vm.projectRoot(), "/../docs/portal9/deploy/portal9-canary-manifest.json")
+        );
+    }
+
+    /// @notice Run A21 (T6): after 12.11 launches are unpaused; the manifest's 12.11a factory is the generated
+    ///         post-deploy venue (`Portal9ArcConstants.postDeployVenues`), listed in `LineControl.dexFactories` with the
+    ///         manifest's kind from 12.11a on and not before; approved in `QuoteRegistry.priceVenues` with the venue's
+    ///         kind from 12.11b on and not before. `manifestJson` empty (the linked build's half): the pause only.
+    function _checkPostUnpause(Portal9Line memory l, uint8 post, string memory manifestJson) internal {
+        ArgusV6LineControl lc = ArgusV6LineControl(l.lineControl);
+        _ok(!lc.launchesPaused(), "launches are unpaused (post-unpause stage: 12.11 executed)");
+        if (bytes(manifestJson).length == 0) return;
+        address f = vm.parseJsonAddress(manifestJson, ".dexFactory.factory");
+        uint256 dexKind = vm.parseJsonUint(manifestJson, ".dexFactory.kind");
+        bytes32 venueKind = _bytes32(vm.parseJsonString(manifestJson, ".priceVenue.venueKind"));
+        Portal9ArcConstants.KnownVenue[] memory v = Portal9ArcConstants.postDeployVenues();
+        _ok(
+            v.length == 1 && v[0].factory == f && vm.parseJsonAddress(manifestJson, ".priceVenue.factory") == f
+                && _bytes32(v[0].kind) == venueKind,
+            "the manifest's 12.11a / 12.11b factory and kind are the generated post-deploy venue's"
+        );
+        (bool listed, VenueKind k) = lc.dexFactories(f);
+        if (post >= 2) {
+            _ok(
+                listed && uint256(uint8(k)) == dexKind,
+                "12.11a: dexFactories(the post-deploy factory) = (true, its kind)"
+            );
+        } else {
+            _ok(!listed, "before 12.11a: the post-deploy factory is not a DEX factory");
+        }
+        (bool approved, bytes32 vk) = ArgusV6QuoteRegistry(l.quoteRegistry).priceVenues(f);
+        if (post == 3) {
+            _ok(approved && vk == venueKind, "12.11b: priceVenues(the post-deploy factory) = (true, its kind)");
+        } else {
+            _ok(!approved, "before 12.11b: the post-deploy factory is not an approved price venue");
+        }
     }
 
     /// @notice IA3-006: the Portal's constructor immutables against the config and the line, and its wiring flag.
