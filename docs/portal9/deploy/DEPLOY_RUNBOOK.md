@@ -58,6 +58,13 @@
   Safe's `nonce()` is **14 at the end** (12.12, 12.13), not 13. Bundle 1, the manifest and the nonce plan up to the
   unpause are unchanged (no audited path changed; `$AUDIT` is still `portal9-audit-2026-10-28`). Archery v3 is not
   approved as a price venue (§6.7, register DR-C-111).
+- **Run A21 (2026-10-30, M's decisions of 2026-10-30 and Andrew's round 7; `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md`
+  §4.24): a second Safe transaction after the unpause, step 12.11b.** Aero's `0x7F83` is approved as an
+  `AERO_LITE_TWAP` price venue on deploy day (`QuoteRegistry.setPriceVenue(0x7F83…, AERO_LITE_TWAP, true)`, §6.7's
+  procedure, built by `venues.py` and checked by `verify_batch.py`) at Safe tx nonce **14**, right after 12.11a, so the
+  Safe's `nonce()` is **15 at the end** (12.12, 12.13). It approves the venue only: no route changes on deploy day.
+  12.11a and 12.11b are in the canary manifest's plan (`dexFactory`, `priceVenue`): every tool and check reads their
+  nonces there.
 - **What this is.** The P7 sequence in the order Potato and the Safe signers run it, built only from what already
   exists. **The authoritative command text is `docs/portal9/PORTAL9_DEPLOY_SCRIPTS_REPORT.md` §5.3** (written in R17,
   updated through IA-F3b and IA-M2). This runbook adds the inputs list (§1), a preflight (§2), the Safe-nonce table
@@ -335,11 +342,12 @@ since run A17: 5 `admitQuote` + 4 `setPricePools`; no WETH or GBPA call**; `paus
 | 12.9 | anyone | CTO and recovery dry-runs, `eth_call` only | — | ~~14~~ ~~13~~ **12** | no revert; `creatorOfRecord` still the Safe |
 | 12.10 | M, team | `tools/portal9-deploy etherscan-launch --rpc-url arc --token <the ~~9~~ ~~8~~ 7 canary tokens, the manifest's `canaries[].token`> --verify` (read-only), then the per-launch seeds by hand (§5 item 4) | — | ~~14~~ ~~13~~ **12** | every part `recompiledEqual: true`; each seed page an exact match |
 | 12.11 | M, Safe | `check --safe-nonce 12` (~~14~~ ~~13~~; the manifest's `claims.nonceAfter`, run A17), event scan `--stage final` twice (it reads the manifest beside the config: a skipped or dropped canary has no `Launched`) (**v2.30:** expects exactly one Portal-deposited vesting-vault `Locked`, the EURC canary's; other depositors' locks are listed as third-party activity, R2-T-1), then **`LineControl.unpause()`** | ~~14~~ ~~13~~ **12** (`unpause.safeTxNonce`) | ~~15~~ ~~14~~ **13** (`unpause.nonceAfter`) | §6 |
-| 12.11a | Safe | **Run A20 (M, 2026-10-28; register DR-C-112; AF-326): list Aero's full-launch CL factory for `markPool`, right after 12.11's unpause, before 12.12.** ONE Safe transaction **made by hand in the Safe UI** (contract interaction, as step 9's `setSignerSet`; not in bundle 1, no tool builds it): to **`LineControl`** = `jq -r .line.LineControl docs/portal9/deploy/portal9-predicted-addresses.json` (the address 12.11's `check` verified), value 0, call **`addDexFactory(address factory, uint8 kind)`** (selector `0x21a8c1cc`) with `factory` = **`0x7F83235643181E440433400a027618Cd50879751`** and `kind` = **`2`** (`VenueKind.CL_TICKSPACING`, `contracts-portal9/src/types/ArgusV6Types.sol:47`; the config's `kindId` 2, `line.dexFactories`). **Add-only, never removable** (the kind can be corrected once, `correctDexFactoryKind`): every signer runs §6's "12.11a checklist" before signing. After a §6.3 drop the nonce is the manifest's shifted `unpause.nonceAfter` | **13** (`unpause.nonceAfter`) | **14** | `cast call <lc> "dexFactories(address)(bool,uint8)" 0x7F83235643181E440433400a027618Cd50879751 --rpc-url arc` prints `true` and `2`; the receipt holds exactly one `DexFactoryAdded(0x7F83…, 2)` from `<lc>`; `launchesPaused()` still `false`; then the keeper's `p9.yaml` entry (§6) |
-| 12.12 | trader | **Sell-back by hand** (v1 ruling, M 2026-10-06): sell every canary token, return every balance to the wallet that funded 12.1 (§6.1). **v2.30 (M, 2026-10-12, final):** the Safe's EURC canary dev-lock tokens are **not** part of this step: **the Safe holds them** (§6.1, last part) | — | ~~15~~ ~~14~~ ~~13~~ **14** (after 12.11a, run A20) | the trader holds 0 of each canary token, quote and basket |
-| 12.13 | Potato | **Post-deploy live acceptance** by hand (§6.2): the trade panel's sell path once | — | ~~15~~ ~~14~~ ~~13~~ **14** (after 12.11a, run A20) | §6.2's pass column |
+| 12.11a | Safe | **Run A20 (M, 2026-10-28; register DR-C-112; AF-326): list Aero's full-launch CL factory for `markPool`, right after 12.11's unpause, before 12.12.** ONE Safe transaction **made by hand in the Safe UI** (contract interaction, as step 9's `setSignerSet`; not in bundle 1, no tool builds it): to **`LineControl`** = `jq -r .line.LineControl docs/portal9/deploy/portal9-predicted-addresses.json` (the address 12.11's `check` verified), value 0, call **`addDexFactory(address factory, uint8 kind)`** (selector `0x21a8c1cc`) with `factory` = **`0x7F83235643181E440433400a027618Cd50879751`** and `kind` = **`2`** (`VenueKind.CL_TICKSPACING`, `contracts-portal9/src/types/ArgusV6Types.sol:47`; the config's `kindId` 2, `line.dexFactories`). **Add-only, never removable** (the kind can be corrected once, `correctDexFactoryKind`): every signer runs §6's "12.11a checklist" before signing. After a §6.3 drop the nonce is the manifest's shifted `unpause.nonceAfter` | **13** (`dexFactory.safeTxNonce` = `unpause.nonceAfter`; run A21: from the manifest) | **14** (`dexFactory.nonceAfter`) | `cast call <lc> "dexFactories(address)(bool,uint8)" 0x7F83235643181E440433400a027618Cd50879751 --rpc-url arc` prints `true` and `2`; the receipt holds exactly one `DexFactoryAdded(0x7F83…, 2)` from `<lc>`; `launchesPaused()` still `false`; then the keeper's `p9.yaml` entry (§6); then 12.11b |
+| 12.11b | Safe | **Run A21 (M, 2026-10-30; register DR-C-113): approve Aero's `0x7F83` as an `AERO_LITE_TWAP` price venue on deploy day, right after 12.11a, before 12.12.** ONE Safe transaction, ONE call, §6.7's procedure: `python3 tools/deploy-config/venues.py bundle --factory 0x7F83235643181E440433400a027618Cd50879751 --out docs/portal9/deploy/portal9-safe-bundle-price-venue-AERO_CL.json` (the manifest's `priceVenue.file`) = `QuoteRegistry.setPriceVenue(0x7F83235643181E440433400a027618Cd50879751, bytes32("AERO_LITE_TWAP"), true)` to `.line.QuoteRegistry`, then `verify_batch.py anchors` and every signer's `verify` at the manifest's `priceVenue.safeTxNonce` (§3.1; `verify` refuses any other nonce). **It approves the venue only: no route changes on deploy day** (EURC, cirBTC, WETH and GBPA stay on §6.5's gated sequence and M's concentration rule). §6's "12.11b" and its checklist (the SafeTx hash from `tools/portal9-deploy safe-tx-hash --step 12.11b`, out of band) | **14** (`priceVenue.safeTxNonce` = `dexFactory.nonceAfter`) | **15** (`priceVenue.nonceAfter`) | `cast call <qr> "priceVenues(address)(bool,bytes32)" 0x7F83235643181E440433400a027618Cd50879751 --rpc-url arc` prints `true` and `0x4145524f5f4c4954455f54574150…` (`AERO_LITE_TWAP`); the receipt holds exactly one `PriceVenueSet(0x7F83…, false, 0, true, AERO_LITE_TWAP)` from `<qr>`; §6.7 step 4's `venues.py post-check` passes; no `PricePoolsSet`; then the keeper note (§6) |
+| 12.12 | trader | **Sell-back by hand** (v1 ruling, M 2026-10-06): sell every canary token, return every balance to the wallet that funded 12.1 (§6.1). **v2.30 (M, 2026-10-12, final):** the Safe's EURC canary dev-lock tokens are **not** part of this step: **the Safe holds them** (§6.1, last part) | — | ~~15~~ ~~14~~ ~~13~~ ~~14~~ **15** (after 12.11b, run A21; the manifest's `priceVenue.nonceAfter`) | the trader holds 0 of each canary token, quote and basket |
+| 12.13 | Potato | **Post-deploy live acceptance** by hand (§6.2): the trade panel's sell path once | — | ~~15~~ ~~14~~ ~~13~~ ~~14~~ **15** (after 12.11b, run A21) | §6.2's pass column |
 
-Exact commands for every row: §5.3 of the report (steps 1–12.11, and 12.11a since run A20). Before every command that builds (every
+Exact commands for every row: §5.3 of the report (steps 1–12.11, 12.11a since run A20, 12.11b since run A21). Before every command that builds (every
 `tools/portal9-deploy` subcommand, every `forge script`, the checker), assert
 `git diff --quiet "$AUDIT" -- ':/contracts-portal9/foundry.toml'` exits 0 (§5.3, IA-R3c). The `:/` roots the pathspec at
 the repository top, so it holds from any directory (PH-2: the old `-- foundry.toml` named no file from the repo root
@@ -697,8 +705,9 @@ arguments are not measured; `prewire` and `check` re-derive the predictions and 
 - A failing checker or a scan difference means **no unpause**.
 - **Step 12.11a, right after the unpause: `0x7F83` into LineControl's DEX factories (run A20; M's decision 2026-10-28,
   register DR-C-112; AF-326).** One Safe transaction, by hand in the Safe UI, at Safe tx nonce **13** (the manifest's
-  `unpause.nonceAfter`); nothing else between 12.11 and it. `nonce()` is **14** after it, and stays 14 through 12.12
-  and 12.13. **What it does:** `LineControl.addDexFactory(factory, kind)` (`contracts-portal9/src/ArgusV6LineControl.sol:78-83`;
+  `unpause.nonceAfter`; since run A21 its `dexFactory.safeTxNonce`); nothing else between 12.11 and it. `nonce()` is
+  **14** after it; ~~and stays 14 through 12.12 and 12.13~~ then 12.11b (run A21) at 14, so 12.12 and 12.13 run at
+  **15**. **What it does:** `LineControl.addDexFactory(factory, kind)` (`contracts-portal9/src/ArgusV6LineControl.sol:78-83`;
   `onlySafe`, `src/base/ArgusV6SafeOwned.sol:21-24`) stores `(approved: true, kind)` and emits
   `DexFactoryAdded(address indexed factory, VenueKind kind)` (`src/interfaces/IArgusV6LineControl.sol:35-36`); it
   reverts `ZeroAddress` on the zero address and `DexFactoryAlreadyAdded` on a listed factory. **There is no removal**
@@ -748,6 +757,44 @@ arguments are not measured; `prewire` and `check` re-derive the predictions and 
   (`line.dexFactories`: `0xf0db…3918` `v3`, `0xb89D…1d03` `cl`, `0x89e5…9eba` `v2`, each from its own creation block),
   applied as the keeper's HANDOFF says for a `p9.yaml` change. The keeper then plans `markPool` for each found pool of a
   Portal 9 launch not yet excluded (`keeper/src/modules/p9/planner.ts:410-428`), when its module sends.
+- **Step 12.11b, right after 12.11a: `0x7F83` approved as a price venue (run A21; M's decision 2026-10-30, register
+  DR-C-113).** One Safe transaction, one call, at Safe tx nonce **14** (the manifest's `priceVenue.safeTxNonce`, which is
+  `dexFactory.nonceAfter`); nothing else between 12.11a and it. `nonce()` is **15** after it, and stays 15 through
+  12.12 and 12.13. **What it does:** `QuoteRegistry.setPriceVenue(0x7F83235643181E440433400a027618Cd50879751,
+  bytes32("AERO_LITE_TWAP"), true)` (`contracts-portal9/src/ArgusV6QuoteRegistry.sol:301-307`, `onlySafe`): the
+  registry accepts pools on `0x7F83` in a later `setPricePools`, read by the deployed `ArgusV6AeroLiteTwapReader` (the
+  kind's reader, bundle 1's `setPriceReader`); it emits `PriceVenueSet(factory, oldApproved, oldKind, newApproved,
+  newKind)` = `(0x7F83…, false, 0, true, AERO_LITE_TWAP)`. **It approves the venue only: no route changes on deploy
+  day.** EURC, cirBTC, WETH and GBPA stay on §6.5's gated sequence ("After §6.7") and M's concentration rule (§6.4), each
+  its own batch on its own day. The procedure is §6.7's, on deploy day:
+  1. **The evidence (§6.7 step 1), recorded in the deploy session log before the batch:** `venues.py evidence --factory
+     0x7F83235643181E440433400a027618Cd50879751 --rpc-url arc` prints `evidence: MATCHES every pin`, and Aero's own
+     listing (`isTargetFactoryApproved` true in `0xCe44…2A42`, `owner()` `0x4225…4cE0`) as 12.11a's checklist points 4 and 5.
+  2. **The batch:** `python3 tools/deploy-config/venues.py bundle --factory 0x7F83235643181E440433400a027618Cd50879751
+     --out docs/portal9/deploy/portal9-safe-bundle-price-venue-AERO_CL.json` (the manifest's `priceVenue.file`), then
+     `verify_batch.py anchors --bundle <it> --nonce "$(jq .priceVenue.safeTxNonce docs/portal9/deploy/portal9-canary-manifest.json)"
+     --out "$TMPDIR/venue-anchors.json"` and each signer's `verify` at that nonce (§3.1; `verify` refuses any other nonce
+     for this file, run A21). It can be built and anchored any time before (it is offline), and is signed only after
+     12.11a has executed.
+  3. **12.11b checklist (every signer, before signing; record each):** (1) `verify_batch.py verify` PASSED at the
+     manifest's `priceVenue.safeTxNonce`; (2) the Safe UI's decoded call is `setPriceVenue` to `.line.QuoteRegistry`,
+     value 0, CALL, with `factory` `0x7F83235643181E440433400a027618Cd50879751`, `kind_`
+     `0x4145524f5f4c4954455f54574150000000000000000000000000000000000000`, `approved_` `true`; (3) the state before:
+     `launchesPaused()` `false`, `dexFactories(0x7F83…)` `(true, 2)` (12.11a executed), `nonce()` = the manifest's
+     `priceVenue.safeTxNonce`, `priceVenues(0x7F83…)` `(false, 0x00…)`; (4) **the SafeTx hash** (run A21, R2; as 12.11a's
+     point 7): `tools/portal9-deploy safe-tx-hash --step 12.11b --rpc-url arc` computes it from the Safe's live domain and
+     the Safe's own `getTransactionHash`, M sends it to every signer out of band, and a signer signs only if the hardware
+     wallet shows exactly that hash (it equals the anchor sheet's).
+  4. **After:** §3's row check (`priceVenues` `(true, AERO_LITE_TWAP)`, one `PriceVenueSet`), and §6.7 step 4's
+     `venues.py post-check` (an `eth_call` from the Safe of `setPricePools(EURC, [0x6f57… on the venue], 0)` passes; no
+     route changes). The event scan's post-unpause stage (`--stage post-unpause --after 12.11b`, run A21) expects exactly
+     one `DexFactoryAdded(0x7F83…, 2)` and exactly one `PriceVenueSet(0x7F83…, false, 0, true, AERO_LITE_TWAP)`.
+  5. **The keeper (no change, no restart):** within one `routeCheckBlocks` (about 5 min) of 12.11b the keeper's
+     `p9:deeper-pool-unapproved` alerts for EURC's and cirBTC's `0x7F83` pools
+     (`p9:deeper-pool-unapproved:EURC:0x6f57b4c22155cef09f17184c954f227ff0493742`,
+     `p9:deeper-pool-unapproved:cirBTC:0x86a68d86465bcf19779454e1b4d31368740503c7`) **resolve on the next route check**;
+     they become `p9:deeper-pool` / `p9:route-thin` candidates, opening §6.5 at the normal pace (M's concentration rule
+     gates each route change), and EURC's TWAP guard may switch (`p9:twap-guard-venue:EURC`, AF-264). Record each.
 
 ### 6.1 Trader sell-back (12.12): by hand in v1
 
@@ -861,8 +908,8 @@ step or proceeds destination is needed. Spec v2.30 §0.22 N1, C3; register DR-OP
 ### 6.2 Post-deploy live acceptance (by hand; step 12.13)
 
 A checklist of the by-hand checks on the live line that no script runs. Record each result (and every transaction
-hash) in the deploy session log. The Safe's `nonce()` here is **14** (after 12.11a; run A20); neither check sends a
-Safe transaction.
+hash) in the deploy session log. The Safe's `nonce()` here is ~~**14** (after 12.11a; run A20)~~ **15** (after 12.11b;
+run A21; the manifest's `priceVenue.nonceAfter`); neither check sends a Safe transaction.
 
 | # | Check | Who | Pass |
 |---|---|---|---|
@@ -1468,6 +1515,12 @@ and the live value read back (`launchFee()`, `treasuryBps()`); `CheckPortal9` co
 outside the config makes the checker report a mismatch until the config and `$AUDIT` follow (§6.5 step 6's rule).
 
 ### 6.7 Approving a price venue after deploy (run A18, M's brief 2026-10-27; AF-255)
+
+**Run A21 (M, 2026-10-30; DR-C-113): this procedure runs on deploy day as 12.11b** (§3, §6), right after 12.11a, at the
+manifest's `priceVenue.safeTxNonce` (14): its evidence (step 1), M's decision (step 2: taken, 2026-10-30), the batch
+(step 3), the post-execution check (step 4) and the keeper note (step 5) are 12.11b's. The route changes (step 6, §6.5
+"After §6.7") stay after the deploy, each on its own day with its own gate. The record below (step 3's `N`) is
+`priceVenue.safeTxNonce`, not a fresh `nonce()` read.
 
 **M decides; the Safe executes; no tool sends a transaction.** A venue here is a factory in
 `tools/deploy-config/arc_constants.py` `KNOWN_VENUES` with stage `POST_DEPLOY`: today only **Aero's full-launch CL

@@ -1,5 +1,5 @@
 {
-  "_comment": "Run A12 (M, 2026-10-25): the canary set tools/portal9-deploy bundle --rpc-url actually built, and the Safe transaction nonces that follow from it. Every later step reads its count and nonce here, never from a constant: 12.3's order and nonces, 12.5's and 12.6's --safe-nonce, 12.6's converged N/N, 12.7's keeper count, 12.8's claims, 12.11's check --safe-nonce, the final eventscan's launch set (runbook 3, 6, 6.3). `skipped`: quotes that could not price at the build and were named in --skip-unpriced (never silent). `dropped`: canaries whose batch reverted after the build (a drained quote; runbook 6.3) and were dropped by `canary-manifest --drop`, every later nonce shifted down by one. The forge canary scripts exclude both lists from the canary set. `chainId` and `safe` (run A13; keeper run B12 found #7): the chain and the Safe this manifest belongs to, the config's, checked at the build against the RPC's eth_chainId and every canary batch's chainId and createdFromSafeAddress; `canary-manifest`, the later steps and the keeper's rehearsal driver refuse a manifest whose chain or Safe is not the config's.",
+  "_comment": "Run A12 (M, 2026-10-25): the canary set tools/portal9-deploy bundle --rpc-url actually built, and the Safe transaction nonces that follow from it. Every later step reads its count and nonce here, never from a constant: 12.3's order and nonces, 12.5's and 12.6's --safe-nonce, 12.6's converged N/N, 12.7's keeper count, 12.8's claims, 12.11's check --safe-nonce, the final eventscan's launch set (runbook 3, 6, 6.3). `skipped`: quotes that could not price at the build and were named in --skip-unpriced (never silent). `dropped`: canaries whose batch reverted after the build (a drained quote; runbook 6.3) and were dropped by `canary-manifest --drop`, every later nonce shifted down by one. The forge canary scripts exclude both lists from the canary set. `chainId` and `safe` (run A13; keeper run B12 found #7): the chain and the Safe this manifest belongs to, the config's, checked at the build against the RPC's eth_chainId and every canary batch's chainId and createdFromSafeAddress; `canary-manifest`, the later steps and the keeper's rehearsal driver refuse a manifest whose chain or Safe is not the config's. `dexFactory` and `priceVenue` (run A21, R1): steps 12.11a and 12.11b after the unpause, their nonces and arguments (DR-C-112, DR-C-113).",
   "generatedBy": "tools/portal9-deploy bundle --rpc-url arc --safe-nonce 3",
   "chainId": 5042,
   "safe": "0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5",
@@ -94,6 +94,30 @@
     "safeTxNonce": 12,
     "nonceAfter": 13
   },
+  "dexFactory": {
+    "step": "12.11a",
+    "safeTxNonce": 13,
+    "nonceAfter": 14,
+    "to": "line.LineControl",
+    "signature": "addDexFactory(address,uint8)",
+    "factory": "0x7F83235643181E440433400a027618Cd50879751",
+    "kind": 2,
+    "kindName": "CL_TICKSPACING",
+    "how": "by hand in the Safe UI (runbook 6, the 12.11a checklist); portal9-deploy safe-tx-hash --step 12.11a"
+  },
+  "priceVenue": {
+    "step": "12.11b",
+    "safeTxNonce": 14,
+    "nonceAfter": 15,
+    "to": "line.QuoteRegistry",
+    "signature": "setPriceVenue(address,bytes32,bool)",
+    "factory": "0x7F83235643181E440433400a027618Cd50879751",
+    "venueKind": "AERO_LITE_TWAP",
+    "venueKey": "AERO_CL",
+    "approved": true,
+    "file": "portal9-safe-bundle-price-venue-AERO_CL.anvil.json",
+    "how": "venues.py bundle, verify_batch.py anchors / verify (runbook 6.7); portal9-deploy safe-tx-hash --step 12.11b"
+  },
   "steps": {
     "12.2 bundle --safe-nonce": 3,
     "12.3 canary Safe tx nonces": [
@@ -116,7 +140,11 @@
     "12.11 check --safe-nonce (nonce() after the claims)": 12,
     "12.11 unpause Safe tx nonce": 12,
     "12.11 nonce() after the unpause": 13,
-    "final eventscan Launched expected": 7
+    "final eventscan Launched expected": 7,
+    "12.11a addDexFactory Safe tx nonce": 13,
+    "12.11a nonce() after": 14,
+    "12.11b setPriceVenue Safe tx nonce": 14,
+    "12.11b nonce() after (12.12, 12.13)": 15
   },
   "_names": [
     "ARGUS",

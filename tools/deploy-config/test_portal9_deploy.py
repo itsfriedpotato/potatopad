@@ -851,6 +851,46 @@ class CanaryManifest(Exits):
         self.refused(pd.drop_canary, one, "USDC", "r", dict(claims, transactions=claims["transactions"][:1]),
                      want="the last canary")
 
+    def test_R1_12_11a_and_12_11b_are_in_the_nonce_plan(self):
+        """Run A21 (R1, M 2026-10-30; DR-C-113): the manifest plans 12.11a (addDexFactory, by hand) at the unpause's
+        nonceAfter and 12.11b (setPriceVenue, the venue batch) right after it; their factory and kinds come from
+        arc_constants, never a constant."""
+        man = pd.canary_manifest(self.set(), 3, self.cfg(), ("GBPA",))
+        v = pd.arc_constants.post_deploy_venues()[0]
+        self.assertEqual(man["dexFactory"], {
+            "step": "12.11a", "safeTxNonce": 9, "nonceAfter": 10, "to": "line.LineControl",
+            "signature": "addDexFactory(address,uint8)", "factory": v["factory"], "kind": 2, "kindName": "CL_TICKSPACING",
+            "how": man["dexFactory"]["how"]})
+        self.assertEqual((man["priceVenue"]["step"], man["priceVenue"]["safeTxNonce"], man["priceVenue"]["nonceAfter"]),
+                         ("12.11b", 10, 11))
+        self.assertEqual((man["priceVenue"]["factory"], man["priceVenue"]["venueKind"], man["priceVenue"]["venueKey"],
+                          man["priceVenue"]["approved"], man["priceVenue"]["signature"]),
+                         ("0x7F83235643181E440433400a027618Cd50879751", "AERO_LITE_TWAP", "AERO_CL", True,
+                          "setPriceVenue(address,bytes32,bool)"))
+        self.assertEqual(man["priceVenue"]["file"], f"portal9-safe-bundle-price-venue-AERO_CL{pd.VARIANT}.json")
+        self.assertEqual(man["steps"]["12.11a addDexFactory Safe tx nonce"], 9)
+        self.assertEqual(man["steps"]["12.11b nonce() after (12.12, 12.13)"], 11)
+        saved = pd.arc_constants.post_deploy_venues
+        pd.arc_constants.post_deploy_venues = lambda: []
+        try:
+            self.refused(pd.post_unpause_steps, 9, want="0 POST_DEPLOY venues")
+        finally:
+            pd.arc_constants.post_deploy_venues = saved
+
+    def test_R1_the_committed_anvil_plan_ends_at_nonce_15(self):
+        """The rehearsal's plan (run A21): seven canaries 3-9, fund 10, claims 11, unpause 12, 12.11a 13, 12.11b 14,
+        nonce() 15 for 12.12 and 12.13; load_manifest refuses a manifest without the two steps."""
+        man = json.load(open(os.path.join(pd.DEPLOY, "portal9-canary-manifest.anvil.json")))
+        self.assertEqual((man["dexFactory"]["safeTxNonce"], man["dexFactory"]["nonceAfter"],
+                          man["priceVenue"]["safeTxNonce"], man["priceVenue"]["nonceAfter"]), (13, 14, 14, 15))
+        import tempfile
+        p = os.path.join(tempfile.mkdtemp(), "m.json")
+        old = pd.canary_manifest(self.set(), 3, self.cfg(), ("GBPA",))
+        del old["priceVenue"]
+        with open(p, "w") as f:
+            json.dump(old, f)
+        self.refused(pd.load_manifest, p, self.cfg(), want="has no `priceVenue`")
+
     def test_skip_unpriced_needs_rpc_and_distinct_symbols(self):
         """main(): --skip-unpriced applies to the canary bundles (--rpc-url); a repeated or malformed name is refused."""
         import sys

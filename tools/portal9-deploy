@@ -51,6 +51,8 @@ Subcommands (run from anywhere; Python 3 standard library only):
                                     (portal9-safe-bundle-canary-claims.rebuilt.json, meta.name "(rebuilt, runbook
                                     6.3)"; the signed fund batch is kept as it is). No config value changes (AF-110);
                                     the remaining batches are re-anchored at the shifted nonces (verify_batch.py anchors).
+                                    Run A21 (R1): the plan also holds 12.11a (`dexFactory`) and 12.11b (`priceVenue`),
+                                    the two Safe transactions after the unpause; every tool and check reads them there.
   tools/portal9-deploy check --rpc-url arc --safe-nonce N
                                     R17 3d / IA3-006 (v2.24 §0.16): the READ-ONLY checker, both halves: CheckPortal9 on
                                     the plain build (the line re-predicted, wiring, every config value, the Safe, the
@@ -678,6 +680,7 @@ def nonce_plan(first, canaries, fund_file="portal9-safe-bundle-canary-fund", cla
     fund = {"file": f"{fund_file}{VARIANT}.json", "safeTxNonce": n, "nonceAfter": n + 1}
     claims = {"file": f"{claims_file}{VARIANT}.json", "safeTxNonce": n + 1, "nonceAfter": n + 2}
     unpause = {"safeTxNonce": n + 2, "nonceAfter": n + 3}
+    dex, venue = post_unpause_steps(unpause["nonceAfter"])
     steps = {
         "12.2 bundle --safe-nonce": first,
         "12.3 canary Safe tx nonces": [r["safeTxNonce"] for r in rows],
@@ -693,8 +696,34 @@ def nonce_plan(first, canaries, fund_file="portal9-safe-bundle-canary-fund", cla
         "12.11 unpause Safe tx nonce": unpause["safeTxNonce"],
         "12.11 nonce() after the unpause": unpause["nonceAfter"],
         "final eventscan Launched expected": len(rows),
+        "12.11a addDexFactory Safe tx nonce": dex["safeTxNonce"],
+        "12.11a nonce() after": dex["nonceAfter"],
+        "12.11b setPriceVenue Safe tx nonce": venue["safeTxNonce"],
+        "12.11b nonce() after (12.12, 12.13)": venue["nonceAfter"],
     }
     return rows, fund, claims, unpause, steps
+
+
+def post_unpause_steps(first):
+    """Run A21 (R1, M 2026-10-30): the two Safe transactions right after the unpause, in the plan so every tool and
+    check reads their nonces and arguments here, never a constant. 12.11a (DR-C-112): LineControl.addDexFactory(the
+    post-deploy CL factory, CL_TICKSPACING), by hand in the Safe UI. 12.11b (DR-C-113): QuoteRegistry.setPriceVenue(the
+    same factory, its kind, true), built by venues.py and checked by verify_batch.py. The factory and kinds come from
+    arc_constants (its one POST_DEPLOY venue; DEX_KIND_ID)."""
+    post = arc_constants.post_deploy_venues()
+    if len(post) != 1:
+        sys.exit(f"portal9-deploy: {len(post)} POST_DEPLOY venues in arc_constants KNOWN_VENUES; 12.11a / 12.11b name one")
+    v = post[0]
+    dex = {"step": "12.11a", "safeTxNonce": first, "nonceAfter": first + 1, "to": "line.LineControl",
+           "signature": "addDexFactory(address,uint8)", "factory": v["factory"],
+           "kind": arc_constants.DEX_KIND_ID["CL_TICKSPACING"], "kindName": "CL_TICKSPACING",
+           "how": "by hand in the Safe UI (runbook 6, the 12.11a checklist); portal9-deploy safe-tx-hash --step 12.11a"}
+    venue = {"step": "12.11b", "safeTxNonce": first + 1, "nonceAfter": first + 2, "to": "line.QuoteRegistry",
+             "signature": "setPriceVenue(address,bytes32,bool)", "factory": v["factory"], "venueKind": v["kind"],
+             "venueKey": v["key"], "approved": True, "file": f"portal9-safe-bundle-price-venue-{v['key']}{VARIANT}.json",
+             "how": "venues.py bundle, verify_batch.py anchors / verify (runbook 6.7); portal9-deploy safe-tx-hash "
+                    "--step 12.11b"}
+    return dex, venue
 
 
 def canary_manifest(canary_set, first, cfg, skip_flags=()):
@@ -712,6 +741,7 @@ def canary_manifest(canary_set, first, cfg, skip_flags=()):
     quotes = [c["name"] for c in canaries if c["kind"] == "quote"]
     baskets = [c["name"] for c in canaries if c["kind"] == "basket"]
     rows, fund, claims, unpause, steps = nonce_plan(first, canaries)
+    dex, venue = post_unpause_steps(unpause["nonceAfter"])  # run A21 (R1): 12.11a and 12.11b
     chain_id, safe = manifest_identity(cfg)
     return {
         "_comment": ("Run A12 (M, 2026-10-25): the canary set tools/portal9-deploy bundle --rpc-url actually built, "
@@ -725,7 +755,9 @@ def canary_manifest(canary_set, first, cfg, skip_flags=()):
                      "`chainId` and `safe` (run A13; keeper run B12 found #7): the chain and the Safe this manifest "
                      "belongs to, the config's, checked at the build against the RPC's eth_chainId and every canary "
                      "batch's chainId and createdFromSafeAddress; `canary-manifest`, the later steps and the keeper's "
-                     "rehearsal driver refuse a manifest whose chain or Safe is not the config's."),
+                     "rehearsal driver refuse a manifest whose chain or Safe is not the config's. `dexFactory` and `priceVenue` "
+                     "(run A21, R1): steps 12.11a and 12.11b after the unpause, their nonces and arguments (DR-C-112, "
+                     "DR-C-113)."),
         "generatedBy": "tools/portal9-deploy bundle --rpc-url arc --safe-nonce " + str(first)
                        + "".join(f" --skip-unpriced {n}" for n in skip_flags),
         "chainId": chain_id,
@@ -741,6 +773,8 @@ def canary_manifest(canary_set, first, cfg, skip_flags=()):
         "fund": fund,
         "claims": claims,
         "unpause": unpause,
+        "dexFactory": dex,
+        "priceVenue": venue,
         "steps": steps,
         "_names": sorted(names),
     }
@@ -794,6 +828,11 @@ def print_plan(man):
     print(f"  Safe tx nonce {man['fund']['safeTxNonce']:>3} -> nonce() {man['fund']['nonceAfter']:>3}  canary fund   {man['fund']['file']}")
     print(f"  Safe tx nonce {man['claims']['safeTxNonce']:>3} -> nonce() {man['claims']['nonceAfter']:>3}  claims        {man['claims']['file']}")
     print(f"  Safe tx nonce {man['unpause']['safeTxNonce']:>3} -> nonce() {man['unpause']['nonceAfter']:>3}  LineControl.unpause()")
+    for k in ("dexFactory", "priceVenue"):  # run A21 (R1)
+        x = man.get(k)
+        if x:
+            print(f"  Safe tx nonce {x['safeTxNonce']:>3} -> nonce() {x['nonceAfter']:>3}  {x['step']} "
+                  f"{x['signature'].split('(')[0]}({x['factory']}, {x.get('kindName') or x.get('venueKind')})")
     for k, v in man["steps"].items():
         print(f"  {k}: {v}")
 
@@ -809,7 +848,8 @@ def load_manifest(path=None, cfg=None):
     except (OSError, ValueError) as e:
         sys.exit(f"portal9-deploy: cannot read the canary manifest {os.path.relpath(path, REPO)} ({e}); run `bundle "
                  "--rpc-url arc --safe-nonce N` first (step 12.2)")
-    for k in ("canaries", "skipped", "dropped", "fund", "claims", "unpause", "safeNonceAtBuild", "chainId", "safe"):
+    for k in ("canaries", "skipped", "dropped", "fund", "claims", "unpause", "dexFactory", "priceVenue",
+              "safeNonceAtBuild", "chainId", "safe"):
         if k not in man:
             sys.exit(f"portal9-deploy: the canary manifest has no `{k}`")
     if cfg is None:

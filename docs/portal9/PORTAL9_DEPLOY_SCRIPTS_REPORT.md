@@ -227,6 +227,12 @@ R17c (v2.21) it runs the canary as Safe transactions in the §5.3 order below (`
 > by hand in the Safe UI at Safe tx nonce **13** (`unpause.nonceAfter`), so the Safe's `nonce()` is **14** at the end.
 > Nothing before the unpause changes.
 >
+> **Run A21 (2026-10-30, M's decision of 2026-10-30; `audit/P9_AUDIT_FINAL_CHANGES.md` §4.24, register DR-C-113):** a
+> second Safe transaction after the unpause, **step 11b** below: `QuoteRegistry.setPriceVenue(0x7F83235643181E440433400a027618Cd50879751,
+> bytes32("AERO_LITE_TWAP"), true)` (the runbook's §6.7 batch, `venues.py` + `verify_batch.py`) at Safe tx nonce **14**,
+> so the Safe's `nonce()` is **15** at the end. Both steps are in the canary manifest's plan (`dexFactory`,
+> `priceVenue`): their nonces are read there.
+>
 > **AF-12 (P9 audit final changes, run A, 2026-10-16; `R2 J4`, ruled "fix all"): rewritten in place against the
 > current line and nonce plan.** Nine canaries (seven quotes, two baskets; Tooling D1 I2) at Safe tx nonces 3–11
 > (`nonce()` 4–12 after each), the canary-fund at 12, the claims at 13, the unpause at 14 (`nonce()` 15); the EURC
@@ -361,7 +367,8 @@ replaces IA-R3b's "`forge clean` before every build", which cost about 2 hours o
     the manifest's `canaries[].safeTxNonce` (Safe tx nonces 3–9; `nonce()` 10 after them), step 12.4's fund at
     `fund.safeTxNonce` 10 (**`fund.nonceAfter` 11 at steps 12.5–12.7**), step 12.8's claims at `claims.safeTxNonce` 11
     (**`claims.nonceAfter` 12 at step 12.11**), the unpause at `unpause.safeTxNonce` 12 (`unpause.nonceAfter`, `nonce()` 13);
-    **run A20:** then step 11a's `addDexFactory` at `unpause.nonceAfter` 13 (`nonce()` **14** at the end);
+    **run A20:** then step 11a's `addDexFactory` at `unpause.nonceAfter` 13 (`nonce()` ~~**14** at the end~~ 14);
+    **run A21:** then step 11b's `setPriceVenue` at `priceVenue.safeTxNonce` 14 (`nonce()` **15** at the end);
     a skipped or dropped canary shifts every later nonce down by one. AF-93: from `--safe-nonce 2` on,
     the checker refuses zero baskets. Add one for every rejection the Safe executes (§5.4 burns a nonce this way), and record
     each in the session log. A Safe transaction that reverts as a whole uses no nonce. A mismatch is a stop: find the
@@ -475,7 +482,15 @@ replaces IA-R3b's "`forge clean` before every build", which cost about 2 hours o
         `0x7F83235643181E440433400a027618Cd50879751` and `2` (`CL_TICKSPACING`). Add-only: the signers run the runbook's
         "12.11a checklist" (§6) first. Then
         `cast call <lc> "dexFactories(address)(bool,uint8)" 0x7F83235643181E440433400a027618Cd50879751 --rpc-url arc`
-        prints `true` and `2`; the Safe's `nonce()` is 14.
+        prints `true` and `2`; the Safe's `nonce()` is 14 (the manifest's `dexFactory.nonceAfter`, run A21).
+    11b. **Run A21 (M, 2026-10-30; register DR-C-113): Aero's full-launch CL factory approved as a price venue, right
+        after 11a.** The runbook's §6.7 procedure on deploy day (its §6 "12.11b"): `python3 tools/deploy-config/venues.py
+        bundle --factory 0x7F83235643181E440433400a027618Cd50879751 --out
+        docs/portal9/deploy/portal9-safe-bundle-price-venue-AERO_CL.json`, then `verify_batch.py anchors` and each
+        signer's `verify` at the manifest's `priceVenue.safeTxNonce` (14 with seven canaries). One call:
+        `setPriceVenue(0x7F83…, bytes32("AERO_LITE_TWAP"), true)` to `<qr>`. No route changes. Then
+        `cast call <qr> "priceVenues(address)(bool,bytes32)" 0x7F83235643181E440433400a027618Cd50879751 --rpc-url arc`
+        prints `true` and `AERO_LITE_TWAP`'s bytes32; the Safe's `nonce()` is 15 (`priceVenue.nonceAfter`).
 
 ### 5.4 After launch: the Safe approves a payout change (IA2-001, v2.24 §0.16; IA-V-A V-A-09)
 
