@@ -625,3 +625,29 @@ class RoutesWarning(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             self.assertEqual(rm.main(["routes", "--measurements", p]), 0)
         self.assertIn("no admission table", out.getvalue())
+
+
+class T2RemeasurePinned(unittest.TestCase):
+    """Run A21 (T2, Andrew's round 7): remeasure's approve and diff refuse a --config whose quote address or decimals
+    differ from the committed config's; approve records the config's sha256 (as since DEPLOY-15)."""
+
+    def test_T2_approve_and_diff(self):
+        d = tempfile.mkdtemp(prefix="t2-")
+        base = write(d, "base.json", COMMITTED)
+        for q, k, v in (("XAUM", "address", "0x" + "a7" * 20), ("ARGUS", "decimals", 6)):
+            c = copy.deepcopy(COMMITTED)
+            c["quotes"][q][k] = v
+            p = write(d, f"c-{q}.json", c)
+            with self.assertRaisesRegex(rm.Refused, f"quotes.{q}.{k}"):
+                rm.approve(p, write(d, "a.json", {"sha256": None}), "M", baseline_path=base)
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(rm.main(["diff", "--against", base, "--config", p]), 1)
+            self.assertIn("its quotes are not the committed deploy config's", err.getvalue())
+        p = write(d, "ok.json", moved(COMMITTED))
+        rec = rm.approve(p, write(d, "a2.json", {"sha256": None}), "M", baseline_path=base)
+        self.assertEqual(rec["sha256"], rm.approval_sha256(p))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(rm.main(["diff", "--against", base, "--config", p]), 0)
+        self.assertIn(f"--config sha256 {rm.approval_sha256(p)}", out.getvalue())

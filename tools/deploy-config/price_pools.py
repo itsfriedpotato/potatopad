@@ -46,7 +46,12 @@ def deploy_tool():
 
 
 def check(cfg, quote, admit):
-    """Every offline rule; returns the quote's config block. Raises verify_batch.Refused with the first list of problems."""
+    """Every offline rule; returns the quote's config block. Raises verify_batch.Refused with the first list of problems.
+    Run A21 (T2): the config's quotes are the committed deploy config's (each address and decimals)."""
+    import arc_constants  # noqa: E402
+    bad = arc_constants.quote_identity_problems(cfg)
+    if bad:
+        raise vb.Refused("the config's quotes are not the committed deploy config's (run A21, T2): " + "; ".join(bad))
     q = (cfg.get("quotes") or {}).get(quote)
     if not isinstance(q, dict):
         raise vb.Refused(f"the config has no quote {quote!r} (quotes: {sorted(cfg.get('quotes') or {})})")
@@ -69,8 +74,9 @@ def check(cfg, quote, admit):
     return q
 
 
-def build(cfg, predicted, quote, admit, predicted_path):
+def build(cfg, predicted, quote, admit, predicted_path, config_path):
     q = check(cfg, quote, admit)
+    cfg_sha = vb.file_sha256(config_path)  # run A21 (T2): the batch names the config it was built from
     sigs = vb.sig_index(vb.abi_index())
     calls = vb.expected_pricepools(cfg, predicted, sigs, quote, admit)
     qr = predicted["line"]["QuoteRegistry"]
@@ -82,7 +88,7 @@ def build(cfg, predicted, quote, admit, predicted_path):
             + "; ".join(f"[{p['venue']} {p['pool'] if int(p['pool'], 16) else 'v4 ' + p.get('poolId', '')} window "
                         f"{p['twapWindow']} s minLiquidity {p['minLiquidity']}]" for p in pools)
             + f". Built from the re-measured config measured at block {cfg.get('measuredAtBlock')} "
-            f"(sha256 {hashlib.sha256(json.dumps(cfg, sort_keys=True).encode()).hexdigest()[:16]}...). Execute only after M "
+            f"(file sha256 {cfg_sha}). Execute only after M "
             "ruled on the admission table (runbook 6.5 step 3); verify with verify_batch.py before signing.")
     batch = {
         "version": "1.0", "chainId": str(cfg["chainId"]), "createdAt": 0,
@@ -93,6 +99,7 @@ def build(cfg, predicted, quote, admit, predicted_path):
     }
     with open(predicted_path, "rb") as f:
         batch["meta"]["portal9PredictedSha256"] = hashlib.sha256(f.read()).hexdigest()  # AF-93
+    batch["meta"]["portal9ConfigSha256"] = cfg_sha  # run A21 (T2): verify_batch requires --config to be this file
     batch["meta"]["checksum"] = deploy_tool().tx_builder_checksum(batch)
     notes = ([f"{quote}: QuoteRegistry.admitQuote (R-QR-1; minCrankRaw {q['minCrankRaw']}, flags {q['flags']})"] if admit
              else []) + [f"{quote}: QuoteRegistry.setPricePools ({len(pools)} pool(s), band {q['maxDeviationBps']} bps; "
@@ -124,7 +131,7 @@ def main(argv=None):
         predicted = vb.load(a.predicted)
         if not cfg.get("addresses", {}).get("safe"):
             raise vb.Refused("addresses.safe is null")
-        batch, notes = build(cfg, predicted, a.quote, a.admit, a.predicted)
+        batch, notes = build(cfg, predicted, a.quote, a.admit, a.predicted, a.config)
         with open(a.out, "w") as f:
             json.dump(batch, f, indent=2)
             f.write("\n")

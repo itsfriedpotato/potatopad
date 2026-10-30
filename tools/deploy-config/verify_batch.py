@@ -1077,8 +1077,36 @@ def check_predicted_binding(batch, predicted_path, rehearsal=False):
     return None
 
 
+def config_identity(cfg, path):
+    """Run A21 (T2; Andrew's round 7): every argument is taken from --config, so its quotes must be the committed deploy
+    config's (each address and its decimals; arc_constants.quote_identity_problems). Returns the --config file's
+    sha256, recorded in each anchor row (`configSha256`) and checked again at every signer's `verify`."""
+    import arc_constants  # noqa: E402
+    bad = arc_constants.quote_identity_problems(cfg)
+    if bad:
+        raise Refused(f"--config {os.path.basename(path)}: its quotes are not the committed deploy config's "
+                      f"({os.path.relpath(arc_constants.committed_config_path(cfg), REPO)}; run A21, T2): " + "; ".join(bad))
+    return file_sha256(path)
+
+
+def check_batch_config(batch, sha):
+    """Run A21 (T2): a price-pools batch names the sha256 of the config it was built from (`meta.portal9ConfigSha256`,
+    price_pools.py bundle), and the signer's --config must be that file."""
+    kind, _ = batch_kind(batch)
+    if kind not in ("pricepools", "pricepools-admit"):
+        return
+    want = (batch.get("meta") or {}).get("portal9ConfigSha256")
+    if want is None:
+        raise Refused("the price-pools batch names no config (meta.portal9ConfigSha256): rebuild it with "
+                      "price_pools.py bundle (run A21, T2)")
+    if str(want).lower() != sha:
+        raise Refused(f"the price-pools batch was built from another config (its sha256 {want}, --config's {sha}): every "
+                      "argument is re-derived from the config the batch was built from (run A21, T2)")
+
+
 def anchors(a):
     cfg = load(a.config)
+    cfg_sha = config_identity(cfg, a.config)  # run A21 (T2)
     expected_signers(cfg)
     if not cfg.get("addresses", {}).get("safe"):
         raise Refused("addresses.safe is null")
@@ -1096,12 +1124,14 @@ def anchors(a):
         _, tx = check_batch(b, cfg, idx, labels, ms)
         n = a.nonce + i
         require_manifest_nonce(path, b, n)  # run A21 (T1): superseded refused; a planned batch at its own nonce only
+        check_batch_config(b, cfg_sha)  # run A21 (T2)
         live = {}
         check_arguments(b, cfg, predicted, idx, rpc, live)  # RA-T-2: every argument derived or bounded
         row = {"bundle": os.path.basename(path), "bundleSha256": file_sha256(path), "nonce": n,
                "to": tx["to"], "operation": tx["operation"],
                "dataKeccak": "0x" + keccak256(bytes.fromhex(tx["data"][2:])).hex(),
-               "safeTxHash": safe_tx_hash(tx, n, cfg["addresses"]["safe"], int(cfg["chainId"]))}
+               "safeTxHash": safe_tx_hash(tx, n, cfg["addresses"]["safe"], int(cfg["chainId"])),
+               "configSha256": cfg_sha}  # run A21 (T2): the config every argument was re-derived from
         if live:  # AF-16: the live values the bounds were taken from, for the signers to compare out of band
             row["liveValues"] = live
         rows.append(row)
@@ -1122,6 +1152,7 @@ def anchors(a):
 
 def verify(a):
     cfg = load(a.config)
+    cfg_sha = config_identity(cfg, a.config)  # run A21 (T2)
     owners, threshold = expected_signers(cfg)
     if not cfg.get("addresses", {}).get("safe"):
         raise Refused("addresses.safe is null")
@@ -1133,6 +1164,7 @@ def verify(a):
     n = check_chain(rpc, cfg, a.nonce, owners, threshold)  # the chain first: every later read is from it
     batch = load(a.bundle[0])
     require_manifest_nonce(a.bundle[0], batch, a.nonce)  # run A21 (T1): superseded refused; planned at its nonce only
+    check_batch_config(batch, cfg_sha)  # run A21 (T2)
     note = check_predicted_binding(batch, a.predicted, is_rehearsal(cfg))  # AF-93
     if note:
         print(f"{os.path.basename(a.bundle[0])}: {note}")
@@ -1166,7 +1198,10 @@ def verify(a):
         raise Refused(f"the anchor sheet has {len(rows)} entries for this batch file (sha256 {sha}) at nonce {a.nonce}")
     if lo(rows[0].get("safeTxHash")) != h:
         raise Refused(f"the anchor sheet's SafeTx hash {rows[0].get('safeTxHash')} is not {h}")
-    print(f"anchor sheet: matches ({h})")
+    if rows[0].get("configSha256") not in (None, cfg_sha):  # run A21 (T2); a sheet from before run A21 has none
+        raise Refused(f"the anchor sheet's row was made from another config (sha256 {rows[0]['configSha256']}, --config's "
+                      f"{cfg_sha}) (run A21, T2)")
+    print(f"anchor sheet: matches ({h}); --config sha256 {cfg_sha} (run A21, T2: its quotes the committed config's)")
     print(f"chain: owners and threshold ({threshold} of {len(owners)}) are the config's; nonce() {n} <= {a.nonce}; "
           "every target known and with code, every value 0, the MultiSend canonical (R2-T-7); every argument of the "
           f"{kind} bundle re-derived or inside its allowed set (RA-T-2)")

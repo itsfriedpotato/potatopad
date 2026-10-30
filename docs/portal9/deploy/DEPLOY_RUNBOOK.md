@@ -1399,6 +1399,13 @@ python3 tools/deploy-config/verify_batch.py verify --config "$TMPDIR/weth-admit/
 
 The batch's `meta.name` is `Portal 9 price pools WETH (runbook 6.4)`; `verify_batch` reads the kind from it. A batch
 whose config says `admitAtDeploy` true, or whose pools break a rule, is refused at both `check` and `verify`.
+**Run A21 (T2; Andrew's round 7): the temp config is pinned and recorded.** `price_pools.py`, `verify_batch.py` (`anchors`,
+`verify`) and `remeasure.py` (`diff`, `approve`) take every argument from `--config`, so each refuses a `--config` whose
+quotes are not the committed deploy config's (each quote's `address` and `decimals`, and no quote added or missing). The
+batch names the temp config's sha256 (`meta.portal9ConfigSha256`), every anchor row records the `--config` sha256 it was
+made from (`configSha256`), and each signer's `verify` refuses another file; `remeasure.py diff` prints it. Record that
+sha256 with M's decision in the deploy session log (an approval of the temp config, `remeasure.py approve --config
+<temp>`, records it too).
 
 **3. The post-execution check** (read-only; record each):
 

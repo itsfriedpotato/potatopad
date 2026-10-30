@@ -973,3 +973,53 @@ class Signers(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class T2ConfigPinned(unittest.TestCase):
+    """Run A21 (T2, Andrew's round 7): anchors and verify take every argument from --config, so a --config whose quote
+    address or decimals differ from the committed config's is refused, and each anchor row records the config's
+    sha256, which every signer's verify must reproduce."""
+
+    def write(self, c):
+        d = tempfile.mkdtemp()
+        p = os.path.join(d, "config.json")
+        with open(p, "w") as f:
+            json.dump(c, f)
+        return p
+
+    def test_T2_swapped_address_or_decimals(self):
+        self.assertEqual(vb.config_identity(cfg(), self.write(cfg())), vb.file_sha256(self.write(cfg())))
+        for q, k, v, want in (("EURC", "address", "0x" + "a7" * 20, "quotes.EURC.address 0xa7"),
+                              ("cirBTC", "decimals", 18, "quotes.cirBTC.decimals 18 is not the committed 8"),
+                              ("USDC", "decimals", "6", "quotes.USDC.decimals '6' is not the committed 6")):
+            c = cfg()
+            c["quotes"][q][k] = v
+            with self.assertRaisesRegex(vb.Refused, want):
+                vb.config_identity(c, self.write(c))
+            code, out = Checks.run_main(self, "anchors", "--bundle", CONFIGURE, "--nonce", "0", "--config",
+                                        self.write(c), "--predicted", PREDICTED, "--out",
+                                        os.path.join(tempfile.mkdtemp(), "s.json"))
+            self.assertEqual(code, 1, out)
+            self.assertIn("its quotes are not the committed deploy config's", out)
+
+    def test_T2_the_anchor_row_records_the_config_and_verify_reproduces_it(self):
+        saved = vb.make_rpc
+        chain = ChainStub()
+        vb.make_rpc = lambda url, rehearsal=False: chain
+        self.addCleanup(setattr, vb, "make_rpc", saved)
+        cp = self.write(cfg())
+        sheet = os.path.join(tempfile.mkdtemp(), "anchors.json")
+        code, out = Checks.run_main(self, "anchors", "--bundle", CONFIGURE, "--nonce", "0", "--config", cp,
+                                    "--predicted", PREDICTED, "--out", sheet)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(load(sheet)["anchors"][0]["configSha256"], vb.file_sha256(cp))
+        code, out = Checks.run_main(self, "verify", "--bundle", CONFIGURE, "--nonce", "0", "--config", cp,
+                                    "--predicted", PREDICTED, "--anchors", sheet, "--rpc-url", arc())
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"--config sha256 {vb.file_sha256(cp)}", out)
+        other = cfg()
+        other["measuredAtBlock"] += 1  # the same quotes, another file: not the config the sheet was made from
+        code, out = Checks.run_main(self, "verify", "--bundle", CONFIGURE, "--nonce", "0", "--config", self.write(other),
+                                    "--predicted", PREDICTED, "--anchors", sheet, "--rpc-url", arc())
+        self.assertEqual(code, 1, out)
+        self.assertIn("the anchor sheet's row was made from another config", out)

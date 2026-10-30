@@ -27,6 +27,15 @@ def cfg():
     return c
 
 
+
+def cfg_file(c):
+    """Run A21 (T2): a config written to a file (a price-pools batch names the sha256 of the file it was built from)."""
+    import tempfile
+    p = os.path.join(tempfile.mkdtemp(), "portal9-deploy-config.temp.json")
+    with open(p, "w") as f:
+        json.dump(c, f)
+    return p
+
 class Rules(unittest.TestCase):
     def two(self):
         return [{"venue": "AERO_LITE_TWAP", "twapWindow": 600, "minLiquidity": "5", "pool": "0x" + "0a" * 20},
@@ -143,7 +152,7 @@ class Bundle(unittest.TestCase):
         c = cfg()
         with open(PREDICTED) as f:
             pred = json.load(f)
-        batch, notes = pp.build(c, pred, "WETH", True, PREDICTED)
+        batch, notes = pp.build(c, pred, "WETH", True, PREDICTED, cfg_file(c))
         self.assertEqual(len(batch["transactions"]), 2)
         self.assertEqual(batch["meta"]["name"], "Portal 9 price pools WETH (runbook 6.4)")
         self.assertTrue(all(t["to"] == pred["line"]["QuoteRegistry"] for t in batch["transactions"]))
@@ -164,7 +173,7 @@ class Bundle(unittest.TestCase):
         with self.assertRaises(vb.Refused):
             vb.check_arguments(batch, c2, pred, idx)
         # 6.5: setPricePools only, EURC's pools (its v3 pool alone since run A17)
-        b5, _ = pp.build(c, pred, "EURC", False, PREDICTED)
+        b5, _ = pp.build(c, pred, "EURC", False, PREDICTED, cfg_file(c))
         self.assertEqual((len(b5["transactions"]), b5["meta"]["name"]), (1, "Portal 9 price pools EURC (runbook 6.5)"))
         self.assertEqual(vb.check_arguments(b5, c, pred, idx), "pricepools")
 
@@ -257,7 +266,7 @@ class A18PlannedRoutes(unittest.TestCase):
         idx = vb.abi_index()
         for quote, admit, c in self.plan():
             pp.check(c, quote, admit)
-            batch, notes = pp.build(c, pred, quote, admit, PREDICTED)
+            batch, notes = pp.build(c, pred, quote, admit, PREDICTED, cfg_file(c))
             self.assertEqual(len(batch["transactions"]), 2 if admit else 1, quote)
             self.assertEqual(batch["meta"]["name"], f"Portal 9 price pools {quote} (runbook {'6.4' if admit else '6.5'})")
             sig, args = vb.decode_call(batch["transactions"][-1]["data"], idx)
@@ -286,3 +295,42 @@ class A18PlannedRoutes(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class T2PinnedToTheCommittedConfig(unittest.TestCase):
+    """Run A21 (T2, Andrew's round 7): a --config's quotes are the committed deploy config's (each address and decimals),
+    and a price-pools batch names the sha256 of the config file it was built from."""
+
+    def test_T2_a_swapped_address_or_decimals_is_refused(self):
+        c = cfg()
+        pp.check(c, "WETH", True)
+        bad = json.loads(json.dumps(c))
+        bad["quotes"]["WETH"]["address"] = "0x" + "a7" * 20
+        with self.assertRaisesRegex(vb.Refused, "quotes.WETH.address 0xa7a7.* is not the committed 0x128cC466"):
+            pp.check(bad, "WETH", True)
+        bad = json.loads(json.dumps(c))
+        bad["quotes"]["EURC"]["decimals"] = 18  # another quote's decimals: every argument comes from --config
+        with self.assertRaisesRegex(vb.Refused, "quotes.EURC.decimals 18 is not the committed 6"):
+            pp.check(bad, "WETH", True)
+        bad = json.loads(json.dumps(c))
+        bad["quotes"]["FAKE"] = dict(c["quotes"]["WETH"])
+        with self.assertRaisesRegex(vb.Refused, "quotes.FAKE is not a quote of the committed config"):
+            pp.check(bad, "WETH", True)
+
+    @unittest.skipUnless(HAS_BUILD, "no build in contracts-portal9/out (forge build script)")
+    def test_T2_the_batch_names_its_config_and_verify_requires_it(self):
+        c = cfg()
+        with open(PREDICTED) as f:
+            pred = json.load(f)
+        path = cfg_file(c)
+        batch, _ = pp.build(c, pred, "WETH", True, PREDICTED, path)
+        self.assertEqual(batch["meta"]["portal9ConfigSha256"], vb.file_sha256(path))
+        self.assertIn(f"file sha256 {vb.file_sha256(path)}", batch["meta"]["description"])
+        vb.check_batch_config(batch, vb.file_sha256(path))
+        with self.assertRaisesRegex(vb.Refused, "built from another config"):
+            vb.check_batch_config(batch, "00" * 32)
+        old = json.loads(json.dumps(batch))
+        del old["meta"]["portal9ConfigSha256"]
+        with self.assertRaisesRegex(vb.Refused, "names no config"):
+            vb.check_batch_config(old, vb.file_sha256(path))
+        vb.check_batch_config({"meta": {"name": "Portal 9 configure (10 step 4)"}}, "00" * 32)  # other kinds: no field

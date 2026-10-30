@@ -177,6 +177,41 @@ def _no_duplicates(pairs):
     return dict(pairs)
 
 
+# Run A21 (T2; Andrew's round 7: "verify_batch, price_pools and remeasure take every argument from --config. Pin each
+# quote's address and decimals to the committed config"): a --config (the re-measured temp config of runbook 6.4 / 6.5,
+# or any other) names every quote by the committed deploy config's address and decimals, and no quote the committed
+# config lacks; a rehearsal config (`_standIns`) is pinned to the committed rehearsal config.
+COMMITTED_CONFIG = os.path.join(REPO, "docs", "portal9", "deploy", "portal9-deploy-config.json")
+COMMITTED_REHEARSAL_CONFIG = os.path.join(REPO, "docs", "portal9", "deploy", "portal9-deploy-config.anvil.json")
+
+
+def committed_config_path(cfg):
+    return COMMITTED_REHEARSAL_CONFIG if isinstance(cfg, dict) and "_standIns" in cfg else COMMITTED_CONFIG
+
+
+def quote_identity_problems(cfg, committed=None):
+    """Every quote of `cfg` whose address or decimals differ from the committed config's (`committed`, default the
+    committed file for this kind of config), and every quote either one has that the other lacks. Empty when they
+    agree."""
+    if committed is None:
+        with open(committed_config_path(cfg)) as f:
+            committed = json.load(f)
+    want, got = committed.get("quotes") or {}, (cfg.get("quotes") or {}) if isinstance(cfg, dict) else {}
+    out = []
+    for name in sorted(set(want) | set(got)):
+        w, g = want.get(name), got.get(name)
+        if w is None:
+            out.append(f"quotes.{name} is not a quote of the committed config")
+        elif g is None:
+            out.append(f"quotes.{name} is missing (the committed config has it)")
+        else:
+            if str(g.get("address") or "").lower() != str(w.get("address") or "").lower():
+                out.append(f"quotes.{name}.address {g.get('address')} is not the committed {w.get('address')}")
+            if g.get("decimals") != w.get("decimals") or type(g.get("decimals")) is not int:
+                out.append(f"quotes.{name}.decimals {g.get('decimals')!r} is not the committed {w.get('decimals')!r}")
+    return out
+
+
 def load_config(path):
     """The config, refusing a duplicated JSON key (round-1 I2: Python keeps the last value; forge's reader need not).
     Any file that does not load (not UTF-8, not JSON, nested too deep) is a DuplicateKey-class refusal too (round 2)."""

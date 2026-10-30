@@ -84,6 +84,15 @@ def approval_sha256(path):
     return "0x" + file_sha256(path)
 
 
+def require_quote_identity(cfg, path):
+    """Run A21 (T2; Andrew's round 7): a --config's quotes are the committed deploy config's (each address and decimals):
+    an approval or a diff of a config naming another token is refused."""
+    bad = arc_constants.quote_identity_problems(cfg)
+    if bad:
+        raise Refused(f"--config {os.path.basename(path)}: its quotes are not the committed deploy config's: "
+                      + "; ".join(bad))
+
+
 def approval_for(cfg_path):
     """The approval file that goes with a config: `<dir>/<name>.approval.json` beside `<dir>/<name>.json` (the
     committed config's is APPROVAL). AF-86 item 10: the preflight read APPROVAL whatever --config named."""
@@ -180,6 +189,7 @@ def approve(cfg_path, approval_path, by, accept=(), baseline_path=None, now=None
     cfg = load(cfg_path)
     if "_standIns" in cfg:
         raise Refused("a rehearsal config (_standIns) is never approved (DEPLOY-15)")
+    require_quote_identity(cfg, cfg_path)  # run A21 (T2)
     old = load(approval_path) if os.path.exists(approval_path) else {}
     vals = pinned_values(cfg)
     if old.get("sha256") and isinstance(old.get("values"), dict):
@@ -401,7 +411,9 @@ def main(argv=None):
                 return 1
             return 0
         if args.cmd == "diff":
+            require_quote_identity(load(args.config), args.config)  # run A21 (T2)
             changed, bands = diff(load(args.against), load(args.config))
+            print(f"--config sha256 {approval_sha256(args.config)} (record it with M's decision; run A21, T2)")
             print(f"{len(changed)} changed value(s) ({os.path.basename(args.against)} -> "
                   f"{os.path.basename(args.config)}):")
             for k, o, n in changed:

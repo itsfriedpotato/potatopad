@@ -40,6 +40,15 @@ def sel(sig):
     return rpc_mod.selector(sig)
 
 
+
+def cfg_file(c):
+    """Run A21 (T2): a config written to a file (a price-pools batch names the sha256 of the file it was built from)."""
+    import tempfile
+    p = os.path.join(tempfile.mkdtemp(), "portal9-deploy-config.temp.json")
+    with open(p, "w") as f:
+        json.dump(c, f)
+    return p
+
 class FakeNode:
     """A fake Arc node for the registry reads: admitted / pricePools / priceVenues, each route pool's factory(), the
     venue's code and pins, and the post-check's eth_call from the Safe."""
@@ -271,7 +280,7 @@ class Bundle(unittest.TestCase):
         q["pricePools"].append(dict(q["pricePools"][0], venue="AERO_LITE_TWAP", factory=NEW, pool=NEW_EURC,
                                     twapWindow=960, minLiquidity="1000"))
         q["maxDeviationBps"] = 25
-        batch, _ = price_pools.build(c, p, "EURC", False, PREDICTED)
+        batch, _ = price_pools.build(c, p, "EURC", False, PREDICTED, cfg_file(c))
         idx = vb.abi_index()
         self.assertEqual(vb.check_arguments(batch, c, p, idx), "pricepools")  # offline (anchors): the known list
         node = FakeNode(p, approved={measure.UNI_V3_FACTORY: "UNI_V3_TWAP"})
