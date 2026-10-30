@@ -12,28 +12,31 @@ import { p9Action } from '../src/modules/p9/receipts.ts';
 import { event } from '../src/modules/p9/abi.ts';
 import { toEventSelector } from 'viem';
 import type { Address } from 'viem';
-console.log('GK15 driver population: the deploy config shape (six admitted quotes plus two baskets = eight canary launches; WETH is admitted later by the Safe, M 2026-10-25) as templates, zero newly deployed real P9 launches; one disposable local EVM event fixture below proves sender/receipt mechanism only.');
+console.log('GK15 driver population: the deploy config shape (five admitted quotes plus two baskets = seven canary launches; WETH and GBPA are admitted later by the Safe, contracts 3dbde45b) as templates, zero newly deployed real P9 launches; one disposable local EVM event fixture below proves sender/receipt mechanism only.');
 const a = (n: number) => ('0x' + (n + 65536).toString(16).padStart(40, '0')) as Address;
-// The deploy config's shape under M's rulings of 2026-10-25 (run B12): six quotes admitted at deploy (USDC, EURC, cirBTC,
-// XAUM, ARGUS, GBPA) plus two baskets (bUSDC-EURC, bUSDC-ARGUS): eight canary launches. WETH is in the config but not
-// admitted at deploy (the Safe admits it later): the binding ignores it until `admitAtDeploy` is set.
-const QUOTES = ['USDC', 'EURC', 'cirBTC', 'XAUM', 'ARGUS', 'GBPA'];
-const WETH = a(7);
+// Run B16b item 3: the deploy config's shape, from contracts `docs/portal9/deploy/portal9-deploy-config.json` at
+// 3dbde45b (read with `git -C`; contracts run A17, M's rulings of 2026-10-25 and 2026-10-27): quoteOrder USDC, EURC,
+// cirBTC, XAUM, WETH, ARGUS, GBPA; five admitted at deploy (USDC, EURC, cirBTC, XAUM, ARGUS) plus two baskets
+// (bUSDC-EURC, bUSDC-ARGUS): seven canary launches. WETH and GBPA are in the config with admitAtDeploy false (the Safe
+// admits them later): the binding ignores them until `admitAtDeploy` is set. (Run B12 had GBPA admitted: six, eight.)
+const QUOTE_ORDER = ['USDC', 'EURC', 'cirBTC', 'XAUM', 'WETH', 'ARGUS', 'GBPA'];
+const QUOTES = ['USDC', 'EURC', 'cirBTC', 'XAUM', 'ARGUS'];
+const WETH = a(7), GBPA = a(6);
 function config(): any {
-    const quotes: Record<string, { address: Address; admitAtDeploy: boolean }> = Object.fromEntries(QUOTES.map((q, i) => [q, { address: a(i + 1), admitAtDeploy: true }]));
-    quotes.WETH = { address: WETH, admitAtDeploy: false };
-    return { chainId: 5042, addresses: { safe: a(10), keeper: REHEARSAL_KEEPER }, quoteOrder: Object.keys(quotes), quotes, baskets: [{ symbol: 'bUSDC-EURC', constituentAddresses: [a(1), a(2)] }, { symbol: 'bUSDC-ARGUS', constituentAddresses: [a(1), a(5)] }] };
+    const address = (q: string) => q === 'WETH' ? WETH : q === 'GBPA' ? GBPA : a(QUOTES.indexOf(q) + 1);
+    const quotes: Record<string, { address: Address; admitAtDeploy: boolean }> = Object.fromEntries(QUOTE_ORDER.map(q => [q, { address: address(q), admitAtDeploy: QUOTES.includes(q) }]));
+    return { chainId: 5042, addresses: { safe: a(10), keeper: REHEARSAL_KEEPER }, quoteOrder: QUOTE_ORDER, quotes, baskets: [{ symbol: 'bUSDC-EURC', constituentAddresses: [a(1), a(2)] }, { symbol: 'bUSDC-ARGUS', constituentAddresses: [a(1), a(5)] }] };
 }
 function predicted() { return { chainId: 5042, safe: a(10), portal: { address: a(12) }, line: Object.fromEntries(['LaneExecutor', 'FeeRouter', 'CreatorRegistry', 'TakeoverDesk', 'LineControl', 'QuoteRegistry', 'VestingVault'].map((n, i) => [n, a(20 + i)])) }; }
-test('loopback binding and fresh six-quote / eight-launch deployment artifacts fail closed', () => {
+test('loopback binding and fresh five-quote / seven-launch deployment artifacts fail closed', () => {
     for (const u of ['https://arc.drpc.org', 'http://localhost:8545', 'http://127.0.0.1:8545@evil.test', 'http://127.0.0.1:8545/?x=1', 'http://2130706433:8545', 'http://127.0.0.1:8545/path'])
         assert.throws(() => localUrl(u));
     assert.equal(localUrl('http://127.0.0.1:8545'), 'http://127.0.0.1:8545/');
     const b = deploymentBindings(config(), predicted(), '100');
-    assert.equal(b.quotes.length, 6);
+    assert.equal(b.quotes.length, 5);
     assert.equal(b.baskets.length, 2);
-    assert.equal(b.expectedLaunches, 8);
-    assert.deepEqual(b.quotes, QUOTES.map((_q, i) => a(i + 1)), 'the admitted quotes in quoteOrder; WETH (not admitted at deploy) excluded');
+    assert.equal(b.expectedLaunches, 7);
+    assert.deepEqual(b.quotes, QUOTES.map((_q, i) => a(i + 1)), 'the admitted quotes in quoteOrder; WETH and GBPA (not admitted at deploy) excluded');
     assert.throws(() => deploymentBindings({ ...config(), addresses: { ...config().addresses, safe: REHEARSAL_KEEPER } }, predicted(), '100'));
     assert.throws(() => deploymentBindings(config(), { ...predicted(), safe: a(99) }, '100'));
     // Lane removal / vault V5: a pre-V5 lockVault (config input or predicted) is refused; the vault must be a line contract.
@@ -47,7 +50,7 @@ test('loopback binding and fresh six-quote / eight-launch deployment artifacts f
     for (const q of Object.values(none.quotes) as { admitAtDeploy: boolean }[]) q.admitAtDeploy = false;
     assert.throws(() => deploymentBindings(none, predicted(), '100'), /at least one admitted quote/);
     const dupQuote = config();
-    dupQuote.quotes.GBPA.address = a(1);
+    dupQuote.quotes.ARGUS.address = a(1);
     assert.throws(() => deploymentBindings(dupQuote, predicted(), '100'), /duplicate/);
     assert.throws(() => deploymentBindings({ ...config(), quoteOrder: [...config().quoteOrder, 'USDC'] }, predicted(), '100'), /each named once/);
     assert.throws(() => deploymentBindings({ ...config(), baskets: [{ constituentAddresses: [a(1), a(2)] }, { constituentAddresses: [a(2), a(1)] }] }, predicted(), '100'), /duplicate/);
@@ -57,24 +60,27 @@ test('loopback binding and fresh six-quote / eight-launch deployment artifacts f
 });
 
 test('the expected launch count is the config\'s (admitted quotes plus baskets), never a constant', () => {
-    // The deploy population (M, 2026-10-25): six quotes and two baskets, eight. The pre-I2 population (five quotes, two
-    // baskets) is still a valid config and expects seven.
-    assert.equal(deploymentBindings(config(), predicted(), '100').expectedLaunches, 8);
+    // The deploy population (contracts 3dbde45b): five quotes and two baskets, seven. One quote fewer is still a valid
+    // config and expects six.
+    assert.equal(deploymentBindings(config(), predicted(), '100').expectedLaunches, 7);
     const pre = config();
     pre.quotes.XAUM.admitAtDeploy = false;
-    assert.equal(deploymentBindings(pre, predicted(), '100').expectedLaunches, 7);
-    // When the Safe admits WETH later, the same config with `admitAtDeploy` set is a seven-quote binding of nine launches,
-    // WETH last in quoteOrder; the driver follows it with no change.
+    assert.equal(deploymentBindings(pre, predicted(), '100').expectedLaunches, 6);
+    // When the Safe admits WETH later, the same config with `admitAtDeploy` set is a six-quote binding of eight launches,
+    // WETH in its quoteOrder place; GBPA as well, seven quotes and nine; the driver follows it with no change.
     const weth = config();
     weth.quotes.WETH.admitAtDeploy = true;
-    const seven = deploymentBindings(weth, predicted(), '100');
-    assert.equal(seven.quotes.length, 7);
-    assert.equal(seven.expectedLaunches, 9);
-    assert.deepEqual(seven.quotes, [...QUOTES.map((_q, i) => a(i + 1)), WETH]);
-    assert.equal(seven.params.floorRaw[WETH], '1');
+    const six = deploymentBindings(weth, predicted(), '100');
+    assert.equal(six.quotes.length, 6);
+    assert.equal(six.expectedLaunches, 8);
+    assert.deepEqual(six.quotes, [a(1), a(2), a(3), a(4), WETH, a(5)]);
+    assert.equal(six.params.floorRaw[WETH], '1');
+    weth.quotes.GBPA.admitAtDeploy = true;
+    const both = deploymentBindings(weth, predicted(), '100');
+    assert.deepEqual([both.quotes, both.expectedLaunches], [[a(1), a(2), a(3), a(4), WETH, a(5), GBPA], 9]);
     const three = { ...config(), baskets: [...config().baskets, { constituentAddresses: [a(2), a(3), a(4)] }] };
     const b = deploymentBindings(three, predicted(), '100');
-    assert.equal(b.expectedLaunches, 9);
+    assert.equal(b.expectedLaunches, 8);
     assert.deepEqual(b.baskets[2], [a(2), a(3), a(4)]);
 });
 test('identity is rechecked on every broadcast; wrong chain/client and mutable RPCs refuse', async () => {
@@ -145,11 +151,11 @@ test('driver opens actual production discovery and refuses zero local launches b
         writeFileSync(p, JSON.stringify(predicted()));
         const before = await anvil.nonce(REHEARSAL_KEEPER);
         delete process.env[CANARY_MANIFEST_ENV];
-        // The refusal names the binding's count (six quotes plus two baskets), not a constant.
-        await assert.rejects(runRehearsal({ rpc: anvil.url, config: c, predicted: p, deploymentBlock: '0', database: join(dir, 'keeper.sqlite'), output, passes: 1 }), /8 actual local launches required/);
+        // The refusal names the binding's count (five quotes plus two baskets), not a constant.
+        await assert.rejects(runRehearsal({ rpc: anvil.url, config: c, predicted: p, deploymentBlock: '0', database: join(dir, 'keeper.sqlite'), output, passes: 1 }), /7 actual local launches required/);
         const report = JSON.parse(readFileSync(output, 'utf8'));
         assert.equal(report.discoveredLaunches, 0);
-        assert.equal(report.expectedLaunches, 8);
+        assert.equal(report.expectedLaunches, 7);
         assert.equal(report.expectedLaunchesFrom, 'config', 'no canary manifest beside a predicted file not named like the tool\'s: the config\'s population');
         assert.equal(report.canaryManifest, null);
         assert.equal(report.completed, undefined);
@@ -186,43 +192,43 @@ function manifest(cfg: any, names: string[], opts: { skipped?: string[]; dropped
         canaries, skipped, dropped, fund: { file: `portal9-safe-bundle-canary-fund${v}.json`, safeTxNonce: n, nonceAfter: n + 1 }, claims: { file: `portal9-safe-bundle-canary-claims${v}.json`, safeTxNonce: n + 1, nonceAfter: n + 2 }, unpause: { safeTxNonce: n + 2, nonceAfter: n + 3 },
         steps: { '12.7 keeper launches cranked': canaries.length }, _names: [...names, ...skippedNames, ...droppedNames].sort() };
 }
-test('B12 item 4: the canary manifest gives the launches to expect: six quotes plus two baskets, WETH not admitted, eight', () => {
+test('B12 item 4: the canary manifest gives the launches to expect: five quotes plus two baskets, WETH and GBPA not admitted, seven', () => {
     const cfg = config(), b = deploymentBindings(cfg, predicted(), '100');
     const pop = manifestPopulation(b, cfg, manifest(cfg, ALL));
     assert.equal(pop.source, 'manifest');
-    assert.equal(pop.expectedLaunches, 8);
+    assert.equal(pop.expectedLaunches, 7);
     assert.deepEqual(pop.canaries, ALL);
     assert.deepEqual(pop.quotes, QUOTES.map((_q, i) => a(i + 1)), 'the manifest\'s quote canaries, each the config\'s address for that name');
     assert.deepEqual(pop.baskets, [[a(1), a(2)], [a(1), a(5)]], 'the baskets\' constituent sets, matched by symbol');
     assert.deepEqual(pop.basketQuotes, { [[a(1), a(2)].join(':')]: a(0x1000), [[a(1), a(5)].join(':')]: a(0x1001) });
-    assert.equal(pop.tokens!.length, 8);
+    assert.equal(pop.tokens!.length, 7);
     assert.deepEqual([pop.skipped, pop.dropped], [[], []]);
-    // The same deployment without a manifest: the config's population, the same eight.
+    // The same deployment without a manifest: the config's population, the same seven.
     const fromConfig = configPopulation(b, cfg);
     assert.equal(fromConfig.source, 'config');
-    assert.equal(fromConfig.expectedLaunches, 8);
+    assert.equal(fromConfig.expectedLaunches, 7);
     assert.deepEqual(fromConfig.canaries, ALL);
     assert.deepEqual([fromConfig.quotes, fromConfig.baskets], [pop.quotes, pop.baskets]);
     assert.equal(fromConfig.tokens, undefined);
 });
-test('B12 item 4: a manifest that skipped a quote expects seven, without the skipped canary; a dropped canary likewise', () => {
+test('B12 item 4: a manifest that skipped a quote expects six, without the skipped canary; a dropped canary likewise', () => {
     const cfg = config(), b = deploymentBindings(cfg, predicted(), '100');
     const skipped = manifestPopulation(b, cfg, manifest(cfg, ALL.filter(n => n !== 'XAUM'), { skipped: ['XAUM'] }));
-    assert.equal(skipped.expectedLaunches, 7);
+    assert.equal(skipped.expectedLaunches, 6);
     assert.deepEqual(skipped.skipped, ['XAUM']);
     assert.ok(!skipped.quotes.includes(a(4)), 'XAUM\'s launch is not expected: the driver does not wait for it');
-    assert.equal(skipped.quotes.length, 5);
+    assert.equal(skipped.quotes.length, 4);
     assert.equal(skipped.baskets.length, 2);
     const dropped = manifestPopulation(b, cfg, manifest(cfg, ALL.filter(n => n !== 'bUSDC-ARGUS'), { dropped: ['bUSDC-ARGUS'] }));
-    assert.equal(dropped.expectedLaunches, 7);
+    assert.equal(dropped.expectedLaunches, 6);
     assert.deepEqual(dropped.dropped, ['bUSDC-ARGUS']);
     assert.deepEqual(dropped.baskets, [[a(1), a(2)]]);
-    assert.equal(dropped.tokens!.length, 7);
+    assert.equal(dropped.tokens!.length, 6);
     // Both at once, the A12 test fixture's shape (one canary left): still a valid manifest.
-    const one = manifestPopulation(b, cfg, manifest(cfg, ['USDC'], { skipped: ['EURC', 'cirBTC', 'XAUM', 'ARGUS', 'GBPA', 'bUSDC-EURC'], dropped: ['bUSDC-ARGUS'] }));
+    const one = manifestPopulation(b, cfg, manifest(cfg, ['USDC'], { skipped: ['EURC', 'cirBTC', 'XAUM', 'ARGUS', 'bUSDC-EURC'], dropped: ['bUSDC-ARGUS'] }));
     assert.equal(one.expectedLaunches, 1);
 });
-test('B12 item 4: the driver reads the manifest beside the predicted file and expects its seven, not the config\'s eight', async () => {
+test('B12 item 4: the driver reads the manifest beside the predicted file and expects its six, not the config\'s seven', async () => {
     const anvil = await Anvil.start(), dir = mkdtempSync(join(tmpdir(), 'gk15-driver-manifest-'));
     try {
         await anvil.rpc('anvil_setChainId', [5042]);
@@ -235,9 +241,9 @@ test('B12 item 4: the driver reads the manifest beside the predicted file and ex
         writeFileSync(m, JSON.stringify(manifest(cfg, ALL.filter(n => n !== 'XAUM'), { skipped: ['XAUM'], variant: '.anvil' })));
         delete process.env[CANARY_MANIFEST_ENV];
         const before = await anvil.nonce(REHEARSAL_KEEPER);
-        await assert.rejects(runRehearsal({ rpc: anvil.url, config: c, predicted: p, deploymentBlock: '0', database: join(dir, 'keeper.sqlite'), output, passes: 1 }), /7 actual local launches required \(the canary manifest's canaries: USDC, EURC, cirBTC, ARGUS, GBPA, bUSDC-EURC, bUSDC-ARGUS\)/);
+        await assert.rejects(runRehearsal({ rpc: anvil.url, config: c, predicted: p, deploymentBlock: '0', database: join(dir, 'keeper.sqlite'), output, passes: 1 }), /6 actual local launches required \(the canary manifest's canaries: USDC, EURC, cirBTC, ARGUS, bUSDC-EURC, bUSDC-ARGUS\)/);
         const report = JSON.parse(readFileSync(output, 'utf8'));
-        assert.equal(report.expectedLaunches, 7);
+        assert.equal(report.expectedLaunches, 6);
         assert.equal(report.expectedLaunchesFrom, 'manifest');
         assert.equal(report.canaryManifest, m);
         assert.deepEqual(report.skippedCanaries, ['XAUM']);
@@ -249,8 +255,8 @@ test('B12 item 4: the driver reads the manifest beside the predicted file and ex
         await assert.rejects(runRehearsal({ rpc: anvil.url, config: c, predicted: p, deploymentBlock: '0', database: join(dir, 'keeper2.sqlite'), output: join(dir, 'report2.json'), passes: 1 }), /canary manifest refused: chainId 1 is not the rehearsal chain 5042/);
         // An explicit manifest path wins over the sibling; a named manifest that is missing refuses, it never falls back.
         const other = join(dir, 'other.json');
-        writeFileSync(other, JSON.stringify(manifest(cfg, ALL.filter(n => n !== 'GBPA'), { skipped: ['GBPA'], variant: '.anvil' })));
-        await assert.rejects(runRehearsal({ rpc: anvil.url, config: c, predicted: p, deploymentBlock: '0', database: join(dir, 'keeper3.sqlite'), output: join(dir, 'report3.json'), passes: 1, manifest: other }), /7 actual local launches required \(the canary manifest's canaries: USDC, EURC, cirBTC, XAUM, ARGUS, bUSDC-EURC, bUSDC-ARGUS\)/);
+        writeFileSync(other, JSON.stringify(manifest(cfg, ALL.filter(n => n !== 'cirBTC'), { skipped: ['cirBTC'], variant: '.anvil' })));
+        await assert.rejects(runRehearsal({ rpc: anvil.url, config: c, predicted: p, deploymentBlock: '0', database: join(dir, 'keeper3.sqlite'), output: join(dir, 'report3.json'), passes: 1, manifest: other }), /6 actual local launches required \(the canary manifest's canaries: USDC, EURC, XAUM, ARGUS, bUSDC-EURC, bUSDC-ARGUS\)/);
         await assert.rejects(runRehearsal({ rpc: anvil.url, config: c, predicted: p, deploymentBlock: '0', database: join(dir, 'keeper4.sqlite'), output: join(dir, 'report4.json'), passes: 1, manifest: join(dir, 'missing.json') }), /canary manifest named but missing/);
         assert.equal(await anvil.nonce(REHEARSAL_KEEPER), before);
     }
@@ -259,17 +265,18 @@ test('B12 item 4: the driver reads the manifest beside the predicted file and ex
         rmSync(dir, { recursive: true });
     }
 });
-test('B12 item 4: a seven-quote binding with no manifest still works (the Safe admits WETH later); the manifest path rules', () => {
+test('B12 item 4: a six-quote binding with no manifest still works (the Safe admits WETH later); the manifest path rules', () => {
     const weth = config();
     weth.quotes.WETH.admitAtDeploy = true;
     const b = deploymentBindings(weth, predicted(), '100');
     const pop = configPopulation(b, weth);
+    const later = ['USDC', 'EURC', 'cirBTC', 'XAUM', 'WETH', 'ARGUS'];
     assert.equal(pop.source, 'config');
-    assert.equal(pop.expectedLaunches, 9);
-    assert.deepEqual(pop.canaries, [...QUOTES, 'WETH', ...BASKETS]);
-    assert.deepEqual(pop.quotes, [...QUOTES.map((_q, i) => a(i + 1)), WETH]);
+    assert.equal(pop.expectedLaunches, 8);
+    assert.deepEqual(pop.canaries, [...later, ...BASKETS]);
+    assert.deepEqual(pop.quotes, [a(1), a(2), a(3), a(4), WETH, a(5)]);
     // A later manifest with WETH among its canaries matches that binding too.
-    assert.equal(manifestPopulation(b, weth, manifest(weth, [...QUOTES, 'WETH', ...BASKETS])).expectedLaunches, 9);
+    assert.equal(manifestPopulation(b, weth, manifest(weth, [...later, ...BASKETS])).expectedLaunches, 8);
     // The path: explicit, else PORTAL9_CANARY_MANIFEST, else `portal9-canary-manifest<variant>.json` beside the predicted
     // file (the tool's naming), else none. A named manifest that is missing refuses.
     const dir = mkdtempSync(join(tmpdir(), 'gk15-manifest-path-'));
@@ -306,10 +313,12 @@ test('B12 item 4: a manifest of another chain, Safe or config is refused', () =>
     refuse(m => { m.skipped[0].quote = a(777); }, /XAUM's quote .* is not this config's/, ALL.filter(n => n !== 'XAUM'), { skipped: ['XAUM'] });
     refuse(() => { }, /WETH is neither a quote admitted at deploy nor a basket of this config/, [...ALL, 'WETH']);
     refuse(m => { m.canaries[6].name = 'bUSDC-XAUM'; }, /bUSDC-XAUM is neither/);
-    refuse(m => { m.counts.admittedQuotesInConfig = 7; }, /admittedQuotesInConfig 7, but this config admits 6/);
+    refuse(m => { m.counts.admittedQuotesInConfig = 7; }, /admittedQuotesInConfig 7, but this config admits 5/);
     refuse(m => { m.counts.canaries = 9; }, /counts disagree/);
     // A stale manifest: a quote admitted here that it neither built, skipped nor dropped.
-    refuse(() => { }, /GBPA is admitted in this config but is neither a canary, skipped nor dropped/, ALL.filter(n => n !== 'GBPA'));
+    refuse(() => { }, /ARGUS is admitted in this config but is neither a canary, skipped nor dropped/, ALL.filter(n => n !== 'ARGUS'));
+    // Run B16b item 3: GBPA is not admitted at deploy (contracts 3dbde45b): a manifest that built its canary is refused.
+    refuse(() => { }, /GBPA is neither a quote admitted at deploy nor a basket of this config/, [...ALL, 'GBPA']);
     // The tool's shape, exactly: its required keys, the nonce plan, the kinds, the files, the lists.
     for (const k of ['canaries', 'skipped', 'dropped', 'fund', 'claims', 'unpause', 'safeNonceAtBuild'])
         refuse(m => { delete m[k]; }, new RegExp(`no \`${k}\``));
@@ -331,6 +340,8 @@ test('B12 item 4: a manifest of another chain, Safe or config is refused', () =>
     assert.throws(() => checkManifestTokens([a(0x2000), a(0x2002)], tokens), /launched token .* is not in the canary manifest/);
     assert.throws(() => checkManifestTokens([a(0x2000)], tokens), /canary manifest token .* was not launched on this deployment/);
 });
+// Run B16b item 3: this fixture is run A12's artifact as written, from a config that still admitted GBPA (six quotes,
+// eight canaries); its own config below says so. The current deploy config admits five (the binding fixture above).
 test('B12 item 4: A12\'s anvil manifest, as written (fixture copied from the contracts branch at 6660bfaf), is accepted against its config', () => {
     const real = { USDC: '0x3600000000000000000000000000000000000000', EURC: '0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1', cirBTC: '0x171A4217b86A807A64eB94757Db6849fb4bDbAA0', XAUM: '0x178b01f61CBeA1D2a5581Fe1621Be607835EC349', WETH: '0x128cC466B61f542da60c70e3aA11c10e19B84EDB', ARGUS: '0xeCe5cA8bf9220718E5727754026757512212cb3c', GBPA: '0xbBe6aAB0Ed76e90AeA0d1cd978EC231c8AdCDF8b' };
     const cfg = { ...config(), quoteOrder: Object.keys(real), quotes: Object.fromEntries(Object.entries(real).map(([q, address]) => [q, { address, admitAtDeploy: q !== 'WETH' }])),
@@ -354,4 +365,19 @@ test('B12 item 4: A12\'s anvil manifest, as written (fixture copied from the con
     finally {
         rmSync(dir, { recursive: true });
     }
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Run B16b item 3 (B16 found-not-fixed #12): the rehearsal binding's counts and names are the deploy config's.
+test('B16b item 3: the rehearsal binding names the deploy config\'s quotes at deploy (contracts 3dbde45b: USDC, EURC, cirBTC, XAUM, ARGUS; WETH and GBPA admitAtDeploy false), five plus two baskets, seven launches; scripts/rehearse-p9.ts says five, not six with GBPA', () => {
+    const cfg = config(), b = deploymentBindings(cfg, predicted(), '100');
+    assert.deepEqual(cfg.quoteOrder, ['USDC', 'EURC', 'cirBTC', 'XAUM', 'WETH', 'ARGUS', 'GBPA']);
+    assert.deepEqual(cfg.quoteOrder.filter((q: string) => !cfg.quotes[q].admitAtDeploy), ['WETH', 'GBPA']);
+    assert.deepEqual([b.quotes.length, b.baskets.length, b.expectedLaunches], [5, 2, 7]);
+    assert.ok(!b.quotes.includes(GBPA) && !b.quotes.includes(WETH));
+    assert.deepEqual(configPopulation(b, cfg).canaries, ['USDC', 'EURC', 'cirBTC', 'XAUM', 'ARGUS', 'bUSDC-EURC', 'bUSDC-ARGUS']);
+    const script = readFileSync(join(import.meta.dirname, '..', 'scripts', 'rehearse-p9.ts'), 'utf8').replace(/\n\s*\/\/ ?/g, ' ');
+    assert.match(script, /admits five quotes at deploy \(USDC, EURC, cirBTC, XAUM, ARGUS; WETH and GBPA have admitAtDeploy false/);
+    assert.match(script, /two baskets: seven launches; nine once both are admitted/);
+    assert.doesNotMatch(script, /six quotes are admitted at deploy|ARGUS, GBPA; WETH/);
 });
