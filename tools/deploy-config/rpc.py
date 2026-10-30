@@ -30,6 +30,16 @@
   or a "result too large" for `eth_getLogs` (raised at once, so a caller can split). A loopback node (a rehearsal fork)
   is not throttled (`max_rps` defaults to unthrottled there; the caps still apply). The paid node accepts more: pass
   `--max-rps`, `--log-range`, `--log-addresses` on measure.py / remeasure.py / preflight.py (`add_rpc_args`).
+- Run A21 (T3; Andrew's round 7: "rpc.py:228-237: one 5xx sends the rest of a --max-rps 20 sweep to
+  https://rpc.mainnet.arc.io at 20 requests a second. Keep limits per endpoint."): the spacing, the log caps and the
+  serial rule belong to EACH endpoint (`limits[i]`, its own last-request clock). The caller's `max_rps`, `min_interval`,
+  `max_log_range` and `max_log_addresses` set a non-official endpoint's (the paid node, a loopback fork); the official
+  host ALWAYS gets at least `OFFICIAL_MIN_INTERVAL_S` (1 s) between its requests, eth_getLogs of at most
+  `DEFAULT_LOG_RANGE` (2,000) blocks and one address, whatever was asked, including after a fallback from another
+  endpoint. `logs` splits a question by the caps of the endpoint that will answer it, and splits a piece again when a
+  failure moves it to an endpoint with tighter caps (`_WiderThanEndpoint`); a direct `call("eth_getLogs")` wider than
+  the official host's caps is refused before it is sent (`TooLarge`, so a caller splits). The backoff after a failure
+  is per request, as before.
 - AF-13 (P9 audit final changes; `R2 J4`; the official-endpoints rule): no RPC URL on any command line. A tool's
   `--rpc-url` takes the alias `arc` (the URL in ARC_RPC_URL; `arc2`: ARC_RPC_URL_2), never a URL (`rpc_arg`): argv is
   readable by every process on the machine and lands in shell history. A forge command line gets the alias too
@@ -60,6 +70,7 @@ DEFAULT_MAX_RPS = 1.0
 DEFAULT_LOG_RANGE = 2_000
 DEFAULT_LOG_ADDRESSES = 1
 MAX_BACKOFF_S = 600
+OFFICIAL_MIN_INTERVAL_S = 1.0  # run A21 (T3): the official host's spacing, on every request it gets
 GIVE_UP_S = 3_600
 CLIENT_ERROR_CODES = (-32600, -32601, -32602, -32700)  # a malformed request: retrying cannot help
 TOO_LARGE_MARKERS = ("block range", "range too", "too many results", "response size", "query returned more than",
@@ -195,6 +206,25 @@ class TooLarge(RpcError):
     """Run A18: the endpoint refused an eth_getLogs as too large (an answer: the caller splits the range)."""
 
 
+class _WiderThanEndpoint(TooLarge):
+    """Run A21 (T3): an eth_getLogs piece wider than the caps of the official endpoint about to answer it (after a
+    fallback): `logs` splits it again by that endpoint's caps; a direct caller sees TooLarge and splits."""
+
+
+def is_official(url):
+    return _norm(url) in map(_norm, OFFICIAL_ENDPOINTS)
+
+
+def endpoint_limits(url, min_interval, max_log_range, max_log_addresses):
+    """Run A21 (T3): one endpoint's limits. The caller's settings, except that the official host never gets less than
+    OFFICIAL_MIN_INTERVAL_S between requests, more than DEFAULT_LOG_RANGE blocks or more than one address a query."""
+    if not is_official(url):
+        return {"min_interval": min_interval, "range": max_log_range, "addresses": max_log_addresses}
+    return {"min_interval": max(min_interval, OFFICIAL_MIN_INTERVAL_S),
+            "range": DEFAULT_LOG_RANGE if max_log_range is None else min(max_log_range, DEFAULT_LOG_RANGE),
+            "addresses": 1}
+
+
 def add_rpc_args(ap):
     """Run A18 item 8: the transport options of every tool that reads the chain through Rpc (measure.py, remeasure.py,
     preflight.py). The defaults are what the official host accepts; a paid node may take more."""
@@ -231,13 +261,16 @@ class Rpc:
             min_interval = 0 if not rps else 1.0 / rps
         if not (max_log_range is None or (type(max_log_range) is int and max_log_range >= 1)):
             raise RpcError(f"max_log_range {max_log_range!r}: a whole number of blocks, at least 1")
-        self.min_interval = min_interval
-        self.max_log_range = max_log_range
-        self.max_log_addresses = max_log_addresses or None
+        # Run A21 (T3): the limits are each endpoint's (the official host's never above its own, whatever was asked);
+        # `min_interval`, `max_log_range` and `max_log_addresses` stay the first endpoint's, as read before run A21.
+        self.limits = [endpoint_limits(e, min_interval, max_log_range, max_log_addresses or None) for e in self.endpoints]
+        self.min_interval = self.limits[0]["min_interval"] if self.limits else min_interval
+        self.max_log_range = self.limits[0]["range"] if self.limits else max_log_range
+        self.max_log_addresses = self.limits[0]["addresses"] if self.limits else (max_log_addresses or None)
         self.max_backoff, self.give_up_s = max_backoff, give_up_s
         self.backoff_start = 2.0  # the first wait after a failure (doubling to max_backoff)
         self.verbose = verbose
-        self._last = 0.0
+        self._last = [0.0] * len(self.endpoints)  # run A21 (T3): each endpoint's own clock
         self._ep = 0
         self.requests = 0
         self.cache_hits = 0
@@ -278,11 +311,15 @@ class Rpc:
         body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
         delay, t0, failures, waited = self.backoff_start, time.time(), 0, 0.0
         while True:
-            wait = self.min_interval - (time.time() - self._last)
+            i = self._ep % len(self.endpoints)
+            ep, lim = self.endpoints[i], self.limits[i]
+            if method == "eth_getLogs" and not self._fits(i, params):  # run A21 (T3): checked before anything is sent
+                raise _WiderThanEndpoint(f"eth_getLogs wider than {host_of(ep)}'s limits ({lim['addresses']} address(es), "
+                                         f"{lim['range']} blocks): split it")
+            wait = lim["min_interval"] - (time.time() - self._last[i])  # run A21 (T3): this endpoint's spacing
             if wait > 0:
                 time.sleep(wait)
-            ep = self.endpoints[self._ep % len(self.endpoints)]
-            self._last = time.time()
+            self._last[i] = time.time()
             move = True  # run A18: any failure that is not an answer backs off; I9a: a rate limit stays on the endpoint
             try:
                 req = urllib.request.Request(ep, data=body, headers={"content-type": "application/json",
@@ -320,6 +357,21 @@ class Rpc:
             if move:  # I9a: only a 5xx / network / server error moves to the next allowed endpoint
                 self._ep += 1
 
+    def _fits(self, i, params):
+        """Run A21 (T3): an eth_getLogs query within endpoint i's caps (the official host's only are enforced here:
+        a non-official endpoint gets what its caller asks, as before; `logs` splits by every endpoint's caps)."""
+        if not is_official(self.endpoints[i]):
+            return True
+        f = params[0] if params and isinstance(params[0], dict) else {}
+        addrs = f.get("address")
+        n = len(addrs) if isinstance(addrs, list) else 1
+        try:
+            span = int(f.get("toBlock"), 16) - int(f.get("fromBlock"), 16) + 1
+        except (TypeError, ValueError):
+            return False  # a symbolic block ("latest") on the official host: its span cannot be bounded
+        lim = self.limits[i]
+        return n <= (lim["addresses"] or n) and (lim["range"] is None or span <= lim["range"])
+
     # ------------------------------------------------------------ helpers
     def block(self, n):
         return self.call("eth_getBlockByNumber", [hex(n), False])
@@ -338,29 +390,45 @@ class Rpc:
 
     def logs(self, address, topics, frm, to):
         """eth_getLogs for `address` (one, or a list) over [frm, to]. Run A18: a question the cache has answered is
-        served from it; otherwise the query SENT is split to at most `max_log_addresses` addresses and
-        `max_log_range` blocks each (aligned to multiples of the range, so a later question shares the pieces), the
-        pieces are sent one by one and merged in chain order (block, log index), and the merged answer is cached under
-        the whole question."""
+        served from it; otherwise the query SENT is split to at most the answering endpoint's addresses and blocks each
+        (aligned to multiples of the range, so a later question shares the pieces), the pieces are sent one by one and
+        merged in chain order (block, log index), and the merged answer is cached under the whole question. Run A21
+        (T3): the caps are those of the endpoint that answers (`limits`); a piece a failure moved to an endpoint with
+        tighter caps (the official host) is split again by them."""
         params = [{"address": address, "topics": topics, "fromBlock": hex(frm), "toBlock": hex(to)}]
         hit, result = self._cached("eth_getLogs", params)
         if hit:
             return result
         addrs = address if isinstance(address, list) else [address]
-        cap_a = self.max_log_addresses or len(addrs) or 1
-        cap_r = self.max_log_range
-        if len(addrs) <= cap_a and (cap_r is None or to - frm + 1 <= cap_r):
-            return self.call("eth_getLogs", params)
-        out = []
-        for i in range(0, len(addrs), cap_a):
-            group = addrs[i:i + cap_a]
-            a = group[0] if len(group) == 1 else group
-            start = frm
-            while start <= to:
-                end = to if cap_r is None else min((start // cap_r + 1) * cap_r - 1, to)
-                out.extend(self.call("eth_getLogs", [{"address": a, "topics": topics, "fromBlock": hex(start),
-                                                     "toBlock": hex(end)}]))
-                start = end + 1
+        whole = (addrs, frm, to)
+        work, out = [whole], []
+        while work:
+            group, start, end = work.pop(0)
+            lim = self.limits[self._ep % len(self.endpoints)]
+            cap_a, cap_r = lim["addresses"] or len(group) or 1, lim["range"]
+            if len(group) > cap_a or (cap_r is not None and end - start + 1 > cap_r):
+                pieces = []
+                for j in range(0, len(group), cap_a):
+                    b = start
+                    while b <= end:
+                        e = end if cap_r is None else min((b // cap_r + 1) * cap_r - 1, end)
+                        pieces.append((group[j:j + cap_a], b, e))
+                        b = e + 1
+                work = pieces + work
+                continue
+            q = params if (group, start, end) == whole else [
+                {"address": group[0] if len(group) == 1 else group, "topics": topics, "fromBlock": hex(start),
+                 "toBlock": hex(end)}]
+            try:
+                got = self.call("eth_getLogs", q)
+            except _WiderThanEndpoint:
+                if self.limits[self._ep % len(self.endpoints)] == lim:
+                    raise  # no tighter endpoint took it over: never loop
+                work.insert(0, (group, start, end))  # a fallback moved it: split again by the new endpoint's caps
+                continue
+            if (group, start, end) == whole:
+                return got
+            out.extend(got)
         out.sort(key=lambda lg: (int(lg["blockNumber"], 16), int(lg["logIndex"], 16)))
         self._store("eth_getLogs", params, out)
         return out

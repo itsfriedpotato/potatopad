@@ -362,7 +362,8 @@ class A18SerialClient(unittest.TestCase):
                          (1.0, 2_000, 1, 600))
         self.assertEqual(self.client().min_interval, 0)  # a loopback rehearsal node is not throttled unless asked
         self.assertEqual(self.client(max_rps=4).min_interval, 0.25)
-        self.assertEqual(rpc.Rpc(endpoints=["https://rpc.mainnet.arc.io"], cache_dir=self.dir, max_rps=0).min_interval, 0)
+        # run A21 (T3): the official host keeps its 1 s whatever the caller asks (was 0 here before run A21)
+        self.assertEqual(rpc.Rpc(endpoints=["https://rpc.mainnet.arc.io"], cache_dir=self.dir, max_rps=0).min_interval, 1.0)
         ap = rpc.add_rpc_args(argparse.ArgumentParser())
         self.assertEqual(rpc.rpc_kwargs(ap.parse_args([])), {"max_rps": None, "max_log_range": 2_000, "max_log_addresses": 1})
         self.assertEqual(rpc.rpc_kwargs(ap.parse_args(["--max-rps", "20", "--log-range", "10000", "--log-addresses", "0"])),
@@ -434,6 +435,87 @@ class A18SerialClient(unittest.TestCase):
         finally:
             rpc.time.sleep = real
         self.assertEqual(waits[:6], [2.0, 4.0, 8, 8, 8, 8])  # 2 s doubling, each wait capped (600 s by default)
+
+
+class T3LimitsPerEndpoint(unittest.TestCase):
+    """Run A21 (T3, Andrew's round 7: "rpc.py:228-237: one 5xx sends the rest of a --max-rps 20 sweep to
+    https://rpc.mainnet.arc.io at 20 requests a second. Keep limits per endpoint."). A virtual clock replaces time.time /
+    time.sleep, and urlopen answers by URL: the paid node fails once with a 503, the rest of the sweep falls back to the
+    official host, which must still get >= 1 s between requests, 2,000-block single-address eth_getLogs and backoff."""
+
+    PAID, OFFICIAL = "https://paid.example/v2/KEY", "https://rpc.mainnet.arc.io"
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="rpc-t3-")
+        self.now, self.sent = [1_000.0], []
+        saved = (rpc.time.time, rpc.time.sleep, urllib.request.urlopen, rpc.paid_hosts, os.environ.get("ARC_RPC_URL"))
+
+        def restore():
+            rpc.time.time, rpc.time.sleep, urllib.request.urlopen, rpc.paid_hosts = saved[:4]
+            if saved[4] is None:
+                os.environ.pop("ARC_RPC_URL", None)
+            else:
+                os.environ["ARC_RPC_URL"] = saved[4]
+            shutil.rmtree(self.dir)
+        self.addCleanup(restore)
+        rpc.time.time = lambda: self.now[0]
+        rpc.time.sleep = lambda s: self.now.__setitem__(0, self.now[0] + s)
+        rpc.paid_hosts = lambda path=None: {"paid.example"}
+        os.environ["ARC_RPC_URL"] = self.PAID
+        urllib.request.urlopen = self.node
+
+    def node(self, req, timeout=None):
+        body = json.loads(req.data)
+        self.sent.append((req.full_url, self.now[0], body["method"], body["params"]))
+        if req.full_url == self.PAID and sum(1 for u, *_ in self.sent if u == self.PAID) == 2:  # its second request
+            raise urllib.error.HTTPError(req.full_url, 503, "x", {}, None)
+        m = body["method"]
+        result = "0x13b2" if m == "eth_chainId" else [] if m == "eth_getLogs" else "0xaa"
+        return io.BytesIO(json.dumps({"jsonrpc": "2.0", "id": 1, "result": result}).encode())
+
+    def test_T3_the_official_host_keeps_its_limits_after_a_fallback(self):
+        r = rpc.Rpc(cache_dir=self.dir, max_rps=20, max_log_range=10_000, max_log_addresses=0)
+        self.assertEqual(r.endpoints, [self.PAID, self.OFFICIAL])
+        self.assertEqual(r.limits, [{"min_interval": 0.05, "range": 10_000, "addresses": None},
+                                    {"min_interval": 1.0, "range": 2_000, "addresses": 1}])
+        self.assertEqual(r.logs(["0x" + "a1" * 20, "0x" + "b2" * 20], [["0x" + "11" * 32]], 0, 9_999), [])
+        for i in range(5):
+            self.assertEqual(r.call("eth_call", [{"to": "0x" + "11" * 20, "data": "0x"}, hex(i)]), "0xaa")
+        paid = [x for x in self.sent if x[0] == self.PAID]
+        official = [x for x in self.sent if x[0] == self.OFFICIAL]
+        self.assertEqual(len(paid), 2)  # the chain id, then the wide query: 503
+        self.assertEqual(paid[1][2], "eth_getLogs")
+        self.assertGreater(len(official), 10)  # the rest of the sweep: 2 addresses x 5 pieces of 2,000 blocks, the calls
+        gaps = [b[1] - a[1] for a, b in zip(official, official[1:])]
+        self.assertGreaterEqual(min(gaps), 1.0, gaps)  # never 20 a second on the official host
+        logs = [x[3][0] for x in official if x[2] == "eth_getLogs"]
+        self.assertEqual(len(logs), 10)
+        for f in logs:
+            self.assertIsInstance(f["address"], str)  # one address a query
+            self.assertLessEqual(int(f["toBlock"], 16) - int(f["fromBlock"], 16) + 1, 2_000)
+        self.assertGreaterEqual(official[0][1] - paid[1][1], 2.0)  # the backoff after the 5xx (2 s), then the move
+
+    def test_T3_the_paid_node_keeps_the_callers_limits(self):
+        urllib.request.urlopen = lambda req, timeout=None: (self.sent.append((req.full_url, self.now[0])),
+                                                             io.BytesIO(b'{"jsonrpc":"2.0","id":1,"result":"0x13b2"}'))[1]
+        r = rpc.Rpc(cache_dir=self.dir, max_rps=20)
+        for _ in range(5):
+            r.call("eth_chainId", [], cache=False)
+        gaps = [b[1] - a[1] for a, b in zip(self.sent, self.sent[1:])]
+        self.assertTrue(all(abs(g - 0.05) < 1e-9 for g in gaps), gaps)
+        self.assertTrue(all(u == self.PAID for u, _ in self.sent))
+
+    def test_T3_a_direct_wide_query_never_reaches_the_official_host(self):
+        r = rpc.Rpc(endpoints=[self.OFFICIAL], cache_dir=self.dir, max_log_range=10_000, max_log_addresses=0)
+        r._chain = 5042
+        n = len(self.sent)
+        for f in ({"address": ["0x" + "a1" * 20, "0x" + "b2" * 20], "fromBlock": "0x0", "toBlock": "0x10"},
+                  {"address": "0x" + "a1" * 20, "fromBlock": "0x0", "toBlock": hex(2_000)},
+                  {"address": "0x" + "a1" * 20, "fromBlock": "0x0", "toBlock": "latest"}):
+            with self.assertRaises(rpc.TooLarge):
+                r.call("eth_getLogs", [f])
+        self.assertEqual(len(self.sent), n)
+        self.assertEqual(r.call("eth_getLogs", [{"address": "0x" + "a1" * 20, "fromBlock": "0x0", "toBlock": hex(1_999)}]), [])
 
 
 class NoKeysCommitted(unittest.TestCase):

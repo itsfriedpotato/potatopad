@@ -48,6 +48,10 @@ cd contracts-portal9 && forge test --match-path test/deploy/fork/ArgusV6DeployCo
   a 5xx / network error moves to the next official endpoint. **Measured 2026-10-25 (runs A11, A12):** the official
   host serves 10,000-block `eth_getLogs` ranges and rate-limits bursts (a 429 about every second request at the
   client's 0.15 s interval), so a run proceeds at roughly one request per second.
+- **Limits per endpoint (run A21, T3; Andrew's round 7).** The three options set a non-official endpoint's limits (the
+  paid node, a loopback fork). The official host keeps its own whatever is asked: at least 1 s between its requests,
+  `eth_getLogs` of at most 2,000 blocks and one address, and the backoff, including when a 5xx moves the rest of a
+  sweep to it from the paid node (each endpoint has its own clock; a piece that moves is split again by its caps).
 - **The official host's limits, built in (run A18 item 8; run A16b needed its own client).** Under load the official
   host refuses bursts (`-32603 internal error`, 429) and wide log queries. `rpc.py` therefore reads a remote endpoint
   **serially by default**: one request a second (`--max-rps 1`), every `eth_getLogs` SENT at most 2,000 blocks
