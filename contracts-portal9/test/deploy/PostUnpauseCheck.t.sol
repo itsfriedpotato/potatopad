@@ -56,6 +56,7 @@ contract PostUnpauseHarness is CheckPortal9 {
 ///         12.11a and an approved AERO_LITE_TWAP price venue from 12.11b, and neither before.
 contract PostUnpauseCheckTest is Test {
     address internal constant F7 = 0x7F83235643181E440433400a027618Cd50879751;
+    // forge-lint: disable-next-line(unsafe-typecast)
     bytes32 internal constant AERO_LITE = bytes32("AERO_LITE_TWAP");
     string internal constant MANIFEST = '{"dexFactory":{"step":"12.11a","factory":"0x7F83235643181E440433400a027618Cd50879751",'
         '"kind":2},"priceVenue":{"step":"12.11b","factory":"0x7F83235643181E440433400a027618Cd50879751",'
@@ -91,6 +92,7 @@ contract PostUnpauseCheckTest is Test {
     function test_T6_the_kinds_and_the_factory_are_bound() public {
         s.setPaused(false);
         s.setDex(F7, VenueKind.V3_FEE); // the wrong kind (1 makes every markPool through it revert)
+        // forge-lint: disable-next-line(unsafe-typecast)
         s.setVenue(F7, bytes32("UNI_V3_TWAP"));
         assertEq(h.check(l, 3, MANIFEST), 2, "both kinds wrong");
         string memory other = '{"dexFactory":{"factory":"0x0000000000000000000000000000000000000077","kind":2},'
