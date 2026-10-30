@@ -252,9 +252,9 @@
   {
    "id": "RF3",
    "file": "tools/deploy-config/verify_batch.py",
-   "find": "        if not 0 < amount <= cap:",
-   "replace": "        if not 0 < amount:",
-   "desc": "RA-T-2: a fund amount without a cap"
+   "find": "        elif not 0 < amount <= cap:",
+   "replace": "        elif not 0 < amount:",
+   "desc": "RA-T-2: a fund amount without a cap (find updated in run A21: the line changed)"
   },
   {
    "id": "RF4",

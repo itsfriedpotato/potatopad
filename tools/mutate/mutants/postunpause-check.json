@@ -1,0 +1,45 @@
+{
+ "contract": "Run A21 (2026-10-30; Andrew's round 7, T6): CheckPortal9's post-unpause stage (script/CheckPortal9.s.sol `_checkPostUnpause`, `_stepOf`). Killed by test/deploy/PostUnpauseCheck.t.sol.",
+ "file": "script/CheckPortal9.s.sol",
+ "tests": [
+  "test/deploy/PostUnpauseCheck.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "PU1",
+   "desc": "T6: the post-unpause stage does not check the unpause",
+   "find": "        _ok(!lc.launchesPaused(), \"launches are unpaused (post-unpause stage: 12.11 executed)\");",
+   "replace": "        _ok(true, \"launches are unpaused (post-unpause stage: 12.11 executed)\");"
+  },
+  {
+   "id": "PU2",
+   "desc": "T6: the manifest's factory is not bound to the generated post-deploy venue",
+   "find": "            v.length == 1 && v[0].factory == f && vm.parseJsonAddress",
+   "replace": "            v.length == 1 && vm.parseJsonAddress"
+  },
+  {
+   "id": "PU3",
+   "desc": "T6: 12.11a's kind is not checked",
+   "find": "                listed && uint256(uint8(k)) == dexKind,",
+   "replace": "                listed,"
+  },
+  {
+   "id": "PU4",
+   "desc": "T6: a listing before 12.11a passes",
+   "find": "            _ok(!listed, \"before 12.11a: the post-deploy factory is not a DEX factory\");",
+   "replace": "            _ok(true, \"before 12.11a: the post-deploy factory is not a DEX factory\");"
+  },
+  {
+   "id": "PU5",
+   "desc": "T6: 12.11b's kind is not checked",
+   "find": "            _ok(approved && vk == venueKind, \"12.11b: priceVenues(the post-deploy factory) = (true, its kind)\");",
+   "replace": "            _ok(approved, \"12.11b: priceVenues(the post-deploy factory) = (true, its kind)\");"
+  },
+  {
+   "id": "PU6",
+   "desc": "T6: --after 12.11a checks 12.11b too",
+   "find": "        if (a == keccak256(\"12.11a\")) return 2;",
+   "replace": "        if (a == keccak256(\"12.11a\")) return 3;"
+  }
+ ]
+}
