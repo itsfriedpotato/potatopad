@@ -269,7 +269,16 @@ class Configs(unittest.TestCase):
         for n in os.listdir(scripts):
             if n != "Portal9ArcConstants.sol":
                 with open(os.path.join(scripts, n)) as f:
-                    self.assertNotIn("postDeployVenues", f.read(), n)  # not on the deploy path
+                    src = f.read()
+                if n == "CheckPortal9.s.sol":  # run A21 (T6): read in the post-unpause stage only, after the deploy
+                    src = "\n".join(ln for ln in src.splitlines() if not ln.lstrip().startswith("//"))  # code only
+                    body = src.split("function _checkPostUnpause(", 1)[1].split("\n    }\n", 1)[0]
+                    self.assertEqual(src.count("postDeployVenues"), body.count("postDeployVenues"), n)
+                    self.assertEqual(src.count("_checkPostUnpause("), 2, n)  # its definition and one call
+                    self.assertIn("if (post == 0) {\n            _ok(ArgusV6LineControl(expected.lineControl).launchesPaused()",
+                                  src, n)  # the deploy stage (post 0) never reaches it
+                    continue
+                self.assertNotIn("postDeployVenues", src, n)  # not on the deploy path
 
     def test_an_unknown_quote_a_missing_pool_or_venue_is_refused(self):
         c = load("portal9-deploy-config.json")
