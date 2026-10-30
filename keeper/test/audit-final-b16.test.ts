@@ -487,3 +487,18 @@ test('B16 item 6: a silently truncated eth_getLogs answer no longer loses a hold
         assert.match(proc, /await rescan\('p8', /);
     } finally { store.close(); }
 });
+
+// ---------------------------------------------------------------- item 7: Arc USDC's "Blocked address" is AR-5
+
+import { ar5Revert } from '../src/modules/p9/ar5.ts';
+import { revertText } from '../src/modules/p9/simulation.ts';
+import { encodeErrorResult } from 'viem';
+
+test('B16 item 7: Arc USDC\'s "Blocked address" revert is decoded as AR-5, from the Error(string) data and from the message alone; other reverts are not', () => {
+    const data = encodeErrorResult({ abi: [parseAbiItem('error Error(string)')], errorName: 'Error', args: ['Blocked address'] });
+    assert.deepEqual(ar5Revert(revertText({ code: 3, message: 'execution reverted: Blocked address', data })), { message: 'Blocked address' });
+    assert.deepEqual(ar5Revert(revertText({ code: 3, message: 'execution reverted: Blocked address' })), { message: 'Blocked address' }, 'the eth_call fallback keeps only the message');
+    assert.deepEqual(ar5Revert('execution reverted: Blocked address'), { message: 'Blocked address' });
+    assert.equal(ar5Revert(revertText({ code: 3, message: 'execution reverted: Address blocked by owner of pool', data: '0x' })), undefined);
+    assert.equal(ar5Revert(revertText({ code: 3, message: 'execution reverted', data: encodeErrorResult({ abi: [parseAbiItem('error Error(string)')], errorName: 'Error', args: ['insufficient balance'] }) })), undefined);
+});

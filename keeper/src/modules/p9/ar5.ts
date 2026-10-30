@@ -31,8 +31,12 @@ export const AR5_HOLD_BLOCKS = 7200n;
 export const AR5_ALERT_PREFIX = 'p9:ar-5:';
 const ERROR_STRING = [parseAbiItem('error Error(string)')];
 const ERROR_SELECTOR = /^0x08c379a0/i;
-/** Circle's FiatToken wording ("Blacklistable: account is blacklisted"); "blocklist" for a token that says so. */
-const BLOCKLIST = /blacklist|blocklist/i;
+/**
+ * Circle's FiatToken wording ("Blacklistable: account is blacklisted"); "blocklist" for a token that says so; and (run
+ * B16 item 7, Andrew round 7) Arc's native USDC, whose ERC-20 interface reverts a transfer from or to a blocked
+ * address with `Error("Blocked address")`.
+ */
+const BLOCKLIST = /blacklist|blocklist|blocked address/i;
 
 /** The blocklist revert inside a Portal 9 call's simulation (`ReceiptLike.revert`), or undefined for any other revert. */
 export function ar5Revert(revert: string | undefined): { message: string } | undefined {
