@@ -3,7 +3,10 @@
 - **Date:** 2026-10-06. **Branch:** ~~`codex/argus-portal9-integration` (PR #143, base `arc-chain`)~~
   `portal9/audit-final-1`, the commit tagged ~~`portal9-audit-2026-10-19`~~ ~~**`portal9-audit-2026-10-21`** (run A8, re-made by run A9 on its tip, 2026-10-21; keeper `379218e2`; `src/` and
   `script/` identical to `portal9-audit-2026-10-19`'s, so every address and bundle below stands)~~ ~~**`portal9-audit-2026-10-26`**~~
-  **`portal9-audit-2026-10-28`** (run A18, 2026-10-28; keeper `1a29cae1`, site `f7618e8d`; its full commit hash is `git rev-parse
+  **`portal9-audit-2026-10-30`** (run A21, 2026-10-30; keeper `0f5ee432`, site `f7618e8d`; on `8cabeeb5`, tag object
+  `456f351b`; `src/` identical to `3fe7f7b7`'s; the predicted file unchanged (sha256 `7b62a9ab…3943`); `script/` (CheckPortal9's
+  post-unpause stage) and the tools changed (§4.24); it supersedes `-10-28`, not moved. Run A18's tag, for the record:)
+  ~~**`portal9-audit-2026-10-28`**~~ (run A18, 2026-10-28; keeper `1a29cae1`, site `f7618e8d`; its full commit hash is `git rev-parse
   portal9-audit-2026-10-28^{}`, also in the tag message and the session log (am-14); `src/` identical to `3fe7f7b7`'s and every deploy
   artefact, the `.anvil` set included, to run A17's `f74f4dea`, so every address and bundle below stands; `script/` (the
   generated `postDeployVenues()`, read by no deploy script) and `tools/deploy-config` changed (the post-deploy venue path,
@@ -1231,7 +1234,7 @@ which the trader returns at 12.12 with the rest (§6.1; a quote that cannot pric
 it unspent). **Before 12.7, give the keeper's operator the new manifest** (since keeper run B12 the keeper's
 `rehearse-p9` expects the manifest's `canaries`; **run A21 found: keeper `0f5ee432`'s `rehearse-p9` refuses a manifest
 whose canary nonces have a gap**, "breaks the plan", so after a drop its rehearsal driver cannot read the manifest until
-a keeper run accepts `rejections`, AF-KGAP: until then, after a drop, stop and tell M before 12.7, as for any count
+a keeper run accepts `rejections`, AF-369: until then, after a drop, stop and tell M before 12.7, as for any count
 the keeper cannot match). Record the drop,
 the reason, the rejection's and the rebuilt claims file's checksums and the new anchor rows in the deploy session log.
 
@@ -1852,7 +1855,53 @@ no quote is admitted) until 12.11; abandoning means "do not continue", not "undo
 | A canary misbehaves after it executed | paused; the canary launch exists | Do not unpause. Canary launches are internal (the Safe is creator); they stay on chain |
 | After 12.11 | open | The pauser or the Safe calls `LineControl.pause()`: stops **new launches only**; existing launches keep trading (§7, I-13). There is no other rollback |
 
-## 9. Dry-run evidence (2026-10-06, local anvil fork; (A17) first below: five quotes and seven canaries rehearsed both ways, run A17, 2026-10-27; (A15) next: the native-USDC path on Circle's Arc Foundry, run A15, 2026-10-26; (g) added below; the V5 line rehearsed 2026-10-12, below; audit round 2's gates rehearsed 2026-10-13; R2-C-2's reserve 204,000 rehearsed 2026-10-13; the final keeper rehearsed 2026-10-14, first below)
+## 9. Dry-run evidence (2026-10-06, local anvil fork; (A21) first below: 12.11a, 12.11b and a drop, run A21, 2026-10-30; (A17): five quotes and seven canaries rehearsed both ways, run A17, 2026-10-27; (A15) next: the native-USDC path on Circle's Arc Foundry, run A15, 2026-10-26; (g) added below; the V5 line rehearsed 2026-10-12, below; audit round 2's gates rehearsed 2026-10-13; R2-C-2's reserve 204,000 rehearsed 2026-10-13; the final keeper rehearsed 2026-10-14, first below)
+
+### (A21) Through 12.11a and 12.11b, with keeper `0f5ee432`, plus a drop rehearsal (2026-10-30 UTC, run A21, session (am-17))
+
+**Three runs at the pin (block 23,926,200), one after the other, never two nodes on the official host at once.** The
+keeper at **`0f5ee432`** (run B16b's tip) from `git archive` into a temporary directory (`npm ci`, Node 24.21.0; the
+keeper repository not touched); each anvil forked from the official host, its URL from `rpc.py`'s `OFFICIAL_ENDPOINTS`
+(keyless, on anvil's own argv as in (A17) / (A18): anvil reads its fork URL from argv only), `--compute-units-per-second
+25`. The tools ran against the loopback node (`_standIns`). `tools/portal9-rehearsal` gained steps `dexfactory` (12.11a),
+`venue` (12.11b), `postcheck` and the `REHEARSAL_DROP` mode (§6.3 step 5). **Aero's `0x7F83` has no code at the pin
+(created at 27,050,844):** `addDexFactory` and `setPriceVenue` do not probe it, so both execute; `verify_batch.py verify`'s
+live pin read of the venue refuses at the pin (code hash of 0 bytes, as expected); **the venue's pins were read at the
+live head instead: `venues.py evidence --factory 0x7F83… --rpc-url arc` at head 28,709,751: `evidence: MATCHES every pin`**
+(factory code hash `0xa1e5…af77`, `poolImplementation()` `0x1642…89f8` and its code hash, the clone, `tickSpacings()`).
+
+| Step | `nonce()` after | 1. Plain anvil 1.7.1 (21:01–21:12 UTC, incl. a cold build) | 2. Arc Foundry `arc-anvil` v0.8.0-2, native USDC (21:13–21:17) | 3. Drop rehearsal, plain (21:18–, EURC dropped) |
+|---|---|---|---|---|
+| stage A / pre-wire / stage B | 0 | 17 tx 38,232,544 / 36 / 0 / 9 tx 5,386,836 | the same | the same |
+| bundle 1 (27 calls) | 1 | 1,937,890 | 1,942,693 | 1,937,890 |
+| bundle 2 / signers | 2 / 3 | 2,879,024 / 238,241 | 2,903,971 / 238,241 | 2,877,709 / 238,241 |
+| `check` | 3 | **230 / 0** | 230 / 0 | 230 / 0 |
+| 12.2 manifest | 3 | 7 canaries, 0 skipped; plan 3–9, fund 10, claims 11, unpause 12, **12.11a 13, 12.11b 14** | the same | the same |
+| 12.3 USDC (nonce 3) | 4 | 11,211,643 | 11,201,096 | 11,211,643 |
+| 12.3 EURC (nonce 4) | 5 | 11,747,750 | 11,747,686 | **dropped:** `--drop USDC` refused first ("its Safe tx nonce 3 has already executed"); `--drop EURC --rpc-url`: no nonce moved, the rejection anchored and `verify` PASSED, the old claims file REFUSED (SUPERSEDED); **the rejection executed at nonce 4: 52,631 gas**; EURC not launched |
+| 12.3 cirBTC, XAUM, ARGUS (5–7) | 6–8 | 11,369,457; 11,215,316; 11,279,014 | 11,357,868; 11,215,316; 11,277,635 | 11,369,630; 11,264,452; 11,276,782 |
+| 12.3 bUSDC-EURC, bUSDC-ARGUS (8–9) | 9–10 | 11,442,337; 11,454,812 | 11,427,525; 11,438,739 | 11,442,251; 11,453,465 |
+| 12.4 fund (nonce 10) | 11 | 278,680 | 265,755 | 278,680 (the signed batch, EURC's share included) |
+| 12.5 | 11 | 8 × 27 transactions | 8 × 12 (forge) + `canary-trade-usdc`: dry run read 3, 24 buys all status 1 | 8 × 24 |
+| 12.6 | 11 | `CONVERGED 7/7` (23,926,615); one `DEVLOCK` (EURC) | 7/7 (23,926,722) | **6/6** (23,926,635); **zero `DEVLOCK` lines (R3)**; plant skipped (no EURC canary) |
+| 12.7 | 11 | keeper `0f5ee432`: 7 expected = 7 discovered (`manifest`), 30 passes, **62 sends, 0 refused** | the same | `CanaryPortal9Crank` (6 tx, 4,968,648): **keeper `0f5ee432`'s `rehearse-p9` refuses the post-drop manifest** ("cirBTC's Safe tx nonce 5 -> 6 breaks the plan from 3"; AF-369) |
+| 12.8 claims (nonce 11) | 12 | 741,957 | 737,359 | **the rebuilt file** (6 escrows): 1,117,163 |
+| 12.11 unpause (nonce 12) | 13 | 60,544 | 60,544 | 60,544 |
+| **12.11a** `addDexFactory(0x7F83…, 2)` (nonce 13) | **14** | **79,036**; `safe-tx-hash --step 12.11a` = **`0x94d557bee896155c8037f948860b1203db23faf9945fa023353cd86f2857694f`, Andrew's vector, reproduced from the rehearsal Safe** (its domain and its own `getTransactionHash`); `dexFactories` = (true, 2) | the same hash; 79,036 | the same hash; 79,036 |
+| **12.11b** `setPriceVenue(0x7F83…, AERO_LITE_TWAP, true)` (nonce 14) | **15** | **104,623**; `safe-tx-hash --step 12.11b` `0x2c657100e46ff65c3d4e736eb10b6679f9e92583083eb9707ef128a6db433599` = the anchor row; `priceVenues` = (true, AERO_LITE_TWAP) | the same | the same |
+| post-unpause | 15 | `CheckPortal9` post-unpause after 12.11b **233 / 0**; the scan `--stage final`: 3 differences (pause, `dexFactories`, `priceVenues`: why T6); **`--stage post-unpause --after 12.11b` CLEAN** (the planted locks listed as third-party) | the same | the same |
+| R4 | — | `pricePools(address)((address,bool,bytes32,address,bytes32,bool,uint8,uint32,uint128)[],uint16)` on EURC: `(reader 0xAd3E…8c6f, false, UNI_V3_TWAP, 0x6fd5…bFc1, 0, false, 6, 960, 517077775894)`, band 0 | — | — |
+
+**Generated files against the committed `.anvil` set (A17's, read by A18):** bundles 1–2, the claims batch and the predicted
+file **byte-identical** in both runs, and the venue batch (new) identical between them; the manifest equal to the
+committed one (its run-A21 entries `dexFactory`, `priceVenue`, `rejections`, `superseded` included) **except `fund.sha256`**, which follows
+the fund file; the canary and fund batches differ in their time- and price-dependent words only (the deadline, and
+with the fork's wall-clock TWAP `maxSeedQuote` and its approvals, EURC's opening buy and `minTokensOut`, the baskets' mint
+and terms words, the fund amounts; every target and selector equal). Nothing generated is committed: the `.anvil` set
+was restored after each run, the keeper `.sqlite`, the Safe state, the venue batch and the drop's files moved out of the
+repository; the log's three sections are committed. **Found on the way:** the rehearsal script's dev-lock grep stopped the
+first drop run after the canaries (zero matches under `pipefail`, R3's case): fixed, and the run resumed from 12.4 on the
+same chain.
 
 ### (A18) The deploy unchanged: rehearsed again at the pin, plain and on Circle's Arc Foundry, nothing regenerated (2026-10-28 UTC, run A18, session (am-14))
 
