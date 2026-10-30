@@ -147,7 +147,7 @@ test('standard V3 harmonic liquidity uses registered window; unknown reader refu
 test('price liquidity and verified deeper-pool alarms preserve exact source identity', async () => {
     const f = fixture();
     const pool: PricePool = { reader: a(60), currentPriceOnly: false, kind: H, pool: a(61), poolId: H, quoteIsToken0: true, usdDecimals: 6, twapWindow: 10, minLiquidity: 10n };
-    f.reader.call = async <T>() => [[pool], 0] as T;
+    f.reader.call = async <T>(...[, , name]: Parameters<P9Reader['call']>) => (name === 'priceUsd' ? [10n ** 18n, 1n, true] : [[pool], 0]) as T; // run B16 item 4: the registry prices
     f.policy.liquidity.alternatives = async () => [candidate('alternative', 6n * 10n ** 18n)];
     await f.monitor.prices(launch.quote, 10n, 1);
     // Run B11 item 1: below the floor the warning (p9:price-liquidity-warn) holds beside the floor alert and the deeper pool.
@@ -169,7 +169,7 @@ test('incomplete buy history cannot certify CTO inactivity; current canonical ac
 test('price pass: the candidate part is atomic on partial failure (the floor part commits first, run B16 item 1) and resolves a removed alternative after complete census', async () => {
     const f = fixture();
     const pool: PricePool = { reader: a(60), currentPriceOnly: false, kind: H, pool: a(61), poolId: H, quoteIsToken0: true, usdDecimals: 6, twapWindow: 10, minLiquidity: 10n };
-    f.reader.call = async <T>() => [[pool], 0] as T;
+    f.reader.call = async <T>(...[, , name]: Parameters<P9Reader['call']>) => (name === 'priceUsd' ? [10n ** 18n, 1n, true] : [[pool], 0]) as T; // run B16 item 4: the registry prices
     f.policy.liquidity.alternatives = async () => [candidate('alternative', 6n * 10n ** 18n)];
     await f.monitor.prices(launch.quote, 10n, 1);
     f.policy.liquidity.measure = async () => 100n;

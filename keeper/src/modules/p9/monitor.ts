@@ -191,6 +191,8 @@ export const TWAP_GUARD_VENUE_ALERT = 'p9:twap-guard-venue';
 export const DEEPER_POOL_UNAPPROVED_ALERT = 'p9:deeper-pool-unapproved';
 /** Run B16 item 1: an approved venue's pool skipped by a route check (it could not be verified or valued), warn. */
 export const ROUTE_CANDIDATE_SKIPPED_ALERT = 'p9:route-candidate-skipped';
+/** Run B16 item 4: the registry cannot price a quote (`priceUsd` not ok), critical. */
+export const QUOTE_UNPRICED_ALERT = 'p9:quote-unpriced';
 /** Run B15 item 2: why a drained primary pool is critical, in its payload (`bondRefresh`). */
 export const BOND_PRIMARY_REASON = 'fails while this pool is below its floor: QuoteRegistry._refreshBond reads pricePools[0] only, so refreshBondPrice returns (0,false), the shared bond price ages, the hook\'s bond check cannot refresh or latch, and every basket bond using this quote fails with it (_basketBond stops at the first constituent that fails)';
 const newerClaim = (x: IdentityEvidence, y: IdentityEvidence) => BigInt(x.block) > BigInt(y.block) || BigInt(x.block) === BigInt(y.block) && BigInt(x.index) > BigInt(y.index);
@@ -827,16 +829,28 @@ export class P9Monitor {
                 payload: { measured: measured.toString(), minimum: pool.minLiquidity.toString(), warnRatio, warnBelow: (pool.minLiquidity * warnPpm / 1_000_000n).toString(),
                     note: 'this route pool\'s liquidity is nearing the floor the registry refuses to price below: open the runbook\'s "add or replace a price pool" procedure (the Safe decides; the keeper never sends for it)' } });
         }
-        // Run B16 item 1: the floor and primary alerts are committed here, before anything that lists or values the
-        // candidates, so a failing candidate (or any later read) can never suppress them; the full commit below writes
-        // the rest of the route check's keys and resolves the ones that left it.
-        const early = conditions.length;
-        this.store.tx(() => { for (const c of conditions) this.condition(c.key, c.active, 0, now, c.payload, c.severity ?? 'warn'); });
         // Run B11 item 3: the route's primary price (the registry TWAP launches price from; the primary pool's spot when
         // the registry cannot price, so a drained route is still measured), decimals, the agreement band, the USD set.
         const quoteDecimals = Number(await p.reader.call<number>('QuoteRegistry', reg, 'decimals', [q], block));
         const [twap, , ok] = await p.reader.call<readonly [bigint, bigint, boolean]>('QuoteRegistry', reg, 'priceUsd', [q], block);
-        const quoteUsd = ok && twap > 0n ? twap : await this.policy.liquidity.spot(pools[0]!, quoteDecimals, block);
+        // Run B16 item 4 (Andrew round 7): the registry cannot price the quote (priceUsd not ok: every route pool under its
+        // floor, or two TWAPs outside the quote's band, or a stale or failed read): every launch on the quote stops pricing.
+        // Critical whatever the cause; the primary pool's spot (the route check's fallback) is context only, never a
+        // reason to stay quiet.
+        const priced = ok && twap > 0n;
+        let spot: bigint | null = null, spotError: string | null = null;
+        if (!priced) try { spot = await this.policy.liquidity.spot(pools[0]!, quoteDecimals, block); } catch (error) { spotError = alertText(error); }
+        conditions.push({ key: `${QUOTE_UNPRICED_ALERT}:${q}`, active: !priced, severity: 'critical',
+            payload: { quote: q, ok, priceUsd: twap.toString(), routePools: pools.length, maxDeviationBps: Number(maxDeviationBps), otherPoolsAboveFloor: aboveFloor,
+                spotUsd: spot?.toString() ?? null, ...(spotError ? { spotError } : {}),
+                note: 'the registry refuses to price this quote (priceUsd ok=false): every launch on it stops pricing (cranks, bonds, the hook\'s checks that read the price). The cause is in the route: pools under their floor (p9:price-liquidity), or the route\'s TWAPs disagreeing beyond maxDeviationBps. spotUsd is the primary pool\'s spot, for context only. Open the runbook\'s "add or replace a price pool" procedure now (the Safe decides; the keeper never sends for it)' } });
+        // Run B16 item 1: the floor, primary and pricing alerts are committed here, before anything that lists or values
+        // the candidates, so a failing candidate (or any later read) can never suppress them; the full commit below
+        // writes the rest of the route check's keys and resolves the ones that left it.
+        const early = conditions.length;
+        this.store.tx(() => { for (const c of conditions) this.condition(c.key, c.active, 0, now, c.payload, c.severity ?? 'warn'); });
+        if (!priced && spot === null) throw Error(`the registry cannot price the quote and its primary pool has no spot price: ${spotError}`);
+        const quoteUsd = priced ? twap : spot!;
         const band = Number(maxDeviationBps) > 0 ? Number(maxDeviationBps) : this.policy.twapGuard?.band?.warnBps ?? ROUTE_AGREEMENT_FLOOR_BPS;
         const ctx: RouteContext = { usd: this.usdQuotes(), quoteUsd, quoteDecimals, agreementBps: BigInt(band), twapWindow: pools.find(x => !x.currentPriceOnly && x.twapWindow > 0)?.twapWindow ?? 0 };
         const dollars = new Map<string, bigint>();

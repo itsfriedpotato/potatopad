@@ -308,3 +308,30 @@ test('B16 item 3: every compose service whose process delivers alerts (it reads 
     const api = compose.services['keeper-api']!.volumes;
     assert.ok(!api.some(v => /secrets\/(crank|holder)|secrets:/.test(v)), 'the api sees no keystore');
 });
+
+// ---------------------------------------------------------------- item 4: a quote the registry cannot price is critical
+
+test('B16 item 4: a quote the registry cannot price (priceUsd ok=false; here two TWAPs outside the band, every pool above its floor) raises the critical p9:quote-unpriced with the primary\'s spot as context only; it resolves when the registry prices again', async () => {
+    const f = rig();
+    const P1 = a(0x621), P2 = a(0x622);
+    f.routes[CIRBTC] = [f.routePool(CIRBTC, P1, 500), f.routePool(CIRBTC, P2, 100)];
+    f.admit(CIRBTC);
+    const m = createP9MonitorRuntime(f.module, CONFIG).monitor;
+    f.setPriceUsd([0n, 0n, false]);
+    await m.prices(CIRBTC, 100n, 1000);
+    const key = `p9:quote-unpriced:${CIRBTC}`;
+    assert.deepEqual([f.alert(key)?.state, f.alert(key)?.severity], ['firing', 'critical']);
+    const p = f.payload(key);
+    assert.deepEqual([p.ok, p.otherPoolsAboveFloor, p.spotUsd, p.routePools], [false, 2, E18.toString(), 2], 'the spot fallback is context, not a reason for silence');
+    assert.equal(f.store.db.get<{ n: number }>("SELECT count(*) n FROM alerts WHERE key LIKE 'p9:price-liquidity:%' AND state='firing'")!.n, 0, 'no floor alert: the pools are deep');
+    f.setPriceUsd([E18, 1n, true]);
+    await m.prices(CIRBTC, 700n, 2000);
+    assert.equal(f.alert(key)?.state, 'resolved');
+    // A primary with no spot (an empty pool) cannot hide it either: the critical is committed before the fallback fails.
+    f.setPriceUsd([0n, 0n, false]);
+    const external = f.planner.external.bind(f.planner);
+    f.planner.external = (async (...args: Parameters<P9Planner['external']>) => args[2] === 'slot0' ? [0n, 0] : external(...args)) as P9Planner['external'];
+    await assert.rejects(m.prices(CIRBTC, 1300n, 3000), /no spot price/);
+    assert.deepEqual([f.alert(key)?.state, f.payload(key).spotError], ['firing', 'Error: twapGuard: zero spot price']);
+    f.store.close();
+});
