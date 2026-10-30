@@ -166,7 +166,7 @@ test('incomplete buy history cannot certify CTO inactivity; current canonical ac
     assert.equal(f.store.db.get<{state:string}>('SELECT state FROM alerts WHERE key=?', `p9:cto-inactive:${launch.token}`)!.state, 'resolved');
     f.store.close();
 });
-test('price pass is atomic on partial failure and resolves a removed alternative after complete census', async () => {
+test('price pass: the candidate part is atomic on partial failure (the floor part commits first, run B16 item 1) and resolves a removed alternative after complete census', async () => {
     const f = fixture();
     const pool: PricePool = { reader: a(60), currentPriceOnly: false, kind: H, pool: a(61), poolId: H, quoteIsToken0: true, usdDecimals: 6, twapWindow: 10, minLiquidity: 10n };
     f.reader.call = async <T>() => [[pool], 0] as T;
@@ -175,7 +175,10 @@ test('price pass is atomic on partial failure and resolves a removed alternative
     f.policy.liquidity.measure = async () => 100n;
     f.policy.liquidity.alternatives = async () => { throw Error('partial response'); };
     await assert.rejects(f.monitor.prices(launch.quote, 11n, 2), /partial/);
-    assert.equal(f.store.db.get<{n:number}>("SELECT count(*) n FROM alerts WHERE state='firing'")!.n, 3); // B11 item 1: the warning too
+    // Run B16 item 1: the floor and its warning are committed before the candidates are listed (they resolve: the pool is
+    // back above its floor); the candidate part stays as it was (the deeper pool still firing) until a complete check.
+    assert.equal(f.store.db.get<{n:number}>("SELECT count(*) n FROM alerts WHERE state='firing'")!.n, 1);
+    assert.ok(f.store.db.get<{key:string}>("SELECT key FROM alerts WHERE state='firing'")!.key.startsWith('p9:deeper-pool:'));
     f.policy.liquidity.alternatives = async () => [];
     await f.monitor.prices(launch.quote, 12n, 3);
     assert.equal(f.store.db.get<{n:number}>("SELECT count(*) n FROM alerts WHERE state='firing'")!.n, 0);
@@ -206,7 +209,9 @@ test('runtime strict parsing and automatic approved factory candidate verificati
     assert.deepEqual([candidates[0]!.id,candidates[0]!.kind,candidates[0]!.venue,candidates[0]!.reader,candidates[0]!.tier,candidates[0]!.usdToken,candidates[0]!.measure,candidates[0]!.priceSource,candidates[0]!.deviationBps],[a(62),'v3',a(80),a(60),3000,USDC,'tvl','twap',0n]);
     approved=false; assert.deepEqual(await runtime.monitor.policy.liquidity.alternatives(a(5),[pool],ctx,10n),[]);
     approved=true; factory=a(81);
-    await assert.rejects(runtime.monitor.policy.liquidity.alternatives(a(5),[pool],ctx,10n),/pair\/factory mismatch/,'the pool must name the factory it was enumerated from');
+    // Run B16 item 1: the pool must name the factory it was enumerated from; one that does not is skipped and named, never a candidate (it no longer aborts the check).
+    assert.deepEqual(await runtime.monitor.policy.liquidity.alternatives(a(5),[pool],ctx,10n),[],'the pool must name the factory it was enumerated from');
+    assert.deepEqual((await runtime.monitor.policy.liquidity.routeCandidates!(a(5),[pool],ctx,10n)).failed?.map(x=>[x.id,x.error]),[[a(62),'alternative pool pair/factory mismatch']]);
     assert.throws(()=>createP9MonitorRuntime(f.module,{...config,identityPollMs:60000}),/polling/);
     assert.throws(()=>createP9MonitorRuntime(f.module,{...config,unknown:true}),/unknown/);
     assert.throws(()=>createP9MonitorRuntime(f.module,{...config,priceFactories:[{factory:a(80),kind:'algebra',tiers:[1]}]}),/unsupported/);

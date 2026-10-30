@@ -109,6 +109,7 @@ export class StandardLiquidityMonitor implements LiquidityMonitor {
      * no reader. The approval is read on every route check (the venue cache lives for one call), so a venue the Safe
      * approves after deploy (runbook §6.7) yields candidates at the next route check with no restart. An unapproved
      * pool that fails verification is skipped and named, never a failed route check: it is informational only.
+     * Run B16 item 1: so is an approved one (`failed`, alerted by the monitor as `p9:route-candidate-skipped`).
      */
     async routeCandidates(quote: Address, registered: readonly PricePool[], ctx: RouteContext, block: bigint): Promise<RouteCandidateSet> {
         const q = quote.toLowerCase() as Address, usdSet = new Set(ctx.usd.map(u => u.toLowerCase()));
@@ -118,13 +119,20 @@ export class StandardLiquidityMonitor implements LiquidityMonitor {
             if (!decimals.has(token)) decimals.set(token, this.planner.reader.call<number>('QuoteRegistry', this.planner.addresses.quoteRegistry, 'decimals', [token], block).then(Number));
             return decimals.get(token)!;
         };
-        const out: RouteCandidateSet = { approved: [], unapproved: [], skipped: [] };
+        const out: RouteCandidateSet = { approved: [], unapproved: [], skipped: [], failed: [] };
         for (const c of await this.candidates(q, ctx.usd, block)) {
             const venueAddress = c.kind === 'v4' ? c.manager : c.factory;
             const bound = await this.venue(venueAddress, c.kind, block, venues);
             if (bound) {
-                const found = await this.verify(c, q, usdSet, known, ctx, block, usdDecimals);
-                if (found) out.approved.push({ ...found, reader: bound.reader });
+                // Run B16 item 1: a candidate that fails (an empty v3 pool on an unused fee tier answers slot0 zero: "zero
+                // spot price") is skipped and named; it never aborts the route check, so the floor alerts still fire.
+                try {
+                    const found = await this.verify(c, q, usdSet, known, ctx, block, usdDecimals);
+                    if (found) out.approved.push({ ...found, reader: bound.reader });
+                } catch (error) {
+                    out.failed!.push({ id: (c.kind === 'v4' ? c.poolId : c.pool).toLowerCase(), venue: venueAddress.toLowerCase() as Address, kind: c.kind,
+                        tier: c.kind === 'v4' ? c.fee : c.tier, error: (error instanceof Error ? error.message : String(error)).slice(0, 200) });
+                }
                 continue;
             }
             try {

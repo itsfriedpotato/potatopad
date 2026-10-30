@@ -166,7 +166,7 @@ test('B15 item 1 and 3(b): before the Safe approves 0x7F83 its pools are never r
     f.store.close();
 });
 
-test('B15 item 1: an unapproved pool that fails verification is skipped and named, never a failed route check (it is informational only); an approved one still fails the check as before', async () => {
+test('B15 item 1: an unapproved pool that fails verification is skipped and named, never a failed route check (it is informational only); an approved one, since run B16 item 1, is skipped and named as well', async () => {
     const f = rig();
     const XAUM_V3 = a(0x501), LIAR = a(0x505);
     f.route(XAUM, XAUM_V3);
@@ -178,7 +178,9 @@ test('B15 item 1: an unapproved pool that fails verification is skipped and name
     assert.equal(f.alert(`${DEEPER_POOL_UNAPPROVED_ALERT}:${XAUM}:${LIAR}`), undefined);
     f.venues[AERO_CL] = [true, K_AERO];
     f.readers[K_AERO] = V3_READER;
-    await assert.rejects(m.prices(XAUM, 700n, 2000), /alternative pool pair\/factory mismatch/);
+    // Run B16 item 1: an approved one is skipped and named too (p9:route-candidate-skipped, warn); it no longer fails the check.
+    await m.prices(XAUM, 700n, 2000);
+    assert.deepEqual([f.alert(`p9:route-candidate-skipped:${XAUM}:${LIAR}`)?.severity, f.payload(`p9:route-candidate-skipped:${XAUM}:${LIAR}`).reason], ['warn', 'alternative pool pair/factory mismatch']);
     f.store.close();
 });
 

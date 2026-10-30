@@ -156,5 +156,13 @@ export interface RouteCandidate {
  * feeds the informational `p9:deeper-pool-unapproved`.
  */
 export interface UnapprovedCandidate extends Omit<RouteCandidate, 'reader'> { reader: null }
-/** One route check's candidates: on approved venues, on configured but unapproved ones, and the unapproved pools that failed verification (skipped, named). */
-export interface RouteCandidateSet { approved: RouteCandidate[]; unapproved: UnapprovedCandidate[]; skipped: { id: string; venue: Address; error: string }[] }
+/**
+ * Run B16 item 1: an approved venue's pool that could not be verified or valued (an empty Uniswap v3 pool on an unused
+ * fee tier: `slot0` is zero and its oracle unwritten), skipped and named; it never aborts the route check.
+ */
+export interface FailedCandidate { id: string; venue: Address; kind: 'v3' | 'cl' | 'v4'; tier: number; error: string }
+/**
+ * One route check's candidates: on approved venues, on configured but unapproved ones, the unapproved pools that failed
+ * verification (skipped, named) and (run B16 item 1, optional for older adapters) the approved ones that failed.
+ */
+export interface RouteCandidateSet { approved: RouteCandidate[]; unapproved: UnapprovedCandidate[]; skipped: { id: string; venue: Address; error: string }[]; failed?: FailedCandidate[] }

@@ -209,7 +209,10 @@ test('B11 item 2: a hooked v4 pool is never a candidate; a hookless QUOTE/USDC p
         [[v4PoolId(hookless), 'v4', MANAGER, V4_READER, 500, true, 'depth', 'spot', 0n, depthUsd(1n << 96n, 10n ** 12n, true, 6, 6, E18)]], 'only the hookless QUOTE/USDC pool (the other quote\'s pool is not this quote\'s)');
     // A record whose id does not hash from its key is refused (it could name another pool).
     f.store.db.run("UPDATE p9_monitor_evidence SET value=json_set(value,'$.fee',501) WHERE grp=? AND key=?", V4_POOLS, v4PoolId(hookless));
-    await assert.rejects(runtime.monitor.policy.liquidity.alternatives(QUOTE, [registered], CTX, 20n), /pool id does not match its key/);
+    // Run B16 item 1: skipped and named (never a candidate), no longer an aborted route check.
+    assert.deepEqual(await runtime.monitor.policy.liquidity.alternatives(QUOTE, [registered], CTX, 20n), []);
+    assert.deepEqual((await runtime.monitor.policy.liquidity.routeCandidates!(QUOTE, [registered], CTX, 20n)).failed?.map(x => [x.id, x.kind, x.tier, x.error]),
+        [[v4PoolId(hookless), 'v4', 501, 'v4 candidate pool id does not match its key']]);
     // The manager must be an approved venue bound to a v4 reader of that manager.
     const wrong = createP9MonitorRuntime(f.module, { ...ROUTE_CONFIG, readers: { ...ROUTE_CONFIG.readers, [V4_READER]: { mode: 'v4', manager: a(91) } } });
     f.store.db.run("UPDATE p9_monitor_evidence SET value=json_set(value,'$.fee',500) WHERE grp=? AND key=?", V4_POOLS, v4PoolId(hookless));
