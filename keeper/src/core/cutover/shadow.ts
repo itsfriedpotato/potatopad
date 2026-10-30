@@ -103,6 +103,25 @@ export async function blockAtOrAfter(chain: ChainReader, sec: number, lo: number
 }
 
 export interface WalletAccount { address: string; startNonce: number; endNonce: number; found: number }
+
+/**
+ * Run B16 item 5(d) (Andrew round 7): what each old wallet sent in the window, split for the stop proof. The old
+ * keeper's Portal 8 dividend pushes keep running after its cranks stop (runbook §0 item 5, §B step 1), so a wallet
+ * that sends both moves its nonce after STOP whatever happens: "startNonce = endNonce" cannot prove the cranks
+ * stopped. `crankSends` (every transaction that is not purely Portal 8 `claimDividendsFor`: cranks, treasury and
+ * creator claims, anything unclassified, reverted calls included) must be 0; `p8DividendSends` is allowed.
+ * `sharesCrankAndDividends` is true when the wallet sent both kinds in the window (then only `crankSends` proves
+ * anything).
+ */
+export interface WalletStopProof { address: string; sends: number; crankSends: number; p8DividendSends: number; sharesCrankAndDividends: boolean; stopped: boolean }
+export function walletStopProof(accounts: readonly WalletAccount[], txs: readonly ClassifiedTx[]): WalletStopProof[] {
+  return accounts.map((acct) => {
+    const mine = txs.filter((t) => t.from === acct.address);
+    const dividend = (t: ClassifiedTx) => t.duties.length > 0 && t.unclassified.length === 0 && t.duties.every((d) => d.module === "p8" && d.kind === "claimDividendsFor");
+    const p8DividendSends = mine.filter(dividend).length, crankSends = acct.endNonce - acct.startNonce - p8DividendSends;
+    return { address: acct.address, sends: acct.endNonce - acct.startNonce, crankSends, p8DividendSends, sharesCrankAndDividends: crankSends > 0 && p8DividendSends > 0, stopped: crankSends === 0 };
+  });
+}
 export interface OldTx extends ChainTx { block: number; timestamp: number }
 
 /**

@@ -10,7 +10,7 @@ import { RpcPool } from "../src/core/rpc/pool.ts";
 import { createLogger, scrub } from "../src/core/log/index.ts";
 import { ARC_MAINNET_CHAIN_ID } from "../src/core/config/index.ts";
 
-import { IncompleteError, blockAtOrAfter, classifyTx, compare, oldKeeperGas, poolChain, uptimeGaps, walletTransactions } from "../src/core/cutover/shadow.ts";
+import { IncompleteError, blockAtOrAfter, classifyTx, compare, oldKeeperGas, poolChain, uptimeGaps, walletStopProof, walletTransactions } from "../src/core/cutover/shadow.ts";
 import type { ChainBlock, ChainReader, GasStat } from "../src/core/cutover/shadow.ts";
 import { acceptance, historySince, inFlight, loadEpisodes, loadRegistry, loadUptime, openReadOnly, registryCoverage } from "../src/core/cutover/store.ts";
 import { p8CutoverReadiness } from "../src/modules/p8/operations.ts";
@@ -189,6 +189,8 @@ export async function shadow(argv: string[], env: NodeJS.ProcessEnv, deps?: Shad
       historySince: since === null ? null : new Date(since).toISOString(), crankGaps: gaps.map((g) => ({ from: new Date(g.from).toISOString(), to: new Date(g.to).toISOString(), seconds: Math.round((g.to - g.from) / 1000) })),
       crankIntervals: Math.max(0, restarts + 1),
       registry: coverage, wallets: txs.accounts,
+      // Run B16 item 5(d): the stop proof per wallet (no crank transaction since STOP; Portal 8 dividend pushes allowed).
+      stopProof: walletStopProof(txs.accounts, classified),
       summary: { oldTxs: classified.length, oldDuties: classified.reduce((n, t) => n + t.duties.length, 0), matched: result.matched.length, missed: result.missed.length, withheld: result.withheld.length,
         extra: result.extra.length, extraOverUsd1: result.extra.filter((e) => e.max_value_usd >= 1).length, unclassified: result.unclassified.length,
         notCompared: result.notCompared.length, noop: result.noop.length, reverted: result.reverted.length, uncovered: result.uncovered.length, gkEpisodes: episodes.length },

@@ -335,3 +335,118 @@ test('B16 item 4: a quote the registry cannot price (priceUsd ok=false; here two
     assert.deepEqual([f.alert(key)?.state, f.payload(key).spotError], ['firing', 'Error: twapGuard: zero spot price']);
     f.store.close();
 });
+
+// ---------------------------------------------------------------- item 5: the Portal 8 cutover
+
+import { P8_PASS_KEY, p8CutoverReadiness, p8SendStall, recordP8Pass } from '../src/modules/p8/operations.ts';
+import { P8Runtime } from '../src/modules/p8/runtime.ts';
+import type { Launch as P8Launch } from '../src/modules/p8/store.ts';
+import { P8_HOLDER_LAG_MIN_BLOCKS, p8HolderLagBlocks } from '../src/modules/p8/reader.ts';
+
+test('B16 item 5(a): a P8 tick whose every send was refused (or dropped, or whose submit threw) is a stall, not a planned launch, so the cutover preflight cannot say "stoppable" after every send was refused', () => {
+    assert.equal(p8SendStall(2, [{ status: 'refused', reason: 'send-off' }, { status: 'refused', reason: 'busy' }], false), 'refused');
+    assert.equal(p8SendStall(1, [{ status: 'dropped' }], false), 'refused');
+    assert.equal(p8SendStall(1, [], true), 'refused', 'a submit that threw');
+    assert.equal(p8SendStall(1, [{ status: 'refused', reason: 'underfunded' }], false), 'underfunded');
+    assert.equal(p8SendStall(2, [{ status: 'refused', reason: 'busy' }, { status: 'submitted' }], false), undefined, 'one send went out');
+    assert.equal(p8SendStall(0, [], false), undefined, 'nothing to send is a planned launch');
+    const store = Store.open(':memory:');
+    try {
+        const known = [a(0x901), a(0x902)], t0 = 1_000_000;
+        recordP8Pass(store, { live: true, known, planned: false }, t0);
+        // Every launch "planned" while every send was refused: the window breaks on each tick and nothing counts.
+        for (const [i, token] of known.entries())
+            recordP8Pass(store, { live: true, known, planned: token, stall: p8SendStall(1, [{ status: 'refused', reason: 'send-off' }], false)! }, t0 + 1000 * (i + 1));
+        const verdict = p8CutoverReadiness(store, t0 + 3000);
+        assert.equal(verdict.oldKeeperStoppable, false);
+        assert.match(verdict.reasons.join(' | '), /every send of the planned launch was refused or dropped at the lane/);
+        assert.equal(store.db.get<{ n: number }>('SELECT count(*) n FROM p8_pass_launches WHERE planned_at IS NOT NULL')!.n, 0);
+        // The crank records the stall the tick's sends produced (not the launch as planned).
+        const crank = readFileSync(join(fileURLToPath(new URL('..', import.meta.url)), 'src', 'processes', 'crank.ts'), 'utf8');
+        assert.match(crank, /const stall = p8SendStall\(plan\.actions\.length, results, threw\);\n\s*recordP8Pass\(store, \{ live: true, known, planned: launch\.token, \.\.\.\(stall \? \{ stall \} : \{\}\), crankWallets \}/);
+        assert.ok(store.db.get('SELECT 1 FROM keeper_runtime WHERE key=?', P8_PASS_KEY));
+    } finally { store.close(); }
+});
+
+test('B16 item 5(b): the Portal 8 holder census reports caught up above 800 launches (900: nine groups, eight requests a tick, the head moving two blocks a tick): caught up is judged on each cursor\'s lag, so proof (1) (behind 0, caughtUp = launches) can pass', async () => {
+    const N = 900, token = (i: number) => a(0x10000 + i);
+    const launches: P8Launch[] = Array.from({ length: N }, (_, i) => ({ token: token(i), creator: a(2), hook: a(0x30000 + i), escrow: a(0x40000 + i), locker: a(5), positionId: String(i), tickStart: 0,
+        tickBond: 200, tokenIsToken0: true, quote: a(6), payout: a(6), quoteDecimals: 6, poolId: toHex(i + 1, { size: 32 }), burn: a(7), liquidity: a(8), lock: a(9) }));
+    const rpc = {
+        async request<T>(method: string, params: unknown[] = []): Promise<T> {
+            if (method === 'eth_getBlockByNumber') { const b = Number(BigInt(params[0] as string)); return { hash: toHex(b + 1, { size: 32 }), timestamp: '0x1' } as T; }
+            throw Error(`unexpected RPC ${method}`);
+        },
+        async getLogs(): Promise<never[]> { return []; },
+    };
+    const store = Store.open(':memory:');
+    try {
+        const runtime = new P8Runtime(store, rpc, { portal: a(0x20), fromBlock: 0, thresholds: {} });
+        for (const l of launches) runtime.db.save(l, 10);
+        let head = 1_000, census = await runtime.reader.censusHolders(launches, head, { span: 10_000 });
+        const seen: { caughtUp: number; atHead: number }[] = [];
+        for (let tick = 0; tick < 40; tick++) {
+            head += 2;
+            census = await runtime.reader.censusHolders(launches, head, { span: 10_000 });
+            seen.push({ caughtUp: census.caughtUp, atHead: census.atHead });
+        }
+        assert.equal(census.lagBlocks, Math.max(P8_HOLDER_LAG_MIN_BLOCKS, p8HolderLagBlocks(N)));
+        assert.ok(seen.every(x => x.atHead < N), 'never every launch AT the head at once (the old rule: caughtUp never reached 900)');
+        assert.ok(seen.slice(2).every(x => x.caughtUp === N), 'every launch within the lag on every tick once the backfill is done');
+        assert.deepEqual([census.behind, census.estimatedTicksLeft], [0, 0]);
+        assert.ok(census.behindBlocks <= census.lagBlocks);
+    } finally { store.close(); }
+});
+
+import { P8_REGISTRY_HEAD_LAG_BLOCKS } from '../src/modules/p8/runtime.ts';
+import { encodeFunctionResult } from 'viem';
+import { ACTIONS, FIELDS } from '../src/modules/p8/abi.ts';
+
+test('B16 item 5(c): holder push mode plans at its own head, a few blocks from the crank\'s registry cursor (it threw on every tick when they differed); the head check is a tolerance (P8_REGISTRY_HEAD_LAG_BLOCKS, either side), completeness stays the launch count at the planning block, and a stale registry still refuses', async () => {
+    const store = Store.open(':memory:');
+    try {
+        const l: P8Launch = { token: a(1), creator: a(2), hook: a(3), escrow: a(4), locker: a(5), positionId: '1', tickStart: 0, tickBond: 200, tokenIsToken0: true, quote: a(6), payout: a(6), quoteDecimals: 6, poolId: H, burn: a(7), liquidity: a(8), lock: a(9) };
+        const rpc = { async request<T>(_m: string, params?: unknown[]): Promise<T> {
+            const d = decodeFunctionData({ abi: ACTIONS, data: (params![0] as { data: Hex }).data });
+            return encodeFunctionResult({ abi: ACTIONS, functionName: d.functionName, result: 1n }) as T;
+        }, async getLogs(): Promise<never[]> { return []; } };
+        const runtime = new P8Runtime(store, rpc, { portal: a(20), fromBlock: 10, thresholds: { [l.quote]: '10' }, failover: { enabled: true, teamDecision: 'offline test decision', floors: { [l.quote]: '1' } } });
+        runtime.db.save(l, 10);
+        runtime.db.commit('launches', 1_000, H);                     // the crank's discovery, at the crank's head
+        runtime.reader.header = async () => ({ hash: H, timestamp: '0xa' });
+        runtime.reader.fields = async () => Object.fromEntries(FIELDS.map(x => [x, 11n])) as never;
+        let count = 1n;
+        runtime.reader.call = async () => count as never;
+        for (const head of [1_000, 1_003, 997, 1_000 + P8_REGISTRY_HEAD_LAG_BLOCKS]) {
+            const plan = await runtime.plan(l, a(99), head, 'CRANK', true, 'holders');
+            assert.ok(Array.isArray(plan.actions), `planned at ${head}`);
+        }
+        await assert.rejects(runtime.plan(l, a(99), 1_000 + P8_REGISTRY_HEAD_LAG_BLOCKS + 1, 'CRANK', true, 'holders'), /registry incomplete .*at most 120 blocks/);
+        count = 2n;                                                    // a launch the registry has not recorded yet
+        await assert.rejects(runtime.plan(l, a(99), 1_003, 'CRANK', true, 'holders'), /registry incomplete \(1 recorded, launchCount 2/);
+    } finally { store.close(); }
+});
+
+import { walletStopProof } from '../src/core/cutover/shadow.ts';
+import type { ClassifiedTx } from '../src/core/cutover/shadow.ts';
+
+test('B16 item 5(d): the stop proof is "no crank transaction since STOP", not "nonce unchanged": a wallet that also pushes Portal 8 dividends keeps moving its nonce and still proves stopped; one crank transaction (or an unclassified one) fails it; the runbook says who pushes in each phase', () => {
+    const W1 = a(0xa1), W2 = a(0xa2);
+    const tx = (from: Address, nonce: number, duties: ClassifiedTx['duties'], unclassified: ClassifiedTx['unclassified'] = []): ClassifiedTx =>
+        ({ hash: toHex(nonce + 1, { size: 32 }), from, nonce, block: 100 + nonce, timestamp: 0, status: 1, gasUsed: '1', via: 'direct', duties, unclassified });
+    const dividend = { module: 'p8' as const, kind: 'claimDividendsFor', token: a(1), to: a(2), proved: true, holder: a(3) };
+    const crank = { module: 'p8' as const, kind: 'buyAndBurn', token: a(1), to: a(2), proved: true };
+    const accounts = [{ address: W1, startNonce: 10, endNonce: 13, found: 3 }, { address: W2, startNonce: 5, endNonce: 7, found: 2 }];
+    const proof = walletStopProof(accounts, [tx(W1, 10, [dividend]), tx(W1, 11, [dividend, dividend]), tx(W1, 12, [dividend]), tx(W2, 5, [dividend]), tx(W2, 6, [], [{ to: a(9), selector: '0x12345678', why: 'unknown' }])]);
+    assert.deepEqual(proof.map(p => [p.address, p.sends, p.crankSends, p.p8DividendSends, p.stopped]), [[W1, 3, 0, 3, true], [W2, 2, 1, 1, false]]);
+    const before = walletStopProof([{ address: W1, startNonce: 0, endNonce: 2, found: 2 }], [tx(W1, 0, [crank]), tx(W1, 1, [dividend])]);
+    assert.deepEqual([before[0]!.sharesCrankAndDividends, before[0]!.stopped], [true, false], 'the 24 h before STOP shows the wallet shares');
+    const root = fileURLToPath(new URL('..', import.meta.url));
+    const runbook = readFileSync(join(root, 'docs', 'CUTOVER_RUNBOOK.md'), 'utf8'), cli = readFileSync(join(root, 'scripts', 'cutover-compare.ts'), 'utf8');
+    assert.match(cli, /stopProof: walletStopProof\(txs\.accounts, classified\)/);
+    assert.match(runbook, /\*\*Who pushes Portal 8 dividends, phase by phase \(run B16\)\.\*\*/);
+    assert.match(runbook, /\| §B step 1 \(`STOP`\) until the census is proved \(`holderFile` `p8: "census"`\) \| GK crank wallets \| \*\*old keeper\*\*/);
+    assert.match(runbook, /The old keeper keeps pushing until the new census is caught up by cursor lag and the new holder push has run\s+cleanly/);
+    assert.match(runbook, /every\s+`stopProof\[\]\.stopped` must be `true`/);
+    assert.match(runbook, /~~Every `wallets\[\]\.startNonce` must equal its `endNonce` \(no transaction since `STOP`\)\.~~/);
+});

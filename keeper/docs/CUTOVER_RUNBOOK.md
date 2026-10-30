@@ -91,6 +91,26 @@ what the GK still has in flight (rollback, §D).
      with `p8: "census"` (or no P8 entry); `p8: true` with `modules.holders: false` still only runs the census, but
      on this host `modules.holders` is true for Portal 9. Stopping the old keeper's dividend pushes before that proof
      leaves Portal 8 holders unpaid.
+     **Run B16 (2026-10-30, Andrew round 7):** proof (1) is judged on cursor lag: `caughtUp` counts the launches whose
+     holder cursor is within `p8Holders.lagBlocks` of the head (one round of the census over every group, at least
+     120 blocks); before run B16 it counted only cursors exactly at the head, which above 800 launches never held for
+     all of them at once, so proof (1) could not pass (`atHead` keeps the old count, for information). Holder push
+     mode (`p8: true`) plans at the holder's own head, within `P8_REGISTRY_HEAD_LAG_BLOCKS` (120) of the crank's
+     registry cursor either side; before run B16 it required the two to be equal and threw on every tick.
+
+     **Who pushes Portal 8 dividends, phase by phase (run B16).** One wallet set pushes them at any time, except the
+     short overlap at the switch:
+
+     | Phase | Portal 8 cranks (`claimTreasury`, `buy*`) | Portal 8 dividend pushes (`claimDividendsFor`) |
+     |---|---|---|
+     | §A shadow (GK at `KEEPER_SEND=0`) | old keeper | old keeper |
+     | §B step 0 (GK's P8 failover crank live, preflight) | old keeper and the GK's crank wallets | old keeper |
+     | §B step 1 (`STOP`) until the census is proved (`holderFile` `p8: "census"`) | GK crank wallets | **old keeper** (its dividend schedule only, C2) |
+     | Proof (1) by cursor lag for a full day and proof (2) passed, then `holderFile` `p8: true` | GK crank wallets | GK holder wallets from their first clean rotation (proof (3)); the old keeper's dividend schedule is stopped right after, a short overlap |
+     | After | GK crank wallets | GK holder wallets |
+
+     The old keeper keeps pushing until the new census is caught up by cursor lag and the new holder push has run
+     cleanly; nothing in the GK stops it, and the GK never pushes Portal 8 dividends before `p8: true`.
    - **H11, Portal 7 conversion.** The GK's P6/P7 duties are `collect()` on the locker, `distribute()` and
      `claim(creator)` on the splitter. If the old keeper converts through another call (for example a keeper
      forwarder), those transactions show as `unclassified` in the shadow, and taking them over is a code change.
@@ -226,7 +246,8 @@ transaction it already broadcast.
    It prints `oldKeeperStoppable: true` only once the crank's P8 job has planned every known Portal 8 launch once in a
    row with the P8 gate open (a full pass; one launch per pass, so about the launch count × the P8 pass interval),
    its record is under 120 s old, and no `module-gated` alert is firing for a P8 nonce. Since run B4 (`6ef4bfaf`)
-   also: a live tick that cannot send resets the row (no idle crank lane, or a P8 send refused as underfunded), the
+   also: a live tick that cannot send resets the row (no idle crank lane, or a P8 send refused as underfunded; run
+   B16: or every send of the planned launch refused or dropped, which before counted the launch as planned), the
    last launch was planned (`lastPlannedAt`) no more than 120 s ago, and no `wallet-low:*`, `wallet-underfunded:*` or
    `module-gated:*` alert is firing for a crank wallet (`crankWalletAlerts`). Since run B5 (`89b85e20`), a tick with
    no idle lane keeps the row (adds nothing, leaves `lastPlannedAt`) when every crank lane is busy settling this
@@ -247,8 +268,17 @@ transaction it already broadcast.
    never pushes Portal 8 dividends while `holderFile` has no P8 entry, has `p8: "census"` (run B14: the census only,
    whatever `send.json` says) or `modules.holders` is false, so the two do not overlap in work (criterion C.2 is
    unaffected).
-2. **Confirm no in-flight transactions from its wallets.** On Potato's machine, for each old wallet, on two
-   independent endpoints:
+2. **Confirm no in-flight transactions from its wallets.** **Run B16 (2026-10-30): whether the old keeper's
+   cranks and its Portal 8 dividend pushes share a wallet is not known here** (its code and wallets are not in this
+   repo; C1 and C2 are Potato's). Its dividend pushes keep running after `STOP` (step 1), so a wallet that sends
+   both keeps moving its nonce: for such a wallet "the nonce did not move" proves nothing and is not the test. The
+   proof is **no crank transaction since `STOP`**: `cutover-compare.ts shadow` (below) prints `stopProof[]` per
+   wallet, `crankSends` (every transaction that is not purely Portal 8 `claimDividendsFor`: cranks, treasury and
+   creator claims, anything unclassified, reverted ones included), `p8DividendSends`, `sharesCrankAndDividends`
+   (the wallet sent both in the window) and `stopped` (`crankSends` is 0). Run the shadow once over the 24 h
+   before `STOP` first: a wallet with `sharesCrankAndDividends: true` there shares; tell M and use the shadow
+   proof below for it, not the nonce checks. A wallet that sends cranks only uses the nonce checks as before.
+   On Potato's machine, for each old wallet that does **not** push dividends, on two independent endpoints:
    ```sh
    cast nonce 0xOLD1 --block latest  --rpc-url "$URL"
    cast nonce 0xOLD1 --block pending --rpc-url "$URL"
@@ -259,7 +289,10 @@ transaction it already broadcast.
    ```sh
    node /app/scripts/cutover-compare.ts shadow --wallets 0xOLD1,0xOLD2 --from "$STOP" --to "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
    ```
-   Every `wallets[].startNonce` must equal its `endNonce` (no transaction since `STOP`).
+   ~~Every `wallets[].startNonce` must equal its `endNonce` (no transaction since `STOP`).~~ **Run B16:** every
+   `stopProof[].stopped` must be `true` (`crankSends` 0: no crank transaction since `STOP`); `p8DividendSends` may
+   be above 0 (the old keeper's dividend schedule, kept until the switch above). For a wallet that pushes no
+   dividends this is the old rule (`startNonce` = `endNonce`).
 3. **Switch the GK's sending on** exactly as HANDOFF step 3.5: **the external dead-man monitor (HANDOFF step 4, H23)
    live and paging on a channel separate from the keeper's bot (AF-238, M 2026-10-26; run B14: required before
    `KEEPER_SEND=1`; nothing in the keeper checks it)**, keystore variables (`KEEPER_KEYSTORES`,

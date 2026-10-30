@@ -1,6 +1,6 @@
 import { checkCrankModules } from "./crank-modules.ts";
 import { P8Runtime } from "../modules/p8/runtime.ts";
-import { p8LanesSettling, p8LiveGate, p8Snapshot, recordP8Pass } from "../modules/p8/operations.ts";
+import { p8LanesSettling, p8LiveGate, p8SendStall, p8Snapshot, recordP8Pass } from "../modules/p8/operations.ts";
 import { serviceHeartbeats } from "../core/supervisor/environment.ts";
 import { reconcileP9 } from "../modules/p9/reconcile.ts";
 import { HeadFollower } from "../core/follower/index.ts";
@@ -286,15 +286,21 @@ try {
                 }
                 const launch = launches[p8Index++ % launches.length]!;
                 const plan = await p8.plan(launch, lane.wallet, block, "CRANK", true, "crank");
-                let underfunded = false;
+                // Run B16 item 5(a): a launch counts as planned only when a send went out or there was nothing to send;
+                // every send refused or dropped (or a submit that threw) is a stall and breaks the pass window.
+                const results: SubmitResult[] = [];
+                let threw = true;
                 try {
                     for (const action of plan.actions) {
                         const result = await lane.submit(action);
+                        results.push(result);
                         if (result.status === "submitted" || result.status === "journaled-unsent") break;
-                        if (result.status === "refused" && result.reason === "underfunded") { defer(lane.wallet); underfunded = true; break; }
+                        if (result.status === "refused" && result.reason === "underfunded") { defer(lane.wallet); break; }
                     }
+                    threw = false;
                 } finally {
-                    recordP8Pass(store, { live: true, known, planned: launch.token, ...(underfunded ? { stall: "underfunded" as const } : {}), crankWallets }, Date.now(), log);
+                    const stall = p8SendStall(plan.actions.length, results, threw);
+                    recordP8Pass(store, { live: true, known, planned: launch.token, ...(stall ? { stall } : {}), crankWallets }, Date.now(), log);
                 }
             },
         } : {}),

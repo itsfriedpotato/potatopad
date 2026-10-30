@@ -21,10 +21,26 @@ export function poolKey(token: Address, quote: Address, hook: Address) {
 export const P8_HOLDER_PAGES_PER_TICK = 8;
 /** Run B13 item 3: tokens per eth_getLogs (the probe ladder's top; the pool splits above an endpoint's measured cap). */
 export const P8_HOLDER_MAX_EMITTERS = 100;
+/** Run B16 item 5(b): the smallest caught-up lag, in blocks (about a minute of Arc blocks). */
+export const P8_HOLDER_LAG_MIN_BLOCKS = 120;
+/**
+ * Run B16 item 5(b): how far behind the head a holder cursor may be and still count as caught up: the blocks one round
+ * of the census over every group takes at the head (⌈groups / budget⌉ ticks at about two Arc blocks a 1 s tick), doubled
+ * for slack, at least P8_HOLDER_LAG_MIN_BLOCKS. 14,000 launches: 140 groups, 18 ticks a round, 72 blocks, so 120.
+ */
+export function p8HolderLagBlocks(launches: number, maxEmitters = P8_HOLDER_MAX_EMITTERS, budget = P8_HOLDER_PAGES_PER_TICK): number {
+    return Math.max(P8_HOLDER_LAG_MIN_BLOCKS, 4 * Math.ceil(Math.ceil(launches / maxEmitters) / budget));
+}
 export interface P8HolderCensus {
     head: number; span: number; maxEmitters: number; budget: number; requests: number; pages: number; launches: number;
-    /** Launches whose holder cursor is at the head after this tick, and the rest. */
+    /**
+     * Run B16 item 5(b): launches whose holder cursor is within `lagBlocks` of the head after this tick (caught up), and
+     * the rest. Before run B16 "caught up" meant AT the head, which above 800 launches (8 requests of 100 tokens a tick)
+     * never held for all of them at once: the head moves while the census goes round the groups.
+     */
     caughtUp: number; behind: number;
+    /** Run B16 item 5(b): the lag that still counts as caught up (`p8HolderLagBlocks`), and the launches exactly at the head. */
+    lagBlocks: number; atHead: number;
     /** The lowest holder cursor (fromBlock − 1 while some launch has none), and how far it is behind the head. */
     minCursor: number | null; behindBlocks: number;
     /** Launches whose pinned cursor header was no longer canonical: rescanned from fromBlock. */
@@ -237,13 +253,16 @@ export class P8Reader {
                 }
             }
         }
-        const caughtUp = this.db.store.db.get<{ n: number }>('SELECT count(*) n FROM p8_cursors WHERE key>=? AND key<? AND block>=?', `${this.config.portal}:holders:`, `${this.config.portal}:holders;`, head)!.n;
+        // Run B16 item 5(b): caught up is judged on the cursor's lag, not on being exactly at the head.
+        const lagBlocks = p8HolderLagBlocks(launches.length, maxEmitters, budget);
+        const count = (from: number) => this.db.store.db.get<{ n: number }>('SELECT count(*) n FROM p8_cursors WHERE key>=? AND key<? AND block>=?', `${this.config.portal}:holders:`, `${this.config.portal}:holders;`, from)!.n;
+        const caughtUp = count(head - lagBlocks), atHead = count(head);
         const scanned = this.db.store.db.get<{ n: number; lowest: number | null }>('SELECT count(*) n,min(block) lowest FROM p8_cursors WHERE key>=? AND key<?', `${this.config.portal}:holders:`, `${this.config.portal}:holders;`)!;
         const minCursor = scanned.n < launches.length ? this.config.fromBlock - 1 : scanned.lowest;
         const behindBlocks = minCursor === null ? head - this.config.fromBlock + 1 : Math.max(0, head - minCursor);
         const groupsLeft = Math.ceil(launches.length / maxEmitters);
-        return { head, span, maxEmitters, budget, requests, pages, launches: launches.length, caughtUp, behind: launches.length - caughtUp, minCursor, behindBlocks, reset,
-            estimatedTicksLeft: Math.ceil(groupsLeft * Math.ceil(behindBlocks / span) / budget) };
+        return { head, span, maxEmitters, budget, requests, pages, launches: launches.length, caughtUp, behind: launches.length - caughtUp, lagBlocks, atHead, minCursor, behindBlocks, reset,
+            estimatedTicksLeft: behindBlocks <= lagBlocks && caughtUp === launches.length ? 0 : Math.ceil(groupsLeft * Math.ceil(behindBlocks / span) / budget) };
     }
     async followHolders(l: Launch, block: number, span = 1000) {
         return this.page('holders:' + l.token, l.token, toEventSelector('Transfer(address,address,uint256)'), block, span, async (logs) => {

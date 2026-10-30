@@ -56,7 +56,21 @@ export function p8Snapshot(runtime: P8Runtime, now = Date.now()): PortalSnapshot
  * live, `p8:launch-unplanned:<token>` (warn) fires; it resolves when the launch is planned or the window breaks.
  */
 export const P8_PASS_KEY = 'p8:cutover-pass';
-export type P8Stall = 'no-idle-lane' | 'underfunded';
+export type P8Stall = 'no-idle-lane' | 'underfunded' | 'refused';
+/** What a P8 stall means, for the record's `windowBrokenBy` and the preflight's reasons. */
+const stallText = (stall: P8Stall) => stall === 'underfunded' ? 'a send was refused as underfunded' : stall === 'refused' ? 'every send of the planned launch was refused or dropped at the lane' : 'no idle crank lane';
+/**
+ * Run B16 item 5(a) (Andrew round 7): the stall of a tick that planned a launch. None when a send went out (submitted
+ * or journaled-unsent) or the plan had nothing to send; `underfunded` when a send was refused as underfunded;
+ * `refused` when every send was refused (send-off, lease lost, busy, a closed module gate, …) or dropped, or the
+ * submit threw. Before run B16 such a tick counted the launch as planned, so the preflight could say "stoppable"
+ * after every send had been refused.
+ */
+export function p8SendStall(actions: number, results: readonly { status: string; reason?: string }[], threw: boolean): P8Stall | undefined {
+    if (results.some(r => r.status === 'refused' && r.reason === 'underfunded')) return 'underfunded';
+    if (results.some(r => r.status === 'submitted' || r.status === 'journaled-unsent')) return undefined;
+    return threw || actions > 0 ? 'refused' : undefined;
+}
 export interface P8PassRecord { at: number; live: boolean; reason: string | null; launches: number; streak: number; liveSince: number | null;
     lastPlannedAt: number | null; stall: P8Stall | null; crankWallets: string[];
     /** Run B8 item 5 (B5 #3): this tick planned nothing because every crank lane was settling our own P8 send. */
@@ -92,7 +106,7 @@ export function recordP8Pass(store: Store, tick: P8Tick, now = Date.now(), log: 
     const planned = tick.planned !== false && !tick.stall ? tick.planned.toLowerCase() : null;
     // Why the live window breaks on this tick, if it does (the set is then cleared).
     const brokenBy = !tick.live ? (tick.reason ?? 'the P8 gate is closed')
-        : tick.stall ? (tick.stall === 'underfunded' ? 'a send was refused as underfunded' : 'no idle crank lane')
+        : tick.stall ? stallText(tick.stall)
         : gatedP8NonceKeys(store).length ? 'a Portal 8 nonce is module-gated'
         : prev === undefined || prev.live !== true ? 'the window starts on this tick'
         : now - prev.at > P8_PASS_STALE_MS ? `the previous record is ${Math.round((now - prev.at) / 1000)} s old (the crank stopped writing it)`
@@ -172,7 +186,7 @@ export function p8CutoverReadiness(store: Store, now = Date.now()): { oldKeeperS
         else if (launches === 0) reasons.push('no Portal 8 launch is known yet: the registry census has not found any');
         else if (missing.length > 0 || p8.streak < launches) reasons.push(`not a full pass yet: ${plannedSet.size} of ${launches} Portal 8 launches planned with the gate open in this live window` +
             (missing.length ? ` (not yet planned: ${missing.slice(0, 3).join(', ')}${missing.length > 3 ? ` and ${missing.length - 3} more` : ''})` : '') +
-            (p8.stall ? ` (the last tick could not send: ${p8.stall === 'underfunded' ? 'a send was refused as underfunded' : 'no idle crank lane'})` : ''));
+            (p8.stall ? ` (the last tick could not send: ${stallText(p8.stall)})` : ''));
         if (p8.live && launches > 0 && (p8.lastPlannedAt == null || now - p8.lastPlannedAt > P8_PASS_STALE_MS))
             // Run B8 item 5 (B5 #3): a P8 send pending past 120 s (rebroadcasting) still blocks, but is named as that.
             reasons.push(p8.lastPlannedAt == null ? 'no Portal 8 launch has been planned yet'

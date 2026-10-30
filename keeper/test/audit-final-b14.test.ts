@@ -476,7 +476,7 @@ test('B14 item 2: the holder P8 tick in census mode runs the census and records 
     try {
         const launch = (i: number) => ({ token: a(0x10000 + i), creator: a(2), hook: a(3), escrow: a(4), locker: a(5), positionId: String(i), tickStart: 0, tickBond: 200, tokenIsToken0: true, quote: USDC, payout: USDC, quoteDecimals: 6, poolId: H, burn: a(7), liquidity: a(8), lock: a(9) } as P8Launch);
         const launches = [launch(0), launch(1)], censusCalls: unknown[] = [], plans: string[] = [], submits: string[] = [];
-        const census = { head: 100, span: 10_000, maxEmitters: 100, budget: 8, requests: 1, pages: 1, launches: 2, caughtUp: 2, behind: 0, minCursor: 100, behindBlocks: 0, reset: [], estimatedTicksLeft: 0 };
+        const census = { head: 100, span: 10_000, maxEmitters: 100, budget: 8, requests: 1, pages: 1, launches: 2, caughtUp: 2, behind: 0, lagBlocks: 120, atHead: 2, minCursor: 100, behindBlocks: 0, reset: [], estimatedTicksLeft: 0 };
         const action = (token: string): Action => ({ module: 'p8', kind: 'claimDividendsFor', to: a(4), data: '0x', targets: [`p8:${token}`], proof: [] });
         const p8 = { db: { launches: () => launches }, reader: { async censusHolders(ls: readonly P8Launch[], head: number, o: unknown) { censusCalls.push([ls.length, head, o]); return census; } },
             async plan(l: P8Launch) { plans.push(l.token); return { actions: [action(l.token)] }; } };
