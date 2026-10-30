@@ -1480,7 +1480,12 @@ deploy session log:
    the call from the temp config and refuses unless the pools pass **the 1–3 pool rule, the primary is a TWAP, at most one
    v4 pool, and never a v4 pool next to two TWAPs** (and the window floor, the band rule, `minLiquidity` > 0, no
    duplicate), then the owners, threshold, nonce and SafeTx hash as for every batch. `setPricePools` clears the quote's
-   shared bond price (R-QR-7): the next crank reads the new primary pool.
+   shared bond price (R-QR-7): the next crank reads the new primary pool. **Run A21 (T4; Andrew's round 7): admitted on chain.** Pass
+   `--rpc-url arc` to `price_pools.py check` and `bundle`: the registry's `admitted(<Q>)` decides (each prints `admitted,
+   from the chain` or `from the config`), so **WETH or GBPA, once admitted by §6.4, gets its pool replaced here** (no
+   `--admit`; the config's `admitAtDeploy` stays false, the deploy-time fact), and an admitted quote is never admitted
+   twice. `verify_batch.py verify` (always on chain) refuses a 6.5 batch for a quote the registry does not admit and a
+   6.4 batch for one it does. Offline, the config's `admitAtDeploy` decides, as before.
 5. **The post-execution check and a keeper pass:** `cast call <QuoteRegistry> "pricePools(address)(...)" <Q>` shows
    exactly the proposed pools and band; `priceUsd(<Q>)` is ok; then one keeper pass showing the new pool measured
    (`p9:price-liquidity:<Q>:<new id>` evaluated, inactive) and the alert of step 1 cleared.

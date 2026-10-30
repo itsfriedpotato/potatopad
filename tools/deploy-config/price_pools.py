@@ -45,9 +45,21 @@ def deploy_tool():
     return m
 
 
-def check(cfg, quote, admit):
+def admitted_state(cfg, predicted, quote, rpc=None):
+    """Run A21 (T4; Andrew's round 7: "After WETH or GBPA is admitted, no tool can replace its pool: price_pools.py:58-59
+    decides 'admitted' from the config"): (admitted, the source that decided). With an RPC, the chain decides
+    (`QuoteRegistry.admitted(quote)` at latest): a quote admitted after the deploy (runbook 6.4) gets a 6.5 replacement,
+    and a quote admitted already is never admitted twice. Offline, the config's `admitAtDeploy` (the deploy-time fact)."""
+    q = (cfg.get("quotes") or {}).get(quote) or {}
+    if rpc is None:
+        return bool(q.get("admitAtDeploy")), "the config (admitAtDeploy; offline: pass --rpc-url arc to read the chain)"
+    return vb.chain_admitted(rpc, predicted, q.get("address")), "the chain (QuoteRegistry.admitted at latest)"
+
+
+def check(cfg, quote, admit, state=None):
     """Every offline rule; returns the quote's config block. Raises verify_batch.Refused with the first list of problems.
-    Run A21 (T2): the config's quotes are the committed deploy config's (each address and decimals)."""
+    Run A21 (T2): the config's quotes are the committed deploy config's (each address and decimals). Run A21 (T4):
+    `state` = admitted_state(...) (default: the config's admitAtDeploy, offline)."""
     import arc_constants  # noqa: E402
     bad = arc_constants.quote_identity_problems(cfg)
     if bad:
@@ -57,11 +69,13 @@ def check(cfg, quote, admit):
         raise vb.Refused(f"the config has no quote {quote!r} (quotes: {sorted(cfg.get('quotes') or {})})")
     if q.get("isUsd"):
         raise vb.Refused(f"{quote} is the USD quote: it has no price pools (UsdQuoteHasNoPools)")
-    if admit and q.get("admitAtDeploy"):
-        raise vb.Refused(f"{quote} has admitAtDeploy true: bundle 1 admitted it; --admit is for a quote admitted later "
-                         "(admitAtDeploy false, notAdmittedReason)")
-    if not admit and not q.get("admitAtDeploy"):
-        raise vb.Refused(f"{quote} has admitAtDeploy false: setPricePools reverts NotAdmitted; pass --admit (runbook 6.4)")
+    admitted, source = state if state is not None else (bool(q.get("admitAtDeploy")), "the config (admitAtDeploy)")
+    if admit and admitted:
+        raise vb.Refused(f"{quote} is admitted ({source}): --admit is for a quote not admitted yet (runbook 6.4); a pool "
+                         "change of an admitted quote is runbook 6.5 (no --admit)")
+    if not admit and not admitted:
+        raise vb.Refused(f"{quote} is not admitted ({source}): setPricePools reverts NotAdmitted; pass --admit (runbook "
+                         "6.4)")
     bad = vb.pool_rule_problems(q.get("pricePools") or [], q.get("maxDeviationBps"))
     if bad:
         raise vb.Refused(f"{quote}'s pools break the registry's rules: " + "; ".join(bad))
@@ -74,8 +88,8 @@ def check(cfg, quote, admit):
     return q
 
 
-def build(cfg, predicted, quote, admit, predicted_path, config_path):
-    q = check(cfg, quote, admit)
+def build(cfg, predicted, quote, admit, predicted_path, config_path, rpc=None):
+    q = check(cfg, quote, admit, admitted_state(cfg, predicted, quote, rpc))
     cfg_sha = vb.file_sha256(config_path)  # run A21 (T2): the batch names the config it was built from
     sigs = vb.sig_index(vb.abi_index())
     calls = vb.expected_pricepools(cfg, predicted, sigs, quote, admit)
@@ -115,23 +129,29 @@ def main(argv=None):
         p.add_argument("--config", required=True, help="the re-measured (temp) config with the proposed pools")
         p.add_argument("--quote", required=True)
         p.add_argument("--admit", action="store_true", help="runbook 6.4: admitQuote first (a quote admitted later)")
+        p.add_argument("--predicted", default=vb.PREDICTED)
+        p.add_argument("--rpc-url", type=vb.rpc_mod.rpc_arg,
+                       help="run A21 (T4): read QuoteRegistry.admitted(quote) on chain (`arc`); without it the config's "
+                            "admitAtDeploy decides")
         if name == "bundle":
-            p.add_argument("--predicted", default=vb.PREDICTED)
             p.add_argument("--out", required=True)
     a = ap.parse_args(argv)
     try:
         cfg = vb.load(a.config)
         if "_standIns" in cfg and a.cmd == "bundle":
             print("note: a rehearsal config (_standIns)")
+        rpc = vb.make_rpc(a.rpc_url, "_standIns" in cfg) if a.rpc_url else None
+        predicted = vb.load(a.predicted) if (a.cmd == "bundle" or rpc) else {}
+        state = admitted_state(cfg, predicted, a.quote, rpc)  # run A21 (T4)
+        print(f"price pools {a.quote}: {'admitted' if state[0] else 'not admitted'}, from {state[1]}")
         if a.cmd == "check":
-            q = check(cfg, a.quote, a.admit)
+            q = check(cfg, a.quote, a.admit, state)
             print(f"price pools {a.quote}: {len(q['pricePools'])} pool(s), band {q['maxDeviationBps']} bps, "
                   f"{'admitQuote + ' if a.admit else ''}setPricePools: every registry rule holds (offline)")
             return 0
-        predicted = vb.load(a.predicted)
         if not cfg.get("addresses", {}).get("safe"):
             raise vb.Refused("addresses.safe is null")
-        batch, notes = build(cfg, predicted, a.quote, a.admit, a.predicted, a.config)
+        batch, notes = build(cfg, predicted, a.quote, a.admit, a.predicted, a.config, rpc)
         with open(a.out, "w") as f:
             json.dump(batch, f, indent=2)
             f.write("\n")
@@ -144,7 +164,7 @@ def main(argv=None):
         print(f"wrote {a.out} ({len(batch['transactions'])} call(s), checksum {batch['meta']['checksum']}) and {md}; "
               "next: verify_batch.py anchors / verify (runbook 3.1), then the Safe (M's decision; nothing is sent here)")
         return 0
-    except (vb.Refused, OSError, ValueError, KeyError) as e:
+    except (vb.Refused, vb.RpcError, OSError, ValueError, KeyError) as e:
         print(f"price-pools REFUSED: {e}")
         return 1
 

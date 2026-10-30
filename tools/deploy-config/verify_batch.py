@@ -609,7 +609,18 @@ def pool_specs(q):
 PPS_SIG = "setPricePools(address,(address,address,(address,address,uint24,int24,address),uint32,uint128)[],uint16)"
 
 
-def expected_pricepools(cfg, predicted, sigs, name, admit):
+def chain_admitted(rpc, predicted, quote):
+    """Run A21 (T4): QuoteRegistry.admitted(quote) at latest."""
+    qr = (predicted.get("line") or {}).get("QuoteRegistry")
+    if not qr:
+        raise Refused("the predicted file has no line.QuoteRegistry: admitted() cannot be read")
+    r = eth_call(rpc, qr, selector("admitted(address)") + word(lo(quote)).hex())
+    if len(r) != 32:
+        raise Refused(f"QuoteRegistry.admitted({quote}) did not answer")
+    return bool(int.from_bytes(r, "big"))
+
+
+def expected_pricepools(cfg, predicted, sigs, name, admit, rpc=None):
     """Run A12 (price_pools.py bundle): [admitQuote(quote, TOKEN, isUsd, minCrankRaw, flags)] when `admit`, then
     setPricePools(quote, the config's pools, its band), re-derived from the config the signer passes (`--config`: the
     re-measured temp config of runbook 6.4 / 6.5), after the registry's rules on those pools."""
@@ -628,8 +639,16 @@ def expected_pricepools(cfg, predicted, sigs, name, admit):
     if bad:
         raise Refused(f"price pools {name}: a pool is not on a known price venue of its kind: " + "; ".join(bad))
     out = []
+    if rpc is not None:  # run A21 (T4): on chain, the registry decides (a quote admitted after the deploy included)
+        on = chain_admitted(rpc, predicted, q["address"])
+        if admit and on:
+            raise Refused(f"price pools {name} (runbook 6.4): QuoteRegistry.admitted({name}) is true on chain: it is "
+                          "admitted already; a pool change is runbook 6.5 (no admission)")
+        if not admit and not on:
+            raise Refused(f"price pools {name} (runbook 6.5): QuoteRegistry.admitted({name}) is false on chain: "
+                          "setPricePools reverts NotAdmitted; admit it with runbook 6.4")
     if admit:
-        if q.get("admitAtDeploy"):
+        if rpc is None and q.get("admitAtDeploy"):
             raise Refused(f"price pools {name} (runbook 6.4): the config says admitAtDeploy true, so bundle 1 admitted "
                           "it; a later admission is for a quote with admitAtDeploy false")
         out.append((qr, calldata(sigs, "admitQuote(address,uint8,bool,uint256,uint8)",
@@ -943,7 +962,8 @@ def check_arguments(batch, cfg, predicted, idx, rpc=None, live=None):
     elif kind == "baskets":
         same_calls(batch, expected_baskets(cfg, predicted, sigs), "baskets")
     elif kind in ("pricepools", "pricepools-admit"):  # run A12: offline, from the config the signer names
-        same_calls(batch, expected_pricepools(cfg, predicted, sigs, name, kind == "pricepools-admit"), f"price pools {name}")
+        same_calls(batch, expected_pricepools(cfg, predicted, sigs, name, kind == "pricepools-admit", rpc),
+                   f"price pools {name}")
         if rpc is not None:  # run A18: on chain, every pool's venue is approved with its kind
             bad = venue_approval_problems(rpc, predicted, cfg["quotes"][name]["pricePools"])
             if bad:

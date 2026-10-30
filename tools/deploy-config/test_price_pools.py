@@ -73,7 +73,7 @@ class Rules(unittest.TestCase):
         pp.check(c, "EURC", admit=False)  # 6.5: pools of an admitted quote
         with self.assertRaisesRegex(vb.Refused, "pass --admit"):
             pp.check(c, "WETH", admit=False)
-        with self.assertRaisesRegex(vb.Refused, "bundle 1 admitted it"):
+        with self.assertRaisesRegex(vb.Refused, "EURC is admitted \\(the config"):  # run A21 (T4): the source named
             pp.check(c, "EURC", admit=True)
         with self.assertRaisesRegex(vb.Refused, "USD quote"):
             pp.check(c, "USDC", admit=False)
@@ -281,10 +281,12 @@ class A18PlannedRoutes(unittest.TestCase):
             self.assertEqual(vb.check_arguments(batch, c, pred, idx), "pricepools-admit" if admit else "pricepools")
             q = c["quotes"][quote]
             approved = {s["factory"]: s["venue"] for s in q["pricePools"]}
-            node = test_venues.FakeNode(pred, approved={k: v for k, v in approved.items() if k.lower() != NEW.lower()})
+            adm = [] if admit else [q["address"]]  # run A21 (T4): the registry's admitted(), read on chain
+            node = test_venues.FakeNode(pred, approved={k: v for k, v in approved.items() if k.lower() != NEW.lower()},
+                                        admitted=adm)
             with self.assertRaisesRegex(vb.Refused, "does not approve 0x7F83"):  # the 6.7 batch not executed yet
                 vb.check_arguments(batch, c, pred, idx, rpc=node)
-            node = test_venues.FakeNode(pred, approved=approved)
+            node = test_venues.FakeNode(pred, approved=approved, admitted=adm)
             self.assertEqual(vb.check_arguments(batch, c, pred, idx, rpc=node), "pricepools-admit" if admit else "pricepools")
             # a planned change cannot slip a pool onto an unknown factory or under another kind
             bad = json.loads(json.dumps(c))
@@ -334,3 +336,60 @@ class T2PinnedToTheCommittedConfig(unittest.TestCase):
         with self.assertRaisesRegex(vb.Refused, "names no config"):
             vb.check_batch_config(old, vb.file_sha256(path))
         vb.check_batch_config({"meta": {"name": "Portal 9 configure (10 step 4)"}}, "00" * 32)  # other kinds: no field
+
+
+@unittest.skipUnless(HAS_BUILD, "no build in contracts-portal9/out (forge build script)")
+class T4AdmittedFromTheChain(unittest.TestCase):
+    """Run A21 (T4, Andrew's round 7): "After WETH or GBPA is admitted, no tool can replace its pool: price_pools.py:58-59
+    decides 'admitted' from the config." With an RPC the registry's admitted() decides, and the tools say which source
+    won; offline, the config's admitAtDeploy."""
+
+    def setUp(self):
+        import test_venues
+        self.FakeNode = test_venues.FakeNode
+        with open(PREDICTED) as f:
+            self.pred = json.load(f)
+        self.c = cfg()
+        self.weth = self.c["quotes"]["WETH"]["address"]
+
+    def test_T4_weth_admitted_after_the_deploy_gets_a_6_5_replacement(self):
+        c, pred = self.c, self.pred
+        self.assertFalse(c["quotes"]["WETH"]["admitAtDeploy"])
+        node = self.FakeNode(pred, admitted=[self.weth], approved={s["factory"]: s["venue"]
+                                                                    for s in c["quotes"]["WETH"]["pricePools"]})
+        state = pp.admitted_state(c, pred, "WETH", node)
+        self.assertEqual(state, (True, "the chain (QuoteRegistry.admitted at latest)"))
+        with self.assertRaisesRegex(vb.Refused, "pass --admit"):  # offline, the config would refuse it (before run A21)
+            pp.check(c, "WETH", False)
+        pp.check(c, "WETH", False, state)  # on chain it is admitted: 6.5
+        with self.assertRaisesRegex(vb.Refused, r"WETH is admitted \(the chain"):
+            pp.check(c, "WETH", True, state)  # never admitted twice
+        batch, _ = pp.build(c, pred, "WETH", False, PREDICTED, cfg_file(c), rpc=node)
+        self.assertEqual(batch["meta"]["name"], "Portal 9 price pools WETH (runbook 6.5)")
+        idx = vb.abi_index()
+        self.assertEqual(vb.check_arguments(batch, c, pred, idx, rpc=node), "pricepools")
+        with self.assertRaisesRegex(vb.Refused, r"admitted\(WETH\) is false on chain"):
+            vb.check_arguments(batch, c, pred, idx, rpc=self.FakeNode(pred, admitted=[]))
+
+    def test_T4_not_admitted_on_chain(self):
+        c, pred = self.c, self.pred
+        node = self.FakeNode(pred, admitted=[])
+        state = pp.admitted_state(c, pred, "WETH", node)
+        self.assertEqual(state[0], False)
+        pp.check(c, "WETH", True, state)  # 6.4: the admission
+        approved = {s["factory"]: s["venue"] for s in c["quotes"]["WETH"]["pricePools"]}
+        batch, _ = pp.build(c, pred, "WETH", True, PREDICTED, cfg_file(c), rpc=self.FakeNode(pred, admitted=[]))
+        self.assertEqual(vb.check_arguments(batch, c, pred, vb.abi_index(),
+                                            rpc=self.FakeNode(pred, admitted=[], approved=approved)), "pricepools-admit")
+        with self.assertRaisesRegex(vb.Refused, r"admitted\(WETH\) is true on chain: it is admitted already"):
+            vb.check_arguments(batch, c, pred, vb.abi_index(), rpc=self.FakeNode(pred, admitted=[self.weth]))
+        # EURC (admitAtDeploy true) found not admitted on chain: a 6.5 change is refused with the chain named
+        with self.assertRaisesRegex(vb.Refused, r"EURC is not admitted \(the chain"):
+            pp.check(c, "EURC", False, pp.admitted_state(c, pred, "EURC", node))
+        self.assertEqual(pp.admitted_state(c, pred, "EURC")[1].split(" (")[0], "the config")
+
+    def test_T4_the_cli_names_the_source(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(pp.main(["check", "--config", cfg_file(self.c), "--quote", "WETH", "--admit"]), 0)
+        self.assertIn("price pools WETH: not admitted, from the config (admitAtDeploy; offline", out.getvalue())

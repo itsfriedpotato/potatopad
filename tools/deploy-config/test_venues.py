@@ -52,8 +52,11 @@ def cfg_file(c):
 class FakeNode:
     """A fake Arc node for the registry reads: admitted / pricePools / priceVenues, each route pool's factory(), the
     venue's code and pins, and the post-check's eth_call from the Safe."""
-    def __init__(self, predicted, routes=None, approved=None, codes=None, impl=None, spacings=None, simulate_ok=True):
+    def __init__(self, predicted, routes=None, approved=None, codes=None, impl=None, spacings=None, simulate_ok=True,
+                 admitted=None):
         self.qr = vb.lo(predicted["line"]["QuoteRegistry"])
+        # run A21 (T4): the admitted quotes (default: those with a route)
+        self.admitted = None if admitted is None else {vb.lo(a) for a in admitted}
         # routes: quote address -> [(pool, factory, currentPriceOnly)]
         self.routes, self.approved = routes or {}, {vb.lo(k): v for k, v in (approved or {}).items()}
         self.codes, self.impl, self.spacings, self.simulate_ok = codes or {}, impl, spacings, simulate_ok
@@ -68,7 +71,7 @@ class FakeNode:
         s, arg = data[:10], data[10:]
         if to == self.qr and s == sel("admitted(address)"):
             a = "0x" + arg[24:64]
-            return "0x" + format(1 if a in self.routes else 0, "064x")
+            return "0x" + format(1 if (a in self.routes if self.admitted is None else a in self.admitted) else 0, "064x")
         if to == self.qr and s == sel("pricePools(address)"):
             a = "0x" + arg[24:64]
             pools = [{"reader": "0x" + "0e" * 20, "currentPriceOnly": cpo, "kind": "0x" + "00" * 32, "pool": p,
@@ -283,7 +286,7 @@ class Bundle(unittest.TestCase):
         batch, _ = price_pools.build(c, p, "EURC", False, PREDICTED, cfg_file(c))
         idx = vb.abi_index()
         self.assertEqual(vb.check_arguments(batch, c, p, idx), "pricepools")  # offline (anchors): the known list
-        node = FakeNode(p, approved={measure.UNI_V3_FACTORY: "UNI_V3_TWAP"})
+        node = FakeNode(p, approved={measure.UNI_V3_FACTORY: "UNI_V3_TWAP"}, admitted=[q["address"]])
         with self.assertRaisesRegex(vb.Refused, "does not approve 0x7F83.*runbook 6.7"):
             vb.check_arguments(batch, c, p, idx, rpc=node)
         node.approved[NEW.lower()] = "AERO_LITE_TWAP"
