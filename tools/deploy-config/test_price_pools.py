@@ -387,6 +387,9 @@ class T4AdmittedFromTheChain(unittest.TestCase):
         with self.assertRaisesRegex(vb.Refused, r"EURC is not admitted \(the chain"):
             pp.check(c, "EURC", False, pp.admitted_state(c, pred, "EURC", node))
         self.assertEqual(pp.admitted_state(c, pred, "EURC")[1].split(" (")[0], "the config")
+        # offline (anchors) the config still decides: an admission of an admitAtDeploy quote is refused
+        with self.assertRaisesRegex(vb.Refused, "the config says admitAtDeploy true, so bundle 1 admitted it"):
+            vb.expected_pricepools(c, pred, {}, "EURC", True)
 
     def test_T4_the_cli_names_the_source(self):
         out = io.StringIO()
