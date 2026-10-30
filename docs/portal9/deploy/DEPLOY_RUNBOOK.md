@@ -774,10 +774,22 @@ arguments are not measured; `prewire` and `check` re-derive the predictions and 
   configured factory not yet listed is reported "configured factory is not approved for cl" at every scan and scanned no
   further). So add, **after** this transaction executes:
   `{ address: "0x7F83235643181E440433400a027618Cd50879751", kind: cl, fromBlock: "27050844" }` (the factory's creation
-  block, so pools made before the listing are found, `:107`), beside the deploy-time three
+  block, so pools made before the listing are found, ~~`:107`~~), beside the deploy-time three
   (`line.dexFactories`: `0xf0db…3918` `v3`, `0xb89D…1d03` `cl`, `0x89e5…9eba` `v2`, each from its own creation block),
   applied as the keeper's HANDOFF says for a `p9.yaml` change. The keeper then plans `markPool` for each found pool of a
-  Portal 9 launch not yet excluded (`keeper/src/modules/p9/planner.ts:410-428`), when its module sends.
+  Portal 9 launch not yet excluded (~~`keeper/src/modules/p9/planner.ts:410-428`~~), when its module sends.
+  **Run A21 (R7): checked against keeper run B16's scan (keeper `0f5ee432`, read with `git -C`; HANDOFF "Run B16"
+  item 2(c), `keeper/src/modules/p9/factories.ts:75-115`, `config/modules/p9.yaml.example:19-22`).** `fromBlock` stays
+  each factory's **creation** block (unchanged above: `27050844` for `0x7F83`). The scan is no longer one scan per
+  (factory, launch) from `fromBlock`: it keeps **one forward cursor per factory** (`p9_anchors` `factory:<factory>`)
+  from max(`fromBlock`, the Portal 9 deployment block), records every `PoolCreated` of the factory with both tokens, and
+  gives each factory created before the deployment **one one-time backfill** from its creation block up to the
+  deployment (`factory-backfill:<factory>`), read only once every forward cursor is at the head (a launch token's
+  address is predictable before the deploy, so a pool can predate it). A configured factory that `LineControl` does not
+  list with the configured kind is still reported "configured factory is not approved for cl" and not scanned
+  (`factories.ts:167-172`). On the official host the scan keeps the serial rules (2,000-block windows, one address, 1 s).
+  Since B16 (item 2) the planner also gates `claimDividendsFor(holder)` on a holder with code by an `eth_call` of
+  `token.markPool(holder)` and plans the mark instead (`planner.ts:240-280`; AF-334's mitigation).
 - **Step 12.11b, right after 12.11a: `0x7F83` approved as a price venue (run A21; M's decision 2026-10-30, register
   DR-C-113).** One Safe transaction, one call, at Safe tx nonce **14** (the manifest's `priceVenue.safeTxNonce`, which is
   `dexFactory.nonceAfter`); nothing else between 12.11a and it. `nonce()` is **15** after it, and stays 15 through
