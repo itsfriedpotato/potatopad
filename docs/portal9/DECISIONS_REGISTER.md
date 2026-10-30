@@ -1389,6 +1389,12 @@ AF-120; M may veto)** · REDEPLOY · ★
   cannot be removed (the kind can be corrected once). The event scan reports it as `EXTRA dexFactories` after the
   deploy (AF-333). An unmarked pool's dividends can be pushed into the pool by anyone before the mark (AF-334).
 - **How to change it.** M's decision; moving it into bundle 1 is an audited run.
+- **Run A21 (2026-10-30; Andrew's round 7, R2).** A seventh checklist point: the step's SafeTx hash, computed by the
+  read-only `tools/portal9-deploy safe-tx-hash --step 12.11a` from the canary manifest's nonce and the Safe's live
+  domain (checked against the Safe's own `getTransactionHash`), sent to every signer out of band; a signer signs only if
+  the hardware wallet shows it (the same point for 12.11b, DR-C-113). Point 6 reads the manifest's
+  `unpause.nonceAfter`, not 13. **12.11a stays by hand:** Andrew notes a verified batch kind (`verify_batch.py`
+  re-deriving `addDexFactory`) can follow in a later audited run; not built now.
 
 #### DR-C-113 · Aero's `0x7F83` approved as a price venue on deploy day, step 12.11b
 **M (DECIDED 2026-10-30, run A21; Andrew's round 7, R1)** · DOC (runbook §3 step 12.11b, §6, §6.7; report §5.3 step 11b) / SAFE (one `setPriceVenue`) / TOOL (the canary manifest's plan) · ★

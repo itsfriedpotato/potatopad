@@ -1096,3 +1096,87 @@ class CanaryManifest(Exits):
                                           dict(anvil, addresses=dict(anvil["addresses"], safe=pred["safe"])))["counts"]["canaries"], 7)  # run A17 (8 in run A13)
         self.refused(pd.load_manifest, os.path.join(pd.DEPLOY, "portal9-canary-manifest.anvil.json"), anvil,
                      want="is for Safe")  # the placeholder Safe is not the manifest's
+
+
+class R2SafeTxHash(Exits):
+    """Run A21 (R2, Andrew's round 7): `portal9-deploy safe-tx-hash --step 12.11a|12.11b` computes the step's SafeTx hash
+    from the Safe's live domain and checks it against the Safe's own getTransactionHash; the nonce is the canary
+    manifest's. Andrew's test vector: on the rehearsal Safe at nonce 13, 12.11a's hash is 0x94d557be…694f."""
+
+    ANDREW = "0x94d557bee896155c8037f948860b1203db23faf9945fa023353cd86f2857694f"
+
+    def setUp(self):
+        sys.path.insert(0, HERE)
+        import verify_batch
+        self.vb = verify_batch
+        self.man = json.load(open(os.path.join(pd.DEPLOY, "portal9-canary-manifest.anvil.json")))
+        self.pred = json.load(open(os.path.join(pd.DEPLOY, "portal9-predicted-addresses.anvil.json")))
+
+    def safe(self, domain=None, theirs=None):
+        """A fake Safe: domainSeparator() (Safe >= 1.3.0's), getTransactionHash() as verify_batch computes it (pinned
+        to a real Arc Safe's in test_verify_batch), nonce() 13."""
+        vb, safe = self.vb, self.man["safe"]
+        seen = []
+
+        def call(to, data):
+            seen.append(data[:10])
+            self.assertEqual(to.lower(), safe.lower())
+            if data == pd.rpc_mod.selector("domainSeparator()"):
+                return domain or vb.keccak256(vb.DOMAIN_TYPEHASH + vb.word(5042) + vb.word(safe))
+            if data.startswith(pd.rpc_mod.selector(pd.GET_TX_HASH)):
+                if theirs:
+                    return bytes.fromhex(theirs[2:])
+                vals = vb.abicodec.decode([("elem", "address"), ("elem", "uint256"), ("elem", "bytes"), ("elem", "uint8")]
+                                          + [("elem", "uint256")] * 3 + [("elem", "address")] * 2 + [("elem", "uint256")],
+                                          bytes.fromhex(data[10:]))
+                d = vals[2] if isinstance(vals[2], str) else "0x" + bytes(vals[2]).hex()
+                tx = dict(to=vals[0], value=vals[1], data=d, operation=vals[3], safeTxGas=vals[4], baseGas=vals[5],
+                          gasPrice=vals[6], gasToken=vals[7], refundReceiver=vals[8])
+                return bytes.fromhex(vb.safe_tx_hash(tx, vals[9], safe, 5042)[2:])
+            if data == pd.rpc_mod.selector("nonce()"):
+                return vb.word(13)
+            raise AssertionError(data)
+        call.seen = seen
+        return call
+
+    def test_R2_andrews_vector_on_the_rehearsal_safe_at_nonce_13(self):
+        h, to, data, nonce, live = pd.safe_tx_hash_for("12.11a", self.man, self.pred, 5042, self.safe())
+        self.assertEqual(h, self.ANDREW)
+        self.assertEqual((to, nonce, live), (self.pred["line"]["LineControl"], 13, 13))
+        self.assertEqual(data, "0x21a8c1cc0000000000000000000000007f83235643181e440433400a027618cd50879751"
+                               "0000000000000000000000000000000000000000000000000000000000000002")
+
+    def test_R2_12_11b_at_nonce_14(self):
+        h, to, data, nonce, _ = pd.safe_tx_hash_for("12.11b", self.man, self.pred, 5042, self.safe())
+        self.assertEqual((to, nonce), (self.pred["line"]["QuoteRegistry"], 14))
+        self.assertEqual(data[:10], pd.rpc_mod.selector("setPriceVenue(address,bytes32,bool)"))
+        self.assertIn("4145524f5f4c4954455f54574150", data)  # bytes32("AERO_LITE_TWAP")
+        self.assertTrue(data.endswith("0" * 63 + "1"))
+        tx = dict(to=to, value=0, data=data, operation=0, safeTxGas=0, baseGas=0, gasPrice=0, gasToken=self.vb.ZERO,
+                  refundReceiver=self.vb.ZERO)
+        self.assertEqual(h, self.vb.safe_tx_hash(tx, 14, self.man["safe"], 5042))
+
+    def test_R2_refused_unless_the_safe_agrees(self):
+        self.refused(pd.safe_tx_hash_for, "12.11a", self.man, self.pred, 5042, self.safe(theirs="0x" + "11" * 32),
+                     want="getTransactionHash is 0x1111")
+        self.refused(pd.safe_tx_hash_for, "12.11a", self.man, self.pred, 5042, self.safe(domain=b"\x22" * 32),
+                     want="is not the EIP-712 domain")
+        self.refused(pd.safe_tx_hash_for, "12.11a", self.man, self.pred, 1, self.safe(), want="is not the EIP-712 domain")
+        bad = copy.deepcopy(self.man)
+        bad["dexFactory"]["signature"] = "transfer(address,uint256)"
+        self.refused(pd.safe_tx_hash_for, "12.11a", bad, self.pred, 5042, self.safe(), want="is not this step's call")
+        self.refused(pd.post_unpause_call, self.man, self.pred, "12.11c", want="12.11a or 12.11b")
+
+    def test_R2_the_venue_batch_must_be_the_manifests_call(self):
+        import tempfile
+        d = tempfile.mkdtemp()
+        saved = pd.DEPLOY
+        pd.DEPLOY = d
+        self.addCleanup(setattr, pd, "DEPLOY", saved)
+        to, data, _ = pd.post_unpause_call(self.man, self.pred, "12.11b")
+        with open(os.path.join(d, self.man["priceVenue"]["file"]), "w") as f:
+            json.dump({"transactions": [{"to": to, "value": "0", "data": data}]}, f)
+        self.assertEqual(pd.post_unpause_call(self.man, self.pred, "12.11b")[1], data)
+        with open(os.path.join(d, self.man["priceVenue"]["file"]), "w") as f:
+            json.dump({"transactions": [{"to": to, "value": "0", "data": data[:-1] + "0"}]}, f)
+        self.refused(pd.post_unpause_call, self.man, self.pred, "12.11b", want="is not the manifest's 12.11b call")

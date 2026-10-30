@@ -732,9 +732,21 @@ arguments are not measured; `prewire` and `check` re-derive the predictions and 
   5. **It is Aero's:** `clFactory` in dromos-labs/metadex-slipstream-public `deployment-addresses/cl-arc.json` (commit
      `cf1ae46f81`; run A18), and §6.7 step 1's reads (`isTargetFactoryApproved` true in Aero's FactoryRegistry
      `0xCe44907DC45D3BFa3f5f6035B0e6E8B22D780A42`; `owner()` Aero's 3-of-7 Safe `0x42255e3C2d0b71a0b006243148fdF1a71d054cE0`).
-  6. **State before:** `launchesPaused()` `false` (12.11 executed); the Safe's `nonce()` 13 (`unpause.nonceAfter`);
+  6. **State before:** `launchesPaused()` `false` (12.11 executed); the Safe's `nonce()` ~~13 (`unpause.nonceAfter`)~~
+     **the manifest's `unpause.nonceAfter`** (`jq .unpause.nonceAfter docs/portal9/deploy/portal9-canary-manifest.json`,
+     equal to `dexFactory.safeTxNonce`; 13 with seven canaries; Andrew's round 7, R2);
      `cast call <lc> "dexFactories(address)(bool,uint8)" 0x7F83235643181E440433400a027618Cd50879751 --rpc-url arc`
      prints `false` and `0` (not yet listed; bundle 1 lists only `line.dexFactories`' three).
+  7. **The SafeTx hash, out of band (run A21; Andrew's round 7, R2).** Before anyone signs, M runs the read-only
+     `tools/portal9-deploy safe-tx-hash --step 12.11a --rpc-url arc`, which builds the call from the canary manifest
+     (`dexFactory`: the factory, the kind, the nonce) and the predicted LineControl, computes the SafeTx hash from the
+     Safe's live `domainSeparator()` and checks it equals the Safe's own `getTransactionHash(...)` (`eth_call`), and prints
+     `PORTAL9_SAFE_TX_HASH 12.11a 0x…`. M sends that hash to every signer **out of band** (as the anchor sheet, §3.1);
+     **a signer signs only if the hardware wallet shows exactly that hash.** Test vector: on the rehearsal Safe
+     `0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5` at nonce 13 (LineControl `0xcB04593C61CA23660CE7ee770F1211f1Ee9EDC8C`)
+     the hash is `0x94d557bee896155c8037f948860b1203db23faf9945fa023353cd86f2857694f` (Andrew's, reproduced by the tool
+     and by the rehearsal Safe's own `getTransactionHash`, §9 (A21); `test_portal9_deploy.R2SafeTxHash`). **12.11a stays
+     by hand** in the Safe UI (Andrew: a verified batch kind can follow in a later audited run; register DR-C-112).
   **After:** the row's check (`true`, `2`; one `DexFactoryAdded`). Record the date, the nonce and the transaction hash
   here and in the deploy session log. **The event scan from here on reports `0x7F83` as `EXTRA dexFactories`** (it
   compares with the deploy-time `line.dexFactories`; AF-333): expected, not a fault, as AF-295's venue drift; 12.11's

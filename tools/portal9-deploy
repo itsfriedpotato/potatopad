@@ -57,6 +57,13 @@ Subcommands (run from anywhere; Python 3 standard library only):
                                     refused. No config value changes (AF-110).
                                     Run A21 (R1): the plan also holds 12.11a (`dexFactory`) and 12.11b (`priceVenue`),
                                     the two Safe transactions after the unpause; every tool and check reads them there.
+  tools/portal9-deploy safe-tx-hash --step 12.11a|12.11b --rpc-url arc
+                                    Run A21 (R2, Andrew's round 7): READ-ONLY. The SafeTx hash of the step's Safe
+                                    transaction (12.11a: LineControl.addDexFactory by hand; 12.11b: the venue batch's
+                                    setPriceVenue), its nonce from the canary manifest, computed twice: from the
+                                    Safe's live domain (domainSeparator(), the EIP-712 encoding) and by the Safe's own
+                                    getTransactionHash(...) eth_call; refused unless both agree. Sent to every signer
+                                    out of band; a signer signs only if the hardware wallet shows exactly this hash.
   tools/portal9-deploy check --rpc-url arc --safe-nonce N
                                     R17 3d / IA3-006 (v2.24 §0.16): the READ-ONLY checker, both halves: CheckPortal9 on
                                     the plain build (the line re-predicted, wiring, every config value, the Safe, the
@@ -1190,6 +1197,109 @@ def require_safe_creation(rpc_url):
         sys.exit("portal9-deploy: Safe creation REFUSED (IA-F3b):\n" + "\n".join(f"  - {m}" for m in e.failures))
 
 
+# ---------------------------------------------------------------- run A21 (R2): the SafeTx hash of 12.11a / 12.11b
+SAFE_TX_TYPEHASH = keccak256(b"SafeTx(address to,uint256 value,bytes data,uint8 operation,uint256 safeTxGas,"
+                             b"uint256 baseGas,uint256 gasPrice,address gasToken,address refundReceiver,uint256 nonce)")
+DOMAIN_TYPEHASH = keccak256(b"EIP712Domain(uint256 chainId,address verifyingContract)")  # Safe >= 1.3.0
+GET_TX_HASH = "getTransactionHash(address,uint256,bytes,uint8,uint256,uint256,uint256,address,address,uint256)"
+
+
+def _w(v):
+    return (int(v, 16) if isinstance(v, str) else int(v)).to_bytes(32, "big")
+
+
+def post_unpause_call(man, predicted, step):
+    """Run A21 (R2): (target, calldata, nonce) of step 12.11a or 12.11b, from the canary manifest's plan (`dexFactory`,
+    `priceVenue`) and the predicted file's line; never a constant. 12.11b's must equal its venue batch's one call when
+    the batch file exists (venues.py bundle wrote it)."""
+    sel = lambda sig: keccak256(sig.encode())[:4]  # noqa: E731
+    if step == "12.11a":
+        x = man["dexFactory"]
+        to = predicted["line"]["LineControl"]
+        data = sel(x["signature"]) + _w(x["factory"]) + _w(x["kind"])
+    elif step == "12.11b":
+        x = man["priceVenue"]
+        to = predicted["line"]["QuoteRegistry"]
+        kind = x["venueKind"].encode()
+        if len(kind) > 32:
+            sys.exit(f"portal9-deploy: the venue kind {x['venueKind']!r} is longer than 32 bytes")
+        data = sel(x["signature"]) + _w(x["factory"]) + kind.ljust(32, b"\0") + _w(1 if x["approved"] else 0)
+    else:
+        sys.exit(f"portal9-deploy: --step {step!r}: 12.11a or 12.11b")
+    if x["signature"] not in ("addDexFactory(address,uint8)", "setPriceVenue(address,bytes32,bool)") or \
+            x["step"] != step:
+        sys.exit(f"portal9-deploy: the manifest's {step} entry is not this step's call ({x['step']}, {x['signature']})")
+    data = "0x" + data.hex()
+    if step == "12.11b" and os.path.exists(os.path.join(DEPLOY, x["file"])):
+        with open(os.path.join(DEPLOY, x["file"])) as f:
+            b = json.load(f)
+        txs = b.get("transactions") or []
+        if len(txs) != 1 or txs[0]["to"].lower() != to.lower() or txs[0]["data"].lower() != data or str(txs[0]["value"]) != "0":
+            sys.exit(f"portal9-deploy: the venue batch {x['file']} is not the manifest's 12.11b call (one call, to "
+                     f"{to}, value 0, {data[:10]}...)")
+    return to, data, x["safeTxNonce"]
+
+
+def safe_tx_struct_hash(to, data, nonce):
+    """The EIP-712 struct hash of a CALL with value 0 and every gas field 0 (as the Safe UI proposes 12.11a / 12.11b)."""
+    return keccak256(SAFE_TX_TYPEHASH + _w(to) + _w(0) + keccak256(bytes.fromhex(data[2:])) + _w(0) + _w(0) + _w(0)
+                     + _w(0) + _w(0) + _w(0) + _w(nonce))
+
+
+def rpc_eth_call(url, to, data):
+    """One read-only eth_call at latest (as rpc_chain_id: 20 s, no retry); the returned bytes."""
+    import urllib.request
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "eth_call",
+                       "params": [{"to": to, "data": data}, "latest"]}).encode()
+    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        out = json.loads(r.read())
+    if "error" in out:
+        sys.exit(f"portal9-deploy: eth_call to {to} failed: {out['error']}")
+    return bytes.fromhex(out["result"][2:])
+
+
+def safe_tx_hash_for(step, man, predicted, chain_id, call):
+    """Run A21 (R2, Andrew's round 7): the SafeTx hash of `step`, computed TWICE from the Safe's live state: (1) the
+    EIP-712 digest over the Safe's own `domainSeparator()` (checked equal to the domain of (chain id, the Safe), Safe >=
+    1.3.0), and (2) the Safe's own `getTransactionHash(...)` eth_call. Refused unless they agree. `call(to, data)` is
+    an eth_call returning bytes. Returns (hash, to, data, nonce, live nonce())."""
+    safe = man["safe"]
+    to, data, nonce = post_unpause_call(man, predicted, step)
+    sel = lambda sig: "0x" + keccak256(sig.encode())[:4].hex()  # noqa: E731
+    domain = call(safe, sel("domainSeparator()"))
+    want_domain = keccak256(DOMAIN_TYPEHASH + _w(chain_id) + _w(safe))
+    if domain != want_domain:
+        sys.exit(f"portal9-deploy: the Safe's domainSeparator() 0x{domain.hex()} is not the EIP-712 domain of chain "
+                 f"{chain_id} and the Safe {safe} (0x{want_domain.hex()})")
+    mine = "0x" + keccak256(b"\x19\x01" + domain + safe_tx_struct_hash(to, data, nonce)).hex()
+    raw = bytes.fromhex(data[2:])
+    args = (_w(to) + _w(0) + _w(10 * 32) + _w(0) + _w(0) + _w(0) + _w(0) + _w(0) + _w(0) + _w(nonce) + _w(len(raw))
+            + raw + b"\0" * (-len(raw) % 32))
+    theirs = "0x" + call(safe, sel(GET_TX_HASH) + args.hex())[:32].hex()
+    if theirs != mine:
+        sys.exit(f"portal9-deploy: the Safe's getTransactionHash is {theirs}, the EIP-712 digest {mine}: refusing")
+    live = int.from_bytes(call(safe, sel("nonce()"))[:32], "big")
+    return mine, to, data, nonce, live
+
+
+def cmd_safe_tx_hash(a):
+    man = load_manifest()
+    with open(PREDICTED) as f:
+        predicted = json.load(f)
+    url = a.rpc_url
+    h, to, data, nonce, live = safe_tx_hash_for(a.step, man, predicted, rpc_chain_id(url),
+                                                lambda t, d: rpc_eth_call(url, t, d))
+    print(f"step {a.step}: Safe {man['safe']} (chain {man['chainId']}), to {to}, value 0, operation CALL, every gas "
+          f"field 0, nonce {nonce} (the canary manifest's)")
+    print(f"  data {data}")
+    print(f"  the Safe's nonce() now: {live}" + ("" if live == nonce else
+                                                 f" (the step signs at {nonce}; it executes when nonce() reaches it)"))
+    print(f"PORTAL9_SAFE_TX_HASH {a.step} {h}")
+    print("  equal from the Safe's domainSeparator() and its getTransactionHash(); send it to every signer OUT OF BAND: "
+          "sign only if the hardware wallet shows exactly this hash")
+
+
 def cmd_safe_creation(a):
     require_safe_creation(a.rpc_url)
 
@@ -1269,6 +1379,10 @@ def main():
     pw.add_argument("--safe-nonce", type=int, help="RA-T-11: the Safe's expected nonce() (default 0: nothing executed "
                                                    "before stage B; plus every rejection the Safe executed, runbook §5.3)")
     pw.set_defaults(f=cmd_prewire)
+    sth = sub.add_parser("safe-tx-hash")
+    sth.add_argument("--step", required=True, choices=["12.11a", "12.11b"])
+    sth.add_argument("--rpc-url", type=rpc_mod.rpc_arg, required=True, help="read-only: the Safe's domain and its getTransactionHash")
+    sth.set_defaults(f=cmd_safe_tx_hash)
     sc = sub.add_parser("safe-creation")
     sc.add_argument("--rpc-url", type=rpc_mod.rpc_arg, required=True, help="read-only: the chain the Safe was created on")
     sc.set_defaults(f=cmd_safe_creation)

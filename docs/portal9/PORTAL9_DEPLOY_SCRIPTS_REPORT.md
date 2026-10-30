@@ -482,7 +482,9 @@ replaces IA-R3b's "`forge clean` before every build", which cost about 2 hours o
         at Safe tx nonce `unpause.nonceAfter` (13 with seven canaries): to `<lc>` (`.line.LineControl` of the predicted
         file), value 0, `addDexFactory(address,uint8)` (selector `0x21a8c1cc`) with
         `0x7F83235643181E440433400a027618Cd50879751` and `2` (`CL_TICKSPACING`). Add-only: the signers run the runbook's
-        "12.11a checklist" (§6) first. Then
+        "12.11a checklist" (§6) first; **run A21 (R2):** its point 7, `tools/portal9-deploy safe-tx-hash --step 12.11a
+        --rpc-url arc` (read-only: the manifest's nonce, the Safe's live domain and its own `getTransactionHash`), the
+        hash sent out of band, signed only if the hardware wallet shows it (the same for 11b). Then
         `cast call <lc> "dexFactories(address)(bool,uint8)" 0x7F83235643181E440433400a027618Cd50879751 --rpc-url arc`
         prints `true` and `2`; the Safe's `nonce()` is 14 (the manifest's `dexFactory.nonceAfter`, run A21).
     11b. **Run A21 (M, 2026-10-30; register DR-C-113): Aero's full-launch CL factory approved as a price venue, right
