@@ -28,6 +28,15 @@
 # mode imports the module and runs the gates that are live here (freshness, the Safe's nonce before every round, the
 # canary set against the config, every send's estimate) and names the production-only ones it skips. Default:
 # REHEARSAL_USDC=standin, plain anvil, as before; a node of the other kind is refused in either mode.
+# Run A21 (Andrew's round 7): after the unpause, steps 12.11a (`dexfactory`: LineControl.addDexFactory, by hand in
+# production; its SafeTx hash from `portal9-deploy safe-tx-hash` checked against the Safe's own getTransactionHash) and
+# 12.11b (`venue`: the venues.py batch, anchored by verify_batch.py, executed as one CALL), then `postcheck`
+# (CheckPortal9 and the event scan's post-unpause stage, T6). Aero's 0x7F83 factory has no code at the pin, and
+# neither call probes it, so both execute here; the venue's pins (venues.py evidence) are read at the live head
+# instead, outside this script. REHEARSAL_DROP=<canary> (T1): that canary is dropped at its turn instead of executed
+# (`canary-manifest --drop`, its nonce consumed by a Safe rejection, the claims batch rebuilt at its same nonce); every
+# later batch runs at its unchanged nonce. Keeper 0f5ee432's driver refuses a manifest with a gap in its canary nonces,
+# so a drop run cranks with REHEARSAL_CRANK=canary.
 set -euo pipefail
 export TMPDIR="${TMPDIR:-/tmp}"
 FRESH=0
@@ -386,6 +395,10 @@ step_canary() { # each canary batch as ONE Safe transaction; paused before and a
       [[ "$name" == "$resume" ]] || continue
       resume=
     fi
+    if [[ "${REHEARSAL_DROP:-}" == "${name#canary-}" ]]; then # run A21 (T1): drop it at its turn; a rejection takes its nonce
+      drop_canary "${name#canary-}"
+      continue
+    fi
     paused true "$name"
     launch=$(jq -r '.transactions[-3].data' "$f")
     approved=$(jq -r '.transactions[-1].to' "$f")
@@ -419,9 +432,11 @@ rows = [l.split() for l in sys.stdin if "PORTAL9_CANARY_TOKEN" in l]
 assert len(rows) == want, (len(rows), want, rows)
 assert all(r[3].lower() == safe and r[4].lower() == safe for r in rows), rows
 locks = [l.split() for l in sys.argv[2].splitlines() if "PORTAL9_CANARY_DEVLOCK" in l]
-assert len(locks) == 1 and locks[0][1] == "EURC", locks  # V5: the EURC canary dev lock (CanaryPortal9Status checks it)
-' "$SAFE" "$out" "$PORTAL9_CANARY_MANIFEST" <<<"$out" || { echo "a canary launch is missing, its creator of record or payee is not the Safe, or the EURC canary has no dev lock"; exit 1; }
-  grep PORTAL9_CANARY_DEVLOCK <<<"$out" | sed 's/^ */canary	/' | tee -a "$LOG" >/dev/null
+man = json.load(open(sys.argv[3]))
+eurc = any(c["name"] == "EURC" for c in man["canaries"])  # run A21 (R3): none when EURC is skipped or dropped
+assert (len(locks), [l[1] for l in locks]) == ((1, ["EURC"]) if eurc else (0, [])), locks  # V5: the EURC canary dev lock
+' "$SAFE" "$out" "$PORTAL9_CANARY_MANIFEST" <<<"$out" || { echo "a canary launch is missing, its creator of record or payee is not the Safe, or the EURC canary dev lock is not as the manifest says"; exit 1; }
+  { grep PORTAL9_CANARY_DEVLOCK <<<"$out" || true; } | sed 's/^ */canary	/' | tee -a "$LOG" >/dev/null  # none without EURC (R3)
   expect_nonce "$(manifest '.fund.safeTxNonce')" canary
 }
 
@@ -557,6 +572,10 @@ STRANGER=0x000000000000000000000000000000000000BAD1
 step_plant() {
   guard
   local vault out tok
+  if [[ "$(jq -r '[.canaries[].name] | index("EURC") != null' "$PORTAL9_CANARY_MANIFEST")" != true ]]; then
+    log "plant	skipped: no EURC canary in the manifest (skipped or dropped; run A21, R3), so no canary-token lock to plant"
+    return
+  fi
   vault=$(pred "c['line']['VestingVault']")
   out=$(cd "$PROJ" && CANARY_CREATOR=$SAFE forge script script/CanaryPortal9.s.sol:CanaryPortal9Status --rpc-url "$RPC" 2>&1) ||
     { echo "$out" | tail -20; exit 1; }
@@ -626,7 +645,7 @@ step_claim() { # the Safe's creator claim on every canary launch: ONE Safe trans
   paused true claim
   local before after
   before=$(cast call $USDC 'balanceOf(address)(uint256)' "$SAFE" --rpc-url "$RPC" | cut -d' ' -f1)
-  exec_batch claim "$DEPLOY/portal9-safe-bundle-canary-claims.anvil.json"
+  exec_batch claim "$DEPLOY/$(manifest '.claims.file')"  # run A21 (T1): the rebuilt one after a drop
   after=$(cast call $USDC 'balanceOf(address)(uint256)' "$SAFE" --rpc-url "$RPC" | cut -d' ' -f1)
   log "claim	the Safe's USDC: $before -> $after"
   expect_nonce "$(manifest '.claims.nonceAfter')" claim
@@ -658,8 +677,119 @@ step_unpause() { # the Safe unpauses for good, after the canary passed (§10 ste
   expect_nonce "$(manifest '.unpause.nonceAfter')" unpause
 }
 
+signer_config() { # a temp copy of the config with the rehearsal Safe's two owners and threshold (verify_batch needs them)
+  local out="$DEPLOY/portal9-rehearsal-verify-config.anvil.TEMP.json"
+  python3 - "$PORTAL9_CONFIG" "$out" <<'PYCFG'
+import json, sys
+c = json.load(open(sys.argv[1]))
+c["addresses"]["safeOwners"] = ["0x00000000000000000000000000000000000a11ce", "0x00000000000000000000000000000000000b0b01"]
+c["addresses"]["safeThreshold"] = 2
+json.dump(c, open(sys.argv[2], "w"), indent=2)
+PYCFG
+  echo "$out"
+}
+
+verify_args() { # bundle nonce: the verify_batch arguments of a rehearsal batch (the temp config, the manifest)
+  echo --bundle "$1" --nonce "$2" --config "$(signer_config)" --predicted "$PORTAL9_PREDICTED" --canary-manifest "$PORTAL9_CANARY_MANIFEST"
+}
+
+drop_canary() { # run A21 (T1): runbook 6.3 step 5 at this canary's turn: the drop, the rejection verified and executed
+  local name=$1 vb="$ROOT/tools/deploy-config/verify_batch.py" sheet="$TMPDIR/p9-r18-drop-anchors.json" rej n out
+  local old_claims="$DEPLOY/$(manifest '.claims.file')"
+  cp "$old_claims" "$TMPDIR/p9-r18-claims-before-drop.json"
+  log "drop	REHEARSAL_DROP=$name (T1): the Safe's nonce() $(cast call "$SAFE" 'nonce()(uint256)' --rpc-url "$RPC"); tools/portal9-deploy canary-manifest --drop $name --reason ... --rpc-url $RPC"
+  if out=$(python3 "$ROOT/tools/portal9-deploy" canary-manifest --drop USDC --reason "rehearsal: an executed canary" --rpc-url "$RPC" 2>&1); then
+    echo "$out"; echo "the drop of an executed canary was NOT refused"; exit 1
+  fi
+  log "drop	--drop USDC (executed at nonce 3) refused: $(grep -o 'refusing to drop USDC.*' <<<"$out" | head -1)"
+  python3 "$ROOT/tools/portal9-deploy" canary-manifest --drop "$name" --reason "REHEARSAL (run A21, T1): M drops $name at its turn" \
+    --rpc-url "$RPC" | sed 's/^/    /' | tee -a "$LOG" >/dev/null
+  rej="$DEPLOY/$(jq -r --arg n "$name" '.rejections[] | select(.name == $n) | .file' "$PORTAL9_CANARY_MANIFEST")"
+  n=$(jq -r --arg n "$name" '.rejections[] | select(.name == $n) | .safeTxNonce' "$PORTAL9_CANARY_MANIFEST")
+  log "drop	the manifest: canaries $(jq -c '[.canaries[] | [.name, .safeTxNonce]]' "$PORTAL9_CANARY_MANIFEST"); rejections $(jq -c '.rejections' "$PORTAL9_CANARY_MANIFEST"); fund $(jq -c '[.fund.safeTxNonce, .claims.safeTxNonce, .unpause.safeTxNonce, .dexFactory.safeTxNonce, .priceVenue.safeTxNonce]' "$PORTAL9_CANARY_MANIFEST") (fund, claims, unpause, 12.11a, 12.11b); claims file $(manifest '.claims.file')"
+  python3 "$vb" anchors $(verify_args "$rej" "$n") --out "$sheet" | sed 's/^/    /' | tee -a "$LOG" >/dev/null
+  python3 "$vb" verify $(verify_args "$rej" "$n") --anchors "$sheet" --rpc-url "$RPC" | sed 's/^/    /' | tee -a "$LOG" >/dev/null
+  if out=$(python3 "$vb" verify $(verify_args "$TMPDIR/p9-r18-claims-before-drop.json" "$(manifest '.claims.safeTxNonce')") --anchors "$sheet" --rpc-url "$RPC" 2>&1); then
+    echo "$out"; echo "the superseded claims batch verified"; exit 1
+  fi
+  log "drop	verify of the superseded claims file at nonce $(manifest '.claims.safeTxNonce'): $(grep -o 'REFUSED.*SUPERSEDED[^:]*' <<<"$out" | head -1)"
+  safe_exec "$SAFE" 0 0x 0  # the Safe UI's Reject: a 0-value CALL to the Safe itself, empty data, at the canary's nonce
+  [[ $(cast call "$SAFE" 'nonce()(uint256)' --rpc-url "$RPC" | cut -d' ' -f1) == $((n + 1)) ]] || { echo "the rejection did not take nonce $n"; exit 1; }
+  log "drop	the rejection executed at nonce $n; nonce() $((n + 1)); $name not launched: isPortal9Launch $(cast call "$(pred "c['portal']['address']")" 'isPortal9Launch(address)(bool)' "$(jq -r --arg n "$name" '.dropped[] | select(.name == $n) | .token' "$PORTAL9_CANARY_MANIFEST")" --rpc-url "$RPC")"
+}
+
+step_dexfactory() { # run A21: runbook 12.11a, LineControl.addDexFactory(<the manifest's factory>, <kind>) at its nonce
+  guard
+  local lc f k n h out rc
+  lc=$(pred "c['line']['LineControl']"); f=$(manifest '.dexFactory.factory'); k=$(manifest '.dexFactory.kind')
+  n=$(manifest '.dexFactory.safeTxNonce')
+  paused false dexFactory
+  expect_nonce "$n" dexFactory
+  [[ $(cast call "$lc" "dexFactories(address)(bool,uint8)" "$f" --rpc-url "$RPC" | head -1) == false ]] || { echo "$f is listed before 12.11a"; exit 1; }
+  out=$(python3 "$ROOT/tools/portal9-deploy" safe-tx-hash --step 12.11a --rpc-url "$RPC" 2>&1) || { echo "$out"; exit 1; }
+  sed 's/^/    /' <<<"$out" | tee -a "$LOG" >/dev/null
+  h=$(awk '/^PORTAL9_SAFE_TX_HASH 12.11a /{print $3}' <<<"$out")
+  log "dexFactory	R2: SafeTx hash $h at nonce $n (Safe $SAFE, LineControl $lc); Andrew's vector 0x94d557bee896155c8037f948860b1203db23faf9945fa023353cd86f2857694f $( [[ "$h" == 0x94d557bee896155c8037f948860b1203db23faf9945fa023353cd86f2857694f ]] && echo REPRODUCED || echo 'differs (another Safe or nonce)')"
+  send dexFactory "$SAFE" "$lc" "addDexFactory(address,uint8)" "$f" "$k"
+  out=$(cast call "$lc" "dexFactories(address)(bool,uint8)" "$f" --rpc-url "$RPC" | tr '\n' ' ')
+  [[ "$out" == "true $k " ]] || { echo "dexFactories($f) = $out after 12.11a"; exit 1; }
+  log "dexFactory	dexFactories($f) = $out"
+  paused false dexFactory
+  expect_nonce "$(manifest '.dexFactory.nonceAfter')" dexFactory
+}
+
+step_venue() { # run A21: runbook 12.11b, the venues.py batch (QuoteRegistry.setPriceVenue(factory, kind, true)) at its nonce
+  guard
+  local qr f n file sheet="$TMPDIR/p9-r18-venue-anchors.json" vb="$ROOT/tools/deploy-config/verify_batch.py" out h a
+  qr=$(pred "c['line']['QuoteRegistry']"); f=$(manifest '.priceVenue.factory'); n=$(manifest '.priceVenue.safeTxNonce')
+  file="$DEPLOY/$(manifest '.priceVenue.file')"
+  paused false venue
+  expect_nonce "$n" venue
+  python3 "$ROOT/tools/deploy-config/venues.py" bundle --factory "$f" --config "$(signer_config)" --predicted "$PORTAL9_PREDICTED" \
+    --out "$file" | sed 's/^/    /' | tee -a "$LOG" >/dev/null
+  python3 "$vb" anchors $(verify_args "$file" "$n") --out "$sheet" | sed 's/^/    /' | tee -a "$LOG" >/dev/null
+  a=$(jq -r '.anchors[0].safeTxHash' "$sheet")
+  out=$(python3 "$ROOT/tools/portal9-deploy" safe-tx-hash --step 12.11b --rpc-url "$RPC" 2>&1) || { echo "$out"; exit 1; }
+  sed 's/^/    /' <<<"$out" | tee -a "$LOG" >/dev/null
+  h=$(awk '/^PORTAL9_SAFE_TX_HASH 12.11b /{print $3}' <<<"$out")
+  [[ "$h" == "$a" ]] || { echo "safe-tx-hash $h is not the anchor sheet's $a"; exit 1; }
+  log "venue	R2: SafeTx hash $h at nonce $n = the anchor sheet's (verify_batch.py anchors)"
+  if out=$(python3 "$vb" verify $(verify_args "$file" "$n") --anchors "$sheet" --rpc-url "$RPC" 2>&1); then
+    log "venue	verify_batch.py verify PASSED"
+  else # the factory has no code at the pin: verify's live pin read (venues.evidence) refuses; read at the live head
+    log "venue	verify_batch.py verify at the pin: $(grep -o 'REFUSED.*' <<<"$out" | head -1 | cut -c1-300) (expected at the pin: 0x7F83 has no code before block 27,050,844; venues.py evidence runs at the live head)"
+  fi
+  send venue "$SAFE" "$qr" "$(jq -r '.transactions[0].data' "$file")"
+  out=$(cast call "$qr" "priceVenues(address)(bool,bytes32)" "$f" --rpc-url "$RPC" | tr '\n' ' ')
+  [[ "$out" == "true $(python3 -c 'import sys; print("0x" + sys.argv[1].encode().hex().ljust(64, "0"))' "$(manifest '.priceVenue.venueKind')") " ]] ||
+    { echo "priceVenues($f) = $out after 12.11b"; exit 1; }
+  log "venue	priceVenues($f) = $out"
+  paused false venue
+  expect_nonce "$(manifest '.priceVenue.nonceAfter')" venue
+}
+
+step_postcheck() { # run A21 (T6): CheckPortal9 and the event scan, post-unpause stage, after 12.11b; and R4's cast read
+  guard
+  local out first
+  log "postcheck	forge script CheckPortal9 (PORTAL9_CHECK_STAGE=post-unpause PORTAL9_CHECK_AFTER=12.11b PORTAL9_SAFE_NONCE=$(manifest '.priceVenue.nonceAfter'))"
+  out=$(cd "$PROJ" && PORTAL9_CHECK_STAGE=post-unpause PORTAL9_CHECK_AFTER=12.11b PORTAL9_SAFE_NONCE=$(manifest '.priceVenue.nonceAfter') \
+    forge script script/CheckPortal9.s.sol:CheckPortal9 --rpc-url "$RPC" 2>&1) || { echo "$out" | tail -30; echo "CheckPortal9 post-unpause failed"; exit 1; }
+  grep -E "checks:|MISMATCH|Portal9 check" <<<"$out" | sed 's/^/    /' | tee -a "$LOG" >/dev/null
+  first=$(python3 -c 'import json,sys; print(min(int(r["blockNumber"],16) for r in json.load(open(sys.argv[1]))["receipts"]))' \
+    "$PROJ/broadcast/DeployPortal9Line.s.sol/5042/run-latest.json")
+  for st in "final" "post-unpause --after 12.11b"; do
+    out=$(python3 "$ROOT/tools/portal9-eventscan/eventscan.py" --from-block "$first" --to-block "$(cast block-number --rpc-url "$RPC")" \
+      --stage $st --rpc-url "$RPC" --config "$PORTAL9_CONFIG" --predicted "$PORTAL9_PREDICTED" \
+      --canary-manifest "$PORTAL9_CANARY_MANIFEST" --report "$TMPDIR/p9-r18-eventscan-${st%% *}.json" 2>&1) || true
+    grep -E "^  [a-zA-Z]+ +[0-9]+ difference|^(EXTRA|MISSING|CHANGED|UNKNOWN)|third-party|Portal9 eventscan|^logs:" <<<"$out" | sed "s/^/    [$st] /" | tee -a "$LOG" >/dev/null
+  done
+  grep -q "Portal9 eventscan CLEAN" <<<"$out" || { echo "$out" | tail -20; echo "the post-unpause scan is not CLEAN"; exit 1; }
+  log "postcheck	R4: cast call QuoteRegistry pricePools(address)((address,bool,bytes32,address,bytes32,bool,uint8,uint32,uint128)[],uint16) EURC = $(cast call "$(pred "c['line']['QuoteRegistry']")" "pricePools(address)((address,bool,bytes32,address,bytes32,bool,uint8,uint32,uint128)[],uint16)" "$EURC" --rpc-url "$RPC" | tr '\n' ' ')"
+  rm -f "$DEPLOY/portal9-rehearsal-verify-config.anvil.TEMP.json"
+}
+
 STEPS=(node usdc gas standins predict stageA stageB bundle1 fundsafe bundle2 signers check fundcanary canarybundle
-  canary fundtrader trade plant converge crank claim dryrun unpause)
+  canary fundtrader trade plant converge crank claim dryrun unpause dexfactory venue postcheck)
 if [[ "${1:-}" == all ]]; then
   for s in "${STEPS[@]}"; do echo "== $s"; "step_$s"; done
 elif [[ -n "${1:-}" ]] && declare -F "step_$1" >/dev/null; then
