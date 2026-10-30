@@ -209,7 +209,7 @@ R17c (v2.21) it runs the canary as Safe transactions in the §5.3 order below (`
 > `portal9-canary-manifest.json` that `tools/portal9-deploy bundle --rpc-url arc --safe-nonce 3` writes at 12.2
 > (`tools/portal9-deploy canary-manifest` prints the plan): a quote that cannot price at 12.2 refuses the build unless
 > named in `--skip-unpriced <QUOTE>`, and a canary dropped after a revert (`canary-manifest --drop`, runbook §6.3)
-> shifts every later nonce down by one. ~~The nine-canary numbers below are kept as written for the record.~~ **Run A14
+> ~~shifts every later nonce down by one~~ (**run A21, T1: moves no nonce; its nonce is consumed by a Safe rejection**). ~~The nine-canary numbers below are kept as written for the record.~~ **Run A14
 > (2026-10-26, AF-203):** the step bodies below now carry the eight-canary, manifest-driven values (the runbook says
 > this section wins where they differ, runbook "What this is"); the nine-canary text stays struck through.
 >
@@ -369,7 +369,9 @@ replaces IA-R3b's "`forge clean` before every build", which cost about 2 hours o
     (**`claims.nonceAfter` 12 at step 12.11**), the unpause at `unpause.safeTxNonce` 12 (`unpause.nonceAfter`, `nonce()` 13);
     **run A20:** then step 11a's `addDexFactory` at `unpause.nonceAfter` 13 (`nonce()` ~~**14** at the end~~ 14);
     **run A21:** then step 11b's `setPriceVenue` at `priceVenue.safeTxNonce` 14 (`nonce()` **15** at the end);
-    a skipped or dropped canary shifts every later nonce down by one. AF-93: from `--safe-nonce 2` on,
+    a skipped canary (at the build, before anything is signed) compacts the plan; ~~a skipped or dropped canary shifts
+    every later nonce down by one~~ **a dropped canary moves no nonce (run A21, T1): its nonce is consumed by a Safe
+    rejection and the claims batch is rebuilt at its same nonce (runbook §6.3 step 5)**. AF-93: from `--safe-nonce 2` on,
     the checker refuses zero baskets. Add one for every rejection the Safe executes (§5.4 burns a nonce this way), and record
     each in the session log. A Safe transaction that reverts as a whole uses no nonce. A mismatch is a stop: find the
     unexpected Safe transaction in the Safe's history before anything else.

@@ -281,6 +281,9 @@ def check_targets(batch, cfg, predicted, rpc=None):
     """R2-T-7: every call's `to` is known (static, or with `rpc` a basket / escrow on chain) and its `value` is 0;
     with `rpc`, every target has code."""
     static = static_targets(cfg, predicted)
+    if is_rejection(batch):  # run A21 (T1): the one call to the Safe itself, checked by check_rejection
+        check_rejection(batch, cfg)
+        return
     for i, t in enumerate(batch["transactions"]):
         if str(t.get("value")) != "0":
             raise Refused(f"transactions[{i}] sends value {t.get('value')}: no deploy, canary or claims batch sends "
@@ -343,7 +346,8 @@ REBUILT_SUFFIX = " (rebuilt, runbook 6.3)"
 # Run A18: a "price venue" bundle (venues.py): `Portal 9 price venue approve <KEY> (runbook 6.7)` approves a known
 # POST-DEPLOY venue (setPriceVenue(factory, kind, true)); `withdraw` withdraws a known venue no live route uses.
 NAME_RE = re.compile(r"^Portal 9 (configure \(10 step 4\)|standard baskets|canary (.+?) \(10 step 6\)"
-                     r"|price pools (.+?) \(runbook 6\.([45])\)|price venue (approve|withdraw) (\S+) \(runbook 6\.7\))"
+                     r"|price pools (.+?) \(runbook 6\.([45])\)|price venue (approve|withdraw) (\S+) \(runbook 6\.7\)"
+                     r"|rejection of canary (\S+) at Safe tx nonce (\d+) \(runbook 6\.3\))"
                      + f"(?:{re.escape(REBUILT_SUFFIX)})?$")
 MAX_PRICE_POOLS = 3  # ArgusV6QuoteRegistry.MAX_PRICE_POOLS (R-QR-3: 1 to 3 pools)
 TWAP_VENUES = ("UNI_V3_TWAP", "AERO_LITE_TWAP")
@@ -400,6 +404,22 @@ def canary_salt(tag, quote):
     return "0x" + keccak256(enc).hex()
 
 
+def is_rejection(batch):
+    return (NAME_RE.match((batch.get("meta") or {}).get("name") or "") or [None, ""])[1].startswith("rejection")
+
+
+def check_rejection(batch, cfg):
+    """Run A21 (T1): a dropped canary's nonce is consumed by a Safe rejection, exactly what the Safe UI's "Reject"
+    proposes: ONE transaction to the Safe itself, value 0, empty data (operation CALL, gas fields 0: safe_tx). Anything
+    else under the rejection name is refused, so the name can never carry a call."""
+    txs = batch.get("transactions")
+    safe = lo((cfg.get("addresses") or {}).get("safe"))
+    if not (isinstance(txs, list) and len(txs) == 1 and lo(txs[0].get("to")) == safe and str(txs[0].get("value")) == "0"
+            and lo(txs[0].get("data")) in ("0x", "")):
+        raise Refused("a rejection is exactly one transaction to the Safe itself with value 0 and empty data (the Safe "
+                      "UI's Reject; run A21, T1)")
+
+
 def batch_kind(batch):
     m = NAME_RE.match((batch.get("meta") or {}).get("name") or "")
     if not m:
@@ -413,6 +433,8 @@ def batch_kind(batch):
         return ("pricepools-admit" if m.group(4) == "4" else "pricepools"), m.group(3)
     if m.group(1).startswith("price venue"):  # run A18
         return f"venue-{m.group(5)}", m.group(6)
+    if m.group(1).startswith("rejection"):  # run A21 (T1): a dropped canary's nonce, consumed by a Safe rejection
+        return "rejection", m.group(7)
     name = m.group(2)
     return ({"fund": "fund", "claims": "claims"}.get(name, "canary")), name
 
@@ -428,22 +450,79 @@ def manifest_for(cfg_path):
 
 def load_manifest(path):
     """The manifest's excluded names: (skipped, dropped), each a set of canary names; ({}, {}) without a file."""
+    man = read_manifest(path)
+    return {x["name"] for x in man["skipped"]}, {x["name"] for x in man["dropped"]}
+
+
+def read_manifest(path):
+    """The manifest as a dict ({skipped: [], dropped: []} without a file); refused unless it has both lists."""
     if not path or not os.path.exists(path):
-        return set(), set()
+        return {"skipped": [], "dropped": []}
     with open(path) as f:
         man = json.load(f)
     if not isinstance(man.get("skipped"), list) or not isinstance(man.get("dropped"), list):
         raise Refused(f"{os.path.basename(path)} is not a canary manifest (skipped, dropped)")
-    return {x["name"] for x in man["skipped"]}, {x["name"] for x in man["dropped"]}
+    return man
 
 
-_MANIFEST = {"skipped": set(), "dropped": set(), "path": None}
+_MANIFEST = {"skipped": set(), "dropped": set(), "path": None, "man": {"skipped": [], "dropped": []}}
 
 
 def use_manifest(path):
-    """Run A12: the canary checks exclude the manifest's skipped and dropped canaries."""
-    _MANIFEST["skipped"], _MANIFEST["dropped"] = load_manifest(path)
+    """Run A12: the canary checks exclude the manifest's skipped and dropped canaries. Run A21 (T1): the whole manifest
+    is kept, for the nonce each of its batches is bound to and the files it supersedes."""
+    _MANIFEST["man"] = read_manifest(path)
+    _MANIFEST["skipped"] = {x["name"] for x in _MANIFEST["man"]["skipped"]}
+    _MANIFEST["dropped"] = {x["name"] for x in _MANIFEST["man"]["dropped"]}
     _MANIFEST["path"] = path if path and os.path.exists(path) else None
+
+
+def manifest_nonce(path, batch):
+    """Run A21 (T1, Andrew's round 7): the Safe tx nonce the manifest binds this batch file to, or None for a batch the
+    manifest does not plan. A canary's is its row's (by name), the fund's and the claims' theirs (by file name), a
+    dropped canary's rejection the rejection's, and 12.11b's venue batch the manifest's `priceVenue` (R1). Refused:
+    a file the manifest SUPERSEDES (by sha256: the claims batch a drop rebuilt), at any nonce; a dropped or skipped
+    canary's own batch (as since run A12)."""
+    man = _MANIFEST["man"]
+    if not _MANIFEST["path"]:
+        return None
+    sha = file_sha256(path)
+    for x in man.get("superseded") or []:
+        if x.get("sha256") == sha:
+            raise Refused(f"{os.path.basename(path)} (sha256 {sha}) is SUPERSEDED in the canary manifest by "
+                          f"{x.get('supersededBy')} ({x.get('reason')}): never sign or execute it; discard any signature "
+                          "of it (run A21, T1)")
+    kind, name = batch_kind(batch)
+    base = os.path.basename(path)
+    if kind == "canary":
+        rows = [c for c in man.get("canaries") or [] if c.get("name") == name]
+        return rows[0]["safeTxNonce"] if rows else None
+    if kind == "fund":
+        return (man.get("fund") or {}).get("safeTxNonce")
+    if kind == "claims":
+        c = man.get("claims") or {}
+        if c.get("file") and base != c["file"]:
+            raise Refused(f"{base} is not the manifest's claims batch {c['file']} (after a drop the rebuilt one; run A21)")
+        return c.get("safeTxNonce")
+    if kind == "rejection":
+        rows = [r for r in man.get("rejections") or [] if r.get("name") == name]
+        if not rows:
+            raise Refused(f"the canary manifest records no rejection for {name} (canary-manifest --drop writes it)")
+        return rows[0]["safeTxNonce"]
+    pv = man.get("priceVenue") or {}
+    if kind == "venue-approve" and name == pv.get("venueKey"):  # run A21 (R1): 12.11b
+        return pv.get("safeTxNonce")
+    return None
+
+
+def require_manifest_nonce(path, batch, nonce):
+    """Run A21 (T1): a batch the manifest plans verifies at its manifest nonce only."""
+    _MANIFEST["current_sha"] = file_sha256(path) if os.path.exists(path) else None
+    want = manifest_nonce(path, batch)
+    if want is not None and want != nonce:
+        raise Refused(f"{os.path.basename(path)} is planned at Safe tx nonce {want} in the canary manifest, not {nonce}: "
+                      "a batch verifies only at its own nonce (no nonce moves after a drop; run A21, T1)")
+    return want
 
 
 def pool_rule_problems(pools, band):
@@ -792,9 +871,28 @@ def check_fund(batch, cfg, predicted, sigs, rpc):
     trader = lo(cfg["addresses"]["canaryTrader"] or "")
     if not re.fullmatch(r"0x[0-9a-f]{40}", trader):
         raise Refused("addresses.canaryTrader is null: the fund bundle has no recipient")
-    need, order = {}, []
-    for _, q in canary_quotes(cfg, predicted, rpc, include_dropped=True):  # run A12: the fund batch predates a drop
-        per = buy_raw(rpc, predicted, q)
+    need, order, unbounded = {}, [], set()
+    for name, q in canary_quotes(cfg, predicted, rpc, include_dropped=True):  # run A12: the fund batch predates a drop
+        try:
+            per = buy_raw(rpc, predicted, q)
+        except Refused:
+            if name not in _MANIFEST["dropped"]:
+                raise
+            # Run A21 (T1; Andrew's round 7: "today both refuse after a drop"): a dropped canary's quote that no longer
+            # prices (the reason it was dropped) cannot bound its share live. The signed fund batch stands as built:
+            # its tokens keep their order and recipient, and its share is bounded only by the file being the one the
+            # build wrote (the manifest's fund.sha256, the file the anchors were made for).
+            want = (_MANIFEST["man"].get("fund") or {}).get("sha256")
+            if not want or want != _MANIFEST.get("current_sha"):
+                raise Refused(f"canary fund: the dropped canary {name}'s quote has no live price, and this fund batch is "
+                              "not the one the build wrote (the manifest's fund.sha256): its share cannot be bounded "
+                              "(run A21, T1)") from None
+            for t in ([q] if not is_basket(rpc, predicted, q) else constituents(rpc, q)):
+                if t not in need:
+                    order.append(t)
+                    need[t] = 0
+                unbounded.add(t)
+            continue
         parts = [(q, per)] if not is_basket(rpc, predicted, q) else \
             list(zip(constituents(rpc, q), amounts_for(rpc, q, per)))
         for t, a in parts:
@@ -811,7 +909,10 @@ def check_fund(batch, cfg, predicted, sigs, rpc):
         if sig != "transfer(address,uint256)" or lo(to) != trader:
             raise Refused(f"canary fund: transactions[{i}] is not transfer(addresses.canaryTrader, amount) (RA-T-2)")
         cap = need[order[i]] * 3 // 2
-        if not 0 < amount <= cap:
+        if order[i] in unbounded and amount > 0:  # run A21 (T1): a dropped, unpriceable share; the file is the built one
+            print(f"canary fund: transactions[{i}] sends {amount} of {order[i]}: not bounded live (a dropped canary's "
+                  "quote has no price); the batch is byte-identical to the build's (manifest fund.sha256)")
+        elif not 0 < amount <= cap:
             raise Refused(f"canary fund: transactions[{i}] sends {amount}, outside (0, {cap}] (1.5 x the canary "
                           "buys at the live price; RA-T-2)")
         if lo(t["data"]) != lo(calldata(sigs, "transfer(address,uint256)", [trader, amount])):
@@ -861,6 +962,14 @@ def check_arguments(batch, cfg, predicted, idx, rpc=None, live=None):
             _, bad = venues.evidence(rpc, v)
             if bad:
                 raise Refused(f"price venue approve {name}: the venue on chain is not the pinned one: " + "; ".join(bad))
+    elif kind == "rejection":  # run A21 (T1): its nonce is bound by manifest_nonce; nothing else to derive
+        check_rejection(batch, cfg)
+        if name not in _MANIFEST["dropped"]:
+            raise Refused(f"rejection of canary {name}: the canary manifest does not list {name} as dropped")
+        m = NAME_RE.match(batch["meta"]["name"])
+        rows = [r for r in _MANIFEST["man"].get("rejections") or [] if r.get("name") == name]
+        if not rows or rows[0]["safeTxNonce"] != int(m.group(8)):
+            raise Refused(f"rejection of canary {name}: its name's nonce {m.group(8)} is not the manifest's rejection nonce")
     elif kind == "canary" and name in _MANIFEST["skipped"] | _MANIFEST["dropped"]:
         raise Refused(f"canary {name} is {'skipped' if name in _MANIFEST['skipped'] else 'dropped'} in the canary manifest "
                       f"({os.path.basename(_MANIFEST['path'] or '')}): its batch is not to be signed (run A12)")
@@ -889,6 +998,9 @@ def check_batch(batch, cfg, idx, labels, multisend):
     made_for = (batch.get("meta") or {}).get("createdFromSafeAddress")
     if lo(made_for) != lo(safe):
         raise Refused(f"the batch was made for Safe {made_for!r}, the config's is {safe}")
+    if is_rejection(batch):  # run A21 (T1): a Safe rejection, the one transaction that targets the Safe
+        check_rejection(batch, cfg)
+        return [f"    1. the Safe {safe} (no call: a rejection, value 0, empty data)"], safe_tx(batch, None)
     lines = []
     for i, t in enumerate(batch["transactions"]):
         if lo(t.get("to")) == lo(safe):
@@ -982,9 +1094,10 @@ def anchors(a):
             print(f"{os.path.basename(path)}: {note}")
         check_targets(b, cfg, predicted, rpc)
         _, tx = check_batch(b, cfg, idx, labels, ms)
+        n = a.nonce + i
+        require_manifest_nonce(path, b, n)  # run A21 (T1): superseded refused; a planned batch at its own nonce only
         live = {}
         check_arguments(b, cfg, predicted, idx, rpc, live)  # RA-T-2: every argument derived or bounded
-        n = a.nonce + i
         row = {"bundle": os.path.basename(path), "bundleSha256": file_sha256(path), "nonce": n,
                "to": tx["to"], "operation": tx["operation"],
                "dataKeccak": "0x" + keccak256(bytes.fromhex(tx["data"][2:])).hex(),
@@ -1019,6 +1132,7 @@ def verify(a):
     rpc = make_rpc(a.rpc_url, is_rehearsal(cfg))
     n = check_chain(rpc, cfg, a.nonce, owners, threshold)  # the chain first: every later read is from it
     batch = load(a.bundle[0])
+    require_manifest_nonce(a.bundle[0], batch, a.nonce)  # run A21 (T1): superseded refused; planned at its nonce only
     note = check_predicted_binding(batch, a.predicted, is_rehearsal(cfg))  # AF-93
     if note:
         print(f"{os.path.basename(a.bundle[0])}: {note}")

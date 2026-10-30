@@ -826,30 +826,111 @@ class CanaryManifest(Exits):
         self.refused(pd.canary_manifest, s, 3, self.cfg(), ("GBPA",), want="named no skipped canary")
         self.refused(pd.canary_manifest, {"canaries": "x"}, 3, self.cfg(), want="not what this tool reads")
 
-    def test_drop_shifts_every_later_nonce_and_rebuilds_the_claims(self):
+    def claims(self, n=3):
+        return {"chainId": "5042", "meta": {"name": "Portal 9 canary claims (10 step 6)", "description": "",
+                                             "createdFromSafeAddress": self.SAFE, "checksum": "0x0"},
+                "transactions": [{"to": "0x" + f"e{i}" * 20, "value": "0", "data": "0x" + "ab" * 4} for i in range(1, n + 1)]}
+
+    def drop(self, man, name, live=None, claims=None):
+        """canary-manifest --drop's core, the Safe's nonce() read live = the dropped canary's own (its batch reverted)."""
+        g = next(c for c in man["canaries"] if c["name"] == name)
+        return pd.drop_canary(man, name, f"priceUsd({name}) not ok at block 200; M dropped it",
+                              claims or self.claims(len(man["canaries"])), g["safeTxNonce"] if live is None else live,
+                              "c1" * 32, self.SAFE, "d2" * 32)
+
+    def test_T1_drop_moves_no_nonce_and_a_rejection_takes_the_dropped_ones(self):
+        """Run A21 (T1, Andrew's round 7): a drop never shifts a safeTxNonce / nonceAfter. The dropped canary's nonce is a
+        Safe rejection (to the Safe, value 0, empty data); the claims batch is rebuilt at its SAME nonce and the old
+        file is superseded by sha256; 12.11a and 12.11b keep their nonces."""
         man = pd.canary_manifest(self.set(), 3, self.cfg(), ("GBPA",))
-        claims = {"chainId": "5042", "meta": {"name": "Portal 9 canary claims (10 step 6)", "description": "",
-                                               "createdFromSafeAddress": "0x" + "5a" * 20, "checksum": "0x0"},
-                  "transactions": [{"to": "0x" + f"e{i}" * 20, "value": "0", "data": "0x" + "ab" * 4} for i in (1, 2, 3)]}
-        out, rebuilt = pd.drop_canary(man, "EURC", "SeedTooExpensive at nonce 4, block 200; M dropped it", claims)
+        claims = self.claims()
+        out, rebuilt, rej = self.drop(man, "EURC", claims=claims)
         self.assertEqual([c["name"] for c in out["canaries"]], ["USDC", "bUSDC-EURC"])
-        self.assertEqual([c["safeTxNonce"] for c in out["canaries"]], [3, 4])
-        self.assertEqual((out["fund"]["safeTxNonce"], out["claims"]["safeTxNonce"], out["unpause"]["safeTxNonce"]), (5, 6, 7))
+        self.assertEqual([c["safeTxNonce"] for c in out["canaries"]], [3, 5])  # bUSDC-EURC keeps 5
+        for k in ("fund", "claims", "unpause", "dexFactory", "priceVenue"):
+            self.assertEqual((out[k]["safeTxNonce"], out[k]["nonceAfter"]), (man[k]["safeTxNonce"], man[k]["nonceAfter"]), k)
+        self.assertEqual(out["rejections"], [{"name": "EURC", "safeTxNonce": 4, "nonceAfter": 5,
+                                              "file": f"portal9-safe-tx-rejection-EURC{pd.VARIANT}.json"}])
         self.assertEqual(out["dropped"][0]["name"], "EURC")
-        self.assertEqual(out["dropped"][0]["droppedSafeTxNonce"], 4)
+        self.assertEqual(out["dropped"][0]["droppedSafeTxNonce"], 4)  # the keeper's rehearse-p9 reads it
+        self.assertEqual(out["dropped"][0]["rejectionFile"], out["rejections"][0]["file"])
+        self.assertEqual(out["superseded"], [{"file": man["claims"]["file"], "sha256": "c1" * 32,
+                                              "supersededBy": out["claims"]["file"],
+                                              "reason": "the claims batch without EURC's escrow (canary-manifest --drop "
+                                                        "EURC), at the same nonce 7"}])
         self.assertEqual(out["counts"], {"canaries": 2, "quotes": 1, "baskets": 1, "skipped": 1, "dropped": 1,
                                          "admittedQuotesInConfig": 3})
+        self.assertEqual(out["steps"]["12.3 rejection Safe tx nonces (dropped canaries)"], [4])
+        self.assertEqual(out["steps"]["12.6 PORTAL9_CANARY_CONVERGED"], "2/2")
         self.assertTrue(out["claims"]["file"].endswith(f"portal9-safe-bundle-canary-claims.rebuilt{pd.VARIANT}.json"))
         self.assertEqual([t["to"] for t in rebuilt["transactions"]], [claims["transactions"][0]["to"], claims["transactions"][2]["to"]])
         self.assertEqual(rebuilt["meta"]["name"], "Portal 9 canary claims (10 step 6) (rebuilt, runbook 6.3)")
         self.assertEqual(rebuilt["meta"]["checksum"], pd.tx_builder_checksum(rebuilt))
         self.assertEqual(claims["meta"]["checksum"], "0x0")  # the input is not changed in place
-        self.refused(pd.drop_canary, man, "XAUM", "r", claims, want="is not a canary of the manifest")
-        bad = dict(claims, transactions=claims["transactions"][:2])
-        self.refused(pd.drop_canary, man, "EURC", "r", bad, want="calls, the manifest")
+        self.assertEqual(rej["transactions"], [{"to": self.SAFE, "value": "0", "data": "0x"}])
+        self.assertEqual(rej["meta"]["name"], "Portal 9 rejection of canary EURC at Safe tx nonce 4 (runbook 6.3)")
+        self.assertEqual((rej["chainId"], rej["meta"]["createdFromSafeAddress"], rej["meta"]["portal9PredictedSha256"]),
+                         ("5042", self.SAFE, "d2" * 32))
+        self.assertEqual(rej["meta"]["checksum"], pd.tx_builder_checksum(rej))
+
+    def test_T1_drop_at_every_canary_position(self):
+        """Run A21 (T1): the committed seven-canary plan, each canary dropped in turn: every other nonce unchanged, the
+        rejection at the dropped one's nonce, the rebuilt claims at 11 without that escrow, 12.11a 13 and 12.11b 14."""
+        names = ["USDC", "EURC", "cirBTC", "XAUM", "ARGUS", "bUSDC-EURC", "bUSDC-ARGUS"]
+        s = {"block": 1, "canaries": [{"name": n, "quote": "0x" + "%02x" % i * 20, "token": "0x" + "%02x" % (i + 16) * 20,
+                                       "file": f"canary-{n}"} for i, n in enumerate(names)], "skipped": []}
+        c = {"chainId": 5042, "addresses": {"safe": self.SAFE}, "quoteOrder": names[:5],
+             "quotes": {q: {"admitAtDeploy": True} for q in names[:5]}}
+        man = pd.canary_manifest(s, 3, c)
+        claims = self.claims(7)
+        for i, n in enumerate(names):
+            out, rebuilt, rej = self.drop(man, n, claims=claims)
+            self.assertEqual({x["name"]: x["safeTxNonce"] for x in out["canaries"]},
+                             {m: 3 + j for j, m in enumerate(names) if m != n}, n)
+            self.assertEqual([r["safeTxNonce"] for r in out["rejections"]], [3 + i], n)
+            self.assertEqual((out["fund"]["safeTxNonce"], out["claims"]["safeTxNonce"], out["unpause"]["safeTxNonce"],
+                              out["dexFactory"]["safeTxNonce"], out["priceVenue"]["safeTxNonce"],
+                              out["priceVenue"]["nonceAfter"]), (10, 11, 12, 13, 14, 15), n)
+            self.assertEqual(len(rebuilt["transactions"]), 6, n)
+            self.assertNotIn(claims["transactions"][i], rebuilt["transactions"], n)
+            self.assertIn(f"nonce {3 + i} ", rej["meta"]["name"], n)
+        # a second drop after the first: the first rejection stays, the rebuilt claims is superseded in turn
+        out, rebuilt, _ = self.drop(man, "EURC", claims=claims)
+        out2, rebuilt2, _ = pd.drop_canary(out, "XAUM", "r", rebuilt, 6, "e3" * 32, self.SAFE, "d2" * 32)
+        self.assertEqual([r["safeTxNonce"] for r in out2["rejections"]], [4, 6])
+        self.assertEqual([x["sha256"] for x in out2["superseded"]], ["c1" * 32, "e3" * 32])
+        self.assertEqual(len(rebuilt2["transactions"]), 5)
+        self.assertEqual(out2["claims"]["safeTxNonce"], 11)
+
+    def test_T1_a_drop_is_refused_for_a_canary_whose_nonce_executed(self):
+        man = pd.canary_manifest(self.set(), 3, self.cfg(), ("GBPA",))
+        self.refused(self.drop, man, "EURC", 5, want="its Safe tx nonce 4 has already executed (the Safe's nonce() is 5)")
+        self.refused(self.drop, man, "USDC", 4, want="has already executed")
+        out, _, _ = self.drop(man, "bUSDC-EURC", 4)  # a later canary may be dropped before its turn (nonce() 4 < 5)
+        self.assertEqual(out["rejections"][0]["safeTxNonce"], 5)
+        self.refused(self.drop, man, "EURC", -1, want="is not a nonce")
+        self.refused(pd.drop_canary, man, "XAUM", "r", self.claims(), 3, "c1" * 32, self.SAFE, "d2" * 32,
+                     want="is not a canary of the manifest")
+        self.refused(pd.drop_canary, man, "EURC", "r", self.claims(2), 4, "c1" * 32, self.SAFE, "d2" * 32,
+                     want="calls, the manifest")
         one = pd.canary_manifest({"block": 1, "canaries": self.set()["canaries"][:1], "skipped": []}, 3, self.cfg())
-        self.refused(pd.drop_canary, one, "USDC", "r", dict(claims, transactions=claims["transactions"][:1]),
+        self.refused(pd.drop_canary, one, "USDC", "r", self.claims(1), 3, "c1" * 32, self.SAFE, "d2" * 32,
                      want="the last canary")
+
+    def test_T1_drop_needs_the_live_nonce(self):
+        """main(): canary-manifest --drop without --rpc-url is refused before anything is written."""
+        real, saved = sys.argv, pd.load_manifest
+        pd.load_manifest = lambda *a, **k: {"canaries": []}
+        try:
+            sys.argv = ["x", "canary-manifest", "--drop", "EURC", "--reason", "r"]
+            for f in ("require_build_settings", "require_audit_binding", "require_known_arc"):
+                setattr(self, "_" + f, getattr(pd, f))
+                setattr(pd, f, lambda *a, **k: None)
+            self.refused(pd.main, want="needs --rpc-url arc")
+        finally:
+            sys.argv, pd.load_manifest = real, saved
+            for f in ("require_build_settings", "require_audit_binding", "require_known_arc"):
+                setattr(pd, f, getattr(self, "_" + f))
 
     def test_R1_12_11a_and_12_11b_are_in_the_nonce_plan(self):
         """Run A21 (R1, M 2026-10-30; DR-C-113): the manifest plans 12.11a (addDexFactory, by hand) at the unpause's
@@ -995,10 +1076,7 @@ class CanaryManifest(Exits):
             json.dump(bad, f)
         self.refused(pd.load_manifest, p, self.cfg(), want="is for Safe 5")
         # canary-manifest --drop keeps both fields (dict(man) copies every key; pinned here)
-        claims = {"chainId": "5042", "meta": {"name": "Portal 9 canary claims (10 step 6)", "description": "",
-                                               "createdFromSafeAddress": self.SAFE, "checksum": "0x0"},
-                  "transactions": [{"to": "0x" + f"e{i}" * 20, "value": "0", "data": "0x" + "ab" * 4} for i in (1, 2, 3)]}
-        out, _ = pd.drop_canary(man, "EURC", "SeedTooExpensive at nonce 4; M dropped it", claims)
+        out, _, _ = self.drop(man, "EURC")
         self.assertEqual((out["chainId"], out["safe"]), (5042, self.SAFE))
         with open(p, "w") as f:
             json.dump(out, f)

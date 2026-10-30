@@ -35,7 +35,8 @@
   actually built, and since run A13 the chain and Safe it belongs to, `chainId` / `safe`, refused elsewhere when they
   are not the config's; `tools/portal9-deploy canary-manifest` prints the plan): a quote that cannot price at 12.2 refuses the
   build unless named in `--skip-unpriced <QUOTE>` (never silent; §6.3), and a canary whose batch reverts after the build
-  because its quote drained is dropped by `canary-manifest --drop` with every later nonce shifted (§6.3). **§6.5** is the
+  because its quote drained is dropped by `canary-manifest --drop` ~~with every later nonce shifted~~ (**run A21: no nonce
+  moves; the dropped canary's nonce is consumed by a Safe rejection**) (§6.3). **§6.5** is the
   procedure for adding or replacing a price pool (an alert, a read-only re-measure with the factory enumeration, M's
   decision, a Safe `setPricePools` bundle verified by `verify_batch.py`, the post-execution check, the follow-up PR).
   `script/` and `tools/deploy-config` changed in this run, so **the next hand-off tag's audit scope includes them**
@@ -64,7 +65,7 @@
   procedure, built by `venues.py` and checked by `verify_batch.py`) at Safe tx nonce **14**, right after 12.11a, so the
   Safe's `nonce()` is **15 at the end** (12.12, 12.13). It approves the venue only: no route changes on deploy day.
   12.11a and 12.11b are in the canary manifest's plan (`dexFactory`, `priceVenue`): every tool and check reads their
-  nonces there.
+  nonces there. A canary dropped by §6.3 no longer shifts any nonce: its nonce is consumed by a Safe rejection.
 - **What this is.** The P7 sequence in the order Potato and the Safe signers run it, built only from what already
   exists. **The authoritative command text is `docs/portal9/PORTAL9_DEPLOY_SCRIPTS_REPORT.md` §5.3** (written in R17,
   updated through IA-F3b and IA-M2). This runbook adds the inputs list (§1), a preflight (§2), the Safe-nonce table
@@ -342,7 +343,7 @@ since run A17: 5 `admitQuote` + 4 `setPricePools`; no WETH or GBPA call**; `paus
 | 12.9 | anyone | CTO and recovery dry-runs, `eth_call` only | — | ~~14~~ ~~13~~ **12** | no revert; `creatorOfRecord` still the Safe |
 | 12.10 | M, team | `tools/portal9-deploy etherscan-launch --rpc-url arc --token <the ~~9~~ ~~8~~ 7 canary tokens, the manifest's `canaries[].token`> --verify` (read-only), then the per-launch seeds by hand (§5 item 4) | — | ~~14~~ ~~13~~ **12** | every part `recompiledEqual: true`; each seed page an exact match |
 | 12.11 | M, Safe | `check --safe-nonce 12` (~~14~~ ~~13~~; the manifest's `claims.nonceAfter`, run A17), event scan `--stage final` twice (it reads the manifest beside the config: a skipped or dropped canary has no `Launched`) (**v2.30:** expects exactly one Portal-deposited vesting-vault `Locked`, the EURC canary's; other depositors' locks are listed as third-party activity, R2-T-1), then **`LineControl.unpause()`** | ~~14~~ ~~13~~ **12** (`unpause.safeTxNonce`) | ~~15~~ ~~14~~ **13** (`unpause.nonceAfter`) | §6 |
-| 12.11a | Safe | **Run A20 (M, 2026-10-28; register DR-C-112; AF-326): list Aero's full-launch CL factory for `markPool`, right after 12.11's unpause, before 12.12.** ONE Safe transaction **made by hand in the Safe UI** (contract interaction, as step 9's `setSignerSet`; not in bundle 1, no tool builds it): to **`LineControl`** = `jq -r .line.LineControl docs/portal9/deploy/portal9-predicted-addresses.json` (the address 12.11's `check` verified), value 0, call **`addDexFactory(address factory, uint8 kind)`** (selector `0x21a8c1cc`) with `factory` = **`0x7F83235643181E440433400a027618Cd50879751`** and `kind` = **`2`** (`VenueKind.CL_TICKSPACING`, `contracts-portal9/src/types/ArgusV6Types.sol:47`; the config's `kindId` 2, `line.dexFactories`). **Add-only, never removable** (the kind can be corrected once, `correctDexFactoryKind`): every signer runs §6's "12.11a checklist" before signing. After a §6.3 drop the nonce is the manifest's shifted `unpause.nonceAfter` | **13** (`dexFactory.safeTxNonce` = `unpause.nonceAfter`; run A21: from the manifest) | **14** (`dexFactory.nonceAfter`) | `cast call <lc> "dexFactories(address)(bool,uint8)" 0x7F83235643181E440433400a027618Cd50879751 --rpc-url arc` prints `true` and `2`; the receipt holds exactly one `DexFactoryAdded(0x7F83…, 2)` from `<lc>`; `launchesPaused()` still `false`; then the keeper's `p9.yaml` entry (§6); then 12.11b |
+| 12.11a | Safe | **Run A20 (M, 2026-10-28; register DR-C-112; AF-326): list Aero's full-launch CL factory for `markPool`, right after 12.11's unpause, before 12.12.** ONE Safe transaction **made by hand in the Safe UI** (contract interaction, as step 9's `setSignerSet`; not in bundle 1, no tool builds it): to **`LineControl`** = `jq -r .line.LineControl docs/portal9/deploy/portal9-predicted-addresses.json` (the address 12.11's `check` verified), value 0, call **`addDexFactory(address factory, uint8 kind)`** (selector `0x21a8c1cc`) with `factory` = **`0x7F83235643181E440433400a027618Cd50879751`** and `kind` = **`2`** (`VenueKind.CL_TICKSPACING`, `contracts-portal9/src/types/ArgusV6Types.sol:47`; the config's `kindId` 2, `line.dexFactories`). **Add-only, never removable** (the kind can be corrected once, `correctDexFactoryKind`): every signer runs §6's "12.11a checklist" before signing. ~~After a §6.3 drop the nonce is the manifest's shifted `unpause.nonceAfter`~~ **Run A21 (T1): a §6.3 drop moves no nonce** (the dropped canary's nonce is a Safe rejection), so 12.11a stays at `dexFactory.safeTxNonce` | **13** (`dexFactory.safeTxNonce` = `unpause.nonceAfter`; run A21: from the manifest) | **14** (`dexFactory.nonceAfter`) | `cast call <lc> "dexFactories(address)(bool,uint8)" 0x7F83235643181E440433400a027618Cd50879751 --rpc-url arc` prints `true` and `2`; the receipt holds exactly one `DexFactoryAdded(0x7F83…, 2)` from `<lc>`; `launchesPaused()` still `false`; then the keeper's `p9.yaml` entry (§6); then 12.11b |
 | 12.11b | Safe | **Run A21 (M, 2026-10-30; register DR-C-113): approve Aero's `0x7F83` as an `AERO_LITE_TWAP` price venue on deploy day, right after 12.11a, before 12.12.** ONE Safe transaction, ONE call, §6.7's procedure: `python3 tools/deploy-config/venues.py bundle --factory 0x7F83235643181E440433400a027618Cd50879751 --out docs/portal9/deploy/portal9-safe-bundle-price-venue-AERO_CL.json` (the manifest's `priceVenue.file`) = `QuoteRegistry.setPriceVenue(0x7F83235643181E440433400a027618Cd50879751, bytes32("AERO_LITE_TWAP"), true)` to `.line.QuoteRegistry`, then `verify_batch.py anchors` and every signer's `verify` at the manifest's `priceVenue.safeTxNonce` (§3.1; `verify` refuses any other nonce). **It approves the venue only: no route changes on deploy day** (EURC, cirBTC, WETH and GBPA stay on §6.5's gated sequence and M's concentration rule). §6's "12.11b" and its checklist (the SafeTx hash from `tools/portal9-deploy safe-tx-hash --step 12.11b`, out of band) | **14** (`priceVenue.safeTxNonce` = `dexFactory.nonceAfter`) | **15** (`priceVenue.nonceAfter`) | `cast call <qr> "priceVenues(address)(bool,bytes32)" 0x7F83235643181E440433400a027618Cd50879751 --rpc-url arc` prints `true` and `0x4145524f5f4c4954455f54574150…` (`AERO_LITE_TWAP`); the receipt holds exactly one `PriceVenueSet(0x7F83…, false, 0, true, AERO_LITE_TWAP)` from `<qr>`; §6.7 step 4's `venues.py post-check` passes; no `PricePoolsSet`; then the keeper note (§6) |
 | 12.12 | trader | **Sell-back by hand** (v1 ruling, M 2026-10-06): sell every canary token, return every balance to the wallet that funded 12.1 (§6.1). **v2.30 (M, 2026-10-12, final):** the Safe's EURC canary dev-lock tokens are **not** part of this step: **the Safe holds them** (§6.1, last part) | — | ~~15~~ ~~14~~ ~~13~~ ~~14~~ **15** (after 12.11b, run A21; the manifest's `priceVenue.nonceAfter`) | the trader holds 0 of each canary token, quote and basket |
 | 12.13 | Potato | **Post-deploy live acceptance** by hand (§6.2): the trade panel's sell path once | — | ~~15~~ ~~14~~ ~~13~~ ~~14~~ **15** (after 12.11b, run A21) | §6.2's pass column |
@@ -947,8 +948,11 @@ executed**. If the **first** canary (Safe tx nonce 3) reverts, `nonce()` is stil
   for, and it refuses a manifest of another chain, Safe or config (`chainId`, `safe`, the quotes' addresses).
 - **A quote that drains between 12.2 and its own batch** (the pool falls under its floor after the build): its Safe
   batch reverts in launch step 1, inside `Portal.launch` (`previewTerms` / the seed read fails: no live price), the
-  whole Safe transaction reverts and **uses no nonce**; the batches signed after it were signed for the later nonces,
-  which are now one too high. The path, **step 5 below**; it changes no config value (AF-110).
+  whole Safe transaction reverts and **uses no nonce**; the batches signed after it were signed for the later nonces.
+  ~~which are now one too high~~ **Run A21 (T1): they keep them**: the dropped canary's nonce is consumed by a Safe
+  rejection, so nothing signed moves. The path, **step 5 below**; it changes no config value (AF-110).
+- **`--skip-unpriced` at the build compacts the nonces, and that stays (run A21, T1):** it acts at 12.2, before anything
+  is signed, so the plan it writes simply has no row for the skipped quote; nothing signed can be left at a stale nonce.
 
 **AF-12 (P9 audit final changes; `R2 J4`, ruled "fix all").** The procedure as written through 2026-10-14 failed at
 its first command: it named the pre-V5 `launch` selector (`0x59a8d3e5`) and a five-word allocation, its nonces were
@@ -1133,41 +1137,71 @@ The canary-fund (12.4, nonce ~~12~~ 11) and claims (12.8, nonce ~~13~~ 12) batch
 canary's claims batch is rebuilt by step 5's tool, not by hand); before executing the canary-fund batch, check again
 that the Safe holds each of its transfer amounts.
 
-**5. The drained quote: drop the canary and shift the nonces (run A12, M 2026-10-25).** When step 1 shows the revert is
+**5. The drained quote: drop the canary; its nonce becomes a Safe rejection (run A12, M 2026-10-25; rewritten in run
+A21 for Andrew's round-7 T1).** When step 1 shows the revert is
 the quote's price source, not its seed or deadline (the launch reverts in its first step because `QuoteRegistry.priceUsd`
 is not ok: `cast call <QuoteRegistry> "priceUsd(address)(uint256,uint256,bool)" "$QUOTE" --rpc-url arc` prints `false`
 last; the pool is under its liquidity floor), a rebuild cannot help: no price, no launch. **Tell M.** M decides between
 waiting (re-execute the signed batch when the pool recovers: step 2) and dropping the canary. If M drops it, **no config
-value changes** (AF-110): the admitted quote stays admitted with its pools; only the canary set and the nonces move.
+value changes** (AF-110): the admitted quote stays admitted with its pools; only the canary set changes. **No nonce
+moves (run A21, T1).** ~~The drop shifted every later safeTxNonce / nonceAfter down by one~~: Andrew's round 7 found that
+the signed batches keep their nonces while the shifted plan re-signs them one lower, so the old fund batch, signed at
+its original nonce, could execute again at the new claims nonce. Now:
+
+- the dropped canary's own nonce is **consumed by a Safe rejection**: a 0-value CALL to the Safe itself with empty data
+  at that nonce, exactly what the Safe UI's **Reject** builds on the queued (reverting) transaction. The tool writes its
+  record (`portal9-safe-tx-rejection-<NAME>.json`, `meta.name` "Portal 9 rejection of canary <NAME> at Safe tx nonce
+  <N> (runbook 6.3)") and the manifest lists it under `rejections`; `verify_batch.py` anchors and verifies it like any
+  batch (one transaction, to the Safe, value 0, empty data, at the manifest's nonce only);
+- **every later batch keeps its nonce** (the canaries after it, the fund, the claims, the unpause, 12.11a, 12.11b);
+- the one batch that must change, **the claims batch without the dropped canary's escrow, is rebuilt at its SAME
+  nonce** (`portal9-safe-bundle-canary-claims.rebuilt.json`), so only one version can ever execute there. The file it
+  replaces is listed under `superseded` by sha256, and **`verify_batch.py` refuses it at every nonce**: every signer
+  who signed it **discards that signature** (in the Safe UI, the rebuilt batch is proposed at the claims nonce and the
+  old proposal is replaced; it is never executed);
+- the drop is **refused for a canary whose nonce has already executed** (the tool reads the Safe's `nonce()` live: a
+  canary at or above it can be dropped, one below it cannot);
+- `verify_batch.py` binds every batch the manifest plans to its manifest nonce (`verify --nonce` of any other is
+  refused), so no file can be verified at a moved nonce.
 
 ```bash
-# Machine: the deploy Mac, the clean clone at $AUDIT, repo root, the §3 shell setup. Offline but for the final anchor.
+# Machine: the deploy Mac, the clean clone at $AUDIT, repo root, the §3 shell setup. Read-only RPC (the Safe's nonce()).
 tools/portal9-deploy canary-manifest                                     # the plan before the drop (read it to M)
-tools/portal9-deploy canary-manifest --drop "$NAME" \
+tools/portal9-deploy canary-manifest --drop "$NAME" --rpc-url arc \
   --reason "priceUsd(<QUOTE>) not ok at block <B>: pool <P> under its floor; M dropped it <date>"
-#   moves NAME to `dropped`, shifts every later safeTxNonce / nonceAfter down by one, and writes the claims batch
-#   without NAME's escrow: portal9-safe-bundle-canary-claims.rebuilt.json (meta.name "... (rebuilt, runbook 6.3)")
-tools/portal9-deploy canary-manifest                                     # the shifted plan: the new nonces for every step
-# Re-anchor the remaining batches at their shifted nonces (§3.1 step 2; the files themselves are unchanged):
-python3 tools/deploy-config/verify_batch.py anchors --rpc-url arc --nonce "$N" --out "$TMPDIR/anchors-after-drop.json" \
-  $(jq -r '.canaries[] | select(.safeTxNonce >= '"$N"') | "--bundle docs/portal9/deploy/" + .file' "$MAN") \
-  --bundle "docs/portal9/deploy/$(jq -r .fund.file "$MAN")" --bundle "docs/portal9/deploy/$(jq -r .claims.file "$MAN")"
+#   moves NAME to `dropped`; NO nonce moves; writes the rejection record for NAME's nonce
+#   (portal9-safe-tx-rejection-$NAME.json, under `rejections`), and the claims batch without NAME's escrow at the SAME
+#   claims nonce (portal9-safe-bundle-canary-claims.rebuilt.json; the old claims file under `superseded`)
+tools/portal9-deploy canary-manifest                                     # the plan after: every nonce as before, plus the REJECTION line
+R=$(jq -r --arg n "$NAME" '.rejections[] | select(.name == $n) | .safeTxNonce' "$MAN")
+# Anchor the two new files at their manifest nonces (§3.1 step 2); every other batch keeps its anchor and signatures:
+python3 tools/deploy-config/verify_batch.py anchors --rpc-url arc --nonce "$R" --out "$TMPDIR/anchors-rejection.json" \
+  --bundle "docs/portal9/deploy/$(jq -r --arg n "$NAME" '.rejections[] | select(.name == $n) | .file' "$MAN")"
+python3 tools/deploy-config/verify_batch.py anchors --rpc-url arc --nonce "$(jq .claims.safeTxNonce "$MAN")" \
+  --out "$TMPDIR/anchors-claims-rebuilt.json" --bundle "docs/portal9/deploy/$(jq -r .claims.file "$MAN")"
 ```
 
-Then, per remaining batch, §3.1 steps 3–4 at its **new** nonce (`verify --nonce <new>`; the manifest's `skipped` and
-`dropped` canaries are refused by `verify`, so the dropped batch cannot be signed by mistake), and the 12.3–12.11 steps
-continue with the manifest's new numbers: 12.5's and 12.6's `--safe-nonce` is `fund.nonceAfter`, 12.6 converges N/N
-with the new `counts.canaries`, 12.8 executes `claims.file` (the rebuilt one), 12.11's `check --safe-nonce` is
-`claims.nonceAfter` and its scan reads the manifest (no `Launched` expected on the dropped quote); **12.11a (run A20)
-is signed at the new `unpause.nonceAfter`**. **The signed
-canary-fund batch is executed as it is** (re-anchored at its new nonce): it still carries the dropped quote's buys,
+Then: **(1) the rejection at nonce `R`:** in the Safe UI, open the queued (reverted) canary transaction at nonce `R` and
+press **Reject**; each signer runs `verify_batch.py verify --bundle <the rejection record> --nonce "$R" --anchors
+<the sheet> --safe-tx <the Safe UI's proposal> --rpc-url arc` and signs only if the hardware wallet shows the sheet's
+hash; execute it (`nonce()` `R + 1`). **(2) the canaries after it, the fund batch, 12.11's unpause and 12.11a / 12.11b:
+as signed, at their own nonces** (each still verifies at its manifest nonce only; the fund batch's dropped share is
+accepted unbounded when the dropped quote no longer prices, only if the file is the one the build wrote, the manifest's
+`fund.sha256`). **(3) the claims:** the rebuilt file at the claims nonce, verified and signed anew; **discard every
+signature of the old claims batch** (the manifest's `superseded`; `verify_batch.py` refuses it at any nonce). The
+manifest's `skipped` and `dropped` canaries are refused by `verify`, so the dropped batch cannot be signed by mistake.
+12.3–12.11b continue with the manifest's numbers, all unchanged: 12.5's and 12.6's `--safe-nonce` is `fund.nonceAfter`,
+12.6 converges N/N with the new `counts.canaries`, 12.8 executes `claims.file` (the rebuilt one), 12.11's `check
+--safe-nonce` is `claims.nonceAfter` and its scan reads the manifest (no `Launched` expected on the dropped quote);
+**12.11a and 12.11b are signed at `dexFactory.safeTxNonce` and `priceVenue.safeTxNonce`, which a drop never moves**.
+**The signed canary-fund batch is executed as it is** (at its own nonce): it still carries the dropped quote's buys,
 which the trader returns at 12.12 with the rest (§6.1; a quote that cannot price cannot be bought, so the trader holds
-it unspent). **Before 12.7, give the keeper's operator the shifted manifest**: ~~with a dropped canary the keeper's
-expected launch count (one per admitted quote and basket, from the config) is one above the manifest's~~ **since keeper
-run B12 (`dc11cd59`, 2026-10-25; run A13) the keeper's `rehearse-p9` expects the manifest's `canaries`** (the dropped
-one is under `dropped`, neither expected nor waited for); a stale copy of the pre-drop manifest would wait for one
-launch that never comes. Record the drop, the reason, the rebuilt claims file's checksum and the new anchor sheet in
-the deploy session log.
+it unspent). **Before 12.7, give the keeper's operator the new manifest** (since keeper run B12 the keeper's
+`rehearse-p9` expects the manifest's `canaries`; **run A21 found: keeper `0f5ee432`'s `rehearse-p9` refuses a manifest
+whose canary nonces have a gap**, "breaks the plan", so after a drop its rehearsal driver cannot read the manifest until
+a keeper run accepts `rejections`, AF-KGAP: until then, after a drop, stop and tell M before 12.7, as for any count
+the keeper cannot match). Record the drop,
+the reason, the rejection's and the rebuilt claims file's checksums and the new anchor rows in the deploy session log.
 
 **Stop and tell M** (do not unpause; launches stay paused, so the line is safe to leave as it is) if:
 - `launchesPaused()` is false, any `allowance(Safe, Portal)` is not 0, or the launched canaries are not exactly the

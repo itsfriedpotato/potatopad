@@ -43,14 +43,18 @@ Subcommands (run from anywhere; Python 3 standard library only):
                                     from the config and checked against the RPC's eth_chainId and every canary batch's
                                     chainId / createdFromSafeAddress (never typed); load_manifest and the keeper's
                                     rehearsal driver refuse a manifest whose chain or Safe is not the config's.
-  tools/portal9-deploy canary-manifest [--drop QUOTE --reason TEXT]
+  tools/portal9-deploy canary-manifest [--drop QUOTE --reason TEXT --rpc-url arc]
                                     Run A12: prints the manifest's nonce plan and counts (offline). --drop QUOTE: a
                                     canary whose Safe batch reverted after the build because its quote drained (runbook
-                                    §6.3, the shifted-nonce path; M decides first): moves it to `dropped`, shifts every
-                                    later nonce down by one, and rebuilds the claims batch without its escrow
+                                    §6.3 step 5; M decides first): moves it to `dropped`. Run A21 (T1, Andrew's round 7):
+                                    NO NONCE MOVES. Its own nonce is consumed by a Safe rejection (to the Safe, value 0,
+                                    empty data: portal9-safe-tx-rejection-<QUOTE>.json, recorded under `rejections`);
+                                    the claims batch is rebuilt without its escrow AT ITS SAME NONCE
                                     (portal9-safe-bundle-canary-claims.rebuilt.json, meta.name "(rebuilt, runbook
-                                    6.3)"; the signed fund batch is kept as it is). No config value changes (AF-110);
-                                    the remaining batches are re-anchored at the shifted nonces (verify_batch.py anchors).
+                                    6.3)") and the file it replaces is recorded under `superseded` by sha256
+                                    (verify_batch refuses it); the signed fund batch is kept as it is. --rpc-url is
+                                    required: a canary whose nonce has executed (nonce() above it, read live) is
+                                    refused. No config value changes (AF-110).
                                     Run A21 (R1): the plan also holds 12.11a (`dexFactory`) and 12.11b (`priceVenue`),
                                     the two Safe transactions after the unpause; every tool and check reads them there.
   tools/portal9-deploy check --rpc-url arc --safe-nonce N
@@ -664,6 +668,10 @@ def cmd_bundle(a):
         sys.exit("portal9-deploy: REFUSING to write the canary manifest:\n  - " + "\n  - ".join(bad))
     for sk in man["skipped"]:
         print(f"canary SKIPPED (--skip-unpriced): {sk['name']} {sk['quote']}: {sk['reason']}")
+    # Run A21 (T1): the fund batch's sha256 as built, so verify_batch can bind the signed file after a drop (a dropped
+    # quote that no longer prices cannot bound its share live)
+    with open(os.path.join(DEPLOY, man["fund"]["file"]), "rb") as f:
+        man["fund"]["sha256"] = hashlib.sha256(f.read()).hexdigest()
     write_json(MANIFEST, man)
     print_plan(man)
 
@@ -750,8 +758,10 @@ def canary_manifest(canary_set, first, cfg, skip_flags=()):
                      "converged N/N, 12.7's keeper count, 12.8's claims, 12.11's check --safe-nonce, the final "
                      "eventscan's launch set (runbook 3, 6, 6.3). `skipped`: quotes that could not price at the build "
                      "and were named in --skip-unpriced (never silent). `dropped`: canaries whose batch reverted after "
-                     "the build (a drained quote; runbook 6.3) and were dropped by `canary-manifest --drop`, every later "
-                     "nonce shifted down by one. The forge canary scripts exclude both lists from the canary set. "
+                     "the build (a drained quote; runbook 6.3) and were dropped by `canary-manifest --drop`; since run A21 (T1) "
+                     "no nonce moves: each dropped canary's nonce is a Safe rejection (`rejections`), the claims batch "
+                     "is rebuilt at its same nonce and the file it replaces is listed by sha256 (`superseded`, never "
+                     "signed). The forge canary scripts exclude both lists from the canary set. "
                      "`chainId` and `safe` (run A13; keeper run B12 found #7): the chain and the Safe this manifest "
                      "belongs to, the config's, checked at the build against the RPC's eth_chainId and every canary "
                      "batch's chainId and createdFromSafeAddress; `canary-manifest`, the later steps and the keeper's "
@@ -770,6 +780,8 @@ def canary_manifest(canary_set, first, cfg, skip_flags=()):
         "canaries": rows,
         "skipped": skipped,
         "dropped": [],
+        "rejections": [],
+        "superseded": [],
         "fund": fund,
         "claims": claims,
         "unpause": unpause,
@@ -825,6 +837,11 @@ def print_plan(man):
         print(f"  skipped  {sk['name']:12} {sk['reason']}")
     for d in man["dropped"]:
         print(f"  dropped  {d['name']:12} {d['reason']}")
+    for r in man.get("rejections") or []:  # run A21 (T1): a dropped canary's nonce is a Safe rejection
+        print(f"  Safe tx nonce {r['safeTxNonce']:>3} -> nonce() {r['nonceAfter']:>3}  REJECTION    {r['file']} "
+              f"(the dropped {r['name']}'s nonce)")
+    for x in man.get("superseded") or []:
+        print(f"  superseded {x['file']} (sha256 {x['sha256'][:16]}...): never signed or executed; by {x['supersededBy']}")
     print(f"  Safe tx nonce {man['fund']['safeTxNonce']:>3} -> nonce() {man['fund']['nonceAfter']:>3}  canary fund   {man['fund']['file']}")
     print(f"  Safe tx nonce {man['claims']['safeTxNonce']:>3} -> nonce() {man['claims']['nonceAfter']:>3}  claims        {man['claims']['file']}")
     print(f"  Safe tx nonce {man['unpause']['safeTxNonce']:>3} -> nonce() {man['unpause']['nonceAfter']:>3}  LineControl.unpause()")
@@ -863,27 +880,54 @@ def load_manifest(path=None, cfg=None):
     return man
 
 
-def drop_canary(man, name, reason, claims_batch):
-    """Run A12 / runbook §6.3's shifted-nonce path: `name`'s batch reverted after the build (its quote drained) and M
-    decided to drop it. Returns (the new manifest, the rebuilt claims batch without its escrow). Every nonce after it
-    moves down by one; nothing else changes (no config value: AF-110)."""
+def drop_canary(man, name, reason, claims_batch, live_nonce, claims_sha256, safe, predicted_sha256):
+    """Runbook §6.3 step 5, as fixed in run A21 (T1, Andrew's round 7): `name`'s batch reverted after the build (its
+    quote drained) and M decided to drop it. NO NONCE MOVES: before run A21 every later safeTxNonce / nonceAfter moved
+    down by one while the batches already signed kept theirs, so the old fund batch could execute again at the new
+    claims nonce. Now the dropped canary's own Safe tx nonce is consumed by a Safe REJECTION (a 0-value CALL to the Safe
+    itself with empty data, at that nonce: what the Safe UI's "Reject" builds; `rejection_batch`), recorded under
+    `rejections`; every later batch keeps its nonce, 12.11a and 12.11b included. The one batch that must change, the
+    claims batch without the dropped canary's escrow, is rebuilt AT ITS SAME NONCE, so only one version can ever
+    execute; the file it replaces is recorded under `superseded` by sha256 (`claims_sha256`), and verify_batch refuses
+    it at any nonce. Refused for a canary whose nonce has already executed (`live_nonce`, the Safe's nonce() read live,
+    above its safeTxNonce). Returns (the new manifest, the rebuilt claims batch, the rejection batch). No config value
+    changes (AF-110)."""
     rows = [c for c in man["canaries"] if c["name"] != name]
     gone = [c for c in man["canaries"] if c["name"] == name]
     if len(gone) != 1:
         sys.exit(f"portal9-deploy: {name!r} is not a canary of the manifest ({[c['name'] for c in man['canaries']]})")
     if not rows:
         sys.exit("portal9-deploy: refusing to drop the last canary")
-    first = man["safeNonceAtBuild"]
-    base = [{k: c[k] for k in ("name", "kind", "quote", "token", "file")} for c in rows]
-    new_rows, fund, claims, unpause, steps = nonce_plan(first, base)
+    g = gone[0]
+    if not isinstance(live_nonce, int) or live_nonce < 0:
+        sys.exit(f"portal9-deploy: the Safe's nonce() {live_nonce!r} is not a nonce")
+    if live_nonce > g["safeTxNonce"]:
+        sys.exit(f"portal9-deploy: refusing to drop {name}: its Safe tx nonce {g['safeTxNonce']} has already executed "
+                 f"(the Safe's nonce() is {live_nonce}); a canary that executed is launched, not dropped")
+    rejection = {"name": name, "safeTxNonce": g["safeTxNonce"], "nonceAfter": g["nonceAfter"],
+                 "file": os.path.basename(rejection_name(name))}
     out = dict(man)
-    out["canaries"], out["fund"], out["claims"], out["unpause"], out["steps"] = new_rows, fund, claims, unpause, steps
-    out["dropped"] = list(man["dropped"]) + [dict(gone[0], reason=reason, droppedSafeTxNonce=gone[0]["safeTxNonce"])]
-    out["counts"] = dict(man["counts"], canaries=len(new_rows), dropped=len(out["dropped"]),
-                         quotes=sum(1 for c in new_rows if c["kind"] == "quote"),
-                         baskets=sum(1 for c in new_rows if c["kind"] == "basket"))
-    out["claims"]["file"] = os.path.basename(rebuilt_claims_name())
-    # the claims batch without the dropped canary's escrow: the claims batch has one claimCreator() per canary, in order
+    out["canaries"] = rows
+    out["dropped"] = list(man["dropped"]) + [dict(g, reason=reason, droppedSafeTxNonce=g["safeTxNonce"],
+                                                  rejectionFile=rejection["file"])]
+    out["rejections"] = list(man.get("rejections") or []) + [rejection]
+    out["superseded"] = list(man.get("superseded") or []) + [
+        {"file": man["claims"]["file"], "sha256": claims_sha256, "supersededBy": os.path.basename(rebuilt_claims_name()),
+         "reason": f"the claims batch without {name}'s escrow (canary-manifest --drop {name}), at the same nonce "
+                   f"{man['claims']['safeTxNonce']}"}]
+    out["claims"] = dict(man["claims"], file=os.path.basename(rebuilt_claims_name()))  # the same nonce
+    out["counts"] = dict(man["counts"], canaries=len(rows), dropped=len(out["dropped"]),
+                         quotes=sum(1 for c in rows if c["kind"] == "quote"),
+                         baskets=sum(1 for c in rows if c["kind"] == "basket"))
+    out["steps"] = dict(man["steps"])
+    out["steps"].update({
+        "12.3 canary Safe tx nonces": [c["safeTxNonce"] for c in rows],
+        "12.3 rejection Safe tx nonces (dropped canaries)": [r["safeTxNonce"] for r in out["rejections"]],
+        "12.6 PORTAL9_CANARY_CONVERGED": f"{len(rows)}/{len(rows)}",
+        "12.7 keeper launches cranked": len(rows),
+        "12.10 etherscan-launch tokens": len(rows),
+        "final eventscan Launched expected": len(rows)})
+    # the claims batch without the dropped canary's escrow: one claimCreator() per canary of the manifest, in order
     txs = claims_batch["transactions"]
     if len(txs) != len(man["canaries"]):
         sys.exit(f"portal9-deploy: the claims batch has {len(txs)} calls, the manifest {len(man['canaries'])} canaries")
@@ -893,11 +937,45 @@ def drop_canary(man, name, reason, claims_batch):
     if not rebuilt["meta"]["name"].endswith(suffix):
         rebuilt["meta"]["name"] += suffix
     rebuilt["meta"]["checksum"] = tx_builder_checksum(rebuilt)
-    return out, rebuilt
+    return out, rebuilt, rejection_batch(man["chainId"], safe, name, g["safeTxNonce"], predicted_sha256)
+
+
+REJECTION_NAME = "Portal 9 rejection of canary {name} at Safe tx nonce {nonce} (runbook 6.3)"
+
+
+def rejection_batch(chain_id, safe, name, nonce, predicted_sha256):
+    """Run A21 (T1): the record of the Safe rejection that consumes a dropped canary's nonce, in the Transaction Builder
+    schema so verify_batch anchors and verifies it like every batch: one transaction, to the Safe itself, value 0, data
+    empty (operation CALL, every gas field 0: the SafeTx the Safe UI's "Reject" proposes at that nonce)."""
+    b = {"version": "1.0", "chainId": str(chain_id), "createdAt": 0,
+         "meta": {"name": REJECTION_NAME.format(name=name, nonce=nonce),
+                  "description": (f"Safe rejection at Safe tx nonce {nonce}: it consumes the nonce of the dropped canary "
+                                  f"{name} (runbook 6.3 step 5, run A21) so that no later batch moves. Propose it with "
+                                  "the Safe UI's Reject on the queued transaction at that nonce; verify with "
+                                  "verify_batch.py before signing."),
+                  "txBuilderVersion": "1.16.5", "createdFromSafeAddress": safe, "createdFromOwnerAddress": "",
+                  "portal9PredictedSha256": predicted_sha256},
+         "transactions": [{"to": safe, "value": "0", "data": "0x"}]}
+    b["meta"]["checksum"] = tx_builder_checksum(b)
+    return b
 
 
 def rebuilt_claims_name():
     return os.path.join(DEPLOY, f"portal9-safe-bundle-canary-claims.rebuilt{VARIANT}.json")
+
+
+def rejection_name(name):
+    return os.path.join(DEPLOY, f"portal9-safe-tx-rejection-{name}{VARIANT}.json")
+
+
+def rpc_safe_nonce(url, safe):
+    """Run A21 (T1): the Safe's nonce() at latest, one read-only eth_call (as rpc_chain_id: 20 s, no retry)."""
+    import urllib.request
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "eth_call",
+                       "params": [{"to": safe, "data": "0xaffed0e0"}, "latest"]}).encode()
+    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return int(json.loads(r.read())["result"], 16)
 
 
 def cmd_canary_manifest(a):
@@ -907,18 +985,31 @@ def cmd_canary_manifest(a):
         return
     if not a.reason:
         sys.exit("portal9-deploy: canary-manifest --drop needs --reason (why M dropped it: the revert, the block)")
+    if not a.rpc_url:
+        sys.exit("portal9-deploy: canary-manifest --drop needs --rpc-url arc: the Safe's nonce() is read live, and a "
+                 "canary whose nonce has executed is refused (run A21, T1)")
     claims_path = os.path.join(DEPLOY, man["claims"]["file"])
     try:
-        claims_batch = json.load(open(claims_path))
+        with open(claims_path, "rb") as f:
+            raw = f.read()
+        claims_batch = json.loads(raw)
     except (OSError, ValueError) as e:
         sys.exit(f"portal9-deploy: cannot read the claims batch {man['claims']['file']} ({e})")
-    out, rebuilt = drop_canary(man, a.drop, a.reason, claims_batch)
+    with open(PREDICTED, "rb") as f:
+        predicted_sha = hashlib.sha256(f.read()).hexdigest()
+    out, rebuilt, rejection = drop_canary(man, a.drop, a.reason, claims_batch, rpc_safe_nonce(a.rpc_url, man["safe"]),
+                                          hashlib.sha256(raw).hexdigest(), man["safe"], predicted_sha)
     write_json(rebuilt_claims_name(), rebuilt)
+    write_json(rejection_name(a.drop), rejection)
     out["generatedBy"] += f" ; canary-manifest --drop {a.drop}"
     write_json(MANIFEST, out)
     print_plan(out)
-    print(f"dropped {a.drop}: every later Safe transaction nonce moved down by one; re-anchor the remaining batches at "
-          "the shifted nonces (verify_batch.py anchors, runbook 6.3 step 5) before anyone signs")
+    r = out["rejections"][-1]
+    print(f"dropped {a.drop}: NO nonce moved. Safe tx nonce {r['safeTxNonce']} is now a Safe REJECTION "
+          f"({r['file']}: the Safe UI's Reject at that nonce); the claims batch is rebuilt at its same nonce "
+          f"{out['claims']['safeTxNonce']} ({out['claims']['file']}); the old claims file is superseded (verify_batch "
+          "refuses it): every signer DISCARDS their signature of it. Anchor the rejection and the rebuilt claims "
+          "(verify_batch.py anchors, runbook 6.3 step 5) before anyone signs")
 
 
 def standard_json(meta):
@@ -1164,6 +1255,8 @@ def main():
     cm = sub.add_parser("canary-manifest")
     cm.add_argument("--drop", metavar="QUOTE", help="run A12 / runbook 6.3: drop a canary whose batch reverted (M decides)")
     cm.add_argument("--reason", help="with --drop: why (the revert, the block, M's decision)")
+    cm.add_argument("--rpc-url", type=rpc_mod.rpc_arg,
+                    help="with --drop (run A21, T1): read the Safe's nonce() live; a canary whose nonce executed is refused")
     cm.set_defaults(f=cmd_canary_manifest)
     c = sub.add_parser("check")
     c.add_argument("--rpc-url", type=rpc_mod.rpc_arg, required=True, help="read-only: the chain to check (forge script simulation)")

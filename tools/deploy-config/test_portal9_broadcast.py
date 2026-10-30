@@ -864,6 +864,28 @@ class AF18UsdcCanaryBuys(unittest.TestCase):
         with self.assertRaisesRegex(pb.Refused, "are not the config's"):
             pb.usdc_canaries(c, node, self.pred)
 
+    def test_T1_a_dropped_canary_is_not_expected_after_a_drop(self):
+        """Run A21 (T1, Andrew's round 7: "portal9-broadcast:448 ... refuse after a drop"): the canary manifest's dropped
+        (and skipped) names are left out of the USDC-moving set; a dropped canary was never launched."""
+        class Dropped(FakeCast):
+            def answer(self, to, sel, w):
+                if sel == pb.pd.rpc_mod.selector("isPortal9Launch(address)")[2:]:
+                    token = "0x" + w[0].to_bytes(32, "big")[12:].hex()
+                    if self.tokens.get(token, 0).to_bytes(32, "big") == pb.canary_salt(BASKETS[0][0]):
+                        return argparse.Namespace(returncode=0, stdout=hexw(0) + "\n", stderr="")
+                return super().answer(to, sel, w)
+        a = self.ua()
+        node = pb.Node(a.rpc_url, a.sender, ["--ledger"], {}, run=Dropped())
+        with self.assertRaisesRegex(pb.Refused, "bUSDC-EURC canary .* is not launched"):  # the manifest not read
+            pb.usdc_canaries(self.cfg, node, self.pred)
+        man = os.path.join(tempfile.mkdtemp(), "m.json")
+        with open(man, "w") as f:
+            json.dump({"skipped": [], "dropped": [{"name": "bUSDC-EURC", "reason": "drained"}]}, f)
+        got = pb.usdc_canaries(self.cfg, node, self.pred, man)
+        self.assertEqual([c.name for c in got], ["USDC", "bUSDC-ARGUS"])
+        self.assertEqual(pb.manifest_excluded(man), {"bUSDC-EURC"})
+        self.assertEqual(pb.manifest_excluded(os.path.join(tempfile.mkdtemp(), "none.json")), set())
+
     def test_AF_18_constants_are_the_forge_scripts(self):
         """Every value the cast path mirrors is read back from the forge scripts, so the two paths cannot drift."""
         sdir = os.path.join(pb.pd.PROJ, "script")

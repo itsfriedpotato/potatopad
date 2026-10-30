@@ -445,10 +445,23 @@ class Canary:
         self.token_is_token0, self.constituents = token_is_token0, constituents
 
 
-def usdc_canaries(cfg, node, predicted=None):
+def manifest_excluded(path=None):
+    """Run A21 (T1; Andrew's round 7: "portal9-broadcast:448 ... refuse after a drop"): the canary manifest's skipped
+    and dropped names (the canaries `_quotes` leaves out, as the forge scripts read them); empty without a file."""
+    try:
+        with open(path or pd.MANIFEST) as f:
+            m = json.load(f)
+    except OSError:
+        return set()
+    return {x["name"] for x in (m.get("skipped") or []) + (m.get("dropped") or [])}
+
+
+def usdc_canaries(cfg, node, predicted=None, manifest=None):
     """The canaries whose buy moves Arc USDC, in CanaryPortal9Trade's order (`_quotes`: every admitAtDeploy quote in
     the config's order, then every basket on chain), each a launch of the Safe's (`predictToken`, `isPortal9Launch`).
-    The set read on chain must equal the config's: the USDC quote and each config basket with a USDC constituent."""
+    The set read on chain must equal the config's: the USDC quote and each config basket with a USDC constituent. Run
+    A21 (T1): less the canary manifest's skipped and dropped names (a dropped canary was never launched)."""
+    excluded = manifest_excluded(manifest)
     with open(predicted or pd.PREDICTED) as f:
         pred = json.load(f)
     portal, bf = pred["portal"]["address"], pred["line"]["BasketFactory"]
@@ -462,7 +475,7 @@ def usdc_canaries(cfg, node, predicted=None):
         quotes.append((symbol, b, [_addr(x) for x in w[:n]]))
     out = []
     for name, q, cs in quotes:
-        if q.lower() != usdc and usdc not in [c.lower() for c in cs]:
+        if name in excluded or (q.lower() != usdc and usdc not in [c.lower() for c in cs]):
             continue
         token = _addr(_words(node.call(portal, calldata(
             "predictToken(address,bytes32,string,string)", S(safe), ("s", canary_salt(q)),
@@ -473,8 +486,9 @@ def usdc_canaries(cfg, node, predicted=None):
         if _addr(rec[3]).lower() != q.lower():
             raise Refused(f"the {name} canary {token}'s launch record names quote {_addr(rec[3])}, not {q}")
         out.append(Canary(name, q, token, _addr(rec[0]), bool(rec[8]), cs))
-    want = (["USDC"] if cfg["quotes"].get("USDC", {}).get("admitAtDeploy") else []) + [
+    want = [n for n in (["USDC"] if cfg["quotes"].get("USDC", {}).get("admitAtDeploy") else []) + [
         b["symbol"] for b in cfg.get("baskets", []) if usdc in [x.lower() for x in b.get("constituentAddresses", [])]]
+        if n not in excluded]
     if sorted(c.name for c in out) != sorted(want):
         raise Refused(f"the USDC-moving canaries on chain {[c.name for c in out]} are not the config's {want}")
     return out
