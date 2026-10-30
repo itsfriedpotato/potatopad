@@ -1241,19 +1241,53 @@ module or export, the others on their assertions; items 1, 3, 4 and 7 were run s
 `handoff-check` in its three modes on the CI fixture (only its unit tests, which pass), Docker (not checked).
 
 **Found, not fixed (for M).**
-1. Item 1: `p9:route-candidate-skipped` is a standing warn for every empty fee tier on an approved venue (cirBTC's and XAUM's at deploy) for as long as the pool stays empty: the report asked for a warning; an "empty pool" exemption (or info severity for `slot0` zero) would quiet it. M's call.
+1. **Fixed in run B16b (`115ffcf3`).** Item 1: `p9:route-candidate-skipped` is a standing warn for every empty fee tier on an approved venue (cirBTC's and XAUM's at deploy) for as long as the pool stays empty: the report asked for a warning; an "empty pool" exemption (or info severity for `slot0` zero) would quiet it. M's call.
 2. Item 2(a): a contract holder that answers `factory()` but is not a pool (some smart wallets) is not paid and alerted (`p9:unmarkable-pool`): by the rule asked for; the alert names it.
 3. Item 2(a): the gate costs one `eth_getCode` per payable holder per plan (and two `eth_call`s for a holder with code); a gate read that fails (an RPC failure) fails that launch's plan for the pass, as any planner read does.
 4. Item 2(c): `p9_factory_pools` keeps every pool the configured factories ever create (all of Arc's Uniswap v3 and Aero CL pools), not only launch pools: bounded by the chain's history, not by config.
 5. Item 2(d): the 1 s spacing is the factory scan's own; the keeper's other loops (planning, the monitor, the holder census) are not spaced by it on the official host (the pool's 429 handling applies to them, as before). The official rules apply whenever any endpoint is the official host, even beside a paid node (conservative).
 6. Item 2: the 7- and 200-launch figures are this run's synthetic model (the report's parameters were not available here); Andrew's own figures may differ in Δ and factory count, not in the shape (before: ∝ launches × factories × blocks since creation; after: independent of launches).
-7. Item 5(b): `lagBlocks` assumes about two Arc blocks a 1 s holder tick; a `holders.json` `intervalMs` far above 1 s makes a real round longer than the tolerance (not configurable).
+7. **Fixed in run B16b (`719c11e2`).** Item 5(b): `lagBlocks` assumes about two Arc blocks a 1 s holder tick; a `holders.json` `intervalMs` far above 1 s makes a real round longer than the tolerance (not configurable).
 8. Item 5(c): the tolerance applies to the crank's own P8 plans too (they plan at the registry cursor, 0 apart, so nothing changes for them).
 9. Item 5(d): whether the old keeper's cranks and dividend pushes share a wallet stays unknown until Potato runs the pre-`STOP` shadow (C1, C2).
 10. Item 6: a P8 rescan round over about 14,000 launches at 10,000-block windows and 1,000,000 blocks each takes about 1.4 M ticks (16 days at 1 s): a safety net, found within one round; the rescan's own `eth_getLogs` could be truncated too (the next round repeats it).
 11. Item 7: the exact on-chain shape of Arc USDC's blocked-address revert was not measured (no RPC this run): matched by the text "Blocked address" in an `Error(string)` or the message; a custom error with its own selector would not match.
-12. Item 8: `scripts/rehearse-p9.ts:102` and `test/rehearse-p9.test.ts:18` still say six quotes are admitted at deploy, GBPA included; the deploy config has GBPA `admitAtDeploy` false. Outside item 8 (the rehearsal binding's counts); not changed.
+12. **Fixed in run B16b (`1386a3c4`).** Item 8: `scripts/rehearse-p9.ts:102` and `test/rehearse-p9.test.ts:18` still say six quotes are admitted at deploy, GBPA included; the deploy config has GBPA `admitAtDeploy` false. Outside item 8 (the rehearsal binding's counts); not changed.
 13. Session log: run B2 (`56a72145`) removed `docs/portal9/SESSION_LOG.md` from this branch (the integration log is the contracts branch's, which run A copies keeper entries into) and runs B3 to B6 noted it "not recreated". This run's instructions asked for a "Run B16" entry there, so it is recreated in its own commit (the record commit's successor), easy to drop if the integration log should stay on the contracts branch only.
+
+## Run B16b (2026-10-30)
+
+Three of run B16's found-not-fixed items (#1, #7, #12), on `portal9/audit-final-1-keeper` from `39b37fe0`. Commits
+prefixed `Keeper audit-final (run B16b)`, one per item, each with a test that fails before the fix; not pushed. Keeper
+only; no RPC or network call (fakes and fixtures); no URL on any command line; Node 24 (24.21.0). The root
+`SESSION_LOG.md` is untouched and `docs/portal9/SESSION_LOG.md` is not recreated (run B2 removed it; B16's recreation
+was reverted in `39b37fe0`); `contracts-portal9/` and `tools/` are untouched; the contracts worktree (`3dbde45b`) was
+read with `git -C` only. No tag moved or created.
+
+| Item | Commit | Change |
+|---|---|---|
+| 1 (B16 #1: an empty fee tier was a standing warn) | `115ffcf3` | `StandardLiquidityMonitor.verify` (`monitor-liquidity.ts`) throws `EmptyPoolError` for an approved venue's pool that is uninitialised or empty: v3/CL `slot0` `sqrtPriceX96` zero, or in-range `liquidity()` zero while `observe` reverts (no TWAP history; an `observe` RPC failure never counts); v4 the Slot0 price zero, or in-range liquidity zero (a hookless v4 pool keeps no TWAP). `routeCandidates` lists it in `empty`, not `failed`. `P9Monitor.prices` logs it **once per pool at info level** (`p9: route candidate empty, skipped`: quote, pool, venue, kind, tier, reason; when it first appears in `prices:<quote>` `empty`), raises and keeps **no alert key**, and evaluates it as a normal candidate from the first route check that finds it non-empty. Any other failure (an RPC error, a revert, bad data) stays `p9:route-candidate-skipped` (warn). The floor/primary early commit and `p9:quote-unpriced` are unchanged. The monitor's logger was `nullLogger` in production: `createP9MonitorRuntime(module, input, log)` and the crank passes its logger. Tests: B16 item 1's (the critical fires next to the empty tier; that tier now raises no key, is recorded as empty, and is a candidate once initialised; B16's second item-1 test unchanged, passes) and `B16b item 1`. §6 row updated. |
+| 2 (B16 #7: the census lag assumed a 1 s tick) | `719c11e2` | `p8HolderBlocksPerTick(intervalMs, blockMs = ARC_BLOCK_MS (500), measured?)` = ⌈`holders.json` `intervalMs` / block time⌉, or the head's advance measured since the previous holder tick (the `holders:p8` row, if within three intervals) when that is more. `p8HolderLagBlocks(…, blocksPerTick)` = max(120, 60 ticks, two rounds) in those blocks: at 1 s exactly B16's value, at 10 s ten times it; B16's 120-block floor kept. `holderP8Tick` derives it and passes it to `censusHolders`; `/status` `p8Holders` gains `blocksPerTick`. Test `B16b item 2`: 1 s = B16's formula, 10 s = ten times it (900, 14,000, 40,000 launches); the census driven through `holderP8Tick` at 900 launches is caught up at 1 s and 10 s, and 2,000 launches at 60 s (cursors up to 240 blocks behind) where B16's fixed 120 was not. `CUTOVER_RUNBOOK.md` §0 item 5 (proof (1)'s tolerance). The B13 and B14 tests that pin `censusHolders`' options now include `blocksPerTick`. |
+| 3 (B16 #12: the rehearsal said six quotes) | `1386a3c4` | The deploy config is `docs/portal9/deploy/portal9-deploy-config.json` at contracts `3dbde45b` (the brief's `tools/deploy-config/portal9-deploy-config.json` does not exist at that commit): `quoteOrder` USDC, EURC, cirBTC, XAUM, WETH, ARGUS, GBPA; WETH and GBPA `admitAtDeploy` false (contracts run A17, M 2026-10-27): **five quotes at deploy plus two baskets, seven canaries**. `scripts/rehearse-p9.ts` already derives the names and count from the config; its comment (`:101-106`) now says five / seven (nine once both are admitted) and names the source. `test/rehearse-p9.test.ts`'s binding fixture mirrors the config, and its counts follow; A12's anvil manifest fixture keeps its own GBPA-admitted config (noted in the file). Test `B16b item 3`. |
+| 4 | (this record) | Checks below. |
+
+**Checks.** macOS, Node 24.21.0, at `1386a3c4`: `npm run typecheck` clean; `npm test > /tmp/b16b-test.log 2>&1` exit 0:
+**842 tests, 841 pass, 0 fail, 1 skipped** (the real-snapshot import, as before), 93.2 s (run B16: 839 / 838 / 0 / 1;
++3: `B16b item 1` and `B16b item 2` in `test/audit-final-b16.test.ts`, `B16b item 3` in `test/rehearse-p9.test.ts`).
+Each new test fails against the source before its fix: items 1 and 3 on their assertions, item 2 at the import of the
+new export (`ARC_BLOCK_MS`); B16 item 1's updated test fails before as well. Not re-run: `npm run test:a6`,
+`handoff-check` on the CI fixture, Docker.
+
+**No new config keys, no migration, no new alert key.** New: `EmptyPoolError`, `EmptyCandidate`, `ARC_BLOCK_MS`,
+`P8_HOLDER_LAG_MIN_TICKS`, `p8HolderBlocksPerTick`; `p9_monitor_state` `prices:<quote>` gains `empty`; `/status`
+`p8Holders` gains `blocksPerTick`; the P9 monitor now logs through the crank's logger.
+
+**Found, not fixed (for M).**
+1. Item 1: an unapproved venue's empty pool still lands in `unapprovedSkipped` (no alert either way, as before); only the approved-venue case was asked for.
+2. Item 1: "empty" for v3/CL with a non-zero price needs `observe` to revert; a pool with TWAP history whose in-range liquidity is now zero is a normal candidate (valued by its balances), as asked. The "once per pool" log is keyed on the route check's stored `empty` list (`p9_monitor_state`, so a restart does not repeat it); a pool that fills and empties again is logged again (by design).
+3. Item 2: the floor now scales with the tick (60 ticks): at 1 s it is B16's 120, at the 60 s maximum 7,200 blocks (about an hour of Arc blocks). The brief said "keep B16's floor of 120 blocks"; it is kept as the absolute minimum, but a fixed 120 alone would leave 900 launches at 10 s at 120 (not proportionally larger), so the floor is expressed in ticks. M's call if a tighter tolerance at slow ticks is wanted.
+4. Item 2: the measured advance comes from the previous holder tick's `holders:p8` row; one long tick (an RPC stall) widens that tick's tolerance only.
+5. Item 3: `HANDOFF.md:206` (the GK-15 timing estimate, "six quotes at deploy plus two baskets; N = 8") and run B12's records still say six / eight; they are records of their dates and were not edited.
 
 ## Potato checklist (2026-10-06h)
 
