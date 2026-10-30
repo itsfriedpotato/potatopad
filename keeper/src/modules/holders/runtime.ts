@@ -155,6 +155,11 @@ export class HolderRuntime {
                     continue;
                 }
                 const raw = await p.reader.call<bigint>('Token', l.token, 'pendingOf', [holder], block);
+                // Run B16 item 2(a) (AF-334): a pool is marked (the crank plans the mark), never paid; an unmarkable one is alerted.
+                if (raw >= threshold && await p.poolGate(l, holder, block, wallet) !== 'pay') {
+                    this.db.clear(target, Number(block));
+                    continue;
+                }
                 if (raw >= threshold) {
                     this.db.observe(p9Action('claimDividendsFor', l.escrow, [holder], target, { holder, caller: wallet }), l.escrow, holder, Number(block), Number(raw) / 10 ** decimals * Number(price) / 1e18);
                     eligible++;
@@ -199,6 +204,8 @@ export class HolderRuntime {
                 action = p9Action('claimDividendsFor', first.source, [first.holder!], first.target, { holder: first.holder!, caller: wallet });
                 // Run B13 item 5: a blocklisted holder (AR-5) waits out its hold (about an hour) with one alert, not a 30 s retry.
                 if (ar5Held(this.db.store, first.target, block)) { this.db.defer(first.target, now + 3_600_000); return undefined; }
+                // Run B16 item 2(a) (AF-334): checked again at the send's block: a holder that is a pool is never paid.
+                if (await p9.planner.poolGate(launch, first.holder!, block, wallet) !== 'pay') { this.db.clear(first.target, Number(block)); return undefined; }
                 const verdict = await p9.planner.verifiedWith(action, wallet, block);
                 if (!verdict.proved) {
                     if (await p9.planner.noteAr5(launch, action, verdict.revert, block)) { this.db.defer(first.target, now + 3_600_000); return undefined; }

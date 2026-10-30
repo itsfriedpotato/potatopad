@@ -3,7 +3,7 @@ import { BatchingRpc } from '../../core/rpc/batcher.ts';
 import type { Logger } from '../../core/log/index.ts';
 import type { RpcPool } from '../../core/rpc/pool.ts';
 import { P9FactoryFollower } from './factories.ts';
-import type { FactoryConfig } from './factories.ts';
+import type { FactoryConfig, FactoryScanPacing } from './factories.ts';
 import { isAddress, zeroAddress } from 'viem';
 import type { Address } from 'viem';
 import type { Store } from '../../core/store/index.ts';
@@ -25,6 +25,8 @@ export function createP9Runtime(input: {
     maxGas: bigint;
     /** O-4 (step 3b): Multicall3 address for per-pass read batching; null or absent disables it. */
     multicall?: Address | null;
+    /** Run B16 item 2(d): the factory scan's pacing (`factoryScanPacing`); absent: 1,000-block windows, no spacing. */
+    factoryPacing?: () => FactoryScanPacing;
     log?: Logger;
 }) {
     const p = input.params;
@@ -100,5 +102,5 @@ export function createP9Runtime(input: {
             fromBlock: integer(binding.fromBlock, 'factory fromBlock') };
     });
     return { module, store, reader, deploymentBlock, verifier: createP9Verifier(rpc, onFallback),
-        factories: new P9FactoryFollower(module, factories), crankSkipRunAlert: Number(crankSkipRunAlert) };
+        factories: new P9FactoryFollower(module, factories, { deploymentBlock, ...(input.factoryPacing ? { pacing: input.factoryPacing } : {}) }), crankSkipRunAlert: Number(crankSkipRunAlert) };
 }

@@ -408,7 +408,7 @@ test('AF-116 (c): a .sql file off the numbering rule (0021.sql, 21.sql, 021.SQL)
     try {
         for (const ok of ['001.sql', '002-name.sql', '003_name.sql', 'README.md', 'notes.txt']) writeFileSync(join(d, ok), 'SELECT 1;');
         assert.deepEqual(readMigrations(d).map(m => m.name), ['001.sql', '002-name.sql', '003_name.sql']);
-        assert.equal(readMigrations().length, 23, 'the shipped migrations all follow the rule (022 and 023 added by run B13)');
+        assert.equal(readMigrations().length, 24, "the shipped migrations all follow the rule (022 and 023 added by run B13, 024 by run B16)");
     } finally { rmSync(d, { recursive: true, force: true }); }
 });
 

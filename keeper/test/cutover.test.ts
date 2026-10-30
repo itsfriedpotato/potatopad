@@ -156,7 +156,7 @@ test("020 target_history: an upgrade in the middle of a shadow run backfills the
     store.close();
     store = Store.open(path, { now: () => 8_000 });
     try {
-      assert.equal(store.applied.length, 23);
+      assert.equal(store.applied.length, 24);
       const h = store.db.all<Episode>("SELECT * FROM target_history");
       assert.equal(h.length, 1);
       assert.equal(h[0]!.opened_at, 7_000);

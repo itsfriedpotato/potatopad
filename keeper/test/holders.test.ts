@@ -206,7 +206,7 @@ test('P9 uses Token.pendingOf, retains sold-out candidates, checks every-wallet 
                     if (name === 'pendingOf')
                         return 250000n;
                     throw Error(name);
-                } }, external: async () => 6 }, followHolders: async () => { follows++; } } as unknown as P9Module;
+                } }, external: async () => 6, poolGate: async () => "pay" }, followHolders: async () => { follows++; } } as unknown as P9Module;
     const result = await runtime.p9(module, 1n, 10n, a(9));
     assert.equal(result.eligible, 1);
     assert.equal(follows, 1);
@@ -294,7 +294,7 @@ test('P9 first-launch price failure cannot starve healthy later launch or erase 
     const launches=[{token:a(20),escrow:a(21),quote:a(3)},{token:a(30),escrow:a(31),quote:a(4)}];
     const module={planner:{store:{launches:()=>launches,recordedCount:()=>launches.length,holders:()=>[a(100)]},addresses:{quoteRegistry:a(40)},assertWallets:async()=>{},reader:{portal:a(99),call:async(_c:string,_to:string,name:string,args:unknown[])=>{
         if(name==='launchCount')return 2n;if(name==='priceUsd')return [10n**18n,0n,args[0]!==a(3)];if(name==='isExcluded')return false;if(name==='pendingOf')return 250000n;throw Error(name);
-    }},external:async()=>6},followHolders:async()=>{}} as unknown as P9Module;
+    }},external:async()=>6,poolGate:async()=>"pay"},followHolders:async()=>{}} as unknown as P9Module;
     const result=await runtime.p9(module,1n,10n,a(9));assert.equal(result.errors.length,1);assert.equal(result.eligible,1);assert.equal(f.db.due()[0]!.source,a(31));f.store.close();
 });
 
@@ -385,7 +385,7 @@ test('H22c: a P9 holder job whose launch was quarantined after planning is not s
             if (name === 'isExcluded') return false;
             if (name === 'pendingOf') return 250000n;
             throw Error(name);
-        } }, external: async () => 6 }, followHolders: async () => {} } as unknown as P9Module;
+        } }, external: async () => 6, poolGate: async () => "pay" }, followHolders: async () => {} } as unknown as P9Module;
     assert.equal((await runtime.p9(module, 1n, 10n, a(9))).eligible, 1);
     launches = []; // quarantined by discovery in the crank while this job waited (the registry stays complete: recordedCount 1)
     let sent = 0;

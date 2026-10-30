@@ -10,6 +10,8 @@ export interface CrankJobs {
     gas(): Promise<void>;
     alerts(): Promise<void>;
     p9?(): Promise<void>;
+    /** Run B16 item 2: the P9 factory scan (markPool candidates), its own loop. */
+    p9Factories?(): Promise<void>;
     p8?(): Promise<void>;
     p8Monitor?(): Promise<void>;
     head?(): Promise<void>;
@@ -47,6 +49,7 @@ export async function runCrank(store: Store, jobs: CrankJobs, signal: AbortSigna
             ...(jobs.p8 ? [run("p8", jobs.p8, 1000)] : []),
             ...(jobs.p8Monitor ? [run("p8-monitor", jobs.p8Monitor, 30000)] : []),
             ...(jobs.p9 ? [run("p9", jobs.p9, 1000)] : []),
+            ...(jobs.p9Factories ? [run("p9-factories", jobs.p9Factories, 1000)] : []),
             ...(jobs.reprobe ? [run("rpc-reprobe", jobs.reprobe, 60000)] : []),
             ...(jobs.retention ? [run("retention", jobs.retention, 300000)] : []),
         ]);

@@ -18,7 +18,7 @@ import { SendControl } from "../core/supervisor/send-control.ts";
 import { status, recordSnapshot } from "../core/api/status.ts";
 import type { WalletSnapshot } from "../core/api/status.ts";
 import { evaluateAlerts, deliverAlerts, claimDelivery, markAlertPass } from "../core/alerts/engine.ts";
-import { scanP9Factories } from "../modules/p9/factories.ts";
+import { factoryScanPacing, scanP9Factories } from "../modules/p9/factories.ts";
 import { settleSimulateFallbackIfServed } from "../modules/p9/simulation.ts";
 import { c9P8Source, stateC9Watch } from "../modules/p9/c9.ts";
 import { isP9Quarantined } from "../modules/p9/quarantine.ts";
@@ -96,7 +96,8 @@ try {
     checkCrankModules(cfg.modules, ops);
     const p6 = cfg.modules.p6p7 && cfg.modules.p6p7.mode !== "OFF" ? new P6P7Runtime(store, rpc) : undefined;
     const p8 = cfg.modules.p8 && cfg.modules.p8.mode !== "OFF" ? new P8Runtime(store, rpc, cfg.modules.p8.params, log) : undefined;
-    const p9 = cfg.modules.p9 && cfg.modules.p9.mode !== "OFF" ? createP9Runtime({ rpc, store, params: cfg.modules.p9.params, wallets: ops.wallets.map(w => w.address.toLowerCase() as Address), maxGas: cfg.sender?.gas.maxGas ?? ARC_MAX_TX_GAS, multicall: cfg.rpc.multicall as Address | null, log }) : undefined;
+    const p9 = cfg.modules.p9 && cfg.modules.p9.mode !== "OFF" ? createP9Runtime({ rpc, store, params: cfg.modules.p9.params, wallets: ops.wallets.map(w => w.address.toLowerCase() as Address), maxGas: cfg.sender?.gas.maxGas ?? ARC_MAX_TX_GAS, multicall: cfg.rpc.multicall as Address | null, log,
+        factoryPacing: factoryScanPacing(cfg.rpc.endpoints.map(e => e.url), () => rpc.logsRangeMax()) }) : undefined;
     if (p9 && !ops.p9MonitorFile)
         throw new Error("P9 runtime requires explicit p9MonitorFile");
     // Day-one D1 item 11: a missing or invalid p9 monitor config raises config-invalid:p9MonitorFile, not a silent crash.
@@ -301,6 +302,10 @@ try {
         ...(p8Watch ? { p8: async () => { await p8Watch.discover(await rpc.blockNumber()); } } : {}),
         ...(p9 && p9Head ? { p9Reconcile: async () => { await reconcileP9(p9.module, p9Head, BigInt(await rpc.blockNumber())); } } : {}),
         ...(monitors ? { p9Identity: { intervalMs: monitors.identityPollMs, run: async () => { await monitors.runner.identity(BigInt(await rpc.blockNumber())); } }, p9Monitor: async () => { await monitors.runner.pass(BigInt(await rpc.blockNumber())); } } : {}),
+        // Factory discovery only feeds markPool candidates: a refused window must not stop planning. Run B16 item 2: its
+        // own loop (one cursor per factory, paced by the endpoint's rules), so the official host's 1 s spacing never
+        // holds up a plan.
+        ...(p9 ? { p9Factories: async () => { await scanP9Factories(store, log, p9.factories, BigInt(await rpc.blockNumber())); } } : {}),
         ...(p9 ? { p9: async () => {
                 await reconcileP9Receipts(store, p9.module);
                 const block = BigInt(await rpc.blockNumber());
@@ -309,8 +314,6 @@ try {
                 await p9.module.applyQuarantineClears(block).then(
                     () => store.db.run("UPDATE alerts SET state='resolved' WHERE key='registry-quarantine-clear:p9' AND state='firing'"),
                     error => raiseAlert(store, log, "registry-quarantine-clear:p9", "warn", { error: alertText(error) }));
-                // Factory discovery only feeds markPool candidates: a refused pair must not stop planning.
-                await scanP9Factories(store, log, p9.factories, block);
                 // Day-one D1 item 6: eth_simulateV1 is needed for every plan and final-gas preflight. When no endpoint serves
                 // it (-32601 everywhere) P9 does not halt: the P9 simulator falls back to eth_call per call (spec §8.4).
                 // DR-K-13 / R2-K-6 (M, 2026-10-13, decision 2): each fallback USE raises the critical rpc:simulate-fallback

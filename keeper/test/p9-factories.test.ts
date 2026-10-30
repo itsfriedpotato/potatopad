@@ -18,6 +18,8 @@ import { nullLogger } from '../src/core/log/index.ts';
 import type { Launch, Log } from '../src/modules/p9/read.ts';
 const a = (n: number) => ('0x' + n.toString(16).padStart(40, '0')) as Address;
 const H = ('0x' + '11'.repeat(32)) as Hex;
+/** Run B16: a clock an hour further on at every read, so no backoff or request spacing holds a synthetic test. */
+const hops = () => { let t = 0; return () => (t += 3_600_000); };
 const launch: Launch = { token: a(1), hook: a(2), escrow: a(3), locker: a(4), quote: a(5), poolId: H,
     positionId: 1n, tickStart: 0, tickBond: 1, tokenIsToken0: true };
 console.log('O6 population: 4 official factory interfaces opened (V2,V3,CL,Algebra); 0 configured deployed P9 factories queried. SQLite/log tests are synthetic mechanisms.');
@@ -37,7 +39,7 @@ function fixture(kind: keyof typeof FACTORY_EVENTS) {
     const module = new P9Module(planner);
     module.header = async () => ({ hash: H, timestamp: '0x1' });
     const config = [{ address: a(30), kind, fromBlock: 10n }];
-    const follower = new P9FactoryFollower(module, config);
+    const follower = new P9FactoryFollower(module, config, { clock: hops() });
     function event(token0 = launch.token, token1 = a(88)): Log {
         const abi = FACTORY_EVENTS[kind];
         const args = { token0, token1, pair: a(50), count: 1n, fee: 3000, tickSpacing: 60, pool: a(50) };
@@ -53,17 +55,20 @@ test('factory event ABI hashes and topics remain pinned to opened official inter
         assert.equal(pins.events[kind].topic0, toEventSelector(abi));
     }
 });
-test('All four factory schemas queue once, scan both token orderings, and survive follower restart', async () => {
+test('All four factory schemas queue once, match either token ordering, and survive follower restart (run B16: one request per factory window, no token filter)', async () => {
     for (const kind of ['v2', 'v3', 'cl', 'algebra'] as const) {
         const f = fixture(kind);
         f.setPage([f.event(a(88), launch.token)]);
-        assert.deepEqual(await f.follower.tick(10n), { scans: 1, queued: 1 });
-        assert.equal(f.requests.length, 2);
-        assert.equal((f.requests[1]![0] as { topics: unknown[] }).topics[1], null);
+        const first = await f.follower.tick(10n);
+        assert.deepEqual([first.scans, first.queued], [1, 1]);
+        assert.equal(f.requests.length, 1, 'one eth_getLogs for the factory, whatever the launches');
+        assert.deepEqual((f.requests[0]![0] as { address: string; topics: unknown[] }).topics, [toEventSelector(FACTORY_EVENTS[kind])]);
+        assert.equal((f.requests[0]![0] as { address: string }).address, a(30));
         assert.deepEqual(f.follower.candidates(launch.token).map(row => ({ ...row })), [{ token: launch.token, pool: a(50), factory: a(30) }]);
-        const restarted = new P9FactoryFollower(f.module, f.config);
+        const restarted = new P9FactoryFollower(f.module, f.config, { clock: hops() });
         assert.equal(restarted.candidates(launch.token).length, 1);
-        assert.deepEqual(await restarted.tick(10n), { scans: 0, queued: 0 });
+        const again = await restarted.tick(10n);
+        assert.deepEqual([again.scans, again.queued], [0, 0]);
         f.db.close();
     }
 });
@@ -72,12 +77,18 @@ test('factory kind and foreign/removed logs refuse without advancing; H22 reorg 
     f.reader.call = async <T>() => [true, 1] as T;
     await assert.rejects(f.follower.tick(10n), /not approved/);
     f.reader.call = async <T>() => [true, 0] as T;
-    for (const bad of [{ ...f.event(), removed: true }, { ...f.event(), address: a(99) }, f.event(a(87), a(88))]) {
+    for (const bad of [{ ...f.event(), removed: true }, { ...f.event(), address: a(99) }]) {
         f.setPage([bad]);
         await assert.rejects(f.follower.tick(10n));
         assert.equal(f.follower.candidates(launch.token).length, 0);
         assert.equal(f.db.db.get<{ n: number }>("SELECT count(*) n FROM p9_anchors WHERE name LIKE 'factory:%'")!.n, 0);
     }
+    // Run B16 item 2(c): a pool of other tokens is recorded (a launch found later may name it), never this launch's candidate.
+    f.setPage([f.event(a(87), a(88))]);
+    await f.follower.tick(10n);
+    assert.equal(f.follower.candidates(launch.token).length, 0);
+    assert.equal(f.follower.candidates(a(87)).length, 1);
+    f.db.db.run('DELETE FROM p9_anchors'); f.db.db.run('DELETE FROM p9_factory_pools');
     f.setPage([f.event()]);
     await f.follower.tick(10n);
     assert.equal(f.follower.candidates(launch.token).length, 1);
@@ -91,15 +102,17 @@ test('factory kind and foreign/removed logs refuse without advancing; H22 reorg 
     assert.equal(f.db.db.get<{ n: number }>("SELECT count(*) n FROM alerts WHERE key LIKE 'p9-reorg:factory:%' AND state='firing'")!.n, 1);
     f.db.close();
 });
-test('newly discovered launches start independent factory history, not the older launch cursor', async () => {
+test('run B16 item 2(c): a newly discovered launch never restarts the factory\'s history: its pools were already recorded', async () => {
     const f = fixture('v3');
-    await f.follower.tick(12n, 1n);
     const next = { ...launch, token: a(60), poolId: ('0x' + '33'.repeat(32)) as Hex };
+    f.setPage([f.event(next.token, a(88))]);
+    await f.follower.tick(12n);
+    assert.deepEqual(f.requests.map(r => [(r[0] as { fromBlock: string }).fromBlock, (r[0] as { toBlock: string }).toBlock]), [['0xa', '0xc']], 'one cursor, one window');
     f.store.savePage(a(9), 1n, 2n, [next], 12n, H);
     f.requests.length = 0;
-    await f.follower.tick(12n, 1n);
-    const starts = f.requests.map(r => (r[0] as { fromBlock: string }).fromBlock);
-    assert.deepEqual(starts, ['0xb', '0xb', '0xa', '0xa']);
+    await f.follower.tick(12n);
+    assert.equal(f.requests.length, 0, 'nothing is read again for the new launch');
+    assert.deepEqual(f.follower.candidates(next.token).map(c => c.pool), [a(50)]);
     f.db.close();
 });
 
@@ -114,57 +127,37 @@ test('factory candidate and cursor commit atomically when checkpoint write fails
     assert.equal(f.follower.candidates(launch.token).length, 1);
     f.db.close();
 });
-test('H22: factory recovery is rate limited before deleting; one refused pair does not stall the others; alerts settle', async () => {
+test('H22: factory recovery is rate limited before deleting; one refused factory does not stall the others; alerts settle (run B16: per factory)', async () => {
     const f = fixture('v2');
-    const second = { ...launch, token: a(61), poolId: ('0x' + '44'.repeat(32)) as Hex };
-    f.store.savePage(a(9), 1n, 2n, [second], 10n, H);
-    const forFirst = (params?: unknown[]) => (params![0] as { topics: (string | null)[] }).topics
-        .some(t => t !== null && t.toLowerCase().endsWith(launch.token.slice(2).toLowerCase()));
-    let firstLogs: Log[] = [];
-    f.reader.rpc.request = async <T>(_m: string, params?: unknown[]) => (forFirst(params) ? firstLogs : []) as T;
-    f.setPage = (logs: Log[]) => { firstLogs = logs; };
     f.setPage([f.event()]);
     await f.follower.tick(10n);
-    const key = (t: Address) => `p9-reorg:factory:${a(30)}:${t}`.toLowerCase();
-    // Three admitted recoveries for both pairs; pages differ per token so a(1) keeps its candidate.
+    const key = `p9-reorg:factory:${a(30)}`.toLowerCase();
+    // Three admitted recoveries; the third rescan finds the pool again.
     for (const [i, h] of ['22', '33', '44'].entries()) {
         f.module.header = async () => ({ hash: ('0x' + h.repeat(32)) as Hex, timestamp: '0x1' });
         f.setPage(i === 2 ? [f.event()] : []);
         await f.follower.tick(BigInt(11 + i));
     }
-    assert.equal(f.db.db.get<{ severity: string }>("SELECT severity FROM alerts WHERE key=?", key(launch.token))!.severity, 'warn');
-    // The 4th recovery in the window refuses for both pairs, keeps the candidate, raises a critical alert,
-    // and the follower still reports the failure after trying every pair.
+    assert.equal(f.db.db.get<{ severity: string }>("SELECT severity FROM alerts WHERE key=?", key)!.severity, 'warn');
+    // The 4th recovery in the window refuses, keeps the candidate and raises a critical alert.
     f.module.header = async () => ({ hash: ('0x' + '55'.repeat(32)) as Hex, timestamp: '0x1' });
-    await assert.rejects(f.follower.tick(14n), /2 pair\(s\).*rate limit/);
+    await assert.rejects(f.follower.tick(14n), /1 factory window\(s\).*rate limit/);
     assert.equal(f.follower.candidates(launch.token).length, 1, 'refused recovery deleted nothing');
-    assert.equal(f.db.db.get<{ n: number }>("SELECT count(*) n FROM alerts WHERE key LIKE 'p9-reorg-loop:factory:%' AND state='firing' AND severity='critical'")!.n, 2);
-    // Pair isolation: a malformed log for one token does not stop the other token's scan.
-    const g = fixture('v2');
-    g.store.savePage(a(9), 1n, 2n, [second], 10n, H);
-    g.reader.rpc.request = async <T>(_m: string, params?: unknown[]) => {
-        return (forFirst(params) ? [{ ...g.event(), removed: true }] : []) as T;
-    };
-    await assert.rejects(g.follower.tick(10n), /1 pair\(s\)/);
-    assert.equal(g.db.db.get<{ n: number }>(`SELECT count(*) n FROM p9_anchors WHERE name LIKE 'factory:%${second.token.slice(2)}'`)!.n, 1, 'healthy pair advanced');
-    // A delivered recovery alert resolves on the next successful scan of that pair.
+    assert.equal(f.db.db.get<{ n: number }>("SELECT count(*) n FROM alerts WHERE key LIKE 'p9-reorg-loop:factory:%' AND state='firing' AND severity='critical'")!.n, 1);
+    // Factory isolation: a malformed log on one factory does not stop the other factory's scan.
+    const g = twoFactories(() => [true, 0]);
+    g.reader.rpc.request = async <T>(_m: string, params?: unknown[]) => ((params![0] as { address: string }).address === a(30) ? [{ ...g.event(), removed: true }] : []) as T;
+    await assert.rejects(g.follower.tick(10n), /1 factory window\(s\)/);
+    assert.equal(g.db.db.get<{ n: number }>('SELECT count(*) n FROM p9_anchors WHERE name=?', `factory:${a(31)}`)!.n, 1, 'healthy factory advanced');
+    // A delivered recovery alert resolves on the next successful scan.
     const h = fixture('v2');
     h.setPage([]);
     await h.follower.tick(10n);
     h.module.header = async () => ({ hash: ('0x' + '22'.repeat(32)) as Hex, timestamp: '0x1' });
     await h.follower.tick(11n);
-    h.db.db.run("UPDATE alerts SET sent_at=last_at+1 WHERE key=?", key(launch.token));
+    h.db.db.run("UPDATE alerts SET sent_at=last_at+1 WHERE key=?", key);
     await h.follower.tick(12n);
-    assert.equal(h.db.db.get<{ state: string }>("SELECT state FROM alerts WHERE key=?", key(launch.token))!.state, 'resolved');
-    // A later recovery re-raises the same key; the old sent_at predates it, so it stays firing until delivered.
-    // That delivery happened in the past; the new raise below stamps last_at = now, after it.
-    h.db.db.run("UPDATE alerts SET last_at=last_at-10, sent_at=last_at-9 WHERE key=?", key(launch.token));
-    h.module.header = async () => ({ hash: ('0x' + '33'.repeat(32)) as Hex, timestamp: '0x1' });
-    await h.follower.tick(13n);
-    assert.equal(h.db.db.get<{ state: string }>("SELECT state FROM alerts WHERE key=?", key(launch.token))!.state, 'firing', 'second recovery not resolved before delivery');
-    h.db.db.run("UPDATE alerts SET sent_at=last_at+1 WHERE key=?", key(launch.token));
-    await h.follower.tick(14n);
-    assert.equal(h.db.db.get<{ state: string }>("SELECT state FROM alerts WHERE key=?", key(launch.token))!.state, 'resolved');
+    assert.equal(h.db.db.get<{ state: string }>("SELECT state FROM alerts WHERE key=?", key)!.state, 'resolved');
     f.db.close(); g.db.close(); h.db.close();
 });
 
@@ -173,7 +166,7 @@ function twoFactories(approval: (factory: string) => readonly [boolean, number])
     const f = fixture('v2');
     f.reader.call = async <T>(...[, , , args]: Parameters<P9Reader['call']>) => approval(String(args![0]).toLowerCase()) as T;
     const config = [{ address: a(30), kind: 'v2' as const, fromBlock: 10n }, { address: a(31), kind: 'v2' as const, fromBlock: 10n }];
-    const follower = new P9FactoryFollower(f.module, config);
+    const follower = new P9FactoryFollower(f.module, config, { clock: hops() });
     const raise = (factory: Address, prefix: string, delivered: boolean, at: number) => f.db.db.run(
         "INSERT INTO alerts(key,severity,state,first_at,last_at,count,payload,sent_at) VALUES(?,?,'firing',?,?,1,'{}',?)",
         `${prefix}:factory:${factory}:${launch.token}`.toLowerCase(), prefix === 'p9-reorg' ? 'warn' : 'critical', at, at, delivered ? at + 1 : null);
@@ -188,8 +181,8 @@ test('round-4 Low 1+4: a de-approved factory fails alone, the next factory still
     f.raise(a(30), 'p9-reorg-loop', false, now - 1000);    // de-approved, undelivered and fresh: stays until visible 15 min
     f.raise(a(32), 'p9-reorg', false, now - 900_001);      // no longer configured, visible > 15 min: settles
     f.raise(a(31), 'p9-reorg-loop', false, now - 1000);    // approved and configured: untouched by this rule
-    await assert.rejects(f.follower.tick(10n, 1000n, now), /1 pair\(s\).*not approved/);
-    assert.equal(f.db.db.get<{ n: number }>("SELECT count(*) n FROM p9_anchors WHERE name LIKE ?", `factory:${a(31)}:%`)!.n, 1, 'the factory after the de-approved one scanned');
+    await assert.rejects(f.follower.tick(10n, 1000n, now), /1 factory window\(s\).*not approved/);
+    assert.equal(f.db.db.get<{ n: number }>("SELECT count(*) n FROM p9_anchors WHERE name=?", `factory:${a(31)}`)!.n, 1, 'the factory after the de-approved one scanned');
     assert.deepEqual([f.state(a(30), 'p9-reorg'), f.state(a(30), 'p9-reorg-loop'), f.state(a(32), 'p9-reorg'), f.state(a(31), 'p9-reorg-loop')],
         ['resolved', 'firing', 'resolved', 'firing']);
     await assert.rejects(f.follower.tick(11n, 1000n, now + 900_000), /not approved/);
@@ -200,8 +193,8 @@ test('round-4 Low 2: an RPC failure on one factory\'s approval read fails only t
     const f = twoFactories(factory => { if (factory === a(30)) throw new EndpointFailure('timeout', 'paid', 'request timed out'); return [true, 0]; });
     f.setPage([]);
     f.raise(a(30), 'p9-reorg', true, now - 1000);
-    await assert.rejects(f.follower.tick(10n, 1000n, now), /1 pair\(s\): .*approval read failed/);
-    assert.equal(f.db.db.get<{ n: number }>("SELECT count(*) n FROM p9_anchors WHERE name LIKE ?", `factory:${a(31)}:%`)!.n, 1);
+    await assert.rejects(f.follower.tick(10n, 1000n, now), /1 factory window\(s\): .*approval read failed/);
+    assert.equal(f.db.db.get<{ n: number }>("SELECT count(*) n FROM p9_anchors WHERE name=?", `factory:${a(31)}`)!.n, 1);
     assert.equal(f.state(a(30), 'p9-reorg'), 'firing', 'approval unknown: not treated as retired');
 });
 test('round-4 Low 3+4: the crank\'s p9-factory-scan alert carries sanitised text, raises on failure and resolves on the next clean pass', async () => {

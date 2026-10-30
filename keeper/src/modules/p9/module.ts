@@ -210,7 +210,9 @@ export class P9Module {
             p.creators(l, wallet, block, BigInt(row?.next_epoch ?? '0')), p.cranks(l, wallet, block), p.dividends(l, wallet, block, p.store.holders(l.token)),
             p.treasury(l, block), p.desk(l, block, timestamp), p.singletonActions(block), p.markPools(pools, block), p.bondRefresh(l, block),
         ]);
-        const candidates = [...cranks, ...dividends, ...creators.actions, ...treasury, ...desk, ...singletons, ...marks, ...bonds];
+        // Run B16 item 2(b) (AF-334): marks first, so a pool's mark is planned (and dispatched) before any dividend, and a
+        // holder the dividend duty turned into a mark (`poolGate`) is one target with the factory scan's mark.
+        const candidates = [...marks, ...cranks, ...dividends, ...creators.actions, ...treasury, ...desk, ...singletons, ...bonds];
         const actions: SendAction[] = [], refused: {
             target: string;
             reason: string;

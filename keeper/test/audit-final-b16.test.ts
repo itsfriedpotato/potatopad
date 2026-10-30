@@ -120,3 +120,165 @@ test('B16 item 1: the floor alerts are committed before any later read, so even 
     assert.deepEqual([floor?.state, floor?.severity], ['firing', 'critical']);
     f.store.close();
 });
+
+// ---------------------------------------------------------------- item 2 (AF-334): pools are marked before they are paid
+
+import { FACTORY_EVENTS, OFFICIAL_SCAN_PACING, P9FactoryFollower } from '../src/modules/p9/factories.ts';
+import { UNMARKABLE_POOL_ALERT } from '../src/modules/p9/planner.ts';
+import type { Launch, Log } from '../src/modules/p9/read.ts';
+import { ExecutionRevert, AllEndpointsFailed } from '../src/core/rpc/errors.ts';
+import { p9Action } from '../src/modules/p9/receipts.ts';
+import { encodeAbiParameters as enc, encodeEventTopics, decodeFunctionData, parseAbi } from 'viem';
+
+const TOKEN = a(0x701), ESCROW = a(0x702), QUOTE = a(0x703), WALLET = a(99);
+const P9_LAUNCH: Launch = { token: TOKEN, hook: a(0x704), escrow: ESCROW, locker: a(0x705), quote: QUOTE, poolId: H, positionId: 1n, tickStart: 0, tickBond: 1, tokenIsToken0: true };
+/** Holders: an account, a markable pool, a pool on an unlisted factory, a Safe-like wallet contract. */
+const EOA = a(0x801), MARKABLE = a(0x802), UNLISTED = a(0x803), WALLET_CONTRACT = a(0x804);
+function gateRig() {
+    const store = Store.open(':memory:'), ps = new P9Store(store);
+    ps.savePage(a(9), 0n, 1n, [P9_LAUNCH], 10n, H);
+    const calls: string[] = [];
+    let down = false;
+    const reader = new P9Reader({ async request<T>(method: string, params?: unknown[]) {
+        if (down) throw new AllEndpointsFailed(method, [], 'synthetic outage');
+        const p = params as [Record<string, string> | string, string];
+        if (method === 'eth_getCode') { calls.push(`code:${String(p[0])}`); return (p[0] === EOA ? '0x' : '0x6080') as T; }
+        if (method === 'eth_call') {
+            const { to, data } = p[0] as Record<string, string>;
+            if (to === TOKEN) {
+                const holder = (decodeFunctionData({ abi: parseAbi(['function markPool(address)']), data: data as Hex }).args[0] as string).toLowerCase();
+                calls.push(`markPool:${holder}`);
+                if (holder === MARKABLE) return '0x' as T;
+                throw new ExecutionRevert('synthetic', 3, holder === UNLISTED ? 'FactoryNotListed(0x...)' : 'BadFactoryReturn()', '0x');
+            }
+            calls.push(`factory:${to}`);
+            if (to === UNLISTED) return enc([{ type: 'address' }], [a(0x999)]) as T;
+            throw new ExecutionRevert('synthetic', 3, 'execution reverted', '0x');
+        }
+        throw Error(`unexpected ${method}`);
+    } }, a(9));
+    reader.call = async <T>(...[, , name]: Parameters<P9Reader['call']>) => ({ isExcluded: false, pendingOf: 10n ** 9n } as Record<string, unknown>)[name] as T;
+    const planner = new P9Planner(reader, ps, { executor: a(10), router: a(11), creatorRegistry: a(12), desk: a(13), lineControl: a(14), quoteRegistry: a(15) }, [WALLET],
+        { floorRaw: { [QUOTE]: 1n }, rateBlocks: 10n, bucketWindow: 1200n, creatorEpochPage: 2 }, { async simulate() { throw Error('not used'); } });
+    const alert = (key: string) => store.db.get<{ state: string; severity: string; payload: string }>('SELECT state,severity,payload FROM alerts WHERE key=?', key);
+    return { store, ps, planner, calls, alert, setDown: (v: boolean) => { down = v; } };
+}
+
+test('B16 item 2(a): before claimDividendsFor on a holder with code the keeper eth_calls token.markPool(holder): a markable pool is planned as a mark (never paid), a pool that answers factory() but cannot be marked is not paid and alerted, a wallet contract and an account are paid; an RPC outage pays nobody', async () => {
+    const f = gateRig();
+    const out = await f.planner.dividends(P9_LAUNCH, WALLET, 100n, [EOA, MARKABLE, UNLISTED, WALLET_CONTRACT]);
+    assert.deepEqual(out.map(x => [x.kind, x.targets[0]]), [
+        ['claimDividendsFor', `${TOKEN}:dividend:${EOA}`],
+        ['markPool', `${TOKEN}:pool:${MARKABLE}`],
+        ['claimDividendsFor', `${TOKEN}:dividend:${WALLET_CONTRACT}`],
+    ]);
+    assert.ok(!f.calls.includes(`markPool:${EOA}`), 'an account is not probed');
+    const key = `${UNMARKABLE_POOL_ALERT}:${TOKEN}:${UNLISTED}`;
+    assert.deepEqual([f.alert(key)?.state, f.alert(key)?.severity], ['firing', 'warn']);
+    const p = JSON.parse(f.alert(key)!.payload) as Record<string, string>;
+    assert.deepEqual([p.holder, p.factory], [UNLISTED, a(0x999)]);
+    assert.match(p.markRevert!, /FactoryNotListed/);
+    f.setDown(true);
+    await assert.rejects(f.planner.dividends(P9_LAUNCH, WALLET, 101n, [EOA]), /synthetic outage/, 'an outage is not an answer: nobody is paid this pass');
+    f.store.close();
+});
+
+test('B16 item 2(b): marks are planned before dividends in every pass: the plan lists the factory scan\'s marks first, and a holder turned into a mark is one target with the scan\'s mark', async () => {
+    const f = gateRig();
+    const module = new P9Module(f.planner);
+    module.header = async () => ({ hash: H, timestamp: '0x1' });
+    const p = f.planner as unknown as Record<string, unknown>;
+    p.assertWallets = async () => {}; p.creators = async () => ({ actions: [], nextEpoch: 0n }); p.cranks = async () => []; p.treasury = async () => [];
+    p.desk = async () => []; p.singletonActions = async () => []; p.bondRefresh = async () => [];
+    p.markPools = async () => [MARKABLE, a(0x805)].map(pool => p9Action('markPool', TOKEN, [pool], `${TOKEN}:pool:${pool}`, { pool }));
+    p.verifiedWith = async () => ({ proved: true, revert: undefined });
+    f.ps.store.db.run("INSERT INTO holders(source,holder,share,changed_block,updated_at) VALUES(?,?,'1',10,0),(?,?,'1',10,0)", TOKEN.toLowerCase(), EOA, TOKEN.toLowerCase(), MARKABLE);
+    const plan = await module.plan(P9_LAUNCH, WALLET, 100n);
+    assert.deepEqual(plan.actions.map(x => x.targets[0]), [`${TOKEN}:pool:${MARKABLE}`, `${TOKEN}:pool:${a(0x805)}`, `${TOKEN}:dividend:${EOA}`]);
+    f.store.close();
+});
+
+/**
+ * Item 2(c)/(d): Andrew's 7-launch and 200-launch cases. Four configured factories (the three deploy-time ones and
+ * Aero's 0x7F83 after step 12.11a), each created BACKFILL blocks before the Portal 9 deployment block D; a launch's
+ * pool is created POOL_AT blocks after D; the head is HEAD_AT blocks after D. Every request (eth_getLogs, a header,
+ * an approval read) is spaced one second from the last (the official host's serial rule; the clock moves only by the
+ * scan's own waits). Returns the requests (= seconds) until the
+ * pool is a markPool candidate, and the eth_getLogs among them.
+ */
+async function timeToCandidate(launches: number, pacing = OFFICIAL_SCAN_PACING) {
+    const D = 28_500_000n, BACKFILL = 100_000n, POOL_AT = 3_000n, HEAD_AT = 5_000n;
+    const store = Store.open(':memory:'), ps = new P9Store(store);
+    const tokens = Array.from({ length: launches }, (_, i) => a(0x10000 + i));
+    ps.savePage(a(9), 0n, BigInt(launches), tokens.map((token, i) => ({ ...P9_LAUNCH, token, escrow: a(0x20000 + i), poolId: toHex(i + 1, { size: 32 }) })), D, H);
+    const factories = [a(0x30), a(0x31), a(0x32), a(0x33)];
+    const target = tokens[launches - 1]!, pool = a(0x50);
+    const abi = FACTORY_EVENTS.v3, args = { token0: target, token1: QUOTE, fee: 3000, tickSpacing: 60, pool };
+    const created: Log = { address: factories[3]!, blockNumber: `0x${(D + POOL_AT).toString(16)}`, topics: encodeEventTopics({ abi: [abi], eventName: 'PoolCreated', args }) as Hex[],
+        data: enc([{ type: 'int24' }, { type: 'address' }], [60, pool]) };
+    let requests = 0, logs = 0, t = 0;
+    const reader = new P9Reader({ async request<T>(method: string, params?: unknown[]) {
+        requests++;
+        if (method !== 'eth_getLogs') throw Error(`unexpected ${method}`);
+        logs++;
+        const q = (params as [{ address: string; fromBlock: string; toBlock: string; topics: (string | null)[] }])[0];
+        const hit = q.address.toLowerCase() === created.address && BigInt(q.fromBlock) <= D + POOL_AT && BigInt(q.toBlock) >= D + POOL_AT
+            && (q.topics.length === 1 || q.topics.slice(1).some(x => x !== null && x.toLowerCase().endsWith(target.slice(2))));
+        return (hit ? [created] : []) as T;
+    } }, a(9));
+    reader.call = async <T>() => { requests++; return [true, 1] as T; };
+    const planner = new P9Planner(reader, ps, { executor: a(10), router: a(11), creatorRegistry: a(12), desk: a(13), lineControl: a(14), quoteRegistry: a(15) }, [WALLET],
+        { floorRaw: { [QUOTE]: 1n }, rateBlocks: 10n, bucketWindow: 1200n, creatorEpochPage: 2 }, { async simulate() { throw Error('not used'); } });
+    const module = new P9Module(planner);
+    module.header = async () => { requests++; return { hash: H, timestamp: '0x1' }; };
+    const follower = new P9FactoryFollower(module, factories.map(address => ({ address, kind: 'v3' as const, fromBlock: D - BACKFILL })),
+        { deploymentBlock: D, pacing: () => pacing, clock: () => t, sleep: async ms => { t += ms; } });
+    let ticks = 0;
+    while (!follower.candidates(target).length && ticks < 2000) { await follower.tick(D + HEAD_AT); ticks++; }
+    store.close();
+    return { requests, logs, ticks, seconds: Math.round(t / 1000), found: ticks < 2000 };
+}
+
+test('B16 item 2(c)/(d): the factory scan keeps one cursor per factory, so the time to a launch\'s first markPool candidate does not grow with the launches (Andrew\'s 7 and 200): on the official host (2,000-block windows, one address, 1 s apart) a pool made after the deployment is found in the first tick, before the one-time backfill', async () => {
+    const seven = await timeToCandidate(7), twoHundred = await timeToCandidate(200);
+    console.log(`B16 item 2 time to candidate (official serial rules, 1 s/request): 7 launches ${JSON.stringify(seven)}; 200 launches ${JSON.stringify(twoHundred)}`);
+    for (const r of [seven, twoHundred]) {
+        assert.ok(r.found);
+        assert.equal(r.ticks, 1, 'the forward cursors run before the backfill');
+        assert.ok(r.logs <= 8, `two 2,000-block windows per factory reach D+3000 (${r.logs})`);
+        assert.ok(r.seconds <= 30, `${r.seconds} s`);
+    }
+    assert.deepEqual([seven.requests, seven.logs], [twoHundred.requests, twoHundred.logs], 'independent of the number of launches');
+    // Where the endpoint allows 10,000 blocks: one forward window per factory reaches the head (the tick's other four
+    // windows are the backfill's), no spacing.
+    const wide = await timeToCandidate(200, { span: 10_000, minGapMs: 0, windowsPerTick: 8 });
+    assert.ok(wide.found && wide.ticks === 1 && wide.seconds === 0, JSON.stringify(wide));
+});
+
+test('B16 item 2(c): a pool made BEFORE the Portal 9 deployment for a predictable launch-token address is found by the one-time backfill from the factory\'s creation block; the backfill runs once, after the forward cursor, and never again', async () => {
+    const store = Store.open(':memory:'), ps = new P9Store(store), D = 1_000n;
+    ps.savePage(a(9), 0n, 1n, [P9_LAUNCH], D, H);
+    const early = a(0x51), abi = FACTORY_EVENTS.cl;
+    const log: Log = { address: a(0x30), blockNumber: '0x64', topics: encodeEventTopics({ abi: [abi], eventName: 'PoolCreated', args: { token0: TOKEN, token1: QUOTE, tickSpacing: 1 } }) as Hex[],
+        data: enc([{ type: 'address' }], [early]) };
+    const ranges: string[] = [];
+    const reader = new P9Reader({ async request<T>(_m: string, params?: unknown[]) {
+        const q = (params as [{ fromBlock: string; toBlock: string }])[0];
+        ranges.push(`${BigInt(q.fromBlock)}-${BigInt(q.toBlock)}`);
+        return (BigInt(q.fromBlock) <= 100n && BigInt(q.toBlock) >= 100n ? [log] : []) as T;
+    } }, a(9));
+    reader.call = async <T>() => [true, 2] as T;
+    const planner = new P9Planner(reader, ps, { executor: a(10), router: a(11), creatorRegistry: a(12), desk: a(13), lineControl: a(14), quoteRegistry: a(15) }, [WALLET],
+        { floorRaw: { [QUOTE]: 1n }, rateBlocks: 10n, bucketWindow: 1200n, creatorEpochPage: 2 }, { async simulate() { throw Error('not used'); } });
+    const module = new P9Module(planner);
+    module.header = async () => ({ hash: H, timestamp: '0x1' });
+    let t = 0;
+    const follower = new P9FactoryFollower(module, [{ address: a(0x30), kind: 'cl', fromBlock: 50n }], { deploymentBlock: D, pacing: () => ({ span: 2000, minGapMs: 0, windowsPerTick: 8 }), clock: () => (t += 3_600_000) });
+    await follower.tick(1_500n);
+    assert.deepEqual(ranges, ['1000-1500', '50-999'], 'forward first (from the deployment block), then the backfill from the creation block');
+    assert.deepEqual(follower.candidates(TOKEN).map(c => c.pool), [early]);
+    ranges.length = 0;
+    await follower.tick(1_600n);
+    assert.deepEqual(ranges, ['1501-1600'], 'the backfill is done once');
+    store.close();
+});

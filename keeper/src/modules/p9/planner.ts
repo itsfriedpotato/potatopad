@@ -7,8 +7,9 @@ import type { Launch } from './read.ts';
 import { P9Store } from './persistence.ts';
 import { p9Action, verifyP9 } from './receipts.ts';
 import type { OutcomeDetail } from './receipts.ts';
-import { firing, raiseAlert, resolveAlert } from '../../core/alerts/index.ts';
+import { alertText, firing, raiseAlert, resolveAlert } from '../../core/alerts/index.ts';
 import { nullLogger } from '../../core/log/index.ts';
+import { AllEndpointsFailed, DeterministicRpcError, EndpointFailure } from '../../core/rpc/errors.ts';
 import { AR5_HOLD_BLOCKS, ar5Parties, ar5Revert, clearAr5, holdAr5 } from './ar5.ts';
 export interface P9Addresses {
     executor: Address;
@@ -57,6 +58,14 @@ export async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (it
 export const SIMULATE_CONCURRENCY = 8;
 /** Run B15 item 2 (AF-253): the bond-refresh duty's refresh of a quote failed (simulated, or included, without `BondPriceUpdated`). */
 export const BOND_REFRESH_FAILED_ALERT = 'p9:bond-refresh-failed';
+/** Run B16 item 2(a): a dividend holder that looks like a DEX pool (answers `factory()`) but cannot be marked: never paid. */
+export const UNMARKABLE_POOL_ALERT = 'p9:unmarkable-pool';
+const MARK_POOL_ABI = parseAbi(['function markPool(address)']);
+/** An RPC that did not answer (every endpoint failed, a timeout), as opposed to an answer: a revert, or a reply that does not decode. */
+export function isTransportFailure(error: unknown): boolean {
+    if (error instanceof DeterministicRpcError) return error.kind !== 'revert';
+    return error instanceof AllEndpointsFailed || error instanceof EndpointFailure;
+}
 /** `QuoteKind.BASKET` (ArgusV6Types.sol: `enum QuoteKind { TOKEN, BASKET }`). */
 export const QUOTE_KIND_BASKET = 1;
 export class P9Planner {
@@ -219,14 +228,59 @@ export class P9Planner {
             this.reader.call<boolean>('Token', l.token, 'isExcluded', [holder], block),
             this.reader.call<bigint>('Token', l.token, 'pendingOf', [holder], block),
         ])));
+        const payable = holders.filter((_, i) => !reads[i]![0] && reads[i]![1] >= floor);
+        // Run B16 item 2(a) (AF-334): a holder with code is checked before it is paid: a markable pool is marked instead
+        // (the mark forfeits its pending to the router; a payment would strand it in the pool), a pool that cannot be
+        // marked is never paid (alerted).
+        const gates = await Promise.all(payable.map(holder => this.poolGate(l, holder, block, wallet)));
         const out: SendAction[] = [];
-        holders.forEach((holder, i) => {
-            const [excluded, pending] = reads[i]!;
-            if (!excluded && pending >= floor)
-                out.push(p9Action('claimDividendsFor', l.escrow, [holder], `${l.token}:dividend:${holder}`, { holder, caller: wallet }));
+        payable.forEach((holder, i) => {
+            const gate = gates[i]!;
+            if (gate === 'pay') out.push(p9Action('claimDividendsFor', l.escrow, [holder], `${l.token}:dividend:${holder}`, { holder, caller: wallet }));
+            else if (gate === 'mark') out.push(p9Action('markPool', l.token, [holder], `${l.token}:pool:${holder}`, { pool: holder }));
         });
         return out;
     }
+    /**
+     * Run B16 item 2(a) (Andrew round 7, AF-334: `Escrow.claimDividendsFor(pool)` lets anyone push an unmarked pool's
+     * dividends into the pool, where a v3 or CL pool strands them). Before a dividend is paid to `holder`:
+     * - no code (an account): `pay`;
+     * - code, and `token.markPool(holder)` succeeds in an `eth_call` at `block` (permissionless: any caller, here the
+     *   keeper wallet; the token checks `factory()`, LineControl's `dexFactories`, the pair and the factory's lookup):
+     *   `mark` (plan the mark, never the payment);
+     * - code, the mark reverts, and the holder answers `factory()` with a non-zero address: `unmarkable` (a pool on a
+     *   venue LineControl does not list, or one its factory does not confirm): never paid, `p9:unmarkable-pool` (warn);
+     * - code, the mark reverts and no `factory()` answer (a wallet contract, a Safe): `pay`.
+     * An RPC failure (not an answer) throws: the holder is not paid this pass.
+     */
+    async poolGate(l: Launch, holder: Address, block: bigint, from?: Address): Promise<'pay' | 'mark' | 'unmarkable'> {
+        const tag = `0x${block.toString(16)}`, key = `${UNMARKABLE_POOL_ALERT}:${l.token.toLowerCase()}:${holder.toLowerCase()}`;
+        const code = await this.reader.rpc.request<Hex>('eth_getCode', [holder, tag]);
+        if (typeof code !== 'string') throw Error('eth_getCode returned no code');
+        if (code === '0x' || /^0x0*$/.test(code)) { this.#settleUnmarkable(key); return 'pay'; }
+        let revert: string;
+        try {
+            const data = encodeFunctionData({ abi: MARK_POOL_ABI, functionName: 'markPool', args: [holder] });
+            await this.reader.rpc.request<Hex>('eth_call', [{ from: from ?? this.wallets[0]!, to: l.token, data }, tag]);
+            this.#settleUnmarkable(key);
+            return 'mark';
+        } catch (error) {
+            if (isTransportFailure(error)) throw error;
+            revert = alertText(error);
+        }
+        let factory: Address;
+        try { factory = await this.external<Address>(holder, 'function factory() view returns (address)', 'factory', [], block); }
+        catch (error) {
+            if (isTransportFailure(error)) throw error;
+            this.#settleUnmarkable(key);
+            return 'pay';
+        }
+        if (factory.toLowerCase() === zeroAddress) { this.#settleUnmarkable(key); return 'pay'; }
+        raiseAlert(this.store.store, nullLogger, key, 'warn', { token: l.token, holder, factory, markRevert: revert, block: block.toString(),
+            note: 'a dividend holder with code answers factory() but token.markPool(holder) reverts: it looks like a DEX pool the token cannot mark (its factory is not on LineControl.dexFactories, or the factory does not confirm it). Its dividends are NOT pushed (a pool would strand them, AF-334). If the factory should be listed, that is a Safe decision (LineControl.addDexFactory); the keeper never sends for it' }, Date.now());
+        return 'unmarkable';
+    }
+    #settleUnmarkable(key: string) { resolveAlert(this.store.store, key); }
     /**
      * Day-one D1 item 1: QuoteRegistry.refreshBondPrice(quote) insurance duty. Emits at most one refresh
      * per pass, and only when ALL hold: the duty is enabled (policy.bondRefresh set), the launch's quote is

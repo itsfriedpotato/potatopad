@@ -17,6 +17,9 @@ params:
   bondRefresh:
     enabled: false
   # optional: creatorEpochPage: 2; dexFactories: [{ address, kind: v2|v3|cl|algebra, fromBlock: "N" }]
+  # Run B16: each dexFactories fromBlock is that factory's CREATION block. The scan keeps one cursor per factory from
+  # max(fromBlock, deploymentBlock) and reads the blocks below deploymentBlock once (a pool can be made for a launch
+  # token's predictable address before the deploy).
   # Run B13: an included crank the executor skipped (CrankSkipped: another sender cranked first, or the state moved) is
   # retried at the next eligible block and alerted only after this many skips in a row for one target (skip-run:p9:<target>).
   # A whole number from 2 to 1000; default 5.
