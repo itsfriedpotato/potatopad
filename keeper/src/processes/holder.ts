@@ -1,11 +1,13 @@
 import { P8Runtime } from "../modules/p8/runtime.ts";
 import { p8LiveGate } from "../modules/p8/operations.ts";
 import { holderP8Tick } from "../modules/holders/p8.ts";
+import { holderRescanTick } from "../modules/holders/rescan.ts";
+import type { RescanTarget } from "../modules/holders/rescan.ts";
 /** Separate holder service: its environment lists only holder keystores. */
 import type { Address } from 'viem';
 import { loadConfig } from '../core/config/index.ts';
 import { Store } from '../core/store/index.ts';
-import { RpcPool } from '../core/rpc/pool.ts';
+import { LOGS_RANGE_CEILING, RpcPool } from '../core/rpc/pool.ts';
 import { createLogger } from '../core/log/index.ts';
 import { operationsConfig, checkRpcHosts, webhook } from '../core/supervisor/config.ts';
 import { SendControl } from '../core/supervisor/send-control.ts';
@@ -16,7 +18,7 @@ import { Lane, WalletLease } from '../core/sender/index.ts';
 import { awaitLeasesFree } from '../core/sender/duplicate.ts';
 import { Journal } from '../core/journal/index.ts';
 import { ARC_MAX_TX_GAS, GasPlanner } from '../core/gas/index.ts';
-import { raiseAlert } from '../core/alerts/index.ts';
+import { raiseAlert, resolveAlert } from '../core/alerts/index.ts';
 import { setRuntime } from '../core/api/observations.ts';
 import { createP9Runtime } from '../modules/p9/runtime.ts';
 import { settleSimulateFallbackIfServed } from '../modules/p9/simulation.ts';
@@ -91,6 +93,13 @@ try {
         }
     }
     const deferred = new Map<string, number>();
+    // Run B16 item 6: one window of one launch's Transfer logs per tick; a failure is alerted and retried next tick.
+    const rescan = async (module: 'p9' | 'p8', targets: RescanTarget[]) => {
+        try {
+            await holderRescanTick({ store, log, module, targets, rpc, span: Math.min(LOGS_RANGE_CEILING, Math.max(policy.scanSpan, rpc.logsRangeMax())) });
+            resolveAlert(store, `holders:rescan-error:${module}`);
+        } catch (error) { raiseAlert(store, log, `holders:rescan-error:${module}`, 'warn', { module, error: alertText(error) }); }
+    };
     await Promise.all([
         loop('holder-scan', async () => {
             const block = await rpc.blockNumber(), result = await runtime.scan(block);
@@ -114,6 +123,9 @@ try {
                 const block = BigInt(await rpc.blockNumber());
                 const result = await runtime.p9(p9.module, p9.deploymentBlock, block, wallet);
                 setRuntime(store, 'holders:p9', { ...result, block: String(block), at: Date.now() });
+                // Run B16 item 6: the slow per-launch rescan (a silently truncated eth_getLogs answer cannot lose a holder for good).
+                await rescan('p9', p9.module.planner.store.launches().map(l => ({ token: l.token.toLowerCase() as Address, origin: Number(p9.deploymentBlock),
+                    cursor: p9.module.planner.store.scan(l.token)?.block ?? null })));
                 // R2-K-6: this process uses the fallback too, so it also settles it once eth_simulateV1 is served again.
                 await settleSimulateFallbackIfServed(store, log, rpc);
             }, policy.intervalMs, abort.signal, log)] : []),
@@ -122,6 +134,8 @@ try {
         // Run B14 item 2: census mode (holderFile p8 "census") never plans a push, whatever send.json says.
         ...(p8 ? [loop('holder-p8', async () => {
             await holderP8Tick({ p8, store, rpc, policy, mode: p8Mode, gate: () => moduleGate('p8'), lanes, deferred, nextIndex: () => p8Index++ });
+            // Run B16 item 6: the slow per-launch rescan of the census's holder sets.
+            await rescan('p8', p8.db.launches().map(l => ({ token: l.token, origin: p8.config.fromBlock, cursor: p8.db.cursor('holders:' + l.token)?.block ?? null })));
         }, policy.intervalMs, abort.signal, log)] : []),
         loop('holder-send', async () => {
             // Lane isolation: one lane's fault never stops the others' ticks or dispatch.

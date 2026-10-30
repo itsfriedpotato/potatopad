@@ -1507,8 +1507,8 @@ the service shell, where `KEEPER_DB_PATH` and `KEEPER_CHAIN_ID` are set if the s
 
 Every key the code raises (`raiseAlert` and the condition helpers in `src/`; counted 2026-10-06h: 63 key patterns;
 recounted 2026-10-25, run B12: 83 key patterns in 73 rows; run B13, 2026-10-26: 88 key patterns in 77 rows; run B14,
-2026-10-26: 89 key patterns in 78 rows; run B15, 2026-10-27: 91 key patterns in 80 rows; run B16, 2026-10-30: 94 key
-patterns in the 83 rows below, a row's comma-separated keys counted apart).
+2026-10-26: 89 key patterns in 78 rows; run B15, 2026-10-27: 91 key patterns in 80 rows; run B16, 2026-10-30: 96 key
+patterns in the 84 rows below, a row's comma-separated keys counted apart).
 **Event** keys are sent once per occurrence and resolve on delivery. **Conditions** re-send at 15 min, 1 h, 4 h, then
 daily while firing, and at once on re-fire or escalation. Delivery is critical first. `/status` lists firing alerts.
 
@@ -1614,6 +1614,7 @@ Holders, Portal 8, legacy and v3:
 | Key | Sev. | Meaning | Action |
 |---|---|---|---|
 | `holders:scan:<source>`, `holders:read:<source>` | warn, event | A holder source scan or read failed; others continue | Logs. |
+| `holders:rescan-added:<module>:<token>`, `holders:rescan-error:<module>` | warn | Run B16 item 6 (Andrew round 7: a silently truncated `eth_getLogs` answer lost holders for good; his test made 0 dividend pushes): the holder process's slow per-launch rescan (`module` `p9` or `p8`; one window of one launch's `Transfer` logs a tick, one address per request, from the launch's origin up to the regular scan's cursor, launch by launch, then over again; progress in `keeper_runtime` `holders:rescan:<module>`) found holders the regular scan never recorded: they are inserted (membership only grows; `pendingOf` decides any push) and named (payload `holders` (up to 20), `count`, `fromBlock`, `toBlock`). `rescan-error`: a rescan window failed (retried next tick; resolves on the next good window) | Inserted already; repeated `rescan-added` alerts point at the endpoint truncating answers: check `KEEPER_RPC_CAPS` and the provider. `rescan-error`: check RPC. |
 | `holders:no-sources` | warn, event | The holder service has zero sources | Check `holderFile`. |
 | `p8:registry-gap` | warn | Portal 8 registry incomplete for 5 min | Logs. |
 | `p8:threshold-missing:<quote>`, `p8:threshold:<token>:<field>`, `p8:stagnant:<token>:<field>`, `p8:read:<token>` | warn | Portal 8 monitor conditions | H12 decides who acts. |

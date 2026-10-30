@@ -128,7 +128,7 @@ import { UNMARKABLE_POOL_ALERT } from '../src/modules/p9/planner.ts';
 import type { Launch, Log } from '../src/modules/p9/read.ts';
 import { ExecutionRevert, AllEndpointsFailed } from '../src/core/rpc/errors.ts';
 import { p9Action } from '../src/modules/p9/receipts.ts';
-import { encodeAbiParameters as enc, encodeEventTopics, decodeFunctionData, parseAbi } from 'viem';
+import { encodeAbiParameters as enc, encodeEventTopics, decodeFunctionData, parseAbi, parseAbiItem } from 'viem';
 
 const TOKEN = a(0x701), ESCROW = a(0x702), QUOTE = a(0x703), WALLET = a(99);
 const P9_LAUNCH: Launch = { token: TOKEN, hook: a(0x704), escrow: ESCROW, locker: a(0x705), quote: QUOTE, poolId: H, positionId: 1n, tickStart: 0, tickBond: 1, tokenIsToken0: true };
@@ -449,4 +449,41 @@ test('B16 item 5(d): the stop proof is "no crank transaction since STOP", not "n
     assert.match(runbook, /The old keeper keeps pushing until the new census is caught up by cursor lag and the new holder push has run\s+cleanly/);
     assert.match(runbook, /every\s+`stopProof\[\]\.stopped` must be `true`/);
     assert.match(runbook, /~~Every `wallets\[\]\.startNonce` must equal its `endNonce` \(no transaction since `STOP`\)\.~~/);
+});
+
+// ---------------------------------------------------------------- item 6: a slow per-launch holder rescan
+
+import { RESCAN_ADDED_ALERT, holderRescanTick } from '../src/modules/holders/rescan.ts';
+import { nullLogger } from '../src/core/log/index.ts';
+
+test('B16 item 6: a silently truncated eth_getLogs answer no longer loses a holder for good: the slow per-launch rescan (one window of one launch a tick, up to the regular cursor, every launch in turn, then over again) finds the holder, inserts it and alerts holders:rescan-added; nothing new, nothing raised', async () => {
+    const store = Store.open(':memory:');
+    try {
+        const T1 = a(0xb1), T2 = a(0xb2), lost = a(0xc1), known = a(0xc2);
+        const transfer = parseAbiItem('event Transfer(address indexed from, address indexed to, uint256 value)');
+        const logOf = (token: Address, from: Address, to: Address, block: number) => ({ address: token, topics: encodeEventTopics({ abi: [transfer], eventName: 'Transfer', args: { from, to } }) as string[],
+            data: enc([{ type: 'uint256' }], [1n]), blockNumber: '0x' + block.toString(16), blockHash: H, transactionHash: H, transactionIndex: '0x0', logIndex: '0x0' });
+        const chain = [logOf(T1, zeroAddress, known, 120), logOf(T1, known, lost, 1_500), logOf(T2, zeroAddress, known, 200)];
+        const windows: string[] = [];
+        const rpc = { async getLogs(f: { address?: string | string[]; fromBlock: number; toBlock: number }) {
+            windows.push(`${String(f.address).slice(-2)}:${f.fromBlock}-${f.toBlock}`);
+            return chain.filter(l => l.address === f.address && Number(l.blockNumber) >= f.fromBlock && Number(l.blockNumber) <= f.toBlock);
+        } };
+        // The regular scan's answer for T1 was truncated: it recorded `known` but never `lost` (0 dividend pushes to it).
+        store.db.run("INSERT INTO holders(source,holder,share,changed_block,updated_at) VALUES(?,?,'0',2000,0),(?,?,'0',2000,0)", T1, known, T2, known);
+        const targets = [{ token: T1, origin: 100, cursor: 2_000 }, { token: T2, origin: 100, cursor: 2_000 }];
+        const tick = () => holderRescanTick({ store, log: nullLogger, module: 'p9', targets, span: 1_000, rpc, now: 1 });
+        for (let i = 0; i < 5; i++) await tick();
+        assert.deepEqual(windows, ['b1:100-1099', 'b1:1100-2000', 'b2:100-1099', 'b2:1100-2000', 'b1:100-1099'], 'one window a tick, launch by launch, up to the regular cursor, then over again');
+        const holders = store.db.all<{ holder: string }>('SELECT holder FROM holders WHERE source=? ORDER BY holder', T1).map(r => r.holder);
+        assert.deepEqual(holders, [known, lost].sort());
+        const key = `${RESCAN_ADDED_ALERT}:p9:${T1}`;
+        const row = store.db.get<{ state: string; severity: string; payload: string }>('SELECT state,severity,payload FROM alerts WHERE key=?', key)!;
+        assert.deepEqual([row.state, row.severity, JSON.parse(row.payload).holders, JSON.parse(row.payload).toBlock], ['firing', 'warn', [lost], 2_000]);
+        assert.equal(store.db.get<{ n: number }>("SELECT count(*) n FROM alerts WHERE key LIKE 'holders:rescan-added:%'")!.n, 1, 'T2 had nothing missing: nothing raised');
+        // The holder process runs it after each P9 and P8 holder tick.
+        const proc = readFileSync(join(fileURLToPath(new URL('..', import.meta.url)), 'src', 'processes', 'holder.ts'), 'utf8');
+        assert.match(proc, /await rescan\('p9', /);
+        assert.match(proc, /await rescan\('p8', /);
+    } finally { store.close(); }
 });
