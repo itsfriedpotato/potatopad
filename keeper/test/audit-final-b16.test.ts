@@ -282,3 +282,29 @@ test('B16 item 2(c): a pool made BEFORE the Portal 9 deployment for a predictabl
     assert.deepEqual(ranges, ['1501-1600'], 'the backfill is done once');
     store.close();
 });
+
+// ---------------------------------------------------------------- item 3: every alert-sending process can read the webhook file
+
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, posix } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parse as parseYaml } from 'yaml';
+
+test('B16 item 3: every compose service whose process delivers alerts (it reads the operations file\'s webhook: crank, holder, ledger, and the api\'s watchdog) mounts the webhook file read-only; the api\'s frozen-crank watchdog can deliver', () => {
+    const root = fileURLToPath(new URL('..', import.meta.url));
+    const compose = parseYaml(readFileSync(join(root, 'deploy', 'compose.yaml'), 'utf8')) as { services: Record<string, { command: string[]; volumes: string[] }> };
+    const ops = JSON.parse(readFileSync(join(root, 'deploy', 'operations.json.example'), 'utf8')) as Record<string, string>;
+    // The senders, from the source: a process that builds the webhook (`webhook(config)`) delivers alerts.
+    const dir = join(root, 'src', 'processes');
+    const senders = readdirSync(dir).filter(f => f.endsWith('.ts') && /\bwebhook\(/.test(readFileSync(join(dir, f), 'utf8'))).map(f => `src/processes/${f}`).sort();
+    assert.deepEqual(senders, ['src/processes/api.ts', 'src/processes/crank.ts', 'src/processes/holder.ts', 'src/processes/ledger.ts']);
+    const services = Object.entries(compose.services).filter(([, s]) => senders.includes(s.command.at(-1)!));
+    assert.deepEqual(services.map(([n]) => n).sort(), ['keeper-api', 'keeper-crank', 'keeper-holder', 'keeper-ledger'], 'every sender has a service');
+    for (const [name, s] of services) {
+        assert.ok(s.volumes.includes(`/etc/argus-keeper/secrets/webhook.json:${ops.webhookFile}:ro`), `${name}: the webhook file, read-only, at ${ops.webhookFile}`);
+        assert.ok(posix.isAbsolute(ops.webhookFile!));
+    }
+    // The api still sees no keystore and nothing else of the secrets directory.
+    const api = compose.services['keeper-api']!.volumes;
+    assert.ok(!api.some(v => /secrets\/(crank|holder)|secrets:/.test(v)), 'the api sees no keystore');
+});

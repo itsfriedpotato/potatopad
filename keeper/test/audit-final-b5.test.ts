@@ -34,9 +34,10 @@ test('AF-86 (AF-24): every compose service can read the files it requires at sta
         assert.ok(readable(service, compose.services[service]!.environment.KEEPER_OPERATIONS_FILE!), `${service}: operations file`);
         assert.ok(readable(service, ops.webhookFile), `${service}: webhook file`);
     }
-    // The api reads operations.json and its token only.
+    // The api reads operations.json, its token and (run B16 item 3: the alert watchdog delivers through it) the webhook file.
     assert.ok(readable('keeper-api', compose.services['keeper-api']!.environment.KEEPER_OPERATIONS_FILE!));
     assert.ok(readable('keeper-api', ops.apiTokenFile!));
+    assert.ok(readable('keeper-api', ops.webhookFile));
     // The ledger holds no key: only the webhook file of the secrets directory is mounted, read-only.
     const ledger = compose.services['keeper-ledger']!.volumes;
     assert.ok(ledger.includes(`/etc/argus-keeper/secrets/webhook.json:${ops.webhookFile}:ro`));

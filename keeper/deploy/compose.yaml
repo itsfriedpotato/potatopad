@@ -83,6 +83,9 @@ services:
       - keeper-state:/state
       - /etc/argus-keeper/operations.json:/config/operations.json:ro
       - /etc/argus-keeper/secrets/api-token:/secrets/api-token:ro
+      # Run B16 item 3: the alert watchdog (run B13 item 10) delivers a dead or frozen crank's alerts through the
+      # operations file's webhook: the webhook file only, read-only (no keystore).
+      - /etc/argus-keeper/secrets/webhook.json:/secrets/webhook.json:ro
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]
