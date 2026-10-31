@@ -179,18 +179,30 @@ test('AF-121: a canary names the Safe as creator of record AND was launched by i
 // Run B12 item 4 (contracts run A12): the canary manifest `tools/portal9-deploy bundle` writes at deploy step 12.2 gives
 // the launches to expect; the config's admitted quotes and baskets only when there is none.
 const BASKETS = ['bUSDC-EURC', 'bUSDC-ARGUS'], ALL = [...QUOTES, ...BASKETS];
-/** A manifest in the tool's shape (`canary_manifest`, `nonce_plan`, `drop_canary` on the contracts branch at 6660bfaf). */
+/**
+ * A manifest in the tool's shape (`canary_manifest`, `nonce_plan`, `drop_canary`; run B17: as at contracts tag
+ * portal9-audit-2026-10-30 = 8cabeeb5, run A21). `names` are the canaries still expected; a `dropped` canary keeps its
+ * place in the 12.3 order (the config's quoteOrder, then the baskets) and its own Safe tx nonce, which a Safe rejection
+ * consumes (`rejections`); no later nonce moves; the claims batch is the rebuilt file at the same nonce (the original
+ * under `superseded`); `dexFactory` (12.11a) and `priceVenue` (12.11b) follow the unpause.
+ */
 function manifest(cfg: any, names: string[], opts: { skipped?: string[]; dropped?: string[]; first?: number; variant?: string } = {}): any {
     const first = opts.first ?? 3, v = opts.variant ?? '', skippedNames = opts.skipped ?? [], droppedNames = opts.dropped ?? [];
     const quoteOf = (n: string) => cfg.quotes[n]?.address ?? a(0x1000 + cfg.baskets.findIndex((b: any) => b.symbol === n));
+    const canonical: string[] = [...cfg.quoteOrder, ...cfg.baskets.map((b: any) => b.symbol)];
+    const built = [...canonical.filter(n => names.includes(n) || droppedNames.includes(n)), ...names.filter(n => !canonical.includes(n))];
     const row = (n: string, i: number) => ({ name: n, kind: cfg.quotes[n] ? 'quote' : 'basket', quote: quoteOf(n), token: a(0x2000 + i), file: `portal9-safe-bundle-canary-${n}${v}.json`, safeTxNonce: first + i, nonceAfter: first + i + 1 });
-    const canaries = names.map(row), n = first + names.length;
-    const dropped = droppedNames.map((d, i) => ({ ...row(d, 50 + i), reason: `SeedTooExpensive at nonce ${n}`, droppedSafeTxNonce: n }));
+    const rows = built.map(row), canaries = rows.filter(r => !droppedNames.includes(r.name)), n = first + built.length;
+    const rejections = rows.filter(r => droppedNames.includes(r.name)).map(r => ({ name: r.name, safeTxNonce: r.safeTxNonce, nonceAfter: r.nonceAfter, file: `portal9-safe-tx-rejection-${r.name}${v}.json` }));
+    const dropped = rows.filter(r => droppedNames.includes(r.name)).map(r => ({ ...r, reason: `priceUsd not ok at block 120; M dropped it`, droppedSafeTxNonce: r.safeTxNonce, rejectionFile: `portal9-safe-tx-rejection-${r.name}${v}.json` }));
     const skipped = skippedNames.map(q => ({ name: q, quote: quoteOf(q), reason: `priceUsd not ok at block 100 (its pool under its liquidity floor, or a basket constituent is); skipped by --skip-unpriced ${q}` }));
+    const claimsFile = `portal9-safe-bundle-canary-claims${v}.json`, rebuilt = `portal9-safe-bundle-canary-claims.rebuilt${v}.json`;
+    const superseded = droppedNames.length ? [{ file: claimsFile, sha256: 'ab'.repeat(32), supersededBy: rebuilt, reason: 'the claims batch without the dropped escrow' }] : [];
     return { generatedBy: `tools/portal9-deploy bundle --rpc-url arc --safe-nonce ${first}${skippedNames.map(q => ` --skip-unpriced ${q}`).join('')}`, builtAtBlock: 100, safeNonceAtBuild: first,
         counts: { canaries: canaries.length, quotes: canaries.filter(c => c.kind === 'quote').length, baskets: canaries.filter(c => c.kind === 'basket').length, skipped: skipped.length, dropped: dropped.length, admittedQuotesInConfig: cfg.quoteOrder.filter((q: string) => cfg.quotes[q].admitAtDeploy).length },
-        canaries, skipped, dropped, fund: { file: `portal9-safe-bundle-canary-fund${v}.json`, safeTxNonce: n, nonceAfter: n + 1 }, claims: { file: `portal9-safe-bundle-canary-claims${v}.json`, safeTxNonce: n + 1, nonceAfter: n + 2 }, unpause: { safeTxNonce: n + 2, nonceAfter: n + 3 },
-        steps: { '12.7 keeper launches cranked': canaries.length }, _names: [...names, ...skippedNames, ...droppedNames].sort() };
+        canaries, skipped, dropped, rejections, superseded, fund: { file: `portal9-safe-bundle-canary-fund${v}.json`, safeTxNonce: n, nonceAfter: n + 1 }, claims: { file: droppedNames.length ? rebuilt : claimsFile, safeTxNonce: n + 1, nonceAfter: n + 2 }, unpause: { safeTxNonce: n + 2, nonceAfter: n + 3 },
+        dexFactory: { step: '12.11a', safeTxNonce: n + 3, nonceAfter: n + 4 }, priceVenue: { step: '12.11b', safeTxNonce: n + 4, nonceAfter: n + 5 },
+        steps: { '12.7 keeper launches cranked': canaries.length }, _names: [...built, ...skippedNames].sort() };
 }
 test('B12 item 4: the canary manifest gives the launches to expect: five quotes plus two baskets, WETH and GBPA not admitted, seven', () => {
     const cfg = config(), b = deploymentBindings(cfg, predicted(), '100');
@@ -380,4 +392,119 @@ test('B16b item 3: the rehearsal binding names the deploy config\'s quotes at de
     assert.match(script, /admits five quotes at deploy \(USDC, EURC, cirBTC, XAUM, ARGUS; WETH and GBPA have admitAtDeploy false/);
     assert.match(script, /two baskets: seven launches; nine once both are admitted/);
     assert.doesNotMatch(script, /six quotes are admitted at deploy|ARGUS, GBPA; WETH/);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Run B17 (contracts run A21's AF-369): since A21 (T1) a dropped canary's Safe tx nonce is NOT shifted: a Safe rejection
+// consumes it (`rejections`), the claims batch is rebuilt at its same nonce (`superseded`), and 12.11a / 12.11b
+// (`dexFactory`, `priceVenue`) follow the unpause. Keeper 0f5ee432 refused that manifest ("cirBTC's Safe tx nonce 5 -> 6
+// breaks the plan from 3"), so 12.7 had to stop after any drop.
+const planOf = (pop: ReturnType<typeof manifestPopulation>) => { const p = pop.safeNonces!; return [p.fund?.safeTxNonce, p.claims?.safeTxNonce, p.unpause?.safeTxNonce, p.dexFactory?.safeTxNonce, p.priceVenue?.safeTxNonce]; };
+test('B17 (AF-369): a drop at each of the seven canary positions: the gap is its rejection, six expected, no later nonce moves', () => {
+    const cfg = config(), b = deploymentBindings(cfg, predicted(), '100');
+    ALL.forEach((name, i) => {
+        const pop = manifestPopulation(b, cfg, manifest(cfg, ALL.filter(n => n !== name), { dropped: [name] }));
+        assert.equal(pop.expectedLaunches, 6, name);
+        assert.deepEqual(pop.canaries, ALL.filter(n => n !== name));
+        assert.deepEqual(pop.dropped, [name]);
+        assert.equal(pop.tokens!.length, 6);
+        assert.deepEqual(pop.safeNonces!.canaries.map(c => c.safeTxNonce), [3, 4, 5, 6, 7, 8, 9].filter(x => x !== 3 + i), `${name}: every canary keeps its own nonce`);
+        assert.deepEqual(pop.safeNonces!.rejections.map(r => [r.name, r.safeTxNonce]), [[name, 3 + i]]);
+        assert.equal(pop.safeNonces!.nonceAfterCanaries, 10);
+        assert.deepEqual(planOf(pop), [10, 11, 12, 13, 14], `${name}: fund, claims, unpause, 12.11a, 12.11b as built`);
+        assert.equal(pop.safeNonces!.claimsFile, 'portal9-safe-bundle-canary-claims.rebuilt.json');
+    });
+});
+test('B17 (AF-369): a skip plus a drop: the skipped canary was never planned, the dropped one is a rejection', () => {
+    const cfg = config(), b = deploymentBindings(cfg, predicted(), '100');
+    const pop = manifestPopulation(b, cfg, manifest(cfg, ['USDC', 'EURC', 'ARGUS', ...BASKETS], { skipped: ['XAUM'], dropped: ['cirBTC'] }));
+    assert.equal(pop.expectedLaunches, 5);
+    assert.deepEqual([pop.canaries, pop.skipped, pop.dropped], [['USDC', 'EURC', 'ARGUS', ...BASKETS], ['XAUM'], ['cirBTC']]);
+    assert.deepEqual(pop.safeNonces!.canaries.map(c => c.safeTxNonce), [3, 4, 6, 7, 8]);
+    assert.deepEqual(pop.safeNonces!.rejections.map(r => [r.name, r.safeTxNonce]), [['cirBTC', 5]]);
+    assert.deepEqual(planOf(pop), [9, 10, 11, 12, 13]);
+    // Two drops, the last canary among them: two gaps, two rejections.
+    const two = manifestPopulation(b, cfg, manifest(cfg, ['USDC', 'cirBTC', 'XAUM', 'ARGUS', 'bUSDC-EURC'], { dropped: ['EURC', 'bUSDC-ARGUS'] }));
+    assert.equal(two.expectedLaunches, 5);
+    assert.deepEqual(two.safeNonces!.rejections.map(r => r.safeTxNonce), [4, 9]);
+    assert.deepEqual(planOf(two), [10, 11, 12, 13, 14]);
+});
+test('B17 (AF-369): an unexplained gap, a pre-A21 shifted drop, and a dropped canary still expected are refused', () => {
+    const cfg = config(), b = deploymentBindings(cfg, predicted(), '100');
+    const refuse = (edit: (m: any) => void, re: RegExp, names: string[], opts = {}) => {
+        const m = manifest(cfg, names, opts);
+        edit(m);
+        assert.throws(() => manifestPopulation(b, cfg, m), re);
+    };
+    // No drop at all, cirBTC onward one nonce late: nonce 5 is nobody's.
+    refuse(m => { for (const c of m.canaries.slice(2)) { c.safeTxNonce++; c.nonceAfter++; } for (const k of ['fund', 'claims', 'unpause', 'dexFactory', 'priceVenue']) { m[k].safeTxNonce++; m[k].nonceAfter++; } },
+        /cirBTC's Safe tx nonce 6 -> 7 breaks the plan from 3: nonce 5 is neither the next canary nor a dropped canary's rejection/, ALL);
+    // EURC dropped at 4 with its rejection, and cirBTC moved to 6 besides: nonce 5 is unexplained.
+    refuse(m => { m.canaries[1].safeTxNonce = 6; m.canaries[1].nonceAfter = 7; }, /cirBTC's Safe tx nonce 6 -> 7 breaks the plan from 3: nonce 5 is neither/, ALL.filter(n => n !== 'EURC'), { dropped: ['EURC'] });
+    // The pre-A21 drop (every later nonce shifted down, no rejection): refused, it would re-run the signed fund batch.
+    refuse(m => { m.rejections = []; for (const c of m.canaries.slice(1)) { c.safeTxNonce--; c.nonceAfter--; } }, /EURC was dropped at Safe tx nonce 4 but no rejection consumes that nonce/, ALL.filter(n => n !== 'EURC'), { dropped: ['EURC'] });
+    // A dropped canary still expected (listed among the canaries too).
+    refuse(m => { m.dropped.push({ ...m.canaries[1], reason: 'x', droppedSafeTxNonce: 4 }); }, /EURC is listed twice/, ALL);
+    // The later steps read from the manifest: each must be the next nonce, 12.11a and 12.11b included.
+    refuse(m => { m.claims.safeTxNonce = 10; m.claims.nonceAfter = 11; }, /claims \(claims\) is at Safe tx nonce 10 -> 11, the plan's next is 11 -> 12/, ALL.filter(n => n !== 'EURC'), { dropped: ['EURC'] });
+    refuse(m => { m.dexFactory.safeTxNonce = 12; m.dexFactory.nonceAfter = 13; }, /dexFactory \(12\.11a\) is at Safe tx nonce 12 -> 13, the plan's next is 13 -> 14/, ALL.filter(n => n !== 'EURC'), { dropped: ['EURC'] });
+    refuse(m => { delete m.priceVenue; }, /dexFactory \(12\.11a\) and priceVenue \(12\.11b\) come together/, ALL);
+    refuse(m => { m.claims.file = m.superseded[0].file; }, /claims\.file portal9-safe-bundle-canary-claims\.json is listed as superseded/, ALL.filter(n => n !== 'EURC'), { dropped: ['EURC'] });
+    refuse(m => { m.steps['12.7 keeper launches cranked'] = 7; }, /12\.7 keeper launches cranked"\] is 7, but the manifest lists 6 canaries/, ALL.filter(n => n !== 'EURC'), { dropped: ['EURC'] });
+});
+test('B17 (AF-369): a rejection without its dropped canary is refused', () => {
+    const cfg = config(), b = deploymentBindings(cfg, predicted(), '100');
+    const refuse = (edit: (m: any) => void, re: RegExp, names: string[], opts = {}) => {
+        const m = manifest(cfg, names, opts);
+        edit(m);
+        assert.throws(() => manifestPopulation(b, cfg, m), re);
+    };
+    // A rejection for a canary that is still expected, and one for a name the manifest does not drop.
+    refuse(m => { m.rejections.push({ name: 'EURC', safeTxNonce: 4, nonceAfter: 5, file: 'portal9-safe-tx-rejection-EURC.json' }); }, /the rejection at Safe tx nonce 4 names EURC, which is not a dropped canary/, ALL);
+    refuse(m => { m.rejections[0].name = 'XAUM'; }, /names XAUM, which is not a dropped canary/, ALL.filter(n => n !== 'EURC'), { dropped: ['EURC'] });
+    // The dropped canary's rejection at another nonce than the one it was dropped at.
+    refuse(m => { m.rejections[0].safeTxNonce = 5; m.rejections[0].nonceAfter = 6; }, /the rejection of EURC is at Safe tx nonce 5, but EURC was dropped at 4/, ALL.filter(n => n !== 'EURC'), { dropped: ['EURC'] });
+    // A rejection outside the canaries' block (at the fund's nonce), two for one canary, and malformed rows.
+    refuse(m => { m.dropped[0].droppedSafeTxNonce = 10; m.rejections[0].safeTxNonce = 10; m.rejections[0].nonceAfter = 11; for (const c of m.canaries.slice(1)) { c.safeTxNonce--; c.nonceAfter--; } for (const k of ['fund', 'claims', 'unpause', 'dexFactory', 'priceVenue']) { m[k].safeTxNonce--; m[k].nonceAfter--; } },
+        /the rejection of EURC at Safe tx nonce 10 is not in the canaries' block 3\.\.8/, ALL.filter(n => n !== 'EURC'), { dropped: ['EURC'] });
+    refuse(m => { m.rejections.push({ ...m.rejections[0] }); }, /EURC has two rejections/, ALL.filter(n => n !== 'EURC'), { dropped: ['EURC'] });
+    refuse(m => { m.rejections[0].nonceAfter = 6; }, /the rejection of EURC: Safe tx nonce 4 -> 6 is not one Safe transaction/, ALL.filter(n => n !== 'EURC'), { dropped: ['EURC'] });
+    refuse(m => { m.rejections = {}; }, /rejections must be a list/, ALL);
+});
+test('B17 (AF-369): A21\'s drop case, EURC dropped at nonce 4: the rejection there, claims rebuilt at 11, unpause 12, 12.11a 13, 12.11b 14', () => {
+    const cfg = config(), b = deploymentBindings(cfg, predicted(), '100');
+    const m = manifest(cfg, ALL.filter(n => n !== 'EURC'), { dropped: ['EURC'], variant: '.anvil' });
+    const pop = manifestPopulation(b, cfg, m);
+    assert.equal(pop.expectedLaunches, 6);
+    assert.equal(pop.expectedLaunches, m.counts.canaries, '12.7\'s count is counts.canaries after the drop');
+    assert.deepEqual(pop.canaries, ['USDC', 'cirBTC', 'XAUM', 'ARGUS', 'bUSDC-EURC', 'bUSDC-ARGUS']);
+    assert.deepEqual(pop.safeNonces!.canaries.map(c => [c.name, c.safeTxNonce]), [['USDC', 3], ['cirBTC', 5], ['XAUM', 6], ['ARGUS', 7], ['bUSDC-EURC', 8], ['bUSDC-ARGUS', 9]]);
+    assert.deepEqual(pop.safeNonces!.rejections, [{ name: 'EURC', safeTxNonce: 4, file: 'portal9-safe-tx-rejection-EURC.anvil.json' }]);
+    assert.deepEqual(planOf(pop), [10, 11, 12, 13, 14]);
+    assert.equal(pop.safeNonces!.claimsFile, 'portal9-safe-bundle-canary-claims.rebuilt.anvil.json');
+    assert.ok(!pop.quotes.includes(a(2)), 'EURC\'s launch is not waited for');
+});
+test('B17 (AF-369): the driver reads A21\'s post-drop manifest and expects its six (it no longer stops at "breaks the plan")', async () => {
+    const anvil = await Anvil.start(), dir = mkdtempSync(join(tmpdir(), 'gk15-driver-drop-'));
+    try {
+        await anvil.rpc('anvil_setChainId', [5042]);
+        await anvil.rpc('anvil_setCode', [a(10), '0x00']);
+        await anvil.rpc('anvil_setCode', [a(12), '0x600060005260206000f3']);
+        const cfg = config();
+        const c = join(dir, 'portal9-deploy-config.anvil.json'), p = join(dir, 'portal9-predicted-addresses.anvil.json'), output = join(dir, 'report.json');
+        writeFileSync(c, JSON.stringify(cfg));
+        writeFileSync(p, JSON.stringify(predicted()));
+        writeFileSync(join(dir, 'portal9-canary-manifest.anvil.json'), JSON.stringify(manifest(cfg, ALL.filter(n => n !== 'EURC'), { dropped: ['EURC'], variant: '.anvil' })));
+        delete process.env[CANARY_MANIFEST_ENV];
+        await assert.rejects(runRehearsal({ rpc: anvil.url, config: c, predicted: p, deploymentBlock: '0', database: join(dir, 'keeper.sqlite'), output, passes: 1 }), /6 actual local launches required \(the canary manifest's canaries: USDC, cirBTC, XAUM, ARGUS, bUSDC-EURC, bUSDC-ARGUS\)/);
+        const report = JSON.parse(readFileSync(output, 'utf8'));
+        assert.equal(report.expectedLaunches, 6);
+        assert.deepEqual(report.droppedCanaries, ['EURC']);
+        assert.deepEqual(report.safeNoncePlan.rejections, [{ name: 'EURC', safeTxNonce: 4, file: 'portal9-safe-tx-rejection-EURC.anvil.json' }]);
+        assert.deepEqual([report.safeNoncePlan.claims, report.safeNoncePlan.dexFactory, report.safeNoncePlan.priceVenue], [{ safeTxNonce: 11, nonceAfter: 12 }, { safeTxNonce: 13, nonceAfter: 14 }, { safeTxNonce: 14, nonceAfter: 15 }]);
+    }
+    finally {
+        anvil.stop();
+        rmSync(dir, { recursive: true });
+    }
 });

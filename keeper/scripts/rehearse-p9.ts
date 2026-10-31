@@ -153,6 +153,22 @@ export interface CanaryPopulation {
     canaries: string[];
     skipped: string[];
     dropped: string[];
+    /** Manifest only (run B17): the Safe nonce plan as the manifest states it, never derived from a count. */
+    safeNonces?: SafeNoncePlan;
+}
+export interface SafeNoncePlan {
+    safeNonceAtBuild: number;
+    canaries: { name: string; safeTxNonce: number }[];
+    /** A dropped canary's nonce, consumed by a Safe rejection (contracts run A21, T1). */
+    rejections: { name: string; safeTxNonce: number; file: string }[];
+    /** The Safe's nonce() once the canaries' block (canaries and rejections) has executed. */
+    nonceAfterCanaries: number;
+    claimsFile: string;
+    fund?: { safeTxNonce: number; nonceAfter: number };
+    claims?: { safeTxNonce: number; nonceAfter: number };
+    unpause?: { safeTxNonce: number; nonceAfter: number };
+    dexFactory?: { safeTxNonce: number; nonceAfter: number };
+    priceVenue?: { safeTxNonce: number; nonceAfter: number };
 }
 type Bindings = ReturnType<typeof deploymentBindings>;
 /** No manifest: one launch per quote admitted at deploy and per basket, as the config says. */
@@ -163,10 +179,12 @@ export function configPopulation(bindings: Bindings, config: any): CanaryPopulat
 const isNonce = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 /**
  * The manifest's format is `tools/portal9-deploy`'s (`canary_manifest`, `nonce_plan`, `drop_canary`, `load_manifest` on
- * the contracts branch): `canaries[]` rows `{ name, kind, quote, token, file, safeTxNonce, nonceAfter }` with consecutive
- * Safe tx nonces from `safeNonceAtBuild`, then `fund`, `claims` and `unpause` continuing the plan; `skipped[]`
- * `{ name, quote, reason }`; `dropped[]` a canary row plus `reason` and `droppedSafeTxNonce`; `counts` when written by
- * the tool. The manifest carries no chain id or Safe (checked when a later writer adds `chainId` / `safe`); it is tied
+ * the contracts branch): `canaries[]` rows `{ name, kind, quote, token, file, safeTxNonce, nonceAfter }` with Safe tx
+ * nonces from `safeNonceAtBuild`, then `fund`, `claims`, `unpause` and (contracts run A21) `dexFactory` (12.11a) and
+ * `priceVenue` (12.11b) continuing the plan; `skipped[]` `{ name, quote, reason }`; `dropped[]` a canary row plus
+ * `reason` and `droppedSafeTxNonce`; since run A21 (T1) `rejections[]`, the Safe rejection at each dropped canary's own
+ * nonce (no later nonce moves, so the canaries' nonces have a gap exactly there), and `superseded[]`, the claims file
+ * the rebuilt one replaced at the same nonce; `counts` when written by the tool. The manifest carries no chain id or Safe (checked when a later writer adds `chainId` / `safe`); it is tied
  * to this deployment by its quotes (each canary's or skipped quote's address must be the config's for that name,
  * and only a quote admitted here or a basket of this config may appear) and, on chain, by its tokens.
  */
@@ -221,16 +239,17 @@ export function manifestPopulation(bindings: Bindings, config: any, manifest: an
         return fail(`${n} is neither a quote admitted at deploy nor a basket of this config`);
     };
     const quotes: Address[] = [], baskets: Address[][] = [], tokens: Address[] = [], canaries: string[] = [], basketQuotes: Record<string, Address> = {};
-    let nonce = manifest.safeNonceAtBuild as number;
+    const first = manifest.safeNonceAtBuild as number;
+    const canaryRows: { name: string; safeTxNonce: number; nonceAfter: number }[] = [];
     for (const row of manifest.canaries) {
         const n = named(row, 'canaries'), kind = kindOf(row, n);
         if (row.kind !== kind)
             fail(`${n} is a ${kind} here, the manifest says ${JSON.stringify(row.kind)}`);
         if (typeof row.file !== 'string' || !new RegExp(`^portal9-safe-bundle-canary-${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\.[a-z0-9]+)?\\.json$`).test(row.file))
             fail(`${n}'s file ${JSON.stringify(row.file)} is not its canary bundle`);
-        if (row.safeTxNonce !== nonce || row.nonceAfter !== nonce + 1)
-            fail(`${n}'s Safe tx nonce ${row.safeTxNonce} -> ${row.nonceAfter} breaks the plan from ${manifest.safeNonceAtBuild}`);
-        nonce++;
+        if (!isNonce(row.safeTxNonce) || row.nonceAfter !== row.safeTxNonce + 1)
+            fail(`${n}'s Safe tx nonce ${row.safeTxNonce} -> ${row.nonceAfter} breaks the plan from ${first}`);
+        canaryRows.push({ name: n, safeTxNonce: row.safeTxNonce, nonceAfter: row.nonceAfter });
         const token = maddr(row.token, `${n}'s token`);
         if (tokens.includes(token))
             fail(`token ${token} twice`);
@@ -254,6 +273,7 @@ export function manifestPopulation(bindings: Bindings, config: any, manifest: an
             fail(`${n} skipped without a reason`);
         skipped.push(n);
     }
+    const droppedAt = new Map<string, number>();
     for (const row of manifest.dropped) {
         const n = named(row, 'dropped');
         kindOf(row, n);
@@ -261,10 +281,72 @@ export function manifestPopulation(bindings: Bindings, config: any, manifest: an
         if (typeof row.reason !== 'string' || !row.reason || !isNonce(row.droppedSafeTxNonce))
             fail(`${n} dropped without a reason and its droppedSafeTxNonce`);
         dropped.push(n);
+        droppedAt.set(n, row.droppedSafeTxNonce);
     }
-    const { fund, claims, unpause } = manifest;
-    if (fund?.safeTxNonce !== nonce || fund?.nonceAfter !== nonce + 1 || claims?.safeTxNonce !== nonce + 1 || claims?.nonceAfter !== nonce + 2 || unpause?.safeTxNonce !== nonce + 2 || unpause?.nonceAfter !== nonce + 3)
-        fail('fund, claims and unpause nonces do not follow the canaries');
+    // Run B17 (AF-369; contracts run A21, T1): a drop moves no nonce. The dropped canary's own Safe tx nonce is consumed
+    // by a Safe rejection (`rejections[]` `{ name, safeTxNonce, nonceAfter, file }`), so the canaries' nonces may have
+    // gaps, and every gap must be exactly a rejection of a canary listed in `dropped` at its `droppedSafeTxNonce`. Any
+    // other gap, a rejection without its dropped canary, or a dropped canary without its rejection (the pre-A21 drop,
+    // which shifted every later nonce while the signed fund batch kept its own) is refused.
+    if (manifest.rejections !== undefined && !Array.isArray(manifest.rejections))
+        fail('rejections must be a list');
+    const rejections: { name: string; safeTxNonce: number; nonceAfter: number; file: string }[] = [];
+    for (const r of (manifest.rejections ?? []) as any[]) {
+        if (!r || typeof r.name !== 'string' || !r.name)
+            fail('a rejections row has no name');
+        if (!isNonce(r.safeTxNonce) || r.nonceAfter !== r.safeTxNonce + 1)
+            fail(`the rejection of ${r.name}: Safe tx nonce ${r.safeTxNonce} -> ${r.nonceAfter} is not one Safe transaction`);
+        if (typeof r.file !== 'string' || !r.file)
+            fail(`the rejection of ${r.name} names no file`);
+        if (!droppedAt.has(r.name))
+            fail(`the rejection at Safe tx nonce ${r.safeTxNonce} names ${r.name}, which is not a dropped canary (only a dropped canary's nonce is rejected)`);
+        if (droppedAt.get(r.name) !== r.safeTxNonce)
+            fail(`the rejection of ${r.name} is at Safe tx nonce ${r.safeTxNonce}, but ${r.name} was dropped at ${droppedAt.get(r.name)}`);
+        if (rejections.some(x => x.name === r.name))
+            fail(`${r.name} has two rejections`);
+        rejections.push({ name: r.name, safeTxNonce: r.safeTxNonce, nonceAfter: r.nonceAfter, file: r.file });
+    }
+    for (const [n, at] of droppedAt)
+        if (!rejections.some(r => r.name === n))
+            fail(`${n} was dropped at Safe tx nonce ${at} but no rejection consumes that nonce (a drop before contracts run A21 shifted the later nonces; redo it with \`canary-manifest --drop\`)`);
+    // The canaries' block: from safeNonceAtBuild, each nonce once, either the next canary in the 12.3 order or a dropped
+    // canary's rejection. Nothing here counts canaries: every nonce below is the manifest's own, checked against the slot.
+    let nonce = first;
+    const pending = new Map(rejections.map(r => [r.safeTxNonce, r]));
+    const takeRejections = () => { while (pending.has(nonce)) { pending.delete(nonce); nonce++; } };
+    for (const c of canaryRows) {
+        takeRejections();
+        if (c.safeTxNonce !== nonce)
+            fail(`${c.name}'s Safe tx nonce ${c.safeTxNonce} -> ${c.nonceAfter} breaks the plan from ${first}: nonce ${nonce} is neither the next canary nor a dropped canary's rejection (rejections at ${JSON.stringify(rejections.map(r => r.safeTxNonce))})`);
+        nonce++;
+    }
+    takeRejections();
+    for (const r of pending.values())
+        fail(`the rejection of ${r.name} at Safe tx nonce ${r.safeTxNonce} is not in the canaries' block ${first}..${nonce - 1}`);
+    const canaryNonceAfter = nonce;
+    // Then fund, claims, unpause and, since contracts run A21 (R1), 12.11a (`dexFactory`) and 12.11b (`priceVenue`),
+    // each one Safe transaction at the next nonce. A manifest written before A21 has no dexFactory / priceVenue.
+    const plan: Record<string, { safeTxNonce: number; nonceAfter: number }> = {};
+    const later: [string, string][] = [['fund', 'fund'], ['claims', 'claims'], ['unpause', 'unpause'], ['dexFactory', '12.11a'], ['priceVenue', '12.11b']];
+    for (const [k, step] of later) {
+        const x = manifest[k];
+        if (x === undefined && (k === 'dexFactory' || k === 'priceVenue'))
+            continue;
+        if (!x || typeof x !== 'object' || !isNonce(x.safeTxNonce) || x.nonceAfter !== x.safeTxNonce + 1 || x.safeTxNonce !== nonce)
+            fail(`fund, claims and unpause nonces do not follow the canaries: ${k} (${step}) is at Safe tx nonce ${x?.safeTxNonce} -> ${x?.nonceAfter}, the plan's next is ${nonce} -> ${nonce + 1}`);
+        if ((k === 'dexFactory' || k === 'priceVenue') && x.step !== undefined && x.step !== step)
+            fail(`${k}'s step is ${JSON.stringify(x.step)}, not ${step}`);
+        plan[k] = { safeTxNonce: x.safeTxNonce, nonceAfter: x.nonceAfter };
+        nonce++;
+    }
+    if ((manifest.dexFactory === undefined) !== (manifest.priceVenue === undefined))
+        fail('dexFactory (12.11a) and priceVenue (12.11b) come together');
+    // The claims batch after a drop is the rebuilt one at the same nonce; a file listed as superseded is never the plan's.
+    if (manifest.superseded !== undefined && !Array.isArray(manifest.superseded))
+        fail('superseded must be a list');
+    for (const x of (manifest.superseded ?? []) as any[])
+        if (x?.file === manifest.claims.file)
+            fail(`claims.file ${manifest.claims.file} is listed as superseded`);
     const counts = manifest.counts;
     if (counts !== undefined) {
         if (counts.canaries !== canaries.length || counts.quotes !== quotes.length || counts.baskets !== baskets.length || counts.skipped !== skipped.length || counts.dropped !== dropped.length)
@@ -272,10 +354,15 @@ export function manifestPopulation(bindings: Bindings, config: any, manifest: an
         if (counts.admittedQuotesInConfig !== undefined && counts.admittedQuotesInConfig !== admitted.size)
             fail(`counts.admittedQuotesInConfig ${counts.admittedQuotesInConfig}, but this config admits ${admitted.size} quotes at deploy`);
     }
+    // Run B17: the tool writes 12.7's count into `steps` (`drop_canary` rewrites it after a drop); it is the canaries'.
+    const cranked = manifest.steps?.['12.7 keeper launches cranked'];
+    if (cranked !== undefined && cranked !== canaries.length)
+        fail(`steps["12.7 keeper launches cranked"] is ${cranked}, but the manifest lists ${canaries.length} canaries`);
     for (const n of [...admitted.keys(), ...basketParts.keys()])
         if (!seen.has(n))
             fail(`${n} is admitted in this config but is neither a canary, skipped nor dropped (a stale manifest?)`);
-    return { source: 'manifest', quotes, baskets, basketQuotes, tokens, expectedLaunches: canaries.length, canaries, skipped, dropped };
+    const safeNonces: SafeNoncePlan = { safeNonceAtBuild: first, canaries: canaryRows.map(c => ({ name: c.name, safeTxNonce: c.safeTxNonce })), rejections: rejections.map(r => ({ name: r.name, safeTxNonce: r.safeTxNonce, file: r.file })), nonceAfterCanaries: canaryNonceAfter, claimsFile: manifest.claims.file, ...plan };
+    return { source: 'manifest', quotes, baskets, basketQuotes, tokens, expectedLaunches: canaries.length, canaries, skipped, dropped, safeNonces };
 }
 /** On chain, the launched tokens must be exactly the manifest's: `predictToken(Safe, salt, …)` names this Portal and Safe. */
 export function checkManifestTokens(launched: readonly Address[], manifest: readonly Address[]) {
@@ -368,7 +455,7 @@ export async function runRehearsal(options: RehearsalOptions) {
     const store = Store.open(options.database), pool = rehearsalPool(local);
     let lane: Lane | undefined;
     const evidence: unknown[] = [];
-    const report: Record<string, unknown> = { scope: 'local-Anvil-only', liveDeploymentAcceptance: false, keeper: REHEARSAL_KEEPER, creator: bindings.safe, launcher: bindings.safe, expectedLaunches: population.expectedLaunches, expectedLaunchesFrom: population.source, canaryManifest: manifestPath ?? null, canaries: population.canaries, skippedCanaries: population.skipped, droppedCanaries: population.dropped, discoveredLaunches: 0, passesCompleted: 0, actions: evidence, dutiesNotDemonstrated: ['canary-population full fork until run', 'identity recovery/CTO lifecycle', 'hosted restart and seven-day operation'] };
+    const report: Record<string, unknown> = { scope: 'local-Anvil-only', liveDeploymentAcceptance: false, keeper: REHEARSAL_KEEPER, creator: bindings.safe, launcher: bindings.safe, expectedLaunches: population.expectedLaunches, expectedLaunchesFrom: population.source, canaryManifest: manifestPath ?? null, canaries: population.canaries, skippedCanaries: population.skipped, droppedCanaries: population.dropped, safeNoncePlan: population.safeNonces ?? null, discoveredLaunches: 0, passesCompleted: 0, actions: evidence, dutiesNotDemonstrated: ['canary-population full fork until run', 'identity recovery/CTO lifecycle', 'hosted restart and seven-day operation'] };
     try {
         console.log(JSON.stringify({ measurement: 'local rehearsal RPC probe', probes: await pool.start() }));
         const initial = BigInt(await pool.blockNumber());
