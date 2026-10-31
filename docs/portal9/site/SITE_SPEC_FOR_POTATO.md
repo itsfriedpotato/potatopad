@@ -514,8 +514,18 @@ wallet, a migrator, or a call from a constructor.
    ark-web/lib/portal9Trade.ts:52-54`, `:278`). A zero minimum on a creator's own opening buy is a free sandwich. PR
    #144 defaults it to "0" (`[SITE] ark-web/app/create/portal9/Portal9LaunchForm.tsx:80`).
    - **The quote** is the opening buy's output in a simulation of the same launch at the current block, taken before
-     the typed-data signature, because `minTokensOut` is signed inside `p` (§1.2). **The method: `eth_simulateV1`**
-     (viem `simulateCalls`), from the creator, at the current block, one simulated block holding these calls in order:
+     the typed-data signature, because `minTokensOut` is signed inside `p` (§1.2). **The method: a server-side
+     simulation through the paid node, with the pool math as the fallback** (run C8, Andrew round 6, R6-3; it
+     replaces run C3's browser `eth_simulateV1`). The opening buy's minimum-output quote has **no official
+     endpoint**: Andrew found `eth_simulateV1` and `debug_traceCall` answer "not supported" on
+     `https://rpc.mainnet.arc.io`, the only official RPC (§5 "Endpoints"), and PR #144's relay refuses both (they are
+     not on its allowlist, `[SITE] ark-web/app/api/rpc/route.ts:37-56`, `:96-97`); his probe of the official RPC is
+     not re-run here (no network calls in run C8). So the site's **server** takes the draft `p` and the creator's
+     address, builds the calls below itself, to the pinned Portal (§5) and its quote token and USDC only, and runs
+     them as one `eth_simulateV1` (viem `simulateCalls`) **on the paid node** (`PORTAL9_INDEX_RPC_URL`, server-only,
+     §5), from the creator, at the current block, one simulated block holding these calls in order. Whether the paid
+     node serves `eth_simulateV1` is not known here: check it at startup (OPEN: Potato, §6.2 O6). The browser never
+     sends `eth_simulateV1`, `debug_traceCall` or a state override; the relay keeps refusing them (§7 X21):
      1. `approve(Portal, seed + openingBuyQuote)` on the quote token;
      2. when a launch fee is due, `approve(Portal, fee)` on USDC. When the quote **is** USDC, steps 1 and 2 are one
         call, `approve(Portal, seed + openingBuyQuote + fee)`: an `approve` sets the allowance, so a second one on the
@@ -536,10 +546,13 @@ wallet, a migrator, or a call from a constructor.
 
      **Why not `eth_call`.** A plain `eth_call` of `launch(p)` returns only the token address (`returns (address)`,
      `:184`) and no logs, so it cannot give `tokensOut`; and state overrides for the quote's balance and allowance
-     miss the fee leg, which is a second token (USDC). **Fallback** when the official RPC (§5 "Endpoints") lacks
-     `eth_simulateV1`: `debug_traceCall` of the same calls with a tracer that records logs, or the pool math. The
-     simulation needs the creator to hold the seed, the opening buy and the fee; otherwise it reverts, and the form
-     says so before any signature.
+     miss the fee leg, which is a second token (USDC). **Fallback: the pool math** (run C8, R6-3; `debug_traceCall`
+     is withdrawn as a fallback, the official RPC and the relay refuse it), when the paid node lacks `eth_simulateV1`
+     or the simulation cannot run (the ERC-1271 SPLIT case above): the opening buy's output computed, on the server
+     or in the browser, from the pool the launch will create (its terms from `previewTerms`, §1.4) and the opening
+     buy's tax, as the pool and hook would; shown as a computed quote. Its exact method is Potato's (OPEN, §6.2 O6).
+     The simulation needs the creator to hold the seed, the opening buy and the fee; otherwise it reverts, and the
+     form says so before any signature.
    - Re-quote whenever the seed, the opening buy or the taxes change. `minTokensOut` runs on the **full** output
      (§1.2 step 1), so the lock share does not change the minimum.
    - **No cap at the bond** (J10, AF-119 (a)). The opening buy may cross the bond, so the form neither caps the
@@ -564,7 +577,8 @@ wallet, a migrator, or a call from a constructor.
 - **Simulate the whole launch** before asking for any signature (spec §8.1), **through the entry point that will be
   sent** (run C6; §3.1 item 5 "The same entry point"): for a `launch` send, `launch(p)` itself, from the sending
   wallet, with the same `p`; for a `launchWithPermit` send, which cannot be simulated before its signature exists,
-  the pre-signature check is the `eth_simulateV1` run of item 3 below, and the gate is the simulation of the signed
+  the pre-signature check is the server-side simulation of item 3 above (run C8; with the pool-math fallback there is
+  none), and the gate is the simulation of the signed
   `launchWithPermit` (§3.1 item 5). A vault refusal shows up there. The migrated-identity check stays (spec §8.1).
 - **Build the digest with the new struct.** Either call `ArgusV6LaunchMath.launchDigest(p, portal, signer, seed, fee)`
   (a `view`, callable directly: `src/libraries/ArgusV6LaunchMath.sol:181-195`), or re-encode `p` with the
@@ -818,8 +832,9 @@ the port must do:
       Permit2 for exactly `maxSeedQuote + openingBuyQuote`. When a launch fee is due (the batch form), also approve
       USDC to Permit2 for exactly `maxLaunchFee`. The approvals are exact, never unlimited (DR-S-19). Skip a step
       when the allowance already covers it. USDC's own leg needs no approval: EIP-3009 takes the authorization itself.
-   4. **The `minTokensOut` quote** (§2.1 item 3): `eth_simulateV1` of the plain `launch(p)`. Its approvals to the
-      Portal exist only inside the simulation; nothing is sent.
+   4. **The `minTokensOut` quote** (§2.1 item 3): the server's `eth_simulateV1` of the plain `launch(p)` on the paid
+      node, or the pool math (run C8, R6-3). Its approvals to the Portal exist only inside the simulation; nothing is
+      sent.
    5. **The decoded preview** (item 4 below), then 6. **the typed-data signature** (the authorization above).
 
    **The trade path** the port carries over (buy, sell, the Zap) is mapped in Appendix B.7, with what changes.
@@ -1519,8 +1534,10 @@ Launch form:
   item 3; AF-35).
 - [ ] The opening buy's `minTokensOut` = its quote less the site's slippage, with or without a dev lock; never 0 when
   there is an opening buy (`openingBuyQuote > 0`); with no opening buy it is 0 and unused (`ArgusV6Portal.sol:498`).
-  The quote from `eth_simulateV1` (the approvals, then the plain `launch(p)` with `minTokensOut = 0`, reading
-  `OpeningBuy.tokensOut`), never a plain `eth_call` (§2.1 item 3; AF-36, AF-86 (`P9_AUDIT_FINAL_CHANGES.md` §4.9)).
+  The quote taken **on the server through the paid node** by `eth_simulateV1` (the approvals, then the plain
+  `launch(p)` with `minTokensOut = 0`, reading `OpeningBuy.tokensOut`), the pool math as the fallback; never a plain
+  `eth_call`, never `eth_simulateV1` or `debug_traceCall` from the browser or through the relay (§2.1 item 3; AF-36,
+  AF-86 (`P9_AUDIT_FINAL_CHANGES.md` §4.9); Andrew R6-3, run C8).
 - [ ] A contract wallet (code at its address, an EIP-7702 delegation included) sending `launch` with a WALLET payout
   must give `payout.wallet`, which is the creator of record; SPLIT is not offered to it; IDENTITY unchanged (§2.1;
   J11, AF-119 (b), AF-101).
@@ -1573,6 +1590,9 @@ Trading and disclosures:
   `data`), so the router-floor quote (`V4TooLittleReceived`) and every revert in Appendix A decode in the browser; the
   quote tested through the real transport (`arcTransport`, `/api/rpc`, a node), never only through a scripted one
   (§7 X20; Andrew R6-1, High).
+- [ ] The RPC relay counts **calls**, not requests, requires an `address` in every `eth_getLogs` filter, refuses state
+  and block overrides, and keeps refusing `eth_simulateV1` and `debug_traceCall`; the opening-buy quote is taken on
+  the server through the paid node (§2.1 item 3; §7 X21; Andrew R6-3, Medium).
 
 Portable logic (§3):
 - [ ] Launch authorization ported, with the new `p` encoding (§3.1).
@@ -1630,7 +1650,7 @@ O9, O10, O13 and O14, and added O16–O18. M's rulings of 2026-10-17 closed O17 
 | ~~O3~~ | ~~**C10**: `BOND_READ_RESERVE` and everything derived from it~~ **CLOSED: C10 ruled 2026-10-12, commit `3339d39f`** (reserve 187,000, history); **R2-C-2 ruled 2026-10-13, commit `b41aa913`**: reserve 204,000, headroom 804,000, read threshold ~542,500 (not a latch threshold: J3 restated, AF-73, §1.7), at most two hops (§0, §1.7); **DR-C-95 ruled 2026-10-13 (option D)**: reserve stays 204,000; UR one and two hops guaranteed; three or more hops and every Zap sell accepted limits; Zap sells sent with ≥ 2,300,000 gas (§0, §1.7); **Zap buys ruled 2026-10-14 (M, final)**: covered without the 20% margin, and the 2,300,000 floor applies to every Zap call, buys included (§0, §1.7) | M (ruled) | `portal9/vesting-vault` `b41aa913`; register DR-C-94 (and DR-C-90) there; DR-C-95 and the RA-C-1 measurement at `6981aef7` |
 | O4 | **C1**: ~~the regenerated ABIs and predicted addresses~~ (done: vendored at `e8faa2af` (first `96fb5094`), superseded by the build at the deployed commit since run C6 and re-vendored at `45f3f996` by keeper run B7 (`d0c40dff`); `.anvil` regenerated `91e262cc`, again `7735dfd6`, §5); still open: the mainnet manifest (`.line.VestingVault`, `.line.LaunchMath`, …) and M's approval of the config hash (DEPLOY-15) | the dev team, then M | spec §0.22 D, C1; `docs/portal9/V5.md` §8 |
 | O5 | **C9**: ~~the disclosure text~~ (final: D-1, §4) and ~~who monitors~~ (the keeper, D-1; fixed after audit round 2, §4); still open: the placement (§4 proposes three places) and whether the site reads the live fee | M / Potato | spec §0.22 D, C9; DISCLOSURES.md D-1 on `portal9/vesting-vault` |
-| O6 | The E19 details no ruling covers: the share slider's default; date or duration input for type (a); ~~requiring a real `minTokensOut` with a dev lock~~ (ruled: AF-36, every opening buy, §2.1 item 3); ~~the method of the opening-buy quote~~ (specified: `eth_simulateV1`, §2.1 item 3; AF-86 (`P9_AUDIT_FINAL_CHANGES.md` §4.9)); whether the badge shows `lockedTotal`; the fully-released badge wording; Release on the token page for any visitor; spam-lock filtering beyond pagination | Potato (the badge items with M) | §2.1–§2.3 |
+| O6 | The E19 details no ruling covers: the share slider's default; date or duration input for type (a); ~~requiring a real `minTokensOut` with a dev lock~~ (ruled: AF-36, every opening buy, §2.1 item 3); ~~the method of the opening-buy quote~~ (specified: `eth_simulateV1`, §2.1 item 3; **re-specified in run C8** (R6-3): on the server through the paid node, the pool math as the fallback; still open: whether the paid node serves `eth_simulateV1`, and the pool math's exact method (Potato); AF-86 (`P9_AUDIT_FINAL_CHANGES.md` §4.9)); whether the badge shows `lockedTotal`; the fully-released badge wording; Release on the token page for any visitor; spam-lock filtering beyond pagination | Potato (the badge items with M) | §2.1–§2.3 |
 | O7 | The wording of the "fixed forever" warning, and of every message in Appendix A (all draft) | Potato; M where it is a disclosure (E4) | §2.1; Appendix A |
 | ~~O8~~ | ~~**G4**: the identity signer arrangement~~ **CLOSED: three independent signing services, 2-of-3, not option A** (AF-01; `R2 J1` I4, M 2026-10-15, confirmed 2026-10-16). Still an input: the three service addresses and which is the cold key (AF-01 INPUT) | Potato (the addresses) | spec §0.22 D, C8; `POTATO_HANDOFF.md` (0.5) row 6; audit-final AF-01 |
 | O9 | Who runs the claim-monitor service itself (spec §13 ID1). ~~The three off-chain monitors (S1); who builds the cold-key rule (DR-S-29)~~ **decided (AF-34)**: the keeper's alerts are the alerting path, the claim monitor posts to the keeper's webhook, and the cold-key flag and signer-log reconciliation belong to whoever runs the three signing services (§3.3, §3.4) | owner per G9 (M) | spec §8.2; `POTATO_HANDOFF.md` (0.5) rows 12, 14; AF-34 |
@@ -1793,6 +1813,7 @@ something the port must **not** inherit.
 | X18 | Decodes `Launched` with 19 fields (no `launcher`) and shows the indexed `creator` as the launch's creator ("Creator {row.creator}" in the launches list) | `Launched` has 20 data words since AF-121, `launcher` last; "Launched by" is `launcher`, `creator` is the creator of record only, and a launch whose two differ shows both (§1.1, §1.9) | `ark-web/lib/portal9Indexer.ts:6`, `:37`, `:48`; `ark-web/lib/portal9EventCatalog.ts:61`; `ark-web/lib/portal9LaunchCompanions.ts:7`; `ark-web/app/portal9/launches/page.tsx:42` |
 | X19 | The hook-salt miner's input is named `creator` ("the wallet that will send `launch()`") | It is the **address key**: the sender of `launch` or the permit signer, never the payout wallet (§2.1; AF-120); `tools/mine-hook-salt --launcher` | `ark-web/lib/hookSalt/hook-salt-miner.mjs:219` |
 | X20 | **The trade quote cannot work in the browser** (Andrew, round 6, R6-1, High). The one RPC transport drops a JSON-RPC error's `data`: on an error it throws `new Error("<method>: <message>")` carrying `code` only (its response type has no `data`), and its `trace_call` fallback throws on a revert without the trace's output. The quote is read **from a deliberate revert**: `probePortal9Swap` simulates the exact Universal Router `execute` under an impossible floor (`amountOutMinimum` = `MAX_UINT128`) and reads the net output from the router's `V4TooLittleReceived(minimum, received)` in the revert data, which `portal9RevertData` looks for in `.data` along the error's `cause` chain. With the data dropped nothing decodes, so every browser quote (buy, sell, and the Zap's two probes) is refused on every node, and every other refusal reads as an unknown revert. The relay returns the upstream's body unchanged, so the data reaches the browser and is lost in `lib/rpc.ts`. The tests did not catch it: they run on a scripted `custom` transport (`lib/fixtures/portal9TradeRpc.ts`), never through `arcTransport` | **Fix:** keep the error's `code` **and `data`** on what the transport throws, and on a `trace_call` revert keep the trace's output as the error's `data`, so viem and `portal9RevertData` find the revert bytes. Andrew's result with both kept: a buy then fills exactly at its quote (round 6; not re-run here, no RPC in run C8). **Test the quote through the real transport:** `arcTransport` → `/api/rpc` → a node (a fork), not a scripted transport. The same fix serves every revert the site decodes (Appendix A, §6.1) | `ark-web/lib/rpc.ts:85-88` (the response type), `:116-124` (the `trace_call` revert), `:148-150` (the throw); `ark-web/lib/portal9Trade.ts:189-200` (`portal9RevertData`), `:324-344` (`probePortal9Swap`); `ark-web/lib/portal9Zap.ts:286`, `:312`; `ark-web/lib/swap.ts:147` (`publicClient()` on `arcTransport`); `ark-web/app/api/rpc/route.ts:135-138` (the body passed through); the scripted transport `ark-web/lib/portal9Trade.test.ts:367` |
+| X21 | **The browser's RPC relay (`/api/rpc`) is too open** (Andrew, round 6, R6-3, Medium), and it refuses the two methods run C3's quote needed. (a) It limits **requests**, not calls: the limiter counts one POST (600 per caller, 30,000 site-wide, per window), and one POST may carry a batch of up to 50 calls; (b) `eth_getLogs` is allowed with any filter: the relay reads only each call's `method`, never its params, so no address is required, and Andrew's one request carrying 50 unscoped log queries returned 64 MB (round 6; not re-run here); (c) the body is forwarded to the keyed upstream as sent, so an `eth_call` or `eth_estimateGas` carrying a state override runs there. `eth_simulateV1` and `debug_traceCall` are not on its allowlist, which is right | **Fix:** count **calls**, not requests (each call of a batch counts against both limits); **require an `address`** in every `eth_getLogs` filter (the site's own queries always name one: §3.2, §3.5); **refuse state and block overrides** (any `eth_call` or `eth_estimateGas` param after the block tag). Keep refusing `eth_simulateV1` and `debug_traceCall`: the opening-buy quote is taken on the server through the paid node, the pool math as the fallback (§2.1 item 3) | `ark-web/app/api/rpc/route.ts:37-56` (the allowlist), `:66-67` (the limits), `:75` (the limiter, once per POST), `:90-99` (the batch of up to 50, `method` only), `:112-117` (the body forwarded as sent) |
 
 Not a contradiction, but noted: #144's launch gas ceiling `min(15,000,000, block gas limit / 2)`
 (`ark-web/lib/portal9Execution.ts:8-14`) still covers the dev-lock launch (≤ 13,277,446; spec §0.22 C).
