@@ -110,7 +110,8 @@ contract V4QuoteAddonForkTest is Test {
         live = true;
         vm.createSelectFork(rpc);
         assertEq(block.chainid, 5042);
-        string memory j = vm.readFile(vm.envOr("ADDON_ADDRESSES", string("../docs/portal9/addon/D1-fork-addresses.json")));
+        string memory j =
+            vm.readFile(vm.envOr("ADDON_ADDRESSES", string("../docs/portal9/addon/D1-fork-addresses.json")));
         safe = vm.parseJsonAddress(j, ".safe");
         reg = ArgusV6QuoteRegistry(vm.parseJsonAddress(j, ".QuoteRegistry"));
         portal = IArgusV6Portal(vm.parseJsonAddress(j, ".Portal"));
@@ -318,10 +319,12 @@ contract V4QuoteAddonForkTest is Test {
         (uint256 p0,, bool ok0) = reg.priceUsd(q);
         assertTrue(ok0, "e recovered after a full window of samples");
         vm.prank(safe);
+        // forge-lint: disable-next-line(unsafe-typecast) -- p0 is a price of order 1e15, far below 2^128 / 3
         rec.setBand(qId, uint128(p0 * 2), uint128(p0 * 3));
         (,, bool ok1) = reg.priceUsd(q);
         assertFalse(ok1, "e M3: outside the Safe band -> not ok");
         vm.prank(safe);
+        // forge-lint: disable-next-line(unsafe-typecast) -- as above
         rec.setBand(qId, uint128(p0 / 2), uint128(p0 * 2));
         (,, bool ok2) = reg.priceUsd(q);
         assertTrue(ok2, "e M3: inside the band -> ok");
@@ -546,8 +549,11 @@ contract V4QuoteAddonForkTest is Test {
         address c1 = Currency.unwrap(k.currency1);
         address usdSide = c0 == USDC ? c0 : c1;
         address other = usdSide == c0 ? c1 : c0;
-        if (i % 2 == 0) _swapIn(k, TRADER, usdSide, 200e6);
-        else if (IERC20(other).balanceOf(TRADER) != 0) _swapIn(k, TRADER, other, IERC20(other).balanceOf(TRADER) / 2_000);
+        if (i % 2 == 0) {
+            _swapIn(k, TRADER, usdSide, 200e6);
+        } else if (IERC20(other).balanceOf(TRADER) != 0) {
+            _swapIn(k, TRADER, other, IERC20(other).balanceOf(TRADER) / 2_000);
+        }
     }
 
     /// @dev Generous USDC and WETH for price-limited swaps (`_swapTo` spends at most the balance).
@@ -561,7 +567,7 @@ contract V4QuoteAddonForkTest is Test {
             vm.deal(who, who.balance + amount * 1e12); // the rehearsal's USDC stand-in reads the native balance
         } else if (asset == EURC) {
             vm.prank(H_EURC); // a real holder (FiatToken packs its balances: no `deal`)
-            IERC20(EURC).transfer(who, amount);
+            assertTrue(IERC20(EURC).transfer(who, amount));
         } else {
             deal(asset, who, IERC20(asset).balanceOf(who) + amount);
         }
@@ -597,10 +603,10 @@ contract V4QuoteAddonForkTest is Test {
         // The TaxHook refuses a partial fill (PartialFill), so a hooked pool gets an exact input instead of a limit:
         // the in-range amount at the current liquidity, plus 12% for the tax legs (it may overshoot a little).
         uint256 liq = PM.getLiquidity(k.toId());
-        uint256 amt = zf1
-            ? FullMath.mulDiv(liq << 96, cur - lim, uint256(cur) * lim)
-            : FullMath.mulDiv(liq, lim - cur, 1 << 96);
+        uint256 amt =
+            zf1 ? FullMath.mulDiv(liq << 96, cur - lim, uint256(cur) * lim) : FullMath.mulDiv(liq, lim - cur, 1 << 96);
         amt = amt * 112 / 100 + 1;
+        // forge-lint: disable-next-line(unsafe-typecast) -- amt is a token amount, far below 2^255
         _doSwap(k, who, tokenIn, -int256(amt), zf1 ? TickMath.MIN_SQRT_PRICE + 1 : TickMath.MAX_SQRT_PRICE - 1);
     }
 
@@ -664,7 +670,7 @@ contract V4QuoteAddonForkTest is Test {
         } else {
             uint256 have = IERC20(quote).balanceOf(TRADER);
             vm.prank(TRADER);
-            IERC20(quote).transfer(CREATOR, have / 10);
+            assertTrue(IERC20(quote).transfer(CREATOR, have / 10));
         }
         _give(USDC, CREATOR, 100e6); // any launch fee
         vm.startPrank(CREATOR);
@@ -690,7 +696,7 @@ contract V4QuoteAddonForkTest is Test {
         _give(EURC, safe, us[0]);
         _give(WETH, safe, us[1]);
         vm.prank(TRADER);
-        IERC20(q).transfer(safe, us[2]);
+        assertTrue(IERC20(q).transfer(safe, us[2]));
         vm.startPrank(safe);
         for (uint256 i; i < 3; ++i) {
             IERC20(cs[i]).approve(address(basketFactory), us[i]);

@@ -156,6 +156,7 @@ contract ProtoV4PriceRecorder {
         (int24 tick, uint128 liq) = _live(id);
         int256 d = int256(tick) - int256(expectedTick);
         if (d < 0) d = -d;
+        // forge-lint: disable-next-line(unsafe-typecast) -- d >= 0 here and |d| < 2^24
         if (uint256(d) > maxDevTicks) revert Unexpected(tick, expectedTick);
         return _sample(id, f, tick, liq);
     }
@@ -179,6 +180,7 @@ contract ProtoV4PriceRecorder {
         uint32 nowTs = uint32(block.timestamp);
         stored = nowTs >= last.ts + f.minSpacing;
         if (stored) {
+            // forge-lint: disable-next-line(unsafe-typecast) -- (index + 1) % 256 < 2^16
             uint16 next = uint16((uint256(f.index) + 1) % CARDINALITY);
             o[next] = Obs(nowTs, last.tickCum + int56(f.lastTick) * int56(uint56(nowTs - last.ts)), last.n + 1, liq);
             f.index = next;
@@ -223,6 +225,7 @@ contract ProtoV4PriceRecorder {
         }
         int56 delta = cumNow - cumTarget;
         int56 w = int56(uint56(window));
+        // forge-lint: disable-next-line(unsafe-typecast) -- a mean tick is bounded by the tick range (|t| <= 887,272)
         meanTick = int24(delta / w);
         if (delta < 0 && delta % w != 0) meanTick--;
         samples = last.n - nAtTarget;

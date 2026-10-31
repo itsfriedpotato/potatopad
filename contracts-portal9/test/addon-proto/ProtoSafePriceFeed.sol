@@ -63,6 +63,7 @@ contract ProtoSafePriceReader is IArgusV6PriceReader {
                 || address(s.v4Key.hooks) != address(0)
         ) revert BadPoolSpec();
         (uint192 p, uint64 until) = ProtoSafePriceFeed(factory).prices(s.pool);
+        // forge-lint: disable-next-line(block-timestamp) -- an expiry of hours or days: seconds of skew are immaterial
         if (p == 0 || until < block.timestamp) revert PoolNotConfirmed();
         address c = ProtoSafePriceFeed(factory).counter();
         (token0, token1) = s.pool < c ? (s.pool, c) : (c, s.pool);
@@ -71,6 +72,7 @@ contract ProtoSafePriceReader is IArgusV6PriceReader {
 
     function read(PriceRead calldata r) external view returns (uint256 price) {
         (uint192 p, uint64 until) = ProtoSafePriceFeed(r.pool).prices(address(uint160(uint256(r.poolId))));
+        // forge-lint: disable-next-line(block-timestamp) -- as above
         if (block.timestamp > until) revert Expired(until);
         if (p == 0) revert NoPrice();
         return p;
