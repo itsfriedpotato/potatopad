@@ -1696,21 +1696,23 @@ with `git -C`, `keeper/HANDOFF.md` "Run B16", "Run B16b"): Andrew's round-7 keep
 | AF-362 | B16b #2 (B16 found #7): the census lag assumed a 1 s tick | `p8HolderBlocksPerTick` from `intervalMs` or the measured head advance | `719c11e2` | **DONE (keeper)** |
 | AF-363 | B16b #3 (B16 found #12): the rehearsal said six quotes | five quotes and seven canaries, from the config | `1386a3c4` | **DONE (keeper)** |
 
-**Site items** (Andrew's round 7 against site `f7618e8d`; not this branch's; open for site run C8).
+**Run A22 (2026-10-31): AF-353…AF-363 confirmed DONE.** Each commit above read in `~/argus/p9-af-keeper` with `git -C`: an ancestor of the keeper head **`3a5500ec`**, its subject the item's (B16 items 1–8, B16b items 1–3), and `keeper/HANDOFF.md` "Run B16" / "Run B16b" at `3a5500ec` naming the same commits.
+
+**Site items** (Andrew's round 7 against site `f7618e8d`; not this branch's; open for site run C8; **run A22: all five DONE in site run C8, site spec `baa158d0` §6.9**).
 
 | ID | Item | Status |
 |---|---|---|
-| AF-364 | **The trade-quote transport drops `error.data`** (High): the quote path loses the revert data the preview reads | **OPEN (site run C8, Potato)** |
-| AF-365 | `eth_simulateV1` / `debug_traceCall` are refused by the official RPC: the paths that use them need another way | **OPEN (site run C8, Potato)** |
-| AF-366 | The open relay | **OPEN (site run C8, Potato)** |
-| AF-367 | The DefiLlama adapter | **OPEN (site run C8, Potato)** |
-| AF-368 | **The takeover desk pays the leftover deposit to the applicant directly** (`ArgusV6TakeoverDesk.sol:215-216`, `safeTransfer(applicant, returned)` at approval; the brief's `:213-214`), where the spec says it is credited for withdrawal: **a spec fix, not a contract one** | **OPEN (M: the spec text at the next bump)** |
+| AF-364 | **The trade-quote transport drops `error.data`** (High): the quote path loses the revert data the preview reads | ~~**OPEN (site run C8, Potato)**~~ **DONE (site run C8, `7c6371bf`: site spec §7 X20, §6.1; run A22)** |
+| AF-365 | `eth_simulateV1` / `debug_traceCall` are refused by the official RPC: the paths that use them need another way | ~~**OPEN (site run C8, Potato)**~~ **DONE (site run C8, `07682241`: site spec §2.1 item 3 re-specified, §3.1 item 3 step 4, §6.2 O6, §6.1; whether the paid node serves `eth_simulateV1` stays the site spec's O6, Potato; run A22)** |
+| AF-366 | The open relay | ~~**OPEN (site run C8, Potato)**~~ **DONE (site run C8, `07682241`: site spec §7 X21, §6.1; run A22)** |
+| AF-367 | The DefiLlama adapter | ~~**OPEN (site run C8, Potato)**~~ **DONE (site run C8, `f83d04fe`: site spec §7 X11, §6.1; run A22)** |
+| AF-368 | **The takeover desk pays the leftover deposit to the applicant directly** (`ArgusV6TakeoverDesk.sol:215-216`, `safeTransfer(applicant, returned)` at approval; the brief's `:213-214`), where the spec says it is credited for withdrawal: **a spec fix, not a contract one** | ~~**OPEN (M: the spec text at the next bump)**~~ **DONE (site run C8, `e996e5d6`: site spec §2.5, §6.1, §7 X24; run A22: the spec that said "credited" was the site spec; PRD v2.32 R-CTO-5 already names only reject, rejectAll, expire and cancelAll as credited, `ARGUS_PORTAL9_PRD_FINAL_v2.32_2026-10-19.md:2103-2105`, so no text at the next bump)** |
 
 **Found in run A21, the rehearsals, the checks and the tag.**
 
 | ID | Item | Change | Where | Status |
 |---|---|---|---|---|
-| AF-369 | **Found: keeper `0f5ee432`'s rehearsal driver refuses a manifest after a drop.** `keeper/scripts/rehearse-p9.ts:224-233` requires the canaries' nonces to run without a gap from `safeNonceAtBuild` (and the fund, claims and unpause to follow them); since T1 a dropped canary's nonce is a rejection, so the driver refuses ("cirBTC's Safe tx nonce 5 -> 6 breaks the plan from 3", the drop rehearsal). The keeper's own cranks do not read the manifest; its 12.7 count does. Until a keeper run reads `rejections`, after a drop 12.7 stops and M is told (runbook §6.3 step 5) | keeper `scripts/rehearse-p9.ts` | **OPEN (keeper run, Potato)** |
+| AF-369 | **Found: keeper `0f5ee432`'s rehearsal driver refuses a manifest after a drop.** `keeper/scripts/rehearse-p9.ts:224-233` requires the canaries' nonces to run without a gap from `safeNonceAtBuild` (and the fund, claims and unpause to follow them); since T1 a dropped canary's nonce is a rejection, so the driver refuses ("cirBTC's Safe tx nonce 5 -> 6 breaks the plan from 3", the drop rehearsal). The keeper's own cranks do not read the manifest; its 12.7 count does. Until a keeper run reads `rejections`, after a drop 12.7 stops and M is told (runbook §6.3 step 5) | keeper `scripts/rehearse-p9.ts` | ~~**OPEN (keeper run, Potato)**~~ **DONE (keeper run B17, `a4d79665`, record `3a5500ec`; run A22: runbook §6.3 step 5, row 12.7, §9 (B17), AF-374)** |
 | AF-370 | **Found and fixed: the rehearsal script's dev-lock check** stopped a run without an EURC canary (a zero-match `grep` under `pipefail`; R3's case) and `plant` needed the EURC canary | `tools/portal9-rehearsal` | **DONE (`e38d68b9`)** |
 | AF-371 | **The rehearsals** (runbook §9 (A21)): plain anvil, Arc Foundry native USDC, and a drop rehearsal (EURC dropped at nonce 4), each at the pin through 12.11a and 12.11b with keeper `0f5ee432` (the drop run cranks with `CanaryPortal9Crank`, AF-369); `nonce()` 15 at the end; Andrew's 12.11a hash reproduced from the rehearsal Safe; `venues.py evidence` MATCHES every pin at head 28,709,751 | runbook §9 (A21); the log | **DONE (`e38d68b9`)** |
 | AF-372 | **The checks** (§6 "Run A21's checks") | `make test` **698 / 698** (72 suites); `make test-fork` **208 / 208** (29 suites); `make ci` **passes** at `8cabeeb5` (audit-index **906 / 0**, pytests 433 / 70 / 6 / 18 / 12); `mutate-check` 467 valid, `pymutate --check` 329 valid; the new and re-pointed mutants all killed (Python 38 / 38 after `e1ef66c7`, Solidity 6 / 6); `git diff 3fe7f7b7 HEAD -- contracts-portal9/src` empty. Found by the checks and fixed: A12-26 survived (`e1ef66c7`), forge lint on two casts (`5e82de83`), the audit index's AF-180 row (`8cabeeb5`) | §6 | **DONE (the records commit)** |
@@ -1741,6 +1743,44 @@ AF-369 (Potato) and AF-368 (M): **68** (M 42, Potato 22, Andrew 4). AF-48 stays 
 | **INPUT** | 2 | unchanged |
 | **WAITING** | 2 | unchanged |
 | **OPEN** | 59 | 54, − AF-230, AF-333, + AF-350, AF-364…AF-369 |
+
+### 4.25 Run A22: keeper run B17 and site run C8 recorded, the drop rehearsal re-run, the stale lines (2026-10-31)
+
+**Run A22** (`portal9/audit-final-1`, session (am-18); M's run-A22 brief, 2026-10-31) is **docs only**: no audited path
+changed (`git diff --name-only 8cabeeb5 HEAD --` the nine audited paths prints nothing), no tag made or moved, nothing
+pushed, no network call, no RPC. Read with `git -C`: keeper `3a5500ec:keeper/HANDOFF.md` ("Run B16", "Run B16b",
+"Run B17 (2026-10-31)"); site `baa158d0:docs/portal9/site/SITE_SPEC_FOR_POTATO.md` §6.9 and `SESSION_LOG_SITE.md` (s15).
+One commit per item, prefixed "Portal 9 audit-final (run A22)".
+
+| ID | Item | Change | Where | Status |
+|---|---|---|---|---|
+| AF-374 | **The drop rehearsal re-run with keeper `a4d79665` at 12.7** (keeper run B17, 2026-10-31; not re-run here) | Plain anvil at 23,926,200, EURC dropped, the rejection at nonce 4 (52,631); 12.7 by the keeper's driver: **6 expected = 6 discovered, 30 passes, 54 sends all proved, 0 refused**; the rebuilt claims **643,696** (1,117,163 when cranked by `CanaryPortal9Crank`, A21's figure: every escrow still owed the creator, so each claim ran `_pay`'s unlock with an ERC-6909 burn and take); `nonce()` 15 after 12.11b; `CheckPortal9` post-unpause 233 / 0; the post-unpause scan CLEAN. Bundle 2 measured 2,767,003 against A21's 2.88–2.90M, recorded as observed | runbook §9 (B17) | **DONE (`87fadc4f`)** |
+| AF-375 | **The runbook and hand-off lines after B17 and C8** | D1: runbook §6.3 step 5 and row 12.7, the normal path after a drop since `a4d79665` (a stop kept for anything the driver refuses) (`c35ce932`); D3: the heads to use now, tag `portal9-audit-2026-10-30` (`8cabeeb5`), keeper `3a5500ec`, site spec `baa158d0`, in the runbook header and §1 row 16, `POTATO_HANDOFF.md` and the deploy-scripts report (`820405f2`); D5: the stale owner lines (the external audit, CI billing, the identity-signer count) (this run's D5 commit) | runbook; `POTATO_HANDOFF.md`; `PORTAL9_DEPLOY_SCRIPTS_REPORT.md`; `DECISIONS_TREE.md`; this file | **DONE** |
+
+**Status changes.** AF-369: **DONE** (keeper `a4d79665`). AF-364…AF-368: **DONE** (site run C8: `7c6371bf`, `07682241`,
+`07682241`, `f83d04fe`, `e996e5d6`; site spec §6.9). AF-353…AF-363 confirmed DONE at keeper `3a5500ec`. B17's own
+found-not-fixed items (its #1 a manifest without `dexFactory` / `priceVenue` still accepted, M's call; #2 a pre-A21 drop
+now refused, deliberate; #3 the rejection's file checked by `verify_batch.py`, not the keeper) are recorded in the keeper
+HANDOFF and not given rows here.
+
+**Every row that is not final after run A22:** §4.24's 68 less AF-364…AF-367 and AF-369 (Potato) and AF-368 (M):
+**62 (M 41, Potato 17, Andrew 4)**. AF-48 stays WAITING (M), its scope the tag `portal9-audit-2026-10-30` (no audited
+path changed).
+
+| Row | Status | Owner |
+|---|---|---|
+| §4.24's list | as there, less AF-364…AF-369 (DONE) | as there |
+
+**Every row's status after run A22** (AF-01…AF-375: 354 rows, counted as in §4.11):
+
+| Status | Count | Since run A21's count (§4.24) |
+|---|---|---|
+| **DONE** | 269 | 261, + AF-364…AF-369, AF-374, AF-375 |
+| **CLOSED** | 23 | unchanged |
+| **DONE in part** | 5 | unchanged |
+| **INPUT** | 2 | unchanged |
+| **WAITING** | 2 | unchanged |
+| **OPEN** | 53 | 59, − AF-364…AF-369 |
 
 ## 5. The builder defaults and the dev team's open items: decisions
 
@@ -2089,3 +2129,4 @@ tests and the tools are run A18's code; only `docs/portal9` changed):
 | 2026-10-28 | Run A19 (`portal9/audit-final-1`, session (am-15)): §4.22, keeper run B15 (`ec677d77`) recorded (AF-299…AF-313; AF-253, AF-273, AF-290 DONE, AF-274 CLOSED, AF-264 updated) (`b8a043b8`); M's concentration rule (AF-314, AF-315; AF-286 ruled; DR-C-110) (`c9163583`); Archery v3 read-only at 28,229,236 (AF-316…AF-325) (`443a480a`); B15's DEX-factory question (AF-326) (`1445ec0c`); the checks, the not-final list (64) and the counts (308 rows), the hand-off documents (AF-327, AF-328), found AF-329 (the records commit); no audited path changed, `$AUDIT` unchanged, no tag |
 | 2026-10-28 | Run A20 (`portal9/audit-final-1`, session (am-16)): §4.23, M's decisions of 2026-10-28: Archery v3 declined, with the four conditions to revisit it (AF-330; DR-C-111; AF-322, AF-324 CLOSED, AF-323 and AF-312 annotated) (`579600d7`); the DEX-factory step: the reads (AF-331), runbook step 12.11a with its signer checklist and the nonces after it (`nonce()` 14 at the end), report §5.3 step 11a (AF-332; DR-C-112; AF-305, AF-326 DONE), found AF-333, AF-334, AF-335 (`db97392c`); the checks, the not-final list (63) and the counts (316 rows), the hand-off documents (AF-336, AF-337) (the records commit); no audited path changed, `$AUDIT` unchanged, no tag |
 | 2026-10-30 | Run A21 (`portal9/audit-final-1`, session (am-17)): §4.24, Andrew's round 7: T1 (`b47ed073`), T2 (`0b130358`), T3 (`3d3f61dd`), T4 (`1c5a4579`, `e1ef66c7`), T5 (`80f46d84`), T6 (`3e1747c0`, `a37fafd2`, `5e82de83`), R1 (`be68c0af`; DR-C-113), R2 (`2e6ae6c9`), R3 (`abe20316`), R4 (`a0c49bc2`), R5 (`8326742b`; DR-C-114, DR-C-60 retired, AF-230 CLOSED), R7 (`58c1884b`); keeper runs B16 / B16b and the site items (C8) recorded; the rehearsals (`e38d68b9`); the mutants (`d1e19d96`); the audit index §40 (`8cabeeb5`); the checks, the not-final list (68) and the counts (352 rows) (the records commit); the hand-off tag `portal9-audit-2026-10-30` on `8cabeeb5` |
+| 2026-10-31 | Run A22 (`portal9/audit-final-1`, session (am-18)), docs only: §4.25; keeper run B17 and site run C8 recorded: AF-369 DONE (`a4d79665`, record `3a5500ec`), AF-364…AF-368 DONE with their C8 commits, AF-353…AF-363 confirmed at `3a5500ec`; AF-374 (the drop rehearsal re-run with the keeper at 12.7, runbook §9 (B17), `87fadc4f`), AF-375 (runbook §6.3 / 12.7 `c35ce932`, the heads to use now `820405f2`, the stale owner lines); not final: **62 (M 41, Potato 17, Andrew 4)**. No audited path changed, no tag. |
