@@ -729,29 +729,50 @@ parameters snapshotted into the application (`e1fac943:src/interfaces/IArgusV6Ta
 Read both from the desk's current parameters for the copy; never hard-code 250. The outcomes (run C6, against the
 final build: `45f3f996:contracts-portal9/src/ArgusV6TakeoverDesk.sol:330-337`, `_refund`: the deposit is credited to
 the applicant on every outcome it handles, and the fee too unless the status is REJECTED, when `routerFeesOwed +=
-fee`; approval `:205-212`; register DR-C-103; spec v2.32 R-CTO-5):
+fee`; register DR-C-103; spec v2.32 R-CTO-5). **Approval is not one of them** (run C8, Andrew round 7, R7-1; read
+at `3fe7f7b7`, whose `src/` is `45f3f996`'s): `approve` does not call `_refund`. It computes `burned = burnBps ×
+totalSupply / 10,000` and `returned = deposit − burned`, credits the fee to the router (`routerFeesOwed += fee`),
+then **transfers** `burned` to `0x000000000000000000000000000000000000dEaD` and **sends `returned` straight to the
+applicant** (`IERC20(token).safeTransfer(applicant, returned)`), and emits `Approved(token, appId, applicant, burned,
+returned, fee)` (`3fe7f7b7:contracts-portal9/src/ArgusV6TakeoverDesk.sol:194-218`, the transfers `:215-216`). The
+deposit is in the launch token, so only the launch token moves; no USDC moves inside `approve` (`:28-32`). The other
+outcomes (`reject`, `rejectAll`, `expire`, `cancelAll`: `:221-257`) go through `_refund` and push nothing:
 
 | Outcome | The 250 USDC fee | The deposit |
 |---|---|---|
-| **Approved** by the team | **not refunded**: credited to the router (`routerFeesOwed`) | `burnBps` (500, 5% of the supply) burned, the rest refunded |
+| **Approved** by the team | **not refunded**: credited to the router (`routerFeesOwed`) | `burnBps` (500, 5% of the supply) burned, the rest **sent to the applicant in the approval transaction** (not credited; nothing to withdraw) |
 | **Rejected** by the team (`reject`, `rejectAll`) | **not refunded**: credited to the router (`routerFeesOwed`, paid out by `withdrawRouterFees`); new in R3 (AF-102) | **refunded** |
 | **Expired** (14 days, `lapse`; `expire`) | refunded | refunded |
 | **Cancelled** (the registry's recovery, reassign or migrate, `cancelAll`) | refunded | refunded |
 
-Refunds are never pushed: they are credited and the applicant withdraws them (`withdrawRefund`, R-CTO-5). The fee
-that goes to the router is never shown as "kept by the team" or "refundable"; it is the router's, like an approved
-application's.
+Refunds are never pushed: on a rejection, an expiry or a cancellation they are credited (`refundOf`, `RefundCredited`)
+and the applicant withdraws them (`withdrawRefund`, or `withdrawRefundToken(asset)` one asset at a time; R-CTO-5;
+`3fe7f7b7:contracts-portal9/src/ArgusV6TakeoverDesk.sol:262-274`, `:330-355`). **An approval is the exception**: the
+rest of the deposit is pushed to the applicant in the approval itself (above). An expiry needs a transaction:
+`expire(appId)` is permissionless once `now ≥ appliedAt + snap.lapse` (`:239-246`); until someone sends it the
+application stays pending, uncredited. The fee that goes to the router is never shown as "kept by the team" or
+"refundable"; it is the router's, like an approved application's.
+
+**What the takeover page shows** (run C8; §7 X24): each application's own `snap.fee` and deposit
+(`applicationOf(appId)`), never the desk's current fee in their place; after an **approval**, the `Approved` event's
+`burned` (burned), `returned` (sent to the applicant) and `fee` (to the fee router), with no withdraw control for it;
+after a **rejection**, an **expiry** or a **cancellation**, the credited amounts (`RefundCredited`) and the applicant's
+balances (`refundOf(applicant, asset)` over `refundAssetsOf(applicant)`) with **Withdraw**; for a lapsed application
+still pending, **Expire**.
 
 **The copy is shown before the applicant pays**, next to the "Apply for takeover" action and again on the
 application step at `cto.argus.world`, before the `applyForTakeover` transaction (and before any USDC or token
 approval for it). Draft (OPEN: Potato; M if it counts as a disclosure): "Applying costs a {fee} USDC fee and a
 deposit of {deposit} {symbol} (10% of the supply). If the team rejects your application, your deposit is refunded
 but the {fee} USDC fee is not: it goes to the Argus fee router. If your application expires after 14 days or is
-cancelled, the fee and the deposit are both refunded. If it is approved, the fee goes to the fee router, {burned}
-{symbol} (5% of the supply) are burned and the rest of the deposit is refunded. Refunds are not sent automatically:
-withdraw them from this page." Any refund text after the fact states the same split: on a rejection, "Deposit
-refunded. The {fee} USDC fee is not refunded (it went to the fee router)."; on an expiry or a cancellation, "Fee and
-deposit refunded."; never "refunded in full" for a rejection.
+cancelled, the fee and the deposit are both refunded; these refunds are not sent automatically: withdraw them from
+this page. If it is approved, the fee goes to the fee router, {burned} {symbol} (5% of the supply) are burned and the
+rest of the deposit is sent back to you in the approval transaction." (run C8, R7-1: the approval's return is sent,
+not withdrawn.) Any refund text after the fact states the same split: on a rejection, "Deposit refunded. The {fee}
+USDC fee is not refunded (it went to the fee router)."; on an expiry or a cancellation, "Fee and deposit refunded.";
+both followed by "Withdraw it from this page."; on an approval, "{returned} {symbol} sent to you; {burned} {symbol}
+burned; the {fee} USDC fee went to the fee router.", from the `Approved` event; never "refunded in full" for a
+rejection.
 
 ## 3. The portable logic to carry over from PR #144
 
@@ -1581,8 +1602,10 @@ Token page and vault:
   and **Withdraw** (`withdrawRefund`, `withdrawRefundToken`, from `refundOf` / `refundAssetsOf`) (§2.5; §7 X24;
   Andrew R6-4).
 - [ ] Before an applicant pays, and again after the fact: on a rejection the deposit is refunded and the fee (250
-  USDC) is not (it goes to the router, `routerFeesOwed`); on expiry or cancellation both are refunded; refunds are
-  withdrawn, not pushed (§2.5; AF-119 (c), AF-102, DR-C-103).
+  USDC) is not (it goes to the router, `routerFeesOwed`); on expiry or cancellation both are refunded; those refunds
+  are credited and withdrawn, not pushed; on an **approval** the rest of the deposit is **sent** to the applicant in
+  the approval transaction (`ArgusV6TakeoverDesk.sol:215-216`), shown from `Approved`'s `burned` / `returned` /
+  `fee`, with nothing to withdraw (§2.5; AF-119 (c), AF-102, DR-C-103; Andrew R7-1).
 
 Trading and disclosures:
 - [ ] `PORTAL9_BOND_READ_HEADROOM` = `BOND_READ_GAS + BOND_READ_RESERVE`, a named value, 804,000 (R2-C-2 ruled 2026-10-13, commit `b41aa913`) (§1.7).
