@@ -1863,7 +1863,60 @@ no quote is admitted) until 12.11; abandoning means "do not continue", not "undo
 | A canary misbehaves after it executed | paused; the canary launch exists | Do not unpause. Canary launches are internal (the Safe is creator); they stay on chain |
 | After 12.11 | open | The pauser or the Safe calls `LineControl.pause()`: stops **new launches only**; existing launches keep trading (§7, I-13). There is no other rollback |
 
-## 9. Dry-run evidence (2026-10-06, local anvil fork; (A21) first below: 12.11a, 12.11b and a drop, run A21, 2026-10-30; (A17): five quotes and seven canaries rehearsed both ways, run A17, 2026-10-27; (A15) next: the native-USDC path on Circle's Arc Foundry, run A15, 2026-10-26; (g) added below; the V5 line rehearsed 2026-10-12, below; audit round 2's gates rehearsed 2026-10-13; R2-C-2's reserve 204,000 rehearsed 2026-10-13; the final keeper rehearsed 2026-10-14, first below)
+## 9. Dry-run evidence (2026-10-06, local anvil fork; (B17) first below: (A21)'s drop rehearsal re-run with keeper `a4d79665` at 12.7, keeper run B17, 2026-10-31; (A21) next: 12.11a, 12.11b and a drop, run A21, 2026-10-30; (A17): five quotes and seven canaries rehearsed both ways, run A17, 2026-10-27; (A15) next: the native-USDC path on Circle's Arc Foundry, run A15, 2026-10-26; (g) added below; the V5 line rehearsed 2026-10-12, below; audit round 2's gates rehearsed 2026-10-13; R2-C-2's reserve 204,000 rehearsed 2026-10-13; the final keeper rehearsed 2026-10-14, first below)
+
+### (B17) A21's drop rehearsal re-run with keeper `a4d79665` at 12.7 (2026-10-31 UTC, keeper run B17; recorded in run A22, session (am-18))
+
+**What changed since (A21) run 3:** only the keeper. Keeper run B17 fixed AF-369 in **`a4d79665`** (record
+`3a5500ec`): `rehearse-p9` reads the post-drop manifest (§6.3 step 5, row 12.7), so the drop rehearsal ran through 12.7
+with the keeper's driver instead of `CanaryPortal9Crank`. Run by the keeper session, not this branch: the commit tagged
+`portal9-audit-2026-10-30` (`8cabeeb5`) in a throwaway worktree (its five submodules copied at the tag's recorded
+commits, no network clone; nothing in it committed, removed after); the keeper from `git archive a4d79665` with `npm ci`
+in a scratch directory; **plain anvil 1.7.1 forked at 23,926,200** from the official host (its URL from `rpc.py`'s
+`OFFICIAL_ENDPOINTS`, on anvil's argv only, as in (A17) / (A18) / (A21); `--compute-units-per-second 25`), port 8575;
+**`REHEARSAL_DROP=EURC`**, the USDC stand-in, no `REHEARSAL_CRANK`; 18:10–18:44 UTC. The first two starts stopped at
+step `usdc` on the host's `-32603 internal error` for one account read at the pin (intermittent); the third ran without
+a stop. At convergence the chain was snapshotted: **path B** ran A21's way (`REHEARSAL_CRANK=canary`, then 12.8) to
+measure the claims, then `evm_revert` and **path A**, the keeper's driver at 12.7 and every step through `postcheck`.
+Source: keeper `3a5500ec:keeper/HANDOFF.md` "Run B17 (2026-10-31)" (copied in the session log, (am-18)); not re-run here.
+
+| Step | Gas | `nonce()` after |
+|---|---|---|
+| stage A / stage B | 17 tx 38,232,544 / 9 tx 5,386,836 | 0 |
+| bundle 1 / bundle 2 / signers | 1,937,890 / 2,767,003 / 238,241 | 1 / 2 / 3 |
+| `check` | `Portal9 check passed` | 3 |
+| 12.2 manifest | 7 canaries, 0 skipped; plan 3–9, fund 10, claims 11, unpause 12, 12.11a 13, 12.11b 14 | 3 |
+| 12.3 USDC (nonce 3) | 11,211,643 | 4 |
+| 12.3 EURC (nonce 4): **dropped** | `--drop USDC` refused ("its Safe tx nonce 3 has already executed"); `--drop EURC --rpc-url`: no nonce moved, the rejection anchored and verified, the old claims file REFUSED (SUPERSEDED); **the rejection: 52,631**; `isPortal9Launch(EURC canary)` false | 5 |
+| 12.3 cirBTC, XAUM, ARGUS (5–7) | 11,258,982; 11,215,316; 11,216,210 | 6–8 |
+| 12.3 bUSDC-EURC, bUSDC-ARGUS (8–9) | 11,392,229; 11,391,999 | 9–10 |
+| 12.4 fund (nonce 10) | 278,680 (the signed batch, EURC's share included) | 11 |
+| 12.5 | 8 × 24 transactions, all status 1 | 11 |
+| 12.6 | `CONVERGED 6/6` after 150 blocks (23,926,635); plant skipped (no EURC canary), zero `DEVLOCK` | 11 |
+| **12.7 (path A, keeper `a4d79665`)** | **`expectedLaunchesFrom` `manifest`: 6 expected = 6 discovered = `launchCount` 6 = `counts.canaries` 6** (`droppedCanaries` [EURC]; `safeNoncePlan`: canaries 3, 5–9, rejection EURC 4, fund 10, claims 11, unpause 12, 12.11a 13, 12.11b 14); 30 passes; **54 sends, all proved, 0 refused**; 11,472,633 gas (`crankBuy` 6, 2,322,303; `crankLiquidity` 6, 3,855,551; `claimDividendsFor` 6, 1,209,464; `claimCreatorLeg` 6, 1,100,414; `pushTreasury` 6, 794,688; `redeem` 6, 470,472; `distribute` 6, 886,507; `withdraw` 12, 833,234); all five duties proved on each launch | 11 |
+| 12.8 claims, the rebuilt file (nonce 11) | **path A 643,696**; path B (after `CanaryPortal9Crank`, 6 tx 4,968,983) **1,117,163** (A21's figure, reproduced) | 12 |
+| 12.9 dry-runs | ctoApply / recoverLeg ok on all six; creator of record the Safe | 12 |
+| 12.11 unpause (nonce 12) | 60,544 | 13 |
+| 12.11a `addDexFactory(0x7F83…, 2)` (nonce 13) | 79,036; SafeTx hash `0x94d557be…694f`, Andrew's vector reproduced; `dexFactories` = (true, 2) | 14 |
+| 12.11b `setPriceVenue(0x7F83…, AERO_LITE_TWAP, true)` (nonce 14) | 104,623; SafeTx hash `0x2c657100…3599` = the anchor sheet's; `verify` at the pin REFUSED on the venue's 0-byte code (expected, as (A21)) | 15 |
+| post-unpause | `CheckPortal9` post-unpause **233 / 0**; scan `--stage final` 3 differences (pause, `dexFactories`, `priceVenues`, as (A21)); **`--stage post-unpause --after 12.11b` CLEAN** | 15 |
+
+**Why the rebuilt claims cost 1,117,163 in (A21)'s drop run and 643,696 here.** Not the claims file, the tokens or the
+drop: path B and path A executed the same rebuilt batch at the same nonce on the same chain state up to 12.7 and differ
+only in who cranked. (A21)'s drop run cranked with `CanaryPortal9Crank`, which only cranks (no `claimCreatorLeg`, no
+`redeem`), so **every escrow still owes the creator at 12.8**: each `claimCreator()` pays a non-zero leg, and `_pay`
+(`contracts-portal9/src/ArgusV6Escrow.sol:556-571`) unlocks the v4 PoolManager to **burn and take the escrow's ERC-6909
+claim** when its ERC-20 balance is short, then transfers to the Safe (about 186,000 gas an escrow). **Keeper-cranked**
+(path A, and (A21)'s normal run), the keeper's `claimCreatorLeg` already paid the Safe and `redeem` moved the claims to
+ERC-20 during 12.7, so **the claims owe nothing at 12.8**: no storage write, no unlock, no transfer, **about 107,000 an
+escrow** (741,957 / 7 ≈ 106,000 in (A21)'s normal run; 741,957 → 643,696 is the one escrow fewer). The Safe ends with
+the same USDC either way.
+
+**Bundle 2: 2,767,003 here against (A21)'s 2,877,709–2,903,971 (about 2.88–2.90M)**, as the keeper session observed it;
+the record gives no explanation and none is claimed here.
+
+**Not done in this re-run:** the Arc Foundry run and the no-drop plain run (unchanged since (A21): the keeper change is
+the post-drop manifest only). Nothing generated is committed on this branch.
 
 ### (A21) Through 12.11a and 12.11b, with keeper `0f5ee432`, plus a drop rehearsal (2026-10-30 UTC, run A21, session (am-17))
 
