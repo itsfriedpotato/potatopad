@@ -1,0 +1,65 @@
+Compiling 1 files with Solc 0.8.26
+Solc 0.8.26 finished in 20.85s
+Compiler run successful!
+
+Ran 5 tests for test/addon-proto/fork/V4QuoteAddonFork.t.sol:V4QuoteAddonForkTest
+[PASS] test_D1_M1_safeSetPrice_and_replaceRoute() (gas: 7486670)
+Logs:
+  CASE M1 WETH Safe-set price
+    priceUsd: 2250.000000000000000000
+    bond price: 2250.000000000000000000
+    Portal path priceUsd gas (cold): 20759
+    bond path refreshBondPrice gas (cold): 43705
+    largest single reader.read gas (cold): 4204
+
+[PASS] test_D1_M2_keeperOnly_and_checkedPoke() (gas: 571716)
+[PASS] test_D1_M2_noSampleInsideUnlock() (gas: 385825)
+[PASS] test_D1_M2_permissionlessAtomicSample() (gas: 13450820)
+Logs:
+  M2 permissionless: honest mean tick: -199106
+  M2 permissionless: mean tick after owning every slot: -198126
+  M2 permissionless: attacker's round-trip cost, USDC raw (fees only): 838380148
+
+[PASS] test_D1_proof() (gas: 84513859)
+Logs:
+  fork head block: 28876046
+  priceReadGasCap: 150000
+  CASE a WETH/USDC hookless v4 (only pool)
+    priceUsd: 2488.938690523773788172
+    bond price: 2488.938690523773788172
+    Portal path priceUsd gas (cold): 56583
+    bond path refreshBondPrice gas (cold): 79523
+    largest single reader.read gas (cold): 38039
+  b Q pool tick after the buys (target): 359146
+  b Q pool tick after the buys: 357277
+  b Q pool in-range liquidity: 1590866393529635768
+  b Q pool sqrtPriceX96: 4294232763047113631441174027566090375
+  b Q pool tokenIsToken0: 0
+  CASE b Q/USDC hooked Portal 9 pool (only pool)
+    priceUsd: 0.000324412180726178
+    bond price: 0.000324412180726178
+    Portal path priceUsd gas (cold): 56686
+    bond path refreshBondPrice gas (cold): 79598
+    largest single reader.read gas (cold): 38208
+  c basket [EURC, WETH, Q] priceUsd: 989999729371940357
+  CASE c basket EURC+WETH+Q
+    priceUsd: 0.989999729371940357
+    bond price: 0.989999729371940357
+    Portal path priceUsd gas (cold): 153995
+    bond path refreshBondPrice gas (cold): 185001
+    largest single reader.read gas (cold): 40330
+  d previewTerms(Q) price used: 324412180726178
+  d seed in Q raw ($0.01): 30824983136007949506
+  d termsHash: 0x1608e11cedca73a8a165cb257d4103d96e39cf02bde8003f0a7a01325cecec62
+  d launch on Q gas (incl. salt-free path): 15756119
+  d tickStart: -48600
+  d tickBond: -19800
+  d refreshBondPrice(Q) gas (cold): 62695
+  d shared bond price of Q: 324964122854656
+  d bond level after the in-swap refresh: -20811
+  d launch tick after the push (level +/- 400): -19759
+  e stale: launches on Q traded both ways; nothing broke beyond 'can't price'
+
+Suite result: ok. 5 passed; 0 failed; 0 skipped; finished in 86.70ms (81.35ms CPU time)
+
+Ran 1 test suite in 91.58ms (86.70ms CPU time): 5 tests passed, 0 failed, 0 skipped (5 total tests)

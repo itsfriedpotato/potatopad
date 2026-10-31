@@ -1,0 +1,13 @@
+{
+  "_comment": "Run D1: the line deployed on a local plain-anvil fork of Arc at block 28,876,000 by tools/portal9-rehearsal (steps node..check, Safe nonce 3, CheckPortal9 230/0). Local addresses only; read by contracts-portal9/test/addon-proto/fork/V4QuoteAddonFork.t.sol.",
+  "forkBlock": 28876000,
+  "safe": "0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5",
+  "Portal": "0xedB5e89801B764cC39ae75DF1F356d67Dc6A3574",
+  "QuoteRegistry": "0x543cF4cd5FB10c1e1B4037Dd971844a84054226b",
+  "LineControl": "0xcB04593C61CA23660CE7ee770F1211f1Ee9EDC8C",
+  "HookFactory": "0x200af1095882957F2BADD4B1260FEd13E61E8408",
+  "BasketFactory": "0x32b66790067eF2062ac51b9cDE77d171b71360a5",
+  "UniV3TwapReader": "0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f",
+  "AeroLiteTwapReader": "0x4636314f9C77F83dFf96422e7bc9F4241cc051E3",
+  "UniV4SpotReader": "0x820904BFc33130cDc332909f369104530eB77199"
+}

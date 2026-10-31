@@ -187,6 +187,10 @@ contract V4QuoteAddonForkTest is Test {
         feeds.push(qId);
         _sampleFor(660, qKey, false);
         uint128 lq = PM.getLiquidity(PoolId.wrap(qId));
+        (uint160 sq,,,) = PM.getSlot0(PoolId.wrap(qId));
+        emit log_named_uint("b Q pool in-range liquidity", lq);
+        emit log_named_uint("b Q pool sqrtPriceX96", sq);
+        emit log_named_uint("b Q pool tokenIsToken0", rq.tokenIsToken0 ? 1 : 0);
         vm.startPrank(safe);
         reg.admitQuote(q, QuoteKind.TOKEN, false, 1, 0);
         reg.setPricePools(q, _spec(address(rec), q, WINDOW, lq / 4), 0);
