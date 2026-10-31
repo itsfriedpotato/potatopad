@@ -472,8 +472,9 @@ attacker's pushes. **For a no-arbitrage pool it buys almost nothing,** because t
 ## 7. Integration list for D2
 
 1. **Contracts (new, separately audited; not `src`):**
-   - `ArgusV6V4PriceRecorder`: from the prototype, plus the hook allowlist (§6.1), the Safe band (M3), keeper roles,
-     events, and an overflow review of the cumulatives;
+   - `ArgusV6V4PriceRecorder`: from the prototype, plus the hook allowlist (§6.1; Portal 9 TaxHooks, and Portal 7/8
+     hook families if their tokens are wanted, §4), native-counter feeds that declare USDC and rescale by 10^12 (§4),
+     the Safe band (M3), keeper roles, events, and an overflow review of the cumulatives;
    - `ArgusV6V4RecordedTwapReader`;
    - optionally the M1 feed and reader, for stocks while their v4 pools are thin.
 
@@ -534,7 +535,8 @@ attacker's pushes. **For a no-arbitrage pool it buys almost nothing,** because t
    Thin pools fail the target today (WETH's v4 pool: a 5% hold costs $66–$1,691 per 600 s). M decides per asset, as
    with EURC and XAUM today. Where a stock has no deep USDC v4 pool yet, M1 (a Safe price with a short expiry) is a
    reasonable stopgap that the same reader interface supports.
-2. **Argus tokens later, opt-in, per token:**
+2. **Argus tokens later, opt-in, per token** (Portal 9 launches, and the ~11,300 Portal 7/8 launches found in §4
+   if M wants them; their hooks differ from Portal 9's, so the allowlist must name them):
    - M3 with a tight band (about ±30%);
    - a minimum depth M sets (§6.5);
    - taxes that make the round trip expensive;
