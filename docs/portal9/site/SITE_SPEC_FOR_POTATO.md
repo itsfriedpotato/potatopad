@@ -1635,6 +1635,18 @@ Portable logic (§3):
   while a claim may alert from both the keeper and the port (§3.3; AF-34, AF-86 (`P9_AUDIT_FINAL_CHANGES.md` §4.9)).
 - [ ] The cold-key flag and signer-log reconciliation owned by whoever runs the three independent signing services;
   reconciliation off until those services supply the logs and its two stated limits are closed (§3.3, §3.4; AF-34).
+- [ ] **An input to the claim signing service** (Andrew, round 6, R6-5; run C8). This spec does not specify that
+  service (it is run with the three independent signing services, §3.3, §3.4, §6.2 O8, O9); this is for its owner.
+  `IdentityClaims.claim` takes up to `MAX_TOKENS_PER_CLAIM` = 50 tokens, and one identity inherits at most
+  `MAX_CARRIED_FROM` = 4 keys through migrations, five keys in all, each adding an escrow read per token
+  (`3fe7f7b7:contracts-portal9/src/ArgusV6IdentityClaims.sol:69-76`, `:188`). Arc caps a transaction at
+  **16,777,216 gas** (`docs/portal9/POTATO_HANDOFF.md:89`, `:107`, AF-247, at `8cabeeb5`). Andrew's measurements
+  (round 6; not re-measured here): a claim of more than about **36 tokens with five keys owed on every token** needs
+  more than one transaction allows (40 tokens 18.0M, 50 tokens 22.5M); the common shape, 50 tokens on one key, needs
+  10.0M and is fine. So the service **splits such a claim into two transactions** (two claims, each with its own
+  nonce and signatures) and **simulates each, with a gas estimate under 16,777,216, before signing**. #144's relay
+  preflight accepts 1–50 tokens and simulates, but checks no gas against the cap (`[SITE]
+  ark-web/lib/portal9IdentityClaim.ts:36-39`, `:107-125`): the port's preflight adds that check.
 - [ ] DR-S-27's four fixed Lows done in the port: the opening-buy minimum, CSP with nonces and no `'unsafe-inline'`
   (set per request in middleware, a fresh nonce of ≥ 128 bits, never in `next.config.js` `headers()`; every inline
   script nonced), HSTS on (`max-age` ≥ 31,536,000; `includeSubDomains` only if every subdomain is HTTPS; no
