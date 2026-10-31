@@ -1289,6 +1289,108 @@ new export (`ARC_BLOCK_MS`); B16 item 1's updated test fails before as well. Not
 4. Item 2: the measured advance comes from the previous holder tick's `holders:p8` row; one long tick (an RPC stall) widens that tick's tolerance only.
 5. Item 3: `HANDOFF.md:206` (the GK-15 timing estimate, "six quotes at deploy plus two baskets; N = 8") and run B12's records still say six / eight; they are records of their dates and were not edited.
 
+## Run B17 (2026-10-31)
+
+Contracts run A21's finding **AF-369** (tag `portal9-audit-2026-10-30` = `8cabeeb5`, branch head `9a8bfc5e`), on
+`portal9/audit-final-1-keeper` from `0f5ee432`. One fix commit with its tests, then this record; not pushed. The root
+`SESSION_LOG.md` is untouched and `docs/portal9/SESSION_LOG.md` is not recreated; `~/argus/p9-af-contracts` was read
+with `git -C` only (`tools/portal9-deploy` `canary_manifest`, `nonce_plan`, `post_unpause_steps`, `drop_canary`,
+`rejection_batch`; the runbook's 12.3, 12.7, 12.11a/b, §6.3 and §9 (A21) at `9a8bfc5e`). No tag moved or created. No
+mainnet broadcast. Node 24.21.0.
+
+| Item | Commit | Change |
+|---|---|---|
+| AF-369 (a drop stopped 12.7): **fixed** | **`a4d79665`** | `scripts/rehearse-p9.ts` `manifestPopulation` (`:286-366`; the gap walk `:312-326`, the later steps `:327-345`): since A21 (T1) a dropped canary's Safe tx nonce is consumed by a Safe rejection (`rejections`) and no later nonce moves, so the canaries' nonces have a gap there. The plan check now walks the canaries' block from `safeNonceAtBuild` and accepts a nonce only as the next canary in the 12.3 order or as a rejection of a canary listed in `dropped`, at that row's `droppedSafeTxNonce`. **Refused, each with its own message:** any other gap ("cirBTC's Safe tx nonce 6 -> 7 breaks the plan from 3: nonce 5 is neither the next canary nor a dropped canary's rejection"); a rejection naming a canary that is not dropped, or at another nonce than its drop; two rejections for one canary; a rejection outside the canaries' block; a dropped canary without a rejection (the pre-A21 shifted drop, which would let the signed fund batch run again at the shifted claims nonce); a dropped canary still listed among the canaries (already refused, "listed twice"); a `claims.file` listed under `superseded`; `steps["12.7 keeper launches cranked"]` that is not the canaries' count. **fund, claims, unpause, `dexFactory` (12.11a) and `priceVenue` (12.11b) are read from the manifest**, each checked as one Safe transaction at the next nonce (nothing is derived from a canary count), and returned as `safeNonces` (the report's new `safeNoncePlan`). Expected launches are unchanged in shape: the manifest's `canaries` (dropped and skipped are never in it, B12), equal to `counts.canaries`. **Other readers:** `git grep` for the manifest's file name, `PORTAL9_CANARY_MANIFEST`, `safeNonceAtBuild`, `nonceAfter` and `droppedSafeTxNonce` finds only `rehearse-p9.ts` (and its tests and `docs/GK-15_DRIVER.md`, which states no nonce rule): nothing else to fix. |
+| Record | (this record) | Below. |
+
+**Tests** (`test/rehearse-p9.test.ts`; the B12 helper `manifest()` now writes the A21 shape: a dropped canary keeps its
+place and nonce, a rejection there, the rebuilt claims file at the same nonce, `superseded`, `dexFactory` /
+`priceVenue`): `B17 (AF-369): a drop at each of the seven canary positions: …`; `… a skip plus a drop: …` (also two
+drops, the last canary among them); `… an unexplained gap, a pre-A21 shifted drop, and a dropped canary still expected
+are refused`; `… a rejection without its dropped canary is refused`; `… A21's drop case, EURC dropped at nonce 4: the
+rejection there, claims rebuilt at 11, unpause 12, 12.11a 13, 12.11b 14`; `… the driver reads A21's post-drop manifest
+and expects its six (it no longer stops at "breaks the plan")` (anvil). Against `0f5ee432`'s source all six fail, the
+A21 case with A21's own message ("cirBTC's Safe tx nonce 5 -> 6 breaks the plan from 3"), and so does the updated B12
+"dropped canary likewise" test; all pass at `a4d79665`.
+
+**Checks.** At `a4d79665`: `npm run typecheck` clean; `npm test > /tmp/b17-test.log 2>&1` exit 0: **848 tests, 847
+pass, 0 fail, 1 skipped** (the real-snapshot import, as before), 91.0 s (B16b: 842 / 841 / 0 / 1; +6, the B17 tests).
+Not re-run: `npm run test:a6`, `handoff-check`, Docker.
+
+**A21's drop rehearsal re-run with this keeper (runbook §9 (A21) run 3).** A throwaway worktree
+(`git -C ~/argus/p9-af-contracts worktree add --detach /tmp/p9-a21-tag portal9-audit-2026-10-30`, `8cabeeb5`; its five
+submodules copied from the contracts worktree at the tag's recorded commits, no network clone); the keeper from
+`git archive a4d79665` with `npm ci` in a scratch directory (`REHEARSAL_KEEPER_ROOT`, this repository not used); plain
+anvil 1.7.1 forked at **23,926,200** from the official host (its URL from `rpc.py`'s `OFFICIAL_ENDPOINTS`, on anvil's
+argv only, as in A17/A18/A21; `--accounts 0 --auto-impersonate --chain-id 5042 --retries 20 --fork-retry-backoff 2000
+--compute-units-per-second 25 --hardfork prague`), port 8575; `REHEARSAL_DROP=EURC`, the USDC stand-in, no
+`REHEARSAL_CRANK`. 18:10–18:44 UTC. The first two starts stopped at step `usdc` on the host's `-32603 internal error`
+for one account read at the pin (intermittent: a direct `cast nonce` at the pin failed once, then answered); the
+third ran without a stop. At convergence the chain was snapshotted (`evm_snapshot`, with the Safe-state file and the
+manifest): **path B** ran A21's way (`REHEARSAL_CRANK=canary`, then 12.8) to measure the claims; then `evm_revert` and
+**path A**, the keeper's driver at 12.7 and every step through `postcheck`. Nothing in the throwaway worktree was
+committed; the evidence (keeper report, manifest, rejection record, rebuilt claims, both log sections) was copied out
+and the worktree removed (`worktree remove` refuses a tree with submodules: `--force`).
+
+| Step | Gas | `nonce()` after |
+|---|---|---|
+| stage A / stage B | 17 tx 38,232,544 / 9 tx 5,386,836 | 0 |
+| bundle 1 / bundle 2 / signers | 1,937,890 / 2,767,003 / 238,241 | 1 / 2 / 3 |
+| `check` | `Portal9 check passed` | 3 |
+| 12.2 manifest | 7 canaries, 0 skipped; plan 3–9, fund 10, claims 11, unpause 12, 12.11a 13, 12.11b 14 | 3 |
+| 12.3 USDC (nonce 3) | 11,211,643 | 4 |
+| 12.3 EURC (nonce 4): **dropped** | `--drop USDC` refused ("its Safe tx nonce 3 has already executed"); `--drop EURC --rpc-url`: no nonce moved, the rejection anchored and verified, the old claims file REFUSED (SUPERSEDED); **the rejection: 52,631**; `isPortal9Launch(EURC canary)` false | 5 |
+| 12.3 cirBTC, XAUM, ARGUS (5–7) | 11,258,982; 11,215,316; 11,216,210 | 6–8 |
+| 12.3 bUSDC-EURC, bUSDC-ARGUS (8–9) | 11,392,229; 11,391,999 | 9–10 |
+| 12.4 fund (nonce 10) | 278,680 (the signed batch, EURC's share included) | 11 |
+| 12.5 | 8 × 24 transactions, all status 1 | 11 |
+| 12.6 | `CONVERGED 6/6` after 150 blocks (23,926,635); plant skipped (no EURC canary), zero `DEVLOCK` | 11 |
+| **12.7 (path A, keeper `a4d79665`)** | **`expectedLaunchesFrom` `manifest`: 6 expected = 6 discovered = `launchCount` 6 = `counts.canaries` 6** (`droppedCanaries` [EURC]; `safeNoncePlan`: canaries 3, 5–9, rejection EURC 4, fund 10, claims 11, unpause 12, 12.11a 13, 12.11b 14); 30 passes; **54 sends, all proved, 0 refused**; 11,472,633 gas (`crankBuy` 6, 2,322,303; `crankLiquidity` 6, 3,855,551; `claimDividendsFor` 6, 1,209,464; `claimCreatorLeg` 6, 1,100,414; `pushTreasury` 6, 794,688; `redeem` 6, 470,472; `distribute` 6, 886,507; `withdraw` 12, 833,234); all five duties proved on each launch | 11 |
+| 12.8 claims, the rebuilt file (nonce 11) | **path A 643,696**; path B (after `CanaryPortal9Crank`, 6 tx 4,968,983) **1,117,163** (A21's figure, reproduced) | 12 |
+| 12.9 dry-runs | ctoApply / recoverLeg ok on all six; creator of record the Safe | 12 |
+| 12.11 unpause (nonce 12) | 60,544 | 13 |
+| 12.11a `addDexFactory(0x7F83…, 2)` (nonce 13) | 79,036; SafeTx hash `0x94d557be…694f`, Andrew's vector reproduced; `dexFactories` = (true, 2) | 14 |
+| 12.11b `setPriceVenue(0x7F83…, AERO_LITE_TWAP, true)` (nonce 14) | 104,623; SafeTx hash `0x2c657100…3599` = the anchor sheet's; `verify` at the pin REFUSED on the venue's 0-byte code (expected, as A21) | 15 |
+| post-unpause | `CheckPortal9` post-unpause **233 / 0**; scan `--stage final` 3 differences (pause, `dexFactories`, `priceVenues`, as A21); **`--stage post-unpause --after 12.11b` CLEAN** | 15 |
+
+**Why the rebuilt claims cost 1,117,163 in A21's drop run and 741,957 in its normal run (and 643,696 here).** Not
+the claims file, the tokens or the drop: path B and path A executed the same rebuilt batch at the same nonce on the
+same chain state up to 12.7, and differ only in who cranked. `claimCreator()` → `_claimLeg` pays only what is owed,
+and `_pay` (`ArgusV6Escrow.sol:556-571`) unlocks the v4 PoolManager to burn and take the escrow's ERC-6909 claim
+whenever its ERC-20 balance is short. **Path B** (`CanaryPortal9Crank` only cranks: no `claimCreatorLeg`, no
+`redeem`): all six `CreatorClaimed` events pay a non-zero leg (USDC 1,680,000; cirBTC 1,996; XAUM 405,620,561,404,326;
+ARGUS 104,688,004,735,453,177,388; bUSDC-EURC 1,680,335,111,489,351,174; bUSDC-ARGUS 1,681,511,923,996,860,856 raw),
+each escrow holds 1 wei of its quote, so each claim writes `legDrawn` / `creatorDrawn`, runs a PoolManager unlock with
+an ERC-6909 burn (6) and a take (PoolManager → escrow), then the transfer to the Safe: 31 logs, 12 ERC-20 transfers,
+≈186,000 gas an escrow. **Path A** (the keeper's `claimCreatorLeg` already paid the Safe and `redeem` moved the
+claims to ERC-20 during 12.7): all six `CreatorClaimed` are **0**, no storage write, no unlock, no transfer: 13 logs,
+≈107,000 an escrow (the registry's creator-of-record read and `markActive`, the event, the MultiSend). A21's normal run
+was keeper-cranked like path A: 741,957 / 7 ≈ 106,000 an escrow, the same per-escrow cost, so **741,957 → 643,696 is
+the one escrow fewer, and 643,696 → 1,117,163 is the escrow state the crank left** (≈79,000 an escrow for the unlock,
+burn, take, transfers and the zero-to-non-zero writes). The Safe ends with the same USDC either way (1,169,428,610:
+path B's claims raise it by 1,680,000, path A's keeper had already paid it). The claimed amounts and the token mix
+matter only through whether anything is owed; any non-zero claim costs the unlock path.
+
+**No new config keys, no migration, no new alert key.** New: `SafeNoncePlan`, `CanaryPopulation.safeNonces`, the
+report's `safeNoncePlan`.
+
+**Found, not fixed / disagreements.**
+1. A manifest without `dexFactory` / `priceVenue` (written before A21: the A12 fixture) is still accepted, the two
+   steps simply not checked; both must be present together. The tool's `load_manifest` requires them since A21; making
+   the keeper require them would refuse the committed A12 fixture. M's call.
+2. A pre-A21 drop (shifted nonces, no rejection) is now refused. That is deliberate (A21's T1: it would re-run the
+   signed fund batch), but it means a manifest dropped with an older tool cannot be read by this keeper at all.
+3. The keeper checks the rejection's place in the plan, not its file (the record's hash, its single CALL to the Safe):
+   that is `verify_batch.py`'s, and the keeper never signs Safe transactions.
+4. The runbook's §6.3 and 12.7 rows (`9a8bfc5e`) still say "after a drop, stop and tell M before 12.7 … until a keeper
+   run accepts `rejections`, AF-369": a contracts-side edit for the next A run, naming `a4d79665`.
+5. The brief's `read -rs ARC_RPC_URL` needs an interactive terminal; as in A13/A14 (and this machine's sessions), the
+   official host was taken from `rpc.OFFICIAL_ENDPOINTS` into the environment and onto anvil's argv only. The direct
+   probe of the host used `cast` with the URL in `ETH_RPC_URL` (8 requests, 1.5–5 s apart, block 23,926,200 reads);
+   four earlier `urllib` requests were answered 403 by the host and not retried.
+6. The path-B branch (snapshot, `CanaryPortal9Crank`, claims, revert) was added to measure the claims gas instead of
+   inferring it; path A's chain is the reverted one, so path B's transactions are not in its history.
+
 ## Potato checklist (2026-10-06h)
 
 > **Cutover from the old keeper: [`docs/CUTOVER_RUNBOOK.md`](docs/CUTOVER_RUNBOOK.md)** (2026-10-07). It starts
