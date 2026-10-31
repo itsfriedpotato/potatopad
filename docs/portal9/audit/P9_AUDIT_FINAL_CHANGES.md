@@ -449,7 +449,7 @@ plain corrections with no decision in them; they are RULED under 2026-10-15 ruli
 | AF-26b | **The keeper's official hosts at startup and in its evidence scripts.** AF-26 fixed the env example and the probes, but the keeper itself took any `KEEPER_RPC_URLS` host, and `gk4-prices.ts`, `gk4-fork.ts` and `census.ts` defaulted to thirdweb → (b) **an official-host allowlist at startup** (the deploy tooling's AF-13 rule): every `KEEPER_RPC_URLS` host is `rpc.mainnet.arc.io`, `rpc.drpc.mainnet.arc.io`, a host in the new `operations.json` key `rpc.paidNodeHosts` (absent = `[]`), or a loopback IP literal; the crank, holder and ledger refuse before any RPC request (critical `config-invalid:rpcHosts`, naming the host, never the URL), and `handoff-check` refuses the same; (a) **the three evidence scripts** take endpoints from `KEEPER_RPC_URLS` only, on the same list, no URL on argv (one exception: `gk4-fork.ts` passes each endpoint on anvil's own argv, since anvil 1.7.1 reads no fork URL from the environment; kept out of every log). | keeper `src/` startup, `scripts/rpc-env.ts`, `gk4-prices.ts`, `gk4-fork.ts`, `census.ts`, `test/audit-final-b2.test.ts`, CI `image` job, register DR-K-22 | M, 2026-10-17 (§3.2 row 10) | RULED (2026-10-17) → **DONE (`f989f13d` (b), `b11d498b` (a), `portal9/audit-final-1-keeper`; record `552fc3ef`)**; `rpc.paidNodeHosts` is a deploy input (§4.8) |
 | AF-26c | **The probes and the printing** (run B2 findings 2, 3 and 5) → (a) **the probes' host check:** `probe.ts`, `finality-probe.ts` and `cutover-compare.ts shadow` take `KEEPER_RPC_URLS` through `allowedRpcUrls` (official, `rpc.paidNodeHosts`, loopback IP), refused before any request; `shadow` now registers its URLs as secrets; (b) **official hosts printed by name:** a bare official endpoint (`https://rpc.mainnet.arc.io`, no path, key or port) is not registered as a secret, so it prints by name instead of `[redacted]`; a paid-node URL and any URL with a path or key stay scrubbed; (c) **CI runs `--pre-deploy`:** the `image` job runs it against a pre-deploy fixture and checks AF-24c's refusal against the fixture itself. | keeper `scripts/probe.ts`, `finality-probe.ts`, `cutover-compare.ts`, `scripts/rpc-env.ts`, `test/audit-final-b3.test.ts`, `.github/workflows/keeper.yml`, register DR-K-22 | run B2's findings; the dev team, 2026-10-17, M informed (§3.2 row 11) | DECIDED (dev team, 2026-10-17) → **DONE (`e5955943` (a), (b); `12da2158` (c); `portal9/audit-final-1-keeper`; record `6941a652`)** |
 | AF-27 | **K3: one launch per pass.** → **proposed: accept for day 1 and record it as a builder default with the bound** (at most one launch's crank per pass; the pass interval sets the worst-case catch-up), and revisit once there are N concurrent launches. Reason: it's a throughput limit, not a correctness one, and it would be a keeper change late in the cycle. | register (new DR-K) | `R2 J5`; K3 | CONFIRMED (2026-10-16) · the dev team supplies the bound from the keeper's pass interval → **DONE (`47031d72`, `portal9/audit-final-1-keeper`: no code change; the bound B(N) = 4·N·(1 s + t_pass), about 73 s for day 1's nine canaries at t_pass 1.03 s, about 372 s at 9.32 s; revisit near N ≈ 75 / ≈ 14; register DR-K-19)** |
-| AF-28 | **Keeper CI.** No run since the billing block → one green hosted run of the keeper suite at the deploy head. | keeper CI | `R2 J5` | RULED (I12) → **DONE in part:** the keeper suite green locally at each run's head (`portal9/audit-final-1-keeper`; macOS, Node 24.21.0): run B `920b0329` 673 tests, 672 pass, 0 fail, 1 skipped; run B2 `56a72145` 681, 680 pass; run B3 `12da2158` 689, 688 pass, 0 fail, 1 skipped (the real-snapshot import), plus `test:a6` 1/1 and the 100-kill SIGKILL store test 1/1. **The hosted run is not done**: hosted CI is blocked (billing) and waits on the runner (AF-46, INPUT M); the `image` job was replayed without Docker |
+| AF-28 | **Keeper CI.** No run since the billing block → one green hosted run of the keeper suite at the deploy head. | keeper CI | `R2 J5` | RULED (I12) → **DONE in part:** the keeper suite green locally at each run's head (`portal9/audit-final-1-keeper`; macOS, Node 24.21.0): run B `920b0329` 673 tests, 672 pass, 0 fail, 1 skipped; run B2 `56a72145` 681, 680 pass; run B3 `12da2158` 689, 688 pass, 0 fail, 1 skipped (the real-snapshot import), plus `test:a6` 1/1 and the 100-kill SIGKILL store test 1/1. **The hosted run is not done**: hosted CI is blocked (billing: **Potato fixes it**, corrected run A22) and waits on the runner (AF-46, INPUT M: M decides it); the `image` job was replayed without Docker |
 | AF-28b | **Keeper residuals from run B3** (its six findings, `keeper/HANDOFF.md` "Run B3", "Found, not fixed") → dispositions (the dev team, 2026-10-17): **#3 accepted:** a paid URL with a path prints `https://<host>/…`: a host name isn't a secret, and keys in URL paths stay scrubbed. **#4 accepted (Low):** `cutover-compare.ts` writes its report and failure message without `scrub()`; no URL reaches them, no secret leaks. **#5 accepted (Low):** `allowedRpcUrls` prints the operations-file error with its path; not a secret. **#1 QUEUED:** between step 3.5 (sending on) and Portal 9's deploy no `handoff-check` mode accepts the live config. **#2 QUEUED:** step 3.5 doesn't name the holder keystores (`KEEPER_HOLDER_KEYSTORES`, `KEEPER_HOLDER_PASSWORD_FILE`), which a sending service needs. **#6 QUEUED:** the alert catalogue's "Restore" step (5) still runs the full mode (fails before Portal 9 deploys), and `keeper/README.md` line 8 still names the full mode for the pre-start check (now `--pre-deploy`). | keeper (the next pass); register DR-K-23 | run B3; the dev team, 2026-10-17, M informed (§3.2 row 11) | DECIDED (dev team, 2026-10-17) → #3, #4, #5 **CLOSED** (accepted); ~~#1, #2, #6 **QUEUED** for the next keeper pass, after the heavy test run~~ → **DONE by keeper run B4 item 11 (`fbb58631`, `portal9/audit-final-1-keeper`; row AF-86 (K-B4)): `--pre-deploy` accepts a sending host (#1), step 3.5 names the holder keystores (#2), the Restore step and `keeper/README.md` name the right checks (#6)** (run A6's reconcile) |
 | AF-29 | **PRICE-1 guard (new).** → **proposed: the keeper alerts (warning, then critical) when an EURC or ARGUS TWAP read differs from that quote's spot price on a second venue by more than a set band.** Off chain only; no bytecode. Reason: PRICE-1 removed the on-chain cross-check, and this catches a manipulated TWAP before more launches price from it. The pauser can then `pause()` new launches. | keeper p9 monitor | from AF-02 | CONFIRMED (2026-10-16) · the band is to be set from the deploy measurements → **DONE (`e83704c1`, `portal9/audit-final-1-keeper`): `twapGuard` in the P9 monitor file, the band required with no default; the venues and band values are INPUT (§4.8)** |
 
@@ -632,7 +632,7 @@ table):
 | Row | Status | Owner | Reason |
 |---|---|---|---|
 | AF-01 | DONE in part · INPUT | Potato | The three independent signing services' addresses (`line.identitySigners.signers`, `identityColdSigner`), added last; the preflight refuses until they are filled (§4.8 #1) |
-| AF-28 | DONE in part · INPUT | M | One green hosted run of the keeper suite: hosted CI is blocked (billing) and waits on AF-46's runner; local runs are green (run A6: §6; run A8: keeper `09850bac`, 745 tests, §6). Since keeper run B8 (`33054a3e`, AF-152) the keeper workflow also runs on pull requests into `portal9/**` |
+| AF-28 | DONE in part · INPUT | M | One green hosted run of the keeper suite: hosted CI is blocked (billing: **Potato fixes it**, corrected run A22) and waits on AF-46's runner (M decides it); local runs are green (run A6: §6; run A8: keeper `09850bac`, 745 tests, §6). Since keeper run B8 (`33054a3e`, AF-152) the keeper workflow also runs on pull requests into `portal9/**` |
 | AF-46 | DONE in part · INPUT | M | The runner for the hosted contract jobs (a spend: self-hosted, or hosted with at least 64 GB) |
 | AF-47 | INPUT | Andrew | `R2`'s eight review tests, the evidence files R2-1…R2-6, the run logs and the Slither report |
 | AF-48 | WAITING | M (manages the external audit) | The external audit verifies or reopens the 64 round-2 and re-audit findings, reviews `618640bb` and the round-3 `src/` changes (AF-100…AF-103, AF-120…AF-122) |
@@ -751,7 +751,7 @@ a record of the finding, left as written: no row. None needs a `src/` change. Ru
 | Row | Status | Owner |
 |---|---|---|
 | AF-01 | DONE in part · INPUT | Potato (the three independent signing services' addresses, §4.8 #1) |
-| AF-28 | DONE in part · INPUT | M (one green hosted keeper run; billing, AF-46's runner) |
+| AF-28 | DONE in part · INPUT | M (one green hosted keeper run; AF-46's runner, M decides it); the billing fix: Potato (corrected, run A22) |
 | AF-46 | DONE in part · INPUT | M (the runner for the hosted contract jobs) |
 | AF-47 | INPUT | Andrew (`R2`'s tests, evidence files, logs, Slither report) |
 | AF-48 | WAITING | M (manages the external audit) |
@@ -825,7 +825,7 @@ needs a `src/` change.
 | Row | Status | Owner |
 |---|---|---|
 | AF-01 | DONE in part · INPUT | Potato (the three independent signing services' addresses, §4.8 #1) |
-| AF-28 | DONE in part · INPUT | M (one green hosted keeper run; billing, AF-46's runner) |
+| AF-28 | DONE in part · INPUT | M (one green hosted keeper run; AF-46's runner, M decides it); the billing fix: Potato (corrected, run A22) |
 | AF-46 | DONE in part · INPUT | M (the runner for the hosted contract jobs) |
 | AF-47 | INPUT | Andrew (`R2`'s tests, evidence files, logs, Slither report) |
 | AF-48 | WAITING | M (manages the external audit) |
@@ -986,7 +986,7 @@ scope the tag `portal9-audit-2026-10-25` (AF-201).
 | Row | Status | Owner |
 |---|---|---|
 | AF-01 | DONE in part · INPUT | Potato (the three independent signing services' addresses, §4.8 #1) |
-| AF-28 | DONE in part · INPUT | M (one green hosted keeper run; billing, AF-46's runner) |
+| AF-28 | DONE in part · INPUT | M (one green hosted keeper run; AF-46's runner, M decides it); the billing fix: Potato (corrected, run A22) |
 | AF-46 | DONE in part · INPUT | M (the runner for the hosted contract jobs) |
 | AF-47 | INPUT | Andrew (`R2`'s tests, evidence files, logs, Slither report) |
 | AF-48 | WAITING | M (manages the external audit; scope: the tree at `portal9-audit-2026-10-25`) |
@@ -1055,7 +1055,7 @@ through `--rpc-url arc`; no broadcast, nothing pushed; the root `SESSION_LOG.md`
 | Row | Status | Owner |
 |---|---|---|
 | AF-01 | DONE in part · INPUT | Potato (the three independent signing services' addresses, §4.8 #1) |
-| AF-28 | DONE in part · INPUT | M (one green hosted keeper run; billing, AF-46's runner) |
+| AF-28 | DONE in part · INPUT | M (one green hosted keeper run; AF-46's runner, M decides it); the billing fix: Potato (corrected, run A22) |
 | AF-46 | DONE in part · INPUT | M (the runner for the hosted contract jobs) |
 | AF-47 | INPUT | Andrew (`R2`'s tests, evidence files, logs, Slither report) |
 | AF-48 | WAITING | M (manages the external audit; scope: the tree at `portal9-audit-2026-10-26`) |
@@ -1207,7 +1207,7 @@ AF-48 stays WAITING (M), its scope the tag `portal9-audit-2026-10-26` (unchanged
 | Row | Status | Owner |
 |---|---|---|
 | AF-01 | DONE in part · INPUT | Potato (the three independent signing services' addresses, §4.8 #1) |
-| AF-28 | DONE in part · INPUT | M (one green hosted keeper run; billing, AF-46's runner) |
+| AF-28 | DONE in part · INPUT | M (one green hosted keeper run; AF-46's runner, M decides it); the billing fix: Potato (corrected, run A22) |
 | AF-46 | DONE in part · INPUT | M (the runner for the hosted contract jobs) |
 | AF-47 | INPUT | Andrew (`R2`'s and round 6's tests, evidence files, logs, Slither reports) |
 | AF-48 | WAITING | M (manages the external audit; scope: the tree at `portal9-audit-2026-10-26`) |
@@ -1325,7 +1325,7 @@ Potato 15, Andrew 3). AF-48 stays WAITING (M), its scope the tag `portal9-audit-
 | Row | Status | Owner |
 |---|---|---|
 | AF-01 | DONE in part · INPUT | Potato (the three independent signing services' addresses, §4.8 #1) |
-| AF-28 | DONE in part · INPUT | M (one green hosted keeper run; billing, AF-46's runner) |
+| AF-28 | DONE in part · INPUT | M (one green hosted keeper run; AF-46's runner, M decides it); the billing fix: Potato (corrected, run A22) |
 | AF-46 | DONE in part · INPUT | M (the runner for the hosted contract jobs) |
 | AF-47 | INPUT | Andrew (`R2`'s and round 6's tests, evidence files, logs, Slither reports) |
 | AF-48 | WAITING | M (manages the external audit; scope: the tree at `portal9-audit-2026-10-27`) |
