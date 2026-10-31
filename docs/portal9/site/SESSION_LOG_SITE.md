@@ -214,3 +214,32 @@ shared `docs/portal9/SESSION_LOG.md` included. The root `SESSION_LOG.md` stays f
   - Found, not fixed: none of this run's own. Open elsewhere, with owners: AF-132…AF-135 (§6.8); the mainnet manifest
     and the Portal's code hash (deploy inputs, §6.2 O4, O18).
   - Logged here; the root `SESSION_LOG.md` is untouched (`make session-log` passes). No forge, no anvil. Not pushed.
+- **(s15) 2026-10-31, run C8: Andrew's rounds 6 and 7** (branch `portal9/audit-final-1-site`, from `f7618e8d` =
+  `origin/portal9/audit-final-1-site`). Andrew's round-6 site findings (run 2026-10-24…26 at `8d47e8f3`, frozen site
+  code `b3fdee41`; run C7 did not take them in) and his round-7 site items (2026-10-28, at `f7618e8d`), given to this
+  run as he wrote them (his reports are not in the repo). Each read at `[SITE]` `b3fdee41` and every contract claim at
+  `portal9/audit-final-1` `3fe7f7b7` with `git show` (`src/` unchanged at the tag `portal9-audit-2026-10-30` =
+  `8cabeeb5`). Spec only; no PR #144 code, contracts or keeper files edited. No RPC, no network call, no build. One
+  commit per group:
+  - R6-1 (`7c6371bf`): §7 X20, the transport drops a revert's `data` (`lib/rpc.ts:148-150`; `code` is already kept)
+    and the quote is read from `V4TooLittleReceived`; keep `data`, test through the real transport.
+  - R6-2 (`f83d04fe`): folded into §7 X11: `alloc()` read as `uint16[5]` (the escrow returns `uint16[4]`), the old
+    `Launched`, the Portal 9 branch uncaught in the one `fetch`.
+  - R6-3 (`07682241`): §2.1 item 3's quote re-specified, on the server through the paid node, the pool math as the
+    fallback, `debug_traceCall` withdrawn (§3.1, §6.2 O6); §7 X21, the relay (calls not requests, an address in
+    `eth_getLogs`, no overrides).
+  - R6-4 (`d0ad91c8`): §7 X22 (`rpc.arc-scan.org`, the six `arc-scan.org` links), X23 (`arguspad.io`, no `Origin`
+    check), X24 (the takeover page), X25 and §1.7 (the latch's gas), X26 (a finite seed bound); X5 takes the
+    lock-lane leftovers.
+  - R6-5 (`4f6aaec9`): §6.1, an input to the claim signing service (split above Arc's 16,777,216 cap; simulate).
+  - R7-1 (`e996e5d6`): §2.5, an approval sends the rest of the deposit (`ArgusV6TakeoverDesk.sol:215-216`); only
+    `_refund`'s outcomes are credited; what the takeover page shows; §6.1.
+  - R7-2, the header and §6 (this commit): R6-1, R6-3 and R6-2 each have their row; the hand-off tag
+    `portal9-audit-2026-10-30` (`8cabeeb5`, `src/` identical to `3fe7f7b7`'s: no ABI, address or selector change; ABIs
+    not regenerated); §6.9; §8.
+  - `recompute-selectors-c6.py`: 79 checked, 0 not matching.
+  - Found wrong: none of Andrew's findings. Not verified here (live measurements, no network): the official RPC's
+    "not supported" for `eth_simulateV1` / `debug_traceCall`, the 64 MB response, the ~100,000 latch gas, the claim
+    gas figures, a buy filling exactly at its quote. Found, not fixed: the spec's old approval citation `:205-212`
+    (corrected to `:194-218`); whether the paid node serves `eth_simulateV1` (OPEN: Potato, §6.2 O6).
+  - Logged here; the root `SESSION_LOG.md` is untouched (`make session-log` passes). No tag made or moved. Not pushed.

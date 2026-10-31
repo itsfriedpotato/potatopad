@@ -43,6 +43,13 @@
   DR-S-06 decided (§3.5); every shortened value in full (§1.1, §1.3, §3.2, §5, §6.1, §6.7, §7, §8, Appendix B); chain
   ID 5042 and the Universal Router (§5, Appendix B.7); every unnamed input named (§5, §3.3, §3.7, §6, §7 X15,
   Appendix B.6); the DR-S-02 second endpoint and the `.anvil` set (§5, §6.2 O13, §6.6); §6.8, §8.
+  **Corrected 2026-10-31 (run C8)** for Andrew's round-6 site findings (run 2026-10-24…26 at this spec's `8d47e8f3`,
+  frozen site code `b3fdee41`; not taken in by run C7) and his round-7 site items (2026-10-28, at `f7618e8d`), each
+  verified at `[SITE]` `b3fdee41` and `portal9/audit-final-1` `3fe7f7b7`: the trade quote's transport (§7 X20); the
+  DefiLlama adapter at the tag (X11); the opening-buy quote taken on the server through the paid node, and the relay
+  (§2.1 item 3, §3.1, X21); the old endpoints and domain, the takeover page, the latch's gas, a finite seed bound (§1.7,
+  X5, X22…X26); the claim service's gas cap (§6.1); an approved takeover's return is sent, not credited (§2.5); the
+  hand-off tag `portal9-audit-2026-10-30` (§6); §6.1, §6.2 O6, §6.9, §8.
 - **Why it exists.** M's ruling **G5** (2026-10-12): the ark-web UI is frozen, and the site becomes a spec that Potato
   ports into the Argus site Potato runs. G5 was OPEN with M until then (`POTATO_HANDOFF.md` (0.5) row 13; spec v2.30
   §0.22 D, C8). The recommendation on record there is what this file carries out: ship the portable logic (launch
@@ -1503,6 +1510,13 @@ the build rules.
 
 ## 6. Checklist for Potato, and the OPEN items that touch the site
 
+**The contracts at the hand-off** (run C8, 2026-10-31). Since `f7618e8d` the hand-off tag is
+**`portal9-audit-2026-10-30`** (commit `8cabeeb5` on `portal9/audit-final-1`; run A21). Its `contracts-portal9/src/` is
+**identical** to `3fe7f7b7`'s (`git diff 3fe7f7b7 8cabeeb5 -- contracts-portal9/src` is empty), so nothing the site
+reads changed: no ABI, address, selector, event or error. The ABIs were not regenerated in run C8; every `3fe7f7b7`
+citation in this file holds at the tag. The commits between are runbook, rehearsal, test, register and audit-record
+changes (runs A20, A21).
+
 ### 6.1 Checklist
 
 Contracts and ABIs:
@@ -1841,6 +1855,27 @@ hook-salt miner's `creator`; §7 X19), AF-134 (an ERC-1271 signer with a SPLIT p
 AF-135 (the draft copy needs Potato's approval, M's for disclosures; §0, §6.2 O7). The audit tag is now
 `portal9-audit-2026-10-19` = `3fe7f7b7` (run A6b); this spec's `e1fac943` citations are to the 2026-10-14 tag, as written.
 
+### 6.9 Run C8: Andrew's rounds 6 and 7 (2026-10-31)
+
+Andrew's round-6 site findings (run 2026-10-24…26 at this spec's `8d47e8f3`, frozen site code `b3fdee41`; run C7 did
+not take them in) and his round-7 site items (2026-10-28, at `f7618e8d`). His reports are not in the repo; the
+findings were given to this run as he wrote them. Each was read at `[SITE]` `b3fdee41` (PR #144's branch
+`origin/codex/argus-portal9-site`, which is still at `b3fdee41`) and every contract claim at `portal9/audit-final-1`
+`3fe7f7b7` (`src/` unchanged at the tag `portal9-audit-2026-10-30`, `8cabeeb5`), with `git show`; no RPC and no
+network call, so Andrew's live measurements (the official RPC's answers, the 64 MB response, the gas figures, the
+quote filling exactly) are cited as his and not re-run. None was found wrong. One commit per group:
+
+| Finding | Verified (file:line) | Where it went | Commit |
+|---|---|---|---|
+| R6-1 (High) the trade quote cannot work | `[SITE] ark-web/lib/rpc.ts:85-88`, `:116-124`, `:148-150` (`data` dropped; `code` is already kept, `:149`); `ark-web/lib/portal9Trade.ts:189-200`, `:324-344` (the quote read from `V4TooLittleReceived`); `ark-web/lib/swap.ts:147`; `ark-web/lib/portal9Zap.ts:286`, `:312`; the scripted test transport `ark-web/lib/portal9Trade.test.ts:367` | §7 X20; §6.1 | `7c6371bf` |
+| R6-2 (Medium) the DefiLlama adapter at the tag | `[SITE] ark-web/integrations/defillama/upstream/dimension-adapters/fees/arguspad/index.ts:74`, `:326-330`, `:613-643`; `ark-web/integrations/defillama/portal9Fees.ts:106`; `3fe7f7b7:contracts-portal9/src/ArgusV6Escrow.sol:205`, `src/interfaces/IArgusV6Portal.sol:98-119`. The old `Launched` matches no log (the launch fee reads nothing); the throw that blanks Portals 3–8 is `alloc()`'s, uncaught in the one `fetch` | §7 X11 (folded: the same five-lane defect); §6.1 | `f83d04fe` |
+| R6-3 (Medium) no official endpoint for the opening-buy quote; the relay too open | `[SITE] ark-web/app/api/rpc/route.ts:37-56` (neither method allowed), `:66-67`, `:75`, `:90-99`, `:112-117`. The official RPC's "not supported" and the 64 MB are Andrew's, not re-run | §2.1 item 3 (server-side through the paid node, the pool math as the fallback; `debug_traceCall` withdrawn), §3.1 item 3 step 4, §6.2 O6; §7 X21; §6.1 | `07682241` |
+| R6-4 (Low, several) | `[SITE] ark-web/lib/rpcEndpoints.ts:37-40`, `ark-web/lib/rpc.ts:42`, `ark-web/lib/arc.ts:16-17`, `ark-web/app/portal9/token/[address]/page.tsx:24`, `:141-145`, `:162` (six links, to the explorer `arc-scan.org`); `ark-web/lib/auth/message.ts:56`, `ark-web/app/api/profile/session/route.ts:116-160` (no `Origin` read); `page.tsx:250-261`, `ark-web/lib/portal9CtoStatus.ts:22-38`, and no `expire` / `withdrawRefund` anywhere in `ark-web`; `ark-web/lib/portal9LaneBudgets.ts:4`, `:14-16` (X5); `ark-web/lib/portal9TradeCopy.ts:19-20` and `3fe7f7b7:contracts-portal9/src/ArgusV6TaxHook.sol:422-441` (the gas-gated read; the 100,000 is Andrew's); `ark-web/lib/portal9Draft.ts:53-55`, `:99` and `3fe7f7b7:contracts-portal9/src/ArgusV6Portal.sol:404` | §7 X22 (endpoints and links), X23 (sign-in domain and origin), X24 (the takeover page), X5 (the lock-lane leftovers: the same defect, folded), X25 and §1.7 (the latch's gas), X26 (a finite seed bound); §6.1 | `d0ad91c8` |
+| R6-5 the claim signing service's gas | `3fe7f7b7:contracts-portal9/src/ArgusV6IdentityClaims.sol:69-76`, `:188` (50 tokens, 4 carried keys); the cap 16,777,216 at `8cabeeb5:docs/portal9/POTATO_HANDOFF.md:89`, `:107` (AF-247); `[SITE] ark-web/lib/portal9IdentityClaim.ts:36-39`, `:107-125`. The gas figures are Andrew's | §6.1, as an input to that service (this spec does not specify the service) | `4f6aaec9` |
+| R7-1 an approved takeover sends the rest of the deposit | `3fe7f7b7:contracts-portal9/src/ArgusV6TakeoverDesk.sol:194-218` (`:215-216` the transfers; `Approved` with `burned`, `returned`, `fee`); `_refund` `:330-337` and `_credit` `:339-347` (reject, rejectAll, expire, cancelAll credit, never push; the fee to the router on a rejection); `expire` `:239-246`; `withdrawRefund` / `withdrawRefundToken` `:262-274`. The spec's old "approval `:205-212`" citation corrected | §2.5 (the outcomes, the table, "never pushed" limited to `_refund`'s outcomes, what the takeover page shows, the copy); §6.1; §7 X24 | `e996e5d6` |
+| R7-2 R6-1, R6-3 (both methods and the relay) and R6-2 still open | Each has its place: R6-1 X20; R6-3 §2.1 item 3 and X21; R6-2 X11 | (a check; no new row) | this commit |
+| Header facts | The hand-off tag `portal9-audit-2026-10-30` = `8cabeeb5`, `src/` identical to `3fe7f7b7`'s | header, §6 | this commit |
+
 ## 7. Where PR #144 contradicts the current spec (listed, not fixed)
 
 These are read from `[SITE]` at `b3fdee41`. They are listed, not fixed (the ark-web UI is frozen, G5). Each is
@@ -2108,3 +2143,8 @@ build.
   update); `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.32_2026-10-19.md:2667-2670` (Arc USDC's two `Transfer` logs);
   keeper `d0c40dff:keeper/abi/p9/SOURCES.json`, `PINS.json`; and `[SITE]` `b3fdee41`: `ark-web/DEPLOYING.md:180-189`,
   `:249`, `ark-web/tools/portal9-indexer/endpoints.ts:25-29`, `ark-web/lib/serverRpcEnv.ts:15`.
+
+**Run C8 (2026-10-31): Andrew's rounds 6 and 7.** Each `[SITE]` line cited in §6.9 and in §7 X5, X11, X20…X26 was
+read at `b3fdee41` with `git show`, and each contract line at `3fe7f7b7` (`git -C ~/argus/p9-af-contracts show
+3fe7f7b7:<path>`; `src/` unchanged at the tag `8cabeeb5`). No RPC, no network call, no build. The whole-file link
+check was not re-run. `recompute-selectors-c6.py`: 79 checked, 0 not matching (no value it checks changed).
