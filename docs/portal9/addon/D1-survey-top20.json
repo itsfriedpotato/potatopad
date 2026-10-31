@@ -1,0 +1,1562 @@
+{
+ "summary": {
+  "scanFrom": 24004121,
+  "scanTo": 28876000,
+  "poolsScanned": 32140,
+  "poolsFromIndex": 261,
+  "hookless": 19561,
+  "hooked": 12579,
+  "distinctHooks": 11465,
+  "hooksServingOnePool": 11410,
+  "topSharedHooks": [
+   [
+    "0xf0d631d54c7e1040ccfa1c2ed737973d6a652544",
+    517
+   ],
+   [
+    "0x6224ddaa9075edca81bb870297c2841256b020cc",
+    133
+   ],
+   [
+    "0xb084c242f382bdae5dfedcd96dc10f16603fe8cc",
+    98
+   ],
+   [
+    "0xc780c0f4aac690908854d351b8bfda2812daefdc",
+    82
+   ],
+   [
+    "0xeed25e361af2cd24b93f17f14f5877a7760260cc",
+    48
+   ],
+   [
+    "0x8ca486e0ee09307880d428c0089ea683a24a40c0",
+    23
+   ],
+   [
+    "0x573ac7cde88a6373621e79b034e0a5b44b164040",
+    21
+   ],
+   [
+    "0x73d1b3c74552481ff1fb57e28f5f3b1bf481e0cc",
+    16
+   ],
+   [
+    "0xf73a3f56c533f7f1146fbc97806f07efa66ce0cc",
+    14
+   ],
+   [
+    "0x0be4c82f9b4791076aaeca04996db454747a1acc",
+    13
+   ]
+  ],
+  "poolSidesByCounter": {
+   "native": 15456,
+   "USDC": 16098,
+   "other": 1172
+  },
+  "tokens": 29884,
+  "tokensOnlyHooked": 11754,
+  "tokensWithHooklessUsdOrNativePool": 18087
+ },
+ "top": [
+  {
+   "token": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+   "poolsInScan": 128,
+   "hooked": 45,
+   "hookless": 83,
+   "counters": {
+    "other": 68,
+    "USDC": 47,
+    "native": 13
+   },
+   "v4": [
+    {
+     "id": "0xc4706dcf459e6d8b5576b99025e068c333c1c9d25e364b7bd8da0646be14123b",
+     "counter": "USDC",
+     "fee": 100,
+     "ts": 39,
+     "sqrtPriceX96": 74872348073765367578518168650,
+     "liquidity": 0
+    },
+    {
+     "id": "0xf9610fe0a257af55d0192499db3b1eb2977aa091720b63d10acfaacfb36678b4",
+     "counter": "USDC",
+     "fee": 100,
+     "ts": 38,
+     "sqrtPriceX96": 74838656552156655784419087729,
+     "liquidity": 0
+    },
+    {
+     "id": "0x7425ffae174cb57d973e3741d815e20ceba93b04f86c24b1bce2e8777e1af346",
+     "counter": "USDC",
+     "fee": 100,
+     "ts": 37,
+     "sqrtPriceX96": 74812473368337780429653237166,
+     "liquidity": 0
+    },
+    {
+     "id": "0xcb222fef6107167b751d1fa31a554477977f99cf0c229790a661effb6062fa33",
+     "counter": "USDC",
+     "fee": 100,
+     "ts": 36,
+     "sqrtPriceX96": 74928517895268005289013428086,
+     "liquidity": 0
+    },
+    {
+     "id": "0xa8612ea3e5b1afde7b4adba54c2e088ac4a31dad01874be546212576bd663661",
+     "counter": "USDC",
+     "fee": 100,
+     "ts": 35,
+     "sqrtPriceX96": 74913534158443582277584241228,
+     "liquidity": 0
+    },
+    {
+     "id": "0x88e6c0087254fea24a6bf49d45d8ce1a33189c03fa4d6078c222c8bfb903971d",
+     "counter": "USDC",
+     "fee": 100,
+     "ts": 34,
+     "sqrtPriceX96": 74906017197069089459260707803,
+     "liquidity": 0
+    },
+    {
+     "id": "0x271cd74046ab319ea7fe5b6460d01b996548ecb28ff2f0dd3b1a10576a7d7d64",
+     "counter": "USDC",
+     "fee": 100,
+     "ts": 33,
+     "sqrtPriceX96": 74906045262837062989134158199,
+     "liquidity": 0
+    },
+    {
+     "id": "0x24f1a45adc89867b3fcef9ed9e10f8d7deb51d4f8fd0a23d0d3577a973c02e0f",
+     "counter": "USDC",
+     "fee": 100,
+     "ts": 32,
+     "sqrtPriceX96": 74913527332271409444305490933,
+     "liquidity": 0
+    }
+   ],
+   "symbol": "EURC",
+   "decimals": 6,
+   "hooklessUsdOrNativePools": 45,
+   "nonV4UsdcPools": [
+    {
+     "factory": "0xf0db7b58379503491d857dB50AC9ece64c653918",
+     "tier": 100,
+     "pool": "0x7578d9136940c4e0d2551fb053aea5f7de030cfd"
+    },
+    {
+     "factory": "0xf0db7b58379503491d857dB50AC9ece64c653918",
+     "tier": 500,
+     "pool": "0x6fd5f2fb831940dcd61a98c5b3acb7d8c6f3bfc1"
+    },
+    {
+     "factory": "0xf0db7b58379503491d857dB50AC9ece64c653918",
+     "tier": 3000,
+     "pool": "0x88f97e21c423261244d6d661fbd569b2bd69539f"
+    },
+    {
+     "factory": "0xf0db7b58379503491d857dB50AC9ece64c653918",
+     "tier": 10000,
+     "pool": "0x1bd75d68f648ec9c82f297c45b8ab9ae6bb0f3f0"
+    },
+    {
+     "factory": "0xb89Df768aF2CFE637ceB352c587Fe8edAf491d03",
+     "tier": 1,
+     "pool": "0xbe080ac37ad1305dfcc9521f5e6f68cfdc41b7fa"
+    },
+    {
+     "factory": "0x7F83235643181E440433400a027618Cd50879751",
+     "tier": 1,
+     "pool": "0x6f57b4c22155cef09f17184c954f227ff0493742"
+    }
+   ]
+  },
+  {
+   "token": "0xeb64987643db71c76b2a2be7e723decc995e5b37",
+   "poolsInScan": 59,
+   "hooked": 5,
+   "hookless": 54,
+   "counters": {
+    "other": 27,
+    "USDC": 32
+   },
+   "v4": [
+    {
+     "id": "0x51333cc9e1e9f765efb0ce050c6546184ab97e8df80d537e3de2b306bfda894a",
+     "counter": "USDC",
+     "fee": 197900,
+     "ts": 1979,
+     "sqrtPriceX96": 2881455472823740055679249580382756901,
+     "liquidity": 0
+    },
+    {
+     "id": "0xf6c7e5c15582dbf2b1e2509af6e17fe2b19214303e83f34a72c497a94e716afa",
+     "counter": "USDC",
+     "fee": 29790,
+     "ts": 298,
+     "sqrtPriceX96": 2616925787719379004247218101588604900,
+     "liquidity": 0
+    },
+    {
+     "id": "0xa3d3013aab8b1640bacbd9b87f4784b3f87c637b192ac06fc07092b3948139a4",
+     "counter": "USDC",
+     "fee": 55555,
+     "ts": 556,
+     "sqrtPriceX96": 2227338038214912689355552116000035312,
+     "liquidity": 0
+    },
+    {
+     "id": "0x67db9fce109f7dd1e1af6a42713d5c0e9c4f410ae4f2470b9022d9ad31051ae5",
+     "counter": "USDC",
+     "fee": 19000,
+     "ts": 190,
+     "sqrtPriceX96": 2210146494892253182362588254429118871,
+     "liquidity": 0
+    },
+    {
+     "id": "0xa146033d31b99220375604ffa92a261c2bf2a7fac3003a53f74c99545eaebcc0",
+     "counter": "USDC",
+     "fee": 42200,
+     "ts": 422,
+     "sqrtPriceX96": 2288066340863411255280288356791544828,
+     "liquidity": 0
+    },
+    {
+     "id": "0x1352672d1971eb399b3e9d81d9b0637feac1e33f81b0cab39d6db679c3f3bae4",
+     "counter": "USDC",
+     "fee": 14000,
+     "ts": 140,
+     "sqrtPriceX96": 2234591082890921517585954798556738471,
+     "liquidity": 0
+    },
+    {
+     "id": "0x7fd5a0da68752d9e6b9b6b222ed1f85f0c17e984307a7d989b8a6213673c901f",
+     "counter": "USDC",
+     "fee": 24000,
+     "ts": 240,
+     "sqrtPriceX96": 2074449276600877672827349851432531972,
+     "liquidity": 0
+    },
+    {
+     "id": "0x16a041f26b5bc75b9a912970d579b972b670e0e083906c525b7be60f06b17f01",
+     "counter": "USDC",
+     "fee": 29900,
+     "ts": 299,
+     "sqrtPriceX96": 2069200075003216735734039562424164741,
+     "liquidity": 0
+    }
+   ],
+   "symbol": "COOL",
+   "decimals": 18,
+   "hooklessUsdOrNativePools": 32,
+   "nonV4UsdcPools": [
+    {
+     "factory": "0xf0db7b58379503491d857dB50AC9ece64c653918",
+     "tier": 100,
+     "pool": "0x77bc3fef80a92ed482ea24dd4827dd412df9a959"
+    },
+    {
+     "factory": "0xf0db7b58379503491d857dB50AC9ece64c653918",
+     "tier": 500,
+     "pool": "0x2f5f386526ee1be410c13fcb5b451ad4254ab7ba"
+    },
+    {
+     "factory": "0xf0db7b58379503491d857dB50AC9ece64c653918",
+     "tier": 3000,
+     "pool": "0xdd0298395a16c7616d4ce9f66612084bf3169aa3"
+    },
+    {
+     "factory": "0xf0db7b58379503491d857dB50AC9ece64c653918",
+     "tier": 10000,
+     "pool": "0x40732e01ba7a829dea44f51a10e7c58cd9f37765"
+    }
+   ]
+  },
+  {
+   "token": "0xece5ca8bf9220718e5727754026757512212cb3c",
+   "poolsInScan": 56,
+   "hooked": 18,
+   "hookless": 38,
+   "counters": {
+    "other": 43,
+    "USDC": 11,
+    "native": 2
+   },
+   "v4": [
+    {
+     "id": "0xf08149cd6d9f9852083a48a57cf9b29cbe4ba0d598642badad8e6f3d551e6fa6",
+     "counter": "USDC",
+     "fee": 102,
+     "ts": 2,
+     "sqrtPriceX96": 1008952741725638995841878821910349562,
+     "liquidity": 0
+    },
+    {
+     "id": "0xbf2a244c0c48a1f9b8903b5735f908e0d5f1949af7069069180870ba885e4723",
+     "counter": "USDC",
+     "fee": 101,
+     "ts": 2,
+     "sqrtPriceX96": 1008747736555444534316803415413338794,
+     "liquidity": 0
+    },
+    {
+     "id": "0xadac33a03f2847d152f7af777cf1b8488a7e5faaaee4c40065a75b9f5bb0b5cf",
+     "counter": "USDC",
+     "fee": 100,
+     "ts": 2,
+     "sqrtPriceX96": 1009089051908021765726944333603240836,
+     "liquidity": 0
+    },
+    {
+     "id": "0x3e799fa3f706d81adfb13eb1683f6788c6561a087234991e8a91ee03b10e58b4",
+     "counter": "USDC",
+     "fee": 3176,
+     "ts": 200,
+     "sqrtPriceX96": 921773190297391885111046111924695931,
+     "liquidity": 0
+    },
+    {
+     "id": "0xa2ff9c53a076ca65c52b764034f01cce60169891376f5c8d2690053bb53cd99c",
+     "counter": "USDC",
+     "fee": 4242,
+     "ts": 60,
+     "sqrtPriceX96": 79228162514264337593543950336,
+     "liquidity": 0
+    },
+    {
+     "id": "0x4dff8c609e6eb845ab3b9231dd5eedcc7ffc3b392791138878762492912730e6",
+     "counter": "USDC",
+     "fee": 7500,
+     "ts": 75,
+     "sqrtPriceX96": 974601044759308526618362530952721666,
+     "liquidity": 0
+    },
+    {
+     "id": "0x5bc7d44c5ea8a38acc85647cf445e2f0cbda9a18a015b1ca90bd9ceed8ab321a",
+     "counter": "USDC",
+     "fee": 25000,
+     "ts": 250,
+     "sqrtPriceX96": 977030529550305552304364084897199667,
+     "liquidity": 0
+    },
+    {
+     "id": "0xb566ce4b21bfa4335a34b39f24fb472812f6009b9ddf08f220e5a15e7d1cc22e",
+     "counter": "USDC",
+     "fee": 29000,
+     "ts": 290,
+     "sqrtPriceX96": 915992447140662287921944474819972228,
+     "liquidity": 0
+    }
+   ],
+   "symbol": "ARGUS",
+   "decimals": 18,
+   "hooklessUsdOrNativePools": 10,
+   "nonV4UsdcPools": [
+    {
+     "factory": "0xf0db7b58379503491d857dB50AC9ece64c653918",
+     "tier": 100,
+     "pool": "0x46ea4646de574a33b5428ce8316d65aaaafacdce"
+    },
+    {
+     "factory": "0xf0db7b58379503491d857dB50AC9ece64c653918",
+     "tier": 500,
+     "pool": "0x9773ac33df981526265a1affca495510834b8d35"
+    },
+    {
+     "factory": "0xf0db7b58379503491d857dB50AC9ece64c653918",
+     "tier": 3000,
+     "pool": "0x25c6d14dab828ded34e1c7eec323f91ed1e1b883"
+    },
+    {
+     "factory": "0xf0db7b58379503491d857dB50AC9ece64c653918",
+     "tier": 10000,
+     "pool": "0x6a3bacaa6493734c1ac221ebf42cf530a96c1e02"
+    }
+   ]
+  },
+  {
+   "token": "0x4c9b47dbd5933aa4574b2c27f82419e4dbbd0222",
+   "poolsInScan": 15,
+   "hooked": 5,
+   "hookless": 10,
+   "counters": {
+    "USDC": 10,
+    "native": 5
+   },
+   "v4": [
+    {
+     "id": "0xf445c84465ac57ad417ea4bf5fe0b488302d277dffc01b64bdc136058c236bbf",
+     "counter": "USDC",
+     "fee": 18000,
+     "ts": 180,
+     "sqrtPriceX96": 1874317307235927677566827514830552816,
+     "liquidity": 49948313294174421
+    },
+    {
+     "id": "0xb31f89183a9301177697dd2d296f4d52e38674c2d1f66666aa5c7f1fc629bb27",
+     "counter": "USDC",
+     "fee": 800000,
+     "ts": 8000,
+     "sqrtPriceX96": 2305405748683906871073679676107868717,
+     "liquidity": 1446724397976
+    },
+    {
+     "id": "0x333746d5a2e683ab9e991c3a37f2a8ab675c3f709d9c9093ac71a261c9738379",
+     "counter": "USDC",
+     "fee": 18900,
+     "ts": 189,
+     "sqrtPriceX96": 1782951752468121181601714339238217036,
+     "liquidity": 0
+    },
+    {
+     "id": "0xe156757ab956c25ee94a86dc686c441451f2fdea807f255cc1ebc4a50c7cc4e9",
+     "counter": "USDC",
+     "fee": 18800,
+     "ts": 188,
+     "sqrtPriceX96": 1691092384998479089653338153470827339,
+     "liquidity": 0
+    },
+    {
+     "id": "0x8b2889a0d548bea160cd7d598c2ff2765798963a329e3d08e7bb8dcc32189b6a",
+     "counter": "USDC",
+     "fee": 10000,
+     "ts": 100,
+     "sqrtPriceX96": 1663491505163946919262030341336671242,
+     "liquidity": 0
+    },
+    {
+     "id": "0x418400825f609afbe0c6d400b65c2a94c5292c7c65cf2356cb567c7e4db5462d",
+     "counter": "USDC",
+     "fee": 20200,
+     "ts": 202,
+     "sqrtPriceX96": 1796647405207614701166245535109476199,
+     "liquidity": 0
+    },
+    {
+     "id": "0x9485a80576403fa5be93d1a0a7ecfff5c23e69900556a05d2b9f25604b99be00",
+     "counter": "USDC",
+     "fee": 20100,
+     "ts": 201,
+     "sqrtPriceX96": 2102782193399401698090097951442157472,
+     "liquidity": 0
+    },
+    {
+     "id": "0xaf5f3b04995a8b2507286e3358d364fc44e88d5b66d6df3759629551ad35533d",
+     "counter": "USDC",
+     "fee": 820000,
+     "ts": 8200,
+     "sqrtPriceX96": 2715832398379709255284475016964988840,
+     "liquidity": 0
+    }
+   ],
+   "symbol": "ASTOCK",
+   "decimals": 18,
+   "hooklessUsdOrNativePools": 10,
+   "nonV4UsdcPools": [
+    {
+     "factory": "0xf0db7b58379503491d857dB50AC9ece64c653918",
+     "tier": 3000,
+     "pool": "0xfa1d7f2ac94039d6e0d0c697562f1f1077eceeb7"
+    },
+    {
+     "factory": "0xf0db7b58379503491d857dB50AC9ece64c653918",
+     "tier": 10000,
+     "pool": "0x5f1d772ec74fbfa4a71bc8059c0b22ed00745760"
+    }
+   ]
+  },
+  {
+   "token": "0x75d658f8101fbe6dc217fbba7e20a0312af5fa2e",
+   "poolsInScan": 10,
+   "hooked": 0,
+   "hookless": 10,
+   "counters": {
+    "USDC": 10
+   },
+   "v4": [
+    {
+     "id": "0xe49c0a4833b73a331d209c9fa9acf29b3e99238cc7aecdbba652dbaca5392ffa",
+     "counter": "USDC",
+     "fee": 506700,
+     "ts": 5067,
+     "sqrtPriceX96": 3914306724173800279764972631412851025,
+     "liquidity": 3487265109112090
+    },
+    {
+     "id": "0x5a31f297199724f6db6dc79d2abf1abf6472e9f5d0cd9693c674d93032548466",
+     "counter": "USDC",
+     "fee": 986000,
+     "ts": 9860,
+     "sqrtPriceX96": 3378181635358944676648618462452788003,
+     "liquidity": 398880670525512
+    },
+    {
+     "id": "0xf25ba7599df441f2c59ac708975b3bcec8db4ba4d329b4fc5f06dff6f97e571d",
+     "counter": "USDC",
+     "fee": 490000,
+     "ts": 4900,
+     "sqrtPriceX96": 3954456897340705809965394666071491477,
+     "liquidity": 27211977682573
+    },
+    {
+     "id": "0x5a6772c914495c1852651dc3812920818618c5b7a4c111ccf4b1321e80a987ac",
+     "counter": "USDC",
+     "fee": 868200,
+     "ts": 8682,
+     "sqrtPriceX96": 2153856789165521996207310871848828421,
+     "liquidity": 2753917794828
+    },
+    {
+     "id": "0xd0097b008f22dfbc87e8bb5a163b59ffb1d230f2ad3a6ab0d024fec3aa516f83",
+     "counter": "USDC",
+     "fee": 200000,
+     "ts": 2000,
+     "sqrtPriceX96": 3539499222909684213811857145568554061,
+     "liquidity": 0
+    },
+    {
+     "id": "0x7a5b0e6b090c5aee397e195206fa2ba663c49458dd1be3ded171cb0cd1be7d29",
+     "counter": "USDC",
+     "fee": 39500,
+     "ts": 395,
+     "sqrtPriceX96": 2451630341390800244735471165582643015,
+     "liquidity": 0
+    },
+    {
+     "id": "0x362b0398d5fb3bccea352474d5f511b261b200e10259911256056e238c36f18c",
+     "counter": "USDC",
+     "fee": 100000,
+     "ts": 40,
+     "sqrtPriceX96": 2386009668622342812349806350093453871,
+     "liquidity": 0
+    },
+    {
+     "id": "0x6cdf07bdcb65fdd0aa14a5e54197fa13e9b1f0619522afca8ff1681dab00a474",
+     "counter": "USDC",
+     "fee": 700000,
+     "ts": 7000,
+     "sqrtPriceX96": 2842250659190833090225595094599939325,
+     "liquidity": 0
+    }
+   ],
+   "symbol": "AF",
+   "decimals": 18,
+   "hooklessUsdOrNativePools": 10,
+   "nonV4UsdcPools": []
+  },
+  {
+   "token": "0xaa1ca1a9f09b91b492d59e82cf8b6ec1b7bc67b2",
+   "poolsInScan": 17,
+   "hooked": 1,
+   "hookless": 16,
+   "counters": {
+    "USDC": 11,
+    "other": 6
+   },
+   "v4": [
+    {
+     "id": "0x57fae4f594d3c7fabcdbd07f2bd053f770deedc3c9603e1e7d2ecafb7d8f7d31",
+     "counter": "USDC",
+     "fee": 3000,
+     "ts": 30,
+     "sqrtPriceX96": 32343873930455153820238530092284065134,
+     "liquidity": 0
+    },
+    {
+     "id": "0xa58f471b872986d55ff9a3260b4dd7ee19cd89edc50e7e84da6a2f039d32f031",
+     "counter": "USDC",
+     "fee": 1000,
+     "ts": 10,
+     "sqrtPriceX96": 30189847786923325713560695285487123000,
+     "liquidity": 0
+    },
+    {
+     "id": "0x719ead7110f549b274013d7f1850bcbd7090854b59793d6ffab3989928a3d72f",
+     "counter": "USDC",
+     "fee": 2500,
+     "ts": 25,
+     "sqrtPriceX96": 30211470939967272746217288915668542618,
+     "liquidity": 0
+    },
+    {
+     "id": "0x8b12238466657420968e4df6375abf0435ca89c2a4e37b6bfc0b5a9594371b3e",
+     "counter": "USDC",
+     "fee": 375,
+     "ts": 4,
+     "sqrtPriceX96": 30279869917174360735763969688337639049,
+     "liquidity": 0
+    },
+    {
+     "id": "0xe1442d0e7d9abae3fe4da1084240a7ba7febf45fa211787be9564c80a7db8ff2",
+     "counter": "USDC",
+     "fee": 75,
+     "ts": 1,
+     "sqrtPriceX96": 30258291180874932578994473886563095991,
+     "liquidity": 0
+    },
+    {
+     "id": "0x1c3ba6b4af725d4ecc4300125ef5be0d48449da0ab4edd72b62a8933741c7ac0",
+     "counter": "USDC",
+     "fee": 250000,
+     "ts": 2500,
+     "sqrtPriceX96": 3543040315332058452536689806120265948,
+     "liquidity": 0
+    },
+    {
+     "id": "0x0449f559b466a7ca58021059a0f79a77fc6a1356062b19e1acea09eef3cc87f8",
+     "counter": "USDC",
+     "fee": 9000,
+     "ts": 90,
+     "sqrtPriceX96": 11204076004015274215283163451092977049,
+     "liquidity": 0
+    },
+    {
+     "id": "0x366fc90ae858de0df1e4339867428640ab24566cfb803ecd6cedf984a398537e",
+     "counter": "USDC",
+     "fee": 400000,
+     "ts": 4000,
+     "sqrtPriceX96": 11204076004015274215283163451092977049,
+     "liquidity": 0
+    }
+   ],
+   "symbol": "SAFEMOON",
+   "decimals": 18,
+   "hooklessUsdOrNativePools": 10,
+   "nonV4UsdcPools": []
+  },
+  {
+   "token": "0x5849fd68a097b3ee7d87ce88a0fcbb76857648ff",
+   "poolsInScan": 9,
+   "hooked": 0,
+   "hookless": 9,
+   "counters": {
+    "USDC": 8,
+    "native": 1
+   },
+   "v4": [
+    {
+     "id": "0xf39b70df01259d194a83a3919e816ff83ea1a96b0eb414898f729062f19597e1",
+     "counter": "USDC",
+     "fee": 600000,
+     "ts": 6000,
+     "sqrtPriceX96": 729505493293402364783553229463310721,
+     "liquidity": 1392054539079
+    },
+    {
+     "id": "0x02fe285b862469899d409e7f6b270422db6931e69c29ef2a523c13ed6c5b312c",
+     "counter": "USDC",
+     "fee": 169630,
+     "ts": 1696,
+     "sqrtPriceX96": 732028412730214838763828240787986346,
+     "liquidity": 0
+    },
+    {
+     "id": "0x37483a03516599ea1513ec24debb21961bbda5ebe43ade720b645e176f3f3d93",
+     "counter": "USDC",
+     "fee": 100000,
+     "ts": 1000,
+     "sqrtPriceX96": 624984739654974615407748915156490448,
+     "liquidity": 0
+    },
+    {
+     "id": "0xe43ae182b8fed97a63778d28172515b735b30c0a4b708e09b495d96065ad8a8d",
+     "counter": "native",
+     "fee": 2500,
+     "ts": 25,
+     "sqrtPriceX96": 537665234790557871086803604027,
+     "liquidity": 0
+    },
+    {
+     "id": "0xdb969fff821bac6454bd3a7c058c7861657eb5f4ea82e8b8ea67cd780ed3f20b",
+     "counter": "USDC",
+     "fee": 3000,
+     "ts": 30,
+     "sqrtPriceX96": 562862961228323287557111647077860337,
+     "liquidity": 0
+    },
+    {
+     "id": "0x4d281ef805a0322cc4a4984b905a33d3171589d1a94415cb05f1b3762fc5d080",
+     "counter": "USDC",
+     "fee": 800000,
+     "ts": 8000,
+     "sqrtPriceX96": 582821360496564039495945201461379813,
+     "liquidity": 0
+    },
+    {
+     "id": "0x5399d298ad891ad0b318cef6fe9a16a49872a598ddeed04ed830bca9b1a7e1e4",
+     "counter": "USDC",
+     "fee": 701300,
+     "ts": 7013,
+     "sqrtPriceX96": 650587125716819182149886386579276936,
+     "liquidity": 0
+    },
+    {
+     "id": "0x34af3f80344a6584452a3479f821093833bbf34d1bfbaa3fffc20a0273ebf24a",
+     "counter": "USDC",
+     "fee": 201900,
+     "ts": 2019,
+     "sqrtPriceX96": 653194555233017851305954456243725625,
+     "liquidity": 0
+    }
+   ],
+   "symbol": "ARCMAN",
+   "decimals": 18,
+   "hooklessUsdOrNativePools": 9,
+   "nonV4UsdcPools": [
+    {
+     "factory": "0xf0db7b58379503491d857dB50AC9ece64c653918",
+     "tier": 100,
+     "pool": "0x50ba076ce0ea5449ed153917016395c278eaf04a"
+    },
+    {
+     "factory": "0xf0db7b58379503491d857dB50AC9ece64c653918",
+     "tier": 10000,
+     "pool": "0x02e8639ee15fdaa83e34643bad9cbe985989ecf1"
+    }
+   ]
+  },
+  {
+   "token": "0x28f986a61e078795639f239675582a12b4cf7f01",
+   "poolsInScan": 26,
+   "hooked": 0,
+   "hookless": 26,
+   "counters": {
+    "USDC": 9,
+    "other": 17
+   },
+   "v4": [
+    {
+     "id": "0x5a7128a4d5168de029ee78893a65b11b89cf99f474c7a9530425d45d025a7920",
+     "counter": "USDC",
+     "fee": 890000,
+     "ts": 8900,
+     "sqrtPriceX96": 786037036211505274762,
+     "liquidity": 45340967500470
+    },
+    {
+     "id": "0xb150fc765de1bf75537465f858c8e52935cd51b0be535ff27620d56cfd5a70b6",
+     "counter": "USDC",
+     "fee": 750000,
+     "ts": 7500,
+     "sqrtPriceX96": 1688052638276027587107,
+     "liquidity": 4506665249734
+    },
+    {
+     "id": "0x8d63c4a47844cff176c69272c92722964b12c903c6e71994b29aed2e387991c0",
+     "counter": "USDC",
+     "fee": 375,
+     "ts": 4,
+     "sqrtPriceX96": 1270163149636921908364,
+     "liquidity": 573542082398
+    },
+    {
+     "id": "0xe01a89c4f8ae9d6b4a2355a668f903f381214ff96b5b43ec5459b42c7334d5a9",
+     "counter": "USDC",
+     "fee": 910000,
+     "ts": 9100,
+     "sqrtPriceX96": 1673180024428570437363,
+     "liquidity": 0
+    },
+    {
+     "id": "0x79ba2e5be5a93046102bef8e47de9325b0c7a6eb819fb2c1ca2f3382cef84585",
+     "counter": "USDC",
+     "fee": 14800,
+     "ts": 148,
+     "sqrtPriceX96": 1441580061183576591336,
+     "liquidity": 0
+    },
+    {
+     "id": "0xfd938cb2e6c1d8daf950875c1527d2d33cfcac7d874c39a8103e3f6cea080deb",
+     "counter": "USDC",
+     "fee": 969600,
+     "ts": 9696,
+     "sqrtPriceX96": 6856897514749806752835,
+     "liquidity": 0
+    },
+    {
+     "id": "0x88f8948e21c73107853ab0f916a91f6d37b4fd701b632d09eb56e6c5b75207b8",
+     "counter": "USDC",
+     "fee": 880000,
+     "ts": 8800,
+     "sqrtPriceX96": 1790907764297169986449,
+     "liquidity": 0
+    },
+    {
+     "id": "0xc71b6234d43e8ba8ff196701a046137a1c7d849a89b422a4fbaa42251719422d",
+     "counter": "USDC",
+     "fee": 200000,
+     "ts": 2000,
+     "sqrtPriceX96": 1840358605803771035230,
+     "liquidity": 0
+    }
+   ],
+   "symbol": "oBrain",
+   "decimals": 18,
+   "hooklessUsdOrNativePools": 9,
+   "nonV4UsdcPools": []
+  },
+  {
+   "token": "0x44b453d355835ce1269fc11d3fa4161c0dcc0087",
+   "poolsInScan": 15,
+   "hooked": 0,
+   "hookless": 15,
+   "counters": {
+    "USDC": 8,
+    "other": 7
+   },
+   "v4": [
+    {
+     "id": "0xf44b3c7760aff3136259364c6f06db2429327e092a5c512ec2ac67e400a8e3c1",
+     "counter": "USDC",
+     "fee": 9000,
+     "ts": 90,
+     "sqrtPriceX96": 1912789781521518353395546213680899370,
+     "liquidity": 232636408498
+    },
+    {
+     "id": "0x66bf587cc171106e0e7b6421cad1c23bfc5faf5a22e76cd0e8f565a25db1bd43",
+     "counter": "USDC",
+     "fee": 3023,
+     "ts": 60,
+     "sqrtPriceX96": 250541089581609830337055974571805962,
+     "liquidity": 0
+    },
+    {
+     "id": "0xa6d580fd6c03c67da195a3c4e6c8e9af17c11e1224f3f2eef82c20aa1296ffec",
+     "counter": "USDC",
+     "fee": 3022,
+     "ts": 60,
+     "sqrtPriceX96": 250541089581609830337055974571805962,
+     "liquidity": 0
+    },
+    {
+     "id": "0xa4b3ba4de7a061684a4560be3458dc1b695bbb1ff175db2500cf2e9ac7757afb",
+     "counter": "USDC",
+     "fee": 3021,
+     "ts": 60,
+     "sqrtPriceX96": 250541089581609830337055974571805962,
+     "liquidity": 0
+    },
+    {
+     "id": "0x3e2521fb00be76038ef05c5cc0834f9da475b0eed6da1b15dce66f00ad4a4269",
+     "counter": "USDC",
+     "fee": 3020,
+     "ts": 60,
+     "sqrtPriceX96": 250541089581609830337055974571805962,
+     "liquidity": 0
+    },
+    {
+     "id": "0x3feabb9fbe1e529d8622b14517303f7309e4394b4426a045d2cf0c9b2b7e0199",
+     "counter": "USDC",
+     "fee": 3019,
+     "ts": 60,
+     "sqrtPriceX96": 250541089581609830337055974571805962,
+     "liquidity": 0
+    },
+    {
+     "id": "0x41550920fa2cd425beec35e99f0f7a0cb4c613aff3fb2cc58e9fad091defe373",
+     "counter": "USDC",
+     "fee": 3018,
+     "ts": 60,
+     "sqrtPriceX96": 250541089581609830337055974571805962,
+     "liquidity": 0
+    },
+    {
+     "id": "0x9889fe16964b2c6d5271d82c2607eb25e19a7fe482a734ac8b966e2d3317669f",
+     "counter": "USDC",
+     "fee": 3017,
+     "ts": 60,
+     "sqrtPriceX96": 250541089581609830337055974571805962,
+     "liquidity": 0
+    }
+   ],
+   "symbol": "LIFT",
+   "decimals": 18,
+   "hooklessUsdOrNativePools": 8,
+   "nonV4UsdcPools": []
+  },
+  {
+   "token": "0x3ead4e80e9e5bc0e01682d7ee74c4881b040d3ea",
+   "poolsInScan": 23,
+   "hooked": 0,
+   "hookless": 23,
+   "counters": {
+    "USDC": 6,
+    "other": 17
+   },
+   "v4": [
+    {
+     "id": "0x1f87d1788df987baa5c3c08c1d163d93b6b87fb4d42c23ad42cf8916b89d1ee9",
+     "counter": "USDC",
+     "fee": 590100,
+     "ts": 5901,
+     "sqrtPriceX96": 2603484164362148009186453276849906802,
+     "liquidity": 60933523468422
+    },
+    {
+     "id": "0xc8b1bd1316e66a41412d8654e4761af28156cd5588652bb5ee06df50c7012fab",
+     "counter": "USDC",
+     "fee": 899800,
+     "ts": 8998,
+     "sqrtPriceX96": 3309802796311127504111611925691351071,
+     "liquidity": 8272401238757
+    },
+    {
+     "id": "0x862510c17d96666c30e8147130d1faf9d1cb75927cfd260634e7dab23e4e13c3",
+     "counter": "USDC",
+     "fee": 75,
+     "ts": 1,
+     "sqrtPriceX96": 2685989130218415492016371934469579706,
+     "liquidity": 353258309276
+    },
+    {
+     "id": "0x42034c8f2eaeb57e0bec1efa37a5f5c2c6835907f74288661a0729d0faee4baa",
+     "counter": "USDC",
+     "fee": 30000,
+     "ts": 300,
+     "sqrtPriceX96": 1461446703485210103287273052203988822378723970341,
+     "liquidity": 0
+    },
+    {
+     "id": "0x7e42a3069cb712f264ff69609beb87d0f62347594a11e73c04888cc0a8ee3439",
+     "counter": "USDC",
+     "fee": 0,
+     "ts": 1,
+     "sqrtPriceX96": 2822365003139964763409042796305394108,
+     "liquidity": 0
+    },
+    {
+     "id": "0xa1edeb54cb0e4c8f3ef65082c80a9e847a4fcb4ebb3a424832c2b3c4dec7695b",
+     "counter": "USDC",
+     "fee": 701300,
+     "ts": 7013,
+     "sqrtPriceX96": 3286880560002740631609496000622740144,
+     "liquidity": 0
+    }
+   ],
+   "symbol": "KAIRO",
+   "decimals": 18,
+   "hooklessUsdOrNativePools": 6,
+   "nonV4UsdcPools": [
+    {
+     "factory": "0xf0db7b58379503491d857dB50AC9ece64c653918",
+     "tier": 10000,
+     "pool": "0xe59c7fada87c866cffc9261c4e7cb19848f0f3db"
+    }
+   ]
+  },
+  {
+   "token": "0x394d38f807ee0027a182216f5e67a15ae441fa2e",
+   "poolsInScan": 8,
+   "hooked": 2,
+   "hookless": 6,
+   "counters": {
+    "USDC": 8
+   },
+   "v4": [
+    {
+     "id": "0xc97e0811207162f93e1ee4ded730acb5726cb0d9aab39003f80a867030afa8b4",
+     "counter": "USDC",
+     "fee": 10,
+     "ts": 1,
+     "sqrtPriceX96": 2072035820186004107721366627644041145,
+     "liquidity": 4301978008886
+    },
+    {
+     "id": "0x773a50a3725074bb727e8917fe2b6cb329673adf3c43c7b7c9c6782574a026d0",
+     "counter": "USDC",
+     "fee": 41000,
+     "ts": 410,
+     "sqrtPriceX96": 2117446629990157673392232906879721402,
+     "liquidity": 0
+    },
+    {
+     "id": "0x4f97a17156b95d6e4c3f4b403357d92e3b5125cc8a16a36ae34761a47c73b79a",
+     "counter": "USDC",
+     "fee": 45000,
+     "ts": 450,
+     "sqrtPriceX96": 1765089519101603969451557629785010208,
+     "liquidity": 0
+    },
+    {
+     "id": "0x4fedfee21260866dcf433d4407415831fc3ecdaa44ab21a1547ca8dd85f7953e",
+     "counter": "USDC",
+     "fee": 375,
+     "ts": 4,
+     "sqrtPriceX96": 1584431610508840121137166311237147267,
+     "liquidity": 0
+    },
+    {
+     "id": "0x6f6becfbf8e48e38cc1abaf4e6a5841a5af4aef8db9714359bb7211647431c0c",
+     "counter": "USDC",
+     "fee": 1000,
+     "ts": 10,
+     "sqrtPriceX96": 1705925216894701092929160713761283455,
+     "liquidity": 0
+    },
+    {
+     "id": "0x6367f68007fb0d8496903b757b3761ab7fefe62fcab0ba904437d41acd0f1ee9",
+     "counter": "USDC",
+     "fee": 2500,
+     "ts": 25,
+     "sqrtPriceX96": 1648700935947623857373997179515891769,
+     "liquidity": 0
+    }
+   ],
+   "symbol": "FAZE",
+   "decimals": 18,
+   "hooklessUsdOrNativePools": 6,
+   "nonV4UsdcPools": [
+    {
+     "factory": "0xf0db7b58379503491d857dB50AC9ece64c653918",
+     "tier": 10000,
+     "pool": "0xc054043be064777b08cb86a8821333b246a6680f"
+    }
+   ]
+  },
+  {
+   "token": "0x983225d91f04e48016ce9cbe170a19046256c775",
+   "poolsInScan": 30,
+   "hooked": 0,
+   "hookless": 30,
+   "counters": {
+    "USDC": 6,
+    "other": 24
+   },
+   "v4": [
+    {
+     "id": "0xc698f0e79cf8fe01cacd47c9f6195d987401c5d86f6a4aa91e050ada0e01c0a6",
+     "counter": "USDC",
+     "fee": 9000,
+     "ts": 90,
+     "sqrtPriceX96": 1490149645513444231067907790267462130,
+     "liquidity": 65405183526
+    },
+    {
+     "id": "0x35039ee14861fd0b7dd791a9228577250dd10cd0b027110b7f8af52ea351f59d",
+     "counter": "USDC",
+     "fee": 10000,
+     "ts": 100,
+     "sqrtPriceX96": 4412447689586482385035325430594650,
+     "liquidity": 0
+    },
+    {
+     "id": "0xa3940a746c2c8de8144b5bc5dca8a64f88e9373c98be071bac9c9fe423016cbb",
+     "counter": "USDC",
+     "fee": 990000,
+     "ts": 9900,
+     "sqrtPriceX96": 496357082384879639016775510504838813,
+     "liquidity": 0
+    },
+    {
+     "id": "0x5beff4c00036bfd3184758f090b686557a697d9e9935f48f32bc6daf98397154",
+     "counter": "USDC",
+     "fee": 500000,
+     "ts": 5000,
+     "sqrtPriceX96": 3691884241361361984904243798641265265,
+     "liquidity": 0
+    },
+    {
+     "id": "0x1014107f5576188fc3c37a0feb026b68f4095f6a3e501add7ba8edca64e4d4ab",
+     "counter": "USDC",
+     "fee": 100000,
+     "ts": 1000,
+     "sqrtPriceX96": 4715791341292706490855307814441912954,
+     "liquidity": 0
+    },
+    {
+     "id": "0x04cd79d1f240ab18a90b9ac53b40f280ed4c3a793c0db38a6a2a8e3605db00f3",
+     "counter": "USDC",
+     "fee": 999999,
+     "ts": 10000,
+     "sqrtPriceX96": 79228057781537899283318961129827820,
+     "liquidity": 0
+    }
+   ],
+   "symbol": "STHR",
+   "decimals": 18,
+   "hooklessUsdOrNativePools": 6,
+   "nonV4UsdcPools": []
+  },
+  {
+   "token": "0x5ca9b0e4ea30418874e37aca19913451cd627b14",
+   "poolsInScan": 5,
+   "hooked": 0,
+   "hookless": 5,
+   "counters": {
+    "USDC": 5
+   },
+   "v4": [
+    {
+     "id": "0x5b81e5b54f79f6bb02f45a822937e0861fed20809453362336ac465d267d3117",
+     "counter": "USDC",
+     "fee": 375,
+     "ts": 4,
+     "sqrtPriceX96": 55982967155405562798223881851541386007,
+     "liquidity": 0
+    },
+    {
+     "id": "0x78a8f07121ee760714ad7fd198fa7576431f85d35e255b428654e527ff158614",
+     "counter": "USDC",
+     "fee": 2500,
+     "ts": 25,
+     "sqrtPriceX96": 1461446703485210103287273052203988822378723970341,
+     "liquidity": 0
+    },
+    {
+     "id": "0xe9cb1470ea02e3d1b97ab71ff87ebb6c1827e18e4ebb0641a25c53266172b70a",
+     "counter": "USDC",
+     "fee": 2000,
+     "ts": 20,
+     "sqrtPriceX96": 51471358871803501402922688269912902860,
+     "liquidity": 0
+    },
+    {
+     "id": "0x09f6194e534771b4627a77ad7e08b3bad6cd6f2efdb0090a6b8cb735c0886d78",
+     "counter": "USDC",
+     "fee": 3000,
+     "ts": 30,
+     "sqrtPriceX96": 4295128740,
+     "liquidity": 0
+    },
+    {
+     "id": "0xac87a0f57e9b6678c35128a065ba31fe2eaeb2b6a1193472f3851cf1b9fb3ec5",
+     "counter": "USDC",
+     "fee": 1000,
+     "ts": 10,
+     "sqrtPriceX96": 51529781989857173004531562211356270087,
+     "liquidity": 0
+    }
+   ],
+   "symbol": "CHEEKS",
+   "decimals": 18,
+   "hooklessUsdOrNativePools": 5,
+   "nonV4UsdcPools": [
+    {
+     "factory": "0xf0db7b58379503491d857dB50AC9ece64c653918",
+     "tier": 3000,
+     "pool": "0x989bf213632b7f6897da248011e07aaec69ddcc9"
+    }
+   ]
+  },
+  {
+   "token": "0x8e98a62a995a50eca9979bfa016f91bf36a8f9d9",
+   "poolsInScan": 8,
+   "hooked": 0,
+   "hookless": 8,
+   "counters": {
+    "USDC": 5,
+    "other": 3
+   },
+   "v4": [
+    {
+     "id": "0x834e1509dd9717aa5b1b3b2f21e885ea06a7d5b884ec475e7d25b899734d6c67",
+     "counter": "USDC",
+     "fee": 870010,
+     "ts": 8700,
+     "sqrtPriceX96": 3507666476721783444996121729007034540,
+     "liquidity": 40078553559249
+    },
+    {
+     "id": "0x8562f154cc54ff7835046464578c67bb1681d057238e1920033835f974d26feb",
+     "counter": "USDC",
+     "fee": 19900,
+     "ts": 199,
+     "sqrtPriceX96": 4051091763629194985445077900960966592,
+     "liquidity": 0
+    },
+    {
+     "id": "0xb891d10322a228172f8ab81f349e32a35dbf28969a55f19db996ac8ac6c29ae1",
+     "counter": "USDC",
+     "fee": 21000,
+     "ts": 210,
+     "sqrtPriceX96": 3764188037823761351844629248676070504,
+     "liquidity": 0
+    },
+    {
+     "id": "0xb29d8e110c1dbc21ec5e6eebcff3725cb94a951fcd7b4eb87622b585d2c96d05",
+     "counter": "USDC",
+     "fee": 28880,
+     "ts": 289,
+     "sqrtPriceX96": 3855035912992067480536780873242603777,
+     "liquidity": 0
+    },
+    {
+     "id": "0x6d43b6eb5a1ef226b53d46b2ca6647a712552ad19997b46e06055751f750095d",
+     "counter": "USDC",
+     "fee": 899800,
+     "ts": 8998,
+     "sqrtPriceX96": 1222191403774004261009138914091162938,
+     "liquidity": 0
+    }
+   ],
+   "symbol": "USDC",
+   "decimals": 18,
+   "hooklessUsdOrNativePools": 5,
+   "nonV4UsdcPools": [
+    {
+     "factory": "0xf0db7b58379503491d857dB50AC9ece64c653918",
+     "tier": 10000,
+     "pool": "0x083859cf0533b25f35a958a9292fa5653528f841"
+    }
+   ]
+  },
+  {
+   "token": "0xd76f5faf6888e24d9f04bf92a0c8b921fe4390e0",
+   "poolsInScan": 11,
+   "hooked": 6,
+   "hookless": 5,
+   "counters": {
+    "USDC": 5,
+    "native": 6
+   },
+   "v4": [
+    {
+     "id": "0xc725d990040194b68cea9f6931585751c95e65faccab181162a45fb931a158ca",
+     "counter": "USDC",
+     "fee": 890000,
+     "ts": 8900,
+     "sqrtPriceX96": 146973104221847601257348696373389861,
+     "liquidity": 2813931471847
+    },
+    {
+     "id": "0xdf787bbb1580ecb505abf90772f09d1fe073c56fd1ed27cd805f7c4297b7edb8",
+     "counter": "USDC",
+     "fee": 103,
+     "ts": 2,
+     "sqrtPriceX96": 179825953493309166734719340010933772,
+     "liquidity": 0
+    },
+    {
+     "id": "0xcf90aa31357f1c0e266424b90eb6ba03940dbbef5b839e0cb8bf1926c5eb5528",
+     "counter": "USDC",
+     "fee": 102,
+     "ts": 2,
+     "sqrtPriceX96": 179825953583212265020787227727193466,
+     "liquidity": 0
+    },
+    {
+     "id": "0xeb263dcbf0225eeeba5a720325a191410fa158f4e86fae4bd054dacde7b98714",
+     "counter": "USDC",
+     "fee": 101,
+     "ts": 2,
+     "sqrtPriceX96": 179825953673115363344334778427179350,
+     "liquidity": 0
+    },
+    {
+     "id": "0x077193b1ccd9ab1c15a02a937ae9f586d906b163e512ea3fc90946449275c87c",
+     "counter": "USDC",
+     "fee": 100,
+     "ts": 2,
+     "sqrtPriceX96": 179825953763018461705361992110891424,
+     "liquidity": 0
+    }
+   ],
+   "symbol": "wBRL",
+   "decimals": 18,
+   "hooklessUsdOrNativePools": 5,
+   "nonV4UsdcPools": []
+  },
+  {
+   "token": "0xf76b1d00bd3d63a37246b5f512074e864010e33d",
+   "poolsInScan": 27,
+   "hooked": 0,
+   "hookless": 27,
+   "counters": {
+    "other": 22,
+    "USDC": 5
+   },
+   "v4": [
+    {
+     "id": "0xd946793975a7f581db759e68b55543293a5b0b3742b6056c713351ded995a44a",
+     "counter": "USDC",
+     "fee": 90001,
+     "ts": 900,
+     "sqrtPriceX96": 5755420967585432017582180105757014485,
+     "liquidity": 125398757840915792
+    },
+    {
+     "id": "0x309ec6f27372bfbb3da2ccea81bc4b12ac6d8999390330b8865efcfe00b53a82",
+     "counter": "USDC",
+     "fee": 989980,
+     "ts": 9900,
+     "sqrtPriceX96": 4175679043532413503071484349163399030,
+     "liquidity": 11039269396006
+    },
+    {
+     "id": "0xf49bdbc677aed2cdc6074ce6e740e5458850b808f8b12a398ddfe12248affdb5",
+     "counter": "USDC",
+     "fee": 102,
+     "ts": 2,
+     "sqrtPriceX96": 4773454367298775210549214475541205136,
+     "liquidity": 0
+    },
+    {
+     "id": "0xeb508e8ea449ec58322eeee77d5762e545df8cd1151fcebe73b23d64eabdfa0c",
+     "counter": "USDC",
+     "fee": 101,
+     "ts": 2,
+     "sqrtPriceX96": 4783488993795419104690885789744373171,
+     "liquidity": 0
+    },
+    {
+     "id": "0xb27e3ad1f210539dcd395a8fb1d726acd38450d9bf51cfffba8fe8c2d0d0f48d",
+     "counter": "USDC",
+     "fee": 100,
+     "ts": 2,
+     "sqrtPriceX96": 4781576042267962266111942931338230406,
+     "liquidity": 0
+    }
+   ],
+   "symbol": "POLL",
+   "decimals": 18,
+   "hooklessUsdOrNativePools": 5,
+   "nonV4UsdcPools": [
+    {
+     "factory": "0xf0db7b58379503491d857dB50AC9ece64c653918",
+     "tier": 10000,
+     "pool": "0x80d56586aa2f51661f54c109a58b6391eafdd934"
+    }
+   ]
+  },
+  {
+   "token": "0x9b00ea258dbbda766f10503945683dea2fe8fbba",
+   "poolsInScan": 7,
+   "hooked": 1,
+   "hookless": 6,
+   "counters": {
+    "USDC": 6,
+    "other": 1
+   },
+   "v4": [
+    {
+     "id": "0x313806fa09a643506dded82d71cb63e0448a23170385514004223af0f0e73593",
+     "counter": "USDC",
+     "fee": 75,
+     "ts": 1,
+     "sqrtPriceX96": 3707215796839650251288608408541720007493,
+     "liquidity": 2766696704856965
+    },
+    {
+     "id": "0x1bae1369fa652510e1209d16c0080f267d7b9bf4eec9c4b2fd7d77a7bd6aaab4",
+     "counter": "USDC",
+     "fee": 375,
+     "ts": 4,
+     "sqrtPriceX96": 4531578105742056657112016889373902028193,
+     "liquidity": 2763442018934273
+    },
+    {
+     "id": "0x8d95922e607c4dfd5a86d34ee2fae05b6c686b5ce401431a9ebdf02fbe8da5c8",
+     "counter": "USDC",
+     "fee": 2500,
+     "ts": 25,
+     "sqrtPriceX96": 5962163320532223092654220178502335047726,
+     "liquidity": 1622537923933856
+    },
+    {
+     "id": "0x90f3e3e3219e8c96171d87e62c10bdb801d14dd5bb0022ab1ee53502f7d4da71",
+     "counter": "USDC",
+     "fee": 9000,
+     "ts": 90,
+     "sqrtPriceX96": 3353362883254156760676244610189359607855,
+     "liquidity": 616249273184316
+    },
+    {
+     "id": "0x2097561ab31d20e1efcf3e74dc9c5296b431c6bfcc90d29544397d29c222a377",
+     "counter": "USDC",
+     "fee": 0,
+     "ts": 200,
+     "sqrtPriceX96": 4655452065568454439376506107670719817246,
+     "liquidity": 3191354017549
+    }
+   ],
+   "symbol": "TIKTOK",
+   "decimals": 18,
+   "hooklessUsdOrNativePools": 5,
+   "nonV4UsdcPools": []
+  },
+  {
+   "token": "0x2ba0f44bdfc17fba30eda9cdbecb908ca45b043b",
+   "poolsInScan": 30,
+   "hooked": 0,
+   "hookless": 30,
+   "counters": {
+    "other": 26,
+    "USDC": 4
+   },
+   "v4": [
+    {
+     "id": "0x880ba9f0e26f879c12f9f8d2b89cf5310e938e5f27e697fe72c534a5c71d4a69",
+     "counter": "USDC",
+     "fee": 300,
+     "ts": 3,
+     "sqrtPriceX96": 726778919983542063622410,
+     "liquidity": 3245516066789061032
+    },
+    {
+     "id": "0x1ea703195bdcedaa08b6071549c31239664aec78e07fc3ac728dfbd9d9cc7b46",
+     "counter": "USDC",
+     "fee": 11000,
+     "ts": 110,
+     "sqrtPriceX96": 735037688041411188219056,
+     "liquidity": 8842414494081483
+    },
+    {
+     "id": "0x0d70f7f202af6ccc63f0c5fcaaeb7cde4dec9f4a6fbaa12a8bf2dde63c47f8a9",
+     "counter": "USDC",
+     "fee": 200,
+     "ts": 2,
+     "sqrtPriceX96": 726815258014166814090972,
+     "liquidity": 0
+    },
+    {
+     "id": "0x760919fdce9a48db3234e3d39da2641b533622a02f9dbc91680287f502e6f448",
+     "counter": "USDC",
+     "fee": 9500,
+     "ts": 95,
+     "sqrtPriceX96": 749473376191637107935851,
+     "liquidity": 0
+    }
+   ],
+   "symbol": "CRCL",
+   "decimals": 18,
+   "hooklessUsdOrNativePools": 4,
+   "nonV4UsdcPools": [
+    {
+     "factory": "0xf0db7b58379503491d857dB50AC9ece64c653918",
+     "tier": 3000,
+     "pool": "0x64d77c65a5cbd728d891140fd5c30e07d21ee65b"
+    },
+    {
+     "factory": "0xf0db7b58379503491d857dB50AC9ece64c653918",
+     "tier": 10000,
+     "pool": "0x2e8180fa3967caf9abf57bbaeab9ae9063bcd7ba"
+    }
+   ]
+  },
+  {
+   "token": "0x082e97908201e376957fe2fecf4a129b0c0ad3b4",
+   "poolsInScan": 4,
+   "hooked": 0,
+   "hookless": 4,
+   "counters": {
+    "USDC": 4
+   },
+   "v4": [
+    {
+     "id": "0xefa8318a2f6bd906a9a6db3597c29a42919f1e9178a0f1a05e5f87fc4df26d4a",
+     "counter": "USDC",
+     "fee": 9000,
+     "ts": 90,
+     "sqrtPriceX96": 1675021442980585227260,
+     "liquidity": 10459544464181
+    },
+    {
+     "id": "0xbefdaa1ec026d9697a0f15a3d41f5932e35655726c7e922b0139a63e95af8cbb",
+     "counter": "USDC",
+     "fee": 70000,
+     "ts": 700,
+     "sqrtPriceX96": 1982220235481903301550,
+     "liquidity": 0
+    },
+    {
+     "id": "0xec95e985ed31b5903b69ad8d8826a5298facb376a5b98adb22be956f36dbf9d7",
+     "counter": "USDC",
+     "fee": 880000,
+     "ts": 8800,
+     "sqrtPriceX96": 1980635172655001521708,
+     "liquidity": 0
+    },
+    {
+     "id": "0x44bed8c8997762ebc77700db9162fa65c8a1afec07581f11fb7384898cd817ce",
+     "counter": "USDC",
+     "fee": 301000,
+     "ts": 3010,
+     "sqrtPriceX96": 1921140677377957451444,
+     "liquidity": 0
+    }
+   ],
+   "symbol": "PEACH",
+   "decimals": 18,
+   "hooklessUsdOrNativePools": 4,
+   "nonV4UsdcPools": [
+    {
+     "factory": "0xf0db7b58379503491d857dB50AC9ece64c653918",
+     "tier": 10000,
+     "pool": "0x854cdc1267f9b95ec29ae58c8c9e181b8a8bbb3b"
+    }
+   ]
+  },
+  {
+   "token": "0xbc43ce8dec648ea298c4275559b81d6261c90b67",
+   "poolsInScan": 33,
+   "hooked": 5,
+   "hookless": 28,
+   "counters": {
+    "other": 24,
+    "USDC": 4,
+    "native": 5
+   },
+   "v4": [
+    {
+     "id": "0xc3409cbde5a249b504703e17561fc7706dd76b45024547dc535cc0612300db46",
+     "counter": "USDC",
+     "fee": 987000,
+     "ts": 9870,
+     "sqrtPriceX96": 2277565930166619062353630189389752416,
+     "liquidity": 333855157024705
+    },
+    {
+     "id": "0x4523d34a1e2e8db8ffdd76a1e09e1964ab1211b027607fce35ece45a5e549188",
+     "counter": "USDC",
+     "fee": 690000,
+     "ts": 6900,
+     "sqrtPriceX96": 1760539282022715915046054880682837592,
+     "liquidity": 5928219667999
+    },
+    {
+     "id": "0x293c24636ed8585ad45cce57a2085c46222d76988c2ab06eaac08fadf97886cc",
+     "counter": "USDC",
+     "fee": 8900,
+     "ts": 89,
+     "sqrtPriceX96": 1862167170464660417317359961202172117,
+     "liquidity": 0
+    },
+    {
+     "id": "0x0622ff2b8fc206283405aa98fc99c7b650d0545a4c8640b91ec67b4f9f5fd36d",
+     "counter": "USDC",
+     "fee": 8000,
+     "ts": 80,
+     "sqrtPriceX96": 1848949652627269141876940331301954401,
+     "liquidity": 0
+    }
+   ],
+   "symbol": "TOLLY",
+   "decimals": 18,
+   "hooklessUsdOrNativePools": 4,
+   "nonV4UsdcPools": [
+    {
+     "factory": "0xf0db7b58379503491d857dB50AC9ece64c653918",
+     "tier": 100,
+     "pool": "0x4ea4b799135f4281d9d5696da0ee97071c7fc4eb"
+    },
+    {
+     "factory": "0xf0db7b58379503491d857dB50AC9ece64c653918",
+     "tier": 500,
+     "pool": "0xcd47cdfd1106bd6e4cc5b5976c335c685a3588fc"
+    },
+    {
+     "factory": "0xf0db7b58379503491d857dB50AC9ece64c653918",
+     "tier": 3000,
+     "pool": "0x2344e6dc354a10a88578aeebceca63ca763042a1"
+    },
+    {
+     "factory": "0xf0db7b58379503491d857dB50AC9ece64c653918",
+     "tier": 10000,
+     "pool": "0x162df51c504e7b8321e07387932f333d9be16a72"
+    }
+   ]
+  }
+ ]
+}

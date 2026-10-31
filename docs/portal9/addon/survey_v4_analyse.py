@@ -20,6 +20,7 @@ AERO = ("0xb89Df768aF2CFE637ceB352c587Fe8edAf491d03", "getPool(address,address,i
 AERO_CL = ("0x7F83235643181E440433400a027618Cd50879751", "getPool(address,address,int24)",
            [1, 10, 50, 100, 150, 200, 250])
 POOLS_SLOT = 6
+MAX_POOLS_READ = 8  # per token: the newest hookless USDC / native pools (request budget)
 
 
 def w(x):
@@ -85,7 +86,8 @@ def main():
                         else raw.rstrip(b"\0").decode(errors="replace")
             except Exception as e:  # noqa: BLE001
                 row[key] = f"? {str(e)[:40]}"
-        for p in t["cands"]:
+        row["hooklessUsdOrNativePools"] = len(t["cands"])
+        for p in sorted(t["cands"], key=lambda x: -x["block"])[:MAX_POOLS_READ]:  # the newest ones
             base = int(rpc.keccak256(bytes.fromhex(p["id"][2:] + w(POOLS_SLOT))).hex(), 16)
             s0 = int(r.call("eth_call", [{"to": PM, "data": "0x1e2eaeaf" + w(base)}, bn]), 16)
             liq = int(r.call("eth_call", [{"to": PM, "data": "0x1e2eaeaf" + w(base + 3)}, bn]), 16) & ((1 << 128) - 1)

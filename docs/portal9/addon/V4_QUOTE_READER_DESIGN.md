@@ -214,7 +214,76 @@ every 30 s, about $4.2.
 
 ## 4. Survey: what trades on Uniswap v4 on Arc
 
-<!-- SURVEY -->
+**Method.** Every PoolManager `Initialize` log from the Run A12 index's cursor + 1 (24,004,121) to the fork block
+(28,876,000) was read serially through `rpc.py`:
+
+- the official host, 1 request a second, 2,000-block single-address `eth_getLogs`, backoff;
+- **2,437 requests, 0 refusals or errors**;
+- script `survey_v4_init_scan.py`.
+
+That was added to the committed hookless QUOTE/USDC index (`portal9-v4-pools.json`, to 24,004,120). Then for the 20
+tokens with the most hookless USDC / native pools, serial reads at 28,876,000 (`survey_v4_analyse.py`; output
+`D1-survey-top20.json`):
+
+- each pool's slot0 and in-range liquidity (newest 8 per token);
+- `symbol` and `decimals`;
+- every Uniswap v3, Aero Lite and Aero CL `getPool(token, USDC, tier)`.
+
+**Not covered:** pools initialised before 24,004,121 that aren't in the index (the index kept only known quotes), so
+Argus Portal 7/8 launches and other tokens from before 2026-10-19 are under-counted. A full rescan from genesis is
+about 14,400 requests (4 h+).
+
+**What v4 holds (pools initialised 24,004,121–28,876,000):**
+
+| Group | Pools | Counter | Notes |
+|---|---|---|---|
+| All | **32,140** (19,561 hookless, 12,579 hooked) | — | 29,884 distinct non-USD tokens; 11,754 of them appear **only** in hooked pools |
+| **Argus Portal 8 launches** (per-launch hook, dynamic fee, tick spacing 200, hook bits `0x20CC`) | **9,553** | USDC 9,532, other 19, native 2 | Attributed by shape. One sampled hook's `portal()` = Portal 8 `0xeed7…5D93` |
+| **Argus Portal 7 launches** (per-launch hook, fee 1%, spacing 200, bits `0x2044`) | **1,739** | USDC 1,737 | Attributed by shape. One sampled hook's `portal()` = Portal 7 `0xB021…97Da` |
+| Other hooked pools | 1,287 | USDC 827 | Shared hooks; the largest, `0xf0d6…2544`, serves 517 pools. Issuers not identified |
+| One hookless pool per token against **native** USDC, fee 0.25%, spacing 50 | **15,096 tokens, one pool each** (14,205 at 2500/50) | native | A launchpad pattern (not identified). No USDC-ERC-20 pool |
+| Other hookless pools | ~4,460 | USDC 4,002, other 460 | Includes the known quotes' new pools: EURC 45 USDC + 38 other; ARGUS 10 + 28; WETH 1 + 48; cirBTC 1 + 36 |
+
+**The top 20 by pool count** (live reads at 28,876,000):
+
+- **Mostly meme tokens with dust liquidity.** For 19 of the 20 (all but CRCL), the deepest of the newest 8 hookless
+  USDC pools holds at most ~$2.1k of in-range virtual USDC, often 0.
+- **Two stock-like symbols:**
+  - **`CRCL`** (`0x2ba0…043b`, 18 decimals) trades at **$84.15** in a fee-0.03%, tick-spacing-3 USDC v4 pool (L
+    3.25e18). Its narrow range makes the at-tick depth look like $29.8M, which says nothing about a 5% move. It
+    **also has two Uniswap v3 USDC pools** (fee 0.3% and 1%), so it is not v4-only.
+  - **`ASTOCK`** (`0x4c9b…0222`) at $0.0018: v4 USDC pools plus two v3 pools.
+  - **Neither issuer is verified.** No tokenized stock from a known issuer was identified at this block.
+- 7 of the 20 (AF, SAFEMOON, oBrain, LIFT, STHR, wBRL, TIKTOK) have **no** v3 / Aero / Aero-CL USDC pool: they trade
+  only on v4.
+
+**So, today:**
+
+- **Argus Portal 7/8 tokens** are the largest v4-only population. Their pools are hooked, against USDC, and carry
+  Portal 7/8 hooks, not Portal 9's (a Portal 9 TaxHook check would not cover them; §6.1's allowlist would have to name
+  those hook families too).
+- **The big native-counter launchpad population** trades only on v4.
+- **The stock-like tokens** that exist also have v3 pools.
+
+**What a USDC-counter requirement excludes, and what would bring it back:**
+
+- **Native-counter pools.** The registry refuses a counter that isn't an admitted USD quote (`:585`), and native
+  `address(0)` can't be admitted. That excludes the 15,096 native-counter tokens and the few native pools of known
+  quotes. **On Arc, though, the native currency *is* USDC** (one balance: the 18-decimal native value and the 6-decimal
+  ERC-20 at `0x3600…0000` are the same money; the rehearsal's own stand-in reads the native balance / 1e12). So no
+  second hop is needed. The recorder can register a native-counter pool and declare **USDC (`0x3600…`) as the feed's
+  counter**, and the reader rescales by 10^12 (18 to 6 decimals). The registry's check then passes on facts, not on a
+  price. D2 should do this; it is a decimals adjustment in the feed, not a new kind.
+- **Other-counter pools** (EURC/X, WETH/X, a token against another launch token). A **two-hop** reader needs:
+  - both legs recorded (the asset against the intermediate, and the intermediate against USDC), each with its own
+    window, samples, depth and band;
+  - a price that is the product of the two TWAPs;
+  - a manipulation cost that is that of the cheaper leg;
+  - about twice the read gas (~75k, still under half the cap);
+  - one recorder feed per leg, with the feed declaring USDC as its counter.
+
+  The registry's "1–3 pools, the primary a TWAP" rules apply to the composed feed as one pool. Not needed for anything
+  identified today. Deferred to after D2.
 
 ## 5. The three price models
 
