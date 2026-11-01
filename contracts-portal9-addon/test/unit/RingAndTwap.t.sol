@@ -44,7 +44,8 @@ contract RingModel is Test {
         Short,
         Stale,
         Few,
-        Floor
+        Floor,
+        WindowFloor
     }
 
     constructor() {
@@ -75,8 +76,24 @@ contract RingModel is Test {
     // ---------------------------------------------------------------- the handler's actions
     function move(int24 tickSeed, uint128 liqSeed) public {
         curTick = int24(bound(tickSeed, -887_272, 887_272));
-        curLiq = uint128(bound(liqSeed, 0, 1e7));
+        curLiq = _liq(liqSeed);
         _push();
+    }
+
+    /// @dev Mostly near the floors; often exactly 0; sometimes anywhere in uint128, for the cap and the scale.
+    function _liq(uint128 seed) internal pure returns (uint128) {
+        uint256 pick = seed % 8;
+        if (pick == 0) return 0;
+        if (pick == 1) return uint128(bound(seed, 1, type(uint128).max));
+        return uint128(bound(seed, 1, 1e7));
+    }
+
+    function warpMoveAndPoke(uint32 dtSeed, int24 tickSeed, uint128 liqSeed) public {
+        warp(dtSeed);
+        curTick = int24(bound(tickSeed, -887_272, 887_272));
+        curLiq = _liq(liqSeed);
+        _push();
+        poke();
     }
 
     function warp(uint32 dtSeed) public {
@@ -117,21 +134,38 @@ contract RingModel is Test {
         return ts.length;
     }
 
+    /// @dev One interval's term: the model's own arithmetic, no cumulative.
+    function _term(uint256 dt, uint128 l) internal pure returns (uint256 down, uint256 up) {
+        if (l == 0) return (dt << 192, dt << 192);
+        down = (dt << 128) / l;
+        up = down + ((dt << 128) % l == 0 ? 0 : 1);
+    }
+
     /// @dev What `consult(window)` must do, and the exact floored mean tick when it must succeed.
     function model(uint32 window) public view returns (Out out, int24 mean) {
-        if (window == 0) return (Out.ZeroWindow, 0);
-        if (uint256(minSamples) * 2 * spacing < window) return (Out.Thin, 0);
+        (out, mean,,) = modelFull(window);
+    }
+
+    /// @return out The outcome.
+    /// @return mean The mean tick.
+    /// @return hm The harmonic mean, from each interval's floored term.
+    /// @return hmLow The mean from each term rounded UP instead: at or below the exact harmonic mean.
+    function modelFull(uint32 window) public view returns (Out out, int24 mean, uint128 hm, uint128 hmLow) {
+        if (window == 0) return (Out.ZeroWindow, 0, 0, 0);
+        if (uint256(minSamples) * 2 * spacing < window) return (Out.Thin, 0, 0, 0);
         uint256 len = ts.length;
         uint256 nowTs = vm.getBlockTimestamp();
         uint256 target = nowTs - window;
         uint256 last = len - 1;
         if (ts[last] > target) {
             uint256 oldest = len > 256 ? len - 256 : 0;
-            if (ts[oldest] > target) return (Out.Short, 0);
+            if (ts[oldest] > target) return (Out.Short, 0, 0, 0);
         }
-        if (nowTs - ts[last] > maxAge) return (Out.Stale, 0);
+        if (nowTs - ts[last] > maxAge) return (Out.Stale, 0, 0, 0);
         // walk back from the newest sample: each holds its tick from its time to the next sample's
         int256 sum;
+        uint256 sumDown;
+        uint256 sumUp;
         uint256 end = nowTs;
         uint256 inside;
         uint256 i = len;
@@ -139,25 +173,36 @@ contract RingModel is Test {
             --i;
             uint256 start = ts[i] > target ? ts[i] : target;
             sum += int256(ticks[i]) * int256(end - start);
+            (uint256 down, uint256 up) = _term(end - start, liqs[i]);
+            sumDown += down;
+            sumUp += up;
             end = start;
             if (ts[i] > target) ++inside;
             else break;
         }
-        if (inside < minSamples) return (Out.Few, 0);
-        if (liqs[last] < floorLiq) return (Out.Floor, 0);
+        if (inside < minSamples) return (Out.Few, 0, 0, 0);
+        if (liqs[last] < floorLiq) return (Out.Floor, 0, 0, 0);
+        uint256 full = (uint256(window) << 128) / sumDown;
+        hm = full > type(uint128).max ? type(uint128).max : uint128(full);
+        uint256 low = (uint256(window) << 128) / sumUp;
+        hmLow = low > type(uint128).max ? type(uint128).max : uint128(low);
+        if (hm < floorLiq) return (Out.WindowFloor, 0, hm, hmLow);
         int256 w = int256(uint256(window));
         int256 q = sum / w;
         if (sum < 0 && sum % w != 0) --q;
         // forge-lint: disable-next-line(unsafe-typecast) -- a mean of int24 ticks
-        return (Out.Ok, int24(q));
+        return (Out.Ok, int24(q), hm, hmLow);
     }
 
     /// @dev Consult must agree with the model, in outcome and in value.
     function check(uint32 window) public view {
-        (Out want, int24 wantMean) = model(window);
-        try rec.consult(asset, window) returns (int24 m, uint128 l, uint128, uint128, bool) {
+        (Out want, int24 wantMean, uint128 wantHm, uint128 wantLow) = modelFull(window);
+        try rec.consult(asset, window) returns (int24 m, uint128 h, uint128 l, uint128, uint128, bool) {
             require(want == Out.Ok, "consult passed where the model refuses");
             require(m == wantMean, "the mean tick differs from the model's");
+            require(h == wantHm, "the harmonic mean differs from the model's");
+            require(h >= wantLow, "the harmonic mean is below the exact one's lower bound");
+            require(h >= floorLiq, "a mean under the floor was returned");
             require(l == liqs[liqs.length - 1], "the latest liquidity differs");
         } catch (bytes memory e) {
             bytes4 sel = bytes4(e);
@@ -168,8 +213,20 @@ contract RingModel is Test {
             else if (want == Out.Stale) wantSel = R.Stale.selector;
             else if (want == Out.Few) wantSel = R.TooFewSamples.selector;
             else if (want == Out.Floor) wantSel = R.LiquidityBelowFloor.selector;
+            else if (want == Out.WindowFloor) wantSel = R.WindowLiquidityBelowFloor.selector;
             else revert("consult refused where the model passes");
             require(sel == wantSel, "consult refused with another reason than the model's");
+            if (want == Out.WindowFloor) {
+                (uint128 gotHm, uint128 gotFloor) = abi.decode(_args(e), (uint128, uint128));
+                require(gotHm == wantHm && gotFloor == floorLiq, "the refusal's mean differs from the model's");
+            }
+        }
+    }
+
+    function _args(bytes memory e) internal pure returns (bytes memory a) {
+        a = new bytes(e.length - 4);
+        for (uint256 i; i < a.length; ++i) {
+            a[i] = e[i + 4];
         }
     }
 }
@@ -191,6 +248,8 @@ contract RingFuzzTest is Test {
                 m.poke();
             } else if (pick == 3 && i % 37 == 0) {
                 m.setParams(uint32(s >> 8), uint32(s >> 40), uint32(s >> 72), uint128(s >> 104));
+            } else if (pick < 10) {
+                m.warpMoveAndPoke(uint32(s >> 8), int24(uint24(s >> 40)), uint128(s >> 64));
             } else {
                 m.warpAndPoke(uint32(s >> 8), int24(uint24(s >> 40)));
             }
@@ -237,12 +296,13 @@ contract RingInvariantTest is Test {
             // forge-lint: disable-next-line(unsafe-typecast) -- a small tick
             m.warpAndPoke(uint32(30 + i % 7), int24(int256(i)) * 100 - 12_000);
         }
-        bytes4[] memory sel = new bytes4[](5);
+        bytes4[] memory sel = new bytes4[](6);
         sel[0] = RingModel.warpAndPoke.selector;
         sel[1] = RingModel.warp.selector;
         sel[2] = RingModel.move.selector;
         sel[3] = RingModel.poke.selector;
         sel[4] = RingModel.setParams.selector;
+        sel[5] = RingModel.warpMoveAndPoke.selector;
         targetSelector(FuzzSelector({addr: address(m), selectors: sel}));
         targetContract(address(m));
     }
@@ -276,6 +336,10 @@ contract RingInvariantTest is Test {
             assertEq(b.n, a.n + 1, "one sample each");
             int256 step = int256(m.ticks(n - k - 1)) * int256(uint256(b.ts - a.ts));
             assertEq(int256(b.tickCum) - int256(a.tickCum), step, "the cumulative grew at the held tick");
+            uint256 dt = b.ts - a.ts;
+            uint128 held = m.liqs(n - k - 1);
+            uint256 term = held == 0 ? dt << 192 : (dt << 128) / held;
+            assertEq(b.secPerLiqCum - a.secPerLiqCum, term, "the Q128 cumulative grew at the held liquidity");
         }
     }
 }

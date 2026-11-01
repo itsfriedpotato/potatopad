@@ -308,7 +308,7 @@ contract AddonForkTest is Test, AddonDeployBase {
         _assertExistingLaunchTrades(l, r, lvlBefore, atBefore);
         // the band back around the price: it prices again, with no other Safe step
         _sampleFor(660, false);
-        (int24 mean,,,,) = rec.consult(q, WINDOW);
+        (int24 mean,,,,,) = rec.consult(q, WINDOW);
         _bandAroundTick(q, mean, TIGHT_BPS);
         (,, bool ok) = reg.priceUsd(q);
         assertTrue(ok, "inside the band again");
@@ -328,7 +328,7 @@ contract AddonForkTest is Test, AddonDeployBase {
             _next(1);
         }
         _sampleFor(690, false);
-        (int24 mean,,,,) = rec.consult(q, WINDOW);
+        (int24 mean,,,,,) = rec.consult(q, WINDOW);
         uint256 raw = _priceFromTick(q, mean);
         emit log_named_decimal_uint("e the mean, unbanded", raw, 18);
         assertGt(raw, p0 * 13 / 10, "the mean left the band");
@@ -380,7 +380,7 @@ contract AddonForkTest is Test, AddonDeployBase {
         vm.expectRevert();
         reg.setPricePools(q, _specM3(q, WINDOW, 1), 0);
         _sampleFor(660, false);
-        (int24 mean,,,,) = rec.consult(q, WINDOW);
+        (int24 mean,,,,,) = rec.consult(q, WINDOW);
         _bandAroundTick(q, mean, TIGHT_BPS);
 
         // The switch.
@@ -447,7 +447,7 @@ contract AddonForkTest is Test, AddonDeployBase {
         assertTrue(rec.feed(NATIVE_POOL_TOKEN).nativeCounter);
         fed.push(NATIVE_POOL_TOKEN);
         _sampleFor(660, false);
-        (int24 mean,,,, bool nat) = rec.consult(NATIVE_POOL_TOKEN, WINDOW);
+        (int24 mean,,,,, bool nat) = rec.consult(NATIVE_POOL_TOKEN, WINDOW);
         assertTrue(nat);
         assertEq(mean, t0, "the price did not move");
         // USD per token: native per token at 18 / 18 decimals. By hand: 1 / 1.0001^tick. No 10^12 factor left over.
@@ -468,6 +468,62 @@ contract AddonForkTest is Test, AddonDeployBase {
         assertEq(price, expected, "the 10^12 rescale");
         emit log_named_decimal_uint("g the native-counter token's USD price", price, 18);
         _report("g native-USDC-counter hookless pool, M3", NATIVE_POOL_TOKEN);
+    }
+
+    // ================================================================ (i) run D2b: a liquidity spike on a real pool
+    /// @dev The real WETH/USDC hookless pool. The floor is set well above what the pool holds, so it reads as thin. Real
+    ///      liquidity is added just before one keeper sample and removed just after it, on the real PoolManager. D2's
+    ///      latest-sample floor passed this; the window's harmonic mean refuses it. Depth that stays is then accepted.
+    function test_D2b_i_liquiditySpike_realHooklessPool_refused() public onlyLive {
+        _routeWeth();
+        bytes32 id = PoolId.unwrap(wethKey.toId());
+        uint128 thin = PM.getLiquidity(PoolId.wrap(id));
+        assertGt(thin, 0, "the real pool holds liquidity at this block");
+        emit log_named_uint("i the real pool's in-range liquidity", thin);
+        (uint256 before,, bool ok) = reg.priceUsd(WETH);
+        assertTrue(ok, "priced before the floor is raised");
+        uint128 floorL = thin * 4;
+        uint128 spike = thin * 100;
+        vm.prank(safe);
+        rec.setFeedParams(WETH, SPACING, MAX_AGE, MIN_SAMPLES, floorL);
+        vm.expectRevert(abi.encodeWithSelector(R.LiquidityBelowFloor.selector, thin, floorL));
+        rec.consult(WETH, WINDOW);
+
+        // The attack: in, sample, out, within one block.
+        _next(2 * SPACING);
+        (, int24 t,,) = PM.getSlot0(PoolId.wrap(id));
+        _addLiquidity(wethKey, t, int256(uint256(spike)));
+        assertEq(PM.getLiquidity(PoolId.wrap(id)), thin + spike, "the spike reached the real pool");
+        _pokeAll();
+        _addLiquidity(wethKey, t, -int256(uint256(spike)));
+        assertEq(PM.getLiquidity(PoolId.wrap(id)), thin, "and left it");
+
+        R.Observation memory latest = rec.observation(WETH, rec.feed(WETH).index);
+        assertEq(latest.liq, thin + spike, "the keeper sampled the spike");
+        assertGe(latest.liq, floorL, "the latest sample passes: D2's check would have priced this");
+        (bool passed, bytes memory e) = address(rec).staticcall(abi.encodeCall(rec.consult, (WETH, WINDOW)));
+        assertFalse(passed, "consult refuses");
+        assertEq(bytes4(e), R.WindowLiquidityBelowFloor.selector, "for the window's mean");
+        (,, ok) = reg.priceUsd(WETH);
+        assertFalse(ok, "the registry leaves it out");
+
+        // The spike's sample held for one interval, and the keeper's next sample sees the thin pool.
+        _sampleFor(30, false);
+        vm.expectRevert(abi.encodeWithSelector(R.LiquidityBelowFloor.selector, thin, floorL));
+        rec.consult(WETH, WINDOW);
+
+        // Real depth, kept for a full window, prices again at the unmoved tick.
+        _addLiquidity(wethKey, t, int256(uint256(spike)));
+        _sampleFor(660, false);
+        (, uint128 h, uint128 l,,,) = rec.consult(WETH, WINDOW);
+        assertEq(l, thin + spike);
+        assertEq(h, thin + spike, "steady depth: the mean is that depth");
+        uint256 after_;
+        (after_,, ok) = reg.priceUsd(WETH);
+        assertTrue(ok, "priced again");
+        assertGt(after_, before / 2);
+        assertLt(after_, before * 2);
+        emit log_named_decimal_uint("i priced again once the depth stayed", after_, 18);
     }
 
     // ================================================================ (h) a Safe-named hook, and a return-delta one
@@ -503,7 +559,7 @@ contract AddonForkTest is Test, AddonDeployBase {
         // Test liquidity at the pool's own price: it records and prices through the registry.
         _addLiquidity(k, t0, 1e12);
         _sampleFor(660, false);
-        (int24 mean,,,,) = rec.consult(PLAIN_HOOK_TOKEN, WINDOW);
+        (int24 mean,,,,,) = rec.consult(PLAIN_HOOK_TOKEN, WINDOW);
         assertEq(mean, t0);
         uint256 p = _priceFromTickRaw(mean, false, 6, 6);
         // forge-lint: disable-next-line(unsafe-typecast) -- a price far below 2^127
@@ -574,7 +630,7 @@ contract AddonForkTest is Test, AddonDeployBase {
         rec.addFeed(wethKey, WETH, SPACING, MAX_AGE, MIN_SAMPLES, lf);
         fed.push(WETH);
         _sampleFor(660, true);
-        (int24 mean,,,,) = rec.consult(WETH, WINDOW);
+        (int24 mean,,,,,) = rec.consult(WETH, WINDOW);
         _bandAroundTick(WETH, mean, WIDE_BPS);
         vm.startPrank(safe);
         reg.admitQuote(WETH, QuoteKind.TOKEN, false, 0.0005e18, 0);
@@ -595,7 +651,7 @@ contract AddonForkTest is Test, AddonDeployBase {
         rec.addFeed(qKey, q, SPACING, MAX_AGE, MIN_SAMPLES, lf);
         fed.push(q);
         _sampleFor(660, false);
-        (int24 mean,,,,) = rec.consult(q, WINDOW);
+        (int24 mean,,,,,) = rec.consult(q, WINDOW);
         _bandAroundTick(q, mean, bandBps);
         vm.startPrank(safe);
         reg.admitQuote(q, QuoteKind.TOKEN, false, 1, 0);
@@ -913,7 +969,9 @@ contract AddonForkTest is Test, AddonDeployBase {
         int24 hi = (tick / ts + 10) * ts;
         vm.deal(address(router), 1e36);
         vm.deal(lp, 1e36);
-        deal(c1, lp, 1e36);
+        // The USDC stand-in reads the native balance dealt above.
+        if (c1 != USDC) deal(c1, lp, 1e36);
+        if (c0 != address(0) && c0 != USDC) deal(c0, lp, 1e36);
         vm.startPrank(lp);
         if (c0 != address(0)) IERC20(c0).approve(address(router), type(uint256).max);
         IERC20(c1).approve(address(router), type(uint256).max);

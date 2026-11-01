@@ -226,6 +226,30 @@ contract ReadGasTest is AddonUnitBase {
         _cool(z);
     }
 
+    /// @dev A storing poke: two fresh slots while the ring fills, two overwritten once it has wrapped.
+    function test_gas_storingPoke_freshAndWrapped() public {
+        int24 t = _tickOf(address(asset));
+        _setPool(poolId, t, 1e6);
+        vm.prank(SAFE);
+        rec.addFeed(key, address(asset), SPACING, MAX_AGE, MIN_SAMPLES, FLOOR);
+        emit log_named_uint("poke, fresh slots", _pokeGas(t));
+        for (uint256 i; i < 256; ++i) {
+            vm.warp(vm.getBlockTimestamp() + SPACING);
+            _poke(address(asset), poolId, t, 1e6);
+        }
+        emit log_named_uint("poke, overwriting (ring wrapped)", _pokeGas(t));
+    }
+
+    function _pokeGas(int24 t) internal returns (uint256 g) {
+        vm.warp(vm.getBlockTimestamp() + SPACING);
+        vm.cool(address(rec));
+        vm.cool(address(pm));
+        vm.prank(KEEPER);
+        g = gasleft();
+        assertTrue(rec.pokeChecked(address(asset), t, 0));
+        g -= gasleft();
+    }
+
     /// @dev The cap is real here: the read succeeds with the registry's 150,000 and the cap is at its default.
     function test_gas_capIsTheDefault() public view {
         assertEq(reg.priceReadGasCap(), CAP);

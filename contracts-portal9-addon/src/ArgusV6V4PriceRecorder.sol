@@ -43,12 +43,22 @@ interface IPortalQuoteRegistry {
 ///         money as USDC (one balance, 18 decimals against 6). `nativeCounter` tells the reader to apply the 10^12
 ///         rescale, and the reader reports USDC as the counter. Any other counter is refused here.
 ///
-///         THE SAMPLES. A 256-slot ring of (timestamp, tickCumulative, sampleCount, liquidity), at most one stored
+///         THE SAMPLES. A 256-slot ring of (timestamp, tickCumulative, sampleCount, liquidity,
+///         secondsPerLiquidityCumulative), two storage slots each, at most one stored
 ///         observation per `minSpacing` seconds. A poke inside `minSpacing` changes nothing, so no sample can re-weight
 ///         time already elapsed. The cumulative is a left Riemann sum: a sample's tick holds until the next stored
 ///         sample. A keeper gap is therefore held at the last tick, and `maxAge` (at the end of the window) and
 ///         `minSamples` (in the window) are what bound it: after an outage `minSamples` new samples must exist, though
 ///         the rest of the window still weighs the tick held through the gap.
+///
+///         THE LIQUIDITY FLOOR (run D2b). `consult` refuses when the latest sample is under the feed's floor AND when the
+///         window's time-weighted harmonic mean is, so liquidity added for one keeper sample and then removed does not
+///         pass: a thin pool stays refused unless nearly every sample in the window saw the liquidity. Exactly: with a
+///         pool at L_thin between spikes, the spiked samples must hold a share of the window's time of at least
+///         1 - L_thin / floor. The recorder sees sampled liquidity only: an attacker who adds liquidity before EVERY
+///         sample and removes it after still passes, paying for that each time.
+///         A sample's liquidity holds until the next stored sample, as its tick does: `secPerLiqCum` is the same left
+///         Riemann sum, as Uniswap v3's oracle keeps it.
 ///
 ///         OVERFLOW AND ROUNDING REVIEW (every cumulative):
 ///         - `tickCum` (int56): |tick| <= 887,272 < 2^20 and the elapsed time of a feed is below 2^32 s (uint32
@@ -68,6 +78,26 @@ interface IPortalQuoteRegistry {
 ///           and a read's checked subtraction reverts: they fail closed and never return a wrong value.
 ///         - `minSpacing` <= 3,600 and `maxAge` <= 36,000, so the additions below stay far from uint32's limit.
 ///
+///         OVERFLOW AND ROUNDING REVIEW (`secPerLiqCum`, seconds per liquidity, Q128 as Uniswap v3's):
+///         - An interval of dt seconds at liquidity L adds floor(dt * 2^128 / L). dt < 2^32, so dt * 2^128 < 2^160.
+///         - LIQUIDITY 0 adds dt * 2^192 instead (`ZERO_LIQUIDITY_SHIFT`), with no division. v3's max(L, 1) is not enough
+///           here: it counts the interval as liquidity 1, and a 30-s interval in a 600-s window would then still give a
+///           harmonic mean of 20, passing any floor up to 20. At 2^192 a single zero-liquidity second makes the delta
+///           >= 2^192, so the mean (`window * 2^128 / delta`, window < 2^32) floors to 0, which is below every floor
+///           (`minLiquidity` > 0). That is the harmonic mean's own answer for a zero term.
+///         - The cumulative cannot overflow: at most 2^192 per second for under 2^32 s is under 2^224, and it is uint256.
+///           Unlike v3's it never wraps, so differences need no modular reading. It restarts at 0 with a re-added feed.
+///         - The delta is never 0: L < 2^128 gives floor(dt * 2^128 / L) >= dt, so a window's delta >= `window` > 0.
+///         - The window's delta is exactly the sum of its intervals' floored terms, the first one cut at the window's
+///           start. So delta <= the exact value, and the computed mean >= the exact mean M before its own floor: a pool
+///           at or above the floor is NEVER refused by rounding, including steady liquidity at exactly the floor.
+///         - The other way: each of k <= `window` terms loses under one unit, so the computed mean exceeds M by a factor
+///           of at most 1 / (1 - M / 2^128). For M < 2^64 that excess is under 1 wei of liquidity, so the only mean
+///           wrongly passed is one within 1 wei under the floor; at M = 2^96 the excess is under 2^-32 of M. Rounding
+///           leans toward passing, by an amount negligible at any real depth.
+///         - Liquidity 2^128 - 1 for a whole window gives exactly 2^128, one past uint128: `consult` caps it at the
+///           maximum.
+///
 /// @dev Safe-owned (`ArgusV6SafeOwned`): immutable Safe, no transfer, no proxy, no upgrade. Calls out only to the
 ///      PoolManager's extsload / exttload views and, in `addFeed` and `removeFeed`, to the Portal and the registry.
 contract ArgusV6V4PriceRecorder is ArgusV6SafeOwned {
@@ -81,12 +111,15 @@ contract ArgusV6V4PriceRecorder is ArgusV6SafeOwned {
     uint32 public constant MAX_AGE_SPACINGS = 10;
     uint160 internal constant RETURN_DELTA_FLAGS =
         Hooks.BEFORE_SWAP_RETURNS_DELTA_FLAG | Hooks.AFTER_SWAP_RETURNS_DELTA_FLAG;
+    /// @dev See the secPerLiqCum review: a zero-liquidity second counts 2^64 times a liquidity-1 second.
+    uint256 internal constant ZERO_LIQUIDITY_SHIFT = 192;
 
     struct Observation {
         uint32 ts;
         int56 tickCum;
         uint32 n; // samples stored up to and including this one
-        uint128 liq; // the in-range liquidity sampled here
+        uint128 liq; // the in-range liquidity sampled here, held until the next sample
+        uint256 secPerLiqCum; // Q128 seconds per liquidity up to this sample (the review above)
     }
 
     struct Feed {
@@ -98,7 +131,7 @@ contract ArgusV6V4PriceRecorder is ArgusV6SafeOwned {
         uint16 card; // observations written (<= CARDINALITY)
         int24 lastTick; // the latest sample's tick, held until the next one
         bool nativeCounter; // the pool's other currency is native: USDC at 18 decimals
-        uint128 minLiquidity; // `consult` refuses when the latest sampled liquidity is lower
+        uint128 minLiquidity; // `consult` refuses when the latest sample or the window's harmonic mean is lower
         uint128 bandLo; // USD 1e18 per whole token; the reader refuses outside [lo, hi] and while hi == 0
         uint128 bandHi;
     }
@@ -135,6 +168,7 @@ contract ArgusV6V4PriceRecorder is ArgusV6SafeOwned {
     error TooFewSamples(uint32 samples, uint32 required);
     error Stale(uint32 age, uint32 maxAge);
     error LiquidityBelowFloor(uint128 liquidity, uint128 floor);
+    error WindowLiquidityBelowFloor(uint128 harmonicMeanLiquidity, uint128 floor);
     error WindowTooThin(uint32 window, uint32 minSamples, uint32 minSpacing);
 
     event KeeperSet(address indexed keeper, bool oldOn, bool on);
@@ -224,7 +258,7 @@ contract ArgusV6V4PriceRecorder is ArgusV6SafeOwned {
         f.card = 1;
         f.lastTick = tick;
         // A removed feed's ring is not cleared: `card` restarts at 1, and only logical indices below `card` are read.
-        _obs[asset][0] = Observation(uint32(block.timestamp), 0, 1, liq);
+        _obs[asset][0] = Observation(uint32(block.timestamp), 0, 1, liq, 0);
         emit FeedAdded(asset, poolId, hooks, nativeCounter, minSpacing, maxAge, minSamples, minLiquidity);
         emit Sampled(asset, tick, liq, 1);
     }
@@ -288,7 +322,13 @@ contract ArgusV6V4PriceRecorder is ArgusV6SafeOwned {
         // forge-lint: disable-next-line(unsafe-typecast) -- (index + 1) % 256 < 2^16
         uint16 next = uint16((index + 1) % CARDINALITY);
         uint32 n = last.n + 1;
-        _obs[asset][next] = Observation(nowTs, _cumulative(last, f.lastTick, nowTs), n, liq);
+        _obs[asset][next] = Observation(
+            nowTs,
+            _cumulative(last, f.lastTick, nowTs),
+            n,
+            liq,
+            last.secPerLiqCum + _secPerLiq(nowTs - last.ts, last.liq)
+        );
         f.index = next;
         if (f.card < CARDINALITY) ++f.card;
         f.lastTick = tick;
@@ -315,17 +355,26 @@ contract ArgusV6V4PriceRecorder is ArgusV6SafeOwned {
     /// @dev Refuses: an unknown feed; a zero window; a window that the feed's own `minSamples` leaves too thinly sampled
     ///      (design §6.5: `minSamples >= window / (2 x minSpacing)`); history shorter than the window; fewer than
     ///      `minSamples` samples stored inside the window; a latest sample older than `maxAge`; a latest sampled
-    ///      liquidity under the feed's `minLiquidity`. The band is the reader's check, so tooling can read a feed that
-    ///      has none yet.
+    ///      liquidity under the feed's `minLiquidity`; a harmonic-mean liquidity over the window under it. The band is the
+    ///      reader's check, so tooling can read a feed that has none yet. When this refuses, the latest liquidity is
+    ///      `observation(asset, feed(asset).index).liq`, and `WindowLiquidityBelowFloor` carries the mean.
     /// @return meanTick Rounded toward negative infinity (see the contract's review).
-    /// @return liquidity The latest sampled in-range liquidity.
+    /// @return harmonicMeanLiquidity The window's time-weighted harmonic mean (see the secPerLiqCum review).
+    /// @return latestLiquidity The latest sampled in-range liquidity.
     /// @return bandLo The Safe band's lower edge (0 = none set).
     /// @return bandHi The Safe band's upper edge (0 = none set).
     /// @return nativeCounter True: the pool's other currency is native, so the price needs the 10^12 rescale.
     function consult(address asset, uint32 window)
         external
         view
-        returns (int24 meanTick, uint128 liquidity, uint128 bandLo, uint128 bandHi, bool nativeCounter)
+        returns (
+            int24 meanTick,
+            uint128 harmonicMeanLiquidity,
+            uint128 latestLiquidity,
+            uint128 bandLo,
+            uint128 bandHi,
+            bool nativeCounter
+        )
     {
         Feed storage f = _feed(asset);
         if (window == 0) revert ZeroWindow();
@@ -341,16 +390,23 @@ contract ArgusV6V4PriceRecorder is ArgusV6SafeOwned {
         int56 cumNow = _cumulative(last, lastTick, nowTs);
         int56 cumTarget;
         uint32 nAtTarget;
+        // Seconds per liquidity over the window: the sum of its intervals' floored terms, newest first.
+        uint256 splDelta;
         if (last.ts <= target) {
             // The whole window lies after the latest sample: one tick held throughout, and no sample in it.
             cumTarget = _cumulative(last, lastTick, target);
-            nAtTarget = last.n;
+            nAtTarget = last.n; // so `samples` is 0 and TooFewSamples refuses below, before splDelta is used
         } else {
-            (Observation memory a, Observation memory b) = _bracket(o, index, f.card, target);
+            (Observation storage a, Observation storage b) = _bracket(o, index, f.card, target);
+            (uint32 aTs, int56 aCum, uint32 bTs) = (a.ts, a.tickCum, b.ts);
             // Exact: between two neighbouring observations the cumulative grew at one held tick (the review above).
-            int56 tickAB = (b.tickCum - a.tickCum) / int56(uint56(b.ts - a.ts));
-            cumTarget = a.tickCum + tickAB * int56(uint56(target - a.ts));
+            int56 tickAB = (b.tickCum - aCum) / int56(uint56(bTs - aTs));
+            cumTarget = aCum + tickAB * int56(uint56(target - aTs));
             nAtTarget = a.n;
+            // The window's first, cut interval is at a's liquidity. Summing terms, rather than interpolating a's
+            // cumulative, keeps every term floored (the review), and reads b's second slot in place of a's.
+            splDelta = _secPerLiq(nowTs - last.ts, last.liq) + (last.secPerLiqCum - b.secPerLiqCum)
+                + _secPerLiq(bTs - target, a.liq);
         }
         uint32 age = nowTs - last.ts;
         if (age > maxAge) revert Stale(age, maxAge);
@@ -358,13 +414,18 @@ contract ArgusV6V4PriceRecorder is ArgusV6SafeOwned {
         if (samples < minSamples) revert TooFewSamples(samples, minSamples);
         uint128 floor = f.minLiquidity;
         if (last.liq < floor) revert LiquidityBelowFloor(last.liq, floor);
+        // splDelta >= window > 0, and the quotient is at most 2^128 (the review above).
+        uint256 hm = (uint256(window) << 128) / splDelta;
+        // forge-lint: disable-next-line(unsafe-typecast) -- capped at uint128's maximum on this line
+        harmonicMeanLiquidity = hm > type(uint128).max ? type(uint128).max : uint128(hm);
+        if (harmonicMeanLiquidity < floor) revert WindowLiquidityBelowFloor(harmonicMeanLiquidity, floor);
 
         int56 delta = cumNow - cumTarget;
         int56 w = int56(uint56(window));
         // forge-lint: disable-next-line(unsafe-typecast) -- a mean of in-range ticks: |mean| <= 887,272 (the review above)
         meanTick = int24(delta / w);
         if (delta < 0 && delta % w != 0) --meanTick;
-        return (meanTick, last.liq, f.bandLo, f.bandHi, f.nativeCounter);
+        return (meanTick, harmonicMeanLiquidity, last.liq, f.bandLo, f.bandHi, f.nativeCounter);
     }
 
     // ================================================================ internals
@@ -406,12 +467,17 @@ contract ArgusV6V4PriceRecorder is ArgusV6SafeOwned {
         return last.tickCum + int56(lastTick) * int56(uint56(ts - last.ts));
     }
 
+    /// @dev Q128 seconds per liquidity for `dt` seconds at `liq`; liquidity 0 counts below every floor (the review).
+    function _secPerLiq(uint32 dt, uint128 liq) internal pure returns (uint256) {
+        return liq == 0 ? uint256(dt) << ZERO_LIQUIDITY_SHIFT : (uint256(dt) << 128) / liq;
+    }
+
     /// @dev Binary search over logical indices (0 = oldest): `a` is the newest observation at or before `target`, `b`
     ///      the one after it. The caller knows the latest observation is after `target`. Reverts if the oldest is too.
     function _bracket(Observation[CARDINALITY] storage o, uint256 index, uint256 card, uint32 target)
         internal
         view
-        returns (Observation memory a, Observation memory b)
+        returns (Observation storage a, Observation storage b)
     {
         uint256 oldestSlot = card < CARDINALITY ? 0 : (index + 1) % CARDINALITY;
         uint32 oldestTs = o[oldestSlot].ts;

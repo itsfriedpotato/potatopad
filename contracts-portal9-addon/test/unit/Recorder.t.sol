@@ -478,7 +478,7 @@ contract RecorderTest is AddonUnitBase {
         vm.prank(SAFE);
         rec.addFeed(key, address(asset), SPACING, MAX_AGE, MIN_SAMPLES, FLOOR);
         _feedFor(25, TICK_ONE_USD);
-        (int24 m,,,,) = rec.consult(address(asset), WINDOW);
+        (int24 m,,,,,) = rec.consult(address(asset), WINDOW);
         assertEq(m, TICK_ONE_USD);
     }
 
@@ -716,7 +716,7 @@ contract RecorderTest is AddonUnitBase {
         _addFeed(TICK_ONE_USD);
         _feedFor(40, TICK_ONE_USD);
         vm.warp(vm.getBlockTimestamp() + MAX_AGE);
-        (int24 m,,,,) = rec.consult(address(asset), WINDOW);
+        (int24 m,,,,,) = rec.consult(address(asset), WINDOW);
         assertEq(m, TICK_ONE_USD);
     }
 
@@ -729,7 +729,7 @@ contract RecorderTest is AddonUnitBase {
         rec.consult(address(asset), WINDOW);
         vm.warp(vm.getBlockTimestamp() + SPACING);
         _poke(address(asset), poolId, TICK_ONE_USD, FLOOR);
-        (, uint128 l,,,) = rec.consult(address(asset), WINDOW);
+        (,, uint128 l,,,) = rec.consult(address(asset), WINDOW);
         assertEq(l, FLOOR);
     }
 
@@ -738,8 +738,9 @@ contract RecorderTest is AddonUnitBase {
         _feedFor(25, TICK_ONE_USD);
         vm.prank(SAFE);
         rec.setBand(address(asset), 11, 22);
-        (int24 m, uint128 l, uint128 lo, uint128 hi, bool nat) = rec.consult(address(asset), WINDOW);
+        (int24 m, uint128 hm, uint128 l, uint128 lo, uint128 hi, bool nat) = rec.consult(address(asset), WINDOW);
         assertEq(m, TICK_ONE_USD);
+        assertEq(hm, 1e6);
         assertEq(l, 1e6);
         assertEq(lo, 11);
         assertEq(hi, 22);
@@ -786,7 +787,7 @@ contract RecorderTest is AddonUnitBase {
         // from now: 300 s at 200, before that at 100. Window 415: 300 x 200 + 115 x 100 = 71,500; / 415 = 172.28
         vm.prank(SAFE);
         rec.setFeedParams(address(asset), SPACING, MAX_AGE, 7, FLOOR);
-        (int24 m,,,,) = rec.consult(address(asset), 415);
+        (int24 m,,,,,) = rec.consult(address(asset), 415);
         assertEq(m, 172);
     }
 
@@ -794,10 +795,10 @@ contract RecorderTest is AddonUnitBase {
         // the pool moves after the last sample: consult is unchanged (it reads recorded samples only, design §6.2)
         _addFeed(TICK_ONE_USD);
         _feedFor(25, TICK_ONE_USD);
-        (int24 m0,,,,) = rec.consult(address(asset), WINDOW);
+        (int24 m0,,,,,) = rec.consult(address(asset), WINDOW);
         _setPool(poolId, 500_000, 1);
         pm.setUnlocked(true); // and it works inside an unlock: the bond path's read happens there
-        (int24 m1,,,,) = rec.consult(address(asset), WINDOW);
+        (int24 m1,,,,,) = rec.consult(address(asset), WINDOW);
         assertEq(m1, m0);
     }
 
@@ -813,7 +814,7 @@ contract RecorderTest is AddonUnitBase {
         // from now: 300 s at 200; before that 330 s at 100. Window 415: 300 x 200 + 115 x 100 = 71,500; / 415 = 172.28
         vm.prank(SAFE);
         rec.setFeedParams(address(asset), SPACING, MAX_AGE, 7, FLOOR);
-        (int24 m,,,,) = rec.consult(address(asset), 415);
+        (int24 m,,,,,) = rec.consult(address(asset), 415);
         assertEq(m, 172);
     }
 
@@ -828,14 +829,14 @@ contract RecorderTest is AddonUnitBase {
         _setPool(poolId, -100, 1e6);
         vm.prank(KEEPER);
         rec.pokeChecked(address(asset), -100, 0);
-        (int24 m,,,,) = rec.consult(address(asset), WINDOW);
+        (int24 m,,,,,) = rec.consult(address(asset), WINDOW);
         assertEq(m, -101);
     }
 
     function test_consult_negativeExactMeanNotRoundedFurther() public {
         _addFeed(-100);
         _feedFor(25, -100);
-        (int24 m,,,,) = rec.consult(address(asset), WINDOW);
+        (int24 m,,,,,) = rec.consult(address(asset), WINDOW);
         assertEq(m, -100);
     }
 
@@ -850,7 +851,7 @@ contract RecorderTest is AddonUnitBase {
         _setPool(poolId, 100, 1e6);
         vm.prank(KEEPER);
         rec.pokeChecked(address(asset), 100, 0);
-        (int24 m,,,,) = rec.consult(address(asset), WINDOW);
+        (int24 m,,,,,) = rec.consult(address(asset), WINDOW);
         assertEq(m, 100);
     }
 
@@ -862,7 +863,7 @@ contract RecorderTest is AddonUnitBase {
         vm.warp(type(uint32).max - 1);
         vm.prank(KEEPER);
         assertTrue(rec.pokeChecked(address(asset), 887_272, 0));
-        (int24 m,,,,) = rec.consult(address(asset), 1);
+        (int24 m,,,,,) = rec.consult(address(asset), 1);
         assertEq(m, 887_272);
     }
 
@@ -872,7 +873,7 @@ contract RecorderTest is AddonUnitBase {
         rec.setFeedParams(address(asset), 1, 10, 1, 1);
         vm.warp(type(uint32).max - 1);
         _poke(address(asset), poolId, -887_272, 1e6);
-        (int24 m,,,,) = rec.consult(address(asset), 1);
+        (int24 m,,,,,) = rec.consult(address(asset), 1);
         assertEq(m, -887_272);
     }
 }

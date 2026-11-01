@@ -26,8 +26,9 @@ import {ArgusV6V4PriceRecorder} from "./ArgusV6V4PriceRecorder.sol";
 ///         THE READ. A pure view over the recorder's storage. It NEVER reads the live pool (design §6.2): the bond path
 ///         runs inside a TaxHook's `afterSwap`, with the PoolManager unlocked, where a live price may be the swapper's.
 ///         It reverts, which the registry reads as "left out", when the recorder refuses (short history, too few
-///         samples, stale, liquidity under the feed's floor) or when: the window is under 600 s; no band is set; the
-///         latest liquidity is under the route's `minLiquidity`; the price is outside the band.
+///         samples, stale, the latest or the window's harmonic-mean liquidity under the feed's floor) or when: the window
+///         is under 600 s; no band is set; the latest or the harmonic-mean liquidity is under the route's `minLiquidity`;
+///         the price is outside the band.
 ///
 ///         NATIVE COUNTER. Native USDC has 18 decimals, so the read prices it with counter decimals 18 in place of the
 ///         registry's 6 for USDC: `base` in `usdPerWholeToken` is then 10^12 smaller, which is exactly the rescale.
@@ -63,7 +64,7 @@ contract ArgusV6V4RecordedTwapReader is IArgusV6PriceReader {
         ArgusV6V4PriceRecorder rec = ArgusV6V4PriceRecorder(factory);
         ArgusV6V4PriceRecorder.Feed memory f = rec.feed(s.pool);
         if (f.poolId == bytes32(0)) revert PoolNotConfirmed();
-        (,,, uint128 hi,) = rec.consult(s.pool, s.twapWindow);
+        (,,,, uint128 hi,) = rec.consult(s.pool, s.twapWindow);
         if (hi == 0) revert BandNotSet();
         PoolKey memory key = rec.keyOf(s.pool);
         token0 = f.nativeCounter ? rec.usdc() : Currency.unwrap(key.currency0);
@@ -75,9 +76,11 @@ contract ArgusV6V4RecordedTwapReader is IArgusV6PriceReader {
         ArgusV6V4PriceRecorder rec = ArgusV6V4PriceRecorder(r.pool);
         address asset = rec.assetOfPool(r.poolId);
         if (asset == address(0)) revert PoolNotConfirmed();
-        (int24 meanTick, uint128 liq, uint128 lo, uint128 hi, bool nativeCounter) = rec.consult(asset, r.twapWindow);
+        (int24 meanTick, uint128 harmonicLiq, uint128 latestLiq, uint128 lo, uint128 hi, bool nativeCounter) =
+            rec.consult(asset, r.twapWindow);
         if (hi == 0) revert BandNotSet();
-        if (liq < r.minLiquidity) revert LiquidityTooLow(liq, r.minLiquidity);
+        if (latestLiq < r.minLiquidity) revert LiquidityTooLow(latestLiq, r.minLiquidity);
+        if (harmonicLiq < r.minLiquidity) revert LiquidityTooLow(harmonicLiq, r.minLiquidity);
         price = ArgusV6PriceMath.usdPerWholeToken(
             TickMath.getSqrtPriceAtTick(meanTick),
             r.quoteIsToken0,

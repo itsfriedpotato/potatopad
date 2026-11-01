@@ -225,6 +225,43 @@ contract RecordedTwapReaderTest is AddonUnitBase {
         reader.read(_readArgs(WINDOW, 1e6));
     }
 
+    /// @dev The route's own floor holds against the window's mean, not only the latest sample: a spiked latest sample.
+    function test_read_routeFloor_appliesToTheHarmonicMean_boundary() public {
+        _ready();
+        vm.warp(vm.getBlockTimestamp() + SPACING);
+        _poke(address(asset), poolId, _tick(), 5e6);
+        // [1e6 for the whole window; the spike has held for 0 s]: mean 1e6, latest 5e6.
+        reader.read(_readArgs(WINDOW, 1e6));
+        vm.expectRevert(abi.encodeWithSelector(IArgusV6PriceReader.LiquidityTooLow.selector, 1e6, 1e6 + 1));
+        reader.read(_readArgs(WINDOW, 1e6 + 1));
+    }
+
+    /// @dev And against the latest sample when the mean is higher: a pool draining now.
+    function test_read_routeFloor_appliesToTheLatestSample_boundary() public {
+        _ready();
+        vm.warp(vm.getBlockTimestamp() + SPACING);
+        _poke(address(asset), poolId, _tick(), 5e5);
+        reader.read(_readArgs(WINDOW, 5e5));
+        vm.expectRevert(abi.encodeWithSelector(IArgusV6PriceReader.LiquidityTooLow.selector, 5e5, 5e5 + 1));
+        reader.read(_readArgs(WINDOW, 5e5 + 1));
+    }
+
+    function test_read_and_confirm_refuseWhenTheWindowIsThinButTheLatestSampleIsNot() public {
+        _ready();
+        for (uint256 i; i < 20; ++i) {
+            vm.warp(vm.getBlockTimestamp() + SPACING);
+            _poke(address(asset), poolId, _tick(), 500);
+        }
+        vm.warp(vm.getBlockTimestamp() + SPACING);
+        _poke(address(asset), poolId, _tick(), 1e9); // the spike, under the keeper's nose
+        assertGe(rec.observation(address(asset), rec.feed(address(asset)).index).liq, FLOOR);
+        vm.expectRevert(abi.encodeWithSelector(R.WindowLiquidityBelowFloor.selector, 500, FLOOR));
+        reader.read(_readArgs(WINDOW, 1));
+        PricePoolSpec memory s = _spec(address(rec), address(asset), WINDOW, 1)[0];
+        vm.expectRevert(abi.encodeWithSelector(R.WindowLiquidityBelowFloor.selector, 500, FLOOR));
+        reader.confirm(address(rec), s);
+    }
+
     function test_read_band_inclusiveEdges() public {
         _ready();
         uint256 p = reader.read(_readArgs(WINDOW, 1));
