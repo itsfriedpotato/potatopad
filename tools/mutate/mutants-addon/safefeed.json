@@ -1,0 +1,163 @@
+{
+ "contract": "ArgusV6SafePriceFeed: roles, expiry span, maximum change",
+ "file": "src/ArgusV6SafePriceFeed.sol",
+ "tests": [
+  "test/unit/SafePriceFeed.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "F1",
+   "file": "src/ArgusV6SafePriceFeed.sol",
+   "desc": "maximum change raised",
+   "find": "uint256 public constant MAX_CHANGE_BPS = 5_000;",
+   "replace": "uint256 public constant MAX_CHANGE_BPS = 5_001;"
+  },
+  {
+   "id": "F2",
+   "file": "src/ArgusV6SafePriceFeed.sol",
+   "desc": "constructor: zero USDC accepted",
+   "find": "        if (usdc_ == address(0)) revert ZeroAddress();\n",
+   "replace": ""
+  },
+  {
+   "id": "F3",
+   "file": "src/ArgusV6SafePriceFeed.sol",
+   "desc": "constructor: zero span accepted",
+   "find": "        if (maxExpirySpan_ == 0) revert ZeroExpirySpan();\n",
+   "replace": ""
+  },
+  {
+   "id": "F4",
+   "file": "src/ArgusV6SafePriceFeed.sol",
+   "desc": "setPrice open to anyone",
+   "find": "function setPrice(address asset, uint256 priceUsd1e18, uint64 expiry, bool overrideMaxChange) external onlySafe {",
+   "replace": "function setPrice(address asset, uint256 priceUsd1e18, uint64 expiry, bool overrideMaxChange) external {"
+  },
+  {
+   "id": "F5",
+   "file": "src/ArgusV6SafePriceFeed.sol",
+   "desc": "setPrice: asset 0 passes",
+   "find": "if (asset == address(0) || asset == usdc) revert BadAsset(asset);",
+   "replace": "if (asset == usdc) revert BadAsset(asset);"
+  },
+  {
+   "id": "F6",
+   "file": "src/ArgusV6SafePriceFeed.sol",
+   "desc": "setPrice: USDC passes",
+   "find": "if (asset == address(0) || asset == usdc) revert BadAsset(asset);",
+   "replace": "if (asset == address(0)) revert BadAsset(asset);"
+  },
+  {
+   "id": "F7",
+   "file": "src/ArgusV6SafePriceFeed.sol",
+   "desc": "setPrice: price 0 passes",
+   "find": "if (priceUsd1e18 == 0 || priceUsd1e18 > type(uint192).max) revert BadPrice(priceUsd1e18);",
+   "replace": "if (priceUsd1e18 > type(uint192).max) revert BadPrice(priceUsd1e18);"
+  },
+  {
+   "id": "F8",
+   "file": "src/ArgusV6SafePriceFeed.sol",
+   "desc": "setPrice: a price above 192 bits truncates",
+   "find": "if (priceUsd1e18 == 0 || priceUsd1e18 > type(uint192).max) revert BadPrice(priceUsd1e18);",
+   "replace": "if (priceUsd1e18 == 0) revert BadPrice(priceUsd1e18);"
+  },
+  {
+   "id": "F9",
+   "file": "src/ArgusV6SafePriceFeed.sol",
+   "desc": "setPrice: the 192-bit edge refused",
+   "find": "priceUsd1e18 > type(uint192).max) revert",
+   "replace": "priceUsd1e18 >= type(uint192).max) revert"
+  },
+  {
+   "id": "F10",
+   "file": "src/ArgusV6SafePriceFeed.sol",
+   "desc": "setPrice: past expiry passes",
+   "find": "if (expiry <= block.timestamp || expiry > latest) revert BadExpiry(expiry, latest);",
+   "replace": "if (expiry > latest) revert BadExpiry(expiry, latest);"
+  },
+  {
+   "id": "F11",
+   "file": "src/ArgusV6SafePriceFeed.sol",
+   "desc": "setPrice: expiry at now passes",
+   "find": "expiry <= block.timestamp ||",
+   "replace": "expiry < block.timestamp ||"
+  },
+  {
+   "id": "F12",
+   "file": "src/ArgusV6SafePriceFeed.sol",
+   "desc": "setPrice: the span not enforced",
+   "find": "if (expiry <= block.timestamp || expiry > latest) revert BadExpiry(expiry, latest);",
+   "replace": "if (expiry <= block.timestamp) revert BadExpiry(expiry, latest);"
+  },
+  {
+   "id": "F13",
+   "file": "src/ArgusV6SafePriceFeed.sol",
+   "desc": "setPrice: the span edge refused",
+   "find": "|| expiry > latest) revert",
+   "replace": "|| expiry >= latest) revert"
+  },
+  {
+   "id": "F14",
+   "file": "src/ArgusV6SafePriceFeed.sol",
+   "desc": "setPrice: override flag ignored",
+   "find": "if (!overrideMaxChange && old.price != 0) {",
+   "replace": "if (old.price != 0) {"
+  },
+  {
+   "id": "F15",
+   "file": "src/ArgusV6SafePriceFeed.sol",
+   "desc": "setPrice: the maximum change never applies",
+   "find": "if (!overrideMaxChange && old.price != 0) {",
+   "replace": "if (false) {"
+  },
+  {
+   "id": "F16",
+   "file": "src/ArgusV6SafePriceFeed.sol",
+   "desc": "setPrice: downward change unbounded",
+   "find": "uint256 diff = priceUsd1e18 > old.price ? priceUsd1e18 - old.price : old.price - priceUsd1e18;",
+   "replace": "uint256 diff = priceUsd1e18 > old.price ? priceUsd1e18 - old.price : 0;"
+  },
+  {
+   "id": "F17",
+   "file": "src/ArgusV6SafePriceFeed.sol",
+   "desc": "setPrice: upward change unbounded",
+   "find": "uint256 diff = priceUsd1e18 > old.price ? priceUsd1e18 - old.price : old.price - priceUsd1e18;",
+   "replace": "uint256 diff = priceUsd1e18 > old.price ? 0 : old.price - priceUsd1e18;"
+  },
+  {
+   "id": "F18",
+   "file": "src/ArgusV6SafePriceFeed.sol",
+   "desc": "setPrice: boundary exclusive",
+   "find": "if (diff * 10_000 > uint256(old.price) * MAX_CHANGE_BPS)",
+   "replace": "if (diff * 10_000 >= uint256(old.price) * MAX_CHANGE_BPS)"
+  },
+  {
+   "id": "F19",
+   "file": "src/ArgusV6SafePriceFeed.sol",
+   "desc": "setPrice: event hides the override",
+   "find": "emit PriceSet(asset, old.price, old.expiry, priceUsd1e18, expiry, overrideMaxChange);",
+   "replace": "emit PriceSet(asset, old.price, old.expiry, priceUsd1e18, expiry, false);"
+  },
+  {
+   "id": "F20",
+   "file": "src/ArgusV6SafePriceFeed.sol",
+   "desc": "setPrice writes the wrong expiry",
+   "find": "priceOf[asset] = Price(uint192(priceUsd1e18), expiry);",
+   "replace": "priceOf[asset] = Price(uint192(priceUsd1e18), uint64(latest));"
+  },
+  {
+   "id": "F21",
+   "file": "src/ArgusV6SafePriceFeed.sol",
+   "desc": "clearPrice open to anyone",
+   "find": "function clearPrice(address asset) external onlySafe {",
+   "replace": "function clearPrice(address asset) external {"
+  },
+  {
+   "id": "F22",
+   "file": "src/ArgusV6SafePriceFeed.sol",
+   "desc": "clearPrice clears nothing",
+   "find": "        delete priceOf[asset];\n",
+   "replace": ""
+  }
+ ]
+}

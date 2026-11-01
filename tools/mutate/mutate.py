@@ -32,6 +32,11 @@ Usage (from contracts-portal9/, or via `make mutate [TARGET=feerouter] [JOBS=2]`
   python3 ../tools/mutate/mutate.py --target feerouter --only R1,R7
   python3 ../tools/mutate/mutate.py --target portal --only P21f,P21g --no-fork   # no ARC_RPC_URL needed
   python3 ../tools/mutate/mutate.py --check        # validate every list against the sources (no forge run)
+  python3 ../tools/mutate/mutate.py --project addon --all --jobs 3   # the v4 quote add-on (run D2)
+
+--project addon points the runner at contracts-portal9-addon and the lists under tools/mutate/mutants-addon/. Without it
+nothing changes: --all and --check see the line's lists only. An add-on scratch clone links ../contracts-portal9, whose
+sources it reads through the add-on's remappings; a mutant only ever edits the add-on's clone.
 
 Invariant suites run at --invariant-runs / --invariant-depth (default 32 / 100) through FOUNDRY_INVARIANT_RUNS and
 FOUNDRY_INVARIANT_DEPTH, for speed; this is a tooling override for mutation runs only and is printed in every log and
@@ -68,8 +73,9 @@ def load_lists(names):
     return out
 
 
-def check(spec, root=PROJ):
+def check(spec, root=None):
     """Every mutant's `find` occurs exactly once in its file, `replace` differs, ids are unique."""
+    root = root or PROJ
     errs, seen = [], set()
     for m in spec["mutants"]:
         if m["id"] in seen:
@@ -87,15 +93,27 @@ def check(spec, root=PROJ):
     return errs
 
 
+def use_project(name):
+    """--project addon: the add-on's project and its own lists (the line's defaults otherwise)."""
+    global PROJ, LISTS
+    if name == "addon":
+        PROJ = os.path.join(REPO, "contracts-portal9-addon")
+        LISTS = os.path.join(HERE, "mutants-addon")
+
+
 def make_workdir(base, n):
-    """A scratch clone of contracts-portal9: sources copied, out/ and cache/ cloned (APFS), lib/ and docs/ linked."""
+    """A scratch clone of the project: sources copied, out/ and cache/ cloned (APFS), lib/ and docs/ linked. The add-on
+    has no lib/ of its own: its clone links ../contracts-portal9 instead (read-only sources, the lib/ submodules)."""
     w = os.path.join(base, f"w{n}")
-    proj = os.path.join(w, "contracts-portal9")
+    proj = os.path.join(w, os.path.basename(PROJ))
     os.makedirs(proj)
     for d in ("src", "test", "script"):
         shutil.copytree(os.path.join(PROJ, d), os.path.join(proj, d))
     shutil.copy2(os.path.join(PROJ, "foundry.toml"), proj)
-    os.symlink(os.path.join(PROJ, "lib"), os.path.join(proj, "lib"))
+    if os.path.isdir(os.path.join(PROJ, "lib")):
+        os.symlink(os.path.join(PROJ, "lib"), os.path.join(proj, "lib"))
+    else:
+        os.symlink(os.path.join(REPO, "contracts-portal9"), os.path.join(w, "contracts-portal9"))
     os.symlink(os.path.join(REPO, "docs"), os.path.join(w, "docs"))
     for d in ("out", "cache"):
         src = os.path.join(PROJ, d)
@@ -342,6 +360,8 @@ def main():
     g.add_argument("--target", help="comma-separated list keys (file names under mutants/, without .json)")
     g.add_argument("--check", action="store_true", help="validate every list; run nothing")
     ap.add_argument("--only", help="comma-separated mutant ids (with a single --target)")
+    ap.add_argument("--project", choices=["line", "addon"], default="line",
+                    help="the project and lists to run (default: the line, as always)")
     ap.add_argument("--jobs", type=int, default=1, help="targets run in parallel, one scratch clone each")
     ap.add_argument("--timeout", type=int, default=1800)
     ap.add_argument("--invariant-runs", type=int, default=32)
@@ -352,6 +372,7 @@ def main():
                     help="AF-123: run each list against its non-fork suites only, without ARC_RPC_URL (skipped suites "
                          "are reported; a mutant only they could kill is UNDECIDED)")
     args = ap.parse_args()
+    use_project(args.project)
 
     specs = load_lists(None if args.all or args.check else args.target.split(","))
     errs = [e for s in specs for e in check(s)]

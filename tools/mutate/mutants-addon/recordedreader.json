@@ -1,0 +1,228 @@
+{
+ "contract": "ArgusV6V4RecordedTwapReader: spec shape, refusals, band, native rescale",
+ "file": "src/ArgusV6V4RecordedTwapReader.sol",
+ "tests": [
+  "test/unit/RecordedTwapReader.t.sol",
+  "test/unit/Recorder.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "T1",
+   "file": "src/ArgusV6V4RecordedTwapReader.sol",
+   "desc": "venueKind is another kind",
+   "find": "bytes32 public constant KIND = \"V4_RECORDED_TWAP\";",
+   "replace": "bytes32 public constant KIND = \"V4_RECORDED_TWAQ\";"
+  },
+  {
+   "id": "T2",
+   "file": "src/ArgusV6V4RecordedTwapReader.sol",
+   "desc": "declares itself current-price-only",
+   "find": "function currentPriceOnly() external pure returns (bool) {\n        return false;",
+   "replace": "function currentPriceOnly() external pure returns (bool) {\n        return true;"
+  },
+  {
+   "id": "T3",
+   "file": "src/ArgusV6V4RecordedTwapReader.sol",
+   "desc": "the 600-s floor lowered",
+   "find": "uint32 public constant MIN_WINDOW = 600;",
+   "replace": "uint32 public constant MIN_WINDOW = 599;"
+  },
+  {
+   "id": "T4",
+   "file": "src/ArgusV6V4RecordedTwapReader.sol",
+   "desc": "confirm: asset 0 passes",
+   "find": "s.pool == address(0) || s.twapWindow < MIN_WINDOW",
+   "replace": "s.twapWindow < MIN_WINDOW"
+  },
+  {
+   "id": "T5",
+   "file": "src/ArgusV6V4RecordedTwapReader.sol",
+   "desc": "confirm: window floor removed",
+   "find": "s.pool == address(0) || s.twapWindow < MIN_WINDOW || Currency",
+   "replace": "s.pool == address(0) || Currency"
+  },
+  {
+   "id": "T6",
+   "file": "src/ArgusV6V4RecordedTwapReader.sol",
+   "desc": "confirm: currency0 in the key passes",
+   "find": "|| Currency.unwrap(s.v4Key.currency0) != address(0)\n",
+   "replace": "\n"
+  },
+  {
+   "id": "T7",
+   "file": "src/ArgusV6V4RecordedTwapReader.sol",
+   "desc": "confirm: currency1 in the key passes",
+   "find": "|| Currency.unwrap(s.v4Key.currency1) != address(0) || s.v4Key.fee != 0",
+   "replace": "|| s.v4Key.fee != 0"
+  },
+  {
+   "id": "T8",
+   "file": "src/ArgusV6V4RecordedTwapReader.sol",
+   "desc": "confirm: fee in the key passes",
+   "find": "|| s.v4Key.fee != 0 ||",
+   "replace": "||"
+  },
+  {
+   "id": "T9",
+   "file": "src/ArgusV6V4RecordedTwapReader.sol",
+   "desc": "confirm: spacing in the key passes",
+   "find": "s.v4Key.tickSpacing != 0\n                ||",
+   "replace": "false\n                ||"
+  },
+  {
+   "id": "T10",
+   "file": "src/ArgusV6V4RecordedTwapReader.sol",
+   "desc": "confirm: hook in the key passes",
+   "find": "|| address(s.v4Key.hooks) != address(0)\n",
+   "replace": "\n"
+  },
+  {
+   "id": "T11",
+   "file": "src/ArgusV6V4RecordedTwapReader.sol",
+   "desc": "confirm: unknown feed passes",
+   "find": "        if (f.poolId == bytes32(0)) revert PoolNotConfirmed();\n",
+   "replace": ""
+  },
+  {
+   "id": "T12",
+   "file": "src/ArgusV6V4RecordedTwapReader.sol",
+   "desc": "confirm: consult skipped: history not required",
+   "find": "(,,, uint128 hi,) = rec.consult(s.pool, s.twapWindow);",
+   "replace": "uint128 hi = f.bandHi;"
+  },
+  {
+   "id": "T13",
+   "file": "src/ArgusV6V4RecordedTwapReader.sol",
+   "desc": "confirm: no band passes (M2)",
+   "find": "        if (hi == 0) revert BandNotSet();\n        PoolKey memory key",
+   "replace": "        PoolKey memory key"
+  },
+  {
+   "id": "T14",
+   "file": "src/ArgusV6V4RecordedTwapReader.sol",
+   "desc": "confirm: native reported as itself",
+   "find": "token0 = f.nativeCounter ? rec.usdc() : Currency.unwrap(key.currency0);",
+   "replace": "token0 = Currency.unwrap(key.currency0);"
+  },
+  {
+   "id": "T15",
+   "file": "src/ArgusV6V4RecordedTwapReader.sol",
+   "desc": "confirm: returns the PoolManager-less pool 0",
+   "find": "return (factory, f.poolId, token0, Currency.unwrap(key.currency1));",
+   "replace": "return (address(0), f.poolId, token0, Currency.unwrap(key.currency1));"
+  },
+  {
+   "id": "T16",
+   "file": "src/ArgusV6V4RecordedTwapReader.sol",
+   "desc": "confirm: returns no pool id",
+   "find": "return (factory, f.poolId, token0, Currency.unwrap(key.currency1));",
+   "replace": "return (factory, bytes32(0), token0, Currency.unwrap(key.currency1));"
+  },
+  {
+   "id": "T17",
+   "file": "src/ArgusV6V4RecordedTwapReader.sol",
+   "desc": "read: window floor removed",
+   "find": "        if (r.twapWindow < MIN_WINDOW) revert BadWindow();\n",
+   "replace": ""
+  },
+  {
+   "id": "T18",
+   "file": "src/ArgusV6V4RecordedTwapReader.sol",
+   "desc": "read: unknown pool passes to consult(0)",
+   "find": "        if (asset == address(0)) revert PoolNotConfirmed();\n",
+   "replace": "",
+   "equivalent": "the recorder refuses address 0 itself (UnknownFeed): the read still reverts, which is all the registry sees; the test asserts the error, so it may kill this"
+  },
+  {
+   "id": "T19",
+   "file": "src/ArgusV6V4RecordedTwapReader.sol",
+   "desc": "read: no band passes (M2)",
+   "find": "        if (hi == 0) revert BandNotSet();\n        if (liq < r.minLiquidity)",
+   "replace": "        if (liq < r.minLiquidity)"
+  },
+  {
+   "id": "T20",
+   "file": "src/ArgusV6V4RecordedTwapReader.sol",
+   "desc": "read: route floor removed",
+   "find": "        if (liq < r.minLiquidity) revert LiquidityTooLow(liq, r.minLiquidity);\n",
+   "replace": ""
+  },
+  {
+   "id": "T21",
+   "file": "src/ArgusV6V4RecordedTwapReader.sol",
+   "desc": "read: route floor exclusive",
+   "find": "if (liq < r.minLiquidity) revert",
+   "replace": "if (liq <= r.minLiquidity) revert"
+  },
+  {
+   "id": "T22",
+   "file": "src/ArgusV6V4RecordedTwapReader.sol",
+   "desc": "read: no native rescale",
+   "find": "nativeCounter ? NATIVE_DECIMALS : r.usdDecimals",
+   "replace": "r.usdDecimals"
+  },
+  {
+   "id": "T23",
+   "file": "src/ArgusV6V4RecordedTwapReader.sol",
+   "desc": "read: rescale applied to all",
+   "find": "nativeCounter ? NATIVE_DECIMALS : r.usdDecimals",
+   "replace": "NATIVE_DECIMALS"
+  },
+  {
+   "id": "T24",
+   "file": "src/ArgusV6V4RecordedTwapReader.sol",
+   "desc": "read: orientation ignored",
+   "find": "            r.quoteIsToken0,\n",
+   "replace": "            false,\n"
+  },
+  {
+   "id": "T25",
+   "file": "src/ArgusV6V4RecordedTwapReader.sol",
+   "desc": "read: quote decimals ignored",
+   "find": "            r.quoteDecimals,\n",
+   "replace": "            18,\n"
+  },
+  {
+   "id": "T26",
+   "file": "src/ArgusV6V4RecordedTwapReader.sol",
+   "desc": "read: zero price passes",
+   "find": "        if (price == 0) revert NoPrice();\n",
+   "replace": ""
+  },
+  {
+   "id": "T27",
+   "file": "src/ArgusV6V4RecordedTwapReader.sol",
+   "desc": "read: band not enforced",
+   "find": "        if (price < lo || price > hi) revert OutsideBand(price, lo, hi);\n",
+   "replace": ""
+  },
+  {
+   "id": "T28",
+   "file": "src/ArgusV6V4RecordedTwapReader.sol",
+   "desc": "read: lower edge not enforced",
+   "find": "if (price < lo || price > hi) revert",
+   "replace": "if (price > hi) revert"
+  },
+  {
+   "id": "T29",
+   "file": "src/ArgusV6V4RecordedTwapReader.sol",
+   "desc": "read: upper edge not enforced",
+   "find": "if (price < lo || price > hi) revert",
+   "replace": "if (price < lo) revert"
+  },
+  {
+   "id": "T30",
+   "file": "src/ArgusV6V4RecordedTwapReader.sol",
+   "desc": "read: lower edge exclusive",
+   "find": "if (price < lo || price > hi) revert",
+   "replace": "if (price <= lo || price > hi) revert"
+  },
+  {
+   "id": "T31",
+   "file": "src/ArgusV6V4RecordedTwapReader.sol",
+   "desc": "read: upper edge exclusive",
+   "find": "if (price < lo || price > hi) revert",
+   "replace": "if (price < lo || price >= hi) revert"
+  }
+ ]
+}

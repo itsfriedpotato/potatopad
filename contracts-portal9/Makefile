@@ -1,5 +1,6 @@
 # Portal 9 CI gates (P0 Step 5). Every target is read-only on chain; nothing broadcasts.
-#   make ci      -> session-log + build (no warnings) + sizes + test (no fork suites) + reqs-strict + audit-index + pytests.
+#   make ci      -> session-log + build (no warnings) + sizes + test (no fork suites) + reqs-strict + audit-index + pytests,
+#                   then the v4 quote add-on's non-fork gates (addon-build + addon-lint + addon-test; run D2).
 #                   Deterministic, no network (v2.20 R15b Q5).
 #   make ci-fork -> build (no warnings) + the fork suites only (test/*/fork/*); refuses to run without ARC_RPC_URL.
 #                   One test thread by default (FORK_THREADS=<n> overrides it).
@@ -8,9 +9,9 @@
 SHELL := /bin/bash
 MAX_RUNTIME_BYTES ?= 24000   # PRD R-POR-12 / §9.2: every contract < 24,000 bytes (stricter than EIP-170's 24,576)
 
-.PHONY: session-log ci ci-fork fork-env build sizes test test-fork fullline-invariants reqs reqs-strict audit-index pytests stdjson stdjson-bundle fmt-check clean mutate mutate-check
+.PHONY: addon-build addon-lint addon-test addon-test-fork addon-predict addon-mutate session-log ci ci-fork fork-env build sizes test test-fork fullline-invariants reqs reqs-strict audit-index pytests stdjson stdjson-bundle fmt-check clean mutate mutate-check
 
-ci: session-log build sizes test reqs-strict audit-index pytests
+ci: session-log build sizes test reqs-strict audit-index pytests addon-build addon-lint addon-test
 
 # M, 2026-10-06 (i): the root SESSION_LOG.md is frozen at its content in 975360975f3c (blob below). Every edit to it
 # made PR #144 conflict, and GitHub then runs no CI there. Sessions log in docs/portal9/SESSION_LOG.md. Round-1 review
@@ -165,6 +166,41 @@ mutate-check:
 
 fmt-check:
 	forge fmt --check
+
+# The v4 quote add-on (run D2): its own Foundry project, ../contracts-portal9-addon, same compiler settings as the line.
+# It reads the line's types and interfaces and changes nothing here: every line target above is as it was, and the
+# add-on's non-fork gates follow them in `make ci`. Nothing here broadcasts.
+#   addon-build      forge build with no warnings, and every add-on contract under MAX_RUNTIME_BYTES
+#   addon-lint       forge fmt --check, and every add-on mutant's text still matches its source
+#   addon-test       the unit, fuzz and invariant suites (no fork suites)
+#   addon-test-fork  test/fork/*: needs ADDON_FORK_RPC, a loopback anvil with the line deployed (docs/portal9/addon/ADDON_CONTRACTS.md)
+#   addon-predict    the four predicted addresses, written to ../docs/portal9/addon/addon-predicted-addresses.anvil.json
+#   addon-mutate     the add-on's mutation lists (tools/mutate/mutants-addon); not part of `make ci`
+ADDON := ../contracts-portal9-addon
+addon-build:
+	cd $(ADDON) && forge build --sizes --json -D warnings > out/.sizes.json
+	cd $(ADDON) && python3 ../tools/check-sizes out/.sizes.json $(MAX_RUNTIME_BYTES)
+
+addon-lint:
+	cd $(ADDON) && forge fmt --check
+	python3 ../tools/mutate/mutate.py --project addon --check
+
+addon-test:
+	cd $(ADDON) && forge test --no-match-path 'test/fork/*' $(TEST_ARGS)
+
+addon-test-fork:
+	@if [ -z "$$ADDON_FORK_RPC" ]; then \
+		echo "make addon-test-fork: ADDON_FORK_RPC is not set: it names a loopback anvil with the line deployed by" >&2; \
+		echo "tools/portal9-rehearsal (docs/portal9/addon/ADDON_CONTRACTS.md). Without it the suite skips every test." >&2; \
+		exit 1; \
+	fi
+	cd $(ADDON) && forge test --match-path 'test/fork/*' --threads 1 $(TEST_ARGS)
+
+addon-predict:
+	python3 ../tools/portal9-addon-deploy predict
+
+addon-mutate:
+	python3 ../tools/mutate/mutate.py --project addon --all --jobs $(JOBS) --summary ../docs/portal9/addon/mutation/SUMMARY.md
 
 clean:
 	forge clean

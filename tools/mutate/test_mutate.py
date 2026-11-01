@@ -34,6 +34,31 @@ class FakeForge:
         return (1, KILL_OUT, 0.0) if any(k in text for k in self.kills) else (0, "", 0.0)
 
 
+class AddonProject(unittest.TestCase):
+    """Run D2: --project addon points the runner elsewhere; without it the line's defaults stand."""
+
+    def tearDown(self):
+        mutate.use_project("line")
+        mutate.PROJ = os.path.join(mutate.REPO, "contracts-portal9")
+        mutate.LISTS = os.path.join(mutate.HERE, "mutants")
+
+    def test_D2_default_is_the_line(self):
+        self.assertTrue(mutate.PROJ.endswith("contracts-portal9"))
+        self.assertTrue(mutate.LISTS.endswith("mutants"))
+
+    def test_D2_addon_points_at_the_addon_project_and_lists(self):
+        mutate.use_project("addon")
+        self.assertTrue(mutate.PROJ.endswith("contracts-portal9-addon"))
+        self.assertTrue(mutate.LISTS.endswith("mutants-addon"))
+        with tempfile.TemporaryDirectory() as t:
+            proj = mutate.make_workdir(t, 0)
+            self.assertEqual(os.path.basename(proj), "contracts-portal9-addon")
+            sib = os.path.join(os.path.dirname(proj), "contracts-portal9")
+            self.assertTrue(os.path.islink(sib), "the frozen line is linked, never copied into the mutated tree")
+            self.assertTrue(os.path.isfile(os.path.join(proj, "foundry.toml")))
+            self.assertFalse(os.path.islink(os.path.join(proj, "src")))
+
+
 class NoForkMode(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
