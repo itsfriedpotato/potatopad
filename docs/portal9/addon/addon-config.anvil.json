@@ -1,0 +1,9 @@
+{
+  "_comment": "Run D2: the add-on's constructor inputs for the anvil rehearsal (the Safe and the Portal are portal9-predicted-addresses.anvil.json's; the script refuses a mismatch). maxExpirySpan: 7 days (ADDON_CONTRACTS.md). Not a mainnet config.",
+  "chainId": 5042,
+  "safe": "0xA9BF19e95cD5a03ab4E7D8aa0b7f4F7e357395c5",
+  "portal": "0xedB5e89801B764cC39ae75DF1F356d67Dc6A3574",
+  "poolManager": "0x8366a39CC670B4001A1121B8F6A443A643e40951",
+  "usdc": "0x3600000000000000000000000000000000000000",
+  "maxExpirySpan": 604800
+}

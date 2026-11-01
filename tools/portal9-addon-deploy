@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+"""The Portal 9 add-on's deploy tool (run D2). Two paths, neither of which can broadcast.
+
+  tools/portal9-addon-deploy predict
+      Offline: the four CREATE2 addresses (salts keccak256("argus.portal9.addon.v1:<Name>")), checked against the line's
+      18, written to docs/portal9/addon/addon-predicted-addresses.anvil.json (ADDON_PREDICTED overrides the path).
+
+  tools/portal9-addon-deploy --simulate --rpc-url http://127.0.0.1:<port>
+      `forge script` against a loopback node only, without --broadcast: deploys inside the simulation, reads every value
+      back. Run it on a node forked with the line deployed (tools/portal9-rehearsal). A non-loopback URL is refused.
+
+Inputs: docs/portal9/addon/addon-config.anvil.json (ADDON_CONFIG overrides), and the line's predicted file
+(ADDON_LINE_PREDICTED overrides). There is no broadcast path: the script holds no vm.broadcast, and refuses that context.
+"""
+import argparse, os, re, subprocess, sys
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+PROJ = os.path.join(ROOT, "contracts-portal9-addon")
+LOOPBACK = re.compile(r"^http://127\.0\.0\.1:[0-9]+/?$")
+
+
+def forge_script(target, *extra):
+    return subprocess.call(["forge", "script", f"script/DeployAddon.s.sol:{target}", *extra], cwd=PROJ)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("command", nargs="?", choices=["predict"])
+    ap.add_argument("--simulate", action="store_true")
+    ap.add_argument("--rpc-url")
+    a = ap.parse_args()
+    if a.command == "predict" and not a.simulate:
+        sys.exit(forge_script("PredictAddon"))
+    if a.simulate and a.command is None:
+        if not a.rpc_url or not LOOPBACK.match(a.rpc_url):
+            sys.exit("portal9-addon-deploy: --simulate needs --rpc-url http://127.0.0.1:<port> (loopback only)")
+        sys.exit(forge_script("DeployAddon", "--rpc-url", a.rpc_url))
+    ap.error("use `predict` or `--simulate --rpc-url http://127.0.0.1:<port>`; there is no broadcast path")
+
+
+if __name__ == "__main__":
+    main()
