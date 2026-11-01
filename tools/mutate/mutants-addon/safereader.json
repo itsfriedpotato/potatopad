@@ -73,7 +73,8 @@
    "file": "src/ArgusV6SafePriceReader.sol",
    "desc": "confirm: no price passes",
    "find": "if (p == 0 || block.timestamp > expiry) revert PoolNotConfirmed();",
-   "replace": "if (block.timestamp > expiry) revert PoolNotConfirmed();"
+   "replace": "if (block.timestamp > expiry) revert PoolNotConfirmed();",
+   "equivalent": "an unset price always has expiry 0 (the feed refuses price 0, and clearPrice deletes both), so `block.timestamp > expiry` already refuses it; p == 0 with a future expiry cannot be written"
   },
   {
    "id": "S11",

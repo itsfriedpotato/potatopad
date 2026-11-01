@@ -228,6 +228,17 @@ contract RecorderTest is AddonUnitBase {
         rec.addFeed(k, address(asset), SPACING, MAX_AGE, MIN_SAMPLES, FLOOR);
     }
 
+    function test_addFeed_assetsOwnLaunchHook_butTheKeyNamesAnother_refused() public {
+        // The asset has a launch hook; the key carries a different one. Having a launch is not enough.
+        address own = address(uint160(0xA003 << 14) | 0x28EC);
+        address other = address(uint160(0xA004 << 14) | 0x28EC);
+        portal.setHook(address(asset), own);
+        (PoolKey memory k,) = _hookedKey(other);
+        vm.prank(SAFE);
+        vm.expectRevert(abi.encodeWithSelector(R.HookNotAllowed.selector, other));
+        rec.addFeed(k, address(asset), SPACING, MAX_AGE, MIN_SAMPLES, FLOOR);
+    }
+
     // ---------------------------------------------------------------- addFeed: counter, key, params
     function test_addFeed_assetNotInKey() public {
         MockToken b = new MockToken("B", 18);
@@ -285,6 +296,7 @@ contract RecorderTest is AddonUnitBase {
         // [minSpacing, maxAge, minSamples, minLiquidity]
         uint32 big = rec.MAX_MIN_SPACING();
         _badParams(0, 10, 1, 1); // zero spacing
+        _badParams(0, 0, 1, 1); // zero spacing, with the only maxAge its cap would allow
         _badParams(big + 1, big + 1, 1, 1); // spacing above the maximum
         _badParams(30, 29, 1, 1); // maxAge below spacing
         _badParams(30, 301, 1, 1); // maxAge above 10 x spacing
@@ -732,6 +744,50 @@ contract RecorderTest is AddonUnitBase {
         assertEq(lo, 11);
         assertEq(hi, 22);
         assertFalse(nat);
+    }
+
+    function test_consult_windowStartExactlyAtTheLatestSample_noSampleInside() public {
+        _addFeed(TICK_ONE_USD);
+        _feedFor(25, TICK_ONE_USD);
+        vm.prank(SAFE);
+        rec.setFeedParams(address(asset), SPACING, MAX_AGE, 3, FLOOR);
+        vm.warp(vm.getBlockTimestamp() + 150);
+        vm.expectRevert(abi.encodeWithSelector(R.TooFewSamples.selector, 0, 3));
+        rec.consult(address(asset), 150);
+    }
+
+    function test_consult_wholeWindowAfterTheLatestSample_noSampleInside() public {
+        _addFeed(TICK_ONE_USD);
+        _feedFor(25, TICK_ONE_USD);
+        vm.warp(vm.getBlockTimestamp() + 100);
+        vm.expectRevert(abi.encodeWithSelector(R.TooFewSamples.selector, 0, MIN_SAMPLES));
+        rec.consult(address(asset), 50);
+    }
+
+    function test_consult_windowStartExactlyOnASample_thatSampleIsNotInside() public {
+        _addFeed(TICK_ONE_USD);
+        _feedFor(25, TICK_ONE_USD);
+        vm.prank(SAFE);
+        rec.setFeedParams(address(asset), SPACING, MAX_AGE, 21, FLOOR);
+        // the target falls exactly on a stored sample: 20 samples are strictly after it
+        vm.expectRevert(abi.encodeWithSelector(R.TooFewSamples.selector, 20, 21));
+        rec.consult(address(asset), 600);
+    }
+
+    function test_consult_afterTheRingWraps_interpolatesByHand() public {
+        // 300 samples at tick 100 (the ring has wrapped), then 10 at 200. The latest interval starts folding 100 first.
+        _addFeed(100);
+        _feedFor(300, 100);
+        _setPool(poolId, 200, 1e6);
+        vm.warp(vm.getBlockTimestamp() + SPACING);
+        vm.prank(KEEPER);
+        rec.pokeChecked(address(asset), 200, 0);
+        _feedFor(10, 200);
+        // from now: 300 s at 200, before that at 100. Window 415: 300 x 200 + 115 x 100 = 71,500; / 415 = 172.28
+        vm.prank(SAFE);
+        rec.setFeedParams(address(asset), SPACING, MAX_AGE, 7, FLOOR);
+        (int24 m,,,,) = rec.consult(address(asset), 415);
+        assertEq(m, 172);
     }
 
     function test_consult_noLivePoolRead() public {

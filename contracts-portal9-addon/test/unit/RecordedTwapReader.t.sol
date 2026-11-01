@@ -305,6 +305,21 @@ contract RecordedTwapReaderTest is AddonUnitBase {
         assertEq(reader.read(_readArgs(WINDOW, 1)), _priceAt(_tick(), t0, 18, 6));
     }
 
+    function test_read_usesTheRoutesOrientationAndDecimals() public {
+        // Tick 1,000: both orientations stay inside a 128-bit band, and they differ.
+        _addFeed(1_000);
+        _feedFor(25, 1_000);
+        vm.prank(SAFE);
+        rec.setBand(address(asset), 1, type(uint128).max);
+        PriceRead memory r = _readArgs(WINDOW, 1);
+        (r.quoteIsToken0, r.quoteDecimals) = (true, 18);
+        assertEq(reader.read(r), _priceAt(1_000, true, 18, 6));
+        (r.quoteIsToken0, r.quoteDecimals) = (false, 18);
+        assertEq(reader.read(r), _priceAt(1_000, false, 18, 6));
+        (r.quoteIsToken0, r.quoteDecimals) = (false, 12);
+        assertEq(reader.read(r), _priceAt(1_000, false, 12, 6));
+    }
+
     function test_read_usdc_oneDollarAtTheKnownTick() public {
         _ready();
         assertApproxEqRel(reader.read(_readArgs(WINDOW, 1)), 1e18, 0.001e18);
