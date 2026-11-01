@@ -471,15 +471,22 @@ attacker's pushes. **For a no-arbitrage pool it buys almost nothing,** because t
 
 ## 7. Integration list for D2
 
-1. **Contracts (new, separately audited; not `src`):**
-   - `ArgusV6V4PriceRecorder`: from the prototype, plus the hook allowlist (§6.1; Portal 9 TaxHooks, and Portal 7/8
-     hook families if their tokens are wanted, §4), native-counter feeds that declare USDC and rescale by 10^12 (§4),
+**Status (run D2, 2026-11-01):** item 1 is built, in `contracts-portal9-addon/`; see `ADDON_CONTRACTS.md`. M chose to build
+both M3 and M1. Items 2-7 remain for later runs.
+
+**A correction to this document, found in D2:** §6.1 and §4 suggest the allowlist could name Portal 7/8 hook families. It
+can't: their permission bits (`0x2044`, `0x20CC`) carry a return-delta flag, which §6.1's own rule refuses. See
+`ADDON_CONTRACTS.md` §1. Portal 7/8 tokens have only M1 unless M and the auditor change that rule.
+
+1. **Contracts (new, separately audited; not `src`):** built in D2.
+   - `ArgusV6V4PriceRecorder`: from the prototype, plus the hook allowlist (§6.1; Portal 9 TaxHooks, and Safe-named hooks
+     without a return-delta flag), native-counter feeds that declare USDC and rescale by 10^12 (§4),
      the Safe band (M3), keeper roles, events, and an overflow review of the cumulatives;
    - `ArgusV6V4RecordedTwapReader`;
-   - optionally the M1 feed and reader, for stocks while their v4 pools are thin.
+   - `ArgusV6SafePriceFeed` and `ArgusV6SafePriceReader` (M1).
 
-   Deployed by a separate script, with addresses outside the 18 predicted ones. A D2 fork suite like this run's,
-   plus unit and invariant tests.
+   Deployed by a separate script (`tools/portal9-addon-deploy`, no broadcast path yet), with addresses outside the 18
+   predicted ones. A fork suite, plus unit, fuzz and invariant tests, and mutation lists.
 2. **Keeper:**
    - **feeding:** a new duty pokes every feed with `pokeChecked` every `minSpacing`, reading the tick off-chain first;
    - **staleness alerts:** page when a feed's last sample is older than `maxAge / 2`, or a read reverts

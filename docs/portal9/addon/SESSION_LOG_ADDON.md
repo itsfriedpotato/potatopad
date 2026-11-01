@@ -93,3 +93,76 @@ tokens later, opt-in, with tight bands and the auditor's view on AF-350.
 - No tag made or moved; not pushed.
 - `forge build -D warnings` is clean.
 - `make -C contracts-portal9 ci` **passes** (session-log; build -D warnings; sizes; 72 suites, 698 tests, 0 failed (the 5 add-on fork tests are under `test/*/fork/*`, not run); check-reqs strict PASS; audit index 906 / 0 misses; pytests 433 + 70 + 6 + 18 + 12).
+
+## 2026-11-01 — run D2: the add-on's production contracts (M3 and M1), deploy script and tests
+
+**Branch and starting point.** `portal9/v4-quote-addon` (worktree `~/argus/p9-v4-addon`). `git fetch`, then HEAD and
+`origin/portal9/v4-quote-addon` both `ea529f77`. Read: the design doc, the prototypes, this log.
+
+**M's decision (2026-11-01).** Build both M3 (`V4_RECORDED_TWAP`) and M1 (`SAFE_SET_PRICE`). M2 is not built.
+**Deliverable:** `contracts-portal9-addon/`, `tools/portal9-addon-deploy`, `ADDON_CONTRACTS.md`.
+
+**Built**
+
+- `ArgusV6V4PriceRecorder`, `ArgusV6V4RecordedTwapReader`, `ArgusV6SafePriceFeed`, `ArgusV6SafePriceReader`: same compiler
+  settings as the line.
+- The deploy script: CREATE2, predict, simulate, no broadcast path.
+- `tools/mutate --project addon`; without the flag the runner still sees only the line's 41 lists and 467 mutants.
+- Makefile: `addon-build`, `addon-lint`, `addon-test`, `addon-test-fork`, `addon-predict`, `addon-mutate`. The first three
+  follow the line's targets in `make ci`.
+
+**Found, for M (`ADDON_CONTRACTS.md` §1)**
+
+- **The Safe-named hook rule refuses every Portal 7 and Portal 8 hook.** Bits `0x2044` and `0x20CC` both carry a return-delta
+  flag. Real hooks, read from `Initialize` logs and confirmed by `portal()`, are refused in fork case (h). Those tokens have
+  only M1 unless M and the auditor change the rule. Design §7 now says so.
+- **M1's `confirm` returns the asset in the pool id, not 0:** `PriceRead` has no quote address.
+- **`setBand(asset, 1, type(uint128).max)` is accepted,** which is M2 by another name. Proposed: a ceiling in
+  `verify_batch.py` in the tooling run.
+- **D1's settings (12 s, minSamples 10, window 600 s) now refuse** with `WindowTooThin`, because the contract enforces design
+  §6.5's own rule. The proposed defaults are 30 s, 150 s, 10, 600 s.
+
+**Fork**
+
+- Plain anvil 1.7.1 forked from Arc at **28,876,000**, the official host on anvil's argv only, 25 CU/s, port 8590.
+- The line deployed by `tools/portal9-rehearsal` (node … check, `RUN_LABEL=D2`; `D2-rehearsal-log.txt`): stage A 17 tx,
+  38,232,544 gas; bundle 2 2,766,875 gas; signers 238,241 gas; `nonce()` 3; **CheckPortal9 230 / 0**.
+- **Local-only departures** (restored with `git checkout` after; the Safe-state file moved out of the tree): the anvil
+  config's `measuredAtBlock` set to the fork block; the short holders topped up.
+- **A mistake in this run:** the first top-ups passed `anvil_dealERC20`'s arguments in the wrong order, so the rehearsal stopped
+  at `fundsafe` (ARGUS balance 0). I corrected the top-ups and resumed from `fundsafe` on the same anvil.
+- **Reads on the official host, beyond anvil's own forking:** four `eth_getLogs` of 2,000 blocks on the PoolManager, about
+  1.2 s apart, and about 44 `eth_call`s through anvil, 0.5 s apart per pool. **Those calls were not individually spaced ≥ 1 s;**
+  only anvil's 25 CU/s limited them. Anvil's log shows no 429 or refusal.
+
+**Tests**
+
+- **Non-fork: 130 / 130,** in 8 suites, also under `FOUNDRY_PROFILE=ci` (5,000 fuzz runs; 512 x 500 invariants).
+- **Fork: 14 / 14** (`D2-fork-output.txt`), cases (a) to (h) at the predicted addresses.
+- The ring and TWAP are checked against a reference model that integrates each window directly: 3 fuzz tests, 3 invariants.
+- **Via-IR caches `block.timestamp` across `vm.warp` in a test.** A failing assertion showed it, so every add-on test uses
+  `vm.getBlockTimestamp()` and `vm.getBlockNumber()`.
+- **Band in practice:** with a $5,000 buy into Q's pool before the launch, (d)'s in-swap level refresh did not happen; with $200
+  it did. That fits a ±30% band refusing, but I did not isolate the cause.
+
+**Gas.** Largest read 44,375 of 150,000 (30%; full ring, cold). Worst bond path 252,508 of the hook's 396,000 (three recorded
+constituents on full rings). Table in `ADDON_CONTRACTS.md` §4.
+
+**Mutants.** 191: 189 killed, 0 survived, 2 not killed and recorded (S10 equivalent; D4 a guard only a corrupted file reaches).
+The first run's survivors R18 and R80 were test gaps, now closed; six fuzz-only kills got deterministic tests. Unit suites
+only. `mutation/SUMMARY.md`.
+
+**Predicted addresses (anvil config).** Recorder `0x8881…9565`, recorded reader `0x61A6…0905`, feed `0xEB3C…222f`, M1 reader
+`0x27A5…49D0`. No collision with the line's 18. Same from a clean build and from another checkout path. An earlier committed
+copy was stale (a cached build hid a remapping change); the freshness test caught it.
+
+**Not built.** Tooling, keeper, site, runbook (later runs, by M's brief). The fork still uses the rehearsal's USDC stand-in, and
+cases (g) and (h) add test liquidity, because those real pools hold none in range at this block.
+
+**Rules kept**
+
+- `git diff --name-only fc966d42 HEAD -- contracts-portal9/{foundry.toml,src,script,lib,remappings.txt} tools/portal9-deploy tools/portal9-broadcast tools/deploy-config tools/portal9-eventscan`
+  prints nothing.
+- The root `SESSION_LOG.md` is untouched, and so is `docs/portal9/SESSION_LOG.md`.
+- No mainnet broadcast. `ARC_RPC_URL` exported from `rpc.OFFICIAL_ENDPOINTS` and never typed, except anvil's fork URL on argv.
+- No tag made or moved; not pushed.
