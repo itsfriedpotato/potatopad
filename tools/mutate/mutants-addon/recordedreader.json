@@ -87,7 +87,7 @@
    "id": "T12",
    "file": "src/ArgusV6V4RecordedTwapReader.sol",
    "desc": "confirm: consult skipped: history not required",
-   "find": "(,,, uint128 hi,) = rec.consult(s.pool, s.twapWindow);",
+   "find": "(,,,, uint128 hi,) = rec.consult(s.pool, s.twapWindow);",
    "replace": "uint128 hi = f.bandHi;"
   },
   {
@@ -137,22 +137,22 @@
    "id": "T19",
    "file": "src/ArgusV6V4RecordedTwapReader.sol",
    "desc": "read: no band passes (M2)",
-   "find": "        if (hi == 0) revert BandNotSet();\n        if (liq < r.minLiquidity)",
-   "replace": "        if (liq < r.minLiquidity)"
+   "find": "        if (hi == 0) revert BandNotSet();\n        if (latestLiq < r.minLiquidity)",
+   "replace": "        if (latestLiq < r.minLiquidity)"
   },
   {
    "id": "T20",
    "file": "src/ArgusV6V4RecordedTwapReader.sol",
-   "desc": "read: route floor removed",
-   "find": "        if (liq < r.minLiquidity) revert LiquidityTooLow(liq, r.minLiquidity);\n",
+   "desc": "read: route floor removed for the latest sample",
+   "find": "        if (latestLiq < r.minLiquidity) revert LiquidityTooLow(latestLiq, r.minLiquidity);\n",
    "replace": ""
   },
   {
    "id": "T21",
    "file": "src/ArgusV6V4RecordedTwapReader.sol",
-   "desc": "read: route floor exclusive",
-   "find": "if (liq < r.minLiquidity) revert",
-   "replace": "if (liq <= r.minLiquidity) revert"
+   "desc": "read: route floor exclusive for the latest sample",
+   "find": "if (latestLiq < r.minLiquidity) revert",
+   "replace": "if (latestLiq <= r.minLiquidity) revert"
   },
   {
    "id": "T22",
@@ -223,6 +223,27 @@
    "desc": "read: upper edge exclusive",
    "find": "if (price < lo || price > hi) revert",
    "replace": "if (price < lo || price >= hi) revert"
+  },
+  {
+   "id": "T32",
+   "file": "src/ArgusV6V4RecordedTwapReader.sol",
+   "desc": "read: route floor removed for the window's mean",
+   "find": "        if (harmonicLiq < r.minLiquidity) revert LiquidityTooLow(harmonicLiq, r.minLiquidity);\n",
+   "replace": ""
+  },
+  {
+   "id": "T33",
+   "file": "src/ArgusV6V4RecordedTwapReader.sol",
+   "desc": "read: route floor exclusive for the window's mean",
+   "find": "if (harmonicLiq < r.minLiquidity) revert",
+   "replace": "if (harmonicLiq <= r.minLiquidity) revert"
+  },
+  {
+   "id": "T34",
+   "file": "src/ArgusV6V4RecordedTwapReader.sol",
+   "desc": "read: the mean's refusal reports the latest",
+   "find": "revert LiquidityTooLow(harmonicLiq, r.minLiquidity);",
+   "replace": "revert LiquidityTooLow(latestLiq, r.minLiquidity);"
   }
  ]
 }

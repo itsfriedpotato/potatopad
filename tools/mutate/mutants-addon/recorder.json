@@ -5,7 +5,8 @@
   "test/unit/Recorder.t.sol",
   "test/unit/RingAndTwap.t.sol",
   "test/unit/RealPoolManager.t.sol",
-  "test/unit/RecordedTwapReader.t.sol"
+  "test/unit/RecordedTwapReader.t.sol",
+  "test/unit/WindowLiquidity.t.sol"
  ],
  "mutants": [
   {
@@ -208,7 +209,7 @@
    "id": "R29",
    "file": "src/ArgusV6V4PriceRecorder.sol",
    "desc": "addFeed: first sample omitted (a re-add would read the old ring)",
-   "find": "        _obs[asset][0] = Observation(uint32(block.timestamp), 0, 1, liq);\n",
+   "find": "        _obs[asset][0] = Observation(uint32(block.timestamp), 0, 1, liq, 0);\n",
    "replace": ""
   },
   {
@@ -383,8 +384,8 @@
    "id": "R54",
    "file": "src/ArgusV6V4PriceRecorder.sol",
    "desc": "poke: new tick folded instead of the held one",
-   "find": "_obs[asset][next] = Observation(nowTs, _cumulative(last, f.lastTick, nowTs), n, liq);",
-   "replace": "_obs[asset][next] = Observation(nowTs, _cumulative(last, tick, nowTs), n, liq);"
+   "find": "            _cumulative(last, f.lastTick, nowTs),\n",
+   "replace": "            _cumulative(last, tick, nowTs),\n"
   },
   {
    "id": "R55",
@@ -502,15 +503,15 @@
    "id": "R71",
    "file": "src/ArgusV6V4PriceRecorder.sol",
    "desc": "consult: whole-window branch counts a sample inside",
-   "find": "            nAtTarget = last.n;\n",
-   "replace": "            nAtTarget = last.n - 1;\n"
+   "find": "nAtTarget = last.n; //",
+   "replace": "nAtTarget = last.n - 1; //"
   },
   {
    "id": "R72",
    "file": "src/ArgusV6V4PriceRecorder.sol",
    "desc": "consult: window start from a, not interpolated",
-   "find": "cumTarget = a.tickCum + tickAB * int56(uint56(target - a.ts));",
-   "replace": "cumTarget = a.tickCum;"
+   "find": "cumTarget = aCum + tickAB * int56(uint56(target - aTs));",
+   "replace": "cumTarget = aCum;"
   },
   {
    "id": "R73",
@@ -544,15 +545,15 @@
    "id": "R77",
    "file": "src/ArgusV6V4PriceRecorder.sol",
    "desc": "consult: returns the band swapped",
-   "find": "return (meanTick, last.liq, f.bandLo, f.bandHi, f.nativeCounter);",
-   "replace": "return (meanTick, last.liq, f.bandHi, f.bandLo, f.nativeCounter);"
+   "find": "return (meanTick, harmonicMeanLiquidity, last.liq, f.bandLo, f.bandHi, f.nativeCounter);",
+   "replace": "return (meanTick, harmonicMeanLiquidity, last.liq, f.bandHi, f.bandLo, f.nativeCounter);"
   },
   {
    "id": "R78",
    "file": "src/ArgusV6V4PriceRecorder.sol",
    "desc": "consult: native flag dropped",
-   "find": "return (meanTick, last.liq, f.bandLo, f.bandHi, f.nativeCounter);",
-   "replace": "return (meanTick, last.liq, f.bandLo, f.bandHi, false);"
+   "find": "return (meanTick, harmonicMeanLiquidity, last.liq, f.bandLo, f.bandHi, f.nativeCounter);",
+   "replace": "return (meanTick, harmonicMeanLiquidity, last.liq, f.bandLo, f.bandHi, false);"
   },
   {
    "id": "R79",
@@ -683,7 +684,7 @@
   {
    "id": "R97",
    "file": "src/ArgusV6V4PriceRecorder.sol",
-   "desc": "live: unlock check removed (design \u00a76.2)",
+   "desc": "live: unlock check removed (design §6.2)",
    "find": "        if (IExttload(address(poolManager)).exttload(IS_UNLOCKED_SLOT) != bytes32(0)) revert PoolManagerUnlocked();\n",
    "replace": ""
   },
@@ -763,6 +764,160 @@
    "desc": "constructor: zero USDC accepted",
    "find": "if (portal_ == address(0) || address(poolManager_) == address(0) || usdc_ == address(0)) revert ZeroAddress();",
    "replace": "if (portal_ == address(0) || address(poolManager_) == address(0)) revert ZeroAddress();"
+  },
+  {
+   "id": "R109",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "poke: cumulative not advanced",
+   "find": "            last.secPerLiqCum + _secPerLiq(nowTs - last.ts, last.liq)\n",
+   "replace": "            last.secPerLiqCum\n"
+  },
+  {
+   "id": "R110",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "poke: cumulative restarts each sample",
+   "find": "            last.secPerLiqCum + _secPerLiq(nowTs - last.ts, last.liq)\n",
+   "replace": "            _secPerLiq(nowTs - last.ts, last.liq)\n"
+  },
+  {
+   "id": "R111",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "poke: advanced with the NEW sample's liquidity (a spike's own)",
+   "find": "_secPerLiq(nowTs - last.ts, last.liq)\n        );",
+   "replace": "_secPerLiq(nowTs - last.ts, liq)\n        );"
+  },
+  {
+   "id": "R112",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "poke: advanced over minSpacing, not the elapsed time",
+   "find": "last.secPerLiqCum + _secPerLiq(nowTs - last.ts, last.liq)",
+   "replace": "last.secPerLiqCum + _secPerLiq(f.minSpacing, last.liq)"
+  },
+  {
+   "id": "R113",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: window mean check removed",
+   "find": "        if (harmonicMeanLiquidity < floor) revert WindowLiquidityBelowFloor(harmonicMeanLiquidity, floor);\n",
+   "replace": ""
+  },
+  {
+   "id": "R114",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: window mean boundary exclusive",
+   "find": "if (harmonicMeanLiquidity < floor) revert",
+   "replace": "if (harmonicMeanLiquidity <= floor) revert"
+  },
+  {
+   "id": "R115",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: mean not capped (2^128 truncates to 0)",
+   "find": "harmonicMeanLiquidity = hm > type(uint128).max ? type(uint128).max : uint128(hm);",
+   "replace": "harmonicMeanLiquidity = uint128(hm);"
+  },
+  {
+   "id": "R116",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: mean numerator at half scale",
+   "find": "uint256 hm = (uint256(window) << 128) / splDelta;",
+   "replace": "uint256 hm = (uint256(window) << 127) / splDelta;"
+  },
+  {
+   "id": "R117",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: delta drops the tail after the latest sample",
+   "find": "splDelta = _secPerLiq(nowTs - last.ts, last.liq) + (last.secPerLiqCum - b.secPerLiqCum)",
+   "replace": "splDelta = (last.secPerLiqCum - b.secPerLiqCum)"
+  },
+  {
+   "id": "R118",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: delta drops the whole intervals",
+   "find": "_secPerLiq(nowTs - last.ts, last.liq) + (last.secPerLiqCum - b.secPerLiqCum)",
+   "replace": "_secPerLiq(nowTs - last.ts, last.liq)"
+  },
+  {
+   "id": "R119",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: delta drops the cut first interval",
+   "find": "                + _secPerLiq(bTs - target, a.liq);",
+   "replace": ";"
+  },
+  {
+   "id": "R120",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: cut first interval at b's liquidity",
+   "find": "_secPerLiq(bTs - target, a.liq);",
+   "replace": "_secPerLiq(bTs - target, b.liq);"
+  },
+  {
+   "id": "R121",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: cut first interval measured from a",
+   "find": "_secPerLiq(bTs - target, a.liq);",
+   "replace": "_secPerLiq(target - aTs, a.liq);"
+  },
+  {
+   "id": "R122",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: tail at the wrong liquidity (the mean's own first term)",
+   "find": "splDelta = _secPerLiq(nowTs - last.ts, last.liq) +",
+   "replace": "splDelta = _secPerLiq(nowTs - last.ts, a.liq) +"
+  },
+  {
+   "id": "R123",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: returns the latest as the mean",
+   "find": "return (meanTick, harmonicMeanLiquidity, last.liq, f.bandLo, f.bandHi, f.nativeCounter);",
+   "replace": "return (meanTick, last.liq, last.liq, f.bandLo, f.bandHi, f.nativeCounter);"
+  },
+  {
+   "id": "R124",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: returns the mean as the latest",
+   "find": "return (meanTick, harmonicMeanLiquidity, last.liq, f.bandLo, f.bandHi, f.nativeCounter);",
+   "replace": "return (meanTick, harmonicMeanLiquidity, harmonicMeanLiquidity, f.bandLo, f.bandHi, f.nativeCounter);"
+  },
+  {
+   "id": "R125",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "secPerLiq: liquidity 0 divides (reverts every poke after it)",
+   "find": "return liq == 0 ? uint256(dt) << ZERO_LIQUIDITY_SHIFT : (uint256(dt) << 128) / liq;",
+   "replace": "return (uint256(dt) << 128) / liq;"
+  },
+  {
+   "id": "R126",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "secPerLiq: liquidity 0 counts as liquidity 1, as v3 (not below a low floor)",
+   "find": "return liq == 0 ? uint256(dt) << ZERO_LIQUIDITY_SHIFT :",
+   "replace": "return liq == 0 ? uint256(dt) << 128 :"
+  },
+  {
+   "id": "R127",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "secPerLiq: liquidity 0 adds nothing",
+   "find": "return liq == 0 ? uint256(dt) << ZERO_LIQUIDITY_SHIFT :",
+   "replace": "return liq == 0 ? 0 :"
+  },
+  {
+   "id": "R128",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "secPerLiq: zero's shift just above the scale, not enough for a long window",
+   "find": "uint256 internal constant ZERO_LIQUIDITY_SHIFT = 192;",
+   "replace": "uint256 internal constant ZERO_LIQUIDITY_SHIFT = 129;"
+  },
+  {
+   "id": "R129",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "secPerLiq: Q96, not Q128",
+   "find": "(uint256(dt) << 128) / liq;",
+   "replace": "(uint256(dt) << 96) / liq;"
+  },
+  {
+   "id": "R130",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: rounding up every term (steady at the floor refused)",
+   "find": "(uint256(dt) << 128) / liq;",
+   "replace": "((uint256(dt) << 128) + liq - 1) / liq;"
   }
  ]
 }
