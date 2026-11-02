@@ -115,15 +115,41 @@ export function safeMessage(error: unknown): string {
   return scrubbed.replace(/https?:\/\/\S+/g, "<url>").replace(/wss?:\/\/\S+/g, "<url>");
 }
 
-/** Retries with backoff. Used for every RPC read, since the replay spans thousands of calls. */
+/**
+ * True when the endpoint says "slow down", not "ask for less". viem reports code -32005 as "Request exceeds
+ * defined limit" with the provider's text in `details`, and some providers use -32005 for an oversized range,
+ * so the text decides.
+ */
+export function isRateLimit(error: unknown): boolean {
+  const e = error as { status?: unknown; details?: unknown; shortMessage?: unknown; message?: unknown; cause?: unknown };
+  const text = [e?.details, e?.shortMessage, e?.message].filter((t) => typeof t === "string").join(" ").toLowerCase();
+  if (e?.status === 429 || text.includes("rate limit") || text.includes("too many requests")) return true;
+  return e?.cause !== undefined && e.cause !== error ? isRateLimit(e.cause) : false;
+}
+
+const RATE_LIMIT_WAITS = 12;
+const RATE_LIMIT_MAX_WAIT_MS = 30_000;
+
+/**
+ * Retries with backoff. Used for every RPC read, since the replay spans thousands of calls. A rate limit is waited
+ * out and does not use up an attempt: measured on a public Arc endpoint, treating one as a failure halves a good
+ * chunk down to a single block and then aborts the run.
+ */
 export async function withRetry<T>(label: string, fn: () => Promise<T>, attempts = 4, baseDelayMs = 300): Promise<T> {
   let last: unknown;
-  for (let attempt = 1; attempt <= attempts; attempt++) {
+  let waits = 0;
+  for (let attempt = 1; attempt <= attempts; ) {
     try {
       return await fn();
     } catch (error) {
       last = error;
+      if (isRateLimit(error) && waits < RATE_LIMIT_WAITS) {
+        await new Promise((r) => setTimeout(r, Math.min(500 * 2 ** waits, RATE_LIMIT_MAX_WAIT_MS)));
+        waits++;
+        continue;
+      }
       if (attempt < attempts) await new Promise((r) => setTimeout(r, baseDelayMs * 2 ** (attempt - 1)));
+      attempt++;
     }
   }
   throw new ReplayError(`${label} failed after ${attempts} attempts: ${safeMessage(last)}`);
@@ -131,7 +157,7 @@ export async function withRetry<T>(label: string, fn: () => Promise<T>, attempts
 
 /**
  * Fetches [from, to] in chunks. A chunk that keeps failing is halved, because providers cap ranges and
- * result sizes; only a single-block failure is fatal, and that aborts the run rather than leave a gap.
+ * result sizes (a rate limit is waited out in withRetry and never halves); only a single-block failure is fatal, and that aborts the run rather than leave a gap.
  */
 export async function fetchInChunks<T>(
   from: bigint,
