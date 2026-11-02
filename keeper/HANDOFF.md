@@ -1391,6 +1391,154 @@ report's `safeNoncePlan`.
 6. The path-B branch (snapshot, `CanaryPortal9Crank`, claims, revert) was added to measure the claims gas instead of
    inferring it; path A's chain is the reverted one, so path B's transactions are not in its history.
 
+## Run B18 (2026-11-02)
+
+The keeper's side of the v4 quote add-on (M's decision 2026-11-01; contracts runs D2, D2b, D3 at `da459cd1`, branch
+`portal9/v4-quote-addon`, read with `git -C` and its build's `out/` read only), on `portal9/audit-final-1-keeper` from
+`3a5500ec`. Commits prefixed `Keeper audit-final (run B18)`, one per item; not pushed. M3 (`V4_RECORDED_TWAP`): a recorder the
+keeper feeds, read as a 600 s mean inside a Safe band. M1 (`SAFE_SET_PRICE`): a Safe-set price with an expiry; Portal 7/8
+tokens are M1-only. Enabled only after deploy day (after 12.11b). The root `SESSION_LOG.md` is untouched and
+`docs/portal9/SESSION_LOG.md` is not recreated; `contracts-portal9/` and `tools/` are untouched; no tag moved or created; no
+mainnet broadcast. Node 24.21.0.
+
+| Item | Commit | Change |
+|---|---|---|
+| 1 (feeding) | `e03e47f8`, follow-up `f65fabbc` | `src/modules/p9/addon.ts`: `AddonDuty` (`:219`), the crank's `p9-addon` loop (1 s; reads nothing while no feed is due, at most 15 s between reads). For each feed, once the head's timestamp reaches the last sample + the recorder's `minSpacing` (read every time, so a Safe `setFeedParams` needs no restart), the tick from the PoolManager's Slot0 at the latest block, then `pokeChecked(asset, tick, maxDevTicks)`. **Never earlier:** a later block's timestamp cannot be smaller, so the send stores. Its own send module `addon`; through the lane, journal, gates, failover and final-gas preflight (`createAddonVerifier`: a `Sampled` log of that asset from the recorder, at the signed gas). **Refused:** `recorder.isKeeper(addon.keeper)` false, read every pass; a closed gate. **A skip:** a refusal before signing (`TickMoved`, `PoolManagerUnlocked`, inside `minSpacing`, named in `lastRefusal`), or an included poke that stored nothing; it retries at the next tick and counts toward `p9:addon-poke-skip-run:<asset>`, not `reverted:` or `silent-noop:` (`recordSkipRun`, the lane's `skipRuns`). The keeper lane is kept from other work while a poke is due. `abi/addon/` vendored from `da459cd1` (`SOURCE.json`); `abi/p9` untouched. |
+| 2 (alerts) | `518a0355`, follow-up `f65fabbc` | `src/modules/p9/monitor-addon.ts` `addonPass` (`:93`), one pass per monitor pass, sending or not, before the runner's population check. §6's rows below. `/status` `addon.feeds[]`, `addon.reads[]`. |
+| 3 (route monitor) | `c5060bf5` | Reader modes; floors; the guard; below. |
+| 4 (validation, examples) | `9253ef40` | `handoff-check` `checkAddon` (`scripts/handoff-check.ts:227`), `AddonConfigError`; the examples; below. |
+| 5 (rehearsal) | `256d7883` | `scripts/rehearse-p9.ts --addon` (`runAddonRehearsal` `:625`, `addonBindings` `:580`); proved on a fork, below. `maxDevTicks` default 20, measured. |
+| Record | (this record) | §6 rows and recount; `KEEPER_MAX_GAS` row; `config/keeper.env.example` note. |
+
+**New config keys.**
+
+| Where | Key | Default | Rule | Meaning |
+|---|---|---|---|---|
+| `send.json` | `modules.addon` | absent, so closed | boolean | the feeding duty's switch. Needs `send: true`, KEEPER_SEND=1 and `p9.yaml` CRANK with `send: true`; **`modules.p9` does not apply**, so feeding can run with the cranks off |
+| `p9.yaml` `params.addon` | `recorder`, `keeper` | none (the block absent: off) | addresses; `keeper` one of `operations.json` wallets (`handoff-check`: role crank) | the recorder; the one wallet that pokes |
+| | `feeds` | none | `all`, or a non-empty list of assets | **The recorder has no list:** `all` reads its `FeedAdded` logs (one address, at most 2,000 blocks a request, 8 windows a tick while behind, once a minute at the head with a 120-block overlap) |
+| | `fromBlock` | none | decimal string; required with `all` | the recorder's deployment block |
+| | `maxDevTicks` | **20** | 0 to 5,000 | below |
+| | `pokeSkipRunAlert` | 10 | 2 to 1,000 | a refused poke retries a second later, so about ten seconds of a moving pool; `crankSkipRunAlert`'s 5 would fire on one busy few seconds |
+| `p9MonitorFile` `readers` | `{ "mode": "recorded", "recorder" }`, `{ "mode": "safe", "feed" }` | | an address each; any other key refused | the add-on's two readers |
+| `p9MonitorFile` `addon` | `enabled` | true when the block is present | boolean | `false`: validated and unused, and with no `params.addon` no add-on read is spent |
+| | `m1Pools` | `{}` | asset → `{ "kind": "v4", "manager", "key" }`; hooks and a native counter allowed | the asset's own pool, for the divergence check |
+| | `m1DivergenceWarnBps` | none | 1 to 10,000; required with any pool | M's band; no default, as AF-29. The example's 500 is a placeholder |
+
+**`maxDevTicks` 20, and why.** Too low costs a retry; too high lets a sandwich around the keeper's transaction write a moved
+tick. Measured, read-only: PoolManager `Swap` logs of seven real pools, blocks 27,955,031 to 28,385,030 (430,000 blocks, 60.7
+hours; `ticks across 2 blocks`, the read-to-inclusion gap). **Only 60.7 hours of the planned week:** the official host's 429s
+rose (88 of 498 requests at 1.05 s spacing), so I stopped rather than keep asking, and used what had been answered.
+
+| Pool (D3's table) | Swaps | Moves over 20 ticks in 2 blocks | Over 50 | Share of pokes refused at 20 |
+|---|---|---|---|---|
+| EURC hookless | 590 | 0 | 0 | 0 |
+| cirBTC hookless | 120 | 4 | 1 | about 0.002 % |
+| WETH hookless | 187 | 5 | 1 | about 0.002 % |
+| ARGUS hookless | 1,667 | 213 | 97 | about 0.1 % |
+| ASTOCK hookless | 508 | 337 | 275 | about 0.16 % |
+| Portal 8 hook, two pools (no Portal 9 pool exists to measure) | 633, 768 | 55, 581 | 37, 271 | about 0.03 %, 0.27 % |
+
+Share = moves × 2 blocks / 430,000: a poke is refused only if a swap that large lands between its read and its inclusion. At
+2,880 pokes a day the worst hookless pool refuses about 4.5 a day, and a refused poke retries a second later, so a run of ten
+needs a pool moving past the bound every second for ten seconds. 50 refuses barely less (275 against 337 on the worst pool), so
+it buys nothing. **The bound at 20:** about 0.2 %; one sandwiched sample moves a 600 s mean of 20 samples by at most about 0.01 %,
+and sandwiching every sample moves it by at most 0.2 %, at a cost each time. Only the band bounds a compromised keeper, which
+can pass any value (ADDON_CONTRACTS §3).
+
+**Item 3: what applies to which kind, and why.**
+
+| | M3 (recorded) | M1 (Safe price) |
+|---|---|---|
+| Floor alerts | Yes: **the lower of the window's harmonic mean and the latest sample**, because `read` refuses when either is under `minLiquidity` (the brief said the harmonic mean; a route floor above the feed's would otherwise miss a drained latest). A `consult` refusal's own figure (`WindowLiquidityBelowFloor`, `LiquidityBelowFloor`); with none (`Stale`, ...), the latest sample | No pool, so none: only expiry |
+| Primary rule, `p9:quote-unpriced` | As any pool; the spot context is the live pool's, at 18 decimals on a native counter | Unpriced fires as before and the route check completes clean |
+| `p9:deeper-pool`, `-unapproved`, `p9:route-thin` | **Apply.** The recorded pool's dollars are the live pool's in-range notional, the same measure as a v4 candidate. Its own pool is excluded by pool id. A second pool is a real option (the registry cross-checks) | **Do not apply.** A Safe price has no dollars to compare, and adding a pool is moving the quote to another model, the Safe's decision (ADDON_CONTRACTS §5). No candidate is read |
+| TWAP guard | **Yes, when a second venue qualifies:** the mean against another market catches a held tick or a price steered inside the band. **With none, no `p9:twap-guard-missing`:** the Safe's band is on chain and a plain TWAP quote has nothing like it, and a launch's own hooked pool is often its only pool, so the warning would stand forever. `/status` `twapGuard[]` `bandBounded: true` says so. | **No second venue.** `p9:addon-m1-divergence` instead: the Safe's price against the asset's own v4 spot, the one market it can be wrong about. Warn only: a thin pool's spot is easily moved, and the Safe's price exists because that pool is not trusted to price |
+
+A mixed route (an M1 pool beside a market pool) applies each column to its own pool. A route of the add-on's kinds whose reader
+the file does not bind is a configuration error, as any kind; a host with neither `params.addon` nor a bound reader spends no read.
+
+**Gas and cost: measured on a fork, plain anvil, block 28,876,000, the real WETH/USDC pool `0x0e37…` (`rehearse-p9 --addon`), gasUsed from receipts.**
+
+| A poke | gasUsed | Signed gas limit (estimate × 1.2 margin) | ADDON_CONTRACTS §4 said |
+|---|---|---|---|
+| While the ring fills (2.1 hours at 30 s) | **95,446** (every one of the 55 reported) | 147,760 | about 92,600 |
+| Ring wrapped | **mean 62,065**, min 60,925; one at 78,025 (the first overwrite) | about 95,979 | about 60,000 |
+
+**`KEEPER_MAX_GAS`'s guidance covers it:** the run planned under 3,000,000, and a poke is signed at estimate × margin, never at
+the ceiling (a P9 send is). At `KEEPER_MAX_GAS_PRICE_WEI` 125 gwei a poke's balance check is about 0.018 USDC.
+**Cost at Arc's price,** read through the pacer at head 29,198,183: base fee 20 gwei, `eth_gasPrice` 20.00115 gwei; 2,880 pokes a day:
+
+| | Gas a day | Cost a day, per asset |
+|---|---|---|
+| Ring wrapped | 178.7 M | **$3.58** |
+| First day (256 filling, then wrapped) | 187.3 M | **$3.75** |
+
+ADDON_CONTRACTS §3 estimated $3.7 and about $5.7 while filling (a rate that lasts 2.1 hours). **Not measured on Arc itself:** the
+gas is plain anvil's (`--hardfork prague`) and the price Arc's. A poke that reverts after its simulation is paid (unmeasured; it
+needs a swap past the bound inside one block).
+
+**Item 5: the rehearsal.** `node scripts/rehearse-p9.ts --addon RPC ADDON_PREDICTED FEEDS DATABASE OUTPUT POKES [LINE_PREDICTED]`
+(`FEEDS`: `all:<recorder's block>` or `asset,asset`. `runAddonRehearsal` also takes the path from `PORTAL9_ADDON_PREDICTED`;
+the command line names it). The predicted file is held to the line's rules (the chain, the actors, every address
+and runtime hash; with the line's file, the same Safe and Portal), and each contract's code on the fork must hash to its
+prediction. **Proved:** plain anvil 1.7.1 through one `rpc_pacer.py` (ARC_RPC_URL in its environment only; anvil's argv loopback),
+fork block 28,876,000; 498 host requests, smallest gap 1.05 s, `eth_getLogs` at most 2,000 blocks with one address; 88 answered
+429, each waited out. The four contracts by their CREATE2 salts and constructor args from `addon-predicted-addresses.anvil.json`
+through `0x4e59…`, **all four runtime hashes MATCH**; by impersonating the Safe: `setKeeper`, `addFeed(WETH, 30, 150, 10, floor)`
+(D3's floor), `setBand` (D3's). Then the duty: three runs (30 pokes; about 200 in a run stopped by my own 5 s receipt wait, which had no report, so its gas is not in the table; 40), 273 samples on the feed in all, the ring wrapped:
+
+| Check | Result |
+|---|---|
+| Every poke | `proved` in the journal, `Sampled` from the recorder |
+| A tick straight after each poke | **sent nothing, 70 of 70** in the two reported runs |
+| `feeds: all:<block>` | found WETH from the recorder's real `FeedAdded` log |
+| A stale tick through the real lane | **refused before signing, no nonce spent;** named `TickMoved(-199106,-198086,20)` from the contract's real revert |
+| `consult(WETH, 600)` | mean tick -199,106; harmonic and latest 1,062,904,047,299,574; the band; D3's figures |
+| `reader.read` (a direct call: no registry on this fork) | **$2,256.15**, D3's price; with no poke past `maxAge`, the custom error `0x2147b2c0`, `Stale` |
+| Past `maxAge` with no poke | `consult` refuses `Stale(153,150)`; **`p9:addon-feed-stale` critical on the real answers;** the next poke resolves it |
+
+**What remains for A23 (not shown here).** The line is not deployed on this fork, so the registry never routes a price: `prices`,
+`twapGuard`, `p9:addon-unreadable`, the band edge and M1's alerts ran on fakes, with `reader.read` and the error decoding shown
+once by hand above. A23 should, after 12.11b, with `REHEARSAL_ADDON` routes in place, pass `LINE_PREDICTED`, run the P9 monitor
+over the real routes (M3 and M1), and run a hooked pool. No swap ran during the fork, so a tick that moves between read and inclusion
+(a paid revert) was forced only through the stale-tick case. One feed only, one lane. **It takes a while through the pacer:** a poke
+on the fork waits on host reads, 429s included (about a minute a poke at worst here): `--addon` has 10-minute timeouts for that.
+
+**Alerts (§6).** New: `p9:addon-feed-stale:<asset>`, `p9:addon-unreadable:<asset>:<reason>`, `p9:addon-band-edge:<asset>`,
+`p9:addon-m1-expiring:<asset>`, `p9:addon-keeper-mismatch`, `p9:addon-poke-skip-run:<asset>`, as the brief; **two more:**
+`p9:addon-m1-divergence:<asset>` (item 3) and `p9:addon-unknown-feed:<asset>` (a named asset with no feed would go unfed silently);
+`p9:monitor-error:addon` (warn, the pass's RPC failure, by the runner's pattern, not a new row). Recount: 92 rows, 104 key patterns.
+**No migration; no new environment variable** beside `PORTAL9_ADDON_PREDICTED` (the rehearsal's).
+
+**Runtime and status surface.** `keeper_runtime`: `p9:addon:<asset>` (the duty), `p9:addon-read:<asset>` (the monitor),
+`p9:addon-feeds` (`feeds: all`'s assets and cursor), `p9:addon-poke-skip-run:<asset>`. `p9_monitor_state`: `addon:keys`.
+`/status` `addon`; `twapGuard[]` `bandBounded`. A new crank loop, `p9-addon`. `/healthz` unchanged. The journal gains module `addon`.
+
+**Tests.** `test/audit-final-b18.test.ts` (item 1 eleven, item 2 six, item 3 eight, item 4 one, the review's one),
+`test/rehearse-p9.test.ts` (item 5 two), `test/examples.test.ts` (the examples, the commented block through the real parser).
+Against the source before each item: items 1 to 3 and 5 fail at the import of the new module or export, item 4 on its assertion
+(checked for items 1 to 4 by archiving each commit with the final test file). `test/handoff-check.test.ts` and `test/audit-final-b15.test.ts`
+each changed one line with item 1 and item 4: the switch list's text and the example's count of pool readers.
+
+**Checks.** At `256d7883` plus this record: `npm run typecheck` clean; `npm test > /tmp/b18-test.log 2>&1` exit 0: **877 tests, 876 pass, 0 fail, 1 skipped** (the real-snapshot import, as before), 91.8 s (B17: 848 / 847 / 0 / 1; +29: 27 in `test/audit-final-b18.test.ts`, 2 in `test/rehearse-p9.test.ts`). `handoff-check` through `checkHandoff` in full and `--post-deploy` on an example-built
+host (tests); not re-run: its command line on the CI fixture, `npm run test:a6` (the sender changed only in `#skipRun`'s key and threshold, covered by
+`test/journal`, `test/audit-final-b13`), Docker.
+
+**Found, not fixed / for M.**
+1. **`p9:addon-feed-stale` is critical at `maxAge` on a feed no quote prices from** (the 7 days of history, §5), as the brief says. It pages for a gap that stops nothing, though DR-C-110 reads the gap later (`routed: false` in the payload). M's call whether that stays critical before a route exists.
+2. **Two criticals for one cause on a Stale M3 quote:** `p9:addon-feed-stale` and `p9:addon-unreadable:<asset>:Stale`, plus `p9:quote-unpriced` when alone. As the brief. For M1 I folded `Expired` and `NoPrice` into `p9:addon-m1-expiring` (the brief's "cleared or expired" is that alert).
+3. **Critical at `age >= maxAge`, a second before the contract refuses** (`age > maxAge`): "critical at maxAge" as written.
+4. **`p9:addon-band-edge` sees only a routed feed:** an unrouted feed has no route to build a price with, and the Safe sets its first band from a measurement anyway.
+5. **The brief's "all feeds the recorder lists" has no contract getter**: `all` reads `FeedAdded` logs from `fromBlock`. A removed feed is dropped at its `feed()` read. For the next contract run: an `assets()` view would remove this (not asked; the add-on is unaudited, so it is still cheap).
+6. **A poke is sent from one wallet, one nonce at a time.** Round trips of 1 to 2 s against a 30 s slot give about 15 to 30 feeds on one key; more would need a list of keepers (the recorder allows it, this block names one). Not measured. If `addon.keeper` is a working crank wallet, its lane is held for a due poke, which delays cranks by about a second per poke; a dedicated wallet avoids that. M's call; both work.
+7. **"Retry next block" is the next loop tick:** 1 s, about two Arc blocks.
+8. **The official host's 1 s spacing is not enforced on this duty in production.** Like the keeper's other loops (B16 found #5), it relies on the pool's 429 handling, and only `factoryScanPacing` paces. With the official host as an endpoint, one feed costs a few reads every 15 s and a few a slot. The 429 rate above (18 % at 1.05 s) says a paid node should carry it.
+9. **The first-sample gas is D2b's estimate + 3 %** (95,446 against about 92,600), the wrapped 62,065 against about 60,000. Not a discrepancy in the contract; the estimate was scaled from forge's call gas.
+10. **`handoff-check` cannot see the Safe's `setKeeper`,** being offline: `p9:addon-keeper-mismatch` does, at the first pass. Likewise a keystore for `addon.keeper`: `keyOnThisHost` in the same alert.
+11. **M1's `m1Pools` are per asset by hand:** the monitor cannot find a Portal 7/8 token's hooked pool by itself (the `v4-pools` stream records hookless pools only). An M1 asset with no entry has no divergence check, and `/status` shows `divergence: null`.
+12. For the runbook's §6.8 (contracts): after `setKeeper`, `params.addon` and `modules.addon: true` go in before the `addFeed` batch, or the first sample ages; the duty polls, so no restart is needed for `addFeed` itself, but editing `p9.yaml` needs one.
+
 ## Potato checklist (2026-10-06h)
 
 > **Cutover from the old keeper: [`docs/CUTOVER_RUNBOOK.md`](docs/CUTOVER_RUNBOOK.md)** (2026-10-07). It starts
@@ -1512,7 +1660,7 @@ monitor pages; no keeper alert is sent, because only the crank delivers them):
 | `KEEPER_RPC_SEND_URLS` | QuickNode plus one independent endpoint, each also in `KEEPER_RPC_URLS` (H5) | required with `KEEPER_KEYSTORES` |
 | `KEEPER_KEYSTORES` | `/state/keys/crank01,…` (comma or newline separated). Each keystore must be listed in `wallets[]` as `crank` or `hub`. | for sending; leave unset for the SEND=0 run |
 | `KEEPER_PASSWORD_FILE` | `/state/secrets/keystore-password` | with `KEEPER_KEYSTORES` |
-| `KEEPER_MAX_GAS` | P9 sends are signed at exactly this gas (O-15, decided: §A). The example is `3000000`. | with `KEEPER_KEYSTORES` |
+| `KEEPER_MAX_GAS` | P9 sends are signed at exactly this gas (O-15, decided: §A). The example is `3000000`. Run B18: the add-on's `pokeChecked` is not: it is signed at estimate × margin, far below this (measured in "Run B18"), and only a poke above this would be refused. | with `KEEPER_KEYSTORES` |
 | `KEEPER_MAX_GAS_PRICE_WEI` | 3–5× the measured market price (K-1): Arc measured 25 gwei, so `75000000000`–`125000000000`. The example uses 125 gwei (5×; it was 200 gwei, 8×, until run B8). | with `KEEPER_KEYSTORES` |
 | `KEEPER_HOLDER_KEYSTORES`, `KEEPER_HOLDER_PASSWORD_FILE` | holder lane paths, disjoint from the crank's | when `holderFile` is set and sending |
 | Optional, with defaults | `KEEPER_LOG_LEVEL` (`info`), `KEEPER_RPC_CAPS` (lower-only, `host=logs:N/batch:N/topics:N/addresses:N`), `KEEPER_RPC_TIMEOUT_MS` (15000), `KEEPER_RPC_DEADLINE_MS` (30000), `KEEPER_MULTICALL3` (canonical address; `off`), `KEEPER_RETENTION_DAYS` (14, min 7), `KEEPER_ARCHIVE_DIR` (unset); with keystores only: `KEEPER_GAS_MARGIN_PCT` (120), `KEEPER_GAS_PRICE_HEADROOM_PCT` (110), `KEEPER_GAS_FLOOR_WEI` (0), `KEEPER_TX_DROP_MS` (30000), `KEEPER_LEASE_TTL_MS` (60000, ≥ 2 × deadline), `KEEPER_CONFIRM_DEPTH` (1) | — |
@@ -1765,7 +1913,7 @@ the service shell, where `KEEPER_DB_PATH` and `KEEPER_CHAIN_ID` are set if the s
 Every key the code raises (`raiseAlert` and the condition helpers in `src/`; counted 2026-10-06h: 63 key patterns;
 recounted 2026-10-25, run B12: 83 key patterns in 73 rows; run B13, 2026-10-26: 88 key patterns in 77 rows; run B14,
 2026-10-26: 89 key patterns in 78 rows; run B15, 2026-10-27: 91 key patterns in 80 rows; run B16, 2026-10-30: 96 key
-patterns in the 84 rows below, a row's comma-separated keys counted apart).
+patterns in 84 rows; run B18, 2026-11-02: 104 key patterns in the 92 rows below, a row's comma-separated keys counted apart).
 **Event** keys are sent once per occurrence and resolve on delivery. **Conditions** re-send at 15 min, 1 h, 4 h, then
 daily while firing, and at once on re-fire or escalation. Delivery is critical first. `/status` lists firing alerts.
 
@@ -1861,6 +2009,14 @@ Portal 9:
 | `p9:deeper-pool-unapproved:<quote>:<pool>` | warn | Run B15 item 1 (contracts AF-255, AF-290): a QUOTE/USD pool on a venue configured in `priceFactories` but **not approved** in the registry's `priceVenues` (Aero's full-launch CL factory `0x7F83…9751` until the Safe's runbook §6.7 batch) holds more dollars than the weakest registered route pool; verified and valued exactly as a candidate (factory-confirmed, TVL at the route's primary, priced over the route's window) but with no reader (payload: `venue`, `kind`, `tier`, `usd`, `registeredUsd`, `approved: false`, `reader: null`, the pool). **Never** a route, guard or deeper-pool candidate while the venue is unapproved; the approval is read at every route check, so after §6.7 the pool is a candidate at the next route check (no restart) and this key resolves (`p9:deeper-pool` and the guard take over). An unapproved pool that fails verification is skipped and named in `prices:<quote>` (`unapprovedSkipped`), never a failed route check (since run B16 item 1 an approved one is skipped too, `p9:route-candidate-skipped`) | Informational: M sees when approving the venue (runbook §6.7) is worth doing. The Safe decides; the keeper never sends for it. |
 | `p9:route-thin:<quote>` | warn | Run B11 item 3: the quote prices from fewer than 3 route pools and a candidate pool qualifies: at least `routeThinUsd` (monitor file, default 30000 dollars) of TVL (v3/CL) or in-range notional (v4), and its price (the TWAP over the route's window where the venue has one, else spot) agrees with the route's primary within the quote's `maxDeviationBps` (band 0: the `twapGuard` band's `warnBps`, else 100 bps). Payload: `routePools`, `candidates` (each as in `p9:deeper-pool`, with `priceUsd`, `deviationBps`, `priceSource`). Every admitted non-USD token quote is checked, launched or not, at most every `routeCheckBlocks` blocks (default 600) | The same procedure: the Safe adds the qualifying pool (M, 2026-10-25: EURC gets a second TWAP route pool, Uniswap v3 fee 500). Adding a price pool is always the Safe's decision: the keeper alerts and never sends. |
 | `p9:route-candidate-skipped:<quote>:<pool>` | warn | Run B16 item 1 (Andrew round 7): a pool on an **approved** price venue that the route check could not verify or value was skipped (payload: `pool`, `venue`, `kind`, `tier` (the fee tier, or the tick spacing for CL), `reason`): an RPC error, a revert, or data that does not match the pool's factory or v4 key. Before run B16 one such pool aborted the whole route check, so no route alert fired, `p9:price-liquidity` critical included. Now it never aborts the check; the floor and primary alerts are committed before the candidates are listed. **Run B16b item 1: an uninitialised or empty pool is not this alert** (v3/CL: `slot0` `sqrtPriceX96` zero, or in-range `liquidity()` zero while `observe` reverts (no TWAP history); v4: the Slot0 word's price zero, or in-range liquidity zero (a hookless v4 pool keeps no TWAP)): it is logged once per pool at info level (`p9: route candidate empty, skipped`, with the quote, pool, venue, kind, tier and reason), listed in `p9_monitor_state` `prices:<quote>` `empty`, keeps no alert key, and is evaluated as a normal candidate from the first route check that finds it non-empty. So the empty fee tiers of cirBTC and XAUM at deploy raise nothing. A condition of the route check: resolves when the pool verifies or leaves the candidate set | Look at the reason: the pool is not compared with the route (no `p9:deeper-pool`, `p9:route-thin` or guard candidate) until it verifies. A transient RPC error clears at the next route check; a standing one (a mismatch, a revert) means the pool is not what the venue's factory or key says. |
+| `p9:addon-feed-stale:<asset>` | warn; **critical** at `maxAge` | Run B18 item 2: a feed of the v4 quote add-on (`p9.yaml` `addon.feeds`, or a live recorded route): the last sample is older than `maxAge / 2` (warn: slots missed), or at least `maxAge` (critical: the next second's reads refuse `Stale`; with a route the quote stops pricing). Payload `ageS`, `maxAge`, `lastSample`, `routed` (false: no quote prices from this feed yet; the gap shows in its sample history). A condition of the monitor pass (30 s). Check the keeper's wallet, `send.json` `modules.addon`, `p9:addon-poke-skip-run`. |
+| `p9:addon-unreadable:<asset>:<reason>` | **critical** | Run B18 item 2: the route's reader refuses (`reader.read`, built from the registry's route), the reason decoded from the add-on's ABIs: `Stale`, `TooFewSamples`, `ShortHistory`, `OutsideBand`, `BandNotSet`, `LiquidityBelowFloor`, `WindowLiquidityBelowFloor`, `LiquidityTooLow`, `WindowTooThin`, `BadWindow`, `NoPrice`, `PoolNotConfirmed`, `UnknownFeed`, or `Unknown` for data they do not explain. Payload `args`, `note` (what the reason means). One reason at a time: the key of a reason that ended resolves. An RPC failure is no refusal (`p9:monitor-error:addon`). `p9:quote-unpriced` fires as before when nothing else prices the quote; this says why. For an M1 route `Expired` and `NoPrice` are `p9:addon-m1-expiring`, not this. |
+| `p9:addon-band-edge:<asset>` | warn | Run B18 item 2: the recorded price is within 20 % of the band's width of an edge, or past it (`OutsideBand` carries the price). The Safe resets the band (`setBand`). Only a routed feed has a price to compare. |
+| `p9:addon-m1-expiring:<asset>` | warn; **critical** expired or cleared | Run B18 item 2: an M1 route's Safe price (`feed.priceOf`) expires within 24 h (warn); is past its expiry or cleared (critical: the reader refuses, the quote stops pricing). A price is valid through its expiry second. Payload `expiry`, `secondsLeft`, `cleared`. A stored bond price can outlive it by about 10 minutes (ADDON_CONTRACTS §2.3). |
+| `p9:addon-m1-divergence:<asset>` | warn | Run B18 item 3: the Safe's price differs from the asset's own v4 pool's spot (monitor file `addon.m1Pools`; hooks and a native counter allowed) by more than `addon.m1DivergenceWarnBps` (M's band, no default). Context for the signers: a thin pool's spot is easily moved, and no reader sees it. Not compared while the price is expired or cleared; an unreadable spot is shown in `/status` `addon.reads[].divergence`, not alerted. |
+| `p9:addon-keeper-mismatch` | **critical** | Run B18 items 1, 2: `addon.keeper` is not `recorder.isKeeper` (the Safe's `setKeeper`), or sending is on and no keystore here holds it (`keyOnThisHost` false). The duty sends nothing; every feed goes stale within `maxAge`. Raised whether or not sending is on. |
+| `p9:addon-unknown-feed:<asset>` | warn | Run B18 item 2 (not in the brief's list; without it a named asset would go unfed silently): `addon.feeds` names the asset, or a live route uses it, and the recorder has no feed (`addFeed` has not run, or `removeFeed` did). Under `feeds: all` a removed feed is simply gone. |
+| `p9:addon-poke-skip-run:<asset>` | warn | Run B18 item 1: `addon.pokeSkipRunAlert` (default 10) pokes of this feed in a row stored nothing: refused before signing by the final-gas simulation (no gas; `TickMoved`, `PoolManagerUnlocked`, inside `minSpacing`; `lastDetail` names it), or included with no sample (`false` from a lost race, or a revert after the simulation; a receipt has no revert data; `lastReason` 0 or 1). Each retries at the next tick. A stored sample ends the run and resolves it. Replaces `skip-run:` and `reverted:`/`silent-noop:` for module `addon`. |
 | `p9:monitor-error:quotes`, `p9:monitor-error:v4-pools:<manager>` | warn | Run B11 item 2: the registry's `QuoteAdmitted` stream or a PoolManager's `Initialize` stream failed this pass (e.g. `eth_getLogs` refused); the admitted-quote set or the v4 candidate set is stale until it recovers | Check RPC; it retries next pass. |
 | `p9:unmarkable-pool:<token>:<holder>` | warn | Run B16 item 2(a) (Andrew round 7, AF-334: anyone can push an unmarked pool's dividends into the pool, where a v3 or CL pool strands them): a P9 dividend holder with code whose `token.markPool(holder)` reverts in an `eth_call` but which answers `factory()` with a non-zero address: a DEX pool the token cannot mark (its factory not on LineControl `dexFactories`, or not confirmed by it). Its dividends are **not** pushed, by the crank or the holder process (payload `token`, `holder`, `factory`, `markRevert`, `block`). Before every dividend push to a holder with code the keeper runs the same check: a markable pool is marked instead (planned as `markPool`, never paid), a contract that does not answer `factory()` (a wallet, a Safe) is paid. Resolves when the holder is checked again and is no longer such a pool | Tell M: if the factory should be listed, that is a Safe decision (`LineControl.addDexFactory`); the keeper never sends for it. |
 | `p9:ar-5:<target>` | warn | Run B13 item 5: AR-5 (PRD §15: Circle may blocklist any address; a blocked recipient's own payout reverts, nobody else's does; a blocklisted escrow cannot pay any lane, so its cranks revert inside `drawBudget`). The target's simulation reverted with the USDC blocklist revert (`Error("Blacklistable: account is blacklisted")`, bubbled raw by SafeERC20 through the Portal 9 call; the message alone on the `eth_call` fallback; **run B16 item 7:** also Arc's native USDC's `Error("Blocked address")`). Payload: `token`, `leg` (`burn`, `liquidity`, `dividend`, `creator`, `treasury`, `router:<leg>`), `target`, `from` (the escrow or the router), `to` (the recipient when known), `blocklisted` (which of them the quote's `isBlacklisted` confirms; null when the quote has no such read), `revert`, `retryBlock`. Nothing is sent for it; the target is held unsimulated for `AR5_HOLD_BLOCKS` (7,200, about an hour) and then tried once more (the same condition re-raises), so a blocklisted address costs one simulation an hour, not one per pass; the crank group's hold is in `p9_groups` (`AR-5: blocklisted (…)`), a holder's dividend job is deferred an hour. Resolves when a later simulation of the target proves | Nothing the keeper can do: the quote issuer decides. Tell M; for a blocklisted escrow the launch's lanes are frozen (every other launch is unaffected). |
