@@ -1031,6 +1031,44 @@ and on the page of every launch on that quote.
 and the pool's start tick, so a wrong M1 or M3 price is a wrong starting market cap for good, bounded for M3 by the band.
 W1, W2 and W3 alone do not say so.
 
+#### 2.6.4 The launch preview: the price used and `priceSourceHash`
+
+**What it shows**, all at one pinned block (additions to the decoded preview, §2.1, §3.1):
+
+| Row | Read | Note |
+|---|---|---|
+| **Price used** | `previewTerms(quote, buyTaxBps, sellTaxBps, alloc)` → `(hash, seedAmountNow, treasuryBps, launchFee, priceUsed)`, the last value, USD 1e18 per whole quote (`src/ArgusV6Portal.sol:309-316`) | With the source row of §2.6.1 and, for M1, the expiry; for M3, the band and "{window} average, not the current price" |
+| **Seed** | `seedAmountNow` (`:283`) | As §3.1; the creator must hold it, and the opening buy, **in {Q}**. The opening buy has no USDC route: it pulls the quote from the caller (§2.1 item 3, `:189`). The quote simulation of §2.1 item 3 is unchanged by the add-on |
+| **Price source hash** | `priceSourceHash(quote)` (`src/ArgusV6QuoteRegistry.sol:135-145`) | In full, copyable. A basket's is live: its composition and each constituent's hash, so a re-point of **any constituent** changes it (`:137-144`) |
+| **Terms hash** | `hash`, which is signed as `p.expectedTermsHash` | Already shown (`[SITE] ark-web/app/create/portal9/Portal9LaunchForm.tsx:475`) |
+| W1…W4 | §2.6.3 | Before the signature |
+
+**Why a re-point refuses.** The terms hash covers `priceSourceHash(quote)` (`src/ArgusV6Portal.sol:288-305`, `:295`), which
+is the keccak of the route's entries and band (`src/ArgusV6QuoteRegistry.sol:362`), and the Portal compares it with the
+signed value (`:235`, `TermsChanged(expected, actual)`). So when the Safe re-points a quote's route with `setPricePools`,
+M1 to M3 and back included (`ADDON_CONTRACTS.md` §5, "To move a quote"), every preview and every signature made against
+the old hash refuses. Nothing moves: the check runs before any deploy or pull (`:233-238`, §3.1 item 5 catches it in the
+simulation).
+
+**What does not change the hash, so a signed launch survives it:** M1's `setPrice` ("does not touch the registry",
+[ADDON] `src/ArgusV6SafePriceReader.sol:34`), M3's `setBand` and `setFeedParams`, and every new sample. Those move the
+price, and so the seed, without touching the hash, so they are caught by the seed bound instead. A `setPrice` can move
+the price by up to 50% in one step, far past the 2% of `maxSeedQuote` (§3.1 item 3).
+
+**Telling them apart.** On `TermsChanged`, read `priceSourceHash(quote)` again and compare it with the one the preview
+stored; `PricePoolsSet` in the index gives the old and new hash and the block.
+
+| Refusal | Draft copy (draft; OPEN: Potato) |
+|---|---|
+| `TermsChanged`, `priceSourceHash` differs | "The Argus Safe changed {Q}'s price source after this preview, so this launch would be refused. Nothing has been spent. Review the new price source and sign again." Then re-preview: the new source, price, seed and terms hash, and every §2.6.3 warning for the new kind (a move from M1 to M3 changes which apply) |
+| `TermsChanged`, `priceSourceHash` the same | "The launch terms changed after this preview (the launch fee, the treasury share or the minimum crank), so this launch would be refused. Nothing has been spent. Review the new terms and sign again." The other terms-hash fields that can change (`src/ArgusV6Portal.sol:291-296`) |
+| `SeedTooExpensive()` | "{Q}'s price moved after this preview, so the seed is now above the maximum you signed. Nothing has been spent. Review the new seed and sign again." (`:404`) |
+| `PriceUnavailable()` | §2.6.2's copy for the decoded reason, and: "Nothing has been spent." |
+| M1, the expiry before the launch's deadline (a warning, not a refusal) | "The price the Argus Safe set for {Q} expires before this launch's deadline. If it is not renewed, the launch will be refused after {expiry}." Compare `priceOf(quote).expiry` with `p.deadline` |
+
+The form holds no signature across a change: on any of these it discards the unsent permit and starts the preview again
+(§3.1). A permit signed elsewhere with the old hash is refused the same way by the simulation before sending (§3.1 item 5).
+
 ## 3. The portable logic to carry over from PR #144
 
 G5's recommendation names four pieces of portable logic, and this window adds three register items. The
