@@ -149,7 +149,7 @@ contract ArgusMigrationForkTest is Test {
         safe.exec(address(newToken), abi.encodeCall(newToken.approve, (address(lifecycleMig), coverage + lateSurplus)));
         safe.exec(address(lifecycleMig), abi.encodeCall(lifecycleMig.depositNewToken, (address(newToken), coverage, 2e18)));
         assertEq(lifecycleMig.outstanding(), coverage);
-        // Holders are found live and can be any size, so the surplus goes through topUp, not the 50% bounded deposit.
+        // Holders are found live and can be any size, so the surplus goes through topUp, not the bounded deposit.
         safe.exec(address(lifecycleMig), abi.encodeCall(lifecycleMig.topUp, (lateSurplus)));
     }
 
@@ -176,9 +176,12 @@ contract ArgusMigrationForkTest is Test {
     function _burn() internal {
         vm.warp(lifecycleMig.burnAt());
         uint256 deadOldBefore = kairo.balanceOf(DEAD);
+        uint256 oldLeft = kairo.balanceOf(address(lifecycleMig));
         uint256 newLeft = newToken.balanceOf(address(lifecycleMig));
+        assertGt(oldLeft, 0, "the late deposit is still here, so burnAll has real KAIRO to move");
         lifecycleMig.burnAll();
-        assertGt(kairo.balanceOf(DEAD), deadOldBefore);
+        console2.log("real KAIRO burnAll moved to dEaD", oldLeft);
+        assertEq(kairo.balanceOf(DEAD), deadOldBefore + oldLeft, "dEaD gained exactly the contract's KAIRO");
         assertEq(newToken.balanceOf(DEAD), newLeft);
         assertEq(kairo.balanceOf(address(lifecycleMig)), 0);
         assertEq(newToken.balanceOf(address(lifecycleMig)), 0);
@@ -195,6 +198,19 @@ contract ArgusMigrationForkTest is Test {
         _depositNewToken();
         _claimAndLate();
         _burn();
+    }
+
+    /// Ruling V5: KAIRO accepts a transfer to dEaD from an ordinary holder. M1's L-3 asked this of the real token.
+    function test_fork_v5_kairoTransferToDeadSucceeds() public {
+        _skipUnlessForked();
+        uint256 amount = balances[0] / 2;
+        uint256 deadBefore = kairo.balanceOf(DEAD);
+        uint256 holderBefore = kairo.balanceOf(holders[0]);
+        vm.prank(holders[0]);
+        assertTrue(kairo.transfer(DEAD, amount), "transfer returned false");
+        console2.log("KAIRO sent to dEaD by a real holder", amount);
+        assertEq(kairo.balanceOf(DEAD), deadBefore + amount, "dEaD gained the full amount");
+        assertEq(kairo.balanceOf(holders[0]), holderBefore - amount, "holder lost exactly that");
     }
 
     function giveLookalike(address holder, address mig) external {
