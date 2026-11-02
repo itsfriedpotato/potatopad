@@ -12,7 +12,7 @@ Optional: `--creation-block N` (otherwise found by bisecting `eth_getCode`; both
 
 Writes `snapshot.csv`, `excluded.csv`, `tree.json` (the `StandardMerkleTree` dump, leaf types `["address","uint256"]`), `proofs.json` and `holder-contracts.csv`.
 
-Built-in exclusions: zero, `0x...dEaD`, the KAIRO v3 pool, the Arc v4 PoolManager. **Tolly's FeeLocker is listed in `exclusions.kairo.txt`, not built in. That file still says NOT YET COMPLETE: 36 contract holders are unidentified. Do not publish a KAIRO root until they have been reviewed.**
+Built-in exclusions: zero, `0x...dEaD`, the KAIRO v3 pool, the Arc v4 PoolManager. **Tolly's FeeLocker is listed in `exclusions.kairo.txt`, not built in. That file applies ruling W6: exclude only proven pools and lockers. It is measured at block 29,194,401, so re-run `tools/migrate-checks/src/classify-holders.ts` at the real snapshot block before publishing a root.**
 
 Exit codes: 0 ok; 1 bad input or RPC failure; 2 replay inconsistent (negative balance, malformed exclusions, empty tree); 3 the supply self-check failed.
 
