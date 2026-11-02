@@ -262,3 +262,24 @@ Test set: `test/unit/SafePriceFeed.t.sol`
 | S17 | read: no price passes the check (returns 0, which the registry treats as left out; the error differs) (`ArgusV6SafePriceReader.sol`) | KILLED | `test_clearPrice_stopsAtOnce_clearsTheBaseline`, `test_read_price_expiry_boundary_window` |
 | S18 | read: expiry not enforced (`ArgusV6SafePriceReader.sol`) | KILLED | `test_read_price_expiry_boundary_window`, `test_registry_route_primaryAlone_expiry_failsClosed` |
 | S19 | read: expiry second refused (`ArgusV6SafePriceReader.sol`) | KILLED | `test_read_price_expiry_boundary_window` |
+
+## Run D3: the deploy tooling
+
+Python mutants: `python3 tools/mutate/pymutate.py --only <ids>`, lists `tools/mutate/py-mutants/*d3*.json`. Forge: `tools/mutate/mutate.py --project addon --target deployscript`, and
+`--target postunpause-check` for `CheckPortal9`.
+
+| List | What | Mutants | Killed | First pass survivors, now killed by a new test | Not killed, recorded |
+|---|---|---|---|---|---|
+| `deploytools-d3-deploy` | T1: the deploy's gates, its build, its predicted file | 24 | 24 | D3-10 (a stale predicted file) | |
+| `deploytools-d3-arc` | T2: the known venues' rows, refused at deploy | 10 | 10 | | |
+| `deploytools-d3` | T3, T4: the batches' rules, the 12.11b gate, routes, venues | 78 | 78 | D3-87 (a new asset's address at `verify`), D3-95 (the reader's kind) | |
+| `deploytools-d3-measure` | T5: a recorded route, AF-315, AF-329 | 15 | 15 | D3M-4 (a second re-add), D3M-9 (the last sample's liquidity) | |
+| `eventscan-d3` | T6: `--after addon` | 19 | 19 | | |
+| `deploytools-d3-check` | T6: the stage reaches forge | 2 | 2 | | |
+| `deployscript` D12-D23 | T1: `BroadcastAddon`'s gates | 12 | 12 | D12-D15 (each field of the predicted row) | |
+| `postunpause-check` PU7-PU15 | T6: `CheckPortal9`'s stage | 9 | 8 | | **PU7** |
+
+**168 of 169 killed. PU7 is not killed by a unit test:** it skips the call of `_checkAddon` in `_checkParts`, which needs a deployed line. The fork rehearsal shows the call: 251 checks at
+`--after addon` against 233 at 12.11b's stage. Every piece of `_checkAddon` is killed through its harness (PU9-PU13).
+
+Earlier mutants this run moved, re-pointed and re-run, 9 of 9 killed: R2D9, RP1, A12-21, D1, D4, D5, RA11, A18-2, A18-7.

@@ -82,6 +82,90 @@
    "desc": "deployed values: span not read back",
    "find": "        require(feed.maxExpirySpan() == c.maxExpirySpan, \"addon: feed.maxExpirySpan\");\n",
    "replace": ""
+  },
+  {
+   "id": "D12",
+   "file": "script/AddonDeployBase.sol",
+   "desc": "the predicted file's address not compared",
+   "find": "vm.parseJsonAddress(j, string.concat(p, \".address\")) == it.predicted\n",
+   "replace": "it.predicted != address(0)\n"
+  },
+  {
+   "id": "D13",
+   "file": "script/AddonDeployBase.sol",
+   "desc": "the predicted file's salt not compared",
+   "find": "&& vm.parseJsonBytes32(j, string.concat(p, \".salt\")) == it.salt\n",
+   "replace": "\n"
+  },
+  {
+   "id": "D14",
+   "file": "script/AddonDeployBase.sol",
+   "desc": "the predicted file's init code not compared",
+   "find": "&& vm.parseJsonBytes32(j, string.concat(p, \".initCodeHash\")) == keccak256(it.initCode)\n",
+   "replace": "\n"
+  },
+  {
+   "id": "D15",
+   "file": "script/AddonDeployBase.sol",
+   "desc": "the predicted file's runtime hash not compared",
+   "find": "&& vm.parseJsonBytes32(j, string.concat(p, \".runtimeCodeHash\")) == _runtimeCodeHash(it.initCode),",
+   "replace": "&& true,"
+  },
+  {
+   "id": "D16",
+   "file": "script/AddonDeployBase.sol",
+   "desc": "before stage B passes",
+   "find": "require(c.portal.code.length != 0, \"addon: stage B has not run: the line's Portal has no code\");",
+   "replace": "require(c.portal.code.length == 0 || c.portal != address(0), \"addon: stage B has not run: the line's Portal has no code\");"
+  },
+  {
+   "id": "D17",
+   "file": "script/AddonDeployBase.sol",
+   "desc": "a Safe without code passes",
+   "find": "require(c.safe.code.length != 0, \"addon: the Safe has no code\");",
+   "replace": ""
+  },
+  {
+   "id": "D18",
+   "file": "script/AddonDeployBase.sol",
+   "desc": "the approved hash not compared",
+   "find": "vm.parseJsonBytes32(approval, \".sha256\") == sha256(bytes(config)),",
+   "replace": "vm.parseJsonBytes32(approval, \".sha256\") != bytes32(0) || bytes(config).length != 0,"
+  },
+  {
+   "id": "D19",
+   "file": "script/AddonDeployBase.sol",
+   "desc": "any sender passes",
+   "find": "sender == vm.parseJsonAddress(vm.readFile(_lineConfigPath()), \".addresses.deployer\"),",
+   "replace": "sender != address(0) || bytes(_lineConfigPath()).length != 0,"
+  },
+  {
+   "id": "D20",
+   "file": "script/AddonDeployBase.sol",
+   "desc": "a non-loopback rehearsal passes",
+   "find": "if (u[i] != loop[i]) return false;",
+   "replace": ""
+  },
+  {
+   "id": "D21",
+   "file": "script/AddonDeployBase.sol",
+   "desc": "the broadcast redeploys what exists",
+   "find": "if (its[i].predicted.code.length != 0) continue;",
+   "replace": ""
+  },
+  {
+   "id": "D22",
+   "file": "script/AddonDeployBase.sol",
+   "desc": "the gas headroom's factor",
+   "find": "return (used + intrinsic) * GAS_HEADROOM_PCT / 100 + GAS_HEADROOM_FLAT;",
+   "replace": "return (used + intrinsic) * 100 / 100 + GAS_HEADROOM_FLAT;"
+  },
+  {
+   "id": "D23",
+   "file": "script/AddonDeployBase.sol",
+   "desc": "the runtime hash of the init code",
+   "find": "return keccak256(a.code);",
+   "replace": "return keccak256(initCode);"
   }
  ]
 }

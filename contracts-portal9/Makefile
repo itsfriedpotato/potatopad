@@ -1,6 +1,6 @@
 # Portal 9 CI gates (P0 Step 5). Every target is read-only on chain; nothing broadcasts.
-#   make ci      -> session-log + build (no warnings) + sizes + test (no fork suites) + reqs-strict + audit-index + pytests,
-#                   then the v4 quote add-on's non-fork gates (addon-build + addon-lint + addon-test; run D2).
+#   make ci      -> session-log + build (no warnings) + sizes + test (no fork suites) + reqs-strict + audit-index,
+#                   addon-build, pytests, then the v4 quote add-on's other non-fork gates (addon-lint + addon-test; run D2).
 #                   Deterministic, no network (v2.20 R15b Q5).
 #   make ci-fork -> build (no warnings) + the fork suites only (test/*/fork/*); refuses to run without ARC_RPC_URL.
 #                   One test thread by default (FORK_THREADS=<n> overrides it).
@@ -11,7 +11,8 @@ MAX_RUNTIME_BYTES ?= 24000   # PRD R-POR-12 / §9.2: every contract < 24,000 byt
 
 .PHONY: addon-build addon-lint addon-test addon-test-fork addon-predict addon-mutate session-log ci ci-fork fork-env build sizes test test-fork fullline-invariants reqs reqs-strict audit-index pytests stdjson stdjson-bundle fmt-check clean mutate mutate-check
 
-ci: session-log build sizes test reqs-strict audit-index pytests addon-build addon-lint addon-test
+# addon-build before pytests (run D3): the add-on's batch tools read its artifacts, and their tests skip without them.
+ci: session-log build sizes test reqs-strict audit-index addon-build pytests addon-lint addon-test
 
 # M, 2026-10-06 (i): the root SESSION_LOG.md is frozen at its content in 975360975f3c (blob below). Every edit to it
 # made PR #144 conflict, and GitHub then runs no CI there. Sessions log in docs/portal9/SESSION_LOG.md. Round-1 review

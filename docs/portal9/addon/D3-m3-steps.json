@@ -1,0 +1,104 @@
+[
+ {
+  "step": "set-reader V4_RECORDED_TWAP",
+  "nonce": 6,
+  "safeTxHash": "0x315594b25f6ddc3712e63f28c34b6334ef52156cbceda34bd56888d81e90c9e5",
+  "simulated": "simulated",
+  "result": "{\"hash\": \"0x1cdf201fd82355140ce5b340ce54a19784157c166a885dcb76c18dec6fa6bb7d\", \"gasUsed\": 105009, \"nonce\": 7, \"approvals\": [\"0xceeadfe9c799237ef5d2674dd87ab21906c82de695f766190837b506bb0d254a\", \"0x09e78b8fc76ffceaef1a8937edffc7037574a78abb017a52e6f72861b39caa29\"]}",
+  "note": ""
+ },
+ {
+  "step": "venue approve RECORDER",
+  "nonce": 7,
+  "safeTxHash": "0xed61417a58cb71b5ef42397c7eedf6bee7ef94993069a8232acf03e2d02f256d",
+  "simulated": "simulated",
+  "result": "{\"hash\": \"0x9dfe510d9ab5b004d1b9963e8f5c2d03959c64de906f53576c47ba423f2c456f\", \"gasUsed\": 104635, \"nonce\": 8, \"approvals\": [\"0xa15c0a91dd42c15adbd0e45762f1f9d919358fbee3699f50deda75692c2547dd\", \"0xe7247795d94bc39c407de74a3e018873c2a878e4403cb9de8976223770882c16\"]}",
+  "note": "",
+  "evidence": "evidence: MATCHES every pin"
+ },
+ {
+  "step": "set-reader SAFE_SET_PRICE",
+  "nonce": 8,
+  "safeTxHash": "0xe0ad6219534f934e6d99202faeaa619d2946e89b06e74e4fb0ae23bcda4c11b8",
+  "simulated": "simulated",
+  "result": "{\"hash\": \"0x83dba34ef3f5c49cb48b0566eb4c372c6fce81da3fa6adb269a739a36a3d90da\", \"gasUsed\": 104941, \"nonce\": 9, \"approvals\": [\"0x82a006c5fc4a47355c468ad7dc07dd5db7680f24c278bbd31286be4a370b13f6\", \"0xe491e0ed3bc4f0721bc0c0a7395c6d18030782166f77ac551a0f2c9fa8421c93\"]}",
+  "note": ""
+ },
+ {
+  "step": "venue approve SAFE_FEED",
+  "nonce": 9,
+  "safeTxHash": "0xb23d8f5be515df8d8839301f556114d3bc42a203dad6c8d32a139f915ce31511",
+  "simulated": "simulated",
+  "result": "{\"hash\": \"0xe68a239dd7a696e09b3ebda9bbe93ac8c55e2d295debed9089939d792118467a\", \"gasUsed\": 104623, \"nonce\": 10, \"approvals\": [\"0x35c29ac4fe3e0728f0ad0499c9ae771643e8ae7545f4f659aa15f0f2c36a2464\", \"0xc3428f307259717781c63151753237d4b60419bf3e75bb3892dc60e0b0755612\"]}",
+  "note": "",
+  "evidence": "evidence: MATCHES every pin"
+ },
+ {
+  "step": "keeper 0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+  "nonce": 10,
+  "safeTxHash": "0xe725ddc5a28739d26b3e9dddd69ca250d95453998e63f1ea56434f992765d30b",
+  "simulated": "simulated",
+  "result": "{\"hash\": \"0xc546456fbbe3215dd6fb09e1d7e4068ac567234042b46439d4c8303fc1c49ead\", \"gasUsed\": 78853, \"nonce\": 11, \"approvals\": [\"0x5c6fb8c090921da019c48bce60ad3ec12d933b7e8135839b7895a12210c83119\", \"0x39f1963ac43263c99e1db538cb91a7ceaf105588e97507cf1e557281e0cb0e5b\"]}",
+  "note": ""
+ },
+ {
+  "step": "add-feed WETH",
+  "nonce": 11,
+  "safeTxHash": "0xa38ed734c2e0ac22033b157110d14b499958fbdcc6c5f03351c2828673936b86",
+  "simulated": "simulated",
+  "result": "{\"hash\": \"0xbda44eb14bc06b0bd443c600e464c236254b098b351a72efe505540c085337d2\", \"gasUsed\": 234873, \"nonce\": 12, \"approvals\": [\"0x7289e1479a269b11c1a1c2ff00e9e9acb62c1460bc0fa5f73f762e39483c8c54\", \"0x265542108e742d6c4c8f6e7d0d55d396d323d54becc11126464b3f7651fe9ae1\"]}",
+  "note": ""
+ },
+ {
+  "step": "set-feed-params WETH",
+  "nonce": 12,
+  "safeTxHash": "0xd66c3a844e30aece79f94656a3bcf0d630dab33f75bfb317569f89ab92d6668e",
+  "simulated": "simulated",
+  "result": "{\"hash\": \"0xaed267db6aee5a5115bc6fe6343b0de155a760a6bb4ce0cd864f976941c5c02e\", \"gasUsed\": 69259, \"nonce\": 13, \"approvals\": [\"0x6c81c411f40ca3715c486e75d02bd64f53ba6a2097f31ad8111497b2661247d4\", \"0x318e39aa5adb9fcdf8b6abf2ba18b7a9deee11e31f321e0aa5ed98e5a5a970c4\"]}",
+  "note": ""
+ },
+ {
+  "step": "a band over the ceiling",
+  "refused": "addon-batch REFUSED: set-band WETH: the band's hi / lo is 4.0000, above the hookless ceiling 4 (addon_batch.py BAND_CEILING_*; M's decision, ADDON_CONTRACTS.md \u00a71 and \u00a79)"
+ },
+ {
+  "step": "set-band WETH",
+  "nonce": 13,
+  "safeTxHash": "0xff9367812ba14458102b392be739fbc8b3e4ab595441affa1700f7899728054e",
+  "simulated": "simulated",
+  "result": "{\"hash\": \"0xd8c4f28966d1781850693f6f3229accf110fec83a45aedb0dd8192daec932c80\", \"gasUsed\": 86947, \"nonce\": 14, \"approvals\": [\"0x12a921fa692e89dee9654dd03a6433750bb6cc68c055acdfe995d24a1aba1c51\", \"0x35abd58bd1b4a21382a42bff31e890f129fca4eb10e7ddfb26c511386b25ddf0\"]}",
+  "note": ""
+ },
+ {
+  "step": "price pools WETH",
+  "nonce": 14,
+  "safeTxHash": "0x2aea697f7d455e24df97fa408342e811431df5e72143f229efa6082d01a04ef5",
+  "simulated": "not simulated",
+  "result": "{\"hash\": \"0x0c4647ce8a19514bccf0651b6818d69d7243d3d80bad3f87a80a2f4e6126e109\", \"gasUsed\": 433451, \"nonce\": 15, \"approvals\": [\"0x2fc09704d9b6350cbb9c6371730c3a7be28c71b7bb8e37f4c459bf58dee03692\", \"0x1ba8cc370a0588223d14733165b39c7d11fc27c78f9f7bac145c23c64a55b94a\"]}",
+  "note": ""
+ },
+ {
+  "step": "result",
+  "asset": "WETH",
+  "liquidity": "1062904047299574",
+  "floor": "265726011824893",
+  "consult": [
+   "-199106 [-1.991e5]",
+   "1062904047299574 [1.062e15]",
+   "1062904047299574 [1.062e15]",
+   "0",
+   "0",
+   "false"
+  ],
+  "band": [
+   "1504102225762098673288",
+   "4512306677286296019866"
+  ],
+  "postCheck": "post-check: priceVenues(0xA3A5e606504b474c735F00f9f0CFFa2Db0C037a2) = (true, V4_RECORDED_TWAP); setPricePools(WETH, [0x128cC466B61f542da60c70e3aA11c10e19B84EDB], 0) passes in an eth_call from the Safe (nothing sent); the reader answers 2256153338643148009933 (USD 1e18 per whole token)",
+  "priceUsd": [
+   "2256153338643148009933 [2.256e21]",
+   "28876451 [2.887e7]",
+   "true"
+  ]
+ }
+]

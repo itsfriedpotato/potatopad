@@ -1,0 +1,1452 @@
+{
+ "_comment": "Run D3 (T3): written by measure_7d_ranges.py; see its docstring for what each number is.",
+ "head": 29147998,
+ "headTimestamp": 1793617502,
+ "from": 27955031,
+ "fromTimestamp": 1793012702,
+ "poolsSwapped": 6845,
+ "swaps": 633522,
+ "requests": 3604,
+ "pools": [
+  {
+   "poolId": "0xa2ed014384e061ec2aaccea186d41798dcf4da29264c44a676d3006fdc252ae0",
+   "swaps": 39692,
+   "key": {
+    "currency0": "0x3600000000000000000000000000000000000000",
+    "currency1": "0x4621a0baa0b5d97aae77704cf2a84dabe78a4fed",
+    "fee": 0,
+    "tickSpacing": 200,
+    "hooks": "0x173c4bdd5cf95a935d2b5636c573c5f4df062044",
+    "initializedAtBlock": 21656057
+   },
+   "spotHiOverLo": 1.0474,
+   "mean600HiOverLo": 1.0462,
+   "hookBits": "0x2044",
+   "family": "Portal 7 bits",
+   "usdcCounter": true,
+   "fullWeek": true
+  },
+  {
+   "poolId": "0x19f9b0344d506b942794a4e1bbdae0c057461424b0b210c4f3a9a233bdc92b9e",
+   "swaps": 14030,
+   "key": {
+    "currency0": "0x3600000000000000000000000000000000000000",
+    "currency1": "0xbf1fdc20fbe85c3a58e0124e242662a1952293f9",
+    "fee": 0,
+    "tickSpacing": 200,
+    "hooks": "0x173c4bdd5cf95a935d2b5636c573c5f4df062044",
+    "initializedAtBlock": 21287639
+   },
+   "spotHiOverLo": 1.0311,
+   "mean600HiOverLo": 1.0283,
+   "hookBits": "0x2044",
+   "family": "Portal 7 bits",
+   "usdcCounter": true,
+   "fullWeek": true
+  },
+  {
+   "poolId": "0x1f84558a393805621b0c6308ff2d0284f33f03be4accbe97d3034c8b19533e28",
+   "swaps": 6459,
+   "key": {
+    "currency0": "0x3600000000000000000000000000000000000000",
+    "currency1": "0xfeccfc07b272462f9de5fcd2e1eac4af8637602a",
+    "fee": 10000,
+    "tickSpacing": 200,
+    "hooks": "0xa5ef530ef0ad37b72bb17b102ac2b08091fee044",
+    "initializedAtBlock": 27963974
+   },
+   "spotHiOverLo": 13.3077,
+   "mean600HiOverLo": 8.8149,
+   "hookBits": "0x2044",
+   "family": "Portal 7 bits",
+   "usdcCounter": true,
+   "fullWeek": false
+  },
+  {
+   "poolId": "0xd9133187331e20885fd1b4ff2f18b892f94793ddaf808b1db6d4ef29ca58b943",
+   "swaps": 6364,
+   "key": {
+    "currency0": "0x0000000000000000000000000000000000000000",
+    "currency1": "0x394d38f807ee0027a182216f5e67a15ae441fa2e",
+    "fee": 0,
+    "tickSpacing": 200,
+    "hooks": "0x47e7936ae9891e61c5123db720593c05de7120cc",
+    "initializedAtBlock": 21170394
+   },
+   "spotHiOverLo": 1.8806,
+   "mean600HiOverLo": 1.8002,
+   "hookBits": "0x20cc",
+   "family": "Portal 8 bits",
+   "usdcCounter": false,
+   "fullWeek": true
+  },
+  {
+   "poolId": "0x278eab5f794ccbaa85dd7cd275e56bf563d8d26e35fd717800f39340f9730c3a",
+   "swaps": 6363,
+   "key": {
+    "currency0": "0x08adbf431569a1aacac2606d2adcd18f4ebf2a71",
+    "currency1": "0x3600000000000000000000000000000000000000",
+    "fee": 10000,
+    "tickSpacing": 200,
+    "hooks": "0x19b58a4555760558763d62f16250bb1890182044",
+    "initializedAtBlock": 21754757
+   },
+   "spotHiOverLo": 1.3959,
+   "mean600HiOverLo": 1.3905,
+   "hookBits": "0x2044",
+   "family": "Portal 7 bits",
+   "usdcCounter": true,
+   "fullWeek": true
+  },
+  {
+   "poolId": "0x97aad388977d020a196d0895926533fd9132d884286c5f55b745ed93556a524b",
+   "swaps": 6089,
+   "key": {
+    "currency0": "0x3600000000000000000000000000000000000000",
+    "currency1": "0x75e484383d83793b5f4df812410a0a393eb3c6ea",
+    "fee": 10000,
+    "tickSpacing": 200,
+    "hooks": "0xec1887c1f87179c7890c83c801d5f82740dd2044",
+    "initializedAtBlock": 28429469
+   },
+   "spotHiOverLo": 20.1013,
+   "mean600HiOverLo": 11.9254,
+   "hookBits": "0x2044",
+   "family": "Portal 7 bits",
+   "usdcCounter": true,
+   "fullWeek": false
+  },
+  {
+   "poolId": "0x435b2420e2a365b49a37948c8129aa2fdac365fb874e1e6059ed9550ad9bdfa0",
+   "swaps": 5149,
+   "key": {
+    "currency0": "0x3600000000000000000000000000000000000000",
+    "currency1": "0xa05f77689c82eeb5e5c5c2a8bc3ce654a891627c",
+    "fee": 10000,
+    "tickSpacing": 200,
+    "hooks": "0x2105cd54b6022d2660271d004d9ddb9fc683e044",
+    "initializedAtBlock": 27975865
+   },
+   "spotHiOverLo": 34.8625,
+   "mean600HiOverLo": 23.6749,
+   "hookBits": "0x2044",
+   "family": "Portal 7 bits",
+   "usdcCounter": true,
+   "fullWeek": false
+  },
+  {
+   "poolId": "0x69148b7db2375b52e50efc475d8036f68967e50d7091de17fb9ad9ea0fb75687",
+   "swaps": 4027,
+   "key": {
+    "currency0": "0x3600000000000000000000000000000000000000",
+    "currency1": "0x61e230f2562b503a3c9a9af57d41c773f229e1ae",
+    "fee": 10000,
+    "tickSpacing": 200,
+    "hooks": "0xe9078c9c6d87bf0e55318724f2aabbb87cb02044",
+    "initializedAtBlock": 27984417
+   },
+   "spotHiOverLo": 21.3193,
+   "mean600HiOverLo": 17.3376,
+   "hookBits": "0x2044",
+   "family": "Portal 7 bits",
+   "usdcCounter": true,
+   "fullWeek": false
+  },
+  {
+   "poolId": "0xa3abdb2721cd343da530ff6fd0ad73f3caa77163ea2fb8206847249f9bba57d5",
+   "swaps": 3868,
+   "key": {
+    "currency0": "0x3600000000000000000000000000000000000000",
+    "currency1": "0x5849fd68a097b3ee7d87ce88a0fcbb76857648ff",
+    "fee": 0,
+    "tickSpacing": 200,
+    "hooks": "0x173c4bdd5cf95a935d2b5636c573c5f4df062044",
+    "initializedAtBlock": 21157179
+   },
+   "spotHiOverLo": 1.0218,
+   "mean600HiOverLo": 1.0215,
+   "hookBits": "0x2044",
+   "family": "Portal 7 bits",
+   "usdcCounter": true,
+   "fullWeek": true
+  },
+  {
+   "poolId": "0x1c0523377296238f6a2fd25cb3b15f75e280eb330ad29f843b974eec264dfe31",
+   "swaps": 3701,
+   "key": {
+    "currency0": "0x0000000000000000000000000000000000000000",
+    "currency1": "0x75d658f8101fbe6dc217fbba7e20a0312af5fa2e",
+    "fee": 0,
+    "tickSpacing": 200,
+    "hooks": "0x47e7936ae9891e61c5123db720593c05de7120cc",
+    "initializedAtBlock": 21234950
+   },
+   "spotHiOverLo": 2.6093,
+   "mean600HiOverLo": 2.5154,
+   "hookBits": "0x20cc",
+   "family": "Portal 8 bits",
+   "usdcCounter": false,
+   "fullWeek": true
+  },
+  {
+   "poolId": "0xb3f441e8871840ecfcb284e5cbb5b9c21a50e961e1c50109bdced25e429f00cc",
+   "swaps": 3640,
+   "key": {
+    "currency0": "0x3600000000000000000000000000000000000000",
+    "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+    "fee": 9850,
+    "tickSpacing": 99,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 21088887
+   },
+   "spotHiOverLo": 1.8031,
+   "mean600HiOverLo": 1.7554,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": true,
+   "fullWeek": true
+  },
+  {
+   "poolId": "0xd93cced8d533eadbb3629a2d667391cc7c10e152d945d0aef7aa94af3c3da9ca",
+   "swaps": 3080,
+   "key": {
+    "currency0": "0x24ff091cfdc6f305473df814f33277fc50c231ed",
+    "currency1": "0x3600000000000000000000000000000000000000",
+    "fee": 10000,
+    "tickSpacing": 200,
+    "hooks": "0x3b11bbc3c9785d3621e3a38a979871ca53436044",
+    "initializedAtBlock": 28497891
+   },
+   "spotHiOverLo": 31.9475,
+   "mean600HiOverLo": 20.609,
+   "hookBits": "0x2044",
+   "family": "Portal 7 bits",
+   "usdcCounter": true,
+   "fullWeek": false
+  },
+  {
+   "poolId": "0x3468d3d0fbd2bba2434d59ec295709a0d757dabd7cc3073ba5f71a30b7a64a7b",
+   "swaps": 2818,
+   "key": {
+    "currency0": "0x3600000000000000000000000000000000000000",
+    "currency1": "0xa8abd23ef58871b34acae9a7a32457c9c2dd85d1",
+    "fee": 10000,
+    "tickSpacing": 200,
+    "hooks": "0xc01da851538e6ed2955cbf528a7a549bd6fd6044",
+    "initializedAtBlock": 27958005
+   },
+   "spotHiOverLo": 7.4925,
+   "mean600HiOverLo": 6.1494,
+   "hookBits": "0x2044",
+   "family": "Portal 7 bits",
+   "usdcCounter": true,
+   "fullWeek": false
+  },
+  {
+   "poolId": "0xd705a065197979dff5470aa277bff757b2412483f0446ee16862a101f7d94e3b",
+   "swaps": 2668,
+   "key": {
+    "currency0": "0x0649aeb5b9a9e83f571c20f55634d0ee455d2919",
+    "currency1": "0x3600000000000000000000000000000000000000",
+    "fee": 10000,
+    "tickSpacing": 200,
+    "hooks": "0x8f20c7816229127c0725768f3631850e3264e044",
+    "initializedAtBlock": 27973062
+   },
+   "spotHiOverLo": 6.8063,
+   "mean600HiOverLo": 5.8612,
+   "hookBits": "0x2044",
+   "family": "Portal 7 bits",
+   "usdcCounter": true,
+   "fullWeek": false
+  },
+  {
+   "poolId": "0x7f0cf142863a0a05db19d4164e57d56a06434b67dff99b12b2ed48c45a3b0c5f",
+   "swaps": 2258,
+   "key": {
+    "currency0": "0x28b7713b33125d365ac16a521bc8100613b6658b",
+    "currency1": "0x3600000000000000000000000000000000000000",
+    "fee": 10000,
+    "tickSpacing": 200,
+    "hooks": "0x073ded4d4eaa387a3a830ce154942fb255f56044",
+    "initializedAtBlock": 27960868
+   },
+   "spotHiOverLo": 6.6486,
+   "mean600HiOverLo": 5.5247,
+   "hookBits": "0x2044",
+   "family": "Portal 7 bits",
+   "usdcCounter": true,
+   "fullWeek": false
+  },
+  {
+   "poolId": "0xffc14015e15378de5ef05e9ebe5fc410e8aebb5fcf5dbfba6589e826021a1f84",
+   "swaps": 2085,
+   "key": {
+    "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+    "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+    "fee": 2500,
+    "tickSpacing": 25,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 21199401
+   },
+   "spotHiOverLo": 1.7552,
+   "mean600HiOverLo": 1.683,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": false,
+   "fullWeek": true
+  },
+  {
+   "poolId": "0xe75a73126ba8a2d3bde10aeb4ef0f78b5092f8e931198733fec8cdf85d46c23a",
+   "swaps": 2067,
+   "key": {
+    "currency0": "0x3600000000000000000000000000000000000000",
+    "currency1": "0xb431c7a4e9ecbb941c71e29bacb59e80b5b78e00",
+    "fee": 10000,
+    "tickSpacing": 200,
+    "hooks": "0xeb98f2d6a4644288f7cb30873e7d1acdf1b32044",
+    "initializedAtBlock": 27991040
+   },
+   "spotHiOverLo": 6.9239,
+   "mean600HiOverLo": 5.3658,
+   "hookBits": "0x2044",
+   "family": "Portal 7 bits",
+   "usdcCounter": true,
+   "fullWeek": false
+  },
+  {
+   "poolId": "0x5e62c38ad102f8605bc8a07b66024b61a308881a239248c1fb6fb781bb55de9c",
+   "swaps": 1801,
+   "key": {
+    "currency0": "0x3600000000000000000000000000000000000000",
+    "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+    "fee": 180,
+    "tickSpacing": 2,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 22388285
+   },
+   "spotHiOverLo": 1.0099,
+   "mean600HiOverLo": 1.0098,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": true,
+   "fullWeek": true
+  },
+  {
+   "poolId": "0xcb39398862db54384d5bc8c98077e012a5ae7cb1dbc3c6fcaf256c5e10568ab8",
+   "swaps": 1618,
+   "key": {
+    "currency0": "0x3600000000000000000000000000000000000000",
+    "currency1": "0xfa3ffdf775cc3f6ac82cd258fb948a8a21e1749e",
+    "fee": 0,
+    "tickSpacing": 60,
+    "hooks": "0xc780c0f4aac690908854d351b8bfda2812daefdc",
+    "initializedAtBlock": 23037114
+   },
+   "spotHiOverLo": 2.0567,
+   "mean600HiOverLo": 2.054,
+   "hookBits": "0x2fdc",
+   "family": "other hook",
+   "usdcCounter": true,
+   "fullWeek": true
+  },
+  {
+   "poolId": "0x1bb5c22ae4560dc887164d96ebeaa756130948314ce132fee3c8d14e5b95758b",
+   "swaps": 1587,
+   "key": {
+    "currency0": "0x3600000000000000000000000000000000000000",
+    "currency1": "0x4c9b47dbd5933aa4574b2c27f82419e4dbbd0222",
+    "fee": 10000,
+    "tickSpacing": 200,
+    "hooks": "0x66845d0ee5dece082746949691186a2c0f236044",
+    "initializedAtBlock": 21237418
+   },
+   "spotHiOverLo": 1.6504,
+   "mean600HiOverLo": 1.5779,
+   "hookBits": "0x2044",
+   "family": "Portal 7 bits",
+   "usdcCounter": true,
+   "fullWeek": true
+  },
+  {
+   "poolId": "0x2e6e7f11473f1534c44954c6ff96848bf950ec20078686bd2e5f894893fbe560",
+   "swaps": 1579,
+   "key": {
+    "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+    "currency1": "0x3600000000000000000000000000000000000000",
+    "fee": 8388608,
+    "tickSpacing": 10,
+    "hooks": "0x8c960de62a26a688b72e6cbf644f46715642a080",
+    "initializedAtBlock": 27090296
+   },
+   "spotHiOverLo": 1.071,
+   "mean600HiOverLo": 1.0694,
+   "hookBits": "0x2080",
+   "family": "other hook",
+   "usdcCounter": true,
+   "fullWeek": true
+  },
+  {
+   "poolId": "0xbfadba5480527eef63305eb3dcaad2f77f201dc7f31d8a25ad66ec8032aa60a3",
+   "swaps": 1439,
+   "key": {
+    "currency0": "0x3600000000000000000000000000000000000000",
+    "currency1": "0x5091c240a993e549decdf76f9bad60c376cf5c74",
+    "fee": 10000,
+    "tickSpacing": 200,
+    "hooks": "0x8a8898f57d0068e6e2babad26cf9c81d26326044",
+    "initializedAtBlock": 27949264
+   },
+   "spotHiOverLo": 44.8386,
+   "mean600HiOverLo": 14.8299,
+   "hookBits": "0x2044",
+   "family": "Portal 7 bits",
+   "usdcCounter": true,
+   "fullWeek": true
+  },
+  {
+   "poolId": "0xe68ba1ac44fe2b602ae95c05df0d3b8940e81ad16d859e63449b6fb5c64f2f8f",
+   "swaps": 1297,
+   "key": {
+    "currency0": "0x128cc466b61f542da60c70e3aa11c10e19b84edb",
+    "currency1": "0x3600000000000000000000000000000000000000",
+    "fee": 2900,
+    "tickSpacing": 5,
+    "hooks": "0x1df2971b2dfb0e80d7061dbe5e73688ba6552800",
+    "initializedAtBlock": 21767750
+   },
+   "spotHiOverLo": 1.1457,
+   "mean600HiOverLo": 1.1454,
+   "hookBits": "0x2800",
+   "family": "other hook",
+   "usdcCounter": true,
+   "fullWeek": true
+  },
+  {
+   "poolId": "0x51a8508e34218236f10777484bdad96fc1c54d2484baa34e0c0fdee208c917b4",
+   "swaps": 1294,
+   "key": {
+    "currency0": "0x3600000000000000000000000000000000000000",
+    "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+    "fee": 500,
+    "tickSpacing": 1,
+    "hooks": "0x1df2971b2dfb0e80d7061dbe5e73688ba6552800",
+    "initializedAtBlock": 22525521
+   },
+   "spotHiOverLo": 1.0111,
+   "mean600HiOverLo": 1.011,
+   "hookBits": "0x2800",
+   "family": "other hook",
+   "usdcCounter": true,
+   "fullWeek": true
+  },
+  {
+   "poolId": "0x3bd11f1a8cfd8f27d8cc46e6a1c896dbcc993135e191b9483d745906b85fc63a",
+   "swaps": 1087,
+   "key": {
+    "currency0": "0x3600000000000000000000000000000000000000",
+    "currency1": "0x4c9b47dbd5933aa4574b2c27f82419e4dbbd0222",
+    "fee": 19000,
+    "tickSpacing": 190,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 25094938
+   },
+   "spotHiOverLo": 1.7341,
+   "mean600HiOverLo": 1.5556,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": true,
+   "fullWeek": true
+  },
+  {
+   "poolId": "0xb6e633dc617fe8e83282b266275cc093910ca40880608758e5c6fecccd097302",
+   "swaps": 1040,
+   "key": {
+    "currency0": "0x128cc466b61f542da60c70e3aa11c10e19b84edb",
+    "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+    "fee": 2500,
+    "tickSpacing": 25,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 22979176
+   },
+   "spotHiOverLo": 1.7537,
+   "mean600HiOverLo": 1.7013,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": false,
+   "fullWeek": true
+  },
+  {
+   "poolId": "0xeb0fd02fb8044d5514fb6e165ee134fd547eff0378bb33b76f4b81d8b03bd1ae",
+   "swaps": 874,
+   "key": {
+    "currency0": "0x3600000000000000000000000000000000000000",
+    "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+    "fee": 500,
+    "tickSpacing": 10,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 2571955
+   },
+   "spotHiOverLo": 1.0098,
+   "mean600HiOverLo": 1.0097,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": true,
+   "fullWeek": true
+  },
+  {
+   "poolId": "0xc510e54d5cee9f8512280f9d3317431aa1fbf78d1a492eac7483cb0a0749b253",
+   "swaps": 741,
+   "key": {
+    "currency0": "0x3600000000000000000000000000000000000000",
+    "currency1": "0xa3de1dda14e4b3ce2eee2f8c1e49315effc15be2",
+    "fee": 10000,
+    "tickSpacing": 200,
+    "hooks": "0x9d1651d3d4f320de34c5f62d38f3e9596d462044",
+    "initializedAtBlock": 22055353
+   },
+   "spotHiOverLo": 2.025,
+   "mean600HiOverLo": 1.9665,
+   "hookBits": "0x2044",
+   "family": "Portal 7 bits",
+   "usdcCounter": true,
+   "fullWeek": true
+  },
+  {
+   "poolId": "0x43d6152184604afd6b042b10581732773f38a3b78a853f162fbe22d78473da24",
+   "swaps": 706,
+   "key": {
+    "currency0": "0x128cc466b61f542da60c70e3aa11c10e19b84edb",
+    "currency1": "0x3600000000000000000000000000000000000000",
+    "fee": 1500,
+    "tickSpacing": 15,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 22307018
+   },
+   "spotHiOverLo": 1.1402,
+   "mean600HiOverLo": 1.1393,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": true,
+   "fullWeek": true
+  },
+  {
+   "poolId": "0xf387663ae6f944afd46247038a49aec0187b0f656f681d9722b215a2f8e3bf2c",
+   "swaps": 700,
+   "key": {
+    "currency0": "0x3600000000000000000000000000000000000000",
+    "currency1": "0xe0f742b41353476f6da17cb32a27b9fbb6dfa18b",
+    "fee": 0,
+    "tickSpacing": 60,
+    "hooks": "0x043efe7c1f5f20e87f7b01ba6068029a018e6044",
+    "initializedAtBlock": 27358421
+   },
+   "spotHiOverLo": 1.0920505033435711e+21,
+   "mean600HiOverLo": 162973714214.1145,
+   "hookBits": "0x2044",
+   "family": "Portal 7 bits",
+   "usdcCounter": true,
+   "fullWeek": true
+  },
+  {
+   "poolId": "0x85ff2b5048d26bbdf37e249333b59891605149a4a5476cea5c93050501e0f83d",
+   "swaps": 639,
+   "key": {
+    "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+    "currency1": "0x3600000000000000000000000000000000000000",
+    "fee": 1500,
+    "tickSpacing": 15,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 22346522
+   },
+   "spotHiOverLo": 1.0698,
+   "mean600HiOverLo": 1.0696,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": true,
+   "fullWeek": true
+  },
+  {
+   "poolId": "0x0e3778957c57c367e7ea5513122d3e300a1ee635166e22d07c284b01dcea1f95",
+   "swaps": 612,
+   "key": {
+    "currency0": "0x128cc466b61f542da60c70e3aa11c10e19b84edb",
+    "currency1": "0x3600000000000000000000000000000000000000",
+    "fee": 2500,
+    "tickSpacing": 25,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 21195319
+   },
+   "spotHiOverLo": 1.1526,
+   "mean600HiOverLo": 1.1394,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": true,
+   "fullWeek": true
+  },
+  {
+   "poolId": "0xd77a1efbc8d143b100cf2496ff970da0a616a6796886e6ba1f45e7d7e09bb150",
+   "swaps": 609,
+   "key": {
+    "currency0": "0x0000000000000000000000000000000000000000",
+    "currency1": "0xa163d7624da3b5d9182c50eab5b8cd247ae861bb",
+    "fee": 0,
+    "tickSpacing": 25,
+    "hooks": "0xb6a65950534f061618b4ae102fbcbb8541a8e0cc",
+    "initializedAtBlock": 21130901
+   },
+   "spotHiOverLo": 1.1663,
+   "mean600HiOverLo": 1.1657,
+   "hookBits": "0x20cc",
+   "family": "Portal 8 bits",
+   "usdcCounter": false,
+   "fullWeek": true
+  },
+  {
+   "poolId": "0x33089ff4405e1acad7e60673d3b2e923cec7bb7c352e698fda5b5df8a8bc9175",
+   "swaps": 588,
+   "key": {
+    "currency0": "0x05f0c3a9b463712dcd30ac791ebe8ae689b998f7",
+    "currency1": "0x3600000000000000000000000000000000000000",
+    "fee": 10000,
+    "tickSpacing": 200,
+    "hooks": "0x5478af7bbc5de6ff19214647e7a667154377a044",
+    "initializedAtBlock": 27972399
+   },
+   "spotHiOverLo": 4.8299,
+   "mean600HiOverLo": 1.7133,
+   "hookBits": "0x2044",
+   "family": "Portal 7 bits",
+   "usdcCounter": true,
+   "fullWeek": false
+  },
+  {
+   "poolId": "0x9c99770787461f21f0afe3100b2347cc6290d66a68d5485637f6d234aefcf4ca",
+   "swaps": 552,
+   "key": {
+    "currency0": "0x3600000000000000000000000000000000000000",
+    "currency1": "0xa038ec9fd0af54660f478b5943aa4f23a1dc6a10",
+    "fee": 10000,
+    "tickSpacing": 200,
+    "hooks": "0x33eefed5b81e4dbe20122fe99bcaec3a9d37a044",
+    "initializedAtBlock": 27971446
+   },
+   "spotHiOverLo": 5.2001,
+   "mean600HiOverLo": 1.6232,
+   "hookBits": "0x2044",
+   "family": "Portal 7 bits",
+   "usdcCounter": true,
+   "fullWeek": false
+  },
+  {
+   "poolId": "0x54d5fe8ee7a9546ce74ebe06c1d040defb7757410a627d4793d62a77eaaae4bf",
+   "swaps": 510,
+   "key": {
+    "currency0": "0x3600000000000000000000000000000000000000",
+    "currency1": "0x8e98a62a995a50eca9979bfa016f91bf36a8f9d9",
+    "fee": 10000,
+    "tickSpacing": 200,
+    "hooks": "0xdb0bfde55fea51eaea8f6cc91d5a253c9265a044",
+    "initializedAtBlock": 21114023
+   },
+   "spotHiOverLo": 1.8042,
+   "mean600HiOverLo": 1.6647,
+   "hookBits": "0x2044",
+   "family": "Portal 7 bits",
+   "usdcCounter": true,
+   "fullWeek": true
+  },
+  {
+   "poolId": "0x27b37d8ba66027716bc4bccdce7b797e4ecd9d2dc7e59df3eb5c8cf473b4081b",
+   "swaps": 508,
+   "key": {
+    "currency0": "0x2ba0f44bdfc17fba30eda9cdbecb908ca45b043b",
+    "currency1": "0x3600000000000000000000000000000000000000",
+    "fee": 1700,
+    "tickSpacing": 17,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 21123824
+   },
+   "spotHiOverLo": 1.3637,
+   "mean600HiOverLo": 1.171,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": true,
+   "fullWeek": true
+  },
+  {
+   "poolId": "0x821af33ba1781509db3dfdbfac8059f68cd58af06623d41c157312c94353c29b",
+   "swaps": 414,
+   "key": {
+    "currency0": "0x3600000000000000000000000000000000000000",
+    "currency1": "0xb38f46851825dd9413687e62ce57a3f178d4af84",
+    "fee": 8388608,
+    "tickSpacing": 200,
+    "hooks": "0x989626f8fbd4464a84b4958942672a1fa7dfe0cc",
+    "initializedAtBlock": 22581663
+   },
+   "spotHiOverLo": 3.1068,
+   "mean600HiOverLo": 3.107,
+   "hookBits": "0x20cc",
+   "family": "Portal 8 bits",
+   "usdcCounter": true,
+   "fullWeek": true
+  },
+  {
+   "poolId": "0xc955cbfb9d03cde6f78901a81740264f895b9c00025beb9115cf2d7b86b3ee5a",
+   "swaps": 402,
+   "key": {
+    "currency0": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+    "currency1": "0x3600000000000000000000000000000000000000",
+    "fee": 3000,
+    "tickSpacing": 30,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 21152502
+   },
+   "spotHiOverLo": 1.0901,
+   "mean600HiOverLo": 1.065,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": true,
+   "fullWeek": true
+  },
+  {
+   "poolId": "0xd71e15a5c45a204f5228d68165925741efa79995d2671a9e291e6e5cffcc89fc",
+   "swaps": 384,
+   "key": {
+    "currency0": "0x29316db42ff99f640fd4d1bb169635b6318cd430",
+    "currency1": "0x3600000000000000000000000000000000000000",
+    "fee": 10000,
+    "tickSpacing": 200,
+    "hooks": "0xc0873ada8a29cf1be276f69f5ed762aef21ea044",
+    "initializedAtBlock": 21186598
+   },
+   "spotHiOverLo": 2.1266,
+   "mean600HiOverLo": 2.1004,
+   "hookBits": "0x2044",
+   "family": "Portal 7 bits",
+   "usdcCounter": true,
+   "fullWeek": true
+  },
+  {
+   "poolId": "0xd86a9e58d668acc7c13bd547f9fa5cc113ae0083a9fc39f97aab857349ee343d",
+   "swaps": 374,
+   "key": {
+    "currency0": "0x3600000000000000000000000000000000000000",
+    "currency1": "0x41358defd0dedc90528b3f1835715e907b686e6a",
+    "fee": 10000,
+    "tickSpacing": 200,
+    "hooks": "0x81e30ecdf31b401fb96b8c518e52e2f8a4afe044",
+    "initializedAtBlock": 21195125
+   },
+   "spotHiOverLo": 1.7453,
+   "mean600HiOverLo": 1.7415,
+   "hookBits": "0x2044",
+   "family": "Portal 7 bits",
+   "usdcCounter": true,
+   "fullWeek": true
+  },
+  {
+   "poolId": "0x4638a17a36387835898a54481b0263fce60911703443d5f404154f5a8d791971",
+   "swaps": 371,
+   "key": {
+    "currency0": "0x3600000000000000000000000000000000000000",
+    "currency1": "0x8555c7c5d20e24b0285795e606e72736fbf4855f",
+    "fee": 8388608,
+    "tickSpacing": 200,
+    "hooks": "0xb084c242f382bdae5dfedcd96dc10f16603fe8cc",
+    "initializedAtBlock": 28696313
+   },
+   "spotHiOverLo": 1.0027,
+   "mean600HiOverLo": 1.0027,
+   "hookBits": "0x28cc",
+   "family": "other hook",
+   "usdcCounter": true,
+   "fullWeek": false
+  },
+  {
+   "poolId": "0xcb884ecb09388944a1afd5e1b74c42a4dfb2f93ec38288ce20c966ec233a0d52",
+   "swaps": 341,
+   "key": {
+    "currency0": "0x28f986a61e078795639f239675582a12b4cf7f01",
+    "currency1": "0x3600000000000000000000000000000000000000",
+    "fee": 0,
+    "tickSpacing": 200,
+    "hooks": "0x20eead6db6b3d0a4491e9073119dd0ebff166acc",
+    "initializedAtBlock": 21163352
+   },
+   "spotHiOverLo": 1.8931,
+   "mean600HiOverLo": 1.893,
+   "hookBits": "0x2acc",
+   "family": "other hook",
+   "usdcCounter": true,
+   "fullWeek": true
+  },
+  {
+   "poolId": "0x96d36c88c512b753724433dd7fd7bcb3e949f8e41565cac07d329132500277a1",
+   "swaps": 337,
+   "key": {
+    "currency0": "0x0da0b0c9198d47bc718cc26e4fded1c3e079767b",
+    "currency1": "0x3600000000000000000000000000000000000000",
+    "fee": 8388608,
+    "tickSpacing": 200,
+    "hooks": "0xfc95ab00b04a0a85b1738931140f23e7882b60cc",
+    "initializedAtBlock": 25444358
+   },
+   "spotHiOverLo": 2.1849,
+   "mean600HiOverLo": 2.148,
+   "hookBits": "0x20cc",
+   "family": "Portal 8 bits",
+   "usdcCounter": true,
+   "fullWeek": true
+  },
+  {
+   "poolId": "0x55f17dac8a0d61a9c5d45518347e9a5e019a18cfa1fc96c89029045bf3f91228",
+   "swaps": 300,
+   "key": {
+    "currency0": "0x12329f0d6e930cb6266b91e4a94a9b990e00ae2c",
+    "currency1": "0x3600000000000000000000000000000000000000",
+    "fee": 8388608,
+    "tickSpacing": 200,
+    "hooks": "0x05e803544851e2c9ab0157360173b047eb5820cc",
+    "initializedAtBlock": 28652710
+   },
+   "spotHiOverLo": 18.6618,
+   "mean600HiOverLo": 9.2802,
+   "hookBits": "0x20cc",
+   "family": "Portal 8 bits",
+   "usdcCounter": true,
+   "fullWeek": false
+  },
+  {
+   "poolId": "0x894a3d75995905d24944b71491b49d478d450fbac74fb8f97005f9f55d7dc43a",
+   "swaps": 294,
+   "key": {
+    "currency0": "0x128cc466b61f542da60c70e3aa11c10e19b84edb",
+    "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+    "fee": 2500,
+    "tickSpacing": 25,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 27557448
+   },
+   "spotHiOverLo": 1.0618,
+   "mean600HiOverLo": 1.0617,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": false,
+   "fullWeek": true
+  },
+  {
+   "poolId": "0xe4c4b7da3706193e7bf6e7b236156718a5856bc6d6866440661969ae3dcb0a77",
+   "swaps": 270,
+   "key": {
+    "currency0": "0x0000000000000000000000000000000000000000",
+    "currency1": "0xd36687146385f7dc84a18fea3d00319d39d6d1a0",
+    "fee": 10000,
+    "tickSpacing": 100,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 21153877
+   },
+   "spotHiOverLo": 1.4733,
+   "mean600HiOverLo": 1.4733,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": false,
+   "fullWeek": true
+  },
+  {
+   "poolId": "0x4f8d5756d5d3f8d83915c9992a06852b851636601b7896fe63e9011d6080c0aa",
+   "swaps": 265,
+   "key": {
+    "currency0": "0x2d138c1e07d7e689e7238834cd6654d8fa5c8b70",
+    "currency1": "0x3600000000000000000000000000000000000000",
+    "fee": 8388608,
+    "tickSpacing": 200,
+    "hooks": "0xb084c242f382bdae5dfedcd96dc10f16603fe8cc",
+    "initializedAtBlock": 27966746
+   },
+   "spotHiOverLo": 1.0032,
+   "mean600HiOverLo": 1.0031,
+   "hookBits": "0x28cc",
+   "family": "other hook",
+   "usdcCounter": true,
+   "fullWeek": false
+  },
+  {
+   "poolId": "0xfd282cf8bbc57813724e7c6cb1bda6bdf5d2caf02b3bce60cc6aac38ed26ebba",
+   "swaps": 246,
+   "key": {
+    "currency0": "0x3600000000000000000000000000000000000000",
+    "currency1": "0xe5718f298ac3b65faf7c711b56cbd72b3bb15ff7",
+    "fee": 8388608,
+    "tickSpacing": 200,
+    "hooks": "0x3335d21dcd2c8066ea6c8556effb90f97cf060cc",
+    "initializedAtBlock": 22699747
+   },
+   "spotHiOverLo": 1.7747,
+   "mean600HiOverLo": 1.7744,
+   "hookBits": "0x20cc",
+   "family": "Portal 8 bits",
+   "usdcCounter": true,
+   "fullWeek": true
+  },
+  {
+   "poolId": "0xebde8959fac1a0a1f837189e7f00f40566f4c1fc6efa3b3c987222222fd31455",
+   "swaps": 237,
+   "key": {
+    "currency0": "0x3600000000000000000000000000000000000000",
+    "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
+    "fee": 40000,
+    "tickSpacing": 200,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 21066675
+   },
+   "spotHiOverLo": 1.8112,
+   "mean600HiOverLo": 1.7668,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": true,
+   "fullWeek": true
+  },
+  {
+   "poolId": "0x57a778b65bf92819cfec5d26cefea477cd1cf4ee4708e5282b22c71399563ca3",
+   "swaps": 236,
+   "key": {
+    "currency0": "0x0000000000000000000000000000000000000000",
+    "currency1": "0xa1938c4781fe3eff7c1fbf865017518e36027777",
+    "fee": 2500,
+    "tickSpacing": 50,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 28946051
+   },
+   "spotHiOverLo": 3.5431,
+   "mean600HiOverLo": 1.255,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": false,
+   "fullWeek": false
+  },
+  {
+   "poolId": "0x9f7397271c842e5d787c0f501e0b3d09d38d85d61c9ecf92cc660d73f141b51d",
+   "swaps": 235,
+   "key": {
+    "currency0": "0x0000000000000000000000000000000000000000",
+    "currency1": "0x6f7aea02c7804c46fe48bcb4762004ed49727777",
+    "fee": 2500,
+    "tickSpacing": 50,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 29098729
+   },
+   "spotHiOverLo": 3.8737,
+   "mean600HiOverLo": 1.305,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": false,
+   "fullWeek": false
+  },
+  {
+   "poolId": "0x641ab15d6d66c29e3d52c031831efa1bb5437097b3825e935857b1ef4ffb8a95",
+   "swaps": 234,
+   "key": {
+    "currency0": "0x0000000000000000000000000000000000000000",
+    "currency1": "0x740cf6441bf59892e63ee76b62619f27aeed7777",
+    "fee": 2500,
+    "tickSpacing": 50,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 28985098
+   },
+   "spotHiOverLo": 4.5526,
+   "mean600HiOverLo": 1.3691,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": false,
+   "fullWeek": false
+  },
+  {
+   "poolId": "0x45f6c1519239646f562b682ed74d1e09f65404fca38fc1795ef25913ec3f2b64",
+   "swaps": 234,
+   "key": {
+    "currency0": "0x0000000000000000000000000000000000000000",
+    "currency1": "0xf7e2524bde6ea6c870b971446b1f493bcdaa7777",
+    "fee": 2500,
+    "tickSpacing": 50,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 29014709
+   },
+   "spotHiOverLo": 3.613,
+   "mean600HiOverLo": 1.3614,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": false,
+   "fullWeek": false
+  },
+  {
+   "poolId": "0x0dc56be4cf880e50b2e343347fe52a3ea1672dc79147f0f1f6b89bea58cef015",
+   "swaps": 234,
+   "key": {
+    "currency0": "0x0000000000000000000000000000000000000000",
+    "currency1": "0x06f9b79495055b549c4af6ca00ddf2e890967777",
+    "fee": 2500,
+    "tickSpacing": 50,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 29059658
+   },
+   "spotHiOverLo": 3.8043,
+   "mean600HiOverLo": 1.2744,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": false,
+   "fullWeek": false
+  },
+  {
+   "poolId": "0x3ecb7e5eeabaf76572d0f815864281278372d186e178f22e913dd88946e011c6",
+   "swaps": 234,
+   "key": {
+    "currency0": "0x0000000000000000000000000000000000000000",
+    "currency1": "0xb4c5327607f1d42075219ca9ec034dc6bae47777",
+    "fee": 2500,
+    "tickSpacing": 50,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 29103459
+   },
+   "spotHiOverLo": 4.3606,
+   "mean600HiOverLo": 1.4164,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": false,
+   "fullWeek": false
+  },
+  {
+   "poolId": "0x8ed6471d0eaef7089736a871653ed102bbea8a38a12ac0c473cf3b03511e6999",
+   "swaps": 234,
+   "key": {
+    "currency0": "0x0000000000000000000000000000000000000000",
+    "currency1": "0x134940210425ae3862616360a6fcff3a659e7777",
+    "fee": 2500,
+    "tickSpacing": 50,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 29125971
+   },
+   "spotHiOverLo": 3.7861,
+   "mean600HiOverLo": 1.3371,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": false,
+   "fullWeek": false
+  },
+  {
+   "poolId": "0xccbc6d583c10802f6bf43b8a7477f0c7d40971f43f0b46b34733de5defceeafb",
+   "swaps": 233,
+   "key": {
+    "currency0": "0x0000000000000000000000000000000000000000",
+    "currency1": "0xa1d0dd54eafd00a05f02c01789247348bd247777",
+    "fee": 2500,
+    "tickSpacing": 50,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 29138966
+   },
+   "spotHiOverLo": 3.9017,
+   "mean600HiOverLo": 1.272,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": false,
+   "fullWeek": false
+  },
+  {
+   "poolId": "0xfaa720c063f84704d7b3fae0ada937a42a50ed701ff2cee7e383f60e134a6c41",
+   "swaps": 232,
+   "key": {
+    "currency0": "0x0000000000000000000000000000000000000000",
+    "currency1": "0xe159db00c491b26ccc4d661bb94c38eeb02f7777",
+    "fee": 2500,
+    "tickSpacing": 50,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 28973259
+   },
+   "spotHiOverLo": 3.7609,
+   "mean600HiOverLo": 1.317,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": false,
+   "fullWeek": false
+  },
+  {
+   "poolId": "0x4c8dfc9f5af6ecd3445c2b455f9f6f486be7ca968999c22729b4604641c64de5",
+   "swaps": 232,
+   "key": {
+    "currency0": "0x0000000000000000000000000000000000000000",
+    "currency1": "0x50067089eec409f6b15c12d61342fd20748c7777",
+    "fee": 2500,
+    "tickSpacing": 50,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 28989840
+   },
+   "spotHiOverLo": 3.6648,
+   "mean600HiOverLo": 1.3469,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": false,
+   "fullWeek": false
+  },
+  {
+   "poolId": "0xd8383a032c2d1525c71d0b9d769294f41bf460b80cbb344eeb878dd56b052921",
+   "swaps": 232,
+   "key": {
+    "currency0": "0x0000000000000000000000000000000000000000",
+    "currency1": "0xa2f4ddf86db0c6c01d1326bb62800e04efd77777",
+    "fee": 2500,
+    "tickSpacing": 50,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 29007601
+   },
+   "spotHiOverLo": 4.1466,
+   "mean600HiOverLo": 1.3801,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": false,
+   "fullWeek": false
+  },
+  {
+   "poolId": "0x660e3bff6f0d16fe21744d0c5d887926cadb3970a288b8d78382176aab2e4bdb",
+   "swaps": 232,
+   "key": {
+    "currency0": "0x0000000000000000000000000000000000000000",
+    "currency1": "0xd51dc4933499c9b3d957b710dc9375e99c3c7777",
+    "fee": 2500,
+    "tickSpacing": 50,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 29075192
+   },
+   "spotHiOverLo": 3.5492,
+   "mean600HiOverLo": 1.246,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": false,
+   "fullWeek": false
+  },
+  {
+   "poolId": "0x40fcd5fc6952d1c894de5a99051b4806a4b8de31d19614ee655beced79c0db05",
+   "swaps": 232,
+   "key": {
+    "currency0": "0x0000000000000000000000000000000000000000",
+    "currency1": "0xd4eb2f37f891451ce3cc11821e8ca43b67577777",
+    "fee": 2500,
+    "tickSpacing": 50,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 29111746
+   },
+   "spotHiOverLo": 3.926,
+   "mean600HiOverLo": 1.3348,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": false,
+   "fullWeek": false
+  },
+  {
+   "poolId": "0x3594e05e41c4641db3eea3b8e1b0ed847d7cadbb598e3089f86289468cc84cae",
+   "swaps": 231,
+   "key": {
+    "currency0": "0x0000000000000000000000000000000000000000",
+    "currency1": "0x4b160b5c328d7d16a7058b61e1a0b55a02a57777",
+    "fee": 2500,
+    "tickSpacing": 50,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 28951971
+   },
+   "spotHiOverLo": 4.173,
+   "mean600HiOverLo": 1.3835,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": false,
+   "fullWeek": false
+  },
+  {
+   "poolId": "0x16ef3e799e8b683699ab90a4bd4316b0d33cf46c9c1c2821d74ebf2ddd07b605",
+   "swaps": 231,
+   "key": {
+    "currency0": "0x0000000000000000000000000000000000000000",
+    "currency1": "0xc4366eab6699c4e3b6e2e3948098c156e3117777",
+    "fee": 2500,
+    "tickSpacing": 50,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 28981569
+   },
+   "spotHiOverLo": 3.3628,
+   "mean600HiOverLo": 1.2094,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": false,
+   "fullWeek": false
+  },
+  {
+   "poolId": "0x9e519d23c058c639c21bb8d38e1054b65e863c368187a0515a5455c27f0c0830",
+   "swaps": 231,
+   "key": {
+    "currency0": "0x0000000000000000000000000000000000000000",
+    "currency1": "0x50d0cb398b1e7ce883075d9949969e7dcd627777",
+    "fee": 2500,
+    "tickSpacing": 50,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 29009955
+   },
+   "spotHiOverLo": 3.477,
+   "mean600HiOverLo": 1.2151,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": false,
+   "fullWeek": false
+  },
+  {
+   "poolId": "0x4b6dad5aa337903f2e7db03cca4d3268fbc3f68ea0f83edd2f1e3aa75274e178",
+   "swaps": 231,
+   "key": {
+    "currency0": "0x0000000000000000000000000000000000000000",
+    "currency1": "0x49d3db0856216e1ec0b5dfc6fe886e83da7b7777",
+    "fee": 2500,
+    "tickSpacing": 50,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 29025541
+   },
+   "spotHiOverLo": 4.051,
+   "mean600HiOverLo": 1.2657,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": false,
+   "fullWeek": false
+  },
+  {
+   "poolId": "0x1705528ef3a8dd7a731cc9b14ea8c0a0da3711293b7830c02dd5093251e5d67f",
+   "swaps": 230,
+   "key": {
+    "currency0": "0x0000000000000000000000000000000000000000",
+    "currency1": "0x95930f72d65595ddd842cef47b8c37082b627777",
+    "fee": 2500,
+    "tickSpacing": 50,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 29008774
+   },
+   "spotHiOverLo": 3.9904,
+   "mean600HiOverLo": 1.3501,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": false,
+   "fullWeek": false
+  },
+  {
+   "poolId": "0x50d409dd8f358dfb485af07dd1c5fae6b583f802fa9b6a52402ad4015fc420f1",
+   "swaps": 230,
+   "key": {
+    "currency0": "0x0000000000000000000000000000000000000000",
+    "currency1": "0x83feee08c36ee8df43292548d348a99464957777",
+    "fee": 2500,
+    "tickSpacing": 50,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 29046641
+   },
+   "spotHiOverLo": 3.7075,
+   "mean600HiOverLo": 1.2657,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": false,
+   "fullWeek": false
+  },
+  {
+   "poolId": "0x3bc80de62002d82ce85fae51be6b570b745f16f14a3bc1257a7ac277df68d95b",
+   "swaps": 230,
+   "key": {
+    "currency0": "0x0000000000000000000000000000000000000000",
+    "currency1": "0x5b15095cd3aabf3c1995fb64c7f4767b35cf7777",
+    "fee": 2500,
+    "tickSpacing": 50,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 29136599
+   },
+   "spotHiOverLo": 4.2163,
+   "mean600HiOverLo": 1.318,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": false,
+   "fullWeek": false
+  },
+  {
+   "poolId": "0x2e6e25c99266cc19003c2e0a9e2971f52025c829dde014c8e2d6e945da46bc90",
+   "swaps": 229,
+   "key": {
+    "currency0": "0x0000000000000000000000000000000000000000",
+    "currency1": "0xe3b3941500b6b4e4b05f36e74447412196317777",
+    "fee": 2500,
+    "tickSpacing": 50,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 27959035
+   },
+   "spotHiOverLo": 3.2625,
+   "mean600HiOverLo": 1.2722,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": false,
+   "fullWeek": false
+  },
+  {
+   "poolId": "0xceb25ba1a733f0d4f0449a0617bdfc777b8d8dff3ed42c96fad4ed52acb86a6a",
+   "swaps": 229,
+   "key": {
+    "currency0": "0x0000000000000000000000000000000000000000",
+    "currency1": "0x4deef357af0433ba9da4d199449bfd3a530a7777",
+    "fee": 2500,
+    "tickSpacing": 50,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 28134380
+   },
+   "spotHiOverLo": 2.9034,
+   "mean600HiOverLo": 1.233,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": false,
+   "fullWeek": false
+  },
+  {
+   "poolId": "0xf445c84465ac57ad417ea4bf5fe0b488302d277dffc01b64bdc136058c236bbf",
+   "swaps": 229,
+   "key": {
+    "currency0": "0x3600000000000000000000000000000000000000",
+    "currency1": "0x4c9b47dbd5933aa4574b2c27f82419e4dbbd0222",
+    "fee": 18000,
+    "tickSpacing": 180,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 28633372
+   },
+   "spotHiOverLo": 1.4168,
+   "mean600HiOverLo": 1.3783,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": true,
+   "fullWeek": false
+  },
+  {
+   "poolId": "0x9b7949e4dc0833c202d0982bf6af684a83b424e64bc2d4ee981b03a964f579c5",
+   "swaps": 228,
+   "key": {
+    "currency0": "0x0000000000000000000000000000000000000000",
+    "currency1": "0xd86c2137024ef6e1cb791ba5c6037dc50c307777",
+    "fee": 2500,
+    "tickSpacing": 50,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 29027688
+   },
+   "spotHiOverLo": 3.7655,
+   "mean600HiOverLo": 1.3083,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": false,
+   "fullWeek": false
+  },
+  {
+   "poolId": "0x32068c0caaa386e2460f6adfc3ea827aa443a99277d64dd32e6b534788cb8a02",
+   "swaps": 227,
+   "key": {
+    "currency0": "0x0000000000000000000000000000000000000000",
+    "currency1": "0x08c034b3dd86ab387ef1879e7aafd01efdff7777",
+    "fee": 2500,
+    "tickSpacing": 50,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 27989814
+   },
+   "spotHiOverLo": 3.164,
+   "mean600HiOverLo": 1.2789,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": false,
+   "fullWeek": false
+  },
+  {
+   "poolId": "0xa714df0b66f5f4e42d19ff1220f6b61636adca9e4b7a82de49a46a4f3cc7d7f8",
+   "swaps": 227,
+   "key": {
+    "currency0": "0x0000000000000000000000000000000000000000",
+    "currency1": "0x97e2851c08e1bd80463456ecacceb74dfb807777",
+    "fee": 2500,
+    "tickSpacing": 50,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 28136544
+   },
+   "spotHiOverLo": 3.5963,
+   "mean600HiOverLo": 1.3006,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": false,
+   "fullWeek": false
+  },
+  {
+   "poolId": "0x06cbd142d797f339880ce78c44c9ad17efd4eb79f8f2398469548297a21c82b7",
+   "swaps": 227,
+   "key": {
+    "currency0": "0x0000000000000000000000000000000000000000",
+    "currency1": "0x24253afa8633a8e9a740d2e5c5a9179906e47777",
+    "fee": 2500,
+    "tickSpacing": 50,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 28348442
+   },
+   "spotHiOverLo": 3.095,
+   "mean600HiOverLo": 1.2688,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": false,
+   "fullWeek": false
+  },
+  {
+   "poolId": "0x4b423e2db295c6ce9768592331493f23344bdd984ba9f25efe468be5214dbc16",
+   "swaps": 226,
+   "key": {
+    "currency0": "0x0000000000000000000000000000000000000000",
+    "currency1": "0xbd66c78b7810375e3c7f478bbd651c11f6b17777",
+    "fee": 2500,
+    "tickSpacing": 50,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 28043081
+   },
+   "spotHiOverLo": 3.1521,
+   "mean600HiOverLo": 1.2491,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": false,
+   "fullWeek": false
+  },
+  {
+   "poolId": "0x6dce2011fc5dd76dcc318f34d4adb27806710327eb4579bf5db907a008f4e571",
+   "swaps": 226,
+   "key": {
+    "currency0": "0x0000000000000000000000000000000000000000",
+    "currency1": "0x978251bfbeb0724d2e867757b714b48f52897777",
+    "fee": 2500,
+    "tickSpacing": 50,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 28167330
+   },
+   "spotHiOverLo": 3.3998,
+   "mean600HiOverLo": 1.2968,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": false,
+   "fullWeek": false
+  },
+  {
+   "poolId": "0xbfbab352d7390bc4fb3b22a836a6eab54583c5fb0388b3edacdbfe27b250f6db",
+   "swaps": 226,
+   "key": {
+    "currency0": "0x0000000000000000000000000000000000000000",
+    "currency1": "0x6860be83701b5c348c3372e4cbf5fbf20e747777",
+    "fee": 2500,
+    "tickSpacing": 50,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "initializedAtBlock": 29090435
+   },
+   "spotHiOverLo": 3.577,
+   "mean600HiOverLo": 1.2869,
+   "hookBits": "0x0000",
+   "family": "hookless",
+   "usdcCounter": false,
+   "fullWeek": false
+  }
+ ]
+}

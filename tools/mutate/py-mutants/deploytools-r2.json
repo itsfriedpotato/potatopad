@@ -70,8 +70,8 @@
   {
    "id": "R2D9",
    "file": "tools/portal9-deploy",
-   "find": "                 \"tools/portal9-broadcast\", \"tools/deploy-config\", \"tools/portal9-eventscan\"]",
-   "replace": "                 \"tools/deploy-config\", \"tools/portal9-eventscan\"]",
+   "find": "                 \"tools/portal9-broadcast\", \"tools/deploy-config\", \"tools/portal9-eventscan\",",
+   "replace": "                 \"tools/deploy-config\", \"tools/portal9-eventscan\",",
    "desc": "R2-T-6: the broadcaster is not an audited path"
   },
   {

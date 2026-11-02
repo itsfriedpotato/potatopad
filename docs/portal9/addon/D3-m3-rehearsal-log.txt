@@ -1,0 +1,182 @@
+# D3-M3 rehearsal log (2026-11-02T14:37Z); node "anvil/v1.7.1", chain 5042, block 28876000; USDC mode standin (anvil_nodeInfo.network plain, hardfork Prague)
+# step	tx	gas	status	command
+usdc	anvil_setCode 0xC6AD664ac6679F4Ce74e10E91449C93Ec1ae3cA6 <ArcUsdcAnvilStandIn runtime, 1633 bytes> (REHEARSAL-ONLY; the proxy 0x3600000000000000000000000000000000000000 is kept)
+usdc	check: balanceOf(holder) = 10000309 [1e7] (native/1e12 = 10000309)
+gas	tx 0xd7c3d614d7f27dd7ef4aa17c916abf620844bfd35d78fcb27b2f58d13d950a2f	gas 21000	status 0x1	cast send 0x1818000000000000000000000000000000001818 --value 5ether --from 0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc
+gas	tx 0xdc7c467a269fcb106e821e414bec410ec876d6c8cf148a83a9ab4f0b84971eee	gas 21000	status 0x1	cast send 0xDe91000000000000000000000000000000000DE9 --value 10ether --from 0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc
+gas	tx 0xcb53a71fcd49af686e58cd7098083cce470cfc2560b24e583e5470c77705bb79	gas 21000	status 0x1	cast send 0xC4EA700000000000000000000000000000C4EA70 --value 5ether --from 0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc
+gas	tx 0x3ca006744315cb3b403498d18196813eb309a092fd97848d251f1a7fa3f6be47	gas 30360	status 0x1	cast send 0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266 --value 20ether --from 0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc
+gas	tx 0x4f1eb16c1f4ff32fb1a3f8fe2ebbc710463c132cad30a9ee1e81543921385792	gas 21000	status 0x1	cast send 0x00000000000000000000000000000000000A11CE --value 5ether --from 0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc
+gas	tx 0x8fef6fd4f2be6a0bea2f26cdfeb668b5d58710bf0dd9132f87c74df818a7084b	gas 21000	status 0x1	cast send 0x00000000000000000000000000000000000b0b01 --value 5ether --from 0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc
+gas\tlocal anvil_setBalance keeper 0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266 = 1000000000000000000000 wei (REHEARSAL-ONLY)
+{"safe": "0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5", "creationTx": "0xf588675aeeb29cae3d1bf61cad80d35d7ec7c25c8bc7d782440a8d61e4ed8a28", "gasUsed": 259568}
+gas	tx 0xc7ed394fa927440c99a105bd59cb36a8a604a6eb66990bf4410342ff780ea54d	gas 27329	status 0x1	cast send 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5 --value 5ether --from 0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc
+predict	tools/portal9-deploy predict  (PORTAL9_CONFIG=docs/portal9/deploy/portal9-deploy-config.anvil.json)
+    
+      # contract             address
+      1 AeroLiteTwapReader   0x4636314f9C77F83dFf96422e7bc9F4241cc051E3
+      2 BasketFactory        0x32b66790067eF2062ac51b9cDE77d171b71360a5
+      3 CreatorRegistry      0x1166D8aD2e7E9D3540562737dBcF4E0B1e0b88cf
+      4 FeeRouter            0xeBaadD8683b529A17aceD837D9bda9E62055007e
+      5 HookFactory          0x200af1095882957F2BADD4B1260FEd13E61E8408
+      6 IdentityClaims       0x742BB3E000581556C57052d44044782b2EAEc8FC
+      7 LaneExecutor         0xE74ecc2a41EF2DC9f3153e2e9Dbde0a8A9b088ec
+      8 LaunchMath           0x50B1E69522704f0cec1b0Bf3f41D0e9a9DF1E916
+      9 LineControl          0xcB04593C61CA23660CE7ee770F1211f1Ee9EDC8C
+     10 PartsFactory         0x909F736206466656d009698491FD2d4CB5f19492
+     11 QuoteRegistry        0x543cF4cd5FB10c1e1B4037Dd971844a84054226b
+     12 TakeoverDesk         0xEa22A4Ac5052f4Ca9e7F3807ea0f10875eC78C4A
+     13 TokenFactory         0xC7158E7Ce3C6DC28F1d1A383ff8a5390952fCbC0
+     14 UniV3TwapReader      0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f
+     15 UniV4SpotReader      0x820904BFc33130cDc332909f369104530eB77199
+     16 VestingVault         0x7fE811677013Efa292B5213533AcF8fE3B2Ff78b
+     17 Zap                  0xD37D1f235B3950c383f9C4E2414Cd67b0712a836
+     18 Portal               0xedB5e89801B764cC39ae75DF1F356d67Dc6A3574
+bundle	tools/portal9-deploy bundle
+    wrote docs/portal9/deploy/portal9-safe-bundle-configure.anvil.json (11,762 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-configure.anvil.md (6,091 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-baskets.anvil.json (3,888 bytes)
+    wrote docs/portal9/deploy/portal9-safe-bundle-baskets.anvil.md (2,138 bytes)
+    canary bundles: not written (they read the deployed, configured line: pass --rpc-url after bundle 2 and the checker)
+addonDeploy	before stage B: refused: addon: stage B has not run: the line's Portal has no code
+stageA	forge script script/DeployPortal9Line.s.sol:DeployPortal9Line --rpc-url http://127.0.0.1:8590 --unlocked --sender 0xDe91000000000000000000000000000000000DE9 --broadcast 
+    l: struct Portal9Line Portal9Line({ lineControl: 0xcB04593C61CA23660CE7ee770F1211f1Ee9EDC8C, quoteRegistry: 0x543cF4cd5FB10c1e1B4037Dd971844a84054226b, feeRouter: 0xeBaadD8683b529A17aceD837D9bda9E62055007e, vestingVault: 0x7fE811677013Efa292B5213533AcF8fE3B2Ff78b, laneExecutor: 0xE74ecc2a41EF2DC9f3153e2e9Dbde0a8A9b088ec, identityClaims: 0x742BB3E000581556C57052d44044782b2EAEc8FC, creatorRegistry: 0x1166D8aD2e7E9D3540562737dBcF4E0B1e0b88cf, takeoverDesk: 0xEa22A4Ac5052f4Ca9e7F3807ea0f10875eC78C4A, tokenFactory: 0xC7158E7Ce3C6DC28F1d1A383ff8a5390952fCbC0, partsFactory: 0x909F736206466656d009698491FD2d4CB5f19492, hookFactory: 0x200af1095882957F2BADD4B1260FEd13E61E8408, v3Reader: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f, aeroReader: 0x4636314f9C77F83dFf96422e7bc9F4241cc051E3, v4Reader: 0x820904BFc33130cDc332909f369104530eB77199, basketFactory: 0x32b66790067eF2062ac51b9cDE77d171b71360a5, zap: 0xD37D1f235B3950c383f9C4E2414Cd67b0712a836, launchMath: 0x50B1E69522704f0cec1b0Bf3f41D0e9a9DF1E916 })
+      stage A: deploying the line as 0xDe91000000000000000000000000000000000DE9
+        1. LineControl 0xcB04593C61CA23660CE7ee770F1211f1Ee9EDC8C 1781674
+        2. QuoteRegistry 0x543cF4cd5FB10c1e1B4037Dd971844a84054226b 9114309
+        3. FeeRouter 0xeBaadD8683b529A17aceD837D9bda9E62055007e 3665706
+        4. VestingVault 0x7fE811677013Efa292B5213533AcF8fE3B2Ff78b 3684643
+        5. LaneExecutor 0xE74ecc2a41EF2DC9f3153e2e9Dbde0a8A9b088ec 11787266
+        6. IdentityClaims 0x742BB3E000581556C57052d44044782b2EAEc8FC 8503223
+        7. CreatorRegistry 0x1166D8aD2e7E9D3540562737dBcF4E0B1e0b88cf 8253867
+        8. TakeoverDesk 0xEa22A4Ac5052f4Ca9e7F3807ea0f10875eC78C4A 6830452
+        9. TokenFactory 0xC7158E7Ce3C6DC28F1d1A383ff8a5390952fCbC0 7822640
+        10. PartsFactory 0x909F736206466656d009698491FD2d4CB5f19492 15146657
+        11. HookFactory 0x200af1095882957F2BADD4B1260FEd13E61E8408 12075478
+        12. UniV3TwapReader 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f 2637883
+        13. AeroLiteTwapReader 0x4636314f9C77F83dFf96422e7bc9F4241cc051E3 2635267
+        14. UniV4SpotReader 0x820904BFc33130cDc332909f369104530eB77199 1365403
+        15. BasketFactory 0x32b66790067eF2062ac51b9cDE77d171b71360a5 6144964
+        16. Zap 0xD37D1f235B3950c383f9C4E2414Cd67b0712a836 5315898
+        17. LaunchMath 0x50B1E69522704f0cec1b0Bf3f41D0e9a9DF1E916 8609442
+      stage A gas (execution, simulated): 115374772
+stageA	tx 0xe2a058297585c74d83977ae03d6fd401cbcdac9c147596bc71994b54fb06daa0	gas 592365	status 0x1	to 0xcb04593c61ca23660ce7ee770f1211f1ee9edc8c	CREATE2 ArgusV6LineControl
+stageA	tx 0x233cb70f044d04c34dc4c7baf52074f574e3dcbe98d17a52bfd70f942ccf45e8	gas 3036577	status 0x1	to 0x543cf4cd5fb10c1e1b4037dd971844a84054226b	CREATE2 ArgusV6QuoteRegistry
+stageA	tx 0x5a4202009b1d9be4a9b9397dec8e5b16f37b440ecabe54e433362f6a681cbe77	gas 1215982	status 0x1	to 0xebaadd8683b529a17aced837d9bda9e62055007e	CREATE2 ArgusV6FeeRouter
+stageA	tx 0x6096cb5db9c03b2f12edd3950d5bd383788269ee73ebff0b20b466aa1d7543f3	gas 1238709	status 0x1	to 0x7fe811677013efa292b5213533acf8fe3b2ff78b	CREATE2 ArgusV6VestingVault
+stageA	tx 0x64844c0e6e54e6f6910c29545e5deef14a59a4f3148e1321cb4d75db388ae4d2	gas 3852227	status 0x1	to 0xe74ecc2a41ef2dc9f3153e2e9dbde0a8a9b088ec	CREATE2 ArgusV6LaneExecutor
+stageA	tx 0xfeded77d2eea234ef21ff9a6f639f459d66640f63d013656ea2f7816c92b7407	gas 2740679	status 0x1	to 0x742bb3e000581556c57052d44044782b2eaec8fc	CREATE2 ArgusV6IdentityClaims
+stageA	tx 0xff79f00a5924124bba18602d6abba4aadf62129b55afec258c48043eec63b225	gas 2676085	status 0x1	to 0x1166d8ad2e7e9d3540562737dbcf4e0b1e0b88cf	CREATE2 ArgusV6CreatorRegistry
+stageA	tx 0x18c80b7fe761d594c36cce1bd4ea8c7644bfff9f52cde5fb721afb563d8094c4	gas 2259243	status 0x1	to 0xea22a4ac5052f4ca9e7f3807ea0f10875ec78c4a	CREATE2 ArgusV6TakeoverDesk
+stageA	tx 0x4d6a7ebca097ad41fedeade22ad4a6c716c30d612cf596cfbfa46fd08ab1432a	gas 2611451	status 0x1	to 0xc7158e7ce3c6dc28f1d1a383ff8a5390952fcbc0	CREATE2 ArgusV6TokenFactory
+stageA	tx 0x93045878178e66e60c3f90924985fb90038b43a595d9c264d7efba67947dfc7d	gas 5020448	status 0x1	to 0x909f736206466656d009698491fd2d4cb5f19492	CREATE2 ArgusV6PartsFactory
+stageA	tx 0x42ce197c64bd45362885edb2a3df43a551e2ad1c17c5828819e8839ad89fe722	gas 4010193	status 0x1	to 0x200af1095882957f2badd4b1260fed13e61e8408	CREATE2 ArgusV6HookFactory
+stageA	tx 0x6d259ba5db6f94570b8a3980f9f53db034d62da4b9d0f1c05286ccdc7e7ed0d8	gas 902253	status 0x1	to 0xad3e6e63ccafe4aff89fad5ea76ea4e26f4e8c6f	CREATE2 ArgusV6UniV3TwapReader
+stageA	tx 0x0e5feb89ba03c378e8009aca7cc03c6b0c164ac8f216b889adeab9ca18d7b58b	gas 901377	status 0x1	to 0x4636314f9c77f83dff96422e7bc9f4241cc051e3	CREATE2 ArgusV6AeroLiteTwapReader
+stageA	tx 0x3787066ef748acf4da03149eab4148b3015ced7cb15850446d75cdb9da511106	gas 479907	status 0x1	to 0x820904bfc33130cdc332909f369104530eb77199	CREATE2 ArgusV6UniV4SpotReader
+stageA	tx 0x558083ad40dbd1e2bdfbb0dc83a8caaa73a1f45d2d52a85bb73077d850b301e6	gas 2044911	status 0x1	to 0x32b66790067ef2062ac51b9cde77d171b71360a5	CREATE2 ArgusV6BasketFactory
+stageA	tx 0xebce79de21b8837451788e8c0185e2e37cb272f11c66c77626b27dc26167080c	gas 1766482	status 0x1	to 0xd37d1f235b3950c383f9c4e2414cd67b0712a836	CREATE2 ArgusV6Zap
+stageA	tx 0x73ff8ffce2d82e7724a3bc3e6d0cc21b05909c199acc385445b7b0e83ed40fc3	gas 2883655	status 0x1	to 0x50b1e69522704f0cec1b0bf3f41d0e9a9df1e916	CREATE2 ArgusV6LaunchMath
+stageA	TOTAL 17 transactions	gas 38232544
+stageB	tools/portal9-deploy prewire --rpc-url http://127.0.0.1:8590
+    portal9-deploy: portal9-predicted-addresses.anvil.json equals the recomputed predictions
+    checks: 36 mismatches: 0
+    Portal9 pre-wire check passed (plain build: the predicted line and the vault, before stage B)
+stageB	forge script script/DeployPortal9Portal.s.sol:DeployPortal9Portal --rpc-url http://127.0.0.1:8590 --unlocked --sender 0xDe91000000000000000000000000000000000DE9 --broadcast --libraries src/libraries/ArgusV6LaunchMath.sol:ArgusV6LaunchMath:0x50B1E69522704f0cec1b0Bf3f41D0e9a9DF1E916 --out out/linked --cache-path cache/linked
+      stage B: deploying the Portal and wiring as 0xDe91000000000000000000000000000000000DE9
+        18. Portal 0xedB5e89801B764cC39ae75DF1F356d67Dc6A3574 14168990
+        one-shot setters + portal.wire: R-POR-11 cross-check passed. No quote is admitted yet, so no launch
+        can start; LineControl is paused since its constructor (Delta D1), the Safe bundle re-pauses first (idempotent)
+        and nothing unpauses (10 step 4)
+      stage B gas (execution, simulated): 15348638
+stageB	tx 0x319548abdb3369c440f327e5015725a1a9ccced3f9fa048fa33ddcf4a02039aa	gas 4659152	status 0x1	to 0xedb5e89801b764cc39ae75df1f356d67dc6a3574	CREATE2 ArgusV6Portal
+stageB	tx 0xb537cfdd78eda0e2cc187ca56be182f076e9c72e539999e062654b516146f39b	gas 45137	status 0x1	to 0xe74ecc2a41ef2dc9f3153e2e9dbde0a8a9b088ec	setPortal(address)
+stageB	tx 0x9fca78595965e0bddcb8700ebe2b09cd63646f99ba8d0f40792cd5dde1c6a464	gas 68313	status 0x1	to 0x742bb3e000581556c57052d44044782b2eaec8fc	wire(address,address)
+stageB	tx 0xe78072af24e579cd8d7f4b01658f8cc3eb00819def188ebb0fc4dbc51bcc508f	gas 90842	status 0x1	to 0x1166d8ad2e7e9d3540562737dbcf4e0b1e0b88cf	wire(address,address,address)
+stageB	tx 0x8697a982cf3b2193bf49af1fd6c4006c075411f7dddb94aed4a841dff531d935	gas 45737	status 0x1	to 0xea22a4ac5052f4ca9e7f3807ea0f10875ec78c4a	wire(address)
+stageB	tx 0x88f617273931d373f939ae8ca86a5b1ba169db554bbc07be3503a09b31eb913e	gas 44969	status 0x1	to 0xc7158e7ce3c6dc28f1d1a383ff8a5390952fcbc0	setPortal(address)
+stageB	tx 0x3e4a50a6d53f27bbc42a2f02611cf22715e46a9121ad6c016659c54bcc6088a9	gas 45058	status 0x1	to 0x909f736206466656d009698491fd2d4cb5f19492	setPortal(address)
+stageB	tx 0xd1840ee8bf65cbdb0737ba4a940eba8c3688d49dbd835a33b8e1484825bfd1c2	gas 44969	status 0x1	to 0x200af1095882957f2badd4b1260fed13e61e8408	setPortal(address)
+stageB	tx 0x61039181bdfe08fa55996a91d2c079529012cea419a937f1491ae2cae1f94cd3	gas 342659	status 0x1	to 0xedb5e89801b764cc39ae75df1f356d67dc6a3574	wire((address,address,address,address,address,address,address,address,address,address))
+stageB	TOTAL 9 transactions	gas 5386836
+{"hash": "0xf396dd711b0e379dea9c80ca92461d3f94336ce532ab089ceea2b2127fa7325c", "gasUsed": 1937890, "nonce": 1, "approvals": ["0xccfda5292bec879ab82deb4cbff2b997d47577af535b7c355acf4e9b1056096c", "0x490e244fb018747524b4797f0c5012a4661ea095697a33860f130c994197adb0"]}
+bundle1  Safe nonce = 1
+fundSafe	tx 0x6fedc3448426f3016af84dd4d7096718c67389a63c0bdeea63b221087256fcc0	gas 81379	status 0x1	cast send 0x3600000000000000000000000000000000000000 transfer(address,uint256) 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5 1000000 --from 0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc
+fundSafe	tx 0x7215c7bb4837d5fa76b08907347c685208bc11f01cd4743dd173d1219c7b8bde	gas 62159	status 0x1	cast send 0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1 transfer(address,uint256) 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5 444217 --from 0x7b79fd67c7bbc938340f0769bf8a64ab9b43e1d5
+fundSafe	tx 0xc7d9904e698144aa6aad3f25af6112ff3a910d6888ad6fa6783c57fd6ba49e70	gas 67770	status 0x1	cast send 0xeCe5cA8bf9220718E5727754026757512212cb3c transfer(address,uint256) 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5 40000000000000000000 --from 0x79c2e3c38893924643b383489c96303988532e3c
+fundSafe	Safe balances: USDC 6000000 [6e6] EURC 444217 [4.442e5] ARGUS 40000000000000000000 [4e19]
+{"hash": "0x3aa4dd10c42f9a1fb8faed608ab2a59dc089bcca2e829e808fe2bba407328a0c", "gasUsed": 2766875, "nonce": 2, "approvals": ["0x8de3c0e68739cc7973c3f4fb3fd9397180184808c6fca1e4fd8306149f940dc2", "0x01376eb794d2b408c200a6b77560c8c4a3cdbc78b5d5506965382244b78c7d58"]}
+bundle2  Safe nonce = 2
+{"hash": "0x350491984acca3abb9ee8c90db5982ff5c74761ac874147a8d1290b3fe182d63", "gasUsed": 238241, "nonce": 3, "approvals": ["0xc3baf8b753bf43ae2f50a107d6218c72369551d9fd4f21100e24d8c579c67b00", "0x737abe37bd467816668dae2448468878ee1687b81af3a058f80cbfa8e4476c8f"]}
+signers  Safe nonce = 3
+check	forge script script/CheckPortal9.s.sol:CheckPortal9 --rpc-url http://127.0.0.1:8590
+      checks: 230 mismatches: 0
+      Portal9 check passed (plain build: the line, the config, the Safe)
+unpause	launchesPaused = true
+{"hash": "0x985b1151fe7d92f2389a555f299794a0efcddf523d7ac99269d4dd6d75f21775", "gasUsed": 60544, "nonce": 4, "approvals": ["0xc193f8aa755f64b4435ddf7b93edcc0d6ff02681c9c00ff792395a115aefa1fc", "0x7deb5020e047061d4ecc704ed4cfaa2ee5017ea63e863324fc52efddbf7e3af5"]}
+unpause	launchesPaused = false
+unpause  Safe nonce = 4
+dexFactory	launchesPaused = false
+dexFactory  Safe nonce = 4
+    portal9-deploy: note: AUDIT is not set; rehearsal config portal9-deploy-config.anvil.json (`_standIns`) is not bound to an audited commit
+    portal9-deploy: note: 32 address(es) in the config are all one case (no EIP-55 checksum); tools/deploy-config/preflight.py lists the inputs among them
+    portal9-deploy: config docs/portal9/deploy/portal9-deploy-config.anvil.json, predicted docs/portal9/deploy/portal9-predicted-addresses.anvil.json
+    step 12.11a: Safe 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5 (chain 5042), to 0xcB04593C61CA23660CE7ee770F1211f1Ee9EDC8C, value 0, operation CALL, every gas field 0, nonce 4 (the canary manifest's)
+      data 0x21a8c1cc0000000000000000000000007f83235643181e440433400a027618cd508797510000000000000000000000000000000000000000000000000000000000000002
+      the Safe's nonce() now: 4
+    PORTAL9_SAFE_TX_HASH 12.11a 0xa25ed38b0b2e87061e04f835cd0b18c5af6d780953f658dc57822de40e3236f9
+      equal from the Safe's domainSeparator() and its getTransactionHash(); send it to every signer OUT OF BAND: sign only if the hardware wallet shows exactly this hash
+dexFactory	R2: SafeTx hash 0xa25ed38b0b2e87061e04f835cd0b18c5af6d780953f658dc57822de40e3236f9 at nonce 4 (Safe 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5, LineControl 0xcB04593C61CA23660CE7ee770F1211f1Ee9EDC8C); Andrew's vector 0x94d557bee896155c8037f948860b1203db23faf9945fa023353cd86f2857694f differs (another Safe or nonce)
+{"hash": "0xb5052377d32ad2ecdf3492295e9b34e1a009fb55434a90211153b521f76b9bf0", "gasUsed": 79036, "nonce": 5, "approvals": ["0xc531cc3cff37f7cb0273a64b6c660306b53fdb8623e4d3dcd29b930193946645", "0x7cb632cab4e23b813329d79a4b1c9bb3e39a7b02ea2f531e41922fbdd7e0dcda"]}
+dexFactory	dexFactories(0x7F83235643181E440433400a027618Cd50879751) = true 2 
+dexFactory	launchesPaused = false
+dexFactory  Safe nonce = 5
+venue	launchesPaused = false
+venue  Safe nonce = 5
+    wrote /Users/slabz/argus/p9-v4-addon/docs/portal9/deploy/portal9-safe-bundle-price-venue-AERO_CL.anvil.json (1 call, checksum 0x0885b41d7e247bef34fd2ad08ce2e912dc7ffc70632519d19c36fe0a79baa600) and /Users/slabz/argus/p9-v4-addon/docs/portal9/deploy/portal9-safe-bundle-price-venue-AERO_CL.anvil.md; next: verify_batch.py anchors / verify (runbook 3.1), then the Safe (M's decision; nothing is sent here)
+    canary manifest: portal9-canary-manifest.anvil.json (skipped ['ARGUS', 'EURC', 'USDC', 'XAUM', 'bUSDC-ARGUS', 'bUSDC-EURC', 'cirBTC'], dropped [])
+    nonce   5  0xf24e4a898b0ec0f37a2982f8fa60fa09b202ede4d4cb0ffe0e51b8effad682aa  portal9-safe-bundle-price-venue-AERO_CL.anvil.json
+    portal9-deploy: note: AUDIT is not set; rehearsal config portal9-deploy-config.anvil.json (`_standIns`) is not bound to an audited commit
+    portal9-deploy: note: 32 address(es) in the config are all one case (no EIP-55 checksum); tools/deploy-config/preflight.py lists the inputs among them
+    portal9-deploy: config docs/portal9/deploy/portal9-deploy-config.anvil.json, predicted docs/portal9/deploy/portal9-predicted-addresses.anvil.json
+    step 12.11b: Safe 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5 (chain 5042), to 0x543cF4cd5FB10c1e1B4037Dd971844a84054226b, value 0, operation CALL, every gas field 0, nonce 5 (the canary manifest's)
+      data 0xa72a78fb0000000000000000000000007f83235643181e440433400a027618cd508797514145524f5f4c4954455f545741500000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001
+      the Safe's nonce() now: 5
+    PORTAL9_SAFE_TX_HASH 12.11b 0xf24e4a898b0ec0f37a2982f8fa60fa09b202ede4d4cb0ffe0e51b8effad682aa
+      equal from the Safe's domainSeparator() and its getTransactionHash(); send it to every signer OUT OF BAND: sign only if the hardware wallet shows exactly this hash
+venue	R2: SafeTx hash 0xf24e4a898b0ec0f37a2982f8fa60fa09b202ede4d4cb0ffe0e51b8effad682aa at nonce 5 = the anchor sheet's (verify_batch.py anchors)
+venue	verify_batch.py verify PASSED
+{"hash": "0x116015bdfd78ec843463ea1300c757a8b3dadd977558b67d229de3984b5d688a", "gasUsed": 104623, "nonce": 6, "approvals": ["0x37f99488201f2fbb23f62457d8d7904baaf22502eb95a36ff22e0f0f654dc213", "0x9a692889affbb2ebf5a6459a8303799af9451788fe05a333af1ed9785f8b6fb5"]}
+venue	priceVenues(0x7F83235643181E440433400a027618Cd50879751) = true 0x4145524f5f4c4954455f54574150000000000000000000000000000000000000 
+venue	launchesPaused = false
+venue  Safe nonce = 6
+addonDeploy	simulated: 4 lines naming the contracts; nothing sent
+addonDeploy	forge script BroadcastAddon --rpc-url http://127.0.0.1:8590 --unlocked --sender 0xDe91000000000000000000000000000000000DE9 --broadcast --slow
+addonDeploy	tx 0x4631b46524d845d8669273d31b62e68af1d729dc50c5a0f48fa0a4fb86618978	gas 2057561	status 0x1	gas limit 2991977	to 0x4e59b44847b379578588920ca78fbf26c0b4956c
+addonDeploy	tx 0x7eb3e53fc3cb2bcc8b5b1f03f3c5b8c7216e4c3fffbdffa5654a397f21e282a4	gas 906940	status 0x1	gas limit 1327486	to 0x4e59b44847b379578588920ca78fbf26c0b4956c
+addonDeploy	tx 0xd486880f2ffdcce1c35ee09a396816552a0547625d80d6e08790c7cd66d98bc6	gas 380507	status 0x1	gas limit 572198	to 0x4e59b44847b379578588920ca78fbf26c0b4956c
+addonDeploy	tx 0xc595c62221b932aa84e995fdba517fee0ff2be741a3acec68052aada75024811	gas 329590	status 0x1	gas limit 494587	to 0x4e59b44847b379578588920ca78fbf26c0b4956c
+addonDeploy	TOTAL 4 transactions	gas 3674598
+the real pool 0x0e3778957c57c367e7ea5513122d3e300a1ee635166e22d07c284b01dcea1f95: liquidity 1062904047299574; floor 265726011824893 (25%)
+set-reader V4_RECORDED_TWAP	nonce 6	0x315594b25f6ddc3712e63f28c34b6334ef52156cbceda34bd56888d81e90c9e5	simulated	{"hash": "0x1cdf201fd82355140ce5b340ce54a19784157c166a885dcb76c18dec6fa6bb7d", "gasUsed": 105009, "nonce": 7, "approvals": ["0xceeadfe9c799237ef5d2674dd87ab21906c82de695f766190837b506bb0d254a", "0x09e78b8fc76ffceaef1a8937edffc7037574a78abb017a52e6f72861b39caa29"]}
+venue approve RECORDER	nonce 7	0xed61417a58cb71b5ef42397c7eedf6bee7ef94993069a8232acf03e2d02f256d	simulated	{"hash": "0x9dfe510d9ab5b004d1b9963e8f5c2d03959c64de906f53576c47ba423f2c456f", "gasUsed": 104635, "nonce": 8, "approvals": ["0xa15c0a91dd42c15adbd0e45762f1f9d919358fbee3699f50deda75692c2547dd", "0xe7247795d94bc39c407de74a3e018873c2a878e4403cb9de8976223770882c16"]}
+    evidence: MATCHES every pin
+set-reader SAFE_SET_PRICE	nonce 8	0xe0ad6219534f934e6d99202faeaa619d2946e89b06e74e4fb0ae23bcda4c11b8	simulated	{"hash": "0x83dba34ef3f5c49cb48b0566eb4c372c6fce81da3fa6adb269a739a36a3d90da", "gasUsed": 104941, "nonce": 9, "approvals": ["0x82a006c5fc4a47355c468ad7dc07dd5db7680f24c278bbd31286be4a370b13f6", "0xe491e0ed3bc4f0721bc0c0a7395c6d18030782166f77ac551a0f2c9fa8421c93"]}
+venue approve SAFE_FEED	nonce 9	0xb23d8f5be515df8d8839301f556114d3bc42a203dad6c8d32a139f915ce31511	simulated	{"hash": "0xe68a239dd7a696e09b3ebda9bbe93ac8c55e2d295debed9089939d792118467a", "gasUsed": 104623, "nonce": 10, "approvals": ["0x35c29ac4fe3e0728f0ad0499c9ae771643e8ae7545f4f659aa15f0f2c36a2464", "0xc3428f307259717781c63151753237d4b60419bf3e75bb3892dc60e0b0755612"]}
+    evidence: MATCHES every pin
+keeper 0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266	nonce 10	0xe725ddc5a28739d26b3e9dddd69ca250d95453998e63f1ea56434f992765d30b	simulated	{"hash": "0xc546456fbbe3215dd6fb09e1d7e4068ac567234042b46439d4c8303fc1c49ead", "gasUsed": 78853, "nonce": 11, "approvals": ["0x5c6fb8c090921da019c48bce60ad3ec12d933b7e8135839b7895a12210c83119", "0x39f1963ac43263c99e1db538cb91a7ceaf105588e97507cf1e557281e0cb0e5b"]}
+add-feed WETH	nonce 11	0xa38ed734c2e0ac22033b157110d14b499958fbdcc6c5f03351c2828673936b86	simulated	{"hash": "0xbda44eb14bc06b0bd443c600e464c236254b098b351a72efe505540c085337d2", "gasUsed": 234873, "nonce": 12, "approvals": ["0x7289e1479a269b11c1a1c2ff00e9e9acb62c1460bc0fa5f73f762e39483c8c54", "0x265542108e742d6c4c8f6e7d0d55d396d323d54becc11126464b3f7651fe9ae1"]}
+340 half-hourly samples simulated
+set-feed-params WETH	nonce 12	0xd66c3a844e30aece79f94656a3bcf0d630dab33f75bfb317569f89ab92d6668e	simulated	{"hash": "0xaed267db6aee5a5115bc6fe6343b0de155a760a6bb4ce0cd864f976941c5c02e", "gasUsed": 69259, "nonce": 13, "approvals": ["0x6c81c411f40ca3715c486e75d02bd64f53ba6a2097f31ad8111497b2661247d4", "0x318e39aa5adb9fcdf8b6abf2ba18b7a9deee11e31f321e0aa5ed98e5a5a970c4"]}
+consult: ['-199106 [-1.991e5]', '1062904047299574 [1.062e15]', '1062904047299574 [1.062e15]', '0', '0', 'false']
+the 600-s mean price 2256153338643148009933: band (1504102225762098673288, 4512306677286296019866), hi / lo 3.000
+    refused as it should be: addon-batch REFUSED: set-band WETH: the band's hi / lo is 4.0000, above the hookless ceiling 4 (addon_batch.py BAND_CEILING_*; M's decision, ADDON_CONTRACTS.md §1 and §9)
+set-band WETH	nonce 13	0xff9367812ba14458102b392be739fbc8b3e4ab595441affa1700f7899728054e	simulated	{"hash": "0xd8c4f28966d1781850693f6f3229accf110fec83a45aedb0dd8192daec932c80", "gasUsed": 86947, "nonce": 14, "approvals": ["0x12a921fa692e89dee9654dd03a6433750bb6cc68c055acdfe995d24a1aba1c51", "0x35abd58bd1b4a21382a42bff31e890f129fca4eb10e7ddfb26c511386b25ddf0"]}
+post-check: priceVenues(0xA3A5e606504b474c735F00f9f0CFFa2Db0C037a2) = (true, V4_RECORDED_TWAP); setPricePools(WETH, [0x128cC466B61f542da60c70e3aA11c10e19B84EDB], 0) passes in an eth_call from the Safe (nothing sent); the reader answers 2256153338643148009933 (USD 1e18 per whole token)
+price pools WETH	nonce 14	0x2aea697f7d455e24df97fa408342e811431df5e72143f229efa6082d01a04ef5	not simulated	{"hash": "0x0c4647ce8a19514bccf0651b6818d69d7243d3d80bad3f87a80a2f4e6126e109", "gasUsed": 433451, "nonce": 15, "approvals": ["0x2fc09704d9b6350cbb9c6371730c3a7be28c71b7bb8e37f4c459bf58dee03692", "0x1ba8cc370a0588223d14733165b39c7d11fc27c78f9f7bac145c23c64a55b94a"]}
+priceUsd ['2256153338643148009933 [2.256e21]', '28876451 [2.887e7]', 'true']
+      checks: 251 mismatches: 0
+      Portal9 check passed (plain build: the line, the config, the Safe)
+    [addon] logs: 428 ({'registry': 50, 'wiring': 8, 'addon': 4, 'activity': 366}), unknown 0; rpc 4 requests, 1 chunks, 0 splits, 0 duplicates dropped
+    [addon]   addon              ok
+    [addon] Portal9 eventscan CLEAN

@@ -84,7 +84,7 @@
   {
    "id": "RA11",
    "file": "tools/deploy-config/verify_batch.py",
-   "find": "        check_arguments(b, cfg, predicted, idx, rpc, live)  # RA-T-2: every argument derived or bounded",
+   "find": "        check_arguments(b, cfg, predicted, index_for(b, idx), rpc, live)  # RA-T-2: every argument derived or bounded",
    "replace": "        pass",
    "desc": "RA-T-2: anchors does not bind arguments"
   },
@@ -315,8 +315,8 @@
   {
    "id": "RP1",
    "file": "tools/portal9-deploy",
-   "find": "                 \"tools/portal9-broadcast\", \"tools/deploy-config\", \"tools/portal9-eventscan\"]",
-   "replace": "                 \"tools/portal9-broadcast\", \"tools/deploy-config\"]",
+   "find": "                 \"tools/portal9-broadcast\", \"tools/deploy-config\", \"tools/portal9-eventscan\",",
+   "replace": "                 \"tools/portal9-broadcast\", \"tools/deploy-config\",",
    "desc": "RA-T-9: the eventscan is not audit-bound"
   },
   {

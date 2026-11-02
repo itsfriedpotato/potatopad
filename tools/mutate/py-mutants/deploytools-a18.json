@@ -21,8 +21,8 @@
   {
    "id": "A18-2",
    "file": "tools/deploy-config/venues.py",
-   "find": "    v = ac.known_venue(factory)\n    if v is None:\n",
-   "replace": "    v = ac.known_venue(factory)\n    if False:\n",
+   "find": "        raise vb.Refused(f\"{factory} is the {v['addon']} add-on's {v['key']}, not this config's\")\n    if v is None:\n",
+   "replace": "        raise vb.Refused(f\"{factory} is the {v['addon']} add-on's {v['key']}, not this config's\")\n    if False:\n",
    "desc": "an unknown factory reaches the batch (it crashes instead of a named refusal)"
   },
   {
@@ -56,7 +56,7 @@
   {
    "id": "A18-7",
    "file": "tools/deploy-config/venues.py",
-   "find": "                venue = pool  # a v4 entry's `pool` is the PoolManager\n",
+   "find": "                venue = pool  # a v4 entry's `pool` is the PoolManager; run D3: an add-on entry's, the recorder or the feed\n",
    "replace": "                venue = \"0x\" + \"00\" * 20\n",
    "desc": "a v4 (current-price-only) route is not seen on the PoolManager: the v4 venue can be withdrawn under it"
   },

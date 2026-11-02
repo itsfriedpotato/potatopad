@@ -455,7 +455,7 @@ two recorded pools) would be built, without any registry change.
 **For a Portal 9 launch's own pool,** (c) "no single position above 80%" **always fails by construction**: outside
 liquidity is refused, so the locker's position holds 100%. But that position can't be withdrawn (the locker holds it
 for good), so (c)'s purpose (an LP who can pull the liquidity) doesn't apply. D2 should exempt locker-held Portal 9
-positions from (c) and keep (a) and (b).
+positions from (c) and keep (a) and (b). **Built in run D3 (`measure.py --recorded-route`).**
 
 **The 600 s minimum is still worth keeping** as a floor for arbitraged pools: there, a longer window multiplies the
 attacker's pushes. **For a no-arbitrage pool it buys almost nothing,** because the attacker holds for free; the band
@@ -485,7 +485,7 @@ at liquidity 0 makes the mean 0, below any floor.
 ## 7. Integration list for D2
 
 **Status (runs D2 and D2b, 2026-11-01):** item 1 is built, in `contracts-portal9-addon/`; see `ADDON_CONTRACTS.md`. M chose to
-build both M3 and M1. D2b added the window's harmonic-mean liquidity to the floor (§6.5). Items 2-7 remain for later runs.
+build both M3 and M1. D2b added the window's harmonic-mean liquidity to the floor (§6.5). **Run D3 (2026-11-02): item 3 is built, with the measured band ceilings: `ADDON_CONTRACTS.md` §9.** Items 2 and 4-7 remain for later runs.
 
 **A correction to this document, found in D2, and M's decision on it:** §6.1 and §4 suggest the allowlist could name Portal
 7/8 hook families. It can't: their permission bits (`0x2044`, `0x20CC`) carry a return-delta flag, which §6.1's own rule
@@ -513,7 +513,7 @@ Whether their known hook families could later be trusted for M3 is a question fo
    - the floor's two readings (run D2b): alert on `WindowLiquidityBelowFloor` as well as `LiquidityBelowFloor`. A storing
      poke now costs about 92,600 gas as a transaction while the ring fills, about 60,000 after.
 3. **Deploy tooling** (audited paths; D2 ends with a new tag):
-   - `arc_constants.py KNOWN_VENUES`: a POST_DEPLOY entry for each recorder (`kind "V4_RECORDED_TWAP"`, its code
+   - **Built in run D3, all of item 3.** `arc_constants.py KNOWN_VENUES`: a POST_DEPLOY entry for each recorder (`kind "V4_RECORDED_TWAP"`, its code
      hash; the factory field = the recorder);
    - `READER` gains the kind;
    - `venues.py`: approve and withdraw for the recorder; `evidence` reads the recorder's code hash and feeds;
@@ -521,7 +521,7 @@ Whether their known hook families could later be trusted for M3 is a question fo
    - `verify_batch.py`: re-derive `setPriceReader` (a new batch kind: bundle 1 holds the only `setPriceReader` today),
      the recorder's `setKeeper` / `addFeed` / `setBand`, and `pool_rule_problems`' rules for the new kind (the spec
      shape: `pool` = asset, empty `v4Key`; the window and samples floors). **It also refuses a band wider than a ceiling on
-     `hi / lo`** (M's decision: tooling, not contract; run D3. Proposed in `ADDON_CONTRACTS.md` §1: 4 hookless, 2 hooked);
+     `hi / lo`** (M's decision: tooling, not contract; run D3. Measured and set in `ADDON_CONTRACTS.md` §9: 4 hookless, 3 hooked, for M to confirm);
    - `price_pools.py`: build a recorded route (one pool, band 0, or a recorded pool with a TWAP pool);
    - `measure.py`: measure a recorded route (sample history, depth, the no-arbitrage cost model of §5.2 for hooked
      pools, DR-C-110 as amended in §6.5);

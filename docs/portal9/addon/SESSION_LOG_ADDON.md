@@ -237,3 +237,48 @@ works and do not rely on it here.
   status 200, no refusals, and no `eth_getLogs`. The count is low because anvil's disk cache for this block already held D2's reads.
 - `ARC_RPC_URL` came from `rpc.OFFICIAL_ENDPOINTS`, in the pacer's environment only. Anvil's argv held only the loopback pacer.
 - No mainnet broadcast. No tag made or moved; not pushed.
+
+## 2026-11-02 — run D3: the deploy tooling for the add-on
+
+**Branch and starting point.** `portal9/v4-quote-addon` (worktree `~/argus/p9-v4-addon`). `git fetch`, then HEAD and origin both
+`69613873`. Read: `ADDON_CONTRACTS.md`, design §6.5 and §7, the add-on's sources, `tools/portal9-addon-deploy`, runbook §3.1, §6.4, §6.5, §6.7.
+
+**Built** (one commit per item; each item's tests failed before it, since they name what it adds; details: `ADDON_CONTRACTS.md` §9)
+
+- **T1.** The add-on and its deploy tool in `AUDITED_PATHS`; `tools/portal9-broadcast addon-deploy` under stage A's gates, simulate first, refused before stage B; `BroadcastAddon`; `tools/portal9-addon-deploy predict --production`; the predicted file holds runtime code hashes (the four addresses did not move).
+- **T2.** The two kinds and readers; `KNOWN_VENUES` POST_DEPLOY rows from the predicted file; both refused at deploy by the preflight, bundle 1's check and the forge gate.
+- **T3.** `addon_batch.py` and `verify_batch.py`'s `addon-<op>` kinds; the floors, the hook rule, the band ceiling, M1's expiry and change limits refused in the tool first; nothing before 12.11b.
+- **T4.** `venues.py` for the recorder and feed; `price_pools.py` recorded and M1 routes, with `--admit` for a new asset.
+- **T5.** `measure.py --recorded-route`; AF-315 (0.25, 80%); AF-329.
+- **T6.** `CheckPortal9` and the event scan's `--after addon`.
+- **T7.** The proof below.
+
+**The 7-day ranges and the ceilings (`ADDON_CONTRACTS.md` §9.2; M confirms them).** 633,522 swaps on 6,845 pools, blocks 27,955,031 to 29,147,998 (2026-10-26 to 2026-11-02 UTC). Hi / lo of 600-s means:
+WETH's pool 1.139, hookless whole-week pools at most 1.77. **`BAND_CEILING_HOOKLESS` stays 4.** Launch-hook pools with a whole week (no Portal 9 pool exists to measure): median 1.74, 16 of 19 at or under 3,
+6 of 19 above 2. **`BAND_CEILING_HOOKED` is 3, not D2b's 2.** I decided this against my own earlier proposal: at 2 a median week has only 1.15 times the room, so a hooked quote would keep pausing. It costs bound: 1.73 times either way instead of 1.41.
+
+**The proof (`ADDON_CONTRACTS.md` §9.5).**
+
+- **The pin, 23,926,200, keeper `3a5500ec`, through 12.11b, then the add-on deployed and M1 for COOL.** Deploy day against the committed `.anvil` set: predicted file, bundles 1 and 2 and claims byte-identical; the manifest equal but `fund.sha256`; 12.11a and 12.11b the same SafeTx hashes. **The seven canary batches and the fund batch are not byte-identical:** they differ in their time- and price-dependent words only, as every earlier run does, and `compare_deploy_day.py` fails on any other word. COOL priced at the Safe's price; `check --after addon` 251 / 0 and 26 / 0; the scan CLEAN.
+- **Block 28,876,000, WETH's real pool, 340 half-hourly samples simulated, then the defaults.** Priced at $2,256.15 inside a 3.0 band; `check --after addon` 251 / 0; the scan CLEAN; DR-C-110 passes on `measure.py --recorded-route`. What that cannot show is in §9.5: above all, a still pool, no real week.
+
+**Tests.** 145 new pytest cases: `tools/deploy-config` 567 (from 433), `tools/portal9-eventscan/tests` 81 (from 70). 13 new forge tests. **Mutants:** 169 new, 168 killed, PU7 explained (`mutation/SUMMARY.md`). The nine earlier mutants this run moved were re-pointed and re-run: 9 of 9 killed. **The add-on's fork suite was not re-run:** `contracts-portal9-addon/src` did not change.
+
+**Problems the proof found, fixed before it counted:**
+
+- `venues.py evidence` refused a Safe feed whose planned price was not set yet, which is every first approval. Unit tests with a price set could not see it.
+- `CheckPortal9` flagged WETH as "NOT admitted at deploy" after the add-on admitted it. It now allows that at `--after addon` only.
+- `measure.py --recorded-route` crashed on its first real call: I had unit-tested its parts and not the whole, so it now has a fake-node test too.
+- My first 7-day scan asked for only 40 of the 80 pools' keys per chunk, so most came back without one; `--keys` finds each by a binary search on its price instead.
+- `make ci` ran `pytests` before `addon-build`, so on a clean checkout the new tests would have skipped silently. `addon-build` now runs first.
+- Mutants found gaps: four predicted-file fields not separately bound (D12-D15), a stale predicted file (D3-10), a second re-add of a feed (D3M-4), the last sample's liquidity (D3M-9), a new asset's address at `verify` (D3-87), the reader's kind in `evidence` (D3-95). Each has a test now.
+
+**Rehearsal departures, local only, restored after:** the pin's anvil runs with the runbook's flags, without D2b's `--gas-limit 30000000` (a Safe transaction with `gas` 30,000,000 stayed pending, with no upstream request and no CPU, under that flag at Prague; I did not find out why). `rehearsal_safe.py` polls by `REHEARSAL_RECEIPT_POLL_S` and `REHEARSAL_RECEIPT_TIMEOUT_S`, defaults as before, because anvil forwards a pending transaction's receipt query to the host and each poll then costs a paced request. The M3 fork: the config's `measuredAtBlock`, topped-up holders, a temp manifest with no canaries.
+
+**Rules kept**
+
+- `git diff --name-only fc966d42 HEAD -- contracts-portal9/src` prints nothing.
+- The root `SESSION_LOG.md` and `docs/portal9/SESSION_LOG.md` are untouched.
+- No mainnet broadcast. `ARC_RPC_URL` came from `rpc.OFFICIAL_ENDPOINTS`, in the pacer's environment only. Anvil's argv held only the loopback pacer.
+- **Spacing:** every request to the official host went through `rpc_pacer.py`: 10,967 requests, minimum gap 1.048 s, `eth_getLogs` of at most 2,000 blocks and one address. 10,966 answered 200. **One answered HTTP 400,** on a body the log could not name a method for; I could not tell which client sent it, and it was passed back as received. The host's `-32014 internal error` stopped three rehearsal starts, on account reads at the pin. I added a resend with a doubling wait to the pacer for that error (logged as `internal-retry`), since rpc.py already treats it so; after that it did not recur (0 resends logged), so the resend is untested on a real error. User-agents untouched.
+- No tag made or moved; not pushed.

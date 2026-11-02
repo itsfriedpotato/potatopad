@@ -9,6 +9,11 @@ from ARC_RPC_URL only, so anvil's argv holds a loopback URL.
 Never changes a refusal into anything else: a status other than 200 is passed back as received, logged, and followed by
 a longer wait (Retry-After, or 30 s). The client's User-Agent is forwarded as sent; none is invented.
 
+Run D3: the host answers about one account read in a few hundred at an old block with `-32014 internal error`, and anvil
+passes that up as a failed step. An internal error is no refusal and rpc.py already backs off on it, so here it is resent
+after a doubling wait (2 s, up to INTERNAL_RETRIES times), each resend paced and logged (`internal-retry`); the last answer
+goes back as received.
+
     ARC_RPC_URL=... python3 rpc_pacer.py <port> <log file>
 """
 
@@ -24,6 +29,8 @@ import urllib.parse
 
 GAP = 1.05
 REFUSED_WAIT = 30.0
+INTERNAL_RETRIES = 6
+INTERNAL_CODES = (-32603, -32014)
 
 upstream = urllib.parse.urlsplit(os.environ["ARC_RPC_URL"])
 lock = threading.Lock()
@@ -31,7 +38,28 @@ next_at = 0.0
 log_file = None
 
 
+def internal_error(status, data):
+    if status != 200:
+        return False
+    try:
+        err = json.loads(data).get("error")
+    except ValueError:
+        return False
+    return isinstance(err, dict) and err.get("code") in INTERNAL_CODES and "internal error" in str(err.get("message"))
+
+
 def forward(body, user_agent):
+    """One request, resent with a doubling wait while the host answers an internal error."""
+    wait = 2.0
+    for attempt in range(INTERNAL_RETRIES + 1):
+        status, data = forward_once(body, user_agent, "internal-retry" if attempt else None)
+        if attempt == INTERNAL_RETRIES or not internal_error(status, data):
+            return status, data
+        time.sleep(wait)
+        wait *= 2
+
+
+def forward_once(body, user_agent, note=None):
     """One request to the host, serialised and paced. Returns (status, body)."""
     global next_at
     with lock:
@@ -59,7 +87,7 @@ def forward(body, user_agent):
                 method = json.loads(body).get("method", "?")
             except ValueError:
                 pass
-            log_file.write(f"{started:.3f}\t{status}\t{method}\n")
+            log_file.write(f"{started:.3f}\t{status}\t{method}" + (f"\t{note}" if note else "") + "\n")
             log_file.flush()
         if status != 200:
             next_at = time.monotonic() + max(REFUSED_WAIT, float(retry_after or 0))

@@ -788,6 +788,62 @@ step_postcheck() { # run A21 (T6): CheckPortal9 and the event scan, post-unpause
   rm -f "$DEPLOY/portal9-rehearsal-verify-config.anvil.TEMP.json"
 }
 
+# ---- run D3 (T1, T7): the v4 quote add-on's deploy, after the line. Never in `all`: deploy day is unchanged.
+ADDON_PROJ="$ROOT/contracts-portal9-addon"
+addon_forge() { # extra forge args: BroadcastAddon as the deployer, on this loopback node
+  (cd "$ADDON_PROJ" && forge script script/DeployAddon.s.sol:BroadcastAddon --rpc-url "$RPC" --sender "$DEPLOYER" "$@")
+}
+
+step_addonrefuse() { # before stage B: the script must refuse (no Portal), and nothing is sent
+  guard
+  local out
+  if out=$(addon_forge --unlocked 2>&1); then echo "$out" | tail -20; echo "the add-on's deploy was NOT refused before stage B"; exit 1; fi
+  grep -q "stage B has not run" <<<"$out" || { echo "$out" | tail -20; echo "refused, but not for stage B"; exit 1; }
+  log "addonDeploy	before stage B: refused: $(grep -o 'addon: stage B has not run[^"]*' <<<"$out" | head -1)"
+}
+
+step_addondeploy() { # after stage B: the simulation first, then the broadcast, as tools/portal9-broadcast addon-deploy runs them
+  guard
+  local out
+  out=$(addon_forge --unlocked 2>&1) || { echo "$out" | tail -20; echo "the add-on's simulation failed: nothing sent"; exit 1; }
+  log "addonDeploy	simulated: $(grep -c 'ArgusV6' <<<"$out") lines naming the contracts; nothing sent"
+  log "addonDeploy	forge script BroadcastAddon --rpc-url $RPC --unlocked --sender $DEPLOYER --broadcast --slow"
+  out=$(addon_forge --unlocked --broadcast --slow 2>&1) || { echo "$out" | tail -40; echo "the add-on's broadcast failed"; exit 1; }
+  python3 - "$ADDON_PROJ/broadcast/DeployAddon.s.sol/5042/run-latest.json" >>"$LOG" <<'EOF'
+import json, sys
+r = json.load(open(sys.argv[1]))
+tot = 0
+for t, rc in zip(r["transactions"], r["receipts"]):
+    g = int(rc["gasUsed"], 16); tot += g
+    print(f"addonDeploy\ttx {rc['transactionHash']}\tgas {g}\tstatus {rc['status']}\tgas limit {int(t['transaction']['gas'], 16)}\tto {t['transaction'].get('to')}")
+print(f"addonDeploy\tTOTAL {len(r['receipts'])} transactions\tgas {tot}")
+EOF
+  tail -6 "$LOG"
+}
+
+step_addonrun() { # the add-on's Safe steps through the real tools: REHEARSAL_ADDON="m1 --asset ... " or "m3 --asset ..."
+  guard
+  python3 "$ROOT/tools/deploy-config/rehearsal_addon.py" --rpc "$RPC" --state "$SAFE_STATE" --out "${REHEARSAL_ADDON_OUT:?}" \
+    ${REHEARSAL_ADDON_MANIFEST:+--manifest "$REHEARSAL_ADDON_MANIFEST"} ${REHEARSAL_ADDON:?} | tee -a "$LOG"
+}
+
+step_addoncheck() { # run D3 (T6): CheckPortal9 and the event scan, --after addon, with the temp config the Safe steps used
+  guard
+  local cfgt="${REHEARSAL_ADDON_OUT:?}/portal9-deploy-config.addon.temp.json" n first out man="${REHEARSAL_ADDON_MANIFEST:-$PORTAL9_CANARY_MANIFEST}"
+  n=$(cast call "$SAFE" 'nonce()(uint256)' --rpc-url "$RPC" | cut -d' ' -f1)
+  out=$(cd "$PROJ" && PORTAL9_CHECK_STAGE=post-unpause PORTAL9_CHECK_AFTER=addon PORTAL9_SAFE_NONCE=$n PORTAL9_CANARY_MANIFEST="$man" \
+    PORTAL9_ADDON_PREDICTED="$ROOT/docs/portal9/addon/addon-predicted-addresses.anvil.json" \
+    forge script script/CheckPortal9.s.sol:CheckPortal9 --rpc-url "$RPC" 2>&1) || { echo "$out" | tail -30; echo "CheckPortal9 --after addon failed"; exit 1; }
+  grep -E "checks:|MISMATCH|Portal9 check" <<<"$out" | sed 's/^/    /' | tee -a "$LOG"
+  first=$(python3 -c 'import json,sys; print(min(int(r["blockNumber"],16) for r in json.load(open(sys.argv[1]))["receipts"]))' \
+    "$PROJ/broadcast/DeployPortal9Line.s.sol/5042/run-latest.json")
+  out=$(python3 "$ROOT/tools/portal9-eventscan/eventscan.py" --from-block "$first" --to-block "$(cast block-number --rpc-url "$RPC")" \
+    --stage post-unpause --after addon --rpc-url "$RPC" --config "$cfgt" --predicted "$PORTAL9_PREDICTED" \
+    --canary-manifest "$man" --report "$TMPDIR/p9-r18-eventscan-addon.json" 2>&1) || true
+  grep -E "^  [a-zA-Z]+ +[0-9]+ difference|^  addon|^(EXTRA|MISSING|CHANGED|UNKNOWN)|Portal9 eventscan|^logs:|price override" <<<"$out" | sed "s/^/    [addon] /" | tee -a "$LOG"
+  grep -q "Portal9 eventscan CLEAN" <<<"$out" || { echo "$out" | tail -20; echo "the add-on's scan is not CLEAN"; exit 1; }
+}
+
 STEPS=(node usdc gas standins predict stageA stageB bundle1 fundsafe bundle2 signers check fundcanary canarybundle
   canary fundtrader trade plant converge crank claim dryrun unpause dexfactory venue postcheck)
 if [[ "${1:-}" == all ]]; then
@@ -795,6 +851,6 @@ if [[ "${1:-}" == all ]]; then
 elif [[ -n "${1:-}" ]] && declare -F "step_$1" >/dev/null; then
   "step_$1"
 else
-  echo "usage: tools/portal9-rehearsal [--fresh] all | ${STEPS[*]}"
+  echo "usage: tools/portal9-rehearsal [--fresh] all | ${STEPS[*]} | addonrefuse addondeploy addonrun addoncheck (run D3; not in all)"
   exit 2
 fi

@@ -40,6 +40,61 @@
    "desc": "T6: --after 12.11a checks 12.11b too",
    "find": "        if (a == keccak256(\"12.11a\")) return 2;",
    "replace": "        if (a == keccak256(\"12.11a\")) return 3;"
+  },
+  {
+   "id": "PU7",
+   "desc": "the add-on's stage skips its checks",
+   "find": "if (post == ADDON_STEP && linePart) _checkAddon(",
+   "replace": "if (false && post == ADDON_STEP && linePart) _checkAddon(",
+   "equivalent": "not reached by a unit test: `_checkParts` needs a deployed line. The fork rehearsal's addoncheck shows it: 251 checks where 12.11b's stage has 233, and every piece of `_checkAddon` is killed through its harness (PU9-PU13)"
+  },
+  {
+   "id": "PU8",
+   "desc": "the add-on's stage is not 12.11b's",
+   "find": "        if (post >= 3) {\n            _ok(approved && vk == venueKind,",
+   "replace": "        if (post == 3) {\n            _ok(approved && vk == venueKind,"
+  },
+  {
+   "id": "PU9",
+   "desc": "the add-on's code hash unchecked",
+   "find": "keccak256(a.code) == vm.parseJsonBytes32(j, string.concat(p, \".runtimeCodeHash\")),",
+   "replace": "a.code.length != 0 || bytes(j).length != 0,"
+  },
+  {
+   "id": "PU10",
+   "desc": "the add-on's reader unchecked",
+   "find": "_ok(reg.priceReader(kind) == reader, string.concat(\"add-on: priceReader(\", kinds[i], \") is its reader\"));",
+   "replace": ""
+  },
+  {
+   "id": "PU11",
+   "desc": "current-price-only unchecked",
+   "find": "_ok(!reg.isCurrentPriceOnly(kind), string.concat(\"add-on: \", kinds[i], \" is not current-price-only\"));",
+   "replace": ""
+  },
+  {
+   "id": "PU12",
+   "desc": "a venue's approval unchecked",
+   "find": "_ok(approved && vk == kind, string.concat(\"add-on: priceVenues(its venue) = (true, \", kinds[i], \")\"));",
+   "replace": ""
+  },
+  {
+   "id": "PU13",
+   "desc": "a venue's Safe unchecked",
+   "find": "ok && r.length == 32 && abi.decode(r, (address)) == safe,",
+   "replace": "ok && r.length == 32,"
+  },
+  {
+   "id": "PU14",
+   "desc": "the stage's name",
+   "find": "if (a == keccak256(\"addon\")) return ADDON_STEP;",
+   "replace": "if (a == keccak256(\"addon\")) return 3;"
+  },
+  {
+   "id": "PU15",
+   "desc": "a late admission passes before the add-on's stage",
+   "find": "return post == ADDON_STEP || !admitted_;",
+   "replace": "return post >= 1 || !admitted_;"
   }
  ]
 }

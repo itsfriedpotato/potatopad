@@ -1,0 +1,148 @@
+{
+ "_comment": "Run D3 (T6): the event scan's --after addon.",
+ "tests": [
+  "python3",
+  "-m",
+  "unittest",
+  "discover",
+  "-s",
+  "tools/portal9-eventscan/tests",
+  "-p",
+  "test_addon_scan.py"
+ ],
+ "mutants": [
+  {
+   "id": "D3E-1",
+   "file": "tools/portal9-eventscan/eventscan.py",
+   "find": "            if after in (\"12.11b\", \"addon\") else None}",
+   "replace": "            if after == \"12.11b\" else None}",
+   "desc": "--after addon forgets 12.11b"
+  },
+  {
+   "id": "D3E-2",
+   "file": "tools/portal9-eventscan/eventscan.py",
+   "find": "        if not was_admitted:  # admitted after the deploy: no canary launch on it",
+   "replace": "        if False:  # admitted after the deploy: no canary launch on it",
+   "desc": "a new asset not expected"
+  },
+  {
+   "id": "D3E-3",
+   "file": "tools/portal9-eventscan/eventscan.py",
+   "find": "            exp[\"canaryExcluded\"] = sorted(set(exp[\"canaryExcluded\"]) | {q[\"name\"]})\n",
+   "replace": "",
+   "desc": "a canary expected on a new asset"
+  },
+  {
+   "id": "D3E-4",
+   "file": "tools/portal9-eventscan/eventscan.py",
+   "find": "    exp[\"priceReaders\"].update(plan[\"readers\"])\n",
+   "replace": "",
+   "desc": "the add-on's readers EXTRA"
+  },
+  {
+   "id": "D3E-5",
+   "file": "tools/portal9-eventscan/eventscan.py",
+   "find": "    exp[\"priceVenues\"].update(plan[\"venues\"])\n",
+   "replace": "",
+   "desc": "the add-on's venues EXTRA"
+  },
+  {
+   "id": "D3E-6",
+   "file": "tools/portal9-eventscan/eventscan.py",
+   "find": "        exp[\"pricePools\"][addr] = p\n",
+   "replace": "",
+   "desc": "the add-on's routes EXTRA"
+  },
+  {
+   "id": "D3E-7",
+   "file": "tools/portal9-eventscan/eventscan.py",
+   "find": "            e[\"reader\"] = exp[\"priceReaders\"].get(e[\"kind\"])\n",
+   "replace": "            pass\n",
+   "desc": "a route's reader unbound"
+  },
+  {
+   "id": "D3E-8",
+   "file": "tools/portal9-eventscan/eventscan.py",
+   "find": "        if args.after == \"addon\":  # run D3 (T6): the add-on's contracts, table and plan; no other stage reads them",
+   "replace": "        if args.stage == \"post-unpause\":  # run D3 (T6): the add-on's contracts, table and plan; no other stage reads them",
+   "desc": "12.11b's stage reads the add-on"
+  },
+  {
+   "id": "D3E-9",
+   "file": "tools/portal9-eventscan/eventscan.py",
+   "find": "            on = sorted(lo(k) for k, x in got[reg].items() if x[\"on\"])",
+   "replace": "            on = sorted(lo(k) for k, x in got[reg].items())",
+   "desc": "a revoked keeper still counts"
+  },
+  {
+   "id": "D3E-10",
+   "file": "tools/portal9-eventscan/eventscan.py",
+   "find": "                if k not in wants:\n                    d(\"EXTRA\", \"addon\", f\"{reg}.{k}\", at=got[reg][k])",
+   "replace": "                if False:\n                    d(\"EXTRA\", \"addon\", f\"{reg}.{k}\", at=got[reg][k])",
+   "desc": "an extra keeper passes"
+  },
+  {
+   "id": "D3E-11",
+   "file": "tools/portal9-eventscan/eventscan.py",
+   "find": "                if k not in on:\n                    d(\"MISSING\", \"addon\", f\"{reg}.{k}\")",
+   "replace": "                if False:\n                    d(\"MISSING\", \"addon\", f\"{reg}.{k}\")",
+   "desc": "a missing keeper passes"
+  },
+  {
+   "id": "D3E-12",
+   "file": "tools/portal9-eventscan/eventscan.py",
+   "find": "                d(\"EXTRA\", \"addon\", f\"feeds.{asset}\", at=f, note=\"a feed the config's addon block does not plan\")\n                continue",
+   "replace": "                continue",
+   "desc": "an extra feed passes"
+  },
+  {
+   "id": "D3E-13",
+   "file": "tools/portal9-eventscan/eventscan.py",
+   "find": "            scalar(\"addon\", f\"feeds.{asset}.hooks\", w[\"hooks\"], lo(f[\"hooks\"]), f)\n",
+   "replace": "",
+   "desc": "another hook passes"
+  },
+  {
+   "id": "D3E-14",
+   "file": "tools/portal9-eventscan/eventscan.py",
+   "find": "                scalar(\"addon\", f\"feeds.{asset}.{k}\", w[k], got[\"params\"][asset][k], f)",
+   "replace": "                pass",
+   "desc": "other parameters pass"
+  },
+  {
+   "id": "D3E-15",
+   "file": "tools/portal9-eventscan/eventscan.py",
+   "find": "            scalar(\"addon\", f\"bands.{asset}.hi\", w[\"hi\"], b[\"hi\"], b)\n",
+   "replace": "",
+   "desc": "another band passes"
+  },
+  {
+   "id": "D3E-16",
+   "file": "tools/portal9-eventscan/eventscan.py",
+   "find": "                d(\"EXTRA\", \"addon\", f\"bands.{asset}\", at=b, note=\"a band the config's addon block does not plan\")\n                continue",
+   "replace": "                continue",
+   "desc": "an extra band passes"
+  },
+  {
+   "id": "D3E-17",
+   "file": "tools/portal9-eventscan/eventscan.py",
+   "find": "            if lo(asset) not in want[\"priced\"]:",
+   "replace": "            if False:",
+   "desc": "a price for any asset"
+  },
+  {
+   "id": "D3E-18",
+   "file": "tools/portal9-eventscan/eventscan.py",
+   "find": "                if a[\"overrideUsed\"]:",
+   "replace": "                if False:",
+   "desc": "an override not shown"
+  },
+  {
+   "id": "D3E-19",
+   "file": "tools/portal9-eventscan/eventscan.py",
+   "find": "        if sorted(set(evs)) != sorted(cls):",
+   "replace": "        if False:",
+   "desc": "an unclassified add-on event"
+  }
+ ]
+}

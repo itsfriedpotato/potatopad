@@ -200,6 +200,71 @@ python3 tools/deploy-config/venues.py post-check --factory 0x7F83235643181E44043
     --quote EURC --pool 0x6f57b4c22155cef09f17184c954f227ff0493742 --twap-window <w> --min-liquidity 1
 ```
 
+## The v4 quote add-on's Safe batches (run D3; `docs/portal9/addon/ADDON_CONTRACTS.md` §5 and §9)
+
+**Everything here is after 12.11b and never on deploy day (design §7 item 6).** `verify_batch.py` refuses a batch that reaches the
+add-on at a nonce before the canary manifest's `priceVenue.nonceAfter`, and, reading the chain, while the Safe's `nonce()` is below it
+or launches are paused. Without a manifest it refuses too: nothing would show where 12.11b is. So bundles 1 and 2, the canary files,
+the manifest, 12.11a and 12.11b are what they were. `KNOWN_VENUES` holds the recorder and the feed as `POST_DEPLOY` rows, one pair per
+predicted file (a rehearsal's and, once the Safe exists, production's), each known only to its kind of config; `post_deploy_venues()`
+stays the line's own, and every deploy-day check still refuses both kinds by name.
+
+The **config** is the deploy config plus an `addon` block, in a temp file. Its `quotes` stay the committed ones (A21 T2), so a new asset
+is named under `addon.assets`:
+
+```json
+"addon": {
+  "keepers": {"<address>": true},
+  "namedHooks": {"<address>": true},
+  "assets": {
+    "WETH": {"feed": {"key": {"currency0": "...", "currency1": "...", "fee": 2500, "tickSpacing": 25, "hooks": "0x00..."},
+                      "minSpacing": 30, "maxAge": 150, "minSamples": 10, "minLiquidity": "..."},
+             "band": {"lo": "...", "hi": "..."}},
+    "NEW":  {"address": "0x...", "decimals": 18, "symbol": "NEW", "minCrankRaw": "...", "flags": 0, "maxDeviationBps": 0,
+             "price": {"priceUsd1e18": "...", "expiry": 1800000000, "overrideMaxChange": false},
+             "pricePools": [{"venue": "SAFE_SET_PRICE", "factory": "<the feed>", "pool": "0x...", "v4Key": {...zero...},
+                             "twapWindow": 0, "minLiquidity": "1"}]}
+  }
+}
+```
+
+| Tool | Batch (`meta.name`) | Kind in `verify_batch.py` |
+|---|---|---|
+| `addon_batch.py bundle --op set-reader --subject <kind>` | `Portal 9 addon set-reader <kind> (ADDON_CONTRACTS 5)` | `addon-set-reader`: the two new kinds only, each with the predicted file's reader |
+| `venues.py bundle --factory <recorder or feed> --config C` | `Portal 9 price venue approve RECORDER (runbook 6.7)` | `venue-approve`, `venue-withdraw` (`--withdraw`) |
+| `addon_batch.py bundle --op keeper\|named-hook --subject <address>` | as above | `addon-keeper` (on only for `addresses.keeper`), `addon-named-hook` |
+| `addon_batch.py bundle --op add-feed\|set-band\|set-feed-params\|remove-feed --subject <asset>` | as above | the recorder's |
+| `addon_batch.py bundle --op set-price\|clear-price --subject <asset>` | as above | the feed's |
+| `price_pools.py bundle --quote <asset> [--admit]` | `Portal 9 price pools <asset> (runbook 6.4\|6.5)` | `pricepools(-admit)` |
+
+Then `verify_batch.py anchors` and `verify`, as every batch (runbook §3.1). Each batch is **re-derived from the config it names**
+(`meta.portal9ConfigSha256`, A21 T2) and names the add-on's predicted file (`meta.portal9AddonPredictedSha256`, AF-93's rule), which every
+build recomputes from the artifacts. The add-on's ABIs decode an add-on op only, and the recorder and feed are targets for one only, so no
+deploy batch can carry their calls. At `verify`, a single-call batch that is the Safe's next transaction is simulated from the Safe.
+
+**Refused in the tool first:**
+
+- the contracts' floors: `minSpacing` 1 to 3,600, `maxAge` from `minSpacing` to 10 x `minSpacing`, `minSamples` 1 to 255, `minLiquidity` above
+  0, a window of at least 600 s, and `WindowTooThin`. **Proposed defaults, as constants: 30 s, 150 s, 10, 600 s;**
+- the hook rule: hookless; a Portal 9 TaxHook only as the asset's own launch's, read from the Portal; a named hook only if the recorder has it
+  named, never with a return-delta flag. **Portal 7 and 8 hooks are M1 only** (M, 2026-11-01), by their bits, even if a key names one;
+- **the band ceiling,** `BAND_CEILING_HOOKLESS`, `BAND_CEILING_HOOKED` in `addon_batch.py`: constants for M to confirm, measured in
+  `ADDON_CONTRACTS.md` §9. No config can raise one: a wider band is an edit, a diff, and a new audit binding. Once a feed exists its key is read on
+  chain, so a config cannot call a hooked feed hookless;
+- M1: an expiry at or before now or beyond the feed's maximum (read on chain); a change above the feed's 50% of the last price set, unless the
+  batch carries `overrideMaxChange` true, which prints a WARNING at every step;
+- a route: the registry's rules (1 to 3 pools, a non-current-price primary, the band), the readers' spec (`pool` = the asset, an empty key; a
+  recorded window of at least 600 s, a Safe price's exactly 0), and at `verify` the venue approved, the feed and band or the price there.
+
+`venues.py evidence` reads a venue's code hash and its reader's against the predicted file's pins, the Safe as owner, the reader's `venueKind`
+and `currentPriceOnly`, and each config asset's feed. `venues.py post-check` runs `setPricePools` from the Safe, or the reader's `confirm` for an
+asset not admitted yet, then `consult` and the reader's `read`. A withdrawal reads the live routes of the config's quotes and `addon.assets`;
+**an asset admitted outside this config is not seen,** so the config must list every asset on the venue.
+
+Afterwards: `tools/portal9-deploy check --stage post-unpause --after addon --safe-nonce <n>` and `eventscan.py --stage post-unpause --after addon
+--config <the temp config>`. The contracts themselves deploy with `tools/portal9-broadcast addon-deploy`, under stage A's gates, simulate first,
+and never before stage B.
+
 ## Measuring a recorded route (run D3, T5; DR-C-110 as design §6.5)
 
 `measure.py --recorded-route <asset> --recorder <r> --portal <p> --rpc-url arc [--block N] [--window 600] [--floor N] [--out F]`

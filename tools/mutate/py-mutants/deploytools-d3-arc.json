@@ -1,0 +1,85 @@
+{
+ "_comment": "Run D3 (T2): the known venues' add-on rows and their refusal at deploy.",
+ "tests": [
+  "python3",
+  "-m",
+  "unittest",
+  "discover",
+  "-s",
+  "tools/deploy-config",
+  "-p",
+  "test_[ap][rr][ci]*.py"
+ ],
+ "mutants": [
+  {
+   "id": "D3A-1",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "    return [v for v in KNOWN_VENUES if v[\"stage\"] == POST_DEPLOY and not v.get(\"addon\")]",
+   "replace": "    return [v for v in KNOWN_VENUES if v[\"stage\"] == POST_DEPLOY]",
+   "desc": "12.11a / 12.11b see the add-on's rows"
+  },
+  {
+   "id": "D3A-2",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "    if v.get(\"addon\") and (cfg is None or v[\"addon\"] != addon_variant(cfg)):\n        return f\"factory",
+   "replace": "    if False:\n        return f\"factory",
+   "desc": "the rehearsal's recorder for production"
+  },
+  {
+   "id": "D3A-3",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "        if v[\"key\"] == key and (not v.get(\"addon\") or (cfg is not None and v[\"addon\"] == addon_variant(cfg))):",
+   "replace": "        if v[\"key\"] == key:",
+   "desc": "an add-on key without a config"
+  },
+  {
+   "id": "D3A-4",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "        keys = [v[\"key\"] for v in KNOWN_VENUES if v[\"stage\"] == stage and not v.get(\"addon\")]  # run D3: measure.py's rows",
+   "replace": "        keys = [v[\"key\"] for v in KNOWN_VENUES if v[\"stage\"] == stage]  # run D3: measure.py's rows",
+   "desc": "route_problems sees the add-on's rows"
+  },
+  {
+   "id": "D3A-5",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "            if isinstance(pool, dict) and pool.get(\"venue\") in ADDON_KINDS:  # run D3 (T2): named, as 0x7F83 is",
+   "replace": "            if False:  # run D3 (T2): named, as 0x7F83 is",
+   "desc": "a route's add-on kind is not named"
+  },
+  {
+   "id": "D3A-6",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "        if isinstance(v, dict) and v.get(\"kind\") in ADDON_KINDS:  # run D3 (T2): by kind, whatever its factory",
+   "replace": "        if False:  # run D3 (T2): by kind, whatever its factory",
+   "desc": "priceVenues' add-on kind is not named"
+  },
+  {
+   "id": "D3A-7",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "                         \"factoryCodeHash\": contracts[name][\"runtimeCodeHash\"], \"poolImplementation\": None,",
+   "replace": "                         \"factoryCodeHash\": reader[\"runtimeCodeHash\"], \"poolImplementation\": None,",
+   "desc": "the venue's pin is the reader's"
+  },
+  {
+   "id": "D3A-8",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "    except (OSError, ValueError, KeyError, TypeError):\n        return []",
+   "replace": "    except (ValueError, KeyError, TypeError):\n        return []",
+   "desc": "a missing predicted file stops every tool"
+  },
+  {
+   "id": "D3A-9",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "            if s.get(\"venue\") in arc_constants.ADDON_KINDS or (arc_constants.known_venue(s.get(\"factory\")) or {}).get(\"addon\"):",
+   "replace": "            if False:",
+   "desc": "bundle 1 takes an add-on route"
+  },
+  {
+   "id": "D3A-10",
+   "file": "tools/deploy-config/measure.py",
+   "find": "            elif kind in (\"RECORDER\", \"SAFE_FEED\"):  # run D3 (T2): arc_constants' add-on keys\n                p.append(f\"ROUTES[{q}] names {ref} on the add-on's venue {kind}: never a deploy route (the Safe enables the \"\n                         \"add-on after 12.11b)\")\n            elif kind not in VENUE:",
+   "replace": "            elif kind not in VENUE:",
+   "desc": "ROUTES naming the add-on reads as unknown, not named"
+  }
+ ]
+}

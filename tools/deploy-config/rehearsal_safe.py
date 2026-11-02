@@ -6,6 +6,7 @@ nonce updates and execution logs run. Never accepts a non-loopback endpoint.
 """
 import argparse
 import json
+import os
 import subprocess
 import time
 import urllib.request
@@ -54,13 +55,16 @@ class Local:
         if gas is not None:
             request["gas"] = hex(gas)
         tx = self.rpc("eth_sendTransaction", [request])
-        for _ in range(120):
+        # Run D3: a fork behind rpc_pacer.py reads the host once a second, and anvil forwards a pending transaction's
+        # receipt query there too, so a rehearsal through it polls slower and waits longer. The defaults are as before.
+        poll = float(os.environ.get("REHEARSAL_RECEIPT_POLL_S", ".1"))
+        for _ in range(int(float(os.environ.get("REHEARSAL_RECEIPT_TIMEOUT_S", "12")) / poll)):
             receipt = self.rpc("eth_getTransactionReceipt", [tx])
             if receipt:
                 if int(receipt["status"], 16) != 1:
                     raise RuntimeError("local rehearsal transaction reverted")
                 return receipt
-            time.sleep(.1)
+            time.sleep(poll)
         raise RuntimeError("local receipt timeout")
 
 
