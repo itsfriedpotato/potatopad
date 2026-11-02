@@ -1198,6 +1198,53 @@ pool id, and one `FeeBooked` when Q's leg is a Portal 9 hook (Portal 7/8 hooks e
 not price, and even after `removeFeed`, for a key the site already holds, since the pool still exists. Reading `keyOf` then
 returns nothing, so a fresh load falls to "no route". Holders of Q keep one hop.
 
+#### 2.6.6 Baskets with a v4-only constituent
+
+**The rule (M):** a basket with a v4-only constituent is not bought or sold through the Zap. The site offers **mint and
+redeem only** for it, and says so.
+
+**Why.** The Zap's constituent legs are Uniswap-v3-style pools only: "a v4 constituent leg is not supported in P2b"
+(`src/ArgusV6Zap.sol:48-51`; `_swapLeg`, `:226-254`, calls `IV3SwapPool.swap` on a whitelisted pool). The design carries it
+as an integration item (`V4_QUOTE_READER_DESIGN.md` §7 item 5): a Zap that can do it is a new contract outside the line.
+
+**"v4-only", exactly, as the site tells.** PR #144 already finds legs this way, and the port keeps it: candidates are the
+**registered TWAP pools** of each constituent's `pricePools`, those with a zero `poolId` (`[SITE]
+ark-web/lib/portal9Zap.ts:129-139`, `:134`), that `isWhitelisted` answers true for (`:143`). M3's and M1's entries have a
+non-zero `poolId` (§2.6.1), so they are never candidates. **A constituent is v4-only when it has no such pool.** So:
+- a constituent priced by M3 or M1 **beside** a whitelisted v3 pool keeps its Zap leg, on that pool;
+- the test is by constituent, not by the basket's USD price, which may be paused or not.
+
+**What the site offers** for such a basket, and for each launch quoted in it:
+
+| Action | How | Source |
+|---|---|---|
+| **Mint** | Exact `approve(basket, need[i])` for each constituent, `need = amountsFor(amount, true)`, then `mint(amount, to)`. Not Permit2: `mint` pulls from `msg.sender` directly. The creator or trader holds every constituent first | `src/ArgusV6Basket.sol:83-90`, `:95-106` |
+| **Redeem** | `redeem(amount, to)`, showing `amountsFor(amount, false)`. All or nothing; a rounded-down amount of 0 is skipped | `:110-120` |
+| **Trade L** | One hop, basket ↔ L, through the Universal Router (§1.7), for a holder of the basket. It is a v4 swap on L's own pool and needs no Zap | `[SITE] ark-web/app/portal9/token/[address]/TradeControls.tsx:80-87` falls back to this route today |
+| **Launch on it** | §3.1 item 3's "zap first" has no Zap: the form lists the constituents and amounts to hold, then Mint | §3.1 item 3 |
+
+Mint and redeem read no price and are not gated on `priceUsd`: both work while the basket's price is paused. The Zap's gas
+floor (§1.7) applies to Zap calls only, so not here; an L swap still carries §1.7's headroom, since a basket quote is
+non-USD. A mint or a redeem of constituents with a hook or a tax is the token's own affair: a constituent is an admitted
+quote, and `admitQuote` refuses a fee-on-transfer token but ARGUS (`src/ArgusV6QuoteRegistry.sol:221-225`).
+
+**Draft copy** (draft; OPEN: Potato): "{Constituent} trades only on Uniswap v4, which the Argus Zap cannot route. To buy this
+basket, get its constituents and mint it. To exit, redeem it for its constituents. Holders of the basket can trade {L}
+directly." On the launch form: "This basket has a constituent the Zap cannot buy. Before launching, hold {list} and mint
+{amount} of the basket."
+
+**Decide (M; §6.2 O23): the Zap's sell to the constituents still works on chain.** "Cannot be sold through the Zap" is
+right for a sell ending in USDC or one constituent, whose legs need pools. It is not right for `sell` with `outToken = 0`,
+which swaps L to the basket, redeems and delivers the constituents, with no leg at all (`src/ArgusV6Zap.sol:136-152`), and
+#144 keeps it as the fallback (`[SITE] ark-web/lib/portal9Zap.ts:28-31`). **This spec follows M's rule as given: the panel
+does not offer it.** The same exit is two transactions without it (L → basket, then redeem). Offering it would save the
+seller a step and carries the Zap's gas floor. A buy has no such case: `lib/portal9Zap.ts:108` and the legs need a pool from
+the pay token to every other constituent (`src/ArgusV6Zap.sol:94-102`).
+
+**#144 today:** `portal9ZapBuyLegs` throws "No whitelisted Zap pool pairs…" (`[SITE] ark-web/lib/portal9Zap.ts:256`) if a
+route is forced; the `routable` filter hides the pay token first (`:182-185`), leaving the panel with no end token and no
+reason given; and there is no mint or redeem control (§7 X31).
+
 ## 3. The portable logic to carry over from PR #144
 
 G5's recommendation names four pieces of portable logic, and this window adds three register items. The
