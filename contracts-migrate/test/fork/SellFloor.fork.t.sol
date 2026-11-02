@@ -34,6 +34,7 @@ contract SellFloorForkTest is Test {
     address internal constant USDC = 0x3600000000000000000000000000000000000000;
     address internal constant POOL = 0xe59c7FaDA87C866cfFC9261c4E7Cb19848f0F3Db;
     uint24 internal constant FEE = 10_000;
+    uint160 internal constant MAX_SQRT_RATIO = 1461446703485210103287273052203988822378723970342;
 
     bool internal forked;
     address internal safe;
@@ -155,7 +156,8 @@ contract SellFloorForkTest is Test {
         assertEq(_usdc(safe) - usdcBefore, vm.parseJsonUint(fixture, ".aliasedExpectedUsdcOut"), "USDC did not reach the caller");
     }
 
-    /// Why the tool prints the router and not pool.swap: a caller with no uniswapV3SwapCallback can't pay the pool.
+    /// Why the tool prints the router and not pool.swap: a caller with no uniswapV3SwapCallback can't pay the pool. The
+    /// limit is the highest the pool accepts, so the revert can only be the payment, not an invalid limit.
     function test_fork_sellFloor_poolSwapDirectlyFromAnAccountWithoutCallbackReverts() public {
         vm.skip(!forked);
         uint256 amount = amounts[0];
@@ -163,7 +165,7 @@ contract SellFloorForkTest is Test {
         vm.startPrank(safe);
         IERC20(KAIRO).approve(POOL, amount);
         vm.expectRevert();
-        IV3PoolSwap(POOL).swap(safe, false, int256(amount), type(uint160).max - 1, "");
+        IV3PoolSwap(POOL).swap(safe, false, int256(amount), MAX_SQRT_RATIO - 1, "");
         vm.stopPrank();
     }
 

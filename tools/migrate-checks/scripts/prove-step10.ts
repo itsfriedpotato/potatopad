@@ -118,7 +118,8 @@ function planner(rpc: string | undefined, args: string[]) {
   if (rpc) assert(!(r.stdout + r.stderr).includes(rpc), "the RPC URL reached the output");
   return r;
 }
-const baseArgs = (mig: Address, newT: Address, held: bigint, reserve: bigint) => ["--migration", mig, "--new-token", newT, "--new-tokens-held", held.toString(), "--reserve-in-deposit", reserve.toString()];
+const OPERATOR = getAddress("0x00000000000000000000000000000000000000d4");
+const baseArgs = (mig: Address, newT: Address, held: bigint, reserve: bigint) => ["--migration", mig, "--new-token", newT, "--operator", OPERATOR, "--new-tokens-held", held.toString(), "--reserve-in-deposit", reserve.toString()];
 
 async function main() {
   const { rpc, client } = await startAnvil([]);
@@ -155,13 +156,18 @@ async function main() {
   // ---- 3. exactly 20%, where rounding the rate down would trip the contract's own bound
   const edge = planner(rpc, baseArgs(mig, newT, HELD, HELD / 5n));
   assert(edge.status === 2 && /contract's limit/.test(edge.stderr), `edge: exit ${edge.status} ${edge.stderr}`);
-  pass("reserve at exactly 20% is refused with the rounding explained, and would have reverted");
+  const edgeRate = ((HELD - HELD / 5n) * WAD) / TOTAL;
+  const edgeSnap = (await c.raw("evm_snapshot", [])) as Hex;
+  await c.tx(OWNER, newT, call(TOKEN.abi, "approve", [mig, HELD]) as Hex);
+  assert(!(await c.tryTx(OWNER, mig, call(MIG.abi, "depositNewToken", [newT, HELD, edgeRate]) as Hex)), "the contract should refuse this rounding");
+  await c.raw("evm_revert", [edgeSnap]);
+  pass("reserve at exactly 20% is refused with the rounding explained, and the contract itself reverts on those numbers");
 
   // ---- 4. topUpLater carries a larger reserve
   const later = HELD / 2n;
   const inDeposit = (HELD - later) / 10n;
   const noAck = planner(rpc, [...baseArgs(mig, newT, HELD, inDeposit), "--top-up-later", later.toString()]);
-  assert(noAck.status === 2 && /--ack-total-reserve-bps 5500/.test(noAck.stderr), `topUp no ack: ${noAck.status} ${noAck.stderr}`);
+  assert(noAck.status === 2 && /--ack-total-reserve-bps/.test(noAck.stderr) && !noAck.stderr.includes("5500"), `topUp no ack: ${noAck.status} ${noAck.stderr}`);
   const carried = planner(rpc, [...baseArgs(mig, newT, HELD, inDeposit), "--top-up-later", later.toString(), "--ack-total-reserve-bps", "5500"]);
   console.log(carried.stdout);
   assert(carried.status === 0, `topUp plan exited ${carried.status}: ${carried.stderr}`);
@@ -193,10 +199,34 @@ async function main() {
   const door = (HELD - coverageAtTyped).toString();
   const shut = planner(rpc, [...baseArgs(mig, newT, HELD, 0n), "--top-up-later", door]);
   assert(shut.status === 2 && /--ack-total-reserve-bps/.test(shut.stderr), `door: ${shut.status} ${shut.stderr}`);
-  const bps = /--ack-total-reserve-bps (\d+)/.exec(shut.stderr)![1];
+  // Worked out here independently: the refusal no longer prints it.
+  const bps = (((HELD - coverageAtTyped) * 10_000n + HELD - 1n) / HELD).toString();
+  const wrongBps = planner(rpc, [...baseArgs(mig, newT, HELD, 0n), "--top-up-later", door, "--ack-total-reserve-bps", (BigInt(bps) - 1n).toString()]);
+  assert(wrongBps.status === 2, `a wrong statement must be refused: ${wrongBps.status}`);
   const open = planner(rpc, [...baseArgs(mig, newT, HELD, 0n), "--top-up-later", door, "--ack-total-reserve-bps", bps]);
   assert(open.status === 0 && /depositors get 31\.\d+% of what the Safe holds/.test(open.stdout), `door with ack: ${open.status} ${open.stderr}`);
-  pass(`the same low rate via topUpLater needs a second, matching number (${bps} bps), and then says depositors get about 32%. This door is reported, not closed`);
+  pass(`the same low rate via topUpLater needs the share worked out by hand (${bps} bps; the refusal won't print it), and then says depositors get about 32%. This door is reported, not closed`);
+
+  // ---- 5e. audit round 1 H-1: step 9 leaves the buy-in on the operator, so the Safe's true balance is not everything.
+  const split = await withdrawnMigration(client);
+  const onOperator = (HELD * 2n) / 3n;
+  await c.tx(OWNER, split.newT, call(TOKEN.abi, "transfer", [OPERATOR, onOperator]) as Hex);
+  const splitRun = planner(rpc, baseArgs(split.mig, split.newT, HELD - onOperator, 0n));
+  assert(splitRun.status === 2 && /still holds/.test(splitRun.stderr), `operator tokens: ${splitRun.status} ${splitRun.stderr}`);
+  pass("tokens still on the operator are refused: the rate would be 3x too low with the Safe's balance matching exactly");
+  const noOperator = planner(rpc, baseArgs(mig, newT, HELD, reserve).filter((v, i, all) => v !== "--operator" && all[i - 1] !== "--operator"));
+  assert(noOperator.status === 1, `--operator must be required: ${noOperator.status}`);
+  pass("--operator is required");
+
+  // ---- 5f. audit round 1 M-2: a contract with a different bound isn't the audited one, and the bound is not taken from it.
+  const needle = "6107d0"; // PUSH2 2000, as the optimizer emits the constant
+  const patched = await withdrawnMigration(client);
+  const code = (await client.getCode({ address: patched.mig }))!;
+  assert(code.includes(needle), "bound constant not found in the bytecode");
+  await c.raw("anvil_setCode", [patched.mig, code.replaceAll(needle, "611388")]); // PUSH2 5000
+  const patchedRun = planner(rpc, baseArgs(patched.mig, patched.newT, HELD, (HELD * 2n) / 5n));
+  assert(patchedRun.status === 2 && /isn't the contract that was audited/.test(patchedRun.stderr), `patched: ${patchedRun.status} ${patchedRun.stderr}`);
+  pass("a contract whose bound is 5000 is refused rather than believed");
 
   // ---- 6. a fee-on-transfer new token
   const fee = await withdrawnMigration(client, { newTokenFeeBps: 100n });
@@ -249,13 +279,14 @@ async function main() {
   // ---- 10. the same path over Arc's real state
   const arc = process.env.ARC_RPC_URL;
   if (arc) {
-    const forked = await startAnvil(["--fork-url", arc, "--retries", "12", "--timeout", "60000"]);
+    const forked = await startAnvil(["--fork-url", arc, "--retries", "12", "--timeout", "60000", "--no-storage-caching"]);
     const chainId = await forked.client.getChainId();
     assert(chainId === 5042, `expected Arc, got ${chainId}`);
     const m = await withdrawnMigration(forked.client);
     const r = planner(forked.rpc, baseArgs(m.mig, m.newT, HELD, reserve));
     assert(r.status === 0 && /PLAN OK: 9 of 9/.test(r.stdout), `Arc fork plan: ${r.status} ${r.stderr}`);
     assert(/^chain 5042, block/m.test(r.stdout), "not chain 5042");
+    assert(/READ THESE BEFORE SIGNING/.test(r.stdout), "supply line missing");
     pass("happy path repeated with the base anvil forked from Arc: chain 5042, 9 fork checks");
   } else {
     console.log("  -- SKIPPED the Arc-state case: ARC_RPC_URL is not set. This is not a pass.");

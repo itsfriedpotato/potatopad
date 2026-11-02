@@ -3,7 +3,7 @@
  * simulates the Safe's calls on a throwaway fork at the current block, checks the result, and prints what to sign.
  *
  *   ARC_RPC_URL=... npx tsx src/plan-step10.ts --migration 0x.. --new-token 0x.. --new-tokens-held <raw> \
- *       --reserve-in-deposit <raw> [--top-up-later <raw>] [--ack-total-reserve-bps N] [--accept-existing-balance <raw>] [--json path]
+ *       --operator 0x.. --reserve-in-deposit <raw> [--top-up-later <raw>] [--ack-total-reserve-bps N] [--accept-existing-balance <raw>] [--json path]
  *
  * THERE IS NO RATE OPTION AND THERE MUST NEVER BE ONE. Unknown options are an error, by parseArgs' strict mode.
  *
@@ -11,17 +11,22 @@
  * deposit that spends it, then views over the result. Overrides would need the token's allowance slot and a batching
  * contract in state, and would prove less. A local anvil fork runs the same calls the Safe will send. The fork is on
  * 127.0.0.1, is killed on exit, and is the only place a transaction ever goes: nothing reaches ARC_RPC_URL but reads.
+ * It forks through a small local relay, so the URL is not in anvil's argv (visible to `ps`) or in Foundry's cache.
+ *
+ * --operator is the EOA that did the second-0 buy-in (runbook step 9). Tokens still on it are holdings the rate would
+ * leave out, so the plan is refused until they are in the Safe. If there was no buy-in, pass the Safe's own address.
  *
  * Exit codes: 0 plan is good; 1 bad input or RPC failure; 2 refused before simulating; 3 the simulation disagreed.
  * With no ARC_RPC_URL this exits 1, unlike the measurement scripts: a missing check must not look like a skip.
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
+import { createServer as createHttpServer, type Server } from "node:http";
 import { createServer } from "node:net";
 import { parseArgs } from "node:util";
 import { createPublicClient, encodeFunctionData, formatUnits, getAddress, http, isAddress, parseAbi, type Address, type Hex, type PublicClient } from "viem";
 import { safeMessage, withRetry } from "./lib.js";
-import { computePlan, parseBaseUnits, PlanRefused, type Plan } from "./step10-plan.js";
+import { computePlan, MAX_INITIAL_SURPLUS_BPS, parseBaseUnits, PlanRefused, type Plan } from "./step10-plan.js";
 
 const MIGRATION = parseAbi([
   "function phase() view returns (uint8)",
@@ -43,10 +48,13 @@ const ERC20 = parseAbi([
   "function allowance(address, address) view returns (uint256)",
   "function decimals() view returns (uint8)",
   "function symbol() view returns (string)",
+  "function totalSupply() view returns (uint256)",
 ]);
 const PHASE_WITHDRAWN = 2;
 const PHASE_CLAIMING = 3;
 const ALLOWED_CHAINS = new Set([5042, 31337]);
+/** An Arc head this old means the endpoint is stuck or isn't Arc. The plan is meant for "the current block". */
+const MAX_HEAD_AGE_SECONDS = 600n;
 
 class SimulationMismatch extends Error {}
 
@@ -61,16 +69,48 @@ const freePort = () =>
   });
 
 let anvil: ChildProcess | undefined;
+let relay: Server | undefined;
+const cleanUp = () => {
+  anvil?.kill();
+  relay?.close();
+};
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+  process.on(signal, () => {
+    cleanUp();
+    process.exit(1);
+  });
+}
+process.on("exit", () => anvil?.kill());
+
+/** Forwards JSON-RPC to the real endpoint, so anvil only ever sees a loopback address. */
+function startRelay(url: string, port: number) {
+  relay = createHttpServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", async () => {
+      try {
+        const upstream = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: Buffer.concat(chunks) });
+        res.writeHead(upstream.status, { "content-type": "application/json" });
+        res.end(Buffer.from(await upstream.arrayBuffer()));
+      } catch {
+        res.writeHead(502);
+        res.end();
+      }
+    });
+  });
+  relay.listen(port, "127.0.0.1");
+}
 
 async function simulate(
   url: string,
   blockNumber: bigint,
-  a: { migration: Address; owner: Address; newToken: Address; existing: bigint; topUpLater: bigint; held: bigint; totalDeposited: bigint },
+  a: { chainId: number; migration: Address; owner: Address; newToken: Address; existing: bigint; topUpLater: bigint; held: bigint; totalDeposited: bigint },
   plan: Plan,
 ) {
   const port = await freePort();
-  // stdio ignored, so anvil has nowhere to print the fork URL.
-  anvil = spawn("anvil", ["--fork-url", url, "--fork-block-number", blockNumber.toString(), "--port", String(port), "--host", "127.0.0.1", "--silent", "--retries", "12", "--timeout", "60000"], { stdio: "ignore" });
+  const relayPort = await freePort();
+  startRelay(url, relayPort);
+  anvil = spawn("anvil", ["--fork-url", `http://127.0.0.1:${relayPort}`, "--fork-block-number", blockNumber.toString(), "--port", String(port), "--host", "127.0.0.1", "--silent", "--retries", "12", "--timeout", "60000", "--no-storage-caching"], { stdio: "ignore" });
   const spawnFailed = new Promise<never>((_, no) => anvil!.once("error", (e) => no(new Error(`could not start anvil: ${e.message}`))));
   const local = `http://127.0.0.1:${port}`;
   const fork = createPublicClient({ transport: http(local, { retryCount: 0, timeout: 120_000 }) }) as PublicClient;
@@ -86,6 +126,9 @@ async function simulate(
     }
   })();
   await Promise.race([started, spawnFailed]);
+  // A port race could put us on someone else's node. Confirm this is the fork asked for before believing anything from it.
+  const [forkChain, forkBlock] = await Promise.all([fork.getChainId(), fork.getBlockNumber()]);
+  if (forkChain !== a.chainId || forkBlock !== blockNumber) throw new SimulationMismatch(`the local fork is chain ${forkChain} block ${forkBlock}, expected chain ${a.chainId} block ${blockNumber}`);
   const rpc = (method: string, params: unknown[]) => fork.request({ method: method as never, params: params as never });
   await rpc("anvil_impersonateAccount", [a.owner]);
   await rpc("anvil_setBalance", [a.owner, "0x56BC75E2D63100000"]);
@@ -143,6 +186,7 @@ async function main(): Promise<number> {
       migration: { type: "string" },
       "new-token": { type: "string" },
       "new-tokens-held": { type: "string" },
+      operator: { type: "string" },
       "reserve-in-deposit": { type: "string" },
       "top-up-later": { type: "string" },
       "ack-total-reserve-bps": { type: "string" },
@@ -150,13 +194,15 @@ async function main(): Promise<number> {
       json: { type: "string" },
     },
   });
+  if (values.json) rmSync(values.json, { force: true }); // a failed run must not leave an older good plan behind
   const url = process.env.ARC_RPC_URL;
   if (!url) throw new Error("ARC_RPC_URL is not set, so nothing was checked. Do not sign");
-  for (const name of ["migration", "new-token"] as const) {
+  for (const name of ["migration", "new-token", "operator"] as const) {
     if (!values[name] || !isAddress(values[name]!, { strict: false })) throw new Error(`--${name} must be an address`);
   }
   const migration = getAddress(values.migration!);
   const newToken = getAddress(values["new-token"]!);
+  const operator = getAddress(values.operator!);
   const held = parseBaseUnits("new-tokens-held", values["new-tokens-held"]);
   const reserveInDeposit = parseBaseUnits("reserve-in-deposit", values["reserve-in-deposit"]);
   const topUpLater = values["top-up-later"] === undefined ? 0n : parseBaseUnits("top-up-later", values["top-up-later"]);
@@ -166,7 +212,10 @@ async function main(): Promise<number> {
   const client = createPublicClient({ transport: http(url, { retryCount: 0, timeout: 60_000 }) }) as PublicClient;
   const chainId = await withRetry(() => client.getChainId());
   if (!ALLOWED_CHAINS.has(chainId)) throw new Error(`chain id ${chainId} is neither Arc mainnet 5042 nor local 31337`);
-  const blockNumber = await withRetry(() => client.getBlockNumber());
+  const head = await withRetry(() => client.getBlock());
+  const blockNumber = head.number;
+  const headAge = BigInt(Math.floor(Date.now() / 1000)) - head.timestamp;
+  if (chainId === 5042 && headAge > MAX_HEAD_AGE_SECONDS) throw new PlanRefused(`the endpoint's head is ${headAge} seconds old, so this isn't the current block`);
   const m = <T>(functionName: string) => withRetry(() => client.readContract({ address: migration, abi: MIGRATION, functionName: functionName as never, blockNumber }) as Promise<T>);
   const t = <T>(functionName: string, args?: readonly unknown[]) => withRetry(() => client.readContract({ address: newToken, abi: ERC20, functionName: functionName as never, args: args as never, blockNumber }) as Promise<T>);
 
@@ -175,20 +224,24 @@ async function main(): Promise<number> {
   const [phase, owner, oldToken, totalDeposited, maxSurplusBps] = await Promise.all([m<number>("phase"), m<Address>("owner"), m<Address>("oldToken"), m<bigint>("totalDeposited"), m<bigint>("MAX_INITIAL_SURPLUS_BPS")]);
   if (phase !== PHASE_WITHDRAWN) throw new PlanRefused(`the migration is in phase ${phase}. depositNewToken needs Withdrawn (${PHASE_WITHDRAWN})`);
   if (getAddress(oldToken) === newToken) throw new PlanRefused(`the new token is the old token ${oldToken}`);
-  const [ownerBalance, existing, decimals, symbol] = await Promise.all([t<bigint>("balanceOf", [owner]), t<bigint>("balanceOf", [migration]), t<number>("decimals"), t<string>("symbol")]);
+  if (maxSurplusBps !== MAX_INITIAL_SURPLUS_BPS) throw new PlanRefused(`the contract's MAX_INITIAL_SURPLUS_BPS is ${maxSurplusBps}, and W1 says ${MAX_INITIAL_SURPLUS_BPS}: this isn't the contract that was audited`);
+  const [ownerBalance, operatorBalance, existing, decimals, symbol, supply] = await Promise.all([t<bigint>("balanceOf", [owner]), t<bigint>("balanceOf", [operator]), t<bigint>("balanceOf", [migration]), t<number>("decimals"), t<string>("symbol"), t<bigint>("totalSupply")]);
 
   // The input that F-1 abuses. If holdings were worked out backwards from a rate, this is where it stops.
   if (ownerBalance !== held) throw new PlanRefused(`--new-tokens-held ${held} is not what the owner ${owner} holds: ${ownerBalance}. The amount comes from holdings, never from a rate`);
+  // Equal to the Safe's balance isn't the same as complete. Step 9's buy-in lands on the operator, and a rate worked out
+  // without those tokens is too low, permanently, and passes everything else here. That is F-1 by another route.
+  if (operator !== owner && operatorBalance !== 0n) throw new PlanRefused(`the operator ${operator} still holds ${operatorBalance} of the new token. Move it to the Safe first: holdings left out of the plan lower the rate for good`);
   // Anyone can send the contract tokens before the deposit. Harmless, but it changes lateReserve, so it is stated, not assumed.
   if (existing !== 0n && acceptExisting !== existing) {
     throw new SimulationMismatch(`the migration already holds ${existing} of the new token, which would add to lateReserve. It is someone's donation and doesn't harm depositors. To plan around it, pass --accept-existing-balance ${existing}`);
   }
   if (existing === 0n && acceptExisting !== undefined && acceptExisting !== 0n) throw new PlanRefused(`--accept-existing-balance ${acceptExisting}, but the migration holds none`);
 
-  const plan = computePlan({ newTokensHeld: held, reserveInDeposit, topUpLater, totalDeposited, maxSurplusBps, ackTotalReserveBps: ack });
+  const plan = computePlan({ newTokensHeld: held, reserveInDeposit, topUpLater, totalDeposited, ackTotalReserveBps: ack });
 
   const unit = (raw: bigint) => `${formatUnits(raw, decimals)} ${symbol}`;
-  console.log(`chain ${chainId}, block ${blockNumber}, migration ${migration}, owner ${owner}`);
+  console.log(`chain ${chainId}, block ${blockNumber} (head, ${headAge}s old), migration ${migration}, owner ${owner}`);
   console.log(`new token ${newToken} (${symbol}, ${decimals} decimals). Check this address against the launch: nothing here can.`);
   console.log(`read on-chain: totalDeposited ${totalDeposited}, MAX_INITIAL_SURPLUS_BPS ${maxSurplusBps}, owner holds ${ownerBalance}`);
   console.log(`inputs:        newTokensHeld ${held}, reserveInDeposit ${reserveInDeposit}, topUpLater ${topUpLater}`);
@@ -196,9 +249,11 @@ async function main(): Promise<number> {
   console.log(`rateWad        = floor((amount - reserveInDeposit) * 1e18 / totalDeposited) = ${plan.rateWad}`);
   console.log(`outstanding    = floor(totalDeposited * rateWad / 1e18) = ${plan.outstanding}`);
   console.log(`late reserve   = amount - outstanding = ${plan.lateReserveAfterDeposit}, of which ${plan.roundingToReserve} is the rate's rounding (at most ${plan.roundingBound})`);
-  console.log(`depositors get ${Number(plan.depositorShareBps) / 100}% of what the Safe holds. ${Number(plan.totalReserveBps) / 100}% goes to late claims. Those two are the numbers to read before signing.`);
+  const pctOfSupply = (raw: bigint) => Number((raw * 10_000n) / supply) / 100;
+  console.log(`depositors get ${Number(plan.depositorShareBps) / 100}% of what the Safe holds, which is ${pctOfSupply(plan.outstanding)}% of the new token's total supply. ${Number(plan.totalReserveBps) / 100}% of holdings goes to late claims.`);
+  console.log(`READ THESE BEFORE SIGNING. The Safe holds ${pctOfSupply(held)}% of the supply. PRD section 4 expects 76.4% with no buy-in and about 91-95% with one. Much less means tokens are somewhere else, and the rate would be too low for good.`);
 
-  const checks = await simulate(url, blockNumber, { migration, owner, newToken, existing, topUpLater, held, totalDeposited }, plan);
+  const checks = await simulate(url, blockNumber, { chainId, migration, owner, newToken, existing, topUpLater, held, totalDeposited }, plan);
   console.log(`\nSIMULATED from the owner on a local fork at block ${blockNumber}:`);
   let bad = 0;
   for (const [name, got, want] of checks) {
@@ -253,6 +308,6 @@ main()
     },
   )
   .then((code) => {
-    anvil?.kill();
+    cleanUp();
     process.exit(code);
   });

@@ -42,8 +42,13 @@ test("exactly 20% is refused when rounding the rate would push the contract's su
 
 test("topUpLater lowers amount, and past W1's share of holdings the number must be stated", () => {
   const input = { newTokensHeld: HELD, reserveInDeposit: 0n, topUpLater: (HELD * 2n) / 3n, totalDeposited: T };
-  assert.throws(() => computePlan(input), /--ack-total-reserve-bps 6667/);
-  assert.throws(() => computePlan({ ...input, ackTotalReserveBps: 6666n }), /stated as 6666/);
+  assert.throws(() => computePlan(input), /pass it as --ack-total-reserve-bps/);
+  assert.throws(() => computePlan({ ...input, ackTotalReserveBps: 6666n }), PlanRefused);
+  try {
+    computePlan(input);
+  } catch (error) {
+    assert.ok(!String(error).includes("6667"), "the refusal must not print the answer");
+  }
   const p = computePlan({ ...input, ackTotalReserveBps: 6667n });
   assert.equal(p.amount, HELD - input.topUpLater);
   assert.ok(p.depositorShareBps <= 3333n);

@@ -34,9 +34,10 @@ test("refuses zero and a sell the curve can't absorb", () => {
   assert.throws(() => computeFloor(state, 10n ** 40n), /would stay unsold/);
 });
 
-test("reuses the math the fork test held to a real swap: fixture rows still match their floors", () => {
+test("the fork test's fixture holds the floor rule: minOut is floor(output * 0.99) at all three sizes", () => {
   const here = dirname(fileURLToPath(import.meta.url));
-  const fixture = JSON.parse(readFileSync(resolve(here, "../../../contracts-migrate/test/fixtures/g2-recovery.json"), "utf8"));
+  const fixture = JSON.parse(readFileSync(resolve(here, "../../../contracts-migrate/test/fixtures/sell-floor.json"), "utf8"));
   assert.equal(fixture.block, 29194401);
-  for (const out of fixture.expectedUsdcOut as string[]) assert.equal((BigInt(out) * 99n) / 100n < BigInt(out), true);
+  assert.equal(fixture.minOuts.length, 3);
+  fixture.minOuts.forEach((minOut: string, i: number) => assert.equal(BigInt(minOut), (BigInt(fixture.expectedUsdcOut[i]) * 99n) / 100n));
 });

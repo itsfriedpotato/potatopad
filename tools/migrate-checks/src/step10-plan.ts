@@ -6,7 +6,7 @@
  */
 export const WAD = 10n ** 18n;
 export const BPS = 10_000n;
-/** ArgusMigration.MAX_INITIAL_SURPLUS_BPS. plan-step10 also reads it from the contract and refuses a difference. */
+/** Ruling W1. plan-step10 reads the contract's MAX_INITIAL_SURPLUS_BPS and refuses any other value. */
 export const MAX_INITIAL_SURPLUS_BPS = 2_000n;
 
 export class PlanRefused extends Error {}
@@ -16,7 +16,6 @@ export interface PlanInput {
   reserveInDeposit: bigint;
   topUpLater: bigint;
   totalDeposited: bigint;
-  maxSurplusBps?: bigint;
   /** The caller's statement of what share of holdings goes to late claims in total. See totalReserveBps. */
   ackTotalReserveBps?: bigint;
 }
@@ -46,7 +45,7 @@ const ceilDiv = (a: bigint, b: bigint) => a / b + (a % b === 0n ? 0n : 1n);
 /** Throws PlanRefused on anything the plan must not proceed with. */
 export function computePlan(input: PlanInput): Plan {
   const { newTokensHeld: held, reserveInDeposit: reserve, topUpLater, totalDeposited } = input;
-  const maxBps = input.maxSurplusBps ?? MAX_INITIAL_SURPLUS_BPS;
+  const maxBps = MAX_INITIAL_SURPLUS_BPS;
   if (held <= 0n) throw new PlanRefused("newTokensHeld must be positive");
   if (reserve < 0n || topUpLater < 0n) throw new PlanRefused("reserveInDeposit and topUpLater cannot be negative");
   if (totalDeposited <= 0n) throw new PlanRefused("totalDeposited is zero, so there is no rate to work out: nothing here applies");
@@ -74,8 +73,8 @@ export function computePlan(input: PlanInput): Plan {
   // how a wrong rate would get through, so above W1's share of holdings the number must be stated twice.
   const totalReserveBps = ceilDiv((reserve + topUpLater) * BPS, held);
   if (totalReserveBps > maxBps && input.ackTotalReserveBps !== totalReserveBps) {
-    const said = input.ackTotalReserveBps === undefined ? "not stated" : `stated as ${input.ackTotalReserveBps}`;
-    throw new PlanRefused(`this plan sends ${totalReserveBps} bps of holdings to late claims, not depositors, and the bound is ${maxBps} bps (${said}). If that is really the plan, pass --ack-total-reserve-bps ${totalReserveBps}`);
+    // The number is deliberately not printed: a refusal that hands over the answer would be one paste, not a second check.
+    throw new PlanRefused(`this plan sends more than ${maxBps} bps of holdings to late claims instead of depositors. If that is really the plan, work out (reserveInDeposit + topUpLater) / newTokensHeld in bps, rounded up, and pass it as --ack-total-reserve-bps`);
   }
 
   return {
