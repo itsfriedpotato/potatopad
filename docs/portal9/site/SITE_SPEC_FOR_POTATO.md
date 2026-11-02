@@ -1008,6 +1008,29 @@ can still latch for up to about 10 minutes after a feed stops, or after `clearPr
 `setPricePools` clears the stored price at once (`src/ArgusV6QuoteRegistry.sol:371`); `clearPrice` and a band move do
 not. So never write "bonding is paused" as a certainty: §2.6.3 W3's wording allows for it.
 
+#### 2.6.3 Warnings (**draft; each needs M's sign-off as a disclosure**, §6.2 O20)
+
+These state risks to creators and traders, so none is final until M signs it, and none is M's words yet. Whether a
+creator must tick an acknowledgement before signing, as the "fixed forever" warning does (§2.1), is M's call too.
+
+**Who gets which.** "An Argus token" is a Portal 9 launch (`Portal.isPortal9Launch(quote)`) or a Portal 7/8 token (the configured route's hook family, §2.6.5). "Own pool" is M3 with
+`keyOf(quote).hooks` non-zero, or an Argus token. Show them in the quote list's detail, in the launch preview (§2.6.4)
+and on the page of every launch on that quote.
+
+| # | When | Draft | Facts it rests on |
+|---|---|---|---|
+| W1 | Any M1 quote | "{Q}'s USD price on Argus is set by the Argus Safe, not by a market. It is ${price}, valid until {expiry}. The Safe can change or withdraw it at any time; a change of more than 50% needs an explicit override, which is recorded on chain." | [ADDON] `src/ArgusV6SafePriceFeed.sol:7-9`, `:15`, `:55-58`, `:65-69` |
+| W1a | M1 on an Argus token (added to W1) | "{Q} is an Argus-launched token. Its own pool is not read for this price, so the two can differ." | `ADDON_CONTRACTS.md` §1 item 1; keeper's divergence warning, `p9:addon-m1-divergence` |
+| W2 | M3, own pool | "{Q}'s USD price comes from {Q}'s own Uniswap pool: a {window} average, used only inside a range the Argus Safe sets (${lo}–${hi}). No other market keeps this pool in line, so trading can move the price cheaply, and it can sit at either edge of the range. Buying a launch on {Q} with USDC also buys {Q}, which can raise this price." | design §5.2, §6.1, §8; `ADDON_CONTRACTS.md` §1 item 3 (a price should be expected at the band's edge) |
+| W2a | M3, hookless (not in the brief; proposed) | "{Q}'s USD price is a {window} average of a Uniswap pool, used only inside a range the Argus Safe sets (${lo}–${hi}). A thin pool can be moved by trading, within that range." | design §8 |
+| W3 | Any add-on quote | "This quote can pause: if its price feed stops, its price leaves the allowed range, its set price expires or the Safe withdraws it. While it is paused no new launch can use it. Launches already on {Q} keep trading, and their USD figures wait until it returns. A launch can still be marked bonded at a price up to about 10 minutes old." | §2.6.2 |
+| W4 | Launch preview, any add-on quote | "This price sets your launch's seed, its starting price and its first bond level. The starting price is fixed for good when the launch is made; if this price is wrong at that moment, your launch starts at the wrong price." | `src/ArgusV6Portal.sol:283` (seed), `:476-482` (`anchorTicks` from `t.price`, then the pool's `initialize`), `:250` (`bindBond`); the bond level is re-read later (`src/ArgusV6TaxHook.sol:410-418`) |
+
+**W4 goes further than the design's summary, which M should see.** The design says "no funds move on a quote price"
+(`V4_QUOTE_READER_DESIGN.md` §8). That holds for existing launches. For a **new** launch the price at launch fixes the seed
+and the pool's start tick, so a wrong M1 or M3 price is a wrong starting market cap for good, bounded for M3 by the band.
+W1, W2 and W3 alone do not say so.
+
 ## 3. The portable logic to carry over from PR #144
 
 G5's recommendation names four pieces of portable logic, and this window adds three register items. The
