@@ -29,6 +29,22 @@ contract PostUnpauseLineStandIn {
         _venueKind[f] = k;
     }
 
+    // Run D3 (T6): the three more views the add-on's stage reads, and a venue's `safe()`.
+    mapping(bytes32 => address) public priceReader;
+    mapping(bytes32 => bool) public isCurrentPriceOnly;
+    mapping(address => bool) public isPriceReader;
+    address public safe;
+
+    function setReader(bytes32 k, address r, bool currentOnly) external {
+        priceReader[k] = r;
+        isCurrentPriceOnly[k] = currentOnly;
+        isPriceReader[r] = true;
+    }
+
+    function setSafe(address s) external {
+        safe = s;
+    }
+
     function dexFactories(address f) external view returns (bool, VenueKind) {
         return (_listed[f], _kind[f]);
     }
@@ -44,6 +60,17 @@ contract PostUnpauseHarness is CheckPortal9 {
         _checks = 0;
         _checkPostUnpause(l, post, manifestJson);
         return _fails;
+    }
+
+    function checkAddon(address safe, Portal9Line memory l, string memory j) external returns (uint256, uint256) {
+        _fails = 0;
+        _checks = 0;
+        _checkAddon(safe, l, j);
+        return (_fails, _checks);
+    }
+
+    function notAdmittedHolds(uint8 post, bool admitted_) external pure returns (bool) {
+        return _notAdmittedHolds(post, admitted_);
     }
 
     function step(string memory stage, string memory after_) external pure returns (uint8) {
@@ -114,11 +141,87 @@ contract PostUnpauseCheckTest is Test {
         assertEq(h.step("post-unpause", "12.11"), 1);
         assertEq(h.step("post-unpause", "12.11a"), 2);
         assertEq(h.step("post-unpause", "12.11b"), 3);
-        vm.expectRevert(bytes("Portal9: PORTAL9_CHECK_AFTER is 12.11, 12.11a or 12.11b"));
+        assertEq(h.step("post-unpause", "addon"), 4);
+        vm.expectRevert(bytes("Portal9: PORTAL9_CHECK_AFTER is 12.11, 12.11a, 12.11b or addon"));
         h.step("post-unpause", "12.12");
-        vm.expectRevert(bytes("Portal9: PORTAL9_CHECK_AFTER is 12.11, 12.11a or 12.11b"));
+        vm.expectRevert(bytes("Portal9: PORTAL9_CHECK_AFTER is 12.11, 12.11a, 12.11b or addon"));
         h.step("post-unpause", "");
         vm.expectRevert(bytes("Portal9: PORTAL9_CHECK_STAGE is deploy or post-unpause"));
         h.step("final", "12.11a");
+    }
+
+    /// @notice Run D3 (T6): the add-on's stage holds 12.11b's checks, then its own, each bound.
+    /// @notice A quote not admitted at deploy may be admitted after the add-on's steps, and at no stage before them.
+    function test_D3_a_late_admission_only_at_the_addons_stage() public view {
+        for (uint8 post; post < 4; ++post) {
+            assertTrue(h.notAdmittedHolds(post, false));
+            assertFalse(h.notAdmittedHolds(post, true));
+        }
+        assertTrue(h.notAdmittedHolds(4, true));
+    }
+
+    function test_D3_addon_stage_keeps_12_11b() public {
+        s.setPaused(false);
+        s.setDex(F7, VenueKind.CL_TICKSPACING);
+        assertEq(h.check(l, 4, MANIFEST), 1, "12.11b expected at the add-on's stage");
+        s.setVenue(F7, AERO_LITE);
+        assertEq(h.check(l, 4, MANIFEST), 0, "12.11b executed");
+    }
+
+    function _addonFile(address[4] memory a, bytes32 h0) internal view returns (string memory j) {
+        string[4] memory names =
+            ["ArgusV6V4PriceRecorder", "ArgusV6V4RecordedTwapReader", "ArgusV6SafePriceFeed", "ArgusV6SafePriceReader"];
+        j = '{"contracts":{';
+        for (uint256 i; i < 4; ++i) {
+            j = string.concat(
+                j,
+                i == 0 ? '"' : ',"',
+                names[i],
+                '":{"address":"',
+                vm.toString(a[i]),
+                '","runtimeCodeHash":"',
+                vm.toString(i == 0 ? h0 : keccak256(a[i].code)),
+                '"}'
+            );
+        }
+        j = string.concat(j, "}}");
+    }
+
+    function test_D3_addon_checks_are_each_bound() public {
+        // forge-lint: disable-next-line(unsafe-typecast)
+        (bytes32 rec, bytes32 safeKind) = (bytes32("V4_RECORDED_TWAP"), bytes32("SAFE_SET_PRICE"));
+        PostUnpauseLineStandIn r = new PostUnpauseLineStandIn(); // the recorder, and its `safe()`
+        PostUnpauseLineStandIn f = new PostUnpauseLineStandIn(); // the feed
+        address rr = address(new PostUnpauseLineStandIn());
+        address sr = address(new PostUnpauseLineStandIn());
+        address[4] memory a = [address(r), rr, address(f), sr];
+        string memory j = _addonFile(a, keccak256(address(r).code));
+        address safe = address(0x5AFE);
+        (uint256 fails, uint256 checks) = h.checkAddon(safe, l, j);
+        assertEq(checks, 18, "four contracts twice, two kinds five times each");
+        assertEq(fails, 8, "nothing enabled, no Safe: the readers, the venues, the Safes");
+        s.setReader(rec, rr, false);
+        s.setReader(safeKind, sr, false);
+        s.setVenue(address(r), rec);
+        s.setVenue(address(f), safeKind);
+        r.setSafe(safe);
+        f.setSafe(safe);
+        (fails,) = h.checkAddon(safe, l, j);
+        assertEq(fails, 0, "enabled");
+        (fails,) = h.checkAddon(address(0xBAD), l, j);
+        assertEq(fails, 2, "another Safe");
+        (fails,) = h.checkAddon(safe, l, _addonFile(a, bytes32(uint256(1))));
+        assertEq(fails, 1, "another build's code");
+        a[1] = sr;
+        (fails,) = h.checkAddon(safe, l, _addonFile(a, keccak256(address(r).code)));
+        assertEq(fails, 1, "the file names another reader");
+        s.setReader(safeKind, sr, true);
+        a[1] = rr;
+        (fails,) = h.checkAddon(safe, l, j);
+        assertEq(fails, 1, "a current-price-only kind");
+        s.setVenue(address(f), rec);
+        s.setReader(safeKind, sr, false);
+        (fails,) = h.checkAddon(safe, l, j);
+        assertEq(fails, 1, "a venue under another kind");
     }
 }

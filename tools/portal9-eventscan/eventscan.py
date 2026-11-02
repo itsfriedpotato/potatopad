@@ -272,7 +272,18 @@ def canary_manifest_excluded(path):
     return tuple(sorted({x["name"] for x in man["skipped"]} | {x["name"] for x in man["dropped"]}))
 
 
-POST_UNPAUSE_STEPS = ("12.11", "12.11a", "12.11b")
+# Run D3 (T6): `--after addon` is 12.11b's set, plus the v4 quote add-on as the --config's `addon` block plans it. Only that
+# stage reads the add-on's contracts and their events: every other stage scans what it scanned before.
+POST_UNPAUSE_STEPS = ("12.11", "12.11a", "12.11b", "addon")
+ADDON = "addon"
+ADDON_SRC = os.path.join(REPO, "contracts-portal9-addon", "src")
+ADDON_DOCS = os.path.join(REPO, "docs", "portal9", "addon")
+ADDON_ROLES = {"V4PriceRecorder": "ArgusV6V4PriceRecorder", "V4RecordedTwapReader": "ArgusV6V4RecordedTwapReader",
+               "SafePriceFeed": "ArgusV6SafePriceFeed", "SafePriceReader": "ArgusV6SafePriceReader"}
+ADDON_CLASSES = {"V4PriceRecorder": {"KeeperSet": ADDON, "NamedHookSet": ADDON, "FeedAdded": ADDON, "FeedParamsSet": ADDON,
+                                     "BandSet": ADDON, "FeedRemoved": ADDON, "Sampled": ACTIVITY},
+                 "SafePriceFeed": {"PriceSet": ADDON, "PriceCleared": ADDON},
+                 "V4RecordedTwapReader": {}, "SafePriceReader": {}}
 
 
 def post_unpause_plan(path, after):
@@ -293,7 +304,106 @@ def post_unpause_plan(path, after):
     return {"after": after,
             "dexFactory": {"factory": lo(dex["factory"]), "kind": int(dex["kind"])} if after != "12.11" else None,
             "priceVenue": {"factory": lo(venue["factory"]), "kind": ascii32(venue["venueKind"])}
-            if after == "12.11b" else None}
+            if after in ("12.11b", "addon") else None}
+
+
+def addon_event_table(src_dir=ADDON_SRC, line_src=SRC):
+    """Run D3 (T6): the add-on's roles' events, classified as `event_table` classifies the line's (fail closed either way).
+    The line's sources resolve the add-on's bases."""
+    srcs = Sources(src_dir)
+    srcs.units.update(Sources(line_src).units)
+    table = {}
+    for role, name in ADDON_ROLES.items():
+        evs = srcs.contract_events(name)
+        cls = ADDON_CLASSES[role]
+        if sorted(set(evs)) != sorted(cls):
+            raise SolParseError(f"{name} emits {sorted(evs)}, and eventscan.py classifies {sorted(cls)}")
+        for ev_name, ev in evs.items():
+            ev["class"] = cls[ev_name]
+        table[role] = evs
+    return table
+
+
+def addon_contracts(path):
+    """Run D3 (T6): the add-on's roles and addresses, from its predicted file."""
+    if not os.path.exists(path):
+        raise InputError(f"--after addon reads {os.path.basename(path)}, which does not exist (tools/portal9-addon-deploy predict)")
+    with open(path) as f:
+        doc = json.load(f)
+    return {role: lo(doc["contracts"][name]["address"]) for role, name in ADDON_ROLES.items()}
+
+
+def addon_plan(cfg, contracts):
+    """Run D3 (T6): what --config's `addon` block implies on chain after the add-on's steps (ADDON_CONTRACTS.md §5): its two
+    readers and venues; each asset with a route admitted (a committed quote keeps its committed fields) with that route;
+    the recorder's keepers, named hooks, feeds and bands; the assets the feed may price."""
+    a = cfg.get("addon")
+    if not isinstance(a, dict):
+        raise InputError("--after addon reads --config's `addon` block: this config has none")
+    rec, feed = contracts["V4PriceRecorder"], contracts["SafePriceFeed"]
+    rec_kind, safe_kind = ascii32("V4_RECORDED_TWAP"), ascii32("SAFE_SET_PRICE")
+    readers = {rec_kind: contracts["V4RecordedTwapReader"], safe_kind: contracts["SafePriceReader"]}
+    plan = {"recorder": rec, "feed": feed, "readers": readers, "venues": {rec: rec_kind, feed: safe_kind},
+            "quotes": {}, "pools": {},
+            "keepers": sorted(lo(k) for k, on in (a.get("keepers") or {}).items() if on is True),
+            "namedHooks": sorted(lo(k) for k, on in (a.get("namedHooks") or {}).items() if on is True),
+            "feeds": {}, "bands": {}, "priced": []}
+    quotes = cfg.get("quotes") or {}
+    assets = a.get("assets") or {}
+    for name, blk in assets.items():
+        addr = lo((quotes.get(name) or {}).get("address") or blk.get("address"))
+        if isinstance(blk.get("price"), dict) or blk.get("clearPrice") is True:
+            plan["priced"].append(addr)
+        f = blk.get("feed")
+        if isinstance(f, dict) and blk.get("removeFeed") is not True:
+            k = f["key"]
+            enc = (bytes.fromhex(lo(k["currency0"])[2:].rjust(64, "0")) + bytes.fromhex(lo(k["currency1"])[2:].rjust(64, "0"))
+                   + int(k["fee"]).to_bytes(32, "big") + int(k["tickSpacing"]).to_bytes(32, "big")
+                   + bytes.fromhex(lo(k["hooks"])[2:].rjust(64, "0")))
+            plan["feeds"][addr] = {"poolId": "0x" + keccak256(enc).hex(), "hooks": lo(k["hooks"]),
+                                   "minSpacing": int(f["minSpacing"]), "maxAge": int(f["maxAge"]),
+                                   "minSamples": int(f["minSamples"]), "minLiquidity": int(f["minLiquidity"])}
+            if isinstance(blk.get("band"), dict):
+                plan["bands"][addr] = {"lo": int(blk["band"]["lo"]), "hi": int(blk["band"]["hi"])}
+    for name in list(quotes) + [n for n in assets if n not in quotes]:
+        q = quotes.get(name) or dict(assets[name], isUsd=False)
+        pools = q.get("pricePools") or []
+        if q.get("isUsd") or not any(p.get("venue") in ("V4_RECORDED_TWAP", "SAFE_SET_PRICE") for p in pools):
+            continue
+        addr = lo(q["address"])
+        plan["quotes"][addr] = {"name": name, "kind": 0, "isUsd": False, "decimals": int(q["decimals"]),
+                                "symbolHash": kecc(q.get("symbol") or name), "minCrankRaw": int(q["minCrankRaw"]),
+                                "flags": int(q["flags"]), "revoked": False}
+        entries = []
+        for p in pools:
+            if p["venue"] == "V4_RECORDED_TWAP":
+                pool, pid = rec, plan["feeds"].get(addr, {}).get("poolId", ZERO32)
+            elif p["venue"] == "SAFE_SET_PRICE":
+                pool, pid = feed, "0x" + addr[2:].rjust(64, "0")
+            else:
+                pool, pid = lo(p["pool"]) if int(p["pool"], 16) else lo(p["factory"]), lo(p.get("poolId") or ZERO32)
+            entries.append({"kind": ascii32(p["venue"]), "pool": pool, "poolId": pid, "twapWindow": int(p["twapWindow"]),
+                            "minLiquidity": int(p["minLiquidity"]), "reader": None})
+        plan["pools"][addr] = {"maxDeviationBps": int(q["maxDeviationBps"]), "pools": entries}
+    return plan
+
+
+def apply_addon_plan(exp, plan):
+    """The expected state with the add-on's plan folded in; its own registries under exp["addon"]."""
+    exp["priceReaders"].update(plan["readers"])
+    exp["priceVenues"].update(plan["venues"])
+    for addr, q in plan["quotes"].items():
+        was_admitted = addr in exp["quotes"]
+        exp["notAdmittedInConfig"].pop(addr, None)
+        if not was_admitted:  # admitted after the deploy: no canary launch on it
+            exp["quotes"][addr] = q
+            exp["canaryExcluded"] = sorted(set(exp["canaryExcluded"]) | {q["name"]})
+    for addr, p in plan["pools"].items():
+        for e in p["pools"]:
+            e["reader"] = exp["priceReaders"].get(e["kind"])
+        exp["pricePools"][addr] = p
+    exp["addon"] = {k: plan[k] for k in ("recorder", "feed", "keepers", "namedHooks", "feeds", "bands", "priced")}
+    return exp
 
 
 def manifest_beside(cfg_path):
@@ -440,7 +550,30 @@ def replay(events, defaults):
 
     for e in events:
         n, a, c = e["event"], e["args"], e["contract"]
-        if e["cls"] == ACTIVITY:
+        if e["cls"] == ADDON:  # run D3 (T6): only at --after addon does a log of this class exist
+            ad = st.setdefault("addon", {"keepers": {}, "namedHooks": {}, "feeds": {}, "params": {}, "bands": {},
+                                         "pricedAssets": {}, "overrides": []})
+            if n == "KeeperSet":
+                ad["keepers"][a["keeper"]] = dict(ref(e), on=a["on"])
+            elif n == "NamedHookSet":
+                ad["namedHooks"][a["hook"]] = dict(ref(e), on=a["on"])
+            elif n == "FeedAdded":
+                ad["feeds"][a["asset"]] = dict(ref(e), poolId=a["poolId"], hooks=a["hooks"])
+                ad["params"][a["asset"]] = {k: a[k] for k in ("minSpacing", "maxAge", "minSamples", "minLiquidity")}
+                ad["bands"].pop(a["asset"], None)
+            elif n == "FeedParamsSet":
+                ad["params"][a["asset"]] = {k: a[k] for k in ("minSpacing", "maxAge", "minSamples", "minLiquidity")}
+            elif n == "BandSet":
+                ad["bands"][a["asset"]] = dict(ref(e), lo=a["lo"], hi=a["hi"])
+            elif n == "FeedRemoved":
+                ad["feeds"].pop(a["asset"], None)
+            elif n == "PriceSet":
+                ad["pricedAssets"][a["asset"]] = ref(e)
+                if a["overrideUsed"]:
+                    ad["overrides"].append(dict(ref(e), asset=a["asset"], oldPrice=a["oldPrice"], price=a["price"]))
+            elif n == "PriceCleared":
+                ad["pricedAssets"][a["asset"]] = ref(e)
+        elif e["cls"] == ACTIVITY:
             st["activity"][f"{c}.{n}"] = st["activity"].get(f"{c}.{n}", 0) + 1
             if n == "OpeningBuy":  # V5: the dev-lock canary's amount is checked against its opening buy
                 st["openingBuys"].append(dict(ref(e), token=a["token"], recipient=a["recipient"],
@@ -639,6 +772,44 @@ def compare(exp, st):
         if lo(r) not in exp["priceReaders"].values():
             d("EXTRA", "priceReaders", r, note="registered at some point: isPriceReader stays true (Portal.isReserved)")
     scalar("registrySettings", "priceReadGasCap", exp["priceReadGasCap"], st["priceReadGasCap"])
+
+    # --- the v4 quote add-on's own contracts (run D3, T6): --after addon only
+    if exp.get("addon"):
+        want, got = exp["addon"], st.get("addon") or {"keepers": {}, "namedHooks": {}, "feeds": {}, "params": {}, "bands": {},
+                                                      "pricedAssets": {}}
+        for reg, wants in (("keepers", want["keepers"]), ("namedHooks", want["namedHooks"])):
+            on = sorted(lo(k) for k, x in got[reg].items() if x["on"])
+            for k in on:
+                if k not in wants:
+                    d("EXTRA", "addon", f"{reg}.{k}", at=got[reg][k])
+            for k in wants:
+                if k not in on:
+                    d("MISSING", "addon", f"{reg}.{k}")
+        for asset, f in got["feeds"].items():
+            w = want["feeds"].get(lo(asset))
+            if w is None:
+                d("EXTRA", "addon", f"feeds.{asset}", at=f, note="a feed the config's addon block does not plan")
+                continue
+            scalar("addon", f"feeds.{asset}.poolId", w["poolId"], lo(f["poolId"]), f)
+            scalar("addon", f"feeds.{asset}.hooks", w["hooks"], lo(f["hooks"]), f)
+            for k in ("minSpacing", "maxAge", "minSamples", "minLiquidity"):
+                scalar("addon", f"feeds.{asset}.{k}", w[k], got["params"][asset][k], f)
+        for asset in want["feeds"]:
+            if asset not in {lo(x) for x in got["feeds"]}:
+                d("MISSING", "addon", f"feeds.{asset}")
+        for asset, b in got["bands"].items():
+            w = want["bands"].get(lo(asset))
+            if w is None:
+                d("EXTRA", "addon", f"bands.{asset}", at=b, note="a band the config's addon block does not plan")
+                continue
+            scalar("addon", f"bands.{asset}.lo", w["lo"], b["lo"], b)
+            scalar("addon", f"bands.{asset}.hi", w["hi"], b["hi"], b)
+        for asset in want["bands"]:
+            if asset not in {lo(x) for x in got["bands"]}:
+                d("MISSING", "addon", f"bands.{asset}")
+        for asset, x in got["pricedAssets"].items():
+            if lo(asset) not in want["priced"]:
+                d("EXTRA", "addon", f"prices.{asset}", at=x, note="a price for an asset the config's addon block does not name")
 
     # --- one-shot basket-factory pointers
     for key, label in (("registryBasketFactory", "QuoteRegistry"), ("routerBasketFactory", "FeeRouter")):
@@ -857,6 +1028,13 @@ def run(args, transport=None, sleep=None, log=print):
         excluded = canary_manifest_excluded(mpath)  # run A12
         post = post_unpause_plan(mpath, args.after) if args.stage == "post-unpause" else None  # run A21 (T6)
         exp = expected_state(cfg, contracts, args.stage, canary_excluded=excluded, post=post)
+        if args.after == "addon":  # run D3 (T6): the add-on's contracts, table and plan; no other stage reads them
+            variant = "anvil" if "_standIns" in cfg else "production"
+            default = os.path.join(ADDON_DOCS, f"addon-predicted-addresses{'.anvil' if variant == 'anvil' else ''}.json")
+            added = addon_contracts(args.addon_predicted or default)
+            table = dict(table, **addon_event_table())
+            contracts = dict(contracts, **added)
+            apply_addon_plan(exp, addon_plan(cfg, contracts))
     except KeyError as e:
         raise InputError(f"{args.config} has no {e} (the scan needs every field bundle 1 and the checker use)")
     defaults = source_defaults(args.src)
@@ -920,6 +1098,11 @@ def run(args, transport=None, sleep=None, log=print):
     for r in regs:
         n = [x for x in diffs if x["registry"] == r]
         log(f"  {r:18} {'ok' if not n else f'{len(n)} difference(s)'}")
+    if exp.get("addon"):
+        n = [x for x in diffs if x["registry"] == "addon"]
+        log(f"  {'addon':18} {'ok' if not n else f'{len(n)} difference(s)'}")
+        for x in (st.get("addon") or {}).get("overrides", []):  # a Safe's decision, marked by the feed: seen, not a difference
+            log(f"price override: {x['asset']} {x['oldPrice']} -> {x['price']} (block {x['block']} tx {x['tx']})")
     for x in third:  # R2-T-1: activity, for a human to look at; never a difference
         log(f"third-party lock (activity, not compared): id {x['id']} token {x['token']} beneficiary "
             f"{x['beneficiary']} depositor {x['depositor']} amount {x['amount']} (block {x['block']} tx {x['tx']})")
@@ -951,7 +1134,10 @@ def parse_args(argv):
                         "and priceVenue; launches and their dev locks by anyone but the Safe, and trades, are listed, "
                         "never differences")
     p.add_argument("--after", choices=list(POST_UNPAUSE_STEPS),
-                   help="with --stage post-unpause: the last post-unpause step executed (12.11, 12.11a or 12.11b)")
+                   help="with --stage post-unpause: the last post-unpause step executed (12.11, 12.11a or 12.11b), or addon "
+                        "(run D3): after the add-on's steps, as --config's `addon` block plans them")
+    p.add_argument("--addon-predicted", help="with --after addon: the add-on's predicted file (default: its file for this "
+                                             "kind of config)")
     p.add_argument("--rpc-url", action="append", type=deploy_rpc.rpc_arg,  # AF-13: `arc` / `arc2`, never a URL
                    help="repeatable; default ARC_RPC_URL then the config's rpc.endpoints; only ARC_RPC_URL and Arc's "
                         "official endpoints are accepted (Tooling D1 I9a)")

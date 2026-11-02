@@ -1210,6 +1210,35 @@ class T6CheckStage(Exits):
             os.environ.pop("PORTAL9_CHECK_STAGE", None)
             os.environ.pop("PORTAL9_CHECK_AFTER", None)
 
+    def test_D3_after_addon_names_the_addons_predicted_file_and_only_then(self):
+        """Run D3 (T6): `--after addon` reaches forge with the predicted file of this kind of config; a stale shell variable
+        never does."""
+        seen = {}
+        real_run = pd.subprocess.run
+
+        def fake(cmd, cwd=None, env=None, capture_output=None, text=None):
+            seen.clear()
+            seen.update(env)
+            return pd.subprocess.CompletedProcess(cmd, 0, "", "")
+        saved = pd.CHECK_AFTER
+        pd.subprocess.run = fake
+        try:
+            os.environ["PORTAL9_ADDON_PREDICTED"] = "/stale"
+            pd.run(["forge", "build"])
+            self.assertNotIn("PORTAL9_ADDON_PREDICTED", seen)
+            pd.CHECK_AFTER = "12.11b"
+            pd.run(["forge", "build"])
+            self.assertNotIn("PORTAL9_ADDON_PREDICTED", seen)
+            pd.CHECK_AFTER = "addon"
+            pd.run(["forge", "build"])
+            self.assertEqual(seen["PORTAL9_CHECK_AFTER"], "addon")
+            with open(pd.CONFIG) as f:
+                self.assertEqual(seen["PORTAL9_ADDON_PREDICTED"], pd.arc_constants.addon_predicted_path(json.load(f)))
+        finally:
+            pd.subprocess.run = real_run
+            pd.CHECK_AFTER = saved
+            os.environ.pop("PORTAL9_ADDON_PREDICTED", None)
+
     def test_T6_after_goes_with_the_post_unpause_stage(self):
         real = sys.argv
         try:

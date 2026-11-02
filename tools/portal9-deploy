@@ -78,7 +78,8 @@ Subcommands (run from anywhere; Python 3 standard library only):
                                     run A12; 14 with nine before it), plus every rejection the Safe executed (runbook §5.3).
                                     Run A21 (T6): --stage post-unpause --after <step> checks the line after 12.11's
                                     unpause (launches unpaused) and the canary manifest's 12.11a / 12.11b as executed
-                                    by then (PORTAL9_CHECK_STAGE / PORTAL9_CHECK_AFTER).
+                                    by then (PORTAL9_CHECK_STAGE / PORTAL9_CHECK_AFTER). Run D3 (T6): --after addon is
+                                    12.11b's set, plus the v4 quote add-on's readers and venues from its predicted file.
   tools/portal9-deploy prewire --rpc-url arc [--safe-nonce N]
                                     Audit round 2 R2-T-3: after stage A, BEFORE stage B's irreversible Portal.wire:
                                     the predicted file equals the predictions recomputed now (as `bundle` checks), and
@@ -550,6 +551,10 @@ def run(cmd, rpc=None):
         env.pop(k, None)
     if CHECK_AFTER is not None:
         env["PORTAL9_CHECK_STAGE"], env["PORTAL9_CHECK_AFTER"] = "post-unpause", CHECK_AFTER
+    env.pop("PORTAL9_ADDON_PREDICTED", None)
+    if CHECK_AFTER == "addon":  # run D3 (T6): the predicted file of this kind of config
+        with open(CONFIG) as f:
+            env["PORTAL9_ADDON_PREDICTED"] = arc_constants.addon_predicted_path(json.load(f))
     env.pop(SKIP_UNPRICED_ENV, None)  # run A12: only bundle --skip-unpriced sets it, never a stale shell variable
     if SKIP_UNPRICED:
         env[SKIP_UNPRICED_ENV] = ",".join(SKIP_UNPRICED)
@@ -1418,9 +1423,10 @@ def main():
     c.add_argument("--stage", choices=["deploy", "post-unpause"], default="deploy",
                    help="run A21 (T6): deploy (default; up to 12.11's unpause, launches paused) or post-unpause (after "
                         "12.11; with --after)")
-    c.add_argument("--after", choices=["12.11", "12.11a", "12.11b"],
+    c.add_argument("--after", choices=["12.11", "12.11a", "12.11b", "addon"],
                    help="with --stage post-unpause: the last post-unpause step executed (the canary manifest's "
-                        "dexFactory / priceVenue are checked as executed by then)")
+                        "dexFactory / priceVenue are checked as executed by then); addon (run D3): also the add-on's "
+                        "readers and venues, from its predicted file")
     c.add_argument("--safe-nonce", type=int, required=True,
                    help="IA-F3b: the Safe transactions executed by now (runbook §5.3: 3 at step 10; at step 12.11 the canary "
                         "manifest's claims.nonceAfter, 13 with eight canaries)")
