@@ -318,10 +318,12 @@ try {
         // holds up a plan.
         ...(p9?.addonDuty ? { p9Addon: async () => {
                 const duty = p9.addonDuty!;
+                const keeperLane = lanes.find(l => l.wallet === duty.config.keeper && !l.halted), open = Boolean(keeperLane) && control.allowed("addon");
+                duty.keyMissing = () => control.allowed("addon") && !lanes.some(l => l.wallet === duty.config.keeper);
                 if (duty.waiting()) return;
-                const block = BigInt(await rpc.blockNumber()), keeperLane = lanes.find(l => l.wallet === duty.config.keeper && !l.halted && !l.hasPending());
-                await duty.tick(block, BigInt((await p9.module.header(block, true)).timestamp), {
-                    lane: keeperLane && control.allowed("addon") ? { wallet: keeperLane.wallet, submit: (a: Action) => keeperLane.submit(a) } : undefined,
+                const block = BigInt(await rpc.blockNumber()), pending = keeperLane?.hasPending() ?? false;
+                await duty.tick(block, BigInt((await p9.module.header(block)).timestamp), {
+                    lane: open && !pending ? { wallet: keeperLane!.wallet, submit: (a: Action) => keeperLane!.submit(a) } : undefined, busy: open && pending,
                     isPending: inFlight, skip: a => doneAfter(a.targets[0]!, block) });
             } } : {}),
         ...(p9 ? { p9Factories: async () => { await scanP9Factories(store, log, p9.factories, BigInt(await rpc.blockNumber())); } } : {}),

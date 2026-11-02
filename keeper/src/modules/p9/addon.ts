@@ -199,6 +199,8 @@ const ADDON_SCAN_WINDOWS_PER_TICK = 8, ADDON_SCAN_EVERY_MS = 60_000;
 const ADDON_SCAN_OVERLAP = 120n;
 /** How often the feeds are re-read when nothing is due: a Safe `setFeedParams` or `addFeed` is seen within this. */
 export const ADDON_IDLE_READ_MS = 15_000;
+/** The crank's own wait for an underfunded lane (`defer`). */
+export const ADDON_UNDERFUNDED_RETRY_MS = 30_000;
 
 export interface AddonFeedState { asset: Address; known: boolean; poolId?: Hex; minSpacing?: number; maxAge?: number; lastSample?: number; samples?: number; dueAt?: number; due?: boolean; lastPokeAt?: number; lastRefusal?: string | null }
 
@@ -221,6 +223,8 @@ export class AddonDuty {
     #hold = false;
     #manager: Address | undefined;
     #scanAt = 0;
+    /** Set by the crank: `addon.keeper` has no key on this host while sending is on, so nothing could be poked. */
+    keyMissing: () => boolean = () => false;
     constructor(planner: P9Planner, config: AddonConfig, store: Store, log: Logger = nullLogger) {
         this.planner = planner; this.config = config; this.store = store; this.log = log;
     }
@@ -231,6 +235,20 @@ export class AddonDuty {
     /** The feed assets: the configured list, or everything `FeedAdded` named (a removed feed is dropped at its read). */
     assets(): Address[] {
         return this.config.feeds === 'all' ? getRuntime<{ assets: Address[] }>(this.store, 'p9:addon-feeds')?.assets ?? [] : [...this.config.feeds];
+    }
+    /**
+     * A refused poke's reason by name. The gas planner's simulation runs first and keeps no revert data ("simulation
+     * reverted"), so a refusal without a name is asked once more, by a plain call at the same block (a refusal only).
+     */
+    async whyRefused(action: SendAction, block: bigint): Promise<string | null> {
+        try {
+            await this.planner.reader.rpc.request('eth_call', [{ from: this.config.keeper, to: action.to, data: action.data }, `0x${block.toString(16)}`]);
+            return null;
+        } catch (error) {
+            if (isTransportFailure(error)) return null;
+            const named = addonRevertOf(error);
+            return named ? describeRevert(named) : null;
+        }
     }
     /** `feeds: all`: the recorder keeps no list, so the assets come from its `FeedAdded` logs, one address, at most 2,000 blocks a request. */
     async scanFeeds(block: bigint, now = Date.now()): Promise<void> {
@@ -250,7 +268,7 @@ export class AddonDuty {
         // Behind: straight back next tick; at the head: once a minute.
         this.#scanAt = from <= block ? 0 : now + ADDON_SCAN_EVERY_MS;
     }
-    async tick(block: bigint, timestamp: bigint, input: { lane?: DispatchLane | undefined; isPending?(target: string): boolean; skip?(action: SendAction): boolean }, now = Date.now()) {
+    async tick(block: bigint, timestamp: bigint, input: { lane?: DispatchLane | undefined; /** The keeper lane may send but holds a nonce now: a due poke keeps its claim on the lane. */ busy?: boolean | undefined; isPending?(target: string): boolean; skip?(action: SendAction): boolean }, now = Date.now()) {
         const p = this.planner, { recorder, keeper } = this.config;
         await this.scanFeeds(block, now);
         const keeperOk = await readIsKeeper(p, recorder, keeper, block);
@@ -269,7 +287,7 @@ export class AddonDuty {
             }
         }
         const due = feeds.filter(f => headTs >= f.dueAt).sort((x, y) => x.dueAt - y.dueAt || (x.asset < y.asset ? -1 : 1));
-        let submitted: string[] = [], refused: { target: string; reason: string; detail?: string }[] = [], busy = false;
+        let submitted: string[] = [], refused: { target: string; reason: string; detail?: string }[] = [], busy = false, underfunded = false;
         const lane = input.lane;
         if (lane && keeperOk && due.length > 0) {
             this.#hold = true;
@@ -286,11 +304,16 @@ export class AddonDuty {
                 if (r.detail) details.set(a.targets[0]!, r.detail);
                 return r;
             } }], isPending: input.isPending ?? (() => false), ...(input.skip ? { skip: input.skip } : {}) });
+            underfunded = out.underfunded.length > 0;
             submitted = out.submitted.map(s => s.target);
             refused = out.refused.map(r => ({ ...r, ...(details.has(r.target) ? { detail: details.get(r.target)! } : {}) }));
             busy = out.unsent.length > refused.length;
             for (const r of refused) {
                 const row = state.find(s => addonPokeTarget(s.asset) === r.target)!;
+                if (r.reason === 'simulated-revert' && !/\w+\(.*\)$/.test(r.detail ?? '')) {
+                    const named = await this.whyRefused(actions.find(a => a.targets[0] === r.target)!, block);
+                    if (named) r.detail = `pokeChecked would store nothing: ${named}`;
+                }
                 row.lastRefusal = r.detail ?? r.reason;
                 // A refusal of the poke itself (the contract's: moved past maxDevTicks, the PoolManager unlocked, inside
                 // minSpacing) signs nothing and retries next block; only a run alerts. A gas ceiling or an RPC failure has its
@@ -301,12 +324,14 @@ export class AddonDuty {
             }
             for (const t of submitted) { const row = state.find(s => addonPokeTarget(s.asset) === t)!; row.lastPokeAt = now; row.lastRefusal = null; }
             if (refused.length) this.#hold = false;
-        } else this.#hold = false;
+            if (underfunded) this.#hold = false;
+        } else this.#hold = Boolean(input.busy) && keeperOk && due.length > 0;
         for (const row of state) setRuntime(this.store, `p9:addon:${row.asset}`, { ...row, keeperOk, sending: Boolean(lane), block: block.toString(), at: now }, now);
         // Work left (a poke sent, refused or waiting for the lane): back next tick. Otherwise the first feed's due time.
         const nextDue = feeds.length ? Math.min(...feeds.map(f => f.dueAt)) : Infinity;
         const idle = Math.min(ADDON_IDLE_READ_MS, Math.max(0, (nextDue - headTs) * 1000));
-        this.#nextReadAt = submitted.length || refused.length || busy || (lane && keeperOk && due.length) ? 0 : now + idle;
+        // An underfunded wallet has its own alerts and will not change in a second: not every second's gas plan on top.
+        this.#nextReadAt = underfunded ? now + ADDON_UNDERFUNDED_RETRY_MS : submitted.length || refused.length || busy || (lane && keeperOk && due.length) ? 0 : now + idle;
         return { keeperOk, due: due.map(f => f.asset), submitted, refused, feeds: state };
     }
 }

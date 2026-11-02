@@ -196,6 +196,11 @@ test('B18 item 1: a poke the contract refuses before signing is a skipped poke: 
     await f.duty.tick(503n, 2000n, { lane: f.lane(refuse) }, 3_000);
     assert.deepEqual([f.alert(key)?.state, f.alert(key)?.severity], ['firing', 'warn'], 'the third in a row (threshold 3)');
     assert.match(JSON.parse(f.alert(key)!.payload).lastDetail, /TickMoved/);
+    // The gas planner keeps no revert data: a refusal without a name is asked once more, by a plain call.
+    const tickMoved = encodeErrorResult({ abi: addonAbis.ArgusV6V4PriceRecorder as Abi, errorName: 'TickMoved', args: [-199000, -199106, 50] });
+    f.planner.reader.rpc.request = (async () => { throw new ExecutionRevert('e', 3, 'execution reverted', tickMoved); }) as typeof f.planner.reader.rpc.request;
+    await f.duty.tick(503n, 2000n, { lane: f.lane(() => ({ status: 'refused', reason: 'simulated-revert', detail: 'simulation reverted (code 3)' })) }, 3_500);
+    assert.match(JSON.parse(f.store.db.get<{ value: string }>('SELECT value FROM keeper_runtime WHERE key=?', `p9:addon:${WETH}`)!.value).lastRefusal, /TickMoved\(-199000,-199106,50\)/);
     assert.match(JSON.parse(f.store.db.get<{ value: string }>('SELECT value FROM keeper_runtime WHERE key=?', `p9:addon:${WETH}`)!.value).lastRefusal, /TickMoved/, '/status says why');
     assert.equal(f.sent.length, 0);
     // A lane that is merely busy is not the poke's fault; nor is a gas ceiling.
@@ -728,4 +733,26 @@ test('B18 item 4: handoff-check: a host with the add-on off passes as before; th
         h.p9(good); h.send({ addon: true });
         assert.throws(() => checkHandoff(h.env), refusedBy('SendNotOffError', /modules\.addon/));
     } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('B18 items 1, 2 (found in review): a due poke keeps its claim while the keeper lane is busy; an underfunded lane waits 30 s; a feed the Safe removed under feeds: all raises nothing; no key on the host is the mismatch alert', async () => {
+    const f = chain();
+    await f.duty.tick(500n, 2000n, { busy: true }, 1_000);
+    assert.equal(f.duty.holdsLane(KEEPER), true, 'busy with other work: the next idle moment is the poke\'s');
+    assert.equal(f.duty.waiting(1_000), false);
+    await f.duty.tick(502n, 2001n, {}, 2_000);
+    assert.equal(f.duty.holdsLane(KEEPER), false, 'sending off: nothing to hold for');
+    await f.duty.tick(504n, 2002n, { lane: f.lane(() => ({ status: 'refused', reason: 'underfunded' })) }, 3_000);
+    assert.deepEqual([f.duty.holdsLane(KEEPER), f.duty.waiting(3_000 + 29_999), f.duty.waiting(3_000 + 30_000)], [false, true, false]);
+    f.store.close();
+
+    const g = monitorRig({ feeds: 'all', fromBlock: 0n });
+    g.store.db.run("INSERT INTO keeper_runtime(key,value,at) VALUES('p9:addon-feeds',?,1)", JSON.stringify({ assets: [WETH, ARGUS], cursor: '100' }));
+    await g.m.addon(100n, 1);
+    assert.deepEqual(g.firing('p9:addon'), [], 'ARGUS removed: gone, not a fault');
+    g.module.addon!.keyMissing = () => true;
+    await g.m.addon(101n, 2);
+    assert.deepEqual(g.firing('p9:addon'), ['p9:addon-keeper-mismatch critical']);
+    assert.deepEqual([JSON.parse(g.alert('p9:addon-keeper-mismatch')!.payload).isKeeper, JSON.parse(g.alert('p9:addon-keeper-mismatch')!.payload).keyOnThisHost], [true, false]);
+    g.store.close();
 });

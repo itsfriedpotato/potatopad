@@ -94,7 +94,7 @@ export async function addonPass(m: P9Monitor, block: bigint, now: number): Promi
     // Run B18 item 3: no add-on block and no add-on reader bound: no add-on route can exist here; not one read is spent.
     if (!m.module.addon && !m.policy?.addonRoutes) return;
     const p = m.module.planner, reg = p.addresses.quoteRegistry, duty = m.module.addon, conditions: { key: string; active: boolean; payload: Record<string, unknown>; severity?: Severity }[] = [];
-    const timestamp = Number(BigInt((await m.module.header(block, true)).timestamp));
+    const timestamp = Number(BigInt((await m.module.header(block)).timestamp));
     const routed = new Map<string, { quote: Address; pool: PricePool; decimals: number; mode: RouteMode }>();
     for (const q of m.admittedQuotes?.() ?? []) {
         if (q.isUsd || q.kind !== 0) continue;
@@ -108,9 +108,10 @@ export async function addonPass(m: P9Monitor, block: bigint, now: number): Promi
         }
     }
     if (duty) {
-        const { recorder, keeper } = duty.config, ok = await readIsKeeper(p, recorder, keeper, block);
-        conditions.push({ key: ADDON_KEEPER_MISMATCH_ALERT, active: !ok, severity: 'critical', payload: { recorder, keeper, block: block.toString(),
-            note: 'addon.keeper is not a keeper of the recorder (recorder.isKeeper false): the duty sends nothing, so every feed goes stale and its quote stops pricing within maxAge. The Safe\'s recorder.setKeeper(keeper, true), or fix addon.keeper in p9.yaml' } });
+        const { recorder, keeper } = duty.config, ok = await readIsKeeper(p, recorder, keeper, block), noKey = duty.keyMissing();
+        conditions.push({ key: ADDON_KEEPER_MISMATCH_ALERT, active: !ok || noKey, severity: 'critical', payload: { recorder, keeper, isKeeper: ok, keyOnThisHost: !noKey, block: block.toString(),
+            note: !ok ? 'addon.keeper is not a keeper of the recorder (recorder.isKeeper false): the duty sends nothing, so every feed goes stale and its quote stops pricing within maxAge. The Safe\'s recorder.setKeeper(keeper, true), or fix addon.keeper in p9.yaml'
+                : 'sending is on (send.json modules.addon) but no keystore here holds addon.keeper: the duty sends nothing, so every feed goes stale and its quote stops pricing within maxAge. Add the key to KEEPER_KEYSTORES, or fix addon.keeper in p9.yaml' } });
     }
     // M3: every configured feed, and every recorded route's feed.
     const m3 = new Map<string, Address>();
@@ -120,7 +121,8 @@ export async function addonPass(m: P9Monitor, block: bigint, now: number): Promi
         const route = routed.get(`${asset}:recorded`), a = asset as Address;
         const feed: RecorderFeed = await readFeed(p, recorder, a, block);
         const known = feedExists(feed);
-        conditions.push({ key: `${ADDON_UNKNOWN_FEED_ALERT}:${asset}`, active: !known, payload: { asset, recorder, routed: Boolean(route),
+        // Under `feeds: all` a feed the Safe removed is simply gone; a named asset, or a live route, with no feed is a fault.
+        conditions.push({ key: `${ADDON_UNKNOWN_FEED_ALERT}:${asset}`, active: !known && (Boolean(route) || duty?.config.feeds !== 'all'), payload: { asset, recorder, routed: Boolean(route),
             note: 'p9.yaml\'s addon.feeds names this asset but the recorder has no feed for it (poolId 0): nothing is fed. The Safe\'s addFeed has not run, or removeFeed did' } });
         let age: number | null = null;
         if (known) {

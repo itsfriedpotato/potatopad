@@ -110,7 +110,8 @@ test('B15 item 1: Aero\'s full-launch CL factory is a second `cl` priceFactories
     const example = JSON.parse(readFileSync(join(root, 'deploy', 'p9-monitor.json.example'), 'utf8')) as { priceFactories: { factory?: string; kind: string; tiers?: number[] }[]; readers: Record<string, unknown> };
     const cl = example.priceFactories.filter(x => x.kind === 'cl');
     assert.deepEqual(cl.map(x => [x.factory, x.tiers]), [['0xb89Df768aF2CFE637ceB352c587Fe8edAf491d03', [1, 10, 50, 100, 200, 2000]], ['0x7F83235643181E440433400a027618Cd50879751', [1, 10, 50, 100, 150, 200, 250]]]);
-    assert.equal(Object.keys(example.readers).length, 2, 'no reader added for the new factory');
+    // Run B18 item 4 added the add-on's two reader placeholders (modes recorded and safe); the pool readers are still these two.
+    assert.equal(Object.values(example.readers as Record<string, { mode: string }>).filter(r => r.mode === 'v3' || r.mode === 'v4').length, 2, 'no reader added for the new factory');
     assert.ok(createP9MonitorRuntime(f.module, example).monitor, 'the example parses');
     const examples = readFileSync(join(root, 'deploy', 'EXAMPLES.md'), 'utf8'), handoff = readFileSync(join(root, 'HANDOFF.md'), 'utf8');
     assert.match(examples, /Aero's full-launch CL factory \(`0x7F83…9751`, tick spacings 1\/10\/50\/100\/150\/200\/250/);
