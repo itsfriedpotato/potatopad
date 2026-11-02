@@ -166,3 +166,74 @@ cases (g) and (h) add test liquidity, because those real pools hold none in rang
 - The root `SESSION_LOG.md` is untouched, and so is `docs/portal9/SESSION_LOG.md`.
 - No mainnet broadcast. `ARC_RPC_URL` exported from `rpc.OFFICIAL_ENDPOINTS` and never typed, except anvil's fork URL on argv.
 - No tag made or moved; not pushed.
+
+## 2026-11-01 — run D2b: the liquidity floor over the window
+
+**Branch and starting point.** `portal9/v4-quote-addon` (worktree `~/argus/p9-v4-addon`). `git fetch`, then HEAD and origin both
+`146b746c`. Read: `ADDON_CONTRACTS.md` §1 and §5, the two contracts, D2's entry above.
+
+**M's decisions (2026-11-01).**
+
+1. Portal 7/8 tokens are M1 only. `setNamedHook`'s return-delta refusal stays as built, with no code-hash exception. Whether known
+   hook families could later be trusted for M3 is a question for the external auditor, alongside AF-350. Recorded in
+   `ADDON_CONTRACTS.md` §1 and design §7/§8.
+2. The band-width ceiling goes into `verify_batch.py` in run D3, with no contract change. **My proposal, for M to confirm in D3:**
+   `hi / lo` ≤ 4 hookless, ≤ 2 hooked. I did not measure 7-day price ranges; D3 should check the ceilings against them.
+3. Fix now: D2's floor read only the latest sample. Built below.
+
+**Built**
+
+- **Recorder.** Each `Observation` gains a Q128 seconds-per-liquidity cumulative, advanced with the tick cumulative using the previous
+  sample's liquidity over the elapsed time. It takes a second storage slot. `consult` now returns
+  `(meanTick, harmonicMeanLiquidity, latestLiquidity, bandLo, bandHi, nativeCounter)`. It refuses with `LiquidityTooLow` when the latest
+  is under the floor, and with the new `WindowLiquidityBelowFloor` when the harmonic mean is.
+- **Zero liquidity.** An interval at liquidity 0 adds `dt << 192` in place of dividing by zero. v3's `max(L, 1)` would count it as
+  liquidity 1, which is not "below any floor". The scale is what makes it refuse at any floor. The overflow and rounding review is in
+  the NatSpec, and the mean is capped at the `uint128` maximum.
+- **Reader.** Still a pure view. It applies the route's `minLiquidity` to both the latest and the mean. Applying it to both was my
+  choice; the brief named only the feed floor.
+
+**Fork.** The rehearsal line was deployed on anvil at block 28,876,000. Stage A 17 tx, 38,232,544 gas; stage B 9 tx, 5,386,836 gas;
+Safe nonce 3; **CheckPortal9 230 / 0** (`D2b-rehearsal-log.txt`). Local-only departures, restored after: the anvil config's
+`measuredAtBlock`; the short holders topped up; the Safe-state file moved out of the tree.
+
+**Tests**
+
+- **Non-fork: 164 / 164,** in 9 suites, also under `FOUNDRY_PROFILE=ci`. New: `WindowLiquidity.t.sol` (30), with the one-sample
+  spike in a thin window refused, steady liquidity passing, a zero-liquidity sample, and the boundary at exactly the floor. The
+  reference model and its invariants now integrate the mean too.
+- **Fork: 15 / 15** (`D2b-fork-output.txt`): cases (a) to (h) again, plus (i), liquidity added on the real hookless WETH/USDC pool just
+  before a sample and removed after, which the read refuses.
+- **Mutants: 216: 214 killed, 0 survived, 2 not killed and recorded** (S10 equivalent; D4 a guard only a corrupted file reaches).
+  Unit suites only. `mutation/SUMMARY.md`.
+
+**Gas** (full table with changes: `ADDON_CONTRACTS.md` §4). Worst single read 49,300 of 150,000 (33%, +4,925). `[M3,M3,M3]`:
+Portal 199,134 (+14,775), bond path 267,283 (+14,775), which is 67.5% of the hook's 396,000 and leaves 128,717. A storing `pokeChecked`
+on fresh slots 71,667 (+24,600), so about 92,600 as a transaction while the ring fills; ring wrapped 38,649, about 60,000 as a
+transaction. D2 did not measure the wrapped case.
+
+**Predicted addresses (anvil config), regenerated.** Recorder `0xA3A5e606504b474c735F00f9f0CFFa2Db0C037a2`, recorded reader
+`0x78f759D30D942d0707546835268f1E15D29FC893`. Feed `0xEB3C…222f` and M1 reader `0x27A5…49D0` did not move. `addon-config.anvil.json`
+holds constructor inputs only, so it did not change. Same file from a clean build and from another path.
+
+**Limits this fix leaves, for M**
+
+- One zero-liquidity interval refuses the whole window at any floor, so the feed pauses for up to the window (600 s or more).
+- Recovery lags: after a real drop under the floor, reads refuse for up to nearly a window after depth returns.
+- Liquidity spiked at every sample still passes. To do that an attacker must hold the liquidity across each sample, so a mean
+  above the floor needs a spiked share of at least `1 − L / floor` of the window. The band still bounds the price.
+- A stored bond price still outlives refusals by up to about 10 minutes (D2's note); this run does not change it.
+
+**Mistakes and corrections in this run.** My first rounding note overstated it: below 2^64 a mean within 1 wei under the floor can
+pass, and the NatSpec and fuzz test now say so. D2's entry says anvil's 25 CU/s limited its calls; I did not verify how that limit
+works and do not rely on it here.
+
+**Rules kept**
+
+- `git diff --name-only fc966d42 HEAD -- contracts-portal9/{foundry.toml,src,script,lib,remappings.txt} tools/portal9-deploy tools/portal9-broadcast tools/deploy-config tools/portal9-eventscan`
+  prints nothing.
+- The root `SESSION_LOG.md` is untouched, and so is `docs/portal9/SESSION_LOG.md`.
+- **Spacing:** every request to the official host went through `rpc_pacer.py`. Its log shows 26 requests, minimum gap 1.051 s, all
+  status 200, no refusals, and no `eth_getLogs`. The count is low because anvil's disk cache for this block already held D2's reads.
+- `ARC_RPC_URL` came from `rpc.OFFICIAL_ENDPOINTS`, in the pacer's environment only. Anvil's argv held only the loopback pacer.
+- No mainnet broadcast. No tag made or moved; not pushed.

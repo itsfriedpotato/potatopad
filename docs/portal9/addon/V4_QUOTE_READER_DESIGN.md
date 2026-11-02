@@ -469,14 +469,29 @@ attacker's pushes. **For a no-arbitrage pool it buys almost nothing,** because t
 - for Argus tokens, **require a band** (M3) and a minimum pool depth (y_v) set by M (for example $250k at 3%/5% taxes
   makes a 2× push cost about $8.3k).
 
+**How (b) is measured, since run D2b (M's decision, 2026-11-01).** "The recorder's sampled liquidity" is no longer the latest
+sample alone. D2's floor checked only that, so liquidity added just before a keeper sample on a hookless pool passed it. The
+recorder now keeps a Q128 seconds-per-liquidity cumulative, as Uniswap v3's oracle does, and `consult(asset, window)` refuses
+when the window's **time-weighted harmonic mean** is under the floor, and still refuses when the latest sample is. An interval
+at liquidity 0 makes the mean 0, below any floor.
+
+- **Fork case (i)** shows it on the real WETH/USDC pool: liquidity added before one sample and removed after it, the latest
+  sample over the floor, the read refused.
+- **What remains:** the floor sees sampled liquidity only, so an attacker who spikes **every** sample still passes it, at that
+  cost each time. With a pool at `L` between spikes, the spiked share of the window must be at least `1 − L / floor`. The band
+  still bounds the price there.
+- `ADDON_CONTRACTS.md` §1, §2.1 and §3 have the choices and the overflow and rounding review.
+
 ## 7. Integration list for D2
 
-**Status (run D2, 2026-11-01):** item 1 is built, in `contracts-portal9-addon/`; see `ADDON_CONTRACTS.md`. M chose to build
-both M3 and M1. Items 2-7 remain for later runs.
+**Status (runs D2 and D2b, 2026-11-01):** item 1 is built, in `contracts-portal9-addon/`; see `ADDON_CONTRACTS.md`. M chose to
+build both M3 and M1. D2b added the window's harmonic-mean liquidity to the floor (§6.5). Items 2-7 remain for later runs.
 
-**A correction to this document, found in D2:** §6.1 and §4 suggest the allowlist could name Portal 7/8 hook families. It
-can't: their permission bits (`0x2044`, `0x20CC`) carry a return-delta flag, which §6.1's own rule refuses. See
-`ADDON_CONTRACTS.md` §1. Portal 7/8 tokens have only M1 unless M and the auditor change that rule.
+**A correction to this document, found in D2, and M's decision on it:** §6.1 and §4 suggest the allowlist could name Portal
+7/8 hook families. It can't: their permission bits (`0x2044`, `0x20CC`) carry a return-delta flag, which §6.1's own rule
+refuses. **M decided (2026-11-01): Portal 7/8 tokens are M1-only.** The rule stays as built, with no code-hash exception.
+Whether their known hook families could later be trusted for M3 is a question for the external auditor, alongside AF-350
+(item 7).
 
 1. **Contracts (new, separately audited; not `src`):** built in D2.
    - `ArgusV6V4PriceRecorder`: from the prototype, plus the hook allowlist (§6.1; Portal 9 TaxHooks, and Safe-named hooks
@@ -494,7 +509,9 @@ can't: their permission bits (`0x2044`, `0x20CC`) carry a return-delta flag, whi
    - **band-edge alerts (M3):** when the price is within 20% of an edge;
    - **route monitoring of the new kind:** `p9:deeper-pool-unapproved` and the monitor file learn kind
      `V4_RECORDED_TWAP`; the depth and concentration columns for recorded routes;
-   - keeper hot key: `setKeeper` on the recorder (a Safe transaction).
+   - keeper hot key: `setKeeper` on the recorder (a Safe transaction);
+   - the floor's two readings (run D2b): alert on `WindowLiquidityBelowFloor` as well as `LiquidityBelowFloor`. A storing
+     poke now costs about 92,600 gas as a transaction while the ring fills, about 60,000 after.
 3. **Deploy tooling** (audited paths; D2 ends with a new tag):
    - `arc_constants.py KNOWN_VENUES`: a POST_DEPLOY entry for each recorder (`kind "V4_RECORDED_TWAP"`, its code
      hash; the factory field = the recorder);
@@ -503,7 +520,8 @@ can't: their permission bits (`0x2044`, `0x20CC`) carry a return-delta flag, whi
      `post-check` runs `consult`;
    - `verify_batch.py`: re-derive `setPriceReader` (a new batch kind: bundle 1 holds the only `setPriceReader` today),
      the recorder's `setKeeper` / `addFeed` / `setBand`, and `pool_rule_problems`' rules for the new kind (the spec
-     shape: `pool` = asset, empty `v4Key`; the window and samples floors);
+     shape: `pool` = asset, empty `v4Key`; the window and samples floors). **It also refuses a band wider than a ceiling on
+     `hi / lo`** (M's decision: tooling, not contract; run D3. Proposed in `ADDON_CONTRACTS.md` §1: 4 hookless, 2 hooked);
    - `price_pools.py`: build a recorded route (one pool, band 0, or a recorded pool with a TWAP pool);
    - `measure.py`: measure a recorded route (sample history, depth, the no-arbitrage cost model of §5.2 for hooked
      pools, DR-C-110 as amended in §6.5);
@@ -526,9 +544,10 @@ can't: their permission bits (`0x2044`, `0x20CC`) carry a return-delta flag, whi
    6. the keeper feeds for ≥ 7 days (DR-C-110 (a));
    7. Safe: `setBand` (M3);
    8. Safe: `admitQuote` (§6.4's procedure) and `setPricePools` (§6.5's procedure).
-7. **External audit scope:** the recorder and reader; the hook allowlist; AF-350 (the hooked-pool rule and circular
-   pricing, with §5.2's numbers and M3's band as the proposed answer); the keeper's checked-poke protocol; the tooling
-   changes in item 3.
+7. **External audit scope:** the recorder and reader, with the seconds-per-liquidity cumulative and its liquidity-0 scale;
+   the hook allowlist; AF-350 (the hooked-pool rule and circular pricing, with §5.2's numbers and M3's band as the proposed
+   answer); whether the known Portal 7/8 hook families could later be trusted for M3 (M1-only until then); the keeper's
+   checked-poke protocol; the tooling changes in item 3.
 
 ## 8. Recommendation
 
@@ -542,8 +561,8 @@ can't: their permission bits (`0x2044`, `0x20CC`) carry a return-delta flag, whi
    Thin pools fail the target today (WETH's v4 pool: a 5% hold costs $66–$1,691 per 600 s). M decides per asset, as
    with EURC and XAUM today. Where a stock has no deep USDC v4 pool yet, M1 (a Safe price with a short expiry) is a
    reasonable stopgap that the same reader interface supports.
-2. **Argus tokens later, opt-in, per token** (Portal 9 launches, and the ~11,300 Portal 7/8 launches found in §4
-   if M wants them; their hooks differ from Portal 9's, so the allowlist must name them):
+2. **Argus tokens later, opt-in, per token.** These are Portal 9 launches only. The ~11,300 Portal 7/8 launches found in §4
+   are M1-only (M's decision, 2026-11-01; §7), unless the auditor's view on their hook families changes that:
    - M3 with a tight band (about ±30%);
    - a minimum depth M sets (§6.5);
    - taxes that make the round trip expensive;
