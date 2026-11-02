@@ -1,0 +1,6 @@
+# Owner-listed exclusions for the KAIRO snapshot, added to the tool's built-in defaults
+# (zero, 0x...dEaD, the KAIRO v3 pool, the Arc v4 PoolManager).
+#
+# NOT YET COMPLETE. PRD section 3 also excludes Tolly's FeeLocker. Its address is not in the PRD or in this
+# repo and has not been measured: ARC_RPC_URL was unset in the build session. Find it with
+# tools/migrate-checks g2-pool-check, add it here, and review holder-contracts.csv before publishing a root.
