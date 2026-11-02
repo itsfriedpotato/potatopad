@@ -85,11 +85,15 @@ contract DeployArgusMigration is Script {
     }
 
     /// vm.envOr(name, uint256) silently returns its default for a value it cannot parse (measured on forge 1.7.1), so
-    /// `180d` would deploy 90 days. Read as text and parse strictly: unset or empty is the default, anything else
-    /// must be a number or this reverts.
+    /// `180d` would deploy 90 days. Read as text and parse strictly. A value that is not a number reverts. Unset, empty,
+    /// whitespace-only and non-UTF-8 values all reach the default (measured), so every default used is logged by name.
     function _envUint(string memory name, uint256 defaultValue) private view returns (uint256) {
         string memory text = vm.envOr(name, string(""));
-        return bytes(text).length == 0 ? defaultValue : vm.parseUint(text);
+        if (bytes(vm.trim(text)).length == 0) {
+            console2.log("USING DEFAULT for", name, defaultValue);
+            return defaultValue;
+        }
+        return vm.parseUint(text);
     }
 
     function _requireWithin(string memory name, uint256 value, uint256 min, uint256 max) private pure {

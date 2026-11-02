@@ -163,6 +163,8 @@ contract DeployScriptTest is Test {
         vm.setEnv("MIGRATE_CLAIM_DURATION", "");
         vm.setEnv("MIGRATE_LATE_PENALTY_BPS", "");
         vm.setEnv("MIGRATE_CANCEL_GRACE", "");
+        // And the deployer's default branch: the script sender, which here is this test contract.
+        vm.setEnv("MIGRATE_DEPLOYER", "");
         ArgusMigration m = script.run();
         assertEq(m.depositDuration(), 14 days);
         assertEq(m.claimDuration(), 90 days);
