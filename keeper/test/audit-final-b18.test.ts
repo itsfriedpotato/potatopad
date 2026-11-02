@@ -749,7 +749,7 @@ test('B18 item 4: handoff-check: a host with the add-on off passes as before; th
         assert.equal(checkHandoff(h.env).send, false, 'the example\'s recorded reader is bound to this recorder');
         assert.equal(checkHandoff(h.env, 'post-deploy').mode, 'post-deploy');
         for (const [addon, why] of [[{ ...good, maxDevTicks: 9999 }, /params\.addon: P9 addon\.maxDevTicks/], [{ ...good, feeds: 'all' }, /params\.addon: P9 addon\.feeds "all" needs addon\.fromBlock/], [{ ...good, surprise: 1 }, /unknown P9 addon key: surprise/],
-            [{ ...good, keeper: a(0xbad) }, /addon\.keeper is not in operations\.json wallets/], [{ ...good, keeper: '0x0000000000000000000000000000000000000c04' }, /is the hub wallet/], [{ ...good, recorder: a(0xbad) }, /no reader binding in p9MonitorFile/]] as const) {
+            [{ ...good, keeper: a(0xbad) }, /addon\.keeper is not in operations\.json wallets/], [{ ...good, keeper: '0x0000000000000000000000000000000000000c02' }, /is a holder wallet/], [{ ...good, keeper: '0x0000000000000000000000000000000000000c04' }, /is the hub wallet/], [{ ...good, recorder: a(0xbad) }, /no reader binding in p9MonitorFile/]] as const) {
             h.p9(addon);
             assert.throws(() => checkHandoff(h.env), refusedBy('AddonConfigError', why), JSON.stringify(addon));
             assert.throws(() => checkHandoff(h.env, 'post-deploy'), refusedBy('AddonConfigError', why));
@@ -773,21 +773,29 @@ test('B18 item 4: handoff-check: a host with the add-on off passes as before; th
     } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('B18 follow-up: handoff-check warns, never refuses, in the full and --post-deploy checks when addon.keeper is a crank or holder wallet; a dedicated addon wallet raises nothing; the warning is off the success line', () => {
+test('B18 follow-up: handoff-check warns, without refusing, in the full and --post-deploy checks when addon.keeper is a crank wallet; a holder or hub keeper is refused; a dedicated addon wallet raises nothing; the warning is off the success line', () => {
     const dir = mkdtempSync(join(tmpdir(), 'b18-keeper-'));
     try {
         const h = handoffHost(dir), base = { recorder: REC, feeds: [WETH] };
         const cli = (...args: string[]) => spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/handoff-check.ts', import.meta.url)), ...args], { env: { PATH: process.env.PATH, NODE_NO_WARNINGS: '1', ...h.env }, encoding: 'utf8' });
-        for (const [keeper, role, also] of [[KPR, 'crank', /delays cranks/], ['0x0000000000000000000000000000000000000c02', 'holder', /nothing is fed/]] as const) {
+        h.p9({ ...base, keeper: KPR });
+        for (const args of [[], ['--post-deploy']]) {
+            const r = cli(...args);
+            assert.equal(r.status, 0, `crank ${args}: a warning, not a refusal: ${r.stderr}`);
+            const line = r.stderr.split('\n').find(l => l.startsWith('warning: '));
+            assert.match(line ?? '', /addon\.keeper is a crank wallet in operations\.json; production requires a dedicated key/, `crank ${args}`);
+            assert.match(line!, /delays cranks/);
+            assert.doesNotMatch(r.stdout, /warning/, 'the success line stays as it was');
+            assert.doesNotMatch(line!, /0x/, 'setting names only');
+        }
+        for (const [keeper, why] of [['0x0000000000000000000000000000000000000c02', /AddonConfigError: .*addon\.keeper is a holder wallet .*it can never feed, because the crank opens no lane/], ['0x0000000000000000000000000000000000000c04', /AddonConfigError: .*addon\.keeper is the hub wallet/]] as const) {
             h.p9({ ...base, keeper });
             for (const args of [[], ['--post-deploy']]) {
                 const r = cli(...args);
-                assert.equal(r.status, 0, `${role} ${args}: a warning, not a refusal: ${r.stderr}`);
-                const line = r.stderr.split('\n').find(l => l.startsWith('warning: '));
-                assert.match(line ?? '', new RegExp(`addon\\.keeper is a ${role} wallet in operations\\.json; production requires a dedicated key`), `${role} ${args}`);
-                assert.match(line!, also);
-                assert.doesNotMatch(r.stdout, /warning/, 'the success line stays as it was');
-                assert.doesNotMatch(line!, /0x/, 'setting names only');
+                assert.equal(r.status, 1, `${keeper} ${args}`);
+                assert.match(r.stderr, why);
+                assert.equal(r.stdout, '', 'no success line');
+                assert.doesNotMatch(r.stderr, /^warning: /m);
             }
         }
         h.p9({ ...base, keeper: '0x0000000000000000000000000000000000000c03' });
@@ -834,6 +842,7 @@ test('B18 follow-up: the examples and HANDOFF say a dedicated key is required in
     assert.match(text('config/modules/p9.yaml.example'), /Production: keeper is a dedicated key \(role "addon"[\s\S]*runs on the paid node[\s\S]*not the official host/);
     assert.match(text('deploy/EXAMPLES.md'), /a dedicated key, required in production[\s\S]*The feeding duty runs on the paid node, not the official host/);
     assert.match(text('deploy/EXAMPLES.md'), /roles `crank`, `holder`, `hub`, and run B18's `addon`/);
+    assert.match(text('HANDOFF.md'), /12 crank \+ 2 holder \+ 2 spare Portal 9 \(R-SND-1 defaults\) \+ 1 add-on keeper \(role `addon`, a dedicated key; run B18\)/);
     assert.match(text('HANDOFF.md'), /a dedicated key is required in production[\s\S]*The feeding duty runs on the paid node, not the official host/);
 });
 

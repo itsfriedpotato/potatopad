@@ -55,9 +55,9 @@ When operations.json sets holderFile, the holder policy is validated as the hold
 false or "census"; HolderPolicyError otherwise).
 The v4 quote add-on (run B18; off unless p9.yaml has params.addon): every mode validates that block and p9MonitorFile's
 addon block as the crank parses them, and refuses (AddonConfigError) an addon.keeper that is not in operations.json
-wallets or is the hub, an addon.recorder with no { mode: "recorded" } reader binding, addon.m1Pools with no { mode: "safe" }
+wallets, is a holder wallet or is the hub, an addon.recorder with no { mode: "recorded" } reader binding, addon.m1Pools with no { mode: "safe" }
 binding, and send.json modules.addon true with no block. After the full and --post-deploy success line, a warning on
-stderr when addon.keeper is a crank or holder wallet: production requires a dedicated key, role "addon" (never a refusal).
+stderr when addon.keeper is a crank wallet: production requires a dedicated key, role "addon" (a warning, not a refusal).
 It does NOT test what UID 1000 can read (the bootstrap-mode log does; HANDOFF step 0).
 The full mode refuses KEEPER_SEND=1 and any send switch that is true, by design. It ignores
 KEEPER_BOOTSTRAP, so it also runs from a bootstrap-mode shell.
@@ -234,6 +234,7 @@ function checkAddon(cfg: Pick<KeeperConfig, "modules">, ops: OperationsConfig, s
   if (addon) {
     const wallet = ops.wallets.find(w => w.address.toLowerCase() === addon!.keeper);
     if (!wallet) throw new AddonConfigError("p9.yaml params.addon.keeper is not in operations.json wallets: no lane could send its pokes");
+    if (wallet.role === "holder") throw new AddonConfigError("p9.yaml params.addon.keeper is a holder wallet in operations.json wallets: it can never feed, because the crank opens no lane for a holder wallet; give the duty a dedicated wallet, role \"addon\"");
     if (wallet.role === "hub") throw new AddonConfigError("p9.yaml params.addon.keeper is the hub wallet in operations.json wallets: a hub lane sends only ops");
   }
   if (!ops.p9MonitorFile) { if (addon) throw new AddonConfigError("p9.yaml params.addon needs p9MonitorFile: its alerts run in the P9 monitor"); return; }
@@ -259,7 +260,6 @@ export function addonKeeperWarning(cfg: Pick<KeeperConfig, "modules">, ops: Oper
   const role = addon && ops.wallets.find(w => w.address.toLowerCase() === addon.keeper)?.role;
   const dedicated = 'production requires a dedicated key: give the duty its own wallet, role "addon" in operations.json wallets, and make that wallet recorder.isKeeper';
   if (role === "crank") return `warning: p9.yaml params.addon.keeper is a crank wallet in operations.json; ${dedicated}. Sharing it, its lane is held for every due poke, which delays cranks`;
-  if (role === "holder") return `warning: p9.yaml params.addon.keeper is a holder wallet in operations.json; ${dedicated}. As it stands nothing is fed: the crank opens no lane for a holder wallet (p9:addon-keeper-mismatch once modules.addon is on)`;
   return null;
 }
 

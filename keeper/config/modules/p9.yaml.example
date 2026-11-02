@@ -28,7 +28,7 @@ params:
   # Safe has deployed the recorder and run recorder.setKeeper(keeper, true). Turning it on also needs send.json modules.addon:
   # true; mode CRANK and send: true above apply, modules.p9 does not. handoff-check validates it (AddonConfigError).
   # Production: keeper is a dedicated key (role "addon" in operations.json wallets), and the feeding duty runs on the paid node
-  # (first in KEEPER_RPC_URLS), not the official host. handoff-check warns when keeper is a crank or holder wallet.
+  # (first in KEEPER_RPC_URLS), not the official host. handoff-check warns when keeper is a crank wallet and refuses a holder or hub wallet.
   # addon:
   #   recorder: "0x0000000000000000000000000000000000000941"   # addon-predicted-addresses.json: ArgusV6V4PriceRecorder
   #   keeper: "0x0000000000000000000000000000000000000c01"     # a dedicated wallet, role "addon" in operations.json; must be recorder.isKeeper
