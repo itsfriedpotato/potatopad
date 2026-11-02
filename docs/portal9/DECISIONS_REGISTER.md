@@ -75,12 +75,12 @@ Counted from this file's entry headings (`grep -c '^#### DR-'` per area) and led
 
 | Area | Entries | ★ worth review |
 |---|---|---|
-| contracts | 114 | 62 |
+| contracts | 115 | 63 |
 | deploy tooling | 48 | 31 |
 | site | 38 | 26 |
 | keeper | 23 | 18 |
 | ops | 41 | 32 |
-| **total** | **264** | **169** |
+| **total** | **265** | **170** |
 
 **Recounted in run A17 (2026-10-27, session (am-13)):** contracts 109 / 57 ★ and the total 259 / 164 ★ (the index rows
 and the `#### DR-C-` headings agree); the table said 106 / 54 after run A12, which added DR-C-107 and DR-C-108 to the
@@ -89,10 +89,10 @@ concentration rule) makes contracts 110 / 58 ★ and the total 260 / 165 ★. **
 DR-C-111 (Archery v3 declined) and DR-C-112 (`0x7F83` into `dexFactories` at step 12.11a) make contracts 112 / 60 ★
 and the total 262 / 167 ★. **Run A21 (2026-10-30, session (am-17)):** DR-C-113 (`0x7F83` approved as a price venue at
 step 12.11b) and DR-C-114 (no v4-only quote at launch; no `src/` change before deploy) make contracts 114 / 62 ★ and the total
-264 / 169 ★; DR-C-60's EURC / ARGUS rule is retired (an update, not a new entry).
+264 / 169 ★; DR-C-60's EURC / ARGUS rule is retired (an update, not a new entry). **Run A23 (2026-11-02, session (am-19)):** DR-C-115 (the v4 quote add-on) makes contracts 115 / 63 ★ and the total 265 / 170 ★; DR-C-110 and DR-C-114 updated (not new entries).
 
 Plus 22 contract confirmation ledger rows (L-C-01…L-C-22), each grouping one or more confirmed answers.
-By who decided (the index's Who column, after run A21, session (am-17), 2026-10-30): M 204, B 22, M / B 13, M✓B 21, OPEN 1, P 2, M✓B / M 1 (2 new, M: DR-C-113, DR-C-114). After run A20, session (am-16), 2026-10-28: M 202, B 22, M / B 13, M✓B 21, OPEN 1, P 2, M✓B / M 1 (2 new, M: DR-C-111, DR-C-112). After run A19, session (am-15), 2026-10-27: M 200, B 22, M / B 13, M✓B 21, OPEN 1, P 2, M✓B / M 1 (1 new, M: DR-C-110). After run A17, session (am-13), 2026-10-27: M 199, B 22, M / B 13, M✓B 21, OPEN 1, P 2, M✓B / M 1 (1 new, M: DR-C-109). After run A12, session (am-9), 2026-10-25: M 198, B 22, M / B 13, M✓B 21, OPEN 1, P 2, M✓B / M 1 (2 new, M: DR-C-107, DR-C-108). After run A5c, session (am-2), 2026-10-19: M 196, B 22, M / B 13, M✓B 21, OPEN 1, P 2, M✓B / M 1 (1 new, M: DR-C-106). After run A5, session (am), 2026-10-19: M 195, B 22, M / B 13, M✓B 21, OPEN 1, P 2, M✓B / M 1 (7 new, M: DR-C-101…DR-C-105, DR-D-48, DR-OPS-41, audit round 3's rulings). After run A2, session (al-2), 2026-10-17: M 188, B 22, M / B 13, M✓B 21,
+By who decided (the index's Who column, after run A23, session (am-19), 2026-11-02): M 205, B 22, M / B 13, M✓B 21, OPEN 1, P 2, M✓B / M 1 (1 new, M: DR-C-115). After run A21, session (am-17), 2026-10-30: M 204, B 22, M / B 13, M✓B 21, OPEN 1, P 2, M✓B / M 1 (2 new, M: DR-C-113, DR-C-114). After run A20, session (am-16), 2026-10-28: M 202, B 22, M / B 13, M✓B 21, OPEN 1, P 2, M✓B / M 1 (2 new, M: DR-C-111, DR-C-112). After run A19, session (am-15), 2026-10-27: M 200, B 22, M / B 13, M✓B 21, OPEN 1, P 2, M✓B / M 1 (1 new, M: DR-C-110). After run A17, session (am-13), 2026-10-27: M 199, B 22, M / B 13, M✓B 21, OPEN 1, P 2, M✓B / M 1 (1 new, M: DR-C-109). After run A12, session (am-9), 2026-10-25: M 198, B 22, M / B 13, M✓B 21, OPEN 1, P 2, M✓B / M 1 (2 new, M: DR-C-107, DR-C-108). After run A5c, session (am-2), 2026-10-19: M 196, B 22, M / B 13, M✓B 21, OPEN 1, P 2, M✓B / M 1 (1 new, M: DR-C-106). After run A5, session (am), 2026-10-19: M 195, B 22, M / B 13, M✓B 21, OPEN 1, P 2, M✓B / M 1 (7 new, M: DR-C-101…DR-C-105, DR-D-48, DR-OPS-41, audit round 3's rulings). After run A2, session (al-2), 2026-10-17: M 188, B 22, M / B 13, M✓B 21,
 OPEN 1, P 2, M✓B / M 1 (5 new: DR-D-47 and DR-OPS-40, M; DR-K-21 and DR-K-22, M / B: M's rulings with the dev team's
 follow-ups; DR-K-23, B: the dev team's dispositions, M informed). After the P9 audit final changes, session (al), 2026-10-16: M 186, B 21,
 M / B 11, M✓B 21, OPEN 1, P 2, M✓B / M 1 (22 new: 6 M, the rulings; 16 M✓B, the dev team's decisions M confirmed
@@ -1343,6 +1343,12 @@ AF-120; M may veto)** · REDEPLOY · ★
 - **What it says today** (run A18's head, 28,184,551): every deploy route passes; EURC's two-pool upgrade (runbook §6.5
   step 1) waits until its `0x7F83` pool has no LP over 80%; WETH's admission on `0xad5e…` passes (c) and needs (a) and
   (b) on the day; GBPA waits (runbook §6.4's table).
+- **Update (run A23, 2026-11-02; DR-C-115).** For a **recorded route** (`V4_RECORDED_TWAP`) the rule reads: **(a)** 7 days of
+  the recorder's own samples, not of the pool's history; **(b)** the 0.25x on the recorder's sampled harmonic liquidity;
+  **(c)** the 80% with a Portal 9 launch's locker position exempt (the launch's own liquidity, burned, is not an LP who can
+  leave). A Safe price route (`SAFE_SET_PRICE`) has no pool, so the rule does not apply to it. `measure.py
+  --recorded-route` prints the three, with M's 0.25 and 80% as its pass and fail (run D3 T5, AF-315). The columns stay advisory
+  and `eligible` is not gated, as above; a recorded route has no 7-day pass until its feed has run 7 days.
 - **Recorded.** `audit/P9_AUDIT_FINAL_CHANGES.md` §4.22 (AF-314; AF-286 ruled); runbook §3.2, §6.4 (the rule and the
   table), §6.5 (step 2, "After §6.7"), §6.7 step 6.
 - **Alternatives.** Gate `eligible` on the rule (an audited tool change, and at deploy a silent refusal M ruled out);
@@ -1404,6 +1410,53 @@ AF-120; M may veto)** · REDEPLOY · ★
   `unpause.nonceAfter`, not 13. **12.11a stays by hand:** Andrew notes a verified batch kind (`verify_batch.py`
   re-deriving `addDexFactory`) can follow in a later audited run; not built now.
 
+#### DR-C-115 · The v4 quote add-on: M3 and M1, enabled by the Safe only after 12.11b
+**M (DECIDED 2026-11-01 and 2026-11-02; runs D1, D2, D2b, D3, keeper B18, site C9; recorded in run A23)** · DOC / SAFE / TOOL / KEEPER · ★
+- **Decision.** Uniswap v4 tokens become quote assets through an add-on the Safe enables after deploy day, with no change to
+  the line (`git diff 3fe7f7b7 HEAD -- contracts-portal9/src` is empty). Two models, both built; model M2 (recorded with no
+  band) is not, and the reader enforces that:
+
+  | | **M3** | **M1** |
+  |---|---|---|
+  | Price | A keeper-fed recorded v4 price, read as a mean over the route's window, accepted only inside a band the Safe sets | A USD price the Safe sets, with an expiry |
+  | Kind (`setPriceReader`) | `V4_RECORDED_TWAP` | `SAFE_SET_PRICE` |
+  | Venue (`setPriceVenue`), the route's `factory` | `ArgusV6V4PriceRecorder` | `ArgusV6SafePriceFeed` |
+  | Reader | `ArgusV6V4RecordedTwapReader` | `ArgusV6SafePriceReader` |
+  | For | Real assets on v4 pools with USDC; an Argus token only by the opt-in below | Argus tokens at launch; Portal 7/8 tokens always |
+
+  A quote moves between the two with `setPricePools`; that changes `priceSourceHash` and existing launches keep trading.
+- **Parameter defaults.** `minSpacing` 30 s, `maxAge` 150 s, `minSamples` 10, window 600 s (`addon_batch.py` `DEFAULT_*`); the
+  keeper's `maxDevTicks` 20 (measured, keeper run B18). A config may choose others inside the contracts' bounds.
+- **Band ceilings on `hi / lo` (M, 2026-11-02).** **4 on a hookless key, 2 on a hooked key**, run D3's 3 for hooked not taken
+  (`addon_batch.py` `BAND_CEILING_*`; a wider band takes an edit, a diff and a new audit binding, no config can).
+- **DR-C-110 as amended for recorded routes.** (a) 7 days of recorder samples; (b) on sampled liquidity; (c) exempting a Portal 9
+  locker's position.
+- **The keeper.** A **dedicated add-on keeper key, role `addon`** in `operations.json`: that lane only pokes and takes no crank
+  work (keeper run B18's follow-ups; `handoff-check` warns on a crank wallet, and refuses a holder or the hub). **The feeding
+  duty runs on the paid node,** not the official host.
+- **Enabling only after 12.11b,** never on deploy day: deploy day and every nonce in the canary manifest are unchanged, and
+  `verify_batch.py` refuses an add-on batch at a nonce inside the deploy's plan. Runbook §6.8.
+- **Argus tokens use M1 at launch; M3 only opt-in per token, after the external auditor's view (AF-350).** A rule held by the
+  signers and this register: the tools accept a Portal 9 launch's own TaxHook, as the contract does.
+- **Portal 7/8 tokens are M1-only** (M, 2026-11-01): their hooks carry a return-delta flag, which `setNamedHook` refuses, and
+  `addon_batch.py` refuses the two families by their bits.
+- **Site O21: no native-USDC counter leg in the site's trade path for now;** the recorder's native-counter feeds stay supported
+  as prices. **Site O23: no Zap sell for a basket with a v4-only constituent for now,** though `sell` with `outToken = 0` works on
+  chain (site spec §2.6.5, §2.6.6, §6.2).
+- **Reason.** DR-C-114: no `src/` change, so a v4-only asset can never price through the line's own kinds. The registry's venue
+  kinds were left open for this (DR-C-06). A hooked pool's price is cheap to hold (design §5.2: doubling a launch token's price
+  at the fork's depth costs about $243, for any window), so its band is the whole bound: M chose the tighter ceiling over uptime.
+- **Recorded.** `addon/V4_QUOTE_READER_DESIGN.md`; `addon/ADDON_CONTRACTS.md` §1, §1a, §3, §9; `audit/P9_AUDIT_FINAL_CHANGES.md` §4.26;
+  runbook §6.8; keeper `ca2af9d2:keeper/HANDOFF.md` "Run B18"; site `5f82d00a:docs/portal9/site/SITE_SPEC_FOR_POTATO.md` §2.6.
+- **Alternatives.** M2, keeper-fed with no band (ruled out); a hook-free, Safe-only list (M1 alone: no live price for real assets);
+  a new line (DR-C-114); run D3's hooked ceiling of 3 (more uptime, a 1.73x bound instead of 1.41x).
+- **Risk accepted.** **The add-on is not yet externally audited** (AF-48's scope now includes it). A keeper outage stops a recorded
+  quote's new launches within `maxAge`. At a ceiling of 2, measured launch-hook pools' weeks (6 of 19) do not fit, so such a token
+  pauses or needs a band reset inside the week. A stored bond price outlives a refusal by about 10 minutes (`ADDON_CONTRACTS.md` §2.3).
+- **How to change it.** The ceilings: an edit to `addon_batch.py` and a new audit binding. The defaults: the batch's config inside the
+  bounds. M3 for an Argus token: after AF-350, the Safe's §6.8 sequence. Portal 7/8 on M3: the auditor's view, then a contract change.
+  The site's O21 and O23: M, then the site.
+
 #### DR-C-114 · No `src/` change before deploy; an asset whose only pool is a Uniswap v4 pool cannot be a quote at launch
 **M (DECIDED 2026-10-30, run A21; Andrew's round 7, R5)** · SPEC / REDEPLOY (to lift) · ★
 - **Decision.** No `src/` change before deploy. **At launch, an asset whose only pool is a Uniswap v4 pool cannot be a
@@ -1421,6 +1474,10 @@ AF-120; M may veto)** · REDEPLOY · ★
 - **Recorded.** `audit/P9_AUDIT_FINAL_CHANGES.md` §4.24.
 - **Risk accepted.** v4-only assets (every Argus token) cannot be launch quotes in v1.
 - **How to change it.** A new reader and price-history contract, separately audited, then M's decision; or a new line.
+- **Update (run A23, 2026-11-02; DR-C-115).** The limitation stands for the line: the registry still refuses a v4 pool as a
+  primary and a hooked v4 pool, and `src/` is unchanged. **The add-on (DR-C-115) is how v4 quotes come in,** through the venue
+  kinds the Safe can already register (DR-C-06), after 12.11b. "Not designed" above is overtaken: run D1 designed it, runs
+  D2 / D2b / D3 built it, and the auditor's two questions are AF-350, extended.
 
 #### DR-C-113 · Aero's `0x7F83` approved as a price venue on deploy day, step 12.11b
 **M (DECIDED 2026-10-30, run A21; Andrew's round 7, R1)** · DOC (runbook §3 step 12.11b, §6, §6.7; report §5.3 step 11b) / SAFE (one `setPriceVenue`) / TOOL (the canary manifest's plan) · ★
@@ -3194,7 +3251,8 @@ keeper fills or departs from.
 | DR-C-110 | contracts | M's concentration rule for every post-deploy route change: (a) 7 days of history, (b) 7-day harmonic minimum >= 0.25x the floor, (c) no position above 80% of in-range liquidity; advisory columns, no tool change; a failing deploy route shown to M (AF-314) | M | DOC / SAFE | ★ |
 | DR-C-111 | contracts | Archery v3 is not approved as a price venue (one EOA owns the factory and fee roles, no source or audit, a 659 s oracle under the $10,000 cost target, unknown LPs); revisit only with matching published source, a multisig or timelock owner, a raised cardinality and DR-C-110 passing; WETH on Aero's `0xad5e…` alone (AF-330) | M | DOC / SAFE | ★ |
 | DR-C-112 | contracts | Aero's `0x7F83` into `LineControl.dexFactories`: one Safe transaction by hand right after the unpause, `addDexFactory(0x7F83…, 2)` at nonce 13 (`nonce()` 14), not in bundle 1; a six-point signer checklist (runbook 12.11a; AF-332) | M | DOC / SAFE | ★ |
-| DR-C-114 | contracts | No `src/` change before deploy; an asset whose only pool is a Uniswap v4 pool (every Argus-launched token) cannot be a quote at launch (`PrimaryMustBeTwap`, `V4PoolHasHook`; the registry immutable in the Portal, the TaxHook, the BasketFactory); the post-launch path (a new audited reader and a v4 price-history contract) to evaluate, with the auditor's view on the hooked-pool rule and circular pricing (Andrew's round 7, R5) | M | SPEC / REDEPLOY | ★ |
+| DR-C-115 | contracts | The v4 quote add-on, enabled by the Safe only after 12.11b: M3 (`V4_RECORDED_TWAP`, recorder and reader, a Safe band) and M1 (`SAFE_SET_PRICE`, feed and reader, an expiry); defaults 30 s / 150 s / 10 / 600 s, `maxDevTicks` 20; band ceilings 4 hookless, 2 hooked; DR-C-110 amended for recorded routes; a dedicated `addon` keeper key, feeding on the paid node; Argus tokens M1 at launch and M3 opt-in after AF-350; Portal 7/8 M1-only; site O21, O23 | M | DOC / SAFE / TOOL / KEEPER | ★ |
+| DR-C-114 | contracts | No `src/` change before deploy; an asset whose only pool is a Uniswap v4 pool (every Argus-launched token) cannot be a quote at launch (`PrimaryMustBeTwap`, `V4PoolHasHook`; the registry immutable in the Portal, the TaxHook, the BasketFactory); the post-launch path (a new audited reader and a v4 price-history contract) to evaluate, with the auditor's view on the hooked-pool rule and circular pricing (Andrew's round 7, R5); run A23: the limitation stands for the line, DR-C-115 is how v4 quotes come in | M | SPEC / REDEPLOY | ★ |
 | DR-C-113 | contracts | Aero's `0x7F83` approved as an `AERO_LITE_TWAP` price venue on deploy day, step 12.11b (§6.7's procedure, `venues.py` + `verify_batch.py`) at nonce 14 (`nonce()` 15), the venue only, no route change; 12.11a and 12.11b in the canary manifest's plan (Andrew's round 7, R1) | M | DOC / SAFE / TOOL | ★ |
 | DR-D-01 | deploy tooling | The deploy tooling is the only supported path (tool-first rule) | M | DOC | ★ |
 | DR-D-02 | deploy tooling | J-R2-SC accepted: forge never verifies `safeCreationTx` (superseded (u): I6, the forge gate verifies it) | M | SCRIPT | ★ |

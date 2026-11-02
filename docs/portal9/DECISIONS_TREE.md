@@ -20,12 +20,15 @@
 
 | Area | Entries | Decided | Superseded / closed | Open, by owner |
 |---|---|---|---|---|
-| Contracts | 106 | 102 | 4 | — |
+| Contracts | ~~106~~ **115** | ~~102~~ **110** | ~~4~~ **5** | — |
 | Deploy tooling | 48 | 47 | 0 | Potato 1 |
 | Keeper | 23 | 23 | 0 | — |
 | Site | 38 | 37 | 0 | Potato 1 |
 | Ops | 41 | ~~32~~ 33 | 1 | M 1, Potato ~~6~~ 5, dev team 1 |
-| **total** | **256** | ~~**241**~~ **242** | **5** | M 1, Potato ~~8~~ 7, dev team 1 |
+| **total** | ~~**256**~~ **265** | ~~**241**~~ ~~**242**~~ **250** | ~~**5**~~ **6** | M 1, Potato ~~8~~ 7, dev team 1 |
+
+**Corrected 2026-11-02 (run A23):** this file stopped at DR-C-106 while the register went on. DR-C-107…DR-C-114 are added below as the
+register's index words them, and DR-C-115 is new: nine rows, eight decided and DR-C-108 superseded (by DR-C-109). The total now equals the register's 265.
 
 **Corrected 2026-10-31 (run A22):** the identity-signer input (the three independent services' addresses, §4.8 row 1)
 was counted three times: DR-OPS-01, DR-OPS-37 ("the same input as DR-OPS-01") and DR-OPS-40 ("the inputs added last,
@@ -85,6 +88,15 @@ team 1.
 | DR-C-10 | A route holds at most one current-price pool | M | not stated | `SPEC:364` (IA1-002, Low, fixed); register DR-C-10 | decided |
 | DR-C-11 | Withdrawn venue stops new registrations only; revocation is reversible | M | not stated | `SPEC:1220-1222`, `:1145-1147` (v2.10); register DR-C-11 | decided |
 | DR-C-12 | Instant price-pool changes and one shared bond price per quote (DEC-7, DEC-8) | M | not stated | `SPEC:2269-2270` (decided v2.6, before the build; listed because §0.10 Q2–Q3 rely on instant admission); register DR-C-12 | decided |
+| DR-C-107 | WETH is not admitted at deploy (its pool at 0.743x its floor, run A11); the Safe admits it later, runbook §6.4 (I2 reversed for WETH only; AF-176, AF-177) | M | 2026-10-25 | `audit/P9_AUDIT_FINAL_CHANGES.md` §4.16 AF-176, AF-177; register DR-C-107 | decided |
+| DR-C-108 | EURC prices from two TWAP pools (Aero Lite primary, Uniswap v3 fee 500), band 25 bps (PRICE-1 reversed for EURC only; AF-178; superseded by DR-C-109) | M | 2026-10-25 | `audit/P9_AUDIT_FINAL_CHANGES.md` §4.16 AF-178; register DR-C-108 | superseded (DR-C-109) |
+| DR-C-109 | GBPA is not admitted at deploy, and EURC prices from its Uniswap v3 fee-500 pool alone, band 0, after Aero's full launch (runs A16 / A16b; AF-249, AF-250) | M | 2026-10-27 | `audit/P9_AUDIT_FINAL_CHANGES.md` §4.20 AF-249, AF-250; register DR-C-109 | decided |
+| DR-C-110 | M's concentration rule for every post-deploy route change: (a) 7 days of history, (b) 7-day harmonic minimum >= 0.25x the floor, (c) no position above 80% of in-range liquidity; advisory columns, no tool change; a failing deploy route shown to M (AF-314) | M | 2026-10-27 | `audit/P9_AUDIT_FINAL_CHANGES.md` §4.22 AF-314; register DR-C-110 | decided |
+| DR-C-111 | Archery v3 is not approved as a price venue (one EOA owns the factory and fee roles, no source or audit, a 659 s oracle under the $10,000 cost target, unknown LPs); revisit only with matching published source, a multisig or timelock owner, a raised cardinality and DR-C-110 passing; WETH on Aero's `0xad5e…` alone (AF-330) | M | 2026-10-28 | `audit/P9_AUDIT_FINAL_CHANGES.md` §4.23 AF-330; register DR-C-111 | decided |
+| DR-C-112 | Aero's `0x7F83` into `LineControl.dexFactories`: one Safe transaction by hand right after the unpause, `addDexFactory(0x7F83…, 2)` at nonce 13 (`nonce()` 14), not in bundle 1; a six-point signer checklist (runbook 12.11a; AF-332) | M | 2026-10-28 | `audit/P9_AUDIT_FINAL_CHANGES.md` §4.23 AF-332; register DR-C-112 | decided |
+| DR-C-113 | Aero's `0x7F83` approved as an `AERO_LITE_TWAP` price venue on deploy day, step 12.11b (§6.7's procedure, `venues.py` + `verify_batch.py`) at nonce 14 (`nonce()` 15), the venue only, no route change; 12.11a and 12.11b in the canary manifest's plan (Andrew's round 7, R1) | M | 2026-10-30 | `audit/P9_AUDIT_FINAL_CHANGES.md` §4.24; register DR-C-113 | decided |
+| DR-C-114 | No `src/` change before deploy; an asset whose only pool is a Uniswap v4 pool (every Argus-launched token) cannot be a quote at launch (`PrimaryMustBeTwap`, `V4PoolHasHook`; the registry immutable in the Portal, the TaxHook, the BasketFactory); the post-launch path (a new audited reader and a v4 price-history contract) to evaluate, with the auditor's view on the hooked-pool rule and circular pricing (Andrew's round 7, R5); run A23: the limitation stands for the line, DR-C-115 is how v4 quotes come in | M | 2026-10-30 | `audit/P9_AUDIT_FINAL_CHANGES.md` §4.24 AF-350; register DR-C-114 | decided |
+| DR-C-115 | The v4 quote add-on, enabled by the Safe only after 12.11b: M3 (`V4_RECORDED_TWAP`) and M1 (`SAFE_SET_PRICE`); defaults 30 s / 150 s / 10 / 600 s, `maxDevTicks` 20; band ceilings 4 hookless, 2 hooked; DR-C-110 amended for recorded routes; a dedicated `addon` keeper key on the paid node; Argus tokens M1 at launch, M3 opt-in after AF-350; Portal 7/8 M1-only; site O21, O23 | M | 2026-11-02 | `audit/P9_AUDIT_FINAL_CHANGES.md` §4.26; `addon/ADDON_CONTRACTS.md` §1a; runbook §6.8; register DR-C-115 | decided |
 
 ### Launch, Portal and build
 
