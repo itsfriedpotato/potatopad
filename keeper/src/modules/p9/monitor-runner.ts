@@ -34,6 +34,8 @@ export class P9MonitorRunner {
         // Run B11 item 2: the admitted quotes (the USD set) and each configured PoolManager's hookless pools, cursored.
         await run('quotes', () => m.quotes(block, now));
         for (const manager of m.policy?.v4Managers ?? []) await run(`v4-pools:${manager}`, () => m.v4Pools(manager, block, now));
+        // Run B18 item 2: the add-on's alerts, with or without launches (a feed gathers history before any quote prices from it).
+        if (m.addon) await run('addon', () => m.addon(block, now));
         for (const l of launches) {
             let buysCanonical = false;
             await run(`buys:${l.token}`, async () => {

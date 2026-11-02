@@ -12,6 +12,7 @@ import { event } from './abi.ts';
 import { bucketQuote, sqrtAtTick } from './monitor-math.ts';
 import { TWAP_AUTO_MIN_USD, autoVenueOf, chooseGuardVenue, deviationBps, spotUsd } from './monitor-twap-guard.ts';
 import type { AutoGuardChoice, AutoGuardState, TwapGuard, TwapVenue } from './monitor-twap-guard.ts';
+import { addonPass } from './monitor-addon.ts';
 import { admitReorgRecovery, recoverWithLimit, reorgRecoveryRefused, settleReorgAlert } from './reorg.ts';
 import { INITIALIZE, QUOTES_STREAM, ROUTE_AGREEMENT_FLOOR_BPS, ROUTE_CHECK_BLOCKS, ROUTE_POOLS_TARGET, ROUTE_THIN_USD, SCAN_CHUNKS_PER_PASS, V4_POOLS, V4_POOL_MANAGER_FIRST_BLOCK, dollarsE18, v4BackfillSpan, v4PoolsStream, wholeUsd } from './monitor-route.ts';
 import type { AdmittedQuote, RouteCandidate, RouteCandidateSet, RouteContext, UnapprovedCandidate, V4PoolRecord } from './monitor-route.ts';
@@ -1106,6 +1107,9 @@ export class P9Monitor {
         this.put(`twap:${q}`, { block, twapUsd: twap, spotUsd: spot.price, deviationBps: deviation, source }, now);
         status({ deviationBps: deviation.toString(), twapUsd: twap.toString(), spotUsd: spot.price.toString() });
     }
+
+    /** Run B18 item 2: the v4 quote add-on's alerts (`monitor-addon.ts`). Nothing to do with no add-on block and no add-on route. */
+    addon(block: bigint, now = Date.now()) { return addonPass(this, block, now); }
 
     freshness(lastTx: number | null, lastFinishedPass: number | null, now = Date.now()) {
         this.condition('p9:keeper-tx-stale', lastTx === null || now - lastTx > this.policy.maxTxAgeMs, 0, now, { lastTx });

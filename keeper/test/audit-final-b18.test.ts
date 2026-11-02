@@ -298,3 +298,175 @@ test('B18 item 1: KEEPER_MAX_GAS\'s guidance covers a poke: the contract\'s 92,6
     assert.ok(signed >= 92_600n && signed < 3_000_000n / 20n, String(signed));
     assert.ok(readFileSync(new URL('../deploy/send.json.example', import.meta.url), 'utf8').includes('"addon": false'), 'off in the example');
 });
+
+// ---------------------------------------------------------------- item 2: the alerts
+
+import { P9Module } from '../src/modules/p9/module.ts';
+import { createP9MonitorRuntime } from '../src/modules/p9/monitor-runtime.ts';
+import { QUOTES_STREAM } from '../src/modules/p9/monitor-route.ts';
+import { KIND_RECORDED, KIND_SAFE, nearBandEdge, staleLevel } from '../src/modules/p9/monitor-addon.ts';
+import type { PricePool } from '../src/modules/p9/monitor.ts';
+import { status as apiStatus } from '../src/core/api/status.ts';
+import { sqrtAtTick } from '../src/modules/p9/monitor-math.ts';
+
+const USDC = a(0x36), SAFE_FEED = a(0x5fe), REC_READER = a(0x933), SAFE_READER = a(0x934), V3_READER = a(0x931), H = ('0x' + '11'.repeat(32)) as Hex, E18 = 10n ** 18n;
+const MON_CONFIG = { identityClaims: a(20), deploymentBlock: '10', identityLargeRaw: { [WETH]: '100' }, routerPendingRaw: { [WETH]: '50' }, maxTxAgeMs: 1000, maxPassAgeMs: 2000, identityPollMs: 10000, identityHeadLookbackBlocks: '10',
+    readers: { [V3_READER]: { mode: 'v3' } }, priceFactories: [] as unknown[] };
+const revert = (contract: 'ArgusV6V4RecordedTwapReader' | 'ArgusV6SafePriceReader', errorName: string, args: readonly unknown[] = []) => new ExecutionRevert('multicall3', 3, 'execution reverted', encodeErrorResult({ abi: addonAbis[contract] as Abi, errorName, args }));
+function monitorRig(addon: Partial<AddonConfig> | null = {}, config: Record<string, unknown> = {}) {
+    const store = Store.open(':memory:'), ps = new P9Store(store), reader = new P9Reader({ async request<T>() { return [] as T; } });
+    const planner = new P9Planner(reader, ps, { executor: a(10), router: a(11), creatorRegistry: a(12), desk: a(13), lineControl: a(14), quoteRegistry: a(15) }, [KEEPER], { floorRaw: { [WETH]: 1n }, rateBlocks: 10n, bucketWindow: 1200n, creatorEpochPage: 2 }, { async simulate() { throw Error('never'); } });
+    const module = new P9Module(planner), s = { now: 100_000, isKeeper: true, tick: -199106, liquidity: 10_000n, sqrt: sqrtAtTick(-199106) };
+    module.header = async () => ({ hash: H, timestamp: toHex(BigInt(s.now)) });
+    if (addon) module.addon = new AddonDuty(planner, { recorder: RECORDER, keeper: KEEPER, feeds: [WETH], fromBlock: null, maxDevTicks: 50, pokeSkipRunAlert: 10, ...addon }, store);
+    const routes: Record<string, PricePool[]> = {}, feeds: Record<string, RecorderFeed> = { [WETH]: feedOf({ bandLo: 1000n * E18, bandHi: 2000n * E18 }) }, obs: Record<string, Partial<RecorderObservation>> = { [WETH]: { ts: s.now - 10, n: 40, liq: 5000n } };
+    const reads: Record<string, () => bigint> = {}, prices: Record<string, readonly [bigint, bigint]> = {};
+    let priceUsd: readonly [bigint, bigint, boolean] = [1500n * E18, 1n, true], consult: () => readonly unknown[] = () => [-199106, 5000n, 5000n, 1000n * E18, 2000n * E18, false];
+    reader.call = (async <T>(...[_c, _to, name, args]: Parameters<P9Reader['call']>) => {
+        const x = String(args?.[0] ?? '').toLowerCase();
+        return ({ pricePools: [routes[x] ?? [], 0], decimals: 18, priceUsd, isUsd: x === USDC, kind: 0, revoked: false, priceVenues: [false, ZERO32], priceReader: zeroAddress, isCurrentPriceOnly: false } as Record<string, unknown>)[name] as T;
+    }) as P9Reader['call'];
+    planner.external = (async <T>(...[to, _sig, name, args]: Parameters<P9Planner['external']>) => {
+        const x = String(args?.[0] ?? '').toLowerCase();
+        if (name === 'isKeeper') return s.isKeeper as T;
+        if (name === 'feed') return (feeds[x] ?? feedOf({ poolId: ZERO32 })) as T;
+        if (name === 'observation') return ({ tickCum: 0n, liq: 5000n, secPerLiqCum: 0n, n: 1, ts: 0, ...obs[x] }) as T;
+        if (name === 'priceOf') return (prices[x] ?? [0n, 0n]) as T;
+        if (name === 'poolManager') return MANAGER as T;
+        if (name === 'assetOfPool') return WETH as T;
+        if (name === 'consult') return consult() as T;
+        if (name === 'extsload') return (String(args[0]) === (await import('../src/modules/p9/monitor.ts')).slot0Slot(ID) ? toHex(s.sqrt, { size: 32 }) : toHex(s.liquidity, { size: 32 })) as T;
+        if (name === 'read') { const f = reads[to.toLowerCase()]; if (!f) throw Error(`no reader ${to}`); return f() as T; }
+        throw Error(`unexpected view ${name} on ${to}`);
+    }) as P9Planner['external'];
+    const admit = (quote: Address, isUsd = false) => store.db.run('INSERT INTO p9_monitor_evidence(grp,key,block,subject,value) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING', QUOTES_STREAM, quote, 11, quote, JSON.stringify({ quote, kind: 0, isUsd, decimals: 18, block: '11' }));
+    admit(USDC, true);
+    const recorded = (quote: Address, over: Partial<PricePool> = {}): PricePool => ({ reader: REC_READER, currentPriceOnly: false, kind: KIND_RECORDED, pool: RECORDER, poolId: ID, quoteIsToken0: false, usdDecimals: 6, twapWindow: 600, minLiquidity: 1000n, ...over, ...(quote ? {} : {}) });
+    const safe = (quote: Address): PricePool => ({ reader: SAFE_READER, currentPriceOnly: false, kind: KIND_SAFE, pool: SAFE_FEED, poolId: ('0x' + quote.slice(2).padStart(64, '0')) as Hex, quoteIsToken0: false, usdDecimals: 6, twapWindow: 0, minLiquidity: 1n });
+    const alert = (key: string) => store.db.get<{ state: string; severity: string; payload: string }>('SELECT state,severity,payload FROM alerts WHERE key=?', key);
+    const firing = (prefix = 'p9:') => store.db.all<{ key: string; severity: string }>("SELECT key,severity FROM alerts WHERE state='firing' AND key LIKE ? ORDER BY key", `${prefix}%`).map(r => `${r.key} ${r.severity}`);
+    const runtime = createP9MonitorRuntime(module, { ...MON_CONFIG, readers: { ...MON_CONFIG.readers }, ...config });
+    return { store, module, planner, s, routes, feeds, obs, reads, prices, admit, recorded, safe, alert, firing, m: runtime.monitor, runner: runtime.runner,
+        setConsult: (f: () => readonly unknown[]) => { consult = f; }, setPriceUsd: (v: readonly [bigint, bigint, boolean]) => { priceUsd = v; } };
+}
+
+test('B18 item 2: the rules: stale warn past maxAge / 2 and critical at maxAge; the band edge is 20 % of the width, inclusive of the middle', () => {
+    assert.deepEqual([staleLevel(75, 150), staleLevel(76, 150), staleLevel(149, 150), staleLevel(150, 150), staleLevel(151, 150)], [null, 'warn', 'warn', 'critical', 'critical']);
+    const lo = 1000n, hi = 2000n;
+    assert.deepEqual([nearBandEdge(1199n, lo, hi), nearBandEdge(1200n, lo, hi), nearBandEdge(1500n, lo, hi), nearBandEdge(1800n, lo, hi), nearBandEdge(1801n, lo, hi), nearBandEdge(900n, lo, hi)], [true, false, false, false, true, true]);
+    assert.equal(KIND_RECORDED, '0x56345f5245434f524445445f5457415000000000000000000000000000000000');
+});
+
+test('B18 item 2: p9:addon-feed-stale: a configured feed warns past maxAge / 2 and is critical at maxAge, and resolves with a new sample; with no route, its payload says so', async () => {
+    const f = monitorRig(), key = `p9:addon-feed-stale:${WETH}`;
+    await f.m.addon(100n, 1);
+    assert.deepEqual(f.firing(), [], 'a fresh feed');
+    f.obs[WETH] = { ts: f.s.now - 76, n: 40 };
+    await f.m.addon(101n, 2);
+    assert.deepEqual([f.alert(key)?.state, f.alert(key)?.severity], ['firing', 'warn']);
+    f.obs[WETH] = { ts: f.s.now - 150, n: 40 };
+    await f.m.addon(102n, 3);
+    assert.equal(f.alert(key)?.severity, 'critical', 'the same key escalates');
+    assert.equal(JSON.parse(f.alert(key)!.payload).routed, false);
+    f.obs[WETH] = { ts: f.s.now, n: 41 };
+    await f.m.addon(103n, 4);
+    assert.equal(f.alert(key)?.state, 'resolved');
+    f.store.close();
+});
+
+test('B18 item 2: p9:addon-unreadable: critical, decoded, one reason at a time: each reader refusal by name; the reason that ends resolves; an RPC failure is no refusal', async () => {
+    const f = monitorRig();
+    f.admit(WETH); f.routes[WETH] = [f.recorded(WETH)];
+    for (const [name, args] of [['Stale', [200, 150]], ['TooFewSamples', [3, 10]], ['LiquidityBelowFloor', [5n, 1000n]], ['WindowLiquidityBelowFloor', [7n, 1000n]], ['WindowTooThin', [600, 5, 30]]] as const) {
+        const rec = new ExecutionRevert('multicall3', 3, 'execution reverted', encodeErrorResult({ abi: addonAbis.ArgusV6V4PriceRecorder as Abi, errorName: name, args }));
+        f.reads[REC_READER] = () => { throw rec; };
+        await f.m.addon(100n, 1);
+        const key = `p9:addon-unreadable:${WETH}:${name}`;
+        assert.deepEqual([f.alert(key)?.state, f.alert(key)?.severity], ['firing', 'critical'], name);
+        assert.deepEqual(JSON.parse(f.alert(key)!.payload).args, args.map(String));
+        assert.equal(f.firing('p9:addon-unreadable').length, 1, 'the previous reason resolved');
+    }
+    f.reads[REC_READER] = () => { throw revert('ArgusV6V4RecordedTwapReader', 'OutsideBand', [2500n * E18, 1000n * E18, 2000n * E18]); };
+    await f.m.addon(100n, 2);
+    assert.deepEqual(f.firing(), [`p9:addon-band-edge:${WETH} warn`, `p9:addon-unreadable:${WETH}:OutsideBand critical`], 'past an edge is near it');
+    f.reads[REC_READER] = () => 1500n * E18;
+    await f.m.addon(100n, 3);
+    assert.deepEqual(f.firing(), [], 'priced, mid-band');
+    // An RPC failure says nothing about the feed: the pass fails, and no alert moves.
+    f.reads[REC_READER] = () => { throw revert('ArgusV6V4RecordedTwapReader', 'BandNotSet'); };
+    await f.m.addon(100n, 4);
+    const { AllEndpointsFailed } = await import('../src/core/rpc/errors.ts');
+    f.reads[REC_READER] = () => { throw new AllEndpointsFailed('eth_call', [], 'down'); };
+    await assert.rejects(f.m.addon(100n, 5));
+    assert.deepEqual(f.firing(), [`p9:addon-unreadable:${WETH}:BandNotSet critical`]);
+    f.store.close();
+});
+
+test('B18 item 2: p9:addon-band-edge: warn within 20 % of the band\'s width of an edge, whichever edge; a feed with no band has none', async () => {
+    const f = monitorRig();
+    f.admit(WETH); f.routes[WETH] = [f.recorded(WETH)];
+    f.reads[REC_READER] = () => 1199n * E18;
+    await f.m.addon(100n, 1);
+    assert.deepEqual([f.alert(`p9:addon-band-edge:${WETH}`)?.state, f.alert(`p9:addon-band-edge:${WETH}`)?.severity], ['firing', 'warn']);
+    f.reads[REC_READER] = () => 1500n * E18;
+    await f.m.addon(100n, 2);
+    assert.equal(f.alert(`p9:addon-band-edge:${WETH}`)?.state, 'resolved');
+    f.reads[REC_READER] = () => 1801n * E18;
+    await f.m.addon(100n, 3);
+    assert.equal(f.alert(`p9:addon-band-edge:${WETH}`)?.state, 'firing');
+    f.feeds[WETH] = feedOf({ bandLo: 0n, bandHi: 0n });
+    f.reads[REC_READER] = () => { throw revert('ArgusV6V4RecordedTwapReader', 'BandNotSet'); };
+    await f.m.addon(100n, 4);
+    assert.equal(f.alert(`p9:addon-band-edge:${WETH}`)?.state, 'resolved');
+    f.store.close();
+});
+
+test('B18 item 2: p9:addon-m1-expiring: warn within 24 h, critical expired or cleared, valid through its expiry second; no second alert for the same cause; a route moved away resolves it', async () => {
+    const f = monitorRig(null), Q = a(0xc001), key = `p9:addon-m1-expiring:${Q}`;
+    f.admit(Q); f.routes[Q] = [f.safe(Q)];
+    f.reads[SAFE_READER] = () => 12n * E18;
+    f.prices[Q] = [12n * E18, BigInt(f.s.now + 86_401)];
+    await f.m.addon(100n, 1);
+    assert.deepEqual(f.firing(), [], 'a day and a second left');
+    f.prices[Q] = [12n * E18, BigInt(f.s.now + 86_400)];
+    await f.m.addon(100n, 2);
+    assert.deepEqual([f.alert(key)?.state, f.alert(key)?.severity], ['firing', 'warn']);
+    f.prices[Q] = [12n * E18, BigInt(f.s.now)];
+    await f.m.addon(100n, 3);
+    assert.equal(f.alert(key)?.severity, 'warn', 'still valid through the expiry second');
+    f.prices[Q] = [12n * E18, BigInt(f.s.now - 1)];
+    f.reads[SAFE_READER] = () => { throw revert('ArgusV6SafePriceReader', 'Expired', [BigInt(f.s.now - 1)]); };
+    await f.m.addon(100n, 4);
+    assert.deepEqual(f.firing(), [`${key} critical`], 'expired: this key alone, not p9:addon-unreadable as well');
+    f.prices[Q] = [0n, 0n];
+    f.reads[SAFE_READER] = () => { throw revert('ArgusV6SafePriceReader', 'NoPrice'); };
+    await f.m.addon(100n, 5);
+    assert.deepEqual(f.firing(), [`${key} critical`], 'cleared');
+    assert.equal(JSON.parse(f.alert(key)!.payload).cleared, true);
+    f.prices[Q] = [12n * E18, BigInt(f.s.now + 200_000)];
+    f.reads[SAFE_READER] = () => { throw revert('ArgusV6SafePriceReader', 'BadWindow'); };
+    await f.m.addon(100n, 6);
+    assert.deepEqual(f.firing(), [`p9:addon-unreadable:${Q}:BadWindow critical`], 'another refusal is its own');
+    f.routes[Q] = [];
+    await f.m.addon(100n, 7);
+    assert.deepEqual(f.firing(), [], 'no M1 route now');
+    f.store.close();
+});
+
+test('B18 item 2: p9:addon-keeper-mismatch: critical while the wallet is not the recorder\'s keeper, whether or not sending is on; an unknown configured feed is named; the runner runs it with no launches; /status shows both sides', async () => {
+    const f = monitorRig();
+    f.s.isKeeper = false;
+    f.obs[WETH] = { ts: f.s.now, n: 40 };
+    f.feeds[ARGUS] = feedOf({ poolId: ZERO32 });
+    f.module.addon = new AddonDuty(f.planner, { recorder: RECORDER, keeper: KEEPER, feeds: [WETH, ARGUS], fromBlock: null, maxDevTicks: 50, pokeSkipRunAlert: 10 }, f.store);
+    await assert.rejects(f.runner.pass(100n, 1), /empty P9 population/, 'the alerts ran before the population check');
+    assert.deepEqual(f.firing('p9:addon'), [`p9:addon-keeper-mismatch critical`, `p9:addon-unknown-feed:${ARGUS} warn`]);
+    f.s.isKeeper = true;
+    await f.m.addon(101n, 2);
+    assert.equal(f.alert('p9:addon-keeper-mismatch')?.state, 'resolved');
+    await f.module.addon.tick(101n, BigInt(f.s.now), {}, 3);
+    const status = apiStatus(f.store) as unknown as { addon: { feeds: { asset: string; known: boolean }[]; reads: { asset: string; mode: string }[] } };
+    assert.deepEqual(status.addon.feeds.map(x => [x.asset, x.known]).sort(), [[ARGUS, false], [WETH, true]].sort());
+    assert.deepEqual(status.addon.reads.map(x => x.asset).sort(), [ARGUS, WETH].sort());
+    f.store.close();
+});

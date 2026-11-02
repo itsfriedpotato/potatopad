@@ -74,6 +74,9 @@ export const STATUS_SQL = {
   v4Pools: "SELECT value FROM keeper_runtime WHERE key>='p9:v4-pools:' AND key<'p9:v4-pools;' ORDER BY key",
   /** Run B14 item 1: every quote's TWAP guard state (`p9:twap-guard:<quote>`), by key range as above. */
   twapGuard: "SELECT value FROM keeper_runtime WHERE key>='p9:twap-guard:' AND key<'p9:twap-guard;' ORDER BY key",
+  /** Run B18 items 1 and 2: each feed's duty state (`p9:addon:<asset>`) and each add-on route's read (`p9:addon-read:<asset>`). */
+  addonFeeds: "SELECT value FROM keeper_runtime WHERE key>='p9:addon:' AND key<'p9:addon;' ORDER BY key",
+  addonReads: "SELECT value FROM keeper_runtime WHERE key>='p9:addon-read:' AND key<'p9:addon-read;' ORDER BY key",
 } as const;
 
 /**
@@ -158,6 +161,10 @@ export function status(store: Store, required = ["keeper-crank", "keeper-api"], 
     // pin, auto, or null), venue, choice (the automatic choice: pool, dollars, why, chosenAt, v4Only), autoReason, band,
     // missing (the reason while p9:twap-guard-missing holds), deviationBps, at. Empty until the monitor's first pass.
     twapGuard: store.db.all<{ value: string }>(STATUS_SQL.twapGuard).map(r => JSON.parse(r.value) as Record<string, unknown>),
+    // Run B18: the add-on. `feeds`: minSpacing, lastSample, dueAt, due, keeperOk, sending, lastRefusal. `reads`: mode (recorded or safe),
+    // ageS, priceUsd, refused (the reader's error), the band or the expiry. Empty with no add-on block and no add-on route.
+    addon: { feeds: store.db.all<{ value: string }>(STATUS_SQL.addonFeeds).map(r => JSON.parse(r.value) as Record<string, unknown>),
+        reads: store.db.all<{ value: string }>(STATUS_SQL.addonReads).map(r => JSON.parse(r.value) as Record<string, unknown>) },
     sends, successRate10m: recent.total ? recent.proved / recent.total : null,
     resolved10m: recent.total, lastSuccessfulSendAt: last,
     // G-1: critical first, capped; `alertsFiring` is the full count.
