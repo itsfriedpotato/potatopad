@@ -30,6 +30,10 @@ batch, computes its EIP-712 SafeTx hash (domain: chain id and the Safe), and ref
      runbook 6.4 / 6.5) is re-derived from the config it names and checked against the registry's rules: 1 to 3 pools,
      the primary a TWAP, at most one v4 pool, never a v4 pool next to two TWAPs, every TWAP window >= 600 s, band 0
      for one pool and in (0, 10,000] for more, `minLiquidity` > 0.
+  10. run D3 (the v4 quote add-on, addon_batch.py): an `addon-<op>` batch is re-derived from the config it names, as a
+     price-pools batch is, and it and any batch reaching the add-on's venues name the add-on's predicted file. All of them
+     only after 12.11b: at a nonce past the canary manifest's priceVenue.nonceAfter, the chain past it and unpaused. Each
+     is simulated from the Safe at `verify` when it is the Safe's next transaction.
   8. audit round 2 R2-T-7: every call's `to` is a KNOWN address: the predicted line and Portal, the config's quotes,
      basket constituents and pinned infrastructure (create2Deployer, poolManager, positionManager, universalRouter,
      argusFeeOnTransferException), or, read on chain, a basket of the line's BasketFactory (`isBasket`) or a Portal 9
@@ -277,10 +281,27 @@ def dynamic_target(rpc, predicted, to):
     return None
 
 
+def is_addon_op(batch):
+    """Run D3 (T3): this batch's name is an add-on op's (no refusal here: an unknown name is check 9's to refuse)."""
+    m = NAME_RE.match((batch.get("meta") or {}).get("name") or "")
+    return bool(m and m.group(1).startswith("addon "))
+
+
+def index_for(batch, idx):
+    """Run D3 (T3): the add-on's ABIs decode an add-on op only, so no other batch can carry one of its calls."""
+    if not is_addon_op(batch):
+        return idx
+    import addon_batch  # noqa: E402  (it imports this module)
+    return addon_batch.abi_index()
+
+
 def check_targets(batch, cfg, predicted, rpc=None):
     """R2-T-7: every call's `to` is known (static, or with `rpc` a basket / escrow on chain) and its `value` is 0;
     with `rpc`, every target has code."""
     static = static_targets(cfg, predicted)
+    if is_addon_op(batch):  # run D3 (T3): the recorder and the Safe feed, for an add-on op only
+        import addon_batch  # noqa: E402  (it imports this module)
+        static |= addon_batch.targets(cfg)
     if is_rejection(batch):  # run A21 (T1): the one call to the Safe itself, checked by check_rejection
         check_rejection(batch, cfg)
         return
@@ -347,7 +368,8 @@ REBUILT_SUFFIX = " (rebuilt, runbook 6.3)"
 # POST-DEPLOY venue (setPriceVenue(factory, kind, true)); `withdraw` withdraws a known venue no live route uses.
 NAME_RE = re.compile(r"^Portal 9 (configure \(10 step 4\)|standard baskets|canary (.+?) \(10 step 6\)"
                      r"|price pools (.+?) \(runbook 6\.([45])\)|price venue (approve|withdraw) (\S+) \(runbook 6\.7\)"
-                     r"|rejection of canary (\S+) at Safe tx nonce (\d+) \(runbook 6\.3\))"
+                     r"|rejection of canary (\S+) at Safe tx nonce (\d+) \(runbook 6\.3\)"
+                     r"|addon (\S+) (\S+) \(ADDON_CONTRACTS 5\))"
                      + f"(?:{re.escape(REBUILT_SUFFIX)})?$")
 MAX_PRICE_POOLS = 3  # ArgusV6QuoteRegistry.MAX_PRICE_POOLS (R-QR-3: 1 to 3 pools)
 TWAP_VENUES = ("UNI_V3_TWAP", "AERO_LITE_TWAP")
@@ -435,6 +457,11 @@ def batch_kind(batch):
         return f"venue-{m.group(5)}", m.group(6)
     if m.group(1).startswith("rejection"):  # run A21 (T1): a dropped canary's nonce, consumed by a Safe rejection
         return "rejection", m.group(7)
+    if m.group(1).startswith("addon "):  # run D3 (T3): the add-on's Safe batches (addon_batch.py)
+        import addon_batch  # noqa: E402  (it imports this module)
+        if m.group(9) not in addon_batch.OPS:
+            raise Refused(f"meta.name {batch['meta']['name']!r}: {m.group(9)!r} is no add-on op (RA-T-2)")
+        return f"addon-{m.group(9)}", m.group(10)
     name = m.group(2)
     return ({"fund": "fund", "claims": "claims"}.get(name, "canary")), name
 
@@ -607,6 +634,16 @@ def pool_specs(q):
 
 
 PPS_SIG = "setPricePools(address,(address,address,(address,address,uint24,int24,address),uint32,uint128)[],uint16)"
+
+
+def quote_block(cfg, name):
+    """A route's quote: the config's `quotes` entry, or run D3's new asset in `addon.assets` (no committed quote names it:
+    A21 T2 pins `quotes`), never admitted at deploy. None when neither has it."""
+    q = (cfg.get("quotes") or {}).get(name)
+    if isinstance(q, dict):
+        return q
+    a = ((cfg.get("addon") or {}).get("assets") or {}).get(name) if isinstance(cfg.get("addon"), dict) else None
+    return dict(a, isUsd=False, admitAtDeploy=False) if isinstance(a, dict) else None
 
 
 def chain_admitted(rpc, predicted, quote):
@@ -986,6 +1023,9 @@ def check_arguments(batch, cfg, predicted, idx, rpc=None, live=None):
             _, bad = venues.evidence(rpc, v)
             if bad:
                 raise Refused(f"price venue approve {name}: the venue on chain is not the pinned one: " + "; ".join(bad))
+    elif kind.startswith("addon-"):  # run D3 (T3): from the config the batch names, every rule of its op
+        import addon_batch  # noqa: E402  (it imports this module)
+        addon_batch.check_batch(batch, cfg, predicted, sigs, kind.split("-", 1)[1], name, rpc)
     elif kind == "rejection":  # run A21 (T1): its nonce is bound by manifest_nonce; nothing else to derive
         check_rejection(batch, cfg)
         if name not in _MANIFEST["dropped"]:
@@ -1113,18 +1153,38 @@ def config_identity(cfg, path):
     return file_sha256(path)
 
 
-def check_batch_config(batch, sha):
-    """Run A21 (T2): a price-pools batch names the sha256 of the config it was built from (`meta.portal9ConfigSha256`,
-    price_pools.py bundle), and the signer's --config must be that file."""
-    kind, _ = batch_kind(batch)
-    if kind not in ("pricepools", "pricepools-admit"):
+def check_addon_gates(batch, cfg, nonce, predicted, rpc=None):
+    """Run D3 (T3): a batch that reaches the add-on names its predicted file (AF-93's rule) and runs after 12.11b."""
+    import addon_batch  # noqa: E402  (it imports this module)
+    kind, name = batch_kind(batch)
+    if not addon_batch.uses_addon(kind, name, cfg):
         return
+    why = addon_batch.addon_predicted_binding_problem(batch, cfg)
+    if why:
+        raise Refused(f"{batch['meta']['name']}: {why}")
+    why = addon_batch.after_12_11b_problem(_MANIFEST["man"] if _MANIFEST["path"] else None, nonce, rpc, predicted,
+                                           cfg["addresses"]["safe"])
+    if why:
+        raise Refused(f"{batch['meta']['name']}: {why}")
+
+
+def check_batch_config(batch, sha, cfg=None):
+    """Run A21 (T2): a price-pools batch names the sha256 of the config it was built from (`meta.portal9ConfigSha256`,
+    price_pools.py bundle), and the signer's --config must be that file. Run D3: so does every batch reaching the add-on."""
+    kind, name = batch_kind(batch)
+    if kind not in ("pricepools", "pricepools-admit"):
+        if kind.startswith(("addon-", "venue-")):
+            import addon_batch  # noqa: E402  (it imports this module)
+            if not addon_batch.uses_addon(kind, name, cfg):
+                return
+        else:
+            return
     want = (batch.get("meta") or {}).get("portal9ConfigSha256")
     if want is None:
-        raise Refused("the price-pools batch names no config (meta.portal9ConfigSha256): rebuild it with "
-                      "price_pools.py bundle (run A21, T2)")
+        raise Refused(f"the {'price-pools' if kind.startswith('pricepools') else kind} batch names no config "
+                      "(meta.portal9ConfigSha256): rebuild it with its tool (run A21, T2)")
     if str(want).lower() != sha:
-        raise Refused(f"the price-pools batch was built from another config (its sha256 {want}, --config's {sha}): every "
+        raise Refused(f"the {'price-pools' if kind.startswith('pricepools') else kind} batch was built from another config (its sha256 {want}, --config's {sha}): every "
                       "argument is re-derived from the config the batch was built from (run A21, T2)")
 
 
@@ -1145,12 +1205,13 @@ def anchors(a):
         if note:
             print(f"{os.path.basename(path)}: {note}")
         check_targets(b, cfg, predicted, rpc)
-        _, tx = check_batch(b, cfg, idx, labels, ms)
+        _, tx = check_batch(b, cfg, index_for(b, idx), labels, ms)
         n = a.nonce + i
         require_manifest_nonce(path, b, n)  # run A21 (T1): superseded refused; a planned batch at its own nonce only
-        check_batch_config(b, cfg_sha)  # run A21 (T2)
+        check_batch_config(b, cfg_sha, cfg)  # run A21 (T2)
+        check_addon_gates(b, cfg, n, predicted, rpc)  # run D3 (T3)
         live = {}
-        check_arguments(b, cfg, predicted, idx, rpc, live)  # RA-T-2: every argument derived or bounded
+        check_arguments(b, cfg, predicted, index_for(b, idx), rpc, live)  # RA-T-2: every argument derived or bounded
         row = {"bundle": os.path.basename(path), "bundleSha256": file_sha256(path), "nonce": n,
                "to": tx["to"], "operation": tx["operation"],
                "dataKeccak": "0x" + keccak256(bytes.fromhex(tx["data"][2:])).hex(),
@@ -1188,17 +1249,22 @@ def verify(a):
     n = check_chain(rpc, cfg, a.nonce, owners, threshold)  # the chain first: every later read is from it
     batch = load(a.bundle[0])
     require_manifest_nonce(a.bundle[0], batch, a.nonce)  # run A21 (T1): superseded refused; planned at its nonce only
-    check_batch_config(batch, cfg_sha)  # run A21 (T2)
+    check_batch_config(batch, cfg_sha, cfg)  # run A21 (T2)
     note = check_predicted_binding(batch, a.predicted, is_rehearsal(cfg))  # AF-93
     if note:
         print(f"{os.path.basename(a.bundle[0])}: {note}")
     predicted = load(a.predicted) if os.path.exists(a.predicted) else {}
-    idx, labels = abi_index(), names(cfg, predicted)
+    idx, labels = index_for(batch, abi_index()), names(cfg, predicted)
+    check_addon_gates(batch, cfg, a.nonce, predicted, rpc)  # run D3 (T3)
     check_multisend(a.multisend, rpc)
     check_targets(batch, cfg, predicted, rpc)
     lines, tx = check_batch(batch, cfg, idx, labels, a.multisend)
     live = {}
     kind = check_arguments(batch, cfg, predicted, idx, rpc, live)  # RA-T-2
+    if kind.startswith("addon-") and n == a.nonce:  # run D3 (T3): the next transaction: the contract's own rules, today
+        import addon_batch  # noqa: E402  (it imports this module)
+        addon_batch.simulate(rpc, cfg, batch)
+        print("simulated from the Safe at latest: the batch does not revert (nothing sent)")
     if live:  # AF-16: the same live values the anchor sheet printed
         print("live values (AF-16; compare with the anchor sheet out of band): "
               + ", ".join(f"{k} {v}" for k, v in live.items()))
