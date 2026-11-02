@@ -8,12 +8,19 @@ import {ArgusV6V4RecordedTwapReader} from "../src/ArgusV6V4RecordedTwapReader.so
 import {ArgusV6SafePriceFeed} from "../src/ArgusV6SafePriceFeed.sol";
 import {ArgusV6SafePriceReader} from "../src/ArgusV6SafePriceReader.sol";
 
+/// @dev The Portal's public immutable, not in `IArgusV6Portal`, whose interfaces stay frozen.
+interface IPortalRegistryView {
+    function quoteRegistry() external view returns (address);
+}
+
 /// @notice The add-on's four contracts, their salts, predicted addresses and the checks every path shares. CREATE2 through
 ///         the same deployer as the line, salts keccak256("argus.portal9.addon.v1:<Name>").
 abstract contract AddonDeployBase is Script {
     address internal constant CREATE2_DEPLOYER = 0x4e59b44847b379578588920cA78FbF26c0B4956C;
     string internal constant SALT_PREFIX = "argus.portal9.addon.v1:";
     uint256 internal constant LINE_ADDRESSES = 18;
+    uint256 internal constant GAS_HEADROOM_PCT = 130; // the line's Portal9DeployBase.sol (DEPLOY-10)
+    uint256 internal constant GAS_HEADROOM_FLAT = 25_000;
 
     struct AddonConfig {
         uint256 chainId;
@@ -38,6 +45,14 @@ abstract contract AddonDeployBase is Script {
 
     function _linePath() internal view returns (string memory) {
         return vm.envOr("ADDON_LINE_PREDICTED", string("../docs/portal9/deploy/portal9-predicted-addresses.anvil.json"));
+    }
+
+    function _predictedPath() internal view returns (string memory) {
+        return vm.envOr("ADDON_PREDICTED", string("../docs/portal9/addon/addon-predicted-addresses.anvil.json"));
+    }
+
+    function _lineConfigPath() internal view returns (string memory) {
+        return vm.envOr("ADDON_LINE_CONFIG", string("../docs/portal9/deploy/portal9-deploy-config.anvil.json"));
     }
 
     function _loadConfig() internal view returns (AddonConfig memory c) {
@@ -111,6 +126,87 @@ abstract contract AddonDeployBase is Script {
         }
     }
 
+    /// @dev Run D3 (T1): the runtime code this build gives `initCode`, with its immutables filled, from a CREATE in this
+    ///      run's own memory: nothing is broadcast (no constructor makes an external call).
+    function _runtimeCodeHash(bytes memory initCode) internal returns (bytes32) {
+        address a;
+        assembly ("memory-safe") {
+            a := create(0, add(initCode, 0x20), mload(initCode))
+        }
+        require(a != address(0), "addon: an init code does not deploy");
+        return keccak256(a.code);
+    }
+
+    /// @dev Run D3 (T1): the predicted file on disk is this build's, field for field. A broadcast asserts it first.
+    function _requirePredictedFile(Item[] memory its) internal {
+        string memory j = vm.readFile(_predictedPath());
+        for (uint256 i; i < its.length; ++i) {
+            _requirePredictedRow(j, its[i]);
+        }
+    }
+
+    function _requirePredictedRow(string memory j, Item memory it) internal {
+        string memory p = string.concat(".contracts.", it.name);
+        require(
+            vm.parseJsonAddress(j, string.concat(p, ".address")) == it.predicted
+                && vm.parseJsonBytes32(j, string.concat(p, ".salt")) == it.salt
+                && vm.parseJsonBytes32(j, string.concat(p, ".initCodeHash")) == keccak256(it.initCode)
+                && vm.parseJsonBytes32(j, string.concat(p, ".runtimeCodeHash")) == _runtimeCodeHash(it.initCode),
+            string.concat("addon: the predicted file is not this build's, at ", it.name)
+        );
+    }
+
+    /// @dev Run D3 (T1): the add-on deploys after the line: the Safe and the Portal have code and the Portal names the
+    ///      line's registry. Before stage B there is no Portal, so this refuses.
+    function _requireLineDeployed(AddonConfig memory c) internal view {
+        string memory j = vm.readFile(_linePath());
+        require(c.portal.code.length != 0, "addon: stage B has not run: the line's Portal has no code");
+        require(c.safe.code.length != 0, "addon: the Safe has no code");
+        require(
+            IPortalRegistryView(c.portal).quoteRegistry() == vm.parseJsonAddress(j, ".line.QuoteRegistry"),
+            "addon: the Portal does not name the line's QuoteRegistry"
+        );
+    }
+
+    /// @dev Run D3 (T1), DEPLOY-15 as stage A: the line's config is the approved one. A rehearsal config (`_standIns`) is
+    ///      exempt only on a loopback anvil (R2-T-8's rule, as far as this project can read it).
+    function _requireApprovedLineConfig() internal {
+        string memory j = vm.readFile(_lineConfigPath());
+        if (vm.keyExistsJson(j, "._standIns")) {
+            string memory url = vm.envOr("REHEARSAL_RPC", string(""));
+            require(_isLoopback(url), "addon: a rehearsal config broadcasts only with REHEARSAL_RPC on a loopback node");
+            bytes memory v = abi.decode(vm.rpc(url, "web3_clientVersion", "[]"), (bytes));
+            // forge-lint: disable-next-line(unsafe-typecast) -- the first six bytes are the comparison
+            require(v.length > 6 && bytes6(v) == bytes6("anvil/"), "addon: a rehearsal config broadcasts only on anvil");
+            return;
+        }
+        _requireApprovedHash(j, vm.readFile("../docs/portal9/deploy/portal9-deploy-config.approval.json"));
+    }
+
+    function _requireLineDeployer(address sender) internal view {
+        require(
+            sender == vm.parseJsonAddress(vm.readFile(_lineConfigPath()), ".addresses.deployer"),
+            "addon: the sender is not the line's deployer"
+        );
+    }
+
+    function _requireApprovedHash(string memory config, string memory approval) internal pure {
+        require(
+            vm.parseJsonBytes32(approval, ".sha256") == sha256(bytes(config)),
+            "addon: the line's config is not the approved one"
+        );
+    }
+
+    function _isLoopback(string memory url) internal pure returns (bool) {
+        bytes memory u = bytes(url);
+        bytes memory loop = bytes("http://127.0.0.1:");
+        if (u.length <= loop.length) return false;
+        for (uint256 i; i < loop.length; ++i) {
+            if (u[i] != loop[i]) return false;
+        }
+        return true;
+    }
+
     /// @dev Deploys any of the four not yet deployed, and checks each address. Idempotent.
     function _deployAll(Item[] memory its) internal {
         for (uint256 i; i < its.length; ++i) {
@@ -122,6 +218,33 @@ abstract contract AddonDeployBase is Script {
                 its[i].predicted.code.length != 0, string.concat("addon: no code at the prediction of ", its[i].name)
             );
         }
+    }
+
+    /// @dev Run D3 (T1): the broadcast's sends, each with its explicit gas limit (DEPLOY-10: dry-run as the sender, x130%
+    ///      + 25,000, as the line's `_gasLimitFor`). Skips what is deployed, so a stopped run can be resumed.
+    function _deployAllBroadcast(address sender, Item[] memory its) internal {
+        for (uint256 i; i < its.length; ++i) {
+            if (its[i].predicted.code.length != 0) continue;
+            bytes memory data = bytes.concat(its[i].salt, its[i].initCode);
+            uint256 snap = vm.snapshotState();
+            vm.prank(sender);
+            uint256 g = gasleft();
+            (bool dry,) = CREATE2_DEPLOYER.call(data);
+            uint256 used = g - gasleft();
+            vm.revertToState(snap);
+            require(dry, string.concat("addon: CREATE2 reverts in its gas dry run for ", its[i].name));
+            vm.broadcast(sender);
+            (bool ok,) = CREATE2_DEPLOYER.call{gas: _gasLimit(used, data)}(data);
+            require(ok && its[i].predicted.code.length != 0, string.concat("addon: CREATE2 failed for ", its[i].name));
+        }
+    }
+
+    function _gasLimit(uint256 used, bytes memory data) internal pure returns (uint256) {
+        uint256 intrinsic = 21_000;
+        for (uint256 i; i < data.length; ++i) {
+            intrinsic += data[i] == 0 ? 10 : 40;
+        }
+        return (used + intrinsic) * GAS_HEADROOM_PCT / 100 + GAS_HEADROOM_FLAT;
     }
 
     /// @dev The deployed values read back.

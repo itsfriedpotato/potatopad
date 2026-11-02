@@ -139,7 +139,8 @@ FOUNDRY_OPTIMIZER_RUNS, FOUNDRY_EVM_VERSION, FOUNDRY_BYTECODE_HASH, FOUNDRY_OUT 
 remappings are the frozen 8, and every artifact it reads was compiled with those settings (its metadata).
 AUDIT BINDING (PH-2): with the production config (no variant), every subcommand refuses unless AUDIT is exported and the
 checkout equals it in AUDITED_PATHS (contracts-portal9 foundry.toml / src / script / lib, this tool, tools/portal9-broadcast
-(audit round 2 R2-T-6), tools/deploy-config, tools/portal9-eventscan (re-audit RA-T-9);
+(audit round 2 R2-T-6), tools/deploy-config, tools/portal9-eventscan (re-audit RA-T-9), contracts-portal9-addon and
+tools/portal9-addon-deploy (run D3);
 no untracked files there; every lib/ submodule at its recorded commit). A variant config (the rehearsal) only warns.
 Regression for both: tools/deploy-config/test_portal9_deploy.py.
 KNOWN ARC VALUES (2026-10-06 (i), pre-handoff Lows 11-13): every subcommand also refuses a config whose PoolManager,
@@ -264,6 +265,15 @@ FROZEN_REMAPPINGS = sorted([
     "permit2/=lib/permit2/", "solmate/=lib/v4-core/lib/solmate/", "forge-std/=lib/forge-std/src/",
 ])
 SOLC_LONG = "0.8.26+commit.8a97fa7a"
+# Run D3 (T1): the add-on's project builds with the line's frozen settings, from the line's lib/ (its foundry.toml).
+ADDON_PROJ = os.path.join(REPO, "contracts-portal9-addon")
+FROZEN_ADDON_BUILD = dict(FROZEN_BUILD, libs=["../contracts-portal9/lib"])
+FROZEN_ADDON_REMAPPINGS = sorted([
+    "@openzeppelin/contracts/=../contracts-portal9/lib/openzeppelin-contracts/contracts/",
+    "@uniswap/v4-core/=../contracts-portal9/lib/v4-core/", "v4-core/=../contracts-portal9/lib/v4-core/src/",
+    "solmate/=../contracts-portal9/lib/v4-core/lib/solmate/", "forge-std/=../contracts-portal9/lib/forge-std/src/",
+    "argus-v6/=../contracts-portal9/src/",
+])
 
 
 def build_settings_problems(cfg, declared):
@@ -273,6 +283,29 @@ def build_settings_problems(cfg, declared):
     if declared != FROZEN_REMAPPINGS:
         bad.append(f"foundry.toml declares {declared}, not the frozen {len(FROZEN_REMAPPINGS)} remappings")
     return bad
+
+
+def addon_build_settings_problems(cfg):
+    """Run D3 (T1): every way the add-on project's resolved forge config differs from its frozen build."""
+    bad = [f"{k} = {json.dumps(cfg.get(k, '<absent>'))}, frozen {json.dumps(v)}" for k, v in FROZEN_ADDON_BUILD.items()
+           if cfg.get(k, "<absent>") != v]
+    if cfg.get("auto_detect_remappings") is not False:
+        bad.append(f"auto_detect_remappings = {json.dumps(cfg.get('auto_detect_remappings'))}, frozen false")
+    if sorted(cfg.get("remappings", [])) != FROZEN_ADDON_REMAPPINGS:
+        bad.append(f"remappings {sorted(cfg.get('remappings', []))}, not the frozen {len(FROZEN_ADDON_REMAPPINGS)}")
+    return bad
+
+
+def require_addon_build_settings():
+    """Run D3 (T1): PH-1 for the add-on's project, whose addresses depend on its build as the line's do on its own."""
+    p = subprocess.run(["forge", "config", "--json"], cwd=ADDON_PROJ, env=dict(os.environ), capture_output=True, text=True)
+    if p.returncode != 0:
+        sys.stderr.write(p.stderr[-4000:])
+        sys.exit("portal9-deploy: `forge config --json` failed in contracts-portal9-addon; refusing")
+    bad = addon_build_settings_problems(json.loads(p.stdout))
+    if bad:
+        sys.exit("portal9-deploy: REFUSING: forge resolves other compiler settings than the add-on's frozen build:\n  "
+                 + "\n  ".join(bad))
 
 
 def require_frozen_metadata(meta, what):
@@ -320,9 +353,13 @@ def require_build_settings():
 # it names no file and exits 0 whatever foundry.toml holds (measured). The tool now checks it itself.
 # Audit round 2 R2-T-6 (M, 2026-10-13, decision 1): tools/portal9-broadcast too, the only tool that sends or signs.
 # Re-audit RA-T-9: tools/portal9-eventscan too: its CLEAN gates the final unpause (runbook §5.3 step 12.11).
+# Run D3 (T1): the v4 quote add-on, so $AUDIT binds it too. Its lib is the line's (foundry.toml `libs`), already above;
+# its own lib and remappings.txt do not exist, and are named so that adding either one is seen.
 AUDITED_PATHS = ["contracts-portal9/foundry.toml", "contracts-portal9/src", "contracts-portal9/script",
                  "contracts-portal9/lib", "contracts-portal9/remappings.txt", "tools/portal9-deploy",
-                 "tools/portal9-broadcast", "tools/deploy-config", "tools/portal9-eventscan"]
+                 "tools/portal9-broadcast", "tools/deploy-config", "tools/portal9-eventscan",
+                 "contracts-portal9-addon/foundry.toml", "contracts-portal9-addon/src", "contracts-portal9-addon/script",
+                 "contracts-portal9-addon/lib", "contracts-portal9-addon/remappings.txt", "tools/portal9-addon-deploy"]
 
 
 def git(*args, repo=None):

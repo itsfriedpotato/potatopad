@@ -138,6 +138,78 @@ def pool_venue_problem(kind, factory):
     if v["kind"] != kind:
         return f"factory {factory} is the known {v['kind']} venue {v['key']}, not a {kind!r} venue"
     return None
+
+
+# ---------------------------------------------------------------- the v4 quote add-on (run D3, T1)
+ADDON_DOCS = os.path.join(REPO, "docs", "portal9", "addon")
+ADDON_OUT = os.path.join(REPO, "contracts-portal9-addon", "out")
+# A config's add-on addresses depend on its Safe, so each kind of config has its own predicted file: the rehearsal's is
+# committed, the production one is written once the Safe exists (tools/portal9-addon-deploy predict --production).
+ADDON_PREDICTED_FILES = {"anvil": os.path.join(ADDON_DOCS, "addon-predicted-addresses.anvil.json"),
+                         "production": os.path.join(ADDON_DOCS, "addon-predicted-addresses.json")}
+ADDON_CONTRACT_NAMES = ("ArgusV6V4PriceRecorder", "ArgusV6V4RecordedTwapReader", "ArgusV6SafePriceFeed",
+                        "ArgusV6SafePriceReader")
+ADDON_SALT_PREFIX = "argus.portal9.addon.v1:"
+
+
+def addon_variant(cfg):
+    return "anvil" if isinstance(cfg, dict) and "_standIns" in cfg else "production"
+
+
+def addon_predicted_path(cfg):
+    return ADDON_PREDICTED_FILES[addon_variant(cfg)]
+
+
+def load_addon_predicted(cfg, path=None):
+    """The add-on's predicted file for this kind of config, or None when it does not exist yet."""
+    p = path or addon_predicted_path(cfg)
+    if not os.path.exists(p):
+        return None
+    with open(p) as f:
+        return json.load(f)
+
+
+def addon_predicted_problems(cfg, path=None, out=ADDON_OUT):
+    """Every way the add-on's predicted file differs from this build, recomputed here: each salt from its name, each
+    init code hash from the artifact and the file's constructor arguments, each address by CREATE2. The file must name
+    the config's Safe and chain. (forge's `_requirePredictedFile` compares the same, and the runtime hashes, in its own
+    run; the test of the committed file is `test_committedPredictedFile_matchesThisBuild`.)"""
+    doc = load_addon_predicted(cfg, path)
+    if doc is None:
+        return [f"{os.path.basename(path or addon_predicted_path(cfg))} does not exist"]
+    bad = []
+    if not _same(doc.get("safe"), ((cfg.get("addresses") or {}).get("safe") or "")):
+        bad.append(f"it names Safe {doc.get('safe')}, the config's is {(cfg.get('addresses') or {}).get('safe')}")
+    if doc.get("chainId") != cfg.get("chainId"):
+        bad.append(f"it names chain {doc.get('chainId')}, the config's is {cfg.get('chainId')}")
+    deployer = bytes.fromhex(CREATE2_DEPLOYER[2:])
+    contracts = doc.get("contracts") or {}
+    for name in ADDON_CONTRACT_NAMES:
+        row = contracts.get(name)
+        if not isinstance(row, dict):
+            bad.append(f"it has no {name}")
+            continue
+        art = os.path.join(out, f"{name}.sol", f"{name}.json")
+        if not os.path.exists(art):
+            bad.append(f"no build of {name} (cd contracts-portal9-addon && forge build)")
+            continue
+        with open(art) as f:
+            code = bytes.fromhex(json.load(f)["bytecode"]["object"].removeprefix("0x"))
+        init = code + bytes.fromhex(str(row.get("constructorArgs", "0x")).removeprefix("0x"))
+        ih = keccak256(init)
+        salt = keccak256((ADDON_SALT_PREFIX + name).encode())
+        want = "0x" + keccak256(b"\xff" + deployer + salt + ih)[12:].hex()
+        if not _same(row.get("salt"), "0x" + salt.hex()):
+            bad.append(f"{name}'s salt is not keccak256 of its name")
+        if not _same(row.get("initCodeHash"), "0x" + ih.hex()):
+            bad.append(f"{name}'s init code hash is not this build's")
+        if not _same(row.get("address"), want):
+            bad.append(f"{name}'s address {row.get('address')} is not the CREATE2 of this build ({want})")
+        if not re.fullmatch(r"0x[0-9a-f]{64}", str(row.get("runtimeCodeHash"))):
+            bad.append(f"{name} has no runtimeCodeHash")
+    return bad
+
+
 DEX_FACTORY = {"V3_FEE": measure.UNI_V3_FACTORY, "CL_TICKSPACING": measure.AERO_LITE_FACTORY, "V2": measure.UNI_V2_FACTORY}
 DEX_KIND_ID = {"V2": 0, "V3_FEE": 1, "CL_TICKSPACING": 2}  # ArgusV6Types VenueKind, as measure.py writes kindId
 ZERO = "0x" + "0" * 40

@@ -28,6 +28,7 @@ contract PredictAddon is AddonDeployBase {
             vm.serializeAddress(k, "address", its[i].predicted);
             vm.serializeBytes32(k, "salt", its[i].salt);
             vm.serializeBytes32(k, "initCodeHash", keccak256(its[i].initCode));
+            vm.serializeBytes32(k, "runtimeCodeHash", _runtimeCodeHash(its[i].initCode)); // run D3 (T2): the venue pins
             string memory one = vm.serializeBytes(k, "constructorArgs", its[i].args);
             contracts = vm.serializeString("contracts", k, one);
             console2.log(its[i].predicted, its[i].name);
@@ -39,10 +40,36 @@ contract PredictAddon is AddonDeployBase {
     }
 }
 
+/// @title BroadcastAddon - run D3 (T1): the add-on's broadcast path, after the line. Reached through
+///        `tools/portal9-broadcast addon-deploy` (or `tools/portal9-rehearsal addondeploy` on a loopback fork), which hold
+///        the signing rules; these checks are the ones a direct `forge script` still meets.
+/// @notice Refuses: another chain; a config that is not the line's; a predicted file that is not this build's; a line
+///         config that is not the approved one; a sender that is not the line's deployer; any run before stage B. Then
+///         sends one CREATE2 per contract not yet deployed, with its explicit gas limit, and reads every value back.
+contract BroadcastAddon is AddonDeployBase {
+    function run() external {
+        AddonConfig memory c = _loadConfig();
+        require(block.chainid == c.chainId, "addon: wrong chain");
+        Item[] memory its = _items(c);
+        _checkAgainstLine(c, its);
+        _requirePredictedFile(its);
+        _requireApprovedLineConfig();
+        _requireLineDeployer(msg.sender);
+        _requireLineDeployed(c);
+        require(CREATE2_DEPLOYER.code.length != 0, "addon: no CREATE2 deployer on this chain");
+        _deployAllBroadcast(msg.sender, its);
+        _checkDeployed(c, its);
+        for (uint256 i; i < its.length; ++i) {
+            console2.log(its[i].predicted, its[i].name, its[i].predicted.code.length);
+        }
+        console2.log("addon deploy: 4 contracts at their predictions, values read back");
+    }
+}
+
 /// @title DeployAddon - run D2's SIMULATE path: deploys the four through the CREATE2 deployer inside `forge script`'s own
 ///        simulation, then reads every value back.
 /// @notice There is NO broadcast in this run: the script holds no `vm.broadcast`, so `forge script --broadcast` has nothing
-///         to send, and it refuses that context outright. A later run adds the broadcast deliberately. The Safe's
+///         to send, and it refuses that context outright. `BroadcastAddon` (run D3) is the broadcast. The Safe's
 ///         registration (`setPriceReader`, `setPriceVenue`, `setKeeper`, `addFeed`, ...) is not here: it is a Safe batch
 ///         (ADDON_CONTRACTS.md), after 12.11b and never on deploy day.
 contract DeployAddon is AddonDeployBase {

@@ -32,6 +32,50 @@ contract DeployHarness is AddonDeployBase {
     function checkDeployed(AddonConfig memory c, Item[] memory its) external view {
         _checkDeployed(c, its);
     }
+
+    function requireLineDeployed(AddonConfig memory c) external view {
+        _requireLineDeployed(c);
+    }
+
+    function requirePredictedFile(Item[] memory its) external {
+        _requirePredictedFile(its);
+    }
+
+    function predictedRow(string memory j, Item memory it) external {
+        _requirePredictedRow(j, it);
+    }
+
+    function runtimeCodeHash(bytes memory initCode) external returns (bytes32) {
+        return _runtimeCodeHash(initCode);
+    }
+
+    function deployAllBroadcast(address sender, Item[] memory its) external {
+        _deployAllBroadcast(sender, its);
+    }
+
+    function approvedHash(string memory config, string memory approval) external pure {
+        _requireApprovedHash(config, approval);
+    }
+
+    function isLoopback(string memory url) external pure returns (bool) {
+        return _isLoopback(url);
+    }
+
+    function lineDeployer(address sender) external view {
+        _requireLineDeployer(sender);
+    }
+
+    function gasLimit(uint256 used, bytes memory data) external pure returns (uint256) {
+        return _gasLimit(used, data);
+    }
+}
+
+contract PortalStub {
+    address public immutable quoteRegistry;
+
+    constructor(address r) {
+        quoteRegistry = r;
+    }
 }
 
 /// @notice The deploy script's maths and gates: salts, predictions, collisions, the committed JSON, the simulate path.
@@ -126,6 +170,121 @@ contract DeployAddonTest is Test {
             assertEq(vm.parseJsonBytes32(j, string.concat(p, ".salt")), its[i].salt);
             assertEq(vm.parseJsonBytes32(j, string.concat(p, ".initCodeHash")), keccak256(its[i].initCode));
         }
+    }
+
+    /// @dev Run D3 (T2): the venue pins are the file's, and they are what the deployed code hashes to.
+    function test_committedPredictedFile_runtimeHashesAreTheDeployedCode() public {
+        string memory j = vm.readFile("../docs/portal9/addon/addon-predicted-addresses.anvil.json");
+        AddonDeployBase.Item[] memory its = h.items(h.config());
+        h.requirePredictedFile(its);
+        h.deployAll(its);
+        for (uint256 i; i < its.length; ++i) {
+            bytes32 want = vm.parseJsonBytes32(j, string.concat(".contracts.", its[i].name, ".runtimeCodeHash"));
+            assertEq(keccak256(its[i].predicted.code), want, its[i].name);
+        }
+    }
+
+    function _row(string memory name, address a, bytes32 salt, bytes32 init, bytes32 runtime)
+        internal
+        pure
+        returns (string memory)
+    {
+        return string.concat(
+            '{"contracts":{"',
+            name,
+            '":{"address":"',
+            vm.toString(a),
+            '","salt":"',
+            vm.toString(salt),
+            '","initCodeHash":"',
+            vm.toString(init),
+            '","runtimeCodeHash":"',
+            vm.toString(runtime),
+            '"}}}'
+        );
+    }
+
+    /// @dev Run D3 (T1): each of the row's four fields is compared.
+    function test_requirePredictedRow_bindsEveryField() public {
+        AddonDeployBase.Item memory it = h.items(h.config())[2];
+        bytes32 init = keccak256(it.initCode);
+        bytes32 runtime = h.runtimeCodeHash(it.initCode);
+        h.predictedRow(_row(it.name, it.predicted, it.salt, init, runtime), it);
+        string[4] memory bad = [
+            _row(it.name, address(0xBAD), it.salt, init, runtime),
+            _row(it.name, it.predicted, bytes32(uint256(1)), init, runtime),
+            _row(it.name, it.predicted, it.salt, bytes32(uint256(1)), runtime),
+            _row(it.name, it.predicted, it.salt, init, bytes32(uint256(1)))
+        ];
+        for (uint256 i; i < 4; ++i) {
+            vm.expectRevert(bytes(string.concat("addon: the predicted file is not this build's, at ", it.name)));
+            h.predictedRow(bad[i], it);
+        }
+    }
+
+    function test_requirePredictedFile_refusesAnotherBuild() public {
+        AddonDeployBase.AddonConfig memory c = h.config();
+        c.maxExpirySpan += 1; // the feed's init code moves, so its address and hash leave the file's
+        AddonDeployBase.Item[] memory its = h.items(c);
+        vm.expectRevert(bytes("addon: the predicted file is not this build's, at ArgusV6SafePriceFeed"));
+        h.requirePredictedFile(its);
+    }
+
+    /// @dev Run D3 (T1): before stage B there is no Portal, so the deploy refuses.
+    function test_requireLineDeployed_refusesBeforeStageB() public {
+        AddonDeployBase.AddonConfig memory c = h.config();
+        vm.expectRevert(bytes("addon: stage B has not run: the line's Portal has no code"));
+        h.requireLineDeployed(c);
+        vm.etch(c.portal, address(new PortalStub(address(0xBEEF))).code);
+        vm.expectRevert(bytes("addon: the Safe has no code"));
+        h.requireLineDeployed(c);
+        vm.etch(c.safe, hex"00");
+        vm.expectRevert(bytes("addon: the Portal does not name the line's QuoteRegistry"));
+        h.requireLineDeployed(c);
+        (address[] memory line,,) = h.line();
+        line; // the registry comes from the line's predicted file
+        string memory j = vm.readFile("../docs/portal9/deploy/portal9-predicted-addresses.anvil.json");
+        vm.etch(c.portal, address(new PortalStub(vm.parseJsonAddress(j, ".line.QuoteRegistry"))).code);
+        h.requireLineDeployed(c);
+    }
+
+    function test_deployAllBroadcast_landsAtThePredictions_skipsWhatExists() public {
+        AddonDeployBase.AddonConfig memory c = h.config();
+        AddonDeployBase.Item[] memory its = h.items(c);
+        h.deployAll(its); // every address has code: nothing is sent, so no broadcast cheatcode is reached
+        h.deployAllBroadcast(address(0xD3), its);
+        h.checkDeployed(c, its);
+    }
+
+    /// @dev The explicit gas limit: the line's DEPLOY-10 formula.
+    function test_gasLimit_isTheLinesFormula() public view {
+        assertEq(h.gasLimit(100_000, hex"00ff"), (100_000 + 21_000 + 10 + 40) * 130 / 100 + 25_000);
+    }
+
+    /// @dev Run D3 (T1), DEPLOY-15: the line's config is the approved one, byte for byte; null is refused.
+    function test_approvedHash() public {
+        string memory config = '{"a": 1}\n';
+        string memory good = string.concat('{"sha256": "', vm.toString(sha256(bytes(config))), '"}');
+        h.approvedHash(config, good);
+        vm.expectRevert(bytes("addon: the line's config is not the approved one"));
+        h.approvedHash('{"a": 2}\n', good);
+        vm.expectRevert();
+        h.approvedHash(config, '{"sha256": null}');
+    }
+
+    function test_isLoopback() public view {
+        assertTrue(h.isLoopback("http://127.0.0.1:8545"));
+        assertFalse(h.isLoopback("http://127.0.0.1:"));
+        assertFalse(h.isLoopback(""));
+        assertFalse(h.isLoopback("http://127.0.0.2:8545"));
+        assertFalse(h.isLoopback("https://rpc.mainnet.arc.io"));
+    }
+
+    function test_lineDeployer() public {
+        string memory j = vm.readFile("../docs/portal9/deploy/portal9-deploy-config.anvil.json");
+        h.lineDeployer(vm.parseJsonAddress(j, ".addresses.deployer"));
+        vm.expectRevert(bytes("addon: the sender is not the line's deployer"));
+        h.lineDeployer(address(0xBAD));
     }
 
     function test_simulatePath_run() public {

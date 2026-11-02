@@ -41,6 +41,10 @@ fs_permissions = [
     { access = "read", path = "./out" },
 ]
 
+# Run D3 (T1): as the line: `--rpc-url arc` on a forge command line, the URL only in the environment (AF-13).
+[rpc_endpoints]
+arc = "${ARC_RPC_URL}"
+
 [profile.default.fuzz]
 runs = 512
 

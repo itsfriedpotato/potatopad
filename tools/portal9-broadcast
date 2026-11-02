@@ -37,8 +37,15 @@ stage B, `tools/portal9-deploy prewire` (the predicted file equals the predictio
 this build's ArgusV6VestingVault(Safe)); before every canary step, the predictions recomputed. R2-T-5: forge's output is
 passed through with every URL redacted.
 
+Run D3 (T1): `addon-deploy` deploys the v4 quote add-on's four contracts, after the line and never before stage B, under
+stage A's rules: DEPLOY-13's signing, DEPLOY-15's approved config, DEPLOY-12's production config, `--sender` the deployer,
+the frozen builds, the $AUDIT binding, Arc's known values, an official RPC, the line's and the add-on's predicted files
+recomputed, the Portal read on chain. The same script always runs first without --broadcast (`--simulate first`): a failed
+simulation sends nothing, and --simulate stops there. Enabling the add-on is the Safe's, after 12.11b (verify_batch.py).
+
 Usage (from anywhere; runbook §3 / §6):
     tools/portal9-broadcast approve-hash                         # prints "0x" + the config's sha256 (the approval)
+    tools/portal9-broadcast addon-deploy --rpc-url arc --sender <deployer> (--ledger | --trezor | --account NAME) [--simulate]
     tools/portal9-broadcast {stage-a,stage-b,canary-trade,canary-claim} --rpc-url arc --sender ADDR
         (--ledger | --trezor | --account NAME) [--safe-nonce N] [--simulate]
     tools/portal9-broadcast canary-trade-usdc --rpc-url arc --sender <canaryTrader> (--ledger | --trezor | --account NAME)
@@ -171,11 +178,79 @@ def build_command(a, cfg, env):
     return cmd, run_env
 
 
+ADDON_STEP = "addon-deploy"
+ADDON_SCRIPT = "script/DeployAddon.s.sol:BroadcastAddon"
+
+
+def addon_env(env):
+    """The forge environment of the add-on deploy: its three input files are the production ones, set here."""
+    d = os.path.join(pd.REPO, "docs", "portal9", "addon")
+    return dict(env, ADDON_CONFIG=os.path.join(d, "addon-config.json"),
+                ADDON_PREDICTED=pd.arc_constants.ADDON_PREDICTED_FILES["production"],
+                ADDON_LINE_PREDICTED=os.path.abspath(pd.PREDICTED), ADDON_LINE_CONFIG=os.path.abspath(pd.CONFIG))
+
+
+def addon_commands(a, cfg, env):
+    """(the simulation, the broadcast or None, the environment), after every refusal that needs no chain."""
+    flags = signer_checks(a, cfg, env, "deployer")
+    base = ["forge", "script", ADDON_SCRIPT, "--rpc-url", pd.rpc_mod.forge_rpc(a.rpc_url), "--sender", a.sender]
+    return base, (None if a.simulate else base + ["--broadcast", "--slow"] + flags), addon_env(env)
+
+
+def require_addon_predicted(cfg):
+    """The add-on's predicted file exists and equals this build, recomputed here (CREATE2 from the artifacts)."""
+    bad = pd.arc_constants.addon_predicted_problems(cfg)
+    if bad:
+        raise Refused("the add-on's predicted file is not this build's (tools/portal9-addon-deploy predict --production): "
+                      + "; ".join(bad))
+
+
+def require_stage_b(url, predicted, call=None):
+    """Refused before stage B: the line's Portal answers `quoteRegistry()` with the line's registry only once deployed."""
+    call = call or pd.rpc_eth_call
+    portal, registry = predicted["portal"]["address"], predicted["line"]["QuoteRegistry"]
+    r = call(url, portal, pd.rpc_mod.selector("quoteRegistry()"))
+    if len(r) != 32 or "0x" + r[12:].hex() != registry.lower():
+        raise Refused(f"stage B has not run: the Portal {portal} does not answer quoteRegistry() = {registry}; the add-on "
+                      "deploys after the line")
+
+
+def addon_main(a, cfg, env):
+    """Every refusal, then the simulation, then (unless --simulate) the broadcast."""
+    sim, cast, run_env = addon_commands(a, cfg, env)
+    require_approved()  # DEPLOY-15
+    pd.require_build_settings()
+    pd.require_addon_build_settings()
+    pd.require_audit_binding(cfg)
+    pd.require_known_arc(cfg)
+    pd.require_arc_rpc(a.rpc_url, cfg)
+    pd.require_safe_creation(a.rpc_url)
+    pd.require_predictions_current()
+    require_addon_predicted(cfg)
+    with open(pd.PREDICTED) as f:
+        require_stage_b(a.rpc_url, json.load(f))
+    print("portal9-broadcast: " + pd.scrub(" ".join(sim)), file=sys.stderr)
+    rc = stream(sim, run_env, cwd=pd.ADDON_PROJ)
+    if rc != 0 or cast is None:
+        if rc != 0:
+            print("portal9-broadcast: the simulation failed: nothing was sent", file=sys.stderr)
+        return rc
+    print("portal9-broadcast: " + pd.scrub(" ".join(cast)), file=sys.stderr)
+    return stream(cast, run_env, cwd=pd.ADDON_PROJ)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
                                  allow_abbrev=False)
     sub = ap.add_subparsers(dest="step", required=True)
     sub.add_parser("approve-hash")
+    p = sub.add_parser(ADDON_STEP, allow_abbrev=False)  # run D3 (T1)
+    p.add_argument("--rpc-url", required=True, type=pd.rpc_mod.rpc_arg)  # AF-13: `arc`, never a URL
+    p.add_argument("--sender", required=True)
+    p.add_argument("--ledger", action="store_true")
+    p.add_argument("--trezor", action="store_true")
+    p.add_argument("--account")
+    p.add_argument("--simulate", action="store_true")
     for step in STEPS:
         p = sub.add_parser(step, allow_abbrev=False)
         p.add_argument("--rpc-url", required=True, type=pd.rpc_mod.rpc_arg)  # AF-13: `arc`, never a URL
@@ -205,6 +280,8 @@ def main(argv=None):
             cfg = json.load(f)
         if a.step == USDC_STEP:
             return usdc_main(a, cfg, dict(os.environ))
+        if a.step == ADDON_STEP:
+            return addon_main(a, cfg, dict(os.environ))
         cmd, env = build_command(a, cfg, dict(os.environ))
         require_approved()
         pd.require_build_settings()
@@ -224,13 +301,13 @@ def main(argv=None):
     return stream(cmd, env)
 
 
-def stream(cmd, env, out=None):
+def stream(cmd, env, out=None, cwd=None):
     """Audit round 2 R2-T-5: run forge with its output passed through line by line, every URL redacted (`pd.scrub`):
     forge's own errors name the RPC URL, and a keyed one must never reach the terminal or a log in full."""
     out = out or sys.stdout
     # Re-audit RA-T-10: decoded with replacement, so no byte forge prints can raise inside this loop and close the pipe
     # under a running broadcast.
-    with subprocess.Popen(cmd, cwd=pd.PROJ, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+    with subprocess.Popen(cmd, cwd=cwd or pd.PROJ, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                           encoding="utf-8", errors="replace", bufsize=1) as p:
         for line in p.stdout:
             out.write(pd.scrub(line))
