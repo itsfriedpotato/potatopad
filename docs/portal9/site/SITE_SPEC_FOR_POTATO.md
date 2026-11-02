@@ -1245,6 +1245,69 @@ the pay token to every other constituent (`src/ArgusV6Zap.sol:94-102`).
 route is forced; the `routable` filter hides the pay token first (`:182-185`), leaving the panel with no end token and no
 reason given; and there is no mint or redeem control (§7 X31).
 
+#### 2.6.7 Addresses, config, ABIs and the selector script
+
+**The file.** The add-on deploys after the line, from its own predicted file: `tools/portal9-addon-deploy predict
+--production` writes `addon-config.json` and `addon-predicted-addresses.json` once the Safe exists, and `tools/portal9-broadcast
+addon-deploy` deploys at them, refusing before stage B (`ADDON_CONTRACTS.md` §9.1). Each contract's row holds `address`,
+`constructorArgs`, `initCodeHash`, `runtimeCodeHash` and `salt`; `salt` = `keccak256("argus.portal9.addon.v1:<Name>")`, through
+the CREATE2 deployer `0x4e59b44847b379578588920cA78FbF26c0B4956C` (`ADDON_CONTRACTS.md` §6).
+
+**No production address exists yet.** These are the **rehearsal's**, from `addon-predicted-addresses.anvil.json` at
+`da459cd1`, keyed on the rehearsal Safe and Portal, for the local rehearsal only. "Any contract edit moves these"
+(`ADDON_CONTRACTS.md` §6), and the add-on is not yet audited:
+
+| Contract | Rehearsal prediction (never a production value) | Constructor |
+|---|---|---|
+| `ArgusV6V4PriceRecorder` | `0xA3A5e606504b474c735F00f9f0CFFa2Db0C037a2` | Safe, Portal, PoolManager, USDC |
+| `ArgusV6V4RecordedTwapReader` | `0x78f759D30D942d0707546835268f1E15D29FC893` | none |
+| `ArgusV6SafePriceFeed` | `0xEB3CF340b5780CC08088f5D982a777f36f05222f` | Safe, USDC, `maxExpirySpan` |
+| `ArgusV6SafePriceReader` | `0x27A5e7b1DA325d5902B5d9A0EF7d89fF4E3749D0` | none |
+
+**The inputs** (all **proposed**, §5's rule: Potato may rename, the rules follow the input; §6.2 O21). They are also in §5's table.
+
+| Input | Variable | Rules |
+|---|---|---|
+| The recorder | `NEXT_PUBLIC_PORTAL9_ADDON_RECORDER` | The checks below. All four set, or none: a partial set is refused |
+| The feed | `NEXT_PUBLIC_PORTAL9_ADDON_PRICE_FEED` | |
+| M3's reader | `NEXT_PUBLIC_PORTAL9_ADDON_RECORDED_READER` | |
+| M1's reader | `NEXT_PUBLIC_PORTAL9_ADDON_SAFE_READER` | |
+| The add-on's predicted file | `PORTAL9_ADDON_PREDICTED_FILE` | Server-only, a path; the production file, never `.anvil`; its `safe` and `portal` equal the manifest's |
+| Routes for M1 quotes (§2.6.5) | `PORTAL9_ADDON_ROUTES_FILE` | Server-only, a path; optional |
+
+The browser gets the four addresses as it gets the Portal's, only from the checked source (§5, AF-86).
+
+**The check, like §5's manifest and code-hash check** (the rule is §5's; the brief's "§3.5" is that one). At startup, at
+build and on every config reload, in this order, with one pinned block:
+
+| # | Read | Must be | If not |
+|---|---|---|---|
+| 1 | The four variables, and the predicted file's four `address` values | Equal, and the file's `chainId` 5042, `portal` = the checked `.portal.address`, `safe` = the manifest's | Refuse |
+| 2 | `priceReader(kind)` for `V4_RECORDED_TWAP` and `SAFE_SET_PRICE` (their bytes32 values: §2.6.1); `priceVenues(recorder)`, `priceVenues(feed)` | Zero, or `(false, 0)`: **not enabled yet** (the Safe enables one transaction at a time, `ADDON_CONTRACTS.md` §5, §9.3): the add-on stays off, quietly. Otherwise the reader = the variable, and the venue's stored `kind` = its kind | A value that **differs** is refused. `(false, kind)` with the right kind is a withdrawn venue: its live routes keep pricing (`src/ArgusV6QuoteRegistry.sol:298-300`): warn, do not refuse |
+| 3 | `venueKind()`, `currentPriceOnly()` on each reader | The kind; `false` | Refuse |
+| 4 | `recorder.portal()`, `poolManager()`, `usdc()`, `safe()`; `feed.usdc()`, `feed.safe()` | The checked Portal, Arc's PoolManager and USDC (§5), the manifest's Safe | Refuse |
+| 5 | `keccak256(eth_getCode(a))` for each | The predicted file's `runtimeCodeHash` | Refuse. Once enabled; code absent before the deploy reads as "not enabled yet" |
+| 6 | **Per quote, at render:** each entry's `pool` and `reader` | For the add-on's kinds, the configured venue and reader | "Unrecognised price source" (§2.6.1), disabled for new launches. It is not a site-wide refusal: a second recorder is a legitimate later venue (`V4_QUOTE_READER_DESIGN.md` §6.3, §6.4), and needs a config change here first |
+
+**"Refuse" at startup is §5's: the site does not start.** A mismatch first seen on a running site, on a reload, disables
+add-on quotes for new launches and raises an operator alert. It never touches a trade panel, since a trade needs no price
+(§2.6.2). With no variables set, the add-on is off: a quote whose route has one of the two kinds shows "Unrecognised price
+source", and trading its launches is unaffected.
+
+**ABIs.** From the add-on's build at the deployed commit, `contracts-portal9-addon/out`, today `da459cd1` (as the keeper's
+Run B18 read it, `[KEEPER] keeper/HANDOFF.md:1396-1397`), never hand-written. The line's ABIs, addresses and selectors do
+not change: the add-on's own copy of the registry in its `out/` is the line's source, built there to compile against, and
+the line's build stays the source for the line (§5). The decoder merges the recorder's errors with the readers'.
+
+**The script.** [`recompute-selectors-c9.py`](recompute-selectors-c9.py), a sibling of `recompute-selectors-c6.py`, which keeps
+checking the line's values. It reads the two builds (`ADDON_REPO`, `ADDON_REF`, `LINE_OUT`, `LINE_REF`; nothing is built or
+sent). First the **provenance**: each of the add-on's four contracts' source keccak in the artifact's metadata against that
+file at `da459cd1`, and the same for the registry, Portal, Zap and basket at `3fe7f7b7`. Then each row of §2.6.1 by `cast sig` /
+`cast sig-event` over the signature from the ABI, each function also against the artifact's `methodIdentifiers`, and required in
+full in this file; the venue kinds; the v4 actions and `ExactInputParams`' shape from the line's `v4-periphery`; and the
+predicted file's addresses and salts. `--table` prints §2.6.1's table. **Result, run C9: 83 values checked (105 checks with the provenance, the actions, the kinds' sources and the
+predicted file), 0 not matching; `recompute-selectors-c6.py` 79 checked, 0 not matching.** Re-run it when the add-on's commit moves.
+
 ## 3. The portable logic to carry over from PR #144
 
 G5's recommendation names four pieces of portable logic, and this window adds three register items. The
@@ -1897,6 +1960,8 @@ has none, the name below is **proposed**: Potato may rename it, and the spec's r
 | The paid-node host allowlist (above) | `PORTAL9_RPC_PAID_NODE_HOSTS` | **proposed** (the keeper's key is `operations.json` `rpc.paidNodeHosts`) | server-only; host names only (no scheme, port, path or key), comma-separated, lower-cased and trimmed; empty = only `rpc.mainnet.arc.io`; checked at startup and at build |
 | The DR-S-02 second endpoint (§3.2; §6.2 O13) | `PORTAL9_INDEX_CONFIRM_RPC_URL` | **#144's**, not proposed: `[SITE] ark-web/DEPLOYING.md:249`, `ark-web/tools/portal9-indexer/endpoints.ts:25-29`, `ark-web/lib/serverRpcEnv.ts:15`; register DR-S-02 | server-only; off by default; must differ from `PORTAL9_INDEX_RPC_URL` (#144 refuses an equal one, `endpoints.ts:29`); with the paid node as the primary, it is `https://rpc.mainnet.arc.io` (register DR-S-02 (am), "Endpoints" above); under the host allowlist |
 | The site's copy of the keeper's webhook file (§3.3 (b)) | `PORTAL9_ALERT_WEBHOOK_FILE` | **proposed** (the keeper's key is `operations.json` `webhookFile`) | server-only, never `NEXT_PUBLIC_`; the **path** of a JSON file in the keeper's webhook shape, never the JSON or URL inline; validated as the keeper's `validateWebhook` at startup (§3.3) |
+| The add-on's four addresses (§2.6.7; not set until the Safe enables it) | `NEXT_PUBLIC_PORTAL9_ADDON_RECORDER`, `NEXT_PUBLIC_PORTAL9_ADDON_PRICE_FEED`, `NEXT_PUBLIC_PORTAL9_ADDON_RECORDED_READER`, `NEXT_PUBLIC_PORTAL9_ADDON_SAFE_READER` | **proposed** (#144's pattern ends in `_ADDRESS`; Potato may keep that) | all four or none; each checked against the registry's `priceVenues` and `priceReader`, its own wiring and its code hash (§2.6.7) |
+| The add-on's predicted file and M1 routes (§2.6.5, §2.6.7) | `PORTAL9_ADDON_PREDICTED_FILE`, `PORTAL9_ADDON_ROUTES_FILE` | **proposed** | server-only paths; the production file, never `.anvil` |
 | The CTO operator page's token, the sixth (§3.7) | `PORTAL9_CTO_OPERATOR_TOKEN` | **proposed** | as the five (§3.7): ≥ 32 characters, distinct from every other token, never `PORTAL9_CTO_MONITOR_TOKEN` or `PORTAL9_CLAIM_OPERATOR_TOKEN`; only once the CTO operator page is built |
 
 **ABIs the site needs** (contract-side: what §1–§4 call or decode):
@@ -1913,6 +1978,7 @@ has none, the name below is **proposed**: Potato may rename it, and the spec's r
 | `ArgusV6LaneExecutor` | the index | vendored; lock-lane items removed. `bucketState`'s outputs are **unnamed** in the vendored ABI (`(uint32,uint32,uint32,uint64)`, the implementation's `returns`); the names `(levelBuy, levelLiq, bucketBlock, cap)` come from `IArgusV6LaneExecutor`: read by position. `laneBudget` is on the **Escrow** ABI, not the executor's |
 | `ArgusV6Escrow`, `ArgusV6IdentityClaims`, `ArgusV6QuoteRegistry`, `ArgusV6FeeRouter`, `ArgusV6Token` | as PR #144 uses them (§3, Appendix B) | vendored: `alloc` arity, `Bound` topic |
 | `ArgusV6Zap`, `ArgusV6Basket`, `ArgusV6BasketFactory`, the token / parts / hook factories, the three readers | as PR #144 uses them | **not vendored**: from the contracts build at the deployed commit |
+| **The add-on:** `ArgusV6V4PriceRecorder`, `ArgusV6V4RecordedTwapReader`, `ArgusV6SafePriceFeed`, `ArgusV6SafePriceReader` | §2.6 | **new**, not in the line: from the add-on's build at the deployed commit (`contracts-portal9-addon/out`, today `da459cd1`); selectors §2.6.1, checked by `recompute-selectors-c9.py` |
 | Uniswap v4 periphery `StateView` | `getSlot0` (§4, optional) | — |
 | Uniswap v4 `PoolManager` | `protocolFeeController`, `extsload` (§4, optional). It has **no** `getSlot0` (R2-S-6) | — |
 
