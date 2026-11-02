@@ -1308,6 +1308,49 @@ full in this file; the venue kinds; the v4 actions and `ExactInputParams`' shape
 predicted file's addresses and salts. `--table` prints §2.6.1's table. **Result, run C9: 83 values checked (105 checks with the provenance, the actions, the kinds' sources and the
 predicted file), 0 not matching; `recompute-selectors-c6.py` 79 checked, 0 not matching.** Re-run it when the add-on's commit moves.
 
+#### 2.6.8 Indexing, and the DefiLlama adapter
+
+**What is read live and what is indexed.** The page's truth is **always the live views** of §2.6.1: price, band, age, expiry.
+The index holds what a live view cannot say: the list of feeds and what changed, when.
+
+| Event (topic0: §2.6.1) | From | Indexed | Why |
+|---|---|---|---|
+| `FeedAdded` | recorder | **Yes** | The recorder has no list: this is the only source of its assets, for the keeper too (`[KEEPER] keeper/HANDOFF.md:1533`, `:1542`, M: no `assets()` view). It tells a Q with a feed gathering history, unrouted, from one with none |
+| `BandSet` | recorder | **Yes** | A band's history, shown beside the current band ("range moved {when}, old → new"): the band is the whole bound on a wrong M3 price (`ADDON_CONTRACTS.md` §1 item 3) |
+| `FeedParamsSet`, `FeedRemoved` | recorder | **Yes** | A change to what §2.6.2's copy reports; a removal ends the §2.6.5 route source. Not in the brief; proposed |
+| `KeeperSet`, `NamedHookSet` | recorder | **Yes** | Who may write samples, and which hooks a feed may use: a change of trust, for operators |
+| `PriceSet` | feed | **Yes** | M1's history, and `overrideUsed`: a change above 50% the signers said they meant ([ADDON] `src/ArgusV6SafePriceFeed.sol:34-36`, `:55-59`) |
+| `PriceCleared` | feed | **Yes** | The one fact the live read cannot give: `NoPrice` for "cleared" against "never set" (§2.6.2) |
+| **`Sampled`** | recorder | **No** | One per feed per `minSpacing`: **2,880 a day per feed at 30 s** (`[KEEPER] keeper/HANDOFF.md:1443`). Nothing needs it: the last sample is `observation(asset, feed(asset).index)`. The keeper's alerts watch the gaps. A page chart would read it from a separate store, if ever |
+| `PricePoolsSet`, `PriceReaderSet`, `PriceVenueSet`, `QuoteAdmitted`, `QuoteRevokedSet` | registry | Already | The line's, in the singleton query (§3.5; `[SITE] ark-web/lib/portal9EventCatalog.ts:78-82`). `PricePoolsSet`'s old and new hash serve §2.6.4 |
+
+**The query.** The add-on's own, per page: `address = [recorder, feed]`, `topic0 =` the eight topics above. **Not the singleton
+query:** an `eth_getLogs` topic filter applies to every address in the query (§3.5), so filtering out `Sampled` there would drop
+every other singleton event, and without the filter `Sampled` floods it. Same page, cap and halt rules as the rest (§3.2).
+**Proposed: its own cursor and its own halt**, so a failure on this query stops the add-on's rows (they read as out of date) and
+never the line's index, since the add-on enables after deploy day and its first block is the recorder's deployment block.
+The catalogue keeps the add-on's events as a separate group, so §3.5's recount of the line's events does not move with it.
+
+**Alerts stay the keeper's** (no second copy, §3.3): `p9:addon-feed-stale`, `-unreadable`, `-band-edge`, `-m1-expiring`,
+`-m1-divergence`, `-keeper-mismatch`, `-unknown-feed`, `-poke-skip-run` (`[KEEPER] keeper/HANDOFF.md:2014-2021`).
+
+**DefiLlama: the adapter leaves the USD value to DefiLlama's own prices.** It reports raw amounts per asset and does no USD
+arithmetic: `portal9Fees.ts` gives `label -> asset -> raw amount`, keyed by the launch's quote (`[SITE]
+ark-web/integrations/defillama/portal9Fees.ts:81-82`), and the adapter adds each to its balances (`[SITE]
+ark-web/integrations/defillama/upstream/dimension-adapters/fees/arguspad/index.ts:634-638`). So a launch on Q books `dailyFees.add(Q,
+raw)`, in Q, as on any quote; a basket is unwrapped into its constituents (`portal9Fees.ts:26-29`), a v4-only one included. **The
+add-on needs no change to the adapter** beyond X11's fix.
+- **It must not take USD from the add-on.** `priceUsd` answers for the current block and may answer not ok, so it does not
+  price a past window. A Safe-set price is not a market price, and M3's own-pool price is the one the warnings say can be
+  pushed. Publishing fees valued by either would present them as market figures.
+- **What follows:** a Q DefiLlama has no price for is worth nothing in its totals, or is dropped. That is an understatement,
+  not a wrong number. **Not verified here** (DefiLlama's own behaviour, and which Arc v4 tokens it prices; no network in this
+  run). Portal 7/8 and thin v4 tokens are the likely gap. OPEN (M, §6.2 O26): accept it, or ask DefiLlama to list them.
+- **Two-hop trades do not double count:** each hook books its own launch's fee in its own quote, and the adapter authenticates each
+  emitter (`portal9Fees.ts:147-168`).
+- **The integrator notes** tell integrators to price with `priceUsd(basket)` (`[SITE] ark-web/integrations/INTEGRATOR_NOTES.md:62`,
+  `ark-web/integrations/geckoterminal/README.md:27`). With add-on constituents that can answer not ok: they must handle it (§7 X32).
+
 ## 3. The portable logic to carry over from PR #144
 
 G5's recommendation names four pieces of portable logic, and this window adds three register items. The
