@@ -248,8 +248,8 @@ deploy batch can carry their calls. At `verify`, a single-call batch that is the
   0, a window of at least 600 s, and `WindowTooThin`. **Proposed defaults, as constants: 30 s, 150 s, 10, 600 s;**
 - the hook rule: hookless; a Portal 9 TaxHook only as the asset's own launch's, read from the Portal; a named hook only if the recorder has it
   named, never with a return-delta flag. **Portal 7 and 8 hooks are M1 only** (M, 2026-11-01), by their bits, even if a key names one;
-- **the band ceiling,** `BAND_CEILING_HOOKLESS`, `BAND_CEILING_HOOKED` in `addon_batch.py`: constants for M to confirm, measured in
-  `ADDON_CONTRACTS.md` §9. No config can raise one: a wider band is an edit, a diff, and a new audit binding. Once a feed exists its key is read on
+- **the band ceiling,** `BAND_CEILING_HOOKLESS` 4, `BAND_CEILING_HOOKED` 2 in `addon_batch.py`: M's decision of 2026-11-02 (DR-C-115), on the
+  ranges measured in `ADDON_CONTRACTS.md` §9.2. No config can raise one: a wider band is an edit, a diff, and a new audit binding. Once a feed exists its key is read on
   chain, so a config cannot call a hooked feed hookless;
 - M1: an expiry at or before now or beyond the feed's maximum (read on chain); a change above the feed's 50% of the last price set, unless the
   batch carries `overrideMaxChange` true, which prints a WARNING at every step;

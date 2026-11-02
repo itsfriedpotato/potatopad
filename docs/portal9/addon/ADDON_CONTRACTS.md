@@ -44,7 +44,7 @@ come in later runs. Nothing is deployed.
    free (design §5.2: doubling Q cost about $243 at the fork's depth), so a price should be expected to sit at the band's edge.
    I did not measure real assets' 7-day ranges for this. D3 should check 4 against the assets M actually means to admit, and
    a stock with a wider range would need M to raise it, on purpose, for that asset.
-   **Run D3 measured them: 4 stays, and the hooked ceiling moved from 2 to 3 (§9.2, for M to confirm).**
+   **Run D3 measured them: 4 stays, and D3 proposed moving the hooked ceiling from 2 to 3 (§9.2). M's decision, 2026-11-02: 4 hookless, 2 hooked (`hi / lo`).**
 
 4. **The liquidity floor now covers the window (M's decision, run D2b).** D2's floor read only the latest sample, so
    liquidity added just before a keeper sample on a hookless pool passed it. `consult` now also refuses a time-weighted
@@ -57,6 +57,17 @@ come in later runs. Nothing is deployed.
      Leaving the route's on the latest alone would have kept the same hole wherever a route's floor is the higher one.
    - **Recovery lags on purpose.** After a thin spell, real depth prices again only once the mean recovers, nearly a whole
      window later. A drain refuses at once (the latest sample).
+
+
+## 1a. M's decisions of 2026-11-02 (run A23; register DR-C-115)
+
+| Decision | Where it is enforced |
+|---|---|
+| Band ceiling on `hi / lo`: **4 hookless, 2 hooked** | Code: `tools/deploy-config/addon_batch.py` `BAND_CEILING_*`, read by `verify_batch.py` |
+| **Portal 7/8 tokens are M1-only** (first decided 2026-11-01, §1 item 1) | Code: `setNamedHook` refuses the return-delta flags; `addon_batch.py` refuses the two families by their bits |
+| **Argus tokens use M1 at launch; M3 only opt-in per token, after the external auditor's view** (AF-350) | **A rule, not a gate.** The tools still accept a Portal 9 launch's own TaxHook in `add-feed`, as the contract does: the signers and the register hold this rule. Run A23's rehearsal (B) uses that path on a fork, to prove it works when an opt-in comes |
+| Site O21: **no native-USDC counter leg in the site's trade path for now.** The recorder's native-counter feeds stay supported as prices | Site spec §2.6.5, O21 (not this branch's code) |
+| Site O23: **no Zap sell for a basket with a v4-only constituent for now,** though `sell` with `outToken = 0` works on chain | Site spec §2.6.6, O23 (not this branch's code) |
 
 ## 2. The contracts
 
@@ -349,10 +360,10 @@ Arc's known values, an official RPC, the Safe's creation, and both predicted fil
 before stage B.** The script runs without `--broadcast` first, every time: a failed simulation sends nothing, and `--simulate` stops there. Each
 CREATE2 carries an explicit gas limit, as DEPLOY-10. The predicted file now also holds each contract's runtime code hash.
 
-### 9.2 The band ceiling, measured (for M to confirm)
+### 9.2 The band ceiling, measured (M decided, 2026-11-02)
 
-**`addon_batch.py`: `BAND_CEILING_HOOKLESS = 4`, `BAND_CEILING_HOOKED = 3`.** D2b proposed 4 and 2. A config cannot raise either: it takes an edit, a diff
-and a new audit binding.
+**`addon_batch.py`: `BAND_CEILING_HOOKLESS = 4`, `BAND_CEILING_HOOKED = 2` (M's decision, 2026-11-02, DR-C-115; run A23).** D2b proposed 4 and 2; run D3 set 4 and 3 for M to confirm, and M kept 2. A config cannot raise either: it takes an edit, a diff
+and a new audit binding. The table and D3's reasoning stay as D3 wrote them.
 
 Measured from every PoolManager `Swap` log over 7 days, blocks 27,955,031 to 29,147,998 (2026-10-26 to 2026-11-02 UTC): 633,522 swaps on 6,845 pools, all
 597 chunks read serially. `docs/portal9/addon/measure_7d_ranges.py`, output `D3-7d-ranges.json`. **Hi / lo of 600-s means** is what the reader compares with
@@ -381,7 +392,7 @@ the band; the spot column is the highest and lowest price any swap left. These a
 **What I set, and why:**
 
 - **Hookless: 4 stands.** Its widest week is 1.77, so a band can be 2.26 times that. What M should see: D2b's default of ±50% around the 7-day range makes `hi / lo` = 3 × the range, so it fits under 4 only up to a range of 1.33. WETH, cirBTC and EURC fit; ARGUS and ASTOCK do not, and need a margin of about ±25% (1.67 × the range).
-- **Hooked: 3, not 2.** There is **no real Portal 9 pool to measure,** since Portal 9 is not deployed, so these are the nearest pools: other launch hooks, whose tokens trade alike. Their median week is 1.74, which leaves a ceiling of 2 only 1.15 times that, and 6 of 19 weeks above it. At 3 the median has 1.72 times, and 16 of 19 weeks fit: one more needs a Safe band reset inside the week, and two (14.83 and the near-empty pool) fit nothing. At 3 a price can read at most 1.73 times high or 0.58 low around the band's centre, where 2 gave 1.41 and 0.71. **This trades bound for uptime. If M prefers 2, it is one constant, and a hooked quote then pauses more often.**
+- **Hooked: 3, not 2.** There is **no real Portal 9 pool to measure,** since Portal 9 is not deployed, so these are the nearest pools: other launch hooks, whose tokens trade alike. Their median week is 1.74, which leaves a ceiling of 2 only 1.15 times that, and 6 of 19 weeks above it. At 3 the median has 1.72 times, and 16 of 19 weeks fit: one more needs a Safe band reset inside the week, and two (14.83 and the near-empty pool) fit nothing. At 3 a price can read at most 1.73 times high or 0.58 low around the band's centre, where 2 gave 1.41 and 0.71. **This trades bound for uptime. If M prefers 2, it is one constant, and a hooked quote then pauses more often.** **M chose 2 (2026-11-02): the bound over the uptime. The consequence stands as measured: 6 of these 19 weeks do not fit a ceiling of 2, so such a token needs a band reset inside the week or pauses.**
 - **A token in its launch week fits no ceiling.** That is acceptable: DR-C-110 (a) asks for 7 days of samples first, so it isn't admitted that week.
 
 A week is one week: 2026-10-26 to 2026-11-02 only. The pools are the most active by swap count, not a sample of what M will admit.

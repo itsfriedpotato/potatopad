@@ -1,0 +1,30 @@
+{
+ "_comment": "Run A23 item 2: M's band ceilings (2026-11-02) as exact values. The test command is their own suite, stopping at the first failure.",
+ "tests": [
+  "python3",
+  "-m",
+  "unittest",
+  "discover",
+  "-f",
+  "-s",
+  "tools/deploy-config",
+  "-p",
+  "test_addon_batch.py"
+ ],
+ "mutants": [
+  {
+   "id": "A23-1",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "BAND_CEILING_HOOKED = 2\n",
+   "replace": "BAND_CEILING_HOOKED = 3\n",
+   "desc": "the hooked ceiling back at run D3's proposal"
+  },
+  {
+   "id": "A23-2",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "BAND_CEILING_HOOKLESS = 4\n",
+   "replace": "BAND_CEILING_HOOKLESS = 5\n",
+   "desc": "a wider hookless ceiling"
+  }
+ ]
+}

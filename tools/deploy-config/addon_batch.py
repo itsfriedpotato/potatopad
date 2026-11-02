@@ -55,13 +55,15 @@ DEFAULT_MIN_SPACING_S, DEFAULT_MAX_AGE_S, DEFAULT_MIN_SAMPLES, DEFAULT_WINDOW_S 
 MAX_CHANGE_BPS = 5_000  # ArgusV6SafePriceFeed.MAX_CHANGE_BPS
 
 # ---------------------------------------------------------------- the band ceiling (M's decision: tooling, no contract change)
-# The largest hi / lo verify_batch.py accepts in a setBand. M CONFIRMS THESE: they are run D3's proposal, from the measured
-# 7-day ranges in ADDON_CONTRACTS.md §9 (600-s means, full-week USDC pools, head 29,147,998): hookless at most 1.77, so 4 leaves
-# 2.26x; 19 pools of the launch hooks' kind (no Portal 9 pool exists yet), median 1.74, so 3 leaves 1.72x over the median and
-# 16 of the 19 weeks fit (D2b proposed 2, which leaves a median week 1.15x, and 13 fit). A wider band is a recorded price without a bound worth the name (model M2,
-# which M ruled out), so raising one is an edit here, seen in a diff, and a new audit binding; no config can.
+# The largest hi / lo verify_batch.py accepts in a setBand. M DECIDED THESE, 2026-11-02 (DR-C-115): 4 on a hookless key, 2 on a
+# hooked one. The measured 7-day ranges are in ADDON_CONTRACTS.md §9.2 (600-s means, full-week USDC pools, head 29,147,998):
+# hookless at most 1.77, so 4 leaves 2.26x. 19 pools of the launch hooks' kind (no Portal 9 pool exists yet) have a median of
+# 1.74, so 2 leaves a median week 1.15x and 13 of the 19 weeks fit: run D3 proposed 3 for uptime, and M chose the bound (a price
+# reads at most 1.41x high or 0.71x low around the band's centre), so a hooked quote pauses more often and the Safe resets its
+# band. A wider band is a recorded price without a bound worth the name (model M2, which M ruled out), so raising one is an
+# edit here, seen in a diff, and a new audit binding; no config can.
 BAND_CEILING_HOOKLESS = 4
-BAND_CEILING_HOOKED = 3
+BAND_CEILING_HOOKED = 2
 
 # ---------------------------------------------------------------- the recorder's hook rule (design §6.1, M 2026-11-01)
 HOOK_FLAGS_MASK = (1 << 14) - 1

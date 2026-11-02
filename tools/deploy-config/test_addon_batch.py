@@ -144,8 +144,10 @@ class Constants(Base):
                          (30, 150, 10, 600))
         self.assertEqual(ab.feed_param_problems(feed_block()), [])
         src = read(os.path.join(HERE, "addon_batch.py"))
-        self.assertIn("M CONFIRMS THESE", src)
-        self.assertLess(ab.BAND_CEILING_HOOKED, ab.BAND_CEILING_HOOKLESS)
+        self.assertIn("M DECIDED THESE, 2026-11-02", src)
+        # M, 2026-11-02 (DR-C-115): hi / lo at most 4 on a hookless key and 2 on a hooked one, as exact values: a test built
+        # from the constants alone would pass at any ceiling.
+        self.assertEqual((ab.BAND_CEILING_HOOKLESS, ab.BAND_CEILING_HOOKED), (4, 2))
 
     def test_the_tools_bounds_are_the_recorders(self):
         src = read(os.path.join(REPO, "contracts-portal9-addon", "src", "ArgusV6V4PriceRecorder.sol"))
@@ -312,6 +314,9 @@ class Band(Base):
         n = ab.BAND_CEILING_HOOKED
         self.derive("set-band", "WETH", self.cfg(1000, 1000 * n, PLAIN_HOOK))
         self.refused("above the hooked ceiling", "set-band", "WETH", self.cfg(1000, 1000 * n + 1, PLAIN_HOOK))
+        # What run D3 had proposed, and M did not take: a 3x band on a hooked key is refused, on a hookless key accepted.
+        self.refused("above the hooked ceiling", "set-band", "WETH", self.cfg(1000, 3000, PLAIN_HOOK))
+        self.derive("set-band", "WETH", self.cfg(1000, 3000))
 
     def test_setband_rules(self):
         self.refused("not 0 < lo < hi", "set-band", "WETH", self.cfg(0, 5))

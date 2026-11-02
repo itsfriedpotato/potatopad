@@ -521,7 +521,7 @@ Whether their known hook families could later be trusted for M3 is a question fo
    - `verify_batch.py`: re-derive `setPriceReader` (a new batch kind: bundle 1 holds the only `setPriceReader` today),
      the recorder's `setKeeper` / `addFeed` / `setBand`, and `pool_rule_problems`' rules for the new kind (the spec
      shape: `pool` = asset, empty `v4Key`; the window and samples floors). **It also refuses a band wider than a ceiling on
-     `hi / lo`** (M's decision: tooling, not contract; run D3. Measured and set in `ADDON_CONTRACTS.md` §9: 4 hookless, 3 hooked, for M to confirm);
+     `hi / lo`** (M's decision: tooling, not contract; run D3. Measured in `ADDON_CONTRACTS.md` §9; M's decision, 2026-11-02: 4 hookless, 2 hooked);
    - `price_pools.py`: build a recorded route (one pool, band 0, or a recorded pool with a TWAP pool);
    - `measure.py`: measure a recorded route (sample history, depth, the no-arbitrage cost model of §5.2 for hooked
      pools, DR-C-110 as amended in §6.5);
