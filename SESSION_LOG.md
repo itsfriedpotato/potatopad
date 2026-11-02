@@ -21,3 +21,16 @@ Measured real Arc for the first time, fixed round-2 audit findings and added rul
 - Round 2: 0 High, 2 Medium, both addressed. The surplus bound moved from 50% to 20% and needs a ruling.
 - 36 contract holders with 14.98M KAIRO remain unidentified, so no KAIRO root can be published.
 - Nothing deployed, broadcast or pushed.
+
+## 2026-11-02: Argus Migrate M1.2
+
+Installed the real PRD v1.1 and v1.2, audited the rulings, built the step-10 planner and step-6 sell floor, and classified the 36 unidentified holders. Full report: `docs/migrate/M1_2_REPORT.md`.
+
+- **Ready to push, with one runbook gap:** step 9 leaves the buy-in on the operator, and no step moves it to the Safe. The planner refuses that state, but the PRD needs the step.
+- Contract source unchanged: `d6527548...`.
+- Tests: 163 passed, 0 failed, 0 skipped, including 12 fork tests. `migrate-checks` local proof failed once in 5 runs under load, on an anvil wall-clock assertion.
+- `plan-step10` closes F-1 by process (W2): 25 of 25 proof cases. A rate can still be too low through a stated `topUpLater`, or by up to about 41% with `--operator` typed wrong and tokens elsewhere. Both are in the README.
+- `sell-floor`: printed calldata swapped at 3 sizes on a fork through SwapRouter02; `minOut` + 2% reverted at all 3.
+- W6: 7 proven pools now excluded, launcher back in, zero ambiguous. 1,352 holders, 832,244,334.05 KAIRO, self-check PASS.
+- Two audit rounds on the new tools: 1 High and 4 Mediums, all fixed.
+- Nothing deployed, broadcast or pushed.
