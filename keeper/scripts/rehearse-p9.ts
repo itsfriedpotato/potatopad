@@ -12,13 +12,17 @@ import { Signer } from '../src/core/signer/index.ts';
 import type { UnsignedTx } from '../src/core/signer/index.ts';
 import { Secret, nullLogger } from '../src/core/log/index.ts';
 import { Lane, WalletLease } from '../src/core/sender/index.ts';
-import type { Action } from '../src/core/sender/index.ts';
+import type { Action, SemanticVerifier } from '../src/core/sender/index.ts';
 import { Journal } from '../src/core/journal/index.ts';
 import { ARC_MAX_TX_GAS, GasPlanner } from '../src/core/gas/index.ts';
 import { createP9Runtime } from '../src/modules/p9/runtime.ts';
 import type { LaunchedArgs } from '../src/modules/p9/read.ts';
 import { reconcileP9Receipts } from '../src/modules/p9/operations.ts';
 import { createP9Verifier } from '../src/modules/p9/simulation.ts';
+import { ADDON_CONTRACTS, addonPokeTarget, addonRevertOf, addonSkipRuns, pokeAction, readFeed, readIsKeeper, readObservation } from '../src/modules/p9/addon.ts';
+import { createP9MonitorRuntime } from '../src/modules/p9/monitor-runtime.ts';
+import { keccak256 } from 'viem';
+import type { Hex } from 'viem';
 export const REHEARSAL_KEEPER = '0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266' as Address;
 // Anvil public default account0, never a user-supplied credential.
 const PUBLIC_ANVIL_KEY = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
@@ -35,9 +39,10 @@ export function localUrl(value: string) {
 export class LocalAnvil {
     readonly url: string;
     readonly wire: Transport;
-    constructor(url: string, wire: Transport = fetchTransport) { this.url = localUrl(url); this.wire = wire; }
+    readonly rawTimeoutMs: number;
+    constructor(url: string, wire: Transport = fetchTransport, rawTimeoutMs = 30000) { this.url = localUrl(url); this.wire = wire; this.rawTimeoutMs = rawTimeoutMs; }
     private async requestRaw<T>(method: string, params: unknown[] = []): Promise<T> {
-        const response = await this.wire(this.url, JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), 30000);
+        const response = await this.wire(this.url, JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), this.rawTimeoutMs);
         if (response.status !== 200)
             throw Error('local RPC HTTP failure');
         const data = JSON.parse(response.body);
@@ -70,6 +75,14 @@ export class LocalAnvil {
             throw Error('local mining bound1..20');
         await this.guard();
         return this.requestRaw('anvil_mine', ['0x' + blocks.toString(16), '0x1']);
+    }
+    /** Run B18 item 5: one block, `seconds` later: a feed's next slot, without mining every block in between. */
+    async advance(seconds: number) {
+        if (!Number.isSafeInteger(seconds) || seconds < 1 || seconds > 86_400)
+            throw Error('local advance bound 1..86400 s');
+        await this.guard();
+        await this.requestRaw('evm_increaseTime', [seconds]);
+        return this.requestRaw('anvil_mine', ['0x1']);
     }
 }
 class LocalSigner extends Signer {
@@ -394,11 +407,12 @@ export function checkLaunchedBy(logs: readonly LaunchedArgs[], tokens: readonly 
             throw Error(`launch ${t} names the Safe as creator of record but was launched by ${launcher}`);
     }
 }
-export async function rehearsalLane(local: LocalAnvil, store: Store, pool: RpcPool, maxGas = ARC_MAX_TX_GAS) {
+export async function rehearsalLane(local: LocalAnvil, store: Store, pool: RpcPool, maxGas = ARC_MAX_TX_GAS, addon?: { verifier: SemanticVerifier; skipRunAlert: number }) {
     await local.guard();
     const signer = new LocalSigner(local);
-    const lane = new Lane({ store, pool, signer, journal: new Journal(store, 5042), lease: new WalletLease(store, 5042, signer.address, { ttlMs: 60000 }), gate: module => module === 'p9',
-        gas: new GasPlanner(pool, { maxGas, maxGasPriceWei: 200000000000n, marginPct: 120, headroomPct: 110, balanceFloorWei: 0n }), semanticVerifiers: { p9: createP9Verifier(pool) } });
+    // Run B18 item 5: with `addon` this lane sends only the add-on's pokes, as the crank's keeper lane under modules.addon.
+    const lane = new Lane({ store, pool, signer, journal: new Journal(store, 5042), lease: new WalletLease(store, 5042, signer.address, { ttlMs: 60000 }), gate: module => module === (addon ? 'addon' : 'p9'),
+        gas: new GasPlanner(pool, { maxGas, maxGasPriceWei: 200000000000n, marginPct: 120, headroomPct: 110, balanceFloorWei: 0n }), semanticVerifiers: addon ? { addon: addon.verifier } : { p9: createP9Verifier(pool) }, ...(addon ? { skipRuns: addonSkipRuns(addon.skipRunAlert) } : {}) });
     await lane.open();
     return lane;
 }
@@ -435,8 +449,8 @@ export interface RehearsalOptions {
  * attempt(s)": windows reaching pre-fork history time out upstream, and the probe read those timeouts as
  * "inconclusive", leaving no usable range or depth. The pool now reads a timeout on a size rung as "too big".
  */
-export function rehearsalPool(local: LocalAnvil) {
-    return new RpcPool({ chainId: 5042, endpoints: [{ url: local.url, canSend: true, priority: 0, logsMaxRange: 500 }], transport: local.transport, logger: nullLogger });
+export function rehearsalPool(local: LocalAnvil, patience: { timeoutMs?: number; deadlineMs?: number } = {}) {
+    return new RpcPool({ chainId: 5042, endpoints: [{ url: local.url, canSend: true, priority: 0, logsMaxRange: 500 }], transport: local.transport, logger: nullLogger, ...patience });
 }
 export async function runRehearsal(options: RehearsalOptions) {
     if (!Number.isSafeInteger(options.passes) || options.passes < 1 || options.passes > 300)
@@ -549,7 +563,204 @@ export async function runRehearsal(options: RehearsalOptions) {
         }
     }
 }
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+/** The environment variable naming the add-on's predicted file, beside `PORTAL9_CANARY_MANIFEST` for the line's manifest. */
+export const ADDON_PREDICTED_ENV = 'PORTAL9_ADDON_PREDICTED';
+export function addonPredictedPath(explicit?: string, env: NodeJS.ProcessEnv = process.env): string {
+    const path = explicit || env[ADDON_PREDICTED_ENV];
+    if (!path) throw Error(`the add-on's predicted file is required: pass it, or set ${ADDON_PREDICTED_ENV}`);
+    if (!existsSync(path)) throw Error(`the add-on's predicted file is missing: ${path}`);
+    return path;
+}
+/**
+ * Run B18 item 5: the add-on's predicted file (`tools/portal9-addon-deploy predict`, contracts `da459cd1`), held to the same
+ * rules as the line's: Arc's chain, addresses that are addresses, the rehearsal's actors apart. `line` (when the line is
+ * deployed on this fork: the line's predicted file) must name the same Safe and Portal: the add-on's script refuses
+ * otherwise, and so does this. Nothing is derived from a count or a name.
+ */
+export function addonBindings(predicted: any, line?: any) {
+    if (predicted?.chainId !== 5042)
+        throw Error('addon predicted file: not chain 5042');
+    const safe = addr(predicted.safe), portal = addr(predicted.portal);
+    if (safe === REHEARSAL_KEEPER)
+        throw Error('addon predicted file: the Safe is the rehearsal keeper');
+    const contracts = Object.fromEntries(ADDON_CONTRACTS.map(name => {
+        const c = predicted.contracts?.[name];
+        if (!/^0x[0-9a-fA-F]{64}$/.test(String(c?.runtimeCodeHash)))
+            throw Error(`addon predicted file: ${name} has no runtimeCodeHash (a file written before run D3)`);
+        return [name, { address: addr(c.address), runtimeCodeHash: String(c.runtimeCodeHash).toLowerCase() as Hex }];
+    })) as Record<typeof ADDON_CONTRACTS[number], { address: Address; runtimeCodeHash: Hex }>;
+    if (new Set(Object.values(contracts).map(c => c.address)).size !== ADDON_CONTRACTS.length)
+        throw Error('addon predicted file: an address is named twice');
+    if (line !== undefined) {
+        if (addr(line.safe) !== safe)
+            throw Error(`addon predicted file: its Safe ${safe} is not the line's ${addr(line.safe)}`);
+        if (addr(line.portal?.address) !== portal)
+            throw Error(`addon predicted file: its Portal ${portal} is not the line's ${addr(line.portal?.address)}`);
+    }
+    return { safe, portal, contracts };
+}
+export interface AddonRehearsalOptions {
+    rpc: string;
+    /** Its path; else `PORTAL9_ADDON_PREDICTED`. */
+    predicted?: string | undefined;
+    /** `all:<the recorder's deployment block>`, or a comma-separated list of assets. */
+    feeds: string;
+    database: string;
+    output: string;
+    /** Samples to store, across the feeds: past 256 for one feed, the ring wraps and a poke's cost falls. */
+    pokes: number;
+    /** The line's predicted file, when the line is on this fork. */
+    line?: string | undefined;
+    /** KEEPER_MAX_GAS's guidance: the ceiling this run's lane plans under. */
+    maxGas?: bigint;
+    maxDevTicks?: number;
+}
+/**
+ * Run B18 item 5 (contracts run A23, after 12.11b): the real duty, sender, journal and verifier against a fork with the add-on
+ * deployed and `recorder.setKeeper(keeper, true)` done. Each round: a due poke is sent by `AddonDuty.tick` and proved; a tick
+ * straight after sends nothing (never earlier); then the fork's clock moves one `minSpacing`. Then, against the real contract:
+ * a poke with a stale tick is refused before signing with `TickMoved` named and no nonce spent; `consult` over the route's
+ * window; and the alert: with no poke past `maxAge`, `p9:addon-feed-stale` is critical and `consult` refuses `Stale`.
+ */
+export async function runAddonRehearsal(options: AddonRehearsalOptions) {
+    if (!Number.isSafeInteger(options.pokes) || options.pokes < 1 || options.pokes > 2000)
+        throw Error('pokes must be 1..2000');
+    const predictedPath = addonPredictedPath(options.predicted);
+    // A forked anvil mining a block may wait on the host through rpc_pacer.py, 30 s at a time on a 429.
+    const local = new LocalAnvil(options.rpc, fetchTransport, 900_000);
+    await local.guard();
+    const bindings = addonBindings(JSON.parse(readFileSync(predictedPath, 'utf8')), options.line ? JSON.parse(readFileSync(options.line, 'utf8')) : undefined);
+    const recorder = bindings.contracts.ArgusV6V4PriceRecorder.address, maxGas = options.maxGas ?? 3_000_000n;
+    const all = /^all:([0-9]+)$/.exec(options.feeds), list = all ? null : options.feeds.split(',').map(addr);
+    // A fork behind rpc_pacer.py answers a cold read after the host's own wait (30 s on a 429): patience, not a failure.
+    const store = Store.open(options.database), pool = rehearsalPool(local, { timeoutMs: 600_000, deadlineMs: 1_200_000 });
+    const settle = async (l: Lane) => { for (const end = Date.now() + 1_200_000; Date.now() < end;) { await l.tick(); if (!l.hasPending()) return; await new Promise(r => setTimeout(r, 50)); } };
+    let lane: Lane | undefined;
+    const report: Record<string, unknown> = { scope: 'local-Anvil-only', liveDeploymentAcceptance: false, keeper: REHEARSAL_KEEPER, predicted: predictedPath, recorder, maxGas, feeds: options.feeds };
+    try {
+        await pool.start();
+        for (const [name, c] of Object.entries(bindings.contracts)) {
+            const code = await pool.request<Hex>('eth_getCode', [c.address, 'latest']);
+            if (code === '0x' || keccak256(code) !== c.runtimeCodeHash)
+                throw Error(`${name} at ${c.address}: ${code === '0x' ? 'no code' : `runtime hash ${keccak256(code)} is not the predicted ${c.runtimeCodeHash}`} (this fork does not have the add-on's predicted deployment)`);
+        }
+        report.codeHashes = 'all four MATCH the predicted file';
+        // The duty and the monitor read only the recorder and the PoolManager; the line's addresses bind nothing here.
+        const stand = bindings.portal;
+        const runtime = createP9Runtime({ rpc: pool, store, wallets: [REHEARSAL_KEEPER], maxGas, params: { portal: stand, executor: stand, router: stand, creatorRegistry: stand, desk: stand, lineControl: stand, quoteRegistry: stand, deploymentBlock: '0', floorRaw: { [stand]: '1' },
+            addon: { recorder, keeper: REHEARSAL_KEEPER, feeds: all ? 'all' : list, ...(all ? { fromBlock: all[1] } : {}), ...(options.maxDevTicks === undefined ? {} : { maxDevTicks: options.maxDevTicks }) } } });
+        const duty = runtime.addonDuty!, planner = runtime.module.planner, maxDev = duty.config.maxDevTicks;
+        const head = async () => { const block = BigInt(await pool.blockNumber()); return { block, timestamp: BigInt((await runtime.module.header(block)).timestamp) }; };
+        const start = await head();
+        if (!await readIsKeeper(planner, recorder, REHEARSAL_KEEPER, start.block))
+            throw Error('the rehearsal keeper is not recorder.isKeeper: the Safe\'s setKeeper has not run on this fork');
+        lane = await rehearsalLane(local, store, pool, maxGas, { verifier: runtime.addonVerifier!, skipRunAlert: duty.config.pokeSkipRunAlert });
+        const keeper = lane, deps = { lane: { wallet: keeper.wallet, submit: (a: Action) => keeper.submit(a) } };
+        const samples: { asset: string; block: string; gasUsed: number; slot: number; n: number; gasLimit: string }[] = [];
+        let earlyTicks = 0, spacing = 30;
+        const receipts = (id: number) => store.db.get<{ hash: string; gas: string }>("SELECT hash,gas FROM tx_journal WHERE id=?", id)!;
+        await duty.scanFeeds(start.block);
+        if (duty.assets().length === 0)
+            throw Error('no feed to poke: the Safe\'s addFeed has not run, or fromBlock is past it');
+        while (samples.length < options.pokes) {
+            const { block, timestamp } = await head();
+            const out = await duty.tick(block, timestamp, deps);
+            if (out.refused.length)
+                throw Error(`a due poke was refused: ${JSON.stringify(out.refused)}`);
+            if (out.submitted.length === 0) {
+                spacing = Math.min(...out.feeds.filter(f => f.known).map(f => f.minSpacing!));
+                await local.advance(Math.max(1, Math.min(...out.feeds.filter(f => f.known).map(f => f.dueAt! - Number(timestamp)))));
+                continue;
+            }
+            for (const target of out.submitted) {
+                const asset = target.split(':').pop() as Address, row = store.db.get<{ id: number }>('SELECT id FROM tx_journal WHERE EXISTS(SELECT 1 FROM json_each(targets) t WHERE t.value=?) ORDER BY id DESC LIMIT 1', target)!;
+                await settle(lane);
+                const j = store.db.get<{ verdict: string; state: string }>('SELECT verdict,state FROM tx_journal WHERE id=?', row.id)!;
+                if (j.state !== 'included' || j.verdict !== 'proved')
+                    throw Error(`unproved poke of ${asset}: ${JSON.stringify(j)}`);
+                const { hash, gas } = receipts(row.id), receipt = await pool.request<{ gasUsed: Hex; blockNumber: Hex }>('eth_getTransactionReceipt', [hash]);
+                const at = BigInt(receipt.blockNumber), feed = await readFeed(planner, recorder, asset, at), obs = await readObservation(planner, recorder, asset, Number(feed.index), at);
+                samples.push({ asset, block: at.toString(), gasUsed: Number(BigInt(receipt.gasUsed)), slot: Number(feed.index), n: Number(obs.n), gasLimit: gas });
+            }
+            // Never earlier: at the very next head nothing is due, whatever the loop does.
+            const next = await head(), early = await duty.tick(next.block, next.timestamp, deps);
+            earlyTicks++;
+            if (early.submitted.some(t => out.submitted.includes(t)))
+                throw Error('a poke went out inside minSpacing');
+        }
+        const asset = samples[0]!.asset as Address, gas = (from: number, to: number) => samples.filter(x => x.asset === asset && x.n >= from && x.n <= to).map(x => x.gasUsed);
+        const stats = (g: number[]) => g.length ? { count: g.length, min: Math.min(...g), max: Math.max(...g), mean: Math.round(g.reduce((x, y) => x + y, 0) / g.length) } : null;
+        // n counts the feed's stored samples; the ring holds 256, so from the 257th a poke overwrites.
+        report.gas = { fillingRing: stats(gas(2, 256)), wrapped: stats(gas(257, Infinity)), signedGasLimit: stats(samples.map(x => Number(x.gasLimit))), note: 'gasUsed from receipts, as transactions; a poke is signed at estimate × margin' };
+        report.samples = samples.length; report.earlyTicksThatSentNothing = earlyTicks;
+        // The real contract's refusal, through the real preflight: nothing signed, no nonce spent.
+        const noncesBefore = await pool.request<Hex>('eth_getTransactionCount', [REHEARSAL_KEEPER, 'latest']);
+        await local.advance(spacing);
+        const feed = await readFeed(planner, recorder, asset, BigInt(await pool.blockNumber()));
+        const staleAction = pokeAction(recorder, asset, Number(feed.lastTick) + maxDev + 1000, maxDev);
+        const stale = await lane.submit(staleAction) as { status: string; reason?: string; detail?: string };
+        const noncesAfter = await pool.request<Hex>('eth_getTransactionCount', [REHEARSAL_KEEPER, 'latest']);
+        if (stale.status !== 'refused' || stale.reason !== 'simulated-revert' || noncesBefore !== noncesAfter)
+            throw Error(`a poke with a stale tick was not refused before signing: ${JSON.stringify(stale)}`);
+        const named = await duty.whyRefused(staleAction, BigInt(await pool.blockNumber()));
+        if (!named?.startsWith('TickMoved('))
+            throw Error(`the stale tick's refusal is not named TickMoved: ${named}`);
+        report.staleTickRefused = { status: stale.status, reason: stale.reason, detail: stale.detail, named, nonceUnmoved: noncesBefore === noncesAfter };
+        const refreshed = await head();
+        await duty.tick(refreshed.block, refreshed.timestamp, deps);
+        await settle(lane);
+        const CONSULT = 'function consult(address,uint32) view returns (int24 meanTick,uint128 harmonicMeanLiquidity,uint128 latestLiquidity,uint128 bandLo,uint128 bandHi,bool nativeCounter)';
+        const consult = async (window: number, block: bigint) => {
+            try { return { ok: await planner.external<readonly unknown[]>(recorder, CONSULT, 'consult', [asset, window], block) }; }
+            catch (error) { const named = addonRevertOf(error); if (!named) throw error; return { refused: named.name, args: named.args.map(String) }; }
+        };
+        const here = await head();
+        report.consult600 = await consult(600, here.block);
+        // The alert, on the real answers: past maxAge with no poke.
+        const monitor = createP9MonitorRuntime(runtime.module, { identityClaims: stand, deploymentBlock: '0', identityLargeRaw: {}, routerPendingRaw: {}, maxTxAgeMs: 1000, maxPassAgeMs: 1000, identityPollMs: 10000, identityHeadLookbackBlocks: '10', readers: {}, priceFactories: [] }).monitor;
+        await monitor.addon(here.block);
+        const firing = () => store.db.all<{ key: string; severity: string }>("SELECT key,severity FROM alerts WHERE state='firing' AND key LIKE 'p9:addon%' ORDER BY key");
+        report.alertsFresh = firing();
+        const f = await readFeed(planner, recorder, asset, here.block);
+        await local.advance(Number(f.maxAge) + 1);
+        const late = await head();
+        await monitor.addon(late.block);
+        report.consultStale = await consult(600, late.block);
+        report.alertsStale = firing();
+        if (!firing().some(a => a.key === `p9:addon-feed-stale:${asset}` && a.severity === 'critical'))
+            throw Error('past maxAge with no poke: p9:addon-feed-stale is not critical');
+        const back = await duty.tick(late.block, late.timestamp, deps);
+        await settle(lane);
+        const fed = await head();
+        await monitor.addon(fed.block);
+        report.recovery = { submitted: back.submitted, alertsAfter: firing() };
+        report.journal = store.db.all("SELECT kind,verdict,state,count(*) count FROM tx_journal WHERE module='addon' GROUP BY kind,verdict,state");
+        report.target = addonPokeTarget(asset);
+        report.completed = true;
+        return report;
+    }
+    catch (error) {
+        report.error = String(error);
+        throw error;
+    }
+    finally {
+        try {
+            report.finishedAt = new Date().toISOString();
+            writeFileSync(options.output, JSON.stringify(report, (_k, v) => typeof v === 'bigint' ? String(v) : v, 2) + '\n');
+        }
+        finally {
+            lane?.close();
+            store.close();
+        }
+    }
+}
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url) && process.argv[2] === '--addon') {
+    const [rpc, predicted, feeds, database, output, pokes, line, ...extra] = process.argv.slice(3);
+    if (!rpc || !predicted || !feeds || !database || !output || !pokes || extra.length)
+        throw Error('usage: node scripts/rehearse-p9.ts --addon RPC ADDON_PREDICTED FEEDS DATABASE OUTPUT POKES [LINE_PREDICTED] (FEEDS: all:<block> or asset,asset)');
+    console.log(JSON.stringify(await runAddonRehearsal({ rpc, predicted, feeds, database, output, pokes: Number(pokes), line }), (_k, v) => typeof v === 'bigint' ? String(v) : v));
+}
+else if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
     const [rpc, config, predicted, deploymentBlock, database, output, passes, manifest, ...extra] = process.argv.slice(2);
     if (!rpc || !config || !predicted || !deploymentBlock || !database || !output || !passes || manifest === '' || extra.length)
         throw Error('usage: node scripts/rehearse-p9.ts RPC CONFIG PREDICTED DEPLOYMENT_BLOCK DATABASE OUTPUT PASSES [CANARY_MANIFEST]');

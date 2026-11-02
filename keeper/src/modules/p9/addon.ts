@@ -57,14 +57,16 @@ export function addonRevertOf(error: unknown): AddonRevert | undefined {
 const describeRevert = (r: AddonRevert) => `${r.name}(${r.args.map(String).join(',')})`;
 
 /**
- * `maxDevTicks` default: the proposal and its measurement are in HANDOFF "Run B18". A tick moved past it refuses the poke
- * (a retry next block), so too low only costs a retry; too high lets a sandwich around the keeper's transaction write a
- * moved tick into one sample of the window.
+ * `maxDevTicks` default: 20 ticks, about 0.2 %, as the design's example (HANDOFF "Run B18" has the measurement: 60.7 hours of
+ * seven real pools). A tick moved past it refuses the poke, and the next tick retries, so too low costs a retry: at 20 the
+ * worst pool measured would refuse about 0.16 % of pokes, none in a row. Too high lets a sandwich around the keeper's
+ * transaction write a moved tick: at 20 one such sample moves a 600 s mean of 20 samples by at most about 0.01 %, every
+ * sample by at most 0.2 %.
  */
-export const ADDON_MAX_DEV_TICKS = 50;
+export const ADDON_MAX_DEV_TICKS = 20;
 /**
- * The contract's bound is uint24; a deviation wider than this is no check at all: 5,000 ticks is about ±65 %, wider than
- * any band the tooling's ceilings allow (hi / lo at most 4).
+ * The contract's bound is uint24; a deviation wider than this is no check at all: 5,000 ticks is about +65 % / -39 %, as wide as
+ * the bands the tooling's ceilings allow (hi / lo at most 4).
  */
 export const ADDON_MAX_DEV_TICKS_MAX = 5_000;
 /**
