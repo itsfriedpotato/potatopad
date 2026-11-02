@@ -1,6 +1,21 @@
 # Owner-listed exclusions for the KAIRO snapshot, added to the tool's built-in defaults
-# (zero, 0x...dEaD, the KAIRO v3 pool, the Arc v4 PoolManager).
+# (zero, 0x...dEaD, the KAIRO v3 pool, the Arc v4 PoolManager). Evidence measured at block 29194401; full detail in
+# docs/migrate/M1_1_REPORT.md.
 #
-# NOT YET COMPLETE. PRD section 3 also excludes Tolly's FeeLocker. Its address is not in the PRD or in this
-# repo and has not been measured: ARC_RPC_URL was unset in the build session. Find it with
-# tools/migrate-checks g2-pool-check, add it here, and review holder-contracts.csv before publishing a root.
+# NOT YET COMPLETE. PRD section 3 excludes every pool holding the token. Of the 403 contract holders at that block,
+# 363 are EIP-7702 wallets, 1 is a Safe, and 3 are the launcher and 2 pools (below). The other 36 contracts, holding
+# 14.98M KAIRO, answer no pool or Safe interface and were not identified, so a pool or locker of an unfamiliar shape
+# could be among them.
+# Review them before publishing a root: tools/migrate-checks src/classify-holders.ts lists them.
+#
+# FeeLocker: ownerOf(position 7574) in the position manager; KAIRO's launcher returns it as locker(); it receives every
+# position fee and burns the KAIRO. 5,935 bytes of code, no name(). Holds 0 KAIRO today, listed so it stays out.
+0xE20E4297759597Da75c8998EE76Ec900600aD920 # Tolly FeeLocker
+# Launcher: KAIRO's launcher getter (selector 0x9361266c) returns it; created the token, pool and position in tx
+# 0xe95f4d088a96b698bcc9996a5a00e917a5cd2b1610fb8c62545050710ad7fcd0. Holds launch dust, not a holder's tokens.
+0xCAD7ee36Ac193BF2Eddb7B3E2736C5bdB8269C8B # Tolly launcher
+# A second KAIRO pool: token0 USDC, token1 KAIRO, factory 0xb0C2B0acb9c13079dDd871eDaF43Aabf6e88C530 (not the shared
+# Uniswap V3 factory). Holds dust.
+0xCdC0a6E36e775d5070A381e5eAf7C712B81255E7 # second KAIRO pool
+# A pool of two other tokens on the shared factory, holding stray KAIRO. PRD 3: every pool holding the token.
+0x4052ee5aCcB46785bE42910a3fe965a1855B8313 # unrelated pool holding stray KAIRO

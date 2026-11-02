@@ -8,11 +8,11 @@ ARC_RPC_URL=... npx tsx src/snapshot.ts --token 0x3EAd4E80e9e5bC0e01682D7Ee74C48
     --block <snapshot block> --exclusions exclusions.kairo.txt --out output
 ```
 
-Optional: `--creation-block N` (otherwise found by bisecting `eth_getCode`; both this and the replay need an archive-capable endpoint), `--chunk N` (default 10000, halved automatically on failure).
+Optional: `--creation-block N` (otherwise found by bisecting `eth_getCode`; both this and the replay need an archive-capable endpoint), `--chunk N` (default 10000, halved automatically when a range is refused; a rate limit is waited out).
 
 Writes `snapshot.csv`, `excluded.csv`, `tree.json` (the `StandardMerkleTree` dump, leaf types `["address","uint256"]`), `proofs.json` and `holder-contracts.csv`.
 
-Built-in exclusions: zero, `0x...dEaD`, the KAIRO v3 pool, the Arc v4 PoolManager. **Tolly's FeeLocker is not built in: its address has not been measured, and `exclusions.kairo.txt` says so. Do not publish a KAIRO root until it is added and `holder-contracts.csv` has been reviewed.**
+Built-in exclusions: zero, `0x...dEaD`, the KAIRO v3 pool, the Arc v4 PoolManager. **Tolly's FeeLocker is listed in `exclusions.kairo.txt`, not built in. That file still says NOT YET COMPLETE: 36 contract holders are unidentified. Do not publish a KAIRO root until they have been reviewed.**
 
 Exit codes: 0 ok; 1 bad input or RPC failure; 2 replay inconsistent (negative balance, malformed exclusions, empty tree); 3 the supply self-check failed.
 
