@@ -480,6 +480,9 @@ def route_venue_problems(routes=None):
                 p.append(f"ROUTES[{q}] names {ref} on the POST-DEPLOY venue {kind} ({POST_DEPLOY_VENUE[kind][1]}): never a "
                          "deploy route (the Safe approves that venue after the deploy, runbook 6.7; the route change is "
                          "6.5's, on a temp config)")
+            elif kind in ("RECORDER", "SAFE_FEED"):  # run D3 (T2): arc_constants' add-on keys
+                p.append(f"ROUTES[{q}] names {ref} on the add-on's venue {kind}: never a deploy route (the Safe enables the "
+                         "add-on after 12.11b)")
             elif kind not in VENUE:
                 p.append(f"ROUTES[{q}] names {ref} on an unknown venue {kind!r} (known deploy venues: {sorted(VENUE)})")
     return p

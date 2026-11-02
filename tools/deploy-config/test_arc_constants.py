@@ -193,9 +193,76 @@ class Configs(unittest.TestCase):
         self.assertEqual(ac.VENUE_FACTORY, {v["kind"]: v["factory"] for v in ac.deploy_venues()})
         for v in ac.KNOWN_VENUES:
             self.assertEqual(v["reader"], {"UNI_V3_TWAP": "ArgusV6UniV3TwapReader", "AERO_LITE_TWAP": "ArgusV6AeroLiteTwapReader",
-                                           "UNI_V4_SPOT": "ArgusV6UniV4SpotReader"}[v["kind"]], v["key"])
+                                           "UNI_V4_SPOT": "ArgusV6UniV4SpotReader",
+                                           "V4_RECORDED_TWAP": "ArgusV6V4RecordedTwapReader",
+                                           "SAFE_SET_PRICE": "ArgusV6SafePriceReader"}[v["kind"]], v["key"])
         self.assertEqual([v["key"] for v in ac.venues_of_kind("AERO_LITE_TWAP")], ["AERO", "AERO_CL"])
         self.assertEqual(ac.route_problems(), [])
+
+    def test_D3_the_addons_rows_are_post_deploy_and_their_pins_are_the_predicted_files(self):
+        """Run D3 (T2): one row per venue, POST_DEPLOY, every pin read from the predicted file: nothing written twice."""
+        rehearsal = {"_standIns": {}}
+        rows = ac.addon_venues(rehearsal)
+        self.assertEqual([(v["key"], v["kind"], v["stage"], v["addon"]) for v in rows],
+                         [("RECORDER", "V4_RECORDED_TWAP", ac.POST_DEPLOY, "anvil"),
+                          ("SAFE_FEED", "SAFE_SET_PRICE", ac.POST_DEPLOY, "anvil")])
+        with open(ac.ADDON_PREDICTED_FILES["anvil"]) as f:
+            c = json.load(f)["contracts"]
+        for v, venue, reader in zip(rows, ("ArgusV6V4PriceRecorder", "ArgusV6SafePriceFeed"),
+                                    ("ArgusV6V4RecordedTwapReader", "ArgusV6SafePriceReader")):
+            self.assertEqual((v["factory"], v["factoryCodeHash"], v["reader"], v["readerAddress"], v["readerCodeHash"]),
+                             (c[venue]["address"], c[venue]["runtimeCodeHash"], reader, c[reader]["address"],
+                              c[reader]["runtimeCodeHash"]))
+        src = open(os.path.join(HERE, "arc_constants.py")).read()
+        for v in rows:  # not hard-coded twice
+            self.assertNotIn(v["factory"], src)
+            self.assertNotIn(v["factoryCodeHash"], src)
+        self.assertEqual(ac.addon_rows("anvil", "/nonexistent"), [])
+
+    def test_D3_nothing_on_the_deploy_path_reads_the_addons_rows(self):
+        self.assertEqual([v["key"] for v in ac.post_deploy_venues()], ["AERO_CL"])
+        self.assertEqual(ac.route_problems(), [])
+        self.assertEqual(ac.known_venue_by_key("AERO_CL")["key"], "AERO_CL")
+        with self.assertRaises(KeyError):
+            ac.known_venue_by_key("RECORDER")  # an add-on key names a row per kind of config
+        self.assertEqual(ac.known_venue_by_key("RECORDER", {"_standIns": {}})["addon"], "anvil")
+
+    def test_D3_an_addon_venue_is_known_to_its_own_kind_of_config_only(self):
+        rec = ac.known_venue_by_key("RECORDER", {"_standIns": {}})
+        self.assertIsNone(ac.pool_venue_problem("V4_RECORDED_TWAP", rec["factory"], {"_standIns": {}}))
+        self.assertIn("not this config's", ac.pool_venue_problem("V4_RECORDED_TWAP", rec["factory"], {}))
+        self.assertIn("not this config's", ac.pool_venue_problem("V4_RECORDED_TWAP", rec["factory"]))
+        self.assertIn("not a 'SAFE_SET_PRICE' venue", ac.pool_venue_problem("SAFE_SET_PRICE", rec["factory"], {"_standIns": {}}))
+
+    def test_D3_the_addons_kinds_and_venues_are_refused_at_deploy(self):
+        """The preflight's and tools/portal9-deploy's check: named, by kind and by factory, as 0x7F83 is."""
+        rec = ac.known_venue_by_key("RECORDER", {"_standIns": {}})
+        c = load("portal9-deploy-config.json")
+        c["priceVenues"].append({"kind": "V4_RECORDED_TWAP", "factory": rec["factory"], "reader": rec["reader"]})
+        p = ac.infra_problems(c)
+        self.assertTrue(any(".priceVenues[3] is the add-on's kind V4_RECORDED_TWAP" in x for x in p), p)
+        self.assertTrue(any(".priceVenues[3] is the POST-DEPLOY venue RECORDER" in x for x in p), p)
+        c = load("portal9-deploy-config.json")
+        c["priceVenues"][1]["factory"] = rec["factory"]  # under an existing kind
+        self.assertTrue(any(".priceVenues[1] is the POST-DEPLOY venue RECORDER" in x for x in ac.infra_problems(c)))
+        c = load("portal9-deploy-config.json")
+        c["quotes"]["cirBTC"]["pricePools"][1]["venue"] = "SAFE_SET_PRICE"
+        p = ac.infra_problems(c)
+        self.assertTrue(any(".quotes.cirBTC.pricePools[1].venue is the add-on's SAFE_SET_PRICE" in x for x in p), p)
+        c = load("portal9-deploy-config.json")
+        c["quotes"]["cirBTC"]["pricePools"][1]["factory"] = rec["factory"]
+        self.assertTrue(any(".pricePools[1].factory is the POST-DEPLOY venue RECORDER" in x for x in ac.infra_problems(c)))
+        bad = dict(measure.ROUTES, EURC={"pools": [("RECORDER", "0x" + "86" * 20)], "maxDeviationBps": 0})
+        with mock.patch.object(measure, "ROUTES", bad):
+            self.assertIn("add-on's venue RECORDER", ac.infra_problems(load("portal9-deploy-config.json"))[0])
+        self.assertEqual(ac.TWAP_KINDS, ("UNI_V3_TWAP", "AERO_LITE_TWAP"))  # the deploy's floors take no add-on kind
+
+    def test_D3_the_generated_library_names_the_kinds_and_keeps_the_lines_post_deploy_venue(self):
+        sol = ac.solidity()
+        self.assertIn('k[0] = "V4_RECORDED_TWAP";', sol)
+        self.assertIn('k[1] = "SAFE_SET_PRICE";', sol)
+        body = sol.split("function postDeployVenues() internal pure returns (KnownVenue[] memory v) {\n", 1)[1].split("    }\n", 1)[0]
+        self.assertIn("v = new KnownVenue[](1);", body)
 
     def test_A18_each_cl_venues_pool_code_is_the_clone_of_its_pinned_implementation(self):
         """The pinned poolCodeHash of an Aero CL factory is keccak256 of the EIP-1167 clone of its pinned

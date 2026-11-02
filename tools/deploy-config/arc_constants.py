@@ -69,7 +69,10 @@ VENUE_FACTORY = {kind: factory for kind, factory in measure.VENUE.values()}  # U
 PIN_VENUES_BLOCK = 28_173_121
 DEPLOY, POST_DEPLOY = "DEPLOY", "POST_DEPLOY"
 READER = {"UNI_V3_TWAP": "ArgusV6UniV3TwapReader", "AERO_LITE_TWAP": "ArgusV6AeroLiteTwapReader",
-          "UNI_V4_SPOT": "ArgusV6UniV4SpotReader"}  # the reader bundle 1 binds to each kind (setPriceReader)
+          "UNI_V4_SPOT": "ArgusV6UniV4SpotReader",  # the reader bundle 1 binds to each kind (setPriceReader)
+          # Run D3 (T2): the v4 quote add-on's kinds. Their readers are set by the Safe after 12.11b, never by bundle 1.
+          "V4_RECORDED_TWAP": "ArgusV6V4RecordedTwapReader", "SAFE_SET_PRICE": "ArgusV6SafePriceReader"}
+ADDON_KINDS = ("V4_RECORDED_TWAP", "SAFE_SET_PRICE")
 KNOWN_VENUES = [
     {"key": "V3", "kind": "UNI_V3_TWAP", "factory": measure.UNI_V3_FACTORY, "stage": DEPLOY,
      "factoryCodeHash": "0x621c4819f7b62d7ddb153206bc30950bcc3f5cc9d24c45661f8c2f31dcbd166d",
@@ -107,10 +110,11 @@ def known_venue(factory):
     return next((v for v in KNOWN_VENUES if isinstance(factory, str) and v["factory"].lower() == factory.lower()), None)
 
 
-def known_venue_by_key(key):
-    """The KNOWN_VENUES row of a measure.py venue key (V3, AERO, AERO_CL, V4); a KeyError for any other key."""
+def known_venue_by_key(key, cfg=None):
+    """The KNOWN_VENUES row of a measure.py venue key (V3, AERO, AERO_CL, V4); a KeyError for any other key. Run D3: an
+    add-on key (RECORDER, SAFE_FEED) names a row per kind of config, so it needs `cfg`."""
     for v in KNOWN_VENUES:
-        if v["key"] == key:
+        if v["key"] == key and (not v.get("addon") or (cfg is not None and v["addon"] == addon_variant(cfg))):
             return v
     raise KeyError(f"no known venue {key!r}")
 
@@ -125,18 +129,23 @@ def deploy_venues():
 
 
 def post_deploy_venues():
-    return [v for v in KNOWN_VENUES if v["stage"] == POST_DEPLOY]
+    """The line's post-deploy venues: 12.11a / 12.11b name these. The add-on's rows (`addon_venues`) are POST_DEPLOY too,
+    but they are enabled after 12.11b by their own batches, so nothing on the deploy path reads them."""
+    return [v for v in KNOWN_VENUES if v["stage"] == POST_DEPLOY and not v.get("addon")]
 
 
-def pool_venue_problem(kind, factory):
+def pool_venue_problem(kind, factory, cfg=None):
     """Run A18: a price pool's (kind, factory) as setPricePools would name it: None when the factory is a known venue of
-    that kind (DEPLOY or POST-DEPLOY), else the refusal. An unknown factory is always refused."""
+    that kind (DEPLOY or POST-DEPLOY), else the refusal. An unknown factory is always refused. Run D3: an add-on venue is
+    known only for its own kind of config (the rehearsal's recorder is not production's), so it needs `cfg`."""
     v = known_venue(factory)
     if v is None:
         return f"factory {factory!r} is not a known price venue (arc_constants KNOWN_VENUES: " \
                f"{', '.join(x['key'] + ' ' + x['factory'] for x in KNOWN_VENUES)})"
     if v["kind"] != kind:
         return f"factory {factory} is the known {v['kind']} venue {v['key']}, not a {kind!r} venue"
+    if v.get("addon") and (cfg is None or v["addon"] != addon_variant(cfg)):
+        return f"factory {factory} is the {v['addon']} add-on's {v['key']}, not this config's"
     return None
 
 
@@ -167,6 +176,41 @@ def load_addon_predicted(cfg, path=None):
         return None
     with open(p) as f:
         return json.load(f)
+
+
+# Run D3 (T2): the add-on's two venues, POST_DEPLOY rows of KNOWN_VENUES: refused at deploy everywhere, as 0x7F83 is, and
+# approved by the Safe after 12.11b. One row per predicted file that exists. Every pin is the predicted file's, written
+# from the build by `tools/portal9-addon-deploy predict` and compared with the build by a test: no address or hash is
+# written here. A rehearsal row and a production row differ in `addon`, and each is known only to its kind of config.
+ADDON_VENUE_CONTRACTS = {"RECORDER": ("V4_RECORDED_TWAP", "ArgusV6V4PriceRecorder"),
+                         "SAFE_FEED": ("SAFE_SET_PRICE", "ArgusV6SafePriceFeed")}
+
+
+def addon_rows(variant, path):
+    """The add-on's KNOWN_VENUES rows from one predicted file; none when it does not exist or does not read as one."""
+    try:
+        with open(path) as f:
+            contracts = json.load(f)["contracts"]
+        rows = []
+        for key, (kind, name) in ADDON_VENUE_CONTRACTS.items():
+            reader = contracts[READER[kind]]
+            rows.append({"key": key, "kind": kind, "factory": contracts[name]["address"], "stage": POST_DEPLOY,
+                         "factoryCodeHash": contracts[name]["runtimeCodeHash"], "poolImplementation": None,
+                         "poolImplementationCodeHash": None, "poolCodeHash": None, "poolInitCodeHash": None,
+                         "tiers": None, "reader": READER[kind], "readerAddress": reader["address"],
+                         "readerCodeHash": reader["runtimeCodeHash"], "addon": variant})
+        return rows
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+
+for _variant, _path in ADDON_PREDICTED_FILES.items():
+    KNOWN_VENUES.extend(addon_rows(_variant, _path))
+
+
+def addon_venues(cfg):
+    """The add-on's two venue rows for this kind of config; empty until its predicted file exists."""
+    return [v for v in KNOWN_VENUES if v.get("addon") == addon_variant(cfg)]
 
 
 def addon_predicted_problems(cfg, path=None, out=ADDON_OUT):
@@ -539,6 +583,15 @@ def _sol_measured():
                  f'{kv["factoryCodeHash"]}, {kv["poolImplementationCodeHash"]}, {kv["poolCodeHash"]});')
     o += ["    }",
           "",
+          "    /// @notice Run D3 (T2): the v4 quote add-on's venue kinds (arc_constants.py ADDON_KINDS), refused at deploy. Their",
+          "    ///         venues' addresses depend on the Safe, so they are not compiled in: `postDeployVenues` stays the line's",
+          "    ///         own (12.11a / 12.11b), and the add-on's are in its predicted file (`CheckPortal9` reads it).",
+          "    function addonKinds() internal pure returns (string[] memory k) {",
+          f"        k = new string[]({len(ADDON_KINDS)});"]
+    for i, kind in enumerate(ADDON_KINDS):
+        o.append(f'        k[{i}] = "{kind}";')
+    o += ["    }",
+          "",
           "    /// @notice `line.dexFactories`, in measure.py's order (kindId: ArgusV6Types VenueKind).",
           "    function dexFactories() internal pure returns (DexFactory[] memory d) {",
           f"        d = new DexFactory[]({len(DEX_FACTORY)});"]
@@ -660,6 +713,10 @@ def _infra_problems(cfg, script):
         for i, ((venue, ref), pool, exp) in enumerate(zip(routes, pools, expected_pools(sym))):
             kind, factory = exp["kind"], exp["factory"]
             at = f".quotes.{sym}.pricePools[{i}]"
+            if isinstance(pool, dict) and pool.get("venue") in ADDON_KINDS:  # run D3 (T2): named, as 0x7F83 is
+                add(f"{at}.venue is the add-on's {pool['venue']}: never a deploy route (the Safe enables the add-on after "
+                    "12.11b)")
+                continue
             if not isinstance(pool, dict) or pool.get("venue") != kind:
                 add(f"{at}.venue is {pool.get('venue') if isinstance(pool, dict) else pool!r}, not {kind} (ROUTES)")
                 continue
@@ -692,6 +749,9 @@ def _infra_problems(cfg, script):
     venues = cfg.get("priceVenues")
     for i, v in enumerate(venues if isinstance(venues, list) else []):  # run A18: a post-deploy venue, named
         kv = known_venue(v.get("factory")) if isinstance(v, dict) else None
+        if isinstance(v, dict) and v.get("kind") in ADDON_KINDS:  # run D3 (T2): by kind, whatever its factory
+            add(f".priceVenues[{i}] is the add-on's kind {v['kind']}: never in bundle 1's priceVenues (the Safe enables "
+                "the add-on after 12.11b)")
         if kv is not None and kv["stage"] == POST_DEPLOY:
             add(f".priceVenues[{i}] is the POST-DEPLOY venue {kv['key']} {kv['factory']}: never in bundle 1's priceVenues "
                 "(the Safe approves it after the deploy, runbook 6.7)")
@@ -742,9 +802,9 @@ def route_problems():
     """Run A18: measure.py's ROUTES name DEPLOY venues only (measure.route_venue_problems), and its VENUE / POST_DEPLOY_VENUE
     maps are exactly KNOWN_VENUES' stages, so the deploy tables and the known list cannot drift apart."""
     p = list(measure.route_venue_problems())
-    want = {v["key"]: (v["kind"], v["factory"].lower()) for v in KNOWN_VENUES}
+    want = {v["key"]: (v["kind"], v["factory"].lower()) for v in KNOWN_VENUES if not v.get("addon")}
     for name, stage, got in (("VENUE", DEPLOY, measure.VENUE), ("POST_DEPLOY_VENUE", POST_DEPLOY, measure.POST_DEPLOY_VENUE)):
-        keys = [v["key"] for v in KNOWN_VENUES if v["stage"] == stage]
+        keys = [v["key"] for v in KNOWN_VENUES if v["stage"] == stage and not v.get("addon")]  # run D3: measure.py's rows
         if list(got) != keys or any((k, f.lower()) != want[key] for key, (k, f) in got.items()):
             p.append(f"measure.py {name} {got} is not KNOWN_VENUES' {stage} rows {keys}")
     return p

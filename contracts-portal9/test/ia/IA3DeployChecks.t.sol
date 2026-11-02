@@ -1442,6 +1442,45 @@ contract IA3DeployChecksTest is Test {
         }
     }
 
+    /// @notice Run D3 (T2): the v4 quote add-on's kinds are refused at deploy as 0x7F83 is: in bundle 1's `priceVenues`, as
+    ///         a fourth venue, and in any route pool. `addonKinds` is generated; the addresses depend on the Safe.
+    function test_D3_measuredPinsRefuseTheAddonKinds() public {
+        Portal9Cfg memory k = h.load(string.concat(vm.projectRoot(), DEPLOY_DIR, "portal9-deploy-config.json"));
+        h.requireMeasuredPins(k); // control
+        string memory j = k.json;
+        string[] memory kinds = ArcK.addonKinds();
+        assertEq(kinds.length, 2);
+        assertEq(kinds[0], "V4_RECORDED_TWAP");
+        assertEq(kinds[1], "SAFE_SET_PRICE");
+        ArcK.Venue[] memory dep = ArcK.priceVenues();
+        for (uint256 x; x < kinds.length; ++x) {
+            for (uint256 i; i < dep.length; ++i) {
+                assertTrue(keccak256(bytes(dep[i].kind)) != keccak256(bytes(kinds[x])), "an add-on kind is never a deploy venue");
+            }
+            string[3] memory from = [
+                string('"kind": "AERO_LITE_TWAP",\n      "factory": "0xb89Df768aF2CFE637ceB352c587Fe8edAf491d03"'),
+                '"reader": "ArgusV6UniV4SpotReader"\n    }',
+                '"venue": "AERO_LITE_TWAP",\n          "factory": "0xb89Df768aF2CFE637ceB352c587Fe8edAf491d03"'
+            ];
+            string[3] memory to = [
+                string.concat('"kind": "', kinds[x], '",\n      "factory": "0xb89Df768aF2CFE637ceB352c587Fe8edAf491d03"'),
+                string.concat(
+                    '"reader": "ArgusV6UniV4SpotReader"\n    },\n    {\n      "kind": "',
+                    kinds[x],
+                    '",\n      "factory": "0x0000000000000000000000000000000000000abc",\n      "reader": "R"\n    }'
+                ),
+                string.concat('"venue": "', kinds[x], '",\n          "factory": "0xb89Df768aF2CFE637ceB352c587Fe8edAf491d03"')
+            ];
+            for (uint256 i; i < from.length; ++i) {
+                string memory bad = vm.replace(j, from[i], to[i]);
+                assertTrue(keccak256(bytes(bad)) != keccak256(bytes(j)), string.concat("case did not apply: ", vm.toString(i)));
+                k.json = bad;
+                (bool ok,) = address(h).call(abi.encodeCall(h.requireMeasuredPins, (k)));
+                assertFalse(ok, string.concat(kinds[x], " case ", vm.toString(i)));
+            }
+        }
+    }
+
     /// @notice (j) r2 verify: the Safe bundle refuses a predicted line that is not this config's CREATE2 predictions,
     ///         so a wallet (or any constructor argument) edited after the predictions cannot reach `setWallets`.
     function test_J_bundleRequiresThePredictedLineOfThisConfig() public {

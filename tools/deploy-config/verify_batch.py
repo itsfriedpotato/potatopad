@@ -693,6 +693,10 @@ def expected_configure(cfg, predicted, sigs):
                             "fee": int(s["v4Key"]["fee"]), "tickSpacing": int(s["v4Key"]["tickSpacing"]),
                             "hooks": lo(s["v4Key"]["hooks"])},
                   "twapWindow": int(s["twapWindow"]), "minLiquidity": int(s["minLiquidity"])} for s in q["pricePools"]]
+        for s in q["pricePools"]:  # run D3 (T2): the add-on is enabled after 12.11b, never by bundle 1
+            if s.get("venue") in arc_constants.ADDON_KINDS or (arc_constants.known_venue(s.get("factory")) or {}).get("addon"):
+                raise Refused(f"configure: {name}'s route names the add-on's {s.get('venue')} {s.get('factory')}: never a "
+                              "deploy route (the Safe enables the add-on after 12.11b)")
         out.append((qr, calldata(sigs, pps, [lo(q["address"]), specs, int(q["maxDeviationBps"])])))
     out.append((lc, calldata(sigs, "setLaunchFee(uint256)", [int(cfg["line"]["launchFee"])])))
     out.append((lc, calldata(sigs, "setTreasuryBps(uint16)", [int(cfg["line"]["treasuryBps"])])))

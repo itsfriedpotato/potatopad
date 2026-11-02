@@ -163,6 +163,15 @@ library Portal9ArcConstants {
         v[0] = KnownVenue("AERO_LITE_TWAP", 0x7F83235643181E440433400a027618Cd50879751, 0x1642634C8CB1C9f1B84c9a1a08534F8c3F4E89f8, 0xa1e59904fa067e5c6dd0fb484a46a61a49eb583dac80777bb51c9544d551af77, 0x041172c7cbffc45627f9dd52727a0124cd6eeb2b5830ab392df54f71a6948693, 0x55e3735acd886d76160bfd959db31dd476e73e46e8a0d70ac36e4c53ef5a2a45);
     }
 
+    /// @notice Run D3 (T2): the v4 quote add-on's venue kinds (arc_constants.py ADDON_KINDS), refused at deploy. Their
+    ///         venues' addresses depend on the Safe, so they are not compiled in: `postDeployVenues` stays the line's
+    ///         own (12.11a / 12.11b), and the add-on's are in its predicted file (`CheckPortal9` reads it).
+    function addonKinds() internal pure returns (string[] memory k) {
+        k = new string[](2);
+        k[0] = "V4_RECORDED_TWAP";
+        k[1] = "SAFE_SET_PRICE";
+    }
+
     /// @notice `line.dexFactories`, in measure.py's order (kindId: ArgusV6Types VenueKind).
     function dexFactories() internal pure returns (DexFactory[] memory d) {
         d = new DexFactory[](3);

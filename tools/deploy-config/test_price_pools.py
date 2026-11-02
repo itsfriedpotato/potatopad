@@ -36,6 +36,16 @@ def cfg_file(c):
         json.dump(c, f)
     return p
 
+def load_anvil_like():
+    with open(os.path.join(os.path.dirname(os.path.dirname(HERE)), "docs", "portal9", "deploy",
+                           "portal9-deploy-config.anvil.json")) as f:
+        c = json.load(f)
+    a = c["addresses"]
+    for k in ("buybackWallet", "teamWallet"):
+        a[k] = a[k] or "0x" + "3" * 40
+    return c
+
+
 class Rules(unittest.TestCase):
     def two(self):
         return [{"venue": "AERO_LITE_TWAP", "twapWindow": 600, "minLiquidity": "5", "pool": "0x" + "0a" * 20},
@@ -176,6 +186,28 @@ class Bundle(unittest.TestCase):
         b5, _ = pp.build(c, pred, "EURC", False, PREDICTED, cfg_file(c))
         self.assertEqual((len(b5["transactions"]), b5["meta"]["name"]), (1, "Portal 9 price pools EURC (runbook 6.5)"))
         self.assertEqual(vb.check_arguments(b5, c, pred, idx), "pricepools")
+
+    def test_D3_bundle_1_refuses_the_addon(self):
+        """Run D3 (T2): verify_batch's bundle-1 check, in priceVenues and in a route, by the known list and by kind."""
+        import arc_constants as ac
+        c = load_anvil_like()
+        rec = ac.known_venue_by_key("RECORDER", {"_standIns": {}})
+        sigs = vb.sig_index(vb.abi_index())
+        pred = {"line": {k: "0x" + "1" * 40 for k in ("QuoteRegistry", "LineControl", "FeeRouter", "UniV3TwapReader",
+                                                      "AeroLiteTwapReader", "UniV4SpotReader", "BasketFactory", "Zap")}}
+        bad = json.loads(json.dumps(c))
+        bad["priceVenues"].append({"kind": "V4_RECORDED_TWAP", "factory": rec["factory"], "reader": rec["reader"]})
+        with self.assertRaisesRegex(vb.Refused, "kind 'V4_RECORDED_TWAP' has no reader"):
+            vb.expected_configure(bad, pred, sigs)
+        bad = json.loads(json.dumps(c))
+        bad["priceVenues"][0]["factory"] = rec["factory"]
+        with self.assertRaisesRegex(vb.Refused, "not a DEPLOY venue of that kind"):
+            vb.expected_configure(bad, pred, sigs)
+        for venue, factory in (("SAFE_SET_PRICE", "0x" + "2" * 40), ("AERO_LITE_TWAP", rec["factory"])):
+            bad = json.loads(json.dumps(c))
+            bad["quotes"]["EURC"]["pricePools"][0].update(venue=venue, factory=factory)
+            with self.assertRaisesRegex(vb.Refused, "never a deploy route"):
+                vb.expected_configure(bad, pred, sigs)
 
     def test_A18_bundle_1_never_approves_a_post_deploy_venue(self):
         """Run A18 item 2: the configure bundle's re-derivation refuses a config whose priceVenues names 0x7F83 (in
