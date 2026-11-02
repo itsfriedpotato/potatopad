@@ -1069,6 +1069,135 @@ stored; `PricePoolsSet` in the index gives the old and new hash and the block.
 The form holds no signature across a change: on any of these it discards the unsent permit and starts the preview again
 (§3.1). A permit signed elsewhere with the old hash is refused the same way by the simulation before sending (§3.1 item 5).
 
+#### 2.6.5 Trading a launch whose quote is a v4 token
+
+**What the site sends is new to PR #144**, which sends one exact-in hop in the launch's quote (`[SITE]
+ark-web/lib/portal9Trade.ts:17-21`, `:310-322`; `lib/swap.ts:576-578`). It stays: **a holder of Q trades Q ↔ L on one
+hop, exactly as today**. The add-on's addition is the USDC buyer and seller of launch **L** on quote **Q**:
+
+- **Buy:** USDC → Q → L. **Sell:** L → Q → USDC. Two hops, L's Portal 9 pool last on a buy and first on a sell: within
+  the route rule (§1.7), and the site routes it itself (AF-37, never an aggregator).
+- **What it never does:** a third hop; so a Q with no direct USDC pool has no USDC route (below).
+
+**Which pool is Q's leg.** The route needs Q's full `PoolKey`, and the source depends on the model:
+
+| Q is | Source of the key | Checks, all before quoting |
+|---|---|---|
+| Priced by M3 | `recorder.keyOf(Q)` ([ADDON] `src/ArgusV6V4PriceRecorder.sol:345-347`). The recorder holds it because the registry cannot ([ADDON] `src/ArgusV6V4RecordedTwapReader.sol:17-19`) | The key's id (`keccak256(abi.encode(key))`) equals `feed(Q).poolId` and the entry's `poolId`. The recorder's hook rule already held at `addFeed` (`:241-243`) |
+| A Portal 9 launch, M1 | `Portal.launches(Q)`: `hook`, `quote`, `poolId`, `tokenIsToken0` (`src/types/ArgusV6Types.sol:136-146`), and the key as `[SITE] ark-web/lib/portal9Trade.ts:108-113` builds it (dynamic fee, spacing 200) | `launches(Q).quote` is the USDC token, and the built key's id equals `poolId`. Otherwise no route: a Portal 9 Q on EURC or a basket has no USDC pool, and USDC → EURC → Q → L is three hops |
+| A Portal 7/8 token, M1 (M1-only) | **A config file**: the chain holds no key for it. M1's feed has no pool, and the keeper's `m1Pools` is by hand for the same reason (`[KEEPER] keeper/HANDOFF.md:1539`, found item 11). Proposed `PORTAL9_ADDON_ROUTES_FILE`, server-only: asset → PoolKey, in the keeper's shape (`:1425`); OPEN: Potato, §6.2 O21 | One currency is Q and the other the USDC token; the pool initialized (`StateView.getSlot0`, §5); the hook's permission bits are Portal 7's `0x2044` or Portal 8's `0x20CC`, and `hook.portal()` is Portal 7 `0xb021be536808f551b31789422fd28a6c9c6e97da` or Portal 8 `0xeed7559b8a6abf64427dc41cb5cc6400109c5d93`, matching the bits (`ADDON_CONTRACTS.md` §1 item 1; `[SITE] ark-web/integrations/defillama/upstream/dimension-adapters/fees/arguspad/index.ts:23`, `:55`) |
+| Any other M1 token | The same file; hook 0 only | As above, with `hooks` = 0. A hook not in this table refuses |
+
+**A native-counter leg is refused.** The recorder allows a Q priced from a native USDC pool (`nativeCounter`, [ADDON]
+`src/ArgusV6V4PriceRecorder.sol:446-453`), and the design's survey found 15,096 tokens with only such a pool
+(`V4_QUOTE_READER_DESIGN.md` §4). As a **price** that works. As a **route** it would send `value`, in 18 decimals, and the
+trade path's rule is `value: 0` (`[SITE] ark-web/lib/portal9Trade.ts:385`; `lib/swap.ts:674-675`). So
+`keyOf(Q).currency0 == 0` means no USDC route: OPEN (Potato, §6.2 O21) if M wants it later, with its own tests.
+
+**The hooked legs: exact-in, and why.** Q's pool may be hookless, or a hooked pool: Portal 9 (`0x28EC`), Portal 8
+(`0x20CC`), Portal 7 (`0x2044`). **The site sends exact-in only, with no price limit, on every leg.** The reasons, as the
+source gives them:
+- `PartialFill` reverts a swap that does not fill completely, in **all four** orientations, exact-in and exact-out alike
+  (`src/libraries/ArgusV6SwapCases.sol:19-22`, `:88-114`), and it says to use "a minimum output at the router" for
+  slippage, not a price limit. So PartialFill does not by itself rule out exact-out. It rules out a **price limit**:
+  `sqrtPriceLimitX96` stays 0, or the route stops early and reverts (`[SITE] ark-web/lib/swap.ts:632-634`);
+- exact-out **is** refused for L's first 3 seconds (`ExactOutputInSnipeWindow`, `src/ArgusV6TaxHook.sol:312`);
+- only exact-in gives one floor over a two-hop route that the site can quote without an allowance (below), and chaining
+  it is what the fork proved (`3fe7f7b7:contracts-portal9/test/fullline/fork/BondLatchGasSweep.t.sol:238-259`).
+- **Portal 7/8 sources are not at any ref read here.** Portal 8's swap cases are the line's ancestor
+  (`src/libraries/ArgusV6SwapCases.sol:27`); Portal 7's are not read. The probe below is what decides, leg by leg.
+
+A `PartialFill` on either leg refuses the whole route: nothing moves, and no partial route is ever left holding Q, because
+Q only passes through the PoolManager as a delta within one `unlock`.
+
+**The Universal Router path.** Same command and actions as #144 but the path action, as the line's own fork test builds
+it on Arc's real router and pool, with the swap asserted to pay out
+(`3fe7f7b7:contracts-portal9/test/fullline/fork/BondLatchGasSweep.t.sol:236-259`, `:162-166`, `BondReadMultiHop.t.sol:63-83`):
+
+```
+execute(commands = 0x10 /* V4_SWAP */, inputs = [abi.encode(actions, params)], deadline)   // value 0
+actions = 0x07 0x0c 0x0f   // SWAP_EXACT_IN, SETTLE_ALL, TAKE_ALL
+params[0] = abi.encode(ExactInputParams(currencyIn, path, minHopPriceX36 = [], amountIn, amountOutMinimum))
+params[1] = abi.encode(currencyIn, amountIn)            // SETTLE_ALL's ceiling
+params[2] = abi.encode(currencyOut, amountOutMinimum)   // TAKE_ALL's floor
+
+Buy:  currencyIn = USDC, currencyOut = L
+      path = [(Q, keyQ.fee, keyQ.tickSpacing, keyQ.hooks, ""), (L, 0x800000, 200, hookL, "")]
+Sell: currencyIn = L, currencyOut = USDC
+      path = [(Q, 0x800000, 200, hookL, ""), (USDC, keyQ.fee, keyQ.tickSpacing, keyQ.hooks, "")]
+```
+
+Each hop is `PathKey(intermediateCurrency, fee, tickSpacing, hooks, hookData)`. The USDC token is
+`0x3600000000000000000000000000000000000000`, never native. **`ExactInputParams` has five fields, `minHopPriceX36`
+third**, as an empty array: the shape of the line's `v4-periphery` (`03b2d093`, `src/interfaces/IV4Router.sol:38-44`) and the
+one the fork test paid out with. Per-hop floors stay unused: the route has one floor, and the empty array is what was
+proved. (`[SITE] ark-web/lib/swap.ts:568-574` explains its six-field single-hop struct by a `sqrtPriceLimitX96`; in this
+`v4-periphery` that word is `minHopPriceX36`, 0 either way, so #144's single hop is unaffected.) Approvals as #144: the
+exact amount of `currencyIn` to Permit2, then Permit2 to the router, expiring in 1,800 s (Appendix B.7). A sell's L is
+pulled by `SETTLE_ALL` after the swaps, as on one hop.
+
+**The quote: the same method as a single hop, through the real transport (X20).** `eth_call` from the trader at a pinned
+fresh head block (`[SITE] ark-web/lib/portal9Trade.ts:92-99`), the exact `execute` above with **`amountOutMinimum =
+2^128 − 1`**, and the net output read from the router's `V4TooLittleReceived(minimum, received)`
+(`0x8b063d73`):
+- it is raised in the swap action itself, before `SETTLE_ALL` (`v4-periphery` `src/V4Router.sol:130`), so **no balance or
+  allowance is needed** to quote, and a hooked leg's tax is already out of `received` (`:118`, `:126`);
+- accept it only when `minimum` is exactly `2^128 − 1` and it is not wrapped in `WrappedError`, as #144 does
+  (`[SITE] ark-web/lib/portal9Trade.ts:336`). That check also catches a wrong path shape, which would decode to another
+  number or nothing: no quote, no trade;
+- any other revert refuses the quote with its decoded message (`describePortal9Revert`, `:224-254`), `PartialFill` and
+  `InvalidAmount` included. Name the leg: `WrappedError`'s first argument is the hook;
+- **consistent with X20 and X21:** it is a plain `eth_call` on the relay's allowlist (`[SITE]
+  ark-web/app/api/rpc/route.ts:37-56`), with no state override, no `eth_simulateV1`, no `debug_traceCall` and no server
+  path. It needs what X20 fixes, the transport keeping a revert's `data`, and **it is tested through the real transport**
+  (`arcTransport`, `/api/rpc`, a node), on hookless and hooked legs, buy and sell;
+- **why not §2.1 item 3's method:** the opening buy has no route and no revert to read (`launch` returns only an address,
+  and its logs need a simulation). This swap reverts with the number, so it needs no paid node;
+- **Not measured:** the two-hop revert on Arc itself. The fork test sends with floor 0; #144's measurement of the revert is
+  one hop (`[SITE] ark-web/lib/portal9Trade.ts:29-30`). `V4Router.sol:130` is from the periphery the line builds against,
+  not the deployed bytecode. Potato's transport test proves it (§6.2 O22).
+
+**What the preview shows:** the net output (the binding figure); the route; for each leg, its net output, from a second
+`eth_call` of the first leg alone, a display only; the tax of each Portal 9 leg as #144 computes it (`portal9BuyFee`,
+`portal9SellFee`, `currentSurchargeBps`, `:282-308`); a Portal 7/8 or hookless leg's cost as "included in the output";
+impact per pool. Draft: "Route: USDC → {Q} → {L}. Your trade pays each pool's own tax and moves both prices." With W2's
+last sentence when Q prices from its own pool.
+
+**Slippage:** one floor, on the final output, by the trade panel's rule: `floor(quote × (10,000 − slippageBps) / 10,000)`,
+0.1–10%, default 1% (DR-S-17; `:52-54`, `:278-280`; §2.1 item 3), as both `amountOutMinimum` and `TAKE_ALL`'s floor. It
+covers both pools. A floor rounding to 0 refuses (`:373`). The 60 s preview age and the re-quote at a fresh block before the
+wallet prompt stay (`:51`; Appendix B.7), and a re-quote under the floor refuses.
+
+**Gas.** `estimate × 12/10 + PORTAL9_BOND_READ_HEADROOM` while L is unbonded (§1.7): L's quote is not USD, so the hook can
+read the price. At most **one** leg reads the registry: a Portal 9 Q on this route has USDC as its own quote, so its hook takes
+1e18 without a call (`src/ArgusV6TaxHook.sol:384`, `:399`). The 204,000 reserve's ≥ 20% margin was measured with a
+**hookless** second hop (USDC/EURC; `BondReadMultiHop.t.sol:10-12`), so on a sell through a **hooked** Q leg, whose tail is
+longer, that margin is **not measured**. The site's own sends do not rest on it. With B the gas before L's read and T the gas
+after, a read using its whole 600,000 still leaves `1.2(B + T) + 804,000 − B − 600,000 = 0.2B + 1.2T + 204,000`, more than T.
+That is arithmetic on the formula, not a measurement (§6.2 O22), and the promise is for site sends only (§1.7). Portal 7/8
+hooks' gas is whatever the estimate finds.
+
+**After the receipt:** #144's confirmation holds per pool. Exactly one PoolManager `Swap` for L's pool id, one `FeeBooked`
+from L's hook, delivery measured from the output token's own `Transfer`s (`:567-576`). Add: exactly one `Swap` for Q's
+pool id, and one `FeeBooked` when Q's leg is a Portal 9 hook (Portal 7/8 hooks emit their own).
+
+**What the site refuses**, each before any wallet prompt:
+
+| Case | Draft copy (draft; OPEN: Potato) |
+|---|---|
+| No direct USDC pool for Q (would be three or more hops; §1.7) | "There is no direct USDC route to {Q}. Hold {Q} to trade {L}." |
+| A native-counter Q pool | The same |
+| M1 Q with no configured route; a hook outside the table above | The same |
+| A key whose id does not match the feed, the launch record or the entry | "This route could not be verified." |
+| Exact-out, a price limit, a per-hop floor, `value` ≠ 0, an aggregator | Never built (AF-37) |
+| The probe gives no `V4TooLittleReceived(2^128 − 1, x)`, or x = 0 | "No quote is available for this amount." (a quote is required) |
+| Q is USD | Not a two-hop case: one hop, as today |
+| Q is a basket | The Zap, or §2.6.6. Never a two-hop route through a basket |
+
+**A paused quote does not touch any of this.** A trade needs no USD price (§2.6.2); the route keeps working while Q does
+not price, and even after `removeFeed`, for a key the site already holds, since the pool still exists. Reading `keyOf` then
+returns nothing, so a fresh load falls to "no route". Holders of Q keep one hop.
+
 ## 3. The portable logic to carry over from PR #144
 
 G5's recommendation names four pieces of portable logic, and this window adds three register items. The
