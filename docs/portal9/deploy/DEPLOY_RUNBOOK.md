@@ -102,7 +102,7 @@
 > creation transaction; `bundle` re-predicts and refuses a predicted file that differs). The only direct `forge script`
 > runs allowed are the ones the tool has no subcommand for (it never broadcasts or signs), listed in §3, "The
 > tool-first rule", in that table's order. **This rule overrides §4 and §5.3 of the deploy-scripts report where they
-> differ.** The rehearsal on an `.anvil.json` copy (§3 step 2) is exempt.
+> differ.** The rehearsal on an `.anvil.json` copy (§3 step 2) is exempt. **Run A23: the add-on adds no exception:** its deploy goes through `tools/portal9-broadcast addon-deploy`, its Safe batches through `addon_batch.py`, `venues.py` and `price_pools.py`, and no direct `forge script` of `DeployAddon` broadcasts (§6.8).
 >
 > **Why: M ruled (2026-10-07) that two (j) findings stay logged, not fixed** (`docs/portal9/audit/AUDIT_CHANGELOG.md`,
 > row J-R2-SC, the (j) entry's Lows, and entry (k)):
@@ -168,6 +168,8 @@ Every row is checked by the preflight (§2) unless it says otherwise; the forge 
 (2026-10-27): seven canaries (no GBPA canary either: GBPA is not admitted at deploy, §6.4), five quotes funded (USDC,
 EURC, cirBTC, XAUM, ARGUS); the same rule gives ~$2,940 (7 × 8 buys × $50 + 500 bps)**, plus the EURC canary's $50 opening buy and the seeds (about $0.01 each in the rehearsal); **the exact totals come from the production `portal9-safe-bundle-canary-fund.md` after 12.2**, which prices them at that block, so fund 12.1 with a margin); the trader's own USDC gas |
 | 18 | **Portal 1–7 treasury EOA and Portal 8 treasury Safe**: confirm the two addresses (§7; both re-read live at block 24,639,000, 2026-10-06 (h)), and supply who holds the EOA's key and **which person holds each of the Safe's 4 owner keys** (the owner addresses and the 3-of-4 threshold are now read live, §7; the key holders are not in the repo or on chain) | not in the config: §7 is a post-deploy step, not a deploy input, so the preflight does not check it | n/a | by hand, before §7: re-read owners/threshold (§7 command) and confirm they still equal §7's table |
+| 19 | **The v4 quote add-on's config (after deploy day; §6.8, DR-C-115):** none typed: `tools/portal9-addon-deploy predict --production` writes `docs/portal9/addon/addon-config.json` and `addon-predicted-addresses.json` from `addresses.safe` and the line's predicted file; each Safe step's temp config adds an `addon` block | `docs/portal9/addon/`, the temp config | not deploy-day inputs; the files do not exist until the Safe does | `tools/portal9-broadcast addon-deploy`'s gates; `verify_batch.py addon-<op>` |
+| 20 | **The dedicated add-on keeper key (§6.8 C):** a new wallet, role `addon` in `operations.json`, keystore on the keeper's host, topped up like a crank wallet. Not the crank wallet `addresses.keeper`: `addon_batch.py` refuses it in production and `handoff-check` warns on a crank wallet and refuses a holder or the hub | `operations.json`, `p9.yaml` `params.addon.keeper`, `addon.keeper` and `addon.keepers` in the temp config | open (Potato; keeper H2) | `handoff-check`; `p9:addon-keeper-mismatch` |
 
 **Identity verification in front of the signing service (row 9).** The X / GitHub verification that decides whether
 the signing service signs a claim is **Potato's** (an "addon" he mentioned; details pending). It is off-chain and not
@@ -350,7 +352,7 @@ since run A17: 5 `admitQuote` + 4 `setPricePools`; no WETH or GBPA call**; `paus
 | 12.10 | M, team | `tools/portal9-deploy etherscan-launch --rpc-url arc --token <the ~~9~~ ~~8~~ 7 canary tokens, the manifest's `canaries[].token`> --verify` (read-only), then the per-launch seeds by hand (§5 item 4) | — | ~~14~~ ~~13~~ **12** | every part `recompiledEqual: true`; each seed page an exact match |
 | 12.11 | M, Safe | `check --safe-nonce 12` (~~14~~ ~~13~~; the manifest's `claims.nonceAfter`, run A17), event scan `--stage final` twice (it reads the manifest beside the config: a skipped or dropped canary has no `Launched`) (**v2.30:** expects exactly one Portal-deposited vesting-vault `Locked`, the EURC canary's; other depositors' locks are listed as third-party activity, R2-T-1), then **`LineControl.unpause()`** | ~~14~~ ~~13~~ **12** (`unpause.safeTxNonce`) | ~~15~~ ~~14~~ **13** (`unpause.nonceAfter`) | §6 |
 | 12.11a | Safe | **Run A20 (M, 2026-10-28; register DR-C-112; AF-326): list Aero's full-launch CL factory for `markPool`, right after 12.11's unpause, before 12.12.** ONE Safe transaction **made by hand in the Safe UI** (contract interaction, as step 9's `setSignerSet`; not in bundle 1, no tool builds it): to **`LineControl`** = `jq -r .line.LineControl docs/portal9/deploy/portal9-predicted-addresses.json` (the address 12.11's `check` verified), value 0, call **`addDexFactory(address factory, uint8 kind)`** (selector `0x21a8c1cc`) with `factory` = **`0x7F83235643181E440433400a027618Cd50879751`** and `kind` = **`2`** (`VenueKind.CL_TICKSPACING`, `contracts-portal9/src/types/ArgusV6Types.sol:47`; the config's `kindId` 2, `line.dexFactories`). **Add-only, never removable** (the kind can be corrected once, `correctDexFactoryKind`): every signer runs §6's "12.11a checklist" before signing. ~~After a §6.3 drop the nonce is the manifest's shifted `unpause.nonceAfter`~~ **Run A21 (T1): a §6.3 drop moves no nonce** (the dropped canary's nonce is a Safe rejection), so 12.11a stays at `dexFactory.safeTxNonce` | **13** (`dexFactory.safeTxNonce` = `unpause.nonceAfter`; run A21: from the manifest) | **14** (`dexFactory.nonceAfter`) | `cast call <lc> "dexFactories(address)(bool,uint8)" 0x7F83235643181E440433400a027618Cd50879751 --rpc-url arc` prints `true` and `2`; the receipt holds exactly one `DexFactoryAdded(0x7F83…, 2)` from `<lc>`; `launchesPaused()` still `false`; then the keeper's `p9.yaml` entry (§6); then 12.11b |
-| 12.11b | Safe | **Run A21 (M, 2026-10-30; register DR-C-113): approve Aero's `0x7F83` as an `AERO_LITE_TWAP` price venue on deploy day, right after 12.11a, before 12.12.** ONE Safe transaction, ONE call, §6.7's procedure: `python3 tools/deploy-config/venues.py bundle --factory 0x7F83235643181E440433400a027618Cd50879751 --out docs/portal9/deploy/portal9-safe-bundle-price-venue-AERO_CL.json` (the manifest's `priceVenue.file`) = `QuoteRegistry.setPriceVenue(0x7F83235643181E440433400a027618Cd50879751, bytes32("AERO_LITE_TWAP"), true)` to `.line.QuoteRegistry`, then `verify_batch.py anchors` and every signer's `verify` at the manifest's `priceVenue.safeTxNonce` (§3.1; `verify` refuses any other nonce). **It approves the venue only: no route changes on deploy day** (EURC, cirBTC, WETH and GBPA stay on §6.5's gated sequence and M's concentration rule). §6's "12.11b" and its checklist (the SafeTx hash from `tools/portal9-deploy safe-tx-hash --step 12.11b`, out of band) | **14** (`priceVenue.safeTxNonce` = `dexFactory.nonceAfter`) | **15** (`priceVenue.nonceAfter`) | `cast call <qr> "priceVenues(address)(bool,bytes32)" 0x7F83235643181E440433400a027618Cd50879751 --rpc-url arc` prints `true` and `0x4145524f5f4c4954455f54574150…` (`AERO_LITE_TWAP`); the receipt holds exactly one `PriceVenueSet(0x7F83…, false, 0, true, AERO_LITE_TWAP)` from `<qr>`; §6.7 step 4's `venues.py post-check` passes; no `PricePoolsSet`; then the keeper note (§6) |
+| 12.11b | Safe | **Run A21 (M, 2026-10-30; register DR-C-113): approve Aero's `0x7F83` as an `AERO_LITE_TWAP` price venue on deploy day, right after 12.11a, before 12.12.** ONE Safe transaction, ONE call, §6.7's procedure: `python3 tools/deploy-config/venues.py bundle --factory 0x7F83235643181E440433400a027618Cd50879751 --out docs/portal9/deploy/portal9-safe-bundle-price-venue-AERO_CL.json` (the manifest's `priceVenue.file`) = `QuoteRegistry.setPriceVenue(0x7F83235643181E440433400a027618Cd50879751, bytes32("AERO_LITE_TWAP"), true)` to `.line.QuoteRegistry`, then `verify_batch.py anchors` and every signer's `verify` at the manifest's `priceVenue.safeTxNonce` (§3.1; `verify` refuses any other nonce). **It approves the venue only: no route changes on deploy day** (EURC, cirBTC, WETH and GBPA stay on §6.5's gated sequence and M's concentration rule). **Run A23: the v4 quote add-on comes after this step and after 12.13, never on deploy day (§6.8, DR-C-115).** §6's "12.11b" and its checklist (the SafeTx hash from `tools/portal9-deploy safe-tx-hash --step 12.11b`, out of band) | **14** (`priceVenue.safeTxNonce` = `dexFactory.nonceAfter`) | **15** (`priceVenue.nonceAfter`) | `cast call <qr> "priceVenues(address)(bool,bytes32)" 0x7F83235643181E440433400a027618Cd50879751 --rpc-url arc` prints `true` and `0x4145524f5f4c4954455f54574150…` (`AERO_LITE_TWAP`); the receipt holds exactly one `PriceVenueSet(0x7F83…, false, 0, true, AERO_LITE_TWAP)` from `<qr>`; §6.7 step 4's `venues.py post-check` passes; no `PricePoolsSet`; then the keeper note (§6) |
 | 12.12 | trader | **Sell-back by hand** (v1 ruling, M 2026-10-06): sell every canary token, return every balance to the wallet that funded 12.1 (§6.1). **v2.30 (M, 2026-10-12, final):** the Safe's EURC canary dev-lock tokens are **not** part of this step: **the Safe holds them** (§6.1, last part) | — | ~~15~~ ~~14~~ ~~13~~ ~~14~~ **15** (after 12.11b, run A21; the manifest's `priceVenue.nonceAfter`) | the trader holds 0 of each canary token, quote and basket |
 | 12.13 | Potato | **Post-deploy live acceptance** by hand (§6.2): the trade panel's sell path once | — | ~~15~~ ~~14~~ ~~13~~ ~~14~~ **15** (after 12.11b, run A21) | §6.2's pass column |
 
@@ -1274,6 +1276,10 @@ hand-edit any other batch (the drop's rebuilt claims batch is the tool's, `canar
 
 ### 6.4 Admitting a quote that was not admitted at deploy: WETH and GBPA (run A12, M's ruling 2026-10-25; generalised in run A17, M's rulings 2026-10-27)
 
+**Run A23 (DR-C-115): this section is for a route on an already-approved TWAP venue. A recorded route or an M1 route is §6.8's**, and differs here: no
+`measure.py` admission table (a recorded route has `measure.py --recorded-route`, and an M1 route has no pool to measure), DR-C-110 as amended (DR-C-110's
+update), and for M3 a band and 7 days of the recorder's samples before the route. `price_pools.py bundle --quote <Q> --admit` is the same tool; WETH may take either path, M's call on the day.
+
 **Run A17 (2026-10-27): the procedure below is the same for every quote with `admitAtDeploy` false: WETH (run A12) and
 GBPA (run A17, DR-C-109).** Read `<Q>` for WETH in it: the temp directory `$TMPDIR/<Q>-admit`, `price_pools.py …
 --quote <Q> --admit`, the batch `portal9-safe-bundle-price-pools-<Q>.json` (`meta.name` `Portal 9 price pools <Q>
@@ -1467,6 +1473,10 @@ after this step. The follow-up PR records the admission: `measure.py`'s `NOT_AT_
 for GBPA, run A17).
 
 ### 6.5 Adding or replacing a price pool after deploy (run A12, M's ruling 2026-10-25)
+
+**Run A23 (DR-C-115): recorded and M1 routes differ (§6.8 F).** A recorded pool can stand alone or beside a TWAP pool under the rules below; its `pool` is the asset,
+its `v4Key` empty, its window at least 600 s. An M1 pool has window 0. **The keeper's alerts differ:** `p9:deeper-pool`, `-unapproved` and `p9:route-thin` apply to a recorded route and not to an M1 route, whose only
+checks are its expiry and `p9:addon-m1-divergence` (keeper `ca2af9d2`, HANDOFF "Run B18" item 3). `p9:twap-guard-missing` does not fire for a recorded route with no second venue: the band is on chain.
 
 **Adding a pool always stays a Safe decision; no tool submits a transaction.** The six steps, each recorded in the
 deploy session log:
@@ -1752,6 +1762,113 @@ re-registered; re-point the route first (§6.5). `meta.name` `Portal 9 price ven
 **After execution, the record:** the runbook notes here the date, the Safe nonce and the transaction hash; the tooling
 keeps `0x7F83`'s stage `POST_DEPLOY` (the deploy-time fact; bundle 1 and the gate never send it) and the pins as
 measured.
+
+### 6.8 Adding a v4 quote (the add-on) (run A23, M's decisions of 2026-11-01 and 2026-11-02; register DR-C-115)
+
+**Never on deploy day.** Nothing here starts before 12.11b has executed and 12.13 has passed; deploy day, the canary manifest and every
+nonce in it are unchanged. `verify_batch.py` refuses an add-on batch at a nonce inside the deploy's plan, while `nonce()` is below the
+manifest's `priceVenue.nonceAfter` (15), and while launches are paused. **M decides each step; the Safe executes; no tool sends a Safe
+transaction.** The contracts and the reasons: `docs/portal9/addon/ADDON_CONTRACTS.md`. Rehearsed in §9 (A23).
+
+**Which model for which token (DR-C-115):**
+
+| Token | Model | Note |
+|---|---|---|
+| A real asset on a v4 pool with USDC (a stock-like token, WETH) | **M3**, `V4_RECORDED_TWAP` | hookless key, band ceiling `hi / lo` ≤ 4 |
+| An Argus token (a Portal 9 launch) | **M1** at launch, `SAFE_SET_PRICE`. M3 only opt-in per token, after the external auditor's view (AF-350) | hooked key, ceiling `hi / lo` ≤ 2 |
+| A Portal 7 or 8 token | **M1 only** | the tools and `setNamedHook` refuse their hooks |
+
+**Every batch, the same way (§3.1):** build it with the command shown, from a temp config `C` (the deploy config plus an `addon` block,
+`tools/deploy-config/README.md`, "The v4 quote add-on's Safe batches"; `quotes` stay the committed ones, a new asset goes in `addon.assets`), then
+
+```bash
+python3 tools/deploy-config/verify_batch.py anchors --bundle B.json --nonce N --config C --rpc-url arc --out B.anchors.json
+# M sends the sheet's hash out of band; each signer, before signing:
+python3 tools/deploy-config/verify_batch.py verify  --bundle B.json --nonce N --config C --anchors B.anchors.json --safe-tx <the Safe UI's JSON> --rpc-url arc
+```
+
+One call per Safe transaction: each step below is one signature, at the next nonce (`nonce()`, first 15). **After each step:**
+
+```bash
+tools/portal9-deploy check --stage post-unpause --after addon --safe-nonce <nonce() now> --rpc-url arc
+python3 tools/portal9-eventscan/eventscan.py --stage post-unpause --after addon --config C --from-block <stage A's block> --to-block <now> --rpc-url arc
+```
+
+Both must pass: `check` 0 mismatches, the scan `CLEAN`. They read the add-on's predicted file and the config's `addon` block, so a step outside C shows as `EXTRA`.
+
+#### A. The add-on's deploy (once)
+
+Inputs (§1 row 19): `addresses.safe` set, the line deployed. Not a Safe step: the deployer's wallet, as stage A. The clean clone at `$AUDIT` (the audit scope includes the add-on, AF-48).
+
+```bash
+tools/portal9-addon-deploy predict --production     # writes docs/portal9/addon/addon-config.json and addon-predicted-addresses.json from the line's files; commit them
+tools/portal9-broadcast addon-deploy --rpc-url arc --sender <deployer> (--ledger | --trezor | --account NAME) --simulate
+# read the simulation; then the same line without --simulate (it simulates again first, and a failed simulation sends nothing):
+tools/portal9-broadcast addon-deploy --rpc-url arc --sender <deployer> (--ledger | --trezor | --account NAME)
+```
+
+Stage A's gates apply: hardware wallet or keystore only, no raw key in the environment, `--sender` the deployer, a production config with the
+approved hash, the frozen builds of both projects, `$AUDIT`, Arc's known values, an official RPC, the Safe's creation, both predicted files recomputed.
+**It reads `Portal.quoteRegistry()` on chain and refuses before stage B.** Each address must hold the predicted file's runtime hash afterwards
+(`venues.py evidence` reads them). The Safe's `nonce()` does not move. Rerunning after a partial broadcast skips what is there.
+
+#### B. Enabling the add-on (once; five Safe transactions)
+
+| Step | Build | Call | After it |
+|---|---|---|---|
+| 1 | `addon_batch.py bundle --op set-reader --subject V4_RECORDED_TWAP --config C --out B.json` | `QuoteRegistry.setPriceReader("V4_RECORDED_TWAP", recordedReader)`. **The reader is reserved line-wide for good** | `check`, scan |
+| 2 | `venues.py bundle --factory <recorder> --config C --out B.json` | `setPriceVenue(recorder, "V4_RECORDED_TWAP", true)` | `venues.py evidence --factory <recorder> --config C --rpc-url arc` prints `MATCHES every pin`; `check`, scan |
+| 3 | `addon_batch.py bundle --op set-reader --subject SAFE_SET_PRICE --config C --out B.json` | `setPriceReader("SAFE_SET_PRICE", safeReader)` | `check`, scan |
+| 4 | `venues.py bundle --factory <feed> --config C --out B.json` | `setPriceVenue(feed, "SAFE_SET_PRICE", true)` | `venues.py evidence --factory <feed> …`; `check`, scan |
+| 5 | `addon_batch.py bundle --op keeper --subject <addon keeper> --config C --out B.json` | `recorder.setKeeper(<addon keeper>, true)`; the address must be `addon.keeper` in C, and true in `addon.keepers` | `cast call <recorder> "isKeeper(address)(bool)" <addon keeper> --rpc-url arc` prints `true`; `check`, scan |
+
+#### C. The keeper goes in BEFORE the first `addFeed` (keeper run B18, found item 12)
+
+`addFeed` stores the feed's first sample. A feed the keeper is not yet feeding ages from that moment, and its 7 days have a gap. So, after step 5 and before any step D1:
+
+1. **A dedicated key** (§1 row 20): `operations.json` `wallets[]` gains the address with **role `addon`**: that lane only pokes, takes no crank work, and is topped up like a crank wallet. Its keystore on the keeper's host.
+2. **`p9.yaml` `params.addon`:** `recorder`, `keeper` (the key above), `feeds` (`all` with `fromBlock` the recorder's deployment block, or a list of assets), `maxDevTicks` 20. **Editing `p9.yaml` needs a keeper restart;** `addFeed` itself does not, as the duty polls. **The feeding duty runs on the paid node, not the official host** (M, 2026-11-02).
+3. **`send.json` `modules.addon: true`** (needs `send: true`, `KEEPER_SEND=1`, and the crank's `send: true`). `modules.p9` does not apply, so feeding can run with the cranks off.
+4. **The monitor file:** `readers` gains `{ "mode": "recorded", "recorder": … }` and `{ "mode": "safe", "feed": … }`, and `addon` its `m1Pools` and `m1DivergenceWarnBps` (M's band, no default) for any M1 asset.
+5. `handoff-check` (full, `--post-deploy`): an `addon` keeper passes, a crank wallet warns on stderr, a holder or the hub is refused. `/status` shows `addon.feeds[]`. **`p9:addon-keeper-mismatch` (critical) until this is right:** the duty sends nothing.
+
+#### D. An asset on M3: `addFeed`, 7 days, `setBand`, then admit and route
+
+1. **Only for a hook the recorder must name** (rare; never Portal 7/8): `addon_batch.py bundle --op named-hook --subject <hook> --config C`.
+2. **`addFeed`:** `addon_batch.py bundle --op add-feed --subject <asset> --config C`, from `addon.assets.<asset>.feed`: the full key, the defaults **30 s, 150 s, 10 samples**, and `minLiquidity`. The tools refuse the contracts' floors, `WindowTooThin`, a key without the asset or with another counter, and a hook off the allowlist. A Portal 9 launch's own TaxHook passes (read from `Portal.launches(asset).hook`) only under DR-C-115's opt-in.
+3. **7 days of samples (DR-C-110 (a), as amended).** The keeper feeds; a quote cannot price yet (`BandNotSet`). `p9:addon-feed-stale:<asset>` warns on a gap (it stays a warning until a route exists). Then, read-only: `python3 tools/deploy-config/measure.py --recorded-route <asset> --recorder <recorder> --portal <portal> --rpc-url arc` must show **(a)** 7 days of the recorder's samples, **(b)** the sampled harmonic liquidity's minimum ≥ 0.25 × the floor, **(c)** no position above 80%, a Portal 9 locker's position exempt. On a hooked pool it also prints design §5.2's no-arbitrage push cost. Advisory, as DR-C-110; M reads it.
+4. **`setBand`:** `addon_batch.py bundle --op set-band --subject <asset> --config C`, `addon.assets.<asset>.band`. **`hi / lo` ≤ 4 on a hookless key, ≤ 2 on a hooked one** (M, 2026-11-02), by the key read on chain; set around the 7-day range of 600-s means. `post-check` then: `venues.py post-check --factory <recorder> --config C --rpc-url arc --quote <asset> --pool <asset> --twap-window 600 --min-liquidity <n>` passes.
+5. **Admit and route, one Safe transaction, two calls:** `python3 tools/deploy-config/price_pools.py bundle --config C --quote <asset> --admit --rpc-url arc --out B.json` (`admitQuote`, then `setPricePools` with `{factory: recorder, pool: asset, v4Key: 0, twapWindow: 600, minLiquidity}`, band 0 alone). Without `--admit` for an admitted quote.
+6. **Read back:** `cast call <qr> "priceUsd(address)(uint256,uint256,bool)" <asset> --rpc-url arc` prints a price inside the band and `true`. If a placeholder `minCrankRaw` was used: `setMinCrankRaw` to $1 of the asset. Restart nothing: the monitor's `quotes` stream sees the admission.
+
+#### E. An asset on M1: `setPrice`, then admit and route
+
+1. **`setPrice`:** `addon_batch.py bundle --op set-price --subject <asset> --config C`, `addon.assets.<asset>.price` (`priceUsd1e18`, `expiry`). Refused: an expiry at or before now or beyond the feed's maximum (7 days), a change above 50% of the last price unless the batch carries `overrideMaxChange` true (a WARNING at every step). **Nothing checks a Safe price against a market:** the signers do.
+2. **Admit and route:** `price_pools.py bundle --config C --quote <asset> --admit --rpc-url arc --out B.json` (`{factory: feed, pool: asset, v4Key: 0, twapWindow: 0, minLiquidity: 1}`).
+3. **Read back:** `priceUsd(asset)` prints exactly the Safe's price and `true`.
+4. **`set-price` again before each expiry.** `p9:addon-m1-expiring:<asset>` warns within 24 h and is critical once expired or cleared. An expired quote refuses new launches; existing launches keep trading.
+
+#### F. Moving a quote between M1 and M3
+
+`setPricePools` moves it; `priceSourceHash` changes, so a launch signed against the old terms re-previews, and the shared bond price is cleared.
+
+- **M1 → M3:** D1–D4 (the route stays on M1 throughout; `confirm` refuses until the feed covers the window and has a band), then `price_pools.py bundle --config C --quote <asset> --rpc-url arc` with the recorded pool. For an Argus token this is the opt-in: AF-350 first.
+- **M3 → M1:** E1, then `price_pools.py bundle` with the Safe price pool, then optionally G.
+
+#### G. Removing a feed
+
+`addon_batch.py bundle --op remove-feed --subject <asset> --config C` (`addon.assets.<asset>.removeFeed` true). **The recorder refuses while a live route reads the feed:** re-point the route first (F). A later `addFeed` starts a new ring and a new 7 days. A venue's withdrawal: §6.7's, and it sees only the assets its config lists.
+
+#### H. Incidents
+
+| Alert | What it means | What to do |
+|---|---|---|
+| `p9:addon-feed-stale:<asset>` warn, then **critical** at `maxAge` with a route | The keeper has missed slots. At `maxAge` the reader refuses `Stale`: new launches on the quote refuse `PriceUnavailable`, existing launches keep trading | The keeper's wallet balance, `send.json` `modules.addon`, `p9:addon-poke-skip-run:<asset>`, the paid node. No Safe step: the next stored samples recover it (`minSamples` inside the window) |
+| `p9:addon-unreadable:<asset>:OutsideBand`, `p9:addon-band-edge:<asset>` | The recorded price is past, or within 20% of the width of, a band edge | **Decide first whether the market moved or the pool was pushed.** If the market: `set-band` around the new range, inside the ceiling. If pushed: leave it refusing. Do not widen a hooked band past 2 |
+| `p9:addon-unreadable:<asset>:LiquidityBelowFloor`, `…:WindowLiquidityBelowFloor` | The pool's liquidity is under the floor, now or over the window. After depth returns, reads refuse for up to nearly a window | `set-feed-params` only with M's decision. A drained pool is a reason to move the quote (F), not to lower the floor |
+| `p9:addon-m1-expiring:<asset>` | §E4 | `set-price` |
+| A wrong Safe price | | **`clearPrice`:** `addon_batch.py bundle --op clear-price --subject <asset> --config C` (`addon.assets.<asset>.clearPrice` true): the reader refuses from then on. A stored bond price can outlive it by about 10 minutes (`ADDON_CONTRACTS.md` §2.3) |
+| `p9:addon-keeper-mismatch` | `recorder.isKeeper` false, or no keystore here | Step 5 or §C |
 
 ## 7. Portal 1–8 treasury forwarding into the router (A4)
 
