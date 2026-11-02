@@ -1351,6 +1351,24 @@ add-on needs no change to the adapter** beyond X11's fix.
 - **The integrator notes** tell integrators to price with `priceUsd(basket)` (`[SITE] ark-web/integrations/INTEGRATOR_NOTES.md:62`,
   `ark-web/integrations/geckoterminal/README.md:27`). With add-on constituents that can answer not ok: they must handle it (§7 X32).
 
+#### 2.6.9 Optional: operator health (proposed, not required)
+
+The keeper's `/status` has an `addon` block: `feeds[]` (`minSpacing`, `lastSample`, `dueAt`, `due`, `keeperOk`, `sending`,
+`lastRefusal`) and `reads[]` (`mode`, `ageS`, `priceUsd`, `refused`, the band or the expiry, `divergence`) (`[KEEPER]
+keeper/src/core/api/status.ts:164-167`; `keeper/HANDOFF.md:1514-1516`), behind the keeper's bearer token (`:1790-1797`).
+
+**Proposal: do not put it on a public page, and do not make anything depend on it.**
+- **Everything a user needs is on chain and already read by §2.6.1:** a feed's age, the band, how near an edge, an expiry. A
+  band-edge hint, if Potato wants one, is the same arithmetic as the keeper's: within 20% of the band's width of an edge
+  (`[KEEPER] keeper/HANDOFF.md:2016`). The chain cannot be out of date the way a keeper's status can.
+- **What only the keeper knows** is for operators: whether a poke is due or refused, whether the keeper's wallet is on, the M1
+  divergence. If there is an operator page (§3.7), it may show the block, server-side, through a server-only URL and a token
+  read from a file (proposed `PORTAL9_KEEPER_STATUS_URL`, `PORTAL9_KEEPER_API_TOKEN_FILE`; never `NEXT_PUBLIC_`, never in logs).
+  It proxies these fields, not all of `/status`.
+- **If it cannot be reached, it says "keeper status unavailable"**, never "price unavailable". §2.6.2 comes from the chain alone.
+
+The keeper's alerts already page the operators (§2.6.8), so without this page nothing is lost but a view. OPEN (Potato, §6.2 O27).
+
 ## 3. The portable logic to carry over from PR #144
 
 G5's recommendation names four pieces of portable logic, and this window adds three register items. The
