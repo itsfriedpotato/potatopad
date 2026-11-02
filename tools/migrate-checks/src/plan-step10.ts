@@ -90,8 +90,8 @@ const relayAllows = (method: unknown) =>
   typeof method === "string" && (method.startsWith("eth_get") || ["eth_chainId", "eth_blockNumber", "eth_call", "eth_gasPrice", "eth_feeHistory", "eth_maxPriorityFeePerGas", "net_version", "web3_clientVersion"].includes(method));
 
 /**
- * Forwards JSON-RPC to the real endpoint, so anvil only ever sees a loopback address. The path is random, so another
- * local process or a web page can't borrow the endpoint during a run, and only reads pass.
+ * Forwards JSON-RPC to the real endpoint, so anvil only ever sees a loopback address. Only reads pass. The path is random,
+ * which stops a web page borrowing the endpoint during a run. It doesn't stop a local process: the path is in anvil's argv.
  */
 function startRelay(url: string, port: number): string {
   const path = `/${randomUUID()}`;
@@ -110,7 +110,8 @@ function startRelay(url: string, port: number): string {
         const parsed: unknown = JSON.parse(body.toString("utf8"));
         const calls = (Array.isArray(parsed) ? parsed : [parsed]) as Array<{ method?: unknown }>;
         if (!calls.every((c) => relayAllows(c?.method))) return refuse(403);
-        const upstream = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body });
+        // Re-serialized: forwarding the raw body would let a duplicate or differently cased key hide a write from the check above.
+        const upstream = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(parsed) });
         const answer = Buffer.from(await upstream.arrayBuffer());
         if (!res.headersSent) res.writeHead(upstream.status, { "content-type": "application/json" });
         res.end(answer);
@@ -204,8 +205,10 @@ async function simulate(
 
 async function main(): Promise<number> {
   // Before parsing, so that a refused flag can't leave an older good plan behind either.
-  const jsonAt = process.argv.indexOf("--json");
-  if (jsonAt !== -1 && process.argv[jsonAt + 1]) rmSync(process.argv[jsonAt + 1], { force: true });
+  process.argv.forEach((arg, i) => {
+    const path = arg === "--json" ? process.argv[i + 1] : arg.startsWith("--json=") ? arg.slice("--json=".length) : undefined;
+    if (path) rmSync(path, { force: true });
+  });
   const { values } = parseArgs({
     options: {
       migration: { type: "string" },

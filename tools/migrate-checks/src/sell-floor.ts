@@ -34,8 +34,10 @@ const RECIPIENT_MSG_SENDER = getAddress("0x0000000000000000000000000000000000000
 
 async function main(): Promise<number> {
   // Before parsing, so that a refused flag can't leave an older floor behind either.
-  const jsonAt = process.argv.indexOf("--json");
-  if (jsonAt !== -1 && process.argv[jsonAt + 1]) rmSync(process.argv[jsonAt + 1], { force: true });
+  process.argv.forEach((arg, i) => {
+    const path = arg === "--json" ? process.argv[i + 1] : arg.startsWith("--json=") ? arg.slice("--json=".length) : undefined;
+    if (path) rmSync(path, { force: true });
+  });
   const { values } = parseArgs({
     options: {
       amount: { type: "string" },

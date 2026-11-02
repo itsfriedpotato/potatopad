@@ -252,7 +252,8 @@ function classify(e: Pick<Evidence, "codeShape" | "bytecodeInterfaces" | "liveAn
   const has = (k: string) => e.bytecodeInterfaces.includes(k);
   const live = e.liveAnswers;
   if ((live.token0 && live.token1) || has("V3 pool") || has("V2 pair")) return { class: "PROVEN POOL OR LOCKER", reason: `pool interface: token0 ${live.token0 ?? "?"} token1 ${live.token1 ?? "?"}` };
-  if (live.positionManager || has("position locker")) return { class: "PROVEN POOL OR LOCKER", reason: `position manager getter ${live.positionManager ?? ""}` };
+  // The getter alone proves nothing: SwapRouter02 and Tolly's launcher answer it too. A locker also holds a position.
+  if ((live.positionManager || has("position locker")) && BigInt(e.v3Positions) > 0n) return { class: "PROVEN POOL OR LOCKER", reason: `position manager getter ${live.positionManager ?? ""} and ${e.v3Positions} LP NFTs held` };
   // Before the LP check: a 7702 wallet is someone's EOA, and an EOA may hold LP NFTs. It can sign deposit itself.
   if (e.codeShape === "EIP-7702 delegated") return { class: "PROVEN NOT A POOL OR LOCKER", reason: `EIP-7702 delegated wallet${BigInt(e.v3Positions) > 0n ? `, holding ${e.v3Positions} LP NFTs` : ""}` };
   if (BigInt(e.v3Positions) > 0n) return { class: "AMBIGUOUS", reason: `holds ${e.v3Positions} V3 LP NFTs: read by hand` };
