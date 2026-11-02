@@ -940,6 +940,74 @@ have the same selector on each contract: the address decides which is called. So
 
 The hook's `portal()` read (§2.6.5, Portal 7/8 pools) is the same `portal()` selector as the recorder's.
 
+#### 2.6.2 "Price unavailable"
+
+**`priceUsd` says whether, never why.** A failed read is left out and the answer is `(0, 0, false)` with no reason
+(`src/ArgusV6QuoteRegistry.sol:396`, `:433`, `:549`). So the reason comes from **calling the reader directly**, at the
+same pinned block:
+
+1. Pin a block. `priceUsd(quote)`. `ok` true: the quote is enabled.
+2. `ok` false: `revoked(quote)` true gives that row of the table. Otherwise, for a TOKEN quote, `pricePools(quote)`; none
+   gives "no route yet". For each entry, `eth_call` **`entry.reader.read(PriceRead{pool: entry.pool, poolId:
+   entry.poolId, quoteIsToken0: entry.quoteIsToken0, quoteDecimals: decimals(quote), usdDecimals: entry.usdDecimals,
+   twapWindow: entry.twapWindow, minLiquidity: entry.minLiquidity})`**, the same struct the registry builds
+   (`:523-536`). Use the entry's `reader`, which is the snapshot that prices this route, never `priceReader(kind)`
+   (`src/types/ArgusV6Types.sol:165-168`). The recorder's errors reach the caller unchanged through the reader
+   ([ADDON] `src/ArgusV6V4RecordedTwapReader.sol:79-80`), so the decoder merges the recorder's ABI and the reader's.
+3. A **basket**: `basketParts(basket)`, and steps 1 and 2 for each constituent that is not USD. Name the constituent:
+   one failure fails the basket (`:406-411`).
+4. Every read passed, yet `ok` was false: the registry's own rule refused, usually two pools that disagree (`:444`).
+5. **A decoded refusal only.** Reading the revert needs the transport to keep `data` (§7 X20): this is one more path
+   that fails without that fix. An RPC failure (429, timeout, a node error) is no refusal, as in the keeper
+   (`[KEEPER] keeper/HANDOFF.md`, the `p9:addon-unreadable` row): show "could not check; try again" and leave the quote
+   as last known, never "price unavailable". Revert data the ABIs do not explain reads "unknown reason", never a guess.
+
+**In the launch form** the quote is shown, disabled, with the reason. The form re-reads on selection and before any
+signature (§2.6.4); while a quote is listed, no faster than the feed's own cadence (`minSpacing`, 30 s proposed;
+`ADDON_CONTRACTS.md` §3): a proposal, each reader call counts against the relay's limit (§7 X21). A quote that stops
+pricing between the preview and the send refuses `PriceUnavailable` in the simulation (§3.1 item 5), with the same
+decode. The Portal reads it at `src/ArgusV6Portal.sol:278-279`.
+
+**Draft copy** (draft; OPEN: Potato, M where it is a disclosure, §6.2 O20). Each row is followed by the sentence **"New
+launches on {Q} are paused. Existing launches on {Q} keep trading."**, except the last four rows, where it does not
+apply as written.
+
+| Decoded (selectors: §2.6.1) | Source | When | Draft |
+|---|---|---|---|
+| `Stale(age, maxAge)` | recorder `:411-412` | latest sample older than `maxAge` (150 s proposed) | "{Q}'s price feed last updated {age} ago, and the limit is {maxAge}." |
+| `TooFewSamples(samples, required)` | recorder `:413-414` | too few samples in the window | "{Q}'s price feed has only {samples} of the {required} samples it needs in the last {window}." |
+| `ShortHistory(oldest, target)` | recorder `:484` | the ring does not reach back over the window | "{Q}'s price feed does not yet cover the last {window}." |
+| `LiquidityBelowFloor(liquidity, floor)` | recorder `:416` | latest sampled liquidity under the feed's floor; refuses at once | "{Q}'s pool has too little liquidity for its price to be used." |
+| `WindowLiquidityBelowFloor(mean, floor)` | recorder `:421` | the window's harmonic mean under the floor. **Recovery lags on purpose:** nearly a whole window (`ADDON_CONTRACTS.md` §1 item 4) | "{Q}'s pool has been too thin over the last {window} for its price to be used. This can last up to {window} after liquidity returns." |
+| `LiquidityTooLow(liquidity, minLiquidity)` | reader `:82-83` | the latest or the mean under the **route's** floor | As `LiquidityBelowFloor` |
+| `OutsideBand(price, lo, hi)` | reader `:91` | the mean outside the Safe's band, edges inclusive. It carries the price | "{Q}'s recorded price, ${price}, is outside its allowed range, ${lo}–${hi}. It resumes when the price returns to the range or the Argus Safe moves the range." |
+| `BandNotSet()` | reader `:81` | the feed has no band | "{Q}'s allowed price range has not been set." |
+| `Expired(expiry)` | Safe reader `:73` | M1, past its expiry | "The price the Argus Safe set for {Q} expired on {expiry}. It resumes when the Safe sets a new one." |
+| `NoPrice()`, M1 | Safe reader `:71` | never set, or cleared. **The index tells them apart:** a `PriceCleared` as the last feed event for the asset (§2.6.8) | Cleared: "The Argus Safe has withdrawn its price for {Q}." Otherwise: "The Argus Safe has not set a price for {Q}." |
+| `NoPrice()`, M3 | reader `:90` | the mean computes to no price | "{Q}'s recorded price could not be computed." |
+| `WindowTooThin(window, minSamples, minSpacing)`, `BadWindow()`, `PoolNotConfirmed()`, `UnknownFeed(asset)` | recorder `:382`, `:434`; readers `:75`, `:78`, `:69` | a feed or route out of step. Keeper alert `p9:addon-unreadable` (critical) | "{Q}'s price source is not set up correctly." |
+| Every read passed; `ok` false | registry `:444` | two sources disagree beyond `maxDeviationBps` | "{Q}'s price sources disagree by more than the allowed {maxDeviationBps / 100}%." |
+| No pools | registry `:425-440`; `ADDON_CONTRACTS.md` §5 (`admitQuote` before `setPricePools`) | admitted, with no route yet | "{Q} has no price source yet." |
+| `revoked(quote)` | registry `:283-288`, Portal `:271` | the Safe stopped new launches on it | "Argus has stopped new launches on {Q}. Existing launches keep trading." |
+| A basket | registry `:406-411` | a constituent failed, or is revoked | "This basket is paused because {constituent}: {that constituent's reason}" |
+
+A quote's existing kinds can also refuse with the reader's `LiquidityTooLow` or `CardinalityTooLow`; decode them the same
+way (`src/interfaces/IArgusV6PriceReader.sol:18`, `:20`). "Window" in the copy is the entry's `twapWindow`, "10 minutes" at 600.
+
+**Existing launches keep their trade panel: never gate it on `priceUsd`.** Verified:
+- a swap never needs the quote's price. The hook's bond read is a bounded call, and "a revert, bad data, `ok = false`, a
+  zero price or too little gas all read as 'no price' and never revert the swap" (`src/ArgusV6TaxHook.sol:420-441`), and
+  the registry's bond path writes nothing on a failed read (`src/ArgusV6QuoteRegistry.sol:498-510`);
+- PR #144's market load reads no price, only `kind` and `isUsd` (`[SITE] ark-web/lib/portal9Trade.ts:153-159`). Keep that;
+- so on the token page: quote-unit figures stay, the USD figures read **"USD price unavailable"** (no last-known price
+  presented as current), and the badge stays what the hook's `bonded` says (§1.7).
+
+**A stored bond price can outlive the pause.** The hook accepts a shared price up to 119 or 1,199 blocks old without
+calling the reader (`src/ArgusV6TaxHook.sol:90-91`, `:399`, `:411`; `src/ArgusV6QuoteRegistry.sol:464-468`), so a launch
+can still latch for up to about 10 minutes after a feed stops, or after `clearPrice` (`ADDON_CONTRACTS.md` §2.3). A
+`setPricePools` clears the stored price at once (`src/ArgusV6QuoteRegistry.sol:371`); `clearPrice` and a band move do
+not. So never write "bonding is paused" as a certainty: §2.6.3 W3's wording allows for it.
+
 ## 3. The portable logic to carry over from PR #144
 
 G5's recommendation names four pieces of portable logic, and this window adds three register items. The
