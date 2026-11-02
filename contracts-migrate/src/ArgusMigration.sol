@@ -33,6 +33,11 @@ contract ArgusMigration is Ownable2Step, ReentrancyGuard {
     }
 
     uint256 public constant MAX_LATE_PENALTY_BPS = 5_000;
+    /// @notice The share of a new-token deposit that may sit above on-time coverage. A rate typed too high
+    ///         reverts on coverage, but one typed too low would otherwise pass and strand the difference for
+    ///         the burn, irreversibly (audit M-1). This bound fails closed on any units error of 2x or more.
+    ///         It limits the deposit only: topUp can still fund a larger late reserve, on purpose and in the open.
+    uint256 public constant MAX_INITIAL_SURPLUS_BPS = 5_000;
     uint256 private constant BPS = 10_000;
     uint256 private constant WAD = 1e18;
     address public constant BURN_ADDRESS = 0x000000000000000000000000000000000000dEaD;
@@ -105,6 +110,7 @@ contract ArgusMigration is Ownable2Step, ReentrancyGuard {
     error InvalidNewToken();
     error ZeroRate();
     error InsufficientCoverage(uint256 credited, uint256 required);
+    error ExcessiveSurplus(uint256 credited, uint256 required);
     error ClaimWindowClosed(uint256 burnAt);
     error ClaimWindowStillOpen(uint256 burnAt);
     error NothingToClaim();
@@ -237,6 +243,11 @@ contract ArgusMigration is Ownable2Step, ReentrancyGuard {
         uint256 credited = _pull(IERC20(newToken_), amount);
         uint256 required = Math.mulDiv(totalDeposited, rateWad_, WAD, Math.Rounding.Ceil);
         if (credited < required) revert InsufficientCoverage(credited, required);
+        // With no on-time deposits there is nothing to check a rate against, and refusing would strand the
+        // migration in Withdrawn: every token is surplus by definition (D2).
+        if (totalDeposited != 0 && credited - required > Math.mulDiv(credited, MAX_INITIAL_SURPLUS_BPS, BPS)) {
+            revert ExcessiveSurplus(credited, required);
+        }
 
         newToken = newToken_;
         rateWad = rateWad_;
@@ -352,9 +363,10 @@ contract ArgusMigration is Ownable2Step, ReentrancyGuard {
         return _lateQuote(amount);
     }
 
-    /// @notice New tokens available to late claims: the balance above `outstanding`.
+    /// @notice New tokens available to late claims right now: the balance above `outstanding`. Zero outside
+    ///         the live claim window, matching entitlementOf and lateQuote.
     function lateReserve() public view returns (uint256) {
-        if (phase != Phase.Claiming) return 0;
+        if (phase != Phase.Claiming || block.timestamp >= burnAt) return 0;
         uint256 balance = IERC20(newToken).balanceOf(address(this));
         return balance > outstanding ? balance - outstanding : 0;
     }

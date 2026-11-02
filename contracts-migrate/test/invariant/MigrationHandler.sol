@@ -130,7 +130,8 @@ contract MigrationHandler is CommonBase, StdCheats, StdUtils {
     function depositNewToken(uint256 rateSeed, uint256 surplusSeed) external {
         uint256 rate = bound(rateSeed, rateMin, rateMax);
         uint256 required = Math.mulDiv(mig.totalDeposited(), rate, 1e18, Math.Rounding.Ceil);
-        uint256 amount = required + bound(surplusSeed, 1, required / 2 + 1e6);
+        // At most 50% of the deposit above coverage while there are on-time deposits (MAX_INITIAL_SURPLUS_BPS).
+        uint256 amount = required + bound(surplusSeed, 1, required == 0 ? 1e24 : required);
         newT.mint(owner, amount);
         // Never startPrank here: a revert leaves it active and every later vm.prank then fails, which makes
         // the rest of the sequence a silent no-op. Measured, not hypothetical: it cost 80% of a campaign.

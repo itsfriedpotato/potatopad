@@ -143,11 +143,14 @@ contract ArgusMigrationForkTest is Test {
     function _depositNewToken() internal {
         uint256 total = lifecycleMig.totalDeposited();
         newToken = new MockERC20(18, 0);
-        uint256 amount = total * 2 + balances[2] * 2;
-        newToken.mint(address(safe), amount);
-        safe.exec(address(newToken), abi.encodeCall(newToken.approve, (address(lifecycleMig), amount)));
-        safe.exec(address(lifecycleMig), abi.encodeCall(lifecycleMig.depositNewToken, (address(newToken), amount, 2e18)));
-        assertEq(lifecycleMig.outstanding(), total * 2);
+        uint256 coverage = total * 2;
+        uint256 lateSurplus = balances[2] * 2;
+        newToken.mint(address(safe), coverage + lateSurplus);
+        safe.exec(address(newToken), abi.encodeCall(newToken.approve, (address(lifecycleMig), coverage + lateSurplus)));
+        safe.exec(address(lifecycleMig), abi.encodeCall(lifecycleMig.depositNewToken, (address(newToken), coverage, 2e18)));
+        assertEq(lifecycleMig.outstanding(), coverage);
+        // Holders are found live and can be any size, so the surplus goes through topUp, not the 50% bounded deposit.
+        safe.exec(address(lifecycleMig), abi.encodeCall(lifecycleMig.topUp, (lateSurplus)));
     }
 
     function _claimAndLate() internal {

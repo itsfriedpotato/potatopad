@@ -567,6 +567,36 @@ contract ArgusMigrationUnitTest is MigrationTestBase {
         mig.depositNewToken(address(newT), 1, RATE);
     }
 
+    function test_R5_revert_rateTypedTooLow_auditM1() public {
+        // PRD example shape: the rate should be 2 but a units slip makes it 0.002. Coverage alone passes this.
+        _toWithdrawn();
+        uint256 required = 800e15;
+        vm.prank(owner);
+        vm.expectRevert(abi.encodeWithSelector(ArgusMigration.ExcessiveSurplus.selector, 800e18, required));
+        mig.depositNewToken(address(newT), 800e18, 2e15);
+    }
+
+    function test_R5_surplusBoundary_exactlyFiftyPercent() public {
+        _toWithdrawn();
+        // required 800: credited 1600 is exactly 50% surplus and passes; 1600 plus 2 wei is over the floor.
+        vm.prank(owner);
+        vm.expectRevert(abi.encodeWithSelector(ArgusMigration.ExcessiveSurplus.selector, 1_600e18 + 2, 800e18));
+        mig.depositNewToken(address(newT), 1_600e18 + 2, RATE);
+        vm.prank(owner);
+        mig.depositNewToken(address(newT), 1_600e18, RATE);
+        assertEq(mig.lateReserve(), 800e18);
+    }
+
+    function test_R5_largerReserve_stillPossibleThroughTopUp() public {
+        _toClaiming(0);
+        newT.mint(owner, 5_000e18);
+        vm.startPrank(owner);
+        newT.approve(address(mig), 5_000e18);
+        mig.topUp(5_000e18);
+        vm.stopPrank();
+        assertEq(mig.lateReserve(), 5_000e18);
+    }
+
     function test_R5_zeroDeposits_goesLiveWithLateReserveOnly_D2() public {
         _open();
         _warpToDepositEnd();
@@ -646,6 +676,7 @@ contract ArgusMigrationUnitTest is MigrationTestBase {
         vm.expectRevert(abi.encodeWithSelector(ArgusMigration.ClaimWindowClosed.selector, mig.burnAt()));
         mig.claim();
         assertEq(mig.entitlementOf(alice), 0);
+        assertEq(mig.lateReserve(), 0, "no late claim can run past burnAt");
     }
 
     function test_R6_claim_revert_nonDepositor() public {
@@ -725,7 +756,7 @@ contract ArgusMigrationUnitTest is MigrationTestBase {
     }
 
     function test_R7_late_onTimeDepositorMayDepositTheRest() public {
-        _toClaiming(2_000e18);
+        _toClaiming(1_000e18);
         bytes32[] memory p = _proofOf(alice);
         vm.prank(alice);
         mig.lateDepositAndClaim(ALICE_SNAP - 400e18, ALICE_SNAP, p);
@@ -735,7 +766,7 @@ contract ArgusMigrationUnitTest is MigrationTestBase {
     }
 
     function test_R7_revert_cumulativeCountsDepositedAndLate() public {
-        _toClaiming(5_000e18);
+        _toClaiming(1_000e18);
         bytes32[] memory p = _proofOf(alice);
         vm.prank(alice);
         mig.lateDepositAndClaim(600e18, ALICE_SNAP, p);
@@ -1078,10 +1109,10 @@ contract ArgusMigrationUnitTest is MigrationTestBase {
         _deposit(alice, 100e18);
         _warpToDepositEnd();
         _withdraw();
-        evil.mint(owner, 1_000e18);
+        evil.mint(owner, 300e18);
         vm.startPrank(owner);
-        evil.approve(address(mig), 1_000e18);
-        mig.depositNewToken(address(evil), 1_000e18, RATE);
+        evil.approve(address(mig), 300e18);
+        mig.depositNewToken(address(evil), 300e18, RATE);
         vm.stopPrank();
         evil.arm(address(mig), abi.encodeCall(mig.claim, ()));
         vm.prank(alice);
