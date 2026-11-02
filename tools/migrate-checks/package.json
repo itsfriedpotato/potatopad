@@ -1,0 +1,21 @@
+{
+  "name": "migrate-checks",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Read-only Arc measurements for Argus Migrate: G1 block timing and G2 pool checks.",
+  "scripts": {
+    "g1": "tsx src/g1-block-timing.ts",
+    "g2": "tsx src/g2-pool-check.ts",
+    "typecheck": "tsc --noEmit",
+    "prove:local": "tsx scripts/prove-local.ts"
+  },
+  "dependencies": {
+    "viem": "2.57.14"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.6",
+    "tsx": "4.23.15",
+    "typescript": "7.0.2"
+  }
+}

@@ -1,0 +1,138 @@
+/**
+ * Proves both measurement scripts' mechanics on a local anvil, with no mainnet and no key. Nothing about Arc is
+ * learned here. It exists so the first real run is not also the first run.
+ *   Prerequisite: `forge build` in contracts-migrate.
+ */
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createPublicClient, createWalletClient, encodeFunctionData, getAddress, http, parseAbi, type Abi, type Address, type Hex } from "viem";
+import { foundry } from "viem/chains";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = resolve(here, "..");
+const out = resolve(root, "../../contracts-migrate/out");
+const artifact = (file: string, name: string) => JSON.parse(readFileSync(join(out, file, `${name}.json`), "utf8"));
+
+function freePort(): Promise<number> {
+  return new Promise((ok, no) => {
+    const s = createServer();
+    s.once("error", no);
+    s.listen(0, "127.0.0.1", () => {
+      const { port } = s.address() as { port: number };
+      s.close(() => ok(port));
+    });
+  });
+}
+
+function assert(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error(`PROOF FAILED: ${message}`);
+}
+
+let anvil: ChildProcess | undefined;
+
+async function main() {
+  const port = await freePort();
+  anvil = spawn("anvil", ["--port", String(port), "--auto-impersonate", "--silent"], { stdio: "ignore" });
+  const rpc = `http://127.0.0.1:${port}`;
+  const client = createPublicClient({ chain: foundry, transport: http(rpc) });
+  const wallet = createWalletClient({ chain: foundry, transport: http(rpc) });
+  for (let i = 0; ; i++) {
+    try {
+      await client.getChainId();
+      break;
+    } catch (error) {
+      if (i > 50) throw error;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  }
+  const me = getAddress("0x00000000000000000000000000000000000000a1");
+  const nftHolder = getAddress("0x00000000000000000000000000000000000000b2");
+  await client.request({ method: "anvil_setBalance" as never, params: [me, "0x56BC75E2D63100000"] as never });
+
+  const deploy = async (file: string, name: string, args: unknown[]) => {
+    const a = artifact(file, name);
+    const hash = await wallet.deployContract({ account: me, abi: a.abi as Abi, bytecode: a.bytecode.object as Hex, args: args as never, chain: foundry });
+    return (await client.waitForTransactionReceipt({ hash })).contractAddress!;
+  };
+  const send = async (to: Address, abi: Abi, functionName: string, args: unknown[]) => {
+    const hash = await wallet.sendTransaction({ account: me, to, data: encodeFunctionData({ abi, functionName, args } as never), chain: foundry });
+    const receipt = await client.waitForTransactionReceipt({ hash });
+    assert(receipt.status === "success", `${functionName} reverted`);
+  };
+
+  const tokenAbi = artifact("MockERC20.sol", "MockERC20").abi as Abi;
+  const poolAbi = artifact("MockV3Pool.sol", "MockV3Pool").abi as Abi;
+  const npmAbi = artifact("MockV3Pool.sol", "MockPositionManager").abi as Abi;
+  // Force token0 < token1 by sorting: the mock token with the 1% fee is the migrating token.
+  let kairo = await deploy("MockERC20.sol", "MockERC20", [18, 100n]);
+  let quote = await deploy("MockERC20.sol", "MockERC20", [6, 0n]);
+  while (BigInt(kairo) > BigInt(quote)) {
+    kairo = await deploy("MockERC20.sol", "MockERC20", [18, 100n]);
+  }
+  const factory = getAddress("0x00000000000000000000000000000000000000f0");
+  const pool = await deploy("MockV3Pool.sol", "MockV3Pool", [factory, kairo, quote, 10000, 200]);
+  const npm = await deploy("MockV3Pool.sol", "MockPositionManager", []);
+
+  await send(pool, poolAbi, "initialize", [79228162514264337593543950336n, -1000]);
+  const maxUsable = Math.floor(887272 / 200) * 200;
+  await send(npm, npmAbi, "mintThrough", [pool, 1n, nftHolder, -1000, maxUsable, 5n * 10n ** 18n]);
+  await send(kairo, tokenAbi, "mint", [me, 1000n * 10n ** 18n]);
+  await send(kairo, tokenAbi, "approve", [pool, 2n ** 256n - 1n]);
+  for (let i = 0; i < 5; i++) await send(pool, poolAbi, "sell", [(BigInt(i) + 1n) * 10n ** 18n]);
+
+  const run = (script: string, args: string[], env: Record<string, string | undefined>) =>
+    spawnSync("npx", ["tsx", `src/${script}.ts`, ...args], { cwd: root, env: { ...process.env, ...env }, encoding: "utf8" });
+
+  // ---- G2 with the two external addresses supplied, and with them withheld
+  const g2Args = ["--pool", pool, "--token", kairo, "--chunk", "3"];
+  const full = run("g2-pool-check", [...g2Args, "--tolly-factory", factory, "--fee-locker", nftHolder], { ARC_RPC_URL: rpc });
+  process.stdout.write(full.stdout + full.stderr);
+  assert(full.status === 0, `g2 exited ${full.status}`);
+  assert((full.stdout.match(/CONFIRMED/g) ?? []).length === 4, "all four G2 assumptions should confirm against this mock");
+  assert(full.stdout.includes(`ownerOf ${getAddress(nftHolder)}`), "LP owner was not resolved through the position manager");
+  assert(!full.stdout.includes(rpc), "the RPC URL reached the output");
+
+  const bare = run("g2-pool-check", g2Args, { ARC_RPC_URL: rpc });
+  assert(bare.status === 0, `bare g2 exited ${bare.status}`);
+  assert((bare.stdout.match(/NOT DETERMINABLE/g) ?? []).length === 2, "factory and locker are not determinable without their addresses");
+
+  const wrong = run("g2-pool-check", [...g2Args, "--tolly-factory", nftHolder, "--fee-locker", factory], { ARC_RPC_URL: rpc });
+  assert((wrong.stdout.match(/REFUTED/g) ?? []).length === 2, "wrong addresses must refute, not pass");
+
+  // ---- G1
+  const short = run("g1-block-timing", ["--blocks", "10"], { ARC_RPC_URL: rpc });
+  assert(short.status === 1, "fewer than 2000 blocks must be refused");
+  await client.request({ method: "anvil_mine" as never, params: ["0x7D0", "0x0"] as never }); // 2000 blocks, interval 0
+  await client.request({ method: "anvil_mine" as never, params: ["0x64", "0x2"] as never }); // 100 blocks, interval 2
+  const g1 = run("g1-block-timing", [], { ARC_RPC_URL: rpc });
+  process.stdout.write(g1.stdout + g1.stderr);
+  assert(g1.status === 0, `g1 exited ${g1.status}`);
+  // Anvil's clock keeps following the wall clock while it mines, so a few of the "interval 0" blocks land one
+  // second apart. They are still accounted for: 0-second + 1-second intervals must be exactly 1900.
+  const zero = Number(/same timestamp as prev:\s+(\d+) of 2000/.exec(g1.stdout)?.[1] ?? -1);
+  const one = Number(/\n  1: (\d+), /.exec(g1.stdout)?.[1] ?? 0);
+  assert(zero > 1800 && zero + one === 1900, `expected 1900 near-zero intervals of 2000, got ${zero} + ${one}`);
+  assert(/  2: 100, /.test(g1.stdout), "expected 100 intervals of 2 seconds");
+
+  // ---- both skip cleanly with no URL, and say that nothing was measured
+  for (const script of ["g1-block-timing", "g2-pool-check"]) {
+    const skipped = run(script, [], { ARC_RPC_URL: undefined });
+    assert(skipped.status === 0 && skipped.stdout.includes("SKIPPED"), `${script} should skip without ARC_RPC_URL`);
+  }
+
+  // ---- a dead endpoint fails loudly and does not print its URL
+  const dead = run("g1-block-timing", [], { ARC_RPC_URL: "http://127.0.0.1:1/SECRETKEY" });
+  assert(dead.status === 1 && !(dead.stdout + dead.stderr).includes("SECRETKEY"), "a failing endpoint leaked its URL or passed");
+
+  console.log("\nPROOF PASSED: G2 confirm, not-determinable and refute paths; G1 counts on a known population; skips; no URL leak.");
+}
+
+main()
+  .catch((error) => {
+    console.error(error instanceof Error ? error.message : error);
+    process.exitCode = 1;
+  })
+  .finally(() => anvil?.kill());
