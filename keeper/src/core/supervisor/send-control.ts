@@ -6,6 +6,18 @@ export const HOLDER_P9_CONFLICT = "the holder policy owns P9 dividends (holderFi
 /** The switches of send.json `modules`. Run B18 item 1: `addon` (the add-on's feeding duty; absent or false is off). */
 export const SEND_SWITCHES = ["p6p7", "p8", "p9", "ops", "holders", "addon"];
 /** Read on every signature/broadcast. Malformed, missing or removed config disables sending. */
+/**
+ * What a lane's wallet may send, by its role in operations.json (the gate's half below send.json). A hub sends only ops; a
+ * crank wallet the cranks, and the pokes when it is addon.keeper; an `addon` wallet (B18 follow-up, M 2026-11-02: addon.keeper's
+ * dedicated key) only the pokes, and it is never eligible for crank work.
+ */
+export function walletRoleSends(role: string, module: string, o: { isKeeper: boolean; hubTopups: boolean; p8Live: () => boolean }): boolean {
+    if (role === "hub") return module === "ops" && o.hubTopups;
+    if (module === "addon") return o.isKeeper;
+    if (role === "addon") return false;
+    return module === "p6p7" || module === "p9" || (module === "p8" && o.p8Live());
+}
+
 export class SendControl {
     readonly file: string;
     readonly env: NodeJS.ProcessEnv;

@@ -356,14 +356,15 @@ function monitorRig(addon: Partial<AddonConfig> | null = {}, config: Record<stri
 }
 
 test('B18 item 2: the rules: stale warn past maxAge / 2 and critical at maxAge; the band edge is 20 % of the width, inclusive of the middle', () => {
-    assert.deepEqual([staleLevel(75, 150), staleLevel(76, 150), staleLevel(149, 150), staleLevel(150, 150), staleLevel(151, 150)], [null, 'warn', 'warn', 'critical', 'critical']);
+    assert.deepEqual([staleLevel(75, 150, true), staleLevel(76, 150, true), staleLevel(149, 150, true), staleLevel(150, 150, true), staleLevel(151, 150, true)], [null, 'warn', 'warn', 'critical', 'critical']);
     const lo = 1000n, hi = 2000n;
     assert.deepEqual([nearBandEdge(1199n, lo, hi), nearBandEdge(1200n, lo, hi), nearBandEdge(1500n, lo, hi), nearBandEdge(1800n, lo, hi), nearBandEdge(1801n, lo, hi), nearBandEdge(900n, lo, hi)], [true, false, false, false, true, true]);
     assert.equal(KIND_RECORDED, '0x56345f5245434f524445445f5457415000000000000000000000000000000000');
 });
 
-test('B18 item 2: p9:addon-feed-stale: a configured feed warns past maxAge / 2 and is critical at maxAge, and resolves with a new sample; with no route, its payload says so', async () => {
+test('B18 item 2: p9:addon-feed-stale: a routed feed warns past maxAge / 2 and is critical at maxAge, and resolves with a new sample', async () => {
     const f = monitorRig(), key = `p9:addon-feed-stale:${WETH}`;
+    f.admit(WETH); f.routes[WETH] = [f.recorded(WETH)]; f.reads[REC_READER] = () => 1500n * E18;
     await f.m.addon(100n, 1);
     assert.deepEqual(f.firing(), [], 'a fresh feed');
     f.obs[WETH] = { ts: f.s.now - 76, n: 40 };
@@ -372,10 +373,42 @@ test('B18 item 2: p9:addon-feed-stale: a configured feed warns past maxAge / 2 a
     f.obs[WETH] = { ts: f.s.now - 150, n: 40 };
     await f.m.addon(102n, 3);
     assert.equal(f.alert(key)?.severity, 'critical', 'the same key escalates');
-    assert.equal(JSON.parse(f.alert(key)!.payload).routed, false);
+    assert.equal(JSON.parse(f.alert(key)!.payload).routed, true);
     f.obs[WETH] = { ts: f.s.now, n: 41 };
     await f.m.addon(103n, 4);
     assert.equal(f.alert(key)?.state, 'resolved');
+    f.store.close();
+});
+
+test('B18 follow-up: p9:addon-feed-stale: an unrouted feed is a warning at maxAge / 2 and at maxAge; critical at the first pass after a route appears, which pages again; back to a warning when the route goes', async () => {
+    const f = monitorRig(), key = `p9:addon-feed-stale:${WETH}`, read = () => [f.alert(key)?.state, f.alert(key)?.severity, JSON.parse(f.alert(key)!.payload).routed];
+    f.obs[WETH] = { ts: f.s.now - 76, n: 40 };
+    await f.m.addon(100n, 1);
+    assert.deepEqual(read(), ['firing', 'warn', false], 'past maxAge / 2, no route');
+    for (const age of [150, 151, 100_000]) {
+        f.obs[WETH] = { ts: f.s.now - age, n: 40 };
+        await f.m.addon(101n, 2);
+        assert.deepEqual(read(), ['firing', 'warn', false], `age ${age}, at or past maxAge, no route`);
+    }
+    assert.match(JSON.parse(f.alert(key)!.payload).note, /no route uses this feed yet, so this stays a warning/);
+    f.obs[WETH] = { ts: f.s.now - 150, n: 40 };
+    f.admit(WETH); f.routes[WETH] = [f.recorded(WETH)]; f.reads[REC_READER] = () => 1500n * E18;
+    await f.m.addon(102n, 3);
+    assert.deepEqual(read(), ['firing', 'critical', true], 'the route appears: the same key, critical');
+    assert.equal(due({ kind: 'condition', sends: 1, sent_at: 1_000, severity: 'critical', sent_severity: 'warn' }, 1_001, 1_000_000), true, 'the escalation is sent at once, inside the repeat window');
+    f.obs[WETH] = { ts: f.s.now - 76, n: 40 };
+    await f.m.addon(103n, 4);
+    assert.deepEqual(read(), ['firing', 'warn', true], 'routed, under maxAge: B18\'s warning');
+    f.obs[WETH] = { ts: f.s.now - 150, n: 40 };
+    await f.m.addon(104n, 5);
+    assert.equal(f.alert(key)?.severity, 'critical');
+    f.routes[WETH] = [];
+    await f.m.addon(105n, 6);
+    assert.deepEqual(read(), ['firing', 'warn', false], 'the route goes');
+    f.obs[WETH] = { ts: f.s.now, n: 41 };
+    await f.m.addon(106n, 7);
+    assert.equal(f.alert(key)?.state, 'resolved');
+    assert.deepEqual([staleLevel(75, 150, true), staleLevel(75, 150, false), staleLevel(76, 150, true), staleLevel(149, 150, false), staleLevel(150, 150, false), staleLevel(150, 150, true)], [null, null, 'warn', 'warn', 'warn', 'critical']);
     f.store.close();
 });
 
@@ -678,7 +711,12 @@ test('B18 item 3: a route of the add-on\'s kinds whose reader the file does not 
 // ---------------------------------------------------------------- item 4: handoff-check
 
 import { mkdirSync, copyFileSync } from 'node:fs';
-import { checkHandoff } from '../scripts/handoff-check.ts';
+import { addonKeeperWarning, checkHandoff } from '../scripts/handoff-check.ts';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { operationsConfig } from '../src/core/supervisor/config.ts';
+import { walletRoleSends } from '../src/core/supervisor/send-control.ts';
+import { due } from '../src/core/alerts/engine.ts';
 
 function handoffHost(dir: string) {
     const ex = (f: string) => new URL(`../${f}`, import.meta.url), modules = join(dir, 'modules');
@@ -687,7 +725,7 @@ function handoffHost(dir: string) {
     const file = (name: string, from: string) => { const to = join(dir, name); copyFileSync(ex(from), to); return to; };
     const token = join(dir, 'api-token'); writeFileSync(token, 'a'.repeat(32));
     const ops: Record<string, unknown> = { ...JSON.parse(readFileSync(ex('deploy/operations.json.example'), 'utf8')) as object, apiTokenFile: token, webhookFile: file('webhook.json', 'deploy/webhook-telegram.json.example'), sendControlFile: file('send.json', 'deploy/send.json.example'), p9MonitorFile: file('p9-monitor.json', 'deploy/p9-monitor.json.example'),
-        wallets: [{ address: '0x0000000000000000000000000000000000000c01', role: 'crank', gasFloorWei: '0' }, { address: '0x0000000000000000000000000000000000000c02', role: 'holder', gasFloorWei: '0' }] };
+        wallets: [{ address: '0x0000000000000000000000000000000000000c01', role: 'crank', gasFloorWei: '0' }, { address: '0x0000000000000000000000000000000000000c02', role: 'holder', gasFloorWei: '0' }, { address: '0x0000000000000000000000000000000000000c03', role: 'addon', gasFloorWei: '0' }, { address: '0x0000000000000000000000000000000000000c04', role: 'hub', gasFloorWei: '0' }] };
     delete ops.holderFile; delete ops.ledgerFile;
     const operations = join(dir, 'operations.json');
     const writeOps = () => writeFileSync(operations, JSON.stringify(ops));
@@ -711,7 +749,7 @@ test('B18 item 4: handoff-check: a host with the add-on off passes as before; th
         assert.equal(checkHandoff(h.env).send, false, 'the example\'s recorded reader is bound to this recorder');
         assert.equal(checkHandoff(h.env, 'post-deploy').mode, 'post-deploy');
         for (const [addon, why] of [[{ ...good, maxDevTicks: 9999 }, /params\.addon: P9 addon\.maxDevTicks/], [{ ...good, feeds: 'all' }, /params\.addon: P9 addon\.feeds "all" needs addon\.fromBlock/], [{ ...good, surprise: 1 }, /unknown P9 addon key: surprise/],
-            [{ ...good, keeper: a(0xbad) }, /addon\.keeper is not in operations\.json wallets/], [{ ...good, keeper: '0x0000000000000000000000000000000000000c02' }, /has role holder/], [{ ...good, recorder: a(0xbad) }, /no reader binding in p9MonitorFile/]] as const) {
+            [{ ...good, keeper: a(0xbad) }, /addon\.keeper is not in operations\.json wallets/], [{ ...good, keeper: '0x0000000000000000000000000000000000000c04' }, /is the hub wallet/], [{ ...good, recorder: a(0xbad) }, /no reader binding in p9MonitorFile/]] as const) {
             h.p9(addon);
             assert.throws(() => checkHandoff(h.env), refusedBy('AddonConfigError', why), JSON.stringify(addon));
             assert.throws(() => checkHandoff(h.env, 'post-deploy'), refusedBy('AddonConfigError', why));
@@ -733,6 +771,70 @@ test('B18 item 4: handoff-check: a host with the add-on off passes as before; th
         h.p9(good); h.send({ addon: true });
         assert.throws(() => checkHandoff(h.env), refusedBy('SendNotOffError', /modules\.addon/));
     } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('B18 follow-up: handoff-check warns, never refuses, in the full and --post-deploy checks when addon.keeper is a crank or holder wallet; a dedicated addon wallet raises nothing; the warning is off the success line', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'b18-keeper-'));
+    try {
+        const h = handoffHost(dir), base = { recorder: REC, feeds: [WETH] };
+        const cli = (...args: string[]) => spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/handoff-check.ts', import.meta.url)), ...args], { env: { PATH: process.env.PATH, NODE_NO_WARNINGS: '1', ...h.env }, encoding: 'utf8' });
+        for (const [keeper, role, also] of [[KPR, 'crank', /delays cranks/], ['0x0000000000000000000000000000000000000c02', 'holder', /nothing is fed/]] as const) {
+            h.p9({ ...base, keeper });
+            for (const args of [[], ['--post-deploy']]) {
+                const r = cli(...args);
+                assert.equal(r.status, 0, `${role} ${args}: a warning, not a refusal: ${r.stderr}`);
+                const line = r.stderr.split('\n').find(l => l.startsWith('warning: '));
+                assert.match(line ?? '', new RegExp(`addon\\.keeper is a ${role} wallet in operations\\.json; production requires a dedicated key`), `${role} ${args}`);
+                assert.match(line!, also);
+                assert.doesNotMatch(r.stdout, /warning/, 'the success line stays as it was');
+                assert.doesNotMatch(line!, /0x/, 'setting names only');
+            }
+        }
+        h.p9({ ...base, keeper: '0x0000000000000000000000000000000000000c03' });
+        const dedicated = cli();
+        assert.equal(dedicated.status, 0, dedicated.stderr);
+        assert.doesNotMatch(dedicated.stderr, /^warning: /m);
+        assert.deepEqual(JSON.parse(dedicated.stdout).wallets, { crank: 1, holder: 1, hub: 1, addon: 1 });
+        h.p9();
+        assert.deepEqual(addonKeeperWarning({ modules: {} }, operationsConfig(h.env.KEEPER_OPERATIONS_FILE!)), null, 'no add-on: nothing to warn of');
+        assert.deepEqual(JSON.parse(cli().stdout).wallets.addon, 1, 'counted when listed');
+        // Before the deploy the module is off and the step is not due: no warning.
+        const modules = h.env.KEEPER_MODULES_DIR!, off = () => writeFileSync(join(modules, 'p9.yaml'), readFileSync(join(modules, 'p9.yaml'), 'utf8').replace(/^mode: \w+/m, 'mode: OFF'));
+        h.p9({ ...base, keeper: KPR }); off();
+        const warnings: string[] = [];
+        checkHandoff(h.env, 'pre-deploy', warnings);
+        assert.deepEqual(warnings, []);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('B18 follow-up: an addon wallet sends only the pokes and only as addon.keeper; crank and hub lanes are as before; operations.json takes the role', () => {
+    const o = (isKeeper: boolean) => ({ isKeeper, hubTopups: true, p8Live: () => true }), row = (role: string, isKeeper: boolean) => ['p6p7', 'p8', 'p9', 'ops', 'addon'].filter(m => walletRoleSends(role, m, o(isKeeper)));
+    assert.deepEqual(row('addon', true), ['addon']);
+    assert.deepEqual(row('addon', false), []);
+    assert.deepEqual(row('crank', true), ['p6p7', 'p8', 'p9', 'addon']);
+    assert.deepEqual(row('crank', false), ['p6p7', 'p8', 'p9']);
+    assert.deepEqual(row('hub', true), ['ops']);
+    assert.equal(walletRoleSends('crank', 'p8', { isKeeper: false, hubTopups: false, p8Live: () => false }), false);
+    assert.equal(walletRoleSends('hub', 'ops', { isKeeper: false, hubTopups: false, p8Live: () => true }), false);
+    const dir = mkdtempSync(join(tmpdir(), 'b18-role-'));
+    try {
+        const h = handoffHost(dir), file = h.env.KEEPER_OPERATIONS_FILE!;
+        assert.equal(operationsConfig(file).wallets.find(w => w.role === 'addon')?.address, '0x0000000000000000000000000000000000000c03');
+        h.ops.wallets = [{ address: KPR, role: 'keeper', gasFloorWei: '0' }]; h.writeOps();
+        assert.throws(() => operationsConfig(file), /invalid gas wallet/, 'no other new role');
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('B18 follow-up: the examples and HANDOFF say a dedicated key is required in production and that the duty runs on the paid node', () => {
+    const text = (f: string) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
+    for (const f of ['config/modules/p9.yaml.example', 'deploy/EXAMPLES.md', 'HANDOFF.md']) {
+        assert.match(text(f), /dedicated key/i, f);
+        assert.match(text(f), /paid node/, f);
+    }
+    assert.match(text('config/modules/p9.yaml.example'), /Production: keeper is a dedicated key \(role "addon"[\s\S]*runs on the paid node[\s\S]*not the official host/);
+    assert.match(text('deploy/EXAMPLES.md'), /a dedicated key, required in production[\s\S]*The feeding duty runs on the paid node, not the official host/);
+    assert.match(text('deploy/EXAMPLES.md'), /roles `crank`, `holder`, `hub`, and run B18's `addon`/);
+    assert.match(text('HANDOFF.md'), /a dedicated key is required in production[\s\S]*The feeding duty runs on the paid node, not the official host/);
 });
 
 test('B18 items 1, 2 (found in review): a due poke keeps its claim while the keeper lane is busy; an underfunded lane waits 30 s; a feed the Safe removed under feeds: all raises nothing; no key on the host is the mismatch alert', async () => {

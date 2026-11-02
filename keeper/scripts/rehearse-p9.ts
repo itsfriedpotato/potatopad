@@ -620,7 +620,7 @@ export interface AddonRehearsalOptions {
  * deployed and `recorder.setKeeper(keeper, true)` done. Each round: a due poke is sent by `AddonDuty.tick` and proved; a tick
  * straight after sends nothing (never earlier); then the fork's clock moves one `minSpacing`. Then, against the real contract:
  * a poke with a stale tick is refused before signing with `TickMoved` named and no nonce spent; `consult` over the route's
- * window; and the alert: with no poke past `maxAge`, `p9:addon-feed-stale` is critical and `consult` refuses `Stale`.
+ * window; and the alert: with no poke past `maxAge`, `consult` refuses `Stale` and `p9:addon-feed-stale` fires, a warning here because no route uses this feed (critical once one does).
  */
 export async function runAddonRehearsal(options: AddonRehearsalOptions) {
     if (!Number.isSafeInteger(options.pokes) || options.pokes < 1 || options.pokes > 2000)
@@ -727,8 +727,9 @@ export async function runAddonRehearsal(options: AddonRehearsalOptions) {
         await monitor.addon(late.block);
         report.consultStale = await consult(600, late.block);
         report.alertsStale = firing();
-        if (!firing().some(a => a.key === `p9:addon-feed-stale:${asset}` && a.severity === 'critical'))
-            throw Error('past maxAge with no poke: p9:addon-feed-stale is not critical');
+        // No line on this fork, so no route: a warning until a route uses the feed (M, 2026-11-02).
+        if (!firing().some(a => a.key === `p9:addon-feed-stale:${asset}` && a.severity === 'warn'))
+            throw Error('past maxAge with no poke and no route: p9:addon-feed-stale is not a warning');
         const back = await duty.tick(late.block, late.timestamp, deps);
         await settle(lane);
         const fed = await head();

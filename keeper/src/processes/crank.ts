@@ -14,7 +14,7 @@ import { createLogger, scrub } from "../core/log/index.ts";
 import { operationsConfig, webhook, readConfigFile, checkRpcHosts } from "../core/supervisor/config.ts";
 import { heartbeat, onShutdownSignals } from "../core/supervisor/index.ts";
 import { runCrank } from "../core/supervisor/crank.ts";
-import { SendControl } from "../core/supervisor/send-control.ts";
+import { SendControl, walletRoleSends } from "../core/supervisor/send-control.ts";
 import { status, recordSnapshot } from "../core/api/status.ts";
 import type { WalletSnapshot } from "../core/api/status.ts";
 import { evaluateAlerts, deliverAlerts, claimDelivery, markAlertPass } from "../core/alerts/engine.ts";
@@ -133,9 +133,9 @@ try {
             const signer = await openKeystore(path, { file: cfg.sender.passwordFile }, { chainId: cfg.chainId, gate: signGate, chainIdOf: async () => Number(await rpc.request<string>("eth_chainId")) });
             const wallet = ops.wallets.find(w => w.address.toLowerCase() === signer.address);
             if (!wallet || wallet.role === "holder" || lanes.some(l => l.wallet === signer.address))
-                throw new Error("crank keystore must bind one unique crank/hub inventory wallet");
+                throw new Error("crank keystore must bind one unique crank/hub/addon inventory wallet");
             const floor = effectiveFloor(wallet);
-            const gate = (module: string) => control.allowed(module) && (wallet.role === "hub" ? module === "ops" && ops.hubTopups?.enabled === true : module === "p6p7" || module === "p9" || (module === "addon" && signer.address === p9?.addon?.keeper) || (module === "p8" && !!p8 && p8LiveGate(p8.config)));
+            const gate = (module: string) => control.allowed(module) && walletRoleSends(wallet.role, module, { isKeeper: signer.address === p9?.addon?.keeper, hubTopups: ops.hubTopups?.enabled === true, p8Live: () => !!p8 && p8LiveGate(p8.config) });
             const lane = new Lane({ store, pool: rpc, signer, gas: new GasPlanner(rpc, { ...cfg.sender.gas, balanceFloorWei: floor }, { onSkew: (k) => raiseAlert(store, log, `gas-price-skew:${cfg.chainId}`, "warn",
                     { market: String(k.market), baseFee: String(k.baseFee), second: k.second === undefined ? null : String(k.second), used: String(k.used), note: "eth_gasPrice is far above the head base fee: the lower cross-checked price was used (K-1)" }, Date.now(), { event: true }),
                     // Day-one D1 item 11: eth_createAccessList unsupported — gas bounds degraded to padded eth_estimateGas.
@@ -149,6 +149,7 @@ try {
                 // RA-K-1: why `gate` is closed, named in the per-nonce `module-gated` alert.
                 gateReason: (module: string) => control.closedReason(module) ?? (wallet.role === "hub"
                     ? (module !== "ops" ? `a hub lane sends only ops, not ${module}` : "hub top-ups are disabled (operations.json hubTopups.enabled is not true)")
+                    : wallet.role === "addon" && module !== "addon" ? `an addon wallet's lane sends only the add-on's pokes, not ${module}`
                     : module === "p8" ? (!p8 ? "the P8 module is not running in this crank (p8.yaml mode OFF or absent)" : "the P8 live gate is closed: p8.yaml mode or send no longer allows sending, failover is not allowed, or its params changed since start")
                     : module === "addon" ? (!p9?.addon ? "p9.yaml has no addon block" : "only addon.keeper's lane sends the add-on's pokes")
                     : `a crank lane does not send ${module}`),

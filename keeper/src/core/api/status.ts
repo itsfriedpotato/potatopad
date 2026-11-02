@@ -26,7 +26,7 @@ export interface PortalSnapshot {
 }
 export interface WalletSnapshot {
   address: string;
-  role: "crank" | "holder" | "hub";
+  role: "crank" | "holder" | "hub" | "addon";
   balanceWei: string | null;
   balanceUsd: number | null;
   gasFloorWei: string;

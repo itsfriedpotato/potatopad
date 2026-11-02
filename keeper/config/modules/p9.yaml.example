@@ -27,9 +27,11 @@ params:
   # The v4 quote add-on's feeding duty (run B18). Off: leave this commented until after deploy day (after 12.11b), when the
   # Safe has deployed the recorder and run recorder.setKeeper(keeper, true). Turning it on also needs send.json modules.addon:
   # true; mode CRANK and send: true above apply, modules.p9 does not. handoff-check validates it (AddonConfigError).
+  # Production: keeper is a dedicated key (role "addon" in operations.json wallets), and the feeding duty runs on the paid node
+  # (first in KEEPER_RPC_URLS), not the official host. handoff-check warns when keeper is a crank or holder wallet.
   # addon:
   #   recorder: "0x0000000000000000000000000000000000000941"   # addon-predicted-addresses.json: ArgusV6V4PriceRecorder
-  #   keeper: "0x0000000000000000000000000000000000000c01"     # a crank wallet in operations.json; must be recorder.isKeeper
+  #   keeper: "0x0000000000000000000000000000000000000c01"     # a dedicated wallet, role "addon" in operations.json; must be recorder.isKeeper
   #   feeds: all                                               # or a list of assets; all reads the recorder's FeedAdded logs from fromBlock
   #   fromBlock: "0"                                           # decimal string: the recorder's deployment block (needed with feeds: all)
   #   maxDevTicks: 20                                          # how far the live tick may be from the keeper's read (0..5000); see HANDOFF run B18

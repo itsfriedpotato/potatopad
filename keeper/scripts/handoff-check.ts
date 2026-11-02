@@ -54,9 +54,10 @@ deploy measurements.
 When operations.json sets holderFile, the holder policy is validated as the holder parses it (run B14: p8 is true,
 false or "census"; HolderPolicyError otherwise).
 The v4 quote add-on (run B18; off unless p9.yaml has params.addon): every mode validates that block and p9MonitorFile's
-addon block as the crank parses them, and refuses (AddonConfigError) an addon.keeper that is not a crank wallet in
-operations.json, an addon.recorder with no { mode: "recorded" } reader binding, addon.m1Pools with no { mode: "safe" }
-binding, and send.json modules.addon true with no block.
+addon block as the crank parses them, and refuses (AddonConfigError) an addon.keeper that is not in operations.json
+wallets or is the hub, an addon.recorder with no { mode: "recorded" } reader binding, addon.m1Pools with no { mode: "safe" }
+binding, and send.json modules.addon true with no block. After the full and --post-deploy success line, a warning on
+stderr when addon.keeper is a crank or holder wallet: production requires a dedicated key, role "addon" (never a refusal).
 It does NOT test what UID 1000 can read (the bootstrap-mode log does; HANDOFF step 0).
 The full mode refuses KEEPER_SEND=1 and any send switch that is true, by design. It ignores
 KEEPER_BOOTSTRAP, so it also runs from a bootstrap-mode shell.
@@ -233,7 +234,7 @@ function checkAddon(cfg: Pick<KeeperConfig, "modules">, ops: OperationsConfig, s
   if (addon) {
     const wallet = ops.wallets.find(w => w.address.toLowerCase() === addon!.keeper);
     if (!wallet) throw new AddonConfigError("p9.yaml params.addon.keeper is not in operations.json wallets: no lane could send its pokes");
-    if (wallet.role !== "crank") throw new AddonConfigError(`p9.yaml params.addon.keeper has role ${wallet.role} in operations.json wallets: only a crank wallet's lane sends the add-on's pokes`);
+    if (wallet.role === "hub") throw new AddonConfigError("p9.yaml params.addon.keeper is the hub wallet in operations.json wallets: a hub lane sends only ops");
   }
   if (!ops.p9MonitorFile) { if (addon) throw new AddonConfigError("p9.yaml params.addon needs p9MonitorFile: its alerts run in the P9 monitor"); return; }
   let monitor: { readers?: Record<string, { mode?: string; recorder?: string; feed?: string }>; addon?: unknown };
@@ -247,6 +248,19 @@ function checkAddon(cfg: Pick<KeeperConfig, "modules">, ops: OperationsConfig, s
     throw new AddonConfigError("p9.yaml params.addon.recorder has no reader binding in p9MonitorFile: add the recorded reader's address to readers with { \"mode\": \"recorded\", \"recorder\": <addon.recorder> }");
   if (policy && Object.keys(policy.m1Pools).length > 0 && !readers.some(r => r?.mode === "safe"))
     throw new AddonConfigError("p9MonitorFile addon.m1Pools needs the Safe price reader bound in readers: { \"mode\": \"safe\", \"feed\": <the price feed> }");
+}
+
+/**
+ * B18 follow-up (M, 2026-11-02): addon.keeper must be a dedicated wallet in production. A warning, never a refusal, and not
+ * part of the success line. Fixed text and setting names only.
+ */
+export function addonKeeperWarning(cfg: Pick<KeeperConfig, "modules">, ops: OperationsConfig): string | null {
+  const addon = parseAddonConfig((cfg.modules.p9?.params as { addon?: unknown } | undefined)?.addon);
+  const role = addon && ops.wallets.find(w => w.address.toLowerCase() === addon.keeper)?.role;
+  const dedicated = 'production requires a dedicated key: give the duty its own wallet, role "addon" in operations.json wallets, and make that wallet recorder.isKeeper';
+  if (role === "crank") return `warning: p9.yaml params.addon.keeper is a crank wallet in operations.json; ${dedicated}. Sharing it, its lane is held for every due poke, which delays cranks`;
+  if (role === "holder") return `warning: p9.yaml params.addon.keeper is a holder wallet in operations.json; ${dedicated}. As it stands nothing is fed: the crank opens no lane for a holder wallet (p9:addon-keeper-mismatch once modules.addon is on)`;
+  return null;
 }
 
 export type HandoffMode = "full" | "pre-deploy" | "post-deploy";
@@ -265,7 +279,7 @@ export function handoffMode(argv: readonly string[]): HandoffMode {
   throw new UsageError("usage: node scripts/handoff-check.ts [--pre-deploy | --post-deploy]");
 }
 
-export function checkHandoff(input: NodeJS.ProcessEnv, mode: HandoffMode = "full"): HandoffResult {
+export function checkHandoff(input: NodeJS.ProcessEnv, mode: HandoffMode = "full", warnings: string[] = []): HandoffResult {
   // This check is offline and runs no keeper process, so it also works from a bootstrap-mode shell.
   const env: NodeJS.ProcessEnv = { ...input };
   delete env.KEEPER_BOOTSTRAP;
@@ -375,8 +389,11 @@ export function checkHandoff(input: NodeJS.ProcessEnv, mode: HandoffMode = "full
     if (band === undefined)
       throw new TwapGuardBandError(`Portal 9 is on (p9.yaml mode ${p9Mode}) and p9MonitorFile sets no twapGuard.band: every one-pool quote (EURC, XAUM and ARGUS at deploy; WETH and GBPA once admitted) has its second venue chosen automatically but nothing is compared until the band is set from the deploy measurements (AF-29, no default); set twapGuard.band.warnBps and band.criticalBps`);
   }
-  const wallets = {crank: 0, holder: 0, hub: 0};
-  for (const wallet of ops.wallets) wallets[wallet.role]++;
+  // An `addon` wallet is counted only when there is one: the success line is compared exactly (the CI image job).
+  const wallets: Record<string, number> = {crank: 0, holder: 0, hub: 0};
+  for (const wallet of ops.wallets) wallets[wallet.role] = (wallets[wallet.role] ?? 0) + 1;
+  const keeperWarning = mode === "pre-deploy" ? null : addonKeeperWarning(cfg, ops);
+  if (keeperWarning) warnings.push(keeperWarning);
   const result: HandoffResult = {chainId: cfg.chainId, endpoints: cfg.rpc.endpoints.length,
     modules: Object.values(cfg.modules).filter(m => m?.mode !== "OFF").map(m => m!.name).sort(), wallets, send: cfg.send};
   if (mode === "full") return result;
@@ -387,9 +404,11 @@ export function checkHandoff(input: NodeJS.ProcessEnv, mode: HandoffMode = "full
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url) && !helpRequested(process.argv.slice(2), HELP)) {
   try {
     const mode = handoffMode(process.argv.slice(2));
-    process.stdout.write(JSON.stringify(checkHandoff(process.env, mode)) + "\n");
+    const warnings: string[] = [];
+    process.stdout.write(JSON.stringify(checkHandoff(process.env, mode, warnings)) + "\n");
     // Run B14 item 3: the reminder is not part of the success line (stdout is compared exactly by the CI image job).
     if (mode !== "pre-deploy") process.stderr.write(H23_REMINDER + "\n");
+    for (const warning of warnings) process.stderr.write(warning + "\n");
   } catch (cause) {
     // Config errors may embed operator paths or endpoint URLs with credentials. Only an
     // OperatorConfigError is written to name no path, URL or secret, so only its message is shown; anything else

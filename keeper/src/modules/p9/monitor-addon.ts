@@ -28,8 +28,11 @@ export const M1_EXPIRY_WARN_S = 86_400;
 export const BAND_EDGE_NUM = 1n, BAND_EDGE_DEN = 5n;
 const READ_SIG = 'function read((address pool,bytes32 poolId,bool quoteIsToken0,uint8 quoteDecimals,uint8 usdDecimals,uint32 twapWindow,uint128 minLiquidity) r) view returns (uint256)';
 
-/** `p9:addon-feed-stale`: warn past maxAge / 2 (half the slots missed); critical from maxAge (the next second's reads refuse). */
-export function staleLevel(age: number, maxAge: number): Severity | null { return age >= maxAge ? 'critical' : age * 2 > maxAge ? 'warn' : null; }
+/**
+ * `p9:addon-feed-stale`: warn past maxAge / 2 (half the slots missed); from maxAge (the next second's reads refuse) critical
+ * when an admitted quote prices from the feed, and still warn when none does (M, 2026-11-02: the gap stops nothing yet).
+ */
+export function staleLevel(age: number, maxAge: number, routed: boolean): Severity | null { return age >= maxAge ? routed ? 'critical' : 'warn' : age * 2 > maxAge ? 'warn' : null; }
 /** Is `price` within 20 % of the band's width of an edge (or past one)? */
 export function nearBandEdge(price: bigint, lo: bigint, hi: bigint): boolean {
     const margin = (hi - lo) * BAND_EDGE_NUM / BAND_EDGE_DEN;
@@ -128,9 +131,9 @@ export async function addonPass(m: P9Monitor, block: bigint, now: number): Promi
         if (known) {
             const last = await readObservation(p, recorder, a, Number(feed.index), block);
             age = timestamp - Number(last.ts);
-            const level = staleLevel(age, Number(feed.maxAge));
+            const level = staleLevel(age, Number(feed.maxAge), Boolean(route));
             conditions.push({ key: `${ADDON_STALE_ALERT}:${asset}`, active: level !== null, severity: level ?? 'warn', payload: { asset, recorder, ageS: age, maxAge: Number(feed.maxAge), lastSample: Number(last.ts), routed: Boolean(route),
-                note: level === 'critical' ? `no sample for at least maxAge: ${route ? 'the reader refuses (Stale) and the quote stops pricing' : 'a read would refuse (Stale); no route uses this feed yet, but the gap shows in its sample history (DR-C-110)'}. Check the keeper's wallet, send.json modules.addon, and p9:addon-poke-skip-run`
+                note: age >= Number(feed.maxAge) ? `no sample for at least maxAge: ${route ? 'the reader refuses (Stale) and the quote stops pricing' : 'a read would refuse (Stale); no route uses this feed yet, so this stays a warning until one does (critical at once then), but the gap shows in its sample history (DR-C-110)'}. Check the keeper's wallet, send.json modules.addon, and p9:addon-poke-skip-run`
                     : 'the last sample is older than maxAge / 2: the keeper has missed slots. At maxAge reads refuse' } });
         }
         let read: Read | null = null;
