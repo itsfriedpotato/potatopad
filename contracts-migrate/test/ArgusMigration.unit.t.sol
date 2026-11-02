@@ -576,15 +576,33 @@ contract ArgusMigrationUnitTest is MigrationTestBase {
         mig.depositNewToken(address(newT), 800e18, 2e15);
     }
 
-    function test_R5_surplusBoundary_exactlyFiftyPercent() public {
+    function test_R5_surplusBoundary_exactlyTwentyPercent() public {
         _toWithdrawn();
-        // required 800: credited 1600 is exactly 50% surplus and passes; 1600 plus 2 wei is over the floor.
+        // required 800: credited 1000 is exactly 20% surplus and passes; one wei more is over the floor.
+        uint256 credited = 1_000e18 + 1;
         vm.prank(owner);
-        vm.expectRevert(abi.encodeWithSelector(ArgusMigration.ExcessiveSurplus.selector, 1_600e18 + 2, 800e18));
-        mig.depositNewToken(address(newT), 1_600e18 + 2, RATE);
+        vm.expectRevert(abi.encodeWithSelector(ArgusMigration.ExcessiveSurplus.selector, credited, 800e18));
+        mig.depositNewToken(address(newT), credited, RATE);
         vm.prank(owner);
+        mig.depositNewToken(address(newT), 1_000e18, RATE);
+        assertEq(mig.lateReserve(), 200e18);
+    }
+
+    /// Audit round 2, M-2. A rate exactly half the right one passed the old 50% bound, and paid depositors half.
+    function test_R5_rateExactlyHalf_isRefused() public {
+        _toWithdrawn();
+        vm.prank(owner);
+        vm.expectRevert(abi.encodeWithSelector(ArgusMigration.ExcessiveSurplus.selector, 1_600e18, 800e18));
         mig.depositNewToken(address(newT), 1_600e18, RATE);
-        assertEq(mig.lateReserve(), 800e18);
+    }
+
+    /// Audit round 2, M-2. The rate worked out over the wrong denominator (holdings over the snapshot, not over
+    /// totalDeposited): required 800 of 1,400 held. Under the old bound 600 new tokens went to the burn or late claimers.
+    function test_R5_wrongDenominatorRate_isRefused() public {
+        _toWithdrawn();
+        vm.prank(owner);
+        vm.expectRevert(abi.encodeWithSelector(ArgusMigration.ExcessiveSurplus.selector, 1_400e18, 800e18));
+        mig.depositNewToken(address(newT), 1_400e18, RATE);
     }
 
     function test_R5_largerReserve_stillPossibleThroughTopUp() public {
@@ -1088,7 +1106,8 @@ contract ArgusMigrationUnitTest is MigrationTestBase {
         newNR.mint(owner, 300e18);
         vm.startPrank(owner);
         newNR.approve(address(m), 300e18);
-        m.depositNewToken(address(newNR), 300e18, RATE);
+        m.depositNewToken(address(newNR), 200e18, RATE);
+        m.topUp(100e18);
         vm.stopPrank();
         vm.prank(alice);
         m.claim();
@@ -1121,7 +1140,8 @@ contract ArgusMigrationUnitTest is MigrationTestBase {
         evil.mint(owner, 300e18);
         vm.startPrank(owner);
         evil.approve(address(mig), 300e18);
-        mig.depositNewToken(address(evil), 300e18, RATE);
+        mig.depositNewToken(address(evil), 200e18, RATE);
+        mig.topUp(100e18);
         vm.stopPrank();
         evil.arm(address(mig), abi.encodeCall(mig.claim, ()));
         vm.prank(alice);

@@ -52,6 +52,11 @@ contract DeployScriptTest is Test {
         _v3_bothSidesOfEveryBound(ARC_CHAIN_ID, address(new MockWallet()));
         _resetEnv();
         _v3_prdDefaultsDeploy();
+        // Audit round 2, M-1 and L-3.
+        _resetEnv();
+        _malformedValuesAreRefused();
+        _resetEnv();
+        _unsetValuesTakeThePrdDefaults();
     }
 
     function _localChain_acceptsOwnerWithoutCode_andAppliesEveryParameter() internal {
@@ -132,6 +137,36 @@ contract DeployScriptTest is Test {
         ArgusMigration m = script.run();
         assertEq(m.depositDuration(), 14 days);
         assertEq(m.claimDuration(), 90 days);
+        assertEq(m.cancelGrace(), 30 days);
+    }
+
+    /// vm.envOr falls back to its default on a value it cannot parse, so `180d` used to deploy 90 days, irreversibly.
+    function _malformedValuesAreRefused() internal {
+        string[4] memory names = ["MIGRATE_DEPOSIT_DURATION", "MIGRATE_CLAIM_DURATION", "MIGRATE_LATE_PENALTY_BPS", "MIGRATE_CANCEL_GRACE"];
+        string[5] memory bad = ["180d", "400 days", "-1", "7776000.9", "115792089237316195423570985008687907853269984665640564039457584007913129639936"];
+        for (uint256 n; n < names.length; n++) {
+            for (uint256 b; b < bad.length; b++) {
+                vm.setEnv(names[n], bad[b]);
+                vm.expectRevert();
+                script.run();
+            }
+            _resetEnv();
+        }
+        vm.setEnv("MIGRATE_DEPLOYER", "not-an-address");
+        vm.expectRevert();
+        script.run();
+    }
+
+    /// An empty variable counts as unset, which is the only way to clear one in-process, so this reaches the real defaults.
+    function _unsetValuesTakeThePrdDefaults() internal {
+        vm.setEnv("MIGRATE_DEPOSIT_DURATION", "");
+        vm.setEnv("MIGRATE_CLAIM_DURATION", "");
+        vm.setEnv("MIGRATE_LATE_PENALTY_BPS", "");
+        vm.setEnv("MIGRATE_CANCEL_GRACE", "");
+        ArgusMigration m = script.run();
+        assertEq(m.depositDuration(), 14 days);
+        assertEq(m.claimDuration(), 90 days);
+        assertEq(m.latePenaltyBps(), 2_500);
         assertEq(m.cancelGrace(), 30 days);
     }
 

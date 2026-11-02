@@ -35,9 +35,11 @@ contract ArgusMigration is Ownable2Step, ReentrancyGuard {
     uint256 public constant MAX_LATE_PENALTY_BPS = 5_000;
     /// @notice The share of a new-token deposit that may sit above on-time coverage. A rate typed too high
     ///         reverts on coverage, but one typed too low would otherwise pass and strand the difference for
-    ///         the burn, irreversibly (audit M-1). This bound fails closed on any units error of 2x or more.
+    ///         the burn, irreversibly. When `amount` is everything the owner holds, this refuses a rate more than
+    ///         1.25x too low. A smaller error still passes, and so does any error when `amount` was itself derived
+    ///         from the wrong rate: topUp never raises a rate, so the runbook must check rateWad before signing.
     ///         It limits the deposit only: topUp can still fund a larger late reserve, on purpose and in the open.
-    uint256 public constant MAX_INITIAL_SURPLUS_BPS = 5_000;
+    uint256 public constant MAX_INITIAL_SURPLUS_BPS = 2_000;
     uint256 private constant BPS = 10_000;
     uint256 private constant WAD = 1e18;
     address public constant BURN_ADDRESS = 0x000000000000000000000000000000000000dEaD;

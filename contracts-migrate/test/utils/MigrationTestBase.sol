@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.26;
 
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {Test} from "forge-std/Test.sol";
 import {ArgusMigration} from "../../src/ArgusMigration.sol";
 import {MockERC20} from "../mocks/MockERC20.sol";
@@ -102,11 +103,17 @@ abstract contract MigrationTestBase is Test {
         mig.withdrawDeposits(owner);
     }
 
+    /// Deposits as much as the surplus bound allows and tops up the rest, which is the runbook's route to a late
+    /// reserve above MAX_INITIAL_SURPLUS_BPS.
     function _depositNew(uint256 amount, uint256 rate) internal {
         newT.mint(owner, amount);
+        uint256 required = Math.mulDiv(mig.totalDeposited(), rate, 1e18, Math.Rounding.Ceil);
+        uint256 first = amount;
+        if (mig.totalDeposited() != 0 && amount > required + required / 4) first = required + required / 4;
         vm.startPrank(owner);
         newT.approve(address(mig), amount);
-        mig.depositNewToken(address(newT), amount, rate);
+        mig.depositNewToken(address(newT), first, rate);
+        if (amount > first) mig.topUp(amount - first);
         vm.stopPrank();
     }
 }

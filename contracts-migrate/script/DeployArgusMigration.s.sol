@@ -37,11 +37,12 @@ contract DeployArgusMigration is Script {
     function run() external returns (ArgusMigration deployed) {
         address oldToken = vm.envAddress("MIGRATE_OLD_TOKEN");
         address owner = vm.envAddress("MIGRATE_OWNER");
-        uint256 depositDuration = vm.envOr("MIGRATE_DEPOSIT_DURATION", uint256(14 days));
-        uint256 claimDuration = vm.envOr("MIGRATE_CLAIM_DURATION", uint256(90 days));
-        uint256 latePenaltyBps = vm.envOr("MIGRATE_LATE_PENALTY_BPS", uint256(2_500));
-        uint256 cancelGrace = vm.envOr("MIGRATE_CANCEL_GRACE", uint256(30 days));
-        address deployer = vm.envOr("MIGRATE_DEPLOYER", msg.sender);
+        uint256 depositDuration = _envUint("MIGRATE_DEPOSIT_DURATION", 14 days);
+        uint256 claimDuration = _envUint("MIGRATE_CLAIM_DURATION", 90 days);
+        uint256 latePenaltyBps = _envUint("MIGRATE_LATE_PENALTY_BPS", 2_500);
+        uint256 cancelGrace = _envUint("MIGRATE_CANCEL_GRACE", 30 days);
+        string memory deployerText = vm.envOr("MIGRATE_DEPLOYER", string(""));
+        address deployer = bytes(deployerText).length == 0 ? msg.sender : vm.parseAddress(deployerText);
 
         // C9: the owner holds the old tokens, then USDC, then new tokens (AR-1), so it must be a Safe.
         if (owner.code.length == 0 && block.chainid != LOCAL_CHAIN_ID) revert OwnerHasNoCode(owner, block.chainid);
@@ -81,6 +82,14 @@ contract DeployArgusMigration is Script {
 
         require(address(deployed) == predicted, "deployment address differs from the prediction");
         console2.log("simulated deployment at ", address(deployed));
+    }
+
+    /// vm.envOr(name, uint256) silently returns its default for a value it cannot parse (measured on forge 1.7.1), so
+    /// `180d` would deploy 90 days. Read as text and parse strictly: unset or empty is the default, anything else
+    /// must be a number or this reverts.
+    function _envUint(string memory name, uint256 defaultValue) private view returns (uint256) {
+        string memory text = vm.envOr(name, string(""));
+        return bytes(text).length == 0 ? defaultValue : vm.parseUint(text);
     }
 
     function _requireWithin(string memory name, uint256 value, uint256 min, uint256 max) private pure {
