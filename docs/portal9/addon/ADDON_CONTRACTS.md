@@ -66,6 +66,7 @@ come in later runs. Nothing is deployed.
 | Band ceiling on `hi / lo`: **4 hookless, 2 hooked** | Code: `tools/deploy-config/addon_batch.py` `BAND_CEILING_*`, read by `verify_batch.py` |
 | **Portal 7/8 tokens are M1-only** (first decided 2026-11-01, §1 item 1) | Code: `setNamedHook` refuses the return-delta flags; `addon_batch.py` refuses the two families by their bits |
 | **Argus tokens use M1 at launch; M3 only opt-in per token, after the external auditor's view** (AF-350) | **A rule, not a gate.** The tools still accept a Portal 9 launch's own TaxHook in `add-feed`, as the contract does: the signers and the register hold this rule. Run A23's rehearsal (B) uses that path on a fork, to prove it works when an opt-in comes |
+| **The feeding key is dedicated (role `addon`) and runs on the paid node** (keeper run B18's follow-up) | Code: `addon_batch.py` `addon_keeper_problem`; the keeper's `handoff-check` |
 | Site O21: **no native-USDC counter leg in the site's trade path for now.** The recorder's native-counter feeds stay supported as prices | Site spec §2.6.5, O21 (not this branch's code) |
 | Site O23: **no Zap sell for a basket with a v4-only constituent for now,** though `sell` with `outToken = 0` works on chain | Site spec §2.6.6, O23 (not this branch's code) |
 
@@ -403,7 +404,7 @@ A week is one week: 2026-10-26 to 2026-11-02 only. The pools are the most active
 |---|---|---|
 | Reader of a kind | `addon_batch.py --op set-reader --subject <kind>` | any kind but the two; any reader but the predicted file's |
 | Venue | `venues.py bundle --factory <recorder or feed> --config C` (and `--withdraw`) | another kind of config's venue; a withdrawal under a live route, found by its kind |
-| Keeper | `--op keeper --subject <address>` | switching on anyone but `addresses.keeper` |
+| Keeper | `--op keeper --subject <address>` | switching on anyone but `addon.keeper`, the dedicated key (run A23, DR-C-115; D3 wrote `addresses.keeper`, which production's dedicated key could never pass) |
 | Named hook | `--op named-hook --subject <address>` | a Portal 7/8 hook (M1 only), any return-delta flag, a TaxHook (it passes as its launch's own) |
 | Feed | `--op add-feed --subject <asset>` | the floors; a key without the asset, or with another counter; a hook off the allowlist, read on chain |
 | Band | `--op set-band --subject <asset>` | `0 < lo < hi`; the ceiling, by the key on chain once the feed exists |

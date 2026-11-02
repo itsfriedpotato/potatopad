@@ -244,6 +244,23 @@ def hook_chain_problem(rpc, cfg, predicted, key, asset):
     return f"the hook {hook} is not named on the recorder (isNamedHook; batch `named-hook` first)"
 
 
+def addon_keeper_problem(cfg, a, subject):
+    """Who setKeeper may switch on (M, 2026-11-02, DR-C-115; keeper run B18's follow-up): the dedicated key the config names as
+    `addon.keeper`, role `addon` in the keeper's operations.json. Never an actor of the line. In production never the crank
+    wallet `addresses.keeper` either: a rehearsal config's keeper is its one stand-in, so only there may the two be the same."""
+    addresses = cfg.get("addresses") or {}
+    named = addon_block(cfg).get("keeper")
+    if not named or a != vb.lo(named):
+        return f"setKeeper({subject}, true): the add-on's keeper is addon.keeper ({named}); only a revocation names another address"
+    for role in ("safe", "deployer", "canaryTrader"):
+        if addresses.get(role) and a == vb.lo(addresses[role]):
+            return f"setKeeper({subject}, true): addon.keeper is addresses.{role}"
+    if "_standIns" not in cfg and addresses.get("keeper") and a == vb.lo(addresses["keeper"]):
+        return (f"setKeeper({subject}, true): addon.keeper is the crank wallet addresses.keeper; production feeds from a dedicated "
+                "key (DR-C-115)")
+    return None
+
+
 def band_ceiling(key):
     return BAND_CEILING_HOOKED if int(key["hooks"], 16) else BAND_CEILING_HOOKLESS
 
@@ -336,9 +353,10 @@ def expected_call(cfg, predicted, sigs, op, subject, rpc=None, out=None):
         a = vb.lo(subject)
         if a not in keepers or type(keepers[a]) is not bool:
             raise Refused(f"addon.keepers has no true / false for {subject}")
-        if keepers[a] and a != vb.lo((cfg.get("addresses") or {}).get("keeper")):
-            raise Refused(f"setKeeper({subject}, true): the keeper is addresses.keeper "
-                          f"({(cfg.get('addresses') or {}).get('keeper')}); only a revocation names another address")
+        if keepers[a]:
+            problem = addon_keeper_problem(cfg, a, subject)
+            if problem:
+                raise Refused(problem)
         return rec["factory"], vb.calldata(sigs, sig, [a, keepers[a]])
     if op == "named-hook":
         hooks = {vb.lo(k): x for k, x in (addon_block(cfg).get("namedHooks") or {}).items()}

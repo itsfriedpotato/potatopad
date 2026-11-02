@@ -183,9 +183,9 @@
   {
    "id": "D3-49",
    "file": "tools/deploy-config/addon_batch.py",
-   "find": "        if keepers[a] and a != vb.lo((cfg.get(\"addresses\") or {}).get(\"keeper\")):",
-   "replace": "        if False:",
-   "desc": "any keeper"
+   "find": "    if not named or a != vb.lo(named):\n",
+   "replace": "    if False:\n",
+   "desc": "setKeeper on for anyone (run A23: re-pointed, D3's rule became addon_keeper_problem)"
   },
   {
    "id": "D3-50",

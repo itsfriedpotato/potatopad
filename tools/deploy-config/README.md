@@ -214,6 +214,7 @@ is named under `addon.assets`:
 
 ```json
 "addon": {
+  "keeper": "<the dedicated add-on keeper, role addon>",
   "keepers": {"<address>": true},
   "namedHooks": {"<address>": true},
   "assets": {
@@ -232,7 +233,7 @@ is named under `addon.assets`:
 |---|---|---|
 | `addon_batch.py bundle --op set-reader --subject <kind>` | `Portal 9 addon set-reader <kind> (ADDON_CONTRACTS 5)` | `addon-set-reader`: the two new kinds only, each with the predicted file's reader |
 | `venues.py bundle --factory <recorder or feed> --config C` | `Portal 9 price venue approve RECORDER (runbook 6.7)` | `venue-approve`, `venue-withdraw` (`--withdraw`) |
-| `addon_batch.py bundle --op keeper\|named-hook --subject <address>` | as above | `addon-keeper` (on only for `addresses.keeper`), `addon-named-hook` |
+| `addon_batch.py bundle --op keeper\|named-hook --subject <address>` | as above | `addon-keeper` (on only for `addon.keeper`, the dedicated key of DR-C-115: never the Safe, the deployer or the trader, and in production never the crank wallet `addresses.keeper`), `addon-named-hook` |
 | `addon_batch.py bundle --op add-feed\|set-band\|set-feed-params\|remove-feed --subject <asset>` | as above | the recorder's |
 | `addon_batch.py bundle --op set-price\|clear-price --subject <asset>` | as above | the feed's |
 | `price_pools.py bundle --quote <asset> [--admit]` | `Portal 9 price pools <asset> (runbook 6.4\|6.5)` | `pricepools(-admit)` |

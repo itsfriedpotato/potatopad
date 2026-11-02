@@ -56,6 +56,7 @@ def config():
     c["addresses"]["safeOwners"] = ["0x" + "a1" * 20, "0x" + "a2" * 20]
     c["addresses"]["safeThreshold"] = 2
     c["addon"] = {
+        "keeper": c["addresses"]["keeper"],
         "keepers": {c["addresses"]["keeper"]: True, "0x" + "e1" * 20: True, "0x" + "e2" * 20: False},
         "namedHooks": {PLAIN_HOOK: True, P8_HOOK: True, P7_HOOK: False, DELTA_HOOK: True, TAX_HOOK: True},
         "assets": {"WETH": {"feed": feed_block(), "band": {"lo": PRICE, "hi": PRICE * ab.BAND_CEILING_HOOKLESS}},
@@ -178,11 +179,35 @@ class Reader(Base):
 
 
 class Keeper(Base):
+    def test_a_dedicated_keeper_is_what_production_switches_on(self):
+        """M, 2026-11-02 (DR-C-115): the feeding key is dedicated. D3's rule accepted only addresses.keeper, the crank wallet."""
+        c = config()
+        dedicated = "0x" + "e1" * 20
+        c["addon"]["keeper"] = dedicated
+        self.assertEqual(self.derive("keeper", dedicated, c)[1], vb.calldata(self.sigs, ab.ADDON_SIGS["keeper"], [dedicated, True]))
+        del c["_standIns"]  # production's shape: the rule alone, since no production predicted file exists to derive from
+        self.assertIsNone(ab.addon_keeper_problem(c, dedicated, dedicated))
+        crank = vb.lo(c["addresses"]["keeper"])
+        c["addon"]["keeper"] = crank
+        self.assertIn("is the crank wallet", ab.addon_keeper_problem(c, crank, crank))
+        for role in ("safe", "deployer", "canaryTrader"):
+            actor = vb.lo(c["addresses"][role])
+            c["addon"]["keeper"] = actor
+            self.assertIn(f"addon.keeper is addresses.{role}", ab.addon_keeper_problem(c, actor, actor))
+        c["addon"].pop("keeper")
+        self.assertIn("the add-on's keeper is addon.keeper", ab.addon_keeper_problem(c, dedicated, dedicated))
+
+    def test_a_rehearsal_may_name_its_one_stand_in(self):
+        c = config()
+        self.assertIn("_standIns", c)
+        crank = c["addresses"]["keeper"]
+        self.assertEqual(self.derive("keeper", crank, c)[1], vb.calldata(self.sigs, ab.ADDON_SIGS["keeper"], [vb.lo(crank), True]))
+
     def test_on_only_for_the_configs_keeper_off_for_any(self):
         c = config()
         k = c["addresses"]["keeper"]
         self.assertEqual(self.derive("keeper", k, c)[1], vb.calldata(self.sigs, ab.ADDON_SIGS["keeper"], [vb.lo(k), True]))
-        self.refused("the keeper is addresses.keeper", "keeper", "0x" + "e1" * 20, c)
+        self.refused("the add-on's keeper is addon.keeper", "keeper", "0x" + "e1" * 20, c)
         self.assertEqual(self.derive("keeper", "0x" + "e2" * 20, c)[1],
                          vb.calldata(self.sigs, ab.ADDON_SIGS["keeper"], ["0x" + "e2" * 20, False]))
         self.refused("no true / false", "keeper", "0x" + "e3" * 20, c)

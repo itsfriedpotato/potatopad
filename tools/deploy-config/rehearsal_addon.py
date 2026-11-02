@@ -67,7 +67,7 @@ class Run:
             self.cfg = json.load(f)
         self.cfg["addresses"]["safeOwners"] = OWNERS
         self.cfg["addresses"]["safeThreshold"] = 2
-        self.cfg["addon"] = {"keepers": {self.cfg["addresses"]["keeper"]: True}, "namedHooks": {}, "assets": {}}
+        self.cfg["addon"] = {"keeper": self.cfg["addresses"]["keeper"], "keepers": {self.cfg["addresses"]["keeper"]: True}, "namedHooks": {}, "assets": {}}
         self.write_cfg()
 
     def tool(self, *cmd):

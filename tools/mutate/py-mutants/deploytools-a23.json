@@ -25,6 +25,34 @@
    "find": "BAND_CEILING_HOOKLESS = 4\n",
    "replace": "BAND_CEILING_HOOKLESS = 5\n",
    "desc": "a wider hookless ceiling"
+  },
+  {
+   "id": "A23-3",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "    if \"_standIns\" not in cfg and addresses.get(\"keeper\") and a == vb.lo(addresses[\"keeper\"]):\n",
+   "replace": "    if False:\n",
+   "desc": "production may feed from the crank wallet"
+  },
+  {
+   "id": "A23-4",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "    if \"_standIns\" not in cfg and addresses.get(\"keeper\") and a == vb.lo(addresses[\"keeper\"]):\n",
+   "replace": "    if addresses.get(\"keeper\") and a == vb.lo(addresses[\"keeper\"]):\n",
+   "desc": "a rehearsal may not name its one stand-in"
+  },
+  {
+   "id": "A23-5",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "    for role in (\"safe\", \"deployer\", \"canaryTrader\"):\n",
+   "replace": "    for role in ():\n",
+   "desc": "the add-on's keeper may be an actor of the line"
+  },
+  {
+   "id": "A23-6",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "        if keepers[a]:\n            problem = addon_keeper_problem(cfg, a, subject)\n",
+   "replace": "        if False:\n            problem = addon_keeper_problem(cfg, a, subject)\n",
+   "desc": "setKeeper on without the rule"
   }
  ]
 }
