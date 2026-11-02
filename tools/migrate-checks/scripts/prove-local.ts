@@ -86,23 +86,23 @@ async function main() {
   const run = (script: string, args: string[], env: Record<string, string | undefined>) =>
     spawnSync("npx", ["tsx", `src/${script}.ts`, ...args], { cwd: root, env: { ...process.env, ...env }, encoding: "utf8" });
 
-  // ---- G2 with the two external addresses supplied, and with them withheld
+  // ---- G2 with the factory recognised as the shared one, and not
   const g2Args = ["--pool", pool, "--token", kairo, "--chunk", "3"];
-  const full = run("g2-pool-check", [...g2Args, "--tolly-factory", factory, "--fee-locker", nftHolder], { ARC_RPC_URL: rpc });
-  process.stdout.write(full.stdout + full.stderr);
-  assert(full.status === 0, `g2 exited ${full.status}`);
-  assert((full.stdout.match(/CONFIRMED/g) ?? []).length === 4, "all four G2 assumptions should confirm against this mock");
-  assert(full.stdout.includes(`ownerOf ${getAddress(nftHolder)}`), "LP owner was not resolved through the position manager");
-  assert(!full.stdout.includes(rpc), "the RPC URL reached the output");
+  // Tolly's factory has no address on record, so the only checkable claim is whether factory() is the shared one.
+  const shared = run("g2-pool-check", [...g2Args, "--uniswap-factory", factory], { ARC_RPC_URL: rpc });
+  console.log(shared.stdout);
+  assert(shared.status === 0, `g2 exited ${shared.status}`);
+  assert(/REFUTED\s+factory\(\) is Tolly's/.test(shared.stdout), "a shared factory must refute the assumption");
+  assert(/CONFIRMED\s+position is single-sided/.test(shared.stdout), "this mock's position has the PRD shape");
+  assert(/CONFIRMED\s+sells pay 1%/.test(shared.stdout), "this mock burns inside the sell");
+  assert(/NOT DETERMINABLE\s+LP is held by FeeLocker/.test(shared.stdout), "the mock has no launcher links to close");
+  assert(shared.stdout.includes(`ownerOf at block`) && shared.stdout.includes(getAddress(nftHolder)), "LP owner was not resolved through the position manager");
+  assert(!shared.stdout.includes(rpc), "the RPC URL reached the output");
 
-  const bare = run("g2-pool-check", g2Args, { ARC_RPC_URL: rpc });
-  assert(bare.status === 0, `bare g2 exited ${bare.status}`);
-  assert((bare.stdout.match(/NOT DETERMINABLE/g) ?? []).length === 2, "factory and locker are not determinable without their addresses");
+  const other = run("g2-pool-check", g2Args, { ARC_RPC_URL: rpc });
+  assert(other.status === 0, `bare g2 exited ${other.status}`);
+  assert(/NOT DETERMINABLE\s+factory\(\) is Tolly's/.test(other.stdout), "an unknown factory is not determinable");
 
-  const wrong = run("g2-pool-check", [...g2Args, "--tolly-factory", nftHolder, "--fee-locker", factory], { ARC_RPC_URL: rpc });
-  assert((wrong.stdout.match(/REFUTED/g) ?? []).length === 2, "wrong addresses must refute, not pass");
-
-  // ---- G1
   const short = run("g1-block-timing", ["--blocks", "10"], { ARC_RPC_URL: rpc });
   assert(short.status === 1, "fewer than 2000 blocks must be refused");
   await client.request({ method: "anvil_mine" as never, params: ["0x7D0", "0x0"] as never }); // 2000 blocks, interval 0

@@ -35,7 +35,14 @@ async function main() {
       blocks.push({
         number: b.number,
         timestamp: b.timestamp,
-        priorities: b.transactions.map((t) => t.maxPriorityFeePerGas ?? t.gasPrice ?? 0n),
+        // The tip each transaction actually pays over the base fee, so legacy and EIP-1559 transactions compare fairly.
+        priorities: b.transactions.map((t) => {
+          const base = b.baseFeePerGas ?? 0n;
+          const ceiling = t.maxFeePerGas ?? t.gasPrice ?? 0n;
+          const room = ceiling > base ? ceiling - base : 0n;
+          const asked = t.maxPriorityFeePerGas ?? room;
+          return asked < room ? asked : room;
+        }),
       });
     }
   }
@@ -60,6 +67,33 @@ async function main() {
     }
   }
   const intervals = blocks.length - 1;
+
+  // The second-0 question. Launch lands in block N and the buy-in needs block N+1 inside the same second. What matters
+  // is where N sits in its second, which the operator does not choose: the block's arrival is the chain's timing.
+  let firstInSecond = 0;
+  let firstThenSame = 0;
+  let laterInSecond = 0;
+  let laterThenSame = 0;
+  const secondSizes = new Map<number, number>();
+  let size = 1;
+  for (let i = 1; i < blocks.length - 1; i++) {
+    const isFirst = blocks[i].timestamp !== blocks[i - 1].timestamp;
+    const nextSame = blocks[i + 1].timestamp === blocks[i].timestamp;
+    if (isFirst) {
+      firstInSecond++;
+      if (nextSame) firstThenSame++;
+    } else {
+      laterInSecond++;
+      if (nextSame) laterThenSame++;
+    }
+  }
+  for (let i = 1; i < blocks.length; i++) {
+    if (blocks[i].timestamp === blocks[i - 1].timestamp) size++;
+    else {
+      secondSizes.set(size, (secondSizes.get(size) ?? 0) + 1);
+      size = 1;
+    }
+  }
   const percent = (n: number, of: number) => (of === 0 ? "n/a" : `${((n / of) * 100).toFixed(3)}%`);
 
   // Ordering is only observable in blocks with at least two transactions, so that population is printed too.
@@ -77,10 +111,13 @@ async function main() {
   for (const [delta, n] of [...histogram.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
     console.log(`  ${delta}: ${n}, ${percent(n, intervals)}`);
   }
+  console.log(`seconds that held n blocks (complete seconds only): ${[...secondSizes.entries()].sort((a, b) => a[0] - b[0]).map(([n, c]) => `${n}: ${c}`).join(", ")}`);
+  console.log(`if block N is the first of its second:  N+1 shares it in ${firstThenSame} of ${firstInSecond} = ${percent(firstThenSame, firstInSecond)}`);
+  console.log(`if block N is later in its second:      N+1 shares it in ${laterThenSame} of ${laterInSecond} = ${percent(laterThenSame, laterInSecond)}`);
   console.log(`transactions in range:   ${totalTx}`);
   console.log(`blocks with 2+ txs:      ${multi.length} (the only blocks where ordering can be seen)`);
-  console.log(`  sorted by priority fee, high to low: ${sortedDesc.length} of ${multi.length} = ${percent(sortedDesc.length, multi.length)}`);
-  console.log(`  of those, all fees equal (uninformative): ${allEqual.length}`);
+  console.log(`  sorted by tip paid, high to low: ${sortedDesc.length} of ${multi.length} = ${percent(sortedDesc.length, multi.length)}`);
+  console.log(`  of those, all tips equal (uninformative): ${allEqual.length}`);
   console.log(`A block whose fees happen to be sorted is consistent with fee ordering, not proof of it.`);
 }
 
