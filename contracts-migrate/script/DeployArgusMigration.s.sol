@@ -12,16 +12,27 @@ import {ArgusMigration} from "../src/ArgusMigration.sol";
 ///         Required: MIGRATE_OLD_TOKEN, MIGRATE_OWNER.
 ///         Optional, with PRD defaults: MIGRATE_DEPOSIT_DURATION (14 days), MIGRATE_CLAIM_DURATION (90 days),
 ///         MIGRATE_LATE_PENALTY_BPS (2500), MIGRATE_CANCEL_GRACE (30 days).
+///         Ruling V3, on every chain including 31337: depositDuration 1 to 60 days, claimDuration 30 to 365 days,
+///         cancelGrace 7 to 90 days, both ends allowed. The contract stays chain-agnostic and only refuses zero.
 ///         Optional: MIGRATE_DEPLOYER, the address the prediction is made for (defaults to the script sender).
 contract DeployArgusMigration is Script {
     uint256 internal constant LOCAL_CHAIN_ID = 31337;
     /// A different "Kairo" token. PRD section 4: it is never configured.
     address internal constant KAIRO_LOOKALIKE = 0xB09fBCe91FcC0F493207F4EC7BF5317c75902C43;
 
+    // Ruling V3. A duration typo is irreversible once deployed: claimDuration = 1 lets anyone burn at once.
+    uint256 internal constant MIN_DEPOSIT_DURATION = 1 days;
+    uint256 internal constant MAX_DEPOSIT_DURATION = 60 days;
+    uint256 internal constant MIN_CLAIM_DURATION = 30 days;
+    uint256 internal constant MAX_CLAIM_DURATION = 365 days;
+    uint256 internal constant MIN_CANCEL_GRACE = 7 days;
+    uint256 internal constant MAX_CANCEL_GRACE = 90 days;
+
     error OwnerHasNoCode(address owner, uint256 chainId);
     error OldTokenHasNoCode(address oldToken);
     error LookalikeToken(address oldToken);
     error ValueTooLarge(string name, uint256 value);
+    error DurationOutOfBounds(string name, uint256 value, uint256 min, uint256 max);
 
     function run() external returns (ArgusMigration deployed) {
         address oldToken = vm.envAddress("MIGRATE_OLD_TOKEN");
@@ -36,9 +47,10 @@ contract DeployArgusMigration is Script {
         if (owner.code.length == 0 && block.chainid != LOCAL_CHAIN_ID) revert OwnerHasNoCode(owner, block.chainid);
         if (oldToken == KAIRO_LOOKALIKE) revert LookalikeToken(oldToken);
         if (oldToken.code.length == 0) revert OldTokenHasNoCode(oldToken);
-        if (depositDuration > type(uint64).max) revert ValueTooLarge("MIGRATE_DEPOSIT_DURATION", depositDuration);
-        if (claimDuration > type(uint64).max) revert ValueTooLarge("MIGRATE_CLAIM_DURATION", claimDuration);
-        if (cancelGrace > type(uint64).max) revert ValueTooLarge("MIGRATE_CANCEL_GRACE", cancelGrace);
+        // These bounds also make the uint64 casts below safe. No chain is exempt.
+        _requireWithin("MIGRATE_DEPOSIT_DURATION", depositDuration, MIN_DEPOSIT_DURATION, MAX_DEPOSIT_DURATION);
+        _requireWithin("MIGRATE_CLAIM_DURATION", claimDuration, MIN_CLAIM_DURATION, MAX_CLAIM_DURATION);
+        _requireWithin("MIGRATE_CANCEL_GRACE", cancelGrace, MIN_CANCEL_GRACE, MAX_CANCEL_GRACE);
         if (latePenaltyBps > type(uint16).max) revert ValueTooLarge("MIGRATE_LATE_PENALTY_BPS", latePenaltyBps);
 
         uint64 nonce = vm.getNonce(deployer);
@@ -69,5 +81,9 @@ contract DeployArgusMigration is Script {
 
         require(address(deployed) == predicted, "deployment address differs from the prediction");
         console2.log("simulated deployment at ", address(deployed));
+    }
+
+    function _requireWithin(string memory name, uint256 value, uint256 min, uint256 max) private pure {
+        if (value < min || value > max) revert DurationOutOfBounds(name, value, min, max);
     }
 }

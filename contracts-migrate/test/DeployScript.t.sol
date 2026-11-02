@@ -28,7 +28,7 @@ contract DeployScriptTest is Test {
         vm.setEnv("MIGRATE_DEPLOYER", vm.toString(makeAddr("deployer")));
     }
 
-    function test_deployScript_allSixScenarios() public {
+    function test_deployScript_allScenarios() public {
         script = new DeployArgusMigration();
         token = new MockERC20(18, 0);
 
@@ -44,21 +44,29 @@ contract DeployScriptTest is Test {
         _refusesOldTokenWithoutCode();
         _resetEnv();
         _refusesValuesThatWouldTruncate();
+        // Ruling V3, on the local chain and on Arc: no chain is exempt.
+        _resetEnv();
+        _v3_bothSidesOfEveryBound(31337, eoaOwner);
+        _resetEnv();
+        vm.chainId(ARC_CHAIN_ID);
+        _v3_bothSidesOfEveryBound(ARC_CHAIN_ID, address(new MockWallet()));
+        _resetEnv();
+        _v3_prdDefaultsDeploy();
     }
 
     function _localChain_acceptsOwnerWithoutCode_andAppliesEveryParameter() internal {
-        vm.setEnv("MIGRATE_DEPOSIT_DURATION", "111");
-        vm.setEnv("MIGRATE_CLAIM_DURATION", "222");
+        vm.setEnv("MIGRATE_DEPOSIT_DURATION", "86411");
+        vm.setEnv("MIGRATE_CLAIM_DURATION", "2592022");
         vm.setEnv("MIGRATE_LATE_PENALTY_BPS", "333");
-        vm.setEnv("MIGRATE_CANCEL_GRACE", "444");
+        vm.setEnv("MIGRATE_CANCEL_GRACE", "604844");
         assertEq(block.chainid, 31337);
         ArgusMigration m = script.run();
         assertEq(address(m.oldToken()), address(token));
         assertEq(m.owner(), eoaOwner);
-        assertEq(m.depositDuration(), 111);
-        assertEq(m.claimDuration(), 222);
+        assertEq(m.depositDuration(), 86411);
+        assertEq(m.claimDuration(), 2592022);
         assertEq(m.latePenaltyBps(), 333);
-        assertEq(m.cancelGrace(), 444);
+        assertEq(m.cancelGrace(), 604844);
     }
 
     function _arc_refusesOwnerWithoutCode() internal {
@@ -86,6 +94,45 @@ contract DeployScriptTest is Test {
         vm.setEnv("MIGRATE_OLD_TOKEN", vm.toString(nothing));
         vm.expectRevert(abi.encodeWithSelector(DeployArgusMigration.OldTokenHasNoCode.selector, nothing));
         script.run();
+    }
+
+    /// Six bounds, each tested one second outside (refused, with the exact error) and exactly on it (deployed).
+    /// Zero and a value above uint64 are refused too, so nothing truncates its way past a bound.
+    function _v3_bothSidesOfEveryBound(uint256 chainId, address owner) internal {
+        assertEq(block.chainid, chainId);
+        _v3_oneParameter("MIGRATE_DEPOSIT_DURATION", 1 days, 60 days, owner);
+        _v3_oneParameter("MIGRATE_CLAIM_DURATION", 30 days, 365 days, owner);
+        _v3_oneParameter("MIGRATE_CANCEL_GRACE", 7 days, 90 days, owner);
+    }
+
+    function _v3_oneParameter(string memory name, uint256 min, uint256 max, address owner) internal {
+        vm.setEnv("MIGRATE_OWNER", vm.toString(owner));
+        uint256 tooBig = uint256(type(uint64).max) + 1;
+        uint256[4] memory refused = [min - 1, max + 1, 0, tooBig];
+        for (uint256 i; i < refused.length; i++) {
+            vm.setEnv(name, vm.toString(refused[i]));
+            vm.expectRevert(abi.encodeWithSelector(DeployArgusMigration.DurationOutOfBounds.selector, name, refused[i], min, max));
+            script.run();
+        }
+        uint256[2] memory allowed = [min, max];
+        for (uint256 i; i < allowed.length; i++) {
+            vm.setEnv(name, vm.toString(allowed[i]));
+            ArgusMigration m = script.run();
+            uint256 applied = keccak256(bytes(name)) == keccak256("MIGRATE_DEPOSIT_DURATION")
+                ? m.depositDuration()
+                : keccak256(bytes(name)) == keccak256("MIGRATE_CLAIM_DURATION") ? m.claimDuration() : m.cancelGrace();
+            assertEq(applied, allowed[i]);
+        }
+        // Back to a value inside the bounds, so the next parameter's refusals are its own.
+        vm.setEnv(name, vm.toString(min));
+    }
+
+    /// _resetEnv sets the PRD defaults (14 days, 90 days, 30 days), so this deploys them through the real bounds.
+    function _v3_prdDefaultsDeploy() internal {
+        ArgusMigration m = script.run();
+        assertEq(m.depositDuration(), 14 days);
+        assertEq(m.claimDuration(), 90 days);
+        assertEq(m.cancelGrace(), 30 days);
     }
 
     function _refusesValuesThatWouldTruncate() internal {
