@@ -30,9 +30,10 @@ console.log(`holder ${HOLDER} holds ${balance} raw KAIRO at block ${BLOCK}`);
 
 expect("--safe with its exact balance passes, and says it matched", run(["--amount", balance, "--safe", HOLDER]), 0, /Equals what/);
 expect("--safe with one base unit less is refused", run(["--amount", (BigInt(balance) - 1n).toString(), "--safe", HOLDER]), 2, /not what/);
+expect("--safe with an empty value is refused", run(["--amount", balance, "--safe", ""]), 1, /must be an address/);
 expect("--recipient says the amount was not checked", run(["--amount", balance, "--recipient", HOLDER]), 0, /NOT CHECKED/);
 expect("no --safe and no --recipient says the amount was not checked", run(["--amount", balance]), 0, /NOT CHECKED/);
-expect("the second KAIRO pool is refused: not what the router would use", run(["--amount", balance, "--pool", SECOND_KAIRO_POOL]), 2, /REFUSED/);
+expect("the second KAIRO pool, a V2 pair, stops at the read: exit 1, no floor", run(["--amount", balance, "--pool", SECOND_KAIRO_POOL]), 1, /ERROR/);
 expect("a pool of other tokens is refused", run(["--amount", balance, "--pool", OTHER_POOL]), 2, /not token0 USDC/);
 expect("the router as recipient is refused", run(["--amount", balance, "--recipient", ROUTER]), 2, /would lose the USDC/);
 expect("the zero address as recipient is refused", run(["--amount", balance, "--recipient", "0x0000000000000000000000000000000000000000"]), 2, /would lose the USDC/);

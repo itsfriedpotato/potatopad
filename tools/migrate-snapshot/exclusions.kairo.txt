@@ -5,16 +5,14 @@
 # claim, so including it costs depositors nothing. Anything not proven to be a pool or locker stays in.
 #
 # Every contract holder at that block was classified: 363 EIP-7702 wallets, 1 Safe, 8 ERC-4337 accounts, 7 proven pools
-# (below) and 21 identified as something else. Zero remain ambiguous. Each one's evidence is in
-# tools/migrate-checks/holder-review.kairo.csv and docs/migrate/M1_2_REPORT.md. Re-run the classifier at the real snapshot
+# (below) and 22 identified as something else, the launcher among them. Zero remain ambiguous, with one judgment call for
+# M: the conditional tokens contract 0x34Ba, 625,217 KAIRO, is included. Evidence for the 29 that aren't wallets, 4337
+# accounts or the Safe is in tools/migrate-checks/holder-review.kairo.csv and docs/migrate/M1_2_REPORT.md. Re-run the classifier at the real snapshot
 # block before publishing a root: this list is measured at 29194401, and new contracts may hold the token by then.
 #
 # FeeLocker: ownerOf(position 7574) in the position manager; KAIRO's launcher returns it as locker(); it receives every
 # position fee and burns the KAIRO. 5,935 bytes of code, no name(). Holds 0 KAIRO today, listed so it stays out.
 0xE20E4297759597Da75c8998EE76Ec900600aD920 # Tolly FeeLocker
-# Launcher: KAIRO's launcher getter (selector 0x9361266c) returns it; created the token, pool and position in tx
-# 0xe95f4d088a96b698bcc9996a5a00e917a5cd2b1610fb8c62545050710ad7fcd0. Holds launch dust, not a holder's tokens.
-0xCAD7ee36Ac193BF2Eddb7B3E2736C5bdB8269C8B # Tolly launcher
 # A second KAIRO pool: token0 USDC, token1 KAIRO, factory 0xb0C2B0acb9c13079dDd871eDaF43Aabf6e88C530 (not the shared
 # Uniswap V3 factory). Holds dust.
 0xCdC0a6E36e775d5070A381e5eAf7C712B81255E7 # second KAIRO pool

@@ -9,6 +9,15 @@ export const BPS = 10_000n;
 /** Ruling W1. plan-step10 reads the contract's MAX_INITIAL_SURPLUS_BPS and refuses any other value. */
 export const MAX_INITIAL_SURPLUS_BPS = 2_000n;
 
+/**
+ * The least of the new token's supply the Safe can hold in a real KAIRO plan. PRD section 4: the opening buy alone is
+ * 76.4% at the cap, and step 8 targets the cap less 3%. Anything lower means tokens are somewhere else, and the rate
+ * would be too low for good. --operator can't catch that alone, because it is a typed value.
+ */
+export const MIN_SAFE_SUPPLY_BPS = 7_000n;
+/** Below this, a balance on the operator can only be dust or someone's grief, and barely moves the rate. */
+export const OPERATOR_DUST_BPS = 1n;
+
 export class PlanRefused extends Error {}
 
 export interface PlanInput {
@@ -72,6 +81,9 @@ export function computePlan(input: PlanInput): Plan {
   // factor, and every check above and in the contract passes. It is legitimate for a large late reserve and it is also
   // how a wrong rate would get through, so above W1's share of holdings the number must be stated twice.
   const totalReserveBps = ceilDiv((reserve + topUpLater) * BPS, held);
+  if (input.ackTotalReserveBps !== undefined && input.ackTotalReserveBps !== totalReserveBps) {
+    throw new PlanRefused(`--ack-total-reserve-bps ${input.ackTotalReserveBps} is not this plan's share of holdings. Work it out again from the amounts you meant`);
+  }
   if (totalReserveBps > maxBps && input.ackTotalReserveBps !== totalReserveBps) {
     // The number is deliberately not printed: a refusal that hands over the answer would be one paste, not a second check.
     throw new PlanRefused(`this plan sends more than ${maxBps} bps of holdings to late claims instead of depositors. If that is really the plan, work out (reserveInDeposit + topUpLater) / newTokensHeld in bps, rounded up, and pass it as --ack-total-reserve-bps`);
@@ -88,6 +100,16 @@ export function computePlan(input: PlanInput): Plan {
     totalReserveBps,
     depositorShareBps: (outstanding * BPS) / held,
   };
+}
+
+/** Throws unless holdings look complete. Stating the share by hand is the only way past a low one. */
+export function checkHoldingsComplete(held: bigint, supply: bigint, ackBps: bigint | undefined): bigint {
+  const shareBps = (held * BPS) / supply;
+  if (ackBps !== undefined && ackBps !== shareBps) throw new PlanRefused(`--ack-safe-supply-bps ${ackBps} is not the Safe's share of the new token's supply`);
+  if (shareBps < MIN_SAFE_SUPPLY_BPS && ackBps === undefined) {
+    throw new PlanRefused(`the Safe holds less than ${MIN_SAFE_SUPPLY_BPS} bps of the new token's supply, and a real plan holds more. Tokens left out lower the rate for good: find them first. If this is really everything, work out the share in bps, rounded down, and pass it as --ack-safe-supply-bps`);
+  }
+  return shareBps;
 }
 
 /** A decimal count of base units and nothing else: "1e18", "1.5", "0x10", "-1" and "" are all typos here. */

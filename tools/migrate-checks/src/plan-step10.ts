@@ -3,7 +3,7 @@
  * simulates the Safe's calls on a throwaway fork at the current block, checks the result, and prints what to sign.
  *
  *   ARC_RPC_URL=... npx tsx src/plan-step10.ts --migration 0x.. --new-token 0x.. --new-tokens-held <raw> \
- *       --operator 0x.. --reserve-in-deposit <raw> [--top-up-later <raw>] [--ack-total-reserve-bps N] [--accept-existing-balance <raw>] [--json path]
+ *       --operator 0x.. --reserve-in-deposit <raw> [--top-up-later <raw>] [--ack-total-reserve-bps N] [--ack-safe-supply-bps N] [--accept-existing-balance <raw>] [--json path]
  *
  * THERE IS NO RATE OPTION AND THERE MUST NEVER BE ONE. Unknown options are an error, by parseArgs' strict mode.
  *
@@ -14,19 +14,21 @@
  * It forks through a small local relay, so the URL is not in anvil's argv (visible to `ps`) or in Foundry's cache.
  *
  * --operator is the EOA that did the second-0 buy-in (runbook step 9). Tokens still on it are holdings the rate would
- * leave out, so the plan is refused until they are in the Safe. If there was no buy-in, pass the Safe's own address.
+ * leave out, so the plan is refused until they are in the Safe. If there was no buy-in, pass the Safe's own address. It
+ * is a typed value, so the Safe's share of supply is checked too: below 70% the plan is refused until stated by hand.
  *
  * Exit codes: 0 plan is good; 1 bad input or RPC failure; 2 refused before simulating; 3 the simulation disagreed.
  * With no ARC_RPC_URL this exits 1, unlike the measurement scripts: a missing check must not look like a skip.
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { createServer as createHttpServer, type Server } from "node:http";
 import { createServer } from "node:net";
 import { parseArgs } from "node:util";
 import { createPublicClient, encodeFunctionData, formatUnits, getAddress, http, isAddress, parseAbi, type Address, type Hex, type PublicClient } from "viem";
 import { safeMessage, withRetry } from "./lib.js";
-import { computePlan, MAX_INITIAL_SURPLUS_BPS, parseBaseUnits, PlanRefused, type Plan } from "./step10-plan.js";
+import { checkHoldingsComplete, computePlan, MAX_INITIAL_SURPLUS_BPS, OPERATOR_DUST_BPS, parseBaseUnits, PlanRefused, type Plan } from "./step10-plan.js";
 
 const MIGRATION = parseAbi([
   "function phase() view returns (uint8)",
@@ -39,6 +41,7 @@ const MIGRATION = parseAbi([
   "function newTokenDeposited() view returns (uint256)",
   "function lateReserve() view returns (uint256)",
   "function MAX_INITIAL_SURPLUS_BPS() view returns (uint256)",
+  "function latePenaltyBps() view returns (uint16)",
   "function depositNewToken(address newToken_, uint256 amount, uint256 rateWad_)",
   "function topUp(uint256 amount)",
 ]);
@@ -82,23 +85,42 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
 }
 process.on("exit", () => anvil?.kill());
 
-/** Forwards JSON-RPC to the real endpoint, so anvil only ever sees a loopback address. */
-function startRelay(url: string, port: number) {
+/** Reads a fork needs. Nothing that writes reaches the real endpoint, whoever asks. */
+const relayAllows = (method: unknown) =>
+  typeof method === "string" && (method.startsWith("eth_get") || ["eth_chainId", "eth_blockNumber", "eth_call", "eth_gasPrice", "eth_feeHistory", "eth_maxPriorityFeePerGas", "net_version", "web3_clientVersion"].includes(method));
+
+/**
+ * Forwards JSON-RPC to the real endpoint, so anvil only ever sees a loopback address. The path is random, so another
+ * local process or a web page can't borrow the endpoint during a run, and only reads pass.
+ */
+function startRelay(url: string, port: number): string {
+  const path = `/${randomUUID()}`;
   relay = createHttpServer((req, res) => {
+    const refuse = (status: number) => {
+      if (!res.headersSent) res.writeHead(status);
+      res.end();
+    };
+    if (req.method !== "POST" || req.url !== path) return refuse(403);
     const chunks: Buffer[] = [];
+    req.on("error", () => refuse(400));
     req.on("data", (c) => chunks.push(c));
     req.on("end", async () => {
       try {
-        const upstream = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: Buffer.concat(chunks) });
-        res.writeHead(upstream.status, { "content-type": "application/json" });
-        res.end(Buffer.from(await upstream.arrayBuffer()));
+        const body = Buffer.concat(chunks);
+        const parsed: unknown = JSON.parse(body.toString("utf8"));
+        const calls = (Array.isArray(parsed) ? parsed : [parsed]) as Array<{ method?: unknown }>;
+        if (!calls.every((c) => relayAllows(c?.method))) return refuse(403);
+        const upstream = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body });
+        const answer = Buffer.from(await upstream.arrayBuffer());
+        if (!res.headersSent) res.writeHead(upstream.status, { "content-type": "application/json" });
+        res.end(answer);
       } catch {
-        res.writeHead(502);
-        res.end();
+        refuse(502);
       }
     });
   });
   relay.listen(port, "127.0.0.1");
+  return `http://127.0.0.1:${port}${path}`;
 }
 
 async function simulate(
@@ -109,8 +131,8 @@ async function simulate(
 ) {
   const port = await freePort();
   const relayPort = await freePort();
-  startRelay(url, relayPort);
-  anvil = spawn("anvil", ["--fork-url", `http://127.0.0.1:${relayPort}`, "--fork-block-number", blockNumber.toString(), "--port", String(port), "--host", "127.0.0.1", "--silent", "--retries", "12", "--timeout", "60000", "--no-storage-caching"], { stdio: "ignore" });
+  const relayUrl = startRelay(url, relayPort);
+  anvil = spawn("anvil", ["--fork-url", relayUrl, "--fork-block-number", blockNumber.toString(), "--port", String(port), "--host", "127.0.0.1", "--silent", "--retries", "12", "--timeout", "60000", "--no-storage-caching"], { stdio: "ignore" });
   const spawnFailed = new Promise<never>((_, no) => anvil!.once("error", (e) => no(new Error(`could not start anvil: ${e.message}`))));
   const local = `http://127.0.0.1:${port}`;
   const fork = createPublicClient({ transport: http(local, { retryCount: 0, timeout: 120_000 }) }) as PublicClient;
@@ -181,6 +203,9 @@ async function simulate(
 }
 
 async function main(): Promise<number> {
+  // Before parsing, so that a refused flag can't leave an older good plan behind either.
+  const jsonAt = process.argv.indexOf("--json");
+  if (jsonAt !== -1 && process.argv[jsonAt + 1]) rmSync(process.argv[jsonAt + 1], { force: true });
   const { values } = parseArgs({
     options: {
       migration: { type: "string" },
@@ -190,11 +215,11 @@ async function main(): Promise<number> {
       "reserve-in-deposit": { type: "string" },
       "top-up-later": { type: "string" },
       "ack-total-reserve-bps": { type: "string" },
+      "ack-safe-supply-bps": { type: "string" },
       "accept-existing-balance": { type: "string" },
       json: { type: "string" },
     },
   });
-  if (values.json) rmSync(values.json, { force: true }); // a failed run must not leave an older good plan behind
   const url = process.env.ARC_RPC_URL;
   if (!url) throw new Error("ARC_RPC_URL is not set, so nothing was checked. Do not sign");
   for (const name of ["migration", "new-token", "operator"] as const) {
@@ -207,6 +232,7 @@ async function main(): Promise<number> {
   const reserveInDeposit = parseBaseUnits("reserve-in-deposit", values["reserve-in-deposit"]);
   const topUpLater = values["top-up-later"] === undefined ? 0n : parseBaseUnits("top-up-later", values["top-up-later"]);
   const ack = values["ack-total-reserve-bps"] === undefined ? undefined : parseBaseUnits("ack-total-reserve-bps", values["ack-total-reserve-bps"]);
+  const ackSupply = values["ack-safe-supply-bps"] === undefined ? undefined : parseBaseUnits("ack-safe-supply-bps", values["ack-safe-supply-bps"]);
   const acceptExisting = values["accept-existing-balance"] === undefined ? undefined : parseBaseUnits("accept-existing-balance", values["accept-existing-balance"]);
 
   const client = createPublicClient({ transport: http(url, { retryCount: 0, timeout: 60_000 }) }) as PublicClient;
@@ -221,17 +247,18 @@ async function main(): Promise<number> {
 
   if (((await withRetry(() => client.getCode({ address: migration, blockNumber }))) ?? "0x") === "0x") throw new PlanRefused(`no contract at migration ${migration}`);
   if (((await withRetry(() => client.getCode({ address: newToken, blockNumber }))) ?? "0x") === "0x") throw new PlanRefused(`no contract at new token ${newToken}`);
-  const [phase, owner, oldToken, totalDeposited, maxSurplusBps] = await Promise.all([m<number>("phase"), m<Address>("owner"), m<Address>("oldToken"), m<bigint>("totalDeposited"), m<bigint>("MAX_INITIAL_SURPLUS_BPS")]);
+  const [phase, owner, oldToken, totalDeposited, maxSurplusBps, latePenaltyBps] = await Promise.all([m<number>("phase"), m<Address>("owner"), m<Address>("oldToken"), m<bigint>("totalDeposited"), m<bigint>("MAX_INITIAL_SURPLUS_BPS"), m<number>("latePenaltyBps")]);
   if (phase !== PHASE_WITHDRAWN) throw new PlanRefused(`the migration is in phase ${phase}. depositNewToken needs Withdrawn (${PHASE_WITHDRAWN})`);
   if (getAddress(oldToken) === newToken) throw new PlanRefused(`the new token is the old token ${oldToken}`);
-  if (maxSurplusBps !== MAX_INITIAL_SURPLUS_BPS) throw new PlanRefused(`the contract's MAX_INITIAL_SURPLUS_BPS is ${maxSurplusBps}, and W1 says ${MAX_INITIAL_SURPLUS_BPS}: this isn't the contract that was audited`);
+  if (maxSurplusBps !== MAX_INITIAL_SURPLUS_BPS) throw new PlanRefused(`the contract's MAX_INITIAL_SURPLUS_BPS is ${maxSurplusBps}, and W1 says ${MAX_INITIAL_SURPLUS_BPS}: this isn't the contract that was audited. This reads one getter and is no check of the bytecode: runbook step 3 (W7) is`);
   const [ownerBalance, operatorBalance, existing, decimals, symbol, supply] = await Promise.all([t<bigint>("balanceOf", [owner]), t<bigint>("balanceOf", [operator]), t<bigint>("balanceOf", [migration]), t<number>("decimals"), t<string>("symbol"), t<bigint>("totalSupply")]);
 
   // The input that F-1 abuses. If holdings were worked out backwards from a rate, this is where it stops.
   if (ownerBalance !== held) throw new PlanRefused(`--new-tokens-held ${held} is not what the owner ${owner} holds: ${ownerBalance}. The amount comes from holdings, never from a rate`);
   // Equal to the Safe's balance isn't the same as complete. Step 9's buy-in lands on the operator, and a rate worked out
   // without those tokens is too low, permanently, and passes everything else here. That is F-1 by another route.
-  if (operator !== owner && operatorBalance !== 0n) throw new PlanRefused(`the operator ${operator} still holds ${operatorBalance} of the new token. Move it to the Safe first: holdings left out of the plan lower the rate for good`);
+  if (operator !== owner && operatorBalance * 10_000n > held * OPERATOR_DUST_BPS) throw new PlanRefused(`the operator ${operator} still holds ${operatorBalance} of the new token. Move it to the Safe first: holdings left out of the plan lower the rate for good`);
+  const safeSupplyBps = checkHoldingsComplete(held, supply, ackSupply);
   // Anyone can send the contract tokens before the deposit. Harmless, but it changes lateReserve, so it is stated, not assumed.
   if (existing !== 0n && acceptExisting !== existing) {
     throw new SimulationMismatch(`the migration already holds ${existing} of the new token, which would add to lateReserve. It is someone's donation and doesn't harm depositors. To plan around it, pass --accept-existing-balance ${existing}`);
@@ -243,6 +270,7 @@ async function main(): Promise<number> {
   const unit = (raw: bigint) => `${formatUnits(raw, decimals)} ${symbol}`;
   console.log(`chain ${chainId}, block ${blockNumber} (head, ${headAge}s old), migration ${migration}, owner ${owner}`);
   console.log(`new token ${newToken} (${symbol}, ${decimals} decimals). Check this address against the launch: nothing here can.`);
+  console.log(`migration: oldToken ${oldToken}, latePenaltyBps ${latePenaltyBps}. Check these against the plan (W7).`);
   console.log(`read on-chain: totalDeposited ${totalDeposited}, MAX_INITIAL_SURPLUS_BPS ${maxSurplusBps}, owner holds ${ownerBalance}`);
   console.log(`inputs:        newTokensHeld ${held}, reserveInDeposit ${reserveInDeposit}, topUpLater ${topUpLater}`);
   console.log(`amount         = held - topUpLater = ${plan.amount} (${unit(plan.amount)})`);
@@ -251,7 +279,7 @@ async function main(): Promise<number> {
   console.log(`late reserve   = amount - outstanding = ${plan.lateReserveAfterDeposit}, of which ${plan.roundingToReserve} is the rate's rounding (at most ${plan.roundingBound})`);
   const pctOfSupply = (raw: bigint) => Number((raw * 10_000n) / supply) / 100;
   console.log(`depositors get ${Number(plan.depositorShareBps) / 100}% of what the Safe holds, which is ${pctOfSupply(plan.outstanding)}% of the new token's total supply. ${Number(plan.totalReserveBps) / 100}% of holdings goes to late claims.`);
-  console.log(`READ THESE BEFORE SIGNING. The Safe holds ${pctOfSupply(held)}% of the supply. PRD section 4 expects 76.4% with no buy-in and about 91-95% with one. Much less means tokens are somewhere else, and the rate would be too low for good.`);
+  console.log(`READ THESE BEFORE SIGNING. The Safe holds ${Number(safeSupplyBps) / 100}% of the supply. PRD section 4 expects about 76.4% with no buy-in and about 91-95% with one. Less means tokens are somewhere else and the rate is too low for good. More tokens in the Safe than are meant for depositors would make it too high.`);
 
   const checks = await simulate(url, blockNumber, { chainId, migration, owner, newToken, existing, topUpLater, held, totalDeposited }, plan);
   console.log(`\nSIMULATED from the owner on a local fork at block ${blockNumber}:`);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { computePlan, parseBaseUnits, PlanRefused, WAD } from "./step10-plan.js";
+import { checkHoldingsComplete, computePlan, parseBaseUnits, PlanRefused, WAD } from "./step10-plan.js";
 
 const T = 832412140939783456914851565n; // a real-sized totalDeposited, large enough that the rate's rounding shows
 const HELD = 1_000_000_000n * 10n ** 18n;
@@ -70,4 +70,23 @@ test("refuses the degenerate inputs", () => {
 test("amounts are digits only", () => {
   assert.equal(parseBaseUnits("x", "123"), 123n);
   for (const bad of ["1e18", "1.5", "0x10", "-1", "", " 1", undefined]) assert.throws(() => parseBaseUnits("x", bad), PlanRefused);
+});
+
+test("a statement of the total reserve that doesn't match is refused even where none is needed", () => {
+  assert.throws(() => computePlan({ newTokensHeld: HELD, reserveInDeposit: HELD / 20n, topUpLater: 0n, totalDeposited: T, ackTotalReserveBps: 9999n }), /is not this plan's share/);
+  assert.equal(computePlan({ newTokensHeld: HELD, reserveInDeposit: HELD / 20n, topUpLater: 0n, totalDeposited: T, ackTotalReserveBps: 500n }).totalReserveBps, 500n);
+});
+
+test("holdings below 70% of supply are refused unless the exact share is stated, and the refusal doesn't print it", () => {
+  const supply = 10n ** 27n;
+  assert.equal(checkHoldingsComplete((supply * 7n) / 10n, supply, undefined), 7000n);
+  const third = supply / 3n;
+  assert.throws(() => checkHoldingsComplete(third, supply, undefined), /--ack-safe-supply-bps/);
+  try {
+    checkHoldingsComplete(third, supply, undefined);
+  } catch (error) {
+    assert.ok(!String(error).includes("3333"));
+  }
+  assert.throws(() => checkHoldingsComplete(third, supply, 3000n), /is not the Safe's share/);
+  assert.equal(checkHoldingsComplete(third, supply, 3333n), 3333n);
 });

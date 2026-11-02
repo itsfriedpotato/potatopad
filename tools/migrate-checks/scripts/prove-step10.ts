@@ -6,7 +6,7 @@
  * code path also runs over Arc's real state (chain 5042, mock contracts deployed only inside the fork).
  */
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -214,9 +214,20 @@ async function main() {
   const splitRun = planner(rpc, baseArgs(split.mig, split.newT, HELD - onOperator, 0n));
   assert(splitRun.status === 2 && /still holds/.test(splitRun.stderr), `operator tokens: ${splitRun.status} ${splitRun.stderr}`);
   pass("tokens still on the operator are refused: the rate would be 3x too low with the Safe's balance matching exactly");
+  await c.raw("anvil_setBalance", [OPERATOR, "0x56BC75E2D63100000"]);
   const noOperator = planner(rpc, baseArgs(mig, newT, HELD, reserve).filter((v, i, all) => v !== "--operator" && all[i - 1] !== "--operator"));
   assert(noOperator.status === 1, `--operator must be required: ${noOperator.status}`);
   pass("--operator is required");
+  // Audit round 2 M-1: the same split with --operator typed wrong. The supply floor is what catches it.
+  const typedWrong = planner(rpc, ["--migration", split.mig, "--new-token", split.newT, "--operator", OWNER, "--new-tokens-held", (HELD - onOperator).toString(), "--reserve-in-deposit", "0"]);
+  assert(typedWrong.status === 2 && /--ack-safe-supply-bps/.test(typedWrong.stderr) && !typedWrong.stderr.includes("3333"), `typed-wrong operator: ${typedWrong.status} ${typedWrong.stderr}`);
+  const stated = planner(rpc, ["--migration", split.mig, "--new-token", split.newT, "--operator", OWNER, "--new-tokens-held", (HELD - onOperator).toString(), "--reserve-in-deposit", "0", "--ack-safe-supply-bps", "3333"]);
+  assert(stated.status === 0 && /The Safe holds 33\.33% of the supply/.test(stated.stdout), `stated share: ${stated.status} ${stated.stderr}`);
+  pass("--operator typed wrong with 2/3 of the tokens elsewhere: refused on the 70% supply floor, and passes only with the share stated by hand");
+  await c.tx(OPERATOR, split.newT, call(TOKEN.abi, "transfer", [OWNER, onOperator - 1n]) as Hex);
+  const griefed = planner(rpc, baseArgs(split.mig, split.newT, HELD - 1n, 0n));
+  assert(griefed.status === 0, `dust on the operator must not block: ${griefed.status} ${griefed.stderr}`);
+  pass("1 base unit left on the operator doesn't block the plan, so dust can't force a bypass");
 
   // ---- 5f. audit round 1 M-2: a contract with a different bound isn't the audited one, and the bound is not taken from it.
   const needle = "6107d0"; // PUSH2 2000, as the optimizer emits the constant
@@ -254,6 +265,14 @@ async function main() {
   const emptyRun = planner(rpc, baseArgs(empty.mig, empty.newT, HELD, 0n));
   assert(emptyRun.status === 2 && /totalDeposited is zero/.test(emptyRun.stderr), `empty: ${emptyRun.status} ${emptyRun.stderr}`);
   pass("no on-time deposits: refused, exit 2, because no rate exists");
+  const badAck = planner(rpc, [...baseArgs(mig, newT, HELD, reserve), "--ack-total-reserve-bps", "9999"]);
+  assert(badAck.status === 2, `an unneeded wrong statement must be refused: ${badAck.status}`);
+  pass("a wrong --ack-total-reserve-bps on a plan that doesn't need one is refused");
+  const stale = join(tmp, "stale.json");
+  writeFileSync(stale, "old");
+  const staleRun = planner(rpc, [...baseArgs(mig, newT, HELD, reserve), "--rate", "1", "--json", stale]);
+  assert(staleRun.status === 1 && !existsSync(stale), "a refused flag left an older plan behind");
+  pass("a refused flag removes any older --json plan");
   const typo = planner(rpc, baseArgs(mig, newT, 1_000_000_000n * WAD, reserve).map((v) => (v === reserve.toString() ? "5e25" : v)));
   assert(typo.status === 2 && /digits only/.test(typo.stderr), `typo: ${typo.status} ${typo.stderr}`);
   pass("an amount written 5e25 is refused: digits only");

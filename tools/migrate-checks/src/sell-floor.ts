@@ -11,7 +11,7 @@
  */
 import { rmSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { createPublicClient, encodeFunctionData, formatUnits, getAddress, http, parseAbi, type Address, type PublicClient } from "viem";
+import { createPublicClient, encodeFunctionData, formatUnits, getAddress, http, isAddress, parseAbi, type Address, type PublicClient } from "viem";
 import { safeMessage, withRetry } from "./lib.js";
 import { readPoolState } from "./pool-state.js";
 import { computeFloor, FloorRefused } from "./sell-floor-lib.js";
@@ -33,6 +33,9 @@ const ERC20 = parseAbi(["function approve(address spender, uint256 amount) retur
 const RECIPIENT_MSG_SENDER = getAddress("0x0000000000000000000000000000000000000001");
 
 async function main(): Promise<number> {
+  // Before parsing, so that a refused flag can't leave an older floor behind either.
+  const jsonAt = process.argv.indexOf("--json");
+  if (jsonAt !== -1 && process.argv[jsonAt + 1]) rmSync(process.argv[jsonAt + 1], { force: true });
   const { values } = parseArgs({
     options: {
       amount: { type: "string" },
@@ -43,9 +46,9 @@ async function main(): Promise<number> {
       json: { type: "string" },
     },
   });
-  if (values.json) rmSync(values.json, { force: true }); // a failed run must not leave an older floor behind
   const url = process.env.ARC_RPC_URL;
   if (!url) throw new Error("ARC_RPC_URL is not set, so no floor was computed");
+  if (values.safe !== undefined && !isAddress(values.safe, { strict: false })) throw new Error("--safe must be an address");
   if (values.safe && values.recipient) throw new Error("--safe and --recipient are alternatives");
   if (values.block !== undefined && !/^\d+$/.test(values.block)) throw new Error("--block must be digits only");
   if (!values.amount || !/^\d+$/.test(values.amount)) throw new Error("--amount must be whole KAIRO base units, digits only");
@@ -106,7 +109,7 @@ async function main(): Promise<number> {
   console.log(`2. to ${SWAP_ROUTER_02} (SwapRouter02), value 0`);
   console.log(`   exactInputSingle((tokenIn ${KAIRO}, tokenOut ${USDC}, fee ${state.feePips}, recipient ${recipient}, amountIn ${amount}, amountOutMinimum ${floor.minOut}, sqrtPriceLimitX96 0))`);
   console.log(`   data ${swapData}`);
-  if (!values.recipient) console.log(`   recipient ${RECIPIENT_MSG_SENDER} is the router's alias for its caller, here the Safe. Pass --safe to name the Safe and check its balance.`);
+  if (!named) console.log(`   recipient ${RECIPIENT_MSG_SENDER} is the router's alias for its caller, here the Safe. Pass --safe to name the Safe and check its balance.`);
   console.log(`\nWHY THE ROUTER, not pool.swap: pool.swap has no minimum-out and collects payment through a callback on its caller, so it would need a contract that implements the callback and enforces the floor. The router has both.`);
   console.log(`WHY sqrtPriceLimitX96 = 0: the router reads it as "no limit". amountOutMinimum is the protection. A real limit would add a way to fail quietly: a swap that stops at the limit takes only part of the input and can still clear the minimum, leaving KAIRO in the Safe and needing a second sale.`);
   console.log(`NO DEADLINE: this router's exactInputSingle has no deadline field, so the floor stays valid until the Safe's transaction lands or is cancelled. Don't leave it signed and unexecuted.`);
@@ -117,6 +120,8 @@ async function main(): Promise<number> {
       `${JSON.stringify(
         {
           block: Number(blockNumber),
+          blocksBehindHead: Number(head - blockNumber),
+          amountCheckedAgainstHolder: values.safe !== undefined,
           pool,
           router: SWAP_ROUTER_02,
           amount: amount.toString(),
