@@ -8,6 +8,8 @@ fixed, A.2's `SafeERC20FailedOperation` added. **Corrected 2026-10-19 (run C6)**
 unchanged; A.1 gains `ContractLauncherWithoutWallet()` (AF-101) and drops nothing it listed; `BundleCrossedTheBond`
 (never listed here) is gone from the build (AF-100); the Zap now raises `SafeCastOverflowedUintToInt` (AF-103).
 
+**Run C9 (2026-11-02):** the v4 quote add-on's refusals (`Stale`, `OutsideBand`, `Expired`, …) and `PriceUnavailable`, `TermsChanged`, `SeedTooExpensive` for an add-on quote are in the main file, §2.6.1 (selectors) and §2.6.2, §2.6.4 (draft messages).
+
 **How to read it.**
 - **Selector** = the first 4 bytes of the revert data: the keccak of the canonical signature. Every value below is
   computed from the ABIs of the build of the deployed contracts commit (today `portal9/audit-final-1` at `3fe7f7b7`,

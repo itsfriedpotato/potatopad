@@ -243,3 +243,26 @@ shared `docs/portal9/SESSION_LOG.md` included. The root `SESSION_LOG.md` stays f
     gas figures, a buy filling exactly at its quote. Found, not fixed: the spec's old approval citation `:205-212`
     (corrected to `:194-218`); whether the paid node serves `eth_simulateV1` (OPEN: Potato, §6.2 O6).
   - Logged here; the root `SESSION_LOG.md` is untouched (`make session-log` passes). No tag made or moved. Not pushed.
+- **(s16) 2026-11-02, run C9: the v4 quote add-on** (branch `portal9/audit-final-1-site`, from `baa158d0` =
+  `origin/portal9/audit-final-1-site`). M's decision of 2026-11-01/02: v4 tokens as quote assets through an add-on the Safe enables
+  after deploy day, with no change to the line (`git diff 3fe7f7b7 da459cd1 -- contracts-portal9/src` is empty). Read with `git show`
+  at the add-on's `da459cd1` (`portal9/v4-quote-addon`; not audited, nothing deployed), the line's `3fe7f7b7`, `[SITE]` `b3fdee41` and
+  the keeper's `ca2af9d2` (Run B18), and from the two finished builds, read only (the add-on's `out/` in `~/argus/p9-v4-addon`, the
+  line's in `~/argus/p9-af-contracts`, each checked by source keccak). Docs only, under `docs/portal9/site/`. No RPC, no network
+  call, no build; no other worktree edited. One commit per item (§6.10):
+  - Item 1 (`133f61e8`): §2.6, §2.6.1, the list from the index and the registry's views, each entry's source by `kind`, every call's
+    selector. Item 2 (`e8e8b6af`): §2.6.2, the reason from each entry's own reader, copy. Item 3 (`3b329a4c`): §2.6.3, W1…W4, draft for M.
+    Item 4 (`b3f6d0b0`): §2.6.4, the price used and the hash, `TermsChanged`. Item 5 (`49ec7b1c`): §2.6.5, the two-hop route, its quote
+    through the real transport, what is refused. Item 6 (`8f2a5133`): §2.6.6, mint and redeem only. Item 7 (`e88dd66f`): §2.6.7, §5,
+    `recompute-selectors-c9.py`. Item 8 (`db5d1888`): §2.6.8, the add-on's events, DefiLlama. Item 9 (`58418875`): §2.6.9, proposed.
+  - This commit: §7 X27…X33, §6.1, §6.2 O20…O27, §6.10, §0, the header, §8, Appendix A's pointer, Appendix B.7's row.
+  - `recompute-selectors-c9.py`: **83 values, 105 checks, 0 not matching** (a planted wrong selector and address each failed it).
+    `recompute-selectors-c6.py`: 79 checked, 0 not matching.
+  - Found where the brief and the source differ (§6.10): `PartialFill` binds all four orientations; `sell` with `outToken = 0` needs
+    no Zap leg (kept off the panel under M's rule, O23); the reason is not in `priceUsd`; the registry has no list view; the manifest
+    check is §5's; a new launch's seed and start tick are fixed by the price at launch (W4). Corrected in this run before it was
+    final: a Portal line citation that was still `e1fac943`'s.
+  - Not verified (no network; O22, O26): the two-hop revert quote on Arc; the reserve's margin with a hooked second hop; Portal 7's
+    hook source; what DefiLlama prices.
+  - Logged here; the root `SESSION_LOG.md` is untouched and `docs/portal9/SESSION_LOG.md` is not created on this branch. No tag made or
+    moved. Not pushed.

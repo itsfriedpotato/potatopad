@@ -50,6 +50,11 @@
   (§2.1 item 3, §3.1, X21); the old endpoints and domain, the takeover page, the latch's gas, a finite seed bound (§1.7,
   X5, X22…X26); the claim service's gas cap (§6.1); an approved takeover's return is sent, not credited (§2.5); the
   hand-off tag `portal9-audit-2026-10-30` (§6); §6.1, §6.2 O6, §6.9, §8.
+  **Added 2026-11-02 (run C9)**: the v4 quote add-on (M, 2026-11-01/02), §2.6, from branch **`portal9/v4-quote-addon` at
+  `da459cd1`** (not audited, nothing deployed) and the keeper's run B18 (`portal9/audit-final-1-keeper` at `ca2af9d2`). **The
+  line's ABIs, addresses and selectors are unchanged:** `contracts-portal9/src` is untouched by the add-on (`git diff 3fe7f7b7
+  da459cd1 -- contracts-portal9/src` is empty), and `recompute-selectors-c6.py` still gives 79 checked, 0 not matching. The
+  Safe enables the add-on after deploy day (after 12.11b). §2.6, §5, §6.1, §6.2 O20…O27, §6.10, §7 X27…X33, §8.
 - **Why it exists.** M's ruling **G5** (2026-10-12): the ark-web UI is frozen, and the site becomes a spec that Potato
   ports into the Argus site Potato runs. G5 was OPEN with M until then (`POTATO_HANDOFF.md` (0.5) row 13; spec v2.30
   §0.22 D, C8). The recommendation on record there is what this file carries out: ship the portable logic (launch
@@ -84,6 +89,9 @@ and the source is cited next to it:
 - **[SITE]**: PR #144's branch `origin/codex/argus-portal9-site` at `b3fdee41` (2026-10-07), cited as
   `[SITE] <path>:<line>`. Read it with `git show origin/codex/argus-portal9-site:<path>`. Its head **predates** Delta
   D1 (2026-10-09), the lane removal (2026-10-10) and the vault (2026-10-11/12). Everything in §1 is new to it.
+
+- **[ADDON], [KEEPER]** (run C9, §2.6 only): the add-on at `da459cd1` on `portal9/v4-quote-addon`, cited as `[ADDON]
+  src/<file>:<line>`; the keeper at `ca2af9d2` on `portal9/audit-final-1-keeper`, cited as `[KEEPER] keeper/…`.
 
 Anything no source decides is marked **OPEN**, with its owner. Draft UI copy is marked **draft**.
 
@@ -1038,7 +1046,7 @@ W1, W2 and W3 alone do not say so.
 | Row | Read | Note |
 |---|---|---|
 | **Price used** | `previewTerms(quote, buyTaxBps, sellTaxBps, alloc)` → `(hash, seedAmountNow, treasuryBps, launchFee, priceUsed)`, the last value, USD 1e18 per whole quote (`src/ArgusV6Portal.sol:309-316`) | With the source row of §2.6.1 and, for M1, the expiry; for M3, the band and "{window} average, not the current price" |
-| **Seed** | `seedAmountNow` (`:283`) | As §3.1; the creator must hold it, and the opening buy, **in {Q}**. The opening buy has no USDC route: it pulls the quote from the caller (§2.1 item 3, `:189`). The quote simulation of §2.1 item 3 is unchanged by the add-on |
+| **Seed** | `seedAmountNow` (`:283`) | As §3.1; the creator must hold it, and the opening buy, **in {Q}**. The opening buy has no USDC route: it pulls the quote from the caller (§2.1 item 3, `:201`). The quote simulation of §2.1 item 3 is unchanged by the add-on |
 | **Price source hash** | `priceSourceHash(quote)` (`src/ArgusV6QuoteRegistry.sol:135-145`) | In full, copyable. A basket's is live: its composition and each constituent's hash, so a re-point of **any constituent** changes it (`:137-144`) |
 | **Terms hash** | `hash`, which is signed as `p.expectedTermsHash` | Already shown (`[SITE] ark-web/app/create/portal9/Portal9LaunchForm.tsx:475`) |
 | W1…W4 | §2.6.3 | Before the signature |
@@ -1238,8 +1246,8 @@ right for a sell ending in USDC or one constituent, whose legs need pools. It is
 which swaps L to the basket, redeems and delivers the constituents, with no leg at all (`src/ArgusV6Zap.sol:136-152`), and
 #144 keeps it as the fallback (`[SITE] ark-web/lib/portal9Zap.ts:28-31`). **This spec follows M's rule as given: the panel
 does not offer it.** The same exit is two transactions without it (L → basket, then redeem). Offering it would save the
-seller a step and carries the Zap's gas floor. A buy has no such case: `lib/portal9Zap.ts:108` and the legs need a pool from
-the pay token to every other constituent (`src/ArgusV6Zap.sol:94-102`).
+seller a step and carries the Zap's gas floor. A buy has no such case: its legs need a pool from the pay token to every
+other constituent (`src/ArgusV6Zap.sol:94-102`), and a basket has at least two (`[SITE] ark-web/lib/portal9Zap.ts:108`).
 
 **#144 today:** `portal9ZapBuyLegs` throws "No whitelisted Zap pool pairs…" (`[SITE] ark-web/lib/portal9Zap.ts:256`) if a
 route is forced; the `routable` filter hides the pay token first (`:182-185`), leaving the panel with no end token and no
@@ -2242,6 +2250,28 @@ Trading and disclosures:
   and block overrides, and keeps refusing `eth_simulateV1` and `debug_traceCall`; the opening-buy quote is taken on
   the server through the paid node (§2.1 item 3; §7 X21; Andrew R6-3, Medium).
 
+Add-on quotes (§2.6; run C9; none of it before the Safe enables the add-on, and all of it harmless with the add-on off):
+- [ ] The quote list from the index, confirmed by the registry's live views; each route entry's source by its `kind`: M3 "recorded
+  Uniswap v4 price, {window} average", the band, the last sample's age; M1 "price set by the Argus Safe", its value and expiry; the
+  TWAP kinds as today; an unknown kind or venue "Unrecognised price source" and disabled (§2.6.1, §2.6.7).
+- [ ] `priceUsd` not ok: the quote disabled with the reason, decoded from each entry's own `read` at the same block; an RPC
+  failure is never "price unavailable" (§2.6.2; needs X20).
+- [ ] Existing launches keep their trade panel with no `priceUsd` gate; USD figures read "USD price unavailable" (§2.6.2).
+- [ ] W1…W4 shown only after M's sign-off (§2.6.3; §6.2 O20).
+- [ ] The preview shows the price used and `priceSourceHash`; `TermsChanged` told apart by re-reading the hash, with re-preview
+  copy; `SeedTooExpensive` for a moved price; M1's expiry against the deadline (§2.6.4).
+- [ ] A holder of Q trades on one hop; USDC ↔ Q ↔ L goes two exact-in hops, `SWAP_EXACT_IN` (`0x07`), `minHopPriceX36` empty, no
+  price limit, `value` 0, one floor (§2.6.5).
+- [ ] Q's key from `keyOf`, `launches` or the checked routes file; three hops, a native-counter leg and an unverified key refused
+  (§2.6.5).
+- [ ] The two-hop quote read from `V4TooLittleReceived(2^128 − 1, received)` by `eth_call`, tested through the real transport on
+  hookless and hooked legs, buy and sell (§2.6.5; X20, X21).
+- [ ] A basket with a v4-only constituent: no Zap; mint, redeem and one hop for holders, and the panel says so (§2.6.6).
+- [ ] The four add-on addresses checked against `priceVenues`, `priceReader`, their wiring and code hash; a mismatch refused, "not
+  enabled yet" tolerated; ABIs from the add-on's build; `recompute-selectors-c9.py` re-run when its commit moves (§2.6.7).
+- [ ] The add-on's events in their own query, with its own cursor; `Sampled` not indexed; the adapter takes no USD from the add-on
+  (§2.6.8).
+
 Portable logic (§3):
 - [ ] Launch authorization ported, with the new `p` encoding (§3.1).
 - [ ] The getLogs split ported; the vault in the singleton query; pages up to latest − 32, not a "finalized" head
@@ -2324,6 +2354,15 @@ O9, O10, O13 and O14, and added O16–O18. M's rulings of 2026-10-17 closed O17 
 | ~~O17~~ | ~~The token for the two other surfaces PR #144 puts behind `PORTAL9_CLAIM_MONITOR_TOKEN`: the caller-key debug route (DR-OPS-29) and the CTO monitor's JSON (DR-S-23). AF-97 names three surfaces only~~ **CLOSED (M, 2026-10-17): AF-97 extended to all five surfaces, one token each**: `PORTAL9_CLAIM_ANOMALIES_TOKEN`, `PORTAL9_CLAIM_OPERATOR_TOKEN`, `PORTAL9_SERVICE_HEALTH_TOKEN` (service health may be public, status code only), `PORTAL9_CALLER_KEY_DEBUG_TOKEN`, `PORTAL9_CTO_MONITOR_TOKEN`; `PORTAL9_CLAIM_MONITOR_TOKEN` retired | M (ruled) | §3.7 |
 | O18 | Deploy inputs this spec needs and does not invent: the Portal's code hash (AF-31), the paid index node's URL (`PORTAL9_INDEX_RPC_URL`, AF-32) and its host (`PORTAL9_RPC_PAID_NODE_HOSTS`, proposed), the signing services' addresses (AF-01), the site's server-only copy of the keeper's webhook file (`PORTAL9_ALERT_WEBHOOK_FILE`, proposed; the alert channel, shared with the keeper; AF-34 (b), AF-86 (`P9_AUDIT_FINAL_CHANGES.md` §4.9)), the five bearer tokens (`PORTAL9_CLAIM_ANOMALIES_TOKEN`, `PORTAL9_CLAIM_OPERATOR_TOKEN`, `PORTAL9_SERVICE_HEALTH_TOKEN`, `PORTAL9_CALLER_KEY_DEBUG_TOKEN`, `PORTAL9_CTO_MONITOR_TOKEN`; distinct, each ≥ 32 characters; AF-97) | Potato (the hash after deploy) | §5, §3.3, §3.7 |
 | ~~O19~~ | ~~The explorer the site links to~~ **CLOSED: `https://arc.etherscan.io`** (M, 2026-10-17). It matches the I11 verification ruling: the Etherscan team verifies the contracts (AF-75). PR #144's "Arcscan" explorer and `arc-scan.org` links are dropped (AF-32) | M (ruled) | §5 "Endpoints"; the ruling: `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md` §3.2 row 10 on `portal9/audit-final-1`; I11: `:234` on `portal9/audit-final-changes` |
+
+| O20 | **Run C9.** The disclosures W1, W1a, W2, W2a, W3, W4 (§2.6.3, all draft), whether a creator must acknowledge them before signing, and their placement. W4 goes further than the design's "no funds move on a quote price". The other §2.6 copy is draft for Potato | M (the disclosures); Potato (the rest) | §2.6.2–§2.6.6 |
+| O21 | **Run C9.** The proposed names (`NEXT_PUBLIC_PORTAL9_ADDON_RECORDER`, `…_ADDON_PRICE_FEED`, `…_ADDON_RECORDED_READER`, `…_ADDON_SAFE_READER`, `PORTAL9_ADDON_PREDICTED_FILE`, `PORTAL9_ADDON_ROUTES_FILE`); who keeps the routes file (one per M1 asset, as the keeper's `m1Pools`); whether a native-counter leg is ever offered | Potato (M for native) | §2.6.5, §2.6.7; `[KEEPER] keeper/HANDOFF.md:1425`, `:1539` |
+| O22 | **Run C9, not measured:** the two-hop revert quote on Arc itself (the fork test sends with floor 0; `V4Router.sol:130` is the build's periphery, not the deployed bytecode); the reserve's margin with a **hooked** second hop on a sell, on a Portal 9 and a Portal 7/8 Q leg (`BondReadMultiHop.t.sol` uses hookless USDC/EURC); Portal 7's fill rule. The site's gas formula covers one read by arithmetic only (§2.6.5) | Potato (the transport test); the dev team (a fork measure) | §2.6.5 |
+| O23 | **Run C9.** The Zap's `sell` with `outToken = 0` works on a v4-only basket, needing no leg (`src/ArgusV6Zap.sol:136-152`). §2.6.6 follows M's rule and does not offer it: confirm, or allow it | M | §2.6.6 |
+| O24 | **Run C9.** Whether Argus tokens may use M3 at all waits on the external audit (AF-350, and Portal 7/8 hook families for M3; `V4_QUOTE_READER_DESIGN.md` §7 item 7). §2.6 supports it; W2 is unused until then | M, the auditor | §2.6.3 |
+| O25 | **Run C9.** The add-on is not audited: a contract edit moves its addresses and may move its ABIs. Re-sync §2.6 and re-run `recompute-selectors-c9.py` at the audited commit. The band ceilings W2's copy leans on are "for M to confirm" (`ADDON_CONTRACTS.md` §9.2) | the dev team; M (the ceilings) | §2.6.7 |
+| O26 | **Run C9.** A Q DefiLlama does not price understates the fees page (not verified here). Accept it, or ask DefiLlama to list the tokens | M | §2.6.8 |
+| O27 | **Run C9.** Whether an operator page shows the keeper's `/status` `addon` block (a proposal; nothing depends on it) | Potato | §2.6.9 |
 
 ### 6.3 Audit round 2 (2026-10-13)
 
@@ -2467,6 +2506,40 @@ quote filling exactly) are cited as his and not re-run. None was found wrong. On
 | R7-2 R6-1, R6-3 (both methods and the relay) and R6-2 still open | Each has its place: R6-1 X20; R6-3 §2.1 item 3 and X21; R6-2 X11 | (a check; no new row) | this commit |
 | Header facts | The hand-off tag `portal9-audit-2026-10-30` = `8cabeeb5`, `src/` identical to `3fe7f7b7`'s | header, §6 | this commit |
 
+### 6.10 Run C9: the v4 quote add-on (2026-11-02)
+
+M's decision of 2026-11-01/02: v4 tokens as quote assets through an add-on the Safe enables after deploy day, with no change to the
+line. Read with `git show` at the add-on's `da459cd1`, the line's `3fe7f7b7`, `[SITE]` `b3fdee41` and the keeper's `ca2af9d2`, and
+from the two finished builds (`contracts-portal9-addon/out`, `contracts-portal9/out`, each checked by source keccak). No RPC, no
+network call, no build, no change to another worktree. One commit per item:
+
+| Item | Verified (file:line) | Where it went | Commit |
+|---|---|---|---|
+| 1 The quote list and price source | `src/ArgusV6QuoteRegistry.sol:113-184` (no enumerator), `:159-161`, `:387-397`; `src/types/ArgusV6Types.sol:169-179`; [ADDON] `src/ArgusV6V4PriceRecorder.sol:117-137`, `:148`, `:341-352`; `src/ArgusV6SafePriceFeed.sol:17-26`; `src/ArgusV6SafePriceReader.sol:65`, `:70` | §2.6, §2.6.1 | `133f61e8` |
+| 2 "Price unavailable" | Registry `:396`, `:433`, `:444`, `:523-536`, `:549`; [ADDON] recorder `:382`, `:411-421`, `:434`, `:484`; readers `:75-91`, `:69-73`; `src/ArgusV6TaxHook.sol:420-441`; `[SITE] ark-web/lib/portal9Trade.ts:153-159` | §2.6.2 | `e8e8b6af` |
+| 3 Warnings (draft) | [ADDON] feed `:7-9`, `:15`, `:55-58`, `:65-69`; `src/ArgusV6Portal.sol:283`, `:476-482`, `:250`; design §5.2, §6.1, §8 | §2.6.3; §6.2 O20 | `3b329a4c` |
+| 4 Preview | Portal `:233-238`, `:288-305`, `:309-316`, `:404`; registry `:135-145`, `:362`; [ADDON] Safe reader `:34` | §2.6.4 | `b3f6d0b0` |
+| 5 Trading | `src/libraries/ArgusV6SwapCases.sol:19-22`, `:88-114`; TaxHook `:312`, `:384`, `:399`; `test/fullline/fork/BondLatchGasSweep.t.sol:162-166`, `:236-259`; `BondReadMultiHop.t.sol:10-12`, `:63-83`; `v4-periphery` `03b2d093` `src/V4Router.sol:101-130`, `src/interfaces/IV4Router.sol:38-44`; `[SITE] ark-web/lib/swap.ts:568-578`, `:632-634`; `lib/portal9Trade.ts:326-344` | §2.6.5; §6.2 O21, O22 | `49ec7b1c` |
+| 6 Baskets | `src/ArgusV6Zap.sol:48-51`, `:94-102`, `:136-152`, `:226-254`; `src/ArgusV6Basket.sol:83-120`; `[SITE] ark-web/lib/portal9Zap.ts:28-31`, `:129-143`, `:182-185`, `:256` | §2.6.6; §6.2 O23 | `8f2a5133` |
+| 7 Addresses, config, script | `addon-predicted-addresses.anvil.json` at `da459cd1`; `ADDON_CONTRACTS.md` §5, §6, §9.1; registry `:298-300`, `:173-180` | §2.6.7, §5; `recompute-selectors-c9.py` | `e88dd66f` |
+| 8 Indexing, DefiLlama | [ADDON] events, recorder `:174-199`, feed `:34-37`; `[KEEPER] keeper/HANDOFF.md:1443`, `:1533`, `:2014-2021`; `[SITE] ark-web/integrations/defillama/portal9Fees.ts:26-29`, `:81-82`, `:147-168`; `…/fees/arguspad/index.ts:634-638` | §2.6.8; §6.2 O26 | `db5d1888` |
+| 9 Optional health | `[KEEPER] keeper/src/core/api/status.ts:164-167`; `keeper/HANDOFF.md:1514-1516`, `:1790-1797` | §2.6.9; §6.2 O27 | `58418875` |
+| §7, §6, header, log | The rows' own citations | §7 X27…X33; §6.1; §6.2; §0; header; §8; Appendix A, B.7 | this commit |
+
+**Selectors:** `recompute-selectors-c9.py` 83 values, 105 checks, 0 not matching; a wrong selector and a wrong address, planted in a
+copy of the spec, each failed it. `recompute-selectors-c6.py` 79 checked, 0 not matching.
+
+**Where the brief and the source differ** (each followed as the source says, or flagged):
+- **`PartialFill` binds all four orientations**, not exact-in alone, so it is not what makes a leg exact-in. The site still sends only
+  exact-in, for the three reasons §2.6.5 gives.
+- **"Can't be sold through the Zap" is too broad:** `sell` with `outToken = 0` needs no leg. M's rule is kept and the case flagged (O23).
+- **The reason is not in `priceUsd`:** it comes from each entry's own reader (§2.6.2).
+- **The registry has no list view** (§2.6.1), and **the manifest check is in §5**, not §3.5 (§2.6.7).
+- **W4** goes further than the design's "no funds move on a quote price" (§2.6.3).
+
+**Not verifiable here:** everything live: whether the two-hop revert quote behaves on Arc (O22), whether a stored bond price's roughly
+10 minutes holds at Arc's block time, what DefiLlama prices (O26), Portal 7's hook source (O22). No production address exists.
+
 ## 7. Where PR #144 contradicts the current spec (listed, not fixed)
 
 These are read from `[SITE]` at `b3fdee41`. They are listed, not fixed (the ark-web UI is frozen, G5). Each is
@@ -2500,6 +2573,13 @@ something the port must **not** inherit.
 | X24 | **The takeover page shows the current fee, not the one kept, and has no expire or withdraw controls** (Andrew, round 6, R6-4, Low): the read-only "CTO desk" panel shows the desk's **current** `params().fee` ("Current application fee") and current hold, burn and windows; nothing reads an application's own snapshot, its outcome or the applicant's refund balance, and nothing calls `expire`, `withdrawRefund` or `withdrawRefundToken` | Each application keeps the parameters of the day it applied (`snap`, `applicationOf(appId)`); a later `setFee` does not change what that applicant paid or gets back. **Fix:** show, per application, `applicationOf(appId).snap.fee` and its deposit, and its outcome from the desk's events: on **approval**, `Approved(token, appId, applicant, burned, returned, fee)`: `burned` sent to `0x000000000000000000000000000000000000dEaD` (`DEAD`, `3fe7f7b7:contracts-portal9/src/ArgusV6TakeoverDesk.sol:42`), `returned` **sent to the applicant in the same transaction** (nothing to withdraw), `fee` to the router; on a **rejection** the deposit credited and the fee to the router; on an **expiry** or a **cancellation** both credited (§2.5, R7-1). Add the two controls: **Expire** (`expire(appId)`, permissionless, once `now ≥ appliedAt + snap.lapse`) and **Withdraw** (`withdrawRefund()`, or `withdrawRefundToken(asset)` one asset at a time when one cannot be paid), showing `refundOf(applicant, asset)` over `refundAssetsOf(applicant)` (`3fe7f7b7:contracts-portal9/src/ArgusV6TakeoverDesk.sol:239-246`, `:262-274`, `:316-319`, `:330-347`) | `ark-web/app/portal9/token/[address]/page.tsx:86-93`, `:250-261` (`:257` the current fee); `ark-web/lib/portal9CtoStatus.ts:9`, `:22-38` |
 | X25 | **The bond copy does not say what a swap needs to latch** (Andrew, round 6, R6-4, Low): the bonded line says only "A launch can be marked bonded by the quote asset rising, not just by buying. The latch is permanent."; the token page shows "Bonded" / "Not bonded" | A public swap latches only if it carries the gas for the confirming read: about **100,000 gas above its estimate** (Andrew; §1.7). **Fix:** the copy says so (draft: "A later public trade marks the launch bonded once the price is past the bond, if it carries enough gas for the bond check: about 100,000 above its estimate. Every trade sent from this site does; a wallet that sends at its bare estimate may not."), next to the badge and the bonded line | `ark-web/lib/portal9TradeCopy.ts:19-20`; `ark-web/app/portal9/token/[address]/page.tsx:137` |
 | X26 | **The launch form can sign an unbounded seed limit** (Andrew, round 6, R6-4, Low): `maxSeedQuote` is whatever the creator types ("Maximum seed", default "0.10" quote units), and any value up to `2^256 − 1` passes the draft check; the authorization then covers `maxSeedQuote + openingBuyQuote` for a quote other than USDC | The Portal's only seed guard is `t.seed > p.maxSeedQuote` → `SeedTooExpensive` (`3fe7f7b7:contracts-portal9/src/ArgusV6Portal.sol:404`), so an unbounded limit removes it, and the Permit2 approval is sized from it (§3.1 item 3). **Fix:** sign a **finite** bound: `maxSeedQuote` = the live seed × 1.02, rounded up (§3.1 item 3; AF-35), or a lower value the creator types; a larger value, `2^256 − 1` included, is refused, never signed | `ark-web/app/create/portal9/Portal9LaunchForm.tsx:81`, `:336`; `ark-web/lib/portal9Draft.ts:53-55`, `:99`; `ark-web/lib/portal9Authorization.ts:74-78` |
+| X27 | **No quote list** (run C9; #144 predates the add-on, so X27…X33 are mostly "absent"): "Quote token address" is a free-text field defaulting to USDC, with no source shown and no state | The list and each source (§2.6.1) | `ark-web/app/create/portal9/Portal9LaunchForm.tsx:67`, `:293` |
+| X28 | **No "price unavailable" state and no warnings:** `previewTerms` reverting shows as a failed preflight; `PriceUnavailable` and `TermsChanged` are decoded nowhere (grep over `ark-web/lib`, `ark-web/app` at the ref: none); no reader is ever called | §2.6.2, §2.6.3 | `ark-web/lib/portal9Preflight.ts:55-58` |
+| X29 | **The preview hides the price:** `priceUsed` is read and kept, never shown; no `priceSourceHash`; a changed hash reads "Terms changed before…" with no reason | §2.6.4 | `ark-web/lib/portal9Preflight.ts:17`, `:55`, `:87`; `ark-web/lib/portal9Authorization.ts:73` |
+| X30 | **One hop only:** the only v4 encoder is `0x060c0f` (`SWAP_EXACT_IN_SINGLE`); a USDC buyer on a v4 quote has no route. Its one-hop path is right for a holder of Q, and stays. Its receipt check filters by pool id, so it holds for the launch's leg of a route. Its comment on `sqrtPriceLimitX96` names that word differently from the periphery the line builds against, where it is `minHopPriceX36`; 0 either way | §2.6.5 | `ark-web/lib/swap.ts:568-578`, `:583-672`; `ark-web/lib/portal9Trade.ts:310-322`, `:567-576` |
+| X31 | **A v4-only basket has no explanation, and nothing to mint with:** the Zap's end tokens are filtered with no reason given, a forced route throws "No whitelisted Zap pool pairs…", and there is no mint or redeem control anywhere (grep at the ref: no `functionName` of either) | §2.6.6 | `ark-web/lib/portal9Zap.ts:134`, `:182-185`, `:256`; `ark-web/app/portal9/token/[address]/TradeControls.tsx:80-87` |
+| X32 | **No add-on events; the integrator notes assume a price:** the catalogue has none of the add-on's events. The notes offer `priceUsd(basket)` with no mention that it can answer not ok for an add-on constituent. The adapter's money path needs nothing beyond X11 | §2.6.8 | `ark-web/lib/portal9EventCatalog.ts:78-82`; `ark-web/integrations/INTEGRATOR_NOTES.md:62`; `ark-web/integrations/geckoterminal/README.md:27` |
+| X33 | **No add-on config:** no address variables, ABIs, checks or routes file | §2.6.7, §5 | `ark-web/DEPLOYING.md:171-199` (absent) |
 
 Not a contradiction, but noted: #144's launch gas ceiling `min(15,000,000, block gas limit / 2)`
 (`ark-web/lib/portal9Execution.ts:8-14`) still covers the dev-lock launch (≤ 13,277,446; spec §0.22 C).
@@ -2739,3 +2819,9 @@ build.
 read at `b3fdee41` with `git show`, and each contract line at `3fe7f7b7` (`git -C ~/argus/p9-af-contracts show
 3fe7f7b7:<path>`; `src/` unchanged at the tag `8cabeeb5`). No RPC, no network call, no build. The whole-file link
 check was not re-run. `recompute-selectors-c6.py`: 79 checked, 0 not matching (no value it checks changed).
+
+**Run C9 (2026-11-02): the v4 quote add-on.** Each of the 116 citations in §2.6, §6.10 and X27…X33 that names a path was resolved at its ref with `git show`,
+and its line range checked against that file's length by a script (bare `:line` citations are outside that check) (`[ADDON]` at `da459cd1`, `src/` at `3fe7f7b7`, `[SITE]` at
+`b3fdee41`, `[KEEPER]` at `ca2af9d2`); the lines themselves were read at those refs. `git diff 3fe7f7b7 da459cd1 --
+contracts-portal9/src` is empty. No RPC, no network call, no build. The whole-file link check was not re-run.
+`recompute-selectors-c6.py`: 79 checked, 0 not matching. `recompute-selectors-c9.py`: 83 values, 105 checks, 0 not matching.
