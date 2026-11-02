@@ -53,8 +53,8 @@ contract DeployHarness is AddonDeployBase {
         _deployAllBroadcast(sender, its);
     }
 
-    function approvedHash(string memory config, string memory approval) external pure {
-        _requireApprovedHash(config, approval);
+    function approvedHash(string memory configFile, string memory approval) external pure {
+        _requireApprovedHash(configFile, approval);
     }
 
     function isLoopback(string memory url) external pure returns (bool) {

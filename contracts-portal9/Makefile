@@ -179,6 +179,7 @@ fmt-check:
 #   addon-mutate     the add-on's mutation lists (tools/mutate/mutants-addon); not part of `make ci`
 ADDON := ../contracts-portal9-addon
 addon-build:
+	cd $(ADDON) && forge build -D warnings
 	cd $(ADDON) && forge build --sizes --json -D warnings > out/.sizes.json
 	cd $(ADDON) && python3 ../tools/check-sizes out/.sizes.json $(MAX_RUNTIME_BYTES)
 
