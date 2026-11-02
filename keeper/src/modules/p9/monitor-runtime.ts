@@ -144,7 +144,7 @@ export function createP9MonitorRuntime(module: P9Module, input: unknown, log: Lo
         identityLargeRaw: rawMap(p.identityLargeRaw), routerPendingRaw: rawMap(p.routerPendingRaw),
         maxTxAgeMs: number(p.maxTxAgeMs), maxPassAgeMs: number(p.maxPassAgeMs),
         identityPollMs: number(p.identityPollMs), identityHeadLookbackBlocks: integer(p.identityHeadLookbackBlocks), liquidity, twapGuard, warnRatio, v4Managers, v4FromBlock, routeThinUsd: thinUsd, routeCheckBlocks: checkBlocks,
-        addon, addonRoutes: Object.values(readers).some(b => b.mode === 'recorded' || b.mode === 'safe'),
+        addon, addonRoutes: addon?.enabled !== false && Object.values(readers).some(b => b.mode === 'recorded' || b.mode === 'safe'),
     }, log);
     return { monitor, runner: new P9MonitorRunner(monitor), identityPollMs: monitor.policy.identityPollMs };
 }

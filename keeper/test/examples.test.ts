@@ -17,6 +17,8 @@ import { holderPolicy } from '../src/modules/holders/runtime.ts';
 import { ledgerPolicy } from '../src/modules/ledger/runtime.ts';
 import { p8Config } from '../src/modules/p8/config.ts';
 import { parseTwapGuard } from '../src/modules/p9/monitor-twap-guard.ts';
+import { ADDON_MAX_DEV_TICKS, ADDON_SKIP_RUN_ALERT, parseAddonConfig } from '../src/modules/p9/addon.ts';
+import { parseAddonMonitor } from '../src/modules/p9/monitor-addon.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const ex = (path: string) => join(root, path);
@@ -73,6 +75,18 @@ test('B8 item 7: every example loads through the real validators, and a host bui
             { kind: 'v4', manager: '0x8366a39CC670B4001A1121B8F6A443A643e40951', v4FromBlock: '1948056' }]);
         assert.deepEqual([monitorExample.warnRatio, monitorExample.routeThinUsd, monitorExample.routeCheckBlocks], [1.5, 30000, 600]);
         assert.deepEqual((monitorExample.readers as Record<string, unknown>)['0x0000000000000000000000000000000000000932'], { mode: 'v4', manager: '0x8366a39CC670B4001A1121B8F6A443A643e40951' });
+        // Run B18 item 4: the add-on: off in every example, and each block is what the validators accept. p9.yaml's is a comment
+        // (uncommented here, through the real parser); the monitor file's is present with enabled false (JSON has no comments).
+        assert.equal((cfg.modules.p9!.params as { addon?: unknown }).addon, undefined, 'p9.yaml: the addon block is commented');
+        const p9Text = readFileSync(ex('config/modules/p9.yaml.example'), 'utf8');
+        const block = p9Text.split('\n').filter(l => /^  # {1,}/.test(l) && /^  # (addon:|  (recorder|keeper|feeds|fromBlock|maxDevTicks|pokeSkipRunAlert):)/.test(l)).map(l => l.replace(/^  # /, ''));
+        assert.equal(block.length, 7, 'the block, whole');
+        const uncommented = parseAddonConfig((parse(block.join('\n')) as { addon: unknown }).addon)!;
+        assert.deepEqual([uncommented.feeds, uncommented.maxDevTicks, uncommented.pokeSkipRunAlert], ['all', ADDON_MAX_DEV_TICKS, ADDON_SKIP_RUN_ALERT], 'the commented values are the defaults');
+        const addonMonitor = parseAddonMonitor(monitorExample.addon)!;
+        assert.deepEqual([addonMonitor.enabled, Object.keys(addonMonitor.m1Pools)], [false, []]);
+        assert.deepEqual((monitorExample.readers as Record<string, unknown>)['0x0000000000000000000000000000000000000933'], { mode: 'recorded', recorder: '0x0000000000000000000000000000000000000941' });
+        assert.deepEqual((monitorExample.readers as Record<string, unknown>)['0x0000000000000000000000000000000000000934'], { mode: 'safe', feed: '0x0000000000000000000000000000000000000942' });
         // The whole host, as the first SEND=0 run and the post-deploy gate check it.
         assert.equal(checkHandoff(env).send, false);
         const post = checkHandoff(env, 'post-deploy');

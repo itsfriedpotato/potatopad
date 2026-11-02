@@ -24,3 +24,13 @@ params:
   # retried at the next eligible block and alerted only after this many skips in a row for one target (skip-run:p9:<target>).
   # A whole number from 2 to 1000; default 5.
   crankSkipRunAlert: 5
+  # The v4 quote add-on's feeding duty (run B18). Off: leave this commented until after deploy day (after 12.11b), when the
+  # Safe has deployed the recorder and run recorder.setKeeper(keeper, true). Turning it on also needs send.json modules.addon:
+  # true; mode CRANK and send: true above apply, modules.p9 does not. handoff-check validates it (AddonConfigError).
+  # addon:
+  #   recorder: "0x0000000000000000000000000000000000000941"   # addon-predicted-addresses.json: ArgusV6V4PriceRecorder
+  #   keeper: "0x0000000000000000000000000000000000000c01"     # a crank wallet in operations.json; must be recorder.isKeeper
+  #   feeds: all                                               # or a list of assets; all reads the recorder's FeedAdded logs from fromBlock
+  #   fromBlock: "0"                                           # decimal string: the recorder's deployment block (needed with feeds: all)
+  #   maxDevTicks: 50                                          # how far the live tick may be from the keeper's read (0..5000); see HANDOFF run B18
+  #   pokeSkipRunAlert: 10                                     # pokes in a row that store nothing before p9:addon-poke-skip-run (2..1000)

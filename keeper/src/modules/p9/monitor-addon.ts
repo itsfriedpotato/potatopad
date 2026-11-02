@@ -66,7 +66,7 @@ const WHY: Readonly<Record<string, string>> = {
  * key }`, hooks and a native counter allowed: Portal 7/8 tokens' pools have both). `m1DivergenceWarnBps`: required with any
  * pool, no default, as the guard's band (AF-29). `enabled: false` keeps the block validated and unused. Absent: none.
  */
-export interface AddonMonitorPolicy { m1Pools: Readonly<Record<string, TwapVenue>>; m1DivergenceWarnBps: number | null }
+export interface AddonMonitorPolicy { enabled: boolean; m1Pools: Readonly<Record<string, TwapVenue>>; m1DivergenceWarnBps: number | null }
 export function parseAddonMonitor(input: unknown): AddonMonitorPolicy | undefined {
     if (input === undefined) return undefined;
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('p9-monitor addon must be an object');
@@ -86,7 +86,7 @@ export function parseAddonMonitor(input: unknown): AddonMonitorPolicy | undefine
     const bps = a.m1DivergenceWarnBps;
     if (bps !== undefined && (!Number.isSafeInteger(bps) || Number(bps) < 1 || Number(bps) > 10_000)) throw Error('p9-monitor addon.m1DivergenceWarnBps must be a whole number of basis points from 1 to 10000');
     if (Object.keys(m1Pools).length > 0 && bps === undefined) throw Error('p9-monitor addon.m1DivergenceWarnBps is required with addon.m1Pools (no default: M sets the band)');
-    return a.enabled === false ? { m1Pools: {}, m1DivergenceWarnBps: null } : { m1Pools, m1DivergenceWarnBps: bps === undefined ? null : Number(bps) };
+    return a.enabled === false ? { enabled: false, m1Pools: {}, m1DivergenceWarnBps: null } : { enabled: true, m1Pools, m1DivergenceWarnBps: bps === undefined ? null : Number(bps) };
 }
 
 /** One pass. `configured`: the duty's feed assets; `routes` come from the admitted quotes' live routes. */

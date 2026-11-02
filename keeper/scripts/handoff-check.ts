@@ -11,6 +11,8 @@ import { Store } from "../src/core/store/index.ts";
 import { createP9Runtime } from "../src/modules/p9/runtime.ts";
 import { createP9MonitorRuntime } from "../src/modules/p9/monitor-runtime.ts";
 import { parseTwapGuard } from "../src/modules/p9/monitor-twap-guard.ts";
+import { parseAddonConfig } from "../src/modules/p9/addon.ts";
+import { parseAddonMonitor } from "../src/modules/p9/monitor-addon.ts";
 import { p8Config } from "../src/modules/p8/config.ts";
 import { holderPolicy } from "../src/modules/holders/runtime.ts";
 import { checkCrankModules } from "../src/processes/crank-modules.ts";
@@ -51,6 +53,10 @@ guard (AF-29) chooses a second venue for every one-pool quote but compares nothi
 deploy measurements.
 When operations.json sets holderFile, the holder policy is validated as the holder parses it (run B14: p8 is true,
 false or "census"; HolderPolicyError otherwise).
+The v4 quote add-on (run B18; off unless p9.yaml has params.addon): every mode validates that block and p9MonitorFile's
+addon block as the crank parses them, and refuses (AddonConfigError) an addon.keeper that is not a crank wallet in
+operations.json, an addon.recorder with no { mode: "recorded" } reader binding, addon.m1Pools with no { mode: "safe" }
+binding, and send.json modules.addon true with no block.
 It does NOT test what UID 1000 can read (the bootstrap-mode log does; HANDOFF step 0).
 The full mode refuses KEEPER_SEND=1 and any send switch that is true, by design. It ignores
 KEEPER_BOOTSTRAP, so it also runs from a bootstrap-mode shell.
@@ -176,6 +182,12 @@ export const KeeperConfigError = refusal("KeeperConfigError");
  * the band cannot exist before the deploy measurements.
  */
 export const TwapGuardBandError = refusal("TwapGuardBandError");
+/**
+ * Run B18 item 4: the v4 quote add-on's settings do not hold together: p9.yaml params.addon, p9MonitorFile `addon` or its
+ * reader bindings, the wallet inventory, or send.json modules.addon on with nothing to run it. Every mode that reads the
+ * files checks it (the add-on is enabled only after deploy day; a host with no add-on block has nothing to check).
+ */
+export const AddonConfigError = refusal("AddonConfigError");
 
 const errorCode = (error: unknown) => (error as { code?: unknown } | null)?.code;
 
@@ -209,6 +221,32 @@ function holderEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
       throw new OperatorConfigError(`holderFile is set, so the service starts the holder, which refuses: ${error.name}: ${error.message}`);
     throw error;
   }
+}
+
+/** Run B18 item 4: the add-on's blocks, as the crank parses them, and what they need of each other. Fixed text and setting names only. */
+function checkAddon(cfg: Pick<KeeperConfig, "modules">, ops: OperationsConfig, switches: Record<string, boolean>): void {
+  const message = (error: unknown) => error instanceof SyntaxError ? "not valid JSON" : error instanceof Error ? error.message : "invalid";
+  let addon: ReturnType<typeof parseAddonConfig>;
+  try { addon = parseAddonConfig((cfg.modules.p9?.params as { addon?: unknown } | undefined)?.addon); }
+  catch (error) { throw new AddonConfigError(`p9.yaml params.addon: ${message(error)}`); }
+  if (switches.addon === true && !addon) throw new AddonConfigError("send.json modules.addon is true but p9.yaml has no params.addon block: there is nothing to feed; set modules.addon false, or add the block");
+  if (addon) {
+    const wallet = ops.wallets.find(w => w.address.toLowerCase() === addon!.keeper);
+    if (!wallet) throw new AddonConfigError("p9.yaml params.addon.keeper is not in operations.json wallets: no lane could send its pokes");
+    if (wallet.role !== "crank") throw new AddonConfigError(`p9.yaml params.addon.keeper has role ${wallet.role} in operations.json wallets: only a crank wallet's lane sends the add-on's pokes`);
+  }
+  if (!ops.p9MonitorFile) { if (addon) throw new AddonConfigError("p9.yaml params.addon needs p9MonitorFile: its alerts run in the P9 monitor"); return; }
+  let monitor: { readers?: Record<string, { mode?: string; recorder?: string; feed?: string }>; addon?: unknown };
+  try { monitor = JSON.parse(readFileSync(ops.p9MonitorFile, "utf8")) as typeof monitor; }
+  catch { return; } // refused as the p9-monitor condition, by name, below
+  const readers = Object.values(monitor?.readers ?? {});
+  let policy: ReturnType<typeof parseAddonMonitor>;
+  try { policy = parseAddonMonitor(monitor?.addon); }
+  catch (error) { throw new AddonConfigError(`p9MonitorFile addon: ${message(error)}`); }
+  if (addon && !readers.some(r => r?.mode === "recorded" && r.recorder?.toLowerCase() === addon!.recorder))
+    throw new AddonConfigError("p9.yaml params.addon.recorder has no reader binding in p9MonitorFile: add the recorded reader's address to readers with { \"mode\": \"recorded\", \"recorder\": <addon.recorder> }");
+  if (policy && Object.keys(policy.m1Pools).length > 0 && !readers.some(r => r?.mode === "safe"))
+    throw new AddonConfigError("p9MonitorFile addon.m1Pools needs the Safe price reader bound in readers: { \"mode\": \"safe\", \"feed\": <the price feed> }");
 }
 
 export type HandoffMode = "full" | "pre-deploy" | "post-deploy";
@@ -313,6 +351,7 @@ export function checkHandoff(input: NodeJS.ProcessEnv, mode: HandoffMode = "full
     try { holderPolicy(ops.holderFile); }
     catch (error) { throw new HolderPolicyError(`operations.json holderFile: ${error instanceof SyntaxError ? "not valid JSON" : error instanceof Error ? error.message : "invalid holder policy"}`); }
   }
+  checkAddon(cfg, ops, gate.modules as Record<string, boolean>);
   // AF-115 (d) (R3): the crank's own module checks, so a module file the crank refuses (v3.yaml without a ledgerFile,
   // p6p7.yaml with params) fails here too (after the files above are known to exist). Its messages name the module only.
   if (ops.ledgerFile) readJson(ops.ledgerFile, "operations.json ledgerFile", LedgerPolicyError);

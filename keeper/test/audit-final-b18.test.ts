@@ -493,7 +493,7 @@ test('B18 item 3: the monitor file: the two reader modes and the addon block, ea
     assert.throws(() => parseAddonMonitor({ m1Pools: { [Q]: { kind: 'v3', pool: a(5) } }, m1DivergenceWarnBps: 5 }), /own pool is a v4 pool/);
     assert.throws(() => parseAddonMonitor({ m1DivergenceWarnBps: 0 }), /basis points/);
     assert.throws(() => parseAddonMonitor({ surprise: 1 }), /unknown p9-monitor addon key: surprise/);
-    assert.deepEqual(parseAddonMonitor({ enabled: false, m1Pools: { [Q]: { kind: 'v4', manager: MANAGER, key } }, m1DivergenceWarnBps: 5 }), { m1Pools: {}, m1DivergenceWarnBps: null }, 'off: validated, unused');
+    assert.deepEqual(parseAddonMonitor({ enabled: false, m1Pools: { [Q]: { kind: 'v4', manager: MANAGER, key } }, m1DivergenceWarnBps: 5 }), { enabled: false, m1Pools: {}, m1DivergenceWarnBps: null }, 'off: validated, unused');
 });
 
 test('B18 item 3: a recorded route: the floor alerts use the recorder\'s liquidity (the lower of the harmonic mean and the latest, and what a refusal carries); p9:quote-unpriced still fires; its dollars are the live pool\'s', async () => {
@@ -668,4 +668,64 @@ test('B18 item 3: a route of the add-on\'s kinds whose reader the file does not 
     g.admit(Q); g.routes[Q] = [g.safe(Q)];
     await assert.rejects(g.m.prices(Q, 100n, 1), /bound to mode recorded/);
     f.store.close(); g.store.close();
+});
+
+// ---------------------------------------------------------------- item 4: handoff-check
+
+import { mkdirSync, copyFileSync } from 'node:fs';
+import { checkHandoff } from '../scripts/handoff-check.ts';
+
+function handoffHost(dir: string) {
+    const ex = (f: string) => new URL(`../${f}`, import.meta.url), modules = join(dir, 'modules');
+    mkdirSync(modules);
+    for (const m of ['p6p7', 'p8', 'p9']) copyFileSync(ex(`config/modules/${m}.yaml.example`), join(modules, `${m}.yaml`));
+    const file = (name: string, from: string) => { const to = join(dir, name); copyFileSync(ex(from), to); return to; };
+    const token = join(dir, 'api-token'); writeFileSync(token, 'a'.repeat(32));
+    const ops: Record<string, unknown> = { ...JSON.parse(readFileSync(ex('deploy/operations.json.example'), 'utf8')) as object, apiTokenFile: token, webhookFile: file('webhook.json', 'deploy/webhook-telegram.json.example'), sendControlFile: file('send.json', 'deploy/send.json.example'), p9MonitorFile: file('p9-monitor.json', 'deploy/p9-monitor.json.example'),
+        wallets: [{ address: '0x0000000000000000000000000000000000000c01', role: 'crank', gasFloorWei: '0' }, { address: '0x0000000000000000000000000000000000000c02', role: 'holder', gasFloorWei: '0' }] };
+    delete ops.holderFile; delete ops.ledgerFile;
+    const operations = join(dir, 'operations.json');
+    const writeOps = () => writeFileSync(operations, JSON.stringify(ops));
+    writeOps();
+    const env: NodeJS.ProcessEnv = { KEEPER_CHAIN_ID: '5042', KEEPER_DB_PATH: join(dir, 'state.sqlite'), KEEPER_SEND: '0', KEEPER_RPC_URLS: 'https://rpc.mainnet.arc.io,https://paid-node.example.com/SYNTHETIC', KEEPER_MODULES_DIR: modules, KEEPER_OPERATIONS_FILE: operations };
+    const p9 = (addon?: Record<string, unknown>) => writeFileSync(join(modules, 'p9.yaml'), readFileSync(ex('config/modules/p9.yaml.example'), 'utf8') + (addon ? `  addon: ${JSON.stringify(addon)}\n` : ''));
+    const monitor = (change: (m: Record<string, any>) => void) => { const m = JSON.parse(readFileSync(ops.p9MonitorFile as string, 'utf8')) as Record<string, any>; change(m); writeFileSync(ops.p9MonitorFile as string, JSON.stringify(m)); };
+    const send = (modules: Record<string, boolean>) => writeFileSync(ops.sendControlFile as string, JSON.stringify({ send: false, modules }));
+    return { env, p9, monitor, send, ops, writeOps };
+}
+const REC = '0x0000000000000000000000000000000000000941', KPR = '0x0000000000000000000000000000000000000c01';
+const refusedBy = (name: string, why: RegExp) => (e: Error) => e.name === name && why.test(e.message);
+
+test('B18 item 4: handoff-check: a host with the add-on off passes as before; the blocks hold together or are refused by name, in every mode', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'b18-handoff-'));
+    try {
+        const h = handoffHost(dir);
+        assert.equal(checkHandoff(h.env).send, false, 'off, as the examples');
+        const good = { recorder: REC, keeper: KPR, feeds: [WETH] };
+        h.p9(good);
+        assert.equal(checkHandoff(h.env).send, false, 'the example\'s recorded reader is bound to this recorder');
+        assert.equal(checkHandoff(h.env, 'post-deploy').mode, 'post-deploy');
+        for (const [addon, why] of [[{ ...good, maxDevTicks: 9999 }, /params\.addon: P9 addon\.maxDevTicks/], [{ ...good, feeds: 'all' }, /params\.addon: P9 addon\.feeds "all" needs addon\.fromBlock/], [{ ...good, surprise: 1 }, /unknown P9 addon key: surprise/],
+            [{ ...good, keeper: a(0xbad) }, /addon\.keeper is not in operations\.json wallets/], [{ ...good, keeper: '0x0000000000000000000000000000000000000c02' }, /has role holder/], [{ ...good, recorder: a(0xbad) }, /no reader binding in p9MonitorFile/]] as const) {
+            h.p9(addon);
+            assert.throws(() => checkHandoff(h.env), refusedBy('AddonConfigError', why), JSON.stringify(addon));
+            assert.throws(() => checkHandoff(h.env, 'post-deploy'), refusedBy('AddonConfigError', why));
+        }
+        h.p9();
+        h.send({ addon: true });
+        assert.throws(() => checkHandoff(h.env, 'post-deploy'), refusedBy('AddonConfigError', /modules\.addon is true but p9\.yaml has no params\.addon/));
+        h.send({ addon: false });
+        const Q = a(0xc001), key = { currency0: zeroAddress, currency1: Q, fee: 0, tickSpacing: 200, hooks: a(0x2044) };
+        h.monitor(m => { m.addon = { enabled: true, m1Pools: { [Q]: { kind: 'v4', manager: MANAGER, key } } }; });
+        assert.throws(() => checkHandoff(h.env), refusedBy('AddonConfigError', /p9MonitorFile addon: .*m1DivergenceWarnBps is required/));
+        h.monitor(m => { m.addon.m1DivergenceWarnBps = 500; for (const [k, v] of Object.entries(m.readers)) if ((v as { mode: string }).mode === 'safe') delete m.readers[k]; });
+        assert.throws(() => checkHandoff(h.env), refusedBy('AddonConfigError', /m1Pools needs the Safe price reader bound/));
+        h.monitor(m => { m.readers[a(0x934)] = { mode: 'safe' }; });
+        assert.throws(() => checkHandoff(h.env), /p9-monitor: unsupported liquidity reader binding/, 'a reader mode without its address is the p9-monitor condition');
+        h.monitor(m => { m.readers[a(0x934)] = { mode: 'safe', feed: SAFE_FEED }; });
+        assert.equal(checkHandoff(h.env).send, false);
+        // The sending-off gate counts the new switch.
+        h.p9(good); h.send({ addon: true });
+        assert.throws(() => checkHandoff(h.env), refusedBy('SendNotOffError', /modules\.addon/));
+    } finally { rmSync(dir, { recursive: true, force: true }); }
 });
