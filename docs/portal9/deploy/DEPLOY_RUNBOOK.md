@@ -1340,6 +1340,7 @@ applies run A18's defaults (`A18_HARMONIC_MIN_OVER_FLOOR` 1.0, `A18_MAX_POSITION
 M's rule, so a pool can read `A18` fail and pass M's rule (a `hmin/fl` between 0.25 and 1.0, or a `top pos` between
 0.5 and 0.8); M's thresholds go into `measure.py` and `tools/deploy-config/README.md` at the next audited change
 (AF-315).
+**Run D3 (2026-11-02): done (AF-315):** `A18` and `a18Rules.pass` now apply 0.25 and 0.80, so the column and M's rule agree.
 
 **What the rule says today** (run A18's head re-measure at 28,184,551, 2026-10-28 UTC, AF-286 and AF-291;
 `hmin/fl` and `top pos` as measured; nothing re-measured in run A19 for these pools):

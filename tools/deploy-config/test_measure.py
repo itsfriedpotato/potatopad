@@ -384,7 +384,7 @@ class A18ConcentrationRules(unittest.TestCase):
         return {"minLiquidity": floor, "harmonicMinAtWindow7d": hmin}
 
     def test_the_three_rules_and_their_defaults(self):
-        self.assertEqual((m.A18_HARMONIC_MIN_OVER_FLOOR, m.A18_MAX_POSITION_SHARE), (1.0, 0.5))
+        self.assertEqual((m.A18_HARMONIC_MIN_OVER_FLOOR, m.A18_MAX_POSITION_SHARE), (0.25, 0.80))  # AF-315: M's rule
         conc = m.position_concentration(*self.gbpa_like())
         gbpa = {"codeAtHistoryStart": True, "positions7d": conc}
         r = m.a18_rules(gbpa, self.row(3_989_017_985_911, 25_469_788_285))  # A16b: 0.0064x its floor
@@ -394,9 +394,11 @@ class A18ConcentrationRules(unittest.TestCase):
         self.assertTrue(any(f.startswith("(a)") for f in r["fails"]))
         eurc = {"codeAtHistoryStart": True, "positions7d": m.position_concentration(*self.eurc_like())}
         self.assertTrue(m.a18_rules(eurc, self.row(100, 150))["pass"])
-        r = m.a18_rules(eurc, self.row(517_077_775_894, 248_148_882_455))  # EURC's v3 pool at the pin: 0.48x
-        self.assertEqual((r["pass"], r["harmonicMinOverFloor"]), (False, 0.4799))
-        self.assertTrue(m.a18_rules(eurc, self.row(100, 100))["pass"])  # at the floor: passes
+        r = m.a18_rules(eurc, self.row(517_077_775_894, 248_148_882_455))  # EURC's v3 pool at the pin: 0.48x, passes M's rule
+        self.assertEqual((r["pass"], r["harmonicMinOverFloor"]), (True, 0.4799))
+        r = m.a18_rules(eurc, self.row(100, 24))
+        self.assertEqual((r["pass"], r["harmonicMinOverFloor"]), (False, 0.24))
+        self.assertTrue(m.a18_rules(eurc, self.row(100, 25))["pass"])  # at 0.25: passes
         self.assertIn("(b) no 7-day harmonic minimum", m.a18_rules(eurc, self.row(None, None))["fails"][0])
 
     def test_the_rules_are_advisory_columns_never_eligibility(self):
@@ -444,6 +446,271 @@ class CommittedConfigs(unittest.TestCase):
             self.assertEqual(int(p["hooks"], 16), 0)
             self.assertIn(m.USDC.lower(), (p["currency0"], p["currency1"]))
             self.assertIn(p["quote"], m.QUOTES)
+
+
+class D3AF315AF329(unittest.TestCase):
+    """Run D3 (T5): M's thresholds in the tool; no PoolManager logs when no v4 pool is measured."""
+
+    def test_AF_315_the_column_now_passes_what_m_passes(self):
+        p = {"codeAtHistoryStart": True, "positions7d": {"largestShareMean": 0.8, "largestShareExact": 0.8, "attributedMean": 1.0}}
+        self.assertTrue(m.a18_rules(p, {"minLiquidity": 100, "harmonicMinAtWindow7d": 25})["pass"])
+        p["positions7d"].update(largestShareExact=0.80001, largestShareMean=0.8001)
+        self.assertFalse(m.a18_rules(p, {"minLiquidity": 100, "harmonicMinAtWindow7d": 25})["pass"])
+
+    def test_AF_329_no_query_without_a_v4_pool(self):
+        class R:
+            requests, cache_hits = 0, 0
+
+            def __init__(self):
+                self.seen = []
+
+            def logs(self, address, topics, a, b):
+                self.seen.append((address, topics, a, b))
+                return []
+        r = R()
+        self.assertEqual(m.v4_history_logs(r, [], 1, 50_000), [])
+        self.assertEqual(r.seen, [])
+        self.assertEqual(m.v4_history_logs(r, ["0xid"], 1, 5), [])
+        self.assertEqual(r.seen[0][1], [[m.T_SWAP4, m.T_MODLIQ], ["0xid"]])
+
+
+def sampled(block, tick, liq, n):
+    def w(v):
+        return format(v % (1 << 256), "064x")
+    return {"blockNumber": hex(block), "logIndex": "0x0", "data": "0x" + w(tick) + w(liq) + w(n),
+            "topics": [m.T_SAMPLED, "0x" + "00" * 32]}
+
+
+class D3RecordedRoute(unittest.TestCase):
+    DAY = 86_400
+
+    def series(self, days=7.0, step=30, liq=1000):
+        """One sample every `step` seconds for `days`, ending at t = 0: (samples, times, now)."""
+        n = int(days * self.DAY / step)
+        samples = [(i + 1, 5, liq, i + 1) for i in range(n + 1)]
+        times = {i + 1: -days * self.DAY + i * step for i in range(n + 1)}
+        return samples, times, times[n + 1]
+
+    def test_decode_and_the_current_run(self):
+        s = m.decode_sampled([sampled(20, -7, 300, 2), sampled(10, 5, 200, 1)])
+        self.assertEqual(s, [(10, 5, 200, 1), (20, -7, 300, 2)])
+        self.assertEqual(m.current_run([(1, 0, 0, 8), (2, 0, 0, 1), (3, 0, 0, 2)]), [(2, 0, 0, 1), (3, 0, 0, 2)])
+        self.assertEqual(m.current_run([(1, 0, 0, 8), (2, 0, 0, 9)]), [(1, 0, 0, 8), (2, 0, 0, 9)])
+        twice = [(1, 0, 0, 1), (2, 0, 0, 2), (3, 0, 0, 1), (4, 0, 0, 2), (5, 0, 0, 1), (6, 0, 0, 2)]  # removed and re-added twice
+        self.assertEqual(m.current_run(twice), twice[4:])
+        self.assertEqual(m.current_run([]), [])
+
+    def test_a_seven_days_of_samples(self):
+        s, t, now = self.series(7.0)
+        self.assertTrue(m.recorded_history(s, t, now, t[1])["pass"])
+        s, t, now = self.series(6.9)
+        self.assertFalse(m.recorded_history(s, t, now, t[1])["pass"])
+        self.assertEqual(m.recorded_history([], {}, 0, 0), {"samples": 0, "ageS": 0, "maxGapS": None, "coversScan": False,
+                                                            "pass": False})
+
+    def test_a_older_than_the_scan_counts_from_the_scan(self):
+        s, t, now = self.series(7.0)
+        older = [(b, tk, l, n + 5) for b, tk, l, n in s]  # no n = 1 inside the scan
+        r = m.recorded_history(older, t, now, now - 8 * self.DAY)
+        self.assertEqual((r["coversScan"], r["ageS"]), (True, 8 * self.DAY))
+
+    def test_a_a_gap_fails_and_the_gap_to_now_counts(self):
+        s, t, now = self.series(7.0)
+        self.assertEqual(m.recorded_history(s, t, now, t[1])["maxGapS"], 30)
+        r = m.recorded_history(s, t, now + m.RECORDED_MAX_GAP_S, t[1])
+        self.assertTrue(r["pass"])
+        r = m.recorded_history(s, t, now + m.RECORDED_MAX_GAP_S + 1, t[1])
+        self.assertFalse(r["pass"])
+        t2 = dict(t)
+        for b in t2:
+            if b > len(s) // 2:
+                t2[b] += m.RECORDED_MAX_GAP_S
+        self.assertFalse(m.recorded_history(s, t2, t2[len(s)], t2[1])["pass"])
+
+    def test_b_the_harmonic_minimum_against_the_floor(self):
+        s, t, now = self.series(1.0, liq=1000)
+        r = m.recorded_harmonic(s, t, now, 600, 3999)
+        self.assertEqual((r["harmonicMin"], r["harmonicMinOverFloor"], r["pass"]), (1000, 0.25, True))
+        r = m.recorded_harmonic(s, t, now, 600, 4001)
+        self.assertEqual((r["harmonicMinOverFloor"], r["pass"]), (0.2499, False))
+
+    def test_b_a_thin_spell_lowers_it_and_zero_is_zero(self):
+        s, t, now = self.series(1.0, liq=1000)
+        thin = [(b, tk, 10 if 100 <= b < 130 else l, n) for b, tk, l, n in s]
+        r = m.recorded_harmonic(thin, t, now, 600, 100)
+        self.assertLess(r["harmonicMin"], 40)
+        zero = [(b, tk, 0 if b == 100 else l, n) for b, tk, l, n in s]
+        r = m.recorded_harmonic(zero, t, now, 600, 100)
+        self.assertEqual((r["harmonicMin"], r["pass"]), (0, False))
+        r = m.recorded_harmonic(s[:2], t, t[2], 600, 100)  # the history is shorter than the window
+        self.assertEqual((r["harmonicMin"], r["pass"]), (None, False))
+
+    def test_b_the_last_samples_liquidity_holds_up_to_now(self):
+        """A thin latest sample counts from its own time to now, as the recorder's mean does."""
+        s = [(1, 5, 1000, 1), (2, 5, 10, 2)]
+        r = m.recorded_harmonic(s, {1: 0, 2: 1000}, 2000, 600, 100)
+        self.assertEqual((r["harmonicMin"], r["pass"]), (10, False))
+
+    def test_sample_times_read_few_and_interpolate_many(self):
+        class R:
+            def __init__(self):
+                self.reads = []
+
+            def block(self, n):
+                self.reads.append(n)
+                return {"timestamp": hex(1000 + 2 * n)}
+        r = R()
+        blocks = list(range(10, 20))
+        got = m.sample_times(r, blocks)
+        self.assertEqual(sorted(r.reads), blocks)
+        self.assertEqual(got[15], 1030)
+        r = R()
+        blocks = list(range(0, 5000))
+        got = m.sample_times(r, blocks)
+        self.assertLessEqual(len(r.reads), m.RECORDED_SAMPLE_TIMES + 1)
+        self.assertIn(4999, r.reads)
+        self.assertEqual(got[1234], 1000 + 2 * 1234)
+        self.assertEqual(m.sample_times(r, []), {})
+
+    def test_the_no_arbitrage_push_cost_is_design_5_2s(self):
+        """The table of §5.2: y_v $50,000 at 1% / 1%: $25 for 5%, $414 for 2x; $1,000,000: $494 and $8,284."""
+        self.assertEqual(round(m.no_arbitrage_push_cost_usd(50_000, 0.05, 100, 100)), 25)
+        self.assertEqual(round(m.no_arbitrage_push_cost_usd(50_000, 1.0, 100, 100)), 414)
+        self.assertEqual(round(m.no_arbitrage_push_cost_usd(1_000_000, 0.05, 100, 100)), 494)
+        self.assertEqual(round(m.no_arbitrage_push_cost_usd(1_000_000, 1.0, 100, 100)), 8284)
+        self.assertEqual(round(m.no_arbitrage_push_cost_usd(250_000, 1.0, 300, 500)), 8284)
+
+    def test_the_depth(self):
+        self.assertAlmostEqual(m.usdc_depth_usd(10 ** 12, 0, True, 6), 1_000_000, delta=1)
+        self.assertAlmostEqual(m.usdc_depth_usd(10 ** 12, 0, False, 6), 1_000_000, delta=1)
+        up = m.usdc_depth_usd(10 ** 12, 13_863, False, 6)  # tick 13,863 is about price 4: sqrt 2
+        self.assertAlmostEqual(up / 1_000_000, 2, delta=0.01)
+        self.assertAlmostEqual(m.usdc_depth_usd(10 ** 12, 13_863, True, 6) / 1_000_000, 0.5, delta=0.01)
+        self.assertAlmostEqual(m.usdc_depth_usd(10 ** 24, 0, True, 18), 1_000_000, delta=1)
+
+    def mod(self, block, lower, upper, delta, sender="aa", salt="01", index=0):
+        def w(v):
+            return format(v % (1 << 256), "064x")
+        return {"blockNumber": hex(block), "logIndex": hex(index), "data": "0x" + w(lower) + w(upper) + w(delta) + salt.rjust(64, "0"),
+                "topics": [m.T_MODLIQ, "0x" + "11" * 32, "0x" + "00" * 12 + sender * 20]}
+
+    def test_c_a_lockers_pool_is_exempt(self):
+        r = m.recorded_concentration(100, 0, [], 1, 10, True)
+        self.assertTrue(r["exempt"] and r["pass"])
+        self.assertIn("locker", r["why"])
+
+    def test_c_everything_else_keeps_the_rule(self):
+        logs = [self.mod(2, -10, 10, 100, "aa", "01")]
+        r = m.recorded_concentration(0, 0, logs, 1, 100, False)
+        self.assertEqual((r["exempt"], r["largestPositionShare"], r["pass"]), (False, 1.0, False))
+        self.assertIsNone(m.recorded_concentration(0, 0, [], 1, 10, False)["largestPositionShare"])
+        self.assertFalse(m.recorded_concentration(0, 0, [], 1, 10, False)["pass"])
+
+    def test_c_tells_a_position_managers_tokens_apart_by_salt(self):
+        logs = [self.mod(2, -10, 10, 50, "aa", "01", 0), self.mod(2, -10, 10, 50, "aa", "02", 1)]
+        r = m.recorded_concentration(0, 0, logs, 1, 100, False)
+        self.assertEqual((r["largestPositionShare"], r["pass"]), (0.5, True))
+
+
+class FakeRouteNode:
+    """The reads measure_recorded_route makes, at one block, with `days` of hourly samples."""
+    RECORDER, PORTAL, ASSET, HOOK = "0x" + "c1" * 20, "0x" + "c2" * 20, "0x" + "d1" * 20, "0x" + "ab" * 18 + "28ec"
+    USDC = "0x3600000000000000000000000000000000000000"
+    NOW = 2_000_000_000
+
+    def __init__(self, days=7.1, hooked=False, liq=1000, launch=True, floor=1000, taxes=(100, 300)):
+        self.n = int(days * 24)
+        self.hooked, self.liq, self.launch, self.floor, self.taxes = hooked, liq, launch, floor, taxes
+        self.requests, self.cache_hits, self.logs_asked = 0, 0, []
+
+    def w(self, *v):
+        return "0x" + "".join(format(int(x, 16) if isinstance(x, str) else int(x) % (1 << 256), "064x") for x in v)
+
+    def eth_call(self, to, data, block):
+        s = data[:10]
+        if s == m.selector("feed(address)"):
+            return self.w(7, 30, 150, 10, 0, 0, 5, 0, self.floor, 10, 30)
+        if s == m.selector("keyOf(address)"):
+            return self.w(self.USDC, self.ASSET, 2500, 25, self.HOOK if self.hooked else 0)
+        if s == m.selector("launches(address)"):
+            return self.w(self.HOOK if self.launch else 0, 1, 2, 3, 4, 5, 6, 7, 8) if self.launch else "0x"
+        if s == m.selector("buyTaxBps()"):
+            if self.taxes is None:
+                raise m.RpcError("execution reverted")
+            return self.w(self.taxes[0])
+        if s == m.selector("sellTaxBps()"):
+            return self.w(self.taxes[1])
+        raise AssertionError(s)
+
+    def block(self, n):
+        return {"timestamp": hex(self.NOW - (self.n - n) * 3600 if n <= self.n else self.NOW)}
+
+    def logs(self, address, topics, a, b):
+        self.logs_asked.append((address, topics))
+        if address == self.RECORDER:
+            assert topics[0] == m.T_SAMPLED and topics[1] == "0x" + "00" * 12 + self.ASSET[2:]
+            return [sampled(i, 5, self.liq, i) for i in range(1, self.n + 1) if a <= i <= b]
+        return []
+
+
+class D3MeasureRecordedRoute(unittest.TestCase):
+    def run_it(self, node, **kw):
+        return m.measure_recorded_route(node, node.RECORDER, node.PORTAL, node.USDC, node.ASSET, node.n, **kw)
+
+    def test_a_hookless_route_with_a_week_of_samples(self):
+        n = FakeRouteNode()
+        with contextlib.redirect_stdout(io.StringIO()):
+            r = self.run_it(n)
+        self.assertTrue(r["a"]["pass"] and r["b"]["pass"])
+        self.assertEqual(r["a"]["samples"], n.n)
+        self.assertEqual(r["b"]["harmonicMin"], 1000)
+        self.assertFalse(r["c"]["exempt"])
+        self.assertNotIn("noArbitrage", r)
+        self.assertEqual(r["feed"]["minLiquidity"], 1000)
+        self.assertTrue(any(a == m.POOL_MANAGER for a, _ in n.logs_asked), "the pool's logs, for (c)")
+
+    def test_a_short_history_fails(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            r = self.run_it(FakeRouteNode(days=6.9))
+        self.assertFalse(r["a"]["pass"] or r["pass"])
+
+    def test_a_lockers_pool_is_exempt_and_gets_the_push_cost(self):
+        n = FakeRouteNode(hooked=True)
+        with contextlib.redirect_stdout(io.StringIO()):
+            r = self.run_it(n)
+        self.assertTrue(r["c"]["exempt"])
+        self.assertFalse(any(a == m.POOL_MANAGER for a, _ in n.logs_asked), "exempt: no pool logs")
+        na = r["noArbitrage"]
+        self.assertEqual((na["buyTaxBps"], na["sellTaxBps"]), (100, 300))
+        self.assertIn("TaxHook", na["taxSource"])
+        self.assertAlmostEqual(na["push100pctUsd"], na["usdcDepthUsd"] * (2 ** 0.5 - 1) * 0.04, delta=0.01)
+
+    def test_a_named_hook_keeps_c_and_prices_with_its_lp_fee(self):
+        n = FakeRouteNode(hooked=True, launch=False, taxes=None)
+        with contextlib.redirect_stdout(io.StringIO()):
+            r = self.run_it(n)
+        self.assertFalse(r["c"]["exempt"])
+        self.assertEqual((r["noArbitrage"]["buyTaxBps"], r["noArbitrage"]["sellTaxBps"]), (25, 25))
+        self.assertIn("LP fee", r["noArbitrage"]["taxSource"])
+
+    def test_the_floor_can_be_proposed(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            r = self.run_it(FakeRouteNode(), floor=4001)
+        self.assertFalse(r["b"]["pass"])
+
+    def test_no_feed_stops(self):
+        n = FakeRouteNode()
+        n.eth_call = lambda to, data, block: "0x" + "00" * 32 * 11
+        with self.assertRaises(SystemExit):
+            self.run_it(n)
+
+    def test_the_report_and_its_verdict(self):
+        n = FakeRouteNode(hooked=True)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            m.print_recorded(self.run_it(n))
+        for want in ("(a) ", "(b) ", "(c) exempt", "no-arbitrage push cost", "DR-C-110: "):
+            self.assertIn(want, out.getvalue())
 
 
 if __name__ == "__main__":

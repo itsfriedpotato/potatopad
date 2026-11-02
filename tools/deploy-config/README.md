@@ -200,6 +200,25 @@ python3 tools/deploy-config/venues.py post-check --factory 0x7F83235643181E44043
     --quote EURC --pool 0x6f57b4c22155cef09f17184c954f227ff0493742 --twap-window <w> --min-liquidity 1
 ```
 
+## Measuring a recorded route (run D3, T5; DR-C-110 as design §6.5)
+
+`measure.py --recorded-route <asset> --recorder <r> --portal <p> --rpc-url arc [--block N] [--window 600] [--floor N] [--out F]`
+measures one route on the add-on's recorder, read-only, and nothing else of the tool runs. M decides on it (advisory, as
+runbook 6.4's rule):
+
+- **(a) at least 7 days of the recorder's own samples** (`Sampled` logs over the week, 2,000-block single-address queries; a
+  re-added feed counts from its restart), with no gap over `RECORDED_MAX_GAP_S` (3,600 s, a reading of mine for M to see). The
+  pool's own age does not count: the route's price exists only since the feed started.
+- **(b) the 7-day minimum of the window's harmonic-mean liquidity at least 0.25 x the floor**, from the samples: each one's
+  liquidity holds to the next, as the recorder's cumulative does. A sampled zero makes it 0.
+- **(c) no position above 80% of the in-range liquidity-time**, with a position being (sender, salt, range), which tells a position
+  manager's tokens apart. **A Portal 9 launch's own pool is exempt** (its hook is `Portal.launches(asset).hook` and the launch has a
+  locker): the locker holds the position for good, and no one else may add (R-HOOK-12). Every other pool keeps (c).
+- **For a hooked pool, the no-arbitrage push cost of design §5.2**: depth x (sqrt(1 + m) - 1) x (buy tax + sell tax), for 5% and for
+  2x, with holding free. The taxes are the TaxHook's; a named hook's cost uses its LP fee and says so.
+
+AF-329: `measure()` no longer asks for the PoolManager's logs when it measures no v4 pool.
+
 ## What is measured, per pool, at each block
 
 | Field | How |
@@ -260,7 +279,7 @@ python3 tools/deploy-config/venues.py post-check --factory 0x7F83235643181E44043
    measuring block's prices (a $1 basket), rounded to the nearest raw unit. (The run-1 "other candidates" list is no
    longer written.) Expected USD value and the registry's admission `minCrankRaw` (`ceil(1e36 / price)`) are recorded.
 
-7. **History and concentration (run A18, M's brief 2026-10-27; ADVISORY until M approves the defaults).** A pool whose
+7. **History and concentration (run A18, M's brief 2026-10-27; advisory; the pass / fail is M's rule since run D3, AF-315).** A pool whose
    liquidity is one position cycled in and out (GBPA's pool on Aero's `0x7F83`, run A16b: one manager-run position
    burned and re-minted every few blocks) must never be admitted. Three rules, measured for every TWAP pool from the
    same 7-day history, shown in the admission table (`7d`, `hmin/fl`, `top pos`, `A18`; `a18Rules` in the measurements
@@ -270,13 +289,14 @@ python3 tools/deploy-config/venues.py post-check --factory 0x7F83235643181E44043
      held; (b) does.
    - **(b) no stretch near zero:** the 7-day minimum of the harmonic-mean liquidity over the pool's window
      (`harmonicMinAtWindow7d`, the quantity the reader compares with `minLiquidity`) is at least
-     `A18_HARMONIC_MIN_OVER_FLOOR` × the proposed floor (default **1.0**, M's rule: "above the proposed floor").
+     `A18_HARMONIC_MIN_OVER_FLOOR` × the proposed floor (**0.25**, M's DR-C-110; run A18's first default was 1.0).
      *Reliable at block granularity:* the series is reconstructed from every `Swap`, `Mint` and `Burn` of the week and
      checked against `liquidity()` at the block (`reconstructionMatches`); a burn and a re-mint inside one block are
      invisible to it (as to the reader, which samples per second).
    - **(c) no dominant position:** the share of all in-range liquidity-time over the window held by the largest single
      position (each block weighs its in-range liquidity, so a stretch of dust weighs nothing and cannot dilute it) is at
-     most `A18_MAX_POSITION_SHARE` (default **0.5**: the committed pools other than GBPA's read 0.03 to 0.32 at the pin). A
+     most `A18_MAX_POSITION_SHARE` (**0.80**, M's DR-C-110; run A18's first default was 0.5: the committed pools other than
+     GBPA's read 0.03 to 0.32 at the pin). A
      position is the pool's own key, (owner, lower tick, upper tick), from the week's `Mint` / `Burn` logs.
      *Measurable, but only as a lower bound, and why:* (1) liquidity minted before the history's first block belongs to
      no position the logs of the week can name (`attributedShare`, the share the week's own positions explain, says how
@@ -293,7 +313,7 @@ python3 tools/deploy-config/venues.py post-check --factory 0x7F83235643181E44043
      4 decimals rounded toward the failing side (`floor4` for (b), `ceil4` for (c)): 0.24996 reads `0.2499`, never `0.25`.
    **At the pin (run A18; `measure.py --head-block 24004120` from the cache; the committed configs byte-identical):**
 
-   | Pool | (a) | (b) harmonic min / floor | (c) largest position (attributed) | at the defaults |
+   | Pool | (a) | (b) harmonic min / floor | (c) largest position (attributed) | at run A18's first defaults (1.0, 0.5) |
    |---|---|---|---|---|
    | EURC v3 `0x6fd5…bFc1` (route) | yes | **0.48** | 0.32 (0.45) | fails (b) |
    | cirBTC v3 `0x8291…db41` (route) | yes | 3.86 | 0.03 (0.03) | passes |

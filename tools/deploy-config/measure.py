@@ -48,7 +48,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from rpc import OFFICIAL_ENDPOINTS, Rpc, add_rpc_args, keccak256, rpc_kwargs, selector, topic  # noqa: E402
+from rpc import OFFICIAL_ENDPOINTS, Rpc, RpcError, add_rpc_args, keccak256, rpc_arg, rpc_kwargs, selector, topic  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CONFIG_PATH = os.path.join(REPO, "docs", "portal9", "deploy", "portal9-deploy-config.json")
@@ -253,10 +253,17 @@ TVL_FLOOR_USD = 30_000
 # A18_HARMONIC_MIN_OVER_FLOOR x the proposed floor (M's rule: above the floor, no stretch at near zero); (c) the
 # liquidity-weighted share of in-range liquidity held by the largest single position opened in the window (a position
 # = the pool's own key: Mint / Burn owner, lower and upper tick) is at most A18_MAX_POSITION_SHARE. They are ADVISORY
-# (`a18Rules` in the table, never part of `eligible`) until M approves the defaults: at A18_HARMONIC_MIN_OVER_FLOOR 1.0
-# the committed EURC, XAUM and GBPA route pools fail rule (b) at the pin (run A18, item 4; the brief's stop condition).
-A18_HARMONIC_MIN_OVER_FLOOR = 1.0
-A18_MAX_POSITION_SHARE = 0.5
+# (`a18Rules` in the table, never part of `eligible`). Run D3 (T5; AF-315): the pass / fail is now M's rule (M 2026-10-27,
+# DR-C-110; runbook 6.4), 0.25 x the floor and 80%, in place of run A18's stricter defaults 1.0 and 0.5, under which the
+# committed EURC, XAUM and GBPA route pools failed rule (b) at the pin (run A18, item 4).
+A18_HARMONIC_MIN_OVER_FLOOR = 0.25
+A18_MAX_POSITION_SHARE = 0.80
+# Run D3 (T5): DR-C-110 for a recorded route (design §6.5). (a) is the recorder's own samples, at least RECORDED_HISTORY_DAYS,
+# with no gap over RECORDED_MAX_GAP_S (my reading, for M: a week with a day's outage in it is not a week of history).
+RECORDED_HISTORY_DAYS = 7
+RECORDED_MAX_GAP_S = 3_600
+RECORDED_SAMPLE_TIMES = 600  # block timestamps read per route: the others are interpolated between them (request budget)
+T_SAMPLED = topic("Sampled(address,int24,uint128,uint32)")
 
 # ---------------------------------------------------------------- deploy (R17, §10 steps 2-3)
 # Every contract deployed through the CREATE2 deployer, in §10 step 3's order. Vesting vault V5 (design E15): the vesting
@@ -596,6 +603,12 @@ def chunked_logs(rpc, address, topics, frm, to):
     return [l for l in out if frm <= int(l["blockNumber"], 16) <= to]
 
 
+def v4_history_logs(rpc, ids, frm, to):
+    """The measured v4 pools' Swap and ModifyLiquidity logs. Run D3 (T5; AF-329): none when no v4 pool is measured: an empty
+    id list in a topic position matches every pool, so that query fetched the whole PoolManager's week to discard it."""
+    return chunked_logs(rpc, POOL_MANAGER, [[T_SWAP4, T_MODLIQ], ids], frm, to) if ids else []
+
+
 def _logs_split(rpc, address, topics, a, b):
     try:
         return rpc.logs(address, topics, a, b)
@@ -817,6 +830,203 @@ def decode_v4_events(logs):
     return evs
 
 
+# ---------------------------------------------------------------- a recorded route (run D3, T5; DR-C-110 as design §6.5)
+def decode_sampled(logs):
+    """The recorder's Sampled logs in order: (block, tick, liquidity, n)."""
+    out = []
+    for lg in sorted(logs, key=lambda x: (int(x["blockNumber"], 16), int(x["logIndex"], 16))):
+        d = words(lg["data"])
+        out.append((int(lg["blockNumber"], 16), signed(d[0], 256), d[1], d[2]))
+    return out
+
+
+def current_run(samples):
+    """A re-added feed restarts: its ring and `n` start again at 1. Only the samples from the last n = 1 on are this feed's."""
+    start = 0
+    for i, s in enumerate(samples):
+        if s[3] == 1:
+            start = i
+    return samples[start:]
+
+
+def sample_times(rpc, blocks):
+    """Each block's timestamp: read when there are few, else read at RECORDED_SAMPLE_TIMES of them and interpolated (a real
+    chain's blocks are near-uniform; a rehearsal's warps are few enough to read)."""
+    if not blocks:
+        return {}
+    step = max(1, (len(blocks) - 1) // RECORDED_SAMPLE_TIMES + 1)
+    anchors = sorted(set(blocks[::step]) | {blocks[-1]})
+    known = {b: int(rpc.block(b)["timestamp"], 16) for b in anchors}
+    out, i = {}, 0
+    for b in blocks:
+        while anchors[i + 1:] and anchors[i + 1] <= b:
+            i += 1
+        a0 = anchors[i]
+        a1 = anchors[i + 1] if anchors[i + 1:] else a0
+        out[b] = known[a0] if a1 == a0 else known[a0] + (b - a0) * (known[a1] - known[a0]) / (a1 - a0)
+    return out
+
+
+def recorded_history(samples, times, now, frm_time):
+    """DR-C-110 (a) on the recorder's own samples: the first sample's age (at least the scan's reach when the feed is older
+    than the scan), the count, the largest gap, including the one up to now."""
+    if not samples:
+        return {"samples": 0, "ageS": 0, "maxGapS": None, "coversScan": False, "pass": False}
+    ts = [times[s[0]] for s in samples]
+    covers = samples[0][3] != 1  # no n = 1 in the scan: the feed is older than it
+    first = frm_time if covers else ts[0]
+    gaps = [b - a for a, b in zip(ts, ts[1:])] + [now - ts[-1]]
+    age = now - first
+    gap = max(gaps)
+    return {"samples": len(samples), "ageS": round(age), "maxGapS": round(gap), "coversScan": covers,
+            "pass": age >= RECORDED_HISTORY_DAYS * 86_400 and gap <= RECORDED_MAX_GAP_S}
+
+
+def recorded_harmonic(samples, times, now, window, floor):
+    """DR-C-110 (b), from the samples: each one's liquidity holds to the next, as the recorder's cumulative does. The
+    minimum over the history of the window's harmonic mean, against the floor."""
+    segs = []
+    for s, nxt in zip(samples, samples[1:] + [None]):
+        segs.append((s[2], (times[nxt[0]] if nxt else now) - times[s[0]]))
+    hmin = harmonic_window_min(segs, window) if segs else None
+    ratio = None if hmin is None or not floor else hmin / floor
+    return {"harmonicMin": None if hmin is None else round(hmin),
+            "harmonicMinOverFloor": None if ratio is None else floor4(ratio),
+            "pass": ratio is not None and ratio >= A18_HARMONIC_MIN_OVER_FLOOR}
+
+
+def no_arbitrage_push_cost_usd(usdc_depth_usd, move, buy_tax_bps, sell_tax_bps):
+    """Design §5.2, a hooked pool with no outside arbitrage: pushing the price by `move` (1.0 = 2x) and unwinding on the same
+    curve costs the two tax legs on the notional; holding is free, so no window helps. notional = y_v x (sqrt(1 + m) - 1),
+    with y_v the in-range virtual USDC depth."""
+    return usdc_depth_usd * (math.sqrt(1 + move) - 1) * (buy_tax_bps + sell_tax_bps) / 10_000
+
+
+def usdc_depth_usd(liquidity, tick, usdc_is_token0, usdc_decimals):
+    """y_v: the in-range virtual USDC depth at `tick`, in USD."""
+    s = sqrt_ratio_at_tick(tick) / (1 << 96)
+    return (liquidity / s if usdc_is_token0 else liquidity * s) / 10 ** usdc_decimals
+
+
+def recorded_concentration(start_l, start_tick, logs, frm, to, locker_pool):
+    """DR-C-110 (c). Design §6.5: a Portal 9 launch's own pool admits only its locker (R-HOOK-12), whose position can never be
+    withdrawn, so (c)'s purpose does not apply: exempt. Any other pool: the largest position's share, where a position is
+    (sender, salt, range), which tells a position manager's tokens apart, and M's 80%."""
+    if locker_pool:
+        return {"exempt": True, "why": "a Portal 9 launch's locker holds the position for good (R-HOOK-12; DR-C-110 as "
+                                       "design §6.5)", "pass": True}
+    evs = decode_v4_events(logs)
+    by_key = {(int(lg["blockNumber"], 16), int(lg["logIndex"], 16)): lg for lg in logs}
+    for e in evs:
+        if e["type"] == "mod":
+            lg = by_key[e["key"]]
+            e["owner"] = (lg["topics"][2].lower(), lg["data"][-64:])
+    conc = position_concentration(start_l, start_tick, evs, frm, to)
+    if conc is None:
+        return {"exempt": False, "largestPositionShare": None, "attributedShare": None, "pass": False}
+    return {"exempt": False, "largestPositionShare": conc["largestShareMean"], "attributedShare": conc["attributedMean"],
+            "pass": conc["largestShareExact"] <= A18_MAX_POSITION_SHARE}
+
+
+def measure_recorded_route(rpc, recorder, portal, usdc, asset, block, window=600, floor=None, move_up=None, move_down=None):
+    """Run D3 (T5): one recorded route at `block`: DR-C-110 (a), (b), (c) and, for a hooked pool, design §5.2's push cost. The
+    logs are the recorder's own Sampled over the week and, for an unexempted (c), the pool's ModifyLiquidity. Read-only."""
+    def call(to, sig, *args):
+        return rpc.eth_call(to, selector(sig) + "".join(addr_word(a).hex() for a in args), block)
+
+    f = words(call(recorder, "feed(address)", asset))  # eth_call's answers here are hex: `words` reads them
+    if len(f) != 11 or not f[0]:
+        raise SystemExit(f"measure.py: the recorder {recorder} has no feed for {asset}")
+    pool_id = "0x" + f[0].to_bytes(32, "big").hex()
+    spacing, max_age, min_samples, feed_floor, band_lo, band_hi, native = f[1], f[2], f[3], f[8], f[9], f[10], bool(f[7])
+    floor = feed_floor if floor is None else floor
+    k = words(call(recorder, "keyOf(address)", asset))
+    c0, c1, fee, hooks = word_addr(k[0]), word_addr(k[1]), k[2], word_addr(k[4])
+    block_time = 0.508
+    frm = max(block - int((RECORDED_HISTORY_DAYS * 86_400 + 3_600) / block_time), 1)
+    samples = current_run(decode_sampled(chunked_logs(rpc, recorder, [T_SAMPLED, "0x" + addr_word(asset).hex()], frm, block)))
+    now = int(rpc.block(block)["timestamp"], 16)
+    frm_time = int(rpc.block(frm)["timestamp"], 16)
+    times = sample_times(rpc, [s[0] for s in samples])
+    out = {"asset": asset, "recorder": recorder, "poolId": pool_id, "block": block, "feed": {
+        "minSpacing": spacing, "maxAge": max_age, "minSamples": min_samples, "minLiquidity": feed_floor, "bandLo": band_lo,
+        "bandHi": band_hi, "nativeCounter": native, "hooks": hooks, "fee": fee}}
+    out["a"] = recorded_history(samples, times, now, frm_time)
+    out["b"] = recorded_harmonic(samples, times, now, window, floor)
+    launch = words(call(portal, "launches(address)", asset))
+    locker_pool = bool(int(hooks, 16)) and len(launch) >= 3 and word_addr(launch[0]) == hooks and bool(launch[2])
+    logs = []
+    if not locker_pool:
+        logs = v4_history_logs(rpc, [pool_id], frm + 1, block)
+    start = samples[0] if samples else (0, 0, 0, 0)
+    out["c"] = recorded_concentration(start[2], start[1], [lg for lg in logs if lg["topics"][0] in (T_SWAP4, T_MODLIQ)],
+                                      start[0] or frm, block, locker_pool)
+    if samples and int(hooks, 16):
+        usdc_is_token0 = native or c0 == usdc.lower()
+        depth = usdc_depth_usd(samples[-1][2], samples[-1][1], usdc_is_token0, 18 if native else 6)
+        try:
+            taxes = words(call(hooks, "buyTaxBps()")), words(call(hooks, "sellTaxBps()"))
+        except RpcError:
+            taxes = [], []
+        if all(len(t) == 1 for t in taxes):
+            buy, sell = taxes[0][0], taxes[1][0]
+            source = "the TaxHook's buyTaxBps / sellTaxBps"
+        else:  # a named hook: its LP fee both ways, the cheapest reading
+            buy = sell = fee // 100 if fee < 0x800000 else 0
+            source = "the key's LP fee (the hook does not answer buyTaxBps)"
+        out["noArbitrage"] = {"usdcDepthUsd": round(depth, 2), "buyTaxBps": buy, "sellTaxBps": sell, "taxSource": source,
+                              "push5pctUsd": round(no_arbitrage_push_cost_usd(depth, 0.05, buy, sell), 2),
+                              "push100pctUsd": round(no_arbitrage_push_cost_usd(depth, 1.0, buy, sell), 2)}
+    out["pass"] = out["a"]["pass"] and out["b"]["pass"] and out["c"]["pass"]
+    return out
+
+
+def print_recorded(r):
+    a, b, c = r["a"], r["b"], r["c"]
+    print(f"recorded route {r['asset']} on {r['recorder']} at block {r['block']:,} (pool {r['poolId']}; hooks "
+          f"{r['feed']['hooks']})")
+    print(f"  (a) {a['samples']} recorder samples over {a['ageS'] / 86_400:.2f} days (at least {RECORDED_HISTORY_DAYS}), largest "
+          f"gap {a['maxGapS']} s (at most {RECORDED_MAX_GAP_S}): {'pass' if a['pass'] else 'FAIL'}")
+    print(f"  (b) 7-day minimum of the window's harmonic liquidity {b['harmonicMin']} = {b['harmonicMinOverFloor']} x the "
+          f"floor (at least {A18_HARMONIC_MIN_OVER_FLOOR:g}): {'pass' if b['pass'] else 'FAIL'}")
+    if c["exempt"]:
+        print(f"  (c) exempt: {c['why']}")
+    else:
+        print(f"  (c) largest position {c['largestPositionShare']} of in-range liquidity-time (at most "
+              f"{A18_MAX_POSITION_SHARE:g}; a lower bound, attributed {c['attributedShare']}): "
+              f"{'pass' if c['pass'] else 'FAIL'}")
+    if r.get("noArbitrage"):
+        n = r["noArbitrage"]
+        print(f"  no-arbitrage push cost (design §5.2): depth ${n['usdcDepthUsd']:,}, taxes {n['buyTaxBps']} / "
+              f"{n['sellTaxBps']} bps ({n['taxSource']}): 5% ${n['push5pctUsd']:,}, 2x ${n['push100pctUsd']:,}; holding is free")
+    print(f"DR-C-110: {'passes' if r['pass'] else 'FAILS'} (advisory: M decides, runbook 6.4)")
+
+
+def recorded_main(argv):
+    """`measure.py --recorded-route ASSET --recorder 0x... --portal 0x... --rpc-url arc [--block N] [--window 600]
+    [--floor N] [--out F]`: read-only, one recorded route (run D3, T5). A loopback URL only with --rehearsal."""
+    ap = argparse.ArgumentParser(prog="measure.py --recorded-route")
+    ap.add_argument("--recorded-route", required=True)
+    ap.add_argument("--recorder", required=True)
+    ap.add_argument("--portal", required=True)
+    ap.add_argument("--rpc-url", required=True, type=rpc_arg)
+    ap.add_argument("--rehearsal", action="store_true", help="a rehearsal's loopback fork")
+    ap.add_argument("--block", type=int)
+    ap.add_argument("--window", type=int, default=600)
+    ap.add_argument("--floor", type=int)
+    ap.add_argument("--out")
+    a = ap.parse_args(argv)
+    rpc = Rpc(endpoints=[a.rpc_url], rehearsal=a.rehearsal)
+    r = measure_recorded_route(rpc, a.recorder, a.portal, QUOTES["USDC"], a.recorded_route, a.block or rpc.head(),
+                               a.window, a.floor)
+    print_recorded(r)
+    if a.out:
+        with open(a.out, "w") as f:
+            json.dump(r, f, indent=2)
+            f.write("\n")
+    return 0
+
+
 # ---------------------------------------------------------------- manipulation-cost model (README §Cost model)
 def round_cost_usd(L, sqrt_p, fee_ppm, quote_is_token0, move_bps, usd_per_token1_raw):
     """One push of the quote's USD price by move_bps in a constant-L range, in the cheaper direction.
@@ -892,7 +1102,7 @@ def measure(rpc, block, log_progress=True, v4_index=None):
     # state is read at the END of block `frm`, so its events are already in it: logs start at frm + 1
     v3logs = chunked_logs(rpc, [p[3] for p in twap_pools], [[T_SWAP, T_MINT, T_BURN]], frm + 1, block)
     print("  fetching v4 logs ...", flush=True)
-    v4logs = chunked_logs(rpc, POOL_MANAGER, [[T_SWAP4, T_MODLIQ], [p[2] for p in v4_pools]], frm + 1, block)
+    v4logs = v4_history_logs(rpc, [p[2] for p in v4_pools], frm + 1, block)
     v3ev, v4ev = decode_v3_events(v3logs), decode_v4_events(v4logs)
 
     for q, i, kind, pool in twap_pools:
@@ -1494,6 +1704,8 @@ def keep_inputs(cfg, old_cfg):
 
 
 def main():
+    if "--recorded-route" in sys.argv:  # run D3 (T5): one recorded route; nothing else of this tool runs
+        return recorded_main(sys.argv[1:])
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--block", type=int, default=PIN_BLOCK, help="block the proposal is computed at (default the pin)")
     ap.add_argument("--no-head", action="store_true", help="skip the current-head re-measurement")
