@@ -5,6 +5,7 @@
     "p8": false,
     "p9": false,
     "ops": false,
-    "holders": false
+    "holders": false,
+    "addon": false
   }
 }

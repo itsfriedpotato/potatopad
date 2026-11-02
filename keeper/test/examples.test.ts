@@ -20,7 +20,7 @@ import { parseTwapGuard } from '../src/modules/p9/monitor-twap-guard.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const ex = (path: string) => join(root, path);
-const SEND_MODULES = ['p6p7', 'p8', 'p9', 'ops', 'holders'];
+const SEND_MODULES = ['p6p7', 'p8', 'p9', 'ops', 'holders', 'addon'];
 
 test('B8 item 7: the examples are the complete set the docs name', () => {
     const shipped = [...readdirSync(ex('deploy')).filter(f => f.endsWith('.example')).map(f => `deploy/${f}`),

@@ -40,6 +40,7 @@ import { isolate, isolatedUntil, recovered } from "../modules/p9/isolation.ts";
 import { observeP9Lanes, p9Snapshot, recordP9Plan } from "../modules/p9/status.ts";
 import { reconcileP9Receipts } from "../modules/p9/operations.ts";
 import { createP9Runtime } from "../modules/p9/runtime.ts";
+import { addonSkipRuns } from "../modules/p9/addon.ts";
 import { dispatchP9Plan } from "../modules/p9/dispatch.ts";
 import { bindCaller, p9Group, P9_GROUPS } from "../modules/p9/receipts.ts";
 import { pruneJournal } from "../core/store/retention.ts";
@@ -134,7 +135,7 @@ try {
             if (!wallet || wallet.role === "holder" || lanes.some(l => l.wallet === signer.address))
                 throw new Error("crank keystore must bind one unique crank/hub inventory wallet");
             const floor = effectiveFloor(wallet);
-            const gate = (module: string) => control.allowed(module) && (wallet.role === "hub" ? module === "ops" && ops.hubTopups?.enabled === true : module === "p6p7" || module === "p9" || (module === "p8" && !!p8 && p8LiveGate(p8.config)));
+            const gate = (module: string) => control.allowed(module) && (wallet.role === "hub" ? module === "ops" && ops.hubTopups?.enabled === true : module === "p6p7" || module === "p9" || (module === "addon" && signer.address === p9?.addon?.keeper) || (module === "p8" && !!p8 && p8LiveGate(p8.config)));
             const lane = new Lane({ store, pool: rpc, signer, gas: new GasPlanner(rpc, { ...cfg.sender.gas, balanceFloorWei: floor }, { onSkew: (k) => raiseAlert(store, log, `gas-price-skew:${cfg.chainId}`, "warn",
                     { market: String(k.market), baseFee: String(k.baseFee), second: k.second === undefined ? null : String(k.second), used: String(k.used), note: "eth_gasPrice is far above the head base fee: the lower cross-checked price was used (K-1)" }, Date.now(), { event: true }),
                     // Day-one D1 item 11: eth_createAccessList unsupported — gas bounds degraded to padded eth_estimateGas.
@@ -149,9 +150,12 @@ try {
                 gateReason: (module: string) => control.closedReason(module) ?? (wallet.role === "hub"
                     ? (module !== "ops" ? `a hub lane sends only ops, not ${module}` : "hub top-ups are disabled (operations.json hubTopups.enabled is not true)")
                     : module === "p8" ? (!p8 ? "the P8 module is not running in this crank (p8.yaml mode OFF or absent)" : "the P8 live gate is closed: p8.yaml mode or send no longer allows sending, failover is not allowed, or its params changed since start")
+                    : module === "addon" ? (!p9?.addon ? "p9.yaml has no addon block" : "only addon.keeper's lane sends the add-on's pokes")
                     : `a crank lane does not send ${module}`),
                 // Run B13 item 9: p9.yaml's crankSkipRunAlert (default 5) is the run of on-chain skips before skip-run:p9:<target>.
-                options: { dropMs: cfg.sender.dropMs, confirmDepth: cfg.sender.confirmDepth, ...(p9 ? { skipRunAlert: p9.crankSkipRunAlert } : {}) }, semanticVerifiers: { ops: nativeTopupVerifier, ...(p8 ? { p8: p8.verifier } : {}), ...(p9 ? { p9: p9.verifier } : {}) } });
+                options: { dropMs: cfg.sender.dropMs, confirmDepth: cfg.sender.confirmDepth, ...(p9 ? { skipRunAlert: p9.crankSkipRunAlert } : {}) }, semanticVerifiers: { ops: nativeTopupVerifier, ...(p8 ? { p8: p8.verifier } : {}), ...(p9 ? { p9: p9.verifier } : {}), ...(p9?.addonVerifier ? { addon: p9.addonVerifier } : {}) },
+                // Run B18 item 1: an included poke that stored nothing counts toward p9:addon-poke-skip-run:<asset>.
+                ...(p9?.addon ? { skipRuns: addonSkipRuns(p9.addon.pokeSkipRunAlert) } : {}) });
             // B-3: registered before open(), so a failed open is released on the way out.
             lanes.push(lane);
             roles.set(lane.wallet, wallet.role);
@@ -189,7 +193,8 @@ try {
         balancesAt = Date.now();
     };
     const deferredWallets = new Map<string, number>();
-    const eligible = (address: string) => roles.get(address) === "crank" && (deferredWallets.get(address) ?? 0) <= Date.now() && wallets.some(w => w.address.toLowerCase() === address && w.balanceWei !== null && BigInt(w.balanceWei) >= effectiveFloor(w));
+    // Run B18 item 1: the add-on's keeper lane is kept for a poke that is due, so other work cannot hold a feed past its slot.
+    const eligible = (address: string) => roles.get(address) === "crank" && !p9?.addonDuty?.holdsLane(address) && (deferredWallets.get(address) ?? 0) <= Date.now() && wallets.some(w => w.address.toLowerCase() === address && w.balanceWei !== null && BigInt(w.balanceWei) >= effectiveFloor(w));
     const defer = (address: string) => { deferredWallets.set(address, Date.now() + 30000); };
     const idle = () => lanes.find(l => !l.halted && !l.hasPending() && eligible(l.wallet));
     /** C-4: every idle, eligible crank lane, rotated so no lane is always first (lane 3 sent 0 in the step-1 soak). */
@@ -311,6 +316,14 @@ try {
         // Factory discovery only feeds markPool candidates: a refused window must not stop planning. Run B16 item 2: its
         // own loop (one cursor per factory, paced by the endpoint's rules), so the official host's 1 s spacing never
         // holds up a plan.
+        ...(p9?.addonDuty ? { p9Addon: async () => {
+                const duty = p9.addonDuty!;
+                if (duty.waiting()) return;
+                const block = BigInt(await rpc.blockNumber()), keeperLane = lanes.find(l => l.wallet === duty.config.keeper && !l.halted && !l.hasPending());
+                await duty.tick(block, BigInt((await p9.module.header(block, true)).timestamp), {
+                    lane: keeperLane && control.allowed("addon") ? { wallet: keeperLane.wallet, submit: (a: Action) => keeperLane.submit(a) } : undefined,
+                    isPending: inFlight, skip: a => doneAfter(a.targets[0]!, block) });
+            } } : {}),
         ...(p9 ? { p9Factories: async () => { await scanP9Factories(store, log, p9.factories, BigInt(await rpc.blockNumber())); } } : {}),
         ...(p9 ? { p9: async () => {
                 await reconcileP9Receipts(store, p9.module);

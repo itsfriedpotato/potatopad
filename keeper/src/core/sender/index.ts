@@ -133,6 +133,24 @@ export interface LaneOptions {
 export const SKIP_RUN_ALERT_DEFAULT = 5;
 export const SKIP_RUN_ALERT_MIN = 2, SKIP_RUN_ALERT_MAX = 1_000;
 export const skipRunKey = (module: string, target: string) => `skip-run:${module}:${target}`;
+/**
+ * Run B13 item 9: one more skip in a target's run (`keeper_runtime`, under the alert's own key): at `threshold` the
+ * condition alert is raised (warn: once, then on the usual backoff while the run goes on). Run B18 item 1: shared with the
+ * add-on's duty, whose poke the preflight refused before signing, so both kinds of skip count toward one run.
+ */
+export function recordSkipRun(store: Store, log: Logger, r: { key: string; module: string; target: string; threshold: number; reason: number; hash?: string | null | undefined; block?: number | null | undefined; detail?: string | null | undefined }, now: number): number {
+  const prev = store.db.get<{ value: string }>("SELECT value FROM keeper_runtime WHERE key=?", r.key);
+  const run = (prev ? Number((JSON.parse(prev.value) as { run: number }).run) : 0) + 1;
+  store.db.run("INSERT INTO keeper_runtime(key,value,at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,at=excluded.at",
+    r.key, JSON.stringify({ run, lastHash: r.hash ?? null, lastBlock: r.block ?? null, lastReason: r.reason, ...(r.detail ? { lastDetail: r.detail } : {}), since: prev ? (JSON.parse(prev.value) as { since?: number }).since ?? now : now }), now);
+  log.info("send skipped on chain; retried at the next eligible block", { module: r.module, target: r.target, reason: r.reason, run, hash: r.hash ?? null });
+  if (run >= r.threshold)
+    raiseAlert(store, log, r.key, "warn", { module: r.module, target: r.target, run, threshold: r.threshold, lastHash: r.hash ?? null, lastReason: r.reason, ...(r.detail ? { lastDetail: r.detail } : {}),
+      note: r.module === "addon"
+        ? "this feed's pokes keep storing nothing: its pool's tick moves past maxDevTicks between the read and inclusion, or the recorder refuses. Each is retried next block; no gas is spent on one refused before signing. A long run ends in p9:addon-feed-stale: look at the pool and at addon.maxDevTicks"
+        : "this target's sends keep being skipped on chain (another sender did the work first, or the state moved before inclusion); each one is retried at the next eligible block. A long run means paid no-ops: check what else cranks it" }, now);
+  return run;
+}
 
 export const DEFAULT_LANE_OPTIONS: LaneOptions = {
   dropMs: 30_000,
@@ -169,6 +187,8 @@ export interface SemanticVerifier {
 }
 
 export interface LaneDeps {
+  /** Run B18 item 1: a module's own skip-run alert key and threshold, in place of `skip-run:<module>:<target>` and `skipRunAlert`. */
+  skipRuns?: Readonly<Record<string, { key(target: string): string; threshold: number }>>;
   /** P9 is fail-closed without its semantic verifier, including after restart. */
   semanticVerifiers?: Readonly<Record<string, SemanticVerifier>>;
   store: Store;
@@ -1003,8 +1023,8 @@ export class Lane {
 
   async #preflight(action: Action, gas: bigint): Promise<void> {
     const verifier = this.#d.semanticVerifiers?.[action.module];
-    if (action.module === "p9" && !verifier?.preflight)
-      throw new GasRefusal("simulated-revert", "P9 requires final-gas semantic simulation");
+    if ((action.module === "p9" || action.module === "addon") && !verifier?.preflight)
+      throw new GasRefusal("simulated-revert", `${action.module === "p9" ? "P9" : "addon"} requires final-gas semantic simulation`);
     if (verifier) {
       verifier.validate(action, this.wallet);
       await verifier.preflight?.(action, this.wallet, gas);
@@ -1151,20 +1171,14 @@ export class Lane {
    */
   #skipRun(module: string, target: string, reason: number | null, row: JournalRow): void {
     const { store, log } = this.#d;
-    const key = skipRunKey(module, target);
+    // Run B18 item 1: a module may name its own key and threshold (the add-on's `p9:addon-poke-skip-run:<asset>`).
+    const own = this.#d.skipRuns?.[module];
+    const key = own ? own.key(target) : skipRunKey(module, target);
     if (reason === null) {
       if (store.db.run("DELETE FROM keeper_runtime WHERE key=?", key).changes > 0) resolveAlert(store, key, this.#d.now());
       return;
     }
-    const prev = store.db.get<{ value: string }>("SELECT value FROM keeper_runtime WHERE key=?", key);
-    const run = (prev ? Number((JSON.parse(prev.value) as { run: number }).run) : 0) + 1;
-    const now = this.#d.now();
-    store.db.run("INSERT INTO keeper_runtime(key,value,at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,at=excluded.at",
-      key, JSON.stringify({ run, lastHash: row.hash, lastBlock: row.block, lastReason: reason, since: prev ? (JSON.parse(prev.value) as { since?: number }).since ?? now : now }), now);
-    log.info("send skipped on chain; retried at the next eligible block", { module, target, reason, run, hash: row.hash });
-    if (run >= this.opts.skipRunAlert)
-      raiseAlert(store, log, key, "warn", { module, target, run, threshold: this.opts.skipRunAlert, lastHash: row.hash, lastReason: reason,
-        note: "this target's sends keep being skipped on chain (another sender did the work first, or the state moved before inclusion); each one is retried at the next eligible block. A long run means paid no-ops: check what else cranks it" }, now);
+    recordSkipRun(store, log, { key, module, target, threshold: own?.threshold ?? this.opts.skipRunAlert, reason, hash: row.hash, block: row.block }, this.#d.now());
   }
 
   #foreign(nonce: number, why: string, kind: "second-sender" | "idle-foreign"): void {

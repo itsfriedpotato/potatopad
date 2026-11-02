@@ -16,6 +16,7 @@ import { clearRequests, P9_MODULE, refuseClear } from '../../core/registry/quara
 import { raiseAlert } from '../../core/alerts/index.ts';
 import { nullLogger } from '../../core/log/index.ts';
 import { ar5Held, ar5Revert, clearAr5 } from './ar5.ts';
+import type { AddonDuty } from './addon.ts';
 
 /** A simulation that ran and did not prove the action's completion (the plan's refusal reason). */
 const NOT_PROVED = 'simulation did not prove completion';
@@ -25,6 +26,8 @@ export class P9Module {
     readonly planner: P9Planner;
     /** O-9 (step 3b): launchCount as read by the last discovery, so a pass reads it once. */
     lastDiscovery: { block: bigint; total: bigint } | undefined;
+    /** Run B18 item 1: the add-on's feeding duty, when p9.yaml has an `addon` block. */
+    addon: AddonDuty | undefined;
     readonly #headers = new Map<bigint, { h: { hash: Hex; timestamp: Hex }; at: number }>();
     constructor(planner: P9Planner) { this.planner = planner; }
     /**

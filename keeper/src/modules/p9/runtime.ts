@@ -12,6 +12,7 @@ import type { ReadRpc } from './read.ts';
 import { P9Store } from './persistence.ts';
 import { P9Planner } from './planner.ts';
 import { P9Module } from './module.ts';
+import { AddonDuty, createAddonVerifier, parseAddonConfig } from './addon.ts';
 import { P9Simulator, createP9Verifier, markSimulateFallback } from './simulation.ts';
 import { nullLogger } from '../../core/log/index.ts';
 import { SKIP_RUN_ALERT_DEFAULT, SKIP_RUN_ALERT_MAX, SKIP_RUN_ALERT_MIN } from '../../core/sender/index.ts';
@@ -33,7 +34,7 @@ export function createP9Runtime(input: {
     if (!p || typeof p !== 'object' || Array.isArray(p)) throw Error('P9 params required');
     const params = p as Record<string, unknown>;
     const addressKeys = ['portal', 'executor', 'router', 'creatorRegistry', 'desk', 'lineControl', 'quoteRegistry'] as const;
-    const allowed = new Set<string>([...addressKeys, 'deploymentBlock', 'floorRaw', 'creatorEpochPage', 'dexFactories', 'bondRefresh', 'crankSkipRunAlert']);
+    const allowed = new Set<string>([...addressKeys, 'deploymentBlock', 'floorRaw', 'creatorEpochPage', 'dexFactories', 'bondRefresh', 'crankSkipRunAlert', 'addon']);
     for (const key of Object.keys(params)) if (!allowed.has(key)) throw Error(`unknown P9 param: ${key}`);
     const address = (key: string): Address => {
         const value = params[key];
@@ -55,6 +56,9 @@ export function createP9Runtime(input: {
             throw Error('invalid/duplicate P9 floor address');
         floorRaw[quote.toLowerCase()] = integer(value, 'floorRaw');
     }
+    // Run B18 item 1: the add-on's feeding duty, off without this block. Its one wallet is one of this keeper's.
+    const addon = parseAddonConfig(params.addon);
+    if (addon && !input.wallets.some(w => w.toLowerCase() === addon.keeper)) throw Error('P9 addon.keeper is not one of the keeper wallets (operations.json wallets)');
     const windowed = windowedReadRpc(input.rpc);
     const rpc = highWaterRpc(input.multicall ? new BatchingRpc(windowed, input.multicall, input.log) : windowed);
     const reader = new P9Reader(rpc, address('portal'));
@@ -90,6 +94,7 @@ export function createP9Runtime(input: {
         floorRaw, rateBlocks: 10n, bucketWindow: 1200n, creatorEpochPage, bondRefresh,
     }, new P9Simulator(rpc, input.maxGas, onFallback));
     const module = new P9Module(planner);
+    if (addon) module.addon = new AddonDuty(planner, addon, input.store, input.log ?? nullLogger);
     const bindings = params.dexFactories ?? [];
     if (!Array.isArray(bindings)) throw Error('P9 dexFactories must be an array');
     const factories: FactoryConfig[] = bindings.map(binding => {
@@ -102,5 +107,6 @@ export function createP9Runtime(input: {
             fromBlock: integer(binding.fromBlock, 'factory fromBlock') };
     });
     return { module, store, reader, deploymentBlock, verifier: createP9Verifier(rpc, onFallback),
-        factories: new P9FactoryFollower(module, factories, { deploymentBlock, ...(input.factoryPacing ? { pacing: input.factoryPacing } : {}) }), crankSkipRunAlert: Number(crankSkipRunAlert) };
+        factories: new P9FactoryFollower(module, factories, { deploymentBlock, ...(input.factoryPacing ? { pacing: input.factoryPacing } : {}) }), crankSkipRunAlert: Number(crankSkipRunAlert),
+        ...(addon ? { addon, addonDuty: module.addon!, addonVerifier: createAddonVerifier(rpc, onFallback) } : {}) };
 }

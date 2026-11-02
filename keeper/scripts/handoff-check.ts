@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ConfigError, loadConfig, rpcHostProblems } from "../src/core/config/index.ts";
 import { OperatorConfigError, operationsConfig, webhook } from "../src/core/supervisor/config.ts";
+import { SEND_SWITCHES } from "../src/core/supervisor/send-control.ts";
 import { childEnvironment, HolderEnvironmentError } from "../src/core/supervisor/environment.ts";
 import { scrub } from "../src/core/log/index.ts";
 import { Store } from "../src/core/store/index.ts";
@@ -280,7 +281,7 @@ export function checkHandoff(input: NodeJS.ProcessEnv, mode: HandoffMode = "full
       || Object.keys(control).some(k => !["send", "modules"].includes(k)))
     throw new SendControlFileError("invalid send control file: it must be an object with only \"send\" and \"modules\"");
   const gate = control as {send?: unknown; modules?: unknown};
-  const switches = ["p6p7", "p8", "p9", "ops", "holders"];
+  const switches = SEND_SWITCHES;
   if (typeof gate.send !== "boolean" || !gate.modules || typeof gate.modules !== "object" || Array.isArray(gate.modules)
       || Object.entries(gate.modules).some(([k, v]) => !switches.includes(k) || typeof v !== "boolean"))
     throw new SendControlFileError(`invalid send control file: every switch must be true or false, and modules may name only ${switches.join(", ")}`);

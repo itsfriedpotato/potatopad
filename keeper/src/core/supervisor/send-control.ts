@@ -3,6 +3,8 @@ import { loadConfig, maySend } from "../config/index.ts";
 /** AF-22: the alert key and the reason for the refused holder-policy / send.json combination. */
 export const HOLDER_P9_GATE_ALERT = "holder-p9-gate-off";
 export const HOLDER_P9_CONFLICT = "the holder policy owns P9 dividends (holderFile p9: true) but send.json has modules.p9 true and modules.holders not true: no P9 dividend push could be sent (AF-22); set modules.holders true, or modules.p9 false";
+/** The switches of send.json `modules`. Run B18 item 1: `addon` (the add-on's feeding duty; absent or false is off). */
+export const SEND_SWITCHES = ["p6p7", "p8", "p9", "ops", "holders", "addon"];
 /** Read on every signature/broadcast. Malformed, missing or removed config disables sending. */
 export class SendControl {
     readonly file: string;
@@ -28,9 +30,9 @@ export class SendControl {
                 return "send.json send is not true";
             if (!raw.modules || typeof raw.modules !== "object" || Array.isArray(raw.modules))
                 return "send.json modules is missing or not an object";
-            const bad = Object.entries(raw.modules).find(([k, v]) => !["p6p7", "p8", "p9", "ops", "holders"].includes(k) || typeof v !== "boolean");
+            const bad = Object.entries(raw.modules).find(([k, v]) => !SEND_SWITCHES.includes(k) || typeof v !== "boolean");
             if (bad)
-                return `send.json is invalid: modules.${bad[0]} is ${["p6p7", "p8", "p9", "ops", "holders"].includes(bad[0]) ? `not a boolean (${JSON.stringify(bad[1])})` : "not a known module"}`;
+                return `send.json is invalid: modules.${bad[0]} is ${SEND_SWITCHES.includes(bad[0]) ? `not a boolean (${JSON.stringify(bad[1])})` : "not a known module"}`;
             const cfg = loadConfig(this.env);
             if (!cfg.send)
                 return "KEEPER_SEND is off";
@@ -43,6 +45,10 @@ export class SendControl {
             // holder-p9-gate-off fires on every alert pass (checkHolderP9Gate). Startup still refuses.
             if (module === "ops" || module === "holders")
                 return null;
+            // Run B18 item 1: the feeding duty lives in p9.yaml, so that module's mode and send apply; modules.p9 does not:
+            // feeding can run while the cranks are switched off.
+            if (module === "addon")
+                return maySend(cfg, "p9") ? null : "the p9 module's config does not allow sending (mode is not CRANK or send is not true): the add-on's duty runs under p9.yaml";
             if (module === "p6p7" || module === "p8" || module === "p9")
                 return maySend(cfg, module) ? null : `the ${module} module's config does not allow sending (mode is not CRANK or send is not true)`;
             return `unknown module ${module}`;

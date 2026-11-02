@@ -1,0 +1,264 @@
+[
+ {
+  "type": "function",
+  "name": "KIND",
+  "inputs": [],
+  "outputs": [
+   {
+    "name": "",
+    "type": "bytes32",
+    "internalType": "bytes32"
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
+  "name": "confirm",
+  "inputs": [
+   {
+    "name": "factory",
+    "type": "address",
+    "internalType": "address"
+   },
+   {
+    "name": "s",
+    "type": "tuple",
+    "internalType": "struct PricePoolSpec",
+    "components": [
+     {
+      "name": "factory",
+      "type": "address",
+      "internalType": "address"
+     },
+     {
+      "name": "pool",
+      "type": "address",
+      "internalType": "address"
+     },
+     {
+      "name": "v4Key",
+      "type": "tuple",
+      "internalType": "struct PoolKey",
+      "components": [
+       {
+        "name": "currency0",
+        "type": "address",
+        "internalType": "Currency"
+       },
+       {
+        "name": "currency1",
+        "type": "address",
+        "internalType": "Currency"
+       },
+       {
+        "name": "fee",
+        "type": "uint24",
+        "internalType": "uint24"
+       },
+       {
+        "name": "tickSpacing",
+        "type": "int24",
+        "internalType": "int24"
+       },
+       {
+        "name": "hooks",
+        "type": "address",
+        "internalType": "contract IHooks"
+       }
+      ]
+     },
+     {
+      "name": "twapWindow",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "minLiquidity",
+      "type": "uint128",
+      "internalType": "uint128"
+     }
+    ]
+   }
+  ],
+  "outputs": [
+   {
+    "name": "pool",
+    "type": "address",
+    "internalType": "address"
+   },
+   {
+    "name": "poolId",
+    "type": "bytes32",
+    "internalType": "bytes32"
+   },
+   {
+    "name": "token0",
+    "type": "address",
+    "internalType": "address"
+   },
+   {
+    "name": "token1",
+    "type": "address",
+    "internalType": "address"
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
+  "name": "currentPriceOnly",
+  "inputs": [],
+  "outputs": [
+   {
+    "name": "",
+    "type": "bool",
+    "internalType": "bool"
+   }
+  ],
+  "stateMutability": "pure"
+ },
+ {
+  "type": "function",
+  "name": "read",
+  "inputs": [
+   {
+    "name": "r",
+    "type": "tuple",
+    "internalType": "struct PriceRead",
+    "components": [
+     {
+      "name": "pool",
+      "type": "address",
+      "internalType": "address"
+     },
+     {
+      "name": "poolId",
+      "type": "bytes32",
+      "internalType": "bytes32"
+     },
+     {
+      "name": "quoteIsToken0",
+      "type": "bool",
+      "internalType": "bool"
+     },
+     {
+      "name": "quoteDecimals",
+      "type": "uint8",
+      "internalType": "uint8"
+     },
+     {
+      "name": "usdDecimals",
+      "type": "uint8",
+      "internalType": "uint8"
+     },
+     {
+      "name": "twapWindow",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "minLiquidity",
+      "type": "uint128",
+      "internalType": "uint128"
+     }
+    ]
+   }
+  ],
+  "outputs": [
+   {
+    "name": "price",
+    "type": "uint256",
+    "internalType": "uint256"
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
+  "name": "venueKind",
+  "inputs": [],
+  "outputs": [
+   {
+    "name": "",
+    "type": "bytes32",
+    "internalType": "bytes32"
+   }
+  ],
+  "stateMutability": "pure"
+ },
+ {
+  "type": "error",
+  "name": "BadPoolSpec",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "BadWindow",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "CardinalityTooLow",
+  "inputs": [
+   {
+    "name": "cardinality",
+    "type": "uint256",
+    "internalType": "uint256"
+   },
+   {
+    "name": "required",
+    "type": "uint256",
+    "internalType": "uint256"
+   }
+  ]
+ },
+ {
+  "type": "error",
+  "name": "Expired",
+  "inputs": [
+   {
+    "name": "expiry",
+    "type": "uint64",
+    "internalType": "uint64"
+   }
+  ]
+ },
+ {
+  "type": "error",
+  "name": "LiquidityTooLow",
+  "inputs": [
+   {
+    "name": "liquidity",
+    "type": "uint256",
+    "internalType": "uint256"
+   },
+   {
+    "name": "minLiquidity",
+    "type": "uint256",
+    "internalType": "uint256"
+   }
+  ]
+ },
+ {
+  "type": "error",
+  "name": "NoPrice",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "PoolNotConfirmed",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "V4PoolHasHook",
+  "inputs": [
+   {
+    "name": "hooks",
+    "type": "address",
+    "internalType": "address"
+   }
+  ]
+ }
+]

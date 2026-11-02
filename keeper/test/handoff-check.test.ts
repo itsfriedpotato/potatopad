@@ -394,7 +394,7 @@ test("Run B9 item 1 (AF-160): every refusal prints its name and reason, never a 
     writeFileSync(control, "[]");
     refused("SendControlFileError", /^invalid send control file: it must be an object with only "send" and "modules"$/);
     writeFileSync(control, JSON.stringify({send: false, modules: {p6p7: "no"}}));
-    refused("SendControlFileError", /^invalid send control file: every switch must be true or false, and modules may name only p6p7, p8, p9, ops, holders$/);
+    refused("SendControlFileError", /^invalid send control file: every switch must be true or false, and modules may name only p6p7, p8, p9, ops, holders, addon$/);
     refused("SendControlFileError", /every switch must be true or false/, env, ["--post-deploy"]);
     reset();
     // The ledger policy (read only by the crank's module checks).
