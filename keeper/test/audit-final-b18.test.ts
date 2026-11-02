@@ -345,7 +345,7 @@ function monitorRig(addon: Partial<AddonConfig> | null = {}, config: Record<stri
     const safe = (quote: Address): PricePool => ({ reader: SAFE_READER, currentPriceOnly: false, kind: KIND_SAFE, pool: SAFE_FEED, poolId: ('0x' + quote.slice(2).padStart(64, '0')) as Hex, quoteIsToken0: false, usdDecimals: 6, twapWindow: 0, minLiquidity: 1n });
     const alert = (key: string) => store.db.get<{ state: string; severity: string; payload: string }>('SELECT state,severity,payload FROM alerts WHERE key=?', key);
     const firing = (prefix = 'p9:') => store.db.all<{ key: string; severity: string }>("SELECT key,severity FROM alerts WHERE state='firing' AND key LIKE ? ORDER BY key", `${prefix}%`).map(r => `${r.key} ${r.severity}`);
-    const runtime = createP9MonitorRuntime(module, { ...MON_CONFIG, readers: { ...MON_CONFIG.readers }, ...config });
+    const runtime = createP9MonitorRuntime(module, { ...MON_CONFIG, readers: { ...MON_CONFIG.readers, [REC_READER]: { mode: 'recorded', recorder: RECORDER }, [SAFE_READER]: { mode: 'safe', feed: SAFE_FEED } }, ...config });
     return { store, module, planner, s, routes, feeds, obs, reads, prices, admit, recorded, safe, alert, firing, m: runtime.monitor, runner: runtime.runner,
         setConsult: (f: () => readonly unknown[]) => { consult = f; }, setPriceUsd: (v: readonly [bigint, bigint, boolean]) => { priceUsd = v; } };
 }
@@ -469,4 +469,203 @@ test('B18 item 2: p9:addon-keeper-mismatch: critical while the wallet is not the
     assert.deepEqual(status.addon.feeds.map(x => [x.asset, x.known]).sort(), [[ARGUS, false], [WETH, true]].sort());
     assert.deepEqual(status.addon.reads.map(x => x.asset).sort(), [ARGUS, WETH].sort());
     f.store.close();
+});
+
+// ---------------------------------------------------------------- item 3: the route monitor learns the two kinds
+
+import { parseAddonMonitor } from '../src/modules/p9/monitor-addon.ts';
+import { v4PoolId } from '../src/modules/p9/monitor-twap-guard.ts';
+
+const consultRefusal = (errorName: string, args: readonly unknown[]) => () => { throw new ExecutionRevert('multicall3', 3, 'execution reverted', encodeErrorResult({ abi: addonAbis.ArgusV6V4PriceRecorder as Abi, errorName, args })); };
+
+test('B18 item 3: the monitor file: the two reader modes and the addon block, each refusal named', () => {
+    const rig = (readers: unknown, addon?: unknown) => monitorRig(null, { readers, ...(addon === undefined ? {} : { addon }) });
+    assert.throws(() => rig({ [REC_READER]: { mode: 'recorded' } }), /unsupported liquidity reader binding/);
+    assert.throws(() => rig({ [REC_READER]: { mode: 'recorded', recorder: zeroAddress } }), /monitor address required/);
+    assert.throws(() => rig({ [SAFE_READER]: { mode: 'safe', recorder: RECORDER } }), /unsupported liquidity reader binding/);
+    assert.throws(() => rig({ [V3_READER]: { mode: 'v3', feed: SAFE_FEED } }), /unsupported liquidity reader binding/);
+    assert.equal(parseAddonMonitor(undefined), undefined);
+    const Q = a(0xc001), key = { currency0: zeroAddress, currency1: Q, fee: 0, tickSpacing: 200, hooks: a(0x2044) };
+    const good = parseAddonMonitor({ m1Pools: { [Q]: { kind: 'v4', manager: MANAGER, key } }, m1DivergenceWarnBps: 500 })!;
+    assert.equal(good.m1DivergenceWarnBps, 500);
+    assert.equal((good.m1Pools[Q] as { poolId: Hex }).poolId, v4PoolId(key), 'the pool id is the key\'s');
+    assert.throws(() => parseAddonMonitor({ m1Pools: { [Q]: { kind: 'v4', manager: MANAGER, key } } }), /m1DivergenceWarnBps is required/);
+    assert.throws(() => parseAddonMonitor({ m1Pools: { [Q]: { kind: 'v3', pool: a(5) } }, m1DivergenceWarnBps: 5 }), /own pool is a v4 pool/);
+    assert.throws(() => parseAddonMonitor({ m1DivergenceWarnBps: 0 }), /basis points/);
+    assert.throws(() => parseAddonMonitor({ surprise: 1 }), /unknown p9-monitor addon key: surprise/);
+    assert.deepEqual(parseAddonMonitor({ enabled: false, m1Pools: { [Q]: { kind: 'v4', manager: MANAGER, key } }, m1DivergenceWarnBps: 5 }), { m1Pools: {}, m1DivergenceWarnBps: null }, 'off: validated, unused');
+});
+
+test('B18 item 3: a recorded route: the floor alerts use the recorder\'s liquidity (the lower of the harmonic mean and the latest, and what a refusal carries); p9:quote-unpriced still fires; its dollars are the live pool\'s', async () => {
+    const f = monitorRig();
+    f.admit(WETH); f.routes[WETH] = [f.recorded(WETH, { minLiquidity: 1000n })];
+    const id = `${REC_READER}:${RECORDER}:${ID}`, floor = `p9:price-liquidity:${WETH}:${id}`, warn = `p9:price-liquidity-warn:${WETH}:${id}`, unpriced = `p9:quote-unpriced:${WETH}`;
+    const measured = () => JSON.parse(f.store.db.get<{ value: string }>("SELECT value FROM p9_monitor_state WHERE key=?", `prices:${WETH}`)!.value).measured[id];
+    f.setConsult(() => [-199106, 1400n, 9000n, 1000n * E18, 2000n * E18, false]);
+    await f.m.prices(WETH, 100n, 1);
+    assert.equal(measured(), '1400', 'the harmonic mean, under the latest');
+    assert.deepEqual([f.alert(floor)?.state, f.alert(warn)?.state], [undefined, 'firing'], 'above the floor, under warnRatio × it');
+    f.setConsult(() => [-199106, 9000n, 900n, 1000n * E18, 2000n * E18, false]);
+    await f.m.prices(WETH, 700n, 2);
+    assert.equal(f.alert(floor)?.state, 'firing', 'the latest under the route\'s floor refuses as well: the reader checks both');
+    // A refusal carries the figure.
+    f.setConsult(consultRefusal('WindowLiquidityBelowFloor', [77n, 1000n]));
+    f.setPriceUsd([0n, 0n, false]);
+    await f.m.prices(WETH, 1300n, 3);
+    assert.equal(measured(), '77');
+    assert.deepEqual([f.alert(floor)?.severity, f.alert(unpriced)?.state, f.alert(unpriced)?.severity], ['critical', 'firing', 'critical'], 'unpriced as before; the primary\'s spot is the live pool\'s');
+    assert.notEqual(JSON.parse(f.alert(unpriced)!.payload).spotUsd, null);
+    f.setConsult(consultRefusal('LiquidityBelowFloor', [12n, 1000n]));
+    await f.m.prices(WETH, 1900n, 4);
+    assert.equal(measured(), '12');
+    // Stale carries no liquidity: the latest sample stands.
+    f.obs[WETH] = { ts: 0, n: 40, liq: 5555n };
+    f.setConsult(consultRefusal('Stale', [200, 150]));
+    await f.m.prices(WETH, 2500n, 5);
+    assert.equal(measured(), '5555');
+    // An RPC failure is not a measurement.
+    const { AllEndpointsFailed } = await import('../src/core/rpc/errors.ts');
+    f.setConsult(() => { throw new AllEndpointsFailed('eth_call', [], 'down'); });
+    await assert.rejects(f.m.prices(WETH, 3100n, 6));
+    f.store.close();
+});
+
+test('B18 item 3: a recorded route on a native-counter pool is valued at 18 decimals, not the registry\'s 6', async () => {
+    const f = monitorRig();
+    f.admit(WETH); f.routes[WETH] = [f.recorded(WETH)];
+    f.setConsult(() => [0, 5000n, 5000n, 1n, 2n, true]);
+    f.setPriceUsd([0n, 0n, false]);
+    // Quote is token1 at 18 decimals. A native pool at price 1 (raw) is $1; read with USDC's 6 decimals it would be 10^12 too high.
+    f.s.sqrt = sqrtAtTick(0);
+    f.feeds[WETH] = feedOf({ nativeCounter: true });
+    await f.m.prices(WETH, 100n, 1);
+    assert.equal(JSON.parse(f.alert(`p9:quote-unpriced:${WETH}`)!.payload).spotUsd, E18.toString());
+    f.feeds[WETH] = feedOf({ nativeCounter: false });
+    await f.m.prices(WETH, 700n, 2);
+    assert.equal(JSON.parse(f.alert(`p9:quote-unpriced:${WETH}`)!.payload).spotUsd, (E18 * 10n ** 12n).toString());
+    f.store.close();
+});
+
+test('B18 item 3: an M1 route: no pool, so no measure, no floor, no dollars, no candidate, no deeper-pool or route-thin, no guard; unpriced still fires, as a clean route check', async () => {
+    const f = monitorRig(null), Q = a(0xc001);
+    f.admit(Q); f.routes[Q] = [f.safe(Q)];
+    const seen: string[] = [], ext = f.planner.external.bind(f.planner);
+    f.planner.external = (async (...args: Parameters<P9Planner['external']>) => { seen.push(args[2]); return ext(...args); }) as P9Planner['external'];
+    f.setPriceUsd([12n * E18, 1n, true]);
+    await f.m.prices(Q, 100n, 1);
+    assert.deepEqual(seen, [], 'not one pool read');
+    assert.deepEqual(f.firing(), []);
+    await f.m.twapGuard(Q, 100n, 1);
+    assert.deepEqual(f.firing(), [], 'not p9:twap-guard-missing');
+    assert.match(JSON.parse(f.store.db.get<{ value: string }>('SELECT value FROM keeper_runtime WHERE key=?', `p9:twap-guard:${Q}`)!.value).autoReason, /addon-m1-divergence/);
+    f.setPriceUsd([0n, 0n, false]);
+    await f.m.prices(Q, 700n, 2);
+    assert.deepEqual(f.firing(), [`p9:quote-unpriced:${Q} critical`], 'and the route check completes, no monitor error');
+    assert.match(JSON.parse(f.alert(`p9:quote-unpriced:${Q}`)!.payload).spotError, /no pool/);
+    f.store.close();
+});
+
+test('B18 item 3: a mixed route: an M1 pool beside a market pool: only the market pool has a floor, dollars and a primary rule; the M1 pool does not page as drained', async () => {
+    const f = monitorRig(null), Q = WETH;
+    f.admit(Q); f.routes[Q] = [f.safe(Q), f.recorded(Q, { minLiquidity: 9000n })];
+    f.setConsult(() => [0, 5000n, 5000n, 1n, 2n, false]);
+    await f.m.prices(Q, 100n, 1);
+    const key = `p9:price-liquidity:${Q}:${REC_READER}:${RECORDER}:${ID}`;
+    assert.deepEqual([f.alert(key)?.state, f.alert(key)?.severity], ['firing', 'warn'], 'not the primary, and the M1 pool still prices');
+    assert.equal(JSON.parse(f.alert(key)!.payload).otherPoolsAboveFloor, 1);
+    f.store.close();
+});
+
+test('B18 item 3: a recorded route is not its own candidate; deeper-pool and route-thin apply against a real second venue; with no venue, p9:twap-guard-missing does not stand, and a venue that qualifies is compared', async () => {
+    const f = monitorRig(), CAND = ('0x' + 'ab'.repeat(32)) as Hex;
+    f.admit(WETH); f.routes[WETH] = [f.recorded(WETH)];
+    f.setConsult(() => [-199106, 5000n, 5000n, 1000n * E18, 2000n * E18, false]);
+    // No candidate at all: the guard is bounded by the band, and says so.
+    await f.m.prices(WETH, 100n, 1);
+    await f.m.twapGuard(WETH, 100n, 1);
+    assert.equal(f.alert(`p9:twap-guard-missing:${WETH}`), undefined);
+    const st = JSON.parse(f.store.db.get<{ value: string }>('SELECT value FROM keeper_runtime WHERE key=?', `p9:twap-guard:${WETH}`)!.value);
+    assert.deepEqual([st.needsGuard, st.bandBounded, st.missing], [true, true, null]);
+    assert.match(st.autoReason, /Safe band bounds/);
+    // A plain TWAP quote in the same position still warns: nothing else changed.
+    const plain = a(0x44);
+    f.admit(plain);
+    f.routes[plain] = [{ reader: V3_READER, currentPriceOnly: false, kind: ('0x' + '56'.repeat(32)) as Hex, pool: a(0x900), poolId: H, quoteIsToken0: false, usdDecimals: 6, twapWindow: 600, minLiquidity: 1n }];
+    await f.m.twapGuard(plain, 100n, 1);
+    assert.equal(f.alert(`p9:twap-guard-missing:${plain}`)?.state, 'firing');
+    // A candidate the liquidity monitor reports: the recorded pool's own id is filtered by the adapter (`known`), a real one compared in dollars.
+    const candidate = { id: CAND, kind: 'v4' as const, venue: MANAGER, reader: a(0x932), quoteIsToken0: false, usdToken: USDC, tier: 500, usd: 10_000_000n * E18, measure: 'depth' as const, price: 1500n * E18, priceSource: 'spot' as const, deviationBps: 10n, poolId: CAND, tickSpacing: 10 };
+    const liquidity = f.m.policy.liquidity as unknown as { routeCandidates(): Promise<unknown> };
+    const known: unknown[] = [];
+    const real = liquidity.routeCandidates.bind(liquidity) as (q: Address, r: readonly PricePool[], c: unknown, b: bigint) => Promise<{ approved: unknown[] }>;
+    liquidity.routeCandidates = (async (q: Address, r: readonly PricePool[], c: unknown, b: bigint) => { known.push(r.map(x => x.poolId)); const out = await real(q, r, c, b); return { ...out, approved: [candidate] }; }) as never;
+    await f.m.prices(WETH, 700n, 2);
+    assert.equal(f.alert(`p9:deeper-pool:${WETH}:${CAND}`)?.state, 'firing', 'deeper than the recorded pool in dollars');
+    assert.equal(f.alert(`p9:route-thin:${WETH}`)?.state, 'firing');
+    assert.deepEqual(known[0], [ID], 'the route\'s own pool id is what the adapter excludes');
+    f.store.close();
+});
+
+test('B18 item 3: p9:addon-m1-divergence: the Safe\'s price against the asset\'s own v4 spot (a hooked, native-counter pool is allowed), warn beyond the configured band; no pool configured, no check; an unreadable spot is shown, not alerted', async () => {
+    const Q = a(0xc001), key = { currency0: zeroAddress, currency1: Q, fee: 0, tickSpacing: 200, hooks: a(0x2044) }, id = v4PoolId(key);
+    const f = monitorRig(null, { addon: { m1Pools: { [Q]: { kind: 'v4', manager: MANAGER, key } }, m1DivergenceWarnBps: 500 } });
+    f.admit(Q); f.routes[Q] = [f.safe(Q)];
+    f.reads[SAFE_READER] = () => E18;
+    f.prices[Q] = [E18, BigInt(f.s.now + 200_000)];
+    const ext = f.planner.external.bind(f.planner);
+    let sqrtWord = toHex(sqrtAtTick(0), { size: 32 }) as Hex;
+    f.planner.external = (async (...args: Parameters<P9Planner['external']>) => {
+        if (args[2] === 'extsload') { assert.equal(String(args[0]).toLowerCase(), MANAGER); assert.equal(args[3][0], (await import('../src/modules/p9/monitor.ts')).slot0Slot(id)); return sqrtWord; }
+        if (args[2] === 'decimals') return 18;
+        return ext(...args);
+    }) as P9Planner['external'];
+    const alert = `p9:addon-m1-divergence:${Q}`;
+    await f.m.addon(100n, 1);
+    assert.equal(f.alert(alert), undefined, 'the same price');
+    const read = () => JSON.parse(f.store.db.get<{ value: string }>('SELECT value FROM keeper_runtime WHERE key=?', `p9:addon-read:${Q}`)!.value);
+    assert.equal(read().divergence.deviationBps, '0');
+    f.prices[Q] = [(E18 * 104n) / 100n, BigInt(f.s.now + 200_000)];
+    await f.m.addon(100n, 2);
+    assert.equal(f.alert(alert), undefined, '4 % is inside 500 bps');
+    f.prices[Q] = [(E18 * 106n) / 100n, BigInt(f.s.now + 200_000)];
+    await f.m.addon(100n, 3);
+    assert.deepEqual([f.alert(alert)?.state, f.alert(alert)?.severity], ['firing', 'warn']);
+    // An expired price: expiry's alert, and no comparison of a price nothing reads.
+    f.prices[Q] = [(E18 * 106n) / 100n, BigInt(f.s.now - 1)];
+    f.reads[SAFE_READER] = () => { throw revert('ArgusV6SafePriceReader', 'Expired', [BigInt(f.s.now - 1)]); };
+    await f.m.addon(100n, 4);
+    assert.deepEqual(f.firing('p9:addon'), [`p9:addon-m1-expiring:${Q} critical`]);
+    // An uninitialised pool is shown, not alerted.
+    f.prices[Q] = [E18, BigInt(f.s.now + 200_000)];
+    f.reads[SAFE_READER] = () => E18;
+    sqrtWord = ZERO32;
+    await f.m.addon(100n, 5);
+    assert.match(read().divergence.spotError, /not initialized/);
+    assert.deepEqual(f.firing('p9:addon'), []);
+    f.store.close();
+    // No pool in the file: no check, no read.
+    const g = monitorRig(null);
+    g.admit(Q); g.routes[Q] = [g.safe(Q)];
+    g.reads[SAFE_READER] = () => E18;
+    g.prices[Q] = [E18, BigInt(g.s.now + 200_000)];
+    await g.m.addon(100n, 1);
+    assert.equal(g.alert(alert), undefined);
+    assert.equal(JSON.parse(g.store.db.get<{ value: string }>('SELECT value FROM keeper_runtime WHERE key=?', `p9:addon-read:${Q}`)!.value).divergence, null);
+    g.store.close();
+});
+
+test('B18 item 3: a route of the add-on\'s kinds whose reader the file does not bind is a configuration error, as any kind; with neither an add-on block nor a bound reader the pass spends no read', async () => {
+    const f = monitorRig(null, { readers: { [V3_READER]: { mode: 'v3' } } }), Q = a(0xc001);
+    f.admit(Q);
+    let reads = 0;
+    const call = f.module.planner.reader.call.bind(f.module.planner.reader);
+    f.module.planner.reader.call = (async (...args: Parameters<P9Reader['call']>) => { reads++; return call(...args); }) as P9Reader['call'];
+    await f.m.addon(100n, 1);
+    assert.equal(reads, 0, 'a host with no add-on');
+    f.routes[Q] = [f.safe(Q)];
+    await assert.rejects(f.m.prices(Q, 100n, 1), /binding missing/);
+    const g = monitorRig(null, { readers: { [SAFE_READER]: { mode: 'recorded', recorder: RECORDER } } });
+    g.admit(Q); g.routes[Q] = [g.safe(Q)];
+    await assert.rejects(g.m.prices(Q, 100n, 1), /bound to mode recorded/);
+    f.store.close(); g.store.close();
 });

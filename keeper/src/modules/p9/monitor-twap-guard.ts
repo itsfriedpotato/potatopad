@@ -75,23 +75,28 @@ export function parseTwapGuard(input: unknown): TwapGuard {
     for (const [quote, value] of Object.entries(rawVenues)) {
         const q = address(quote, 'venue quote');
         if (venues[q]) throw Error('duplicate twapGuard venue');
-        const v = object(value, 'venue', ['kind', 'pool', 'manager', 'key']);
-        if (v.kind === 'v3' && v.manager === undefined && v.key === undefined) venues[q] = { kind: 'v3', pool: address(v.pool, 'venue pool') };
-        else if (v.kind === 'v4' && v.pool === undefined) {
-            const k = object(v.key, 'venue key', ['currency0', 'currency1', 'fee', 'tickSpacing', 'hooks']);
-            const key = { currency0: address(k.currency0, 'key.currency0', true), currency1: address(k.currency1, 'key.currency1'),
-                fee: Number(k.fee), tickSpacing: Number(k.tickSpacing), hooks: address(k.hooks, 'key.hooks', true) };
-            if (!Number.isSafeInteger(key.fee) || key.fee < 0 || key.fee >= 2 ** 24 || !Number.isSafeInteger(key.tickSpacing) || key.tickSpacing < 1 || key.tickSpacing >= 2 ** 15)
-                throw Error('twapGuard venue key fee/tickSpacing out of range');
-            if (BigInt(key.currency0) >= BigInt(key.currency1)) throw Error('twapGuard venue key currencies must be sorted (currency0 < currency1)');
-            if (q !== key.currency0 && q !== key.currency1) throw Error('twapGuard v4 venue key does not contain its quote');
-            venues[q] = { kind: 'v4', manager: address(v.manager, 'venue manager'), key, poolId: v4PoolId(key) };
-        } else throw Error('twapGuard venue kind must be v3 (pool) or v4 (manager, key)');
+        venues[q] = parseVenue(q, value);
     }
     // AF-29: no hard-coded band. A config that pins a quote's venue and has no band is refused (the crank does not start).
     // Run B14: with no pin the band may be absent; the automatic guard then reports itself missing ("no band").
     if (Object.keys(venues).length > 0 && g.band === undefined) throw Error('twapGuard.band is required when twapGuard.venues watches a quote: set it from the deploy measurements (no default)');
     return { ...(g.band === undefined ? {} : { band: parseBand(g.band) }), venues, autoMinUsd: minUsd };
+}
+/** One second venue, strictly: a pinned guard venue, and (run B18 item 3) an M1 asset's own v4 pool. */
+export function parseVenue(q: Address, value: unknown): TwapVenue {
+    const v = object(value, 'venue', ['kind', 'pool', 'manager', 'key']);
+    if (v.kind === 'v3' && v.manager === undefined && v.key === undefined) return { kind: 'v3', pool: address(v.pool, 'venue pool') };
+    if (v.kind === 'v4' && v.pool === undefined) {
+        const k = object(v.key, 'venue key', ['currency0', 'currency1', 'fee', 'tickSpacing', 'hooks']);
+        const key = { currency0: address(k.currency0, 'key.currency0', true), currency1: address(k.currency1, 'key.currency1'),
+            fee: Number(k.fee), tickSpacing: Number(k.tickSpacing), hooks: address(k.hooks, 'key.hooks', true) };
+        if (!Number.isSafeInteger(key.fee) || key.fee < 0 || key.fee >= 2 ** 24 || !Number.isSafeInteger(key.tickSpacing) || key.tickSpacing < 1 || key.tickSpacing >= 2 ** 15)
+            throw Error('twapGuard venue key fee/tickSpacing out of range');
+        if (BigInt(key.currency0) >= BigInt(key.currency1)) throw Error('twapGuard venue key currencies must be sorted (currency0 < currency1)');
+        if (q !== key.currency0 && q !== key.currency1) throw Error('twapGuard v4 venue key does not contain its quote');
+        return { kind: 'v4', manager: address(v.manager, 'venue manager'), key, poolId: v4PoolId(key) };
+    }
+    throw Error('twapGuard venue kind must be v3 (pool) or v4 (manager, key)');
 }
 function parseBand(input: unknown): TwapGuardBand {
     const b = object(input, 'band', ['warnBps', 'criticalBps']);
@@ -119,7 +124,7 @@ export function usdFromSqrtPrice(sqrtPriceX96: bigint, quoteIsToken0: boolean, q
 }
 
 /** The second venue's spot price of `quote` in USD (1e18 per whole token). The other side must be a registry USD quote. */
-export async function spotUsd(planner: P9Planner, quote: Address, venue: TwapVenue, block: bigint): Promise<{ price: bigint; usd: Address }> {
+export async function spotUsd(planner: P9Planner, quote: Address, venue: TwapVenue, block: bigint, nativeIsUsd = false): Promise<{ price: bigint; usd: Address }> {
     let token0: Address, token1: Address, sqrt: bigint;
     if (venue.kind === 'v3') {
         [token0, token1] = await Promise.all([
@@ -141,7 +146,8 @@ export async function spotUsd(planner: P9Planner, quote: Address, venue: TwapVen
     if (t0 !== q && t1 !== q) throw Error('twapGuard: the venue does not trade its quote');
     const usd = t0 === q ? t1 : t0;
     const r = planner.reader, reg = planner.addresses.quoteRegistry;
-    if (!await r.call<boolean>('QuoteRegistry', reg, 'isUsd', [usd], block)) throw Error('twapGuard: the venue\'s other side is not a registry USD quote');
+    // Run B18 item 3: an M1 asset's own pool may pair it with native, which on Arc is USDC at 18 decimals (the recorder's rule).
+    if (!(nativeIsUsd && usd === zeroAddress) && !await r.call<boolean>('QuoteRegistry', reg, 'isUsd', [usd], block)) throw Error('twapGuard: the venue\'s other side is not a registry USD quote');
     const [qd, ud] = await Promise.all([decimalsOf(planner, q, block), decimalsOf(planner, usd, block)]);
     return { price: usdFromSqrtPrice(sqrt, t0 === q, qd, ud), usd };
 }

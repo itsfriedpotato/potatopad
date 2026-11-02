@@ -4,6 +4,7 @@ import type { P9Module } from './module.ts';
 import { P9Monitor, PRICE_WARN_RATIO, routeCheckBlocks, routeThinUsd, warnRatioPpm } from './monitor.ts';
 import { P9MonitorRunner } from './monitor-runner.ts';
 import { parseTwapGuard } from './monitor-twap-guard.ts';
+import { parseAddonMonitor } from './monitor-addon.ts';
 import { StandardLiquidityMonitor } from './monitor-liquidity.ts';
 import type { CandidateSource, LiquidityBinding } from './monitor-liquidity.ts';
 import { ROUTE_CHECK_BLOCKS, ROUTE_THIN_USD, V4_POOL_MANAGER_FIRST_BLOCK } from './monitor-route.ts';
@@ -44,7 +45,7 @@ export function createP9MonitorRuntime(module: P9Module, input: unknown, log: Lo
         return out;
     };
     const p = object(input, ['identityClaims', 'deploymentBlock', 'identityLargeRaw', 'routerPendingRaw',
-        'maxTxAgeMs', 'maxPassAgeMs', 'identityPollMs', 'identityHeadLookbackBlocks', 'readers', 'priceFactories', 'twapGuard', 'warnRatio', 'routeThinUsd', 'routeCheckBlocks']);
+        'maxTxAgeMs', 'maxPassAgeMs', 'identityPollMs', 'identityHeadLookbackBlocks', 'readers', 'priceFactories', 'twapGuard', 'warnRatio', 'routeThinUsd', 'routeCheckBlocks', 'addon']);
     // Run B11 item 1: `warnRatio` (default PRICE_WARN_RATIO) is a JSON number above 1; anything else is refused whole.
     const warnRatio = p.warnRatio === undefined ? PRICE_WARN_RATIO : p.warnRatio;
     if (typeof warnRatio !== 'number') throw Error('warnRatio must be a number above 1');
@@ -60,12 +61,18 @@ export function createP9MonitorRuntime(module: P9Module, input: unknown, log: Lo
     // AF-29: a monitor file that pins a quote's second venue must set the band (no default). Run B14 item 1: without a
     // pin the key may be absent; the guard then chooses its own venue per one-pool quote (`autoMinUsd`, default 30000).
     const twapGuard = parseTwapGuard(p.twapGuard);
+    // Run B18 item 3: the M1 divergence check's pools and band.
+    const addon = parseAddonMonitor(p.addon);
     const readers: Record<string, LiquidityBinding> = {};
     for (const [key, value] of Object.entries(object(p.readers))) {
-        const a = address(key), binding = object(value, ['mode', 'manager']);
+        const a = address(key), binding = object(value, ['mode', 'manager', 'recorder', 'feed']);
         if (readers[a]) throw Error('duplicate reader binding');
-        if (binding.mode === 'v3' && binding.manager === undefined) readers[a] = { mode: 'v3' };
-        else if (binding.mode === 'v4') readers[a] = { mode: 'v4', manager: address(binding.manager) };
+        const extra = Object.keys(binding).filter(k => k !== 'mode');
+        if (binding.mode === 'v3' && extra.length === 0) readers[a] = { mode: 'v3' };
+        else if (binding.mode === 'v4' && extra.join() === 'manager') readers[a] = { mode: 'v4', manager: address(binding.manager) };
+        // Run B18 item 3: the add-on's readers: the recorded reader names its recorder, the Safe price reader its feed.
+        else if (binding.mode === 'recorded' && extra.join() === 'recorder') readers[a] = { mode: 'recorded', recorder: address(binding.recorder) };
+        else if (binding.mode === 'safe' && extra.join() === 'feed') readers[a] = { mode: 'safe', feed: address(binding.feed) };
         else throw Error('unsupported liquidity reader binding');
     }
     if (!Array.isArray(p.priceFactories)) throw Error('explicit priceFactories required');
@@ -137,6 +144,7 @@ export function createP9MonitorRuntime(module: P9Module, input: unknown, log: Lo
         identityLargeRaw: rawMap(p.identityLargeRaw), routerPendingRaw: rawMap(p.routerPendingRaw),
         maxTxAgeMs: number(p.maxTxAgeMs), maxPassAgeMs: number(p.maxPassAgeMs),
         identityPollMs: number(p.identityPollMs), identityHeadLookbackBlocks: integer(p.identityHeadLookbackBlocks), liquidity, twapGuard, warnRatio, v4Managers, v4FromBlock, routeThinUsd: thinUsd, routeCheckBlocks: checkBlocks,
+        addon, addonRoutes: Object.values(readers).some(b => b.mode === 'recorded' || b.mode === 'safe'),
     }, log);
     return { monitor, runner: new P9MonitorRunner(monitor), identityPollMs: monitor.policy.identityPollMs };
 }

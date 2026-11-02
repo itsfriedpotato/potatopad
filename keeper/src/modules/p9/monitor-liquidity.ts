@@ -5,6 +5,8 @@ import type { P9Planner } from './planner.ts';
 import type { LiquidityMonitor, PricePool } from './monitor.ts';
 import { deviationBps, usdFromSqrtPrice, v4PoolId } from './monitor-twap-guard.ts';
 import { depthUsd, tvlUsd, twapSqrt } from './monitor-route.ts';
+import { addonRevertOf, readFeed, readObservation } from './addon.ts';
+import { routeMode } from './monitor-addon.ts';
 import type { RouteCandidate, RouteCandidateSet, RouteCandidateSource, RouteContext } from './monitor-route.ts';
 
 /**
@@ -13,7 +15,11 @@ import type { RouteCandidate, RouteCandidateSet, RouteCandidateSource, RouteCont
  */
 export class EmptyPoolError extends Error {}
 
-export type LiquidityBinding = { mode: 'v3' } | { mode: 'v4'; manager: Address };
+/**
+ * Run B18 item 3: the add-on's two readers. `recorded`: the recorder is the route's venue and `pool.pool`; a route pool's
+ * liquidity is the recorder's (below). `safe`: the Safe price feed; there is no pool, so nothing here reads one.
+ */
+export type LiquidityBinding = { mode: 'v3' } | { mode: 'v4'; manager: Address } | { mode: 'recorded'; recorder: Address } | { mode: 'safe'; feed: Address };
 /** Run B11 item 2: the candidate source enumerates QUOTE/USD pools on every configured venue, whatever the registered pools' kinds. */
 export type CandidateSource = (quote: Address, usd: readonly Address[], block: bigint) => Promise<readonly RouteCandidateSource[]>;
 /** The pool's Slot0 word and its liquidity word in PoolManager storage (`_pools[id]` at mapping slot 6; StateLibrary: liquidity at +3). */
@@ -44,10 +50,50 @@ export class StandardLiquidityMonitor implements LiquidityMonitor {
         const binding = this.readers[pool.reader.toLowerCase()];
         if (!binding) throw Error(`liquidity reader binding missing: ${pool.reader}`);
         if (binding.mode === 'v4' && (!isAddress(binding.manager) || binding.manager === zeroAddress || !pool.currentPriceOnly)) throw Error('invalid current-price v4 binding');
+        if (binding.mode === 'recorded' && (pool.currentPriceOnly || pool.pool.toLowerCase() !== binding.recorder)) throw Error(`reader ${pool.reader} is bound to recorder ${binding.recorder}, not the route's ${pool.pool}`);
+        if (binding.mode === 'safe' && pool.pool.toLowerCase() !== binding.feed) throw Error(`reader ${pool.reader} is bound to price feed ${binding.feed}, not the route's ${pool.pool}`);
+        if (binding.mode === 'safe') throw Error('an M1 (SAFE_SET_PRICE) route has no pool to measure');
         return binding;
+    }
+    /** Run B18 item 3: refuses a route pool of the add-on's kinds whose reader is not bound to its venue, the same configuration error as any other kind. */
+    assertBound(pool: PricePool): void {
+        const binding = this.readers[pool.reader.toLowerCase()], mode = routeMode(pool);
+        if (mode === 'pool') return;
+        if (!binding) throw Error(`liquidity reader binding missing: ${pool.reader}`);
+        if (binding.mode !== mode) throw Error(`reader ${pool.reader} of a ${mode} route is bound to mode ${binding.mode}`);
+        if (binding.mode === 'recorded' && pool.pool.toLowerCase() !== binding.recorder) throw Error(`reader ${pool.reader} is bound to recorder ${binding.recorder}, not the route's ${pool.pool}`);
+        if (binding.mode === 'safe' && pool.pool.toLowerCase() !== binding.feed) throw Error(`reader ${pool.reader} is bound to price feed ${binding.feed}, not the route's ${pool.pool}`);
+    }
+    /**
+     * Run B18 item 3: a recorded route's liquidity is what its reader compares with `minLiquidity`: the lower of the
+     * window's harmonic mean and the latest sample (`consult`; `read` refuses when either is under). When `consult` refuses
+     * it still says: `WindowLiquidityBelowFloor` carries the mean, `LiquidityBelowFloor` the latest; for a refusal with no
+     * liquidity in it (Stale, TooFewSamples, ...) the latest sample stands (`p9:addon-unreadable` says why the read fails).
+     */
+    private async recordedLiquidity(recorder: Address, pool: PricePool, block: bigint): Promise<bigint> {
+        const asset = await this.call<Address>(recorder, 'function assetOfPool(bytes32) view returns (address)', 'assetOfPool', [pool.poolId], block);
+        if (asset.toLowerCase() === zeroAddress) return 0n;
+        try {
+            const [, harmonic, latest] = await this.call<readonly [number, bigint, bigint, bigint, bigint, boolean]>(recorder, 'function consult(address,uint32) view returns (int24,uint128,uint128,uint128,uint128,bool)', 'consult', [asset, pool.twapWindow], block);
+            return harmonic < latest ? harmonic : latest;
+        } catch (error) {
+            if (isTransportFailure(error)) throw error;
+            const named = addonRevertOf(error);
+            if (!named) throw error;
+            if (named.name === 'WindowLiquidityBelowFloor' || named.name === 'LiquidityBelowFloor') return BigInt(named.args[0] as bigint);
+            const feed = await readFeed(this.planner, recorder, asset, block);
+            return (await readObservation(this.planner, recorder, asset, Number(feed.index), block)).liq;
+        }
+    }
+    /** The v4 pool behind a recorded route: its manager, and the counter's decimals (a native counter is 18, not the registry's 6 for USDC). */
+    private async recordedPool(recorder: Address, pool: PricePool, block: bigint) {
+        const asset = await this.call<Address>(recorder, 'function assetOfPool(bytes32) view returns (address)', 'assetOfPool', [pool.poolId], block);
+        const [manager, feed] = await Promise.all([this.call<Address>(recorder, 'function poolManager() view returns (address)', 'poolManager', [], block), readFeed(this.planner, recorder, asset, block)]);
+        return { manager, usdDecimals: feed.nativeCounter ? 18 : pool.usdDecimals };
     }
     async measure(pool: PricePool, block: bigint): Promise<bigint> {
         const binding = this.binding(pool);
+        if (binding.mode === 'recorded') return this.recordedLiquidity(binding.recorder, pool, block);
         if (binding.mode === 'v4') {
             const raw = await this.call<Hex>(binding.manager, EXTSLOAD, 'extsload', [v4Slots(pool.poolId).liquidity], block);
             return BigInt(raw) & ((1n << 128n) - 1n);
@@ -72,12 +118,23 @@ export class StandardLiquidityMonitor implements LiquidityMonitor {
     /** A registered pool's spot price of the quote (1e18 dollars per whole quote): the primary price when the registry cannot price. */
     async spot(pool: PricePool, quoteDecimals: number, block: bigint): Promise<bigint> {
         const binding = this.binding(pool);
+        // Run B18 item 3: a recorded route's reader never reads the live pool; off chain, this is its context when it cannot price.
+        if (binding.mode === 'recorded') {
+            const { manager, usdDecimals } = await this.recordedPool(binding.recorder, pool, block);
+            return usdFromSqrtPrice(await this.sqrtPrice('v4', manager, pool.poolId, block), pool.quoteIsToken0, quoteDecimals, usdDecimals);
+        }
         const sqrt = binding.mode === 'v4' ? await this.sqrtPrice('v4', binding.manager, pool.poolId, block) : await this.sqrtPrice('v3', pool.pool, pool.poolId, block);
         return usdFromSqrtPrice(sqrt, pool.quoteIsToken0, quoteDecimals, pool.usdDecimals);
     }
     /** Run B11 item 3: a registered pool in dollars: TVL (v3/CL, both balances) or in-range notional (v4), at the route's primary price. */
     async dollars(pool: PricePool, quote: Address, ctx: RouteContext, block: bigint): Promise<bigint> {
         const binding = this.binding(pool);
+        // Run B18 item 3: in the same measure as a v4 candidate: the pool's live in-range notional over ±2 %.
+        if (binding.mode === 'recorded') {
+            const { manager, usdDecimals } = await this.recordedPool(binding.recorder, pool, block);
+            const [sqrt, raw] = await Promise.all([this.sqrtPrice('v4', manager, pool.poolId, block), this.call<Hex>(manager, EXTSLOAD, 'extsload', [v4Slots(pool.poolId).liquidity], block)]);
+            return depthUsd(sqrt, BigInt(raw) & ((1n << 128n) - 1n), pool.quoteIsToken0, ctx.quoteDecimals, usdDecimals, ctx.quoteUsd);
+        }
         if (binding.mode === 'v4') {
             const [sqrt, liquidity] = await Promise.all([this.sqrtPrice('v4', binding.manager, pool.poolId, block), this.measure(pool, block)]);
             return depthUsd(sqrt, liquidity, pool.quoteIsToken0, ctx.quoteDecimals, pool.usdDecimals, ctx.quoteUsd);

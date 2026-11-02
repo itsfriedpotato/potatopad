@@ -12,7 +12,8 @@ import { event } from './abi.ts';
 import { bucketQuote, sqrtAtTick } from './monitor-math.ts';
 import { TWAP_AUTO_MIN_USD, autoVenueOf, chooseGuardVenue, deviationBps, spotUsd } from './monitor-twap-guard.ts';
 import type { AutoGuardChoice, AutoGuardState, TwapGuard, TwapVenue } from './monitor-twap-guard.ts';
-import { addonPass } from './monitor-addon.ts';
+import { addonPass, routeMode } from './monitor-addon.ts';
+import type { AddonMonitorPolicy } from './monitor-addon.ts';
 import { admitReorgRecovery, recoverWithLimit, reorgRecoveryRefused, settleReorgAlert } from './reorg.ts';
 import { INITIALIZE, QUOTES_STREAM, ROUTE_AGREEMENT_FLOOR_BPS, ROUTE_CHECK_BLOCKS, ROUTE_POOLS_TARGET, ROUTE_THIN_USD, SCAN_CHUNKS_PER_PASS, V4_POOLS, V4_POOL_MANAGER_FIRST_BLOCK, dollarsE18, v4BackfillSpan, v4PoolsStream, wholeUsd } from './monitor-route.ts';
 import type { AdmittedQuote, RouteCandidate, RouteCandidateSet, RouteContext, UnapprovedCandidate, V4PoolRecord } from './monitor-route.ts';
@@ -39,6 +40,8 @@ export interface LiquidityMonitor {
      * not approved (never candidates; `p9:deeper-pool-unapproved` only). Optional: an adapter without it has none.
      */
     routeCandidates?(quote: Address, registered: readonly PricePool[], ctx: RouteContext, block: bigint): Promise<RouteCandidateSet>;
+    /** Run B18 item 3: refuses an add-on route pool whose reader the monitor file does not bind to its venue. */
+    assertBound?(pool: PricePool): void;
 }
 export interface MonitorPolicy {
     identityClaims: Address;
@@ -74,6 +77,10 @@ export interface MonitorPolicy {
     routeThinUsd?: number | undefined;
     /** Run B11 item 4: a quote's route check runs at most every this many blocks (monitor-file `routeCheckBlocks`, default ROUTE_CHECK_BLOCKS). */
     routeCheckBlocks?: number | undefined;
+    /** Run B18 item 3: the monitor file's `addon` block: an M1 asset's own v4 pool and the divergence band. */
+    addon?: AddonMonitorPolicy | undefined;
+    /** Run B18 item 3: the monitor file binds an add-on reader, so add-on routes are looked for even with no feed to poke. */
+    addonRoutes?: boolean | undefined;
 }
 /** Run B11 item 4: `routeCheckBlocks` is a positive whole number of blocks, at most 1,000,000. */
 export const routeCheckBlocks = (blocks: number) => {
@@ -92,6 +99,8 @@ export const warnRatioPpm = (ratio: number) => {
     if (typeof ratio !== 'number' || !Number.isFinite(ratio) || ratio <= 1 || ratio > 100) throw Error('warnRatio must be a number above 1 (and at most 100)');
     return BigInt(Math.round(ratio * 1_000_000));
 };
+/** Run B18 item 3: why an M1 route chooses no second venue. */
+export const M1_NO_GUARD = 'an M1 (SAFE_SET_PRICE) route has no market price to compare: p9:addon-m1-divergence compares the Safe\'s price with the asset\'s own v4 spot (monitor file addon.m1Pools)';
 const stringify = (v: unknown) => JSON.stringify(v, (_k, x) => typeof x === 'bigint' ? x.toString() : x);
 const num = (n: bigint) => { const x = Number(n); if (!Number.isSafeInteger(x) || x < 0) throw Error('unsafe monitor number'); return x; };
 export const poolIdentity = (p: PricePool) => `${p.reader.toLowerCase()}:${p.pool.toLowerCase()}:${p.poolId.toLowerCase()}`;
@@ -801,7 +810,12 @@ export class P9Monitor {
         const measurements = new Map<string, bigint>();
         const conditions: { key: string; active: boolean; payload: Record<string, unknown>; severity?: Severity }[] = [];
         const warnRatio = this.policy.warnRatio ?? PRICE_WARN_RATIO, warnPpm = warnRatioPpm(warnRatio);
-        for (const pool of pools) {
+        // Run B18 item 3: an M1 (SAFE_SET_PRICE) pool is a statement about the Safe's feed, not a market: no liquidity, no
+        // floor, no dollars, no candidate; only its expiry applies (p9:addon-m1-expiring). A recorded (M3) pool's liquidity
+        // is the recorder's: its floor alerts read the lower of the window's harmonic mean and the latest sample.
+        for (const pool of pools) this.policy.liquidity.assertBound?.(pool);
+        const market = pools.filter(pool => routeMode(pool) !== 'safe');
+        for (const pool of market) {
             const id = poolIdentity(pool), measured = await this.policy.liquidity.measure(pool, block);
             if (measured < 0n || measurements.has(id)) throw Error('invalid/duplicate liquidity measurement');
             measurements.set(id, measured);
@@ -813,10 +827,11 @@ export class P9Monitor {
         // prices: the registry's `_refreshBond` reads the primary only, so `refreshBondPrice` and every bond read of the
         // quote fail (the shared bond price ages; the hook's bond check cannot latch), and so does every basket bond that
         // uses the quote (`_basketBond` stops at the first constituent that fails).
-        const aboveFloor = pools.filter(pool => measurements.get(poolIdentity(pool))! >= pool.minLiquidity).length;
-        const primaryDrained = measurements.get(poolIdentity(pools[0]!))! < pools[0]!.minLiquidity;
+        const aboveFloor = pools.filter(pool => routeMode(pool) === 'safe' || measurements.get(poolIdentity(pool))! >= pool.minLiquidity).length;
+        const primaryDrained = routeMode(pools[0]!) !== 'safe' && measurements.get(poolIdentity(pools[0]!))! < pools[0]!.minLiquidity;
         const baskets = primaryDrained ? await this.basketsUsing(q, block) : null;
         for (const [i, pool] of pools.entries()) {
+            if (routeMode(pool) === 'safe') continue;
             const id = poolIdentity(pool), measured = measurements.get(id)!;
             const alone = aboveFloor === 0, primary = i === 0;
             const bond = primary ? { primary: true, bondRefresh: BOND_PRIMARY_REASON, baskets: baskets?.baskets ?? null, ...(baskets?.error ? { basketsUnknown: baskets.error } : {}) } : { primary: false };
@@ -840,7 +855,10 @@ export class P9Monitor {
         // reason to stay quiet.
         const priced = ok && twap > 0n;
         let spot: bigint | null = null, spotError: string | null = null;
-        if (!priced) try { spot = await this.policy.liquidity.spot(pools[0]!, quoteDecimals, block); } catch (error) { spotError = alertText(error); }
+        if (!priced) {
+            if (market.length) try { spot = await this.policy.liquidity.spot(market[0]!, quoteDecimals, block); } catch (error) { spotError = alertText(error); }
+            else spotError = 'an M1 route has no pool: see p9:addon-m1-expiring';
+        }
         conditions.push({ key: `${QUOTE_UNPRICED_ALERT}:${q}`, active: !priced, severity: 'critical',
             payload: { quote: q, ok, priceUsd: twap.toString(), routePools: pools.length, maxDeviationBps: Number(maxDeviationBps), otherPoolsAboveFloor: aboveFloor,
                 spotUsd: spot?.toString() ?? null, ...(spotError ? { spotError } : {}),
@@ -850,12 +868,22 @@ export class P9Monitor {
         // writes the rest of the route check's keys and resolves the ones that left it.
         const early = conditions.length;
         this.store.tx(() => { for (const c of conditions) this.condition(c.key, c.active, 0, now, c.payload, c.severity ?? 'warn'); });
+        // Run B18 item 3: an M1 route has nothing left to compare: no pool to value, no candidate, no second venue to choose.
+        if (market.length === 0) {
+            this.store.tx(() => {
+                const keys = conditions.map(c => c.key), old = this.get<{ keys?: string[] }>(`prices:${q}`);
+                for (const key of old?.keys ?? []) if (!keys.includes(key)) this.condition(key, false, 0, now);
+                this.put(`prices:${q}`, { block, mode: 'safe', measured: {}, usd: {}, quoteUsd: twap, keys, candidates: [], unapproved: [] }, now);
+                this.selectGuard(q, pools.length, [], 0n, block, now, M1_NO_GUARD);
+            });
+            return;
+        }
         if (!priced && spot === null) throw Error(`the registry cannot price the quote and its primary pool has no spot price: ${spotError}`);
         const quoteUsd = priced ? twap : spot!;
         const band = Number(maxDeviationBps) > 0 ? Number(maxDeviationBps) : this.policy.twapGuard?.band?.warnBps ?? ROUTE_AGREEMENT_FLOOR_BPS;
         const ctx: RouteContext = { usd: this.usdQuotes(), quoteUsd, quoteDecimals, agreementBps: BigInt(band), twapWindow: pools.find(x => !x.currentPriceOnly && x.twapWindow > 0)?.twapWindow ?? 0 };
         const dollars = new Map<string, bigint>();
-        for (const pool of pools) dollars.set(poolIdentity(pool), await this.policy.liquidity.dollars(pool, q, ctx, block));
+        for (const pool of market) dollars.set(poolIdentity(pool), await this.policy.liquidity.dollars(pool, q, ctx, block));
         const weakest = [...dollars.values()].reduce((m, x) => x < m ? x : m);
         // Run B11 item 2 (A11 (b), (c), (e)): candidates on every configured venue, bound to their venue kind's reader; no
         // registered pool of the same kind is needed. Any registered pool a candidate beats in dollars warrants the alarm.
@@ -938,7 +966,7 @@ export class P9Monitor {
      * `p9:twap-guard-venue:<quote>` (warn: chosen, switched, dropped, pinned). When nothing qualifies the reason is
      * kept for `p9:twap-guard-missing`, and a v4 backfill still behind is named rather than read as "none".
      */
-    selectGuard(quote: Address, routePools: number, candidates: readonly RouteCandidate[], agreementBps: bigint, block: bigint, now: number): AutoGuardState {
+    selectGuard(quote: Address, routePools: number, candidates: readonly RouteCandidate[], agreementBps: bigint, block: bigint, now: number, noGuard?: string): AutoGuardState {
         const q = quote.toLowerCase() as Address, prior = this.autoGuard(q), current = prior?.choice ?? null;
         const minUsd = dollarsE18(this.policy.twapGuard?.autoMinUsd ?? TWAP_AUTO_MIN_USD), behind = this.v4BackfillBehind(block);
         const base = { block: block.toString(), at: now, candidates: candidates.length };
@@ -946,6 +974,9 @@ export class P9Monitor {
         if (this.policy.twapGuard?.venues[q]) {
             next = { ...base, choice: null, reason: 'pinned: twapGuard.venues names this quote\'s second venue (a manual pin wins over the automatic choice)', eligible: 0 };
             if (current) { change = 'pinned'; why = next.reason; }
+        } else if (noGuard) {
+            next = { ...base, choice: null, reason: noGuard, eligible: 0 };
+            if (current) { change = 'dropped'; why = next.reason; }
         } else if (routePools !== 1) {
             next = { ...base, choice: null, reason: `the route has ${routePools} price pools: the registry cross-checks them within its deviation band, so no second venue is needed`, eligible: 0 };
             if (current) { change = 'dropped'; why = next.reason; }
@@ -1073,6 +1104,15 @@ export class P9Monitor {
         const key = `p9:twap-deviation:${q}`, missing = `p9:twap-guard-missing:${q}`;
         const [pools, maxDeviationBps] = await p.reader.call<readonly [PricePool[], number]>('QuoteRegistry', p.addresses.quoteRegistry, 'pricePools', [q], block);
         const singlePool = pools.length === 1;
+        // Run B18 item 3: the guard on the add-on's kinds (HANDOFF "Run B18"). An M1 route is a statement, not a market: the
+        // guard's comparison is p9:addon-m1-divergence, on the asset's own pool, at every monitor pass.
+        if (!pinned && pools.length > 0 && pools.every(x => routeMode(x) === 'safe')) {
+            if (this.autoGuard(q)?.choice) this.selectGuard(q, pools.length, [], 0n, block, now, M1_NO_GUARD);
+            this.condition(missing, false, 0, now);
+            this.condition(key, false, 0, now);
+            setRuntime(this.store, `p9:twap-guard:${q}`, { quote: q, block: block.toString(), routePools: pools.length, maxDeviationBps: Number(maxDeviationBps), needsGuard: false, source: null, venue: null, choice: null, autoReason: M1_NO_GUARD, autoCheckedBlock: block.toString(), band: band ?? null, missing: null, deviationBps: null, at: now }, now);
+            return;
+        }
         // A route that grew to two or more pools since its last route check drops the automatic choice now, not at the next check.
         if (!pinned && !singlePool && this.autoGuard(q)?.choice) this.selectGuard(q, pools.length, [], 0n, block, now);
         const auto = this.autoGuard(q), choice = pinned ? null : auto?.choice ?? null;
@@ -1093,6 +1133,15 @@ export class P9Monitor {
             this.condition(key, false, 0, now);
             status({ missing: reason });
         };
+        // Run B18 item 3: a one-pool recorded quote with no second venue is not "missing": the Safe's band is on chain and a
+        // plain TWAP quote has nothing like it, and a launch's own hooked pool is often the only pool, so this would be a
+        // standing warning. A second venue is still compared whenever one qualifies. /status says which.
+        if (!venue && singlePool && routeMode(pools[0]!) === 'recorded') {
+            this.condition(missing, false, 0, now);
+            this.condition(key, false, 0, now);
+            status({ missing: null, bandBounded: true, autoReason: `${auto?.reason ?? 'no route check of this quote yet'}; the recorded reader's Safe band bounds the price` });
+            return;
+        }
         if (!venue) return unguarded(auto ? auto.reason : 'no route check of this quote yet (the venue is chosen at its first route check)', { candidates: auto?.candidates ?? null, eligible: auto?.eligible ?? null, autoMinUsd: this.policy.twapGuard?.autoMinUsd ?? TWAP_AUTO_MIN_USD });
         if (!band) return unguarded('no band: twapGuard.band is a deploy-day measurement with no default (AF-29); the chosen venue is shown in /status but not compared until band.warnBps and band.criticalBps are set', { choice: choice ? venueOfChoice(choice) : null });
         this.condition(missing, false, 0, now);
