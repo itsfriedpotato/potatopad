@@ -8,13 +8,20 @@ Two procedures use it (runbook 6.4 and 6.5):
     pools, band), the arguments from the re-measured temp config (`--config`), as bundle 1 would have sent them.
   - 6.5, adding or replacing a price pool of an admitted quote: `bundle --quote <Q>`: setPricePools(Q, pools, band)
     from the temp config measure.py wrote with the proposed ROUTES.
+  - Run D3 (T4), a route onto the v4 quote add-on, with or without --admit, for a committed quote or a new asset (named in
+    the temp config's `addon.assets`, with address, decimals, minCrankRaw, flags, maxDeviationBps, pricePools; `quotes`
+    stay the committed ones, A21 T2). A recorded pool: venue V4_RECORDED_TWAP, factory the recorder, pool the asset, an
+    empty v4Key, twapWindow >= 600, minLiquidity > 0. A Safe price: venue SAFE_SET_PRICE, factory the feed, pool the asset,
+    an empty v4Key, twapWindow 0, minLiquidity > 0. Alone, or beside a TWAP pool under the rules below; both are after 12.11b
+    (verify_batch.py), and `--rpc-url arc` decides what is admitted.
 
 NO transaction is sent by this tool or any other: adding a pool stays a Safe decision (M rules; the signers verify).
 The batch is the Safe Transaction Builder's schema (as tools/portal9-deploy writes it: to / value / data, meta.name
 `Portal 9 price pools <Q> (runbook 6.4|6.5)`, meta.checksum the Builder's, meta.portal9PredictedSha256 the predicted
-file's, AF-93). Every rule verify_batch.py checks is checked here first (`check`): 1 to 3 pools, the primary a TWAP, at
-most one v4 pool, never a v4 pool next to two TWAPs, every TWAP window >= 600 s, band 0 for one pool and in (0, 10,000]
-for more, minLiquidity > 0, no duplicate; for --admit the quote has admitAtDeploy false (bundle 1 did not admit it).
+file's, AF-93). Every rule verify_batch.py checks is checked here first (`check`): 1 to 3 pools, the primary a TWAP (or an
+add-on kind, neither current-price-only), at most one v4 pool, never a v4 pool next to two TWAPs, every TWAP window >= 600 s,
+band 0 for one pool and in (0, 10,000] for more, minLiquidity > 0, no duplicate; for --admit the quote has admitAtDeploy
+false (bundle 1 did not admit it).
 
     python3 tools/deploy-config/price_pools.py check  --config TEMP.json --quote WETH [--admit]
     python3 tools/deploy-config/price_pools.py bundle --config TEMP.json --quote WETH [--admit] --out B.json
@@ -50,7 +57,7 @@ def admitted_state(cfg, predicted, quote, rpc=None):
     decides 'admitted' from the config"): (admitted, the source that decided). With an RPC, the chain decides
     (`QuoteRegistry.admitted(quote)` at latest): a quote admitted after the deploy (runbook 6.4) gets a 6.5 replacement,
     and a quote admitted already is never admitted twice. Offline, the config's `admitAtDeploy` (the deploy-time fact)."""
-    q = (cfg.get("quotes") or {}).get(quote) or {}
+    q = vb.quote_block(cfg, quote) or {}  # run D3 (T4): or a new asset in addon.assets
     if rpc is None:
         return bool(q.get("admitAtDeploy")), "the config (admitAtDeploy; offline: pass --rpc-url arc to read the chain)"
     return vb.chain_admitted(rpc, predicted, q.get("address")), "the chain (QuoteRegistry.admitted at latest)"
@@ -64,9 +71,12 @@ def check(cfg, quote, admit, state=None):
     bad = arc_constants.quote_identity_problems(cfg)
     if bad:
         raise vb.Refused("the config's quotes are not the committed deploy config's (run A21, T2): " + "; ".join(bad))
-    q = (cfg.get("quotes") or {}).get(quote)
+    q = vb.quote_block(cfg, quote)
     if not isinstance(q, dict):
         raise vb.Refused(f"the config has no quote {quote!r} (quotes: {sorted(cfg.get('quotes') or {})})")
+    if quote not in (cfg.get("quotes") or {}):  # run D3 (T4): a new asset: no USDC, no committed quote's address
+        import addon_batch  # noqa: E402  (it imports verify_batch)
+        addon_batch.asset_of(cfg, quote)
     if q.get("isUsd"):
         raise vb.Refused(f"{quote} is the USD quote: it has no price pools (UsdQuoteHasNoPools)")
     admitted, source = state if state is not None else (bool(q.get("admitAtDeploy")), "the config (admitAtDeploy)")
@@ -76,10 +86,10 @@ def check(cfg, quote, admit, state=None):
     if not admit and not admitted:
         raise vb.Refused(f"{quote} is not admitted ({source}): setPricePools reverts NotAdmitted; pass --admit (runbook "
                          "6.4)")
-    bad = vb.pool_rule_problems(q.get("pricePools") or [], q.get("maxDeviationBps"))
+    bad = vb.pool_rule_problems(q.get("pricePools") or [], q.get("maxDeviationBps"), q.get("address"))
     if bad:
         raise vb.Refused(f"{quote}'s pools break the registry's rules: " + "; ".join(bad))
-    bad = vb.pool_venue_problems(q.get("pricePools") or [])  # run A18: known venues only (a post-deploy one allowed)
+    bad = vb.pool_venue_problems(q.get("pricePools") or [], cfg)  # run A18: known venues only (a post-deploy one allowed)
     if bad:
         raise vb.Refused(f"{quote}'s pools are not on known price venues of their kinds: " + "; ".join(bad))
     for k in ("address", "minCrankRaw", "flags", "decimals"):
@@ -114,6 +124,12 @@ def build(cfg, predicted, quote, admit, predicted_path, config_path, rpc=None):
     with open(predicted_path, "rb") as f:
         batch["meta"]["portal9PredictedSha256"] = hashlib.sha256(f.read()).hexdigest()  # AF-93
     batch["meta"]["portal9ConfigSha256"] = cfg_sha  # run A21 (T2): verify_batch requires --config to be this file
+    if any(p.get("venue") in vb.ADDON_KINDS for p in pools):  # run D3 (T4): a route onto the add-on names its file too
+        import addon_batch  # noqa: E402  (it imports verify_batch)
+        bad = addon_batch.ac.addon_predicted_problems(cfg)
+        if bad:
+            raise vb.Refused("the add-on's predicted file is not this build's: " + "; ".join(bad))
+        addon_batch.stamp(batch, cfg, config_path)
     batch["meta"]["checksum"] = deploy_tool().tx_builder_checksum(batch)
     notes = ([f"{quote}: QuoteRegistry.admitQuote (R-QR-1; minCrankRaw {q['minCrankRaw']}, flags {q['flags']})"] if admit
              else []) + [f"{quote}: QuoteRegistry.setPricePools ({len(pools)} pool(s), band {q['maxDeviationBps']} bps; "

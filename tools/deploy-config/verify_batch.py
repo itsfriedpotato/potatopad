@@ -373,6 +373,10 @@ NAME_RE = re.compile(r"^Portal 9 (configure \(10 step 4\)|standard baskets|canar
                      + f"(?:{re.escape(REBUILT_SUFFIX)})?$")
 MAX_PRICE_POOLS = 3  # ArgusV6QuoteRegistry.MAX_PRICE_POOLS (R-QR-3: 1 to 3 pools)
 TWAP_VENUES = ("UNI_V3_TWAP", "AERO_LITE_TWAP")
+# Run D3 (T4): the add-on's kinds, not current-price-only, so each may be the primary and may price alone (both readers
+# declare currentPriceOnly false). Their spec names the asset as `pool`, with an empty key.
+RECORDED_KIND, SAFE_PRICE_KIND = "V4_RECORDED_TWAP", "SAFE_SET_PRICE"
+ADDON_KINDS = (RECORDED_KIND, SAFE_PRICE_KIND)
 MIN_TWAP_WINDOW_S = 600  # Tooling D1 I5 / DEPLOY-17 (arc_constants.MIN_TWAP_WINDOW_S)
 
 
@@ -552,30 +556,42 @@ def require_manifest_nonce(path, batch, nonce):
     return want
 
 
-def pool_rule_problems(pools, band):
+def pool_rule_problems(pools, band, asset=None):
     """Run A12: the registry's setPricePools rules (ArgusV6QuoteRegistry.setPricePools, _validatePool) and the deploy
     floors, offline: 1 to MAX_PRICE_POOLS pools; the primary a TWAP; at most one v4 (current-price-only) pool; never a
     v4 pool next to two TWAPs (PRICE-1's rule, runbook); every TWAP window >= MIN_TWAP_WINDOW_S; band 0 for one pool,
-    in (0, 10,000] for more; every minLiquidity > 0; no duplicate pool."""
+    in (0, 10,000] for more; every minLiquidity > 0; no duplicate pool. Run D3 (T4): a recorded pool counts as a TWAP, with
+    the same window floor; a Safe price is not current-price-only either, with a window of exactly 0; each names `asset`
+    as its pool, with an empty v4Key (the readers' `confirm`)."""
     p = []
     n = len(pools)
     if not 1 <= n <= MAX_PRICE_POOLS:
         p.append(f"{n} pools, not 1 to {MAX_PRICE_POOLS} (R-QR-3)")
         return p
     venues = [x.get("venue") for x in pools]
-    twaps = sum(1 for v in venues if v in TWAP_VENUES)
+    twaps = sum(1 for v in venues if v in TWAP_VENUES + ADDON_KINDS)
     v4s = sum(1 for v in venues if v == "UNI_V4_SPOT")
-    if any(v not in TWAP_VENUES + ("UNI_V4_SPOT",) for v in venues):
+    if any(v not in TWAP_VENUES + ADDON_KINDS + ("UNI_V4_SPOT",) for v in venues):
         p.append(f"an unknown venue in {venues}")
-    if venues and venues[0] not in TWAP_VENUES:
+    if venues and venues[0] not in TWAP_VENUES + ADDON_KINDS:
         p.append("the primary (first) pool is not a TWAP (PrimaryMustBeTwap)")
     if v4s > 1:
         p.append(f"{v4s} v4 pools, at most one (TooManyCurrentPricePools)")
     if v4s == 1 and twaps >= 2:
         p.append("a v4 pool next to two TWAPs (PRICE-1's rule: the median could sit on the v4 spot)")
     for i, x in enumerate(pools):
-        if x.get("venue") in TWAP_VENUES and not (type(x.get("twapWindow")) is int and x["twapWindow"] >= MIN_TWAP_WINDOW_S):
+        if x.get("venue") in TWAP_VENUES + (RECORDED_KIND,) and not (type(x.get("twapWindow")) is int
+                                                                     and x["twapWindow"] >= MIN_TWAP_WINDOW_S):
             p.append(f"pools[{i}].twapWindow {x.get('twapWindow')!r} under {MIN_TWAP_WINDOW_S} s (DEPLOY-17)")
+        if x.get("venue") == SAFE_PRICE_KIND and x.get("twapWindow") != 0:
+            p.append(f"pools[{i}] is a Safe price with a window {x.get('twapWindow')!r}: exactly 0 (BadPoolSpec)")
+        if x.get("venue") in ADDON_KINDS:  # the readers' spec: `pool` = the asset, the key empty
+            if asset is not None and lo(x.get("pool")) != lo(asset):
+                p.append(f"pools[{i}].pool {x.get('pool')!r} is not the asset {asset} (the {x.get('venue')} reader's spec)")
+            k = x.get("v4Key") or {}
+            if not isinstance(k, dict) or int(k.get("fee") or 0) != 0 or int(k.get("tickSpacing") or 0) != 0 or any(
+                    lo(k.get(f) or ZERO) != ZERO for f in ("currency0", "currency1", "hooks")):
+                p.append(f"pools[{i}].v4Key is not empty (the {x.get('venue')} reader's spec)")
         if x.get("venue") == "UNI_V4_SPOT" and x.get("twapWindow") not in (0, None):
             p.append(f"pools[{i}] is a v4 pool with a window {x.get('twapWindow')!r} (R-QR-3: 0)")
         try:
@@ -583,7 +599,10 @@ def pool_rule_problems(pools, band):
                 p.append(f"pools[{i}].minLiquidity {x.get('minLiquidity')!r} is not > 0")
         except (TypeError, ValueError):
             p.append(f"pools[{i}].minLiquidity {x.get('minLiquidity')!r} is not an integer")
-    keys = [(lo(x.get("pool") or ZERO), lo(x.get("poolId") or "")) for x in pools]
+    # Run D3 (T4): an add-on pool names the asset, so its venue tells a recorded route from a Safe price (the registry's
+    # entries hold the venue as `pool`).
+    keys = [(lo(x.get("factory")) if x.get("venue") in ADDON_KINDS else "", lo(x.get("pool") or ZERO),
+             lo(x.get("poolId") or "")) for x in pools]
     if len(set(keys)) != len(keys):
         p.append("a pool is listed twice (DuplicatePool)")
     if not (type(band) is int):
@@ -595,7 +614,7 @@ def pool_rule_problems(pools, band):
     return p
 
 
-def pool_venue_problems(pools):
+def pool_venue_problems(pools, cfg=None):
     """Run A18: every pool's factory is a KNOWN price venue of the pool's kind (arc_constants KNOWN_VENUES, DEPLOY or
     POST-DEPLOY: a price-pools batch runs after the deploy, so a venue the Safe approved later by runbook 6.7 is allowed;
     on chain `verify` also requires the registry to approve it). An unknown factory, or a known one of another kind,
@@ -603,7 +622,7 @@ def pool_venue_problems(pools):
     import arc_constants  # noqa: E402  (imported here: it imports measure.py)
     p = []
     for i, x in enumerate(pools):
-        why = arc_constants.pool_venue_problem(x.get("venue"), x.get("factory"))
+        why = arc_constants.pool_venue_problem(x.get("venue"), x.get("factory"), cfg)  # run D3: its add-on's, for a config
         if why:
             p.append(f"pools[{i}]: {why}")
     return p
@@ -664,15 +683,18 @@ def expected_pricepools(cfg, predicted, sigs, name, admit, rpc=None):
     qr = (predicted.get("line") or {}).get("QuoteRegistry")
     if not qr:
         raise Refused("the predicted file has no line.QuoteRegistry")
-    q = (cfg.get("quotes") or {}).get(name)
+    q = quote_block(cfg, name)  # run D3 (T4): or a new asset in addon.assets
     if not isinstance(q, dict):
         raise Refused(f"price pools {name}: the config has no quote {name!r}")
     if q.get("isUsd"):
         raise Refused(f"price pools {name}: a USD quote has no pools (UsdQuoteHasNoPools)")
-    bad = pool_rule_problems(q.get("pricePools") or [], q.get("maxDeviationBps"))
+    if name not in (cfg.get("quotes") or {}):
+        import addon_batch  # noqa: E402  (it imports this module)
+        addon_batch.asset_of(cfg, name)  # no USDC, no other quote's address
+    bad = pool_rule_problems(q.get("pricePools") or [], q.get("maxDeviationBps"), q.get("address"))
     if bad:
         raise Refused(f"price pools {name}: the config's pools break the registry's rules: " + "; ".join(bad))
-    bad = pool_venue_problems(q.get("pricePools") or [])  # run A18
+    bad = pool_venue_problems(q.get("pricePools") or [], cfg)  # run A18
     if bad:
         raise Refused(f"price pools {name}: a pool is not on a known price venue of its kind: " + "; ".join(bad))
     out = []
@@ -1006,21 +1028,25 @@ def check_arguments(batch, cfg, predicted, idx, rpc=None, live=None):
         same_calls(batch, expected_pricepools(cfg, predicted, sigs, name, kind == "pricepools-admit", rpc),
                    f"price pools {name}")
         if rpc is not None:  # run A18: on chain, every pool's venue is approved with its kind
-            bad = venue_approval_problems(rpc, predicted, cfg["quotes"][name]["pricePools"])
+            bad = venue_approval_problems(rpc, predicted, quote_block(cfg, name)["pricePools"])
+            if bad:
+                raise Refused(f"price pools {name}: " + "; ".join(bad))
+            import addon_batch  # noqa: E402  (it imports this module)
+            bad = addon_batch.route_chain_problems(rpc, cfg, name)  # run D3 (T4): only a route onto the add-on
             if bad:
                 raise Refused(f"price pools {name}: " + "; ".join(bad))
     elif kind in ("venue-approve", "venue-withdraw"):  # run A18: the known list; a withdrawal reads the live routes
         import arc_constants  # noqa: E402
         import venues  # noqa: E402
         try:
-            v = arc_constants.known_venue_by_key(name)
+            v = arc_constants.known_venue_by_key(name, cfg)  # run D3: an add-on key is per kind of config
         except KeyError:
             raise Refused(f"price venue {name!r} is not a known venue key (arc_constants KNOWN_VENUES)") from None
         action = kind.split("-", 1)[1]
         v = venues.check(cfg, predicted, v["factory"], action, rpc)  # approve: POST-DEPLOY only; withdraw: rpc, no route
         same_calls(batch, [venues.expected_call(predicted, sigs, v, action)], f"price venue {action} {name}")
         if action == venues.APPROVE and rpc is not None:  # the signer's verify: the venue's pins read live
-            _, bad = venues.evidence(rpc, v)
+            _, bad = venues.evidence(rpc, v, cfg, predicted)
             if bad:
                 raise Refused(f"price venue approve {name}: the venue on chain is not the pinned one: " + "; ".join(bad))
     elif kind.startswith("addon-"):  # run D3 (T3): from the config the batch names, every rule of its op
@@ -1261,8 +1287,9 @@ def verify(a):
     lines, tx = check_batch(batch, cfg, idx, labels, a.multisend)
     live = {}
     kind = check_arguments(batch, cfg, predicted, idx, rpc, live)  # RA-T-2
-    if kind.startswith("addon-") and n == a.nonce:  # run D3 (T3): the next transaction: the contract's own rules, today
-        import addon_batch  # noqa: E402  (it imports this module)
+    import addon_batch  # noqa: E402  (it imports this module)
+    if (addon_batch.uses_addon(kind, batch_kind(batch)[1], cfg) and n == a.nonce  # run D3 (T3): the Safe's next transaction
+            and len(batch["transactions"]) == 1):  # (an admission's setPricePools needs its admitQuote: post-check)
         addon_batch.simulate(rpc, cfg, batch)
         print("simulated from the Safe at latest: the batch does not revert (nothing sent)")
     if live:  # AF-16: the same live values the anchor sheet printed

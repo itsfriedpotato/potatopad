@@ -481,6 +481,45 @@ def addon_predicted_binding_problem(batch, cfg):
     return None
 
 
+def route_chain_problems(rpc, cfg, name):
+    """Run D3 (T4), `verify` of a price-pools batch, for a route onto the add-on: a new asset has code and the config's
+    decimals; a recorded pool's feed exists, its band is set and within its ceiling, its window is not too thin for the
+    feed; a Safe price is set and unexpired. Each is what `setPricePools` or the reader would refuse, named first."""
+    q = vb.quote_block(cfg, name)
+    bad = []
+    pools = [p for p in (q.get("pricePools") or []) if p.get("venue") in ac.ADDON_KINDS]
+    if not pools:
+        return bad
+    asset = vb.lo(q["address"])
+    if name not in (cfg.get("quotes") or {}):
+        if len(rpc.call("eth_getCode", [asset, "latest"], cache=False) or "0x") <= 2:
+            bad.append(f"the asset {asset} has no code")
+        r = vb.eth_call(rpc, asset, selector("decimals()"))
+        if len(r) != 32 or int.from_bytes(r, "big") != q.get("decimals"):
+            bad.append(f"the asset's decimals() on chain is not the config's {q.get('decimals')!r}")
+    for p in pools:
+        if p["venue"] == vb.RECORDED_KIND:
+            rec = venue(cfg, "RECORDER")["factory"]
+            f = recorder_feed(rpc, rec, asset)
+            if not f["poolId"]:
+                bad.append(f"the recorder has no feed for {name} (batch `add-feed` first)")
+                continue
+            if not f["bandHi"]:
+                bad.append(f"the feed of {name} has no band (batch `set-band` first: the reader refuses BandNotSet)")
+            else:
+                live = recorder_key(rpc, rec, asset)
+                bad += band_problems(f["bandLo"], f["bandHi"], live)
+            params = {k: f[k] for k in ("minSpacing", "maxAge", "minSamples", "minLiquidity")}
+            bad += feed_param_problems(params, int(p["twapWindow"]))
+        else:
+            price, expiry = feed_read(rpc, venue(cfg, "SAFE_FEED")["factory"], asset)
+            if not price:
+                bad.append(f"the feed has no price for {name} (batch `set-price` first)")
+            elif expiry < chain_now(rpc):
+                bad.append(f"the feed's price for {name} expired at {expiry}")
+    return bad
+
+
 def simulate(rpc, cfg, batch):
     """The batch's calls in an eth_call from the Safe, when it is the Safe's next transaction: the contract's own rules at
     today's state. A revert is a refusal, nothing is sent."""

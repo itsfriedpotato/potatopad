@@ -13,6 +13,11 @@ ONE Safe transaction, ONE call, to the predicted QuoteRegistry (`.line.QuoteRegi
             pricing a pool on a withdrawn venue (R-QR-3, v2.10: a withdrawal stops NEW registrations only), so a
             withdrawal under a live route would leave a route that can never be re-registered: re-point the route
             first (runbook 6.5).
+Run D3 (T4): the same for the v4 quote add-on's two venues, the recorder (RECORDER, V4_RECORDED_TWAP) and the Safe feed
+(SAFE_FEED, SAFE_SET_PRICE), each for its own kind of config, after 12.11b (verify_batch.py). Their batch names the config
+and the add-on's predicted file. `evidence` reads the code hash against the predicted file's pin, the Safe as owner, the
+reader's venueKind and currentPriceOnly, and each feed's key and parameters against the config; `post-check` runs the
+registry's rules, then consult and the reader's read. A withdrawal reads the config's `addon.assets` too.
 The kind is the known venue's (bytes32 of its name, as bundle 1 sends setPriceVenue). Nothing is sent by this tool or
 any other: approving a venue is M's decision and the Safe's transaction; the signers verify (runbook §3.1).
 
@@ -51,12 +56,15 @@ POOL_TYPE = ("tuple", [("reader", ("elem", "address")), ("currentPriceOnly", ("e
                        ("quoteIsToken0", ("elem", "bool")), ("usdDecimals", ("elem", "uint8")),
                        ("twapWindow", ("elem", "uint32")), ("minLiquidity", ("elem", "uint128"))])
 EIP1167 = "0x363d3d373d3d3d363d73{}5af43d82803e903d91602b57fd5bf3"
+ADDON_KIND_WORDS = {vb.b32(k) for k in ac.ADDON_KINDS}
 
 
-def venue_for(factory, action):
+def venue_for(factory, action, cfg=None):
     """The known venue a batch may name for `action`, or Refused: approve a POST-DEPLOY one only; withdraw any known
-    one (its live routes are checked on chain, `live_routes_on`)."""
+    one (its live routes are checked on chain, `live_routes_on`). Run D3: an add-on venue for its own kind of config."""
     v = ac.known_venue(factory)
+    if v is not None and v.get("addon") and (cfg is None or v["addon"] != ac.addon_variant(cfg)):
+        raise vb.Refused(f"{factory} is the {v['addon']} add-on's {v['key']}, not this config's")
     if v is None:
         raise vb.Refused(f"{factory!r} is not a known price venue (arc_constants KNOWN_VENUES: "
                          + ", ".join(f"{x['key']} {x['factory']} ({x['stage']})" for x in ac.KNOWN_VENUES) + ")")
@@ -94,9 +102,12 @@ def live_routes_on(rpc, cfg, predicted, factory):
     if not qr:
         raise vb.Refused("the predicted file has no line.QuoteRegistry: the live routes cannot be read")
     out = []
-    for name, q in (cfg.get("quotes") or {}).items():
+    names = list(cfg.get("quotes") or {}) + [n for n in ((cfg.get("addon") or {}).get("assets") or {})
+                                             if n not in (cfg.get("quotes") or {})]  # run D3 (T4): the add-on's assets too
+    for name in names:
+        q = vb.quote_block(cfg, name)
         a = vb.lo(q.get("address"))
-        if q.get("isUsd"):
+        if q.get("isUsd") or not a:
             continue
         adm = _call(rpc, qr, selector("admitted(address)") + vb.word(a).hex())
         if len(adm) != 32:
@@ -110,8 +121,9 @@ def live_routes_on(rpc, cfg, predicted, factory):
             raise vb.Refused(f"QuoteRegistry.pricePools({name}) did not decode ({e})")
         for p in pools:
             pool = vb.lo(p["pool"] if isinstance(p["pool"], str) else "0x" + bytes(p["pool"]).hex())
-            if p["currentPriceOnly"]:
-                venue = pool  # a v4 entry's `pool` is the PoolManager
+            kind = vb.jsonable(p["kind"])
+            if p["currentPriceOnly"] or kind in ADDON_KIND_WORDS:
+                venue = pool  # a v4 entry's `pool` is the PoolManager; run D3: an add-on entry's, the recorder or the feed
             else:
                 f = _call(rpc, pool, selector("factory()"))
                 if len(f) != 32:
@@ -124,7 +136,7 @@ def live_routes_on(rpc, cfg, predicted, factory):
 
 def check(cfg, predicted, factory, action, rpc=None):
     """Every rule; returns the venue row. A withdrawal needs `rpc` (the live routes are read on chain)."""
-    v = venue_for(factory, action)
+    v = venue_for(factory, action, cfg)
     if action == WITHDRAW:
         if rpc is None:
             raise vb.Refused("a withdrawal reads every admitted quote's live pricePools on chain first: pass --rpc-url arc")
@@ -136,7 +148,7 @@ def check(cfg, predicted, factory, action, rpc=None):
     return v
 
 
-def build(cfg, predicted, factory, action, predicted_path, rpc=None):
+def build(cfg, predicted, factory, action, predicted_path, rpc=None, config_path=None):
     v = check(cfg, predicted, factory, action, rpc)
     sigs = vb.sig_index(vb.abi_index())
     qr, data = expected_call(predicted, sigs, v, action)
@@ -156,15 +168,23 @@ def build(cfg, predicted, factory, action, predicted_path, rpc=None):
     }
     with open(predicted_path, "rb") as f:
         batch["meta"]["portal9PredictedSha256"] = hashlib.sha256(f.read()).hexdigest()  # AF-93
+    if v.get("addon"):  # run D3 (T4): 12.11b's batch is unchanged; an add-on venue's names its config and predicted file
+        if not config_path:
+            raise vb.Refused("an add-on venue's batch names the config it was built from: pass --config")
+        import addon_batch  # noqa: E402  (it imports verify_batch)
+        bad = ac.addon_predicted_problems(cfg)
+        if bad:
+            raise vb.Refused("the add-on's predicted file is not this build's: " + "; ".join(bad))
+        addon_batch.stamp(batch, cfg, config_path)
     import price_pools  # noqa: E402  (the Transaction Builder checksum, one definition)
     batch["meta"]["checksum"] = price_pools.deploy_tool().tx_builder_checksum(batch)
     return batch, [f"QuoteRegistry.setPriceVenue({v['key']} {v['factory']}, {v['kind']}, "
                    f"{str(action == APPROVE).lower()}) (R-QR-3; runbook 6.7)"]
 
 
-def evidence(rpc, v):
+def evidence(rpc, v, cfg=None, predicted=None):
     """Runbook 6.7 step 1: the venue's pins read live, each against arc_constants KNOWN_VENUES (read-only). Returns
-    (lines, problems)."""
+    (lines, problems). Run D3 (T4): an add-on venue's are `addon_evidence`'s too."""
     lines, bad = [], []
 
     def code_hash(a):
@@ -192,7 +212,45 @@ def evidence(rpc, v):
         except (ValueError, IndexError):
             got = "(no answer)"
         same("tickSpacings()", got, v["tiers"])
+    if v.get("addon"):
+        addon_evidence(rpc, v, cfg, predicted, code_hash, same)
     return lines, bad
+
+
+def addon_evidence(rpc, v, cfg, predicted, code_hash, same):
+    """Run D3 (T4): the reader's code hash, the Safe as owner, the reader's venueKind and currentPriceOnly, the venue's
+    other immutables against the predicted line, and each config asset's feed (key and parameters) or price."""
+    def addr(to, sig):
+        r = _call(rpc, to, selector(sig))
+        return "0x" + r[12:].hex() if len(r) == 32 else "(no answer)"
+
+    factory, reader = v["factory"], v["readerAddress"]
+    h, n = code_hash(reader)
+    same(f"reader {reader} runtime code hash ({n} bytes)", h, v["readerCodeHash"])
+    same("safe()", addr(factory, "safe()"), (cfg.get("addresses") or {}).get("safe"))
+    r = _call(rpc, reader, selector("venueKind()"))
+    same("the reader's venueKind()", "0x" + r.hex() if len(r) == 32 else "(no answer)", vb.b32(v["kind"]))
+    r = _call(rpc, reader, selector("currentPriceOnly()"))
+    same("the reader's currentPriceOnly()", int.from_bytes(r, "big") if len(r) == 32 else "(no answer)", 0)
+    same("usdc()", addr(factory, "usdc()"), ac.USDC)
+    if v["key"] == "RECORDER":
+        same("portal()", addr(factory, "portal()"), (predicted.get("portal") or {}).get("address"))
+        same("poolManager()", addr(factory, "poolManager()"), ac.POOL_MANAGER)
+    import addon_batch as ab  # noqa: E402  (it imports verify_batch)
+    for name, blk in (((cfg.get("addon") or {}).get("assets") or {}).items()):
+        _, asset = ab.asset_of(cfg, name)
+        if v["key"] == "RECORDER" and isinstance(blk.get("feed"), dict):
+            f = ab.recorder_feed(rpc, factory, asset)
+            if not f["poolId"]:
+                same(f"{name}'s feed", "none yet", "none yet")  # a feed the config plans, not added yet
+                continue
+            same(f"{name}'s key", json.dumps(ab.recorder_key(rpc, factory, asset), sort_keys=True),
+                 json.dumps(ab.key_of(blk["feed"]), sort_keys=True))
+            for k in ("minSpacing", "maxAge", "minSamples", "minLiquidity"):
+                same(f"{name}'s {k}", f[k], int(blk["feed"][k]))
+        if v["key"] == "SAFE_FEED" and isinstance(blk.get("price"), dict):
+            price, expiry = ab.feed_read(rpc, factory, asset)  # a read, not a pin: a price the config plans may not be set yet
+            same(f"{name}'s price {price}, expiry {expiry}", price, price)
 
 
 def post_check(rpc, cfg, predicted, v, quote, pool, window, min_liquidity, sigs):
@@ -205,19 +263,58 @@ def post_check(rpc, cfg, predicted, v, quote, pool, window, min_liquidity, sigs)
     if not approved or kind != vb.b32(v["kind"]):
         raise vb.Refused(f"priceVenues({v['factory']}) is ({approved}, {kind}), not (true, bytes32(\"{v['kind']}\")): the "
                          "approval is not executed, or another kind was set")
-    q = (cfg.get("quotes") or {}).get(quote)
+    q = vb.quote_block(cfg, quote)  # run D3 (T4): or a new asset in addon.assets
     if not isinstance(q, dict):
         raise vb.Refused(f"the config has no quote {quote!r}")
     spec = {"factory": vb.lo(v["factory"]), "pool": vb.lo(pool),
             "v4Key": {"currency0": vb.ZERO, "currency1": vb.ZERO, "fee": 0, "tickSpacing": 0, "hooks": vb.ZERO},
             "twapWindow": int(window), "minLiquidity": int(min_liquidity)}
     data = vb.calldata(sigs, vb.PPS_SIG, [vb.lo(q["address"]), [spec], 0])
+    if v.get("addon"):  # run D3 (T4): a new asset is not admitted yet, so its route is the reader's confirm
+        return approved, kind, addon_post_check(rpc, cfg, predicted, v, quote, q, spec, data)
     try:
         rpc.call("eth_call", [{"from": cfg["addresses"]["safe"], "to": qr, "data": data}, "latest"], cache=False)
     except rpc_mod.RpcError as e:
         raise vb.Refused(f"setPricePools({quote}, [{pool} on {v['key']}], 0) does not pass in an eth_call from the Safe: "
                          f"{e}")
     return approved, kind
+
+
+def addon_post_check(rpc, cfg, predicted, v, quote, q, spec, data):
+    """Run D3 (T4), read-only: setPricePools in an eth_call from the Safe when the quote is admitted (the reader's
+    `confirm` alone when it is not: admitting it is the same batch); `consult` for a recorded route; the reader's `read`.
+    Returns the price it answers (USD 1e18 per whole token)."""
+    import addon_batch as ab  # noqa: E402  (it imports verify_batch)
+    idx = ab.abi_index()
+    sigs = vb.sig_index(idx)
+    asset, factory, reader = vb.lo(q["address"]), v["factory"], v["readerAddress"]
+    try:
+        if vb.chain_admitted(rpc, predicted, asset):
+            rpc.call("eth_call", [{"from": cfg["addresses"]["safe"], "to": predicted["line"]["QuoteRegistry"], "data": data},
+                                  "latest"], cache=False)
+        else:
+            confirm = next(s for s in sigs if s.startswith("confirm("))
+            rpc.call("eth_call", [{"to": reader, "data": vb.calldata(sigs, confirm, [factory, spec])}, "latest"], cache=False)
+        window = spec["twapWindow"]
+        if v["key"] == "RECORDER":
+            consult = selector("consult(address,uint32)") + vb.word(asset).hex() + vb.word(window).hex()
+            rpc.call("eth_call", [{"to": factory, "data": consult}, "latest"], cache=False)
+            f = ab.recorder_feed(rpc, factory, asset)
+            pool_id = "0x" + f["poolId"].to_bytes(32, "big").hex()
+            token0 = ab.recorder_key(rpc, factory, asset)["currency0"]
+        else:
+            pool_id, token0 = "0x" + vb.word(asset).hex(), min(asset, vb.lo(ac.USDC), key=lambda a: int(a, 16))
+        dec = _call(rpc, asset, selector("decimals()"))
+        if len(dec) != 32:
+            raise vb.Refused(f"{quote} did not answer decimals()")
+        read = {"pool": factory, "poolId": pool_id, "quoteIsToken0": token0 == asset,
+                "quoteDecimals": int.from_bytes(dec, "big"), "usdDecimals": 6, "twapWindow": window,
+                "minLiquidity": spec["minLiquidity"]}
+        rs = next(s for s in sigs if s.startswith("read("))
+        r = rpc.call("eth_call", [{"to": reader, "data": vb.calldata(sigs, rs, [read])}, "latest"], cache=False)
+    except rpc_mod.RpcError as e:
+        raise vb.Refused(f"{quote} on {v['key']} does not pass: {e}")
+    return int(r, 16)
 
 
 def main(argv=None):
@@ -251,7 +348,8 @@ def main(argv=None):
                 raise vb.Refused(f"{a.factory!r} is not a known price venue")
             if rpc is None:
                 raise vb.Refused("evidence reads the chain: pass --rpc-url arc")
-            lines, bad = evidence(rpc, v)
+            predicted = vb.load(a.predicted) if v.get("addon") else None
+            lines, bad = evidence(rpc, v, cfg, predicted)
             print(f"price venue {v['key']} {v['factory']} ({v['stage']}, {v['kind']}): its pins read live")
             print("\n".join(lines))
             print("evidence: " + ("MATCHES every pin" if not bad else "REFUSED: " + "; ".join(bad)))
@@ -269,14 +367,15 @@ def main(argv=None):
                 raise vb.Refused(f"{a.factory!r} is not a known price venue")
             if rpc is None:
                 raise vb.Refused("post-check reads the chain: pass --rpc-url arc")
-            post_check(rpc, cfg, predicted, v, a.quote, a.pool, a.twap_window, a.min_liquidity,
-                       vb.sig_index(vb.abi_index()))
+            got = post_check(rpc, cfg, predicted, v, a.quote, a.pool, a.twap_window, a.min_liquidity,
+                             vb.sig_index(vb.abi_index()))
             print(f"post-check: priceVenues({v['factory']}) = (true, {v['kind']}); setPricePools({a.quote}, [{a.pool}], 0) "
-                  "passes in an eth_call from the Safe (nothing sent)")
+                  "passes in an eth_call from the Safe (nothing sent)" + (
+                      f"; the reader answers {got[2]} (USD 1e18 per whole token)" if len(got) == 3 else ""))
             return 0
         if not cfg.get("addresses", {}).get("safe"):
             raise vb.Refused("addresses.safe is null")
-        batch, notes = build(cfg, predicted, a.factory, action, a.predicted, rpc)
+        batch, notes = build(cfg, predicted, a.factory, action, a.predicted, rpc, a.config)
         with open(a.out, "w") as f:
             json.dump(batch, f, indent=2)
             f.write("\n")
