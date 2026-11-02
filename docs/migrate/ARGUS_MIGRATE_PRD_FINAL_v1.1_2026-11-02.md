@@ -1,8 +1,19 @@
-# Argus Migrate — Product Requirements Document (FINAL v1.0)
+# Argus Migrate — Product Requirements Document (FINAL v1.1)
 
 **Date:** 2026-11-02 · **Owners:** M and Potato · **Reviewer:** Andrew · **Repo:** iRedFox/ArgusPad, new folder `contracts-migrate/`, branch `feat/argus-migrate` off `arc-chain`
 **First case:** KAIRO (Tolly, Arc) → a new Portal 9 launch
-**Supersedes:** v0.1 (2026-11-01, kept unchanged for the record)
+**Supersedes:** v1.0 (2026-11-02) and v0.1 (2026-11-01). Both kept unchanged for the record.
+
+## v1.1 rulings (2026-11-02, after the M1 build; M1 report `docs/migrate/M1_BUILD_REPORT.md`)
+| ID | Question from M1 | Ruling |
+|---|---|---|
+| V1 | The 50% surplus bound added for audit M-1 | **Keep it, as a constant** (`MAX_INITIAL_SURPLUS_BPS = 5,000`). It is now part of R-5. A larger late reserve goes in through `topUp`, in the open. |
+| V2 | Late-claim arbitrage | **No code change.** Disclosed as AR-8. The owner keeps the late reserve small (runbook step 10). |
+| V3 | Duration floors and ceilings (L-5) | **Enforce them in the deploy script, not the contract.** The script refuses `depositDuration` outside 1–60 days, `claimDuration` outside 30–365 days and `cancelGrace` outside 7–90 days. The constructor stays chain-agnostic. |
+| V4 | Ownership moving to an EOA after deployment (L-8) | **Accepted risk** (AR-9). C9 holds at deployment; afterwards the Safe's own signers govern any transfer. |
+| V5 | `burnAll` burning each token separately (L-3) | **No change, provided the fork run proves it.** Both tokens are expected to accept transfers to `0x…dEaD`: Tolly burns its sell fee there (iq.wiki), and Portal 9 sends the seed buy there (R-POR-6). The fork test must assert a real KAIRO transfer to `0x…dEaD` succeeds. If it fails, this ruling is reopened. |
+| V6 | `outstanding` is `floor(totalDeposited × rate)`, not the sum of per-holder floors | **Accepted.** At most (depositors − 1) base units of dust stay reserved until the burn (AR-10). |
+| V7 | Tolly's factory and FeeLocker addresses | **Discover them on-chain:** `factory()` comes from the pool; the FeeLocker is the owner of the LP position, found from the pool's Mint events (G2). Each address is recorded with the evidence that identifies it. |
 
 ---
 
@@ -88,7 +99,7 @@
 - `latePenaltyBps` (default 2,500; ≤ 5,000)
 - `cancelGrace` (default 30 days)
 
-Refuses a zero address, `latePenaltyBps > 5,000`, a zero duration, and an owner without code (C9). The EOA refusal lives in the deploy script; the constructor stays chain-agnostic for tests.
+Refuses a zero address, `latePenaltyBps > 5,000` and a zero duration. The owner-without-code refusal (C9) and the duration bounds (V3) live in the deploy script; the constructor stays chain-agnostic for tests.
 
 ### 2.2 State machine
 `Created → Open → (Withdrawn → Claiming → Burned) | Cancelled`
@@ -111,7 +122,8 @@ Refuses a zero address, `latePenaltyBps > 5,000`, a zero duration, and an owner 
   - No cancel is possible after `withdrawDeposits`.
 - **R-5 `depositNewToken(address newToken, uint256 amount, uint256 rateWad)`** — `onlyOwner`, `Withdrawn → Claiming`.
   - `newToken` must be nonzero and not `oldToken`. `rateWad` must be > 0.
-  - Credits the balance delta. Requires `credited ≥ ceil(totalDeposited × rateWad / 1e18)` (C4). Sets `outstanding = Σ on-time entitlements`.
+  - Credits the balance delta. Requires `credited ≥ ceil(totalDeposited × rateWad / 1e18)` (C4). Sets `outstanding = floor(totalDeposited × rateWad / 1e18)`, an upper bound on Σ on-time entitlements (V6).
+  - **v1.1 (V1):** when `totalDeposited > 0`, it refuses a surplus above coverage greater than 50% of the deposit (`ExcessiveSurplus`). This catches a rate typed 2× or more too low, which would otherwise send depositors' value to the burn.
   - Sets `claimStart = now` and `burnAt = now + claimDuration` (C6). Emits `NewTokenDeposited(newToken, credited, rateWad, burnAt)`.
   - `topUp(uint256 amount)`: anyone, `Claiming`, adds new tokens (funds late claims).
 - **R-6 `claim()`** — `Claiming`, `now < burnAt`.
@@ -212,6 +224,8 @@ Refuses a zero address, `latePenaltyBps > 5,000`, a zero duration, and an owner 
    - **G1 (measure before launch day):** how often block N+1 shares block N's timestamp on Arc, and how transactions are ordered within a block.
    - If second 0 is missed, **do not chase it.** From second 1 the remainder can be front-run (v0.1 §4.4). The remainder then stays as USDC in the Safe, and its use is an open item for M (O1).
 10. **Set the rate:** `rateWad = (newTokensHeld − lateReserve) × 1e18 / totalDeposited`. Call `depositNewToken(newToken, newTokensHeld, rateWad)` from the Safe.
+    - The late reserve can be at most 50% of the deposit (V1). Keep it small, because of AR-8.
+    - Any larger reserve goes in through `topUp`.
 11. **Claims run for 90 days.** After that, anyone calls `burnAll()`.
 
 ---
@@ -226,6 +240,12 @@ Refuses a zero address, `latePenaltyBps > 5,000`, a zero duration, and an owner 
 - **AR-5 Snapshot trust.** The owner posts the root. The tool, CSV and self-check make it verifiable, not trustless.
 - **AR-6 Burn takes unclaimed entitlements** after 90 days (A6).
 - **AR-7 The source venue is unaudited** (Tolly, per iq.wiki).
+- **AR-8 Late-claim arbitrage (v1.1).** Once the owner sells into the Tolly pool, old tokens get cheap.
+  - A snapshot address that sold during the window can buy back up to its snapshot cap and late-claim at 75% of the rate, ahead of genuine late holders.
+  - The reserve is first come, first served.
+  - Mitigation: a small reserve, and disclosure in the announcement.
+- **AR-9 Ownership after deployment (v1.1).** C9 is enforced only at deployment. The Safe can later hand ownership to an EOA through `Ownable2Step`.
+- **AR-10 Rounding dust (v1.1).** At most (depositors − 1) base units of the new token stay reserved until `burnAll`.
 
 ## 7. Open items
 | ID | Item | Owner |
