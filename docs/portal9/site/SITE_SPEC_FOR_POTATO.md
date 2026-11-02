@@ -781,6 +781,165 @@ both followed by "Withdraw it from this page."; on an approval, "{returned} {sym
 burned; the {fee} USDC fee went to the fee router.", from the `Approved` event; never "refunded in full" for a
 rejection.
 
+### 2.6 Add-on quotes (v4 tokens) (run C9; M, 2026-11-01/02)
+
+Uniswap v4 tokens become Portal 9 quote assets through an **add-on the Safe enables after deploy day (after 12.11b)**,
+with no change to the line: `contracts-portal9/src` is untouched, and the registry takes the add-on through its open
+venue kinds (`setPriceReader`, `setPriceVenue`, `setPricePools`; `3fe7f7b7:contracts-portal9/src/ArgusV6QuoteRegistry.sol:301-307`,
+`:313-326`, `:331-373`). **Two models** (`ADDON_CONTRACTS.md`, intro and §1):
+- **M3, `V4_RECORDED_TWAP`:** a keeper-fed recorder, read as a mean over the route's window (at least 600 s) and
+  accepted only inside a band the Safe sets. For real assets (tokenized stocks, WETH-like tokens on hookless v4 USDC
+  pools); later, opt-in, for Argus tokens.
+- **M1, `SAFE_SET_PRICE`:** a USD price the Safe sets, with an expiry. For Argus-launched tokens, Portal 7/8 tokens
+  included, which are **M1-only** (M, 2026-11-01; `ADDON_CONTRACTS.md` §1 item 1).
+
+A quote can stop pricing (stale feed, out of band, expired), which refuses new launches on it (`PriceUnavailable`)
+while existing launches keep trading. **The add-on is not audited and nothing is deployed** (`ADDON_CONTRACTS.md`,
+intro). The site must work before it is enabled, after, and with it enabled for no quote at all.
+
+**Sources** (read only, with `git show`; no RPC). `[ADDON]` is branch `portal9/v4-quote-addon` at **`da459cd1`**:
+`[ADDON] src/<file>:<line>` means `da459cd1:contracts-portal9-addon/src/<file>:<line>`, and `ADDON_CONTRACTS.md` and
+`V4_QUOTE_READER_DESIGN.md` are under `docs/portal9/addon/` there. `[KEEPER]` is `portal9/audit-final-1-keeper` at
+**`ca2af9d2`**: `keeper/HANDOFF.md`, "Run B18". A bare `src/` here means `3fe7f7b7:contracts-portal9/src/`, the line.
+`[SITE]` is as in §0.
+
+#### 2.6.1 The quote list and each quote's price source
+
+**The list still comes from the QuoteRegistry, and the registry has no list view.** It has no enumerator
+(`src/ArgusV6QuoteRegistry.sol:113-184`), so the set of quotes is the index's: `QuoteAdmitted`, `QuoteRevokedSet` and
+`PricePoolsSet`, which PR #144's catalogue already holds (`[SITE] ark-web/lib/portal9EventCatalog.ts:78-82`; §3.5). Each
+row is then confirmed live: `admitted(quote)`, `revoked(quote)`, `kind(quote)`, `isUsd(quote)`, and shown only if
+admitted. A revoked quote is disabled with the §2.6.2 copy. **An add-on quote needs no new list logic**: `admitQuote`
+and `setPricePools` are the same two calls and events (`ADDON_CONTRACTS.md` §5).
+
+**The price source: `pricePools(quote)`.** It returns `(PricePool[] pools, uint16 maxDeviationBps)`
+(`src/ArgusV6QuoteRegistry.sol:159-161`), each entry `(address reader, bool currentPriceOnly, bytes32 kind, address pool,
+bytes32 poolId, bool quoteIsToken0, uint8 usdDecimals, uint32 twapWindow, uint128 minLiquidity)`
+(`src/types/ArgusV6Types.sol:169-179`). **`kind` picks the row's text**, entry by entry, because a route can hold up to
+three pools of mixed kinds (`:338`, `:349`; a mixed route shows each pool and says how they combine, `:424-452`). The
+entry's `pool` is the venue: the recorder or the feed. It is never the PoolManager and never the asset for these kinds
+([ADDON] `src/ArgusV6V4RecordedTwapReader.sol:71`, `src/ArgusV6SafePriceReader.sol:65`).
+
+| `kind` (bytes32 ASCII, left-aligned) | Value | The row shows (draft) | Reads |
+|---|---|---|---|
+| `V4_RECORDED_TWAP` | `0x56345f5245434f524445445f5457415000000000000000000000000000000000` | **"Recorded Uniswap v4 price, {window} average"**, with `{window}` from the entry's `twapWindow`: "10-minute" at 600. The window is the entry's, never a constant: the reader takes any value of at least 600 ([ADDON] `src/ArgusV6V4RecordedTwapReader.sol:38`, `:60`, `:75`). **"Allowed range ${bandLo}–${bandHi}"**. **"Last sample {age} ago"** | below |
+| `SAFE_SET_PRICE` | `0x534146455f5345545f5052494345000000000000000000000000000000000000` | **"Price set by the Argus Safe: ${price}, valid until {expiry}"**, the expiry as a local date and time and its UTC form; a price is valid through its expiry second ([ADDON] `src/ArgusV6SafePriceFeed.sol:19`, `src/ArgusV6SafePriceReader.sol:73`) | below |
+| `UNI_V3_TWAP`, `AERO_LITE_TWAP` | `0x554e495f56335f54574150000000000000000000000000000000000000000000`, `0x4145524f5f4c4954455f54574150000000000000000000000000000000000000` | As today: the venue and the window | `pool`, `twapWindow` |
+| `UNI_V4_SPOT` | `0x554e495f56345f53504f54000000000000000000000000000000000000000000` | As today: a current-price cross-check, never primary and never alone (`src/ArgusV6QuoteRegistry.sol:356`, `:440`) | `pool`, `poolId` |
+| any other | | "Unrecognised price source": shown, and the quote disabled for new launches. A kind is open to the Safe (`:313-326`), so the site names only those it knows | none |
+
+**M3: the reads, for each entry of kind `V4_RECORDED_TWAP`** (`[ADDON] src/ArgusV6V4PriceRecorder.sol`):
+1. `recorder.assetOfPool(entry.poolId)` must equal the quote (`:148`). Otherwise the row reads "Unrecognised price
+   source".
+2. `recorder.feed(quote)` (`:341-343`) returns the struct `(bytes32 poolId, uint32 minSpacing, uint32 maxAge, uint32
+   minSamples, uint16 index, uint16 card, int24 lastTick, bool nativeCounter, uint128 minLiquidity, uint128 bandLo,
+   uint128 bandHi)` (`:125-137`). The band is USD 1e18 per whole token, inclusive (`:135`, reader `:91`). `poolId` must
+   equal the entry's. `bandHi == 0` means no band, and a band can be moved but never cleared (`:280-287`).
+3. `recorder.observation(quote, feed.index)` (`:350-352`) returns `(uint32 ts, int56 tickCum, uint32 n, uint128 liq,
+   uint256 secPerLiqCum)` (`:117-123`). **The last sample's age = the latest block's timestamp − `ts`**, shown against
+   `maxAge`.
+
+**M1: the read, for each entry of kind `SAFE_SET_PRICE`.** `feed.priceOf(quote)` returns `(uint192 price, uint64 expiry)`,
+USD 1e18 per whole token (`[ADDON] src/ArgusV6SafePriceFeed.sol:17-20`, `:26`). `address(uint160(uint256(entry.poolId)))`
+must equal the quote: M1's pool id carries the asset (`[ADDON] src/ArgusV6SafePriceReader.sol:65`, `:70`;
+`ADDON_CONTRACTS.md` §1 item 2). Otherwise "Unrecognised price source". `price == 0` means never set, or cleared.
+
+**The price shown** is `priceUsd(quote)` = `(price1e18, updatedAt, ok)` (`src/ArgusV6QuoteRegistry.sol:387-397`) at one
+pinned block with the reads above. Label it as what it is: for M3 "10-minute average", never "current price"; it can
+differ from the pool's spot, and the reader never looks at the live pool ([ADDON]
+`src/ArgusV6V4RecordedTwapReader.sol:26-27`).
+
+**Every call and event this section adds.** All computed from the ABIs of the two builds, not typed by hand:
+[`recompute-selectors-c9.py`](recompute-selectors-c9.py) (§2.6.7). The registry's, the Portal's, the Zap's and the
+basket's rows are the line's and unchanged; they are listed because the add-on's views cannot be used without them. The
+recorder's and the feed's `usdc()` and `safe()`, and the two readers' `read`, `venueKind()` and `currentPriceOnly()`,
+have the same selector on each contract: the address decides which is called. Solidity names: `read` takes the tuple
+`PriceRead` (`src/types/ArgusV6Types.sol:182-190`); `keyOf` returns a `PoolKey`; `launches` returns `LaunchRecord`
+(`:136-146`).
+
+| Contract | Kind | Signature | Selector / topic0 | Returns | Why the site needs it |
+|---|---|---|---|---|---|
+| `ArgusV6QuoteRegistry` | function | `admitted(address)` | `0x0020d939` | `(bool)` | the quote list |
+| `ArgusV6QuoteRegistry` | function | `revoked(address)` | `0xfa01dc06` | `(bool)` | the quote list |
+| `ArgusV6QuoteRegistry` | function | `kind(address)` | `0x291c9c1b` | `(uint8)` | TOKEN or BASKET |
+| `ArgusV6QuoteRegistry` | function | `isUsd(address)` | `0x699bd26e` | `(bool)` | a USD quote has no pools |
+| `ArgusV6QuoteRegistry` | function | `decimals(address)` | `0xd449a832` | `(uint8)` | PriceRead.quoteDecimals |
+| `ArgusV6QuoteRegistry` | function | `pricePools(address)` | `0xa563cf15` | `((address,bool,bytes32,address,bytes32,bool,uint8,uint32,uint128)[],uint16)` | the price source |
+| `ArgusV6QuoteRegistry` | function | `priceUsd(address)` | `0xb5184459` | `(uint256,uint256,bool)` | pricing or not |
+| `ArgusV6QuoteRegistry` | function | `priceSourceHash(address)` | `0x73593e20` | `(bytes32)` | the launch preview |
+| `ArgusV6QuoteRegistry` | function | `priceVenues(address)` | `0xc595eb7e` | `(bool,bytes32)` | the address check |
+| `ArgusV6QuoteRegistry` | function | `priceReader(bytes32)` | `0xe9c860e3` | `(address)` | the address check |
+| `ArgusV6QuoteRegistry` | function | `isPriceReader(address)` | `0x2089432d` | `(bool)` | a replaced reader |
+| `ArgusV6QuoteRegistry` | function | `basketParts(address)` | `0xe9001be4` | `(address[],uint256[])` | a basket, by constituent |
+| `ArgusV6QuoteRegistry` | event | `QuoteAdmitted(address,uint8,bool,uint8,bytes32,uint256,uint8)` | `0x76d1028eb3a32f9babff269f544a544569eacfaa3174d0d7d321d14beb8982f5` |  | the quote list |
+| `ArgusV6QuoteRegistry` | event | `QuoteRevokedSet(address,bool,bool)` | `0x821c3990768f75196fde9ec040392b79909f3f722d3bcae4f836eda1b0095465` |  | the quote list |
+| `ArgusV6QuoteRegistry` | event | `PricePoolsSet(address,(address,bool,bytes32,address,bytes32,bool,uint8,uint32,uint128)[],uint16,bytes32,(address,bool,bytes32,address,bytes32,bool,uint8,uint32,uint128)[],uint16,bytes32)` | `0x6c093067471a1699bb58c6414fe20817489bd3331707e4ac93796bfbab79fe01` |  | a re-point: old and new hash |
+| `ArgusV6QuoteRegistry` | event | `PriceReaderSet(bytes32,address,address,bool)` | `0xc5acc20adad5331342e923b0472695208cd2e50558a89f628ae92542f51d9c58` |  | the add-on enabled |
+| `ArgusV6QuoteRegistry` | event | `PriceVenueSet(address,bool,bytes32,bool,bytes32)` | `0x1b018a86596f2f3299490de0385759d25c6cf116df8d1dbe3ad1287dbb1eb347` |  | the add-on enabled |
+| `ArgusV6Portal` | function | `previewTerms(address,uint16,uint16,uint16[4])` | `0x78a639da` | `(bytes32,uint256,uint16,uint256,uint256)` | the price used, the terms hash |
+| `ArgusV6Portal` | function | `quoteRegistry()` | `0xa0e5a3e2` | `(address)` | the registry |
+| `ArgusV6Portal` | function | `launches(address)` | `0x1f2d8550` | `((address,address,address,address,bytes32,uint256,int24,int24,bool))` | a Portal 9 quote: its hook and pool |
+| `ArgusV6Portal` | function | `isPortal9Launch(address)` | `0x63f2e218` | `(bool)` | an Argus token |
+| `ArgusV6Portal` | error | `PriceUnavailable()` | `0xcb08be81` |  | launch refused |
+| `ArgusV6Portal` | error | `TermsChanged(bytes32,bytes32)` | `0xedc2f1c3` |  | preview out of date |
+| `ArgusV6Portal` | error | `QuoteNotAdmitted()` | `0x7c009c7f` |  | launch refused |
+| `ArgusV6Portal` | error | `QuoteRevoked()` | `0x9cdfb6fa` |  | launch refused |
+| `ArgusV6Portal` | error | `SeedTooExpensive()` | `0x61f517dd` |  | seed above the bound |
+| `ArgusV6Zap` | function | `isWhitelisted(address)` | `0x3af32abf` | `(bool)` | a Zap leg |
+| `ArgusV6Basket` | function | `mint(uint256,address)` | `0x94bf804d` |  | mint |
+| `ArgusV6Basket` | function | `redeem(uint256,address)` | `0x7bde82f2` |  | redeem |
+| `ArgusV6Basket` | function | `amountsFor(uint256,bool)` | `0xf8e7032f` | `(uint256[])` | what mint pulls, what redeem pays |
+| `ArgusV6Basket` | function | `constituents()` | `0x6ebad4eb` | `(address[])` | the composition |
+| `ArgusV6Basket` | function | `unitAmounts()` | `0x43f3b30e` | `(uint256[])` | the composition |
+| `ArgusV6Basket` | error | `Undercollateralised(address)` | `0x46ca440f` |  | a mint refused |
+| `ArgusV6V4PriceRecorder` | function | `feed(address)` | `0xc6a5877a` | `((bytes32,uint32,uint32,uint32,uint16,uint16,int24,bool,uint128,uint128,uint128))` | band, maxAge, index, nativeCounter |
+| `ArgusV6V4PriceRecorder` | function | `observation(address,uint256)` | `0xc9d163d1` | `((uint32,int56,uint32,uint128,uint256))` | the last sample: ts, liq |
+| `ArgusV6V4PriceRecorder` | function | `keyOf(address)` | `0xfa073d76` | `((address,address,uint24,int24,address))` | the pool key: the route |
+| `ArgusV6V4PriceRecorder` | function | `assetOfPool(bytes32)` | `0xec0ef0d6` | `(address)` | pool id to asset |
+| `ArgusV6V4PriceRecorder` | function | `consult(address,uint32)` | `0x82413489` | `(int24,uint128,uint128,uint128,uint128,bool)` | tooling; the reader calls it |
+| `ArgusV6V4PriceRecorder` | function | `isKeeper(address)` | `0x6ba42aaa` | `(bool)` | operators |
+| `ArgusV6V4PriceRecorder` | function | `portal()` | `0x6425666b` | `(address)` | the address check |
+| `ArgusV6V4PriceRecorder` | function | `poolManager()` | `0xdc4c90d3` | `(address)` | the address check |
+| `ArgusV6V4PriceRecorder` | function | `usdc()` | `0x3e413bee` | `(address)` | the address check |
+| `ArgusV6V4PriceRecorder` | function | `safe()` | `0x186f0354` | `(address)` | the address check |
+| `ArgusV6V4PriceRecorder` | error | `UnknownFeed(address)` | `0x8baa010d` |  | no feed |
+| `ArgusV6V4PriceRecorder` | error | `WindowTooThin(uint32,uint32,uint32)` | `0xa3764032` |  | bad feed setting |
+| `ArgusV6V4PriceRecorder` | error | `ShortHistory(uint32,uint32)` | `0x937acaa4` |  | history short |
+| `ArgusV6V4PriceRecorder` | error | `Stale(uint32,uint32)` | `0x2147b2c0` |  | feed stale |
+| `ArgusV6V4PriceRecorder` | error | `TooFewSamples(uint32,uint32)` | `0xc70dfb52` |  | too few samples |
+| `ArgusV6V4PriceRecorder` | error | `LiquidityBelowFloor(uint128,uint128)` | `0xea3eda6f` |  | latest liquidity |
+| `ArgusV6V4PriceRecorder` | error | `WindowLiquidityBelowFloor(uint128,uint128)` | `0x2a19bc36` |  | window liquidity |
+| `ArgusV6V4PriceRecorder` | event | `FeedAdded(address,bytes32,address,bool,uint32,uint32,uint32,uint128)` | `0x63a0a25c2557a561c1d4266910d3aaf3967f0149f0cc0798b919ac1475022414` |  | indexed |
+| `ArgusV6V4PriceRecorder` | event | `FeedParamsSet(address,uint32,uint32,uint32,uint128,uint32,uint32,uint32,uint128)` | `0xfa3c9fb25607cfb17ac95fce9ad5125dc62e97baa2bc40e84f44461742a48758` |  | indexed |
+| `ArgusV6V4PriceRecorder` | event | `BandSet(address,uint128,uint128,uint128,uint128)` | `0x0a2e0f082b1f193cece76295a82afbb879b079d1b76278b7cb282a399f3d061b` |  | indexed |
+| `ArgusV6V4PriceRecorder` | event | `FeedRemoved(address,bytes32)` | `0x45490635347820e9bd52ff88a1bf09bbd1de935a92a5ad2d4e0e6dd5ea08f462` |  | indexed |
+| `ArgusV6V4PriceRecorder` | event | `KeeperSet(address,bool,bool)` | `0x4bb3e32aefe09c19a17e2a9d26f93de8837147f56f66b3d171d77b8a48eaa932` |  | indexed |
+| `ArgusV6V4PriceRecorder` | event | `NamedHookSet(address,bool,bool)` | `0x05532f3f5ce58258c508eb38dee427f19209648e3ad749381023bfbe41ccc74b` |  | indexed |
+| `ArgusV6V4PriceRecorder` | event | `Sampled(address,int24,uint128,uint32)` | `0x2d18b15a2fd98aafa51fc9a8f436413a866e388b5caceebffb22e6e4ae3cd6ec` |  | NOT indexed |
+| `ArgusV6V4RecordedTwapReader` | function | `read((address,bytes32,bool,uint8,uint8,uint32,uint128))` | `0x53fb0120` | `(uint256)` | the refusal |
+| `ArgusV6V4RecordedTwapReader` | function | `venueKind()` | `0x5f78d30b` | `(bytes32)` | the address check |
+| `ArgusV6V4RecordedTwapReader` | function | `currentPriceOnly()` | `0x9ff8fbc7` | `(bool)` | the address check |
+| `ArgusV6V4RecordedTwapReader` | error | `BandNotSet()` | `0x3d83cef9` |  | no band |
+| `ArgusV6V4RecordedTwapReader` | error | `OutsideBand(uint256,uint128,uint128)` | `0x43d507d1` |  | outside the band |
+| `ArgusV6V4RecordedTwapReader` | error | `LiquidityTooLow(uint256,uint256)` | `0x005f990f` |  | route floor |
+| `ArgusV6V4RecordedTwapReader` | error | `NoPrice()` | `0xc149905d` |  | no price |
+| `ArgusV6V4RecordedTwapReader` | error | `BadWindow()` | `0x5419376a` |  | bad window |
+| `ArgusV6V4RecordedTwapReader` | error | `PoolNotConfirmed()` | `0x4fb2a7b2` |  | no pool |
+| `ArgusV6SafePriceFeed` | function | `priceOf(address)` | `0xb95ed06f` | `(uint192,uint64)` | value and expiry |
+| `ArgusV6SafePriceFeed` | function | `usdc()` | `0x3e413bee` | `(address)` | the address check |
+| `ArgusV6SafePriceFeed` | function | `safe()` | `0x186f0354` | `(address)` | the address check |
+| `ArgusV6SafePriceFeed` | function | `maxExpirySpan()` | `0x89070246` | `(uint256)` | operators |
+| `ArgusV6SafePriceFeed` | event | `PriceSet(address,uint256,uint64,uint256,uint64,bool)` | `0xc936fd81c3fe61777d2826551a8ddee8ff651f7bbf7f58280e7187697afa1e56` |  | indexed |
+| `ArgusV6SafePriceFeed` | event | `PriceCleared(address,uint256,uint64)` | `0x156db62f484959c86ecd34b60a8565cfed07a730587f52b9330dd6f7fcd0769f` |  | indexed |
+| `ArgusV6SafePriceReader` | function | `read((address,bytes32,bool,uint8,uint8,uint32,uint128))` | `0x53fb0120` | `(uint256)` | the refusal |
+| `ArgusV6SafePriceReader` | function | `venueKind()` | `0x5f78d30b` | `(bytes32)` | the address check |
+| `ArgusV6SafePriceReader` | function | `currentPriceOnly()` | `0x9ff8fbc7` | `(bool)` | the address check |
+| `ArgusV6SafePriceReader` | error | `Expired(uint64)` | `0x95693653` |  | expired |
+| `Universal Router` | function | `execute(bytes,bytes[],uint256)` | `0x3593564c` |  | the send, and the quote under an impossible floor |
+| `Universal Router` | error | `V4TooLittleReceived(uint256,uint256)` | `0x8b063d73` |  | the quote and the floor |
+
+The hook's `portal()` read (§2.6.5, Portal 7/8 pools) is the same `portal()` selector as the recorder's.
+
 ## 3. The portable logic to carry over from PR #144
 
 G5's recommendation names four pieces of portable logic, and this window adds three register items. The
