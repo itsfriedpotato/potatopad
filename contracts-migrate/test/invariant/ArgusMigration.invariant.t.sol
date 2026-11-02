@@ -95,11 +95,16 @@ abstract contract InvariantBase is StdInvariant, Test {
         assertGe(mig.outstanding(), owedNow, "reserve must never fall below the real unpaid sum");
     }
 
-    /// Invariant 4. For every address, deposited + lateDeposited stays within its snapshot balance.
+    /// Invariant 4. For every address, deposited + lateDeposited stays within its snapshot balance. Checked on the
+    /// contract's counters and on what the token says really arrived, and the two must agree: a counter that
+    /// forgets earlier deposits would otherwise pass this by under-reporting them.
     function invariant_4_perAddressWithinSnapshot() public view {
         for (uint256 i; i < handler.actorCount(); i++) {
             address a = handler.actors(i);
             assertLe(mig.deposited(a) + mig.lateDeposited(a), handler.snapshotBalance(a));
+            assertLe(handler.ghostDepositCredited(a) + handler.ghostLateCredited(a), handler.snapshotBalance(a));
+            assertEq(mig.deposited(a), handler.ghostDepositCredited(a));
+            assertEq(mig.lateDeposited(a), handler.ghostLateCredited(a));
         }
     }
 

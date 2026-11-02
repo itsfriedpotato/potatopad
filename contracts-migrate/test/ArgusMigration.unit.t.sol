@@ -676,7 +676,6 @@ contract ArgusMigrationUnitTest is MigrationTestBase {
         vm.expectRevert(abi.encodeWithSelector(ArgusMigration.ClaimWindowClosed.selector, mig.burnAt()));
         mig.claim();
         assertEq(mig.entitlementOf(alice), 0);
-        assertEq(mig.lateReserve(), 0, "no late claim can run past burnAt");
     }
 
     function test_R6_claim_revert_nonDepositor() public {
@@ -1048,6 +1047,16 @@ contract ArgusMigrationUnitTest is MigrationTestBase {
         _deposit(alice, 1e18);
         assertEq(mig.entitlementOf(alice), 0);
         assertEq(mig.lateQuote(1e18), 0);
+    }
+
+    function test_R12_lateReserve_zeroPastBurnAt_withARealSurplus() public {
+        // Needs a surplus: with none the view reads zero anyway and this would prove nothing (a mutant survived that).
+        _toClaiming(300e18);
+        vm.warp(mig.burnAt() - 1);
+        assertEq(mig.lateReserve(), 300e18);
+        vm.warp(mig.burnAt());
+        assertEq(mig.lateReserve(), 0, "no late claim can run past burnAt");
+        assertEq(newT.balanceOf(address(mig)), 1_300e18, "the tokens are still here until burnAll");
     }
 
     function test_R12_lateReserve_saturatesWhenBalanceBelowOutstanding() public {

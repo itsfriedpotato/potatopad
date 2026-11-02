@@ -36,6 +36,9 @@ contract MigrationHandler is CommonBase, StdCheats, StdUtils {
     mapping(address actor => uint256 count) public ghostRefundCount;
     mapping(address actor => uint256 amount) public ghostRefundPaid;
     mapping(address actor => uint256 amount) public ghostLatePaid;
+    // What really arrived, from the token's balance. Invariant 4 must not trust the counters it is checking.
+    mapping(address actor => uint256 amount) public ghostDepositCredited;
+    mapping(address actor => uint256 amount) public ghostLateCredited;
     uint256 public ghostSumClaims;
     uint256 public ghostSumRefunds;
     uint256 public ghostWithdrawn;
@@ -87,14 +90,23 @@ contract MigrationHandler is CommonBase, StdCheats, StdUtils {
 
     // ---- the PRD's actions ----------------------------------------------------------------------
 
+    /// A quarter of attempts overshoot the room left by a meaningful amount. Measured: uniform amounts up to 110%
+    /// of the room almost never overshot after a first late deposit, so a mutant that forgot earlier late deposits
+    /// in the snapshot cap passed invariant 4.
+    function _amount(uint256 seed, uint256 room, uint256 snap) internal pure returns (uint256) {
+        if (uint256(keccak256(abi.encode(seed, "overshoot"))) % 4 == 0) return room + 1 + seed % (snap / 4 + 1);
+        return bound(seed, 0, room);
+    }
+
     function deposit(uint256 actorSeed, uint256 amountSeed) external {
         address actor = _actor(actorSeed);
         uint256 snap = snapshotBalance[actor];
-        // Up to 110% of the room left: real holders hold more than their snapshot and try to deposit it.
-        uint256 room = snap - mig.deposited(actor);
-        uint256 amount = bound(amountSeed, 0, room + room / 10 + 1);
+        // Real holders hold more than their snapshot and try to deposit it.
+        uint256 amount = _amount(amountSeed, snap - mig.deposited(actor), snap);
+        uint256 held = oldT.balanceOf(address(mig));
         vm.prank(actor);
         mig.deposit(amount, snap, _proofs[actor]);
+        ghostDepositCredited[actor] += oldT.balanceOf(address(mig)) - held;
     }
 
     function withdraw(uint256 seed) external {
@@ -165,11 +177,12 @@ contract MigrationHandler is CommonBase, StdCheats, StdUtils {
     function lateDepositAndClaim(uint256 actorSeed, uint256 amountSeed) external {
         address actor = _actor(actorSeed);
         uint256 snap = snapshotBalance[actor];
-        uint256 room = snap - mig.deposited(actor) - mig.lateDeposited(actor);
-        uint256 amount = bound(amountSeed, 0, room + room / 10 + 1);
+        uint256 amount = _amount(amountSeed, snap - mig.deposited(actor) - mig.lateDeposited(actor), snap);
         uint256 balanceBefore = newT.balanceOf(actor);
+        uint256 held = oldT.balanceOf(address(mig));
         vm.prank(actor);
         mig.lateDepositAndClaim(amount, snap, _proofs[actor]);
+        ghostLateCredited[actor] += oldT.balanceOf(address(mig)) - held;
         ghostLatePaid[actor] += newT.balanceOf(actor) - balanceBefore;
     }
 
