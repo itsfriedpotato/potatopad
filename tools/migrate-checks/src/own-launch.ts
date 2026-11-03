@@ -327,6 +327,12 @@ export interface SaleInput {
   withdrawnAmount: bigint;
   /** The migration's phase at the sale's block. */
   phaseAtSaleBlock: number;
+  /**
+   * The KAIRO withdrawn but not sold, stated by hand. withdrawDeposits takes the contract's whole balance, and a bundled sale is fixed
+   * before it runs, so someone sending the contract KAIRO between the read and the execution leaves that much unsold. Without this, 1 raw
+   * unit from a stranger would stop step 9 for good.
+   */
+  ackBelowWithdrawn?: bigint;
   launch: { blockNumber: bigint; transactionIndex: number };
 }
 
@@ -340,8 +346,10 @@ export function checkSale(i: SaleInput): bigint {
     .filter((l) => same(l.address, i.sourcePool) && l.topics[0] === V3_SWAP_TOPIC)
     .map((l) => decodeEventLog({ abi: SWAP_EVENTS, eventName: "Swap", topics: l.topics as [Hex, ...Hex[]], data: l.data, strict: true }).args)
     .map((a) => ({ recipient: a.recipient, oldDelta: quoteIs0 ? a.amount1 : a.amount0, quoteDelta: quoteIs0 ? a.amount0 : a.amount1 }));
-  const matching = swaps.filter((a) => same(a.recipient, i.owner) && a.oldDelta === i.withdrawnAmount);
-  if (matching.length !== 1) throw no(`has ${matching.length} swaps on the source pool ${i.sourcePool} paying the Safe ${i.owner} for exactly the ${i.withdrawnAmount} withdrawn, out of ${swaps.length} swaps. W3 has one sale in one transaction`);
+  const sold = i.withdrawnAmount - (i.ackBelowWithdrawn ?? 0n);
+  if (sold <= 0n) throw no(`--ack-sale-below-withdrawn ${i.ackBelowWithdrawn} is all of the ${i.withdrawnAmount} withdrawn`);
+  const matching = swaps.filter((a) => same(a.recipient, i.owner) && a.oldDelta === sold);
+  if (matching.length !== 1) throw no(`has ${matching.length} swaps on the source pool ${i.sourcePool} paying the Safe ${i.owner} for exactly the ${sold} expected of the ${i.withdrawnAmount} withdrawn, out of ${swaps.length} swaps. W3 has one sale in one transaction. If someone sent the migration KAIRO just before a bundled sale ran, so less was sold than withdrawn, state the exact difference with --ack-sale-below-withdrawn`);
   const { quoteDelta } = matching[0];
   if (quoteDelta >= 0n) throw no(`paid no quote token: its delta is ${quoteDelta}`);
   if (i.phaseAtSaleBlock < PHASE_WITHDRAWN) throw no(`came before the withdrawal: the migration was in phase ${i.phaseAtSaleBlock}`);

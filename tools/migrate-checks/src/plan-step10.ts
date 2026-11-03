@@ -203,8 +203,8 @@ async function readOwnLaunch(client: PublicClient, a: { hash: Hex; head: bigint;
 }
 
 /** Reads the Safe's sale and holds the launch's spend to it (Y3, Y4). Returns what the sale paid and the stated shortfall. */
-async function readSale(client: PublicClient, a: { hash: Hex; head: bigint; migration: Address; owner: Address; launch: OwnLaunchEvidence; launchIndex: number; ackShort?: bigint }) {
-  const { hash, head, migration, owner, launch, launchIndex, ackShort } = a;
+async function readSale(client: PublicClient, a: { hash: Hex; head: bigint; migration: Address; owner: Address; launch: OwnLaunchEvidence; launchIndex: number; ackShort?: bigint; ackSold?: bigint }) {
+  const { hash, head, migration, owner, launch, launchIndex, ackShort, ackSold } = a;
   let receipt;
   try {
     receipt = await withRetry(() => client.getTransactionReceipt({ hash }));
@@ -218,7 +218,7 @@ async function readSale(client: PublicClient, a: { hash: Hex; head: bigint; migr
   const poolToken0 = await withRetry(() => client.readContract({ address: sourcePool, abi: POOL_TOKEN0, functionName: "token0", blockNumber: head }));
   const existedThen = ((await withRetry(() => client.getCode({ address: migration, blockNumber: receipt.blockNumber }))) ?? "0x") !== "0x";
   const phaseAtSaleBlock = existedThen ? await withRetry(() => client.readContract({ address: migration, abi: MIGRATION, functionName: "phase", blockNumber: receipt.blockNumber })) : 0;
-  const proceeds = checkSale({ hash, status: receipt.status, blockNumber: receipt.blockNumber, transactionIndex: receipt.transactionIndex, logs: receipt.logs.map((l) => ({ address: l.address, topics: l.topics, data: l.data, logIndex: l.logIndex })), owner, sourcePool, oldToken, quoteToken, poolToken0, withdrawnAmount, phaseAtSaleBlock, launch: { blockNumber: launch.block, transactionIndex: launchIndex } });
+  const proceeds = checkSale({ hash, status: receipt.status, blockNumber: receipt.blockNumber, transactionIndex: receipt.transactionIndex, logs: receipt.logs.map((l) => ({ address: l.address, topics: l.topics, data: l.data, logIndex: l.logIndex })), owner, sourcePool, oldToken, quoteToken, poolToken0, withdrawnAmount, phaseAtSaleBlock, ackBelowWithdrawn: ackSold, launch: { blockNumber: launch.block, transactionIndex: launchIndex } });
   return { proceeds, short: checkDevBuySpend(proceeds, launch.spent, ackShort) };
 }
 
@@ -239,6 +239,7 @@ async function main(): Promise<number> {
       "migration-deploy-tx": { type: "string" },
       "sale-tx": { type: "string" },
       "ack-dev-buy-short": { type: "string" },
+      "ack-sale-below-withdrawn": { type: "string" },
       "ack-launch-terms": { type: "string" },
       "ack-launch-shape": { type: "string" },
       preflight: { type: "boolean" },
@@ -252,7 +253,7 @@ async function main(): Promise<number> {
   const url = process.env.ARC_RPC_URL;
   if (!url) throw new Error("ARC_RPC_URL is not set, so nothing was checked. Do not sign");
   const preflight = values.preflight === true;
-  if (preflight && ["new-token", "new-tokens-held", "launch-tx", "sale-tx", "json", "ack-safe-supply-bps", "ack-held-below-dev-buy", "ack-held-above-dev-buy", "ack-dev-buy-short", "ack-launch-terms", "ack-launch-shape", "accept-existing-balance"].some((name) => values[name as keyof typeof values] !== undefined)) throw new Error("--preflight takes only --migration, --safe, --portal and --migration-deploy-tx");
+  if (preflight && ["new-token", "new-tokens-held", "launch-tx", "sale-tx", "json", "ack-safe-supply-bps", "ack-held-below-dev-buy", "ack-held-above-dev-buy", "ack-dev-buy-short", "ack-sale-below-withdrawn", "ack-launch-terms", "ack-launch-shape", "accept-existing-balance"].some((name) => values[name as keyof typeof values] !== undefined)) throw new Error("--preflight takes only --migration, --safe, --portal and --migration-deploy-tx");
   for (const name of preflight ? (["migration", "portal", "safe"] as const) : (["migration", "new-token", "portal", "safe"] as const)) {
     if (!values[name] || !isAddress(values[name]!, { strict: true })) throw new Error(`--${name} must be an address, with a valid checksum if it's mixed case`);
   }
@@ -266,6 +267,7 @@ async function main(): Promise<number> {
   const deployTx = hash32("migration-deploy-tx");
   const saleTx = preflight ? ("0x" as Hex) : hash32("sale-tx");
   const ackShort = values["ack-dev-buy-short"] === undefined ? undefined : parseBaseUnits("ack-dev-buy-short", values["ack-dev-buy-short"]);
+  const ackSold = values["ack-sale-below-withdrawn"] === undefined ? undefined : parseBaseUnits("ack-sale-below-withdrawn", values["ack-sale-below-withdrawn"]);
   const ackTerms = values["ack-launch-terms"];
   if (ackTerms !== undefined && !/^\d+,\d+,\d+,\d+$/.test(ackTerms)) throw new Error("--ack-launch-terms must be buy,sell,dividends,mode");
   const ackShape = values["ack-launch-shape"];
@@ -304,7 +306,7 @@ async function main(): Promise<number> {
   if (maxSurplusBps !== MAX_INITIAL_SURPLUS_BPS) throw new PlanRefused(`the contract's MAX_INITIAL_SURPLUS_BPS is ${maxSurplusBps}, and W1 says ${MAX_INITIAL_SURPLUS_BPS}: this isn't the contract that was audited. This reads one getter and is no check of the bytecode: runbook step 3 (W7) is`);
   const { evidence: launch, launchIndex } = await readOwnLaunch(client, { hash: launchTx!.toLowerCase() as Hex, head: blockNumber, migration, owner, newToken, ackTerms, ackShape: ackShape as Hex | undefined });
   if (((await withRetry(() => client.getCode({ address: newToken, blockNumber }))) ?? "0x") === "0x") throw new PlanRefused(`no contract at new token ${newToken}`);
-  const sale = await readSale(client, { hash: saleTx, head: blockNumber, migration, owner, launch, launchIndex, ackShort });
+  const sale = await readSale(client, { hash: saleTx, head: blockNumber, migration, owner, launch, launchIndex, ackShort, ackSold });
   const [ownerBalance, existing, decimals, symbol, supply] = await Promise.all([t<bigint>("balanceOf", [owner]), t<bigint>("balanceOf", [migration]), t<number>("decimals"), t<string>("symbol"), t<bigint>("totalSupply")]);
 
   // The input that F-1 abuses. If holdings were worked out backwards from a rate, this is where it stops.
@@ -335,6 +337,7 @@ async function main(): Promise<number> {
   console.log(`  dev buy   ${launch.openingBuy.tokensOut} tokens to ${launch.openingBuy.recipient} for ${launch.openingBuy.quoteIn} raw quote. The Safe holds ${held}.`);
   const usdcLeft = await withRetry(() => client.readContract({ address: launch.quote, abi: ERC20, functionName: "balanceOf", args: [owner], blockNumber }));
   console.log(`  sale      ${saleTx} paid ${sale.proceeds} raw USDC. After the 2.5% fee, the launch spent ${launch.spent}, ${sale.short} raw short of it.`);
+  if (ackSold !== undefined) console.log(`  STATED BY HAND: --ack-sale-below-withdrawn ${ackSold}: that much of the withdrawn KAIRO wasn't sold, and is in the Safe. Be sure of it.`);
   console.log(`  USDC      the Safe still holds ${usdcLeft} raw. Y4 says none of the sale's USDC is left over. Only the signers can tell what this is.`);
   console.log(`  deploy    ${deployTx} is this migration's deployment, by the pinned creation code.\n`);
   for (const line of await migrationSummary({ client, chainId, block: blockNumber, migration })) console.log(line);
@@ -371,7 +374,7 @@ async function main(): Promise<number> {
   if (values.json) {
     writeFileSync(
       values.json,
-      `${JSON.stringify({ ok: true, readAt: new Date().toISOString(), statedByHand: { safeSupplyBps: ackSupply?.toString() ?? null, heldBelowDevBuy: ackBelow?.toString() ?? null, heldAboveDevBuy: ackAbove?.toString() ?? null, devBuyShort: ackShort?.toString() ?? null, launchTerms: ackTerms ?? null, launchShape: ackShape ?? null, existingBalance: acceptExisting?.toString() ?? null }, chainId, block: blockNumber.toString(), migration, owner, newToken, launchTx: launch.txHash, launchBlock: launch.block.toString(), portal: launch.portal, launchedToken: launch.token, launchQuote: launch.quote, poolId: launch.poolId, hook: launch.hook, amount: plan.amount.toString(), rateWad: plan.rateWad.toString(), outstanding: plan.outstanding.toString(), roundingDust: plan.roundingDust.toString(), approveData, depositData }, null, 2)}\n`,
+      `${JSON.stringify({ ok: true, readAt: new Date().toISOString(), statedByHand: { safeSupplyBps: ackSupply?.toString() ?? null, heldBelowDevBuy: ackBelow?.toString() ?? null, heldAboveDevBuy: ackAbove?.toString() ?? null, devBuyShort: ackShort?.toString() ?? null, saleBelowWithdrawn: ackSold?.toString() ?? null, launchTerms: ackTerms ?? null, launchShape: ackShape ?? null, existingBalance: acceptExisting?.toString() ?? null }, chainId, block: blockNumber.toString(), migration, owner, newToken, launchTx: launch.txHash, launchBlock: launch.block.toString(), portal: launch.portal, launchedToken: launch.token, launchQuote: launch.quote, poolId: launch.poolId, hook: launch.hook, amount: plan.amount.toString(), rateWad: plan.rateWad.toString(), outstanding: plan.outstanding.toString(), roundingDust: plan.roundingDust.toString(), approveData, depositData }, null, 2)}\n`,
     );
   }
   console.log(`\nPLAN OK: ${checks.length} of ${checks.length} checks passed.`);
