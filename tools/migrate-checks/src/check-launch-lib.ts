@@ -53,6 +53,7 @@ export type LaunchCode =
   | "NOT_A_SAFE"
   | "WRONG_PHASE"
   | "MIGRATION"
+  | "PRICE_NOT_ONE"
   | "PLAN_FILE";
 
 export class LaunchRefused extends Error {
@@ -175,6 +176,8 @@ export function decodeLaunchCall(tx: SafeTx, i: { planPortal: Address; migration
 
 export interface LaunchRead {
   safe: Address;
+  /** previewTerms' price for the quote, 1e18 per whole USD. */
+  priceUsd: bigint;
   /** The launcher's USDC at the read block. */
   safeUsdc: bigint;
   allowance: bigint;
@@ -214,6 +217,8 @@ const same = (a: Address, b: Address) => getAddress(a) === getAddress(b);
 /** Every term against the plan and the read block, in the order of AA3's list. Returns the math it used, so the summary shows it. */
 export function checkLaunchTerms(p: LaunchParams, plan: LaunchPlan, r: LaunchRead, stated: LaunchStated = {}): LaunchMath {
   const no = (code: LaunchCode, why: string) => new LaunchRefused(code, why);
+  // The margin's limit rests on the curve being fixed before the launch. That holds for a $1 quote, and a reader's price could move.
+  if (r.priceUsd !== 10n ** 18n) throw no("PRICE_NOT_ONE", `the Portal prices USDC at ${r.priceUsd}, not 1e18. The opening tick then follows a price reader, so the curve isn't fixed before the launch`);
   // Y3, Y4: everything goes in, minus exactly the seed and any fee.
   if (p.openingBuyQuote === 0n) throw no("NO_DEV_BUY", "the opening buy is 0, and Y3 says the whole buy is one dev buy");
   const spent = p.openingBuyQuote + r.seed + r.launchFee;
@@ -257,7 +262,7 @@ export function checkLaunchTerms(p: LaunchParams, plan: LaunchPlan, r: LaunchRea
 
 // ---- the simulation's result
 
-export type LaunchSimCode = "SIM_REVERTED" | "SIM_SAFE_FAILED" | "SIM_LAUNCHER" | "SIM_RECIPIENT" | "SIM_OUTPUT" | "SIM_CURVE" | "SIM_USDC_LEFT" | "SIM_BONDED" | "SIM_HOLDINGS" | "SIM_NOT_ONE_LAUNCH";
+export type LaunchSimCode = "SIM_REVERTED" | "SIM_SAFE_FAILED" | "SIM_LAUNCHER" | "SIM_RECIPIENT" | "SIM_OUTPUT" | "SIM_CURVE" | "SIM_USDC_LEFT" | "SIM_BONDED" | "SIM_HOLDINGS" | "SIM_NOT_ONE_LAUNCH" | "SIM_CREATOR";
 
 export class LaunchSimFailed extends Error {
   constructor(
@@ -270,6 +275,7 @@ export class LaunchSimFailed extends Error {
 
 export interface LaunchSimResult {
   launcher: Address;
+  creator: Address;
   recipient: Address;
   tokensOut: bigint;
   usdcAfter: bigint;
@@ -278,7 +284,8 @@ export interface LaunchSimResult {
 }
 
 /** What the fork must show after the exact transaction ran from the Safe. `dust` is the USDC the plan left, stated or 0. */
-export function checkLaunchSimulation(s: LaunchSimResult, a: { safe: Address; minTokensOut: bigint; curveTokensOut: bigint; dust: bigint }): void {
+export function checkLaunchSimulation(s: LaunchSimResult, a: { safe: Address; payoutWallet: Address; minTokensOut: bigint; curveTokensOut: bigint; dust: bigint }): void {
+  if (!same(s.creator, a.payoutWallet)) throw new LaunchSimFailed("SIM_CREATOR", `the creator of record is ${s.creator}, and the plan says ${a.payoutWallet}`);
   if (!same(s.launcher, a.safe)) throw new LaunchSimFailed("SIM_LAUNCHER", `Launched.launcher is ${s.launcher}, not the Safe ${a.safe}`);
   if (!same(s.recipient, a.safe)) throw new LaunchSimFailed("SIM_RECIPIENT", `OpeningBuy's recipient is ${s.recipient}, not the Safe ${a.safe}`);
   if (s.tokensOut < a.minTokensOut) throw new LaunchSimFailed("SIM_OUTPUT", `the opening buy paid ${s.tokensOut}, below minTokensOut ${a.minTokensOut}`);

@@ -79,6 +79,8 @@ const PHASE_CLAIMING = 3;
 const ALLOWED_CHAINS = new Set([5042, 31337]);
 /** An Arc head this old means the endpoint is stuck or isn't Arc. The plan is meant for "the current block". */
 const MAX_HEAD_AGE_SECONDS = 600n;
+/** --block may be this far behind the head: about a minute on Arc. */
+const MAX_BLOCKS_BEHIND = 120n;
 
 class SimulationMismatch extends Error {}
 
@@ -244,6 +246,7 @@ async function main(): Promise<number> {
       "ack-launch-terms": { type: "string" },
       "ack-launch-shape": { type: "string" },
       preflight: { type: "boolean" },
+      block: { type: "string" },
       "ack-held-below-dev-buy": { type: "string" },
       "ack-held-above-dev-buy": { type: "string" },
       "ack-safe-supply-bps": { type: "string" },
@@ -254,7 +257,7 @@ async function main(): Promise<number> {
   const url = process.env.ARC_RPC_URL;
   if (!url) throw new Error("ARC_RPC_URL is not set, so nothing was checked. Do not sign");
   const preflight = values.preflight === true;
-  if (preflight && ["new-token", "new-tokens-held", "launch-tx", "sale-tx", "json", "ack-safe-supply-bps", "ack-held-below-dev-buy", "ack-held-above-dev-buy", "ack-dev-buy-short", "ack-sale-below-withdrawn", "ack-launch-terms", "ack-launch-shape", "accept-existing-balance"].some((name) => values[name as keyof typeof values] !== undefined)) throw new Error("--preflight takes only --migration, --safe, --portal and --migration-deploy-tx");
+  if (preflight && ["new-token", "new-tokens-held", "launch-tx", "sale-tx", "json", "ack-safe-supply-bps", "ack-held-below-dev-buy", "ack-held-above-dev-buy", "ack-dev-buy-short", "ack-sale-below-withdrawn", "ack-launch-terms", "ack-launch-shape", "accept-existing-balance", "block"].some((name) => values[name as keyof typeof values] !== undefined)) throw new Error("--preflight takes only --migration, --safe, --portal and --migration-deploy-tx");
   for (const name of preflight ? (["migration", "portal", "safe"] as const) : (["migration", "new-token", "portal", "safe"] as const)) {
     if (!values[name] || !isAddress(values[name]!, { strict: true })) throw new Error(`--${name} must be an address, with a valid checksum if it's mixed case`);
   }
@@ -287,7 +290,11 @@ async function main(): Promise<number> {
   const chainId = await withRetry(() => client.getChainId());
   if (!ALLOWED_CHAINS.has(chainId)) throw new Error(`chain id ${chainId} is neither Arc mainnet 5042 nor local 31337`);
   const head = await withRetry(() => client.getBlock());
-  const blockNumber = head.number;
+  // A stranger sending dust every block would make any typed number stale at the head, for as long as they keep paying. So a recent block can be named.
+  if (values.block !== undefined && !/^\d+$/.test(values.block)) throw new Error("--block must be digits only");
+  const blockNumber = values.block === undefined ? head.number : BigInt(values.block);
+  if (blockNumber > head.number) throw new Error(`block ${blockNumber} is beyond the head ${head.number}`);
+  if (head.number - blockNumber > MAX_BLOCKS_BEHIND) throw new PlanRefused(`block ${blockNumber} is ${head.number - blockNumber} behind the head, and the limit is ${MAX_BLOCKS_BEHIND}`);
   const headAge = BigInt(Math.floor(Date.now() / 1000)) - head.timestamp;
   if (chainId === 5042 && headAge > MAX_HEAD_AGE_SECONDS) throw new PlanRefused(`the endpoint's head is ${headAge} seconds old, so this isn't the current block`);
   const m = <T>(functionName: string) => withRetry(() => client.readContract({ address: migration, abi: MIGRATION, functionName: functionName as never, blockNumber }) as Promise<T>);
@@ -323,7 +330,7 @@ async function main(): Promise<number> {
   const plan = computePlan({ newTokensHeld: held, totalDeposited });
 
   const unit = (raw: bigint) => `${formatUnits(raw, decimals)} ${symbol}`;
-  console.log(`chain ${chainId}, block ${blockNumber} (head, ${headAge}s old), migration ${migration}, owner ${owner}`);
+  console.log(`chain ${chainId}, block ${blockNumber} (${blockNumber === head.number ? `head, ${headAge}s old` : `${head.number - blockNumber} BLOCKS BEHIND THE HEAD ${head.number}: anything sent to the Safe since isn't in this plan, and stays there`}), migration ${migration}, owner ${owner}`);
   if (chainId === 31337) console.log("CHAIN 31337. NOT FOR SIGNING: Arc's pins, USDC, Y7, V3's bounds and the head's age were not checked.");
   console.log(`\nOWN LAUNCH (Z2): this transaction is the owner Safe's launch of exactly this token.`);
   if (launch.shapeStated) console.log("  STATED BY HAND: --ack-launch-shape skipped the check of what the Safe executed. The launcher and the Safe's ExecutionSuccess are checked, but a launchWithPermit relayed on the Safe's signature would pass this too. Be sure.");
@@ -338,6 +345,7 @@ async function main(): Promise<number> {
   console.log(`  dev buy   ${launch.openingBuy.tokensOut} tokens to ${launch.openingBuy.recipient} for ${launch.openingBuy.quoteIn} raw quote. The Safe holds ${held}.`);
   const usdcLeft = await withRetry(() => client.readContract({ address: launch.quote, abi: ERC20, functionName: "balanceOf", args: [owner], blockNumber }));
   console.log(`  sale      ${saleTx} paid ${sale.proceeds} raw USDC. After the 2.5% fee, the launch spent ${launch.spent}, ${sale.short} raw short of it.`);
+  for (const [flag, value] of [["ack-held-below-dev-buy", ackBelow], ["ack-held-above-dev-buy", ackAbove], ["ack-dev-buy-short", ackShort], ["ack-safe-supply-bps", ackSupply], ["ack-launch-terms", ackTerms], ["accept-existing-balance", acceptExisting]] as const) if (value !== undefined) console.log(`  STATED BY HAND: --${flag} ${value}. Be sure of it.`);
   if (ackSold !== undefined) console.log(`  STATED BY HAND: --ack-sale-below-withdrawn ${ackSold}: that much of the withdrawn KAIRO wasn't sold, and the Safe held at least that at the sale's block. Be sure of it.`);
   console.log(`  USDC      the Safe still holds ${usdcLeft} raw. Y4 says none of the sale's USDC is left over. Only the signers can tell what this is.`);
   console.log(`  deploy    ${deployTx} is this migration's deployment, by the pinned creation code.\n`);

@@ -118,6 +118,7 @@ async function main(): Promise<number> {
   // ---- what this sale can buy at step 8. Cancel is the alternative, and it's gone once this runs.
   const [, seed, , launchFee, price] = await withRetry(() => client.readContract({ address: portal, abi: PORTAL_TERMS, functionName: "previewTerms", args: [USDC, 100, 100, [10_000, 0, 0, 0]], blockNumber: block }));
   const devBuy = floor.sell.amountOut - (floor.sell.amountOut * 250n) / 10_000n - seed - launchFee;
+  if (devBuy <= 0n) throw new BundleRefused("NOTHING_TO_WITHDRAW", `this sale pays ${floor.sell.amountOut} raw USDC, which after the 2.5% doesn't cover the launch's seed ${seed} and fee ${launchFee}. There could be no launch, and cancel() would be gone: this is the cancel path`);
   const projectedBps = devBuy > 0n ? (openingBuyCurve({ token: "0xFFfFfFffFFfffFFfFFfFFFFFffFFFffffFfFFFfF", quote: USDC, priceUsd: price, decimals: 6, seed, openingBuy: devBuy, buyTaxBps: 100 }).tokensOut * 10_000n) / 10n ** 27n : 0n;
 
   // ---- the batch, read back from its own bytes before anything relies on it
@@ -150,6 +151,7 @@ async function main(): Promise<number> {
   const builder = txBuilderJson({ chainId, safe, name: "Argus Migrate steps 5-6", description: `withdrawDeposits, approve and sell ${amount} raw KAIRO, minOut ${minOut} raw USDC, read at block ${block}`, legs, createdAt: Number(readBlock.timestamp) * 1000 });
   console.log(`BUNDLE-SELL, chain ${chainId}, block ${block}${block === headBlock.number ? " (head)" : ` (${headBlock.number - block} blocks behind the head ${headBlock.number})`}, pool ${POOL}.`);
   for (const line of await migrationSummary({ client, chainId, block, migration })) console.log(line);
+  if (block !== headBlock.number) console.log(`THIS READ IS ${headBlock.number - block} BLOCKS OLD. The floor is from that block's pool: re-run at the head unless someone is racing the read.`);
   console.log(`\nWHAT YOU ARE SIGNING. Read each line against the plan.`);
   console.log(`  1. The Safe ${safe} takes every deposited KAIRO out of the migration: ${formatUnits(amount, 18)} (${amount} raw). After this, cancel() is gone. Depositors recorded ${totalDeposited} raw${amount === totalDeposited ? ", the same" : `, and ${amount - totalDeposited} raw more was sent to the contract directly, which is sold with it`}.`);
   console.log(`  2. The Safe approves SwapRouter02 ${SWAP_ROUTER_02} for exactly that.`);
@@ -171,7 +173,7 @@ async function main(): Promise<number> {
   console.log(recentText === undefined ? `\nSAFE TRANSACTION. Nothing has been sent. Re-run this at the block you sign.` : `\n--recent-reference-blocks WAS USED, SO THE RECENT CHECK WAS WEAKENED. NOT FOR SIGNING.`);
   console.log(`  to ${named} (${multiSend.name}, canonical, code checked on Arc at this block), value 0, operation 1 (DELEGATECALL)`);
   console.log(`  data ${call.data}`);
-  console.log(`  safeTxHash ${safeTxHash} at nonce ${nonce}, Safe version ${version}. Compare this with what your wallet shows. If the Safe app picked another MultiSend, the hash differs: check its address against the list in README.md.`);
+  console.log(`  safeTxHash ${safeTxHash} at nonce ${nonce}, Safe version ${version}. Compare this with what your wallet shows. If the Safe app picked another MultiSend, re-run this with --multi-send and that address, and the hash must then match. Any other difference means it isn't this transaction: don't sign.`);
   console.log(`\nINNER CALLS, each a CALL with value 0:`);
   legs.forEach((l, i) => {
     console.log(`  ${i + 1}. to ${l.to}`);

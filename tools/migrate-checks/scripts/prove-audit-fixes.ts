@@ -59,6 +59,7 @@ async function main() {
   };
   const planner = (a: { mig: Address; deployTx: Hex; saleTx: Hex }, token: Address, held: bigint, launchTx: Hex, extra: string[] = []) => tool("plan-step10", ["--migration", a.mig, "--new-token", token, "--new-tokens-held", held.toString(), "--safe", safe, "--portal", portal, "--migration-deploy-tx", a.deployTx, "--sale-tx", a.saleTx, "--launch-tx", launchTx, ...extra]);
   const scenario = async (name: string, body: () => Promise<void>) => {
+    if (process.env.ONLY && !name.startsWith(process.env.ONLY)) return;
     const id = (await r.raw("evm_snapshot", [])) as Hex;
     try {
       await body();
@@ -190,6 +191,91 @@ async function main() {
     await r.passWindow();
     const res = tool("bundle-sell", ["--migration", m, "--safe", safe, "--portal", portal, "--migration-deploy-tx", fresh.transactionHash, "--recent-reference-blocks", "1"]);
     assert(res.status === 2 && res.stderr.includes("NOTHING_TO_WITHDRAW"), `exit ${res.status}`);
+  });
+
+  // ---- the second round
+  const approved = async (s_: Address, call: SafeCall, nonce: bigint) => {
+    const hash = await client.readContract({ address: s_, abi: SAFE_ABI, functionName: "getTransactionHash", args: [call.to, call.value, call.data, call.operation, call.safeTxGas, 0n, 0n, ZERO, ZERO, nonce] });
+    const owners = [SIGNER_A, SIGNER_B].sort((x, y) => (BigInt(x) < BigInt(y) ? -1 : 1));
+    for (const o of owners) await r.tx(o, s_, encodeFunctionData({ abi: SAFE_ABI, functionName: "approveHash", args: [hash] }), "approve the hash");
+    const sigs = concatHex(owners.flatMap((o) => [`0x${o.slice(2).padStart(64, "0")}` as Hex, `0x${"0".repeat(64)}` as Hex, "0x01" as Hex]));
+    return encodeFunctionData({ abi: SAFE_ABI, functionName: "execTransaction", args: [call.to, call.value, call.data, call.operation, call.safeTxGas, 0n, 0n, ZERO, ZERO, sigs] });
+  };
+
+  await scenario("B-M-1 a stranger bundles a failing Safe transaction after the launch: the launch still plans", async () => {
+    const s = await openAndBundle(FULL);
+    const sale = await r.safeCall(safe, s.call);
+    const a = { mig: s.mig, deployTx: s.deployTx, saleTx: sale.transactionHash };
+    const l = await toLaunch(a);
+    const nonce = await client.readContract({ address: safe, abi: SAFE_ABI, functionName: "nonce" });
+    const failing: SafeCall = { ...plain(USDC, encodeFunctionData({ abi: ERC20, functionName: "transfer", args: [STRANGER, 10n ** 30n] })), safeTxGas: 200_000n };
+    const legs = [{ to: safe, data: await approved(safe, plain(portal, l.data), nonce) }, { to: safe, data: await approved(safe, failing, nonce + 1n) }];
+    const theirs = await r.newSafe(undefined, [STRANGER], 1n);
+    const wrapped = await r.safeCall(theirs, plain(s.batch.multiSend, encodeFunctionData({ abi: MULTI_SEND, functionName: "multiSend", args: [encodeMultiSend(legs)] }), 1));
+    assert(wrapped.status === "success", "the wrap reverted");
+    assert((await client.readContract({ address: safe, abi: SAFE_ABI, functionName: "nonce" })) === nonce + 2n, "the failing one should have used its nonce");
+    const plan = planner(a, l.token, await balance(l.token, safe), wrapped.transactionHash);
+    assert(plan.status === 0, `plan: exit ${plan.status}, ${plan.stderr.slice(0, 240)}`);
+  });
+
+  await scenario("B-M-1b a failure right after the launch that is the launch's own execution is still refused", async () => {
+    // A launch's own failure reverts its logs, so its Launched can't exist: this is what the unit test pins with synthetic logs, and on the rig a failed launch.
+    const s = await openAndBundle(FULL);
+    const sale = await r.safeCall(safe, s.call);
+    const a = { mig: s.mig, deployTx: s.deployTx, saleTx: sale.transactionHash };
+    const l = await toLaunch(a);
+    const failed = await r.safeCall(safe, { ...plain(portal, `${l.data.slice(0, 200)}` as Hex), safeTxGas: 300_000n });
+    assert(failed.status === "success", "the outer transaction should succeed");
+    const plan = planner(a, l.token, 1n, failed.transactionHash);
+    assert(plan.status === 2 && plan.stderr.includes("SAFE_EXECUTION_FAILED"), `exit ${plan.status}, ${plan.stderr.slice(0, 200)}`);
+  });
+
+  await scenario("B-M-2 a stranger's dust every block can't hold plan-step10 back: --block reads a pinned block, and its amounts still work at the head", async () => {
+    const s = await openAndBundle(FULL);
+    const sale = await r.safeCall(safe, s.call);
+    const a = { mig: s.mig, deployTx: s.deployTx, saleTx: sale.transactionHash };
+    const l = await toLaunch(a);
+    const launched = await r.safeCall(safe, plain(portal, l.data));
+    const held = await balance(l.token, safe);
+    const readBlock = await client.getBlockNumber();
+    // After the read, a stranger sends the Safe one raw unit. The seed's burned tokens are simply the handiest source of it.
+    const DEAD = getAddress("0x000000000000000000000000000000000000dEaD");
+    await r.raw("anvil_setBalance", [DEAD, "0x3635C9ADC5DEA00000"]);
+    await r.tx(DEAD, l.token, encodeFunctionData({ abi: ERC20, functionName: "transfer", args: [safe, 1n] }), "dust");
+    const stale = planner(a, l.token, held, launched.transactionHash);
+    assert(stale.status === 2, `at the head, the typed number is stale: exit ${stale.status}`);
+    const json = join(tmp, `p${n++}.json`);
+    const pinned = planner(a, l.token, held, launched.transactionHash, ["--block", readBlock.toString(), "--json", json]);
+    assert(pinned.status === 0, `pinned: exit ${pinned.status}, ${pinned.stderr.slice(0, 240)}`);
+    assert(pinned.stdout.includes("BEHIND THE HEAD"), "it must say the read is behind the head");
+    const tooOld = planner(a, l.token, held, launched.transactionHash, ["--block", (readBlock - 200n).toString()]);
+    assert(tooOld.status === 2, `over 120 blocks back: exit ${tooOld.status}`);
+    const out = JSON.parse(readFileSync(json, "utf8"));
+    await r.safeExec(safe, l.token, out.approveData, "the printed approve");
+    await r.safeExec(safe, s.mig, out.depositData, "the printed deposit");
+    assert((await balance(l.token, safe)) === 1n, "the dust stays in the Safe, and the depositors' rate came from the dev buy");
+  });
+
+  await scenario("B-L-1 a sale that can't even pay the seed is refused before cancel is gone", async () => {
+    await r.dealKairo(DEPOSITOR, 10n ** 19n);
+    await r.raw("anvil_setBalance", [DEPOSITOR, "0x3635C9ADC5DEA00000"]);
+    const { mig, deployTx } = await r.newOpenMigration(safe, 1n, DEPOSITOR);
+    await r.passWindow();
+    const res = tool("bundle-sell", ["--migration", mig, "--safe", safe, "--portal", portal, "--migration-deploy-tx", deployTx, "--recent-reference-blocks", "1"]);
+    assert(res.status === 2 && res.stderr.includes("NOTHING_TO_WITHDRAW"), `exit ${res.status}, ${res.stderr.slice(0, 200)}`);
+  });
+
+  await scenario("B-L-7 plan-step10 marks each statement in its output", async () => {
+    const s = await openAndBundle(FULL);
+    const sale = await r.safeCall(safe, s.call);
+    const a = { mig: s.mig, deployTx: s.deployTx, saleTx: sale.transactionHash };
+    const l = await toLaunch(a);
+    const launched = await r.safeCall(safe, plain(portal, l.data));
+    const held = await balance(l.token, safe);
+    await r.safeExec(safe, l.token, encodeFunctionData({ abi: ERC20, functionName: "transfer", args: [STRANGER, 5n] }), "tokens leave");
+    const plan = planner(a, l.token, held - 5n, launched.transactionHash, ["--ack-held-below-dev-buy", "5"]);
+    assert(plan.status === 0, `exit ${plan.status}, ${plan.stderr.slice(0, 200)}`);
+    assert(plan.stdout.includes("STATED BY HAND: --ack-held-below-dev-buy 5"), "no marker");
   });
 
   const failed = results.filter((x) => !x[1]);

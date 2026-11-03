@@ -107,13 +107,13 @@ async function main(): Promise<number> {
   const pr = <T>(functionName: string, args: readonly unknown[]) => withRetry(() => client.readContract({ address: portal, abi: PORTAL, functionName: functionName as never, args: args as never, blockNumber: block }) as Promise<T>);
   const usdcRead = <T>(functionName: string, args: readonly unknown[]) => withRetry(() => client.readContract({ address: USDC, abi: ERC20, functionName: functionName as never, args: args as never, blockNumber: block }) as Promise<T>);
   const [terms, safeUsdc, allowance, registry, token] = await Promise.all([pr<readonly [Hex, bigint, number, bigint, bigint]>("previewTerms", [p.quote, p.buyTaxBps, p.sellTaxBps, p.alloc]), usdcRead<bigint>("balanceOf", [plan.safe]), usdcRead<bigint>("allowance", [plan.safe, portal]), pr<Address>("quoteRegistry", []), pr<Address>("predictToken", [plan.safe, p.tokenSalt, p.name, p.symbol])]);
-  const [termsHash, seed, , launchFee, priceUsed] = terms;
+  const [termsHash, seed, treasuryBps, launchFee, priceUsed] = terms;
   const reg = <T>(functionName: string, args: readonly unknown[]) => withRetry(() => client.readContract({ address: registry, abi: REGISTRY, functionName: functionName as never, args: args as never, blockNumber: block }) as Promise<T>);
   const [isQuoteSymbol, decimals] = await Promise.all([reg<boolean>("isQuoteSymbol", [keccak256(toBytes(p.symbol))]), reg<number>("decimals", [USDC])]);
   const saleProceeds = await readSaleProceeds(client, plan, block, { sourcePool, oldToken, quoteToken, withdrawn, ackSold });
 
   const curve = openingBuyCurve({ token, quote: USDC, priceUsd: priceUsed, decimals, seed, openingBuy: p.openingBuyQuote, buyTaxBps: p.buyTaxBps });
-  const math = checkLaunchTerms(p, plan, { safe: plan.safe, safeUsdc, allowance, seed, launchFee, termsHash, isQuoteSymbol, blockTimestamp: readBlock.timestamp, saleProceeds, curveTokensOut: curve.tokensOut, curveUnfilled: curve.unfilled }, stated);
+  const math = checkLaunchTerms(p, plan, { safe: plan.safe, priceUsd: priceUsed, safeUsdc, allowance, seed, launchFee, termsHash, isQuoteSymbol, blockTimestamp: readBlock.timestamp, saleProceeds, curveTokensOut: curve.tokensOut, curveUnfilled: curve.unfilled }, stated);
 
   // ---- the exact transaction, from the Safe, at the read block
   const fork = await startFork(url, block, chainId);
@@ -134,7 +134,7 @@ async function main(): Promise<number> {
   if (simToken !== getAddress(token)) throw new LaunchSimFailed("SIM_HOLDINGS", `the launch created ${simToken}, and predictToken said ${token}`);
   const tok = <T>(functionName: string, args: readonly unknown[] = []) => fork.client.readContract({ address: simToken, abi: ERC20, functionName: functionName as never, args: args as never }) as Promise<T>;
   const [tokensHeld, supply, usdcAfter, bonded, allowanceAfter] = await Promise.all([tok<bigint>("balanceOf", [plan.safe]), tok<bigint>("totalSupply"), fork.client.readContract({ address: USDC, abi: ERC20, functionName: "balanceOf", args: [plan.safe] }), fork.client.readContract({ address: evidence.hook, abi: HOOK, functionName: "bonded" }), fork.client.readContract({ address: USDC, abi: ERC20, functionName: "allowance", args: [plan.safe, portal] })]);
-  checkLaunchSimulation({ launcher: evidence.launcher, recipient: evidence.openingBuy.recipient, tokensOut: evidence.openingBuy.tokensOut, usdcAfter, tokensHeld, bonded }, { safe: plan.safe, minTokensOut: p.minTokensOut, curveTokensOut: curve.tokensOut, dust: math.left });
+  checkLaunchSimulation({ launcher: evidence.launcher, creator: evidence.creator, recipient: evidence.openingBuy.recipient, tokensOut: evidence.openingBuy.tokensOut, usdcAfter, tokensHeld, bonded }, { safe: plan.safe, payoutWallet: plan.payoutWallet, minTokensOut: p.minTokensOut, curveTokensOut: curve.tokensOut, dust: math.left });
   // What step 9 will hold this launch to, so that a pass here can't become a refusal there for good.
   if (stated.usdcVsSale === undefined) checkDevBuySpend(saleProceeds, evidence.spent, undefined);
   const shareBps = (tokensHeld * 10_000n) / supply;
@@ -158,8 +158,8 @@ async function main(): Promise<number> {
   console.log(`       pool opens at tick ${curve.tickStart} (bond tick ${curve.tickBond}), price from the Portal's $${formatUnits(priceUsed, 18)} per USDC; the seed buys ${curve.seedTokens} tokens`);
   console.log(`       opening buy ${p.openingBuyQuote} less ${p.buyTaxBps} bps buy tax ${curve.tax} = ${curve.netIn} into the curve, which pays ${curve.tokensOut} tokens`);
   console.log(`       least allowed = ceil(${curve.tokensOut} * (10000 - ${plan.slippageMarginBps}) / 10000) = ${math.minAllowed}. The real pool on the fork paid ${evidence.openingBuy.tokensOut}, the same to the raw unit.`);
-  console.log(`  6. Taxes ${p.buyTaxBps} and ${p.sellTaxBps} bps. Lanes: creator ${p.alloc[0]}, burn ${p.alloc[1]}, dividends ${p.alloc[2]}, liquidity ${p.alloc[3]}.`);
-  console.log(`  7. Creator of record and fee payout: the KAIRO team's ${p.payout.wallet}, for good (Z1).`);
+  console.log(`  6. Taxes ${p.buyTaxBps} and ${p.sellTaxBps} bps. Lanes: creator ${p.alloc[0]}, burn ${p.alloc[1]}, dividends ${p.alloc[2]}, liquidity ${p.alloc[3]}. The treasury takes ${treasuryBps} bps of every fee first, frozen for this token by the launch.`);
+  console.log(`  7. Creator of record and fee payout: ${p.payout.wallet}, the plan's KAIRO team wallet, for good (Z1). Check that address with the team yourself.`);
   console.log(`  8. Terms hash ${p.expectedTermsHash}, equal to previewTerms at this block. If any fee, share or price source changes before this lands, the launch reverts and nothing is lost.`);
   console.log(`  9. Limits: maxSeedQuote ${p.maxSeedQuote} (the seed is ${seed}), maxLaunchFee ${p.maxLaunchFee} (the fee is ${launchFee}). Deadline ${p.deadline}, ${hours(p.deadline - readBlock.timestamp)} after this block. It stays executable until then: don't leave it signed.`);
   console.log(` 10. Snipe list: ${p.snipeList.length === 0 ? "empty" : p.snipeList.join(", ")}.`);

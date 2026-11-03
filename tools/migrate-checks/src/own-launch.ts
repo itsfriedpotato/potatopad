@@ -230,9 +230,9 @@ export function checkOwnLaunch(i: OwnLaunchInput): OwnLaunchEvidence {
   const { tx, owner, portal, quoteToken, newToken, record } = i;
   if (tx.status !== "success") throw new OwnLaunchRefused("TX_FAILED", `transaction ${tx.hash} reverted`);
   const fromSafe = tx.logs.filter((l) => same(l.address, owner));
-  if (fromSafe.some((l) => l.topics[0] === SAFE_EXECUTION_FAILURE_TOPIC)) throw new OwnLaunchRefused("SAFE_EXECUTION_FAILED", `the owner Safe ${owner} logged ExecutionFailure in ${tx.hash}: the outer transaction succeeded and the Safe's call failed`);
-
   const launchLogs = tx.logs.filter((l) => same(l.address, portal) && l.topics[0] === LAUNCHED_TOPIC);
+  // A launch that failed inside the Safe leaves no Launched. A failure elsewhere in the transaction belongs to some other Safe execution, which a stranger can bundle here.
+  if (launchLogs.length === 0 && fromSafe.some((l) => l.topics[0] === SAFE_EXECUTION_FAILURE_TOPIC)) throw new OwnLaunchRefused("SAFE_EXECUTION_FAILED", `the owner Safe ${owner} logged ExecutionFailure in ${tx.hash}, and nothing launched: the outer transaction succeeded and the Safe's call failed`);
   if (launchLogs.length === 0) throw new OwnLaunchRefused("NO_LAUNCH_EVENT", `${tx.hash} has no Launched event from the configured Portal ${portal}`);
   const decoded = launchLogs.map((l) => ({ log: l, e: decodeEventLog({ abi: PORTAL_EVENTS, eventName: "Launched", topics: l.topics as [Hex, ...Hex[]], data: l.data, strict: true }).args }));
   // A stranger's own launch beside the Safe's signed one is noise. Two naming the Safe aren't the runbook's one launch.
@@ -245,8 +245,10 @@ export function checkOwnLaunch(i: OwnLaunchInput): OwnLaunchEvidence {
   const shapeStated = i.ackShape !== undefined;
   if (i.ackShape !== undefined && i.ackShape.toLowerCase() !== tx.hash.toLowerCase()) throw new OwnLaunchRefused("NOT_EXECUTED_BY_SAFE", `--ack-launch-shape ${i.ackShape} isn't this transaction ${tx.hash}`);
   if (!shapeStated) assertSafeExecutedLaunch(tx, owner, portal, quoteToken, log.logIndex);
-  // The Safe logs ExecutionSuccess once its call has returned, so one must follow the launch.
-  if (!fromSafe.some((l) => l.topics[0] === SAFE_EXECUTION_SUCCESS_TOPIC && l.logIndex > log.logIndex)) throw new OwnLaunchRefused("NOT_EXECUTED_BY_SAFE", `the owner Safe logged no ExecutionSuccess after the launch in ${tx.hash}`);
+  // The Safe logs how its execution ended once its call has returned, so the first such log after the launch is the launch's own.
+  const ended = fromSafe.filter((l) => l.logIndex > log.logIndex && (l.topics[0] === SAFE_EXECUTION_SUCCESS_TOPIC || l.topics[0] === SAFE_EXECUTION_FAILURE_TOPIC)).sort((a, b) => a.logIndex - b.logIndex)[0];
+  if (ended?.topics[0] === SAFE_EXECUTION_FAILURE_TOPIC) throw new OwnLaunchRefused("SAFE_EXECUTION_FAILED", `the owner Safe logged ExecutionFailure right after the launch in ${tx.hash}`);
+  if (!ended) throw new OwnLaunchRefused("NOT_EXECUTED_BY_SAFE", `the owner Safe logged no ExecutionSuccess after the launch in ${tx.hash}`);
   if (!same(e.quote, quoteToken)) throw new OwnLaunchRefused("QUOTE_NOT_USDC", `the launch is quoted in ${getAddress(e.quote)}, not the migration's quote token ${quoteToken}`);
 
   const expectedPool = launchPoolId(newToken, quoteToken, e.hook);

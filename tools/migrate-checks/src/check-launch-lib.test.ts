@@ -15,7 +15,7 @@ const ZERO32 = `0x${"0".repeat(64)}` as Hex;
 
 const params = (o: Partial<LaunchParams> = {}): LaunchParams => ({ name: "Kairo", symbol: "KAI", tokenSalt: ZERO32, hookSalt: ZERO32, partsSalt: ZERO32, buyTaxBps: 100, sellTaxBps: 100, alloc: [10_000, 0, 0, 0], quote: USDC, payout: { mode: 0, wallet: TEAM, split: [], provider: ZERO32, subject: 0n }, snipeList: [], openingBuyQuote: 989_990n, openingBuyRecipient: SAFE, minTokensOut: 995n, devLock: { lockBps: 0, firstUnlockAfter: 0, interval: 0, count: 0 }, maxSeedQuote: 10n, expectedTermsHash: TERMS, deadline: 1_500n, maxLaunchFee: 0n, ...o });
 const plan: LaunchPlan = { name: "Kairo", symbol: "KAI", payoutWallet: TEAM, migration: a(0x400), migrationDeployTx: ZERO32, safe: SAFE, portal: PORTAL, saleTx: ZERO32, slippageMarginBps: 50, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: 1_000_000n, maxLaunchFeeRaw: 1_000_000n, deadlineWindowSeconds: 3_600n, snipeList: [] };
-const read = (o: Partial<LaunchRead> = {}): LaunchRead => ({ safe: SAFE, safeUsdc: 990_000n, allowance: 990_000n, seed: 10n, launchFee: 0n, termsHash: TERMS, isQuoteSymbol: false, blockTimestamp: 1_000n, saleProceeds: (990_000n * 10_000n) / 9_750n, curveTokensOut: 1_000n, curveUnfilled: 0n, ...o });
+const read = (o: Partial<LaunchRead> = {}): LaunchRead => ({ safe: SAFE, priceUsd: 10n ** 18n, safeUsdc: 990_000n, allowance: 990_000n, seed: 10n, launchFee: 0n, termsHash: TERMS, isQuoteSymbol: false, blockTimestamp: 1_000n, saleProceeds: (990_000n * 10_000n) / 9_750n, curveTokensOut: 1_000n, curveUnfilled: 0n, ...o });
 const code = (c: string) => (e: unknown) => e instanceof LaunchRefused && e.code === c;
 
 test("the terms pass as they stand", () => {
@@ -84,6 +84,7 @@ test("each term refuses by its own name", () => {
   assert.throws(() => checkLaunchTerms(params(), plan, read({ allowance: 989_999n })), code("ALLOWANCE_SHORT"));
   assert.throws(() => checkLaunchTerms(params(), plan, read({ isQuoteSymbol: true })), code("SYMBOL_IS_QUOTE"));
   assert.throws(() => checkLaunchTerms(params(), plan, read({ curveUnfilled: 1n })), code("CURVE_CANNOT_FILL"));
+  assert.throws(() => checkLaunchTerms(params(), plan, read({ priceUsd: 10n ** 18n + 1n })), code("PRICE_NOT_ONE"));
   assert.doesNotThrow(() => checkLaunchTerms(params({ snipeList: [a(10), a(9)] }), { ...plan, snipeList: [a(9), a(10)] }, read()));
 });
 
@@ -121,9 +122,9 @@ test("the plan file is strict", () => {
 });
 
 test("the simulation's result: each failure by its own name", () => {
-  const good = { launcher: SAFE, recipient: SAFE, tokensOut: 1_000n, usdcAfter: 0n, tokensHeld: 1_000n, bonded: false };
-  const want = { safe: SAFE, minTokensOut: 995n, curveTokensOut: 1_000n, dust: 0n };
+  const good = { launcher: SAFE, creator: TEAM, recipient: SAFE, tokensOut: 1_000n, usdcAfter: 0n, tokensHeld: 1_000n, bonded: false };
+  const want = { safe: SAFE, payoutWallet: TEAM, minTokensOut: 995n, curveTokensOut: 1_000n, dust: 0n };
   assert.doesNotThrow(() => checkLaunchSimulation(good, want));
-  const cases: Array<[Partial<typeof good>, string]> = [[{ launcher: a(9) }, "SIM_LAUNCHER"], [{ recipient: a(9) }, "SIM_RECIPIENT"], [{ tokensOut: 994n }, "SIM_OUTPUT"], [{ tokensOut: 999n }, "SIM_CURVE"], [{ usdcAfter: 1n }, "SIM_USDC_LEFT"], [{ bonded: true }, "SIM_BONDED"], [{ tokensHeld: 999n }, "SIM_HOLDINGS"]];
+  const cases: Array<[Partial<typeof good>, string]> = [[{ creator: a(9) }, "SIM_CREATOR"], [{ launcher: a(9) }, "SIM_LAUNCHER"], [{ recipient: a(9) }, "SIM_RECIPIENT"], [{ tokensOut: 994n }, "SIM_OUTPUT"], [{ tokensOut: 999n }, "SIM_CURVE"], [{ usdcAfter: 1n }, "SIM_USDC_LEFT"], [{ bonded: true }, "SIM_BONDED"], [{ tokensHeld: 999n }, "SIM_HOLDINGS"]];
   for (const [o, c] of cases) assert.throws(() => checkLaunchSimulation({ ...good, ...o }, want), (e: unknown) => e instanceof LaunchSimFailed && e.code === c, c);
 });

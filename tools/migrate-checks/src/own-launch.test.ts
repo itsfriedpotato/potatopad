@@ -89,7 +89,11 @@ test("the Safe's own launch passes and gives the evidence", () => {
 
 test("a reverted transaction is refused", () => refuses(input({ status: "reverted" }), "TX_FAILED"));
 test("a Safe failure inside a successful transaction is refused", () => refuses(input({ logs: [safeLog(SAFE_EXECUTION_FAILURE_TOPIC, 1)] }), "SAFE_EXECUTION_FAILED"));
-test("a failure logged next to a launch is refused too", () => refuses(input({ logs: [launched(), seedLog(), opening(), safeLog(SAFE_EXECUTION_SUCCESS_TOPIC, 9), safeLog(SAFE_EXECUTION_FAILURE_TOPIC, 10)] }), "SAFE_EXECUTION_FAILED"));
+test("a failure right after the launch is the launch's own, and is refused", () => refuses(input({ logs: [launched(), seedLog(), opening(), safeLog(SAFE_EXECUTION_FAILURE_TOPIC, 9), safeLog(SAFE_EXECUTION_SUCCESS_TOPIC, 10)] }), "SAFE_EXECUTION_FAILED"));
+test("a failure in another Safe execution beside the launch, which a stranger can bundle, is noise", () => {
+  assert.equal(checkOwnLaunch(input({ logs: [launched(), seedLog(), opening(), safeLog(SAFE_EXECUTION_SUCCESS_TOPIC, 9), safeLog(SAFE_EXECUTION_FAILURE_TOPIC, 10)] })).token, TOKEN);
+  assert.equal(checkOwnLaunch(input({ logs: [safeLog(SAFE_EXECUTION_FAILURE_TOPIC, 0), launched(), seedLog(), opening(), safeLog(SAFE_EXECUTION_SUCCESS_TOPIC, 9)] })).token, TOKEN);
+});
 test("no Launched event is refused", () => refuses(input({ logs: [safeLog(SAFE_EXECUTION_SUCCESS_TOPIC, 9)] }), "NO_LAUNCH_EVENT"));
 test("the same event from another contract doesn't count", () => refuses(input({ logs: [launched({ address: STRANGER }), safeLog(SAFE_EXECUTION_SUCCESS_TOPIC, 9)] }), "NO_LAUNCH_EVENT"));
 test("two launches in one transaction are refused", () => refuses(input({ logs: [launched(), opening(), launched({ token: OTHER, logIndex: 6 }), safeLog(SAFE_EXECUTION_SUCCESS_TOPIC, 9)] }), "MORE_THAN_ONE_LAUNCH"));
