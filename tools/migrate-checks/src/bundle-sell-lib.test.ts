@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { getAddress, keccak256 } from "viem";
-import { bundleCall, bundleLegs, BundleRefused, BundleSimFailed, checkAtomic, checkBundleEnd, checkDeadlineSeconds, checkGivenTerms, checkLaunchReady, decodeGivenBundle, parseGivenBundle, checkMultiSend, checkWithdrawable, floorBpsFrom, floorFor } from "./bundle-sell-lib.js";
+import { bundleCall, bundleLegs, BundleRefused, BundleSimFailed, checkAtomic, checkBundleEnd, checkDeadlineSeconds, checkGivenTerms, checkLaunchReady, decodeGivenBundle, parseGivenBundle, checkMultiSend, checkWithdrawable, floorBpsFrom, floorFor, refuseFloorFlags } from "./bundle-sell-lib.js";
 import { decodeMultiSendLegs } from "./own-launch.js";
 import { computeFloor, MAX_BELOW_REFERENCE_BPS } from "./sell-floor-lib.js";
 
@@ -23,12 +23,12 @@ test("the floor is W3's, and can only be tighter", () => {
   assert.equal(floorFor(1_000n, 100n), 990n);
   assert.equal(floorFor(1_001n, 100n), (1_001n * 99n) / 100n);
   assert.equal(floorFor(1_000n, 0n), 1_000n);
-  assert.equal(floorBpsFrom(undefined, undefined), 100n);
-  assert.equal(floorBpsFrom(50n, undefined), 50n);
-  assert.throws(() => floorBpsFrom(101n, undefined));
-  assert.equal(floorBpsFrom(undefined, 300n), 300n);
-  for (const bad of [100n, 501n]) assert.throws(() => floorBpsFrom(undefined, bad));
-  assert.throws(() => floorBpsFrom(50n, 300n));
+  assert.equal(floorBpsFrom(undefined), 100n);
+  assert.equal(floorBpsFrom(50n), 50n);
+  assert.equal(floorBpsFrom(100n), 100n);
+  assert.throws(() => floorBpsFrom(101n), refusal("FLOOR_TOO_WIDE"));
+  for (const flag of ["--ack-wider-floor-bps", "--ack-wider-floor-bps=300", "--floor", "--min-out=1", "--minout", "--slippage-bps"]) assert.throws(() => refuseFloorFlags([flag, "300"]), refusal("FLOOR_TOO_WIDE"), flag);
+  assert.doesNotThrow(() => refuseFloorFlags(["--floor-bps", "50", "--floor-bps=50", "--migration", "0x01"]));
   assert.equal(MAX_BELOW_REFERENCE_BPS, 500n, "AA2 keeps the 5% limit");
   assert.equal(typeof computeFloor, "function");
 });
@@ -107,7 +107,8 @@ test("a proposed batch: rebuilt from what's expected and compared byte for byte"
 });
 
 test("a proposed batch's floor and deadline, at this block", () => {
-  const ok = { minOut: 9_800n, deadline: 200n, output: 10_000n, floorBps: 100n, blockTimestamp: 100n };
+  const ok = { minOut: 9_900n, deadline: 200n, output: 10_000n, blockTimestamp: 100n };
   assert.doesNotThrow(() => checkGivenTerms(ok));
-  for (const o of [{ minOut: 9_799n }, { deadline: 100n }, { deadline: 86_501n }]) assert.throws(() => checkGivenTerms({ ...ok, ...o }), refusal("VERIFY_MISMATCH"), JSON.stringify(o, (_, v) => (typeof v === "bigint" ? v.toString() : v)));
+  assert.throws(() => checkGivenTerms({ ...ok, minOut: 9_899n }), refusal("FLOOR_TOO_WIDE"), "one raw unit past W3's floor");
+  for (const o of [{ deadline: 100n }, { deadline: 86_501n }]) assert.throws(() => checkGivenTerms({ ...ok, ...o }), refusal("VERIFY_MISMATCH"), JSON.stringify(o, (_, v) => (typeof v === "bigint" ? v.toString() : v)));
 });

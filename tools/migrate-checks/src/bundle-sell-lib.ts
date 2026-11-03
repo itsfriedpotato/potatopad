@@ -6,7 +6,7 @@ import { decodeFunctionData, encodeFunctionData, getAddress, parseAbi, type Addr
 import { checkSale, decodeMultiSendLegs, type LaunchLog } from "./own-launch.js";
 import { encodeMultiSend, MULTI_SEND_CODE, parseSafeTxFile, refundProblem, type SafeCall } from "./safe-tx.js";
 
-export type BundleCode = "WRONG_PHASE" | "DEPOSIT_WINDOW_OPEN" | "NOTHING_TO_WITHDRAW" | "MULTISEND_NOT_CANONICAL" | "SAFE_HOLDS_KAIRO" | "NOT_A_SAFE" | "MIGRATION" | "POOL" | "STALE" | "LAUNCH_NOT_READY" | "VERIFY_MISMATCH";
+export type BundleCode = "WRONG_PHASE" | "DEPOSIT_WINDOW_OPEN" | "NOTHING_TO_WITHDRAW" | "MULTISEND_NOT_CANONICAL" | "SAFE_HOLDS_KAIRO" | "NOT_A_SAFE" | "MIGRATION" | "POOL" | "STALE" | "LAUNCH_NOT_READY" | "VERIFY_MISMATCH" | "FLOOR_TOO_WIDE";
 
 export class BundleRefused extends Error {
   constructor(
@@ -32,19 +32,20 @@ export function checkWithdrawable(a: { phase: number; depositEnd: bigint; blockT
 }
 
 /**
- * The floor: W3's output less 1%, or a tighter margin. A stranger's sell of about 1% reverts a signed batch for the price of a round trip,
- * and can repeat it at every re-sign, so a wider floor exists as a statement by hand, up to the same 5% as the reference limit. That departs from W3.
+ * The floor: W3's output less 1%, or a tighter margin. Nothing widens it (BB1). A stranger who keeps reverting the sale by selling first costs only
+ * time: the answer is signing privately and re-signing, and cancelStale after the grace period is the last resort. A wider floor costs depositors money.
  */
 export const MAX_FLOOR_BPS = 100n;
-export const MAX_STATED_FLOOR_BPS = 500n;
-export function floorBpsFrom(floorBps: bigint | undefined, statedWider: bigint | undefined): bigint {
-  if (statedWider !== undefined) {
-    if (floorBps !== undefined) throw new Error("--floor-bps and --ack-wider-floor-bps can't both be given");
-    if (statedWider <= MAX_FLOOR_BPS || statedWider > MAX_STATED_FLOOR_BPS) throw new Error(`--ack-wider-floor-bps must be above ${MAX_FLOOR_BPS} and at most ${MAX_STATED_FLOOR_BPS}`);
-    return statedWider;
-  }
-  if (floorBps !== undefined && floorBps > MAX_FLOOR_BPS) throw new Error(`--floor-bps must be from 0 to ${MAX_FLOOR_BPS}: W3's floor is 1%`);
+export function floorBpsFrom(floorBps: bigint | undefined): bigint {
+  if (floorBps !== undefined && floorBps > MAX_FLOOR_BPS) throw new BundleRefused("FLOOR_TOO_WIDE", `--floor-bps ${floorBps} is past W3's ${MAX_FLOOR_BPS} bps. It can only tighten the floor. If someone keeps reverting the sale by selling first, re-sign privately. cancelStale after the grace period is the last resort`);
   return floorBps ?? MAX_FLOOR_BPS;
+}
+/** Only --floor-bps touches the floor, so any other flag about it is someone trying to widen it. Refused by name, whatever it's called. */
+export function refuseFloorFlags(argv: readonly string[]): void {
+  for (const arg of argv) {
+    const name = arg.split("=")[0];
+    if (name.startsWith("--") && name !== "--floor-bps" && /floor|min-?out|slippage/i.test(name)) throw new BundleRefused("FLOOR_TOO_WIDE", `${name} isn't a flag here. Only --floor-bps sets the floor, and only tighter than W3's ${MAX_FLOOR_BPS} bps. If someone keeps reverting the sale by selling first, re-sign privately. cancelStale after the grace period is the last resort`);
+  }
 }
 export function floorFor(output: bigint, floorBps: bigint): bigint {
   return (output * (10_000n - floorBps)) / 10_000n;
@@ -109,6 +110,8 @@ export function bundleCall(multiSend: Address, legs: readonly BundleLeg[]): Safe
 export interface GivenBundle {
   multiSend: Address | null;
   nonce: bigint | null;
+  /** The file's own bytes, when it's a flat transaction: what would really be signed. */
+  data: Hex | null;
   legs: ReadonlyArray<{ to: Address; data: Hex }>;
 }
 
@@ -124,7 +127,7 @@ export function parseGivenBundle(text: string, ctx: { chainId: number; safe: Add
     return no("the file isn't JSON");
   }
   if (Array.isArray(o.transactions)) {
-    return { multiSend: null, nonce: null, legs: o.transactions.map((t) => {
+    return { multiSend: null, nonce: null, data: null, legs: o.transactions.map((t) => {
       const one = parseSafeTxFile(JSON.stringify({ ...o, transactions: [t] }), ctx);
       if (one.operation !== 0 || one.value !== 0n) no("a builder leg isn't a CALL of no value");
       return { to: one.to, data: one.data };
@@ -144,7 +147,7 @@ export function parseGivenBundle(text: string, ctx: { chainId: number; safe: Add
   }
   const legs = decodeMultiSendLegs(packed);
   if (!legs || legs.some((l) => l.operation !== 0 || l.value !== 0n)) return no("the MultiSend's legs don't parse, or one isn't a CALL of no value");
-  return { multiSend: t.to, nonce: t.nonce, legs };
+  return { multiSend: t.to, nonce: t.nonce, data: t.data, legs };
 }
 
 /**
@@ -175,11 +178,13 @@ export function decodeGivenBundle(legs: GivenBundle["legs"], expected: Omit<Bund
   return { minOut, deadline };
 }
 
-/** A floor set a while ago can only have drifted so far from today's: 1% for movement since the proposal, on top of the floor it was allowed. */
-export const VERIFY_DRIFT_BPS = 100n;
-export function checkGivenTerms(a: { minOut: bigint; deadline: bigint; output: bigint; floorBps: bigint; blockTimestamp: bigint }): void {
-  const least = floorFor(a.output, a.floorBps + VERIFY_DRIFT_BPS);
-  if (a.minOut < least) throw new BundleRefused("VERIFY_MISMATCH", `the batch's minOut is ${a.minOut}. The pool pays ${a.output} now, so the least allowed is ${least}. Have it rebuilt, or if a wider floor was agreed, state it with --ack-wider-floor-bps`);
+/**
+ * W3's floor, judged at this block with no allowance for drift. If the pool has risen since the proposal, the batch's floor is wider than 1% now, so it's
+ * rebuilt: that costs a re-proposal, and a drift allowance would let any proposed batch sit further below the pool than W3 allows.
+ */
+export function checkGivenTerms(a: { minOut: bigint; deadline: bigint; output: bigint; blockTimestamp: bigint }): void {
+  const least = floorFor(a.output, MAX_FLOOR_BPS);
+  if (a.minOut < least) throw new BundleRefused("FLOOR_TOO_WIDE", `the batch's minOut is ${a.minOut}. The pool pays ${a.output} at this block, so W3's floor is ${least}. Have it rebuilt at this block. Nothing widens the floor`);
   if (a.deadline <= a.blockTimestamp) throw new BundleRefused("VERIFY_MISMATCH", `the batch's deadline ${a.deadline} has passed: this block's time is ${a.blockTimestamp}`);
   if (a.deadline > a.blockTimestamp + MAX_DEADLINE_SECONDS) throw new BundleRefused("VERIFY_MISMATCH", `the batch's deadline ${a.deadline} is more than ${MAX_DEADLINE_SECONDS} s after this block`);
 }
