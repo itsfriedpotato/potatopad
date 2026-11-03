@@ -33,10 +33,10 @@ All from `contracts-portal9/src` at `da459cd1`.
 | Question | Answer | Where |
 |---|---|---|
 | Does `creator` prove who launched? | No. A contract launcher's payout wallet is the creator and can name anyone | `ArgusV6Portal.sol:194`, `interfaces/IArgusV6Portal.sol:93` |
-| What does? | `Launched.launcher`, the last unindexed field: `msg.sender` on `launch` | `ArgusV6Portal.sol:192-208`, `libraries/ArgusV6LaunchMath.sol:406` |
-| Is that enough? | No. `launchWithPermit` makes the signer the launcher, and USDC's `bytes` form takes ERC-1271, so a relayer can launch as the Safe on the Safe's signature | `ArgusV6Portal.sol:210-222`, `libraries/ArgusV6LaunchMath.sol:50,208` |
-| Who emits it? | The Portal, by DELEGATECALL into the library, so the log's address is the Portal | `libraries/ArgusV6LaunchMath.sol:410` |
-| The record | `launches(token)` holds hook, quote, poolId, tokenIsToken0 | `types/ArgusV6Types.sol:136`, `ArgusV6Portal.sol:577` |
+| What does? | `Launched.launcher`, the last unindexed field: `msg.sender` on `launch` | `ArgusV6Portal.sol:185-204`, `libraries/ArgusV6LaunchMath.sol:406` |
+| Is that enough? | No. `launchWithPermit` makes the signer the launcher, and USDC's `bytes` form takes ERC-1271, so a relayer can launch as the Safe on the Safe's signature | `ArgusV6Portal.sol:206-218`, `libraries/ArgusV6LaunchMath.sol:50,208` |
+| Who emits it? | The Portal, by DELEGATECALL into the library, so the log's address is the Portal | `libraries/ArgusV6LaunchMath.sol:409` |
+| The record | `launches(token)` holds hook, quote, poolId, tokenIsToken0 | `types/ArgusV6Types.sol:136`, `ArgusV6Portal.sol:575-578` |
 | The opening buy | `OpeningBuy` carries the recipient and full output. `SeedBurned` carries the seed | `ArgusV6Portal.sol:509,522` |
 
 ### The design
@@ -188,7 +188,7 @@ Each round was a new subagent with no prior context, given PRD v1.5, the tools w
 | 50% | 43,682 | 2.267 | **0.805%** | 0.803% | 0.786% |
 | 100% | 48,129 | 1.139 | **0.405%** | 0.404% | 0.400% |
 
-**So Z3's 0.41% is the d = 100% figure.** The share moves about tenfold with turnout, because low turnout leaves more of the pool for a late sale. Across today's four runs, about 50,000 blocks apart in total, the figures moved by under 0.1 of a point at d = 10%. The announcement should give the range, or name the d it assumes.
+**So Z3's 0.41% is the d = 100% figure.** The share moves about tenfold with turnout, because low turnout leaves more of the pool for a late sale. Across this session's five runs, about 37,000 blocks apart in total, the figures moved by under 0.1 of a point at d = 10%. The announcement should give the range, or name the d it assumes.
 
 ## 6. Tests and proofs
 

@@ -7,7 +7,7 @@
  *  - `Launched.creator` proves nothing: a contract launcher's payout wallet is the creator, and it can name any address
  *    (src/ArgusV6Portal.sol:194, src/interfaces/IArgusV6Portal.sol:93).
  *  - `Launched.launcher` is the address key: `msg.sender` on `launch`, the signer on `launchWithPermit`
- *    (src/ArgusV6Portal.sol:192-208, src/libraries/ArgusV6LaunchMath.sol:406). It is the last, unindexed field.
+ *    (src/ArgusV6Portal.sol:185-218, src/libraries/ArgusV6LaunchMath.sol:406). It is the last, unindexed field.
  *  - So `launcher == owner` leaves two routes: the Safe called `launch`, or someone relayed `launchWithPermit` on a signature
  *    the Safe gave (USDC's `bytes` form takes ERC-1271, src/libraries/ArgusV6LaunchMath.sol:50). Z2 says executed by the Safe.
  *    An ExecutionSuccess alone can't tell them apart: a stranger can bundle the relayed launch with any pending Safe transaction.
