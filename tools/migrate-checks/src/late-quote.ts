@@ -16,6 +16,7 @@ import { rmSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { createPublicClient, encodeAbiParameters, encodeFunctionData, formatUnits, getAddress, http, isAddress, keccak256, parseAbi, type Address, type Hex, type PublicClient } from "viem";
 import { safeMessage, withRetry } from "./lib.js";
+import { ARC_PORTAL } from "./migration-checks.js";
 import { isPinnedMigration, notPinned } from "./migration-code.js";
 import { readPoolState } from "./pool-state.js";
 import { MAX_TICK, MIN_TICK, sellToken1 } from "./v3-math.js";
@@ -170,6 +171,7 @@ async function main(): Promise<number> {
   const fresh = (v: bigint) => `${formatUnits(v, newDecimals)} ${newSymbol}`;
   if (values.rehearsal) console.log("REHEARSAL. NOT FOR SENDING.");
   if (chainId === 31337) console.log("CHAIN 31337. NOT FOR SENDING.");
+  if (chainId === 5042 && ARC_PORTAL === null) console.log("THE PORTAL IS NOT PINNED (O6). Check the migration's Portal against Portal 9's deployment record.");
   console.log(`block ${blockNumber}${blockNumber === headBlock.number ? " (head)" : ` (${headBlock.number - blockNumber} BLOCKS BEHIND THE HEAD ${headBlock.number}: these numbers are old)`}, migration ${migration}`);
   console.log(`sell      ${old(amount)} on ${sourcePool}: ${usd(quote.usdcOut)} (the pool's own ${v3.feePips / 10_000}% fee is inside this)`);
   console.log(`buy tax   ${usd(quote.tax)} at ${buyTaxBps} bps${quote.surcharge === 0n ? "; the launch's surcharge window is over" : `, plus a ${usd(quote.surcharge)} launch surcharge: the 3-second window is still live`}`);

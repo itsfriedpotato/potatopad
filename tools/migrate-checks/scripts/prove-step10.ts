@@ -132,7 +132,8 @@ async function withdrawnMigration(client: PublicClient, opts: { deposit?: boolea
     await c.tx(OWNER, mig, call(MIG.abi, "withdrawDeposits", [OWNER]) as Hex);
   }
   // The sale, as the pool logs it. The mock's token0 is the old token, and what it pays is one raw unit, so any spend covers it.
-  const sold = await c.tx(HOLDER, pool, call(POOL.abi, "announceSwap", [OWNER, opts.stopBeforeWithdraw || opts.deposit === false ? 0n : TOTAL, -1n]) as Hex);
+  await c.tx(OWNER, oldT, call(TOKEN.abi, "approve", [pool, TOTAL]) as Hex);
+  const sold = await c.tx(HOLDER, pool, call(POOL.abi, "announceSale", [OWNER, opts.stopBeforeWithdraw || opts.deposit === false ? 0n : TOTAL, -1n]) as Hex);
   saleTxOf.set(mig, sold.transactionHash);
   // The Safe's launch, after the withdrawal as in the runbook. launched: false is a Safe transaction that launched nothing.
   const launch = await safeLaunch(c, portal, newT, opts.quoteOverride ?? usdc, opts.launched === false, opts.tokensOut ?? HELD);

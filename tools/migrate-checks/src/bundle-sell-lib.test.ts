@@ -16,6 +16,7 @@ test("the phase and the window", () => {
   assert.throws(() => checkWithdrawable({ ...ok, phase: 0 }), refusal("WRONG_PHASE"));
   assert.throws(() => checkWithdrawable({ ...ok, blockTimestamp: 99n }), refusal("DEPOSIT_WINDOW_OPEN"));
   assert.throws(() => checkWithdrawable({ ...ok, withdrawable: 0n }), refusal("NOTHING_TO_WITHDRAW"));
+  assert.throws(() => checkWithdrawable({ ...ok, totalDeposited: 0n }), refusal("NOTHING_TO_WITHDRAW"));
 });
 
 test("the floor is W3's, and can only be tighter", () => {

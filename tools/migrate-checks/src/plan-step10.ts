@@ -37,7 +37,7 @@ import { parseArgs } from "node:util";
 import { createPublicClient, encodeAbiParameters, encodeFunctionData, formatUnits, getAddress, http, isAddress, keccak256, parseAbi, TransactionNotFoundError, TransactionReceiptNotFoundError, type Abi, type Address, type Hex, type PublicClient } from "viem";
 import { safeMessage, withRetry } from "./lib.js";
 import { migrationProblem, migrationSummary } from "./migration-checks.js";
-import { assertPlannedTokenIsLaunched, checkDevBuySpend, checkHoldingsMatchDevBuy, checkOwnLaunch, checkSale, launchPoolId, OwnLaunchRefused, type LaunchRecord, type LaunchTx, type OwnLaunchEvidence } from "./own-launch.js";
+import { assertPlannedTokenIsLaunched, checkUnsoldHeld, checkDevBuySpend, checkHoldingsMatchDevBuy, checkOwnLaunch, checkSale, launchPoolId, OwnLaunchRefused, type LaunchRecord, type LaunchTx, type OwnLaunchEvidence } from "./own-launch.js";
 import { freePort, scrubbedEnv, startRelay } from "./rpc-relay.js";
 import { checkHoldingsComplete, computePlan, MAX_INITIAL_SURPLUS_BPS, parseBaseUnits, PlanRefused, type Plan } from "./step10-plan.js";
 
@@ -219,6 +219,7 @@ async function readSale(client: PublicClient, a: { hash: Hex; head: bigint; migr
   const existedThen = ((await withRetry(() => client.getCode({ address: migration, blockNumber: receipt.blockNumber }))) ?? "0x") !== "0x";
   const phaseAtSaleBlock = existedThen ? await withRetry(() => client.readContract({ address: migration, abi: MIGRATION, functionName: "phase", blockNumber: receipt.blockNumber })) : 0;
   const proceeds = checkSale({ hash, status: receipt.status, blockNumber: receipt.blockNumber, transactionIndex: receipt.transactionIndex, logs: receipt.logs.map((l) => ({ address: l.address, topics: l.topics, data: l.data, logIndex: l.logIndex })), owner, sourcePool, oldToken, quoteToken, poolToken0, withdrawnAmount, phaseAtSaleBlock, ackBelowWithdrawn: ackSold, launch: { blockNumber: launch.block, transactionIndex: launchIndex } });
+  if (ackSold !== undefined) checkUnsoldHeld(ackSold, await withRetry(() => client.readContract({ address: oldToken, abi: ERC20, functionName: "balanceOf", args: [owner], blockNumber: receipt.blockNumber })), hash);
   return { proceeds, short: checkDevBuySpend(proceeds, launch.spent, ackShort) };
 }
 
@@ -337,7 +338,7 @@ async function main(): Promise<number> {
   console.log(`  dev buy   ${launch.openingBuy.tokensOut} tokens to ${launch.openingBuy.recipient} for ${launch.openingBuy.quoteIn} raw quote. The Safe holds ${held}.`);
   const usdcLeft = await withRetry(() => client.readContract({ address: launch.quote, abi: ERC20, functionName: "balanceOf", args: [owner], blockNumber }));
   console.log(`  sale      ${saleTx} paid ${sale.proceeds} raw USDC. After the 2.5% fee, the launch spent ${launch.spent}, ${sale.short} raw short of it.`);
-  if (ackSold !== undefined) console.log(`  STATED BY HAND: --ack-sale-below-withdrawn ${ackSold}: that much of the withdrawn KAIRO wasn't sold, and is in the Safe. Be sure of it.`);
+  if (ackSold !== undefined) console.log(`  STATED BY HAND: --ack-sale-below-withdrawn ${ackSold}: that much of the withdrawn KAIRO wasn't sold, and the Safe held at least that at the sale's block. Be sure of it.`);
   console.log(`  USDC      the Safe still holds ${usdcLeft} raw. Y4 says none of the sale's USDC is left over. Only the signers can tell what this is.`);
   console.log(`  deploy    ${deployTx} is this migration's deployment, by the pinned creation code.\n`);
   for (const line of await migrationSummary({ client, chainId, block: blockNumber, migration })) console.log(line);

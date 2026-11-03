@@ -24,6 +24,7 @@ export type LaunchCode =
   | "DELEGATECALL"
   | "NONZERO_VALUE"
   | "REFUND_FIELDS"
+  | "SAFE_TX_GAS"
   | "STALE_NONCE"
   | "QUOTE_NOT_USDC"
   | "NO_DEV_BUY"
@@ -155,6 +156,7 @@ export function decodeLaunchCall(tx: SafeTx, i: { planPortal: Address; migration
   if (tx.value !== 0n) throw new LaunchRefused("NONZERO_VALUE", `the value is ${tx.value}. It must be 0: on Arc the native value is USDC, and launch doesn't take any`);
   const refunds = refundProblem(tx);
   if (refunds) throw new LaunchRefused("REFUND_FIELDS", refunds);
+  if (tx.safeTxGas !== 0n) throw new LaunchRefused("SAFE_TX_GAS", `safeTxGas is ${tx.safeTxGas}. It must be 0. Otherwise, once signed, anyone can execute it with too little gas: the launch fails inside, the outer transaction succeeds, and the nonce is used, so everyone signs again`);
   if (tx.nonce !== null && tx.nonce !== i.safeNonce) throw new LaunchRefused("STALE_NONCE", `the transaction's Safe nonce is ${tx.nonce}, and the Safe is at ${i.safeNonce}. Anything queued before it would change what's checked here. Run this when it's next`);
   const selector = tx.data.slice(0, 10).toLowerCase();
   if (selector === LAUNCH_WITH_PERMIT_SELECTOR) throw new LaunchRefused("LAUNCH_WITH_PERMIT", `this is launchWithPermit. Z2 requires launch, with the Safe as msg.sender. A permit makes the Safe the launcher for whoever relays it`);

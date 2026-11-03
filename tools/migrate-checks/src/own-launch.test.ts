@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { concatHex, encodeAbiParameters, encodeEventTopics, encodeFunctionData, getAddress, parseAbi, type Address, type Hex } from "viem";
-import { assertPlannedTokenIsLaunched, CANONICAL_MULTI_SENDS, checkDevBuySpend, checkHoldingsMatchDevBuy, checkOwnLaunch, checkSale, decodeMultiSendLegs, LAUNCH_SELECTOR, LAUNCH_WITH_PERMIT_SELECTOR, LAUNCHED_TOPIC, launchPoolId, OPENING_BUY_TOPIC, OwnLaunchRefused, PORTAL_EVENTS, SAFE_EXECUTION_FAILURE_TOPIC, SAFE_EXECUTION_SUCCESS_TOPIC, SAFE_MULTISIG_TOPIC, SEED_BURNED_TOPIC, V3_SWAP_TOPIC, type LaunchLog, type LaunchRecord, type OwnLaunchCode, type OwnLaunchInput } from "./own-launch.js";
+import { assertPlannedTokenIsLaunched, CANONICAL_MULTI_SENDS, checkDevBuySpend, checkHoldingsMatchDevBuy, checkOwnLaunch, checkSale, checkUnsoldHeld, decodeMultiSendLegs, LAUNCH_SELECTOR, LAUNCH_WITH_PERMIT_SELECTOR, LAUNCHED_TOPIC, launchPoolId, OPENING_BUY_TOPIC, OwnLaunchRefused, PORTAL_EVENTS, SAFE_EXECUTION_FAILURE_TOPIC, SAFE_EXECUTION_SUCCESS_TOPIC, SAFE_MULTISIG_TOPIC, SEED_BURNED_TOPIC, V3_SWAP_TOPIC, type LaunchLog, type LaunchRecord, type OwnLaunchCode, type OwnLaunchInput } from "./own-launch.js";
 
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), "../../../contracts-migrate/test/fixtures/portal9");
 const SAFE = getAddress("0x00000000000000000000000000000000000005a1");
@@ -201,12 +201,16 @@ const swapLog = (o: { address?: Address; recipient?: Address; amount0?: bigint; 
   logIndex: o.logIndex ?? 1,
 });
 const POOL_ADDR = getAddress("0xe59c7FaDA87C866cfFC9261c4E7Cb19848f0F3Db");
+const word = (a: Address) => `0x${a.slice(2).padStart(64, "0")}` as Hex;
+const TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef" as Hex;
+/** The pool collecting the old token inside its callback. */
+const paidLog = (o: { from?: Address; to?: Address; value?: bigint; logIndex?: number; token?: Address } = {}): LaunchLog => ({ address: o.token ?? STRANGER, topics: [TRANSFER, word(o.from ?? SAFE), word(o.to ?? POOL_ADDR)], data: encodeAbiParameters([{ type: "uint256" }], [o.value ?? 1_000n]), logIndex: o.logIndex ?? 0 });
 const sale = (o: { logs?: LaunchLog[]; status?: "success" | "reverted"; blockNumber?: bigint; transactionIndex?: number; phase?: number; withdrawn?: bigint } = {}) => ({
   hash: `0x${"cd".repeat(32)}` as Hex,
   status: o.status ?? ("success" as const),
   blockNumber: o.blockNumber ?? 90n,
   transactionIndex: o.transactionIndex ?? 0,
-  logs: o.logs ?? [swapLog()],
+  logs: o.logs ?? [paidLog(), swapLog()],
   owner: SAFE,
   sourcePool: POOL_ADDR,
   oldToken: STRANGER,
@@ -216,10 +220,27 @@ const sale = (o: { logs?: LaunchLog[]; status?: "success" | "reverted"; blockNum
   phaseAtSaleBlock: o.phase ?? 2,
   launch: { blockNumber: 100n, transactionIndex: 3 },
 });
+test("only a swap the Safe paid for is the sale, so a stranger's copy of it changes nothing", () => {
+  const stranger = (i: number) => [paidLog({ from: STRANGER, logIndex: i }), swapLog({ logIndex: i + 1, amount0: -9n })];
+  assert.equal(checkSale(sale({ logs: [paidLog({ logIndex: 0 }), swapLog({ logIndex: 1 }), ...stranger(2)] })), 40_000n, "after");
+  assert.equal(checkSale(sale({ logs: [...stranger(0), paidLog({ logIndex: 2 }), swapLog({ logIndex: 3 })] })), 40_000n, "before");
+  for (const logs of [[swapLog()], stranger(0), [paidLog({ value: 999n }), swapLog()], [paidLog({ to: STRANGER }), swapLog()], [paidLog({ token: USDC }), swapLog()], [paidLog({ logIndex: 5 }), swapLog({ logIndex: 1 })]]) assert.throws(() => checkSale(sale({ logs })), /Z2 SALE_TX/);
+  // A payment doesn't carry over to the swap after the one it belongs to.
+  assert.throws(() => checkSale(sale({ logs: [paidLog({ logIndex: 0 }), swapLog({ logIndex: 1, recipient: STRANGER }), swapLog({ logIndex: 2 })] })), /Z2 SALE_TX/);
+});
+test("a stated difference: the swap must be that much under what was withdrawn, and the Safe must have held it", () => {
+  const under = { ...sale({ logs: [paidLog({ value: 999n }), swapLog({ amount1: 999n })] }), ackBelowWithdrawn: 1n };
+  assert.equal(checkSale(under), 40_000n);
+  assert.throws(() => checkSale({ ...under, ackBelowWithdrawn: 2n }), /Z2 SALE_TX/);
+  assert.throws(() => checkSale({ ...under, ackBelowWithdrawn: 1_000n }), /Z2 SALE_TX/);
+  assert.doesNotThrow(() => checkUnsoldHeld(undefined, 0n, "0x00"));
+  assert.doesNotThrow(() => checkUnsoldHeld(1n, 1n, "0x00"));
+  assert.throws(() => checkUnsoldHeld(2n, 1n, "0x00"), /Z2 SALE_TX/);
+});
 test("the sale is read from the pool's own log", () => assert.equal(checkSale(sale()), 40_000n));
-test("a stranger's swap bundled beside the sale is noise", () => assert.equal(checkSale(sale({ logs: [swapLog({ recipient: STRANGER, amount1: 1n, amount0: -1n }), swapLog({ logIndex: 2 })] })), 40_000n));
+test("a stranger's swap bundled beside the sale is noise", () => assert.equal(checkSale(sale({ logs: [swapLog({ recipient: STRANGER, amount1: 1n, amount0: -1n, logIndex: 0 }), paidLog({ logIndex: 2 }), swapLog({ logIndex: 3 })] })), 40_000n));
 test("the sale's refusals", () => {
-  for (const bad of [sale({ status: "reverted" }), sale({ logs: [] }), sale({ logs: [swapLog(), swapLog({ logIndex: 2 })] }), sale({ logs: [swapLog({ address: STRANGER })] }), sale({ logs: [swapLog({ recipient: STRANGER })] }), sale({ withdrawn: 999n }), sale({ logs: [swapLog({ amount0: 5n })] }), sale({ phase: 1 }), sale({ blockNumber: 101n }), sale({ blockNumber: 100n, transactionIndex: 3 })]) assert.throws(() => checkSale(bad), /Z2 SALE_TX/);
+  for (const bad of [sale({ status: "reverted" }), sale({ logs: [] }), sale({ logs: [paidLog({ logIndex: 0 }), swapLog({ logIndex: 1 }), paidLog({ logIndex: 2 }), swapLog({ logIndex: 3 })] }), sale({ logs: [paidLog(), swapLog({ address: STRANGER })] }), sale({ logs: [paidLog(), swapLog({ recipient: STRANGER })] }), sale({ withdrawn: 999n }), sale({ logs: [paidLog(), swapLog({ amount0: 5n })] }), sale({ phase: 1 }), sale({ blockNumber: 101n }), sale({ blockNumber: 100n, transactionIndex: 3 })]) assert.throws(() => checkSale(bad), /Z2 SALE_TX/);
 });
 test("the launch must spend what the sale left after the 2.5%, within a dollar, or the shortfall is stated", () => {
   assert.equal(checkDevBuySpend(40_000_000_000n, 39_000_000_000n, undefined), 0n);

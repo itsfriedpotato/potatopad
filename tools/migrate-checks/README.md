@@ -56,7 +56,7 @@ ARC_RPC_URL=... npx tsx src/classify-holders.ts --block <block> --holders holder
 | `RECORD_MISMATCH` | `launches(newToken)` disagrees with the event on quote, hook or pool id, the key doesn't hash to that pool id, or the orientation is wrong |
 | `LAUNCH_BEFORE_WITHDRAWAL` | At the launch's block the migration hadn't reached Withdrawn, so the sale can't have paid for it |
 | `TERMS_NOT_RUNBOOK` | Not buy tax 100, sell tax 100, dividends lane 0, wallet payout (step 8). The launch can't be repeated, so the exact terms stated with `--ack-launch-terms` get past it |
-| `SALE_TX` | `--sale-tx` doesn't have exactly one swap in the migration's `sourcePool` paying the Safe for exactly `withdrawnAmount`, less any `--ack-sale-below-withdrawn`, after the withdrawal and before the launch. A stranger's swap bundled beside it is ignored. This reads the swap's recipient, not who paid: a stranger's swap of exactly that size paying the Safe would pass, if someone gave its hash |
+| `SALE_TX` | `--sale-tx` doesn't have exactly one swap in the migration's `sourcePool` paying the Safe for exactly `withdrawnAmount`, less any `--ack-sale-below-withdrawn`, after the withdrawal and before the launch. A stranger's swap bundled beside it is ignored. The swap must also be one the Safe paid for: the old token's Transfer from the Safe to the pool, just before the Swap log, so a stranger wrapping the signed batch with a copy of it changes nothing. A statement is checked against what the Safe held at the sale's block |
 | `DEV_BUY_SHORT` | The seed, dev buy and launch fee spent more than a dollar less than the sale paid after the 2.5% (Y3, Y4). Half the money costs under 5% of the tokens, so the 70% floor can't see this. Only the exact shortfall, stated with `--ack-dev-buy-short`, gets past it |
 | `NO_DEV_BUY` | Not exactly one `OpeningBuy` for this token in the transaction (Y3) |
 | `DEV_BUY_NOT_TO_SAFE` | The dev buy was delivered to someone else (Y3) |
@@ -83,7 +83,9 @@ It runs every check on the deployment first, then refuses, exit 2 with a named r
 
 It then runs the batch through the Safe's real `execTransaction` on a local fork at the read block, with its real owners and threshold, and asserts the phase is Withdrawn, the Safe holds no KAIRO, it gained exactly the math's USDC and at least `minOut`, the contract holds none, the router keeps no allowance, and `plan-step10`'s sale check reads the receipt as the sale. It also runs the batch with the floor one raw unit above the pool's output, and asserts the whole thing reverted and moved nothing. It prints the batch, each inner call decoded, the `safeTxHash` from the Safe itself, and the transaction-builder JSON.
 
-**Sending KAIRO to the migration between the read and the execution** makes the withdrawal larger than the sale, which is fixed. The rest stays in the Safe. `plan-step10` then refuses `SALE_TX`, and `--ack-sale-below-withdrawn <raw>`, the exact difference, gets past it. That KAIRO needs selling separately.
+**Sending KAIRO to the migration between the read and the execution** makes the withdrawal larger than the sale, which is fixed. The rest stays in the Safe. `check-launch` and `plan-step10` then refuse `SALE_TX`, and `--ack-sale-below-withdrawn <raw>`, the exact difference, gets past it, if the Safe held that much at the sale's block. No tool here sells that KAIRO.
+
+**Low turnout:** it prints what the sale buys at step 8, and LOW TURNOUT below the 70% the later tools expect, before `cancel()` is gone. Both later tools then need `--ack-safe-supply-bps`. Zero deposits are refused, because no rate can be set.
 
 **The transaction builder picks its own MultiSend** for the Safe's version. The printed hash assumes the address printed beside it. If the app shows another, check it's in the list above: the hash will differ, and the JSON's three legs are what matters then. **Nothing here was run against the Safe web app:** there's no way to reach one from a fork, and whether it supports chain 5042 is unknown.
 
@@ -113,7 +115,7 @@ It then runs the batch through the Safe's real `execTransaction` on a local fork
 | `PORTAL_NOT_PINNED`, `NOT_PORTAL` | `to` isn't `ARC_PORTAL`, or while that's unset, the plan's and the migration's Portal. **A stub Portal both name still passes until `ARC_PORTAL` is set**, and the output says THE PORTAL IS NOT PINNED |
 | `LAUNCH_WITH_PERMIT`, `NOT_LAUNCH` | Not `launch` |
 | `NON_CANONICAL_CALLDATA` | Re-encoding the decoded call doesn't give these exact bytes, so another decoder could read them differently |
-| `DELEGATECALL`, `NONZERO_VALUE`, `REFUND_FIELDS` | Not a plain CALL. On Arc native value is USDC, so `value` and a Safe gas refund can each move the sale's money |
+| `DELEGATECALL`, `NONZERO_VALUE`, `REFUND_FIELDS`, `SAFE_TX_GAS` | Not a plain CALL. On Arc native value is USDC, so `value` and a Safe gas refund can each move the sale's money. A nonzero `safeTxGas` lets anyone use up the signed nonce with too little gas |
 | `STALE_NONCE` | The file names a nonce the Safe isn't at |
 | `QUOTE_NOT_USDC`, `NO_DEV_BUY`, `USDC_LEFT_OVER`, `OVERSPEND` | The opening buy isn't all of the Safe's USDC at the read block, minus exactly the seed and the launch fee (Y3, Y4). A stranger's dust gets past with `--ack-usdc-left`, the exact number, up to $1 |
 | `USDC_NOT_FROM_SALE` | The Safe's USDC isn't what `saleTx` paid less 2.5%, within $1. The fee hasn't gone out, or other money would be swept into the buy. **The Portal 9 admin Safe could hold protocol money.** `--ack-usdc-vs-sale=<signed exact difference>` gets past it |

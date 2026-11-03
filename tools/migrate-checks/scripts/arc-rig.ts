@@ -165,7 +165,9 @@ export async function startRig() {
     assert(!(r.stdout + r.stderr).includes(upstream), "the upstream URL reached the output");
     return r;
   };
-  return { client, raw, tx, send, balance, newSafe, safeCall, safeExec, fundUsdc, line, portal, hookFactory, lineControl, firstSafe, setLineSafe, newOpenMigration, passWindow, whaleSells, dealKairo, tool, TEAM, rpcUrl };
+  const deployMigrationData = (safe: Address) => encodeDeployData({ abi: MIG.abi, bytecode: MIG.bytecode.object, args: [KAIRO, USDC, KAIRO_POOL, portal, safe, DEPOSIT_WINDOW, 90n * 86400n, 2500, 30n * 86400n] });
+  const openDepositsData = () => encodeFunctionData({ abi: MIG.abi as Abi, functionName: "openDeposits", args: [keccak256("0x01"), PIN, "proof"] } as never);
+  return { DEPLOYER_ADDRESS: DEPLOYER, deployMigrationData, openDepositsData, client, raw, tx, send, balance, newSafe, safeCall, safeExec, fundUsdc, line, portal, hookFactory, lineControl, firstSafe, setLineSafe, newOpenMigration, passWindow, whaleSells, dealKairo, tool, TEAM, rpcUrl };
 }
 
 export type Rig = Awaited<ReturnType<typeof startRig>>;

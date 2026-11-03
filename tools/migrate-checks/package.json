@@ -21,7 +21,8 @@
     "check-launch": "tsx src/check-launch.ts",
     "bundle-sell": "tsx src/bundle-sell.ts",
     "prove:check-launch": "tsx scripts/prove-check-launch.ts",
-    "prove:bundle-sell": "tsx scripts/prove-bundle-sell.ts"
+    "prove:bundle-sell": "tsx scripts/prove-bundle-sell.ts",
+    "prove:audit-fixes": "tsx scripts/prove-audit-fixes.ts"
   },
   "dependencies": {
     "viem": "2.57.14"

@@ -15,12 +15,14 @@ import { rmSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { createPublicClient, decodeFunctionData, formatUnits, getAddress, http, isAddress, keccak256, parseAbi, type Address, type Hex, type PublicClient } from "viem";
 import { bundleCall, bundleLegs, BundleRefused, BundleSimFailed, checkAtomic, checkBundleEnd, checkBundleIsSale, checkMultiSend, checkWithdrawable, floorFor } from "./bundle-sell-lib.js";
+import { openingBuyCurve } from "./launch-curve.js";
 import { execThroughSafe, ForkFailed, startFork, stopFork } from "./fork-sim.js";
 import { safeMessage, withRetry } from "./lib.js";
 import { migrationProblem, migrationSummary } from "./migration-checks.js";
 import { decodeMultiSendLegs } from "./own-launch.js";
 import { readPoolState } from "./pool-state.js";
 import { callOnlyForVersion, readSafeTxHash, SAFE_ABI, txBuilderJson } from "./safe-tx.js";
+import { MIN_SAFE_SUPPLY_BPS } from "./step10-plan.js";
 import { checkAgainstReference, computeFloor, FloorRefused, MAX_BELOW_REFERENCE_BPS, RECENT_REFERENCE_BLOCKS } from "./sell-floor-lib.js";
 import { sellToken1 } from "./v3-math.js";
 
@@ -35,6 +37,7 @@ const MAX_HEAD_AGE_SECONDS = 600n;
 const MAX_BLOCKS_BEHIND = 120n;
 const MIGRATION = parseAbi(["function phase() view returns (uint8)", "function depositEnd() view returns (uint256)", "function totalDeposited() view returns (uint256)", "function snapshotBlock() view returns (uint64)", "function withdrawnAmount() view returns (uint256)"]);
 const ERC20 = parseAbi(["function balanceOf(address) view returns (uint256)", "function allowance(address,address) view returns (uint256)"]);
+const PORTAL_TERMS = parseAbi(["function previewTerms(address,uint16,uint16,uint16[4]) view returns (bytes32 hash, uint256 seedAmountNow, uint16 treasuryBps, uint256 launchFee, uint256 priceUsed)"]);
 const ROUTER_READS = parseAbi(["function factory() view returns (address)", "function getPool(address, address, uint24) view returns (address)"]);
 
 async function main(): Promise<number> {
@@ -112,6 +115,11 @@ async function main(): Promise<number> {
   const atRecent = sellToken1(earlier.sqrtPriceX96, earlier.tick, earlier.tickSpacing, earlier.liquidity, BigInt(earlier.feePips), earlier.initialized, amount).amountOut;
   const shortBps = checkAgainstReference(floor.sell.amountOut, atSnapshot > atRecent ? atSnapshot : atRecent, ackBelow);
 
+  // ---- what this sale can buy at step 8. Cancel is the alternative, and it's gone once this runs.
+  const [, seed, , launchFee, price] = await withRetry(() => client.readContract({ address: portal, abi: PORTAL_TERMS, functionName: "previewTerms", args: [USDC, 100, 100, [10_000, 0, 0, 0]], blockNumber: block }));
+  const devBuy = floor.sell.amountOut - (floor.sell.amountOut * 250n) / 10_000n - seed - launchFee;
+  const projectedBps = devBuy > 0n ? (openingBuyCurve({ token: "0xFFfFfFffFFfffFFfFFfFFFFFffFFFffffFfFFFfF", quote: USDC, priceUsd: price, decimals: 6, seed, openingBuy: devBuy, buyTaxBps: 100 }).tokensOut * 10_000n) / 10n ** 27n : 0n;
+
   // ---- the batch, read back from its own bytes before anything relies on it
   const legs = bundleLegs({ migration, safe, kairo: KAIRO, usdc: USDC, router: SWAP_ROUTER_02, fee: state.feePips, amount, minOut });
   const call = bundleCall(named, legs);
@@ -149,7 +157,9 @@ async function main(): Promise<number> {
   console.log(`  4. If the sale would pay under ${formatUnits(minOut, 6)} USDC (${minOut} raw, the output less ${floorBps} bps), all three steps revert, the deposits stay in the migration, and you can re-run this.`);
   console.log(`  5. Reference: ${formatUnits(atSnapshot, 6)} USDC at the snapshot block ${snapshotBlock}, ${formatUnits(atRecent, 6)} USDC at block ${recentBlock}, ${recentText === undefined ? "about an hour ago" : `${recentBlocks} BLOCKS AGO, BY --recent-reference-blocks: the default is ${RECENT_REFERENCE_BLOCKS}`}. This sale is ${shortBps} bps below the higher, and the limit without a statement is ${MAX_BELOW_REFERENCE_BPS}. A sell just before this read can still take up to the limit, so look at the pool's recent swaps.`);
   console.log(`  6. This has no deadline: the router's exactInputSingle has none, and the floor stays valid until the Safe's transaction lands or its nonce is used. Don't leave it signed and unexecuted.`);
-  console.log(`  7. If someone sends KAIRO to the migration after this read, the withdrawal takes it too and only ${amount} is sold, so the rest stays in the Safe. plan-step10 then needs --ack-sale-below-withdrawn at step 9, and that KAIRO needs selling separately.`);
+  console.log(`  7. If someone sends KAIRO to the migration after this read, the withdrawal takes it too and only ${amount} is sold, so the rest stays in the Safe. check-launch and plan-step10 then need --ack-sale-below-withdrawn with the exact difference. No tool here sells that KAIRO: it stays in the Safe unless the signers sell it by hand.`);
+  console.log(`  8. At step 8 this sale buys about ${Number(projectedBps) / 100}% of the new token's supply, after the 2.5%, with a 1% buy tax.`);
+  if (projectedBps < MIN_SAFE_SUPPLY_BPS) console.log(`LOW TURNOUT. That is below the ${Number(MIN_SAFE_SUPPLY_BPS) / 100}% check-launch and plan-step10 expect, so both will need --ack-safe-supply-bps. Decide now: cancel() is gone once this runs, and depositors get their KAIRO back only by cancel.`);
   if (ackBelow !== undefined) console.log(`STATED BY HAND: --ack-below-reference-bps ${ackBelow} accepted this shortfall. Be sure of it.`);
   if (ackKairo !== undefined) console.log(`STATED BY HAND: --ack-safe-kairo ${ackKairo}: this stays in the Safe, unsold. Be sure of it.`);
   console.log(`\nSIMULATED through the Safe's real execTransaction on a local fork at block ${block}, ${execution.signers.length} of its owners approving, gas ${execution.receipt.gasUsed}:`);

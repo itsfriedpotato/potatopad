@@ -42,6 +42,7 @@ const SAFE_L2_EVENTS = parseAbi(["event SafeMultiSigTransaction(address to, uint
 export const SAFE_MULTISIG_TOPIC = toEventSelector(SAFE_L2_EVENTS[0]);
 const SWAP_EVENTS = parseAbi(["event Swap(address indexed sender, address indexed recipient, int256 amount0, int256 amount1, uint160 sqrtPriceX96, uint128 liquidity, int24 tick)"]);
 export const V3_SWAP_TOPIC = toEventSelector(SWAP_EVENTS[0]);
+const ERC20_TRANSFER_TOPIC = toEventSelector("Transfer(address,address,uint256)");
 const ERC20_APPROVE_SELECTOR = "0x095ea7b3";
 /** Safe's canonical MultiSend and MultiSendCallOnly: v1.3.0, v1.3.0 eip155, v1.4.1 and v1.5.0, each with code on Arc. A delegatecall to anything else can do anything. */
 export const CANONICAL_MULTI_SENDS: ReadonlySet<string> = new Set(["0xA238CBeb142c10Ef7Ad8442C6D1f9E89e07e7761", "0x40A2aCCbd92BCA938b02010E17A5b8929b49130D", "0x38869bf66a61cF6bDB996A6aE40D5853Fd43B526", "0x9641d764fc13c8B624c04430C7356C1C7C8102e2", "0x998739BFdAAdde7C933B942a68053933098f9EDa", "0xA1dabEF33b3B82c7814B6D82A79e50F4AC44102B", "0x218543288004CD07832472D464648173c77D7eB7", "0xA83c336B20401Af773B6219BA5027174338D1836"]);
@@ -341,20 +342,35 @@ export function checkSale(i: SaleInput): bigint {
   const no = (why: string) => new OwnLaunchRefused("SALE_TX", `${i.hash} ${why}`);
   if (i.status !== "success") throw no("reverted");
   const quoteIs0 = same(i.poolToken0, i.quoteToken);
-  // Only the swap paying the Safe the whole withdrawal is the sale. A stranger's 1 KAIRO swap bundled beside it is noise.
-  const swaps = i.logs
-    .filter((l) => same(l.address, i.sourcePool) && l.topics[0] === V3_SWAP_TOPIC)
-    .map((l) => decodeEventLog({ abi: SWAP_EVENTS, eventName: "Swap", topics: l.topics as [Hex, ...Hex[]], data: l.data, strict: true }).args)
-    .map((a) => ({ recipient: a.recipient, oldDelta: quoteIs0 ? a.amount1 : a.amount0, quoteDelta: quoteIs0 ? a.amount0 : a.amount1 }));
   const sold = i.withdrawnAmount - (i.ackBelowWithdrawn ?? 0n);
-  if (sold <= 0n) throw no(`--ack-sale-below-withdrawn ${i.ackBelowWithdrawn} is all of the ${i.withdrawnAmount} withdrawn`);
-  const matching = swaps.filter((a) => same(a.recipient, i.owner) && a.oldDelta === sold);
-  if (matching.length !== 1) throw no(`has ${matching.length} swaps on the source pool ${i.sourcePool} paying the Safe ${i.owner} for exactly the ${sold} expected of the ${i.withdrawnAmount} withdrawn, out of ${swaps.length} swaps. W3 has one sale in one transaction. If someone sent the migration KAIRO just before a bundled sale ran, so less was sold than withdrawn, state the exact difference with --ack-sale-below-withdrawn`);
+  if (i.ackBelowWithdrawn !== undefined && sold <= 0n) throw no(`--ack-sale-below-withdrawn ${i.ackBelowWithdrawn} is all of the ${i.withdrawnAmount} withdrawn`);
+  // Only the swap the Safe itself paid for, and that paid the Safe, is the sale. Recipient and size can be copied by a stranger who wraps the signed
+  // batch, for the price of one swap. Paying can't: the pool collects inside its callback, so the old token's Transfer from the Safe to the
+  // pool sits just before the Swap log, and only the Safe's own approval makes one.
+  const ordered = [...i.logs].sort((a, b) => a.logIndex - b.logIndex);
+  const swaps: Array<{ recipient: Address; oldDelta: bigint; quoteDelta: bigint; paidBySafe: boolean }> = [];
+  let since = -1;
+  for (const l of ordered) {
+    if (!same(l.address, i.sourcePool) || l.topics[0] !== V3_SWAP_TOPIC) continue;
+    const a = decodeEventLog({ abi: SWAP_EVENTS, eventName: "Swap", topics: l.topics as [Hex, ...Hex[]], data: l.data, strict: true }).args;
+    const oldDelta = quoteIs0 ? a.amount1 : a.amount0;
+    const word = (addr: Address) => `0x${addr.slice(2).toLowerCase().padStart(64, "0")}`;
+    const paidBySafe = ordered.some((t) => t.logIndex > since && t.logIndex < l.logIndex && same(t.address, i.oldToken) && t.topics[0] === ERC20_TRANSFER_TOPIC && t.topics[1]?.toLowerCase() === word(i.owner) && t.topics[2]?.toLowerCase() === word(i.sourcePool) && BigInt(t.data) === oldDelta);
+    swaps.push({ recipient: a.recipient, oldDelta, quoteDelta: quoteIs0 ? a.amount0 : a.amount1, paidBySafe });
+    since = l.logIndex;
+  }
+  const matching = swaps.filter((a) => same(a.recipient, i.owner) && a.oldDelta === sold && a.paidBySafe);
+  if (matching.length !== 1) throw no(`has ${matching.length} swaps on the source pool ${i.sourcePool} that the Safe ${i.owner} paid for, with exactly the ${sold} expected of the ${i.withdrawnAmount} withdrawn, and that paid the Safe, out of ${swaps.length} swaps. W3 has one sale in one transaction. If someone sent the migration KAIRO just before a bundled sale ran, so less was sold than withdrawn, state the exact difference with --ack-sale-below-withdrawn`);
   const { quoteDelta } = matching[0];
   if (quoteDelta >= 0n) throw no(`paid no quote token: its delta is ${quoteDelta}`);
   if (i.phaseAtSaleBlock < PHASE_WITHDRAWN) throw no(`came before the withdrawal: the migration was in phase ${i.phaseAtSaleBlock}`);
   if (i.blockNumber > i.launch.blockNumber || (i.blockNumber === i.launch.blockNumber && i.transactionIndex >= i.launch.transactionIndex)) throw no("came after the launch, so the launch didn't spend it");
   return -quoteDelta;
+}
+
+/** A statement that some of the withdrawal wasn't sold is only true if the Safe held at least that once the sale's block was done. */
+export function checkUnsoldHeld(stated: bigint | undefined, heldAtSaleBlock: bigint, hash: Hex): void {
+  if (stated !== undefined && heldAtSaleBlock < stated) throw new OwnLaunchRefused("SALE_TX", `--ack-sale-below-withdrawn ${stated} says that much of the withdrawn KAIRO wasn't sold, and the Safe held ${heldAtSaleBlock} at the block of ${hash}. It went somewhere else`);
 }
 
 /** Y3 and Y4: everything but the 2.5% goes into the launch. Under by more than this, the rate is too low for good: the curve saturates, so half the money costs under 5% of the tokens. */

@@ -2,7 +2,7 @@
  * AA3: the pre-sign check for runbook step 8. It decodes the exact Safe transaction, checks every term against the plan and the
  * read block, then runs it through the Safe's real execTransaction on a local fork. Read-only: every send goes to the local fork.
  *
- *   ARC_RPC_URL=... npx tsx src/check-launch.ts --tx launch.json --plan plan.json [--block N] [--ack-usdc-left <raw>] [--ack-usdc-vs-sale=<signed raw>] [--json path]
+ *   ARC_RPC_URL=... npx tsx src/check-launch.ts --tx launch.json --plan plan.json [--block N] [--ack-usdc-left <raw>] [--ack-usdc-vs-sale=<signed raw>] [--ack-sale-below-withdrawn <raw>] [--ack-safe-supply-bps N] [--json path]
  *
  * --tx is a flat { to, value, data, operation, nonce } or a Safe transaction-builder export with one transaction. --plan is below in README.md.
  *
@@ -17,9 +17,9 @@ import { safeMessage, withRetry } from "./lib.js";
 import { openingBuyCurve } from "./launch-curve.js";
 import { checkLaunchSimulation, checkLaunchTerms, decodeLaunchCall, LaunchRefused, LaunchSimFailed, parsePlan, type LaunchPlan, type LaunchStated } from "./check-launch-lib.js";
 import { ARC_PORTAL, migrationProblem, migrationSummary } from "./migration-checks.js";
-import { checkDevBuySpend, checkOwnLaunch, checkSale, LAUNCHED_TOPIC, OwnLaunchRefused, PORTAL_EVENTS, type LaunchLog, type LaunchRecord } from "./own-launch.js";
+import { checkDevBuySpend, checkOwnLaunch, checkSale, checkUnsoldHeld, LAUNCHED_TOPIC, OwnLaunchRefused, PORTAL_EVENTS, type LaunchLog, type LaunchRecord } from "./own-launch.js";
 import { parseSafeTxFile, readSafeTxHash, SAFE_ABI, TxFileRefused } from "./safe-tx.js";
-import { checkHoldingsComplete, PlanRefused } from "./step10-plan.js";
+import { checkHoldingsComplete, MIN_SAFE_SUPPLY_BPS, PlanRefused } from "./step10-plan.js";
 
 const MAX_HEAD_AGE_SECONDS = 600n;
 /** --block may be this far behind the head: about a minute on Arc. */
@@ -41,7 +41,7 @@ const POOL_TOKEN0 = parseAbi(["function token0() view returns (address)"]);
 const logsOf = (logs: ReadonlyArray<{ address: Address; topics: readonly Hex[]; data: Hex; logIndex: number }>): LaunchLog[] => logs.map((l) => ({ address: l.address, topics: l.topics, data: l.data, logIndex: l.logIndex }));
 
 /** The sale's own Swap log, read the way plan-step10 will read it at step 9. Returns what it paid the Safe. */
-async function readSaleProceeds(client: PublicClient, plan: LaunchPlan, block: bigint, sale: { sourcePool: Address; oldToken: Address; quoteToken: Address; withdrawn: bigint }): Promise<bigint> {
+async function readSaleProceeds(client: PublicClient, plan: LaunchPlan, block: bigint, sale: { sourcePool: Address; oldToken: Address; quoteToken: Address; withdrawn: bigint; ackSold?: bigint }): Promise<bigint> {
   let receipt;
   try {
     receipt = await withRetry(() => client.getTransactionReceipt({ hash: plan.saleTx }));
@@ -52,7 +52,8 @@ async function readSaleProceeds(client: PublicClient, plan: LaunchPlan, block: b
   if (receipt.blockNumber > block) throw new OwnLaunchRefused("SALE_TX", `the sale's block ${receipt.blockNumber} is past the read block ${block}`);
   const poolToken0 = await withRetry(() => client.readContract({ address: sale.sourcePool, abi: POOL_TOKEN0, functionName: "token0", blockNumber: block }));
   const phaseAtSaleBlock = await withRetry(() => client.readContract({ address: plan.migration, abi: MIGRATION, functionName: "phase", blockNumber: receipt.blockNumber }));
-  return checkSale({ hash: plan.saleTx, status: receipt.status, blockNumber: receipt.blockNumber, transactionIndex: receipt.transactionIndex, logs: logsOf(receipt.logs), owner: plan.safe, sourcePool: sale.sourcePool, oldToken: sale.oldToken, quoteToken: sale.quoteToken, poolToken0, withdrawnAmount: sale.withdrawn, phaseAtSaleBlock, launch: { blockNumber: block + 1n, transactionIndex: 0 } });
+  if (sale.ackSold !== undefined) checkUnsoldHeld(sale.ackSold, await withRetry(() => client.readContract({ address: sale.oldToken, abi: ERC20, functionName: "balanceOf", args: [plan.safe], blockNumber: receipt.blockNumber })), plan.saleTx);
+  return checkSale({ hash: plan.saleTx, status: receipt.status, blockNumber: receipt.blockNumber, transactionIndex: receipt.transactionIndex, logs: logsOf(receipt.logs), owner: plan.safe, sourcePool: sale.sourcePool, oldToken: sale.oldToken, quoteToken: sale.quoteToken, poolToken0, withdrawnAmount: sale.withdrawn, ackBelowWithdrawn: sale.ackSold, phaseAtSaleBlock, launch: { blockNumber: block + 1n, transactionIndex: 0 } });
 }
 
 async function main(): Promise<number> {
@@ -61,7 +62,7 @@ async function main(): Promise<number> {
     const path = arg === "--json" ? process.argv[i + 1] : arg.startsWith("--json=") ? arg.slice("--json=".length) : undefined;
     if (path) rmSync(path, { force: true });
   });
-  const { values } = parseArgs({ options: { tx: { type: "string" }, plan: { type: "string" }, block: { type: "string" }, "ack-usdc-left": { type: "string" }, "ack-usdc-vs-sale": { type: "string" }, json: { type: "string" } } });
+  const { values } = parseArgs({ options: { tx: { type: "string" }, plan: { type: "string" }, block: { type: "string" }, "ack-usdc-left": { type: "string" }, "ack-usdc-vs-sale": { type: "string" }, "ack-sale-below-withdrawn": { type: "string" }, "ack-safe-supply-bps": { type: "string" }, json: { type: "string" } } });
   const url = process.env.ARC_RPC_URL;
   if (!url) throw new Error("ARC_RPC_URL is not set, so nothing was checked. Do not sign");
   if (!values.tx || !values.plan) throw new Error("--tx and --plan are required");
@@ -70,6 +71,9 @@ async function main(): Promise<number> {
   if (leftText !== undefined && !/^\d+$/.test(leftText)) throw new Error("--ack-usdc-left must be whole raw USDC, digits only");
   const saleText = values["ack-usdc-vs-sale"];
   if (saleText !== undefined && !/^-?\d+$/.test(saleText)) throw new Error("--ack-usdc-vs-sale must be a whole signed number of raw USDC. Write a negative one as --ack-usdc-vs-sale=-5");
+  for (const name of ["ack-sale-below-withdrawn", "ack-safe-supply-bps"] as const) if (values[name] !== undefined && !/^\d+$/.test(values[name]!)) throw new Error(`--${name} must be digits only`);
+  const ackSold = values["ack-sale-below-withdrawn"] === undefined ? undefined : BigInt(values["ack-sale-below-withdrawn"]);
+  const ackSupply = values["ack-safe-supply-bps"] === undefined ? undefined : BigInt(values["ack-safe-supply-bps"]);
   const stated: LaunchStated = { usdcLeft: leftText === undefined ? undefined : BigInt(leftText), usdcVsSale: saleText === undefined ? undefined : BigInt(saleText) };
   const plan = parsePlan(readFileSync(values.plan, "utf8"));
 
@@ -106,7 +110,7 @@ async function main(): Promise<number> {
   const [termsHash, seed, , launchFee, priceUsed] = terms;
   const reg = <T>(functionName: string, args: readonly unknown[]) => withRetry(() => client.readContract({ address: registry, abi: REGISTRY, functionName: functionName as never, args: args as never, blockNumber: block }) as Promise<T>);
   const [isQuoteSymbol, decimals] = await Promise.all([reg<boolean>("isQuoteSymbol", [keccak256(toBytes(p.symbol))]), reg<number>("decimals", [USDC])]);
-  const saleProceeds = await readSaleProceeds(client, plan, block, { sourcePool, oldToken, quoteToken, withdrawn });
+  const saleProceeds = await readSaleProceeds(client, plan, block, { sourcePool, oldToken, quoteToken, withdrawn, ackSold });
 
   const curve = openingBuyCurve({ token, quote: USDC, priceUsd: priceUsed, decimals, seed, openingBuy: p.openingBuyQuote, buyTaxBps: p.buyTaxBps });
   const math = checkLaunchTerms(p, plan, { safe: plan.safe, safeUsdc, allowance, seed, launchFee, termsHash, isQuoteSymbol, blockTimestamp: readBlock.timestamp, saleProceeds, curveTokensOut: curve.tokensOut, curveUnfilled: curve.unfilled }, stated);
@@ -133,7 +137,9 @@ async function main(): Promise<number> {
   checkLaunchSimulation({ launcher: evidence.launcher, recipient: evidence.openingBuy.recipient, tokensOut: evidence.openingBuy.tokensOut, usdcAfter, tokensHeld, bonded }, { safe: plan.safe, minTokensOut: p.minTokensOut, curveTokensOut: curve.tokensOut, dust: math.left });
   // What step 9 will hold this launch to, so that a pass here can't become a refusal there for good.
   if (stated.usdcVsSale === undefined) checkDevBuySpend(saleProceeds, evidence.spent, undefined);
-  const supplyBps = checkHoldingsComplete(tokensHeld, supply, undefined);
+  const shareBps = (tokensHeld * 10_000n) / supply;
+  if (ackSupply === undefined && shareBps < MIN_SAFE_SUPPLY_BPS) throw new PlanRefused(`the Safe would hold ${shareBps} bps of the new token's supply, below ${MIN_SAFE_SUPPLY_BPS}. Low turnout does this honestly: PRD section 1 has no minimum. If this is really all of it, state it with --ack-safe-supply-bps ${shareBps}, here and at plan-step10`);
+  const supplyBps = checkHoldingsComplete(tokensHeld, supply, ackSupply);
   const safeTxHash = await readSafeTxHash(client, plan.safe, tx, tx.nonce ?? safeNonce, block);
 
   // ---- the summary
@@ -160,18 +166,20 @@ async function main(): Promise<number> {
   if (allowance !== math.spent) console.log(`     The Safe approved ${allowance} raw USDC, and ${allowanceAfter} stays approved to the Portal afterwards.`);
   if (stated.usdcLeft !== undefined) console.log(`STATED BY HAND: --ack-usdc-left ${stated.usdcLeft}. Be sure of it.`);
   if (stated.usdcVsSale !== undefined) console.log(`STATED BY HAND: --ack-usdc-vs-sale=${stated.usdcVsSale}. Be sure of it. plan-step10 may need its own statement at step 9.`);
+  if (ackSold !== undefined) console.log(`STATED BY HAND: --ack-sale-below-withdrawn ${ackSold}: that much of the withdrawn KAIRO wasn't sold. plan-step10 needs the same at step 9.`);
+  if (ackSupply !== undefined) console.log(`STATED BY HAND: --ack-safe-supply-bps ${ackSupply}: the Safe holds that share of the supply. plan-step10 needs the same at step 9.`);
   console.log(`\nSIMULATED through the Safe's real execTransaction on a local fork at block ${block}, ${execution.signers.length} of its owners approving, gas ${receipt.gasUsed}:`);
   console.log(`  ok launch succeeded, the Safe logged ExecutionSuccess`);
   console.log(`  ok Launched.launcher == the Safe, the creator is ${evidence.creator}`);
   console.log(`  ok OpeningBuy recipient == the Safe, output ${evidence.openingBuy.tokensOut} >= minTokensOut ${p.minTokensOut}, and equal to the curve's math`);
   console.log(`  ok the Safe ends with ${usdcAfter} raw USDC, which is the dust stated: ${math.left}`);
   console.log(`  ok the bonded flag isn't latched`);
-  console.log(`  ok the own-launch check passes on this transaction, as plan-step10 will read it at step 9, and the dev buy matches the sale`);
+  console.log(`  ok the own-launch check passes on this transaction, as plan-step10 will read it at step 9${stated.usdcVsSale === undefined ? ", and the dev buy matches the sale" : ". The dev buy wasn't compared to the sale: that was stated by hand"}`);
   console.log(`\nSAFE TRANSACTION. Nothing has been sent. Re-run this at the block you sign.`);
   console.log(`  to ${tx.to}, value 0, operation 0, safeTxGas ${tx.safeTxGas}`);
   console.log(`  data ${tx.data}`);
   console.log(`  safeTxHash ${safeTxHash} at nonce ${tx.nonce ?? safeNonce}. Compare this with what your wallet shows before you sign.`);
-  if (values.json) writeFileSync(values.json, `${JSON.stringify({ ok: true, readAt: new Date().toISOString(), chainId, block: block.toString(), safe: plan.safe, portal, migration: plan.migration, token: simToken, safeTxHash, nonce: (tx.nonce ?? safeNonce).toString(), openingBuyQuote: p.openingBuyQuote.toString(), spent: math.spent.toString(), minTokensOut: p.minTokensOut.toString(), curveTokensOut: curve.tokensOut.toString(), simulatedTokensOut: evidence.openingBuy.tokensOut.toString(), statedByHand: { usdcLeft: leftText ?? null, usdcVsSale: saleText ?? null } }, null, 2)}\n`);
+  if (values.json) writeFileSync(values.json, `${JSON.stringify({ ok: true, readAt: new Date().toISOString(), chainId, block: block.toString(), safe: plan.safe, portal, migration: plan.migration, token: simToken, safeTxHash, nonce: (tx.nonce ?? safeNonce).toString(), openingBuyQuote: p.openingBuyQuote.toString(), spent: math.spent.toString(), minTokensOut: p.minTokensOut.toString(), curveTokensOut: curve.tokensOut.toString(), simulatedTokensOut: evidence.openingBuy.tokensOut.toString(), statedByHand: { usdcLeft: leftText ?? null, usdcVsSale: saleText ?? null, saleBelowWithdrawn: ackSold?.toString() ?? null, safeSupplyBps: ackSupply?.toString() ?? null } }, null, 2)}\n`);
   console.log(`\nCHECK-LAUNCH OK.`);
   return 0;
 }

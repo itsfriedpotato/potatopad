@@ -28,7 +28,7 @@ export const PHASE_OPEN = 1;
 export function checkWithdrawable(a: { phase: number; depositEnd: bigint; blockTimestamp: bigint; withdrawable: bigint; totalDeposited: bigint }): void {
   if (a.phase !== PHASE_OPEN) throw new BundleRefused("WRONG_PHASE", `the migration is in phase ${a.phase}. The bundle runs withdrawDeposits, which needs Open (${PHASE_OPEN}). If it's already Withdrawn, the KAIRO is in the Safe: use sell-floor`);
   if (a.blockTimestamp < a.depositEnd) throw new BundleRefused("DEPOSIT_WINDOW_OPEN", `the deposit window ends at ${a.depositEnd}, and this block's time is ${a.blockTimestamp}: ${a.depositEnd - a.blockTimestamp} s to go. withdrawDeposits would revert`);
-  if (a.withdrawable === 0n) throw new BundleRefused("NOTHING_TO_WITHDRAW", "the migration holds no KAIRO. Nothing to sell: this is the cancel path");
+  if (a.withdrawable === 0n || a.totalDeposited === 0n) throw new BundleRefused("NOTHING_TO_WITHDRAW", `the migration holds ${a.withdrawable} KAIRO and depositors recorded ${a.totalDeposited}. With no deposits there's no rate to set at step 9, and cancel() would be gone: this is the cancel path`);
 }
 
 /** The floor: W3's output less 1%, or a tighter margin. It can't be set looser here. */

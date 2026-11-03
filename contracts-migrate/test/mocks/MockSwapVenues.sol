@@ -49,6 +49,13 @@ contract MockSourcePool {
         emit Swap(msg.sender, recipient, amount0, amount1, 0, 0, 0);
     }
 
+    /// @notice The same, for a sale: the recipient pays the old token first, as a real swap's callback does.
+    function announceSale(address recipient, int256 amount0, int256 amount1) external {
+        // forge-lint: disable-next-line(unsafe-typecast)
+        IERC20(token0).transferFrom(recipient, address(this), uint256(amount0));
+        emit Swap(msg.sender, recipient, amount0, amount1, 0, 0, 0);
+    }
+
     function setFillBps(uint256 fillBps_) external {
         fillBps = fillBps_;
     }

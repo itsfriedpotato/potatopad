@@ -98,6 +98,7 @@ test("the call: where it goes, how, and that it reads one way", () => {
   assert.throws(() => decodeLaunchCall(safeTx({ value: 1n }), ctx()), code("NONZERO_VALUE"));
   assert.throws(() => decodeLaunchCall(safeTx({ gasPrice: 1n }), ctx()), code("REFUND_FIELDS"));
   assert.throws(() => decodeLaunchCall(safeTx({ refundReceiver: a(9) }), ctx()), code("REFUND_FIELDS"));
+  assert.throws(() => decodeLaunchCall(safeTx({ safeTxGas: 1n }), ctx()), code("SAFE_TX_GAS"));
   assert.throws(() => decodeLaunchCall(safeTx({ nonce: 6n }), ctx()), code("STALE_NONCE"));
   assert.throws(() => decodeLaunchCall(safeTx({ data: "0xdeadbeef" }), ctx()), code("NOT_LAUNCH"));
   assert.throws(() => decodeLaunchCall(safeTx({ data: `${LAUNCH_SELECTOR}00` as Hex }), ctx()), code("NON_CANONICAL_CALLDATA"));
