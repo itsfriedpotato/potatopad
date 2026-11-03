@@ -1,0 +1,198 @@
+/**
+ * AA2: runbook steps 5 and 6 as one Safe MultiSend batch: withdrawDeposits(safe), the approval and the sale, on sell-floor's path and
+ * floor. It reads what's withdrawable, keeps sell-floor's 5% limit, prints the batch, and runs it through the Safe's real execTransaction
+ * on a local fork. Read-only: every send goes to the local fork.
+ *
+ *   ARC_RPC_URL=... npx tsx src/bundle-sell.ts --migration 0x.. --safe 0x.. --portal 0x.. --migration-deploy-tx 0x.. [--block N] [--floor-bps 100] [--multi-send 0x..] [--ack-below-reference-bps N] [--ack-safe-kairo <raw>] [--builder-json path] [--json path]
+ *
+ * --recent-reference-blocks exists for proofs on a fork, where mining an hour of blocks isn't practical. It weakens the check, and the
+ * output says NOT FOR SIGNING.
+ *
+ * Exit codes: 0 ok; 1 bad input or RPC failure; 2 refused, with a named reason; 3 the simulation disagreed.
+ * With no ARC_RPC_URL this exits 1: a missing check must not look like a pass.
+ */
+import { rmSync, writeFileSync } from "node:fs";
+import { parseArgs } from "node:util";
+import { createPublicClient, decodeFunctionData, formatUnits, getAddress, http, isAddress, keccak256, parseAbi, type Address, type Hex, type PublicClient } from "viem";
+import { bundleCall, bundleLegs, BundleRefused, BundleSimFailed, checkAtomic, checkBundleEnd, checkBundleIsSale, checkMultiSend, checkWithdrawable, floorFor } from "./bundle-sell-lib.js";
+import { execThroughSafe, ForkFailed, startFork, stopFork } from "./fork-sim.js";
+import { safeMessage, withRetry } from "./lib.js";
+import { migrationProblem, migrationSummary } from "./migration-checks.js";
+import { decodeMultiSendLegs } from "./own-launch.js";
+import { readPoolState } from "./pool-state.js";
+import { callOnlyForVersion, readSafeTxHash, SAFE_ABI, txBuilderJson } from "./safe-tx.js";
+import { checkAgainstReference, computeFloor, FloorRefused, MAX_BELOW_REFERENCE_BPS, RECENT_REFERENCE_BLOCKS } from "./sell-floor-lib.js";
+import { sellToken1 } from "./v3-math.js";
+
+const POOL = getAddress("0xe59c7FaDA87C866cfFC9261c4E7Cb19848f0F3Db");
+const KAIRO = getAddress("0x3EAd4E80e9e5bC0e01682D7Ee74C4881b040D3EA");
+const USDC = getAddress("0x3600000000000000000000000000000000000000");
+/** sell-floor's router: recorded in ark-web/lib/arc.ts and argus-abi.json, and checked below against the pool's factory. */
+const SWAP_ROUTER_02 = getAddress("0x53BF6B0684Ec7eF91e1387Da3D1a1769bC5A6F77");
+const EXACT_INPUT_SINGLE_SELECTOR = "04e45aaf";
+const MAX_HEAD_AGE_SECONDS = 600n;
+/** --block may be this far behind the head: about a minute on Arc. */
+const MAX_BLOCKS_BEHIND = 120n;
+const MIGRATION = parseAbi(["function phase() view returns (uint8)", "function depositEnd() view returns (uint256)", "function totalDeposited() view returns (uint256)", "function snapshotBlock() view returns (uint64)", "function withdrawnAmount() view returns (uint256)"]);
+const ERC20 = parseAbi(["function balanceOf(address) view returns (uint256)", "function allowance(address,address) view returns (uint256)"]);
+const ROUTER_READS = parseAbi(["function factory() view returns (address)", "function getPool(address, address, uint24) view returns (address)"]);
+
+async function main(): Promise<number> {
+  // Before parsing, so that a refused flag can't leave an older batch behind.
+  process.argv.forEach((arg, i) => {
+    const path = arg === "--json" || arg === "--builder-json" ? process.argv[i + 1] : arg.startsWith("--json=") ? arg.slice("--json=".length) : arg.startsWith("--builder-json=") ? arg.slice("--builder-json=".length) : undefined;
+    if (path) rmSync(path, { force: true });
+  });
+  const { values } = parseArgs({ options: { migration: { type: "string" }, safe: { type: "string" }, portal: { type: "string" }, "migration-deploy-tx": { type: "string" }, block: { type: "string" }, "floor-bps": { type: "string" }, "multi-send": { type: "string" }, "ack-below-reference-bps": { type: "string" }, "ack-safe-kairo": { type: "string" }, "recent-reference-blocks": { type: "string" }, "builder-json": { type: "string" }, json: { type: "string" } } });
+  const url = process.env.ARC_RPC_URL;
+  if (!url) throw new Error("ARC_RPC_URL is not set, so nothing was checked. Do not sign");
+  for (const name of ["migration", "safe", "portal"] as const) if (!values[name] || !isAddress(values[name]!, { strict: true })) throw new Error(`--${name} must be an address, with a valid checksum if it's mixed case`);
+  if (values["multi-send"] !== undefined && !isAddress(values["multi-send"], { strict: true })) throw new Error("--multi-send must be an address, with a valid checksum if it's mixed case");
+  if (!values["migration-deploy-tx"] || !/^0x[0-9a-fA-F]{64}$/.test(values["migration-deploy-tx"])) throw new Error("--migration-deploy-tx must be the migration's deployment transaction hash, recorded at runbook step 3");
+  for (const name of ["block", "floor-bps", "ack-below-reference-bps", "ack-safe-kairo"] as const) if (values[name] !== undefined && !/^\d+$/.test(values[name]!)) throw new Error(`--${name} must be digits only`);
+  const recentText = values["recent-reference-blocks"];
+  if (recentText !== undefined && !/^[1-9]\d*$/.test(recentText)) throw new Error("--recent-reference-blocks must be a positive number of blocks");
+  const recentBlocks = recentText === undefined ? RECENT_REFERENCE_BLOCKS : BigInt(recentText);
+  const floorBps = values["floor-bps"] === undefined ? 100n : BigInt(values["floor-bps"]);
+  const ackBelow = values["ack-below-reference-bps"] === undefined ? undefined : BigInt(values["ack-below-reference-bps"]);
+  const ackKairo = values["ack-safe-kairo"] === undefined ? undefined : BigInt(values["ack-safe-kairo"]);
+  const migration = getAddress(values.migration!);
+  const safe = getAddress(values.safe!);
+  const portal = getAddress(values.portal!);
+
+  const client = createPublicClient({ transport: http(url, { retryCount: 0, timeout: 60_000 }) }) as PublicClient;
+  const chainId = await withRetry(() => client.getChainId());
+  if (chainId !== 5042) throw new Error(`chain id ${chainId} is not Arc mainnet 5042`);
+  const headBlock = await withRetry(() => client.getBlock());
+  const headAge = BigInt(Math.floor(Date.now() / 1000)) - headBlock.timestamp;
+  if (headAge > MAX_HEAD_AGE_SECONDS) throw new BundleRefused("STALE", `the endpoint's head is ${headAge} seconds old, so this isn't the current block`);
+  const block = values.block === undefined ? headBlock.number : BigInt(values.block);
+  if (block > headBlock.number) throw new Error(`block ${block} is beyond the head ${headBlock.number}`);
+  if (headBlock.number - block > MAX_BLOCKS_BEHIND) throw new BundleRefused("STALE", `block ${block} is ${headBlock.number - block} behind the head, and the limit is ${MAX_BLOCKS_BEHIND}`);
+  const readBlock = block === headBlock.number ? headBlock : await withRetry(() => client.getBlock({ blockNumber: block }));
+
+  // ---- the deployment and where the migration is. Wrong owner, wrong code, wrong Portal: all of these stop it here.
+  const problem = await migrationProblem({ client, chainId, block, migration, deployTx: values["migration-deploy-tx"]!.toLowerCase() as Hex, safe, portal });
+  if (problem) throw new BundleRefused("MIGRATION", problem);
+  const threshold = await withRetry(() => client.readContract({ address: safe, abi: SAFE_ABI, functionName: "getThreshold", blockNumber: block })).catch(() => 0n);
+  if (threshold === 0n) throw new BundleRefused("NOT_A_SAFE", `${safe} doesn't answer getThreshold, so it isn't a Safe. A MultiSend batch needs a Safe`);
+  const m = <T>(functionName: string) => withRetry(() => client.readContract({ address: migration, abi: MIGRATION, functionName: functionName as never, blockNumber: block }) as Promise<T>);
+  const bal = (token: Address, who: Address) => withRetry(() => client.readContract({ address: token, abi: ERC20, functionName: "balanceOf", args: [who], blockNumber: block }));
+  const [phase, depositEnd, totalDeposited, snapshotBlock, withdrawable, safeKairo, safeUsdc] = await Promise.all([m<number>("phase"), m<bigint>("depositEnd"), m<bigint>("totalDeposited"), m<bigint>("snapshotBlock"), bal(KAIRO, migration), bal(KAIRO, safe), bal(USDC, safe)]);
+  checkWithdrawable({ phase, depositEnd, blockTimestamp: readBlock.timestamp, withdrawable, totalDeposited });
+  if (safeKairo !== (ackKairo ?? 0n)) throw new BundleRefused("SAFE_HOLDS_KAIRO", `the Safe holds ${safeKairo} KAIRO before the batch. The batch sells exactly what's withdrawn, because plan-step10 holds the sale to that, so this would stay. If it's a stranger's dust, state it exactly with --ack-safe-kairo ${safeKairo}`);
+
+  // ---- the MultiSend
+  const version = await withRetry(() => client.readContract({ address: safe, abi: SAFE_ABI, functionName: "VERSION", blockNumber: block }));
+  const named = values["multi-send"] === undefined ? callOnlyForVersion(version) : getAddress(values["multi-send"]);
+  if (!named) throw new BundleRefused("MULTISEND_NOT_CANONICAL", `the Safe is version ${version}, and this tool has no MultiSendCallOnly for that. Pass one of the canonical ones with --multi-send`);
+  const multiSendCode = await withRetry(() => client.getCode({ address: named, blockNumber: block }));
+  const multiSend = checkMultiSend(named, multiSendCode, keccak256);
+
+  // ---- the pool and the floor: sell-floor's path and math
+  const state = await readPoolState(client, POOL, block);
+  if (getAddress(state.token1) !== KAIRO || getAddress(state.token0) !== USDC) throw new BundleRefused("POOL", `pool ${POOL} is not token0 USDC / token1 KAIRO`);
+  if (!state.unlocked) throw new BundleRefused("POOL", "slot0.unlocked is false at this block");
+  const routerFactory = await withRetry(() => client.readContract({ address: SWAP_ROUTER_02, abi: ROUTER_READS, functionName: "factory", blockNumber: block }));
+  if (getAddress(routerFactory) !== getAddress(state.factory)) throw new BundleRefused("POOL", `router factory ${routerFactory} is not the pool's factory ${state.factory}`);
+  const routed = await withRetry(() => client.readContract({ address: routerFactory, abi: ROUTER_READS, functionName: "getPool", args: [state.token0, state.token1, state.feePips], blockNumber: block }));
+  if (getAddress(routed) !== POOL) throw new BundleRefused("POOL", `the router would swap in ${routed}, not ${POOL}`);
+  const routerCode = (await withRetry(() => client.getCode({ address: SWAP_ROUTER_02, blockNumber: block }))) ?? "0x";
+  if (!routerCode.toLowerCase().includes(`63${EXACT_INPUT_SINGLE_SELECTOR}`)) throw new BundleRefused("POOL", `the router has no exactInputSingle ${EXACT_INPUT_SINGLE_SELECTOR}`);
+
+  const amount = withdrawable;
+  const floor = computeFloor(state, amount);
+  const minOut = floorFor(floor.sell.amountOut, floorBps);
+  if (snapshotBlock === 0n || snapshotBlock > block) throw new FloorRefused(`the migration's snapshot block ${snapshotBlock} can't be a reference at block ${block}`);
+  const then = await readPoolState(client, POOL, snapshotBlock);
+  const atSnapshot = sellToken1(then.sqrtPriceX96, then.tick, then.tickSpacing, then.liquidity, BigInt(then.feePips), then.initialized, amount).amountOut;
+  if (recentBlocks >= block) throw new Error(`--recent-reference-blocks ${recentBlocks} goes back past the chain's start`);
+  const recentBlock = block - recentBlocks;
+  const earlier = await readPoolState(client, POOL, recentBlock);
+  const atRecent = sellToken1(earlier.sqrtPriceX96, earlier.tick, earlier.tickSpacing, earlier.liquidity, BigInt(earlier.feePips), earlier.initialized, amount).amountOut;
+  const shortBps = checkAgainstReference(floor.sell.amountOut, atSnapshot > atRecent ? atSnapshot : atRecent, ackBelow);
+
+  // ---- the batch, read back from its own bytes before anything relies on it
+  const legs = bundleLegs({ migration, safe, kairo: KAIRO, usdc: USDC, router: SWAP_ROUTER_02, fee: state.feePips, amount, minOut });
+  const call = bundleCall(named, legs);
+  const packed = decodeFunctionData({ abi: parseAbi(["function multiSend(bytes transactions) payable"]), data: call.data }).args[0];
+  const readBack = decodeMultiSendLegs(packed);
+  if (!readBack || readBack.length !== legs.length || readBack.some((l, i) => l.operation !== 0 || l.value !== 0n || l.to !== legs[i].to || l.data !== legs[i].data)) throw new Error("the MultiSend bytes don't read back as the three legs: this is a bug in this tool. Do not sign");
+
+  // ---- the simulation, through the Safe's real execTransaction
+  const fork = await startFork(url, block, chainId);
+  const f = fork.client;
+  const fm = <T>(functionName: string) => f.readContract({ address: migration, abi: MIGRATION, functionName: functionName as never }) as Promise<T>;
+  const fb = (token: Address, who: Address) => f.readContract({ address: token, abi: ERC20, functionName: "balanceOf", args: [who] });
+  const saved = await fork.snapshot();
+  // First the failure. One raw unit above what the pool pays must take the withdrawal down with it.
+  const tooHigh = bundleCall(named, bundleLegs({ migration, safe, kairo: KAIRO, usdc: USDC, router: SWAP_ROUTER_02, fee: state.feePips, amount, minOut: floor.sell.amountOut + 1n }));
+  const refused = await execThroughSafe(fork.rpc, f, safe, tooHigh);
+  checkAtomic({ reverted: refused.receipt.status !== "success", phaseBefore: phase, phaseAfter: await fm<number>("phase"), contractBefore: withdrawable, contractAfter: await fb(KAIRO, migration), safeUsdcBefore: safeUsdc, safeUsdcAfter: await fb(USDC, safe), safeKairoBefore: safeKairo, safeKairoAfter: await fb(KAIRO, safe) });
+  await fork.revert(saved);
+  const execution = await execThroughSafe(fork.rpc, f, safe, call);
+  if (execution.receipt.status !== "success") throw new BundleSimFailed("SIM_REVERTED", `the batch reverted on the fork, in the Safe's real execTransaction (gas used ${execution.receipt.gasUsed}). Do not sign`);
+  const usdcAfter = await fb(USDC, safe);
+  checkBundleEnd({ phase: await fm<number>("phase"), withdrawnAmount: await fm<bigint>("withdrawnAmount"), safeKairo: await fb(KAIRO, safe), safeUsdcGain: usdcAfter - safeUsdc, contractKairo: await fb(KAIRO, migration), allowanceLeft: await f.readContract({ address: KAIRO, abi: ERC20, functionName: "allowance", args: [safe, SWAP_ROUTER_02] }) }, { amount, minOut, expectedOut: floor.sell.amountOut, safeKairoBefore: safeKairo });
+  const paid = checkBundleIsSale({ hash: execution.receipt.transactionHash, blockNumber: execution.receipt.blockNumber, logs: execution.receipt.logs.map((l) => ({ address: l.address, topics: l.topics, data: l.data, logIndex: l.logIndex })), safe, pool: POOL, kairo: KAIRO, usdc: USDC, poolToken0: state.token0, amount, phase: await fm<number>("phase") });
+  const nonce = await withRetry(() => client.readContract({ address: safe, abi: SAFE_ABI, functionName: "nonce", blockNumber: block }));
+  const safeTxHash = await readSafeTxHash(client, safe, call, nonce, block);
+
+  // ---- what signers read
+  const builder = txBuilderJson({ chainId, safe, name: "Argus Migrate steps 5-6", description: `withdrawDeposits, approve and sell ${amount} raw KAIRO, minOut ${minOut} raw USDC, read at block ${block}`, legs, createdAt: Number(readBlock.timestamp) * 1000 });
+  console.log(`BUNDLE-SELL, chain ${chainId}, block ${block}${block === headBlock.number ? " (head)" : ` (${headBlock.number - block} blocks behind the head ${headBlock.number})`}, pool ${POOL}.`);
+  for (const line of await migrationSummary({ client, chainId, block, migration })) console.log(line);
+  console.log(`\nWHAT YOU ARE SIGNING. Read each line against the plan.`);
+  console.log(`  1. The Safe ${safe} takes every deposited KAIRO out of the migration: ${formatUnits(amount, 18)} (${amount} raw). After this, cancel() is gone. Depositors recorded ${totalDeposited} raw${amount === totalDeposited ? ", the same" : `, and ${amount - totalDeposited} raw more was sent to the contract directly, which is sold with it`}.`);
+  console.log(`  2. The Safe approves SwapRouter02 ${SWAP_ROUTER_02} for exactly that.`);
+  console.log(`  3. It sells it all to the Safe in pool ${POOL}. The pool pays ${formatUnits(floor.sell.amountOut, 6)} USDC at this block, at an average ${floor.averagePrice.toPrecision(6)} USDC per KAIRO, ${(floor.discountToSpot * 100).toFixed(2)}% below spot: that's the curve, not slippage.`);
+  console.log(`  4. If the sale would pay under ${formatUnits(minOut, 6)} USDC (${minOut} raw, the output less ${floorBps} bps), all three steps revert, the deposits stay in the migration, and you can re-run this.`);
+  console.log(`  5. Reference: ${formatUnits(atSnapshot, 6)} USDC at the snapshot block ${snapshotBlock}, ${formatUnits(atRecent, 6)} USDC at block ${recentBlock}, ${recentText === undefined ? "about an hour ago" : `${recentBlocks} BLOCKS AGO, BY --recent-reference-blocks: the default is ${RECENT_REFERENCE_BLOCKS}`}. This sale is ${shortBps} bps below the higher, and the limit without a statement is ${MAX_BELOW_REFERENCE_BPS}. A sell just before this read can still take up to the limit, so look at the pool's recent swaps.`);
+  console.log(`  6. This has no deadline: the router's exactInputSingle has none, and the floor stays valid until the Safe's transaction lands or its nonce is used. Don't leave it signed and unexecuted.`);
+  console.log(`  7. If someone sends KAIRO to the migration after this read, the withdrawal takes it too and only ${amount} is sold, so the rest stays in the Safe. plan-step10 then needs --ack-sale-below-withdrawn at step 9, and that KAIRO needs selling separately.`);
+  if (ackBelow !== undefined) console.log(`STATED BY HAND: --ack-below-reference-bps ${ackBelow} accepted this shortfall. Be sure of it.`);
+  if (ackKairo !== undefined) console.log(`STATED BY HAND: --ack-safe-kairo ${ackKairo}: this stays in the Safe, unsold. Be sure of it.`);
+  console.log(`\nSIMULATED through the Safe's real execTransaction on a local fork at block ${block}, ${execution.signers.length} of its owners approving, gas ${execution.receipt.gasUsed}:`);
+  console.log(`  ok phase is Withdrawn, and withdrawnAmount is ${amount}`);
+  console.log(`  ok the Safe ends with ${safeKairo} KAIRO${safeKairo === 0n ? "" : ", as stated"}, and gained ${usdcAfter - safeUsdc} raw USDC >= minOut ${minOut}, equal to the V3 math`);
+  console.log(`  ok the migration holds 0 KAIRO, and the router keeps no allowance`);
+  console.log(`  ok with minOut one raw unit above the pool's output, the whole batch reverted and nothing moved`);
+  console.log(`  ok plan-step10's sale check reads this transaction as one sale paying ${paid} raw USDC`);
+  console.log(recentText === undefined ? `\nSAFE TRANSACTION. Nothing has been sent. Re-run this at the block you sign.` : `\n--recent-reference-blocks WAS USED, SO THE RECENT CHECK WAS WEAKENED. NOT FOR SIGNING.`);
+  console.log(`  to ${named} (${multiSend.name}, canonical, code checked on Arc at this block), value 0, operation 1 (DELEGATECALL)`);
+  console.log(`  data ${call.data}`);
+  console.log(`  safeTxHash ${safeTxHash} at nonce ${nonce}, Safe version ${version}. Compare this with what your wallet shows. If the Safe app picked another MultiSend, the hash differs: check its address against the list in README.md.`);
+  console.log(`\nINNER CALLS, each a CALL with value 0:`);
+  legs.forEach((l, i) => {
+    console.log(`  ${i + 1}. to ${l.to}`);
+    console.log(`     ${l.what}`);
+    console.log(`     data ${l.data}`);
+  });
+  console.log(`\nSAFE TRANSACTION-BUILDER JSON:`);
+  console.log(builder);
+  if (values["builder-json"]) writeFileSync(values["builder-json"], builder);
+  if (values.json) writeFileSync(values.json, `${JSON.stringify({ ok: true, readAt: new Date().toISOString(), chainId, block: block.toString(), migration, safe, multiSend: named, operation: 1, data: call.data, safeTxHash, nonce: nonce.toString(), amount: amount.toString(), expectedOut: floor.sell.amountOut.toString(), minOut: minOut.toString(), belowReferenceBps: Number(shortBps), recentReferenceOverridden: recentText !== undefined, statedByHand: { belowReferenceBps: ackBelow?.toString() ?? null, safeKairo: ackKairo?.toString() ?? null }, legs: legs.map((l) => ({ to: l.to, data: l.data, what: l.what })) }, null, 2)}\n`);
+  console.log(`BUNDLE-SELL OK.`);
+  return 0;
+}
+
+main()
+  .then(
+    (code) => code,
+    (error) => {
+      if (error instanceof BundleRefused || error instanceof FloorRefused) {
+        console.error(`REFUSED: ${safeMessage(error)}`);
+        return 2;
+      }
+      if (error instanceof BundleSimFailed || error instanceof ForkFailed) {
+        console.error(`SIMULATION: ${safeMessage(error)}`);
+        return 3;
+      }
+      console.error(`ERROR: ${safeMessage(error)}`);
+      return 1;
+    },
+  )
+  .then((code) => {
+    stopFork();
+    process.exit(code);
+  });
