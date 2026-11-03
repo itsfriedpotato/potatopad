@@ -40,7 +40,7 @@ const HOLDER = getAddress("0x00000000000000000000000000000000000c1a1e");
 const DEPLOYER = getAddress("0x000000000000000000000000000000000000de91");
 const LINE_SAFE = getAddress("0x0000000000000000000000000000000000005afe");
 const FEE_WALLET = getAddress("0x000000000000000000000000000000000000fee0");
-const SAFE_BASE = 0x51n;
+const SAFE_BASE = 0x5afe0000n;
 const ERC20 = parseAbi(["function approve(address,uint256) returns (bool)", "function balanceOf(address) view returns (uint256)", "function transfer(address,uint256) returns (bool)", "function totalSupply() view returns (uint256)"]);
 
 const freePort = () =>
