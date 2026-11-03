@@ -42,6 +42,13 @@ contract MockSourcePool {
         priceWad = priceWad_;
     }
 
+    event Swap(address indexed sender, address indexed recipient, int256 amount0, int256 amount1, uint160 sqrtPriceX96, uint128 liquidity, int24 tick);
+
+    /// @notice For the plan-step10 proof, which reads a sale from the pool's log.
+    function announceSwap(address recipient, int256 amount0, int256 amount1) external {
+        emit Swap(msg.sender, recipient, amount0, amount1, 0, 0, 0);
+    }
+
     function setFillBps(uint256 fillBps_) external {
         fillBps = fillBps_;
     }
@@ -239,6 +246,7 @@ contract MockPortal {
     }
 
     event OpeningBuy(address indexed token, address indexed recipient, uint256 quoteIn, uint256 tokensOut);
+    event SeedBurned(address indexed token, uint256 quoteIn, uint256 tokensBurned);
 
     /// @notice What a Safe's `launch` looks like to plan-step10, which only reads the selector: the real selector, then
     ///         this mock's own arguments.
@@ -254,6 +262,7 @@ contract MockPortal {
     {
         this.setLaunch(token, quote, hook);
         if (tokensOut != 0) emit OpeningBuy(token, recipient, 1, tokensOut);
+        emit SeedBurned(token, 1, 0);
         Portal9LaunchRecord storage r = _records[token];
         uint16[4] memory alloc = [10_000, 0, 0, 0];
         bytes memory data = abi.encode(

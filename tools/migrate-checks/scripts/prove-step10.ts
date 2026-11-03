@@ -48,6 +48,7 @@ function assert(condition: unknown, message: string): asserts condition {
 
 const anvils: ChildProcess[] = [];
 let cases = 0;
+let lastDeployTx: Hex = "0x";
 const pass = (name: string) => {
   cases++;
   console.log(`  ok ${String(cases).padStart(2)}. ${name}`);
@@ -86,6 +87,7 @@ function chain(client: PublicClient) {
     const ctor = a.abi.find((x) => x.type === "constructor") as { inputs: never } | undefined;
     const encoded = ctor ? encodeAbiParameters(ctor.inputs, args as never) : "0x";
     const receipt = await tx(OWNER, null, (a.bytecode.object + encoded.slice(2)) as Hex);
+    lastDeployTx = receipt.transactionHash;
     return getAddress(receipt.contractAddress!);
   };
   return { raw, tx, tryTx, deploy };
@@ -115,6 +117,7 @@ async function withdrawnMigration(client: PublicClient, opts: { deposit?: boolea
   const manager = await c.deploy(MANAGER, [100n, 10n ** 18n]);
   const portal = await c.deploy(PORTAL, [manager]);
   const mig = await c.deploy(MIG, [oldT, usdc, pool, portal, OWNER, 86400n, 90n * 86400n, 2500, 30n * 86400n]);
+  deployTxOf.set(mig, lastDeployTx);
   const leaf = keccak256(keccak256(encodeAbiParameters([{ type: "address" }, { type: "uint256" }], [HOLDER, TOTAL])));
   await c.tx(OWNER, mig, call(MIG.abi, "openDeposits", [leaf, 1n, "ipfs://proof"]) as Hex);
   if (opts.deposit !== false) {
@@ -128,6 +131,9 @@ async function withdrawnMigration(client: PublicClient, opts: { deposit?: boolea
     await c.raw("evm_mine", []);
     await c.tx(OWNER, mig, call(MIG.abi, "withdrawDeposits", [OWNER]) as Hex);
   }
+  // The sale, as the pool logs it. The mock's token0 is the old token, and what it pays is one raw unit, so any spend covers it.
+  const sold = await c.tx(HOLDER, pool, call(POOL.abi, "announceSwap", [OWNER, opts.stopBeforeWithdraw || opts.deposit === false ? 0n : TOTAL, -1n]) as Hex);
+  saleTxOf.set(mig, sold.transactionHash);
   // The Safe's launch, after the withdrawal as in the runbook. launched: false is a Safe transaction that launched nothing.
   const launch = await safeLaunch(c, portal, newT, opts.quoteOverride ?? usdc, opts.launched === false, opts.tokensOut ?? HELD);
   launchTxOf.set(mig, launch.transactionHash);
@@ -142,7 +148,9 @@ function planner(rpc: string | undefined, args: string[]) {
 }
 const launchTxOf = new Map<Address, Hex>();
 const portalOf = new Map<Address, Address>();
-const baseArgs = (mig: Address, newT: Address, held: bigint) => ["--migration", mig, "--new-token", newT, "--new-tokens-held", held.toString(), "--portal", portalOf.get(mig)!, "--launch-tx", launchTxOf.get(mig)!];
+const deployTxOf = new Map<Address, Hex>();
+const saleTxOf = new Map<Address, Hex>();
+const baseArgs = (mig: Address, newT: Address, held: bigint) => ["--migration", mig, "--new-token", newT, "--new-tokens-held", held.toString(), "--safe", OWNER, "--portal", portalOf.get(mig)!, "--migration-deploy-tx", deployTxOf.get(mig)!, "--sale-tx", saleTxOf.get(mig)!, "--launch-tx", launchTxOf.get(mig)!];
 
 async function main() {
   const { rpc, client } = await startAnvil([]);
@@ -238,12 +246,23 @@ async function main() {
   }
   launchTxOf.set(clone, real.launchTx);
   portalOf.set(clone, real.portal);
+  deployTxOf.set(clone, deployTxOf.get(real.mig)!);
+  saleTxOf.set(clone, saleTxOf.get(real.mig)!);
   const cloneRun = planner(rpc, baseArgs(clone, real.newT, HELD));
   assert(cloneRun.status === 2 && /MIGRATION_CODE/.test(cloneRun.stderr), `clone: ${cloneRun.status} ${cloneRun.stderr}${cloneRun.stdout}`);
   pass("a stranger's clone of a real migration, answering every getter: refused, MIGRATION_CODE");
   const wrongPortal = planner(rpc, baseArgs(real.mig, real.newT, HELD).map((v) => (v === real.portal ? OUTSIDER : v)));
   assert(wrongPortal.status === 2 && /PORTAL_MISMATCH/.test(wrongPortal.stderr), `portal: ${wrongPortal.status} ${wrongPortal.stderr}`);
   pass("--portal that isn't the migration's: refused, PORTAL_MISMATCH");
+  const wrongSafe = planner(rpc, baseArgs(real.mig, real.newT, HELD).map((v) => (v === OWNER ? OUTSIDER : v)));
+  assert(wrongSafe.status === 2 && /OWNER_NOT_SAFE/.test(wrongSafe.stderr), `safe: ${wrongSafe.status} ${wrongSafe.stderr}`);
+  pass("--safe that isn't the migration's owner: refused, OWNER_NOT_SAFE");
+  const wrongDeploy = planner(rpc, baseArgs(real.mig, real.newT, HELD).map((v) => (v === deployTxOf.get(real.mig) ? real.launchTx : v)));
+  assert(wrongDeploy.status === 2 && /MIGRATION_PROVENANCE/.test(wrongDeploy.stderr), `deploy: ${wrongDeploy.status} ${wrongDeploy.stderr}`);
+  pass("--migration-deploy-tx that isn't its deployment: refused, MIGRATION_PROVENANCE");
+  const noSale = planner(rpc, baseArgs(real.mig, real.newT, HELD).map((v) => (v === saleTxOf.get(real.mig) ? real.launchTx : v)));
+  assert(noSale.status === 2 && /Z2 SALE_TX/.test(noSale.stderr), `sale: ${noSale.status} ${noSale.stderr}`);
+  pass("--sale-tx with no sale in it: refused, SALE_TX");
   const lower = planner(rpc, baseArgs(real.mig, real.newT, HELD).map((v) => (v === real.mig ? v.replace(/[A-Fa-f]/, (c) => (c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase())) : v)));
   assert(lower.status === 1 && /checksum/.test(lower.stderr), `checksum: ${lower.status} ${lower.stderr}`);
   pass("a mixed-case address with a bad checksum: exit 1");
@@ -290,10 +309,10 @@ async function main() {
   const early2Run = planner(rpc, baseArgs(early2.mig, early2.newT, HELD));
   assert(early2Run.status === 2 && /Z2 LAUNCH_BEFORE_WITHDRAWAL/.test(early2Run.stderr), `early launch: ${early2Run.status} ${early2Run.stderr}`);
   pass("a launch before the withdrawal: refused, LAUNCH_BEFORE_WITHDRAWAL");
-  const missing = planner(rpc, ["--migration", mismatched.mig, "--new-token", mismatched.newT, "--new-tokens-held", HELD.toString(), "--portal", mismatched.portal]);
+  const missing = planner(rpc, baseArgs(mismatched.mig, mismatched.newT, HELD).slice(0, -2));
   assert(missing.status === 1 && /--launch-tx/.test(missing.stderr), `no --launch-tx: ${missing.status} ${missing.stderr}`);
   pass("no --launch-tx: exit 1");
-  const unknownTx = planner(rpc, ["--migration", relayed.mig, "--new-token", relayed.newT, "--new-tokens-held", HELD.toString(), "--portal", relayed.portal, "--launch-tx", `0x${"ab".repeat(32)}`]);
+  const unknownTx = planner(rpc, [...baseArgs(relayed.mig, relayed.newT, HELD).slice(0, -2), "--launch-tx", `0x${"ab".repeat(32)}`]);
   assert(unknownTx.status === 2 && /Z2 TX_NOT_FOUND/.test(unknownTx.stderr), `unknown tx: ${unknownTx.status} ${unknownTx.stderr}`);
   pass("a hash the chain doesn't know: refused by Z2, exit 2");
 

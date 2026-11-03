@@ -3,8 +3,10 @@
  * and the rate comes from `amount`. It simulates the Safe's calls on a throwaway fork at the current block, checks the
  * result, and prints what to sign. The tool keeps its old name; the step is now number 9.
  *
- *   ARC_RPC_URL=... npx tsx src/plan-step10.ts --migration 0x.. --new-token 0x.. --new-tokens-held <raw> --portal 0x.. --launch-tx 0x.. \
- *       [--ack-safe-supply-bps N] [--ack-held-below-dev-buy <raw>] [--ack-held-above-dev-buy <raw>] [--accept-existing-balance <raw>] [--json path]
+ *   ARC_RPC_URL=... npx tsx src/plan-step10.ts --migration 0x.. --new-token 0x.. --new-tokens-held <raw> --safe 0x.. --portal 0x.. \
+ *       --migration-deploy-tx 0x.. --sale-tx 0x.. --launch-tx 0x.. \
+ *       [--ack-safe-supply-bps N] [--ack-held-below-dev-buy <raw>] [--ack-held-above-dev-buy <raw>] [--ack-dev-buy-short <raw>]
+ *       [--ack-launch-terms buy,sell,dividends,mode] [--accept-existing-balance <raw>] [--json path]
  *
  * THERE IS NO RATE OPTION AND THERE MUST NEVER BE ONE. Unknown options are an error, by parseArgs' strict mode.
  *
@@ -30,8 +32,8 @@ import type { Server } from "node:http";
 import { parseArgs } from "node:util";
 import { createPublicClient, encodeAbiParameters, encodeFunctionData, formatUnits, getAddress, http, isAddress, keccak256, parseAbi, TransactionNotFoundError, TransactionReceiptNotFoundError, type Abi, type Address, type Hex, type PublicClient } from "viem";
 import { safeMessage, withRetry } from "./lib.js";
-import { isPinnedMigration, notPinned } from "./migration-code.js";
-import { assertPlannedTokenIsLaunched, checkHoldingsMatchDevBuy, checkOwnLaunch, launchPoolId, OwnLaunchRefused, type LaunchRecord, type LaunchTx, type OwnLaunchEvidence } from "./own-launch.js";
+import { isPinnedMigration, notPinned, readDeploymentProblem } from "./migration-code.js";
+import { assertPlannedTokenIsLaunched, checkDevBuySpend, checkHoldingsMatchDevBuy, checkOwnLaunch, checkSale, launchPoolId, OwnLaunchRefused, type LaunchRecord, type LaunchTx, type OwnLaunchEvidence } from "./own-launch.js";
 import { freePort, scrubbedEnv, startRelay } from "./rpc-relay.js";
 import { checkHoldingsComplete, computePlan, MAX_INITIAL_SURPLUS_BPS, parseBaseUnits, PlanRefused, type Plan } from "./step10-plan.js";
 
@@ -43,6 +45,10 @@ const MIGRATION = parseAbi([
   "function portal() view returns (address)",
   "function sourcePool() view returns (address)",
   "function poolManager() view returns (address)",
+  "function withdrawnAmount() view returns (uint256)",
+  "function depositDuration() view returns (uint64)",
+  "function claimDuration() view returns (uint64)",
+  "function cancelGrace() view returns (uint64)",
   "function newToken() view returns (address)",
   "function newTokenPoolKey() view returns (address currency0, address currency1, uint24 fee, int24 tickSpacing, address hooks)",
   "function rateWad() view returns (uint256)",
@@ -61,6 +67,8 @@ const ERC20 = parseAbi([
   "function symbol() view returns (string)",
   "function totalSupply() view returns (uint256)",
 ]);
+const LINE = parseAbi(["function lineControl() view returns (address)", "function safe() view returns (address)"]);
+const POOL_TOKEN0 = parseAbi(["function token0() view returns (address)"]);
 const PORTAL = parseAbi(["function launches(address token) view returns ((address hook, address escrow, address locker, address quote, bytes32 poolId, uint256 positionId, int24 tickStart, int24 tickBond, bool tokenIsToken0))"]);
 const SAFE = parseAbi(["function getThreshold() view returns (uint256)"]);
 const PHASE_WITHDRAWN = 2;
@@ -69,6 +77,9 @@ const ALLOWED_CHAINS = new Set([5042, 31337]);
 /** PRD section 2.1: USDC on Arc. The migration's immutable must agree on mainnet. */
 const ARC_USDC = getAddress("0x3600000000000000000000000000000000000000");
 /** What R-13's deploy script pins on Arc. Read back here, because the bytecode check masks the immutables. */
+const DAY = 86_400n;
+/** Ruling V3's bounds, as in the deploy script. */
+const V3_BOUNDS = { depositDuration: [DAY, 60n * DAY], claimDuration: [30n * DAY, 365n * DAY], cancelGrace: [7n * DAY, 90n * DAY] } as const;
 const ARC_PINS = { oldToken: getAddress("0x3EAd4E80e9e5bC0e01682D7Ee74C4881b040D3EA"), sourcePool: getAddress("0xe59c7FaDA87C866cfFC9261c4E7Cb19848f0F3Db"), poolManager: getAddress("0x8366a39CC670B4001A1121B8F6A443A643e40951"), latePenaltyBps: 2500 };
 /** An Arc head this old means the endpoint is stuck or isn't Arc. The plan is meant for "the current block". */
 const MAX_HEAD_AGE_SECONDS = 600n;
@@ -163,8 +174,8 @@ async function simulate(
 }
 
 /** Reads what Z2 needs at the plan's block and hands it to the pure check. A missing transaction is a refusal; a failing endpoint isn't. */
-async function readOwnLaunch(client: PublicClient, a: { hash: Hex; head: bigint; migration: Address; owner: Address; newToken: Address; chainId: number; statedPortal: Address }): Promise<OwnLaunchEvidence> {
-  const { hash, head, migration, owner, newToken, chainId, statedPortal } = a;
+async function readOwnLaunch(client: PublicClient, a: { hash: Hex; head: bigint; migration: Address; owner: Address; newToken: Address; chainId: number; statedPortal: Address; ackTerms?: string }): Promise<{ evidence: OwnLaunchEvidence; launchIndex: number }> {
+  const { hash, head, migration, owner, newToken, chainId, statedPortal, ackTerms } = a;
   const read = <T>(address: Address, abi: Abi, functionName: string, args?: readonly unknown[]) => withRetry(() => client.readContract({ address, abi, functionName: functionName as never, args: args as never, blockNumber: head }) as Promise<T>);
   const [portal, quoteToken] = await Promise.all([read<Address>(migration, MIGRATION, "portal"), read<Address>(migration, MIGRATION, "quoteToken")]);
   if (getAddress(portal) !== statedPortal) throw new PlanRefused(`PORTAL_MISMATCH: the migration's portal() is ${portal}, and --portal says ${statedPortal}`);
@@ -173,6 +184,14 @@ async function readOwnLaunch(client: PublicClient, a: { hash: Hex; head: bigint;
     const [oldToken, sourcePool, poolManager, penalty] = await Promise.all([read<Address>(migration, MIGRATION, "oldToken"), read<Address>(migration, MIGRATION, "sourcePool"), read<Address>(migration, MIGRATION, "poolManager"), read<number>(migration, MIGRATION, "latePenaltyBps")]);
     const wrong = [getAddress(oldToken) !== ARC_PINS.oldToken && `oldToken ${oldToken}`, getAddress(sourcePool) !== ARC_PINS.sourcePool && `sourcePool ${sourcePool}`, getAddress(poolManager) !== ARC_PINS.poolManager && `poolManager ${poolManager}`, penalty !== ARC_PINS.latePenaltyBps && `latePenaltyBps ${penalty}`].filter(Boolean);
     if (wrong.length > 0) throw new PlanRefused(`MIGRATION_IMMUTABLES: not what R-13 and Y6 pin on Arc: ${wrong.join(", ")}`);
+    for (const [name, [min, max]] of Object.entries(V3_BOUNDS)) {
+      const value = await read<bigint>(migration, MIGRATION, name);
+      if (value < min || value > max) throw new PlanRefused(`MIGRATION_IMMUTABLES: ${name} ${value} is outside ruling V3's ${min} to ${max}. A short claim window burns claims early`);
+    }
+    // Y7: the owner is the Portal 9 admin Safe, and only that Safe. `safe` is an immutable (src/base/ArgusV6SafeOwned.sol:14).
+    const lineControl = await read<Address>(portal, LINE, "lineControl");
+    const lineSafe = await read<Address>(lineControl, LINE, "safe");
+    if (getAddress(lineSafe) !== getAddress(owner)) throw new PlanRefused(`OWNER_NOT_LINE_SAFE: the Portal's admin Safe is ${lineSafe}, and the migration's owner is ${owner}. Y7 says they're the same`);
   }
   if (((await withRetry(() => client.getCode({ address: owner, blockNumber: head }))) ?? "0x") === "0x") throw new OwnLaunchRefused("NOT_A_SAFE", `the migration's owner ${owner} has no code, and Y7 says it is the Portal 9 admin Safe`);
   const threshold = await read<bigint>(owner, SAFE, "getThreshold").catch(() => 0n);
@@ -197,9 +216,29 @@ async function readOwnLaunch(client: PublicClient, a: { hash: Hex; head: bigint;
   const existedThen = ((await withRetry(() => client.getCode({ address: migration, blockNumber: receipt.blockNumber }))) ?? "0x") !== "0x";
   const phaseAtLaunchBlock = existedThen ? await withRetry(() => client.readContract({ address: migration, abi: MIGRATION, functionName: "phase", blockNumber: receipt.blockNumber })) : 0;
   const launchTx: LaunchTx = { hash, status: receipt.status, blockNumber: receipt.blockNumber, timestamp: mined.timestamp, from: getAddress(tx.from), to: tx.to ? getAddress(tx.to) : null, input: tx.input, logs: receipt.logs.map((l) => ({ address: l.address, topics: l.topics, data: l.data, logIndex: l.logIndex })) };
-  const evidence = checkOwnLaunch({ tx: launchTx, owner, portal, quoteToken, newToken, record: raw, phaseAtLaunchBlock });
+  const evidence = checkOwnLaunch({ tx: launchTx, owner, portal, quoteToken, newToken, record: raw, phaseAtLaunchBlock, ackTerms });
   if (launchPoolId(newToken, quoteToken, evidence.hook) !== evidence.poolId) throw new OwnLaunchRefused("RECORD_MISMATCH", "the rebuilt key doesn't hash to the event's pool id");
-  return evidence;
+  return { evidence, launchIndex: receipt.transactionIndex };
+}
+
+/** Reads the Safe's sale and holds the launch's spend to it (Y3, Y4). Returns what the sale paid and the stated shortfall. */
+async function readSale(client: PublicClient, a: { hash: Hex; head: bigint; migration: Address; owner: Address; launch: OwnLaunchEvidence; launchIndex: number; ackShort?: bigint }) {
+  const { hash, head, migration, owner, launch, launchIndex, ackShort } = a;
+  let receipt;
+  try {
+    receipt = await withRetry(() => client.getTransactionReceipt({ hash }));
+  } catch (error) {
+    if (error instanceof TransactionReceiptNotFoundError) throw new OwnLaunchRefused("SALE_TX", `the endpoint has no mined transaction ${hash}`);
+    throw error;
+  }
+  if (receipt.blockNumber > head) throw new OwnLaunchRefused("SALE_TX", `the sale's block ${receipt.blockNumber} is past the plan's block ${head}`);
+  const read = <T>(functionName: string) => withRetry(() => client.readContract({ address: migration, abi: MIGRATION, functionName: functionName as never, blockNumber: head }) as Promise<T>);
+  const [sourcePool, oldToken, quoteToken, withdrawnAmount] = await Promise.all([read<Address>("sourcePool"), read<Address>("oldToken"), read<Address>("quoteToken"), read<bigint>("withdrawnAmount")]);
+  const poolToken0 = await withRetry(() => client.readContract({ address: sourcePool, abi: POOL_TOKEN0, functionName: "token0", blockNumber: head }));
+  const existedThen = ((await withRetry(() => client.getCode({ address: migration, blockNumber: receipt.blockNumber }))) ?? "0x") !== "0x";
+  const phaseAtSaleBlock = existedThen ? await withRetry(() => client.readContract({ address: migration, abi: MIGRATION, functionName: "phase", blockNumber: receipt.blockNumber })) : 0;
+  const proceeds = checkSale({ hash, status: receipt.status, blockNumber: receipt.blockNumber, transactionIndex: receipt.transactionIndex, logs: receipt.logs.map((l) => ({ address: l.address, topics: l.topics, data: l.data, logIndex: l.logIndex })), owner, sourcePool, oldToken, quoteToken, poolToken0, withdrawnAmount, phaseAtSaleBlock, launch: { blockNumber: launch.block, transactionIndex: launchIndex } });
+  return { proceeds, short: checkDevBuySpend(proceeds, launch.spent, ackShort) };
 }
 
 async function main(): Promise<number> {
@@ -215,6 +254,11 @@ async function main(): Promise<number> {
       "new-tokens-held": { type: "string" },
       "launch-tx": { type: "string" },
       portal: { type: "string" },
+      safe: { type: "string" },
+      "migration-deploy-tx": { type: "string" },
+      "sale-tx": { type: "string" },
+      "ack-dev-buy-short": { type: "string" },
+      "ack-launch-terms": { type: "string" },
       "ack-held-below-dev-buy": { type: "string" },
       "ack-held-above-dev-buy": { type: "string" },
       "ack-safe-supply-bps": { type: "string" },
@@ -224,10 +268,21 @@ async function main(): Promise<number> {
   });
   const url = process.env.ARC_RPC_URL;
   if (!url) throw new Error("ARC_RPC_URL is not set, so nothing was checked. Do not sign");
-  for (const name of ["migration", "new-token", "portal"] as const) {
+  for (const name of ["migration", "new-token", "portal", "safe"] as const) {
     if (!values[name] || !isAddress(values[name]!, { strict: true })) throw new Error(`--${name} must be an address, with a valid checksum if it's mixed case`);
   }
   const statedPortal = getAddress(values.portal!);
+  const statedSafe = getAddress(values.safe!);
+  const hash32 = (name: "migration-deploy-tx" | "sale-tx") => {
+    const text = values[name];
+    if (!text || !/^0x[0-9a-fA-F]{64}$/.test(text)) throw new Error(`--${name} must be a transaction hash, 32 bytes of hex`);
+    return text.toLowerCase() as Hex;
+  };
+  const deployTx = hash32("migration-deploy-tx");
+  const saleTx = hash32("sale-tx");
+  const ackShort = values["ack-dev-buy-short"] === undefined ? undefined : parseBaseUnits("ack-dev-buy-short", values["ack-dev-buy-short"]);
+  const ackTerms = values["ack-launch-terms"];
+  if (ackTerms !== undefined && !/^\d+,\d+,\d+,\d+$/.test(ackTerms)) throw new Error("--ack-launch-terms must be buy,sell,dividends,mode");
   const migration = getAddress(values.migration!);
   const newToken = getAddress(values["new-token"]!);
   const held = parseBaseUnits("new-tokens-held", values["new-tokens-held"]);
@@ -249,12 +304,16 @@ async function main(): Promise<number> {
   const t = <T>(functionName: string, args?: readonly unknown[]) => withRetry(() => client.readContract({ address: newToken, abi: ERC20, functionName: functionName as never, args: args as never, blockNumber }) as Promise<T>);
 
   if (!isPinnedMigration(await withRetry(() => client.getCode({ address: migration, blockNumber })))) throw new PlanRefused(`MIGRATION_CODE: ${notPinned(migration)}`);
+  const deployProblem = await readDeploymentProblem(client, deployTx, migration, blockNumber);
+  if (deployProblem) throw new PlanRefused(`MIGRATION_PROVENANCE: ${deployProblem}. A contract with the right runtime and the wrong init code can hold any storage`);
   const [phase, owner, oldToken, totalDeposited, maxSurplusBps, latePenaltyBps] = await Promise.all([m<number>("phase"), m<Address>("owner"), m<Address>("oldToken"), m<bigint>("totalDeposited"), m<bigint>("MAX_INITIAL_SURPLUS_BPS"), m<number>("latePenaltyBps")]);
+  if (getAddress(owner) !== statedSafe) throw new PlanRefused(`OWNER_NOT_SAFE: the migration's owner is ${owner}, and --safe says ${statedSafe}`);
   if (phase !== PHASE_WITHDRAWN) throw new PlanRefused(`the migration is in phase ${phase}. depositNewToken needs Withdrawn (${PHASE_WITHDRAWN})`);
   if (getAddress(oldToken) === newToken) throw new PlanRefused(`the new token is the old token ${oldToken}`);
   if (maxSurplusBps !== MAX_INITIAL_SURPLUS_BPS) throw new PlanRefused(`the contract's MAX_INITIAL_SURPLUS_BPS is ${maxSurplusBps}, and W1 says ${MAX_INITIAL_SURPLUS_BPS}: this isn't the contract that was audited. This reads one getter and is no check of the bytecode: runbook step 3 (W7) is`);
-  const launch = await readOwnLaunch(client, { hash: launchTx.toLowerCase() as Hex, head: blockNumber, migration, owner, newToken, chainId, statedPortal });
+  const { evidence: launch, launchIndex } = await readOwnLaunch(client, { hash: launchTx.toLowerCase() as Hex, head: blockNumber, migration, owner, newToken, chainId, statedPortal, ackTerms });
   if (((await withRetry(() => client.getCode({ address: newToken, blockNumber }))) ?? "0x") === "0x") throw new PlanRefused(`no contract at new token ${newToken}`);
+  const sale = await readSale(client, { hash: saleTx, head: blockNumber, migration, owner, launch, launchIndex, ackShort });
   const [ownerBalance, existing, decimals, symbol, supply] = await Promise.all([t<bigint>("balanceOf", [owner]), t<bigint>("balanceOf", [migration]), t<number>("decimals"), t<string>("symbol"), t<bigint>("totalSupply")]);
 
   // The input that F-1 abuses. If holdings were worked out backwards from a rate, this is where it stops.
@@ -282,7 +341,9 @@ async function main(): Promise<number> {
   console.log(`  terms     buy tax ${launch.buyTaxBps} bps, sell tax ${launch.sellTaxBps} bps, alloc [${launch.alloc.join(", ")}]. Runbook step 8 says 100, 100, dividends lane 0.`);
   console.log(`  dev buy   ${launch.openingBuy.tokensOut} tokens to ${launch.openingBuy.recipient} for ${launch.openingBuy.quoteIn} raw quote. The Safe holds ${held}.`);
   const usdcLeft = await withRetry(() => client.readContract({ address: launch.quote, abi: ERC20, functionName: "balanceOf", args: [owner], blockNumber }));
-  console.log(`  USDC      the Safe still holds ${usdcLeft} raw. Y4 says none of the sale's USDC is left over. Only the signers can tell what this is.\n`);
+  console.log(`  sale      ${saleTx} paid ${sale.proceeds} raw USDC. After the 2.5% fee, the launch spent ${launch.spent}, ${sale.short} raw short of it.`);
+  console.log(`  USDC      the Safe still holds ${usdcLeft} raw. Y4 says none of the sale's USDC is left over. Only the signers can tell what this is.`);
+  console.log(`  deploy    ${deployTx} is this migration's deployment, by the pinned creation code.\n`);
   console.log(`migration: oldToken ${oldToken}, latePenaltyBps ${latePenaltyBps}. Check these against the plan (W7).`);
   console.log(`read on-chain: totalDeposited ${totalDeposited}, MAX_INITIAL_SURPLUS_BPS ${maxSurplusBps}, owner holds ${ownerBalance}`);
   console.log(`amount         = every new token the Safe holds = ${plan.amount} (${unit(plan.amount)})`);

@@ -91,7 +91,13 @@ async function main() {
 
   // A real migration, past withdrawDeposits, with the 50% row's deposit written and deposited through the real path.
   const portal = getAddress((await tx(SAFE, null, encodeDeployData({ abi: MOCK_PORTAL.abi, bytecode: MOCK_PORTAL.bytecode.object, args: [PM] }), "portal")).contractAddress!);
-  const newMigration = async () => getAddress((await tx(SAFE, null, encodeDeployData({ abi: MIG.abi, bytecode: MIG.bytecode.object, args: [KAIRO, USDC, POOL, portal, SAFE, 60n, 90n * 86400n, 2500, 30n * 86400n] }), "migration")).contractAddress!);
+  const deployTxOf = new Map<Address, Hex>();
+  const newMigration = async () => {
+    const r = await tx(SAFE, null, encodeDeployData({ abi: MIG.abi, bytecode: MIG.bytecode.object, args: [KAIRO, USDC, POOL, portal, SAFE, 60n, 90n * 86400n, 2500, 30n * 86400n] }), "migration");
+    const address = getAddress(r.contractAddress!);
+    deployTxOf.set(address, r.transactionHash);
+    return address;
+  };
   const M = MIG.abi as Abi;
   const mcall = (name: string, args: unknown[]) => encodeFunctionData({ abi: M, functionName: name, args } as never);
   const slotProbe = 0x1234567890n;
@@ -115,7 +121,8 @@ async function main() {
   await tx(SAFE, mig, mcall("withdrawDeposits", [SAFE]), "withdraw");
   const unwithdrawn = await newMigration();
   await tx(SAFE, unwithdrawn, mcall("openDeposits", [leaf, snapshotBlock, "proof"]), "open");
-  const signing = ["--amount", DEPOSIT.toString(), "--safe", SAFE, "--migration", mig];
+  const provenance = (m: Address) => ["--migration-deploy-tx", deployTxOf.get(m)!];
+  const signing = ["--amount", DEPOSIT.toString(), "--safe", SAFE, "--migration", mig, ...provenance(mig)];
 
   // ---- M-4: the fork's clock is still at the pin, so this is an endpoint that's behind
   expect(run(signing), 2, /STALE_HEAD/, "round 1 M-4: a stale endpoint is refused, STALE_HEAD, not labelled head");
@@ -138,15 +145,17 @@ async function main() {
   pass(`the printed calldata sold ${formatUnits(DEPOSIT, 18)} KAIRO for ${formatUnits(paid, 6)} USDC, equal to the tool to the raw unit`);
 
   // ---- inputs
-  expect(run(["--amount", (DEPOSIT - 1n).toString(), "--safe", SAFE, "--migration", mig]), 2, /not what the migration withdrew/, "round 1 L-5: one base unit less than withdrawnAmount is refused");
-  expect(run(["--amount", DEPOSIT.toString(), "--safe", STRANGER, "--migration", mig]), 2, /isn't the migration's owner/, "a --safe that isn't the owner is refused");
-  expect(run(["--amount", DEPOSIT.toString(), "--safe", SAFE, "--migration", unwithdrawn]), 2, /in phase 1/, "before withdrawDeposits is refused");
-  expect(run(["--amount", DEPOSIT.toString(), "--safe", SAFE, "--migration", KAIRO]), 2, /MIGRATION_CODE/, "a --migration that isn't the audited contract is refused");
-  expect(run(["--amount", DEPOSIT.toString(), "--safe", SAFE]), 1, /are required/, "no --migration: exit 1");
-  expect(run(["--amount", DEPOSIT.toString(), "--migration", mig]), 1, /are required/, "no --safe: exit 1");
+  expect(run(["--amount", (DEPOSIT - 1n).toString(), "--safe", SAFE, "--migration", mig, ...provenance(mig)]), 2, /not what the migration withdrew/, "round 1 L-5: one base unit less than withdrawnAmount is refused");
+  expect(run(["--amount", DEPOSIT.toString(), "--safe", STRANGER, "--migration", mig, ...provenance(mig)]), 2, /isn't the migration's owner/, "a --safe that isn't the owner is refused");
+  expect(run(["--amount", DEPOSIT.toString(), "--safe", SAFE, "--migration", unwithdrawn, ...provenance(unwithdrawn)]), 2, /in phase 1/, "before withdrawDeposits is refused");
+  expect(run(["--amount", DEPOSIT.toString(), "--safe", SAFE, "--migration", KAIRO, ...provenance(mig)]), 2, /MIGRATION_CODE/, "a --migration that isn't the audited contract is refused");
+  expect(run(["--amount", DEPOSIT.toString(), "--safe", SAFE, "--migration", mig, ...provenance(unwithdrawn)]), 2, /MIGRATION_PROVENANCE/, "another migration's deployment: refused, MIGRATION_PROVENANCE");
+  expect(run(["--amount", DEPOSIT.toString(), "--safe", SAFE, "--migration", mig]), 1, /--migration-deploy-tx/, "no --migration-deploy-tx: exit 1");
+  expect(run(["--amount", DEPOSIT.toString(), "--safe", SAFE, ...provenance(mig)]), 1, /are required/, "no --migration: exit 1");
+  expect(run(["--amount", DEPOSIT.toString(), "--migration", mig, ...provenance(mig)]), 1, /are required/, "no --safe: exit 1");
   expect(run([...signing, "--block", PIN.toString()]), 1, /only exist with --rehearsal/, "--block without --rehearsal: exit 1");
   expect(run([...signing, "--pool", POOL]), 1, /Unknown option/, "--pool is gone");
-  expect(run(["--amount", DEPOSIT.toString(), "--safe", SAFE, "--migration", mig.replace(/[A-Fa-f]/, (c) => (c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase()))]), 1, /checksum/, "round 1 L-3: a bad checksum: exit 1");
+  expect(run(["--amount", DEPOSIT.toString(), "--safe", SAFE, ...provenance(mig), "--migration", mig.replace(/[A-Fa-f]/, (c) => (c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase()))]), 1, /checksum/, "round 1 L-3: a bad checksum: exit 1");
 
   // ---- rehearsal
   expect(run(["--rehearsal", "--amount", DEPOSIT.toString(), "--block", PIN.toString()]), 0, /NOT FOR SIGNING/, "--rehearsal says it isn't for signing, and the fixture is built with it");

@@ -41,7 +41,7 @@ const SAFE_FACTORY = getAddress("0xa6B71E26C5e0845f74c812102Ca7114b6a896AB2");
 const SAFE_L2_141 = getAddress("0x29fcB43b46531BcA003ddC8FCB67FFE91900C762");
 const SAFE_L2_130 = getAddress("0x3E5c63644E683549055b9Be8653de26E0B4CD36E");
 const OPENING_BUY = 47_000_000_000n;
-const DEPOSIT_WINDOW = 600n; // the contract's constructor takes any; V3's bounds live in the deploy script
+const DEPOSIT_WINDOW = 86_400n; // the least ruling V3 allows, and the planner holds chain 5042 to V3
 const ZERO = "0x0000000000000000000000000000000000000000" as Address;
 const LAUNCH_TUPLE = "(string name,string symbol,bytes32 tokenSalt,bytes32 hookSalt,bytes32 partsSalt,uint16 buyTaxBps,uint16 sellTaxBps,uint16[4] alloc,address quote,(uint8 mode,address wallet,(address wallet,uint16 bps)[] split,bytes32 provider,uint256 subject) payout,address[] snipeList,uint256 openingBuyQuote,address openingBuyRecipient,uint256 minTokensOut,(uint16 lockBps,uint32 firstUnlockAfter,uint32 interval,uint16 count) devLock,uint256 maxSeedQuote,bytes32 expectedTermsHash,uint256 deadline,uint256 maxLaunchFee)";
 
@@ -51,7 +51,10 @@ const SAFE = parseAbi([
   "function execTransaction(address to, uint256 value, bytes data, uint8 operation, uint256 safeTxGas, uint256 baseGas, uint256 gasPrice, address gasToken, address refundReceiver, bytes signatures) payable returns (bool)",
   "function VERSION() view returns (string)",
   "function getThreshold() view returns (uint256)",
+  "function swapOwner(address,address,address)",
 ]);
+const ROUTER = getAddress("0x53BF6B0684Ec7eF91e1387Da3D1a1769bC5A6F77");
+const ROUTER_ABI = parseAbi(["function exactInputSingle((address tokenIn,address tokenOut,uint24 fee,address recipient,uint256 amountIn,uint256 amountOutMinimum,uint160 sqrtPriceLimitX96)) payable returns (uint256)"]);
 const FACTORY = parseAbi(["function createProxyWithNonce(address singleton, bytes initializer, uint256 saltNonce) returns (address)", "event ProxyCreation(address proxy, address singleton)"]);
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -108,12 +111,12 @@ async function main() {
   };
   const balance = (token: Address, who: Address) => client.readContract({ address: token, abi: ERC20, functionName: "balanceOf", args: [who] });
 
-  // The plan checks that its head is fresh, and the pin is older than that. So the fork's clock starts at now, and the
-  // deposit window is short so that it stays there.
+  // The plan checks that its head is fresh, and the pin is older than that. So the fork's clock starts at now. Deposit windows
+  // then run it ahead of now, which the freshness check allows.
   await raw("evm_setNextBlockTimestamp", [Math.floor(Date.now() / 1000)]);
   await raw("evm_mine", []);
   for (const a of [DEPLOYER, LINE_SAFE, SIGNER, STRANGER, HOLDER]) await raw("anvil_setBalance", [a, "0x3635C9ADC5DEA00000"]);
-  await raw("anvil_setBalance", [USDC_FUNDER, `0x${(500_000n * 10n ** 18n).toString(16)}`]);
+  await raw("anvil_setBalance", [USDC_FUNDER, `0x${(5_000_000n * 10n ** 18n).toString(16)}`]);
 
   const line = await deployPortal9Line({ tx, deployer: DEPLOYER, lineSafe: LINE_SAFE });
   const { portal, hookFactory } = line;
@@ -129,14 +132,15 @@ async function main() {
   };
   /** The pre-validated form: r is the owner, v is 1, and msg.sender must be that owner. That is why no key is involved. */
   const preValidated = (signer: Address) => concatHex([`0x${signer.slice(2).padStart(64, "0")}`, `0x${"0".repeat(64)}`, "0x01"]);
-  const execData = (to: Address, data: Hex, safeTxGas = 0n) => encodeFunctionData({ abi: SAFE, functionName: "execTransaction", args: [to, 0n, data, 0, safeTxGas, 0n, 0n, ZERO, ZERO, preValidated(SIGNER)] });
+  const execData = (to: Address, data: Hex, safeTxGas = 0n, signer: Address = SIGNER) => encodeFunctionData({ abi: SAFE, functionName: "execTransaction", args: [to, 0n, data, 0, safeTxGas, 0n, 0n, ZERO, ZERO, preValidated(signer)] });
   const safeExec = (safe: Address, to: Address, data: Hex, what: string) => tx(SIGNER, safe, execData(to, data), what);
 
   // ---- launching
   const alloc = [10_000, 0, 0, 0] as const;
   const minted = new Set<string>();
-  const prepareLaunch = async (launcher: Address, quote: Address, symbol: string, o: { payoutWallet?: Address; recipient?: Address; deadline?: bigint; devLock?: { lockBps: number; firstUnlockAfter: number; interval: number; count: number } } = {}) => {
+  const prepareLaunch = async (launcher: Address, quote: Address, symbol: string, o: { payoutWallet?: Address; recipient?: Address; deadline?: bigint; devLock?: { lockBps: number; firstUnlockAfter: number; interval: number; count: number }; openingBuy?: bigint; sellTax?: number } = {}) => {
     const name = "Kairo Reborn";
+    const sellTax = o.sellTax ?? 100;
     let tokenSalt: Hex = "0x";
     let token: Address = ZERO;
     for (let i = 0n; ; i++) {
@@ -146,15 +150,15 @@ async function main() {
     }
     minted.add(token);
     const partsSalt = keccak256(encodeAbiParameters(parseAbiParameters("string,string,address"), ["parts", symbol, launcher]));
-    const [terms, seed] = await client.readContract({ address: portal, abi: PORTAL, functionName: "previewTerms", args: [quote, 100, 100, alloc] });
-    const initHash = await client.readContract({ address: portal, abi: PORTAL, functionName: "hookInitCodeHash", args: [launcher, partsSalt, quote, 100, 100] });
+    const [terms, seed] = await client.readContract({ address: portal, abi: PORTAL, functionName: "previewTerms", args: [quote, 100, sellTax, alloc] });
+    const initHash = await client.readContract({ address: portal, abi: PORTAL, functionName: "hookInitCodeHash", args: [launcher, partsSalt, quote, 100, sellTax] });
     let hookSalt: Hex = "0x";
     for (let i = 0n; ; i++) {
       hookSalt = `0x${i.toString(16).padStart(64, "0")}`;
       if (BigInt(keccak256(concatHex(["0xff", hookFactory, hookSalt, initHash]))) % 16384n === 0x28ecn) break;
     }
     const head = await client.getBlock();
-    const params = { name, symbol, tokenSalt, hookSalt, partsSalt, buyTaxBps: 100, sellTaxBps: 100, alloc, quote, payout: { mode: 0, wallet: o.payoutWallet ?? TEAM, split: [], provider: `0x${"0".repeat(64)}` as Hex, subject: 0n }, snipeList: [], openingBuyQuote: OPENING_BUY, openingBuyRecipient: o.recipient ?? launcher, minTokensOut: 1n, devLock: o.devLock ?? { lockBps: 0, firstUnlockAfter: 0, interval: 0, count: 0 }, maxSeedQuote: seed, expectedTermsHash: terms, deadline: o.deadline ?? head.timestamp + 86_400n * 10n, maxLaunchFee: 0n } as const;
+    const params = { name, symbol, tokenSalt, hookSalt, partsSalt, buyTaxBps: 100, sellTaxBps: sellTax, alloc, quote, payout: { mode: 0, wallet: o.payoutWallet ?? TEAM, split: [], provider: `0x${"0".repeat(64)}` as Hex, subject: 0n }, snipeList: [], openingBuyQuote: o.openingBuy ?? OPENING_BUY, openingBuyRecipient: o.recipient ?? launcher, minTokensOut: 1n, devLock: o.devLock ?? { lockBps: 0, firstUnlockAfter: 0, interval: 0, count: 0 }, maxSeedQuote: seed, expectedTermsHash: terms, deadline: o.deadline ?? head.timestamp + 86_400n * 10n, maxLaunchFee: 0n } as const;
     const data = encodeFunctionData({ abi: PORTAL, functionName: "launch", args: [params as never] });
     return { token, data, seed, params };
   };
@@ -163,30 +167,52 @@ async function main() {
   /** A real migration owned by `safe`, past withdrawDeposits, with a real holder's KAIRO deposited through the real path. */
   const heldAtPin = await balance(KAIRO, HOLDER);
   assert(heldAtPin > 0n, "the holder from the W6 review holds no KAIRO at this block");
-  const newMigration = async (safe: Address) => {
-    const mig = getAddress((await tx(DEPLOYER, null, encodeDeployData({ abi: MIG.abi, bytecode: MIG.bytecode.object, args: [KAIRO, USDC, KAIRO_POOL, portal, safe, DEPOSIT_WINDOW, 90n * 86400n, 2500, 30n * 86400n] }), "deploy the migration")).contractAddress!);
+  const migInfo = new Map<Address, { safe: Address; deployTx: Hex; saleTx: Hex }>();
+  type Exec = (to: Address, data: Hex, what: string) => Promise<TransactionReceipt>;
+  const newMigration = async (safe: Address, o: { exec?: Exec; claimDuration?: bigint; holder?: Address } = {}) => {
+    const exec: Exec = o.exec ?? ((to, data, what) => safeExec(safe, to, data, what));
+    const holder = o.holder ?? HOLDER;
+    const deployed = await tx(DEPLOYER, null, encodeDeployData({ abi: MIG.abi, bytecode: MIG.bytecode.object, args: [KAIRO, USDC, KAIRO_POOL, portal, safe, DEPOSIT_WINDOW, o.claimDuration ?? 90n * 86400n, 2500, 30n * 86400n] }), "deploy the migration");
+    const mig = getAddress(deployed.contractAddress!);
     const M = MIG.abi as Abi;
     const mcall = (name: string, args: unknown[]) => encodeFunctionData({ abi: M, functionName: name, args } as never);
-    const held = await balance(KAIRO, HOLDER);
-    const deposit = held / 8n;
+    const held = await balance(KAIRO, holder);
+    const deposit = o.holder ? held : held / 8n;
     // Two leaves would need a sibling, and the proof is about the launch: a single leaf is a real Merkle root with an empty proof.
-    const leaf = keccak256(keccak256(encodeAbiParameters(parseAbiParameters("address,uint256"), [HOLDER, held])));
-    await safeExec(safe, mig, mcall("openDeposits", [leaf, PIN, "proof"]), "openDeposits");
-    await tx(HOLDER, KAIRO, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [mig, deposit] }), "approve KAIRO");
-    await tx(HOLDER, mig, mcall("deposit", [deposit, held, []]), "deposit");
+    const leaf = keccak256(keccak256(encodeAbiParameters(parseAbiParameters("address,uint256"), [holder, held])));
+    await exec(mig, mcall("openDeposits", [leaf, PIN, "proof"]), "openDeposits");
+    await tx(holder, KAIRO, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [mig, deposit] }), "approve KAIRO");
+    await tx(holder, mig, mcall("deposit", [deposit, held, []]), "deposit");
     await raw("evm_increaseTime", [Number(DEPOSIT_WINDOW) + 1]);
     await raw("evm_mine", []);
-    await safeExec(safe, mig, mcall("withdrawDeposits", [safe]), "withdrawDeposits");
+    await exec(mig, mcall("withdrawDeposits", [safe]), "withdrawDeposits");
+    // Step 6: the sale, through the real router and pool.
+    await exec(KAIRO, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [ROUTER, deposit] }), "approve the router");
+    const sale = await exec(ROUTER, encodeFunctionData({ abi: ROUTER_ABI, functionName: "exactInputSingle", args: [{ tokenIn: KAIRO, tokenOut: USDC, fee: 10000, recipient: safe, amountIn: deposit, amountOutMinimum: 0n, sqrtPriceLimitX96: 0n }] }), "sell");
+    migInfo.set(mig, { safe, deployTx: deployed.transactionHash, saleTx: sale.transactionHash });
     return { mig, mcall, deposit };
   };
 
-  const planner = (args: string[]) => {
+  // Y7: chain 5042's plan needs the Portal's admin Safe to be the owner. This proof has many Safes and one line, so the immutable
+  // in LineControl's code is rewritten to each plan's Safe. The refusal is proved below by not doing it.
+  const setLineSafe = async (safe: Address) => {
+    const code = (await client.getCode({ address: line.lineControl }))!;
+    // Read each time: an evm_revert restores the code too.
+    const from = (await client.readContract({ address: line.lineControl, abi: parseAbi(["function safe() view returns (address)"]), functionName: "safe" })).slice(2).toLowerCase();
+    assert(code.toLowerCase().includes(from), "LineControl's safe isn't in its code");
+    await raw("anvil_setCode", [line.lineControl, code.toLowerCase().replaceAll(from, safe.slice(2).toLowerCase())]);
+  };
+  const planner = async (args: string[], o: { keepLineSafe?: boolean } = {}) => {
+    if (!o.keepLineSafe) await setLineSafe(getAddress(args[args.indexOf("--safe") + 1]));
     const r = spawnSync("npx", ["tsx", "src/plan-step10.ts", ...args], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
     assert(!(r.stdout + r.stderr).includes(upstream), "the upstream URL reached the output");
     return r;
   };
-  const planArgs = (mig: Address, token: Address, held: bigint, launchTx: Hex) => ["--migration", mig, "--new-token", token, "--new-tokens-held", held.toString(), "--portal", portal, "--launch-tx", launchTx];
-  const refused = (r: ReturnType<typeof planner>, code: string, what: string) => assert(r.status === 2 && r.stderr.includes(`Z2 ${code}`), `${what}: exit ${r.status}, ${r.stderr}${r.stdout}`);
+  const planArgs = (mig: Address, token: Address, held: bigint, launchTx: Hex) => {
+    const info = migInfo.get(mig)!;
+    return ["--migration", mig, "--new-token", token, "--new-tokens-held", held.toString(), "--safe", info.safe, "--portal", portal, "--migration-deploy-tx", info.deployTx, "--sale-tx", info.saleTx, "--launch-tx", launchTx];
+  };
+  const refused = (r: Awaited<ReturnType<typeof planner>>, code: string, what: string) => assert(r.status === 2 && r.stderr.includes(`Z2 ${code}`), `${what}: exit ${r.status}, ${r.stderr}${r.stdout}`);
   const toNow = async () => {
     await raw("evm_setNextBlockTimestamp", [Math.max(Number((await client.getBlock()).timestamp) + 1, Math.floor(Date.now() / 1000))]);
     await raw("evm_mine", []);
@@ -302,11 +328,73 @@ async function main() {
   // ---- round 1 M-2: a stranger's clone of a real migration, answering every getter
   const cloneOf = runs[1];
   const clone = getAddress((await tx(STRANGER, null, concatHex(["0x3d602d80600a3d3981f3363d3d373d3d3d363d73", cloneOf.mig, "0x5af43d82803e903d91602b57fd5bf3"]), "clone")).contractAddress!);
+  const cloneDeploy = (await client.getBlock({ includeTransactions: true })).transactions[0];
   for (let i = 0n; i < 64n; i++) {
     const slot = `0x${i.toString(16).padStart(64, "0")}` as Hex;
     const v = await client.getStorageAt({ address: cloneOf.mig, slot });
     if (v && BigInt(v) !== 0n) await raw("anvil_setStorageAt", [clone, slot, v]);
   }
+  migInfo.set(clone, { safe: cloneOf.safe, deployTx: cloneDeploy.hash, saleTx: migInfo.get(cloneOf.mig)!.saleTx });
+
+  // ---- round 2 H-1: the pinned runtime deployed by hand-written init code that writes owner, phase, totals and deposited[attacker]
+  const forgeFrom = runs[0];
+  const storage: Array<[bigint, bigint]> = [];
+  for (let i = 0n; i < 64n; i++) {
+    const v = await client.getStorageAt({ address: forgeFrom.mig, slot: `0x${i.toString(16).padStart(64, "0")}` as Hex });
+    if (v && BigInt(v) !== 0n) storage.push([i, BigInt(v)]);
+  }
+  let depositedSlot: bigint | undefined;
+  for (let i = 0n; i < 64n && depositedSlot === undefined; i++) {
+    const v = await client.getStorageAt({ address: forgeFrom.mig, slot: keccak256(encodeAbiParameters(parseAbiParameters("address,uint256"), [HOLDER, i])) });
+    if (v && BigInt(v) !== 0n) depositedSlot = i;
+  }
+  assert(depositedSlot !== undefined, "the deposited mapping wasn't found");
+  const forgedTotal = (await client.readContract({ address: forgeFrom.mig, abi: MIG.abi as Abi, functionName: "totalDeposited" } as never)) as bigint;
+  storage.push([BigInt(keccak256(encodeAbiParameters(parseAbiParameters("address,uint256"), [STRANGER, depositedSlot]))), forgedTotal]);
+  const runtime = (await client.getCode({ address: forgeFrom.mig }))!;
+  const stores = storage.map(([k, v]) => `7f${v.toString(16).padStart(64, "0")}7f${k.toString(16).padStart(64, "0")}55`).join("");
+  const h2 = (n: number) => n.toString(16).padStart(4, "0");
+  const runtimeLength = (runtime.length - 2) / 2;
+  const forgedInit = `0x${stores}61${h2(runtimeLength)}61${h2(stores.length / 2 + 17)}61000039${"61" + h2(runtimeLength)}610000f3${runtime.slice(2)}` as Hex;
+  const forgedDeploy = await tx(STRANGER, null, forgedInit, "forge");
+  const forged = getAddress(forgedDeploy.contractAddress!);
+  assert((await client.readContract({ address: forged, abi: MIG.abi as Abi, functionName: "phase" } as never)) === 2 && getAddress((await client.readContract({ address: forged, abi: MIG.abi as Abi, functionName: "owner" } as never)) as Address) === forgeFrom.safe, "the forgery should look Withdrawn and owned by the Safe");
+  migInfo.set(forged, { safe: forgeFrom.safe, deployTx: forgedDeploy.transactionHash, saleTx: migInfo.get(forgeFrom.mig)!.saleTx });
+
+  // ---- round 2 M-1: a batch that sends the sale's USDC away beside the launch
+  const legsSafe = await newSafe(SAFE_L2_141);
+  const legsMigration = await newMigration(legsSafe);
+  const legsLaunch = await prepareLaunch(legsSafe, USDC, "LEGS");
+  await fundUsdc(legsSafe, OPENING_BUY + legsLaunch.seed + 1_000_000n);
+  const legsTx = await tx(SIGNER, legsSafe, opExec(MULTISEND_CALL_ONLY, encodeFunctionData({ abi: relayAbi, functionName: "multiSend", args: [concatHex([encodeLeg(USDC, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [portal, OPENING_BUY + legsLaunch.seed] })), encodeLeg(portal, legsLaunch.data), encodeLeg(USDC, encodeFunctionData({ abi: ERC20, functionName: "transfer", args: [STRANGER, 1_000_000n] }))])] }), 1), "the batch with an extra leg");
+
+  // ---- round 2 M-2: legitimate shapes a Safe might really use. The owner's own signer is a Safe, and a batch executor.
+  const child = await newSafe(SAFE_L2_141);
+  const parent = await newSafe(SAFE_L2_141);
+  await safeExec(child, child, encodeFunctionData({ abi: SAFE, functionName: "swapOwner", args: ["0x0000000000000000000000000000000000000001", SIGNER, parent] }), "make the parent the owner");
+  const viaParent: Exec = (to, data, what) => tx(SIGNER, parent, execData(child, execData(to, data, 0n, parent)), what);
+  const nestedMigration = await newMigration(child, { exec: viaParent });
+  const nested = await prepareLaunch(child, USDC, "NEST");
+  await fundUsdc(child, OPENING_BUY + nested.seed);
+  await viaParent(USDC, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [portal, OPENING_BUY + nested.seed] }), "approve");
+  const nestedTx = await viaParent(portal, nested.data, "the nested launch");
+
+  const executed = await newSafe(SAFE_L2_141);
+  const executedMigration = await newMigration(executed);
+  const viaExecutor = await prepareLaunch(executed, USDC, "EXEC");
+  await fundUsdc(executed, OPENING_BUY + viaExecutor.seed);
+  const execApprove = encodeFunctionData({ abi: ERC20, functionName: "approve", args: [portal, OPENING_BUY + viaExecutor.seed] });
+  const execNonce = await client.readContract({ address: executed, abi: SAFE2, functionName: "nonce" });
+  for (const [to, data, nonce] of [[USDC, execApprove, execNonce], [portal, viaExecutor.data, execNonce + 1n]] as const) {
+    const h = await client.readContract({ address: executed, abi: SAFE2, functionName: "getTransactionHash", args: [to, 0n, data, 0, 0n, 0n, 0n, ZERO, ZERO, nonce] });
+    await tx(SIGNER, executed, encodeFunctionData({ abi: SAFE2, functionName: "approveHash", args: [h] }), "approveHash");
+  }
+  const executorTx = await tx(STRANGER, MULTISEND_CALL_ONLY, encodeFunctionData({ abi: relayAbi, functionName: "multiSend", args: [concatHex([encodeLeg(executed, execData(USDC, execApprove)), encodeLeg(executed, execData(portal, viaExecutor.data))])] }), "the batch executor");
+
+  // ---- round 2 M-2: a launch that already happened on other terms, and M-3: a claim window under ruling V3
+  const taxed = await launchAsSafe("TAX", { sellTax: 200 });
+  const shortClaim = await newSafe(SAFE_L2_141);
+  const shortClaimMigration = await newMigration(shortClaim, { claimDuration: 86_400n });
 
   await toNow();
   const head = await client.getBlock();
@@ -315,7 +403,7 @@ async function main() {
   // ---- 1. the Safe's own launch passes, on both Safe versions, and what it prints really works
   for (const run of runs) {
     const out = join(tmp, `plan-${run.version}.json`);
-    const r = planner([...planArgs(run.mig, run.token, run.held, run.launch.transactionHash), "--json", out]);
+    const r = await planner([...planArgs(run.mig, run.token, run.held, run.launch.transactionHash), "--json", out]);
     assert(r.status === 0, `the Safe's own launch was refused: exit ${r.status}, ${r.stderr}${r.stdout}`);
     assert(/PLAN OK: 9 of 9/.test(r.stdout), "expected nine fork checks");
     for (const text of [run.launch.transactionHash, `block ${run.launch.blockNumber}`, run.safe, portal, run.token, USDC]) assert(r.stdout.includes(text), `the evidence doesn't print ${text}`);
@@ -341,63 +429,122 @@ async function main() {
   assert(accepted.status === "success" && (await client.readContract({ address: mig, abi: M, functionName: "phase" } as never)) === 3, "the contract was meant to accept the look-alike: that is why Z2 exists");
   await raw("evm_revert", [snapA]);
   pass("the danger is real: called by hand, the contract accepts the look-alike and goes to Claiming for good");
-  refused(planner(planArgs(mig, lookAlike.token, lookAlikeHeld, lookAlikeTx.transactionHash)), "LAUNCHER_NOT_OWNER", "look-alike");
+  refused(await planner(planArgs(mig, lookAlike.token, lookAlikeHeld, lookAlikeTx.transactionHash)), "LAUNCHER_NOT_OWNER", "look-alike");
   pass("a look-alike USDC-quoted launch by another address, delivered to the Safe: refused, LAUNCHER_NOT_OWNER");
-  refused(planner(planArgs(mig, posing.token, await balance(posing.token, safe), posingTx.transactionHash)), "LAUNCHER_NOT_OWNER", "posing");
+  refused(await planner(planArgs(mig, posing.token, await balance(posing.token, safe), posingTx.transactionHash)), "LAUNCHER_NOT_OWNER", "posing");
   pass("a stranger's Safe naming our Safe as creator of record, with its own ExecutionSuccess: refused, LAUNCHER_NOT_OWNER");
 
   // ---- 3. the Safe's own launch paired with a different token
-  refused(planner(planArgs(mig, lookAlike.token, lookAlikeHeld, launch.transactionHash)), "TOKEN_MISMATCH", "paired with the look-alike");
+  refused(await planner(planArgs(mig, lookAlike.token, lookAlikeHeld, launch.transactionHash)), "TOKEN_MISMATCH", "paired with the look-alike");
   pass("the Safe's own launch transaction paired with a different token: refused, TOKEN_MISMATCH");
-  refused(planner(planArgs(mig, token, held, lookAlikeTx.transactionHash)), "TOKEN_MISMATCH", "the other way round");
+  refused(await planner(planArgs(mig, token, held, lookAlikeTx.transactionHash)), "TOKEN_MISMATCH", "the other way round");
   pass("the Safe's token paired with the stranger's launch transaction: refused, TOKEN_MISMATCH");
-  refused(planner(planArgs(mig, runs[1].token, 0n, launch.transactionHash)), "TOKEN_MISMATCH", "another of the Safes' tokens");
+  refused(await planner(planArgs(mig, runs[1].token, 0n, launch.transactionHash)), "TOKEN_MISMATCH", "another of the Safes' tokens");
   pass("the launch transaction of a different token, which a Safe did launch: refused, TOKEN_MISMATCH");
 
   // ---- 4. a failed launch transaction
-  refused(planner(planArgs(mig, expired.token, 0n, outerRevert.transactionHash)), "TX_FAILED", "reverted");
+  refused(await planner(planArgs(mig, expired.token, 0n, outerRevert.transactionHash)), "TX_FAILED", "reverted");
   pass("a launch transaction that reverted: refused, TX_FAILED");
-  refused(planner(planArgs(mig, expired.token, 0n, innerFail.transactionHash)), "SAFE_EXECUTION_FAILED", "failed inside");
+  refused(await planner(planArgs(mig, expired.token, 0n, innerFail.transactionHash)), "SAFE_EXECUTION_FAILED", "failed inside");
   pass("a launch that failed inside the Safe while the outer transaction succeeded: refused, SAFE_EXECUTION_FAILED");
 
   // ---- 5. a launch by the Safe on a non-USDC quote
-  refused(planner(planArgs(mig, nonUsdc.token, await balance(nonUsdc.token, safe), nonUsdcTx.transactionHash)), "QUOTE_NOT_USDC", "non-USDC");
+  refused(await planner(planArgs(mig, nonUsdc.token, await balance(nonUsdc.token, safe), nonUsdcTx.transactionHash)), "QUOTE_NOT_USDC", "non-USDC");
   pass("a launch by the Safe on a non-USDC quote: refused, QUOTE_NOT_USDC");
 
   // ---- beyond the five
-  refused(planner(planArgs(mig, lookAlike.token, lookAlikeHeld, impostorTx.transactionHash)), "NO_LAUNCH_EVENT", "impostor");
+  refused(await planner(planArgs(mig, lookAlike.token, lookAlikeHeld, impostorTx.transactionHash)), "NO_LAUNCH_EVENT", "impostor");
   pass("the same event from a contract that isn't the Portal, naming and executed by our Safe: refused, NO_LAUNCH_EVENT");
-  refused(planner(planArgs(mig, token, held, `0x${"cd".repeat(32)}`)), "TX_NOT_FOUND", "unknown hash");
+  refused(await planner(planArgs(mig, token, held, `0x${"cd".repeat(32)}`)), "TX_NOT_FOUND", "unknown hash");
   pass("a hash the chain doesn't know: refused, TX_NOT_FOUND");
   const earlier = runs[1];
-  refused(planner(planArgs(earlier.mig, token, held, launch.transactionHash)), "LAUNCHER_NOT_OWNER", "another Safe's migration");
+  refused(await planner(planArgs(earlier.mig, token, held, launch.transactionHash)), "LAUNCHER_NOT_OWNER", "another Safe's migration");
   pass("our Safe's launch against a migration another Safe owns: refused, LAUNCHER_NOT_OWNER");
 
   // ---- round 1 findings
   const lockedHeld = await balance(locked.token, locked.safe);
-  const lockedRun = planner(planArgs(locked.mig, locked.token, lockedHeld, locked.launch.transactionHash));
+  const lockedRun = await planner(planArgs(locked.mig, locked.token, lockedHeld, locked.launch.transactionHash));
   refused(lockedRun, "HOLDINGS_DIFFER_FROM_DEV_BUY", "dev lock");
   pass(`M-1: a 20% dev lock, with the Safe at ${(lockedHeld * 10_000n) / 10n ** 27n} bps of supply, which clears the 70% floor: refused, HOLDINGS_DIFFER_FROM_DEV_BUY`);
   const walkedHeld = await balance(walked.token, walked.safe);
-  refused(planner(planArgs(walked.mig, walked.token, walkedHeld, walked.launch.transactionHash)), "HOLDINGS_DIFFER_FROM_DEV_BUY", "walked");
+  refused(await planner(planArgs(walked.mig, walked.token, walkedHeld, walked.launch.transactionHash)), "HOLDINGS_DIFFER_FROM_DEV_BUY", "walked");
   pass("M-1: 20% of the tokens sent away after the launch: refused, HOLDINGS_DIFFER_FROM_DEV_BUY");
-  const walkedStated = planner([...planArgs(walked.mig, walked.token, walkedHeld, walked.launch.transactionHash), "--ack-held-below-dev-buy", (walkedFull - walkedHeld).toString()]);
+  const walkedStated = await planner([...planArgs(walked.mig, walked.token, walkedHeld, walked.launch.transactionHash), "--ack-held-below-dev-buy", (walkedFull - walkedHeld).toString()]);
   assert(walkedStated.status === 0, `stated by hand: exit ${walkedStated.status}, ${walkedStated.stderr}`);
   pass("M-1: the same, with the exact difference stated by hand: exit 0");
   const relayedHeld = await balance(relayed.token, relaySafe);
   assert(relayedHeld > 0n && relayedTx.status === "success", "the relayed launch didn't happen");
-  refused(planner(planArgs(relayMigration.mig, relayed.token, relayedHeld, relayedTx.transactionHash)), "NOT_EXECUTED_BY_SAFE", "relayed");
+  refused(await planner(planArgs(relayMigration.mig, relayed.token, relayedHeld, relayedTx.transactionHash)), "NOT_EXECUTED_BY_SAFE", "relayed");
   pass("M-3: a real launchWithPermit relayed by a stranger, with the Safe's ExecutionSuccess after it through MultiSendCallOnly: refused, NOT_EXECUTED_BY_SAFE");
   const batchHeld = await balance(batched.token, batchSafe);
-  const batchRun = planner(planArgs(batchMigration.mig, batched.token, batchHeld, batchTx.transactionHash));
+  const batchRun = await planner(planArgs(batchMigration.mig, batched.token, batchHeld, batchTx.transactionHash));
   assert(batchRun.status === 0 && /PLAN OK: 9 of 9/.test(batchRun.stdout), `the Safe's batched launch: exit ${batchRun.status}, ${batchRun.stderr}${batchRun.stdout}`);
   pass("M-3: the Safe's own approve and launch batched through a real MultiSendCallOnly: exit 0, 9 fork checks");
-  const cloneRun = planner(planArgs(clone, cloneOf.token, cloneOf.held, cloneOf.launch.transactionHash));
+  const cloneRun = await planner(planArgs(clone, cloneOf.token, cloneOf.held, cloneOf.launch.transactionHash));
   assert(cloneRun.status === 2 && /MIGRATION_CODE/.test(cloneRun.stderr), `clone: exit ${cloneRun.status}, ${cloneRun.stderr}${cloneRun.stdout}`);
   pass("M-2: a stranger's clone of a real migration, answering every getter: refused, MIGRATION_CODE");
-  const wrongPortal = planner(planArgs(mig, token, held, launch.transactionHash).map((v) => (v === portal ? impostor : v)));
+  const wrongPortal = await planner(planArgs(mig, token, held, launch.transactionHash).map((v) => (v === portal ? impostor : v)));
   assert(wrongPortal.status === 2 && /PORTAL_MISMATCH/.test(wrongPortal.stderr), `portal: exit ${wrongPortal.status}, ${wrongPortal.stderr}`);
   pass("M-2: --portal that isn't the migration's: refused, PORTAL_MISMATCH");
+
+  // ---- round 2
+  const needs = (r: Awaited<ReturnType<typeof planner>>, pattern: RegExp, what: string) => {
+    assert(r.status === 2 && pattern.test(r.stderr), `${what}: exit ${r.status}, ${r.stderr}${r.stdout}`);
+    pass(what);
+  };
+  const passes = (r: Awaited<ReturnType<typeof planner>>, what: string) => {
+    assert(r.status === 0 && /PLAN OK: 9 of 9/.test(r.stdout), `${what}: exit ${r.status}, ${r.stderr}${r.stdout}`);
+    pass(what);
+  };
+  const forgedRun = await planner(planArgs(forged, token, held, launch.transactionHash));
+  needs(forgedRun, /MIGRATION_PROVENANCE/, "round 2 H-1: the pinned runtime behind hand-written init code, Withdrawn and owned by the Safe from birth: refused, MIGRATION_PROVENANCE, where it used to get PLAN OK and lose every token");
+  needs(await planner(planArgs(forged, token, held, launch.transactionHash).map((v) => (v === forgedDeploy.transactionHash ? migInfo.get(mig)!.deployTx : v))), /MIGRATION_PROVENANCE/, "round 2 H-1: the same forgery citing the real migration's deployment: refused, MIGRATION_PROVENANCE");
+  needs(await planner(planArgs(legsMigration.mig, legsLaunch.token, await balance(legsLaunch.token, legsSafe), legsTx.transactionHash)), /Z2 NOT_EXECUTED_BY_SAFE/, "round 2 M-1: a real MultiSend with a USDC transfer leg beside the launch: refused, NOT_EXECUTED_BY_SAFE");
+  passes(await planner(planArgs(nestedMigration.mig, nested.token, await balance(nested.token, child), nestedTx.transactionHash)), "round 2 M-2: the owner's signer is itself a Safe, so tx.to is the parent: exit 0, by the owner's own SafeMultiSigTransaction");
+  passes(await planner(planArgs(executedMigration.mig, viaExecutor.token, await balance(viaExecutor.token, executed), executorTx.transactionHash)), "round 2 M-2: a batch executor's MultiSend of the Safe's own executions: exit 0, by the owner's own SafeMultiSigTransaction");
+  const taxedHeld = await balance(taxed.token, taxed.safe);
+  needs(await planner(planArgs(taxed.mig, taxed.token, taxedHeld, taxed.launch.transactionHash)), /Z2 TERMS_NOT_RUNBOOK/, "a launch at a 2% sell tax: refused, TERMS_NOT_RUNBOOK");
+  needs(await planner([...planArgs(taxed.mig, taxed.token, taxedHeld, taxed.launch.transactionHash), "--ack-launch-terms", "100,100,0,0"]), /Z2 TERMS_NOT_RUNBOOK/, "the same, stated wrongly: refused");
+  passes(await planner([...planArgs(taxed.mig, taxed.token, taxedHeld, taxed.launch.transactionHash), "--ack-launch-terms", "100,200,0,0"]), "round 2 M-2: the same, stated exactly: exit 0, because the launch can't be repeated");
+  needs(await planner(planArgs(shortClaimMigration.mig, token, held, launch.transactionHash)), /MIGRATION_IMMUTABLES: claimDuration/, "round 2 M-3: a genuine migration with a one-day claim window: refused, MIGRATION_IMMUTABLES");
+  needs(await planner(planArgs(mig, token, held, launch.transactionHash).map((v, i, all) => (all[i - 1] === "--safe" ? STRANGER : v))), /OWNER_NOT_SAFE/, "round 2 M-3: --safe that isn't the owner: refused, OWNER_NOT_SAFE");
+  await setLineSafe(runs[1].safe);
+  needs(await planner(planArgs(mig, token, held, launch.transactionHash), { keepLineSafe: true }), /OWNER_NOT_LINE_SAFE/, "round 2 M-3: an owner that isn't the Portal's admin Safe (Y7): refused, OWNER_NOT_LINE_SAFE");
+
+  // ---- round 2 M-1: the sale's money, on a real sale of the 50% row's size
+  const bigHolder = getAddress("0x00000000000000000000000000000000000c1a1e");
+  await raw("anvil_setBalance", [bigHolder, "0x3635C9ADC5DEA00000"]);
+  const bigAmount = (832_412_141n * 10n ** 18n) / 2n;
+  let balanceSlot: Hex | undefined;
+  for (let i = 0n; i < 16n && !balanceSlot; i++) {
+    const slot = keccak256(encodeAbiParameters(parseAbiParameters("address,uint256"), [bigHolder, i]));
+    await raw("anvil_setStorageAt", [KAIRO, slot, `0x${bigAmount.toString(16).padStart(64, "0")}`]);
+    if ((await balance(KAIRO, bigHolder)) === bigAmount) balanceSlot = slot;
+    else await raw("anvil_setStorageAt", [KAIRO, slot, `0x${"0".repeat(64)}`]);
+  }
+  assert(balanceSlot, "KAIRO's balance slot wasn't found");
+  const saleSafe = await newSafe(SAFE_L2_141);
+  const usdcBefore = await balance(USDC, saleSafe);
+  const bigMigration = await newMigration(saleSafe, { holder: bigHolder });
+  const proceeds = (await balance(USDC, saleSafe)) - usdcBefore;
+  const afterFee = proceeds - (proceeds * 250n) / 10_000n;
+  console.log(`       a real sale of ${bigAmount / 10n ** 18n} KAIRO paid ${proceeds} raw USDC`);
+  const beforeLaunch = (await raw("evm_snapshot", [])) as Hex;
+  const half = await prepareLaunch(saleSafe, USDC, "HALF", { openingBuy: afterFee / 2n });
+  await safeExec(saleSafe, USDC, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [portal, afterFee / 2n + half.seed] }), "approve");
+  const halfTx = await safeExec(saleSafe, portal, half.data, "half a launch");
+  const halfHeld = await balance(half.token, saleSafe);
+  await toNow();
+  const shortBy = afterFee - (afterFee / 2n + half.seed);
+  needs(await planner(planArgs(bigMigration.mig, half.token, halfHeld, halfTx.transactionHash)), /Z2 DEV_BUY_SHORT/, `round 2 M-1: half the sale's USDC in the launch, with the Safe at ${(halfHeld * 10_000n) / 10n ** 27n} bps of supply: refused, DEV_BUY_SHORT, where it used to exit 0`);
+  needs(await planner([...planArgs(bigMigration.mig, half.token, halfHeld, halfTx.transactionHash), "--ack-dev-buy-short", (shortBy - 1n).toString()]), /Z2 DEV_BUY_SHORT/, "a wrong statement of the shortfall: refused");
+  passes(await planner([...planArgs(bigMigration.mig, half.token, halfHeld, halfTx.transactionHash), "--ack-dev-buy-short", shortBy.toString()]), "only the exact shortfall stated by hand gets past it");
+  await raw("evm_revert", [beforeLaunch]);
+  const all = await prepareLaunch(saleSafe, USDC, "ALLIN", { openingBuy: afterFee - (await client.readContract({ address: portal, abi: PORTAL, functionName: "previewTerms", args: [USDC, 100, 100, alloc] }))[1] });
+  await safeExec(saleSafe, USDC, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [portal, afterFee] }), "approve");
+  const allTx = await safeExec(saleSafe, portal, all.data, "the whole launch");
+  await toNow();
+  passes(await planner(planArgs(bigMigration.mig, all.token, await balance(all.token, saleSafe), allTx.transactionHash)), "the whole flow as the runbook has it, all the sale's USDC after the fee in the launch: exit 0");
 
   console.log(`\nPROOF PASSED: ${cases} cases. No anvil state left: the node stops with this script.`);
 }

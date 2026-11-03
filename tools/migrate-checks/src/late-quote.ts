@@ -178,7 +178,7 @@ async function main(): Promise<number> {
   console.log(`\nThese are right at this block. Re-quote right before sending, with a near deadline. A claim can be sandwiched inside these minimums (AR-11), so a wider margin costs more when someone does.`);
 
   if (values.json) {
-    writeFileSync(values.json, `${JSON.stringify({ block: blockNumber.toString(), migration, amount: amount.toString(), slippageBps, usdcOut: quote.usdcOut.toString(), tax: quote.tax.toString(), surcharge: quote.surcharge.toString(), netIn: quote.netIn.toString(), newGross: quote.newGross.toString(), payout: quote.payout.toString(), penalty: quote.penalty.toString(), minUsdcOut: quote.minUsdcOut.toString(), minNewOut: quote.minNewOut.toString(), selector: encodeFunctionData({ abi: MIGRATION, functionName: "lateDepositAndClaim", args: [0n, 0n, [], 0n, 0n, 0n] }).slice(0, 10) }, null, 2)}\n`);
+    writeFileSync(values.json, `${JSON.stringify({ chainId, block: blockNumber.toString(), blocksBehindHead: (headBlock.number - blockNumber).toString(), migration, amount: amount.toString(), slippageBps, usdcOut: quote.usdcOut.toString(), tax: quote.tax.toString(), surcharge: quote.surcharge.toString(), netIn: quote.netIn.toString(), newGross: quote.newGross.toString(), payout: quote.payout.toString(), penalty: quote.penalty.toString(), minUsdcOut: quote.minUsdcOut.toString(), minNewOut: quote.minNewOut.toString(), selector: encodeFunctionData({ abi: MIGRATION, functionName: "lateDepositAndClaim", args: [0n, 0n, [], 0n, 0n, 0n] }).slice(0, 10) }, null, 2)}\n`);
   }
   return 0;
 }

@@ -175,5 +175,205 @@
       "start": 11306,
       "length": 32
     }
-  ]
+  ],
+  "immutableGroups": [
+    [
+      {
+        "start": 1694,
+        "length": 32
+      },
+      {
+        "start": 2259,
+        "length": 32
+      },
+      {
+        "start": 2519,
+        "length": 32
+      },
+      {
+        "start": 3199,
+        "length": 32
+      },
+      {
+        "start": 4357,
+        "length": 32
+      },
+      {
+        "start": 5055,
+        "length": 32
+      },
+      {
+        "start": 5507,
+        "length": 32
+      },
+      {
+        "start": 5665,
+        "length": 32
+      },
+      {
+        "start": 6344,
+        "length": 32
+      },
+      {
+        "start": 7694,
+        "length": 32
+      },
+      {
+        "start": 7957,
+        "length": 32
+      },
+      {
+        "start": 8816,
+        "length": 32
+      },
+      {
+        "start": 10444,
+        "length": 32
+      },
+      {
+        "start": 10582,
+        "length": 32
+      }
+    ],
+    [
+      {
+        "start": 1135,
+        "length": 32
+      },
+      {
+        "start": 2406,
+        "length": 32
+      },
+      {
+        "start": 3259,
+        "length": 32
+      },
+      {
+        "start": 4440,
+        "length": 32
+      },
+      {
+        "start": 6822,
+        "length": 32
+      },
+      {
+        "start": 7257,
+        "length": 32
+      },
+      {
+        "start": 9340,
+        "length": 32
+      },
+      {
+        "start": 9723,
+        "length": 32
+      },
+      {
+        "start": 10664,
+        "length": 32
+      },
+      {
+        "start": 10810,
+        "length": 32
+      },
+      {
+        "start": 11306,
+        "length": 32
+      }
+    ],
+    [
+      {
+        "start": 976,
+        "length": 32
+      },
+      {
+        "start": 8574,
+        "length": 32
+      },
+      {
+        "start": 9490,
+        "length": 32
+      }
+    ],
+    [
+      {
+        "start": 1293,
+        "length": 32
+      },
+      {
+        "start": 11149,
+        "length": 32
+      }
+    ],
+    [
+      {
+        "start": 1885,
+        "length": 32
+      },
+      {
+        "start": 6590,
+        "length": 32
+      },
+      {
+        "start": 9968,
+        "length": 32
+      }
+    ],
+    [
+      {
+        "start": 8703,
+        "length": 32
+      },
+      {
+        "start": 9449,
+        "length": 32
+      }
+    ],
+    [
+      {
+        "start": 1332,
+        "length": 32
+      },
+      {
+        "start": 6005,
+        "length": 32
+      }
+    ],
+    [
+      {
+        "start": 1605,
+        "length": 32
+      },
+      {
+        "start": 3750,
+        "length": 32
+      }
+    ],
+    [
+      {
+        "start": 1398,
+        "length": 32
+      },
+      {
+        "start": 2920,
+        "length": 32
+      }
+    ],
+    [
+      {
+        "start": 1445,
+        "length": 32
+      },
+      {
+        "start": 10273,
+        "length": 32
+      }
+    ]
+  ],
+  "creationBytes": 16587,
+  "creationMaskedKeccak": "0x6941b67e1b113c0a0f2eb2a21a6e2b9c3b95f6d486decb6d25655c271214d70c",
+  "creationMetadata": {
+    "start": 16534,
+    "length": 53
+  }
 }

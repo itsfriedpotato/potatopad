@@ -121,7 +121,8 @@ async function main() {
     const snapshotBalance = deposit + largest;
     await raw("anvil_setStorageAt", [KAIRO, holderSlot, `0x${snapshotBalance.toString(16).padStart(64, "0")}`]);
     assert((await balance(KAIRO, HOLDER)) === snapshotBalance, "the written balance didn't take");
-    const mig = getAddress((await tx(safe, null, encodeDeployData({ abi: MIG.abi, bytecode: MIG.bytecode.object, args: [KAIRO, USDC, KAIRO_POOL, portal, safe, 300n, 90n * 86400n, 2500, 30n * 86400n] }), "deploy")).contractAddress!);
+    const deployed = await tx(safe, null, encodeDeployData({ abi: MIG.abi, bytecode: MIG.bytecode.object, args: [KAIRO, USDC, KAIRO_POOL, portal, safe, 300n, 90n * 86400n, 2500, 30n * 86400n] }), "deploy");
+    const mig = getAddress(deployed.contractAddress!);
     const M = MIG.abi as Abi;
     const mcall = (name: string, args: unknown[]) => encodeFunctionData({ abi: M, functionName: name, args } as never);
     const leaf = keccak256(keccak256(encodeAbiParameters(parseAbiParameters("address,uint256"), [HOLDER, snapshotBalance])));
@@ -134,7 +135,7 @@ async function main() {
 
     // Runbook step 6: the sell, with sell-floor's own printed calldata.
     const floorOut = join(tmp, `floor-${share}.json`);
-    const floor = spawnSync("npx", ["tsx", "src/sell-floor.ts", "--amount", deposit.toString(), "--safe", safe, "--migration", mig, "--json", floorOut], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
+    const floor = spawnSync("npx", ["tsx", "src/sell-floor.ts", "--amount", deposit.toString(), "--safe", safe, "--migration", mig, "--migration-deploy-tx", deployed.transactionHash, "--json", floorOut], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
     assert(floor.status === 0, `sell-floor exit ${floor.status}: ${floor.stderr}`);
     const f = JSON.parse(readFileSync(floorOut, "utf8"));
     await tx(safe, KAIRO, f.approveData, "approve the router");

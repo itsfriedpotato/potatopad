@@ -2,10 +2,10 @@
  * Runbook step 6's minimum-out (ruling W3): the exact V3 output for the actual withdrawn amount, read at the block the
  * Safe signs, minus 1%. Read-only. It prints what the Safe should sign and sends nothing.
  *
- *   ARC_RPC_URL=... npx tsx src/sell-floor.ts --amount <raw KAIRO> --safe 0xSafe --migration 0xMigration [--ack-below-reference-bps N] [--json path]
+ *   ARC_RPC_URL=... npx tsx src/sell-floor.ts --amount <raw KAIRO> --safe 0xSafe --migration 0xMigration --migration-deploy-tx 0x.. [--ack-below-reference-bps N] [--json path]
  *
  * The floor is relative to the pool at the read, so it says nothing about movement before the read. The tool therefore checks:
- *  - --migration is the audited contract, on KAIRO and its pool, in Withdrawn, owned by --safe, with withdrawnAmount == --amount;
+ *  - --migration is the audited contract, deployed by the pinned creation code, on KAIRO and its pool, in Withdrawn, owned by --safe, with withdrawnAmount == --amount;
  *  - the head is fresh;
  *  - this sale pays at least (10,000 - 500) / 10,000 of what it would have paid at the migration's snapshot block, or the shortfall
  *    is stated by hand. The 1% and this 5% stack: this bounds what a sell before the read can take, and doesn't remove it.
@@ -20,7 +20,7 @@ import { parseArgs } from "node:util";
 import { createPublicClient, encodeFunctionData, formatUnits, getAddress, http, isAddress, parseAbi, type Address, type PublicClient } from "viem";
 import { safeMessage, withRetry } from "./lib.js";
 import { readPoolState } from "./pool-state.js";
-import { isPinnedMigration, notPinned } from "./migration-code.js";
+import { isPinnedMigration, notPinned, readDeploymentProblem } from "./migration-code.js";
 import { checkAgainstReference, computeFloor, FloorRefused, MAX_BELOW_REFERENCE_BPS } from "./sell-floor-lib.js";
 import { sellToken1 } from "./v3-math.js";
 
@@ -55,6 +55,7 @@ async function main(): Promise<number> {
       block: { type: "string" },
       safe: { type: "string" },
       migration: { type: "string" },
+      "migration-deploy-tx": { type: "string" },
       "ack-below-reference-bps": { type: "string" },
       rehearsal: { type: "boolean" },
       recipient: { type: "string" },
@@ -73,9 +74,10 @@ async function main(): Promise<number> {
   const ackText = values["ack-below-reference-bps"];
   if (ackText !== undefined && !/^\d+$/.test(ackText)) throw new Error("--ack-below-reference-bps must be digits only");
   if (!rehearsal) {
+    if (!values["migration-deploy-tx"] || !/^0x[0-9a-fA-F]{64}$/.test(values["migration-deploy-tx"])) throw new Error("--migration-deploy-tx must be the migration's deployment transaction hash, recorded at runbook step 3");
     if (!values.safe || !values.migration) throw new Error("--safe and --migration are required. --rehearsal gives a number at an old block that isn't for signing");
     if (values.block !== undefined || values.recipient !== undefined) throw new Error("--block and --recipient only exist with --rehearsal: a floor for signing is read at the head, and pays the Safe");
-  } else if (values.safe || values.migration || ackText !== undefined) throw new Error("--safe, --migration and --ack-below-reference-bps don't apply to --rehearsal");
+  } else if (values.safe || values.migration || values["migration-deploy-tx"] || ackText !== undefined) throw new Error("--safe, --migration and --ack-below-reference-bps don't apply to --rehearsal");
   const pool = POOL;
   const named = rehearsal ? values.recipient : values.safe;
   const recipient = named ? getAddress(named) : RECIPIENT_MSG_SENDER;
@@ -106,6 +108,8 @@ async function main(): Promise<number> {
   if (!rehearsal) {
     const migration = getAddress(values.migration!);
     if (!isPinnedMigration(await withRetry(() => client.getCode({ address: migration, blockNumber })))) throw new FloorRefused(`MIGRATION_CODE: ${notPinned(migration)}`);
+    const deployProblem = await readDeploymentProblem(client, values["migration-deploy-tx"]!.toLowerCase() as `0x${string}`, migration, blockNumber);
+    if (deployProblem) throw new FloorRefused(`MIGRATION_PROVENANCE: ${deployProblem}`);
     const m = <T>(functionName: string) => withRetry(() => client.readContract({ address: migration, abi: MIGRATION, functionName: functionName as never, blockNumber }) as Promise<T>);
     const [phase, owner, oldToken, sourcePool, withdrawn, snapshotBlock] = await Promise.all([m<number>("phase"), m<Address>("owner"), m<Address>("oldToken"), m<Address>("sourcePool"), m<bigint>("withdrawnAmount"), m<bigint>("snapshotBlock")]);
     if (phase !== PHASE_WITHDRAWN) throw new FloorRefused(`the migration is in phase ${phase}. The sale comes after withdrawDeposits, in Withdrawn (${PHASE_WITHDRAWN})`);

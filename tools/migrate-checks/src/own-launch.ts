@@ -10,10 +10,12 @@
  *    (src/ArgusV6Portal.sol:192-208, src/libraries/ArgusV6LaunchMath.sol:406). It is the last, unindexed field.
  *  - So `launcher == owner` leaves two routes: the Safe called `launch`, or someone relayed `launchWithPermit` on a signature
  *    the Safe gave (USDC's `bytes` form takes ERC-1271, src/libraries/ArgusV6LaunchMath.sol:50). Z2 says executed by the Safe.
- *    Logs alone can't tell them apart: a stranger can bundle the relayed launch with any pending Safe transaction, and get an
- *    ExecutionSuccess after it. So the transaction's own input is decoded: it must be execTransaction on the owner, whose call
- *    is `launch` on the Portal, either directly or as the one Portal leg of a MultiSend. A transaction sent through a wrapper
- *    or a module is refused. That is deliberately narrow: step 8 is one Safe execution.
+ *    An ExecutionSuccess alone can't tell them apart: a stranger can bundle the relayed launch with any pending Safe transaction.
+ *    So what the Safe executed is read, one of two ways: the transaction's input when it's sent straight to the Safe, or SafeL2's
+ *    own SafeMultiSigTransaction log when it isn't (a nested owner, a batch executor, a relayer). A log from the Safe is the Safe's
+ *    word, so a wrapper doesn't matter, and a stranger's bundle fails it: that log wouldn't be a launch. That call must be `launch`
+ *    on the Portal, directly or through a canonical MultiSend of only the USDC approve and the launch. Anything else in the batch,
+ *    a USDC transfer say, is refused, because the sale's money is what the launch must spend. A module's execution is refused.
  *  - A Safe transaction with a nonzero safeTxGas can fail inside while the outer transaction succeeds, so a receipt's
  *    status alone isn't enough: `ExecutionFailure` is refused separately.
  */
@@ -23,12 +25,22 @@ import { PlanRefused } from "./step10-plan.js";
 export const PORTAL_EVENTS = parseAbi([
   "event Launched(address indexed token, address indexed creator, address indexed quote, bytes32 poolId, address hook, address escrow, address locker, uint256 positionId, uint8 payoutMode, bytes32 payoutHash, bytes32 identityKey, uint16 buyTax, uint16 sellTax, uint16[4] alloc, uint16 treasuryBps, int24 tickStart, int24 tickBond, uint256 quotePriceUsd, uint256 launchFee, address launcher)",
   "event OpeningBuy(address indexed token, address indexed recipient, uint256 quoteIn, uint256 tokensOut)",
+  "event SeedBurned(address indexed token, uint256 quoteIn, uint256 tokensBurned)",
 ]);
 export const LAUNCHED_TOPIC = toEventSelector(PORTAL_EVENTS[0]);
 export const OPENING_BUY_TOPIC = toEventSelector(PORTAL_EVENTS[1]);
+export const SEED_BURNED_TOPIC = toEventSelector(PORTAL_EVENTS[2]);
 /** The same topic0 on Safe 1.3.0 (txHash unindexed) and 1.4.1 (indexed). Only the topic and the emitter are read. */
 export const SAFE_EXECUTION_SUCCESS_TOPIC = toEventSelector("ExecutionSuccess(bytes32,uint256)");
 export const SAFE_EXECUTION_FAILURE_TOPIC = toEventSelector("ExecutionFailure(bytes32,uint256)");
+/** SafeL2 logs this at the start of execTransaction, with the call it's about to make. Non-L2 Safes don't. */
+const SAFE_L2_EVENTS = parseAbi(["event SafeMultiSigTransaction(address to, uint256 value, bytes data, uint8 operation, uint256 safeTxGas, uint256 baseGas, uint256 gasPrice, address gasToken, address refundReceiver, bytes signatures, bytes additionalInfo)"]);
+export const SAFE_MULTISIG_TOPIC = toEventSelector(SAFE_L2_EVENTS[0]);
+const SWAP_EVENTS = parseAbi(["event Swap(address indexed sender, address indexed recipient, int256 amount0, int256 amount1, uint160 sqrtPriceX96, uint128 liquidity, int24 tick)"]);
+export const V3_SWAP_TOPIC = toEventSelector(SWAP_EVENTS[0]);
+const ERC20_APPROVE_SELECTOR = "0x095ea7b3";
+/** Safe's canonical MultiSend and MultiSendCallOnly, v1.3.0 and v1.4.1, on every chain. A delegatecall to anything else can do anything. */
+export const CANONICAL_MULTI_SENDS: ReadonlySet<string> = new Set(["0xA238CBeb142c10Ef7Ad8442C6D1f9E89e07e7761", "0x40A2aCCbd92BCA938b02010E17A5b8929b49130D", "0x38869bf66a61cF6bDB996A6aE40D5853Fd43B526", "0x9641d764fc13c8B624c04430C7356C1C7C8102e2"]);
 const LAUNCH_PARAMS = "(string,string,bytes32,bytes32,bytes32,uint16,uint16,uint16[4],address,(uint8,address,(address,uint16)[],bytes32,uint256),address[],uint256,address,uint256,(uint16,uint32,uint32,uint16),uint256,bytes32,uint256,uint256)";
 export const LAUNCH_SELECTOR = toFunctionSelector(`launch(${LAUNCH_PARAMS})`);
 export const LAUNCH_WITH_PERMIT_SELECTOR = toFunctionSelector(`launchWithPermit(${LAUNCH_PARAMS},(address,uint256,bytes))`);
@@ -55,6 +67,8 @@ export type OwnLaunchCode =
   | "NO_DEV_BUY"
   | "DEV_BUY_NOT_TO_SAFE"
   | "HOLDINGS_DIFFER_FROM_DEV_BUY"
+  | "SALE_TX"
+  | "DEV_BUY_SHORT"
   | "PLANNED_TOKEN_MISMATCH";
 
 export class OwnLaunchRefused extends PlanRefused {
@@ -104,6 +118,8 @@ export interface OwnLaunchInput {
   record: LaunchRecord;
   /** The migration's phase at the launch's block. The launch spends what the withdrawal sold, so it can't come first. */
   phaseAtLaunchBlock: number;
+  /** "buy,sell,dividends,mode", stated by hand, for a launch that already happened on other terms. */
+  ackTerms?: string;
 }
 export interface OwnLaunchEvidence {
   txHash: Hex;
@@ -125,6 +141,8 @@ export interface OwnLaunchEvidence {
   from: Address;
   to: Address | null;
   openingBuy: { recipient: Address; quoteIn: bigint; tokensOut: bigint };
+  /** Everything the launch spent: seed, dev buy and launch fee. */
+  spent: bigint;
 }
 
 /** Phase.Withdrawn, in the contract's enum. */
@@ -149,10 +167,35 @@ export function decodeMultiSendLegs(transactions: Hex): Array<{ operation: numbe
   return legs;
 }
 
-/** Throws unless the transaction's input is the owner Safe's execTransaction of `launch` on the Portal. */
-function assertSafeExecutedLaunch(tx: LaunchTx, owner: Address, portal: Address): void {
-  const no = (why: string) => new OwnLaunchRefused("NOT_EXECUTED_BY_SAFE", `${tx.hash} ${why}. Z2 requires the owner Safe's own execTransaction of launch on the Portal: a relayed launchWithPermit, a wrapper or a module doesn't qualify`);
-  if (!tx.to || !same(tx.to, owner)) throw no(`was sent to ${tx.to}, not the owner Safe ${owner}`);
+const same = (a: Address, b: Address) => getAddress(a) === getAddress(b);
+
+/** Is this call, as the Safe made it, the launch? `launch` on the Portal, or a canonical MultiSend of only the USDC approve and it. */
+function callIsLaunch(to: Address, data: Hex, operation: number, portal: Address, quote: Address): boolean {
+  const isLaunch = (target: Address, payload: Hex, op: number) => same(target, portal) && op === 0 && payload.slice(0, 10).toLowerCase() === LAUNCH_SELECTOR;
+  if (isLaunch(to, data, operation)) return true;
+  if (operation !== 1 || !CANONICAL_MULTI_SENDS.has(getAddress(to))) return false;
+  let legs: ReturnType<typeof decodeMultiSendLegs>;
+  try {
+    legs = decodeMultiSendLegs(decodeFunctionData({ abi: MULTI_SEND, data }).args[0]);
+  } catch {
+    return false;
+  }
+  if (!legs || legs.filter((l) => isLaunch(l.to, l.data, l.operation)).length !== 1) return false;
+  return legs.every((l) => isLaunch(l.to, l.data, l.operation) || (same(l.to, quote) && l.operation === 0 && l.data.slice(0, 10).toLowerCase() === ERC20_APPROVE_SELECTOR && l.data.length === 2 + 136 && BigInt(`0x${l.data.slice(10, 74)}`) === BigInt(portal)));
+}
+
+/** Throws unless the owner Safe's own execution, as read from the input or from its own log, was the launch. */
+function assertSafeExecutedLaunch(tx: LaunchTx, owner: Address, portal: Address, quote: Address, launchLogIndex: number): void {
+  const no = (why: string) => new OwnLaunchRefused("NOT_EXECUTED_BY_SAFE", `${tx.hash} ${why}. Z2 requires the owner Safe's own execTransaction of launch on the Portal, alone or batched with only the USDC approve through a canonical MultiSend. A relayed launchWithPermit or a module doesn't qualify`);
+  const fromSafe = tx.logs.filter((l) => same(l.address, owner));
+  // The nearest SafeL2 log before the launch is the execution the launch happened in.
+  const announced = fromSafe.filter((l) => l.topics[0] === SAFE_MULTISIG_TOPIC && l.logIndex < launchLogIndex).sort((a, b) => b.logIndex - a.logIndex)[0];
+  if (announced) {
+    const { args } = decodeEventLog({ abi: SAFE_L2_EVENTS, eventName: "SafeMultiSigTransaction", topics: announced.topics as [Hex, ...Hex[]], data: announced.data, strict: true });
+    if (!callIsLaunch(args.to, args.data, args.operation, portal, quote)) throw no("has a SafeMultiSigTransaction from the Safe before the launch that isn't the launch");
+    return;
+  }
+  if (!tx.to || !same(tx.to, owner)) throw no(`was sent to ${tx.to}, not the owner Safe ${owner}, and the Safe logged no SafeMultiSigTransaction before the launch. Only a SafeL2 logs one: a non-L2 Safe must execute directly`);
   let call;
   try {
     call = decodeFunctionData({ abi: SAFE_EXEC, data: tx.input });
@@ -160,24 +203,8 @@ function assertSafeExecutedLaunch(tx: LaunchTx, owner: Address, portal: Address)
     throw no("isn't an execTransaction");
   }
   const [to, , data, operation] = call.args;
-  const isLaunch = (target: Address, payload: Hex, op: number) => same(target, portal) && op === 0 && payload.slice(0, 10).toLowerCase() === LAUNCH_SELECTOR;
-  if (isLaunch(to, data, operation)) return;
-  // A Safe batching approve and launch delegatecalls MultiSend, and each leg still reaches its target as the Safe.
-  let legs: ReturnType<typeof decodeMultiSendLegs> = null;
-  if (operation === 1) {
-    try {
-      const inner = decodeFunctionData({ abi: MULTI_SEND, data });
-      legs = decodeMultiSendLegs(inner.args[0]);
-    } catch {
-      legs = null;
-    }
-  }
-  if (!legs) throw no("doesn't call launch on the Portal, directly or through a MultiSend");
-  const portalLegs = legs.filter((l) => same(l.to, portal));
-  if (portalLegs.length !== 1 || !isLaunch(portalLegs[0].to, portalLegs[0].data, portalLegs[0].operation)) throw no("doesn't have exactly one MultiSend leg calling launch on the Portal");
+  if (!callIsLaunch(to, data, operation, portal, quote)) throw no("doesn't call launch on the Portal, directly or through a canonical MultiSend of only the approve and the launch");
 }
-
-const same = (a: Address, b: Address) => getAddress(a) === getAddress(b);
 
 /** keccak of the key R-5 rebuilds. It must equal the event's pool id, or the contract's own check would refuse. */
 export function launchPoolId(token: Address, quote: Address, hook: Address): Hex {
@@ -204,7 +231,7 @@ export function checkOwnLaunch(i: OwnLaunchInput): OwnLaunchEvidence {
 
   if (!same(e.token, newToken)) throw new OwnLaunchRefused("TOKEN_MISMATCH", `${tx.hash} launched ${getAddress(e.token)}, not --new-token ${newToken}`);
   if (!same(e.launcher, owner)) throw new OwnLaunchRefused("LAUNCHER_NOT_OWNER", `the launcher of ${newToken} is ${getAddress(e.launcher)}, not the owner Safe ${owner}. The event's creator was ${getAddress(e.creator)}, and that proves nothing: a contract launcher can name anyone`);
-  assertSafeExecutedLaunch(tx, owner, portal);
+  assertSafeExecutedLaunch(tx, owner, portal, quoteToken, log.logIndex);
   // The Safe logs ExecutionSuccess once its call has returned, so one must follow the launch.
   if (!fromSafe.some((l) => l.topics[0] === SAFE_EXECUTION_SUCCESS_TOPIC && l.logIndex > log.logIndex)) throw new OwnLaunchRefused("NOT_EXECUTED_BY_SAFE", `the owner Safe logged no ExecutionSuccess after the launch in ${tx.hash}`);
   if (!same(e.quote, quoteToken)) throw new OwnLaunchRefused("QUOTE_NOT_USDC", `the launch is quoted in ${getAddress(e.quote)}, not the migration's quote token ${quoteToken}`);
@@ -219,13 +246,18 @@ export function checkOwnLaunch(i: OwnLaunchInput): OwnLaunchEvidence {
   ].filter(Boolean);
   if (mismatches.length > 0) throw new OwnLaunchRefused("RECORD_MISMATCH", `launches(${newToken}) doesn't match the event: ${mismatches.join("; ")}`);
   if (i.phaseAtLaunchBlock < PHASE_WITHDRAWN) throw new OwnLaunchRefused("LAUNCH_BEFORE_WITHDRAWAL", `at the launch's block ${tx.blockNumber} the migration was in phase ${i.phaseAtLaunchBlock}, before the withdrawal, so the sale didn't pay for it. This isn't this migration's launch`);
-  if (e.buyTax !== RUNBOOK_TAX_BPS || e.sellTax !== RUNBOOK_TAX_BPS || e.alloc[DIVIDENDS_LANE] !== 0 || e.payoutMode !== PAYOUT_MODE_WALLET) throw new OwnLaunchRefused("TERMS_NOT_RUNBOOK", `the launch has buy tax ${e.buyTax}, sell tax ${e.sellTax}, alloc [${e.alloc.join(", ")}], payout mode ${e.payoutMode}. Runbook step 8 fixes 100, 100, dividends lane 0 and a wallet payout, and with a dividends lane on, dividends paid to the contract are stranded`);
+  const terms = `${e.buyTax},${e.sellTax},${e.alloc[DIVIDENDS_LANE]},${e.payoutMode}`;
+  const runbookTerms = e.buyTax === RUNBOOK_TAX_BPS && e.sellTax === RUNBOOK_TAX_BPS && e.alloc[DIVIDENDS_LANE] === 0 && e.payoutMode === PAYOUT_MODE_WALLET;
+  if (i.ackTerms !== undefined ? i.ackTerms !== terms : !runbookTerms) throw new OwnLaunchRefused("TERMS_NOT_RUNBOOK", `the launch has buy tax ${e.buyTax}, sell tax ${e.sellTax}, alloc [${e.alloc.join(", ")}], payout mode ${e.payoutMode}. Runbook step 8 fixes 100, 100, dividends lane 0 and a wallet payout, and with a dividends lane on, dividends paid to the contract are stranded. The launch can't be repeated, so if this really is what happened, state it as --ack-launch-terms buy,sell,dividends,mode`);
 
   const openingLogs = tx.logs.filter((l) => same(l.address, portal) && l.topics[0] === OPENING_BUY_TOPIC && l.topics[1] === log.topics[1]);
   if (openingLogs.length !== 1) throw new OwnLaunchRefused("NO_DEV_BUY", `${tx.hash} has ${openingLogs.length} OpeningBuy events for ${newToken}, and Y3 has exactly one dev buy`);
   const { args } = decodeEventLog({ abi: PORTAL_EVENTS, eventName: "OpeningBuy", topics: openingLogs[0].topics as [Hex, ...Hex[]], data: openingLogs[0].data, strict: true });
   if (!same(args.recipient, owner)) throw new OwnLaunchRefused("DEV_BUY_NOT_TO_SAFE", `the dev buy went to ${getAddress(args.recipient)}, not the owner Safe ${owner} (Y3)`);
   const openingBuy = { recipient: getAddress(args.recipient), quoteIn: args.quoteIn, tokensOut: args.tokensOut };
+  const seedLogs = tx.logs.filter((l) => same(l.address, portal) && l.topics[0] === SEED_BURNED_TOPIC && l.topics[1] === log.topics[1]);
+  if (seedLogs.length !== 1) throw new OwnLaunchRefused("NO_DEV_BUY", `${tx.hash} has ${seedLogs.length} SeedBurned events for ${newToken}`);
+  const seed = decodeEventLog({ abi: PORTAL_EVENTS, eventName: "SeedBurned", topics: seedLogs[0].topics as [Hex, ...Hex[]], data: seedLogs[0].data, strict: true }).args.quoteIn;
   return {
     txHash: tx.hash,
     block: tx.blockNumber,
@@ -245,6 +277,7 @@ export function checkOwnLaunch(i: OwnLaunchInput): OwnLaunchEvidence {
     from: tx.from,
     to: tx.to,
     openingBuy,
+    spent: seed + openingBuy.quoteIn + e.launchFee,
   };
 }
 
@@ -264,4 +297,51 @@ export function checkHoldingsMatchDevBuy(held: bigint, tokensOut: bigint, ack: {
   const above = held > tokensOut ? held - tokensOut : 0n;
   if ((ack.below ?? 0n) === below && (ack.above ?? 0n) === above) return;
   throw new OwnLaunchRefused("HOLDINGS_DIFFER_FROM_DEV_BUY", `the Safe holds ${held}, and the dev buy delivered ${tokensOut}. Below it, a dev lock or a transfer took tokens, and the rate would be too low for good: find them first. Above it, someone added tokens. If this is really right, state the exact difference with --ack-held-below-dev-buy or --ack-held-above-dev-buy`);
+}
+
+export interface SaleInput {
+  hash: Hex;
+  status: "success" | "reverted";
+  blockNumber: bigint;
+  transactionIndex: number;
+  logs: readonly LaunchLog[];
+  owner: Address;
+  sourcePool: Address;
+  /** The migration's old token and quote token, and the pool's token0. */
+  oldToken: Address;
+  quoteToken: Address;
+  poolToken0: Address;
+  withdrawnAmount: bigint;
+  /** The migration's phase at the sale's block. */
+  phaseAtSaleBlock: number;
+  launch: { blockNumber: bigint; transactionIndex: number };
+}
+
+/** Step 6, read from the pool's own log: the Safe sold exactly what was withdrawn, in one swap, after the withdrawal and before the launch. Returns the USDC it got. */
+export function checkSale(i: SaleInput): bigint {
+  const no = (why: string) => new OwnLaunchRefused("SALE_TX", `${i.hash} ${why}`);
+  if (i.status !== "success") throw no("reverted");
+  const swaps = i.logs.filter((l) => same(l.address, i.sourcePool) && l.topics[0] === V3_SWAP_TOPIC);
+  if (swaps.length !== 1) throw no(`has ${swaps.length} Swap events from the source pool ${i.sourcePool}, and W3 has one sale in one transaction`);
+  const { args } = decodeEventLog({ abi: SWAP_EVENTS, eventName: "Swap", topics: swaps[0].topics as [Hex, ...Hex[]], data: swaps[0].data, strict: true });
+  if (!same(args.recipient, i.owner)) throw no(`paid ${getAddress(args.recipient)}, not the owner Safe ${i.owner}`);
+  const quoteIs0 = same(i.poolToken0, i.quoteToken);
+  const [oldDelta, quoteDelta] = quoteIs0 ? [args.amount1, args.amount0] : [args.amount0, args.amount1];
+  if (oldDelta !== i.withdrawnAmount) throw no(`sold ${oldDelta} of the old token, and the migration withdrew ${i.withdrawnAmount}`);
+  if (quoteDelta >= 0n) throw no(`paid no quote token: its delta is ${quoteDelta}`);
+  if (i.phaseAtSaleBlock < PHASE_WITHDRAWN) throw no(`came before the withdrawal: the migration was in phase ${i.phaseAtSaleBlock}`);
+  if (i.blockNumber > i.launch.blockNumber || (i.blockNumber === i.launch.blockNumber && i.transactionIndex >= i.launch.transactionIndex)) throw no("came after the launch, so the launch didn't spend it");
+  return -quoteDelta;
+}
+
+/** Y3 and Y4: everything but the 2.5% goes into the launch. Under by more than this, the rate is too low for good: the curve saturates, so half the money costs under 5% of the tokens. */
+export const DEV_BUY_DUST_RAW = 1_000_000n;
+export const FEE_BPS = 250n;
+
+/** Returns how far the launch's spend is below what the sale left after the fee. More than dust stops the plan until stated exactly. */
+export function checkDevBuySpend(proceeds: bigint, spent: bigint, ack: bigint | undefined): bigint {
+  const expected = proceeds - (proceeds * FEE_BPS) / 10_000n;
+  const short = expected > spent ? expected - spent : 0n;
+  if (ack !== undefined ? ack !== short : short > DEV_BUY_DUST_RAW) throw new OwnLaunchRefused("DEV_BUY_SHORT", `the sale paid ${proceeds} raw USDC, which leaves ${expected} after the 2.5% fee, and the launch spent ${spent} on the seed, the dev buy and the fee. Y3 and Y4 say all of it goes in, and the rate this plan sets is permanent. If this really is right, state the exact shortfall with --ack-dev-buy-short`);
+  return short;
 }

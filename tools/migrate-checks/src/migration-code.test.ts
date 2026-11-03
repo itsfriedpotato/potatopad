@@ -5,10 +5,16 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { Hex } from "viem";
-import { isPinnedMigration, maskRuntime, MIGRATION_PIN } from "./migration-code.js";
+import { deploymentArgs, deploymentProblem, isPinnedMigration, maskRuntime, MIGRATION_PIN } from "./migration-code.js";
 
 const contracts = join(dirname(fileURLToPath(import.meta.url)), "../../../contracts-migrate");
-const built = JSON.parse(readFileSync(join(contracts, "out/ArgusMigration.sol/ArgusMigration.json"), "utf8")).deployedBytecode.object as Hex;
+const artifact = JSON.parse(readFileSync(join(contracts, "out/ArgusMigration.sol/ArgusMigration.json"), "utf8"));
+const built = artifact.deployedBytecode.object as Hex;
+const creation = artifact.bytecode.object as Hex;
+const MIG = "0x00000000000000000000000000000000000000aa" as Hex;
+const ADDR = (n: number) => `${n.toString(16).padStart(64, "0")}`;
+const args = [1, 2, 3, 4, 5, 86400, 7776000, 2500, 2592000].map(ADDR).join("");
+const good = { status: "success" as const, to: null, input: `${creation}${args}` as Hex, contractAddress: MIG };
 
 test("the pin matches the build", () => assert.ok(isPinnedMigration(built)));
 test("the pin was taken from this source", { skip: !existsSync(join(contracts, "src/ArgusMigration.sol")) }, () => {
@@ -38,3 +44,40 @@ test("a clone, nothing, and short code are refused", () => {
   assert.ok(!isPinnedMigration("0x"));
 });
 test("maskRuntime doesn't run past the code", () => assert.equal(maskRuntime("0x00", [{ start: 5, length: 32 }]), "0x"));
+
+test("the references of one immutable must agree", () => {
+  const b = Buffer.from(built.slice(2), "hex");
+  const group = MIGRATION_PIN.immutableGroups.find((g) => g.length > 1)!;
+  b.fill(0xab, group[0].start, group[0].start + group[0].length);
+  assert.ok(!isPinnedMigration(`0x${b.toString("hex")}`));
+});
+
+// A forged migration: the pinned runtime, deployed by hand-written init code that writes any storage.
+test("the real deployment passes and its arguments decode", () => {
+  assert.equal(deploymentProblem(good, MIG), null);
+  const a = deploymentArgs(good.input);
+  assert.equal(BigInt(a.initialOwner), 5n);
+  assert.equal(a.claimDuration, 7776000n);
+  assert.equal(a.latePenaltyBps, 2500);
+});
+test("hand-written init code around the pinned runtime is refused", () => {
+  assert.match(deploymentProblem({ ...good, input: `0x7f00${built.slice(2)}` as Hex }, MIG)!, /bytes/);
+  const sameLength = `0x${"60".repeat(MIGRATION_PIN.creationBytes)}${args}` as Hex;
+  assert.match(deploymentProblem({ ...good, input: sameLength }, MIG)!, /isn't the pinned creation code/);
+});
+test("the metadata tail can differ in the creation code too", () => {
+  const b = Buffer.from(good.input.slice(2), "hex");
+  b[MIGRATION_PIN.creationMetadata.start + 3] ^= 0xff;
+  assert.equal(deploymentProblem({ ...good, input: `0x${b.toString("hex")}` }, MIG), null);
+});
+test("one changed byte of the creation code is refused", () => {
+  const b = Buffer.from(good.input.slice(2), "hex");
+  b[10] ^= 0x01;
+  assert.match(deploymentProblem({ ...good, input: `0x${b.toString("hex")}` }, MIG)!, /isn't the pinned creation code/);
+});
+test("another contract's deployment, a failed one, and a call are refused", () => {
+  assert.match(deploymentProblem(good, "0x00000000000000000000000000000000000000bb")!, /created/);
+  assert.match(deploymentProblem({ ...good, status: "reverted" }, MIG)!, /reverted/);
+  assert.match(deploymentProblem({ ...good, to: "0x00000000000000000000000000000000000000cc" }, MIG)!, /plain contract creation/);
+  assert.match(deploymentProblem({ ...good, contractAddress: null }, MIG)!, /created/);
+});

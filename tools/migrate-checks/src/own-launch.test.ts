@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { concatHex, encodeAbiParameters, encodeEventTopics, encodeFunctionData, getAddress, parseAbi, type Address, type Hex } from "viem";
-import { assertPlannedTokenIsLaunched, checkHoldingsMatchDevBuy, checkOwnLaunch, decodeMultiSendLegs, LAUNCH_SELECTOR, LAUNCH_WITH_PERMIT_SELECTOR, LAUNCHED_TOPIC, launchPoolId, OPENING_BUY_TOPIC, OwnLaunchRefused, PORTAL_EVENTS, SAFE_EXECUTION_FAILURE_TOPIC, SAFE_EXECUTION_SUCCESS_TOPIC, type LaunchLog, type LaunchRecord, type OwnLaunchCode, type OwnLaunchInput } from "./own-launch.js";
+import { assertPlannedTokenIsLaunched, CANONICAL_MULTI_SENDS, checkDevBuySpend, checkHoldingsMatchDevBuy, checkOwnLaunch, checkSale, decodeMultiSendLegs, LAUNCH_SELECTOR, LAUNCH_WITH_PERMIT_SELECTOR, LAUNCHED_TOPIC, launchPoolId, OPENING_BUY_TOPIC, OwnLaunchRefused, PORTAL_EVENTS, SAFE_EXECUTION_FAILURE_TOPIC, SAFE_EXECUTION_SUCCESS_TOPIC, SAFE_MULTISIG_TOPIC, SEED_BURNED_TOPIC, V3_SWAP_TOPIC, type LaunchLog, type LaunchRecord, type OwnLaunchCode, type OwnLaunchInput } from "./own-launch.js";
 
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), "../../../contracts-migrate/test/fixtures/portal9");
 const SAFE = getAddress("0x00000000000000000000000000000000000005a1");
@@ -38,10 +38,23 @@ const ZERO = "0x0000000000000000000000000000000000000000" as Address;
 const exec = (to: Address, data: Hex, operation = 0) => encodeFunctionData({ abi: SAFE_ABI, functionName: "execTransaction", args: [to, 0n, data, operation, 0n, 0n, 0n, ZERO, ZERO, "0x"] });
 const LAUNCH_CALL = `${LAUNCH_SELECTOR}00` as Hex;
 const leg = (to: Address, data: Hex, op = "0x00" as Hex) => concatHex([op, to, `0x${"0".repeat(64)}`, `0x${((data.length - 2) / 2).toString(16).padStart(64, "0")}`, data]);
-const multi = (...legs: Hex[]) => exec(STRANGER, encodeFunctionData({ abi: SAFE_ABI, functionName: "multiSend", args: [concatHex(legs)] }), 1);
+const MULTI_SEND_TARGET = getAddress("0x40A2aCCbd92BCA938b02010E17A5b8929b49130D");
+const multiData = (...legs: Hex[]) => encodeFunctionData({ abi: SAFE_ABI, functionName: "multiSend", args: [concatHex(legs)] });
+const multi = (...legs: Hex[]) => exec(MULTI_SEND_TARGET, multiData(...legs), 1);
+const APPROVE_PORTAL = encodeFunctionData({ abi: parseAbi(["function approve(address,uint256)"]), functionName: "approve", args: [PORTAL, 5n] });
+const seedLog = (logIndex = 4): LaunchLog => ({ address: PORTAL, topics: [SEED_BURNED_TOPIC, encodeEventTopics({ abi: PORTAL_EVENTS, eventName: "SeedBurned", args: { token: TOKEN } })[1] as Hex], data: encodeAbiParameters([{ type: "uint256" }, { type: "uint256" }], [3n, 1n]), logIndex });
+const multisigLog = (to: Address, data: Hex, operation: number, logIndex: number, address: Address = SAFE): LaunchLog => ({
+  address,
+  topics: [SAFE_MULTISIG_TOPIC],
+  data: encodeAbiParameters(
+    [{ type: "address" }, { type: "uint256" }, { type: "bytes" }, { type: "uint8" }, { type: "uint256" }, { type: "uint256" }, { type: "uint256" }, { type: "address" }, { type: "address" }, { type: "bytes" }, { type: "bytes" }],
+    [to, 0n, data, operation, 0n, 0n, 0n, ZERO, ZERO, "0x", "0x"],
+  ),
+  logIndex,
+});
 const safeLog = (topic: Hex, logIndex: number): LaunchLog => ({ address: SAFE, topics: [topic, `0x${"11".repeat(32)}`], data: encodeAbiParameters([{ type: "uint256" }], [0n]), logIndex });
 const RECORD: LaunchRecord = { hook: HOOK, escrow: STRANGER, locker: STRANGER, quote: USDC, poolId: POOL, positionId: 1n, tickStart: 0, tickBond: 0, tokenIsToken0: BigInt(TOKEN) < BigInt(USDC) };
-const GOOD_LOGS = () => [launched(), opening(), safeLog(SAFE_EXECUTION_SUCCESS_TOPIC, 9)];
+const GOOD_LOGS = () => [seedLog(), launched(), opening(), safeLog(SAFE_EXECUTION_SUCCESS_TOPIC, 9)];
 const input = (o: { logs?: LaunchLog[]; status?: "success" | "reverted"; record?: Partial<LaunchRecord>; newToken?: Address; owner?: Address; phase?: number; to?: Address | null; data?: Hex } = {}): OwnLaunchInput => ({
   tx: { hash: `0x${"ab".repeat(32)}`, status: o.status ?? "success", blockNumber: 100n, timestamp: 1_000n, from: TEAM, to: o.to === undefined ? SAFE : o.to, input: o.data ?? exec(PORTAL, LAUNCH_CALL), logs: o.logs ?? GOOD_LOGS() },
   owner: o.owner ?? SAFE,
@@ -58,6 +71,7 @@ test("the event signature is the one in the pinned Portal 9 bytecode", () => {
   assert.ok(code.includes(LAUNCHED_TOPIC.slice(2)), "Launched topic not in ArgusV6LaunchMath");
   const portal = readFileSync(join(FIXTURE, "ArgusV6Portal.hex"), "utf8");
   assert.ok(portal.includes(OPENING_BUY_TOPIC.slice(2)), "OpeningBuy topic not in ArgusV6Portal");
+  assert.ok(portal.includes(SEED_BURNED_TOPIC.slice(2)), "SeedBurned topic not in ArgusV6Portal");
   assert.ok(portal.includes(LAUNCH_SELECTOR.slice(2)), "launch selector not in ArgusV6Portal");
   assert.ok(portal.includes(LAUNCH_WITH_PERMIT_SELECTOR.slice(2)), "launchWithPermit selector not in ArgusV6Portal");
 });
@@ -75,22 +89,22 @@ test("the Safe's own launch passes and gives the evidence", () => {
 
 test("a reverted transaction is refused", () => refuses(input({ status: "reverted" }), "TX_FAILED"));
 test("a Safe failure inside a successful transaction is refused", () => refuses(input({ logs: [safeLog(SAFE_EXECUTION_FAILURE_TOPIC, 1)] }), "SAFE_EXECUTION_FAILED"));
-test("a failure logged next to a launch is refused too", () => refuses(input({ logs: [launched(), opening(), safeLog(SAFE_EXECUTION_SUCCESS_TOPIC, 9), safeLog(SAFE_EXECUTION_FAILURE_TOPIC, 10)] }), "SAFE_EXECUTION_FAILED"));
+test("a failure logged next to a launch is refused too", () => refuses(input({ logs: [launched(), seedLog(), opening(), safeLog(SAFE_EXECUTION_SUCCESS_TOPIC, 9), safeLog(SAFE_EXECUTION_FAILURE_TOPIC, 10)] }), "SAFE_EXECUTION_FAILED"));
 test("no Launched event is refused", () => refuses(input({ logs: [safeLog(SAFE_EXECUTION_SUCCESS_TOPIC, 9)] }), "NO_LAUNCH_EVENT"));
 test("the same event from another contract doesn't count", () => refuses(input({ logs: [launched({ address: STRANGER }), safeLog(SAFE_EXECUTION_SUCCESS_TOPIC, 9)] }), "NO_LAUNCH_EVENT"));
 test("two launches in one transaction are refused", () => refuses(input({ logs: [launched(), opening(), launched({ token: OTHER, logIndex: 6 }), safeLog(SAFE_EXECUTION_SUCCESS_TOPIC, 9)] }), "MORE_THAN_ONE_LAUNCH"));
 test("the Safe's launch paired with another token is refused", () => refuses(input({ newToken: OTHER }), "TOKEN_MISMATCH"));
-test("another launcher is refused", () => refuses(input({ logs: [launched({ launcher: STRANGER }), opening(), safeLog(SAFE_EXECUTION_SUCCESS_TOPIC, 9)] }), "LAUNCHER_NOT_OWNER"));
+test("another launcher is refused", () => refuses(input({ logs: [launched({ launcher: STRANGER }), seedLog(), opening(), safeLog(SAFE_EXECUTION_SUCCESS_TOPIC, 9)] }), "LAUNCHER_NOT_OWNER"));
 test("a stranger naming the Safe as creator is refused: creator proves nothing", () => refuses(input({ logs: [launched({ launcher: STRANGER, creator: SAFE })] }), "LAUNCHER_NOT_OWNER"));
 test("a launch naming the Safe with no Safe execution is refused", () => refuses(input({ logs: [launched()] }), "NOT_EXECUTED_BY_SAFE"));
 test("a Safe execution before the launch doesn't bracket it", () => refuses(input({ logs: [safeLog(SAFE_EXECUTION_SUCCESS_TOPIC, 1), launched()] }), "NOT_EXECUTED_BY_SAFE"));
 test("another contract's ExecutionSuccess doesn't count", () => refuses(input({ logs: [launched(), { ...safeLog(SAFE_EXECUTION_SUCCESS_TOPIC, 9), address: STRANGER }] }), "NOT_EXECUTED_BY_SAFE"));
-test("a non-USDC quote is refused", () => refuses(input({ logs: [launched({ quote: STRANGER }), opening(), safeLog(SAFE_EXECUTION_SUCCESS_TOPIC, 9)] }), "QUOTE_NOT_USDC"));
+test("a non-USDC quote is refused", () => refuses(input({ logs: [launched({ quote: STRANGER }), seedLog(), opening(), safeLog(SAFE_EXECUTION_SUCCESS_TOPIC, 9)] }), "QUOTE_NOT_USDC"));
 test("a record with another quote is refused", () => refuses(input({ record: { quote: STRANGER } }), "RECORD_MISMATCH"));
 test("a record with another hook is refused", () => refuses(input({ record: { hook: STRANGER } }), "RECORD_MISMATCH"));
 test("a record with another pool id is refused", () => refuses(input({ record: { poolId: `0x${"22".repeat(32)}` } }), "RECORD_MISMATCH"));
 test("a record with the wrong orientation is refused", () => refuses(input({ record: { tokenIsToken0: !RECORD.tokenIsToken0 } }), "RECORD_MISMATCH"));
-test("an event pool id the key doesn't hash to is refused", () => refuses(input({ logs: [launched({ poolId: `0x${"22".repeat(32)}` }), opening(), safeLog(SAFE_EXECUTION_SUCCESS_TOPIC, 9)], record: { poolId: `0x${"22".repeat(32)}` } }), "RECORD_MISMATCH"));
+test("an event pool id the key doesn't hash to is refused", () => refuses(input({ logs: [launched({ poolId: `0x${"22".repeat(32)}` }), seedLog(), opening(), safeLog(SAFE_EXECUTION_SUCCESS_TOPIC, 9)], record: { poolId: `0x${"22".repeat(32)}` } }), "RECORD_MISMATCH"));
 test("a launch before the withdrawal is refused, and in the withdrawal's own block passes", () => {
   refuses(input({ phase: 1 }), "LAUNCH_BEFORE_WITHDRAWAL");
   assert.equal(checkOwnLaunch(input({ phase: 2 })).token, TOKEN);
@@ -103,7 +117,27 @@ test("a call to the Safe that isn't execTransaction is refused, as a module's wo
 test("the Safe calling launchWithPermit is refused", () => refuses(input({ data: exec(PORTAL, `${LAUNCH_WITH_PERMIT_SELECTOR}00`) }), "NOT_EXECUTED_BY_SAFE"));
 test("the Safe's execTransaction of something else is refused", () => refuses(input({ data: exec(USDC, LAUNCH_CALL) }), "NOT_EXECUTED_BY_SAFE"));
 test("a delegatecall to the Portal is refused", () => refuses(input({ data: exec(PORTAL, LAUNCH_CALL, 1) }), "NOT_EXECUTED_BY_SAFE"));
-test("a MultiSend of approve and launch passes", () => assert.equal(checkOwnLaunch(input({ data: multi(leg(USDC, "0x095ea7b3"), leg(PORTAL, LAUNCH_CALL)) })).token, TOKEN));
+test("a canonical MultiSend of the approve and the launch passes", () => {
+  assert.equal(checkOwnLaunch(input({ data: multi(leg(USDC, APPROVE_PORTAL), leg(PORTAL, LAUNCH_CALL)) })).token, TOKEN);
+  assert.equal(CANONICAL_MULTI_SENDS.size, 4);
+});
+test("a MultiSend with any other leg is refused: the sale's money is what the launch must spend", () => {
+  const transfer = encodeFunctionData({ abi: parseAbi(["function transfer(address,uint256)"]), functionName: "transfer", args: [STRANGER, 5n] });
+  refuses(input({ data: multi(leg(USDC, APPROVE_PORTAL), leg(PORTAL, LAUNCH_CALL), leg(USDC, transfer)) }), "NOT_EXECUTED_BY_SAFE");
+  refuses(input({ data: multi(leg(USDC, encodeFunctionData({ abi: parseAbi(["function approve(address,uint256)"]), functionName: "approve", args: [STRANGER, 5n] })), leg(PORTAL, LAUNCH_CALL)) }), "NOT_EXECUTED_BY_SAFE");
+  refuses(input({ data: multi(leg(TOKEN, APPROVE_PORTAL), leg(PORTAL, LAUNCH_CALL)) }), "NOT_EXECUTED_BY_SAFE");
+});
+test("a delegatecall to a contract that only looks like MultiSend is refused", () => refuses(input({ data: exec(STRANGER, multiData(leg(PORTAL, LAUNCH_CALL)), 1) }), "NOT_EXECUTED_BY_SAFE"));
+test("SafeL2's own log proves a launch sent through a wrapper or a nested owner", () => {
+  const logs = [multisigLog(PORTAL, LAUNCH_CALL, 0, 2), seedLog(), launched(), opening(), safeLog(SAFE_EXECUTION_SUCCESS_TOPIC, 9)];
+  assert.equal(checkOwnLaunch(input({ to: STRANGER, data: "0xdeadbeef", logs })).token, TOKEN);
+});
+test("a stranger's bundle fails it: the Safe's log before the launch isn't the launch, or there's none before it", () => {
+  const tail = [seedLog(), launched(), opening()];
+  refuses(input({ to: STRANGER, data: "0xdeadbeef", logs: [multisigLog(USDC, APPROVE_PORTAL, 0, 2), safeLog(SAFE_EXECUTION_SUCCESS_TOPIC, 3), ...tail, multisigLog(USDC, APPROVE_PORTAL, 0, 8), safeLog(SAFE_EXECUTION_SUCCESS_TOPIC, 9)] }), "NOT_EXECUTED_BY_SAFE");
+  refuses(input({ to: STRANGER, data: "0xdeadbeef", logs: [...tail, multisigLog(PORTAL, LAUNCH_CALL, 0, 8), safeLog(SAFE_EXECUTION_SUCCESS_TOPIC, 9)] }), "NOT_EXECUTED_BY_SAFE");
+});
+test("another contract's SafeMultiSigTransaction isn't the Safe's word", () => refuses(input({ to: STRANGER, data: "0xdeadbeef", logs: [multisigLog(PORTAL, LAUNCH_CALL, 0, 2, STRANGER), seedLog(), launched(), opening(), safeLog(SAFE_EXECUTION_SUCCESS_TOPIC, 9)] }), "NOT_EXECUTED_BY_SAFE"));
 test("a MultiSend with a permit leg is refused", () => refuses(input({ data: multi(leg(PORTAL, `${LAUNCH_WITH_PERMIT_SELECTOR}00`)) }), "NOT_EXECUTED_BY_SAFE"));
 test("a MultiSend with no Portal leg, two Portal legs or a delegatecall leg is refused", () => {
   refuses(input({ data: multi(leg(USDC, LAUNCH_CALL)) }), "NOT_EXECUTED_BY_SAFE");
@@ -114,11 +148,11 @@ test("a truncated MultiSend doesn't parse", () => {
   assert.equal(decodeMultiSendLegs("0x00"), null);
   assert.equal(decodeMultiSendLegs(concatHex(["0x00", USDC, `0x${"0".repeat(64)}`, `0x${"f".repeat(64)}`])), null);
 });
-test("an ordinary multiSend called as a plain call isn't a MultiSend", () => refuses(input({ data: exec(STRANGER, encodeFunctionData({ abi: SAFE_ABI, functionName: "multiSend", args: [leg(PORTAL, LAUNCH_CALL)] })) }), "NOT_EXECUTED_BY_SAFE"));
+test("an ordinary multiSend called as a plain call isn't a MultiSend", () => refuses(input({ data: exec(MULTI_SEND_TARGET, multiData(leg(PORTAL, LAUNCH_CALL))) }), "NOT_EXECUTED_BY_SAFE"));
 
 // Round 1 L-7.
 test("terms other than runbook step 8's are refused", () => {
-  for (const o of [{ buyTax: 200 }, { sellTax: 50 }, { alloc: [5_000, 0, 5_000, 0] as const }, { payoutMode: 1 }]) refuses(input({ logs: [launched(o), opening(), safeLog(SAFE_EXECUTION_SUCCESS_TOPIC, 9)] }), "TERMS_NOT_RUNBOOK");
+  for (const o of [{ buyTax: 200 }, { sellTax: 50 }, { alloc: [5_000, 0, 5_000, 0] as const }, { payoutMode: 1 }]) refuses(input({ logs: [launched(o), seedLog(), opening(), safeLog(SAFE_EXECUTION_SUCCESS_TOPIC, 9)] }), "TERMS_NOT_RUNBOOK");
 });
 
 // Round 1 M-1: the dev buy's output is in the receipt, so holdings can be held to it exactly.
@@ -128,7 +162,53 @@ test("no dev buy, or a second one, is refused", () => {
 });
 test("a dev buy to anyone but the Safe is refused", () => refuses(input({ logs: [launched(), opening({ recipient: TEAM }), safeLog(SAFE_EXECUTION_SUCCESS_TOPIC, 9)] }), "DEV_BUY_NOT_TO_SAFE"));
 test("a dev buy for another token doesn't count", () => refuses(input({ logs: [launched(), opening({ token: OTHER }), safeLog(SAFE_EXECUTION_SUCCESS_TOPIC, 9)] }), "NO_DEV_BUY"));
-test("the evidence carries the dev buy", () => assert.deepEqual(checkOwnLaunch(input()).openingBuy, { recipient: SAFE, quoteIn: 47n, tokensOut: 1000n }));
+test("the evidence carries the dev buy, and what the launch spent", () => {
+  const e = checkOwnLaunch(input());
+  assert.deepEqual(e.openingBuy, { recipient: SAFE, quoteIn: 47n, tokensOut: 1000n });
+  assert.equal(e.spent, 50n);
+});
+test("terms other than the runbook's pass only when stated exactly", () => {
+  const logs = [seedLog(), launched({ sellTax: 200 }), opening(), safeLog(SAFE_EXECUTION_SUCCESS_TOPIC, 9)];
+  assert.equal(checkOwnLaunch({ ...input({ logs }), ackTerms: "100,200,0,0" }).token, TOKEN);
+  assert.throws(() => checkOwnLaunch({ ...input({ logs }), ackTerms: "100,100,0,0" }), /TERMS_NOT_RUNBOOK/);
+  assert.throws(() => checkOwnLaunch({ ...input(), ackTerms: "100,200,0,0" }), /TERMS_NOT_RUNBOOK/);
+});
+
+const swapLog = (o: { address?: Address; recipient?: Address; amount0?: bigint; amount1?: bigint; logIndex?: number } = {}): LaunchLog => ({
+  address: o.address ?? POOL_ADDR,
+  topics: [V3_SWAP_TOPIC, `0x${TEAM.slice(2).padStart(64, "0")}` as Hex, `0x${(o.recipient ?? SAFE).slice(2).padStart(64, "0")}` as Hex],
+  data: encodeAbiParameters([{ type: "int256" }, { type: "int256" }, { type: "uint160" }, { type: "uint128" }, { type: "int24" }], [o.amount0 ?? -40_000n, o.amount1 ?? 1_000n, 1n, 1n, 0]),
+  logIndex: o.logIndex ?? 1,
+});
+const POOL_ADDR = getAddress("0xe59c7FaDA87C866cfFC9261c4E7Cb19848f0F3Db");
+const sale = (o: { logs?: LaunchLog[]; status?: "success" | "reverted"; blockNumber?: bigint; transactionIndex?: number; phase?: number; withdrawn?: bigint } = {}) => ({
+  hash: `0x${"cd".repeat(32)}` as Hex,
+  status: o.status ?? ("success" as const),
+  blockNumber: o.blockNumber ?? 90n,
+  transactionIndex: o.transactionIndex ?? 0,
+  logs: o.logs ?? [swapLog()],
+  owner: SAFE,
+  sourcePool: POOL_ADDR,
+  oldToken: STRANGER,
+  quoteToken: USDC,
+  poolToken0: USDC,
+  withdrawnAmount: o.withdrawn ?? 1_000n,
+  phaseAtSaleBlock: o.phase ?? 2,
+  launch: { blockNumber: 100n, transactionIndex: 3 },
+});
+test("the sale is read from the pool's own log", () => assert.equal(checkSale(sale()), 40_000n));
+test("the sale's refusals", () => {
+  for (const bad of [sale({ status: "reverted" }), sale({ logs: [] }), sale({ logs: [swapLog(), swapLog({ logIndex: 2 })] }), sale({ logs: [swapLog({ address: STRANGER })] }), sale({ logs: [swapLog({ recipient: STRANGER })] }), sale({ withdrawn: 999n }), sale({ logs: [swapLog({ amount0: 5n })] }), sale({ phase: 1 }), sale({ blockNumber: 101n }), sale({ blockNumber: 100n, transactionIndex: 3 })]) assert.throws(() => checkSale(bad), /Z2 SALE_TX/);
+});
+test("the launch must spend what the sale left after the 2.5%, within a dollar, or the shortfall is stated", () => {
+  assert.equal(checkDevBuySpend(40_000_000_000n, 39_000_000_000n, undefined), 0n);
+  assert.equal(checkDevBuySpend(40_000_000_000n, 38_999_000_000n, undefined), 1_000_000n);
+  assert.throws(() => checkDevBuySpend(40_000_000_000n, 38_998_999_999n, undefined), /DEV_BUY_SHORT/);
+  assert.throws(() => checkDevBuySpend(40_000_000_000n, 19_500_000_000n, undefined), /DEV_BUY_SHORT/);
+  assert.equal(checkDevBuySpend(40_000_000_000n, 19_500_000_000n, 19_500_000_000n), 19_500_000_000n);
+  assert.throws(() => checkDevBuySpend(40_000_000_000n, 19_500_000_000n, 1n), /DEV_BUY_SHORT/);
+  assert.equal(checkDevBuySpend(40_000_000_000n, 50_000_000_000n, undefined), 0n);
+});
 test("holdings must equal the dev buy, or the exact difference is stated", () => {
   checkHoldingsMatchDevBuy(1000n, 1000n, {});
   assert.throws(() => checkHoldingsMatchDevBuy(800n, 1000n, {}), /HOLDINGS_DIFFER_FROM_DEV_BUY/);
