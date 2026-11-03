@@ -34,3 +34,16 @@ Installed the real PRD v1.1 and v1.2, audited the rulings, built the step-10 pla
 - W6: 7 proven pools now excluded, launcher back in, zero ambiguous. 1,352 holders, 832,244,334.05 KAIRO, self-check PASS.
 - Two audit rounds on the new tools: 1 High and 4 Mediums, all fixed.
 - Nothing deployed, broadcast or pushed.
+
+## 2026-11-02: Argus Migrate M1.3
+
+Moved late claims into the contract per PRD v1.4 (Y6), ran the whole migration on the real Portal 9 line, and added `late-quote`. Full report: `docs/migrate/M1_3_REPORT.md`.
+
+- **Ready to push.** Two fresh audit rounds on the new source: 0 High, 0 Medium in both, and no finding changed the contract or script.
+- Tests: 213 passed, 0 failed, 0 skipped, including 19 fork tests, 7 of them on the real Portal 9 line from pinned bytecode at `da459cd1`.
+- On the fork, 800M KAIRO recovered 48,191 USDC, and the opening buy took 94.83% of supply without latching the bond. The first public swap does latch it.
+- A late claim pays about 0.41% of the on-time rate, not the PRD's "roughly 1%". Gas about 450,000 on real USDC.
+- `late-quote` matched real swaps to the raw unit at 3 sizes in both pool orientations, on `arc-anvil` with Arc's real USDC.
+- Invariants 1 to 9: 1,382,400 calls, 11,182 real late claims. Mutants: 125, with 1 that can't be killed.
+- Open: `ARC_PORTAL` isn't pinned, so Arc deployment refuses. R-5 accepts a stranger's launch if signed. Y7's "creator of record" doesn't match Portal 9.
+- Nothing deployed, broadcast or pushed.
