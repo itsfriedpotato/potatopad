@@ -40,8 +40,11 @@ test("Y3, Y4: all the USDC, minus exactly the seed and the fee", () => {
   // A stranger's dust gets past only as the exact number, and only up to dust.
   assert.doesNotThrow(() => checkLaunchTerms(params({ openingBuyQuote: 989_989n }), plan, read(), { usdcLeft: 1n }));
   assert.throws(() => checkLaunchTerms(params({ openingBuyQuote: 989_989n }), plan, read(), { usdcLeft: 2n }), code("USDC_LEFT_OVER"));
+  // A stranger's gift beyond the sale's money can stay, if stated. Holding back the sale's own money can't.
+  const gift = read({ safeUsdc: 995_000n, allowance: 995_000n, saleProceeds: read().saleProceeds });
+  assert.equal(checkLaunchTerms(params(), plan, { ...gift, safeUsdc: 990_000n + 5_000_000n }, { usdcLeft: 5_000_000n }).left, 5_000_000n);
   const big = read({ safeUsdc: 3_000_000n, allowance: 3_000_000n, saleProceeds: 3_076_923n });
-  assert.throws(() => checkLaunchTerms(params({ openingBuyQuote: 1_000_000n }), plan, big, { usdcLeft: 1_999_990n }), code("USDC_LEFT_OVER"));
+  assert.throws(() => checkLaunchTerms(params({ openingBuyQuote: 1_000_000n - 10n }), plan, big, { usdcLeft: 2_000_000n }), code("USDC_NOT_FROM_SALE"));
 });
 
 test("the launch fee counts", () => {

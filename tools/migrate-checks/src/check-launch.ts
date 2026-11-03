@@ -152,7 +152,7 @@ async function main(): Promise<number> {
   console.log(`  1. The Safe ${plan.safe} calls launch on the Portal ${portal}, with a CALL and no native value. Safe nonce ${tx.nonce ?? `${safeNonce} (the file names none: this is the Safe's current one)`}. No gas refund.`);
   console.log(`  2. It creates a new token, ${JSON.stringify(p.name)}, symbol ${JSON.stringify(p.symbol)}, at ${simToken}. Quote: USDC ${USDC}.`);
   console.log(`  3. The whole buy goes in: ${usd(p.openingBuyQuote)} as the opening buy, ${usd(seed)} seed, ${usd(launchFee)} launch fee. That is ${usd(math.spent)} of the ${usd(safeUsdc)} the Safe holds, so ${usd(math.left)} is left.`);
-  console.log(`     The sale paid ${usd(saleProceeds)}. After the 2.5% fee that's ${usd(math.saleAfterFee)}, and the Safe holds ${math.saleDifference} raw from that. The 2.5% itself isn't traced to the fee wallet: check step 7 went there.`);
+  console.log(`     The sale paid ${usd(saleProceeds)}. After the 2.5% fee that's ${usd(math.saleAfterFee)}, and the launch spends ${math.saleDifference} raw from that. The 2.5% itself isn't traced to the fee wallet: check step 7 went there.`);
   console.log(`  4. The tokens go to the Safe, the launcher and the opening buy's recipient: ${tokens(evidence.openingBuy.tokensOut)}, ${Number(supplyBps) / 100}% of supply. No dev lock.`);
   console.log(`  5. Protection: minTokensOut ${p.minTokensOut}. The math:`);
   console.log(`       pool opens at tick ${curve.tickStart} (bond tick ${curve.tickBond}), price from the Portal's $${formatUnits(priceUsed, 18)} per USDC; the seed buys ${curve.seedTokens} tokens`);

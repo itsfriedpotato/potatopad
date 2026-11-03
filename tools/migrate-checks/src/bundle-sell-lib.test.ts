@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { getAddress, keccak256 } from "viem";
-import { bundleCall, bundleLegs, BundleRefused, BundleSimFailed, checkAtomic, checkBundleEnd, checkMultiSend, checkWithdrawable, floorFor } from "./bundle-sell-lib.js";
+import { bundleCall, bundleLegs, BundleRefused, BundleSimFailed, checkAtomic, checkBundleEnd, checkDeadlineSeconds, checkLaunchReady, checkMultiSend, checkWithdrawable, floorBpsFrom, floorFor } from "./bundle-sell-lib.js";
 import { decodeMultiSendLegs } from "./own-launch.js";
 import { computeFloor, MAX_BELOW_REFERENCE_BPS } from "./sell-floor-lib.js";
 
@@ -23,9 +23,22 @@ test("the floor is W3's, and can only be tighter", () => {
   assert.equal(floorFor(1_000n, 100n), 990n);
   assert.equal(floorFor(1_001n, 100n), (1_001n * 99n) / 100n);
   assert.equal(floorFor(1_000n, 0n), 1_000n);
-  assert.throws(() => floorFor(1_000n, 101n));
+  assert.equal(floorBpsFrom(undefined, undefined), 100n);
+  assert.equal(floorBpsFrom(50n, undefined), 50n);
+  assert.throws(() => floorBpsFrom(101n, undefined));
+  assert.equal(floorBpsFrom(undefined, 300n), 300n);
+  for (const bad of [100n, 501n]) assert.throws(() => floorBpsFrom(undefined, bad));
+  assert.throws(() => floorBpsFrom(50n, 300n));
   assert.equal(MAX_BELOW_REFERENCE_BPS, 500n, "AA2 keeps the 5% limit");
   assert.equal(typeof computeFloor, "function");
+});
+
+test("the launch must be possible before cancel is given up, and the deadline is bounded", () => {
+  assert.doesNotThrow(() => checkLaunchReady({ wired: true, launchesPaused: false }));
+  assert.throws(() => checkLaunchReady({ wired: false, launchesPaused: false }), refusal("LAUNCH_NOT_READY"));
+  assert.throws(() => checkLaunchReady({ wired: true, launchesPaused: true }), refusal("LAUNCH_NOT_READY"));
+  assert.doesNotThrow(() => checkDeadlineSeconds(86_400n));
+  for (const bad of [0n, 86_401n]) assert.throws(() => checkDeadlineSeconds(bad));
 });
 
 test("only Safe's MultiSends, with the code measured on Arc", () => {
@@ -39,7 +52,7 @@ test("only Safe's MultiSends, with the code measured on Arc", () => {
 });
 
 test("the batch: three CALLs of no value, as a DELEGATECALL to the MultiSend", () => {
-  const parts = { migration: a(1), safe: a(2), kairo: a(3), usdc: a(4), router: a(5), fee: 10_000, amount: 100n, minOut: 99n };
+  const parts = { migration: a(1), safe: a(2), kairo: a(3), usdc: a(4), router: a(5), fee: 10_000, amount: 100n, minOut: 99n, deadline: 5n };
   const legs = bundleLegs(parts);
   assert.deepEqual(legs.map((l) => l.to), [a(1), a(3), a(5)]);
   const call = bundleCall(a(6), legs);

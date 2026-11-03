@@ -6,7 +6,7 @@ import { encodeFunctionData, getAddress, parseAbi, type Address, type Hex } from
 import { checkSale, type LaunchLog } from "./own-launch.js";
 import { encodeMultiSend, MULTI_SEND_CODE, type SafeCall } from "./safe-tx.js";
 
-export type BundleCode = "WRONG_PHASE" | "DEPOSIT_WINDOW_OPEN" | "NOTHING_TO_WITHDRAW" | "MULTISEND_NOT_CANONICAL" | "SAFE_HOLDS_KAIRO" | "NOT_A_SAFE" | "MIGRATION" | "POOL" | "STALE";
+export type BundleCode = "WRONG_PHASE" | "DEPOSIT_WINDOW_OPEN" | "NOTHING_TO_WITHDRAW" | "MULTISEND_NOT_CANONICAL" | "SAFE_HOLDS_KAIRO" | "NOT_A_SAFE" | "MIGRATION" | "POOL" | "STALE" | "LAUNCH_NOT_READY";
 
 export class BundleRefused extends Error {
   constructor(
@@ -19,7 +19,7 @@ export class BundleRefused extends Error {
 
 export const BUNDLE_MIGRATION = parseAbi(["function withdrawDeposits(address to)"]);
 export const BUNDLE_ERC20 = parseAbi(["function approve(address spender, uint256 amount) returns (bool)"]);
-export const BUNDLE_ROUTER = parseAbi(["function exactInputSingle((address tokenIn, address tokenOut, uint24 fee, address recipient, uint256 amountIn, uint256 amountOutMinimum, uint160 sqrtPriceLimitX96) params) payable returns (uint256 amountOut)"]);
+export const BUNDLE_ROUTER = parseAbi(["function multicall(uint256 deadline, bytes[] data) payable returns (bytes[] results)", "function exactInputSingle((address tokenIn, address tokenOut, uint24 fee, address recipient, uint256 amountIn, uint256 amountOutMinimum, uint160 sqrtPriceLimitX96) params) payable returns (uint256 amountOut)"]);
 const MULTI_SEND = parseAbi(["function multiSend(bytes transactions) payable"]);
 
 export const PHASE_OPEN = 1;
@@ -31,11 +31,36 @@ export function checkWithdrawable(a: { phase: number; depositEnd: bigint; blockT
   if (a.withdrawable === 0n || a.totalDeposited === 0n) throw new BundleRefused("NOTHING_TO_WITHDRAW", `the migration holds ${a.withdrawable} KAIRO and depositors recorded ${a.totalDeposited}. With no deposits there's no rate to set at step 9, and cancel() would be gone: this is the cancel path`);
 }
 
-/** The floor: W3's output less 1%, or a tighter margin. It can't be set looser here. */
+/**
+ * The floor: W3's output less 1%, or a tighter margin. A stranger's sell of about 1% reverts a signed batch for the price of a round trip,
+ * and can repeat it at every re-sign, so a wider floor exists as a statement by hand, up to the same 5% as the reference limit. That departs from W3.
+ */
 export const MAX_FLOOR_BPS = 100n;
+export const MAX_STATED_FLOOR_BPS = 500n;
+export function floorBpsFrom(floorBps: bigint | undefined, statedWider: bigint | undefined): bigint {
+  if (statedWider !== undefined) {
+    if (floorBps !== undefined) throw new Error("--floor-bps and --ack-wider-floor-bps can't both be given");
+    if (statedWider <= MAX_FLOOR_BPS || statedWider > MAX_STATED_FLOOR_BPS) throw new Error(`--ack-wider-floor-bps must be above ${MAX_FLOOR_BPS} and at most ${MAX_STATED_FLOOR_BPS}`);
+    return statedWider;
+  }
+  if (floorBps !== undefined && floorBps > MAX_FLOOR_BPS) throw new Error(`--floor-bps must be from 0 to ${MAX_FLOOR_BPS}: W3's floor is 1%`);
+  return floorBps ?? MAX_FLOOR_BPS;
+}
 export function floorFor(output: bigint, floorBps: bigint): bigint {
-  if (floorBps < 0n || floorBps > MAX_FLOOR_BPS) throw new Error(`--floor-bps must be from 0 to ${MAX_FLOOR_BPS}: W3's floor is 1%`);
   return (output * (10_000n - floorBps)) / 10_000n;
+}
+
+/** A signed batch stays executable by anyone, so it expires: an hour by default, and a day at most. */
+export const DEFAULT_DEADLINE_SECONDS = 3_600n;
+export const MAX_DEADLINE_SECONDS = 86_400n;
+export function checkDeadlineSeconds(seconds: bigint): void {
+  if (seconds === 0n || seconds > MAX_DEADLINE_SECONDS) throw new Error(`--deadline-seconds must be from 1 to ${MAX_DEADLINE_SECONDS}`);
+}
+
+/** Cancel is gone once the batch runs, so the launch it pays for must be possible now (src/ArgusV6Portal.sol:221, at the pin). */
+export function checkLaunchReady(a: { wired: boolean; launchesPaused: boolean }): void {
+  if (!a.wired) throw new BundleRefused("LAUNCH_NOT_READY", "the Portal isn't wired, so no launch can happen, and cancel() would be gone once this runs");
+  if (a.launchesPaused) throw new BundleRefused("LAUNCH_NOT_READY", "launches are paused on the Portal's LineControl. Depositors' USDC would sit in the Safe with no way to launch and no cancel(). Unpause first, or cancel");
 }
 
 /** A delegatecall runs this code as the Safe. Only Safe's own, with the code that was measured on Arc. */
@@ -56,6 +81,8 @@ export interface BundleParts {
   fee: number;
   amount: bigint;
   minOut: bigint;
+  /** Past this the router reverts, and so does the whole batch. */
+  deadline: bigint;
 }
 
 export interface BundleLeg {
@@ -68,7 +95,7 @@ export function bundleLegs(p: BundleParts): BundleLeg[] {
   return [
     { to: p.migration, data: encodeFunctionData({ abi: BUNDLE_MIGRATION, functionName: "withdrawDeposits", args: [p.safe] }), what: `withdrawDeposits(to ${p.safe})` },
     { to: p.kairo, data: encodeFunctionData({ abi: BUNDLE_ERC20, functionName: "approve", args: [p.router, p.amount] }), what: `approve(spender ${p.router} SwapRouter02, amount ${p.amount})` },
-    { to: p.router, data: encodeFunctionData({ abi: BUNDLE_ROUTER, functionName: "exactInputSingle", args: [{ tokenIn: p.kairo, tokenOut: p.usdc, fee: p.fee, recipient: p.safe, amountIn: p.amount, amountOutMinimum: p.minOut, sqrtPriceLimitX96: 0n }] }), what: `exactInputSingle((tokenIn ${p.kairo}, tokenOut ${p.usdc}, fee ${p.fee}, recipient ${p.safe}, amountIn ${p.amount}, amountOutMinimum ${p.minOut}, sqrtPriceLimitX96 0))` },
+    { to: p.router, data: encodeFunctionData({ abi: BUNDLE_ROUTER, functionName: "multicall", args: [p.deadline, [encodeFunctionData({ abi: BUNDLE_ROUTER, functionName: "exactInputSingle", args: [{ tokenIn: p.kairo, tokenOut: p.usdc, fee: p.fee, recipient: p.safe, amountIn: p.amount, amountOutMinimum: p.minOut, sqrtPriceLimitX96: 0n }] })]] }), what: `multicall(deadline ${p.deadline}, [exactInputSingle((tokenIn ${p.kairo}, tokenOut ${p.usdc}, fee ${p.fee}, recipient ${p.safe}, amountIn ${p.amount}, amountOutMinimum ${p.minOut}, sqrtPriceLimitX96 0))])` },
   ];
 }
 

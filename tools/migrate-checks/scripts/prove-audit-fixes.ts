@@ -278,6 +278,74 @@ async function main() {
     assert(plan.stdout.includes("STATED BY HAND: --ack-held-below-dev-buy 5"), "no marker");
   });
 
+  // ---- the third round
+  const bundleArgs = (mig: Address, d: Hex, extra: string[] = []) => ["--migration", mig, "--safe", safe, "--portal", portal, "--migration-deploy-tx", d, "--recent-reference-blocks", "1", ...extra];
+  const openOnly = async (deposit: bigint) => {
+    await r.dealKairo(DEPOSITOR, deposit);
+    await r.raw("anvil_setBalance", [DEPOSITOR, "0x3635C9ADC5DEA00000"]);
+    const o = await r.newOpenMigration(safe, 1n, DEPOSITOR);
+    await r.passWindow();
+    return o;
+  };
+
+  await scenario("C-M-1 a stranger's small sell reverts a 1% floor, and a wider floor gets past it only as an exact statement, up to the 5%", async () => {
+    const o = await openOnly(FULL);
+    const j = join(tmp, `w${n++}.json`);
+    const wide = tool("bundle-sell", bundleArgs(o.mig, o.deployTx, ["--ack-wider-floor-bps", "300", "--json", j]));
+    assert(wide.status === 0, `stated 300: exit ${wide.status}, ${wide.stderr.slice(0, 200)}`);
+    assert(wide.stdout.includes("STATED BY HAND: --ack-wider-floor-bps 300"), "no marker");
+    const b = JSON.parse(readFileSync(j, "utf8"));
+    assert(BigInt(b.minOut) === (BigInt(b.expectedOut) * 9_700n) / 10_000n, "the floor isn't 3%");
+    assert(tool("bundle-sell", bundleArgs(o.mig, o.deployTx, ["--floor-bps", "101"])).status !== 0, "--floor-bps past 1% must not pass");
+    assert(tool("bundle-sell", bundleArgs(o.mig, o.deployTx, ["--ack-wider-floor-bps", "501"])).status !== 0, "past the 5% must not pass");
+    assert(tool("bundle-sell", bundleArgs(o.mig, o.deployTx, ["--ack-wider-floor-bps", "100"])).status !== 0, "the flag is only for wider than W3");
+    await r.whaleSells(800_000n * 10n ** 18n);
+    assert((await r.safeCall(safe, plain(b.multiSend, b.data, 1))).status === "success", "a 3% floor should take a 1% grief");
+    assert(wide.stdout.includes("Collect signatures privately"), "no procedure printed");
+  });
+
+  await scenario("C-M-2 a stranger's USDC gift of over $1 after a clean pass: the same signed launch passes when it's stated, and plans", async () => {
+    const s = await openAndBundle(FULL);
+    const sale = await r.safeCall(safe, s.call);
+    const a = { mig: s.mig, deployTx: s.deployTx, saleTx: sale.transactionHash };
+    const l = await toLaunch(a);
+    await r.fundUsdc(safe, 5_000_000n);
+    const unstated = tool("check-launch", ["--tx", l.tx, "--plan", l.plan]);
+    assert(unstated.status === 2 && unstated.stderr.includes("USDC_LEFT_OVER"), `unstated: exit ${unstated.status}`);
+    const stated = tool("check-launch", ["--tx", l.tx, "--plan", l.plan, "--ack-usdc-left", "5000000"]);
+    assert(stated.status === 0, `stated: exit ${stated.status}, ${stated.stderr.slice(0, 260)}`);
+    assert(!(unstated.stderr + stated.stdout).includes("refuse this launch for good"), "a false claim");
+    const launched = await r.safeCall(safe, plain(portal, l.data));
+    assert((await balance(USDC, safe)) === 5_000_000n, "the gift stays");
+    const plan = planner(a, l.token, await balance(l.token, safe), launched.transactionHash);
+    assert(plan.status === 0, `plan: exit ${plan.status}`);
+  });
+
+  await scenario("C-M-3 bundle-sell refuses while launches are paused, because cancel is gone once it runs", async () => {
+    const o = await openOnly(FULL);
+    await r.safeExec(safe, r.lineControl, encodeFunctionData({ abi: parseAbi(["function pause()"]), functionName: "pause" }), "pause");
+    const res = tool("bundle-sell", bundleArgs(o.mig, o.deployTx));
+    assert(res.status === 2 && res.stderr.includes("LAUNCH_NOT_READY"), `exit ${res.status}, ${res.stderr.slice(0, 200)}`);
+  });
+
+  await scenario("C-M-4 the signed batch has a deadline: past it, the printed batch reverts whole", async () => {
+    const o = await openOnly(FULL);
+    const j = join(tmp, `d${n++}.json`);
+    const res = tool("bundle-sell", bundleArgs(o.mig, o.deployTx, ["--deadline-seconds", "3600", "--json", j]));
+    assert(res.status === 0, `exit ${res.status}, ${res.stderr.slice(0, 200)}`);
+    const b = JSON.parse(readFileSync(j, "utf8"));
+    assert(BigInt(b.deadline) > 0n, "no deadline");
+    assert(tool("bundle-sell", bundleArgs(o.mig, o.deployTx, ["--deadline-seconds", "86401"])).status !== 0, "past a day must not pass");
+    const id2 = (await r.raw("evm_snapshot", [])) as Hex;
+    assert((await r.safeCall(safe, plain(b.multiSend, b.data, 1))).status === "success", "within the deadline it runs");
+    await r.raw("evm_revert", [id2]);
+    await r.raw("evm_increaseTime", [3_700]);
+    await r.raw("evm_mine", []);
+    const late = await r.safeCall(safe, plain(b.multiSend, b.data, 1));
+    assert(late.status === "reverted", "past the deadline it must revert");
+    assert((await balance(KAIRO, o.mig)) === FULL, "the deposits stay");
+  });
+
   const failed = results.filter((x) => !x[1]);
   console.log(`\nprove:audit-fixes: ${results.length - failed.length} of ${results.length} passed.`);
   if (failed.length > 0) process.exitCode = 1;
