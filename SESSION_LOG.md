@@ -59,3 +59,15 @@ Built Z2's own-launch check, ran the operator-tool audits (Z4) and re-measured Z
 - `sell-floor` now bounds a sell ahead of the read to 5% instead of nothing; 4M KAIRO ahead still costs $2,123 on the 50% row.
 - Z3 at block 29,311,021: late claims pay about 3.5 to 3.9% of the on-time rate at d = 10%, 0.79 to 0.81% at 50%, 0.40% at 100%. PRD's 0.41% is the 100% figure.
 - Nothing deployed, broadcast or pushed.
+
+## 2026-11-03: Argus Migrate M1.5
+
+Built AA3's `check-launch` and AA2's `bundle-sell`, per PRD v1.6, and ran the audits. Full report: `docs/migrate/M1_5_REPORT.md`.
+
+- **Not ready to push.** Audit stopped at M's cap of 4 rounds, and round 4 found 3 Mediums. Each has a fix and a proof case, with no fresh review. Its M-1, a reverted batch staying replayable until its deadline, is reduced, not closed.
+- Rounds, High and Medium: 1 and 2, 0 and 2, 0 and 4, 0 and 3. No auditor got exit 0 on a wrong recipient, operation, value, terms hash, lanes or minimum-out.
+- Contract source unchanged: `d2aa158d...`. Tests: 213 passed, 0 failed, 0 skipped, including 19 fork tests. Unit 121 and 12. `prove:check-launch` 59, `prove:bundle-sell` 17, `prove:audit-fixes` 20.
+- Curve math matched the real pool to the raw unit, in both orientations. The whole path from the bundled sale through the launch to `PLAN OK` ran on the fork through a real 2-of-2 Safe.
+- Changed beyond the two tools, from findings: `own-launch`, `plan-step10`, `migration-checks`, `late-quote`, one test mock.
+- For M: `--ack-wider-floor-bps` departs from W3; a narrow round 5; the fee's destination; whether Safe's web app supports chain 5042.
+- Nothing deployed, broadcast or pushed.
