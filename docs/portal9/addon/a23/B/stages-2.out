@@ -1,0 +1,159 @@
+=== enablecheck 03:25:59
+== enablecheck: nonce() 11, block 28876102
+check+scan after the enabling steps (nonce 11, cfg portal9-deploy-config.addon.temp.json): exit 0: checks: 251 mismatches: 0 | [addon] logs: 69 ({'registry': 48, 'wiring': 8, 'activity': 9, 'launch': 3, 'addon': 1}),  | [addon] Portal9 eventscan CLEAN
+== enablecheck done in 2 s: nonce() 11
+=== m1 03:26:01
+== m1: nonce() 11, block 28876102
+set-price CAN	nonce 11	0x2e47fd80314c05326eb8c8079871817f3d009687ec957f27a795e8d566842237	simulated	{"hash": "0x9f2ae2bb18a361833eb8ec578ed40662e3b82d44500d89d96a7400fc86036942", "gasUsed": 80299, "nonce": 12, "approvals": ["0x1da32b8e10d7a74e33149c2bebdceb70b910835c79b3d800b7483d8ef88486c7", "0x45b47aef732b27b3937864aae41caf4a935104679376b8967c48759e412642f4"]}
+price pools CAN	nonce 12	0xb6a90b260cfcb02d4d2d632c891369d3723deba8240f20697ae66d252f19ead9	not simulated	{"hash": "0x307c30e7f759afbec2d783162e281ad7991f75b4fccc1daf474e0bd824b00c46", "gasUsed": 361770, "nonce": 13, "approvals": ["0x0517b5c27df487b84afe6eac70dbd4d040b393e3e38bf51bc18496f602e1ab2d", "0x79c6e7d14e57d17392a74fba31fd72da3a49a53a5d701b59fc5223c28f90b4ed"]}
+priceUsd the canary token on M1: ['2610798162417 [2.61e12]', '28876108 [2.887e7]', 'true']
+check+scan after the M1 route (nonce 13, cfg portal9-deploy-config.addon.temp.json): exit 0: checks: 251 mismatches: 0 | [addon] logs: 72 ({'registry': 50, 'wiring': 8, 'activity': 9, 'launch': 3, 'addon': 2}),  | [addon] Portal9 eventscan CLEAN
+== m1 done in 13 s: nonce() 13
+=== m1alerts 03:26:14
+== m1alerts: nonce() 13, block 28876108
+monitor M1 route, 1 h left: block 28876108: p9:addon-m1-expiring:0x5d7ece49b253d77ddde096e74b190b487ece92d7 warn; p9:addon-unknown-feed:0x128cc466b61f542da60c70e3aa11c10e19b84edb warn; p9:addon-unknown-feed:0x5d7ece49b253d77ddde096e74b190b487ece92d7 warn ERRORS ['0x171a4217b86a807a64eb94757db6849fb4bdbaa0: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f', '0x178b01f61cbea1d2a5581fe1621be607835ec349: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f', '0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f', '0xece5ca8bf9220718e5727754026757512212cb3c: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f']
+    ok: p9:addon-m1-expiring:0x5d7ece49b253d77ddde096e74b190b487ece92d7 firing warn
+monitor M1 route, expired: block 28876109: p9:addon-m1-expiring:0x5d7ece49b253d77ddde096e74b190b487ece92d7 critical; p9:addon-unknown-feed:0x128cc466b61f542da60c70e3aa11c10e19b84edb warn; p9:addon-unknown-feed:0x5d7ece49b253d77ddde096e74b190b487ece92d7 warn; p9:quote-unpriced:0x5d7ece49b253d77ddde096e74b190b487ece92d7 critical ERRORS ['0x171a4217b86a807a64eb94757db6849fb4bdbaa0: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f', '0x178b01f61cbea1d2a5581fe1621be607835ec349: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f', '0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f', '0xece5ca8bf9220718e5727754026757512212cb3c: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f']
+    ok: p9:addon-m1-expiring:0x5d7ece49b253d77ddde096e74b190b487ece92d7 firing critical
+priceUsd the canary token, M1 expired: ['0', '0', 'false']
+set-price CAN	nonce 13	0x56391e93b8bfd8b317757fb5ebd0f5e119e78e39e59ef738056c4e91f6738aa2	simulated	{"hash": "0xecc2a4f3221cfec78e2bd192fd66567e0661325ed0e9273341f627f4aea4172e", "gasUsed": 63503, "nonce": 14, "approvals": ["0x9328b1097d62e79000b867286ecddfc1fe48c6d277e257e40cc143d4f9604250", "0xbd5c975c23ca553cf87a848354167fd7567e8cbbbe7b50f50b65ffd30efae75f"]}
+monitor M1 route, a new price: block 28876112: p9:addon-unknown-feed:0x128cc466b61f542da60c70e3aa11c10e19b84edb warn; p9:addon-unknown-feed:0x5d7ece49b253d77ddde096e74b190b487ece92d7 warn ERRORS ['0x171a4217b86a807a64eb94757db6849fb4bdbaa0: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f', '0x178b01f61cbea1d2a5581fe1621be607835ec349: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f', '0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f', '0xece5ca8bf9220718e5727754026757512212cb3c: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f']
+    ok: p9:addon-m1-expiring:0x5d7ece49b253d77ddde096e74b190b487ece92d7 not firing
+== m1alerts done in 12 s: nonce() 14
+=== feeds 03:26:26
+== feeds: nonce() 14, block 28876112
+liquidity 1062904047299574 1590866393529635768 floors (25%) {'WETH': '265726011824893', 'CAN': '397716598382408942'}
+add-feed WETH	nonce 14	0x2fd91a5c9df47d1cb80987853894478e7b6e3b83a8ac00b7a69994f24f6df920	simulated	{"hash": "0xa7539ec3719db6e070c1b11cf07426b6fe018fc0fc7112760afde10c772b973d", "gasUsed": 234873, "nonce": 15, "approvals": ["0x0022d32d6a2de6d8fa1e810a0fdacfc44149ab5f8764aba4fa7a29cc32aedafb", "0xcfb13a6525e20744635430d63deee7cd0e9862fd5b2a1973e4ff7643c819f619"]}
+add-feed CAN	nonce 15	0xd1bc24630b45782c9e9d31a92f32afc845d7cf27849647f2d74e2b439713d347	simulated	{"hash": "0xfc656a580df5b4eda4718afaf706384362d5857811caf7435bbee1d5cc18c452", "gasUsed": 277020, "nonce": 16, "approvals": ["0x638bde881c69bc89a081d8e7c9523aadd36f818305227c7d5947ca9d23eb5579", "0xbea12db4ba6d2f53847f10f70606a0c1201ec418cbe88c6de5327e247ca972b8"]}
+check+scan after addFeed (nonce 16, cfg portal9-deploy-config.addon.temp.json): exit 0: checks: 251 mismatches: 0 | [addon] logs: 77 ({'registry': 50, 'wiring': 8, 'activity': 11, 'launch': 3, 'addon': 5}), | [addon] Portal9 eventscan CLEAN
+== feeds done in 15 s: nonce() 16
+=== week 03:26:41
+== week: nonce() 16, block 28876118
+week: 1 / 340
+week: 21 / 340
+week: 41 / 340
+week: 61 / 340
+week: 81 / 340
+week: 101 / 340
+week: 121 / 340
+week: 141 / 340
+week: 161 / 340
+week: 181 / 340
+week: 201 / 340
+week: 221 / 340
+week: 241 / 340
+week: 261 / 340
+week: 281 / 340
+week: 301 / 340
+week: 321 / 340
+340 half-hourly samples simulated on each feed
+== week done in 2039 s: nonce() 16
+=== params 04:00:40
+== params: nonce() 16, block 28876815
+set-feed-params WETH	nonce 16	0x75d08ea29e85e3cdd107f269de6f79040900226efeb27050eefbb0e57439f818	simulated	{"hash": "0xd021375b626b6e9076f6e606f80ba3f799708d3d45495ee629ab524d16bd54bb", "gasUsed": 69259, "nonce": 17, "approvals": ["0xc1b8d3149ebd471d4a77790294d8972e518bf893d0e1f4d1b2eaa894fbe7a6d2", "0x5d423facff4505e0fa0566e9e216a95c1437287851becef3c4973fa0e8d3d2a5"]}
+set-feed-params CAN	nonce 17	0xf07d15c1d1fee26f7a07927dac61cff726cc305fdfa19efbd148ea047f39e208	simulated	{"hash": "0x4dab1634b645d13a30fb9defd0c581d54b5379fbb9a9b1ebc35e627f96dc7400", "gasUsed": 69283, "nonce": 18, "approvals": ["0xf6f1d86aa3e8e146b058c014543e865f1cd503867d7168fcda93842d74e5571e", "0xee9b283758679cc7bf8114007e8cd71a5fe579226d152270ae9c091a8732836f"]}
+check+scan after set-feed-params (nonce 18, cfg portal9-deploy-config.addon.temp.json): exit 0: checks: 251 mismatches: 0 | [addon] logs: 759 ({'registry': 50, 'wiring': 8, 'activity': 691, 'launch': 3, 'addon': 7} | [addon] Portal9 eventscan CLEAN
+== params done in 61 s: nonce() 18
+=== duty 04:01:41
+== duty: nonce() 18, block 28876821
+live swap size 15625000 of 0x3600000000000000000000000000000000000000: 7 ticks
+live swap size 1000000 of 0x3600000000000000000000000000000000000000: 8 ticks
+live swap rounds 5; ticks [-198722, 404783]
+live swap rounds 10; ticks [-198738, 404799]
+live swap rounds 15; ticks [-198739, 404797]
+live swap rounds 20; ticks [-198754, 404812]
+live swap rounds 25; ticks [-198754, 404809]
+the duty exited 0; 26 live swap rounds; ticks [-198720, 404785] -> [-198763, 404818]
+{
+"samples": 60,
+"earlyTicksThatSentNothing": 60,
+"gas": {
+"fillingRing": null,
+"wrapped": {
+"count": 41,
+"min": 60925,
+"max": 60925,
+"mean": 60925
+},
+"signedGasLimit": {
+"count": 60,
+"min": 95457,
+"max": 95979,
+"mean": 95814
+},
+"note": "gasUsed from receipts, as transactions; a poke is signed at estimate \u00d7 margin"
+},
+"staleTickRefused": {
+"status": "refused",
+"reason": "simulated-revert",
+"detail": "simulation reverted (code 3)",
+"named": "TickMoved(-198754,-197734,20)",
+"nonceUnmoved": true
+},
+"consult600": {
+"ok": [
+-198751,
+"1063109713139824",
+"1062904047299574",
+"0",
+"0",
+false
+]
+},
+"consultStale": {
+"refused": "Stale",
+"args": [
+"194",
+"150"
+]
+},
+"alertsStale": [
+{
+"key": "p9:addon-feed-stale:0x128cc466b61f542da60c70e3aa11c10e19b84edb",
+"severity": "warn"
+},
+{
+"key": "p9:addon-feed-stale:0x5d7ece49b253d77ddde096e74b190b487ece92d7",
+"severity": "warn"
+}
+],
+"recovery": {
+"submitted": [
+"addon:poke:0x128cc466b61f542da60c70e3aa11c10e19b84edb"
+],
+"alertsAfter": [
+{
+"key": "p9:addon-feed-stale:0x5d7ece49b253d77ddde096e74b190b487ece92d7",
+"severity": "warn"
+}
+]
+},
+"journal": [
+{
+"kind": "pokeChecked",
+"verdict": "proved",
+"state": "included",
+"count": 83
+}
+],
+"completed": true
+}
+consult 0x128cC466B61f542da60c70e3aA11c10e19B84EDB ['-198754 [-1.987e5]', '1062978278473161 [1.062e15]', '1062904047299574 [1.062e15]', '0', '0', 'false']
+Traceback (most recent call last):
+  File "~/argus/p9-af-contracts/docs/portal9/addon/a23/rehearse_b.py", line 639, in <module>
+    sys.exit(main())
+             ~~~~^^
+  File "~/argus/p9-af-contracts/docs/portal9/addon/a23/rehearse_b.py", line 633, in main
+    STAGES[a.stage](b)
+    ~~~~~~~~~~~~~~~^^^
+  File "~/argus/p9-af-contracts/docs/portal9/addon/a23/rehearse_b.py", line 409, in stage_duty
+    print("consult", asset, b.consult(asset), flush=True)
+                            ~~~~~~~~~^^^^^^^
+  File "~/argus/p9-af-contracts/docs/portal9/addon/a23/rehearse_b.py", line 131, in consult
+    return self.cast("call", self.recorder, "consult(address,uint32)(int24,uint128,uint128,uint128,uint128,bool)", asset, str(window)).splitlines()
+           ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~/argus/p9-af-contracts/docs/portal9/addon/a23/rehearse_b.py", line 82, in cast
+    raise RuntimeError(f"cast {' '.join(args)[:200]}: {p.stderr[-800:]}")
+RuntimeError: cast call 0xA3A5e606504b474c735F00f9f0CFFa2Db0C037a2 consult(address,uint32)(int24,uint128,uint128,uint128,uint128,bool) 0x5D7eCE49B253D77ddDE096E74b190b487ECE92D7 600: Error: server returned an error response: error code 3: execution reverted: custom error 0x2147b2c0: 00000000000000000000000000000000000000000000000000000000000000ab0000000000000000000000000000000000000000000000000000000000000096, data: "0x2147b2c000000000000000000000000000000000000000000000000000000000000000ab0000000000000000000000000000000000000000000000000000000000000096"
+
+STOPPED at duty

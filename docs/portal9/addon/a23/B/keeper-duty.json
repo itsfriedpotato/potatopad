@@ -1,0 +1,85 @@
+{
+  "scope": "local-Anvil-only",
+  "liveDeploymentAcceptance": false,
+  "keeper": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+  "predicted": "$S/wt-b/docs/portal9/addon/addon-predicted-addresses.anvil.json",
+  "recorder": "0xa3a5e606504b474c735f00f9f0cffa2db0c037a2",
+  "maxGas": "3000000",
+  "feeds": "0x128cC466B61f542da60c70e3aA11c10e19B84EDB,0x5D7eCE49B253D77ddDE096E74b190b487ECE92D7",
+  "codeHashes": "all four MATCH the predicted file",
+  "gas": {
+    "fillingRing": null,
+    "wrapped": {
+      "count": 41,
+      "min": 60925,
+      "max": 60925,
+      "mean": 60925
+    },
+    "signedGasLimit": {
+      "count": 60,
+      "min": 95457,
+      "max": 95979,
+      "mean": 95814
+    },
+    "note": "gasUsed from receipts, as transactions; a poke is signed at estimate × margin"
+  },
+  "samples": 60,
+  "earlyTicksThatSentNothing": 60,
+  "staleTickRefused": {
+    "status": "refused",
+    "reason": "simulated-revert",
+    "detail": "simulation reverted (code 3)",
+    "named": "TickMoved(-198754,-197734,20)",
+    "nonceUnmoved": true
+  },
+  "consult600": {
+    "ok": [
+      -198751,
+      "1063109713139824",
+      "1062904047299574",
+      "0",
+      "0",
+      false
+    ]
+  },
+  "alertsFresh": [],
+  "consultStale": {
+    "refused": "Stale",
+    "args": [
+      "194",
+      "150"
+    ]
+  },
+  "alertsStale": [
+    {
+      "key": "p9:addon-feed-stale:0x128cc466b61f542da60c70e3aa11c10e19b84edb",
+      "severity": "warn"
+    },
+    {
+      "key": "p9:addon-feed-stale:0x5d7ece49b253d77ddde096e74b190b487ece92d7",
+      "severity": "warn"
+    }
+  ],
+  "recovery": {
+    "submitted": [
+      "addon:poke:0x128cc466b61f542da60c70e3aa11c10e19b84edb"
+    ],
+    "alertsAfter": [
+      {
+        "key": "p9:addon-feed-stale:0x5d7ece49b253d77ddde096e74b190b487ece92d7",
+        "severity": "warn"
+      }
+    ]
+  },
+  "journal": [
+    {
+      "kind": "pokeChecked",
+      "verdict": "proved",
+      "state": "included",
+      "count": 83
+    }
+  ],
+  "target": "addon:poke:0x128cc466b61f542da60c70e3aa11c10e19b84edb",
+  "completed": true,
+  "finishedAt": "2026-11-03T04:19:13.988Z"
+}

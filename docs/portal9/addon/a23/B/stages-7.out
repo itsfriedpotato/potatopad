@@ -1,0 +1,40 @@
+=== launchl 04:47:54
+== launchl: nonce() 22, block 28877301
+already latched by 0xe61d9778fc1c6a7717f25b3f608110b7595216f5e60628a2153c0aa389c16022
+check+scan after the launch and the latch (nonce 22, cfg portal9-deploy-config.addon.temp.json): exit 0: checks: 251 mismatches: 0 | [addon] logs: 942 ({'registry': 53, 'wiring': 8, 'activity': 868, 'launch': 4, 'addon': 9} | [addon] Portal9 eventscan CLEAN
+== launchl done in 22 s: nonce() 22
+=== alerts 04:48:16
+== alerts: nonce() 22, block 28877305
+monitor WETH mid-band: block 28877341:  ERRORS ['0x171a4217b86a807a64eb94757db6849fb4bdbaa0: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f', '0x178b01f61cbea1d2a5581fe1621be607835ec349: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f', '0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f', '0xece5ca8bf9220718e5727754026757512212cb3c: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f']
+    ok: p9:addon-band-edge:0x128cc466b61f542da60c70e3aa11c10e19b84edb not firing
+set-band WETH	nonce 22	0x726686b5c187e4011962e69627d8405d4766cec6059c9722f8b985c340940740	simulated	{"hash": "0xf228e9634360b25cac38f4c1c1d64706b93b1eae0d6e9ddb673f27c60ecba587", "gasUsed": 69847, "nonce": 23, "approvals": ["0xba79c05b49912251b27fae160d649f3863245c612dc505ec12465631d9e03981", "0x183fd61384266af5183c28f112364a1270c05793c87edae5b52c5719b4a6b9e3"]}
+monitor WETH near its band's edge: block 28877346: p9:addon-band-edge:0x128cc466b61f542da60c70e3aa11c10e19b84edb warn ERRORS ['0x171a4217b86a807a64eb94757db6849fb4bdbaa0: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f', '0x178b01f61cbea1d2a5581fe1621be607835ec349: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f', '0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f', '0xece5ca8bf9220718e5727754026757512212cb3c: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f']
+    ok: p9:addon-band-edge:0x128cc466b61f542da60c70e3aa11c10e19b84edb firing warn
+    ok: p9:addon-unreadable:0x128cc466b61f542da60c70e3aa11c10e19b84edb:OutsideBand not firing
+set-band WETH	nonce 23	0xffe3cfd9871dc128838be3520eefe6938bd304d33f9c1a057bb95bd721125047	simulated	{"hash": "0x5362c6b2da44be1947fff399b30925d7c39b871d1544963e8cae505467f8ed3a", "gasUsed": 69847, "nonce": 24, "approvals": ["0xbb346b7290a343bd06911049442b26cd6dbfa06cb8b3bcbc365e85e541ea2586", "0x2251c06284b307d71124ea021950ef70a94a978d8ffaad9483bacfe0bf6da7ff"]}
+monitor WETH out of its band: block 28877351: p9:addon-band-edge:0x128cc466b61f542da60c70e3aa11c10e19b84edb warn; p9:addon-unreadable:0x128cc466b61f542da60c70e3aa11c10e19b84edb:OutsideBand critical; p9:quote-unpriced:0x128cc466b61f542da60c70e3aa11c10e19b84edb critical ERRORS ['0x171a4217b86a807a64eb94757db6849fb4bdbaa0: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f', '0x178b01f61cbea1d2a5581fe1621be607835ec349: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f', '0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f', '0xece5ca8bf9220718e5727754026757512212cb3c: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f']
+    ok: p9:addon-unreadable:0x128cc466b61f542da60c70e3aa11c10e19b84edb:OutsideBand firing critical
+    ok: p9:addon-band-edge:0x128cc466b61f542da60c70e3aa11c10e19b84edb firing warn
+priceUsd WETH out of band: ['0', '0', 'false']
+a new launch while out of band: REFUSED 56,uint16,uint256,uint256) 0x128cC466B61f542da60c70e3aA11c10e19B84EDB 100 100 [2000,4000,2000,2000]: Error: server returned an error response: error code 3: execution reverted: custom error 0xcb08be81, data: "0xcb08be81"
+set-band WETH	nonce 24	0x8ce023c1e78ce38c77f9dc478a38d62d341f408c134a5339a3b52cbbc2a3cbfc	simulated	{"hash": "0xb05c652eca9eb1fbbec764743440da71d928d6091d22ba1301b61c46210ff5ab", "gasUsed": 67047, "nonce": 25, "approvals": ["0x74641f9cb5cb06324987f7c9943121dddb1738de46da69ec6cabe7fa683bafd4", "0x3bf457cb4497fe8fe8d0191cc00dc68eb9f0636c1f340fca66df828968e26385"]}
+monitor WETH back in its band: block 28877358:  ERRORS ['0x171a4217b86a807a64eb94757db6849fb4bdbaa0: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f', '0x178b01f61cbea1d2a5581fe1621be607835ec349: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f', '0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f', '0xece5ca8bf9220718e5727754026757512212cb3c: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f']
+    ok: p9:addon-unreadable:0x128cc466b61f542da60c70e3aa11c10e19b84edb:OutsideBand not firing
+monitor no poke past maxAge, routes in place: block 28877359: p9:addon-feed-stale:0x128cc466b61f542da60c70e3aa11c10e19b84edb critical; p9:addon-feed-stale:0x5d7ece49b253d77ddde096e74b190b487ece92d7 critical; p9:addon-unreadable:0x128cc466b61f542da60c70e3aa11c10e19b84edb:Stale critical; p9:addon-unreadable:0x5d7ece49b253d77ddde096e74b190b487ece92d7:Stale critical; p9:quote-unpriced:0x128cc466b61f542da60c70e3aa11c10e19b84edb critical; p9:quote-unpriced:0x5d7ece49b253d77ddde096e74b190b487ece92d7 critical ERRORS ['0x171a4217b86a807a64eb94757db6849fb4bdbaa0: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f', '0x178b01f61cbea1d2a5581fe1621be607835ec349: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f', '0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f', '0xece5ca8bf9220718e5727754026757512212cb3c: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f']
+    ok: p9:addon-feed-stale:0x128cc466b61f542da60c70e3aa11c10e19b84edb firing critical
+    ok: p9:addon-unreadable:0x128cc466b61f542da60c70e3aa11c10e19b84edb:Stale firing critical
+    ok: p9:addon-feed-stale:0x5d7ece49b253d77ddde096e74b190b487ece92d7 firing critical
+    ok: p9:addon-unreadable:0x5d7ece49b253d77ddde096e74b190b487ece92d7:Stale firing critical
+priceUsd WETH stale: ['0', '0', 'false']
+monitor after 12 new samples: block 28877395:  ERRORS ['0x171a4217b86a807a64eb94757db6849fb4bdbaa0: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f', '0x178b01f61cbea1d2a5581fe1621be607835ec349: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f', '0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f', '0xece5ca8bf9220718e5727754026757512212cb3c: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f']
+    ok: p9:addon-feed-stale:0x128cc466b61f542da60c70e3aa11c10e19b84edb not firing
+    ok: p9:addon-unreadable:0x128cc466b61f542da60c70e3aa11c10e19b84edb:Stale not firing
+    ok: p9:addon-feed-stale:0x5d7ece49b253d77ddde096e74b190b487ece92d7 not firing
+    ok: p9:addon-unreadable:0x5d7ece49b253d77ddde096e74b190b487ece92d7:Stale not firing
+firing at the end: []
+priceUsd WETH at the end: ['2334877870029451776863 [2.334e21]', '28877395 [2.887e7]', 'true']
+priceUsd the canary token at the end: ['2629399857179 [2.629e12]', '28877395 [2.887e7]', 'true']
+check+scan at the end (nonce 25, cfg portal9-deploy-config.addon.temp.json): exit 0: checks: 251 mismatches: 0 | [addon] logs: 999 ({'registry': 53, 'wiring': 8, 'activity': 922, 'launch': 4, 'addon': 12 | [addon] Portal9 eventscan CLEAN
+nonce() at the end 25
+== alerts done in 449 s: nonce() 25
+DONE: launchl alerts 04:55:45

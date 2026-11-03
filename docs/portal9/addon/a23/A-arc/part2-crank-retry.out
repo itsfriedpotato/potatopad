@@ -1,0 +1,213 @@
+== crank 02:51:10
+crank	launchesPaused = true
+{"measurement":"local rehearsal RPC probe","probes":[{"endpoint":"http://127.0.0.1:8576","measuredAt":"2026-11-03T02:51:10.932Z","chainId":5042,"head":23926764,"caps":{"logsMaxRange":500,"logsMaxTopics":32,"logsMaxAddresses":100,"historyDepth":"full","batchMax":50,"canSend":true,"simulate":"supported","finalized":true},"calls":9,"ms":18,"outcome":"active","incomplete":[],"notes":[]}]}
+{"measurement":"P9 local launchCount plus production discovery","block":"23926764","count":"7","records":7,"expected":7,"from":"manifest","canaries":["USDC","EURC","cirBTC","XAUM","ARGUS","bUSDC-EURC","bUSDC-ARGUS"],"skipped":[],"dropped":[]}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+crank\tproduction keeper bounded pass complete; inspect per-duty proof counts before claiming GK15 acceptance
+== claim 03:05:18
+claim	launchesPaused = true
+{"hash": "0x8095b06786fbd01ec34852ecf5a8171db49409d498bae4b9a17b04344cc46bb4", "gasUsed": 737359, "nonce": 12, "approvals": ["0x27a2d950c68ec9db857642617a422e578dc35d6f56ee689334f74495e8896772", "0xb32e70ffc614960f34e3925b925093568fda6438d1872260923263953624bfd7"]}
+claim	the Safe's USDC: 1169428610 -> 1169428610
+claim  Safe nonce = 12
+== dryrun 03:05:40
+dryrun	launchesPaused = true
+dryrun	USDC: eth_call CreatorRegistry.ctoApply(token, 0x0000000000000000000000000000000000C70C70) from the desk 0xEa22A4Ac5052f4Ca9e7F3807ea0f10875eC78C4A: ok; eth_call recoverLeg(token, 0, 0x00000000000000000000000000000000000ECC0E) from the Safe: ok; creator of record still the Safe
+dryrun	EURC: eth_call CreatorRegistry.ctoApply(token, 0x0000000000000000000000000000000000C70C70) from the desk 0xEa22A4Ac5052f4Ca9e7F3807ea0f10875eC78C4A: ok; eth_call recoverLeg(token, 0, 0x00000000000000000000000000000000000ECC0E) from the Safe: ok; creator of record still the Safe
+dryrun	cirBTC: eth_call CreatorRegistry.ctoApply(token, 0x0000000000000000000000000000000000C70C70) from the desk 0xEa22A4Ac5052f4Ca9e7F3807ea0f10875eC78C4A: ok; eth_call recoverLeg(token, 0, 0x00000000000000000000000000000000000ECC0E) from the Safe: ok; creator of record still the Safe
+dryrun	XAUM: eth_call CreatorRegistry.ctoApply(token, 0x0000000000000000000000000000000000C70C70) from the desk 0xEa22A4Ac5052f4Ca9e7F3807ea0f10875eC78C4A: ok; eth_call recoverLeg(token, 0, 0x00000000000000000000000000000000000ECC0E) from the Safe: ok; creator of record still the Safe
+dryrun	ARGUS: eth_call CreatorRegistry.ctoApply(token, 0x0000000000000000000000000000000000C70C70) from the desk 0xEa22A4Ac5052f4Ca9e7F3807ea0f10875eC78C4A: ok; eth_call recoverLeg(token, 0, 0x00000000000000000000000000000000000ECC0E) from the Safe: ok; creator of record still the Safe
+dryrun	bUSDC-EURC: eth_call CreatorRegistry.ctoApply(token, 0x0000000000000000000000000000000000C70C70) from the desk 0xEa22A4Ac5052f4Ca9e7F3807ea0f10875eC78C4A: ok; eth_call recoverLeg(token, 0, 0x00000000000000000000000000000000000ECC0E) from the Safe: ok; creator of record still the Safe
+dryrun	bUSDC-ARGUS: eth_call CreatorRegistry.ctoApply(token, 0x0000000000000000000000000000000000C70C70) from the desk 0xEa22A4Ac5052f4Ca9e7F3807ea0f10875eC78C4A: ok; eth_call recoverLeg(token, 0, 0x00000000000000000000000000000000000ECC0E) from the Safe: ok; creator of record still the Safe
+== unpause 03:05:43
+unpause	launchesPaused = true
+{"hash": "0x0f54de42d2337a31716555f24bfc6684a3066a7e03b287ed1936a7096d0fb6ba", "gasUsed": 60544, "nonce": 13, "approvals": ["0x75956c4b38e1f38e1862bf0f8b7515ea091bcd13ab78c935cae3bff2ffe5093e", "0x3a054f60b2d26a3848bdcb8e53b099d599263601c4e046c44919b1f3a7eb9ade"]}
+unpause	launchesPaused = false
+unpause  Safe nonce = 13
+== dexfactory 03:06:07
+dexFactory	launchesPaused = false
+dexFactory  Safe nonce = 13
+dexFactory	R2: SafeTx hash 0x94d557bee896155c8037f948860b1203db23faf9945fa023353cd86f2857694f at nonce 13 (Safe 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5, LineControl 0xcB04593C61CA23660CE7ee770F1211f1Ee9EDC8C); Andrew's vector 0x94d557bee896155c8037f948860b1203db23faf9945fa023353cd86f2857694f REPRODUCED
+{"hash": "0x55d51cd6913484ebc0208d3890bf80ef3b05539b8dd3aeb5e4be649cd1c2bad8", "gasUsed": 79036, "nonce": 14, "approvals": ["0xa89c47e5c6a41058f22cfdfdbf3add0508c53457e76d409cc2a9a3f6e276d420", "0x0550a25417e23e31f1256a048fae1bd7c992a4c79cbe5d94daef3b1c358cdd2e"]}
+dexFactory	dexFactories(0x7F83235643181E440433400a027618Cd50879751) = true 2 
+dexFactory	launchesPaused = false
+dexFactory  Safe nonce = 14
+== venue 03:06:30
+venue	launchesPaused = false
+venue  Safe nonce = 14
+venue	R2: SafeTx hash 0x2c657100e46ff65c3d4e736eb10b6679f9e92583083eb9707ef128a6db433599 at nonce 14 = the anchor sheet's (verify_batch.py anchors)
+venue	verify_batch.py verify at the pin: REFUSED: price venue approve AERO_CL: the venue on chain is not the pinned one: factory 0x7F83235643181E440433400a027618Cd50879751 runtime code hash (0 bytes) is 0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470, not the pinned 0xa1e59904fa067e5c6dd0fb484a46a61a49eb583dac80777bb51c9 (expected at the pin: 0x7F83 has no code before block 27,050,844; venues.py evidence runs at the live head)
+{"hash": "0xa57d4694ed2997efffedefd46d314606e3e804bd1b45591b759c67e76afc7f5a", "gasUsed": 104623, "nonce": 15, "approvals": ["0x7051ee881e4a0aa5299490004720fe90c51dddb4fd597be2066237c6ea5fd4c8", "0xd00a1736bc18a154598311b3f5f1089ae7ed91abd3b5eecf422ba2b585e8e764"]}
+venue	priceVenues(0x7F83235643181E440433400a027618Cd50879751) = true 0x4145524f5f4c4954455f54574150000000000000000000000000000000000000 
+venue	launchesPaused = false
+venue  Safe nonce = 15
+== postcheck 03:07:02
+postcheck	forge script CheckPortal9 (PORTAL9_CHECK_STAGE=post-unpause PORTAL9_CHECK_AFTER=12.11b PORTAL9_SAFE_NONCE=15)
+postcheck	R4: cast call QuoteRegistry pricePools(address)((address,bool,bytes32,address,bytes32,bool,uint8,uint32,uint128)[],uint16) EURC = [(0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f, false, 0x554e495f56335f54574150000000000000000000000000000000000000000000, 0x6fd5F2fb831940DcD61A98c5B3aCB7D8C6f3bFc1, 0x0000000000000000000000000000000000000000000000000000000000000000, false, 6, 960, 517077775894 [5.17e11])] 0 
+== compare 03:07:05
+byte-identical   portal9-predicted-addresses.anvil.json
+byte-identical   portal9-safe-bundle-configure.anvil.json
+byte-identical   portal9-safe-bundle-configure.anvil.md
+byte-identical   portal9-safe-bundle-baskets.anvil.json
+byte-identical   portal9-safe-bundle-baskets.anvil.md
+byte-identical   portal9-safe-bundle-canary-claims.anvil.json
+byte-identical   portal9-safe-bundle-canary-claims.anvil.md
+equal            portal9-canary-manifest.anvil.json, but fund.sha256 (caffffae3455... -> 439c2764ad85...), which follows the fund file
+time/price only  portal9-safe-bundle-canary-USDC.anvil.json: {'deadline': 1}
+time/price only  portal9-safe-bundle-canary-EURC.anvil.json: {'approve amount': 1, 'openingBuyQuote': 1, 'minTokensOut': 1, 'maxSeedQuote': 1, 'deadline': 1}
+time/price only  portal9-safe-bundle-canary-cirBTC.anvil.json: {'deadline': 1}
+time/price only  portal9-safe-bundle-canary-XAUM.anvil.json: {'approve amount': 1, 'maxSeedQuote': 1, 'deadline': 1}
+time/price only  portal9-safe-bundle-canary-ARGUS.anvil.json: {'approve amount': 1, 'maxSeedQuote': 1, 'deadline': 1}
+time/price only  portal9-safe-bundle-canary-bUSDC-EURC.anvil.json: {'approve amount': 3, 'mint amount': 1, 'maxSeedQuote': 1, 'expectedTermsHash': 1, 'deadline': 1}
+time/price only  portal9-safe-bundle-canary-bUSDC-ARGUS.anvil.json: {'approve amount': 3, 'mint amount': 1, 'maxSeedQuote': 1, 'expectedTermsHash': 1, 'deadline': 1}
+time/price only  portal9-safe-bundle-canary-fund.anvil.json: {'transfer amount': 5}
+deploy day: every target, selector and call the same; every other byte the same
+== addon-deploy 03:07:05
+substituted, as a fork needs: signer_checks -> --unlocked; require_approved -> the forge gate's rehearsal branch; addon_env -> the .anvil files. Every other gate of addon_main runs as written.
+portal9-deploy: note: AUDIT is not set; rehearsal config portal9-deploy-config.anvil.json (`_standIns`) is not bound to an audited commit
+portal9-deploy: note: 32 address(es) in the config are all one case (no EIP-55 checksum); tools/deploy-config/preflight.py lists the inputs among them
+portal9-deploy: portal9-predicted-addresses.anvil.json equals the recomputed predictions
+portal9-broadcast: forge script script/DeployAddon.s.sol:BroadcastAddon --rpc-url http://127.0.0.1:8576/… --sender 0xDe91000000000000000000000000000000000DE9
+Safe creation verified: tx 0x91046cdd4c43e0146d9db1c23d8aa75d0ecd1a3ba7ccc72af49d522ba93d7fee (block 23,926,207, from 0x1818000000000000000000000000000000001818)
+  createProxyWithNonce on the canonical v1.4.1 SafeProxyFactory 0x4e1dcf7ad4e460cfd30791ccc4f9c8a4f820ec67
+  singleton 0x41675c099f32341bf84bfc5382af534df5c7461a (Safe); setup delegatecall: none (to 0x0000000000000000000000000000000000000000); slot 0 after creation: 0x41675c099f32341bf84bfc5382af534df5c7461a
+  2 owners, threshold 2, fallbackHandler 0x0000000000000000000000000000000000000000, payment 0 (paymentReceiver 0x0000000000000000000000000000000000000000, inert); 2 logs, none unexpected
+Compiling 60 files with Solc 0.8.26
+Solc 0.8.26 finished in 7.28s
+Compiler run successful!
+Script ran successfully.
+
+== Logs ==
+  0xA3A5e606504b474c735F00f9f0CFFa2Db0C037a2 ArgusV6V4PriceRecorder 9238
+  0x78f759D30D942d0707546835268f1E15D29FC893 ArgusV6V4RecordedTwapReader 3941
+  0xEB3CF340b5780CC08088f5D982a777f36f05222f ArgusV6SafePriceFeed 1495
+  0x27A5e7b1DA325d5902B5d9A0EF7d89fF4E3749D0 ArgusV6SafePriceReader 1274
+  addon deploy: 4 contracts at their predictions, values read back
+
+## Setting up 1 EVM.
+
+==========================
+
+Chain 5042
+
+Estimated gas price: 41 gwei
+
+Estimated total gas used for script: 5386248
+
+Estimated amount required: 0.220836168 ETH
+
+==========================
+
+SIMULATION COMPLETE. To broadcast these transactions, add --broadcast and wallet configuration(s) to the previous command. See forge script --help for more.
+
+Transactions saved to: $S/wt-arc/contracts-portal9-addon/broadcast/DeployAddon.s.sol/5042/dry-run/run-latest.json
+
+Sensitive values saved to: $S/wt-arc/contracts-portal9-addon/cache/DeployAddon.s.sol/5042/dry-run/run-latest.json
+
+addon_main --simulate: exit 0
+portal9-deploy: note: AUDIT is not set; rehearsal config portal9-deploy-config.anvil.json (`_standIns`) is not bound to an audited commit
+portal9-deploy: note: 32 address(es) in the config are all one case (no EIP-55 checksum); tools/deploy-config/preflight.py lists the inputs among them
+portal9-deploy: portal9-predicted-addresses.anvil.json equals the recomputed predictions
+portal9-broadcast: forge script script/DeployAddon.s.sol:BroadcastAddon --rpc-url http://127.0.0.1:8576/… --sender 0xDe91000000000000000000000000000000000DE9
+Safe creation verified: tx 0x91046cdd4c43e0146d9db1c23d8aa75d0ecd1a3ba7ccc72af49d522ba93d7fee (block 23,926,207, from 0x1818000000000000000000000000000000001818)
+  createProxyWithNonce on the canonical v1.4.1 SafeProxyFactory 0x4e1dcf7ad4e460cfd30791ccc4f9c8a4f820ec67
+  singleton 0x41675c099f32341bf84bfc5382af534df5c7461a (Safe); setup delegatecall: none (to 0x0000000000000000000000000000000000000000); slot 0 after creation: 0x41675c099f32341bf84bfc5382af534df5c7461a
+  2 owners, threshold 2, fallbackHandler 0x0000000000000000000000000000000000000000, payment 0 (paymentReceiver 0x0000000000000000000000000000000000000000, inert); 2 logs, none unexpected
+No files changed, compilation skipped
+Script ran successfully.
+
+== Logs ==
+  0xA3A5e606504b474c735F00f9f0CFFa2Db0C037a2 ArgusV6V4PriceRecorder 9238
+  0x78f759D30D942d0707546835268f1E15D29FC893 ArgusV6V4RecordedTwapReader 3941
+  0xEB3CF340b5780CC08088f5D982a777f36f05222f ArgusV6SafePriceFeed 1495
+  0x27A5e7b1DA325d5902B5d9A0EF7d89fF4E3749D0 ArgusV6SafePriceReader 1274
+  addon deploy: 4 contracts at their predictions, values read back
+
+## Setting up 1 EVM.
+
+==========================
+
+Chain 5042
+
+Estimated gas price: 41 gwei
+
+Estimated total gas used for script: 5386248
+
+Estimated amount required: 0.220836168 ETH
+
+==========================
+
+SIMULATION COMPLETE. To broadcast these transactions, add --broadcast and wallet configuration(s) to the previous command. See forge script --help for more.
+
+Transactions saved to: $S/wt-arc/contracts-portal9-addon/broadcast/DeployAddon.s.sol/5042/dry-run/run-latest.json
+
+Sensitive values saved to: $S/wt-arc/contracts-portal9-addon/cache/DeployAddon.s.sol/5042/dry-run/run-latest.json
+
+portal9-broadcast: forge script script/DeployAddon.s.sol:BroadcastAddon --rpc-url http://127.0.0.1:8576/… --sender 0xDe91000000000000000000000000000000000DE9 --broadcast --slow --unlocked
+No files changed, compilation skipped
+Script ran successfully.
+
+== Logs ==
+  0xA3A5e606504b474c735F00f9f0CFFa2Db0C037a2 ArgusV6V4PriceRecorder 9238
+  0x78f759D30D942d0707546835268f1E15D29FC893 ArgusV6V4RecordedTwapReader 3941
+  0xEB3CF340b5780CC08088f5D982a777f36f05222f ArgusV6SafePriceFeed 1495
+  0x27A5e7b1DA325d5902B5d9A0EF7d89fF4E3749D0 ArgusV6SafePriceReader 1274
+  addon deploy: 4 contracts at their predictions, values read back
+
+## Setting up 1 EVM.
+
+==========================
+
+Chain 5042
+
+Estimated gas price: 41 gwei
+
+Estimated total gas used for script: 5386248
+
+Estimated amount required: 0.220836168 ETH
+
+==========================
+
+
+==========================
+
+ONCHAIN EXECUTION COMPLETE & SUCCESSFUL.
+
+Transactions saved to: $S/wt-arc/contracts-portal9-addon/broadcast/DeployAddon.s.sol/5042/run-latest.json
+
+Sensitive values saved to: $S/wt-arc/contracts-portal9-addon/cache/DeployAddon.s.sol/5042/run-latest.json
+
+addon_main broadcast: exit 0
+addon tx 0x7bfa5aed0ddaa6cb678ddfbfb5f9a61beb93d9b3645f34894a6ca5ea7609ec74 gas 2057561 status 0x1 limit 2991977
+addon tx 0xcc01f7c554e2668b05e391a3be5e17139bd8dbfd615dc17e80da9306462853d8 gas 906940 status 0x1 limit 1327486
+addon tx 0xc4f6e0134e22bb75f767cd85d84d400d62062a487853e5a9273f1dc6dc4db474 gas 380507 status 0x1 limit 572198
+addon tx 0x0473df00ef611b6d5062e3793ed5479fcb6aac63cc49586bffc0c1e1587a86a3 gas 329590 status 0x1 limit 494587
+addon TOTAL 4 gas 3674598
+safe nonce after add-on deploy: 15
+== addonrun 03:08:04
+    refused as it should be: Portal9 verify-batch REFUSED: Portal 9 addon set-reader SAFE_SET_PRICE (ADDON_CONTRACTS 5): nonce 14 is inside the deploy's plan: the add-on's first nonce is 15, after 12.11b (design §7 item 6)
+set-reader V4_RECORDED_TWAP	nonce 15	0xe31c09f612f35eae51637398224bdb1524fcd5ea60d6d1184fbbfe434f75a631	simulated	{"hash": "0x5a039d4c447e3d6329223ae264d9b678f4967ad87dc2521f3911caebd8a53c78", "gasUsed": 105009, "nonce": 16, "approvals": ["0x62125469e4b6203f9a7069aaa4848b5e9e8b956e2d585513b179e5559c0d489c", "0x5b3a53edffdff2dccc8b9be17356a95741f4603d090556494cc9abaf18805910"]}
+venue approve RECORDER	nonce 16	0xa9866916357f957f415d356d16d50b884f8531f89069218f885f98494e3b4ced	simulated	{"hash": "0x57e6f2c381b10f952c7f29cf2fe75046eb040bbd014d591cb302e3f903ea2b31", "gasUsed": 104635, "nonce": 17, "approvals": ["0x585e2f9fdaf345b59f274fbbf2e48839b69ed1051cca972077fb68eae339ce2b", "0x53f9cfdf29697028c0c84a8063695dc1f145506e8fe68409d1b5d7afdd28c875"]}
+    evidence: MATCHES every pin
+set-reader SAFE_SET_PRICE	nonce 17	0x7d0a2ddeb3c5798b7d6fb8d539f1a2c57f41eef841835bca27e06dc12057943f	simulated	{"hash": "0x7696d6820e25bb61cb84c7fbabbefc50d0b1f44b978402ee6143aefc4a2ccfb7", "gasUsed": 104941, "nonce": 18, "approvals": ["0x192dd648b0ab968c9f4fba479ed95e048f19b533d1c23ead8ff134b68ec82257", "0x8a0ada8ae8bcecdf554578e5301f7051a9a7abdc1478241e8de8ebfbb41526a1"]}
+venue approve SAFE_FEED	nonce 18	0xbdac9b18ed8d79fe74ab0c99eddccae8f6dce31f2cef1892c557e515ead78c97	simulated	{"hash": "0x4df808ceb336bbb3e40d1e08ed295053a5ff114932c1d26678da45f08e16aaed", "gasUsed": 104623, "nonce": 19, "approvals": ["0xe6bb06bd8d62cb046a45f214bf51a4ec6e7dbd9625e17c1bf8c19fb3fb8a4a0e", "0x3afb73ed263fb2a78c8e0989f6ed23a2332af09d630efa621c6a7aeb01a72354"]}
+    evidence: MATCHES every pin
+keeper 0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266	nonce 19	0x3052200b2a821d6677cc2457f91af583433b29d11761fb1e0c53b85065141da2	simulated	{"hash": "0x41f27b0704c3d608ca49e97beff88a9c6e93d04623abe3a27e37224d9e6815ed", "gasUsed": 78853, "nonce": 20, "approvals": ["0x0cef8c141c903cabecba70ca5be10eaa4bf00fcf3c3f6d5cd2d5f0de3da44fd8", "0xbacd140bde0bf68a243d5cfef1cfdc634d3faf06fab49e17efc9a26954df75e0"]}
+before set-price: priceUsd ['0', '0', 'false']
+set-price COOL	nonce 20	0xc5871e234af0095f322f4992b086c0e78e67233206d17b0d5f6ae06d0098cdca	simulated	{"hash": "0x8db3367004728ccb155082aa4d2dbff5a5ebb6a3dcca43420ad6a122e4e1ecc1", "gasUsed": 80299, "nonce": 21, "approvals": ["0x56dafd9dac0e3e096c52811ae879375742d80b4b3ba8e80b7be34eca555f8e3b", "0xb399e55add11f24f0120a688bb5f9781fe48b5ea371aecf5708785b695417f72"]}
+price pools COOL	nonce 21	0xc16ce0bd945d3f0d79c8ba1b5a70fc80a9ce871c44a55bbff6712e978401c50c	not simulated	{"hash": "0x39b7dd9ca0b4cad36f002565252f310e50dea4bab6113ef4515a6084bf9f34de", "gasUsed": 361685, "nonce": 22, "approvals": ["0x818bdac0599daab1dddf7accf162f405a6071851a576b86ef5fec8be65331ad1", "0xf5369020179e883ae0a4859b23f19b1fc6bcd041f71bbdf10f8101785ef7ac8a"]}
+priceUsd ['12345678900000000 [1.234e16]', '23927096 [2.392e7]', 'true']
+post-check: priceVenues(0xEB3CF340b5780CC08088f5D982a777f36f05222f) = (true, SAFE_SET_PRICE); setPricePools(COOL, [0xeb64987643db71c76b2a2be7e723decc995e5b37], 0) passes in an eth_call from the Safe (nothing sent); the reader answers 12345678900000000 (USD 1e18 per whole token)
+== launch on the M1 quote 03:11:22
+{"token": "0xc21769454f73324799F2e20070D0b37E76c83B0E", "tx": "0x124ce633e020bfb6adf9bdcd2c44ebbc0b492a504e312b9b2361a9d9e5cc35ad", "gasUsed": 11130315, "seed": "810000007371000068", "launchFee": "0", "priceUsedByTerms": "12345678900000000", "launchCount": 8}
+== addoncheck 03:15:42
+      checks: 251 mismatches: 0
+      Portal9 check passed (plain build: the line, the config, the Safe)
+    [addon] logs: 156 ({'registry': 64, 'wiring': 8, 'activity': 71, 'launch': 8, 'devlock': 3, 'addon': 2}), unknown 0; rpc 5 requests, 1 chunks, 0 splits, 0 duplicates dropped
+    [addon]   addon              ok
+    [addon] Portal9 eventscan CLEAN
+safe nonce end: 22
+DONE arc 03:15:44

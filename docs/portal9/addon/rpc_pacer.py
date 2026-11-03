@@ -27,7 +27,7 @@ import threading
 import time
 import urllib.parse
 
-GAP = 1.05
+GAP = max(1.05, float(os.environ.get("RPC_PACER_GAP_S", "1.05")))  # run A23: wider when the host answers 429s; never under 1 s
 REFUSED_WAIT = 30.0
 INTERNAL_RETRIES = 6
 INTERNAL_CODES = (-32603, -32014)
@@ -87,7 +87,8 @@ def forward_once(body, user_agent, note=None):
                 method = json.loads(body).get("method", "?")
             except ValueError:
                 pass
-            log_file.write(f"{started:.3f}\t{status}\t{method}" + (f"\t{note}" if note else "") + "\n")
+            shown = f"\t{body[:80]!r}" if status not in (200, 429) else ""  # run A23: a refusal the method cannot name
+            log_file.write(f"{started:.3f}\t{status}\t{method}" + (f"\t{note}" if note else "") + shown + "\n")
             log_file.flush()
         if status != 200:
             next_at = time.monotonic() + max(REFUSED_WAIT, float(retry_after or 0))

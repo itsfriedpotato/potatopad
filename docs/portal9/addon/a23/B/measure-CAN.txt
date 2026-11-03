@@ -1,0 +1,7 @@
+    logs 100/121 chunks (504 requests, 0 cached)
+recorded route 0x5D7eCE49B253D77ddDE096E74b190b487ECE92D7 on 0xA3A5e606504b474c735F00f9f0CFFa2Db0C037a2 at block 28,877,395 (pool 0x5c62dbf688993bd3d294234addbe22228e5b96305fe74966b7087657e3610bab; hooks 0x4f98b65a36e5d1e1b767cc6b8c19adb80a6ae8ec)
+  (a) 454 recorder samples over 7.18 days (at least 7), largest gap 1815 s (at most 3600): pass
+  (b) 7-day minimum of the window's harmonic liquidity 1590866393529399808 = 3.9999 x the floor (at least 0.25): pass
+  (c) exempt: a Portal 9 launch's locker holds the position for good (R-HOOK-12; DR-C-110 as design §6.5)
+  no-arbitrage push cost (design §5.2): depth $2,579.66, taxes 100 / 100 bps (the TaxHook's buyTaxBps / sellTaxBps): 5% $1.27, 2x $21.37; holding is free
+DR-C-110: passes (advisory: M decides, runbook 6.4)

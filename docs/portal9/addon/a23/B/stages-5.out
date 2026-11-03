@@ -1,0 +1,17 @@
+=== launchl 04:43:16
+== launchl: nonce() 22, block 28877252
+tick -102788 at or past the level -177800; bonded false; the feed thin, so the confirming read has no price
+a swap past the level with a thin feed: not latched, not reverted
+priceUsd WETH, fed, before the latch: ['2334877870029451776863 [2.334e21]', '28877294 [2.887e7]', 'true']
+refreshBondPrice gas 38806 logs 0
+Traceback (most recent call last):
+  File "~/argus/p9-af-contracts/docs/portal9/addon/a23/rehearse_b.py", line 665, in <module>
+    sys.exit(main())
+             ~~~~^^
+  File "~/argus/p9-af-contracts/docs/portal9/addon/a23/rehearse_b.py", line 659, in main
+    STAGES[a.stage](b)
+    ~~~~~~~~~~~~~~~^^^
+  File "~/argus/p9-af-contracts/docs/portal9/addon/a23/rehearse_b.py", line 557, in stage_launchl
+    raise RuntimeError("the keeper's refresh wrote no bond price")
+RuntimeError: the keeper's refresh wrote no bond price
+STOPPED at launchl

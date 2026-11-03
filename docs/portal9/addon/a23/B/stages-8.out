@@ -1,0 +1,38 @@
+=== measure 04:56:36
+== measure: nonce() 25, block 28877395
+--- measure WETH (exit 0)
+    logs 100/121 chunks (504 requests, 0 cached)
+    logs 100/121 chunks (1566 requests, 0 cached)
+recorded route 0x128cC466B61f542da60c70e3aA11c10e19B84EDB on 0xA3A5e606504b474c735F00f9f0CFFa2Db0C037a2 at block 28,877,395 (pool 0x0e3778957c57c367e7ea5513122d3e300a1ee635166e22d07c284b01dcea1f95; hooks 0x0000000000000000000000000000000000000000)
+  (a) 455 recorder samples over 7.18 days (at least 7), largest gap 1816 s (at most 3600): pass
+  (b) 7-day minimum of the window's harmonic liquidity 1062904047299073 = 3.9999 x the floor (at least 0.25): pass
+  (c) largest position 0.1529 of in-range liquidity-time (at most 0.8; a lower bound, attributed 0.2958): pass
+DR-C-110: passes (advisory: M decides, runbook 6.4)
+
+--- measure CAN (exit 0)
+    logs 100/121 chunks (504 requests, 0 cached)
+recorded route 0x5D7eCE49B253D77ddDE096E74b190b487ECE92D7 on 0xA3A5e606504b474c735F00f9f0CFFa2Db0C037a2 at block 28,877,395 (pool 0x5c62dbf688993bd3d294234addbe22228e5b96305fe74966b7087657e3610bab; hooks 0x4f98b65a36e5d1e1b767cc6b8c19adb80a6ae8ec)
+  (a) 454 recorder samples over 7.18 days (at least 7), largest gap 1815 s (at most 3600): pass
+  (b) 7-day minimum of the window's harmonic liquidity 1590866393529399808 = 3.9999 x the floor (at least 0.25): pass
+  (c) exempt: a Portal 9 launch's locker holds the position for good (R-HOOK-12; DR-C-110 as design §6.5)
+  no-arbitrage push cost (design §5.2): depth $2,579.66, taxes 100 / 100 bps (the TaxHook's buyTaxBps / sellTaxBps): 5% $1.27, 2x $21.37; holding is free
+DR-C-110: passes (advisory: M decides, runbook 6.4)
+
+== measure done in 4960 s: nonce() 25
+=== switch 06:19:16
+== switch: nonce() 25, block 28877395
+priceUsd the canary token on M3, before the switch back: ['2629399857179 [2.629e12]', '28877431 [2.887e7]', 'true']
+set-price CAN	nonce 25	0x1e8eb6189fc068ce7d302a4199ece4da41fd14dc92c0d106075369326b004db3	simulated	{"hash": "0xcb6bc48568735f06e0619266ee68bdcf5d69720a3e484aa2ad7fcbad00bba9a8", "gasUsed": 63521, "nonce": 26, "approvals": ["0xdb7c4fbb6c00ea099589cd712fe342e7ad6f1f27c694daa24557b12dd5dc72f0", "0xb45d491b5ba878f2e5fd060a06e206b184479070b9bc2c9c51a2af1387c99ff4"]}
+price pools CAN	nonce 26	0xb711833d9e674858585a6ce38bc1c5be1086b06d51915f73aaea72464191f92b	simulated	{"hash": "0x0360aa25009c4938f0b2c8e505f5be93b9554adeef9b0cbe632ae095a6f44045", "gasUsed": 130815, "nonce": 27, "approvals": ["0x5996bd694a82f0a8c29e3201e1646a8efd4b52ef304ca3d8353bda3a8c517143", "0xceed2982144b2f721a5214eb7e1b54d8bf616bd8303ea06ccf0b76ef79a282af"]}
+priceUsd the canary token on a live M1: ['2892339842896 [2.892e12]', '28877437 [2.887e7]', 'true']
+monitor the canary token back on M1, 24 h left: block 28877437: p9:addon-m1-expiring:0x5d7ece49b253d77ddde096e74b190b487ece92d7 warn ERRORS ['0x171a4217b86a807a64eb94757db6849fb4bdbaa0: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f', '0x178b01f61cbea1d2a5581fe1621be607835ec349: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f', '0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f', '0xece5ca8bf9220718e5727754026757512212cb3c: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f']
+    ok: p9:addon-m1-expiring:0x5d7ece49b253d77ddde096e74b190b487ece92d7 firing warn
+check+scan on the live M1 route (nonce 27, cfg portal9-deploy-config.addon.temp.json): exit 0: checks: 251 mismatches: 0 | [addon] logs: 1025 ({'registry': 54, 'wiring': 8, 'activity': 946, 'launch': 4, 'addon': 1 | [addon] Portal9 eventscan CLEAN
+price pools CAN	nonce 27	0xf822e5d3511bb638e05cd985bf59f07ee65a25fb80d1f36e2bc423fbfbf0e3f5	simulated	{"hash": "0x548e7584c20fb34c819380c11e2cafac5c90bf210f951ea5ec6d7535d26669e1", "gasUsed": 181831, "nonce": 28, "approvals": ["0x8d20ddd91698e1d4157246a66db428c20c9d404c45705096a7a6b82fd8c14e2e", "0x499d82edcb29b360b4f69cf21c8a4e621b177870438c2db9b29be39286b5d5a4"]}
+priceUsd the canary token, M1 -> M3 from a live price: ['2629399857179 [2.629e12]', '28877476 [2.887e7]', 'true']
+monitor the canary token on M3 again: block 28877476:  ERRORS ['0x171a4217b86a807a64eb94757db6849fb4bdbaa0: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f', '0x178b01f61cbea1d2a5581fe1621be607835ec349: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f', '0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f', '0xece5ca8bf9220718e5727754026757512212cb3c: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f']
+    ok: p9:addon-m1-expiring:0x5d7ece49b253d77ddde096e74b190b487ece92d7 not firing
+check+scan after M1 -> M3 from a live price (nonce 28, cfg portal9-deploy-config.addon.temp.json): exit 0: checks: 251 mismatches: 0 | [addon] logs: 1050 ({'registry': 55, 'wiring': 8, 'activity': 970, 'launch': 4, 'addon': 1 | [addon] Portal9 eventscan CLEAN
+nonce() after the switch 28
+== switch done in 365 s: nonce() 28
+DONE: measure switch 06:25:22

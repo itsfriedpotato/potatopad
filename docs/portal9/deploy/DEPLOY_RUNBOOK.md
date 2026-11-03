@@ -1984,7 +1984,169 @@ no quote is admitted) until 12.11; abandoning means "do not continue", not "undo
 | A canary misbehaves after it executed | paused; the canary launch exists | Do not unpause. Canary launches are internal (the Safe is creator); they stay on chain |
 | After 12.11 | open | The pauser or the Safe calls `LineControl.pause()`: stops **new launches only**; existing launches keep trading (§7, I-13). There is no other rollback |
 
-## 9. Dry-run evidence (2026-10-06, local anvil fork; (B17) first below: (A21)'s drop rehearsal re-run with keeper `a4d79665` at 12.7, keeper run B17, 2026-10-31; (A21) next: 12.11a, 12.11b and a drop, run A21, 2026-10-30; (A17): five quotes and seven canaries rehearsed both ways, run A17, 2026-10-27; (A15) next: the native-USDC path on Circle's Arc Foundry, run A15, 2026-10-26; (g) added below; the V5 line rehearsed 2026-10-12, below; audit round 2's gates rehearsed 2026-10-13; R2-C-2's reserve 204,000 rehearsed 2026-10-13; the final keeper rehearsed 2026-10-14, first below)
+## 9. Dry-run evidence (2026-10-06, local anvil fork; (A23) first below: the v4 quote add-on, run A23, 2026-11-03; (B17) next: (A21)'s drop rehearsal re-run with keeper `a4d79665` at 12.7, keeper run B17, 2026-10-31; (A21) next: 12.11a, 12.11b and a drop, run A21, 2026-10-30; (A17): five quotes and seven canaries rehearsed both ways, run A17, 2026-10-27; (A15) next: the native-USDC path on Circle's Arc Foundry, run A15, 2026-10-26; (g) added below; the V5 line rehearsed 2026-10-12, below; audit round 2's gates rehearsed 2026-10-13; R2-C-2's reserve 204,000 rehearsed 2026-10-13; the final keeper rehearsed 2026-10-14, first below)
+
+### (A23) The v4 quote add-on rehearsed: the pin both ways, then a recent block with real routes (2026-11-02/03 UTC, run A23, session (am-19))
+
+**What ran.** Commit `0099639f` in three throwaway worktrees, keeper `ca2af9d2` from `git archive` with `npm ci` in a scratch
+directory. No mainnet broadcast. Everything that reached the host went through `docs/portal9/addon/rpc_pacer.py`
+(`ARC_RPC_URL` in the pacer's environment only; anvil's `--fork-url` is the loopback pacer). The evidence, the drivers and
+the pacer's log: `docs/portal9/addon/a23/`.
+
+**The host.** It kept answering 429s, so the pacer ran at **2.5 s** (never under 1.05 s) instead of 1.05 s, and the runs were
+one at a time. Through all three runs: **11,586 requests, 11,448 answered 200, 137 answered 429 (the last at 06:17 UTC), one
+400**; shortest start-to-start gap 1.050 s, none under 1 s; 50 `internal-retry` resends after `-32014`. Each 429 was waited
+out. No user-agent changed and nothing routed around a refusal. `eth_getLogs`: 1,835. Of those, 1,826 are `measure.py`
+through `rpc.py`'s defaults (at most 2,000 blocks, one address). The other 9 are the keeper `RpcPool`'s capability probe:
+from its code, at most 500 blocks and one address (its multi-address rungs ask `head − 5`, above the fork block, so anvil
+answers them). **The pacer logs the method, not the parameters, so that rests on the code, not on the log.**
+
+#### (A) The pin 23,926,200, plain anvil and Circle's Arc Foundry
+
+Plain: Foundry anvil 1.7.1, the USDC stand-in. Arc: `arc-anvil` v0.8.0-2, native USDC. Both: the full deploy through 12.11b,
+12.7 by the keeper's driver, then `compare_deploy_day.py`, the add-on through `addon_main`, the M1 enable sequence through
+anchors and verify, a launch, check and scan.
+
+| Step | Plain: gas | Arc: gas | `nonce()` after |
+|---|---|---|---|
+| stage A / stage B | 17 tx 38,232,544 / 9 tx 5,386,836 | same | 0 |
+| add-on before stage B | **refused** ("stage B has not run") | **refused** | 0 |
+| bundle 1 | 1,937,890 | 1,942,693 | 1 |
+| bundle 2 | 2,878,992 | 2,900,306 | 2 |
+| signers | 238,241 | 238,241 | 3 |
+| `check` | passed | passed | 3 |
+| canaries (7) | 11,211,643; 11,696,876; 11,258,982; 11,215,316; 11,216,210; 11,392,229; 11,391,963 | 11,201,096; 11,696,876; 11,258,982; 11,215,316; 11,216,210; 11,377,503; 11,377,273 | 4…10 |
+| fund the trader | 278,680 | 265,755 | 11 |
+| 12.7, the keeper's driver | 7 launches, 30 passes, 272 actions | 7 launches, 30 passes, 803 actions (see the departures) | 11 |
+| claims | 741,957 | 737,359 | 12 |
+| unpause | 60,544 | 60,544 | 13 |
+| 12.11a `setDexFactory` | 79,036 | 79,036 | 14 |
+| 12.11b `setPriceVenue` | 104,623 | 104,623 | 15 |
+| **Deploy-day comparison** | see below | see below | 15 |
+| `addon_main --simulate`, then the broadcast | 4 tx **3,674,598** (2,057,561; 906,940; 380,507; 329,590; signed limits 2,991,977; 1,327,486; 572,198; 494,587) | same | 15 (no Safe step) |
+| a batch at nonce 14 (inside the plan) | **refused** | **refused** | 15 |
+| `setPriceReader` V4_RECORDED_TWAP | 105,009 | 105,009 | 16 |
+| `setPriceVenue` recorder | 104,635 | 104,635 | 17 |
+| `setPriceReader` SAFE_SET_PRICE | 104,941 | 104,941 | 18 |
+| `setPriceVenue` feed | 104,623 | 104,623 | 19 |
+| `recorder.setKeeper` | 78,853 | 78,853 | 20 |
+| `setPrice` COOL | 80,299 | 80,299 | 21 |
+| `setPricePools` COOL (admit and route) | 361,685 | 361,685 | 22 |
+| `priceUsd(COOL)` | 12,345,678,900,000,000, `true` (before: 0, `false`) | same | 22 |
+| a launch on COOL | 11,130,315; token `0x603E…c2A3`, `launchCount` 8 | 11,130,315; token `0xc217…2B0E`, `launchCount` 8 | 22 |
+| `check --after addon` / scan `--after addon` | 251 checks, 0 mismatches / **CLEAN** (175 logs) | 251, 0 / **CLEAN** (156 logs) | 22 |
+
+COOL (`0xeb64…5b37`) is a real token, not a committed quote, as in D3. The Arc column's bundle, canary, trader and claims
+differences are the native USDC's token behaviour (the keeper's and the trade step's transaction counts differ with it too).
+
+**The gates.** `tools/portal9-broadcast addon-deploy` refused, through the CLI, each of: a rehearsal config (DEPLOY-12), raw
+key material in the environment, no wallet flag, two wallet flags (DEPLOY-13), a sender that is not `addresses.deployer`.
+DEPLOY-12 is the first of those, so **the CLI cannot run on a rehearsal config by design**. The add-on's deploy therefore
+ran through `addon_main` with three named substitutions and every other gate as written: `signer_checks` → `--unlocked`;
+`require_approved` → the forge gate's rehearsal branch; `addon_env` → the `.anvil` files. The real wallet and approval gates
+have not run end to end on any chain.
+
+**The deploy-day comparison, against the committed `.anvil` set (`A-*/compare.txt`). Both runs give the same result:**
+"deploy day: every target, selector and call the same; every other byte the same".
+
+- Byte-identical: the predicted file; bundles `configure` and `baskets` (json and md); `canary-claims` (json and md).
+- Equal but for one field: the canary manifest's `fund.sha256`, which follows the fund file.
+- Differing only in time- and price-dependent words, per file:
+
+| File | Words that differ |
+|---|---|
+| `canary-USDC`, `canary-cirBTC` | `deadline` |
+| `canary-EURC` | `deadline`, approve amount, `openingBuyQuote`, `minTokensOut`, `maxSeedQuote` |
+| `canary-XAUM`, `canary-ARGUS` | `deadline`, approve amount, `maxSeedQuote` |
+| `canary-bUSDC-EURC`, `canary-bUSDC-ARGUS` | `deadline`, approve amounts (3), mint amount, `maxSeedQuote`, `expectedTermsHash` |
+| `canary-fund` | transfer amounts (5) |
+
+#### (B) A recent block, 28,876,000 (after 27,050,844), plain anvil
+
+The line as D3 deployed it: no canaries (manifest: unpause 3, 12.11a 4, 12.11b 5), holders topped up on the fork, the anvil
+config's `measuredAtBlock` set locally. The add-on then ran through the same `addon_main`.
+
+| Step | Gas | `nonce()` after |
+|---|---|---|
+| The line through 12.11b; the add-on's deploy | 4 tx 3,674,598 | 6 |
+| A batch at nonce 5 (inside the plan) | **refused** | 6 |
+| Readers, venues, `setKeeper`; check and scan | 105,009; 104,635; 104,941; 104,623; 78,853; 251 / 0, CLEAN | 7…11 |
+| M1 on the canary token: `setPrice`, route | 80,299; 361,770; `priceUsd` 2,610,798,162,417 | 12, 13 |
+| Alerts, M1 route: 1 h left, then expired, then a new price | warn; critical and `priceUsd` false; new price 63,503 resolves | 14 |
+| `addFeed` WETH (real hookless v4 pool), canary (its own hooked pool) | 234,873; 277,020 | 15, 16 |
+| **The week, simulated:** 340 half-hourly samples on each feed, clock moved 1,800 s each, real swaps now and then | | 16 |
+| `setFeedParams` to the defaults: 30 s / 150 s / 10 samples | 69,259; 69,283 | 17, 18 |
+| **The keeper's duty, `rehearse-p9 --addon`, unedited** (below) | wrapped poke 60,925; signed limit about 95.8k | 18 |
+| Bands refused: 4+× hookless; 2+× hooked; D3's 3× hooked | **refused** by `addon_batch.py` | 18 |
+| `setBand` WETH (3.000×), canary (exactly 2.000×) | 86,947; 86,875 | 19, 20 |
+| `setPricePools` WETH (admit and route) | 433,451; `priceUsd` 2,334,877,870,029,451,776,863 | 21 |
+| The canary M1 → M3 (first try; see the departures) | 181,831; `priceUsd` 2,629,399,857,179 | 22 |
+| Launch on the recorded WETH quote | 11,220,784; token `0x051F…E4c6`, `launchCount` 4, level −177,800 | 22 |
+| A swap past the level with a thin feed | 373,966: **no latch and no revert** | 22 |
+| **The latching swap** (feed fresh) | 369,998; `BondPriceUpdated`, `BondLevelUpdated`, `Bonded` at open tick −102,788 | 22 |
+| Band edge (`setBand`) | 69,847: `p9:addon-band-edge` warn | 23 |
+| Out of band (`setBand`) | 69,847: critical, and `p9:quote-unpriced` critical; `priceUsd` false; an existing launch trades (257,431); a new launch **refused** (`0xcb08be81`) | 24 |
+| Back in band | 67,047: cleared | 25 |
+| Stale with a route | `p9:addon-feed-stale` **critical** on both, `addon-unreadable:…:Stale` critical, `priceUsd` false; 12 samples clear all of it | 25 |
+| `measure.py --recorded-route` | **WETH passes:** (a) 455 samples over 7.18 days, largest gap 1,816 s; (b) 3.9999 × floor; (c) largest position 0.1529. **Canary passes:** (a) 454 samples, 1,815 s; (b) 3.9999 ×; (c) exempt, a Portal 9 locker's position | 25 |
+| Switch, live: M3 → M1 | `setPrice` 63,521, route 130,815; `priceUsd` 2,892,339,842,896; `addon-m1-expiring` warn at 24 h left; check and scan clean | 26, 27 |
+| Switch, live: **M1 → M3 from a valid price** | 181,831; `priceUsd` 2,629,399,857,179; the M1 alert gone; check 251 / 0, scan **CLEAN** (1,050 logs) | 28 |
+
+Check and scan `--after addon` ran after each group of steps (10 times): 251 checks, 0 mismatches and CLEAN each time. The first try, after the enabling steps, failed on my wiring (forge cannot read a config outside the tree), was fixed and re-run at the same nonce.
+
+**The duty.** 60 samples; 60 early ticks sent nothing; 83 pokes proved in the journal (42 WETH, 41 canary); 26 live swap rounds
+during feeding; ticks moved [−198720, 404785] → [−198763, 404818]. A stale tick refused as `TickMoved(-198754,-197734,20)` with
+the keeper's nonce unmoved. `consult(600)` answered.
+
+**B18's "warning past maxAge with no route", never re-run until now: re-run, and it holds.** Both feeds warn with no route;
+`consult` refuses `Stale(194,150)`; asserted by the keeper's own script.
+
+#### Departures, and what to read with care
+
+1. **The week is simulated** in (B): 7.18 days by moving the clock, 1,800 s a sample, so (a)'s gap of about 1,815 s is my own
+   choice. (b) and (c) therefore measure a week I made: **both passes show that the tool and the route work, and say nothing
+   about the real pools' week.** The floors were set at measured depth ÷ 4, which is why (b) reads 3.9999.
+2. **`measure` ran after the routes, not before** as §6.8 orders it. Its first run failed silently (no `--rehearsal`; the stage
+   did not raise). It was found in review and re-run at nonce 25. So (B) shows that the measure passes on the routes, not that
+   it gated them.
+3. **The first M1 → M3 switch started from an expired price:** the simulated week (7.08 d) outran the 6 d expiry, so `priceUsd`
+   was already false. The switch was re-done live from a valid price (last two table rows). **Both are recorded.**
+4. **The latch needed real gas.** At an estimated limit `refreshBondPrice` is a no-op (38,806, no log), because
+   `QuoteRegistry._read` gives up when `gasleft()` is under the cap (150,000) × 64/63 plus overhead. With real gas it writes
+   (116,506 in a trace). This is known and handled by the keeper (`events.ts:30`, proof by `BondPriceUpdated`). A swap's
+   bounded read that fails latches nothing and reverts nothing, as designed.
+5. **The latching tick is far past the level** (−102,788 against −177,800), because my thin-feed buys had pushed it there first.
+   It shows the latch fires, not at what price it would on a real market.
+6. **The canary launched after the unpause through the Portal,** not through a canary batch; two earlier tries had already
+   mined (`0x66B8…`, `0x7C9d…`, from before the `LaunchExpired` fix: an idle anvil's next block jumps by wall clock), so
+   `launchCount` is higher than the table implies. The canary token is the third, `0x5D7e…92D7`.
+7. **The rehearsal keeper is the crank address,** `0xf39f…`. A fork has no dedicated key. The production refusal is tested by
+   unit tests (`addon_keeper_problem`; mutants A23-3…6), not here.
+8. **Keeper recovery shows one poke per tick:** the recovery tick in `rehearse-p9`'s report sends WETH's, and the canary's warn
+   remains until the next tick. In production the tick is every second. Not a defect.
+9. **`monitor_pass.ts` is my wiring of the keeper's monitor.** It binds only the add-on's readers, so the line's other quotes
+   print "liquidity reader binding missing". That is my wiring, not a keeper gap, and it does not touch the add-on alerts.
+10. **Local-only changes in the worktrees:** `rehearsal_safe.py`'s urlopen timeout 120 → 1800 s (cold reads through a 2.5 s
+    pacer), not committed; `ETH_RPC_TIMEOUT=1800`.
+11. **Retries:** an earlier plain attempt lost its fork to forge's fork timeout (kept: `A-plain/attempt1.out`). In the plain run
+    tabled here, `cast send` stopped waiting after 120 s though the launch had mined, and that step was finished from its receipt
+    (`A-plain/finish.out`). Arc's keeper driver
+    hit its receipt timeout at 12.7 under slow reads and **`crank` was re-run on the same fork** (hence 803 actions against 272);
+    its `passesCompleted` is still 30.
+
+#### What neither run can show
+
+- **A real 7 days of samples,** on the paid node, with a real dedicated `addon` key on the hosted keeper. The keeper's report
+  itself lists "hosted restart and seven-day operation" and "identity recovery/CTO lifecycle" as not demonstrated.
+- **The real wallet and approval gates** on `addon-deploy` (hardware wallet or keystore, `require_approved`), and real Safe
+  owners signing: every Safe step here is impersonated.
+- **The audit outcome:** AF-350's question to the auditor, including whether M3 is ever right for an Argus token.
+- **A real market:** every swap during feeding is mine. No arbitrageur, no manipulator with capital, no real depth changing
+  under a band. Manipulation cost stays design §5.2's arithmetic.
+- **Real Arc block production and fees:** both anvils mine on demand. Slot timing against real blocks, gas price and
+  inclusion delay for pokes are not exercised. Native USDC with the recorder's feeds was not run at the recent block: (B) is plain anvil with the stand-in.
+- **A real Portal 7/8 token on M1 through its life,** and the site (run C9) reading these routes: the site is not in this run.
+- **The official host's limits in production:** keeper B18's found item 8 stands; only the pacer enforces spacing here.
 
 ### (B17) A21's drop rehearsal re-run with keeper `a4d79665` at 12.7 (2026-10-31 UTC, keeper run B17; recorded in run A22, session (am-18))
 

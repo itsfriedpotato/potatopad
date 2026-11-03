@@ -1,0 +1,196 @@
+[
+ {
+  "step": "a batch inside the deploy's plan",
+  "refused": "Portal9 verify-batch REFUSED: Portal 9 addon set-reader SAFE_SET_PRICE (ADDON_CONTRACTS 5): nonce 5 is inside the deploy's plan: the add-on's first nonce is 6, after 12.11b (design \u00a77 item 6)"
+ },
+ {
+  "step": "set-reader V4_RECORDED_TWAP",
+  "nonce": 6,
+  "safeTxHash": "0x315594b25f6ddc3712e63f28c34b6334ef52156cbceda34bd56888d81e90c9e5",
+  "simulated": "simulated",
+  "result": "{\"hash\": \"0x986a000b431a2912e9d5cfc7206718a6c06c3e28fa63828e0e0b43043fecf8b3\", \"gasUsed\": 105009, \"nonce\": 7, \"approvals\": [\"0x871819ec69156e02279f01657cfa36aa61adb88f4d8f5e687e30ad6bd5611df9\", \"0x2cfd23078785e8f69d2a3c9f327625eb5403617eb75d24c8133e399fcd94bc79\"]}",
+  "note": ""
+ },
+ {
+  "step": "venue approve RECORDER",
+  "nonce": 7,
+  "safeTxHash": "0xed61417a58cb71b5ef42397c7eedf6bee7ef94993069a8232acf03e2d02f256d",
+  "simulated": "simulated",
+  "result": "{\"hash\": \"0x1ffb60b4680897f75c9410d9a9d8bf47ec9061d374c5e90062f02dea538bfe71\", \"gasUsed\": 104635, \"nonce\": 8, \"approvals\": [\"0xa98386e24f415161e78b56a908039c638d391606fb4d3585dc94609eca783a1b\", \"0x53e9763c969d72dca1a11707e5379e6dcf8b64889a2e4470b137f19a208290a6\"]}",
+  "note": "",
+  "evidence": "evidence: MATCHES every pin"
+ },
+ {
+  "step": "set-reader SAFE_SET_PRICE",
+  "nonce": 8,
+  "safeTxHash": "0xe0ad6219534f934e6d99202faeaa619d2946e89b06e74e4fb0ae23bcda4c11b8",
+  "simulated": "simulated",
+  "result": "{\"hash\": \"0xa8eaba517bf442cfc4779edfdf160cb9c6373572f78a13b0ba759ab73af394e6\", \"gasUsed\": 104941, \"nonce\": 9, \"approvals\": [\"0xfdebc11556940888bdc052af8085df38977c53831435420897e7ab9afa475b2b\", \"0x2b03a75f55b140d2d4b9d50a2546a5b704b0dbbcb1d02ff670fa646e1dbf0d67\"]}",
+  "note": ""
+ },
+ {
+  "step": "venue approve SAFE_FEED",
+  "nonce": 9,
+  "safeTxHash": "0xb23d8f5be515df8d8839301f556114d3bc42a203dad6c8d32a139f915ce31511",
+  "simulated": "simulated",
+  "result": "{\"hash\": \"0xc58f1035ad3ae91bbfe6212983e4315b72e1d1ef83ea2076d95adbb49088183c\", \"gasUsed\": 104623, \"nonce\": 10, \"approvals\": [\"0x3f60a569b3d501744989e648ebd34e6dff7f9d098ddbef93aa66f6195d4eec9d\", \"0x9674895783772619a1144e6cfa3d4367552fc03d806e5a97a6f8969b80c702f3\"]}",
+  "note": "",
+  "evidence": "evidence: MATCHES every pin"
+ },
+ {
+  "step": "keeper 0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+  "nonce": 10,
+  "safeTxHash": "0xe725ddc5a28739d26b3e9dddd69ca250d95453998e63f1ea56434f992765d30b",
+  "simulated": "simulated",
+  "result": "{\"hash\": \"0xad203e4d901360bc9fbcb13be1ffff7e63d5b65ce9e433343d2f543a413e7f7f\", \"gasUsed\": 78853, \"nonce\": 11, \"approvals\": [\"0x0c928965afb9398fd1402e4550e5e7d51101089553f05161986cfe68c7eaa512\", \"0xbdb5a4e007300ab738c4ea81408597614b9d7948343acd640e417199057a2c4b\"]}",
+  "note": ""
+ },
+ {
+  "step": "set-price CAN",
+  "nonce": 11,
+  "safeTxHash": "0x2e47fd80314c05326eb8c8079871817f3d009687ec957f27a795e8d566842237",
+  "simulated": "simulated",
+  "result": "{\"hash\": \"0x9f2ae2bb18a361833eb8ec578ed40662e3b82d44500d89d96a7400fc86036942\", \"gasUsed\": 80299, \"nonce\": 12, \"approvals\": [\"0x1da32b8e10d7a74e33149c2bebdceb70b910835c79b3d800b7483d8ef88486c7\", \"0x45b47aef732b27b3937864aae41caf4a935104679376b8967c48759e412642f4\"]}",
+  "note": ""
+ },
+ {
+  "step": "price pools CAN",
+  "nonce": 12,
+  "safeTxHash": "0xb6a90b260cfcb02d4d2d632c891369d3723deba8240f20697ae66d252f19ead9",
+  "simulated": "not simulated",
+  "result": "{\"hash\": \"0x307c30e7f759afbec2d783162e281ad7991f75b4fccc1daf474e0bd824b00c46\", \"gasUsed\": 361770, \"nonce\": 13, \"approvals\": [\"0x0517b5c27df487b84afe6eac70dbd4d040b393e3e38bf51bc18496f602e1ab2d\", \"0x79c6e7d14e57d17392a74fba31fd72da3a49a53a5d701b59fc5223c28f90b4ed\"]}",
+  "note": ""
+ },
+ {
+  "step": "set-price CAN",
+  "nonce": 13,
+  "safeTxHash": "0x56391e93b8bfd8b317757fb5ebd0f5e119e78e39e59ef738056c4e91f6738aa2",
+  "simulated": "simulated",
+  "result": "{\"hash\": \"0xecc2a4f3221cfec78e2bd192fd66567e0661325ed0e9273341f627f4aea4172e\", \"gasUsed\": 63503, \"nonce\": 14, \"approvals\": [\"0x9328b1097d62e79000b867286ecddfc1fe48c6d277e257e40cc143d4f9604250\", \"0xbd5c975c23ca553cf87a848354167fd7567e8cbbbe7b50f50b65ffd30efae75f\"]}",
+  "note": ""
+ },
+ {
+  "step": "add-feed WETH",
+  "nonce": 14,
+  "safeTxHash": "0x2fd91a5c9df47d1cb80987853894478e7b6e3b83a8ac00b7a69994f24f6df920",
+  "simulated": "simulated",
+  "result": "{\"hash\": \"0xa7539ec3719db6e070c1b11cf07426b6fe018fc0fc7112760afde10c772b973d\", \"gasUsed\": 234873, \"nonce\": 15, \"approvals\": [\"0x0022d32d6a2de6d8fa1e810a0fdacfc44149ab5f8764aba4fa7a29cc32aedafb\", \"0xcfb13a6525e20744635430d63deee7cd0e9862fd5b2a1973e4ff7643c819f619\"]}",
+  "note": ""
+ },
+ {
+  "step": "add-feed CAN",
+  "nonce": 15,
+  "safeTxHash": "0xd1bc24630b45782c9e9d31a92f32afc845d7cf27849647f2d74e2b439713d347",
+  "simulated": "simulated",
+  "result": "{\"hash\": \"0xfc656a580df5b4eda4718afaf706384362d5857811caf7435bbee1d5cc18c452\", \"gasUsed\": 277020, \"nonce\": 16, \"approvals\": [\"0x638bde881c69bc89a081d8e7c9523aadd36f818305227c7d5947ca9d23eb5579\", \"0xbea12db4ba6d2f53847f10f70606a0c1201ec418cbe88c6de5327e247ca972b8\"]}",
+  "note": ""
+ },
+ {
+  "step": "set-feed-params WETH",
+  "nonce": 16,
+  "safeTxHash": "0x75d08ea29e85e3cdd107f269de6f79040900226efeb27050eefbb0e57439f818",
+  "simulated": "simulated",
+  "result": "{\"hash\": \"0xd021375b626b6e9076f6e606f80ba3f799708d3d45495ee629ab524d16bd54bb\", \"gasUsed\": 69259, \"nonce\": 17, \"approvals\": [\"0xc1b8d3149ebd471d4a77790294d8972e518bf893d0e1f4d1b2eaa894fbe7a6d2\", \"0x5d423facff4505e0fa0566e9e216a95c1437287851becef3c4973fa0e8d3d2a5\"]}",
+  "note": ""
+ },
+ {
+  "step": "set-feed-params CAN",
+  "nonce": 17,
+  "safeTxHash": "0xf07d15c1d1fee26f7a07927dac61cff726cc305fdfa19efbd148ea047f39e208",
+  "simulated": "simulated",
+  "result": "{\"hash\": \"0x4dab1634b645d13a30fb9defd0c581d54b5379fbb9a9b1ebc35e627f96dc7400\", \"gasUsed\": 69283, \"nonce\": 18, \"approvals\": [\"0xf6f1d86aa3e8e146b058c014543e865f1cd503867d7168fcda93842d74e5571e\", \"0xee9b283758679cc7bf8114007e8cd71a5fe579226d152270ae9c091a8732836f\"]}",
+  "note": ""
+ },
+ {
+  "step": "a band over the ceiling",
+  "refused": "addon-batch REFUSED: set-band WETH: the band's hi / lo is 4.0000, above the hookless ceiling 4 (addon_batch.py BAND_CEILING_*; M's decision, ADDON_CONTRACTS.md \u00a71 and \u00a79)"
+ },
+ {
+  "step": "a band over the ceiling",
+  "refused": "addon-batch REFUSED: set-band CAN: the band's hi / lo is 2.0000, above the hooked ceiling 2 (addon_batch.py BAND_CEILING_*; M's decision, ADDON_CONTRACTS.md \u00a71 and \u00a79)"
+ },
+ {
+  "step": "run D3's 3x on a hooked key",
+  "refused": "addon-batch REFUSED: set-band CAN: the band's hi / lo is 3.0000, above the hooked ceiling 2 (addon_batch.py BAND_CEILING_*; M's decision, ADDON_CONTRACTS.md \u00a71 and \u00a79)"
+ },
+ {
+  "step": "set-band WETH",
+  "nonce": 18,
+  "safeTxHash": "0x211211e0692126fbfdb37ff70679d5c5778c5419e72d5aa620b15abe63b6764d",
+  "simulated": "simulated",
+  "result": "{\"hash\": \"0x870eb07096c8bc65628f6a4a18726bef110a77afe31ca578f22ff8d720a66e62\", \"gasUsed\": 86947, \"nonce\": 19, \"approvals\": [\"0x774d1eba376147de571796324db9ec48f8e4c63479a9ddea58c49fcdd334d2f3\", \"0x5180eab8a31d8e687a630ec204ef2d0b15f06bdf9b505a890c61072844027681\"]}",
+  "note": ""
+ },
+ {
+  "step": "set-band CAN",
+  "nonce": 19,
+  "safeTxHash": "0x3de714b6f7d8ee77974ac3bf1a0e935c9826dd8984cc31223214ea728f43a3b3",
+  "simulated": "simulated",
+  "result": "{\"hash\": \"0xda60b965e9997607a7b19221082c76848dfac9e2cc713bdead3eeba8e24d86e4\", \"gasUsed\": 86875, \"nonce\": 20, \"approvals\": [\"0xb9e86421e7d6b1a21dc0aae03cd4075b862926b863cb6cdbfc993c29b0241dd1\", \"0x6b2b36fd9a13c7415df9233829dd7c3f876881bec91bc4aeb195336afdfd61a7\"]}",
+  "note": ""
+ },
+ {
+  "step": "price pools WETH",
+  "nonce": 20,
+  "safeTxHash": "0x2eb6c487ac6c28a55f1cc256872fcbfe61ff68e247cc9f9dc4e575bd0402da26",
+  "simulated": "not simulated",
+  "result": "{\"hash\": \"0xed5acc1ec5f63936f285620e0b50793998a0512a6f2ab6a1b76889ab38e3dd55\", \"gasUsed\": 433451, \"nonce\": 21, \"approvals\": [\"0xa4ee0157ab983f13754f8885a9df04149c73e1fe7c37a3877567b3968e469692\", \"0x497659a9a2d1b9a7bb4ed77f564551cfed9f039e415fb806230e375d560257b7\"]}",
+  "note": ""
+ },
+ {
+  "step": "price pools CAN",
+  "nonce": 21,
+  "safeTxHash": "0xb21ad474f8bc5737d7da71a433652e24da436d9ba4828ae2e04392712e2272ba",
+  "simulated": "simulated",
+  "result": "{\"hash\": \"0x988f0ba847e48d6fed3a6afa8081ce6cfd70486a95c9796e895750b4ce67df30\", \"gasUsed\": 181831, \"nonce\": 22, \"approvals\": [\"0xaca30c02c3309a67f94f8f403b7d400bad3ab45ed1e09c3bf2caee8c40a1f93b\", \"0x7b8b5ea88a16e39f73e4dd90e0f3d84edc247d6a1073e6c4f1df8cf98999335c\"]}",
+  "note": ""
+ },
+ {
+  "step": "set-band WETH",
+  "nonce": 22,
+  "safeTxHash": "0x726686b5c187e4011962e69627d8405d4766cec6059c9722f8b985c340940740",
+  "simulated": "simulated",
+  "result": "{\"hash\": \"0xf228e9634360b25cac38f4c1c1d64706b93b1eae0d6e9ddb673f27c60ecba587\", \"gasUsed\": 69847, \"nonce\": 23, \"approvals\": [\"0xba79c05b49912251b27fae160d649f3863245c612dc505ec12465631d9e03981\", \"0x183fd61384266af5183c28f112364a1270c05793c87edae5b52c5719b4a6b9e3\"]}",
+  "note": ""
+ },
+ {
+  "step": "set-band WETH",
+  "nonce": 23,
+  "safeTxHash": "0xffe3cfd9871dc128838be3520eefe6938bd304d33f9c1a057bb95bd721125047",
+  "simulated": "simulated",
+  "result": "{\"hash\": \"0x5362c6b2da44be1947fff399b30925d7c39b871d1544963e8cae505467f8ed3a\", \"gasUsed\": 69847, \"nonce\": 24, \"approvals\": [\"0xbb346b7290a343bd06911049442b26cd6dbfa06cb8b3bcbc365e85e541ea2586\", \"0x2251c06284b307d71124ea021950ef70a94a978d8ffaad9483bacfe0bf6da7ff\"]}",
+  "note": ""
+ },
+ {
+  "step": "set-band WETH",
+  "nonce": 24,
+  "safeTxHash": "0x8ce023c1e78ce38c77f9dc478a38d62d341f408c134a5339a3b52cbbc2a3cbfc",
+  "simulated": "simulated",
+  "result": "{\"hash\": \"0xb05c652eca9eb1fbbec764743440da71d928d6091d22ba1301b61c46210ff5ab\", \"gasUsed\": 67047, \"nonce\": 25, \"approvals\": [\"0x74641f9cb5cb06324987f7c9943121dddb1738de46da69ec6cabe7fa683bafd4\", \"0x3bf457cb4497fe8fe8d0191cc00dc68eb9f0636c1f340fca66df828968e26385\"]}",
+  "note": ""
+ },
+ {
+  "step": "set-price CAN",
+  "nonce": 25,
+  "safeTxHash": "0x1e8eb6189fc068ce7d302a4199ece4da41fd14dc92c0d106075369326b004db3",
+  "simulated": "simulated",
+  "result": "{\"hash\": \"0xcb6bc48568735f06e0619266ee68bdcf5d69720a3e484aa2ad7fcbad00bba9a8\", \"gasUsed\": 63521, \"nonce\": 26, \"approvals\": [\"0xdb7c4fbb6c00ea099589cd712fe342e7ad6f1f27c694daa24557b12dd5dc72f0\", \"0xb45d491b5ba878f2e5fd060a06e206b184479070b9bc2c9c51a2af1387c99ff4\"]}",
+  "note": ""
+ },
+ {
+  "step": "price pools CAN",
+  "nonce": 26,
+  "safeTxHash": "0xb711833d9e674858585a6ce38bc1c5be1086b06d51915f73aaea72464191f92b",
+  "simulated": "simulated",
+  "result": "{\"hash\": \"0x0360aa25009c4938f0b2c8e505f5be93b9554adeef9b0cbe632ae095a6f44045\", \"gasUsed\": 130815, \"nonce\": 27, \"approvals\": [\"0x5996bd694a82f0a8c29e3201e1646a8efd4b52ef304ca3d8353bda3a8c517143\", \"0xceed2982144b2f721a5214eb7e1b54d8bf616bd8303ea06ccf0b76ef79a282af\"]}",
+  "note": ""
+ },
+ {
+  "step": "price pools CAN",
+  "nonce": 27,
+  "safeTxHash": "0xf822e5d3511bb638e05cd985bf59f07ee65a25fb80d1f36e2bc423fbfbf0e3f5",
+  "simulated": "simulated",
+  "result": "{\"hash\": \"0x548e7584c20fb34c819380c11e2cafac5c90bf210f951ea5ec6d7535d26669e1\", \"gasUsed\": 181831, \"nonce\": 28, \"approvals\": [\"0x8d20ddd91698e1d4157246a66db428c20c9d404c45705096a7a6b82fd8c14e2e\", \"0x499d82edcb29b360b4f69cf21c8a4e621b177870438c2db9b29be39286b5d5a4\"]}",
+  "note": ""
+ }
+]

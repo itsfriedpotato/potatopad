@@ -1,0 +1,9 @@
+{"token": "0x603E236A9ae83a408A68c032602728Aa511Bc2A3", "tx": "0xdf1dbb0d6cb7bcff456fbdc56542b4df1237e83a26de0d0086564527240c0b2c", "status": "0x1", "gasUsed": 11130315, "launchCount": 8, "note": "recorded from the receipt: cast stopped waiting after 120 s, the tx had been sent and was mined"}
+== addoncheck 01:29:33
+      checks: 251 mismatches: 0
+      Portal9 check passed (plain build: the line, the config, the Safe)
+    [addon] logs: 175 ({'registry': 64, 'wiring': 8, 'activity': 90, 'launch': 8, 'devlock': 3, 'addon': 2}), unknown 0; rpc 5 requests, 1 chunks, 0 splits, 0 duplicates dropped
+    [addon]   addon              ok
+    [addon] Portal9 eventscan CLEAN
+safe nonce end: 22
+DONE plain 01:29:36
