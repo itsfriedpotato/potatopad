@@ -1,6 +1,6 @@
 # migrate-checks
 
-Read-only Arc measurements and pre-signing checks for Argus Migrate. The measurement scripts print `SKIPPED` and exit 0 when `ARC_RPC_URL` is unset; that is not a result. The pre-signing checks, `plan-step10`, `sell-floor` and `late-quote`, exit 1 instead, because a missing check must not look like a pass.
+Read-only Arc measurements and pre-signing checks for Argus Migrate. The measurement scripts print `SKIPPED` and exit 0 when `ARC_RPC_URL` is unset; that is not a result. The pre-signing checks, `plan-step10`, `sell-floor`, `late-quote`, `bundle-sell` and `check-launch`, exit 1 instead, because a missing check must not look like a pass.
 
 ```
 npm ci --ignore-scripts
@@ -56,7 +56,7 @@ ARC_RPC_URL=... npx tsx src/classify-holders.ts --block <block> --holders holder
 | `RECORD_MISMATCH` | `launches(newToken)` disagrees with the event on quote, hook or pool id, the key doesn't hash to that pool id, or the orientation is wrong |
 | `LAUNCH_BEFORE_WITHDRAWAL` | At the launch's block the migration hadn't reached Withdrawn, so the sale can't have paid for it |
 | `TERMS_NOT_RUNBOOK` | Not buy tax 100, sell tax 100, dividends lane 0, wallet payout (step 8). The launch can't be repeated, so the exact terms stated with `--ack-launch-terms` get past it |
-| `SALE_TX` | `--sale-tx` doesn't have exactly one swap in the migration's `sourcePool` paying the Safe for exactly `withdrawnAmount`, after the withdrawal and before the launch. A stranger's swap bundled beside it is ignored. This reads the swap's recipient, not who paid: a stranger's swap of exactly that size paying the Safe would pass, if someone gave its hash |
+| `SALE_TX` | `--sale-tx` doesn't have exactly one swap in the migration's `sourcePool` paying the Safe for exactly `withdrawnAmount`, less any `--ack-sale-below-withdrawn`, after the withdrawal and before the launch. A stranger's swap bundled beside it is ignored. This reads the swap's recipient, not who paid: a stranger's swap of exactly that size paying the Safe would pass, if someone gave its hash |
 | `DEV_BUY_SHORT` | The seed, dev buy and launch fee spent more than a dollar less than the sale paid after the 2.5% (Y3, Y4). Half the money costs under 5% of the tokens, so the 70% floor can't see this. Only the exact shortfall, stated with `--ack-dev-buy-short`, gets past it |
 | `NO_DEV_BUY` | Not exactly one `OpeningBuy` for this token in the transaction (Y3) |
 | `DEV_BUY_NOT_TO_SAFE` | The dev buy was delivered to someone else (Y3) |
@@ -76,6 +76,61 @@ ARC_RPC_URL=... npx tsx src/classify-holders.ts --block <block> --holders holder
 Z2 proves the Safe launched this token, not that the launch's name, creator wallet or terms are the intended ones: those are printed for the signers to read. It also can't know that `ARC_RPC_URL` is honest: a local fork with doctored state reports chain 5042 too. And `MAX_INITIAL_SURPLUS_BPS` is a getter read, not a bytecode check: confirming the deployed contract is runbook step 3 (W7).
 
 **late-quote** computes R-7's numbers for a given old-token amount at one block: the source pool's exact output (`src/v3-math.ts`), the buy tax and any live surcharge, the new token's exact output (`src/v4-math.ts`, read through `PoolManager.extsload`), and the payout and penalty. It refuses a v4 protocol fee on the swap's side, which its math leaves out, and runtime code at `--migration` that isn't the pin. That's the runtime check only: a holder page should hold the address as a constant, because this tool doesn't take a deployment hash. It prints `minUsdcOut` and `minNewOut` with a stated slippage margin, 100 bps per swap by default. `minNewOut` is what the buy pays for `minUsdcOut`, less the margin again, because a sell that comes in at its own minimum leaves the buy that much less to spend. It refuses an amount that either swap can't fully take, because R-7 reverts on a partial fill. The holder page should use the same numbers, and quote again right before sending: the numbers are only right at the block they were read, and a claim can be sandwiched inside its minimums (AR-11). `v3-math` only sells token1, which is KAIRO's direction, so the tool refuses an old token that is token0.
+
+**bundle-sell** is runbook steps 5 and 6 as one Safe transaction (AA2): a DELEGATECALL to Safe's MultiSendCallOnly with three CALLs of no value: `withdrawDeposits(safe)`, `approve(SwapRouter02, amount)` and `exactInputSingle`, the same router, pool and calldata shape as `sell-floor`. `amount` is the migration's whole KAIRO balance at the read block, because `withdrawDeposits` takes the whole balance. `minOut` is `sell-floor`'s output less 1%, and `--floor-bps` can only tighten it. The 5% limit stays, by the same `checkAgainstReference`, against the snapshot block and about an hour ago.
+
+It runs every check on the deployment first, then refuses, exit 2 with a named reason: `WRONG_PHASE` (not Open), `DEPOSIT_WINDOW_OPEN`, `NOTHING_TO_WITHDRAW`, `NOT_A_SAFE`, `SAFE_HOLDS_KAIRO` (KAIRO already in the Safe stays unsold, so it has to be stated with `--ack-safe-kairo`), `MULTISEND_NOT_CANONICAL`, `BELOW_REFERENCE`, `POOL` and `STALE`. **`MULTISEND_NOT_CANONICAL` compares code, not just addresses**: the runtime's keccak at the read block against what was read on Arc at block 29,355,197, for all eight of Safe's MultiSends there (`MULTI_SEND_CODE` in `src/safe-tx.ts`). By default it picks the CallOnly for the Safe's `VERSION()`: v1.3.0 `0x40A2aCCbd92BCA938b02010E17A5b8929b49130D`, v1.4.1 `0x9641d764fc13c8B624c04430C7356C1C7C8102e2`, v1.5.0 `0xA83c336B20401Af773B6219BA5027174338D1836`.
+
+It then runs the batch through the Safe's real `execTransaction` on a local fork at the read block, with its real owners and threshold, and asserts the phase is Withdrawn, the Safe holds no KAIRO, it gained exactly the math's USDC and at least `minOut`, the contract holds none, the router keeps no allowance, and `plan-step10`'s sale check reads the receipt as the sale. It also runs the batch with the floor one raw unit above the pool's output, and asserts the whole thing reverted and moved nothing. It prints the batch, each inner call decoded, the `safeTxHash` from the Safe itself, and the transaction-builder JSON.
+
+**Sending KAIRO to the migration between the read and the execution** makes the withdrawal larger than the sale, which is fixed. The rest stays in the Safe. `plan-step10` then refuses `SALE_TX`, and `--ack-sale-below-withdrawn <raw>`, the exact difference, gets past it. That KAIRO needs selling separately.
+
+**The transaction builder picks its own MultiSend** for the Safe's version. The printed hash assumes the address printed beside it. If the app shows another, check it's in the list above: the hash will differ, and the JSON's three legs are what matters then. **Nothing here was run against the Safe web app:** there's no way to reach one from a fork, and whether it supports chain 5042 is unknown.
+
+**check-launch** is the pre-sign check for runbook step 8 (AA3). `--tx` is the exact Safe transaction: a flat `{ to, value, data, operation, nonce, safeTxGas, baseGas, gasPrice, gasToken, refundReceiver }`, or a transaction-builder export with exactly one transaction and raw `data`. A file with `contractMethod` set, or with a field this tool doesn't know, or for another chain or Safe, is refused (`TX_FILE`), because the builder app encodes from `contractMethod`, so what's signed need not be `data`. `--plan` is a JSON file:
+
+```json
+{
+  "name": "Kairo Reborn",
+  "symbol": "KAIRO2",
+  "payoutWallet": "0x.. the KAIRO team's wallet, which becomes the creator of record (Z1)",
+  "migration": "0x..",
+  "migrationDeployTx": "0x.. step 3's hash",
+  "safe": "0x..",
+  "portal": "0x..",
+  "saleTx": "0x.. bundle-sell's execution",
+  "slippageMarginBps": 50,
+  "alloc": [10000, 0, 0, 0],
+  "maxSeedQuoteRaw": "1000000",
+  "maxLaunchFeeRaw": "2000000",
+  "deadlineWindowSeconds": "86400",
+  "snipeList": []
+}
+```
+
+| Refused, exit 2 | What it means |
+|---|---|
+| `PORTAL_NOT_PINNED`, `NOT_PORTAL` | `to` isn't `ARC_PORTAL`, or while that's unset, the plan's and the migration's Portal. **A stub Portal both name still passes until `ARC_PORTAL` is set**, and the output says THE PORTAL IS NOT PINNED |
+| `LAUNCH_WITH_PERMIT`, `NOT_LAUNCH` | Not `launch` |
+| `NON_CANONICAL_CALLDATA` | Re-encoding the decoded call doesn't give these exact bytes, so another decoder could read them differently |
+| `DELEGATECALL`, `NONZERO_VALUE`, `REFUND_FIELDS` | Not a plain CALL. On Arc native value is USDC, so `value` and a Safe gas refund can each move the sale's money |
+| `STALE_NONCE` | The file names a nonce the Safe isn't at |
+| `QUOTE_NOT_USDC`, `NO_DEV_BUY`, `USDC_LEFT_OVER`, `OVERSPEND` | The opening buy isn't all of the Safe's USDC at the read block, minus exactly the seed and the launch fee (Y3, Y4). A stranger's dust gets past with `--ack-usdc-left`, the exact number, up to $1 |
+| `USDC_NOT_FROM_SALE` | The Safe's USDC isn't what `saleTx` paid less 2.5%, within $1. The fee hasn't gone out, or other money would be swept into the buy. **The Portal 9 admin Safe could hold protocol money.** `--ack-usdc-vs-sale=<signed exact difference>` gets past it |
+| `ALLOWANCE_SHORT` | The USDC approval, its own Safe transaction before this one, doesn't cover the launch |
+| `RECIPIENT_NOT_SAFE`, `DEV_LOCK` | The dev buy doesn't all reach the Safe |
+| `MIN_OUT_TOO_LOW`, `MIN_OUT_ABOVE_CURVE`, `CURVE_CANNOT_FILL` | `minTokensOut` isn't between `ceil(curve * (10000 - margin) / 10000)` and the curve. The curve is `src/launch-curve.ts`, and the margin's hard limit is 100 bps. The launch's pool doesn't exist before the launch, so nobody can move it first |
+| `TAXES_NOT_RUNBOOK`, `DIVIDENDS_LANE_NOT_ZERO`, `ALLOC_NOT_PLAN` | Not 1%/1%, dividends lane 0, and the plan's lanes |
+| `PAYOUT_NOT_TEAM`, `NAME_NOT_PLAN`, `SYMBOL_NOT_PLAN`, `SYMBOL_IS_QUOTE` | Compared byte for byte to the plan, and the symbol against the registry |
+| `TERMS_HASH` | Not `previewTerms` at the read block for these taxes and lanes |
+| `SEED_BOUND`, `FEE_BOUND` | `maxSeedQuote` or `maxLaunchFee` is below what's due, or above the plan's bound |
+| `DEADLINE_PAST`, `DEADLINE_TOO_FAR` | Not after the read block, or past the plan's window, whose hard limit is 7 days |
+| `SNIPE_LIST` | Not the plan's list |
+| `WRONG_PHASE`, `MIGRATION`, `NOT_A_SAFE`, `PLAN_FILE`, `Z2 SALE_TX` | The deployment's checks, Withdrawn, the owner is a Safe, the plan is well formed, and `saleTx` is the sale |
+
+It then runs the exact transaction through the Safe's real `execTransaction` on a local fork at the read block, and exits 3 unless: the launch succeeded and the Safe logged no failure; `Launched.launcher` and `OpeningBuy`'s recipient are the Safe; the output is at least `minTokensOut` and equals the curve's math to the raw unit; the Safe ends with no USDC beyond what was stated; the bonded flag isn't latched; the Safe holds exactly the dev buy; and `checkOwnLaunch`, `checkDevBuySpend` and `checkHoldingsComplete` pass on that receipt, as `plan-step10` will read it at step 9. It prints a line-by-line summary, the math, and the `safeTxHash` from the Safe itself.
+
+Both tools need Circle's `arc-anvil` (`ARC_ANVIL`, or `~/.arc-foundry/v0.8.0-2/bin/arc-anvil`), because plain anvil can't run Arc's USDC precompile. They reach `ARC_RPC_URL` from the fork only through the read-only relay. Exit codes: 0 good, 1 bad input or RPC, 2 refused, 3 the simulation disagreed. `npm run prove:check-launch` and `npm run prove:bundle-sell` hold them to the real line on a fork.
 
 **build-portal9-fixture.sh** regenerates `contracts-migrate/test/fixtures/portal9/` from the pinned Portal 9 commit, from a `git archive` and its own pinned submodule commits, with Portal 9's own compiler settings. `--check` rebuilds and fails unless the committed fixture comes out byte-identical.
 

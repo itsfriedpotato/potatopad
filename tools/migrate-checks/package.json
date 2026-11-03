@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Read-only Arc measurements and pre-signing checks for Argus Migrate: G1, G2, the step-10 planner and the step-6 sell floor.",
+  "description": "Read-only Arc measurements and pre-signing checks for Argus Migrate: G1, G2, the step-10 planner, the step-6 sell floor, the bundled sale and the launch check.",
   "scripts": {
     "g1": "tsx src/g1-block-timing.ts",
     "g2": "tsx src/g2-pool-check.ts",
@@ -17,7 +17,11 @@
     "late-quote": "tsx src/late-quote.ts",
     "prove:late-quote": "tsx scripts/prove-late-quote.ts",
     "prove:own-launch": "tsx scripts/prove-own-launch.ts",
-    "measure:z3": "tsx scripts/measure-z3.ts"
+    "measure:z3": "tsx scripts/measure-z3.ts",
+    "check-launch": "tsx src/check-launch.ts",
+    "bundle-sell": "tsx src/bundle-sell.ts",
+    "prove:check-launch": "tsx scripts/prove-check-launch.ts",
+    "prove:bundle-sell": "tsx scripts/prove-bundle-sell.ts"
   },
   "dependencies": {
     "viem": "2.57.14"
