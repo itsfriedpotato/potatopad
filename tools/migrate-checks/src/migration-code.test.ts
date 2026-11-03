@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { Hex } from "viem";
+import { ARC_PORTAL, portalPinProblem } from "./migration-checks.js";
 import { deploymentArgs, deploymentProblem, isPinnedMigration, maskRuntime, MIGRATION_PIN } from "./migration-code.js";
 
 const contracts = join(dirname(fileURLToPath(import.meta.url)), "../../../contracts-migrate");
@@ -80,4 +81,18 @@ test("another contract's deployment, a failed one, and a call are refused", () =
   assert.match(deploymentProblem({ ...good, status: "reverted" }, MIG)!, /reverted/);
   assert.match(deploymentProblem({ ...good, to: "0x00000000000000000000000000000000000000cc" }, MIG)!, /plain contract creation/);
   assert.match(deploymentProblem({ ...good, contractAddress: null }, MIG)!, /created/);
+});
+
+test("the tools' Portal pin equals the deploy script's", { skip: !existsSync(join(contracts, "script/DeployArgusMigration.s.sol")) }, () => {
+  const script = readFileSync(join(contracts, "script/DeployArgusMigration.s.sol"), "utf8");
+  const match = /ARC_PORTAL = (address\(0\)|0x[0-9a-fA-F]{40})/.exec(script);
+  assert.ok(match, "ARC_PORTAL not found in the script");
+  assert.equal(match[1] === "address(0)" ? null : match[1].toLowerCase(), ARC_PORTAL?.toLowerCase() ?? null);
+});
+test("a pinned Portal refuses any other, and no pin compares nothing", () => {
+  const a = "0x00000000000000000000000000000000000000aA";
+  const b = "0x00000000000000000000000000000000000000bB";
+  assert.match(portalPinProblem(a, b)!, /PORTAL_NOT_PINNED/);
+  assert.equal(portalPinProblem(a, a), null);
+  assert.equal(portalPinProblem(a, null), null);
 });

@@ -27,7 +27,7 @@ import { parseArgs } from "node:util";
 import { createPublicClient, encodeFunctionData, formatUnits, getAddress, http, isAddress, parseAbi, type Address, type PublicClient } from "viem";
 import { safeMessage, withRetry } from "./lib.js";
 import { readPoolState } from "./pool-state.js";
-import { migrationProblem } from "./migration-checks.js";
+import { migrationProblem, migrationSummary } from "./migration-checks.js";
 import { checkAgainstReference, computeFloor, FloorRefused, MAX_BELOW_REFERENCE_BPS, RECENT_REFERENCE_BLOCKS } from "./sell-floor-lib.js";
 import { sellToken1 } from "./v3-math.js";
 
@@ -167,6 +167,7 @@ async function main(): Promise<number> {
   console.log(`average price:   ${floor.averagePrice.toPrecision(6)} USDC per KAIRO`);
   console.log(`spot:            ${floor.spot.toPrecision(6)} USDC per KAIRO`);
   console.log(`below spot:      ${(floor.discountToSpot * 100).toFixed(2)}% on average. This is the curve, not slippage: a TWAP floor would revert (W3)`);
+  if (!rehearsal) for (const line of await migrationSummary({ client, chainId, block: blockNumber, migration: getAddress(values.migration!) })) console.log(line);
   if (reference) console.log(`reference:       ${formatUnits(reference.output, 6)} USDC at the migration's snapshot block ${reference.block}, ${formatUnits(reference.recentOutput, 6)} USDC at block ${reference.recentBlock}, ${recentText === undefined ? "about an hour ago" : `${recentBlocks} BLOCKS AGO, BY --recent-reference-blocks: the default is ${RECENT_REFERENCE_BLOCKS}, about an hour`}. This sale is ${reference.shortBps} bps below the higher, and the limit without a statement is ${MAX_BELOW_REFERENCE_BPS}. The 1% floor only covers movement after this read. A sell just before it can still take up to the limit, so don't sign blind: look at the pool's recent swaps.`);
   if (ackText !== undefined) console.log(`STATED BY HAND: --ack-below-reference-bps ${ackText} accepted this shortfall. Be sure of it.`);
   console.log(rehearsal ? `\nREHEARSAL CALLDATA. NOT FOR SIGNING.` : recentOverridden ? `\n--recent-reference-blocks WAS USED, SO THE RECENT CHECK WAS WEAKENED. NOT FOR SIGNING.` : `\nSAFE TRANSACTIONS, in order. Nothing has been sent. Re-run this at the block the Safe signs: the floor only holds at this block's state.`);

@@ -27,7 +27,7 @@
  * (src/migration-checks.ts), in any phase. Run it at runbook step 3 and again before step 5, because those checks can't be
  * overridden, and by step 9 the KAIRO is sold.
  *
- * Exit codes: 0 plan is good; 1 bad input or RPC failure; 2 refused before simulating; 3 the simulation disagreed.
+ * Exit codes: 0 plan is good; 1 bad input or RPC failure; 2 refused before simulating; 3 the simulation disagreed, or a stray balance needs stating.
  * With no ARC_RPC_URL this exits 1, unlike the measurement scripts: a missing check must not look like a skip.
  */
 import { spawn, type ChildProcess } from "node:child_process";
@@ -36,7 +36,7 @@ import type { Server } from "node:http";
 import { parseArgs } from "node:util";
 import { createPublicClient, encodeAbiParameters, encodeFunctionData, formatUnits, getAddress, http, isAddress, keccak256, parseAbi, TransactionNotFoundError, TransactionReceiptNotFoundError, type Abi, type Address, type Hex, type PublicClient } from "viem";
 import { safeMessage, withRetry } from "./lib.js";
-import { migrationProblem } from "./migration-checks.js";
+import { migrationProblem, migrationSummary } from "./migration-checks.js";
 import { assertPlannedTokenIsLaunched, checkDevBuySpend, checkHoldingsMatchDevBuy, checkOwnLaunch, checkSale, launchPoolId, OwnLaunchRefused, type LaunchRecord, type LaunchTx, type OwnLaunchEvidence } from "./own-launch.js";
 import { freePort, scrubbedEnv, startRelay } from "./rpc-relay.js";
 import { checkHoldingsComplete, computePlan, MAX_INITIAL_SURPLUS_BPS, parseBaseUnits, PlanRefused, type Plan } from "./step10-plan.js";
@@ -252,7 +252,7 @@ async function main(): Promise<number> {
   const url = process.env.ARC_RPC_URL;
   if (!url) throw new Error("ARC_RPC_URL is not set, so nothing was checked. Do not sign");
   const preflight = values.preflight === true;
-  if (preflight && (values["new-token"] || values["new-tokens-held"] || values["launch-tx"] || values["sale-tx"] || values.json)) throw new Error("--preflight takes only --migration, --safe, --portal and --migration-deploy-tx");
+  if (preflight && ["new-token", "new-tokens-held", "launch-tx", "sale-tx", "json", "ack-safe-supply-bps", "ack-held-below-dev-buy", "ack-held-above-dev-buy", "ack-dev-buy-short", "ack-launch-terms", "ack-launch-shape", "accept-existing-balance"].some((name) => values[name as keyof typeof values] !== undefined)) throw new Error("--preflight takes only --migration, --safe, --portal and --migration-deploy-tx");
   for (const name of preflight ? (["migration", "portal", "safe"] as const) : (["migration", "new-token", "portal", "safe"] as const)) {
     if (!values[name] || !isAddress(values[name]!, { strict: true })) throw new Error(`--${name} must be an address, with a valid checksum if it's mixed case`);
   }
@@ -295,7 +295,7 @@ async function main(): Promise<number> {
   if (preflight) {
     console.log(`chain ${chainId}, block ${blockNumber}${chainId === 31337 ? ". CHAIN 31337: Arc's pins, Y7 and V3's bounds were not checked" : ""}`);
     console.log(`PREFLIGHT OK: ${migration} is the audited code, created by ${deployTx} from the pinned creation code, owned by ${statedSafe}, on Portal ${statedPortal}.`);
-    console.log("Check --portal against Portal 9's deployment record: this can only compare it to the migration's.");
+    for (const line of await migrationSummary({ client, chainId, block: blockNumber, migration })) console.log(line);
     return 0;
   }
   const [phase, owner, oldToken, totalDeposited, maxSurplusBps, latePenaltyBps] = await Promise.all([m<number>("phase"), m<Address>("owner"), m<Address>("oldToken"), m<bigint>("totalDeposited"), m<bigint>("MAX_INITIAL_SURPLUS_BPS"), m<number>("latePenaltyBps")]);
@@ -337,7 +337,7 @@ async function main(): Promise<number> {
   console.log(`  sale      ${saleTx} paid ${sale.proceeds} raw USDC. After the 2.5% fee, the launch spent ${launch.spent}, ${sale.short} raw short of it.`);
   console.log(`  USDC      the Safe still holds ${usdcLeft} raw. Y4 says none of the sale's USDC is left over. Only the signers can tell what this is.`);
   console.log(`  deploy    ${deployTx} is this migration's deployment, by the pinned creation code.\n`);
-  console.log(`migration: oldToken ${oldToken}, latePenaltyBps ${latePenaltyBps}. Check these against the plan (W7).`);
+  for (const line of await migrationSummary({ client, chainId, block: blockNumber, migration })) console.log(line);
   console.log(`read on-chain: totalDeposited ${totalDeposited}, MAX_INITIAL_SURPLUS_BPS ${maxSurplusBps}, owner holds ${ownerBalance}`);
   console.log(`amount         = every new token the Safe holds = ${plan.amount} (${unit(plan.amount)})`);
   console.log(`rateWad        = floor(amount * 1e18 / totalDeposited) = ${plan.rateWad}`);

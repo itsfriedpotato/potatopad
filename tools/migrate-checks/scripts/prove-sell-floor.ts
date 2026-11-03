@@ -134,6 +134,8 @@ async function main() {
   const out = join(tmp, "floor.json");
   const clean = run([...signing, "--json", out]);
   assert(/WEAKENED. NOT FOR SIGNING/.test(clean.stdout), "a shortened recent check must say it isn't for signing");
+  assert(clean.stdout.includes(`Portal ${portal}`) && /THE PORTAL IS NOT PINNED/.test(clean.stdout) && /claimDuration 7776000 s, 90 days/.test(clean.stdout), "round 5: the sale's output must name the Portal and every duration");
+  pass("round 5 M-1, M-2: the sale's output names the Portal, says it isn't pinned, and prints every duration");
   expect(clean, 0, new RegExp(`reference: .*snapshot block ${snapshotBlock}`), "the sale with nobody ahead of it: exit 0, and the reference is printed");
   const floor = JSON.parse(readFileSync(out, "utf8"));
   assert(floor.belowReferenceBps <= 1, `the same pool at the pin: ${floor.belowReferenceBps} bps`);

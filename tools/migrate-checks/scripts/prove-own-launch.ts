@@ -547,6 +547,7 @@ async function main() {
   await setLineSafe(safe);
   const preflightGood = spawnSync("npx", ["tsx", "src/plan-step10.ts", ...preflightArgs(mig)], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
   assert(preflightGood.status === 0 && /PREFLIGHT OK/.test(preflightGood.stdout), `preflight: ${preflightGood.status} ${preflightGood.stderr}`);
+  assert(/phase 2 /.test(preflightGood.stdout) && /claimDuration 7776000 s, 90 days/.test(preflightGood.stdout) && /THE PORTAL IS NOT PINNED/.test(preflightGood.stdout), "round 5 M-2: preflight must print the phase, every immutable and the Portal caveat");
   pass("round 4 M-1: --preflight on a good deployment: exit 0, with no launch to cite yet");
   await setLineSafe(shortClaim);
   needs(await planner(preflightArgs(shortClaimMigration.mig), { keepLineSafe: true }), /MIGRATION_IMMUTABLES: claimDuration/, "round 4 M-1: --preflight on a one-day claim window: refused before anything irreversible");
@@ -555,6 +556,8 @@ async function main() {
   needs(await planner(preflightArgs(forged), { keepLineSafe: true }), /MIGRATION_PROVENANCE/, "round 4 M-1: --preflight on the forgery: refused");
   const preflightMixed = spawnSync("npx", ["tsx", "src/plan-step10.ts", ...preflightArgs(mig), "--new-token", token], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
   assert(preflightMixed.status === 1, `--preflight with a plan's inputs: ${preflightMixed.status}`);
+  const preflightAck = spawnSync("npx", ["tsx", "src/plan-step10.ts", ...preflightArgs(mig), "--ack-dev-buy-short", "1"], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
+  assert(preflightAck.status === 1, `--preflight with a statement: ${preflightAck.status}`);
   pass("--preflight with a plan's inputs: exit 1");
 
   // ---- round 3
