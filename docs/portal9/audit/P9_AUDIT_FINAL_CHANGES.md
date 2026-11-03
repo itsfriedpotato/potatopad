@@ -2097,12 +2097,12 @@ the keeper checks in a clean worktree of `bbade053`, Node 24.21.0):
 
 | Check | Result (run A21's in brackets) |
 |---|---|
-| `make test` | @@TEST@@ (698 / 698) |
-| `make test-fork` | @@FORK@@ (208 / 208). **A first run at `http://127.0.0.1:8591` failed 2 of 213, both from that URL, not from the code:** DEPLOY-12's expected refusal names a non-loopback URL, and the I6 gate reads a loopback node as a rehearsal. Both pass through `localhost`, the same pacer |
-| `make ci` | @@CI@@ |
-| `make addon-test` | @@ADDONTEST@@ |
+| `make test` | 72 suites, **702 / 702**, 381 s (698 / 698) |
+| `make test-fork` | 30 suites, **208 pass, 0 fail, 5 skipped**, 268 s; the 5 are D1's prototype suite, which skips without `ADDON_FORK_RPC`. The fork suites' 207 host requests through the pacer all answered 200 (208 / 208). **A first run at `http://127.0.0.1:8591` failed 2 of 213, both from that URL, not from the code:** DEPLOY-12's expected refusal names a non-loopback URL, and the I6 gate reads a loopback node as a rehearsal. Both pass through `localhost`, the same pacer |
+| `make ci` | **passes** at the final commit: session-log, build, sizes, test 702 / 702, reqs-strict PASS (119 / 119), audit-index **906 / 0 misses**, add-on build and sizes, pytests **569** / **81** / 6 / 18 / **14** (433 / 70 / 6 / 18 / 12), addon-lint, addon-test 173 / 173 |
+| `make addon-test` | 9 suites, **173 / 173** |
 | `make addon-test-fork` | **15 / 15**, on a fresh anvil at 28,876,000 with the line deployed through `check`, as `ADDON_CONTRACTS.md` says; run from the rehearsal worktree at `0099639f`: no audited path changed since |
-| `make mutate-check`, `pymutate --check` | @@MUTATE@@. New and moved: A23-1…A23-6 and D3-49, all **killed** (`f7ed399e`, `cd2da081`) |
+| `make mutate-check`, `pymutate --check` | `mutate-check` **41 lists, 476 valid** (467), add-on 5 lists, 228 valid; `pymutate --check` **22 lists, 483 valid** (329). These validate the lists; the runs that kill them are per list. New and moved: A23-1…A23-6 and D3-49, all **killed** (`f7ed399e`, `cd2da081`) |
 | `git diff 3fe7f7b7 HEAD -- contracts-portal9/src` | **empty** |
 | Root `SESSION_LOG.md` | byte-identical (`make ci` `session-log`) |
 
