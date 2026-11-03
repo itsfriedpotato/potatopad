@@ -1,9 +1,10 @@
 /**
- * Runbook step 10's planner (ruling W2, closes audit F-1). Works out `amount` from holdings and the rate from `amount`,
- * simulates the Safe's calls on a throwaway fork at the current block, checks the result, and prints what to sign.
+ * The set-the-rate planner (PRD v1.4 runbook step 9; ruling W2, closes audit F-1). `amount` is every new token the Safe holds
+ * and the rate comes from `amount`. It simulates the Safe's calls on a throwaway fork at the current block, checks the
+ * result, and prints what to sign. The tool keeps its old name; the step is now number 9.
  *
  *   ARC_RPC_URL=... npx tsx src/plan-step10.ts --migration 0x.. --new-token 0x.. --new-tokens-held <raw> \
- *       --operator 0x.. --reserve-in-deposit <raw> [--top-up-later <raw>] [--ack-total-reserve-bps N] [--ack-safe-supply-bps N] [--accept-existing-balance <raw>] [--json path]
+ *       [--ack-safe-supply-bps N] [--accept-existing-balance <raw>] [--json path]
  *
  * THERE IS NO RATE OPTION AND THERE MUST NEVER BE ONE. Unknown options are an error, by parseArgs' strict mode.
  *
@@ -13,9 +14,9 @@
  * 127.0.0.1, is killed on exit, and is the only place a transaction ever goes: nothing reaches ARC_RPC_URL but reads.
  * It forks through a small local relay, so the URL is not in anvil's argv (visible to `ps`) or in Foundry's cache.
  *
- * --operator is the EOA that did the second-0 buy-in (runbook step 9). Tokens still on it are holdings the rate would
- * leave out, so the plan is refused until they are in the Safe. If there was no buy-in, pass the Safe's own address. It
- * is a typed value, so the Safe's share of supply is checked too: below 70% the plan is refused until stated by hand.
+ * There is one dev buy and it lands on the Safe (Y3, X1), so nothing else should hold the tokens. The Safe's share of supply
+ * is the check on that: below 70% (X2) the plan is refused until stated by hand. There is no late reserve any more (Y6), so
+ * the only surplus is the rate's rounding.
  *
  * Exit codes: 0 plan is good; 1 bad input or RPC failure; 2 refused before simulating; 3 the simulation disagreed.
  * With no ARC_RPC_URL this exits 1, unlike the measurement scripts: a missing check must not look like a skip.
@@ -28,7 +29,7 @@ import { createServer } from "node:net";
 import { parseArgs } from "node:util";
 import { createPublicClient, encodeFunctionData, formatUnits, getAddress, http, isAddress, parseAbi, type Address, type Hex, type PublicClient } from "viem";
 import { safeMessage, withRetry } from "./lib.js";
-import { checkHoldingsComplete, computePlan, MAX_INITIAL_SURPLUS_BPS, OPERATOR_DUST_BPS, parseBaseUnits, PlanRefused, type Plan } from "./step10-plan.js";
+import { checkHoldingsComplete, computePlan, MAX_INITIAL_SURPLUS_BPS, parseBaseUnits, PlanRefused, type Plan } from "./step10-plan.js";
 
 const MIGRATION = parseAbi([
   "function phase() view returns (uint8)",
@@ -39,11 +40,9 @@ const MIGRATION = parseAbi([
   "function totalDeposited() view returns (uint256)",
   "function outstanding() view returns (uint256)",
   "function newTokenDeposited() view returns (uint256)",
-  "function lateReserve() view returns (uint256)",
   "function MAX_INITIAL_SURPLUS_BPS() view returns (uint256)",
   "function latePenaltyBps() view returns (uint16)",
   "function depositNewToken(address newToken_, uint256 amount, uint256 rateWad_)",
-  "function topUp(uint256 amount)",
 ]);
 const ERC20 = parseAbi([
   "function approve(address spender, uint256 amount) returns (bool)",
@@ -127,7 +126,7 @@ function startRelay(url: string, port: number): string {
 async function simulate(
   url: string,
   blockNumber: bigint,
-  a: { chainId: number; migration: Address; owner: Address; newToken: Address; existing: bigint; topUpLater: bigint; held: bigint; totalDeposited: bigint },
+  a: { chainId: number; migration: Address; owner: Address; newToken: Address; existing: bigint; held: bigint },
   plan: Plan,
 ) {
   const port = await freePort();
@@ -171,12 +170,11 @@ async function simulate(
 
   const checks: Array<[string, bigint | number | string, bigint | number | string]> = [];
   const check = (name: string, got: bigint | number | string, want: bigint | number | string) => checks.push([name, got, want]);
-  const [phase, rateWad, newToken, outstanding, lateReserve, credited, ownerAfter, migrationBalance, allowanceLeft] = await Promise.all([
+  const [phase, rateWad, newToken, outstanding, credited, ownerAfter, migrationBalance, allowanceLeft] = await Promise.all([
     m<number>("phase"),
     m<bigint>("rateWad"),
     m<Address>("newToken"),
     m<bigint>("outstanding"),
-    m<bigint>("lateReserve"),
     m<bigint>("newTokenDeposited"),
     balance(a.owner),
     balance(a.migration),
@@ -187,19 +185,10 @@ async function simulate(
   check("newToken", getAddress(newToken), a.newToken);
   check("outstanding == floor(totalDeposited * rateWad / 1e18)", outstanding, plan.outstanding);
   check("newTokenDeposited == amount (a shortfall means the token takes a fee on transfer)", credited, plan.amount);
-  check("lateReserve == amount - outstanding + any balance accepted beforehand", lateReserve, plan.amount - plan.outstanding + a.existing);
   check("contract balance == amount + any balance accepted beforehand", migrationBalance, plan.amount + a.existing);
-  check("Safe balance == held - amount", ownerAfter, a.held - plan.amount);
+  check("Safe balance == 0: it deposited everything", ownerAfter, 0n);
   check("allowance fully spent", allowanceLeft, 0n);
 
-  if (a.topUpLater > 0n) {
-    await send(a.newToken, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [a.migration, a.topUpLater] }), "approve for topUp");
-    await send(a.migration, encodeFunctionData({ abi: MIGRATION, functionName: "topUp", args: [a.topUpLater] }), "topUp");
-    const [reserveAfterTopUp, outstandingAfter, ownerEnd] = await Promise.all([m<bigint>("lateReserve"), m<bigint>("outstanding"), balance(a.owner)]);
-    check("after topUp: lateReserve == amount - outstanding + topUpLater + any balance accepted beforehand", reserveAfterTopUp, plan.amount - plan.outstanding + a.topUpLater + a.existing);
-    check("after topUp: outstanding unchanged", outstandingAfter, plan.outstanding);
-    check("after topUp: Safe balance == held - amount - topUpLater", ownerEnd, a.held - plan.amount - a.topUpLater);
-  }
   return checks;
 }
 
@@ -214,10 +203,6 @@ async function main(): Promise<number> {
       migration: { type: "string" },
       "new-token": { type: "string" },
       "new-tokens-held": { type: "string" },
-      operator: { type: "string" },
-      "reserve-in-deposit": { type: "string" },
-      "top-up-later": { type: "string" },
-      "ack-total-reserve-bps": { type: "string" },
       "ack-safe-supply-bps": { type: "string" },
       "accept-existing-balance": { type: "string" },
       json: { type: "string" },
@@ -225,16 +210,12 @@ async function main(): Promise<number> {
   });
   const url = process.env.ARC_RPC_URL;
   if (!url) throw new Error("ARC_RPC_URL is not set, so nothing was checked. Do not sign");
-  for (const name of ["migration", "new-token", "operator"] as const) {
+  for (const name of ["migration", "new-token"] as const) {
     if (!values[name] || !isAddress(values[name]!, { strict: false })) throw new Error(`--${name} must be an address`);
   }
   const migration = getAddress(values.migration!);
   const newToken = getAddress(values["new-token"]!);
-  const operator = getAddress(values.operator!);
   const held = parseBaseUnits("new-tokens-held", values["new-tokens-held"]);
-  const reserveInDeposit = parseBaseUnits("reserve-in-deposit", values["reserve-in-deposit"]);
-  const topUpLater = values["top-up-later"] === undefined ? 0n : parseBaseUnits("top-up-later", values["top-up-later"]);
-  const ack = values["ack-total-reserve-bps"] === undefined ? undefined : parseBaseUnits("ack-total-reserve-bps", values["ack-total-reserve-bps"]);
   const ackSupply = values["ack-safe-supply-bps"] === undefined ? undefined : parseBaseUnits("ack-safe-supply-bps", values["ack-safe-supply-bps"]);
   const acceptExisting = values["accept-existing-balance"] === undefined ? undefined : parseBaseUnits("accept-existing-balance", values["accept-existing-balance"]);
 
@@ -254,37 +235,33 @@ async function main(): Promise<number> {
   if (phase !== PHASE_WITHDRAWN) throw new PlanRefused(`the migration is in phase ${phase}. depositNewToken needs Withdrawn (${PHASE_WITHDRAWN})`);
   if (getAddress(oldToken) === newToken) throw new PlanRefused(`the new token is the old token ${oldToken}`);
   if (maxSurplusBps !== MAX_INITIAL_SURPLUS_BPS) throw new PlanRefused(`the contract's MAX_INITIAL_SURPLUS_BPS is ${maxSurplusBps}, and W1 says ${MAX_INITIAL_SURPLUS_BPS}: this isn't the contract that was audited. This reads one getter and is no check of the bytecode: runbook step 3 (W7) is`);
-  const [ownerBalance, operatorBalance, existing, decimals, symbol, supply] = await Promise.all([t<bigint>("balanceOf", [owner]), t<bigint>("balanceOf", [operator]), t<bigint>("balanceOf", [migration]), t<number>("decimals"), t<string>("symbol"), t<bigint>("totalSupply")]);
+  const [ownerBalance, existing, decimals, symbol, supply] = await Promise.all([t<bigint>("balanceOf", [owner]), t<bigint>("balanceOf", [migration]), t<number>("decimals"), t<string>("symbol"), t<bigint>("totalSupply")]);
 
   // The input that F-1 abuses. If holdings were worked out backwards from a rate, this is where it stops.
   if (ownerBalance !== held) throw new PlanRefused(`--new-tokens-held ${held} is not what the owner ${owner} holds: ${ownerBalance}. The amount comes from holdings, never from a rate`);
-  // Equal to the Safe's balance isn't the same as complete. Step 9's buy-in lands on the operator, and a rate worked out
-  // without those tokens is too low, permanently, and passes everything else here. That is F-1 by another route.
-  if (operator !== owner && operatorBalance * 10_000n > held * OPERATOR_DUST_BPS) throw new PlanRefused(`the operator ${operator} still holds ${operatorBalance} of the new token. Move it to the Safe first: holdings left out of the plan lower the rate for good`);
   const safeSupplyBps = checkHoldingsComplete(held, supply, ackSupply);
-  // Anyone can send the contract tokens before the deposit. Harmless, but it changes lateReserve, so it is stated, not assumed.
+  // Anyone can send the contract tokens before the deposit. They credit nobody and burn at day 90. Stated, not assumed.
   if (existing !== 0n && acceptExisting !== existing) {
-    throw new SimulationMismatch(`the migration already holds ${existing} of the new token, which would add to lateReserve. It is someone's donation and doesn't harm depositors. To plan around it, pass --accept-existing-balance ${existing}`);
+    throw new SimulationMismatch(`the migration already holds ${existing} of the new token, which credits nobody and burns at day 90. It is someone's donation and doesn't harm depositors. To plan around it, pass --accept-existing-balance ${existing}`);
   }
   if (existing === 0n && acceptExisting !== undefined && acceptExisting !== 0n) throw new PlanRefused(`--accept-existing-balance ${acceptExisting}, but the migration holds none`);
 
-  const plan = computePlan({ newTokensHeld: held, reserveInDeposit, topUpLater, totalDeposited, ackTotalReserveBps: ack });
+  const plan = computePlan({ newTokensHeld: held, totalDeposited });
 
   const unit = (raw: bigint) => `${formatUnits(raw, decimals)} ${symbol}`;
   console.log(`chain ${chainId}, block ${blockNumber} (head, ${headAge}s old), migration ${migration}, owner ${owner}`);
   console.log(`new token ${newToken} (${symbol}, ${decimals} decimals). Check this address against the launch: nothing here can.`);
   console.log(`migration: oldToken ${oldToken}, latePenaltyBps ${latePenaltyBps}. Check these against the plan (W7).`);
   console.log(`read on-chain: totalDeposited ${totalDeposited}, MAX_INITIAL_SURPLUS_BPS ${maxSurplusBps}, owner holds ${ownerBalance}`);
-  console.log(`inputs:        newTokensHeld ${held}, reserveInDeposit ${reserveInDeposit}, topUpLater ${topUpLater}`);
-  console.log(`amount         = held - topUpLater = ${plan.amount} (${unit(plan.amount)})`);
-  console.log(`rateWad        = floor((amount - reserveInDeposit) * 1e18 / totalDeposited) = ${plan.rateWad}`);
+  console.log(`amount         = every new token the Safe holds = ${plan.amount} (${unit(plan.amount)})`);
+  console.log(`rateWad        = floor(amount * 1e18 / totalDeposited) = ${plan.rateWad}`);
   console.log(`outstanding    = floor(totalDeposited * rateWad / 1e18) = ${plan.outstanding}`);
-  console.log(`late reserve   = amount - outstanding = ${plan.lateReserveAfterDeposit}, of which ${plan.roundingToReserve} is the rate's rounding (at most ${plan.roundingBound})`);
+  console.log(`rounding dust  = amount - outstanding = ${plan.roundingDust} (at most ${plan.roundingBound}). It burns at day 90.`);
   const pctOfSupply = (raw: bigint) => Number((raw * 10_000n) / supply) / 100;
-  console.log(`depositors get ${Number(plan.depositorShareBps) / 100}% of what the Safe holds, which is ${pctOfSupply(plan.outstanding)}% of the new token's total supply. ${Number(plan.totalReserveBps) / 100}% of holdings goes to late claims.`);
-  console.log(`READ THESE BEFORE SIGNING. The Safe holds ${Number(safeSupplyBps) / 100}% of the supply. PRD section 4 expects about 76.4% with no buy-in and about 91-95% with one. Less means tokens are somewhere else and the rate is too low for good. More tokens in the Safe than are meant for depositors would make it too high.`);
+  console.log(`depositors get ${pctOfSupply(plan.outstanding)}% of the new token's total supply.`);
+  console.log(`READ THIS BEFORE SIGNING. The Safe holds ${Number(safeSupplyBps) / 100}% of the supply. PRD section 4 expects 90.7% to 94.9% from the one dev buy. Less means tokens are somewhere else and the rate is too low for good. More tokens in the Safe than are meant for depositors would make it too high.`);
 
-  const checks = await simulate(url, blockNumber, { chainId, migration, owner, newToken, existing, topUpLater, held, totalDeposited }, plan);
+  const checks = await simulate(url, blockNumber, { chainId, migration, owner, newToken, existing, held }, plan);
   console.log(`\nSIMULATED from the owner on a local fork at block ${blockNumber}:`);
   let bad = 0;
   for (const [name, got, want] of checks) {
@@ -303,20 +280,12 @@ async function main(): Promise<number> {
   console.log(`2. to ${migration} (ArgusMigration), value 0`);
   console.log(`   depositNewToken(newToken_ ${newToken}, amount ${plan.amount}, rateWad_ ${plan.rateWad})`);
   console.log(`   data ${depositData}`);
-  const topUpTx = topUpLater > 0n ? { approveData: encodeFunctionData({ abi: ERC20, functionName: "approve", args: [migration, topUpLater] }), topUpData: encodeFunctionData({ abi: MIGRATION, functionName: "topUp", args: [topUpLater] }) } : undefined;
-  if (topUpTx) {
-    console.log(`THEN, in the open (topUp was simulated too):`);
-    console.log(`3. to ${newToken}, value 0: approve(spender ${migration}, amount ${topUpLater})`);
-    console.log(`   data ${topUpTx.approveData}`);
-    console.log(`4. to ${migration}, value 0: topUp(amount ${topUpLater})`);
-    console.log(`   data ${topUpTx.topUpData}`);
-  }
   console.log(`\nPLAN OK: ${checks.length} of ${checks.length} checks passed.`);
 
   if (values.json) {
     writeFileSync(
       values.json,
-      `${JSON.stringify({ chainId, block: blockNumber.toString(), migration, owner, newToken, amount: plan.amount.toString(), rateWad: plan.rateWad.toString(), outstanding: plan.outstanding.toString(), lateReserve: plan.lateReserveAfterDeposit.toString(), totalReserveBps: plan.totalReserveBps.toString(), depositorShareBps: plan.depositorShareBps.toString(), approveData, depositData, topUp: topUpTx ?? null }, null, 2)}\n`,
+      `${JSON.stringify({ chainId, block: blockNumber.toString(), migration, owner, newToken, amount: plan.amount.toString(), rateWad: plan.rateWad.toString(), outstanding: plan.outstanding.toString(), roundingDust: plan.roundingDust.toString(), approveData, depositData }, null, 2)}\n`,
     );
   }
   return 0;
