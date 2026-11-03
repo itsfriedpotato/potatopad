@@ -47,3 +47,15 @@ Moved late claims into the contract per PRD v1.4 (Y6), ran the whole migration o
 - Invariants 1 to 9: 1,382,400 calls, 11,182 real late claims. Mutants: 125, with 1 that can't be killed.
 - Open: `ARC_PORTAL` isn't pinned, so Arc deployment refuses. R-5 accepts a stranger's launch if signed. Y7's "creator of record" doesn't match Portal 9.
 - Nothing deployed, broadcast or pushed.
+
+## 2026-11-03: Argus Migrate M1.4
+
+Built Z2's own-launch check, ran the operator-tool audits (Z4) and re-measured Z3, per PRD v1.5. Full report: `docs/migrate/M1_4_REPORT.md`.
+
+- **Ready to push, not ready to launch.** Contract source unchanged: `d2aa158d...`. Tests: 213 passed, 0 failed, 0 skipped, including 19 fork tests.
+- Z2 proven on a fork with real Safes (v1.3.0, v1.4.1, v1.5.0) and the real Portal 9 line: `prove:own-launch` 49 of 49.
+- Audits took four full rounds and a narrow fifth: 2 Highs and 14 Mediums, all closed or, for the unpinned Portal, printed and gated. Round 2's High let a forged migration take every new token. The last commit has had no fresh review.
+- Launch gate: `ARC_PORTAL` needs O6. Until then a stub Portal naming the Safe would pass, and every tool's output says so.
+- `sell-floor` now bounds a sell ahead of the read to 5% instead of nothing; 4M KAIRO ahead still costs $2,123 on the 50% row.
+- Z3 at block 29,311,021: late claims pay about 3.5 to 3.9% of the on-time rate at d = 10%, 0.79 to 0.81% at 50%, 0.40% at 100%. PRD's 0.41% is the 100% figure.
+- Nothing deployed, broadcast or pushed.
