@@ -2,10 +2,13 @@
  * Runbook step 6's minimum-out (ruling W3): the exact V3 output for the actual withdrawn amount, read at the block the
  * Safe signs, minus 1%. Read-only. It prints what the Safe should sign and sends nothing.
  *
- *   ARC_RPC_URL=... npx tsx src/sell-floor.ts --amount <raw KAIRO> --safe 0xSafe --migration 0xMigration --migration-deploy-tx 0x.. [--ack-below-reference-bps N] [--json path]
+ *   ARC_RPC_URL=... npx tsx src/sell-floor.ts --amount <raw KAIRO> --safe 0xSafe --migration 0xMigration --portal 0xPortal --migration-deploy-tx 0x.. [--ack-below-reference-bps N] [--json path]
  *
  * The floor is relative to the pool at the read, so it says nothing about movement before the read. The tool therefore checks:
- *  - --migration is the audited contract, deployed by the pinned creation code, on KAIRO and its pool, in Withdrawn, owned by --safe, with withdrawnAmount == --amount;
+ *  - --migration passes every check on the deployment (src/migration-checks.ts): the audited contract, deployed by the pinned creation
+ *    code, on KAIRO and its pool, within ruling V3, owned by --safe, which is the Portal's admin Safe. Those can't be overridden, so
+ *    they run here, before the sale, not first at step 9;
+ *  - it's in Withdrawn, with withdrawnAmount == --amount;
  *  - the head is fresh;
  *  - this sale pays at least (10,000 - 500) / 10,000 of what it would have paid at the migration's snapshot block and about an hour
  *    ago, whichever is more, or the shortfall is stated by hand. The 1% and this 5% stack: this bounds what a sell before the read
@@ -24,7 +27,7 @@ import { parseArgs } from "node:util";
 import { createPublicClient, encodeFunctionData, formatUnits, getAddress, http, isAddress, parseAbi, type Address, type PublicClient } from "viem";
 import { safeMessage, withRetry } from "./lib.js";
 import { readPoolState } from "./pool-state.js";
-import { isPinnedMigration, notPinned, readDeploymentProblem } from "./migration-code.js";
+import { migrationProblem } from "./migration-checks.js";
 import { checkAgainstReference, computeFloor, FloorRefused, MAX_BELOW_REFERENCE_BPS, RECENT_REFERENCE_BLOCKS } from "./sell-floor-lib.js";
 import { sellToken1 } from "./v3-math.js";
 
@@ -60,6 +63,7 @@ async function main(): Promise<number> {
       safe: { type: "string" },
       migration: { type: "string" },
       "migration-deploy-tx": { type: "string" },
+      portal: { type: "string" },
       "ack-below-reference-bps": { type: "string" },
       "recent-reference-blocks": { type: "string" },
       rehearsal: { type: "boolean" },
@@ -70,7 +74,7 @@ async function main(): Promise<number> {
   const url = process.env.ARC_RPC_URL;
   if (!url) throw new Error("ARC_RPC_URL is not set, so no floor was computed");
   const rehearsal = values.rehearsal === true;
-  for (const name of ["safe", "migration", "recipient"] as const) {
+  for (const name of ["safe", "migration", "recipient", "portal"] as const) {
     if (values[name] !== undefined && !isAddress(values[name]!, { strict: true })) throw new Error(`--${name} must be an address, with a valid checksum if it's mixed case`);
   }
   if (values.block !== undefined && !/^\d+$/.test(values.block)) throw new Error("--block must be digits only");
@@ -79,13 +83,14 @@ async function main(): Promise<number> {
   const ackText = values["ack-below-reference-bps"];
   if (ackText !== undefined && !/^\d+$/.test(ackText)) throw new Error("--ack-below-reference-bps must be digits only");
   const recentText = values["recent-reference-blocks"];
-  if (recentText !== undefined && (!/^[1-9]\d*$/.test(recentText) || rehearsal)) throw new Error("--recent-reference-blocks must be a positive number of blocks, and doesn't apply to --rehearsal");
+  const recentOverridden = recentText !== undefined;
+  if (recentOverridden && (!/^[1-9]\d*$/.test(recentText) || rehearsal)) throw new Error("--recent-reference-blocks must be a positive number of blocks, and doesn't apply to --rehearsal");
   const recentBlocks = recentText === undefined ? RECENT_REFERENCE_BLOCKS : BigInt(recentText);
   if (!rehearsal) {
     if (!values["migration-deploy-tx"] || !/^0x[0-9a-fA-F]{64}$/.test(values["migration-deploy-tx"])) throw new Error("--migration-deploy-tx must be the migration's deployment transaction hash, recorded at runbook step 3");
-    if (!values.safe || !values.migration) throw new Error("--safe and --migration are required. --rehearsal gives a number at an old block that isn't for signing");
+    if (!values.safe || !values.migration || !values.portal) throw new Error("--safe, --migration and --portal are required. --rehearsal gives a number at an old block that isn't for signing");
     if (values.block !== undefined || values.recipient !== undefined) throw new Error("--block and --recipient only exist with --rehearsal: a floor for signing is read at the head, and pays the Safe");
-  } else if (values.safe || values.migration || values["migration-deploy-tx"] || ackText !== undefined) throw new Error("--safe, --migration and --ack-below-reference-bps don't apply to --rehearsal");
+  } else if (values.safe || values.migration || values.portal || values["migration-deploy-tx"] || ackText !== undefined) throw new Error("--safe, --migration and --ack-below-reference-bps don't apply to --rehearsal");
   const pool = POOL;
   const named = rehearsal ? values.recipient : values.safe;
   const recipient = named ? getAddress(named) : RECIPIENT_MSG_SENDER;
@@ -115,9 +120,8 @@ async function main(): Promise<number> {
   let heldLine = "";
   if (!rehearsal) {
     const migration = getAddress(values.migration!);
-    if (!isPinnedMigration(await withRetry(() => client.getCode({ address: migration, blockNumber })))) throw new FloorRefused(`MIGRATION_CODE: ${notPinned(migration)}`);
-    const deployProblem = await readDeploymentProblem(client, values["migration-deploy-tx"]!.toLowerCase() as `0x${string}`, migration, blockNumber);
-    if (deployProblem) throw new FloorRefused(`MIGRATION_PROVENANCE: ${deployProblem}`);
+    const problem = await migrationProblem({ client, chainId, block: blockNumber, migration, deployTx: values["migration-deploy-tx"]!.toLowerCase() as `0x${string}`, safe: recipient, portal: getAddress(values.portal!) });
+    if (problem) throw new FloorRefused(problem);
     const m = <T>(functionName: string) => withRetry(() => client.readContract({ address: migration, abi: MIGRATION, functionName: functionName as never, blockNumber }) as Promise<T>);
     const [phase, owner, oldToken, sourcePool, withdrawn, snapshotBlock] = await Promise.all([m<number>("phase"), m<Address>("owner"), m<Address>("oldToken"), m<Address>("sourcePool"), m<bigint>("withdrawnAmount"), m<bigint>("snapshotBlock")]);
     if (phase !== PHASE_WITHDRAWN) throw new FloorRefused(`the migration is in phase ${phase}. The sale comes after withdrawDeposits, in Withdrawn (${PHASE_WITHDRAWN})`);
@@ -131,7 +135,8 @@ async function main(): Promise<number> {
     const then = await readPoolState(client, pool, snapshotBlock);
     if (getAddress(then.token1) !== KAIRO || getAddress(then.token0) !== USDC) throw new FloorRefused(`pool ${pool} at the snapshot block is not token0 USDC / token1 KAIRO`);
     const output = sellToken1(then.sqrtPriceX96, then.tick, then.tickSpacing, then.liquidity, BigInt(then.feePips), then.initialized, amount).amountOut;
-    const recentBlock = blockNumber > recentBlocks ? blockNumber - recentBlocks : blockNumber;
+    if (recentBlocks >= blockNumber) throw new Error(`--recent-reference-blocks ${recentBlocks} goes back past the chain's start`);
+    const recentBlock = blockNumber - recentBlocks;
     const earlier = await readPoolState(client, pool, recentBlock);
     const recentOutput = sellToken1(earlier.sqrtPriceX96, earlier.tick, earlier.tickSpacing, earlier.liquidity, BigInt(earlier.feePips), earlier.initialized, amount).amountOut;
     const now = computeFloor(state, amount).sell.amountOut;
@@ -163,7 +168,8 @@ async function main(): Promise<number> {
   console.log(`spot:            ${floor.spot.toPrecision(6)} USDC per KAIRO`);
   console.log(`below spot:      ${(floor.discountToSpot * 100).toFixed(2)}% on average. This is the curve, not slippage: a TWAP floor would revert (W3)`);
   if (reference) console.log(`reference:       ${formatUnits(reference.output, 6)} USDC at the migration's snapshot block ${reference.block}, ${formatUnits(reference.recentOutput, 6)} USDC at block ${reference.recentBlock}, ${recentText === undefined ? "about an hour ago" : `${recentBlocks} BLOCKS AGO, BY --recent-reference-blocks: the default is ${RECENT_REFERENCE_BLOCKS}, about an hour`}. This sale is ${reference.shortBps} bps below the higher, and the limit without a statement is ${MAX_BELOW_REFERENCE_BPS}. The 1% floor only covers movement after this read. A sell just before it can still take up to the limit, so don't sign blind: look at the pool's recent swaps.`);
-  console.log(rehearsal ? `\nREHEARSAL CALLDATA. NOT FOR SIGNING.` : `\nSAFE TRANSACTIONS, in order. Nothing has been sent. Re-run this at the block the Safe signs: the floor only holds at this block's state.`);
+  if (ackText !== undefined) console.log(`STATED BY HAND: --ack-below-reference-bps ${ackText} accepted this shortfall. Be sure of it.`);
+  console.log(rehearsal ? `\nREHEARSAL CALLDATA. NOT FOR SIGNING.` : recentOverridden ? `\n--recent-reference-blocks WAS USED, SO THE RECENT CHECK WAS WEAKENED. NOT FOR SIGNING.` : `\nSAFE TRANSACTIONS, in order. Nothing has been sent. Re-run this at the block the Safe signs: the floor only holds at this block's state.`);
   console.log(`1. to ${KAIRO} (KAIRO), value 0`);
   console.log(`   approve(spender ${SWAP_ROUTER_02}, amount ${amount})`);
   console.log(`   data ${approveData}`);
@@ -183,6 +189,10 @@ async function main(): Promise<number> {
           block: Number(blockNumber),
           blocksBehindHead: Number(head - blockNumber),
           rehearsal,
+          readAt: new Date().toISOString(),
+          chainId,
+          recentReferenceOverridden: recentOverridden,
+          statedByHand: { belowReferenceBps: ackText ?? null },
           amountCheckedAgainstHolder: !rehearsal,
           referenceBlock: reference ? Number(reference.block) : null,
           referenceOutput: reference ? reference.output.toString() : null,

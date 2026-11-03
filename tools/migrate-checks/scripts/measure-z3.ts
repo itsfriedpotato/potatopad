@@ -38,9 +38,8 @@ const LATE_SIZES = [100_000n * 10n ** 18n, 1_000_000n * 10n ** 18n, 10_000_000n 
 const SHARES = [10n, 50n, 100n];
 const HOLDER = getAddress("0x00000000000000000000000000000000000c1a1e");
 const DEPLOYER = getAddress("0x000000000000000000000000000000000000de91");
-const LINE_SAFE = getAddress("0x0000000000000000000000000000000000005afe");
+const SAFE = getAddress("0x000000000000000000000000000000005afe0000"); // the line's admin Safe, as Y7 has it. Each row reverts, so one will do
 const FEE_WALLET = getAddress("0x000000000000000000000000000000000000fee0");
-const SAFE_BASE = 0x5afe0000n;
 const ERC20 = parseAbi(["function approve(address,uint256) returns (bool)", "function balanceOf(address) view returns (uint256)", "function transfer(address,uint256) returns (bool)", "function totalSupply() view returns (uint256)"]);
 
 const freePort = () =>
@@ -90,8 +89,8 @@ async function main() {
     return receipt;
   };
   const balance = (token: Address, who: Address) => client.readContract({ address: token, abi: ERC20, functionName: "balanceOf", args: [who] });
-  for (const a of [DEPLOYER, LINE_SAFE, HOLDER]) await raw("anvil_setBalance", [a, "0x3635C9ADC5DEA00000"]);
-  const { portal, hookFactory } = await deployPortal9Line({ tx, deployer: DEPLOYER, lineSafe: LINE_SAFE });
+  for (const a of [DEPLOYER, SAFE, HOLDER]) await raw("anvil_setBalance", [a, "0x3635C9ADC5DEA00000"]);
+  const { portal, hookFactory } = await deployPortal9Line({ tx, deployer: DEPLOYER, lineSafe: SAFE });
 
   // Find KAIRO's balance slot by writing and reading back, as forge's `deal` does.
   const slotFor = async (who: Address) => {
@@ -112,16 +111,14 @@ async function main() {
   let snap = baseSnap;
 
   const results: string[] = [];
-  let index = 0n;
   for (const share of SHARES) {
-    const safe = getAddress(`0x${(SAFE_BASE + index++).toString(16).padStart(40, "0")}`);
-    await raw("anvil_setBalance", [safe, "0x3635C9ADC5DEA00000"]);
+    const safe = SAFE;
     const deposit = (TOTAL * share) / 100n;
     const largest = LATE_SIZES[LATE_SIZES.length - 1];
     const snapshotBalance = deposit + largest;
     await raw("anvil_setStorageAt", [KAIRO, holderSlot, `0x${snapshotBalance.toString(16).padStart(64, "0")}`]);
     assert((await balance(KAIRO, HOLDER)) === snapshotBalance, "the written balance didn't take");
-    const deployed = await tx(safe, null, encodeDeployData({ abi: MIG.abi, bytecode: MIG.bytecode.object, args: [KAIRO, USDC, KAIRO_POOL, portal, safe, 300n, 90n * 86400n, 2500, 30n * 86400n] }), "deploy");
+    const deployed = await tx(safe, null, encodeDeployData({ abi: MIG.abi, bytecode: MIG.bytecode.object, args: [KAIRO, USDC, KAIRO_POOL, portal, safe, 86_400n, 90n * 86400n, 2500, 30n * 86400n] }), "deploy");
     const mig = getAddress(deployed.contractAddress!);
     const M = MIG.abi as Abi;
     const mcall = (name: string, args: unknown[]) => encodeFunctionData({ abi: M, functionName: name, args } as never);
@@ -129,13 +126,13 @@ async function main() {
     await tx(safe, mig, mcall("openDeposits", [leaf, block, "proof"]), "openDeposits");
     await tx(HOLDER, KAIRO, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [mig, snapshotBalance] }), "approve");
     await tx(HOLDER, mig, mcall("deposit", [deposit, snapshotBalance, []]), "deposit");
-    await raw("evm_increaseTime", [301]);
+    await raw("evm_increaseTime", [86_401]);
     await raw("evm_mine", []);
     await tx(safe, mig, mcall("withdrawDeposits", [safe]), "withdraw");
 
     // Runbook step 6: the sell, with sell-floor's own printed calldata.
     const floorOut = join(tmp, `floor-${share}.json`);
-    const floor = spawnSync("npx", ["tsx", "src/sell-floor.ts", "--amount", deposit.toString(), "--safe", safe, "--migration", mig, "--migration-deploy-tx", deployed.transactionHash, "--json", floorOut], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
+    const floor = spawnSync("npx", ["tsx", "src/sell-floor.ts", "--amount", deposit.toString(), "--safe", safe, "--migration", mig, "--portal", portal, "--migration-deploy-tx", deployed.transactionHash, "--json", floorOut], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
     assert(floor.status === 0, `sell-floor exit ${floor.status}: ${floor.stderr}`);
     const f = JSON.parse(readFileSync(floorOut, "utf8"));
     await tx(safe, KAIRO, f.approveData, "approve the router");

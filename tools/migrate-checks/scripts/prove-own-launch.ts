@@ -542,6 +542,21 @@ async function main() {
   await setLineSafe(runs[1].safe);
   needs(await planner(planArgs(mig, token, held, launch.transactionHash), { keepLineSafe: true }), /OWNER_NOT_LINE_SAFE/, "round 2 M-3: an owner that isn't the Portal's admin Safe (Y7): refused, OWNER_NOT_LINE_SAFE");
 
+  // ---- round 4 M-1: --preflight, in any phase, before anything irreversible
+  const preflightArgs = (m: Address) => ["--preflight", "--migration", m, "--safe", migInfo.get(m)!.safe, "--portal", portal, "--migration-deploy-tx", migInfo.get(m)!.deployTx];
+  await setLineSafe(safe);
+  const preflightGood = spawnSync("npx", ["tsx", "src/plan-step10.ts", ...preflightArgs(mig)], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
+  assert(preflightGood.status === 0 && /PREFLIGHT OK/.test(preflightGood.stdout), `preflight: ${preflightGood.status} ${preflightGood.stderr}`);
+  pass("round 4 M-1: --preflight on a good deployment: exit 0, with no launch to cite yet");
+  await setLineSafe(shortClaim);
+  needs(await planner(preflightArgs(shortClaimMigration.mig), { keepLineSafe: true }), /MIGRATION_IMMUTABLES: claimDuration/, "round 4 M-1: --preflight on a one-day claim window: refused before anything irreversible");
+  await setLineSafe(runs[1].safe);
+  needs(await planner(preflightArgs(mig), { keepLineSafe: true }), /OWNER_NOT_LINE_SAFE/, "round 4 M-1: --preflight on an owner that isn't the Portal's admin Safe: refused before anything irreversible");
+  needs(await planner(preflightArgs(forged), { keepLineSafe: true }), /MIGRATION_PROVENANCE/, "round 4 M-1: --preflight on the forgery: refused");
+  const preflightMixed = spawnSync("npx", ["tsx", "src/plan-step10.ts", ...preflightArgs(mig), "--new-token", token], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
+  assert(preflightMixed.status === 1, `--preflight with a plan's inputs: ${preflightMixed.status}`);
+  pass("--preflight with a plan's inputs: exit 1");
+
   // ---- round 3
   passes(await planner(planArgs(griefMigration.mig, griefLaunch.token, await balance(griefLaunch.token, griefSafe), griefedTx.transactionHash)), "round 3 M-1: a stranger bundled his own launch beside the SafeL2's signed launch: exit 0, because his launch is noise");
   const plainHeld = await balance(plainLaunch.token, plainSafe);
