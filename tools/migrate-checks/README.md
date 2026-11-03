@@ -10,7 +10,7 @@ ARC_RPC_URL=... npx tsx src/g2-pool-check.ts --block <block> --pool-logs pool.js
 ARC_RPC_URL=... npx tsx src/g2-recovery.ts --block <block> --depositable <raw KAIRO, from the snapshot tool> [--fixture path.json]
 ARC_RPC_URL=... npx tsx src/sell-floor.ts --amount <raw KAIRO> --safe <Safe> --migration <addr> --migration-deploy-tx <hash> [--ack-below-reference-bps N] [--json path.json]
 ARC_RPC_URL=... npx tsx src/sell-floor.ts --rehearsal --amount <raw KAIRO> [--block <block>] [--recipient <addr>] [--json path.json]
-ARC_RPC_URL=... npx tsx src/plan-step10.ts --migration <addr> --new-token <addr> --new-tokens-held <raw> --safe <addr> --portal <addr> --migration-deploy-tx <hash> --sale-tx <hash> --launch-tx <hash> [--ack-safe-supply-bps N] [--ack-held-below-dev-buy <raw>] [--ack-held-above-dev-buy <raw>] [--ack-dev-buy-short <raw>] [--ack-launch-terms buy,sell,dividends,mode] [--accept-existing-balance <raw>] [--json path.json]
+ARC_RPC_URL=... npx tsx src/plan-step10.ts --migration <addr> --new-token <addr> --new-tokens-held <raw> --safe <addr> --portal <addr> --migration-deploy-tx <hash> --sale-tx <hash> --launch-tx <hash> [--ack-safe-supply-bps N] [--ack-held-below-dev-buy <raw>] [--ack-held-above-dev-buy <raw>] [--ack-dev-buy-short <raw>] [--ack-launch-terms buy,sell,dividends,mode] [--ack-launch-shape <launch tx hash>] [--accept-existing-balance <raw>] [--json path.json]
 ARC_RPC_URL=... npx tsx src/late-quote.ts --migration <addr> --amount <raw old token> [--block N] [--slippage-bps 100] [--json path.json]
 ARC_RPC_URL=... npx tsx src/classify-holders.ts --block <block> --holders holder-contracts.csv --token <addr> --out out.csv [--logs token.jsonl]
 ```
@@ -28,9 +28,11 @@ ARC_RPC_URL=... npx tsx src/classify-holders.ts --block <block> --holders holder
 **The 1% floor only covers movement after the read.** Anyone holding KAIRO can sell first, and the floor follows them down. A real holder's 13M sold ahead of the 50% row's sale costs depositors 14.3% and still clears a 1% floor. So the tool also:
 - requires `--migration` and `--migration-deploy-tx`, and refuses unless it is the audited contract (`MIGRATION_CODE`), deployed by the pinned creation code (`MIGRATION_PROVENANCE`), on KAIRO and its pool, in Withdrawn, owned by `--safe`, with `withdrawnAmount == --amount`;
 - refuses a head over 600 seconds old (`STALE_HEAD`);
-- compares this sale to what the same amount would have paid at the migration's snapshot block, which nobody can move now and which the announcement's numbers came from. More than 5% below it is refused (`BELOW_REFERENCE`) until the exact shortfall in bps, rounded up, is stated with `--ack-below-reference-bps`.
+- compares this sale to what the same amount would have paid at the migration's snapshot block, which nobody can move now and which the announcement's numbers came from, and about an hour ago, because a rise during the window is otherwise room for a sell ahead of the read. More than 5% below the higher of the two is refused (`BELOW_REFERENCE`) until the exact shortfall in bps, rounded up, is stated with `--ack-below-reference-bps`.
 
-**What that leaves:** a sell ahead of the read that stays under the 5% can still be taken. On the 50% row, measured: 4M KAIRO ahead passes at 484 bps, which is $2,123 less for depositors. Look at the pool's recent swaps before signing. Honest price falls during the 14-day window use up the same 5%, and then need the statement.
+**What that leaves:** a sell over an hour before the read, with the price left down, gets past the recent half: only the snapshot then applies. And a sell ahead of the read that stays under the 5% can still be taken. On the 50% row, measured: 4M KAIRO ahead passes at 484 bps, which is $2,123 less for depositors. Look at the pool's recent swaps before signing. Honest price falls during the 14-day window use up the same 5%, and then need the statement.
+
+`--recent-reference-blocks` shortens the hour, which weakens the check, and the output says so. It exists because a fork can't mine an hour of blocks in a proof: don't use it for signing.
 
 `--rehearsal` gives a number at any block, with none of those checks, and prints NOT FOR SIGNING. `scripts/sell-floor-fixture.ts` builds with it, and `contracts-migrate/test/fork/SellFloor.fork.t.sol` sends those bytes unchanged at three sizes and shows the same swap reverting with the floor raised 2%. `npm run prove:sell-floor` holds the checks to real swaps on a fork.
 
@@ -45,22 +47,22 @@ ARC_RPC_URL=... npx tsx src/classify-holders.ts --block <block> --holders holder
 | `TX_FAILED` | The transaction reverted |
 | `SAFE_EXECUTION_FAILED` | The owner Safe logged `ExecutionFailure`: with a nonzero `safeTxGas` the outer transaction can succeed while the call failed |
 | `NO_LAUNCH_EVENT` | No `Launched` from the migration's own `portal()`. The same event from any other contract doesn't count |
-| `MORE_THAN_ONE_LAUNCH` | The runbook has one launch |
+| `MORE_THAN_ONE_LAUNCH` | Two launches naming the Safe. A stranger's own launch bundled beside the Safe's is ignored |
 | `TOKEN_MISMATCH` | The event's token isn't `--new-token` |
 | `LAUNCHER_NOT_OWNER` | `Launched.launcher` isn't the owner. `creator` is never used for this: a contract launcher's payout wallet can name anyone |
-| `NOT_EXECUTED_BY_SAFE` | What the owner Safe executed, read from SafeL2's own `SafeMultiSigTransaction` log before the launch or else from the transaction's input, isn't `launch` on the Portal, alone or through a canonical MultiSend of only the USDC approve and the launch. A relayed `launchWithPermit`, a module, a MultiSend with any other leg, or a look-alike MultiSend is refused. A nested owner or a batch executor passes on a SafeL2's log. A non-L2 Safe must execute directly |
+| `NOT_EXECUTED_BY_SAFE` | What the owner Safe executed, read from SafeL2's own `SafeMultiSigTransaction` log before the launch or else from the transaction's input, isn't `launch` on the Portal, alone or through a canonical MultiSend of only the USDC approve and the launch. A relayed `launchWithPermit`, a module, a MultiSend with any other leg, or a look-alike MultiSend is refused. A nested owner or a batch executor passes on a SafeL2's log. A shape this can't read, such as a non-L2 Safe's wrapped execution or a fee and launch in one batch, has one way past: the transaction's hash, stated with `--ack-launch-shape`, which still needs `launcher == owner`, one launch naming the Safe and the Safe's `ExecutionSuccess` after it. A relayed `launchWithPermit` would pass that too, so the output says STATED BY HAND. Be sure |
 | `QUOTE_NOT_USDC` | The event's quote isn't the migration's `quoteToken`, or on chain 5042 that isn't USDC |
 | `RECORD_MISMATCH` | `launches(newToken)` disagrees with the event on quote, hook or pool id, the key doesn't hash to that pool id, or the orientation is wrong |
 | `LAUNCH_BEFORE_WITHDRAWAL` | At the launch's block the migration hadn't reached Withdrawn, so the sale can't have paid for it |
 | `TERMS_NOT_RUNBOOK` | Not buy tax 100, sell tax 100, dividends lane 0, wallet payout (step 8). The launch can't be repeated, so the exact terms stated with `--ack-launch-terms` get past it |
-| `SALE_TX` | `--sale-tx` isn't one swap in the migration's `sourcePool`, paying the Safe, of exactly `withdrawnAmount`, after the withdrawal and before the launch |
+| `SALE_TX` | `--sale-tx` doesn't have exactly one swap in the migration's `sourcePool` paying the Safe for exactly `withdrawnAmount`, after the withdrawal and before the launch. A stranger's swap bundled beside it is ignored. This reads the swap's recipient, not who paid: a stranger's swap of exactly that size paying the Safe would pass, if someone gave its hash |
 | `DEV_BUY_SHORT` | The seed, dev buy and launch fee spent more than a dollar less than the sale paid after the 2.5% (Y3, Y4). Half the money costs under 5% of the tokens, so the 70% floor can't see this. Only the exact shortfall, stated with `--ack-dev-buy-short`, gets past it |
 | `NO_DEV_BUY` | Not exactly one `OpeningBuy` for this token in the transaction (Y3) |
 | `DEV_BUY_NOT_TO_SAFE` | The dev buy was delivered to someone else (Y3) |
 | `HOLDINGS_DIFFER_FROM_DEV_BUY` | The Safe doesn't hold exactly the dev buy's output. A dev lock or a transfer, and the rate would be too low for good. Only the exact difference, stated with `--ack-held-below-dev-buy` or `--ack-held-above-dev-buy`, gets past it |
 | `PLANNED_TOKEN_MISMATCH` | The token in the printed `depositNewToken` isn't the event's token topic, compared as bytes |
 
-**Runbook step 8:** execute `launch` from the Safe, alone or batched with only the USDC approve, with no other leg. On a non-L2 Safe, call `execTransaction` directly, not through a relayer or batch executor. Check the calldata's terms, recipient, dev lock (none) and amount before signing: nothing here can see them until the launch has happened, and it can't be repeated.
+**Runbook step 8:** execute `launch` from the Safe, alone or batched with only the USDC approve, with no other leg, and send the fee (step 7) separately. On a non-L2 Safe, call `execTransaction` directly, not through a relayer or batch executor. Execute right after the last signature: `execTransaction` is permissionless once signed. Check the calldata's terms, recipient, dev lock (none) and amount before signing: nothing here can see them until the launch has happened, and it can't be repeated.
 
 **Runbook step 9:** take the hash of the Safe's step 8 execution from the Safe's transaction history and pass it as `--launch-tx`, the step 6 sale's as `--sale-tx`, and the step 3 deployment's as `--migration-deploy-tx`. The planner prints the transaction, block, Safe, Portal, token, quote, pool id, creator, terms and dev buy above the plan. Read them. The simulation also asserts that the pool the contract stores is the event's pool.
 

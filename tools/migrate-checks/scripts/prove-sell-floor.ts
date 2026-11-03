@@ -122,7 +122,9 @@ async function main() {
   const unwithdrawn = await newMigration();
   await tx(SAFE, unwithdrawn, mcall("openDeposits", [leaf, snapshotBlock, "proof"]), "open");
   const provenance = (m: Address) => ["--migration-deploy-tx", deployTxOf.get(m)!];
-  const signing = ["--amount", DEPOSIT.toString(), "--safe", SAFE, "--migration", mig, ...provenance(mig)];
+  // Mining an hour of blocks on arc-anvil takes over 5 minutes, so these runs shorten the recent reference to the block before
+  // the head, which is the pin's pool. The default hour runs on a real head in measure:z3.
+  const signing = ["--amount", DEPOSIT.toString(), "--safe", SAFE, "--migration", mig, ...provenance(mig), "--recent-reference-blocks", "1"];
 
   // ---- M-4: the fork's clock is still at the pin, so this is an endpoint that's behind
   expect(run(signing), 2, /STALE_HEAD/, "round 1 M-4: a stale endpoint is refused, STALE_HEAD, not labelled head");
@@ -187,7 +189,7 @@ async function main() {
   const short = ((reference - nowOut) * 10_000n + reference - 1n) / reference;
   console.log(`       the sale would have paid ${formatUnits(nowOut, 6)} USDC against ${formatUnits(reference, 6)}: ${short} bps below the reference`);
   expect(run([...signing, "--ack-below-reference-bps", (short - 1n).toString()]), 2, /is not the shortfall/, "a wrong statement of the shortfall is refused");
-  expect(run([...signing, "--ack-below-reference-bps", short.toString()]), 0, new RegExp(`${short} bps below it`), "only the exact shortfall stated by hand gets past it");
+  expect(run([...signing, "--ack-below-reference-bps", short.toString()]), 0, new RegExp(`${short} bps below the higher`), "only the exact shortfall stated by hand gets past it");
   await raw("evm_revert", [bigAttack]);
 
   // ---- what's left: an attack under the limit. Find the largest whole-million sell that still passes, and say what it costs.
@@ -205,6 +207,20 @@ async function main() {
   }
   assert(residual > 0n, "no sell under the limit passed, so the limit wasn't measured");
   pass("the limit's residual is measured and printed above");
+
+  // ---- round 3 M-4: a price rise during the window isn't room for a sell ahead of the read
+  const buyer = getAddress("0x00000000000000000000000000000000000b0b02");
+  await raw("anvil_setBalance", [buyer, `0x${(100_000n * 10n ** 18n).toString(16)}`]);
+  await tx(buyer, USDC, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [ROUTER, 10_000_000_000n] }), "buyer's approve");
+  await tx(buyer, ROUTER, encodeFunctionData({ abi: ROUTER_ABI, functionName: "exactInputSingle", args: [{ tokenIn: USDC, tokenOut: KAIRO, fee: 10000, recipient: buyer, amountIn: 10_000_000_000n, amountOutMinimum: 0n, sqrtPriceLimitX96: 0n }] }), "a $10k buy during the window");
+  await raw("anvil_mine", ["0x6"]);
+  const risen = run([...signing, "--json", quoted]);
+  assert(risen.status === 0, `after a rise: ${risen.stderr}`);
+  const risenOut = BigInt(JSON.parse(readFileSync(quoted, "utf8")).expectedUsdcOut);
+  assert(risenOut > reference, "the buy should have raised the sale's output");
+  await sellAhead(8n * 10n ** 24n);
+  expect(run(signing.map((v, i, all) => (all[i - 1] === "--recent-reference-blocks" ? "3" : v))), 2, /BELOW_REFERENCE/, `round 3 M-4: after a $10k rise took the sale from ${formatUnits(reference, 6)} to ${formatUnits(risenOut, 6)} USDC, a real holder's 8M sold ahead: refused, BELOW_REFERENCE, where it printed 0 bps against the snapshot`);
+  expect(run([...signing.slice(0, -2), "--recent-reference-blocks", "0"]), 1, /positive number/, "--recent-reference-blocks 0: exit 1");
   console.log(`\nPROOF PASSED: ${cases} cases. No anvil state left: the node stops with this script.`);
 }
 

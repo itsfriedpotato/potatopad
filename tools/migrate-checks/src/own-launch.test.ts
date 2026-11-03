@@ -93,6 +93,22 @@ test("a failure logged next to a launch is refused too", () => refuses(input({ l
 test("no Launched event is refused", () => refuses(input({ logs: [safeLog(SAFE_EXECUTION_SUCCESS_TOPIC, 9)] }), "NO_LAUNCH_EVENT"));
 test("the same event from another contract doesn't count", () => refuses(input({ logs: [launched({ address: STRANGER }), safeLog(SAFE_EXECUTION_SUCCESS_TOPIC, 9)] }), "NO_LAUNCH_EVENT"));
 test("two launches in one transaction are refused", () => refuses(input({ logs: [launched(), opening(), launched({ token: OTHER, logIndex: 6 }), safeLog(SAFE_EXECUTION_SUCCESS_TOPIC, 9)] }), "MORE_THAN_ONE_LAUNCH"));
+test("a stranger's launch beside the Safe's is noise, and his alone is a token mismatch or his launcher", () => {
+  const stranger = launched({ token: OTHER, launcher: STRANGER, creator: STRANGER, logIndex: 3 });
+  assert.equal(checkOwnLaunch(input({ logs: [stranger, seedLog(), launched(), opening(), safeLog(SAFE_EXECUTION_SUCCESS_TOPIC, 9)] })).token, TOKEN);
+  refuses(input({ logs: [stranger], newToken: TOKEN }), "TOKEN_MISMATCH");
+});
+test("a shape the check can't read passes only with this transaction's hash stated, and still needs the launcher and the Safe's success", () => {
+  const wrapped = { to: STRANGER, data: "0xdeadbeef" as Hex };
+  refuses(input(wrapped), "NOT_EXECUTED_BY_SAFE");
+  const hash = input().tx.hash;
+  const e = checkOwnLaunch({ ...input(wrapped), ackShape: hash });
+  assert.equal(e.shapeStated, true);
+  assert.equal(checkOwnLaunch(input()).shapeStated, false);
+  assert.throws(() => checkOwnLaunch({ ...input(wrapped), ackShape: `0x${"11".repeat(32)}` }), /NOT_EXECUTED_BY_SAFE/);
+  assert.throws(() => checkOwnLaunch({ ...input({ ...wrapped, logs: [seedLog(), launched(), opening()] }), ackShape: hash }), /NOT_EXECUTED_BY_SAFE/);
+  assert.throws(() => checkOwnLaunch({ ...input({ ...wrapped, logs: [seedLog(), launched({ launcher: STRANGER }), opening(), safeLog(SAFE_EXECUTION_SUCCESS_TOPIC, 9)] }), ackShape: hash }), /LAUNCHER_NOT_OWNER/);
+});
 test("the Safe's launch paired with another token is refused", () => refuses(input({ newToken: OTHER }), "TOKEN_MISMATCH"));
 test("another launcher is refused", () => refuses(input({ logs: [launched({ launcher: STRANGER }), seedLog(), opening(), safeLog(SAFE_EXECUTION_SUCCESS_TOPIC, 9)] }), "LAUNCHER_NOT_OWNER"));
 test("a stranger naming the Safe as creator is refused: creator proves nothing", () => refuses(input({ logs: [launched({ launcher: STRANGER, creator: SAFE })] }), "LAUNCHER_NOT_OWNER"));
@@ -119,7 +135,7 @@ test("the Safe's execTransaction of something else is refused", () => refuses(in
 test("a delegatecall to the Portal is refused", () => refuses(input({ data: exec(PORTAL, LAUNCH_CALL, 1) }), "NOT_EXECUTED_BY_SAFE"));
 test("a canonical MultiSend of the approve and the launch passes", () => {
   assert.equal(checkOwnLaunch(input({ data: multi(leg(USDC, APPROVE_PORTAL), leg(PORTAL, LAUNCH_CALL)) })).token, TOKEN);
-  assert.equal(CANONICAL_MULTI_SENDS.size, 4);
+  assert.equal(CANONICAL_MULTI_SENDS.size, 8);
 });
 test("a MultiSend with any other leg is refused: the sale's money is what the launch must spend", () => {
   const transfer = encodeFunctionData({ abi: parseAbi(["function transfer(address,uint256)"]), functionName: "transfer", args: [STRANGER, 5n] });
@@ -138,6 +154,10 @@ test("a stranger's bundle fails it: the Safe's log before the launch isn't the l
   refuses(input({ to: STRANGER, data: "0xdeadbeef", logs: [...tail, multisigLog(PORTAL, LAUNCH_CALL, 0, 8), safeLog(SAFE_EXECUTION_SUCCESS_TOPIC, 9)] }), "NOT_EXECUTED_BY_SAFE");
 });
 test("another contract's SafeMultiSigTransaction isn't the Safe's word", () => refuses(input({ to: STRANGER, data: "0xdeadbeef", logs: [multisigLog(PORTAL, LAUNCH_CALL, 0, 2, STRANGER), seedLog(), launched(), opening(), safeLog(SAFE_EXECUTION_SUCCESS_TOPIC, 9)] }), "NOT_EXECUTED_BY_SAFE"));
+test("a MultiSend leg carrying value is refused: on Arc the native coin is USDC", () => {
+  const withValue = concatHex(["0x00", USDC, `0x${"0".repeat(63)}1`, `0x${((APPROVE_PORTAL.length - 2) / 2).toString(16).padStart(64, "0")}`, APPROVE_PORTAL]);
+  refuses(input({ data: multi(withValue, leg(PORTAL, LAUNCH_CALL)) }), "NOT_EXECUTED_BY_SAFE");
+});
 test("a MultiSend with a permit leg is refused", () => refuses(input({ data: multi(leg(PORTAL, `${LAUNCH_WITH_PERMIT_SELECTOR}00`)) }), "NOT_EXECUTED_BY_SAFE"));
 test("a MultiSend with no Portal leg, two Portal legs or a delegatecall leg is refused", () => {
   refuses(input({ data: multi(leg(USDC, LAUNCH_CALL)) }), "NOT_EXECUTED_BY_SAFE");
@@ -197,6 +217,7 @@ const sale = (o: { logs?: LaunchLog[]; status?: "success" | "reverted"; blockNum
   launch: { blockNumber: 100n, transactionIndex: 3 },
 });
 test("the sale is read from the pool's own log", () => assert.equal(checkSale(sale()), 40_000n));
+test("a stranger's swap bundled beside the sale is noise", () => assert.equal(checkSale(sale({ logs: [swapLog({ recipient: STRANGER, amount1: 1n, amount0: -1n }), swapLog({ logIndex: 2 })] })), 40_000n));
 test("the sale's refusals", () => {
   for (const bad of [sale({ status: "reverted" }), sale({ logs: [] }), sale({ logs: [swapLog(), swapLog({ logIndex: 2 })] }), sale({ logs: [swapLog({ address: STRANGER })] }), sale({ logs: [swapLog({ recipient: STRANGER })] }), sale({ withdrawn: 999n }), sale({ logs: [swapLog({ amount0: 5n })] }), sale({ phase: 1 }), sale({ blockNumber: 101n }), sale({ blockNumber: 100n, transactionIndex: 3 })]) assert.throws(() => checkSale(bad), /Z2 SALE_TX/);
 });

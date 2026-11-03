@@ -34,17 +34,21 @@ export function computeFloor(state: Pick<PoolState, "sqrtPriceX96" | "tick" | "t
 /**
  * The 1% floor only covers movement after the read. Anyone holding KAIRO can sell first, and the floor follows them down. So the
  * current output is compared to what this amount would have fetched at the migration's snapshot block, which nobody can move now
- * and which the announcement's numbers came from. Past the limit the plan stops, and the shortfall must be stated by hand.
+ * and which the announcement's numbers came from, and to what it would have fetched about an hour ago, because a price rise during
+ * the window is otherwise room for a sell ahead of the read that the snapshot can't see. The higher of the two is the reference.
+ * Past the limit the plan stops, and the shortfall must be stated by hand.
  */
 export const MAX_BELOW_REFERENCE_BPS = 500n;
+/** About an hour at Arc's measured 507 seconds per 1,000 blocks. */
+export const RECENT_REFERENCE_BLOCKS = 7_200n;
 
 /** Returns how far below the reference the current output is, in bps rounded up. */
 export function checkAgainstReference(current: bigint, reference: bigint, ackBps: bigint | undefined): bigint {
   if (reference <= 0n) throw new FloorRefused("the reference output is zero: the pool had no liquidity for this at the snapshot block");
   const short = current >= reference ? 0n : ((reference - current) * 10_000n + reference - 1n) / reference;
-  if (ackBps !== undefined && ackBps !== short) throw new FloorRefused(`BELOW_REFERENCE: --ack-below-reference-bps ${ackBps} is not the shortfall against the snapshot block's output`);
+  if (ackBps !== undefined && ackBps !== short) throw new FloorRefused(`BELOW_REFERENCE: --ack-below-reference-bps ${ackBps} is not the shortfall against the reference`);
   if (short > MAX_BELOW_REFERENCE_BPS && ackBps === undefined) {
-    throw new FloorRefused(`BELOW_REFERENCE: this sale would pay ${current} raw USDC, and at the snapshot block it would have paid ${reference}. That is over ${MAX_BELOW_REFERENCE_BPS} bps less. Someone may have sold into the pool just before this read, and they can buy back after you sell at the bottom. A re-run won't help: the floor follows the pool down. Look at the pool's recent swaps. If the fall is real, work out the shortfall in bps, rounded up, and pass it as --ack-below-reference-bps`);
+    throw new FloorRefused(`BELOW_REFERENCE: this sale would pay ${current} raw USDC, and at the snapshot block or about an hour ago it would have paid ${reference}. That is over ${MAX_BELOW_REFERENCE_BPS} bps less. Someone may have sold into the pool just before this read, and they can buy back after you sell at the bottom. A re-run won't help: the floor follows the pool down. Look at the pool's recent swaps. If the fall is real, work out the shortfall in bps, rounded up, and pass it as --ack-below-reference-bps`);
   }
   return short;
 }

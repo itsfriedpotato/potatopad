@@ -16,6 +16,10 @@
  *    word, so a wrapper doesn't matter, and a stranger's bundle fails it: that log wouldn't be a launch. That call must be `launch`
  *    on the Portal, directly or through a canonical MultiSend of only the USDC approve and the launch. Anything else in the batch,
  *    a USDC transfer say, is refused, because the sale's money is what the launch must spend. A module's execution is refused.
+ *  - execTransaction is permissionless once it's signed, so a stranger can wrap the Safe's signed launch or add noise beside it.
+ *    So only launches naming the Safe count, and other launches in the transaction are ignored. A shape the check still can't
+ *    read, on a launch that can't be repeated, has one way past: the transaction's hash, stated with --ack-launch-shape. It
+ *    still needs launcher == owner, one launch naming the Safe, and the Safe's ExecutionSuccess after it.
  *  - A Safe transaction with a nonzero safeTxGas can fail inside while the outer transaction succeeds, so a receipt's
  *    status alone isn't enough: `ExecutionFailure` is refused separately.
  */
@@ -39,8 +43,8 @@ export const SAFE_MULTISIG_TOPIC = toEventSelector(SAFE_L2_EVENTS[0]);
 const SWAP_EVENTS = parseAbi(["event Swap(address indexed sender, address indexed recipient, int256 amount0, int256 amount1, uint160 sqrtPriceX96, uint128 liquidity, int24 tick)"]);
 export const V3_SWAP_TOPIC = toEventSelector(SWAP_EVENTS[0]);
 const ERC20_APPROVE_SELECTOR = "0x095ea7b3";
-/** Safe's canonical MultiSend and MultiSendCallOnly, v1.3.0 and v1.4.1, on every chain. A delegatecall to anything else can do anything. */
-export const CANONICAL_MULTI_SENDS: ReadonlySet<string> = new Set(["0xA238CBeb142c10Ef7Ad8442C6D1f9E89e07e7761", "0x40A2aCCbd92BCA938b02010E17A5b8929b49130D", "0x38869bf66a61cF6bDB996A6aE40D5853Fd43B526", "0x9641d764fc13c8B624c04430C7356C1C7C8102e2"]);
+/** Safe's canonical MultiSend and MultiSendCallOnly: v1.3.0, v1.3.0 eip155, v1.4.1 and v1.5.0, each with code on Arc. A delegatecall to anything else can do anything. */
+export const CANONICAL_MULTI_SENDS: ReadonlySet<string> = new Set(["0xA238CBeb142c10Ef7Ad8442C6D1f9E89e07e7761", "0x40A2aCCbd92BCA938b02010E17A5b8929b49130D", "0x38869bf66a61cF6bDB996A6aE40D5853Fd43B526", "0x9641d764fc13c8B624c04430C7356C1C7C8102e2", "0x998739BFdAAdde7C933B942a68053933098f9EDa", "0xA1dabEF33b3B82c7814B6D82A79e50F4AC44102B", "0x218543288004CD07832472D464648173c77D7eB7", "0xA83c336B20401Af773B6219BA5027174338D1836"]);
 const LAUNCH_PARAMS = "(string,string,bytes32,bytes32,bytes32,uint16,uint16,uint16[4],address,(uint8,address,(address,uint16)[],bytes32,uint256),address[],uint256,address,uint256,(uint16,uint32,uint32,uint16),uint256,bytes32,uint256,uint256)";
 export const LAUNCH_SELECTOR = toFunctionSelector(`launch(${LAUNCH_PARAMS})`);
 export const LAUNCH_WITH_PERMIT_SELECTOR = toFunctionSelector(`launchWithPermit(${LAUNCH_PARAMS},(address,uint256,bytes))`);
@@ -120,6 +124,8 @@ export interface OwnLaunchInput {
   phaseAtLaunchBlock: number;
   /** "buy,sell,dividends,mode", stated by hand, for a launch that already happened on other terms. */
   ackTerms?: string;
+  /** This transaction's hash, stated by hand, for a Safe execution whose shape the check can't read. */
+  ackShape?: Hex;
 }
 export interface OwnLaunchEvidence {
   txHash: Hex;
@@ -143,6 +149,8 @@ export interface OwnLaunchEvidence {
   openingBuy: { recipient: Address; quoteIn: bigint; tokensOut: bigint };
   /** Everything the launch spent: seed, dev buy and launch fee. */
   spent: bigint;
+  /** True when --ack-launch-shape was what got this past the check of what the Safe executed. */
+  shapeStated: boolean;
 }
 
 /** Phase.Withdrawn, in the contract's enum. */
@@ -153,15 +161,15 @@ const DIVIDENDS_LANE = 2;
 const PAYOUT_MODE_WALLET = 0;
 
 /** The legs of a Safe MultiSend: operation(1) to(20) value(32) length(32) data. Null if it doesn't parse. */
-export function decodeMultiSendLegs(transactions: Hex): Array<{ operation: number; to: Address; data: Hex }> | null {
+export function decodeMultiSendLegs(transactions: Hex): Array<{ operation: number; to: Address; value: bigint; data: Hex }> | null {
   const b = Buffer.from(transactions.slice(2), "hex");
-  const legs: Array<{ operation: number; to: Address; data: Hex }> = [];
+  const legs: Array<{ operation: number; to: Address; value: bigint; data: Hex }> = [];
   for (let i = 0; i < b.length; ) {
     if (i + 85 > b.length) return null;
     const length = BigInt(`0x${b.subarray(i + 53, i + 85).toString("hex")}`);
     if (length > BigInt(b.length - i - 85)) return null;
     const end = i + 85 + Number(length);
-    legs.push({ operation: b[i], to: getAddress(`0x${b.subarray(i + 1, i + 21).toString("hex")}`), data: `0x${b.subarray(i + 85, end).toString("hex")}` });
+    legs.push({ operation: b[i], to: getAddress(`0x${b.subarray(i + 1, i + 21).toString("hex")}`), value: BigInt(`0x${b.subarray(i + 21, i + 53).toString("hex")}`), data: `0x${b.subarray(i + 85, end).toString("hex")}` });
     i = end;
   }
   return legs;
@@ -180,13 +188,13 @@ function callIsLaunch(to: Address, data: Hex, operation: number, portal: Address
   } catch {
     return false;
   }
-  if (!legs || legs.filter((l) => isLaunch(l.to, l.data, l.operation)).length !== 1) return false;
+  if (!legs || legs.some((l) => l.value !== 0n) || legs.filter((l) => isLaunch(l.to, l.data, l.operation)).length !== 1) return false;
   return legs.every((l) => isLaunch(l.to, l.data, l.operation) || (same(l.to, quote) && l.operation === 0 && l.data.slice(0, 10).toLowerCase() === ERC20_APPROVE_SELECTOR && l.data.length === 2 + 136 && BigInt(`0x${l.data.slice(10, 74)}`) === BigInt(portal)));
 }
 
 /** Throws unless the owner Safe's own execution, as read from the input or from its own log, was the launch. */
 function assertSafeExecutedLaunch(tx: LaunchTx, owner: Address, portal: Address, quote: Address, launchLogIndex: number): void {
-  const no = (why: string) => new OwnLaunchRefused("NOT_EXECUTED_BY_SAFE", `${tx.hash} ${why}. Z2 requires the owner Safe's own execTransaction of launch on the Portal, alone or batched with only the USDC approve through a canonical MultiSend. A relayed launchWithPermit or a module doesn't qualify`);
+  const no = (why: string) => new OwnLaunchRefused("NOT_EXECUTED_BY_SAFE", `${tx.hash} ${why}. Z2 requires the owner Safe's own execTransaction of launch on the Portal, alone or batched with only the USDC approve through a canonical MultiSend. A relayed launchWithPermit or a module doesn't qualify. If this really is the Safe's own execution, in a shape this can't read, say so by passing this transaction's hash as --ack-launch-shape`);
   const fromSafe = tx.logs.filter((l) => same(l.address, owner));
   // The nearest SafeL2 log before the launch is the execution the launch happened in.
   const announced = fromSafe.filter((l) => l.topics[0] === SAFE_MULTISIG_TOPIC && l.logIndex < launchLogIndex).sort((a, b) => b.logIndex - a.logIndex)[0];
@@ -225,13 +233,17 @@ export function checkOwnLaunch(i: OwnLaunchInput): OwnLaunchEvidence {
 
   const launchLogs = tx.logs.filter((l) => same(l.address, portal) && l.topics[0] === LAUNCHED_TOPIC);
   if (launchLogs.length === 0) throw new OwnLaunchRefused("NO_LAUNCH_EVENT", `${tx.hash} has no Launched event from the configured Portal ${portal}`);
-  if (launchLogs.length > 1) throw new OwnLaunchRefused("MORE_THAN_ONE_LAUNCH", `${tx.hash} has ${launchLogs.length} Launched events from ${portal}, and the runbook has one launch`);
-  const log = launchLogs[0];
-  const { args: e } = decodeEventLog({ abi: PORTAL_EVENTS, eventName: "Launched", topics: log.topics as [Hex, ...Hex[]], data: log.data, strict: true });
+  const decoded = launchLogs.map((l) => ({ log: l, e: decodeEventLog({ abi: PORTAL_EVENTS, eventName: "Launched", topics: l.topics as [Hex, ...Hex[]], data: l.data, strict: true }).args }));
+  // A stranger's own launch beside the Safe's signed one is noise. Two naming the Safe aren't the runbook's one launch.
+  if (decoded.filter((d) => same(d.e.launcher, owner)).length > 1) throw new OwnLaunchRefused("MORE_THAN_ONE_LAUNCH", `${tx.hash} has ${decoded.filter((d) => same(d.e.launcher, owner)).length} Launched events naming the Safe, and the runbook has one launch`);
+  const forToken = decoded.filter((d) => same(d.e.token, newToken));
+  if (forToken.length !== 1) throw new OwnLaunchRefused("TOKEN_MISMATCH", `${tx.hash} launched ${decoded.map((d) => getAddress(d.e.token)).join(", ")}, not --new-token ${newToken}`);
+  const { log, e } = forToken[0];
 
-  if (!same(e.token, newToken)) throw new OwnLaunchRefused("TOKEN_MISMATCH", `${tx.hash} launched ${getAddress(e.token)}, not --new-token ${newToken}`);
   if (!same(e.launcher, owner)) throw new OwnLaunchRefused("LAUNCHER_NOT_OWNER", `the launcher of ${newToken} is ${getAddress(e.launcher)}, not the owner Safe ${owner}. The event's creator was ${getAddress(e.creator)}, and that proves nothing: a contract launcher can name anyone`);
-  assertSafeExecutedLaunch(tx, owner, portal, quoteToken, log.logIndex);
+  const shapeStated = i.ackShape !== undefined;
+  if (i.ackShape !== undefined && i.ackShape.toLowerCase() !== tx.hash.toLowerCase()) throw new OwnLaunchRefused("NOT_EXECUTED_BY_SAFE", `--ack-launch-shape ${i.ackShape} isn't this transaction ${tx.hash}`);
+  if (!shapeStated) assertSafeExecutedLaunch(tx, owner, portal, quoteToken, log.logIndex);
   // The Safe logs ExecutionSuccess once its call has returned, so one must follow the launch.
   if (!fromSafe.some((l) => l.topics[0] === SAFE_EXECUTION_SUCCESS_TOPIC && l.logIndex > log.logIndex)) throw new OwnLaunchRefused("NOT_EXECUTED_BY_SAFE", `the owner Safe logged no ExecutionSuccess after the launch in ${tx.hash}`);
   if (!same(e.quote, quoteToken)) throw new OwnLaunchRefused("QUOTE_NOT_USDC", `the launch is quoted in ${getAddress(e.quote)}, not the migration's quote token ${quoteToken}`);
@@ -278,6 +290,7 @@ export function checkOwnLaunch(i: OwnLaunchInput): OwnLaunchEvidence {
     to: tx.to,
     openingBuy,
     spent: seed + openingBuy.quoteIn + e.launchFee,
+    shapeStated,
   };
 }
 
@@ -321,13 +334,15 @@ export interface SaleInput {
 export function checkSale(i: SaleInput): bigint {
   const no = (why: string) => new OwnLaunchRefused("SALE_TX", `${i.hash} ${why}`);
   if (i.status !== "success") throw no("reverted");
-  const swaps = i.logs.filter((l) => same(l.address, i.sourcePool) && l.topics[0] === V3_SWAP_TOPIC);
-  if (swaps.length !== 1) throw no(`has ${swaps.length} Swap events from the source pool ${i.sourcePool}, and W3 has one sale in one transaction`);
-  const { args } = decodeEventLog({ abi: SWAP_EVENTS, eventName: "Swap", topics: swaps[0].topics as [Hex, ...Hex[]], data: swaps[0].data, strict: true });
-  if (!same(args.recipient, i.owner)) throw no(`paid ${getAddress(args.recipient)}, not the owner Safe ${i.owner}`);
   const quoteIs0 = same(i.poolToken0, i.quoteToken);
-  const [oldDelta, quoteDelta] = quoteIs0 ? [args.amount1, args.amount0] : [args.amount0, args.amount1];
-  if (oldDelta !== i.withdrawnAmount) throw no(`sold ${oldDelta} of the old token, and the migration withdrew ${i.withdrawnAmount}`);
+  // Only the swap paying the Safe the whole withdrawal is the sale. A stranger's 1 KAIRO swap bundled beside it is noise.
+  const swaps = i.logs
+    .filter((l) => same(l.address, i.sourcePool) && l.topics[0] === V3_SWAP_TOPIC)
+    .map((l) => decodeEventLog({ abi: SWAP_EVENTS, eventName: "Swap", topics: l.topics as [Hex, ...Hex[]], data: l.data, strict: true }).args)
+    .map((a) => ({ recipient: a.recipient, oldDelta: quoteIs0 ? a.amount1 : a.amount0, quoteDelta: quoteIs0 ? a.amount0 : a.amount1 }));
+  const matching = swaps.filter((a) => same(a.recipient, i.owner) && a.oldDelta === i.withdrawnAmount);
+  if (matching.length !== 1) throw no(`has ${matching.length} swaps on the source pool ${i.sourcePool} paying the Safe ${i.owner} for exactly the ${i.withdrawnAmount} withdrawn, out of ${swaps.length} swaps. W3 has one sale in one transaction`);
+  const { quoteDelta } = matching[0];
   if (quoteDelta >= 0n) throw no(`paid no quote token: its delta is ${quoteDelta}`);
   if (i.phaseAtSaleBlock < PHASE_WITHDRAWN) throw no(`came before the withdrawal: the migration was in phase ${i.phaseAtSaleBlock}`);
   if (i.blockNumber > i.launch.blockNumber || (i.blockNumber === i.launch.blockNumber && i.transactionIndex >= i.launch.transactionIndex)) throw no("came after the launch, so the launch didn't spend it");

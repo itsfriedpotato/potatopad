@@ -39,6 +39,7 @@ const EXTSLOAD = parseAbi(["function extsload(bytes32 slot) view returns (bytes3
 const PHASE_CLAIMING = 3;
 const DEFAULT_SLIPPAGE_BPS = 100;
 const MAX_HEAD_AGE_SECONDS = 600n;
+const MAX_BLOCKS_BEHIND = 5n;
 /** PoolManager's `pools` mapping. StateLibrary.POOLS_SLOT. */
 const POOLS_SLOT = 6n;
 const TICKS_OFFSET = 4n;
@@ -96,7 +97,7 @@ async function main(): Promise<number> {
     const path = arg === "--json" ? process.argv[i + 1] : arg.startsWith("--json=") ? arg.slice("--json=".length) : undefined;
     if (path) rmSync(path, { force: true });
   });
-  const { values } = parseArgs({ options: { migration: { type: "string" }, amount: { type: "string" }, block: { type: "string" }, "slippage-bps": { type: "string" }, json: { type: "string" } } });
+  const { values } = parseArgs({ options: { rehearsal: { type: "boolean" }, migration: { type: "string" }, amount: { type: "string" }, block: { type: "string" }, "slippage-bps": { type: "string" }, json: { type: "string" } } });
   const url = process.env.ARC_RPC_URL;
   if (!url) throw new Error("ARC_RPC_URL is not set, so nothing was read");
   if (!values.migration || !isAddress(values.migration, { strict: true })) throw new Error("--migration must be an address, with a valid checksum if it's mixed case");
@@ -115,6 +116,7 @@ async function main(): Promise<number> {
   const headBlock = await withRetry(() => client.getBlock());
   const blockNumber = values.block === undefined ? headBlock.number : BigInt(values.block);
   if (blockNumber > headBlock.number) throw new Error(`block ${blockNumber} is beyond the head ${headBlock.number}`);
+  if (headBlock.number - blockNumber > MAX_BLOCKS_BEHIND && !values.rehearsal) throw new Refused(`block ${blockNumber} is ${headBlock.number - blockNumber} blocks behind the head. Minimums from an old block protect little. --rehearsal gives the numbers, marked not for sending`);
   const headAge = BigInt(Math.floor(Date.now() / 1000)) - headBlock.timestamp;
   if (values.block === undefined && chainId === 5042 && headAge > MAX_HEAD_AGE_SECONDS) throw new Refused(`the endpoint's head is ${headAge} seconds old, so these wouldn't be today's numbers`);
   const block = await withRetry(() => client.getBlock({ blockNumber }));
@@ -166,6 +168,8 @@ async function main(): Promise<number> {
   const old = (v: bigint) => `${formatUnits(v, oldDecimals)} ${oldSymbol}`;
   const usd = (v: bigint) => `${formatUnits(v, quoteDecimals)} USDC`;
   const fresh = (v: bigint) => `${formatUnits(v, newDecimals)} ${newSymbol}`;
+  if (values.rehearsal) console.log("REHEARSAL. NOT FOR SENDING.");
+  if (chainId === 31337) console.log("CHAIN 31337. NOT FOR SENDING.");
   console.log(`block ${blockNumber}${blockNumber === headBlock.number ? " (head)" : ` (${headBlock.number - blockNumber} BLOCKS BEHIND THE HEAD ${headBlock.number}: these numbers are old)`}, migration ${migration}`);
   console.log(`sell      ${old(amount)} on ${sourcePool}: ${usd(quote.usdcOut)} (the pool's own ${v3.feePips / 10_000}% fee is inside this)`);
   console.log(`buy tax   ${usd(quote.tax)} at ${buyTaxBps} bps${quote.surcharge === 0n ? "; the launch's surcharge window is over" : `, plus a ${usd(quote.surcharge)} launch surcharge: the 3-second window is still live`}`);
@@ -178,7 +182,7 @@ async function main(): Promise<number> {
   console.log(`\nThese are right at this block. Re-quote right before sending, with a near deadline. A claim can be sandwiched inside these minimums (AR-11), so a wider margin costs more when someone does.`);
 
   if (values.json) {
-    writeFileSync(values.json, `${JSON.stringify({ chainId, block: blockNumber.toString(), blocksBehindHead: (headBlock.number - blockNumber).toString(), migration, amount: amount.toString(), slippageBps, usdcOut: quote.usdcOut.toString(), tax: quote.tax.toString(), surcharge: quote.surcharge.toString(), netIn: quote.netIn.toString(), newGross: quote.newGross.toString(), payout: quote.payout.toString(), penalty: quote.penalty.toString(), minUsdcOut: quote.minUsdcOut.toString(), minNewOut: quote.minNewOut.toString(), selector: encodeFunctionData({ abi: MIGRATION, functionName: "lateDepositAndClaim", args: [0n, 0n, [], 0n, 0n, 0n] }).slice(0, 10) }, null, 2)}\n`);
+    writeFileSync(values.json, `${JSON.stringify({ rehearsal: values.rehearsal === true, chainId, block: blockNumber.toString(), blocksBehindHead: (headBlock.number - blockNumber).toString(), migration, amount: amount.toString(), slippageBps, usdcOut: quote.usdcOut.toString(), tax: quote.tax.toString(), surcharge: quote.surcharge.toString(), netIn: quote.netIn.toString(), newGross: quote.newGross.toString(), payout: quote.payout.toString(), penalty: quote.penalty.toString(), minUsdcOut: quote.minUsdcOut.toString(), minNewOut: quote.minNewOut.toString(), selector: encodeFunctionData({ abi: MIGRATION, functionName: "lateDepositAndClaim", args: [0n, 0n, [], 0n, 0n, 0n] }).slice(0, 10) }, null, 2)}\n`);
   }
   return 0;
 }

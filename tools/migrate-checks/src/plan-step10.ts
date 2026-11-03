@@ -174,8 +174,8 @@ async function simulate(
 }
 
 /** Reads what Z2 needs at the plan's block and hands it to the pure check. A missing transaction is a refusal; a failing endpoint isn't. */
-async function readOwnLaunch(client: PublicClient, a: { hash: Hex; head: bigint; migration: Address; owner: Address; newToken: Address; chainId: number; statedPortal: Address; ackTerms?: string }): Promise<{ evidence: OwnLaunchEvidence; launchIndex: number }> {
-  const { hash, head, migration, owner, newToken, chainId, statedPortal, ackTerms } = a;
+async function readOwnLaunch(client: PublicClient, a: { hash: Hex; head: bigint; migration: Address; owner: Address; newToken: Address; chainId: number; statedPortal: Address; ackTerms?: string; ackShape?: Hex }): Promise<{ evidence: OwnLaunchEvidence; launchIndex: number }> {
+  const { hash, head, migration, owner, newToken, chainId, statedPortal, ackTerms, ackShape } = a;
   const read = <T>(address: Address, abi: Abi, functionName: string, args?: readonly unknown[]) => withRetry(() => client.readContract({ address, abi, functionName: functionName as never, args: args as never, blockNumber: head }) as Promise<T>);
   const [portal, quoteToken] = await Promise.all([read<Address>(migration, MIGRATION, "portal"), read<Address>(migration, MIGRATION, "quoteToken")]);
   if (getAddress(portal) !== statedPortal) throw new PlanRefused(`PORTAL_MISMATCH: the migration's portal() is ${portal}, and --portal says ${statedPortal}`);
@@ -216,7 +216,7 @@ async function readOwnLaunch(client: PublicClient, a: { hash: Hex; head: bigint;
   const existedThen = ((await withRetry(() => client.getCode({ address: migration, blockNumber: receipt.blockNumber }))) ?? "0x") !== "0x";
   const phaseAtLaunchBlock = existedThen ? await withRetry(() => client.readContract({ address: migration, abi: MIGRATION, functionName: "phase", blockNumber: receipt.blockNumber })) : 0;
   const launchTx: LaunchTx = { hash, status: receipt.status, blockNumber: receipt.blockNumber, timestamp: mined.timestamp, from: getAddress(tx.from), to: tx.to ? getAddress(tx.to) : null, input: tx.input, logs: receipt.logs.map((l) => ({ address: l.address, topics: l.topics, data: l.data, logIndex: l.logIndex })) };
-  const evidence = checkOwnLaunch({ tx: launchTx, owner, portal, quoteToken, newToken, record: raw, phaseAtLaunchBlock, ackTerms });
+  const evidence = checkOwnLaunch({ tx: launchTx, owner, portal, quoteToken, newToken, record: raw, phaseAtLaunchBlock, ackTerms, ackShape });
   if (launchPoolId(newToken, quoteToken, evidence.hook) !== evidence.poolId) throw new OwnLaunchRefused("RECORD_MISMATCH", "the rebuilt key doesn't hash to the event's pool id");
   return { evidence, launchIndex: receipt.transactionIndex };
 }
@@ -259,6 +259,7 @@ async function main(): Promise<number> {
       "sale-tx": { type: "string" },
       "ack-dev-buy-short": { type: "string" },
       "ack-launch-terms": { type: "string" },
+      "ack-launch-shape": { type: "string" },
       "ack-held-below-dev-buy": { type: "string" },
       "ack-held-above-dev-buy": { type: "string" },
       "ack-safe-supply-bps": { type: "string" },
@@ -283,6 +284,8 @@ async function main(): Promise<number> {
   const ackShort = values["ack-dev-buy-short"] === undefined ? undefined : parseBaseUnits("ack-dev-buy-short", values["ack-dev-buy-short"]);
   const ackTerms = values["ack-launch-terms"];
   if (ackTerms !== undefined && !/^\d+,\d+,\d+,\d+$/.test(ackTerms)) throw new Error("--ack-launch-terms must be buy,sell,dividends,mode");
+  const ackShape = values["ack-launch-shape"];
+  if (ackShape !== undefined && !/^0x[0-9a-fA-F]{64}$/.test(ackShape)) throw new Error("--ack-launch-shape must be the launch transaction's hash");
   const migration = getAddress(values.migration!);
   const newToken = getAddress(values["new-token"]!);
   const held = parseBaseUnits("new-tokens-held", values["new-tokens-held"]);
@@ -311,7 +314,7 @@ async function main(): Promise<number> {
   if (phase !== PHASE_WITHDRAWN) throw new PlanRefused(`the migration is in phase ${phase}. depositNewToken needs Withdrawn (${PHASE_WITHDRAWN})`);
   if (getAddress(oldToken) === newToken) throw new PlanRefused(`the new token is the old token ${oldToken}`);
   if (maxSurplusBps !== MAX_INITIAL_SURPLUS_BPS) throw new PlanRefused(`the contract's MAX_INITIAL_SURPLUS_BPS is ${maxSurplusBps}, and W1 says ${MAX_INITIAL_SURPLUS_BPS}: this isn't the contract that was audited. This reads one getter and is no check of the bytecode: runbook step 3 (W7) is`);
-  const { evidence: launch, launchIndex } = await readOwnLaunch(client, { hash: launchTx.toLowerCase() as Hex, head: blockNumber, migration, owner, newToken, chainId, statedPortal, ackTerms });
+  const { evidence: launch, launchIndex } = await readOwnLaunch(client, { hash: launchTx.toLowerCase() as Hex, head: blockNumber, migration, owner, newToken, chainId, statedPortal, ackTerms, ackShape: ackShape as Hex | undefined });
   if (((await withRetry(() => client.getCode({ address: newToken, blockNumber }))) ?? "0x") === "0x") throw new PlanRefused(`no contract at new token ${newToken}`);
   const sale = await readSale(client, { hash: saleTx, head: blockNumber, migration, owner, launch, launchIndex, ackShort });
   const [ownerBalance, existing, decimals, symbol, supply] = await Promise.all([t<bigint>("balanceOf", [owner]), t<bigint>("balanceOf", [migration]), t<number>("decimals"), t<string>("symbol"), t<bigint>("totalSupply")]);
@@ -330,7 +333,9 @@ async function main(): Promise<number> {
 
   const unit = (raw: bigint) => `${formatUnits(raw, decimals)} ${symbol}`;
   console.log(`chain ${chainId}, block ${blockNumber} (head, ${headAge}s old), migration ${migration}, owner ${owner}`);
+  if (chainId === 31337) console.log("CHAIN 31337. NOT FOR SIGNING: Arc's pins, USDC, Y7, V3's bounds and the head's age were not checked.");
   console.log(`\nOWN LAUNCH (Z2): this transaction is the owner Safe's launch of exactly this token.`);
+  if (launch.shapeStated) console.log("  STATED BY HAND: --ack-launch-shape skipped the check of what the Safe executed. The launcher and the Safe's ExecutionSuccess are checked, but a launchWithPermit relayed on the Safe's signature would pass this too. Be sure.");
   console.log(`  tx        ${launch.txHash}, block ${launch.block}, sent by ${launch.from} to ${launch.to}`);
   console.log(`  Safe      ${launch.safe} (the migration's owner, and the event's launcher)`);
   console.log(`  Portal    ${launch.portal} (the migration's portal, and the event's emitter)`);
@@ -374,14 +379,14 @@ async function main(): Promise<number> {
   console.log(`2. to ${migration} (ArgusMigration), value 0`);
   console.log(`   depositNewToken(newToken_ ${newToken}, amount ${plan.amount}, rateWad_ ${plan.rateWad})`);
   console.log(`   data ${depositData}`);
-  console.log(`\nPLAN OK: ${checks.length} of ${checks.length} checks passed.`);
 
   if (values.json) {
     writeFileSync(
       values.json,
-      `${JSON.stringify({ chainId, block: blockNumber.toString(), migration, owner, newToken, launchTx: launch.txHash, launchBlock: launch.block.toString(), portal: launch.portal, launchedToken: launch.token, launchQuote: launch.quote, poolId: launch.poolId, hook: launch.hook, amount: plan.amount.toString(), rateWad: plan.rateWad.toString(), outstanding: plan.outstanding.toString(), roundingDust: plan.roundingDust.toString(), approveData, depositData }, null, 2)}\n`,
+      `${JSON.stringify({ ok: true, readAt: new Date().toISOString(), statedByHand: { safeSupplyBps: ackSupply?.toString() ?? null, heldBelowDevBuy: ackBelow?.toString() ?? null, heldAboveDevBuy: ackAbove?.toString() ?? null, devBuyShort: ackShort?.toString() ?? null, launchTerms: ackTerms ?? null, launchShape: ackShape ?? null, existingBalance: acceptExisting?.toString() ?? null }, chainId, block: blockNumber.toString(), migration, owner, newToken, launchTx: launch.txHash, launchBlock: launch.block.toString(), portal: launch.portal, launchedToken: launch.token, launchQuote: launch.quote, poolId: launch.poolId, hook: launch.hook, amount: plan.amount.toString(), rateWad: plan.rateWad.toString(), outstanding: plan.outstanding.toString(), roundingDust: plan.roundingDust.toString(), approveData, depositData }, null, 2)}\n`,
     );
   }
+  console.log(`\nPLAN OK: ${checks.length} of ${checks.length} checks passed.`);
   return 0;
 }
 

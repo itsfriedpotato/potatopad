@@ -40,6 +40,9 @@ const STRANGER = getAddress("0x00000000000000000000000000000000000bad01");
 const SAFE_FACTORY = getAddress("0xa6B71E26C5e0845f74c812102Ca7114b6a896AB2");
 const SAFE_L2_141 = getAddress("0x29fcB43b46531BcA003ddC8FCB67FFE91900C762");
 const SAFE_L2_130 = getAddress("0x3E5c63644E683549055b9Be8653de26E0B4CD36E");
+const SAFE_L2_150 = getAddress("0xEdd160fEBBD92E350D4D398fb636302fccd67C7e");
+const SAFE_150 = getAddress("0xFf51A5898e281Db6DfC7855790607438dF2ca44b");
+const MULTISEND_CALL_ONLY_150 = getAddress("0xA83c336B20401Af773B6219BA5027174338D1836");
 const OPENING_BUY = 47_000_000_000n;
 const DEPOSIT_WINDOW = 86_400n; // the least ruling V3 allows, and the planner holds chain 5042 to V3
 const ZERO = "0x0000000000000000000000000000000000000000" as Address;
@@ -220,7 +223,7 @@ async function main() {
 
   // ---- the Safe's own launch, on each Safe version a real Portal 9 admin Safe might be (O6 is still open)
   const runs: Array<{ version: string; safe: Address; mig: Address; token: Address; held: bigint; launch: TransactionReceipt }> = [];
-  for (const singleton of [SAFE_L2_141, SAFE_L2_130]) {
+  for (const singleton of [SAFE_L2_141, SAFE_L2_130, SAFE_L2_150]) {
     const safe = await newSafe(singleton);
     const version = await client.readContract({ address: safe, abi: SAFE, functionName: "VERSION" });
     const { mig } = await newMigration(safe);
@@ -391,6 +394,34 @@ async function main() {
   }
   const executorTx = await tx(STRANGER, MULTISEND_CALL_ONLY, encodeFunctionData({ abi: relayAbi, functionName: "multiSend", args: [concatHex([encodeLeg(executed, execData(USDC, execApprove)), encodeLeg(executed, execData(portal, viaExecutor.data))])] }), "the batch executor");
 
+  // ---- round 3 M-1: a stranger bundles his own launch, or a 1 KAIRO swap, beside the Safe's signed transaction. And a non-L2 Safe wrapped.
+  const griefSafe = await newSafe(SAFE_L2_141);
+  const griefMigration = await newMigration(griefSafe);
+  const griefLaunch = await prepareLaunch(griefSafe, USDC, "GRIEF");
+  await fundUsdc(griefSafe, OPENING_BUY + griefLaunch.seed);
+  await safeExec(griefSafe, USDC, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [portal, OPENING_BUY + griefLaunch.seed] }), "approve");
+  const griefNonce = await client.readContract({ address: griefSafe, abi: SAFE2, functionName: "nonce" });
+  await tx(SIGNER, griefSafe, encodeFunctionData({ abi: SAFE2, functionName: "approveHash", args: [await client.readContract({ address: griefSafe, abi: SAFE2, functionName: "getTransactionHash", args: [portal, 0n, griefLaunch.data, 0, 0n, 0n, 0n, ZERO, ZERO, griefNonce] })] }), "approveHash");
+  const noise = await prepareLaunch(MULTISEND_CALL_ONLY, USDC, "NOISE", { recipient: STRANGER, openingBuy: 0n });
+  await tx(USDC_FUNDER, USDC, encodeFunctionData({ abi: ERC20, functionName: "transfer", args: [MULTISEND_CALL_ONLY, noise.seed] }), "fund the noise");
+  const griefedTx = await tx(STRANGER, MULTISEND_CALL_ONLY, encodeFunctionData({ abi: relayAbi, functionName: "multiSend", args: [concatHex([encodeLeg(USDC, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [portal, noise.seed] })), encodeLeg(portal, noise.data), encodeLeg(griefSafe, execData(portal, griefLaunch.data))])] }), "the griefed launch");
+
+  const plainSafe = await newSafe(SAFE_150);
+  const plainMigration = await newMigration(plainSafe);
+  const plainLaunch = await prepareLaunch(plainSafe, USDC, "PLAIN");
+  await fundUsdc(plainSafe, OPENING_BUY + plainLaunch.seed);
+  await safeExec(plainSafe, USDC, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [portal, OPENING_BUY + plainLaunch.seed] }), "approve");
+  const plainNonce = await client.readContract({ address: plainSafe, abi: SAFE2, functionName: "nonce" });
+  await tx(SIGNER, plainSafe, encodeFunctionData({ abi: SAFE2, functionName: "approveHash", args: [await client.readContract({ address: plainSafe, abi: SAFE2, functionName: "getTransactionHash", args: [portal, 0n, plainLaunch.data, 0, 0n, 0n, 0n, ZERO, ZERO, plainNonce] })] }), "approveHash");
+  const plainWrapped = await tx(STRANGER, MULTISEND_CALL_ONLY, encodeFunctionData({ abi: relayAbi, functionName: "multiSend", args: [encodeLeg(plainSafe, execData(portal, plainLaunch.data))] }), "the wrapped non-L2 launch");
+
+  // ---- round 3 M-2: a v1.5.0 SafeL2 batching through v1.5.0's MultiSendCallOnly
+  const v15Safe = await newSafe(SAFE_L2_150);
+  const v15Migration = await newMigration(v15Safe);
+  const v15Launch = await prepareLaunch(v15Safe, USDC, "VFIVE");
+  await fundUsdc(v15Safe, OPENING_BUY + v15Launch.seed);
+  const v15Tx = await tx(SIGNER, v15Safe, opExec(MULTISEND_CALL_ONLY_150, encodeFunctionData({ abi: relayAbi, functionName: "multiSend", args: [concatHex([encodeLeg(USDC, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [portal, OPENING_BUY + v15Launch.seed] })), encodeLeg(portal, v15Launch.data)])] }), 1), "the v1.5.0 batch");
+
   // ---- round 2 M-2: a launch that already happened on other terms, and M-3: a claim window under ruling V3
   const taxed = await launchAsSafe("TAX", { sellTax: 200 });
   const shortClaim = await newSafe(SAFE_L2_141);
@@ -510,6 +541,17 @@ async function main() {
   needs(await planner(planArgs(mig, token, held, launch.transactionHash).map((v, i, all) => (all[i - 1] === "--safe" ? STRANGER : v))), /OWNER_NOT_SAFE/, "round 2 M-3: --safe that isn't the owner: refused, OWNER_NOT_SAFE");
   await setLineSafe(runs[1].safe);
   needs(await planner(planArgs(mig, token, held, launch.transactionHash), { keepLineSafe: true }), /OWNER_NOT_LINE_SAFE/, "round 2 M-3: an owner that isn't the Portal's admin Safe (Y7): refused, OWNER_NOT_LINE_SAFE");
+
+  // ---- round 3
+  passes(await planner(planArgs(griefMigration.mig, griefLaunch.token, await balance(griefLaunch.token, griefSafe), griefedTx.transactionHash)), "round 3 M-1: a stranger bundled his own launch beside the SafeL2's signed launch: exit 0, because his launch is noise");
+  const plainHeld = await balance(plainLaunch.token, plainSafe);
+  needs(await planner(planArgs(plainMigration.mig, plainLaunch.token, plainHeld, plainWrapped.transactionHash)), /Z2 NOT_EXECUTED_BY_SAFE/, "a stranger wrapped a non-L2 Safe's signed launch: refused, NOT_EXECUTED_BY_SAFE, because nothing shows what the Safe executed");
+  needs(await planner([...planArgs(plainMigration.mig, plainLaunch.token, plainHeld, plainWrapped.transactionHash), "--ack-launch-shape", launch.transactionHash]), /Z2 NOT_EXECUTED_BY_SAFE/, "the same, stating another transaction's hash: refused");
+  const plainStated = await planner([...planArgs(plainMigration.mig, plainLaunch.token, plainHeld, plainWrapped.transactionHash), "--ack-launch-shape", plainWrapped.transactionHash]);
+  assert(/STATED BY HAND/.test(plainStated.stdout), "a stated shape must say so");
+  passes(plainStated, "round 3 M-1, M-3: the same, stating its hash: exit 0, and it says so, because the launch can't be repeated");
+  needs(await planner([...planArgs(relayMigration.mig, relayed.token, relayedHeld, relayedTx.transactionHash)]), /Z2 NOT_EXECUTED_BY_SAFE/, "the relayed launchWithPermit is still refused without a statement");
+  passes(await planner(planArgs(v15Migration.mig, v15Launch.token, await balance(v15Launch.token, v15Safe), v15Tx.transactionHash)), "round 3 M-2: a v1.5.0 SafeL2 batching through v1.5.0's MultiSendCallOnly: exit 0");
 
   // ---- round 2 M-1: the sale's money, on a real sale of the 50% row's size
   const bigHolder = getAddress("0x00000000000000000000000000000000000c1a1e");
