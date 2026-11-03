@@ -7,6 +7,7 @@ import {StdUtils} from "forge-std/StdUtils.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {ArgusMigration} from "../../src/ArgusMigration.sol";
 import {MockERC20} from "../mocks/MockERC20.sol";
+import {MockSourcePool} from "../mocks/MockSwapVenues.sol";
 import {MerkleHelper} from "../utils/MerkleHelper.sol";
 
 /// @notice Drives the contract through every transition.
@@ -21,6 +22,8 @@ contract MigrationHandler is CommonBase, StdCheats, StdUtils {
     MockERC20 public immutable oldT;
     MockERC20 public immutable newT;
     MockERC20 public immutable foreignT;
+    MockERC20 public immutable quoteT;
+    MockSourcePool public immutable pool;
     address public immutable owner;
     address public immutable safe;
     uint256 public immutable rateMin;
@@ -46,21 +49,32 @@ contract MigrationHandler is CommonBase, StdCheats, StdUtils {
     uint256 public ghostBurnedNew;
     uint256 public ghostAfterBurnOldDonations;
     uint256 public ghostAfterBurnNewDonations;
+    // R-7, measured from the token balances around each real call.
+    uint256 public ghostSoldToPool;
+    uint256 public ghostNewDonations;
+    uint256 public ghostLateGross;
+    uint256 public ghostPenalty;
+    uint256 public ghostLateCalls;
+    /// Invariant 8. Set if any successful R-7 call ended holding more old or quote than it began with.
+    uint256 public ghostInvariant8Violations;
+    uint256 public ghostQuoteDonations;
 
-    constructor(
-        ArgusMigration mig_,
-        MockERC20 oldT_,
-        MockERC20 newT_,
-        MockERC20 foreignT_,
-        address owner_,
-        address safe_,
-        address[] memory actors_,
-        uint256[] memory snaps_,
-        uint256 rateMin_,
-        uint256 rateMax_
-    ) {
-        (mig, oldT, newT, foreignT, owner, safe) = (mig_, oldT_, newT_, foreignT_, owner_, safe_);
-        (rateMin, rateMax) = (rateMin_, rateMax_);
+    struct Setup {
+        ArgusMigration mig;
+        MockERC20 oldT;
+        MockERC20 newT;
+        MockERC20 foreignT;
+        MockERC20 quoteT;
+        MockSourcePool pool;
+        address owner;
+        address safe;
+        uint256 rateMin;
+        uint256 rateMax;
+    }
+
+    constructor(Setup memory c, address[] memory actors_, uint256[] memory snaps_) {
+        (mig, oldT, newT, foreignT, owner, safe) = (c.mig, c.oldT, c.newT, c.foreignT, c.owner, c.safe);
+        (quoteT, pool, rateMin, rateMax) = (c.quoteT, c.pool, c.rateMin, c.rateMax);
         bytes32[] memory leaves = new bytes32[](actors_.length);
         for (uint256 i; i < actors_.length; i++) {
             leaves[i] = MerkleHelper.leaf(actors_[i], snaps_[i]);
@@ -143,7 +157,7 @@ contract MigrationHandler is CommonBase, StdCheats, StdUtils {
         uint256 rate = bound(rateSeed, rateMin, rateMax);
         uint256 required = Math.mulDiv(mig.totalDeposited(), rate, 1e18, Math.Rounding.Ceil);
         // At most 20% of the deposit above coverage while there are on-time deposits (MAX_INITIAL_SURPLUS_BPS), which
-        // is at most a quarter of coverage. topUp in this handler builds anything larger.
+        // is at most a quarter of coverage.
         uint256 amount = required + bound(surplusSeed, 1, required == 0 ? 1e24 : required / 4 + 1);
         newT.mint(owner, amount);
         // Never startPrank here: a revert leaves it active and every later vm.prank then fails, which makes
@@ -152,16 +166,6 @@ contract MigrationHandler is CommonBase, StdCheats, StdUtils {
         newT.approve(address(mig), amount);
         vm.prank(owner);
         mig.depositNewToken(address(newT), amount, rate);
-    }
-
-    function topUp(uint256 actorSeed, uint256 amountSeed) external {
-        address actor = _actor(actorSeed);
-        uint256 amount = bound(amountSeed, 1, 1e24);
-        newT.mint(actor, amount);
-        vm.prank(actor);
-        newT.approve(address(mig), amount);
-        vm.prank(actor);
-        mig.topUp(amount);
     }
 
     function claim(uint256 actorSeed) external {
@@ -175,16 +179,51 @@ contract MigrationHandler is CommonBase, StdCheats, StdUtils {
         ghostSumClaims += paid;
     }
 
-    function lateDepositAndClaim(uint256 actorSeed, uint256 amountSeed) external {
+    /// R-7 through the mock venues. The pool's price moves between calls, and every amount is measured from token balances
+    /// around the real call, never read back from the contract being checked.
+    function lateDepositAndClaim(uint256 actorSeed, uint256 amountSeed, uint256 priceSeed) external {
         address actor = _actor(actorSeed);
         uint256 snap = snapshotBalance[actor];
         uint256 amount = _amount(amountSeed, snap - mig.deposited(actor) - mig.lateDeposited(actor), snap);
-        uint256 balanceBefore = newT.balanceOf(actor);
-        uint256 held = oldT.balanceOf(address(mig));
+        uint256 price = pool.priceWad();
+        pool.setPrice(bound(priceSeed, price - price / 4, price + price / 4 + 1));
+
+        Measure memory m = _measure(actor);
         vm.prank(actor);
-        mig.lateDepositAndClaim(amount, snap, _proofs[actor]);
-        ghostLateCredited[actor] += oldT.balanceOf(address(mig)) - held;
-        ghostLatePaid[actor] += newT.balanceOf(actor) - balanceBefore;
+        mig.lateDepositAndClaim(amount, snap, _proofs[actor], 0, 0, block.timestamp);
+        _settleLate(actor, m);
+    }
+
+    struct Measure {
+        uint256 actorNew;
+        uint256 oldHeld;
+        uint256 quoteHeld;
+        uint256 newHeld;
+        uint256 poolOld;
+        uint256 penalty;
+    }
+
+    function _measure(address actor) private view returns (Measure memory m) {
+        m.actorNew = newT.balanceOf(actor);
+        m.oldHeld = oldT.balanceOf(address(mig));
+        m.quoteHeld = quoteT.balanceOf(address(mig));
+        m.newHeld = newT.balanceOf(address(mig));
+        m.poolOld = oldT.balanceOf(address(pool));
+        m.penalty = mig.totalPenaltyHeld();
+    }
+
+    function _settleLate(address actor, Measure memory m) private {
+        uint256 sold = oldT.balanceOf(address(pool)) - m.poolOld;
+        uint256 paid = newT.balanceOf(actor) - m.actorNew;
+        uint256 kept = newT.balanceOf(address(mig)) - m.newHeld;
+        ghostLateCredited[actor] += sold;
+        ghostLatePaid[actor] += paid;
+        ghostLateGross += paid + kept;
+        ghostPenalty += kept;
+        ghostLateCalls++;
+        ghostSoldToPool += sold;
+        if (oldT.balanceOf(address(mig)) > m.oldHeld || quoteT.balanceOf(address(mig)) > m.quoteHeld) ghostInvariant8Violations++;
+        if (mig.totalPenaltyHeld() != m.penalty + kept) ghostInvariant8Violations++;
     }
 
     function burnAll(uint256 seed) external {
@@ -211,12 +250,13 @@ contract MigrationHandler is CommonBase, StdCheats, StdUtils {
         mig.rescue(address(foreignT), safe);
     }
 
-    /// Always reverts while the guards hold. A success is a violation that invariant 6 catches.
-    function rescueProtected(bool old) external {
+    /// Always reverts while the guards hold. A success is a violation that invariants 6 and 8 catch.
+    function rescueProtected(uint8 which) external {
+        uint256 pick = which % 3;
         // Before depositNewToken no token is `newToken` yet, so the future token is an ordinary foreign token.
-        if (!old && mig.newToken() == address(0)) revert Skip();
+        if (pick == 1 && mig.newToken() == address(0)) revert Skip();
         vm.prank(owner);
-        mig.rescue(old ? address(oldT) : address(newT), owner);
+        mig.rescue(pick == 0 ? address(oldT) : pick == 1 ? address(newT) : address(quoteT), owner);
     }
 
     /// Direct sends the contract does not credit.
@@ -230,6 +270,14 @@ contract MigrationHandler is CommonBase, StdCheats, StdUtils {
     function donateNew(uint256 amountSeed) external {
         uint256 amount = bound(amountSeed, 1, 1e24);
         newT.mint(address(mig), amount);
+        ghostNewDonations += amount;
         if (mig.phase() == ArgusMigration.Phase.Burned) ghostAfterBurnNewDonations += amount;
+    }
+
+    /// Stray USDC. No function moves it: rescue refuses it and R-7 only spends its own delta.
+    function donateQuote(uint256 amountSeed) external {
+        uint256 amount = bound(amountSeed, 1, 1e12);
+        quoteT.mint(address(mig), amount);
+        ghostQuoteDonations += amount;
     }
 }

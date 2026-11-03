@@ -4,8 +4,9 @@ pragma solidity 0.8.26;
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {IERC20Errors} from "@openzeppelin/contracts/interfaces/draft-IERC6093.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
-import {ArgusMigration} from "../src/ArgusMigration.sol";
+import {ArgusMigration, Portal9LaunchRecord} from "../src/ArgusMigration.sol";
 import {MockERC20} from "./mocks/MockERC20.sol";
+import {MockSourcePool, MockPoolManager, MockPortal} from "./mocks/MockSwapVenues.sol";
 import {MockNoReturnERC20} from "./mocks/MockNoReturnERC20.sol";
 import {MockReentrantERC20} from "./mocks/MockReentrantERC20.sol";
 import {MockWallet} from "./mocks/MockWallet.sol";
@@ -19,9 +20,8 @@ contract ArgusMigrationUnitTest is MigrationTestBase {
     event MigrationCancelled(address indexed by, bool stale);
     event Refunded(address indexed holder, uint256 amount);
     event NewTokenDeposited(address indexed newToken, uint256 credited, uint256 rateWad, uint256 burnAt);
-    event ToppedUp(address indexed from, uint256 credited);
     event Claimed(address indexed holder, uint256 amount);
-    event LateClaimed(address indexed holder, uint256 oldIn, uint256 newOut);
+    event LateClaimed(address indexed holder, uint256 oldIn, uint256 usdcMid, uint256 newGross, uint256 payout, uint256 penalty);
     event Burned(uint256 oldAmount, uint256 newAmount);
     event Rescued(address indexed token, address indexed to, uint256 amount);
 
@@ -55,6 +55,10 @@ contract ArgusMigrationUnitTest is MigrationTestBase {
 
     function test_constructor_setsImmutables() public view {
         assertEq(address(mig.oldToken()), address(oldT));
+        assertEq(address(mig.quoteToken()), address(usdc));
+        assertEq(mig.sourcePool(), address(pool));
+        assertEq(mig.portal(), address(portal));
+        assertEq(mig.poolManager(), address(pm));
         assertEq(mig.owner(), owner);
         assertEq(mig.depositDuration(), DEPOSIT_DURATION);
         assertEq(mig.claimDuration(), CLAIM_DURATION);
@@ -65,37 +69,87 @@ contract ArgusMigrationUnitTest is MigrationTestBase {
 
     function test_constructor_refusesZeroOldToken() public {
         vm.expectRevert(ArgusMigration.ZeroAddress.selector);
-        new ArgusMigration(address(0), owner, 1, 1, 0, 1);
+        new ArgusMigration(address(0), address(usdc), address(pool), address(portal), owner, 1, 1, 0, 1);
+    }
+
+    function test_constructor_refusesZeroQuoteToken() public {
+        vm.expectRevert(ArgusMigration.ZeroAddress.selector);
+        new ArgusMigration(address(oldT), address(0), address(pool), address(portal), owner, 1, 1, 0, 1);
+    }
+
+    function test_constructor_refusesZeroSourcePool() public {
+        vm.expectRevert(ArgusMigration.ZeroAddress.selector);
+        new ArgusMigration(address(oldT), address(usdc), address(0), address(portal), owner, 1, 1, 0, 1);
+    }
+
+    function test_constructor_refusesZeroPortal() public {
+        vm.expectRevert(ArgusMigration.ZeroAddress.selector);
+        new ArgusMigration(address(oldT), address(usdc), address(pool), address(0), owner, 1, 1, 0, 1);
+    }
+
+    /// v1.4 2.1: the pool's two tokens must be exactly oldToken and quoteToken, in either order.
+    function test_constructor_refusesAPoolOfOtherTokens() public {
+        MockERC20 other = new MockERC20(18, 0);
+        MockSourcePool[3] memory wrong = [
+            new MockSourcePool(address(other), address(usdc), 1e18),
+            new MockSourcePool(address(oldT), address(other), 1e18),
+            new MockSourcePool(address(oldT), address(oldT), 1e18)
+        ];
+        for (uint256 i; i < wrong.length; i++) {
+            vm.expectRevert(abi.encodeWithSelector(ArgusMigration.InvalidSourcePool.selector, wrong[i].token0(), wrong[i].token1()));
+            new ArgusMigration(address(oldT), address(usdc), address(wrong[i]), address(portal), owner, 1, 1, 0, 1);
+        }
+    }
+
+    function test_constructor_refusesOldTokenAsQuote() public {
+        MockSourcePool same = new MockSourcePool(address(oldT), address(oldT), 1e18);
+        vm.expectRevert(abi.encodeWithSelector(ArgusMigration.InvalidSourcePool.selector, address(oldT), address(oldT)));
+        new ArgusMigration(address(oldT), address(oldT), address(same), address(portal), owner, 1, 1, 0, 1);
+    }
+
+    function test_constructor_acceptsThePoolInEitherOrder() public {
+        MockSourcePool flipped = new MockSourcePool(address(usdc), address(oldT), 1e18);
+        assertEq(new ArgusMigration(address(oldT), address(usdc), address(flipped), address(portal), owner, 1, 1, 0, 1).sourcePool(), address(flipped));
+    }
+
+    function test_constructor_refusesAPoolOrPortalWithNoCode() public {
+        vm.expectRevert();
+        new ArgusMigration(address(oldT), address(usdc), makeAddr("noPool"), address(portal), owner, 1, 1, 0, 1);
+        vm.expectRevert();
+        new ArgusMigration(address(oldT), address(usdc), address(pool), makeAddr("noPortal"), owner, 1, 1, 0, 1);
+        MockPortal noManager = new MockPortal(makeAddr("noManager"));
+        vm.expectRevert(ArgusMigration.InvalidPortal.selector);
+        new ArgusMigration(address(oldT), address(usdc), address(pool), address(noManager), owner, 1, 1, 0, 1);
     }
 
     function test_constructor_refusesZeroOwner() public {
         vm.expectRevert(ArgusMigration.ZeroAddress.selector);
-        new ArgusMigration(address(oldT), address(0), 1, 1, 0, 1);
+        new ArgusMigration(address(oldT), address(usdc), address(pool), address(portal), address(0), 1, 1, 0, 1);
     }
 
     function test_constructor_refusesZeroDepositDuration() public {
         vm.expectRevert(ArgusMigration.ZeroDuration.selector);
-        new ArgusMigration(address(oldT), owner, 0, 1, 0, 1);
+        new ArgusMigration(address(oldT), address(usdc), address(pool), address(portal), owner, 0, 1, 0, 1);
     }
 
     function test_constructor_refusesZeroClaimDuration() public {
         vm.expectRevert(ArgusMigration.ZeroDuration.selector);
-        new ArgusMigration(address(oldT), owner, 1, 0, 0, 1);
+        new ArgusMigration(address(oldT), address(usdc), address(pool), address(portal), owner, 1, 0, 0, 1);
     }
 
     function test_constructor_refusesZeroCancelGrace() public {
         vm.expectRevert(ArgusMigration.ZeroDuration.selector);
-        new ArgusMigration(address(oldT), owner, 1, 1, 0, 0);
+        new ArgusMigration(address(oldT), address(usdc), address(pool), address(portal), owner, 1, 1, 0, 0);
     }
 
     function test_constructor_refusesPenaltyAboveMax() public {
         vm.expectRevert(abi.encodeWithSelector(ArgusMigration.PenaltyTooHigh.selector, 5_001));
-        new ArgusMigration(address(oldT), owner, 1, 1, 5_001, 1);
+        new ArgusMigration(address(oldT), address(usdc), address(pool), address(portal), owner, 1, 1, 5_001, 1);
     }
 
     function test_constructor_acceptsPenaltyBounds() public {
-        assertEq(new ArgusMigration(address(oldT), owner, 1, 1, 5_000, 1).latePenaltyBps(), 5_000);
-        assertEq(new ArgusMigration(address(oldT), owner, 1, 1, 0, 1).latePenaltyBps(), 0);
+        assertEq(new ArgusMigration(address(oldT), address(usdc), address(pool), address(portal), owner, 1, 1, 5_000, 1).latePenaltyBps(), 5_000);
+        assertEq(new ArgusMigration(address(oldT), address(usdc), address(pool), address(portal), owner, 1, 1, 0, 1).latePenaltyBps(), 0);
     }
 
     // ---- R-1 openDeposits ----------------------------------------------------------------------
@@ -348,6 +402,33 @@ contract ArgusMigrationUnitTest is MigrationTestBase {
         assertEq(uint8(mig.phase()), uint8(ArgusMigration.Phase.Cancelled));
     }
 
+    /// Y1 (Andrew's ruling): the owner can cancel at any time before withdrawing, including during the deposit window, and
+    /// depositors get everything back. Runs at the first and the last second of the window.
+    function test_Y1_ownerCancelsDuringTheDepositWindow_andEveryoneIsRefunded() public {
+        uint256 aliceHeld = oldT.balanceOf(alice);
+        uint256 bobHeld = oldT.balanceOf(bob);
+        _open();
+        _deposit(alice, 400e18);
+        _deposit(bob, 100e18);
+        assertLt(block.timestamp, mig.depositEnd());
+        uint256 snap = vm.snapshotState();
+        vm.prank(owner);
+        mig.cancel();
+        assertEq(uint8(mig.phase()), uint8(ArgusMigration.Phase.Cancelled));
+        vm.prank(alice);
+        mig.refund();
+        vm.prank(bob);
+        mig.refund();
+        assertEq(oldT.balanceOf(alice), aliceHeld);
+        assertEq(oldT.balanceOf(bob), bobHeld);
+        assertEq(oldT.balanceOf(address(mig)), 0);
+        vm.revertToState(snap);
+        vm.warp(mig.depositEnd() - 1);
+        vm.prank(owner);
+        mig.cancel();
+        assertEq(uint8(mig.phase()), uint8(ArgusMigration.Phase.Cancelled));
+    }
+
     function test_R4_cancel_revert_notOwner() public {
         vm.prank(mallory);
         vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, mallory));
@@ -460,7 +541,7 @@ contract ArgusMigrationUnitTest is MigrationTestBase {
         mig.refund();
     }
 
-    // ---- R-5 depositNewToken, topUp ------------------------------------------------------------
+    // ---- R-5 depositNewToken -----------------------------------------------------------------
 
     function test_R5_depositNewToken_setsEverything() public {
         _open();
@@ -482,7 +563,15 @@ contract ArgusMigrationUnitTest is MigrationTestBase {
         assertEq(mig.outstanding(), 1_000e18);
         assertEq(mig.claimStart(), block.timestamp);
         assertEq(mig.burnAt(), block.timestamp + CLAIM_DURATION);
-        assertEq(mig.lateReserve(), 200e18);
+        // v1.4: the launch's pool key, exactly as the Portal built it.
+        (address c0, address c1, uint24 fee, int24 spacing, address hooks) = mig.newTokenPoolKey();
+        (address want0, address want1) = address(usdc) < address(newT) ? (address(usdc), address(newT)) : (address(newT), address(usdc));
+        assertEq(c0, want0);
+        assertEq(c1, want1);
+        assertEq(fee, 0x800000);
+        assertEq(spacing, 200);
+        assertEq(hooks, HOOK);
+        assertEq(keccak256(abi.encode(c0, c1, fee, spacing, hooks)), portal.launches(address(newT)).poolId);
     }
 
     function _toWithdrawn() internal {
@@ -585,7 +674,7 @@ contract ArgusMigrationUnitTest is MigrationTestBase {
         mig.depositNewToken(address(newT), credited, RATE);
         vm.prank(owner);
         mig.depositNewToken(address(newT), 1_000e18, RATE);
-        assertEq(mig.lateReserve(), 200e18);
+        assertEq(mig.newTokenDeposited(), 1_000e18);
     }
 
     /// Audit round 2, M-2. A rate exactly half the right one passed the old 50% bound, and paid depositors half.
@@ -605,23 +694,74 @@ contract ArgusMigrationUnitTest is MigrationTestBase {
         mig.depositNewToken(address(newT), 1_400e18, RATE);
     }
 
-    function test_R5_largerReserve_stillPossibleThroughTopUp() public {
-        _toClaiming(0);
-        newT.mint(owner, 5_000e18);
-        vm.startPrank(owner);
-        newT.approve(address(mig), 5_000e18);
-        mig.topUp(5_000e18);
-        vm.stopPrank();
-        assertEq(mig.lateReserve(), 5_000e18);
-    }
-
-    function test_R5_zeroDeposits_goesLiveWithLateReserveOnly_D2() public {
+    function test_R5_zeroDeposits_goesLive_D2() public {
         _open();
         _warpToDepositEnd();
         _withdraw();
         _depositNew(100e18, RATE);
         assertEq(mig.outstanding(), 0);
-        assertEq(mig.lateReserve(), 100e18);
+        assertEq(uint8(mig.phase()), uint8(ArgusMigration.Phase.Claiming));
+    }
+
+    /// v1.4: no record at all is refused, whoever asks and whatever the token.
+    function test_R5_revert_tokenWithNoPortal9Launch() public {
+        _toWithdrawn();
+        MockERC20 stranger = new MockERC20(18, 0);
+        stranger.mint(owner, 1_000e18);
+        vm.startPrank(owner);
+        stranger.approve(address(mig), 1_000e18);
+        vm.expectRevert(abi.encodeWithSelector(ArgusMigration.NotAPortal9Launch.selector, address(stranger)));
+        mig.depositNewToken(address(stranger), 1_000e18, RATE);
+        vm.stopPrank();
+        assertEq(stranger.balanceOf(owner), 1_000e18, "nothing pulled");
+    }
+
+    /// A launch mid-flight has parts recorded and no pool id yet (ArgusV6Portal._predict, then _record).
+    function test_R5_revert_recordStillBeingWritten() public {
+        _toWithdrawn();
+        MockERC20 inFlight = new MockERC20(18, 0);
+        Portal9LaunchRecord memory r;
+        r.hook = HOOK;
+        r.escrow = address(0xE5);
+        r.locker = address(0x10C);
+        portal.setRecord(address(inFlight), r);
+        inFlight.mint(owner, 1_000e18);
+        vm.startPrank(owner);
+        inFlight.approve(address(mig), 1_000e18);
+        vm.expectRevert(abi.encodeWithSelector(ArgusMigration.NotAPortal9Launch.selector, address(inFlight)));
+        mig.depositNewToken(address(inFlight), 1_000e18, RATE);
+        vm.stopPrank();
+    }
+
+    function test_R5_revert_launchQuotedInAnotherToken() public {
+        _toWithdrawn();
+        MockERC20 eurc = new MockERC20(6, 0);
+        MockERC20 eurcLaunch = new MockERC20(18, 0);
+        portal.setLaunch(address(eurcLaunch), address(eurc), HOOK);
+        eurcLaunch.mint(owner, 1_000e18);
+        vm.startPrank(owner);
+        eurcLaunch.approve(address(mig), 1_000e18);
+        vm.expectRevert(abi.encodeWithSelector(ArgusMigration.WrongLaunchQuote.selector, address(eurc)));
+        mig.depositNewToken(address(eurcLaunch), 1_000e18, RATE);
+        vm.stopPrank();
+    }
+
+    /// A record whose pool id isn't this token's USDC pool, however plausible, stores no key.
+    function test_R5_revert_recordWhosePoolIdIsNotTheTokensOwn() public {
+        _toWithdrawn();
+        Portal9LaunchRecord memory r = portal.launches(address(newT));
+        r.poolId = keccak256("some other pool");
+        portal.setRecord(address(newT), r);
+        vm.prank(owner);
+        vm.expectPartialRevert(ArgusMigration.LaunchPoolMismatch.selector);
+        mig.depositNewToken(address(newT), 800e18, RATE);
+    }
+
+    function test_R5_revert_quoteTokenAsNew() public {
+        _toWithdrawn();
+        vm.prank(owner);
+        vm.expectRevert(ArgusMigration.InvalidNewToken.selector);
+        mig.depositNewToken(address(usdc), 800e18, RATE);
     }
 
     function test_R5_revert_zeroCredit() public {
@@ -631,32 +771,6 @@ contract ArgusMigrationUnitTest is MigrationTestBase {
         vm.prank(owner);
         vm.expectRevert(ArgusMigration.ZeroAmount.selector);
         mig.depositNewToken(address(newT), 0, RATE);
-    }
-
-    function test_R5_topUp_anyoneAddsToLateReserve() public {
-        _toClaiming(0);
-        assertEq(mig.lateReserve(), 0);
-        newT.mint(mallory, 5e18);
-        vm.startPrank(mallory);
-        newT.approve(address(mig), 5e18);
-        vm.expectEmit(address(mig));
-        emit ToppedUp(mallory, 5e18);
-        mig.topUp(5e18);
-        vm.stopPrank();
-        assertEq(mig.lateReserve(), 5e18);
-        assertEq(mig.totalToppedUp(), 5e18);
-        assertEq(mig.outstanding(), 1_000e18);
-    }
-
-    function test_R5_topUp_revert_notClaiming() public {
-        _expectPhase(ArgusMigration.Phase.Created);
-        mig.topUp(1);
-    }
-
-    function test_R5_topUp_revert_zero() public {
-        _toClaiming(0);
-        vm.expectRevert(ArgusMigration.ZeroAmount.selector);
-        mig.topUp(0);
     }
 
     // ---- R-6 claim -----------------------------------------------------------------------------
@@ -750,168 +864,34 @@ contract ArgusMigrationUnitTest is MigrationTestBase {
         }
         assertEq(mig.outstanding(), 1, "one base unit of dust stays reserved");
         assertEq(newT.balanceOf(address(mig)), 2);
-        assertEq(mig.lateReserve(), 1);
     }
 
-    // ---- R-7 lateDepositAndClaim ---------------------------------------------------------------
-
-    function test_R7_late_paysPenalisedRateFromSurplus() public {
-        _toClaiming(300e18);
-        bytes32[] memory p = _proofOf(carol);
-        assertEq(mig.lateQuote(100e18), 150e18);
-        vm.prank(carol);
-        vm.expectEmit(address(mig));
-        emit LateClaimed(carol, 100e18, 150e18);
-        mig.lateDepositAndClaim(100e18, CAROL_SNAP, p);
-        assertEq(newT.balanceOf(carol), 150e18);
-        assertEq(mig.lateDeposited(carol), 100e18);
-        assertEq(mig.totalLateDeposited(), 100e18);
-        assertEq(mig.totalLatePaid(), 150e18);
-        assertEq(oldT.balanceOf(address(mig)), 100e18, "late old tokens stay");
-        assertEq(mig.outstanding(), 1_000e18, "on-time reserve untouched");
-        assertEq(mig.lateReserve(), 150e18);
-    }
-
-    function test_R7_late_onTimeDepositorMayDepositTheRest() public {
-        _toClaiming(1_000e18);
-        bytes32[] memory p = _proofOf(alice);
-        vm.prank(alice);
-        mig.lateDepositAndClaim(ALICE_SNAP - 400e18, ALICE_SNAP, p);
-        assertEq(mig.lateDeposited(alice), 600e18);
-        // on-time entitlement remains claimable, computed from `deposited` only
-        assertEq(mig.entitlementOf(alice), 800e18);
-    }
-
-    function test_R7_revert_cumulativeCountsDepositedAndLate() public {
-        _toClaiming(1_000e18);
-        bytes32[] memory p = _proofOf(alice);
-        vm.prank(alice);
-        mig.lateDepositAndClaim(600e18, ALICE_SNAP, p);
-        vm.prank(alice);
-        vm.expectRevert(
-            abi.encodeWithSelector(ArgusMigration.ExceedsSnapshotBalance.selector, ALICE_SNAP + 1, ALICE_SNAP)
-        );
-        mig.lateDepositAndClaim(1, ALICE_SNAP, p);
-    }
-
-    function test_R7_revert_reserveExhausted_exactBoundary() public {
-        _toClaiming(150e18);
-        bytes32[] memory p = _proofOf(carol);
-        // 100 pays exactly the 150 surplus: allowed. One more wei of old token needs more than remains.
-        vm.prank(carol);
-        mig.lateDepositAndClaim(100e18, CAROL_SNAP, p);
-        assertEq(mig.lateReserve(), 0);
-        vm.prank(carol);
-        vm.expectRevert(abi.encodeWithSelector(ArgusMigration.LateReserveExhausted.selector, 0, 15e18));
-        mig.lateDepositAndClaim(10e18, CAROL_SNAP, p);
-    }
-
-    function test_R7_revert_exhaustedLeavesNoStateAndNoPull() public {
-        _toClaiming(0);
-        bytes32[] memory p = _proofOf(carol);
-        uint256 before = oldT.balanceOf(carol);
-        vm.prank(carol);
-        vm.expectRevert(abi.encodeWithSelector(ArgusMigration.LateReserveExhausted.selector, 0, 150e18));
-        mig.lateDepositAndClaim(100e18, CAROL_SNAP, p);
-        assertEq(oldT.balanceOf(carol), before);
-        assertEq(mig.lateDeposited(carol), 0);
-    }
-
-    function test_R7_onTimeClaimStillPaidAfterReserveDrained() public {
-        _toClaiming(150e18);
-        bytes32[] memory p = _proofOf(carol);
-        vm.prank(carol);
-        mig.lateDepositAndClaim(100e18, CAROL_SNAP, p);
-        vm.prank(alice);
-        mig.claim();
-        vm.prank(bob);
-        mig.claim();
-        assertEq(newT.balanceOf(alice), 800e18);
-        assertEq(newT.balanceOf(bob), 200e18);
-    }
-
-    function test_R7_revert_invalidProof() public {
-        _toClaiming(100e18);
-        bytes32[] memory p = _proofOf(carol);
-        vm.prank(mallory);
-        vm.expectRevert(ArgusMigration.InvalidProof.selector);
-        mig.lateDepositAndClaim(1e18, CAROL_SNAP, p);
-    }
-
-    function test_R7_revert_atBurnAt() public {
-        _toClaiming(100e18);
-        vm.warp(mig.burnAt());
-        bytes32[] memory p = _proofOf(carol);
-        vm.prank(carol);
-        vm.expectRevert(abi.encodeWithSelector(ArgusMigration.ClaimWindowClosed.selector, mig.burnAt()));
-        mig.lateDepositAndClaim(1e18, CAROL_SNAP, p);
-        assertEq(mig.lateQuote(1e18), 0);
-    }
-
-    function test_R7_revert_wrongPhase() public {
-        _open();
-        bytes32[] memory p = _proofOf(carol);
-        vm.prank(carol);
-        _expectPhase(ArgusMigration.Phase.Open);
-        mig.lateDepositAndClaim(1e18, CAROL_SNAP, p);
-    }
-
-    function test_R7_revert_zeroAmount() public {
-        _toClaiming(100e18);
-        bytes32[] memory p = _proofOf(carol);
-        vm.prank(carol);
-        vm.expectRevert(ArgusMigration.ZeroAmount.selector);
-        mig.lateDepositAndClaim(0, CAROL_SNAP, p);
-    }
-
-    function test_R7_revert_zeroPayoutProtectsDust() public {
-        _toClaiming(100e18);
-        bytes32[] memory p = _proofOf(carol);
-        // 1 wei at rate 2 is 2 wei, penalised to floor(1.5) = 1: paid. Rate-below-one dust is the zero case.
-        vm.prank(carol);
-        mig.lateDepositAndClaim(1, CAROL_SNAP, p);
-        assertEq(newT.balanceOf(carol), 1);
-
-        ArgusMigration m2 = new ArgusMigration(address(oldT), owner, 1, 1, 5_000, 1);
-        vm.prank(owner);
-        m2.openDeposits(root, SNAPSHOT_BLOCK, URI);
-        vm.warp(block.timestamp + 1);
-        vm.prank(owner);
-        m2.withdrawDeposits(owner);
-        newT.mint(owner, 10);
-        vm.startPrank(owner);
-        newT.approve(address(m2), 10);
-        m2.depositNewToken(address(newT), 10, 1e18);
-        vm.stopPrank();
-        vm.startPrank(carol);
-        oldT.approve(address(m2), 1);
-        vm.expectRevert(ArgusMigration.ZeroPayout.selector);
-        m2.lateDepositAndClaim(1, CAROL_SNAP, p); // floor(1 * 0.5) = 0
-        vm.stopPrank();
-    }
+    // ---- R-7 lateDepositAndClaim is in ArgusMigration.late.t.sol ---------------------------------
 
     // ---- R-8 burnAll ---------------------------------------------------------------------------
 
     function test_R8_burn_sendsEverythingToDead() public {
-        _toClaiming(300e18);
-        bytes32[] memory p = _proofOf(carol);
-        vm.prank(carol);
-        mig.lateDepositAndClaim(100e18, CAROL_SNAP, p);
+        _toClaiming(200e18);
+        _late(carol, 100e18);
+        (,,, uint256 penalty) = _expectLate(100e18, PENALTY);
         vm.prank(alice);
         mig.claim();
+        // A stray old token is here for the burn too: R-7 keeps none of its own.
+        oldT.mint(address(mig), 7e18);
         vm.warp(mig.burnAt());
         uint256 expectNew = newT.balanceOf(address(mig));
+        assertEq(expectNew, 200e18 + 200e18 + penalty, "bob's entitlement, the surplus and the penalty");
         vm.prank(mallory);
         vm.expectEmit(address(mig));
-        emit Burned(100e18, expectNew);
+        emit Burned(7e18, expectNew);
         mig.burnAll();
-        assertEq(oldT.balanceOf(DEAD), 100e18);
+        assertEq(oldT.balanceOf(DEAD), 7e18);
         assertEq(newT.balanceOf(DEAD), expectNew);
         assertEq(oldT.balanceOf(address(mig)), 0);
         assertEq(newT.balanceOf(address(mig)), 0);
         assertEq(uint8(mig.phase()), uint8(ArgusMigration.Phase.Burned));
         assertEq(mig.outstanding(), 0);
-        assertEq(mig.lateReserve(), 0);
+        assertEq(mig.totalPenaltyHeld(), 0);
     }
 
     function test_R8_burn_includesUnclaimedOnTime_AR6() public {
@@ -1004,6 +984,21 @@ contract ArgusMigrationUnitTest is MigrationTestBase {
         mig.rescue(address(newT), owner);
     }
 
+    /// v1.4: USDC is what R-7 carries between its swaps, so the owner can't reach it in any phase.
+    function test_R9_revert_quoteToken_inEveryPhase() public {
+        usdc.mint(address(mig), 5e6);
+        vm.startPrank(owner);
+        vm.expectRevert(ArgusMigration.ProtectedToken.selector);
+        mig.rescue(address(usdc), owner);
+        vm.stopPrank();
+        _toClaiming(0);
+        vm.startPrank(owner);
+        vm.expectRevert(ArgusMigration.ProtectedToken.selector);
+        mig.rescue(address(usdc), owner);
+        vm.stopPrank();
+        assertEq(usdc.balanceOf(address(mig)), 5e6);
+    }
+
     function test_R9_futureNewToken_isForeignUntilDesignated() public {
         // R-10 protects newToken from the moment it is set. A pre-designation donation is a stray token.
         newT.mint(address(mig), 9);
@@ -1059,30 +1054,19 @@ contract ArgusMigrationUnitTest is MigrationTestBase {
 
     function test_R12_views_zeroBeforeClaiming() public {
         assertEq(mig.entitlementOf(alice), 0);
-        assertEq(mig.lateQuote(1e18), 0);
-        assertEq(mig.lateReserve(), 0);
+        assertEq(mig.totalPenaltyHeld(), 0);
         _open();
         _deposit(alice, 1e18);
         assertEq(mig.entitlementOf(alice), 0);
-        assertEq(mig.lateQuote(1e18), 0);
     }
 
-    function test_R12_lateReserve_zeroPastBurnAt_withARealSurplus() public {
-        // Needs a surplus: with none the view reads zero anyway and this would prove nothing (a mutant survived that).
-        _toClaiming(300e18);
-        vm.warp(mig.burnAt() - 1);
-        assertEq(mig.lateReserve(), 300e18);
-        vm.warp(mig.burnAt());
-        assertEq(mig.lateReserve(), 0, "no late claim can run past burnAt");
-        assertEq(newT.balanceOf(address(mig)), 1_300e18, "the tokens are still here until burnAll");
-    }
-
-    function test_R12_lateReserve_saturatesWhenBalanceBelowOutstanding() public {
-        _toClaiming(0);
-        // A rebase or a privileged burn on a new token could do this. Must not panic.
-        vm.prank(address(mig));
-        newT.transfer(treasury, 1);
-        assertEq(mig.lateReserve(), 0);
+    /// R-12: the removed surface stays removed. A selector check, since a compile error can't be a test.
+    function test_R12_removedFunctionsAreGone() public {
+        string[4] memory removed = ["topUp(uint256)", "lateReserve()", "lateQuote(uint256)", "totalToppedUp()"];
+        for (uint256 i; i < removed.length; i++) {
+            (bool ok,) = address(mig).call(abi.encodeWithSignature(removed[i], 1));
+            assertFalse(ok, removed[i]);
+        }
     }
 
     // ---- non-standard and hostile tokens -------------------------------------------------------
@@ -1090,7 +1074,10 @@ contract ArgusMigrationUnitTest is MigrationTestBase {
     function test_noReturnTokens_fullLifecycle() public {
         MockNoReturnERC20 oldNR = new MockNoReturnERC20();
         MockNoReturnERC20 newNR = new MockNoReturnERC20();
-        ArgusMigration m = new ArgusMigration(address(oldNR), owner, 1 days, 1 days, 2_500, 1 days);
+        MockNoReturnERC20 usdcNR = new MockNoReturnERC20();
+        MockSourcePool poolNR = new MockSourcePool(address(oldNR), address(usdcNR), 1e6);
+        portal.setLaunch(address(newNR), address(usdcNR), HOOK);
+        ArgusMigration m = new ArgusMigration(address(oldNR), address(usdcNR), address(poolNR), address(portal), owner, 1 days, 1 days, 2_500, 1 days);
         vm.prank(owner);
         m.openDeposits(root, SNAPSHOT_BLOCK, URI);
         oldNR.mint(alice, ALICE_SNAP);
@@ -1103,24 +1090,27 @@ contract ArgusMigrationUnitTest is MigrationTestBase {
         vm.prank(owner);
         m.withdrawDeposits(owner);
         assertEq(oldNR.balanceOf(owner), 100e18);
-        newNR.mint(owner, 300e18);
+        newNR.mint(owner, 200e18);
         vm.startPrank(owner);
-        newNR.approve(address(m), 300e18);
+        newNR.approve(address(m), 200e18);
         m.depositNewToken(address(newNR), 200e18, RATE);
-        m.topUp(100e18);
         vm.stopPrank();
         vm.prank(alice);
         m.claim();
         assertEq(newNR.balanceOf(alice), 200e18);
         vm.startPrank(carol);
         oldNR.approve(address(m), type(uint256).max);
-        m.lateDepositAndClaim(10e18, CAROL_SNAP, _proofOf(carol));
+        m.lateDepositAndClaim(10e18, CAROL_SNAP, _proofOf(carol), 10e6, 0, block.timestamp);
         vm.stopPrank();
-        assertEq(newNR.balanceOf(carol), 15e18);
+        // 10 USDC, less 1%, at 2 new per USDC: 19.8 gross, 14.85 paid, 4.95 burned later.
+        assertEq(newNR.balanceOf(carol), 14.85e18);
+        assertEq(m.totalPenaltyHeld(), 4.95e18);
+        assertEq(oldNR.balanceOf(address(m)), 0);
+        assertEq(usdcNR.balanceOf(address(m)), 0);
         vm.warp(block.timestamp + 1 days);
         m.burnAll();
-        assertEq(newNR.balanceOf(DEAD), 85e18);
-        assertEq(oldNR.balanceOf(DEAD), 10e18);
+        assertEq(newNR.balanceOf(DEAD), 4.95e18);
+        assertEq(oldNR.balanceOf(DEAD), 0);
     }
 
     function _assertGuardFired(MockReentrantERC20 token) internal view {
@@ -1137,11 +1127,11 @@ contract ArgusMigrationUnitTest is MigrationTestBase {
         _deposit(alice, 100e18);
         _warpToDepositEnd();
         _withdraw();
-        evil.mint(owner, 300e18);
+        portal.setLaunch(address(evil), address(usdc), HOOK);
+        evil.mint(owner, 200e18);
         vm.startPrank(owner);
-        evil.approve(address(mig), 300e18);
+        evil.approve(address(mig), 200e18);
         mig.depositNewToken(address(evil), 200e18, RATE);
-        mig.topUp(100e18);
         vm.stopPrank();
         evil.arm(address(mig), abi.encodeCall(mig.claim, ()));
         vm.prank(alice);
@@ -1152,7 +1142,8 @@ contract ArgusMigrationUnitTest is MigrationTestBase {
 
     function test_reentrancy_depositAndRefund_blockedByGuard() public {
         MockReentrantERC20 evil = new MockReentrantERC20();
-        ArgusMigration m = new ArgusMigration(address(evil), owner, 1 days, 1 days, 0, 1 days);
+        MockSourcePool evilPool = new MockSourcePool(address(evil), address(usdc), 1e18);
+        ArgusMigration m = new ArgusMigration(address(evil), address(usdc), address(evilPool), address(portal), owner, 1 days, 1 days, 0, 1 days);
         vm.prank(owner);
         m.openDeposits(root, SNAPSHOT_BLOCK, URI);
         evil.mint(alice, ALICE_SNAP);
@@ -1175,8 +1166,10 @@ contract ArgusMigrationUnitTest is MigrationTestBase {
         assertEq(evil.balanceOf(address(m)), 0);
     }
 
+    /// The new token's take, inside the buy, re-enters. R-7's other reentrancy cases are in ArgusMigration.late.t.sol.
     function test_reentrancy_lateAndBurn_blockedByGuard() public {
         MockReentrantERC20 evil = new MockReentrantERC20();
+        portal.setLaunch(address(evil), address(usdc), HOOK);
         _open();
         _warpToDepositEnd();
         _withdraw();
@@ -1185,10 +1178,11 @@ contract ArgusMigrationUnitTest is MigrationTestBase {
         evil.approve(address(mig), 1_000e18);
         mig.depositNewToken(address(evil), 1_000e18, RATE);
         vm.stopPrank();
+        _fund(carol, CAROL_SNAP);
         bytes32[] memory p = _proofOf(carol);
-        evil.arm(address(mig), abi.encodeCall(mig.lateDepositAndClaim, (1e18, CAROL_SNAP, p)));
+        evil.arm(address(mig), abi.encodeCall(mig.lateDepositAndClaim, (1e18, CAROL_SNAP, p, 0, 0, block.timestamp)));
         vm.prank(carol);
-        mig.lateDepositAndClaim(1e18, CAROL_SNAP, p);
+        mig.lateDepositAndClaim(1e18, CAROL_SNAP, p, 0, 0, block.timestamp);
         _assertGuardFired(evil);
         assertEq(mig.lateDeposited(carol), 1e18);
 
@@ -1211,7 +1205,7 @@ contract ArgusMigrationUnitTest is MigrationTestBase {
         uint256[] memory bs = new uint256[](1);
         (hs[0], bs[0]) = (noOld, 5e18);
         bytes32 singleRoot = MerkleHelper.leaf(hs[0], bs[0]);
-        ArgusMigration m = new ArgusMigration(address(oldT), owner, 1 days, 1 days, 0, 1 days);
+        ArgusMigration m = new ArgusMigration(address(oldT), address(usdc), address(pool), address(portal), owner, 1 days, 1 days, 0, 1 days);
         vm.prank(owner);
         m.openDeposits(singleRoot, SNAPSHOT_BLOCK, URI);
         lookalike.mint(noOld, 5e18);

@@ -65,7 +65,8 @@ contract ArgusMigrationFuzzTest is MigrationTestBase {
         rate = _boundRate(c.rateSeed, c.oldDecimals, c.newDecimals);
         uint256 total = mig.totalDeposited();
         uint256 required = Math.mulDiv(total, rate, 1e18, Math.Rounding.Ceil);
-        uint256 surplus = bound(c.surplusSeed, 0, required);
+        // At most the 20% of the deposit the contract allows, which is a quarter of coverage.
+        uint256 surplus = bound(c.surplusSeed, 0, required / 4);
 
         if (required > 1) {
             newT.mint(owner, required);
@@ -80,23 +81,28 @@ contract ArgusMigrationFuzzTest is MigrationTestBase {
         assertEq(mig.outstanding(), Math.mulDiv(total, rate, 1e18));
     }
 
-    /// A late deposit, at any size, either pays the exact penalised formula or reverts on the reserve.
-    function _latePhase(Case memory c, uint256 unit, uint256 cap, uint256 rate) internal {
+    /// A late deposit at any size pays the exact penalised output of the two swaps, or refuses on a fee-on-transfer old
+    /// token (a V3 pool won't take short) or on an amount too small to produce anything.
+    function _latePhase(Case memory c, uint256 unit, uint256 cap) internal {
         uint256 penalty = mig.latePenaltyBps();
         uint256 lateIn = bound(c.lateSeed, unit, cap);
         uint256 lateCredit = _credit(lateIn, c.oldFeeBps);
-        uint256 quote = Math.mulDiv(Math.mulDiv(lateCredit, rate, 1e18), 10_000 - penalty, 10_000);
-        assertEq(mig.lateQuote(lateCredit), quote);
+        (uint256 usdcMid, uint256 newGross, uint256 payout, uint256 penaltyPart) = _expectLate(lateCredit, penalty);
         bytes32[] memory p = _proofOf(carol);
-        uint256 reserve = mig.lateReserve();
         vm.prank(carol);
-        if (quote == 0) {
+        if (c.oldFeeBps != 0) {
+            vm.expectRevert(bytes("IIA"));
+        } else if (usdcMid == 0 || payout == 0) {
             vm.expectRevert(ArgusMigration.ZeroPayout.selector);
-        } else if (reserve < quote) {
-            vm.expectRevert(abi.encodeWithSelector(ArgusMigration.LateReserveExhausted.selector, reserve, quote));
         }
-        mig.lateDepositAndClaim(lateIn, cap, p);
-        if (quote != 0 && reserve >= quote) assertEq(newT.balanceOf(carol), quote);
+        mig.lateDepositAndClaim(lateIn, cap, p, 0, 0, block.timestamp);
+        if (c.oldFeeBps == 0 && usdcMid != 0 && payout != 0) {
+            assertEq(newT.balanceOf(carol), payout);
+            assertEq(mig.totalPenaltyHeld(), penaltyPart);
+            assertEq(payout + penaltyPart, newGross);
+            assertEq(oldT.balanceOf(address(mig)), 0, "the late old tokens were sold");
+            assertEq(usdc.balanceOf(address(mig)), 0, "all the USDC was spent");
+        }
     }
 
     function _lifecycle(Case memory c) internal {
@@ -113,13 +119,13 @@ contract ArgusMigrationFuzzTest is MigrationTestBase {
         uint256 bobOwed = Math.mulDiv(bobCredit, rate, 1e18);
         assertLe(aliceOwed + bobOwed, mig.outstanding(), "sum of floors never exceeds the reserve");
 
-        _latePhase(c, unit, cap, rate);
+        _latePhase(c, unit, cap);
 
         // On-time claims are whole whatever the late path did. The zero case is a rate below dust.
-        assertGe(newT.balanceOf(address(mig)), mig.outstanding());
+        assertGe(newT.balanceOf(address(mig)), mig.outstanding() + mig.totalPenaltyHeld());
         _claimOrZero(alice, aliceOwed);
         _claimOrZero(bob, bobOwed);
-        assertGe(newT.balanceOf(address(mig)), mig.outstanding());
+        assertGe(newT.balanceOf(address(mig)), mig.outstanding() + mig.totalPenaltyHeld());
 
         vm.warp(mig.burnAt());
         mig.burnAll();
@@ -255,7 +261,7 @@ contract ArgusMigrationFuzzTest is MigrationTestBase {
         if (penalty > 5_000) {
             vm.expectRevert(abi.encodeWithSelector(ArgusMigration.PenaltyTooHigh.selector, penalty));
         }
-        new ArgusMigration(address(oldT), owner, 1, 1, penalty, 1);
+        new ArgusMigration(address(oldT), address(usdc), address(pool), address(portal), owner, 1, 1, penalty, 1);
     }
 
     /// Any address not in the tree, with any balance claim, is refused.

@@ -56,12 +56,12 @@ contract MerkleParityTest is MigrationTestBase {
         _open();
         _warpToDepositEnd();
         _withdraw();
-        _depositNew(10 ** 30, 1e18);
+        _depositNew(1, 1e18);
         for (uint256 i; i < count; i++) {
             (address holder, uint256 balance, bytes32[] memory proof) = _holder(i);
             _fund(holder, balance);
             vm.prank(holder);
-            mig.lateDepositAndClaim(balance, balance, proof);
+            mig.lateDepositAndClaim(balance, balance, proof, 0, 0, block.timestamp);
             assertEq(mig.lateDeposited(holder), balance);
         }
     }

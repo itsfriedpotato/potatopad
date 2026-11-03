@@ -6,10 +6,11 @@ import {Test} from "forge-std/Test.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {ArgusMigration} from "../../src/ArgusMigration.sol";
 import {MockERC20} from "../mocks/MockERC20.sol";
+import {MockSourcePool, MockPoolManager, MockPortal} from "../mocks/MockSwapVenues.sol";
 import {MerkleHelper} from "../utils/MerkleHelper.sol";
 import {MigrationHandler} from "./MigrationHandler.sol";
 
-/// @notice The six invariants of PRD section 2.4. Each test contract is one token configuration; forge runs
+/// @notice The nine invariants of PRD section 2.4 (v1.4). Each test contract is one token configuration; forge runs
 ///         each invariant_ function as its own campaign of runs x depth handler calls (foundry.toml).
 abstract contract InvariantBase is StdInvariant, Test {
     address internal constant DEAD = 0x000000000000000000000000000000000000dEaD;
@@ -18,6 +19,8 @@ abstract contract InvariantBase is StdInvariant, Test {
     MockERC20 internal oldT;
     MockERC20 internal newT;
     MockERC20 internal foreignT;
+    MockERC20 internal usdc;
+    MockSourcePool internal pool;
     MigrationHandler internal handler;
     address internal owner = makeAddr("owner");
     address internal safe = makeAddr("safe");
@@ -33,7 +36,13 @@ abstract contract InvariantBase is StdInvariant, Test {
         oldT = new MockERC20(oldDecimals, oldFeeBps);
         newT = new MockERC20(newDecimals, 0);
         foreignT = new MockERC20(18, 0);
-        mig = new ArgusMigration(address(oldT), owner, 14 days, 90 days, 2_500, 30 days);
+        usdc = new MockERC20(6, 0);
+        // 1 whole old token sells for 0.001 USDC, and 1 net USDC buys 1,000 whole new tokens, at every decimals pair.
+        pool = new MockSourcePool(address(oldT), address(usdc), 1e18 * 1e3 / 10 ** uint256(oldDecimals));
+        MockPoolManager pm = new MockPoolManager(100, 1e18 * 1e3 * 10 ** uint256(newDecimals) / 1e6);
+        MockPortal portal = new MockPortal(address(pm));
+        portal.setLaunch(address(newT), address(usdc), address(0x28EC));
+        mig = new ArgusMigration(address(oldT), address(usdc), address(pool), address(portal), owner, 14 days, 90 days, 2_500, 30 days);
         oldT.watch(address(mig));
         newT.watch(address(mig));
 
@@ -48,7 +57,7 @@ abstract contract InvariantBase is StdInvariant, Test {
             leaves[i] = MerkleHelper.leaf(actors[i], snaps[i]);
         }
 
-        handler = new MigrationHandler(mig, oldT, newT, foreignT, owner, safe, actors, snaps, rateMin, rateMax);
+        handler = new MigrationHandler(MigrationHandler.Setup(mig, oldT, newT, foreignT, usdc, pool, owner, safe, rateMin, rateMax), actors, snaps);
         for (uint256 i; i < 8; i++) {
             oldT.mint(actors[i], snaps[i] * 4);
             vm.prank(actors[i]);
@@ -137,6 +146,7 @@ abstract contract InvariantBase is StdInvariant, Test {
             uint256 got = oldT.grossFromWatched(r);
             if (r == safe) assertEq(got, handler.ghostWithdrawn());
             else if (r == DEAD) assertEq(got, handler.ghostBurnedOld());
+            else if (r == address(pool)) assertEq(got, handler.ghostSoldToPool());
             else {
                 assertGt(handler.snapshotBalance(r), 0, "old token went to an address outside the snapshot");
                 assertEq(got, handler.ghostRefundPaid(r));
@@ -157,11 +167,33 @@ abstract contract InvariantBase is StdInvariant, Test {
         assertEq(newT.grossFromWatched(safe), 0, "owner never takes new tokens back");
     }
 
-    /// Terminal state: Burned leaves nothing behind.
-    function invariant_7_burnedLeavesNothing() public view {
+    /// Invariant 7. While Claiming, the new-token balance covers outstanding and every penalty held, and the balance is
+    /// exactly what went in less what was paid out, so a penalty can't quietly leave.
+    function invariant_7_claimingBalanceCoversOutstandingAndPenalty() public view {
+        if (mig.phase() != ArgusMigration.Phase.Claiming) return;
+        uint256 balance = newT.balanceOf(address(mig));
+        assertGe(balance, mig.outstanding() + mig.totalPenaltyHeld());
+        uint256 paidOut = handler.ghostSumClaims();
+        for (uint256 i; i < handler.actorCount(); i++) {
+            paidOut += handler.ghostLatePaid(handler.actors(i));
+        }
+        assertEq(balance + paidOut, mig.newTokenDeposited() + handler.ghostLateGross() + handler.ghostNewDonations(), "conservation");
+        assertEq(mig.totalPenaltyHeld(), handler.ghostPenalty(), "the counter is what really stayed");
+    }
+
+    /// Invariant 8. After every R-7 call the contract holds no more quote and no more old tokens than before. The per-call
+    /// check is in the handler. Here: the only USDC ever on this contract is what someone sent it, and it never moved.
+    function invariant_8_lateClaimsLeaveNothingBehind() public view {
+        assertEq(handler.ghostInvariant8Violations(), 0);
+        assertEq(usdc.balanceOf(address(mig)), handler.ghostQuoteDonations());
+    }
+
+    /// Invariant 9. Burned leaves zero balances of the old and new tokens. Only a direct send after the burn can change that.
+    function invariant_9_burnedLeavesNothing() public view {
         if (mig.phase() == ArgusMigration.Phase.Burned) {
             assertEq(oldT.balanceOf(address(mig)), handler.ghostAfterBurnOldDonations());
             assertEq(newT.balanceOf(address(mig)), handler.ghostAfterBurnNewDonations());
+            assertEq(mig.totalPenaltyHeld(), 0);
         }
     }
 }

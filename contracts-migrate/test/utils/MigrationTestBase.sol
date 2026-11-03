@@ -5,6 +5,7 @@ import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {Test} from "forge-std/Test.sol";
 import {ArgusMigration} from "../../src/ArgusMigration.sol";
 import {MockERC20} from "../mocks/MockERC20.sol";
+import {MockSourcePool, MockPoolManager, MockPortal} from "../mocks/MockSwapVenues.sol";
 import {MerkleHelper} from "./MerkleHelper.sol";
 
 abstract contract MigrationTestBase is Test {
@@ -27,8 +28,15 @@ abstract contract MigrationTestBase is Test {
     uint256 internal constant BOB_SNAP = 500e18;
     uint256 internal constant CAROL_SNAP = 250e18;
 
+    uint256 internal constant BUY_TAX_BPS = 100;
+    address internal constant HOOK = address(0x28EC);
+
     MockERC20 internal oldT;
     MockERC20 internal newT;
+    MockERC20 internal usdc;
+    MockSourcePool internal pool;
+    MockPoolManager internal pm;
+    MockPortal internal portal;
     ArgusMigration internal mig;
 
     address[] internal holders;
@@ -39,7 +47,38 @@ abstract contract MigrationTestBase is Test {
     function _deployBase(uint8 oldDecimals, uint256 oldFeeBps, uint8 newDecimals, uint16 penalty) internal {
         oldT = new MockERC20(oldDecimals, oldFeeBps);
         newT = new MockERC20(newDecimals, 0);
-        mig = new ArgusMigration(address(oldT), owner, DEPOSIT_DURATION, CLAIM_DURATION, penalty, CANCEL_GRACE);
+        usdc = new MockERC20(6, 0);
+        // 1 whole old token sells for 1 USDC, and 1 net USDC buys 2 whole new tokens, at every decimals pair.
+        pool = new MockSourcePool(address(oldT), address(usdc), 1e18 * 1e6 / 10 ** uint256(oldDecimals));
+        pm = new MockPoolManager(BUY_TAX_BPS, 2e18 * 10 ** uint256(newDecimals) / 1e6);
+        portal = new MockPortal(address(pm));
+        portal.setLaunch(address(newT), address(usdc), HOOK);
+        mig = _newMigration(penalty);
+    }
+
+    function _newMigration(uint16 penalty) internal returns (ArgusMigration) {
+        return new ArgusMigration(address(oldT), address(usdc), address(pool), address(portal), owner, DEPOSIT_DURATION, CLAIM_DURATION, penalty, CANCEL_GRACE);
+    }
+
+    /// What a late claim of `oldIn` should produce from the mocks, computed here and not read from them.
+    function _expectLate(uint256 oldIn, uint256 penaltyBps)
+        internal
+        view
+        returns (uint256 usdcMid, uint256 newGross, uint256 payout, uint256 penalty)
+    {
+        usdcMid = oldIn * pool.priceWad() / 1e18;
+        uint256 tax = (usdcMid * BUY_TAX_BPS + 9_999) / 10_000;
+        newGross = (usdcMid - tax) * pm.rateWad() / 1e18;
+        payout = newGross * (10_000 - penaltyBps) / 10_000;
+        penalty = newGross - payout;
+    }
+
+    /// A late claim with no slippage bounds and a live deadline.
+    function _late(address holder, uint256 amount) internal {
+        uint256 snap = _snapOf(holder);
+        bytes32[] memory p = _proofOf(holder);
+        vm.prank(holder);
+        mig.lateDepositAndClaim(amount, snap, p, 0, 0, block.timestamp);
     }
 
     function _setTree(address[] memory hs, uint256[] memory bs) internal {
@@ -103,17 +142,11 @@ abstract contract MigrationTestBase is Test {
         mig.withdrawDeposits(owner);
     }
 
-    /// Deposits as much as the surplus bound allows and tops up the rest, which is the runbook's route to a late
-    /// reserve above MAX_INITIAL_SURPLUS_BPS.
     function _depositNew(uint256 amount, uint256 rate) internal {
         newT.mint(owner, amount);
-        uint256 required = Math.mulDiv(mig.totalDeposited(), rate, 1e18, Math.Rounding.Ceil);
-        uint256 first = amount;
-        if (mig.totalDeposited() != 0 && amount > required + required / 4) first = required + required / 4;
         vm.startPrank(owner);
         newT.approve(address(mig), amount);
-        mig.depositNewToken(address(newT), first, rate);
-        if (amount > first) mig.topUp(amount - first);
+        mig.depositNewToken(address(newT), amount, rate);
         vm.stopPrank();
     }
 }
