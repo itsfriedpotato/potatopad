@@ -21,6 +21,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { concatHex, createPublicClient, encodeAbiParameters, encodeDeployData, encodeFunctionData, formatUnits, getAddress, http, keccak256, parseAbi, parseAbiParameters, type Abi, type Address, type Hex, type PublicClient } from "viem";
+import { scrubbedEnv } from "../src/rpc-relay.js";
+import { startRelayProcess } from "./relay-process.js";
 import { deployPortal9Line, PORTAL, TEAM, USDC, type SendTx } from "./portal9-line.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -54,6 +56,7 @@ function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`MEASUREMENT FAILED: ${message}`);
 }
 let node: ChildProcess | undefined;
+let relay: Awaited<ReturnType<typeof startRelayProcess>> | undefined;
 
 async function main() {
   const { values } = parseArgs({ options: { block: { type: "string" } } });
@@ -65,7 +68,8 @@ async function main() {
   const block = values.block ? BigInt(values.block) : await head.getBlockNumber();
   const port = await freePort();
   console.log(`arc-anvil on 127.0.0.1:${port}, fork of Arc at block ${block}`);
-  node = spawn(binary, ["--fork-url", upstream, "--fork-block-number", block.toString(), "--port", String(port), "--host", "127.0.0.1", "--auto-impersonate", "--silent", "--retries", "20", "--timeout", "60000", "--no-storage-caching"], { stdio: "ignore" });
+  relay = await startRelayProcess(upstream);
+  node = spawn(binary, ["--fork-url", relay.url, "--fork-block-number", block.toString(), "--port", String(port), "--host", "127.0.0.1", "--auto-impersonate", "--silent", "--retries", "20", "--timeout", "60000", "--no-storage-caching"], { stdio: "ignore", env: scrubbedEnv() });
   const rpc = `http://127.0.0.1:${port}`;
   const client = createPublicClient({ transport: http(rpc, { timeout: 300_000, retryCount: 0 }) }) as PublicClient;
   for (let i = 0; ; i++) {
@@ -130,7 +134,7 @@ async function main() {
 
     // Runbook step 6: the sell, with sell-floor's own printed calldata.
     const floorOut = join(tmp, `floor-${share}.json`);
-    const floor = spawnSync("npx", ["tsx", "src/sell-floor.ts", "--amount", deposit.toString(), "--safe", safe, "--json", floorOut], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
+    const floor = spawnSync("npx", ["tsx", "src/sell-floor.ts", "--amount", deposit.toString(), "--safe", safe, "--migration", mig, "--json", floorOut], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
     assert(floor.status === 0, `sell-floor exit ${floor.status}: ${floor.stderr}`);
     const f = JSON.parse(readFileSync(floorOut, "utf8"));
     await tx(safe, KAIRO, f.approveData, "approve the router");
@@ -209,5 +213,6 @@ main()
   })
   .finally(() => {
     node?.kill();
+    relay?.stop();
     rmSync(tmp, { recursive: true, force: true });
   });

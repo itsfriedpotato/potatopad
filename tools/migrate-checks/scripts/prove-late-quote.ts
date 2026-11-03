@@ -14,6 +14,8 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { concatHex, createPublicClient, encodeAbiParameters, encodeDeployData, encodeFunctionData, getAddress, http, keccak256, parseAbi, parseAbiParameters, type Abi, type Address, type Hex, type PublicClient } from "viem";
+import { scrubbedEnv } from "../src/rpc-relay.js";
+import { startRelayProcess } from "./relay-process.js";
 import { deployPortal9Line, PORTAL, TEAM } from "./portal9-line.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -55,6 +57,7 @@ const freePort = () =>
   });
 
 let node: ChildProcess | undefined;
+let relay: Awaited<ReturnType<typeof startRelayProcess>> | undefined;
 
 async function main() {
   const upstream = process.env.ARC_RPC_URL;
@@ -63,7 +66,8 @@ async function main() {
   if (!existsSync(binary)) throw new Error(`arc-anvil not found at ${binary}. Plain anvil can't run Arc's USDC precompile, so this proof needs it`);
   const port = await freePort();
   console.log(`arc-anvil on 127.0.0.1:${port}, fork of Arc at block ${PIN}`);
-  node = spawn(binary, ["--fork-url", upstream, "--fork-block-number", PIN.toString(), "--port", String(port), "--host", "127.0.0.1", "--auto-impersonate", "--silent", "--retries", "20", "--timeout", "60000", "--no-storage-caching"], { stdio: "ignore" });
+  relay = await startRelayProcess(upstream);
+  node = spawn(binary, ["--fork-url", relay.url, "--fork-block-number", PIN.toString(), "--port", String(port), "--host", "127.0.0.1", "--auto-impersonate", "--silent", "--retries", "20", "--timeout", "60000", "--no-storage-caching"], { stdio: "ignore", env: scrubbedEnv() });
   const rpc = `http://127.0.0.1:${port}`;
   const client = createPublicClient({ transport: http(rpc, { timeout: 300_000, retryCount: 0 }) }) as PublicClient;
   for (let i = 0; ; i++) {
@@ -228,5 +232,6 @@ main()
   })
   .finally(() => {
     node?.kill();
+    relay?.stop();
     rmSync(tmp, { recursive: true, force: true });
   });

@@ -8,12 +8,15 @@
  * their own minimums, so the margin is printed, and it is the page's job to show it. A number is only right at the block it
  * was read: re-quote right before sending, and send a near deadline.
  *
+ * With --block the numbers are for that block, and the output says how far it is behind the head. Without it, a stale head is refused.
+ *
  * Exit codes: 0 quoted; 1 bad input or RPC failure; 2 refused (wrong phase, or one of the swaps would revert).
  */
-import { writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { createPublicClient, encodeAbiParameters, encodeFunctionData, formatUnits, getAddress, http, isAddress, keccak256, parseAbi, type Address, type Hex, type PublicClient } from "viem";
 import { safeMessage, withRetry } from "./lib.js";
+import { isPinnedMigration, notPinned } from "./migration-code.js";
 import { readPoolState } from "./pool-state.js";
 import { MAX_TICK, MIN_TICK, sellToken1 } from "./v3-math.js";
 import { computeLateQuote, type V4Pool } from "./v4-math.js";
@@ -35,6 +38,7 @@ const HOOK = parseAbi(["function buyTaxBps() view returns (uint16)", "function c
 const EXTSLOAD = parseAbi(["function extsload(bytes32 slot) view returns (bytes32)"]);
 const PHASE_CLAIMING = 3;
 const DEFAULT_SLIPPAGE_BPS = 100;
+const MAX_HEAD_AGE_SECONDS = 600n;
 /** PoolManager's `pools` mapping. StateLibrary.POOLS_SLOT. */
 const POOLS_SLOT = 6n;
 const TICKS_OFFSET = 4n;
@@ -61,6 +65,10 @@ export async function readV4Pool(client: PublicClient, manager: Address, poolId:
   const sqrtPriceX96 = slot0 & ((1n << 160n) - 1n);
   if (sqrtPriceX96 === 0n) throw new Refused(`the PoolManager has no pool ${poolId}`);
   const tick = asSigned24(slot0 >> 160n);
+  // Slot0: price(160) tick(24) protocolFee(24) lpFee(24). v4-math assumes no protocol fee, which is what this pool has unless Arc's controller sets one.
+  const protocolFee = Number((slot0 >> 184n) & 0xffffffn);
+  const directionalFee = zeroForOne ? protocolFee & 0xfff : protocolFee >> 12;
+  if (directionalFee !== 0) throw new Refused(`the pool has a v4 protocol fee of ${directionalFee} pips on this side. These numbers assume none, so they'd be too high`);
   const liquidity = (await load(state + 3n)) & ((1n << 128n) - 1n);
 
   const compressed = Math.floor(tick / tickSpacing);
@@ -83,10 +91,15 @@ export async function readV4Pool(client: PublicClient, manager: Address, poolId:
 }
 
 async function main(): Promise<number> {
+  // Before parsing, so that a refused flag can't leave older numbers behind either.
+  process.argv.forEach((arg, i) => {
+    const path = arg === "--json" ? process.argv[i + 1] : arg.startsWith("--json=") ? arg.slice("--json=".length) : undefined;
+    if (path) rmSync(path, { force: true });
+  });
   const { values } = parseArgs({ options: { migration: { type: "string" }, amount: { type: "string" }, block: { type: "string" }, "slippage-bps": { type: "string" }, json: { type: "string" } } });
   const url = process.env.ARC_RPC_URL;
   if (!url) throw new Error("ARC_RPC_URL is not set, so nothing was read");
-  if (!values.migration || !isAddress(values.migration, { strict: false })) throw new Error("--migration must be an address");
+  if (!values.migration || !isAddress(values.migration, { strict: true })) throw new Error("--migration must be an address, with a valid checksum if it's mixed case");
   if (!values.amount || !/^\d+$/.test(values.amount) || BigInt(values.amount) === 0n) throw new Error("--amount must be a positive whole number of base units, digits only");
   const slippageText = values["slippage-bps"];
   if (slippageText !== undefined && !/^\d+$/.test(slippageText)) throw new Error("--slippage-bps must be digits only");
@@ -97,8 +110,15 @@ async function main(): Promise<number> {
   const amount = BigInt(values.amount);
 
   const client = createPublicClient({ transport: http(url, { retryCount: 0, timeout: 60_000 }) }) as PublicClient;
-  const blockNumber = values.block === undefined ? await withRetry(() => client.getBlockNumber()) : BigInt(values.block);
+  const chainId = await withRetry(() => client.getChainId());
+  if (chainId !== 5042 && chainId !== 31337) throw new Error(`chain id ${chainId} is neither Arc mainnet 5042 nor local 31337`);
+  const headBlock = await withRetry(() => client.getBlock());
+  const blockNumber = values.block === undefined ? headBlock.number : BigInt(values.block);
+  if (blockNumber > headBlock.number) throw new Error(`block ${blockNumber} is beyond the head ${headBlock.number}`);
+  const headAge = BigInt(Math.floor(Date.now() / 1000)) - headBlock.timestamp;
+  if (values.block === undefined && chainId === 5042 && headAge > MAX_HEAD_AGE_SECONDS) throw new Refused(`the endpoint's head is ${headAge} seconds old, so these wouldn't be today's numbers`);
   const block = await withRetry(() => client.getBlock({ blockNumber }));
+  if (!isPinnedMigration(await withRetry(() => client.getCode({ address: migration, blockNumber })))) throw new Refused(notPinned(migration));
   const m = <T>(functionName: string) => withRetry(() => client.readContract({ address: migration, abi: MIGRATION, functionName: functionName as never, blockNumber }) as Promise<T>);
   const [phase, burnAt, oldToken, quoteToken, sourcePool, poolManager, newToken, latePenaltyBps, key] = await Promise.all([
     m<number>("phase"),
@@ -146,7 +166,7 @@ async function main(): Promise<number> {
   const old = (v: bigint) => `${formatUnits(v, oldDecimals)} ${oldSymbol}`;
   const usd = (v: bigint) => `${formatUnits(v, quoteDecimals)} USDC`;
   const fresh = (v: bigint) => `${formatUnits(v, newDecimals)} ${newSymbol}`;
-  console.log(`block ${blockNumber}, migration ${migration}`);
+  console.log(`block ${blockNumber}${blockNumber === headBlock.number ? " (head)" : ` (${headBlock.number - blockNumber} BLOCKS BEHIND THE HEAD ${headBlock.number}: these numbers are old)`}, migration ${migration}`);
   console.log(`sell      ${old(amount)} on ${sourcePool}: ${usd(quote.usdcOut)} (the pool's own ${v3.feePips / 10_000}% fee is inside this)`);
   console.log(`buy tax   ${usd(quote.tax)} at ${buyTaxBps} bps${quote.surcharge === 0n ? "; the launch's surcharge window is over" : `, plus a ${usd(quote.surcharge)} launch surcharge: the 3-second window is still live`}`);
   console.log(`buy       ${usd(quote.netIn)} into the pool: ${fresh(quote.newGross)}`);

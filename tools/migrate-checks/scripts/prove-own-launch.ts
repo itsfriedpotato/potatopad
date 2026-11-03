@@ -15,7 +15,9 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { concatHex, createPublicClient, decodeFunctionData, encodeAbiParameters, encodeDeployData, encodeFunctionData, getAddress, http, keccak256, parseAbi, parseAbiParameters, parseEventLogs, type Abi, type Address, type Hex, type PublicClient, type TransactionReceipt } from "viem";
 import { LAUNCHED_TOPIC, PORTAL_EVENTS } from "../src/own-launch.js";
-import { deployPortal9Line, PORTAL, TEAM, USDC, type SendTx } from "./portal9-line.js";
+import { scrubbedEnv } from "../src/rpc-relay.js";
+import { startRelayProcess } from "./relay-process.js";
+import { deployPortal9Line, PM, PORTAL, TEAM, USDC, type SendTx } from "./portal9-line.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..");
@@ -41,6 +43,7 @@ const SAFE_L2_130 = getAddress("0x3E5c63644E683549055b9Be8653de26E0B4CD36E");
 const OPENING_BUY = 47_000_000_000n;
 const DEPOSIT_WINDOW = 600n; // the contract's constructor takes any; V3's bounds live in the deploy script
 const ZERO = "0x0000000000000000000000000000000000000000" as Address;
+const LAUNCH_TUPLE = "(string name,string symbol,bytes32 tokenSalt,bytes32 hookSalt,bytes32 partsSalt,uint16 buyTaxBps,uint16 sellTaxBps,uint16[4] alloc,address quote,(uint8 mode,address wallet,(address wallet,uint16 bps)[] split,bytes32 provider,uint256 subject) payout,address[] snipeList,uint256 openingBuyQuote,address openingBuyRecipient,uint256 minTokensOut,(uint16 lockBps,uint32 firstUnlockAfter,uint32 interval,uint16 count) devLock,uint256 maxSeedQuote,bytes32 expectedTermsHash,uint256 deadline,uint256 maxLaunchFee)";
 
 const ERC20 = parseAbi(["function approve(address,uint256) returns (bool)", "function balanceOf(address) view returns (uint256)", "function transfer(address,uint256) returns (bool)", "function mint(address,uint256)"]);
 const SAFE = parseAbi([
@@ -70,6 +73,7 @@ const freePort = () =>
   });
 
 let node: ChildProcess | undefined;
+let relay: Awaited<ReturnType<typeof startRelayProcess>> | undefined;
 
 async function main() {
   const upstream = process.env.ARC_RPC_URL;
@@ -78,7 +82,8 @@ async function main() {
   if (!existsSync(binary)) throw new Error(`arc-anvil not found at ${binary}. Plain anvil can't run Arc's USDC precompile, so this proof needs it`);
   const port = await freePort();
   console.log(`arc-anvil on 127.0.0.1:${port}, fork of Arc at block ${PIN}`);
-  node = spawn(binary, ["--fork-url", upstream, "--fork-block-number", PIN.toString(), "--port", String(port), "--host", "127.0.0.1", "--auto-impersonate", "--silent", "--retries", "20", "--timeout", "60000", "--no-storage-caching"], { stdio: "ignore" });
+  relay = await startRelayProcess(upstream);
+  node = spawn(binary, ["--fork-url", relay.url, "--fork-block-number", PIN.toString(), "--port", String(port), "--host", "127.0.0.1", "--auto-impersonate", "--silent", "--retries", "20", "--timeout", "60000", "--no-storage-caching"], { stdio: "ignore", env: scrubbedEnv() });
   const rpc = `http://127.0.0.1:${port}`;
   const client = createPublicClient({ transport: http(rpc, { timeout: 300_000, retryCount: 0 }) }) as PublicClient;
   for (let i = 0; ; i++) {
@@ -116,8 +121,8 @@ async function main() {
 
   // ---- real Safes, from Arc's own singletons and factory
   let saltNonce = 0n;
-  const newSafe = async (singleton: Address) => {
-    const initializer = encodeFunctionData({ abi: SAFE, functionName: "setup", args: [[SIGNER], 1n, ZERO, "0x", ZERO, ZERO, 0n, ZERO] });
+  const newSafe = async (singleton: Address, fallbackHandler: Address = ZERO) => {
+    const initializer = encodeFunctionData({ abi: SAFE, functionName: "setup", args: [[SIGNER], 1n, ZERO, "0x", fallbackHandler, ZERO, 0n, ZERO] });
     const r = await tx(SIGNER, SAFE_FACTORY, encodeFunctionData({ abi: FACTORY, functionName: "createProxyWithNonce", args: [singleton, initializer, saltNonce++] }), "create a Safe");
     const [created] = parseEventLogs({ abi: FACTORY, eventName: "ProxyCreation", logs: r.logs });
     return getAddress(created.args.proxy);
@@ -130,7 +135,7 @@ async function main() {
   // ---- launching
   const alloc = [10_000, 0, 0, 0] as const;
   const minted = new Set<string>();
-  const prepareLaunch = async (launcher: Address, quote: Address, symbol: string, o: { payoutWallet?: Address; recipient?: Address; deadline?: bigint } = {}) => {
+  const prepareLaunch = async (launcher: Address, quote: Address, symbol: string, o: { payoutWallet?: Address; recipient?: Address; deadline?: bigint; devLock?: { lockBps: number; firstUnlockAfter: number; interval: number; count: number } } = {}) => {
     const name = "Kairo Reborn";
     let tokenSalt: Hex = "0x";
     let token: Address = ZERO;
@@ -149,12 +154,9 @@ async function main() {
       if (BigInt(keccak256(concatHex(["0xff", hookFactory, hookSalt, initHash]))) % 16384n === 0x28ecn) break;
     }
     const head = await client.getBlock();
-    const data = encodeFunctionData({
-      abi: PORTAL,
-      functionName: "launch",
-      args: [{ name, symbol, tokenSalt, hookSalt, partsSalt, buyTaxBps: 100, sellTaxBps: 100, alloc, quote, payout: { mode: 0, wallet: o.payoutWallet ?? TEAM, split: [], provider: `0x${"0".repeat(64)}`, subject: 0n }, snipeList: [], openingBuyQuote: OPENING_BUY, openingBuyRecipient: o.recipient ?? launcher, minTokensOut: 1n, devLock: { lockBps: 0, firstUnlockAfter: 0, interval: 0, count: 0 }, maxSeedQuote: seed, expectedTermsHash: terms, deadline: o.deadline ?? head.timestamp + 86_400n * 10n, maxLaunchFee: 0n }],
-    });
-    return { token, data, seed };
+    const params = { name, symbol, tokenSalt, hookSalt, partsSalt, buyTaxBps: 100, sellTaxBps: 100, alloc, quote, payout: { mode: 0, wallet: o.payoutWallet ?? TEAM, split: [], provider: `0x${"0".repeat(64)}` as Hex, subject: 0n }, snipeList: [], openingBuyQuote: OPENING_BUY, openingBuyRecipient: o.recipient ?? launcher, minTokensOut: 1n, devLock: o.devLock ?? { lockBps: 0, firstUnlockAfter: 0, interval: 0, count: 0 }, maxSeedQuote: seed, expectedTermsHash: terms, deadline: o.deadline ?? head.timestamp + 86_400n * 10n, maxLaunchFee: 0n } as const;
+    const data = encodeFunctionData({ abi: PORTAL, functionName: "launch", args: [params as never] });
+    return { token, data, seed, params };
   };
   const fundUsdc = (to: Address, amount: bigint) => tx(USDC_FUNDER, USDC, encodeFunctionData({ abi: ERC20, functionName: "transfer", args: [to, amount] }), "fund USDC");
 
@@ -183,7 +185,7 @@ async function main() {
     assert(!(r.stdout + r.stderr).includes(upstream), "the upstream URL reached the output");
     return r;
   };
-  const planArgs = (mig: Address, token: Address, held: bigint, launchTx: Hex) => ["--migration", mig, "--new-token", token, "--new-tokens-held", held.toString(), "--launch-tx", launchTx];
+  const planArgs = (mig: Address, token: Address, held: bigint, launchTx: Hex) => ["--migration", mig, "--new-token", token, "--new-tokens-held", held.toString(), "--portal", portal, "--launch-tx", launchTx];
   const refused = (r: ReturnType<typeof planner>, code: string, what: string) => assert(r.status === 2 && r.stderr.includes(`Z2 ${code}`), `${what}: exit ${r.status}, ${r.stderr}${r.stdout}`);
   const toNow = async () => {
     await raw("evm_setNextBlockTimestamp", [Math.max(Number((await client.getBlock()).timestamp) + 1, Math.floor(Date.now() / 1000))]);
@@ -243,8 +245,68 @@ async function main() {
   assert(innerFail.status === "success", "a nonzero safeTxGas should let the outer transaction succeed");
 
   // ---- an impostor: the same event from a contract that isn't the Portal, with our Safe as the launcher, executed by our Safe
-  const impostor = getAddress((await tx(DEPLOYER, null, encodeDeployData({ abi: IMPOSTOR.abi, bytecode: IMPOSTOR.bytecode.object, args: [getAddress("0x8366a39CC670B4001A1121B8F6A443A643e40951")] }), "impostor")).contractAddress!);
-  const impostorTx = await safeExec(own.safe, impostor, encodeFunctionData({ abi: IMPOSTOR.abi as Abi, functionName: "announceLaunch", args: [lookAlike.token, USDC, getAddress("0x00000000000000000000000000000000000028ec"), own.safe] } as never), "impostor's event");
+  const impostor = getAddress((await tx(DEPLOYER, null, encodeDeployData({ abi: IMPOSTOR.abi, bytecode: IMPOSTOR.bytecode.object, args: [PM] }), "impostor")).contractAddress!);
+  const impostorTx = await safeExec(own.safe, impostor, encodeFunctionData({ abi: IMPOSTOR.abi as Abi, functionName: "announceLaunch", args: [lookAlike.token, USDC, getAddress("0x00000000000000000000000000000000000028ec"), own.safe, own.safe, lookAlikeHeld] } as never), "impostor's event");
+
+  const launchAsSafe = async (symbol: string, o: Parameters<typeof prepareLaunch>[3] = {}) => {
+    const safe = await newSafe(SAFE_L2_141);
+    const { mig } = await newMigration(safe);
+    const p = await prepareLaunch(safe, USDC, symbol, o);
+    await fundUsdc(safe, OPENING_BUY + p.seed);
+    await safeExec(safe, USDC, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [portal, OPENING_BUY + p.seed] }), "approve");
+    const launch = await safeExec(safe, portal, p.data, "launch");
+    return { safe, mig, token: p.token, launch };
+  };
+
+  // ---- round 1 M-1: a dev lock, and tokens walking out after the launch
+  const locked = await launchAsSafe("LOCK", { devLock: { lockBps: 2000, firstUnlockAfter: 31_536_000, interval: 0, count: 1 } });
+  const walked = await launchAsSafe("WALK");
+  const walkedFull = await balance(walked.token, walked.safe);
+  await safeExec(walked.safe, walked.token, encodeFunctionData({ abi: ERC20, functionName: "transfer", args: [STRANGER, walkedFull / 5n] }), "tokens walk out");
+
+  // ---- round 1 M-3: a stranger relays launchWithPermit on the Safe's ERC-1271 approval, bundled through Safe's public
+  // MultiSendCallOnly with an unrelated pending Safe transaction, so an ExecutionSuccess from the Safe follows the launch.
+  const HANDLER = getAddress("0xfd0732Dc9E303f09fCEf3a7388Ad10A83459Ec99");
+  const SIGN_LIB = getAddress("0xd53cd0aB83D845Ac265BE939c57F53AD838012c9");
+  const MULTISEND_CALL_ONLY = getAddress("0x40A2aCCbd92BCA938b02010E17A5b8929b49130D");
+  const relaySafe = await newSafe(SAFE_L2_141, HANDLER);
+  const relayMigration = await newMigration(relaySafe);
+  const relayed = await prepareLaunch(relaySafe, USDC, "RELAY");
+  const relayTotal = OPENING_BUY + relayed.seed;
+  await fundUsdc(relaySafe, relayTotal);
+  const paramsType = parseAbiParameters("(string name,string symbol,bytes32 tokenSalt,bytes32 hookSalt,bytes32 partsSalt,uint16 buyTaxBps,uint16 sellTaxBps,uint16[4] alloc,address quote,(uint8 mode,address wallet,(address wallet,uint16 bps)[] split,bytes32 provider,uint256 subject) payout,address[] snipeList,uint256 openingBuyQuote,address openingBuyRecipient,uint256 minTokensOut,(uint16 lockBps,uint32 firstUnlockAfter,uint32 interval,uint16 count) devLock,uint256 maxSeedQuote,bytes32 expectedTermsHash,uint256 deadline,uint256 maxLaunchFee)");
+  const launchTypehash = keccak256(new TextEncoder().encode("ArgusV6Launch(uint256 chainId,address portal,bytes32 params,address signer,uint256 totalAmount,uint256 deadline)"));
+  const digest = keccak256(encodeAbiParameters(parseAbiParameters("bytes32,uint256,address,bytes32,address,uint256,uint256"), [launchTypehash, 5042n, portal, keccak256(encodeAbiParameters(paramsType, [relayed.params as never])), relaySafe, relayTotal, relayed.params.deadline]));
+  const domain = await client.readContract({ address: USDC, abi: parseAbi(["function DOMAIN_SEPARATOR() view returns (bytes32)"]), functionName: "DOMAIN_SEPARATOR" });
+  const receiveTypehash = "0xd099cc98ef71107a616c4f0f941f04c322d8e254fe26b3c6668db87aae413de8" as Hex;
+  const usdcHash = keccak256(concatHex(["0x1901", domain, keccak256(encodeAbiParameters(parseAbiParameters("bytes32,address,address,uint256,uint256,uint256,bytes32"), [receiveTypehash, relaySafe, portal, relayTotal, 0n, relayed.params.deadline, digest]))]));
+  const opExec = (to: Address, data: Hex, op: number) => encodeFunctionData({ abi: SAFE, functionName: "execTransaction", args: [to, 0n, data, op, 0n, 0n, 0n, ZERO, ZERO, preValidated(SIGNER)] });
+  await tx(SIGNER, relaySafe, opExec(SIGN_LIB, encodeFunctionData({ abi: parseAbi(["function signMessage(bytes)"]), functionName: "signMessage", args: [encodeAbiParameters(parseAbiParameters("bytes32"), [usdcHash])] }), 1), "signMessage");
+  const SAFE2 = parseAbi(["function nonce() view returns (uint256)", "function getTransactionHash(address,uint256,bytes,uint8,uint256,uint256,uint256,address,address,uint256) view returns (bytes32)", "function approveHash(bytes32)"]);
+  const pendingData = encodeFunctionData({ abi: ERC20, functionName: "approve", args: [STRANGER, 0n] });
+  const relayNonce = await client.readContract({ address: relaySafe, abi: SAFE2, functionName: "nonce" });
+  const pendingHash = await client.readContract({ address: relaySafe, abi: SAFE2, functionName: "getTransactionHash", args: [USDC, 0n, pendingData, 0, 0n, 0n, 0n, ZERO, ZERO, relayNonce] });
+  await tx(SIGNER, relaySafe, encodeFunctionData({ abi: SAFE2, functionName: "approveHash", args: [pendingHash] }), "approveHash");
+  const relayAbi = parseAbi([`function launchWithPermit(${LAUNCH_TUPLE} p,(address signer,uint256 nonce,bytes signature) d) returns (address)`, "function multiSend(bytes)"]);
+  const relayLeg = encodeFunctionData({ abi: relayAbi, functionName: "launchWithPermit", args: [relayed.params as never, { signer: relaySafe, nonce: 0n, signature: "0x" }] });
+  const encodeLeg = (to: Address, data: Hex) => concatHex(["0x00", to, `0x${"0".repeat(64)}`, `0x${((data.length - 2) / 2).toString(16).padStart(64, "0")}`, data]);
+  const relayedTx = await tx(STRANGER, MULTISEND_CALL_ONLY, encodeFunctionData({ abi: relayAbi, functionName: "multiSend", args: [concatHex([encodeLeg(portal, relayLeg), encodeLeg(relaySafe, opExec(USDC, pendingData, 0))])] }), "the relayed bundle");
+
+  // ---- the batched route that must keep working: approve and launch in one Safe execution, through a real MultiSendCallOnly
+  const batchSafe = await newSafe(SAFE_L2_141);
+  const batchMigration = await newMigration(batchSafe);
+  const batched = await prepareLaunch(batchSafe, USDC, "BATCH");
+  await fundUsdc(batchSafe, OPENING_BUY + batched.seed);
+  const batchTx = await tx(SIGNER, batchSafe, opExec(MULTISEND_CALL_ONLY, encodeFunctionData({ abi: relayAbi, functionName: "multiSend", args: [concatHex([encodeLeg(USDC, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [portal, OPENING_BUY + batched.seed] })), encodeLeg(portal, batched.data)])] }), 1), "the Safe's batched launch");
+
+  // ---- round 1 M-2: a stranger's clone of a real migration, answering every getter
+  const cloneOf = runs[1];
+  const clone = getAddress((await tx(STRANGER, null, concatHex(["0x3d602d80600a3d3981f3363d3d373d3d3d363d73", cloneOf.mig, "0x5af43d82803e903d91602b57fd5bf3"]), "clone")).contractAddress!);
+  for (let i = 0n; i < 64n; i++) {
+    const slot = `0x${i.toString(16).padStart(64, "0")}` as Hex;
+    const v = await client.getStorageAt({ address: cloneOf.mig, slot });
+    if (v && BigInt(v) !== 0n) await raw("anvil_setStorageAt", [clone, slot, v]);
+  }
 
   await toNow();
   const head = await client.getBlock();
@@ -311,6 +373,32 @@ async function main() {
   refused(planner(planArgs(earlier.mig, token, held, launch.transactionHash)), "LAUNCHER_NOT_OWNER", "another Safe's migration");
   pass("our Safe's launch against a migration another Safe owns: refused, LAUNCHER_NOT_OWNER");
 
+  // ---- round 1 findings
+  const lockedHeld = await balance(locked.token, locked.safe);
+  const lockedRun = planner(planArgs(locked.mig, locked.token, lockedHeld, locked.launch.transactionHash));
+  refused(lockedRun, "HOLDINGS_DIFFER_FROM_DEV_BUY", "dev lock");
+  pass(`M-1: a 20% dev lock, with the Safe at ${(lockedHeld * 10_000n) / 10n ** 27n} bps of supply, which clears the 70% floor: refused, HOLDINGS_DIFFER_FROM_DEV_BUY`);
+  const walkedHeld = await balance(walked.token, walked.safe);
+  refused(planner(planArgs(walked.mig, walked.token, walkedHeld, walked.launch.transactionHash)), "HOLDINGS_DIFFER_FROM_DEV_BUY", "walked");
+  pass("M-1: 20% of the tokens sent away after the launch: refused, HOLDINGS_DIFFER_FROM_DEV_BUY");
+  const walkedStated = planner([...planArgs(walked.mig, walked.token, walkedHeld, walked.launch.transactionHash), "--ack-held-below-dev-buy", (walkedFull - walkedHeld).toString()]);
+  assert(walkedStated.status === 0, `stated by hand: exit ${walkedStated.status}, ${walkedStated.stderr}`);
+  pass("M-1: the same, with the exact difference stated by hand: exit 0");
+  const relayedHeld = await balance(relayed.token, relaySafe);
+  assert(relayedHeld > 0n && relayedTx.status === "success", "the relayed launch didn't happen");
+  refused(planner(planArgs(relayMigration.mig, relayed.token, relayedHeld, relayedTx.transactionHash)), "NOT_EXECUTED_BY_SAFE", "relayed");
+  pass("M-3: a real launchWithPermit relayed by a stranger, with the Safe's ExecutionSuccess after it through MultiSendCallOnly: refused, NOT_EXECUTED_BY_SAFE");
+  const batchHeld = await balance(batched.token, batchSafe);
+  const batchRun = planner(planArgs(batchMigration.mig, batched.token, batchHeld, batchTx.transactionHash));
+  assert(batchRun.status === 0 && /PLAN OK: 9 of 9/.test(batchRun.stdout), `the Safe's batched launch: exit ${batchRun.status}, ${batchRun.stderr}${batchRun.stdout}`);
+  pass("M-3: the Safe's own approve and launch batched through a real MultiSendCallOnly: exit 0, 9 fork checks");
+  const cloneRun = planner(planArgs(clone, cloneOf.token, cloneOf.held, cloneOf.launch.transactionHash));
+  assert(cloneRun.status === 2 && /MIGRATION_CODE/.test(cloneRun.stderr), `clone: exit ${cloneRun.status}, ${cloneRun.stderr}${cloneRun.stdout}`);
+  pass("M-2: a stranger's clone of a real migration, answering every getter: refused, MIGRATION_CODE");
+  const wrongPortal = planner(planArgs(mig, token, held, launch.transactionHash).map((v) => (v === portal ? impostor : v)));
+  assert(wrongPortal.status === 2 && /PORTAL_MISMATCH/.test(wrongPortal.stderr), `portal: exit ${wrongPortal.status}, ${wrongPortal.stderr}`);
+  pass("M-2: --portal that isn't the migration's: refused, PORTAL_MISMATCH");
+
   console.log(`\nPROOF PASSED: ${cases} cases. No anvil state left: the node stops with this script.`);
 }
 
@@ -321,5 +409,6 @@ main()
   })
   .finally(() => {
     node?.kill();
+    relay?.stop();
     rmSync(tmp, { recursive: true, force: true });
   });

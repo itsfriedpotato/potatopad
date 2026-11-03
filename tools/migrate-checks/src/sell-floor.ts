@@ -2,10 +2,16 @@
  * Runbook step 6's minimum-out (ruling W3): the exact V3 output for the actual withdrawn amount, read at the block the
  * Safe signs, minus 1%. Read-only. It prints what the Safe should sign and sends nothing.
  *
- *   ARC_RPC_URL=... npx tsx src/sell-floor.ts --amount <raw KAIRO> --safe 0xSafe [--block N] [--pool 0x..] [--json path]
+ *   ARC_RPC_URL=... npx tsx src/sell-floor.ts --amount <raw KAIRO> --safe 0xSafe --migration 0xMigration [--ack-below-reference-bps N] [--json path]
  *
- * --safe is the seller: it receives the USDC, and its KAIRO balance at the block must equal --amount, since W3 sells the
- * actual withdrawn amount. --recipient instead names a payee without that check, and the output says it was not checked.
+ * The floor is relative to the pool at the read, so it says nothing about movement before the read. The tool therefore checks:
+ *  - --migration is the audited contract, on KAIRO and its pool, in Withdrawn, owned by --safe, with withdrawnAmount == --amount;
+ *  - the head is fresh;
+ *  - this sale pays at least (10,000 - 500) / 10,000 of what it would have paid at the migration's snapshot block, or the shortfall
+ *    is stated by hand. The 1% and this 5% stack: this bounds what a sell before the read can take, and doesn't remove it.
+ *
+ * --rehearsal --amount <raw> [--block N] [--recipient 0x..] is for fixtures and measurements at old blocks. None of the checks
+ * above apply, and it prints NOT FOR SIGNING.
  *
  * Exit codes: 0 ok; 1 bad input or RPC failure; 2 refused. With no ARC_RPC_URL this exits 1: a missing floor is not a skip.
  */
@@ -14,9 +20,14 @@ import { parseArgs } from "node:util";
 import { createPublicClient, encodeFunctionData, formatUnits, getAddress, http, isAddress, parseAbi, type Address, type PublicClient } from "viem";
 import { safeMessage, withRetry } from "./lib.js";
 import { readPoolState } from "./pool-state.js";
-import { computeFloor, FloorRefused } from "./sell-floor-lib.js";
+import { isPinnedMigration, notPinned } from "./migration-code.js";
+import { checkAgainstReference, computeFloor, FloorRefused, MAX_BELOW_REFERENCE_BPS } from "./sell-floor-lib.js";
+import { sellToken1 } from "./v3-math.js";
 
-const POOL_DEFAULT = "0xe59c7FaDA87C866cfFC9261c4E7Cb19848f0F3Db";
+const POOL = getAddress("0xe59c7FaDA87C866cfFC9261c4E7Cb19848f0F3Db");
+const MAX_HEAD_AGE_SECONDS = 600n;
+const PHASE_WITHDRAWN = 2;
+const MIGRATION = parseAbi(["function phase() view returns (uint8)", "function owner() view returns (address)", "function oldToken() view returns (address)", "function sourcePool() view returns (address)", "function withdrawnAmount() view returns (uint256)", "function snapshotBlock() view returns (uint64)"]);
 const KAIRO = getAddress("0x3EAd4E80e9e5bC0e01682D7Ee74C4881b040D3EA");
 const USDC = getAddress("0x3600000000000000000000000000000000000000");
 /** Recorded in ark-web/lib/arc.ts and argus-abi.json. Checked below against the pool's factory at the same block. */
@@ -43,27 +54,41 @@ async function main(): Promise<number> {
       amount: { type: "string" },
       block: { type: "string" },
       safe: { type: "string" },
+      migration: { type: "string" },
+      "ack-below-reference-bps": { type: "string" },
+      rehearsal: { type: "boolean" },
       recipient: { type: "string" },
-      pool: { type: "string", default: POOL_DEFAULT },
       json: { type: "string" },
     },
   });
   const url = process.env.ARC_RPC_URL;
   if (!url) throw new Error("ARC_RPC_URL is not set, so no floor was computed");
-  if (values.safe !== undefined && !isAddress(values.safe, { strict: false })) throw new Error("--safe must be an address");
-  if (values.safe && values.recipient) throw new Error("--safe and --recipient are alternatives");
+  const rehearsal = values.rehearsal === true;
+  for (const name of ["safe", "migration", "recipient"] as const) {
+    if (values[name] !== undefined && !isAddress(values[name]!, { strict: true })) throw new Error(`--${name} must be an address, with a valid checksum if it's mixed case`);
+  }
   if (values.block !== undefined && !/^\d+$/.test(values.block)) throw new Error("--block must be digits only");
   if (!values.amount || !/^\d+$/.test(values.amount)) throw new Error("--amount must be whole KAIRO base units, digits only");
   const amount = BigInt(values.amount);
-  const pool = getAddress(values.pool!);
-  const named = values.safe ?? values.recipient;
+  const ackText = values["ack-below-reference-bps"];
+  if (ackText !== undefined && !/^\d+$/.test(ackText)) throw new Error("--ack-below-reference-bps must be digits only");
+  if (!rehearsal) {
+    if (!values.safe || !values.migration) throw new Error("--safe and --migration are required. --rehearsal gives a number at an old block that isn't for signing");
+    if (values.block !== undefined || values.recipient !== undefined) throw new Error("--block and --recipient only exist with --rehearsal: a floor for signing is read at the head, and pays the Safe");
+  } else if (values.safe || values.migration || ackText !== undefined) throw new Error("--safe, --migration and --ack-below-reference-bps don't apply to --rehearsal");
+  const pool = POOL;
+  const named = rehearsal ? values.recipient : values.safe;
   const recipient = named ? getAddress(named) : RECIPIENT_MSG_SENDER;
-  if (recipient === SWAP_ROUTER_02 || BigInt(recipient) === 0n) throw new FloorRefused(`recipient ${recipient} would lose the USDC`);
+  // Below 0x100 are precompiles and the router's aliases: address(1) is its caller, and address(2) is the router itself.
+  if (recipient === SWAP_ROUTER_02 || (BigInt(recipient) < 0x100n && recipient !== RECIPIENT_MSG_SENDER) || (named && recipient === RECIPIENT_MSG_SENDER)) throw new FloorRefused(`recipient ${recipient} would lose the USDC`);
   const client = createPublicClient({ transport: http(url, { retryCount: 0, timeout: 60_000 }) }) as PublicClient;
 
   const chainId = await withRetry(() => client.getChainId());
   if (chainId !== 5042) throw new Error(`chain id ${chainId} is not Arc mainnet 5042`);
-  const head = await withRetry(() => client.getBlockNumber());
+  const headBlock = await withRetry(() => client.getBlock());
+  const head = headBlock.number;
+  const headAge = BigInt(Math.floor(Date.now() / 1000)) - headBlock.timestamp;
+  if (!rehearsal && headAge > MAX_HEAD_AGE_SECONDS) throw new FloorRefused(`STALE_HEAD: the endpoint's head is ${headAge} seconds old, so this isn't the current block. A stale pool gives a floor for a price that's gone`);
   const blockNumber = values.block !== undefined ? BigInt(values.block) : head;
   if (blockNumber > head) throw new Error(`block ${blockNumber} is beyond the head ${head}`);
   const state = await readPoolState(client, pool, blockNumber);
@@ -76,9 +101,26 @@ async function main(): Promise<number> {
   // The calldata names tokens and a fee, not a pool, so the router picks the pool. A floor read from any other pool is fiction.
   const routed = await withRetry(() => client.readContract({ address: routerFactory, abi: ROUTER, functionName: "getPool", args: [state.token0, state.token1, state.feePips], blockNumber }));
   if (getAddress(routed) !== pool) throw new FloorRefused(`the router would swap in ${routed}, not ${pool}`);
-  if (values.safe) {
+  let reference: { block: bigint; output: bigint; shortBps: bigint } | undefined;
+  let heldLine = "";
+  if (!rehearsal) {
+    const migration = getAddress(values.migration!);
+    if (!isPinnedMigration(await withRetry(() => client.getCode({ address: migration, blockNumber })))) throw new FloorRefused(`MIGRATION_CODE: ${notPinned(migration)}`);
+    const m = <T>(functionName: string) => withRetry(() => client.readContract({ address: migration, abi: MIGRATION, functionName: functionName as never, blockNumber }) as Promise<T>);
+    const [phase, owner, oldToken, sourcePool, withdrawn, snapshotBlock] = await Promise.all([m<number>("phase"), m<Address>("owner"), m<Address>("oldToken"), m<Address>("sourcePool"), m<bigint>("withdrawnAmount"), m<bigint>("snapshotBlock")]);
+    if (phase !== PHASE_WITHDRAWN) throw new FloorRefused(`the migration is in phase ${phase}. The sale comes after withdrawDeposits, in Withdrawn (${PHASE_WITHDRAWN})`);
+    if (getAddress(owner) !== recipient) throw new FloorRefused(`--safe ${recipient} isn't the migration's owner ${owner}`);
+    if (getAddress(oldToken) !== KAIRO || getAddress(sourcePool) !== POOL) throw new FloorRefused(`the migration sells ${oldToken} on ${sourcePool}, not KAIRO on ${POOL}`);
+    if (withdrawn !== amount) throw new FloorRefused(`--amount ${amount} is not what the migration withdrew: ${withdrawn}. W3 sells the actual withdrawn amount`);
     const held = await withRetry(() => client.readContract({ address: KAIRO, abi: ERC20, functionName: "balanceOf", args: [recipient], blockNumber }));
-    if (held !== amount) throw new FloorRefused(`--amount ${amount} is not what ${recipient} holds at block ${blockNumber}: ${held}. W3 sells the actual withdrawn amount`);
+    if (held < amount) throw new FloorRefused(`--amount ${amount} is not what ${recipient} holds at block ${blockNumber}: ${held}. W3 sells the actual withdrawn amount in one transaction`);
+    heldLine = `Equals what the migration withdrew. ${recipient} holds ${held}${held === amount ? ", the same" : `, ${held - amount} more that this does not sell`}.`;
+    if (snapshotBlock === 0n || snapshotBlock > blockNumber) throw new FloorRefused(`the migration's snapshot block ${snapshotBlock} can't be a reference at block ${blockNumber}`);
+    const then = await readPoolState(client, pool, snapshotBlock);
+    if (getAddress(then.token1) !== KAIRO || getAddress(then.token0) !== USDC) throw new FloorRefused(`pool ${pool} at the snapshot block is not token0 USDC / token1 KAIRO`);
+    const output = sellToken1(then.sqrtPriceX96, then.tick, then.tickSpacing, then.liquidity, BigInt(then.feePips), then.initialized, amount).amountOut;
+    const now = computeFloor(state, amount).sell.amountOut;
+    reference = { block: snapshotBlock, output, shortBps: checkAgainstReference(now, output, ackText === undefined ? undefined : BigInt(ackText)) };
   }
   const routerCode = (await withRetry(() => client.getCode({ address: SWAP_ROUTER_02, blockNumber }))) ?? "0x";
   if (!routerCode.toLowerCase().includes(`63${EXACT_INPUT_SINGLE_SELECTOR}`)) throw new FloorRefused(`router has no exactInputSingle ${EXACT_INPUT_SINGLE_SELECTOR}`);
@@ -96,22 +138,24 @@ async function main(): Promise<number> {
   const approveData = encodeFunctionData({ abi: ERC20, functionName: "approve", args: [SWAP_ROUTER_02, amount] });
   const swapData = encodeFunctionData({ abi: ROUTER, functionName: "exactInputSingle", args: [params] });
 
+  if (rehearsal) console.log("REHEARSAL. NOT FOR SIGNING: nothing below was checked against a migration, a holder or the current head.");
   console.log(`chain ${chainId}, block ${blockNumber}${blockNumber === head ? " (head)" : ` (${head - blockNumber} BLOCKS BEHIND THE HEAD ${head}: only the head is safe to sign from)`}, pool ${pool}`);
   console.log(`slot0: tick ${state.tick}, sqrtPriceX96 ${state.sqrtPriceX96}; liquidity ${state.liquidity}; fee ${state.feePips} pips; ${state.initialized.length} initialized ticks above`);
-  console.log(`sell:            ${formatUnits(amount, 18)} KAIRO (${amount} raw). ${values.safe ? `Equals what ${recipient} holds.` : "NOT CHECKED against any holder: pass --safe when this is for signing."}`);
+  console.log(`sell:            ${formatUnits(amount, 18)} KAIRO (${amount} raw). ${rehearsal ? "NOT CHECKED against any holder." : heldLine}`);
   console.log(`exact V3 output: ${formatUnits(floor.sell.amountOut, 6)} USDC (${floor.sell.amountOut} raw)`);
   console.log(`minOut:          ${formatUnits(floor.minOut, 6)} USDC (${floor.minOut} raw) = floor(output * 0.99)`);
   console.log(`average price:   ${floor.averagePrice.toPrecision(6)} USDC per KAIRO`);
   console.log(`spot:            ${floor.spot.toPrecision(6)} USDC per KAIRO`);
   console.log(`below spot:      ${(floor.discountToSpot * 100).toFixed(2)}% on average. This is the curve, not slippage: a TWAP floor would revert (W3)`);
-  console.log(`\nSAFE TRANSACTIONS, in order. Nothing has been sent. Re-run this at the block the Safe signs: the floor only holds at this block's state.`);
+  if (reference) console.log(`reference:       ${formatUnits(reference.output, 6)} USDC at the migration's snapshot block ${reference.block}. This sale is ${reference.shortBps} bps below it, and the limit without a statement is ${MAX_BELOW_REFERENCE_BPS}. The 1% floor only covers movement after this read. A sell just before it can still take up to the limit, so don't sign blind: look at the pool's recent swaps.`);
+  console.log(rehearsal ? `\nREHEARSAL CALLDATA. NOT FOR SIGNING.` : `\nSAFE TRANSACTIONS, in order. Nothing has been sent. Re-run this at the block the Safe signs: the floor only holds at this block's state.`);
   console.log(`1. to ${KAIRO} (KAIRO), value 0`);
   console.log(`   approve(spender ${SWAP_ROUTER_02}, amount ${amount})`);
   console.log(`   data ${approveData}`);
   console.log(`2. to ${SWAP_ROUTER_02} (SwapRouter02), value 0`);
   console.log(`   exactInputSingle((tokenIn ${KAIRO}, tokenOut ${USDC}, fee ${state.feePips}, recipient ${recipient}, amountIn ${amount}, amountOutMinimum ${floor.minOut}, sqrtPriceLimitX96 0))`);
   console.log(`   data ${swapData}`);
-  if (!named) console.log(`   recipient ${RECIPIENT_MSG_SENDER} is the router's alias for its caller, here the Safe. Pass --safe to name the Safe and check its balance.`);
+  if (!named) console.log(`   recipient ${RECIPIENT_MSG_SENDER} is the router's alias for its caller.`);
   console.log(`\nWHY THE ROUTER, not pool.swap: pool.swap has no minimum-out and collects payment through a callback on its caller, so it would need a contract that implements the callback and enforces the floor. The router has both.`);
   console.log(`WHY sqrtPriceLimitX96 = 0: the router reads it as "no limit". amountOutMinimum is the protection. A real limit would add a way to fail quietly: a swap that stops at the limit takes only part of the input and can still clear the minimum, leaving KAIRO in the Safe and needing a second sale.`);
   console.log(`NO DEADLINE: this router's exactInputSingle has no deadline field, so the floor stays valid until the Safe's transaction lands or is cancelled. Don't leave it signed and unexecuted.`);
@@ -123,7 +167,11 @@ async function main(): Promise<number> {
         {
           block: Number(blockNumber),
           blocksBehindHead: Number(head - blockNumber),
-          amountCheckedAgainstHolder: values.safe !== undefined,
+          rehearsal,
+          amountCheckedAgainstHolder: !rehearsal,
+          referenceBlock: reference ? Number(reference.block) : null,
+          referenceOutput: reference ? reference.output.toString() : null,
+          belowReferenceBps: reference ? Number(reference.shortBps) : null,
           pool,
           router: SWAP_ROUTER_02,
           amount: amount.toString(),

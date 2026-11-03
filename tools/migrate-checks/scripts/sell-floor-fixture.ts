@@ -18,7 +18,7 @@ const tmp = mkdtempSync(join(tmpdir(), "floor-"));
 
 const run = (amount: bigint, extra: string[]) => {
   const path = join(tmp, "row.json");
-  const r = spawnSync("npx", ["tsx", "src/sell-floor.ts", "--amount", amount.toString(), "--block", BLOCK, "--json", path, ...extra], { cwd: root, encoding: "utf8", env: process.env });
+  const r = spawnSync("npx", ["tsx", "src/sell-floor.ts", "--rehearsal", "--amount", amount.toString(), "--block", BLOCK, "--json", path, ...extra], { cwd: root, encoding: "utf8", env: process.env });
   process.stdout.write(r.stdout);
   if (r.status !== 0) throw new Error(`sell-floor exited ${r.status}: ${r.stderr}`);
   return JSON.parse(readFileSync(path, "utf8"));

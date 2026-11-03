@@ -1,45 +1,211 @@
 /**
- * The refusals sell-floor must make, against real Arc state at the M1.1 pin. Read-only. The successful swaps are proved
- * by contracts-migrate/test/fork/SellFloor.fork.t.sol.
+ * Holds sell-floor's checks to real state. On a local arc-anvil fork of Arc at the M1.1 pin, so the pool, KAIRO, the router and
+ * USDC are real: a real ArgusMigration taken to Withdrawn, then the tool, then real swaps. The fork test
+ * contracts-migrate/test/fork/SellFloor.fork.t.sol sends the rehearsal fixture's calldata at three sizes.
+ *
+ * The deposit's balance is written into the fork, as forge's `deal` does: the point is its size. The attacker is a real holder at
+ * the pin selling its real 13.27M KAIRO. Everything is sent to the local fork. Upstream reads go through the read-only relay.
  *
  *   ARC_RPC_URL=... npx tsx scripts/prove-sell-floor.ts
  */
-import { spawnSync } from "node:child_process";
-import { dirname, resolve } from "node:path";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { concatHex, createPublicClient, encodeAbiParameters, encodeDeployData, encodeFunctionData, formatUnits, getAddress, http, keccak256, parseAbi, parseAbiParameters, type Abi, type Address, type Hex, type PublicClient } from "viem";
+import { freePort, scrubbedEnv } from "../src/rpc-relay.js";
+import { startRelayProcess } from "./relay-process.js";
+import { PM, USDC } from "./portal9-line.js";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const BLOCK = "29194401";
-/** A real KAIRO holder at the pin, standing in for the Safe. */
-const HOLDER = "0x00000000Cf1cD5867BE5D90B99A6EBd683BC031c";
-const ROUTER = "0x53BF6B0684Ec7eF91e1387Da3D1a1769bC5A6F77";
-const SECOND_KAIRO_POOL = "0xCdC0a6E36e775d5070A381e5eAf7C712B81255E7";
-const OTHER_POOL = "0x4052ee5aCcB46785bE42910a3fe965a1855B8313";
+const contracts = resolve(root, "../../contracts-migrate");
+const artifact = (file: string, name: string) => JSON.parse(readFileSync(join(contracts, "out", file, `${name}.json`), "utf8"));
+const MIG = artifact("ArgusMigration.sol", "ArgusMigration");
+const MOCK_PORTAL = artifact("MockSwapVenues.sol", "MockPortal");
+const tmp = mkdtempSync(join(tmpdir(), "sell-floor-"));
 
-const run = (args: string[]) => spawnSync("npx", ["tsx", "src/sell-floor.ts", "--block", BLOCK, ...args], { cwd: root, encoding: "utf8", env: process.env });
-function expect(name: string, r: ReturnType<typeof run>, status: number, pattern: RegExp) {
-  const text = r.stdout + r.stderr;
-  if (r.status !== status || !pattern.test(text)) throw new Error(`PROOF FAILED: ${name}: exit ${r.status}: ${r.stderr.slice(0, 300)}`);
-  if (process.env.ARC_RPC_URL && text.includes(process.env.ARC_RPC_URL)) throw new Error("PROOF FAILED: the RPC URL reached the output");
-  console.log(`  ok  ${name}`);
+const PIN = 29_194_401n;
+const KAIRO = getAddress("0x3EAd4E80e9e5bC0e01682D7Ee74C4881b040D3EA");
+const POOL = getAddress("0xe59c7FaDA87C866cfFC9261c4E7Cb19848f0F3Db");
+const ROUTER = getAddress("0x53BF6B0684Ec7eF91e1387Da3D1a1769bC5A6F77");
+const SAFE = getAddress("0x00000000000000000000000000000000005AfE00");
+const DEPOSITOR = getAddress("0x00000000000000000000000000000000000c1a1e");
+const ATTACKER = getAddress("0x00000000Cf1cD5867BE5D90B99A6EBd683BC031c"); // holds 13.27M at the pin, from the W6 review
+const STRANGER = getAddress("0x00000000000000000000000000000000000bad01");
+const DEPOSIT = (832_412_141n * 10n ** 18n) / 2n; // the 50% row
+const ERC20 = parseAbi(["function approve(address,uint256) returns (bool)", "function balanceOf(address) view returns (uint256)"]);
+const ROUTER_ABI = parseAbi(["function exactInputSingle((address tokenIn,address tokenOut,uint24 fee,address recipient,uint256 amountIn,uint256 amountOutMinimum,uint160 sqrtPriceLimitX96)) payable returns (uint256)"]);
+
+function assert(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error(`PROOF FAILED: ${message}`);
+}
+let cases = 0;
+const pass = (name: string) => {
+  cases++;
+  console.log(`  ok ${String(cases).padStart(2)}. ${name}`);
+};
+let node: ChildProcess | undefined;
+let relay: Awaited<ReturnType<typeof startRelayProcess>> | undefined;
+
+async function main() {
+  const upstream = process.env.ARC_RPC_URL;
+  if (!upstream) throw new Error("ARC_RPC_URL is not set, so nothing was proven");
+  const binary = process.env.ARC_ANVIL ?? join(homedir(), ".arc-foundry/v0.8.0-2/bin/arc-anvil");
+  if (!existsSync(binary)) throw new Error(`arc-anvil not found at ${binary}`);
+  relay = await startRelayProcess(upstream);
+  const port = await freePort();
+  console.log(`arc-anvil on 127.0.0.1:${port}, fork of Arc at block ${PIN}`);
+  node = spawn(binary, ["--fork-url", relay.url, "--fork-block-number", PIN.toString(), "--port", String(port), "--host", "127.0.0.1", "--auto-impersonate", "--silent", "--retries", "20", "--timeout", "60000", "--no-storage-caching"], { stdio: "ignore", env: scrubbedEnv() });
+  const rpc = `http://127.0.0.1:${port}`;
+  const client = createPublicClient({ transport: http(rpc, { timeout: 300_000, retryCount: 0 }) }) as PublicClient;
+  for (let i = 0; ; i++) {
+    try {
+      await client.getBlockNumber();
+      break;
+    } catch (error) {
+      if (i > 300) throw error;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  }
+  assert((await client.getChainId()) === 5042, "not Arc");
+  const raw = (method: string, params: unknown[]) => client.request({ method: method as never, params: params as never });
+  const tx = async (from: Address, to: Address | null, data: Hex, what: string) => {
+    const hash = (await raw("eth_sendTransaction", [{ from, ...(to ? { to } : {}), data, gas: "0x1BA8140" }])) as Hex;
+    const receipt = await client.waitForTransactionReceipt({ hash, timeout: 300_000 });
+    assert(receipt.status === "success", `${what} reverted`);
+    return receipt;
+  };
+  const balance = (token: Address, who: Address) => client.readContract({ address: token, abi: ERC20, functionName: "balanceOf", args: [who] });
+  const run = (args: string[], env: Record<string, string> = { ARC_RPC_URL: rpc }) => {
+    const r = spawnSync("npx", ["tsx", "src/sell-floor.ts", ...args], { cwd: root, env: { ...process.env, ...env }, encoding: "utf8" });
+    assert(!(r.stdout + r.stderr).includes(upstream), "the upstream URL reached the output");
+    return r;
+  };
+  const expect = (r: ReturnType<typeof run>, status: number, pattern: RegExp, name: string) => {
+    assert(r.status === status && pattern.test(r.stdout + r.stderr), `${name}: exit ${r.status}: ${r.stderr.slice(0, 400)}${r.stdout.slice(0, 200)}`);
+    pass(name);
+  };
+
+  for (const a of [SAFE, DEPOSITOR, ATTACKER, STRANGER]) await raw("anvil_setBalance", [a, "0x3635C9ADC5DEA00000"]);
+
+  // A real migration, past withdrawDeposits, with the 50% row's deposit written and deposited through the real path.
+  const portal = getAddress((await tx(SAFE, null, encodeDeployData({ abi: MOCK_PORTAL.abi, bytecode: MOCK_PORTAL.bytecode.object, args: [PM] }), "portal")).contractAddress!);
+  const newMigration = async () => getAddress((await tx(SAFE, null, encodeDeployData({ abi: MIG.abi, bytecode: MIG.bytecode.object, args: [KAIRO, USDC, POOL, portal, SAFE, 60n, 90n * 86400n, 2500, 30n * 86400n] }), "migration")).contractAddress!);
+  const M = MIG.abi as Abi;
+  const mcall = (name: string, args: unknown[]) => encodeFunctionData({ abi: M, functionName: name, args } as never);
+  const slotProbe = 0x1234567890n;
+  let balanceSlot: Hex | undefined;
+  for (let i = 0n; i < 16n && !balanceSlot; i++) {
+    const slot = keccak256(encodeAbiParameters(parseAbiParameters("address,uint256"), [DEPOSITOR, i]));
+    await raw("anvil_setStorageAt", [KAIRO, slot, `0x${slotProbe.toString(16).padStart(64, "0")}`]);
+    if ((await balance(KAIRO, DEPOSITOR)) === slotProbe) balanceSlot = slot;
+    else await raw("anvil_setStorageAt", [KAIRO, slot, `0x${"0".repeat(64)}`]);
+  }
+  assert(balanceSlot, "KAIRO's balance slot wasn't found");
+  await raw("anvil_setStorageAt", [KAIRO, balanceSlot, `0x${DEPOSIT.toString(16).padStart(64, "0")}`]);
+  const leaf = keccak256(keccak256(encodeAbiParameters(parseAbiParameters("address,uint256"), [DEPOSITOR, DEPOSIT])));
+  const mig = await newMigration();
+  const snapshotBlock = PIN;
+  await tx(SAFE, mig, mcall("openDeposits", [leaf, snapshotBlock, "proof"]), "open");
+  await tx(DEPOSITOR, KAIRO, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [mig, DEPOSIT] }), "approve");
+  await tx(DEPOSITOR, mig, mcall("deposit", [DEPOSIT, DEPOSIT, []]), "deposit");
+  await raw("evm_increaseTime", [61]);
+  await raw("evm_mine", []);
+  await tx(SAFE, mig, mcall("withdrawDeposits", [SAFE]), "withdraw");
+  const unwithdrawn = await newMigration();
+  await tx(SAFE, unwithdrawn, mcall("openDeposits", [leaf, snapshotBlock, "proof"]), "open");
+  const signing = ["--amount", DEPOSIT.toString(), "--safe", SAFE, "--migration", mig];
+
+  // ---- M-4: the fork's clock is still at the pin, so this is an endpoint that's behind
+  expect(run(signing), 2, /STALE_HEAD/, "round 1 M-4: a stale endpoint is refused, STALE_HEAD, not labelled head");
+  await raw("evm_setNextBlockTimestamp", [Math.floor(Date.now() / 1000)]);
+  await raw("evm_mine", []);
+
+  // ---- a clean sale
+  const out = join(tmp, "floor.json");
+  const clean = run([...signing, "--json", out]);
+  expect(clean, 0, new RegExp(`reference: .*snapshot block ${snapshotBlock}`), "the sale with nobody ahead of it: exit 0, and the reference is printed");
+  const floor = JSON.parse(readFileSync(out, "utf8"));
+  assert(floor.belowReferenceBps <= 1, `the same pool at the pin: ${floor.belowReferenceBps} bps`);
+  const snap = (await raw("evm_snapshot", [])) as Hex;
+  await tx(SAFE, KAIRO, floor.approveData, "printed approve");
+  const before = await balance(USDC, POOL);
+  await tx(SAFE, ROUTER, floor.swapData, "printed swap");
+  const paid = before - (await balance(USDC, POOL));
+  assert(paid === BigInt(floor.expectedUsdcOut), `tool ${floor.expectedUsdcOut}, real ${paid}`);
+  await raw("evm_revert", [snap]);
+  pass(`the printed calldata sold ${formatUnits(DEPOSIT, 18)} KAIRO for ${formatUnits(paid, 6)} USDC, equal to the tool to the raw unit`);
+
+  // ---- inputs
+  expect(run(["--amount", (DEPOSIT - 1n).toString(), "--safe", SAFE, "--migration", mig]), 2, /not what the migration withdrew/, "round 1 L-5: one base unit less than withdrawnAmount is refused");
+  expect(run(["--amount", DEPOSIT.toString(), "--safe", STRANGER, "--migration", mig]), 2, /isn't the migration's owner/, "a --safe that isn't the owner is refused");
+  expect(run(["--amount", DEPOSIT.toString(), "--safe", SAFE, "--migration", unwithdrawn]), 2, /in phase 1/, "before withdrawDeposits is refused");
+  expect(run(["--amount", DEPOSIT.toString(), "--safe", SAFE, "--migration", KAIRO]), 2, /MIGRATION_CODE/, "a --migration that isn't the audited contract is refused");
+  expect(run(["--amount", DEPOSIT.toString(), "--safe", SAFE]), 1, /are required/, "no --migration: exit 1");
+  expect(run(["--amount", DEPOSIT.toString(), "--migration", mig]), 1, /are required/, "no --safe: exit 1");
+  expect(run([...signing, "--block", PIN.toString()]), 1, /only exist with --rehearsal/, "--block without --rehearsal: exit 1");
+  expect(run([...signing, "--pool", POOL]), 1, /Unknown option/, "--pool is gone");
+  expect(run(["--amount", DEPOSIT.toString(), "--safe", SAFE, "--migration", mig.replace(/[A-Fa-f]/, (c) => (c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase()))]), 1, /checksum/, "round 1 L-3: a bad checksum: exit 1");
+
+  // ---- rehearsal
+  expect(run(["--rehearsal", "--amount", DEPOSIT.toString(), "--block", PIN.toString()]), 0, /NOT FOR SIGNING/, "--rehearsal says it isn't for signing, and the fixture is built with it");
+  expect(run(["--rehearsal", "--amount", "1", "--safe", SAFE]), 1, /don't apply/, "--rehearsal refuses the signing options");
+  expect(run(["--rehearsal", "--amount", DEPOSIT.toString(), "--recipient", ROUTER]), 2, /would lose the USDC/, "the router as recipient is refused");
+  expect(run(["--rehearsal", "--amount", DEPOSIT.toString(), "--recipient", "0x0000000000000000000000000000000000000002"]), 2, /would lose the USDC/, "round 1 L-4: address(2), the router's alias for itself, is refused");
+  expect(run(["--rehearsal", "--amount", DEPOSIT.toString(), "--recipient", "0x0000000000000000000000000000000000000000"]), 2, /would lose the USDC/, "the zero address is refused");
+  expect(run(["--rehearsal", "--amount", "0"]), 2, /must be positive/, "zero is refused");
+  expect(run(["--rehearsal", "--amount", "1e18"]), 1, /digits only/, "an amount written 1e18 is refused");
+  expect(run(["--rehearsal", "--amount", "1", "--block", "0x10"]), 1, /digits only/, "a block in hex is refused");
+  expect(run(signing, { ARC_RPC_URL: "" }), 1, /not set/, "no ARC_RPC_URL: exit 1, not a skip");
+  expect(run(signing, { ARC_RPC_URL: "http://127.0.0.1:1/SECRETKEY" }), 1, /ERROR/, "a dead endpoint: exit 1");
+  assert(!run(signing, { ARC_RPC_URL: "http://127.0.0.1:1/SECRETKEY" }).stderr.includes("SECRETKEY"), "the URL was printed");
+
+  // ---- H-1: a real holder sells ahead of the read. Measured with the tool's own printed calldata.
+  const attackerHeld = await balance(KAIRO, ATTACKER);
+  assert(attackerHeld > 13n * 10n ** 24n, "the attacker should hold 13M");
+  await tx(ATTACKER, KAIRO, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [ROUTER, attackerHeld] }), "attacker's approve");
+  const sellAhead = (amount: bigint) => tx(ATTACKER, ROUTER, encodeFunctionData({ abi: ROUTER_ABI, functionName: "exactInputSingle", args: [{ tokenIn: KAIRO, tokenOut: USDC, fee: 10000, recipient: ATTACKER, amountIn: amount, amountOutMinimum: 0n, sqrtPriceLimitX96: 0n }] }), "attacker's sell");
+
+  const bigAttack = (await raw("evm_snapshot", [])) as Hex;
+  await sellAhead(13n * 10n ** 24n);
+  const refused = run(signing);
+  expect(refused, 2, /BELOW_REFERENCE/, "round 1 H-1: a real holder's 13M sold just before the read: refused, BELOW_REFERENCE, where it used to print a plan at exit 0");
+  const quoted = join(tmp, "rehearsal.json");
+  assert(run(["--rehearsal", "--amount", DEPOSIT.toString(), "--json", quoted]).status === 0, "rehearsal at the head");
+  const nowOut = BigInt(JSON.parse(readFileSync(quoted, "utf8")).expectedUsdcOut);
+  const reference = BigInt(floor.referenceOutput);
+  const short = ((reference - nowOut) * 10_000n + reference - 1n) / reference;
+  console.log(`       the sale would have paid ${formatUnits(nowOut, 6)} USDC against ${formatUnits(reference, 6)}: ${short} bps below the reference`);
+  expect(run([...signing, "--ack-below-reference-bps", (short - 1n).toString()]), 2, /is not the shortfall/, "a wrong statement of the shortfall is refused");
+  expect(run([...signing, "--ack-below-reference-bps", short.toString()]), 0, new RegExp(`${short} bps below it`), "only the exact shortfall stated by hand gets past it");
+  await raw("evm_revert", [bigAttack]);
+
+  // ---- what's left: an attack under the limit. Find the largest whole-million sell that still passes, and say what it costs.
+  let residual = 0n;
+  for (const millions of [1n, 2n, 3n, 4n]) {
+    const s = (await raw("evm_snapshot", [])) as Hex;
+    await sellAhead(millions * 10n ** 24n);
+    const r = run([...signing, "--json", quoted]);
+    if (r.status === 0) {
+      const q = JSON.parse(readFileSync(quoted, "utf8"));
+      residual = BigInt(q.expectedUsdcOut);
+      console.log(`       attacker sells ${millions}M ahead: passes at ${q.belowReferenceBps} bps below the reference, ${formatUnits(reference - residual, 6)} USDC less for depositors. The limit bounds this, and doesn't remove it`);
+    } else console.log(`       attacker sells ${millions}M ahead: refused`);
+    await raw("evm_revert", [s]);
+  }
+  assert(residual > 0n, "no sell under the limit passed, so the limit wasn't measured");
+  pass("the limit's residual is measured and printed above");
+  console.log(`\nPROOF PASSED: ${cases} cases. No anvil state left: the node stops with this script.`);
 }
 
-const balance = spawnSync("cast", ["call", "0x3EAd4E80e9e5bC0e01682D7Ee74C4881b040D3EA", "balanceOf(address)(uint256)", HOLDER, "--block", BLOCK, "--rpc-url", process.env.ARC_RPC_URL ?? ""], { encoding: "utf8" }).stdout.trim().split(" ")[0];
-if (!/^\d+$/.test(balance)) throw new Error("could not read the holder's balance");
-console.log(`holder ${HOLDER} holds ${balance} raw KAIRO at block ${BLOCK}`);
-
-expect("--safe with its exact balance passes, and says it matched", run(["--amount", balance, "--safe", HOLDER]), 0, /Equals what/);
-expect("--safe with one base unit less is refused", run(["--amount", (BigInt(balance) - 1n).toString(), "--safe", HOLDER]), 2, /not what/);
-expect("--safe with an empty value is refused", run(["--amount", balance, "--safe", ""]), 1, /must be an address/);
-expect("--recipient says the amount was not checked", run(["--amount", balance, "--recipient", HOLDER]), 0, /NOT CHECKED/);
-expect("no --safe and no --recipient says the amount was not checked", run(["--amount", balance]), 0, /NOT CHECKED/);
-expect("the second KAIRO pool, a V2 pair, stops at the read: exit 1, no floor", run(["--amount", balance, "--pool", SECOND_KAIRO_POOL]), 1, /ERROR/);
-expect("a pool of other tokens is refused", run(["--amount", balance, "--pool", OTHER_POOL]), 2, /not token0 USDC/);
-expect("the router as recipient is refused", run(["--amount", balance, "--recipient", ROUTER]), 2, /would lose the USDC/);
-expect("the zero address as recipient is refused", run(["--amount", balance, "--recipient", "0x0000000000000000000000000000000000000000"]), 2, /would lose the USDC/);
-expect("a block given in hex is refused", spawnSync("npx", ["tsx", "src/sell-floor.ts", "--amount", balance, "--block", "0x10"], { cwd: root, encoding: "utf8", env: process.env }), 1, /digits only/);
-expect("a pinned old block is flagged, not passed quietly", run(["--amount", balance]), 0, /BLOCKS BEHIND THE HEAD/);
-expect("an amount written 1e18 is refused", run(["--amount", "1e18"]), 1, /digits only/);
-expect("zero is refused", run(["--amount", "0"]), 2, /must be positive/);
-expect("no ARC_RPC_URL exits 1, not a skip", spawnSync("npx", ["tsx", "src/sell-floor.ts", "--amount", balance], { cwd: root, encoding: "utf8", env: { ...process.env, ARC_RPC_URL: "" } }), 1, /not set/);
-console.log("\nPROOF PASSED");
+main()
+  .catch((error) => {
+    console.error(error instanceof Error ? error.message.replace(/https?:\/\/\S+/g, "<url>") : error);
+    process.exitCode = 1;
+  })
+  .finally(() => {
+    node?.kill();
+    relay?.stop();
+    rmSync(tmp, { recursive: true, force: true });
+  });

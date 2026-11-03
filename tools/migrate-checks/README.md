@@ -8,8 +8,9 @@ ARC_RPC_URL=... npx tsx src/g1-block-timing.ts [--blocks 2000]
 ARC_RPC_URL=... npx tsx scripts/g2-scan-logs.ts --address <pool> --from <creation> --to <block> --out pool.jsonl
 ARC_RPC_URL=... npx tsx src/g2-pool-check.ts --block <block> --pool-logs pool.jsonl
 ARC_RPC_URL=... npx tsx src/g2-recovery.ts --block <block> --depositable <raw KAIRO, from the snapshot tool> [--fixture path.json]
-ARC_RPC_URL=... npx tsx src/sell-floor.ts --amount <raw KAIRO> --safe <Safe> [--block <block>] [--json path.json]
-ARC_RPC_URL=... npx tsx src/plan-step10.ts --migration <addr> --new-token <addr> --new-tokens-held <raw> --launch-tx <the Safe's launch tx hash> [--ack-safe-supply-bps N] [--accept-existing-balance <raw>] [--json path.json]
+ARC_RPC_URL=... npx tsx src/sell-floor.ts --amount <raw KAIRO> --safe <Safe> --migration <addr> [--ack-below-reference-bps N] [--json path.json]
+ARC_RPC_URL=... npx tsx src/sell-floor.ts --rehearsal --amount <raw KAIRO> [--block <block>] [--recipient <addr>] [--json path.json]
+ARC_RPC_URL=... npx tsx src/plan-step10.ts --migration <addr> --new-token <addr> --new-tokens-held <raw> --portal <addr> --launch-tx <the Safe's launch tx hash> [--ack-safe-supply-bps N] [--ack-held-below-dev-buy <raw>] [--ack-held-above-dev-buy <raw>] [--accept-existing-balance <raw>] [--json path.json]
 ARC_RPC_URL=... npx tsx src/late-quote.ts --migration <addr> --amount <raw old token> [--block N] [--slippage-bps 100] [--json path.json]
 ARC_RPC_URL=... npx tsx src/classify-holders.ts --block <block> --holders holder-contracts.csv --token <addr> --out out.csv [--logs token.jsonl]
 ```
@@ -22,9 +23,18 @@ ARC_RPC_URL=... npx tsx src/classify-holders.ts --block <block> --holders holder
 
 **g2-scan-logs** dumps one address's logs, resumably. Public Arc endpoints rate-limit `eth_getLogs` (code -32005) and refuse ranges somewhere between 5,000 and 10,000 blocks, so scans use chunks of 5,000.
 
-**sell-floor** is runbook step 6 (ruling W3): the exact V3 output for the amount actually withdrawn, at the block the Safe signs, minus 1%. It prints the approve and the `SwapRouter02.exactInputSingle` the Safe should sign, and why it uses the router with `sqrtPriceLimitX96 = 0`. `contracts-migrate/test/fork/SellFloor.fork.t.sol` sends the printed calldata unchanged at three sizes, and shows the same swap reverting with the floor raised 2%. `scripts/sell-floor-fixture.ts` regenerates its fixture.
+**sell-floor** is runbook step 6 (ruling W3): the exact V3 output for the amount actually withdrawn, at the block the Safe signs, minus 1%. It prints the approve and the `SwapRouter02.exactInputSingle` the Safe should sign, and why it uses the router with `sqrtPriceLimitX96 = 0`.
 
-**plan-step10** is PRD v1.4 runbook step 9 (ruling W2, closes F-1; the tool keeps its old name). `amount` is every new token the Safe holds, and `rateWad = floor(amount * 1e18 / totalDeposited)`, so the only surplus is the rate's rounding. **It has no rate option, and it must never get one.** It reads `totalDeposited` and the owner's balance on-chain, refuses holdings that don't match, refuses a Safe below 70% of supply unless the share is stated by hand (X2), simulates approve and `depositNewToken` from the owner on a throwaway local anvil fork, checks the result including `outstanding`, and prints the Safe's transactions. The simulation also carries R-5's refusals: a token with no Portal 9 launch, or quoted in another token, fails it. Exit codes: 0 good, 1 bad input or RPC, 2 refused, 3 the simulation disagreed. `anvil` must be on the PATH. Nothing is sent to `ARC_RPC_URL` except reads.
+**The 1% floor only covers movement after the read.** Anyone holding KAIRO can sell first, and the floor follows them down. A real holder's 13M sold ahead of the 50% row's sale costs depositors 14.3% and still clears a 1% floor. So the tool also:
+- requires `--migration`, and refuses unless it is the audited contract (`MIGRATION_CODE`), on KAIRO and its pool, in Withdrawn, owned by `--safe`, with `withdrawnAmount == --amount`;
+- refuses a head over 600 seconds old (`STALE_HEAD`);
+- compares this sale to what the same amount would have paid at the migration's snapshot block, which nobody can move now and which the announcement's numbers came from. More than 5% below it is refused (`BELOW_REFERENCE`) until the exact shortfall in bps, rounded up, is stated with `--ack-below-reference-bps`.
+
+**What that leaves:** a sell ahead of the read that stays under the 5% can still be taken. On the 50% row, measured: 4M KAIRO ahead passes at 484 bps, which is $2,123 less for depositors. Look at the pool's recent swaps before signing. Honest price falls during the 14-day window use up the same 5%, and then need the statement.
+
+`--rehearsal` gives a number at any block, with none of those checks, and prints NOT FOR SIGNING. `scripts/sell-floor-fixture.ts` builds with it, and `contracts-migrate/test/fork/SellFloor.fork.t.sol` sends those bytes unchanged at three sizes and shows the same swap reverting with the floor raised 2%. `npm run prove:sell-floor` holds the checks to real swaps on a fork.
+
+**plan-step10** is PRD v1.4 runbook step 9 (ruling W2, closes F-1; the tool keeps its old name). `amount` is every new token the Safe holds, and `rateWad = floor(amount * 1e18 / totalDeposited)`, so the only surplus is the rate's rounding. **It has no rate option, and it must never get one.** It reads `totalDeposited` and the owner's balance on-chain, refuses holdings that don't match, refuses a Safe below 70% of supply unless the share is stated by hand (X2), simulates approve and `depositNewToken` from the owner on a throwaway local anvil fork, checks the result including `outstanding`, and prints the Safe's transactions. It also requires `--portal` to equal the migration's `portal()`, and the runtime code at `--migration` to match `src/argus-migration.pin.json` with immutables and metadata masked (`MIGRATION_CODE`). On chain 5042 it reads back the immutables R-13 pins, plus the 25% penalty. A stranger's genuine copy naming the Safe as owner can't reach Withdrawn, because only the owner can move it. Exit codes: 0 good, 1 bad input or RPC, 2 refused, 3 the simulation disagreed. `anvil` must be on the PATH. Nothing is sent to `ARC_RPC_URL` except reads.
 
 **Own-launch check (ruling Z2, `src/own-launch.ts`).** R-5 can only prove "a Portal 9 launch quoted in USDC", so a stranger's look-alike sent to the Safe passes the contract, for good. `--launch-tx` is required. The planner reads that transaction and its receipt at the plan's block and refuses, exit 2, with a named reason, unless all of this holds:
 
@@ -38,21 +48,26 @@ ARC_RPC_URL=... npx tsx src/classify-holders.ts --block <block> --holders holder
 | `MORE_THAN_ONE_LAUNCH` | The runbook has one launch |
 | `TOKEN_MISMATCH` | The event's token isn't `--new-token` |
 | `LAUNCHER_NOT_OWNER` | `Launched.launcher` isn't the owner. `creator` is never used for this: a contract launcher's payout wallet can name anyone |
-| `NOT_EXECUTED_BY_SAFE` | The event names the Safe, but the Safe logged no `ExecutionSuccess` after it. That is a `launchWithPermit` relayed on the Safe's signature |
+| `NOT_EXECUTED_BY_SAFE` | The transaction's own input isn't the owner's `execTransaction` of `launch` on the Portal, directly or as the one Portal leg of a MultiSend. A relayed `launchWithPermit`, a wrapper or a module is refused, even with an `ExecutionSuccess` from the Safe in the same transaction |
 | `QUOTE_NOT_USDC` | The event's quote isn't the migration's `quoteToken`, or on chain 5042 that isn't USDC |
 | `RECORD_MISMATCH` | `launches(newToken)` disagrees with the event on quote, hook or pool id, the key doesn't hash to that pool id, or the orientation is wrong |
-| `LAUNCH_BEFORE_WITHDRAWAL` | The launch is before `depositEnd`, so the sale can't have paid for it |
+| `LAUNCH_BEFORE_WITHDRAWAL` | At the launch's block the migration hadn't reached Withdrawn, so the sale can't have paid for it |
+| `TERMS_NOT_RUNBOOK` | Not buy tax 100, sell tax 100, dividends lane 0, wallet payout (step 8) |
+| `NO_DEV_BUY` | Not exactly one `OpeningBuy` for this token in the transaction (Y3) |
+| `DEV_BUY_NOT_TO_SAFE` | The dev buy was delivered to someone else (Y3) |
+| `HOLDINGS_DIFFER_FROM_DEV_BUY` | The Safe doesn't hold exactly the dev buy's output. A dev lock or a transfer, and the rate would be too low for good. Only the exact difference, stated with `--ack-held-below-dev-buy` or `--ack-held-above-dev-buy`, gets past it |
 | `PLANNED_TOKEN_MISMATCH` | The token in the printed `depositNewToken` isn't the event's token topic, compared as bytes |
 
 **Runbook step 9:** take the hash of the Safe's step 8 execution from the Safe's transaction history and pass it as `--launch-tx`. The planner prints the transaction, block, Safe, Portal, token, quote, pool id, creator, terms and dev buy above the plan. Read them. The simulation also asserts that the pool the contract stores is the event's pool.
 
 **What it can't catch.** The rate is worked out from `amount`, so the contract's coverage check always passes and can't save you. These can still get a wrong rate through, and the tool can only bound them or make them visible:
-- Tokens that aren't in the Safe lower it. Below 70% of supply the tool refuses until `--ack-safe-supply-bps` states the share. Between 70% and the true figure, a rate up to about 26% too low (70% against 94.9%) can pass with no statement. Read the "READ THIS BEFORE SIGNING" line.
+- A launch with less USDC than the sale raised. `HOLDINGS_DIFFER_FROM_DEV_BUY` holds the Safe to the dev buy, not the dev buy to the sale. The curve saturates, so a much smaller buy still looks healthy. It prints the Safe's USDC balance: read it.
+- Tokens that aren't in the Safe lower it, if someone states the difference by hand. Below 70% of supply the tool also needs `--ack-safe-supply-bps`.
 - Tokens in the Safe that aren't meant for depositors raise it. Only the signers know.
 
 Z2 proves the Safe launched this token, not that the launch's name, creator wallet or terms are the intended ones: those are printed for the signers to read. It also can't know that `ARC_RPC_URL` is honest: a local fork with doctored state reports chain 5042 too. And `MAX_INITIAL_SURPLUS_BPS` is a getter read, not a bytecode check: confirming the deployed contract is runbook step 3 (W7).
 
-**late-quote** computes R-7's numbers for a given old-token amount at one block: the source pool's exact output (`src/v3-math.ts`), the buy tax and any live surcharge, the new token's exact output (`src/v4-math.ts`, read through `PoolManager.extsload`), and the payout and penalty. It prints `minUsdcOut` and `minNewOut` with a stated slippage margin, 100 bps per swap by default. `minNewOut` is what the buy pays for `minUsdcOut`, less the margin again, because a sell that comes in at its own minimum leaves the buy that much less to spend. It refuses an amount that either swap can't fully take, because R-7 reverts on a partial fill. The holder page should use the same numbers, and quote again right before sending: the numbers are only right at the block they were read, and a claim can be sandwiched inside its minimums (AR-11). `v3-math` only sells token1, which is KAIRO's direction, so the tool refuses an old token that is token0.
+**late-quote** computes R-7's numbers for a given old-token amount at one block: the source pool's exact output (`src/v3-math.ts`), the buy tax and any live surcharge, the new token's exact output (`src/v4-math.ts`, read through `PoolManager.extsload`), and the payout and penalty. It refuses a v4 protocol fee on the swap's side, which its math leaves out, and code at `--migration` that isn't the pin. It prints `minUsdcOut` and `minNewOut` with a stated slippage margin, 100 bps per swap by default. `minNewOut` is what the buy pays for `minUsdcOut`, less the margin again, because a sell that comes in at its own minimum leaves the buy that much less to spend. It refuses an amount that either swap can't fully take, because R-7 reverts on a partial fill. The holder page should use the same numbers, and quote again right before sending: the numbers are only right at the block they were read, and a claim can be sandwiched inside its minimums (AR-11). `v3-math` only sells token1, which is KAIRO's direction, so the tool refuses an old token that is token0.
 
 **build-portal9-fixture.sh** regenerates `contracts-migrate/test/fixtures/portal9/` from the pinned Portal 9 commit, from a `git archive` and its own pinned submodule commits, with Portal 9's own compiler settings. `--check` rebuilds and fails unless the committed fixture comes out byte-identical.
 
@@ -61,5 +76,9 @@ Z2 proves the Safe launched this token, not that the launch's name, creator wall
 `npm run prove:own-launch` (after `forge build`) proves Z2 on a local `arc-anvil` fork of Arc, with the Portal 9 line from the fixture, real KAIRO, Arc's real USDC, and real Safes (Arc's own SafeL2 v1.4.1 and v1.3.0 singletons). Each Safe executes through `execTransaction` with the pre-validated signature form, sent by an impersonated owner, so no key exists. Its `arc-anvil` requirement is the same as `prove:late-quote`'s.
 
 `npm run prove:late-quote` (after `forge build`) holds `late-quote` to real swaps. On a local `arc-anvil` fork of Arc, where USDC's precompile really runs, it deploys the Portal 9 line from the fixture, launches and runs real late claims with the printed minimums, at three sizes in both pool orientations. Every number must match to the raw unit. Everything is sent to the local fork by impersonation. It needs Circle's `arc-anvil` at `~/.arc-foundry/v0.8.0-2/bin`, or `ARC_ANVIL`.
+
+**The proofs reach `ARC_RPC_URL` only through `scripts/relay-process.ts`**, a read-only loopback relay in its own process, so the URL isn't in anvil's argv and a tool's synchronous run can't deadlock the fork behind it.
+
+`npm run measure:z3` (after `forge build`) runs ruling Z3's measurement on a fork at the current head, with `sell-floor`'s printed calldata and `late-quote`'s printed minimums, and holds each quote to a real late claim. Run it again at launch.
 
 `npm run prove:local` (after `forge build` in `contracts-migrate`) proves the mechanics on a local anvil with mock contracts. It teaches nothing about Arc.

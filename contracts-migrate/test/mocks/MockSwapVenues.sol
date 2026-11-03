@@ -238,9 +238,22 @@ contract MockPortal {
         address launcher;
     }
 
-    /// @notice For the plan-step10 proof: records a launch and logs the real `Launched` shape, naming `launcher`.
-    function announceLaunch(address token, address quote, address hook, address launcher) external {
+    event OpeningBuy(address indexed token, address indexed recipient, uint256 quoteIn, uint256 tokensOut);
+
+    /// @notice What a Safe's `launch` looks like to plan-step10, which only reads the selector: the real selector, then
+    ///         this mock's own arguments.
+    fallback() external {
+        (address token, address quote, address hook, address recipient, uint256 tokensOut) =
+            abi.decode(msg.data[4:], (address, address, address, address, uint256));
+        this.announceLaunch(token, quote, hook, msg.sender, recipient, tokensOut);
+    }
+
+    /// @notice For the plan-step10 proof: records a launch and logs the real `Launched` and `OpeningBuy` shapes.
+    function announceLaunch(address token, address quote, address hook, address launcher, address recipient, uint256 tokensOut)
+        external
+    {
         this.setLaunch(token, quote, hook);
+        if (tokensOut != 0) emit OpeningBuy(token, recipient, 1, tokensOut);
         Portal9LaunchRecord storage r = _records[token];
         uint16[4] memory alloc = [10_000, 0, 0, 0];
         bytes memory data = abi.encode(
@@ -265,8 +278,20 @@ contract MockLaunchingSafe {
         return 1;
     }
 
-    function exec(address to, bytes calldata data) external {
-        (bool ok,) = to.call(data);
+    /// @notice The real selector. Signatures aren't checked: this is a mock, and prove:own-launch runs real Safes.
+    function execTransaction(
+        address to,
+        uint256,
+        bytes calldata data,
+        uint8,
+        uint256,
+        uint256,
+        uint256,
+        address,
+        address payable,
+        bytes calldata
+    ) external payable returns (bool ok) {
+        (ok,) = to.call(data);
         if (ok) emit ExecutionSuccess(keccak256(data), 0);
         else emit ExecutionFailure(keccak256(data), 0);
     }
