@@ -24,7 +24,7 @@ const run = (amount: bigint, extra: string[]) => {
   return JSON.parse(readFileSync(path, "utf8"));
 };
 
-const rows = [10n, 50n, 100n].map((share) => run((BASE * share) / 100n, ["--recipient", SAFE]));
+const rows = [10n, 50n, 100n].map((share) => run((BASE * share) / 100n, ["--recipient", SAFE.toLowerCase()]));
 const aliased = run(BASE / 10n, []);
 writeFileSync(
   resolve(root, "../../contracts-migrate/test/fixtures/sell-floor.json"),
