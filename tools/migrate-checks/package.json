@@ -15,7 +15,8 @@
     "prove:step10": "tsx scripts/prove-step10.ts",
     "prove:sell-floor": "tsx scripts/prove-sell-floor.ts",
     "late-quote": "tsx src/late-quote.ts",
-    "prove:late-quote": "tsx scripts/prove-late-quote.ts"
+    "prove:late-quote": "tsx scripts/prove-late-quote.ts",
+    "prove:own-launch": "tsx scripts/prove-own-launch.ts"
   },
   "dependencies": {
     "viem": "2.57.14"

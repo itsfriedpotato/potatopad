@@ -22,6 +22,7 @@ const TOKEN = artifact("MockERC20.sol", "MockERC20");
 const POOL = artifact("MockSwapVenues.sol", "MockSourcePool");
 const MANAGER = artifact("MockSwapVenues.sol", "MockPoolManager");
 const PORTAL = artifact("MockSwapVenues.sol", "MockPortal");
+const SAFE = artifact("MockSwapVenues.sol", "MockLaunchingSafe");
 const WAD = 10n ** 18n;
 const tmp = mkdtempSync(join(tmpdir(), "step10-"));
 
@@ -94,17 +95,17 @@ function chain(client: PublicClient) {
 const call = (abi: Abi, functionName: string, args: unknown[]) => encodeFunctionData({ abi, functionName, args } as never);
 
 /** A migration at the phase depositNewToken needs, with TOTAL deposited through the real deposit path. */
-async function withdrawnMigration(client: PublicClient, opts: { deposit?: boolean; newTokenFeeBps?: bigint; stopBeforeWithdraw?: boolean; launched?: boolean; quoteOverride?: Address } = {}) {
+async function withdrawnMigration(client: PublicClient, opts: { deposit?: boolean; newTokenFeeBps?: bigint; stopBeforeWithdraw?: boolean; launched?: boolean; quoteOverride?: Address; realQuote?: Address } = {}) {
   const c = chain(client);
+  await c.raw("anvil_setCode", [OWNER, SAFE.deployedBytecode.object]); // Z2: the owner is a Safe, and anvil still lets it send
   await c.raw("anvil_setBalance", [OWNER, "0x56BC75E2D63100000"]);
   await c.raw("anvil_setBalance", [HOLDER, "0x56BC75E2D63100000"]);
   const oldT = await c.deploy(TOKEN, [18, 0n]);
   const newT = await c.deploy(TOKEN, [18, opts.newTokenFeeBps ?? 0n]);
-  const usdc = await c.deploy(TOKEN, [6, 0n]);
+  const usdc = opts.realQuote ?? (await c.deploy(TOKEN, [6, 0n]));
   const pool = await c.deploy(POOL, [oldT, usdc, 10n ** 18n]);
   const manager = await c.deploy(MANAGER, [100n, 10n ** 18n]);
   const portal = await c.deploy(PORTAL, [manager]);
-  if (opts.launched !== false) await c.tx(OWNER, portal, call(PORTAL.abi, "setLaunch", [newT, opts.quoteOverride ?? usdc, HOOK]) as Hex);
   const mig = await c.deploy(MIG, [oldT, usdc, pool, portal, OWNER, 86400n, 90n * 86400n, 2500, 30n * 86400n]);
   const leaf = keccak256(keccak256(encodeAbiParameters([{ type: "address" }, { type: "uint256" }], [HOLDER, TOTAL])));
   await c.tx(OWNER, mig, call(MIG.abi, "openDeposits", [leaf, 1n, "ipfs://proof"]) as Hex);
@@ -119,7 +120,11 @@ async function withdrawnMigration(client: PublicClient, opts: { deposit?: boolea
     await c.raw("evm_mine", []);
     await c.tx(OWNER, mig, call(MIG.abi, "withdrawDeposits", [OWNER]) as Hex);
   }
-  return { mig, newT, oldT, c };
+  // The Safe's launch, after the withdrawal as in the runbook. launched: false is a Safe transaction that launched nothing.
+  const execute = opts.launched === false ? call(TOKEN.abi, "approve", [OUTSIDER, 0n]) : call(PORTAL.abi, "announceLaunch", [newT, opts.quoteOverride ?? usdc, HOOK, OWNER]);
+  const launch = await c.tx(HOLDER, OWNER, call(SAFE.abi, "exec", [opts.launched === false ? newT : portal, execute]) as Hex);
+  launchTxOf.set(mig, launch.transactionHash);
+  return { mig, newT, oldT, portal, usdc, c, launchTx: launch.transactionHash };
 }
 
 function planner(rpc: string | undefined, args: string[]) {
@@ -127,7 +132,8 @@ function planner(rpc: string | undefined, args: string[]) {
   if (rpc) assert(!(r.stdout + r.stderr).includes(rpc), "the RPC URL reached the output");
   return r;
 }
-const baseArgs = (mig: Address, newT: Address, held: bigint) => ["--migration", mig, "--new-token", newT, "--new-tokens-held", held.toString()];
+const launchTxOf = new Map<Address, Hex>();
+const baseArgs = (mig: Address, newT: Address, held: bigint) => ["--migration", mig, "--new-token", newT, "--new-tokens-held", held.toString(), "--launch-tx", launchTxOf.get(mig)!];
 
 async function main() {
   const { rpc, client } = await startAnvil([]);
@@ -149,11 +155,12 @@ async function main() {
   assert(BigInt(plan.rateWad) === wantRate, "rate differs from the formula");
   assert(BigInt(plan.outstanding) === (TOTAL * wantRate) / WAD, "outstanding differs");
   assert(BigInt(plan.amount) === HELD, "amount is every new token the Safe holds");
-  assert(/PLAN OK: 8 of 8/.test(good.stdout), "expected eight checks");
+  assert(/PLAN OK: 9 of 9/.test(good.stdout), "expected nine checks");
   assert(/to .*\n\s+approve\(spender/.test(good.stdout) && /depositNewToken\(newToken_/.test(good.stdout), "Safe parameters not printed");
   assert((await read<number>("phase")) === 2, "the planner changed the real chain");
   assert((await client.getBlockNumber()) === stateBefore, "the planner sent something to the chain it was pointed at");
-  pass("correct plan: exit 0, formula holds, 8 fork checks including outstanding, and the chain it read did not move");
+  assert(plan.launchedToken === newT && plan.launchTx === launchTxOf.get(mig), "the plan's JSON doesn't carry the launch evidence");
+  pass("correct plan: exit 0, formula holds, 9 fork checks including outstanding, and the chain it read did not move");
 
   // ---- 2. the old concepts are gone
   for (const flag of ["--reserve-in-deposit", "--top-up-later", "--ack-total-reserve-bps", "--operator"]) {
@@ -213,12 +220,29 @@ async function main() {
   pass("a new token with a 1% transfer fee fails the simulation, exit 3");
   const notLaunched = await withdrawnMigration(client, { launched: false });
   const notLaunchedRun = planner(rpc, baseArgs(notLaunched.mig, notLaunched.newT, HELD));
-  assert(notLaunchedRun.status === 3 && /reverted/.test(notLaunchedRun.stderr), `not launched: ${notLaunchedRun.status} ${notLaunchedRun.stderr}`);
-  pass("a token with no Portal 9 launch record fails the simulation, exit 3 (R-5)");
+  assert(notLaunchedRun.status === 2 && /Z2 NO_LAUNCH_EVENT/.test(notLaunchedRun.stderr), `not launched: ${notLaunchedRun.status} ${notLaunchedRun.stderr}`);
+  pass("a transaction that launched nothing: refused by Z2, exit 2, before the simulation that also carries R-5");
   const wrongQuote = await withdrawnMigration(client, { quoteOverride: OUTSIDER });
   const wrongQuoteRun = planner(rpc, baseArgs(wrongQuote.mig, wrongQuote.newT, HELD));
-  assert(wrongQuoteRun.status === 3 && /reverted/.test(wrongQuoteRun.stderr), `wrong quote: ${wrongQuoteRun.status} ${wrongQuoteRun.stderr}`);
-  pass("a launch quoted in another token fails the simulation, exit 3 (R-5)");
+  assert(wrongQuoteRun.status === 2 && /Z2 QUOTE_NOT_USDC/.test(wrongQuoteRun.stderr), `wrong quote: ${wrongQuoteRun.status} ${wrongQuoteRun.stderr}`);
+  pass("a launch quoted in another token: refused by Z2, exit 2");
+  const mismatched = await withdrawnMigration(client);
+  await c.tx(OWNER, mismatched.portal, call(PORTAL.abi, "setLaunch", [mismatched.newT, mismatched.usdc, OUTSIDER]) as Hex);
+  const mismatchRun = planner(rpc, baseArgs(mismatched.mig, mismatched.newT, HELD));
+  assert(mismatchRun.status === 2 && /Z2 RECORD_MISMATCH/.test(mismatchRun.stderr), `record: ${mismatchRun.status} ${mismatchRun.stderr}`);
+  pass("launches(token) naming a different hook than the event: refused by Z2, exit 2");
+  const relayed = await withdrawnMigration(client);
+  const relayedTx = await c.tx(HOLDER, relayed.portal, call(PORTAL.abi, "announceLaunch", [relayed.newT, relayed.usdc, HOOK, OWNER]) as Hex);
+  launchTxOf.set(relayed.mig, relayedTx.transactionHash);
+  const relayedRun = planner(rpc, baseArgs(relayed.mig, relayed.newT, HELD));
+  assert(relayedRun.status === 2 && /Z2 NOT_EXECUTED_BY_SAFE/.test(relayedRun.stderr), `relayed: ${relayedRun.status} ${relayedRun.stderr}`);
+  pass("the event names the Safe but the Safe didn't execute it, as a relayed launchWithPermit would: refused by Z2, exit 2");
+  const missing = planner(rpc, ["--migration", mismatched.mig, "--new-token", mismatched.newT, "--new-tokens-held", HELD.toString()]);
+  assert(missing.status === 1 && /--launch-tx/.test(missing.stderr), `no --launch-tx: ${missing.status} ${missing.stderr}`);
+  pass("no --launch-tx: exit 1");
+  const unknownTx = planner(rpc, ["--migration", relayed.mig, "--new-token", relayed.newT, "--new-tokens-held", HELD.toString(), "--launch-tx", `0x${"ab".repeat(32)}`]);
+  assert(unknownTx.status === 2 && /Z2 TX_NOT_FOUND/.test(unknownTx.stderr), `unknown tx: ${unknownTx.status} ${unknownTx.stderr}`);
+  pass("a hash the chain doesn't know: refused by Z2, exit 2");
 
   // ---- 7. someone donates to the contract first
   const don = await withdrawnMigration(client);
@@ -272,12 +296,12 @@ async function main() {
     const forked = await startAnvil(["--fork-url", arc, "--retries", "12", "--timeout", "60000", "--no-storage-caching"]);
     const chainId = await forked.client.getChainId();
     assert(chainId === 5042, `expected Arc, got ${chainId}`);
-    const m = await withdrawnMigration(forked.client);
+    const m = await withdrawnMigration(forked.client, { realQuote: getAddress("0x3600000000000000000000000000000000000000") }); // on 5042 the plan requires USDC itself
     const r = planner(forked.rpc, baseArgs(m.mig, m.newT, HELD));
-    assert(r.status === 0 && /PLAN OK: 8 of 8/.test(r.stdout), `Arc fork plan: ${r.status} ${r.stderr}`);
+    assert(r.status === 0 && /PLAN OK: 9 of 9/.test(r.stdout), `Arc fork plan: ${r.status} ${r.stderr}`);
     assert(/^chain 5042, block/m.test(r.stdout), "not chain 5042");
     assert(/READ THIS BEFORE SIGNING/.test(r.stdout), "supply line missing");
-    pass("happy path repeated with the base anvil forked from Arc: chain 5042, 8 fork checks");
+    pass("happy path repeated with the base anvil forked from Arc: chain 5042, 9 fork checks");
   } else {
     console.log("  -- SKIPPED the Arc-state case: ARC_RPC_URL is not set. This is not a pass.");
   }

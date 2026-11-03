@@ -215,4 +215,59 @@ contract MockPortal {
     function setRecord(address token, Portal9LaunchRecord calldata record) external {
         _records[token] = record;
     }
+
+    /// @dev `Launched`'s non-indexed fields at the pinned Portal 9 (ArgusV6LaunchMath.LaunchedData). 17 fields is past the
+    ///      legacy pipeline's stack, so this encodes a struct and logs it by hand, as the real library does.
+    struct LaunchedData {
+        bytes32 poolId;
+        address hook;
+        address escrow;
+        address locker;
+        uint256 positionId;
+        uint8 payoutMode;
+        bytes32 payoutHash;
+        bytes32 identityKey;
+        uint16 buyTax;
+        uint16 sellTax;
+        uint16[4] alloc;
+        uint16 treasuryBps;
+        int24 tickStart;
+        int24 tickBond;
+        uint256 quotePriceUsd;
+        uint256 launchFee;
+        address launcher;
+    }
+
+    /// @notice For the plan-step10 proof: records a launch and logs the real `Launched` shape, naming `launcher`.
+    function announceLaunch(address token, address quote, address hook, address launcher) external {
+        this.setLaunch(token, quote, hook);
+        Portal9LaunchRecord storage r = _records[token];
+        uint16[4] memory alloc = [10_000, 0, 0, 0];
+        bytes memory data = abi.encode(
+            LaunchedData(r.poolId, hook, address(0), address(0), 0, 0, bytes32(0), bytes32(0), 100, 100, alloc, 3_000, 0, 0, 1e18, 0, launcher)
+        );
+        bytes32 sig = keccak256(
+            "Launched(address,address,address,bytes32,address,address,address,uint256,uint8,bytes32,bytes32,uint16,uint16,uint16[4],uint16,int24,int24,uint256,uint256,address)"
+        );
+        assembly ("memory-safe") {
+            log4(add(data, 0x20), mload(data), sig, token, launcher, quote)
+        }
+    }
+}
+
+/// @notice The two things plan-step10 reads from a Safe, and how a Safe logs an execution. A real Safe runs in prove:own-launch;
+///         this only lets the local plan-step10 proof reach its other checks.
+contract MockLaunchingSafe {
+    event ExecutionSuccess(bytes32 indexed txHash, uint256 payment);
+    event ExecutionFailure(bytes32 indexed txHash, uint256 payment);
+
+    function getThreshold() external pure returns (uint256) {
+        return 1;
+    }
+
+    function exec(address to, bytes calldata data) external {
+        (bool ok,) = to.call(data);
+        if (ok) emit ExecutionSuccess(keccak256(data), 0);
+        else emit ExecutionFailure(keccak256(data), 0);
+    }
 }

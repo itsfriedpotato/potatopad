@@ -3,7 +3,7 @@
  * and the rate comes from `amount`. It simulates the Safe's calls on a throwaway fork at the current block, checks the
  * result, and prints what to sign. The tool keeps its old name; the step is now number 9.
  *
- *   ARC_RPC_URL=... npx tsx src/plan-step10.ts --migration 0x.. --new-token 0x.. --new-tokens-held <raw> \
+ *   ARC_RPC_URL=... npx tsx src/plan-step10.ts --migration 0x.. --new-token 0x.. --new-tokens-held <raw> --launch-tx 0x.. \
  *       [--ack-safe-supply-bps N] [--accept-existing-balance <raw>] [--json path]
  *
  * THERE IS NO RATE OPTION AND THERE MUST NEVER BE ONE. Unknown options are an error, by parseArgs' strict mode.
@@ -18,6 +18,9 @@
  * is the check on that: below 70% (X2) the plan is refused until stated by hand. There is no late reserve any more (Y6), so
  * the only surplus is the rate's rounding.
  *
+ * Ruling Z2: --launch-tx is the owner Safe's launch transaction, and nothing is planned unless that transaction launched
+ * exactly --new-token. src/own-launch.ts has the rules and the Portal 9 evidence for them.
+ *
  * Exit codes: 0 plan is good; 1 bad input or RPC failure; 2 refused before simulating; 3 the simulation disagreed.
  * With no ARC_RPC_URL this exits 1, unlike the measurement scripts: a missing check must not look like a skip.
  */
@@ -27,15 +30,20 @@ import { randomUUID } from "node:crypto";
 import { createServer as createHttpServer, type Server } from "node:http";
 import { createServer } from "node:net";
 import { parseArgs } from "node:util";
-import { createPublicClient, encodeFunctionData, formatUnits, getAddress, http, isAddress, parseAbi, type Address, type Hex, type PublicClient } from "viem";
+import { createPublicClient, encodeAbiParameters, encodeFunctionData, formatUnits, getAddress, http, isAddress, keccak256, parseAbi, TransactionNotFoundError, TransactionReceiptNotFoundError, type Abi, type Address, type Hex, type PublicClient } from "viem";
 import { safeMessage, withRetry } from "./lib.js";
+import { assertPlannedTokenIsLaunched, checkOwnLaunch, launchPoolId, OwnLaunchRefused, type LaunchRecord, type LaunchTx, type OwnLaunchEvidence } from "./own-launch.js";
 import { checkHoldingsComplete, computePlan, MAX_INITIAL_SURPLUS_BPS, parseBaseUnits, PlanRefused, type Plan } from "./step10-plan.js";
 
 const MIGRATION = parseAbi([
   "function phase() view returns (uint8)",
   "function owner() view returns (address)",
   "function oldToken() view returns (address)",
+  "function quoteToken() view returns (address)",
+  "function portal() view returns (address)",
+  "function depositEnd() view returns (uint256)",
   "function newToken() view returns (address)",
+  "function newTokenPoolKey() view returns (address currency0, address currency1, uint24 fee, int24 tickSpacing, address hooks)",
   "function rateWad() view returns (uint256)",
   "function totalDeposited() view returns (uint256)",
   "function outstanding() view returns (uint256)",
@@ -52,9 +60,13 @@ const ERC20 = parseAbi([
   "function symbol() view returns (string)",
   "function totalSupply() view returns (uint256)",
 ]);
+const PORTAL = parseAbi(["function launches(address token) view returns ((address hook, address escrow, address locker, address quote, bytes32 poolId, uint256 positionId, int24 tickStart, int24 tickBond, bool tokenIsToken0))"]);
+const SAFE = parseAbi(["function getThreshold() view returns (uint256)"]);
 const PHASE_WITHDRAWN = 2;
 const PHASE_CLAIMING = 3;
 const ALLOWED_CHAINS = new Set([5042, 31337]);
+/** PRD section 2.1: USDC on Arc. The migration's immutable must agree on mainnet. */
+const ARC_USDC = getAddress("0x3600000000000000000000000000000000000000");
 /** An Arc head this old means the endpoint is stuck or isn't Arc. The plan is meant for "the current block". */
 const MAX_HEAD_AGE_SECONDS = 600n;
 
@@ -126,7 +138,7 @@ function startRelay(url: string, port: number): string {
 async function simulate(
   url: string,
   blockNumber: bigint,
-  a: { chainId: number; migration: Address; owner: Address; newToken: Address; existing: bigint; held: bigint },
+  a: { chainId: number; migration: Address; owner: Address; newToken: Address; existing: bigint; held: bigint; poolId: Hex },
   plan: Plan,
 ) {
   const port = await freePort();
@@ -170,7 +182,7 @@ async function simulate(
 
   const checks: Array<[string, bigint | number | string, bigint | number | string]> = [];
   const check = (name: string, got: bigint | number | string, want: bigint | number | string) => checks.push([name, got, want]);
-  const [phase, rateWad, newToken, outstanding, credited, ownerAfter, migrationBalance, allowanceLeft] = await Promise.all([
+  const [phase, rateWad, newToken, outstanding, credited, ownerAfter, migrationBalance, allowanceLeft, storedKey] = await Promise.all([
     m<number>("phase"),
     m<bigint>("rateWad"),
     m<Address>("newToken"),
@@ -179,7 +191,9 @@ async function simulate(
     balance(a.owner),
     balance(a.migration),
     fork.readContract({ address: a.newToken, abi: ERC20, functionName: "allowance", args: [a.owner, a.migration] }),
+    m<readonly [Address, Address, number, number, Address]>("newTokenPoolKey"),
   ]);
+  const storedPoolId = keccak256(encodeAbiParameters([{ type: "address" }, { type: "address" }, { type: "uint24" }, { type: "int24" }, { type: "address" }], storedKey));
   check("phase is Claiming", phase, PHASE_CLAIMING);
   check("rateWad", rateWad, plan.rateWad);
   check("newToken", getAddress(newToken), a.newToken);
@@ -188,8 +202,40 @@ async function simulate(
   check("contract balance == amount + any balance accepted beforehand", migrationBalance, plan.amount + a.existing);
   check("Safe balance == 0: it deposited everything", ownerAfter, 0n);
   check("allowance fully spent", allowanceLeft, 0n);
+  check("the pool the contract stored is the launch event's pool", storedPoolId, a.poolId);
 
   return checks;
+}
+
+/** Reads what Z2 needs at the plan's block and hands it to the pure check. A missing transaction is a refusal; a failing endpoint isn't. */
+async function readOwnLaunch(client: PublicClient, a: { hash: Hex; head: bigint; migration: Address; owner: Address; newToken: Address; chainId: number }): Promise<OwnLaunchEvidence> {
+  const { hash, head, migration, owner, newToken, chainId } = a;
+  const read = <T>(address: Address, abi: Abi, functionName: string, args?: readonly unknown[]) => withRetry(() => client.readContract({ address, abi, functionName: functionName as never, args: args as never, blockNumber: head }) as Promise<T>);
+  const [portal, quoteToken, depositEnd] = await Promise.all([read<Address>(migration, MIGRATION, "portal"), read<Address>(migration, MIGRATION, "quoteToken"), read<bigint>(migration, MIGRATION, "depositEnd")]);
+  if (chainId === 5042 && getAddress(quoteToken) !== ARC_USDC) throw new OwnLaunchRefused("QUOTE_NOT_USDC", `the migration's quote token is ${quoteToken}, not USDC ${ARC_USDC}`);
+  if (((await withRetry(() => client.getCode({ address: owner, blockNumber: head }))) ?? "0x") === "0x") throw new OwnLaunchRefused("NOT_A_SAFE", `the migration's owner ${owner} has no code, and Y7 says it is the Portal 9 admin Safe`);
+  const threshold = await read<bigint>(owner, SAFE, "getThreshold").catch(() => 0n);
+  if (threshold === 0n) throw new OwnLaunchRefused("NOT_A_SAFE", `the migration's owner ${owner} doesn't answer getThreshold, so it isn't a Safe`);
+
+  let receipt;
+  let tx;
+  try {
+    receipt = await withRetry(() => client.getTransactionReceipt({ hash }));
+    tx = await withRetry(() => client.getTransaction({ hash }));
+  } catch (error) {
+    if (error instanceof TransactionReceiptNotFoundError || error instanceof TransactionNotFoundError) throw new OwnLaunchRefused("TX_NOT_FOUND", `the endpoint has no mined transaction ${hash}`);
+    throw error;
+  }
+  if (receipt.transactionHash.toLowerCase() !== hash) throw new OwnLaunchRefused("TX_NOT_FOUND", `the endpoint answered for ${receipt.transactionHash}, not ${hash}`);
+  if (receipt.blockNumber > head) throw new OwnLaunchRefused("TX_NOT_FOUND", `the transaction's block ${receipt.blockNumber} is past the plan's block ${head}. Re-run this`);
+  const mined = await withRetry(() => client.getBlock({ blockNumber: receipt.blockNumber }));
+  if (mined.hash !== receipt.blockHash) throw new OwnLaunchRefused("TX_NOT_FOUND", `block ${receipt.blockNumber} is now ${mined.hash}, and the receipt says ${receipt.blockHash}: the launch isn't on this chain any more`);
+
+  const raw = await read<LaunchRecord>(portal, PORTAL, "launches", [newToken]);
+  const launchTx: LaunchTx = { hash, status: receipt.status, blockNumber: receipt.blockNumber, timestamp: mined.timestamp, from: getAddress(tx.from), to: tx.to ? getAddress(tx.to) : null, logs: receipt.logs.map((l) => ({ address: l.address, topics: l.topics, data: l.data, logIndex: l.logIndex })) };
+  const evidence = checkOwnLaunch({ tx: launchTx, owner, portal, quoteToken, newToken, record: raw, depositEnd });
+  if (launchPoolId(newToken, quoteToken, evidence.hook) !== evidence.poolId) throw new OwnLaunchRefused("RECORD_MISMATCH", "the rebuilt key doesn't hash to the event's pool id");
+  return evidence;
 }
 
 async function main(): Promise<number> {
@@ -203,6 +249,7 @@ async function main(): Promise<number> {
       migration: { type: "string" },
       "new-token": { type: "string" },
       "new-tokens-held": { type: "string" },
+      "launch-tx": { type: "string" },
       "ack-safe-supply-bps": { type: "string" },
       "accept-existing-balance": { type: "string" },
       json: { type: "string" },
@@ -216,6 +263,8 @@ async function main(): Promise<number> {
   const migration = getAddress(values.migration!);
   const newToken = getAddress(values["new-token"]!);
   const held = parseBaseUnits("new-tokens-held", values["new-tokens-held"]);
+  const launchTx = values["launch-tx"];
+  if (!launchTx || !/^0x[0-9a-fA-F]{64}$/.test(launchTx)) throw new Error("--launch-tx must be the owner Safe's launch transaction hash, 32 bytes of hex (Z2)");
   const ackSupply = values["ack-safe-supply-bps"] === undefined ? undefined : parseBaseUnits("ack-safe-supply-bps", values["ack-safe-supply-bps"]);
   const acceptExisting = values["accept-existing-balance"] === undefined ? undefined : parseBaseUnits("accept-existing-balance", values["accept-existing-balance"]);
 
@@ -230,11 +279,12 @@ async function main(): Promise<number> {
   const t = <T>(functionName: string, args?: readonly unknown[]) => withRetry(() => client.readContract({ address: newToken, abi: ERC20, functionName: functionName as never, args: args as never, blockNumber }) as Promise<T>);
 
   if (((await withRetry(() => client.getCode({ address: migration, blockNumber }))) ?? "0x") === "0x") throw new PlanRefused(`no contract at migration ${migration}`);
-  if (((await withRetry(() => client.getCode({ address: newToken, blockNumber }))) ?? "0x") === "0x") throw new PlanRefused(`no contract at new token ${newToken}`);
   const [phase, owner, oldToken, totalDeposited, maxSurplusBps, latePenaltyBps] = await Promise.all([m<number>("phase"), m<Address>("owner"), m<Address>("oldToken"), m<bigint>("totalDeposited"), m<bigint>("MAX_INITIAL_SURPLUS_BPS"), m<number>("latePenaltyBps")]);
   if (phase !== PHASE_WITHDRAWN) throw new PlanRefused(`the migration is in phase ${phase}. depositNewToken needs Withdrawn (${PHASE_WITHDRAWN})`);
   if (getAddress(oldToken) === newToken) throw new PlanRefused(`the new token is the old token ${oldToken}`);
   if (maxSurplusBps !== MAX_INITIAL_SURPLUS_BPS) throw new PlanRefused(`the contract's MAX_INITIAL_SURPLUS_BPS is ${maxSurplusBps}, and W1 says ${MAX_INITIAL_SURPLUS_BPS}: this isn't the contract that was audited. This reads one getter and is no check of the bytecode: runbook step 3 (W7) is`);
+  const launch = await readOwnLaunch(client, { hash: launchTx.toLowerCase() as Hex, head: blockNumber, migration, owner, newToken, chainId });
+  if (((await withRetry(() => client.getCode({ address: newToken, blockNumber }))) ?? "0x") === "0x") throw new PlanRefused(`no contract at new token ${newToken}`);
   const [ownerBalance, existing, decimals, symbol, supply] = await Promise.all([t<bigint>("balanceOf", [owner]), t<bigint>("balanceOf", [migration]), t<number>("decimals"), t<string>("symbol"), t<bigint>("totalSupply")]);
 
   // The input that F-1 abuses. If holdings were worked out backwards from a rate, this is where it stops.
@@ -250,7 +300,16 @@ async function main(): Promise<number> {
 
   const unit = (raw: bigint) => `${formatUnits(raw, decimals)} ${symbol}`;
   console.log(`chain ${chainId}, block ${blockNumber} (head, ${headAge}s old), migration ${migration}, owner ${owner}`);
-  console.log(`new token ${newToken} (${symbol}, ${decimals} decimals). Check this address against the launch: nothing here can.`);
+  console.log(`\nOWN LAUNCH (Z2): this transaction is the owner Safe's launch of exactly this token.`);
+  console.log(`  tx        ${launch.txHash}, block ${launch.block}, sent by ${launch.from} to ${launch.to}`);
+  console.log(`  Safe      ${launch.safe} (the migration's owner, and the event's launcher)`);
+  console.log(`  Portal    ${launch.portal} (the migration's portal, and the event's emitter)`);
+  console.log(`  token     ${launch.token} (${symbol}, ${decimals} decimals)`);
+  console.log(`  quote     ${launch.quote}`);
+  console.log(`  pool id   ${launch.poolId}, hook ${launch.hook}`);
+  console.log(`  creator   ${launch.creator}. Should be the KAIRO team's payout wallet (Z1). Nothing here can check that.`);
+  console.log(`  terms     buy tax ${launch.buyTaxBps} bps, sell tax ${launch.sellTaxBps} bps, alloc [${launch.alloc.join(", ")}]. Runbook step 8 says 100, 100, dividends lane 0.`);
+  console.log(`  dev buy   ${launch.openingBuy ? `${launch.openingBuy.tokensOut} tokens to ${launch.openingBuy.recipient} for ${launch.openingBuy.quoteIn} raw quote` : "none in this transaction"}\n`);
   console.log(`migration: oldToken ${oldToken}, latePenaltyBps ${latePenaltyBps}. Check these against the plan (W7).`);
   console.log(`read on-chain: totalDeposited ${totalDeposited}, MAX_INITIAL_SURPLUS_BPS ${maxSurplusBps}, owner holds ${ownerBalance}`);
   console.log(`amount         = every new token the Safe holds = ${plan.amount} (${unit(plan.amount)})`);
@@ -261,7 +320,7 @@ async function main(): Promise<number> {
   console.log(`depositors get ${pctOfSupply(plan.outstanding)}% of the new token's total supply.`);
   console.log(`READ THIS BEFORE SIGNING. The Safe holds ${Number(safeSupplyBps) / 100}% of the supply. PRD section 4 expects 90.7% to 94.9% from the one dev buy. Less means tokens are somewhere else and the rate is too low for good. More tokens in the Safe than are meant for depositors would make it too high.`);
 
-  const checks = await simulate(url, blockNumber, { chainId, migration, owner, newToken, existing, held }, plan);
+  const checks = await simulate(url, blockNumber, { chainId, migration, owner, newToken, existing, held, poolId: launch.poolId }, plan);
   console.log(`\nSIMULATED from the owner on a local fork at block ${blockNumber}:`);
   let bad = 0;
   for (const [name, got, want] of checks) {
@@ -273,6 +332,7 @@ async function main(): Promise<number> {
 
   const approveData = encodeFunctionData({ abi: ERC20, functionName: "approve", args: [migration, plan.amount] });
   const depositData = encodeFunctionData({ abi: MIGRATION, functionName: "depositNewToken", args: [newToken, plan.amount, plan.rateWad] });
+  assertPlannedTokenIsLaunched(depositData, launch.tokenTopic);
   console.log(`\nSAFE TRANSACTIONS, in order, from ${owner}. Nothing has been sent. Re-run this immediately before signing.`);
   console.log(`1. to ${newToken} (${symbol}), value 0`);
   console.log(`   approve(spender ${migration}, amount ${plan.amount})`);
@@ -285,7 +345,7 @@ async function main(): Promise<number> {
   if (values.json) {
     writeFileSync(
       values.json,
-      `${JSON.stringify({ chainId, block: blockNumber.toString(), migration, owner, newToken, amount: plan.amount.toString(), rateWad: plan.rateWad.toString(), outstanding: plan.outstanding.toString(), roundingDust: plan.roundingDust.toString(), approveData, depositData }, null, 2)}\n`,
+      `${JSON.stringify({ chainId, block: blockNumber.toString(), migration, owner, newToken, launchTx: launch.txHash, launchBlock: launch.block.toString(), portal: launch.portal, launchedToken: launch.token, launchQuote: launch.quote, poolId: launch.poolId, hook: launch.hook, amount: plan.amount.toString(), rateWad: plan.rateWad.toString(), outstanding: plan.outstanding.toString(), roundingDust: plan.roundingDust.toString(), approveData, depositData }, null, 2)}\n`,
     );
   }
   return 0;

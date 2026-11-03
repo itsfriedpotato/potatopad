@@ -14,11 +14,11 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { concatHex, createPublicClient, encodeAbiParameters, encodeDeployData, encodeFunctionData, getAddress, http, keccak256, parseAbi, parseAbiParameters, type Abi, type Address, type Hex, type PublicClient } from "viem";
+import { deployPortal9Line, PORTAL, TEAM } from "./portal9-line.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..");
 const contracts = resolve(root, "../../contracts-migrate");
-const FIX = join(contracts, "test/fixtures/portal9");
 const MIG = JSON.parse(readFileSync(join(contracts, "out/ArgusMigration.sol/ArgusMigration.json"), "utf8"));
 const tmp = mkdtempSync(join(tmpdir(), "late-quote-"));
 
@@ -26,9 +26,6 @@ const PIN = 29_194_401n;
 const KAIRO = getAddress("0x3EAd4E80e9e5bC0e01682D7Ee74C4881b040D3EA");
 const KAIRO_POOL = getAddress("0xe59c7FaDA87C866cfFC9261c4E7Cb19848f0F3Db");
 const USDC = getAddress("0x3600000000000000000000000000000000000000");
-const PM = getAddress("0x8366a39CC670B4001A1121B8F6A443A643e40951");
-const POSM = getAddress("0x6049c9a0e26405C0985f9E3685C87d0aE917f82B");
-const UNIVERSAL_ROUTER = getAddress("0x4fcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1");
 // A real holder at the pin, from the W6 review: it holds 13.27M KAIRO.
 const LATE_HOLDER = getAddress("0x00000000Cf1cD5867BE5D90B99A6EBd683BC031c");
 const USDC_FUNDER = getAddress("0x000000000000000000000000000000000000f00d");
@@ -36,23 +33,9 @@ const ON_TIME_HOLDER = getAddress("0x34Ba6e273D8B41D02920864f0AEf0F5EB9f9474E");
 const DEPLOYER = getAddress("0x000000000000000000000000000000000000de91");
 const LINE_SAFE = getAddress("0x0000000000000000000000000000000000005afe");
 const LAUNCHER = getAddress("0x00000000000000000000000000000000000a1a1a");
-const BUYBACK = getAddress("0x000000000000000000000000000000000000b0b0");
-const TEAM = getAddress("0x0000000000000000000000000000000000007ea0");
-const ZERO = "0x0000000000000000000000000000000000000000" as Address;
 const OPENING_BUY = 47_000_000_000n; // 47,000 USDC: about 95% of the curve, as in PRD section 4
 
 const ERC20 = parseAbi(["function approve(address,uint256) returns (bool)", "function balanceOf(address) view returns (uint256)", "function transfer(address,uint256) returns (bool)"]);
-const LAUNCH_TYPES = "(string name,string symbol,bytes32 tokenSalt,bytes32 hookSalt,bytes32 partsSalt,uint16 buyTaxBps,uint16 sellTaxBps,uint16[4] alloc,address quote,(uint8 mode,address wallet,(address wallet,uint16 bps)[] split,bytes32 provider,uint256 subject) payout,address[] snipeList,uint256 openingBuyQuote,address openingBuyRecipient,uint256 minTokensOut,(uint16 lockBps,uint32 firstUnlockAfter,uint32 interval,uint16 count) devLock,uint256 maxSeedQuote,bytes32 expectedTermsHash,uint256 deadline,uint256 maxLaunchFee) p";
-const PORTAL = parseAbi([
-  `function launch(${LAUNCH_TYPES}) returns (address)`,
-  "function wire((address,address,address,address,address,address,address,address,address,address) w)",
-  "function previewTerms(address,uint16,uint16,uint16[4]) view returns (bytes32,uint256,uint16,uint256,uint256)",
-  "function predictToken(address,bytes32,string,string) view returns (address)",
-  "function hookInitCodeHash(address,bytes32,address,uint16,uint16) view returns (bytes32)",
-]);
-const WIRE = parseAbi(["function wire(address,address)", "function wire(address,address,address)", "function wire(address)", "function setPortal(address)"]);
-const CONFIG = parseAbi(["function setBasketFactory(address)", "function setLaunchFee(uint256)", "function setTreasuryBps(uint16)", "function admitQuote(address,uint8,bool,uint256,uint8)", "function unpause()"]);
-
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`PROOF FAILED: ${message}`);
 }
@@ -72,10 +55,6 @@ const freePort = () =>
   });
 
 let node: ChildProcess | undefined;
-
-function hexOf(name: string): Hex {
-  return readFileSync(join(FIX, `${name}.hex`), "utf8").trim() as Hex;
-}
 
 async function main() {
   const upstream = process.env.ARC_RPC_URL;
@@ -111,41 +90,7 @@ async function main() {
   // On Arc the native coin IS USDC: an address's ERC-20 view is its native balance / 1e12. So this funds gas and the launches.
   for (const a of [DEPLOYER, LINE_SAFE, LAUNCHER, LATE_HOLDER, ON_TIME_HOLDER]) await raw("anvil_setBalance", [a, "0x3635C9ADC5DEA00000"]);
   await raw("anvil_setBalance", [USDC_FUNDER, `0x${(200_000n * 10n ** 18n).toString(16)}`]);
-  const make = async (name: string, types: string, args: readonly unknown[], code?: Hex) => {
-    const data = concatHex([code ?? hexOf(name), types ? encodeAbiParameters(parseAbiParameters(types), args as never) : "0x"]);
-    return getAddress((await tx(DEPLOYER, null, data, name)).contractAddress!);
-  };
-  const reg_ = "address,address";
-
-  const lineControl = await make("ArgusV6LineControl", reg_, [LINE_SAFE, ZERO]);
-  const reg = await make("ArgusV6QuoteRegistry", reg_, [LINE_SAFE, ZERO]);
-  const router = await make("ArgusV6FeeRouter", "address,address,address,address", [LINE_SAFE, PM, BUYBACK, TEAM]);
-  const vault = await make("ArgusV6VestingVault", "address", [LINE_SAFE]);
-  const executor = await make("ArgusV6LaneExecutor", "address,address,address", [PM, POSM, DEPLOYER]);
-  const ic = await make("ArgusV6IdentityClaims", "address,address,address", [LINE_SAFE, DEPLOYER, PM]);
-  const registry = await make("ArgusV6CreatorRegistry", reg_, [LINE_SAFE, DEPLOYER]);
-  const desk = await make("ArgusV6TakeoverDesk", "address,address,address,address,address", [LINE_SAFE, DEPLOYER, USDC, registry, router]);
-  const tokenFactory = await make("ArgusV6TokenFactory", "address", [DEPLOYER]);
-  const partsFactory = await make("ArgusV6PartsFactory", "address,address,address,address", [DEPLOYER, PM, POSM, executor]);
-  const hookFactory = await make("ArgusV6HookFactory", "address", [DEPLOYER]);
-  const basketFactory = await make("ArgusV6BasketFactory", reg_, [LINE_SAFE, reg]);
-  const zap = await make("ArgusV6Zap", "address,address,address", [LINE_SAFE, PM, basketFactory]);
-  const launchMath = await make("ArgusV6LaunchMath", "", []);
-  const manifest = JSON.parse(readFileSync(join(FIX, "manifest.json"), "utf8"));
-  const portalCode = hexOf("ArgusV6Portal").split(manifest.contracts.ArgusV6Portal.linkPlaceholder).join(launchMath.slice(2).toLowerCase()) as Hex;
-  const portal = await make("ArgusV6Portal", "address,address,address,address,address,address,address", [DEPLOYER, PM, POSM, UNIVERSAL_ROUTER, lineControl, reg, router], portalCode);
-  const w = (to: Address, abi: Abi, name: string, args: unknown[], from: Address = DEPLOYER) => tx(from, to, encodeFunctionData({ abi, functionName: name, args } as never), `${name} on ${to}`);
-  await w(ic, WIRE, "wire", [registry, portal]);
-  await w(registry, WIRE, "wire", [portal, desk, ic]);
-  await w(desk, WIRE, "wire", [portal]);
-  for (const f of [tokenFactory, partsFactory, hookFactory, executor]) await w(f, WIRE, "setPortal", [portal]);
-  await w(portal, PORTAL, "wire", [[tokenFactory, partsFactory, hookFactory, executor, registry, desk, ic, vault, basketFactory, zap]]);
-  await w(reg, CONFIG, "setBasketFactory", [basketFactory], LINE_SAFE);
-  await w(router, CONFIG, "setBasketFactory", [basketFactory], LINE_SAFE);
-  await w(lineControl, CONFIG, "setLaunchFee", [0n], LINE_SAFE);
-  await w(lineControl, CONFIG, "setTreasuryBps", [3_000], LINE_SAFE);
-  await w(reg, CONFIG, "admitQuote", [USDC, 0, true, 1_000_000n, 0], LINE_SAFE);
-  await w(lineControl, CONFIG, "unpause", [], LINE_SAFE);
+  const { portal, hookFactory } = await deployPortal9Line({ tx, deployer: DEPLOYER, lineSafe: LINE_SAFE });
   pass("the Portal 9 line deployed from the pinned bytecode and wired on Arc's real PoolManager, with Arc's real USDC");
 
   const balance = (token: Address, who: Address) => client.readContract({ address: token, abi: ERC20, functionName: "balanceOf", args: [who] });

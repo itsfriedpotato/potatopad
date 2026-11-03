@@ -9,7 +9,7 @@ ARC_RPC_URL=... npx tsx scripts/g2-scan-logs.ts --address <pool> --from <creatio
 ARC_RPC_URL=... npx tsx src/g2-pool-check.ts --block <block> --pool-logs pool.jsonl
 ARC_RPC_URL=... npx tsx src/g2-recovery.ts --block <block> --depositable <raw KAIRO, from the snapshot tool> [--fixture path.json]
 ARC_RPC_URL=... npx tsx src/sell-floor.ts --amount <raw KAIRO> --safe <Safe> [--block <block>] [--json path.json]
-ARC_RPC_URL=... npx tsx src/plan-step10.ts --migration <addr> --new-token <addr> --new-tokens-held <raw> [--ack-safe-supply-bps N] [--accept-existing-balance <raw>] [--json path.json]
+ARC_RPC_URL=... npx tsx src/plan-step10.ts --migration <addr> --new-token <addr> --new-tokens-held <raw> --launch-tx <the Safe's launch tx hash> [--ack-safe-supply-bps N] [--accept-existing-balance <raw>] [--json path.json]
 ARC_RPC_URL=... npx tsx src/late-quote.ts --migration <addr> --amount <raw old token> [--block N] [--slippage-bps 100] [--json path.json]
 ARC_RPC_URL=... npx tsx src/classify-holders.ts --block <block> --holders holder-contracts.csv --token <addr> --out out.csv [--logs token.jsonl]
 ```
@@ -26,17 +26,39 @@ ARC_RPC_URL=... npx tsx src/classify-holders.ts --block <block> --holders holder
 
 **plan-step10** is PRD v1.4 runbook step 9 (ruling W2, closes F-1; the tool keeps its old name). `amount` is every new token the Safe holds, and `rateWad = floor(amount * 1e18 / totalDeposited)`, so the only surplus is the rate's rounding. **It has no rate option, and it must never get one.** It reads `totalDeposited` and the owner's balance on-chain, refuses holdings that don't match, refuses a Safe below 70% of supply unless the share is stated by hand (X2), simulates approve and `depositNewToken` from the owner on a throwaway local anvil fork, checks the result including `outstanding`, and prints the Safe's transactions. The simulation also carries R-5's refusals: a token with no Portal 9 launch, or quoted in another token, fails it. Exit codes: 0 good, 1 bad input or RPC, 2 refused, 3 the simulation disagreed. `anvil` must be on the PATH. Nothing is sent to `ARC_RPC_URL` except reads.
 
+**Own-launch check (ruling Z2, `src/own-launch.ts`).** R-5 can only prove "a Portal 9 launch quoted in USDC", so a stranger's look-alike sent to the Safe passes the contract, for good. `--launch-tx` is required. The planner reads that transaction and its receipt at the plan's block and refuses, exit 2, with a named reason, unless all of this holds:
+
+| Reason | What it means |
+|---|---|
+| `TX_NOT_FOUND` | The endpoint has no such mined transaction, or the receipt's block isn't on the chain being read |
+| `NOT_A_SAFE` | The migration's owner has no code, or doesn't answer `getThreshold` |
+| `TX_FAILED` | The transaction reverted |
+| `SAFE_EXECUTION_FAILED` | The owner Safe logged `ExecutionFailure`: with a nonzero `safeTxGas` the outer transaction can succeed while the call failed |
+| `NO_LAUNCH_EVENT` | No `Launched` from the migration's own `portal()`. The same event from any other contract doesn't count |
+| `MORE_THAN_ONE_LAUNCH` | The runbook has one launch |
+| `TOKEN_MISMATCH` | The event's token isn't `--new-token` |
+| `LAUNCHER_NOT_OWNER` | `Launched.launcher` isn't the owner. `creator` is never used for this: a contract launcher's payout wallet can name anyone |
+| `NOT_EXECUTED_BY_SAFE` | The event names the Safe, but the Safe logged no `ExecutionSuccess` after it. That is a `launchWithPermit` relayed on the Safe's signature |
+| `QUOTE_NOT_USDC` | The event's quote isn't the migration's `quoteToken`, or on chain 5042 that isn't USDC |
+| `RECORD_MISMATCH` | `launches(newToken)` disagrees with the event on quote, hook or pool id, the key doesn't hash to that pool id, or the orientation is wrong |
+| `LAUNCH_BEFORE_WITHDRAWAL` | The launch is before `depositEnd`, so the sale can't have paid for it |
+| `PLANNED_TOKEN_MISMATCH` | The token in the printed `depositNewToken` isn't the event's token topic, compared as bytes |
+
+**Runbook step 9:** take the hash of the Safe's step 8 execution from the Safe's transaction history and pass it as `--launch-tx`. The planner prints the transaction, block, Safe, Portal, token, quote, pool id, creator, terms and dev buy above the plan. Read them. The simulation also asserts that the pool the contract stores is the event's pool.
+
 **What it can't catch.** The rate is worked out from `amount`, so the contract's coverage check always passes and can't save you. These can still get a wrong rate through, and the tool can only bound them or make them visible:
 - Tokens that aren't in the Safe lower it. Below 70% of supply the tool refuses until `--ack-safe-supply-bps` states the share. Between 70% and the true figure, a rate up to about 26% too low (70% against 94.9%) can pass with no statement. Read the "READ THIS BEFORE SIGNING" line.
 - Tokens in the Safe that aren't meant for depositors raise it. Only the signers know.
 
-It also can't know that `--new-token` is the token you launched, beyond R-5's check that it is a Portal 9 launch on USDC, or that `ARC_RPC_URL` is honest: a local fork with doctored state reports chain 5042 too. And `MAX_INITIAL_SURPLUS_BPS` is a getter read, not a bytecode check: confirming the deployed contract is runbook step 3 (W7).
+Z2 proves the Safe launched this token, not that the launch's name, creator wallet or terms are the intended ones: those are printed for the signers to read. It also can't know that `ARC_RPC_URL` is honest: a local fork with doctored state reports chain 5042 too. And `MAX_INITIAL_SURPLUS_BPS` is a getter read, not a bytecode check: confirming the deployed contract is runbook step 3 (W7).
 
 **late-quote** computes R-7's numbers for a given old-token amount at one block: the source pool's exact output (`src/v3-math.ts`), the buy tax and any live surcharge, the new token's exact output (`src/v4-math.ts`, read through `PoolManager.extsload`), and the payout and penalty. It prints `minUsdcOut` and `minNewOut` with a stated slippage margin, 100 bps per swap by default. `minNewOut` is what the buy pays for `minUsdcOut`, less the margin again, because a sell that comes in at its own minimum leaves the buy that much less to spend. It refuses an amount that either swap can't fully take, because R-7 reverts on a partial fill. The holder page should use the same numbers, and quote again right before sending: the numbers are only right at the block they were read, and a claim can be sandwiched inside its minimums (AR-11). `v3-math` only sells token1, which is KAIRO's direction, so the tool refuses an old token that is token0.
 
 **build-portal9-fixture.sh** regenerates `contracts-migrate/test/fixtures/portal9/` from the pinned Portal 9 commit, from a `git archive` and its own pinned submodule commits, with Portal 9's own compiler settings. `--check` rebuilds and fails unless the committed fixture comes out byte-identical.
 
 `npm test` runs the unit tests. `npm run prove:step10` (after `forge build`) proves `plan-step10` on a local anvil against a real `ArgusMigration` with mock tokens, and repeats the happy path over Arc's state if `ARC_RPC_URL` is set.
+
+`npm run prove:own-launch` (after `forge build`) proves Z2 on a local `arc-anvil` fork of Arc, with the Portal 9 line from the fixture, real KAIRO, Arc's real USDC, and real Safes (Arc's own SafeL2 v1.4.1 and v1.3.0 singletons). Each Safe executes through `execTransaction` with the pre-validated signature form, sent by an impersonated owner, so no key exists. Its `arc-anvil` requirement is the same as `prove:late-quote`'s.
 
 `npm run prove:late-quote` (after `forge build`) holds `late-quote` to real swaps. On a local `arc-anvil` fork of Arc, where USDC's precompile really runs, it deploys the Portal 9 line from the fixture, launches and runs real late claims with the printed minimums, at three sizes in both pool orientations. Every number must match to the raw unit. Everything is sent to the local fork by impersonation. It needs Circle's `arc-anvil` at `~/.arc-foundry/v0.8.0-2/bin`, or `ARC_ANVIL`.
 
