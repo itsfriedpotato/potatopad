@@ -309,7 +309,9 @@ contract DeployScriptTest is Test {
         vm.setEnv("MIGRATE_CANCEL_GRACE", "");
         // And the deployer's default branch: the script sender, which here is this test contract.
         vm.setEnv("MIGRATE_DEPLOYER", "");
+        address predicted = vm.computeCreateAddress(address(this), vm.getNonce(address(this)));
         ArgusMigration m = script.run();
+        assertEq(address(m), predicted, "with no MIGRATE_DEPLOYER, the deployer is the script's sender");
         assertEq(m.depositDuration(), 14 days);
         assertEq(m.claimDuration(), 90 days);
         assertEq(m.latePenaltyBps(), 2_500);

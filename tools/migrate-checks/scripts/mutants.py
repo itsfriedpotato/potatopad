@@ -98,6 +98,7 @@ M1_3 = [
     (S, "R-7 unlock callback open to anyone", "if (msg.sender != manager) revert NotPoolManager(msg.sender);", ""),
     (S, "R-7 unlock callback outside a swap", "if (msg.sender != manager) revert NotPoolManager(msg.sender);\n        if (!_reentrancyGuardEntered()) revert NoSwapInFlight();", "if (msg.sender != manager) revert NotPoolManager(msg.sender);"),
     (S, "R-7 partial sell allowed", "if (owed <= 0 || uint256(owed) != credited) revert PartialSell(owed, credited);", ""),
+    # Equivalent by construction, and expected to survive: the line above it has just required owed == credited.
     (S, "R-7 callback pays what's owed, unchecked", "oldToken.safeTransfer(msg.sender, credited);", "oldToken.safeTransfer(msg.sender, uint256(owed));"),
     (S, "R-7 partial buy allowed", "if (quoteDelta != -SafeCast.toInt256(usdcIn) || newDelta <= 0) revert PartialBuy(quoteDelta, newDelta);", ""),
     (S, "guard off late claim", "    ) external nonReentrant inPhase(Phase.Claiming) {\n        if (block.timestamp >= burnAt) revert ClaimWindowClosed(burnAt);\n        if (block.timestamp > deadline)", "    ) external inPhase(Phase.Claiming) {\n        if (block.timestamp >= burnAt) revert ClaimWindowClosed(burnAt);\n        if (block.timestamp > deadline)"),
