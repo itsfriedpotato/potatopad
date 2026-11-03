@@ -28,7 +28,21 @@
 
 ## Start here (2026-10-14): the four hand-off documents
 
-> **Run A22 (2026-10-31, session (am-18)): the heads to use now.** Contracts: `portal9/audit-final-1`, the commit tagged
+> **Run A23 (2026-11-03, session (am-19)): start here; the heads to use now.** Contracts: `portal9/audit-final-1`, the commit tagged
+> **`portal9-audit-2026-11-03`** (`cd2da081`, the last commit that changes an audited path; annotated, local, not pushed; it supersedes
+> `-10-30`, not moved); **it is `$AUDIT`** (`export AUDIT=$(git rev-parse portal9-audit-2026-11-03^{})`). The runbook's §6.8 and §9 (A23),
+> and the records, are docs after the tag: read them at the branch's head. **Keeper:** `portal9/audit-final-1-keeper` **`ca2af9d2`**
+> (run B18 and its two follow-ups, `keeper/HANDOFF.md` "Run B18"). **Site spec:** `portal9/audit-final-1-site` **`5f82d00a`** (run C9,
+> §2.6, §6.2 O20…O27, §6.10). `contracts-portal9/src` is identical to `3fe7f7b7`'s, and deploy day is unchanged.
+> **New: the v4 quote add-on,** enabled by the Safe only **after 12.11b**, never on deploy day. M3 is a keeper-fed recorded v4 price inside a Safe-set band;
+> M1 is a Safe-set USD price with an expiry. Argus tokens use M1 at launch, M3 only opt-in per token after the external auditor's view
+> (AF-350); Portal 7/8 tokens are M1-only. **Read:** [`addon/ADDON_CONTRACTS.md`](addon/ADDON_CONTRACTS.md) (the contracts and decisions),
+> [`addon/V4_QUOTE_READER_DESIGN.md`](addon/V4_QUOTE_READER_DESIGN.md) (why), register DR-C-115, runbook §6.8 (how) and §9 (A23) (what was
+> rehearsed and what could not be). **The add-on is not yet audited:** the external audit's scope (AF-48) now includes
+> `contracts-portal9-addon` and `tools/portal9-addon-deploy`. What stays open, with owners: `audit/P9_AUDIT_FINAL_CHANGES.md` §4.26
+> (66: M 41, Potato 20, Andrew 4, the dev team 1).
+>
+> **Run A22 (2026-10-31, session (am-18)): the heads then (superseded by run A23).** Contracts: `portal9/audit-final-1`, the commit tagged
 > **`portal9-audit-2026-10-30`** (`8cabeeb5`, tag object `456f351b`; run A21; annotated, local, not pushed; it supersedes
 > `-10-28`, not moved); **it is `$AUDIT`** (`export AUDIT=$(git rev-parse portal9-audit-2026-10-30^{})`; run A22 is docs
 > only, no audited path changed, no new tag). **Keeper:** `portal9/audit-final-1-keeper` **`3a5500ec`** (run B17:

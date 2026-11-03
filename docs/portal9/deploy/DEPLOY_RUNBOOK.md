@@ -3,7 +3,11 @@
 - **Date:** 2026-10-06. **Branch:** ~~`codex/argus-portal9-integration` (PR #143, base `arc-chain`)~~
   `portal9/audit-final-1`, the commit tagged ~~`portal9-audit-2026-10-19`~~ ~~**`portal9-audit-2026-10-21`** (run A8, re-made by run A9 on its tip, 2026-10-21; keeper `379218e2`; `src/` and
   `script/` identical to `portal9-audit-2026-10-19`'s, so every address and bundle below stands)~~ ~~**`portal9-audit-2026-10-26`**~~
-  **`portal9-audit-2026-10-30`** (run A21, 2026-10-30; keeper `0f5ee432`, site `f7618e8d`; on `8cabeeb5`, tag object
+  **Today's values (run A23, 2026-11-03): the tag `portal9-audit-2026-11-03` on `cd2da081` with keeper `ca2af9d2` (`portal9/audit-final-1-keeper`,
+  run B18 and its follow-ups) and site spec `5f82d00a` (`portal9/audit-final-1-site`, run C9); `src/` identical to `3fe7f7b7`'s; the line's
+  predicted file unchanged (sha256 `7b62a9ab…3943`), the add-on's `dbac925f…95fb4`. This runbook's §6.8 and §9 (A23) are docs after the tag:
+  read them at the branch's head. Superseded, not moved:**
+  ~~**`portal9-audit-2026-10-30`**~~ (run A21, 2026-10-30; keeper `0f5ee432`, site `f7618e8d`; on `8cabeeb5`, tag object
   `456f351b`; `src/` identical to `3fe7f7b7`'s; the predicted file unchanged (sha256 `7b62a9ab…3943`); `script/` (CheckPortal9's
   post-unpause stage) and the tools changed (§4.24); it supersedes `-10-28`, not moved. **Use now (run A22, 2026-10-31):
   this tag (`8cabeeb5`) with keeper `3a5500ec` (`portal9/audit-final-1-keeper`, run B17: AF-369 fixed in `a4d79665`,

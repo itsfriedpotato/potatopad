@@ -6,6 +6,8 @@
   - `portal9/deploy-scripts`, created from `3c572d59`: the merge `2604331b`, then "Portal 9 deploy scripts (§10)".
 - **Hard rules kept:** no deploy, no broadcast, no key. No script reads a key or takes one; `tools/portal9-deploy` refuses `--broadcast`, every wallet flag and every RPC flag. RPC use was read-only forks. `src/` and `foundry.toml` untouched. Nothing deleted. No other window's folder or branch written.
 
+- **Run A23 (2026-11-03, session (am-19)): today's values.** The tag `portal9-audit-2026-11-03` on `cd2da081`; keeper `ca2af9d2`; site `5f82d00a`; `src/` identical to `3fe7f7b7`'s; predicted files `7b62a9ab…3943` (the line, unchanged) and `dbac925f…95fb4` (the add-on). **Added for after deploy day:** `tools/portal9-broadcast addon-deploy` over `tools/portal9-addon-deploy` (4 transactions, 3,674,598 gas; `--simulate` first; refuses a rehearsal config, raw key material, no or two wallet flags, a sender that is not `addresses.deployer`, and a deploy before stage B); `addon_batch.py` with `verify_batch.py` for the Safe steps (the band ceilings 4 hookless, 2 hooked; `setKeeper` takes the dedicated `addon.keeper`); `venues.py`; `measure.py --recorded-route`; `check` and the event scan `--after addon`. Runbook §6.8; rehearsed in §9 (A23): the deploy-day files are byte-identical to the committed `.anvil` set but for the named time- and price-dependent words.
+
 ## 1. Summary
 
 - **Merged** W2's full line at **`0561ec9d`**, the first commit on `git log --first-parent portal9/p5-full-line` that contains both `f69791a2` and `f9b47bd8` (W2's p2b-baskets merge). Conflicts: docs lines only (§2). `make ci` on the merge: **524/524 tests, 107/107 on-chain MUSTs cited**, size gate OK.
