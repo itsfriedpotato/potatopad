@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { encodeFunctionData, getAddress, keccak256, type Address, type Hex } from "viem";
-import { checkLaunchSimulation, checkLaunchTerms, decodeLaunchCall, LaunchRefused, LaunchSimFailed, parsePlan, PORTAL_LAUNCH, type LaunchParams, type LaunchPlan, type LaunchRead } from "./check-launch-lib.js";
+import { checkFeeCall, checkFeeTransfer, checkLaunchSimulation, checkLaunchTerms, checkUsdcBeforeFee, decodeLaunchCall, feeFor, feeTransferData, LaunchRefused, LaunchSimFailed, parsePlan, PORTAL_LAUNCH, type LaunchParams, type LaunchPlan, type LaunchRead } from "./check-launch-lib.js";
 import { LAUNCH_SELECTOR } from "./own-launch.js";
 import type { SafeTx } from "./safe-tx.js";
 
@@ -14,7 +14,7 @@ const TERMS = keccak256("0x01");
 const ZERO32 = `0x${"0".repeat(64)}` as Hex;
 
 const params = (o: Partial<LaunchParams> = {}): LaunchParams => ({ name: "Kairo", symbol: "KAI", tokenSalt: ZERO32, hookSalt: ZERO32, partsSalt: ZERO32, buyTaxBps: 100, sellTaxBps: 100, alloc: [10_000, 0, 0, 0], quote: USDC, payout: { mode: 0, wallet: TEAM, split: [], provider: ZERO32, subject: 0n }, snipeList: [], openingBuyQuote: 989_990n, openingBuyRecipient: SAFE, minTokensOut: 995n, devLock: { lockBps: 0, firstUnlockAfter: 0, interval: 0, count: 0 }, maxSeedQuote: 10n, expectedTermsHash: TERMS, deadline: 1_500n, maxLaunchFee: 0n, ...o });
-const plan: LaunchPlan = { name: "Kairo", symbol: "KAI", payoutWallet: TEAM, migration: a(0x400), migrationDeployTx: ZERO32, safe: SAFE, portal: PORTAL, saleTx: ZERO32, slippageMarginBps: 50, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: 1_000_000n, maxLaunchFeeRaw: 1_000_000n, deadlineWindowSeconds: 3_600n, snipeList: [] };
+const plan: LaunchPlan = { name: "Kairo", symbol: "KAI", payoutWallet: TEAM, feeWallet: a(0x500), feeTx: ZERO32, migration: a(0x400), migrationDeployTx: ZERO32, safe: SAFE, portal: PORTAL, saleTx: ZERO32, slippageMarginBps: 50, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: 1_000_000n, maxLaunchFeeRaw: 1_000_000n, deadlineWindowSeconds: 3_600n, snipeList: [] };
 const read = (o: Partial<LaunchRead> = {}): LaunchRead => ({ safe: SAFE, priceUsd: 10n ** 18n, safeUsdc: 990_000n, allowance: 990_000n, seed: 10n, launchFee: 0n, termsHash: TERMS, isQuoteSymbol: false, blockTimestamp: 1_000n, saleProceeds: (990_000n * 10_000n) / 9_750n, curveTokensOut: 1_000n, curveUnfilled: 0n, ...o });
 const code = (c: string) => (e: unknown) => e instanceof LaunchRefused && e.code === c;
 
@@ -117,7 +117,7 @@ test("the pin: once ARC_PORTAL is set, nothing else is the Portal, even if the m
 });
 
 test("the plan file is strict", () => {
-  const base = { name: "K", symbol: "K", payoutWallet: TEAM, migration: a(0x400), migrationDeployTx: ZERO32, safe: SAFE, portal: PORTAL, saleTx: ZERO32, slippageMarginBps: 50, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: "1", maxLaunchFeeRaw: "1", deadlineWindowSeconds: "60" };
+  const base = { name: "K", symbol: "K", payoutWallet: TEAM, feeWallet: a(0x500), feeTx: ZERO32, migration: a(0x400), migrationDeployTx: ZERO32, safe: SAFE, portal: PORTAL, saleTx: ZERO32, slippageMarginBps: 50, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: "1", maxLaunchFeeRaw: "1", deadlineWindowSeconds: "60" };
   assert.equal(parsePlan(JSON.stringify(base)).name, "K");
   const bad: Array<Record<string, unknown>> = [{ slippageMarginBps: 101 }, { slippageMarginBps: -1 }, { slippageMarginBps: 1.5 }, { payoutWallet: SAFE }, { extra: 1 }, { alloc: [1, 2, 3] }, { deadlineWindowSeconds: "0" }, { deadlineWindowSeconds: "604801" }, { saleTx: "0x12" }, { maxSeedQuoteRaw: 1 }, { name: "" }];
   for (const o of bad) assert.throws(() => parsePlan(JSON.stringify({ ...base, ...o })), code("PLAN_FILE"), JSON.stringify(o));
@@ -130,4 +130,63 @@ test("the simulation's result: each failure by its own name", () => {
   assert.doesNotThrow(() => checkLaunchSimulation(good, want));
   const cases: Array<[Partial<typeof good>, string]> = [[{ creator: a(9) }, "SIM_CREATOR"], [{ launcher: a(9) }, "SIM_LAUNCHER"], [{ recipient: a(9) }, "SIM_RECIPIENT"], [{ tokensOut: 994n }, "SIM_OUTPUT"], [{ tokensOut: 999n }, "SIM_CURVE"], [{ usdcAfter: 1n }, "SIM_USDC_LEFT"], [{ bonded: true }, "SIM_BONDED"], [{ tokensHeld: 999n }, "SIM_HOLDINGS"]];
   for (const [o, c] of cases) assert.throws(() => checkLaunchSimulation({ ...good, ...o }, want), (e: unknown) => e instanceof LaunchSimFailed && e.code === c, c);
+});
+
+test("BB2: the plan requires a separate fee wallet, and feeTx is a hash or absent", () => {
+  const good = { name: "K", symbol: "K", payoutWallet: TEAM, feeWallet: a(0x500), migration: a(0x400), migrationDeployTx: ZERO32, safe: SAFE, portal: PORTAL, saleTx: ZERO32, slippageMarginBps: 50, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: "1", maxLaunchFeeRaw: "1", deadlineWindowSeconds: "60", snipeList: [] };
+  assert.equal(parsePlan(JSON.stringify(good)).feeWallet, a(0x500));
+  assert.equal(parsePlan(JSON.stringify(good)).feeTx, null);
+  assert.equal(parsePlan(JSON.stringify({ ...good, feeTx: ZERO32 })).feeTx, ZERO32);
+  const { feeWallet: _unused, ...missing } = good;
+  assert.throws(() => parsePlan(JSON.stringify(missing)), code("PLAN_FILE"), "missing");
+  for (const bad of [SAFE, TEAM, a(0x400), PORTAL, USDC, a(0), getAddress("0x000000000000000000000000000000000000dEaD"), "nope"]) assert.throws(() => parsePlan(JSON.stringify({ ...good, feeWallet: bad })), code("PLAN_FILE"), String(bad));
+  assert.throws(() => parsePlan(JSON.stringify({ ...good, feeTx: "0x12" })), code("PLAN_FILE"));
+});
+
+test("BB2: the fee rounds down, and its transfer is the one thing that passes", () => {
+  assert.equal(feeFor(1_000n), 25n);
+  assert.equal(feeFor(1_039n), 25n);
+  assert.equal(feeFor(1_040n), 26n);
+  const FEE_WALLET = a(0x500);
+  const tx = (o: Partial<SafeTx> = {}): SafeTx => ({ to: USDC, value: 0n, data: feeTransferData(FEE_WALLET, 25n), operation: 0, nonce: 3n, safeTxGas: 0n, baseGas: 0n, gasPrice: 0n, gasToken: a(0), refundReceiver: a(0), form: "flat", ...o });
+  const i = { usdc: USDC, feeWallet: FEE_WALLET, fee: 25n, safeNonce: 3n };
+  assert.doesNotThrow(() => checkFeeCall(tx(), i));
+  const cases: Array<[Partial<SafeTx>, string]> = [[{ to: a(9) }, "FEE_NOT_USDC"], [{ operation: 1 }, "DELEGATECALL"], [{ value: 1n }, "NONZERO_VALUE"], [{ gasPrice: 1n }, "REFUND_FIELDS"], [{ refundReceiver: a(9) }, "REFUND_FIELDS"], [{ safeTxGas: 1n }, "SAFE_TX_GAS"], [{ nonce: 4n }, "STALE_NONCE"], [{ data: feeTransferData(a(9), 25n) }, "FEE_WRONG_RECIPIENT"], [{ data: feeTransferData(FEE_WALLET, 24n) }, "FEE_WRONG_AMOUNT"], [{ data: feeTransferData(FEE_WALLET, 26n) }, "FEE_WRONG_AMOUNT"], [{ data: "0x23b872dd" }, "FEE_NOT_TRANSFER"], [{ data: `${feeTransferData(FEE_WALLET, 25n)}00` }, "NON_CANONICAL_CALLDATA"]];
+  for (const [o, c] of cases) assert.throws(() => checkFeeCall(tx(o), i), code(c), c);
+});
+
+test("BB2: before the fee, the Safe holds the sale, plus only what's stated", () => {
+  assert.doesNotThrow(() => checkUsdcBeforeFee({ safeUsdc: 100_000_000n, proceeds: 100_000_000n }));
+  assert.doesNotThrow(() => checkUsdcBeforeFee({ safeUsdc: 105_000_000n, proceeds: 100_000_000n, usdcLeft: 5_000_000n }));
+  assert.throws(() => checkUsdcBeforeFee({ safeUsdc: 97_500_000n, proceeds: 100_000_000n }), code("SAFE_USDC_NOT_SALE"), "already paid");
+  assert.throws(() => checkUsdcBeforeFee({ safeUsdc: 105_000_000n, proceeds: 100_000_000n }), code("SAFE_USDC_NOT_SALE"), "other money");
+});
+
+test("BB2: the executed fee, read from the receipt", () => {
+  const FEE_WALLET = a(0x500);
+  const word = (x: Address) => `0x${x.slice(2).toLowerCase().padStart(64, "0")}` as Hex;
+  const TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef" as Hex;
+  const transfer = (o: { token?: Address; from?: Address; to?: Address; amount?: bigint; logIndex?: number } = {}) => ({ address: o.token ?? USDC, topics: [TRANSFER, word(o.from ?? SAFE), word(o.to ?? FEE_WALLET)] as Hex[], data: `0x${(o.amount ?? 25n).toString(16).padStart(64, "0")}` as Hex, logIndex: o.logIndex ?? 0 });
+  const ended = (topic: Hex, logIndex = 1) => ({ address: SAFE, topics: [topic] as Hex[], data: "0x" as Hex, logIndex });
+  const OK = keccak256(new TextEncoder().encode("ExecutionSuccess(bytes32,uint256)"));
+  const FAIL = keccak256(new TextEncoder().encode("ExecutionFailure(bytes32,uint256)"));
+  const r = (o: Partial<Parameters<typeof checkFeeTransfer>[0]> = {}) => ({ hash: ZERO32, status: "success" as const, blockNumber: 10n, transactionIndex: 1, logs: [transfer(), ended(OK)], ...o });
+  const i = { safe: SAFE, feeWallet: FEE_WALLET, usdc: USDC, fee: 25n, sale: { blockNumber: 10n, transactionIndex: 0 }, readBlock: 20n };
+  assert.doesNotThrow(() => checkFeeTransfer(r(), i));
+  const cases: Array<[Partial<Parameters<typeof checkFeeTransfer>[0]>, string]> = [
+    [{ status: "reverted" }, "FEE_NOT_PAID"],
+    [{ logs: [ended(OK)] }, "FEE_NOT_PAID"],
+    [{ logs: [transfer({ token: a(9) }), ended(OK)] }, "FEE_NOT_PAID"],
+    [{ logs: [transfer({ from: a(9) }), ended(OK)] }, "FEE_NOT_PAID"],
+    [{ logs: [transfer({ to: a(9) }), ended(OK)] }, "FEE_WRONG_RECIPIENT"],
+    [{ logs: [transfer({ amount: 24n }), ended(OK)] }, "FEE_WRONG_AMOUNT"],
+    [{ logs: [transfer({ amount: 26n }), ended(OK)] }, "FEE_WRONG_AMOUNT"],
+    [{ logs: [transfer({ amount: 12n }), transfer({ amount: 13n, logIndex: 1 }), ended(OK, 2)] }, "FEE_WRONG_AMOUNT"],
+    [{ logs: [transfer()] }, "FEE_EXECUTION"],
+    [{ logs: [transfer(), ended(FAIL)] }, "FEE_EXECUTION"],
+    [{ blockNumber: 9n }, "FEE_ORDER"],
+    [{ transactionIndex: 0 }, "FEE_ORDER"],
+    [{ blockNumber: 21n }, "FEE_ORDER"],
+  ];
+  for (const [o, c] of cases) assert.throws(() => checkFeeTransfer(r(o), i), code(c), c);
 });

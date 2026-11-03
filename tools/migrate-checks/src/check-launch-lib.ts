@@ -10,8 +10,8 @@
  *  - dev lock: src/ArgusV6Portal.sol:518-521. The recipient gets only the liquid part, so the Safe's holdings wouldn't match the dev buy.
  *  - the Launched and OpeningBuy events: src/libraries/ArgusV6LaunchMath.sol:413, src/ArgusV6Portal.sol:522.
  */
-import { decodeFunctionData, encodeFunctionData, getAddress, isAddress, parseAbi, type Address, type Hex } from "viem";
-import { LAUNCH_SELECTOR, LAUNCH_WITH_PERMIT_SELECTOR } from "./own-launch.js";
+import { decodeFunctionData, encodeFunctionData, getAddress, isAddress, parseAbi, toEventSelector, type Address, type Hex } from "viem";
+import { LAUNCH_SELECTOR, LAUNCH_WITH_PERMIT_SELECTOR, SAFE_EXECUTION_FAILURE_TOPIC, SAFE_EXECUTION_SUCCESS_TOPIC, type LaunchLog } from "./own-launch.js";
 import { portalPinProblem } from "./migration-checks.js";
 import { refundProblem, type SafeTx } from "./safe-tx.js";
 
@@ -54,7 +54,16 @@ export type LaunchCode =
   | "WRONG_PHASE"
   | "MIGRATION"
   | "PRICE_NOT_ONE"
-  | "PLAN_FILE";
+  | "PLAN_FILE"
+  | "FEE_NOT_PAID"
+  | "FEE_NOT_USDC"
+  | "FEE_NOT_TRANSFER"
+  | "FEE_WRONG_RECIPIENT"
+  | "FEE_WRONG_AMOUNT"
+  | "FEE_ORDER"
+  | "FEE_EXECUTION"
+  | "FEE_TX_RECORDED"
+  | "SAFE_USDC_NOT_SALE";
 
 export class LaunchRefused extends Error {
   constructor(
@@ -79,11 +88,18 @@ function decodeLaunchParams(data: Hex) {
 /** Runbook step 8's hard limits. Nothing in a plan file can widen them. */
 export const MAX_MARGIN_BPS = 100;
 export const MAX_DEADLINE_WINDOW_SECONDS = 7n * 86_400n;
+const ARC_USDC = getAddress("0x3600000000000000000000000000000000000000");
+const ZERO_ADDRESS = getAddress("0x0000000000000000000000000000000000000000");
+const DEAD_ADDRESS = getAddress("0x000000000000000000000000000000000000dEaD");
 
 export interface LaunchPlan {
   name: string;
   symbol: string;
   payoutWallet: Address;
+  /** BB2: where the 2.5% goes (O3). */
+  feeWallet: Address;
+  /** The hash of step 7's execution. Null until step 7 has run: check-launch's launch check refuses that, and its step-7 check needs it. */
+  feeTx: Hex | null;
   migration: Address;
   migrationDeployTx: Hex;
   safe: Address;
@@ -98,7 +114,7 @@ export interface LaunchPlan {
   snipeList: readonly Address[];
 }
 
-const PLAN_KEYS = ["name", "symbol", "payoutWallet", "migration", "migrationDeployTx", "safe", "portal", "saleTx", "slippageMarginBps", "alloc", "maxSeedQuoteRaw", "maxLaunchFeeRaw", "deadlineWindowSeconds", "snipeList"];
+const PLAN_KEYS = ["name", "symbol", "payoutWallet", "feeWallet", "feeTx", "migration", "migrationDeployTx", "safe", "portal", "saleTx", "slippageMarginBps", "alloc", "maxSeedQuoteRaw", "maxLaunchFeeRaw", "deadlineWindowSeconds", "snipeList"];
 
 export function parsePlan(text: string): LaunchPlan {
   const no = (why: string): never => {
@@ -128,14 +144,23 @@ export function parsePlan(text: string): LaunchPlan {
   const safe = addr("safe");
   const payoutWallet = addr("payoutWallet");
   if (payoutWallet === safe) no("payoutWallet is the Safe. Z1 says the KAIRO team's wallet is the creator of record");
+  if (o.feeWallet === undefined || o.feeWallet === null) no("feeWallet is required: the address the 2.5% must go to (BB2, O3)");
+  const feeWallet = addr("feeWallet");
+  const migration = addr("migration");
+  const portal = addr("portal");
+  // Y2 says a separate fee wallet. Any of these is a mistake that would pass every later check: the money would still leave the Safe to "the plan's" wallet.
+  const notFee: ReadonlyArray<[string, Address]> = [["the Safe", safe], ["the KAIRO team's payout wallet", payoutWallet], ["the migration", migration], ["the Portal", portal], ["USDC", ARC_USDC], ["the zero address", ZERO_ADDRESS], ["the burn address", DEAD_ADDRESS]];
+  for (const [what, address] of notFee) if (feeWallet === address) no(`feeWallet is ${what}. Y2 says a separate fee wallet`);
   return {
     name: text_("name"),
     symbol: text_("symbol"),
     payoutWallet,
-    migration: addr("migration"),
+    feeWallet,
+    feeTx: o.feeTx === undefined || o.feeTx === null ? null : hash("feeTx"),
+    migration,
     migrationDeployTx: hash("migrationDeployTx"),
     safe,
-    portal: addr("portal"),
+    portal,
     saleTx: hash("saleTx"),
     slippageMarginBps: margin as number,
     alloc: alloc as unknown as readonly [number, number, number, number],
@@ -260,9 +285,83 @@ export function checkLaunchTerms(p: LaunchParams, plan: LaunchPlan, r: LaunchRea
   return { spent, left, saleAfterFee, saleDifference, minAllowed };
 }
 
+// ---- BB2: runbook step 7, the 2.5%
+
+const FEE_ERC20 = parseAbi(["function transfer(address to, uint256 amount) returns (bool)"]);
+const FEE_TRANSFER_SELECTOR = "0xa9059cbb";
+const USDC_TRANSFER_TOPIC = toEventSelector("Transfer(address,address,uint256)");
+
+/** Exactly 2.5% of the sale's measured proceeds, rounded down, in raw USDC. The remainder of the division stays with the dev buy: the rounding is the depositors'. */
+export function feeFor(proceeds: bigint): bigint {
+  return (proceeds * FEE_BPS) / 10_000n;
+}
+
+export function feeTransferData(feeWallet: Address, fee: bigint): Hex {
+  return encodeFunctionData({ abi: FEE_ERC20, functionName: "transfer", args: [feeWallet, fee] });
+}
+
+/** The pre-sign half: this file must be USDC.transfer(feeWallet, fee) from the Safe, a plain CALL, and nothing else. Nothing here can be stated away. */
+export function checkFeeCall(tx: SafeTx, i: { usdc: Address; feeWallet: Address; fee: bigint; safeNonce: bigint }): void {
+  const no = (code: LaunchCode, why: string) => new LaunchRefused(code, why);
+  if (tx.to !== getAddress(i.usdc)) throw no("FEE_NOT_USDC", `the transaction goes to ${tx.to}, not USDC ${i.usdc}. The fee is paid in USDC`);
+  if (tx.operation !== 0) throw no("DELEGATECALL", `the operation is ${tx.operation}. It must be 0, CALL`);
+  if (tx.value !== 0n) throw no("NONZERO_VALUE", `the value is ${tx.value}. It must be 0: on Arc the native value is USDC, and the fee is the transfer itself`);
+  const refunds = refundProblem(tx);
+  if (refunds) throw no("REFUND_FIELDS", refunds);
+  if (tx.safeTxGas !== 0n) throw no("SAFE_TX_GAS", `safeTxGas is ${tx.safeTxGas}. It must be 0: otherwise anyone can execute it with too little gas, and the transfer fails inside while the nonce is used`);
+  if (tx.nonce !== null && tx.nonce !== i.safeNonce) throw no("STALE_NONCE", `the transaction's Safe nonce is ${tx.nonce}, and the Safe is at ${i.safeNonce}. Run this when it's next`);
+  if (tx.data.slice(0, 10).toLowerCase() !== FEE_TRANSFER_SELECTOR) throw no("FEE_NOT_TRANSFER", `the selector is ${tx.data.slice(0, 10)}, not transfer(address,uint256) ${FEE_TRANSFER_SELECTOR}`);
+  let to: Address;
+  let amount: bigint;
+  try {
+    [to, amount] = decodeFunctionData({ abi: FEE_ERC20, data: tx.data }).args;
+  } catch {
+    throw no("NON_CANONICAL_CALLDATA", "the calldata doesn't decode as transfer(address,uint256)");
+  }
+  if (feeTransferData(to, amount).toLowerCase() !== tx.data.toLowerCase()) throw no("NON_CANONICAL_CALLDATA", "re-encoding the decoded transfer doesn't give these exact bytes");
+  if (getAddress(to) !== getAddress(i.feeWallet)) throw no("FEE_WRONG_RECIPIENT", `the transfer goes to ${getAddress(to)}, and the plan's fee wallet is ${i.feeWallet}`);
+  if (amount !== i.fee) throw no("FEE_WRONG_AMOUNT", `the transfer is ${amount} raw USDC, and the fee is exactly ${i.fee}, 2.5% of the sale's measured proceeds rounded down: ${amount > i.fee ? `${amount - i.fee} too much` : `${i.fee - amount} too little`}`);
+}
+
+/** Before the fee goes out, the Safe holds what the sale paid, plus only money stated exactly. Less means the fee, or part of the sale, has already left. */
+export function checkUsdcBeforeFee(a: { safeUsdc: bigint; proceeds: bigint; usdcLeft?: bigint }): void {
+  const extra = a.safeUsdc - a.proceeds - (a.usdcLeft ?? 0n);
+  if ((extra < 0n ? -extra : extra) > SALE_DUST_RAW) throw new LaunchRefused("SAFE_USDC_NOT_SALE", `the Safe holds ${a.safeUsdc} raw USDC, and the sale paid ${a.proceeds}${a.usdcLeft === undefined ? "" : `, with ${a.usdcLeft} stated`}. Below that, some of the sale's money has already left: if the fee has been paid, don't pay it twice. Above it, the Safe holds other money: state it exactly with --ack-usdc-left`);
+}
+
+export interface FeeReceipt {
+  hash: Hex;
+  status: "success" | "reverted";
+  blockNumber: bigint;
+  transactionIndex: number;
+  logs: readonly LaunchLog[];
+}
+
+/**
+ * The executed half, read from USDC's own logs: in this transaction exactly one USDC Transfer left the Safe, to exactly the plan's wallet, for exactly the fee,
+ * inside an execution the Safe logged as a success, after the sale and at or before the read block. No flag gets past this.
+ */
+export function checkFeeTransfer(r: FeeReceipt, i: { safe: Address; feeWallet: Address; usdc: Address; fee: bigint; sale: { blockNumber: bigint; transactionIndex: number }; readBlock: bigint }): void {
+  const no = (code: LaunchCode, why: string) => new LaunchRefused(code, `${r.hash} ${why}`);
+  if (r.status !== "success") throw no("FEE_NOT_PAID", "reverted");
+  if (r.blockNumber > i.readBlock) throw no("FEE_ORDER", `is at block ${r.blockNumber}, past the read block ${i.readBlock}`);
+  if (r.blockNumber < i.sale.blockNumber || (r.blockNumber === i.sale.blockNumber && r.transactionIndex <= i.sale.transactionIndex)) throw no("FEE_ORDER", "doesn't come after the sale, so it can't be 2.5% of what the sale measured");
+  const word = (a: Address) => `0x${a.slice(2).toLowerCase().padStart(64, "0")}`;
+  const out = r.logs.filter((l) => getAddress(l.address) === getAddress(i.usdc) && l.topics[0] === USDC_TRANSFER_TOPIC && l.topics[1]?.toLowerCase() === word(i.safe));
+  if (out.length === 0) throw no("FEE_NOT_PAID", `moved no USDC out of the Safe ${i.safe}. Step 7 pays the fee in USDC, from the Safe`);
+  if (out.length > 1) throw no("FEE_WRONG_AMOUNT", `moved USDC out of the Safe ${out.length} times. The fee is one transfer`);
+  const to = getAddress(`0x${out[0].topics[2]!.slice(26)}`);
+  if (to !== getAddress(i.feeWallet)) throw no("FEE_WRONG_RECIPIENT", `paid ${to}, and the plan's fee wallet is ${i.feeWallet}`);
+  const amount = BigInt(out[0].data);
+  if (amount !== i.fee) throw no("FEE_WRONG_AMOUNT", `paid ${amount} raw USDC, and the fee is exactly ${i.fee}, 2.5% of the sale's measured proceeds rounded down: ${amount > i.fee ? `${amount - i.fee} too much` : `${i.fee - amount} too little`}`);
+  // The Safe logs how its execution ended once its call has returned, so the first such log after the transfer is the transfer's own. Someone spending an old allowance has none.
+  const ended = r.logs.filter((l) => getAddress(l.address) === getAddress(i.safe) && l.logIndex > out[0].logIndex && (l.topics[0] === SAFE_EXECUTION_SUCCESS_TOPIC || l.topics[0] === SAFE_EXECUTION_FAILURE_TOPIC)).sort((a, b) => a.logIndex - b.logIndex)[0];
+  if (ended?.topics[0] !== SAFE_EXECUTION_SUCCESS_TOPIC) throw no("FEE_EXECUTION", "isn't inside a Safe execution that logged success");
+}
+
 // ---- the simulation's result
 
-export type LaunchSimCode = "SIM_REVERTED" | "SIM_SAFE_FAILED" | "SIM_LAUNCHER" | "SIM_RECIPIENT" | "SIM_OUTPUT" | "SIM_CURVE" | "SIM_USDC_LEFT" | "SIM_BONDED" | "SIM_HOLDINGS" | "SIM_NOT_ONE_LAUNCH" | "SIM_CREATOR";
+export type LaunchSimCode = "SIM_REVERTED" | "SIM_SAFE_FAILED" | "SIM_LAUNCHER" | "SIM_RECIPIENT" | "SIM_OUTPUT" | "SIM_CURVE" | "SIM_USDC_LEFT" | "SIM_BONDED" | "SIM_HOLDINGS" | "SIM_NOT_ONE_LAUNCH" | "SIM_CREATOR" | "SIM_FEE";
 
 export class LaunchSimFailed extends Error {
   constructor(
