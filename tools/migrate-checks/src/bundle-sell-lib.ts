@@ -2,11 +2,11 @@
  * AA2: the arithmetic and refusals of the bundled sale, with no I/O, so they can be unit tested. bundle-sell.ts reads the chain and
  * calls these. The sale's floor is sell-floor's own math (W3). The 5% limit stays (AA2).
  */
-import { encodeFunctionData, getAddress, parseAbi, type Address, type Hex } from "viem";
-import { checkSale, type LaunchLog } from "./own-launch.js";
-import { encodeMultiSend, MULTI_SEND_CODE, type SafeCall } from "./safe-tx.js";
+import { decodeFunctionData, encodeFunctionData, getAddress, parseAbi, type Address, type Hex } from "viem";
+import { checkSale, decodeMultiSendLegs, type LaunchLog } from "./own-launch.js";
+import { encodeMultiSend, MULTI_SEND_CODE, parseSafeTxFile, refundProblem, type SafeCall } from "./safe-tx.js";
 
-export type BundleCode = "WRONG_PHASE" | "DEPOSIT_WINDOW_OPEN" | "NOTHING_TO_WITHDRAW" | "MULTISEND_NOT_CANONICAL" | "SAFE_HOLDS_KAIRO" | "NOT_A_SAFE" | "MIGRATION" | "POOL" | "STALE" | "LAUNCH_NOT_READY";
+export type BundleCode = "WRONG_PHASE" | "DEPOSIT_WINDOW_OPEN" | "NOTHING_TO_WITHDRAW" | "MULTISEND_NOT_CANONICAL" | "SAFE_HOLDS_KAIRO" | "NOT_A_SAFE" | "MIGRATION" | "POOL" | "STALE" | "LAUNCH_NOT_READY" | "VERIFY_MISMATCH";
 
 export class BundleRefused extends Error {
   constructor(
@@ -50,8 +50,8 @@ export function floorFor(output: bigint, floorBps: bigint): bigint {
   return (output * (10_000n - floorBps)) / 10_000n;
 }
 
-/** A signed batch stays executable by anyone, so it expires: an hour by default, and a day at most. */
-export const DEFAULT_DEADLINE_SECONDS = 3_600n;
+/** A signed batch stays executable by anyone, even after it reverts once, so it expires: 15 minutes by default, and a day at most. */
+export const DEFAULT_DEADLINE_SECONDS = 900n;
 export const MAX_DEADLINE_SECONDS = 86_400n;
 export function checkDeadlineSeconds(seconds: bigint): void {
   if (seconds === 0n || seconds > MAX_DEADLINE_SECONDS) throw new Error(`--deadline-seconds must be from 1 to ${MAX_DEADLINE_SECONDS}`);
@@ -102,6 +102,86 @@ export function bundleLegs(p: BundleParts): BundleLeg[] {
 /** The one Safe transaction: a DELEGATECALL to the MultiSend, no value, no refund. */
 export function bundleCall(multiSend: Address, legs: readonly BundleLeg[]): SafeCall {
   return { to: multiSend, value: 0n, data: encodeFunctionData({ abi: MULTI_SEND, functionName: "multiSend", args: [encodeMultiSend(legs)] }), operation: 1, safeTxGas: 0n, baseGas: 0n, gasPrice: 0n, gasToken: "0x0000000000000000000000000000000000000000", refundReceiver: "0x0000000000000000000000000000000000000000" };
+}
+
+// ---- verifying someone else's batch
+
+export interface GivenBundle {
+  multiSend: Address | null;
+  nonce: bigint | null;
+  legs: ReadonlyArray<{ to: Address; data: Hex }>;
+}
+
+/** A proposed batch, read strictly: a flat Safe transaction, or a transaction-builder export of its three legs. */
+export function parseGivenBundle(text: string, ctx: { chainId: number; safe: Address }): GivenBundle {
+  const no = (why: string): never => {
+    throw new BundleRefused("VERIFY_MISMATCH", why);
+  };
+  let o: { transactions?: unknown[] } & Record<string, unknown>;
+  try {
+    o = JSON.parse(text);
+  } catch {
+    return no("the file isn't JSON");
+  }
+  if (Array.isArray(o.transactions)) {
+    return { multiSend: null, nonce: null, legs: o.transactions.map((t) => {
+      const one = parseSafeTxFile(JSON.stringify({ ...o, transactions: [t] }), ctx);
+      if (one.operation !== 0 || one.value !== 0n) no("a builder leg isn't a CALL of no value");
+      return { to: one.to, data: one.data };
+    }) };
+  }
+  const t = parseSafeTxFile(text, ctx);
+  if (t.operation !== 1) no(`the operation is ${t.operation}. A batch is a DELEGATECALL to the MultiSend`);
+  if (t.value !== 0n) no(`the value is ${t.value}, and native value is USDC on Arc`);
+  const refunds = refundProblem(t);
+  if (refunds) no(refunds);
+  if (t.safeTxGas !== 0n) no(`safeTxGas is ${t.safeTxGas}. It must be 0`);
+  let packed: Hex;
+  try {
+    packed = decodeFunctionData({ abi: MULTI_SEND, data: t.data }).args[0];
+  } catch {
+    return no("the data isn't multiSend(bytes)");
+  }
+  const legs = decodeMultiSendLegs(packed);
+  if (!legs || legs.some((l) => l.operation !== 0 || l.value !== 0n)) return no("the MultiSend's legs don't parse, or one isn't a CALL of no value");
+  return { multiSend: t.to, nonce: t.nonce, legs };
+}
+
+/**
+ * Reads the floor and the deadline out of a proposed batch, then rebuilds all of it from what this tool expects and compares the bytes, so nothing
+ * else in it can differ: legs, order, recipient, router, pool fee, amount. Callers judge the floor and deadline against the read block.
+ */
+export function decodeGivenBundle(legs: GivenBundle["legs"], expected: Omit<BundleParts, "minOut" | "deadline">): { minOut: bigint; deadline: bigint } {
+  const no = (why: string) => new BundleRefused("VERIFY_MISMATCH", why);
+  if (legs.length !== 3) throw no(`the batch has ${legs.length} legs, and this is three`);
+  let minOut: bigint;
+  let deadline: bigint;
+  try {
+    const call = decodeFunctionData({ abi: BUNDLE_ROUTER, data: legs[2].data });
+    if (call.functionName !== "multicall") throw new Error("not multicall");
+    const [d, inner] = call.args as readonly [bigint, readonly Hex[]];
+    if (inner.length !== 1) throw new Error("not one call");
+    const sale = decodeFunctionData({ abi: BUNDLE_ROUTER, data: inner[0] });
+    if (sale.functionName !== "exactInputSingle") throw new Error("not exactInputSingle");
+    minOut = (sale.args as unknown as readonly [{ amountOutMinimum: bigint }])[0].amountOutMinimum;
+    deadline = d;
+  } catch {
+    throw no("the third leg isn't the router's multicall(deadline, [exactInputSingle])");
+  }
+  const want = bundleLegs({ ...expected, minOut, deadline });
+  want.forEach((l, i) => {
+    if (l.to !== getAddress(legs[i].to) || l.data.toLowerCase() !== legs[i].data.toLowerCase()) throw no(`leg ${i + 1} isn't what this migration's sale must be. Expected ${l.what} to ${l.to}`);
+  });
+  return { minOut, deadline };
+}
+
+/** A floor set a while ago can only have drifted so far from today's: 1% for movement since the proposal, on top of the floor it was allowed. */
+export const VERIFY_DRIFT_BPS = 100n;
+export function checkGivenTerms(a: { minOut: bigint; deadline: bigint; output: bigint; floorBps: bigint; blockTimestamp: bigint }): void {
+  const least = floorFor(a.output, a.floorBps + VERIFY_DRIFT_BPS);
+  if (a.minOut < least) throw new BundleRefused("VERIFY_MISMATCH", `the batch's minOut is ${a.minOut}. The pool pays ${a.output} now, so the least allowed is ${least}. Have it rebuilt, or if a wider floor was agreed, state it with --ack-wider-floor-bps`);
+  if (a.deadline <= a.blockTimestamp) throw new BundleRefused("VERIFY_MISMATCH", `the batch's deadline ${a.deadline} has passed: this block's time is ${a.blockTimestamp}`);
+  if (a.deadline > a.blockTimestamp + MAX_DEADLINE_SECONDS) throw new BundleRefused("VERIFY_MISMATCH", `the batch's deadline ${a.deadline} is more than ${MAX_DEADLINE_SECONDS} s after this block`);
 }
 
 // ---- the simulation

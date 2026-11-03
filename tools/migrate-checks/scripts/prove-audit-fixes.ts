@@ -6,6 +6,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { encodeFunctionData, getAddress, parseAbi, concatHex, type Address, type Hex } from "viem";
+import { bundleCall, bundleLegs } from "../src/bundle-sell-lib.js";
 import { PORTAL_LAUNCH } from "../src/check-launch-lib.js";
 import { openingBuyCurve } from "../src/launch-curve.js";
 import { encodeMultiSend, type SafeCall } from "../src/safe-tx.js";
@@ -344,6 +345,52 @@ async function main() {
     const late = await r.safeCall(safe, plain(b.multiSend, b.data, 1));
     assert(late.status === "reverted", "past the deadline it must revert");
     assert((await balance(KAIRO, o.mig)) === FULL, "the deposits stay");
+  });
+
+  // ---- the fourth round
+  await scenario("D-M-1 the output says a reverted batch stays live, and the default window is minutes", async () => {
+    const o = await openOnly(FULL);
+    const j = join(tmp, `e${n++}.json`);
+    const res = tool("bundle-sell", bundleArgs(o.mig, o.deployTx, ["--json", j]));
+    assert(res.status === 0, `exit ${res.status}`);
+    assert(res.stdout.includes("A reverted batch stays live"), "no warning");
+    assert(!res.stdout.includes("Reverting costs nothing"), "the false claim is still there");
+    const head = await client.getBlock();
+    assert(BigInt(JSON.parse(readFileSync(j, "utf8")).deadline) <= head.timestamp + 900n, "the default window should be 15 minutes at most");
+  });
+
+  await scenario("D-M-2 a co-signer verifies a proposed batch later, and a tampered one is refused", async () => {
+    const o = await openOnly(FULL);
+    const j = join(tmp, `v${n++}.json`);
+    const builderFile = join(tmp, `v${n++}.json`);
+    const res = tool("bundle-sell", bundleArgs(o.mig, o.deployTx, ["--json", j, "--builder-json", builderFile]));
+    assert(res.status === 0, `exit ${res.status}`);
+    const b = JSON.parse(readFileSync(j, "utf8"));
+    await r.raw("anvil_mine", ["0x82"]);
+    const verify = (file: string) => tool("bundle-sell", bundleArgs(o.mig, o.deployTx, ["--verify-tx", file]));
+    const flat = { to: b.multiSend, value: "0", data: b.data, operation: 1, nonce: b.nonce };
+    const good = verify(write(flat));
+    assert(good.status === 0, `exit ${good.status}, ${good.stderr.slice(0, 240)}`);
+    assert(good.stdout.includes(b.safeTxHash), "the same batch must give the same hash");
+    assert(verify(builderFile).status === 0, "the builder form");
+    const parts = { migration: o.mig, safe, kairo: KAIRO, usdc: USDC, router: ROUTER, fee: 10_000, amount: BigInt(b.amount), minOut: BigInt(b.minOut), deadline: BigInt(b.deadline) };
+    const tampered = (over: Partial<typeof parts>, legsEdit: (l: ReturnType<typeof bundleLegs>) => ReturnType<typeof bundleLegs> = (l) => l) => write({ ...flat, data: bundleCall(b.multiSend, legsEdit(bundleLegs({ ...parts, ...over }))).data });
+    const stopped = (res_: ReturnType<typeof tool>, what: string) => assert(res_.status === 2 && res_.stderr.includes("VERIFY_MISMATCH"), `${what}: exit ${res_.status}, ${res_.stderr.slice(0, 200)}`);
+    stopped(verify(tampered({ minOut: (BigInt(b.expectedOut) * 90n) / 100n })), "a floor far too low");
+    stopped(verify(tampered({ safe: STRANGER })), "the sale paying someone else");
+    stopped(verify(tampered({ deadline: parts.deadline + 10n ** 6n })), "a deadline too far");
+    stopped(verify(tampered({ amount: parts.amount - 1n })), "not everything");
+    stopped(verify(tampered({}, (l) => [...l, l[0]])), "an extra leg");
+    stopped(verify(write({ ...flat, operation: 0 })), "operation CALL");
+  });
+
+  await scenario("D-M-3 a pending ownership transfer is refused by every check on the deployment", async () => {
+    const o = await openOnly(FULL);
+    await r.safeExec(safe, o.mig, encodeFunctionData({ abi: parseAbi(["function transferOwnership(address)"]), functionName: "transferOwnership", args: [STRANGER] }), "start a transfer");
+    const res = tool("bundle-sell", bundleArgs(o.mig, o.deployTx));
+    assert(res.status === 2 && res.stderr.includes("PENDING_OWNER"), `bundle-sell: exit ${res.status}, ${res.stderr.slice(0, 200)}`);
+    const pre = tool("plan-step10", ["--preflight", "--migration", o.mig, "--safe", safe, "--portal", portal, "--migration-deploy-tx", o.deployTx]);
+    assert(pre.status === 2 && pre.stderr.includes("PENDING_OWNER"), `preflight: exit ${pre.status}`);
   });
 
   const failed = results.filter((x) => !x[1]);

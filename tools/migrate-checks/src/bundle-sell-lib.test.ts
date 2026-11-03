@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { getAddress, keccak256 } from "viem";
-import { bundleCall, bundleLegs, BundleRefused, BundleSimFailed, checkAtomic, checkBundleEnd, checkDeadlineSeconds, checkLaunchReady, checkMultiSend, checkWithdrawable, floorBpsFrom, floorFor } from "./bundle-sell-lib.js";
+import { bundleCall, bundleLegs, BundleRefused, BundleSimFailed, checkAtomic, checkBundleEnd, checkDeadlineSeconds, checkGivenTerms, checkLaunchReady, decodeGivenBundle, parseGivenBundle, checkMultiSend, checkWithdrawable, floorBpsFrom, floorFor } from "./bundle-sell-lib.js";
 import { decodeMultiSendLegs } from "./own-launch.js";
 import { computeFloor, MAX_BELOW_REFERENCE_BPS } from "./sell-floor-lib.js";
 
@@ -79,4 +79,35 @@ test("the batch is atomic", () => {
   const good = { reverted: true, phaseBefore: 1, phaseAfter: 1, contractBefore: 5n, contractAfter: 5n, safeUsdcBefore: 0n, safeUsdcAfter: 0n, safeKairoBefore: 0n, safeKairoAfter: 0n };
   assert.doesNotThrow(() => checkAtomic(good));
   for (const o of [{ reverted: false }, { phaseAfter: 2 }, { contractAfter: 0n }, { safeUsdcAfter: 1n }, { safeKairoAfter: 5n }]) assert.throws(() => checkAtomic({ ...good, ...o }), sim("SIM_NOT_ATOMIC"), JSON.stringify(o, (_, v) => (typeof v === "bigint" ? v.toString() : v)));
+});
+
+test("a proposed batch: rebuilt from what's expected and compared byte for byte", () => {
+  const SAFE = a(2);
+  const parts = { migration: a(1), safe: SAFE, kairo: a(3), usdc: a(4), router: a(5), fee: 10_000, amount: 100n };
+  const legs = bundleLegs({ ...parts, minOut: 99n, deadline: 5n });
+  assert.deepEqual(decodeGivenBundle(legs, parts), { minOut: 99n, deadline: 5n });
+  const bad = (l: typeof legs) => assert.throws(() => decodeGivenBundle(l, parts), refusal("VERIFY_MISMATCH"));
+  bad(legs.slice(0, 2));
+  bad([...legs, legs[0]]);
+  bad([legs[1], legs[0], legs[2]]);
+  bad(bundleLegs({ ...parts, safe: a(9), minOut: 99n, deadline: 5n }));
+  bad(bundleLegs({ ...parts, amount: 99n, minOut: 99n, deadline: 5n }));
+  bad(bundleLegs({ ...parts, router: a(9), minOut: 99n, deadline: 5n }));
+  bad(bundleLegs({ ...parts, fee: 3_000, minOut: 99n, deadline: 5n }));
+  const call = bundleCall(a(6), legs);
+  const flat = { to: a(6), value: "0", data: call.data, operation: 1 };
+  const ctx = { chainId: 5042, safe: SAFE };
+  const given = parseGivenBundle(JSON.stringify(flat), ctx);
+  assert.equal(given.multiSend, a(6));
+  assert.equal(given.legs.length, 3);
+  for (const o of [{ operation: 0 }, { value: "1" }, { safeTxGas: "1" }, { gasPrice: "1" }, { data: "0x12345678" }]) assert.throws(() => parseGivenBundle(JSON.stringify({ ...flat, ...o }), ctx), refusal("VERIFY_MISMATCH"), JSON.stringify(o));
+  const builder = { version: "1.0", chainId: "5042", createdAt: 1, meta: {}, transactions: legs.map((l) => ({ to: l.to, value: "0", data: l.data, contractMethod: null, contractInputsValues: null })) };
+  assert.equal(parseGivenBundle(JSON.stringify(builder), ctx).multiSend, null);
+  assert.throws(() => parseGivenBundle("no", ctx), refusal("VERIFY_MISMATCH"));
+});
+
+test("a proposed batch's floor and deadline, at this block", () => {
+  const ok = { minOut: 9_800n, deadline: 200n, output: 10_000n, floorBps: 100n, blockTimestamp: 100n };
+  assert.doesNotThrow(() => checkGivenTerms(ok));
+  for (const o of [{ minOut: 9_799n }, { deadline: 100n }, { deadline: 86_501n }]) assert.throws(() => checkGivenTerms({ ...ok, ...o }), refusal("VERIFY_MISMATCH"), JSON.stringify(o, (_, v) => (typeof v === "bigint" ? v.toString() : v)));
 });

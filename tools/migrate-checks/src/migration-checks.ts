@@ -9,6 +9,7 @@ import { isPinnedMigration, notPinned, readDeploymentProblem } from "./migration
 
 const MIGRATION = parseAbi([
   "function owner() view returns (address)",
+  "function pendingOwner() view returns (address)",
   "function oldToken() view returns (address)",
   "function quoteToken() view returns (address)",
   "function portal() view returns (address)",
@@ -19,7 +20,7 @@ const MIGRATION = parseAbi([
   "function claimDuration() view returns (uint64)",
   "function cancelGrace() view returns (uint64)",
 ]);
-const SUMMARY = parseAbi(["function phase() view returns (uint8)", ...(["owner", "oldToken", "quoteToken", "sourcePool", "portal"].map((n) => `function ${n}() view returns (address)`) as never[]), "function latePenaltyBps() view returns (uint16)", "function depositDuration() view returns (uint64)", "function claimDuration() view returns (uint64)", "function cancelGrace() view returns (uint64)"]) as Abi;
+const SUMMARY = parseAbi(["function phase() view returns (uint8)", ...(["owner", "oldToken", "quoteToken", "sourcePool", "portal"].map((n) => `function ${n}() view returns (address)`) as never[]), "function pendingOwner() view returns (address)", "function latePenaltyBps() view returns (uint16)", "function depositDuration() view returns (uint64)", "function claimDuration() view returns (uint64)", "function cancelGrace() view returns (uint64)"]) as Abi;
 const LINE = parseAbi(["function lineControl() view returns (address)", "function safe() view returns (address)"]);
 const DAY = 86_400n;
 /** Ruling V3's bounds, as in the deploy script. */
@@ -58,6 +59,9 @@ export async function migrationProblem(m: DeployedMigration): Promise<string | n
   const read = <T>(address: Address, abi: Abi, functionName: string) => withRetry(() => client.readContract({ address, abi, functionName: functionName as never, blockNumber: block }) as Promise<T>);
   const [owner, portal] = await Promise.all([read<Address>(migration, MIGRATION, "owner"), read<Address>(migration, MIGRATION, "portal")]);
   if (getAddress(owner) !== safe) return `OWNER_NOT_SAFE: the migration's owner is ${owner}, and --safe says ${safe}`;
+  // Y7: the Safe only. Once accepted, a pending owner can withdraw every deposit to itself.
+  const pending = await read<Address>(migration, MIGRATION, "pendingOwner");
+  if (BigInt(pending) !== 0n) return `PENDING_OWNER: ${pending} can accept ownership of this migration at any time, and could then withdraw the deposits to itself. Y7 says the owner is the Safe and only the Safe. Clear it first: the Safe calls transferOwnership(address(0))`;
   if (getAddress(portal) !== statedPortal) return `PORTAL_MISMATCH: the migration's portal() is ${portal}, and --portal says ${statedPortal}`;
   if (chainId !== 5042) return null;
 
@@ -86,10 +90,10 @@ const days = (seconds: bigint) => `${seconds} s, ${Number(seconds) / 86_400} day
 export async function migrationSummary(m: Pick<DeployedMigration, "client" | "chainId" | "block" | "migration">): Promise<string[]> {
   const { client, chainId, block, migration } = m;
   const read = <T>(functionName: string) => withRetry(() => client.readContract({ address: migration, abi: SUMMARY, functionName: functionName as never, blockNumber: block }) as Promise<T>);
-  const [phase, owner, oldToken, quoteToken, sourcePool, portal, penalty, deposit, claim, grace] = await Promise.all([read<number>("phase"), read<Address>("owner"), read<Address>("oldToken"), read<Address>("quoteToken"), read<Address>("sourcePool"), read<Address>("portal"), read<number>("latePenaltyBps"), read<bigint>("depositDuration"), read<bigint>("claimDuration"), read<bigint>("cancelGrace")]);
+  const [phase, owner, pendingOwner, oldToken, quoteToken, sourcePool, portal, penalty, deposit, claim, grace] = await Promise.all([read<number>("phase"), read<Address>("owner"), read<Address>("pendingOwner"), read<Address>("oldToken"), read<Address>("quoteToken"), read<Address>("sourcePool"), read<Address>("portal"), read<number>("latePenaltyBps"), read<bigint>("depositDuration"), read<bigint>("claimDuration"), read<bigint>("cancelGrace")]);
   const lines = [
     `MIGRATION ${migration}, phase ${phase} (0 Created, 1 Open, 2 Withdrawn, 3 Claiming, 4 Burned, 5 Cancelled). Check every line against the plan (W7):`,
-    `  owner ${owner}, oldToken ${oldToken}, quoteToken ${quoteToken}, sourcePool ${sourcePool}`,
+    `  owner ${owner}, pendingOwner ${pendingOwner}, oldToken ${oldToken}, quoteToken ${quoteToken}, sourcePool ${sourcePool}`,
     `  latePenaltyBps ${penalty}. PRD: 2500.`,
     `  depositDuration ${days(deposit)}. PRD: 14 days.`,
     `  claimDuration ${days(claim)}. PRD: 90 days. Ruling V3 only bounds it to 30 to 365, so nothing here refuses a wrong value inside that.`,
