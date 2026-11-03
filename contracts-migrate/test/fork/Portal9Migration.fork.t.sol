@@ -312,4 +312,75 @@ contract Portal9MigrationForkTest is Portal9Line {
         assertGt(_liquidity(r.poolId), 0);
         assertEq(mig.poolManager(), PM);
     }
+
+    /// Audit round 1, L-2, accepted and pinned here. Nothing stops a late claim inside the launch's 3-second surcharge window.
+    /// There it pays far less than the penalty alone explains, and the claimer's own minNewOut is the only protection. The
+    /// runbook's order makes this hard to reach: the Safe would have to deposit within 3 seconds of launching.
+    function test_fork_L2_surchargeWindow_onlyMinNewOutProtects() public {
+        _skipUnlessForked();
+        _depositPhase();
+        _launch(_sellAndTakeFee(), false);
+        _depositNewToken();
+        assertGt(IPortal9Hook(hook).currentSurchargeBps(carol, true), 0, "the window is live");
+        vm.startPrank(carol);
+        IERC20(KAIRO).approve(address(mig), CAROL_SNAP);
+        bytes32[] memory p = _proof(2);
+
+        uint256 snap = vm.snapshotState();
+        mig.lateDepositAndClaim(CAROL_SNAP, CAROL_SNAP, p, 1, 1, block.timestamp);
+        uint256 inWindow = IERC20(token).balanceOf(carol);
+        vm.revertToState(snap);
+
+        snap = vm.snapshotState();
+        vm.warp(block.timestamp + 3);
+        vm.roll(block.number + 6);
+        mig.lateDepositAndClaim(CAROL_SNAP, CAROL_SNAP, p, 1, 1, block.timestamp);
+        uint256 afterWindow = IERC20(token).balanceOf(carol);
+        vm.revertToState(snap);
+        console2.log("payout inside the window", inWindow);
+        console2.log("payout after the window", afterWindow);
+        assertLt(inWindow, afterWindow / 2, "the surcharge costs far more than the penalty");
+
+        // A minimum quoted for after the window refuses the same claim inside it.
+        vm.expectRevert(abi.encodeWithSelector(ArgusMigration.NewOutTooLow.selector, inWindow, afterWindow));
+        mig.lateDepositAndClaim(CAROL_SNAP, CAROL_SNAP, p, 1, afterWindow, block.timestamp);
+        vm.stopPrank();
+    }
+
+    /// Audit round 1, L-1, accepted and pinned here. R-5 proves "a Portal 9 launch quoted in USDC", as the PRD asks, and not
+    /// "the launch the Safe made". A stranger's look-alike launch at 10% taxes passes if the signers sign its address, and the
+    /// move to Claiming can't be undone. Checking the address against the launch is a runbook step.
+    function test_fork_L1_strangersLaunchPassesR5() public {
+        _skipUnlessForked();
+        _depositPhase();
+        address stranger = makeAddr("stranger");
+        LaunchParams memory q;
+        q.name = "Kairo Reborn";
+        q.symbol = "KAIRON";
+        q.tokenSalt = keccak256("stranger");
+        q.partsSalt = keccak256("stranger parts");
+        q.buyTaxBps = 1_000;
+        q.sellTaxBps = 1_000;
+        q.alloc = [uint16(10_000), 0, 0, 0];
+        q.quote = USDC;
+        q.payout.wallet = stranger;
+        q.openingBuyQuote = 1_000e6;
+        q.openingBuyRecipient = stranger;
+        q.minTokensOut = 1;
+        q.deadline = block.timestamp + 1 hours;
+        (q.expectedTermsHash, q.maxSeedQuote,, q.maxLaunchFee,) = portal9.previewTerms(USDC, 1_000, 1_000, q.alloc);
+        q.hookSalt = _mineHookSalt(portal9.hookInitCodeHash(stranger, q.partsSalt, USDC, 1_000, 1_000));
+        vm.deal(stranger, 2_000e18);
+        vm.startPrank(stranger, stranger);
+        IERC20(USDC).approve(address(portal9), type(uint256).max);
+        address fake = portal9.launch(q);
+        uint256 got = IERC20(fake).balanceOf(stranger);
+        IERC20(fake).transfer(address(safe), got);
+        vm.stopPrank();
+
+        safe.exec(fake, abi.encodeCall(IERC20.approve, (address(mig), got)));
+        safe.exec(address(mig), abi.encodeCall(mig.depositNewToken, (fake, got, got * 1e18 / mig.totalDeposited())));
+        assertEq(mig.newToken(), fake);
+        assertEq(IPortal9Hook(portal9.launches(fake).hook).buyTaxBps(), 1_000);
+    }
 }

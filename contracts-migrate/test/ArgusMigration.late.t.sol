@@ -539,15 +539,16 @@ contract ArgusMigrationLateTest is MigrationTestBase {
         uint256 required = onTime * RATE / 1e18;
         _depositNew(required, RATE);
         uint256 room = ALICE_SNAP - onTime;
+        // Below 1e15 the sale is a few raw USDC, which the 1% tax and rounding leave nothing of: that is a refusal, not a cap.
         uint256 first = bound(firstSeed, 0, room);
-        if (first > 1e12) _late(alice, first);
+        if (first > 1e15) _late(alice, first);
         else first = 0;
         uint256 rest = room - first;
         bytes32[] memory p = _proofOf(alice);
         vm.prank(alice);
         vm.expectRevert(abi.encodeWithSelector(ArgusMigration.ExceedsSnapshotBalance.selector, ALICE_SNAP + 1, ALICE_SNAP));
         mig.lateDepositAndClaim(rest + 1, ALICE_SNAP, p, 0, 0, block.timestamp);
-        if (rest > 1e12) {
+        if (rest > 1e15) {
             _late(alice, rest);
             assertEq(mig.deposited(alice) + mig.lateDeposited(alice), ALICE_SNAP);
         }
