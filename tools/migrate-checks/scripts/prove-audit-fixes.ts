@@ -44,10 +44,11 @@ async function main() {
     return { mig, deployTx, batch, stdout: b.stdout, call: plain(batch.multiSend, batch.data, 1) };
   };
   /** Step 7 and the approval, then the launch's calldata for what the Safe holds. */
-  const toLaunch = async (a: { mig: Address; deployTx: Hex; saleTx: Hex }, o: { fee?: bigint } = {}) => {
+  const toLaunch = async (a: { mig: Address; deployTx: Hex; saleTx: Hex }, o: { fee?: bigint; thenSend?: bigint } = {}) => {
     const proceeds = await balance(USDC, safe);
     const fee = o.fee ?? (proceeds * 250n) / 10_000n;
-    await r.safeExec(safe, USDC, encodeFunctionData({ abi: ERC20, functionName: "transfer", args: [FEE_WALLET, fee] }), "the fee");
+    const feeTx = (await r.safeExec(safe, USDC, encodeFunctionData({ abi: ERC20, functionName: "transfer", args: [FEE_WALLET, fee] }), "the fee")).transactionHash;
+    if (o.thenSend) await r.safeExec(safe, USDC, encodeFunctionData({ abi: ERC20, functionName: "transfer", args: [STRANGER, o.thenSend] }), "money that isn't the fee");
     const net = await balance(USDC, safe);
     await r.safeExec(safe, USDC, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [portal, net] }), "approve");
     const m = await mineLaunch(r, safe, { name: "Kairo Reborn", symbol: "KAIRO2" });
@@ -55,7 +56,7 @@ async function main() {
     const buy = net - seed - launchFee;
     const curve = openingBuyCurve({ token: m.token, quote: USDC, priceUsd: price, decimals: 6, seed, openingBuy: buy, buyTaxBps: 100 });
     const data = encodeFunctionData({ abi: PORTAL_LAUNCH, functionName: "launch", args: [{ name: "Kairo Reborn", symbol: "KAIRO2", tokenSalt: m.tokenSalt, hookSalt: m.hookSalt, partsSalt: m.partsSalt, buyTaxBps: 100, sellTaxBps: 100, alloc: [10_000, 0, 0, 0], quote: USDC, payout: { mode: 0, wallet: TEAM, split: [], provider: `0x${"0".repeat(64)}`, subject: 0n }, snipeList: [], openingBuyQuote: buy, openingBuyRecipient: safe, minTokensOut: curve.tokensOut, devLock: { lockBps: 0, firstUnlockAfter: 0, interval: 0, count: 0 }, maxSeedQuote: seed, expectedTermsHash: terms, deadline: (await client.getBlock()).timestamp + 3600n, maxLaunchFee: launchFee }] });
-    const plan = write({ name: "Kairo Reborn", symbol: "KAIRO2", payoutWallet: TEAM, migration: a.mig, migrationDeployTx: a.deployTx, safe, portal, saleTx: a.saleTx, slippageMarginBps: 50, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: "1000000", maxLaunchFeeRaw: "2000000", deadlineWindowSeconds: "86400", snipeList: [] });
+    const plan = write({ name: "Kairo Reborn", symbol: "KAIRO2", payoutWallet: TEAM, feeWallet: FEE_WALLET, feeTx, migration: a.mig, migrationDeployTx: a.deployTx, safe, portal, saleTx: a.saleTx, slippageMarginBps: 50, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: "1000000", maxLaunchFeeRaw: "2000000", deadlineWindowSeconds: "86400", snipeList: [] });
     return { data, token: m.token, plan, tx: write({ to: portal, value: "0", data, operation: 0 }), flat: { to: portal, value: "0", data, operation: 0 } };
   };
   const planner = (a: { mig: Address; deployTx: Hex; saleTx: Hex }, token: Address, held: bigint, launchTx: Hex, extra: string[] = []) => tool("plan-step10", ["--migration", a.mig, "--new-token", token, "--new-tokens-held", held.toString(), "--safe", safe, "--portal", portal, "--migration-deploy-tx", a.deployTx, "--sale-tx", a.saleTx, "--launch-tx", launchTx, ...extra]);
@@ -178,7 +179,7 @@ async function main() {
     const sale = await r.safeCall(safe, s.call);
     const proceeds = await balance(USDC, safe);
     const short = 10_000_000n;
-    const l = await toLaunch({ mig: s.mig, deployTx: s.deployTx, saleTx: sale.transactionHash }, { fee: (proceeds * 250n) / 10_000n + short });
+    const l = await toLaunch({ mig: s.mig, deployTx: s.deployTx, saleTx: sale.transactionHash }, { fee: (proceeds * 250n) / 10_000n, thenSend: short });
     const res = tool("check-launch", ["--tx", l.tx, "--plan", l.plan, `--ack-usdc-vs-sale=-${short}`]);
     assert(res.status === 0, `exit ${res.status}, ${res.stderr.slice(0, 200)}`);
     assert(!res.stdout.includes("the dev buy matches the sale"), "it still says the dev buy matches the sale");
@@ -289,20 +290,16 @@ async function main() {
     return o;
   };
 
-  await scenario("C-M-1 a stranger's small sell reverts a 1% floor, and a wider floor gets past it only as an exact statement, up to the 5%", async () => {
+  await scenario("C-M-1 a stranger's small sell reverts a 1% floor", async () => {
     const o = await openOnly(FULL);
     const j = join(tmp, `w${n++}.json`);
-    const wide = tool("bundle-sell", bundleArgs(o.mig, o.deployTx, ["--ack-wider-floor-bps", "300", "--json", j]));
-    assert(wide.status === 0, `stated 300: exit ${wide.status}, ${wide.stderr.slice(0, 200)}`);
-    assert(wide.stdout.includes("STATED BY HAND: --ack-wider-floor-bps 300"), "no marker");
+    const res = tool("bundle-sell", bundleArgs(o.mig, o.deployTx, ["--json", j]));
+    assert(res.status === 0, `exit ${res.status}, ${res.stderr.slice(0, 200)}`);
+    assert(res.stdout.includes("Collect signatures privately"), "no procedure printed");
     const b = JSON.parse(readFileSync(j, "utf8"));
-    assert(BigInt(b.minOut) === (BigInt(b.expectedOut) * 9_700n) / 10_000n, "the floor isn't 3%");
-    assert(tool("bundle-sell", bundleArgs(o.mig, o.deployTx, ["--floor-bps", "101"])).status !== 0, "--floor-bps past 1% must not pass");
-    assert(tool("bundle-sell", bundleArgs(o.mig, o.deployTx, ["--ack-wider-floor-bps", "501"])).status !== 0, "past the 5% must not pass");
-    assert(tool("bundle-sell", bundleArgs(o.mig, o.deployTx, ["--ack-wider-floor-bps", "100"])).status !== 0, "the flag is only for wider than W3");
     await r.whaleSells(800_000n * 10n ** 18n);
-    assert((await r.safeCall(safe, plain(b.multiSend, b.data, 1))).status === "success", "a 3% floor should take a 1% grief");
-    assert(wide.stdout.includes("Collect signatures privately"), "no procedure printed");
+    assert((await r.safeCall(safe, plain(b.multiSend, b.data, 1))).status === "reverted", "a small sell should revert the 1% floor");
+    assert((await client.readContract({ address: o.mig, abi: parseAbi(["function phase() view returns (uint8)"]), functionName: "phase" })) === 1, "the deposits should stay");
   });
 
   await scenario("C-M-2 a stranger's USDC gift of over $1 after a clean pass: the same signed launch passes when it's stated, and plans", async () => {
@@ -376,7 +373,8 @@ async function main() {
     const parts = { migration: o.mig, safe, kairo: KAIRO, usdc: USDC, router: ROUTER, fee: 10_000, amount: BigInt(b.amount), minOut: BigInt(b.minOut), deadline: BigInt(b.deadline) };
     const tampered = (over: Partial<typeof parts>, legsEdit: (l: ReturnType<typeof bundleLegs>) => ReturnType<typeof bundleLegs> = (l) => l) => write({ ...flat, data: bundleCall(b.multiSend, legsEdit(bundleLegs({ ...parts, ...over }))).data });
     const stopped = (res_: ReturnType<typeof tool>, what: string) => assert(res_.status === 2 && res_.stderr.includes("VERIFY_MISMATCH"), `${what}: exit ${res_.status}, ${res_.stderr.slice(0, 200)}`);
-    stopped(verify(tampered({ minOut: (BigInt(b.expectedOut) * 90n) / 100n })), "a floor far too low");
+    const widened = verify(tampered({ minOut: (BigInt(b.expectedOut) * 90n) / 100n }));
+    assert(widened.status === 2 && widened.stderr.includes("FLOOR_TOO_WIDE"), `a floor far too low: exit ${widened.status}, ${widened.stderr.slice(0, 200)}`);
     stopped(verify(tampered({ safe: STRANGER })), "the sale paying someone else");
     stopped(verify(tampered({ deadline: parts.deadline + 10n ** 6n })), "a deadline too far");
     stopped(verify(tampered({ amount: parts.amount - 1n })), "not everything");

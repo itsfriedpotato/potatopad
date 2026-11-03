@@ -1,0 +1,244 @@
+/**
+ * BB1 and BB2 on the real rig: nothing widens the sale's floor, and the 2.5% goes to the plan's fee wallet, for exactly 2.5% of the sale's measured proceeds, in USDC.
+ * On arc-anvil's fork of Arc: real KAIRO and its pool, Arc's real USDC, the Portal 9 line from pinned bytecode, a real 2-of-2 Safe. Each case starts from a snapshot.
+ */
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { encodeFunctionData, getAddress, parseAbi, type Address, type Hex } from "viem";
+import { bundleCall, bundleLegs } from "../src/bundle-sell-lib.js";
+import { PORTAL_LAUNCH } from "../src/check-launch-lib.js";
+import { openingBuyCurve } from "../src/launch-curve.js";
+import type { SafeCall } from "../src/safe-tx.js";
+import { assert, ERC20, FEE_WALLET, KAIRO, mineLaunch, ROUTER, ROUTER_ABI, startRig, stopRig, STRANGER, WHALE } from "./arc-rig.js";
+import { PORTAL, TEAM, USDC } from "./portal9-line.js";
+
+const tmp = mkdtempSync(join(tmpdir(), "prove-fee-"));
+const DEPOSITOR = getAddress("0x000000000000000000000000000000000000d3b0");
+const FULL = 416n * 10n ** 24n;
+const ZERO = "0x0000000000000000000000000000000000000000" as Address;
+const results: Array<[string, boolean, string]> = [];
+
+async function main() {
+  const r = await startRig();
+  const { client, tool, balance, portal, firstSafe: safe } = r;
+  let n = 0;
+  const write = (o: unknown) => {
+    const p = join(tmp, `f${n++}.json`);
+    writeFileSync(p, typeof o === "string" ? o : JSON.stringify(o, (_, v) => (typeof v === "bigint" ? v.toString() : v)));
+    return p;
+  };
+  const plain = (to: Address, data: Hex, operation = 0, value = 0n): SafeCall => ({ to, value, data, operation, safeTxGas: 0n, baseGas: 0n, gasPrice: 0n, gasToken: ZERO, refundReceiver: ZERO });
+  const transferData = (to: Address, amount: bigint) => encodeFunctionData({ abi: ERC20, functionName: "transfer", args: [to, amount] });
+  const refused = (res: { status: number | null; stderr: string; stdout: string }, code: string, what: string) => assert(res.status === 2 && res.stderr.includes(code), `${what}: exit ${res.status}, wanted 2 and ${code}. ${res.stderr.slice(0, 320)}`);
+  const scenario = async (name: string, body: () => Promise<void>) => {
+    if (process.env.ONLY && !name.startsWith(process.env.ONLY)) return;
+    const id = (await r.raw("evm_snapshot", [])) as Hex;
+    try {
+      await body();
+      results.push([name, true, ""]);
+      console.log(`  ok   ${name}`);
+    } catch (error) {
+      const why = (error instanceof Error ? error.message : String(error)).split("\n")[0].slice(0, 400);
+      results.push([name, false, why]);
+      console.log(`  FAIL ${name}: ${why}`);
+    }
+    await r.raw("evm_revert", [id]);
+  };
+
+  await r.dealKairo(DEPOSITOR, FULL);
+  await r.raw("anvil_setBalance", [DEPOSITOR, "0x3635C9ADC5DEA00000"]);
+  const { mig, deployTx } = await r.newOpenMigration(safe, 1n, DEPOSITOR);
+  await r.passWindow();
+  const bundleArgs = (extra: string[] = []) => ["--migration", mig, "--safe", safe, "--portal", portal, "--migration-deploy-tx", deployTx, "--recent-reference-blocks", "1", ...extra];
+  const batchJson = join(tmp, "batch.json");
+  const printed = tool("bundle-sell", bundleArgs(["--json", batchJson]));
+  assert(printed.status === 0, `bundle-sell: exit ${printed.status}, ${printed.stderr}`);
+  const batch = JSON.parse(readFileSync(batchJson, "utf8"));
+  const verify = (o: unknown) => tool("bundle-sell", bundleArgs(["--verify-tx", write(o)]));
+  const parts = { migration: mig, safe, kairo: KAIRO, usdc: USDC, router: ROUTER, fee: 10_000, amount: BigInt(batch.amount), minOut: BigInt(batch.minOut), deadline: BigInt(batch.deadline) };
+  const flatBatch = (over: Partial<typeof parts> = {}) => ({ to: batch.multiSend, value: "0", data: bundleCall(batch.multiSend, bundleLegs({ ...parts, ...over })).data, operation: 1, nonce: batch.nonce });
+
+  // ---- BB1, while the sale hasn't happened
+  await scenario("BB1-1 the removed flag, in either form, is refused by name", async () => {
+    refused(tool("bundle-sell", bundleArgs(["--ack-wider-floor-bps", "300"])), "FLOOR_TOO_WIDE", "the flag");
+    refused(tool("bundle-sell", bundleArgs(["--ack-wider-floor-bps=300"])), "FLOOR_TOO_WIDE", "the flag with =");
+    refused(tool("bundle-sell", bundleArgs(["--min-out", "1"])), "FLOOR_TOO_WIDE", "any other way of naming it");
+  });
+  await scenario("BB1-2 --floor-bps past W3 is refused by name, and at or under it still passes", async () => {
+    refused(tool("bundle-sell", bundleArgs(["--floor-bps", "101"])), "FLOOR_TOO_WIDE", "101 bps");
+    const j = join(tmp, "tight.json");
+    const tight = tool("bundle-sell", bundleArgs(["--floor-bps", "50", "--json", j]));
+    assert(tight.status === 0, `50 bps: exit ${tight.status}, ${tight.stderr.slice(0, 200)}`);
+    const b = JSON.parse(readFileSync(j, "utf8"));
+    assert(BigInt(b.minOut) === (BigInt(b.expectedOut) * 9_950n) / 10_000n, "50 bps should tighten the floor");
+  });
+  await scenario("BB1-3 --verify-tx: a proposed floor one raw unit past W3 is refused, and W3's exact floor passes", async () => {
+    const least = (BigInt(batch.expectedOut) * 9_900n) / 10_000n;
+    const exact = verify(flatBatch({ minOut: least }));
+    assert(exact.status === 0, `W3's exact floor: exit ${exact.status}, ${exact.stderr.slice(0, 240)}`);
+    refused(verify(flatBatch({ minOut: least - 1n })), "FLOOR_TOO_WIDE", "one raw unit past");
+    refused(verify(flatBatch({ minOut: (BigInt(batch.expectedOut) * 9_850n) / 10_000n })), "FLOOR_TOO_WIDE", "1.5%, which the old drift allowance accepted");
+  });
+  await scenario("BB1-4 --verify-tx: if the pool rose after the proposal, the batch's floor is wider than W3's now, so it's refused", async () => {
+    const buy = 500n * 10n ** 6n;
+    await r.fundUsdc(WHALE, buy);
+    await r.tx(WHALE, USDC, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [ROUTER, buy] }), "approve");
+    await r.tx(WHALE, ROUTER, encodeFunctionData({ abi: ROUTER_ABI, functionName: "exactInputSingle", args: [{ tokenIn: USDC, tokenOut: KAIRO, fee: 10000, recipient: WHALE, amountIn: buy, amountOutMinimum: 0n, sqrtPriceLimitX96: 0n }] }), "a buy");
+    refused(verify(flatBatch()), "FLOOR_TOO_WIDE", "after a price rise");
+  });
+  await scenario("BB1-5 --verify-tx: the file's own bytes must be the encoding, and a long window is said out loud", async () => {
+    refused(verify({ ...flatBatch(), data: `${flatBatch().data}00` }), "VERIFY_MISMATCH", "trailing bytes");
+    const head = await client.getBlock();
+    const long = verify(flatBatch({ deadline: head.timestamp + 80_000n }));
+    assert(long.status === 0, `a long window: exit ${long.status}, ${long.stderr.slice(0, 240)}`);
+    assert(long.stdout.includes("LONGER THAN THE DEFAULT"), "a day's window went unsaid");
+  });
+  await scenario("BB1-6 the printed guidance: re-sign privately, and cancelStale is the last resort", async () => {
+    assert(printed.stdout.includes("If it keeps reverting because someone sells first: re-sign privately"), "no guidance");
+    assert(printed.stdout.includes("cancelStale after the grace period is the last resort"), "no last resort");
+    assert(!/wider-floor/.test(printed.stdout + readFileSync(join(import.meta.dirname, "../README.md"), "utf8") + readFileSync(join(import.meta.dirname, "../src/bundle-sell.ts"), "utf8")), "the flag is still named");
+  });
+
+  // ---- the sale, then BB2
+  const sale = await r.safeCall(safe, plain(batch.multiSend, batch.data, 1));
+  assert(sale.status === "success", "the sale");
+  const proceeds = await balance(USDC, safe);
+  assert(proceeds === BigInt(batch.expectedOut), "the sale paid other than its math");
+  const fee = (proceeds * 250n) / 10_000n;
+  console.log(`  the sale paid ${proceeds} raw USDC, so the fee is ${fee} raw`);
+
+  const planObject = (o: Record<string, unknown> = {}) => ({ name: "Kairo Reborn", symbol: "KAIRO2", payoutWallet: TEAM, feeWallet: FEE_WALLET, migration: mig, migrationDeployTx: deployTx, safe, portal, saleTx: sale.transactionHash, slippageMarginBps: 50, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: "1000000", maxLaunchFeeRaw: "2000000", deadlineWindowSeconds: "86400", snipeList: [], ...o });
+  const step7 = (o: unknown, plan: Record<string, unknown> = {}, extra: string[] = []) => tool("check-launch", ["--step7", write(o), "--plan", write(planObject(plan)), ...extra]);
+  const flatFee = (data: Hex, o: Record<string, unknown> = {}) => ({ to: USDC, value: "0", data, operation: 0, ...o });
+  /** The launch's calldata for what the Safe holds now, approved. `leave` stays in the Safe. */
+  const launchFile = async (leave = 0n) => {
+    const held = await balance(USDC, safe);
+    const m = await mineLaunch(r, safe, { name: "Kairo Reborn", symbol: "KAIRO2" });
+    const [terms, seed, , launchFee, price] = await client.readContract({ address: portal, abi: PORTAL, functionName: "previewTerms", args: [USDC, 100, 100, [10_000, 0, 0, 0]] });
+    const buy = held - seed - launchFee - leave;
+    await r.safeExec(safe, USDC, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [portal, held] }), "approve");
+    const curve = openingBuyCurve({ token: m.token, quote: USDC, priceUsd: price, decimals: 6, seed, openingBuy: buy, buyTaxBps: 100 });
+    const data = encodeFunctionData({ abi: PORTAL_LAUNCH, functionName: "launch", args: [{ name: "Kairo Reborn", symbol: "KAIRO2", tokenSalt: m.tokenSalt, hookSalt: m.hookSalt, partsSalt: m.partsSalt, buyTaxBps: 100, sellTaxBps: 100, alloc: [10_000, 0, 0, 0], quote: USDC, payout: { mode: 0, wallet: TEAM, split: [], provider: `0x${"0".repeat(64)}`, subject: 0n }, snipeList: [], openingBuyQuote: buy, openingBuyRecipient: safe, minTokensOut: curve.tokensOut, devLock: { lockBps: 0, firstUnlockAfter: 0, interval: 0, count: 0 }, maxSeedQuote: seed, expectedTermsHash: terms, deadline: (await client.getBlock()).timestamp + 3600n, maxLaunchFee: launchFee }] });
+    return { data, token: m.token, file: write({ to: portal, value: "0", data, operation: 0 }) };
+  };
+  const check = (file: string, plan: Record<string, unknown>, extra: string[] = []) => tool("check-launch", ["--tx", file, "--plan", write(planObject(plan)), ...extra]);
+  const pay = async (to: Address, amount: bigint) => (await r.safeExec(safe, USDC, transferData(to, amount), "a transfer")).transactionHash;
+
+  await scenario("BB2-1 the correct fee passes at step 7, is what --fee-expected wrote, and carries through the launch to PLAN OK", async () => {
+    const expectedFile = join(tmp, "expected.json");
+    const expected = tool("check-launch", ["--fee-expected", "--plan", write(planObject()), "--json", expectedFile]);
+    assert(expected.status === 0 && expected.stdout.includes("NOT CHECKED YET"), `--fee-expected: exit ${expected.status}, ${expected.stderr.slice(0, 240)}`);
+    const proposed = JSON.parse(readFileSync(expectedFile, "utf8"));
+    assert(proposed.data === transferData(FEE_WALLET, fee), "--fee-expected wrote something else");
+    const ok = tool("check-launch", ["--step7", expectedFile, "--plan", write(planObject())]);
+    assert(ok.status === 0 && ok.stdout.includes("CHECK-LAUNCH STEP 7 OK"), `step 7: exit ${ok.status}, ${ok.stderr.slice(0, 300)}`);
+    assert(ok.stdout.includes(`= ${(Number(fee) / 1e6).toString()} USDC`) && ok.stdout.includes("safeTxHash"), "the summary should state the fee and the hash");
+    const feeTx = (await r.safeExec(safe, USDC, proposed.data, "the fee")).transactionHash;
+    assert((await balance(USDC, FEE_WALLET)) === fee, "the fee wallet");
+    const l = await launchFile();
+    const passed = check(l.file, { feeTx });
+    assert(passed.status === 0, `the launch: exit ${passed.status}, ${passed.stderr.slice(0, 300)}`);
+    assert(passed.stdout.includes(`exactly ${(Number(fee) / 1e6).toString()} USDC to the plan's fee wallet ${FEE_WALLET}`), "the summary should state the fee was traced");
+    const landed = await r.safeCall(safe, plain(portal, l.data));
+    const plan = tool("plan-step10", ["--migration", mig, "--new-token", l.token, "--new-tokens-held", (await balance(l.token, safe)).toString(), "--safe", safe, "--portal", portal, "--migration-deploy-tx", deployTx, "--sale-tx", sale.transactionHash, "--launch-tx", landed.transactionHash]);
+    assert(plan.status === 0 && plan.stdout.includes("PLAN OK"), `plan: exit ${plan.status}, ${plan.stderr.slice(0, 300)}`);
+  });
+
+  await scenario("BB2-2 a wrong recipient: refused before signing, and refused at the launch once executed", async () => {
+    refused(step7(flatFee(transferData(STRANGER, fee))), "FEE_WRONG_RECIPIENT", "step 7");
+    const feeTx = await pay(STRANGER, fee);
+    refused(check((await launchFile()).file, { feeTx }), "FEE_WRONG_RECIPIENT", "the launch");
+  });
+
+  await scenario("BB2-3 a wrong amount, one raw unit high: refused before signing, and refused at the launch once executed", async () => {
+    refused(step7(flatFee(transferData(FEE_WALLET, fee + 1n))), "FEE_WRONG_AMOUNT", "step 7");
+    const feeTx = await pay(FEE_WALLET, fee + 1n);
+    refused(check((await launchFile()).file, { feeTx }), "FEE_WRONG_AMOUNT", "the launch");
+  });
+
+  await scenario("BB2-4 a wrong amount, one raw unit low: refused before signing, and refused at the launch once executed", async () => {
+    refused(step7(flatFee(transferData(FEE_WALLET, fee - 1n))), "FEE_WRONG_AMOUNT", "step 7");
+    const feeTx = await pay(FEE_WALLET, fee - 1n);
+    refused(check((await launchFile()).file, { feeTx }), "FEE_WRONG_AMOUNT", "the launch");
+  });
+
+  await scenario("BB2-5 a missing fee transfer before the launch is refused, and no statement gets past it", async () => {
+    const swept = await launchFile();
+    refused(check(swept.file, {}), "FEE_NOT_PAID", "no feeTx in the plan");
+    refused(check(swept.file, {}, [`--ack-usdc-vs-sale=${fee}`]), "FEE_NOT_PAID", "swept into the buy, with the difference stated");
+    refused(check(swept.file, { feeTx: `0x${"ab".repeat(32)}` }), "FEE_NOT_PAID", "a hash the chain doesn't have");
+    const approve = (await r.safeExec(safe, USDC, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [STRANGER, 0n] }), "an approval")).transactionHash;
+    refused(check(swept.file, { feeTx: approve }), "FEE_NOT_PAID", "a transaction that moved no USDC");
+    refused(check(swept.file, { feeTx: sale.transactionHash }), "FEE_ORDER", "the sale itself");
+    const held = await launchFile(fee);
+    refused(check(held.file, {}, ["--ack-usdc-left", fee.toString()]), "FEE_NOT_PAID", "the fee left in the Safe, with that stated");
+    refused(tool("check-launch", ["--tx", held.file, "--plan", write({ ...planObject(), feeWallet: undefined })]), "PLAN_FILE", "a plan with no fee wallet");
+  });
+
+  await scenario("BB2-6 a fee paid in another token: refused before signing, and refused at the launch once executed", async () => {
+    refused(step7({ to: KAIRO, value: "0", data: transferData(FEE_WALLET, fee), operation: 0 }), "FEE_NOT_USDC", "step 7");
+    await r.dealKairo(safe, fee);
+    const feeTx = (await r.safeExec(safe, KAIRO, transferData(FEE_WALLET, fee), "KAIRO")).transactionHash;
+    refused(check((await launchFile()).file, { feeTx }), "FEE_NOT_PAID", "the launch");
+  });
+
+  await scenario("BB2-7 a fee paid from another address: the launch refuses a stranger's transfer of the exact amount", async () => {
+    // Native value is USDC on Arc, so this one balance is both the stranger's gas and the money.
+    await r.raw("anvil_setBalance", [STRANGER, `0x${(fee * 2n * 10n ** 12n).toString(16)}`]);
+    const theirs = await r.tx(STRANGER, USDC, transferData(FEE_WALLET, fee), "a stranger pays");
+    refused(check((await launchFile()).file, { feeTx: theirs.transactionHash }), "FEE_NOT_PAID", "the launch");
+  });
+
+  await scenario("BB2-8 a fee sent as native value: refused before signing, and a native send can't stand in at the launch", async () => {
+    // On Arc the native value is USDC, with 18 decimals. Measured here: whether a native send logs USDC's Transfer.
+    const wei = fee * 10n ** 12n;
+    refused(step7(flatFee(transferData(FEE_WALLET, fee), { value: "1" })), "NONZERO_VALUE", "value on the transfer");
+    refused(step7({ to: FEE_WALLET, value: wei.toString(), data: "0x", operation: 0 }), "FEE_NOT_USDC", "a native send");
+    const native = await r.safeCall(safe, plain(FEE_WALLET, "0x", 0, wei));
+    assert(native.status === "success", "the native send");
+    const transfers = native.logs.filter((l) => getAddress(l.address) === USDC).length;
+    console.log(`       measured: a native send of ${wei} wei from the Safe logs ${transfers} event(s) from USDC, and the fee wallet holds ${await balance(USDC, FEE_WALLET)} raw`);
+    assert(transfers === 0, "a native send was measured to log no Transfer from USDC, and this case rests on that");
+    refused(check((await launchFile()).file, { feeTx: native.transactionHash }), "FEE_NOT_PAID", "the launch");
+  });
+
+  await scenario("BB2-9 a fee split in two is refused, whichever hash is named", async () => {
+    const half = fee / 2n;
+    await pay(FEE_WALLET, half);
+    const second = await pay(FEE_WALLET, fee - half);
+    refused(check((await launchFile()).file, { feeTx: second }), "FEE_WRONG_AMOUNT", "the second half");
+  });
+
+  await scenario("BB2-10 a fee paid twice: --step7 sees the money gone, a recorded fee stops it, and the launch refuses the shortfall", async () => {
+    const feeTx = await pay(FEE_WALLET, fee);
+    refused(step7(flatFee(transferData(FEE_WALLET, fee))), "SAFE_USDC_NOT_SALE", "paying again");
+    refused(step7(flatFee(transferData(FEE_WALLET, fee)), { feeTx }), "FEE_TX_RECORDED", "with the fee recorded");
+    refused(tool("check-launch", ["--fee-expected", "--plan", write(planObject({ feeTx }))]), "FEE_TX_RECORDED", "--fee-expected too");
+    await pay(FEE_WALLET, fee);
+    refused(check((await launchFile()).file, { feeTx }), "USDC_NOT_FROM_SALE", "the launch, after a second payment");
+  });
+
+  await scenario("BB2-11 another shape of step 7 is refused: DELEGATECALL, transferFrom, a refund, too little gas", async () => {
+    refused(step7(flatFee(transferData(FEE_WALLET, fee), { operation: 1 })), "DELEGATECALL", "DELEGATECALL");
+    refused(step7(flatFee(encodeFunctionData({ abi: parseAbi(["function transferFrom(address,address,uint256)"]), functionName: "transferFrom", args: [safe, FEE_WALLET, fee] }))), "FEE_NOT_TRANSFER", "transferFrom");
+    refused(step7(flatFee(transferData(FEE_WALLET, fee), { gasPrice: "1", refundReceiver: STRANGER })), "REFUND_FIELDS", "a refund");
+    refused(step7(flatFee(transferData(FEE_WALLET, fee), { safeTxGas: "1" })), "SAFE_TX_GAS", "safeTxGas");
+    refused(step7(flatFee(`${transferData(FEE_WALLET, fee)}00` as Hex)), "NON_CANONICAL_CALLDATA", "trailing bytes");
+  });
+
+  const failed = results.filter((x) => !x[1]);
+  console.log(`\nprove:fee: ${results.length - failed.length} of ${results.length} passed.`);
+  if (failed.length > 0) process.exitCode = 1;
+}
+
+main()
+  .catch((error) => {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  })
+  .finally(() => {
+    stopRig();
+    rmSync(tmp, { recursive: true, force: true });
+    setTimeout(() => process.exit(process.exitCode ?? 0), 200);
+  });

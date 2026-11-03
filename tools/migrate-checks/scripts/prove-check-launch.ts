@@ -33,7 +33,7 @@ async function main() {
   await r.passWindow();
 
   let fileNo = 0;
-  const planObject = (o: Record<string, unknown> = {}) => ({ name: NAME, symbol: SYMBOL, payoutWallet: TEAM, migration: mig, migrationDeployTx: deployTx, safe, portal, saleTx: `0x${"ab".repeat(32)}`, slippageMarginBps: MARGIN, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: "1000000", maxLaunchFeeRaw: "2000000", deadlineWindowSeconds: "86400", snipeList: [], ...o });
+  const planObject = (o: Record<string, unknown> = {}) => ({ name: NAME, symbol: SYMBOL, payoutWallet: TEAM, feeWallet: FEE_WALLET, feeTx: `0x${"cd".repeat(32)}`, migration: mig, migrationDeployTx: deployTx, safe, portal, saleTx: `0x${"ab".repeat(32)}`, slippageMarginBps: MARGIN, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: "1000000", maxLaunchFeeRaw: "2000000", deadlineWindowSeconds: "86400", snipeList: [], ...o });
   const write = (o: unknown) => {
     const path = join(tmp, `f${fileNo++}.json`);
     writeFileSync(path, typeof o === "string" ? o : JSON.stringify(o, (_, v) => (typeof v === "bigint" ? v.toString() : v)));
@@ -62,7 +62,7 @@ async function main() {
   const proceeds = await balance(USDC, safe);
   assert(proceeds === BigInt(batch.expectedOut), "the bundled sale paid other than its math");
   console.log(`  the bundled sale paid ${proceeds} raw USDC for ${DEPOSIT} raw KAIRO, in ${sale.transactionHash}`);
-  const planBase = { saleTx: sale.transactionHash };
+  const planBase: Record<string, unknown> = { saleTx: sale.transactionHash };
 
   // ---- the correct launch, against whatever the Safe holds at this moment
   const minted = new Set<string>();
@@ -105,11 +105,11 @@ async function main() {
   const noFee = await build();
   const allowAll = encodeFunctionData({ abi: ERC20, functionName: "approve", args: [portal, proceeds] });
   await r.safeExec(safe, USDC, allowAll, "approve");
-  refused(check(flat(noFee.data), planBase), "USDC_NOT_FROM_SALE", "step 7's fee not sent, so the buy would include it");
+  refused(check(flat(noFee.data), { ...planBase, feeTx: null }), "FEE_NOT_PAID", "step 7's fee not sent, so the buy would include it");
 
   // ---- step 7, and the exact approval
   const fee25 = (proceeds * 250n) / 10_000n;
-  await r.safeExec(safe, USDC, encodeFunctionData({ abi: ERC20, functionName: "transfer", args: [FEE_WALLET, fee25] }), "the fee");
+  planBase.feeTx = (await r.safeExec(safe, USDC, encodeFunctionData({ abi: ERC20, functionName: "transfer", args: [FEE_WALLET, fee25] }), "the fee")).transactionHash;
   assert((await balance(USDC, FEE_WALLET)) === fee25, "the fee wallet");
   const net = await balance(USDC, safe);
   await r.safeExec(safe, USDC, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [portal, net] }), "the exact approval");
