@@ -154,9 +154,10 @@ export function parseGivenBundle(text: string, ctx: { chainId: number; safe: Add
  * Reads the floor and the deadline out of a proposed batch, then rebuilds all of it from what this tool expects and compares the bytes, so nothing
  * else in it can differ: legs, order, recipient, router, pool fee, amount. Callers judge the floor and deadline against the read block.
  */
-export function decodeGivenBundle(legs: GivenBundle["legs"], expected: Omit<BundleParts, "minOut" | "deadline">): { minOut: bigint; deadline: bigint } {
+export function decodeGivenBundle(legs: GivenBundle["legs"], expected: Omit<BundleParts, "amount" | "minOut" | "deadline">): { amount: bigint; minOut: bigint; deadline: bigint } {
   const no = (why: string) => new BundleRefused("VERIFY_MISMATCH", why);
   if (legs.length !== 3) throw no(`the batch has ${legs.length} legs, and this is three`);
+  let amount: bigint;
   let minOut: bigint;
   let deadline: bigint;
   try {
@@ -166,16 +167,31 @@ export function decodeGivenBundle(legs: GivenBundle["legs"], expected: Omit<Bund
     if (inner.length !== 1) throw new Error("not one call");
     const sale = decodeFunctionData({ abi: BUNDLE_ROUTER, data: inner[0] });
     if (sale.functionName !== "exactInputSingle") throw new Error("not exactInputSingle");
-    minOut = (sale.args as unknown as readonly [{ amountOutMinimum: bigint }])[0].amountOutMinimum;
+    const params = (sale.args as unknown as readonly [{ amountIn: bigint; amountOutMinimum: bigint }])[0];
+    amount = params.amountIn;
+    minOut = params.amountOutMinimum;
     deadline = d;
   } catch {
     throw no("the third leg isn't the router's multicall(deadline, [exactInputSingle])");
   }
-  const want = bundleLegs({ ...expected, minOut, deadline });
+  const want = bundleLegs({ ...expected, amount, minOut, deadline });
   want.forEach((l, i) => {
     if (l.to !== getAddress(legs[i].to) || l.data.toLowerCase() !== legs[i].data.toLowerCase()) throw no(`leg ${i + 1} isn't what this migration's sale must be. Expected ${l.what} to ${l.to}`);
   });
-  return { minOut, deadline };
+  return { amount, minOut, deadline };
+}
+
+/**
+ * A stranger's KAIRO reaching the migration after the proposal doesn't change what the batch does to the depositors' money: withdrawDeposits takes the extra
+ * too, and it stays in the Safe. So the batch can sell less than the balance, by exactly what's stated, as long as it sells everything depositors recorded.
+ * Without this, a stranger's 1 wei a minute leaves signers unable to verify a batch that still works.
+ */
+export function checkGivenAmount(a: { amount: bigint; withdrawable: bigint; totalDeposited: bigint; stated: bigint | undefined }): void {
+  const no = (why: string) => new BundleRefused("VERIFY_MISMATCH", why);
+  if (a.amount > a.withdrawable) throw no(`the batch sells ${a.amount} KAIRO, and the migration holds ${a.withdrawable}. It would revert`);
+  if (a.amount < a.totalDeposited) throw no(`the batch sells ${a.amount} KAIRO, and depositors recorded ${a.totalDeposited}. It must sell all of their KAIRO, and no statement changes that`);
+  const unsold = a.withdrawable - a.amount;
+  if (unsold !== (a.stated ?? 0n)) throw no(`the batch sells ${a.amount} KAIRO, and the migration holds ${a.withdrawable}. ${unsold === 0n ? "Nothing is unsold, so nothing should be stated" : `Someone may have sent it ${unsold} since the proposal. The batch still works, and that much stays in the Safe. If that's what happened, state it with --ack-batch-sells-less ${unsold}`}`);
 }
 
 /**
@@ -184,7 +200,7 @@ export function decodeGivenBundle(legs: GivenBundle["legs"], expected: Omit<Bund
  */
 export function checkGivenTerms(a: { minOut: bigint; deadline: bigint; output: bigint; blockTimestamp: bigint }): void {
   const least = floorFor(a.output, MAX_FLOOR_BPS);
-  if (a.minOut < least) throw new BundleRefused("FLOOR_TOO_WIDE", `the batch's minOut is ${a.minOut}. The pool pays ${a.output} at this block, so W3's floor is ${least}. Have it rebuilt at this block. Nothing widens the floor`);
+  if (a.minOut < least) throw new BundleRefused("FLOOR_TOO_WIDE", `the batch's minOut is ${a.minOut}. The pool pays ${a.output} at this block, so W3's floor is ${least}. Have it rebuilt at this block. Nothing widens the floor, and any buy since the proposal lands here, so a proposal built with --floor-bps 50 leaves room for small ones`);
   if (a.deadline <= a.blockTimestamp) throw new BundleRefused("VERIFY_MISMATCH", `the batch's deadline ${a.deadline} has passed: this block's time is ${a.blockTimestamp}`);
   if (a.deadline > a.blockTimestamp + MAX_DEADLINE_SECONDS) throw new BundleRefused("VERIFY_MISMATCH", `the batch's deadline ${a.deadline} is more than ${MAX_DEADLINE_SECONDS} s after this block`);
 }
@@ -212,10 +228,11 @@ export interface BundleEnd {
 }
 
 /** After the batch ran: Withdrawn, the Safe holds no KAIRO and the USDC, the contract holds none. Exact, because the math is. */
-export function checkBundleEnd(e: BundleEnd, w: { amount: bigint; minOut: bigint; expectedOut: bigint; safeKairoBefore: bigint }): void {
+export function checkBundleEnd(e: BundleEnd, w: { amount: bigint; withdrawn?: bigint; minOut: bigint; expectedOut: bigint; safeKairoBefore: bigint }): void {
+  const withdrawn = w.withdrawn ?? w.amount;
   if (e.phase !== 2) throw new BundleSimFailed("SIM_PHASE", `the phase is ${e.phase}, not Withdrawn`);
-  if (e.withdrawnAmount !== w.amount) throw new BundleSimFailed("SIM_PHASE", `withdrawnAmount is ${e.withdrawnAmount}, and the batch sold ${w.amount}`);
-  if (e.safeKairo !== w.safeKairoBefore) throw new BundleSimFailed("SIM_KAIRO", `the Safe ends with ${e.safeKairo} KAIRO, and started with ${w.safeKairoBefore}. All that was withdrawn must be sold`);
+  if (e.withdrawnAmount !== withdrawn) throw new BundleSimFailed("SIM_PHASE", `withdrawnAmount is ${e.withdrawnAmount}, and the migration held ${withdrawn}`);
+  if (e.safeKairo !== w.safeKairoBefore + withdrawn - w.amount) throw new BundleSimFailed("SIM_KAIRO", `the Safe ends with ${e.safeKairo} KAIRO, started with ${w.safeKairoBefore}, and the batch left ${withdrawn - w.amount} unsold. All the rest must be sold`);
   if (e.safeUsdcGain < w.minOut) throw new BundleSimFailed("SIM_USDC", `the Safe gained ${e.safeUsdcGain} raw USDC, below minOut ${w.minOut}`);
   if (e.safeUsdcGain !== w.expectedOut) throw new BundleSimFailed("SIM_USDC", `the Safe gained ${e.safeUsdcGain} raw USDC, and the V3 math said ${w.expectedOut}. minOut came from a wrong number`);
   if (e.contractKairo !== 0n) throw new BundleSimFailed("SIM_CONTRACT", `the migration still holds ${e.contractKairo} KAIRO`);
@@ -229,9 +246,9 @@ export function checkAtomic(a: { reverted: boolean; phaseBefore: number; phaseAf
 }
 
 /** The bundle's receipt must be what plan-step10 will accept as --sale-tx at step 9. Returns the USDC it paid. */
-export function checkBundleIsSale(a: { hash: Hex; blockNumber: bigint; logs: readonly LaunchLog[]; safe: Address; pool: Address; kairo: Address; usdc: Address; poolToken0: Address; amount: bigint; phase: number }): bigint {
+export function checkBundleIsSale(a: { hash: Hex; blockNumber: bigint; logs: readonly LaunchLog[]; safe: Address; pool: Address; kairo: Address; usdc: Address; poolToken0: Address; amount: bigint; withdrawn?: bigint; phase: number }): bigint {
   try {
-    return checkSale({ hash: a.hash, status: "success", blockNumber: a.blockNumber, transactionIndex: 0, logs: a.logs, owner: a.safe, sourcePool: a.pool, oldToken: a.kairo, quoteToken: a.usdc, poolToken0: a.poolToken0, withdrawnAmount: a.amount, phaseAtSaleBlock: a.phase, launch: { blockNumber: a.blockNumber + 1n, transactionIndex: 0 } });
+    return checkSale({ hash: a.hash, status: "success", blockNumber: a.blockNumber, transactionIndex: 0, logs: a.logs, owner: a.safe, sourcePool: a.pool, oldToken: a.kairo, quoteToken: a.usdc, poolToken0: a.poolToken0, withdrawnAmount: a.withdrawn ?? a.amount, ackBelowWithdrawn: a.withdrawn !== undefined && a.withdrawn !== a.amount ? a.withdrawn - a.amount : undefined, phaseAtSaleBlock: a.phase, launch: { blockNumber: a.blockNumber + 1n, transactionIndex: 0 } });
   } catch (error) {
     throw new BundleSimFailed("SIM_SALE_LOG", `plan-step10 would refuse this as the sale: ${(error as Error).message}`);
   }

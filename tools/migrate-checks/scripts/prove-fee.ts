@@ -10,7 +10,7 @@ import { bundleCall, bundleLegs } from "../src/bundle-sell-lib.js";
 import { PORTAL_LAUNCH } from "../src/check-launch-lib.js";
 import { openingBuyCurve } from "../src/launch-curve.js";
 import type { SafeCall } from "../src/safe-tx.js";
-import { assert, ERC20, FEE_WALLET, KAIRO, mineLaunch, ROUTER, ROUTER_ABI, startRig, stopRig, STRANGER, WHALE } from "./arc-rig.js";
+import { assert, ERC20, FEE_WALLET, HOLDER, KAIRO, mineLaunch, ROUTER, ROUTER_ABI, startRig, stopRig, STRANGER, WHALE } from "./arc-rig.js";
 import { PORTAL, TEAM, USDC } from "./portal9-line.js";
 
 const tmp = mkdtempSync(join(tmpdir(), "prove-fee-"));
@@ -98,6 +98,61 @@ async function main() {
     assert(printed.stdout.includes("If it keeps reverting because someone sells first: re-sign privately"), "no guidance");
     assert(printed.stdout.includes("cancelStale after the grace period is the last resort"), "no last resort");
     assert(!/wider-floor/.test(printed.stdout + readFileSync(join(import.meta.dirname, "../README.md"), "utf8") + readFileSync(join(import.meta.dirname, "../src/bundle-sell.ts"), "utf8")), "the flag is still named");
+  });
+
+  // ---- round 5's findings: E- is that round
+  const buyKairo = async (usdc: bigint) => {
+    await r.fundUsdc(WHALE, usdc);
+    await r.tx(WHALE, USDC, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [ROUTER, usdc] }), "approve");
+    await r.tx(WHALE, ROUTER, encodeFunctionData({ abi: ROUTER_ABI, functionName: "exactInputSingle", args: [{ tokenIn: USDC, tokenOut: KAIRO, fee: 10000, recipient: WHALE, amountIn: usdc, amountOutMinimum: 0n, sqrtPriceLimitX96: 0n }] }), "a buy");
+  };
+  const verifyWith = (o: unknown, extra: string[]) => tool("bundle-sell", bundleArgs(["--verify-tx", write(o), ...extra]));
+  await scenario("E-M-1 a stranger's 1 wei to the migration can't stop a co-signer: the same batch verifies once stated, at the same hash, and executes", async () => {
+    await r.tx(HOLDER, KAIRO, encodeFunctionData({ abi: ERC20, functionName: "transfer", args: [mig, 1n] }), "a donation");
+    const unstated = verify(flatBatch());
+    refused(unstated, "VERIFY_MISMATCH", "unstated");
+    assert(unstated.stderr.includes("--ack-batch-sells-less 1"), `the refusal should name the statement: ${unstated.stderr.slice(0, 300)}`);
+    refused(verifyWith(flatBatch(), ["--ack-batch-sells-less", "2"]), "VERIFY_MISMATCH", "the wrong number");
+    const stated = verifyWith(flatBatch(), ["--ack-batch-sells-less", "1"]);
+    assert(stated.status === 0, `stated: exit ${stated.status}, ${stated.stderr.slice(0, 300)}`);
+    assert(stated.stdout.includes(batch.safeTxHash), "the same batch must give the same hash");
+    assert(stated.stdout.includes("STATED BY HAND: --ack-batch-sells-less 1"), "no marker");
+    const ran = await r.safeCall(safe, plain(batch.multiSend, batch.data, 1));
+    assert(ran.status === "success" && (await balance(KAIRO, safe)) === 1n, "the batch should run, and the unit stay in the Safe");
+  });
+  await scenario("E-M-1b a batch selling less than the depositors recorded is refused, whatever is stated", async () => {
+    const short = verifyWith(flatBatch({ amount: parts.amount - 1n }), ["--ack-batch-sells-less", "1"]);
+    refused(short, "VERIFY_MISMATCH", "one raw unit of the deposits unsold");
+    assert(short.stderr.includes("recorded"), `the refusal should say why: ${short.stderr.slice(0, 300)}`);
+    await r.tx(HOLDER, KAIRO, encodeFunctionData({ abi: ERC20, functionName: "transfer", args: [mig, 5n] }), "a donation");
+    refused(verifyWith(flatBatch({ amount: parts.amount + 6n }), []), "VERIFY_MISMATCH", "selling more than the migration holds");
+    refused(tool("bundle-sell", bundleArgs(["--ack-batch-sells-less", "1"])), "VERIFY_MISMATCH", "the statement without --verify-tx");
+  });
+  await scenario("E-L-1 a tiny buy refuses a default batch under verify, the refusal says how to leave room, and a tighter floor survives it", async () => {
+    const j = join(tmp, "room.json");
+    const tight = tool("bundle-sell", bundleArgs(["--floor-bps", "50", "--json", j]));
+    assert(tight.status === 0, `exit ${tight.status}`);
+    const b = JSON.parse(readFileSync(j, "utf8"));
+    await buyKairo(10_000n);
+    const res = verify(flatBatch());
+    refused(res, "FLOOR_TOO_WIDE", "a 0.01 USDC buy");
+    assert(res.stderr.includes("--floor-bps"), `the refusal should say how to leave room: ${res.stderr.slice(0, 300)}`);
+    const room = verify(flatBatch({ minOut: BigInt(b.minOut), deadline: BigInt(b.deadline) }));
+    assert(room.status === 0, `a 50 bps batch: exit ${room.status}, ${room.stderr.slice(0, 300)}`);
+  });
+  await scenario("E-L-2 --block can't widen the floor past W3 against the head, proposing or verifying", async () => {
+    const before = (await client.getBlock()).number;
+    await buyKairo(1_000n * 10n ** 6n);
+    refused(tool("bundle-sell", bundleArgs(["--block", before.toString()])), "FLOOR_TOO_WIDE", "proposing at an old block");
+    refused(tool("bundle-sell", bundleArgs(["--verify-tx", write(flatBatch()), "--block", before.toString()])), "FLOOR_TOO_WIDE", "verifying at an old block");
+  });
+  await scenario("E-L-3 PENDING_OWNER is read at the head too, so --block can't read past it", async () => {
+    const before = (await client.getBlock()).number;
+    await r.safeExec(safe, mig, encodeFunctionData({ abi: parseAbi(["function transferOwnership(address)"]), functionName: "transferOwnership", args: [STRANGER] }), "start a transfer");
+    refused(tool("bundle-sell", bundleArgs(["--block", before.toString()])), "PENDING_OWNER", "at an old block");
+  });
+  await scenario("E-L-9 the printed guidance says a re-sign takes the lower price", async () => {
+    assert(printed.stdout.includes("Each re-sign reads the pool as it is then"), "not said");
   });
 
   // ---- the sale, then BB2

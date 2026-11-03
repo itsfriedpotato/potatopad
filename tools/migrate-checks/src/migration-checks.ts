@@ -62,6 +62,9 @@ export async function migrationProblem(m: DeployedMigration): Promise<string | n
   // Y7: the Safe only. Once accepted, a pending owner can withdraw every deposit to itself.
   const pending = await read<Address>(migration, MIGRATION, "pendingOwner");
   if (BigInt(pending) !== 0n) return `PENDING_OWNER: ${pending} can accept ownership of this migration at any time, and could then withdraw the deposits to itself. Y7 says the owner is the Safe and only the Safe. Clear it first: the Safe calls transferOwnership(address(0))`;
+  // A tool's --block must not read past one set since: this is the one thing here that an old read could miss for good.
+  const pendingNow = await withRetry(() => client.readContract({ address: migration, abi: MIGRATION, functionName: "pendingOwner" }));
+  if (BigInt(pendingNow) !== 0n) return `PENDING_OWNER: ${pendingNow} can accept ownership of this migration at the head, whatever block this read is from. Y7 says the owner is the Safe and only the Safe. Clear it first: the Safe calls transferOwnership(address(0))`;
   if (getAddress(portal) !== statedPortal) return `PORTAL_MISMATCH: the migration's portal() is ${portal}, and --portal says ${statedPortal}`;
   if (chainId !== 5042) return null;
 

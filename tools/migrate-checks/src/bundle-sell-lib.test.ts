@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { getAddress, keccak256 } from "viem";
-import { bundleCall, bundleLegs, BundleRefused, BundleSimFailed, checkAtomic, checkBundleEnd, checkDeadlineSeconds, checkGivenTerms, checkLaunchReady, decodeGivenBundle, parseGivenBundle, checkMultiSend, checkWithdrawable, floorBpsFrom, floorFor, refuseFloorFlags } from "./bundle-sell-lib.js";
+import { bundleCall, bundleLegs, BundleRefused, BundleSimFailed, checkAtomic, checkBundleEnd, checkDeadlineSeconds, checkGivenAmount, checkGivenTerms, checkLaunchReady, decodeGivenBundle, parseGivenBundle, checkMultiSend, checkWithdrawable, floorBpsFrom, floorFor, refuseFloorFlags } from "./bundle-sell-lib.js";
 import { decodeMultiSendLegs } from "./own-launch.js";
 import { computeFloor, MAX_BELOW_REFERENCE_BPS } from "./sell-floor-lib.js";
 
@@ -85,13 +85,13 @@ test("a proposed batch: rebuilt from what's expected and compared byte for byte"
   const SAFE = a(2);
   const parts = { migration: a(1), safe: SAFE, kairo: a(3), usdc: a(4), router: a(5), fee: 10_000, amount: 100n };
   const legs = bundleLegs({ ...parts, minOut: 99n, deadline: 5n });
-  assert.deepEqual(decodeGivenBundle(legs, parts), { minOut: 99n, deadline: 5n });
+  assert.deepEqual(decodeGivenBundle(legs, parts), { amount: 100n, minOut: 99n, deadline: 5n });
   const bad = (l: typeof legs) => assert.throws(() => decodeGivenBundle(l, parts), refusal("VERIFY_MISMATCH"));
   bad(legs.slice(0, 2));
   bad([...legs, legs[0]]);
   bad([legs[1], legs[0], legs[2]]);
   bad(bundleLegs({ ...parts, safe: a(9), minOut: 99n, deadline: 5n }));
-  bad(bundleLegs({ ...parts, amount: 99n, minOut: 99n, deadline: 5n }));
+  bad([legs[0], bundleLegs({ ...parts, amount: 99n, minOut: 99n, deadline: 5n })[1], legs[2]]);
   bad(bundleLegs({ ...parts, router: a(9), minOut: 99n, deadline: 5n }));
   bad(bundleLegs({ ...parts, fee: 3_000, minOut: 99n, deadline: 5n }));
   const call = bundleCall(a(6), legs);
@@ -111,4 +111,19 @@ test("a proposed batch's floor and deadline, at this block", () => {
   assert.doesNotThrow(() => checkGivenTerms(ok));
   assert.throws(() => checkGivenTerms({ ...ok, minOut: 9_899n }), refusal("FLOOR_TOO_WIDE"), "one raw unit past W3's floor");
   for (const o of [{ deadline: 100n }, { deadline: 86_501n }]) assert.throws(() => checkGivenTerms({ ...ok, ...o }), refusal("VERIFY_MISMATCH"), JSON.stringify(o, (_, v) => (typeof v === "bigint" ? v.toString() : v)));
+});
+
+test("a proposed batch's amount: all the deposits, and only a stated difference from the balance", () => {
+  const ok = { amount: 100n, withdrawable: 100n, totalDeposited: 100n, stated: undefined };
+  assert.doesNotThrow(() => checkGivenAmount(ok));
+  assert.doesNotThrow(() => checkGivenAmount({ ...ok, withdrawable: 101n, stated: 1n }));
+  for (const o of [{ withdrawable: 101n }, { withdrawable: 101n, stated: 2n }, { stated: 1n }, { amount: 99n, stated: 1n }, { amount: 101n }]) assert.throws(() => checkGivenAmount({ ...ok, ...o }), refusal("VERIFY_MISMATCH"), JSON.stringify(o, (_, v) => (typeof v === "bigint" ? v.toString() : v)));
+});
+
+test("the end state with a stated amount left unsold", () => {
+  const good = { phase: 2, withdrawnAmount: 101n, safeKairo: 1n, safeUsdcGain: 50n, contractKairo: 0n, allowanceLeft: 0n };
+  const want = { amount: 100n, withdrawn: 101n, minOut: 49n, expectedOut: 50n, safeKairoBefore: 0n };
+  assert.doesNotThrow(() => checkBundleEnd(good, want));
+  assert.throws(() => checkBundleEnd({ ...good, safeKairo: 0n }, want), sim("SIM_KAIRO"));
+  assert.throws(() => checkBundleEnd({ ...good, withdrawnAmount: 100n }, want), sim("SIM_PHASE"));
 });
