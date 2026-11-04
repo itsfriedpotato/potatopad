@@ -71,3 +71,15 @@ Built AA3's `check-launch` and AA2's `bundle-sell`, per PRD v1.6, and ran the au
 - Changed beyond the two tools, from findings: `own-launch`, `plan-step10`, `migration-checks`, `late-quote`, one test mock.
 - For M: `--ack-wider-floor-bps` departs from W3; a narrow round 5; the fee's destination; whether Safe's web app supports chain 5042.
 - Nothing deployed, broadcast or pushed.
+
+## 2026-11-03: Argus Migrate M1.6
+
+Ran BB1, BB2 and BB3, per PRD v1.7. Full report: `docs/migrate/M1_6_REPORT.md`.
+
+- **Not ready to push.** Round 6, the last allowed, found 1 Medium. It has a fix and a proof case, commit `e3501d75`, with no fresh review.
+- Rounds, High and Medium: 5 was 0 and 1, 6 was 0 and 1. Both Mediums were about `--verify-tx` and a stranger's KAIRO reaching the migration. The second was in the fix for the first.
+- BB1: the flag is gone, any input widening the floor is `FLOOR_TOO_WIDE`, and `--verify-tx` lost a drift allowance that let a floor sit 2% under the pool. Any buy before a co-signer verifies now refuses a default batch.
+- BB2: `feeWallet` and `feeTx` in the plan, `check-launch --step7` and `--fee-expected`, and the launch reads step 7's receipt. No flag gets past it.
+- Contract source unchanged: `d2aa158d...`. Tests: 213 passed, 0 failed, 0 skipped, including 19 fork tests. Unit 127 and 12. `prove:fee` 25, `prove:check-launch` 59, `prove:bundle-sell` 17, `prove:audit-fixes` 20, `prove:own-launch` 49, `prove:sell-floor` 34, `prove:late-quote` 13, `prove:step10` 32, `prove:local` pass.
+- For M: a narrow round 7 and its stop rule; R6-L-1, where later tools accept a sale below what depositors recorded; the 1 bp cap; the deadline's limit.
+- Nothing deployed, broadcast or pushed.
