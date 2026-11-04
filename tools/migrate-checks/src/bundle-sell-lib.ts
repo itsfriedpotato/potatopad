@@ -151,8 +151,8 @@ export function parseGivenBundle(text: string, ctx: { chainId: number; safe: Add
 }
 
 /**
- * Reads the floor and the deadline out of a proposed batch, then rebuilds all of it from what this tool expects and compares the bytes, so nothing
- * else in it can differ: legs, order, recipient, router, pool fee, amount. Callers judge the floor and deadline against the read block.
+ * Reads the amount, the floor and the deadline out of a proposed batch, then rebuilds all of it from what this tool expects and compares the bytes, so nothing
+ * else in it can differ: legs, order, recipient, router, pool fee, and the approval's amount against the sale's. Callers judge those three against the read block.
  */
 export function decodeGivenBundle(legs: GivenBundle["legs"], expected: Omit<BundleParts, "amount" | "minOut" | "deadline">): { amount: bigint; minOut: bigint; deadline: bigint } {
   const no = (why: string) => new BundleRefused("VERIFY_MISMATCH", why);
@@ -184,14 +184,18 @@ export function decodeGivenBundle(legs: GivenBundle["legs"], expected: Omit<Bund
 /**
  * A stranger's KAIRO reaching the migration after the proposal doesn't change what the batch does to the depositors' money: withdrawDeposits takes the extra
  * too, and it stays in the Safe. So the batch can sell less than the balance, by exactly what's stated, as long as it sells everything depositors recorded.
- * Without this, a stranger's 1 wei a minute leaves signers unable to verify a batch that still works.
+ * Without this, a stranger's 1 wei a minute leaves signers unable to verify a batch that still works. The file carries no block, so nothing here can tell when the
+ * extra arrived, and leaving much of it unsold costs the sale real proceeds. So this is for dust: at most 1 bp of what's sold, and past that the batch is rebuilt.
  */
+export const MAX_SELLS_LESS_BPS = 1n;
 export function checkGivenAmount(a: { amount: bigint; withdrawable: bigint; totalDeposited: bigint; stated: bigint | undefined }): void {
   const no = (why: string) => new BundleRefused("VERIFY_MISMATCH", why);
   if (a.amount > a.withdrawable) throw no(`the batch sells ${a.amount} KAIRO, and the migration holds ${a.withdrawable}. It would revert`);
   if (a.amount < a.totalDeposited) throw no(`the batch sells ${a.amount} KAIRO, and depositors recorded ${a.totalDeposited}. It must sell all of their KAIRO, and no statement changes that`);
   const unsold = a.withdrawable - a.amount;
-  if (unsold !== (a.stated ?? 0n)) throw no(`the batch sells ${a.amount} KAIRO, and the migration holds ${a.withdrawable}. ${unsold === 0n ? "Nothing is unsold, so nothing should be stated" : `Someone may have sent it ${unsold} since the proposal. The batch still works, and that much stays in the Safe. If that's what happened, state it with --ack-batch-sells-less ${unsold}`}`);
+  if (unsold === 0n && a.stated !== undefined) throw no("the batch sells all the migration holds, so nothing should be stated");
+  if (unsold * 10_000n > a.amount * MAX_SELLS_LESS_BPS) throw no(`the batch sells ${a.amount} KAIRO, and the migration holds ${a.withdrawable}, so ${unsold} would stay unsold. That's over ${MAX_SELLS_LESS_BPS} bp of the sale, so no statement covers it. The Safe sells all it withdraws: have it rebuilt at this block`);
+  if (unsold !== (a.stated ?? 0n)) throw no(`the batch sells ${a.amount} KAIRO, and the migration holds ${a.withdrawable}, so ${unsold} would stay unsold in the Safe. If someone sent it that dust after the proposal, the batch still works: state it with --ack-batch-sells-less ${unsold}. This tool can't tell when it arrived. If you aren't sure, have it rebuilt at this block`);
 }
 
 /**

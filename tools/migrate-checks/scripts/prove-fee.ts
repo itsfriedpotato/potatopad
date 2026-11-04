@@ -155,6 +155,23 @@ async function main() {
     assert(printed.stdout.includes("Each re-sign reads the pool as it is then"), "not said");
   });
 
+  // ---- round 6's Medium: F- is that round
+  await scenario("F-M-1 --ack-batch-sells-less only covers dust, and says what it knows: a batch leaving more unsold is rebuilt, and the output doesn't claim it sells it all", async () => {
+    const bp = parts.amount / 10_000n;
+    await r.tx(WHALE, KAIRO, encodeFunctionData({ abi: ERC20, functionName: "transfer", args: [mig, bp] }), "one basis point");
+    const atCap = verifyWith(flatBatch(), ["--ack-batch-sells-less", bp.toString()]);
+    assert(atCap.status === 0, `one basis point: exit ${atCap.status}, ${atCap.stderr.slice(0, 300)}`);
+    assert(atCap.stdout.includes(`leaving ${bp} raw unsold in the Safe`), "line 3 should say what's left unsold");
+    assert(!atCap.stdout.includes("It sells it all"), "line 3 still says it sells it all");
+    assert(atCap.stdout.includes("This tool can't tell when it arrived"), "the statement claims to know when it arrived");
+    assert(!atCap.stdout.includes("reached the migration after this batch was built"), "the old claim is still printed");
+    await r.tx(WHALE, KAIRO, encodeFunctionData({ abi: ERC20, functionName: "transfer", args: [mig, 1n] }), "one raw unit more");
+    refused(verifyWith(flatBatch(), ["--ack-batch-sells-less", (bp + 1n).toString()]), "VERIFY_MISMATCH", "one raw unit past the cap");
+  });
+  await scenario("F-L-7 a statement of nothing is refused", async () => {
+    refused(verifyWith(flatBatch(), ["--ack-batch-sells-less", "0"]), "VERIFY_MISMATCH", "stating 0");
+  });
+
   // ---- the sale, then BB2
   const sale = await r.safeCall(safe, plain(batch.multiSend, batch.data, 1));
   assert(sale.status === "success", "the sale");

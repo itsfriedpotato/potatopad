@@ -114,10 +114,10 @@ test("a proposed batch's floor and deadline, at this block", () => {
 });
 
 test("a proposed batch's amount: all the deposits, and only a stated difference from the balance", () => {
-  const ok = { amount: 100n, withdrawable: 100n, totalDeposited: 100n, stated: undefined };
+  const ok = { amount: 10_000n, withdrawable: 10_000n, totalDeposited: 10_000n, stated: undefined };
   assert.doesNotThrow(() => checkGivenAmount(ok));
-  assert.doesNotThrow(() => checkGivenAmount({ ...ok, withdrawable: 101n, stated: 1n }));
-  for (const o of [{ withdrawable: 101n }, { withdrawable: 101n, stated: 2n }, { stated: 1n }, { amount: 99n, stated: 1n }, { amount: 101n }]) assert.throws(() => checkGivenAmount({ ...ok, ...o }), refusal("VERIFY_MISMATCH"), JSON.stringify(o, (_, v) => (typeof v === "bigint" ? v.toString() : v)));
+  assert.doesNotThrow(() => checkGivenAmount({ ...ok, withdrawable: 10_001n, stated: 1n }), "one basis point");
+  for (const o of [{ withdrawable: 10_001n }, { withdrawable: 10_001n, stated: 2n }, { withdrawable: 10_002n, stated: 2n }, { stated: 1n }, { stated: 0n }, { amount: 9_999n, stated: 1n }, { amount: 10_001n }]) assert.throws(() => checkGivenAmount({ ...ok, ...o }), refusal("VERIFY_MISMATCH"), JSON.stringify(o, (_, v) => (typeof v === "bigint" ? v.toString() : v)));
 });
 
 test("the end state with a stated amount left unsold", () => {
