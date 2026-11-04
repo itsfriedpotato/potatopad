@@ -83,3 +83,12 @@ Ran BB1, BB2 and BB3, per PRD v1.7. Full report: `docs/migrate/M1_6_REPORT.md`.
 - Contract source unchanged: `d2aa158d...`. Tests: 213 passed, 0 failed, 0 skipped, including 19 fork tests. Unit 127 and 12. `prove:fee` 25, `prove:check-launch` 59, `prove:bundle-sell` 17, `prove:audit-fixes` 20, `prove:own-launch` 49, `prove:sell-floor` 34, `prove:late-quote` 13, `prove:step10` 32, `prove:local` pass.
 - For M: a narrow round 7 and its stop rule; R6-L-1, where later tools accept a sale below what depositors recorded; the 1 bp cap; the deadline's limit.
 - Nothing deployed, broadcast or pushed.
+
+## 2026-11-04: Argus Migrate M1.6b
+
+Ran the narrow audit round 7 on `e3501d75`, then the verdict. Full report: the Round 7 section of `docs/migrate/M1_6_REPORT.md`.
+
+- **READY TO PUSH**, by M's stop rule. Round 7: 0 High, 0 Medium, 1 Low. No round 8.
+- The auditor's answer on the fix was "No, but only narrowly". R7-L-1: `--verify-tx --block` can miss a large donation, so the 1 bp cap doesn't apply. Not fixed, logged for the external audit list. It's a source review, and its 6.5% is an estimate, not measured.
+- No code changed. Contract source unchanged: `d2aa158d...`. Tests: 213 passed, 0 failed, 0 skipped. Unit 127 and 12. `prove:fee` 25, `prove:check-launch` 59, `prove:bundle-sell` 17, `prove:audit-fixes` 20, `prove:own-launch` 49, `prove:sell-floor` 34, `prove:late-quote` 13, `prove:step10` 32, `prove:local` pass. `tsc` exit 0.
+- Nothing deployed, broadcast or pushed.

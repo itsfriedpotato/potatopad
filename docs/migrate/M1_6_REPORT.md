@@ -281,3 +281,62 @@ Or `cancel()` instead. **Cancel is gone once this runs.**
 6. **Should PRD section 5 take section 8's text?** Step 7 now has a tool, and AR-4's "within its 1% floor" still understates the replay window and the 5% limit.
 
 **Still open from the PRD:** O3 (the fee wallet: BB2's check needs it), O4, O6, O7, O8, O10, O12.
+
+## Round 7
+
+**Date:** 2026-11-04. M1.6b, on commit `e3501d75` only. **This section replaces section 1's status, and answers section 9's question 1.** Nothing was deployed, broadcast or pushed. No key was used.
+
+**Verdict: READY TO PUSH.** Round 7 found 0 High, 0 Medium, 1 Low. M's stop rule makes that the verdict, and there is no round 8.
+
+**The auditor's answer on the fix was "No, but only narrowly".** Everything through `--ack-batch-sells-less` is fixed. A variant survives without the flag, through `--block`: R7-L-1 below. It found nothing new in the commit that could pass a harmful transaction: each logic change only tightens.
+
+### Setup
+
+One new subagent, sharing nothing with this or earlier sessions. It got PRD v1.7, `git show e3501d75`, the full current source of the five files that commit touches (`README.md`, `bundle-sell.ts`, `bundle-sell-lib.ts`, `bundle-sell-lib.test.ts`, `prove-fee.ts`), and one neutral sentence stating R6-M-1. `prove-fee.ts` is also the proof covering R6-M-1.
+
+**The limits of that review:**
+- **It's a source review.** The auditor was told to run nothing, and ran nothing, so its scenario isn't measured.
+- **It didn't see imported modules.** It assumed `migrationProblem` doesn't read the KAIRO balance at the head. I read `migration-checks.ts` and `bundle-sell.ts`, and that holds: the balance is read only at `--block`.
+- **It saw some reasoning.** The commit message, README, code comments and labelled proof cases carry some, and `prove-fee.ts` names earlier cases.
+- **I set no severity rule this round.** Rounds 5 and 6 had one. The ratings and their reasons are the auditor's.
+
+### Finding
+
+| Finding | Scenario | Action |
+|---|---|---|
+| **R7-L-1 (Low).** `--block` lets a verifier miss a large donation, and the tool still prints "It sells it all" | Batch built at block B for 416M KAIRO. At B+1, someone sends the migration 208M. Within 120 blocks a co-signer runs `--verify-tx --block B`: no difference at B, so no statement is asked for, the cap never applies, and it exits 0. On chain, `withdrawDeposits` takes 624M and the batch sells 416M, leaving 208M in the Safe. The auditor's estimate from the PRD's rows, not measured: about 2,872 USDC, or 6.5%, less reaches the launch than a rebuilt batch would deliver | **Not fixed.** The stop rule requires a fix for High and Medium only. Logged for the external audit list |
+
+**Why the auditor rated it Low:** a signer has to choose `--block`, the tool prints that the read is old, and the unsold KAIRO is the donor's. Depositors get no less USDC than if the donation had never happened.
+
+**What M should weigh:**
+- **It has the same effect as R6-M-1, which was rated Medium.** KAIRO goes unsold, and later tools pass once the difference is stated (R6-L-1). The Low rests on needing `--block` and on the warning it prints.
+- **It overlaps R6-L-4**, logged in section 5. Round 7 adds the size, and shows that the 1 bp cap depends on which block the signer reads.
+- **The README is wrong on this path.** Its "past 1 bp the batch is rebuilt" doesn't hold under `--block`. Left as is, because fixing the text alone would describe a gap instead of closing it.
+- **The auditor's suggested fix:** when the read block isn't the head, read the migration's balance at the head and run `checkGivenAmount` against it too, as BB1 does for the floor. I didn't make it, so there's no proof case and no fix commit.
+
+**Considered and dismissed by the auditor:** a large donation after verifying and before execution (no pre-sign tool can see a future transfer, and the output says so), griefing just above the cap (time only, about $4.40 a round), a proposer leaving 1 bp unsold, stacking the 1 bp, and a lagging RPC head (pre-existing).
+
+**Out of scope, unrated, for the audit list:** `--ack-safe-kairo` has no cap, so KAIRO sent to the Safe instead of the migration stays unsold for any stated amount. Its refusal calls that "a stranger's dust". The output says honestly that it stays unsold, and this commit doesn't change it.
+
+### Proof result
+
+No code changed in M1.6b, so no new proof case exists. The run was at `13e659bb`; `git diff e3501d75 13e659bb -- tools` is empty.
+
+| Check | Result |
+|---|---|
+| `forge test`, `ARC_RPC_URL` set | **213 passed, 0 failed, 0 skipped**, 12 suites |
+| `migrate-checks` unit tests | 127 of 127 |
+| `migrate-snapshot` unit tests | 12 of 12 |
+| `tsc --noEmit` on `migrate-checks` | Exit 0 |
+| `prove:fee` (fork), including F-M-1 and F-L-7 | 25 of 25 |
+| `prove:check-launch` (fork) | 59 of 59 |
+| `prove:bundle-sell` (fork) | 17 of 17 |
+| `prove:audit-fixes` (fork) | 20 of 20 |
+| `prove:own-launch` (fork) | 49 of 49 |
+| `prove:sell-floor` (fork) | 34 of 34 |
+| `prove:late-quote` (fork) | 13 of 13 |
+| `prove:step10` (local) | 32 of 32 |
+| `prove:local` | Pass |
+| Contract source sha256 | `d2aa158d6c7da35866b72187517a701406c856e6221bcf7b875c75110947fcbb`, unchanged |
+
+No proof exercises `--block` against a donation, so nothing here measures R7-L-1. The value of `ARC_RPC_URL` appears in 0 verification logs.
