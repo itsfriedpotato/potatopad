@@ -53,4 +53,20 @@ verbatim copy of the round-8 page (the record). The rows are `../P9_AUDIT_FINAL_
 
 ## The hand-off pack (local, not in git)
 
-`C:\Users\foxs3\Desktop\Crypto\potatopad\ARGUS_HANDOFF_PACK_2026-11-04\`: listed in the next commit of this file.
+`C:\Users\foxs3\Desktop\Crypto\potatopad\ARGUS_HANDOFF_PACK_2026-11-04\`, edited 2026-11-06. Every edited file has
+a `<name>.bak-2026-11-06` copy beside it, and `SHA256SUMS.txt` is regenerated for the seven files it lists, in the same
+order and format (`05_M_RULINGS.md` and `AUDIT_LOG.md` keep their hashes, which shows they were not touched).
+
+| File | Changes |
+|---|---|
+| `00_INDEX.md` | A dated "Updated 2026-11-06 after round 8" note; step 4 creates the Safe as v1.4.1 (T2); AF-334 (T3); AF-397 points at the corrected text; AF-335 (T3); Andrew's AF-123, AF-130, AF-350 closed; AF-48 closed (T1); "Branches and open PRs" rewritten: the contracts stack (#143, #146 to #151, #154), the keeper stack (#142, #145, #152, #155) and the site spec (#153, #156) merged into `arc-chain` by merge commits on 2026-11-06, ending at `e4a57239`, `contracts-portal9/src` still tree `1d6915f4`; #144 and #157 open (#157 deferred by the owner); the `fix/r8-*` branches. The open-PR total is not restated (`gh` here cannot see the private repo) |
+| `01_PORTAL9.md` | Summary risks 1 and 6, Andrew's line; T19 (`0x50B1E69522704f0cec1b0Bf3f41D0e9a9DF1E916`, `0x3600000000000000000000000000000000000000`, `0xfffffffffffffffffffffffffffffffffffffffe`, `0x7F83235643181E440433400a027618Cd50879751`); the AF-350 model row; §3.3 W1, W2, W2a, W3 in round 8's wording with the C2 fallback, "What round 8 changed" (C2, C3, W2, W3) and "Round 8 on AF-350" with the design limit, replacing the W3 note; the add-on status line; §6.4 T16; §10 AF-334, AF-397, AF-335, Andrew's table, O24, AF-48, round 8's items (T2, T17 called out); §11 questions |
+| `02_VAULT_AND_LOCKERS.md` | T19 (`0x000000000000000000000000000000000000dEaD`, twice); AF-48 closed |
+| `03_GLOBAL_KEEPER.md` | Risk 1 and §4.2's AF-335 paragraph (T3, with `planner.ts:235`, `:256-271`); §4.2 gains the three startup refusals round 8 T8 names (verified at `keeper/src/core/config/index.ts:431`, `:482`, `:484-485`); T19 (`0x7F83235643181E440433400a027618Cd50879751` twice, `0x6f57b4c22155cef09f17184c954f227ff0493742`); D-2's revert (T16); AF-48 closed with round 8's keeper items; the AF-334 and AF-397 sign-off boxes; AF-130 closed; §11 |
+| `04_ARGUS_MIGRATE.md` | T19 (`0x000000000000000000000000000000000000dEaD` three times, `0x3600000000000000000000000000000000000000`, `0xfffffffffffffffffffffffffffffffffffffffe` twice, where it read `0xFFFF…FE`); AF-48 closed; round 8's Migrate items open, deferred with #157 |
+| `PORTAL9_PRODUCTION_REQUIREMENTS_3.md` | Only a dated note at the top: T1 changed `$AUDIT` (now `cd2da081…`, not `11030c23`) and dropped the external-audit phase |
+
+**Not edited in the pack:** `05_M_RULINGS.md` (a verbatim record; it keeps the older W texts and "parked until the very
+end", and the edited files say they supersede it on those points); `Portal 9 Round 8 (Copy).md` (the record, identical
+to `ROUND8_FINDINGS.md`); `AUDIT_LOG.md` (the log of the pack's earlier review: it quotes the old findings, short
+addresses and the old AF-334 wording as records of what was fixed then).
