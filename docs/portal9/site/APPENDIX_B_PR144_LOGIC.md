@@ -1,0 +1,78 @@
+# Appendix B: where the portable logic lives in PR #144
+
+Part of [`SITE_SPEC_FOR_POTATO.md`](SITE_SPEC_FOR_POTATO.md) §3. Paths are `[SITE]` = `origin/codex/argus-portal9-site`
+at `b3fdee41`, under `ark-web/`. Read them with `git show origin/codex/argus-portal9-site:ark-web/<path>`. Line numbers
+are on that ref and were read in this window (2026-10-12).
+
+**"Port"** means the behavior moves to `arguspad` as described. **"Change"** means the behavior must change against
+the current contracts (spec §1 of the main file).
+
+## B.1 Launch authorization (§3.1)
+
+| Path | What it does | Port / change |
+|---|---|---|
+| `lib/portal9Authorization.ts:15-18` | Calls `ArgusV6LaunchMath.launchDigest` with the **library** selector `0xcd922998`. Libraries use the internal struct name: `cast sig "launchDigest(LaunchParams,address,address,uint256,uint256)"` = `0xcd922998`, re-checked in this window and again with viem on 2026-10-13 (`LaunchParams` is a file-level struct, so the library selector names it bare); the plain tuple selector reverts on the library. That tuple selector is **`0xada931b5`** for the current struct (`uint16[4]`, `DevLock` at field 15); `0xd757df6e`, given here before, is the pre-lane-removal struct's (`uint16[5]`, no `devLock`) (R2-S-9) | Port. The selector is name-based and unchanged; the encoded tuple changes (`uint16[4]`, `devLock`) |
+| `lib/portal9Authorization.ts:66-100` (`portal9LaunchFingerprint`) | Checks: chain 5042; the terms hash; `maxSeedQuote ≥ seed`, `maxLaunchFee ≥ fee`; the deadline > 60 s away; the Portal, library and quote have code; a fresh `previewTerms`; the library digest equals a local recompute of `ArgusV6Launch(uint256 chainId,address portal,bytes32 params,address signer,uint256 totalAmount,uint256 deadline)` over `keccak256(abi.encode(p))`. Total: USDC `seed + openingBuyQuote + fee`, otherwise `maxSeedQuote + openingBuyQuote` (`:76-77`; `src/libraries/ArgusV6LaunchMath.sol:254-256`) | Port; re-encode `p` with the new struct |
+| `lib/portal9Authorization.ts:105-120` | USDC: EIP-3009 `ReceiveWithAuthorization`, domain `{name "USDC", version "2", chainId 5042, verifyingContract 0x3600…0000}`, `to` = the Portal, `validAfter` 0, `validBefore` = the deadline, `nonce` = the digest | Port (matches `src/libraries/ArgusV6LaunchMath.sol:210-213`) |
+| `lib/portal9Permit2.ts:24`, `:33-75` | Other quotes: a Permit2 `PermitWitnessTransferFrom` (the batch form with a USDC fee leg), witness `ArgusV6LaunchWitness(bytes32 launchDigest)`; checks the domain separator and the nonce bitmap | Port (matches `src/libraries/ArgusV6LaunchMath.sol:102-104`, `:221-252`) |
+| `lib/portal9Preflight.ts:22-92` | Reads `wired()`, `quoteRegistry()`, `IdentityClaims.portal()`, `LineControl.launchesPaused()`, `previewTerms`, `predictToken`, `isReserved`, and for IDENTITY payouts `isProvider` and `migratedTo` (spec §8.1), and `isQuoteSymbol` | Port; add the dev-lock checks of main §2.1 |
+| `lib/portal9Execution.ts:8-14` | Gas ceiling `min(15,000,000, block gas limit / 2)` | Port. It still covers the dev-lock launch (≤ 13,277,446; spec §0.22 C), and the Zap floor of 2,300,000 for every Zap call, buys included (DR-C-95; spec §1.7), sits under it |
+| `lib/portal9Execution.ts:20-44` | Simulates the **signed** `launchWithPermit` from the sending wallet (`relayer` = the user's `sender`, `lib/portal9LaunchSubmit.ts:156`): estimate under the ceiling, then `eth_call`, which must return the predicted token | Port (DR-S-15: the user's own wallet sends; no Argus relayer) |
+| `lib/portal9LaunchReview.ts:32`, `:72`, `:285`, `:302` | The decoded launch preview (DR-S-21): `LAUNCH_TUPLE` from the ABI, `encodePortal9LaunchParams`, compare alloc and `minTokensOut` | Port; **add the four `devLock` fields** to the decoded preview and the comparison |
+| `lib/portal9LaunchSubmit.ts:59-64`, `:160-173` | Sends `launchWithPermit` from the connected wallet; `PORTAL9_LAUNCH_ENABLED` | Port; new selector |
+| `lib/fixtures/ArgusV6Portal.site.abi.json` | The Portal ABI the launch path uses (`launch`, `launchWithPermit`, `previewTerms`, `isReserved`, `launches`, `lineControl`, `predictToken`, `quoteRegistry`, `wired`) | **Replace** with the regenerated ABI (main §5). This one has `uint16[5]` and no `devLock` |
+
+## B.2 The getLogs split (§3.2)
+
+| Path | What it does | Port / change |
+|---|---|---|
+| `lib/portal9EventIndexer.ts:28-33` | `MAX_BLOCKS` 9,000 (Arc documents 10,000; spec §8.5), default page 2,000, `REORG_MARGIN` 32, `MAX_RESULTS` 20,000 (spec §8.5), `PORTAL9_EVENT_ADDRESS_CHUNK` 500 | Port |
+| `lib/portal9EventIndexer.ts:186-199` | One getLogs per page; a range refusal throws "lower PORTAL9_EVENTS_PAGE_BLOCKS"; a page that reaches 20,000 results throws. There is **no automatic bisection or retry** | Port |
+| `lib/portal9EventIndexer.ts:241-262` | Two queries per page: (1) the singletons by address; (2) launch parts and baskets by **topic only**. If (2) hits the cap or is refused, it falls back to the same topics filtered by address, in chunks of 500 (audit IX-M4, IX-R2-4). Only a capped answer from Argus's own emitters refuses the page | Port. The vault is a singleton, so it goes in query (1) |
+| `lib/portal9EventIndexer.ts:288-299` (`portal9IsLogRangeLimit`) | A range-limit error is -32005 or `LimitExceededRpcError`; or -32602 / -32000 / unknown / HTTP 400 / 413 whose message matches `/range\|more than\|too many\|limit\|exceed\|too large\|size/i`, but not "header not found" | Port |
+| `lib/portal9Indexer.ts:8-10`, `lib/portal9ExecutorIndexer.ts:31-33`, `lib/portal9LaunchCompanions.ts:13-15` | The same page constants in the launch, executor and companion runners | Port |
+| `tools/portal9-indexer/events.ts:22-24`; `tools/portal9-service/config.ts:83-85` | `PORTAL9_EVENTS_PAGE_BLOCKS` 1–9,000; `PORTAL9_INDEX_MAX_PAGES` default 100 (1–1,000) | Port |
+| `lib/portal9IndexHalt.ts:186-210` | Anchor and reorg checks (DR-S-05: a reorg behind the checkpoint halts; no rewind) | Port with DR-S-01…05 |
+
+## B.3 The claim monitor (§3.3)
+
+| Path | What it does | Port / change |
+|---|---|---|
+| `lib/portal9ClaimMonitor.ts:42-64` | Signer state: `claimsEnabled = wired && !paused && threshold ≥ 2 && signers ≥ threshold` | Port |
+| `lib/portal9ClaimMonitor.ts:166-178` | The eight rules: `claim-without-identity-setup`, `claim-without-signer-setup`, `change-near-claim`, `amount-mismatch`, `payment-without-claim`, `duplicate-claim`, `large-claim`, `signer-log-unmatched` (DR-S-09) | Port |
+| `lib/portal9ClaimMonitor.ts:200-206`, `:222-226` | Change window default 600,000 blocks, cap 1,000,000 (DR-S-11); `PORTAL9_CLAIM_LARGE_THRESHOLD_QUOTE_<quote>` raw units, the old prefix a config error (DR-S-10) | Port |
+| `lib/portal9ClaimMonitor.ts:240-242` | The changes watched near a claim: registry `PayoutReassigned`, `PayoutMigrated`, `PayoutChangeApproved`, `PayoutRecovered`, `ClosedPayoutRecovered`, `CtoApplied`, `CreatorOfRecordChanged`; signer `SignerSetChanged`, `SignerPaused`, `ProviderAdded` | Port (after D1, `CtoApplied` cannot occur on an IDENTITY launch; harmless) |
+| `lib/portal9ClaimMonitor.ts:324-411` | Per-claim checks and severities (high: signer setup, identity setup, migrated key, amount mismatch, payment without claim; medium: large, change near claim, duplicate; low: zero-amount identity setup) | Port |
+| `lib/portal9ClaimApi.ts:89-90`, `:135-139` | `GET /api/portal9/claims/anomalies` reports `rules[].enabled` and `reconciliation: {enabled: false}`; an external poller advances to `judged.throughBlock` (DR-S-09) | Port with DR-S-12 / DR-S-13 access rules |
+
+## B.4 Signer-log reconciliation (§3.4)
+
+| Path | What it does | Port / change |
+|---|---|---|
+| `lib/portal9SignerLogs.ts:15-25`, `:38-57` | The log entry `{service, signer, claim {provider, subject, recipient, tokens, nonce, expiry}, digest, signedAt}`, with a strict parser | Port |
+| `lib/portal9SignerLogs.ts:35` | `PORTAL9_SIGNER_LOG_SOURCE = null`: off (DR-S-08) | Port as off until G4 / the signers exist |
+| `lib/portal9SignerLogs.ts:60-95` (`reconcilePortal9SignerLogs`) | Threshold ≥ 2. Each digest is recomputed (`portal9ClaimDigest`), and bad ones are dropped and counted. Each `Claimed` needs ≥ threshold distinct signer **addresses** that logged a claim with its provider, subject and recipient listing the token; otherwise a high `signer-log-unmatched`. Its own stated limits (`:62-65`): the digest is a public hash, not a signature; `Claimed` has no nonce, so one log entry vouches for later claims | Port; close the stated limits before enabling |
+| `lib/fixtures/portal9SignerLog.fixture.json`; `app/portal9/claims/monitor/page.tsx:55` | Fixture; operator page | Port |
+
+## B.5 DR-S-06, DR-S-27, DR-OPS-27 (§3.5–§3.7)
+
+| Item | Path | Port / change |
+|---|---|---|
+| DR-S-06 | `lib/portal9EventCatalog.ts:59-200` (the per-role event lists), `:214` (`PORTAL9_EVENT_PAIR_COUNT`); `lib/portal9EventIndexer.ts:10` ("106 pairs over 18 contracts"); `lib/portal9EventCatalog.test.ts:21` pins the catalog to `../../contracts-portal9/src`, the ref's pre-lane-removal copy | **Change**: regenerate from the new ABIs (main §1.8); pin it to the regenerated ABIs, not to a sibling source tree |
+| DR-S-27 | `app/create/portal9/Portal9LaunchForm.tsx:80` (`minTokens` "0", Funds L2); `next.config.js:5`, `:18` (CSP `'unsafe-inline'`); `PORTAL9_SITE_PRE_HANDOFF_AUDIT_2026-10-06.md` §4 | Carry the list as known Lows; main §2.1 asks for a real `minTokensOut` with a dev lock |
+| DR-OPS-27 | `tools/portal9-service/config.ts:72-87` (interval 60 s, 5–3,600, ≤ ⅓ max age; backoff 5 s → 300 s; timeout 600 s; grace 10 s; 100 pages); `tools/portal9-service/supervisor.ts:110`; `app/api/portal9/service-health/route.ts:10-16` (bearer, 200 / 503); `railway.json` (`startCommand`, `healthcheckPath "/"`); `DEPLOYING.md:258` (`RAILWAY_DEPLOYMENT_DRAINING_SECONDS=15`) | Port only if `arguspad` runs the indexers the same way (Railway, one volume: DR-OPS-26). It is Railway-specific |
+
+## B.6 Addresses and configuration in PR #144
+
+- Per-request environment (`DEPLOYING.md:171-199`): `NEXT_PUBLIC_PORTAL9_ADDRESS`, `_TOKEN_FACTORY`, `_HOOK_FACTORY`,
+  `_IDENTITY_CLAIMS`, `_QUOTE_REGISTRY`, `_LAUNCH_MATH` (unset = signing off), `_CREATOR_REGISTRY_ADDRESS`,
+  `_EXECUTOR_ADDRESS`, `_TAKEOVER_DESK_ADDRESS`, `_ZAP_ADDRESS`. **There is no vault variable**, so one must be added.
+  (The Zap: every Zap call, buys included, is sent with at least 2,300,000 gas, `PORTAL9_ZAP_MIN_GAS`, DR-C-95; spec §1.7.)
+- The indexer manifest (`PORTAL9_DEPLOYMENT_MANIFEST_JSON` or `PORTAL9_DEPLOYMENT_MANIFEST`) is parsed in
+  `lib/portal9EventIndexer.ts:46-60`: `.portal.address`, `.line.<Name>`, and a **required `.lockVault`** (`:59`). The
+  regenerated manifest has `.line.VestingVault` and no `lockVault`, which the line's tools refuse (`docs/portal9/V5.md`
+  §2.3). See main §7.
+- Hard-coded: USDC `0x3600…0000` (`lib/portal9Authorization.ts:9`), Permit2 `0x000000000022D473030F116dDEE9F6B43aC78BA3`
+  (`lib/portal9Permit2.ts:7`; the same constant as `src/libraries/ArgusV6LaunchMath.sol:97`).
+- Feature flags (DR-S-20): `PORTAL9_LAUNCH_ENABLED`, `PORTAL9_TRADING_ENABLED`, `PORTAL9_CLAIMS_ENABLED`,
+  `PORTAL9_CLAIM_MONITOR_PAGE`, all off by default.

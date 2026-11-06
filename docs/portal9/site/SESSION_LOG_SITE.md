@@ -1,0 +1,64 @@
+# Site spec windows: session log
+
+This is a separate log for the site-spec branch `portal9/site-spec`. The brief forbids editing any existing file, the
+shared `docs/portal9/SESSION_LOG.md` included. The root `SESSION_LOG.md` stays frozen (`AGENTS.md`). Newest entry last.
+
+- **2026-10-12 (s1), `05518943`.** Wrote `SITE_SPEC_FOR_POTATO.md` with Appendix A (errors) and Appendix B (PR #144
+  locations) for M's ruling G5. New files only. No forge and no build: selectors and topics come from `cast sig` /
+  `cast keccak`. Not pushed. The shared session log was not edited, per the brief.
+- **2026-10-12 (s2), this commit.**
+  - C10 ruled (`3339d39f` on `portal9/vesting-vault`): `BOND_READ_RESERVE` 187,000, `PORTAL9_BOND_READ_HEADROOM`
+    787,000, latch threshold ~525,000 for buy and sell (register DR-C-90 there; history: now 204,000 / 804,000 /
+    ~542,500, R2-C-2, entry (s4)). §0, §1.7, the checklist, §7 X8 and
+    O3 (closed) are updated.
+  - `docs/portal9/DISCLOSURES.md` D-1, read from `portal9/vesting-vault` at `256b3821` (added in `7a047eeb`), is quoted verbatim in
+    §4 as the final wording. O5 is narrowed: the text is final, and the monitoring is the keeper's (D-1); the placement
+    and the live read stay open.
+  - Link check re-run.
+  - No forge. Not pushed.
+- **(s3) 2026-10-13, audit round 2 fixes** (M's triage of 2026-10-13, final). Findings:
+  `docs/portal9/audit/round2/KEEPER_SITE_FINDINGS.md` on `portal9/keeper-followup` (Disposition column there).
+  - R2-S-1 … R2-S-13, the "stale in the site spec" list, and the contracts audit's R2-C-1 / R2-C-4 (M, decision 3)
+    corrected; where each landed: spec §6.3.
+  - Every selector / topic recomputed with viem from the vendored ABIs (`recompute-selectors.mjs`): 52 values, 2 wrong,
+    1 missing, fixed (Appendix A.3, B.1, A.2).
+  - §4's monitoring statement matches the keeper after its audit round 2 fixes (`fd0ed239`).
+  - No forge, no anvil. Not pushed.
+- **(s4) 2026-10-13, R2-C-2: reserve 204,000** (M's ruling, 2026-10-13, final; register DR-C-94 on
+  `portal9/vesting-vault`, `b41aa913`, read at `e8faa2af`).
+  - §0's table, §1.7, the checklist, O3, X8 and the method's citations: `BOND_READ_RESERVE` **204,000**,
+    `PORTAL9_BOND_READ_HEADROOM` **804,000** (600,000 + 204,000), the threshold below which a swap skips the bond read
+    **~542,500** buy and sell; the C10 figures kept as history.
+  - New route rule (§0, §1.7, checklist): the site, and any router it uses, sends Portal 9 swaps over at most two hops
+    (the Portal 9 pool first or last); a longer route must carry extra gas above the estimate or may revert (no loss).
+  - The ABIs' source is now `e8faa2af` (§ header, §5, checklist, O4): re-vendored on `portal9/keeper-followup`
+    `86d03f21`, every ABI and `PINS.json` byte-identical to `96fb5094`'s.
+  - `recompute-selectors.mjs` takes `KEEPER_REF`; run against `86d03f21`: 55 checked, **0 wrong**, 0 missing.
+  - No forge, no anvil in this worktree. Not pushed.
+- **(s5) 2026-10-13, the re-audit (RA-S-1 … RA-S-5) and DR-C-95** (M's rulings, 2026-10-13, final; findings
+  `docs/portal9/audit/round2/REAUDIT_KEEPER_SITE.md` on `portal9/keeper-followup`, its Disposition column; DR-C-95 and
+  the RA-C-1 measurement at `6981aef7` on `portal9/vesting-vault`).
+  - DR-C-95, option D (§0 paragraph and table, §1.7, §5, §6.1, O3, §6.4, X8, Appendix B): `BOND_READ_RESERVE` stays
+    204,000; guaranteed: Universal Router routes of one and two hops through a Portal 9 pool; accepted limits (a revert,
+    no loss): three or more hops and every Zap sell; the site sends every Zap sell with at least 2,300,000 gas
+    (`PORTAL9_ZAP_SELL_MIN_GAS`) and keeps UR routes to at most two hops. Zap buys: not named by the ruling (OPEN: M).
+  - RA-S-1: X17's Where and Fix name the launch companion indexer (`portal9LaunchCompanions.ts:9-12`, `:93-94`), which
+    must read the vault's `Locked` log from the launch receipt.
+  - RA-S-2: §4: D-1's last sentence is published only while the keeper's `/status` `c9` shows `watching: true`, a
+    Portal 8 source and a complete census (keeper `0aa8924c`), re-checked on each keeper P9 / P8 config change.
+  - RA-S-3: Appendix A.2 `NothingToRelease` branches on `getLock` (fully released / already released / nothing yet /
+    unknown id).
+  - RA-S-4: §5: 54 distinct values, 55 checks; re-run against `portal9/keeper-followup` `13e75aa9`: 55 checked,
+    **0 wrong**, 0 missing.
+  - RA-S-5: §1.7 and §0: the ~542,500 threshold is for a single hop; the headroom rule covers two hops.
+  - No forge, no anvil in this worktree. Not pushed.
+- **(s6) 2026-10-14, DR-C-95 ruling on Zap buys** (M's rulings, 2026-10-14, final; recorded in register DR-C-95 on
+  `portal9/vesting-vault`, the hand-off window). Edited from that window, the one change it makes outside its own
+  worktree.
+  - Zap buys (measured need 198,995) are covered at 204,000 but without the 20% margin, a thin-margin case. The
+    2,300,000 floor now applies to **every Zap call, buys included**, wherever the spec states it: §0 (paragraph and
+    table), §1.7 (heading and the floor bullet), §5 (the Zap), §6.1 checklist, §6.2 O3 (Zap buys closed), §6.4 (a new
+    row), §7 X8, Appendix B (B.1 and B.6). The named value is renamed `PORTAL9_ZAP_MIN_GAS` (was
+    `PORTAL9_ZAP_SELL_MIN_GAS`).
+  - `recompute-selectors.mjs` with `KEEPER_REF=f2c99fbc`: 55 checked, **0 wrong**, 0 missing.
+  - No forge, no anvil in this worktree. Not pushed.
