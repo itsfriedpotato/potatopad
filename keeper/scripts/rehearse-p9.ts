@@ -88,17 +88,28 @@ export function deploymentBindings(config: any, predicted: any, deploymentBlock:
     if (config.chainId !== 5042 || predicted.chainId !== 5042 || !/^(0|[1-9][0-9]*)$/.test(deploymentBlock))
         throw Error('invalid rehearsal chain/block');
     const safe = addr(config.addresses?.safe);
-    if (safe === REHEARSAL_KEEPER || addr(config.addresses?.keeper) !== REHEARSAL_KEEPER || addr(predicted.safe) !== safe || addr(predicted.lockVault) !== addr(config.addresses?.lockVault))
+    if (safe === REHEARSAL_KEEPER || addr(config.addresses?.keeper) !== REHEARSAL_KEEPER || addr(predicted.safe) !== safe)
         throw Error('stale predicted artifacts or wrong rehearsal actors');
-    const quoteNames = config.quoteOrder.filter((q: string) => config.quotes[q]?.admitAtDeploy);
-    if (quoteNames.length !== 5 || config.baskets?.length !== 2 || new Set(quoteNames).size !== 5)
-        throw Error('expected five quotes plus two baskets');
+    // Lane removal + vesting vault V5 (contracts dfbe2b19): there is no lockVault input; the vesting vault is a line
+    // contract (`line.VestingVault`). A config or predicted file that still names `lockVault` predates V5: refuse it.
+    if (config.addresses?.lockVault !== undefined || predicted.lockVault !== undefined)
+        throw Error('stale predicted artifacts: lockVault is pre-V5 (the vesting vault is line.VestingVault)');
+    const vault = addr(predicted.line?.VestingVault);
+    if (vault === safe || vault === REHEARSAL_KEEPER)
+        throw Error('stale predicted artifacts or wrong rehearsal actors');
+    // The canary population is the deploy config's: one launch per quote admitted at deploy, plus one per basket
+    // (since Tooling D1 I2: seven quotes and two baskets, nine launches). No count is hard-coded here.
+    if (!Array.isArray(config.quoteOrder) || !Array.isArray(config.baskets))
+        throw Error('config needs quoteOrder and baskets');
+    const quoteNames = config.quoteOrder.filter((q: string) => config.quotes?.[q]?.admitAtDeploy);
+    if (!quoteNames.length || !config.baskets.length || new Set(quoteNames).size !== quoteNames.length)
+        throw Error('expected at least one admitted quote and one basket, each named once');
     const quotes: Address[] = quoteNames.map((q: string) => addr(config.quotes[q].address));
-    const baskets: Address[][] = config.baskets.map((b: any) => b.constituentAddresses.map(addr).sort());
-    if (new Set(quotes).size !== 5 || baskets.some(x => x.length !== 2) || new Set(baskets.map(x => x.join(':'))).size !== 2)
+    const baskets: Address[][] = config.baskets.map((b: any) => (Array.isArray(b?.constituentAddresses) ? b.constituentAddresses : []).map(addr).sort());
+    if (new Set(quotes).size !== quotes.length || baskets.some(x => x.length < 2 || new Set(x).size !== x.length) || new Set(baskets.map(x => x.join(':'))).size !== baskets.length)
         throw Error('duplicate/invalid quote population');
     const line = predicted.line;
-    return { safe, quotes, baskets, params: { portal: addr(predicted.portal?.address), executor: addr(line?.LaneExecutor), router: addr(line?.FeeRouter), creatorRegistry: addr(line?.CreatorRegistry), desk: addr(line?.TakeoverDesk), lineControl: addr(line?.LineControl), quoteRegistry: addr(line?.QuoteRegistry), deploymentBlock, floorRaw: Object.fromEntries(quotes.map(q => [q, '1'])) as Record<string, string> } };
+    return { safe, quotes, baskets, expectedLaunches: quotes.length + baskets.length, params: { portal: addr(predicted.portal?.address), executor: addr(line?.LaneExecutor), router: addr(line?.FeeRouter), creatorRegistry: addr(line?.CreatorRegistry), desk: addr(line?.TakeoverDesk), lineControl: addr(line?.LineControl), quoteRegistry: addr(line?.QuoteRegistry), deploymentBlock, floorRaw: Object.fromEntries(quotes.map(q => [q, '1'])) as Record<string, string> } };
 }
 export async function rehearsalLane(local: LocalAnvil, store: Store, pool: RpcPool, maxGas = 30000000n) {
     await local.guard();
@@ -154,7 +165,7 @@ export async function runRehearsal(options: RehearsalOptions) {
     const store = Store.open(options.database), pool = rehearsalPool(local);
     let lane: Lane | undefined;
     const evidence: unknown[] = [];
-    const report: Record<string, unknown> = { scope: 'local-Anvil-only', liveDeploymentAcceptance: false, keeper: REHEARSAL_KEEPER, creator: bindings.safe, expectedLaunches: 7, discoveredLaunches: 0, passesCompleted: 0, actions: evidence, dutiesNotDemonstrated: ['seven-launch full fork until run', 'identity recovery/CTO lifecycle', 'hosted restart and seven-day operation'] };
+    const report: Record<string, unknown> = { scope: 'local-Anvil-only', liveDeploymentAcceptance: false, keeper: REHEARSAL_KEEPER, creator: bindings.safe, expectedLaunches: bindings.expectedLaunches, discoveredLaunches: 0, passesCompleted: 0, actions: evidence, dutiesNotDemonstrated: ['canary-population full fork until run', 'identity recovery/CTO lifecycle', 'hosted restart and seven-day operation'] };
     try {
         console.log(JSON.stringify({ measurement: 'local rehearsal RPC probe', probes: await pool.start() }));
         const initial = BigInt(await pool.blockNumber());
@@ -168,9 +179,10 @@ export async function runRehearsal(options: RehearsalOptions) {
         const launches = runtime.store.launches();
         const count = await runtime.reader.call<bigint>('Portal', bindings.params.portal, 'launchCount', [], initial);
         report.discoveredLaunches = launches.length;
-        console.log(JSON.stringify({ measurement: 'P9 local launchCount plus production discovery', block: String(initial), count: String(count), records: launches.length, expected: 7 }));
-        if (count !== 7n || launches.length !== 7)
-            throw Error('seven actual local launches required');
+        const expected = bindings.expectedLaunches;
+        console.log(JSON.stringify({ measurement: 'P9 local launchCount plus production discovery', block: String(initial), count: String(count), records: launches.length, expected }));
+        if (count !== BigInt(expected) || launches.length !== expected)
+            throw Error(`${expected} actual local launches required (one per admitted quote and basket in the config)`);
         const remaining = new Set(bindings.quotes), baskets = new Set(bindings.baskets.map(x => x.join(':')));
         for (const l of launches) {
             const creator = await runtime.reader.call<Address>('CreatorRegistry', bindings.params.creatorRegistry, 'creatorOfRecord', [l.token], initial);
@@ -194,7 +206,7 @@ export async function runRehearsal(options: RehearsalOptions) {
                 throw Error('unrecognized quote kind');
         }
         if (remaining.size || baskets.size)
-            throw Error('incomplete seven-quote coverage');
+            throw Error('incomplete quote/basket coverage');
         runtime = createP9Runtime({ rpc: pool, store, params: bindings.params, wallets: [REHEARSAL_KEEPER], maxGas: 30000000n });
         await runtime.module.planner.assertWallets(launches, initial);
         lane = await rehearsalLane(local, store, pool);
@@ -221,7 +233,7 @@ export async function runRehearsal(options: RehearsalOptions) {
                 }>("SELECT count(*) n FROM tx_journal WHERE module='p9' AND kind=? AND verdict='proved' AND (to_addr=? OR EXISTS(SELECT 1 FROM json_each(targets) t WHERE t.value LIKE ?))", kind, l.escrow.toLowerCase(), l.token.toLowerCase() + ':%')!.n])) }));
         report.dutyEvidence = dutyEvidence;
         if (dutyEvidence.some(row => Object.values(row.duties).some(count => count < 1)))
-            throw Error('each of the seven launches needs a proved receipt for all five keeper duties');
+            throw Error(`each of the ${expected} launches needs a proved receipt for all five keeper duties`);
         report.dutiesNotDemonstrated = ['identity recovery/CTO lifecycle', 'hosted restart and seven-day operation'];
         report.completed = true;
         return report;

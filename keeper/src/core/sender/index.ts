@@ -53,7 +53,7 @@
  */
 import { randomUUID } from "node:crypto";
 import type { RpcPool } from "../rpc/pool.ts";
-import { AllEndpointsFailed } from "../rpc/errors.ts";
+import { AllEndpointsFailed, EndpointFailure } from "../rpc/errors.ts";
 import type { Logger } from "../log/index.ts";
 import { nullLogger } from "../log/index.ts";
 import type { Store } from "../store/index.ts";
@@ -67,7 +67,7 @@ import { Journal } from "../journal/index.ts";
 import type { JournalRow, SendStatus } from "../journal/index.ts";
 import { verifyReceipt } from "../verify/index.ts";
 import type { ProofRequirement, ReceiptLike, Verdict, VerifyResult } from "../verify/index.ts";
-import { raiseAlert } from "../alerts/index.ts";
+import { alertText, firing, raiseAlert } from "../alerts/index.ts";
 import { WalletLease } from "./lease.ts";
 import { nonceGapKey } from "./resume.ts";
 
@@ -167,6 +167,23 @@ export interface LaneDeps {
   lease: WalletLease;
   /** The kill switch, read live (maySend). */
   gate: (module: string) => boolean;
+  /**
+   * KEEP-75: may this lane sign and send a CANCEL at all (global SEND on, the lane's own service allowed)? A pending row
+   * of a module switched off in send.json is then filled with a cancel instead of wedging the lane every module shares.
+   * Absent: such a row waits (the pre-KEEP-75 behaviour).
+   */
+  cancelGate?: () => boolean;
+  /**
+   * R2-K-5: is `module` switched off by the operator's own setting (send.json)? Only `true` lets KEEP-75 cancel; a gate
+   * that is false for any other reason (a derived gate, a config read that failed) leaves the row waiting, and `null`
+   * (the setting could not be read) also raises `module-switch-unread:<chain>:<wallet>`. Absent: never cancels.
+   */
+  switchedOff?: (module: string) => boolean | null;
+  /**
+   * RA-K-1: why `gate(module)` is closed, in the operator's terms, for the `module-gated:<chain>:<wallet>:<nonce>` alert.
+   * Absent: the alert says only that the module's gate is closed.
+   */
+  gateReason?: (module: string) => string;
   log?: Logger;
   now?: () => number;
   options?: Partial<LaneOptions>;
@@ -424,7 +441,7 @@ export class Lane {
   async #broadcast(id: number): Promise<JournalRow> {
     const { journal, pool, log } = this.#d;
     const row = journal.get(id)!;
-    if(!this.#d.gate(row.module) || !this.#d.lease.held())return row;
+    if(!this.#sendGate(row) || !this.#d.lease.held())return row;
     // A-2: recorded BEFORE the raw leaves the process. A crash between the send and the record below
     // leaves an attempt with no recorded broadcast, and that row can never be written off as dropped.
     const priorAttempts = journal.noteSendAttempt(id);
@@ -648,6 +665,10 @@ export class Lane {
     for (const r of rows) byNonce.set(r.nonce, [...(byNonce.get(r.nonce) ?? []), r]);
     try {
       for (const [nonce, group] of [...byNonce].sort((a, b) => a[0] - b[0])) await this.#resolveNonce(nonce, group);
+      // RA-K-1: a module-gated alert ends when its nonce resolves (included, written off, filled by a cancel).
+      const open = new Set(journal.pending(this.wallet).map((r) => r.nonce));
+      for (const a of firing(this.#d.store, this.#gatedKey(0).slice(0, -1)))
+        if (!open.has(Number(a.key.slice(a.key.lastIndexOf(":") + 1)))) resolveAlert(this.#d.store, a.key, this.#d.now());
       const unsettled = journal.unsettled(this.wallet);
       if (unsettled.length > 0) await this.#settle(unsettled);
       if (journal.pending(this.wallet).length > 0 || unsettled.length > 0) await this.#checkGap();
@@ -791,10 +812,39 @@ export class Lane {
         return;
       }
     }
-    if (!this.#d.gate(newest.module) || this.#halted || !lease.held()) return;
+    // KEEP-75: a module switched off in send.json does not wedge the lane: its pending work is not re-sent (that would
+    // defeat the switch), its nonce is filled with a cancel when sending is otherwise on (cancelGate).
+    // R2-K-5: only the operator's explicit OFF cancels; a gate closed for any other reason (a derived gate, a config read
+    // that failed or timed out) leaves the row waiting, as before KEEP-75, and an unreadable setting is alerted.
+    // RA-K-1: a cancel the lane has already decided on (quarantined, superseded or switched-off work) is never blocked by
+    // the module gate: it follows cancelGate only (#sendGate, the same rule as at broadcast time).
+    // A work row whose gate is closed without an explicit OFF waits, and is alerted per nonce (`module-gated`).
+    let switchedOff = false;
+    if (newest.kind === "cancel") {
+      if (!this.#sendGate(newest)) return;
+    } else if (!this.#d.gate(newest.module)) {
+      const off = this.#d.switchedOff?.(newest.module);
+      const unread = `module-switch-unread:${journal.chainId}:${this.wallet}`;
+      if (off === null)
+        raiseAlert(this.#d.store, log, unread, "warn", { nonce, module: newest.module, hash: newest.hash,
+          note: "the module's gate is closed but send.json could not be read; its pending transaction is left alone (never cancelled on a failed read)" }, now);
+      else if (off !== undefined) resolveAlert(this.#d.store, unread, now);
+      if (off !== true) {
+        this.#gated(nonce, newest, off === null ? "send.json cannot be read or parsed" : undefined, now);
+        return;
+      }
+      switchedOff = true;
+    }
+    if (this.#halted || !lease.held() || (switchedOff && !(this.#d.cancelGate?.() ?? false))) return;
     // A-6/E-2, A-1: work that is quarantined now, or that newer work for the same target superseded
     // (a re-opened inclusion whose work was planned again), is never sent again: a cancel fills the nonce.
-    let cancel = this.#mustCancel(newest);
+    // R2-K-4: a switched-off module's nonce gets ONE cancel; that cancel then follows the normal rebroadcast rules
+    // (wait while visible and fairly priced, bump only when outpriced or stale, never above the fee ceiling).
+    let cancel = (switchedOff && newest.kind !== "cancel") || this.#mustCancel(newest);
+    if (switchedOff && newest.kind !== "cancel")
+      raiseAlert(this.#d.store, log, `module-off-cancel:${journal.chainId}:${this.wallet}:${nonce}`, "warn",
+        { nonce, module: newest.module, kind: newest.kind, hash: newest.hash, note: "this module is switched off in send.json; its pending transaction is not re-sent, the nonce is filled with a cancel so the lane serves the other modules" },
+        now, { event: true });
     // Step 3b (found by the reorg soak): a re-opened inclusion is re-sent only if its work still applies on the
     // canonical chain. A reorg can orphan the work itself (the accrual it claimed), and its same raw would then land
     // as a no-op. Work that no longer applies fills its nonce with a cancel instead (the gap must still be filled,
@@ -803,7 +853,7 @@ export class Lane {
       log.warn("a re-opened inclusion's work no longer applies; its nonce is filled with a cancel instead of the same raw", { nonce, hash: newest.hash });
       cancel = true;
     }
-    if (cancel && group.every((r) => r.send_attempts === 0 && r.broadcasts === 0) && journal.writeOff(newest.id, "quarantined or superseded before any broadcast attempt", { unsent: true })) {
+    if (cancel && group.every((r) => r.send_attempts === 0 && r.broadcasts === 0) && journal.writeOff(newest.id, switchedOff ? "module switched off before any broadcast attempt" : "quarantined or superseded before any broadcast attempt", { unsent: true })) {
       // Review round 1 (H1): it never left the process, so no cancel (and no fee bump) is needed.
       this.stats.dropped++;
       log.warn("quarantined or superseded work discarded before it was ever sent", { nonce, hash: newest.hash });
@@ -825,7 +875,9 @@ export class Lane {
     }
     const ourPrice = BigInt(newest.gas_price);
     const visible = await this.#visible(newest.hash);
-    const age = now - group[0]!.created_at;
+    // R2-K-4: a cancel is a new transaction; its staleness counts from the first cancel at this nonce, not from the work it
+    // replaced (else a switched-off module's cancel is re-replaced every dropMs once the old row is stale).
+    const age = now - (newest.kind === "cancel" ? group.find((r) => r.kind === "cancel")! : group[0]!).created_at;
     const stale = age > this.opts.dropMs * (this.opts.maxRebroadcasts + 2);
     if (market > ourPrice || (visible && stale) || (!visible && newest.broadcasts > this.opts.maxRebroadcasts)) {
       await this.#replace(nonce, group, newest, market);
@@ -887,6 +939,35 @@ export class Lane {
     this.stats.rebroadcasts++;
     this.#d.log.info("rebroadcast same raw", { nonce: row.nonce, hash: row.hash, broadcasts: row.broadcasts });
     await this.#broadcast(row.id);
+  }
+
+  #gatedKey(nonce: number): string {
+    return `module-gated:${this.#d.journal.chainId}:${this.wallet}:${nonce}`;
+  }
+
+  /**
+   * RA-K-1: this nonce waits because its module's gate is closed for a reason other than send.json's explicit `false`
+   * (R2-K-5: only that cancels). It is neither re-sent nor cancelled, and the lane takes no new work until it resolves,
+   * so it is alerted: warn from the first tick it waits, critical once it has waited the lane's stale window. Resolved
+   * when the nonce resolves (#reconcile).
+   */
+  #gated(nonce: number, row: JournalRow, why: string | undefined, now: number): void {
+    const { store, log, journal } = this.#d;
+    const key = this.#gatedKey(nonce);
+    const since = store.db.get<{ first_at: number }>("SELECT first_at FROM alerts WHERE key = ? AND state = 'firing'", key)?.first_at ?? now;
+    const window = this.opts.dropMs * (this.opts.maxRebroadcasts + 2);
+    const reason = why ?? this.#d.gateReason?.(row.module) ?? "the module's gate is closed";
+    raiseAlert(store, log, key, now - since >= window ? "critical" : "warn", {
+      chain: journal.chainId, wallet: this.wallet, nonce, module: row.module, kind: row.kind, hash: row.hash, reason,
+      waitingMs: now - since, staleWindowMs: window,
+      note: `this nonce waits: the ${row.module} gate is closed but send.json does not set modules.${row.module} to false, so the transaction is neither re-sent nor cancelled and this lane takes no new work for any module until it resolves. Re-open the gate (fix the reason), or set modules.${row.module}: false in send.json to cancel it.`,
+    }, now);
+  }
+
+  /** KEEP-75: the gate for one row: the module's, except a cancel of a switched-off module's nonce (cancelGate). */
+  #sendGate(row: { module: string; kind: string }): boolean {
+    if (this.#d.gate(row.module)) return true;
+    return row.kind === "cancel" && (this.#d.cancelGate?.() ?? false);
   }
 
   async #preflight(action: Action, gas: bigint): Promise<void> {
@@ -961,6 +1042,10 @@ export class Lane {
         await this.#preflight({ module: newest.module, kind, to, data, value,
           targets: JSON.parse(newest.targets), proof: JSON.parse(proof) }, g);
       } catch (e) {
+        // KEEP-32: a re-check that cannot run (an eth_simulateV1 or other RPC outage, not a revert) must not freeze this
+        // lane, which every module shares: raise `stuck` and rebroadcast the same signed raw, which needs no new check.
+        if (e instanceof AllEndpointsFailed || e instanceof EndpointFailure)
+          return stuck(`final-gas re-check unavailable (${alertText(e)}); the same signed transaction is rebroadcast meanwhile`);
         if (!(e instanceof GasRefusal)) throw e;
         if (e.reason !== "simulated-revert") return stuck(e.message);
         // The work no longer applies (done by someone else, or the state moved). Fill the nonce instead.
@@ -978,7 +1063,7 @@ export class Lane {
       throw e;
     }
     if (!this.#renewLease()) return;
-    const signed = await signer.sign({ nonce, to, data, value, gas: g, gasPrice: bumped },()=>this.#d.gate(newest.module));
+    const signed = await signer.sign({ nonce, to, data, value, gas: g, gasPrice: bumped },()=>this.#sendGate({ module: newest.module, kind }));
     if (!this.#d.lease.held()) return;
     const id = journal.insert({
       wallet: this.wallet, nonce, hash: signed.hash, raw: signed.raw, targets: JSON.parse(newest.targets) as string[],

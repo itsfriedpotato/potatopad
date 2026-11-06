@@ -19,7 +19,6 @@ export class P9MonitorRunner {
     }
     async pass(block: bigint, now = Date.now()) {
         const m = this.monitor, p = m.module.planner, launches = p.store.launches();
-        if (launches.length === 0) throw Error('empty P9 population is not a completed monitor pass');
         const errors: { target: string; error: string }[] = [];
         const run = async (target: string, fn: () => Promise<unknown>) => {
             try { await fn(); m.condition(`p9:monitor-error:${target}`, false, 0, now); }
@@ -28,6 +27,10 @@ export class P9MonitorRunner {
                 raiseAlert(m.store, m.log, `p9:monitor-error:${target}`, 'warn', { error: alertText(error) }, now);
             }
         };
+        // C9: Uniswap v4 protocol-fee updates on any Portal 9 / Portal 8 pool the keeper knows (critical). R2-K-3: it runs
+        // before the population check, so Portal 8 pools are watched before the first Portal 9 launch exists.
+        await run('v4-protocol-fee', () => m.protocolFees(block, now));
+        if (launches.length === 0) throw Error('empty P9 population is not a completed monitor pass');
         for (const l of launches) {
             let buysCanonical = false;
             await run(`buys:${l.token}`, async () => {

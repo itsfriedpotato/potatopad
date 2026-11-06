@@ -61,6 +61,24 @@
   },
   {
     "type": "function",
+    "name": "correctDexFactoryKind",
+    "inputs": [
+      {
+        "name": "factory",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "newKind",
+        "type": "uint8",
+        "internalType": "enum VenueKind"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "dexFactories",
     "inputs": [
       {
@@ -79,6 +97,25 @@
         "name": "kind",
         "type": "uint8",
         "internalType": "enum VenueKind"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "dexFactoryCorrected",
+    "inputs": [
+      {
+        "name": "factory",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bool",
+        "internalType": "bool"
       }
     ],
     "stateMutability": "view"
@@ -222,6 +259,31 @@
   },
   {
     "type": "event",
+    "name": "DexFactoryKindCorrected",
+    "inputs": [
+      {
+        "name": "factory",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "oldKind",
+        "type": "uint8",
+        "indexed": false,
+        "internalType": "enum VenueKind"
+      },
+      {
+        "name": "newKind",
+        "type": "uint8",
+        "indexed": false,
+        "internalType": "enum VenueKind"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
     "name": "LaunchFeeSet",
     "inputs": [
       {
@@ -305,6 +367,44 @@
   {
     "type": "error",
     "name": "DexFactoryAlreadyAdded",
+    "inputs": [
+      {
+        "name": "factory",
+        "type": "address",
+        "internalType": "address"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "DexFactoryAlreadyCorrected",
+    "inputs": [
+      {
+        "name": "factory",
+        "type": "address",
+        "internalType": "address"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "DexFactoryKindUnchanged",
+    "inputs": [
+      {
+        "name": "factory",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "kind",
+        "type": "uint8",
+        "internalType": "enum VenueKind"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "DexFactoryNotAdded",
     "inputs": [
       {
         "name": "factory",

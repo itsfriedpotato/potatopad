@@ -3,6 +3,19 @@ export function holderGate(control: { allowed(module: string): boolean }, p9Enab
     return control.allowed('holders') && (module === 'holders' ? control.allowed('p6p7') : module === 'p9' && p9Enabled && control.allowed('p9'));
 }
 
+/** RA-K-1: why `holderGate` (or the holder's P8 gate) is closed for `module`, for the `module-gated` alert. */
+export function holderGateReason(control: { closedReason(module: string): string | null }, p9Enabled: boolean, p8Live: () => boolean | undefined, module: string): string {
+    const own = control.closedReason('holders');
+    if (own) return own;
+    if (module === 'holders') return control.closedReason('p6p7') ?? 'the p6p7 gate is closed';
+    if (module === 'p9') return p9Enabled ? control.closedReason('p9') ?? 'the p9 gate is closed' : 'the holder policy does not own P9 (policy.p9 is false)';
+    if (module === 'p8') {
+        const live = p8Live();
+        return control.closedReason('p8') ?? (live === undefined ? 'the holder policy does not own P8 (policy.p8 is false)' : 'the P8 live gate is closed: p8.yaml mode or send no longer allows sending, failover is not allowed, or its params changed since start');
+    }
+    return `the holder lane does not send ${module}`;
+}
+
 /**
  * Day-one D1 item 4: whether the crank should yield a P9 dividend push to the holder service. It does so
  * only when the holder POLICY owns P9 dividends (policy.p9), never on the mere presence of a holderFile —

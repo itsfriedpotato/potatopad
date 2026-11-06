@@ -23,7 +23,7 @@ const REVERT: ReceiptLike = { status: '0x0', blockNumber: '0xb', logs: [], rever
 const PROVED: ReceiptLike = { status: '0x1', blockNumber: '0xb', logs: [log('Cranked', { token: TOKEN, group: 0, refTick: 0, anchorTickUp: 0, bucketCharge: 1n, bucketLevel: 2n })] };
 
 // Only crank group 0 is eligible (group 1 budget is zero), so each pass makes exactly one attempt.
-const STATE = { block: 0n, launchState: [0n, 0, 0, 0], bucketState: [0, 0, 0, 0n, 0n], bucketLevelsNow: [0n, 0n, 0n, 0n], budgets: { burn: 10n, liquidity: 0n, lock: 0n }, minCrankRaw: 1n };
+const STATE = { block: 0n, launchState: [0n, 0, 0, 0], bucketState: [0, 0, 0, 0n], bucketLevelsNow: [0n, 0n, 0n, 0n], budgets: { burn: 10n, liquidity: 0n }, minCrankRaw: 1n };
 
 function build(receipt: () => ReceiptLike) {
     const s = Store.open(':memory:'), store = new P9Store(s);

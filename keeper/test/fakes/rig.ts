@@ -5,7 +5,7 @@
  * Keys: ANVIL'S PUBLIC DEFAULT KEYS ONLY (the brief's rule). They are printed in
  * anvil's own startup banner and hold nothing anywhere real.
  */
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Store } from "../../src/core/store/index.ts";
@@ -29,7 +29,16 @@ export const ANVIL_KEYS = [
 /** anvil account #9: deploys test contracts, so no lane's nonce is touched. */
 export const ANVIL_DEPLOYER = "0xa0ee7a142d267c1f36714e4a8f75612f20a79720";
 
-export const tmpDir = (p = "gk2-") => mkdtempSync(join(tmpdir(), p));
+/**
+ * R2-K-13: every directory made here is removed when the test process exits (stores are reopened by path after a
+ * simulated crash or restart within a test, so nothing is removed earlier). Before, every run left them in $TMPDIR.
+ */
+const made: string[] = [];
+export const tmpDir = (p = "gk2-") => {
+  const d = mkdtempSync(join(tmpdir(), p));
+  if (made.push(d) === 1) process.on("exit", () => { for (const x of made) { try { rmSync(x, { recursive: true, force: true }); } catch { /* best effort */ } } });
+  return d;
+};
 
 export interface RigOptions {
   chainId: number;

@@ -107,11 +107,13 @@ test('payee buys need same-receipt canonical pool buy plus positive Transfer; th
     f.store.close();
 });
 test('daily solvency includes ERC20+6909 and every undrawn liability, retries failed reads', async () => {
-    const f = fixture(); let reads = 0;
-    f.reader.call = async <T>(...[_c, _to, name]: Parameters<P9Reader['call']>) => { reads++; return ({ owedTreasury: 1n, creatorAccrued: 10n, creatorDrawn: 4n, poolForfeitOwed: 2n, dividendSurplusOwed: 3n, claims6909: 10n, rawLiability: 4n, laneBudget: 2n }[name] as T); };
+    const f = fixture(); let reads = 0; const lanes: unknown[] = [];
+    // Lane removal: the undrawn lane budgets are BURN (1) and LIQUIDITY (3) only; 1+6+2+3+4 + 2×3 = 22.
+    f.reader.call = async <T>(...[_c, _to, name, args]: Parameters<P9Reader['call']>) => { reads++; if (name === 'laneBudget') lanes.push(args[0]); return ({ owedTreasury: 1n, creatorAccrued: 10n, creatorDrawn: 4n, poolForfeitOwed: 2n, dividendSurplusOwed: 3n, claims6909: 10n, rawLiability: 4n, laneBudget: 3n }[name] as T); };
     f.planner.external = async <T>() => 12n as T;
     const result = await f.monitor.solvency(launch, 10n, 1000);
     assert.deepEqual(result, { held: 22n, owed: 22n }); const before = reads;
+    assert.deepEqual(lanes, [1, 3]);
     await f.monitor.solvency(launch, 11n, 86400999); assert.equal(reads, before);
     f.planner.external = async <T>() => 11n as T;
     await f.monitor.solvency(launch, 12n, 86401000);
@@ -199,7 +201,7 @@ test('runtime strict parsing and automatic approved factory candidate verificati
 });
 test('lane monitors use own-position depth in both currency orderings and do not alarm normal ROOM', async()=>{
     const f=fixture();
-    f.reader.state=async()=>({block:10n,launchState:[1n<<96n,9,0,0],bucketState:[0,0,0,1000000n,0n],bucketLevelsNow:[0n,1n,500000n,500000n],budgets:{burn:25n,lock:25n,liquidity:2n},minCrankRaw:1n});
+    f.reader.state=async()=>({block:10n,launchState:[1n<<96n,9,0,0],bucketState:[0,0,0,1000000n],bucketLevelsNow:[0n,1n,500000n,500000n],budgets:{burn:50n,liquidity:2n},minCrankRaw:1n});
     f.reader.call=async<T>(...[_c,_to,name]:Parameters<P9Reader['call']>)=>(name==='effectiveRefTick'?0:a(30)) as T;
     f.planner.external=async<T>(...[_to,_sig,name]:Parameters<P9Planner['external']>)=>(name==='extsload'?toHex(1n<<96n,{size:32}):1000000n) as T;
     await f.monitor.lanes(launch,10n,1000);

@@ -92,7 +92,9 @@ export class P9Reader {
         return logs.map(l => this.decodeLaunch(l));
     }
     async state(executor: Address, launch: Launch, block: bigint) {
-        const [launchState, bucketState, bucketLevelsNow, burn, liquidity, lock, minCrankRaw] = await Promise.all([
+        // Lane removal (2026-10-10): there is no LOCK lane; the BUY group's budget is laneBudget(BURN) alone, and
+        // bucketState is the 4-tuple (levelBuy, levelLiq, bucketBlock, cap). laneBudget(4) reverts on the new escrow.
+        const [launchState, bucketState, bucketLevelsNow, burn, liquidity, minCrankRaw] = await Promise.all([
             this.call<readonly [
                 bigint,
                 number,
@@ -103,7 +105,6 @@ export class P9Reader {
                 number,
                 number,
                 number,
-                bigint,
                 bigint
             ]>('LaneExecutor', executor, 'bucketState', [launch.token], block),
             this.call<readonly [
@@ -112,10 +113,10 @@ export class P9Reader {
                 bigint,
                 bigint
             ]>('LaneExecutor', executor, 'bucketLevelsNow', [launch.token], block),
-            ...[1, 3, 4].map(l => this.call<bigint>('Escrow', launch.escrow, 'laneBudget', [l], block)),
+            ...[1, 3].map(l => this.call<bigint>('Escrow', launch.escrow, 'laneBudget', [l], block)),
             this.call<bigint>('Escrow', launch.escrow, 'minCrankRaw', [], block),
         ]);
-        return { block, launchState, bucketState, bucketLevelsNow, budgets: { burn, liquidity, lock }, minCrankRaw };
+        return { block, launchState, bucketState, bucketLevelsNow, budgets: { burn, liquidity }, minCrankRaw };
     }
 }
 export function poolMap(launches: readonly Launch[]): Map<string, Address> {

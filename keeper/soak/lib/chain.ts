@@ -4,6 +4,7 @@
  * dev keys. Harness traffic goes straight to anvil, never through the keeper's proxy, so the proxy's
  * counts are the keeper's alone.
  */
+import { anvilHome } from "./anvil-home.ts";
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { createServer } from "node:net";
@@ -43,7 +44,10 @@ export class SoakAnvil implements ChainHandle {
   /** Never port 8545 (CLAUDE.md: never assume it is free); a fresh OS-assigned port, loopback only. */
   static async start(blockTimeS: number, extra: string[] = []): Promise<SoakAnvil> {
     const port = await freePort();
-    const proc = spawn("anvil", ["--host", "127.0.0.1", "--port", String(port), "--silent", "--block-time", String(blockTimeS), "--chain-id", String(ANVIL_CHAIN_ID), ...extra], { stdio: "ignore" });
+    // R2-K-14: a per-instance HOME, removed when anvil exits: nothing accumulates in ~/.foundry/anvil/tmp.
+    const home = anvilHome();
+    const proc = spawn("anvil", ["--host", "127.0.0.1", "--port", String(port), "--silent", "--block-time", String(blockTimeS), "--chain-id", String(ANVIL_CHAIN_ID), ...extra], { stdio: "ignore", env: home.env });
+    home.own(proc);
     const a = new SoakAnvil(`http://127.0.0.1:${port}`, proc);
     for (let i = 0; i < 200; i++) {
       try { await a.rpc("eth_chainId"); await assertLocalAnvil(a.url, (m, p) => a.rpc(m, p)); return a; } catch (e) { if ((e as Error).name === "GuardError") { proc.kill("SIGKILL"); throw e; } await new Promise(r => setTimeout(r, 50)); }

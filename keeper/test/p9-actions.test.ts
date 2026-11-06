@@ -135,10 +135,15 @@ test('expiry uses PENDING=1 and each application snapshotted lapse', async () =>
 test('simulation enforces exact next-block result and complete logs; no eth_call fallback', async () => {
     const action = p9Action('crankBuy', EX, [TOKEN], 'buy', { token: TOKEN });
     let method = '';
-    const simulator = new P9Simulator({ async request<T>(m: string, p: unknown[] = []) { method = m; assert.equal(p![1], '0xa'); return [{ number: '0xb', calls: [{ status: '0x1', logs: [] }] }] as T; } }, 1000000n);
+    let overrides: unknown;
+    const simulator = new P9Simulator({ async request<T>(m: string, p: unknown[] = []) { method = m; if (m === 'eth_getBlockByNumber') { assert.equal(p![0], '0xa', 'the pinned parent header'); return { timestamp: '0x64' } as T; } assert.equal(p![1], '0xa');
+        overrides = (p![0] as { blockStateCalls: { blockOverrides: unknown }[] }).blockStateCalls[0]!.blockOverrides; return [{ number: '0xb', calls: [{ status: '0x1', logs: [] }] }] as T; } }, 1000000n);
     assert.equal((await simulator.simulate(action, W, 10n)).blockNumber, '0xb');
     assert.equal(method, 'eth_simulateV1');
-    await assert.rejects(new P9Simulator({ async request<T>() { return [] as T; } }, 100n).simulate(action, W, 10n), /partial/);
+    // KEEP-35: the simulated block's number and timestamp are explicit: parent + 1, parent's time + 1 s (0x64 + 1).
+    assert.deepEqual(overrides, { number: '0xb', time: '0x65' });
+    await assert.rejects(new P9Simulator({ async request<T>(m: string) { return (m === 'eth_getBlockByNumber' ? { timestamp: '0x64' } : []) as T; } }, 100n).simulate(action, W, 10n), /partial/);
+    await assert.rejects(new P9Simulator({ async request<T>() { return null as T; } }, 100n).simulate(action, W, 10n), /timestamp/, 'no header, no simulation');
 });
 test('native topup cannot disguise calldata/recipient/value; gas reserves value plus floor', async () => {
     const action = nativeTopup(a(20), 100n);
@@ -253,6 +258,7 @@ test('production P9 verifier simulates exact final gas and refuses semantic skip
     let gasSeen = '', reason = false;
     const rpc = { async request<T>(method: string, params?: unknown[]) {
         if (method === 'eth_blockNumber') return '0xa' as T;
+        if (method === 'eth_getBlockByNumber') return { timestamp: '0x64' } as T;
         const payload = params![0] as { blockStateCalls: { calls: { gas: string }[] }[] };
         gasSeen = payload.blockStateCalls[0]!.calls[0]!.gas;
         const logs = reason ? [log('LaneExecutor', 'CrankSkipped', { token: TOKEN, group: 0, reason: 2 }, EX)] :
@@ -326,7 +332,7 @@ test('step 3b (F-2): a receipt that cannot be reconciled holds the high-water ma
     f.s.close();
 });
 
-test('P9 status keeps six escrow lanes exact and separated by quote; partial/stale totals stay unknown',async()=>{
+test('P9 status keeps five escrow lanes (lane removal: no lock) exact and separated by quote; partial/stale totals stay unknown',async()=>{
     const {observeP9Lanes,p9Snapshot,recordP9Plan}=await import('../src/modules/p9/status.ts');
     const {setRuntime}=await import('../src/core/api/observations.ts');
     const f=fixture({creatorAccrued:10n,creatorDrawn:3n,laneAccrued:20n,dividendSpent:5n,laneBudget:9007199254740993n,owedTreasury:2n});
@@ -339,6 +345,7 @@ test('P9 status keeps six escrow lanes exact and separated by quote; partial/sta
     await observeP9Lanes(module,other,10n,100);
     const snapshot=p9Snapshot(f.s,module,100);
     assert.equal(snapshot.escrowRawByQuote![launch.quote]!.burn,'9007199254740993');
+    assert.deepEqual(Object.keys(snapshot.escrowRawByQuote![launch.quote]!),['creator','burn','dividends','liquidity','treasury']);
     assert.equal(snapshot.escrowRawByQuote![other.quote]!.creator,'7');
     assert.equal(snapshot.escrowRawByQuote![launch.quote]!.dividends,'15');
     assert.equal(snapshot.creatorCredit,null);

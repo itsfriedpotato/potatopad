@@ -1,0 +1,26 @@
+{
+  "at": "2026-10-12T19:32:56.627Z",
+  "rpcHosts": [
+    "rpc.mainnet.arc.io",
+    "rpc.drpc.mainnet.arc.io"
+  ],
+  "rpcCalls": 2299,
+  "method": "eth_call only (Multicall3 aggregate3; PoolManager.extsload)",
+  "portal8": "0xeed7559b8a6abf64427dc41cb5cc6400109c5d93",
+  "poolManager": "0x8366a39cc670b4001a1121b8f6a443a643e40951",
+  "positionManager": "0x6049c9a0e26405c0985f9e3685c87d0ae917f82b",
+  "protocolFeeController": "0x2f2bd3f43880b9644211f16d861b0672aab23782",
+  "startBlock": "25632044",
+  "launchCount": "6227",
+  "positionsScanned": 298253,
+  "failedPositionReads": 0,
+  "hookedPools": 193237,
+  "portal8Pools": 6227,
+  "complete": true,
+  "derivedBlock": "25632225",
+  "feeBlock": "25632227",
+  "unreadSlot0": 0,
+  "zeroFeePools": 6227,
+  "nonzeroFeePools": 0,
+  "nonzero": []
+}

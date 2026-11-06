@@ -27,6 +27,23 @@
  * Every refusal here happens BEFORE signing, so nothing is journaled for it.
  */
 import { ExecutionRevert, DeterministicRpcError } from "../rpc/errors.ts";
+import { decodeFunctionResult, toFunctionSelector } from "viem";
+import type { Hex } from "viem";
+import { AGGREGATE3, MULTICALL3 } from "../rpc/multicall.ts";
+
+/** KEEP-5: the refusal detail names the failed inner calls (bundle indices), so a caller can back off just those. */
+export const INNER_CALLS_FAILED = "aggregate3 inner call(s) failed at the final gas: ";
+const AGGREGATE3_SELECTOR = toFunctionSelector(AGGREGATE3[0]);
+/**
+ * KEEP-5 (Portal 9 audit, 2026-10-07): an allowFailure aggregate3 never reverts, so a plain eth_call cannot see a
+ * starved or reverting inner call. For a Multicall3 aggregate3 call, the indices whose `success` is false; else [].
+ */
+export function failedInnerCalls(to: string, data: string, result: unknown): number[] {
+  if (to.toLowerCase() !== MULTICALL3 || !data.toLowerCase().startsWith(AGGREGATE3_SELECTOR)) return [];
+  if (typeof result !== "string") throw new GasRefusal("simulated-revert", "aggregate3 final check returned no data");
+  const rows = decodeFunctionResult({ abi: AGGREGATE3, functionName: "aggregate3", data: result as Hex });
+  return rows.flatMap((r, i) => (r.success ? [] : [i]));
+}
 
 export interface GasReader {
   request<T = unknown>(method: string, params?: unknown[]): Promise<T>;
@@ -215,13 +232,17 @@ export class GasPlanner {
 
   /** Same legacy envelope and explicit gas as the proposed transaction. */
   async assertExecutable(c: CallSpec, gas: bigint): Promise<void> {
+    let result: unknown;
     try {
-      await this.#rpc.request("eth_call", [{ from: c.from, to: c.to, data: c.data,
+      result = await this.#rpc.request("eth_call", [{ from: c.from, to: c.to, data: c.data,
         value: "0x" + (c.value ?? 0n).toString(16), gas: "0x" + gas.toString(16) }, "latest"]);
     } catch (e) {
       if (e instanceof ExecutionRevert) throw new GasRefusal("simulated-revert", `explicit-gas simulation reverted (code ${e.code})`);
       throw e;
     }
+    // KEEP-5: an allowFailure bundle is executable only if every inner call succeeds at this exact gas.
+    const failed = failedInnerCalls(c.to, c.data, result);
+    if (failed.length) throw new GasRefusal("simulated-revert", `${INNER_CALLS_FAILED}${failed.join(",")}`);
   }
 
   /** Live price with headroom, capped. Throws gas-price-ceiling if the market itself is above the cap. */

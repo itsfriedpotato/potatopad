@@ -59,8 +59,10 @@ import {
   RATE_LIMIT_CLASSES,
   deterministicKind,
   isExecutionAnswer,
+  pinnedBlock,
 } from "./errors.ts";
 import type { DeterministicKind, FailureClass, JsonRpcError } from "./errors.ts";
+import { simulateV1Params } from "./simulate.ts";
 import { Health, BENCH_MS, HANG_BENCH_AFTER, MIN_SAMPLES } from "./health.ts";
 import { TransportError, fetchTransport } from "./transport.ts";
 import type { Transport } from "./transport.ts";
@@ -154,6 +156,8 @@ export const DEPTH_LADDER = [1_000, 10_000, 100_000, 1_000_000];
 export const PROBE_ADDRESS = "0x0000000000000000000000000000000000000001";
 export const PROBE_TRIES = 3;
 export const PROBE_RETRY_MS = 1_500;
+/** RA-K-4: an endpoint's head is re-read for a "behind" verdict (R2-K-7) at most once per this window, one read at a time. */
+export const HEAD_REFRESH_MIN_MS = 1_000;
 const TRANSIENT_CLASSES: ReadonlySet<FailureClass> = new Set(["http-429", "rate-limit", "http-5xx", "timeout", "network", "bad-body", "empty-batch"]);
 
 export interface Capabilities {
@@ -236,6 +240,9 @@ class Endpoint {
   simulateCheckedAt = 0;
   /** Day-one D1 item 9: when the full probe ladder last ran on this endpoint (to rate-limit unsupported re-probes). */
   lastFullProbeAt = 0;
+  /** RA-K-4: the R2-K-7 head refresh in flight (shared by concurrent calls) and when the last one started. */
+  headRefresh: Promise<void> | undefined;
+  headRefreshAt = Number.NEGATIVE_INFINITY;
   constructor(c: EndpointConfig, label: string) {
     this.url = c.url;
     this.label = label;
@@ -369,11 +376,43 @@ export class RpcPool {
     }
   }
 
-  #fromRpcError(ep: Endpoint, err: JsonRpcError): Error {
+  /**
+   * KEEP-35: the probe's eth_simulateV1 is the production request (same fields, explicit number and time). It is a
+   * no-op call, so its time only has to follow the head: wall clock + 60 s, with no extra header read that could
+   * itself fail and be mistaken for the method's support.
+   */
+  #probeSimulation(head: number): unknown[] {
+    return simulateV1Params({ from: PROBE_ADDRESS, to: PROBE_ADDRESS, data: "0x", gas: 100_000n }, head, BigInt(Math.floor(this.#now() / 1000) + 60));
+  }
+
+  #fromRpcError(ep: Endpoint, err: JsonRpcError, pinned?: number): Error {
     if (isExecutionAnswer(err)) return new ExecutionRevert(ep.label, err.code, String(err.message ?? ""), err.data as string | undefined);
     const cls: FailureClass = err.code === -32005 ? "rate-limit" : "rpc-error";
     const text = String(err.message ?? "").slice(0, 160);
-    return new EndpointFailure(cls, ep.label, `${err.code} ${text}`, { rpcCode: err.code, rpcMessage: text });
+    // KEEP-34: structural, no text read: pinned above this endpoint's known head means it may lag ("header not found").
+    const behind = pinned !== undefined && ep.head > 0 && pinned > ep.head;
+    return new EndpointFailure(cls, ep.label, `${err.code} ${text}`, { rpcCode: err.code, rpcMessage: text, behind });
+  }
+
+  /**
+   * R2-K-7: one eth_blockNumber on `ep` to refresh its recorded head; a failure leaves it as it was (still "behind").
+   * RA-K-4: single-flight per endpoint (concurrent calls share the read) and at most one per HEAD_REFRESH_MIN_MS; a
+   * throttled call keeps the head it has (the verdict then rests on a head at most that old).
+   */
+  #refreshHead(ep: Endpoint, timeoutMs?: number): Promise<void> {
+    if (ep.headRefresh) return ep.headRefresh;
+    if (this.#now() - ep.headRefreshAt < HEAD_REFRESH_MIN_MS) return Promise.resolve();
+    ep.headRefreshAt = this.#now();
+    const read = (async () => {
+      try {
+        const msg = (await this.#post(ep, "eth_blockNumber", JSON.stringify({ jsonrpc: "2.0", id: this.#id++, method: "eth_blockNumber", params: [] }), timeoutMs)) as { result?: unknown } | null;
+        const n = msg && typeof msg === "object" ? parseQuantity(msg.result) : null;
+        if (n !== null && n > ep.head) ep.head = n;
+      } catch { /* unknown: the error stays classified behind, which fails over */ }
+    })();
+    ep.headRefresh = read;
+    void read.finally(() => { if (ep.headRefresh === read) ep.headRefresh = undefined; });
+    return read;
   }
 
   /** The endpoint answered (a result, a revert or a deterministic error): its hang streak ends. */
@@ -393,7 +432,14 @@ export class RpcPool {
         error?: JsonRpcError;
       };
       if (msg === null || typeof msg !== "object" || Array.isArray(msg)) throw new EndpointFailure("bad-body", ep.label, "not a JSON-RPC object");
-      if (msg.error) throw this.#fromRpcError(ep, msg.error);
+      if (msg.error) {
+        const pinned = pinnedBlock(method, params);
+        // R2-K-7: "behind" must rest on a fresh head. A recorded head only moves on this endpoint's own eth_blockNumber,
+        // so it can be stale while the node has the block: read it once before a data-less error is called behind.
+        // RA-K-4: never on a rate-limit answer (-32005): that endpoint gets no extra request.
+        if (pinned !== undefined && !isExecutionAnswer(msg.error) && msg.error.code !== -32005 && ep.head > 0 && pinned > ep.head) await this.#refreshHead(ep, opts.timeoutMs);
+        throw this.#fromRpcError(ep, msg.error, pinned);
+      }
       if (msg.id !== id) throw new EndpointFailure("bad-body", ep.label, `id mismatch: sent ${id}, got ${JSON.stringify(msg.id)}`);
       if (!("result" in msg)) throw new EndpointFailure("bad-body", ep.label, "no result and no error");
       this.#answered(ep, method, t0);
@@ -638,7 +684,7 @@ export class RpcPool {
       if (now - ep.simulateCheckedAt < SIMULATE_RECHECK_MS) continue;
       ep.simulateCheckedAt = now;
       try {
-        await this.#once(ep, "eth_simulateV1", [{ blockStateCalls: [{ calls: [{ from: PROBE_ADDRESS, to: PROBE_ADDRESS, data: "0x" }] }] }, "latest"]);
+        await this.#once(ep, "eth_simulateV1", this.#probeSimulation(ep.head));
         ep.unsupported.delete("eth_simulateV1");
         ep.caps.simulate = "supported";
         this.#log.info("rpc endpoint serves eth_simulateV1 again", { endpoint: ep.label });
@@ -816,11 +862,19 @@ export class RpcPool {
     const active = this.#eps.filter((e) => e.state === "active" && now >= e.rateLimitedUntil);
     const weak = new Map(active.map((ep) => [ep, this.#weak(ep, method, now)]));
     const eps = [...active].sort((a, b) => Number(weak.get(a)) - Number(weak.get(b)) || a.priority - b.priority);
+    // KEEP-36: the whole call honours the RPC deadline; each endpoint gets at most what is left of it. An endpoint not
+    // asked before the deadline has not answered (so a requireAll negative stays inconclusive).
+    const deadline = now + this.#deadlineMs;
     for (const ep of eps) {
       if (!o.requireAll && weak.get(ep) && healthyAnswered > 0 && now - (ep.weakProbeAt.get(method) ?? 0) < WEAK_PROBE_MS) continue;
+      const left = deadline - this.#now();
+      if (left <= 0) {
+        attempts.push({ endpoint: ep.label, cls: "timeout", message: "not asked: the call deadline passed" });
+        continue;
+      }
       if (weak.get(ep)) ep.weakProbeAt.set(method, now);
       try {
-        const r = await this.#once(ep, method, params);
+        const r = await this.#once(ep, method, params, { timeoutMs: Math.max(1, Math.min(this.#timeoutMs, left)) });
         if (r !== null && r !== undefined && o.accept && !o.accept(r)) {
           attempts.push({ endpoint: ep.label, cls: "bad-body", message: `malformed ${method} answer` });
           this.#log.warn("rpc malformed answer", { method, endpoint: ep.label });
@@ -1135,8 +1189,8 @@ export class RpcPool {
     }
     // eth_simulateV1 (P9's mandatory preflight) and the `finalized` tag: measured, never assumed.
     ep.unsupported.clear();
-    const sim = await rung(() => this.#once(ep, "eth_simulateV1", [{ blockStateCalls: [{ calls: [{ from: PROBE_ADDRESS, to: PROBE_ADDRESS, data: "0x" }] }] }, hex(head)]),
-      (f) => !transient(f));
+    // KEEP-35: probe with the production request shape (core/rpc/simulate.ts), timestamp included.
+    const sim = await rung(() => this.#once(ep, "eth_simulateV1", this.#probeSimulation(head)), (f) => !transient(f));
     if (sim === "ok") caps.simulate = "supported";
     else if (ep.unsupported.has("eth_simulateV1")) caps.simulate = "unsupported";
     else if (sim === "inconclusive") incomplete.push("simulate");

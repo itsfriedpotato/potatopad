@@ -12,7 +12,8 @@ import type { ReadRpc } from './read.ts';
 import { P9Store } from './persistence.ts';
 import { P9Planner } from './planner.ts';
 import { P9Module } from './module.ts';
-import { P9Simulator, createP9Verifier } from './simulation.ts';
+import { P9Simulator, createP9Verifier, markSimulateFallback } from './simulation.ts';
+import { nullLogger } from '../../core/log/index.ts';
 
 /** Explicit operator deployment bindings. Undefined configuration means disabled. */
 export function createP9Runtime(input: {
@@ -76,9 +77,11 @@ export function createP9Runtime(input: {
             bondRefresh = { cadenceBlocks };
         }
     }
+    // DR-K-13: every eth_call fallback use, in planning or in a lane's final-gas preflight, raises the critical alert.
+    const onFallback = (action: { kind: string }) => markSimulateFallback(input.store, input.log ?? nullLogger, action.kind);
     const planner = new P9Planner(reader, store, addresses, input.wallets, {
         floorRaw, rateBlocks: 10n, bucketWindow: 1200n, creatorEpochPage, bondRefresh,
-    }, new P9Simulator(rpc, input.maxGas));
+    }, new P9Simulator(rpc, input.maxGas, onFallback));
     const module = new P9Module(planner);
     const bindings = params.dexFactories ?? [];
     if (!Array.isArray(bindings)) throw Error('P9 dexFactories must be an array');
@@ -91,6 +94,6 @@ export function createP9Runtime(input: {
         return { address: binding.address.toLowerCase() as Address, kind: binding.kind as FactoryConfig['kind'],
             fromBlock: integer(binding.fromBlock, 'factory fromBlock') };
     });
-    return { module, store, reader, deploymentBlock, verifier: createP9Verifier(rpc),
+    return { module, store, reader, deploymentBlock, verifier: createP9Verifier(rpc, onFallback),
         factories: new P9FactoryFollower(module, factories) };
 }

@@ -19,6 +19,8 @@ import { status, recordSnapshot } from "../core/api/status.ts";
 import type { WalletSnapshot } from "../core/api/status.ts";
 import { evaluateAlerts, deliverAlerts } from "../core/alerts/engine.ts";
 import { scanP9Factories } from "../modules/p9/factories.ts";
+import { settleSimulateFallbackIfServed } from "../modules/p9/simulation.ts";
+import { c9P8Source, stateC9Watch } from "../modules/p9/c9.ts";
 import { isP9Quarantined } from "../modules/p9/quarantine.ts";
 import { alertText, raiseAlert, resolveAlert } from "../core/alerts/index.ts";
 import { GasPlanner } from "../core/gas/index.ts";
@@ -82,6 +84,11 @@ try {
         throw new Error("P9 runtime requires explicit p9MonitorFile");
     // Day-one D1 item 11: a missing or invalid p9 monitor config raises config-invalid:p9MonitorFile, not a silent crash.
     const monitors = p9 ? createP9MonitorRuntime(p9.module, readConfigFile(store, log, "p9MonitorFile", ops.p9MonitorFile!, JSON.parse)) : undefined;
+    // R2-K-3: the C9 watch covers Portal 8 pools whatever the P8 crank mode: with P8 OFF a read-only watcher
+    // discovers its launches from the same p8.yaml params. Stated at startup and on /status (`c9`).
+    const c9 = c9P8Source(cfg.modules.p8, p8, params => new P8Runtime(store, rpc, params, log));
+    const p8Watch = monitors ? c9.watcher : undefined;
+    stateC9Watch(store, log, Boolean(monitors), c9.source);
     const p9Head = p9 && monitors ? new HeadFollower(store, rpc, p9Follower(p9.module, monitors.monitor.policy.identityClaims, () => setRuntime(store, "p9:head-gap", Number(getRuntime(store, "p9:head-gap") ?? 0) + 1))) : undefined;
     // Day-one D1 item 7: a misconfigured webhook is still refused at startup (H-1): webhook() throws and the
     // crank crash-loops, which shows on /healthz (the remaining channel). A FAILING (but valid) channel is
@@ -111,6 +118,15 @@ try {
                     onAccessListUnsupported: () => raiseAlert(store, log, `rpc:access-list-degraded:${cfg.chainId}`, "critical",
                     { note: "no RPC endpoint serves eth_createAccessList; gas bounds now use a padded eth_estimateGas with no EIP-2930 warm-list correction. assertExecutable still re-checks at the final gas limit. Restore an endpoint that serves eth_createAccessList." }, Date.now()) }),
                 lease: new WalletLease(store, cfg.chainId, signer.address, { ttlMs: cfg.sender.leaseTtlMs }), journal: new Journal(store, cfg.chainId), gate, log,
+                // KEEP-75: a cancel of a switched-off module's nonce needs only the global switch (send.json send:true, SEND=1).
+                cancelGate: signGate,
+                // R2-K-5: only send.json's own `false` for the row's module cancels (never a derived gate or a failed read).
+                switchedOff: (module: string) => control.switchedOff(module),
+                // RA-K-1: why `gate` is closed, named in the per-nonce `module-gated` alert.
+                gateReason: (module: string) => control.closedReason(module) ?? (wallet.role === "hub"
+                    ? (module !== "ops" ? `a hub lane sends only ops, not ${module}` : "hub top-ups are disabled (operations.json hubTopups.enabled is not true)")
+                    : module === "p8" ? (!p8 ? "the P8 module is not running in this crank (p8.yaml mode OFF or absent)" : "the P8 live gate is closed: p8.yaml mode or send no longer allows sending, failover is not allowed, or its params changed since start")
+                    : `a crank lane does not send ${module}`),
                 options: { dropMs: cfg.sender.dropMs, confirmDepth: cfg.sender.confirmDepth }, semanticVerifiers: { ops: nativeTopupVerifier, ...(p8 ? { p8: p8.verifier } : {}), ...(p9 ? { p9: p9.verifier } : {}) } });
             // B-3: registered before open(), so a failed open is released on the way out.
             lanes.push(lane);
@@ -208,6 +224,8 @@ try {
             }
         },
         alerts: async () => {
+            // R2-K-6: the fallback's recovery notice in every process setup (a holder-only P9 deployment has no crank P9 pass).
+            await settleSimulateFallbackIfServed(store, log, rpc).catch(error => log.warn("simulate-fallback settle failed", { error: alertText(error) }));
             evaluateAlerts(store, log, status(store, serviceHeartbeats(Boolean(ops.holderFile), Boolean(ops.ledgerFile))));
             if (hook)
                 await deliverAlerts(store, hook);
@@ -231,6 +249,8 @@ try {
                 }
             },
         } : {}),
+        // R2-K-3: read-only Portal 8 discovery for the C9 watch (P8 module OFF): no escrow reads, plans or sends.
+        ...(p8Watch ? { p8: async () => { await p8Watch.discover(await rpc.blockNumber()); } } : {}),
         ...(p9 && p9Head ? { p9Reconcile: async () => { await reconcileP9(p9.module, p9Head, BigInt(await rpc.blockNumber())); } } : {}),
         ...(monitors ? { p9Identity: { intervalMs: monitors.identityPollMs, run: async () => { await monitors.runner.identity(BigInt(await rpc.blockNumber())); } }, p9Monitor: async () => { await monitors.runner.pass(BigInt(await rpc.blockNumber())); } } : {}),
         ...(p9 ? { p9: async () => {
@@ -243,16 +263,12 @@ try {
                     error => raiseAlert(store, log, "registry-quarantine-clear:p9", "warn", { error: alertText(error) }));
                 // Factory discovery only feeds markPool candidates: a refused pair must not stop planning.
                 await scanP9Factories(store, log, p9.factories, block);
-                // Day-one D1 item 6: eth_simulateV1 is needed for every plan and final-gas preflight. When no
-                // endpoint serves it (-32601 everywhere) P9 no longer halts: the P9 simulator falls back to
-                // eth_call per call (spec §8.4) and keeps planning/sending in degraded mode. Raise CRITICAL that
-                // the fallback is active (sends gated on a non-reverting eth_call, not proven logs); resolve it
-                // once a serving endpoint returns. Endpoints are re-probed every minute.
-                if (!rpc.supports("eth_simulateV1") && !(await rpc.recheckSimulate()))
-                    raiseAlert(store, log, "rpc:simulate-fallback", "critical", { endpoints: rpc.snapshot().map(e => ({ endpoint: e.endpoint, state: e.state, simulate: e.caps.simulate, unsupported: e.unsupported })),
-                        note: "no RPC endpoint serves eth_simulateV1 (method not found). P9 is running on the degraded eth_call fallback (spec §8.4): sends are gated on a non-reverting eth_call, not on proven semantic logs. Add or switch to an endpoint that serves eth_simulateV1." });
-                else
-                    resolveAlert(store, "rpc:simulate-fallback");
+                // Day-one D1 item 6: eth_simulateV1 is needed for every plan and final-gas preflight. When no endpoint serves
+                // it (-32601 everywhere) P9 does not halt: the P9 simulator falls back to eth_call per call (spec §8.4).
+                // DR-K-13 / R2-K-6 (M, 2026-10-13, decision 2): each fallback USE raises the critical rpc:simulate-fallback
+                // (P9Simulator → markSimulateFallback), paged at the first use and hourly while uses continue; nothing is
+                // raised here without a use. The way back (served again, unused for 5 min) is settled in the alerts job.
+                await settleSimulateFallbackIfServed(store, log, rpc);
                 // Day-one D1 item 6: an endpoint that answers eth_simulateV1 with an error OTHER than -32601
                 // reports caps.simulate "unknown" and otherwise only produces per-launch plan errors. Surface it
                 // once as a top-level alert instead of a silent per-launch warn.

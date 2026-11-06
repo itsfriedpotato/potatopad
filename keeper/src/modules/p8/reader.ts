@@ -138,7 +138,9 @@ export class P8Reader {
                 this.db.save(x.launch, x.block); };
         });
         const expected = await this.call<bigint>(this.config.portal, 'launchCount', [], block), seen = this.db.launches().length;
-        return { seen, expected: expected.toString(), complete: BigInt(seen) === expected && this.db.cursor('launches')?.block === block };
+        const scanned = this.db.cursor('launches')?.block === block;
+        // RA-K-5: `scanned` (the launch log scan reached the head) lets the C9 watch tell "no launch found" from "not yet".
+        return { seen, expected: expected.toString(), complete: BigInt(seen) === expected && scanned, scanned };
     }
     async followHolders(l: Launch, block: number, span = 1000) {
         return this.page('holders:' + l.token, l.token, toEventSelector('Transfer(address,address,uint256)'), block, span, async (logs) => {

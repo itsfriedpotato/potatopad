@@ -25,7 +25,7 @@ function crankedLog(): Log {
     return { address: EX, topics: encodeEventTopics({ abi: [e], eventName: 'Cranked', args }) as Hex[], data: encodeAbiParameters(bare, bare.map(i => args[i.name!])), blockNumber: '0xa' };
 }
 // Only crank group 0 is eligible (group 1 budget is zero); each cranks() pass makes one attempt.
-const STATE = { block: 0n, launchState: [0n, 0, 0, 0], bucketState: [0, 0, 0, 0n, 0n], bucketLevelsNow: [0n, 0n, 0n, 0n], budgets: { burn: 10n, liquidity: 0n, lock: 0n }, minCrankRaw: 1n };
+const STATE = { block: 0n, launchState: [0n, 0, 0, 0], bucketState: [0, 0, 0, 0n], bucketLevelsNow: [0n, 0n, 0n, 0n], budgets: { burn: 10n, liquidity: 0n }, minCrankRaw: 1n };
 
 /** A simulator whose fallback flag and returned receipt are controllable. */
 class FakeSim implements ActionSimulator {

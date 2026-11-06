@@ -47,7 +47,7 @@ export function bindCaller(action: SendAction, wallet: string): SendAction {
 }
 /** Review round 1 (R2, design 8): actions that move the same pool, budget or contract balance go out one at a time. */
 export const P9_GROUPS: Readonly<Record<string, readonly string[]>> = {
-    launch: ['crankBuy', 'crankLiquidity', 'retryLock', 'pushTreasury'],
+    launch: ['crankBuy', 'crankLiquidity', 'pushTreasury'],
     router: ['redeem', 'distribute', 'withdraw', 'sweepNativeDust'],
     desk: ['expire', 'withdrawRouterFees'],
 };
@@ -144,7 +144,7 @@ export const p9Verifier: SemanticVerifier = {
         if(d.action==='claimCreatorEpoch'&&a.length!==1)throw Error('P9 creator overload mismatch');
         if((d.action==='claimCreatorLeg'||d.action==='claimCreatorEpoch') && String(a[0])!==d.epoch)
             throw Error('P9 creator epoch mismatch');
-        const argKey: Partial<Record<Action, string>> = { crankBuy: 'token', crankLiquidity: 'token', retryLock: 'token', claimDividendsFor: 'holder', redeem: 'quote', distribute: 'token', expire: 'appId', markPool: 'pool', refreshBondPrice: 'quote' };
+        const argKey: Partial<Record<Action, string>> = { crankBuy: 'token', crankLiquidity: 'token', claimDividendsFor: 'holder', redeem: 'quote', distribute: 'token', expire: 'appId', markPool: 'pool', refreshBondPrice: 'quote' };
         const key = argKey[d.action];
         if (key && String(a[0]).toLowerCase() !== String(m[key]).toLowerCase())
             throw Error('P9 target argument mismatch');
