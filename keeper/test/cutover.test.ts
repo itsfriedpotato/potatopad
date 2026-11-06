@@ -824,3 +824,55 @@ test("cutover-compare acceptance: exit codes and refusals; never writes", async 
     } finally { ro.close(); }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+// ---------------------------------------------------------------- round 8 T4: the cutover with Portal 9 live
+
+test("round 8 T4: C.4 leaves Portal 9's alerts out (listed under portal9) and still fails on P6/P7/P8, sender and v4-protocol-fee alerts", () => {
+  const now = T + 7_200_000;
+  const run = (keys: string[]) => {
+    const { path, dir, store } = acceptanceStore();
+    try {
+      healthy(store, now);
+      for (const k of keys) store.db.run("INSERT INTO alerts(key,severity,state,first_at,last_at) VALUES(?,'critical','firing',?,?)", k, now - 60_000, now);
+      store.close();
+      const ro = openReadOnly(path);
+      try { return acceptance(ro.store, { sinceMs: T, nowMs: now }); } finally { ro.close(); }
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  };
+  const p9 = ["p9:twap-guard-missing:XAUM", "p9:cto-inactive", "p9:addon-feed-stale:0x4200000000000000000000000000000000000006", "p9:unmarkable-pool:0xabc",
+    "p9-reorg-loop:launches", "c9:p8-unwatched", "c9:not-watching", "reverted:0x00000000000000000000000000000000000000aa:dividends", "silent-noop:p9-fallback:0xt:crank",
+    "reverted:p9:crank", "silent-noop:addon:poke", "holders:rescan-added:p9:0x00000000000000000000000000000000000000aa", "holders:rescan-error:p9", "holder-p9-gate-off"];
+  const r = run(p9), c = crit(r, "alerts-quiet");
+  assert.equal(c.pass, true, "Portal 9's alerts alone do not fail C.4");
+  assert.deepEqual((c.detail as { portal9: { key: string }[] }).portal9.map((a) => a.key).sort(), [...p9].sort(), "they are listed, not dropped");
+  for (const loud of ["reverted:p6p7:collect", "p8:launch-unplanned:0xt", "v4-protocol-fee:0x01", "rpc:simulate-fallback", "stuck:5042:0xw1:4", "wallet-low:0xw1", "reverted:p8:claimTreasury", "module-gated:5042:0xw1:3", "holders:rescan-added:p8:0xt", "holders:rescan-error:p8"]) {
+    const x = crit(run([...p9, loud]), "alerts-quiet");
+    assert.equal(x.pass, false, loud);
+    assert.deepEqual((x.detail as { alerts: { key: string }[] }).alerts.map((a) => a.key), [loud]);
+  }
+});
+
+test("round 8 T4: rollback step 2 waits only for P6/P7 and P8 rows (inflight --modules p6p7,p8), Portal 9 and the add-on keep sending", async () => {
+  const { path, dir, store } = acceptanceStore();
+  try {
+    journal(store, { id: 1, action: "a", targets: ["p9:x"], state: "pending", module: "p9", kind: "crank" });
+    journal(store, { id: 2, action: "b", targets: ["addon:x"], state: "pending", module: "addon", kind: "poke", wallet: "0xw2" });
+    store.close();
+    let r = await cutoverCompare(["inflight"], { KEEPER_DB_PATH: path }) as { code: number; report: Record<string, any> };
+    assert.equal(r.code, 2, "without --modules every module counts");
+    r = await cutoverCompare(["inflight", "--modules", "p6p7,p8"], { KEEPER_DB_PATH: path }) as { code: number; report: Record<string, any> };
+    assert.deepEqual([r.code, r.report.inFlight, r.report.modules], [0, [], ["p6p7", "p8"]]);
+    const w = Store.open(path);
+    journal(w, { id: 3, action: "c", targets: ["p8:0xt:claimTreasury"], state: "pending", module: "p8", kind: "claimTreasury", wallet: "0xw1", nonce: 9 });
+    w.close();
+    r = await cutoverCompare(["inflight", "--modules", "p6p7,p8"], { KEEPER_DB_PATH: path }) as { code: number; report: Record<string, any> };
+    assert.equal(r.code, 2);
+    assert.deepEqual(r.report.inFlight.map((x: object) => ({ ...x })), [{ wallet: "0xw1", rows: 1, minNonce: 9, maxNonce: 9 }]);
+    await assert.rejects(cutoverCompare(["inflight", "--modules", "p6p7,nope"], { KEEPER_DB_PATH: path }), /--modules/);
+    // The runbook's rollback is the module switches with send left on, not send: false (which stops Portal 9 and the feed).
+    const book = readFileSync(join(root, "docs", "CUTOVER_RUNBOOK.md"), "utf8");
+    assert.match(book, /set `modules\.p6p7: false` and\s+`modules\.p8: false`, and \*\*leave `"send": true`\*\*/);
+    assert.match(book, /inflight --modules p6p7,p8; echo "exit \$\?"/);
+    assert.doesNotMatch(book, /step 1 of §D \(`"send": false`\)/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

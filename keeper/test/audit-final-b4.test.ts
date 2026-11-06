@@ -114,7 +114,7 @@ test('AF-86 (AF-25): the crank records a stall on no idle lane and on an underfu
     // Run B5: unless every crank lane is busy settling our own P8 send (test/audit-final-b5.test.ts).
     assert.match(source, /settling \? \{ settling \} : \{ stall: "no-idle-lane" as const \}/);
     // Run B16 item 5(a): the stall comes from the tick's sends (underfunded, or every send refused or dropped).
-    assert.match(source, /const stall = p8SendStall\(plan\.actions\.length, results, threw\);/);
+    assert.match(source, /const stall = p8SendStall\(plan\.actions\.length, results, threw, plan\.errors\.length\);/);
     assert.match(source, /const crankWallets = ops\.wallets\.filter\(w => w\.role === "crank"\)/);
 });
 

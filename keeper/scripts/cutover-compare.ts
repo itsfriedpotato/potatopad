@@ -14,6 +14,7 @@ import { IncompleteError, blockAtOrAfter, classifyTx, compare, oldKeeperGas, poo
 import type { ChainBlock, ChainReader, GasStat } from "../src/core/cutover/shadow.ts";
 import { acceptance, historySince, inFlight, loadEpisodes, loadRegistry, loadUptime, openReadOnly, registryCoverage } from "../src/core/cutover/store.ts";
 import { p8CutoverReadiness } from "../src/modules/p8/operations.ts";
+import { SEND_SWITCHES } from "../src/core/supervisor/send-control.ts";
 
 /** A crank gap longer than this makes a shadow run incomplete even with no old-keeper duty inside it. A restart is
  * shorter: /healthz was green again 183.6 s after a whole-service kill -9 (AUDIT_STEP2_2026-10-06.md §8). */
@@ -25,7 +26,7 @@ export const HELP = `Usage:
   node scripts/cutover-compare.ts shadow --wallets 0xOLD1,0xOLD2 --from 2026-10-08T00:00:00Z --to 2026-10-09T00:00:00Z
   node scripts/cutover-compare.ts shadow --wallets 0xOLD1,0xOLD2 --from-block N --to-block M
   node scripts/cutover-compare.ts acceptance --since 2026-10-10T12:00:00Z [--baseline shadow.json]
-  node scripts/cutover-compare.ts inflight
+  node scripts/cutover-compare.ts inflight [--modules p6p7,p8]
   node scripts/cutover-compare.ts preflight
   node scripts/cutover-compare.ts --help
 
@@ -64,6 +65,8 @@ acceptance  After switching sending on (runbook §C): backlog, duplicate and no-
 
 inflight    What the Global Keeper still has in flight per wallet (pending, or included and not yet settled): one
             indexed query, for the rollback (runbook §D step 2). Store only.
+  --modules LIST    only these send modules' rows (comma-separated, e.g. p6p7,p8): with Portal 9 live the rollback
+                    leaves p9 and addon sending, so step 2 waits for P6/P7 and P8 only
 
 preflight   AF-25 (runbook §B step 0): may the old keeper be stopped? oldKeeperStoppable is true only when the Global
             Keeper's Portal 8 failover crank has been live (gate open, not module-gated) for a full pass: every known
@@ -233,12 +236,15 @@ export function acceptanceCommand(argv: string[], env: NodeJS.ProcessEnv, now = 
 
 /** Rollback step 2 (runbook §D): what the GK still has in flight. One indexed query; exit 0 when nothing, 2 otherwise. */
 export function inflightCommand(argv: string[], env: NodeJS.ProcessEnv): { code: number; report: unknown } {
-  parseArgs({ args: argv, strict: true, options: {} });
+  const { values } = parseArgs({ args: argv, strict: true, options: { modules: { type: "string" } } });
   if (!env.KEEPER_DB_PATH) throw Error("KEEPER_DB_PATH is required");
+  // Round 8 T4: --modules p6p7,p8 waits only for those modules' rows (rollback with Portal 9 live, runbook §D).
+  const modules = values.modules === undefined ? undefined : values.modules.split(",").map((m) => m.trim()).filter(Boolean);
+  if (modules && (!modules.length || modules.some((m) => !SEND_SWITCHES.includes(m)))) throw Error(`--modules: a comma-separated list of ${SEND_SWITCHES.join(", ")}`);
   const ro = openReadOnly(env.KEEPER_DB_PATH);
   try {
-    const rows = inFlight(ro.store);
-    return { code: rows.length ? 2 : 0, report: { tool: "keeper/scripts/cutover-compare.ts inflight", inFlight: rows } };
+    const rows = inFlight(ro.store, modules);
+    return { code: rows.length ? 2 : 0, report: { tool: "keeper/scripts/cutover-compare.ts inflight", ...(modules ? { modules } : {}), inFlight: rows } };
   } finally { ro.close(); }
 }
 

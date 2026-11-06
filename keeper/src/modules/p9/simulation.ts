@@ -1,7 +1,7 @@
 import type { SemanticVerifier } from '../../core/sender/index.ts';
 import { ARC_MAX_TX_GAS, GasRefusal } from '../../core/gas/index.ts';
 import { p9Verifier, verifyP9 } from './receipts.ts';
-import { revertName } from './abi.ts';
+import { WRAPPED_ERROR_SELECTOR, revertName, unwrapRevert } from './abi.ts';
 import { headerTimestamp, simulateV1Params } from '../../core/rpc/simulate.ts';
 import type { Address } from 'viem';
 import type { Action } from '../../core/sender/index.ts';
@@ -152,8 +152,16 @@ export class P9Simulator implements ActionSimulator {
 export function revertText(error: unknown): string {
     const e = error as { code?: unknown; message?: unknown; data?: unknown };
     if (e && typeof e === 'object') {
-        const name = revertName(e.data);
-        return JSON.stringify({ ...(name !== undefined ? { error: name } : {}), code: e.code, message: e.message, data: e.data }).slice(0, 512);
+        // Round 8 T8 (T16): a v4 WrappedError keeps its innermost revert as `inner` (before `data`, which may be cut).
+        const wrapped = typeof e.data === 'string' && e.data.toLowerCase().startsWith(WRAPPED_ERROR_SELECTOR) ? unwrapRevert(e.data) : undefined;
+        const innerData = typeof wrapped === 'string' && wrapped !== e.data ? wrapped : undefined;
+        const name = revertName(innerData ?? e.data);
+        const body = { ...(name !== undefined ? { error: name } : {}), code: e.code, message: e.message, ...(innerData !== undefined ? { inner: innerData.slice(0, 330) } : {}), data: e.data };
+        const text = JSON.stringify(body);
+        if (text.length <= 512) return text;
+        // Cut the raw data, not the JSON: the result stays parseable (ar5Revert and the alerts read it as JSON).
+        const room = 512 - JSON.stringify({ ...body, data: '' }).length - 1;
+        return room > 10 && typeof e.data === 'string' ? JSON.stringify({ ...body, data: `${e.data.slice(0, room)}…` }) : text.slice(0, 512);
     }
     return String(error).slice(0, 512);
 }

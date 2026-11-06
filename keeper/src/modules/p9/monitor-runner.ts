@@ -1,5 +1,5 @@
 import type { Address } from 'viem';
-import { alertText, raiseAlert } from '../../core/alerts/index.ts';
+import { alertText, raiseAlert, resolveAlert } from '../../core/alerts/index.ts';
 import type { P9Monitor } from './monitor.ts';
 import { ROUTE_CHECK_BLOCKS } from './monitor-route.ts';
 
@@ -62,6 +62,8 @@ export class P9MonitorRunner {
                 for (const part of parts) assets.add(part.toLowerCase() as Address);
             } else if (kind !== 0) throw Error('unknown quote kind');
         });
+        // Round 8 T8: the bond read of each launch quote, simulated read-only (the refresh duty is off by M's ruling).
+        for (const quote of quotes) await run(`bond:${quote}`, () => p.probeBondRefresh(quote, launches.filter(l => l.quote.toLowerCase() === quote), block));
         // Run B11 item 4 (A11 (f)): a route check (prices: the pools' liquidity, dollars and candidates) runs at most every
         // routeCheckBlocks blocks per quote, not every pass; the quote's last check is its `prices:<quote>` block.
         const routeDue = (quote: Address) => {
@@ -89,7 +91,9 @@ export class P9MonitorRunner {
             const quote = q.quote.toLowerCase() as Address;
             if (assets.has(quote) || q.isUsd || q.kind !== 0 || !routeDue(quote)) continue;
             await run(`price:${quote}`, async () => {
-                if (await p.reader.call<boolean>('QuoteRegistry', p.addresses.quoteRegistry, 'revoked', [quote], block)) return;
+                // Round 8 T8: a revoked quote is not checked again, so its route alerts (p9:quote-unpriced critical among
+                // them) are resolved here; before, they stood forever.
+                if (await p.reader.call<boolean>('QuoteRegistry', p.addresses.quoteRegistry, 'revoked', [quote], block)) { settleQuoteRoute(m.store, quote, now); return; }
                 await m.prices(quote, block, now);
                 await m.twapGuard(quote, block, now);
             });
@@ -100,4 +104,22 @@ export class P9MonitorRunner {
         m.freshness(tx, m.get<{ at: number }>('pass:lastFinished')?.at ?? null, now);
         return { launches: launches.length, errors, finished: errors.length === 0 };
     }
+}
+
+/** Round 8 T8: the alert families a quote's route check (`prices`, `twapGuard`) raises, keyed `<family>:<quote>[:...]`. */
+export const QUOTE_ROUTE_ALERTS = ['p9:quote-unpriced', 'p9:price-liquidity', 'p9:price-liquidity-warn', 'p9:deeper-pool', 'p9:deeper-pool-unapproved',
+    'p9:route-thin', 'p9:route-candidate-skipped', 'p9:twap-deviation', 'p9:twap-guard', 'p9:twap-guard-missing', 'p9:twap-guard-venue'] as const;
+/**
+ * Round 8 T8: resolve every firing route alert of `quote` (and the engine's `condition:` timers for them). Exact on the
+ * quote: `<family>:<quote>` or `<family>:<quote>:<pool>`, never another quote's. Returns the keys resolved.
+ */
+export function settleQuoteRoute(store: P9Monitor['store'], quote: Address, now = Date.now()): string[] {
+    const q = quote.toLowerCase(), out: string[] = [];
+    for (const { key } of store.db.all<{ key: string }>("SELECT key FROM alerts WHERE state='firing' AND (key LIKE 'p9:%' OR key LIKE 'condition:p9:%')")) {
+        const bare = key.startsWith('condition:') ? key.slice('condition:'.length) : key;
+        if (!QUOTE_ROUTE_ALERTS.some(f => bare === `${f}:${q}` || bare.startsWith(`${f}:${q}:`))) continue;
+        resolveAlert(store, key, now);
+        out.push(key);
+    }
+    return out;
 }

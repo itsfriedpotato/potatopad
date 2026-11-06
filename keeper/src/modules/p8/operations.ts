@@ -56,23 +56,33 @@ export function p8Snapshot(runtime: P8Runtime, now = Date.now()): PortalSnapshot
  * live, `p8:launch-unplanned:<token>` (warn) fires; it resolves when the launch is planned or the window breaks.
  */
 export const P8_PASS_KEY = 'p8:cutover-pass';
-export type P8Stall = 'no-idle-lane' | 'underfunded' | 'refused';
+export type P8Stall = 'no-idle-lane' | 'underfunded' | 'refused' | 'plan-error';
 /** What a P8 stall means, for the record's `windowBrokenBy` and the preflight's reasons. */
-const stallText = (stall: P8Stall) => stall === 'underfunded' ? 'a send was refused as underfunded' : stall === 'refused' ? 'every send of the planned launch was refused or dropped at the lane' : 'no idle crank lane';
+const stallText = (stall: P8Stall) => stall === 'underfunded' ? 'a send was refused as underfunded'
+    : stall === 'refused' ? 'every send of the planned launch was refused or dropped at the lane'
+    : stall === 'plan-error' ? 'a due duty of the planned launch failed simulation or its read (plan errors)'
+    : 'no idle crank lane';
 /**
  * Run B16 item 5(a) (Andrew round 7): the stall of a tick that planned a launch. None when a send went out (submitted
  * or journaled-unsent) or the plan had nothing to send; `underfunded` when a send was refused as underfunded;
  * `refused` when every send was refused (send-off, lease lost, busy, a closed module gate, …) or dropped, or the
  * submit threw. Before run B16 such a tick counted the launch as planned, so the preflight could say "stoppable"
  * after every send had been refused.
+ * Round 8 T5: `plan-error` when the plan recorded any error (`plan.errors`: a due duty whose simulation or read failed).
+ * Before, a tick whose every due duty failed simulation had no actions and no results, so it counted as "nothing to
+ * send", a planned launch, and the preflight could say "stoppable" while nothing was sent. An error beside a send that
+ * went out is a stall too: that duty is due and the new keeper is not doing it.
  */
-export function p8SendStall(actions: number, results: readonly { status: string; reason?: string }[], threw: boolean): P8Stall | undefined {
+export function p8SendStall(actions: number, results: readonly { status: string; reason?: string }[], threw: boolean, planErrors = 0): P8Stall | undefined {
     if (results.some(r => r.status === 'refused' && r.reason === 'underfunded')) return 'underfunded';
+    if (planErrors > 0) return 'plan-error';
     if (results.some(r => r.status === 'submitted' || r.status === 'journaled-unsent')) return undefined;
     return threw || actions > 0 ? 'refused' : undefined;
 }
 export interface P8PassRecord { at: number; live: boolean; reason: string | null; launches: number; streak: number; liveSince: number | null;
     lastPlannedAt: number | null; stall: P8Stall | null; crankWallets: string[];
+    /** Round 8 T5: the plan errors of this tick (at most 5), when the stall is `plan-error`. */
+    planErrors?: { target: string; error: string }[];
     /** Run B8 item 5 (B5 #3): this tick planned nothing because every crank lane was settling our own P8 send. */
     settling?: boolean;
     /** Run B13 item 1: why the planned set was cleared on this tick (null when the window held). */
@@ -86,6 +96,8 @@ export interface P8Tick {
     /** The launch planned on this tick with the gate open, or false. */
     planned: false | string;
     stall?: P8Stall; settling?: boolean; crankWallets?: readonly string[];
+    /** Round 8 T5: the plan's errors, kept on the record (the first 5) for the preflight's reasons. */
+    planErrors?: readonly { target: string; error: string }[];
 }
 /** The crank's P8 job interval (src/core/supervisor/crank.ts `p8`): one launch is planned per tick. */
 export const P8_TICK_MS = 1000;
@@ -125,7 +137,8 @@ export function recordP8Pass(store: Store, tick: P8Tick, now = Date.now(), log: 
         const unplanned = db.get<{ n: number }>('SELECT count(*) n FROM p8_pass_launches WHERE planned_at IS NULL')!.n;
         const common = { at: now, launches: known.length, lastPlannedAt: planned !== null && tick.live ? now : prev?.lastPlannedAt ?? null, stall: tick.stall ?? null,
             settling: tick.live && !tick.stall && tick.settling === true,
-            crankWallets: [...(tick.crankWallets ?? prev?.crankWallets ?? [])].map(w => w.toLowerCase()), windowBrokenBy: brokenBy, unplanned };
+            crankWallets: [...(tick.crankWallets ?? prev?.crankWallets ?? [])].map(w => w.toLowerCase()), windowBrokenBy: brokenBy, unplanned,
+            ...(tick.planErrors?.length ? { planErrors: tick.planErrors.slice(0, 5).map(e => ({ target: e.target, error: e.error.slice(0, 300) })) } : {}) };
         const record: P8PassRecord = tick.live
             ? { ...common, live: true, reason: null, streak: tick.stall ? 0 : streak, liveSince }
             : { ...common, live: false, reason: tick.reason ?? 'the P8 gate is closed', streak: 0, liveSince: null };
@@ -186,7 +199,7 @@ export function p8CutoverReadiness(store: Store, now = Date.now()): { oldKeeperS
         else if (launches === 0) reasons.push('no Portal 8 launch is known yet: the registry census has not found any');
         else if (missing.length > 0 || p8.streak < launches) reasons.push(`not a full pass yet: ${plannedSet.size} of ${launches} Portal 8 launches planned with the gate open in this live window` +
             (missing.length ? ` (not yet planned: ${missing.slice(0, 3).join(', ')}${missing.length > 3 ? ` and ${missing.length - 3} more` : ''})` : '') +
-            (p8.stall ? ` (the last tick could not send: ${stallText(p8.stall)})` : ''));
+            (p8.stall ? ` (the last tick could not send: ${stallText(p8.stall)}${p8.planErrors?.length ? `; first: ${p8.planErrors[0]!.target}: ${p8.planErrors[0]!.error}` : ''})` : ''));
         if (p8.live && launches > 0 && (p8.lastPlannedAt == null || now - p8.lastPlannedAt > P8_PASS_STALE_MS))
             // Run B8 item 5 (B5 #3): a P8 send pending past 120 s (rebroadcasting) still blocks, but is named as that.
             reasons.push(p8.lastPlannedAt == null ? 'no Portal 8 launch has been planned yet'
