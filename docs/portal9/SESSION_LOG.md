@@ -3367,3 +3367,13 @@ host (tests); not re-run: its command line on the CI fixture, `npm run test:a6` 
 - **Disclosures (detail in §9 (A23)):** the CLI gates cannot run on a fork, so three named substitutions; `measure` ran after the routes, not before; an M1 price had expired at the first switch, re-done live; the rehearsal keeper is the crank address; the opt-in for Argus tokens on M3 is a rule, not a tool gate; `make test-fork` needed the pacer named `localhost`.
 - **Tag:** `portal9-audit-2026-11-03` on `cd2da081`. Existing tags not moved.
 - **Not final:** 66 (M 41, Potato 20, Andrew 4, the dev team 1).
+
+## 2026-11-06 — Portal 9 round 8, deploy tooling fixes (branch `fix/r8-tools`, from `arc-chain` `e4a57239`)
+
+- **Items:** T1 and T17 (`b6b6ec03`), T2 (`e345cb76`), T18 tools part (`85175575`), T12 a (`fdb13c0f`), T12 b (`56eadab1`),
+  T9 (`13860a79`, `caec3f0b`), T10 (`76c96ea8`), T11 (`b7229b3f`, `a1f9517b`), T12 d (`214792de`), C3 by procedure with two
+  two-call ops (`0980d323`), T12 c (`e04dc02b`), mutants (`1c1dc192`). Full record: `audit/round8/FIXES_TOOLS.md`.
+- **`$AUDIT`** is `cd2da081` (owner, 2026-11-05: no external audit). This branch changes audited tool paths, so it needs the
+  next review round and a new tag before mainnet use.
+- No broadcast, no transaction, no RPC URL on a command line, no forge build; `contracts-portal9/src`, `script`, the add-on,
+  the keeper and the site untouched. Root `SESSION_LOG.md` untouched. Pushed to `origin fix/r8-tools`; no PR, no merge.
