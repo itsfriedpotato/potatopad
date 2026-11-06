@@ -611,6 +611,10 @@ def main(argv=None):
         bad = ac.quote_identity_problems(cfg)
         if bad:
             raise Refused("the config's quotes are not the committed deploy config's (run A21, T2): " + "; ".join(bad))
+        bad = ac.economic_pin_problems(cfg, out=sys.stdout)  # round 8 (T10)
+        if bad:
+            raise Refused("the config's values are not within their bands of the committed deploy config's (round 8, "
+                          "T10): " + "; ".join(bad))
         if not (cfg.get("addresses") or {}).get("safe"):
             raise Refused("addresses.safe is null")
         rpc = vb.make_rpc(a.rpc_url, vb.is_rehearsal(cfg)) if a.rpc_url else None

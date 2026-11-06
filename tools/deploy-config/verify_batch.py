@@ -1169,13 +1169,18 @@ def check_predicted_binding(batch, predicted_path, rehearsal=False):
 
 def config_identity(cfg, path):
     """Run A21 (T2; Andrew's round 7): every argument is taken from --config, so its quotes must be the committed deploy
-    config's (each address and its decimals; arc_constants.quote_identity_problems). Returns the --config file's
+    config's (each address and its decimals; arc_constants.quote_identity_problems), and since round 8 (T10) each
+    quote's minCrankRaw, windows and floors within their bands (arc_constants.economic_pin_problems). Returns the --config file's
     sha256, recorded in each anchor row (`configSha256`) and checked again at every signer's `verify`."""
     import arc_constants  # noqa: E402
     bad = arc_constants.quote_identity_problems(cfg)
     if bad:
         raise Refused(f"--config {os.path.basename(path)}: its quotes are not the committed deploy config's "
                       f"({os.path.relpath(arc_constants.committed_config_path(cfg), REPO)}; run A21, T2): " + "; ".join(bad))
+    bad = arc_constants.economic_pin_problems(cfg, out=sys.stdout)  # round 8 (T10): the values too, within their bands
+    if bad:
+        raise Refused(f"--config {os.path.basename(path)}: its values are not within their bands of the committed deploy "
+                      "config's (round 8, T10; AF-91's bands): " + "; ".join(bad))
     return file_sha256(path)
 
 

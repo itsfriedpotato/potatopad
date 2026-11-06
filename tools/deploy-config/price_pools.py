@@ -71,6 +71,10 @@ def check(cfg, quote, admit, state=None):
     bad = arc_constants.quote_identity_problems(cfg)
     if bad:
         raise vb.Refused("the config's quotes are not the committed deploy config's (run A21, T2): " + "; ".join(bad))
+    bad = arc_constants.economic_pin_problems(cfg, out=sys.stdout)  # round 8 (T10)
+    if bad:
+        raise vb.Refused("the config's values are not within their bands of the committed deploy config's (round 8, T10): "
+                         + "; ".join(bad))
     q = vb.quote_block(cfg, quote)
     if not isinstance(q, dict):
         raise vb.Refused(f"the config has no quote {quote!r} (quotes: {sorted(cfg.get('quotes') or {})})")

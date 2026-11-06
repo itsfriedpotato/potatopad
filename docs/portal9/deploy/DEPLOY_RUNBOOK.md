@@ -1525,7 +1525,7 @@ deploy session log:
    basket's constituents (a three-constituent basket), the price-read gas cap rule in §3 applies: at or below about
    350,000 while such a basket is admitted; check the live `priceReadGasCap()` here and record it.** To propose a route change, edit **the temp config's**
    `quotes.<Q>.pricePools` and `maxDeviationBps` by hand to the proposed pools (the values from the table's rows:
-   `twapWindow`, `minLiquidity`; never the committed config), then `price_pools.py check --config <temp> --quote <Q>`
+   `twapWindow`, `minLiquidity`; never the committed config; **round 8 (T10): every quote's `minCrankRaw`, windows and floors must stay within AF-91's bands of the committed config's (2x, 2x, 4x; a new pool's window within 2x of the quote's committed primary; `isUsd`, `flags`, `admitAtDeploy` exact), or `verify_batch.py`, `price_pools.py` and `addon_batch.py` refuse the temp config; a value M accepts outside its band is named in the temp config's `_acceptOutOfBand` list, which every tool prints as a WARNING**), then `price_pools.py check --config <temp> --quote <Q>`
    (the registry's rules). **Record:** `$H`, the admission table (the whole `admission.<Q>` block of the measurements
    file), the proposed pools and the proposed band. Rules: 1 to 3 pools; the primary a TWAP; at most one v4 pool; never
    a v4 pool next to two TWAPs; every TWAP window ≥ 600 s; band 0 for one pool, in (0, 10,000] for more (25 bps is the
