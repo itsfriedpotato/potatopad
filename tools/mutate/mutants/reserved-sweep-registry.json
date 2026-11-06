@@ -1,0 +1,33 @@
+{
+ "contract": "B1008-9 reserved-address sweep (M 2026-10-12): ArgusV6CreatorRegistry's reserved guards",
+ "file": "src/ArgusV6CreatorRegistry.sol",
+ "tests": [
+  "test/fullline/ArgusV6ReservedSweep.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "RS4",
+   "desc": "_setConfig's WALLET payee check reduced to the zero check: reassign to a reserved wallet passes",
+   "find": "            _checkPayee(token, c.wallet);",
+   "replace": "            if (c.wallet == address(0)) revert ZeroAddress();"
+  },
+  {
+   "id": "RS5",
+   "desc": "_setConfig's SPLIT leg check reduced to the zero check: reassign to a split with a reserved leg passes",
+   "find": "                _checkPayee(token, w);",
+   "replace": "                if (w == address(0)) revert ZeroAddress();"
+  },
+  {
+   "id": "RS6",
+   "desc": "_checkNewLeg's payee check reduced to the zero check: requestPayoutChange / recoverLeg to a reserved address pass",
+   "find": "    function _checkNewLeg(address token, address a) internal view {\n        _checkPayee(token, a);",
+   "replace": "    function _checkNewLeg(address token, address a) internal view {\n        if (a == address(0)) revert ZeroAddress();"
+  },
+  {
+   "id": "RS7",
+   "desc": "the registry's shared reserved check removed (every registry target)",
+   "find": "        if (IArgusV6Portal(portal).isReserved(token, a)) revert ReservedAddress(a);",
+   "replace": "        if (false && IArgusV6Portal(portal).isReserved(token, a)) revert ReservedAddress(a);"
+  }
+ ]
+}

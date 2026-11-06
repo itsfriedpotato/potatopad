@@ -1,0 +1,393 @@
+{
+ "_comment": "Re-audit (2026-10-13, session (ai)): one mutant per Part 3 guard: every RA-T-2 argument rule of verify_batch, RA-T-3 (loopback only with _standIns), RA-T-6, RA-T-9, RA-T-10, RA-T-11, and RA-T-5's Python gaps (dynamic_target's escrow identity, the broadcaster's guarded run and echo). Killed by tools/deploy-config/test_*.py.",
+ "tests": [
+  "python3",
+  "-m",
+  "unittest",
+  "discover",
+  "-s",
+  "tools/deploy-config",
+  "-p",
+  "test_*.py"
+ ],
+ "mutants": [
+  {
+   "id": "RA1",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "    if not m:\n        raise Refused(f\"meta.name",
+   "replace": "    if False:\n        raise Refused(f\"meta.name",
+   "desc": "RA-T-2: an unknown bundle name is not refused"
+  },
+  {
+   "id": "RA2",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "    if len(txs) != len(expected):",
+   "replace": "    if False:",
+   "desc": "RA-T-2: an extra or missing call is not refused"
+  },
+  {
+   "id": "RA3",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "        if lo(t[\"to\"]) != lo(to) or str(t.get(\"value\")) != \"0\" or lo(t[\"data\"]) != lo(data):",
+   "replace": "        if lo(t[\"to\"]) != lo(to) or str(t.get(\"value\")) != \"0\":",
+   "desc": "RA-T-2: a call's arguments are not compared"
+  },
+  {
+   "id": "RA4",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "        if lo(t[\"to\"]) != lo(to) or str(t.get(\"value\")) != \"0\" or lo(t[\"data\"]) != lo(data):",
+   "replace": "        if str(t.get(\"value\")) != \"0\" or lo(t[\"data\"]) != lo(data):",
+   "desc": "RA-T-2: a call's target is not compared"
+  },
+  {
+   "id": "RA5",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "        same_calls(batch, expected_configure(cfg, predicted, sigs), \"configure\")",
+   "replace": "        pass",
+   "desc": "RA-T-2: the configure bundle is not re-derived"
+  },
+  {
+   "id": "RA6",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "        same_calls(batch, expected_baskets(cfg, predicted, sigs), \"baskets\")",
+   "replace": "        pass",
+   "desc": "RA-T-2: the baskets bundle is not re-derived"
+  },
+  {
+   "id": "RA7",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "        same_calls(batch, expected_claims(cfg, predicted, sigs, rpc), \"claims\")",
+   "replace": "        pass",
+   "desc": "RA-T-2: the claims bundle is not re-derived"
+  },
+  {
+   "id": "RA8",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "        check_fund(batch, cfg, predicted, sigs, rpc)",
+   "replace": "        pass",
+   "desc": "RA-T-2: the fund bundle is not checked"
+  },
+  {
+   "id": "RA9",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "        check_canary(batch, cfg, predicted, sigs, idx, rpc, name, canary_constants())",
+   "replace": "        pass",
+   "desc": "RA-T-2: a canary bundle is not checked"
+  },
+  {
+   "id": "RA10",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "    elif rpc is None:\n        raise Refused(f\"the {kind} bundle's",
+   "replace": "    elif False:\n        raise Refused(f\"the {kind} bundle's",
+   "desc": "RA-T-2: an on-chain bundle is accepted offline"
+  },
+  {
+   "id": "RA11",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "        check_arguments(b, cfg, predicted, idx, rpc)  # RA-T-2: every argument derived or bounded",
+   "replace": "        pass",
+   "desc": "RA-T-2: anchors does not bind arguments"
+  },
+  {
+   "id": "RA12",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "    kind = check_arguments(batch, cfg, predicted, idx, rpc)  # RA-T-2",
+   "replace": "    kind = batch_kind(batch)[0]",
+   "desc": "RA-T-2: verify does not bind arguments"
+  },
+  {
+   "id": "RC1",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "    need(p[\"name\"] == k[\"NAME\"] and p[\"symbol\"] == k[\"SYMBOL\"], \"name / symbol are the canary's\")",
+   "replace": "    need(True or p[\"name\"] == k[\"NAME\"] and p[\"symbol\"] == k[\"SYMBOL\"], \"name / symbol are the canary's\")",
+   "desc": "RA-T-2: canary name / symbol not bound"
+  },
+  {
+   "id": "RC2",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "    need(lo(p[\"tokenSalt\"]) == canary_salt(\"token\", quote) and lo(p[\"partsSalt\"]) == canary_salt(\"parts\", quote),",
+   "replace": "    need(True or lo(p[\"tokenSalt\"]) == canary_salt(\"token\", quote) and lo(p[\"partsSalt\"]) == canary_salt(\"parts\", quote),",
+   "desc": "RA-T-2: canary the salts not bound"
+  },
+  {
+   "id": "RC3",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "    need((p[\"buyTaxBps\"], p[\"sellTaxBps\"]) == (k[\"BUY_TAX\"], k[\"SELL_TAX\"]) and list(p[\"alloc\"]) == k[\"ALLOC\"],",
+   "replace": "    need(True or (p[\"buyTaxBps\"], p[\"sellTaxBps\"]) == (k[\"BUY_TAX\"], k[\"SELL_TAX\"]) and list(p[\"alloc\"]) == k[\"ALLOC\"],",
+   "desc": "RA-T-2: canary taxes and alloc not bound"
+  },
+  {
+   "id": "RC4",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "    need(lo(p[\"quote\"]) == quote, \"the quote is this canary's\")",
+   "replace": "    need(True or lo(p[\"quote\"]) == quote, \"the quote is this canary's\")",
+   "desc": "RA-T-2: canary the quote not bound"
+  },
+  {
+   "id": "RC5",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "    need(pay[\"mode\"] == 0 and lo(pay[\"wallet\"]) == safe and pay[\"split\"] == [] and int(pay[\"provider\"], 16) == 0",
+   "replace": "    need(True or pay[\"mode\"] == 0 and lo(pay[\"wallet\"]) == safe and pay[\"split\"] == [] and int(pay[\"provider\"], 16) == 0",
+   "desc": "RA-T-2: canary the payout not bound"
+  },
+  {
+   "id": "RC6",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "    need(p[\"snipeList\"] == [], \"no snipe list\")",
+   "replace": "    need(True or p[\"snipeList\"] == [], \"no snipe list\")",
+   "desc": "RA-T-2: canary the snipe list not bound"
+  },
+  {
+   "id": "RC7",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "    need(p[\"maxLaunchFee\"] == 0, \"maxLaunchFee 0\")",
+   "replace": "    need(True or p[\"maxLaunchFee\"] == 0, \"maxLaunchFee 0\")",
+   "desc": "RA-T-2: canary maxLaunchFee not bound"
+  },
+  {
+   "id": "RC8",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "    need(lo(p[\"expectedTermsHash\"]) == lo(th), \"expectedTermsHash is Portal.previewTerms' hash\")",
+   "replace": "    need(True or lo(p[\"expectedTermsHash\"]) == lo(th), \"expectedTermsHash is Portal.previewTerms' hash\")",
+   "desc": "RA-T-2: canary the terms hash not bound"
+  },
+  {
+   "id": "RC9",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "    need(0 < p[\"maxSeedQuote\"] <= 2 * seed, f\"maxSeedQuote in (0, 2 x the live seed {seed}]\")",
+   "replace": "    need(True or 0 < p[\"maxSeedQuote\"] <= 2 * seed, f\"maxSeedQuote in (0, 2 x the live seed {seed}]\")",
+   "desc": "RA-T-2: canary the seed bound not bound"
+  },
+  {
+   "id": "RC10",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "        need(0 < p[\"openingBuyQuote\"] <= cap, f\"the opening buy in (0, {cap}] (1.5 x ${CANARY_BUY_USD} at the live price)\")",
+   "replace": "        need(True or 0 < p[\"openingBuyQuote\"] <= cap, f\"the opening buy in (0, {cap}] (1.5 x ${CANARY_BUY_USD} at the live price)\")",
+   "desc": "RA-T-2: canary the opening-buy bound not bound"
+  },
+  {
+   "id": "RC11",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "        need(lo(p[\"openingBuyRecipient\"]) == safe, \"the opening-buy recipient is the Safe\")",
+   "replace": "        need(True or lo(p[\"openingBuyRecipient\"]) == safe, \"the opening-buy recipient is the Safe\")",
+   "desc": "RA-T-2: canary the opening-buy recipient not bound"
+  },
+  {
+   "id": "RC12",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "        need(p[\"minTokensOut\"] > 0, \"minTokensOut > 0 (DEPLOY-11)\")",
+   "replace": "        need(True or p[\"minTokensOut\"] > 0, \"minTokensOut > 0 (DEPLOY-11)\")",
+   "desc": "RA-T-2: canary minTokensOut > 0 not bound"
+  },
+  {
+   "id": "RC13",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "        need(got == dl, \"the dev lock is the canary's terms\")",
+   "replace": "        need(True or got == dl, \"the dev lock is the canary's terms\")",
+   "desc": "RA-T-2: canary the dev-lock terms not bound"
+  },
+  {
+   "id": "RC14",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "        need(p[\"openingBuyQuote\"] == 0 and lo(p[\"openingBuyRecipient\"]) == ZERO and p[\"minTokensOut\"] == 0,",
+   "replace": "        need(True or p[\"openingBuyQuote\"] == 0 and lo(p[\"openingBuyRecipient\"]) == ZERO and p[\"minTokensOut\"] == 0,",
+   "desc": "RA-T-2: canary no opening buy off the dev-lock canary not bound"
+  },
+  {
+   "id": "RC15",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "        need(got == (0, 0, 0, 0), \"no dev lock\")",
+   "replace": "        need(True or got == (0, 0, 0, 0), \"no dev lock\")",
+   "desc": "RA-T-2: canary no dev lock off the dev-lock canary not bound"
+  },
+  {
+   "id": "RC16",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "    need(now < p[\"deadline\"] <= now + CANARY_DEADLINE_MAX, f\"the deadline in (now {now}, now + 7 days]\")",
+   "replace": "    need(True or now < p[\"deadline\"] <= now + CANARY_DEADLINE_MAX, f\"the deadline in (now {now}, now + 7 days]\")",
+   "desc": "RA-T-2: canary the deadline not bound"
+  },
+  {
+   "id": "RC17",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "    need(salt < 1 << 32 and first_hook_salt(predicted[\"line\"][\"HookFactory\"], ih, salt) == salt,",
+   "replace": "    need(True or salt < 1 << 32 and first_hook_salt(predicted[\"line\"][\"HookFactory\"], ih, salt) == salt,",
+   "desc": "RA-T-2: canary the hook salt not bound"
+  },
+  {
+   "id": "RC18",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "    same_calls(batch, seq, f\"canary {name}\")",
+   "replace": "    pass",
+   "desc": "RA-T-2: the canary call sequence is not rebuilt"
+  },
+  {
+   "id": "RC19",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "    if sig.split(\"(\")[0] != \"launch\" or \"ArgusV6Portal\" not in e.get(\"contracts\", []):",
+   "replace": "    if False:",
+   "desc": "RA-T-2: the Portal call need not be launch"
+  },
+  {
+   "id": "RC20",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "    if len(launches) != 1:",
+   "replace": "    if len(launches) < 1:",
+   "desc": "RA-T-2: two Portal calls in a canary"
+  },
+  {
+   "id": "RF1",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "    if [lo(t[\"to\"]) for t in txs] != order:",
+   "replace": "    if len(txs) != len(order):",
+   "desc": "RA-T-2: the fund's tokens and order are not bound"
+  },
+  {
+   "id": "RF2",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "        if sig != \"transfer(address,uint256)\" or lo(to) != trader:",
+   "replace": "        if sig != \"transfer(address,uint256)\":",
+   "desc": "RA-T-2: a fund transfer to anyone"
+  },
+  {
+   "id": "RF3",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "        if not 0 < amount <= cap:",
+   "replace": "        if not 0 < amount:",
+   "desc": "RA-T-2: a fund amount without a cap"
+  },
+  {
+   "id": "RF4",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "        if sig != \"transfer(address,uint256)\" or lo(to) != trader:",
+   "replace": "        if lo(to) != trader:",
+   "desc": "RA-T-2: a fund call need not be a transfer"
+  },
+  {
+   "id": "RL1",
+   "file": "tools/deploy-config/rpc.py",
+   "find": "    if is_loopback(url):\n        return bool(rehearsal)",
+   "replace": "    if is_loopback(url):\n        return True",
+   "desc": "RA-T-3: a loopback node allowed for any config"
+  },
+  {
+   "id": "RL2",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "    rpc = make_rpc(a.rpc_url, is_rehearsal(cfg))\n    n = check_chain",
+   "replace": "    rpc = make_rpc(a.rpc_url, True)\n    n = check_chain",
+   "desc": "RA-T-3: verify takes a loopback node for any config"
+  },
+  {
+   "id": "RL3",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "    return isinstance(cfg, dict) and \"_standIns\" in cfg",
+   "replace": "    return True",
+   "desc": "RA-T-3: every config counts as a rehearsal in verify_batch"
+  },
+  {
+   "id": "RL4",
+   "file": "tools/deploy-config/safe_creation.py",
+   "find": "rehearsal=\"_standIns\" in cfg)  # RA-T-3",
+   "replace": "rehearsal=True)  # RA-T-3",
+   "desc": "RA-T-3: safe-creation takes a loopback node for any config"
+  },
+  {
+   "id": "RL5",
+   "file": "tools/portal9-deploy",
+   "find": "        safe_creation.report(safe_creation.verify_config(cfg, Rpc(endpoints=[rpc_url], rehearsal=is_rehearsal(cfg))))",
+   "replace": "        safe_creation.report(safe_creation.verify_config(cfg, Rpc(endpoints=[rpc_url], rehearsal=True)))",
+   "desc": "RA-T-3: portal9-deploy safe-creation takes a loopback node"
+  },
+  {
+   "id": "RL6",
+   "file": "tools/portal9-deploy",
+   "find": "              rehearsal=is_rehearsal(cfg))  # RA-T-3: a loopback node only for a rehearsal config",
+   "replace": "              rehearsal=True)  # RA-T-3: a loopback node only for a rehearsal config",
+   "desc": "RA-T-3: etherscan-launch takes a loopback node"
+  },
+  {
+   "id": "RU1",
+   "file": "tools/portal9-deploy",
+   "find": "URL_RE = re.compile(r\"[A-Za-z][A-Za-z0-9+.-]*://(?:\\[[0-9A-Fa-f:.%A-Za-z]*\\][^\\s'\\\"`<>()\\[\\]{},;]*|[^\\s'\\\"`<>()\\[\\]{},;]+)\")",
+   "replace": "URL_RE = re.compile(r\"[A-Za-z][A-Za-z0-9+.-]*://[^\\s'\\\"`<>()\\[\\]{},;]+\")",
+   "desc": "RA-T-6: bracketed IPv6 URLs not redacted"
+  },
+  {
+   "id": "RP1",
+   "file": "tools/portal9-deploy",
+   "find": "                 \"tools/portal9-broadcast\", \"tools/deploy-config\", \"tools/portal9-eventscan\"]",
+   "replace": "                 \"tools/portal9-broadcast\", \"tools/deploy-config\"]",
+   "desc": "RA-T-9: the eventscan is not audit-bound"
+  },
+  {
+   "id": "RD1",
+   "file": "tools/portal9-broadcast",
+   "find": "                          encoding=\"utf-8\", errors=\"replace\", bufsize=1) as p:",
+   "replace": "                          encoding=\"utf-8\", bufsize=1) as p:",
+   "desc": "RA-T-10: forge's output decoded strictly"
+  },
+  {
+   "id": "RN1",
+   "file": "tools/portal9-deploy",
+   "find": "    saved, SAFE_NONCE = SAFE_NONCE, safe_nonce",
+   "replace": "    saved = SAFE_NONCE",
+   "desc": "RA-T-11: prewire ignores --safe-nonce"
+  },
+  {
+   "id": "RN2",
+   "file": "tools/portal9-deploy",
+   "find": "    require_prewire(a.rpc_url, 0 if a.safe_nonce is None else a.safe_nonce)",
+   "replace": "    require_prewire(a.rpc_url, 0)",
+   "desc": "RA-T-11: prewire's CLI drops --safe-nonce"
+  },
+  {
+   "id": "RN3",
+   "file": "tools/portal9-broadcast",
+   "find": "            pd.require_prewire(a.rpc_url, 0 if a.safe_nonce is None else a.safe_nonce)  # RA-T-11",
+   "replace": "            pd.require_prewire(a.rpc_url, 0)  # RA-T-11",
+   "desc": "RA-T-11: stage-b drops --safe-nonce"
+  },
+  {
+   "id": "RN4",
+   "file": "tools/portal9-deploy",
+   "find": "    finally:\n        SAFE_NONCE = saved",
+   "replace": "    finally:\n        pass",
+   "desc": "RA-T-11: the global nonce is not restored after prewire"
+  },
+  {
+   "id": "RT1",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "        if len(rec) >= 64 and lo(\"0x\" + rec[44:64].hex()) == lo(to) and not int.from_bytes(rec[32:44], \"big\"):",
+   "replace": "        if len(rec) >= 64 and not int.from_bytes(rec[32:44], \"big\"):",
+   "desc": "RA-T-5: an escrow named by another launch's record counts"
+  },
+  {
+   "id": "RT2",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "        if len(rec) >= 64 and lo(\"0x\" + rec[44:64].hex()) == lo(to) and not int.from_bytes(rec[32:44], \"big\"):",
+   "replace": "        if len(rec) >= 64 and lo(\"0x\" + rec[44:64].hex()) == lo(to):",
+   "desc": "RA-T-5: dirty upper bits in the record's escrow word"
+  },
+  {
+   "id": "RT3",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "    if portal and len(r) == 32 and not int.from_bytes(r[:12], \"big\"):",
+   "replace": "    if portal and len(r) == 32:",
+   "desc": "RA-T-5: dirty upper bits in token()"
+  },
+  {
+   "id": "RG1",
+   "file": "tools/portal9-broadcast",
+   "find": "    sys.exit(pd.guarded(main))",
+   "replace": "    sys.exit(main())",
+   "desc": "RA-T-5: the broadcaster runs without guarded (an uncaught error unscrubbed)"
+  },
+  {
+   "id": "RG2",
+   "file": "tools/portal9-broadcast",
+   "find": "    print(\"portal9-broadcast: \" + pd.scrub(\" \".join(cmd)), file=sys.stderr)",
+   "replace": "    print(\"portal9-broadcast: \" + \" \".join(cmd), file=sys.stderr)",
+   "desc": "RA-T-5: the forge command echoed unscrubbed"
+  }
+ ]
+}

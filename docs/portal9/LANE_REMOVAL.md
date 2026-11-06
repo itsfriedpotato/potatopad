@@ -178,6 +178,21 @@ mutation lists: `make mutate-check` passes for every lane-touched list; the new 
 - `tools/mutate/mutants/deploygates.json` G37 is stale **at the base commit** (its `find` string predates `fb2f551`'s
   reworded comment); not lane-related, not fixed here.
 
+## 5a. Status of §4–§5 after the vesting vault (2026-10-12)
+
+Closed by later work on `portal9/vesting-vault` (cited by commit); the rest stays open with its owner.
+
+| Item (§) | Status | Where |
+|---|---|---|
+| The vesting vault (§5) | **Closed**: `ArgusV6VestingVault`, the partial dev lock, the `lockVault` → `vestingVault` rename, the stage-A deploy, `CheckPortal9` pins, preflight / measure / config, eventscan's vault events, the dev-lock canary | V0 `4181b9f`, V1 `6d553f4`, V2 `81ff841`, V3 `3757dcb`, V5 `b10654b`, `163fabf`, `51f1b44`; `V5.md` |
+| The spec's vault sections (§5: §0 item 1, §6.13 R-LV-1, §7, §10 step 3.4, §15, DEC-4's vault part) | **Closed**: spec v2.30 (§0.22; R-LV-1 removed, R-VV-1…R-VV-13) | `66f046f` |
+| REQUIREMENTS rows R-LV-1, R-EX-0, R-EX-5 and the LV-qN blockers; the decisions register (§5) | **Closed**: R-LV-1 REMOVED, R-EX-0 DECIDED, the LV-qN blockers retired; register DR-C-64 done, DR-C-65…DR-C-89 | `66f046f`; the register commit of session (aa) |
+| X35 / X36 not run (§3, §4) | **Closed**: both KILLED | `e742707`; `audit/mutation/vesting-vault/RESULTS.md` |
+| `deploygates.json` G37 stale (§5) | **Closed**: re-anchored; `make mutate-check` 20 lists, 382 mutants, valid | `1a06624` |
+| `ArgusV6DeployScripts.t.sol`, `IA3DeployChecks.t.sol` not run (§4) | **Closed**: 8 / 8 and 59 / 59 (the 16 IA3 failures were a test-setup bug since `d6027722`, fixed in `a08bab1`) | `SESSION_LOG.md` (z); `V5.md` §3, §7 |
+| Pending regeneration (§5): predictions, the SafeTx anchor sheet, the `.anvil` bundles, the rehearsal fixture and log, `launch-verify-usdc-canary.json`, the keeper's and site's ABIs and PINS | **OPEN** (the dev team; M approves the regenerated config hash, DEPLOY-15) | `V5.md` §8 |
+| Keeper and site (§6) | **OPEN** (the dev team; Potato reviews): re-inventory against PR #145; the site on PR #144 | spec v2.30 §0.22 D (C6) |
+
 ## 6. What `keeper/` and `ark-web/` will need (not touched here)
 
 **Keeper** (read from `portal9/keeper-day1`, head `b0e5c96`; re-inventory against PR #145 first, design A.6):

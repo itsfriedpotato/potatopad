@@ -1,0 +1,15 @@
+{
+ "contract": "Re-audit RA-T-5 (2026-10-13): V-4 for `releaseMany` from measured balances. RM1 leaks one unit per batch to the caller; the run killed it by the new measured per-token debit (the adversarial invariant and the fixed run) and also by V-1 / V-2 of the plain suite (the leak takes the vault below `lockedTotal`), so it does not isolate the new check.",
+ "file": "src/ArgusV6VestingVault.sol",
+ "tests": [
+  "test/vault/ArgusV6VestingVaultInvariant.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "RM1",
+   "desc": "RA-T-5: releaseMany leaks one unit of the first lock's token to the caller",
+   "find": "            total += _release(ids[i]);\n",
+   "replace": "            total += _release(ids[i]);\n            if (i == 0 && total != 0) IERC20(_locks[ids[0]].token).safeTransfer(msg.sender, 1);\n"
+  }
+ ]
+}

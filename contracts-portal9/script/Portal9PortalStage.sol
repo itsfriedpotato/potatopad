@@ -12,6 +12,7 @@ import {IArgusV6FactoryWiring} from "../src/interfaces/IArgusV6Factories.sol";
 import {IArgusV6LineControl} from "../src/interfaces/IArgusV6LineControl.sol";
 import {IArgusV6QuoteRegistry} from "../src/interfaces/IArgusV6QuoteRegistry.sol";
 import {PortalWiring} from "../src/interfaces/IArgusV6Portal.sol";
+import {ArgusV6VestingVault} from "../src/ArgusV6VestingVault.sol";
 import {Portal9DeployBase, Portal9Cfg, Portal9Line} from "./Portal9DeployBase.sol";
 
 interface IPortal9Wire {
@@ -29,6 +30,38 @@ abstract contract Portal9PortalStage is Portal9DeployBase {
 
     /// @dev The Portal's creation code, linked to `lib`.
     function _portalCreationCode(address lib) internal view virtual returns (bytes memory);
+
+    /// @notice Audit round 2 R2-T-3, inside stage B (so a hand-typed run checks it too): the vault that `wire` binds to
+    ///         slot 7 has code, answers `sweeper() == addresses.safe`, and its runtime is this build's
+    ///         `ArgusV6VestingVault(Safe)` but for the CBOR metadata tail (the linked build's metadata hash differs from
+    ///         stage A's plain build, R17 Q5; the vault links no library, so nothing else does). The exact code hash and
+    ///         the line re-predicted are the plain build's `CheckPortal9PreWire`, which the tooling runs first.
+    function _requireVaultBeforeWire(Portal9Cfg memory c, Portal9Line memory l) internal {
+        address v = l.vestingVault;
+        (bool ok, bytes memory r) = v.staticcall(abi.encodeWithSignature("sweeper()"));
+        require(
+            v.code.length > 0 && ok && r.length == 32 && abi.decode(r, (address)) == c.safe,
+            "Portal9: the predicted vesting vault is not a vault of the Safe (no code, or sweeper() is not addresses.safe; R2-T-3)"
+        );
+        uint256 snap = vm.snapshotState();
+        bytes memory want = address(new ArgusV6VestingVault(c.safe)).code;
+        vm.revertToState(snap);
+        require(
+            keccak256(_withoutMetadata(v.code)) == keccak256(_withoutMetadata(want)),
+            "Portal9: the predicted vesting vault's runtime is not this build's ArgusV6VestingVault(Safe) (R2-T-3)"
+        );
+    }
+
+    /// @dev Runtime code without its CBOR metadata (the last two bytes give its length); refuses a malformed tail.
+    function _withoutMetadata(bytes memory code) internal pure returns (bytes memory out) {
+        require(code.length >= 2, "Portal9: no runtime code (R2-T-3)");
+        uint256 n = (uint256(uint8(code[code.length - 2])) << 8) | uint8(code[code.length - 1]);
+        require(n + 2 <= code.length, "Portal9: malformed metadata tail (R2-T-3)");
+        out = new bytes(code.length - n - 2);
+        for (uint256 i; i < out.length; ++i) {
+            out[i] = code[i];
+        }
+    }
 
     function _portalArgs(Portal9Cfg memory c, Portal9Line memory l) internal pure returns (bytes memory) {
         return abi.encode(
@@ -58,19 +91,19 @@ abstract contract Portal9PortalStage is Portal9DeployBase {
         w.creatorRegistry = l.creatorRegistry;
         w.takeoverDesk = l.takeoverDesk;
         w.identityClaims = l.identityClaims;
-        w.lockVault = l.lockVault;
+        w.vestingVault = l.vestingVault; // V5: the stage-A vault
         w.basketFactory = l.basketFactory;
         w.zap = l.zap;
     }
 
-    /// @notice Every stage-A contract and the lock vault must already have code (stage A ran on this chain).
+    /// @notice Every stage-A contract (the vesting vault among them since V5) must already have code (stage A ran on
+    ///         this chain).
     function _requireLineDeployed(Portal9Line memory l) internal view {
         for (uint256 i; i < N_LINE; ++i) {
             require(
                 _lineAt(l, i).code.length > 0, "Portal9: a stage-A contract has no code - run DeployPortal9Line first"
             );
         }
-        _hasCode(l.lockVault, "lockVault");
     }
 
     /// @notice Tooling D1 I9c: one one-shot setter. `isSet`: the chain already holds a value; `isExpected`: it is this
@@ -108,7 +141,7 @@ abstract contract Portal9PortalStage is Portal9DeployBase {
             w.creatorRegistry,
             w.takeoverDesk,
             w.identityClaims,
-            w.lockVault,
+            w.vestingVault,
             w.basketFactory,
             w.zap
         ];
@@ -128,7 +161,7 @@ abstract contract Portal9PortalStage is Portal9DeployBase {
         bytes memory code = _portalInitCode(c, l);
         portal = _c2Address(c.create2Deployer, _salt(c, "Portal"), code);
         gasUsed[0] = _c2Deploy(c.create2Deployer, _salt(c, "Portal"), code, portal, "Portal");
-        console2.log("  17. Portal", portal, gasUsed[0]);
+        console2.log("  18. Portal", portal, gasUsed[0]); // after the 17 stage-A contracts (V5)
 
         // The one-shot setters (§10 step 2), all by the deploy key, then the cross-check. Tooling D1 I9c: stage B is
         // re-runnable. Each setter is skipped when the chain already holds this config's value, and refused when it

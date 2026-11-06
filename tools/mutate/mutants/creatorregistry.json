@@ -1,0 +1,15 @@
+{
+ "contract": "ArgusV6CreatorRegistry (R-CR-7 / CTO-C: heartbeatBySig; 10-08 backlog item 9, cross-token and cross-chain)",
+ "file": "src/ArgusV6CreatorRegistry.sol",
+ "tests": [
+  "test/p2a/ArgusV6CreatorRegistry.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "CR1",
+   "desc": "heartbeatBySig's struct hash no longer binds the token: a payee's signature for one launch keeps another launch of the same payee alive",
+   "find": "_hashTypedDataV4(keccak256(abi.encode(HEARTBEAT_TYPEHASH, token, leg, payee, deadline, _useNonce(payee))));",
+   "replace": "_hashTypedDataV4(keccak256(abi.encode(HEARTBEAT_TYPEHASH, address(0), leg, payee, deadline, _useNonce(payee))));"
+  }
+ ]
+}

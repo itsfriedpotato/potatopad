@@ -1,0 +1,22 @@
+{
+ "_comment": "2026-10-12 (10-08 backlog window, item 6): the Portal 8 crank replay's exit status (tools/p4b-crank-replay/replay_v213.py). Its own list because its tests are its own directory's (tools/p4b-crank-replay/test_*.py), not tools/deploy-config's.",
+ "tests": [
+  "python3",
+  "-m",
+  "unittest",
+  "discover",
+  "-s",
+  "tools/p4b-crank-replay",
+  "-p",
+  "test_*.py"
+ ],
+ "mutants": [
+  {
+   "id": "RX1",
+   "file": "tools/p4b-crank-replay/replay_v213.py",
+   "find": "        return 0 if ok else 1",
+   "replace": "        return 0",
+   "desc": "10-08 backlog item 6: a FAILed skip ceiling exits 0 again (CI and scripts would read a FAIL as a pass)"
+  }
+ ]
+}

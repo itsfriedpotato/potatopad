@@ -106,19 +106,10 @@ contract ArgusV6FeesTest is Test {
         return true;
     }
 
-    function _count(string memory hay, string memory needle) internal pure returns (uint256 c) {
-        bytes memory h = bytes(hay);
-        bytes memory n = bytes(needle);
-        if (n.length > h.length) return 0;
-        for (uint256 i; i <= h.length - n.length; ++i) {
-            bool m = true;
-            for (uint256 j; j < n.length; ++j) {
-                if (h[i + j] != n[j]) {
-                    m = false;
-                    break;
-                }
-            }
-            if (m) ++c;
-        }
+    /// @dev Non-overlapping occurrences of `needle` (none of the needles above can overlap itself), by the `split`
+    ///      cheatcode. Vesting vault V2: the byte-by-byte EVM loop this replaces ran out of the per-test gas limit
+    ///      once `src/` grew (the vault and the larger `ArgusV6LaunchMath`).
+    function _count(string memory hay, string memory needle) internal pure returns (uint256) {
+        return vm.split(hay, needle).length - 1;
     }
 }

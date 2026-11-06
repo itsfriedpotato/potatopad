@@ -1,0 +1,21 @@
+{
+ "contract": "ArgusV6TaxHook bond-read reserve (R2-C-2, M 2026-10-13: 204,000; I-16 covers single-hop and two-hop Universal Router routes)",
+ "file": "src/ArgusV6TaxHook.sol",
+ "tests": [
+  "test/fullline/fork/BondReadMultiHop.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "BR1",
+   "desc": "the reserve back at C10's 187,000 (covers the worst two-hop tail 169,752 by 10.2% only)",
+   "find": "    uint256 internal constant BOND_READ_RESERVE = 204_000;",
+   "replace": "    uint256 internal constant BOND_READ_RESERVE = 187_000;"
+  },
+  {
+   "id": "BR2",
+   "desc": "the margin's two-hop case dropped: 203,000, the largest thousand below the two-hop requirement (169,752 x 1.2 = 203,703) and still above every single-hop one (155,214 x 1.2 = 186,257)",
+   "find": "    uint256 internal constant BOND_READ_RESERVE = 204_000;",
+   "replace": "    uint256 internal constant BOND_READ_RESERVE = 203_000;"
+  }
+ ]
+}

@@ -1,0 +1,15 @@
+{
+ "contract": "Re-audit RA-T-5 (2026-10-13): the adversarial campaign's freezable class is exercised and asserted (`frozenRefusals`). FZ1 never freezes the token: the campaign alone still passes; the fixed run (`test_RA_T_5_theAdversarialPathsRun`) does not.",
+ "file": "test/vault/ArgusV6VestingVaultInvariant.t.sol",
+ "tests": [
+  "test/vault/ArgusV6VestingVaultInvariant.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "FZ1",
+   "desc": "RA-T-5: the freezable token is never frozen (its refusals never happen)",
+   "find": "        f.setFrozen(!f.frozen());",
+   "replace": "        f.setFrozen(false);"
+  }
+ ]
+}

@@ -44,6 +44,7 @@ import argparse
 import json
 import math
 import os
+import sys
 from collections import Counter, defaultdict
 
 T_BURNED = "0xad94da08392f3fbbc687c319d3f5d6ffb4fa6bf86b12df0f0ff0b197aecec1b7"
@@ -506,7 +507,9 @@ def keeper_sim(a, launched, state, bundles, fees_by_tok, padd_by_tok, prices):
     return res
 
 
-def main():
+def main(argv=None):
+    """Exit status (10-08 implementation review, item 6): 1 when the --sim skip ceiling FAILs, else 0. Without --sim
+    there is no ceiling to judge, so 0."""
     ap = argparse.ArgumentParser()
     ap.add_argument("datadir")
     ap.add_argument("--rules", default="v2.14", choices=["v2.14", "v2.13", "v2"])
@@ -517,7 +520,7 @@ def main():
     ap.add_argument("--price", action="append", default=[], help="QUOTE=USD price for a non-USDC quote")
     ap.add_argument("--sim", action="store_true", help="also run the keeper simulation (bucket waits)")
     ap.add_argument("--pin", type=int, default=None, help="only logs and launches at or before this block")
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
     prices = {}
     for x in a.price:
         k, v = x.split("=")
@@ -569,7 +572,9 @@ def main():
         print("CEILING|all skips %.1f%% (<= 12) | DUST+RATE+BUCKET %.1f%% (<= 1) | launches with a wait > 10 min "
               "%d of %d = %.1f%% (<= 5) | slowed any %d | %s" % (
                   c1, c2, slow10, s["launches"], c3, s["slowed"], "PASS" if ok else "FAIL"))
+        return 0 if ok else 1
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

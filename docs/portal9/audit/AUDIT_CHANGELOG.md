@@ -73,7 +73,7 @@ IA-F round. **IA-V and IA-F: 19 rows** (V-A-01 … V-A-10, N1 … N8, IA-F3-Q1):
 added by Delta D1, now **Fixed-pending-verify** (I5). **Delta D1 (2026-10-09): 7 owner rulings** implemented
 ([below](#delta-d1)), all Fixed-pending-verify. **Tooling D1 (2026-10-10): 12 owner-ruled deploy-tooling items**
 ([below](#tooling-d1)), all Fixed-pending-verify; the treasury add-on check (part of DEPLOY-5..8) is Open. **Lane removal
-(2026-10-10): 1 owner ruling** implemented ([below](#lane-removal)), Fixed-pending-verify; it closes IA3-008.
+(2026-10-10): 1 owner ruling** implemented ([below](#lane-removal)), Fixed-pending-verify; it closes IA3-008. **Vesting vault V0–V5 (2026-10-11 … 2026-10-12): 7 rows** (VV-0 … VV-5, VV-H), owner-ruled, all Fixed-pending-verify ([below](#vesting-vault)); with them DEPLOY-16, pending in Tooling D1, is built. **The 10-08 review's test / CI backlog (2026-10-12): 10 rows** (B1008-1 … B1008-11; items 3 and 4 share B1008-3), all Fixed-pending-verify, plus one part of B1008-9 Open for its definition (the reserved-address sweep; I3 built in (ac)) ([below](#backlog-1008)); reconciled with the original review in (ac) ([`RECONCILE_1008.md`](RECONCILE_1008.md)).
 
 ### Internal audit (IA-1, IA-2, IA-3 of `portal9/ia-base` `4f507edc`, 2026-10-04)
 
@@ -113,8 +113,8 @@ lines for V-A-03, V-A-05, V-A-08 and N7 and the R-LCK-1 text that closes N6; sta
 | ID | Source audit | Severity | Title | Status | Fix commit(s) + branch | Regression tests | Spec ref |
 |---|---|---|---|---|---|---|---|
 | V-A-01 | IA-V-A | **High** (Major × Likely) | IA2-003's capture survives through the PositionManager: `take` to it, then a lone `SWEEP` to the trader (flag-1 sender, no inflow) | **Fixed** ([IA-V-C2](IA_V_C2_REPORT.md); was Fixed-pending-verify: IA-F2: deny-by-default, every excluded sender is an inflow source) | `668f2c5c`; tests `a9c2005b`, `a316f50c`; `portal9/iaf-2` | [5 tests + 1 renamed + the A3 fuzz](AUDIT_TEST_INDEX.md#va-01) | IA_V_A §2; §0.16 (deny-by-default: a §15 line, IA-F2) |
-| V-A-02 | IA-V-A | **Medium** (Critical × Unlikely) | The deploy gate accepts a contract that is not a Safe (a listed singleton in slot 0 is enough) | **Fixed** ([IA-V-C2](IA_V_C2_REPORT.md); was Fixed-pending-verify: IA-F3: check 14, the Safe's own code is its version's SafeProxy runtime) | `d3bf50de` (red first `7d270cda`); runbook `1deb3c45`; `portal9/iaf-3` | [7 tests](AUDIT_TEST_INDEX.md#va-02) | IA_V_A §2; §7 |
-| IA-F3-Q1 | IA-F3 question 1 (W3) | **Medium** (M's grade: V-A-02's cell) | A real SafeProxy can hide a module or owner through `setup`'s `(to, data)` delegatecall; no on-chain view shows it | **Fixed** ([IA-V-C2](IA_V_C2_REPORT.md); was Fixed-pending-verify: IA-F3b: `safe_creation.py` verifies the creation transaction off chain; check 15, the nonce; IA-M2 Part A: the gate refuses a null `safeCreationTx`) | `418119e6`, `334352d8`, `f5022c21`, runbook `3932bce6`; IA-M2 `2ca3f6e6`; `portal9/iaf-3` | [9 tests](AUDIT_TEST_INDEX.md#iaf3-q1) + [36 Python](AUDIT_TEST_INDEX.md#ia-f3-q1-py) | IA_R3 IA-F3 Q1, IA-F3b; runbook §5.3 step 4 |
+| V-A-02 | IA-V-A | **Medium** (Critical × Unlikely) | The deploy gate accepts a contract that is not a Safe (a listed singleton in slot 0 is enough) | **Fixed** ([IA-V-C2](IA_V_C2_REPORT.md); was Fixed-pending-verify: IA-F3: check 14 (the code's `ok[13]`), the Safe's own code is its version's SafeProxy runtime) | `d3bf50de` (red first `7d270cda`); runbook `1deb3c45`; `portal9/iaf-3` | [7 tests](AUDIT_TEST_INDEX.md#va-02) | IA_V_A §2; §7 |
+| IA-F3-Q1 | IA-F3 question 1 (W3) | **Medium** (M's grade: V-A-02's cell) | A real SafeProxy can hide a module or owner through `setup`'s `(to, data)` delegatecall; no on-chain view shows it | **Fixed** ([IA-V-C2](IA_V_C2_REPORT.md); was Fixed-pending-verify: IA-F3b: `safe_creation.py` verifies the creation transaction off chain; check 15 (the code's `ok[14]`), the nonce; IA-M2 Part A: the gate refuses a null `safeCreationTx`) | `418119e6`, `334352d8`, `f5022c21`, runbook `3932bce6`; IA-M2 `2ca3f6e6`; `portal9/iaf-3` | [9 tests](AUDIT_TEST_INDEX.md#iaf3-q1) + [36 Python](AUDIT_TEST_INDEX.md#ia-f3-q1-py) | IA_R3 IA-F3 Q1, IA-F3b; runbook §5.3 step 4 |
 | V-A-03 | IA-V-A | Low (Minor × Possible) | The inflow re-checkpoint list is unbounded per transaction and anyone in the transaction can grow it | **Fixed** ([IA-V-C2](IA_V_C2_REPORT.md); was Fixed-pending-verify: IA-F2: deduped per account per transaction; not capped, per M; the cost is a §15 line) | `668f2c5c` `portal9/iaf-2` | [2 tests](AUDIT_TEST_INDEX.md#va-03) | IA_V_A §2 |
 | V-A-04 | IA-V-A | Info | The invariant runner's same-transaction model is unproven (no `inflowTotal() == 0` at each handler call) | **Fixed** ([IA-V-C2](IA_V_C2_REPORT.md); was Fixed-pending-verify: IA-F1: A5 in the `action` modifier and both probes) | `1fcb66df` `portal9/iaf-1` | [1 invariant suite](AUDIT_TEST_INDEX.md#va-04) | IA_V_A §2 |
 | V-A-05 | IA-V-A | Info | Unmarked pools and non-markable lenders lend without inflow | Not fixed in code (accepted behaviour): v2.25 §15 carries the "V-A-05" line (`44069382`); M's sign-off of the v2.25 §15 lines is not recorded in this log | none | no test | IA_V_A §2; IA_R2 IA-F2 "§15 lines" 1 |
@@ -204,6 +204,7 @@ follow-ups: [`DELTA_D1.md`](../DELTA_D1.md). Paths relative to `contracts-portal
 |---|---|---|---|---|---|---|---|
 | I5 | M's ruling 2026-10-08 | (ruling) | `MIN_PRICE_READ_GAS_CAP` 120,000 → 150,000; the setter refuses below it (`src/ArgusV6QuoteRegistry.sol:37-40`, `:375-378`) | **Fixed-pending-verify** | `b35efce1` `portal9/delta-decided` | [3 tests](AUDIT_TEST_INDEX.md#delta-d1) | R-QR-3; F1 |
 | I14 | M's ruling 2026-10-08 | (ruling) | `BOND_READ_RESERVE` 60,000 → 186,000: measured tail after a real bond read 154,884 (EURC sell through the Universal Router, Arc fork) + 20% (`src/ArgusV6TaxHook.sol:97-101`) | **Fixed-pending-verify** | `7c1b5a3c` | [4 fork tests](AUDIT_TEST_INDEX.md#delta-d1) | I-16, R-MCAP-7, R-HOOK-7 |
+| C10 | M's ruling 2026-10-12 (re-measure and bump) | (ruling) | `BOND_READ_RESERVE` 186,000 → **187,000**: the tail moves with the deployed addresses (since `37fa8810`'s metadata change 155,214, so 186,000 was 19.83% above it); re-measured over 24 CREATE2 layouts × both token orderings: 154,884 as currency0, 155,214 as currency1, identical in every layout; 155,214 × 1.2 = 186,257 → 187,000. Runtime sizes unchanged; artifacts changed: TaxHook, HookFactory. Latch threshold ~525,000 (buy and sell); site headroom 787,000. **Value superseded by R2-C-2 (204,000, 2026-10-13)**; the layout measurement re-run there, unchanged | **Fixed-pending-verify** | `3339d39f` (src), `7cfea54b`, `29514cd0` (tests) | [12 fork tests](AUDIT_TEST_INDEX.md#c10); `tailCost` passes again | R-MCAP-7, I-16 |
 | I8a | M's ruling 2026-10-08 | (ruling) | `Portal.wire`'s ten addresses must be pairwise distinct: `DuplicateWiredAddress(addr)` (`src/ArgusV6Portal.sol:222-242`) | **Fixed-pending-verify** | `a4348c84` | [1 test](AUDIT_TEST_INDEX.md#delta-d1) | R-POR-11 |
 | I8b | M's ruling 2026-10-08 | (ruling) | The opening buy's `-int256(amountIn)` → `-SafeCast.toInt256(amountIn)`; before D1, `openingBuyQuote = 2^256 − 10^21` on plain `launch` became an exact-output buy with a false `OpeningBuy.quoteIn` (`src/ArgusV6Portal.sol:648-651`) | **Fixed-pending-verify** | `c47c17b7` | [2 tests](AUDIT_TEST_INDEX.md#delta-d1) | R-POR-5 |
 | I8d | M's rulings 2026-10-08 / -09 (option E) | (ruling) | `LineControl.correctDexFactoryKind`: Safe-only, an added factory, a different kind, once per factory; `DexFactoryKindCorrected(factory, old, new)` (`src/ArgusV6LineControl.sol:85-99`) | **Fixed-pending-verify** | `e0bfeecb` | [2 tests](AUDIT_TEST_INDEX.md#delta-d1) | R-LC-3, R-TOK-5 |
@@ -233,8 +234,8 @@ per item. Detail, bundle changes, open items and test runs: [`TOOLING_D1.md`](..
 | DEPLOY-9 | M's ruling 2026-10-08 | (ruling) | No keyed RPC URL committed (search: none in scope); scan logs and report print hosts only; guard test | **Fixed-pending-verify** | `af82179` | `test_rpc.py` `NoKeysCommitted` | — |
 | DEPLOY-10..15 | M's rulings 2026-10-08 | (ruling) | Explicit gas limits; canary min-out (quote − 1%); no CANARY_* / `_standIns` in production; `tools/portal9-broadcast` (HW wallet / keystore only, keeper stopped in 12.7); approved config hash | **Fixed-pending-verify** | `fb2f551` | `ToolingD1GateFork` `test_DEPLOY10/11/12/15_*`; `test_portal9_broadcast.py` (7) | §10 |
 
-**Pending:** DEPLOY-16 and the other vault-dependent pins, prediction / rehearsal-fixture / anchor-sheet regeneration,
-`ArgusV6DeployScripts.t.sol` and `IA3DeployChecks.t.sol` on a larger machine (both updated, not run).
+**Pending:** ~~DEPLOY-16 and the other vault-dependent pins~~ (built in V5: [vesting vault](#vesting-vault), row VV-5), prediction / rehearsal-fixture / anchor-sheet regeneration,
+~~`ArgusV6DeployScripts.t.sol` and `IA3DeployChecks.t.sol` on a larger machine (both updated, not run)~~ (run in V5: 8 / 8 and 59 / 59, `V5.md` §7).
 
 ### <a id="lane-removal"></a>Lane removal (2026-10-10)
 
@@ -245,6 +246,71 @@ and what is pending: [`LANE_REMOVAL.md`](../LANE_REMOVAL.md). The vesting vault 
 | ID | Source audit | Severity | Title | Status | Fix commit(s) + branch | Regression tests | Spec ref |
 |---|---|---|---|---|---|---|---|
 | LR-1 | M's ruling 2026-10-10 | (ruling) | `Lane.LOCK` deleted (last member: no index shift); `alloc` `uint16[4]`; the executor's BUY group burn-only (every token bought straight to `0x…dEaD`); `_lock`, `retryLock`, `lockPending`, `LOCK_VAULT_GAS` / `_RESERVE`, `InsufficientGasForVault`, `Locked`, `LockDeferred`, the executor's `lockVault` and the Portal's executor-vault wiring check deleted; `bucketState` a 4-tuple; the Portal's tenth slot and the token's `vault` kept for the vesting vault | **Fixed-pending-verify** | `077f682` (contracts), `db8905e` (scripts, tools) `portal9/lane-removal`; `6163ef3` (tests) | [4 tests](AUDIT_TEST_INDEX.md#lane-removal) | §0.21 item 10; R-EX-0, R-EX-5, R-POR-2, R-ESC-1; IA3-008 |
+
+### <a id="vesting-vault"></a>Vesting vault V0–V5 (2026-10-11 … 2026-10-12)
+
+M's rulings on the vault (spec v2.30 §0.22: the 2026-10-10 design decisions, G1, E1–E20 with E10 overridden and E12 amended), built on `portal9/vesting-vault` from `57a308e`. Detail: `docs/portal9/SESSION_LOG.md` (x), (y), (z) and [`V5.md`](../V5.md); tests: [`AUDIT_TEST_INDEX.md` §15](AUDIT_TEST_INDEX.md#vesting-vault). Not pushed; the regeneration window (predictions, `.anvil` bundles, anchor sheet, rehearsal) has not run.
+
+| ID | Source audit | Severity | Title | Status | Fix commit(s) + branch | Regression tests | Spec ref |
+|---|---|---|---|---|---|---|---|
+| VV-0 | M's ruling E1 ((x), 2026-10-11) | (ruling) | Portal size pass, zero behavior change: `checkWiring`, `validatePayout`, `emitLaunched` into `ArgusV6LaunchMath` (DELEGATECALL); Portal 22,646 → 20,592; launch gas +6,104 typical, +30,256 / +30,264 worst | **Fixed-pending-verify** | `4181b9fc` `portal9/vesting-vault` | the p1d, integration and full-line groups ((x)); no new test | R-POR-12, R-POR-11 |
+| VV-1 | M's rulings (2026-10-10 design decisions; E2–E9, E11, E13, E20 in (x)) | (ruling) | `ArgusV6VestingVault` + `IArgusV6VestingVault`: per-lock vesting (types (a) / (b)), measured delta, fixed beneficiary, permissionless release, `releaseMany`, Safe-only surplus sweep with the re-read, `nonReentrant`; 5,460 bytes | **Fixed-pending-verify** | `6d553f48` | [38 tests](AUDIT_TEST_INDEX.md#vv-1) (unit 32, fuzz 4, invariants V-1…V-4 2) | §6.13 R-VV-1…R-VV-11 |
+| VV-2 | M's rulings E10 (overridden: partial), E12 (amended), E18 ((x)) | (ruling) | The partial dev lock: `DevLock`, `BadDevLock`, `DevLockWithoutBuy`, `ArgusV6LaunchMath.devLock` (locked = floor(out × lockBps / 10,000), the rest liquid), `OpeningBuy` unchanged; `lockVault` → `vestingVault`; selectors `launch` 0x5c093a86, `launchWithPermit` 0x4ec8cc7f; Portal 21,234 | **Fixed-pending-verify** | `81ff8416` | [8 tests](AUDIT_TEST_INDEX.md#vv-2) (p1d 7 incl. R-POR-13, fork 1) | §5 steps 3, 12; R-VV-13; R-POR-2, R-POR-13 |
+| VV-3 | (x) | (test / record) | The real vault in the integration and full-line fixtures; a V3 dev-lock invariant file (folded into the full line in (y)); two test pins after the size pass | **Fixed-pending-verify** | `3757dcb3`, `62700e58` | the integration and full-line groups ((x)); the VV invariants: row VV-H | R-VV-12 |
+| VV-H | (y) test hardening | (test / record) | The fee-constant guard proven by six plants (no change); the full-line fixture split (handler 55,121 bytes; test 313,194, was 357,122); the dev lock in the full campaign (L0 50%, L4 100%) with the three VV invariants | **Fixed-pending-verify** | `05299dc1` | [3 invariants + 2 handler actions](AUDIT_TEST_INDEX.md#vv-h) | §9.1 VV, R-VV-12 |
+| VV-4 | (y) V4 mutants | (test / record) | Mutant lists `vault.json` (58: 57 killed, 1 equivalent, VV6) and `devlock.json` (16: 16 killed; "17" until audit round 2's stale-doc fix, (ag): the file has 16, as (ad) ran); 8 survivors of the first vault pass killed by new or stronger tests; X35 / X36 (lane removal) killed | **Fixed-pending-verify** | `e7427079` | [3 tests](AUDIT_TEST_INDEX.md#vv-4); `mutation/vesting-vault/RESULTS.md` | §9.2 |
+| VV-5 | M's ruling E15 (final; recorded in (aa)), E14 ((x)); Tooling D1 DEPLOY-16 | (ruling) | The vault in stage A by CREATE2 with the Safe, `N_LINE` 17, wiring slot 7, the `lockVault` input removed (stale key refused), `CheckPortal9._checkVault` (DEPLOY-16), eventscan's vault events, the EURC dev-lock canary, the stale I2 canary literals; IA3DeployChecks' 16 failures fixed (setUp); mutant lists into `tools/mutate`; the I-13 exact-reason probes and the CI scope | **Fixed-pending-verify** | `a08bab1e`, `1a066244`, `650198fd`, `b10654bc`, `163fabf4`, `51f1b445`, `7845fc74` | [DEPLOY-16 1, VV-5 16, I-13 probes 4](AUDIT_TEST_INDEX.md#vv-5) | §10 steps 3, 6; R-POR-11; §9.1 I-13 |
+
+### <a id="backlog-1008"></a>The 10-08 implementation review's test / CI backlog (2026-10-12)
+
+The test and CI items of the 10-08 implementation review, worked on `portal9/vesting-vault` from `76d0ef5d`. **The
+review itself is not in the repo** (M's Yoga originals did not reach `docs/portal9/inbox/`): the item list is M's
+summary in the 2026-10-12 prompt. Detail: `docs/portal9/SESSION_LOG.md` entry (ab); tests:
+[`AUDIT_TEST_INDEX.md` §16](AUDIT_TEST_INDEX.md#backlog-1008). Tests and tooling only: no `src/` change. Not pushed.
+
+| ID | Source audit | Severity | Title | Status | Fix commit(s) + branch | Regression tests | Spec ref |
+|---|---|---|---|---|---|---|---|
+| B1008-1 | 10-08 review item 1 | (test / CI) | `make ci` gates on `check-reqs --strict` (was `--report`); the workflow's gate step runs it | **Fixed-pending-verify** (CI cannot run: billing) | `c2add53a` `portal9/vesting-vault` | `make reqs-strict` PASS locally (119 / 119) | §12 |
+| B1008-2 | item 2 | (test) | Zap actions in the full-line campaign (`zapBuy`, `zapSell` on the basket launch L2 through a Safe-whitelisted fixed-rate v3-style pool), so I-14's "the zap holds nothing" is exercised; a dust sell's R-HOOK-11 `InvalidAmount` is the one accepted refusal (exact data) | **Fixed-pending-verify** | `10bd48ee` | [2 handler actions + I-14](AUDIT_TEST_INDEX.md#b1008-2); mutant ZF1 killed | §9.1 I-14, R-BSK-5 |
+| B1008-3 | items 3, 4 | (test) | Fairness (Q-B2) and the EXEC-01 pump-and-hold PoC at BUY:LIQUIDITY 60:40, 70:30, 90:10 (1%/1%). **(ac), from the original review** ("only as 'LIQUIDITY ran at least once'"): every fairness run (21) now checks `cap_g = CAP × share_g` per crank, the per-group charge bound and the starting split; (ab)'s version passed mutant FS1 (shares ignored) | **Fixed-pending-verify** | `10bd48ee`, `e2e957f6` | [24 fork tests](AUDIT_TEST_INDEX.md#b1008-3); mutants FS1, FS2 killed | R-EX-2, §6.14 |
+| B1008-5 | item 5 | (test) | The gate-off JIT runs assert the recorded shape (cranks ran; a profit within 3,000 blocks; first profit after 1,200 blocks except at 1%/10%) | **Fixed-pending-verify** | `10bd48ee` | [4 fork tests](AUDIT_TEST_INDEX.md#b1008-5) | R-HOOK-12 |
+| B1008-6 | item 6 | (tooling) | The Portal 8 crank replay exits 1 when the `--sim` skip ceiling FAILs (was always 0); its tests join `make pytests` | **Fixed-pending-verify** | `c2add53a` | [6 python tests](AUDIT_TEST_INDEX.md#b1008-6); py-mutant RX1 killed | §6.14 (Q-B3, Q-C3) |
+| B1008-7 | item 7 | (test) | I-12 with two cranks in every block (fuzz) | **Fixed-pending-verify** | `7a89ecc2` | [1 fuzz](AUDIT_TEST_INDEX.md#b1008-7); mutant X37 killed | §9.1 I-12, R-EX-2 |
+| B1008-8 | item 8 | (test) | A Permit2 nonce the signer cancelled is refused (`InvalidNonce`); the used-nonce case over new params was already covered. **(ac), from the original review:** the assertion it names ("the nonce is spent", satisfied by `TokenSaltUsed` first) now reads Permit2's `nonceBitmap` | **Fixed-pending-verify** | `7a89ecc2`, `e2e957f6` | [2 tests](AUDIT_TEST_INDEX.md#b1008-8) | R-POR-13 |
+| B1008-9 | item 9 | (test) | The I4 compromised-signer recovery (option A: two keys in one service), cross-token / cross-chain `heartbeatBySig`, and the v4 protocol fee on a Portal 9 pool (0 at the pinned block; measured with a fee set). **(ac):** "I3 non-payee block" built from the original review's D2 (an accepted risk, DR-C-61; the test documents it). **Not built:** "reserved-address sweep" (the original lists it without a definition) | **Fixed-pending-verify** (built parts); **Open** (reserved-address sweep: definition, M) | `7a89ecc2`, `db5d7f09`, `e2e957f6` | [4 tests](AUDIT_TEST_INDEX.md#b1008-9); mutants IC1, IC2, CR1, I3A, I3B killed | R-ID-3, R-CR-7, §15 "Uniswap v4 protocol fee" |
+| B1008-10 | item 10 | (tooling) | `make stdjson` runs `tools/portal9-deploy etherscan --verify` (was an `ls` of build-info); `standard_json` / `cmd_etherscan` unit-tested; the final inputs are NOT generated (audited commit, regeneration window) | **Fixed-pending-verify** | `c2add53a` | [6 python tests](AUDIT_TEST_INDEX.md#b1008-10); py-mutants ST1, ST2 killed | DEC-6, §10 step 5 |
+| B1008-11 | item 11 | (tooling) | `pymutate` J8 (now `arc_constants.py`), J20, F1 re-anchored: `--check` valid (4 lists, 130 mutants); each KILLED alone. `pymutate` itself still cannot run (its deploy-config baseline is red: the 3 stale verify_batch tests) | **Fixed-pending-verify** | `c2add53a` | the deploy-config suite | §9.2 |
+| B1008-9 sweep | item 9 ("reserved-address sweep"); M's ruling 2026-10-12: build it, tests only | (test) | The reserved-address sweep: R-POR-8's 29 classes × every entry point taking a user-supplied address (launch payee, SPLIT legs, opening-buy recipient / dev-lock beneficiary, snipe list; registry request / recover / reassign targets; the TakeoverDesk applicant), each refused with its exact error | **Closed** (tests only) | `5643d847` | [3 tests](AUDIT_TEST_INDEX.md); mutants RS1–RS7 killed | R-POR-8, R-CR-3, R-CR-3b, R-ID-7, R-CTO-3 |
+| B1008-CR | review: "`check-reqs` counts any text mention"; M's ruling 2026-10-12: tighten | (tooling) | A requirement is cited only in a test function's name or the comment block directly above it; 61 stray (R-ID, file) mentions stopped counting, none a MUST row's only one; `--strict` PASS | **Closed** | `5643d847` | [13 python tests](AUDIT_TEST_INDEX.md) | §12 |
+| RG-1 | the V5 local rehearsal (2026-10-12) | (tooling) | The forge gate's Safe-creation receipt decode assumed `blockHash` is the first sorted key; anvil 1.7.1 (Prague) adds `blobGasPrice`, so stage A refused in the rehearsal. It now skips up to two leading EIP-4844 keys, still failing closed (`script/Portal9DeployBase.sol` `_receiptHead`) | **Fixed-pending-verify** | `e53a1f68` | [1 test](AUDIT_TEST_INDEX.md); the rehearsal | Tooling D1 I6 |
+| RG-2 | `ToolingD1GateFork` I6 flake ((x)–(ac)) | (tooling) | `rpc.mainnet.arc.io` sometimes answers an existing receipt with HTTP 200 and `"result": null`; the gate read it once and refused ("could not be read"). Bounded re-read (5) while the answer is not a receipt; the first receipt is decoded as before; an unknown transaction still refuses | **Fixed-pending-verify** | `906d0f8b` | 10 consecutive green runs of the file | Tooling D1 I6 |
+| R2-T-1 | audit round 2 [round2](round2/CONTRACTS_TOOLING_FINDINGS.md) | **Medium** | Anyone could fail the go-live event scan with a 1-wei lock in the permissionless vault | **Fixed-pending-verify** | `d1722963` | [5 tests](AUDIT_TEST_INDEX.md#19-audit-round-2-contracts-and-tooling-findings-2026-10-13); R2E1 | §10 step 6; R-VV-2 |
+| R2-T-2 | audit round 2 [round2](round2/CONTRACTS_TOOLING_FINDINGS.md) | **Medium** | Anyone holding 1 raw unit of the EURC canary token could make `CanaryPortal9Status` revert forever | **Fixed-pending-verify** | `3bd6362a` | [9 tests](AUDIT_TEST_INDEX.md#19-audit-round-2-contracts-and-tooling-findings-2026-10-13); CD1–CD12 | §10 step 6; R-VV-2 |
+| R2-T-3 | audit round 2 [round2](round2/CONTRACTS_TOOLING_FINDINGS.md) | Low | Stage B wired slot 7 and the one-shots from a predicted file nothing re-derived | **Fixed-pending-verify** | `45b8eae6` (`prewire`, CheckPortal9PreWire, stage B's vault guard, broadcast gating) | [4 tests](AUDIT_TEST_INDEX.md#19-audit-round-2-contracts-and-tooling-findings-2026-10-13); the (ag) rehearsal | §10 steps 2–3; DEPLOY-16 |
+| R2-T-4 | audit round 2 [round2](round2/CONTRACTS_TOOLING_FINDINGS.md) | Low | `rpc.is_loopback` let `127.*` DNS names through the official-endpoint allowlist | **Fixed-pending-verify** | `15297222` | [1 test](AUDIT_TEST_INDEX.md#19-audit-round-2-contracts-and-tooling-findings-2026-10-13) | Tooling D1 I9a |
+| R2-T-5 | audit round 2 [round2](round2/CONTRACTS_TOOLING_FINDINGS.md) | Low | A failed forge step printed the keyed `ARC_RPC_URL` | **Fixed-pending-verify** | `45b8eae6` | [3 tests](AUDIT_TEST_INDEX.md#19-audit-round-2-contracts-and-tooling-findings-2026-10-13) | DEPLOY-9 |
+| R2-T-6 | audit round 2 [round2](round2/CONTRACTS_TOOLING_FINDINGS.md) | Low | The DEPLOY-15 approval is an unauthenticated hash file; the broadcaster was outside `AUDITED_PATHS` | **Fixed-pending-verify** (the binding); **Accepted (M ruling, no §15 entry)** (the approval stays procedural: M, 2026-10-13, decision 1; DR-D-34) | `45b8eae6` | [2 tests](AUDIT_TEST_INDEX.md#19-audit-round-2-contracts-and-tooling-findings-2026-10-13) | DEPLOY-15; PH-2 |
+| R2-T-7 | audit round 2 [round2](round2/CONTRACTS_TOOLING_FINDINGS.md) | Low | `verify_batch` bound no target or value, passed offline, and its MultiSend override was unpinned | **Fixed-pending-verify** | `15297222` | [5 tests](AUDIT_TEST_INDEX.md#19-audit-round-2-contracts-and-tooling-findings-2026-10-13) | DEPLOY-1..4 |
+| R2-T-8 | audit round 2 [round2](round2/CONTRACTS_TOOLING_FINDINGS.md) | Low | `_standIns` plus an RPC that says `anvil/` skipped DEPLOY-15 | **Fixed-pending-verify** | `45b8eae6` | [6 tests](AUDIT_TEST_INDEX.md#19-audit-round-2-contracts-and-tooling-findings-2026-10-13); the (ag) rehearsal | DEPLOY-12, DEPLOY-15 |
+| R2-T-9 | audit round 2 [round2](round2/CONTRACTS_TOOLING_FINDINGS.md) | Low | The scan trusted a lagging or short endpoint and never checked the canary lock's `firstUnlock` | **Fixed-pending-verify** | `d1722963` | [8 tests](AUDIT_TEST_INDEX.md#19-audit-round-2-contracts-and-tooling-findings-2026-10-13); R2E2–R2E8, R2E10 | §10 step 6 |
+| R2-T-10 | audit round 2 [round2](round2/CONTRACTS_TOOLING_FINDINGS.md) | Info | Tooling notes and stale docs | **Fixed-pending-verify** (the scan's non-list answer, the stale docs); **Accepted (M ruling, no §15 entry)** (the other notes; DR-D-37) | `d1722963`; docs (ag) | [1 test](AUDIT_TEST_INDEX.md#19-audit-round-2-contracts-and-tooling-findings-2026-10-13) | — |
+| R2-C-1 | audit round 2 [round2](round2/CONTRACTS_TOOLING_FINDINGS.md) | Low | `releaseMany` is all-or-nothing against planted locks | **Accepted (M ruling, no §15 entry)** (M, 2026-10-13, decision 3; DR-C-91; spec R-VV-6 note) | — (no `src/` change) | [1 invariant](AUDIT_TEST_INDEX.md#19-audit-round-2-contracts-and-tooling-findings-2026-10-13) (the accepted behaviour) | R-VV-2, R-VV-6 |
+| R2-C-2 | audit round 2 [round2](round2/CONTRACTS_TOOLING_FINDINGS.md) | Low | The I-16 reserve (187,000) was measured for single-hop routes only | **Fixed-pending-verify** (M, 2026-10-13, option A: `BOND_READ_RESERVE` 204,000; I-16 covers single- and two-hop routes, 3+ hops accepted, spec §15; DR-C-94). Was: Open, STOPPED in (ag) (two-hop worst 169,752 covered by 10.2%) | `b41aa913` (src), `7aad7604` (tests), `47d9c98a` (mutants), `7735dfd6` (local artifacts), `80ea5128` (rehearsal) | [5 tests](AUDIT_TEST_INDEX.md#20-r2-c-2-the-bond-read-reserve-204000-over-two-hop-routes-2026-10-13) | I-16; R-MCAP-7 |
+| R2-C-3 | audit round 2 [round2](round2/CONTRACTS_TOOLING_FINDINGS.md) | Low | `releasedTotal` never asserted after a partial release; the invariant suite ran plain tokens only | **Fixed-pending-verify** | `1b8ae73f` | [2 tests](AUDIT_TEST_INDEX.md#19-audit-round-2-contracts-and-tooling-findings-2026-10-13) | R-VV-6, R-VV-11 |
+| R2-C-4 | audit round 2 [round2](round2/CONTRACTS_TOOLING_FINDINGS.md) | Info | Locks naming a creator can be forged; the per-beneficiary index can be spammed | **Accepted (M ruling, no §15 entry)** (DR-C-92) | — | — | R-VV-9; E13 |
+| R2-C-5 | audit round 2 [round2](round2/CONTRACTS_TOOLING_FINDINGS.md) | Info | `correctDexFactoryKind`'s premise holds for single-shape factories only | **Accepted (M ruling, no §15 entry)** (DR-C-93; the NatSpec is `src/`, unchanged) | — | — | I8d |
+| RA-C-1 | re-audit [re-audit](round2/REAUDIT_CONTRACTS_TOOLING.md) | **Medium** | The Zap's sell has a tail after the bond read longer than the 204,000 reserve | **Accepted (M ruling, §15 entry)** (M, 2026-10-13, final: option D; DR-C-95): 204,000 stays; UR one and two hops guaranteed by ≥ 20%; three or more hops and every Zap sell accepted (§15 "The Zap's swaps"); the site sends every Zap call with ≥ 2,300,000 gas, UR routes ≤ 2 hops; Zap buys (198,995) covered without the 20% margin (2026-10-14). Was: Open, STOPPED in (ai) (ruling 1 computed 1,010,000 > 350,000) | `8de7c67a` (the measurement, a patch) | measure-only patch `round2/RA-C-1_first_party_tail_measurement.patch` (not in the tree) | I-16; §15 |
+| RA-T-1 | re-audit [re-audit](round2/REAUDIT_CONTRACTS_TOOLING.md) | Low | A relaying loopback proxy passes the rehearsal guard's block-hash tie | **Accepted (M ruling, no §15 entry)** (ruling 2; DR-D-38): the NatSpec, the refusal and the docs say the tie proves the same chain only | `618640bb` (docs, NatSpec) | [1 test](AUDIT_TEST_INDEX.md#19-audit-round-2-contracts-and-tooling-findings-2026-10-13) (the rule's message, RehearsalGuard) | DEPLOY-12, DEPLOY-15 |
+| RA-T-2 | re-audit [re-audit](round2/REAUDIT_CONTRACTS_TOOLING.md) | Low | `verify_batch` bound targets and values, not arguments | **Fixed-pending-verify** (DR-D-39) | `618640bb` | [7 tests](AUDIT_TEST_INDEX.md#21-re-audit-of-round-2s-fixes-contracts-and-tooling-2026-10-13); RA1–RA12, RC1–RC20, RF1–RF4; the (ai) rehearsal | DEPLOY-1..4 |
+| RA-T-3 | re-audit [re-audit](round2/REAUDIT_CONTRACTS_TOOLING.md) | Low | Loopback endpoints accepted on production paths | **Fixed-pending-verify** (DR-D-40) | `618640bb` | [7 tests](AUDIT_TEST_INDEX.md#21-re-audit-of-round-2s-fixes-contracts-and-tooling-2026-10-13); RL1–RL6, RE1 | Tooling D1 I9a |
+| RA-T-4 | re-audit [re-audit](round2/REAUDIT_CONTRACTS_TOOLING.md) | Low | The two-hop regression's margin had 248 gas of slack at one layout | **Closed (M, 2026-10-14; DR-C-95)** by RA-C-1's measurement: the two-hop route needs 160,038 by the direct method, 27% margin at 204,000. Was: Open with RA-C-1 | `8de7c67a` (the measurement) | measure-only patch `round2/RA-C-1_first_party_tail_measurement.patch` | I-16 |
+| RA-T-5 | re-audit [re-audit](round2/REAUDIT_CONTRACTS_TOOLING.md) | Low | Guard parts with no test and no mutant | **Fixed-pending-verify** (DR-D-40) | `618640bb` | [11 tests](AUDIT_TEST_INDEX.md#21-re-audit-of-round-2s-fixes-contracts-and-tooling-2026-10-13); SB1, WM1, PR1–PR3, RF1–RF4, DL1–DL3, OL1, RM1, FZ1, RT1–RT3, RE2, RG1, RG2 | — |
+| RA-T-6 | re-audit [re-audit](round2/REAUDIT_CONTRACTS_TOOLING.md) | Info | `scrub` missed bracketed IPv6 URLs | **Fixed-pending-verify** (DR-D-40) | `618640bb` | [1 test](AUDIT_TEST_INDEX.md#21-re-audit-of-round-2s-fixes-contracts-and-tooling-2026-10-13); RU1 | DEPLOY-9 |
+| RA-T-7 | re-audit [re-audit](round2/REAUDIT_CONTRACTS_TOOLING.md) | Info | `_otherLocksOf` walks every lock of the Safe | **Accepted (M ruling, no §15 entry)** (ruling 3; DR-D-41) | — | — | — |
+| RA-T-8 | re-audit [re-audit](round2/REAUDIT_CONTRACTS_TOOLING.md) | Info | The eventscan cross-check's coverage can shrink under rate limits | **Accepted (M ruling, no §15 entry)** (ruling 3; DR-D-41; runbook step 10 reads `crossChecked` / `chunks`) | docs | — | §10 step 6 |
+| RA-T-9 | re-audit [re-audit](round2/REAUDIT_CONTRACTS_TOOLING.md) | Info | The eventscan was outside `AUDITED_PATHS` | **Fixed-pending-verify** (DR-D-40) | `618640bb` | [2 tests](AUDIT_TEST_INDEX.md#21-re-audit-of-round-2s-fixes-contracts-and-tooling-2026-10-13); RP1 | PH-2 |
+| RA-T-10 | re-audit [re-audit](round2/REAUDIT_CONTRACTS_TOOLING.md) | Info | The broadcaster's output decode could close the pipe on a running forge | **Fixed-pending-verify** (DR-D-40) | `618640bb` | [1 test](AUDIT_TEST_INDEX.md#21-re-audit-of-round-2s-fixes-contracts-and-tooling-2026-10-13); RD1 | DEPLOY-10..15 |
+| RA-T-11 | re-audit [re-audit](round2/REAUDIT_CONTRACTS_TOOLING.md) | Info | The pre-wire check pinned Safe nonce 0 | **Fixed-pending-verify** (DR-D-40; stage B itself still expects 0, IA-F3b) | `618640bb` | [3 tests](AUDIT_TEST_INDEX.md#21-re-audit-of-round-2s-fixes-contracts-and-tooling-2026-10-13); PR4, RN1–RN4 | IA-F3b |
 
 ### Portal 8 external audit (2026-09-27), as dispositioned on V6
 
@@ -310,6 +376,147 @@ the map records no fix commit for most rows (question 6); the commits given are 
 | GOV-09 | Portal 8 ext. 2026-09-27 | Info | Decimals guard; hot deployer | Fixed. Map verdict: PROVEN [MAP §2.4]. Touched by IA-3: hot-deployer check holds only partly, IA3-005 (IA3_FINDINGS regression check) | — (V6 built to the requirement; the map records no fix commit) | [1 test](AUDIT_TEST_INDEX.md#gov-09) | §5 step 1, §7 |
 
 ## Entries
+
+### 2026-10-14 (aj) — the hand-off window: DR-C-95 decided (option D); RA-T-4 closed
+
+Source: M's rulings of 2026-10-13 (DR-C-95, option D) and 2026-10-14 (final); register DR-C-95. **No `src/` change.**
+- **RA-C-1, accepted (DR-C-95, option D).** `BOND_READ_RESERVE` stays 204,000. Guaranteed by ≥ 20% (I-16): Universal
+  Router routes of one and two hops through a Portal 9 pool. Accepted limits (a revert when the registry uses its whole
+  stipend; never a loss of funds): routes of three or more hops, and every Zap sell (spec §15). Site rule: every Zap
+  call is sent with a gas limit of at least 2,300,000; UR routes through a Portal 9 pool use at most two hops.
+- **Zap buys:** the measured need 198,995 is covered at 204,000 without the 20% margin: a thin-margin case; the site's
+  floor applies to every Zap call, buys included (site spec `7c226ee8`).
+- **RA-T-4, closed:** the two-hop route needs 160,038 by the direct method (RA-C-1's record), a 27% margin at 204,000.
+- **The re-audit's findings are now all dispositioned:** 7 fixed-pending-verify, 4 accepted, 1 closed by measurement.
+
+### 2026-10-13 (ai) — the re-audit of round 2's fixes: RA-C-1 stopped, the tooling findings fixed
+
+Source: `round2/REAUDIT_CONTRACTS_TOOLING.md` (head `e8faa2af`, folded in at `41aa81a6`), M's rulings 2026-10-13 (final).
+**No `src/` change.**
+- **RA-C-1, STOPPED (DR-C-95, OPEN for M).** Ruling 1, option A: the reserve sized over every first-party path and
+  Universal Router routes up to three hops, each by ≥ 20%. Measured on the pinned fork; the method bisects the reserve
+  itself against a registry that burns everything, the read failing as well as succeeding.
+  - Worst: **841,554**, the Zap's sell paying USDC through three real Arc legs.
+  - So the value would be **1,010,000**, above the 350,000 stop. 204,000 stands.
+  - Record: `round2/RA-C-1_first_party_tail_measurement.md`; tests: a measure-only patch (`8de7c67a`).
+- **Accepted (M):** RA-T-1 (ruling 2: the NatSpec and docs corrected; DR-D-38), RA-T-7 and RA-T-8 (ruling 3: docs;
+  DR-D-41).
+- **Fixed-pending-verify (`618640bb`):**
+  - RA-T-2: `verify_batch` binds every argument (DR-D-39).
+  - RA-T-3: loopback only with `_standIns`.
+  - RA-T-5: a test and a mutant for each gap.
+  - RA-T-6: IPv6 redaction.
+  - RA-T-9: the eventscan audit-bound.
+  - RA-T-10: decode with replacement.
+  - RA-T-11: `prewire --safe-nonce`.
+  - All of them DR-D-40, except RA-T-2. Test index §21.
+- **Open with RA-C-1:** RA-T-4 (the reserve was not re-decided).
+- **Mutants (each alone):** new forge lists `ra-t5-*` and Python lists `deploytools-ra` and `eventscan-ra`; the deploy-gate
+  lists whose functions changed were re-run; then the full `pymutate` run (session log (ai)).
+
+### 2026-10-13 (ah) — R2-C-2: the bond-read reserve 204,000 (M's ruling, option A)
+
+Source: M's ruling 2026-10-13 (final) on DR-C-94. **The one `src/` change:** `ArgusV6TaxHook.BOND_READ_RESERVE` 187,000 →
+**204,000** and its NatSpec (`b41aa913`): the worst two-hop Universal Router tail 169,752 × 1.2 = 203,703, rounded up to
+the thousand. Of the 78 `src/` artifacts only `ArgusV6TaxHook` and `ArgusV6HookFactory` changed (init and runtime);
+runtime sizes unchanged (15,429 / 18,354).
+- **I-16's guarantee** (the reserve covers the tail after the hook by ≥ 20%) now covers single-hop and two-hop routes
+  through a Portal 9 pool, the pool first or last, both token orderings. **Three or more hops are an accepted limit**
+  (spec §15): a three-hop route measured 223,732 (token → EURC → USDC → ARGUS, the Portal 9 pool first).
+- **Tests (`7aad7604`):** `BondReadMultiHop` (4 two-hop regressions, the margin read from the contract; the three-hop
+  measurement, logged only); `BondLatchGasSweep`'s helpers moved into `BondTailFixture`, the pin 204,000 checked against
+  the contract. At 204,000: two-hop worst 169,752 (20.17%), P9 last 146,644; C10's 48 layout measurements unchanged
+  (155,214, 31.4%); the read threshold ~542,500 buy and sell (was ~525,000); headroom 804,000 (was 787,000).
+- **Mutants (`47d9c98a`):** new list `bondreserve` (BR1: 187,000; BR2: 203,000), each killed alone; the hook list and every
+  list whose tests cover the bond-read path re-run alone (session log (ah)).
+- **Regenerated (`7735dfd6`), rehearsed (`80ea5128`):** the hook init code hash changed: hook salts, the `.anvil`
+  predictions, bundles, sidecars and anchor sheets regenerated through the tools; the full local rehearsal re-run
+  (runbook §9 (ah)). The production placeholders are unchanged (deploy-day work).
+
+### 2026-10-13 (ag) — audit round 2: the contracts and tooling findings fixed per M's triage
+
+Source: `round2/CONTRACTS_TOOLING_FINDINGS.md` (head `59143672`, PR #151), M's triage 2026-10-13 (final). No `src/`
+change (byte-identical to `59143672`, session log (ag)). Commits: `d1722963` (R2-T-1, R2-T-9, R2-T-10's scan item),
+`3bd6362a` (R2-T-2), `15297222` (R2-T-4, R2-T-7), `45b8eae6` (R2-T-3, R2-T-5, R2-T-6, R2-T-8; the rehearsal's
+planted-lock step), `1b8ae73f` (R2-C-3), then the records and the rehearsal (session log (ag)).
+- **Fixed-pending-verify:** R2-T-1…R2-T-9, R2-C-3, R2-T-10's eventscan item and its stale docs (V5.md, TOOLING_D1.md,
+  the runbook, this log's VV-4 row, the register, `tools/portal9-rehearsal`'s header, the eventscan README).
+- **Accepted (M, 2026-10-13):** R2-C-1 (decision 3, in the contract; DR-C-91), R2-C-4 (DR-C-92), R2-C-5 (DR-C-93),
+  R2-T-6's approval (decision 1, procedural; DR-D-34), R2-T-10's other notes (DR-D-37).
+- **Open:** R2-C-2, STOPPED (**fixed in (ah)**, the entry above: 204,000). The two-hop measurement (the C10 method, the pinned fork): worst 169,752 (the Portal 9
+  pool first, a sell token → EURC → USDC at 450k), so 187,000 covers it by 10.2% (the rule needs ≥ 203,703, i.e.
+  204,000). A `src/` change, for M (DR-C-94). The Portal 9 pool last (a buy): 146,644 (27.5%).
+- **Naming note (the findings file's stale-doc list):** the change log's "check 14 / 15" for V-A-02 and the nonce check
+  are the code's `ok[13]` / `ok[14]` (`_safeChecks`, 0-based): both master rows now name them.
+- **Mutants:** `py-mutants/eventscan-r2.json` R2E1–R2E10 and `mutants/canary-devlock.json` CD1–CD12, each alone, all
+  KILLED; the Part 4 lists and re-runs in the session log (ag).
+
+### 2026-10-12 (ac) — the 10-08 review reconciled with its original (tests, docs)
+
+- **What ran.** Branch `portal9/vesting-vault` from `dfbe2b19`, not pushed. `948e4efc`: the original review and the
+  2026-10-07 findings list copied from the Yoga (`yoga-sources/`); `PORTAL9_OPEN_GATES_2026-10-09.md` not found.
+  `e2e957f6`: three tests from the original. Item-by-item comparison: [`RECONCILE_1008.md`](RECONCILE_1008.md).
+- **Differences found (the original wins).** B1008-3: the axis is the allocation, as (ab) read it, but (ab) kept the
+  assertion the review names as weak; mutant FS1 (cap_g ignores the shares) passed all 21 of (ab)'s fairness tests.
+  B1008-8: the named assertion still passed on `TokenSaltUsed`. B1008-9: I3 is defined (D2), built. B1008-11 is not in
+  the review. The review's "vault" tests are moot (no executor → vault call). G4's "I4 ruling of 2026-10-08" is not in
+  the review (D3 is a recommendation, "M's call" empty).
+- **Rows.** B1008-3, B1008-8, B1008-9 updated. Index §16: 14 rows added (49).
+- **Mutants** (each alone): I3A, I3B (`takeoverdesk.json`, the runner), FS1, FS2 (new `p4b-fairness.json`, a fork
+  suite: by hand in a scratch clone, `--match-test '^test_fairness_' --threads 1`): all KILLED. FS1 against (ab)'s
+  version of the file: 21 / 21 pass (survives).
+- **I8c.** Not named in the review; by elimination the vault-rewrite guards of its §3; moot on that reading; OPEN (M) to
+  confirm (spec v2.30 §0.22 E17; DR-C-87).
+- **C10 (Part B).** `3339d39f`: the reserve 187,000 (the one `src/` change); `7cfea54b` / `29514cd0` the layout
+  measurement and the test mirror. Row C10; index §17, 12 rows.
+
+### 2026-10-12 (ab) — the 10-08 review's test / CI backlog; item texts and three rulings (docs, tests, tooling)
+
+- **What ran.** Branch `portal9/vesting-vault` from `76d0ef5d`, not pushed. Part 0 (`01cc949d`): the item texts from
+  M's 2026-10-11 handoff (§4–§5, supplied in chat; `docs/portal9/inbox/` was empty, so no Yoga original is in the repo)
+  and M's three rulings (the Safe holds its canary dev-lock tokens; DR-OPS-35 is M's; I1 moot). Part A: `c2add53a` CI and
+  tooling (items 1, 6, 10, 11), `7a89ecc2` unit tests (7, 8, 9), `10bd48ee` the full-line Zap and p4b fork tests (2–5),
+  `db5d7f09` the v4 protocol fee fork test (9). No `src/` change: a fresh contracts-only build of `src/` at HEAD and of
+  `76d0ef5d` (`git archive`): all 79 artifacts byte-identical.
+- **Rows.** Master table: [the 10-08 backlog](#backlog-1008) B1008-1 … B1008-11. Index: §16, 35 rows.
+- **Inventory (before building).** Done before: item 4's EXEC-01 PoC at the default allocation (`test_pumpAndHold_*`,
+  asserts no profit before 1,200 blocks; extended here to three splits); item 8's used Permit2 nonce (`aadf9129`);
+  item 10's generator (`tools/portal9-deploy etherscan`, R17 3e; it had no tests and `make stdjson` did not call it);
+  item 7 in part (the existing I-12 fuzz lets cranks share a block only by chance). Not built: item 9's "I3 non-payee
+  block" and "reserved-address sweep": neither the repo nor M's summary defines them (closest existing coverage:
+  `test_R_CR_7_heartbeat`, `test_R_CR_3b_*`, the R-CR-7 invariant; `test_R_ID_9_emergencySweep`, the vault's sweep tests).
+- **Mutants** (each run alone): X37, IC1, IC2, CR1, ZF1 (forge; `make mutate-check` 23 lists, 387 mutants) and ST1, ST2,
+  RX1, J8, J20, F1 (python; `pymutate --check` 4 lists, 130): all KILLED. `pymutate` itself cannot run here: its
+  deploy-config baseline is red (the 3 stale verify_batch tests, regeneration window), so the python mutants were run by
+  a scratch runner counting only failures beyond those 3.
+- **Findings.** Two new, both OPEN for M (spec v2.30 §0.22 D): **C9**, the Uniswap v4 protocol fee is live on Arc (a
+  controller since block 24,430,314; fees up to 0.1% set on Arc pools), and can reach Portal 9 pools: measured, a buy
+  pays it on top of the creator's tax and a sell's tax base shrinks; **C10**, `test_fork_BondLatchGasSweep_tailCost`
+  fails since (aa)'s metadata change: the reserve 186,000 is 19.83% above the worst tail 155,214, not ≥ 20% (the swap
+  sweeps still pass).
+- **Checks.** `tools/check-reqs --strict` PASS; `make audit-index` 0 misses; `make mutate-check` valid; `pymutate --check`
+  valid. Test counts: `SESSION_LOG.md` (ab).
+
+### 2026-10-12 (aa) — Vesting vault V6: spec v2.30, the register, the runbook and this record (docs, three code exceptions)
+
+- **What ran.** Branch `portal9/vesting-vault` from `b435a2e6` (V0–V5 done), not pushed. Docs plus M's three code
+  exceptions: `37fa8810` the `IArgusV6Token` NatSpec (comments only; a contracts-only `--sizes` build: every size
+  unchanged; 45 artifacts differ only in their CBOR metadata, 10 of them `src/` contracts); `c5a116a9` R-VV citations in
+  the vault and dev-lock tests (comments only, M's 2026-10-12 ruling so `check-reqs --strict` can cover the R-VV rows);
+  `7b9a93b8` `test_PH6_buyback_wallet_or_lock_vault_as_the_safe_is_refused` → `test_PH6_buyback_wallet_as_the_safe_is_refused`
+  (PH-6 row updated). Then spec v2.30 (`66f046f9`), the register / records / runbook (`ecfa00bb`) and this entry.
+- **Rows.** Master table: [vesting vault](#vesting-vault) VV-0 … VV-5, VV-H (the work of (x), (y), (z), recorded here);
+  Tooling D1's "Pending" DEPLOY-16 marked built. Index: §15, 75 rows (every test added since the lane removal, the updated
+  canary test and the handler probes); §14's four LR-1 rows fixed (their 7-hex SHA was below the checker's 8-40, so
+  `make audit-index` reported 4 misses; now `6163ef3f`) and X35 marked killed.
+- **Findings.** None opened or closed by an audit. Owner items left open (spec v2.30 §0.22 D): I8c (M); the texts of G2,
+  G3, G3b, G3c (M); the Safe's canary dev-lock tokens under the sell-back rule (a gap: no Safe path, no per-tranche step,
+  no destination; M and the dev team); the USDC canary buy quote at 12.5 (pre-existing; M and the dev team); the
+  regeneration window.
+- **Checks.** `tools/check-reqs --strict` PASS (128 R-IDs, 119 / 119 on-chain MUSTs cited); `make audit-index`
+  (`check.py --strict`) 0 misses; `make mutate-check` 20 lists, 382 mutants, valid; the preflight suite 52 OK (the
+  deploy-config suite 214 run, 211 pass: the 3 verify_batch failures of `V5.md` §7). Counts as the session log (aa)
+  states them.
 
 ### 2026-10-10 — Tooling D1: twelve owner-ruled deploy-tooling items
 

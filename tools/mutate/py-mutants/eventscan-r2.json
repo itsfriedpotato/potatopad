@@ -1,0 +1,85 @@
+{
+ "_comment": "Audit round 2 (2026-10-13): one mutant per new eventscan guard (R2-T-1 third-party locks, R2-T-9 lagging / short endpoints and the canary lock's firstUnlock, R2-T-10 a non-list answer). Killed by tools/portal9-eventscan/tests.",
+ "tests": [
+  "python3",
+  "-m",
+  "unittest",
+  "discover",
+  "-s",
+  "tools/portal9-eventscan/tests",
+  "-p",
+  "test_*.py"
+ ],
+ "mutants": [
+  {
+   "id": "R2E1",
+   "file": "tools/portal9-eventscan/eventscan.py",
+   "find": "    portal_locks = [x for x in st[\"devLocks\"] if lo(x[\"depositor\"]) == dl[\"portal\"]]",
+   "replace": "    portal_locks = list(st[\"devLocks\"])",
+   "desc": "R2-T-1: every vault Locked is compared, whoever deposited it (a stranger's lock fails the scan)"
+  },
+  {
+   "id": "R2E2",
+   "file": "tools/portal9-eventscan/eventscan.py",
+   "find": "\"firstUnlock\": None if ts is None else ts + dl[\"firstUnlockAfter\"]}",
+   "replace": "\"firstUnlock\": x[\"firstUnlock\"]}",
+   "desc": "R2-T-9: the canary lock's firstUnlock is not checked against its block timestamp"
+  },
+  {
+   "id": "R2E3",
+   "file": "tools/portal9-eventscan/scan.py",
+   "find": "            if h < self.min_head:",
+   "replace": "            if False:",
+   "desc": "R2-T-9: an endpoint whose head is below --to-block is not refused"
+  },
+  {
+   "id": "R2E4",
+   "file": "tools/portal9-eventscan/scan.py",
+   "find": "                if not ks < sets[best]:",
+   "replace": "                if False:",
+   "desc": "R2-T-9: two endpoints' answers that are not subsets of each other are not an error"
+  },
+  {
+   "id": "R2E5",
+   "file": "tools/portal9-eventscan/scan.py",
+   "find": "            best = max(sets, key=lambda ep: len(sets[ep]))",
+   "replace": "            best = next(iter(sets))",
+   "desc": "R2-T-9: the first endpoint's answer is kept, not the fuller one (a short answer is not refused)"
+  },
+  {
+   "id": "R2E6",
+   "file": "tools/portal9-eventscan/scan.py",
+   "find": "            if again:",
+   "replace": "            if False:",
+   "desc": "R2-T-9: an empty chunk contradicted by its re-read is accepted"
+  },
+  {
+   "id": "R2E7",
+   "file": "tools/portal9-eventscan/scan.py",
+   "find": "            if h < hi:",
+   "replace": "            if False:",
+   "desc": "R2-T-9: the endpoint's head is not re-checked before an empty chunk is trusted"
+  },
+  {
+   "id": "R2E8",
+   "file": "tools/portal9-eventscan/scan.py",
+   "find": "        if block_hash and (b.get(\"hash\") or \"\").lower() != block_hash.lower():",
+   "replace": "        if False:",
+   "desc": "R2-T-9: the dev lock's block timestamp is taken from a block whose hash is not the log's"
+  },
+  {
+   "id": "R2E9",
+   "file": "tools/portal9-eventscan/scan.py",
+   "find": "        if not isinstance(got, list):",
+   "replace": "        if False:",
+   "desc": "R2-T-10: a null / non-list eth_getLogs answer is not an RPC failure"
+  },
+  {
+   "id": "R2E10",
+   "file": "tools/portal9-eventscan/scan.py",
+   "find": "                if ep in no_logs:\n                    continue",
+   "replace": "                if False:\n                    continue",
+   "desc": "R2-T-9: an endpoint that refused even one block is asked for every chunk again"
+  }
+ ]
+}

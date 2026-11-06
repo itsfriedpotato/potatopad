@@ -1,0 +1,1288 @@
+diff --git a/contracts-portal9/test/fullline/fork/BondLatchGasSweep.t.sol b/contracts-portal9/test/fullline/fork/BondLatchGasSweep.t.sol
+index 114c18ad..915e6634 100644
+--- a/contracts-portal9/test/fullline/fork/BondLatchGasSweep.t.sol
++++ b/contracts-portal9/test/fullline/fork/BondLatchGasSweep.t.sol
+@@ -3,6 +3,7 @@ pragma solidity 0.8.26;
+ 
+ import {console2} from "forge-std/console2.sol";
+ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
++import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
+ import {PoolKey} from "v4-core/types/PoolKey.sol";
+ import {Currency} from "v4-core/types/Currency.sol";
+ import {Actions} from "v4-periphery/src/libraries/Actions.sol";
+@@ -50,6 +51,35 @@ contract BondReadTailProbe {
+     }
+ }
+ 
++/// @notice RA-C-1: the registry that uses its whole stipend and FAILS, I-16's worst case as it happens on chain (an
++///         out-of-gas `bondPriceUsd`). Etched over the QuoteRegistry: a `bondPriceUsd` burns down to `KEEP` gas and
++///         reverts, so everything a read would touch is rolled back, its EIP-2929 warm accounts and slots included
++///         (the pools and tokens the swap's tail then pays cold again). `BondReadTailProbe` returns after a REAL read
++///         instead and keeps them warm, which measures a shorter tail. Every other call is the registry's own code.
++contract BondReadFailProbe {
++    address internal immutable IMPL;
++    uint256 internal immutable KEEP;
++
++    constructor(address impl, uint256 keep) {
++        IMPL = impl;
++        KEEP = keep;
++    }
++
++    fallback() external payable {
++        if (msg.sig == IArgusV6QuoteRegistry.bondPriceUsd.selector) {
++            uint256 keep = KEEP;
++            while (gasleft() > keep) {}
++            revert();
++        }
++        address impl = IMPL;
++        (bool ok, bytes memory ret) = impl.delegatecall(msg.data);
++        assembly ("memory-safe") {
++            if iszero(ok) { revert(add(ret, 0x20), mload(ret)) }
++            return(add(ret, 0x20), mload(ret))
++        }
++    }
++}
++
+ /// @notice R2-C-2: `ArgusV6TaxHook.BOND_READ_RESERVE` (internal) as the hook's own source compiles it. Never deployed: its
+ ///         runtime is etched and the pure getter called (`BondTailFixture._reserveFromHook`), so the margin checks read
+ ///         the contract's value, not a copy of it.
+@@ -78,7 +108,7 @@ abstract contract BondTailFixture is FullLineForkBase {
+     uint256 constant OLD_RESERVE = 60_000;
+     uint256 constant SWEEP_MAX = 700_000;
+     uint256 constant SWEEP_STEP = 2_500;
+-    uint256 constant BUY = 10e6; // 10 EURC
++    uint256 constant BUY = 10; // 10 whole units of the quote (10 EURC on the committed arming)
+ 
+     address token;
+     ArgusV6TaxHook hook;
+@@ -86,6 +116,11 @@ abstract contract BondTailFixture is FullLineForkBase {
+     bytes sellCall;
+     /// @dev What a sell pays out: EURC on the single-hop route; the route's last asset on a multi-hop one.
+     address sellOut = EURC;
++    /// @dev RA-C-1: probe with `BondReadFailProbe` (the read fails, nothing it touched stays warm) instead of
++    ///      `BondReadTailProbe` (a REAL read that returns). In fail mode a completed call proves nothing about a read
++    ///      (none persists): the tail is measured where the hook calls the registry at every probed limit (its gas
++    ///      there is far above the patched OLD_RESERVE), and a tail of OLD_RESERVE + ~0 means no call happened.
++    bool failMode;
+ 
+     /// @dev A WALLET launch on EURC, pumped past the $45,000 bond level by the stateless trader (which also buys the
+     ///      seller's tokens), then 1,300 quiet blocks: the next public swap is the block's first, its open tick is past
+@@ -108,10 +143,19 @@ abstract contract BondTailFixture is FullLineForkBase {
+     }
+ 
+     function _armToken() internal {
++        _armTokenWith(30_000, 100);
++    }
++
++    /// @dev `_armToken` on any quote: the stateless trader pumps `pump` whole units of the launch's quote, the seller buys
++    ///      `sellerBuy` units, and the UR calls swap the quote (EURC: 30,000 / 100 units, the committed arming).
++    function _armTokenWith(uint256 pump, uint256 sellerBuy) internal {
+         hook = ArgusV6TaxHook(portal.launches(token).hook);
++        address q = portal.launches(token).quote;
++        uint256 unit = 10 ** IERC20Metadata(q).decimals();
++        sellOut = q;
+         _next(10);
+-        _swap(TRADER, token, true, 30_000e6);
+-        _swap(UR_SELLER, token, true, 100e6);
++        _swap(TRADER, token, true, pump * unit);
++        _swap(UR_SELLER, token, true, sellerBuy * unit);
+         _next(1_300);
+         (int24 lvl, uint256 at) = hook.bondTickLive();
+         assertLt(at, vm.getBlockNumber() - 1_200, "refresh due on either interval");
+@@ -120,11 +164,11 @@ abstract contract BondTailFixture is FullLineForkBase {
+         int24 t = _tick(token);
+         assertTrue(q0 ? t <= lvl : t >= lvl, "open tick past the bond level");
+ 
+-        _give(EURC, UR_BUYER, BUY * 10);
++        _give(q, UR_BUYER, BUY * unit * 10);
+         assertEq(IERC20(token).balanceOf(UR_BUYER), 0, "the buy pays out to a fresh holder");
+-        _approveUr(UR_BUYER, EURC);
++        _approveUr(UR_BUYER, q);
+         _approveUr(UR_SELLER, token);
+-        buyCall = _urSwap(key, q0, true, BUY);
++        buyCall = _urSwap(key, q0, true, BUY * unit);
+         sellCall = _urSwap(key, q0, false, IERC20(token).balanceOf(UR_SELLER) / 2);
+     }
+ 
+@@ -138,7 +182,8 @@ abstract contract BondTailFixture is FullLineForkBase {
+     /// @dev `execute(V4_SWAP)`: SWAP_EXACT_IN_SINGLE (no per-hop price floor), SETTLE_ALL the input (Permit2),
+     ///      TAKE_ALL the output.
+     function _urSwap(PoolKey memory key, bool q0, bool isBuy, uint256 amountIn) internal view returns (bytes memory) {
+-        (address tin, address tout) = isBuy ? (EURC, token) : (token, EURC);
++        address q = portal.launches(token).quote;
++        (address tin, address tout) = isBuy ? (q, token) : (token, q);
+         bytes memory actions =
+             abi.encodePacked(uint8(Actions.SWAP_EXACT_IN_SINGLE), uint8(Actions.SETTLE_ALL), uint8(Actions.TAKE_ALL));
+         bytes[] memory params = new bytes[](3);
+@@ -217,9 +262,16 @@ abstract contract BondTailFixture is FullLineForkBase {
+         returns (bool ok, bool read)
+     {
+         vm.revertToState(snap);
+-        BondReadTailProbe probe = new BondReadTailProbe(impl, keep);
+-        vm.etch(address(reg), address(probe).code);
++        _etchProbe(impl, keep);
+         (ok, read,) = _try(isBuy, g);
++        if (failMode) read = true;
++    }
++
++    /// @dev The registry probe for `keep`: `BondReadTailProbe`, or `BondReadFailProbe` in fail mode.
++    function _etchProbe(address impl, uint256 keep) internal {
++        address probe =
++            failMode ? address(new BondReadFailProbe(impl, keep)) : address(new BondReadTailProbe(impl, keep));
++        vm.etch(address(reg), probe.code);
+     }
+ 
+     /// @dev `BOND_READ_RESERVE` read from the contract (R2-C-2): `BondReadReserveView`'s runtime, etched, carries the
+@@ -230,6 +282,165 @@ abstract contract BondTailFixture is FullLineForkBase {
+         return BondReadReserveView(v).bondReadReserve();
+     }
+ 
++    /// @dev C10: a whole second line on the fork under the CREATE2 salt namespace `ns` (every line address moves), wired,
++    ///      configured and unpaused as `setUp`'s.
++    function _bringUpAt(bytes32 ns) internal {
++        Line memory l = _deployLine(Miswire.NONE, ns);
++        vm.prank(DEPLOYER);
++        l.portal.wire(_wiringOf(l));
++        _useLine(l);
++        _configureQuotes();
++        _makeSigners(3);
++        vm.startPrank(SAFE);
++        ic.setSignerSet(signerAddrs, 2);
++        lineControl.unpause();
++        vm.stopPrank();
++    }
++
++    // ---------------------------------------------------------------- RA-C-1: any first-party call
++    /// @dev The measured call of a first-party path (a Zap buy or sell, a UR route, ...): `cFrom` (also tx.origin) calls
++    ///      `cTo` with `cData`, which must pay `cOut` to `cOutTo` when it completes.
++    address cFrom;
++    address cTo;
++    bytes cData;
++    address cOut;
++    address cOutTo;
++    /// @dev `_tailCall`'s generous keep (the stipend is at most BOND_READ_GAS, so a keep above it never burns).
++    uint256 constant CALL_KEEP_MAX = 700_000;
++    /// @dev The reserve `_tailCall` measures from (the hook patched to it): OLD_RESERVE, or more for a path whose tail
++    ///      exceeds OLD_RESERVE + the stipend (the hook then holds `tailBase` + keep after the read).
++    uint256 tailBase = OLD_RESERVE;
++
++    function _setCall(address from, address to, bytes memory data, address out, address outTo) internal {
++        (cFrom, cTo, cData, cOut, cOutTo) = (from, to, data, out, outTo);
++    }
++
++    /// @dev The armed UR call as the measured call (`buyCall` to UR_BUYER, `sellCall` to UR_SELLER).
++    function _setUrCall(bool isBuy) internal {
++        if (isBuy) _setCall(UR_BUYER, UNIVERSAL_ROUTER, buyCall, token, UR_BUYER);
++        else _setCall(UR_SELLER, UNIVERSAL_ROUTER, sellCall, sellOut, UR_SELLER);
++    }
++
++    /// @dev The measured call at transaction gas limit `g` (its own transaction): did it complete, and did a REAL read
++    ///      refresh the level in it.
++    function _tryCall(uint256 g) internal returns (bool ok, bool read) {
++        uint256 before = IERC20(cOut).balanceOf(cOutTo);
++        vm.prank(cFrom, cFrom);
++        (ok,) = cTo.call{gas: g}(cData);
++        (, uint256 at) = hook.bondTickLive();
++        read = at == vm.getBlockNumber();
++        if (ok) assertGt(IERC20(cOut).balanceOf(cOutTo), before, "the call paid out");
++    }
++
++    /// @dev The offsets of the hook's reserve in its runtime: every PUSH3 of `from` or `from - 1` (`_patchReserve`'s
++    ///      rule), with each one's offset from `from` (0 or -1, as `v + 1 - from`).
++    function _reserveSites(bytes memory code, uint256 from) internal pure returns (uint256[] memory at, uint256[] memory d) {
++        uint256 n;
++        at = new uint256[](8);
++        d = new uint256[](8);
++        for (uint256 i; i + 3 < code.length; ++i) {
++            if (uint8(code[i]) != 0x62) continue; // PUSH3
++            uint256 v = (uint256(uint8(code[i + 1])) << 16) | (uint256(uint8(code[i + 2])) << 8) | uint8(code[i + 3]);
++            if (v + 1 < from || v > from + 1) continue;
++            (at[n], d[n]) = (i, v + 1 - from);
++            ++n;
++        }
++        require(n != 0 && n <= 8, "the reserve appears as a PUSH3");
++        assembly ("memory-safe") {
++            mstore(at, n)
++            mstore(d, n)
++        }
++    }
++
++    /// @dev The hook's runtime with its reserve set to `to` at `sites`.
++    function _codeWithReserve(bytes memory code, uint256[] memory at, uint256[] memory d, uint256 to)
++        internal
++        pure
++        returns (bytes memory out)
++    {
++        out = bytes.concat(code);
++        for (uint256 k; k < at.length; ++k) {
++            uint256 w = to + d[k] - 1;
++            out[at[k] + 1] = bytes1(uint8(w >> 16));
++            out[at[k] + 2] = bytes1(uint8(w >> 8));
++            out[at[k] + 3] = bytes1(uint8(w));
++        }
++    }
++
++    /// @dev RA-C-1: the smallest reserve (to 500 gas) at which the measured call completes at limit `limit` while the
++    ///      registry uses everything it is given (`fail`: it burns all and fails, so nothing it touched stays warm;
++    ///      else a REAL read, then it burns down to 100 gas and returns). Completion is monotone in the reserve: below
++    ///      min(tail, the hook's gas at the read) the hook calls the registry and the call runs out of gas after it;
++    ///      above the tail it completes behind the read; at or above the hook's gas there is no read. So this is the
++    ///      reserve the limit needs, whether the stipend is capped at BOND_READ_GAS or not (the keep-bisection tail of
++    ///      `_tailCall` understates it when the stipend is capped: the hook then holds more than the reserve).
++    ///      `hookCode` is the as-built runtime, `at` / `d` its reserve sites (`_reserveSites`).
++    function _requiredReserve(
++        uint256 snap,
++        bytes memory hookCode,
++        uint256[] memory at,
++        uint256[] memory d,
++        address impl,
++        uint256 limit,
++        bool fail
++    ) internal returns (uint256) {
++        uint256 lo = OLD_RESERVE;
++        uint256 hi = 4_000_000;
++        if (_completesWith(snap, hookCode, at, d, impl, lo, limit, fail)) return lo; // the hook already holds the tail
++        assertTrue(_completesWith(snap, hookCode, at, d, impl, hi, limit, fail), "a reserve above the limit never reads");
++        while (hi - lo > 500) {
++            uint256 mid = (lo + hi) / 2;
++            if (_completesWith(snap, hookCode, at, d, impl, mid, limit, fail)) hi = mid;
++            else lo = mid;
++        }
++        return hi;
++    }
++
++    function _completesWith(
++        uint256 snap,
++        bytes memory hookCode,
++        uint256[] memory at,
++        uint256[] memory d,
++        address impl,
++        uint256 reserve,
++        uint256 limit,
++        bool fail
++    ) internal returns (bool ok) {
++        vm.revertToState(snap);
++        vm.etch(address(hook), _codeWithReserve(hookCode, at, d, reserve));
++        address probe = fail ? address(new BondReadFailProbe(impl, 0)) : address(new BondReadTailProbe(impl, 100));
++        vm.etch(address(reg), probe.code);
++        (ok,) = _tryCall(limit);
++    }
++
++    /// @dev `_probe` for the measured call.
++    function _probeCall(uint256 snap, address impl, uint256 keep, uint256 g) internal returns (bool ok, bool read) {
++        vm.revertToState(snap);
++        _etchProbe(impl, keep);
++        (ok, read) = _tryCall(g);
++        if (failMode) read = true;
++    }
++
++    /// @dev `_tailAt` for the measured call (the hook patched to `tailBase`, `impl` holding the registry's code); 0 when
++    ///      even CALL_KEEP_MAX finds no completed call behind a real read at this limit (the read never starts there).
++    function _tailCall(uint256 snap, address impl, uint256 limit) internal returns (uint256) {
++        uint256 lo = 0;
++        uint256 hi = CALL_KEEP_MAX;
++        (bool okHi, bool readHi) = _probeCall(snap, impl, hi, limit);
++        if (!(okHi && readHi)) return 0;
++        while (hi - lo > 50) {
++            uint256 mid = (lo + hi) / 2;
++            (bool ok, bool read) = _probeCall(snap, impl, mid, limit);
++            if (ok && read) hi = mid;
++            else lo = mid;
++        }
++        (bool okLo,) = _probeCall(snap, impl, lo, limit);
++        assertFalse(okLo && lo > 1_000, "below the bound the call runs out of gas behind the read");
++        // Fail mode: a tail of ~tailBase means the hook never called the registry at this limit (no read).
++        if (failMode && hi <= 100) return 0;
++        return tailBase + hi;
++    }
++
+     /// @dev `execute(V4_SWAP)`: SWAP_EXACT_IN over `route` (each hop the launch's Portal 9 pool or a real Arc v4 pool,
+     ///      `_hop`), SETTLE_ALL the first asset (Permit2), TAKE_ALL the last. No per-hop price floor.
+     function _urPath(address[] memory route, uint256 amountIn) internal view returns (bytes memory) {
+@@ -431,19 +642,6 @@ contract BondLatchGasSweep is BondTailFixture {
+         assertGe(BOND_READ_RESERVE * 10, worst * 12, "reserve >= the worst tail over every layout + 20%");
+     }
+ 
+-    function _bringUpAt(bytes32 ns) internal {
+-        Line memory l = _deployLine(Miswire.NONE, ns);
+-        vm.prank(DEPLOYER);
+-        l.portal.wire(_wiringOf(l));
+-        _useLine(l);
+-        _configureQuotes();
+-        _makeSigners(3);
+-        vm.startPrank(SAFE);
+-        ic.setSignerSet(signerAddrs, 2);
+-        lineControl.unpause();
+-        vm.stopPrank();
+-    }
+-
+     function _tailLayout(uint256 i, bool tokenFirst) internal returns (uint256 worst) {
+         uint256 base = vm.snapshotState();
+         bytes32 ns = i == 0 ? bytes32(0) : keccak256(abi.encode("argus.p9.bondtail.layout", i));
+diff --git a/contracts-portal9/test/fullline/fork/BondReadFirstParty.t.sol b/contracts-portal9/test/fullline/fork/BondReadFirstParty.t.sol
+new file mode 100644
+index 00000000..81fa553c
+--- /dev/null
++++ b/contracts-portal9/test/fullline/fork/BondReadFirstParty.t.sol
+@@ -0,0 +1,961 @@
++// SPDX-License-Identifier: MIT
++pragma solidity 0.8.26;
++
++import {console2} from "forge-std/console2.sol";
++import {Vm} from "forge-std/Vm.sol";
++import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
++import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
++import {PoolKey} from "v4-core/types/PoolKey.sol";
++import {Currency} from "v4-core/types/Currency.sol";
++import {IHooks} from "v4-core/interfaces/IHooks.sol";
++import {ArgusV6Basket} from "../../../src/ArgusV6Basket.sol";
++import {ArgusV6LaneExecutor} from "../../../src/ArgusV6LaneExecutor.sol";
++import {ArgusV6UniV3TwapReader} from "../../../src/readers/ArgusV6UniV3TwapReader.sol";
++import {ArgusV6PriceVenueKinds as Kinds} from "../../../src/libraries/ArgusV6PriceVenueKinds.sol";
++import {ArgusV6Fees} from "../../../src/libraries/ArgusV6Fees.sol";
++import {IArgusV6Zap} from "../../../src/interfaces/IArgusV6Baskets.sol";
++import {IArgusV6TaxHook} from "../../../src/interfaces/IArgusV6TaxHook.sol";
++import {IArgusV6QuoteRegistry} from "../../../src/interfaces/IArgusV6QuoteRegistry.sol";
++import {LaunchParams, QuoteKind, PricePoolSpec} from "../../../src/types/ArgusV6Types.sol";
++import {BondTailFixture, BondReadTailProbe} from "./BondLatchGasSweep.t.sol";
++
++/// @notice RA-C-1 (M, 2026-10-13, option A): I-16's reserve must cover the tail after the hook's bond read on EVERY
++///         first-party swap path and on Universal Router routes up to three hops, by >= 20%. The hook reads only on
++///         public-class swaps (`ArgusV6TaxHook._class`): the Portal's seed (SEED) and opening buy (OPENING), the lane
++///         executor, the escrow and the FeeRouter never read. So the measured paths are the Zap (public class: sells
++///         delivering the constituents, sells paying out USDC or a constituent through REAL Arc v3 legs, buys paid in
++///         USDC or a constituent) on baskets of 2 and 3 constituents (the BasketFactory's MIN and MAX), Universal Router
++///         routes of 1, 2 and 3 hops (the Portal 9 pool first and last) and single-hop basket-quoted routes; the
++///         launches (with and without the dev lock) and the keeper's sends (executor cranks, `refreshBond`) are checked
++///         to complete at their real gas limits and, for the launches and cranks, never to read.
++///         Method: `BondLatchGasSweep.tailCost`'s (`_tailCall`: a REAL read, the registry handing back the reserve +
++///         keep, the hook's reserve patched to the old 60,000 so the read runs at every limit). The fork's line is the
++///         production shape: ARGUS is the registry's fee-on-transfer exception (as in the production config), its
++///         route and WETH's, cirBTC's and XAUM's are the P2b fork's, the Zap whitelists their five real Arc pools.
++/// forge-config: default.isolate = true
++contract BondReadFirstParty is BondTailFixture {
++    address constant WETH = 0x128cC466B61f542da60c70e3aA11c10e19B84EDB;
++    address constant CIRBTC = 0x171A4217b86A807A64eB94757Db6849fb4bDbAA0;
++    address constant XAUM = 0x178b01f61CBeA1D2a5581Fe1621Be607835EC349;
++    address constant UNI_V3_FACTORY = 0xf0db7b58379503491d857dB50AC9ece64c653918;
++    address constant WETH_AERO = 0x6F302dECb49fB30B2D2c609BDD16e04e7Dd096FC;
++    address constant CIRBTC_V3 = 0x82916bee18fCEF517B26C72d7Cb5F13694E1dB41;
++    address constant CIRBTC_AERO = 0xd945cAEe4635BcD7FB8A9fA74dC1D0c4C1472782;
++    address constant ARGUS_V3 = 0x6A3bAcAa6493734c1Ac221EBF42CF530A96C1e02;
++    address constant XAUM_V3 = 0x5E82892d361A6C680027A97da2280064B8FC8A52;
++    /// @dev Fresh payees: a Zap sell's payout, a Zap buy's launch tokens.
++    address constant Z_SELL_TO = address(0x25E11);
++    address constant Z_BUY_TO = address(0x2B0E);
++    /// @dev The keeper's send gas (keeper `86d03f21`: every P9 action is signed at exactly `KEEPER_MAX_GAS`, O-15; the
++    ///      example and the soak use 3,000,000).
++    uint256 constant KEEPER_MAX_GAS = 3_000_000;
++
++    uint256[] internal urLimits = [uint256(450_000), 500_000, 550_000, 600_000, 700_000, 800_000, 1_000_000, 1_200_000];
++    uint256[] internal zapLimits =
++        [uint256(500_000), 600_000, 700_000, 800_000, 900_000, 1_000_000, 1_100_000, 1_200_000, 1_500_000, 2_000_000];
++
++    /// @dev The production line's fee-on-transfer exception (the deploy config's ARGUS).
++    function _argus() internal pure override returns (address) {
++        return ARGUS;
++    }
++
++    // ================================================================ fixture
++    /// @dev The quotes the Zap's legs need beside USDC / EURC (the P2b fork's routes) and the Zap's five real pools.
++    function _extraQuotes() internal {
++        ArgusV6UniV3TwapReader v3r = new ArgusV6UniV3TwapReader();
++        vm.startPrank(SAFE);
++        reg.setPriceReader(Kinds.UNI_V3_TWAP, address(v3r));
++        reg.setPriceVenue(UNI_V3_FACTORY, Kinds.UNI_V3_TWAP, true);
++        reg.admitQuote(CIRBTC, QuoteKind.TOKEN, false, 1_000, 0);
++        reg.admitQuote(XAUM, QuoteKind.TOKEN, false, 3e14, 0);
++        reg.admitQuote(WETH, QuoteKind.TOKEN, false, 3e14, 0);
++        reg.admitQuote(ARGUS, QuoteKind.TOKEN, false, 1e18, reg.FLAG_FEE_ON_TRANSFER());
++        reg.setPricePools(WETH, _one(_twap(AERO_LITE_FACTORY, WETH_AERO)), 0);
++        reg.setPricePools(CIRBTC, _two(_twap(UNI_V3_FACTORY, CIRBTC_V3), _twap(AERO_LITE_FACTORY, CIRBTC_AERO)), 25);
++        reg.setPricePools(
++            ARGUS,
++            _two(
++                _twap(UNI_V3_FACTORY, ARGUS_V3),
++                _v4(PoolKey(Currency.wrap(USDC), Currency.wrap(ARGUS), 9_850, 99, IHooks(address(0))))
++            ),
++            500
++        );
++        reg.setPricePools(XAUM, _one(_twap(UNI_V3_FACTORY, XAUM_V3)), 0);
++        address[5] memory pools = [EURC_AERO, WETH_AERO, CIRBTC_V3, XAUM_V3, ARGUS_V3];
++        for (uint256 i; i < pools.length; ++i) {
++            IArgusV6Zap(zap).setPoolWhitelisted(pools[i], true);
++        }
++        vm.stopPrank();
++    }
++
++    function _twap(address factory, address pool) internal pure returns (PricePoolSpec memory s) {
++        (s.factory, s.pool, s.twapWindow, s.minLiquidity) = (factory, pool, 600, 1);
++    }
++
++    function _v4(PoolKey memory key) internal pure returns (PricePoolSpec memory s) {
++        (s.factory, s.v4Key, s.minLiquidity) = (address(PM), key, 1);
++    }
++
++    function _one(PricePoolSpec memory a) internal pure returns (PricePoolSpec[] memory s) {
++        s = new PricePoolSpec[](1);
++        s[0] = a;
++    }
++
++    function _two(PricePoolSpec memory a, PricePoolSpec memory b) internal pure returns (PricePoolSpec[] memory s) {
++        s = new PricePoolSpec[](2);
++        (s[0], s[1]) = (a, b);
++    }
++
++    function _list(address a, address b) internal pure returns (address[] memory cs) {
++        cs = new address[](2);
++        (cs[0], cs[1]) = (a, b);
++    }
++
++    function _list(address a, address b, address c) internal pure returns (address[] memory cs) {
++        cs = new address[](3);
++        (cs[0], cs[1], cs[2]) = (a, b, c);
++    }
++
++    /// @dev A basket of `cs` worth $1 a unit (equal dollar shares at the registry's live prices), through the factory.
++    function _basketOf(address[] memory cs) internal returns (ArgusV6Basket) {
++        uint256[] memory us = new uint256[](cs.length);
++        for (uint256 i; i < cs.length; ++i) {
++            (uint256 p,, bool ok) = reg.priceUsd(cs[i]);
++            assertTrue(ok, "constituent priced");
++            us[i] = Math.mulDiv(1e18 / cs.length, 10 ** reg.decimals(cs[i]), p);
++        }
++        return _createBasket(cs, us, "BRB");
++    }
++
++    /// @dev A WALLET launch on a basket of `cs`, the token on the chosen side of the basket, armed for the bond read as
++    ///      `_armToken` (pumped with $40,000 of basket, the seller holding $100 of tokens).
++    function _armBasket(address[] memory cs, bool tokenFirst) internal {
++        basket = _basketOf(cs);
++        _armOn(address(basket), tokenFirst, false);
++        _armTokenWith(40_000, 100);
++    }
++
++    /// @dev The launch (optionally with the canary-shaped dev lock) on `quote`, the token on the chosen side.
++    function _armOn(address quote, bool tokenFirst, bool devLock) internal returns (LaunchParams memory p) {
++        p = _params(CREATOR, quote, _wallet(CREATOR));
++        if (devLock) _setDevLock(p);
++        for (uint256 k; (portal.predictToken(CREATOR, p.tokenSalt, p.name, p.symbol) < quote) != tokenFirst; ++k) {
++            p.tokenSalt = keccak256(abi.encode("argus.p9.bondtail.order", p.tokenSalt, k));
++        }
++        (token,) = _launch(p, CREATOR);
++    }
++
++    /// @dev A type (b) dev lock of half the opening buy: 12 monthly tranches.
++    function _setDevLock(LaunchParams memory p) internal pure {
++        p.devLock.lockBps = 5_000;
++        p.devLock.firstUnlockAfter = 30 days;
++        p.devLock.interval = 30 days;
++        p.devLock.count = 12;
++    }
++
++    /// @dev The Zap's leg pool between `a` and `b` (every whitelisted pool pairs a constituent with USDC).
++    function _legPool(address a, address b) internal pure returns (address) {
++        address other = a == USDC ? b : a;
++        if (other == EURC) return EURC_AERO;
++        if (other == WETH) return WETH_AERO;
++        if (other == CIRBTC) return CIRBTC_V3;
++        if (other == XAUM) return XAUM_V3;
++        return ARGUS_V3;
++    }
++
++    /// @dev The armed seller's Zap sell of half its tokens: `outToken` 0 delivers the constituents; else every other
++    ///      constituent is sold into it on its real pool (one leg each). Pays `Z_SELL_TO`.
++    function _setZapSell(address outToken) internal {
++        (PoolKey memory key,) = _key(token);
++        address[] memory cs = basket.constituents();
++        IArgusV6Zap.SellParams memory sp;
++        sp.launchKey = key;
++        sp.tokensIn = IERC20(token).balanceOf(UR_SELLER) / 2;
++        sp.minBasketOut = 1;
++        sp.outToken = outToken;
++        if (outToken != address(0)) {
++            sp.legs = new IArgusV6Zap.Leg[](cs.length);
++            for (uint256 i; i < cs.length; ++i) {
++                if (cs[i] != outToken) sp.legs[i] = IArgusV6Zap.Leg(_legPool(cs[i], outToken), 0, 1);
++            }
++            sp.minOut = 1;
++        }
++        sp.recipient = Z_SELL_TO;
++        sp.deadline = vm.getBlockTimestamp() + 1 days;
++        vm.prank(UR_SELLER);
++        IERC20(token).approve(zap, type(uint256).max);
++        _setCall(
++            UR_SELLER,
++            zap,
++            abi.encodeCall(IArgusV6Zap.sell, (sp)),
++            outToken == address(0) ? cs[cs.length - 1] : outToken,
++            Z_SELL_TO
++        );
++    }
++
++    /// @dev A Zap buy of 10 baskets paid in `pay` (USDC or a constituent) by UR_BUYER: every other constituent bought on
++    ///      its real pool (sized from the registry price + 20%, `minOut` exactly what the mint needs), plus surplus pay
++    ///      token the Zap refunds. Launch tokens to `Z_BUY_TO`.
++    function _setZapBuy(address pay) internal {
++        (PoolKey memory key,) = _key(token);
++        address[] memory cs = basket.constituents();
++        uint256[] memory need = basket.amountsFor(10e18, true);
++        IArgusV6Zap.BuyParams memory p;
++        p.launchKey = key;
++        p.payToken = pay;
++        p.basketAmount = 10e18;
++        p.legs = new IArgusV6Zap.Leg[](cs.length);
++        (uint256 payPrice,,) = reg.priceUsd(pay);
++        uint256 payUnit = 10 ** reg.decimals(pay);
++        for (uint256 i; i < cs.length; ++i) {
++            if (cs[i] == pay) {
++                p.payAmount += need[i];
++                continue;
++            }
++            (uint256 cp,,) = reg.priceUsd(cs[i]);
++            uint256 usd = Math.mulDiv(need[i], cp, 10 ** reg.decimals(cs[i]));
++            uint256 amountIn = Math.mulDiv(usd * 120 / 100, payUnit, payPrice);
++            p.legs[i] = IArgusV6Zap.Leg(_legPool(cs[i], pay), amountIn, need[i]);
++            p.payAmount += amountIn;
++        }
++        p.payAmount += payUnit;
++        p.minTokensOut = 1;
++        p.recipient = Z_BUY_TO;
++        p.deadline = vm.getBlockTimestamp() + 1 days;
++        _give(pay, UR_BUYER, p.payAmount);
++        vm.prank(UR_BUYER);
++        IERC20(pay).approve(zap, type(uint256).max);
++        _setCall(UR_BUYER, zap, abi.encodeCall(IArgusV6Zap.buy, (p)), token, Z_BUY_TO);
++    }
++
++    // ================================================================ measuring
++    /// @dev The measured call's wallet estimate (the lowest limit at which it completes, to 1,000 gas, real hook and
++    ///      registry: what `eth_estimateGas` finds), from `snap`.
++    function _estimate(uint256 snap) internal returns (uint256 est) {
++        uint256 lo = 100_000;
++        uint256 hi = 30_000_000;
++        vm.revertToState(snap);
++        vm.prank(cFrom, cFrom);
++        (bool okHi,) = cTo.call{gas: hi}(cData);
++        assertTrue(okHi, "the call completes at 30M");
++        while (hi - lo > 1_000) {
++            uint256 mid = (lo + hi) / 2;
++            vm.revertToState(snap);
++            vm.prank(cFrom, cFrom);
++            (bool ok,) = cTo.call{gas: mid}(cData);
++            if (ok) hi = mid;
++            else lo = mid;
++        }
++        est = hi;
++        vm.revertToState(snap);
++    }
++
++    /// @dev The tail at every limit of `limits` (the hook patched to OLD_RESERVE), logged; the worst, its limit, how many
++    ///      limits sat behind a real read, and the wallet estimate.
++    function _measureCall(string memory label, uint256[] memory limits)
++        internal
++        returns (uint256 worst, uint256 worstAt, uint256 measured)
++    {
++        uint256 s0 = vm.snapshotState();
++        uint256 est = _estimate(s0);
++        if (limits.length == 0) limits = _near(est);
++        _patchReserve(_reserveFromHook(), tailBase);
++        address impl = makeAddr("registry code copy");
++        vm.etch(impl, address(reg).code);
++        uint256 snap = vm.snapshotState();
++        for (uint256 k; k < limits.length; ++k) {
++            uint256 tail = _tailCall(snap, impl, limits[k]);
++            console2.log(
++                string.concat(
++                    "FIRSTPARTY|path=",
++                    label,
++                    failMode ? " [fail mode]" : "",
++                    "|tokenFirst=",
++                    token < portal.launches(token).quote ? "1" : "0",
++                    "|limit=",
++                    vm.toString(limits[k]),
++                    "|tail=",
++                    tail == 0 ? "no read" : vm.toString(tail)
++                )
++            );
++            if (tail != 0) ++measured;
++            if (tail > worst) (worst, worstAt) = (tail, limits[k]);
++        }
++        console2.log(
++            string.concat(
++                "FIRSTPARTY-WORST|path=",
++                label,
++                failMode ? " [fail mode]" : "",
++                "|tokenFirst=",
++                token < portal.launches(token).quote ? "1" : "0",
++                "|token=",
++                vm.toString(token),
++                "|hook=",
++                vm.toString(address(hook)),
++                "|estimate=",
++                vm.toString(est),
++                "|worst=",
++                vm.toString(worst),
++                "|at=",
++                vm.toString(worstAt),
++                "|read-limits=",
++                vm.toString(measured)
++            )
++        );
++        vm.deleteStateSnapshot(snap);
++        vm.revertToStateAndDelete(s0);
++    }
++
++    function _limits(uint256[] storage l) internal view returns (uint256[] memory out) {
++        out = l;
++    }
++
++    /// @dev The limits a wallet sends near the estimate: from it (rounded up to 10,000) in 25,000 steps to +300,000,
++    ///      then +400k, +500k, +750k, +1M and 3,000,000.
++    function _near(uint256 est) internal pure returns (uint256[] memory out) {
++        out = new uint256[](18);
++        uint256 b = (est + 9_999) / 10_000 * 10_000;
++        for (uint256 i; i < 13; ++i) {
++            out[i] = b + i * 25_000;
++        }
++        (out[13], out[14], out[15], out[16], out[17]) = (b + 400_000, b + 500_000, b + 750_000, b + 1_000_000, 3_000_000);
++    }
++
++    // ================================================================ Part 1: the Zap sell
++    function _zapSell(address[] memory cs, bool tokenFirst, address outToken, string memory label) internal {
++        _extraQuotes();
++        _armBasket(cs, tokenFirst);
++        _setZapSell(outToken);
++        _measureCall(label, _limits(zapLimits));
++    }
++
++    function test_measure_zapSell_constituents_USDC_EURC() public {
++        _zapSell(_list(USDC, EURC), false, address(0), "zapSell>constituents [USDC,EURC]");
++    }
++
++    function test_measure_zapSell_constituents_3() public {
++        _zapSell(_list(EURC, WETH, ARGUS), false, address(0), "zapSell>constituents [EURC,WETH,ARGUS]");
++    }
++
++    function test_measure_zapSell_usdc_1leg() public {
++        _zapSell(_list(USDC, EURC), false, USDC, "zapSell>USDC 1 leg [USDC,EURC]");
++    }
++
++    function test_measure_zapSell_constituent_1leg() public {
++        _zapSell(_list(USDC, EURC), false, EURC, "zapSell>EURC 1 leg [USDC,EURC]");
++    }
++
++    function test_measure_zapSell_usdc_2legs() public {
++        _zapSell(_list(EURC, ARGUS), false, USDC, "zapSell>USDC 2 legs [EURC,ARGUS]");
++    }
++
++    function test_measure_zapSell_usdc_3legs_EWA() public {
++        _zapSell(_list(EURC, WETH, ARGUS), false, USDC, "zapSell>USDC 3 legs [EURC,WETH,ARGUS]");
++    }
++
++    function test_measure_zapSell_usdc_3legs_EWC() public {
++        _zapSell(_list(EURC, WETH, CIRBTC), false, USDC, "zapSell>USDC 3 legs [EURC,WETH,CIRBTC]");
++    }
++
++    function test_measure_zapSell_usdc_3legs_CXA() public {
++        _zapSell(_list(CIRBTC, XAUM, ARGUS), false, USDC, "zapSell>USDC 3 legs [CIRBTC,XAUM,ARGUS]");
++    }
++
++    function test_measure_zapSell_usdc_3legs_WXA() public {
++        _zapSell(_list(WETH, XAUM, ARGUS), false, USDC, "zapSell>USDC 3 legs [WETH,XAUM,ARGUS]");
++    }
++
++    function test_measure_zapSell_usdc_3legs_ECX() public {
++        _zapSell(_list(EURC, CIRBTC, XAUM), false, USDC, "zapSell>USDC 3 legs [EURC,CIRBTC,XAUM]");
++    }
++
++    /// @dev Near the wallet estimate (`_near`), on a chosen layout (0 = `setUp`'s line; else a second line under its own
++    ///      CREATE2 namespace, as C10's `_tailLayout`).
++    function _zapSellNear(address[] memory cs, bool tokenFirst, address outToken, uint256 layout, string memory label)
++        internal
++    {
++        if (layout != 0) _bringUpAt(keccak256(abi.encode("argus.p9.bondtail.layout", layout)));
++        _extraQuotes();
++        _armBasket(cs, tokenFirst);
++        _setZapSell(outToken);
++        _measureCall(string.concat(label, " layout ", vm.toString(layout)), new uint256[](0));
++    }
++
++    function test_measure_near_zapSell_WXA_c1() public {
++        _zapSellNear(_list(WETH, XAUM, ARGUS), false, USDC, 0, "zapSell>USDC 3 legs [WETH,XAUM,ARGUS]");
++    }
++
++    function test_measure_near_zapSell_WXA_c0() public {
++        _zapSellNear(_list(WETH, XAUM, ARGUS), true, USDC, 0, "zapSell>USDC 3 legs [WETH,XAUM,ARGUS]");
++    }
++
++    function test_measure_near_zapSell_WXA_layout1() public {
++        _zapSellNear(_list(WETH, XAUM, ARGUS), false, USDC, 1, "zapSell>USDC 3 legs [WETH,XAUM,ARGUS]");
++    }
++
++    function test_measure_near_zapSell_WXA_layout2() public {
++        _zapSellNear(_list(WETH, XAUM, ARGUS), true, USDC, 2, "zapSell>USDC 3 legs [WETH,XAUM,ARGUS]");
++    }
++
++    function test_measure_near_zapSell_EWA_c1() public {
++        _zapSellNear(_list(EURC, WETH, ARGUS), false, USDC, 0, "zapSell>USDC 3 legs [EURC,WETH,ARGUS]");
++    }
++
++    function test_measure_near_zapSell_ECX_c1() public {
++        _zapSellNear(_list(EURC, CIRBTC, XAUM), false, USDC, 0, "zapSell>USDC 3 legs [EURC,CIRBTC,XAUM]");
++    }
++
++    function test_measure_near_zapSell_1leg_c0() public {
++        _zapSellNear(_list(USDC, EURC), true, USDC, 0, "zapSell>USDC 1 leg [USDC,EURC]");
++    }
++
++    function test_measure_near_zapSell_1leg_c1() public {
++        _zapSellNear(_list(USDC, EURC), false, USDC, 0, "zapSell>USDC 1 leg [USDC,EURC]");
++    }
++
++    function test_measure_near_zapSell_constituents_c1() public {
++        _zapSellNear(_list(USDC, EURC), false, address(0), 0, "zapSell>constituents [USDC,EURC]");
++    }
++
++    function test_measure_near_zapBuy_3legs_c1() public {
++        _extraQuotes();
++        _armBasket(_list(EURC, WETH, ARGUS), false);
++        _setZapBuy(USDC);
++        _measureCall("zapBuy<USDC 3 legs [EURC,WETH,ARGUS]", new uint256[](0));
++    }
++
++    function test_measure_near_zapBuy_3legs_c0() public {
++        _extraQuotes();
++        _armBasket(_list(EURC, WETH, ARGUS), true);
++        _setZapBuy(USDC);
++        _measureCall("zapBuy<USDC 3 legs [EURC,WETH,ARGUS]", new uint256[](0));
++    }
++
++    /// @dev RA-C-1's direct check on the REAL hook (reserve as built, then patched to `candidate`): the worst Zap sell
++    ///      at every limit from its estimate to 3M on a 25,000 grid, with the real registry and with one that burns its
++    ///      whole stipend (keep 0). Logs completed / read per limit and the failing limits.
++    function test_measure_direct_zapSell_EWA() public {
++        _extraQuotes();
++        _armBasket(_list(EURC, WETH, ARGUS), false);
++        _setZapSell(USDC);
++        uint256 s0 = vm.snapshotState();
++        uint256 est = _estimate(s0);
++        address impl = makeAddr("registry code copy");
++        vm.etch(impl, address(reg).code);
++        uint256 candidate = vm.envOr("RA_C1_CANDIDATE", uint256(781_000));
++        for (uint256 r; r < 2; ++r) {
++            vm.revertToState(s0);
++            uint256 reserve = _reserveFromHook();
++            if (r == 1) {
++                _patchReserve(reserve, candidate);
++                reserve = candidate;
++            }
++            uint256 snap = vm.snapshotState();
++            uint256 fails;
++            uint256 reads;
++            uint256 firstFail;
++            uint256 lastFail;
++            uint256 n;
++            for (uint256 g = (est + 24_999) / 25_000 * 25_000; g <= KEEPER_MAX_GAS; g += 25_000) {
++                vm.revertToState(snap);
++                (bool okReal,) = _tryCall(g);
++                (bool okBurn, bool readBurn) = _probeCall(snap, impl, 0, g);
++                ++n;
++                assertTrue(okReal, "with the real registry the sell completes at every limit");
++                if (readBurn) ++reads;
++                if (!okBurn) {
++                    ++fails;
++                    if (firstFail == 0) firstFail = g;
++                    lastFail = g;
++                }
++            }
++            console2.log(
++                string.concat(
++                    "DIRECT|zapSell>USDC 3 legs [EURC,WETH,ARGUS]|reserve=",
++                    vm.toString(reserve),
++                    "|estimate=",
++                    vm.toString(est),
++                    "|limits=",
++                    vm.toString(n),
++                    "|burning-registry fails=",
++                    vm.toString(fails),
++                    "|first=",
++                    vm.toString(firstFail),
++                    "|last=",
++                    vm.toString(lastFail),
++                    "|read behind a burning registry=",
++                    vm.toString(reads)
++                )
++            );
++            vm.deleteStateSnapshot(snap);
++        }
++        vm.revertToStateAndDelete(s0);
++    }
++
++    // ================================================================ Part 1: fail mode (the read fails, nothing stays warm)
++    /// @dev UR single-hop on EURC (`tailCost`'s route) in fail mode, buy and sell.
++    function test_measure_fail_urSingle() public {
++        failMode = true;
++        _arm();
++        _setUrCall(false);
++        _measureCall("UR token>EURC (1 hop, sell)", _limits(urLimits));
++        _setUrCall(true);
++        _measureCall("UR EURC>token (1 hop, buy)", _limits(urLimits));
++    }
++
++    function _twoHopFail(bool tokenFirst, bool p9Last) internal {
++        failMode = true;
++        _armOrdered(tokenFirst);
++        address[] memory route = new address[](3);
++        if (p9Last) {
++            _give(USDC, UR_BUYER, 100e6);
++            _approveUr(UR_BUYER, USDC);
++            (route[0], route[1], route[2]) = (USDC, EURC, token);
++            buyCall = _urPath(route, 10e6);
++            _setUrCall(true);
++        } else {
++            (route[0], route[1], route[2]) = (token, EURC, USDC);
++            sellCall = _urPath(route, IERC20(token).balanceOf(UR_SELLER) / 2);
++            sellOut = USDC;
++            _setUrCall(false);
++        }
++        _measureCall(p9Last ? "UR USDC>EURC>token (P9 last, 2 hops)" : "UR token>EURC>USDC (P9 first, 2 hops)", _limits(urLimits));
++    }
++
++    function test_measure_fail_twoHop_p9First_c1() public {
++        _twoHopFail(false, false);
++    }
++
++    function test_measure_fail_twoHop_p9First_c0() public {
++        _twoHopFail(true, false);
++    }
++
++    function test_measure_fail_twoHop_p9Last_c1() public {
++        _twoHopFail(false, true);
++    }
++
++    function test_measure_fail_threeHop_p9First_c1() public {
++        failMode = true;
++        _threeHop(false, false);
++    }
++
++    function test_measure_fail_threeHop_p9Last_c1() public {
++        failMode = true;
++        _threeHop(false, true);
++    }
++
++    function test_measure_fail_urBasket_sell() public {
++        failMode = true;
++        _urBasket(_list(EURC, WETH, ARGUS), false, false);
++    }
++
++    function test_measure_fail_urBasket_buy() public {
++        failMode = true;
++        _urBasket(_list(EURC, WETH, ARGUS), false, true);
++    }
++
++    function test_measure_fail_zapSell_constituents_2() public {
++        failMode = true;
++        tailBase = 300_000;
++        _zapSellNear(_list(USDC, EURC), false, address(0), 0, "zapSell>constituents [USDC,EURC]");
++    }
++
++    function test_measure_fail_zapSell_constituents_3() public {
++        failMode = true;
++        tailBase = 300_000;
++        _zapSellNear(_list(EURC, WETH, ARGUS), false, address(0), 0, "zapSell>constituents [EURC,WETH,ARGUS]");
++    }
++
++    function test_measure_fail_zapSell_1leg() public {
++        failMode = true;
++        tailBase = 300_000;
++        _zapSellNear(_list(USDC, EURC), false, USDC, 0, "zapSell>USDC 1 leg [USDC,EURC]");
++    }
++
++    function test_measure_fail_zapSell_EWA() public {
++        failMode = true;
++        tailBase = 400_000;
++        _zapSellNear(_list(EURC, WETH, ARGUS), false, USDC, 0, "zapSell>USDC 3 legs [EURC,WETH,ARGUS]");
++    }
++
++    function test_measure_fail_zapSell_WXA() public {
++        failMode = true;
++        tailBase = 400_000;
++        _zapSellNear(_list(WETH, XAUM, ARGUS), false, USDC, 0, "zapSell>USDC 3 legs [WETH,XAUM,ARGUS]");
++    }
++
++    function test_measure_fail_zapBuy_3legs() public {
++        failMode = true;
++        _extraQuotes();
++        _armBasket(_list(EURC, WETH, ARGUS), false);
++        _setZapBuy(USDC);
++        _measureCall("zapBuy<USDC 3 legs [EURC,WETH,ARGUS]", new uint256[](0));
++    }
++
++    function test_measure_fail_zapBuy_1leg() public {
++        failMode = true;
++        _extraQuotes();
++        _armBasket(_list(USDC, EURC), false);
++        _setZapBuy(USDC);
++        _measureCall("zapBuy<USDC 1 leg [USDC,EURC]", new uint256[](0));
++    }
++
++    // ================================================================ Part 1: the reserve each limit needs
++    /// @dev `_requiredReserve` at every limit (`limits`, or `_near` the estimate when empty), in the chosen registry mode;
++    ///      logs each and the worst.
++    function _needs(string memory label, uint256[] memory limits, bool fail) internal returns (uint256 worst, uint256 worstAt) {
++        uint256 s0 = vm.snapshotState();
++        uint256 est = _estimate(s0);
++        if (limits.length == 0) limits = _near(est);
++        uint256 asBuilt = _reserveFromHook();
++        bytes memory code = address(hook).code;
++        (uint256[] memory at, uint256[] memory d) = _reserveSites(code, asBuilt);
++        address impl = makeAddr("registry code copy");
++        vm.etch(impl, address(reg).code);
++        uint256 snap = vm.snapshotState();
++        string memory mode = fail ? " [fail]" : " [real read]";
++        for (uint256 k; k < limits.length; ++k) {
++            uint256 need = _requiredReserve(snap, code, at, d, impl, limits[k], fail);
++            console2.log(
++                string.concat(
++                    "NEED|path=",
++                    label,
++                    mode,
++                    "|tokenFirst=",
++                    token < portal.launches(token).quote ? "1" : "0",
++                    "|limit=",
++                    vm.toString(limits[k]),
++                    "|reserve needed=",
++                    vm.toString(need)
++                )
++            );
++            if (need > worst) (worst, worstAt) = (need, limits[k]);
++        }
++        console2.log(
++            string.concat(
++                "NEED-WORST|path=",
++                label,
++                mode,
++                "|tokenFirst=",
++                token < portal.launches(token).quote ? "1" : "0",
++                "|estimate=",
++                vm.toString(est),
++                "|worst=",
++                vm.toString(worst),
++                "|at=",
++                vm.toString(worstAt)
++            )
++        );
++        vm.deleteStateSnapshot(snap);
++        vm.revertToStateAndDelete(s0);
++    }
++
++    function test_need_urSingle_sell_fail() public {
++        _arm();
++        _setUrCall(false);
++        _needs("UR token>EURC (1 hop, sell)", _limits(urLimits), true);
++    }
++
++    function test_need_urSingle_sell_real() public {
++        _arm();
++        _setUrCall(false);
++        _needs("UR token>EURC (1 hop, sell)", _limits(urLimits), false);
++    }
++
++    function test_need_urSingle_buy_fail() public {
++        _arm();
++        _setUrCall(true);
++        _needs("UR EURC>token (1 hop, buy)", _limits(urLimits), true);
++    }
++
++    function test_need_urSingle_buy_real() public {
++        _arm();
++        _setUrCall(true);
++        _needs("UR EURC>token (1 hop, buy)", _limits(urLimits), false);
++    }
++
++    function test_need_twoHop_p9First_c1_fail() public {
++        _armOrdered(false);
++        address[] memory route = new address[](3);
++        (route[0], route[1], route[2]) = (token, EURC, USDC);
++        sellCall = _urPath(route, IERC20(token).balanceOf(UR_SELLER) / 2);
++        sellOut = USDC;
++        _setUrCall(false);
++        _needs("UR token>EURC>USDC (P9 first, 2 hops)", _limits(urLimits), true);
++    }
++
++    function test_need_twoHop_p9First_c1_real() public {
++        _armOrdered(false);
++        address[] memory route = new address[](3);
++        (route[0], route[1], route[2]) = (token, EURC, USDC);
++        sellCall = _urPath(route, IERC20(token).balanceOf(UR_SELLER) / 2);
++        sellOut = USDC;
++        _setUrCall(false);
++        _needs("UR token>EURC>USDC (P9 first, 2 hops)", _limits(urLimits), false);
++    }
++
++    function test_need_threeHop_p9First_c1_fail() public {
++        _armOrdered(false);
++        address[] memory route = new address[](4);
++        (route[0], route[1], route[2], route[3]) = (token, EURC, USDC, ARGUS);
++        sellCall = _urPath(route, IERC20(token).balanceOf(UR_SELLER) / 2);
++        sellOut = ARGUS;
++        _setUrCall(false);
++        _needs("UR token>EURC>USDC>ARGUS (P9 first, 3 hops)", _limits(urLimits), true);
++    }
++
++    function test_need_threeHop_p9First_c1_real() public {
++        _armOrdered(false);
++        address[] memory route = new address[](4);
++        (route[0], route[1], route[2], route[3]) = (token, EURC, USDC, ARGUS);
++        sellCall = _urPath(route, IERC20(token).balanceOf(UR_SELLER) / 2);
++        sellOut = ARGUS;
++        _setUrCall(false);
++        _needs("UR token>EURC>USDC>ARGUS (P9 first, 3 hops)", _limits(urLimits), false);
++    }
++
++    function test_need_urBasket_sell_fail() public {
++        _extraQuotes();
++        _armBasket(_list(EURC, WETH, ARGUS), false);
++        _setUrCall(false);
++        _needs("UR basket sell (1 hop) [EURC,WETH,ARGUS]", _limits(urLimits), true);
++    }
++
++    function test_need_urBasket_sell_real() public {
++        _extraQuotes();
++        _armBasket(_list(EURC, WETH, ARGUS), false);
++        _setUrCall(false);
++        _needs("UR basket sell (1 hop) [EURC,WETH,ARGUS]", _limits(urLimits), false);
++    }
++
++    function test_need_zapSell_constituents_fail() public {
++        _extraQuotes();
++        _armBasket(_list(USDC, EURC), false);
++        _setZapSell(address(0));
++        _needs("zapSell>constituents [USDC,EURC]", new uint256[](0), true);
++    }
++
++    function test_need_zapSell_constituents_real() public {
++        _extraQuotes();
++        _armBasket(_list(USDC, EURC), false);
++        _setZapSell(address(0));
++        _needs("zapSell>constituents [USDC,EURC]", new uint256[](0), false);
++    }
++
++    function test_need_zapSell_1leg_fail() public {
++        _extraQuotes();
++        _armBasket(_list(USDC, EURC), false);
++        _setZapSell(USDC);
++        _needs("zapSell>USDC 1 leg [USDC,EURC]", new uint256[](0), true);
++    }
++
++    function test_need_zapSell_1leg_real() public {
++        _extraQuotes();
++        _armBasket(_list(USDC, EURC), false);
++        _setZapSell(USDC);
++        _needs("zapSell>USDC 1 leg [USDC,EURC]", new uint256[](0), false);
++    }
++
++    function test_need_zapSell_EWA_fail() public {
++        _extraQuotes();
++        _armBasket(_list(EURC, WETH, ARGUS), false);
++        _setZapSell(USDC);
++        _needs("zapSell>USDC 3 legs [EURC,WETH,ARGUS]", new uint256[](0), true);
++    }
++
++    function test_need_zapSell_EWA_real() public {
++        _extraQuotes();
++        _armBasket(_list(EURC, WETH, ARGUS), false);
++        _setZapSell(USDC);
++        _needs("zapSell>USDC 3 legs [EURC,WETH,ARGUS]", new uint256[](0), false);
++    }
++
++    function test_need_zapBuy_3legs_fail() public {
++        _extraQuotes();
++        _armBasket(_list(EURC, WETH, ARGUS), false);
++        _setZapBuy(USDC);
++        _needs("zapBuy<USDC 3 legs [EURC,WETH,ARGUS]", new uint256[](0), true);
++    }
++
++    function test_need_zapBuy_3legs_real() public {
++        _extraQuotes();
++        _armBasket(_list(EURC, WETH, ARGUS), false);
++        _setZapBuy(USDC);
++        _needs("zapBuy<USDC 3 legs [EURC,WETH,ARGUS]", new uint256[](0), false);
++    }
++
++    // ================================================================ Part 1: the paths that never read
++    /// @dev A launch (opening buy; optionally the dev lock) at its wallet estimate and above, with the registry burning
++    ///      its whole stipend on any `bondPriceUsd` (keep 0): it must complete at every limit and never read
++    ///      (`BondLevelUpdated` / `Bonded` never emitted): the Portal's swaps are SEED (FULL) and OPENING
++    ///      (SURCHARGE-ONLY).
++    function _launchNoRead(address quote, bool devLock, string memory label) internal {
++        LaunchParams memory p = _params(CREATOR, quote, _wallet(CREATOR));
++        if (devLock) _setDevLock(p);
++        _give(p.quote, CREATOR, p.openingBuyQuote + 1_000 * 10 ** reg.decimals(quote));
++        if (quote != USDC) _give(USDC, CREATOR, 1_000e6);
++        vm.startPrank(CREATOR, CREATOR);
++        IERC20(p.quote).approve(address(portal), type(uint256).max);
++        if (quote != USDC) IERC20(USDC).approve(address(portal), type(uint256).max);
++        vm.stopPrank();
++        _setCall(CREATOR, address(portal), abi.encodeCall(portal.launch, (p)), USDC, CREATOR);
++        uint256 s0 = vm.snapshotState();
++        // The burning registry is THE registry here (its delegatecall costs a little on every registry call the launch
++        // makes), so the estimate is taken against it.
++        address impl = makeAddr("registry code copy");
++        vm.etch(impl, address(reg).code);
++        BondReadTailProbe probe = new BondReadTailProbe(impl, 0);
++        vm.etch(address(reg), address(probe).code);
++        uint256 snap = vm.snapshotState();
++        uint256 est = _estimate(snap);
++        uint256[6] memory ms = [uint256(100), 110, 120, 150, 200, 250];
++        for (uint256 i; i < ms.length; ++i) {
++            uint256 g = est * ms[i] / 100;
++            vm.revertToState(snap);
++            vm.recordLogs();
++            vm.prank(CREATOR, CREATOR);
++            (bool ok,) = address(portal).call{gas: g}(cData);
++            if (!ok) console2.log("launch reverted at gas limit", g);
++            assertTrue(ok, "the launch completes at its estimate and above");
++            Vm.Log[] memory logs = vm.getRecordedLogs();
++            for (uint256 j; j < logs.length; ++j) {
++                bytes32 t0 = logs[j].topics.length != 0 ? logs[j].topics[0] : bytes32(0);
++                assertTrue(
++                    t0 != IArgusV6TaxHook.BondLevelUpdated.selector && t0 != IArgusV6TaxHook.Bonded.selector,
++                    "a launch never reads the bond"
++                );
++            }
++        }
++        console2.log(string.concat("NOREAD|path=", label, "|estimate=", vm.toString(est), "|limits=1.0x,1.1x,1.2x,1.5x,2x,2.5x: complete, no read"));
++        vm.deleteStateSnapshot(snap);
++        vm.revertToStateAndDelete(s0);
++    }
++
++    function test_measure_launch_noRead() public {
++        _launchNoRead(EURC, false, "launch EURC, opening buy");
++        _launchNoRead(EURC, true, "launch EURC, opening buy + dev lock");
++        _launchNoRead(address(basket), false, "launch basket [USDC,EURC], opening buy");
++        _launchNoRead(address(basket), true, "launch basket [USDC,EURC], opening buy + dev lock");
++    }
++
++    /// @dev The keeper's sends at KEEPER_MAX_GAS on an armed launch (refresh due, open tick past the level): the
++    ///      executor's cranks are FULL class and never read (with the registry burning its whole stipend they still
++    ///      complete); `refreshBond` gives the registry its full BOND_READ_GAS stipend and reads, with the hook's reserve
++    ///      as built and patched to `candidate` (the computed value).
++    function _keeper(uint256 candidate) internal {
++        _arm();
++        uint256 s0 = vm.snapshotState();
++        address impl = makeAddr("registry code copy");
++        vm.etch(impl, address(reg).code);
++        BondReadTailProbe probe = new BondReadTailProbe(impl, 0);
++        for (uint256 r; r < 2; ++r) {
++            vm.revertToState(s0);
++            uint256 reserve = _reserveFromHook();
++            if (r == 1) {
++                _patchReserve(reserve, candidate);
++                reserve = candidate;
++            }
++            uint256 snap = vm.snapshotState();
++            // crankBuy, crankLiquidity: complete at the keeper's gas and never read, even against a burning registry.
++            _next(ArgusV6Fees.K);
++            vm.etch(address(reg), address(probe).code);
++            vm.prank(KEEPER, KEEPER);
++            (bool okB,) = executor.call{gas: KEEPER_MAX_GAS}(abi.encodeCall(ArgusV6LaneExecutor.crankBuy, (token)));
++            _next(ArgusV6Fees.K);
++            vm.prank(KEEPER, KEEPER);
++            (bool okL,) = executor.call{gas: KEEPER_MAX_GAS}(abi.encodeCall(ArgusV6LaneExecutor.crankLiquidity, (token)));
++            (, uint256 at) = hook.bondTickLive();
++            assertTrue(okB && okL, "the keeper's cranks complete at KEEPER_MAX_GAS");
++            assertLt(at, vm.getBlockNumber() - 2 * ArgusV6Fees.K, "a crank never reads the bond (FULL class)");
++            // refreshBond: the registry is given its full stipend and the level is refreshed (the real registry).
++            vm.revertToState(snap);
++            vm.expectCall(
++                address(reg),
++                0,
++                uint64(hook.BOND_READ_GAS()),
++                abi.encodePacked(IArgusV6QuoteRegistry.bondPriceUsd.selector, abi.encode(EURC))
++            );
++            vm.prank(KEEPER, KEEPER);
++            (bool okR,) = address(hook).call{gas: KEEPER_MAX_GAS}(abi.encodeCall(IArgusV6TaxHook.refreshBond, ()));
++            (, at) = hook.bondTickLive();
++            assertTrue(okR && at == vm.getBlockNumber(), "refreshBond at KEEPER_MAX_GAS reads the bond");
++            console2.log("KEEPER|reserve", reserve, "|cranks ok, no read; refreshBond reads with the full stipend at", KEEPER_MAX_GAS);
++            vm.deleteStateSnapshot(snap);
++        }
++        vm.revertToStateAndDelete(s0);
++    }
++
++    function test_measure_keeper_atCandidate() public {
++        _keeper(vm.envOr("RA_C1_CANDIDATE", uint256(775_000)));
++    }
++
++    // ================================================================ Part 1: the Zap buy
++    function _zapBuy(address[] memory cs, bool tokenFirst, address pay, string memory label) internal {
++        _extraQuotes();
++        _armBasket(cs, tokenFirst);
++        _setZapBuy(pay);
++        _measureCall(label, _limits(zapLimits));
++    }
++
++    function test_measure_zapBuy_usdc_3legs() public {
++        _zapBuy(_list(EURC, WETH, ARGUS), false, USDC, "zapBuy<USDC 3 legs [EURC,WETH,ARGUS]");
++    }
++
++    function test_measure_zapBuy_usdcConstituent() public {
++        _zapBuy(_list(USDC, EURC), false, USDC, "zapBuy<USDC 1 leg [USDC,EURC]");
++    }
++
++    function test_measure_zapBuy_constituent() public {
++        _zapBuy(_list(USDC, EURC), false, EURC, "zapBuy<EURC 1 leg [USDC,EURC]");
++    }
++
++    // ================================================================ Part 1: Universal Router
++    function _urBasket(address[] memory cs, bool tokenFirst, bool isBuy) internal {
++        _extraQuotes();
++        _armBasket(cs, tokenFirst);
++        _setUrCall(isBuy);
++        _measureCall(isBuy ? "UR basket buy (1 hop)" : "UR basket sell (1 hop)", _limits(urLimits));
++    }
++
++    function test_measure_urBasket_sell() public {
++        _urBasket(_list(EURC, WETH, ARGUS), false, false);
++    }
++
++    function test_measure_urBasket_buy() public {
++        _urBasket(_list(EURC, WETH, ARGUS), false, true);
++    }
++
++    function _threeHop(bool tokenFirst, bool p9Last) internal {
++        _armOrdered(tokenFirst);
++        address[] memory route = new address[](4);
++        if (p9Last) {
++            _give(ARGUS, UR_BUYER, 1_000e18);
++            _approveUr(UR_BUYER, ARGUS);
++            (route[0], route[1], route[2], route[3]) = (ARGUS, USDC, EURC, token);
++            buyCall = _urPath(route, 100e18);
++            _setUrCall(true);
++        } else {
++            (route[0], route[1], route[2], route[3]) = (token, EURC, USDC, ARGUS);
++            sellCall = _urPath(route, IERC20(token).balanceOf(UR_SELLER) / 2);
++            sellOut = ARGUS;
++            _setUrCall(false);
++        }
++        _measureCall(p9Last ? "UR ARGUS>USDC>EURC>token (P9 last, 3 hops)" : "UR token>EURC>USDC>ARGUS (P9 first, 3 hops)", _limits(urLimits));
++    }
++
++    function test_measure_threeHop_p9First_c0() public {
++        _threeHop(true, false);
++    }
++
++    function test_measure_threeHop_p9First_c1() public {
++        _threeHop(false, false);
++    }
++
++    function test_measure_threeHop_p9Last_c0() public {
++        _threeHop(true, true);
++    }
++
++    function test_measure_threeHop_p9Last_c1() public {
++        _threeHop(false, true);
++    }
++}

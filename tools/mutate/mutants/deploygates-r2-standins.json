@@ -1,0 +1,21 @@
+{
+ "contract": "Audit round 2 R2-T-8 (2026-10-13): `_standIns` no longer skips DEPLOY-15 / DEPLOY-12 by itself (script/Portal9DeployBase.sol `_requireApprovedConfig`, `_requireProductionRun`). Killed by the Arc-fork gate suite.",
+ "file": "script/Portal9DeployBase.sol",
+ "tests": [
+  "test/deploy/fork/ToolingD1GateFork.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "SI1",
+   "desc": "R2-T-8: `_standIns` alone skips the DEPLOY-15 approval again",
+   "find": "            _requireLocalRehearsal(); // R2-T-8: `_standIns` alone never skips the approval\n",
+   "replace": "\n"
+  },
+  {
+   "id": "SI2",
+   "desc": "R2-T-8: `_standIns` alone skips DEPLOY-12's production rules",
+   "find": "        if (vm.keyExistsJson(c.json, \"._standIns\")) {\n            _requireLocalRehearsal();\n            return;\n        }\n        string[3] memory overrides",
+   "replace": "        if (vm.keyExistsJson(c.json, \"._standIns\")) {\n            return;\n        }\n        string[3] memory overrides"
+  }
+ ]
+}

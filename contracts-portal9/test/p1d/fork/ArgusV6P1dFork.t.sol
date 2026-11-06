@@ -6,6 +6,7 @@ import {Vm} from "forge-std/Vm.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {IERC721} from "@openzeppelin/contracts/token/ERC721/IERC721.sol";
 import {IPoolManager} from "v4-core/interfaces/IPoolManager.sol";
+import {IProtocolFees} from "v4-core/interfaces/IProtocolFees.sol";
 import {IHooks} from "v4-core/interfaces/IHooks.sol";
 import {IUnlockCallback} from "v4-core/interfaces/callback/IUnlockCallback.sol";
 import {StateLibrary} from "v4-core/libraries/StateLibrary.sol";
@@ -36,12 +37,13 @@ import {IArgusV6FactoryWiring} from "../../../src/interfaces/IArgusV6Factories.s
 import {IArgusV6QuoteRegistry} from "../../../src/interfaces/IArgusV6QuoteRegistry.sol";
 import {IArgusV6TaxHook} from "../../../src/interfaces/IArgusV6TaxHook.sol";
 import {
-    LaunchParams, LaunchRecord, PayoutMode, QuoteKind, PricePoolSpec, PermitData, SplitLeg
+    LaunchParams, LaunchRecord, PayoutMode, QuoteKind, PricePoolSpec, PermitData, SplitLeg, DevLock
 } from "../../../src/types/ArgusV6Types.sol";
+import {IArgusV6VestingVault} from "../../../src/interfaces/IArgusV6VestingVault.sol";
 import {ArgusV6LaunchMath} from "../../../src/libraries/ArgusV6LaunchMath.sol";
 import {HookSaltMiner, HookLine} from "../../../script/HookSaltMiner.sol";
 import {PermitSigning} from "../PermitSigning.sol";
-import {MockVestingVault} from "../../mocks/MockVestingVault.sol";
+import {ArgusV6VestingVault} from "../../../src/ArgusV6VestingVault.sol";
 import {ArcUsdc} from "../../arc/ArcUsdcPrecompiles.sol";
 import {
     MockP1dCreatorRegistry, MockP1dTakeoverDesk, MockP1dLaneExecutor, MockP1dIdentityClaims,
@@ -85,7 +87,7 @@ contract P1dForkTrader is IUnlockCallback {
 /// @notice Arc mainnet fork, block 23,926,200 (the P1a/P1b/P1c pin): the REAL Portal, factories and launch contracts on
 ///         Arc's REAL PoolManager `0x8366…0951` and PositionManager `0x6049…f82b`, with the real QuoteRegistry pricing
 ///         EURC from Arc's real pools (Aero Lite TWAP + v4 cross-check, the R-QR-4 route). USDC runs through the P1b
-///         Arc precompile mocks. CreatorRegistry / TakeoverDesk / IdentityClaims / lane executor / lock vault are mocks.
+///         Arc precompile mocks. CreatorRegistry / TakeoverDesk / IdentityClaims / lane executor are mocks; the vesting vault is the real one.
 ///         Full launches on USDC and EURC: the launch fee to the router, the 1-cent seed, the opening buy, the first
 ///         public swaps (surcharge in the window, exact tax after it), USD anchoring at the real EURC price, and a
 ///         squatted CREATE2 target refused.
@@ -120,7 +122,7 @@ contract ArgusV6P1dForkTest is Test, PermitSigning {
     MockP1dTakeoverDesk desk;
     MockP1dLaneExecutor executor;
     MockP1dIdentityClaims identity;
-    MockVestingVault vault;
+    ArgusV6VestingVault vault;
     P1dForkTrader trader;
     uint256 nonce;
 
@@ -157,7 +159,7 @@ contract ArgusV6P1dForkTest is Test, PermitSigning {
         desk = new MockP1dTakeoverDesk();
         executor = new MockP1dLaneExecutor();
         identity = new MockP1dIdentityClaims();
-        vault = new MockVestingVault();
+        vault = new ArgusV6VestingVault(SAFE);
         trader = new P1dForkTrader(PM);
 
         // §10 steps 9-11 and step 2.
@@ -186,7 +188,7 @@ contract ArgusV6P1dForkTest is Test, PermitSigning {
             creatorRegistry: address(creatorRegistry),
             takeoverDesk: address(desk),
             identityClaims: address(identity),
-            lockVault: address(vault),
+            vestingVault: address(vault),
             basketFactory: address(new MockP1dBasketFactory()),
             zap: address(0x2A9)
         });
@@ -440,6 +442,94 @@ contract ArgusV6P1dForkTest is Test, PermitSigning {
         assertLe(g, ceiling);
     }
 
+    /// @notice Vesting vault V2 on Arc: the dev lock through every path against the REAL tokens and the REAL Permit2,
+    ///         with the real `ArgusV6VestingVault` in slot 7 - plain `launch` (EURC, 50%), EIP-3009 (USDC, 100%,
+    ///         type a), Permit2 batch (EURC, lockBps 1). Each: the exact floor split between the vault and the
+    ///         recipient, the vault's `Locked` naming the Portal and the recipient, the Portal left with no token and no
+    ///         allowance. Then the worst case (`_worst`) with a 100% lock through `launchWithPermit`: <= the ceiling.
+    ///         Cites R-VV-13 (spec v2.30 §6.13).
+    function test_fork_devLock_allPathsAndWorstCaseGas() public {
+        vm.prank(SAFE);
+        lineControl.setLaunchFee(2e6);
+        // Plain launch, EURC, 50%.
+        LaunchParams memory p = _params(EURC, true);
+        p.openingBuyQuote = 100e6;
+        p.openingBuyRecipient = RECIPIENT;
+        p.devLock = DevLock(5_000, 30 days, 7 days, 10);
+        _fund(EURC, CREATOR, 10_000e6);
+        _fund(USDC, CREATOR, 10e6);
+        vm.recordLogs();
+        vm.prank(CREATOR, CREATOR);
+        address token = portal.launch(p);
+        _assertForkLock(token, p, vm.getRecordedLogs());
+
+        address signer = vm.addr(SIGNER_PK);
+        // EIP-3009, USDC, 100%, type (a).
+        ArcUsdc.deal6(signer, 1_000e6);
+        LaunchParams memory u = _forkPermitParams(signer, USDC, false);
+        u.devLock = DevLock(10_000, 90 days, 0, 1);
+        (bytes32 dg, uint256 total) = _forkDigest(u, signer);
+        PermitData memory du = PermitData(signer, 0, _sign3009(SIGNER_PK, USDC, address(portal), total, u.deadline, dg));
+        vm.recordLogs();
+        vm.prank(RELAYER, RELAYER);
+        token = portal.launchWithPermit(u, du);
+        _assertForkLock(token, u, vm.getRecordedLogs());
+
+        // Permit2 batch, EURC, lockBps 1.
+        deal(EURC, signer, 1_000e6);
+        vm.startPrank(signer);
+        IERC20(EURC).approve(PERMIT2_ADDR, type(uint256).max);
+        IERC20(USDC).approve(PERMIT2_ADDR, type(uint256).max);
+        vm.stopPrank();
+        LaunchParams memory e = _forkPermitParams(signer, EURC, true);
+        e.devLock = DevLock(1, 1 days, 1 days, 7);
+        PermitData memory de = _forkPermit2(e, signer, 300);
+        vm.recordLogs();
+        vm.prank(RELAYER, RELAYER);
+        token = portal.launchWithPermit(e, de);
+        _assertForkLock(token, e, vm.getRecordedLogs());
+
+        // The worst case with a 100% lock (260 weekly tranches), Permit2 batch.
+        uint256 ceiling = block.gaslimit / 2 < 15_000_000 ? block.gaslimit / 2 : 15_000_000;
+        LaunchParams memory w = _worst(_forkPermitParams(signer, EURC, false));
+        w.devLock = DevLock(10_000, 1 days, 7 days, 260);
+        PermitData memory dw = _forkPermit2(w, signer, 301);
+        vm.prank(RELAYER, RELAYER);
+        uint256 g = gasleft();
+        portal.launchWithPermit(w, dw);
+        g -= gasleft();
+        emit log_named_uint("fork worst-case launch gas + 100% dev lock (launchWithPermit, Permit2 batch)", g);
+        assertLe(g, ceiling);
+    }
+
+    function _assertForkLock(address token, LaunchParams memory p, Vm.Log[] memory logs) internal view {
+        uint256 out;
+        uint256 id;
+        address depositor;
+        uint256 amount;
+        for (uint256 k; k < logs.length; ++k) {
+            if (logs[k].emitter == address(portal) && logs[k].topics[0] == IArgusV6Portal.OpeningBuy.selector) {
+                assertEq(address(uint160(uint256(logs[k].topics[2]))), RECIPIENT, "OpeningBuy.recipient unchanged");
+                (, out) = abi.decode(logs[k].data, (uint256, uint256));
+            }
+            if (logs[k].emitter == address(vault) && logs[k].topics[0] == IArgusV6VestingVault.Locked.selector) {
+                id = uint256(logs[k].topics[1]);
+                assertEq(address(uint160(uint256(logs[k].topics[2]))), token);
+                assertEq(address(uint160(uint256(logs[k].topics[3]))), RECIPIENT, "beneficiary");
+                (depositor, amount,,,) = abi.decode(logs[k].data, (address, uint256, uint64, uint32, uint16));
+            }
+        }
+        uint256 locked = out * p.devLock.lockBps / 10_000;
+        assertGt(id, 0, "Locked logged");
+        assertEq(depositor, address(portal));
+        assertEq(amount, locked);
+        assertEq(IERC20(token).balanceOf(address(vault)), locked);
+        assertEq(IERC20(token).balanceOf(RECIPIENT), out - locked);
+        assertEq(IERC20(token).balanceOf(address(portal)), 0);
+        assertEq(IERC20(token).allowance(address(portal), address(vault)), 0);
+        assertEq(vault.getLock(id).count, p.devLock.count);
+    }
+
     /// @dev The worst case §5 step 3 allows (the name and symbol change the token address, not the hook's init code).
     function _worst(LaunchParams memory p) internal pure returns (LaunchParams memory) {
         p.name = "0123456789012345678901234567890123456789012345678901234567890123";
@@ -594,6 +684,106 @@ contract ArgusV6P1dForkTest is Test, PermitSigning {
     // ================================================================ PORTAL-11 on the fork
     /// @notice R-FAC-2 / PORTAL-11 on Arc: a squatted CREATE2 target (code placed at the predicted token, escrow, locker
     ///         or hook) is refused by the Portal before any deploy, and by the factory itself.
+    // ================================================================ Uniswap v4 protocol fee (spec §15)
+    /// @notice Spec §15 "Uniswap v4 protocol fee" (10-08 implementation review, item 9: "v4 protocol fee = 0"), on an
+    ///         EURC launch (both orderings) on Arc's real PoolManager:
+    ///         - at the pinned block (23,926,200) the PoolManager has NO protocol-fee controller, and the Portal 9 pool
+    ///           has `protocolFee` 0 and LP fee 0; a buy and a sell accrue no protocol fee on either currency;
+    ///         - the controller is not Argus's: read live on 2026-10-12, Arc's PoolManager owner set one at block
+    ///           24,430,314 (2026-10-05; `0x2f2b…3782`), which has since set protocol fees of up to 1,000 pips (0.1%) per
+    ///           direction on Arc pools. Simulated here with the owner installing a controller that sets 1,000 / 1,000
+    ///           on the Portal 9 pool: the same buy and sell (from one snapshot) still succeed, the LP fee stays 0, and
+    ///           the PoolManager accrues the protocol fee on each swap's input currency. Measured against the fee-free
+    ///           run (100 EURC buy at 3%, then a sell of half at 5%): the buy's tax is unchanged (3,000,000) and the
+    ///           buyer gets ~0.096% fewer tokens (97,000 raw EURC accrued); the sell's tax drops 2,476,288 -> 2,471,340
+    ///           and the seller gets 147,049,466 -> 146,955,454. So a protocol fee is paid on top of the tax on buys and
+    ///           shrinks the creator's tax base on sells.
+    function test_fork_v4ProtocolFee() public {
+        for (uint256 o; o < 2; ++o) {
+            _protocolFeeRun(o == 0);
+        }
+    }
+
+    function _protocolFeeRun(bool quoteLow) internal {
+        assertEq(IProtocolFees(address(PM)).protocolFeeController(), address(0), "no controller at the pinned block");
+        LaunchParams memory p = _params(EURC, quoteLow);
+        _fund(EURC, CREATOR, 10_000e6);
+        vm.prank(CREATOR, CREATOR);
+        address token = portal.launch(p);
+        (PoolKey memory k,) = _key(token);
+        (,, uint24 protocolFee, uint24 lpFee) = PM.getSlot0(k.toId());
+        assertEq(protocolFee, 0, "a Portal 9 pool starts with no protocol fee");
+        assertEq(lpFee, 0, "LP fee 0 (R-HOOK-1)");
+        vm.warp(vm.getBlockTimestamp() + 1 hours); // past the surcharge window
+        uint256 snap = vm.snapshotState();
+        uint256[2] memory accrued0 = _accrued(k);
+        (int256 buyFree, int256 sellFree, uint256 taxBuyFree, uint256 taxSellFree) = _buySell(token);
+        uint256[2] memory accrued1 = _accrued(k);
+        assertEq(accrued1[0], accrued0[0], "no protocol fee accrued (currency0)");
+        assertEq(accrued1[1], accrued0[1], "no protocol fee accrued (currency1)");
+        vm.revertToState(snap);
+        // A controller sets the v4 maximum on the Portal 9 pool.
+        address ctl = address(0x9C7);
+        vm.prank(_pmOwner());
+        IProtocolFees(address(PM)).setProtocolFeeController(ctl);
+        vm.prank(ctl);
+        IProtocolFees(address(PM)).setProtocolFee(k, uint24(1_000 << 12 | 1_000));
+        (,, protocolFee, lpFee) = PM.getSlot0(k.toId());
+        assertEq(protocolFee, 1_000 << 12 | 1_000);
+        assertEq(lpFee, 0, "the hook still owns the LP fee: 0");
+        accrued0 = _accrued(k);
+        (int256 buyFee, int256 sellFee, uint256 taxBuyFee, uint256 taxSellFee) = _buySell(token);
+        accrued1 = _accrued(k);
+        assertGt(accrued1[0] + accrued1[1], accrued0[0] + accrued0[1], "the PoolManager accrued a protocol fee");
+        // Measured (2026-10-12): on the buy the protocol fee comes on top of the creator's tax (the tax is unchanged,
+        // the buyer gets fewer tokens); on the sell it is taken in the launch token, so the quote leg, and with it the
+        // creator's tax, is smaller.
+        assertEq(taxBuyFee, taxBuyFree, "buy: the hook's tax is unchanged by a protocol fee");
+        assertLt(buyFee, buyFree, "buy: the buyer pays the protocol fee (fewer tokens)");
+        assertLt(taxSellFee, taxSellFree, "sell: the creator's tax base shrinks by the protocol fee");
+        assertLt(sellFee, sellFree, "sell: the seller receives less quote");
+        string memory tag = quoteLow ? "quote=token0" : "quote=token1";
+        emit log_named_string("P1D|v4ProtocolFee|ordering", tag);
+        emit log_named_int("  buy: tokens out, fee-free", buyFree);
+        emit log_named_int("  buy: tokens out, 0.1% protocol fee", buyFee);
+        emit log_named_int("  sell: quote out, fee-free", sellFree);
+        emit log_named_int("  sell: quote out, 0.1% protocol fee", sellFee);
+        emit log_named_uint("  hook tax booked on the buy, fee-free", taxBuyFree);
+        emit log_named_uint("  hook tax booked on the buy, 0.1% protocol fee", taxBuyFee);
+        emit log_named_uint("  hook tax booked on the sell, fee-free", taxSellFree);
+        emit log_named_uint("  hook tax booked on the sell, 0.1% protocol fee", taxSellFee);
+        emit log_named_uint("  protocol fee accrued, currency0", accrued1[0] - accrued0[0]);
+        emit log_named_uint("  protocol fee accrued, currency1", accrued1[1] - accrued0[1]);
+        vm.revertToState(snap);
+    }
+
+    /// @dev A 100 EURC exact-input buy, then an exact-input sell of half the tokens bought; returns what the trader
+    ///      received on each, and the hook's booked tax on each.
+    function _buySell(address token) internal returns (int256 tokensOut, int256 quoteOut, uint256 taxBuy, uint256 taxSell) {
+        address hook = portal.launches(token).hook;
+        uint256 t0 = IERC20(token).balanceOf(TRADER);
+        vm.recordLogs();
+        _swap(token, true, -int256(100e6));
+        (taxBuy,) = _feeBooked(vm.getRecordedLogs(), hook);
+        tokensOut = int256(IERC20(token).balanceOf(TRADER) - t0);
+        uint256 q0 = IERC20(EURC).balanceOf(TRADER);
+        vm.recordLogs();
+        _swap(token, false, -(tokensOut / 2));
+        (taxSell,) = _feeBooked(vm.getRecordedLogs(), hook);
+        quoteOut = int256(IERC20(EURC).balanceOf(TRADER) - q0);
+    }
+
+    function _accrued(PoolKey memory k) internal view returns (uint256[2] memory a) {
+        a[0] = IProtocolFees(address(PM)).protocolFeesAccrued(k.currency0);
+        a[1] = IProtocolFees(address(PM)).protocolFeesAccrued(k.currency1);
+    }
+
+    function _pmOwner() internal view returns (address o) {
+        (bool ok, bytes memory r) = address(PM).staticcall(abi.encodeWithSignature("owner()"));
+        require(ok && r.length == 32, "PoolManager.owner()");
+        o = abi.decode(r, (address));
+    }
+
     function test_fork_squattedCreate2TargetRefused() public {
         _fund(USDC, CREATOR, 1_000e6);
         for (uint256 i; i < 4; ++i) {

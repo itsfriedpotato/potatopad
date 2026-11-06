@@ -19,17 +19,29 @@ batch, computes its EIP-712 SafeTx hash (domain: chain id and the Safe), and ref
   6. the SafeTx hash equals the anchor sheet's entry for this batch file (by its sha256) and nonce. The anchor sheet is
      generated here (`anchors`), and reaches each signer OUT OF BAND (runbook §3.1): a signer signs only when the hash
      the hardware wallet shows equals the sheet's, which a compromised UI or a swapped file cannot change;
-  7. with `--rpc-url` (ARC_RPC_URL or an official Arc endpoint, Tooling D1 I9a): the chain is 5042, the Safe's
+  7. with `--rpc-url` (ARC_RPC_URL or an official Arc endpoint, Tooling D1 I9a; a loopback node only for a rehearsal
+     config with `_standIns`, re-audit RA-T-3): the chain is 5042, the Safe's
      `getOwners()` equals the config's owners (as a set), `getThreshold()` its threshold, and `nonce()` is at most
-     `--nonce` (a queued batch signs ahead; the Safe executes nonces in order).
+     `--nonce` (a queued batch signs ahead; the Safe executes nonces in order);
+  8. audit round 2 R2-T-7: every call's `to` is a KNOWN address: the predicted line and Portal, the config's quotes,
+     basket constituents and pinned infrastructure (create2Deployer, poolManager, positionManager, universalRouter,
+     argusFeeOnTransferException), or, read on chain, a basket of the line's BasketFactory (`isBasket`) or a Portal 9
+     launch's escrow (`Portal.launches(escrow.token()).escrow`); every call's `value` is 0 (no deploy, canary or
+     claims batch sends value); the MultiSendCallOnly is the canonical `MULTISEND_CALL_ONLY` (no override) and, on
+     chain, its runtime code hash is `MULTISEND_CODE_HASH` and every target has code.
+     DECISION (R2-T-7, recorded in the register): `verify` REFUSES without `--rpc-url` (the owners, the threshold,
+     the nonce, the targets' code and the MultiSend's code are read on chain, or nothing counts as verified).
+     `anchors` runs offline for a batch whose every target is static, and needs `--rpc-url` for one with a basket or
+     escrow target; its sheet is only an expected hash, which a signer's `verify` (always on chain) must reproduce.
 
 Signers are confirmed out of band (runbook §3.1): this tool checks the owner SET on chain; that each owner key is held
 by the person it should be is a phone call, not a tool.
 
 Usage (from the repo root; the forge build must exist for the ABIs: `cd contracts-portal9 && forge build script`):
     python3 tools/deploy-config/verify_batch.py anchors --bundle B.json [--bundle B2.json ...] --nonce N --out SHEET
-    python3 tools/deploy-config/verify_batch.py verify --bundle B.json --nonce N --anchors SHEET [--safe-tx TX.json]
-                                                [--rpc-url URL] [--config PATH] [--predicted PATH]
+                                                [--rpc-url URL]
+    python3 tools/deploy-config/verify_batch.py verify --bundle B.json --nonce N --anchors SHEET --rpc-url URL
+                                                [--safe-tx TX.json] [--config PATH] [--predicted PATH]
 Exit 0 only when every check passed (the decoded calls are printed either way).
 """
 import argparse
@@ -58,6 +70,11 @@ GAS_FIELDS = ("safeTxGas", "baseGas", "gasPrice", "gasToken", "refundReceiver")
 SAFE_TX_TYPEHASH = keccak256(b"SafeTx(address to,uint256 value,bytes data,uint8 operation,uint256 safeTxGas,"
                              b"uint256 baseGas,uint256 gasPrice,address gasToken,address refundReceiver,uint256 nonce)")
 DOMAIN_TYPEHASH = keccak256(b"EIP712Domain(uint256 chainId,address verifyingContract)")  # Safe >= 1.3.0
+# R2-T-7: Safe v1.4.1 MultiSendCallOnly's runtime code hash on Arc (410 bytes; read 2026-10-13 from
+# rpc.mainnet.arc.io at 0x9641d764fc13c8B624c04430C7356C1C7C8102e2, two reads equal).
+MULTISEND_CODE_HASH = "0xecd5bd14a08c5d2122379900b2f272bdf107a7e92423c10dd5fe3254386c9939"
+# R2-T-7: the config's pinned infrastructure a deploy batch may call (with the predicted line, the Portal and the quotes).
+PINNED_TARGETS = ("create2Deployer", "poolManager", "positionManager", "universalRouter", "argusFeeOnTransferException")
 ERC20_ABI = [{"type": "function", "name": n, "inputs": [{"name": a, "type": "address"}, {"name": "amount",
                                                                                         "type": "uint256"}]}
              for n, a in (("approve", "spender"), ("transfer", "to"))]
@@ -213,6 +230,446 @@ def expected_signers(cfg):
     return sorted(lo(o) for o in owners), threshold
 
 
+def static_targets(cfg, predicted):
+    """R2-T-7: the addresses a batch may call without an on-chain lookup (lower case)."""
+    t = {lo(v) for v in (predicted.get("line") or {}).values() if isinstance(v, str)}
+    if isinstance(predicted.get("portal"), dict) and predicted["portal"].get("address"):
+        t.add(lo(predicted["portal"]["address"]))
+    for q in (cfg.get("quotes") or {}).values():
+        t.add(lo(q.get("address")))
+    for b in cfg.get("baskets") or []:
+        t.update(lo(x) for x in b.get("constituentAddresses") or [])
+    a = cfg.get("addresses") or {}
+    t.update(lo(a.get(k)) for k in PINNED_TARGETS if isinstance(a.get(k), str))
+    t.discard("")
+    t.discard(lo(a.get("safe")))
+    return t
+
+
+def dynamic_target(rpc, predicted, to):
+    """R2-T-7, on chain: `to` is a basket of the line's BasketFactory, or a Portal 9 launch's escrow; else None."""
+    line, portal = predicted.get("line") or {}, (predicted.get("portal") or {}).get("address")
+
+    def call(target, data):
+        try:
+            return bytes.fromhex((rpc.call("eth_call", [{"to": target, "data": data}, "latest"], cache=False) or "0x")[2:])
+        except RpcError:
+            return b""
+    bf = line.get("BasketFactory")
+    if bf:
+        r = call(bf, selector("isBasket(address)") + word(to).hex())
+        if len(r) == 32 and int.from_bytes(r, "big") == 1:
+            return "basket"
+    r = call(to, selector("token()"))
+    if portal and len(r) == 32 and not int.from_bytes(r[:12], "big"):
+        token = "0x" + r[12:].hex()
+        rec = call(portal, selector("launches(address)") + word(token).hex())  # LaunchRecord: hook, escrow, ...
+        if len(rec) >= 64 and lo("0x" + rec[44:64].hex()) == lo(to) and not int.from_bytes(rec[32:44], "big"):
+            return "escrow"
+    return None
+
+
+def check_targets(batch, cfg, predicted, rpc=None):
+    """R2-T-7: every call's `to` is known (static, or with `rpc` a basket / escrow on chain) and its `value` is 0;
+    with `rpc`, every target has code."""
+    static = static_targets(cfg, predicted)
+    for i, t in enumerate(batch["transactions"]):
+        if str(t.get("value")) != "0":
+            raise Refused(f"transactions[{i}] sends value {t.get('value')}: no deploy, canary or claims batch sends "
+                          "value (R2-T-7)")
+        to = lo(t["to"])
+        if to not in static:
+            if rpc is None:
+                raise Refused(f"transactions[{i}] calls {t['to']}, which is not in the predicted file or the config: "
+                              "a basket or escrow target is identified on chain only (pass --rpc-url; R2-T-7)")
+            if dynamic_target(rpc, predicted, to) is None:
+                raise Refused(f"transactions[{i}] calls {t['to']}, which is not the predicted line, the config, a basket "
+                              "of the line's BasketFactory or a Portal 9 launch's escrow (R2-T-7)")
+        if rpc is not None and len(rpc.call("eth_getCode", [t["to"], "latest"], cache=False) or "0x") <= 2:
+            raise Refused(f"transactions[{i}] calls {t['to']}, which has no code on chain (R2-T-7)")
+
+
+def check_multisend(multisend, rpc=None):
+    """R2-T-7: the canonical MultiSendCallOnly only, and with `rpc` its pinned runtime code hash."""
+    if lo(multisend) != lo(multisend_call_only()):
+        raise Refused(f"--multisend {multisend} is not the canonical MultiSendCallOnly {multisend_call_only()} (R2-T-7)")
+    if rpc is not None:
+        code = rpc.call("eth_getCode", [multisend, "latest"], cache=False) or "0x"
+        got = "0x" + keccak256(bytes.fromhex(code[2:])).hex()
+        if got != MULTISEND_CODE_HASH:
+            raise Refused(f"the MultiSendCallOnly's code hash on chain is {got}, not {MULTISEND_CODE_HASH} (R2-T-7)")
+
+
+def is_rehearsal(cfg):
+    """A rehearsal config says so (`_standIns`, as tools/portal9-rehearsal writes; portal9-deploy's rule)."""
+    return isinstance(cfg, dict) and "_standIns" in cfg
+
+
+# ---------------------------------------------------------------- re-audit RA-T-2: every ARGUMENT bound
+# check 9: the batch's kind comes from meta.name (every generated name below); any other name is refused. Then:
+#   configure, baskets: re-derived from the config and the predicted file, byte for byte;
+#   claims: re-derived (each canary's escrow from Portal.predictEscrow(Safe, the canary parts salt), on chain);
+#   canary <name>: the exact call sequence (basket prelude, approve, unpause, launch, pause, approve 0) rebuilt from the
+#     launch's own amounts; every LaunchParams field bound: the canary script's constants, the salts, the Safe as
+#     creator / payout / opening-buy recipient, the dev-lock terms, the terms hash (Portal.previewTerms) and the hook salt
+#     (the first one mined for Portal.hookInitCodeHash) exactly; only the timing-dependent fields within their sets:
+#     maxSeedQuote in (0, 2 x the live seed], the dev-lock canary's opening buy in (0, 1.5 x $50 at the live price] and
+#     minTokensOut > 0 (both 0 on every other canary), the deadline in (now, now + 7 days];
+#   canary fund: one transfer per token, in the generator's first-use order, each to addresses.canaryTrader, each amount
+#     in (0, 1.5 x what the canary buys need at the live price] (the amounts follow the price at generation).
+# Nothing else passes: an argument is either derived or inside its stated set.
+CANARY_DEADLINE_MAX = 7 * 86_400  # CANARY_DEADLINE_SECONDS' default; the production gate refuses overrides
+CANARY_TOL_BPS = 500  # CANARY_SEED_TOLERANCE_BPS' default (v2.22 R17c Q1)
+CANARY_BUY_USD = 50  # CANARY_BUY_USD's default (R18 Q3)
+HOOK_FLAGS_MASK, HOOK_FLAGS = (1 << 14) - 1, 0x28EC  # script/HookSaltMiner.sol (R-HOOK-1 v2.24)
+NAME_RE = re.compile(r"^Portal 9 (configure \(10 step 4\)|standard baskets|canary (.+) \(10 step 6\))$")
+
+
+def canary_constants(script=CANARY_SCRIPT):
+    """The canary script's launch constants (one definition: the bundles are generated from it)."""
+    with open(script) as f:
+        src = f.read()
+    out = {}
+    for k in ("NAME", "SYMBOL", "DEV_LOCK_QUOTE"):
+        m = re.search(rf"\b{k}\s*=\s*\"([^\"]*)\"\s*;", src)
+        if not m:
+            raise Refused(f"{os.path.relpath(script, REPO)}: {k} not found")
+        out[k] = m.group(1)
+    for k in ("BUY_TAX", "SELL_TAX", "CANARY_BUYS", "DEV_LOCK_BPS", "DEV_LOCK_FIRST_UNLOCK_AFTER", "DEV_LOCK_INTERVAL",
+              "DEV_LOCK_COUNT"):
+        m = re.search(rf"\b{k}\s*=\s*([0-9_]+)\s*(days|hours)?\s*;", src)
+        if not m:
+            raise Refused(f"{os.path.relpath(script, REPO)}: {k} not found")
+        out[k] = int(m.group(1).replace("_", "")) * {"days": 86_400, "hours": 3_600, None: 1}[m.group(2)]
+    m = re.search(r"function _alloc\(\)[^{]*\{\s*return \[uint16\(([0-9_]+)\),\s*([0-9_]+),\s*([0-9_]+),\s*([0-9_]+)\]",
+                  src)
+    if not m:
+        raise Refused(f"{os.path.relpath(script, REPO)}: _alloc() not found")
+    out["ALLOC"] = [int(x.replace("_", "")) for x in m.groups()]
+    return out
+
+
+def sig_index(idx):
+    """signature -> its ABI inputs (every Portal 9 function and ERC-20's approve / transfer)."""
+    return {e["signature"]: e["inputs"] for e in idx.values()}
+
+
+def calldata(sigs, sig, vals):
+    if sig not in sigs:
+        raise Refused(f"{sig} is not in the Portal 9 build's ABIs")
+    return selector(sig) + abicodec.encode([tree(i) for i in sigs[sig]], vals).hex()
+
+
+def b32(s):
+    """A string as Solidity's bytes32(bytes(s)) (<= 32 bytes, left-aligned)."""
+    raw = s.encode()
+    if len(raw) > 32:
+        raise Refused(f"{s!r} is longer than 32 bytes")
+    return "0x" + raw.hex().ljust(64, "0")
+
+
+def canary_salt(tag, quote):
+    """CanaryPortal9 `_canarySalt`: keccak256(abi.encode("argus.portal9.canary.v1", tag, quote))."""
+    enc = abicodec.encode([("elem", "string"), ("elem", "string"), ("elem", "address")],
+                          ["argus.portal9.canary.v1", tag, lo(quote)])
+    return "0x" + keccak256(enc).hex()
+
+
+def batch_kind(batch):
+    m = NAME_RE.match((batch.get("meta") or {}).get("name") or "")
+    if not m:
+        raise Refused(f"meta.name {(batch.get('meta') or {}).get('name')!r} is not a bundle this deploy generates: "
+                      "its arguments cannot be bound (RA-T-2)")
+    if m.group(1).startswith("configure"):
+        return "configure", None
+    if m.group(1) == "standard baskets":
+        return "baskets", None
+    name = m.group(2)
+    return ({"fund": "fund", "claims": "claims"}.get(name, "canary")), name
+
+
+def expected_configure(cfg, predicted, sigs):
+    """Portal9Bundles._configureTxs from the config and the predicted line (script/Portal9SafeBundle.s.sol)."""
+    L = predicted.get("line") or {}
+    qr, lc, fr = L["QuoteRegistry"], L["LineControl"], L["FeeRouter"]
+    readers = {"UNI_V3_TWAP": L["UniV3TwapReader"], "AERO_LITE_TWAP": L["AeroLiteTwapReader"],
+               "UNI_V4_SPOT": L["UniV4SpotReader"]}
+    out = [(lc, calldata(sigs, "pause()", []))]
+    for v in cfg["priceVenues"]:
+        if v["kind"] not in readers:
+            raise Refused(f"price venue kind {v['kind']!r} has no reader")
+        k = b32(v["kind"])
+        out.append((qr, calldata(sigs, "setPriceReader(bytes32,address)", [k, lo(readers[v["kind"]])])))
+        out.append((qr, calldata(sigs, "setPriceVenue(address,bytes32,bool)", [lo(v["factory"]), k, True])))
+    out.append((qr, calldata(sigs, "setPriceReadGasCap(uint256)", [int(cfg["priceReadGasCap"])])))
+    quotes = cfg["quotes"]
+    for name in cfg["quoteOrder"]:
+        q = quotes[name]
+        if q["admitAtDeploy"]:
+            out.append((qr, calldata(sigs, "admitQuote(address,uint8,bool,uint256,uint8)",
+                                     [lo(q["address"]), 0, bool(q["isUsd"]), int(q["minCrankRaw"]), int(q["flags"])])))
+    pps = "setPricePools(address,(address,address,(address,address,uint24,int24,address),uint32,uint128)[],uint16)"
+    for name in cfg["quoteOrder"]:
+        q = quotes[name]
+        if not q["admitAtDeploy"] or q["isUsd"]:
+            continue
+        specs = [{"factory": lo(s["factory"]), "pool": lo(s.get("pool") or ZERO),
+                  "v4Key": {"currency0": lo(s["v4Key"]["currency0"]), "currency1": lo(s["v4Key"]["currency1"]),
+                            "fee": int(s["v4Key"]["fee"]), "tickSpacing": int(s["v4Key"]["tickSpacing"]),
+                            "hooks": lo(s["v4Key"]["hooks"])},
+                  "twapWindow": int(s["twapWindow"]), "minLiquidity": int(s["minLiquidity"])} for s in q["pricePools"]]
+        out.append((qr, calldata(sigs, pps, [lo(q["address"]), specs, int(q["maxDeviationBps"])])))
+    out.append((lc, calldata(sigs, "setLaunchFee(uint256)", [int(cfg["line"]["launchFee"])])))
+    out.append((lc, calldata(sigs, "setTreasuryBps(uint16)", [int(cfg["line"]["treasuryBps"])])))
+    for d in cfg["line"]["dexFactories"]:
+        out.append((lc, calldata(sigs, "addDexFactory(address,uint8)", [lo(d["factory"]), int(d["kindId"])])))
+    out.append((qr, calldata(sigs, "setBasketFactory(address)", [lo(L["BasketFactory"])])))
+    out.append((fr, calldata(sigs, "setBasketFactory(address)", [lo(L["BasketFactory"])])))
+    for w in cfg["zapPoolWhitelist"]:
+        out.append((L["Zap"], calldata(sigs, "setPoolWhitelisted(address,bool)", [lo(w), True])))
+    a = cfg["addresses"]
+    out.append((fr, calldata(sigs, "setWallets(address,address)", [lo(a["buybackWallet"]), lo(a["teamWallet"])])))
+    return out
+
+
+def expected_baskets(cfg, predicted, sigs):
+    """Portal9Bundles._basketTxs: per standard basket, approve(BasketFactory, unit) on each constituent, then create."""
+    bf = predicted["line"]["BasketFactory"]
+    out = []
+    for b in cfg["baskets"]:
+        cs, us = [lo(x) for x in b["constituentAddresses"]], [int(x) for x in b["unitAmounts"]]
+        for c, u in zip(cs, us):
+            out.append((c, calldata(sigs, "approve(address,uint256)", [lo(bf), u])))
+        out.append((bf, calldata(sigs, "create(address[],uint256[],string,string)", [cs, us, b["name"], b["symbol"]])))
+    return out
+
+
+def eth_call(rpc, to, data):
+    r = rpc.call("eth_call", [{"to": to, "data": data}, "latest"], cache=False) or "0x"
+    return bytes.fromhex(r[2:])
+
+
+def ret(rpc, to, sig, types, args=(), argtypes=()):
+    """`to.sig(args)` read on chain, decoded as `types`."""
+    data = selector(sig) + abicodec.encode([("elem", t) if isinstance(t, str) else t for t in argtypes],
+                                           list(args)).hex()
+    out = eth_call(rpc, to, data)
+    try:
+        return abicodec.decode([("elem", t) if isinstance(t, str) else t for t in types], out)
+    except (ValueError, IndexError) as e:
+        raise Refused(f"{sig} on {to} did not answer ({e})")
+
+
+def canary_quotes(cfg, predicted, rpc):
+    """CanaryPortal9 `_quotes`: every admitAtDeploy quote in quoteOrder, then every basket of the line's factory."""
+    q = [(n, lo(cfg["quotes"][n]["address"])) for n in cfg["quoteOrder"] if cfg["quotes"][n]["admitAtDeploy"]]
+    bf = predicted["line"]["BasketFactory"]
+    n = ret(rpc, bf, "basketCount()", ["uint256"])[0]
+    for i in range(n):
+        b = ret(rpc, bf, "basketAt(uint256)", ["address"], [i], ["uint256"])[0]
+        q.append((ret(rpc, b, "symbol()", ["string"])[0], lo(b)))
+    return q
+
+
+def is_basket(rpc, predicted, a):
+    return ret(rpc, predicted["line"]["BasketFactory"], "isBasket(address)", ["bool"], [a], ["address"])[0]
+
+
+def buy_raw(rpc, predicted, quote, usd=CANARY_BUY_USD):
+    """CanaryPortal9 `_buyRaw`: `usd` dollars of `quote` at the registry's live price, rounded up."""
+    qr = predicted["line"]["QuoteRegistry"]
+    price, _, ok = ret(rpc, qr, "priceUsd(address)", ["uint256", "uint256", "bool"], [quote], ["address"])
+    if not ok or price == 0:
+        raise Refused(f"no live price for canary quote {quote}")
+    dec = ret(rpc, qr, "decimals(address)", ["uint8"], [quote], ["address"])[0]
+    return -(-(usd * 10 ** 18 * 10 ** dec) // price)
+
+
+def amounts_for(rpc, basket, amount):
+    return ret(rpc, basket, "amountsFor(uint256,bool)", [("array", ("elem", "uint256"), None)], [amount, True],
+               ["uint256", "bool"])[0]
+
+
+def constituents(rpc, basket):
+    return [lo(x) for x in ret(rpc, basket, "constituents()", [("array", ("elem", "address"), None)])[0]]
+
+
+def with_tol(x, tol=CANARY_TOL_BPS):
+    return x + (x * tol + 9_999) // 10_000
+
+
+def expected_claims(cfg, predicted, sigs, rpc):
+    portal, safe = predicted["portal"]["address"], lo(cfg["addresses"]["safe"])
+    out = []
+    for _, q in canary_quotes(cfg, predicted, rpc):
+        e = ret(rpc, portal, "predictEscrow(address,bytes32)", ["address"], [safe, canary_salt("parts", q)],
+                ["address", "bytes32"])[0]
+        out.append((e, calldata(sigs, "claimCreator()", [])))
+    return out
+
+
+def first_hook_salt(factory, init_hash, upto):
+    """The first salt (from 0) whose CREATE2 hook address has exactly the permission bits (HookSaltMiner.mine), looked
+    for up to `upto` inclusive; None when there is none."""
+    pre = b"\xff" + bytes.fromhex(lo(factory)[2:])
+    ih = bytes.fromhex(init_hash[2:])
+    for i in range(upto + 1):
+        h = keccak256(pre + i.to_bytes(32, "big") + ih)
+        if int.from_bytes(h[-2:], "big") & HOOK_FLAGS_MASK == HOOK_FLAGS:
+            return i
+    return None
+
+
+def same_calls(batch, expected, what):
+    """Exact match: the same number of calls, each with the expected `to`, value 0 and the expected calldata."""
+    txs = batch["transactions"]
+    if len(txs) != len(expected):
+        raise Refused(f"{what}: {len(txs)} calls, the re-derived bundle has {len(expected)} (RA-T-2)")
+    for i, (t, (to, data)) in enumerate(zip(txs, expected)):
+        if lo(t["to"]) != lo(to) or str(t.get("value")) != "0" or lo(t["data"]) != lo(data):
+            raise Refused(f"{what}: transactions[{i}] is not the re-derived call (to {to}, data {data[:10]}...): "
+                          "every argument must equal what the config and the predictions give (RA-T-2)")
+
+
+def check_canary(batch, cfg, predicted, sigs, idx, rpc, name, k):
+    safe, portal = lo(cfg["addresses"]["safe"]), lo(predicted["portal"]["address"])
+    lc = predicted["line"]["LineControl"]
+    quotes = dict(canary_quotes(cfg, predicted, rpc))
+    if name not in quotes:
+        raise Refused(f"canary {name!r} is not one of this deploy's canary quotes (RA-T-2)")
+    quote = quotes[name]
+    launches = [(i, t) for i, t in enumerate(batch["transactions"]) if lo(t["to"]) == portal]
+    if len(launches) != 1:
+        raise Refused(f"canary {name}: {len(launches)} calls to the Portal, not one launch (RA-T-2)")
+    sig, args = decode_call(launches[0][1]["data"], idx)
+    e = idx.get(lo(launches[0][1]["data"][:10])) or {}
+    if sig.split("(")[0] != "launch" or "ArgusV6Portal" not in e.get("contracts", []):
+        raise Refused(f"canary {name}: the Portal call is {sig}, not Portal.launch(LaunchParams) (RA-T-2)")
+    p = args["p"]
+    lock = name == k["DEV_LOCK_QUOTE"]
+    bad = []
+
+    def need(cond, what):
+        if not cond:
+            bad.append(what)
+    need(p["name"] == k["NAME"] and p["symbol"] == k["SYMBOL"], "name / symbol are the canary's")
+    need(lo(p["tokenSalt"]) == canary_salt("token", quote) and lo(p["partsSalt"]) == canary_salt("parts", quote),
+         "tokenSalt / partsSalt are the canary salts of this quote")
+    need((p["buyTaxBps"], p["sellTaxBps"]) == (k["BUY_TAX"], k["SELL_TAX"]) and list(p["alloc"]) == k["ALLOC"],
+         "taxes and alloc are the canary's")
+    need(lo(p["quote"]) == quote, "the quote is this canary's")
+    pay = p["payout"]
+    need(pay["mode"] == 0 and lo(pay["wallet"]) == safe and pay["split"] == [] and int(pay["provider"], 16) == 0
+         and pay["subject"] == 0, "payout is WALLET = the Safe, nothing else")
+    need(p["snipeList"] == [], "no snipe list")
+    need(p["maxLaunchFee"] == 0, "maxLaunchFee 0")
+    th, seed = ret(rpc, portal, "previewTerms(address,uint16,uint16,uint16[4])", ["bytes32", "uint256"],
+                   [quote, k["BUY_TAX"], k["SELL_TAX"], k["ALLOC"]], ["address", "uint16", "uint16",
+                                                                       ("array", ("elem", "uint16"), 4)])[:2]
+    need(lo(p["expectedTermsHash"]) == lo(th), "expectedTermsHash is Portal.previewTerms' hash")
+    need(0 < p["maxSeedQuote"] <= 2 * seed, f"maxSeedQuote in (0, 2 x the live seed {seed}]")
+    dl = k["DEV_LOCK_BPS"], k["DEV_LOCK_FIRST_UNLOCK_AFTER"], k["DEV_LOCK_INTERVAL"], k["DEV_LOCK_COUNT"]
+    got = tuple(p["devLock"][f] for f in ("lockBps", "firstUnlockAfter", "interval", "count"))
+    if lock:
+        cap = buy_raw(rpc, predicted, quote) * 3 // 2
+        need(0 < p["openingBuyQuote"] <= cap, f"the opening buy in (0, {cap}] (1.5 x ${CANARY_BUY_USD} at the live price)")
+        need(lo(p["openingBuyRecipient"]) == safe, "the opening-buy recipient is the Safe")
+        need(p["minTokensOut"] > 0, "minTokensOut > 0 (DEPLOY-11)")
+        need(got == dl, "the dev lock is the canary's terms")
+    else:
+        need(p["openingBuyQuote"] == 0 and lo(p["openingBuyRecipient"]) == ZERO and p["minTokensOut"] == 0,
+             "no opening buy (only the dev-lock canary has one)")
+        need(got == (0, 0, 0, 0), "no dev lock")
+    now = int(rpc.call("eth_getBlockByNumber", ["latest", False], cache=False)["timestamp"], 16)
+    need(now < p["deadline"] <= now + CANARY_DEADLINE_MAX, f"the deadline in (now {now}, now + 7 days]")
+    ih = ret(rpc, portal, "hookInitCodeHash(address,bytes32,address,uint16,uint16)", ["bytes32"],
+             [safe, canary_salt("parts", quote), quote, k["BUY_TAX"], k["SELL_TAX"]],
+             ["address", "bytes32", "address", "uint16", "uint16"])[0]
+    salt = int(p["hookSalt"], 16)
+    need(salt < 1 << 32 and first_hook_salt(predicted["line"]["HookFactory"], ih, salt) == salt,
+         "hookSalt is the first salt mined for this launch's hook")
+    if bad:
+        raise Refused(f"canary {name}: launch arguments outside their allowed set: {'; '.join(bad)} (RA-T-2)")
+    seq = []
+    if is_basket(rpc, predicted, quote):
+        for c, a in zip(constituents(rpc, quote), amounts_for(rpc, quote, p["maxSeedQuote"])):
+            seq.append((c, calldata(sigs, "approve(address,uint256)", [quote, a])))
+        seq.append((quote, calldata(sigs, "mint(uint256,address)", [p["maxSeedQuote"], safe])))
+    seq += [(quote, calldata(sigs, "approve(address,uint256)", [portal, p["maxSeedQuote"] + p["openingBuyQuote"]])),
+            (lc, calldata(sigs, "unpause()", [])), (portal, launches[0][1]["data"]), (lc, calldata(sigs, "pause()", [])),
+            (quote, calldata(sigs, "approve(address,uint256)", [portal, 0]))]
+    same_calls(batch, seq, f"canary {name}")
+
+
+def check_fund(batch, cfg, predicted, sigs, rpc):
+    trader = lo(cfg["addresses"]["canaryTrader"] or "")
+    if not re.fullmatch(r"0x[0-9a-f]{40}", trader):
+        raise Refused("addresses.canaryTrader is null: the fund bundle has no recipient")
+    need, order = {}, []
+    for _, q in canary_quotes(cfg, predicted, rpc):
+        per = buy_raw(rpc, predicted, q)
+        parts = [(q, per)] if not is_basket(rpc, predicted, q) else \
+            list(zip(constituents(rpc, q), amounts_for(rpc, q, per)))
+        for t, a in parts:
+            if t not in need:
+                order.append(t)
+                need[t] = 0
+            need[t] += with_tol(k_buys() * a)
+    txs = batch["transactions"]
+    if [lo(t["to"]) for t in txs] != order:
+        raise Refused(f"canary fund: the tokens are not the canary buys' tokens in order {order} (RA-T-2)")
+    for i, t in enumerate(txs):
+        sig, args = decode_call(t["data"], abi_index_cached())
+        to, amount = (list(args.values()) + [None, None])[:2]  # positional: ERC-20 argument names vary by build
+        if sig != "transfer(address,uint256)" or lo(to) != trader:
+            raise Refused(f"canary fund: transactions[{i}] is not transfer(addresses.canaryTrader, amount) (RA-T-2)")
+        cap = need[order[i]] * 3 // 2
+        if not 0 < amount <= cap:
+            raise Refused(f"canary fund: transactions[{i}] sends {amount}, outside (0, {cap}] (1.5 x the canary "
+                          "buys at the live price; RA-T-2)")
+        if lo(t["data"]) != lo(calldata(sigs, "transfer(address,uint256)", [trader, amount])):
+            raise Refused(f"canary fund: transactions[{i}] is not canonical (RA-T-2)")
+
+
+_IDX = {}
+
+
+def abi_index_cached():
+    if "idx" not in _IDX:
+        _IDX["idx"] = abi_index()
+    return _IDX["idx"]
+
+
+def k_buys():
+    return canary_constants()["CANARY_BUYS"]
+
+
+def check_arguments(batch, cfg, predicted, idx, rpc=None):
+    """Re-audit RA-T-2: every call's arguments are derived or inside their allowed set (see above). Returns the kind."""
+    kind, name = batch_kind(batch)
+    sigs = sig_index(idx)
+    _IDX["idx"] = idx
+    if kind == "configure":
+        same_calls(batch, expected_configure(cfg, predicted, sigs), "configure")
+    elif kind == "baskets":
+        same_calls(batch, expected_baskets(cfg, predicted, sigs), "baskets")
+    elif rpc is None:
+        raise Refused(f"the {kind} bundle's arguments are read on chain (the escrows, the live seed and prices, the hook "
+                      "init code): pass --rpc-url (RA-T-2)")
+    elif kind == "claims":
+        same_calls(batch, expected_claims(cfg, predicted, sigs, rpc), "claims")
+    elif kind == "fund":
+        check_fund(batch, cfg, predicted, sigs, rpc)
+    else:
+        check_canary(batch, cfg, predicted, sigs, idx, rpc, name, canary_constants())
+    return kind
+
+
+def make_rpc(url, rehearsal=False):
+    """Re-audit RA-T-3: ARC_RPC_URL or an official Arc endpoint; a loopback node only for a rehearsal config."""
+    return Rpc(endpoints=[require_allowed(url, "--rpc-url", rehearsal)], rehearsal=rehearsal)
+
+
 def check_batch(batch, cfg, idx, labels, multisend):
     """The offline checks (2-4) and the decoded calls. Returns (lines, the Safe transaction)."""
     safe, chain = cfg["addresses"]["safe"], int(cfg["chainId"])
@@ -282,10 +739,16 @@ def anchors(a):
     expected_signers(cfg)
     if not cfg.get("addresses", {}).get("safe"):
         raise Refused("addresses.safe is null")
-    idx, labels, ms = abi_index(), names(cfg, load(a.predicted) if os.path.exists(a.predicted) else {}), a.multisend
+    predicted = load(a.predicted) if os.path.exists(a.predicted) else {}
+    idx, labels, ms = abi_index(), names(cfg, predicted), a.multisend
+    rpc = make_rpc(a.rpc_url, is_rehearsal(cfg)) if a.rpc_url else None
+    check_multisend(ms, rpc)
     rows = []
     for i, path in enumerate(a.bundle):
-        _, tx = check_batch(load(path), cfg, idx, labels, ms)
+        b = load(path)
+        check_targets(b, cfg, predicted, rpc)
+        _, tx = check_batch(b, cfg, idx, labels, ms)
+        check_arguments(b, cfg, predicted, idx, rpc)  # RA-T-2: every argument derived or bounded
         n = a.nonce + i
         rows.append({"bundle": os.path.basename(path), "bundleSha256": file_sha256(path), "nonce": n,
                      "to": tx["to"], "operation": tx["operation"],
@@ -309,9 +772,18 @@ def verify(a):
     if not cfg.get("addresses", {}).get("safe"):
         raise Refused("addresses.safe is null")
     safe, chain = cfg["addresses"]["safe"], int(cfg["chainId"])
+    if not a.rpc_url:  # R2-T-7 (decision): no verification without the chain
+        raise Refused("verify needs --rpc-url: the owners, threshold, nonce, the targets' code and the MultiSend's code "
+                      "are read on chain, or nothing counts as verified (R2-T-7)")
+    rpc = make_rpc(a.rpc_url, is_rehearsal(cfg))
+    n = check_chain(rpc, cfg, a.nonce, owners, threshold)  # the chain first: every later read is from it
     batch = load(a.bundle[0])
-    idx, labels = abi_index(), names(cfg, load(a.predicted) if os.path.exists(a.predicted) else {})
+    predicted = load(a.predicted) if os.path.exists(a.predicted) else {}
+    idx, labels = abi_index(), names(cfg, predicted)
+    check_multisend(a.multisend, rpc)
+    check_targets(batch, cfg, predicted, rpc)
     lines, tx = check_batch(batch, cfg, idx, labels, a.multisend)
+    kind = check_arguments(batch, cfg, predicted, idx, rpc)  # RA-T-2
     print(f"{os.path.basename(a.bundle[0])}: {len(batch['transactions'])} call(s), every argument decoded")
     print("\n".join(lines))
     h = safe_tx_hash(tx, a.nonce, safe, chain)
@@ -333,11 +805,9 @@ def verify(a):
     if lo(rows[0].get("safeTxHash")) != h:
         raise Refused(f"the anchor sheet's SafeTx hash {rows[0].get('safeTxHash')} is not {h}")
     print(f"anchor sheet: matches ({h})")
-    if a.rpc_url:
-        n = check_chain(Rpc(endpoints=[require_allowed(a.rpc_url, "--rpc-url")]), cfg, a.nonce, owners, threshold)
-        print(f"chain: owners and threshold ({threshold} of {len(owners)}) are the config's; nonce() {n} <= {a.nonce}")
-    else:
-        print("NOTE: no --rpc-url: the owners, threshold and nonce were not read on chain")
+    print(f"chain: owners and threshold ({threshold} of {len(owners)}) are the config's; nonce() {n} <= {a.nonce}; "
+          "every target known and with code, every value 0, the MultiSend canonical (R2-T-7); every argument of the "
+          f"{kind} bundle re-derived or inside its allowed set (RA-T-2)")
     print("Portal9 verify-batch PASSED. Signers: compare the hardware wallet's SafeTx hash with the out-of-band sheet.")
     return 0
 
@@ -353,13 +823,13 @@ def main(argv=None):
         p.add_argument("--config", default=CONFIG)
         p.add_argument("--predicted", default=PREDICTED)
         p.add_argument("--multisend", default=None, help=argparse.SUPPRESS)
+        p.add_argument("--rpc-url", help="verify: required (R2-T-7); anchors: needed for a basket or escrow target")
         if name == "anchors":
             p.add_argument("--out", required=True)
         else:
             p.add_argument("--anchors", required=True)
             p.add_argument("--safe-tx", help="the Safe transaction the UI proposes (JSON: to, value, data, operation, "
                                              "the five gas fields, nonce, safeTxHash)")
-            p.add_argument("--rpc-url")
     a = ap.parse_args(argv)
     try:
         if a.nonce < 0:
@@ -368,7 +838,7 @@ def main(argv=None):
             raise Refused("verify takes one --bundle")
         a.multisend = a.multisend or multisend_call_only()
         return a.f(a)
-    except (Refused, RpcError, OSError, ValueError, KeyError) as e:
+    except (Refused, RpcError, OSError, ValueError, KeyError, TypeError) as e:
         print(f"Portal9 verify-batch REFUSED: {e}")
         return 1
 

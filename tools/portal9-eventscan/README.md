@@ -10,8 +10,8 @@ the set the deploy config implies. It prints every **EXTRA** entry (on chain, no
 entry (in the config, not on chain), every **CHANGED** value, and every **UNKNOWN** log (a topic0 no src event of that
 contract has).
 
-**Read-only.** It sends `eth_chainId`, `eth_blockNumber` and `eth_getLogs` and nothing else (anything else raises before
-a request). It uses no key and does no signing. It needs Python 3 and its standard library only; keccak-256 comes from
+**Read-only.** It sends `eth_chainId`, `eth_blockNumber`, `eth_getLogs` and `eth_getBlockByNumber` (the dev lock's
+block timestamp, audit round 2 R2-T-9) and nothing else (anything else raises before a request). It uses no key and does no signing. It needs Python 3 and its standard library only; keccak-256 comes from
 `tools/deploy-config/rpc.py`.
 
 ## Run
@@ -35,9 +35,9 @@ python3 -m unittest discover -s tools/portal9-eventscan/tests -v
 |---|---|
 | `--from-block` | The block of stage A's **first** transaction. Nothing of the line can exist earlier (every address is a fresh CREATE2 target), so this range is complete. If it is set too late, the constructor and wiring events show as MISSING. |
 | `--to-block` | The block when the scan runs, taken **after** the checker passed (`cast block-number --rpc-url "$ARC_RPC_URL"`). It must not be past the head. |
-| `--stage configured` | After step 10 (bundles 1-2, signer set, checker), before the canary: **no** `Launched` is expected. |
-| `--stage final` | Step 12.11, after the canary: **exactly one** `Launched` per admitted quote and standard basket (7 with the committed config), each with the Safe as creator. |
-| `--config` / `--predicted` | Default `docs/portal9/deploy/portal9-deploy-config.json` and `portal9-predicted-addresses.json` (written by `tools/portal9-deploy predict`). The config's `safe`, `pauser`, `buybackWallet`, `teamWallet` and `lockVault` must be filled; `safe` and `lockVault` must equal the predicted file's. |
+| `--stage configured` | After step 10 (bundles 1-2, signer set, checker), before the canary: **no** `Launched` and **no** vesting-vault `Locked` is expected. |
+| `--stage final` | Step 12.11, after the canary: **exactly one** `Launched` per admitted quote and standard basket (9 with the committed config), each with the Safe as creator, and (Vesting vault V5) **exactly one** `Locked` deposited by the Portal: the dev-lock canary's (`devLocks` below). Audit round 2 R2-T-1: a `Locked` from any other depositor is third-party activity (printed `third-party lock (activity, not compared)`, listed in the report's `thirdPartyLocks`), never a difference, at either stage. |
+| `--config` / `--predicted` | Default `docs/portal9/deploy/portal9-deploy-config.json` and `portal9-predicted-addresses.json` (written by `tools/portal9-deploy predict`). The config's `safe`, `pauser`, `buybackWallet` and `teamWallet` must be filled; `safe` must equal the predicted file's. A config or predicted file that still names a `lockVault` input predates Vesting vault V5 and is refused (exit 2): the vault is a stage-A contract, `line.VestingVault`. |
 | `--rpc-url` | Repeatable. The default is `ARC_RPC_URL`, then the config's `rpc.endpoints`. Each endpoint must answer `eth_chainId` = the config's `chainId` before its first `eth_getLogs`, or it is dropped (printed). |
 | `--chunk` | Blocks per `eth_getLogs` (default 1,000: what `rpc.mainnet.arc.io` serves, measured below). |
 | `--report` | JSON report path (default `$TMPDIR/portal9-eventscan-<from>-<to>.json`). |
@@ -47,7 +47,7 @@ N difference(s)`; each one is printed with its block and transaction). 2 means b
 this tool does not classify.
 
 **The report** holds the inputs and their SHA-256s, the chain, the range, the head, the endpoints, the RPC statistics
-(requests, chunks, splits, retries, duplicates dropped), the 17 addresses, the log counts by class, the expected set, the
+(requests, chunks, splits, retries, duplicates dropped), the 18 addresses, the log counts by class, the expected set, the
 replayed final state (including activity counts per event), and every difference.
 
 ## Where it goes in the runbook (`PORTAL9_DEPLOY_SCRIPTS_REPORT.md` §5.3)
@@ -93,9 +93,10 @@ event below in log order, then compares the final state.
 | deskSettings | `line.takeoverDesk` (seeded with the constructor's `_params` read from src; the constructor emits no event) | a different final value |
 | identityProviders | `line.identityProviders` as ASCII bytes32 | extra or missing |
 | identitySigners | `line.identitySigners.signers` (sorted) and `threshold`, not paused (no set expected while the config's list is empty) | a different set, threshold or pause |
-| wiring | the eight one-shot wiring events with the predicted addresses and `lockVault` | missing, different, or more than one |
-| adminActions | none | any Safe action on a launch (`Approved`, `Rejected`, `Reassigned`, `IdentityMigrated`, `IdentityEmergencySweep`, `PayoutRecovered`, `ClosedPayoutRecovered`, `PayoutChangeApproved`, `CtoApplied`, `PayoutReassigned`, `PayoutMigrated`) before the final unpause |
+| wiring | the eight one-shot wiring events with the predicted addresses (`Portal.Wired`'s `vestingVault` = `line.VestingVault`) | missing, different, or more than one |
+| adminActions | none | any Safe action on a launch or the vault (`VestingVault.SurplusSwept`, `Approved`, `Rejected`, `Reassigned`, `IdentityMigrated`, `IdentityEmergencySweep`, `PayoutRecovered`, `ClosedPayoutRecovered`, `PayoutChangeApproved`, `CtoApplied`, `PayoutReassigned`, `PayoutMigrated`) before the final unpause |
 | launches | `--stage` (above) | a launch at `configured`; at `final`, a non-Safe creator, an unexpected quote, a second canary on one quote, or a missing canary |
+| devLocks | Vesting vault V5: at `final`, one `VestingVault.Locked` deposited by the Portal, of the canary token on `DEV_LOCK_QUOTE` (EURC), read with the other terms from `script/CanaryPortal9.s.sol` (`canary_dev_lock`): beneficiary the Safe, interval and count the canary's, `firstUnlock` = the lock's block timestamp + `DEV_LOCK_FIRST_UNLOCK_AFTER` (R2-T-9), amount = floor(the same transaction's `OpeningBuy.tokensOut` x `DEV_LOCK_BPS` / 10,000), and that `OpeningBuy`'s recipient the Safe. Only Portal-deposited locks are compared (R2-T-1) | a Portal-deposited lock at `configured`; at `final`, any other Portal-deposited lock, a second one, a missing one, or a different term |
 | events | every log has the topic0 of an event its contract's src can emit and decodes against it | anything else (UNKNOWN) |
 
 Activity events (users, keepers, launches) are counted in the report, not compared: QuoteRegistry.BondPriceUpdated;
@@ -104,18 +105,24 @@ Burned, LiquidityAdded, CrankSkipped (the executor's Locked and LockDeferred wen
 IdentityClaims.Claimed; CreatorRegistry.CreatorActivity,
 CreatorOfRecordChanged, PayeeActive, PayoutBound, PayoutChangeRequested, PayoutChangeCancelled, PayoutChangeCleared;
 TakeoverDesk.Applied, Cancelled, Expired, RefundCredited, RefundWithdrawn, RouterFeesWithdrawn; Zap.ZapBuy, ZapSell;
-Portal.OpeningBuy, SeedBurned.
+Portal.OpeningBuy (also read for `devLocks`), SeedBurned; VestingVault.Released (permissionless: anyone may push a vested
+tranche to its fixed beneficiary).
 
 ## The event / topic0 table
 
 These rows are derived at run time from `contracts-portal9/src` (`solevents.py`, with no compile). Each row is an
-event the contract's own unit and its src ancestors can emit (`emit X(...)`, plus `X.selector` fed to an assembly
-`logN`: that is how the Portal emits `Launched`). Enums become `uint8`, structs become tuples (scoped to the declaring
+event the contract's own unit and its src ancestors can emit (`emit X(...)`, plus `X.selector` or `Unit.X.selector`
+fed to an assembly `logN`), and the events of the linked libraries it runs by DELEGATECALL (`DELEGATES`): since the V0
+size pass `ArgusV6LaunchMath.emitLaunched` logs the Portal's `Launched` (topic0 `IArgusV6Portal.Launched.selector`)
+inside the Portal's frame, so the row is the Portal's. Enums become `uint8`, structs become tuples (scoped to the declaring
 unit), and contract types become `address`. Every event in src must be classified in `eventscan.py`, or the tool exits
-2. The table below is `--dry-run` without the 31 activity rows: 48 rows over the 17 contracts. The three readers and
-LaunchMath emit nothing.
+2. The table below is `--dry-run` without the 30 activity rows: 51 rows over the 18 contracts (V5: + the vesting vault's
+`Locked` and `SurplusSwept`; `DexFactoryKindCorrected`, Delta D1, was missing here). The three readers emit nothing,
+and LaunchMath nothing at its own address (its non-view public functions refuse a direct call).
 
 **Cross-checks, 2026-10-05:** all 79 topic0s (48 + 31) equal the compiler's ABI events in `contracts-portal9/out/`.
+(Audit round 2, 2026-10-13: this count predates Delta D1, the lane removal and V5; `--dry-run` today lists 82 events, 30
+of them activity. The table below and `test_topics_match_cast` are current; the 79 is history.)
 Those artifacts were read, not built; another session built them at 10:46 that day, and the only ABI events not
 emitted are OpenZeppelin's `EIP712DomainChanged` on IdentityClaims and CreatorRegistry, which nothing emits.
 `PricePoolsSet` and `Launched` were also checked with `cast sig-event` (pinned in the tests).
@@ -123,6 +130,7 @@ emitted are OpenZeppelin's `EIP712DomainChanged` on IdentityClaims and CreatorRe
 | Contract | Event | Class | Registry | topic0 |
 |---|---|---|---|---|
 | LineControl | `DexFactoryAdded(address,uint8)` | registry | dexFactories | `0xc8cad1e6e54fdf9735aefa03c2f76f4afec889341d566542acbfc28f37c9dd5a` |
+| LineControl | `DexFactoryKindCorrected(address,uint8,uint8)` | registry | dexFactories | `0x20f7ed841b1137dc6b263f0dc180b84ad3491e90a14571952e613136448ac840` |
 | LineControl | `LaunchFeeSet(uint256,uint256)` | registry | lineSettings | `0x0b655edfa260a8a66ae38fef7efcdac038a9d1a56581c0ca1ad4f1520018c8a9` |
 | LineControl | `LaunchesPausedSet(bool,bool,address)` | registry | pause | `0x2333540fa69f903484383cd1c9bd793d090f9271988c613d6c4ff030586b7859` |
 | LineControl | `PauserSet(address,address)` | registry | lineSettings | `0x5dcaa27e7d9a9fdd8d01662749f4c51d8a9d7933cc5c31bc05ce70aef865d004` |
@@ -139,6 +147,8 @@ emitted are OpenZeppelin's `EIP712DomainChanged` on IdentityClaims and CreatorRe
 | FeeRouter | `BasketFactorySet(address,address)` | registry | basketFactory | `0x5cb8740bc016bceea73ba4b212b30d225283410e5aac2799ce1d103d655b08c4` |
 | FeeRouter | `BuybackBpsSet(uint16,uint16)` | registry | routerSettings | `0xea4e25571b3814ba45c6afcc841a67be4b92ed3d24932a9e0b1a17be73526fbd` |
 | FeeRouter | `WalletsSet(address,address,address,address)` | registry | routerSettings | `0x52b47f1ba26c2ee426fbf018dd47e477fc9dfbca9f4f4bd6448e8cb42cca80d9` |
+| VestingVault | `SurplusSwept(address,address,uint256,uint256)` | admin | - | `0x94c7777c4aa29b0a4126c52f259837bf8d876b6e0692e903f3d260ba2a8f09fd` |
+| VestingVault | `Locked(uint256,address,address,address,uint256,uint64,uint32,uint16)` | devlock | devLocks | `0x0f3475a9968a25c3ab9337f554dd8a8c2b7502fa723d021ae46330b62cd4b043` |
 | LaneExecutor | `PortalSet(address)` | wiring | wiring | `0xe68ed9a5f6775ff991348cdd6032abd92a64765a1e11ff58b28fa2b5ba0fe90a` |
 | IdentityClaims | `ProviderAdded(bytes32)` | registry | identityProviders | `0xce9f5e65652799fae9cda174e649b1576d4054cb527f2e997ce5c4017518a1f1` |
 | IdentityClaims | `SignerPaused(bool)` | registry | identitySigners | `0x0c56be45dabfd140b9760578a71f5965ebf6a2ffbc40b0c873d773f4ff39abc0` |
@@ -174,7 +184,7 @@ emitted are OpenZeppelin's `EIP712DomainChanged` on IdentityClaims and CreatorRe
 ## Arc's USDC log rule
 
 The Global Keeper rule in PRD v2.24 §8 says Arc USDC logs `Transfer` twice: once from `0x3600…0000` (6 decimals) and
-once from `0xffff…fffe` (18 decimals). It does not apply here. The scan reads only the 17 Portal 9 addresses; neither
+once from `0xffff…fffe` (18 decimals). It does not apply here. The scan reads only the 18 Portal 9 addresses; neither
 USDC address is one of them, and no `Transfer` is read. De-duplication here is by log identity (blockHash,
 transactionHash, logIndex), so a chunk an RPC serves twice, or a retried chunk, never counts a log twice.
 
@@ -207,8 +217,15 @@ Historical (2026-10-05, read-only; third-party endpoints the tooling no longer u
 
 ## Tests
 
-`tests/test_eventscan.py` has 33 tests and uses no network: a fake transport serves fixture logs and reproduces the
-measured 1,000-block refusal (the thirdweb message of 2026-10-05).
+`tests/test_eventscan.py` has 59 tests (45 at `59143672`; audit round 2 added 14) and uses no network: a fake transport
+serves fixture logs and blocks and reproduces the measured 1,000-block refusal (the thirdweb message of 2026-10-05).
+
+- **Audit round 2 (2026-10-13).** R2-T-1: a stranger's lock (of its own token, or of the canary token for the Safe) is
+  third-party activity at both stages; a Portal-deposited lock that differs still fails. R2-T-9: an endpoint whose
+  head is below `--to-block` is refused (`scan.Client.min_head`); with two or more endpoints each chunk is read from
+  each and a strict-subset answer is refused (an incomparable one is an error; an endpoint that refuses even one block
+  is reported once); with one, an empty chunk is read again after the head is re-checked; the canary lock's
+  `firstUnlock` is checked against its block (whose hash must be the log's); R2-T-10: a non-list answer exits 2.
 
 - **Clean events.** The clean list is written by hand from the deploy sequence: stage A/B constructors and wiring,
   bundle 1 in `_configureTxs` order, bundle 2, step 9's signer set, and four canaries with activity events. It is not
@@ -241,7 +258,7 @@ measured 1,000-block refusal (the thirdweb message of 2026-10-05).
 - **The range.** Events before `--from-block` cannot exist (fresh CREATE2 addresses), and a late `--from-block` shows
   as MISSING constructor and wiring events. Blocks after `--to-block` are not seen, so nothing may run between the
   scan and the unpause.
-- **Only the line.** The scan covers the 17 contracts in the predicted file. Per-launch contracts are not scanned:
+- **Only the line.** The scan covers the 18 contracts in the predicted file (V5: the vesting vault among them). Per-launch contracts are not scanned:
   tokens, hooks, escrows, lockers, and the baskets themselves.
 - **The RPC is trusted for completeness.** The chain ID is asserted, and every log is checked to be inside the asked
   range and address set, but an RPC that omits logs cannot be detected from one source. For an independent second

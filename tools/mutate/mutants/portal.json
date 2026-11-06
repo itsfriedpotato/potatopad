@@ -166,11 +166,11 @@
    "replace": ""
   },
   {
-   "id": "P23",
+   "id": "P23r",
    "file": "src/ArgusV6Portal.sol",
-   "desc": "R-POR-8: the Zap is not reserved",
-   "find": "|| addr == w.lockVault || addr == w.basketFactory || addr == w.zap",
-   "replace": "|| addr == w.lockVault || addr == w.basketFactory"
+   "desc": "R-POR-8: the Zap is not reserved (P23 re-anchored after V2 renamed lockVault -> vestingVault)",
+   "find": "|| addr == w.vestingVault || addr == w.basketFactory || addr == w.zap",
+   "replace": "|| addr == w.vestingVault || addr == w.basketFactory"
   },
   {
    "id": "P24",

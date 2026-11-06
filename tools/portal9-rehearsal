@@ -3,16 +3,23 @@
 # two impersonated owners and approved-hash signatures; no authority key bytes.
 # REHEARSAL_RPC defaults to http://127.0.0.1:8545 and refuses non-loopback URLs.
 # Start a fresh Anvil fork of Arc block23926200, chain5042, with auto-impersonation
-# and accounts0. Keep the fork's USDC runtime stand-in and MockVestingVault limits
-# explicit: neither certifies production Arc native-USDC or the coming vesting vault.
-# Lane removal (2026-10-10): the vault slot (config addresses.lockVault) belongs to the vesting vault; until the vault
-# commit it is a local stand-in that only has to exist (MockVestingVault replaced MockLockVault, same CREATE address).
+# and accounts0. Keep the fork's USDC runtime stand-in limit explicit: it does not certify production Arc native-USDC.
+# Vesting vault V5 (2026-10-12): the vault is a stage-A contract (CREATE2, constructor (Safe)), deployed with the rest
+# of the line (DeployPortal9Line); the local MockLockVault stand-in and the addresses.lockVault input are gone.
+# The canary's EURC launch carries the dev lock (script/CanaryPortal9.s.sol DEV_LOCK_*): the Safe's EURC funding
+# (step_fundcanary) covers its opening buy.
 # Machine: local Mac, repository root. tools/portal9-rehearsal all (or one step).
+# REHEARSAL_CRANK=canary: step_crank runs runbook 12.7's CanaryPortal9Crank instead of the keeper's driver (V5 regeneration:
+# the driver at portal9/keeper-followup fcb07c49 still expects five quotes).
 # Generated deployment addresses and Safe nonce state belong to this local run.
 set -euo pipefail
 
 RPC=${REHEARSAL_RPC:-http://127.0.0.1:8545}
 [[ "$RPC" =~ ^http://127\.0\.0\.1:[0-9]+/?$ ]] || { echo "local loopback RPC required"; exit 1; }
+# Audit round 2 R2-T-8: the forge gate skips DEPLOY-15 for this `_standIns` config only when REHEARSAL_RPC names a
+# loopback anvil that sees the same chain as forge's RPC (Portal9DeployBase._requireLocalRehearsal; re-audit RA-T-1:
+# the tie does not prove that chain is a local fork, accepted).
+export REHEARSAL_RPC="$RPC"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PROJ="$ROOT/contracts-portal9"
 DEPLOY="$ROOT/docs/portal9/deploy"
@@ -24,7 +31,7 @@ SAFE_HELPER="$ROOT/tools/deploy-config/rehearsal_safe.py"
 LIB_ID=src/libraries/ArgusV6LaunchMath.sol:ArgusV6LaunchMath
 
 # ---- stand-ins (no keys) -------------------------------------------------------------------------------------------
-OPERATOR=0x1818000000000000000000000000000000001818 # creates canonical Safe and local lock-vault fixture
+OPERATOR=0x1818000000000000000000000000000000001818 # creates the canonical Safe
 OWNER=0x00000000000000000000000000000000000A11CE    # a stand-in Safe owner: sends the Safe's one-transaction batches
 MULTISEND=0x9641d764fc13c8B624c04430C7356C1C7C8102e2 # Safe v1.4.1 MultiSendCallOnly (on Arc)
 CTO_TO=0x0000000000000000000000000000000000C70C70   # dry-run only: the CTO applicant's payout (never written)
@@ -36,18 +43,22 @@ H_EURC=0x7b79fd67c7bbc938340f0769bf8a64ab9b43e1d5   # 1,605,156 EURC
 H_CIRBTC=0x04c43c42b7a39604e40859b6f5de46c25cb2b49c # 0.45 cirBTC
 H_WETH=0x15ddce897d76ac39c188ade4d353711a60395315   # 1.43 WETH
 H_ARGUS=0x79c2e3c38893924643b383489c96303988532e3c  # 560,286 ARGUS
+# Since Tooling D1 I2 (XAUM and GBPA admitted; found 2026-10-12, the same way, at the fork block):
+H_XAUM=0xa854ec2b611e79c5de3e1e96733a5489c1d11444   # 3.94 XAUM
+H_GBPA=0x811b9026a7638538b29766dd61730950389990c8   # 280,007 GBPA
 USDC=0x3600000000000000000000000000000000000000
 USDC_IMPL=0xC6AD664ac6679F4Ce74e10E91449C93Ec1ae3cA6
 EURC=0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1
 CIRBTC=0x171A4217b86A807A64eB94757Db6849fb4bDbAA0
 WETH=0x128cC466B61f542da60c70e3aA11c10e19B84EDB
 ARGUS=0xeCe5cA8bf9220718E5727754026757512212cb3c
+XAUM=0x178b01f61CBeA1D2a5581Fe1621Be607835EC349
+GBPA=0xbBe6aAB0Ed76e90AeA0d1cd978EC231c8AdCDF8b
 
 cfg() { python3 -c "import json,sys;c=json.load(open('$PORTAL9_CONFIG'));print(eval(sys.argv[1]))" "$1"; }
 pred() { python3 -c "import json,sys;c=json.load(open('$PORTAL9_PREDICTED'));print(eval(sys.argv[1]))" "$1"; }
 SAFE=$(cfg "c['addresses']['safe']")
 DEPLOYER=$(cfg "c['addresses']['deployer']")
-VAULT=$(cfg "c['addresses']['lockVault']")
 # v2.22 R17c Q5: the canary trader (buys; the Safe is the creator) and the keeper (cranks) are config fields; the anvil
 # config uses a trader stand-in and public Anvil account0 as keeper. Null refuses.
 TRADER=$(cfg "c['addresses']['canaryTrader']")
@@ -61,7 +72,7 @@ refresh_nonce() {
   fi
 }
 refresh_nonce
-expect_nonce() { # config 3, launches 10, trader 11, claims 12, unpause 13
+expect_nonce() { # config 3, launches 12, trader 13, claims 14, unpause 15 (runbook 12.3-12.11: nine canary launches since Tooling D1 I2)
   local got
   got=$(cast call "$SAFE" 'nonce()(uint256)' --rpc-url "$RPC" | cut -d' ' -f1)
   [[ "${PORTAL9_SAFE_NONCE:-}" == "$1" && "$got" == "$1" ]] ||
@@ -164,19 +175,10 @@ step_gas() { # native gas from a real holder to every stand-in that sends a tran
   log "gas\tlocal anvil_setBalance keeper $KEEPER = $(cast balance "$KEEPER" --rpc-url "$RPC") wei (REHEARSAL-ONLY)"
 }
 
-step_standins() { # Canonical Safe1.4.1; the vault slot remains a local fixture.
+step_standins() { # Canonical Safe1.4.1 (V5: no vault stand-in; stage A deploys the vesting vault)
   guard
-  local r vault
-  r=$(cd "$PROJ" && forge create "test/mocks/MockVestingVault.sol:MockVestingVault" --rpc-url "$RPC" --unlocked --from "$OPERATOR" --broadcast --json)
-  vault=$(jq -r .deployedTo <<<"$r")
-  python3 - "$PORTAL9_CONFIG" "$vault" <<'PYCFG'
-import json,sys
-p=sys.argv[1];c=json.load(open(p));c['addresses']['lockVault']=sys.argv[2]
-open(p,'w').write(json.dumps(c,indent=2)+'\n')
-PYCFG
   python3 "$SAFE_HELPER" --rpc "$RPC" --state "$SAFE_STATE" create "$PORTAL9_CONFIG" | tee -a "$LOG"
   SAFE=$(cfg "c['addresses']['safe']")
-  VAULT=$vault
   refresh_nonce
   python3 "$ROOT/tools/portal9-deploy" safe-creation --rpc-url "$RPC"
   send gas "$H_USDC" "$SAFE" --value 5ether
@@ -196,7 +198,12 @@ step_stageA() {
 
 step_stageB() {
   guard
-  local lib
+  local lib out
+  # Audit round 2 R2-T-3: the predictions recomputed and the line and vault checked on chain before the irreversible wire
+  log "stageB	tools/portal9-deploy prewire --rpc-url $RPC"
+  out=$(python3 "$ROOT/tools/portal9-deploy" prewire --rpc-url "$RPC" 2>&1) ||
+    { echo "$out" | tail -30; echo "the pre-wire check failed: no stage B"; exit 1; }
+  grep -E "checks:|MISMATCH|pre-wire|equals the recomputed" <<<"$out" | sed 's/^/    /' | tee -a "$LOG" >/dev/null
   lib=$(pred "c['line']['LaunchMath']")
   fscript stageB "$DEPLOYER" script/DeployPortal9Portal.s.sol:DeployPortal9Portal \
     --libraries "$LIB_ID:$lib" --out out/linked --cache-path cache/linked
@@ -258,6 +265,10 @@ fund() { # step to: "holder token amount" ... (skipped when already held)
     if python3 -c "import sys;sys.exit(0 if int('$(cast call "$2" 'balanceOf(address)(uint256)' "$to" --rpc-url "$RPC" | cut -d' ' -f1)') >= $3 else 1)"; then
       log "$step	$2: already held, skipped"
     else
+      if [[ $(cast balance "$1" --rpc-url "$RPC") == 0 ]]; then # the XAUM holder has no native USDC for gas
+        cast rpc anvil_setBalance "$1" 0xde0b6b3a7640000 --rpc-url "$RPC" >/dev/null
+        log "$step	local anvil_setBalance holder $1 = $(cast balance "$1" --rpc-url "$RPC") wei for gas (REHEARSAL-ONLY)"
+      fi
       send "$step" "$1" "$2" "transfer(address,uint256)" "$to" "$3"
     fi
   done
@@ -265,9 +276,13 @@ fund() { # step to: "holder token amount" ... (skipped when already held)
 
 step_fundcanary() { # the Safe (stand-in for the treasury), from real holders: the canary seeds (1 cent each), the
   guard            # baskets' constituents for theirs, and the trader's buys, which the Safe passes on in its canary-fund
-  #                  batch (R17d). Generous: the batches approve and send exactly what they need.
+  #                  batch (R17d). Generous: the batches approve and send exactly what they need. V5: the EURC
+  #                  canary's opening buy ($50, the dev lock's) comes from the same EURC funding. All seven quotes
+  #                  (Tooling D1 I2 admitted XAUM and GBPA; their funding was missing until the V5 regeneration, when
+  #                  the XAUM canary batch reverted for want of the seed): ~$2,000 of each.
   fund fundCanary "$SAFE" "$H_USDC $USDC 2002000000" "$H_EURC $EURC 2002000000" "$H_CIRBTC $CIRBTC 2010000" \
-    "$H_WETH $WETH 501000000000000000" "$H_ARGUS $ARGUS 150100000000000000000000"
+    "$H_XAUM $XAUM 501000000000000000" "$H_WETH $WETH 501000000000000000" "$H_ARGUS $ARGUS 150100000000000000000000" \
+    "$H_GBPA $GBPA 2002000000"
 }
 
 step_canarybundle() { # read-only against the local node: the seven canary batches, the canary-fund and claims batches
@@ -348,10 +363,13 @@ step_canary() { # each canary batch as ONE Safe transaction; paused before and a
 import sys
 safe = sys.argv[1].lower()
 rows = [l.split() for l in sys.stdin if "PORTAL9_CANARY_TOKEN" in l]
-assert len(rows) == 7, rows
+assert len(rows) == 9, rows  # seven quotes + two baskets (Tooling D1 I2)
 assert all(r[3].lower() == safe and r[4].lower() == safe for r in rows), rows
-' "$SAFE" <<<"$out" || { echo "a canary launch is missing, or its creator of record or payee is not the Safe"; exit 1; }
-  expect_nonce 10 canary
+locks = [l.split() for l in sys.argv[2].splitlines() if "PORTAL9_CANARY_DEVLOCK" in l]
+assert len(locks) == 1 and locks[0][1] == "EURC", locks  # V5: the EURC canary dev lock (CanaryPortal9Status checks it)
+' "$SAFE" "$out" <<<"$out" || { echo "a canary launch is missing, its creator of record or payee is not the Safe, or the EURC canary has no dev lock"; exit 1; }
+  grep PORTAL9_CANARY_DEVLOCK <<<"$out" | sed 's/^ */canary	/' | tee -a "$LOG" >/dev/null
+  expect_nonce 12 canary
 }
 
 trader_balances() { # tag: the trader's balance of each canary-fund token, logged; prints "token=balance" per line
@@ -387,7 +405,7 @@ step_fundtrader() { # R17d (v2.22 R17c Q5): the Safe funds the canary trader wit
     log "fundTrader	$t: trader received $want (= the batch's amount)"
   done
   paused true fundTrader
-  expect_nonce 11 fundTrader
+  expect_nonce 13 fundTrader
 }
 
 step_trade() { # 8 buys per launch by the trader, one block apart, after the hook's 3-second window; still paused
@@ -399,6 +417,35 @@ step_trade() { # 8 buys per launch by the trader, one block apart, after the hoo
     CANARY_CREATOR=$SAFE fscript "trade$i" "$TRADER" script/CanaryPortal9.s.sol:CanaryPortal9Trade
     mine 1 1
   done
+}
+
+# REHEARSAL-ONLY (audit round 2 R2-T-1 / R2-T-2), never in production: the audit's two planted-lock attacks after the
+# canary launched, by a stranger this local node impersonates. (1) A 1-wei lock of an unrelated token (WETH) for the
+# stranger itself; (2) a lock of 1 raw unit of the EURC canary token (from the canary trader's buys) FOR THE SAFE. The
+# vault takes both (it is permissionless). From here on CanaryPortal9Status (converge, 12.10), both event scans and the
+# unpause must still pass: neither lock is the Portal's.
+STRANGER=0x000000000000000000000000000000000000BAD1
+step_plant() {
+  guard
+  local vault out tok
+  vault=$(pred "c['line']['VestingVault']")
+  out=$(cd "$PROJ" && CANARY_CREATOR=$SAFE forge script script/CanaryPortal9.s.sol:CanaryPortal9Status --rpc-url "$RPC" 2>&1) ||
+    { echo "$out" | tail -20; exit 1; }
+  tok=$(grep -m1 "PORTAL9_CANARY_TOKEN EURC " <<<"$out" | awk '{print $3}')
+  [[ "$tok" =~ ^0x[0-9a-fA-F]{40}$ ]] || { echo "no EURC canary token in the status output"; exit 1; }
+  cast rpc anvil_setBalance "$STRANGER" 0x8ac7230489e80000 --rpc-url "$RPC" >/dev/null
+  log "plant	REHEARSAL-ONLY (R2-T-1 / R2-T-2): anvil_setBalance stranger $STRANGER (gas); vault $vault; EURC canary token $tok"
+  send plant "$H_WETH" "$WETH" "transfer(address,uint256)" "$STRANGER" 1
+  send plant "$STRANGER" "$WETH" "approve(address,uint256)" "$vault" 1
+  send plant "$STRANGER" "$vault" "lock(address,uint256,address,uint32,uint32,uint16)" "$WETH" 1 "$STRANGER" 604800 0 1
+  send plant "$TRADER" "$tok" "transfer(address,uint256)" "$STRANGER" 1
+  send plant "$STRANGER" "$tok" "approve(address,uint256)" "$vault" 1
+  send plant "$STRANGER" "$vault" "lock(address,uint256,address,uint32,uint32,uint16)" "$tok" 1 "$SAFE" 604800 0 1
+  log "plant	REHEARSAL-ONLY: vault lockCount $(cast call "$vault" 'lockCount()(uint256)' --rpc-url "$RPC"), lockCountOf(Safe) $(cast call "$vault" 'lockCountOf(address)(uint256)' "$SAFE" --rpc-url "$RPC")"
+  out=$(cd "$PROJ" && CANARY_CREATOR=$SAFE forge script script/CanaryPortal9.s.sol:CanaryPortal9Status --rpc-url "$RPC" 2>&1) ||
+    { echo "$out" | tail -20; echo "CanaryPortal9Status refused after the planted locks"; exit 1; }
+  grep -E "PORTAL9_CANARY_DEVLOCK|PORTAL9_CANARY_OTHER_LOCKS" <<<"$out" | sed 's/^ */plant	/' | tee -a "$LOG" >/dev/null
+  grep -q "PORTAL9_CANARY_OTHER_LOCKS EURC 1$" <<<"$out" || { echo "the planted lock for the Safe is not counted"; exit 1; }
 }
 
 step_converge() { # mine until every launch's reference tick equals its pool tick (read-only status between)
@@ -424,6 +471,11 @@ step_crank() {
   guard
   need_canary
   paused true crank
+  if [[ "${REHEARSAL_CRANK:-}" == canary ]]; then # runbook 12.7's production command (the (f) fallback): no keeper driver
+    log "crank	REHEARSAL_CRANK=canary: CanaryPortal9Crank from addresses.keeper (runbook 12.7), not the keeper's driver"
+    CANARY_CREATOR=$SAFE fscript crank "$KEEPER" script/CanaryPortal9.s.sol:CanaryPortal9Crank
+    return
+  fi
   local keeper_root=${REHEARSAL_KEEPER_ROOT:-"$ROOT/keeper"} block
   [[ -f "$keeper_root/scripts/rehearse-p9.ts" ]] || { echo "keeper rehearsal driver missing: $keeper_root"; exit 1; }
   # Earliest confirmed stage-B receipt is a conservative explicit deployment scan start.
@@ -448,7 +500,7 @@ step_claim() { # the Safe's creator claim on every canary launch: ONE Safe trans
   exec_batch claim "$DEPLOY/portal9-safe-bundle-canary-claims.anvil.json"
   after=$(cast call $USDC 'balanceOf(address)(uint256)' "$SAFE" --rpc-url "$RPC" | cut -d' ' -f1)
   log "claim	the Safe's USDC: $before -> $after"
-  expect_nonce 12 claim
+  expect_nonce 14 claim
 }
 
 step_dryrun() { # §10 step 6's CTO and recovery dry-runs: eth_call only (no transaction), from the desk and the Safe
@@ -474,11 +526,11 @@ step_unpause() { # the Safe unpauses for good, after the canary passed (§10 ste
   paused true unpause
   send unpause "$SAFE" "$(pred "c['line']['LineControl']")" "unpause()"
   paused false unpause
-  expect_nonce 13 unpause
+  expect_nonce 15 unpause
 }
 
 STEPS=(node usdc gas standins predict stageA stageB bundle1 fundsafe bundle2 signers check fundcanary canarybundle
-  canary fundtrader trade converge crank claim dryrun unpause)
+  canary fundtrader trade plant converge crank claim dryrun unpause)
 if [[ "${1:-}" == all ]]; then
   for s in "${STEPS[@]}"; do echo "== $s"; "step_$s"; done
 elif [[ -n "${1:-}" ]] && declare -F "step_$1" >/dev/null; then

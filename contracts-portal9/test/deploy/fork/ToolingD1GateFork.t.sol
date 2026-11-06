@@ -65,6 +65,32 @@ contract ToolingD1GateHarness is Portal9DeployBase {
     {
         return _safeCreationProblem(safe, bh, f, s);
     }
+
+    function receiptHead(bytes memory r) external pure returns (bytes32 bh, uint256 bn) {
+        return _receiptHead(r);
+    }
+}
+
+/// @dev Receipt shapes as `vm.rpc` encodes them: the JSON object's keys sorted, a hex quantity as `bytes`.
+struct ArcReceiptShape {
+    bytes32 blockHash;
+    bytes blockNumber;
+    bytes contractAddress;
+    bytes cumulativeGasUsed;
+}
+
+struct AnvilReceiptShape {
+    bytes blobGasPrice;
+    bytes32 blockHash;
+    bytes blockNumber;
+    bytes blockTimestamp;
+}
+
+struct BlobReceiptShape {
+    bytes blobGasPrice;
+    bytes blobGasUsed;
+    bytes32 blockHash;
+    bytes blockNumber;
 }
 
 /// @notice Tooling D1 I9c: stage B's one-shot helpers, over mock targets.
@@ -250,9 +276,74 @@ contract ToolingD1GateForkTest is Test {
             0x6ef85003d278eb2a6a0e461c0e09659abfda7ecc9890dbf562a2a3b666da02be
         ];
         for (uint256 i; i < 3; ++i) {
-            (ToolingD1GateHarness g, Portal9Cfg memory c) = _forkWithCreation(safes[i], txs[i]);
-            g.verifySafeCreation(c);
+            _verifyCreation(safes[i], txs[i]);
         }
+    }
+
+    /// @dev The regeneration window (2026-10-12), the I6 flake of (x)-(ac): rpc.mainnet.arc.io rate-limits a burst of
+    ///      fork reads (Cloudflare HTTP 429 "rate limit exceeded", -32005, after forge's own retries; seen on
+    ///      `vm.eth_getLogs`), and on the receipt read `vm.rpc`'s failure reaches the gate as an empty answer ("could not
+    ///      be read"). A transient RPC failure waits the full 60 s and retries ONCE on a fresh fork (the 429 rule); any
+    ///      other revert, i.e. a real refusal, fails the test at once. The gate's rule and its inputs are unchanged.
+    function _verifyCreation(address safe, bytes32 txHash) internal {
+        for (uint256 attempt;; ++attempt) {
+            (ToolingD1GateHarness g, Portal9Cfg memory c) = _forkWithCreation(safe, txHash);
+            try g.verifySafeCreation(c) {
+                return;
+            } catch (bytes memory err) {
+                if (attempt != 0 || !_transientRpc(err)) {
+                    assembly ("memory-safe") {
+                        revert(add(err, 0x20), mload(err))
+                    }
+                }
+                emit log_named_bytes("transient RPC failure; waiting 60 s, then one retry", err);
+                vm.sleep(60_000);
+            }
+        }
+    }
+
+    function _transientRpc(bytes memory err) internal pure returns (bool) {
+        return _contains(err, "HTTP error 429") || _contains(err, "vm.eth_getLogs: failed to get logs")
+            || _contains(err, "creation receipt could not be read from the RPC");
+    }
+
+    function _contains(bytes memory hay, bytes memory needle) internal pure returns (bool) {
+        if (needle.length > hay.length) return false;
+        for (uint256 i; i + needle.length <= hay.length; ++i) {
+            uint256 j;
+            while (j < needle.length && hay[i + j] == needle[j]) {
+                ++j;
+            }
+            if (j == needle.length) return true;
+        }
+        return false;
+    }
+
+    /// @notice V5 regeneration (2026-10-12): `_receiptHead` reads the block hash and number whatever EIP-4844 keys sort
+    ///         before `blockHash`: Arc's official RPCs send none, anvil 1.7.1 under Prague sends `blobGasPrice` (the
+    ///         fixed decode read an offset as the block hash and refused the rehearsal's stage A), a node may send both.
+    ///         A null receipt (one zero word) still refuses.
+    function test_I6_receiptHeadReadsEveryReceiptShape() public view {
+        bytes32 bh = keccak256("block");
+        bytes memory bn = hex"016d15bf";
+        (bytes32 a, uint256 n) = h.receiptHead(abi.encode(ArcReceiptShape(bh, bn, "", hex"03f5f0")));
+        assertEq(a, bh, "Arc: blockHash first");
+        assertEq(n, 0x016d15bf);
+        (a, n) = h.receiptHead(abi.encode(AnvilReceiptShape(hex"01", bh, bn, hex"6ac00032")));
+        assertEq(a, bh, "anvil: blobGasPrice first");
+        assertEq(n, 0x016d15bf);
+        (a, n) = h.receiptHead(abi.encode(BlobReceiptShape(hex"01", hex"020000", bh, bn)));
+        assertEq(a, bh, "both blob keys first");
+        assertEq(n, 0x016d15bf);
+        (bool ok, bytes memory r) = address(h).staticcall(abi.encodeCall(h.receiptHead, (abi.encode(uint256(0)))));
+        assertFalse(ok);
+        assertEq(
+            r,
+            abi.encodeWithSignature(
+                "Error(string)",
+                "Portal9: the Safe's creation receipt could not be read from the RPC (addresses.safeCreationTx on this chain?) (Tooling D1 I6)"
+            )
+        );
     }
 
     /// @notice The gate refuses a creation transaction that did not create addresses.safe, and one the chain does not have.
@@ -354,7 +445,7 @@ contract ToolingD1GateForkTest is Test {
     function test_DEPLOY5_8_gateRefusesTheTreasurySafeAsTeamOrBuyback() public view {
         Portal9Cfg memory c = _committed();
         (c.safe, c.safeCreationTx, c.pauser, c.deployer) = (address(0x5afe), bytes32(uint256(1)), address(0x9a), address(0xde));
-        (c.buybackWallet, c.teamWallet, c.lockVault) = (address(0xb0b), address(0x7ea), address(0x10c));
+        (c.buybackWallet, c.teamWallet) = (address(0xb0b), address(0x7ea));
         h.requireNonNull(c); // control
         string memory err = "Portal9: teamWallet / buybackWallet is the Portal 8 treasury Safe 0x1D79...767f (Tooling D1 DEPLOY-5..8)";
         c.teamWallet = 0x1D79DF4e2e8BF1847e9a07bBAa9aEd67EA09767f;
@@ -394,7 +485,8 @@ contract ToolingD1GateForkTest is Test {
     }
 
     /// @notice DEPLOY-12: a production config refuses every CANARY_* override and a CANARY_CREATOR other than the
-    ///         Safe; a rehearsal config (`_standIns`) refuses a node that is not anvil (here: no fork, no node).
+    ///         Safe; a rehearsal config (`_standIns`) refuses unless REHEARSAL_RPC is a loopback anvil that is the node
+    ///         forge runs against (audit round 2 R2-T-8; here the fork is Arc: refused however REHEARSAL_RPC is set).
     function test_DEPLOY12_productionRunRefusesOverridesAndStandIns() public {
         Portal9Cfg memory c = _committed();
         c.safe = address(0x5afe);
@@ -415,14 +507,35 @@ contract ToolingD1GateForkTest is Test {
         h.requireProductionRun(c); // the Safe itself is fine
         vm.setEnv("CANARY_CREATOR", "");
         c.json = vm.replace(c.json, '"chainId": 5042,', '"_standIns": {},\n  "chainId": 5042,');
-        vm.expectRevert(
-            bytes("Portal9: a rehearsal config (_standIns) runs only on a local anvil fork, never on Arc (Tooling D1 DEPLOY-12)")
-        );
-        h.requireProductionRun(c);
+        _refusedAsRehearsal(c, "REHEARSAL_RPC is not http://127.0.0.1:<port>");
+    }
+
+    string internal constant NOT_LOCAL =
+        "Portal9: a rehearsal config (_standIns) runs only on a local anvil fork, never on Arc (Tooling D1 DEPLOY-12; R2-T-8: ";
+
+    /// @dev Both rehearsal skips (DEPLOY-12's and DEPLOY-15's) refuse `c` with `why`, for REHEARSAL_RPC unset, the
+    ///      fork's own (keyed, remote) URL, a DNS name, and a loopback port where no node answers. Only
+    ///      `test_DEPLOY12_*` calls it: `vm.setEnv` is process-wide and this suite's tests run in parallel, so one test
+    ///      owns REHEARSAL_RPC.
+    function _refusedAsRehearsal(Portal9Cfg memory c, string memory why) internal {
+        string[4] memory urls = [
+            string(""), vm.envString("ARC_RPC_URL"), "http://127.evil.example:8545", "http://127.0.0.1:1"
+        ];
+        for (uint256 i; i < urls.length; ++i) {
+            vm.setEnv("REHEARSAL_RPC", urls[i]);
+            string memory want = i < 3 ? why : "the REHEARSAL_RPC node is not anvil";
+            vm.expectRevert(bytes(string.concat(NOT_LOCAL, want, ")")));
+            h.requireProductionRun(c);
+            vm.expectRevert(bytes(string.concat(NOT_LOCAL, want, ")")));
+            h.requireApprovedConfig(c);
+        }
+        vm.setEnv("REHEARSAL_RPC", "");
     }
 
     /// @notice DEPLOY-15: a production config broadcasts only with its approved sha256 (committed: null, so refused);
-    ///         a changed config is refused; the rehearsal's `_standIns` config is exempt.
+    ///         a changed config is refused; the rehearsal's `_standIns` config is exempt on a verified local anvil only
+    ///         (audit round 2 R2-T-8: on this Arc fork `_standIns` alone no longer skips the approval; asserted in
+    ///         `test_DEPLOY12_*`, which owns REHEARSAL_RPC).
     function test_DEPLOY15_approvedConfigHash() public {
         Portal9Cfg memory c = _committed();
         vm.expectRevert(
@@ -439,7 +552,7 @@ contract ToolingD1GateForkTest is Test {
             )
         );
         h.requireApproved(ok, string.concat(c.json, " "));
-        c.json = vm.replace(c.json, '"chainId": 5042,', '"_standIns": {},\n  "chainId": 5042,');
-        h.requireApprovedConfig(c); // rehearsal: exempt
+        // R2-T-8: `_standIns` is no longer exempt on Arc: `test_DEPLOY12_*` (`_refusedAsRehearsal`) asserts the
+        // approval's refusal too, as the one test that sets REHEARSAL_RPC.
     }
 }

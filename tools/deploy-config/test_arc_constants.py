@@ -5,6 +5,7 @@ import os
 import re
 import tempfile
 import unittest
+from unittest import mock
 
 import arc_constants as ac
 import measure
@@ -195,6 +196,25 @@ class Configs(unittest.TestCase):
         c = load("portal9-deploy-config.json")
         del c["addresses"]["universalRouter"]
         self.assertTrue(any(".addresses.universalRouter is None" in x for x in ac.infra_problems(c)))
+
+    def test_a_v4_route_pins_its_pool_id(self):
+        """L11 (pymutate I5, which survived the regeneration window's full run): no route has a v4 pool since Tooling D1
+        PRICE-1, so the v4 pool-id check is dormant. With EURC's pre-PRICE-1 v4 route put back ((500, 10), whose id is
+        SPEC_V4_IDS["EURC"]), the right pool passes and a wrong pool id is refused."""
+        route = dict(measure.ROUTES["EURC"], pools=[*measure.ROUTES["EURC"]["pools"], ("V4", (500, 10))])
+        with mock.patch.dict(measure.ROUTES, {"EURC": route}):
+            exp = ac.expected_pools("EURC")[1]
+            self.assertEqual(exp["poolId"], measure.SPEC_V4_IDS["EURC"])
+            c = load("portal9-deploy-config.json")
+            pools = c["quotes"]["EURC"]["pricePools"]
+            pool = dict(pools[0], venue=exp["kind"], factory=exp["factory"], pool=ac.ZERO, poolId=exp["poolId"],
+                        v4Key=exp["v4Key"])
+            pools.append(pool)
+            at = ".quotes.EURC.pricePools[1].poolId"
+            self.assertEqual([x for x in ac.infra_problems(c) if at in x], [])
+            self.assertFalse(any("shape" in x for x in ac.infra_problems(c)), ac.infra_problems(c))
+            pool["poolId"] = "0x" + "2" * 64
+            self.assertTrue(any(at in x for x in ac.infra_problems(c)), ac.infra_problems(c))
 
     def test_all_one_case_is_a_note_not_a_problem(self):
         c = load("portal9-deploy-config.json")

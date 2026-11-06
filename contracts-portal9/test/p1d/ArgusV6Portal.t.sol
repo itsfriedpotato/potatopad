@@ -21,8 +21,9 @@ import {IArgusV6Portal} from "../../src/interfaces/IArgusV6Portal.sol";
 import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 import {IArgusV6TaxHook} from "../../src/interfaces/IArgusV6TaxHook.sol";
 import {
-    LaunchParams, LaunchRecord, PayoutConfig, PayoutMode, SplitLeg, PricePoolSpec, Lane
+    LaunchParams, LaunchRecord, PayoutConfig, PayoutMode, SplitLeg, PricePoolSpec, Lane, DevLock
 } from "../../src/types/ArgusV6Types.sol";
+import {IArgusV6VestingVault} from "../../src/interfaces/IArgusV6VestingVault.sol";
 import {MockUniV3Pool} from "../p1a/mocks/PriceVenueMocks.sol";
 import {P1dBase} from "./P1dBase.sol";
 import {ArgusV6LineControl} from "../../src/ArgusV6LineControl.sol";
@@ -1308,5 +1309,178 @@ contract ArgusV6PortalTest is P1dBase {
         emit log_named_uint("launch gas, worst case (25 snipes, 10-leg split, opening buy)", g);
         // §9.2 v2.13 (Q-D7): the worst case the Portal allows <= 15M and <= 50% of Arc's 30M block gas limit.
         assertLe(g, 15_000_000);
+    }
+
+    // ================================================================ §5 step 12: the dev lock (Vesting vault V2)
+    /// @notice Vesting vault V2 (rulings E10 overridden, E12 amended): a plain `launch` with a dev lock at lockBps
+    ///         1, 5,000 and 10,000, type (b) and type (a). The opening buy's FULL output is split exactly: floor(out *
+    ///         lockBps / 10,000) into the vault for `openingBuyRecipient` (the beneficiary), the rest to the recipient
+    ///         liquid; the Portal keeps nothing and its allowance to the vault ends at 0; `OpeningBuy` is unchanged
+    ///         (recipient = openingBuyRecipient, tokensOut = the full output); the vault's `Locked` carries the locked
+    ///         amount, names the Portal as depositor and the absolute first unlock; the lock is the vault's record.
+    ///         Cites R-VV-13 (spec v2.30 §6.13).
+    function test_VestingVault_devLockPlainLaunchSplitsAtLockBps() public {
+        uint16[3] memory bpsCases = [uint16(1), 5_000, 10_000];
+        for (uint256 i; i < 3; ++i) {
+            // Type (b) for the first two (30-day first tranche, 10 weekly), type (a) for the last (one 90-day unlock).
+            DevLock memory dl = i < 2 ? DevLock(bpsCases[i], 30 days, 7 days, 10) : DevLock(bpsCases[i], 90 days, 0, 1);
+            _devLockCase(quotes[i], dl);
+        }
+    }
+
+    function _devLockCase(address q, DevLock memory dl) internal {
+        LaunchParams memory p = _params(CREATOR, q);
+        p.openingBuyQuote = 100 * 10 ** _decimals(q);
+        p.openingBuyRecipient = RECIPIENT;
+        p.devLock = dl;
+        _finalize(p, CREATOR);
+        uint256 locksBefore = vault.lockCountOf(RECIPIENT);
+        vm.recordLogs();
+        address token = _launch(p, CREATOR);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+
+        (address recipient, uint256 quoteIn, uint256 out) = _openingBuyLog(logs, token);
+        assertEq(recipient, RECIPIENT, "OpeningBuy.recipient unchanged: the opening-buy recipient");
+        assertEq(quoteIn, p.openingBuyQuote);
+        uint256 locked = out * dl.lockBps / 10_000;
+        uint256 liquid = out - locked;
+        assertGt(locked, 0);
+        IERC20 t = IERC20(token);
+        assertEq(t.balanceOf(RECIPIENT), liquid, "the rest, liquid, to the recipient");
+        assertEq(t.balanceOf(address(vault)), locked, "floor(out * lockBps / 10,000) in the vault");
+        assertEq(locked + liquid, out, "OpeningBuy.tokensOut is the FULL output");
+        assertEq(t.balanceOf(address(portal)), 0, "the Portal keeps nothing");
+        assertEq(t.allowance(address(portal), address(vault)), 0, "the allowance ends at 0");
+        assertEq(vault.lockedTotal(token), locked);
+        assertTrue(ArgusV6Token(token).isExcluded(address(vault)), "ruling E2: the vault earns no dividends");
+
+        LockedLog_ memory e = _lockedLog(logs);
+        assertTrue(e.found, "the vault's Locked, same transaction");
+        assertEq(e.token, token);
+        assertEq(e.beneficiary, RECIPIENT, "beneficiary = openingBuyRecipient");
+        assertEq(e.depositor, address(portal), "depositor = the Portal");
+        assertEq(e.amount, locked);
+        assertEq(e.firstUnlock, vm.getBlockTimestamp() + dl.firstUnlockAfter, "ruling E11: absolute in the event");
+        assertEq(e.interval, dl.interval);
+        assertEq(e.count, dl.count);
+        IArgusV6VestingVault.Lock memory l = vault.getLock(e.id);
+        assertEq(l.beneficiary, RECIPIENT);
+        assertEq(l.amount, locked);
+        assertEq(vault.lockCountOf(RECIPIENT), locksBefore + 1);
+        assertEq(vault.releasable(e.id), 0, "nothing vested at launch");
+    }
+
+    /// @notice Vesting vault V2: the `devLock` shape is refused at step 3, before any deploy: with `count == 0` every
+    ///         other field must be 0; with `count != 0`, `lockBps` must be in [1, 10,000]; and a lock needs an opening
+    ///         buy (`DevLockWithoutBuy`). Each refusal leaves the predicted token undeployed.
+    ///         Cites R-VV-13 (spec v2.30 §6.13).
+    function test_VestingVault_devLockShapeRefusedBeforeAnyDeploy() public {
+        address q = quotes[0];
+        _fund(q, CREATOR, 1e40);
+        _fund(USDC, CREATOR, 1e12);
+        DevLock[6] memory bad = [
+            DevLock(1, 0, 0, 0), // count 0, lockBps set
+            DevLock(0, 30 days, 0, 0), // count 0, firstUnlockAfter set
+            DevLock(0, 0, 7 days, 0), // count 0, interval set
+            DevLock(10_000, 30 days, 7 days, 0), // count 0, everything else set
+            DevLock(0, 30 days, 7 days, 10), // a lock with lockBps 0
+            DevLock(10_001, 30 days, 7 days, 10) // a lock above 100%
+        ];
+        for (uint256 i; i < bad.length; ++i) {
+            LaunchParams memory p = _params(CREATOR, q);
+            p.openingBuyQuote = 100e6;
+            p.openingBuyRecipient = RECIPIENT;
+            p.devLock = bad[i];
+            _finalize(p, CREATOR);
+            address predicted = portal.predictToken(CREATOR, p.tokenSalt, p.name, p.symbol);
+            _expectLaunchRevert(p, IArgusV6Portal.BadDevLock.selector);
+            assertEq(predicted.code.length, 0, "refused before any deploy");
+        }
+        LaunchParams memory w = _params(CREATOR, q);
+        w.devLock = DevLock(5_000, 30 days, 7 days, 10); // no opening buy
+        _finalize(w, CREATOR);
+        _expectLaunchRevert(w, IArgusV6Portal.DevLockWithoutBuy.selector);
+        assertEq(portal.predictToken(CREATOR, w.tokenSalt, w.name, w.symbol).code.length, 0);
+    }
+
+    /// @notice Vesting vault V2 (variant 1c, ruling E9): the Portal adds no schedule check; the vault judges inside the
+    ///         launch and its refusal reverts the WHOLE launch (nothing deployed, nothing paid): a first tranche under
+    ///         1 day, an interval out of range, a count above 260, an end beyond 5 years, and a locked amount below
+    ///         `count` (lockBps 1 of a 3-wei opening buy).
+    ///         Cites R-VV-13 (spec v2.30 §6.13).
+    function test_VestingVault_devLockVaultRefusalRevertsTheWholeLaunch() public {
+        address q = quotes[0];
+        _fund(q, CREATOR, 1e40);
+        _fund(USDC, CREATOR, 1e12);
+        DevLock[5] memory bad = [
+            DevLock(5_000, 1 hours, 0, 1),
+            DevLock(5_000, 30 days, 12 hours, 10),
+            DevLock(5_000, 1 days, 1 days, 261),
+            DevLock(5_000, 1826 days, 0, 1),
+            DevLock(5_000, 6 days, 0, 1)
+        ];
+        bytes[5] memory errs = [
+            abi.encodeWithSelector(IArgusV6VestingVault.FirstUnlockTooSoon.selector, 1 hours, 1 days),
+            abi.encodeWithSelector(IArgusV6VestingVault.IntervalOutOfRange.selector, 12 hours),
+            abi.encodeWithSelector(IArgusV6VestingVault.CountOutOfRange.selector, 261),
+            abi.encodeWithSelector(IArgusV6VestingVault.EndTooFar.selector, 1826 days, 1825 days),
+            abi.encodeWithSelector(IArgusV6VestingVault.EndTooSoon.selector, 6 days, 7 days)
+        ];
+        uint256 bal = IERC20(q).balanceOf(CREATOR);
+        for (uint256 i; i < bad.length; ++i) {
+            LaunchParams memory p = _params(CREATOR, q);
+            p.openingBuyQuote = 100e6;
+            p.openingBuyRecipient = RECIPIENT;
+            p.devLock = bad[i];
+            _finalize(p, CREATOR);
+            _expectLaunchRevert(p, errs[i]);
+            assertEq(portal.predictToken(CREATOR, p.tokenSalt, p.name, p.symbol).code.length, 0, "nothing deployed");
+        }
+        assertEq(IERC20(q).balanceOf(CREATOR), bal, "nothing paid");
+        assertEq(portal.launchCount(), 0);
+
+        // locked < count: a 3-wei opening buy of an 18-decimal quote (the smallest that pays its own 1% tax: fee 1, net
+        // 2, about 1.6e6 token units), lockBps 1 (about 160 units), 260 tranches.
+        address q18 = quotes[4];
+        _fund(q18, CREATOR, 1e40);
+        LaunchParams memory s = _params(CREATOR, q18);
+        s.openingBuyQuote = 3;
+        s.openingBuyRecipient = RECIPIENT;
+        s.devLock = DevLock(1, 1 days, 7 days, 260);
+        _finalize(s, CREATOR);
+        vm.prank(CREATOR, CREATOR);
+        vm.expectPartialRevert(IArgusV6VestingVault.AmountBelowCount.selector);
+        portal.launch(s);
+        assertEq(portal.launchCount(), 0, "the whole launch reverted");
+    }
+
+    /// @notice Vesting vault V2 gas (§9.2 Q-D7 ceiling 15,000,000): the no-lock launch, and the worst case this phase
+    ///         allows (25 snipes, a 10-leg split, an opening buy) with a 100% and a 50% dev lock (type b, 260
+    ///         tranches; the vault's cost is O(1) in `count`). Logged for the report.
+    ///         Cites R-VV-13 (spec v2.30 §6.13).
+    function test_VestingVault_devLockLaunchGas() public {
+        uint16[2] memory bpsCases = [uint16(10_000), 5_000];
+        for (uint256 i; i < 2; ++i) {
+            LaunchParams memory w = _params(CREATOR, quotes[0]);
+            w.openingBuyQuote = 100e6;
+            w.openingBuyRecipient = RECIPIENT;
+            w.snipeList = new address[](25);
+            for (uint256 j; j < 25; ++j) {
+                // forge-lint: disable-next-line(unsafe-typecast)
+                w.snipeList[j] = address(uint160(0x5100 + j));
+            }
+            w.payout = _splitParams(quotes[0], 10).payout;
+            w.devLock = DevLock(bpsCases[i], 1 days, 7 days, 260);
+            _finalize(w, CREATOR);
+            _fund(quotes[0], CREATOR, 1e40);
+            vm.prank(CREATOR, CREATOR);
+            uint256 g = gasleft();
+            portal.launch(w);
+            g -= gasleft();
+            emit log_named_uint(
+                i == 0 ? "launch gas, worst case + 100% dev lock" : "launch gas, worst case + 50% dev lock", g
+            );
+            assertLe(g, 15_000_000);
+        }
     }
 }

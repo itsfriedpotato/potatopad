@@ -98,7 +98,7 @@ contract ArgusV6PortalWiringTest is P1dBase {
     ///         - (builder addition) the BasketFactory answers `isBasket`, and `isBasket(0)` is false.
     ///         Launches stay paused until it passes; R-POR-1: after it, nothing on the Portal can be set again.
     ///         Lane removal (2026-10-10): the former `laneExecutor.lockVault()` cross-check is gone with the executor's
-    ///         vault; slot 7 (`lockVault`, the vesting vault's) is still checked non-zero here and distinct in I8a.
+    ///         vault; slot 7 (`vestingVault`) is still checked non-zero here and distinct in I8a.
     function test_R_POR_11_wireCrossChecksAndLaunchesPausedUntilWired() public {
         Fresh memory f = _fresh();
         assertFalse(f.portal.wired());
@@ -123,7 +123,7 @@ contract ArgusV6PortalWiringTest is P1dBase {
             if (i == 4) z.creatorRegistry = address(0);
             if (i == 5) z.takeoverDesk = address(0);
             if (i == 6) z.identityClaims = address(0);
-            if (i == 7) z.lockVault = address(0);
+            if (i == 7) z.vestingVault = address(0);
             if (i == 8) z.basketFactory = address(0);
             if (i == 9) z.zap = address(0);
             _wireExpect(f, z, abi.encodeWithSelector(IArgusV6Portal.ZeroAddress.selector));
@@ -212,7 +212,7 @@ contract ArgusV6PortalWiringTest is P1dBase {
     function test_DeltaD1_I8a_wireRefusesDuplicateAddresses() public {
         Fresh memory f = _fresh();
         PortalWiring memory w = _w(f);
-        w.lockVault = w.takeoverDesk;
+        w.vestingVault = w.takeoverDesk;
         _wireExpect(f, w, abi.encodeWithSelector(IArgusV6Portal.DuplicateWiredAddress.selector, address(f.dk)));
 
         for (uint256 i; i < 10; ++i) {
@@ -241,7 +241,7 @@ contract ArgusV6PortalWiringTest is P1dBase {
         if (k == 4) return w.creatorRegistry;
         if (k == 5) return w.takeoverDesk;
         if (k == 6) return w.identityClaims;
-        if (k == 7) return w.lockVault;
+        if (k == 7) return w.vestingVault;
         if (k == 8) return w.basketFactory;
         return w.zap;
     }
@@ -254,7 +254,7 @@ contract ArgusV6PortalWiringTest is P1dBase {
         if (k == 4) w.creatorRegistry = a;
         if (k == 5) w.takeoverDesk = a;
         if (k == 6) w.identityClaims = a;
-        if (k == 7) w.lockVault = a;
+        if (k == 7) w.vestingVault = a;
         if (k == 8) w.basketFactory = a;
         if (k == 9) w.zap = a;
     }

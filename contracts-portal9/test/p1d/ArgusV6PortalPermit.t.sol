@@ -3,9 +3,10 @@ pragma solidity 0.8.26;
 
 import {Vm} from "forge-std/Vm.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {ISignatureTransfer} from "permit2/src/interfaces/ISignatureTransfer.sol";
 import {ArgusV6LaunchMath} from "../../src/libraries/ArgusV6LaunchMath.sol";
 import {IArgusV6Portal} from "../../src/interfaces/IArgusV6Portal.sol";
-import {LaunchParams, PermitData, PayoutMode, SplitLeg} from "../../src/types/ArgusV6Types.sol";
+import {LaunchParams, PermitData, PayoutMode, SplitLeg, DevLock} from "../../src/types/ArgusV6Types.sol";
 import {HookSaltMiner} from "../../script/HookSaltMiner.sol";
 import {P1dBase} from "./P1dBase.sol";
 import {MockUsdc3009} from "./mocks/P1dMocks.sol";
@@ -213,6 +214,8 @@ contract ArgusV6PortalPermitTest is P1dBase, PermitSigning {
             uint256 qBefore = IERC20(quote).balanceOf(signer);
             uint256 uBefore = IERC20(USDC).balanceOf(signer);
             uint256 rBefore = IERC20(USDC).balanceOf(address(router));
+            uint256 bit = uint256(1) << (d.nonce & 0xff);
+            assertEq(ISignatureTransfer(PERMIT2).nonceBitmap(signer, d.nonce >> 8) & bit, 0, "the nonce is unused before");
             vm.prank(RELAYER, RELAYER);
             address token = portal.launchWithPermit(p, d);
             assertEq(creatorRegistry.creatorOfRecord(token), signer);
@@ -221,7 +224,11 @@ contract ArgusV6PortalPermitTest is P1dBase, PermitSigning {
             assertEq(IERC20(USDC).balanceOf(address(router)) - rBefore, fee);
             assertEq(IERC20(quote).balanceOf(address(portal)), 0, "the Portal holds nothing");
             assertEq(IERC20(quote).allowance(signer, address(portal)), 0, "no Portal allowance");
-            // The Permit2 nonce is spent: the same signature cannot move funds again.
+            // The Permit2 nonce is spent (Permit2's own bitmap: the 10-08 review noted that the replay below is refused
+            // by `TokenSaltUsed` first, so it never reached Permit2). A spent nonce over NEW params is refused exactly
+            // `InvalidNonce` in `test_R_POR_13_permit2UsedNonceWrongSpenderWrongTypeExpired`.
+            assertEq(ISignatureTransfer(PERMIT2).nonceBitmap(signer, d.nonce >> 8) & bit, bit, "the nonce is spent");
+            // The same params and signature again: the token salt is used, so the Portal refuses before Permit2.
             vm.prank(RELAYER, RELAYER);
             vm.expectRevert(IArgusV6Portal.TokenSaltUsed.selector);
             portal.launchWithPermit(p, d);
@@ -494,6 +501,36 @@ contract ArgusV6PortalPermitTest is P1dBase, PermitSigning {
         _relay(n, de, abi.encodeWithSelector(IArgusV6Portal.LaunchExpired.selector));
     }
 
+    // ================================================================ Permit2: a nonce the signer cancelled
+    /// @notice R-POR-13, the Permit2 counterpart of the USDC path's cancelled authorization (10-08 implementation
+    ///         review, item 8): the signer cancels a signed, unused Permit2 nonce with Permit2's own
+    ///         `invalidateUnorderedNonces` (its word and bit); relayed afterwards, that launch is refused `InvalidNonce`
+    ///         and nothing moves. The cancel is exact: a fresh nonce in the SAME 256-nonce word, signed over the same
+    ///         params, still launches.
+    function test_R_POR_13_permit2CancelledNonceRefused() public {
+        address quote = quotes[0];
+        _fundSigner(quote);
+        LaunchParams memory p = _sp(quote);
+        PermitData memory d = _permit(p);
+        assertEq(d.nonce >> 8, (d.nonce + 1) >> 8, "the next nonce shares the word (test premise)");
+        vm.prank(signer);
+        ISignatureTransfer(PERMIT2).invalidateUnorderedNonces(d.nonce >> 8, uint256(1) << (d.nonce & 0xff));
+        uint256 balQ = IERC20(quote).balanceOf(signer);
+        uint256 balU = IERC20(USDC).balanceOf(signer);
+        uint256 launchesBefore = portal.launchCount();
+        _relay(p, d, abi.encodeWithSelector(P2_INVALID_NONCE));
+        assertEq(IERC20(quote).balanceOf(signer), balQ, "nothing moved (quote)");
+        assertEq(IERC20(USDC).balanceOf(signer), balU, "nothing moved (USDC)");
+        assertEq(IERC20(quote).balanceOf(address(portal)), 0);
+        assertEq(portal.launchCount(), launchesBefore, "no launch");
+        // The same launch under the next nonce of the same word: only the cancelled bit is spent.
+        PermitData memory d2 = _permit(p);
+        assertEq(d2.nonce, d.nonce + 1);
+        vm.prank(RELAYER, RELAYER);
+        portal.launchWithPermit(p, d2);
+        assertEq(portal.launchCount(), launchesBefore + 1, "the next nonce launches");
+    }
+
     // ================================================================ no fallback, no `permit`
     /// @notice R-POR-13: a wallet with a LARGE STANDING approval to the Portal cannot be launched for by anyone else.
     ///         - `launchWithPermit` naming it as signer with someone else's signature: refused on both paths;
@@ -550,7 +587,7 @@ contract ArgusV6PortalPermitTest is P1dBase, PermitSigning {
         // No `permit`-style entry point exists on the Portal (and it has no fallback).
         (bool ok,) = address(portal).call(
             abi.encodeWithSignature(
-                "launchWithPermit((string,string,bytes32,bytes32,bytes32,uint16,uint16,uint16[4],address,(uint8,address,(address,uint16)[],bytes32,uint256),address[],uint256,address,uint256,uint256,bytes32,uint256,uint256),uint256,uint8,bytes32,bytes32)"
+                "launchWithPermit((string,string,bytes32,bytes32,bytes32,uint16,uint16,uint16[4],address,(uint8,address,(address,uint16)[],bytes32,uint256),address[],uint256,address,uint256,(uint16,uint32,uint32,uint16),uint256,bytes32,uint256,uint256),uint256,uint8,bytes32,bytes32)"
             )
         );
         assertFalse(ok);
@@ -599,5 +636,140 @@ contract ArgusV6PortalPermitTest is P1dBase, PermitSigning {
         g -= gasleft();
         emit log_named_uint("launchWithPermit gas, worst case (64/16-byte name/symbol, 25 snipes, 10-leg split, opening buy, fee, Permit2 batch)", g);
         assertLe(g, 15_000_000, "Q-D7: <= 15M and <= 50% of Arc's 30M block gas limit");
+    }
+
+    // ================================================================ the dev lock (Vesting vault V2)
+    /// @notice Vesting vault V2 (rulings E10 overridden, E12 amended): a dev lock through BOTH permit paths (USDC
+    ///         EIP-3009; Permit2 batch with a launch fee), at lockBps 1, 5,000 and 10,000. The split is exact, the
+    ///         beneficiary is the signed `openingBuyRecipient`, the Portal ends with no token and no allowance to the
+    ///         vault, `OpeningBuy` is unchanged and the vault's `Locked` names the Portal as depositor. The signer
+    ///         pays exactly what it signed: a lock moves tokens the opening buy already bought (no new amount).
+    ///         Cites R-VV-13 (spec v2.30 §6.13).
+    function test_VestingVault_devLockBothPermitPaths() public {
+        _setFee(2e6);
+        uint16[3] memory bpsCases = [uint16(1), 5_000, 10_000];
+        for (uint256 path; path < 2; ++path) {
+            address quote = path == 0 ? USDC : quotes[0];
+            _fundSigner(quote);
+            for (uint256 i; i < 3; ++i) {
+                LaunchParams memory s = _sp(quote);
+                s.devLock = DevLock(bpsCases[i], 30 days, 7 days, 10);
+                _finalize(s, signer);
+                _permitLockCase(s);
+            }
+        }
+    }
+
+    function _permitLockCase(LaunchParams memory s) internal {
+        PermitData memory d = _permit(s);
+        uint256 locksBefore = vault.lockCountOf(RECIP);
+        vm.recordLogs();
+        vm.prank(RELAYER, RELAYER);
+        address token = portal.launchWithPermit(s, d);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        assertEq(creatorRegistry.creatorOfRecord(token), signer);
+        (address recipient, uint256 quoteIn, uint256 out) = _openingBuyLog(logs, token);
+        assertEq(recipient, RECIP, "OpeningBuy.recipient unchanged");
+        assertEq(quoteIn, s.openingBuyQuote);
+        uint256 locked = out * s.devLock.lockBps / 10_000;
+        IERC20 t = IERC20(token);
+        assertEq(t.balanceOf(RECIP), out - locked, "the rest, liquid, to the recipient");
+        assertEq(t.balanceOf(address(vault)), locked, "the locked part, in the vault");
+        assertEq(t.balanceOf(address(portal)), 0);
+        assertEq(t.allowance(address(portal), address(vault)), 0, "the allowance ends at 0");
+        LockedLog_ memory e = _lockedLog(logs);
+        assertTrue(e.found);
+        assertEq(e.token, token);
+        assertEq(e.beneficiary, RECIP, "beneficiary = the signed openingBuyRecipient, never the relayer");
+        assertEq(e.depositor, address(portal));
+        assertEq(e.amount, locked);
+        assertEq(vault.lockCountOf(RECIP), locksBefore + 1);
+        assertEq(vault.lockCountOf(RELAYER), 0);
+    }
+
+    /// @notice R-POR-13 relayer, the dev lock (Vesting vault V2): `devLock` is part of the signed `p`, so a relayer can
+    ///         neither ADD a lock to an unlocked launch nor change ANY field of a signed lock (lockBps included) nor
+    ///         REMOVE it; both paths refuse with the signature error, and the signed launch still goes through.
+    ///         Cites R-VV-13 (spec v2.30 §6.13).
+    function test_R_POR_13_relayerChangesDevLock() public {
+        // Adding a lock to a signed launch without one.
+        _eachPath(_chDevLockAdd, 2);
+        // Changing or removing a signed lock.
+        for (uint256 path; path < 2; ++path) {
+            address quote = path == 0 ? USDC : quotes[0];
+            _fundSigner(quote);
+            LaunchParams memory s = _sp(quote);
+            s.devLock = DevLock(5_000, 30 days, 7 days, 10);
+            _finalize(s, signer);
+            PermitData memory d = _permit(s);
+            for (uint256 i; i < 7; ++i) {
+                LaunchParams memory q = _chDevLock(_copy(s), i);
+                _relay(q, d, _sigError(q.quote));
+            }
+            vm.recordLogs();
+            vm.prank(RELAYER, RELAYER);
+            address token = portal.launchWithPermit(s, d);
+            LockedLog_ memory e = _lockedLog(vm.getRecordedLogs());
+            assertEq(e.token, token);
+            assertEq(e.beneficiary, RECIP);
+            assertEq(e.count, 10, "the signed schedule, exactly");
+        }
+    }
+
+    function _chDevLockAdd(LaunchParams memory q, uint256 i) internal pure returns (LaunchParams memory) {
+        q.devLock = i == 0 ? DevLock(10_000, 30 days, 7 days, 10) : DevLock(1, 7 days, 0, 1);
+        return q;
+    }
+
+    function _chDevLock(LaunchParams memory q, uint256 i) internal pure returns (LaunchParams memory) {
+        if (i == 0) q.devLock.lockBps = 4_999;
+        if (i == 1) q.devLock.lockBps = 10_000;
+        if (i == 2) q.devLock.firstUnlockAfter += 1;
+        if (i == 3) q.devLock.interval += 1;
+        if (i == 4) q.devLock.count = 9;
+        if (i == 5) q.devLock = DevLock(0, 0, 0, 0); // removed
+        if (i == 6) q.openingBuyRecipient = RELAYER; // the beneficiary, through its only field
+        return q;
+    }
+
+    /// @notice Vesting vault V2 gas through `launchWithPermit` (§9.2 Q-D7 ceiling 15,000,000): the worst case of
+    ///         `test_launchGasWithPermit` (64/16-byte name/symbol, 25 snipes, a 10-leg split, an opening buy, a launch
+    ///         fee, the Permit2 batch) with a 100% and a 50% dev lock (type b, 260 tranches). Logged for the report.
+    ///         Cites R-VV-13 (spec v2.30 §6.13).
+    function test_VestingVault_devLockLaunchGasWithPermit() public {
+        _setFee(5e6);
+        _fundSigner(quotes[5]);
+        uint16[2] memory bpsCases = [uint16(10_000), 5_000];
+        for (uint256 k; k < 2; ++k) {
+            LaunchParams memory w = _sp(quotes[5]);
+            w.name = "0123456789012345678901234567890123456789012345678901234567890123";
+            w.symbol = "0123456789ABCDEF";
+            w.snipeList = new address[](25);
+            for (uint256 i; i < 25; ++i) {
+                // forge-lint: disable-next-line(unsafe-typecast)
+                w.snipeList[i] = address(uint160(0x5100 + i));
+            }
+            w.payout.mode = PayoutMode.SPLIT;
+            w.payout.wallet = address(0);
+            w.payout.split = new SplitLeg[](10);
+            for (uint256 i; i < 10; ++i) {
+                // forge-lint: disable-next-line(unsafe-typecast)
+                w.payout.split[i] = SplitLeg(address(uint160(0xA000 + i)), 1_000);
+            }
+            w.devLock = DevLock(bpsCases[k], 1 days, 7 days, 260);
+            _finalize(w, signer);
+            PermitData memory dw = _permit(w);
+            vm.prank(RELAYER, RELAYER);
+            uint256 g = gasleft();
+            portal.launchWithPermit(w, dw);
+            g -= gasleft();
+            emit log_named_uint(
+                k == 0
+                    ? "launchWithPermit gas, worst case + 100% dev lock"
+                    : "launchWithPermit gas, worst case + 50% dev lock",
+                g
+            );
+            assertLe(g, 15_000_000);
+        }
     }
 }

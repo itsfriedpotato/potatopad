@@ -80,6 +80,18 @@ struct PayoutConfig {
     uint256 subject; // IDENTITY: encoded subject (R-ID-2)
 }
 
+/// @notice The optional dev lock of the opening buy (§5 step 12; VAULT_AND_LANE_REMOVAL_DESIGN.md §D.1 variant 1c, owner
+///         ruling E10 overridden: a PARTIAL lock). `count == 0` = no lock, and then every field is 0. With a lock,
+///         `lockBps` of the opening-buy output (floored) goes into `ArgusV6VestingVault` for `openingBuyRecipient`, the
+///         rest to that recipient liquid. The schedule is relative to the launch's inclusion (§C.2) and judged by the
+///         vault alone (§C.5): the Portal adds no limit of its own.
+struct DevLock {
+    uint16 lockBps; // share of the opening-buy output locked, [1, 10,000]; 0 when count == 0
+    uint32 firstUnlockAfter; // seconds from inclusion to the first tranche (type a: to the unlock)
+    uint32 interval; // seconds between tranches; 0 for type (a)
+    uint16 count; // tranches; 0 = no lock, 1 = type (a), 2..260 = type (b)
+}
+
 /// @notice Launch params, one struct (R-POR-2). No `totalSupply` (fixed 1B), no `payoutAsset`, no base or pool fee.
 struct LaunchParams {
     string name; // <= 64 bytes (§5 step 3)
@@ -96,6 +108,7 @@ struct LaunchParams {
     uint256 openingBuyQuote; // optional opening buy (§5 step 12)
     address openingBuyRecipient;
     uint256 minTokensOut;
+    DevLock devLock; // optional: lock part or all of the opening buy's output (§5 step 12); count 0 = none
     uint256 maxSeedQuote; // slippage bound on the source-priced seed (R-POR-6)
     bytes32 expectedTermsHash; // R-POR-4
     uint256 deadline; // §5 step 0

@@ -15,10 +15,10 @@ struct PortalWiring {
     address creatorRegistry;
     address takeoverDesk;
     address identityClaims;
-    /// @dev Slot 7. Lane removal (2026-10-10): no lock lane uses it any more; it now belongs to the coming dev-supply
-    ///      vesting vault, which stays excluded (§5 step 6), bound as the token's `vault` and reserved (R-POR-8). The
-    ///      field is renamed `vestingVault` with the vault commit (VAULT_AND_LANE_REMOVAL_DESIGN.md E item 18).
-    address lockVault;
+    /// @dev Slot 7: `ArgusV6VestingVault` (owner ruling E18: renamed from `lockVault`, same position). Excluded from
+    ///      dividends (§5 step 6, ruling E2), bound as the token's `vault`, reserved (R-POR-8), and the dev lock's
+    ///      vault (§5 step 12). `wire` checks it non-zero and distinct only; no on-chain identity check (ruling E14).
+    address vestingVault;
     address basketFactory;
     address zap;
 }
@@ -31,9 +31,9 @@ struct PortalWiring {
 ///      buyTaxBps, sellTaxBps)`; the §5 step 3 errors below the step-0..13 block.
 ///      P1d-2 (R8) names: `launchDigest`, `isLaunchPart`; `PermitData` (in the types file) replaces the P0
 ///      placeholder; `LAUNCH_TYPEHASH`, `WITNESS_TYPEHASH`, `WITNESS_TYPE_STRING` live in `ArgusV6LaunchMath`.
-///      Vault slot (lane removal, 2026-10-10): there is no lock lane. `PortalWiring.lockVault` is kept for the coming
-///      dev-supply vesting vault (PENDING, VAULT_AND_LANE_REMOVAL_DESIGN.md §C/§D): reserved (R-POR-8), excluded
-///      (§5 step 6) and bound as the token's `vault`.
+///      Vault slot: `PortalWiring.vestingVault` is the dev-supply vesting vault (VAULT_AND_LANE_REMOVAL_DESIGN.md
+///      §C/§D): reserved (R-POR-8), excluded (§5 step 6), bound as the token's `vault`, and the depositor target of
+///      the optional dev lock (`LaunchParams.devLock`, §5 step 12).
 interface IArgusV6Portal {
     // ---------------------------------------------------------------- errors (§5 table, refusal order R-POR-3)
     error LaunchesPaused(); // §5 step 0, R-LC-1
@@ -53,6 +53,10 @@ interface IArgusV6Portal {
     error SeedTooExpensive(); // §5 step 11, R-POR-6
     error BundleCrossedTheBond(); // §5 step 12, R-POR-5
     error Slippage(); // §5 step 12, R-POR-5
+    // §5 step 12, the dev lock (refused at step 3, before any deploy): `count == 0` with any other field set, or
+    // `count != 0` with `lockBps` outside [1, 10,000]. A bad schedule is the vault's refusal, inside the launch.
+    error BadDevLock();
+    error DevLockWithoutBuy(); // a dev lock with no opening buy to lock
 
     // §5 step 3 "named errors per check" (P1d names; the registry's names where it checks the same thing, R-CR-1)
     error TaxOutOfBounds(uint16 buyTaxBps, uint16 sellTaxBps); // [100, 1,000] from ArgusV6Fees (R-HOOK-2b)
@@ -105,7 +109,9 @@ interface IArgusV6Portal {
         uint256 quotePriceUsd,
         uint256 launchFee
     );
-    /// @notice Optional opening buy (§5 step 12). One recipient (`MAX_BUNDLE = 1`, R-POR-5).
+    /// @notice Optional opening buy (§5 step 12). One recipient (`MAX_BUNDLE = 1`, R-POR-5). Unchanged by a dev lock
+    ///         (owner ruling E12, amended): `recipient` is `openingBuyRecipient` and `tokensOut` the FULL output; the
+    ///         vault's `Locked` in the same transaction carries the locked part and names the Portal as depositor.
     event OpeningBuy(address indexed token, address indexed recipient, uint256 quoteIn, uint256 tokensOut);
     /// @notice Mandatory seed buy, tokens sent to 0x...dEaD (§5 step 11, R-POR-6, PORTAL-06).
     event SeedBurned(address indexed token, uint256 quoteIn, uint256 tokensBurned);

@@ -83,6 +83,7 @@ STRUCT_RE = re.compile(r"\bstruct\s+(\w+)\s*\{(.*?)\}", re.S)
 ENUM_RE = re.compile(r"\benum\s+(\w+)\s*\{")
 EMIT_RE = re.compile(r"\bemit\s+(\w+)\s*\(")
 SELECTOR_RE = re.compile(r"\b(\w+)\.selector\b")
+QUALIFIED_SELECTOR_RE = re.compile(r"\b(\w+)\.(\w+)\.selector\b")  # `Unit.Event.selector` (Vesting vault V0)
 ASM_LOG_RE = re.compile(r"\blog[0-4]\s*\(")
 UDVT_RE = re.compile(r"\btype\s+(\w+)\s+is\s+(\w+)\s*;")
 
@@ -99,6 +100,9 @@ class Unit:
         self.emits = sorted(set(EMIT_RE.findall(body)))
         # An assembly `logN` emits whatever topic0 it is given; the only idiom in src is `bytes32 sig = Event.selector`.
         self.selectors = sorted(set(SELECTOR_RE.findall(body)))
+        # ... or `Unit.Event.selector`: since the V0 size pass ArgusV6LaunchMath logs the Portal's `Launched` with
+        # topic0 `IArgusV6Portal.Launched.selector`, an event declared outside the library's own ancestry.
+        self.qualified = sorted(set(QUALIFIED_SELECTOR_RE.findall(body)))
         self.asm_logs = len(ASM_LOG_RE.findall(body))
 
 
@@ -209,25 +213,48 @@ class Sources:
         walk(name)
         return order
 
-    def contract_events(self, name):
-        """Every event `name` can emit: {event name: {signature, topic0, params, declaredIn}}."""
+    def _declaring(self, unit, event):
+        """The units of `unit`'s src ancestry that declare `event` (empty when none)."""
+        return [u for u in self.ancestry(unit) if event in self.units[u].events]
+
+    def contract_events(self, name, delegates=()):
+        """Every event `name` can emit: {event name: {signature, topic0, params, declaredIn}}.
+
+        `delegates`: libraries `name` runs by DELEGATECALL (a linked library's public functions): their logs carry
+        `name`'s address, so their events are `name`'s. An assembly `logN` names its topic0 as `Event.selector` (an
+        event of the unit's ancestry) or `Unit.Event.selector` (an event declared in another unit's ancestry, resolved
+        there)."""
         anc = self.ancestry(name)
-        declared = {e for u in anc for e in self.units[u].events}
-        emitted = {e for u in anc for e in self.units[u].emits}
-        via_asm = {e for u in anc for e in self.units[u].selectors if e in declared}
-        if any(self.units[u].asm_logs for u in anc) and not via_asm:
-            raise SolParseError(f"{name}: assembly logN with no `Event.selector` to name its topic0")
+        for lib in delegates:
+            if lib not in self.units or self.units[lib].kind != "library":
+                raise SolParseError(f"{name}: delegate {lib} is not a library in {self.src_dir}")
+        units = anc + [u for lib in delegates for u in self.ancestry(lib) if u not in anc]
+        declared = {e for u in units for e in self.units[u].events}
+        emitted = {e for u in units for e in self.units[u].emits}
+        via_asm = {e for u in units for e in self.units[u].selectors if e in declared}
+        scope = {}  # event -> the units whose ancestry declares it (the qualified form names one)
+        for u in units:
+            if not self.units[u].asm_logs:
+                continue
+            for owner, ev in self.units[u].qualified:
+                if owner in self.units and self._declaring(owner, ev):
+                    via_asm.add(ev)
+                    scope.setdefault(ev, set()).update(self._declaring(owner, ev))
+        for u in units:
+            if self.units[u].asm_logs and not ({e for e in self.units[u].selectors if e in declared}
+                                               | {e for o, e in self.units[u].qualified if e in scope}):
+                raise SolParseError(f"{name}: assembly logN with no `Event.selector` to name its topic0 (in {u})")
         emitted = sorted(emitted | via_asm)
         out = {}
         for ev in emitted:
-            decls = {(u, raw) for u in anc for raw in self.units[u].events.get(ev, [])}
+            decls = {(u, raw) for u in units + sorted(scope.get(ev, ())) for raw in self.units[u].events.get(ev, [])}
             sigs = {}
             for u, raw in decls:
                 params = self.parse_params(raw, self.ancestry(u))
                 sig = f"{ev}(" + ",".join(p["canon"] for p in params) + ")"
                 sigs.setdefault(sig, (u, params))
             if not sigs:
-                raise SolParseError(f"{name}: emits {ev} but no declaration in its src ancestry {anc}")
+                raise SolParseError(f"{name}: emits {ev} but no declaration in its src ancestry {units}")
             if len(sigs) > 1:
                 raise SolParseError(f"{name}: {ev} resolves to several signatures {sorted(sigs)}")
             sig, (u, params) = next(iter(sigs.items()))

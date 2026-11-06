@@ -162,7 +162,7 @@ cd contracts-portal9 && forge script script/DeployPortal9Line.s.sol:DeployPortal
 | Deploy key | `addresses.deployer` | not the hot EOA; signs stages A and B only |
 | Hot keys | `addresses.hotKeys` (a list; committed empty) | every EOA that signs operationally: the canary trader, keeper or crank keys, desk ops. M fills it with the deploy addresses. None may be a Safe owner, null, or the Safe (the gate and the checker refuse; IA-R3c 3). The gate and the checker check `hotKeys` ∪ {`canaryTrader`, `keeper`} (each when non-null), so those two need not be listed; listing them too is harmless (IA-R3d 1). `measure.py --write` keeps it |
 | Buyback / team wallets | `addresses.buybackWallet`, `teamWallet` | FeeRouter constructor + bundle 1 |
-| Lock vault | `addresses.lockVault` | Redbullish's, deployed and verified first (§10 step 3.4, DEC-4); must have code |
+| ~~Lock vault~~ | ~~`addresses.lockVault`~~ | ~~Redbullish's, deployed and verified first (§10 step 3.4, DEC-4); must have code~~ **v2.30 (V5): removed.** The vesting vault is deployed in stage A with the line (spec v2.30 §10 step 3 item 4); the key is refused (`V5.md` §2.3) |
 | Re-measured values (P7) | `tools/deploy-config/measure.py --block <head> --no-head --write`, approved by M (`--config <path>` for a file other than the mainnet config, IA-R3d 2) | v2.18 §0.10 |
 | Basket funding | the Safe holds bundle 2's unit amounts | §3.3 |
 | Signer set (3, threshold 2) | `line.identitySigners.signers` (3 addresses, ascending); the Safe calls `IdentityClaims.setSignerSet` with them **before** the checker, which requires them (§5.3 steps 9-10) | v2.14, IA3-006 |
@@ -186,6 +186,8 @@ R17c (v2.21) it runs the canary as Safe transactions in the §5.3 order below (`
 "R17c: canary as Safe transactions").
 
 ### 5.3 P7, Arc mainnet (updated after R18)
+
+> **v2.30 (2026-10-12):** this section predates Tooling D1 I2 (it says seven canaries and nonces 10–12; the runbook's §3 table has nine and 12–15) and V5. The V5 changes are noted in place (steps 1, 12.1, 12.6, 12.11); the runbook (`deploy/DEPLOY_RUNBOOK.md` §3, §6) carries the current step list, including the Safe's canary dev-lock tokens and the OPEN USDC canary-buy quote.
 
 Machine: M's Mac, a **fresh clone** at the commit being deployed (step 1). **M runs every broadcast with the deploy
 key's wallet flag; an agent never does.** `--slow` waits for each receipt.
@@ -230,7 +232,7 @@ replaces IA-R3b's "`forge clean` before every build", which cost about 2 hours o
      `cd contracts-portal9 && forge clean` (the one `forge clean`; keep `AUDIT` set in this shell for every assert);
    - the team creates the Safe in the Safe UI on Arc (§5.1: nothing else in that transaction) and records its
      creation transaction hash in `addresses.safeCreationTx` (IA-F3b);
-   - fill the six addresses in `docs/portal9/deploy/portal9-deploy-config.json` (the Safe and the lock vault must have code),
+   - fill the six addresses in `docs/portal9/deploy/portal9-deploy-config.json` (the Safe and the lock vault must have code; **v2.30:** five, the lock vault input is gone and the vault is a stage-A contract),
      and `canaryTrader` and `keeper` (v2.22 R17c Q5; only step 12 needs them, and it refuses while either is null);
    - re-measure at the head: `tools/deploy-config/measure.py --block <head> --no-head --write`;
    - M approves the diff; commit.
@@ -296,7 +298,7 @@ replaces IA-R3b's "`forge clean` before every build", which cost about 2 hours o
     to the public only at step 12.11. `<lc>`, `<portal>`, `<registry>`, `<desk>` are the predicted LineControl, Portal, CreatorRegistry and
     TakeoverDesk. Check `cast call <lc> "launchesPaused()(bool)" --rpc-url "$ARC_RPC_URL"` prints `true` before and
     after every Safe transaction of this step except the last.
-    1. **Fund the Safe** (from the treasury): the seeds and the baskets' constituents for theirs (a few cents in all;
+    1. **Fund the Safe** (from the treasury; **v2.30:** also the EURC canary's opening buy, one $50 buy of EURC at the live price, before step 12.2, whose dry run refuses otherwise; runbook 12.1): the seeds and the baskets' constituents for theirs (a few cents in all;
        the batches approve exactly `maxSeedQuote`), and the trader's buys, which the Safe passes on in step 12.4 (the
        totals are in `portal9-safe-bundle-canary-fund.md` once step 12.2 has written it).
     2. **Write the canary batches** (read-only, nothing sent; after the checker, while paused). **Assert `foundry.toml` first** (the `git diff --quiet "$AUDIT"` line above; exit 0), then
@@ -335,7 +337,7 @@ replaces IA-R3b's "`forge clean` before every build", which cost about 2 hours o
        ($50 per buy at the live price through Arc's UniversalRouter, 6-field v4 struct; only `launch` is paused, I-13).
     6. **Wait for the references** (**Assert `foundry.toml` first** (the `git diff --quiet "$AUDIT"` line above; exit 0) before each run): `PORTAL9_SAFE_NONCE=11 CANARY_CREATOR=<safe> forge script script/CanaryPortal9.s.sol:CanaryPortal9Status --rpc-url "$ARC_RPC_URL"`
        (read-only) until `PORTAL9_CANARY_CONVERGED 7/7`. Its `PORTAL9_CANARY_TOKEN <name> <token> <creator> <payee>`
-       lines must show the Safe twice.
+       lines must show the Safe twice. **v2.30:** plus one `PORTAL9_CANARY_DEVLOCK <name> <token> <id> <amount> <released> <firstUnlock>` line (the EURC canary's dev lock; checked by the script; runbook 12.6).
     7. **Every lane cranked by the keeper** (`addresses.keeper`; the script refuses any other sender; **Assert `foundry.toml` first** (the `git diff --quiet "$AUDIT"` line above; exit 0)): `PORTAL9_SAFE_NONCE=11 CANARY_CREATOR=<safe> forge script script/CanaryPortal9.s.sol:CanaryPortal9Crank --rpc-url "$ARC_RPC_URL" --sender <keeper> --broadcast --slow <wallet flag>`.
     8. **The Safe's creator claim:** the Safe executes `portal9-safe-bundle-canary-claims.json` (one Safe transaction,
        `claimCreator()` on each canary escrow; pays the Safe).
@@ -351,7 +353,7 @@ replaces IA-R3b's "`forge clean` before every build", which cost about 2 hours o
         **Between the checker and the unpause: the event scan, `--stage final`**, the same way as step 10: `TO` taken
         after this checker passed, run twice against two different RPCs with the same `--to-block`, reports
         `docs/portal9/deploy/portal9-eventscan-step12-11-rpc1.json` and `-rpc2.json`, each `Portal9 eventscan CLEAN`
-        (exactly one `Launched` per admitted quote and standard basket, the Safe the creator) with equal `logs.total`.
+        (exactly one `Launched` per admitted quote and standard basket, the Safe the creator; **v2.30:** exactly one vesting-vault `Locked`, the EURC canary's) with equal `logs.total`.
         Any difference means no unpause, as for the checker. No Safe transaction may run between the scan and the
         unpause (the scan does not see blocks after `--to-block`). Commit both reports on deploy day. Step 12.9's CTO and
         recovery dry-runs stay `eth_call` only; they add no log.
@@ -444,7 +446,7 @@ hand, in the Transaction Builder or the Safe UI's contract interaction, **always
 7. **R18 config:** the testnet run needs its own config file (pools the run deploys). OK to commit `docs/portal9/deploy/portal9-deploy-config.testnet.json` (forge can read only under `docs/portal9`), and should `measure.py` learn a testnet mode or is that file hand-written?
 8. **Salts** are unmined `keccak256("argus.portal9.v1:<name>")`. Vanity or leading-zero addresses wanted?
 9. **Not rehearsed end to end with the production builds.** forge cannot read a stand-in config outside `docs/portal9` (env overrides of `fs_permissions` are ignored, measured; `foundry.toml` is frozen). So the linked-build `predict` / stage-B path ran only up to its null-address refusal. The fork test covers the same code paths with a re-linked Portal. R18 is the first real run.
-10. **Lock vault:** R-LV-1 is still OPEN. Stage A refuses until a vault with code is in the config.
+10. **Lock vault:** R-LV-1 is still OPEN. Stage A refuses until a vault with code is in the config. **v2.30: closed.** R-LV-1 is removed; the vesting vault is a stage-A contract (spec v2.30 §0.22, `V5.md`).
 11. **Merge-CI note:** while `make ci` ran on the merge, the uncommitted `deploy` block (additive JSON fields) was already in the working tree. It does not affect any test that ran there; the scripts commit's CI covers it.
 12. **Etherscan inputs in the repo** (3.1 MB): keep committed, or generate them at P7 only?
 

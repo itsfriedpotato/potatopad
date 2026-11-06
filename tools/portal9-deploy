@@ -41,6 +41,13 @@ Subcommands (run from anywhere; Python 3 standard library only):
                                     --safe-nonce N (required) is the number of Safe transactions executed by then, which
                                     the Safe's nonce() must equal (gate check 14, via PORTAL9_SAFE_NONCE): 3 at step 10,
                                     14 at step 12.11 (Tooling D1 I2: nine canaries), plus every rejection the Safe executed (runbook §5.3).
+  tools/portal9-deploy prewire --rpc-url URL [--safe-nonce N]
+                                    Audit round 2 R2-T-3: after stage A, BEFORE stage B's irreversible Portal.wire:
+                                    the predicted file equals the predictions recomputed now (as `bundle` checks), and
+                                    CheckPortal9PreWire (plain build, read-only) finds every line address with code and
+                                    the vault this build's ArgusV6VestingVault(Safe) (DEPLOY-16). tools/portal9-broadcast
+                                    stage-b runs it first. --safe-nonce N (re-audit RA-T-11; default 0) is the Safe's
+                                    expected nonce() (gate check 14), as for `check`.
   tools/portal9-deploy safe-creation --rpc-url URL
                                     IA-F3b: verifies addresses.safeCreationTx OFF CHAIN (tools/deploy-config/
                                     safe_creation.py; read-only RPC, no forge): the Safe UI's createProxyWithNonce on
@@ -93,7 +100,8 @@ value (FROZEN_BUILD: solc 0.8.26, cancun, optimizer 200, via-IR, ipfs CBOR hash,
 FOUNDRY_OPTIMIZER_RUNS, FOUNDRY_EVM_VERSION, FOUNDRY_BYTECODE_HASH, FOUNDRY_OUT each measured to change it), foundry.toml's
 remappings are the frozen 8, and every artifact it reads was compiled with those settings (its metadata).
 AUDIT BINDING (PH-2): with the production config (no variant), every subcommand refuses unless AUDIT is exported and the
-checkout equals it in AUDITED_PATHS (contracts-portal9 foundry.toml / src / script / lib, this tool, tools/deploy-config;
+checkout equals it in AUDITED_PATHS (contracts-portal9 foundry.toml / src / script / lib, this tool, tools/portal9-broadcast
+(audit round 2 R2-T-6), tools/deploy-config, tools/portal9-eventscan (re-audit RA-T-9);
 no untracked files there; every lib/ submodule at its recorded commit). A variant config (the rehearsal) only warns.
 Regression for both: tools/deploy-config/test_portal9_deploy.py.
 KNOWN ARC VALUES (2026-10-06 (i), pre-handoff Lows 11-13): every subcommand also refuses a config whose PoolManager,
@@ -139,6 +147,7 @@ CONTRACTS = [
     ("LineControl", "src/ArgusV6LineControl.sol", "ArgusV6LineControl"),
     ("QuoteRegistry", "src/ArgusV6QuoteRegistry.sol", "ArgusV6QuoteRegistry"),
     ("FeeRouter", "src/ArgusV6FeeRouter.sol", "ArgusV6FeeRouter"),
+    ("VestingVault", "src/ArgusV6VestingVault.sol", "ArgusV6VestingVault"),  # V5: a stage-A contract
     ("LaneExecutor", "src/ArgusV6LaneExecutor.sol", "ArgusV6LaneExecutor"),
     ("IdentityClaims", "src/ArgusV6IdentityClaims.sol", "ArgusV6IdentityClaims"),
     ("CreatorRegistry", "src/ArgusV6CreatorRegistry.sol", "ArgusV6CreatorRegistry"),
@@ -235,9 +244,11 @@ def require_build_settings():
 # PH-2 (pre-handoff review 2026-10-06 (h)): what must equal the audited commit $AUDIT. The runbook's
 # `git diff --quiet "$AUDIT" -- foundry.toml` is cwd-relative: from the repo root (where tools/portal9-deploy is run)
 # it names no file and exits 0 whatever foundry.toml holds (measured). The tool now checks it itself.
+# Audit round 2 R2-T-6 (M, 2026-10-13, decision 1): tools/portal9-broadcast too, the only tool that sends or signs.
+# Re-audit RA-T-9: tools/portal9-eventscan too: its CLEAN gates the final unpause (runbook §5.3 step 12.11).
 AUDITED_PATHS = ["contracts-portal9/foundry.toml", "contracts-portal9/src", "contracts-portal9/script",
                  "contracts-portal9/lib", "contracts-portal9/remappings.txt", "tools/portal9-deploy",
-                 "tools/deploy-config"]
+                 "tools/portal9-broadcast", "tools/deploy-config", "tools/portal9-eventscan"]
 
 
 def git(*args, repo=None):
@@ -351,6 +362,17 @@ def redact(url):
     return f"{u.scheme}://{host}{f':{port}' if port else ''}/…"
 
 
+# Re-audit RA-T-6: a bracketed IPv6 host (`http://[::1]:8545/KEY`) is a URL too; the brackets are allowed only right
+# after `://`, the rest of the URL as before.
+URL_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://(?:\[[0-9A-Fa-f:.%A-Za-z]*\][^\s'\"`<>()\[\]{},;]*|[^\s'\"`<>()\[\]{},;]+)")
+
+
+def scrub(text):
+    """Audit round 2 R2-T-5: every URL in `text` reduced to `redact(url)` (scheme, host, port), so a keyed RPC URL in a
+    command line, a forge message or a refusal never reaches a terminal, a session log or CI in full."""
+    return URL_RE.sub(lambda m: redact(m.group(0)), text or "")
+
+
 def rpc_chain_id(url):
     """One read-only eth_chainId POST, 20 s timeout, no retry (round-1 L5: never minutes of backoff before a refusal)."""
     import urllib.request
@@ -411,9 +433,9 @@ def run(cmd, rpc=None):
     if SAFE_NONCE is not None:
         env["PORTAL9_SAFE_NONCE"] = str(SAFE_NONCE)
     p = subprocess.run(cmd, cwd=PROJ, env=env, capture_output=True, text=True)
-    if p.returncode != 0:
-        sys.stderr.write(p.stdout[-4000:] + p.stderr[-4000:])
-        sys.exit(f"portal9-deploy: `{' '.join(cmd)}` failed (exit {p.returncode})")
+    if p.returncode != 0:  # R2-T-5: forge's output and the command line, every URL redacted (the RPC may be keyed)
+        sys.stderr.write(scrub(p.stdout[-4000:] + p.stderr[-4000:]))
+        sys.exit(f"portal9-deploy: `{scrub(' '.join(cmd))}` failed (exit {p.returncode})")
     return p.stdout
 
 
@@ -508,8 +530,7 @@ def cmd_predict(_):
     print(f"\n{'#':>3} {'contract':20} address")
     for i, (k, v) in enumerate(pred["line"].items()):
         print(f"{i + 1:>3} {k:20} {v}")
-    print(f"{17:>3} {'Portal':20} {pred['portal']['address']}")
-    print(f"    {'(vault slot, input)':20} {pred['lockVault']}")  # lockVault: the vesting vault's slot (lane removal)
+    print(f"{len(pred['line']) + 1:>3} {'Portal':20} {pred['portal']['address']}")  # 18 since V5 (the vault is in line)
 
 
 def tx_builder_checksum(batch):
@@ -666,7 +687,8 @@ def cmd_etherscan_launch(a):
     import launch_verify as lv
     run(["forge", "build"])
     cfg, pred = json.load(open(CONFIG)), json.load(open(PREDICTED))
-    rpc = Rpc(endpoints=[a.rpc_url], cache_dir=tempfile.mkdtemp(prefix="p9-launch-verify-"))  # never a stale cache
+    rpc = Rpc(endpoints=[a.rpc_url], cache_dir=tempfile.mkdtemp(prefix="p9-launch-verify-"),  # never a stale cache
+              rehearsal=is_rehearsal(cfg))  # RA-T-3: a loopback node only for a rehearsal config
     cid = int(rpc.call("eth_chainId", [], cache=False), 16)
     if cid != cfg["chainId"]:
         sys.exit(f"portal9-deploy: the RPC's chain id is {cid}, not the config's {cfg['chainId']}")
@@ -735,7 +757,8 @@ def cmd_etherscan_launch(a):
 def require_safe_creation(rpc_url):
     """IA-F3b: the Safe's creation transaction, verified off chain (safe_creation.py); exit 1 on any refusal."""
     try:
-        safe_creation.report(safe_creation.verify_config(json.load(open(CONFIG)), Rpc(endpoints=[rpc_url])))
+        cfg = json.load(open(CONFIG))
+        safe_creation.report(safe_creation.verify_config(cfg, Rpc(endpoints=[rpc_url], rehearsal=is_rehearsal(cfg))))
     except safe_creation.Refused as e:
         sys.exit("portal9-deploy: Safe creation REFUSED (IA-F3b):\n" + "\n".join(f"  - {m}" for m in e.failures))
 
@@ -759,6 +782,32 @@ def cmd_check(a):
             print(line.strip())
 
 
+def require_prewire(rpc_url, safe_nonce=0):
+    """Audit round 2 R2-T-3: before stage B's irreversible `Portal.wire` (slot 7, the vesting vault, and the one-shot
+    setters): the predicted file equals the predictions recomputed now from the build and the config (the line and the
+    Portal, `require_predictions_current`, as `bundle` does), and on chain every line address the file names has code
+    and the vault is this build's ArgusV6VestingVault(Safe) (DEPLOY-16 before the wire: CheckPortal9PreWire, plain
+    build, read-only). Re-audit RA-T-11: `safe_nonce` (prewire --safe-nonce, default 0) is the Safe's expected
+    nonce(), passed to the check as PORTAL9_SAFE_NONCE as `check` does (a rejection the Safe executed counts)."""
+    require_predictions_current()
+    run(["forge", "build"])
+    global SAFE_NONCE
+    saved, SAFE_NONCE = SAFE_NONCE, safe_nonce
+    try:
+        out = run(["forge", "script", "script/CheckPortal9.s.sol:CheckPortal9PreWire"], rpc=rpc_url)
+    finally:
+        SAFE_NONCE = saved
+    for line in out.splitlines():
+        if "MISMATCH" in line or "checks:" in line or "check passed" in line:
+            print(line.strip())
+    if "Portal9 pre-wire check passed" not in out:
+        sys.exit("portal9-deploy: REFUSING stage B: the pre-wire check did not pass (R2-T-3)")
+
+
+def cmd_prewire(a):
+    require_prewire(a.rpc_url, 0 if a.safe_nonce is None else a.safe_nonce)
+
+
 def _mk(d, fn):
     os.makedirs(d, exist_ok=True)
     return os.path.join(d, fn)
@@ -778,6 +827,11 @@ def main():
     c.add_argument("--safe-nonce", type=int, required=True,
                    help="IA-F3b: the Safe transactions executed by now (runbook §5.3: 3 at step 10, 12 at step 12.11)")
     c.set_defaults(f=cmd_check)
+    pw = sub.add_parser("prewire")
+    pw.add_argument("--rpc-url", required=True, help="read-only: after stage A, before stage B (R2-T-3)")
+    pw.add_argument("--safe-nonce", type=int, help="RA-T-11: the Safe's expected nonce() (default 0: nothing executed "
+                                                   "before stage B; plus every rejection the Safe executed, runbook §5.3)")
+    pw.set_defaults(f=cmd_prewire)
     sc = sub.add_parser("safe-creation")
     sc.add_argument("--rpc-url", required=True, help="read-only: the chain the Safe was created on")
     sc.set_defaults(f=cmd_safe_creation)
@@ -808,5 +862,17 @@ def main():
     a.f(a)
 
 
+def guarded(fn, *args):
+    """R2-T-5: every exit message and every uncaught error of `fn`, URLs redacted (`scrub`)."""
+    try:
+        return fn(*args)
+    except SystemExit as e:
+        if isinstance(e.code, str):
+            raise SystemExit(scrub(e.code)) from None
+        raise
+    except Exception as e:  # noqa: BLE001  (an unexpected error still exits non-zero, its message scrubbed)
+        raise SystemExit(f"portal9-deploy: {type(e).__name__}: {scrub(str(e))}") from None
+
+
 if __name__ == "__main__":
-    main()
+    guarded(main)

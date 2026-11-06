@@ -1,0 +1,13 @@
+{
+  "_comment": "TEST FIXTURE (test/ia/IA3DeployChecks.t.sol test_V5_loaderRefusesALockVaultInput): a pre-V5 config's head, the addresses.lockVault input left in. _loadConfig reads chainId and the six addresses before it, then refuses the key; nothing after it is read.",
+  "chainId": 5042,
+  "addresses": {
+    "safe": null,
+    "safeCreationTx": null,
+    "pauser": null,
+    "deployer": null,
+    "buybackWallet": null,
+    "teamWallet": null,
+    "lockVault": null
+  }
+}

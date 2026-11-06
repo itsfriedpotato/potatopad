@@ -1,11 +1,11 @@
 # Argus Portal 9: hand-off for Potato (start here)
 
-- **Date:** 2026-10-07. **Repository:** `iRedFox/ArgusPad`. **Written on:** `codex/argus-portal9-integration` (PR #143).
+- **Date:** 2026-10-07; **updated 2026-10-12 (section (0), spec v2.30)**. **Repository:** `iRedFox/ArgusPad`. **Written on:** `codex/argus-portal9-integration` (PR #143).
 - **What this is.** The single entry point across the three draft PRs. Every line points at the file or commit that
   holds the fact. Where this file and a cited file differ, the cited file wins; report it. One owner instruction is
   recorded here first: the CTO monitor ships in a follow-up PR (M, 2026-10-07; (c)). M's 2026-10-07 answers to the
   spec's open questions (Q-27-1…5) and five hand-off rulings are in (c) and spec v2.27 §0.19, "M's answers". The
-  current spec is **v2.28** (`docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.28_2026-10-07.md`): v2.27 plus §0.20, the basket
+  current spec ~~is **v2.28**~~ was **v2.28** on 2026-10-07; **since 2026-10-12 it is v2.30** (section (0)) (`docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.28_2026-10-07.md`): v2.27 plus §0.20, the basket
   cap measurement (session (o)).
 - **Decisions register: [`docs/portal9/DECISIONS_REGISTER.md`](DECISIONS_REGISTER.md).** Every decision taken during
   the build that changes, adds to, or fills a gap in the spec, across all three PRs: who decided it, where it is
@@ -26,11 +26,140 @@
 - **Nothing here is approved for production.** All three PRs are drafts. Nothing has been deployed, signed or
   broadcast by these branches. Owner decisions are written as "M".
 
+## Start here (2026-10-14): the four hand-off documents
+
+The final hand-off is four documents in [`docs/portal9/handoff/`](handoff/), written for Potato's dev team and the
+external auditor, at the commit tagged `portal9-audit-2026-10-14` (keeper `f2c99fbc`, PR #152; site spec `7c226ee8` on
+top of `d5ea6a6d`, PR #153). Read them first; everything below this section is kept as history.
+- [`PORTAL9_SCOPE_AND_HANDOFF.md`](handoff/PORTAL9_SCOPE_AND_HANDOFF.md): the final scope (contracts, mechanics,
+  invariants, accepted limits, deploy outline, keeper and site, audit history and evidence).
+- [`PORTAL9_VESTING_VAULT.md`](handoff/PORTAL9_VESTING_VAULT.md): the vesting vault and the dev lock.
+- [`OPEN_QUESTIONS_FOR_POTATO.md`](handoff/OPEN_QUESTIONS_FOR_POTATO.md): the technical questions only Potato's team
+  can answer, each with our default.
+- [`PORTAL9_DECISIONS_CHANGELOG.md`](handoff/PORTAL9_DECISIONS_CHANGELOG.md): every decision so far, by area.
+
+The open-items text below ((0.4), (0.5), (b), (f)) stays as it was written; where it and the four documents differ,
+the documents (and the files they cite) are current.
+
 **How to read the citations.** `[P9]` = `codex/argus-portal9-integration` (PR #143), `[SITE]` =
 `codex/argus-portal9-site` (PR #144), `[KEEP]` = `codex/argus-gk5` (PR #142), `[KFIX]` =
 `codex/argus-gk5-handoff-fixes` (the keeper's latest hand-off fixes; see the warning in (a)). Paths are from the
 repository root. Line numbers are at the head named in (a); `[KFIX]` citations are at `b821d65c` except where a line
 names `c683d1e3` (the cutover runbook).
+
+## (0) Update, 2026-10-12: Delta D1, Tooling D1, the lane removal and the vesting vault (spec v2.30)
+
+Everything below (a)–(f) was written on 2026-10-07 and is kept; where it is stale, a "v2.30" note says so. **Read this
+section first.** The current spec is **v2.30**, `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.30_2026-10-12.md`; its §0.21
+(v2.29) and §0.22 (v2.30) record every owner ruling since this file was written. Decisions by area, each with its status
+and owner: [`DECISIONS_TREE.md`](DECISIONS_TREE.md). The register: DR-C-54…DR-C-90, DR-D-25…DR-D-31, DR-S-30, DR-S-31, DR-K-13,
+DR-OPS-33…DR-OPS-36 are new since (o).
+
+**Where the work is (git, read 2026-10-12).** None of it is on PR #143 yet. Each branch is cut from the one before:
+`codex/argus-portal9-integration` (#143) at `0105ca95` → `portal9/delta-decided` (Delta D1) → `portal9/deploy-tooling-d1`
+(Tooling D1) → `portal9/spec-v2.29` → `portal9/vault-design` → `portal9/lane-removal` → **`portal9/vesting-vault`**.
+The remote-tracking refs show `origin/portal9/vesting-vault` at `b435a2e6` (V5); the v2.30 window's commits on top of it
+are local and not pushed. **Bringing the chain into #143 is M's step (OPEN, M).**
+
+### (0.1) What changed since 2026-10-07
+
+| What | In one line | Record |
+|---|---|---|
+| **Delta D1** (2026-10-09) | Seven owner-ruled contract changes: price-read gas floor 150,000 on chain (closes F1), bond-read reserve 186,000 (187,000 since C10, 2026-10-12; **204,000 since R2-C-2, 2026-10-13** (DR-C-94): single- and two-hop routes, 3+ hops an accepted limit; site headroom 804,000), ten distinct wired addresses, the checked cast, one DEX-factory kind correction, LineControl paused at construction, IDENTITY launches not takeover-eligible | `DELTA_D1.md`; spec §0.21 item 1 |
+| **Tooling D1** (2026-10-10) | Twelve deploy-tooling items: all seven quotes at deploy, EURC and ARGUS TWAP-only, official RPCs only, freshness in the gate, stage B re-runnable, the Safe's creation verified in forge, `verify_batch.py` + anchor sheet, the Portal 8 treasury Safe refused as team / buyback, `tools/portal9-broadcast` | `TOOLING_D1.md`; spec §0.21 item 2 |
+| **Lane removal** (2026-10-10) | No buyback-and-lock: `Lane.LOCK` deleted, `alloc` four shares, the BUY group burns only; IA3-008 closed by removal | `LANE_REMOVAL.md`; spec §0.21 item 10 |
+| **Vesting vault V0–V5** (2026-10-11/12) | The Portal size pass (21,234 bytes, 2,766 under 24,000); `ArgusV6VestingVault` (built in house: G1, Redbullish out); the optional **partial** dev lock of the opening buy; the vault in stage A; the EURC canary carries a dev lock | `SESSION_LOG.md` (x), (y), (z); `V5.md`; spec §0.22 |
+| **Spec v2.30** (2026-10-12) | §6.13 rewritten (R-LV-1 removed, R-VV-1…R-VV-13); every vault ruling in §0.22 | spec §0.22 |
+
+### (0.2) The vault and the dev lock, in brief (spec §5 step 12, §6.13)
+
+- **`ArgusV6VestingVault`**: one immutable singleton, no admin. Anyone can lock any ERC-20 under a schedule (type (a):
+  one unlock; type (b): equal tranches) within fixed limits (first tranche ≥ 1 day; last 7 days…1,825 days; interval
+  1–365 days; count 1–260). Each lock pays only its beneficiary, **fixed forever** at lock time; anyone may trigger a
+  release. The Safe is its only privileged address and may sweep only the surplus above the locked total.
+- **The dev lock at launch** (`LaunchParams.devLock`): the launcher may lock a share (`lockBps`) of the opening buy's
+  output for the opening-buy recipient; the rest goes to that recipient liquid. `OpeningBuy` is unchanged; the vault's
+  `Locked` carries the locked part. A bad schedule reverts the whole launch (no Portal pre-check; the site pre-checks).
+  Locked tokens earn no dividends (the vault is excluded on every launch).
+- **New selectors:** `launch` `0x5c093a86`, `launchWithPermit` `0x4ec8cc7f` (the site and keeper ABIs change).
+
+### (0.3) Deploy changes (runbook, v2.30 notes)
+
+- **Stage A deploys the vault** by CREATE2 with the Safe as sweeper: 17 line contracts (was 16). The Portal wires it in
+  slot 7. **Runbook §1 row 10 (the lock vault input) is removed**: nothing to supply; a config that still names
+  `addresses.lockVault` is refused. `CheckPortal9` pins the vault (DEPLOY-16: code hash, sweeper, limits, slot 7).
+- **The EURC canary carries a partial dev lock** (half of a $50 opening buy locked for the Safe in 7 daily tranches, half
+  liquid to the Safe). **12.1 must fund that opening buy before 12.2**, whose dry run refuses otherwise; 12.6 prints
+  `PORTAL9_CANARY_DEVLOCK`; 12.11's event scan expects exactly one `Locked`.
+- **The Safe holds its canary dev-lock tokens (M, 2026-10-12, final)**: the liquid half and every tranche as it is
+  released to it; no sell-back for them, no code; what the treasury does with them later is outside the runbook
+  (runbook §6.1, last part; register DR-OPS-34). This replaces M's earlier same-day ruling (they follow the sell-back
+  rule), whose gap is now closed. The EURC canary carrying the dev lock is M's ruling too (M✓B, DR-OPS-35).
+
+### (0.4) Done, and open
+
+**Done (code and records, not yet regenerated or audited externally):** the D1 deltas, the lane removal, the vault and
+dev lock (unit, fuzz, invariant and mutation evidence: vault 57 / 57 killed with 1 equivalent, dev lock 17 / 17), the
+deploy changes, the heavy suites (`ArgusV6DeployScripts.t.sol` 8 / 8, `IA3DeployChecks.t.sol` 59 / 59); last full run
+794 forge tests passed, 0 failed (`V5.md` §7).
+
+**Decided 2026-10-12 (M, final; session (ac)):** C9, the live Uniswap v4 protocol fee: **disclose and monitor** (spec §15; the text for the site and the launch docs is [`DISCLOSURES.md`](DISCLOSURES.md) D-1; the keeper alerts; DR-OPS-36). C10: the bond-read reserve is **187,000** (`3339d39f`; the site headroom **787,000**; DR-C-90). §8.4: the keeper's `eth_call` fallback is a degraded mode with a critical alert only, never normal operation (DR-K-13). G5: the site is a **spec for Potato** (row 13; DR-S-31).
+
+**Decided 2026-10-13 (M, final; session (ah)):** R2-C-2 (audit round 2), option A: the bond-read reserve is
+**204,000** (`b41aa913`; DR-C-94). I-16 covers single-hop and two-hop Universal Router routes through a Portal 9 pool
+(the pool first or last, both token orderings; worst two-hop tail 169,752, margin 20.17%); routes of three or more hops
+are an accepted limit (spec §15; such a swap can revert, no loss of funds). The site headroom becomes **804,000**; a swap
+below ~542,500 gas skips the read. The local `.anvil` artifacts were regenerated for the new hook init code hash.
+
+**Open, by owner** (spec v2.30 §0.22 D; `DECISIONS_TREE.md` for all of them):
+
+| Owner | Item | Why it matters |
+|---|---|---|
+| M | Bring the branch chain into #143 and push | nothing here is on a PR |
+| ~~M~~ closed | ~~I8c (Delta D1's deferred item).~~ **MOOT (M confirmed, 2026-10-12; DR-C-87).** The 10-08 review (now in `audit/yoga-sources/`) never names it; by elimination it is its vault-rewrite guards (`audit/RECONCILE_1008.md` §4) | confirm the reading; on it, I8c is moot (the executor's lock path is gone) |
+| M | G9: who "the dev team" is, per item ((0.5) 14) | every "dev team" owner in this file and the tree |
+| M | G10: the heads-up to Potato that the lock lane is gone and the contracts changed again (pending send) | Potato reviews against stale contracts until sent |
+| M | The texts of S2, S3, S4 and K3 (no text anywhere) | carried as IDs only |
+| M | How the USDC canary buys at 12.5 are quoted and sent (pre-existing: forge cannot simulate an Arc USDC transfer) | 12.5 on the real chain |
+| M | Approve the regenerated config hash (DEPLOY-15) | stage A refuses an unapproved config |
+| dev team | The regeneration window: predicted addresses, `.anvil` bundles, anchor sheet, rehearsal fixture and log | every address, bundle and anchor is stale until then |
+| dev team | Keeper (re-inventory against PR #145) and site (PR #144: the dev-lock UI, E19; the ABIs and selectors) | the keeper and site still speak the pre-vault ABIs |
+| dev team (keeper window) | The keeper's alert on any `ProtocolFeeUpdated` for a Portal 9 or Portal 8 pool, and its scan of 24,730,314 → head (unverified) (C9, DR-OPS-36) | the protocol fee is live on Arc |
+| dev team (site window) | The site spec for Potato on `portal9/site-spec` (G5, DR-S-31): the portable logic and the dev-lock / lane-removal changes, the C9 disclosure (`DISCLOSURES.md` D-1), the headroom ~~787,000~~ **804,000** (R2-C-2, 2026-10-13) | Potato ports it into `arguspad` |
+| M | The 10-08 review's "reserved-address sweep" (no definition in the review) and whether `check-reqs` keeps counting comments (`audit/RECONCILE_1008.md` §2–§3) | B1008-9's last part; coverage evidence |
+| Potato | The items in (0.5) | each blocks a step named there |
+
+### (0.5) What Potato must do, and what each blocks
+
+Rows 6–15: the texts are from M's 2026-10-11 handoff §4–§5 (supplied by M in chat on 2026-10-12; the Yoga originals did not reach
+`docs/portal9/inbox/`). Before that they were IDs with "M to supply". S2, S3, S4 (and K3) still have no text anywhere:
+"M to supply" (nothing is guessed). Rows 1–5 are in the repo, with their source.
+
+| # | Item | What to do | Why it blocks what | Source |
+|---|---|---|---|---|
+| 1 | **CI billing** | Fix GitHub Actions billing ((b) item 1) | Every job on every PR fails within seconds; no required check can pass, so no CI evidence exists at any current head | (b) item 1; (f) "CI" |
+| 2 | **Safe owners and threshold** | Supply the owner list and threshold: `addresses.safeOwners`, `addresses.safeThreshold` | Null today: `verify_batch.py` refuses to run and the preflight lists them as missing, so **no Safe batch can be verified or signed** (bundle 1 at step 6 onward, the canary batches, the anchor sheet) | `TOOLING_D1.md` "Open items"; runbook §1 row 2 (corrected in v2.30), §3.1 |
+| 3 | **Treasury add-on: full address and type** (module or guard) | Supply the add-on's full address (partial `0x2b02…500D`) and whether it is a module or a guard | `addresses.treasuryAddOn` is null and no check reads it: the DEPLOY-5..8 rule that a wallet with the add-on enabled is refused as the team or buyback wallet stays **Open** until then (the code check follows, dev team) | `TOOLING_D1.md` "Open items"; runbook §7 item 5; register DR-D-26 |
+| 4 | **QuickNode probe** | Run `keeper/scripts/probe.ts` (read-only) and `finality-probe.ts` ((b) item 3) | `caps.simulate` must be `"supported"`: `eth_simulateV1` is Portal 9's mandatory keeper preflight; without it Portal 9 cranking does not run | (b) item 3; register DR-OPS-18, DR-K-02 |
+| 5 | **The external auditor** | Commission the audit ((d) item 5; spec §0 item 2) | The P6 gate (§9.3) needs it, and `$AUDIT` (runbook §1 row 16) is its commit: no deploy without it. **Scope now includes the vesting vault and the dev lock** (spec v2.30 §12 P6); the package carries the GOV-02 note ((d) item 5) | spec §0 item 2, §9.3, §12; runbook §1 row 16 |
+| 6 | **G4** (OPEN, Potato) | The identity signer arrangement. M ruled I4 on 2026-10-08 "signers held separately, independent 2-of-3" (M's summary; the original 10-08 review's D3 is a recommendation with "M's call" empty, `audit/RECONCILE_1008.md` §5); Potato answered on 2026-10-09 that the identity add-on "auto-verifies (signs the 2 of 3)", which conflicts. Answer: one process / host or two? Does the add-on sign blindly or check? Who holds each key (P4)? | Blocks the signer docs, `identityColdSigner`, the GOV-02 note, the unpause criteria (split keys or the R-ID-11 monitor live), the ID-2 expiry. **The repo records option A** (one service holds 2 of 3; register DR-OPS-01, under review since v2.29); the 2026-10-08 I4 ruling is not in the repo | M's 2026-10-11 handoff §4–§5; DR-OPS-01 |
+| 7 | **G6** (OPEN, Potato; deferred to the keeper cutover) | The deployer wallet as the hot keeper key for swapBack / bond / dispatch (Potato, 2026-10-09 Q5: the owner after cutover = the deployer wallet of all contracts) | Unsafe if that wallet holds any admin role | M's 2026-10-11 handoff §4–§5 |
+| 8 | **G7** (OPEN, Potato) | The Portal 9 team Safe's address and who creates it (Potato, 2026-10-09 Q6, agreed: Portal 9 gets its own team Safe, never `0x1D79`) | Every Safe-owned contract and the config's `addresses.safe` | M's 2026-10-11 handoff §4–§5 |
+| 9 | **G8 / SITE-3** (OPEN, Potato) | Are the `argus-keeper` writes on? Check `railway logs --service argus-keeper --environment production` for `SERVICE_ROLE=keeper` (Potato, 2026-10-09 Q3: unsure, will check) | The same service as register DR-OPS-31 (its start command) | M's 2026-10-11 handoff §4–§5; DR-OPS-31 |
+| 10 | **P1** (OPEN, Potato) | Does Redbullish hold any admin key on Portals 1–8? Rotate any he holds. Who is the immutable sweeper of `0xf616…` (the Portal 8 lock vault)? | Redbullish is out (G1) | M's 2026-10-11 handoff §4–§5 |
+| 11 | **K2** (OPEN, Potato) | The Portal 8 failover before the old keeper stops | Stopping the old keeper stops Portal 8's cranks and claims (register DR-OPS-20, Top 10 #9) | M's 2026-10-11 handoff §4–§5 |
+| 12 | **S1** (OPEN, owner per G9) | The three off-chain monitors | — | M's 2026-10-11 handoff §4–§5 |
+| 12a | **S2, S3, S4** | No text anywhere: M to supply | Not recorded | — |
+| 13 | **G5** (**decided**, M, 2026-10-12: the site is a SPEC for Potato: the `ark-web` UI is frozen; the portable logic and the dev-lock / lane-removal changes go into a spec Potato ports into `arguspad`, written in the site window on `portal9/site-spec`; DR-S-31) ~~(OPEN, M)~~ | The site scope now that Potato owns the site in `arguspad` (Potato, 2026-10-09 Q1: port into arguspad, "I will manage the site"). Recommendation on record: freeze the ark-web UI; ship only the portable logic (launch authorization, the getLogs split SITE-30/31, the claim-monitor rules SITE-50/51/53, signer-log reconciliation) plus the lane-removal / dev-lock changes as a spec for Potato | PR #144's future | M's 2026-10-11 handoff §4–§5 |
+| 14 | **G9** (OPEN, M) | Who "the dev team" is, per item: testnet row 18, the seven builder defaults (DR-D-05, DR-D-20, DR-D-24, DR-S-06, DR-S-27, DR-OPS-05, DR-OPS-27; each "B" in the register), K3, S1–S4 | Every "dev team" owner | M's 2026-10-11 handoff §4–§5 |
+| 15 | **G10** (M, pending send) | The heads-up to Potato that the lock lane is gone and the contracts changed again (Delta D1, lane removal, vesting vault) | — | M's 2026-10-11 handoff §4–§5 |
+
+Also open for Potato in the same handoff, already rows 2–5 or (b): the treasury add-on's full address and type, the Safe
+owners and threshold, the QuickNode probe, the GitHub Actions billing fix, the independent external auditor.
+
+(Spec §2's goals G4, G6 and G7, "no key can redirect an existing creator stream except…", "platform revenue lands
+80/20…" and "everything a keeper needs is permissionless…", share the labels but are product goals, not open items; the
+G-items above are M's list.) The earlier actions in (b) still apply, with the v2.30 notes there.
 
 ## (a) What is in each PR, and the merge order
 
@@ -69,7 +198,7 @@ conflicting (register DR-OPS-32; spec v2.27 §0.19 answer 1).
 ## (b) Potato's actions, in order
 
 The owner's list, reordered where a step depends on another: the `argus-keeper` check before the site service
-(item 5), the lock vault before the deploy inputs (item 8).
+(item 5), the lock vault before the deploy inputs (item 8). **v2.30:** item 8 is gone (the vault is deployed in stage A); see (0.5) for the current list.
 
 1. **Fix GitHub Actions billing.** Since about 2026-10-06 23:00 UTC every job on all three PRs fails within seconds with
    "The job was not started because recent account payments have failed or your spending limit needs to be increased"
@@ -125,9 +254,10 @@ The owner's list, reordered where a step depends on another: the `argus-keeper` 
    `addresses.identityColdSigner`. Source: `[P9]` `DEPLOY_RUNBOOK.md` §1 row 9. The X / GitHub verification addon in
    front of the service is Potato's; details pending (`DEPLOY_RUNBOOK.md` §1, "Identity verification in front of the
    signing service"). The signer services are not in #144 (`[SITE]` `ark-web/lib/portal9SignerLogs.ts:9`).
-8. **The lock vault (Redbullish), R-LV-1.** Deployed and verified before Portal 9. **No deploy without it**
-   (`DEPLOY_RUNBOOK.md` §1 row 10; spec v2.27 §0 item 1).
-9. **Every deploy input**: `[P9]` `DEPLOY_RUNBOOK.md` §1 rows 1–18, including row 9's `identityColdSigner` and row 18
+8. ~~The lock vault (Redbullish), R-LV-1. Deployed and verified before Portal 9. No deploy without it
+   (`DEPLOY_RUNBOOK.md` §1 row 10; spec v2.27 §0 item 1).~~ **v2.30: nothing to do.** The vesting vault is built in
+   house (G1) and deployed in stage A with the line; runbook §1 row 10 is removed ((0.3)).
+9. **Every deploy input**: `[P9]` `DEPLOY_RUNBOOK.md` §1 rows 1–18 (row 10 removed in v2.30), including row 9's `identityColdSigner` and row 18
    (who holds the Portal 1–7 treasury EOA key and each of the Portal 8 treasury Safe's 4 owner keys). Then the
    preflight (§2). The re-measure, M's diff approval and the preflight must fall within one day (row 15: at most
    170,000 blocks old), and re-run the preflight immediately before stage A: freshness is checked at the preflight
@@ -231,7 +361,7 @@ Per-step summaries: `keeper/HANDOFF.md` §0, "Reconciliation against the code" (
 | (j) Lows: the canary path trusts the predicted line and Portal on a direct forge run (exposure: the seed approvals and canary-fund amounts, bounded by what the Safe holds; on a direct `CanaryPortal9Trade`, the trader's balances of the canary quotes, USDC gas included); stage B trusts the predicted line; MultiSendCallOnly literal (tests only); venue order exact in forge; freshness only at the preflight | `AUDIT_CHANGELOG.md` (j), (k) |
 | (i) round-3 Lows | `AUDIT_CHANGELOG.md` (i) |
 | (h) Lows, logged not fixed | `PRE_HANDOFF_DELTA_2026-10-06.md` §3 "Logged, not fixed" |
-| IA3-005 without a measured pre-fix red; IA3-008 carried to the real-vault review; V-A-05, V-A-08, N7 accepted behaviour in v2.25 §15 (M's sign-off of those lines is not recorded in the audit log) | spec v2.27 §0.18 item 6; `IA_V_C2_REPORT.md` § IA-V-C3 "Recorded limits" |
+| IA3-005 without a measured pre-fix red; ~~IA3-008 carried to the real-vault review~~ IA3-008 closed by the lane removal (v2.29); V-A-05, V-A-08, N7 accepted behaviour in v2.25 §15 (M's sign-off of those lines is not recorded in the audit log) | spec v2.27 §0.18 item 6; `IA_V_C2_REPORT.md` § IA-V-C3 "Recorded limits" |
 | Site: R3-M4 accepted; 24 residual Lows; R4-L5, R4-L6; (j) new-work Lows | `[SITE]` audit report §2 (line 77), §4, §6 |
 | Keeper: step-3b accepted items; O-15; reorg-loop alert accepted by design | `[KFIX]` `keeper/HANDOFF.md` §A, step 5 (line 278) |
 | Keeper logged Lows: R1-L7, R2-L4 (hand-off fixes); step-3b Lows | `[KFIX]` `keeper/HANDOFF.md` §B.1; `AUDIT_STEP2` §9 |
@@ -240,12 +370,12 @@ Per-step summaries: `keeper/HANDOFF.md` §0, "Reconciliation against the code" (
 
 | Item | State | Pointer |
 |---|---|---|
-| Lock vault | Redbullish; no deploy without it | runbook §1 row 10 |
+| Lock vault | ~~Redbullish; no deploy without it~~ **Done (v2.30):** built in house, deployed in stage A ((0.2), (0.3)) | spec v2.30 §0.22, §6.13 |
 | Identity verification addon | Potato's; details pending | runbook §1, after the table |
 | Who runs the claim monitor | open, spec §13 ID1 | runbook §1 row 9 |
 | Claim monitor: flag a claim signed with the cold key | **open build item** (M, 2026-10-07): recover the signers from each claim's calldata in `[SITE]` `ark-web/lib/portal9ClaimMonitor.ts`; deferred to the follow-up PR with the CTO monitor | register DR-S-29; spec v2.27 §0.19 answer 9 |
 | Spec questions for M (v2.27) | **none open**: Q-27-1…5 answered by M on 2026-10-07 ((c), row (n)) | `[P9]` spec v2.27 §0.19, "M's answers" |
-| **F1: price-read write reserve (Q-28-1)** | **open, Potato decides**: fix before deploy, or deploy as audited under the interim rule (the Safe keeps `priceReadGasCap` ≥ 150,000) | `[P9]` spec v2.28 §0.20 item 4; register DR-C-53; runbook §3 |
+| **F1: price-read write reserve (Q-28-1)** | **Closed (v2.29): M ruled I5, the 150,000 floor is on chain (Delta D1).** Was: **open, Potato decides**: fix before deploy, or deploy as audited under the interim rule (the Safe keeps `priceReadGasCap` ≥ 150,000) | `[P9]` spec v2.28 §0.20 item 4; register DR-C-53; runbook §3 |
 | `argus-keeper` start command | a Potato input: confirm it ((b) item 5) | register DR-OPS-31 |
 | Keeper cutover | runbook committed on `[KFIX]` at `c683d1e3`, on #142 since `2da61d50` (read (o)); M's rulings in (b) item 4 | register DR-OPS-20, DR-OPS-21 |
 | CTO monitor | deferred to a follow-up PR | `[SITE]` `ark-web/tools/portal9-cto-monitor/README.md` |

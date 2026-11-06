@@ -1,0 +1,21 @@
+{
+ "contract": "ArgusV6LaneExecutor's per-group bucket shares under the p4b fairness runs (Q-B2 `cap_g = CAP x share_g`; 10-08 review §5: fairness at M's 60:40 / 70:30 / 90:10 grid, not only 'LIQUIDITY ran at least once'). Its own list because its test set is a FORK suite: run each mutant by hand in a scratch clone with --match-test '^test_fairness_' --threads 1 (this runner has neither flag; SESSION_LOG (ac))",
+ "file": "src/ArgusV6LaneExecutor.sol",
+ "tests": [
+  "test/p4b/fork/ArgusV6P4bAttacks.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "FS1",
+   "desc": "cap_g ignores the budget shares: each group gets CAP / 2 (Σ still <= CAP, so I-12 holds; crank counts unchanged at 1%/1%)",
+   "find": "capBuy = FullMath.mulDiv(cap, budgetBuy, total);\n        capLiquidity = FullMath.mulDiv(cap, budgetLiquidity, total);",
+   "replace": "capBuy = cap / 2;\n        capLiquidity = cap / 2;"
+  },
+  {
+   "id": "FS2",
+   "desc": "BUY's cap_g takes LIQUIDITY's share (at 60:40 both groups get 40% of CAP)",
+   "find": "capBuy = FullMath.mulDiv(cap, budgetBuy, total);",
+   "replace": "capBuy = FullMath.mulDiv(cap, budgetLiquidity, total);"
+  }
+ ]
+}

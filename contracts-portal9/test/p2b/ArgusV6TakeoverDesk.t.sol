@@ -591,6 +591,54 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
         _approve(l, id);
     }
 
+    /// @notice I3, the permanent non-payee block (10-08 implementation review D2 and §5 "the permanent non-payee block
+    ///         (I3)"; ACCEPTED risk: spec v2.29 §0.21 item 3, R-CR-1b's v2.29 correction, §15). A
+    ///         creator of record that is NOT a payee (the launcher handed the fees to another wallet) keeps the launch
+    ///         CTO-proof by claiming once per inactivity window: a zero claim counts (R-ESC-4, R-CR-7), so every
+    ///         `desk.approve` reverts `PayeeStillActive` while the payee is gone. No Safe action clears it:
+    ///         `recoverLeg` moves the payee (who starts fresh) and never this creator of record, and there is no
+    ///         setter. Only the launcher stopping opens the window. This test documents the accepted behaviour.
+    function test_I3_nonPayeeCreatorOfRecordBlocksTakeover() public {
+        L memory l = _walletLaunch();
+        address t = address(l.token);
+        assertEq(registry.creatorOfRecord(t), LAUNCHER);
+        address[] memory pay = registry.payeesOf(t);
+        assertEq(pay.length, 1);
+        assertEq(pay[0], WALLET, "the launcher is not a payee");
+        uint256 id = _apply(l, ALICE);
+        // Four windows (inside the 14-day lapse): a zero claim one second before each window opens.
+        _nonPayeeClaimsBlock(l, id, 4);
+        // The Safe recovers the leg: the payee moves, the creator of record stays, the open applications are cancelled.
+        vm.prank(SAFE);
+        registry.recoverLeg(t, 0, BOB);
+        assertEq(registry.payeesOf(t)[0], BOB);
+        assertEq(registry.creatorOfRecord(t), LAUNCHER, "recoverLeg never moves a non-payee creator of record");
+        assertEq(desk.pendingOf(t).length, 0);
+        id = _apply(l, CAROL);
+        _nonPayeeClaimsBlock(l, id, 3);
+        // The launcher stops claiming: the window opens and the takeover goes through.
+        vm.warp(registry.lastActive(t) + 3 days);
+        _approve(l, id);
+        assertEq(registry.creatorOfRecord(t), CAROL, "a CTO hands the creator of record to the winner");
+    }
+
+    /// @dev `rounds` inactivity windows: LAUNCHER (creator of record, not a payee) claims nothing one second before the
+    ///      window opens; at the second it would have opened, the Safe's approve reverts `PayeeStillActive`.
+    function _nonPayeeClaimsBlock(L memory l, uint256 id, uint256 rounds) internal {
+        address t = address(l.token);
+        for (uint256 r; r < rounds; ++r) {
+            uint256 opens = registry.lastActive(t) + 3 days;
+            vm.warp(opens - 1);
+            vm.prank(LAUNCHER);
+            assertEq(l.escrow.claimCreator(), 0, "nothing owed: a zero claim");
+            assertEq(registry.lastActive(t), vm.getBlockTimestamp(), "the non-payee creator of record's claim counts");
+            vm.warp(opens);
+            vm.prank(SAFE);
+            vm.expectRevert(IArgusV6TakeoverDesk.PayeeStillActive.selector);
+            desk.approve(t, id);
+        }
+    }
+
     // ================================================================ R-CTO-5 refunds (never pushed)
     function test_R_CTO_5_reject() public {
         L memory l = _walletLaunch();

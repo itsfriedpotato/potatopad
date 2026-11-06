@@ -14,9 +14,9 @@
   {
    "id": "F1",
    "file": "tools/deploy-config/preflight.py",
-   "find": "        if k not in a:\n            add(f\"addresses.{k} is absent",
-   "replace": "        if False:\n            add(f\"addresses.{k} is absent",
-   "desc": "PH-4: a deleted address key is not reported"
+   "find": "        if k not in a:\n            add(f\"addresses.{k} is absent (a required input",
+   "replace": "        if False:\n            add(f\"addresses.{k} is absent (a required input",
+   "desc": "PH-4: a deleted address key is not reported (re-anchored 2026-10-12, 10-08 backlog item 11: Tooling D1's signer_set_problems added a second `if k not in a:` / `addresses.{k} is absent`; the anchor now includes the message)"
   },
   {
    "id": "F2",
@@ -49,9 +49,9 @@
   {
    "id": "F6",
    "file": "tools/deploy-config/preflight.py",
-   "find": "\"canaryTrader\", \"keeper\", \"buybackWallet\", \"lockVault\"):",
+   "find": "\"canaryTrader\", \"keeper\", \"buybackWallet\"):",
    "replace": "\"canaryTrader\", \"keeper\"):",
-   "desc": "PH-6: buybackWallet / lockVault equal to the Safe admitted"
+   "desc": "PH-6: buybackWallet equal to the Safe admitted (V5: the lockVault input is gone)"
   },
   {
    "id": "F7",
@@ -383,6 +383,20 @@
    "find": "    hidden = [ln for ln in flags if ln and not ln.startswith(\"H \")]",
    "replace": "    hidden = []",
    "desc": "round 3: assume-unchanged / skip-worktree bits admitted"
+  },
+  {
+   "id": "ST1",
+   "file": "tools/portal9-deploy",
+   "find": "        if \"0x\" + keccak256(content).hex() != s[\"keccak256\"]:",
+   "replace": "        if False:",
+   "desc": "10-08 backlog item 10: standard_json no longer checks each source against the build metadata's keccak-256 (a stale or edited checkout would publish sources that do not reproduce the build)"
+  },
+  {
+   "id": "ST2",
+   "file": "tools/portal9-deploy",
+   "find": "    if pred and pred[\"line\"][\"LaunchMath\"].lower() != lib.lower():",
+   "replace": "    if False:",
+   "desc": "10-08 backlog item 10: etherscan accepts a predicted file from another LaunchMath (the Portal's input and its constructor args would name different libraries)"
   }
  ]
 }

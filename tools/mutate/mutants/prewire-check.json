@@ -1,0 +1,39 @@
+{
+ "contract": "Audit round 2 R2-T-3 (2026-10-13): the plain build's pre-wire check (script/CheckPortal9.s.sol `_preWire`, `_checkVaultCode`). Killed by the heavy deploy-scripts fork file.",
+ "file": "script/CheckPortal9.s.sol",
+ "tests": [
+  "test/deploy/fork/ArgusV6DeployScripts.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "PW1",
+   "desc": "R2-T-3: the predicted file's line is not compared with this build's prediction",
+   "find": "            _eqA(_lineAt(file, i), _lineAt(p, i), string.concat(names[i], \": predicted file vs this build's prediction\"));",
+   "replace": "            _eqA(_lineAt(file, i), _lineAt(file, i), string.concat(names[i], \": predicted file vs this build's prediction\"));"
+  },
+  {
+   "id": "PW2",
+   "desc": "R2-T-3: a predicted line address without code passes",
+   "find": "            _ok(_lineAt(file, i).code.length > 0, string.concat(names[i], \" has code\"));",
+   "replace": "            _ok(true, string.concat(names[i], \" has code\"));"
+  },
+  {
+   "id": "PW3",
+   "desc": "R2-T-3: the vault's DEPLOY-16 pins are not checked before the wire",
+   "find": "        _checkVaultCode(c, file.vestingVault);\n        return _fails;",
+   "replace": "        return _fails;"
+  },
+  {
+   "id": "PW4",
+   "desc": "DEPLOY-16 / R2-T-3: the vault's runtime code hash is not compared",
+   "find": "        _ok(v.codehash == want, \"VestingVault runtime code hash = this build's ArgusV6VestingVault(Safe) (DEPLOY-16)\");",
+   "replace": "        _ok(true, \"VestingVault runtime code hash = this build's ArgusV6VestingVault(Safe) (DEPLOY-16)\");"
+  },
+  {
+   "id": "PW5",
+   "desc": "DEPLOY-16 / R2-T-3: the vault's sweeper is not compared",
+   "find": "        _eqA(ok && r.length == 32 ? abi.decode(r, (address)) : address(0), c.safe, \"VestingVault.sweeper() = addresses.safe\");",
+   "replace": "        _eqA(c.safe, c.safe, \"VestingVault.sweeper() = addresses.safe\");"
+  }
+ ]
+}

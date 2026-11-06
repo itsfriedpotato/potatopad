@@ -30,33 +30,15 @@ import {IArgusV6Escrow} from "./interfaces/IArgusV6Escrow.sol";
 import {IArgusV6Locker} from "./interfaces/IArgusV6Locker.sol";
 import {IArgusV6TaxHook} from "./interfaces/IArgusV6TaxHook.sol";
 import {IArgusV6CreatorRegistry} from "./interfaces/IArgusV6CreatorRegistry.sol";
-import {IArgusV6IdentityClaims} from "./interfaces/IArgusV6IdentityClaims.sol";
 import {IArgusV6BasketFactory} from "./interfaces/IArgusV6Baskets.sol";
 import {ArgusV6Fees} from "./libraries/ArgusV6Fees.sol";
 import {ArgusV6LaunchMath} from "./libraries/ArgusV6LaunchMath.sol";
 import {
-    LaunchParams, PermitData, LaunchRecord, PayoutConfig, PayoutMode, EscrowBinding, TaxHookConfig, Lane
+    LaunchParams, PermitData, LaunchRecord, EscrowBinding, TaxHookConfig, Lane, DevLock
 } from "./types/ArgusV6Types.sol";
 
-// R-POR-11 (v2.13 Q-D3): the getters the cross-check reads. Declared here, at file level, because the contracts that
-// expose them belong to other phases (P2a CreatorRegistry, P2b TakeoverDesk, P3 IdentityClaims, P4a lane executor)
-// and their interface files are not the Portal's to edit. The names are the ones those contracts already expose.
-
-/// @dev `portal()`: the factories, the lane executor, CreatorRegistry, TakeoverDesk and IdentityClaims.
-interface IPortalBound {
-    function portal() external view returns (address);
-}
-
-/// @dev CreatorRegistry: its one-shot wiring to the desk and IdentityClaims.
-interface IRegistryWiring {
-    function takeoverDesk() external view returns (address);
-    function identityClaims() external view returns (address);
-}
-
-/// @dev TakeoverDesk: its CreatorRegistry.
-interface IDeskWiring {
-    function registry() external view returns (address);
-}
+// R-POR-11 (v2.13 Q-D3): the getters the wiring cross-check reads (IPortalBound, IRegistryWiring, IDeskWiring) moved
+// to `ArgusV6LaunchMath` with `checkWiring` (R-POR-12 size pass).
 
 /// @title ArgusV6Portal - launch orchestration (PRD §5, §6.1, §6.15)
 /// @notice ONE transaction, all-or-nothing: `launch(p)` runs §5 steps 0-13. No owner and no admin function (R-POR-1):
@@ -103,7 +85,6 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
     uint256 internal constant MAX_NAME_BYTES = 64;
     uint256 internal constant MAX_SYMBOL_BYTES = 16;
     uint256 internal constant MAX_SNIPE = 25;
-    uint256 internal constant MAX_SPLIT = 10;
     /// @notice R-HOOK-1: the mined hook address must carry exactly these low 14 bits (`ArgusV6TaxHook.HOOK_FLAGS`;
     ///         0x28EC since v2.24, IA1-001: BEFORE_DONATE added).
     uint160 internal constant HOOK_FLAGS = 0x28EC;
@@ -160,26 +141,6 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
         uint256 positionId;
     }
 
-    /// @dev `Launched`'s non-indexed fields, in order (all static: its ABI encoding is the event's data).
-    struct LaunchedData {
-        bytes32 poolId;
-        address hook;
-        address escrow;
-        address locker;
-        uint256 positionId;
-        PayoutMode payoutMode;
-        bytes32 payoutHash;
-        bytes32 identityKey;
-        uint16 buyTax;
-        uint16 sellTax;
-        uint16[4] alloc;
-        uint16 treasuryBps;
-        int24 tickStart;
-        int24 tickBond;
-        uint256 quotePriceUsd;
-        uint256 launchFee;
-    }
-
     constructor(
         address deployer_,
         IPoolManager poolManager_,
@@ -208,76 +169,13 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
     function wire(PortalWiring calldata w) external {
         if (msg.sender != deployer) revert NotDeployer();
         if (wired) revert AlreadyWired();
-        // v2.13 (Q-D2): the BasketFactory and the Zap are required too (mocks until P2b).
-        if (
-            w.tokenFactory == address(0) || w.partsFactory == address(0) || w.hookFactory == address(0)
-                || w.laneExecutor == address(0) || w.creatorRegistry == address(0) || w.takeoverDesk == address(0)
-                || w.identityClaims == address(0) || w.lockVault == address(0) || w.basketFactory == address(0)
-                || w.zap == address(0)
-        ) revert ZeroAddress();
-        // Delta D1 (I8a): the ten wired addresses are pairwise distinct (e.g. a vault that is also the TakeoverDesk
-        // would merge two exclusions and two write surfaces into one contract).
-        address[10] memory all = [
-            w.tokenFactory,
-            w.partsFactory,
-            w.hookFactory,
-            w.laneExecutor,
-            w.creatorRegistry,
-            w.takeoverDesk,
-            w.identityClaims,
-            w.lockVault,
-            w.basketFactory,
-            w.zap
-        ];
-        for (uint256 i = 1; i < 10; ++i) {
-            for (uint256 j; j < i; ++j) {
-                if (all[i] == all[j]) revert DuplicateWiredAddress(all[i]);
-            }
-        }
-        // v2.13 (Q-D3), the full cross-check: `portal()` on the factories, lane executor, CreatorRegistry, TakeoverDesk
-        // and IdentityClaims.
-        address[7] memory bound = [
-            w.tokenFactory,
-            w.partsFactory,
-            w.hookFactory,
-            w.laneExecutor,
-            w.creatorRegistry,
-            w.takeoverDesk,
-            w.identityClaims
-        ];
-        for (uint256 i; i < 7; ++i) {
-            _expect(bound[i], IPortalBound.portal.selector, address(this));
-        }
-        // The PartsFactory's lane executor, PoolManager and PositionManager.
-        _expect(w.partsFactory, IArgusV6PartsFactory.laneExecutor.selector, w.laneExecutor);
-        _expect(w.partsFactory, IArgusV6PartsFactory.poolManager.selector, address(poolManager));
-        _expect(w.partsFactory, IArgusV6PartsFactory.positionManager.selector, address(positionManager));
-        // The CreatorRegistry <-> TakeoverDesk <-> IdentityClaims triangle. (Lane removal, 2026-10-10: the executor has
-        // no vault, so the former `laneExecutor.lockVault()` cross-check is gone; slot `lockVault` is the vesting
-        // vault's, checked non-zero and distinct above.)
-        _expect(w.creatorRegistry, IRegistryWiring.takeoverDesk.selector, w.takeoverDesk);
-        _expect(w.creatorRegistry, IRegistryWiring.identityClaims.selector, w.identityClaims);
-        _expect(w.takeoverDesk, IDeskWiring.registry.selector, w.creatorRegistry);
-        // Builder addition: the BasketFactory must ANSWER `isBasket` (every `isReserved` calls it, so a BasketFactory
-        // without it would refuse every launch of this immutable Portal). `_expect` sends one zero argument word, so
-        // this asks `isBasket(address(0))` and requires `false`.
-        _expect(w.basketFactory, IArgusV6BasketFactory.isBasket.selector, address(0));
+        // R-POR-11's full cross-check (zero, pairwise-distinct, `portal()`, the PartsFactory and registry triangles,
+        // `isBasket`), in the linked library (R-POR-12 size pass, DELEGATECALL, so `address(this)` is this Portal):
+        // same checks, same order, same revert data; only the bytes moved.
+        ArgusV6LaunchMath.checkWiring(w, address(poolManager), address(positionManager));
         _w = w;
         wired = true;
         emit Wired(w);
-    }
-
-    /// @dev R-POR-11: `target.sel(0)` must answer exactly one word equal to `want`; anything else (a revert, no code,
-    ///      other data) names `target`. One zero argument word is always sent: a getter with no parameter ignores it.
-    function _expect(address target, bytes4 sel, address want) internal view {
-        bool ok;
-        assembly ("memory-safe") {
-            mstore(0x00, sel)
-            mstore(0x04, 0)
-            ok := staticcall(gas(), target, 0x00, 0x24, 0x00, 0x20)
-            ok := and(ok, and(eq(returndatasize(), 0x20), eq(mload(0x00), shr(96, shl(96, want)))))
-        }
-        if (!ok) revert WiringMismatch(target);
     }
 
 
@@ -468,10 +366,18 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
             }
             if (isReserved(c.token, a)) revert ReservedAddress(a);
         }
-        // The payout config (§6.9), with no field of another mode (v2.12).
-        _validatePayout(p.payout, c.token);
+        // The payout config (§6.9), with no field of another mode (v2.12). In the linked library (R-POR-12 size pass,
+        // DELEGATECALL): same checks, same revert data; its reserved check reads back this Portal's `isReserved`.
+        ArgusV6LaunchMath.validatePayout(p.payout, c.token, _w.identityClaims);
         // The opening-buy recipient.
         if (p.openingBuyQuote != 0) _checkPayee(c.token, p.openingBuyRecipient);
+        // The dev lock (step 12): no lock = all four fields 0; a lock = `count != 0` and `lockBps` in [1, 10,000], with
+        // an opening buy to lock. The schedule is the vault's alone to judge, inside the launch (variant 1c, ruling E9).
+        DevLock calldata l = p.devLock;
+        if (l.count == 0 ? (l.lockBps | l.firstUnlockAfter | l.interval) != 0 : (l.lockBps == 0 || l.lockBps > BPS)) {
+            revert BadDevLock();
+        }
+        if (l.count != 0 && p.openingBuyQuote == 0) revert DevLockWithoutBuy();
         // The predicted token, escrow and locker are empty (the factories refuse too, PORTAL-11).
         if (c.token.code.length != 0) revert TokenSaltUsed();
         if (c.escrow.code.length != 0 || c.locker.code.length != 0) revert PartsSaltUsed();
@@ -479,39 +385,6 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
         if ((uint160(c.hook) & Hooks.ALL_HOOK_MASK) != HOOK_FLAGS || c.hook.code.length != 0) revert HookMismatch();
         // Step 11, known since step 1: the seed is within the launcher's bound (R-POR-6).
         if (t.seed > p.maxSeedQuote) revert SeedTooExpensive();
-    }
-
-    /// @dev §6.9 / R-CR-1, checked by the Portal before any deploy (the registry checks again at step 9). v2.12 (P2a
-    ///      Q-P2A-7): a field of another mode is refused, so `Launched`'s payout hash equals the hash of `configOf`.
-    function _validatePayout(PayoutConfig calldata c, address token) internal view {
-        uint256 legs = c.split.length;
-        if (c.mode == PayoutMode.WALLET) {
-            if (legs != 0 || c.provider != bytes32(0) || c.subject != 0) revert PayoutFieldOfOtherMode();
-            _checkPayee(token, c.wallet);
-        } else if (c.mode == PayoutMode.SPLIT) {
-            if (c.wallet != address(0) || c.provider != bytes32(0) || c.subject != 0) revert PayoutFieldOfOtherMode();
-            if (legs < 2 || legs > MAX_SPLIT) revert BadSplitLength(legs);
-            uint256 sum;
-            for (uint256 i; i < legs; ++i) {
-                address a = c.split[i].wallet;
-                uint16 bps = c.split[i].bps;
-                // casting is safe: i < MAX_SPLIT = 10.
-                // forge-lint: disable-next-line(unsafe-typecast)
-                if (bps == 0) revert ZeroBps(uint8(i));
-                sum += bps;
-                for (uint256 j; j < i; ++j) {
-                    if (c.split[j].wallet == a) revert DuplicatePayee(a);
-                }
-                _checkPayee(token, a);
-            }
-            if (sum != BPS) revert BpsSumNot10000(sum);
-        } else {
-            if (c.wallet != address(0) || legs != 0) revert PayoutFieldOfOtherMode();
-            if (!IArgusV6IdentityClaims(_w.identityClaims).isProvider(c.provider)) {
-                revert ProviderNotAllowed(c.provider);
-            }
-            if (c.subject == 0) revert ZeroSubject();
-        }
     }
 
     function _checkPayee(address token, address a) internal view {
@@ -540,7 +413,7 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
             c.locker,
             c.hook,
             w.laneExecutor,
-            w.lockVault, // the vesting vault's slot since the lane removal (2026-10-10): locked supply earns nothing
+            w.vestingVault, // ruling E2: locked supply earns no dividends, and leaves `eligibleSupply`
             w.takeoverDesk,
             w.identityClaims,
             feeRouter
@@ -549,7 +422,7 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
             token.exclude(ex[i]);
         }
         // Step 7: the token, the snipe list, the escrow (snapshots), and the shares check.
-        token.bindHook(c.hook, c.escrow, c.locker, w.lockVault, address(lineControl));
+        token.bindHook(c.hook, c.escrow, c.locker, w.vestingVault, address(lineControl));
         IArgusV6TaxHook(c.hook).bindSnipeList(p.snipeList);
         IArgusV6Escrow(c.escrow).bind(
             EscrowBinding({
@@ -617,13 +490,19 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
         // Step 11: the seed buy, SEED (fully exempt), tokens to dEaD (R-POR-6, PORTAL-06).
         uint256 burned = _swap(c, SEED, t.seed, DEAD);
         emit SeedBurned(c.token, t.seed, burned);
-        // Step 12: the optional opening buy, OPENING (taxed, surcharge-exempt), one recipient (R-POR-5).
+        // Step 12: the optional opening buy, OPENING (taxed, surcharge-exempt), one recipient (R-POR-5). With a dev
+        // lock the output comes to the Portal first (excluded, so no dividend effect) and the checks below run on the
+        // FULL output; then the linked library (DELEGATECALL) locks `lockBps` of it in the vesting vault for the
+        // recipient and sends the rest to the recipient liquid. A vault refusal reverts the whole launch.
         uint256 q = p.openingBuyQuote;
         if (q == 0) return;
-        uint256 out = _swap(c, OPENING, q, p.openingBuyRecipient);
+        bool locking = p.devLock.count != 0;
+        uint256 out = _swap(c, OPENING, q, locking ? address(this) : p.openingBuyRecipient);
         (, int24 tick,,) = poolManager.getSlot0(c.key.toId());
         if (c.q0 ? tick <= c.tickBond : tick >= c.tickBond) revert BundleCrossedTheBond();
         if (out < p.minTokensOut) revert Slippage();
+        if (locking) ArgusV6LaunchMath.devLock(c.token, _w.vestingVault, out, p.openingBuyRecipient, p.devLock);
+        // Unchanged by a dev lock (ruling E12, amended): the recipient and the FULL output.
         emit OpeningBuy(c.token, p.openingBuyRecipient, q, out);
     }
 
@@ -692,36 +571,12 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
         isLaunchPart[c.escrow] = true;
         isLaunchPart[c.locker] = true;
 
-        LaunchedData memory e = LaunchedData({
-            poolId: poolId,
-            hook: c.hook,
-            escrow: c.escrow,
-            locker: c.locker,
-            positionId: c.positionId,
-            payoutMode: p.payout.mode,
-            payoutHash: keccak256(abi.encode(p.payout)),
-            identityKey: p.payout.mode == PayoutMode.IDENTITY
-                ? IArgusV6CreatorRegistry(_w.creatorRegistry).identityKeyOf(c.token)
-                : bytes32(0),
-            buyTax: p.buyTaxBps,
-            sellTax: p.sellTaxBps,
-            alloc: p.alloc,
-            treasuryBps: t.treasuryBps,
-            tickStart: c.tickStart,
-            tickBond: c.tickBond,
-            quotePriceUsd: t.price,
-            launchFee: fee
-        });
-        // `Launched` (R-POR-9) has 16 non-indexed fields, beyond the legacy pipeline's stack; its data is exactly the
-        // ABI encoding of this all-static struct.
-        bytes memory data = abi.encode(e);
-        bytes32 sig = Launched.selector;
-        address token = c.token;
-        address creator = c.creator;
-        address quote = p.quote;
-        assembly ("memory-safe") {
-            log4(add(data, 0x20), mload(data), sig, token, creator, quote)
-        }
+        // `Launched` (R-POR-9): encoded and emitted in the linked library (R-POR-12 size pass, DELEGATECALL, so the
+        // log carries this Portal's address); same data and topics as before, only the bytes moved.
+        ArgusV6LaunchMath.emitLaunched(
+            p, c.token, c.creator, _w.creatorRegistry, poolId, c.hook, c.escrow, c.locker, c.positionId,
+            t.treasuryBps, c.tickStart, c.tickBond, t.price, fee
+        );
     }
 
     // ================================================================ views
@@ -742,7 +597,7 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
         if (
             addr == w.tokenFactory || addr == w.partsFactory || addr == w.hookFactory || addr == w.laneExecutor
                 || addr == w.creatorRegistry || addr == w.takeoverDesk || addr == w.identityClaims
-                || addr == w.lockVault || addr == w.basketFactory || addr == w.zap
+                || addr == w.vestingVault || addr == w.basketFactory || addr == w.zap
         ) return true;
         // (v2.5) every registered price reader, kept forever (v2.13 Q-D12), and every basket the BasketFactory ever
         // created, admitted or not (v2.13 Q-D2).

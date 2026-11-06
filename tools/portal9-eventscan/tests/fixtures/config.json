@@ -17,7 +17,6 @@
   "positionManager": "0x4545454545454545454545454545454545454545",
   "universalRouter": "0x4646464646464646464646464646464646464646",
   "argusFeeOnTransferException": "0xa9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9",
-  "lockVault": "0xc1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
   "canaryTrader": "0xc7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7",
   "keeper": "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
   "hotKeys": []

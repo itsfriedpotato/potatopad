@@ -4,45 +4,55 @@
   "createdAt": 1790967813000,
   "meta": {
     "name": "Portal 9 canary claims (10 step 6)",
-    "description": "Portal 9 canary claims (spec v2.22 10 step 6), ONE Safe transaction of 7 calls: claimCreator on each canary launch's escrow (pays the Safe). Run after the canary buys and cranks, while launches are still paused. Per-transaction notes: the .md file beside this bundle.",
+    "description": "Portal 9 canary claims (spec v2.22 10 step 6), ONE Safe transaction of 9 calls: claimCreator on each canary launch's escrow (pays the Safe). Run after the canary buys and cranks, while launches are still paused. Per-transaction notes: the .md file beside this bundle.",
     "txBuilderVersion": "1.16.5",
-    "createdFromSafeAddress": "0x37EDF89E32aa6787dE071f97C821bF6178692328",
+    "createdFromSafeAddress": "0xA9BF19e95cD5a03ab4E7D8aa0b7f4F7e357395c5",
     "createdFromOwnerAddress": "",
-    "checksum": "0xdf7070929c0d59044deca22985a17a83bab375ce1333730c52b3e9cca0b3169f"
+    "checksum": "0xa53c1b730f9b9739db76461498f769f67dd8932351b1e35bcaeceff4c4ca346d"
   },
   "transactions": [
     {
-      "to": "0x8E864456ae5E904ceDbf0f5c5a0DbB2A6A662663",
+      "to": "0x593b0c05245532C04405fE450fd8F2B6Aac9c789",
       "value": "0",
       "data": "0x232adc65"
     },
     {
-      "to": "0x9c4a8038cEA5e7354F90e5502d806878064f5054",
+      "to": "0x150b3341327b2E829481f519454Eff77927870e9",
       "value": "0",
       "data": "0x232adc65"
     },
     {
-      "to": "0xC5f8162d915A8642803a338ca9A97725A0685A03",
+      "to": "0x8eA7a16b05AAeBe9E590d60E49258C55D6e4Ed81",
       "value": "0",
       "data": "0x232adc65"
     },
     {
-      "to": "0x521AF13f72521B0a376A5c37B6D3F86F671f97FF",
+      "to": "0x2d272994F718093E10DF9351204A70D5DeD813E1",
       "value": "0",
       "data": "0x232adc65"
     },
     {
-      "to": "0x73f6341878010BA7c56A32511DFf1e2ADb28c226",
+      "to": "0xdd9e51a5FA5ecc1E4591b1643A95aA383C6F3d54",
       "value": "0",
       "data": "0x232adc65"
     },
     {
-      "to": "0x3bebFFe7b472A0231930C9Ce652C2f24cBe66BF7",
+      "to": "0x4C74D5438A57FD822EF2363F7c0c9F4455F96319",
       "value": "0",
       "data": "0x232adc65"
     },
     {
-      "to": "0x83e0B68b751B9f7F9dFbE7bf023cCF088C8d4EB6",
+      "to": "0x4979151325383613a3c2F9e593841Bc5c1385141",
+      "value": "0",
+      "data": "0x232adc65"
+    },
+    {
+      "to": "0x56583642f05173bb2a686D992faf12f0a9DE518D",
+      "value": "0",
+      "data": "0x232adc65"
+    },
+    {
+      "to": "0x16624f9Bf15ECD2c9edFFf3e013a755518B01eA0",
       "value": "0",
       "data": "0x232adc65"
     }

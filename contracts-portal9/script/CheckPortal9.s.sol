@@ -13,6 +13,7 @@ import {ArgusV6PartsFactory} from "../src/factories/ArgusV6PartsFactory.sol";
 import {ArgusV6BasketFactory} from "../src/factories/ArgusV6BasketFactory.sol";
 import {ArgusV6Basket} from "../src/ArgusV6Basket.sol";
 import {ArgusV6Zap} from "../src/ArgusV6Zap.sol";
+import {ArgusV6VestingVault} from "../src/ArgusV6VestingVault.sol";
 import {IArgusV6TakeoverDesk} from "../src/interfaces/IArgusV6TakeoverDesk.sol";
 import {IArgusV6BasketFactory} from "../src/interfaces/IArgusV6Baskets.sol";
 import {ArgusV6PriceVenueKinds as Kinds} from "../src/libraries/ArgusV6PriceVenueKinds.sol";
@@ -95,7 +96,7 @@ abstract contract Portal9Checker is Portal9Bundles, Portal9PortalStage {
         return _checkParts(c, expected, portal, true, true);
     }
 
-    /// @param linePart   the checks that need the PLAIN build (the 16 line addresses re-predicted) and the config.
+    /// @param linePart   the checks that need the PLAIN build (the 17 line addresses re-predicted) and the config.
     /// @param portalPart the Portal's CREATE2 address re-derived (IA3-006), which needs the LINKED build.
     ///        Both parts read the Portal's immutables, the Safe and the pause.
     function _checkParts(
@@ -116,6 +117,7 @@ abstract contract Portal9Checker is Portal9Bundles, Portal9PortalStage {
         _checkSafe(c);
         _checkPortal(c, expected, portal);
         if (linePart) {
+            _checkVault(c, expected, portal);
             _checkWiring(c, expected, portal);
             _checkConfig(c, expected);
             _checkBaskets(c, expected);
@@ -144,11 +146,64 @@ abstract contract Portal9Checker is Portal9Bundles, Portal9PortalStage {
             _eqA(_lineAt(p, i), _lineAt(e, i), string.concat(names[i], " prediction (this build) vs expected"));
             _ok(_lineAt(e, i).code.length > 0, string.concat(names[i], " has code"));
         }
-        // Lane removal (2026-10-10): `lockVault` is the vesting vault's slot (Portal wiring slot 7, the token's
-        // `vault`); the vault commit (V5) replaces this input check with its code-hash, `sweeper()` and constant pins.
-        _eqA(e.lockVault, c.lockVault, "vault slot (lockVault) = config");
-        _ok(c.lockVault.code.length > 0, "vault slot (lockVault) has code");
+        // V5: the vesting vault is one of the 17 above (re-predicted from (Safe), has code); its pins: `_checkVault`.
         _ok(portal.code.length > 0, "Portal has code");
+    }
+
+    /// @notice Vesting vault V5 (design C.13, E14; Tooling D1 DEPLOY-16): the Portal does not check the vault on chain
+    ///         (it cannot know the Safe), so the checker pins it:
+    ///         - DEPLOY-16, its runtime code hash: `extcodehash` of the deployed vault equals the runtime this build's
+    ///           `ArgusV6VestingVault` creation code produces with `(Safe)` (deployed in a reverted snapshot: the
+    ///           runtime embeds the immutable sweeper, so no Safe-independent constant exists);
+    ///         - `sweeper() == addresses.safe` (the only privileged address, §C.11);
+    ///         - the E8 limits, as the owner ruled them (literals, not read from the build: a build with other limits
+    ///           fails here): first tranche >= 1 day, last tranche 7 days to 5 years, interval 1 to 365 days, count <= 260;
+    ///         - the Portal's wiring slot 7 (`PortalWiring.vestingVault`, storage slot 7 of `_w`; ToolingD1GateFork
+    ///           checks the layout) holds exactly this vault, so a Portal wired to any other vault fails the check.
+    function _checkVault(Portal9Cfg memory c, Portal9Line memory l, address portal) internal {
+        address v = l.vestingVault;
+        _checkVaultCode(c, v);
+        ArgusV6VestingVault vv = ArgusV6VestingVault(v);
+        _eqU(vv.MIN_FIRST_UNLOCK(), 1 days, "VestingVault.MIN_FIRST_UNLOCK = 1 day (E8)");
+        _eqU(vv.MIN_END(), 7 days, "VestingVault.MIN_END = 7 days (E8)");
+        _eqU(vv.MAX_END(), 1825 days, "VestingVault.MAX_END = 5 years, 1,825 days (E8)");
+        _eqU(vv.MIN_INTERVAL(), 1 days, "VestingVault.MIN_INTERVAL = 1 day (E8)");
+        _eqU(vv.MAX_INTERVAL(), 365 days, "VestingVault.MAX_INTERVAL = 365 days (E8)");
+        _eqU(vv.MAX_COUNT(), 260, "VestingVault.MAX_COUNT = 260 (E8)");
+        _eqA(
+            address(uint160(uint256(vm.load(portal, bytes32(uint256(7)))))),
+            v,
+            "Portal wiring slot 7 (vestingVault) = the stage-A VestingVault"
+        );
+    }
+
+    /// @notice DEPLOY-16's two pins, shared by `_checkVault` (after the wire) and `_preWire` (before it, audit round 2
+    ///         R2-T-3): the runtime code hash, and `sweeper() == addresses.safe` (a staticcall: no code is a mismatch).
+    function _checkVaultCode(Portal9Cfg memory c, address v) internal {
+        uint256 snap = vm.snapshotState();
+        bytes32 want = address(new ArgusV6VestingVault(c.safe)).codehash;
+        vm.revertToState(snap);
+        _ok(v.codehash == want, "VestingVault runtime code hash = this build's ArgusV6VestingVault(Safe) (DEPLOY-16)");
+        (bool ok, bytes memory r) = v.staticcall(abi.encodeWithSignature("sweeper()"));
+        _eqA(ok && r.length == 32 ? abi.decode(r, (address)) : address(0), c.safe, "VestingVault.sweeper() = addresses.safe");
+    }
+
+    /// @notice Audit round 2 R2-T-3, PLAIN build, after stage A and before stage B: stage B's `Portal.wire` binds every
+    ///         wiring slot (slot 7, the vesting vault, included) and spends the one-shot setters irreversibly, from the
+    ///         predicted file, and stage B cannot re-derive the line (its linked build's init code differs, R17 Q5). So
+    ///         before it: each of the 17 line addresses the file names equals this build's prediction from the config
+    ///         and has code, and the vault is this build's `ArgusV6VestingVault(Safe)` (DEPLOY-16's code hash and
+    ///         sweeper, before the wire as well as after it). Returns the mismatches (logged).
+    function _preWire(Portal9Cfg memory c, Portal9Line memory file) internal virtual returns (uint256) {
+        _fails = 0;
+        _checks = 0;
+        (string[N_LINE] memory names,,, Portal9Line memory p) = _lineSpec(c);
+        for (uint256 i; i < N_LINE; ++i) {
+            _eqA(_lineAt(file, i), _lineAt(p, i), string.concat(names[i], ": predicted file vs this build's prediction"));
+            _ok(_lineAt(file, i).code.length > 0, string.concat(names[i], " has code"));
+        }
+        _checkVaultCode(c, file.vestingVault);
+        return _fails;
     }
 
     /// @notice IA3-005: each of `_safeChecks` (the deploy gate's) as one logged check.
@@ -437,5 +492,42 @@ contract CheckPortal9 is Portal9Checker {
         uint256 f = _checkParts(c, _readLine(pj), _addr(pj, ".portal.address"), true, false);
         require(f == 0, string.concat("Portal9 check FAILED: ", vm.toString(f), " mismatch(es) (logged above)"));
         console2.log("Portal9 check passed (plain build: the line, the config, the Safe)");
+    }
+}
+
+/// @title CheckPortal9PreWire - audit round 2 R2-T-3, PLAIN build. READ-ONLY: view calls only; no sender, no key.
+/// @notice After stage A, BEFORE stage B (`_preWire`). `tools/portal9-deploy prewire --rpc-url` runs it, and
+///         `tools/portal9-broadcast stage-b` and tools/portal9-rehearsal's stage B run that first. Non-zero exit on a
+///         mismatch.
+contract CheckPortal9PreWire is Portal9Checker {
+    /// @dev As `CheckPortal9`: the plain build never re-derives the Portal.
+    function _portalCreationCode(address lib) internal pure override returns (bytes memory) {
+        if (lib != address(0)) {
+            revert("Portal9: the plain build cannot re-derive the Portal - run CheckPortal9Portal (linked build)");
+        }
+        return "";
+    }
+
+    /// @dev Before stage B the Safe has executed nothing (as for stage B itself): 0, unless `tools/portal9-deploy prewire
+    ///      --safe-nonce N` passes another expected nonce (re-audit RA-T-11, as `check` does: `PORTAL9_SAFE_NONCE`).
+    function _expectedSafeNonce() internal view override returns (uint256) {
+        return vm.envOr(SAFE_NONCE_ENV, uint256(0));
+    }
+
+    function run() external {
+        Portal9Cfg memory c = _loadConfig(_configPath());
+        require(vm.isFile(_predictedPath()), "Portal9: no predicted file");
+        uint256 f = _runPreWire(c, vm.readFile(_predictedPath()));
+        console2.log("checks:", _checks, "mismatches:", f);
+        require(f == 0, string.concat("Portal9 pre-wire check FAILED: ", vm.toString(f), " mismatch(es) (logged above)"));
+        console2.log("Portal9 pre-wire check passed (plain build: the predicted line and the vault, before stage B)");
+    }
+
+    /// @dev `run`'s checks on a loaded config and predicted file (re-audit RA-T-5: tested without the files): the
+    ///      config ready (the chain, the Safe, its creation), the predicted file this config's, then the pre-wire check.
+    function _runPreWire(Portal9Cfg memory c, string memory pj) internal returns (uint256) {
+        _requireReady(c);
+        _requirePredictedMatches(c, pj);
+        return _preWire(c, _readLine(pj));
     }
 }

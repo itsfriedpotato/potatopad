@@ -1,0 +1,33 @@
+{
+ "contract": "Re-audit RA-T-5 (2026-10-13): `_devLockOf`'s RPC half (the hook's launch block and time, the vault's logs) and `_otherLocksOf`'s token filter. Killed by CanaryDevLock.",
+ "file": "script/CanaryPortal9.s.sol",
+ "tests": [
+  "test/deploy/CanaryDevLock.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "DL1",
+   "desc": "RA-T-5: the logs are read from the block after the launch",
+   "find": "        Vm.EthGetLogs[] memory logs = _blockLogs(launchBlock, l.vestingVault);",
+   "replace": "        Vm.EthGetLogs[] memory logs = _blockLogs(launchBlock + 1, l.vestingVault);"
+  },
+  {
+   "id": "DL2",
+   "desc": "RA-T-5: the logs are read from the Portal, not the vault",
+   "find": "        Vm.EthGetLogs[] memory logs = _blockLogs(launchBlock, l.vestingVault);",
+   "replace": "        Vm.EthGetLogs[] memory logs = _blockLogs(launchBlock, address(portal));"
+  },
+  {
+   "id": "DL3",
+   "desc": "RA-T-5: the schedule is checked against now, not the launch's time",
+   "find": "        return _devLockIn(l.vestingVault, address(portal), beneficiary, token, h.launchedAt(), logs);",
+   "replace": "        return _devLockIn(l.vestingVault, address(portal), beneficiary, token, block.timestamp, logs);"
+  },
+  {
+   "id": "OL1",
+   "desc": "RA-T-5: _otherLocksOf counts the Safe's locks of every token",
+   "find": "                if (r[i].token == token && ids[i] != devLockId) ++n;",
+   "replace": "                if (ids[i] != devLockId) ++n;"
+  }
+ ]
+}

@@ -53,6 +53,15 @@ stand-in), Permit2 `TRANSFER_FROM_FAILED`. Nothing moves.
   | Buy (fresh holder) | 140,932 | 139,430 | 136,427 | 133,424 | 111,122 |
   | Sell | **154,884** | 153,383 | 150,380 | 147,377 | 125,075 |
 
+- **C10 (2026-10-12, M: re-measure and bump): 187,000** (`3339d39f`). The tail depends on the token's side of the
+  quote, nothing else in the address: 154,884 as currency0 (this measurement), 155,214 as currency1, identical over 24
+  CREATE2 layouts (`tailLayouts_*`). 155,214 × 1.2 = 186,257 → 187,000; buy and sell latch from ~525,000; headroom
+  787,000. Spec v2.30 §0.22 C10.
+- **R2-C-2 (2026-10-13, M: option A): 204,000** (`b41aa913`; register DR-C-94). Audit round 2 measured two-hop
+  Universal Router routes through the Portal 9 pool: worst 169,752 (the pool first, a sell token → EURC → USDC), ×
+  1.2 = 203,703 → 204,000. I-16 covers single-hop and two-hop routes (the pool first or last, both token orderings;
+  `BondReadMultiHop`); three or more hops are an accepted limit (a three-hop route measured 223,732). The layouts above
+  re-run at 204,000: unchanged. Buy and sell latch from ~542,500; headroom 804,000. Spec v2.30 §0.22 C10, §15.
 - **Reserve.** 154,884 × 1.2 = 185,861 → **186,000** (expected ~100,000 in the ruling; the measured tail is larger:
   after the read the hook writes and emits, then the PoolManager, then the router's Permit2 settle of EURC (a
   FiatToken proxy) and its take).
@@ -174,7 +183,8 @@ No compiler warnings in any run (contracts-only build with `-D warnings`; no war
   `DexFactoryAdded` would be stale after a correction).
 - **I14:** the site's `PORTAL9_BOND_READ_HEADROOM` (660,000 = `BOND_READ_GAS` + the old reserve, per
   `reports/BASKET_CAP_MEASUREMENT_2026-10-07.md:50`, `ark-web/lib/portal9Trade.ts:398-409` on the site branch) becomes
-  786,000. A swap below ~522,500 gas now skips the bond read (it was ~390,000).
+  786,000. A swap below ~522,500 gas now skips the bond read (it was ~390,000). (Since C10: 787,000 / ~525,000; since
+  R2-C-2, 2026-10-13: **804,000** / ~542,500.)
 - **I8a, I8b, I11:** new errors `DuplicateWiredAddress`, `IdentityLaunchNotTakeoverEligible` (and OpenZeppelin's
   `SafeCastOverflowedUintToInt`) in the site / keeper ABIs; the site should not offer "apply for takeover" on an
   IDENTITY launch.
@@ -185,3 +195,16 @@ No compiler warnings in any run (contracts-only build with `-D warnings`; no war
 ## NOT in this delta (blocked on the lock vault)
 
 I1 vault guards, I8c, lock terms.
+
+**Status after the vault work (2026-10-12; spec v2.30 §0.22 "E17"; register DR-C-87).** This file records only the
+three names; their texts are not in the repo.
+
+| Item | Status | Evidence |
+|---|---|---|
+| **Lock terms** | **Closed** (settled by the vault): the schedule, the limits, the beneficiary and the dev-lock flow are spec v2.30 R-VV-1…R-VV-13 and §5 step 12 | V1 `6d553f4`, V2 `81ff841` |
+| **I1 vault guards** | **Closed as moot** (on the repo's evidence; ~~M confirms on reading that I1 meant these guards~~ **confirmed by M, 2026-10-12, final: I1 = the lane executor's vault guards, all deleted with the lane in `077f682`**). The only vault guards the line had were the executor's lock-path guards (`LOCK_VAULT_GAS`, `LOCK_VAULT_RESERVE`, `InsufficientGasForVault`, the gas-capped `try deposit`, `lockPending` / `retryLock`, `_auth`'s vault clause); all were deleted with the lane and no executor → vault call remains. The one call into the vault (`ArgusV6LaunchMath.devLock` → `vault.lock`) reverts the whole launch on failure by design (R-VV-13) | `077f682`; `src/` at `8002ff1` `ArgusV6LaneExecutor.sol:59, 61, 380, 385` |
+| **I8c** | **Closed as moot (confirmed by M, 2026-10-12, final: the reading below)**. ~~OPEN (owner: M), moot on the likely reading~~: the 10-08 review (in the repo since session (ac), `audit/yoga-sources/`) never writes "I8c"; by elimination against rows 3–5 it is the review §3 vault rewrite's guards (a has-code check on `lockVault_`, a low-level call, a saturating `locked`), all on the executor's deleted lock path (`077f682`), so moot if M confirms the reading (`audit/RECONCILE_1008.md` §4). If M reads it otherwise, M supplies the text and the dev team checks it against the vault and the dev lock | spec v2.30 §0.22 D (C4, closed); register DR-C-87 |
+
+The follow-ups above (predictions and pins, the site's headroom, the new errors in the site and keeper ABIs) are
+unchanged by the vault work: the CREATE2 predictions are regenerated once, in the regeneration window after V5
+(`V5.md` §8; owner the dev team, then M approves the config hash).
