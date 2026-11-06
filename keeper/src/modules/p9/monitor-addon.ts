@@ -50,9 +50,17 @@ async function readerAnswer(m: P9Monitor, pool: PricePool, quoteDecimals: number
         return { price: null, reason: named?.name ?? 'Unknown', args: named ? named.args.map(String) : [alertText(error)] };
     }
 }
-const WHY: Readonly<Record<string, string>> = {
+/** Round 8 C1: `GapInWindow(gapEnd, target)` clears once the window starts at the gap's end: at gapEnd + window. */
+export function gapReadsAgainAt(args: readonly string[], window: number | bigint): number | null {
+    const end = Number(args[0]);
+    return Number.isFinite(end) && end > 0 ? end + Number(window) : null;
+}
+export const WHY: Readonly<Record<string, string>> = {
     Stale: 'the latest sample is older than the feed\'s maxAge: the keeper is not feeding it (see p9:addon-feed-stale, p9:addon-poke-skip-run, the wallet and send.json modules.addon)',
-    TooFewSamples: 'fewer than minSamples samples lie inside the window: after an outage the quote waits for new samples, up to the window\'s length',
+    TooFewSamples: 'fewer than minSamples samples lie inside the window: after an outage the quote waits for new samples, then GapInWindow until a full window has passed',
+    GapInWindow: 'the window starts before the end of the feed\'s latest gap (an interval over maxAge between two samples, recorded as gapEndOf): after an outage the quote reads again one full window after the keeper\'s first new sample, so none of the window holds the tick from before the gap (round 8 C1)',
+    HookCodeChanged: 'the named hook\'s code is not the code pinned when it was named: the recorder refuses to sample it, so its reads go Stale within maxAge. The Safe reviews the new code, then removeFeed and addFeed (round 8 C4)',
+    OneChangePerBlock: 'the Safe feed takes one unflagged price change per block: a second, different price waits a block, or carries overrideMaxChange (round 8 C2)',
     ShortHistory: 'the ring does not reach back over the window: a new feed, or minSpacing lowered',
     OutsideBand: 'the recorded price is outside the Safe\'s band: if the market moved, the Safe resets the band (setBand); if it did not, the price is wrong',
     LiquidityBelowFloor: 'the latest sampled liquidity is under the feed\'s floor: the pool was drained',
@@ -140,7 +148,8 @@ export async function addonPass(m: P9Monitor, block: bigint, now: number): Promi
         if (route) {
             read = await readerAnswer(m, route.pool, route.decimals, block);
             if (read.reason) conditions.push({ key: `${ADDON_UNREADABLE_ALERT}:${asset}:${read.reason}`, active: true, severity: 'critical', payload: { asset, reader: route.pool.reader, recorder, reason: read.reason, args: read.args,
-                note: `the reader refuses this quote's route: ${WHY[read.reason] ?? 'see the add-on\'s errors (ADDON_CONTRACTS §2.1, §2.2)'}. The registry leaves the pool out; p9:quote-unpriced fires when nothing else prices the quote` } });
+                ...(read.reason === 'GapInWindow' ? { readsAgainAt: gapReadsAgainAt(read.args, route.pool.twapWindow) } : {}),
+                note: `the reader refuses this quote's route: ${WHY[read.reason] ?? 'see the add-on\'s errors (ADDON_CONTRACTS §2.1, §2.2)'}${read.reason === 'GapInWindow' ? `; it reads again at ${gapReadsAgainAt(read.args, route.pool.twapWindow)} (the gap's end plus the window), if the keeper keeps feeding` : ''}. The registry leaves the pool out; p9:quote-unpriced fires when nothing else prices the quote` } });
         }
         if (known && feed.bandHi > 0n) {
             // OutsideBand carries the price (price, lo, hi): past an edge counts as near it, so the Safe sees both.

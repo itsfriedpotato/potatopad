@@ -56,6 +56,29 @@ export function addonRevertOf(error: unknown): AddonRevert | undefined {
 }
 const describeRevert = (r: AddonRevert) => `${r.name}(${r.args.map(String).join(',')})`;
 
+const ADDON_EVENTS = [...new Map(Object.values(addonAbis).flat().filter(i => i.type === 'event').map(e => [toEventSelector(e as AbiEvent), e as AbiEvent])).values()];
+export interface AddonEvent { name: string; args: Readonly<Record<string, unknown>> }
+/** An add-on event in a log (`Sampled`, round 8's `GapRecorded` and `NamedHookPinned`, ...), undefined for a log its ABIs do not explain. */
+export function addonEvent(log: { topics: readonly string[]; data?: string }): AddonEvent | undefined {
+    if (log.topics.length === 0 || log.data === undefined) return undefined;
+    try {
+        const d = decodeEventLog({ abi: ADDON_EVENTS, topics: log.topics as [Hex, ...Hex[]], data: log.data as Hex, strict: true });
+        return { name: d.eventName, args: (d.args ?? {}) as Readonly<Record<string, unknown>> };
+    } catch { return undefined; }
+}
+/**
+ * Round 8 C1: the recorder's `GapRecorded` for this asset in a poke's receipt. That sample came more than maxAge after the one
+ * before it, so the feed's reads refuse `GapInWindow` until a full window after `gapEnd`.
+ */
+export function pokeGap(receipt: Pick<ReceiptLike, 'logs'>, recorder: string, asset: string): { lastSample: number; gapEnd: number } | undefined {
+    for (const l of receipt.logs) {
+        if (l.address.toLowerCase() !== recorder.toLowerCase()) continue;
+        const e = addonEvent(l);
+        if (e?.name === 'GapRecorded' && String(e.args.asset).toLowerCase() === asset.toLowerCase()) return { lastSample: Number(e.args.lastSample), gapEnd: Number(e.args.gapEnd) };
+    }
+    return undefined;
+}
+
 /**
  * `maxDevTicks` default: 20 ticks, about 0.2 %, as the design's example (HANDOFF "Run B18" has the measurement: 60.7 hours of
  * seven real pools). A tick moved past it refuses the poke, and the next tick retries, so too low costs a retry: at 20 the
