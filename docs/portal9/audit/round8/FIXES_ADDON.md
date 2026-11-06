@@ -69,8 +69,8 @@ price is unlimited and recorded. Four existing tests set two prices in one block
 
 **W1 (warning text, owned by the docs/site text).** "Clearing the price first ... avoids the flag" is no longer true.
 Proposed text: "A single change of more than 50% from the last price set needs an explicit override flag, even after the
-price was cleared. Without the flag, one Safe transaction can change the price at most once; several transactions can
-still make several such changes. Every change is recorded on chain."
+price was cleared. Without the flag the price can change at most once per block, so one Safe transaction (a batch
+included) moves it at most 50%; changes in later blocks can still add up. Every change is recorded on chain."
 
 ## C3. A wrong Safe price keeps serving the bond path: procedure only (runbook §6.8 H, not edited here)
 
@@ -79,8 +79,8 @@ owner, adjusted for C2:
 
 - **To correct a wrong M1 price:** one Safe batch: `feed.setPrice(Q, corrected, expiry, override)` then
   `registry.refreshBondPrice(Q)`. Since C2 the baseline survives `clearPrice`, so a correction more than 50% away from the
-  wrong price needs `overrideMaxChange = true` even if the price was cleared first; and a batch can make only one
-  unflagged change.
+  wrong price needs `overrideMaxChange = true` even if the price was cleared first; and without the flag the price
+  changes at most once per block (two separately signed transactions in one block are limited too).
 - **To stop Q:** one Safe batch: `registry.setPricePools(Q, the same spec, 0)` then `feed.clearPrice(Q)`. `setPricePools`
   deletes the stored bond price (`ArgusV6QuoteRegistry.sol:371`), but it runs the reader's `confirm` (`:566-567`), which
   refuses an unset or expired price: so it must come **before** `clearPrice`, and it works only while the price is
@@ -153,6 +153,20 @@ All on this machine (Windows, forge 1.5.1; CI pins forge 1.7.1), add-on project 
 | `python ../tools/mutate/mutate.py --project addon --check` (from `contracts-portal9/`) | 5 lists, 256 mutants, all valid |
 | `forge build --sizes`, then `tools/check-sizes ... 24000` | OK: recorder 10,049 bytes, feed 1,793, readers 3,941 and 1,274 |
 | `forge build -D warnings` | fails here, before and after this branch, on forge 1.5.1's unknown lint id `block-timestamp`; CI's forge 1.7.1 knows it. `forge build` is clean |
+
+Outside the add-on, read-only checks of what consumes its ABI and lists (Python's `unittest`; no pytest here):
+
+| Command | Result |
+|---|---|
+| `tools/portal9-eventscan`: `python -m unittest discover -s tests` | first **failed**: `solevents.SolParseError`, the recorder emits `GapRecorded` and `NamedHookPinned` and `eventscan.py` did not classify them. Fixed (below); then 81 passed |
+| `tools/deploy-config`: `python -m unittest test_addon_batch test_addon_routes` | 88 skipped (they need the line's `out/`, not built here, by the memory rule) |
+| `tools/mutate`: `python -m unittest test_mutate` | 13 passed, 1 error: `make_workdir`'s symlink (WinError 1314), the same at `e4a57239`; environmental |
+| keeper | not run (no `node_modules` here; not installed) |
+
+**One edit outside my folders, because my ABI change broke it:** `tools/portal9-eventscan/eventscan.py`'s
+`ADDON_CLASSES` now lists `NamedHookPinned` (class `addon`, folded nowhere: it always comes with a `NamedHookSet`) and
+`GapRecorded` (class `activity`, counted as `Sampled` is). Two entries, no logic. The deploy-tools agent may prefer to
+fold `NamedHookPinned` into the named-hook state.
 
 ## Generated files
 
