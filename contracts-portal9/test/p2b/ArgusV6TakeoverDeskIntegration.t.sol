@@ -279,6 +279,9 @@ contract ArgusV6TakeoverDeskIntegrationTest is P2bBase {
     }
 
     // ================================================================ contested, lapsed, snapshots
+    /// @notice The Safe resolves a contest: rejects one (its deposit refunded; v2.32 AF-102: its fee to the router) and
+    ///         approves the other (its fee to the router).
+    ///         Cites R-CTO-5 (spec v2.32 §0.24, AF-102).
     function test_int_R_CTO_3_contestedThenResolved() public {
         L memory l = _walletLaunch();
         address t = address(l.token);
@@ -294,10 +297,11 @@ contract ArgusV6TakeoverDeskIntegrationTest is P2bBase {
         vm.prank(ALICE);
         desk.withdrawRefund();
         assertEq(l.token.balanceOf(ALICE), HOLD);
-        assertEq(usdc.balanceOf(ALICE), FEE);
+        assertEq(usdc.balanceOf(ALICE), 0, "AF-102: the rejected fee is not refunded");
         assertEq(l.token.balanceOf(BOB), HOLD - BURN);
         assertEq(l.token.balanceOf(address(desk)), 0);
-        assertEq(usdc.balanceOf(address(desk)), FEE, "the router's credited fee only");
+        assertEq(desk.routerFeesOwed(), 2 * FEE, "the rejected and the approved fee");
+        assertEq(usdc.balanceOf(address(desk)), 2 * FEE, "the router's credited fees only");
     }
 
     function test_int_R_CTO_4_lapsedThenExpired() public {

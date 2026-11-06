@@ -36,6 +36,12 @@ with open(os.path.join(HERE, "fixtures", "multisend-call-only-1.4.1.json")) as _
     MULTISEND_CODE = json.load(_f)["code"]  # R2-T-7: the canonical MultiSendCallOnly's runtime, read from Arc
 
 
+
+def arc(url="https://rpc.mainnet.arc.io"):
+    """AF-13: the tools take `--rpc-url arc` (ARC_RPC_URL from the environment), never a URL."""
+    os.environ["ARC_RPC_URL"] = url
+    return "arc"
+
 class StubRpc:
     """The Safe's owners / threshold / nonce; code at every address (the real MultiSendCallOnly's at its address);
     R2-T-7: `baskets` answer the BasketFactory's isBasket, `escrows` {escrow: token} answer token() and the Portal's
@@ -110,7 +116,9 @@ class Checks(unittest.TestCase):
 
     def test_every_call_of_the_rehearsal_bundles_decodes(self):
         lines, _ = self.check(load(CONFIGURE))
-        self.assertEqual(len(lines), 31)  # bundle 1 since Tooling D1 I2: 7 admitQuote + 6 setPricePools (runbook step 6)
+        # bundle 1: 5 admitQuote + 4 setPricePools since run A17 (WETH and GBPA admitted later; 29 calls in run A12,
+        # 31 before it)
+        self.assertEqual(len(lines), 27)
         self.assertIn("LineControl pause()", lines[0])
         self.assertIn("admitQuote(", "".join(lines))
         lines, _ = self.check(load(CANARY))
@@ -169,16 +177,16 @@ class Checks(unittest.TestCase):
             json.dump(with_fixture_salt(load(CANARY)), f)
         CANARY_ = canary
         code, out = self.run_main("anchors", "--bundle", CONFIGURE, "--bundle", CANARY_, "--nonce", "0", "--config", cp,
-                                  "--predicted", PREDICTED, "--out", sheet, "--rpc-url", "https://rpc.mainnet.arc.io")
+                                  "--predicted", PREDICTED, "--out", sheet, "--rpc-url", arc())
         self.assertEqual(code, 0, out)
         rows = load(sheet)["anchors"]
         self.assertEqual([r["nonce"] for r in rows], [0, 1])
         code, out = self.run_main("verify", "--bundle", CANARY_, "--nonce", "1", "--config", cp, "--predicted",
-                                  PREDICTED, "--anchors", sheet, "--rpc-url", "https://rpc.mainnet.arc.io")
+                                  PREDICTED, "--anchors", sheet, "--rpc-url", arc())
         self.assertEqual(code, 0, out)
         self.assertIn("Portal9 verify-batch PASSED", out)
         code, out = self.run_main("verify", "--bundle", CANARY_, "--nonce", "2", "--config", cp, "--predicted",
-                                  PREDICTED, "--anchors", sheet, "--rpc-url", "https://rpc.mainnet.arc.io")  # no anchor
+                                  PREDICTED, "--anchors", sheet, "--rpc-url", arc())  # no anchor
         self.assertEqual(code, 1)
         self.assertIn("0 entries", out)
         tampered = load(sheet)
@@ -186,7 +194,7 @@ class Checks(unittest.TestCase):
         with open(sheet, "w") as f:
             json.dump(tampered, f)
         code, out = self.run_main("verify", "--bundle", CANARY_, "--nonce", "1", "--config", cp, "--predicted",
-                                  PREDICTED, "--anchors", sheet, "--rpc-url", "https://rpc.mainnet.arc.io")
+                                  PREDICTED, "--anchors", sheet, "--rpc-url", arc())
         self.assertEqual(code, 1)
         self.assertIn("anchor sheet's SafeTx hash", out)
 
@@ -334,7 +342,10 @@ def no_network():
 
 
 # ---------------------------------------------------------------- re-audit RA-T-2: every argument bound
-FIX_INIT_HASH = "0x8376fcdf4922bc13dc3830cd61ea020d53aa964cfc79d9444b7c667d3b4b5c56"  # its first hook salt is 101
+# keccak256(b"verify_batch test stub hook init code 31"): its first hook salt under the .anvil HookFactory is 166 (run A6
+# regenerated the .anvil set at 45f3f996's build; the earlier stub hash 0x8376fcdf…5c56 gave 101 under the old factory
+# and 10,764 under this one)
+FIX_INIT_HASH = "0x657b9640c3fde5f66c02c3fa8261ad6e67766c4e9584adf1eaa5c911d4e147fc"
 ATTACKER = "0x" + "a7" * 20
 
 
@@ -544,6 +555,71 @@ class ArgumentsBound(unittest.TestCase):
         b["transactions"].insert(3, copy.deepcopy(launch_tx))
         self.refused(b, "2 calls to the Portal, not one launch")
 
+    def test_AF_16_timing_fields_within_1_10_of_the_live_value(self):
+        """AF-16 (CONFIRMED 2026-10-16): maxSeedQuote at most 1.10 x the live seed (was 2 x), the dev-lock canary's
+        opening buy at most 1.10 x $50 at the live price (was 1.5 x); the live values reach the caller (the anchor
+        sheet's `liveValues`)."""
+        base = with_fixture_salt(load(CANARY), self.idx)
+        p = self.chain.launch_args(base)
+        seed = p["maxSeedQuote"] * 100 // 105  # the stub's live seed
+        cap = seed * 110 // 100
+        self.refused(with_launch(base, self.idx, maxSeedQuote=cap + 1), "maxSeedQuote in")
+        self.refused(with_launch(base, self.idx, maxSeedQuote=seed * 15 // 10), "1.10 x the live seed")  # 1.5 x: passed
+        live = {}
+        vb.check_arguments(base, cfg(), load(PREDICTED), self.idx, self.chain, live)
+        self.assertEqual((live["liveSeed"], live["maxSeedQuoteCap"]), (seed, cap))
+        eurc = with_fixture_salt(bundle("canary-EURC"), self.idx)
+        q = self.chain.launch_args(eurc)
+        live = {}
+        vb.check_arguments(eurc, cfg(), load(PREDICTED), self.idx, self.chain, live)
+        self.assertEqual(live["openingBuyCap"], live["liveOpeningBuy"] * 110 // 100)
+        self.assertLessEqual(q["openingBuyQuote"], live["openingBuyCap"])
+        self.refused(with_launch(eurc, self.idx, openingBuyQuote=live["openingBuyCap"] + 1), "the opening buy in")
+        self.refused(with_launch(eurc, self.idx, openingBuyQuote=live["liveOpeningBuy"] * 14 // 10), "1.10 x")
+
+    def test_AF_86_a_batch_rebuilt_by_runbook_6_3_keeps_its_kind_and_the_AF_16_checks(self):
+        """AF-86 item 7: runbook §6.3's rebuild appends " (rebuilt, runbook 6.3)" to meta.name; NAME_RE refused it, so
+        a rebuilt canary batch could not be verified at all. It keeps its kind, and AF-16's 1.10 x bound still holds."""
+        base = with_fixture_salt(load(CANARY), self.idx)
+        rebuilt = copy.deepcopy(base)
+        rebuilt["meta"]["name"] += vb.REBUILT_SUFFIX
+        self.assertEqual(vb.batch_kind(rebuilt), vb.batch_kind(base))
+        vb.check_arguments(rebuilt, cfg(), load(PREDICTED), self.idx, self.chain, {})
+        seed = self.chain.launch_args(base)["maxSeedQuote"] * 100 // 105
+        bad = with_launch(base, self.idx, maxSeedQuote=seed * 110 // 100 + 1)
+        bad["meta"]["name"] += vb.REBUILT_SUFFIX
+        self.refused(bad, "maxSeedQuote in")
+        for kind in (load(CONFIGURE), bundle("canary-fund")):
+            k = copy.deepcopy(kind)
+            k["meta"]["name"] += vb.REBUILT_SUFFIX
+            self.assertEqual(vb.batch_kind(k), vb.batch_kind(kind))
+        for suffix in (" (rebuilt)", " (rebuilt, runbook 6.3) (rebuilt, runbook 6.3)", " (rebuilt, runbook 6.4)"):
+            b = copy.deepcopy(base)
+            b["meta"]["name"] += suffix
+            self.refused(b, "is not a bundle this deploy generates", rpc=None)
+
+    def test_AF_93_a_bundle_is_bound_to_its_predicted_file(self):
+        """AF-93 (DR-D-24, PRE_HANDOFF_DELTA §3 Low 5): `meta.portal9PredictedSha256` must be the predicted file read
+        now; the production config refuses a bundle without it; a rehearsal one without it is only noted."""
+        import tempfile
+        b = load(CONFIGURE)
+        self.assertIsNone(vb.check_predicted_binding(b, PREDICTED, rehearsal=True))  # the committed .anvil set is bound
+        del b["meta"]["portal9PredictedSha256"]  # a bundle from before AF-93 (the .anvil set before run A6)
+        self.assertIsNotNone(vb.check_predicted_binding(b, PREDICTED, rehearsal=True))
+        with self.assertRaisesRegex(vb.Refused, "names no predicted file"):
+            vb.check_predicted_binding(b, PREDICTED, rehearsal=False)
+        b["meta"]["portal9PredictedSha256"] = vb.file_sha256(PREDICTED)
+        for rehearsal in (False, True):
+            self.assertIsNone(vb.check_predicted_binding(b, PREDICTED, rehearsal))
+        d = tempfile.mkdtemp()
+        other = os.path.join(d, "pred.json")
+        with open(PREDICTED) as f, open(other, "w") as g:
+            g.write(f.read() + " ")  # one byte more: another file
+        with self.assertRaisesRegex(vb.Refused, "another predicted file"):
+            vb.check_predicted_binding(b, other)
+        with self.assertRaisesRegex(vb.Refused, "does not exist"):
+            vb.check_predicted_binding(b, os.path.join(d, "missing.json"))
+
     def test_the_dev_lock_canary_and_a_basket_canary(self):
         eurc = with_fixture_salt(bundle("canary-EURC"), self.idx)
         self.assertEqual(self.args_ok(eurc), "canary")
@@ -613,11 +689,11 @@ class ArgumentsBound(unittest.TestCase):
             json.dump(b, f)
         run = Checks.run_main
         code, out = run(self, "anchors", "--bundle", bad, "--nonce", "0", "--config", cp, "--predicted", PREDICTED,
-                        "--out", sheet, "--rpc-url", "https://rpc.mainnet.arc.io")
+                        "--out", sheet, "--rpc-url", arc())
         self.assertEqual(code, 1, out)
         self.assertIn("RA-T-2", out)
         code, out = run(self, "anchors", "--bundle", good, "--nonce", "0", "--config", cp, "--predicted", PREDICTED,
-                        "--out", sheet, "--rpc-url", "https://rpc.mainnet.arc.io")
+                        "--out", sheet, "--rpc-url", arc())
         self.assertEqual(code, 0, out)
         sha = vb.file_sha256(bad)  # an attacker's sheet entry for the swapped file does not help either
         sh = load(sheet)
@@ -625,14 +701,215 @@ class ArgumentsBound(unittest.TestCase):
         with open(sheet, "w") as f:
             json.dump(sh, f)
         code, out = run(self, "verify", "--bundle", bad, "--nonce", "0", "--config", cp, "--predicted", PREDICTED,
-                        "--anchors", sheet, "--rpc-url", "https://rpc.mainnet.arc.io")
+                        "--anchors", sheet, "--rpc-url", arc())
         self.assertEqual(code, 1, out)
         self.assertIn("RA-T-2", out)
         self.assertNotIn("PASSED", out)
         code, out = run(self, "verify", "--bundle", good, "--nonce", "0", "--config", cp, "--predicted", PREDICTED,
-                        "--anchors", sheet, "--rpc-url", "https://rpc.mainnet.arc.io")
+                        "--anchors", sheet, "--rpc-url", arc())
         self.assertEqual(code, 0, out)
         self.assertIn("every argument of the canary bundle re-derived or inside its allowed set (RA-T-2)", out)
+
+
+class UnpricedChain(ChainStub):
+    """ChainStub with some quotes' QuoteRegistry.priceUsd not ok (a drained pool: the reason a canary is dropped)."""
+
+    def __init__(self, unpriced=(), **kw):
+        super().__init__(**kw)
+        self.unpriced = {vb.lo(q) for q in unpriced}
+
+    def call(self, method, params, cache=True):
+        if method == "eth_call" and params[0]["data"].startswith(vb.selector("priceUsd(address)")) and \
+                "0x" + params[0]["data"][-40:] in self.unpriced:
+            return "0x" + vb.abicodec.encode([("elem", "uint256")] * 2 + [("elem", "bool")], [0, 0, False]).hex()
+        return super().call(method, params, cache)
+
+
+def deploy_tool():
+    from importlib.machinery import SourceFileLoader
+    from importlib.util import module_from_spec, spec_from_loader
+    ld = SourceFileLoader("p9d_vb", os.path.join(os.path.dirname(os.path.dirname(HERE)), "tools", "portal9-deploy"))
+    m = module_from_spec(spec_from_loader("p9d_vb", ld))
+    ld.exec_module(m)
+    return m
+
+
+@unittest.skipUnless(HAS_BUILD, "no build in contracts-portal9/out (forge build script)")
+class T1DropWithoutShift(unittest.TestCase):
+    """Run A21 (T1, Andrew's round 7): after `canary-manifest --drop`, no batch's nonce moves; the dropped canary's
+    nonce is a Safe rejection that anchors and verifies; the superseded claims file verifies at NO nonce; the fund
+    batch verifies at its own nonce only, and still does when the dropped quote has no live price (before run A21
+    `check_fund` refused after a drop); the rebuilt claims verifies at the claims nonce."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.pd = deploy_tool()
+        cls.idx = vb.abi_index()
+        cls.man0 = load(os.path.join(DEPLOY, "portal9-canary-manifest.anvil.json"))
+
+    def setUp(self):
+        self.addCleanup(vb.use_manifest, None)
+
+    def dropped(self, name):
+        """A temp deploy folder: the anvil config (as the rehearsal fills it), the committed canary, fund and claims
+        batches, and the manifest after `--drop name` with its rebuilt claims and rejection files."""
+        d = tempfile.mkdtemp()
+        cp = os.path.join(d, "portal9-deploy-config.anvil.json")
+        with open(cp, "w") as f:
+            json.dump(cfg(), f)
+        for c in self.man0["canaries"] + [self.man0["fund"], self.man0["claims"]]:
+            with open(os.path.join(DEPLOY, c["file"]), "rb") as f, open(os.path.join(d, c["file"]), "wb") as g:
+                g.write(f.read())
+        claims_path = os.path.join(d, self.man0["claims"]["file"])
+        g = next(c for c in self.man0["canaries"] if c["name"] == name)
+        out, rebuilt, rej = self.pd.drop_canary(self.man0, name, "priceUsd not ok; M dropped it", load(claims_path),
+                                                g["safeTxNonce"], vb.file_sha256(claims_path), cfg()["addresses"]["safe"],
+                                                vb.file_sha256(PREDICTED))
+        for fn, obj in ((out["claims"]["file"], rebuilt), (out["rejections"][-1]["file"], rej),
+                        ("portal9-canary-manifest.anvil.json", out)):
+            with open(os.path.join(d, fn), "w") as f:
+                json.dump(obj, f, indent=2)
+        vb.use_manifest(os.path.join(d, "portal9-canary-manifest.anvil.json"))
+        return d, cp, out, claims_path
+
+    def test_T1_every_position(self):
+        names = [c["name"] for c in self.man0["canaries"]]
+        self.assertEqual(len(names), 7)
+        for name in names:
+            d, cp, man, old_claims = self.dropped(name)
+            rej = os.path.join(d, man["rejections"][-1]["file"])
+            nonce = man["rejections"][-1]["safeTxNonce"]
+            self.assertEqual(nonce, next(c["safeTxNonce"] for c in self.man0["canaries"] if c["name"] == name))
+            fund = os.path.join(d, man["fund"]["file"])
+            for n in range(0, 21):  # the old claims file at no nonce; the fund at its own only; the rejection likewise
+                with self.assertRaisesRegex(vb.Refused, "SUPERSEDED"):
+                    vb.require_manifest_nonce(old_claims, load(old_claims), n)
+                if n != man["fund"]["safeTxNonce"]:
+                    with self.assertRaisesRegex(vb.Refused, "verifies only at its own nonce"):
+                        vb.require_manifest_nonce(fund, load(fund), n)
+                if n != nonce:
+                    with self.assertRaisesRegex(vb.Refused, "verifies only at its own nonce"):
+                        vb.require_manifest_nonce(rej, load(rej), n)
+            self.assertEqual(vb.require_manifest_nonce(fund, load(fund), 10), 10)
+            self.assertEqual(man["fund"]["safeTxNonce"], 10)
+            self.assertEqual((man["dexFactory"]["safeTxNonce"], man["priceVenue"]["safeTxNonce"]), (13, 14))
+            # the rebuilt claims (at 11) and the fund (with the dropped quote's price gone) pass their checks
+            quote = next(c["quote"] for c in self.man0["canaries"] if c["name"] == name)
+            chain = UnpricedChain(unpriced=[quote])
+            rebuilt = os.path.join(d, man["claims"]["file"])
+            self.assertEqual(vb.require_manifest_nonce(rebuilt, load(rebuilt), 11), 11)
+            self.assertEqual(vb.check_arguments(load(rebuilt), cfg(), load(PREDICTED), self.idx, chain), "claims")
+            vb.require_manifest_nonce(fund, load(fund), 10)
+            self.assertEqual(vb.check_arguments(load(fund), cfg(), load(PREDICTED), self.idx, chain), "fund", name)
+            self.assertEqual(vb.check_arguments(load(rej), cfg(), load(PREDICTED), self.idx, None), "rejection")
+            with self.assertRaisesRegex(vb.Refused, "dropped in the canary manifest"):
+                vb.check_arguments(load(os.path.join(DEPLOY, g_file(self.man0, name))), cfg(), load(PREDICTED),
+                                   self.idx, chain)
+
+    def test_T1_the_rejection_and_the_fund_anchor_and_verify_end_to_end(self):
+        d, cp, man, old_claims = self.dropped("EURC")
+        chain = UnpricedChain(unpriced=[cfg()["quotes"]["EURC"]["address"]], nonce=4)
+        saved = vb.make_rpc
+        vb.make_rpc = lambda url, rehearsal=False: chain
+        self.addCleanup(setattr, vb, "make_rpc", saved)
+        rej, fund, sheet = (os.path.join(d, man["rejections"][0]["file"]), os.path.join(d, man["fund"]["file"]),
+                            os.path.join(d, "anchors.json"))
+        run = Checks.run_main
+        code, out = run(self, "anchors", "--bundle", rej, "--nonce", "4", "--config", cp, "--predicted", PREDICTED,
+                        "--out", sheet, "--rpc-url", arc())
+        self.assertEqual(code, 0, out)
+        row = load(sheet)["anchors"][0]
+        safe = cfg()["addresses"]["safe"]
+        want = vb.safe_tx_hash(dict(to=safe, value=0, data="0x", operation=0, safeTxGas=0, baseGas=0, gasPrice=0,
+                                    gasToken=vb.ZERO, refundReceiver=vb.ZERO), 4, safe, 5042)
+        self.assertEqual((row["to"].lower(), row["operation"], row["safeTxHash"]), (safe.lower(), 0, want))
+        proposed = os.path.join(d, "proposed.json")  # what the Safe UI's Reject proposes at nonce 4
+        with open(proposed, "w") as f:
+            json.dump({"to": safe, "value": "0", "data": "0x", "operation": 0, "safeTxGas": "0", "baseGas": "0",
+                       "gasPrice": "0", "gasToken": vb.ZERO, "refundReceiver": vb.ZERO, "nonce": 4, "safeTxHash": want}, f)
+        code, out = run(self, "verify", "--bundle", rej, "--nonce", "4", "--config", cp, "--predicted", PREDICTED,
+                        "--anchors", sheet, "--safe-tx", proposed, "--rpc-url", arc())
+        self.assertEqual(code, 0, out)
+        self.assertIn("Portal9 verify-batch PASSED", out)
+        code, out = run(self, "verify", "--bundle", rej, "--nonce", "5", "--config", cp, "--predicted", PREDICTED,
+                        "--anchors", sheet, "--rpc-url", arc())
+        self.assertEqual(code, 1, out)
+        code, out = run(self, "anchors", "--bundle", fund, "--nonce", "10", "--config", cp, "--predicted", PREDICTED,
+                        "--out", sheet, "--rpc-url", arc())
+        self.assertEqual(code, 0, out)
+        self.assertIn("not bounded live", out)
+        code, out = run(self, "verify", "--bundle", fund, "--nonce", "10", "--config", cp, "--predicted", PREDICTED,
+                        "--anchors", sheet, "--rpc-url", arc())
+        self.assertEqual(code, 0, out)
+        for n in ("9", "11"):  # the old fund batch can never execute at the claims nonce (Andrew's case)
+            code, out = run(self, "verify", "--bundle", fund, "--nonce", n, "--config", cp, "--predicted", PREDICTED,
+                            "--anchors", sheet, "--rpc-url", arc())
+            self.assertEqual(code, 1, out)
+            self.assertIn("verifies only at its own nonce", out)
+        code, out = run(self, "verify", "--bundle", old_claims, "--nonce", "11", "--config", cp, "--predicted",
+                        PREDICTED, "--anchors", sheet, "--rpc-url", arc())
+        self.assertEqual(code, 1, out)
+        self.assertIn("SUPERSEDED", out)
+        f = load(fund)  # a fund batch that is not the build's: the dropped share cannot be bounded
+        f["transactions"][1]["data"] = f["transactions"][1]["data"][:-2] + "ff"
+        with open(fund, "w") as g:
+            json.dump(f, g)
+        code, out = run(self, "anchors", "--bundle", fund, "--nonce", "10", "--config", cp, "--predicted", PREDICTED,
+                        "--out", sheet, "--rpc-url", arc())
+        self.assertEqual(code, 1, out)
+        self.assertIn("not the one the build wrote", out)
+
+    def test_T1_a_rejection_is_exactly_the_safe_uis_reject(self):
+        d, cp, man, _ = self.dropped("XAUM")
+        rej = load(os.path.join(d, man["rejections"][0]["file"]))
+        for bad in ({"value": "1"}, {"data": "0x00"}, {"to": "0x" + "11" * 20}):
+            b = copy.deepcopy(rej)
+            b["transactions"][0].update(bad)
+            with self.assertRaisesRegex(vb.Refused, "exactly one transaction to the Safe itself"):
+                vb.check_arguments(b, cfg(), load(PREDICTED), self.idx, None)
+        b = copy.deepcopy(rej)
+        b["transactions"].append(dict(rej["transactions"][0]))
+        with self.assertRaisesRegex(vb.Refused, "exactly one transaction"):
+            vb.check_targets(b, cfg(), load(PREDICTED))
+        b = copy.deepcopy(rej)
+        b["meta"]["name"] = b["meta"]["name"].replace("nonce 6", "nonce 7")
+        with self.assertRaisesRegex(vb.Refused, "not the manifest's rejection nonce"):
+            vb.check_arguments(b, cfg(), load(PREDICTED), self.idx, None)
+        b["meta"]["name"] = b["meta"]["name"].replace("XAUM", "USDC")
+        with self.assertRaisesRegex(vb.Refused, "does not list USDC as dropped"):
+            vb.check_arguments(b, cfg(), load(PREDICTED), self.idx, None)
+        lines, tx = vb.check_batch(rej, cfg(), self.idx, {}, vb.multisend_call_only())
+        self.assertEqual((tx["to"], tx["data"], tx["operation"]), (rej["transactions"][0]["to"], "0x", 0))
+
+
+@unittest.skipUnless(HAS_BUILD, "no build in contracts-portal9/out (forge build script)")
+class R1VenueStepNonce(unittest.TestCase):
+    """Run A21 (R1): 12.11b's venue batch is planned in the canary manifest (`priceVenue`): with the manifest beside the
+    config, it anchors and verifies at `priceVenue.safeTxNonce` only; without a manifest (a later, unplanned venue
+    batch, runbook 6.7 after deploy) any nonce, as before."""
+
+    def test_R1_the_venue_batch_at_the_manifests_nonce_only(self):
+        import venues
+        self.addCleanup(vb.use_manifest, None)
+        man = load(os.path.join(DEPLOY, "portal9-canary-manifest.anvil.json"))
+        d = tempfile.mkdtemp()
+        path = os.path.join(d, man["priceVenue"]["file"])
+        b, _ = venues.build(cfg(), load(PREDICTED), man["priceVenue"]["factory"], venues.APPROVE, PREDICTED)
+        with open(path, "w") as f:
+            json.dump(b, f)
+        with open(os.path.join(d, "portal9-canary-manifest.anvil.json"), "w") as f:
+            json.dump(man, f)
+        self.assertIsNone(vb.require_manifest_nonce(path, b, 3))  # no manifest in use: unplanned
+        vb.use_manifest(os.path.join(d, "portal9-canary-manifest.anvil.json"))
+        self.assertEqual(man["priceVenue"]["safeTxNonce"], 14)
+        self.assertEqual(vb.require_manifest_nonce(path, b, 14), 14)
+        for n in (13, 15):
+            with self.assertRaisesRegex(vb.Refused, "planned at Safe tx nonce 14"):
+                vb.require_manifest_nonce(path, b, n)
+
+
+def g_file(man, name):
+    return next(c["file"] for c in man["canaries"] if c["name"] == name)
 
 
 class Loopback(unittest.TestCase):
@@ -696,3 +973,53 @@ class Signers(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class T2ConfigPinned(unittest.TestCase):
+    """Run A21 (T2, Andrew's round 7): anchors and verify take every argument from --config, so a --config whose quote
+    address or decimals differ from the committed config's is refused, and each anchor row records the config's
+    sha256, which every signer's verify must reproduce."""
+
+    def write(self, c):
+        d = tempfile.mkdtemp()
+        p = os.path.join(d, "config.json")
+        with open(p, "w") as f:
+            json.dump(c, f)
+        return p
+
+    def test_T2_swapped_address_or_decimals(self):
+        self.assertEqual(vb.config_identity(cfg(), self.write(cfg())), vb.file_sha256(self.write(cfg())))
+        for q, k, v, want in (("EURC", "address", "0x" + "a7" * 20, "quotes.EURC.address 0xa7"),
+                              ("cirBTC", "decimals", 18, "quotes.cirBTC.decimals 18 is not the committed 8"),
+                              ("USDC", "decimals", "6", "quotes.USDC.decimals '6' is not the committed 6")):
+            c = cfg()
+            c["quotes"][q][k] = v
+            with self.assertRaisesRegex(vb.Refused, want):
+                vb.config_identity(c, self.write(c))
+            code, out = Checks.run_main(self, "anchors", "--bundle", CONFIGURE, "--nonce", "0", "--config",
+                                        self.write(c), "--predicted", PREDICTED, "--out",
+                                        os.path.join(tempfile.mkdtemp(), "s.json"))
+            self.assertEqual(code, 1, out)
+            self.assertIn("its quotes are not the committed deploy config's", out)
+
+    def test_T2_the_anchor_row_records_the_config_and_verify_reproduces_it(self):
+        saved = vb.make_rpc
+        chain = ChainStub()
+        vb.make_rpc = lambda url, rehearsal=False: chain
+        self.addCleanup(setattr, vb, "make_rpc", saved)
+        cp = self.write(cfg())
+        sheet = os.path.join(tempfile.mkdtemp(), "anchors.json")
+        code, out = Checks.run_main(self, "anchors", "--bundle", CONFIGURE, "--nonce", "0", "--config", cp,
+                                    "--predicted", PREDICTED, "--out", sheet)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(load(sheet)["anchors"][0]["configSha256"], vb.file_sha256(cp))
+        code, out = Checks.run_main(self, "verify", "--bundle", CONFIGURE, "--nonce", "0", "--config", cp,
+                                    "--predicted", PREDICTED, "--anchors", sheet, "--rpc-url", arc())
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"--config sha256 {vb.file_sha256(cp)}", out)
+        other = cfg()
+        other["measuredAtBlock"] += 1  # the same quotes, another file: not the config the sheet was made from
+        code, out = Checks.run_main(self, "verify", "--bundle", CONFIGURE, "--nonce", "0", "--config", self.write(other),
+                                    "--predicted", PREDICTED, "--anchors", sheet, "--rpc-url", arc())
+        self.assertEqual(code, 1, out)
+        self.assertIn("the anchor sheet's row was made from another config", out)

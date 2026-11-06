@@ -10,6 +10,7 @@ import {TickMath} from "v4-core/libraries/TickMath.sol";
 import {PoolKey} from "v4-core/types/PoolKey.sol";
 import {PoolId} from "v4-core/types/PoolId.sol";
 import {BalanceDelta} from "v4-core/types/BalanceDelta.sol";
+import {SwapParams} from "v4-core/types/PoolOperation.sol";
 import {FullMath} from "v4-core/libraries/FullMath.sol";
 import {ArgusV6Token} from "../../src/ArgusV6Token.sol";
 import {ArgusV6Escrow} from "../../src/ArgusV6Escrow.sol";
@@ -61,6 +62,7 @@ contract ArgusV6PortalTest is P1dBase {
         int24 tickBond;
         uint256 quotePriceUsd;
         uint256 launchFee;
+        address launcher; // v2.32 (AF-121)
     }
 
     struct Data {
@@ -80,6 +82,7 @@ contract ArgusV6PortalTest is P1dBase {
         int24 tickBond;
         uint256 quotePriceUsd;
         uint256 launchFee;
+        address launcher; // v2.32 (AF-121)
     }
 
     function _launchedLog(Vm.Log[] memory logs) internal view returns (Launched_ memory e) {
@@ -105,6 +108,7 @@ contract ArgusV6PortalTest is P1dBase {
                 e.tickBond = d.tickBond;
                 e.quotePriceUsd = d.quotePriceUsd;
                 e.launchFee = d.launchFee;
+                e.launcher = d.launcher;
                 return e;
             }
         }
@@ -196,6 +200,7 @@ contract ArgusV6PortalTest is P1dBase {
         assertEq(e.tickBond, r.tickBond);
         assertEq(e.quotePriceUsd, p.quote == USDC ? 1e18 : 2e18);
         assertEq(e.launchFee, 0);
+        assertEq(e.launcher, CREATOR, "launcher = the EOA creator (AF-121)");
         // R-POR-10: the record and the listing.
         assertEq(r.quote, p.quote);
         assertEq(r.poolId, e.poolId);
@@ -275,7 +280,8 @@ contract ArgusV6PortalTest is P1dBase {
     ///         `SnipeListTooLong`, `DuplicateSnipe`, `ReservedAddress` (snipe), `PayoutFieldOfOtherMode`,
     ///         `ReservedAddress` (payee), `ReservedAddress` (opening-buy recipient), `TokenSaltUsed`, `PartsSaltUsed`;
     ///         5 `HookMismatch`; 11 `SeedTooExpensive`. Every one of them happens before any deploy (no factory is
-    ///         called). Step 12's `BundleCrossedTheBond` then `Slippage` come after the deploys (R-POR-5 test).
+    ///         called). Step 12's `Slippage` comes after the deploys (R-POR-5 test; v2.32 AF-100: the opening buy may
+    ///         cross the bond, so `BundleCrossedTheBond` is gone).
     function test_R_POR_3_everyRefusalInStatedOrder() public {
         address q = quotes[3]; // 8 decimals, quote = currency1
         // A used token salt and used parts salt, for the step-3 address checks.
@@ -471,38 +477,171 @@ contract ArgusV6PortalTest is P1dBase {
     }
 
     // ================================================================ R-POR-5: the opening buy
-    /// @notice R-POR-5 / R-MCAP-6: the opening buy (one recipient, `MAX_BUNDLE = 1`, no size cap below the bond) fails if
-    ///         the pool tick after it is at or past the bond (`BundleCrossedTheBond`), or if `out < minTokensOut`
-    ///         (`Slippage`). `minTokensOut = out` exactly passes. Both orderings.
-    function test_R_POR_5_R_MCAP_6_openingBuyNeverCrossesTheBond() public {
+    /// @notice R-POR-5 / R-MCAP-6 (v2.32, AF-100, J10, M 2026-10-17): the opening buy (one recipient, `MAX_BUNDLE = 1`,
+    ///         no size cap) may cross the bond; only `out < minTokensOut` (`Slippage`) refuses it. A buy of 5,000 quote
+    ///         ($10,000, past the ~$8,107 that reaches $45,000) launches and leaves the pool tick past the bond tick;
+    ///         `minTokensOut = out + 1` still reverts `Slippage` and `out` exactly passes. Both orderings. The opening
+    ///         buy stays OPENING (taxed, surcharge-exempt): its fee is the tax exactly, no surcharge.
+    ///         Cites R-POR-5 (spec v2.32 §0.24, AF-100: the bond check is struck).
+    function test_R_POR_5_R_MCAP_6_openingBuyMayCrossTheBond() public {
         for (uint256 o; o < 2; ++o) {
             address q = quotes[4 + o]; // 18 decimals, both orderings
             LaunchParams memory p = _params(CREATOR, q);
             p.openingBuyRecipient = RECIPIENT;
-            // From $2,500 of market cap, reaching $45,000 takes sqrt(2,500 x 45,000) - 2,500 = ~$8,107 of buying:
-            // 5,000 quote ($10,000) crosses. With an impossible `minTokensOut` too, the bond refusal comes first.
             p.openingBuyQuote = 5_000e18;
-            p.minTokensOut = type(uint256).max;
             _fund(q, CREATOR, 1e40);
-            _expectLaunchRevert(p, IArgusV6Portal.BundleCrossedTheBond.selector);
-            // A large buy below the bond ($6,000): dry-run it to learn `out`, then require out + 1 and out.
-            p.openingBuyQuote = 3_000e18;
-            p.minTokensOut = 0;
+            // Dry-run to learn `out`, then require out + 1 (refused) and out (launches).
             uint256 snap = vm.snapshotState();
             address token = _launch(p, CREATOR);
             uint256 out = IERC20(token).balanceOf(RECIPIENT);
-            int24 tick = _tick(token);
-            LaunchRecord memory r = portal.launches(token);
-            assertTrue(o == 0 ? tick > r.tickBond : tick < r.tickBond, "below the bond");
             vm.revertToState(snap);
             p.minTokensOut = out + 1;
+            _expectLaunchRevert(p, IArgusV6Portal.Slippage.selector);
+            p.minTokensOut = type(uint256).max;
             _expectLaunchRevert(p, IArgusV6Portal.Slippage.selector);
             p.minTokensOut = out;
             vm.recordLogs();
             token = _launch(p, CREATOR);
+            Vm.Log[] memory logs = vm.getRecordedLogs();
             assertEq(IERC20(token).balanceOf(RECIPIENT), out);
-            _assertOpeningBuyLog(vm.getRecordedLogs(), token, 3_000e18, out);
+            _assertOpeningBuyLog(logs, token, 5_000e18, out);
+            LaunchRecord memory r = portal.launches(token);
+            int24 tick = _tick(token);
+            assertTrue(o == 0 ? tick <= r.tickBond : tick >= r.tickBond, "the opening buy crossed the bond");
+            // OPENING class: taxed (1%), surcharge-exempt, in second 0.
+            _assertFee(ArgusV6TaxHook(r.hook), logs, 5_000e18, p.buyTaxBps, true);
         }
+    }
+
+    /// @notice J10 latch (AF-100; the dev team, 2026-10-19: R-HOOK-7 as written). What an opening buy past the bond does
+    ///         to the bond latch, measured: (1) the launch itself never latches (seed and opening buy are FULL and
+    ///         SURCHARGE-ONLY, R-HOOK-7), so `bonded()` is false when `launch` returns; (2) a public buy in the SAME
+    ///         block after the launch does not latch either: the latch compares the BLOCK-OPENING tick (R-MCAP-7),
+    ///         and the launch block opened at the start tick; (3) the first public-class swap of the NEXT block latches
+    ///         (its block-opening tick is the post-launch tick, past the bond), here a small sell, on a priced quote
+    ///         (the shared bond price read) and on USDC (`isUsd`, no read). So an opening buy past the bond latches
+    ///         on the first public swap after the launch block, never within the launch.
+    ///         Cites R-POR-5 (spec v2.32 §0.24, AF-100: the latch result recorded).
+    function test_J10_openingBuyPastTheBondLatchesOnTheNextBlocksFirstPublicSwap() public {
+        address[2] memory qs = [quotes[4], USDC];
+        uint256[2] memory buys = [uint256(5_000e18), 10_000e6];
+        for (uint256 i; i < 2; ++i) {
+            LaunchParams memory p = _params(CREATOR, qs[i]);
+            p.openingBuyRecipient = RECIPIENT;
+            p.openingBuyQuote = buys[i];
+            _finalize(p, CREATOR);
+            address token = _launch(p, CREATOR);
+            LaunchRecord memory r = portal.launches(token);
+            ArgusV6TaxHook h = ArgusV6TaxHook(r.hook);
+            (PoolKey memory k, bool q0) = _key(token);
+            int24 afterLaunch = _tick(token);
+            assertTrue(q0 ? afterLaunch <= r.tickBond : afterLaunch >= r.tickBond, "past the bond");
+            assertFalse(h.bonded(), "(1) the launch never latches");
+            // (2) Same block, after the window's 3 s (no surcharge), a public buy: the block opened below the bond.
+            vm.warp(vm.getBlockTimestamp() + 3);
+            // forge-lint: disable-next-line(unsafe-typecast)
+            _swap(STRANGER, k, q0, true, -int256(10 ** IERC20Metadata(qs[i]).decimals()));
+            assertFalse(h.bonded(), "(2) the launch block opened at the start tick");
+            // (3) Next block: the first public-class swap latches, at the block-opening tick.
+            vm.roll(vm.getBlockNumber() + 1);
+            int24 open = _tick(token);
+            vm.recordLogs();
+            // forge-lint: disable-next-line(unsafe-typecast)
+            _swap(RECIPIENT, k, q0, false, -int256(1e18));
+            assertTrue(h.bonded(), "(3) the next block's first public swap latches");
+            Vm.Log[] memory logs = vm.getRecordedLogs();
+            bool seen;
+            for (uint256 j; j < logs.length; ++j) {
+                if (logs[j].emitter == address(h) && logs[j].topics[0] == IArgusV6TaxHook.Bonded.selector) {
+                    (int24 t,,) = abi.decode(logs[j].data, (int24, uint256, uint256));
+                    assertEq(t, open, "Bonded at the block-opening tick");
+                    seen = true;
+                }
+            }
+            assertTrue(seen, "Bonded emitted");
+        }
+    }
+
+    /// @notice AF-100 with a dev lock: an opening buy past the bond with `lockBps` 5,000 launches; the FULL output is
+    ///         split exactly (half to the vault for the recipient, the rest liquid), and the tick is past the bond.
+    ///         Cites R-POR-5 (spec v2.32 §0.24, AF-100: the dev-lock path past the bond).
+    function test_R_POR_5_devLockOpeningBuyPastTheBond() public {
+        address q = quotes[4];
+        LaunchParams memory p = _params(CREATOR, q);
+        p.openingBuyRecipient = RECIPIENT;
+        p.openingBuyQuote = 5_000e18;
+        p.devLock = DevLock(5_000, 30 days, 7 days, 10);
+        _finalize(p, CREATOR);
+        vm.recordLogs();
+        address token = _launch(p, CREATOR);
+        (,, uint256 out) = _openingBuyLog(vm.getRecordedLogs(), token);
+        LaunchRecord memory r = portal.launches(token);
+        int24 tick = _tick(token);
+        assertTrue(r.tokenIsToken0 ? tick >= r.tickBond : tick <= r.tickBond, "past the bond");
+        uint256 locked = out * 5_000 / 10_000;
+        assertEq(IERC20(token).balanceOf(address(vault)), locked, "the locked half in the vault");
+        assertEq(IERC20(token).balanceOf(RECIPIENT), out - locked, "the rest liquid");
+        assertEq(vault.lockedTotal(token), locked);
+    }
+
+    /// @notice AF-104 (R3; accepted, M 2026-10-18; no code change): a dust SELL in second 0. The tax on the quote
+    ///         output rounds UP (`quoteFeeFromGross`, R-HOOK-11) and the surcharge rounds DOWN (`_surcharge`), so a
+    ///         sell whose gross quote is under 100 base units can pay more than R-HOOK-5's 9,900 bps of its gross, up
+    ///         to all of it, never more; a sell whose rounded-up tax would take its whole gross reverts. A normal sell
+    ///         in the same second stays within the cap.
+    ///         Cites R-HOOK-5 (spec v2.32 §0.24, AF-104: the dust case recorded as accepted).
+    function test_R_HOOK_5_dustSellInSecondZero() public {
+        LaunchParams memory p = _params(CREATOR, USDC);
+        p.openingBuyRecipient = RECIPIENT;
+        p.openingBuyQuote = 100e6;
+        _finalize(p, CREATOR);
+        address token = _launch(p, CREATOR);
+        ArgusV6TaxHook h = ArgusV6TaxHook(portal.launches(token).hook);
+        (PoolKey memory k, bool q0) = _key(token);
+        bool overCap;
+        uint256 amount = 1e18; // about 2-5 base units of USDC at this price
+        for (uint256 i; i < 12; ++i) {
+            vm.recordLogs();
+            // forge-lint: disable-next-line(unsafe-typecast)
+            _swap(RECIPIENT, k, q0, false, -int256(amount));
+            (uint256 gross, uint256 fee, uint256 sur) = _sellFee(h, vm.getRecordedLogs());
+            assertLe(fee + sur, gross, "never more than the gross");
+            if ((fee + sur) * 10_000 > gross * 9_900) overCap = true;
+            amount *= 2;
+        }
+        assertTrue(overCap, "a dust sell pays above 9,900 bps of its gross (accepted)");
+        // A sell of a tenth of a token, worth under one base unit: gross 0, which the rounded-up tax would take
+        // whole; refused (`_swap`'s own mint and approvals ran above, so the trader's swap is the next call).
+        SwapParams memory sp;
+        sp.zeroForOne = !q0; // a sell pays the token in
+        sp.amountSpecified = -1e17;
+        sp.sqrtPriceLimitX96 = sp.zeroForOne ? TickMath.MIN_SQRT_PRICE + 1 : TickMath.MAX_SQRT_PRICE - 1;
+        vm.prank(RECIPIENT, RECIPIENT);
+        vm.expectRevert();
+        trader.swap(k, sp);
+        // A normal sell in second 0: within the cap.
+        vm.recordLogs();
+        // forge-lint: disable-next-line(unsafe-typecast)
+        _swap(RECIPIENT, k, q0, false, -int256(1_000_000e18));
+        (uint256 g2, uint256 f2, uint256 s2) = _sellFee(h, vm.getRecordedLogs());
+        assertGt(s2, 0, "second 0: the surcharge applies");
+        assertLe((f2 + s2) * 10_000, g2 * 9_900 + 10_000, "within the cap (one unit of rounding)");
+    }
+
+    /// @dev The sell's (gross quote, tax, surcharge) from its `FeeBooked` (gross = the trader's net + both).
+    function _sellFee(ArgusV6TaxHook h, Vm.Log[] memory logs) internal view returns (uint256 gross, uint256 fee, uint256 sur) {
+        uint256 net;
+        for (uint256 k; k < logs.length; ++k) {
+            if (logs[k].emitter == address(h) && logs[k].topics[0] == IArgusV6TaxHook.FeeBooked.selector) {
+                (,, fee,,,, sur) = abi.decode(logs[k].data, (bool, bool, uint256, uint256, uint256, uint256, uint256));
+            }
+            if (logs[k].emitter == USDC && logs[k].topics[0] == keccak256("Transfer(address,address,uint256)")
+                && address(uint160(uint256(logs[k].topics[1]))) == address(pm)
+                && address(uint160(uint256(logs[k].topics[2]))) == RECIPIENT) {
+                net = abi.decode(logs[k].data, (uint256));
+            }
+        }
+        gross = net + fee + sur;
     }
 
     /// @notice Delta D1 (I8b, owner ruling 2026-10-08): the opening buy's `-amountIn` is a checked `SafeCast.toInt256`.
@@ -511,6 +650,7 @@ contract ArgusV6PortalTest is P1dBase {
     ///         token units with `OpeningBuy.quoteIn = q` (false). It now reverts at the cast,
     ///         `SafeCastOverflowedUintToInt(q)`; the permit paths reject it earlier (ArgusV6PortalPermit). A normal
     ///         opening buy still emits the exact `quoteIn`.
+    ///         Cites R-POR-5 as amended in spec v2.29 (the opening buy amount is a checked `SafeCast.toInt256`).
     function test_DeltaD1_I8b_openingBuyAmountIsCheckedCast() public {
         address q = quotes[4];
         uint256 huge = type(uint256).max - 1e21 + 1; // 2^256 - 10^21
@@ -1319,6 +1459,8 @@ contract ArgusV6PortalTest is P1dBase {
     ///         (recipient = openingBuyRecipient, tokensOut = the full output); the vault's `Locked` carries the locked
     ///         amount, names the Portal as depositor and the absolute first unlock; the lock is the vault's record.
     ///         Cites R-VV-13 (spec v2.30 §6.13).
+    ///         Cites R-POR-9 as amended in spec v2.30 (`OpeningBuy` unchanged with a dev lock; the vault's `Locked`
+    ///         alongside).
     function test_VestingVault_devLockPlainLaunchSplitsAtLockBps() public {
         uint16[3] memory bpsCases = [uint16(1), 5_000, 10_000];
         for (uint256 i; i < 3; ++i) {
@@ -1374,6 +1516,7 @@ contract ArgusV6PortalTest is P1dBase {
     ///         other field must be 0; with `count != 0`, `lockBps` must be in [1, 10,000]; and a lock needs an opening
     ///         buy (`DevLockWithoutBuy`). Each refusal leaves the predicted token undeployed.
     ///         Cites R-VV-13 (spec v2.30 §6.13).
+    ///         Cites R-POR-2 as amended in spec v2.30 (the `devLock` launch parameter and its shape rules).
     function test_VestingVault_devLockShapeRefusedBeforeAnyDeploy() public {
         address q = quotes[0];
         _fund(q, CREATOR, 1e40);

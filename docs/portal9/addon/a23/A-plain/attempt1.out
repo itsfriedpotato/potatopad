@@ -1,0 +1,320 @@
+
+# A23-plain rehearsal log (2026-11-02T22:25Z); node "anvil/v1.7.1", chain 5042, block 23926200; USDC mode standin (anvil_nodeInfo.network plain, hardfork Bpo1)
+# step	tx	gas	status	command
+== usdc 22:25:30
+usdc	anvil_setCode 0xC6AD664ac6679F4Ce74e10E91449C93Ec1ae3cA6 <ArcUsdcAnvilStandIn runtime, 1633 bytes> (REHEARSAL-ONLY; the proxy 0x3600000000000000000000000000000000000000 is kept)
+usdc	check: balanceOf(holder) = 56762796208 [5.676e10] (native/1e12 = 56762796208)
+== gas 22:28:12
+gas	tx 0x0011e5131dc712ebb3d748c01e6df4352619f0471a4361730e0d35887a7fb9c6	gas 21000	status 0x1	cast send 0x1818000000000000000000000000000000001818 --value 5ether --from 0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc
+gas	tx 0x3590f7794329d720757b830c3a116ebd86be554f4e2302e2a794573f9d7af0bb	gas 21000	status 0x1	cast send 0xDe91000000000000000000000000000000000DE9 --value 10ether --from 0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc
+gas	tx 0x04b3e0887c7a473431a5dc81f8de09c8f14a9d20c9de254a733afc9bba1db0d8	gas 21000	status 0x1	cast send 0xC4EA700000000000000000000000000000C4EA70 --value 5ether --from 0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc
+gas	tx 0x11a62839e9450dc597acfc49d078478bb6fb2e8e876a64437162d3b5456652be	gas 30360	status 0x1	cast send 0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266 --value 20ether --from 0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc
+gas	tx 0x55c27fb9a93542027298bb626ad84ed50e666ee6be6a19e7cd195367f99ba337	gas 21000	status 0x1	cast send 0x00000000000000000000000000000000000A11CE --value 5ether --from 0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc
+gas	tx 0xbe67806e31f7f1c8ac43b238103540db91db318711ddd639e092602916a164e9	gas 21000	status 0x1	cast send 0x00000000000000000000000000000000000b0b01 --value 5ether --from 0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc
+gas\tlocal anvil_setBalance keeper 0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266 = 1000000000000000000000 wei (REHEARSAL-ONLY)
+== standins 22:34:10
+{"safe": "0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5", "creationTx": "0x73a66869788e3a1924ebe64f8c0b4f22dcca39de85777369d453ccc37e8eaa19", "gasUsed": 259568}
+portal9-deploy: note: AUDIT is not set; rehearsal config portal9-deploy-config.anvil.json (`_standIns`) is not bound to an audited commit
+portal9-deploy: note: 32 address(es) in the config are all one case (no EIP-55 checksum); tools/deploy-config/preflight.py lists the inputs among them
+portal9-deploy: config docs/portal9/deploy/portal9-deploy-config.anvil.json, predicted docs/portal9/deploy/portal9-predicted-addresses.anvil.json
+Safe creation verified: tx 0x73a66869788e3a1924ebe64f8c0b4f22dcca39de85777369d453ccc37e8eaa19 (block 23,926,207, from 0x1818000000000000000000000000000000001818)
+  createProxyWithNonce on the canonical v1.4.1 SafeProxyFactory 0x4e1dcf7ad4e460cfd30791ccc4f9c8a4f820ec67
+  singleton 0x41675c099f32341bf84bfc5382af534df5c7461a (Safe); setup delegatecall: none (to 0x0000000000000000000000000000000000000000); slot 0 after creation: 0x41675c099f32341bf84bfc5382af534df5c7461a
+  2 owners, threshold 2, fallbackHandler 0x0000000000000000000000000000000000000000, payment 0 (paymentReceiver 0x0000000000000000000000000000000000000000, inert); 2 logs, none unexpected
+gas	tx 0x6b7e5edc2283ccfce58ff3af902f071af871352e01ce16ed1062b88161201592	gas 27329	status 0x1	cast send 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5 --value 5ether --from 0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc
+== predict 22:34:41
+predict	tools/portal9-deploy predict  (PORTAL9_CONFIG=docs/portal9/deploy/portal9-deploy-config.anvil.json)
+portal9-deploy: note: AUDIT is not set; rehearsal config portal9-deploy-config.anvil.json (`_standIns`) is not bound to an audited commit
+portal9-deploy: note: 32 address(es) in the config are all one case (no EIP-55 checksum); tools/deploy-config/preflight.py lists the inputs among them
+portal9-deploy: config docs/portal9/deploy/portal9-deploy-config.anvil.json, predicted docs/portal9/deploy/portal9-predicted-addresses.anvil.json
+bundle	tools/portal9-deploy bundle
+portal9-deploy: note: AUDIT is not set; rehearsal config portal9-deploy-config.anvil.json (`_standIns`) is not bound to an audited commit
+portal9-deploy: note: 32 address(es) in the config are all one case (no EIP-55 checksum); tools/deploy-config/preflight.py lists the inputs among them
+portal9-deploy: config docs/portal9/deploy/portal9-deploy-config.anvil.json, predicted docs/portal9/deploy/portal9-predicted-addresses.anvil.json
+portal9-deploy: portal9-predicted-addresses.anvil.json equals the recomputed predictions
+== stageA 22:34:48
+stageA	forge script script/DeployPortal9Line.s.sol:DeployPortal9Line --rpc-url http://127.0.0.1:8575 --unlocked --sender 0xDe91000000000000000000000000000000000DE9 --broadcast 
+== addon gates 22:39:42
+refused	a rehearsal config (DEPLOY-12)	portal9-broadcast: REFUSED: a rehearsal config (_standIns): use tools/portal9-rehearsal (DEPLOY-12)
+refused	raw key material in the environment (DEPLOY-13)	portal9-broadcast: REFUSED: raw key material in the environment (DEPLOYER_PRIVATE_KEY): unset it; sign with --ledger, --trezor or --account only (DEPLOY-13)
+refused	no wallet flag (DEPLOY-13)	portal9-broadcast: REFUSED: exactly one of --ledger, --trezor or --account NAME (DEPLOY-13: hardware wallet or keystore)
+refused	two wallet flags (DEPLOY-13)	portal9-broadcast: REFUSED: exactly one of --ledger, --trezor or --account NAME (DEPLOY-13: hardware wallet or keystore)
+refused	a sender that is not addresses.deployer	portal9-broadcast: REFUSED: --sender is not addresses.deployer (None)
+== addon before stage B 22:39:42
+substituted, as a fork needs: signer_checks -> --unlocked; require_approved -> the forge gate's rehearsal branch; addon_env -> the .anvil files. Every other gate of addon_main runs as written.
+portal9-deploy: note: AUDIT is not set; rehearsal config portal9-deploy-config.anvil.json (`_standIns`) is not bound to an audited commit
+portal9-deploy: note: 32 address(es) in the config are all one case (no EIP-55 checksum); tools/deploy-config/preflight.py lists the inputs among them
+portal9-deploy: portal9-predicted-addresses.anvil.json equals the recomputed predictions
+Safe creation verified: tx 0x73a66869788e3a1924ebe64f8c0b4f22dcca39de85777369d453ccc37e8eaa19 (block 23,926,207, from 0x1818000000000000000000000000000000001818)
+  createProxyWithNonce on the canonical v1.4.1 SafeProxyFactory 0x4e1dcf7ad4e460cfd30791ccc4f9c8a4f820ec67
+  singleton 0x41675c099f32341bf84bfc5382af534df5c7461a (Safe); setup delegatecall: none (to 0x0000000000000000000000000000000000000000); slot 0 after creation: 0x41675c099f32341bf84bfc5382af534df5c7461a
+  2 owners, threshold 2, fallbackHandler 0x0000000000000000000000000000000000000000, payment 0 (paymentReceiver 0x0000000000000000000000000000000000000000, inert); 2 logs, none unexpected
+REFUSED: stage B has not run: the Portal 0xedB5e89801B764cC39ae75DF1F356d67Dc6A3574 does not answer quoteRegistry() = 0x543cF4cd5FB10c1e1B4037Dd971844a84054226b; the add-on deploys after the line
+== stageB 22:39:51
+stageB	tools/portal9-deploy prewire --rpc-url http://127.0.0.1:8575
+stageB	forge script script/DeployPortal9Portal.s.sol:DeployPortal9Portal --rpc-url http://127.0.0.1:8575 --unlocked --sender 0xDe91000000000000000000000000000000000DE9 --broadcast --libraries src/libraries/ArgusV6LaunchMath.sol:ArgusV6LaunchMath:0x50B1E69522704f0cec1b0Bf3f41D0e9a9DF1E916 --out out/linked --cache-path cache/linked
+== bundle1 22:41:01
+{"hash": "0xb84c4399fbd2b21ef0af8ead208e14938077e66f7ce2687796d5b7e275291e69", "gasUsed": 1937890, "nonce": 1, "approvals": ["0x53011f8ebd9a0d35acfa225229c95640b5400ae7eb3d37e4fedc14fcf8f707dc", "0x1c2fd1431e73be75aff0e637875367392ab0143a12144621c0f7753f98a2a84a"]}
+bundle1  Safe nonce = 1
+== fundsafe 22:45:33
+fundSafe	tx 0xc0dd2f0e8782d4662f8a0693006edb08961eda306690d779f9351c9b2d93a19f	gas 81379	status 0x1	cast send 0x3600000000000000000000000000000000000000 transfer(address,uint256) 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5 1000000 --from 0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc
+fundSafe	tx 0xcad59933aefa7bd732e9af3ec53d0ea50389795350cef9bc28867e6fa37514ba	gas 62159	status 0x1	cast send 0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1 transfer(address,uint256) 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5 444217 --from 0x7b79fd67c7bbc938340f0769bf8a64ab9b43e1d5
+fundSafe	tx 0xed49dc4e4b01bbfacc42328544c331442616f022633a155f98a9becad22469b4	gas 67770	status 0x1	cast send 0xeCe5cA8bf9220718E5727754026757512212cb3c transfer(address,uint256) 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5 40000000000000000000 --from 0x79c2e3c38893924643b383489c96303988532e3c
+fundSafe	Safe balances: USDC 6000000 [6e6] EURC 444217 [4.442e5] ARGUS 40000000000000000000 [4e19]
+== bundle2 22:46:29
+{"hash": "0x71583d9dabea6231c84b993d362858936eb90ead6da508c080654a59d0809617", "gasUsed": 2767003, "nonce": 2, "approvals": ["0x62f794a53bc701d2db4d306a2c5ed54d8b496ac6e147238843253e1f41ecc5d4", "0x7e139d7aa897623609fbef73ce9647f3aafc08798987f538938e94394338a904"]}
+bundle2  Safe nonce = 2
+== signers 22:48:16
+{"hash": "0xce1842272b1cbc3f4a3601085969db7955865d630e7db5cc7a8c9386077ab831", "gasUsed": 238241, "nonce": 3, "approvals": ["0xec5851c083576628e06f3cea74049ffdc311534b165f15f13c64df26afe6de82", "0x8c5df8fd21f474a0a18b1e7dfb1dbcb46341a2bb2008812e672e514723eea3f6"]}
+signers  Safe nonce = 3
+== check 22:48:31
+portal9-deploy: note: AUDIT is not set; rehearsal config portal9-deploy-config.anvil.json (`_standIns`) is not bound to an audited commit
+portal9-deploy: note: 32 address(es) in the config are all one case (no EIP-55 checksum); tools/deploy-config/preflight.py lists the inputs among them
+portal9-deploy: config docs/portal9/deploy/portal9-deploy-config.anvil.json, predicted docs/portal9/deploy/portal9-predicted-addresses.anvil.json
+Safe creation verified: tx 0x73a66869788e3a1924ebe64f8c0b4f22dcca39de85777369d453ccc37e8eaa19 (block 23,926,207, from 0x1818000000000000000000000000000000001818)
+  createProxyWithNonce on the canonical v1.4.1 SafeProxyFactory 0x4e1dcf7ad4e460cfd30791ccc4f9c8a4f820ec67
+  singleton 0x41675c099f32341bf84bfc5382af534df5c7461a (Safe); setup delegatecall: none (to 0x0000000000000000000000000000000000000000); slot 0 after creation: 0x41675c099f32341bf84bfc5382af534df5c7461a
+  2 owners, threshold 2, fallbackHandler 0x0000000000000000000000000000000000000000, payment 0 (paymentReceiver 0x0000000000000000000000000000000000000000, inert); 2 logs, none unexpected
+check	forge script script/CheckPortal9.s.sol:CheckPortal9 --rpc-url http://127.0.0.1:8575
+== fundcanary 22:48:33
+fundCanary	tx 0x4b90d1e2f1b2ae5d273a06934b8ec54444da8a570fa0dd33e8b88705434db1c1	gas 47191	status 0x1	cast send 0x3600000000000000000000000000000000000000 transfer(address,uint256) 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5 2002000000 --from 0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc
+fundCanary	tx 0xf38fede20d54da9fa987de9a8401203607e14211d482ddcf1af26fbc83b6fd70	gas 45071	status 0x1	cast send 0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1 transfer(address,uint256) 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5 2002000000 --from 0x7b79fd67c7bbc938340f0769bf8a64ab9b43e1d5
+fundCanary	tx 0xe658469078f8f657aca71846fe0a6fbfa9f7c413ee75be48444c7abf6ff22a98	gas 62159	status 0x1	cast send 0x171A4217b86A807A64eB94757Db6849fb4bDbAA0 transfer(address,uint256) 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5 2010000 --from 0x04c43c42b7a39604e40859b6f5de46c25cb2b49c
+fundCanary	local anvil_setBalance holder 0xa854ec2b611e79c5de3e1e96733a5489c1d11444 = 1000000000000000000 wei for gas (REHEARSAL-ONLY)
+fundCanary	tx 0x1d2c2b33b5ae4942e99f88330857865a5ac105a5bc049514b9519c7b1e79c31e	gas 58882	status 0x1	cast send 0x178b01f61CBeA1D2a5581Fe1621Be607835EC349 transfer(address,uint256) 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5 501000000000000000 --from 0xa854ec2b611e79c5de3e1e96733a5489c1d11444
+fundCanary	tx 0xae1bda1b1b4eede43578d86ed91e70e7270b524e8fadb0c5646b367c274177b5	gas 50682	status 0x1	cast send 0xeCe5cA8bf9220718E5727754026757512212cb3c transfer(address,uint256) 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5 150100000000000000000000 --from 0x79c2e3c38893924643b383489c96303988532e3c
+== canarybundle 22:49:21
+canaryBundle	launchesPaused = true
+canaryBundle	tools/portal9-deploy bundle --rpc-url http://127.0.0.1:8575 --safe-nonce 3
+portal9-deploy: note: AUDIT is not set; rehearsal config portal9-deploy-config.anvil.json (`_standIns`) is not bound to an audited commit
+portal9-deploy: note: 32 address(es) in the config are all one case (no EIP-55 checksum); tools/deploy-config/preflight.py lists the inputs among them
+portal9-deploy: config docs/portal9/deploy/portal9-deploy-config.anvil.json, predicted docs/portal9/deploy/portal9-predicted-addresses.anvil.json
+portal9-deploy: portal9-predicted-addresses.anvil.json equals the recomputed predictions
+canaryBundle	manifest docs/portal9/deploy/portal9-canary-manifest.anvil.json: 7 canaries (5 quotes + 2 baskets), 0 skipped; nonce() after the canaries 10, after the fund 11, after the claims 12, after the unpause 13
+== canary 22:51:25
+canary-USDC	launchesPaused = true
+canary-USDC	eth_call Portal.launch(<this batch's params>) from the trader 0xC4EA700000000000000000000000000000C4EA70: reverted LaunchesPaused (0x07b3e48e)
+{"hash": "0x50bb85c03f68b9d13dcc9ca7c771fe82195c03874d87115889eeb49d3598b9bd", "gasUsed": 11211643, "nonce": 4, "approvals": ["0x19176f639f693ce6d739d2d1f4213bd5f03025c21312043b23be435571daff62", "0x74bd2ea2a940617411f8478bc4242ae49f60b1ffeffa9627cceaf57832498af7"]}
+canary-USDC	launchesPaused = true
+canary-USDC	allowance(Safe, Portal) on 0x3600000000000000000000000000000000000000 = 0 (batch of 5 calls)
+canary-EURC	launchesPaused = true
+canary-EURC	eth_call Portal.launch(<this batch's params>) from the trader 0xC4EA700000000000000000000000000000C4EA70: reverted LaunchesPaused (0x07b3e48e)
+{"hash": "0x24d5ee477a8f5092e937c0190ca4879228cd87ad95d38989145dcc29c3c503ef", "gasUsed": 11696876, "nonce": 5, "approvals": ["0x478b3ba21f1057b175dfa2da5a16718b7d4970d34ecf1f9be7f4670e00cf4c32", "0x19d612e8d4ac00e1624802cc7abbe8912b90572184e09e6a69154207cd79414d"]}
+canary-EURC	launchesPaused = true
+canary-EURC	allowance(Safe, Portal) on 0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1 = 0 (batch of 5 calls)
+canary-cirBTC	launchesPaused = true
+canary-cirBTC	eth_call Portal.launch(<this batch's params>) from the trader 0xC4EA700000000000000000000000000000C4EA70: reverted LaunchesPaused (0x07b3e48e)
+{"hash": "0x6550644ea67401571d70a6a8eb404add548148680920226f383b07703f309f36", "gasUsed": 11258982, "nonce": 6, "approvals": ["0x3fd6765b699ef88a03ea5b487c7b17e28bb17212de33c025506fcdce1275a5cc", "0xd0d04e5eaf530abc0af3b18b2955d9c04f45bfff0fd58c8a4bccf2f5575105ed"]}
+canary-cirBTC	launchesPaused = true
+canary-cirBTC	allowance(Safe, Portal) on 0x171A4217b86A807A64eB94757Db6849fb4bDbAA0 = 0 (batch of 5 calls)
+canary-XAUM	launchesPaused = true
+canary-XAUM	eth_call Portal.launch(<this batch's params>) from the trader 0xC4EA700000000000000000000000000000C4EA70: reverted LaunchesPaused (0x07b3e48e)
+{"hash": "0xf225c93f54fc5bbd9c6007a7c27c8f32d334748b32351d76bf587ab2df07d908", "gasUsed": 11215316, "nonce": 7, "approvals": ["0x162c87564719f4c243e531717f356be2335a3bfe4348cbeffd01805f661f5c21", "0xfa749f7526e26ddced27f931426e63810c43761a66c8d42f9cee2e5c8059c4b6"]}
+canary-XAUM	launchesPaused = true
+canary-XAUM	allowance(Safe, Portal) on 0x178b01f61CBeA1D2a5581Fe1621Be607835EC349 = 0 (batch of 5 calls)
+canary-ARGUS	launchesPaused = true
+canary-ARGUS	eth_call Portal.launch(<this batch's params>) from the trader 0xC4EA700000000000000000000000000000C4EA70: reverted LaunchesPaused (0x07b3e48e)
+{"hash": "0x7cad55ac8e9b743133320c2ca58676aaac735f727af33bb8f540f887093696dc", "gasUsed": 11216210, "nonce": 8, "approvals": ["0xa5612c956202489663bea2d4f23f7e2b84b6b498aea5fe6245bd47982715d7c8", "0x27a7d93ebc78459bf11226b7bd8d714f323d89410a800c827ddcac24a4dc4858"]}
+canary-ARGUS	launchesPaused = true
+canary-ARGUS	allowance(Safe, Portal) on 0xeCe5cA8bf9220718E5727754026757512212cb3c = 0 (batch of 5 calls)
+canary-bUSDC-EURC	launchesPaused = true
+canary-bUSDC-EURC	eth_call Portal.launch(<this batch's params>) from the trader 0xC4EA700000000000000000000000000000C4EA70: reverted LaunchesPaused (0x07b3e48e)
+{"hash": "0x8c40ae5c8fb8430e48d575f8415c8e572a7f2fca82828ed0f03a5673ec44a3f8", "gasUsed": 11392229, "nonce": 9, "approvals": ["0xf6c5ff569d46d3ddc87d3d7c8add5e43ccd602a99b07bbdecd47cb971e2f9d65", "0xc5d7787dc600923af98beb0d6ceb908a5461a71314c3e6492b42bb91c5f0ea78"]}
+canary-bUSDC-EURC	launchesPaused = true
+canary-bUSDC-EURC	allowance(Safe, Portal) on 0x8C15bb08a06983dB413745CB215D80FF4E5Ede31 = 0 (batch of 8 calls)
+canary-bUSDC-EURC	allowance(Safe, basket) on constituent 0x3600000000000000000000000000000000000000 = 0
+canary-bUSDC-EURC	allowance(Safe, basket) on constituent 0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1 = 0
+canary-bUSDC-ARGUS	launchesPaused = true
+canary-bUSDC-ARGUS	eth_call Portal.launch(<this batch's params>) from the trader 0xC4EA700000000000000000000000000000C4EA70: reverted LaunchesPaused (0x07b3e48e)
+{"hash": "0xa90b2a3e775cb9fe2df2196fecfef0af87676c595ae008e528d110e9c30bb794", "gasUsed": 11391999, "nonce": 10, "approvals": ["0x9679d80ae4f8b90df4d9c2b0fb1f519a19cd79e66c67c1718b7fa170b17dd1fe", "0xfc17068c9474917d8cf1391d0cca4137345d216a74956684d0fa3435276e7636"]}
+canary-bUSDC-ARGUS	launchesPaused = true
+canary-bUSDC-ARGUS	allowance(Safe, Portal) on 0x5cF7a6722E50f5546f439e00693C3F3Bf89Ce62d = 0 (batch of 8 calls)
+canary-bUSDC-ARGUS	allowance(Safe, basket) on constituent 0x3600000000000000000000000000000000000000 = 0
+canary-bUSDC-ARGUS	allowance(Safe, basket) on constituent 0xeCe5cA8bf9220718E5727754026757512212cb3c = 0
+canary  Safe nonce = 10
+== fundtrader 23:10:28
+fundTrader	launchesPaused = true
+fundTrader	before: trader 0xC4EA700000000000000000000000000000C4EA70 balance of 0x3600000000000000000000000000000000000000 = 5000000
+fundTrader	before: trader 0xC4EA700000000000000000000000000000C4EA70 balance of 0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1 = 0
+fundTrader	before: trader 0xC4EA700000000000000000000000000000C4EA70 balance of 0x171A4217b86A807A64eB94757Db6849fb4bDbAA0 = 0
+fundTrader	before: trader 0xC4EA700000000000000000000000000000C4EA70 balance of 0x178b01f61CBeA1D2a5581Fe1621Be607835EC349 = 0
+fundTrader	before: trader 0xC4EA700000000000000000000000000000C4EA70 balance of 0xeCe5cA8bf9220718E5727754026757512212cb3c = 0
+{"hash": "0x6fd613f13ed5563dd000149f23bceaf95f3d094845af20fc448f96f1122c131d", "gasUsed": 278680, "nonce": 11, "approvals": ["0xf751c1de21c3235db76b0aabf9ac45824c6a22408bd44711e9eab7a47bab29eb", "0xbaa24998c993c630d9c0d3850abdff1c24a4ec31e78bce2614aa5bc507045b42"]}
+fundTrader	after: trader 0xC4EA700000000000000000000000000000C4EA70 balance of 0x3600000000000000000000000000000000000000 = 845230883
+fundTrader	after: trader 0xC4EA700000000000000000000000000000C4EA70 balance of 0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1 = 559788617
+fundTrader	after: trader 0xC4EA700000000000000000000000000000C4EA70 balance of 0x171A4217b86A807A64eB94757Db6849fb4bDbAA0 = 498801
+fundTrader	after: trader 0xC4EA700000000000000000000000000000C4EA70 balance of 0x178b01f61CBeA1D2a5581Fe1621Be607835EC349 = 101405140351081560
+fundTrader	after: trader 0xC4EA700000000000000000000000000000C4EA70 balance of 0xeCe5cA8bf9220718E5727754026757512212cb3c = 39246224967272395797867
+fundTrader	0x3600000000000000000000000000000000000000: trader received 840230883 (= the batch's amount)
+fundTrader	0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1: trader received 559788617 (= the batch's amount)
+fundTrader	0x171A4217b86A807A64eB94757Db6849fb4bDbAA0: trader received 498801 (= the batch's amount)
+fundTrader	0x178b01f61CBeA1D2a5581Fe1621Be607835EC349: trader received 101405140351081560 (= the batch's amount)
+fundTrader	0xeCe5cA8bf9220718E5727754026757512212cb3c: trader received 39246224967272395797867 (= the batch's amount)
+fundTrader	launchesPaused = true
+fundTrader  Safe nonce = 11
+== trade 23:11:04
+trade	launchesPaused = true
+trade1	forge script script/CanaryPortal9.s.sol:CanaryPortal9Trade --rpc-url http://127.0.0.1:8575 --unlocked --sender 0xC4EA700000000000000000000000000000C4EA70 --broadcast 
+trade2	forge script script/CanaryPortal9.s.sol:CanaryPortal9Trade --rpc-url http://127.0.0.1:8575 --unlocked --sender 0xC4EA700000000000000000000000000000C4EA70 --broadcast 
+trade3	forge script script/CanaryPortal9.s.sol:CanaryPortal9Trade --rpc-url http://127.0.0.1:8575 --unlocked --sender 0xC4EA700000000000000000000000000000C4EA70 --broadcast 
+trade4	forge script script/CanaryPortal9.s.sol:CanaryPortal9Trade --rpc-url http://127.0.0.1:8575 --unlocked --sender 0xC4EA700000000000000000000000000000C4EA70 --broadcast 
+trade5	forge script script/CanaryPortal9.s.sol:CanaryPortal9Trade --rpc-url http://127.0.0.1:8575 --unlocked --sender 0xC4EA700000000000000000000000000000C4EA70 --broadcast 
+trade6	forge script script/CanaryPortal9.s.sol:CanaryPortal9Trade --rpc-url http://127.0.0.1:8575 --unlocked --sender 0xC4EA700000000000000000000000000000C4EA70 --broadcast 
+trade7	forge script script/CanaryPortal9.s.sol:CanaryPortal9Trade --rpc-url http://127.0.0.1:8575 --unlocked --sender 0xC4EA700000000000000000000000000000C4EA70 --broadcast 
+trade8	forge script script/CanaryPortal9.s.sol:CanaryPortal9Trade --rpc-url http://127.0.0.1:8575 --unlocked --sender 0xC4EA700000000000000000000000000000C4EA70 --broadcast 
+== plant 23:31:09
+plant	REHEARSAL-ONLY (R2-T-1 / R2-T-2): anvil_setBalance stranger 0x000000000000000000000000000000000000BAD1 (gas); vault 0x7fE811677013Efa292B5213533AcF8fE3B2Ff78b; EURC canary token 0xc89428a03329BD84E93Ab93260312cB434deBc52
+plant	tx 0x5a07e5bb12d4421501f50cad29e7a4d8ba1ee014a53772d8516d90d4cac1d465	gas 87752	status 0x1	cast send 0x128cC466B61f542da60c70e3aA11c10e19B84EDB transfer(address,uint256) 0x000000000000000000000000000000000000BAD1 1 --from 0x15ddce897d76ac39c188ade4d353711a60395315
+plant	tx 0x32ec4885eeb061a10993cdecfda10a35cf7e60cabb0f261a9191331e544e8025	gas 64037	status 0x1	cast send 0x128cC466B61f542da60c70e3aA11c10e19B84EDB approve(address,uint256) 0x7fE811677013Efa292B5213533AcF8fE3B2Ff78b 1 --from 0x000000000000000000000000000000000000BAD1
+plant	tx 0x4e87b7da0e37dbe00479719803d0bc63ff201c426886b54d32c8806dc2215874	gas 263171	status 0x1	cast send 0x7fE811677013Efa292B5213533AcF8fE3B2Ff78b lock(address,uint256,address,uint32,uint32,uint16) 0x128cC466B61f542da60c70e3aA11c10e19B84EDB 1 0x000000000000000000000000000000000000BAD1 604800 0 1 --from 0x000000000000000000000000000000000000BAD1
+plant	tx 0xa889858028e4414b9bacbfedeff739887a6b58977c14a2fcd730d76e39ad799c	gas 94274	status 0x1	cast send 0xc89428a03329BD84E93Ab93260312cB434deBc52 transfer(address,uint256) 0x000000000000000000000000000000000000BAD1 1 --from 0xC4EA700000000000000000000000000000C4EA70
+plant	tx 0xdc9f189d2289f5685d62cc6726b3bf07bb87ee7a164281b405acde2f6b0c73c7	gas 45941	status 0x1	cast send 0xc89428a03329BD84E93Ab93260312cB434deBc52 approve(address,uint256) 0x7fE811677013Efa292B5213533AcF8fE3B2Ff78b 1 --from 0x000000000000000000000000000000000000BAD1
+plant	tx 0x104c87f045d71ff5d334a204dc109de43e1ba0da2a199499efa35604de2ee90a	gas 198214	status 0x1	cast send 0x7fE811677013Efa292B5213533AcF8fE3B2Ff78b lock(address,uint256,address,uint32,uint32,uint16) 0xc89428a03329BD84E93Ab93260312cB434deBc52 1 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5 604800 0 1 --from 0x000000000000000000000000000000000000BAD1
+plant	REHEARSAL-ONLY: vault lockCount 3, lockCountOf(Safe) 2
+== converge 23:34:03
+converge	after 100 mined blocks (block 23926615):   PORTAL9_CANARY_CONVERGED 7/7
+== crank 23:38:16
+crank	launchesPaused = true
+{"measurement":"local rehearsal RPC probe","probes":[{"endpoint":"http://127.0.0.1:8575","measuredAt":"2026-11-02T23:38:26.738Z","chainId":5042,"head":23926615,"caps":{"logsMaxRange":500,"logsMaxTopics":32,"logsMaxAddresses":100,"historyDepth":"full","batchMax":50,"canSend":true,"simulate":"supported","finalized":true},"calls":9,"ms":10084,"outcome":"active","incomplete":[],"notes":[]}]}
+{"measurement":"P9 local launchCount plus production discovery","block":"23926615","count":"7","records":7,"expected":7,"from":"manifest","canaries":["USDC","EURC","cirBTC","XAUM","ARGUS","bUSDC-EURC","bUSDC-ARGUS"],"skipped":[],"dropped":[]}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+{"rehearsalSignatureGuard":{"client":"anvil/v1.7.1","chainId":5042},"localOnly":true}
+crank\tproduction keeper bounded pass complete; inspect per-duty proof counts before claiming GK15 acceptance
+== claim 23:58:00
+claim	launchesPaused = true
+{"hash": "0x6e783ccbb0cd9b8c78eaf9f0add0405ded6f9273bca822cf7252964474055da0", "gasUsed": 741957, "nonce": 12, "approvals": ["0xd5b049605fc3609ea9d480678d737000c781e3d1fa3bd32cc56ca0e2e57b917c", "0x729e2e5cee43d01837fe91117caba08b84005a75b4c7ee1b9163316ffba33b31"]}
+claim	the Safe's USDC: 1169428610 -> 1169428610
+claim  Safe nonce = 12
+== dryrun 23:58:19
+dryrun	launchesPaused = true
+dryrun	USDC: eth_call CreatorRegistry.ctoApply(token, 0x0000000000000000000000000000000000C70C70) from the desk 0xEa22A4Ac5052f4Ca9e7F3807ea0f10875eC78C4A: ok; eth_call recoverLeg(token, 0, 0x00000000000000000000000000000000000ECC0E) from the Safe: ok; creator of record still the Safe
+dryrun	EURC: eth_call CreatorRegistry.ctoApply(token, 0x0000000000000000000000000000000000C70C70) from the desk 0xEa22A4Ac5052f4Ca9e7F3807ea0f10875eC78C4A: ok; eth_call recoverLeg(token, 0, 0x00000000000000000000000000000000000ECC0E) from the Safe: ok; creator of record still the Safe
+dryrun	cirBTC: eth_call CreatorRegistry.ctoApply(token, 0x0000000000000000000000000000000000C70C70) from the desk 0xEa22A4Ac5052f4Ca9e7F3807ea0f10875eC78C4A: ok; eth_call recoverLeg(token, 0, 0x00000000000000000000000000000000000ECC0E) from the Safe: ok; creator of record still the Safe
+dryrun	XAUM: eth_call CreatorRegistry.ctoApply(token, 0x0000000000000000000000000000000000C70C70) from the desk 0xEa22A4Ac5052f4Ca9e7F3807ea0f10875eC78C4A: ok; eth_call recoverLeg(token, 0, 0x00000000000000000000000000000000000ECC0E) from the Safe: ok; creator of record still the Safe
+dryrun	ARGUS: eth_call CreatorRegistry.ctoApply(token, 0x0000000000000000000000000000000000C70C70) from the desk 0xEa22A4Ac5052f4Ca9e7F3807ea0f10875eC78C4A: ok; eth_call recoverLeg(token, 0, 0x00000000000000000000000000000000000ECC0E) from the Safe: ok; creator of record still the Safe
+dryrun	bUSDC-EURC: eth_call CreatorRegistry.ctoApply(token, 0x0000000000000000000000000000000000C70C70) from the desk 0xEa22A4Ac5052f4Ca9e7F3807ea0f10875eC78C4A: ok; eth_call recoverLeg(token, 0, 0x00000000000000000000000000000000000ECC0E) from the Safe: ok; creator of record still the Safe
+dryrun	bUSDC-ARGUS: eth_call CreatorRegistry.ctoApply(token, 0x0000000000000000000000000000000000C70C70) from the desk 0xEa22A4Ac5052f4Ca9e7F3807ea0f10875eC78C4A: ok; eth_call recoverLeg(token, 0, 0x00000000000000000000000000000000000ECC0E) from the Safe: ok; creator of record still the Safe
+== unpause 23:58:22
+unpause	launchesPaused = true
+{"hash": "0xf28edd8065f1dbd61dace9b5f729ccfcad5089bf23b8586f68f3400531dfecd5", "gasUsed": 60544, "nonce": 13, "approvals": ["0xbcf827307dd9b50e2c3ee489962300fcd132cd1a907e9015beccee030374345a", "0xc990dbacd85395583b2d9f639a6a2777b627d03e0ab619c4f79c15d79fc165cb"]}
+unpause	launchesPaused = false
+unpause  Safe nonce = 13
+== dexfactory 23:58:37
+dexFactory	launchesPaused = false
+dexFactory  Safe nonce = 13
+dexFactory	R2: SafeTx hash 0x94d557bee896155c8037f948860b1203db23faf9945fa023353cd86f2857694f at nonce 13 (Safe 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5, LineControl 0xcB04593C61CA23660CE7ee770F1211f1Ee9EDC8C); Andrew's vector 0x94d557bee896155c8037f948860b1203db23faf9945fa023353cd86f2857694f REPRODUCED
+{"hash": "0x84c518cc11cd0bc404001c09b253df31dccd3368f663dac5ef871e611eb516b0", "gasUsed": 79036, "nonce": 14, "approvals": ["0x63b20b434f153906bd2a8852cbc7eb2545d752859fd2b8e643ec6ddfe9998a56", "0xac21671963df51da8fe13ccbf3420cfe9e6864faa2fb53d4a77aed489588377c"]}
+dexFactory	dexFactories(0x7F83235643181E440433400a027618Cd50879751) = true 2 
+dexFactory	launchesPaused = false
+dexFactory  Safe nonce = 14
+== venue 23:58:55
+venue	launchesPaused = false
+venue  Safe nonce = 14
+venue	R2: SafeTx hash 0x2c657100e46ff65c3d4e736eb10b6679f9e92583083eb9707ef128a6db433599 at nonce 14 = the anchor sheet's (verify_batch.py anchors)
+venue	verify_batch.py verify at the pin: REFUSED: price venue approve AERO_CL: the venue on chain is not the pinned one: factory 0x7F83235643181E440433400a027618Cd50879751 runtime code hash (0 bytes) is 0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470, not the pinned 0xa1e59904fa067e5c6dd0fb484a46a61a49eb583dac80777bb51c9 (expected at the pin: 0x7F83 has no code before block 27,050,844; venues.py evidence runs at the live head)
+{"hash": "0x6fde287992d8770df9c8b269a56ebaeaac90cfd1115ac208c6e13989fad37732", "gasUsed": 104623, "nonce": 15, "approvals": ["0x0a5254b6b0798a37d81b3801585e7e406f1bf253bb33715bb4e70443c7cb0963", "0x85de668dba08fbbdb584a73925b298ea57f445728cff0ccd679d00e09fdb588b"]}
+venue	priceVenues(0x7F83235643181E440433400a027618Cd50879751) = true 0x4145524f5f4c4954455f54574150000000000000000000000000000000000000 
+venue	launchesPaused = false
+venue  Safe nonce = 15
+== postcheck 23:59:38
+postcheck	forge script CheckPortal9 (PORTAL9_CHECK_STAGE=post-unpause PORTAL9_CHECK_AFTER=12.11b PORTAL9_SAFE_NONCE=15)
+postcheck	R4: cast call QuoteRegistry pricePools(address)((address,bool,bytes32,address,bytes32,bool,uint8,uint32,uint128)[],uint16) EURC = [(0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f, false, 0x554e495f56335f54574150000000000000000000000000000000000000000000, 0x6fd5F2fb831940DcD61A98c5B3aCB7D8C6f3bFc1, 0x0000000000000000000000000000000000000000000000000000000000000000, false, 6, 960, 517077775894 [5.17e11])] 0 
+== compare 23:59:40
+byte-identical   portal9-predicted-addresses.anvil.json
+byte-identical   portal9-safe-bundle-configure.anvil.json
+byte-identical   portal9-safe-bundle-configure.anvil.md
+byte-identical   portal9-safe-bundle-baskets.anvil.json
+byte-identical   portal9-safe-bundle-baskets.anvil.md
+byte-identical   portal9-safe-bundle-canary-claims.anvil.json
+byte-identical   portal9-safe-bundle-canary-claims.anvil.md
+equal            portal9-canary-manifest.anvil.json, but fund.sha256 (caffffae3455... -> 439c2764ad85...), which follows the fund file
+time/price only  portal9-safe-bundle-canary-USDC.anvil.json: {'deadline': 1}
+time/price only  portal9-safe-bundle-canary-EURC.anvil.json: {'approve amount': 1, 'openingBuyQuote': 1, 'minTokensOut': 1, 'maxSeedQuote': 1, 'deadline': 1}
+time/price only  portal9-safe-bundle-canary-cirBTC.anvil.json: {'deadline': 1}
+time/price only  portal9-safe-bundle-canary-XAUM.anvil.json: {'approve amount': 1, 'maxSeedQuote': 1, 'deadline': 1}
+time/price only  portal9-safe-bundle-canary-ARGUS.anvil.json: {'approve amount': 1, 'maxSeedQuote': 1, 'deadline': 1}
+time/price only  portal9-safe-bundle-canary-bUSDC-EURC.anvil.json: {'approve amount': 3, 'mint amount': 1, 'maxSeedQuote': 1, 'expectedTermsHash': 1, 'deadline': 1}
+time/price only  portal9-safe-bundle-canary-bUSDC-ARGUS.anvil.json: {'approve amount': 3, 'mint amount': 1, 'maxSeedQuote': 1, 'expectedTermsHash': 1, 'deadline': 1}
+time/price only  portal9-safe-bundle-canary-fund.anvil.json: {'transfer amount': 5}
+deploy day: every target, selector and call the same; every other byte the same
+== addon-deploy 23:59:40
+substituted, as a fork needs: signer_checks -> --unlocked; require_approved -> the forge gate's rehearsal branch; addon_env -> the .anvil files. Every other gate of addon_main runs as written.
+portal9-deploy: note: AUDIT is not set; rehearsal config portal9-deploy-config.anvil.json (`_standIns`) is not bound to an audited commit
+portal9-deploy: note: 32 address(es) in the config are all one case (no EIP-55 checksum); tools/deploy-config/preflight.py lists the inputs among them
+portal9-deploy: portal9-predicted-addresses.anvil.json equals the recomputed predictions
+portal9-broadcast: forge script script/DeployAddon.s.sol:BroadcastAddon --rpc-url http://127.0.0.1:8575/… --sender 0xDe91000000000000000000000000000000000DE9
+Safe creation verified: tx 0x73a66869788e3a1924ebe64f8c0b4f22dcca39de85777369d453ccc37e8eaa19 (block 23,926,207, from 0x1818000000000000000000000000000000001818)
+  createProxyWithNonce on the canonical v1.4.1 SafeProxyFactory 0x4e1dcf7ad4e460cfd30791ccc4f9c8a4f820ec67
+  singleton 0x41675c099f32341bf84bfc5382af534df5c7461a (Safe); setup delegatecall: none (to 0x0000000000000000000000000000000000000000); slot 0 after creation: 0x41675c099f32341bf84bfc5382af534df5c7461a
+  2 owners, threshold 2, fallbackHandler 0x0000000000000000000000000000000000000000, payment 0 (paymentReceiver 0x0000000000000000000000000000000000000000, inert); 2 logs, none unexpected
+Compiling 60 files with Solc 0.8.26
+Solc 0.8.26 finished in 6.86s
+Compiler run successful!
+[2m2026-11-03T00:00:41.256795Z[0m [31mERROR[0m [2msharedbackend[0m[2m:[0m Failed to send/recv `basic` [3merr[0m[2m=[0mfailed to get account for 0x238213078DbD09f2D15F4c14c02300FA1b2A81BB: error sending request for url (http://127.0.0.1:8575/…); operation timed out [3maddress[0m[2m=[0m0x238213078DbD09f2D15F4c14c02300FA1b2A81BB
+Error: EVM error
+
+Context:
+- database error: failed to get account for 0x238213078DbD09f2D15F4c14c02300FA1b2A81BB: error sending request for url (http://127.0.0.1:8575/…); operation timed out
+portal9-broadcast: the simulation failed: nothing was sent
+addon_main --simulate: exit 1
+STOP addon-deploy

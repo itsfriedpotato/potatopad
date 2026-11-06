@@ -1,0 +1,120 @@
+{
+ "_comment": "Run D3 (T5): a recorded route's measure, AF-315, AF-329.",
+ "tests": [
+  "python3",
+  "-m",
+  "unittest",
+  "discover",
+  "-s",
+  "tools/deploy-config",
+  "-p",
+  "test_measure.py"
+ ],
+ "mutants": [
+  {
+   "id": "D3M-1",
+   "file": "tools/deploy-config/measure.py",
+   "find": "A18_HARMONIC_MIN_OVER_FLOOR = 0.25",
+   "replace": "A18_HARMONIC_MIN_OVER_FLOOR = 1.0",
+   "desc": "AF-315: A18's default back"
+  },
+  {
+   "id": "D3M-2",
+   "file": "tools/deploy-config/measure.py",
+   "find": "A18_MAX_POSITION_SHARE = 0.80",
+   "replace": "A18_MAX_POSITION_SHARE = 0.5",
+   "desc": "AF-315: A18's default back"
+  },
+  {
+   "id": "D3M-3",
+   "file": "tools/deploy-config/measure.py",
+   "find": "    return chunked_logs(rpc, POOL_MANAGER, [[T_SWAP4, T_MODLIQ], ids], frm, to) if ids else []",
+   "replace": "    return chunked_logs(rpc, POOL_MANAGER, [[T_SWAP4, T_MODLIQ], ids], frm, to)",
+   "desc": "AF-329: the whole PoolManager's week"
+  },
+  {
+   "id": "D3M-4",
+   "file": "tools/deploy-config/measure.py",
+   "find": "        if s[3] == 1:\n            start = i",
+   "replace": "        if s[3] == 1 and not start:\n            start = i",
+   "desc": "a re-added feed keeps its old samples"
+  },
+  {
+   "id": "D3M-5",
+   "file": "tools/deploy-config/measure.py",
+   "find": "    covers = samples[0][3] != 1  # no n = 1 in the scan: the feed is older than it",
+   "replace": "    covers = False  # no n = 1 in the scan: the feed is older than it",
+   "desc": "a feed older than the scan counts from the scan's first sample"
+  },
+  {
+   "id": "D3M-6",
+   "file": "tools/deploy-config/measure.py",
+   "find": "    gaps = [b - a for a, b in zip(ts, ts[1:])] + [now - ts[-1]]",
+   "replace": "    gaps = [b - a for a, b in zip(ts, ts[1:])]",
+   "desc": "the gap up to now ignored"
+  },
+  {
+   "id": "D3M-7",
+   "file": "tools/deploy-config/measure.py",
+   "find": "            \"pass\": age >= RECORDED_HISTORY_DAYS * 86_400 and gap <= RECORDED_MAX_GAP_S}",
+   "replace": "            \"pass\": age >= RECORDED_HISTORY_DAYS * 86_400}",
+   "desc": "(a) ignores a gap"
+  },
+  {
+   "id": "D3M-8",
+   "file": "tools/deploy-config/measure.py",
+   "find": "            \"pass\": age >= RECORDED_HISTORY_DAYS * 86_400 and gap <= RECORDED_MAX_GAP_S}\n",
+   "replace": "            \"pass\": gap <= RECORDED_MAX_GAP_S}\n",
+   "desc": "(a) ignores the age"
+  },
+  {
+   "id": "D3M-9",
+   "file": "tools/deploy-config/measure.py",
+   "find": "        segs.append((s[2], (times[nxt[0]] if nxt else now) - times[s[0]]))",
+   "replace": "        segs.append((s[2], (times[nxt[0]] if nxt else times[s[0]]) - times[s[0]]))",
+   "desc": "the last sample holds nothing"
+  },
+  {
+   "id": "D3M-10",
+   "file": "tools/deploy-config/measure.py",
+   "find": "            \"pass\": ratio is not None and ratio >= A18_HARMONIC_MIN_OVER_FLOOR}",
+   "replace": "            \"pass\": ratio is None or ratio >= A18_HARMONIC_MIN_OVER_FLOOR}",
+   "desc": "(b) passes with no reading"
+  },
+  {
+   "id": "D3M-11",
+   "file": "tools/deploy-config/measure.py",
+   "find": "    return usdc_depth_usd * (math.sqrt(1 + move) - 1) * (buy_tax_bps + sell_tax_bps) / 10_000",
+   "replace": "    return usdc_depth_usd * move * (buy_tax_bps + sell_tax_bps) / 10_000",
+   "desc": "the notional is not the curve's"
+  },
+  {
+   "id": "D3M-12",
+   "file": "tools/deploy-config/measure.py",
+   "find": "    return (liquidity / s if usdc_is_token0 else liquidity * s) / 10 ** usdc_decimals",
+   "replace": "    return (liquidity * s) / 10 ** usdc_decimals",
+   "desc": "USDC token0's depth"
+  },
+  {
+   "id": "D3M-13",
+   "file": "tools/deploy-config/measure.py",
+   "find": "    if locker_pool:\n        return {\"exempt\": True,",
+   "replace": "    if False:\n        return {\"exempt\": True,",
+   "desc": "no locker exemption"
+  },
+  {
+   "id": "D3M-14",
+   "file": "tools/deploy-config/measure.py",
+   "find": "            e[\"owner\"] = (lg[\"topics\"][2].lower(), lg[\"data\"][-64:])",
+   "replace": "            e[\"owner\"] = (lg[\"topics\"][2].lower(), \"\")",
+   "desc": "a position manager's tokens merge"
+  },
+  {
+   "id": "D3M-15",
+   "file": "tools/deploy-config/measure.py",
+   "find": "            \"pass\": conc[\"largestShareExact\"] <= A18_MAX_POSITION_SHARE}",
+   "replace": "            \"pass\": True}",
+   "desc": "(c) passes anything"
+  }
+ ]
+}

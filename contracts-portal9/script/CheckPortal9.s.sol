@@ -21,6 +21,7 @@ import {QuoteKind, PricePool, PricePoolSpec, VenueKind} from "../src/types/Argus
 import {Portal9Cfg, Portal9Line} from "./Portal9DeployBase.sol";
 import {Portal9Bundles} from "./Portal9SafeBundle.s.sol";
 import {Portal9PortalStage} from "./Portal9PortalStage.sol";
+import {Portal9ArcConstants} from "./Portal9ArcConstants.sol";
 
 /// @notice The Portal's views the checker reads: the wiring flag and its constructor immutables (IA3-006).
 interface IPortal9View {
@@ -48,7 +49,8 @@ interface ISafeOwned9 {
 ///         LINKED build); the Portal's immutables; every wiring link and one-shot is locked; the R-POR-11 cross-check
 ///         passed; the router's basket factory answers `isBasket(0) == false`; every config value on chain equals the
 ///         file (every price-pool field, the desk settings, the signer set: 3 signers, threshold 2); every
-///         `admitAtDeploy: false` quote is not admitted (none since Tooling D1 I2: all seven are); launches are paused; the Safe is a Safe v1.4.1 or
+///         `admitAtDeploy: false` quote is not admitted (WETH since run A12, M 2026-10-25; GBPA since run A17, M
+///         2026-10-27; the count comes from the config, never a constant); launches are paused; the Safe is a Safe v1.4.1 or
 ///         v1.5.0 proxy with the §7 shape, its own code the recorded SafeProxy code of its version (IA-F3, V-A-02),
 ///         running the recorded singleton and handler code, its `nonce()` exactly `PORTAL9_SAFE_NONCE` (IA-F3b: the
 ///         Safe transactions the runbook expects by then; unset fails), with no pauser or hot key
@@ -122,9 +124,126 @@ abstract contract Portal9Checker is Portal9Bundles, Portal9PortalStage {
             _checkConfig(c, expected);
             _checkBaskets(c, expected);
         }
-        _ok(ArgusV6LineControl(expected.lineControl).launchesPaused(), "launches are paused (LineControl)");
+        uint8 post = _postUnpauseStep();
+        if (post == 0) {
+            _ok(ArgusV6LineControl(expected.lineControl).launchesPaused(), "launches are paused (LineControl)");
+        } else {
+            _checkPostUnpause(expected, post, linePart ? vm.readFile(_manifestFile()) : "");
+            if (post == ADDON_STEP && linePart) _checkAddon(c.safe, expected, vm.readFile(vm.envString(ADDON_PREDICTED_ENV)));
+        }
         console2.log("checks:", _checks, "mismatches:", _fails);
         return _fails;
+    }
+
+    /// @notice Run A21 (T6, Andrew's round 7: the checker "fail[s] after the unpause and do[es] not see 12.11a's
+    ///         factory"). `PORTAL9_CHECK_STAGE` unset or `deploy`: every check up to the final unpause (launches paused;
+    ///         0). `post-unpause` with `PORTAL9_CHECK_AFTER` `12.11` (1), `12.11a` (2) or `12.11b` (3): launches unpaused,
+    ///         and the canary manifest's 12.11a / 12.11b (`dexFactory`, `priceVenue`) as executed by then. Run D3 (T6):
+    ///         `addon` (4): 12.11b's set, and the v4 quote add-on's readers and venues (`_checkAddon`). Anything else
+    ///         reverts (`tools/portal9-deploy check --stage post-unpause --after <step>` sets both).
+    string internal constant CHECK_STAGE_ENV = "PORTAL9_CHECK_STAGE";
+    string internal constant CHECK_AFTER_ENV = "PORTAL9_CHECK_AFTER";
+    uint8 internal constant ADDON_STEP = 4;
+    string internal constant ADDON_PREDICTED_ENV = "PORTAL9_ADDON_PREDICTED";
+
+    function _postUnpauseStep() internal view virtual returns (uint8) {
+        return _stepOf(vm.envOr(CHECK_STAGE_ENV, string("deploy")), vm.envOr(CHECK_AFTER_ENV, string("")));
+    }
+
+    function _stepOf(string memory stage_, string memory after_) internal pure returns (uint8) {
+        bytes32 stage = keccak256(bytes(stage_));
+        if (stage == keccak256("deploy")) return 0;
+        require(stage == keccak256("post-unpause"), "Portal9: PORTAL9_CHECK_STAGE is deploy or post-unpause");
+        bytes32 a = keccak256(bytes(after_));
+        if (a == keccak256("12.11")) return 1;
+        if (a == keccak256("12.11a")) return 2;
+        if (a == keccak256("addon")) return ADDON_STEP;
+        require(a == keccak256("12.11b"), "Portal9: PORTAL9_CHECK_AFTER is 12.11, 12.11a, 12.11b or addon");
+        return 3;
+    }
+
+    /// @dev Run D3 (T6): a quote not admitted at deploy stays so through 12.11b. After the add-on's steps the Safe may have
+    ///      admitted it onto a recorded or Safe-set route; the event scan's `--after addon` holds it to the config's plan.
+    function _notAdmittedHolds(uint8 post, bool admitted_) internal pure returns (bool) {
+        return post == ADDON_STEP || !admitted_;
+    }
+
+    /// @notice Run D3 (T6): after the add-on's steps. From its predicted file (`PORTAL9_ADDON_PREDICTED`, which `tools/
+    ///         portal9-deploy check` sets for this kind of config): each kind's reader registered, each venue approved with
+    ///         its kind, every contract's code hash the file's pin, each venue's Safe this config's. An asset's feed and
+    ///         route are per-asset and the event scan's (`--after addon`).
+    function _checkAddon(address safe, Portal9Line memory l, string memory j) internal {
+        ArgusV6QuoteRegistry reg = ArgusV6QuoteRegistry(l.quoteRegistry);
+        string[4] memory names = [
+            string("ArgusV6V4PriceRecorder"),
+            "ArgusV6V4RecordedTwapReader",
+            "ArgusV6SafePriceFeed",
+            "ArgusV6SafePriceReader"
+        ];
+        string[2] memory kinds = [string("V4_RECORDED_TWAP"), "SAFE_SET_PRICE"];
+        for (uint256 i; i < 4; ++i) {
+            string memory p = string.concat(".contracts.", names[i]);
+            address a = vm.parseJsonAddress(j, string.concat(p, ".address"));
+            _ok(a.code.length != 0, string.concat("add-on: ", names[i], " has code"));
+            _ok(
+                keccak256(a.code) == vm.parseJsonBytes32(j, string.concat(p, ".runtimeCodeHash")),
+                string.concat("add-on: ", names[i], " runs the predicted file's code")
+            );
+        }
+        for (uint256 i; i < 2; ++i) {
+            address venue = vm.parseJsonAddress(j, string.concat(".contracts.", names[i * 2], ".address"));
+            address reader = vm.parseJsonAddress(j, string.concat(".contracts.", names[i * 2 + 1], ".address"));
+            bytes32 kind = _bytes32(kinds[i]);
+            _ok(reg.priceReader(kind) == reader, string.concat("add-on: priceReader(", kinds[i], ") is its reader"));
+            _ok(reg.isPriceReader(reader), string.concat("add-on: isPriceReader(", kinds[i], "'s reader)"));
+            _ok(!reg.isCurrentPriceOnly(kind), string.concat("add-on: ", kinds[i], " is not current-price-only"));
+            (bool approved, bytes32 vk) = reg.priceVenues(venue);
+            _ok(approved && vk == kind, string.concat("add-on: priceVenues(its venue) = (true, ", kinds[i], ")"));
+            (bool ok, bytes memory r) = venue.staticcall(abi.encodeWithSignature("safe()"));
+            _ok(ok && r.length == 32 && abi.decode(r, (address)) == safe, string.concat("add-on: the ", kinds[i], " venue's Safe"));
+        }
+    }
+
+    /// @notice The canary manifest (`PORTAL9_CANARY_MANIFEST`, else the production file), as the canary scripts read it.
+    function _manifestFile() internal view virtual returns (string memory) {
+        return vm.envOr(
+            "PORTAL9_CANARY_MANIFEST",
+            string.concat(vm.projectRoot(), "/../docs/portal9/deploy/portal9-canary-manifest.json")
+        );
+    }
+
+    /// @notice Run A21 (T6): after 12.11 launches are unpaused; the manifest's 12.11a factory is the generated
+    ///         post-deploy venue (`Portal9ArcConstants.postDeployVenues`), listed in `LineControl.dexFactories` with the
+    ///         manifest's kind from 12.11a on and not before; approved in `QuoteRegistry.priceVenues` with the venue's
+    ///         kind from 12.11b on and not before. `manifestJson` empty (the linked build's half): the pause only.
+    function _checkPostUnpause(Portal9Line memory l, uint8 post, string memory manifestJson) internal {
+        ArgusV6LineControl lc = ArgusV6LineControl(l.lineControl);
+        _ok(!lc.launchesPaused(), "launches are unpaused (post-unpause stage: 12.11 executed)");
+        if (bytes(manifestJson).length == 0) return;
+        address f = vm.parseJsonAddress(manifestJson, ".dexFactory.factory");
+        uint256 dexKind = vm.parseJsonUint(manifestJson, ".dexFactory.kind");
+        bytes32 venueKind = _bytes32(vm.parseJsonString(manifestJson, ".priceVenue.venueKind"));
+        Portal9ArcConstants.KnownVenue[] memory v = Portal9ArcConstants.postDeployVenues();
+        _ok(
+            v.length == 1 && v[0].factory == f && vm.parseJsonAddress(manifestJson, ".priceVenue.factory") == f
+                && _bytes32(v[0].kind) == venueKind,
+            "the manifest's 12.11a / 12.11b factory and kind are the generated post-deploy venue's"
+        );
+        (bool listed, VenueKind k) = lc.dexFactories(f);
+        if (post >= 2) {
+            _ok(
+                listed && uint256(uint8(k)) == dexKind,
+                "12.11a: dexFactories(the post-deploy factory) = (true, its kind)"
+            );
+        } else {
+            _ok(!listed, "before 12.11a: the post-deploy factory is not a DEX factory");
+        }
+        (bool approved, bytes32 vk) = ArgusV6QuoteRegistry(l.quoteRegistry).priceVenues(f);
+        if (post >= 3) {
+            _ok(approved && vk == venueKind, "12.11b: priceVenues(the post-deploy factory) = (true, its kind)");
+        } else {
+            _ok(!approved, "before 12.11b: the post-deploy factory is not an approved price venue");
+        }
     }
 
     /// @notice IA3-006: the Portal's constructor immutables against the config and the line, and its wiring flag.
@@ -319,14 +438,21 @@ abstract contract Portal9Checker is Portal9Bundles, Portal9PortalStage {
         }
         string[] memory qs = _quoteOrder(c);
         uint256 admittedCount;
+        uint256 expectedAdmitted;
         for (uint256 i; i < qs.length; ++i) {
             string memory q = string.concat(".quotes.", qs[i]);
             address a = vm.parseJsonAddress(c.json, string.concat(q, ".address"));
             if (!_atDeploy(c, qs[i])) {
-                _ok(!reg.admitted(a), string.concat(qs[i], " NOT admitted at deploy (v2.18 0.10)"));
+                // Run A12: WETH is such a quote at deploy (M, 2026-10-25), and since run A17 GBPA (M, 2026-10-27); the
+                // Safe admits each later (runbook 6.4), after which this deploy-time check no longer applies to it.
+                _ok(
+                    _notAdmittedHolds(_postUnpauseStep(), reg.admitted(a)),
+                    string.concat(qs[i], " NOT admitted at deploy (v2.18 0.10; run A12: WETH; run A17: GBPA)")
+                );
                 continue;
             }
-            ++admittedCount;
+            ++expectedAdmitted;
+            if (reg.admitted(a)) ++admittedCount;
             _ok(reg.admitted(a) && !reg.revoked(a), string.concat(qs[i], " admitted, not revoked"));
             _ok(reg.kind(a) == QuoteKind.TOKEN, string.concat(qs[i], " kind TOKEN"));
             _ok(reg.isUsd(a) == vm.parseJsonBool(c.json, string.concat(q, ".isUsd")), string.concat(qs[i], " isUsd"));
@@ -356,7 +482,9 @@ abstract contract Portal9Checker is Portal9Bundles, Portal9PortalStage {
                 _checkPool(c, l, qs[i], a, j, pools[j], s[j]);
             }
         }
-        _eqU(admittedCount, 7, "all seven quotes admitted at deploy (Tooling D1 I2)");
+        // Run A12: the count is the config's (`admitAtDeploy` true: five since run A17, WETH and GBPA are admitted
+        // later), never a constant.
+        _eqU(admittedCount, expectedAdmitted, "every admitAtDeploy quote admitted (the config's count; run A12)");
         _eqU(fr.buybackBps(), vm.parseJsonUint(c.json, ".line.buybackBps"), "FeeRouter.buybackBps");
         _eqA(fr.buybackWallet(), c.buybackWallet, "FeeRouter.buybackWallet");
         _eqA(fr.teamWallet(), c.teamWallet, "FeeRouter.teamWallet");
@@ -441,12 +569,20 @@ abstract contract Portal9Checker is Portal9Bundles, Portal9PortalStage {
         _eqU(p.fee, vm.parseJsonUint(c.json, ".line.takeoverDesk.fee"), "TakeoverDesk fee");
     }
 
-    /// @dev Bundle 2 is optional at check time: either no basket yet, or exactly the file's baskets, in order.
+    /// @dev Bundle 2 is optional at check time only before it can have run: with an expected Safe nonce of 2 or more
+    ///      (bundle 2 is the Safe's nonce-1 transaction; the runbook checks at 3 and 14) the factory must hold exactly
+    ///      the file's baskets, in order, and zero is refused (AF-93; PRE_HANDOFF_DELTA_2026-10-06 §3 Low 9). An
+    ///      extra registry entry is a count mismatch too.
     function _checkBaskets(Portal9Cfg memory c, Portal9Line memory l) internal {
         ArgusV6BasketFactory bf = ArgusV6BasketFactory(l.basketFactory);
         uint256 nb = _len(c.json, ".baskets");
         uint256 have = bf.basketCount();
-        _ok(have == 0 || have == nb, "basket count: 0 (bundle 2 not run) or the file's");
+        uint256 n = _expectedSafeNonce();
+        if (n != SAFE_NONCE_UNSET && n >= 2) {
+            _ok(have == nb, "basket count: the file's (bundle 2 has run: zero refused, AF-93)");
+        } else {
+            _ok(have == 0 || have == nb, "basket count: 0 (bundle 2 not run) or the file's");
+        }
         if (have != nb) return;
         for (uint256 i; i < nb; ++i) {
             string memory b = string.concat(".baskets[", vm.toString(i), "]");
@@ -524,10 +660,13 @@ contract CheckPortal9PreWire is Portal9Checker {
     }
 
     /// @dev `run`'s checks on a loaded config and predicted file (re-audit RA-T-5: tested without the files): the
-    ///      config ready (the chain, the Safe, its creation), the predicted file this config's, then the pre-wire check.
+    ///      config ready (the chain, the Safe, its creation), the predicted file this config's, its vault none of the
+    ///      PoolManager, PositionManager, FeeRouter or predicted Portal (AF-61), then the pre-wire check.
     function _runPreWire(Portal9Cfg memory c, string memory pj) internal returns (uint256) {
         _requireReady(c);
         _requirePredictedMatches(c, pj);
-        return _preWire(c, _readLine(pj));
+        Portal9Line memory file = _readLine(pj);
+        _requireVaultDistinct(c, file, _addr(pj, ".portal.address")); // AF-61, before any read of the chain
+        return _preWire(c, file);
     }
 }

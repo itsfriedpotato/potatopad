@@ -342,6 +342,8 @@ contract ArgusV6TokenTest is P1bBase {
     /// @notice Delta D1 (I8d): a factory listed with the WRONG kind makes `markPool` through it revert (its stored kind
     ///         fixes the lookup; here a tick-spacing pool looked up as fee-keyed), so it cannot have been used. After the
     ///         Safe's one `correctDexFactoryKind`, `markPool` for that venue succeeds.
+    ///         Cites R-LC-3 (spec v2.30 §0.21 item 1e: a corrected kind fixes the factory lookup for `markPool`;
+    ///         AF-44 / AF-74).
     function test_DeltaD1_I8d_markPoolAfterKindCorrection() public {
         MockDexFactory f = _listed(VenueKind.V3_FEE); // wrong: the venue is CL tick-spacing
         MockDexPool p = _poolWithRewards(f, 0, 60);

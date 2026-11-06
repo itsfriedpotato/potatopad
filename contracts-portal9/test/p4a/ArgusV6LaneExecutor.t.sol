@@ -96,6 +96,7 @@ contract ArgusV6LaneExecutorTest is P4aBase {
     /// getter (each old selector reverts: no fallback), the escrow refuses lane index 4 on every lane entry point (enum
     /// decoding), and a full `crank` emits neither of the old lock events, gives the vault slot no token and no
     /// allowance, and leaves the executor holding no quote.
+    /// Cites R-EX-0 and R-EX-5 as amended in spec v2.29 (lane removal: no lock lane; `Locked` / `LockDeferred` gone).
     function test_LaneRemoval_noFunctionRoutesQuoteIntoALock() public {
         L memory l = _launch(_cfg(6, true));
         _fund(l, 10_000e6);

@@ -1,0 +1,106 @@
+=== bands 04:23:29
+== bands: nonce() 18, block 28877057
+the 600-s means: WETH 2334877870029451776863, canary 2629399857179; WETH band (1556585246686301184575, 4669755740058903553726) 3.000; canary band (1840579900025, 3681159800050) 2.000
+    refused as it should be: addon-batch REFUSED: set-band WETH: the band's hi / lo is 4.0000, above the hookless ceiling 4 (addon_batch.py BAND_CEILING_*; M's decision, ADDON_CONTRACTS.md §1 and §9)
+    refused as it should be: addon-batch REFUSED: set-band CAN: the band's hi / lo is 2.0000, above the hooked ceiling 2 (addon_batch.py BAND_CEILING_*; M's decision, ADDON_CONTRACTS.md §1 and §9)
+    refused as it should be: addon-batch REFUSED: set-band CAN: the band's hi / lo is 3.0000, above the hooked ceiling 2 (addon_batch.py BAND_CEILING_*; M's decision, ADDON_CONTRACTS.md §1 and §9)
+set-band WETH	nonce 18	0x211211e0692126fbfdb37ff70679d5c5778c5419e72d5aa620b15abe63b6764d	simulated	{"hash": "0x870eb07096c8bc65628f6a4a18726bef110a77afe31ca578f22ff8d720a66e62", "gasUsed": 86947, "nonce": 19, "approvals": ["0x774d1eba376147de571796324db9ec48f8e4c63479a9ddea58c49fcdd334d2f3", "0x5180eab8a31d8e687a630ec204ef2d0b15f06bdf9b505a890c61072844027681"]}
+set-band CAN	nonce 19	0x3de714b6f7d8ee77974ac3bf1a0e935c9826dd8984cc31223214ea728f43a3b3	simulated	{"hash": "0xda60b965e9997607a7b19221082c76848dfac9e2cc713bdead3eeba8e24d86e4", "gasUsed": 86875, "nonce": 20, "approvals": ["0xb9e86421e7d6b1a21dc0aae03cd4075b862926b863cb6cdbfc993c29b0241dd1", "0x6b2b36fd9a13c7415df9233829dd7c3f876881bec91bc4aeb195336afdfd61a7"]}
+check+scan after setBand (nonce 20, cfg portal9-deploy-config.addon.temp.json): exit 0: checks: 251 mismatches: 0 | [addon] logs: 874 ({'registry': 50, 'wiring': 8, 'activity': 804, 'launch': 3, 'addon': 9} | [addon] Portal9 eventscan CLEAN
+== bands done in 198 s: nonce() 20
+=== measure 04:26:47
+== measure: nonce() 20, block 28877099
+--- measure WETH (exit 1)
+ on host {host_of(url)}: tooling uses only ARC_RPC_URL on an official Arc host "
+                   f"or the config's rpc.paidNodeHosts (AF-13), {' or '.join(OFFICIAL_ENDPOINTS)} "
+                   f"(Tooling D1 I9a){loop}")
+rpc.RpcError: refusing endpoint on host 127.0.0.1: tooling uses only ARC_RPC_URL on an official Arc host or the config's rpc.paidNodeHosts (AF-13), https://rpc.mainnet.arc.io (Tooling D1 I9a) (a loopback node is accepted only for a rehearsal config with _standIns, RA-T-3)
+
+--- measure CAN (exit 1)
+ on host {host_of(url)}: tooling uses only ARC_RPC_URL on an official Arc host "
+                   f"or the config's rpc.paidNodeHosts (AF-13), {' or '.join(OFFICIAL_ENDPOINTS)} "
+                   f"(Tooling D1 I9a){loop}")
+rpc.RpcError: refusing endpoint on host 127.0.0.1: tooling uses only ARC_RPC_URL on an official Arc host or the config's rpc.paidNodeHosts (AF-13), https://rpc.mainnet.arc.io (Tooling D1 I9a) (a loopback node is accepted only for a rehearsal config with _standIns, RA-T-3)
+
+== measure done in 0 s: nonce() 20
+=== route 04:26:47
+== route: nonce() 20, block 28877099
+post-check: priceVenues(0xA3A5e606504b474c735F00f9f0CFFa2Db0C037a2) = (true, V4_RECORDED_TWAP); setPricePools(WETH, [0x128cC466B61f542da60c70e3aA11c10e19B84EDB], 0) passes in an eth_call from the Safe (nothing sent); the reader answers 2334877870029451776863 (USD 1e18 per whole token)
+post-check: priceVenues(0xA3A5e606504b474c735F00f9f0CFFa2Db0C037a2) = (true, V4_RECORDED_TWAP); setPricePools(CAN, [0x5D7eCE49B253D77ddDE096E74b190b487ECE92D7], 0) passes in an eth_call from the Safe (nothing sent); the reader answers 2629399857179 (USD 1e18 per whole token)
+priceUsd WETH before its route: ['0', '0', 'false']
+price pools WETH	nonce 20	0x2eb6c487ac6c28a55f1cc256872fcbfe61ff68e247cc9f9dc4e575bd0402da26	not simulated	{"hash": "0xed5acc1ec5f63936f285620e0b50793998a0512a6f2ab6a1b76889ab38e3dd55", "gasUsed": 433451, "nonce": 21, "approvals": ["0xa4ee0157ab983f13754f8885a9df04149c73e1fe7c37a3877567b3968e469692", "0x497659a9a2d1b9a7bb4ed77f564551cfed9f039e415fb806230e375d560257b7"]}
+priceUsd WETH on M3: ['2334877870029451776863 [2.334e21]', '28877104 [2.887e7]', 'true']
+priceUsd the canary token on M1, before the switch: ['0', '0', 'false']
+price pools CAN	nonce 21	0xb21ad474f8bc5737d7da71a433652e24da436d9ba4828ae2e04392712e2272ba	simulated	{"hash": "0x988f0ba847e48d6fed3a6afa8081ce6cfd70486a95c9796e895750b4ce67df30", "gasUsed": 181831, "nonce": 22, "approvals": ["0xaca30c02c3309a67f94f8f403b7d400bad3ab45ed1e09c3bf2caee8c40a1f93b", "0x7b8b5ea88a16e39f73e4dd90e0f3d84edc247d6a1073e6c4f1df8cf98999335c"]}
+priceUsd the canary token on M3, after the switch: ['2629399857179 [2.629e12]', '28877107 [2.887e7]', 'true']
+monitor both on M3: block 28877107:  ERRORS ['0x171a4217b86a807a64eb94757db6849fb4bdbaa0: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f', '0x178b01f61cbea1d2a5581fe1621be607835ec349: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f', '0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f', '0xece5ca8bf9220718e5727754026757512212cb3c: Error: liquidity reader binding missing: 0xAd3E6e63cCAfe4aff89FAd5eA76EA4e26f4e8c6f']
+    ok: p9:addon-m1-expiring:0x5d7ece49b253d77ddde096e74b190b487ece92d7 not firing
+check+scan after both routes (nonce 22, cfg portal9-deploy-config.addon.temp.json): exit 0: checks: 251 mismatches: 0 | [addon] logs: 879 ({'registry': 53, 'wiring': 8, 'activity': 806, 'launch': 3, 'addon': 9} | [addon] Portal9 eventscan CLEAN
+== route done in 53 s: nonce() 22
+=== launchl 04:27:41
+== launchl: nonce() 22, block 28877107
+launched on the recorded quote {'token': '0x051FD16e83A315d40b00C3a0bCBf6c95b3b1E4c6', 'tx': '0xe69049a4003a5a820b1da87dc454675d6e75736f56f53fd7c5606cd5ece3a8c3', 'gasUsed': 11220784, 'seed': '4282879258209', 'launchFee': '0', 'priceUsedByTerms': '2334877870029451776863', 'launchCount': 4}
+bond level at launch -177800 [-1.778e5] 28877113 [2.887e7]
+refreshBondPrice gas 38806
+buy 0: 0.01 WETH, tick -206219 (level -177800, bonded false)
+latching swap 0x7d4925d7d4714bf054e98817d5e58fadf852c626e34b8c1d417b80e065a3fcf7 gas 343799
+buy 1: 0.02 WETH, tick -205860 (level -177800, bonded false)
+latching swap 0x7120fe9b8051bd1bc6cc1d41568868661cd15e83af95b812e165df35a1311060 gas 258239
+buy 2: 0.04 WETH, tick -205162 (level -177800, bonded false)
+latching swap 0xcc44056a43dcd51c83f1bb5a136585dd7bc3262b9cce0f5a2b2c4b940bce74b5 gas 258299
+buy 3: 0.08 WETH, tick -203837 (level -177800, bonded false)
+latching swap 0x62796618cd0327f89e7c52f45af4b6d2d48351d0f08b2020c5208142b52caa47 gas 258399
+buy 4: 0.16 WETH, tick -201425 (level -177800, bonded false)
+latching swap 0x32cf1763d975301f5169fb55d13451a118d487a12fed4ba6a48573821a1c7131 gas 257502
+buy 5: 0.32 WETH, tick -197331 (level -177800, bonded false)
+latching swap 0x90abb766a64b45f62febf72dd4f6cc40d2701b28613ef8602d7eb058c612f277 gas 258331
+buy 6: 0.64 WETH, tick -191033 (level -177800, bonded false)
+latching swap 0xfd7bec2cdc6e469bb860e4f44502d2111899c19ec7297254e5e75acba8ba1cad gas 258394
+buy 7: 1.28 WETH, tick -182394 (level -177800, bonded false)
+latching swap 0x605c03a85042839a66a81586a7168a73b013231afe8004972f1d329a81b445a5 gas 258366
+buy 8: 2.56 WETH, tick -171763 (level -177800, bonded false)
+buy 9: 5.12 WETH, tick -159736 (level -177800, bonded false)
+buy 10: 8.0 WETH, tick -149052 (level -177800, bonded false)
+buy 11: 8.0 WETH, tick -142125 (level -177800, bonded false)
+buy 12: 8.0 WETH, tick -136989 (level -177800, bonded false)
+buy 13: 8.0 WETH, tick -132907 (level -177800, bonded false)
+buy 14: 8.0 WETH, tick -129518 (level -177800, bonded false)
+buy 15: 8.0 WETH, tick -126621 (level -177800, bonded false)
+buy 16: 8.0 WETH, tick -124091 (level -177800, bonded false)
+buy 17: 8.0 WETH, tick -121846 (level -177800, bonded false)
+buy 18: 8.0 WETH, tick -119827 (level -177800, bonded false)
+buy 19: 8.0 WETH, tick -117994 (level -177800, bonded false)
+buy 20: 8.0 WETH, tick -116314 (level -177800, bonded false)
+buy 21: 8.0 WETH, tick -114765 (level -177800, bonded false)
+buy 22: 8.0 WETH, tick -113327 (level -177800, bonded false)
+buy 23: 8.0 WETH, tick -111986 (level -177800, bonded false)
+buy 24: 8.0 WETH, tick -110728 (level -177800, bonded false)
+buy 25: 8.0 WETH, tick -109546 (level -177800, bonded false)
+buy 26: 8.0 WETH, tick -108429 (level -177800, bonded false)
+buy 27: 8.0 WETH, tick -107372 (level -177800, bonded false)
+buy 28: 8.0 WETH, tick -106367 (level -177800, bonded false)
+buy 29: 8.0 WETH, tick -105411 (level -177800, bonded false)
+buy 30: 8.0 WETH, tick -104498 (level -177800, bonded false)
+buy 31: 8.0 WETH, tick -103625 (level -177800, bonded false)
+buy 32: 8.0 WETH, tick -102788 (level -177800, bonded false)
+Traceback (most recent call last):
+  File "~/argus/p9-af-contracts/docs/portal9/addon/a23/rehearse_b.py", line 644, in <module>
+    sys.exit(main())
+             ~~~~^^
+  File "~/argus/p9-af-contracts/docs/portal9/addon/a23/rehearse_b.py", line 638, in main
+    STAGES[a.stage](b)
+    ~~~~~~~~~~~~~~~^^^
+  File "~/argus/p9-af-contracts/docs/portal9/addon/a23/rehearse_b.py", line 524, in stage_launchl
+    b.swap(key, WETH_ADDR, amount, label=f"buy {amount / 1e18} WETH of the launch on M3")
+    ~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~/argus/p9-af-contracts/docs/portal9/addon/a23/rehearse_b.py", line 159, in swap
+    return self.send(who, UR, "0x" + data.hex(), label=label)
+           ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~/argus/p9-af-contracts/docs/portal9/addon/a23/rehearse_b.py", line 86, in send
+    r = json.loads(self.cast("send", to, sig, *args, "--from", frm, "--unlocked", "--json"))
+                   ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~/argus/p9-af-contracts/docs/portal9/addon/a23/rehearse_b.py", line 82, in cast
+    raise RuntimeError(f"cast {' '.join(args)[:200]}: {p.stderr[-800:]}")
+RuntimeError: cast send 0x4fcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1 0x3593564c000000000000000000000000000000000000000000000000000000000000006000000000000000000000000000000000000000000000000000000000000000a000000000000000: Error: Failed to estimate gas: server returned an error response: error code 3: execution reverted: TRANSFER_FROM_FAILED, data: "0x08c379a0000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000145452414e534645525f46524f4d5f4641494c4544000000000000000000000000": Error("TRANSFER_FROM_FAILED")
+
+STOPPED at launchl

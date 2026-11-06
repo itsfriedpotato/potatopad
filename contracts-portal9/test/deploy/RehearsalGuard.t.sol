@@ -108,45 +108,99 @@ contract RehearsalGuardTest is Test {
         }
     }
 
-    /// @dev The probe is init code that returns `blockhash(n)`: run it (CREATE) and read the "deployed" 32 bytes.
+    /// @dev The probe is init code that returns `blockhash(n)`: run it (CREATE) and read the "deployed" 33 bytes, a
+    ///      zero byte then the hash (AF-136).
     function test_R2_T_8_theProbeReturnsTheBlockHash() public {
         vm.roll(1_000);
         bytes32 want = keccak256("block 998");
         vm.setBlockhash(998, want);
-        bytes memory init = h.probe(998);
+        (bool ok, bytes memory code) = _run(h.probe(998));
+        assertTrue(ok);
+        assertEq(code, abi.encodePacked(uint8(0), want));
+    }
+
+    /// @notice AF-136: a block hash starting with 0xEF. The probe still runs (its code starts with 0x00, so EIP-3541
+    ///         allows it), and the fetch path, answered with exactly what it returned, accepts the node. The old probe
+    ///         (the bare 32-byte hash) is refused by EIP-3541 on the same block: the bug run A6 hit.
+    function test_AF_136_aHashStartingWithEFPassesTheGate() public {
+        vm.roll(100);
+        bytes32 ef = 0xeff72301aa55aa55aa55aa55aa55aa55aa55aa55aa55aa55aa55aa55aa55aa55;
+        vm.setBlockhash(99, ef);
+        assertEq(blockhash(99), ef);
+        bytes memory oldProbe = abi.encodePacked(hex"7f", uint256(99), hex"405f5260205ff3"); // before AF-136
+        (bool oldOk,) = _run(oldProbe);
+        assertFalse(oldOk, "the old probe on 0xEF...: CreateContractStartingWithEF");
+        vm.setBlockhash(99, H);
+        (oldOk,) = _run(oldProbe);
+        assertTrue(oldOk, "the old probe on any other first byte");
+        vm.setBlockhash(99, ef);
+        (bool ok, bytes memory code) = _run(h.probe(99));
+        assertTrue(ok, "the probe runs on an 0xEF hash");
+        assertEq(code, abi.encodePacked(uint8(0), ef));
+        RehearsalFetchHarness f = new RehearsalFetchHarness();
+        f.answer(abi.encode("anvil/v1.7.1"), code);
+        assertEq(f.fetchProblem("http://127.0.0.1:8571"), "", "accepted");
+    }
+
+    /// @notice AF-136: the new form still ties only the fork's own hash. The probe run on another block's hash, the
+    ///         hash with a non-zero first byte, and the old 32-byte answer are each refused.
+    function test_AF_136_aWrongHashIsStillRefused() public {
+        vm.roll(100);
+        bytes32 ef = 0xeff72301aa55aa55aa55aa55aa55aa55aa55aa55aa55aa55aa55aa55aa55aa55;
+        vm.setBlockhash(98, keccak256("another block"));
+        (bool ok, bytes memory other) = _run(h.probe(98));
+        assertTrue(ok);
+        vm.setBlockhash(99, ef);
+        RehearsalFetchHarness f = new RehearsalFetchHarness();
+        bytes memory anvil = abi.encode("anvil/v1.7.1");
+        string memory url = "http://127.0.0.1:8571";
+        string memory notTied = "the REHEARSAL_RPC endpoint does not see the chain this script runs against";
+        f.answer(anvil, other);
+        assertEq(f.fetchProblem(url), notTied, "another block's hash");
+        f.answer(anvil, abi.encodePacked(uint8(1), ef));
+        assertEq(f.fetchProblem(url), notTied, "a non-zero first byte");
+        f.answer(anvil, abi.encodePacked(ef));
+        assertEq(f.fetchProblem(url), notTied, "the old 32-byte answer");
+        f.answer(anvil, abi.encodePacked(uint8(0), ef));
+        assertEq(f.fetchProblem(url), "", "the fork's hash: accepted");
+    }
+
+    /// @dev Runs init code by CREATE, as `eth_call` with no `to` does; returns whether it ran and its returned code.
+    function _run(bytes memory init) internal returns (bool ok, bytes memory code) {
         address a;
         assembly ("memory-safe") {
             a := create(0, add(init, 32), mload(init))
         }
-        assertEq(a.code.length, 32);
-        assertEq(bytes32(a.code), want);
+        ok = a != address(0);
+        code = a.code;
     }
 
     /// @notice Re-audit RA-T-5: the fetch path. The node's version is decoded from its JSON-RPC string, the probe is
     ///         `eth_call`ed with exactly `[{"data":<probe of block.number - 1>},"latest"]` (else the harness reverts), and
-    ///         only a 32-byte answer equal to the fork's hash ties the node; a short, long or other answer does not.
+    ///         only a 33-byte answer, a zero byte then the fork's hash (AF-136), ties the node; a short, long or other
+    ///         answer does not.
     function test_RA_T_5_theFetchPathReadsTheNodeAndTiesItsHash() public {
         RehearsalFetchHarness f = new RehearsalFetchHarness();
         vm.roll(100);
         vm.setBlockhash(99, H);
         string memory url = "http://127.0.0.1:8571";
         bytes memory anvil = abi.encode("anvil/v1.7.1");
-        f.answer(anvil, abi.encodePacked(H));
+        f.answer(anvil, abi.encodePacked(uint8(0), H));
         assertEq(f.fetchProblem(url), "", "a verified node: accepted");
         string memory notTied = "the REHEARSAL_RPC endpoint does not see the chain this script runs against";
-        f.answer(anvil, abi.encodePacked(keccak256("another chain's block")));
+        f.answer(anvil, abi.encodePacked(uint8(0), keccak256("another chain's block")));
         assertEq(f.fetchProblem(url), notTied, "another hash");
-        f.answer(anvil, abi.encodePacked(bytes31(H)));
-        assertEq(f.fetchProblem(url), notTied, "a short answer");
-        f.answer(anvil, abi.encodePacked(H, uint8(0)));
+        f.answer(anvil, abi.encodePacked(H));
+        assertEq(f.fetchProblem(url), notTied, "a short answer (the bare hash)");
+        f.answer(anvil, abi.encodePacked(uint8(0), H, uint8(0)));
         assertEq(f.fetchProblem(url), notTied, "a long answer");
         f.answer(anvil, "");
         assertEq(f.fetchProblem(url), notTied, "no answer");
-        f.answer(abi.encode("arc/v1"), abi.encodePacked(H));
+        f.answer(abi.encode("arc/v1"), abi.encodePacked(uint8(0), H));
         assertEq(f.fetchProblem(url), "the REHEARSAL_RPC node is not anvil", "Arc's own client version");
-        f.answer(bytes("anvil/v1.7.1"), abi.encodePacked(H)); // not ABI-encoded: undecodable, not anvil
+        f.answer(bytes("anvil/v1.7.1"), abi.encodePacked(uint8(0), H)); // not ABI-encoded: undecodable, not anvil
         assertEq(f.fetchProblem(url), "the REHEARSAL_RPC node is not anvil", "a raw version string");
-        f.answer(anvil, abi.encodePacked(H));
+        f.answer(anvil, abi.encodePacked(uint8(0), H));
         assertEq(f.fetchProblem("https://rpc.mainnet.arc.io"), "REHEARSAL_RPC is not http://127.0.0.1:<port>");
     }
 

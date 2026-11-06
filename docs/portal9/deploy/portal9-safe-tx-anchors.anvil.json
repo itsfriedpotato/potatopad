@@ -5,21 +5,21 @@
   "anchors": [
     {
       "bundle": "portal9-safe-bundle-configure.anvil.json",
-      "bundleSha256": "54af9c3b4f55d697eb2a399dd1279fbedd3b9ae5f195347f5a121b9bb232db7a",
+      "bundleSha256": "374dccfb9c8bbff9378643b7b2cb2c7b7c7a04bc4060743d0eeb07b79c0632d8",
       "nonce": 0,
       "to": "0x9641d764fc13c8B624c04430C7356C1C7C8102e2",
       "operation": 1,
-      "dataKeccak": "0xd448035c22cf2dc205db1ee1c0df99f8505cc42f890557428a911fba63297b3a",
-      "safeTxHash": "0x05e301ac5709dc16efc245331c4fe6c2aa1406aff227be2996527e247ea2fbdd"
+      "dataKeccak": "0x0d5c7e0681643f8338c2624fbb55aaa27e75983ec7126b9a2c8a6ac7eceb201e",
+      "safeTxHash": "0x793198179ddb050cd50be5860bde1789499af0739652e7bd0c79878bbda396b0"
     },
     {
       "bundle": "portal9-safe-bundle-baskets.anvil.json",
-      "bundleSha256": "cabb183f7239327634464d1e518a53354bcf5dc585a642c338df94b8446dcb17",
+      "bundleSha256": "8a8355e4760464b68e7dbc2c5f9e82cd84f1ccc65d3ecb9ba7b260961183daf8",
       "nonce": 1,
       "to": "0x9641d764fc13c8B624c04430C7356C1C7C8102e2",
       "operation": 1,
-      "dataKeccak": "0x9982ed9a923e378a7e90019b135a816f0853baa5e38cc783605c613057efc74b",
-      "safeTxHash": "0x37fddf96bf0a22592e8e327a55a6b750e3771aee7d2038b60beecfc35e181a94"
+      "dataKeccak": "0x492c1c443b9a0725a06fd43769e1cd778b64162eed48fa964a859f9e8cf5f97b",
+      "safeTxHash": "0xe9b1172c697184435fbb5f5a3484318943f241fcfefcc0988aa58de7f2fe67b4"
     }
   ]
 }

@@ -6,10 +6,14 @@ pragma solidity 0.8.26;
 /// ============================================================================================================
 ///  WHY. Arc's USDC `0x3600...0000` is a proxy whose implementation (`0xC6AD...3cA6` at 23,926,200) keeps no balances:
 ///  `balanceOf` reads the account's NATIVE balance (BALANCE opcode, one balance on Arc) and every move is forwarded to
-///  the node precompile `0x1800...0000`, which on chain holds the single marker byte `0xef`. anvil (revm) cannot run it:
-///  measured on the R18 node, an impersonated holder's `transfer` dies in `0x1800...0000` with `OpcodeNotFound`. The
-///  fork TESTS solve this with cheatcode mocks (`test/arc/ArcUsdcPrecompiles.sol`, `vm.deal`); a local node has no
-///  cheatcodes, and no EVM contract can debit another account's native balance.
+///  the node precompile `0x1800...0000`, which on chain holds the single marker byte `0xef`. PLAIN anvil (revm, the
+///  project's pinned Foundry 1.7.1) cannot run it: measured on the R18 node, an impersonated holder's `transfer` dies in
+///  `0x1800...0000` with `OpcodeNotFound`. The fork TESTS solve this with cheatcode mocks
+///  (`test/arc/ArcUsdcPrecompiles.sol`, `vm.deal`); a local node has no cheatcodes, and no EVM contract can debit
+///  another account's native balance. **Plain Foundry only (run A15, 2026-10-26; round-6 R6):** Circle's Arc Foundry
+///  anvil (`arc-anvil`, v0.8.0-2) runs the precompile on a fork, and `tools/portal9-rehearsal` with
+///  `REHEARSAL_USDC=native` runs the whole rehearsal on it WITHOUT this stand-in (runbook §9 (A15)); the standard
+///  rehearsal on the pinned toolchain keeps it.
 ///
 ///  WHAT. `tools/portal9-rehearsal` sets this contract's runtime code at the IMPLEMENTATION address with
 ///  `anvil_setCode` (the real proxy is kept). Balances: `native / 1e12 + credit - debit`, so every holder starts with

@@ -393,7 +393,12 @@ abstract contract Portal9DeployBase is Script {
                 "eth_call",
                 string.concat('[{"data":"', vm.toString(_blockhashProbe(block.number - 1)), '"},"latest"]')
             );
-            if (h.length == 32) nodeHash = bytes32(h);
+            // AF-136: the probe answers a zero byte, then the hash (33 bytes); anything else ties nothing
+            if (h.length == 33 && h[0] == 0x00) {
+                assembly ("memory-safe") {
+                    nodeHash := mload(add(h, 33))
+                }
+            }
         }
         return _rehearsalNodeProblem(url, version, nodeHash, forkHash);
     }
@@ -430,10 +435,11 @@ abstract contract Portal9DeployBase is Script {
         return true;
     }
 
-    /// @notice R2-T-8: init code that returns `blockhash(n)` when run by `eth_call` (no `to`): PUSH32 n, BLOCKHASH,
-    ///         PUSH0, MSTORE, PUSH1 32, PUSH0, RETURN.
+    /// @notice R2-T-8: init code that returns `blockhash(n)` when run by `eth_call` (no `to`), after a zero byte: PUSH32
+    ///         n, BLOCKHASH, PUSH1 1, MSTORE, PUSH1 33, PUSH0, RETURN. AF-136: the returned bytes are "deployed" code,
+    ///         and EIP-3541 refuses code starting with 0xEF, so the bare 32-byte hash failed 1 time in 256.
     function _blockhashProbe(uint256 n) internal pure returns (bytes memory) {
-        return abi.encodePacked(hex"7f", n, hex"405f5260205ff3");
+        return abi.encodePacked(hex"7f", n, hex"4060015260215ff3");
     }
 
     /// @dev `vm.rpc(url, method, params)` as a view (as `_rpcView`); "" on any failure (a refusal, never a skip).
@@ -467,8 +473,80 @@ abstract contract Portal9DeployBase is Script {
             _requireLocalRehearsal(); // R2-T-8: `_standIns` alone never skips the approval
             return;
         }
-        bytes32 approved = _hash(vm.readFile(string.concat(vm.projectRoot(), APPROVAL_FILE)), ".sha256");
+        _requireNoStandIns(c); // AF-93: before the approval, so a stand-in is named, not just "not approved"
+        bytes32 approved = _hash(vm.readFile(_approvalPath()), ".sha256");
         _requireApproved(approved, c.json);
+    }
+
+    /// @dev The approval file `_requireApprovedConfig` reads (always the committed one in a script). AF-86 item 1:
+    ///      virtual so a test can point it at an approval written by tools/deploy-config/remeasure.py approve.
+    function _approvalPath() internal view virtual returns (string memory) {
+        return string.concat(vm.projectRoot(), APPROVAL_FILE);
+    }
+
+    /// @notice AF-93 (P9 audit final changes, CONFIRMED 2026-10-16; DR-D-24, PRE_HANDOFF_DELTA_2026-10-06 §3 Low 3): a
+    ///         production config (no `_standIns`) never broadcasts with a stand-in role address: the Safe, the deployer,
+    ///         the pauser, the buyback and team wallets, the canary trader and the keeper (each when set) and every
+    ///         hotKeys entry are refused when they are an anvil default account, a known rehearsal stand-in, a low
+    ///         placeholder (below 2^32) or a placeholder pattern (16 zero hex digits in a row): preflight.py's
+    ///         `stand_in_reason`, the same rules, now in the gate itself (it was the preflight alone).
+    function _requireNoStandIns(Portal9Cfg memory c) internal pure {
+        address[7] memory a = [c.safe, c.deployer, c.pauser, c.buybackWallet, c.teamWallet, c.canaryTrader, c.keeper];
+        string[7] memory n = ["safe", "deployer", "pauser", "buybackWallet", "teamWallet", "canaryTrader", "keeper"];
+        for (uint256 i; i < 7; ++i) {
+            if (a[i] != address(0)) _requireNotStandIn(a[i], n[i]);
+        }
+        for (uint256 i; i < c.hotKeys.length; ++i) {
+            _requireNotStandIn(c.hotKeys[i], "hotKeys entry");
+        }
+    }
+
+    function _requireNotStandIn(address a, string memory name) internal pure {
+        string memory why = _standInReason(a);
+        require(
+            bytes(why).length == 0,
+            string.concat("Portal9: config address ", name, " is ", why, ": a production config never broadcasts with a stand-in (AF-93)")
+        );
+    }
+
+    /// @dev preflight.py `stand_in_reason`, in order (the zero address is `_nonNull`'s): "" for a real address.
+    function _standInReason(address a) internal pure returns (string memory) {
+        address[10] memory anvil = [
+            0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266,
+            0x70997970C51812dc3A010C7d01b50e0d17dc79C8,
+            0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC,
+            0x90F79bf6EB2c4f870365E785982E1f101E93b906,
+            0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65,
+            0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc,
+            0x976EA74026E726554dB657fA54763abd0C3a0aa9,
+            0x14dC79964da2C08b23698B3D3cc7Ca32193d9955,
+            0x23618e81E3f5cdF7f54C3d65f7FBc0aBf5B21E8f,
+            0xa0Ee7A142d267C1f36714E4a8F75612F20a79720
+        ];
+        address[8] memory standIns = [
+            0xb0B0000000000000000000000000000000000B0B,
+            0x7Ea000000000000000000000000000000000007e,
+            0xDe91000000000000000000000000000000000DE9,
+            0x9A05E00000000000000000000000000000009A05,
+            0xc4eA700000000000000000000000000000C4ea70,
+            0x00000000000000000000000000000000000A11cE,
+            0x00000000000000000000000000000000000B0b01,
+            0x1818000000000000000000000000000000001818
+        ];
+        for (uint256 i; i < 10; ++i) {
+            if (a == anvil[i]) return "an anvil default account";
+        }
+        for (uint256 i; i < 8; ++i) {
+            if (a == standIns[i]) return "a rehearsal / test stand-in";
+        }
+        uint160 v = uint160(a);
+        if (v < 2 ** 32) return "a low placeholder address";
+        uint256 run;
+        for (uint256 i; i < 40; ++i) {
+            run = (v >> (4 * i)) & 0xf == 0 ? run + 1 : 0;
+            if (run >= 16) return "a placeholder pattern (16 zero hex digits in a row)";
+        }
+        return "";
     }
 
     function _requireApproved(bytes32 approved, string memory json) internal pure {
@@ -644,6 +722,7 @@ abstract contract Portal9DeployBase is Script {
 
     /// @dev `vm.rpc`'s answer is a receipt (an ABI tuple, first word its offset 0x20), not null / empty / an error.
     function _isReceipt(bytes memory r) internal pure returns (bool) {
+        // forge-lint: disable-next-line(unsafe-typecast)
         return r.length > 96 && uint256(bytes32(r)) == 0x20;
     }
 

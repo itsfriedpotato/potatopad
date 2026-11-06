@@ -1,0 +1,36 @@
+{
+  "asset": "0x128cC466B61f542da60c70e3aA11c10e19B84EDB",
+  "recorder": "0xA3A5e606504b474c735F00f9f0CFFa2Db0C037a2",
+  "poolId": "0x0e3778957c57c367e7ea5513122d3e300a1ee635166e22d07c284b01dcea1f95",
+  "block": 28876451,
+  "feed": {
+    "minSpacing": 30,
+    "maxAge": 150,
+    "minSamples": 10,
+    "minLiquidity": 265726011824893,
+    "bandLo": 1504102225762098673288,
+    "bandHi": 4512306677286296019866,
+    "nativeCounter": false,
+    "hooks": "0x0000000000000000000000000000000000000000",
+    "fee": 2500
+  },
+  "a": {
+    "samples": 366,
+    "ageS": 613290,
+    "maxGapS": 1803,
+    "coversScan": false,
+    "pass": true
+  },
+  "b": {
+    "harmonicMin": 1062904047299462,
+    "harmonicMinOverFloor": 3.9999,
+    "pass": true
+  },
+  "c": {
+    "exempt": false,
+    "largestPositionShare": 0.1529,
+    "attributedShare": 0.2958,
+    "pass": true
+  },
+  "pass": true
+}

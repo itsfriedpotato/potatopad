@@ -1,0 +1,61 @@
+{
+ "deployBlock": 28876026,
+ "recorderBlock": 28876056,
+ "can": "0x5D7eCE49B253D77ddDE096E74b190b487ECE92D7",
+ "canLaunch": {
+  "token": "0x5D7eCE49B253D77ddDE096E74b190b487ECE92D7",
+  "tx": "0xae96105a6a258921f492f1e487e63d1f9299b71b5b3c95ca4ef417676b812d7a",
+  "gasUsed": 11123815,
+  "seed": "10000",
+  "launchFee": "0",
+  "priceUsedByTerms": "1000000000000000000",
+  "launchCount": 3
+ },
+ "canKey": {
+  "currency0": "0x3600000000000000000000000000000000000000",
+  "currency1": "0x5d7ece49b253d77ddde096e74b190b487ece92d7",
+  "fee": 8388608,
+  "tickSpacing": 200,
+  "hooks": "0x4f98b65a36e5d1e1b767cc6b8c19adb80a6ae8ec"
+ },
+ "canSpot": "2610798162417",
+ "floors": {
+  "WETH": "265726011824893",
+  "CAN": "397716598382408942"
+ },
+ "weekDone": 340,
+ "liveSwapRounds": 26,
+ "liveSwapSizes": {
+  "WETH": 15625000,
+  "canary": 1000000
+ },
+ "bands": {
+  "WETH": [
+   "1556585246686301184575",
+   "4669755740058903553726"
+  ],
+  "CAN": [
+   "1840579900025",
+   "3681159800050"
+  ]
+ },
+ "l": "0x051FD16e83A315d40b00C3a0bCBf6c95b3b1E4c6",
+ "lLaunch": {
+  "token": "0x051FD16e83A315d40b00C3a0bCBf6c95b3b1E4c6",
+  "tx": "0xe69049a4003a5a820b1da87dc454675d6e75736f56f53fd7c5606cd5ece3a8c3",
+  "gasUsed": 11220784,
+  "seed": "4282879258209",
+  "launchFee": "0",
+  "priceUsedByTerms": "2334877870029451776863",
+  "launchCount": 4
+ },
+ "lKey": {
+  "currency0": "0x051fd16e83a315d40b00c3a0bcbf6c95b3b1e4c6",
+  "currency1": "0x128cc466b61f542da60c70e3aa11c10e19b84edb",
+  "fee": 8388608,
+  "tickSpacing": 200,
+  "hooks": "0xb545153264b74eb3e1079aa825b86f9ca37b68ec"
+ },
+ "latchTx": "0xe61d9778fc1c6a7717f25b3f608110b7595216f5e60628a2153c0aa389c16022",
+ "bondedAt": "28877300"
+}

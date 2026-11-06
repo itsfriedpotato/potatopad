@@ -403,16 +403,18 @@ library ArgusV6LaunchMath {
         int24 tickBond;
         uint256 quotePriceUsd;
         uint256 launchFee;
+        address launcher; // v2.32 (AF-121): the address key, who actually launched (the creator of record may differ)
     }
 
     /// @notice R-POR-9, run by the Portal (DELEGATECALL, R-POR-12 size pass), so the log carries the PORTAL's address.
-    ///         `Launched` has 16 non-indexed fields, beyond the legacy pipeline's stack; its data is exactly the ABI
+    ///         `Launched` has 17 non-indexed fields (v2.32, AF-121: `launcher` appended), beyond the legacy pipeline's stack; its data is exactly the ABI
     ///         encoding of the all-static `LaunchedData` struct, its topic0 the interface event's selector. Same
     ///         encoding, same topics as the Portal's own emit; only the bytes moved.
     function emitLaunched(
         LaunchParams calldata p,
         address token,
         address creator,
+        address launcher,
         address creatorRegistry,
         bytes32 poolId,
         address hook,
@@ -443,7 +445,8 @@ library ArgusV6LaunchMath {
             tickStart: tickStart,
             tickBond: tickBond,
             quotePriceUsd: quotePriceUsd,
-            launchFee: launchFee
+            launchFee: launchFee,
+            launcher: launcher
         });
         bytes memory data = abi.encode(e);
         bytes32 sig = IArgusV6Portal.Launched.selector;

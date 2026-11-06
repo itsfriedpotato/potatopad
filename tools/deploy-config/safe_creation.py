@@ -30,10 +30,10 @@ safeToL2Setups) from the same measure.py SAFE_PROXY_FACTORIES / SAFE_TO_L2_SETUP
 receipt, or any failed point exits 1 (every failure printed).
 
 Usage (from the repo root):
-    python3 tools/deploy-config/safe_creation.py [--config <path>] [--rpc-url URL]   # verify addresses.safeCreationTx
+    python3 tools/deploy-config/safe_creation.py [--config <path>] [--rpc-url arc]   # verify addresses.safeCreationTx
     python3 tools/deploy-config/safe_creation.py --samples                          # IA-F3b measurement: decode the
                                                     # creation of every measure.py SAFE_PROXY_SAMPLES proxy
-tools/portal9-deploy runs the first form as `safe-creation --rpc-url URL`, and before `check`. Tests:
+tools/portal9-deploy runs the first form as `safe-creation --rpc-url arc`, and before `check`. Tests:
 python3 -m unittest discover -s tools/deploy-config -p 'test_*.py'.
 """
 import argparse
@@ -45,6 +45,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from rpc import Rpc, RpcError, keccak256, selector, topic  # noqa: E402
+import rpc as rpc_mod  # noqa: E402  (AF-13: the --rpc-url alias type)
 
 REPO = os.path.dirname(os.path.dirname(HERE))
 CONFIG_PATH = os.path.join(REPO, "docs", "portal9", "deploy", "portal9-deploy-config.json")
@@ -393,7 +394,8 @@ def samples(cfg, rpc):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", default=CONFIG_PATH, help="the deploy config (default the mainnet config)")
-    ap.add_argument("--rpc-url", help="read-only RPC (default rpc.py's: ARC_RPC_URL, then its fallbacks)")
+    ap.add_argument("--rpc-url", type=rpc_mod.rpc_arg,
+                    help="read-only RPC, `arc` (AF-13: never a URL; default rpc.py's: ARC_RPC_URL, then its fallbacks)")
     ap.add_argument("--samples", action="store_true", help="decode measure.py's SAFE_PROXY_SAMPLES creations")
     a = ap.parse_args(argv)
     with open(a.config) as f:

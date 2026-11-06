@@ -1,0 +1,14 @@
+=== launchl 04:46:58
+== launchl: nonce() 22, block 28877295
+tick -102788 at or past the level -177800; bonded false; the feed thin, so the confirming read has no price
+Traceback (most recent call last):
+  File "~/argus/p9-af-contracts/docs/portal9/addon/a23/rehearse_b.py", line 665, in <module>
+    sys.exit(main())
+             ~~~~^^
+  File "~/argus/p9-af-contracts/docs/portal9/addon/a23/rehearse_b.py", line 659, in main
+    STAGES[a.stage](b)
+    ~~~~~~~~~~~~~~~^^^
+  File "~/argus/p9-af-contracts/docs/portal9/addon/a23/rehearse_b.py", line 546, in stage_launchl
+    raise RuntimeError("latched with no price")
+RuntimeError: latched with no price
+STOPPED at launchl

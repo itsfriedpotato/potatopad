@@ -1,0 +1,143 @@
+{
+ "contract": "ArgusV6SafePriceReader: spec shape, expiry",
+ "file": "src/ArgusV6SafePriceReader.sol",
+ "tests": [
+  "test/unit/SafePriceFeed.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "S1",
+   "file": "src/ArgusV6SafePriceReader.sol",
+   "desc": "venueKind is another kind",
+   "find": "bytes32 public constant KIND = \"SAFE_SET_PRICE\";",
+   "replace": "bytes32 public constant KIND = \"SAFE_SET_PRICF\";"
+  },
+  {
+   "id": "S2",
+   "file": "src/ArgusV6SafePriceReader.sol",
+   "desc": "declares itself current-price-only",
+   "find": "function currentPriceOnly() external pure returns (bool) {\n        return false;",
+   "replace": "function currentPriceOnly() external pure returns (bool) {\n        return true;"
+  },
+  {
+   "id": "S3",
+   "file": "src/ArgusV6SafePriceReader.sol",
+   "desc": "confirm: asset 0 passes",
+   "find": "s.pool == address(0) || s.twapWindow != 0",
+   "replace": "s.twapWindow != 0"
+  },
+  {
+   "id": "S4",
+   "file": "src/ArgusV6SafePriceReader.sol",
+   "desc": "confirm: a window passes",
+   "find": "s.pool == address(0) || s.twapWindow != 0 ||",
+   "replace": "s.pool == address(0) ||"
+  },
+  {
+   "id": "S5",
+   "file": "src/ArgusV6SafePriceReader.sol",
+   "desc": "confirm: currency0 in the key passes",
+   "find": "Currency.unwrap(s.v4Key.currency0) != address(0)\n                ||",
+   "replace": "false\n                ||"
+  },
+  {
+   "id": "S6",
+   "file": "src/ArgusV6SafePriceReader.sol",
+   "desc": "confirm: currency1 in the key passes",
+   "find": "|| Currency.unwrap(s.v4Key.currency1) != address(0) || s.v4Key.fee != 0",
+   "replace": "|| s.v4Key.fee != 0"
+  },
+  {
+   "id": "S7",
+   "file": "src/ArgusV6SafePriceReader.sol",
+   "desc": "confirm: fee in the key passes",
+   "find": "|| s.v4Key.fee != 0 ||",
+   "replace": "||"
+  },
+  {
+   "id": "S8",
+   "file": "src/ArgusV6SafePriceReader.sol",
+   "desc": "confirm: spacing in the key passes",
+   "find": "s.v4Key.tickSpacing != 0\n                ||",
+   "replace": "false\n                ||"
+  },
+  {
+   "id": "S9",
+   "file": "src/ArgusV6SafePriceReader.sol",
+   "desc": "confirm: hook in the key passes",
+   "find": "|| address(s.v4Key.hooks) != address(0)\n",
+   "replace": "\n"
+  },
+  {
+   "id": "S10",
+   "file": "src/ArgusV6SafePriceReader.sol",
+   "desc": "confirm: no price passes",
+   "find": "if (p == 0 || block.timestamp > expiry) revert PoolNotConfirmed();",
+   "replace": "if (block.timestamp > expiry) revert PoolNotConfirmed();",
+   "equivalent": "an unset price always has expiry 0 (the feed refuses price 0, and clearPrice deletes both), so `block.timestamp > expiry` already refuses it; p == 0 with a future expiry cannot be written"
+  },
+  {
+   "id": "S11",
+   "file": "src/ArgusV6SafePriceReader.sol",
+   "desc": "confirm: expired passes",
+   "find": "if (p == 0 || block.timestamp > expiry) revert PoolNotConfirmed();",
+   "replace": "if (p == 0) revert PoolNotConfirmed();"
+  },
+  {
+   "id": "S12",
+   "file": "src/ArgusV6SafePriceReader.sol",
+   "desc": "confirm: expiry second refused",
+   "find": "p == 0 || block.timestamp > expiry",
+   "replace": "p == 0 || block.timestamp >= expiry"
+  },
+  {
+   "id": "S13",
+   "file": "src/ArgusV6SafePriceReader.sol",
+   "desc": "confirm: pair not sorted",
+   "find": "(token0, token1) = s.pool < usdc ? (s.pool, usdc) : (usdc, s.pool);",
+   "replace": "(token0, token1) = (s.pool, usdc);"
+  },
+  {
+   "id": "S14",
+   "file": "src/ArgusV6SafePriceReader.sol",
+   "desc": "confirm: pair sorted backwards",
+   "find": "(token0, token1) = s.pool < usdc ? (s.pool, usdc) : (usdc, s.pool);",
+   "replace": "(token0, token1) = s.pool > usdc ? (s.pool, usdc) : (usdc, s.pool);"
+  },
+  {
+   "id": "S15",
+   "file": "src/ArgusV6SafePriceReader.sol",
+   "desc": "confirm: pool id 0 (read could not find the asset)",
+   "find": "return (factory, bytes32(uint256(uint160(s.pool))), token0, token1);",
+   "replace": "return (factory, bytes32(0), token0, token1);"
+  },
+  {
+   "id": "S16",
+   "file": "src/ArgusV6SafePriceReader.sol",
+   "desc": "read: a window passes",
+   "find": "        if (r.twapWindow != 0) revert BadWindow();\n",
+   "replace": ""
+  },
+  {
+   "id": "S17",
+   "file": "src/ArgusV6SafePriceReader.sol",
+   "desc": "read: no price passes the check (returns 0, which the registry treats as left out; the error differs)",
+   "find": "        if (p == 0) revert NoPrice();\n",
+   "replace": ""
+  },
+  {
+   "id": "S18",
+   "file": "src/ArgusV6SafePriceReader.sol",
+   "desc": "read: expiry not enforced",
+   "find": "        if (block.timestamp > expiry) revert Expired(expiry);\n",
+   "replace": ""
+  },
+  {
+   "id": "S19",
+   "file": "src/ArgusV6SafePriceReader.sol",
+   "desc": "read: expiry second refused",
+   "find": "if (block.timestamp > expiry) revert Expired(expiry);",
+   "replace": "if (block.timestamp >= expiry) revert Expired(expiry);"
+  }
+ ]
+}

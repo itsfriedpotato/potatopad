@@ -8,8 +8,12 @@ and `tools/portal9-deploy check`). Python 3 standard library only; keccak-256 an
 rpc.py beside it.
 
     python3 tools/deploy-config/preflight.py                          # offline: the config alone
-    python3 tools/deploy-config/preflight.py --rpc-url "$ARC_RPC_URL" --rpc-url-2 "$ARC_RPC_URL_2"
+    # ARC_RPC_URL and ARC_RPC_URL_2 in the environment (runbook §2), never a URL on argv (AF-13):
+    python3 tools/deploy-config/preflight.py --rpc-url arc --rpc-url-2 arc2
                                                                       # + live reads on Arc (chain, code, the Safe)
+    python3 tools/deploy-config/preflight.py --rpc-url arc --rpc-url-2 arc2 --safe-nonce N
+                                                                      # run A14 (AF-202): after bundle 1 only, with an
+                                                                      # extension approval (AF-110): nonce() must be N
 
 Offline it refuses: any null outside the by-design list (`BY_DESIGN_NULL`), a stand-in or anvil address, a
 rehearsal-marked config, the wrong chain id, an un-re-measured config (still at the R12b pin), the identity signer set
@@ -20,11 +24,17 @@ a mixed-case address that fails its EIP-55 checksum, and a headCheck whose propo
 every all-lowercase input address (no checksum). With --rpc-url it also refuses: an RPC that is not chain 5042 or is a local
 node (anvil, hardhat, ganache), no code at the Safe, a Safe whose own code is not a listed SafeProxy
 runtime, whose VERSION() is not 1.4.1 / 1.5.0, whose threshold is < 2, which an operational key owns, whose nonce() is
-not 0, or whose creation transaction does not verify (safe_creation.py, IA-F3b), a measuredAtBlock above the
+not the expected one (0, the default, before bundle 1, gate check 15; run A14, AF-202: `--safe-nonce N` above 0 is
+accepted only when the approval beside the config is an extension approval after bundle 1, AF-110, runbook §3.2, and
+then nonce() must equal N exactly, as `tools/portal9-deploy check --safe-nonce`; every other check is unchanged), or
+whose creation transaction does not verify (safe_creation.py, IA-F3b), a measuredAtBlock above the
 RPC's head or more than MAX_MEASURE_AGE_BLOCKS (~24 h) below it ((j), M's ruling 3), and an identity cold signer that
 is a Safe owner ((j), M's ruling 4). Offline, (j) also refuses a measuredAtBlockMaxAge that would raise that limit, and
 an addresses.identityColdSigner that is absent, not one of the three signers, or any of the deployer, the pauser, the
 keeper, the canary trader, a hotKeys entry, buybackWallet or teamWallet. teamWallet may be the Safe ((j), M's ruling 2).
+AF-04 (M, 2026-10-17; DR-D-08 over all three keys): any of the three line.identitySigners.signers that is a Safe owner
+(offline: addresses.safeOwners; live: the Safe's getOwners), the deployer, the pauser or any other role address
+(every address in addresses.*, hotKeys included) is refused.
 """
 import argparse
 import json
@@ -40,6 +50,8 @@ from rpc import Rpc, RpcError, keccak256, selector  # noqa: E402
 import rpc as rpc_mod  # noqa: E402  (Tooling D1 I9a: the official-endpoint rule)
 import arc_constants  # noqa: E402
 import safe_creation  # noqa: E402
+import remeasure  # noqa: E402  (AF-91: the approval's values within their bands)
+import measure  # noqa: E402  (AF-144: REQUIRED_ADDRESSES, the one list)
 
 REPO = os.path.dirname(os.path.dirname(HERE))
 CONFIG = os.path.join(REPO, "docs", "portal9", "deploy", "portal9-deploy-config.json")
@@ -54,14 +66,19 @@ MAX_MEASURE_AGE_BLOCKS = arc_constants.MAX_MEASURE_AGE_BLOCKS  # 170,000; one de
 MAX_AGE_KEY = "measuredAtBlockMaxAge"
 SAFE_OWNERS, SAFE_THRESHOLD = "safeOwners", "safeThreshold"  # Tooling D1 DEPLOY-1..4 (verify_batch.py)
 TREASURY_ADD_ON = "treasuryAddOn"  # Tooling D1 DEPLOY-5..8: null until Potato supplies it (the add-on check is pending)
-# (j) M's ruling 4 (identity signers option A): the cold third signer key, one of line.identitySigners.signers. It is
-# never any of these roles (nor a Safe owner, checked live); a Safe signer PERSON may hold it, as a separate key.
+# (j) M's ruling 4: the cold signer key, one of line.identitySigners.signers: the backup key, which does not sign in
+# normal operation (a claim it signs alerts, R-ID-11). AF-70 (P9 audit final changes; M's I4 ruling, RULED 2026-10-15):
+# the three keys are held by three independent signing services, one each, not option A (one service holding two); the
+# check below is unchanged (text only). It is never any of these roles (nor a Safe owner, checked live); a Safe signer
+# PERSON may hold it, as a separate key.
 COLD_SIGNER = "identityColdSigner"
 COLD_SIGNER_NOT = ("deployer", "pauser", "keeper", "canaryTrader", "buybackWallet", "teamWallet")
 
-# Every address the preflight requires, with the input it is (DEPLOY_RUNBOOK.md §1).
+# Every address the preflight requires, with the input it is (DEPLOY_RUNBOOK.md §1): safe, pauser, deployer,
+# buybackWallet, teamWallet, canaryTrader, keeper. AF-144 (run A8): measure.py's list, which --write also puts in the
+# config's deploy.requiredAddresses, so the two cannot drift.
 # Vesting vault V5 (design E15): no lockVault input; the vault is a stage-A contract (CREATE2, constructor (Safe)).
-REQUIRED_ADDRESSES = ["safe", "pauser", "deployer", "buybackWallet", "teamWallet", "canaryTrader", "keeper"]
+REQUIRED_ADDRESSES = measure.REQUIRED_ADDRESSES
 
 # Anvil's ten default accounts (the public test mnemonic) and every stand-in this repo uses (the anvil config, the
 # rehearsal, test/deploy/ArgusV6DeployScripts.t.sol). Lower-case.
@@ -263,8 +280,7 @@ def _offline_problems(cfg):
         for s in signers:
             if stand_in_reason(s):
                 add(f"line.identitySigners signer {s} is {stand_in_reason(s)}")
-            if s.lower() in lo.values():
-                add(f"line.identitySigners signer {s} is also one of addresses.* (a signer key is never a role address)")
+    signer_role_problems(a, signers if isinstance(signers, list) else [], add)
     cold_problems(a, signers, hot, add)
     signer_set_problems(a, hot, add)
     # PH-7: the Safe facts every gate trusts are measure.py's canonical deployments, not just this file's say-so.
@@ -273,6 +289,24 @@ def _offline_problems(cfg):
     p += arc_constants.infra_problems(cfg)
     p += arc_constants.eip55_problems(cfg)[0]
     return p
+
+
+def signer_role_problems(a, signers, add):
+    """AF-04 (M, 2026-10-17; DR-D-08 over all three keys, independent services): no identity signer key, the cold one
+    included, is a Safe owner (`addresses.safeOwners`; the live check reads the Safe), the deployer, the pauser or any
+    other role address: every address in `addresses.*` (the cold-signer slot aside: it names one of the signers),
+    `hotKeys` and `safeOwners` entries included. One problem per signer, naming the first role it matches."""
+    roles = {}
+    for k, v in a.items():
+        if k == COLD_SIGNER:
+            continue
+        for i, x in (enumerate(v) if isinstance(v, list) else [(None, v)]):
+            if is_address(x):
+                roles.setdefault(x.lower(), f"addresses.{k}" + ("" if i is None else f"[{i}]"))
+    for s in signers:
+        if is_address(s) and s.lower() in roles:
+            add(f"line.identitySigners signer {s} is {roles[s.lower()]} (AF-04, DR-D-08: a signer key is never a Safe "
+                "owner, the deployer, the pauser or another role address)")
 
 
 def cold_signer(a):
@@ -323,16 +357,16 @@ def cold_problems(a, signers, hot, add):
         add(f"addresses.{COLD_SIGNER} {v} is {stand_in_reason(v)}")
     cold = v.lower()
     if cold not in [s.lower() for s in (signers if isinstance(signers, list) else []) if is_address(s)]:
-        add(f"addresses.{COLD_SIGNER} {v} is not one of line.identitySigners.signers (option A: the cold key is the "
+        add(f"addresses.{COLD_SIGNER} {v} is not one of line.identitySigners.signers (the cold key is the "
             "third of the three signers, runbook §1 row 9)")
     # Defense in depth: a signer equal to any role address is already refused above (the signer check), and the cold
     # key must be a signer; these name the rule M gave. hotKeys and the Safe owners (live) are checked only here.
     for k in COLD_SIGNER_NOT:
         if is_address(a.get(k)) and a[k].lower() == cold:
-            add(f"addresses.{COLD_SIGNER} is addresses.{k} (option A: the cold signer is its own key, M's ruling 4)")
+            add(f"addresses.{COLD_SIGNER} is addresses.{k} (the cold signer is its own key, M's ruling 4)")
     for i, h in enumerate(hot):
         if is_address(h) and h.lower() == cold:
-            add(f"addresses.{COLD_SIGNER} is addresses.hotKeys[{i}] (option A: the cold signer is never a hot key)")
+            add(f"addresses.{COLD_SIGNER} is addresses.hotKeys[{i}] (the cold signer is never a hot key)")
 
 
 def endpoint_key(url):
@@ -389,7 +423,27 @@ def max_measure_age(cfg):
     return m if type(m) is int and 0 < m <= MAX_MEASURE_AGE_BLOCKS else MAX_MEASURE_AGE_BLOCKS
 
 
-def live_problems(cfg, rpc, url, url2=None, version=client_version, rpc2=lambda u: Rpc(endpoints=[u])):
+def expected_safe_nonce(n, approval):
+    """Run A14 (AF-202): the Safe's nonce() the live check expects, and the problems with `--safe-nonce N`.
+    0 (the default) before bundle 1: gate check 15 (nothing executed since the creation transaction). N above 0 is the
+    freshness extension after bundle 1 (AF-110, runbook §3.2): accepted only when `approval` (the record beside the
+    config, as remeasure.load reads it) is an extension approval (`approve --by M --extension`); the live nonce() must
+    then equal N exactly, as `tools/portal9-deploy check --safe-nonce N`. Anything else keeps expecting 0, so a normal
+    approval, no approval (a rehearsal config: DEPLOY-15 skips it) or an unreadable one never loosens the check."""
+    if type(n) is not int or n < 0:
+        return 0, [f"--safe-nonce {n!r} is not a whole number (0, or the Safe's nonce() after bundle 1)"]
+    if n == 0:
+        return 0, []
+    if not isinstance(approval, dict) or approval.get("extension") is None:
+        why = "absent, unreadable or a rehearsal config's" if approval is None else "not an extension approval"
+        return 0, [f"--safe-nonce {n} above 0 is accepted only after bundle 1, when the approval beside the config "
+                   f"is an extension approval (tools/deploy-config/remeasure.py approve --by M --extension; AF-110, "
+                   f"runbook §3.2, AF-202); the approval is {why}: the live check keeps expecting nonce() 0"]
+    return n, []
+
+
+def live_problems(cfg, rpc, url, url2=None, version=client_version, rpc2=lambda u: Rpc(endpoints=[u]),
+                  safe_nonce=0):
     p = []
     add = p.append
     for flag, u in (("--rpc-url", url), ("--rpc-url-2", url2)):  # Tooling D1 I9a: official endpoints only
@@ -475,10 +529,18 @@ def live_problems(cfg, rpc, url, url2=None, version=client_version, rpc2=lambda 
             add(f"addresses.{k} {v} is a Safe owner (§5.1: no operational key owns the Safe)")
     cold = cold_signer(a)
     if cold in owners:  # (j) M's ruling 4
-        add(f"addresses.{COLD_SIGNER} {cold} is a Safe owner (option A: a Safe signer person may hold the cold signer "
+        add(f"addresses.{COLD_SIGNER} {cold} is a Safe owner (a Safe signer person may hold the cold signer "
             "key, but as a separate key, never an owner key)")
-    if nonce != 0:
-        add(f"the Safe's nonce() is {nonce}, not 0: it has executed a transaction before bundle 1 (gate check 15)")
+    signers = ((cfg.get("line") or {}).get("identitySigners") or {}).get("signers") or []
+    for s in signers if isinstance(signers, list) else []:  # AF-04: all three keys, against the owners on chain
+        if is_address(s) and s.lower() in owners and s.lower() != cold:
+            add(f"line.identitySigners signer {s.lower()} is a Safe owner on chain (AF-04, DR-D-08: no signer key is "
+                "a Safe owner key)")
+    if nonce != safe_nonce:
+        add(f"the Safe's nonce() is {nonce}, not {safe_nonce}: "
+            + ("it has executed a transaction before bundle 1 (gate check 15)" if safe_nonce == 0 else
+               "a Safe transaction executed since the extension's nonce was read, or --safe-nonce is wrong (AF-202): "
+               "read nonce() again and pass the live value; the extension approval itself stands"))
     try:
         safe_creation.verify_config(cfg, rpc)
     except safe_creation.Refused as e:
@@ -491,8 +553,15 @@ def live_problems(cfg, rpc, url, url2=None, version=client_version, rpc2=lambda 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", default=CONFIG)
-    ap.add_argument("--rpc-url", help="read-only: the deploy RPC (ARC_RPC_URL, M's paid endpoint)")
-    ap.add_argument("--rpc-url-2", help="read-only: the second, independent RPC for the event scans (ARC_RPC_URL_2)")
+    ap.add_argument("--rpc-url", type=rpc_mod.rpc_arg,
+                    help="read-only: the deploy RPC, `arc` (ARC_RPC_URL, M's paid endpoint; AF-13: never a URL)")
+    ap.add_argument("--rpc-url-2", type=rpc_mod.rpc_arg,
+                    help="read-only: the second, independent RPC for the event scans, `arc2` (ARC_RPC_URL_2)")
+    ap.add_argument("--safe-nonce", type=int, default=0,
+                    help="the Safe's expected nonce() (default 0, before bundle 1). Run A14 (AF-202): above 0 only for "
+                         "the freshness extension after bundle 1 (AF-110, runbook §3.2), with an extension approval "
+                         "beside the config; the live nonce() must equal it exactly")
+    rpc_mod.add_rpc_args(ap)  # run A18 item 8: serial, the official host's limits by default
     a = ap.parse_args(argv)
     try:
         cfg = arc_constants.load_config(a.config)
@@ -500,6 +569,26 @@ def main(argv=None):
         print(f"Portal 9 preflight: {a.config}\n  REFUSED: {e}\nPortal9 preflight REFUSED: 1 problem(s). Do not start stage A.")
         return 1
     problems = offline_problems(cfg)
+    approval = remeasure.approval_for(a.config)  # AF-86 item 10: the approval beside --config, not always the default
+    rec = None  # AF-202: the approval record, for --safe-nonce (None: absent, unreadable or a rehearsal config's)
+    if "_standIns" not in cfg and not os.path.exists(approval):
+        problems.append(f"no approval file {os.path.basename(approval)} beside the config (DEPLOY-15, AF-91: "
+                        "tools/deploy-config/remeasure.py approve --config ... --approval ...)")
+    elif "_standIns" not in cfg:  # AF-91 (and AF-11's extension)
+        try:
+            rec = remeasure.load(approval)
+            problems += remeasure.approval_problems(cfg, rec)
+            # AF-86 run A4 item 2 (DEPLOY-15): the approval is of this exact file, as every broadcast checks
+            want, got = rec.get("sha256"), remeasure.approval_sha256(a.config)
+            if want != got:
+                problems.append(f"the approval's sha256 {want} is not the config's {got} (the 0x form; DEPLOY-15): "
+                                + ("nothing is approved yet" if want is None else "the config changed since M "
+                                   "approved it") + "; every broadcast refuses until M approves this file")
+        except (AttributeError, TypeError, KeyError, ValueError) as e:
+            rec = None
+            problems.append(f"the approval file could not be read against the config ({type(e).__name__}: {e})")
+    expected_nonce, nonce_problems = expected_safe_nonce(a.safe_nonce, rec)  # AF-202
+    problems += nonce_problems
     # PH-L10: the forge scripts and tools/portal9-deploy honour these; a PASS must be for the file they will build from.
     for var in ("PORTAL9_CONFIG", "PORTAL9_PREDICTED"):
         if os.environ.get(var):
@@ -510,7 +599,7 @@ def main(argv=None):
                         f"({', '.join(rpc_mod.OFFICIAL_ENDPOINTS)}; Tooling D1 I9a): the live checks did not run")
     elif a.rpc_url:
         try:
-            problems += live_problems(cfg, Rpc(endpoints=[a.rpc_url]), a.rpc_url, a.rpc_url_2)
+            problems += live_problems(cfg, Rpc(endpoints=[a.rpc_url], **rpc_mod.rpc_kwargs(a)), a.rpc_url, a.rpc_url_2, safe_nonce=expected_nonce)
         except (AttributeError, TypeError, KeyError, IndexError, ValueError) as e:  # round 2: a refusal, not a traceback
             problems.append(f"the live checks could not read the config's shape ({type(e).__name__}: {e})")
     else:

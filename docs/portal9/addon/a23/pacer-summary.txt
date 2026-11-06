@@ -1,0 +1,6 @@
+requests 11586 (21:04:53 2026-11-02 to 06:25:17 2026-11-03 UTC: the three rehearsal runs and their attempts; the fork suites come after)
+status {'200': 11448, '429': 137, '400': 1}
+min start-to-start gap 1.050 s; gaps under 1.0 s: 0
+internal-retry 50
+methods {'eth_getStorageAt': 5083, 'eth_getTransactionReceipt': 3409, 'eth_getLogs': 1835, 'eth_getAccountInfo': 362, 'eth_getTransactionCount': 314, 'eth_getCode': 265, 'eth_getBalance': 259, 'eth_feeHistory': 15, 'eth_chainId': 14, 'eth_getBlockByNumber': 14, 'eth_gasPrice': 13, 'eth_blockNumber': 2, '?': 1}
+eth_getLogs: 1,826 from measure.py (04:56-06:19 UTC; rpc.py's defaults: <= 2,000 blocks, one address). 9 from the keeper's RpcPool capability probe at its start (23:38, 01:01, 02:44, 03:26): read from the code, range rungs <= 500 blocks and one address (rehearsalPool logsMaxRange 500), one-block one-address depth rungs; its multi-address rungs ask head-5, above the fork block, so anvil answers them. This log records the method only, so that is from the code, not from the log.

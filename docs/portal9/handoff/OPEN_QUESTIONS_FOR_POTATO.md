@@ -6,11 +6,51 @@ This file lists the questions that are still open in the Portal 9 repository **a
 answer from Potato's team. It covers the site port into `arguspad`, Potato's indexer, the integration points with
 off-chain services, the configuration values the code reads where a technical choice is involved, and the keeper.
 
-The audited code is the tag `portal9-audit-2026-10-14` = `e1fac943` (branch `portal9/vesting-vault`, PR #151;
+**Since 2026-10-28 (run A18, session (am-14)):** the hand-off tag is **`portal9-audit-2026-10-28`** on `portal9/audit-final-1`
+(keeper `1a29cae1`, site spec `f7618e8d`, spec v2.32; `contracts-portal9/src` and every deploy artefact unchanged since run
+A17; `tools/deploy-config` and `script/` changed by run A18: the post-deploy venue path for Aero's `0x7F83`, the official
+host's limits; its commit: `git rev-parse portal9-audit-2026-10-28^{}`). Before it: **since 2026-10-27 (run A17, session (am-13)):** the hand-off tag is **`portal9-audit-2026-10-27`** on
+`portal9/audit-final-1` (keeper `portal9/audit-final-1-keeper` `1a29cae1` (run B14), site spec `portal9/audit-final-1-site`
+`f7618e8d`, spec v2.32; `contracts-portal9/src` identical to `portal9-audit-2026-10-19`'s; `script/`, `tools/deploy-config`
+and `tools/portal9-broadcast` changed by run A17: GBPA out at deploy, EURC on its v3 pool alone; its commit: `git rev-parse
+portal9-audit-2026-10-27^{}`). Before it: **since 2026-10-26 (run A14, session (am-11)):** the hand-off tag is **`portal9-audit-2026-10-26`** on
+`portal9/audit-final-1` (keeper `portal9/audit-final-1-keeper` `14a9c77d` (run B12), site spec `portal9/audit-final-1-site`
+`f7618e8d`, spec v2.32; `contracts-portal9/src` identical to `portal9-audit-2026-10-19`'s, `tools/deploy-config` changed again
+by run A14, the preflight's `--safe-nonce`, AF-202; its commit: `git rev-parse portal9-audit-2026-10-26^{}`); the heads are
+listed in `PORTAL9_SCOPE_AND_HANDOFF.md` at the top. Before it: **since 2026-10-25 (run A13, session (am-10)):** the hand-off tag is **`portal9-audit-2026-10-25`** on
+`portal9/audit-final-1` (keeper `portal9/audit-final-1-keeper` `14a9c77d` (run B12), site spec `portal9/audit-final-1-site`
+`f7618e8d`, spec v2.32; `contracts-portal9/src` identical to `portal9-audit-2026-10-19`'s, `script/` and `tools/deploy-config`
+changed by runs A12 and A13); the heads are listed in `PORTAL9_SCOPE_AND_HANDOFF.md` at the top. Before it: **since 2026-10-21 (run A8, session (am-6); re-made by run A9, session (am-7)):** the hand-off tag is **`portal9-audit-2026-10-21`** on
+`portal9/audit-final-1` (keeper `portal9/audit-final-1-keeper` `379218e2` (run B9), site spec `portal9/audit-final-1-site`
+`f7618e8d`, spec v2.32); the heads are listed in `PORTAL9_SCOPE_AND_HANDOFF.md` at the top. Before it, the audited code was the tag `portal9-audit-2026-10-14` = `e1fac943` (branch `portal9/vesting-vault`, PR #151;
 pushed). This file was written at `2e350dd8`, cleaned at `e1fac943`, and corrected after the tag in a docs-only commit
-(session log (aj-3)); `src/`, `script/`, `tools/` and the tests are unchanged by it. It also reads two pinned refs through git, both pushed:
+(session log (aj-3)); `src/`, `script/`, `tools/` and the tests are unchanged by it. **Refreshed 2026-10-16 (session (al),
+`portal9/audit-final-1`) for the P9 audit final changes (`docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md`; spec v2.31
+§0.23):** Q-14 and Q-19 are answered by M's rulings, and Q-03, Q-09, Q-11 and Q-17 by rows M confirmed; each says so in
+place. ~~`src/` is still the tag's.~~ **Refreshed 2026-10-19 (session (am), run A5) for audit round 3 (`R3`;
+`P9_AUDIT_FINAL_CHANGES.md` §4.10; spec v2.32 §0.24):** `src/` now differs from the tag (AF-100…AF-103). What the site
+port must follow: the opening buy may cross the bond, so no cap or warning at the bond (J10); a **contract wallet**
+sending `launch` must name a non-zero **`payout.wallet`** (WALLET mode), which becomes the creator of record ~~and keys
+the token, escrow, locker and hook predictions~~ (**AF-120, run A5b:** the predictions stay keyed on the contract that
+sends `launch`: pass the sender to `predictToken`, `predictEscrow`, `hookInitCodeHash` and `tools/mine-hook-salt
+--launcher`, never the wallet; **AF-121, run A5c:** `Launched` now ends with `address launcher`, topic0
+`0x9ad211c1348d630e40d203775284d9a4f7fb8a8fd5afc7395c3525bbcd210c73`: the site's sync decodes it and shows **`launcher`**
+as "launched by", since `creator` can name anyone a contract chooses); a contract's SPLIT launch is refused
+(`ContractLauncherWithoutWallet()`) and its IDENTITY launch keeps the wallet as creator (J11); a rejected takeover
+applicant's 250 USDC fee is not refunded (AF-102). dRPC is retired (AF-107): the deploy's second RPC is the paid node,
+so the config's `rpc.paidNodeHosts` (an input) is now required for the event scans as well. It also reads two pinned
+refs through git, both pushed:
 - the keeper at `f2c99fbc` (branch `portal9/keeper-followup`, PR #152);
 - the site spec at `7c226ee8` (branch `portal9/site-spec`, PR #153's head; one commit on top of `d5ea6a6d`).
+
+**Refreshed 2026-10-17 (session (al-2), run A2)** for M's rulings of 2026-10-17 and the keeper and site runs, read at
+keeper `6941a652` (`portal9/audit-final-1-keeper`, runs B, B2, B3) and site spec `38f03c10`
+(`portal9/audit-final-1-site`, runs C, C2), both local, not pushed. Every value Potato (or M) adds last now has one list,
+with its file and key and what refuses until it is filled: `audit/P9_AUDIT_FINAL_CHANGES.md` §4.8 (register DR-OPS-40).
+For Potato: the three signer addresses (the preflight now also refuses one that is a Safe owner or a role address,
+AF-04), the treasury key holders, the Safe's address and owners, the keeper holder's `KEEPER_HOLDER_KEYSTORES` and
+password file, the Portal code hash the site pins (after deploy) and the five site bearer tokens. Q-14 and Q-17 note
+the changes in place.
 
 What is **not** here:
 - open items the repository already answers (a later decision, or work already done);
@@ -60,25 +100,33 @@ Sources: site spec header, §0, §1.2, §1.3; register DR-S-30, DR-S-31; `docs/p
 |---|---|---|---|
 | Q-01 | Site port | Default position of the dev-lock share slider | None in the repository |
 | Q-02 | Site port | Date or duration input for a one-unlock schedule | None in the repository |
-| Q-03 | Site port | Require a real `minTokensOut` when a dev lock is on? | Require it (the site spec's recommendation) |
+| Q-03 | Site port | Require a real `minTokensOut` when a dev lock is on? | **Answered (AF-36, CONFIRMED 2026-10-16): always the quote less the site's slippage, lock or no lock** |
 | Q-04 | Site port | Does the dev-lock badge also show `lockedTotal(token)`? | None in the repository |
 | Q-05 | Site port | What the badge shows once the lock is fully released | None in the repository |
 | Q-06 | Site port | Offer Release on the token page to any visitor? | None; E19 places Release with the beneficiary |
 | Q-07 | Site port | Filter spam locks beyond pagination? | None; pagination is required |
 | Q-08 | Site port | Approve or reword every draft UI message | The site spec's draft wording |
-| Q-09 | Site port | Where the D-1 protocol-fee disclosure appears | The site spec's three proposed places |
+| Q-09 | Site port | Where the D-1 protocol-fee disclosure appears | The site spec's three proposed places (its last sentence only under AF-38's gate, `c9.feeRead.pending == 0` included) |
 | Q-10 | Site port | Read the live protocol fee on the site? | None in the repository |
-| Q-11 | Site port | Which of PR #144's logged Lows apply in `arguspad` | Carry them as known Lows |
+| Q-11 | Site port | Which of PR #144's logged Lows apply in `arguspad` | **Answered in part (AF-95, CONFIRMED 2026-10-16): fix the four (min out, CSP, HSTS, `ws`)**; L3 and API-L3 as before |
 | Q-12 | Indexer | Keep the in-process index runner design? | PR #144's design (DR-OPS-26, DR-OPS-27) |
 | Q-13 | Indexer | Set the index confirmation endpoint? | Off in code; the site spec recommends setting it |
-| Q-14 | Integrations | How the identity signing service works and what it logs | Option A as written; reconciliation off |
+| Q-14 | Integrations | How the identity signing services work and what they log | ~~Option A as written~~ **Independent services, one key each (M, 2026-10-15; AF-01, AF-70)**; reconciliation off until the logs exist; the three addresses are a deploy input (§4.8 of the changes file), none a Safe owner or role address (AF-04) |
 | Q-15 | Config values | The treasury add-on's full address and type | None; no check reads it |
 | Q-16 | Config values | `KEEPER_MAX_GAS` and `KEEPER_MAX_GAS_PRICE_WEI` | No default in code; guidance only |
-| Q-17 | Config values | The keeper's `floorRaw` values and Portal 9 monitor policy | None in the repository |
+| Q-17 | Config values | The keeper's `floorRaw` values and Portal 9 monitor policy | None in the repository; the monitor policy now also needs `twapGuard`'s band, from the deploy measurements (AF-29); the `twapGuard` venues and band are listed with the other deploy inputs (§4.8 of the changes file). **Run A18 (2026-10-27, AF-269):** since keeper run B14 the keeper picks the venues itself; the deploy-day input is the band (a venue is an optional manual pin). **Run A19 (2026-10-27, AF-299):** since keeper run B15 (`ec677d77`) `deploy/p9-monitor.json.example` carries Aero's `0x7F83` as a second `cl` `priceFactories` entry (no new reader); the production monitor file takes it from the deploy (its pools only warn `p9:deeper-pool-unapproved` until the Safe approves the venue, runbook §6.7). No new config key |
 | Q-18 | Keeper | Add a vault release job to the keeper? | Not built |
-| Q-19 | Keeper | Turn on the keeper's bond-refresh duty? | Off |
+| Q-19 | Keeper | Turn on the keeper's bond-refresh duty? | **Answered: off (M, 2026-10-16; AF-03, D-1)** |
 | Q-20 | Keeper | Prune or archive old keeper journal rows? | No change |
 | Q-21 | Keeper | Which Portal 7 conversion call is live? | The converter the keeper implements |
+| Q-22 | Site port (round 6, S1 High) | The RPC transport drops a revert's error data, so every browser quote fails | None in the repository: fix in the port (§6) |
+| Q-23 | Site port (round 6, S2) | The DefiLlama adapter: five lanes and the old launch event | None: read four lanes, decode the 20-word `Launched`, isolate the Portal 9 branch |
+| Q-24 | Site port (round 6, S3) | `eth_simulateV1` / `debug_traceCall` unsupported on the official host; the relay limits requests, not calls | None: quote server-side through the paid node, pool maths as the fallback; count calls, scope log queries, refuse state overrides |
+| Q-25 | Site port (round 6, S4) | Six smaller items (the explorer fallback, the sign-in domain and origin, the takeover page's fee and controls, the lanes panel, the badge copy, a finite seed bound) | None: each as listed in §6 |
+| Q-26 | Claim signing service (round 6, C1) | A claim of more than about 36 tokens with five keys owed exceeds one Arc transaction | None: split into two transactions and simulate before signing |
+| Q-27 | Site copy (round 6, R2, R3) | Creator guidance: a migrator sells from second 3 or is snipe-listed; the snipe list holds only the creator's own wallets | The texts in §6 |
+| Q-28 | Site copy (round 6, R4; run A15) | The badge copy: the latch ticks and the gas a swap needs above its estimate to latch | The texts in §6 |
+| Q-29 | Site copy (round 6, O4) | Where the D-2 blocklist disclosure appears | `DISCLOSURES.md` D-2's three places (§6) |
 
 ## 1. Site port (`arguspad`)
 
@@ -122,7 +170,9 @@ Sources: site spec §1.3 "The limits", §2.1, §6.2 O6.
 - **Options.** (a) Require it whenever the lock is on. (b) Keep 0 as allowed, with a warning.
 - **Our default.** Require it. The site spec says "the form should require a real `minTokensOut`", while marking the
   point "OPEN (Potato): no ruling".
-- **Answer:**
+- **Answer:** **Decided (AF-36, CONFIRMED by M 2026-10-16; register DR-S-36):** the opening buy's `minTokensOut` is its
+  quote less the site's slippage, with or without a dev lock; never 0. Reason: a zero minimum on a creator's own
+  opening buy is a free sandwich. Written into the site spec on `portal9/audit-final-1-site`.
 
 Sources: site spec §2.1 item 3, §3.6, Appendix B.5; register DR-S-27.
 
@@ -247,7 +297,9 @@ Sources: site spec §4, §5 (ABI table rows `StateView`, `PoolManager`), §6.1, 
 - **Options.** Fix, accept, or not applicable, per item.
 - **Our default.** Carry the list as known Lows (Appendix B.5). The site spec leaves the triage to `arguspad`'s own
   audit ("OPEN: Potato").
-- **Answer:**
+- **Answer:** **In part (AF-95, CONFIRMED by M 2026-10-16; register DR-S-38): fix four** — the opening buy's minimum out
+  (Q-03), CSP without `unsafe-inline` (nonces), HSTS on, and remove the unwired WalletConnect dependency that carries
+  `ws`. Still Potato's: USDC trades' gas reserve (L3) and the index routes' rate limit (API-L3).
 
 Sources: site spec §3.6, §6.2 O14, Appendix B.5; register DR-S-27.
 
@@ -292,14 +344,22 @@ Sources: site spec §3.2, §6.2 O13; register DR-S-02.
 
 ### Q-14 · How the identity signing service works, and what it logs
 
-- **Context.** The repository records option A: one signing service holds 2 of the 3 identity signer keys and the
-  third is held cold (register DR-OPS-01; deploy runbook §1 row 9). Argus (M)'s summary of a 2026-10-08 ruling says
-  "signers held separately, independent 2-of-3"; that ruling is not in the repository. Potato said on 2026-10-09 that
+- **Context.** **Ruled (M, 2026-10-15, confirmed 2026-10-16; AF-01, AF-70; register DR-OPS-37, DR-OPS-01 rewritten;
+  spec v2.31): the three signer keys are held by three independent signing services, one key each, 2-of-3; option A
+  (one service holding two keys) is withdrawn.** ~~The repository records option A: one signing service holds 2 of the 3
+  identity signer keys and the third is held cold (register DR-OPS-01; deploy runbook §1 row 9). Argus (M)'s summary of
+  a 2026-10-08 ruling says "signers held separately, independent 2-of-3"; that ruling is not in the repository.~~ (It is
+  now: `P9_AUDIT_FINAL_CHANGES.md` §3.1.) Potato said on 2026-10-09 that
   the identity add-on "auto-verifies (signs the 2 of 3)" (`POTATO_HANDOFF.md` (0.5) row 6, item G4). PR #144's
   signer-log reconciliation is built but off (`PORTAL9_SIGNER_LOG_SOURCE = null`; register DR-S-08).
-- **Question.** (1) Do the two hot signer keys run in one process or host, or two? (2) Does the X / GitHub add-on in
-  front of the service sign whatever it receives, or does it check each claim first? (3) Will the signing service
-  produce per-signature logs the claim monitor can reconcile, and in what format?
+- **Question.** ~~(1) Do the two hot signer keys run in one process or host, or two?~~ (moot: one key per service)
+  (1b) **Which three services, and their addresses** (inputs, added last). (2) Does the X / GitHub add-on in front of
+  each service sign whatever it receives, or does it check each claim first? (3) Will the signing services produce
+  per-signature logs the claim monitor can reconcile, and in what format? (Whoever runs the services owns the cold-key
+  flag and the reconciliation, AF-34 (c).) **2026-10-17 (run A2):** the three addresses go in
+  `line.identitySigners.signers` and `addresses.identityColdSigner` (one of them, the backup key that does not sign in
+  normal operation: register DR-S-29, restated for three services, AF-84); the preflight refuses one that is a Safe
+  owner, the deployer, the pauser or another role address (AF-04, `5e61ffe3`); `audit/P9_AUDIT_FINAL_CHANGES.md` §4.8.
 - **Why the code needs it.**
   - Signer-log reconciliation: `[SITE] ark-web/lib/portal9SignerLogs.ts:15-25` (entry format
     `{service, signer, claim {provider, subject, recipient, tokens, nonce, expiry}, digest, signedAt}`), `:35` (off),
@@ -310,12 +370,12 @@ Sources: site spec §3.2, §6.2 O13; register DR-S-02.
     `[SITE] ark-web/lib/portal9ClaimMonitor.ts`).
   - The deploy input `addresses.identityColdSigner` and the signer list `line.identitySigners.signers` in
     `docs/portal9/deploy/portal9-deploy-config.json` (preflight checks, runbook §1 row 9).
-- **Options.** (a) Option A as written: one service, two keys, one cold key. (b) Independent services, one key each
-  (the Safe can move to this later with `setSignerSet`, no redeploy; register DR-OPS-01 "How to change").
-- **Our default.** Option A as written in the repository, with signer-log reconciliation off until the arrangement is
-  settled (site spec §6.1 "Signer-log reconciliation kept off until G4 and its two stated limits are closed"). Who
-  holds each key is a custody matter and is not asked here.
-- **Answer:**
+- **Options.** ~~(a) Option A as written: one service, two keys, one cold key.~~ (b) Independent services, one key each
+  (ruled).
+- **Our default.** ~~Option A as written in the repository~~ **Independent services (the ruling)**, with signer-log
+  reconciliation off until the services' logs exist and the two stated limits are closed (site spec §6.1). Who holds
+  each key is a custody matter and is not asked here.
+- **Answer:** The arrangement: **independent services (M, 2026-10-15)**. Still open for Potato: (1b), (2), (3).
 
 Sources: register DR-OPS-01 (G4 paragraph), DR-S-08, DR-S-29; `docs/portal9/POTATO_HANDOFF.md` (0.5) row 6; site spec
 §3.3, §3.4, §6.2 O8, Appendix B.4; deploy runbook §1 row 9.
@@ -367,6 +427,32 @@ H6 and P9-H4; keeper `docs/audit-step2/round1/h-keys.md`; register DR-K-01, DR-K
 
 ### Q-17 · The keeper's `floorRaw` values and Portal 9 monitor policy
 
+- **2026-10-27 (run A18, item 7; runbook §6.7 step 5):** once the Safe approves Aero's full-launch CL factory
+  `0x7F83235643181E440433400a027618Cd50879751` as a price venue (runbook §6.7), the monitor file's `priceFactories` gains
+  a second `cl` entry, `{ "factory": "0x7F83235643181E440433400a027618Cd50879751", "kind": "cl", "tiers": [1, 10, 50,
+  100, 150, 200, 250] }`, with no new reader binding (the kind's reader is unchanged); the keeper at `1a29cae1` accepts
+  it (it refuses only a repeated address) and skips its pools while the venue is not approved.
+- **2026-10-27 (run A18, AF-269, AF-264):** since keeper run B14 (`f880b531`, M 2026-10-26) the keeper picks each one-pool quote's second venue itself (at least `twapGuard.autoMinUsd`, default $30,000, agreeing with the primary, v3/CL before v4), so the monitor policy's deploy-day `twapGuard` input is **the band** (`warnBps`, `criticalBps`, from the deploy measurements; `handoff-check --post-deploy` refuses without it); a `twapGuard.venues` entry is an optional manual pin. At A16b's head the rule picks a v4 pool for EURC and ARGUS (`v4Only`) and nothing for XAUM (`audit/P9_AUDIT_FINAL_CHANGES.md` AF-264). The notes below are kept for history.
+- **2026-10-16 (AF-29, CONFIRMED; register DR-K-20):** the Portal 9 monitor file also takes `twapGuard` (~~EURC's and
+  ARGUS's second venues~~ and the `band.warnBps` / `band.criticalBps` thresholds). **Corrected 2026-10-26 (run A14,
+  AF-204):** EURC prices from two TWAP pools since run A12 (band 25), so it needs no guard venue; the committed config's
+  one-pool quotes, each with `maxDeviationBps` 0, are **XAUM, ARGUS and GBPA** (and **WETH** once admitted, runbook §6.4).
+  **Run A17 (2026-10-27, DR-C-109): the one-pool quotes at deploy are XAUM, ARGUS and EURC** (EURC on its Uniswap v3
+  fee-500 pool alone, band 0; GBPA and WETH once admitted, runbook §6.4); the keeper's guard picks its own second venue
+  for each since keeper run B14. The run-A14 text continues, for history:
+  and no repo file names a `twapGuard` venue for XAUM, GBPA or WETH. What the committed files hold as second venues:
+  no second TWAP pool for any of the three (the config lists one route pool each; run A12's enumeration found every
+  non-route candidate not eligible at the pin: cardinality ≤ 1, dust, or a v4 cross-check); hookless Uniswap v4
+  QUOTE/USDC pools in `docs/portal9/deploy/portal9-v4-pools.json` (candidates only, no committed depth): XAUM 16, GBPA 3,
+  WETH 20 (ARGUS 132). **Which venue, if any, guards each of the three is M's decision**; none is added here. The band has no default and is refused
+  at startup once a venue is watched: set it from the deploy measurements (keeper `HANDOFF.md`, "P9 audit final: keeper
+  rows", on `portal9/audit-final-1-keeper`).
+- **2026-10-17 (run A2):** the keys are `twapGuard.venues` (`{ "<quote>": { kind: "v3", pool } | { kind: "v4", manager,
+  key } }`) and `twapGuard.band.warnBps`, `band.criticalBps` (0 < warn ≤ critical ≤ 10,000 bps of the spot), done at
+  keeper `e83704c1`; with no venue the keeper starts and warns `p9:twap-guard-missing:<quote>`. Listed with the other
+  deploy inputs in `audit/P9_AUDIT_FINAL_CHANGES.md` §4.8. The keeper's `operations.json` also takes `rpc.paidNodeHosts`
+  (AF-26b, keeper `f989f13d`): the QuickNode host goes there before the new keeper's first start, or it refuses to start.
+
 - **Context.** The keeper's Portal 9 module needs, per quote and per basket constituent, a raw-unit floor
   (`floorRaw`). Below it the keeper does not push or claim. The Portal 9 monitor also needs a policy file
   (`p9MonitorFile`) with router thresholds per asset; a missing threshold raises `p9:router-threshold-missing:<asset>`.
@@ -417,7 +503,11 @@ Part B; spec v2.30 §0.22 D (C6); site spec §1.3 (`releaseMany`).
   as "off by default; the team decides" (a builder default).
 - **Options.** (a) Off. (b) On, with a cadence from 1 to 119 blocks.
 - **Our default.** Off; `cadenceBlocks` 100 when enabled (keeper `HANDOFF.md` Day-one D1 item 1).
-- **Answer:**
+- **Answer:** **Off (M, 2026-10-16).** M's ruling (`P9_AUDIT_FINAL_CHANGES.md` §2 D-1, per `R2 J3`): the duty stays off
+  at deploy and the longer badge lag is accepted (11.4% of swaps can read; a 35 s median gap on an active pool, 266 s in
+  the worst tenth; spec v2.31 I-15, §15). The deploy's p9 module YAML leaves `params.bondRefresh` absent or
+  `enabled: false`; it can be switched on later with no redeploy. Register DR-K-10 now records the ruling, not a
+  builder default. The basket refresh's proof is fixed regardless (AF-20, keeper `2ea22531`).
 
 Sources: keeper `f2c99fbc:keeper/HANDOFF.md` Day-one D1 item 1 (line 17), "New config keys" (line 30); register
 DR-K-10. Note: register DR-K-10's "Lives in" names `p8.yaml` and `send.json`; the keeper hand-off at `f2c99fbc` names
@@ -452,3 +542,106 @@ Sources: keeper `f2c99fbc:keeper/HANDOFF.md` §A item 2 (lines 538-541); keeper 
 - **Answer:**
 
 Sources: keeper `f2c99fbc:keeper/HANDOFF.md` Day-one D1 intro, §D row H11 (line 755), §2 row H11 (line 989).
+
+## 6. Round 6 (Andrew's test pass, 2026-10-24 to 26; recorded in run A15, 2026-10-26)
+
+What Andrew's round 6 found in the frozen site code (`b3fdee41`, driven headless through every Portal 9 flow on an Arc
+fork, 27 test groups), in the claim signing service, and in the copy. None is a contract change (the freeze holds).
+Each is Potato's: the port, the service, or the texts. Recorded with owners and status in
+`audit/P9_AUDIT_FINAL_CHANGES.md` §4.19 (AF-217…AF-225). The site branch (`portal9/audit-final-1-site`, `f7618e8d`) was
+not edited by run A15.
+
+### Q-22 · S1 (High): the RPC transport drops a revert's error data, so every browser quote fails
+
+- **Context.** The frozen site code's transport (`lib/rpc.ts:148-150`) rethrows a failed `eth_call` without the error's
+  `data` and `code`. The trade quote is read from a deliberate revert (the exact fill arrives as `V4TooLittleReceived`,
+  runbook §6.1 B; AF-37 / the site spec §4), so with the data dropped every quote fails, on every node.
+- **Question.** In the port, does the transport keep `error.data` and `error.code` on the thrown error, and is the quote
+  tested through the real transport?
+- **Why the code needs it.** Without it no trade panel quotes; a stub transport in tests hides it.
+- **Our default.** Keep both fields on the error (and the raw body), and test the quote through the real transport
+  against the fork (round 6's harness did).
+- **Answer:**
+
+### Q-23 · S2 (Medium): the DefiLlama adapter reads five lanes and keys on the old launch event
+
+- **Context.** The adapter reads five lanes where the tag has four (the lane removal, spec v2.30) and keys on the old
+  `Launched` event (AF-121: it now has 20 words and ends with `launcher`, topic0 `0x9ad211c1…0c73`). Filling in Portal 9
+  as frozen would blank the whole Argus fees page, Portals 3 to 8 included.
+- **Question.** Read four lanes, decode the 20-word `Launched`, and isolate the Portal 9 branch so an error there never
+  blanks the earlier portals?
+- **Our default.** Yes to all three; the Portal 9 branch behind its own try / catch, the other portals' numbers never
+  waiting on it.
+- **Answer:**
+
+### Q-24 · S3 (Medium): `eth_simulateV1` and `debug_traceCall` are unsupported on the official host; the relay's limits
+
+- **Context.** Both return "not supported" on `https://rpc.mainnet.arc.io`, and the site's relay refuses them. The relay
+  limits requests, not calls: one request with 50 unscoped log queries returned 64 MB.
+- **Question.** Quote the opening buy server-side through the paid node (`rpc.paidNodeHosts`, the deploy's second RPC;
+  AF-107) with pool maths as the fallback? Count calls (not requests), require an address in every log query, and refuse
+  state overrides in the relay?
+- **Our default.** Yes to each.
+- **Answer:**
+
+### Q-25 · S4 (smaller): six items
+
+1. `rpc.arc-scan.org` is still a fallback, with six explorer links per token page: it is retired (AF-118 / DR-S-02); use
+   the official host and the paid node, one explorer.
+2. The sign-in message names the old domain and accepts a foreign origin: use `https://argus.world`, refuse any other.
+3. The takeover page shows the current fee instead of the kept one (the fee is snapshotted at application, AF-102) and
+   has no expire or withdraw controls: show the application's own fee; add both controls.
+4. Lock-lane leftovers hide the lanes panel (the lane removal, spec v2.30): remove them.
+5. The badge copy should say a swap needs gas above its estimate to latch: round 6 says about 100,000 for a plain quote;
+   run A15 measured about 341,000 to 348,000 above the lowest passing limit for the two-pool EURC basket at the committed
+   cap (Q-28; `audit/P9_AUDIT_FINAL_CHANGES.md` AF-247).
+6. The launch form must sign a finite seed bound (`maxSeedQuote`, R-POR-6; the fork tests' permit path signs the live
+   seed × 2), never `type(uint256).max`.
+
+- **Answer:**
+
+### Q-26 · C1: a claim of more than about 36 tokens with five keys owed exceeds one Arc transaction
+
+- **Context.** Measured by round 6: 40 tokens 18.0 M gas, 50 tokens 22.5 M, against Arc's 16,777,216 per-transaction
+  cap; 50 tokens on one key needs 10.0 M and is fine.
+- **Question.** Does the claim signing service split such a claim into two transactions and simulate before signing?
+- **Our default.** Yes: split by token count so each transaction simulates under the cap with margin (`eth_estimateGas`
+  on the paid node; `eth_simulateV1` where supported, Q-24), and sign only what simulated.
+- **Answer:**
+
+### Q-27 · Creator guidance in the launch form and docs (R2, R3)
+
+- **Texts.** (R2) "If you plan to sell some of your opening buy, wait until **3 seconds** after the launch, or put the
+  selling wallet on your snipe list before launching. Inside the first 3 seconds the anti-snipe surcharge applies to
+  every public sale: selling 10% of a $39,164 opening buy at second 0 pays about 24,524 USDC of surcharge." (R3) "Your
+  snipe list is for wallets **you** control. Never list a shared relayer, bundler or exchange wallet: a listed address
+  exempts **every** buy it submits, for anyone." (The list keys on `tx.origin`: spec §15, v2.29 §0.21 item 7.)
+- **Default.** Both texts, on the launch form beside the snipe-list field and in the launch docs; the spec's §5 step 3
+  note at the next bump.
+- **Answer:**
+
+### Q-28 · The badge copy (R4; run A15)
+
+- **Texts.** "The bond badge latches on the first public swap after the price has held past the bond level: one tick
+  past the raw bond tick for quotes up to $100 a unit, two ticks up to $1,000,000 a unit." And: "A swap latches the badge
+  only if it carries enough gas for the price read." **The figure (run A15, measured on the fork for a sparsely traded
+  bUSDC-EURC launch, `test/fullline/fork/BasketEurcTwoPoolGas.t.sol`):** at the committed cap 150,000 the swap must carry
+  about **455,000 gas, about 341,000 (a buy) to 348,000 (a sell) above the lowest limit at which it passes** (what a
+  wallet's estimate gives; the read is skipped there, the badge not latched); at a 350,000 cap 670,000 (about 556,000 to
+  565,000 above), at 500,000 832,500 (about 718,000 to 728,000 above). Round 6's "about 100,000 above its estimate" is
+  the single-quote figure; the copy should name the live cap's figure, and the site may read `priceReadGasCap()`.
+  `audit/P9_AUDIT_FINAL_CHANGES.md` AF-247.
+- **Default.** Both, on the token page's badge tooltip.
+- **Answer:**
+
+### Q-29 · Where the D-2 blocklist disclosure appears (O4)
+
+- **Context.** `DISCLOSURES.md` D-2 (run A15): a wallet on Circle's USDC blocklist cannot be paid until it is unblocked;
+  nothing is lost.
+- **Question.** Where does the site show it?
+- **Our default.** On the claim, dividend and takeover pages (near the action), and in the launch docs; the site may test
+  the connected wallet with `isBlacklisted(address)` on `0x3600…0000` before a claim and show the line when it is true.
+- **Answer:**
+
+Sources: Andrew's round-6 report (2026-10-24 to 26), as recorded in `audit/P9_AUDIT_FINAL_CHANGES.md` §4.19; `DISCLOSURES.md`
+D-1 (the R5 note) and D-2; runbook §3.1 (O2), §3 (the cap), §6.6 (the fee and the treasury share).

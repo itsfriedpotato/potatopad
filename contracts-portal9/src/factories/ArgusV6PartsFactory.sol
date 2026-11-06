@@ -11,8 +11,8 @@ import {ArgusV6FactoryBase} from "../base/ArgusV6FactoryBase.sol";
 /// @title ArgusV6PartsFactory - CREATE2 escrow + locker, Portal-only (PRD §6.6)
 /// @notice R-FAC-2 (v2.5: `partsSalt`, separate from `hookSalt`, so the hook's init code - which embeds the predicted
 ///         escrow and locker - is fixed before the hook salt is mined):
-///         - escrow at salt `keccak256(abi.encode(portal, creator, partsSalt))`;
-///         - locker at salt `keccak256(abi.encode(portal, creator, partsSalt, "locker"))`.
+///         - escrow at salt `keccak256(abi.encode(portal, launcher, partsSalt))`;
+///         - locker at salt `keccak256(abi.encode(portal, launcher, partsSalt, "locker"))`.
 ///         The escrow's constructor takes (portal, PoolManager); the locker's (portal, PositionManager, lane executor).
 ///         R-FAC-3: `escrowInitCodeHash()`, `lockerInitCodeHash()`. R-POR-11 reads `laneExecutor()`.
 contract ArgusV6PartsFactory is IArgusV6PartsFactory, ArgusV6FactoryBase {
@@ -34,13 +34,13 @@ contract ArgusV6PartsFactory is IArgusV6PartsFactory, ArgusV6FactoryBase {
     }
 
     /// @inheritdoc IArgusV6PartsFactory
-    function deployEscrow(address creator, bytes32 partsSalt) external onlyPortal returns (address) {
-        return _deploy(_escrowSalt(creator, partsSalt), _escrowInitCode());
+    function deployEscrow(address launcher, bytes32 partsSalt) external onlyPortal returns (address) {
+        return _deploy(_escrowSalt(launcher, partsSalt), _escrowInitCode());
     }
 
     /// @inheritdoc IArgusV6PartsFactory
-    function deployLocker(address creator, bytes32 partsSalt) external onlyPortal returns (address) {
-        return _deploy(_lockerSalt(creator, partsSalt), _lockerInitCode());
+    function deployLocker(address launcher, bytes32 partsSalt) external onlyPortal returns (address) {
+        return _deploy(_lockerSalt(launcher, partsSalt), _lockerInitCode());
     }
 
     /// @inheritdoc IArgusV6PartsFactory
@@ -54,21 +54,21 @@ contract ArgusV6PartsFactory is IArgusV6PartsFactory, ArgusV6FactoryBase {
     }
 
     /// @inheritdoc IArgusV6PartsFactory
-    function predictEscrow(address creator, bytes32 partsSalt) external view returns (address) {
-        return _predict(_escrowSalt(creator, partsSalt), escrowInitCodeHash());
+    function predictEscrow(address launcher, bytes32 partsSalt) external view returns (address) {
+        return _predict(_escrowSalt(launcher, partsSalt), escrowInitCodeHash());
     }
 
     /// @inheritdoc IArgusV6PartsFactory
-    function predictLocker(address creator, bytes32 partsSalt) external view returns (address) {
-        return _predict(_lockerSalt(creator, partsSalt), lockerInitCodeHash());
+    function predictLocker(address launcher, bytes32 partsSalt) external view returns (address) {
+        return _predict(_lockerSalt(launcher, partsSalt), lockerInitCodeHash());
     }
 
-    function _escrowSalt(address creator, bytes32 partsSalt) internal view returns (bytes32) {
-        return keccak256(abi.encode(portal, creator, partsSalt));
+    function _escrowSalt(address launcher, bytes32 partsSalt) internal view returns (bytes32) {
+        return keccak256(abi.encode(portal, launcher, partsSalt));
     }
 
-    function _lockerSalt(address creator, bytes32 partsSalt) internal view returns (bytes32) {
-        return keccak256(abi.encode(portal, creator, partsSalt, "locker"));
+    function _lockerSalt(address launcher, bytes32 partsSalt) internal view returns (bytes32) {
+        return keccak256(abi.encode(portal, launcher, partsSalt, "locker"));
     }
 
     function _escrowInitCode() internal view returns (bytes memory) {

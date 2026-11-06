@@ -1,5 +1,5 @@
 {
- "contract": "Re-audit RA-T-5 (2026-10-13): stage B's own call of the vault check (`DeployPortal9Portal._beforeBroadcast`). Killed by the no-fork StageBPreWireGates suite.",
+ "contract": "Re-audit RA-T-5 (2026-10-13): stage B's own call of the vault check (`DeployPortal9Portal._beforeBroadcast`), and AF-61's (SB2, AF-86 item 3, 2026-10-17). Killed by the no-fork StageBPreWireGates suite.",
  "file": "script/DeployPortal9Portal.s.sol",
  "tests": [
   "test/deploy/StageBPreWireGates.t.sol"
@@ -9,6 +9,12 @@
    "id": "SB1",
    "desc": "RA-T-5: stage B broadcasts without its vault check (the call site removed)",
    "find": "        _requireVaultBeforeWire(c, l); // audit round 2 R2-T-3: slot 7 before the irreversible wire\n",
+   "replace": "\n"
+  },
+  {
+   "id": "SB2",
+   "desc": "AF-61 (AF-86 item 3): stage B broadcasts without checking the vault is none of the PoolManager, PositionManager, FeeRouter or predicted Portal",
+   "find": "        _requireVaultDistinct(c, l, predicted); // AF-61: not the PoolManager, PositionManager, FeeRouter or Portal\n",
    "replace": "\n"
   }
  ]

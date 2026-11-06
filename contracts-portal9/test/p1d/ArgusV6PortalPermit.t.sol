@@ -183,6 +183,13 @@ contract ArgusV6PortalPermitTest is P1dBase, PermitSigning {
         _assertLaunchedCreator(token, signer);
     }
 
+    function _lastWord(bytes memory data) internal pure returns (bytes memory w) {
+        w = new bytes(32);
+        for (uint256 i; i < 32; ++i) {
+            w[i] = data[data.length - 32 + i];
+        }
+    }
+
     function _assertLaunchedCreator(address token, address creator) internal view {
         Vm.Log[] memory logs = vm.getRecordedLogs();
         bool found;
@@ -190,6 +197,8 @@ contract ArgusV6PortalPermitTest is P1dBase, PermitSigning {
             if (logs[i].emitter == address(portal) && logs[i].topics[0] == IArgusV6Portal.Launched.selector) {
                 assertEq(address(uint160(uint256(logs[i].topics[1]))), token);
                 assertEq(address(uint160(uint256(logs[i].topics[2]))), creator, "Launched.creator = signer");
+                // v2.32 (AF-121): the last data word is `launcher`, the signer too (never the relayer).
+                assertEq(abi.decode(_lastWord(logs[i].data), (address)), creator, "Launched.launcher = signer");
                 found = true;
             }
         }

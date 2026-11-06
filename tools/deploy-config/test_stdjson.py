@@ -138,5 +138,72 @@ class EtherscanCommand(Exits):
         self.assertFalse(os.path.exists(os.path.join(pd.ETHERSCAN, "index.json")))
 
 
+class SolcPath(Exits):
+    """AF-86 item 2: solc is PORTAL9_SOLC, else the first existing svm path (Linux, then macOS), and only
+    0.8.26+commit.8a97fa7a; it was the macOS path alone, which the Linux `stdjson` job does not have."""
+
+    LINUX = "Version: 0.8.26+commit.8a97fa7a.Linux.g++"
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp(prefix="af86-solc-")
+        self.linux = os.path.join(self.d, "svm-linux", "solc-0.8.26")
+        self.mac = os.path.join(self.d, "svm-mac", "solc-0.8.26")
+        for p in (self.linux, self.mac):
+            os.makedirs(os.path.dirname(p))
+
+    def touch(self, p):
+        open(p, "w").close()
+
+    def test_AF_86_env_wins_then_the_first_existing_candidate(self):
+        ver = lambda b: self.LINUX  # noqa: E731
+        cands = (self.linux, self.mac)
+        self.assertEqual(pd.solc_path({"PORTAL9_SOLC": "/opt/solc"}, cands, ver), "/opt/solc")
+        self.refused(pd.solc_path, {}, cands, ver, want="set PORTAL9_SOLC")
+        self.touch(self.mac)
+        self.assertEqual(pd.solc_path({}, cands, ver), self.mac)
+        self.touch(self.linux)
+        self.assertEqual(pd.solc_path({}, cands, ver), self.linux)
+        self.assertEqual(pd.SOLC_CANDIDATES[0], "~/.svm/0.8.26/solc-0.8.26")  # svm's Linux path first
+
+    def test_AF_86_any_other_solc_is_refused(self):
+        self.touch(self.linux)
+        cands = (self.linux,)
+        for out in ("Version: 0.8.26+commit.8a97fa7a.Darwin.appleclang\n", self.LINUX):
+            self.assertEqual(pd.solc_path({}, cands, lambda b: out), self.linux)
+        for out in ("Version: 0.8.27+commit.40a35a09.Linux.g++", "Version: 0.8.26+commit.00000000", "", None):
+            self.refused(pd.solc_path, {}, cands, lambda b, o=out: o, want="is not 0.8.26+commit.8a97fa7a")
+        self.refused(pd.solc_path, {"PORTAL9_SOLC": os.path.join(self.d, "absent")}, cands, None, want="does not run")
+
+
+
+class AF108WorkflowExportsAudit(unittest.TestCase):
+    """AF-108 (R3): the `stdjson` job's `make stdjson-bundle` runs tools/portal9-deploy on the production config, which
+    refuses unless AUDIT is a full commit hash equal to the checkout (PH-2). The step exports AUDIT as the dispatched
+    commit's full hash (`github.sha`), so the job can pass on GitHub; and that hash form is the one PH-2 accepts."""
+    WORKFLOW = os.path.join(pd.REPO, ".github", "workflows", "portal9.yml")
+
+    def _job(self, name):
+        lines = open(self.WORKFLOW, encoding="utf-8").read().split("\n")
+        start = lines.index(f"  {name}:")
+        end = next((i for i in range(start + 1, len(lines)) if lines[i][:3].strip() and not lines[i].startswith("   ")
+                    and lines[i].startswith("  ") and lines[i].rstrip().endswith(":")), len(lines))
+        return lines[start:end]
+
+    def test_stdjson_bundle_step_exports_audit_as_the_dispatched_commit(self):
+        job = self._job("stdjson")
+        run = next(i for i, ln in enumerate(job) if ln.strip() == "run: make stdjson-bundle")
+        step = next(i for i in range(run, -1, -1) if job[i].lstrip().startswith("- "))
+        body = job[step:run + 1]
+        self.assertIn("env:", [ln.strip() for ln in body], body)
+        self.assertIn("AUDIT: ${{ github.sha }}", [ln.strip() for ln in body], body)
+        self.assertIn("github.event_name == 'workflow_dispatch'", "\n".join(job), "never on a pull request")
+
+    def test_a_full_commit_hash_passes_ph2_and_a_short_one_does_not(self):
+        head = pd.git("rev-parse", "HEAD").stdout.strip()
+        self.assertRegex(head, r"^[0-9a-f]{40}$")
+        self.assertNotIn("not a full 40-hex-digit commit hash", " ".join(pd.audit_problems(head)))
+        self.assertIn("not a full 40-hex-digit commit hash", " ".join(pd.audit_problems(head[:12])))
+        self.assertIn("not a full 40-hex-digit commit hash", " ".join(pd.audit_problems("HEAD")))
+
 if __name__ == "__main__":
     unittest.main()

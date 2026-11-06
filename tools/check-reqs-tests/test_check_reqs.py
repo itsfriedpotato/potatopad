@@ -83,5 +83,56 @@ class OverATree(unittest.TestCase):
         self.assertEqual(set(got), {"R-POR-8"})
 
 
+class AmendedNeedsADatedTest(unittest.TestCase):
+    """AF-44 (P9 audit final changes; `R2 J7`): a requirement amended in spec v2.29 or later must be cited by a test
+    dated (by the spec version its citing text names) at or after its last amendment."""
+
+    SPEC = "- **R-POR-8 MUST.** `_isReserved(addr)` covers:\n  the lines.\n\n- **R-CR-2 MUST.** Bind.\n"
+
+    def _specs(self, d, texts):
+        paths = []
+        for v, text in texts:
+            p = os.path.join(d, f"ARGUS_PORTAL9_PRD_FINAL_v{v}_2026-10-01.md")
+            with open(p, "w", encoding="utf-8") as f:
+                f.write(text)
+            paths.append(p)
+        return sorted(paths, key=cr.spec_version)
+
+    def test_a_text_change_from_v2_29_on_is_an_amendment(self):
+        changed = self.SPEC.replace("the lines.", "the lines and the vault.")
+        with tempfile.TemporaryDirectory() as d:
+            got = cr.amendments(self._specs(d, [("2.28", self.SPEC), ("2.29", self.SPEC), ("2.30", changed)]))
+        self.assertEqual(got, {"R-POR-8": (2, 30)})
+
+    def test_a_change_before_v2_29_and_whitespace_are_not(self):
+        reflowed = self.SPEC.replace("covers:\n  the lines.", "covers: the\n    lines.")
+        with tempfile.TemporaryDirectory() as d:
+            got = cr.amendments(self._specs(d, [("2.27", self.SPEC), ("2.28", "- **R-POR-8 MUST.** Old.\n"),
+                                                ("2.29", "- **R-POR-8 MUST.** Old.\n")]))
+            self.assertEqual(got, {})
+            got = cr.amendments(self._specs(d, [("2.29", self.SPEC), ("2.30", reflowed)]))
+        self.assertEqual(got, {})
+
+    def test_the_last_amendment_counts(self):
+        a = self.SPEC.replace("the lines.", "A.")
+        b = self.SPEC.replace("the lines.", "B.")
+        with tempfile.TemporaryDirectory() as d:
+            got = cr.amendments(self._specs(d, [("2.28", self.SPEC), ("2.29", a), ("2.31", b)]))
+        self.assertEqual(got["R-POR-8"], (2, 31))
+
+    def test_a_citation_is_dated_by_the_highest_version_its_block_names(self):
+        src = ("/// R-POR-8 (v2.13), restated in spec v2.30 §6.2.\nfunction test_a() public {}\n"
+               "function test_R_POR_8_b() public {}\n")
+        self.assertEqual(cr.dated_citations(src), {"R-POR-8": (2, 30)})
+        self.assertEqual(cr.dated_citations("function test_R_CR_2() public {}\n"), {"R-CR-2": ()})
+
+    def test_only_a_test_dated_at_or_after_the_amendment_passes(self):
+        amended = {"R-POR-8": (2, 30), "R-CR-2": (2, 29)}
+        dates = {"R-POR-8": (2, 29), "R-CR-2": (2, 29)}
+        self.assertEqual(cr.undated_amendments(["R-POR-8", "R-CR-2", "R-ESC-1"], amended, dates), ["R-POR-8"])
+        dates["R-POR-8"] = (2, 30)
+        self.assertEqual(cr.undated_amendments(["R-POR-8", "R-CR-2"], amended, dates), [])
+
+
 if __name__ == "__main__":
     unittest.main()

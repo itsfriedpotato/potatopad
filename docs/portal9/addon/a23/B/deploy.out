@@ -1,0 +1,81 @@
+measuredAtBlock 28876000
+
+# A23-B rehearsal log (2026-11-02T21:32Z); node "anvil/v1.7.1", chain 5042, block 28876000; USDC mode standin (anvil_nodeInfo.network plain, hardfork Bpo1)
+# step	tx	gas	status	command
+== usdc 21:32:17
+usdc	anvil_setCode 0xC6AD664ac6679F4Ce74e10E91449C93Ec1ae3cA6 <ArcUsdcAnvilStandIn runtime, 1633 bytes> (REHEARSAL-ONLY; the proxy 0x3600000000000000000000000000000000000000 is kept)
+usdc	check: balanceOf(holder) = 10000000000 [1e10] (native/1e12 = 10000000000)
+== gas 21:32:18
+gas	tx 0xd7c3d614d7f27dd7ef4aa17c916abf620844bfd35d78fcb27b2f58d13d950a2f	gas 21000	status 0x1	cast send 0x1818000000000000000000000000000000001818 --value 5ether --from 0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc
+gas	tx 0xdc7c467a269fcb106e821e414bec410ec876d6c8cf148a83a9ab4f0b84971eee	gas 21000	status 0x1	cast send 0xDe91000000000000000000000000000000000DE9 --value 10ether --from 0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc
+gas	tx 0xcb53a71fcd49af686e58cd7098083cce470cfc2560b24e583e5470c77705bb79	gas 21000	status 0x1	cast send 0xC4EA700000000000000000000000000000C4EA70 --value 5ether --from 0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc
+gas	tx 0x3ca006744315cb3b403498d18196813eb309a092fd97848d251f1a7fa3f6be47	gas 30360	status 0x1	cast send 0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266 --value 20ether --from 0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc
+gas	tx 0x4f1eb16c1f4ff32fb1a3f8fe2ebbc710463c132cad30a9ee1e81543921385792	gas 21000	status 0x1	cast send 0x00000000000000000000000000000000000A11CE --value 5ether --from 0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc
+gas	tx 0x8fef6fd4f2be6a0bea2f26cdfeb668b5d58710bf0dd9132f87c74df818a7084b	gas 21000	status 0x1	cast send 0x00000000000000000000000000000000000b0b01 --value 5ether --from 0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc
+gas\tlocal anvil_setBalance keeper 0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266 = 1000000000000000000000 wei (REHEARSAL-ONLY)
+== standins 21:32:29
+{"safe": "0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5", "creationTx": "0xf588675aeeb29cae3d1bf61cad80d35d7ec7c25c8bc7d782440a8d61e4ed8a28", "gasUsed": 259568}
+portal9-deploy: note: AUDIT is not set; rehearsal config portal9-deploy-config.anvil.json (`_standIns`) is not bound to an audited commit
+portal9-deploy: note: 32 address(es) in the config are all one case (no EIP-55 checksum); tools/deploy-config/preflight.py lists the inputs among them
+portal9-deploy: config docs/portal9/deploy/portal9-deploy-config.anvil.json, predicted docs/portal9/deploy/portal9-predicted-addresses.anvil.json
+Safe creation verified: tx 0xf588675aeeb29cae3d1bf61cad80d35d7ec7c25c8bc7d782440a8d61e4ed8a28 (block 28,876,007, from 0x1818000000000000000000000000000000001818)
+  createProxyWithNonce on the canonical v1.4.1 SafeProxyFactory 0x4e1dcf7ad4e460cfd30791ccc4f9c8a4f820ec67
+  singleton 0x41675c099f32341bf84bfc5382af534df5c7461a (Safe); setup delegatecall: none (to 0x0000000000000000000000000000000000000000); slot 0 after creation: 0x41675c099f32341bf84bfc5382af534df5c7461a
+  2 owners, threshold 2, fallbackHandler 0x0000000000000000000000000000000000000000, payment 0 (paymentReceiver 0x0000000000000000000000000000000000000000, inert); 2 logs, none unexpected
+gas	tx 0xc7ed394fa927440c99a105bd59cb36a8a604a6eb66990bf4410342ff780ea54d	gas 27329	status 0x1	cast send 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5 --value 5ether --from 0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc
+== predict 21:33:00
+predict	tools/portal9-deploy predict  (PORTAL9_CONFIG=docs/portal9/deploy/portal9-deploy-config.anvil.json)
+portal9-deploy: note: AUDIT is not set; rehearsal config portal9-deploy-config.anvil.json (`_standIns`) is not bound to an audited commit
+portal9-deploy: note: 32 address(es) in the config are all one case (no EIP-55 checksum); tools/deploy-config/preflight.py lists the inputs among them
+portal9-deploy: config docs/portal9/deploy/portal9-deploy-config.anvil.json, predicted docs/portal9/deploy/portal9-predicted-addresses.anvil.json
+bundle	tools/portal9-deploy bundle
+portal9-deploy: note: AUDIT is not set; rehearsal config portal9-deploy-config.anvil.json (`_standIns`) is not bound to an audited commit
+portal9-deploy: note: 32 address(es) in the config are all one case (no EIP-55 checksum); tools/deploy-config/preflight.py lists the inputs among them
+portal9-deploy: config docs/portal9/deploy/portal9-deploy-config.anvil.json, predicted docs/portal9/deploy/portal9-predicted-addresses.anvil.json
+portal9-deploy: portal9-predicted-addresses.anvil.json equals the recomputed predictions
+== stageA 21:33:13
+stageA	forge script script/DeployPortal9Line.s.sol:DeployPortal9Line --rpc-url http://127.0.0.1:8590 --unlocked --sender 0xDe91000000000000000000000000000000000DE9 --broadcast 
+== stageB 21:34:01
+stageB	tools/portal9-deploy prewire --rpc-url http://127.0.0.1:8590
+stageB	forge script script/DeployPortal9Portal.s.sol:DeployPortal9Portal --rpc-url http://127.0.0.1:8590 --unlocked --sender 0xDe91000000000000000000000000000000000DE9 --broadcast --libraries src/libraries/ArgusV6LaunchMath.sol:ArgusV6LaunchMath:0x50B1E69522704f0cec1b0Bf3f41D0e9a9DF1E916 --out out/linked --cache-path cache/linked
+== bundle1 21:34:09
+{"hash": "0xf396dd711b0e379dea9c80ca92461d3f94336ce532ab089ceea2b2127fa7325c", "gasUsed": 1937890, "nonce": 1, "approvals": ["0xccfda5292bec879ab82deb4cbff2b997d47577af535b7c355acf4e9b1056096c", "0x490e244fb018747524b4797f0c5012a4661ea095697a33860f130c994197adb0"]}
+bundle1  Safe nonce = 1
+== fundsafe 21:34:09
+fundSafe	tx 0x6fedc3448426f3016af84dd4d7096718c67389a63c0bdeea63b221087256fcc0	gas 81379	status 0x1	cast send 0x3600000000000000000000000000000000000000 transfer(address,uint256) 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5 1000000 --from 0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc
+fundSafe	tx 0x7215c7bb4837d5fa76b08907347c685208bc11f01cd4743dd173d1219c7b8bde	gas 62159	status 0x1	cast send 0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1 transfer(address,uint256) 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5 444217 --from 0x7b79fd67c7bbc938340f0769bf8a64ab9b43e1d5
+fundSafe	tx 0xc7d9904e698144aa6aad3f25af6112ff3a910d6888ad6fa6783c57fd6ba49e70	gas 67770	status 0x1	cast send 0xeCe5cA8bf9220718E5727754026757512212cb3c transfer(address,uint256) 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5 40000000000000000000 --from 0x79c2e3c38893924643b383489c96303988532e3c
+fundSafe	Safe balances: USDC 6000000 [6e6] EURC 444217 [4.442e5] ARGUS 40000000000000000000 [4e19]
+== bundle2 21:34:15
+{"hash": "0x3aa4dd10c42f9a1fb8faed608ab2a59dc089bcca2e829e808fe2bba407328a0c", "gasUsed": 2766875, "nonce": 2, "approvals": ["0x8de3c0e68739cc7973c3f4fb3fd9397180184808c6fca1e4fd8306149f940dc2", "0x01376eb794d2b408c200a6b77560c8c4a3cdbc78b5d5506965382244b78c7d58"]}
+bundle2  Safe nonce = 2
+== signers 21:34:16
+{"hash": "0x350491984acca3abb9ee8c90db5982ff5c74761ac874147a8d1290b3fe182d63", "gasUsed": 238241, "nonce": 3, "approvals": ["0xc3baf8b753bf43ae2f50a107d6218c72369551d9fd4f21100e24d8c579c67b00", "0x737abe37bd467816668dae2448468878ee1687b81af3a058f80cbfa8e4476c8f"]}
+signers  Safe nonce = 3
+== check 21:34:16
+portal9-deploy: note: AUDIT is not set; rehearsal config portal9-deploy-config.anvil.json (`_standIns`) is not bound to an audited commit
+portal9-deploy: note: 32 address(es) in the config are all one case (no EIP-55 checksum); tools/deploy-config/preflight.py lists the inputs among them
+portal9-deploy: config docs/portal9/deploy/portal9-deploy-config.anvil.json, predicted docs/portal9/deploy/portal9-predicted-addresses.anvil.json
+Safe creation verified: tx 0xf588675aeeb29cae3d1bf61cad80d35d7ec7c25c8bc7d782440a8d61e4ed8a28 (block 28,876,007, from 0x1818000000000000000000000000000000001818)
+  createProxyWithNonce on the canonical v1.4.1 SafeProxyFactory 0x4e1dcf7ad4e460cfd30791ccc4f9c8a4f820ec67
+  singleton 0x41675c099f32341bf84bfc5382af534df5c7461a (Safe); setup delegatecall: none (to 0x0000000000000000000000000000000000000000); slot 0 after creation: 0x41675c099f32341bf84bfc5382af534df5c7461a
+  2 owners, threshold 2, fallbackHandler 0x0000000000000000000000000000000000000000, payment 0 (paymentReceiver 0x0000000000000000000000000000000000000000, inert); 2 logs, none unexpected
+check	forge script script/CheckPortal9.s.sol:CheckPortal9 --rpc-url http://127.0.0.1:8590
+manifest: no canaries; unpause 3, 12.11a 4, 12.11b 5
+== unpause 21:34:19
+unpause	launchesPaused = true
+{"hash": "0x985b1151fe7d92f2389a555f299794a0efcddf523d7ac99269d4dd6d75f21775", "gasUsed": 60544, "nonce": 4, "approvals": ["0xc193f8aa755f64b4435ddf7b93edcc0d6ff02681c9c00ff792395a115aefa1fc", "0x7deb5020e047061d4ecc704ed4cfaa2ee5017ea63e863324fc52efddbf7e3af5"]}
+unpause	launchesPaused = false
+unpause  Safe nonce = 4
+== dexfactory 21:34:19
+dexFactory	launchesPaused = false
+dexFactory  Safe nonce = 4
+dexFactory	R2: SafeTx hash 0xa25ed38b0b2e87061e04f835cd0b18c5af6d780953f658dc57822de40e3236f9 at nonce 4 (Safe 0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5, LineControl 0xcB04593C61CA23660CE7ee770F1211f1Ee9EDC8C); Andrew's vector 0x94d557bee896155c8037f948860b1203db23faf9945fa023353cd86f2857694f differs (another Safe or nonce)
+{"hash": "0xb5052377d32ad2ecdf3492295e9b34e1a009fb55434a90211153b521f76b9bf0", "gasUsed": 79036, "nonce": 5, "approvals": ["0xc531cc3cff37f7cb0273a64b6c660306b53fdb8623e4d3dcd29b930193946645", "0x7cb632cab4e23b813329d79a4b1c9bb3e39a7b02ea2f531e41922fbdd7e0dcda"]}
+dexFactory	dexFactories(0x7F83235643181E440433400a027618Cd50879751) = true 2 
+dexFactory	launchesPaused = false
+dexFactory  Safe nonce = 5
+== venue 21:34:20
+venue	launchesPaused = false
+venue  Safe nonce = 5
+STOPPED at venue

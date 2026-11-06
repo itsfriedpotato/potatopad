@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""The Portal 9 add-on's deploy tool (runs D2, D3). Neither path here can broadcast: the broadcast is
+`tools/portal9-broadcast addon-deploy` (run D3), with stage A's gates.
+
+  tools/portal9-addon-deploy predict [--production]
+      Offline: the four CREATE2 addresses (salts keccak256("argus.portal9.addon.v1:<Name>")) and each one's runtime code
+      hash, checked against the line's 18, written to docs/portal9/addon/addon-predicted-addresses.anvil.json
+      (ADDON_PREDICTED overrides the path). --production (run D3): first derives docs/portal9/addon/addon-config.json from
+      the production deploy config and the line's production predicted file, then writes
+      docs/portal9/addon/addon-predicted-addresses.json. It refuses while the config's Safe is null or the line's
+      predicted file does not exist.
+
+  tools/portal9-addon-deploy --simulate --rpc-url http://127.0.0.1:<port>
+      `forge script` against a loopback node only, without --broadcast: deploys inside the simulation, reads every value
+      back. Run it on a node forked with the line deployed (tools/portal9-rehearsal). A non-loopback URL is refused.
+
+Inputs: docs/portal9/addon/addon-config.anvil.json (ADDON_CONFIG overrides), and the line's predicted file
+(ADDON_LINE_PREDICTED overrides). `DeployAddon` holds no vm.broadcast and refuses that context.
+"""
+import argparse, json, os, re, subprocess, sys
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+PROJ = os.path.join(ROOT, "contracts-portal9-addon")
+LOOPBACK = re.compile(r"^http://127\.0\.0\.1:[0-9]+/?$")
+
+
+ADDON_DOCS = os.path.join(ROOT, "docs", "portal9", "addon")
+DEPLOY_DOCS = os.path.join(ROOT, "docs", "portal9", "deploy")
+MAX_EXPIRY_SPAN_S = 604_800  # ADDON_CONTRACTS.md §3: 7 days, as the anvil config
+
+
+def forge_script(target, *extra, env=None):
+    return subprocess.call(["forge", "script", f"script/DeployAddon.s.sol:{target}", *extra], cwd=PROJ, env=env)
+
+
+def production_config(cfg, predicted):
+    """Run D3 (T1): the add-on's constructor inputs, from the line's production config and predicted file: nothing here
+    is typed. Refuses a rehearsal config, and a Safe or Portal that is not there yet."""
+    if "_standIns" in cfg:
+        sys.exit("portal9-addon-deploy: --production reads the production config, not a rehearsal config (_standIns)")
+    a = cfg.get("addresses") or {}
+    safe, portal = a.get("safe"), (predicted.get("portal") or {}).get("address")
+    if not safe:
+        sys.exit("portal9-addon-deploy: addresses.safe is null: the add-on's addresses depend on the Safe")
+    if not portal or (predicted.get("safe") or "").lower() != safe.lower():
+        sys.exit("portal9-addon-deploy: the line's predicted file does not name this Safe and a Portal: run "
+                 "tools/portal9-deploy predict first")
+    return {"_comment": "Run D3: written by tools/portal9-addon-deploy predict --production, from the production deploy "
+                        "config and the line's predicted file. Not typed; do not edit.",
+            "chainId": cfg["chainId"], "safe": safe, "portal": portal, "poolManager": a["poolManager"],
+            "usdc": cfg["deploy"]["usdc"], "maxExpirySpan": MAX_EXPIRY_SPAN_S}
+
+
+def predict_production():
+    with open(os.path.join(DEPLOY_DOCS, "portal9-deploy-config.json")) as f:
+        cfg = json.load(f)
+    line = os.path.join(DEPLOY_DOCS, "portal9-predicted-addresses.json")
+    if not os.path.exists(line):
+        sys.exit("portal9-addon-deploy: no docs/portal9/deploy/portal9-predicted-addresses.json: run tools/portal9-deploy "
+                 "predict first")
+    with open(line) as f:
+        predicted = json.load(f)
+    out = os.path.join(ADDON_DOCS, "addon-config.json")
+    doc = production_config(cfg, predicted)
+    with open(out, "w") as f:
+        json.dump(doc, f, indent=2)
+        f.write("\n")
+    env = dict(os.environ, ADDON_CONFIG=out, ADDON_LINE_PREDICTED=line,
+               ADDON_PREDICTED=os.path.join(ADDON_DOCS, "addon-predicted-addresses.json"))
+    return forge_script("PredictAddon", env=env)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("command", nargs="?", choices=["predict"])
+    ap.add_argument("--simulate", action="store_true")
+    ap.add_argument("--production", action="store_true", help="with predict: the production files (run D3)")
+    ap.add_argument("--rpc-url")
+    a = ap.parse_args()
+    if a.command == "predict" and not a.simulate:
+        sys.exit(predict_production() if a.production else forge_script("PredictAddon"))
+    if a.simulate and a.command is None:
+        if not a.rpc_url or not LOOPBACK.match(a.rpc_url):
+            sys.exit("portal9-addon-deploy: --simulate needs --rpc-url http://127.0.0.1:<port> (loopback only)")
+        sys.exit(forge_script("DeployAddon", "--rpc-url", a.rpc_url))
+    ap.error("use `predict` or `--simulate --rpc-url http://127.0.0.1:<port>`; the broadcast is tools/portal9-broadcast addon-deploy")
+
+
+if __name__ == "__main__":
+    main()

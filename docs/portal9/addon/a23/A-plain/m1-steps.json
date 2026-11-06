@@ -1,0 +1,79 @@
+[
+ {
+  "step": "a batch inside the deploy's plan",
+  "refused": "Portal9 verify-batch REFUSED: Portal 9 addon set-reader SAFE_SET_PRICE (ADDON_CONTRACTS 5): nonce 14 is inside the deploy's plan: the add-on's first nonce is 15, after 12.11b (design \u00a77 item 6)"
+ },
+ {
+  "step": "set-reader V4_RECORDED_TWAP",
+  "nonce": 15,
+  "safeTxHash": "0xe31c09f612f35eae51637398224bdb1524fcd5ea60d6d1184fbbfe434f75a631",
+  "simulated": "simulated",
+  "result": "{\"hash\": \"0x2d4dddd68536065cd1664f8cba9455f7851029cbb5546adea372b372de2adff5\", \"gasUsed\": 105009, \"nonce\": 16, \"approvals\": [\"0x4895d3ca2626210a10ff905e3339e28303c59c7c9c73b9b739f0be35f2185978\", \"0xdb0805a3f8c80ba9b92027e713a82540a8c8f70637034febf023c111edef47c5\"]}",
+  "note": ""
+ },
+ {
+  "step": "venue approve RECORDER",
+  "nonce": 16,
+  "safeTxHash": "0xa9866916357f957f415d356d16d50b884f8531f89069218f885f98494e3b4ced",
+  "simulated": "simulated",
+  "result": "{\"hash\": \"0x750965b39fb24e8c7c5b1ca5ff4e3837007fb211ca8cc3e87c1847cf0fffdc0b\", \"gasUsed\": 104635, \"nonce\": 17, \"approvals\": [\"0x5b2a21baa944ad59044f1e54339fccf815432f4838fc5f9e469aed7cf391b123\", \"0x977c42f06a2c6446274966d174d1ff69ed3b170cea3b68ecb2916fbe755a6b3a\"]}",
+  "note": "",
+  "evidence": "evidence: MATCHES every pin"
+ },
+ {
+  "step": "set-reader SAFE_SET_PRICE",
+  "nonce": 17,
+  "safeTxHash": "0x7d0a2ddeb3c5798b7d6fb8d539f1a2c57f41eef841835bca27e06dc12057943f",
+  "simulated": "simulated",
+  "result": "{\"hash\": \"0x341b2d1277390cbb1f292aae4fe9c3ef8cb0a2a8ea53da1a9b717f140362e191\", \"gasUsed\": 104941, \"nonce\": 18, \"approvals\": [\"0xf60a93a0a18cfdc788fd699f17f7b31165c255e1265d856c87d390879d0d30b4\", \"0xb68be011e9a9d95b523b6b7bbca56819a19c8823cb9afd0c1f713b5636808a71\"]}",
+  "note": ""
+ },
+ {
+  "step": "venue approve SAFE_FEED",
+  "nonce": 18,
+  "safeTxHash": "0xbdac9b18ed8d79fe74ab0c99eddccae8f6dce31f2cef1892c557e515ead78c97",
+  "simulated": "simulated",
+  "result": "{\"hash\": \"0x8835daf6168cfba5de694556b33dfd51e0c16396e5ae3abe2523f9259a079fb9\", \"gasUsed\": 104623, \"nonce\": 19, \"approvals\": [\"0x75bec137d14650d987f17bcf5707f1a811386bafa3bb30b82452e0f6e5f779be\", \"0xe6a1883875b6e1399a80440be7411c509d324b245ac45afe92963e4518fe8bd8\"]}",
+  "note": "",
+  "evidence": "evidence: MATCHES every pin"
+ },
+ {
+  "step": "keeper 0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+  "nonce": 19,
+  "safeTxHash": "0x3052200b2a821d6677cc2457f91af583433b29d11761fb1e0c53b85065141da2",
+  "simulated": "simulated",
+  "result": "{\"hash\": \"0xd4497f39c0657deda203042d5012c6c50c08e1ced62778707c480d73989944a6\", \"gasUsed\": 78853, \"nonce\": 20, \"approvals\": [\"0x148e25f7c3baad1ef94fa7393bee1411fd528c663a27907aeb9035b0935f4f18\", \"0xe1fb88d7d3587c3b22d0c34719f41895a87ad9e6bb599bd78af762de76b291a6\"]}",
+  "note": ""
+ },
+ {
+  "step": "set-price COOL",
+  "nonce": 20,
+  "safeTxHash": "0x830cb116257e0011f1eea269098052ff318b0588e5af52cab0a56d8b73fe147f",
+  "simulated": "simulated",
+  "result": "{\"hash\": \"0xecfe1a6a1093672bed163d5a00c0254b4893987828caa2a1a03dc837d525abf8\", \"gasUsed\": 80299, \"nonce\": 21, \"approvals\": [\"0x77a502020130ca4f51093e3f3ca256ad99c6859296d6f6b2b92a36cd56c5b02d\", \"0x7ff1e2d8ed4d471b3cb1778e06e3e66cfc2080d475a77006d6c4d4f79c700b99\"]}",
+  "note": ""
+ },
+ {
+  "step": "price pools COOL",
+  "nonce": 21,
+  "safeTxHash": "0xc16ce0bd945d3f0d79c8ba1b5a70fc80a9ce871c44a55bbff6712e978401c50c",
+  "simulated": "not simulated",
+  "result": "{\"hash\": \"0xee06020e29e912583c80e67925656df6ce50b67e8dcc6859b82493031aee78cd\", \"gasUsed\": 361685, \"nonce\": 22, \"approvals\": [\"0xcdc3b9f39a947455a1e88e6cafe2c8aa40f103829af6bd7cc2b304ca62af0929\", \"0xc3060a25abbaf7687093b9d2a52b99accb49f879f7a3d212dec05398d332a262\"]}",
+  "note": ""
+ },
+ {
+  "step": "result",
+  "asset": "COOL",
+  "address": "0xeb64987643db71c76b2a2be7e723decc995e5b37",
+  "admitted": "true",
+  "priceUsd": [
+   "12345678900000000 [1.234e16]",
+   "23927004 [2.392e7]",
+   "true"
+  ],
+  "feed": "0xEB3CF340b5780CC08088f5D982a777f36f05222f",
+  "reader": "0x27A5e7b1DA325d5902B5d9A0EF7d89fF4E3749D0",
+  "expiry": 1791059517,
+  "postCheck": "post-check: priceVenues(0xEB3CF340b5780CC08088f5D982a777f36f05222f) = (true, SAFE_SET_PRICE); setPricePools(COOL, [0xeb64987643db71c76b2a2be7e723decc995e5b37], 0) passes in an eth_call from the Safe (nothing sent); the reader answers 12345678900000000 (USD 1e18 per whole token)"
+ }
+]

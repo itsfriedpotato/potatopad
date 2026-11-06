@@ -55,6 +55,7 @@ contract ArgusV6VestingVaultTest is Test {
     ///         Cites R-VV-6 (spec v2.30 §6.13).
     function test_R2_C_3_releasedTotalAcrossPartialReleases() public {
         uint256 amt = 7_000_003; // not divisible by 7: the last tranche carries the remainder
+        // forge-lint: disable-next-line(unsafe-typecast)
         uint256 id = _lock(amt, BOB, uint32(DAY), uint32(DAY), 7);
         uint256[4] memory at = [T0 + DAY, T0 + 3 * DAY, T0 + 4 * DAY, T0 + 7 * DAY];
         uint256 total;
@@ -92,8 +93,10 @@ contract ArgusV6VestingVaultTest is Test {
         uint256 t0 = T0;
         vm.expectEmit(true, true, true, true);
         emit IArgusV6VestingVault.Locked(
+            // forge-lint: disable-next-line(unsafe-typecast)
             1, address(token), BOB, ALICE, 1_000e18, uint64(t0 + 30 * DAY), 0, 1
         );
+        // forge-lint: disable-next-line(unsafe-typecast)
         uint256 id = _lock(1_000e18, BOB, uint32(30 * DAY), 0, 1);
         assertEq(id, 1);
         assertEq(vault.lockCount(), 1);
@@ -135,6 +138,7 @@ contract ArgusV6VestingVaultTest is Test {
         // 1,005 units over 10 weekly tranches after a 30-day first unlock: floor steps of 100.5.
         uint256 t0 = T0;
         uint256 amount = 1_005;
+        // forge-lint: disable-next-line(unsafe-typecast)
         uint256 id = _lock(amount, BOB, uint32(30 * DAY), uint32(7 * DAY), 10);
 
         vm.warp(t0 + 30 * DAY - 1);
@@ -163,6 +167,7 @@ contract ArgusV6VestingVaultTest is Test {
     /// @notice Cites R-VV-4, R-VV-5 (spec v2.30 §6.13).
     function test_typeB_skippedTranchesPaidInOneRelease() public {
         uint256 t0 = T0;
+        // forge-lint: disable-next-line(unsafe-typecast)
         uint256 id = _lock(900, BOB, uint32(30 * DAY), uint32(10 * DAY), 9);
         // Jump straight to tranche 4 of 9: one release pays all four.
         vm.warp(t0 + 30 * DAY + 3 * 10 * DAY);
@@ -177,6 +182,7 @@ contract ArgusV6VestingVaultTest is Test {
     function test_remainderRounding_indivisibleAmount() public {
         // amount 7, count 3: tranches pay 2, 2, 3 (floors 2, 4, then the exact remainder).
         uint256 t0 = T0;
+        // forge-lint: disable-next-line(unsafe-typecast)
         uint256 id = _lock(7, BOB, uint32(8 * DAY), uint32(DAY), 3);
         vm.warp(t0 + 8 * DAY);
         assertEq(vault.release(id), 2);
@@ -196,6 +202,7 @@ contract ArgusV6VestingVaultTest is Test {
         vault.checkSchedule(30 * DAY, DAY, 261);
         // 260 weekly over 5 years fits: 1 day + 259 * 7 days = 1,814 days <= 1,825.
         vault.checkSchedule(DAY, 7 * DAY, 260);
+        // forge-lint: disable-next-line(unsafe-typecast)
         _lock(1_000e18, BOB, uint32(DAY), uint32(7 * DAY), 260);
     }
 
@@ -273,8 +280,10 @@ contract ArgusV6VestingVaultTest is Test {
     /// @notice Cites R-VV-3 (spec v2.30 §6.13).
     function test_limits_amountAtLeastCount() public {
         vm.expectRevert(abi.encodeWithSelector(IArgusV6VestingVault.AmountBelowCount.selector, 9, 10));
+        // forge-lint: disable-next-line(unsafe-typecast)
         _lock(9, BOB, uint32(30 * DAY), uint32(DAY), 10);
         // amount == count: every tranche pays exactly 1 unit.
+        // forge-lint: disable-next-line(unsafe-typecast)
         uint256 id = _lock(10, BOB, uint32(30 * DAY), uint32(DAY), 10);
         vm.warp(block.timestamp + 30 * DAY + 9 * DAY);
         assertEq(vault.release(id), 10);
@@ -283,15 +292,18 @@ contract ArgusV6VestingVaultTest is Test {
     /// @notice Cites R-VV-2 (spec v2.30 §6.13).
     function test_lock_zeroAndOversizeAmounts() public {
         vm.expectRevert(IArgusV6VestingVault.NothingReceived.selector);
+        // forge-lint: disable-next-line(unsafe-typecast)
         _lock(0, BOB, uint32(30 * DAY), 0, 1);
         vm.expectRevert(IArgusV6VestingVault.ZeroAddress.selector);
         vm.prank(ALICE);
+        // forge-lint: disable-next-line(unsafe-typecast)
         vault.lock(address(0), 1, BOB, uint32(30 * DAY), 0, 1);
         // A measured delta above uint128 is refused (§C.1 AmountTooLarge).
         token.mint(ALICE, uint256(type(uint128).max) + 1);
         vm.expectRevert(
             abi.encodeWithSelector(IArgusV6VestingVault.AmountTooLarge.selector, uint256(type(uint128).max) + 1)
         );
+        // forge-lint: disable-next-line(unsafe-typecast)
         _lock(uint256(type(uint128).max) + 1, BOB, uint32(30 * DAY), 0, 1);
     }
 
@@ -302,24 +314,33 @@ contract ArgusV6VestingVaultTest is Test {
         uint256 aliceBefore = token.balanceOf(ALICE);
         vm.startPrank(ALICE);
         vm.expectRevert(abi.encodeWithSelector(IArgusV6VestingVault.CountOutOfRange.selector, 0));
+        // forge-lint: disable-next-line(unsafe-typecast)
         vault.lock(address(token), 100, BOB, uint32(30 * DAY), 0, 0);
         vm.expectRevert(abi.encodeWithSelector(IArgusV6VestingVault.CountOutOfRange.selector, 261));
+        // forge-lint: disable-next-line(unsafe-typecast)
         vault.lock(address(token), 1_000, BOB, uint32(DAY), uint32(DAY), 261);
         vm.expectRevert(abi.encodeWithSelector(IArgusV6VestingVault.IntervalOutOfRange.selector, DAY));
+        // forge-lint: disable-next-line(unsafe-typecast)
         vault.lock(address(token), 100, BOB, uint32(30 * DAY), uint32(DAY), 1);
         vm.expectRevert(abi.encodeWithSelector(IArgusV6VestingVault.FirstUnlockTooSoon.selector, DAY - 1, DAY));
+        // forge-lint: disable-next-line(unsafe-typecast)
         vault.lock(address(token), 100, BOB, uint32(DAY - 1), uint32(7 * DAY), 2);
         vm.expectRevert(abi.encodeWithSelector(IArgusV6VestingVault.EndTooSoon.selector, 7 * DAY - 1, 7 * DAY));
+        // forge-lint: disable-next-line(unsafe-typecast)
         vault.lock(address(token), 100, BOB, uint32(7 * DAY - 1), 0, 1);
         vm.expectRevert(abi.encodeWithSelector(IArgusV6VestingVault.EndTooFar.selector, 1825 * DAY + 1, 1825 * DAY));
+        // forge-lint: disable-next-line(unsafe-typecast)
         vault.lock(address(token), 100, BOB, uint32(1825 * DAY + 1), 0, 1);
         vm.stopPrank();
         assertEq(token.balanceOf(ALICE), aliceBefore, "nothing pulled");
         assertEq(vault.lockCount(), 0, "no id used");
         assertEq(vault.lockedTotal(address(token)), 0);
         // The accepted edges through `lock` too: 7 days and 5 years (type a), 260 x 1 day after 1 day (type b).
+        // forge-lint: disable-next-line(unsafe-typecast)
         _lock(100, BOB, uint32(7 * DAY), 0, 1);
+        // forge-lint: disable-next-line(unsafe-typecast)
         _lock(100, BOB, uint32(1825 * DAY), 0, 1);
+        // forge-lint: disable-next-line(unsafe-typecast)
         _lock(260, BOB, uint32(DAY), uint32(DAY), 260);
         assertEq(vault.lockCount(), 3);
     }
@@ -328,6 +349,7 @@ contract ArgusV6VestingVaultTest is Test {
     function test_lock_uint128MaxIsAccepted() public {
         uint256 max = type(uint128).max;
         token.mint(ALICE, max);
+        // forge-lint: disable-next-line(unsafe-typecast)
         uint256 id = _lock(max, BOB, uint32(30 * DAY), 0, 1);
         assertEq(vault.getLock(id).amount, max);
         vm.warp(block.timestamp + 30 * DAY);
@@ -337,6 +359,7 @@ contract ArgusV6VestingVaultTest is Test {
     // ================================================================ beneficiary rules (§C.2, decisions 3 and 7)
     /// @notice Cites R-VV-2 (spec v2.30 §6.13).
     function test_beneficiary_zeroDefaultsToSender() public {
+        // forge-lint: disable-next-line(unsafe-typecast)
         uint256 id = _lock(100, address(0), uint32(30 * DAY), 0, 1);
         assertEq(vault.getLock(id).beneficiary, ALICE);
         assertEq(vault.lockCountOf(ALICE), 1);
@@ -344,6 +367,7 @@ contract ArgusV6VestingVaultTest is Test {
 
     /// @notice Cites R-VV-2 (spec v2.30 §6.13).
     function test_beneficiary_explicitIsFixed() public {
+        // forge-lint: disable-next-line(unsafe-typecast)
         uint256 id = _lock(100, CAROL, uint32(30 * DAY), 0, 1);
         assertEq(vault.getLock(id).beneficiary, CAROL);
         assertEq(vault.lockCountOf(CAROL), 1);
@@ -353,11 +377,13 @@ contract ArgusV6VestingVaultTest is Test {
     /// @notice Cites R-VV-2 (spec v2.30 §6.13).
     function test_beneficiary_vaultItselfRefused() public {
         vm.expectRevert(IArgusV6VestingVault.BeneficiaryIsVault.selector);
+        // forge-lint: disable-next-line(unsafe-typecast)
         _lock(100, address(vault), uint32(30 * DAY), 0, 1);
     }
 
     /// @notice Cites R-VV-5 (spec v2.30 §6.13).
     function test_release_permissionlessAlwaysPaysTheBeneficiary() public {
+        // forge-lint: disable-next-line(unsafe-typecast)
         uint256 id = _lock(500, BOB, uint32(30 * DAY), 0, 1);
         vm.warp(block.timestamp + 30 * DAY);
         // A stranger triggers the release; only BOB is paid; the caller gets nothing.
@@ -372,7 +398,9 @@ contract ArgusV6VestingVaultTest is Test {
     /// @notice Cites R-VV-6 (spec v2.30 §6.13).
     function test_releaseMany_skipsEmptiesAndUnknownIds() public {
         uint256 t0 = T0;
+        // forge-lint: disable-next-line(unsafe-typecast)
         uint256 a = _lock(300, BOB, uint32(10 * DAY), 0, 1); // vested at t0+10d
+        // forge-lint: disable-next-line(unsafe-typecast)
         uint256 b = _lock(400, BOB, uint32(100 * DAY), 0, 1); // not vested yet
         vm.warp(t0 + 10 * DAY);
         uint256[] memory ids = new uint256[](4);
@@ -396,6 +424,7 @@ contract ArgusV6VestingVaultTest is Test {
     // ================================================================ sweep (the Safe only, surplus only, re-read)
     /// @notice Cites R-VV-7, R-VV-10 (spec v2.30 §6.13).
     function test_sweep_boundsAndAccess() public {
+        // forge-lint: disable-next-line(unsafe-typecast)
         _lock(1_000, BOB, uint32(30 * DAY), 0, 1);
         token.mint(address(vault), 250); // surplus: pushed dividends / stray transfer
         assertEq(vault.sweepable(address(token)), 250);
@@ -435,6 +464,7 @@ contract ArgusV6VestingVaultTest is Test {
         stx.mint(ALICE, 10_000);
         vm.startPrank(ALICE);
         stx.approve(address(vault), type(uint256).max);
+        // forge-lint: disable-next-line(unsafe-typecast)
         vault.lock(address(stx), 1_000, BOB, uint32(30 * DAY), 0, 1);
         vm.stopPrank();
         stx.mint(address(vault), 100); // surplus
@@ -452,7 +482,9 @@ contract ArgusV6VestingVaultTest is Test {
         stx.mint(ALICE, 10_000);
         vm.startPrank(ALICE);
         stx.approve(address(vault), type(uint256).max);
+        // forge-lint: disable-next-line(unsafe-typecast)
         uint256 a = vault.lock(address(stx), 1_000, BOB, uint32(10 * DAY), 0, 1);
+        // forge-lint: disable-next-line(unsafe-typecast)
         vault.lock(address(stx), 1_000, CAROL, uint32(100 * DAY), 0, 1);
         vm.stopPrank();
         vm.warp(block.timestamp + 10 * DAY);
@@ -473,8 +505,10 @@ contract ArgusV6VestingVaultTest is Test {
         fot.approve(address(vault), type(uint256).max);
         vm.expectEmit(true, true, true, true);
         emit IArgusV6VestingVault.Locked(
+            // forge-lint: disable-next-line(unsafe-typecast)
             1, address(fot), BOB, ALICE, 900, uint64(block.timestamp + 30 * DAY), 0, 1
         );
+        // forge-lint: disable-next-line(unsafe-typecast)
         uint256 id = vault.lock(address(fot), 1_000, BOB, uint32(30 * DAY), 0, 1);
         vm.stopPrank();
         // 900 arrived; 900 is credited - never the 1,000 argument.
@@ -496,8 +530,10 @@ contract ArgusV6VestingVaultTest is Test {
         // The token's transfer hook re-enters `lock` mid-pull (§C.7: the inner deposit would be credited twice).
         rnt.setReenter(
             address(vault),
+            // forge-lint: disable-next-line(unsafe-typecast)
             abi.encodeCall(IArgusV6VestingVault.lock, (address(rnt), 500, BOB, uint32(30 * DAY), 0, 1))
         );
+        // forge-lint: disable-next-line(unsafe-typecast)
         uint256 id = vault.lock(address(rnt), 1_000, BOB, uint32(30 * DAY), 0, 1);
         vm.stopPrank();
         // The inner call was attempted and REFUSED by the guard; exactly one lock exists, credited once.
@@ -516,6 +552,7 @@ contract ArgusV6VestingVaultTest is Test {
         rnt.mint(ALICE, 10_000);
         vm.startPrank(ALICE);
         rnt.approve(address(vault), type(uint256).max);
+        // forge-lint: disable-next-line(unsafe-typecast)
         uint256 id = vault.lock(address(rnt), 1_000, BOB, uint32(10 * DAY), 0, 1);
         vm.stopPrank();
         vm.warp(block.timestamp + 10 * DAY);
@@ -545,6 +582,7 @@ contract ArgusV6VestingVaultTest is Test {
         rnt.mint(ALICE, 10_000);
         vm.startPrank(ALICE);
         rnt.approve(address(vault), type(uint256).max);
+        // forge-lint: disable-next-line(unsafe-typecast)
         id = vault.lock(address(rnt), 1_000, BOB, uint32(10 * DAY), 0, 1);
         vm.stopPrank();
         vm.warp(block.timestamp + 10 * DAY);
@@ -590,6 +628,7 @@ contract ArgusV6VestingVaultTest is Test {
         rnt.mint(ALICE, 10_000);
         vm.startPrank(ALICE);
         rnt.approve(address(vault), type(uint256).max);
+        // forge-lint: disable-next-line(unsafe-typecast)
         uint256 id = vault.lock(address(rnt), 1_000, BOB, uint32(DAY), uint32(DAY), 7); // 7 daily tranches
         vm.stopPrank();
         vm.warp(T0 + DAY); // the first tranche: 142
@@ -611,6 +650,7 @@ contract ArgusV6VestingVaultTest is Test {
         blk.mint(ALICE, 10_000);
         vm.startPrank(ALICE);
         blk.approve(address(vault), type(uint256).max);
+        // forge-lint: disable-next-line(unsafe-typecast)
         uint256 id = vault.lock(address(blk), 1_000, BOB, uint32(10 * DAY), 0, 1);
         vm.stopPrank();
         vm.warp(block.timestamp + 10 * DAY);
@@ -634,6 +674,7 @@ contract ArgusV6VestingVaultTest is Test {
     /// @notice Cites R-VV-9 (spec v2.30 §6.13).
     function test_locksOf_paginates() public {
         for (uint256 i = 1; i <= 5; ++i) {
+            // forge-lint: disable-next-line(unsafe-typecast)
             _lock(i * 100, BOB, uint32(30 * DAY), 0, 1);
         }
         (uint256[] memory ids, IArgusV6VestingVault.Lock[] memory recs, uint256 total) = vault.locksOf(BOB, 0, 3);
@@ -689,6 +730,7 @@ contract ArgusV6VestingVaultTest is Test {
     // ================================================================ isolation
     /// @notice Cites R-VV-7 (spec v2.30 §6.13).
     function test_surplusNeverDisturbsTheLocks() public {
+        // forge-lint: disable-next-line(unsafe-typecast)
         uint256 id = _lock(1_000, BOB, uint32(10 * DAY), 0, 1);
         token.mint(address(vault), 123_456); // direct transfer: surplus, owned by no lock
         vm.warp(block.timestamp + 10 * DAY);
@@ -702,7 +744,9 @@ contract ArgusV6VestingVaultTest is Test {
         other.mint(ALICE, 1e12);
         vm.startPrank(ALICE);
         other.approve(address(vault), type(uint256).max);
+        // forge-lint: disable-next-line(unsafe-typecast)
         uint256 a = vault.lock(address(token), 1_000, BOB, uint32(10 * DAY), 0, 1);
+        // forge-lint: disable-next-line(unsafe-typecast)
         uint256 b = vault.lock(address(other), 2_000, BOB, uint32(10 * DAY), 0, 1);
         vm.stopPrank();
         assertEq(vault.lockedTotal(address(token)), 1_000);

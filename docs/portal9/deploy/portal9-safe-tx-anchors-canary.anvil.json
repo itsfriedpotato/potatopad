@@ -5,102 +5,129 @@
   "anchors": [
     {
       "bundle": "portal9-safe-bundle-canary-USDC.anvil.json",
-      "bundleSha256": "45a98301db5941079f30b420608f04ff8323286fecc9c79b846d7fbc73e39902",
+      "bundleSha256": "7490ec185e1f5e3ed88ec200efbf8469af9078cdc8163a252b5171b7e3727031",
       "nonce": 3,
       "to": "0x9641d764fc13c8B624c04430C7356C1C7C8102e2",
       "operation": 1,
-      "dataKeccak": "0x22cbbec8ab92ebf2ed5d6d5ba691771ab501987f46b3b7b74805e777c0e88004",
-      "safeTxHash": "0xfcaadf950971fb6e9a986788886e08e2e0d2d30072f795940971674def9734bc"
+      "dataKeccak": "0x1d987ed64381af520df580456ce2a74b3538eae215347010880233dae7dc3b65",
+      "safeTxHash": "0xe1b9e4dd1776de6213eaa42e04d9c51c65bf92f5807fec7cf81f3676b97bc7f8",
+      "liveValues": {
+        "canary": "USDC",
+        "liveSeed": 10000,
+        "maxSeedQuote": 10500,
+        "maxSeedQuoteCap": 11000
+      }
     },
     {
       "bundle": "portal9-safe-bundle-canary-EURC.anvil.json",
-      "bundleSha256": "56858a19be945d8dcee7b865ef7ae3ff89c04f714f60327a5ddcb183a1a0318c",
+      "bundleSha256": "efccc1ecb6030ce5a86e20b914aaa1d1b2f6fdea755d82c3650d8bd424a65983",
       "nonce": 4,
       "to": "0x9641d764fc13c8B624c04430C7356C1C7C8102e2",
       "operation": 1,
-      "dataKeccak": "0x506ec7523230ce1b6199a9c1dcaeacf421cff525a8a5655723ceec32c64f083e",
-      "safeTxHash": "0x94d46bc5e3b0b180c92bbfc627b126841e0fbdbf4c549a1d3da2220566615a40"
+      "dataKeccak": "0xc759f9e3f3cbddec0c6f060e8a84db1761a006778244b45fa985bd394826c1a9",
+      "safeTxHash": "0x652234f73db2fefa82671e768e93035401589fd084d3b98c1b2cf942bed9e652",
+      "liveValues": {
+        "canary": "EURC",
+        "liveSeed": 8886,
+        "maxSeedQuote": 9328,
+        "maxSeedQuoteCap": 9774,
+        "liveOpeningBuy": 44426180,
+        "openingBuyQuote": 44412854,
+        "openingBuyCap": 48868798
+      }
     },
     {
       "bundle": "portal9-safe-bundle-canary-cirBTC.anvil.json",
-      "bundleSha256": "bdeb4fb32ad9b0eab40d4f861b398264a09b03e5e318391e7337a2f4d846cc29",
+      "bundleSha256": "e18961f9690c4fe2326085cb7d5b11e96dab033879eaceceb1dc0d5d97fbf7ae",
       "nonce": 5,
       "to": "0x9641d764fc13c8B624c04430C7356C1C7C8102e2",
       "operation": 1,
-      "dataKeccak": "0xec135e8fc5fbef793e8b7911a3856b2925f9da27cf91f2cdede62d23fea2ec7c",
-      "safeTxHash": "0x7f6974af42e4321d79605cb8e540c66e62adc9896bc5791f0ccbc18de7bc62ab"
+      "dataKeccak": "0xac8891f115f88397dbcca7076324c402bcc5e226d60753a4429e564b3568b839",
+      "safeTxHash": "0x0ba9150ebadc8fe35691ab457e61c1814a204949b3ceefe71938ddeee66d2100",
+      "liveValues": {
+        "canary": "cirBTC",
+        "liveSeed": 12,
+        "maxSeedQuote": 13,
+        "maxSeedQuoteCap": 13
+      }
     },
     {
       "bundle": "portal9-safe-bundle-canary-XAUM.anvil.json",
-      "bundleSha256": "8f6a661196bbb1d1661d2ea9d3b5d7c75a5d853e009a2ec24edcad12f3169cc7",
+      "bundleSha256": "f58dafcb22ebbf7882ca20da74f2b3ac7ae8766d41cbfe224529611a1a059d22",
       "nonce": 6,
       "to": "0x9641d764fc13c8B624c04430C7356C1C7C8102e2",
       "operation": 1,
-      "dataKeccak": "0x785ad36bafd88d1f942b5d71d58111de09f29dedf3d96675939700c44959365a",
-      "safeTxHash": "0xbd08320c3b3f54eccc87502ca57a3e259a79c35fadfae6b20899dc292e43ee71"
-    },
-    {
-      "bundle": "portal9-safe-bundle-canary-WETH.anvil.json",
-      "bundleSha256": "6e48616051caa3110f0fdeab4b2b37b8d86850aeecdd406daae77bc1c40dd8ec",
-      "nonce": 7,
-      "to": "0x9641d764fc13c8B624c04430C7356C1C7C8102e2",
-      "operation": 1,
-      "dataKeccak": "0x175957168f4f7b82378e4dd847a96c0609eeb0aaed38862c866d9b91a0bd5b14",
-      "safeTxHash": "0xc8c95b09cd7cf115bd8ad181581263655bc62f3332f0a5bbf9c1f1afdfd6e3a4"
+      "dataKeccak": "0x5e84f6c3720b45bc1b083112c5d1f43afc90916c30543cc7bcec003a40860ee8",
+      "safeTxHash": "0x4da96036770e766e6ae8bdfa8219c565c7c85e256bbe6fc2c945d7c0f3bf5bcb",
+      "liveValues": {
+        "canary": "XAUM",
+        "liveSeed": 2414408103598,
+        "maxSeedQuote": 2535382021629,
+        "maxSeedQuoteCap": 2655848913957
+      }
     },
     {
       "bundle": "portal9-safe-bundle-canary-ARGUS.anvil.json",
-      "bundleSha256": "6271e50e33f99b07bb5dda77b871834df318ac64a1d40fd8b614520529131e94",
-      "nonce": 8,
+      "bundleSha256": "66073a8f16e09449827ed649627dd3554459fe284294b1ee7e3039fb4a104bff",
+      "nonce": 7,
       "to": "0x9641d764fc13c8B624c04430C7356C1C7C8102e2",
       "operation": 1,
-      "dataKeccak": "0x00817690e71660016493eaeb4acb8fb483bc15147c0e4ec2576cfaabf233c0e0",
-      "safeTxHash": "0xb8d81430fc6cc4d75b8022088ef43b30ca39c36f35af293187201459a3823b59"
-    },
-    {
-      "bundle": "portal9-safe-bundle-canary-GBPA.anvil.json",
-      "bundleSha256": "0c0e278cb42889ae1723e80326db1423e5cfd2f53c6849a8a23854c31dd8e904",
-      "nonce": 9,
-      "to": "0x9641d764fc13c8B624c04430C7356C1C7C8102e2",
-      "operation": 1,
-      "dataKeccak": "0x21414c24bd8100650f43819d60728f72730deac05982917e502bf0cba944978f",
-      "safeTxHash": "0xb1603d2a06f4e1a0d1d75d261991948ec78f47243324bf9585458e8601dbaab5"
+      "dataKeccak": "0xd3bd4234d1a0672e4c8209aafe23703285ca6d9c66d93d3e39b612ae28751efa",
+      "safeTxHash": "0x265f16908bda2570ea9863a73c32ae7417503072f44c5764d51e9868953cddd2",
+      "liveValues": {
+        "canary": "ARGUS",
+        "liveSeed": 623392179875276220,
+        "maxSeedQuote": 653319364267499108,
+        "maxSeedQuoteCap": 685731397862803842
+      }
     },
     {
       "bundle": "portal9-safe-bundle-canary-bUSDC-EURC.anvil.json",
-      "bundleSha256": "4947e9e3286d518bbb56faa6708858e09b80c1625840dbf6e9ec1ecbade04430",
-      "nonce": 10,
+      "bundleSha256": "d0b295af82bbaf4c953376a2afdaa9c20fb592a4ddc80834afaa6a8b190e64fe",
+      "nonce": 8,
       "to": "0x9641d764fc13c8B624c04430C7356C1C7C8102e2",
       "operation": 1,
-      "dataKeccak": "0x483c309f6b75d7172280d2f8d22e439e7586235efb8f405df180dc22b9db5273",
-      "safeTxHash": "0x0676128aeae42301ad6744cd632cda0177aaa0648fe39aa71e6f23a58c6d6b12"
+      "dataKeccak": "0xcd6f079eafc1ab6bd1e44a8b4362e0067f4cddf31e011f82d21506e9ac8e0e9b",
+      "safeTxHash": "0x5bb6aea29603f29c6be8094d6acc620c27d4f08bf330df6544a1568878ebaf57",
+      "liveValues": {
+        "canary": "bUSDC-EURC",
+        "liveSeed": 10001494736259796,
+        "maxSeedQuote": 10499994551829225,
+        "maxSeedQuoteCap": 11001644209885775
+      }
     },
     {
       "bundle": "portal9-safe-bundle-canary-bUSDC-ARGUS.anvil.json",
-      "bundleSha256": "a59b875ae9fb6c21802db6ca480a100c1ea28bb6e4a61faa6fa6ca189b284ffc",
-      "nonce": 11,
+      "bundleSha256": "f8058bfcd20e91109483007fea0305c9cf8c74734fb2cf36d61198cd74d05f42",
+      "nonce": 9,
       "to": "0x9641d764fc13c8B624c04430C7356C1C7C8102e2",
       "operation": 1,
-      "dataKeccak": "0x94b4ca9b2c8a9ec3366b3ccec58be647aed8d19a11b56ff823b0a1c51799d4af",
-      "safeTxHash": "0x9ac9e968944cdb70e018e2dc18975222b6de65ea642df1c83d0ac69388a77107"
+      "dataKeccak": "0xf74bfe8a367925b3e65fea9cb362c43ff74e68be05f082b5a4f2fc7e58d6d6c6",
+      "safeTxHash": "0x501056b7926f2c83858003bd3e954348956410617c7b67b1a09f93886496e666",
+      "liveValues": {
+        "canary": "bUSDC-ARGUS",
+        "liveSeed": 10010999445600665,
+        "maxSeedQuote": 10501574921243439,
+        "maxSeedQuoteCap": 11012099390160731
+      }
     },
     {
       "bundle": "portal9-safe-bundle-canary-fund.anvil.json",
-      "bundleSha256": "5d10ebeba40584ffd543d20f6ad6d1b1494822240da0db559b1ba6254f2c4553",
-      "nonce": 12,
+      "bundleSha256": "caffffae345519bfa2ec0be59ece13510b09706a8d6a7e7e6fe6ca004a361580",
+      "nonce": 10,
       "to": "0x9641d764fc13c8B624c04430C7356C1C7C8102e2",
       "operation": 1,
-      "dataKeccak": "0x601d5248e8baab63baf761b65314d3ebf4e2761d4dabd7fda4425845d4ad9ec9",
-      "safeTxHash": "0x97fae582d2790957734cb27e74f8e7d04ec96caf19c9891d118cb073e22880bf"
+      "dataKeccak": "0x12a0126aa4a35255ab24f08a2bd35f67d6a27fad45ac2b0e2f03efc7ea4fbb89",
+      "safeTxHash": "0x056c3ee5671d620e075c28947573a097d4614c7e5537853e893dde1e2c4ff83c"
     },
     {
       "bundle": "portal9-safe-bundle-canary-claims.anvil.json",
-      "bundleSha256": "ed4725d6477d11ad11de8d26fec072e345a96c86eb5abbe554c5a5a18fa99683",
-      "nonce": 13,
+      "bundleSha256": "816546dd78fc40654958beb3935967b4b152832b592a90caf4de0c6192a75d3d",
+      "nonce": 11,
       "to": "0x9641d764fc13c8B624c04430C7356C1C7C8102e2",
       "operation": 1,
-      "dataKeccak": "0x6fdf5340b7f072dba569108a05e7bb2afa224d50769d04876f789ee852ae8072",
-      "safeTxHash": "0x041f562157d6a287653c577f3f721a653cc58cdeffdce216307cde84d48982ac"
+      "dataKeccak": "0x3bbfe4a23b1c9693454e93b911b80f0aee86ba2aca0c63dbb79e4f122764045f",
+      "safeTxHash": "0xf6e4d797a51201a11c82aa3ef05903b06f924b512adb9c918793d48745df0e6f"
     }
   ]
 }

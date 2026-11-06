@@ -69,6 +69,11 @@ class RehearsalSafeTest(unittest.TestCase):
                     rs.execute(node, created["safe"], rs.ZERO, 0, "0x", 0, state)
                 with self.assertRaisesRegex(ValueError, "already exists"):
                     rs.create(node, config, 20261006, state)
+                try:  # AF-17: the refusal names the file and the --fresh way out
+                    rs.create(node, config, 20261006, state)
+                except ValueError as e:
+                    self.assertIn(str(state), str(e))
+                    self.assertIn("--fresh", str(e))
                 print("Safe rehearsal proof: 2 pinned runtime fixtures; canonical creation verifier passed; 2 approvals; 1 real Safe execution; stale nonce refused.")
         finally:
             child.terminate()

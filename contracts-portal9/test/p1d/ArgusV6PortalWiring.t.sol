@@ -104,7 +104,7 @@ contract ArgusV6PortalWiringTest is P1dBase {
         assertFalse(f.portal.wired());
         // Unwired: launch refuses as paused (step 0), whatever the params.
         LaunchParams memory p = _params(CREATOR, USDC);
-        vm.prank(CREATOR);
+        vm.prank(CREATOR, CREATOR); // an EOA launcher (AF-101)
         vm.expectRevert(IArgusV6Portal.LaunchesPaused.selector);
         f.portal.launch(p);
 
@@ -209,6 +209,8 @@ contract ArgusV6PortalWiringTest is P1dBase {
     /// @notice Delta D1 (I8a, owner ruling 2026-10-08): `wire` requires its ten addresses to be pairwise distinct and
     ///         names the repeated one (`DuplicateWiredAddress`), before any cross-check. The ruling's case (the lock
     ///         vault is the TakeoverDesk) and every one of the 45 pairs revert; a correct wiring still wires and launches.
+    ///         Cites R-POR-11 as amended in spec v2.30 (the `vestingVault` slot: non-zero and distinct only, no
+    ///         identity probe).
     function test_DeltaD1_I8a_wireRefusesDuplicateAddresses() public {
         Fresh memory f = _fresh();
         PortalWiring memory w = _w(f);
@@ -460,7 +462,7 @@ contract ArgusV6PortalWiringTest is P1dBase {
         );
         assertTrue(uint160(next) & 0x3FFF != 0x28EC);
         _fund(q.quote, CREATOR, 1e40);
-        vm.prank(CREATOR);
+        vm.prank(CREATOR, CREATOR); // an EOA launcher (AF-101)
         vm.expectRevert(IArgusV6Portal.HookMismatch.selector);
         portal.launch(q);
     }
@@ -513,7 +515,7 @@ contract ArgusV6PortalWiringTest is P1dBase {
                 p.hookSalt = bytes32(uint256(salt) + 1);
                 assertFalse(HookSaltMiner.hasFlags(_create2(address(hookFactory), p.hookSalt, h)));
                 _fund(p.quote, creator, 1e40);
-                vm.prank(creator);
+                vm.prank(creator, creator); // an EOA launcher (AF-101)
                 vm.expectRevert(IArgusV6Portal.HookMismatch.selector);
                 portal.launch(p);
             } else {
@@ -531,12 +533,12 @@ contract ArgusV6PortalWiringTest is P1dBase {
         LaunchParams memory p = _params(CREATOR, quotes[0]);
         _launch(p, CREATOR);
         // The same creator re-using its token salt.
-        vm.prank(CREATOR);
+        vm.prank(CREATOR, CREATOR); // an EOA launcher (AF-101)
         vm.expectRevert(IArgusV6Portal.TokenSaltUsed.selector);
         portal.launch(p);
         // A new token salt but the same parts salt (escrow and locker exist).
         p.tokenSalt = keccak256("fresh token salt");
-        vm.prank(CREATOR);
+        vm.prank(CREATOR, CREATOR); // an EOA launcher (AF-101)
         vm.expectRevert(IArgusV6Portal.PartsSaltUsed.selector);
         portal.launch(p);
 
@@ -557,7 +559,7 @@ contract ArgusV6PortalWiringTest is P1dBase {
                 err = IArgusV6Portal.HookMismatch.selector;
             }
             vm.etch(target, hex"00");
-            vm.prank(CREATOR);
+            vm.prank(CREATOR, CREATOR); // an EOA launcher (AF-101)
             vm.expectRevert(err);
             portal.launch(q);
         }
@@ -583,6 +585,8 @@ contract ArgusV6PortalWiringTest is P1dBase {
     // ================================================================ R-POR-12
     /// @notice R-POR-12 / §9.2: every deployed Portal 9 contract of this phase has runtime < 24,000 bytes (the CI gate
     ///         `make sizes` checks the build; this checks the deployed instances, the linked library included).
+    ///         Cites R-POR-12 as amended in spec v2.30 (the Portal, the dev lock in its linked library, still under
+    ///         24,000).
     function test_R_POR_12_deployedSizesUnderGate() public {
         LaunchParams memory p = _params(CREATOR, quotes[0]);
         address token = _launch(p, CREATOR);

@@ -1,0 +1,161 @@
+{
+  "_comment": "Run A12 (M, 2026-10-25): the canary set tools/portal9-deploy bundle --rpc-url actually built, and the Safe transaction nonces that follow from it. Every later step reads its count and nonce here, never from a constant: 12.3's order and nonces, 12.5's and 12.6's --safe-nonce, 12.6's converged N/N, 12.7's keeper count, 12.8's claims, 12.11's check --safe-nonce, the final eventscan's launch set (runbook 3, 6, 6.3). `skipped`: quotes that could not price at the build and were named in --skip-unpriced (never silent). `dropped`: canaries whose batch reverted after the build (a drained quote; runbook 6.3) and were dropped by `canary-manifest --drop`; since run A21 (T1) no nonce moves: each dropped canary's nonce is a Safe rejection (`rejections`), the claims batch is rebuilt at its same nonce and the file it replaces is listed by sha256 (`superseded`, never signed). The forge canary scripts exclude both lists from the canary set. `chainId` and `safe` (run A13; keeper run B12 found #7): the chain and the Safe this manifest belongs to, the config's, checked at the build against the RPC's eth_chainId and every canary batch's chainId and createdFromSafeAddress; `canary-manifest`, the later steps and the keeper's rehearsal driver refuse a manifest whose chain or Safe is not the config's. `dexFactory` and `priceVenue` (run A21, R1): steps 12.11a and 12.11b after the unpause, their nonces and arguments (DR-C-112, DR-C-113).",
+  "generatedBy": "tools/portal9-deploy bundle --rpc-url arc --safe-nonce 3",
+  "chainId": 5042,
+  "safe": "0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5",
+  "builtAtBlock": 23926251,
+  "safeNonceAtBuild": 3,
+  "counts": {
+    "canaries": 7,
+    "quotes": 5,
+    "baskets": 2,
+    "skipped": 0,
+    "dropped": 0,
+    "admittedQuotesInConfig": 5
+  },
+  "canaries": [
+    {
+      "name": "USDC",
+      "kind": "quote",
+      "quote": "0x3600000000000000000000000000000000000000",
+      "token": "0x703591fE3E70e8C84888Bd916781137cb9D0AC11",
+      "file": "portal9-safe-bundle-canary-USDC.anvil.json",
+      "safeTxNonce": 3,
+      "nonceAfter": 4
+    },
+    {
+      "name": "EURC",
+      "kind": "quote",
+      "quote": "0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1",
+      "token": "0xc89428a03329BD84E93Ab93260312cB434deBc52",
+      "file": "portal9-safe-bundle-canary-EURC.anvil.json",
+      "safeTxNonce": 4,
+      "nonceAfter": 5
+    },
+    {
+      "name": "cirBTC",
+      "kind": "quote",
+      "quote": "0x171A4217b86A807A64eB94757Db6849fb4bDbAA0",
+      "token": "0x2F1Cc6d346067cfb952Ef0bAf9be3BeD409895F4",
+      "file": "portal9-safe-bundle-canary-cirBTC.anvil.json",
+      "safeTxNonce": 5,
+      "nonceAfter": 6
+    },
+    {
+      "name": "XAUM",
+      "kind": "quote",
+      "quote": "0x178b01f61CBeA1D2a5581Fe1621Be607835EC349",
+      "token": "0xd1E41B50B08E0d5baeE33d92E44E93aA2e2BDf52",
+      "file": "portal9-safe-bundle-canary-XAUM.anvil.json",
+      "safeTxNonce": 6,
+      "nonceAfter": 7
+    },
+    {
+      "name": "ARGUS",
+      "kind": "quote",
+      "quote": "0xeCe5cA8bf9220718E5727754026757512212cb3c",
+      "token": "0xB531c17Fa17D0bE76B04f4cFe7fF7E35c4d2afd4",
+      "file": "portal9-safe-bundle-canary-ARGUS.anvil.json",
+      "safeTxNonce": 7,
+      "nonceAfter": 8
+    },
+    {
+      "name": "bUSDC-EURC",
+      "kind": "basket",
+      "quote": "0x8C15bb08a06983dB413745CB215D80FF4E5Ede31",
+      "token": "0xB87300505e7d560279Db4f4E2aD68b090c6B1c79",
+      "file": "portal9-safe-bundle-canary-bUSDC-EURC.anvil.json",
+      "safeTxNonce": 8,
+      "nonceAfter": 9
+    },
+    {
+      "name": "bUSDC-ARGUS",
+      "kind": "basket",
+      "quote": "0x5cF7a6722E50f5546f439e00693C3F3Bf89Ce62d",
+      "token": "0x4B41909b6aA0D1939B3ad5DEcFE58A1fEC0A3CD4",
+      "file": "portal9-safe-bundle-canary-bUSDC-ARGUS.anvil.json",
+      "safeTxNonce": 9,
+      "nonceAfter": 10
+    }
+  ],
+  "skipped": [],
+  "dropped": [],
+  "rejections": [],
+  "superseded": [],
+  "fund": {
+    "file": "portal9-safe-bundle-canary-fund.anvil.json",
+    "safeTxNonce": 10,
+    "nonceAfter": 11,
+    "sha256": "caffffae345519bfa2ec0be59ece13510b09706a8d6a7e7e6fe6ca004a361580"
+  },
+  "claims": {
+    "file": "portal9-safe-bundle-canary-claims.anvil.json",
+    "safeTxNonce": 11,
+    "nonceAfter": 12
+  },
+  "unpause": {
+    "safeTxNonce": 12,
+    "nonceAfter": 13
+  },
+  "dexFactory": {
+    "step": "12.11a",
+    "safeTxNonce": 13,
+    "nonceAfter": 14,
+    "to": "line.LineControl",
+    "signature": "addDexFactory(address,uint8)",
+    "factory": "0x7F83235643181E440433400a027618Cd50879751",
+    "kind": 2,
+    "kindName": "CL_TICKSPACING",
+    "how": "by hand in the Safe UI (runbook 6, the 12.11a checklist); portal9-deploy safe-tx-hash --step 12.11a"
+  },
+  "priceVenue": {
+    "step": "12.11b",
+    "safeTxNonce": 14,
+    "nonceAfter": 15,
+    "to": "line.QuoteRegistry",
+    "signature": "setPriceVenue(address,bytes32,bool)",
+    "factory": "0x7F83235643181E440433400a027618Cd50879751",
+    "venueKind": "AERO_LITE_TWAP",
+    "venueKey": "AERO_CL",
+    "approved": true,
+    "file": "portal9-safe-bundle-price-venue-AERO_CL.anvil.json",
+    "how": "venues.py bundle, verify_batch.py anchors / verify (runbook 6.7); portal9-deploy safe-tx-hash --step 12.11b"
+  },
+  "steps": {
+    "12.2 bundle --safe-nonce": 3,
+    "12.3 canary Safe tx nonces": [
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9
+    ],
+    "12.3 nonce() after the last canary": 10,
+    "12.4 fund Safe tx nonce": 10,
+    "12.5 canary-trade --safe-nonce (nonce() after the fund)": 11,
+    "12.6 PORTAL9_SAFE_NONCE": 11,
+    "12.6 PORTAL9_CANARY_CONVERGED": "7/7",
+    "12.7 keeper launches cranked": 7,
+    "12.8 claims Safe tx nonce": 11,
+    "12.10 etherscan-launch tokens": 7,
+    "12.11 check --safe-nonce (nonce() after the claims)": 12,
+    "12.11 unpause Safe tx nonce": 12,
+    "12.11 nonce() after the unpause": 13,
+    "final eventscan Launched expected": 7,
+    "12.11a addDexFactory Safe tx nonce": 13,
+    "12.11a nonce() after": 14,
+    "12.11b setPriceVenue Safe tx nonce": 14,
+    "12.11b nonce() after (12.12, 12.13)": 15
+  },
+  "_names": [
+    "ARGUS",
+    "EURC",
+    "USDC",
+    "XAUM",
+    "bUSDC-ARGUS",
+    "bUSDC-EURC",
+    "cirBTC"
+  ]
+}

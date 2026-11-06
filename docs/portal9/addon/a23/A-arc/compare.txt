@@ -1,0 +1,17 @@
+byte-identical   portal9-predicted-addresses.anvil.json
+byte-identical   portal9-safe-bundle-configure.anvil.json
+byte-identical   portal9-safe-bundle-configure.anvil.md
+byte-identical   portal9-safe-bundle-baskets.anvil.json
+byte-identical   portal9-safe-bundle-baskets.anvil.md
+byte-identical   portal9-safe-bundle-canary-claims.anvil.json
+byte-identical   portal9-safe-bundle-canary-claims.anvil.md
+equal            portal9-canary-manifest.anvil.json, but fund.sha256 (caffffae3455... -> 439c2764ad85...), which follows the fund file
+time/price only  portal9-safe-bundle-canary-USDC.anvil.json: {'deadline': 1}
+time/price only  portal9-safe-bundle-canary-EURC.anvil.json: {'approve amount': 1, 'openingBuyQuote': 1, 'minTokensOut': 1, 'maxSeedQuote': 1, 'deadline': 1}
+time/price only  portal9-safe-bundle-canary-cirBTC.anvil.json: {'deadline': 1}
+time/price only  portal9-safe-bundle-canary-XAUM.anvil.json: {'approve amount': 1, 'maxSeedQuote': 1, 'deadline': 1}
+time/price only  portal9-safe-bundle-canary-ARGUS.anvil.json: {'approve amount': 1, 'maxSeedQuote': 1, 'deadline': 1}
+time/price only  portal9-safe-bundle-canary-bUSDC-EURC.anvil.json: {'approve amount': 3, 'mint amount': 1, 'maxSeedQuote': 1, 'expectedTermsHash': 1, 'deadline': 1}
+time/price only  portal9-safe-bundle-canary-bUSDC-ARGUS.anvil.json: {'approve amount': 3, 'mint amount': 1, 'maxSeedQuote': 1, 'expectedTermsHash': 1, 'deadline': 1}
+time/price only  portal9-safe-bundle-canary-fund.anvil.json: {'transfer amount': 5}
+deploy day: every target, selector and call the same; every other byte the same

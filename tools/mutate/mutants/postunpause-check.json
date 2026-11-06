@@ -1,0 +1,100 @@
+{
+ "contract": "Run A21 (2026-10-30; Andrew's round 7, T6): CheckPortal9's post-unpause stage (script/CheckPortal9.s.sol `_checkPostUnpause`, `_stepOf`). Killed by test/deploy/PostUnpauseCheck.t.sol.",
+ "file": "script/CheckPortal9.s.sol",
+ "tests": [
+  "test/deploy/PostUnpauseCheck.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "PU1",
+   "desc": "T6: the post-unpause stage does not check the unpause",
+   "find": "        _ok(!lc.launchesPaused(), \"launches are unpaused (post-unpause stage: 12.11 executed)\");",
+   "replace": "        _ok(true, \"launches are unpaused (post-unpause stage: 12.11 executed)\");"
+  },
+  {
+   "id": "PU2",
+   "desc": "T6: the manifest's factory is not bound to the generated post-deploy venue",
+   "find": "            v.length == 1 && v[0].factory == f && vm.parseJsonAddress",
+   "replace": "            v.length == 1 && vm.parseJsonAddress"
+  },
+  {
+   "id": "PU3",
+   "desc": "T6: 12.11a's kind is not checked",
+   "find": "                listed && uint256(uint8(k)) == dexKind,",
+   "replace": "                listed,"
+  },
+  {
+   "id": "PU4",
+   "desc": "T6: a listing before 12.11a passes",
+   "find": "            _ok(!listed, \"before 12.11a: the post-deploy factory is not a DEX factory\");",
+   "replace": "            _ok(true, \"before 12.11a: the post-deploy factory is not a DEX factory\");"
+  },
+  {
+   "id": "PU5",
+   "desc": "T6: 12.11b's kind is not checked",
+   "find": "            _ok(approved && vk == venueKind, \"12.11b: priceVenues(the post-deploy factory) = (true, its kind)\");",
+   "replace": "            _ok(approved, \"12.11b: priceVenues(the post-deploy factory) = (true, its kind)\");"
+  },
+  {
+   "id": "PU6",
+   "desc": "T6: --after 12.11a checks 12.11b too",
+   "find": "        if (a == keccak256(\"12.11a\")) return 2;",
+   "replace": "        if (a == keccak256(\"12.11a\")) return 3;"
+  },
+  {
+   "id": "PU7",
+   "desc": "the add-on's stage skips its checks",
+   "find": "if (post == ADDON_STEP && linePart) _checkAddon(",
+   "replace": "if (false && post == ADDON_STEP && linePart) _checkAddon(",
+   "equivalent": "not reached by a unit test: `_checkParts` needs a deployed line. The fork rehearsal's addoncheck shows it: 251 checks where 12.11b's stage has 233, and every piece of `_checkAddon` is killed through its harness (PU9-PU13)"
+  },
+  {
+   "id": "PU8",
+   "desc": "the add-on's stage is not 12.11b's",
+   "find": "        if (post >= 3) {\n            _ok(approved && vk == venueKind,",
+   "replace": "        if (post == 3) {\n            _ok(approved && vk == venueKind,"
+  },
+  {
+   "id": "PU9",
+   "desc": "the add-on's code hash unchecked",
+   "find": "keccak256(a.code) == vm.parseJsonBytes32(j, string.concat(p, \".runtimeCodeHash\")),",
+   "replace": "a.code.length != 0 || bytes(j).length != 0,"
+  },
+  {
+   "id": "PU10",
+   "desc": "the add-on's reader unchecked",
+   "find": "_ok(reg.priceReader(kind) == reader, string.concat(\"add-on: priceReader(\", kinds[i], \") is its reader\"));",
+   "replace": ""
+  },
+  {
+   "id": "PU11",
+   "desc": "current-price-only unchecked",
+   "find": "_ok(!reg.isCurrentPriceOnly(kind), string.concat(\"add-on: \", kinds[i], \" is not current-price-only\"));",
+   "replace": ""
+  },
+  {
+   "id": "PU12",
+   "desc": "a venue's approval unchecked",
+   "find": "_ok(approved && vk == kind, string.concat(\"add-on: priceVenues(its venue) = (true, \", kinds[i], \")\"));",
+   "replace": ""
+  },
+  {
+   "id": "PU13",
+   "desc": "a venue's Safe unchecked",
+   "find": "ok && r.length == 32 && abi.decode(r, (address)) == safe,",
+   "replace": "ok && r.length == 32,"
+  },
+  {
+   "id": "PU14",
+   "desc": "the stage's name",
+   "find": "if (a == keccak256(\"addon\")) return ADDON_STEP;",
+   "replace": "if (a == keccak256(\"addon\")) return 3;"
+  },
+  {
+   "id": "PU15",
+   "desc": "a late admission passes before the add-on's stage",
+   "find": "return post == ADDON_STEP || !admitted_;",
+   "replace": "return post >= 1 || !admitted_;"
+  }
+ ]
+}

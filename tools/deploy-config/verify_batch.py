@@ -23,6 +23,17 @@ batch, computes its EIP-712 SafeTx hash (domain: chain id and the Safe), and ref
      config with `_standIns`, re-audit RA-T-3): the chain is 5042, the Safe's
      `getOwners()` equals the config's owners (as a set), `getThreshold()` its threshold, and `nonce()` is at most
      `--nonce` (a queued batch signs ahead; the Safe executes nonces in order);
+  9. run A12 (M, 2026-10-25): the canary set is the manifest's (`--canary-manifest`, default
+     `portal9-canary-manifest<variant>.json` beside the config when it exists): a quote `skipped` at the build or
+     `dropped` after it (runbook 6.3) has no canary, claim or (dropped only: the signed fund batch stands) fund share;
+     and a "price pools" bundle (`price_pools.py bundle`: the Safe admits a quote later or changes a quote's pools,
+     runbook 6.4 / 6.5) is re-derived from the config it names and checked against the registry's rules: 1 to 3 pools,
+     the primary a TWAP, at most one v4 pool, never a v4 pool next to two TWAPs, every TWAP window >= 600 s, band 0
+     for one pool and in (0, 10,000] for more, `minLiquidity` > 0.
+  10. run D3 (the v4 quote add-on, addon_batch.py): an `addon-<op>` batch is re-derived from the config it names, as a
+     price-pools batch is, and it and any batch reaching the add-on's venues name the add-on's predicted file. All of them
+     only after 12.11b: at a nonce past the canary manifest's priceVenue.nonceAfter, the chain past it and unpaused. Each
+     is simulated from the Safe at `verify` when it is the Safe's next transaction.
   8. audit round 2 R2-T-7: every call's `to` is a KNOWN address: the predicted line and Portal, the config's quotes,
      basket constituents and pinned infrastructure (create2Deployer, poolManager, positionManager, universalRouter,
      argusFeeOnTransferException), or, read on chain, a basket of the line's BasketFactory (`isBasket`) or a Portal 9
@@ -39,8 +50,8 @@ by the person it should be is a phone call, not a tool.
 
 Usage (from the repo root; the forge build must exist for the ABIs: `cd contracts-portal9 && forge build script`):
     python3 tools/deploy-config/verify_batch.py anchors --bundle B.json [--bundle B2.json ...] --nonce N --out SHEET
-                                                [--rpc-url URL]
-    python3 tools/deploy-config/verify_batch.py verify --bundle B.json --nonce N --anchors SHEET --rpc-url URL
+                                                [--rpc-url arc]
+    python3 tools/deploy-config/verify_batch.py verify --bundle B.json --nonce N --anchors SHEET --rpc-url arc
                                                 [--safe-tx TX.json] [--config PATH] [--predicted PATH]
 Exit 0 only when every check passed (the decoded calls are printed either way).
 """
@@ -57,6 +68,7 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 sys.path.insert(1, os.path.join(REPO, "tools", "portal9-eventscan"))
 from rpc import Rpc, RpcError, keccak256, require_allowed, selector  # noqa: E402
+import rpc as rpc_mod  # noqa: E402  (AF-13: the --rpc-url alias type)
 import abi as abicodec  # noqa: E402  (tools/portal9-eventscan/abi.py: the minimal ABI codec)
 
 PROJ = os.path.join(REPO, "contracts-portal9")
@@ -269,10 +281,30 @@ def dynamic_target(rpc, predicted, to):
     return None
 
 
+def is_addon_op(batch):
+    """Run D3 (T3): this batch's name is an add-on op's (no refusal here: an unknown name is check 9's to refuse)."""
+    m = NAME_RE.match((batch.get("meta") or {}).get("name") or "")
+    return bool(m and m.group(1).startswith("addon "))
+
+
+def index_for(batch, idx):
+    """Run D3 (T3): the add-on's ABIs decode an add-on op only, so no other batch can carry one of its calls."""
+    if not is_addon_op(batch):
+        return idx
+    import addon_batch  # noqa: E402  (it imports this module)
+    return addon_batch.abi_index()
+
+
 def check_targets(batch, cfg, predicted, rpc=None):
     """R2-T-7: every call's `to` is known (static, or with `rpc` a basket / escrow on chain) and its `value` is 0;
     with `rpc`, every target has code."""
     static = static_targets(cfg, predicted)
+    if is_addon_op(batch):  # run D3 (T3): the recorder and the Safe feed, for an add-on op only
+        import addon_batch  # noqa: E402  (it imports this module)
+        static |= addon_batch.targets(cfg)
+    if is_rejection(batch):  # run A21 (T1): the one call to the Safe itself, checked by check_rejection
+        check_rejection(batch, cfg)
+        return
     for i, t in enumerate(batch["transactions"]):
         if str(t.get("value")) != "0":
             raise Refused(f"transactions[{i}] sends value {t.get('value')}: no deploy, canary or claims batch sends "
@@ -313,16 +345,39 @@ def is_rehearsal(cfg):
 #     launch's own amounts; every LaunchParams field bound: the canary script's constants, the salts, the Safe as
 #     creator / payout / opening-buy recipient, the dev-lock terms, the terms hash (Portal.previewTerms) and the hook salt
 #     (the first one mined for Portal.hookInitCodeHash) exactly; only the timing-dependent fields within their sets:
-#     maxSeedQuote in (0, 2 x the live seed], the dev-lock canary's opening buy in (0, 1.5 x $50 at the live price] and
-#     minTokensOut > 0 (both 0 on every other canary), the deadline in (now, now + 7 days];
+#     maxSeedQuote in (0, 1.10 x the live seed], the dev-lock canary's opening buy in (0, 1.10 x $50 at the live price]
+#     (AF-16, CONFIRMED 2026-10-16: was 2 x and 1.5 x, so a substituted bundle inside those ranges passed; the anchor
+#     sheet carries the live values, `liveValues`, for the signers to compare out of band) and minTokensOut > 0 (both
+#     0 on every other canary), the deadline in (now, now + 7 days];
 #   canary fund: one transfer per token, in the generator's first-use order, each to addresses.canaryTrader, each amount
 #     in (0, 1.5 x what the canary buys need at the live price] (the amounts follow the price at generation).
 # Nothing else passes: an argument is either derived or inside its stated set.
 CANARY_DEADLINE_MAX = 7 * 86_400  # CANARY_DEADLINE_SECONDS' default; the production gate refuses overrides
 CANARY_TOL_BPS = 500  # CANARY_SEED_TOLERANCE_BPS' default (v2.22 R17c Q1)
 CANARY_BUY_USD = 50  # CANARY_BUY_USD's default (R18 Q3)
+# AF-16 (P9 audit final changes; `R2 J7`): a timing-dependent canary field is at most 1.10 x its live value (the drift
+# between building and signing is minutes; beyond 10% the batch is rebuilt, runbook §6.3).
+LIVE_BOUND_NUM, LIVE_BOUND_DEN = 110, 100
 HOOK_FLAGS_MASK, HOOK_FLAGS = (1 << 14) - 1, 0x28EC  # script/HookSaltMiner.sol (R-HOOK-1 v2.24)
-NAME_RE = re.compile(r"^Portal 9 (configure \(10 step 4\)|standard baskets|canary (.+) \(10 step 6\))$")
+# AF-86 item 7: a batch rebuilt by runbook §6.3 keeps its kind; its name gains " (rebuilt, runbook 6.3)" (that suffix
+# only), so it still gets every check of its kind (AF-16's live bounds included).
+REBUILT_SUFFIX = " (rebuilt, runbook 6.3)"
+# Run A12: a "price pools" bundle (price_pools.py): `Portal 9 price pools <QUOTE> (runbook 6.4)` admits the quote and
+# sets its pools (the WETH admission); `(runbook 6.5)` sets the pools of an admitted quote.
+# Run A18: a "price venue" bundle (venues.py): `Portal 9 price venue approve <KEY> (runbook 6.7)` approves a known
+# POST-DEPLOY venue (setPriceVenue(factory, kind, true)); `withdraw` withdraws a known venue no live route uses.
+NAME_RE = re.compile(r"^Portal 9 (configure \(10 step 4\)|standard baskets|canary (.+?) \(10 step 6\)"
+                     r"|price pools (.+?) \(runbook 6\.([45])\)|price venue (approve|withdraw) (\S+) \(runbook 6\.7\)"
+                     r"|rejection of canary (\S+) at Safe tx nonce (\d+) \(runbook 6\.3\)"
+                     r"|addon (\S+) (\S+) \(ADDON_CONTRACTS 5\))"
+                     + f"(?:{re.escape(REBUILT_SUFFIX)})?$")
+MAX_PRICE_POOLS = 3  # ArgusV6QuoteRegistry.MAX_PRICE_POOLS (R-QR-3: 1 to 3 pools)
+TWAP_VENUES = ("UNI_V3_TWAP", "AERO_LITE_TWAP")
+# Run D3 (T4): the add-on's kinds, not current-price-only, so each may be the primary and may price alone (both readers
+# declare currentPriceOnly false). Their spec names the asset as `pool`, with an empty key.
+RECORDED_KIND, SAFE_PRICE_KIND = "V4_RECORDED_TWAP", "SAFE_SET_PRICE"
+ADDON_KINDS = (RECORDED_KIND, SAFE_PRICE_KIND)
+MIN_TWAP_WINDOW_S = 600  # Tooling D1 I5 / DEPLOY-17 (arc_constants.MIN_TWAP_WINDOW_S)
 
 
 def canary_constants(script=CANARY_SCRIPT):
@@ -375,6 +430,22 @@ def canary_salt(tag, quote):
     return "0x" + keccak256(enc).hex()
 
 
+def is_rejection(batch):
+    return (NAME_RE.match((batch.get("meta") or {}).get("name") or "") or [None, ""])[1].startswith("rejection")
+
+
+def check_rejection(batch, cfg):
+    """Run A21 (T1): a dropped canary's nonce is consumed by a Safe rejection, exactly what the Safe UI's "Reject"
+    proposes: ONE transaction to the Safe itself, value 0, empty data (operation CALL, gas fields 0: safe_tx). Anything
+    else under the rejection name is refused, so the name can never carry a call."""
+    txs = batch.get("transactions")
+    safe = lo((cfg.get("addresses") or {}).get("safe"))
+    if not (isinstance(txs, list) and len(txs) == 1 and lo(txs[0].get("to")) == safe and str(txs[0].get("value")) == "0"
+            and lo(txs[0].get("data")) in ("0x", "")):
+        raise Refused("a rejection is exactly one transaction to the Safe itself with value 0 and empty data (the Safe "
+                      "UI's Reject; run A21, T1)")
+
+
 def batch_kind(batch):
     m = NAME_RE.match((batch.get("meta") or {}).get("name") or "")
     if not m:
@@ -384,8 +455,265 @@ def batch_kind(batch):
         return "configure", None
     if m.group(1) == "standard baskets":
         return "baskets", None
+    if m.group(1).startswith("price pools"):
+        return ("pricepools-admit" if m.group(4) == "4" else "pricepools"), m.group(3)
+    if m.group(1).startswith("price venue"):  # run A18
+        return f"venue-{m.group(5)}", m.group(6)
+    if m.group(1).startswith("rejection"):  # run A21 (T1): a dropped canary's nonce, consumed by a Safe rejection
+        return "rejection", m.group(7)
+    if m.group(1).startswith("addon "):  # run D3 (T3): the add-on's Safe batches (addon_batch.py)
+        import addon_batch  # noqa: E402  (it imports this module)
+        if m.group(9) not in addon_batch.OPS:
+            raise Refused(f"meta.name {batch['meta']['name']!r}: {m.group(9)!r} is no add-on op (RA-T-2)")
+        return f"addon-{m.group(9)}", m.group(10)
     name = m.group(2)
     return ({"fund": "fund", "claims": "claims"}.get(name, "canary")), name
+
+
+# ---------------------------------------------------------------- run A12: the canary manifest
+def manifest_for(cfg_path):
+    """The canary manifest beside a config: `portal9-canary-manifest<variant>.json` for `portal9-deploy-config<variant>
+    .json` (the committed one's is portal9-canary-manifest.json)."""
+    d, base = os.path.split(os.path.abspath(cfg_path))
+    m = re.fullmatch(r"portal9-deploy-config(\.[a-z0-9]+)?\.json", base)
+    return os.path.join(d, f"portal9-canary-manifest{m.group(1) or ''}.json") if m else None
+
+
+def load_manifest(path):
+    """The manifest's excluded names: (skipped, dropped), each a set of canary names; ({}, {}) without a file."""
+    man = read_manifest(path)
+    return {x["name"] for x in man["skipped"]}, {x["name"] for x in man["dropped"]}
+
+
+def read_manifest(path):
+    """The manifest as a dict ({skipped: [], dropped: []} without a file); refused unless it has both lists."""
+    if not path or not os.path.exists(path):
+        return {"skipped": [], "dropped": []}
+    with open(path) as f:
+        man = json.load(f)
+    if not isinstance(man.get("skipped"), list) or not isinstance(man.get("dropped"), list):
+        raise Refused(f"{os.path.basename(path)} is not a canary manifest (skipped, dropped)")
+    return man
+
+
+_MANIFEST = {"skipped": set(), "dropped": set(), "path": None, "man": {"skipped": [], "dropped": []}}
+
+
+def use_manifest(path):
+    """Run A12: the canary checks exclude the manifest's skipped and dropped canaries. Run A21 (T1): the whole manifest
+    is kept, for the nonce each of its batches is bound to and the files it supersedes."""
+    _MANIFEST["man"] = read_manifest(path)
+    _MANIFEST["skipped"] = {x["name"] for x in _MANIFEST["man"]["skipped"]}
+    _MANIFEST["dropped"] = {x["name"] for x in _MANIFEST["man"]["dropped"]}
+    _MANIFEST["path"] = path if path and os.path.exists(path) else None
+
+
+def manifest_nonce(path, batch):
+    """Run A21 (T1, Andrew's round 7): the Safe tx nonce the manifest binds this batch file to, or None for a batch the
+    manifest does not plan. A canary's is its row's (by name), the fund's and the claims' theirs (by file name), a
+    dropped canary's rejection the rejection's, and 12.11b's venue batch the manifest's `priceVenue` (R1). Refused:
+    a file the manifest SUPERSEDES (by sha256: the claims batch a drop rebuilt), at any nonce; a dropped or skipped
+    canary's own batch (as since run A12)."""
+    man = _MANIFEST["man"]
+    if not _MANIFEST["path"]:
+        return None
+    sha = file_sha256(path)
+    for x in man.get("superseded") or []:
+        if x.get("sha256") == sha:
+            raise Refused(f"{os.path.basename(path)} (sha256 {sha}) is SUPERSEDED in the canary manifest by "
+                          f"{x.get('supersededBy')} ({x.get('reason')}): never sign or execute it; discard any signature "
+                          "of it (run A21, T1)")
+    kind, name = batch_kind(batch)
+    base = os.path.basename(path)
+    if kind == "canary":
+        rows = [c for c in man.get("canaries") or [] if c.get("name") == name]
+        return rows[0]["safeTxNonce"] if rows else None
+    if kind == "fund":
+        return (man.get("fund") or {}).get("safeTxNonce")
+    if kind == "claims":
+        c = man.get("claims") or {}
+        if c.get("file") and base != c["file"]:
+            raise Refused(f"{base} is not the manifest's claims batch {c['file']} (after a drop the rebuilt one; run A21)")
+        return c.get("safeTxNonce")
+    if kind == "rejection":
+        rows = [r for r in man.get("rejections") or [] if r.get("name") == name]
+        if not rows:
+            raise Refused(f"the canary manifest records no rejection for {name} (canary-manifest --drop writes it)")
+        return rows[0]["safeTxNonce"]
+    pv = man.get("priceVenue") or {}
+    if kind == "venue-approve" and name == pv.get("venueKey"):  # run A21 (R1): 12.11b
+        return pv.get("safeTxNonce")
+    return None
+
+
+def require_manifest_nonce(path, batch, nonce):
+    """Run A21 (T1): a batch the manifest plans verifies at its manifest nonce only."""
+    _MANIFEST["current_sha"] = file_sha256(path) if os.path.exists(path) else None
+    want = manifest_nonce(path, batch)
+    if want is not None and want != nonce:
+        raise Refused(f"{os.path.basename(path)} is planned at Safe tx nonce {want} in the canary manifest, not {nonce}: "
+                      "a batch verifies only at its own nonce (no nonce moves after a drop; run A21, T1)")
+    return want
+
+
+def pool_rule_problems(pools, band, asset=None):
+    """Run A12: the registry's setPricePools rules (ArgusV6QuoteRegistry.setPricePools, _validatePool) and the deploy
+    floors, offline: 1 to MAX_PRICE_POOLS pools; the primary a TWAP; at most one v4 (current-price-only) pool; never a
+    v4 pool next to two TWAPs (PRICE-1's rule, runbook); every TWAP window >= MIN_TWAP_WINDOW_S; band 0 for one pool,
+    in (0, 10,000] for more; every minLiquidity > 0; no duplicate pool. Run D3 (T4): a recorded pool counts as a TWAP, with
+    the same window floor; a Safe price is not current-price-only either, with a window of exactly 0; each names `asset`
+    as its pool, with an empty v4Key (the readers' `confirm`)."""
+    p = []
+    n = len(pools)
+    if not 1 <= n <= MAX_PRICE_POOLS:
+        p.append(f"{n} pools, not 1 to {MAX_PRICE_POOLS} (R-QR-3)")
+        return p
+    venues = [x.get("venue") for x in pools]
+    twaps = sum(1 for v in venues if v in TWAP_VENUES + ADDON_KINDS)
+    v4s = sum(1 for v in venues if v == "UNI_V4_SPOT")
+    if any(v not in TWAP_VENUES + ADDON_KINDS + ("UNI_V4_SPOT",) for v in venues):
+        p.append(f"an unknown venue in {venues}")
+    if venues and venues[0] not in TWAP_VENUES + ADDON_KINDS:
+        p.append("the primary (first) pool is not a TWAP (PrimaryMustBeTwap)")
+    if v4s > 1:
+        p.append(f"{v4s} v4 pools, at most one (TooManyCurrentPricePools)")
+    if v4s == 1 and twaps >= 2:
+        p.append("a v4 pool next to two TWAPs (PRICE-1's rule: the median could sit on the v4 spot)")
+    for i, x in enumerate(pools):
+        if x.get("venue") in TWAP_VENUES + (RECORDED_KIND,) and not (type(x.get("twapWindow")) is int
+                                                                     and x["twapWindow"] >= MIN_TWAP_WINDOW_S):
+            p.append(f"pools[{i}].twapWindow {x.get('twapWindow')!r} under {MIN_TWAP_WINDOW_S} s (DEPLOY-17)")
+        if x.get("venue") == SAFE_PRICE_KIND and x.get("twapWindow") != 0:
+            p.append(f"pools[{i}] is a Safe price with a window {x.get('twapWindow')!r}: exactly 0 (BadPoolSpec)")
+        if x.get("venue") in ADDON_KINDS:  # the readers' spec: `pool` = the asset, the key empty
+            if asset is not None and lo(x.get("pool")) != lo(asset):
+                p.append(f"pools[{i}].pool {x.get('pool')!r} is not the asset {asset} (the {x.get('venue')} reader's spec)")
+            k = x.get("v4Key") or {}
+            if not isinstance(k, dict) or int(k.get("fee") or 0) != 0 or int(k.get("tickSpacing") or 0) != 0 or any(
+                    lo(k.get(f) or ZERO) != ZERO for f in ("currency0", "currency1", "hooks")):
+                p.append(f"pools[{i}].v4Key is not empty (the {x.get('venue')} reader's spec)")
+        if x.get("venue") == "UNI_V4_SPOT" and x.get("twapWindow") not in (0, None):
+            p.append(f"pools[{i}] is a v4 pool with a window {x.get('twapWindow')!r} (R-QR-3: 0)")
+        try:
+            if int(x.get("minLiquidity")) <= 0:
+                p.append(f"pools[{i}].minLiquidity {x.get('minLiquidity')!r} is not > 0")
+        except (TypeError, ValueError):
+            p.append(f"pools[{i}].minLiquidity {x.get('minLiquidity')!r} is not an integer")
+    # Run D3 (T4): an add-on pool names the asset, so its venue tells a recorded route from a Safe price (the registry's
+    # entries hold the venue as `pool`).
+    keys = [(lo(x.get("factory")) if x.get("venue") in ADDON_KINDS else "", lo(x.get("pool") or ZERO),
+             lo(x.get("poolId") or "")) for x in pools]
+    if len(set(keys)) != len(keys):
+        p.append("a pool is listed twice (DuplicatePool)")
+    if not (type(band) is int):
+        p.append(f"maxDeviationBps {band!r} is not an integer")
+    elif n == 1 and band != 0:
+        p.append(f"one pool with maxDeviationBps {band}, not 0 (BadMaxDeviation)")
+    elif n > 1 and not 0 < band <= 10_000:
+        p.append(f"{n} pools with maxDeviationBps {band}, not in (0, 10000] (BadMaxDeviation)")
+    return p
+
+
+def pool_venue_problems(pools, cfg=None):
+    """Run A18: every pool's factory is a KNOWN price venue of the pool's kind (arc_constants KNOWN_VENUES, DEPLOY or
+    POST-DEPLOY: a price-pools batch runs after the deploy, so a venue the Safe approved later by runbook 6.7 is allowed;
+    on chain `verify` also requires the registry to approve it). An unknown factory, or a known one of another kind,
+    is refused: setPricePools would revert on an unapproved venue, and the tooling never proposes an unknown one."""
+    import arc_constants  # noqa: E402  (imported here: it imports measure.py)
+    p = []
+    for i, x in enumerate(pools):
+        why = arc_constants.pool_venue_problem(x.get("venue"), x.get("factory"), cfg)  # run D3: its add-on's, for a config
+        if why:
+            p.append(f"pools[{i}]: {why}")
+    return p
+
+
+def venue_approval_problems(rpc, predicted, pools):
+    """Run A18, on chain (verify): every pool's factory is approved in the registry with the pool's kind
+    (`priceVenues(factory)` = (true, bytes32(kind))). A pool on a post-deploy venue (runbook 6.7) passes only once the
+    venue batch has executed; setPricePools would revert VenueNotApproved before it."""
+    qr = (predicted.get("line") or {}).get("QuoteRegistry")
+    p = []
+    for i, x in enumerate(pools):
+        r = eth_call(rpc, qr, selector("priceVenues(address)") + word(lo(x.get("factory"))).hex())
+        ok = len(r) == 64 and int.from_bytes(r[:32], "big") == 1 and "0x" + r[32:].hex() == b32(x.get("venue") or "")
+        if not ok:
+            p.append(f"pools[{i}]: the registry does not approve {x.get('factory')} as a {x.get('venue')} venue "
+                     "(priceVenues; a post-deploy venue needs its runbook 6.7 batch executed first)")
+    return p
+
+
+def pool_specs(q):
+    """A config quote's pricePools as setPricePools' PricePoolSpec tuples (as expected_configure encodes them)."""
+    return [{"factory": lo(s["factory"]), "pool": lo(s.get("pool") or ZERO),
+             "v4Key": {"currency0": lo(s["v4Key"]["currency0"]), "currency1": lo(s["v4Key"]["currency1"]),
+                       "fee": int(s["v4Key"]["fee"]), "tickSpacing": int(s["v4Key"]["tickSpacing"]),
+                       "hooks": lo(s["v4Key"]["hooks"])},
+             "twapWindow": int(s["twapWindow"]), "minLiquidity": int(s["minLiquidity"])} for s in q["pricePools"]]
+
+
+PPS_SIG = "setPricePools(address,(address,address,(address,address,uint24,int24,address),uint32,uint128)[],uint16)"
+
+
+def quote_block(cfg, name):
+    """A route's quote: the config's `quotes` entry, or run D3's new asset in `addon.assets` (no committed quote names it:
+    A21 T2 pins `quotes`), never admitted at deploy. None when neither has it."""
+    q = (cfg.get("quotes") or {}).get(name)
+    if isinstance(q, dict):
+        return q
+    a = ((cfg.get("addon") or {}).get("assets") or {}).get(name) if isinstance(cfg.get("addon"), dict) else None
+    return dict(a, isUsd=False, admitAtDeploy=False) if isinstance(a, dict) else None
+
+
+def chain_admitted(rpc, predicted, quote):
+    """Run A21 (T4): QuoteRegistry.admitted(quote) at latest."""
+    qr = (predicted.get("line") or {}).get("QuoteRegistry")
+    if not qr:
+        raise Refused("the predicted file has no line.QuoteRegistry: admitted() cannot be read")
+    r = eth_call(rpc, qr, selector("admitted(address)") + word(lo(quote)).hex())
+    if len(r) != 32:
+        raise Refused(f"QuoteRegistry.admitted({quote}) did not answer")
+    return bool(int.from_bytes(r, "big"))
+
+
+def expected_pricepools(cfg, predicted, sigs, name, admit, rpc=None):
+    """Run A12 (price_pools.py bundle): [admitQuote(quote, TOKEN, isUsd, minCrankRaw, flags)] when `admit`, then
+    setPricePools(quote, the config's pools, its band), re-derived from the config the signer passes (`--config`: the
+    re-measured temp config of runbook 6.4 / 6.5), after the registry's rules on those pools."""
+    qr = (predicted.get("line") or {}).get("QuoteRegistry")
+    if not qr:
+        raise Refused("the predicted file has no line.QuoteRegistry")
+    q = quote_block(cfg, name)  # run D3 (T4): or a new asset in addon.assets
+    if not isinstance(q, dict):
+        raise Refused(f"price pools {name}: the config has no quote {name!r}")
+    if q.get("isUsd"):
+        raise Refused(f"price pools {name}: a USD quote has no pools (UsdQuoteHasNoPools)")
+    if name not in (cfg.get("quotes") or {}):
+        import addon_batch  # noqa: E402  (it imports this module)
+        addon_batch.asset_of(cfg, name)  # no USDC, no other quote's address
+    bad = pool_rule_problems(q.get("pricePools") or [], q.get("maxDeviationBps"), q.get("address"))
+    if bad:
+        raise Refused(f"price pools {name}: the config's pools break the registry's rules: " + "; ".join(bad))
+    bad = pool_venue_problems(q.get("pricePools") or [], cfg)  # run A18
+    if bad:
+        raise Refused(f"price pools {name}: a pool is not on a known price venue of its kind: " + "; ".join(bad))
+    out = []
+    if rpc is not None:  # run A21 (T4): on chain, the registry decides (a quote admitted after the deploy included)
+        on = chain_admitted(rpc, predicted, q["address"])
+        if admit and on:
+            raise Refused(f"price pools {name} (runbook 6.4): QuoteRegistry.admitted({name}) is true on chain: it is "
+                          "admitted already; a pool change is runbook 6.5 (no admission)")
+        if not admit and not on:
+            raise Refused(f"price pools {name} (runbook 6.5): QuoteRegistry.admitted({name}) is false on chain: "
+                          "setPricePools reverts NotAdmitted; admit it with runbook 6.4")
+    if admit:
+        if rpc is None and q.get("admitAtDeploy"):
+            raise Refused(f"price pools {name} (runbook 6.4): the config says admitAtDeploy true, so bundle 1 admitted "
+                          "it; a later admission is for a quote with admitAtDeploy false")
+        out.append((qr, calldata(sigs, "admitQuote(address,uint8,bool,uint256,uint8)",
+                                 [lo(q["address"]), 0, bool(q["isUsd"]), int(q["minCrankRaw"]), int(q["flags"])])))
+    out.append((qr, calldata(sigs, PPS_SIG, [lo(q["address"]), pool_specs(q), int(q["maxDeviationBps"])])))
+    return out
 
 
 def expected_configure(cfg, predicted, sigs):
@@ -395,9 +723,15 @@ def expected_configure(cfg, predicted, sigs):
     readers = {"UNI_V3_TWAP": L["UniV3TwapReader"], "AERO_LITE_TWAP": L["AeroLiteTwapReader"],
                "UNI_V4_SPOT": L["UniV4SpotReader"]}
     out = [(lc, calldata(sigs, "pause()", []))]
+    import arc_constants  # noqa: E402  (run A18: the known venues; imported here, it imports measure.py)
     for v in cfg["priceVenues"]:
         if v["kind"] not in readers:
             raise Refused(f"price venue kind {v['kind']!r} has no reader")
+        kv = arc_constants.known_venue(v["factory"])
+        if kv is None or kv["kind"] != v["kind"] or kv["stage"] != arc_constants.DEPLOY:
+            raise Refused(f"configure: priceVenues names {v['kind']} {v['factory']}, which is not a DEPLOY venue of that kind "
+                          f"(arc_constants KNOWN_VENUES{': it is ' + kv['key'] + ', ' + kv['stage'] if kv else ''}); a "
+                          "post-deploy venue is approved after the deploy by its own batch (runbook 6.7), never in bundle 1")
         k = b32(v["kind"])
         out.append((qr, calldata(sigs, "setPriceReader(bytes32,address)", [k, lo(readers[v["kind"]])])))
         out.append((qr, calldata(sigs, "setPriceVenue(address,bytes32,bool)", [lo(v["factory"]), k, True])))
@@ -418,6 +752,10 @@ def expected_configure(cfg, predicted, sigs):
                             "fee": int(s["v4Key"]["fee"]), "tickSpacing": int(s["v4Key"]["tickSpacing"]),
                             "hooks": lo(s["v4Key"]["hooks"])},
                   "twapWindow": int(s["twapWindow"]), "minLiquidity": int(s["minLiquidity"])} for s in q["pricePools"]]
+        for s in q["pricePools"]:  # run D3 (T2): the add-on is enabled after 12.11b, never by bundle 1
+            if s.get("venue") in arc_constants.ADDON_KINDS or (arc_constants.known_venue(s.get("factory")) or {}).get("addon"):
+                raise Refused(f"configure: {name}'s route names the add-on's {s.get('venue')} {s.get('factory')}: never a "
+                              "deploy route (the Safe enables the add-on after 12.11b)")
         out.append((qr, calldata(sigs, pps, [lo(q["address"]), specs, int(q["maxDeviationBps"])])))
     out.append((lc, calldata(sigs, "setLaunchFee(uint256)", [int(cfg["line"]["launchFee"])])))
     out.append((lc, calldata(sigs, "setTreasuryBps(uint16)", [int(cfg["line"]["treasuryBps"])])))
@@ -460,15 +798,18 @@ def ret(rpc, to, sig, types, args=(), argtypes=()):
         raise Refused(f"{sig} on {to} did not answer ({e})")
 
 
-def canary_quotes(cfg, predicted, rpc):
-    """CanaryPortal9 `_quotes`: every admitAtDeploy quote in quoteOrder, then every basket of the line's factory."""
+def canary_quotes(cfg, predicted, rpc, include_dropped=False):
+    """CanaryPortal9 `_quotes`: every admitAtDeploy quote in quoteOrder, then every basket of the line's factory. Run
+    A12: minus the manifest's `skipped` canaries (never built) and, unless `include_dropped`, its `dropped` ones (built
+    and anchored, dropped after their batch reverted: the signed fund batch still carries their share, runbook 6.3)."""
     q = [(n, lo(cfg["quotes"][n]["address"])) for n in cfg["quoteOrder"] if cfg["quotes"][n]["admitAtDeploy"]]
     bf = predicted["line"]["BasketFactory"]
     n = ret(rpc, bf, "basketCount()", ["uint256"])[0]
     for i in range(n):
         b = ret(rpc, bf, "basketAt(uint256)", ["address"], [i], ["uint256"])[0]
         q.append((ret(rpc, b, "symbol()", ["string"])[0], lo(b)))
-    return q
+    out = _MANIFEST["skipped"] | (set() if include_dropped else _MANIFEST["dropped"])
+    return [(n, a) for n, a in q if n not in out]
 
 
 def is_basket(rpc, predicted, a):
@@ -531,7 +872,7 @@ def same_calls(batch, expected, what):
                           "every argument must equal what the config and the predictions give (RA-T-2)")
 
 
-def check_canary(batch, cfg, predicted, sigs, idx, rpc, name, k):
+def check_canary(batch, cfg, predicted, sigs, idx, rpc, name, k, live=None):
     safe, portal = lo(cfg["addresses"]["safe"]), lo(predicted["portal"]["address"])
     lc = predicted["line"]["LineControl"]
     quotes = dict(canary_quotes(cfg, predicted, rpc))
@@ -567,12 +908,19 @@ def check_canary(batch, cfg, predicted, sigs, idx, rpc, name, k):
                    [quote, k["BUY_TAX"], k["SELL_TAX"], k["ALLOC"]], ["address", "uint16", "uint16",
                                                                        ("array", ("elem", "uint16"), 4)])[:2]
     need(lo(p["expectedTermsHash"]) == lo(th), "expectedTermsHash is Portal.previewTerms' hash")
-    need(0 < p["maxSeedQuote"] <= 2 * seed, f"maxSeedQuote in (0, 2 x the live seed {seed}]")
+    seed_cap = seed * LIVE_BOUND_NUM // LIVE_BOUND_DEN
+    need(0 < p["maxSeedQuote"] <= seed_cap, f"maxSeedQuote in (0, {seed_cap}] (1.10 x the live seed {seed}; AF-16)")
+    if live is not None:
+        live.update(canary=name, liveSeed=seed, maxSeedQuote=p["maxSeedQuote"], maxSeedQuoteCap=seed_cap)
     dl = k["DEV_LOCK_BPS"], k["DEV_LOCK_FIRST_UNLOCK_AFTER"], k["DEV_LOCK_INTERVAL"], k["DEV_LOCK_COUNT"]
     got = tuple(p["devLock"][f] for f in ("lockBps", "firstUnlockAfter", "interval", "count"))
     if lock:
-        cap = buy_raw(rpc, predicted, quote) * 3 // 2
-        need(0 < p["openingBuyQuote"] <= cap, f"the opening buy in (0, {cap}] (1.5 x ${CANARY_BUY_USD} at the live price)")
+        live_buy = buy_raw(rpc, predicted, quote)
+        cap = live_buy * LIVE_BOUND_NUM // LIVE_BOUND_DEN
+        need(0 < p["openingBuyQuote"] <= cap,
+             f"the opening buy in (0, {cap}] (1.10 x ${CANARY_BUY_USD} at the live price, {live_buy}; AF-16)")
+        if live is not None:
+            live.update(liveOpeningBuy=live_buy, openingBuyQuote=p["openingBuyQuote"], openingBuyCap=cap)
         need(lo(p["openingBuyRecipient"]) == safe, "the opening-buy recipient is the Safe")
         need(p["minTokensOut"] > 0, "minTokensOut > 0 (DEPLOY-11)")
         need(got == dl, "the dev lock is the canary's terms")
@@ -605,9 +953,28 @@ def check_fund(batch, cfg, predicted, sigs, rpc):
     trader = lo(cfg["addresses"]["canaryTrader"] or "")
     if not re.fullmatch(r"0x[0-9a-f]{40}", trader):
         raise Refused("addresses.canaryTrader is null: the fund bundle has no recipient")
-    need, order = {}, []
-    for _, q in canary_quotes(cfg, predicted, rpc):
-        per = buy_raw(rpc, predicted, q)
+    need, order, unbounded = {}, [], set()
+    for name, q in canary_quotes(cfg, predicted, rpc, include_dropped=True):  # run A12: the fund batch predates a drop
+        try:
+            per = buy_raw(rpc, predicted, q)
+        except Refused:
+            if name not in _MANIFEST["dropped"]:
+                raise
+            # Run A21 (T1; Andrew's round 7: "today both refuse after a drop"): a dropped canary's quote that no longer
+            # prices (the reason it was dropped) cannot bound its share live. The signed fund batch stands as built:
+            # its tokens keep their order and recipient, and its share is bounded only by the file being the one the
+            # build wrote (the manifest's fund.sha256, the file the anchors were made for).
+            want = (_MANIFEST["man"].get("fund") or {}).get("sha256")
+            if not want or want != _MANIFEST.get("current_sha"):
+                raise Refused(f"canary fund: the dropped canary {name}'s quote has no live price, and this fund batch is "
+                              "not the one the build wrote (the manifest's fund.sha256): its share cannot be bounded "
+                              "(run A21, T1)") from None
+            for t in ([q] if not is_basket(rpc, predicted, q) else constituents(rpc, q)):
+                if t not in need:
+                    order.append(t)
+                    need[t] = 0
+                unbounded.add(t)
+            continue
         parts = [(q, per)] if not is_basket(rpc, predicted, q) else \
             list(zip(constituents(rpc, q), amounts_for(rpc, q, per)))
         for t, a in parts:
@@ -624,7 +991,10 @@ def check_fund(batch, cfg, predicted, sigs, rpc):
         if sig != "transfer(address,uint256)" or lo(to) != trader:
             raise Refused(f"canary fund: transactions[{i}] is not transfer(addresses.canaryTrader, amount) (RA-T-2)")
         cap = need[order[i]] * 3 // 2
-        if not 0 < amount <= cap:
+        if order[i] in unbounded and amount > 0:  # run A21 (T1): a dropped, unpriceable share; the file is the built one
+            print(f"canary fund: transactions[{i}] sends {amount} of {order[i]}: not bounded live (a dropped canary's "
+                  "quote has no price); the batch is byte-identical to the build's (manifest fund.sha256)")
+        elif not 0 < amount <= cap:
             raise Refused(f"canary fund: transactions[{i}] sends {amount}, outside (0, {cap}] (1.5 x the canary "
                           "buys at the live price; RA-T-2)")
         if lo(t["data"]) != lo(calldata(sigs, "transfer(address,uint256)", [trader, amount])):
@@ -644,8 +1014,9 @@ def k_buys():
     return canary_constants()["CANARY_BUYS"]
 
 
-def check_arguments(batch, cfg, predicted, idx, rpc=None):
-    """Re-audit RA-T-2: every call's arguments are derived or inside their allowed set (see above). Returns the kind."""
+def check_arguments(batch, cfg, predicted, idx, rpc=None, live=None):
+    """Re-audit RA-T-2: every call's arguments are derived or inside their allowed set (see above). Returns the kind.
+    AF-16: a canary's live values (the seed, the opening buy at the live price, each bound) go into `live`."""
     kind, name = batch_kind(batch)
     sigs = sig_index(idx)
     _IDX["idx"] = idx
@@ -653,6 +1024,45 @@ def check_arguments(batch, cfg, predicted, idx, rpc=None):
         same_calls(batch, expected_configure(cfg, predicted, sigs), "configure")
     elif kind == "baskets":
         same_calls(batch, expected_baskets(cfg, predicted, sigs), "baskets")
+    elif kind in ("pricepools", "pricepools-admit"):  # run A12: offline, from the config the signer names
+        same_calls(batch, expected_pricepools(cfg, predicted, sigs, name, kind == "pricepools-admit", rpc),
+                   f"price pools {name}")
+        if rpc is not None:  # run A18: on chain, every pool's venue is approved with its kind
+            bad = venue_approval_problems(rpc, predicted, quote_block(cfg, name)["pricePools"])
+            if bad:
+                raise Refused(f"price pools {name}: " + "; ".join(bad))
+            import addon_batch  # noqa: E402  (it imports this module)
+            bad = addon_batch.route_chain_problems(rpc, cfg, name)  # run D3 (T4): only a route onto the add-on
+            if bad:
+                raise Refused(f"price pools {name}: " + "; ".join(bad))
+    elif kind in ("venue-approve", "venue-withdraw"):  # run A18: the known list; a withdrawal reads the live routes
+        import arc_constants  # noqa: E402
+        import venues  # noqa: E402
+        try:
+            v = arc_constants.known_venue_by_key(name, cfg)  # run D3: an add-on key is per kind of config
+        except KeyError:
+            raise Refused(f"price venue {name!r} is not a known venue key (arc_constants KNOWN_VENUES)") from None
+        action = kind.split("-", 1)[1]
+        v = venues.check(cfg, predicted, v["factory"], action, rpc)  # approve: POST-DEPLOY only; withdraw: rpc, no route
+        same_calls(batch, [venues.expected_call(predicted, sigs, v, action)], f"price venue {action} {name}")
+        if action == venues.APPROVE and rpc is not None:  # the signer's verify: the venue's pins read live
+            _, bad = venues.evidence(rpc, v, cfg, predicted)
+            if bad:
+                raise Refused(f"price venue approve {name}: the venue on chain is not the pinned one: " + "; ".join(bad))
+    elif kind.startswith("addon-"):  # run D3 (T3): from the config the batch names, every rule of its op
+        import addon_batch  # noqa: E402  (it imports this module)
+        addon_batch.check_batch(batch, cfg, predicted, sigs, kind.split("-", 1)[1], name, rpc)
+    elif kind == "rejection":  # run A21 (T1): its nonce is bound by manifest_nonce; nothing else to derive
+        check_rejection(batch, cfg)
+        if name not in _MANIFEST["dropped"]:
+            raise Refused(f"rejection of canary {name}: the canary manifest does not list {name} as dropped")
+        m = NAME_RE.match(batch["meta"]["name"])
+        rows = [r for r in _MANIFEST["man"].get("rejections") or [] if r.get("name") == name]
+        if not rows or rows[0]["safeTxNonce"] != int(m.group(8)):
+            raise Refused(f"rejection of canary {name}: its name's nonce {m.group(8)} is not the manifest's rejection nonce")
+    elif kind == "canary" and name in _MANIFEST["skipped"] | _MANIFEST["dropped"]:
+        raise Refused(f"canary {name} is {'skipped' if name in _MANIFEST['skipped'] else 'dropped'} in the canary manifest "
+                      f"({os.path.basename(_MANIFEST['path'] or '')}): its batch is not to be signed (run A12)")
     elif rpc is None:
         raise Refused(f"the {kind} bundle's arguments are read on chain (the escrows, the live seed and prices, the hook "
                       "init code): pass --rpc-url (RA-T-2)")
@@ -661,7 +1071,7 @@ def check_arguments(batch, cfg, predicted, idx, rpc=None):
     elif kind == "fund":
         check_fund(batch, cfg, predicted, sigs, rpc)
     else:
-        check_canary(batch, cfg, predicted, sigs, idx, rpc, name, canary_constants())
+        check_canary(batch, cfg, predicted, sigs, idx, rpc, name, canary_constants(), live)
     return kind
 
 
@@ -678,6 +1088,9 @@ def check_batch(batch, cfg, idx, labels, multisend):
     made_for = (batch.get("meta") or {}).get("createdFromSafeAddress")
     if lo(made_for) != lo(safe):
         raise Refused(f"the batch was made for Safe {made_for!r}, the config's is {safe}")
+    if is_rejection(batch):  # run A21 (T1): a Safe rejection, the one transaction that targets the Safe
+        check_rejection(batch, cfg)
+        return [f"    1. the Safe {safe} (no call: a rejection, value 0, empty data)"], safe_tx(batch, None)
     lines = []
     for i, t in enumerate(batch["transactions"]):
         if lo(t.get("to")) == lo(safe):
@@ -734,8 +1147,76 @@ def load(path):
         return json.load(f)
 
 
+def check_predicted_binding(batch, predicted_path, rehearsal=False):
+    """AF-93 (P9 audit final changes; DR-D-24, PRE_HANDOFF_DELTA_2026-10-06 §3 Low 5): a bundle names the sha256 of the
+    predicted file it was built from (`meta.portal9PredictedSha256`, written by tools/portal9-deploy bundle), and it
+    must be the predicted file this run reads. A rehearsal bundle written before AF-93 has none: a note, not a
+    refusal. Returns the note or None."""
+    want = (batch.get("meta") or {}).get("portal9PredictedSha256")
+    if want is None:
+        if rehearsal:
+            return "note: a rehearsal bundle with no meta.portal9PredictedSha256 (written before AF-93)"
+        raise Refused("the bundle names no predicted file (meta.portal9PredictedSha256): rebuild it with "
+                      "tools/portal9-deploy bundle (AF-93)")
+    if not os.path.exists(predicted_path):
+        raise Refused(f"the bundle was built from a predicted file, and {predicted_path} does not exist (AF-93)")
+    got = file_sha256(predicted_path)
+    if str(want).lower().removeprefix("0x") != got:
+        raise Refused(f"the bundle was built from another predicted file (its sha256 {want}, this one's {got}): "
+                      "rebuild the bundle from the predicted file the deploy uses (AF-93)")
+    return None
+
+
+def config_identity(cfg, path):
+    """Run A21 (T2; Andrew's round 7): every argument is taken from --config, so its quotes must be the committed deploy
+    config's (each address and its decimals; arc_constants.quote_identity_problems). Returns the --config file's
+    sha256, recorded in each anchor row (`configSha256`) and checked again at every signer's `verify`."""
+    import arc_constants  # noqa: E402
+    bad = arc_constants.quote_identity_problems(cfg)
+    if bad:
+        raise Refused(f"--config {os.path.basename(path)}: its quotes are not the committed deploy config's "
+                      f"({os.path.relpath(arc_constants.committed_config_path(cfg), REPO)}; run A21, T2): " + "; ".join(bad))
+    return file_sha256(path)
+
+
+def check_addon_gates(batch, cfg, nonce, predicted, rpc=None):
+    """Run D3 (T3): a batch that reaches the add-on names its predicted file (AF-93's rule) and runs after 12.11b."""
+    import addon_batch  # noqa: E402  (it imports this module)
+    kind, name = batch_kind(batch)
+    if not addon_batch.uses_addon(kind, name, cfg):
+        return
+    why = addon_batch.addon_predicted_binding_problem(batch, cfg)
+    if why:
+        raise Refused(f"{batch['meta']['name']}: {why}")
+    why = addon_batch.after_12_11b_problem(_MANIFEST["man"] if _MANIFEST["path"] else None, nonce, rpc, predicted,
+                                           cfg["addresses"]["safe"])
+    if why:
+        raise Refused(f"{batch['meta']['name']}: {why}")
+
+
+def check_batch_config(batch, sha, cfg=None):
+    """Run A21 (T2): a price-pools batch names the sha256 of the config it was built from (`meta.portal9ConfigSha256`,
+    price_pools.py bundle), and the signer's --config must be that file. Run D3: so does every batch reaching the add-on."""
+    kind, name = batch_kind(batch)
+    if kind not in ("pricepools", "pricepools-admit"):
+        if kind.startswith(("addon-", "venue-")):
+            import addon_batch  # noqa: E402  (it imports this module)
+            if not addon_batch.uses_addon(kind, name, cfg):
+                return
+        else:
+            return
+    want = (batch.get("meta") or {}).get("portal9ConfigSha256")
+    if want is None:
+        raise Refused(f"the {'price-pools' if kind.startswith('pricepools') else kind} batch names no config "
+                      "(meta.portal9ConfigSha256): rebuild it with its tool (run A21, T2)")
+    if str(want).lower() != sha:
+        raise Refused(f"the {'price-pools' if kind.startswith('pricepools') else kind} batch was built from another config (its sha256 {want}, --config's {sha}): every "
+                      "argument is re-derived from the config the batch was built from (run A21, T2)")
+
+
 def anchors(a):
     cfg = load(a.config)
+    cfg_sha = config_identity(cfg, a.config)  # run A21 (T2)
     expected_signers(cfg)
     if not cfg.get("addresses", {}).get("safe"):
         raise Refused("addresses.safe is null")
@@ -746,14 +1227,25 @@ def anchors(a):
     rows = []
     for i, path in enumerate(a.bundle):
         b = load(path)
+        note = check_predicted_binding(b, a.predicted, is_rehearsal(cfg))  # AF-93
+        if note:
+            print(f"{os.path.basename(path)}: {note}")
         check_targets(b, cfg, predicted, rpc)
-        _, tx = check_batch(b, cfg, idx, labels, ms)
-        check_arguments(b, cfg, predicted, idx, rpc)  # RA-T-2: every argument derived or bounded
+        _, tx = check_batch(b, cfg, index_for(b, idx), labels, ms)
         n = a.nonce + i
-        rows.append({"bundle": os.path.basename(path), "bundleSha256": file_sha256(path), "nonce": n,
-                     "to": tx["to"], "operation": tx["operation"],
-                     "dataKeccak": "0x" + keccak256(bytes.fromhex(tx["data"][2:])).hex(),
-                     "safeTxHash": safe_tx_hash(tx, n, cfg["addresses"]["safe"], int(cfg["chainId"]))})
+        require_manifest_nonce(path, b, n)  # run A21 (T1): superseded refused; a planned batch at its own nonce only
+        check_batch_config(b, cfg_sha, cfg)  # run A21 (T2)
+        check_addon_gates(b, cfg, n, predicted, rpc)  # run D3 (T3)
+        live = {}
+        check_arguments(b, cfg, predicted, index_for(b, idx), rpc, live)  # RA-T-2: every argument derived or bounded
+        row = {"bundle": os.path.basename(path), "bundleSha256": file_sha256(path), "nonce": n,
+               "to": tx["to"], "operation": tx["operation"],
+               "dataKeccak": "0x" + keccak256(bytes.fromhex(tx["data"][2:])).hex(),
+               "safeTxHash": safe_tx_hash(tx, n, cfg["addresses"]["safe"], int(cfg["chainId"])),
+               "configSha256": cfg_sha}  # run A21 (T2): the config every argument was re-derived from
+        if live:  # AF-16: the live values the bounds were taken from, for the signers to compare out of band
+            row["liveValues"] = live
+        rows.append(row)
     sheet = {"_comment": "Tooling D1 DEPLOY-1..4: the expected SafeTx hash of each batch. Generated by "
                          "tools/deploy-config/verify_batch.py anchors; distributed to every signer OUT OF BAND "
                          "(runbook §3.1). Sign only when the hardware wallet shows exactly this hash.",
@@ -763,11 +1255,15 @@ def anchors(a):
         f.write("\n")
     for r in rows:
         print(f"nonce {r['nonce']:>3}  {r['safeTxHash']}  {r['bundle']}")
+        if r.get("liveValues"):
+            print("           live values (AF-16; compare out of band): "
+                  + ", ".join(f"{k} {v}" for k, v in r["liveValues"].items()))
     return 0
 
 
 def verify(a):
     cfg = load(a.config)
+    cfg_sha = config_identity(cfg, a.config)  # run A21 (T2)
     owners, threshold = expected_signers(cfg)
     if not cfg.get("addresses", {}).get("safe"):
         raise Refused("addresses.safe is null")
@@ -778,12 +1274,27 @@ def verify(a):
     rpc = make_rpc(a.rpc_url, is_rehearsal(cfg))
     n = check_chain(rpc, cfg, a.nonce, owners, threshold)  # the chain first: every later read is from it
     batch = load(a.bundle[0])
+    require_manifest_nonce(a.bundle[0], batch, a.nonce)  # run A21 (T1): superseded refused; planned at its nonce only
+    check_batch_config(batch, cfg_sha, cfg)  # run A21 (T2)
+    note = check_predicted_binding(batch, a.predicted, is_rehearsal(cfg))  # AF-93
+    if note:
+        print(f"{os.path.basename(a.bundle[0])}: {note}")
     predicted = load(a.predicted) if os.path.exists(a.predicted) else {}
-    idx, labels = abi_index(), names(cfg, predicted)
+    idx, labels = index_for(batch, abi_index()), names(cfg, predicted)
+    check_addon_gates(batch, cfg, a.nonce, predicted, rpc)  # run D3 (T3)
     check_multisend(a.multisend, rpc)
     check_targets(batch, cfg, predicted, rpc)
     lines, tx = check_batch(batch, cfg, idx, labels, a.multisend)
-    kind = check_arguments(batch, cfg, predicted, idx, rpc)  # RA-T-2
+    live = {}
+    kind = check_arguments(batch, cfg, predicted, idx, rpc, live)  # RA-T-2
+    import addon_batch  # noqa: E402  (it imports this module)
+    if (addon_batch.uses_addon(kind, batch_kind(batch)[1], cfg) and n == a.nonce  # run D3 (T3): the Safe's next transaction
+            and len(batch["transactions"]) == 1):  # (an admission's setPricePools needs its admitQuote: post-check)
+        addon_batch.simulate(rpc, cfg, batch)
+        print("simulated from the Safe at latest: the batch does not revert (nothing sent)")
+    if live:  # AF-16: the same live values the anchor sheet printed
+        print("live values (AF-16; compare with the anchor sheet out of band): "
+              + ", ".join(f"{k} {v}" for k, v in live.items()))
     print(f"{os.path.basename(a.bundle[0])}: {len(batch['transactions'])} call(s), every argument decoded")
     print("\n".join(lines))
     h = safe_tx_hash(tx, a.nonce, safe, chain)
@@ -804,7 +1315,10 @@ def verify(a):
         raise Refused(f"the anchor sheet has {len(rows)} entries for this batch file (sha256 {sha}) at nonce {a.nonce}")
     if lo(rows[0].get("safeTxHash")) != h:
         raise Refused(f"the anchor sheet's SafeTx hash {rows[0].get('safeTxHash')} is not {h}")
-    print(f"anchor sheet: matches ({h})")
+    if rows[0].get("configSha256") not in (None, cfg_sha):  # run A21 (T2); a sheet from before run A21 has none
+        raise Refused(f"the anchor sheet's row was made from another config (sha256 {rows[0]['configSha256']}, --config's "
+                      f"{cfg_sha}) (run A21, T2)")
+    print(f"anchor sheet: matches ({h}); --config sha256 {cfg_sha} (run A21, T2: its quotes the committed config's)")
     print(f"chain: owners and threshold ({threshold} of {len(owners)}) are the config's; nonce() {n} <= {a.nonce}; "
           "every target known and with code, every value 0, the MultiSend canonical (R2-T-7); every argument of the "
           f"{kind} bundle re-derived or inside its allowed set (RA-T-2)")
@@ -822,8 +1336,11 @@ def main(argv=None):
         p.add_argument("--nonce", type=int, required=True, help="the Safe nonce (anchors: of the first --bundle)")
         p.add_argument("--config", default=CONFIG)
         p.add_argument("--predicted", default=PREDICTED)
+        p.add_argument("--canary-manifest", help="run A12: the canary manifest (default: the one beside --config, "
+                                                 "portal9-canary-manifest<variant>.json, when it exists)")
         p.add_argument("--multisend", default=None, help=argparse.SUPPRESS)
-        p.add_argument("--rpc-url", help="verify: required (R2-T-7); anchors: needed for a basket or escrow target")
+        p.add_argument("--rpc-url", type=rpc_mod.rpc_arg,  # AF-13: `arc`, never a URL
+                       help="verify: required (R2-T-7); anchors: needed for a basket or escrow target")
         if name == "anchors":
             p.add_argument("--out", required=True)
         else:
@@ -837,6 +1354,10 @@ def main(argv=None):
         if a.cmd == "verify" and len(a.bundle) != 1:
             raise Refused("verify takes one --bundle")
         a.multisend = a.multisend or multisend_call_only()
+        use_manifest(a.canary_manifest or manifest_for(a.config))  # run A12
+        if _MANIFEST["path"]:
+            print(f"canary manifest: {os.path.basename(_MANIFEST['path'])} (skipped {sorted(_MANIFEST['skipped'])}, "
+                  f"dropped {sorted(_MANIFEST['dropped'])})")
         return a.f(a)
     except (Refused, RpcError, OSError, ValueError, KeyError, TypeError) as e:
         print(f"Portal9 verify-batch REFUSED: {e}")

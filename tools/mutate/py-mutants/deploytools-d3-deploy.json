@@ -1,0 +1,184 @@
+{
+ "_comment": "Run D3 (T1): the add-on's deploy gates and predicted file. Its own suite.",
+ "tests": [
+  "python3",
+  "-m",
+  "unittest",
+  "discover",
+  "-f",
+  "-s",
+  "tools/deploy-config",
+  "-p",
+  "test_addon_deploy.py"
+ ],
+ "mutants": [
+  {
+   "id": "D3-1",
+   "file": "tools/portal9-broadcast",
+   "find": "    flags = signer_checks(a, cfg, env, \"deployer\")\n    base = [\"forge\"",
+   "replace": "    flags = signer_checks(a, cfg, env, None)\n    base = [\"forge\"",
+   "desc": "T1: any sender may deploy the add-on"
+  },
+  {
+   "id": "D3-2",
+   "file": "tools/portal9-broadcast",
+   "find": "    return base, (None if a.simulate else base + [\"--broadcast\", \"--slow\"] + flags), addon_env(env)",
+   "replace": "    return base, (base + [\"--broadcast\", \"--slow\"] + flags), addon_env(env)",
+   "desc": "T1: --simulate broadcasts"
+  },
+  {
+   "id": "D3-3",
+   "file": "tools/portal9-broadcast",
+   "find": "    if rc != 0 or cast is None:",
+   "replace": "    if cast is None:",
+   "desc": "T1: a failed simulation still broadcasts"
+  },
+  {
+   "id": "D3-4",
+   "file": "tools/portal9-broadcast",
+   "find": "    require_approved()  # DEPLOY-15\n    pd.require_build_settings()\n    pd.require_addon_build_settings()",
+   "replace": "    pd.require_build_settings()\n    pd.require_addon_build_settings()",
+   "desc": "T1: no approved config"
+  },
+  {
+   "id": "D3-5",
+   "file": "tools/portal9-broadcast",
+   "find": "    pd.require_addon_build_settings()\n",
+   "replace": "",
+   "desc": "T1: the add-on's frozen build unchecked"
+  },
+  {
+   "id": "D3-6",
+   "file": "tools/portal9-broadcast",
+   "find": "    pd.require_audit_binding(cfg)\n    pd.require_known_arc(cfg)\n    pd.require_arc_rpc(a.rpc_url, cfg)\n    pd.require_safe_creation(a.rpc_url)\n    pd.require_predictions_current()\n    require_addon_predicted(cfg)",
+   "replace": "    pd.require_known_arc(cfg)\n    pd.require_arc_rpc(a.rpc_url, cfg)\n    pd.require_safe_creation(a.rpc_url)\n    pd.require_predictions_current()\n    require_addon_predicted(cfg)",
+   "desc": "T1: no $AUDIT binding"
+  },
+  {
+   "id": "D3-7",
+   "file": "tools/portal9-broadcast",
+   "find": "    require_addon_predicted(cfg)\n    with open(pd.PREDICTED) as f:",
+   "replace": "    with open(pd.PREDICTED) as f:",
+   "desc": "T1: the predicted file not asserted"
+  },
+  {
+   "id": "D3-8",
+   "file": "tools/portal9-broadcast",
+   "find": "        require_stage_b(a.rpc_url, json.load(f))",
+   "replace": "        json.load(f)",
+   "desc": "T1: no stage B read"
+  },
+  {
+   "id": "D3-9",
+   "file": "tools/portal9-broadcast",
+   "find": "    if len(r) != 32 or \"0x\" + r[12:].hex() != registry.lower():",
+   "replace": "    if len(r) != 32:",
+   "desc": "T1: another registry passes"
+  },
+  {
+   "id": "D3-10",
+   "file": "tools/portal9-broadcast",
+   "find": "    if bad:\n        raise Refused(\"the add-on's predicted file is not this build's (tools/portal9-addon-deploy predict --production): \"",
+   "replace": "    if False:\n        raise Refused(\"the add-on's predicted file is not this build's (tools/portal9-addon-deploy predict --production): \"",
+   "desc": "T1: a stale predicted file deploys"
+  },
+  {
+   "id": "D3-11",
+   "file": "tools/portal9-deploy",
+   "find": "\"contracts-portal9-addon/foundry.toml\", \"contracts-portal9-addon/src\", \"contracts-portal9-addon/script\",",
+   "replace": "\"contracts-portal9-addon/foundry.toml\", \"contracts-portal9-addon/script\",",
+   "desc": "T1: the add-on's src is not audited"
+  },
+  {
+   "id": "D3-12",
+   "file": "tools/portal9-deploy",
+   "find": "\"contracts-portal9-addon/lib\", \"contracts-portal9-addon/remappings.txt\", \"tools/portal9-addon-deploy\"]",
+   "replace": "\"contracts-portal9-addon/lib\", \"contracts-portal9-addon/remappings.txt\"]",
+   "desc": "T1: the add-on's deploy tool is not audited"
+  },
+  {
+   "id": "D3-13",
+   "file": "tools/portal9-deploy",
+   "find": "FROZEN_ADDON_BUILD = dict(FROZEN_BUILD, libs=[\"../contracts-portal9/lib\"])",
+   "replace": "FROZEN_ADDON_BUILD = dict(FROZEN_BUILD, libs=[\"lib\"])",
+   "desc": "T1: another libs passes"
+  },
+  {
+   "id": "D3-14",
+   "file": "tools/portal9-deploy",
+   "find": "    if cfg.get(\"auto_detect_remappings\") is not False:\n        bad.append(f\"auto_detect_remappings =",
+   "replace": "    if False:\n        bad.append(f\"auto_detect_remappings =",
+   "desc": "T1: remapping auto-detection passes"
+  },
+  {
+   "id": "D3-15",
+   "file": "tools/portal9-deploy",
+   "find": "    if sorted(cfg.get(\"remappings\", [])) != FROZEN_ADDON_REMAPPINGS:",
+   "replace": "    if False:",
+   "desc": "T1: another remapping passes"
+  },
+  {
+   "id": "D3-16",
+   "file": "tools/portal9-addon-deploy",
+   "find": "    if \"_standIns\" in cfg:\n        sys.exit(\"portal9-addon-deploy: --production reads",
+   "replace": "    if False:\n        sys.exit(\"portal9-addon-deploy: --production reads",
+   "desc": "T1: a rehearsal config for production"
+  },
+  {
+   "id": "D3-17",
+   "file": "tools/portal9-addon-deploy",
+   "find": "    if not safe:\n",
+   "replace": "    if False:\n",
+   "desc": "T1: a null Safe"
+  },
+  {
+   "id": "D3-18",
+   "file": "tools/portal9-addon-deploy",
+   "find": "    if not portal or (predicted.get(\"safe\") or \"\").lower() != safe.lower():",
+   "replace": "    if not portal:",
+   "desc": "T1: another Safe's predicted file"
+  },
+  {
+   "id": "D3-19",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "    if not _same(doc.get(\"safe\"), ((cfg.get(\"addresses\") or {}).get(\"safe\") or \"\")):",
+   "replace": "    if False:",
+   "desc": "T1: a predicted file of another Safe"
+  },
+  {
+   "id": "D3-20",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "    if doc.get(\"chainId\") != cfg.get(\"chainId\"):",
+   "replace": "    if False:",
+   "desc": "T1: a predicted file of another chain"
+  },
+  {
+   "id": "D3-21",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "        if not _same(row.get(\"salt\"), \"0x\" + salt.hex()):",
+   "replace": "        if False:",
+   "desc": "T1: another salt"
+  },
+  {
+   "id": "D3-22",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "        if not _same(row.get(\"initCodeHash\"), \"0x\" + ih.hex()):",
+   "replace": "        if False:",
+   "desc": "T1: another init code"
+  },
+  {
+   "id": "D3-23",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "        if not _same(row.get(\"address\"), want):",
+   "replace": "        if False:",
+   "desc": "T1: another address"
+  },
+  {
+   "id": "D3-24",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "        if not re.fullmatch(r\"0x[0-9a-f]{64}\", str(row.get(\"runtimeCodeHash\"))):",
+   "replace": "        if False:",
+   "desc": "T1: no runtime hash"
+  }
+ ]
+}

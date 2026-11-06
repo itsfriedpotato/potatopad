@@ -12,10 +12,40 @@
 # REHEARSAL_CRANK=canary: step_crank runs runbook 12.7's CanaryPortal9Crank instead of the keeper's driver (V5 regeneration:
 # the driver at portal9/keeper-followup fcb07c49 still expects five quotes).
 # Generated deployment addresses and Safe nonce state belong to this local run.
+# AF-17 (P9 audit final changes; `R2 runs`, 2026-10-15): TMPDIR defaults to /tmp when unset (Linux; R2's first run
+# stopped at stage A on it), and `--fresh` (first argument: tools/portal9-rehearsal --fresh all) moves the previous
+# run's Safe-state file aside (renamed with a UTC timestamp, never deleted) so a second run in the same checkout starts
+# clean; without it the run refuses at `standins`, naming the file.
+# Run A15 (2026-10-26; Andrew's round-6 R6): REHEARSAL_USDC=native runs the same rehearsal on an Arc Foundry anvil fork
+# (Circle's `arc-anvil`, circlefin/arc-foundry v0.8.0-2 = foundry 1.7.1-dev; anvil_nodeInfo.network "arc"), where Arc's
+# USDC precompiles run, so step `usdc` installs NO stand-in and every USDC move is the real implementation's. Plain
+# forge (the pinned 1.7.1) still simulates every forge script locally in its own revm, where the precompile is the
+# 0xef marker, so the forge trade rounds buy only the canaries whose buy moves no USDC (production's shape, runbook
+# 12.5 (a): a temp manifest lists the USDC-moving ones as dropped for that step only) and the three USDC-moving
+# canaries are bought by `tools/portal9-broadcast canary-trade-usdc`'s own code (12.5 (b): `run_usdc_buys`, the
+# `--simulate` dry run first, then the 8 rounds of real buys through `cast send` from the unlocked stand-in trader).
+# The CLI entry point itself refuses a rehearsal config (DEPLOY-12) and a loopback node (RA-T-3), by design, so the
+# mode imports the module and runs the gates that are live here (freshness, the Safe's nonce before every round, the
+# canary set against the config, every send's estimate) and names the production-only ones it skips. Default:
+# REHEARSAL_USDC=standin, plain anvil, as before; a node of the other kind is refused in either mode.
+# Run A21 (Andrew's round 7): after the unpause, steps 12.11a (`dexfactory`: LineControl.addDexFactory, by hand in
+# production; its SafeTx hash from `portal9-deploy safe-tx-hash` checked against the Safe's own getTransactionHash) and
+# 12.11b (`venue`: the venues.py batch, anchored by verify_batch.py, executed as one CALL), then `postcheck`
+# (CheckPortal9 and the event scan's post-unpause stage, T6). Aero's 0x7F83 factory has no code at the pin, and
+# neither call probes it, so both execute here; the venue's pins (venues.py evidence) are read at the live head
+# instead, outside this script. REHEARSAL_DROP=<canary> (T1): that canary is dropped at its turn instead of executed
+# (`canary-manifest --drop`, its nonce consumed by a Safe rejection, the claims batch rebuilt at its same nonce); every
+# later batch runs at its unchanged nonce. Keeper 0f5ee432's driver refuses a manifest with a gap in its canary nonces,
+# so a drop run cranks with REHEARSAL_CRANK=canary.
 set -euo pipefail
+export TMPDIR="${TMPDIR:-/tmp}"
+FRESH=0
+if [[ "${1:-}" == --fresh ]]; then FRESH=1; shift; fi
 
 RPC=${REHEARSAL_RPC:-http://127.0.0.1:8545}
 [[ "$RPC" =~ ^http://127\.0\.0\.1:[0-9]+/?$ ]] || { echo "local loopback RPC required"; exit 1; }
+USDC_MODE=${REHEARSAL_USDC:-standin} # standin (plain anvil, the ArcUsdcAnvilStandIn) | native (an Arc Foundry anvil; run A15)
+[[ "$USDC_MODE" == standin || "$USDC_MODE" == native ]] || { echo "REHEARSAL_USDC must be standin or native, not $USDC_MODE"; exit 1; }
 # Audit round 2 R2-T-8: the forge gate skips DEPLOY-15 for this `_standIns` config only when REHEARSAL_RPC names a
 # loopback anvil that sees the same chain as forge's RPC (Portal9DeployBase._requireLocalRehearsal; re-audit RA-T-1:
 # the tie does not prove that chain is a local fork, accepted).
@@ -25,10 +55,17 @@ PROJ="$ROOT/contracts-portal9"
 DEPLOY="$ROOT/docs/portal9/deploy"
 export PORTAL9_CONFIG="$DEPLOY/portal9-deploy-config.anvil.json"
 export PORTAL9_PREDICTED="$DEPLOY/portal9-predicted-addresses.anvil.json"
+# Run A12: the canary manifest `bundle --rpc-url` writes (the canary set and the Safe nonce plan every later step reads)
+export PORTAL9_CANARY_MANIFEST="$DEPLOY/portal9-canary-manifest.anvil.json"
 LOG="$DEPLOY/portal9-rehearsal-log.anvil.txt"
 SAFE_STATE="$DEPLOY/portal9-rehearsal-safe-state.anvil.json"
 SAFE_HELPER="$ROOT/tools/deploy-config/rehearsal_safe.py"
 LIB_ID=src/libraries/ArgusV6LaunchMath.sol:ArgusV6LaunchMath
+if [[ $FRESH == 1 && -f "$SAFE_STATE" ]]; then
+  moved="$SAFE_STATE.$(date -u +%Y%m%dT%H%M%SZ).previous"
+  mv "$SAFE_STATE" "$moved"
+  echo "--fresh: the previous run's Safe state moved to ${moved#"$ROOT"/}"
+fi
 
 # ---- stand-ins (no keys) -------------------------------------------------------------------------------------------
 OPERATOR=0x1818000000000000000000000000000000001818 # creates the canonical Safe
@@ -43,7 +80,8 @@ H_EURC=0x7b79fd67c7bbc938340f0769bf8a64ab9b43e1d5   # 1,605,156 EURC
 H_CIRBTC=0x04c43c42b7a39604e40859b6f5de46c25cb2b49c # 0.45 cirBTC
 H_WETH=0x15ddce897d76ac39c188ade4d353711a60395315   # 1.43 WETH
 H_ARGUS=0x79c2e3c38893924643b383489c96303988532e3c  # 560,286 ARGUS
-# Since Tooling D1 I2 (XAUM and GBPA admitted; found 2026-10-12, the same way, at the fork block):
+# Since Tooling D1 I2 (XAUM and GBPA admitted; found 2026-10-12, the same way, at the fork block; run A17: GBPA is not
+# admitted at deploy, so H_GBPA funds nothing; kept with WETH's for a later admission's rehearsal):
 H_XAUM=0xa854ec2b611e79c5de3e1e96733a5489c1d11444   # 3.94 XAUM
 H_GBPA=0x811b9026a7638538b29766dd61730950389990c8   # 280,007 GBPA
 USDC=0x3600000000000000000000000000000000000000
@@ -72,12 +110,16 @@ refresh_nonce() {
   fi
 }
 refresh_nonce
-expect_nonce() { # config 3, launches 12, trader 13, claims 14, unpause 15 (runbook 12.3-12.11: nine canary launches since Tooling D1 I2)
-  local got
+expect_nonce() { # config 3; from the canaries on, the manifest's plan (run A12): nonce() after the canaries, the fund,
+  local got         # the claims and the unpause come from portal9-canary-manifest.anvil.json, never a constant
   got=$(cast call "$SAFE" 'nonce()(uint256)' --rpc-url "$RPC" | cut -d' ' -f1)
   [[ "${PORTAL9_SAFE_NONCE:-}" == "$1" && "$got" == "$1" ]] ||
     { echo "Safe nonce mismatch at $2: state ${PORTAL9_SAFE_NONCE:-unset}, chain $got, want $1"; exit 1; }
   log "$2  Safe nonce = $got"
+}
+manifest() { # a value of the canary manifest (run A12): manifest '.fund.nonceAfter', manifest '.counts.canaries'
+  [[ -f "$PORTAL9_CANARY_MANIFEST" ]] || { echo "no canary manifest ${PORTAL9_CANARY_MANIFEST#"$ROOT"/}: run canarybundle first"; exit 1; }
+  jq -r "$1" "$PORTAL9_CANARY_MANIFEST"
 }
 safe_exec() {
   python3 "$SAFE_HELPER" --rpc "$RPC" --state "$SAFE_STATE" exec "$SAFE" "$@" | tee -a "$LOG"
@@ -90,10 +132,19 @@ need_canary() {
 }
 
 guard() {
-  local v id
+  local v id net
   v=$(cast rpc web3_clientVersion --rpc-url "$RPC" | tr -d '"')
   id=$(cast chain-id --rpc-url "$RPC")
   [[ "$v" == anvil/* && "$id" == 5042 ]] || { echo "refusing: $RPC is not a local anvil on chain 5042 ($v, $id)"; exit 1; }
+  # Run A15: the two USDC modes never mix. An Arc Foundry anvil reports anvil_nodeInfo.network "arc" (plain anvil has no
+  # such field); REHEARSAL_USDC=native needs it (the precompile runs there), the stand-in mode refuses it (the stand-in
+  # would hide the precompile).
+  net=$(cast rpc anvil_nodeInfo --rpc-url "$RPC" | jq -r '.network // "plain"')
+  if [[ "$USDC_MODE" == native ]]; then
+    [[ "$net" == arc ]] || { echo "refusing: REHEARSAL_USDC=native needs an Arc Foundry anvil (anvil_nodeInfo.network arc; this node: $net)"; exit 1; }
+  else
+    [[ "$net" != arc ]] || { echo "refusing: $RPC is an Arc Foundry anvil (network arc); run with REHEARSAL_USDC=native, or start plain anvil for the stand-in"; exit 1; }
+  fi
 }
 
 log() { printf '%s\n' "$*" | tee -a "$LOG"; }
@@ -150,13 +201,18 @@ step_node() {
   guard
   # Appends (R17c): each run starts a new section, so earlier runs stay in the log.
   [[ -s "$LOG" ]] && log ""
-  log "# ${RUN_LABEL:-R18} rehearsal log ($(date -u +%Y-%m-%dT%H:%MZ)); node $(cast rpc web3_clientVersion --rpc-url "$RPC"), chain 5042, block $(cast block-number --rpc-url "$RPC")"
+  log "# ${RUN_LABEL:-R18} rehearsal log ($(date -u +%Y-%m-%dT%H:%MZ)); node $(cast rpc web3_clientVersion --rpc-url "$RPC"), chain 5042, block $(cast block-number --rpc-url "$RPC"); USDC mode $USDC_MODE (anvil_nodeInfo.network $(cast rpc anvil_nodeInfo --rpc-url "$RPC" | jq -r '.network // "plain"'), hardfork $(cast rpc anvil_nodeInfo --rpc-url "$RPC" | jq -r '.hardFork // "?"'))"
   log "# step	tx	gas	status	command"
 }
 
-step_usdc() { # rehearsal-only: Arc's USDC precompile cannot run on anvil (measured: OpcodeNotFound in 0x1800...0000)
-  guard
+step_usdc() { # rehearsal-only: Arc's USDC precompile cannot run on PLAIN anvil (measured: OpcodeNotFound in 0x1800...0000);
+  guard        # Arc Foundry's anvil runs it (run A15), and then no stand-in is installed (REHEARSAL_USDC=native)
   local code
+  if [[ "$USDC_MODE" == native ]]; then
+    log "usdc	REHEARSAL_USDC=native: NO stand-in installed; the node runs Arc's USDC precompiles (0x1800...0000 code $(cast code 0x1800000000000000000000000000000000000000 --rpc-url "$RPC"), the real implementation $USDC_IMPL behind the proxy $USDC)"
+    log "usdc	check: balanceOf(holder) = $(cast call $USDC 'balanceOf(address)(uint256)' $H_USDC --rpc-url "$RPC") (native/1e12 = $(python3 -c "print($(cast balance $H_USDC --rpc-url "$RPC") // 10**12)"))"
+    return
+  fi
   code=$(cd "$PROJ" && forge inspect ArcUsdcAnvilStandIn deployedBytecode)
   cast rpc anvil_setCode "$USDC_IMPL" "$code" --rpc-url "$RPC" >/dev/null
   log "usdc	anvil_setCode $USDC_IMPL <ArcUsdcAnvilStandIn runtime, $(((${#code} - 2) / 2)) bytes> (REHEARSAL-ONLY; the proxy $USDC is kept)"
@@ -166,7 +222,11 @@ step_usdc() { # rehearsal-only: Arc's USDC precompile cannot run on anvil (measu
 step_gas() { # native gas from a real holder to every stand-in that sends a transaction
   guard
   need_canary
-  for a in "$OPERATOR:5" "$DEPLOYER:10" "$TRADER:5" "$KEEPER:20" "$OWNER:2" "$OWNER2:2"; do
+  # Run A15 (Andrew's round-6 R7): the Safe owners get 5 USDC of gas each, not 2. Gas is paid in USDC on Arc (one
+  # balance: 1 "ether" here is 1 USDC), and with the real precompile (REHEARSAL_USDC=native) the fork's base fee is 20 gwei
+  # (gas price 21 gwei), so one Safe execution of a ~11.5 M-gas canary batch costs ~0.24 USDC: 2 USDC ran out at the tenth
+  # of the owner's 14 executions (bundles 1-2, the signer set, 8 canaries, the fund, the claims, the unpause; ~3.4 USDC).
+  for a in "$OPERATOR:5" "$DEPLOYER:10" "$TRADER:5" "$KEEPER:20" "$OWNER:5" "$OWNER2:5"; do
     send gas "$H_USDC" "${a%%:*}" --value "${a##*:}ether"
   done
   # Arc's forked native-USDC balance presents the keeper's 20ether transfer as
@@ -177,6 +237,8 @@ step_gas() { # native gas from a real holder to every stand-in that sends a tran
 
 step_standins() { # Canonical Safe1.4.1 (V5: no vault stand-in; stage A deploys the vesting vault)
   guard
+  [[ ! -f "$SAFE_STATE" ]] || { echo "refusing: a previous run's Safe state exists (${SAFE_STATE#"$ROOT"/}); re-run with" \
+    "--fresh (it is moved aside, not deleted) on a fresh anvil fork (AF-17)"; exit 1; }
   python3 "$SAFE_HELPER" --rpc "$RPC" --state "$SAFE_STATE" create "$PORTAL9_CONFIG" | tee -a "$LOG"
   SAFE=$(cfg "c['addresses']['safe']")
   refresh_nonce
@@ -277,20 +339,21 @@ fund() { # step to: "holder token amount" ... (skipped when already held)
 step_fundcanary() { # the Safe (stand-in for the treasury), from real holders: the canary seeds (1 cent each), the
   guard            # baskets' constituents for theirs, and the trader's buys, which the Safe passes on in its canary-fund
   #                  batch (R17d). Generous: the batches approve and send exactly what they need. V5: the EURC
-  #                  canary's opening buy ($50, the dev lock's) comes from the same EURC funding. All seven quotes
+  #                  canary's opening buy ($50, the dev lock's) comes from the same EURC funding. The five admitted quotes
   #                  (Tooling D1 I2 admitted XAUM and GBPA; their funding was missing until the V5 regeneration, when
-  #                  the XAUM canary batch reverted for want of the seed): ~$2,000 of each.
+  #                  the XAUM canary batch reverted for want of the seed; run A12, M 2026-10-25: WETH, and run A17, M
+  #                  2026-10-27: GBPA are not admitted at deploy, so neither is funded or has a canary): ~$2,000 of each.
   fund fundCanary "$SAFE" "$H_USDC $USDC 2002000000" "$H_EURC $EURC 2002000000" "$H_CIRBTC $CIRBTC 2010000" \
-    "$H_XAUM $XAUM 501000000000000000" "$H_WETH $WETH 501000000000000000" "$H_ARGUS $ARGUS 150100000000000000000000" \
-    "$H_GBPA $GBPA 2002000000"
+    "$H_XAUM $XAUM 501000000000000000" "$H_ARGUS $ARGUS 150100000000000000000000"
 }
 
-step_canarybundle() { # read-only against the local node: the seven canary batches, the canary-fund and claims batches
-  guard
+step_canarybundle() { # read-only against the local node: one canary batch per admitted quote and basket (seven since
+  guard               # run A17; eight in run A12), the canary-fund and claims batches, and the canary manifest (the set built, the nonce plan)
   need_canary
   paused true canaryBundle
-  log "canaryBundle	tools/portal9-deploy bundle --rpc-url $RPC"
+  log "canaryBundle	tools/portal9-deploy bundle --rpc-url $RPC --safe-nonce $PORTAL9_SAFE_NONCE"
   python3 "$ROOT/tools/portal9-deploy" bundle --rpc-url "$RPC" --safe-nonce "$PORTAL9_SAFE_NONCE" | sed 's/^/    /' | tee -a "$LOG" >/dev/null
+  log "canaryBundle	manifest ${PORTAL9_CANARY_MANIFEST#"$ROOT"/}: $(manifest '.counts.canaries') canaries ($(manifest '.counts.quotes') quotes + $(manifest '.counts.baskets') baskets), $(manifest '.counts.skipped') skipped; nonce() after the canaries $(manifest '.fund.safeTxNonce'), after the fund $(manifest '.fund.nonceAfter'), after the claims $(manifest '.claims.nonceAfter'), after the unpause $(manifest '.unpause.nonceAfter')"
 }
 
 exec_batch() { # step file: one canonical Safe transaction through MultiSendCallOnly
@@ -310,14 +373,12 @@ EOF
   safe_exec "$MULTISEND" 0 "$(cast calldata "multiSend(bytes)" "$packed")" 1
 }
 
-canary_files() { # the canary batches in the bundle order (quotes, then baskets), not the claims
-  python3 - "$DEPLOY" <<'EOF'
+canary_files() { # the canary batches in the manifest's order (run A12: the set actually built), not the claims
+  python3 - "$DEPLOY" "$PORTAL9_CANARY_MANIFEST" <<'EOF'
 import json, sys, os
-d = sys.argv[1]
-c = json.load(open(os.path.join(d, "portal9-deploy-config.anvil.json")))
-names = [q for q in c["quoteOrder"] if c["quotes"][q]["admitAtDeploy"]] + [b["symbol"] for b in c["baskets"]]
-for n in names:
-    print(os.path.join(d, f"portal9-safe-bundle-canary-{n}.anvil.json"))
+d, man = sys.argv[1], json.load(open(sys.argv[2]))
+for c in man["canaries"]:
+    print(os.path.join(d, c["file"]))
 EOF
 }
 
@@ -333,6 +394,10 @@ step_canary() { # each canary batch as ONE Safe transaction; paused before and a
     if [[ -n "$resume" ]]; then
       [[ "$name" == "$resume" ]] || continue
       resume=
+    fi
+    if [[ "${REHEARSAL_DROP:-}" == "${name#canary-}" ]]; then # run A21 (T1): drop it at its turn; a rejection takes its nonce
+      drop_canary "${name#canary-}"
+      continue
     fi
     paused true "$name"
     launch=$(jq -r '.transactions[-3].data' "$f")
@@ -360,16 +425,19 @@ step_canary() { # each canary batch as ONE Safe transaction; paused before and a
     { echo "$out" | tail -20; exit 1; }
   grep PORTAL9_CANARY_TOKEN <<<"$out" | sed 's/^ */canary	/' | tee -a "$LOG" >/dev/null
   python3 -c '
-import sys
+import sys, json
 safe = sys.argv[1].lower()
+want = json.load(open(sys.argv[3]))["counts"]["canaries"]  # run A12: the manifest, never a constant (8 today: 6 quotes + 2 baskets)
 rows = [l.split() for l in sys.stdin if "PORTAL9_CANARY_TOKEN" in l]
-assert len(rows) == 9, rows  # seven quotes + two baskets (Tooling D1 I2)
+assert len(rows) == want, (len(rows), want, rows)
 assert all(r[3].lower() == safe and r[4].lower() == safe for r in rows), rows
 locks = [l.split() for l in sys.argv[2].splitlines() if "PORTAL9_CANARY_DEVLOCK" in l]
-assert len(locks) == 1 and locks[0][1] == "EURC", locks  # V5: the EURC canary dev lock (CanaryPortal9Status checks it)
-' "$SAFE" "$out" <<<"$out" || { echo "a canary launch is missing, its creator of record or payee is not the Safe, or the EURC canary has no dev lock"; exit 1; }
-  grep PORTAL9_CANARY_DEVLOCK <<<"$out" | sed 's/^ */canary	/' | tee -a "$LOG" >/dev/null
-  expect_nonce 12 canary
+man = json.load(open(sys.argv[3]))
+eurc = any(c["name"] == "EURC" for c in man["canaries"])  # run A21 (R3): none when EURC is skipped or dropped
+assert (len(locks), [l[1] for l in locks]) == ((1, ["EURC"]) if eurc else (0, [])), locks  # V5: the EURC canary dev lock
+' "$SAFE" "$out" "$PORTAL9_CANARY_MANIFEST" <<<"$out" || { echo "a canary launch is missing, its creator of record or payee is not the Safe, or the EURC canary dev lock is not as the manifest says"; exit 1; }
+  { grep PORTAL9_CANARY_DEVLOCK <<<"$out" || true; } | sed 's/^ */canary	/' | tee -a "$LOG" >/dev/null  # none without EURC (R3)
+  expect_nonce "$(manifest '.fund.safeTxNonce')" canary
 }
 
 trader_balances() { # tag: the trader's balance of each canary-fund token, logged; prints "token=balance" per line
@@ -405,7 +473,7 @@ step_fundtrader() { # R17d (v2.22 R17c Q5): the Safe funds the canary trader wit
     log "fundTrader	$t: trader received $want (= the batch's amount)"
   done
   paused true fundTrader
-  expect_nonce 13 fundTrader
+  expect_nonce "$(manifest '.fund.nonceAfter')" fundTrader
 }
 
 step_trade() { # 8 buys per launch by the trader, one block apart, after the hook's 3-second window; still paused
@@ -413,10 +481,86 @@ step_trade() { # 8 buys per launch by the trader, one block apart, after the hoo
   need_canary
   paused true trade
   mine 10 1
+  if [[ "$USDC_MODE" == native ]]; then # run A15: production's split (runbook 12.5 (a) and (b)) on the Arc Foundry fork
+    trade_native
+    return
+  fi
   for i in 1 2 3 4 5 6 7 8; do
     CANARY_CREATOR=$SAFE fscript "trade$i" "$TRADER" script/CanaryPortal9.s.sol:CanaryPortal9Trade
     mine 1 1
   done
+}
+
+# Run A15: 12.5 as production runs it. (a) forge's CanaryPortal9Trade x 8 rounds buys the canaries whose buy moves no Arc
+# USDC: plain forge simulates each script locally in revm, where the precompile is the 0xef marker, so on this fork it
+# cannot buy the USDC-moving ones even though the NODE could execute them; the script skips a canary only on a production
+# config, so this step hands it a temp copy of the manifest with the USDC-moving canaries in `dropped` (the real manifest
+# is untouched; every other step reads it). (b) the three USDC-moving canaries (the USDC launch, bUSDC-EURC, bUSDC-ARGUS:
+# the set `usdc_canaries` reads on chain and checks against the config) are bought by tools/portal9-broadcast's own
+# canary-trade-usdc code: the `--simulate` dry run (every read of a round, AF-109) and then `run_usdc_buys` (8 rounds,
+# one block apart, $50 at the live price, the exact fill less 1%, `cast estimate` x 130% + 25,000, the Safe's nonce()
+# read again before every round), through `cast send --unlocked` from the stand-in trader against this loopback node.
+# The CLI gates that are production-only are not run here and are named in the log.
+trade_native() {
+  # The temp copy lives beside the real manifest: forge reads it through vm.isFile / vm.readFile, and foundry.toml's
+  # fs_permissions allow the deploy folder, not $TMPDIR (measured in run A15: "not allowed to be accessed").
+  local tmpman="$DEPLOY/portal9-canary-manifest.anvil.native-forge-rounds.TEMP.json" i
+  python3 - "$ROOT" "$RPC" "$TRADER" "$PORTAL9_CANARY_MANIFEST" "$tmpman" "$LOG" <<'PYUSDC'
+import json, os, sys
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
+root, rpc, trader, manifest, tmpman, log = sys.argv[1:7]
+ld = SourceFileLoader("portal9_broadcast", os.path.join(root, "tools", "portal9-broadcast"))
+pb = module_from_spec(spec_from_loader("portal9_broadcast", ld)); ld.exec_module(pb)
+cfg = json.load(open(pb.pd.CONFIG))
+node = pb.Node(rpc, trader, ["--unlocked"], dict(os.environ))
+usdc = pb.usdc_canaries(cfg, node, pb.pd.PREDICTED)  # the set on chain, checked against the config (refuses otherwise)
+m = json.load(open(manifest))
+m["dropped"] = list(m.get("dropped") or []) + [
+    {"name": c.name, "token": c.token, "reason": "REHEARSAL_USDC=native: bought by canary-trade-usdc's path, not forge"}
+    for c in usdc]
+m["_comment"] = "TEMP COPY for the forge trade rounds of a REHEARSAL_USDC=native run (run A15): never committed"
+json.dump(m, open(tmpman, "w"), indent=2)
+with open(log, "a") as f:
+    print("trade\tREHEARSAL_USDC=native: forge buys " + ", ".join(n for n in m["_names"] if n not in {c.name for c in usdc})
+          + "; canary-trade-usdc's path buys " + ", ".join(c.name for c in usdc)
+          + f" (temp manifest {os.path.relpath(tmpman, root)} for the forge rounds only)", file=f)
+PYUSDC
+  for i in 1 2 3 4 5 6 7 8; do
+    CANARY_CREATOR=$SAFE PORTAL9_CANARY_MANIFEST="$tmpman" fscript "trade$i" "$TRADER" script/CanaryPortal9.s.sol:CanaryPortal9Trade
+    mine 1 1
+  done
+  rm -f "$tmpman"
+  log "tradeUsdc	tools/portal9-broadcast canary-trade-usdc's code (run_usdc_buys) against $RPC from the unlocked trader $TRADER; gates run live: usdc_canaries (the set vs the config), require_fresh (AF-11), require_safe_nonce before every round (the manifest's fund.nonceAfter $(manifest '.fund.nonceAfter')), every send's cast estimate; production-only gates NOT run (they refuse a rehearsal config or a loopback by design): signer_checks / DEPLOY-12 and the wallet flag (--unlocked here), require_approved / DEPLOY-15, require_build_settings, require_audit_binding, require_known_arc, require_arc_rpc / RA-T-3, require_predictions_current, require_offline_clean / AF-93"
+  python3 - "$ROOT" "$RPC" "$TRADER" "$LOG" <<'PYUSDC'
+import json, os, subprocess, sys, types
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
+root, rpc, trader, log = sys.argv[1:5]
+ld = SourceFileLoader("portal9_broadcast", os.path.join(root, "tools", "portal9-broadcast"))
+pb = module_from_spec(spec_from_loader("portal9_broadcast", ld)); ld.exec_module(pb)
+cfg = json.load(open(pb.pd.CONFIG))
+class Tee:  # the module's print(..., file=out) lines, to stdout and to the log with the step prefix
+    def __init__(self, f): self.f, self.buf = f, ""
+    def write(self, s):
+        sys.stdout.write(s); self.buf += s
+        while "\n" in self.buf:
+            line, self.buf = self.buf.split("\n", 1)
+            self.f.write("tradeUsdc\t" + line + "\n")
+    def flush(self): sys.stdout.flush(); self.f.flush()
+def mine(_seconds):  # the driver waits for a new block between rounds (wait_next_block); this local node mines on request
+    subprocess.run(["cast", "rpc", "anvil_mine", "0x1", "0x1", "--rpc-url", rpc], check=True, capture_output=True)
+with open(log, "a") as f:
+    out = Tee(f)
+    node = pb.Node(rpc, trader, ["--unlocked"], dict(os.environ))
+    pb.require_fresh(cfg, node)  # AF-11, live
+    a = types.SimpleNamespace(simulate=True, start_round=1, start_at=None, safe_nonce=None, sender=trader)
+    rc = pb.run_usdc_buys(a, cfg, node, out, sleep=mine, predicted=pb.pd.PREDICTED)
+    if rc != 0: sys.exit("canary-trade-usdc --simulate (the dry run) did not pass")
+    a.simulate = False
+    rc = pb.run_usdc_buys(a, cfg, node, out, sleep=mine, predicted=pb.pd.PREDICTED)
+    if rc != 0: sys.exit("canary-trade-usdc's buys did not all pass")
+PYUSDC
 }
 
 # REHEARSAL-ONLY (audit round 2 R2-T-1 / R2-T-2), never in production: the audit's two planted-lock attacks after the
@@ -428,6 +572,10 @@ STRANGER=0x000000000000000000000000000000000000BAD1
 step_plant() {
   guard
   local vault out tok
+  if [[ "$(jq -r '[.canaries[].name] | index("EURC") != null' "$PORTAL9_CANARY_MANIFEST")" != true ]]; then
+    log "plant	skipped: no EURC canary in the manifest (skipped or dropped; run A21, R3), so no canary-token lock to plant"
+    return
+  fi
   vault=$(pred "c['line']['VestingVault']")
   out=$(cd "$PROJ" && CANARY_CREATOR=$SAFE forge script script/CanaryPortal9.s.sol:CanaryPortal9Status --rpc-url "$RPC" 2>&1) ||
     { echo "$out" | tail -20; exit 1; }
@@ -456,7 +604,7 @@ step_converge() { # mine until every launch's reference tick equals its pool tic
     out=$(cd "$PROJ" && CANARY_CREATOR=$SAFE forge script script/CanaryPortal9.s.sol:CanaryPortal9Status --rpc-url "$RPC" 2>&1)
     if grep -q "PORTAL9_CANARY_CONVERGED \([0-9]*\)/\1$" <<<"$out"; then
       log "converge	after $mined mined blocks (block $(cast block-number --rpc-url "$RPC")): $(grep PORTAL9_CANARY_CONVERGED <<<"$out")"
-      grep -E "^\s+(USDC|EURC|cirBTC|WETH|ARGUS|b)" <<<"$out" | sed 's/^/    /' | tee -a "$LOG" >/dev/null
+      grep -E "^\s+(USDC|EURC|cirBTC|XAUM|WETH|ARGUS|GBPA|b)" <<<"$out" | sed 's/^/    /' | tee -a "$LOG" >/dev/null
       return
     fi
     mine 50 1
@@ -497,10 +645,10 @@ step_claim() { # the Safe's creator claim on every canary launch: ONE Safe trans
   paused true claim
   local before after
   before=$(cast call $USDC 'balanceOf(address)(uint256)' "$SAFE" --rpc-url "$RPC" | cut -d' ' -f1)
-  exec_batch claim "$DEPLOY/portal9-safe-bundle-canary-claims.anvil.json"
+  exec_batch claim "$DEPLOY/$(manifest '.claims.file')"  # run A21 (T1): the rebuilt one after a drop
   after=$(cast call $USDC 'balanceOf(address)(uint256)' "$SAFE" --rpc-url "$RPC" | cut -d' ' -f1)
   log "claim	the Safe's USDC: $before -> $after"
-  expect_nonce 14 claim
+  expect_nonce "$(manifest '.claims.nonceAfter')" claim
 }
 
 step_dryrun() { # §10 step 6's CTO and recovery dry-runs: eth_call only (no transaction), from the desk and the Safe
@@ -526,16 +674,183 @@ step_unpause() { # the Safe unpauses for good, after the canary passed (§10 ste
   paused true unpause
   send unpause "$SAFE" "$(pred "c['line']['LineControl']")" "unpause()"
   paused false unpause
-  expect_nonce 15 unpause
+  expect_nonce "$(manifest '.unpause.nonceAfter')" unpause
+}
+
+signer_config() { # a temp copy of the config with the rehearsal Safe's two owners and threshold (verify_batch needs them)
+  local out="$DEPLOY/portal9-rehearsal-verify-config.anvil.TEMP.json"
+  python3 - "$PORTAL9_CONFIG" "$out" <<'PYCFG'
+import json, sys
+c = json.load(open(sys.argv[1]))
+c["addresses"]["safeOwners"] = ["0x00000000000000000000000000000000000a11ce", "0x00000000000000000000000000000000000b0b01"]
+c["addresses"]["safeThreshold"] = 2
+json.dump(c, open(sys.argv[2], "w"), indent=2)
+PYCFG
+  echo "$out"
+}
+
+verify_args() { # bundle nonce: the verify_batch arguments of a rehearsal batch (the temp config, the manifest)
+  echo --bundle "$1" --nonce "$2" --config "$(signer_config)" --predicted "$PORTAL9_PREDICTED" --canary-manifest "$PORTAL9_CANARY_MANIFEST"
+}
+
+drop_canary() { # run A21 (T1): runbook 6.3 step 5 at this canary's turn: the drop, the rejection verified and executed
+  local name=$1 vb="$ROOT/tools/deploy-config/verify_batch.py" sheet="$TMPDIR/p9-r18-drop-anchors.json" rej n out
+  local old_claims="$DEPLOY/$(manifest '.claims.file')"
+  cp "$old_claims" "$TMPDIR/p9-r18-claims-before-drop.json"
+  log "drop	REHEARSAL_DROP=$name (T1): the Safe's nonce() $(cast call "$SAFE" 'nonce()(uint256)' --rpc-url "$RPC"); tools/portal9-deploy canary-manifest --drop $name --reason ... --rpc-url $RPC"
+  if out=$(python3 "$ROOT/tools/portal9-deploy" canary-manifest --drop USDC --reason "rehearsal: an executed canary" --rpc-url "$RPC" 2>&1); then
+    echo "$out"; echo "the drop of an executed canary was NOT refused"; exit 1
+  fi
+  log "drop	--drop USDC (executed at nonce 3) refused: $(grep -o 'refusing to drop USDC.*' <<<"$out" | head -1)"
+  python3 "$ROOT/tools/portal9-deploy" canary-manifest --drop "$name" --reason "REHEARSAL (run A21, T1): M drops $name at its turn" \
+    --rpc-url "$RPC" | sed 's/^/    /' | tee -a "$LOG" >/dev/null
+  rej="$DEPLOY/$(jq -r --arg n "$name" '.rejections[] | select(.name == $n) | .file' "$PORTAL9_CANARY_MANIFEST")"
+  n=$(jq -r --arg n "$name" '.rejections[] | select(.name == $n) | .safeTxNonce' "$PORTAL9_CANARY_MANIFEST")
+  log "drop	the manifest: canaries $(jq -c '[.canaries[] | [.name, .safeTxNonce]]' "$PORTAL9_CANARY_MANIFEST"); rejections $(jq -c '.rejections' "$PORTAL9_CANARY_MANIFEST"); fund $(jq -c '[.fund.safeTxNonce, .claims.safeTxNonce, .unpause.safeTxNonce, .dexFactory.safeTxNonce, .priceVenue.safeTxNonce]' "$PORTAL9_CANARY_MANIFEST") (fund, claims, unpause, 12.11a, 12.11b); claims file $(manifest '.claims.file')"
+  python3 "$vb" anchors $(verify_args "$rej" "$n") --out "$sheet" | sed 's/^/    /' | tee -a "$LOG" >/dev/null
+  python3 "$vb" verify $(verify_args "$rej" "$n") --anchors "$sheet" --rpc-url "$RPC" | sed 's/^/    /' | tee -a "$LOG" >/dev/null
+  if out=$(python3 "$vb" verify $(verify_args "$TMPDIR/p9-r18-claims-before-drop.json" "$(manifest '.claims.safeTxNonce')") --anchors "$sheet" --rpc-url "$RPC" 2>&1); then
+    echo "$out"; echo "the superseded claims batch verified"; exit 1
+  fi
+  log "drop	verify of the superseded claims file at nonce $(manifest '.claims.safeTxNonce'): $(grep -o 'REFUSED.*SUPERSEDED[^:]*' <<<"$out" | head -1)"
+  safe_exec "$SAFE" 0 0x 0  # the Safe UI's Reject: a 0-value CALL to the Safe itself, empty data, at the canary's nonce
+  [[ $(cast call "$SAFE" 'nonce()(uint256)' --rpc-url "$RPC" | cut -d' ' -f1) == $((n + 1)) ]] || { echo "the rejection did not take nonce $n"; exit 1; }
+  log "drop	the rejection executed at nonce $n; nonce() $((n + 1)); $name not launched: isPortal9Launch $(cast call "$(pred "c['portal']['address']")" 'isPortal9Launch(address)(bool)' "$(jq -r --arg n "$name" '.dropped[] | select(.name == $n) | .token' "$PORTAL9_CANARY_MANIFEST")" --rpc-url "$RPC")"
+}
+
+step_dexfactory() { # run A21: runbook 12.11a, LineControl.addDexFactory(<the manifest's factory>, <kind>) at its nonce
+  guard
+  local lc f k n h out rc
+  lc=$(pred "c['line']['LineControl']"); f=$(manifest '.dexFactory.factory'); k=$(manifest '.dexFactory.kind')
+  n=$(manifest '.dexFactory.safeTxNonce')
+  paused false dexFactory
+  expect_nonce "$n" dexFactory
+  [[ $(cast call "$lc" "dexFactories(address)(bool,uint8)" "$f" --rpc-url "$RPC" | head -1) == false ]] || { echo "$f is listed before 12.11a"; exit 1; }
+  out=$(python3 "$ROOT/tools/portal9-deploy" safe-tx-hash --step 12.11a --rpc-url "$RPC" 2>&1) || { echo "$out"; exit 1; }
+  sed 's/^/    /' <<<"$out" | tee -a "$LOG" >/dev/null
+  h=$(awk '/^PORTAL9_SAFE_TX_HASH 12.11a /{print $3}' <<<"$out")
+  log "dexFactory	R2: SafeTx hash $h at nonce $n (Safe $SAFE, LineControl $lc); Andrew's vector 0x94d557bee896155c8037f948860b1203db23faf9945fa023353cd86f2857694f $( [[ "$h" == 0x94d557bee896155c8037f948860b1203db23faf9945fa023353cd86f2857694f ]] && echo REPRODUCED || echo 'differs (another Safe or nonce)')"
+  send dexFactory "$SAFE" "$lc" "addDexFactory(address,uint8)" "$f" "$k"
+  out=$(cast call "$lc" "dexFactories(address)(bool,uint8)" "$f" --rpc-url "$RPC" | tr '\n' ' ')
+  [[ "$out" == "true $k " ]] || { echo "dexFactories($f) = $out after 12.11a"; exit 1; }
+  log "dexFactory	dexFactories($f) = $out"
+  paused false dexFactory
+  expect_nonce "$(manifest '.dexFactory.nonceAfter')" dexFactory
+}
+
+step_venue() { # run A21: runbook 12.11b, the venues.py batch (QuoteRegistry.setPriceVenue(factory, kind, true)) at its nonce
+  guard
+  local qr f n file sheet="$TMPDIR/p9-r18-venue-anchors.json" vb="$ROOT/tools/deploy-config/verify_batch.py" out h a
+  qr=$(pred "c['line']['QuoteRegistry']"); f=$(manifest '.priceVenue.factory'); n=$(manifest '.priceVenue.safeTxNonce')
+  file="$DEPLOY/$(manifest '.priceVenue.file')"
+  paused false venue
+  expect_nonce "$n" venue
+  python3 "$ROOT/tools/deploy-config/venues.py" bundle --factory "$f" --config "$(signer_config)" --predicted "$PORTAL9_PREDICTED" \
+    --out "$file" | sed 's/^/    /' | tee -a "$LOG" >/dev/null
+  python3 "$vb" anchors $(verify_args "$file" "$n") --out "$sheet" | sed 's/^/    /' | tee -a "$LOG" >/dev/null
+  a=$(jq -r '.anchors[0].safeTxHash' "$sheet")
+  out=$(python3 "$ROOT/tools/portal9-deploy" safe-tx-hash --step 12.11b --rpc-url "$RPC" 2>&1) || { echo "$out"; exit 1; }
+  sed 's/^/    /' <<<"$out" | tee -a "$LOG" >/dev/null
+  h=$(awk '/^PORTAL9_SAFE_TX_HASH 12.11b /{print $3}' <<<"$out")
+  [[ "$h" == "$a" ]] || { echo "safe-tx-hash $h is not the anchor sheet's $a"; exit 1; }
+  log "venue	R2: SafeTx hash $h at nonce $n = the anchor sheet's (verify_batch.py anchors)"
+  if out=$(python3 "$vb" verify $(verify_args "$file" "$n") --anchors "$sheet" --rpc-url "$RPC" 2>&1); then
+    log "venue	verify_batch.py verify PASSED"
+  else # the factory has no code at the pin: verify's live pin read (venues.evidence) refuses; read at the live head
+    log "venue	verify_batch.py verify at the pin: $(grep -o 'REFUSED.*' <<<"$out" | head -1 | cut -c1-300) (expected at the pin: 0x7F83 has no code before block 27,050,844; venues.py evidence runs at the live head)"
+  fi
+  send venue "$SAFE" "$qr" "$(jq -r '.transactions[0].data' "$file")"
+  out=$(cast call "$qr" "priceVenues(address)(bool,bytes32)" "$f" --rpc-url "$RPC" | tr '\n' ' ')
+  [[ "$out" == "true $(python3 -c 'import sys; print("0x" + sys.argv[1].encode().hex().ljust(64, "0"))' "$(manifest '.priceVenue.venueKind')") " ]] ||
+    { echo "priceVenues($f) = $out after 12.11b"; exit 1; }
+  log "venue	priceVenues($f) = $out"
+  paused false venue
+  expect_nonce "$(manifest '.priceVenue.nonceAfter')" venue
+}
+
+step_postcheck() { # run A21 (T6): CheckPortal9 and the event scan, post-unpause stage, after 12.11b; and R4's cast read
+  guard
+  local out first
+  log "postcheck	forge script CheckPortal9 (PORTAL9_CHECK_STAGE=post-unpause PORTAL9_CHECK_AFTER=12.11b PORTAL9_SAFE_NONCE=$(manifest '.priceVenue.nonceAfter'))"
+  out=$(cd "$PROJ" && PORTAL9_CHECK_STAGE=post-unpause PORTAL9_CHECK_AFTER=12.11b PORTAL9_SAFE_NONCE=$(manifest '.priceVenue.nonceAfter') \
+    forge script script/CheckPortal9.s.sol:CheckPortal9 --rpc-url "$RPC" 2>&1) || { echo "$out" | tail -30; echo "CheckPortal9 post-unpause failed"; exit 1; }
+  grep -E "checks:|MISMATCH|Portal9 check" <<<"$out" | sed 's/^/    /' | tee -a "$LOG" >/dev/null
+  first=$(python3 -c 'import json,sys; print(min(int(r["blockNumber"],16) for r in json.load(open(sys.argv[1]))["receipts"]))' \
+    "$PROJ/broadcast/DeployPortal9Line.s.sol/5042/run-latest.json")
+  for st in "final" "post-unpause --after 12.11b"; do
+    out=$(python3 "$ROOT/tools/portal9-eventscan/eventscan.py" --from-block "$first" --to-block "$(cast block-number --rpc-url "$RPC")" \
+      --stage $st --rpc-url "$RPC" --config "$PORTAL9_CONFIG" --predicted "$PORTAL9_PREDICTED" \
+      --canary-manifest "$PORTAL9_CANARY_MANIFEST" --report "$TMPDIR/p9-r18-eventscan-${st%% *}.json" 2>&1) || true
+    grep -E "^  [a-zA-Z]+ +[0-9]+ difference|^(EXTRA|MISSING|CHANGED|UNKNOWN)|third-party|Portal9 eventscan|^logs:" <<<"$out" | sed "s/^/    [$st] /" | tee -a "$LOG" >/dev/null
+  done
+  grep -q "Portal9 eventscan CLEAN" <<<"$out" || { echo "$out" | tail -20; echo "the post-unpause scan is not CLEAN"; exit 1; }
+  log "postcheck	R4: cast call QuoteRegistry pricePools(address)((address,bool,bytes32,address,bytes32,bool,uint8,uint32,uint128)[],uint16) EURC = $(cast call "$(pred "c['line']['QuoteRegistry']")" "pricePools(address)((address,bool,bytes32,address,bytes32,bool,uint8,uint32,uint128)[],uint16)" "$EURC" --rpc-url "$RPC" | tr '\n' ' ')"
+  rm -f "$DEPLOY/portal9-rehearsal-verify-config.anvil.TEMP.json"
+}
+
+# ---- run D3 (T1, T7): the v4 quote add-on's deploy, after the line. Never in `all`: deploy day is unchanged.
+ADDON_PROJ="$ROOT/contracts-portal9-addon"
+addon_forge() { # extra forge args: BroadcastAddon as the deployer, on this loopback node
+  (cd "$ADDON_PROJ" && forge script script/DeployAddon.s.sol:BroadcastAddon --rpc-url "$RPC" --sender "$DEPLOYER" "$@")
+}
+
+step_addonrefuse() { # before stage B: the script must refuse (no Portal), and nothing is sent
+  guard
+  local out
+  if out=$(addon_forge --unlocked 2>&1); then echo "$out" | tail -20; echo "the add-on's deploy was NOT refused before stage B"; exit 1; fi
+  grep -q "stage B has not run" <<<"$out" || { echo "$out" | tail -20; echo "refused, but not for stage B"; exit 1; }
+  log "addonDeploy	before stage B: refused: $(grep -o 'addon: stage B has not run[^"]*' <<<"$out" | head -1)"
+}
+
+step_addondeploy() { # after stage B: the simulation first, then the broadcast, as tools/portal9-broadcast addon-deploy runs them
+  guard
+  local out
+  out=$(addon_forge --unlocked 2>&1) || { echo "$out" | tail -20; echo "the add-on's simulation failed: nothing sent"; exit 1; }
+  log "addonDeploy	simulated: $(grep -c 'ArgusV6' <<<"$out") lines naming the contracts; nothing sent"
+  log "addonDeploy	forge script BroadcastAddon --rpc-url $RPC --unlocked --sender $DEPLOYER --broadcast --slow"
+  out=$(addon_forge --unlocked --broadcast --slow 2>&1) || { echo "$out" | tail -40; echo "the add-on's broadcast failed"; exit 1; }
+  python3 - "$ADDON_PROJ/broadcast/DeployAddon.s.sol/5042/run-latest.json" >>"$LOG" <<'EOF'
+import json, sys
+r = json.load(open(sys.argv[1]))
+tot = 0
+for t, rc in zip(r["transactions"], r["receipts"]):
+    g = int(rc["gasUsed"], 16); tot += g
+    print(f"addonDeploy\ttx {rc['transactionHash']}\tgas {g}\tstatus {rc['status']}\tgas limit {int(t['transaction']['gas'], 16)}\tto {t['transaction'].get('to')}")
+print(f"addonDeploy\tTOTAL {len(r['receipts'])} transactions\tgas {tot}")
+EOF
+  tail -6 "$LOG"
+}
+
+step_addonrun() { # the add-on's Safe steps through the real tools: REHEARSAL_ADDON="m1 --asset ... " or "m3 --asset ..."
+  guard
+  python3 "$ROOT/tools/deploy-config/rehearsal_addon.py" --rpc "$RPC" --state "$SAFE_STATE" --out "${REHEARSAL_ADDON_OUT:?}" \
+    ${REHEARSAL_ADDON_MANIFEST:+--manifest "$REHEARSAL_ADDON_MANIFEST"} ${REHEARSAL_ADDON:?} | tee -a "$LOG"
+}
+
+step_addoncheck() { # run D3 (T6): CheckPortal9 and the event scan, --after addon, with the temp config the Safe steps used
+  guard
+  local cfgt="${REHEARSAL_ADDON_OUT:?}/portal9-deploy-config.addon.temp.json" n first out man="${REHEARSAL_ADDON_MANIFEST:-$PORTAL9_CANARY_MANIFEST}"
+  n=$(cast call "$SAFE" 'nonce()(uint256)' --rpc-url "$RPC" | cut -d' ' -f1)
+  out=$(cd "$PROJ" && PORTAL9_CHECK_STAGE=post-unpause PORTAL9_CHECK_AFTER=addon PORTAL9_SAFE_NONCE=$n PORTAL9_CANARY_MANIFEST="$man" \
+    PORTAL9_ADDON_PREDICTED="$ROOT/docs/portal9/addon/addon-predicted-addresses.anvil.json" \
+    forge script script/CheckPortal9.s.sol:CheckPortal9 --rpc-url "$RPC" 2>&1) || { echo "$out" | tail -30; echo "CheckPortal9 --after addon failed"; exit 1; }
+  grep -E "checks:|MISMATCH|Portal9 check" <<<"$out" | sed 's/^/    /' | tee -a "$LOG"
+  first=$(python3 -c 'import json,sys; print(min(int(r["blockNumber"],16) for r in json.load(open(sys.argv[1]))["receipts"]))' \
+    "$PROJ/broadcast/DeployPortal9Line.s.sol/5042/run-latest.json")
+  out=$(python3 "$ROOT/tools/portal9-eventscan/eventscan.py" --from-block "$first" --to-block "$(cast block-number --rpc-url "$RPC")" \
+    --stage post-unpause --after addon --rpc-url "$RPC" --config "$cfgt" --predicted "$PORTAL9_PREDICTED" \
+    --canary-manifest "$man" --report "$TMPDIR/p9-r18-eventscan-addon.json" 2>&1) || true
+  grep -E "^  [a-zA-Z]+ +[0-9]+ difference|^  addon|^(EXTRA|MISSING|CHANGED|UNKNOWN)|Portal9 eventscan|^logs:|price override" <<<"$out" | sed "s/^/    [addon] /" | tee -a "$LOG"
+  grep -q "Portal9 eventscan CLEAN" <<<"$out" || { echo "$out" | tail -20; echo "the add-on's scan is not CLEAN"; exit 1; }
 }
 
 STEPS=(node usdc gas standins predict stageA stageB bundle1 fundsafe bundle2 signers check fundcanary canarybundle
-  canary fundtrader trade plant converge crank claim dryrun unpause)
+  canary fundtrader trade plant converge crank claim dryrun unpause dexfactory venue postcheck)
 if [[ "${1:-}" == all ]]; then
   for s in "${STEPS[@]}"; do echo "== $s"; "step_$s"; done
 elif [[ -n "${1:-}" ]] && declare -F "step_$1" >/dev/null; then
   "step_$1"
 else
-  echo "usage: tools/portal9-rehearsal all | ${STEPS[*]}"
+  echo "usage: tools/portal9-rehearsal [--fresh] all | ${STEPS[*]} | addonrefuse addondeploy addonrun addoncheck (run D3; not in all)"
   exit 2
 fi

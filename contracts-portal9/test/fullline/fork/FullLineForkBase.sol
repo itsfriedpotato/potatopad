@@ -43,7 +43,7 @@ abstract contract FullLineForkBase is FullLineFlow {
     }
 
     /// @dev §10 step 3 item 10 on Arc: the REAL Aero Lite TWAP and v4 spot readers, through Arc's CREATE2 deployer.
-    function _deployReaders(Line memory, bytes32 ns) internal override {
+    function _deployReaders(Line memory, bytes32 ns) internal virtual override {
         aero = ArgusV6AeroLiteTwapReader(
             _c2(_salt("AeroLiteTwapReader", ns), type(ArgusV6AeroLiteTwapReader).creationCode)
         );
@@ -52,7 +52,7 @@ abstract contract FullLineForkBase is FullLineFlow {
 
     /// @dev §10 step 4 on Arc: the line-wide settings, venues and readers, USDC and EURC with EURC's R-QR-4 route
     ///      (`minCrankRaw` 0.85 EURC ~ $1), then the USDC/EURC basket through the REAL factory.
-    function _configureQuotes() internal override {
+    function _configureQuotes() internal virtual override {
         _configureLine();
         vm.startPrank(SAFE);
         reg.setPriceReader(Kinds.AERO_LITE_TWAP, address(aero));

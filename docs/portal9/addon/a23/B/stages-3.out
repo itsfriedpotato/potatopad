@@ -1,0 +1,24 @@
+=== bands 04:20:47
+== bands: nonce() 18, block 28877048
+Traceback (most recent call last):
+  File "~/argus/p9-af-contracts/docs/portal9/addon/a23/rehearse_b.py", line 644, in <module>
+    sys.exit(main())
+             ~~~~^^
+  File "~/argus/p9-af-contracts/docs/portal9/addon/a23/rehearse_b.py", line 638, in main
+    STAGES[a.stage](b)
+    ~~~~~~~~~~~~~~~^^^
+  File "~/argus/p9-af-contracts/docs/portal9/addon/a23/rehearse_b.py", line 431, in stage_bands
+    pw, pc = mean_price(b, WETH_ADDR, WETH_KEY), mean_price(b, b.s["can"], b.s["canKey"])
+             ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~/argus/p9-af-contracts/docs/portal9/addon/a23/rehearse_b.py", line 420, in mean_price
+    tick = int(b.consult(asset)[0].split()[0])
+               ~~~~~~~~~^^^^^^^
+  File "~/argus/p9-af-contracts/docs/portal9/addon/a23/rehearse_b.py", line 131, in consult
+    return self.cast("call", self.recorder, "consult(address,uint32)(int24,uint128,uint128,uint128,uint128,bool)", asset, str(window)).splitlines()
+           ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~/argus/p9-af-contracts/docs/portal9/addon/a23/rehearse_b.py", line 82, in cast
+    raise RuntimeError(f"cast {' '.join(args)[:200]}: {p.stderr[-800:]}")
+RuntimeError: cast call 0xA3A5e606504b474c735F00f9f0CFFa2Db0C037a2 consult(address,uint32)(int24,uint128,uint128,uint128,uint128,bool) 0x128cC466B61f542da60c70e3aA11c10e19B84EDB 600: Error: server returned an error response: error code 3: execution reverted: custom error 0xc70dfb52: 	
+, data: "0xc70dfb520000000000000000000000000000000000000000000000000000000000000009000000000000000000000000000000000000000000000000000000000000000a"
+
+STOPPED at bands

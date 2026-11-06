@@ -94,6 +94,8 @@ def main():
                           text=True).stdout.strip()
     results = []
     for s in specs:
+        if only and not any(m["id"] in only for m in s["mutants"]):  # run D3: no baseline for a list with nothing selected
+            continue
         cmd = s["tests"]
         rc, log, secs, _ = run_tests(cmd, a.timeout)
         if rc != 0:

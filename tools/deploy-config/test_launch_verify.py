@@ -21,28 +21,9 @@ with open(os.path.join(HERE, "fixtures", "launch-verify-usdc-canary.json")) as _
     FX = json.load(_f)
 
 
-def _four_lane(fx):
-    """Lane removal (2026-10-10): the fixture was captured before it (five-lane `Launched`, 20 data words) and is
-    PENDING REGENERATION with the next rehearsal (docs/portal9/LANE_REMOVAL.md). Until then its one recorded
-    `Launched` log is re-shaped to today's ABI: topic0 of the `uint16[4]` signature, and the old LOCK share (alloc[4])
-    folded into BURN (alloc[1]), the same rule the Solidity tests used. Every other recorded response is unchanged."""
-    keys = [k for k in fx["rpc"] if '"eth_getLogs"' in k]
-    assert len(keys) == 1, keys
-    old = keys[0]
-    logs = []
-    for log in fx["rpc"].pop(old):
-        w = lv.words(log["data"])
-        assert len(w) == 20, "the recorded fixture is already four-lane: delete _four_lane"
-        w[11] = lv.word(lv.as_uint(w[11]) + lv.as_uint(w[14]))
-        del w[14]
-        logs.append(dict(log, topics=[lv.LAUNCHED] + log["topics"][1:], data="0x" + b"".join(w).hex()))
-    q = json.loads(old)
-    q[1][0]["topics"][0] = lv.LAUNCHED
-    fx["rpc"][json.dumps(q, sort_keys=True)] = logs
-    return fx
-
-
-FX = _four_lane(FX)
+# The fixture was re-captured by run A6 (2026-10-19, session (am-3)) from the rehearsal of contracts 45f3f996's build:
+# today's four-lane `Launched` with `address launcher` (AF-121), 20 data words. The reshaping helpers that bridged the
+# older capture (`_four_lane`, lane removal 2026-10-10; `_with_launcher`, AF-121) are gone with it.
 STUB_CODE = "0x6080"  # collect only requires code to exist; the runtime proof is tested on the real Locker below
 
 
@@ -187,14 +168,28 @@ class Collect(unittest.TestCase):
             lv.collect(FakeRpc(FX["rpc"]), FX["portal"], FX["line"], FX["token"], FX["fromBlock"] + 1, FX["block"])
 
     def test_decode_launched_four_lanes(self):
-        """Lane removal: `Launched` carries four alloc words (creator, burn, dividends, liquidity), 19 data words."""
+        """Lane removal: `Launched` carries four alloc words (creator, burn, dividends, liquidity); with AF-121's
+        `launcher`, 20 data words."""
         self.assertIn("uint16[4]", lv.LAUNCHED_SIG)
         self.assertNotIn("uint16[5]", lv.LAUNCHED_SIG)
         log = next(v for k, v in FX["rpc"].items() if '"eth_getLogs"' in k)[0]
         ev = lv.decode_launched(log)
         self.assertEqual(len(ev["alloc"]), 4)
         self.assertEqual(sum(ev["alloc"]), 10_000)
-        self.assertEqual(len(lv.words(log["data"])), 19)
+        self.assertEqual(len(lv.words(log["data"])), 20)
+
+    def test_decode_launched_launcher(self):
+        """AF-121 (v2.32): topic0 is the `cast sig-event` value (foundry 1.7.1, 2026-10-19) of the signature ending in
+        `address launcher`; the last data word decodes as `launcher`, separate from the indexed `creator`."""
+        self.assertEqual(lv.LAUNCHED, "0x9ad211c1348d630e40d203775284d9a4f7fb8a8fd5afc7395c3525bbcd210c73")
+        self.assertTrue(lv.LAUNCHED_SIG.endswith("uint256,uint256,address)"))
+        log = json.loads(json.dumps(next(v for k, v in FX["rpc"].items() if '"eth_getLogs"' in k)[0]))
+        ev = lv.decode_launched(log)
+        self.assertEqual(ev["launcher"], ev["creator"])  # the canary: the Safe launched and is its creator
+        other = "0x" + "5a" * 20
+        ev = lv.decode_launched(dict(log, data=log["data"][:-40] + other[2:]))
+        self.assertEqual(ev["launcher"], other)
+        self.assertNotEqual(ev["launcher"], ev["creator"])
 
     def test_decode_launched_refuses_other_shapes(self):
         log = json.loads(json.dumps(next(v for k, v in FX["rpc"].items() if '"eth_getLogs"' in k)[0]))

@@ -166,7 +166,7 @@ contract ArgusV6P1bForkTest is Test {
     }
 
     function _fund(address quote, address who, uint256 amount) internal {
-        if (quote == USDC) ArcUsdc.deal6(who, amount);
+        if (quote == USDC) ArcUsdc.give6(who, amount);
         else deal(quote, who, amount);
     }
 
@@ -261,7 +261,7 @@ contract ArgusV6P1bForkTest is Test {
         ArcUsdc.install();
         address a = address(0xA0A0);
         address b = address(0xB0B0);
-        ArcUsdc.deal6(a, 100e6);
+        ArcUsdc.give6(a, 100e6);
         assertEq(IERC20(USDC).balanceOf(a), 100e6);
         vm.recordLogs();
         vm.prank(a);

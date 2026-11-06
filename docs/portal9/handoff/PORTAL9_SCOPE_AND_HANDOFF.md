@@ -5,7 +5,218 @@
   `2e350dd8`, cleaned at `e1fac943`, and corrected after the tag in a docs-only commit (session log (aj-3)); `src/`,
   `script/`, `tools/` and the tests are unchanged by it. Read-only references, both pushed: keeper `f2c99fbc` (PR #152)
   and site spec `7c226ee8` (PR #153's head).
-- **Tag:** use `portal9-audit-2026-10-14` to name the audited state.
+- **Tag:** use `portal9-audit-2026-10-14` to name the audited state. **Since audit round 3 (2026-10-19) the line's
+  `src/` differs from the tag** (AF-100…AF-103: the Portal, the TakeoverDesk, the Zap; AF-120: the Portal and the
+  factories' parameter names; AF-121 / AF-122: the `Launched` event, LaunchMath, and the types' comments); ~~a new tag
+  is run A6's~~ **the new audit tag is `portal9-audit-2026-10-19`** (run A6, below).
+- **Updated 2026-10-28 (session (am-16), run A20): M's two decisions of 2026-10-28; no new tag.** Docs only: no
+  audited path changed (`git diff 11030c23 HEAD` over them is empty), so **`$AUDIT` is still the commit tagged
+  `portal9-audit-2026-10-28`** (`11030c23`). (1) Archery v3 is not approved as a price venue (one EOA owns the factory
+  and its fee roles, no source or audit, a 659 s oracle under the $10,000 cost target, unknown LPs); M revisits it only
+  with matching published source, a multisig or timelock owner, a raised cardinality and DR-C-110 passing (DR-C-111).
+  WETH is admitted on Aero's `0xad5e…` alone. (2) Aero's `0x7F83` goes into `LineControl.dexFactories` by one Safe
+  transaction made by hand right after the unpause, runbook step **12.11a**, `addDexFactory(0x7F83…, 2)` at Safe tx
+  nonce 13, so **`nonce()` is 14 at the end** (DR-C-112); bundle 1 and the nonce plan up to the unpause are unchanged.
+  `markPool` has no time bound, so a pool made on `0x7F83` before the listing can still be marked after it.
+  - **Contracts, tooling, docs:** `portal9/audit-final-1`, its tip after run A20's records commit; `$AUDIT` and the tag
+    unchanged. Keeper `ec677d77`, site spec `f7618e8d`, spec v2.32. What stays open or waiting:
+    `audit/P9_AUDIT_FINAL_CHANGES.md` §4.23 (63 rows).
+- **Updated 2026-10-28 (session (am-15), run A19): keeper run B15, M's concentration rule, Archery v3 read-only; no new
+  tag.** Docs only: no audited path changed (`git diff 11030c23 HEAD` over them is empty), so **`$AUDIT` is still the
+  commit tagged `portal9-audit-2026-10-28`** (`11030c23`). Keeper run B15 (`ec677d77`) recorded: `0x7F83` in the
+  example monitor file, `p9:deeper-pool-unapproved` (expected for EURC's and cirBTC's `0x7F83` pools until runbook
+  §6.7), a drained primary and a failed bond refresh critical, the guard's keep floor. M's rule for every post-deploy
+  route change: 7 days of history, a 7-day harmonic minimum >= 0.25x the floor, no position above 80% (DR-C-110;
+  advisory columns, no tool change). Archery v3 (a Velodrome Slipstream v1 fork, EOA-owned, no published source or
+  audit): read correctly by the deployed Aero Lite reader, ~~its WETH pool a possible later second pool behind Aero's
+  `0xad5e…`; adding it is a later audited run~~ **declined by M, 2026-10-28 (run A20, DR-C-111; runbook §6.7): WETH is
+  admitted on Aero's `0xad5e…` alone**. `0x7F83` in LineControl's DEX factories recommended (AF-326).
+  - **Contracts, tooling, docs:** `portal9/audit-final-1`, its tip after run A19's records commit; `$AUDIT` and the tag
+    unchanged. Keeper `ec677d77`, site spec `f7618e8d`, spec v2.32. What stays open or waiting:
+    `audit/P9_AUDIT_FINAL_CHANGES.md` §4.22 (64 rows).
+- **Updated 2026-10-28 (session (am-14), run A18): Aero's full-launch CL factory as a post-deploy price venue; the
+  hand-off tag `portal9-audit-2026-10-28`.** The deploy is unchanged (`src/` and every deploy artefact identical to run A17's `f74f4dea`;
+  both rehearsals at the pin gave run A17's figures). After the deploy the Safe may approve `0x7F83` (runbook §6.7, one
+  `setPriceVenue` batch built by `venues.py` and verified by `verify_batch.py`), then move routes onto it (runbook §6.5:
+  EURC and cirBTC two-pool with v3 primaries, WETH and GBPA admitted on it); its pool code was compared with Aero's
+  published source (every executable byte equal) and proven on a fork. Keeper run B14 recorded (the guard picks its own
+  venue; H23 required before `KEEPER_SEND=1`). `rpc.py` reads the official host serially (runbook §3.2).
+  - **Contracts, tooling, docs:** `portal9/audit-final-1`, the commit tagged **`portal9-audit-2026-10-28`** (annotated, local, not
+    pushed; `git rev-parse portal9-audit-2026-10-28^{}`): **the new `$AUDIT`**. Keeper `1a29cae1`, site spec `f7618e8d`, spec v2.32. What
+    stays open or waiting: `audit/P9_AUDIT_FINAL_CHANGES.md` §4.21 (59 rows).
+- **Updated 2026-10-27 (session (am-13), run A17): GBPA out at deploy after Aero's full launch.** M's rulings of
+  2026-10-27: **GBPA is not admitted at deploy** (its Aero Lite route pool drained to Aero's new CL factory
+  `0x7F83235643181E440433400a027618Cd50879751`, read-only runs A16 / A16b; the Safe admits it later, runbook §6.4). So:
+  **five quotes at deploy** (USDC, EURC, cirBTC, XAUM, ARGUS), **two baskets** (bUSDC-EURC, bUSDC-ARGUS), **seven
+  canaries** at Safe tx nonces 3–9, the fund at 10 (5 transfers), the claims at 11, the unpause at 12 (`nonce()` 13),
+  bundle 1 27 calls; every count and nonce from the canary manifest. **EURC prices from its Uniswap v3 fee-500 pool
+  alone** (band 0; DR-C-109): its Aero Lite primary fell to 0.044x its floor and the registry's bond refresh reads the
+  primary only, so EURC's and bUSDC-EURC's bond refresh failed (run A16b). The one-pool quotes at deploy: XAUM, ARGUS,
+  EURC. Aero's new factory is approved later by a Safe batch after deploy (run A18 builds the tooling).
+  - **Contracts, tooling, docs:** `portal9/audit-final-1`, the commit tagged **`portal9-audit-2026-10-27`** (annotated,
+    local, not pushed): this branch's tip after run A17's records commit (`git rev-parse portal9-audit-2026-10-27^{}`; the
+    tag message and the session log (am-13) give it). **The new `$AUDIT`:** `contracts-portal9/src` is identical to
+    `portal9-audit-2026-10-19` (`3fe7f7b7`), so every predicted address stands; `contracts-portal9/script`,
+    `tools/deploy-config`, `tools/portal9-broadcast` and `tools/portal9-eventscan`'s tests changed since
+    `portal9-audit-2026-10-26` (not moved). **Keeper:** `portal9/audit-final-1-keeper` `1a29cae1` (run B14). **Site
+    spec:** `portal9/audit-final-1-site` `f7618e8d`. **Spec:** v2.32. Open or waiting: `audit/P9_AUDIT_FINAL_CHANGES.md`
+    §4.20 (50 rows, with owners).
+- **Updated 2026-10-26 (session (am-12), run A15): Andrew's round 6 and keeper run B13 recorded, his runbook rules added,
+  the native-USDC canary path rehearsed on Circle's Arc Foundry, the two-pool EURC basket's gas re-measured.** No audited
+  path changed, so the tag stays `portal9-audit-2026-10-26` (`cc6a2b41`; on `origin` with `-10-25`, read 2026-10-26).
+  - **Keeper:** `portal9/audit-final-1-keeper` at **`bbade053`** (run B13; `audit/P9_AUDIT_FINAL_CHANGES.md` §4.19
+    AF-231…AF-244; tests 798 / 797 / 1 skipped). **M's decision (2026-10-26, following Andrew's O1): Portal 8's dividend
+    pushes stay with the old keeper after the crank cutover until the keeper's holder census is proved** (register
+    DR-OPS-20's run-A15 note; the keeper's `CUTOVER_RUNBOOK.md` §0 item 5).
+  - **Andrew's round 6** (2026-10-24 to 26): no contract defect, the freeze holds; the rows AF-209…AF-230; Potato's items
+    `OPEN_QUESTIONS_FOR_POTATO.md` §6 (Q-22…Q-29: the site port's S1–S4, the claim service's C1, the copy).
+  - **Runbook:** §3.1 step 5 (the TakeoverDesk's `approve` decodes like a token approve), §3's cap rule (≤ 350,000 with a
+    three-constituent basket), §6.6 (`launchFee`, `treasuryBps`), §9 (A15); `DISCLOSURES.md` D-2.
+  - **Arc Foundry:** "the USDC precompile cannot be simulated" is plain Foundry's limit; on an `arc-anvil` fork the whole
+    rehearsal ran with no stand-in, `canary-trade-usdc`'s code included (24 buys); the `arc-fork` CI job (informational).
+  - **Still WAITING or INPUT:** unchanged (AF-01, AF-28, AF-46, AF-47, AF-48, AF-96, AF-123, AF-130); the OPEN rows and
+    their owners are in §4.19 (44 rows; new: AF-217…AF-221 (Potato), AF-230 (M), AF-232…AF-241 (M; AF-241 Potato)).
+- **Updated 2026-10-26 (session (am-11), run A14): the preflight after bundle 1, the stale hand-off lines, the hand-off
+  tag `portal9-audit-2026-10-26`.** Run A14 fixed `preflight.py` for runbook §3.2's freshness extension after bundle 1
+  (`--safe-nonce N`, accepted above 0 only with an extension approval; AF-202), corrected the stale lines a hand-off
+  review found (AF-203…AF-206: among them the v4 backfill starts at the `MONITOR` step after stage B, AF-205, and the
+  band-0 quotes' guard venue is M's decision, AF-204; **updated 2026-10-27, run A18, AF-269:** since keeper run B14 the
+  keeper picks it, and the deploy-day input is the band), re-ran every check and the rehearsal with the extension end to
+  end (AF-207) and made the tag (AF-208).
+  - **Contracts, tooling, docs:** `portal9/audit-final-1`, the commit tagged **`portal9-audit-2026-10-26`** (annotated,
+    ~~local, not pushed~~ (**corrected 2026-10-27, run A17, AF-263:** on `origin`, tag object `7c1533f2` → `cc6a2b41`, the local objects; read with `git ls-remote --tags origin`)): this branch's tip after run A14's records commit (`git rev-parse portal9-audit-2026-10-26^{}`).
+    `contracts-portal9/src` is identical to `portal9-audit-2026-10-19` (`3fe7f7b7`) and `script/` to
+    `portal9-audit-2026-10-25`'s; **`tools/deploy-config` changed again (AF-202) and `tools/portal9-broadcast` in text**,
+    so **the tag's audit scope includes them** (AF-48, AF-208).
+  - **Keeper:** `portal9/audit-final-1-keeper` at **`14a9c77d`** (unchanged). **Its first v4 pool backfill starts when
+    Portal 9 goes to `MONITOR` right after stage B** (it runs inside the Portal 9 monitor, which `handoff-check
+    --pre-deploy` refuses): about 324 passes / about 2.7 h at a 10,000-block `eth_getLogs` range, before 12.7; about
+    3,230 / about 27 h at the default, the route alerts incomplete until `/status` `v4Pools[].caughtUp` (AF-205, AF-197).
+  - **Site spec:** `portal9/audit-final-1-site` at **`f7618e8d`** (unchanged).
+  - **Spec:** `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.32_2026-10-19.md`. **Changelog:** `docs/portal9/audit/AUDIT_CHANGELOG.md`
+    (entry (am-11)).
+  - **Superseded:** `portal9-audit-2026-10-25` (local), `portal9-audit-2026-10-21` (`67caa621`, on `origin`),
+    `portal9-audit-2026-10-19` (`3fe7f7b7`, on `origin`), `portal9-audit-2026-10-14` (`e1fac943`): none moved.
+  - **Still WAITING or INPUT:** unchanged (AF-01, AF-28, AF-46, AF-47, AF-48, AF-96, AF-123, AF-130); the OPEN rows and
+    their owners are in §4.18 (29 rows; new: AF-204 (M), AF-206 (keeper)).
+- **Updated 2026-10-25 (session (am-10), run A13): keeper runs B11 and B12 reconciled, the hand-off tag
+  `portal9-audit-2026-10-25`.** Run A13 reconciled keeper runs B11 and B12 (`docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md`
+  §4.17: AF-184…AF-192 DONE; the keeper residuals AF-193…AF-197 OPEN for M), gave the canary manifest its `chainId` and
+  `safe` (AF-198; the keeper's driver checks them), fixed the runbook lines that predated B12 (AF-199), rehearsed with
+  the final keeper (AF-200: the driver's `expectedLaunchesFrom` `manifest`, 8 of 8) and made the tag.
+  - **Contracts, tooling, docs:** `portal9/audit-final-1`, the commit tagged **`portal9-audit-2026-10-25`** (annotated,
+    ~~local, not pushed~~ (**corrected 2026-10-27, run A17, AF-263:** on `origin`, tag object `6f486d99` → `95c04a77`, the local objects; read with `git ls-remote --tags origin`)): this branch's tip after run A13's records commit (the tag message gives its hash).
+    `contracts-portal9/src` is identical to `portal9-audit-2026-10-19` (`3fe7f7b7`), so the bytecode and every predicted
+    address (the deploy-scripts report §12) are unchanged; **`contracts-portal9/script`, `tools/deploy-config` and
+    `tools/portal9-deploy` changed in runs A12 and A13**, so **the tag's audit scope includes them** (AF-48, AF-201).
+  - **Keeper:** `portal9/audit-final-1-keeper` at **`14a9c77d`** (run B12, `keeper/HANDOFF.md` "Run B11", "Run B12").
+    **Its first v4 pool backfill** (from the PoolManager's first block 1,948,056) takes about 3,230 monitor passes, about
+    27 h, at the default 1,000-block chunk, or about 324 passes at a 10,000-block `eth_getLogs` range: ~~run it during the
+    keeper's `SEND=0` shadow period, before deploy day~~; `/status` `v4Pools[].passesLeft` shows the real count (AF-189, AF-197).
+    **Corrected 2026-10-26 (run A14, AF-205):** it cannot run in the `SEND=0` shadow before deploy day: the backfill runs inside the Portal 9 monitor (keeper `src/modules/p9/monitor-runner.ts:36`, the `v4-pools:<manager>` target), monitors exist only when `p9.yaml` is not `OFF` (`src/processes/crank.ts:89-95`), the P9 runtime needs the deployed addresses, and `handoff-check --pre-deploy` refuses `p9.yaml` `MONITOR` / `CRANK` (`scripts/handoff-check.ts:216-219`; all read at `14a9c77d`). **It starts when Portal 9 goes to `MONITOR` right after stage B** (runbook §10): at a 10,000-block `eth_getLogs` range (about 324 passes, about 2.7 h) it can finish before 12.7; at the default 1,000-block chunk (about 3,230 passes, about 27 h) the route alerts are incomplete until it does (`/status` `v4Pools[].caughtUp`, `passesLeft`); `KEEPER_RPC_CAPS` can only lower the range.
+  - **Site spec:** `portal9/audit-final-1-site` at **`f7618e8d`** (run C7; unchanged, re-checked).
+  - **Spec:** `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.32_2026-10-19.md`. **Changelog:** `docs/portal9/audit/AUDIT_CHANGELOG.md`
+    (entry (am-10)).
+  - **Superseded:** `portal9-audit-2026-10-21` (`67caa621`, on `origin`), not moved; `portal9-audit-2026-10-19`
+    (`3fe7f7b7`, on `origin`), not moved; `portal9-audit-2026-10-14` (`e1fac943`), not moved.
+  - **Still WAITING or INPUT:** AF-01 (Potato), AF-28 and AF-46 (M), AF-47 (Andrew), AF-48 (M), AF-96 (Potato), AF-123
+    and AF-130 (Andrew's round 4); the OPEN rows and their owners are in §4.17 (M: AF-125, AF-127, AF-128, AF-131, AF-161,
+    AF-170, AF-171, AF-193…AF-197; Potato: AF-126, AF-132…AF-135, AF-163, AF-183).
+- **Updated 2026-10-25 (session (am-9), run A12): Portal 9's price routes after run A11.** M's rulings of 2026-10-25:
+  **WETH is not admitted at deploy** (its only pool at 0.743x its floor at head 27,832,504; the Safe admits it later,
+  runbook §6.4; Tooling D1 I2 reversed for WETH only, register DR-C-107) and **EURC prices from two TWAP pools** (Aero
+  Lite primary, Uniswap v3 fee-500 `0x6fd5F2fb831940DcD61A98c5B3aCB7D8C6f3bFc1`, band 25; PRICE-1 reversed for EURC
+  only, DR-C-108). So: **six quotes at deploy, eight canaries** (USDC, EURC, cirBTC, XAUM, ARGUS, GBPA, bUSDC-EURC,
+  bUSDC-ARGUS) at Safe tx nonces 3–10, the fund at 11, the claims at 12, the unpause at 13 (`nonce()` 14), bundle 1
+  29 calls. `tools/portal9-deploy bundle` writes **the canary manifest** (the set built, the nonce plan; a quote that
+  cannot price refuses the build unless named in `--skip-unpriced`; `canary-manifest --drop` for a drained quote,
+  runbook §6.3); `measure.py` enumerates every QUOTE/USDC pool of the three venues and prints an admission table
+  (`remeasure.py routes` warns on a better pool); runbook §6.5 is the procedure for adding or replacing a price pool;
+  `price_pools.py` builds the Safe batch `verify_batch.py` verifies. **Contracts, tooling, docs:** `portal9/audit-final-1`
+  past `67caa621`: `contracts-portal9/script` and `tools/deploy-config` changed, `contracts-portal9/src` did not (the
+  bytecode and every predicted address stand), so **the next hand-off tag's audit scope includes the changed `script/`
+  and `tools/deploy-config`**; no tag made or moved in run A12. Keeper and site: unchanged (`0220297c` run B10,
+  `f7618e8d`); their lines that still say seven quotes, nine canaries or EURC on one pool are listed in
+  `audit/P9_AUDIT_FINAL_CHANGES.md` §4.16 (report only).
+- **Updated 2026-10-21 (session (am-7), run A9): keeper run B9, the hand-off tag re-made.** Run A9 reconciled keeper
+  run B9 (`docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md` §4.14: AF-160, AF-162, AF-164 DONE; residuals AF-169…AF-172)
+  and corrected the status of `portal9-audit-2026-10-19` (on `origin` since 2026-10-20, tag object `15dc369a`). Run
+  A8's local tag (on `f3a4db60`, never pushed) was deleted and made again on the new tip.
+  - **Contracts, tooling, docs:** `portal9/audit-final-1`, the commit tagged **`portal9-audit-2026-10-21`** (annotated,
+    ~~local, not pushed~~ **corrected 2026-10-21 (run A10):** on `origin`, tag object `3253f21f` → `67caa621`): this
+    branch's tip after run A9's records commit, `67caa621fed53c2586a66d9d6df3e415ba30d76e` (the tag message gives it too).
+    `contracts-portal9/src` and `script` are identical to `portal9-audit-2026-10-19` (`3fe7f7b7`), so the bytecode and
+    every predicted address (the deploy-scripts report §12) are unchanged.
+  - **Keeper:** `portal9/audit-final-1-keeper` at **`379218e2`** (run B9, `keeper/HANDOFF.md` "Run B9").
+  - **Site spec:** `portal9/audit-final-1-site` at **`f7618e8d`** (run C7, site spec §6.8; unchanged).
+  - **Spec:** `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.32_2026-10-19.md`. **Changelog:** `docs/portal9/audit/AUDIT_CHANGELOG.md`
+    (entry (am-7)).
+  - **Superseded:** `portal9-audit-2026-10-19` (`3fe7f7b7`, on `origin`), not moved; `portal9-audit-2026-10-14`
+    (`e1fac943`), not moved.
+  - **Still WAITING or INPUT:** AF-01 (Potato), AF-28 and AF-46 (M), AF-47 (Andrew), AF-48 (M), AF-96 (Potato), AF-123
+    and AF-130 (Andrew's round 4); the OPEN rows and their owners are in §4.14.
+- **Updated 2026-10-21 (session (am-6), run A8): the hand-off tag `portal9-audit-2026-10-21`** (superseded by run A9's
+  heads, above). Run A8 reconciled
+  keeper run B8 and site run C7 (`docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md` §4.13, AF-145…AF-164) and cleared run
+  A7's leftovers (tooling and documents only).
+  - **Contracts, tooling, docs:** `portal9/audit-final-1`, the commit tagged **`portal9-audit-2026-10-21`** (annotated,
+    local, not pushed): this branch's tip after run A8's records commit (the tag message gives its hash).
+    `contracts-portal9/src` and `script` are identical to `portal9-audit-2026-10-19` (`3fe7f7b7`), so the bytecode and
+    every predicted address (the deploy-scripts report §12) are unchanged.
+  - **Keeper:** `portal9/audit-final-1-keeper` at **`09850bac`** (run B8, `keeper/HANDOFF.md` "Run B8").
+  - **Site spec:** `portal9/audit-final-1-site` at **`f7618e8d`** (run C7, site spec §6.8).
+  - **Spec:** `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.32_2026-10-19.md`. **Changelog:** `docs/portal9/audit/AUDIT_CHANGELOG.md`
+    (entry (am-6)).
+  - **Superseded:** `portal9-audit-2026-10-19` (`3fe7f7b7`), not moved; `portal9-audit-2026-10-14` (`e1fac943`), not moved.
+  - **Still WAITING or INPUT:** AF-01 (Potato), AF-28 and AF-46 (M), AF-47 (Andrew), AF-48 (M), AF-96 (Potato), AF-123
+    and AF-130 (Andrew's round 4); the OPEN rows and their owners are in §4.13.
+- **Updated 2026-10-19 (session (am-4), run A6b): the contracts head moves, the tag is re-made.** Run A6b fixed AF-136
+  (`9e28c23e`: the rehearsal gate's block-hash probe returns `0x00 ‖ hash`, so EIP-3541 never refuses an `0xEF…` hash;
+  `script/` and `test/` only) and re-proved the build (forced full build, `make ci` with `ARC_RPC_URL`, `make
+  test-fork` 199 / 199, a full rehearsal whose `.anvil` set equals run A6's apart from fork-time values). The local
+  tag **`portal9-audit-2026-10-19`** was deleted (it was never pushed then) and made again, annotated, on this branch's tip
+  after run A6b's hand-off commit; `src/` is still `45f3f996`'s. Keeper **`e84f5648`** and site spec **`8d47e8f3`**
+  unchanged. Changelog entry (am-4). Still WAITING: AF-123 and AF-130 (Andrew's round 4), AF-48 (the external audit).
+- **Closed 2026-10-19 (session (am-3), run A6): the final heads** (superseded by run A8's, above). The P9 audit final changes are reconciled
+  (`docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md` §4.11: every row AF-01…AF-137 with its final status; the rows still
+  open or waiting, each with its owner).
+  - **Contracts, tooling, docs:** `portal9/audit-final-1`, the commit tagged **`portal9-audit-2026-10-19`** (annotated,
+    local, not pushed; **corrected 2026-10-21 (run A9):** `portal9-audit-2026-10-19` is on `origin` (tag object `15dc369a` → `3fe7f7b7`, pushed 2026-10-20; `git ls-remote --tags origin "portal9-audit-*"`), not moved): this branch's tip after run A6's records commit (re-made on run A6b's tip, above). Its `contracts-portal9/src/` is byte-identical
+    to `45f3f996` (run A5c), so the predicted addresses in the deploy-scripts report §12 stand.
+  - **Keeper:** `portal9/audit-final-1-keeper` at **`e84f5648`** (run B7; ABIs vendored at `45f3f996`).
+  - **Site spec:** `portal9/audit-final-1-site` at **`8d47e8f3`** (run C6).
+  - **Spec:** `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.32_2026-10-19.md`. **Changelog:**
+    `docs/portal9/audit/AUDIT_CHANGELOG.md` (entry (am-3)).
+  - **Superseded:** `portal9-audit-2026-10-14` (`e1fac943`) names the round-2 state; it is not moved.
+- **Refreshed 2026-10-19 (session (am), run A5) for audit round 3** (`R3`; `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md`
+  §4.10; spec **v2.32** §0.24; M confirmed every R3 recommendation): **J10** the opening buy may cross the bond
+  (AF-100); **J11** a contract launcher's creator of record is its WALLET payout wallet (AF-101); a rejected takeover's
+  fee goes to the router (AF-102); the Zap's amount error and whitelist policy (AF-103, AF-105); the dust sells
+  accepted (AF-104); dRPC retired (AF-107); the deploy tooling's round-3 fixes (AF-108…AF-111); everything derived from
+  the build regenerated (AF-112). The keeper (run B6, AF-113…AF-116) and site (run C5, AF-117…AF-119) rows are on
+  their branches. Each change is marked in place below.
+- **Refreshed again 2026-10-19 (session (am-1), run A5b) for AF-120** (run A5's finding 1, the dev team's fix): J11's
+  two roles are separate. The **address key** of a launch's token, escrow, locker and hook is always the launcher
+  (the caller of `launch`, a contract too, or the permit signer); the **creator of record** is as J11 ruled (a contract
+  launcher's WALLET payout wallet). The prediction views take the launcher; `tools/mine-hook-salt --launcher`.
+- **Refreshed again 2026-10-19 (session (am-2), run A5c) for AF-121 / AF-122** (run A5b's finding 1; M's ruling):
+  `Launched` ends with **`address launcher`** (unindexed), so the log names who launched even when the creator of
+  record is someone else (a contract can name any address as its payout wallet). New topic0
+  `0x9ad211c1348d630e40d203775284d9a4f7fb8a8fd5afc7395c3525bbcd210c73`, 20 data words; the keeper's and the site's
+  syncs decode it. `ArgusV6Types.sol`'s comments name the launcher (AF-122).
+- **Refreshed 2026-10-16 for the P9 audit final changes** (session (al), branch `portal9/audit-final-1`; source of truth
+  `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md`, spec **v2.31** §0.23; AF-81). `src/` is unchanged (still the tag's);
+  what changed: tests and CI (AF-40…AF-46), the deploy tooling and runbook (AF-10…AF-17, AF-61, AF-91, AF-93), the
+  documents (AF-70…AF-79) and the register (AF-82). Keeper rows are on `portal9/audit-final-1-keeper`, site rows on
+  `portal9/audit-final-1-site`. Each change is marked in place below with its AF row.
+- **Refreshed 2026-10-17 (session (al-2), run A2)** for M's rulings of 2026-10-17 and the reconcile: the USDC canary buys
+  from `tools/portal9-broadcast canary-trade-usdc` (AF-18), the preflight's signer-key check over all three keys
+  (AF-04), the R-ID-3 recovery test with two breached services (AF-83), DR-S-29 restated (AF-84), and one list of the
+  deploy inputs added last (AF-85: `audit/P9_AUDIT_FINAL_CHANGES.md` §4.8). The keeper rows (AF-20…AF-29, AF-24b, AF-24c,
+  AF-26b, AF-26c; AF-28 in part, no hosted run; AF-28b's three residuals queued) are done on
+  `portal9/audit-final-1-keeper` at `6941a652`, and the site rows (AF-30…AF-39, AF-62 / AF-63's copy, AF-94, AF-95,
+  AF-97 with five tokens) on `portal9/audit-final-1-site` at `38f03c10`, each with its commit in the changes file and
+  spec v2.31 §0.23. Both branches are local (not pushed).
 - **For:** Potato's development team and their external auditor. No earlier knowledge of the project is assumed.
 - **Rule used throughout:** every number, address, name and behaviour below comes from the repository at `787c1e40` or
   from the two pinned references. Each section ends with a `Sources:` line. Where the repository is silent, the text
@@ -37,7 +248,7 @@
 | **Portal 8 / Portal 9** | Argus launchpad generations on Arc (chain id 5042). Portal 9 is new; Portal 8 is the one it replaces for new launches. |
 | **V6 line** | Portal 9's contracts. Every contract is named `ArgusV6…`. |
 | **Launch** | One `ArgusV6Portal.launch` (or `launchWithPermit`) transaction. It creates a token, its hook, escrow and locker, and a Uniswap v4 pool. |
-| **Quote** | The asset a launch trades against: USDC, EURC, cirBTC, XAUM, WETH, ARGUS, GBPA, or a basket. |
+| **Quote** | The asset a launch trades against: USDC, EURC, cirBTC, XAUM, WETH, ARGUS, GBPA, or a basket (run A12: WETH is admitted after deploy, runbook §6.4). |
 | **Basket** | An ERC-20 that holds fixed amounts of 2–3 admitted quotes per unit; it can be a quote itself. |
 | **Leg** | A buy or a sell. |
 | **Tax** | The creator's fee per leg, 100–1,000 basis points (1–10%), paid in the quote. |
@@ -56,7 +267,7 @@
 | **Crank** | A permissionless call to the lane executor that spends a launch's burn or liquidity budget by buying the launch token. |
 | **CTO** | "Community takeover": a holder applies, with a deposit, to take over an abandoned launch's creator stream; the Safe approves. |
 | **Payout modes** | `WALLET` (one address), `SPLIT` (2–10 addresses), `IDENTITY` (an X or GitHub account, paid through signed claims). |
-| **Creator of record** | The wallet that created the launch. Its claims count as activity that blocks a CTO. |
+| **Creator of record** | The wallet that created the launch (the permit signer on `launchWithPermit`; since v2.32, a contract launcher's WALLET payout wallet, J11, AF-101). Its claims count as activity that blocks a CTO. It never keys the launch's addresses: the launcher does (AF-120). It is not proof of who launched: `Launched.launcher` is (AF-121). |
 | **Dev lock** | An optional lock, at launch, of part of the opening buy's tokens in the vesting vault. |
 | **Vesting vault** | `ArgusV6VestingVault`: a singleton that holds any ERC-20 under fixed vesting schedules. |
 | **CREATE2** | Deployment at an address computed in advance from a salt and the init code. |
@@ -118,7 +329,7 @@ single-sided seeding with the whole supply locked as LP; burn and liquidity lane
 | 8 | Creator-controlled lanes skip only the surcharge, never the tax | PORTAL-01 (opening buy now taxed) |
 | 9 | A rebuilt CTO process (application, deposit, Safe approval) | CREATOR-01, -02 |
 | 10 | Platform revenue is split automatically 80/20 (buyback / team) | — |
-| 11 | Identity fees are paid under a 2-of-3 signer set, not one hot key (at deploy, one service holds two keys: option A) | GOV-02 (High), reduced and accepted |
+| 11 | Identity fees are paid under a 2-of-3 signer set, not one hot key (~~at deploy, one service holds two keys: option A~~ **three independent signing services, one key each: M, 2026-10-15; AF-01, AF-70**) | GOV-02 (High), reduced and accepted on the independent set |
 | 12 | X / GitHub identity fees claimable to any wallet, immediately, without limits | CREATOR-05 |
 | 13 | Crank manipulation protection: a rate-limited reference tick, price-bounded one-sided cranks, a per-launch buyback bucket | EXEC-01, -02, -03, -05 (redesigned) |
 | 14 | Hard-coded USD start market cap ($2,500) and USD bond milestone ($45,000), the same for every quote | — |
@@ -184,7 +395,8 @@ Notes:
   V0–V6 and the regeneration window" (`docs/portal9/audit/round2/CONTRACTS_TOOLING_FINDINGS.md` lines 3–5).
 - All hand-off commits are pushed: `origin/portal9/vesting-vault` is `e1fac943`, `origin/portal9/site-spec` `7c226ee8`,
   `origin/portal9/keeper-followup` `f2c99fbc` (`git ls-remote origin`, 2026-10-14; `gh pr view` heads of #151 and #153
-  the same). The docs-only correction commit after the tag (session log (aj-3)) is local.
+  the same). ~~The docs-only correction commit after the tag (session log (aj-3)) is local.~~ **AF-81 (2026-10-16):** that
+  commit, `cfd928f6`, is pushed (on `origin/portal9/vesting-vault` and `origin/portal9/audit-final-changes`).
 - The PR rows (number, title, head and base branch) were read with `gh pr view <n> --json
   number,title,headRefName,baseRefName,state` on 2026-10-14 (all nine open); commit counts and ends with `git log --oneline
   origin/<base>..origin/<head>` after a fetch the same day.
@@ -199,7 +411,7 @@ Notes:
 
 - Contracts: `contracts-portal9/src/` is byte-identical at `e8faa2af`, `da133857` and `787c1e40` (no `src/` change since
   the bond-read reserve became 204,000 at `b41aa913`).
-- Tag: `portal9-audit-2026-10-14` = `e1fac943` (annotated, pushed). `contracts-portal9/src/`, `script/` and `test/`, and the
+- Tag (round 2): `portal9-audit-2026-10-14` = `e1fac943` (annotated, pushed; superseded, not moved, by `portal9-audit-2026-10-19`, run A6, §0 above). `contracts-portal9/src/`, `script/` and `test/`, and the
   root `tools/`, are identical at `6981aef7`, `787c1e40` and `e1fac943` (`git diff` over them is empty).
 
 ### 2.3 Build settings (frozen)
@@ -276,9 +488,11 @@ Sources: `docs/portal9/POTATO_HANDOFF.md` (0), (a), (f); `docs/portal9/audit/rou
   `0xeb6fe444…0604`, `"argus.portal9.v1:Portal"` `0x8a5f3408…e679`, each equal to the config's `.deploy.salts`. The
   address is `keccak256(0xff ‖ deployer ‖ salt ‖ keccak256(initCode))` (`_c2Address`), so it depends on the constructor
   arguments (the Safe, pauser, deployer, wallets) and on the exact bytecode.
-- **Per-launch contracts** use salts that fold in the Portal and the creator (R-FAC-2): token
-  `keccak(portal, creator, tokenSalt)`; escrow `keccak(portal, creator, partsSalt)`; locker
-  `keccak(portal, creator, partsSalt, "locker")`. The **hook salt is mined per launch**, off-chain, so the hook address
+- **Per-launch contracts** use salts that fold in the Portal and the launcher (R-FAC-2): token
+  `keccak(portal, launcher, tokenSalt)`; escrow `keccak(portal, launcher, partsSalt)`; locker
+  `keccak(portal, launcher, partsSalt, "locker")`. The launcher is the caller of `launch` (an EOA or a contract,
+  whatever its payout wallet) or the signer of `launchWithPermit`, never the creator of record when the two differ
+  (AF-120; the views' first argument). The **hook salt is mined per launch**, off-chain, so the hook address
   carries the permission bits `0x28EC` (`tools/mine-hook-salt`, `script/MineHookSalt.s.sol`, `script/HookSaltMiner.sol`).
   The hook's init code embeds the Portal, the predicted escrow and locker, and the PositionManager.
 - `tools/portal9-deploy predict` writes `docs/portal9/deploy/portal9-predicted-addresses.json`, the only source of
@@ -385,17 +599,20 @@ admitted quote's symbol, exact bytes), `tokenSalt`, `hookSalt` (mined for bits `
 | 1 | Quote admitted, not revoked, `decimals()` re-read, price available (skipped for USDC) | `QuoteNotAdmitted`, `QuoteRevoked`, `DecimalsMismatch`, `PriceUnavailable` |
 | 2 | Recompute the terms hash; must equal `expectedTermsHash` | `TermsChanged(expected, actual)` |
 | 3 | Validate params: taxes, an exact dividend share, name, symbol, snipe list, payout config, dev lock | named errors; `BadDevLock`, `DevLockWithoutBuy` |
-| 4–5 | Deploy token, escrow, locker, hook | `TokenSaltUsed`, `HookMismatch` |
+| 4–5 | Deploy token, escrow, locker, hook, keyed on the launcher (`msg.sender`, or the permit signer; never the payout wallet, AF-120) | `TokenSaltUsed`, `HookMismatch` |
 | 6 | Token exclusions, then frozen: PoolManager, PositionManager, Portal, escrow, locker, hook, lane executor, vesting vault, TakeoverDesk, IdentityClaims, FeeRouter, `0x…dEaD` | — |
 | 7, 7b | Bind token, snipe list, escrow (snapshots `treasuryBps`, `alloc`, quote, `minCrankRaw`, router, executor, registries); anchor the ticks in USD from `priceUsd(quote)` | `SharesMismatch`, `PriceUnavailable` |
 | 8 | Initialise the pool (dynamic fee, tick spacing 200); seed the whole supply single-sided into the locker | `SeedFailed` |
-| 9–10 | `CreatorRegistry.bind`; bind the bond and dividend share in the hook | per §6.9; `SharesNotWired` |
+| 9–10 | `CreatorRegistry.bind` (the creator of record: `msg.sender`, the permit signer, or, for a contract launcher's WALLET launch, `payout.wallet`: J11, AF-101); bind the bond and dividend share in the hook | per §6.9; `SharesNotWired`; `ContractLauncherWithoutWallet` (before step 0b's pull) |
 | 11 | **Seed buy (mandatory):** $0.01 of the quote (0.01 USDC on USDC), ≤ `maxSeedQuote`, fee-exempt, tokens to `0x…dEaD` | `SeedTooExpensive`, `SeedFailed` |
-| 12 | **Opening buy (optional):** taxed, surcharge-exempt; no bond crossing; `out ≥ minTokensOut`. With a dev lock, `locked = floor(out × lockBps / 10,000)` goes into the vault for the recipient, the rest liquid | `BundleCrossedTheBond`, `Slippage`, vault refusals |
-| 13 | Record `LaunchRecord`; emit `Launched` | — |
+| 12 | **Opening buy (optional):** taxed, surcharge-exempt; ~~no bond crossing;~~ may cross the bond (J10, AF-100, spec v2.32); `out ≥ minTokensOut`. With a dev lock, `locked = floor(out × lockBps / 10,000)` goes into the vault for the recipient, the rest liquid | ~~`BundleCrossedTheBond`~~ (removed, AF-100), `Slippage`, vault refusals |
+| 13 | Record `LaunchRecord`; emit `Launched` (its last field, `launcher`, is the address key: who launched, AF-121) | — |
 
-**Quote kinds.** `TOKEN` or `BASKET` (`QuoteRegistry.kind`). USDC is `isUsd` (priced at $1). The seven quotes at
-deploy are USDC, EURC, cirBTC, XAUM, WETH, ARGUS, GBPA; the two standard baskets are `bUSDC-EURC` (USDC, EURC) and
+**Quote kinds.** `TOKEN` or `BASKET` (`QuoteRegistry.kind`). USDC is `isUsd` (priced at $1). ~~The seven quotes at
+deploy are USDC, EURC, cirBTC, XAUM, WETH, ARGUS, GBPA~~ ~~**The six quotes at deploy are USDC, EURC, cirBTC, XAUM, ARGUS,
+GBPA; WETH is a known quote the Safe admits later (run A12, 2026-10-25, DR-C-107)**~~ **The five quotes at deploy are
+USDC, EURC, cirBTC, XAUM, ARGUS; WETH and GBPA are known quotes the Safe admits later (runs A12 and A17, DR-C-107,
+DR-C-109)**; the two standard baskets are `bUSDC-EURC` (USDC, EURC) and
 `bUSDC-ARGUS` (USDC, ARGUS) (deploy config).
 
 **Terms hash and preview.** `termsHash = keccak256(abi.encode(PORTAL_VERSION, treasuryBps, launchFee, quote,
@@ -406,8 +623,9 @@ in it, so a Safe change between preview and launch makes the launch refuse. `pre
 are not hashed (they move with the price); `maxSeedQuote` and `minTokensOut` bound them. `devLock` is not in the terms
 hash; it is signed through `launchDigest`.
 
-**Opening buy.** One recipient (`MAX_BUNDLE` 1), no size cap below the bond (accepted, AR-3). The swap amount is a
-checked cast (`SafeCast.toInt256`).
+**Opening buy.** One recipient (`MAX_BUNDLE` 1), no size cap ~~below the bond (accepted, AR-3)~~; **since v2.32 it may
+cross the bond** (J10, AF-100; AR-3 struck). It never latches the bond itself: the first public-class swap of the
+next block does (the latch compares the block-opening tick). The swap amount is a checked cast (`SafeCast.toInt256`).
 
 **Gas.** Spec gate: typical launch target ≤ 12,000,000, hard limit ≤ 12,500,000; worst case ≤ 15,000,000 and ≤ 50% of
 Arc's block gas limit. Recorded for the dev lock (p1d unit): no lock 11,484,457 typical / 12,935,879 worst; worst with a
@@ -523,9 +741,10 @@ Covering every Zap sell by the 20% rule would need 1,010,000, above Argus (M)'s 
 
 - **Identity.** Providers X and GitHub at launch (config `identityProviders`); the Safe adds more (add-only).
   `IdentityClaims.claim(Claim, sigs)`: EIP-712 signatures from `threshold` distinct signers (2 of 3), nonce and expiry;
-  pays the signed recipient immediately, no limits, up to 50 tokens per claim. **Option A at deploy** (Argus (M),
+  pays the signed recipient immediately, no limits, up to 50 tokens per claim. ~~**Option A at deploy** (Argus (M),
   2026-10-06): one signing service holds 2 of the 3 keys, the third is cold; the Safe can split them later with
-  `setSignerSet`. Safe powers: signer set and pause, add provider, reassign (never-claimed launches), migrate, remap
+  `setSignerSet`.~~ **Three independent signing services, one key each, 2-of-3** (Argus (M), 2026-10-15; AF-01,
+  AF-70; spec v2.31 R-ID-3): one breach cannot sign a claim; the addresses are deploy inputs (Potato, added last). Safe powers: signer set and pause, add provider, reassign (never-claimed launches), migrate, remap
   tokens, emergency sweeps (to any address).
 - **Creator registry.** Holds each launch's payout config, payee set, `lastActive` and creator of record. Activity
   (payee self-claim, heartbeat, identity claim, creator-of-record claim, payout change) updates `lastActive`; keeper or
@@ -533,7 +752,9 @@ Covering every Zap sell by the 20% rule would need 1,010,000, above Argus (M)'s 
 - **Takeover desk.** `applyForTakeover(token, tweetId, contact)` pulls 10% of supply (`holdBps` 1,000) and a 250 USDC
   fee. `approve(token, appId)` (Safe) requires exactly one open application, `minAge` passed, not lapsed (14 days), and
   no payee activity for `inactivityWindow` (3 days); atomically it hands the stream to the applicant, burns 5% of supply
-  (`burnBps` 500) and returns the rest of the deposit. Refunds are pull balances. Identity-mode launches are not
+  (`burnBps` 500) and returns the rest of the deposit. Refunds are pull balances: the deposit always, the fee too on an
+  expiry or a cancellation; **on a rejection the fee goes to the router** (v2.32, AF-102: a contest griefer pays 250
+  USDC per round). Identity-mode launches are not
   takeover-eligible (`IdentityLaunchNotTakeoverEligible`, Delta D1 I11). Deploy values: deploy config `.line.takeoverDesk`.
 
 ### 4.8 Pause and LineControl
@@ -552,7 +773,7 @@ bundle 1 (idempotent) and the final step is `LineControl.unpause()` after the ca
   enforced on chain since Delta D1 I5), with a 64/63 gas-starvation guard.
 - **Shared bond price:** one stored price per quote from its primary pool, reused by every launch on that quote;
   `refreshBondPrice(quote)` is permissionless; `setPricePools` clears it.
-- **Deploy routes (Tooling D1 PRICE-1, Argus (M), 2026-10-08):** EURC and ARGUS are TWAP-only (one pool each, band 0);
+- **Deploy routes (Tooling D1 PRICE-1, Argus (M), 2026-10-08; ~~run A12, 2026-10-25: EURC on two TWAP pools, Aero Lite primary and Uniswap v3 fee 500, band 25, DR-C-108~~; run A17, 2026-10-27: EURC on its Uniswap v3 fee-500 pool alone, band 0, DR-C-109; ARGUS TWAP-only; one-pool quotes at deploy XAUM, ARGUS, EURC, GBPA and WETH once admitted):** ~~EURC and ARGUS are TWAP-only (one pool each, band 0)~~;
   rule: never add a v4 route next to two TWAPs.
 - Safe changes to price pools are instant and reach every existing launch's bond level (accepted, §15).
 
@@ -629,11 +850,11 @@ unit tests (`INVARIANT_COVERAGE.md` §5).
 | I-8 | Exclusions change only in the launch tx and via `markPool` | `invariant_I_8_exclusionsFrozen` | §1 |
 | I-9 | CREATE2 targets fold in Portal and caller; salts not reusable; factories Portal-only | `invariant_I_9_factoriesPortalOnly` (refusal must be exactly `NotPortal`) | salt reuse: P1d tests |
 | I-10 | Identity claims: signed recipient only, owed only, threshold signers, no replay, paused pays nothing | `invariant_I_10_identityClaims` | `p3/ArgusV6IdentityClaimsInvariant.t.sol` |
-| I-11 | CTO rules, activity sources, full refunds, `expire` available | `invariant_I_11_cto` | `p2b/ArgusV6TakeoverDeskInvariant.t.sol` |
+| I-11 | CTO rules, activity sources, refunds (the deposit; the fee unless rejected, AF-102), `expire` available | `invariant_I_11_cto` | `p2b/ArgusV6TakeoverDeskInvariant.t.sol` |
 | I-12 | Lane executor bounds (bucket, bound, `MIN_FILL`, `minCrankRaw`, skips, `MAX_STEP`, one crank per K) | `invariant_I_12_laneExecutor` | `testFuzz_I_12_perGroupLevels`, `testFuzz_I_12_twoCranksPerBlock`; "quiet pools always crank": P4 tests |
 | I-13 | The pause affects only `launch` | `invariant_I_13_pauseAffectsOnlyLaunch` (refusal must be exactly `LaunchesPaused`) | — |
 | I-14 | Basket fully collateralised; exact mint/redeem; Zap empty after a tx | `invariant_I_14_basketCollateralisedZapEmpty` | `p2b/ArgusV6BasketInvariant.t.sol` |
-| I-15 | Start mcap within one tick-spacing; bond latches only on a fresh read, never falsely | `invariant_I_15_bondNeverFalse` | start mcap, refresh lag, dead pools: P1c tests |
+| I-15 | Start mcap within one tick-spacing; bond latches only on a fresh read, never falsely | `invariant_I_15_bondNeverFalse` (**AF-41:** the harness now takes every launch's opening tick at the start of every handler call; R2's ci-profile failure was a harness artefact, its replay is `test_I15_zapBeforeSwapInBlock_AF41`; 512 × 500 passes) | start mcap, refresh lag, dead pools: P1c tests |
 | I-16 | No oracle failure can revert a swap (coverage as in §4.2) | `invariant_I_16_oracleFailureNeverRevertsSwap` | `fullline/fork/BondLatchGasSweep.t.sol`, `fullline/fork/BondReadMultiHop.t.sol` |
 | I-17 | Only the launch's own position adds liquidity | `invariant_I_17_onlyOwnPositionAddsLiquidity` | §1 |
 | I-18 | No same-block attacker profit at any allowed tax | `invariant_I_18_noSameBlockProfit` | fork attack suite (P4) |
@@ -665,11 +886,14 @@ Signed off by Argus (M) on the dates given in spec §15.
 | Entry | What is accepted | Consequence |
 |---|---|---|
 | AR-2 | Snipe-listed EOAs may buy from launch block + 1 | They skip the surcharge in the 3-second window |
-| AR-3 | The opening buy is uncapped below the bond | Up to about 76% of supply can go to the opening buy |
+| ~~AR-3~~ | ~~The opening buy is uncapped below the bond~~ **Struck in v2.32 (J10, AF-100):** the opening buy is uncapped and may cross the bond | ~~Up to about 76% of supply can go to the opening buy~~ |
 | AR-4 | The Safe is the final authority on CTOs | Trust in the Safe |
 | AR-5 | Circle (or any issuer) may blocklist an address | A blocked recipient's own payout reverts; nobody else's does |
 | Safe instant powers | Recovery, reassignment, migration, emergency sweep, router wallets and ratio, fee share | Notices are policy, not code |
-| Unbounded identity risk | Claims are immediate and unlimited | A hacked social account drains that identity's balance; under option A one compromised signing service can sign any claim until the Safe splits the keys; no cancel window |
+| Unbounded identity risk | Claims are immediate and unlimited | A hacked social account drains that identity's balance; ~~under option A one compromised signing service can sign any claim until the Safe splits the keys~~ two compromised signing services (of three independent ones, AF-70) can sign any claim; no cancel window |
+| Single price source for EURC and ARGUS (PRICE-1; AF-02, M 2026-10-15) | One TWAP pool each, no v4 cross-check | EURC's pool at 1.32× its liquidity floor; moving ARGUS's pool 5% costs about $3,289 at the floor; a manipulated TWAP sets start caps and bond levels on that quote; the keeper's deviation alert is the guard (AF-29) |
+| Bond lag with the keeper's refresh off (AF-03, AF-73; M 2026-10-16) | The badge latches on the next read-capable swap (about 542,500 gas) unless the shared price is fresh | 11.4% of swaps can read; a 35 s median gap on an active pool, 266 s in the worst tenth; every Argus-site trade latches; the refresh can be turned on with no redeploy |
+| Vault: double entry point, rebase and reflection yield (AF-62, AF-63) | Third-party tokens only; the Safe could sweep locked tokens through a second address, and yield is sweepable surplus | Only the Safe sweeps; documented in the vault doc §5.2 and the "Lock tokens" copy |
 | Buyback pacing | The bucket caps buybacks at θ/2 per ~10 min | On hot launches buybacks trail fee income; a long-hold attacker can front-run buybacks for small, bucket-bounded profits |
 | Crank-safety evidence | Fork tests reproduced the one-block result and ≈10-min floor for option C | (Reproduced on the real contracts in P4, spec §13 E1h) |
 | 80% revenue to the hot dev wallet | `buybackWallet` is a hot EOA | Changeable by the Safe |
@@ -683,7 +907,8 @@ Signed off by Argus (M) on the dates given in spec §15.
 | No launch-price limit | No limit beyond R-QR-3's rules | A held, stale or thin-quote price is not checked on chain |
 | Instant price-pool change (DEC-8) | The Safe can change price pools at once | A wrong source can mark every unbonded launch on that quote bonded, permanently |
 | Creator of record keeps a launch CTO-proof | A free claim every 3 days blocks CTO | Remedy: the Safe moves the payee with `recoverLeg` on request |
-| Contest griefing | A 10% holder can re-apply after each rejection | Costs the griefer one 10% deposit per round; the Safe rejects then approves in one batch |
+| Contest griefing | A 10% holder can re-apply after each rejection | Costs the griefer one 10% deposit per round (returned) and, since v2.32 (AF-102), the 250 USDC fee per round (kept, to the router); the Safe rejects then approves in one batch |
+| Dust sells in second 0 (v2.32, AF-104) | The tax rounds up and the surcharge rounds down | A sell of under 100 base units of the quote in the surcharge window can pay up to its whole gross |
 | Snipe list keys on `tx.origin` | A listed bundler exempts everything it carries | Creator's choice |
 | ARGUS taxes its own v3 pool transfers | A USDC/ARGUS basket's Zap sell delivers constituents, not USDC | — |
 | FEES-7, FEES-4 | Accepted as Low / Info, skipped (2026-10-07) | No change |
@@ -720,7 +945,7 @@ From `AUDIT_CHANGELOG.md`'s master table (status "Accepted"), plus the keeper's 
 
 | ID | Severity | What | Status | Consequence |
 |---|---|---|---|---|
-| GOV-02 (Portal 8) | High | One hot key attests identities | Accepted (§15, unbounded identity risk); V6 uses a 2-of-3 set (option A at deploy) | See §7.1 |
+| GOV-02 (Portal 8) | High | One hot key attests identities | Accepted (§15, unbounded identity risk); V6 uses a 2-of-3 set, ~~option A at deploy~~ **independent at deploy (AF-70)** | See §7.1 |
 | HOOK-03 (Portal 8) | Medium | Blocklisted escrow / treasury | Payout side accepted (AR-5); trading brick fixed | A blocked recipient's payout reverts |
 | PORTAL-13 (Portal 8) | Medium | Opening buy uncapped | Accepted (AR-3) | §7.1 |
 | CREATOR-01 (Portal 8) | Medium | Takeover not as designed | Redesigned; Safe authority accepted in part (AR-4) | §7.1 |
@@ -732,7 +957,9 @@ From `AUDIT_CHANGELOG.md`'s master table (status "Accepted"), plus the keeper's 
 | R2-C-1 | Low | `releaseMany` is all-or-nothing against planted locks | Accepted (DR-C-91; spec R-VV-6 note) | A stranger can make `releaseMany(locksOf(b))` revert; `release(id)` still pays; no wei at risk |
 | R2-C-4 | Info | Locks naming a creator can be forged; per-beneficiary index spammable | Accepted (DR-C-92) | The dev lock is identified only by the launch transaction's `Locked` with depositor = Portal |
 | R2-C-5 | Info | `correctDexFactoryKind`'s premise holds for single-shape factories only | Accepted (DR-C-93) | No new power (the Safe can already add any factory) |
-| RA-C-1 | Medium | The Zap's sell tail after the bond read exceeds 204,000 | Accepted, §15 entry (DR-C-95, option D) | §4.2 |
+| RA-C-1 | Medium | The Zap's sell tail after the bond read exceeds 204,000 | Accepted, §15 entry (DR-C-95, option D); **AF-60 (2026-10-16): §15 and I-16 now state the real condition, a gas band, even with a working registry (DR-C-97)** | §4.2 |
+| AF-61 | Low | `wire` does not check the vault slot against the PoolManager, PositionManager, FeeRouter or Portal | Accepted on chain; stage B and the pre-wire check refuse it (DR-C-98) | A wrong config is refused before `wire` |
+| AF-62, AF-63 | Low | Vault: double-entry-point tokens; rebase / reflection yield | Accepted, documented (DR-C-99, DR-C-100) | §7.1 |
 | RA-T-1 | Low | A loopback proxy passes the rehearsal guard's block-hash tie | Accepted (DR-D-38) | The tie proves the same chain only; the attacker must already be on the deploy machine |
 | RA-T-7 | Info | `_otherLocksOf` walks every lock of the Safe | Accepted (DR-D-41) | Spam locks make `CanaryPortal9Status` slower, never wrong |
 | RA-T-8 | Info | Event-scan cross-check coverage can shrink under rate limits | Accepted (DR-D-41) | Read `crossChecked` / `chunks` in each scan report |
@@ -770,19 +997,27 @@ check and scan, **`LineControl.unpause()`**, sell-back, live acceptance.
 | Tool | Role |
 |---|---|
 | `tools/portal9-deploy` | `launchmath`, `predict`, `bundle`, `check`, `prewire`, `safe-creation`, `etherscan`, `etherscan-launch`; never broadcasts or signs |
-| `tools/portal9-broadcast` | The only way a key broadcasts (`stage-a`, `stage-b`, `canary-trade`, `canary-crank`, `canary-claim`); hardware wallet or keystore only; refuses an unapproved config |
+| `tools/portal9-broadcast` | The only way a key broadcasts (`stage-a`, `stage-b`, `canary-trade`, `canary-claim`; **AF-10: `canary-crank` refused, 12.7 is the keeper's driver**; **AF-18: `canary-trade-usdc`, the three USDC-moving canary buys with cast, 8 rounds, the fill less 1%**); hardware wallet or keystore only; refuses an unapproved config, a stand-in role (AF-93) and a URL as `--rpc-url` (AF-13: `--rpc-url arc`) |
+| `tools/deploy-config/remeasure.py` (AF-11, AF-91) | `freshness`, `diff`, `approve` (banded), `check`: the freshness extension (runbook §3.2) |
 | `tools/deploy-config/verify_batch.py` | `anchors` and `verify`: decodes and binds every call and argument of a Safe batch, checks owners, threshold and the SafeTx hash against an out-of-band anchor sheet |
 | `tools/deploy-config/preflight.py`, `measure.py`, `safe_creation.py` | Input preflight, config re-measure, Safe creation check |
 | `tools/portal9-eventscan` | Read-only log replay, `--stage configured` and `--stage final`, run twice on two RPCs |
 | `tools/portal9-rehearsal` | The whole path on a loopback anvil fork with stand-in accounts |
 
-**The canaries:** nine Safe launches (USDC, EURC, cirBTC, XAUM, WETH, ARGUS, GBPA, bUSDC-EURC, bUSDC-ARGUS) at Safe
-nonces 3–11, a fund batch (nonce 12), a claims batch (nonce 13), then the unpause (nonce 14 → `nonce()` 15). The EURC
+**The canaries:** ~~nine Safe launches (USDC, EURC, cirBTC, XAUM, WETH, ARGUS, GBPA, bUSDC-EURC, bUSDC-ARGUS) at Safe
+nonces 3–11, a fund batch (nonce 12), a claims batch (nonce 13), then the unpause (nonce 14 → `nonce()` 15)~~ **eight
+Safe launches since run A12 (USDC, EURC, cirBTC, XAUM, ARGUS, GBPA, bUSDC-EURC, bUSDC-ARGUS; no WETH canary) at Safe
+nonces 3–10, a fund batch (nonce 11), a claims batch (nonce 12), then the unpause (nonce 13 → `nonce()` 14)** ~~;~~
+**Run A17 (2026-10-27): seven Safe launches (USDC, EURC, cirBTC, XAUM, ARGUS, bUSDC-EURC, bUSDC-ARGUS; no WETH or GBPA
+canary) at Safe nonces 3–9, a fund batch (nonce 10), a claims batch (nonce 11), then the unpause (nonce 12 → `nonce()`
+13); every count and nonce from the canary manifest `tools/portal9-deploy bundle` writes (a skipped or dropped canary
+shifts them, runbook §6.3)**. The EURC
 canary carries a partial dev lock (half of a $50 opening buy locked for the Safe in 7 daily tranches); the Safe keeps
 those tokens (Argus (M), 2026-10-12, DR-OPS-34).
 
 **The event scans:** `--stage configured` after step 10 and `--stage final` at 12.11, each twice on two independent
-official RPCs with the same `--to-block`; both must be `CLEAN` with equal log totals; the final scan expects exactly one
+allowed RPCs with the same `--to-block` (since dRPC's retirement, AF-107: the paid node and `rpc.mainnet.arc.io`); both
+must be `CLEAN` with equal log totals; the final scan expects exactly one
 Portal-deposited `Locked`.
 
 **Inputs the deploy config still needs** (`docs/portal9/deploy/portal9-deploy-config.json`, null or empty today):
@@ -798,7 +1033,7 @@ The config's `.spec` and `.status` fields are informational and still read v2.18
 `ARGUS_PORTAL9_PRD_FINAL_v2.18_2026-10-03.md`, `.status` "APPROVED (v2.18 §0.10) …"; `portal9-deploy-config.anvil.json`'s
 `.spec` is the same); they are left as they are, since the config's sha256 is part of the deploy gate.
 
-**Runbook §1 rows not in the config:** row 8 (a paid `ARC_RPC_URL` and a second official RPC, `ARC_RPC_URL_2`), row 16
+**Runbook §1 rows not in the config:** row 8 (a paid `ARC_RPC_URL` and a second RPC, `ARC_RPC_URL_2`: the paid node and `rpc.mainnet.arc.io`, one each, since dRPC's retirement, AF-107), row 16
 (the audited commit `$AUDIT`, after the external audit), row 17 (funding), row 18 (confirm the Portal 1–7 treasury EOA and
 the Portal 8 treasury Safe, and who holds their keys). Row 10 (the old lock vault) is removed. Potato's questions about
 these inputs are in [`OPEN_QUESTIONS_FOR_POTATO.md`](OPEN_QUESTIONS_FOR_POTATO.md).
@@ -888,6 +1123,13 @@ Critical or High; every Medium fixed or accepted in writing by Argus (M). Potato
 Q-27-4); its scope includes the vesting vault and the dev lock (spec §12 P6). Draft package: `AUDIT_PACKAGE_DRAFT.md`.
 
 ### 10.2 Tests
+
+**AF-81 (2026-10-16), the P9 audit final run A** (`portal9/audit-final-1`, on a 16 GB machine: no full cold build;
+targeted builds from a warm cache): `make test` **69 suites, 663 passed, 0 failed** (R2: 68 / 660 at the tag; new: the F1
+band suite and three tests); `forge build -D warnings` passes after the three `view` fixes and 67 forge-lint annotations
+(AF-40); I-15 alone at 512 × 500: pass, 256,000 calls; `make pytests` deploy-config 277, eventscan 61, replay 6,
+check-reqs 18; `check-reqs --strict` PASS (119 / 119, and 28 / 28 amended requirements dated, AF-44); `make
+audit-index` 762 rows (§22–§23 new), 0 misses. Fork suites not run (no `ARC_RPC_URL` on that machine). Session log (al).
 
 From the last recorded full run (session log entry dated 2026-10-13, "Re-audit…", local, one command at a time):
 - **Forge: 856 passed, 0 failed.** Groups: p1a 84 + 15, p1b 50 + 8, p1c 36 + 8, p1d 60 + 9, p2a 42, p2b 83 + 8, p3 38 + 2,

@@ -40,9 +40,21 @@
   },
   {
    "id": "D6",
-   "desc": "refund forgets the USDC fee",
-   "find": "        _credit(a.applicant, address(usdc), a.snap.fee);\n",
+   "desc": "refund forgets the USDC fee (expired and cancelled; re-anchored by AF-102)",
+   "find": "        else _credit(a.applicant, address(usdc), a.snap.fee);\n",
    "replace": ""
+  },
+  {
+   "id": "D6b",
+   "desc": "AF-102: a rejected application's fee is refunded, not credited to the router",
+   "find": "        if (status == Status.REJECTED) routerFeesOwed += a.snap.fee;\n        else _credit",
+   "replace": "        if (false) routerFeesOwed += a.snap.fee;\n        else _credit"
+  },
+  {
+   "id": "D6c",
+   "desc": "AF-102: a rejected application's fee is neither refunded nor credited (stranded in the desk)",
+   "find": "        if (status == Status.REJECTED) routerFeesOwed += a.snap.fee;\n",
+   "replace": "        if (status == Status.REJECTED) {}\n"
   },
   {
    "id": "D7",

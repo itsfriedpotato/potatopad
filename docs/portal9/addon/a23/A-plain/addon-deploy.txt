@@ -1,0 +1,118 @@
+substituted, as a fork needs: signer_checks -> --unlocked; require_approved -> the forge gate's rehearsal branch; addon_env -> the .anvil files. Every other gate of addon_main runs as written.
+portal9-deploy: note: AUDIT is not set; rehearsal config portal9-deploy-config.anvil.json (`_standIns`) is not bound to an audited commit
+portal9-deploy: note: 32 address(es) in the config are all one case (no EIP-55 checksum); tools/deploy-config/preflight.py lists the inputs among them
+portal9-deploy: portal9-predicted-addresses.anvil.json equals the recomputed predictions
+portal9-broadcast: forge script script/DeployAddon.s.sol:BroadcastAddon --rpc-url http://127.0.0.1:8575/… --sender 0xDe91000000000000000000000000000000000DE9
+Safe creation verified: tx 0x73a66869788e3a1924ebe64f8c0b4f22dcca39de85777369d453ccc37e8eaa19 (block 23,926,207, from 0x1818000000000000000000000000000000001818)
+  createProxyWithNonce on the canonical v1.4.1 SafeProxyFactory 0x4e1dcf7ad4e460cfd30791ccc4f9c8a4f820ec67
+  singleton 0x41675c099f32341bf84bfc5382af534df5c7461a (Safe); setup delegatecall: none (to 0x0000000000000000000000000000000000000000); slot 0 after creation: 0x41675c099f32341bf84bfc5382af534df5c7461a
+  2 owners, threshold 2, fallbackHandler 0x0000000000000000000000000000000000000000, payment 0 (paymentReceiver 0x0000000000000000000000000000000000000000, inert); 2 logs, none unexpected
+No files changed, compilation skipped
+Script ran successfully.
+
+== Logs ==
+  0xA3A5e606504b474c735F00f9f0CFFa2Db0C037a2 ArgusV6V4PriceRecorder 9238
+  0x78f759D30D942d0707546835268f1E15D29FC893 ArgusV6V4RecordedTwapReader 3941
+  0xEB3CF340b5780CC08088f5D982a777f36f05222f ArgusV6SafePriceFeed 1495
+  0x27A5e7b1DA325d5902B5d9A0EF7d89fF4E3749D0 ArgusV6SafePriceReader 1274
+  addon deploy: 4 contracts at their predictions, values read back
+
+## Setting up 1 EVM.
+
+==========================
+
+Chain 5042
+
+Estimated gas price: 1.000000014 gwei
+
+Estimated total gas used for script: 5386248
+
+Estimated amount required: 0.005386248075407472 ETH
+
+==========================
+
+SIMULATION COMPLETE. To broadcast these transactions, add --broadcast and wallet configuration(s) to the previous command. See forge script --help for more.
+
+Transactions saved to: $S/wt-plain/contracts-portal9-addon/broadcast/DeployAddon.s.sol/5042/dry-run/run-latest.json
+
+Sensitive values saved to: $S/wt-plain/contracts-portal9-addon/cache/DeployAddon.s.sol/5042/dry-run/run-latest.json
+
+addon_main --simulate: exit 0
+portal9-deploy: note: AUDIT is not set; rehearsal config portal9-deploy-config.anvil.json (`_standIns`) is not bound to an audited commit
+portal9-deploy: note: 32 address(es) in the config are all one case (no EIP-55 checksum); tools/deploy-config/preflight.py lists the inputs among them
+portal9-deploy: portal9-predicted-addresses.anvil.json equals the recomputed predictions
+portal9-broadcast: forge script script/DeployAddon.s.sol:BroadcastAddon --rpc-url http://127.0.0.1:8575/… --sender 0xDe91000000000000000000000000000000000DE9
+Safe creation verified: tx 0x73a66869788e3a1924ebe64f8c0b4f22dcca39de85777369d453ccc37e8eaa19 (block 23,926,207, from 0x1818000000000000000000000000000000001818)
+  createProxyWithNonce on the canonical v1.4.1 SafeProxyFactory 0x4e1dcf7ad4e460cfd30791ccc4f9c8a4f820ec67
+  singleton 0x41675c099f32341bf84bfc5382af534df5c7461a (Safe); setup delegatecall: none (to 0x0000000000000000000000000000000000000000); slot 0 after creation: 0x41675c099f32341bf84bfc5382af534df5c7461a
+  2 owners, threshold 2, fallbackHandler 0x0000000000000000000000000000000000000000, payment 0 (paymentReceiver 0x0000000000000000000000000000000000000000, inert); 2 logs, none unexpected
+No files changed, compilation skipped
+Script ran successfully.
+
+== Logs ==
+  0xA3A5e606504b474c735F00f9f0CFFa2Db0C037a2 ArgusV6V4PriceRecorder 9238
+  0x78f759D30D942d0707546835268f1E15D29FC893 ArgusV6V4RecordedTwapReader 3941
+  0xEB3CF340b5780CC08088f5D982a777f36f05222f ArgusV6SafePriceFeed 1495
+  0x27A5e7b1DA325d5902B5d9A0EF7d89fF4E3749D0 ArgusV6SafePriceReader 1274
+  addon deploy: 4 contracts at their predictions, values read back
+
+## Setting up 1 EVM.
+
+==========================
+
+Chain 5042
+
+Estimated gas price: 1.000000014 gwei
+
+Estimated total gas used for script: 5386248
+
+Estimated amount required: 0.005386248075407472 ETH
+
+==========================
+
+SIMULATION COMPLETE. To broadcast these transactions, add --broadcast and wallet configuration(s) to the previous command. See forge script --help for more.
+
+Transactions saved to: $S/wt-plain/contracts-portal9-addon/broadcast/DeployAddon.s.sol/5042/dry-run/run-latest.json
+
+Sensitive values saved to: $S/wt-plain/contracts-portal9-addon/cache/DeployAddon.s.sol/5042/dry-run/run-latest.json
+
+portal9-broadcast: forge script script/DeployAddon.s.sol:BroadcastAddon --rpc-url http://127.0.0.1:8575/… --sender 0xDe91000000000000000000000000000000000DE9 --broadcast --slow --unlocked
+No files changed, compilation skipped
+Script ran successfully.
+
+== Logs ==
+  0xA3A5e606504b474c735F00f9f0CFFa2Db0C037a2 ArgusV6V4PriceRecorder 9238
+  0x78f759D30D942d0707546835268f1E15D29FC893 ArgusV6V4RecordedTwapReader 3941
+  0xEB3CF340b5780CC08088f5D982a777f36f05222f ArgusV6SafePriceFeed 1495
+  0x27A5e7b1DA325d5902B5d9A0EF7d89fF4E3749D0 ArgusV6SafePriceReader 1274
+  addon deploy: 4 contracts at their predictions, values read back
+
+## Setting up 1 EVM.
+
+==========================
+
+Chain 5042
+
+Estimated gas price: 1.000000014 gwei
+
+Estimated total gas used for script: 5386248
+
+Estimated amount required: 0.005386248075407472 ETH
+
+==========================
+
+
+==========================
+
+ONCHAIN EXECUTION COMPLETE & SUCCESSFUL.
+
+Transactions saved to: $S/wt-plain/contracts-portal9-addon/broadcast/DeployAddon.s.sol/5042/run-latest.json
+
+Sensitive values saved to: $S/wt-plain/contracts-portal9-addon/cache/DeployAddon.s.sol/5042/run-latest.json
+
+addon_main broadcast: exit 0
+addon tx 0x06aa27f16dc600dffdff1ae3a5311e03861daaf9744142c7ea96d204bbc562f4 gas 2057561 status 0x1 limit 2991977
+addon tx 0xf99ab12e5bceb43d3c371add9d1182409b24da7ef90a87baed0009928cb26faf gas 906940 status 0x1 limit 1327486
+addon tx 0xebc6950e59436db0027b7c651b4031458b9f1d6e6821dfb814876df9239a73b8 gas 380507 status 0x1 limit 572198
+addon tx 0x88bea82cc462761c98fc921e316172a4437a46b2ddbd9eb5982d0b3b0d06daca gas 329590 status 0x1 limit 494587
+addon TOTAL 4 gas 3674598

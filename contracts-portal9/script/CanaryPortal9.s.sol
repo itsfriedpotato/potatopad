@@ -52,7 +52,8 @@ interface IUniversalRouterV4 {
 }
 
 /// @title Portal9Canary - §10 step 6 (the canary, spec v2.22 R18 Q1 / R17c) as Safe transactions and forge scripts:
-///        one launch per admitted quote and per standard basket, each ONE Safe transaction `approve(Portal, maxSeedQuote)`
+///        one launch per admitted quote (`admitAtDeploy`; six since run A12, M 2026-10-25: WETH is admitted later,
+///        runbook 6.4; five since run A17, M 2026-10-27: GBPA too) and per standard basket, each ONE Safe transaction `approve(Portal, maxSeedQuote)`
 ///        -> `unpause` -> `launch` (the Safe is the creator; payout WALLET = the Safe) -> `pause` -> `approve(Portal, 0)`,
 ///        so launches are never publicly open before the canary passes and the Safe keeps no allowance to the Portal.
 ///        V5: ONE of them (`DEV_LOCK_QUOTE`) also makes an opening buy with a partial dev lock (`_isDevLockCanary`);
@@ -69,7 +70,21 @@ interface IUniversalRouterV4 {
 ///           executes each canary batch -> the Safe executes the canary-fund batch -> CanaryPortal9Trade (x8, >= 1 block
 ///           apart) -> CanaryPortal9Status (until every reference has converged) -> CanaryPortal9Crank -> the Safe's
 ///           claims batch -> the dry-runs -> `unpause`
+///         THE CANARY MANIFEST (run A12, M 2026-10-25). The canary set is whatever `CanaryPortal9SafeBundles` built,
+///         recorded by `tools/portal9-deploy bundle` in `portal9-canary-manifest<variant>.json` (`PORTAL9_CANARY_MANIFEST`,
+///         default `docs/portal9/deploy/portal9-canary-manifest.json`): the canaries with their Safe transaction nonces,
+///         the quotes skipped at the build (`skipped`) and the canaries dropped after it (`dropped`, runbook 6.3's
+///         drained-quote path). A quote that cannot price at the build (`priceUsd` not ok: its pool under its liquidity
+///         floor) refuses the whole build, naming the quote, unless the operator names it in `PORTAL9_CANARY_SKIP_UNPRICED`
+///         (`bundle --skip-unpriced <QUOTE>`, one name per skipped quote: never silent); the other canaries are built and
+///         the manifest records the skip. Every later script (`_quotes`) takes the set from the manifest, so 12.6's
+///         converged N/N, 12.7's count, the claims and the trades follow it, never a constant.
 abstract contract Portal9Canary is Portal9Bundles {
+    /// @notice The canary manifest (run A12): `PORTAL9_CANARY_MANIFEST`, else the production file beside the config.
+    string internal constant DEFAULT_CANARY_MANIFEST = "/../docs/portal9/deploy/portal9-canary-manifest.json";
+    /// @notice `bundle --skip-unpriced <QUOTE>` (comma-separated names): a quote that cannot price is skipped only when
+    ///         named here; the production gate takes it (it is set by tools/portal9-deploy, not a CANARY_* override).
+    string internal constant SKIP_UNPRICED_ENV = "PORTAL9_CANARY_SKIP_UNPRICED";
     using StateLibrary for IPoolManager;
 
     string internal constant NAME = "Portal9 Canary";
@@ -99,6 +114,18 @@ abstract contract Portal9Canary is Portal9Bundles {
     /// @notice Whether the canary launch on the quote named `name` (its config symbol) is the dev-lock canary.
     function _isDevLockCanary(string memory name) internal pure returns (bool) {
         return keccak256(bytes(name)) == keccak256(bytes(DEV_LOCK_QUOTE));
+    }
+
+    /// @notice AF-10: whether a canary buy on `quote` moves Arc USDC (`deploy.usdc`): the quote is USDC, or a basket with
+    ///         a USDC constituent (the trader mints the basket units first).
+    function _movesArcUsdc(Portal9Cfg memory c, Portal9Line memory l, address quote) internal view returns (bool) {
+        if (quote == c.usdc) return true;
+        if (!ArgusV6BasketFactory(l.basketFactory).isBasket(quote)) return false;
+        address[] memory cs = ArgusV6Basket(quote).constituents();
+        for (uint256 k; k < cs.length; ++k) {
+            if (cs[k] == c.usdc) return true;
+        }
+        return false;
     }
 
     /// @notice The dev-lock canary's lock (V5; audit round 2 R2-T-2). The vault is permissionless (R-VV-2): anyone who holds
@@ -228,8 +255,126 @@ abstract contract Portal9Canary is Portal9Bundles {
         require(address(portal).code.length > 0, "Portal9: no Portal on this chain");
     }
 
-    /// @notice The canary quotes: every `admitAtDeploy` quote in the config's order, then every standard basket.
+    /// @notice The canary set every step after the build reads (run A12): `_allQuotes` minus the names the manifest
+    ///         lists as `skipped` (at the build) or `dropped` (after it, runbook 6.3). Without a manifest file (the build
+    ///         itself, a harness) nothing is removed.
     function _quotes(Portal9Cfg memory c, Portal9Line memory l)
+        internal
+        view
+        returns (address[] memory q, string[] memory names)
+    {
+        (q, names) = _allQuotes(c, l);
+        string[] memory out = _manifestExcluded();
+        if (out.length == 0) return (q, names);
+        uint256 n;
+        for (uint256 i; i < q.length; ++i) {
+            if (_named(out, names[i])) continue;
+            q[n] = q[i];
+            names[n++] = names[i];
+        }
+        assembly ("memory-safe") {
+            mstore(q, n)
+            mstore(names, n)
+        }
+    }
+
+    /// @notice The manifest file the later scripts read (virtual: a harness points it at no file).
+    function _manifestPath() internal view virtual returns (string memory) {
+        return vm.envOr("PORTAL9_CANARY_MANIFEST", string.concat(vm.projectRoot(), DEFAULT_CANARY_MANIFEST));
+    }
+
+    /// @notice The names the manifest excludes from the canary set: `.skipped[].name` and `.dropped[].name`.
+    function _manifestExcluded() internal view returns (string[] memory names) {
+        string memory p = _manifestPath();
+        if (bytes(p).length == 0 || !vm.isFile(p)) return names;
+        string memory j = vm.readFile(p);
+        uint256 ns = vm.keyExistsJson(j, ".skipped") ? _len(j, ".skipped") : 0;
+        uint256 nd = vm.keyExistsJson(j, ".dropped") ? _len(j, ".dropped") : 0;
+        names = new string[](ns + nd);
+        for (uint256 i; i < ns; ++i) {
+            names[i] = vm.parseJsonString(j, string.concat(".skipped[", vm.toString(i), "].name"));
+        }
+        for (uint256 i; i < nd; ++i) {
+            names[ns + i] = vm.parseJsonString(j, string.concat(".dropped[", vm.toString(i), "].name"));
+        }
+    }
+
+    function _named(string[] memory list, string memory name) internal pure returns (bool) {
+        for (uint256 i; i < list.length; ++i) {
+            if (keccak256(bytes(list[i])) == keccak256(bytes(name))) return true;
+        }
+        return false;
+    }
+
+    /// @notice `PORTAL9_CANARY_SKIP_UNPRICED` as a list (comma-separated; empty when unset).
+    function _skipUnpriced() internal view returns (string[] memory) {
+        string memory raw = vm.envOr(SKIP_UNPRICED_ENV, string(""));
+        if (bytes(raw).length == 0) return new string[](0);
+        return vm.split(raw, ",");
+    }
+
+    /// @notice Whether `quote` prices now (`QuoteRegistry.priceUsd` ok and non-zero; a basket's is its constituents').
+    function _prices(Portal9Line memory l, address quote) internal view returns (bool) {
+        (uint256 price,, bool ok) = ArgusV6QuoteRegistry(l.quoteRegistry).priceUsd(quote);
+        return ok && price != 0;
+    }
+
+    /// @notice The build's canary set (run A12): every candidate of `_allQuotes` that prices now. A candidate that
+    ///         cannot price refuses the build, naming it, unless its name is in `PORTAL9_CANARY_SKIP_UNPRICED`; a name
+    ///         listed there that prices is refused too (a stale flag never skips a live canary). Returns the set and the
+    ///         skipped names (with their quotes), for the manifest.
+    function _buildSet(Portal9Cfg memory c, Portal9Line memory l)
+        internal
+        view
+        returns (address[] memory q, string[] memory names, address[] memory skippedQ, string[] memory skipped)
+    {
+        (q, names) = _allQuotes(c, l);
+        string[] memory skip = _skipUnpriced();
+        for (uint256 i; i < skip.length; ++i) {
+            require(
+                _named(names, skip[i]),
+                string.concat("Portal9 canary: --skip-unpriced ", skip[i], " is not an admitted quote or a standard basket")
+            );
+        }
+        skippedQ = new address[](q.length);
+        skipped = new string[](q.length);
+        uint256 n;
+        uint256 ns;
+        for (uint256 i; i < q.length; ++i) {
+            bool ok = _prices(l, q[i]);
+            bool listed = _named(skip, names[i]);
+            require(
+                ok || listed,
+                string.concat(
+                    "Portal9 canary: ",
+                    names[i],
+                    " cannot price now (QuoteRegistry.priceUsd not ok: its pool is under its liquidity floor, or a basket constituent is); no canary file was written. To build the other canaries without it, name it: tools/portal9-deploy bundle --rpc-url arc --safe-nonce N --skip-unpriced ",
+                    names[i],
+                    " (run A12)"
+                )
+            );
+            require(
+                !(ok && listed),
+                string.concat("Portal9 canary: --skip-unpriced ", names[i], " prices now: drop it from the flag (run A12)")
+            );
+            if (!ok) {
+                skippedQ[ns] = q[i];
+                skipped[ns++] = names[i];
+                continue;
+            }
+            q[n] = q[i];
+            names[n++] = names[i];
+        }
+        assembly ("memory-safe") {
+            mstore(q, n)
+            mstore(names, n)
+            mstore(skippedQ, ns)
+            mstore(skipped, ns)
+        }
+    }
+
+    /// @notice Every candidate canary: each `admitAtDeploy` quote in the config's order, then every standard basket.
+    function _allQuotes(Portal9Cfg memory c, Portal9Line memory l)
         internal
         view
         returns (address[] memory q, string[] memory names)
@@ -250,7 +395,7 @@ abstract contract Portal9Canary is Portal9Bundles {
             names[n] = ArgusV6Basket(q[n]).symbol();
             ++n;
         }
-        assembly {
+        assembly ("memory-safe") {
             mstore(q, n)
             mstore(names, n)
         }
@@ -288,7 +433,8 @@ abstract contract Portal9Canary is Portal9Bundles {
 
     /// @notice The canary launch's parameters for `creator` (the Safe): default canary name, symbol, taxes and
     ///         allocation, payout WALLET = the creator, no snipe list, no opening buy, the hook salt mined for the
-    ///         creator. `maxSeedQuote` = the seed read now plus `CANARY_SEED_TOLERANCE_BPS` (default 500 = 5%, v2.22
+    ///         creator (the Safe is also the launcher, the address key the prediction views take: AF-120 changes nothing
+    ///         for the canaries). `maxSeedQuote` = the seed read now plus `CANARY_SEED_TOLERANCE_BPS` (default 500 = 5%, v2.22
     ///         R17c Q1, rounded up), and the Safe approves exactly `maxSeedQuote`. R17c measured why it cannot be the seed
     ///         exactly: the TWAP-priced seeds moved by one raw unit within minutes on the static anvil fork (EURC 8,885 ->
     ///         8,886), and a launch with `maxSeedQuote` below the live seed reverts `SeedTooExpensive`. Mainnet signing
@@ -660,15 +806,34 @@ contract CanaryPortal9SafeBundles is Portal9Canary {
     /// @dev Not `view` since V5: the dev-lock canary's opening buy is quoted by a reverted dry run (`_quoteOpeningBuy`).
     function run() external {
         (Portal9Cfg memory c, Portal9Line memory l, ArgusV6Portal portal) = _ctx();
-        (address[] memory q, string[] memory names) = _quotes(c, l);
+        // Run A12: the set actually built (an unpriced quote refuses unless named in --skip-unpriced), recorded for the
+        // manifest as PORTAL9_CANARY_SET; every later script reads the manifest, never a constant.
+        (address[] memory q, string[] memory names, address[] memory skippedQ, string[] memory skipped) = _buildSet(c, l);
+        require(q.length > 0, "Portal9 canary: every canary was skipped; nothing to build");
+        (string memory j, string memory set) = _canaryBundles(c, l, portal, q, names);
+        j = _fundAndClaims(c, l, portal, q, names, j);
+        console2.log(string.concat("PORTAL9_SAFE_BUNDLE_CANARY ", j));
+        console2.log(string.concat("PORTAL9_CANARY_SET ", _setJson(set, skippedQ, skipped)));
+    }
+
+    /// @dev One batch per canary; returns the bundle list (open) and the manifest's canary rows (open).
+    function _canaryBundles(
+        Portal9Cfg memory c,
+        Portal9Line memory l,
+        ArgusV6Portal portal,
+        address[] memory q,
+        string[] memory names
+    ) internal returns (string memory j, string memory set) {
         uint256 deadline = block.timestamp + vm.envOr("CANARY_DEADLINE_SECONDS", uint256(7 days));
-        string memory j = "[";
+        set = string.concat('{"block":', vm.toString(block.number), ',"canaries":[');
+        j = "[";
         for (uint256 i; i < q.length; ++i) {
             (SafeTx[] memory t, address token, uint256 seed) = _canaryTxs(l, portal, c.safe, q[i], names[i], deadline);
             require(!portal.isPortal9Launch(token), "Portal9 canary: already launched");
             console2.log(
                 string.concat("  canary ", names[i], ": token ", vm.toString(token), ", seed raw ", vm.toString(seed))
             );
+            set = string.concat(set, i == 0 ? "" : ",", _setRow(names[i], q[i], token));
             j = string.concat(
                 j,
                 i == 0 ? "" : ",",
@@ -683,6 +848,31 @@ contract CanaryPortal9SafeBundles is Portal9Canary {
                 "}"
             );
         }
+    }
+
+    function _setRow(string memory name, address quote, address token) internal pure returns (string memory) {
+        return string.concat(
+            '{"name":"',
+            name,
+            '","quote":"',
+            vm.toString(quote),
+            '","token":"',
+            vm.toString(token),
+            '","file":"canary-',
+            name,
+            '"}'
+        );
+    }
+
+    /// @dev The canary-fund and claims batches appended to the bundle list, which it closes.
+    function _fundAndClaims(
+        Portal9Cfg memory c,
+        Portal9Line memory l,
+        ArgusV6Portal portal,
+        address[] memory q,
+        string[] memory names,
+        string memory j
+    ) internal view returns (string memory) {
         SafeTx[] memory fu = _canaryFundTxs(c, l, q, names);
         j = string.concat(
             j,
@@ -693,7 +883,7 @@ contract CanaryPortal9SafeBundles is Portal9Canary {
             "}"
         );
         SafeTx[] memory cl = _canaryClaimTxs(portal, c.safe, q, names);
-        j = string.concat(
+        return string.concat(
             j,
             ',{"file":"canary-claims","batch":',
             _txBuilderJson(c, "Portal 9 canary claims (10 step 6)", _claimsSummary(cl), cl),
@@ -701,7 +891,32 @@ contract CanaryPortal9SafeBundles is Portal9Canary {
             _notesJson(cl),
             "}]"
         );
-        console2.log(string.concat("PORTAL9_SAFE_BUNDLE_CANARY ", j));
+    }
+
+    /// @dev The manifest's JSON: the canary rows, then every skipped quote (logged as PORTAL9_CANARY_SKIPPED too).
+    function _setJson(string memory set, address[] memory skippedQ, string[] memory skipped)
+        internal
+        view
+        returns (string memory)
+    {
+        set = string.concat(set, '],"skipped":[');
+        for (uint256 i; i < skipped.length; ++i) {
+            console2.log(string.concat("PORTAL9_CANARY_SKIPPED ", skipped[i], " ", vm.toString(skippedQ[i])));
+            set = string.concat(
+                set,
+                i == 0 ? "" : ",",
+                '{"name":"',
+                skipped[i],
+                '","quote":"',
+                vm.toString(skippedQ[i]),
+                '","reason":"priceUsd not ok at block ',
+                vm.toString(block.number),
+                " (its pool under its liquidity floor, or a basket constituent is); skipped by --skip-unpriced ",
+                skipped[i],
+                '"}'
+            );
+        }
+        return string.concat(set, '],"fund":"canary-fund","claims":"canary-claims"}');
     }
 
     function _canarySummary(string memory name, SafeTx[] memory t) internal view returns (string memory) {
@@ -756,6 +971,13 @@ contract CanaryPortal9SafeBundles is Portal9Canary {
 ///         price). For a basket quote the sender first mints the basket units. The sender must be
 ///         `addresses.canaryTrader` (v2.22 R17c Q5), funded by the canary-fund batch; the trader's own Permit2
 ///         approvals are part of each buy. Run it 8 times, at least one block apart.
+///         AF-10 (P9 audit final changes; `R2 J4`): on Arc (a config without `_standIns`) a canary whose buy moves Arc
+///         USDC (the USDC launch, and a basket with a USDC constituent: its mint moves USDC) is NOT bought here: forge
+///         simulates every broadcast call first (DEPLOY-10's gas dry run, `_gasLimitFor`), and revm cannot run Arc
+///         USDC's 0x1800 precompile. AF-18 (M 2026-10-17): those buys run from `tools/portal9-broadcast
+///         canary-trade-usdc` (cast against the node; runbook 12.5); each is listed as `PORTAL9_CANARY_KEEPER_BUY
+///         <name> <token>` (the AF-10 name, kept: the cast tool's list must equal it). A rehearsal (`_standIns`, the
+///         anvil USDC stand-in) buys all.
 contract CanaryPortal9Trade is Portal9Canary {
     function run() external {
         (Portal9Cfg memory c, Portal9Line memory l, ArgusV6Portal portal) = _ctx();
@@ -766,10 +988,15 @@ contract CanaryPortal9Trade is Portal9Canary {
         address trader = msg.sender;
         require(trader == c.canaryTrader, "Portal9 canary: the sender is not addresses.canaryTrader");
         _requireApprovedConfig(c); // Tooling D1 DEPLOY-15
+        bool onArc = !vm.keyExistsJson(c.json, "._standIns");
         _startBroadcast(trader);
         for (uint256 i; i < q.length; ++i) {
             address token = _token(portal, creator, q[i]);
             require(portal.isPortal9Launch(token), "Portal9 canary: execute the canary Safe bundles first");
+            if (onArc && _movesArcUsdc(c, l, q[i])) {
+                console2.log(string.concat("PORTAL9_CANARY_KEEPER_BUY ", names[i], " ", vm.toString(token)));
+                continue; // AF-10 / AF-18: tools/portal9-broadcast canary-trade-usdc buys it (runbook 12.5)
+            }
             uint256 amount = _buyRaw(l, q[i], usd);
             if (ArgusV6BasketFactory(l.basketFactory).isBasket(q[i])) _mintFor(ArgusV6Basket(q[i]), trader, amount);
             require(
@@ -873,9 +1100,16 @@ contract CanaryPortal9Status is Portal9Canary {
 
 /// @title CanaryPortal9Crank - one `LaneExecutor.crank(token)` per canary launch, by `addresses.keeper` (v2.22 R17c Q5:
 ///        the production keeper wallet, so the canary proves its real path; `crank` itself is permissionless).
+/// @notice AF-10 (P9 audit final changes; `R2 J4`): REHEARSAL ONLY (`_standIns`; tools/portal9-rehearsal's
+///         `REHEARSAL_CRANK=canary`). On Arc step 12.7 runs from the keeper's driver: the USDC launch's crank moves Arc
+///         USDC, which forge's gas dry run (`_gasLimitFor`, revm) cannot execute.
 contract CanaryPortal9Crank is Portal9Canary {
+    string internal constant KEEPER_CRANKS =
+        "Portal9 canary: on Arc the canary cranks (runbook 12.7) run from the keeper's driver, not forge: the USDC launch's crank moves Arc USDC, which forge's dry run cannot execute (AF-10)";
+
     function run() external {
         (Portal9Cfg memory c, Portal9Line memory l, ArgusV6Portal portal) = _ctx();
+        require(vm.keyExistsJson(c.json, "._standIns"), KEEPER_CRANKS);
         (address[] memory q, string[] memory names) = _quotes(c, l);
         address creator = vm.envOr("CANARY_CREATOR", address(0));
         require(creator != address(0), "Portal9 canary: set CANARY_CREATOR (the launches' creator)");

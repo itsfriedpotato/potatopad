@@ -6,7 +6,7 @@ Read-only. Nothing here broadcasts or needs a key. Results are in `docs/portal9/
 
 Output and cache go to `$TMPDIR/r10/p8logs/` (`rpc.OUT`).
 
-- **RPC:** `ARC_RPC_URL`, else `https://rpc.mainnet.arc.io`, then `https://rpc.drpc.mainnet.arc.io` (Tooling D1 I9a: official endpoints only). Only `eth_chainId`, `eth_blockNumber`, `eth_getLogs`, `eth_call` and `eth_getBlockByNumber` are allowed.
+- **RPC:** `ARC_RPC_URL`, else `https://rpc.mainnet.arc.io` (Tooling D1 I9a: official endpoints only; AF-107, M 2026-10-16: dRPC retired). Only `eth_chainId`, `eth_blockNumber`, `eth_getLogs`, `eth_call` and `eth_getBlockByNumber` are allowed.
 - **Pacing:** 0.55 s between calls, exponential backoff, and every `eth_getLogs` response cached.
 
 ```

@@ -25,7 +25,9 @@ import {ArcForkRpc} from "../../arc/ArcForkRpc.sol";
 
 /// @notice Spec v2.18 §0 item 10b / §0.10 / §10 steps 3-4: the approved deploy config, applied exactly, on an Arc
 ///         mainnet fork at the block it was measured at (23,926,200, the line's pin). Only the quotes with
-///         `admitAtDeploy` true are admitted: all seven since Tooling D1 I2 (XAUM and GBPA included).
+///         `admitAtDeploy` true are admitted: five since run A17 (M, 2026-10-27): Tooling D1 I2 admitted all seven, run
+///         A12 takes WETH out (its pool under its floor at run A11's head; admitted later by the Safe, runbook 6.4),
+///         run A17 takes GBPA out (its Aero Lite pool drained to Aero's new factory, run A16b; runbook 6.4 too).
 ///         Reads docs/portal9/deploy/portal9-deploy-config.json (written by tools/deploy-config/measure.py), deploys
 ///         LineControl + QuoteRegistry + the three readers + FeeRouter + BasketFactory + Zap, applies every value in the
 ///         file, and checks: every quote prices ok (and every registered pool reads on its own, so a two-pool quote
@@ -181,7 +183,7 @@ contract ArgusV6DeployConfigTest is Test {
             address[] memory cs = vm.parseJsonAddressArray(json, string.concat(b, ".constituentAddresses"));
             uint256[] memory us = vm.parseJsonUintArray(json, string.concat(b, ".unitAmounts"));
             for (uint256 j; j < cs.length; ++j) {
-                if (cs[j] == USDC) ArcUsdc.deal6(SAFE, us[j]);
+                if (cs[j] == USDC) ArcUsdc.give6(SAFE, us[j]);
                 else deal(cs[j], SAFE, us[j]);
                 vm.prank(SAFE);
                 IERC20(cs[j]).approve(address(basketFactory), us[j]);
@@ -280,30 +282,48 @@ contract ArgusV6DeployConfigTest is Test {
         }
     }
 
-    /// @notice Tooling D1 I2 (M, 2026-10-07): all seven quotes are admitted at deploy. XAUM and GBPA (v2.18 Q2 / Q3's
+    /// @notice Tooling D1 I2 (M, 2026-10-07): all seven quotes were admitted at deploy. XAUM and GBPA (v2.18 Q2 / Q3's
     ///         exclusions, the $10k window and trade-count tests) are `admitAtDeploy` true with no `notAdmittedReason`,
-    ///         one TWAP pool each, and the registry admits them like the other five.
+    ///         one TWAP pool each, and the registry admits them like the others. Run A12 (M, 2026-10-25): WETH is NOT
+    ///         admitted at deploy (`admitAtDeploy` false, a `notAdmittedReason`, its route still measured: one pool), so
+    ///         six quotes are admitted and the registry does not admit WETH; EURC prices from two TWAP pools, band 25.
+    ///         Run A17 (M, 2026-10-27): GBPA is NOT admitted at deploy either (the same shape as WETH's), so five are;
+    ///         EURC prices from its Uniswap v3 fee-500 pool alone, band 0 (the Aero Lite pool drained, run A16b).
+    ///         (The function keeps its indexed name; the count it pins is the config's.)
     function test_deployConfig_allSevenAdmitted() public view {
         address xaum = 0x178b01f61CBeA1D2a5581Fe1621Be607835EC349;
         address gbpa = 0xbBe6aAB0Ed76e90AeA0d1cd978EC231c8AdCDF8b;
+        address weth = 0x128cC466B61f542da60c70e3aA11c10e19B84EDB;
+        assertEq(vm.parseJsonAddress(json, ".quotes.WETH.address"), weth);
+        assertFalse(vm.parseJsonBool(json, ".quotes.WETH.admitAtDeploy"), "WETH not at deploy (run A12)");
+        assertTrue(vm.keyExistsJson(json, ".quotes.WETH.notAdmittedReason"), "WETH carries its reason (run A12)");
+        assertFalse(reg.admitted(weth), "WETH not admitted (run A12)");
+        assertEq(_len(".quotes.WETH.pricePools"), 1, "WETH's route is still measured (one pool)");
+        assertEq(_len(".quotes.EURC.pricePools"), 1, "EURC: its v3 pool alone (run A17; two in run A12)");
+        assertEq(
+            vm.parseJsonAddress(json, ".quotes.EURC.pricePools[0].pool"),
+            0x6fd5F2fb831940DcD61A98c5B3aCB7D8C6f3bFc1,
+            "EURC's pool: Uniswap v3 fee 500 (run A17)"
+        );
+        assertEq(vm.parseJsonUint(json, ".quotes.EURC.maxDeviationBps"), 0, "EURC band 0: one pool (run A17)");
         assertEq(vm.parseJsonAddress(json, ".quotes.XAUM.address"), xaum);
         assertEq(vm.parseJsonAddress(json, ".quotes.GBPA.address"), gbpa);
         assertTrue(vm.parseJsonBool(json, ".quotes.XAUM.admitAtDeploy"), "XAUM at deploy (Tooling D1 I2)");
-        assertTrue(vm.parseJsonBool(json, ".quotes.GBPA.admitAtDeploy"), "GBPA at deploy (Tooling D1 I2)");
+        assertFalse(vm.parseJsonBool(json, ".quotes.GBPA.admitAtDeploy"), "GBPA not at deploy (run A17)");
         assertFalse(vm.keyExistsJson(json, ".quotes.XAUM.notAdmittedReason"));
-        assertFalse(vm.keyExistsJson(json, ".quotes.GBPA.notAdmittedReason"));
+        assertTrue(vm.keyExistsJson(json, ".quotes.GBPA.notAdmittedReason"), "GBPA carries its reason (run A17)");
         assertTrue(reg.admitted(xaum), "XAUM admitted");
-        assertTrue(reg.admitted(gbpa), "GBPA admitted");
+        assertFalse(reg.admitted(gbpa), "GBPA not admitted (run A17)");
         assertEq(_len(".quotes.XAUM.pricePools"), 1);
-        assertEq(_len(".quotes.GBPA.pricePools"), 1);
+        assertEq(_len(".quotes.GBPA.pricePools"), 1, "GBPA's route is still measured (one pool)");
         uint256 admittedCount;
         for (uint256 i; i < quoteOrder.length; ++i) {
             address quote = vm.parseJsonAddress(json, string.concat(".quotes.", quoteOrder[i], ".address"));
-            assertTrue(_atDeploy(i), quoteOrder[i]);
+            assertEq(_atDeploy(i), quote != weth && quote != gbpa, quoteOrder[i]); // every quote but WETH, GBPA (A17)
             assertEq(reg.admitted(quote), _atDeploy(i), quoteOrder[i]);
             if (_atDeploy(i)) ++admittedCount;
         }
-        assertEq(admittedCount, 7, "all seven quotes at deploy (Tooling D1 I2)");
+        assertEq(admittedCount, 5, "five quotes at deploy (Tooling D1 I2 minus WETH, run A12, and GBPA, run A17)");
     }
 
     /// @notice R-BSK-2 / R-BSK-3: every standard basket creates through the Safe-only factory and prices within 0.5% of

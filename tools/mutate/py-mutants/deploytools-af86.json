@@ -1,0 +1,92 @@
+{
+ "_comment": "AF-86 run A4 item 3 (2026-10-17): one mutant per new Python gate of tools/portal9-broadcast canary-trade-usdc: the AF-11 freshness check, the AF-93 stand-in (offline problems) check, the Safe-nonce check (before round 1 and before every round), the shortfall mint (AF-86 item 5) and the pending-nonce read (run A4 item 1). Killed by tools/deploy-config/test_*.py.",
+ "tests": [
+  "python3",
+  "-m",
+  "unittest",
+  "discover",
+  "-s",
+  "tools/deploy-config",
+  "-p",
+  "test_*.py"
+ ],
+ "mutants": [
+  {
+   "id": "AB1",
+   "file": "tools/portal9-broadcast",
+   "find": "    if head - mab > limit:",
+   "replace": "    if False:",
+   "desc": "AF-11 (AF-86 item 6): canary-trade-usdc sends on a measurement older than max_measure_age(cfg)"
+  },
+  {
+   "id": "AB2",
+   "file": "tools/portal9-broadcast",
+   "find": "    if mab > head:",
+   "replace": "    if False:",
+   "desc": "AF-11 (AF-86 item 6): canary-trade-usdc sends with measuredAtBlock above the head"
+  },
+  {
+   "id": "AB3",
+   "file": "tools/portal9-broadcast",
+   "find": "        require_fresh(cfg, node)\n",
+   "replace": "        pass\n",
+   "desc": "AF-11 (AF-86 item 6): usdc_main never runs the freshness check"
+  },
+  {
+   "id": "AB4",
+   "file": "tools/portal9-broadcast",
+   "find": "    p = pd.preflight.offline_problems(cfg)\n    if p:",
+   "replace": "    p = pd.preflight.offline_problems(cfg)\n    if False:",
+   "desc": "AF-93 (AF-86 item 6): an offline problem (a stand-in role address) does not refuse"
+  },
+  {
+   "id": "AB5",
+   "file": "tools/portal9-broadcast",
+   "find": "    require_offline_clean(cfg)\n",
+   "replace": "    pass\n",
+   "desc": "AF-93 (AF-86 item 6): usdc_main never runs the stand-in check"
+  },
+  {
+   "id": "AB6",
+   "file": "tools/portal9-broadcast",
+   "find": "    if got != want:\n        raise Refused(f\"the Safe's nonce()",
+   "replace": "    if False:\n        raise Refused(f\"the Safe's nonce()",
+   "desc": "AF-86 item 6: the Safe's nonce() is not compared"
+  },
+  {
+   "id": "AB7",
+   "file": "tools/portal9-broadcast",
+   "find": "        require_safe_nonce(cfg, node, safe_nonce(a))\n        return run_usdc_buys",
+   "replace": "        return run_usdc_buys",
+   "desc": "AF-86 item 6: usdc_main skips the Safe-nonce check before round 1"
+  },
+  {
+   "id": "AB8",
+   "file": "tools/portal9-broadcast",
+   "find": "            require_safe_nonce(cfg, node, safe_nonce(a))  # run A4 item 1: before every round, not only round 1",
+   "replace": "            pass",
+   "desc": "AF-86 run A4 item 1: the Safe's nonce() is not re-read before each round"
+  },
+  {
+   "id": "AB9",
+   "file": "tools/portal9-broadcast",
+   "find": "\n        short = max(amount - held, 0)",
+   "replace": "\n        short = amount",
+   "desc": "AF-86 item 5: a resumed basket canary mints the full amount again (re-anchored in run A5 with its line start: AF-109's dry run has the same line, indented deeper)"
+  },
+  {
+   "id": "AB10",
+   "file": "tools/portal9-broadcast",
+   "find": "        if short:\n            n, need",
+   "replace": "        if True:\n            n, need",
+   "desc": "AF-86 item 5: a basket canary that holds its units still sends a (zero) mint and approvals"
+  },
+  {
+   "id": "AB11",
+   "file": "tools/portal9-broadcast",
+   "find": "self.cast(\"nonce\", \"--block\", \"pending\", self.sender)",
+   "replace": "self.cast(\"nonce\", self.sender)",
+   "desc": "AF-86 run A4 item 1: the trader's latest nonce, not pending (a broadcast, unmined send reads \"not sent\")"
+  }
+ ]
+}

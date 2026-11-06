@@ -1,0 +1,183 @@
+{
+ "_comment": "Run A18 (M's brief, 2026-10-27; runbook 6.7): the new refusals. Item 3: venues.py (approve a known POST-DEPLOY venue only; a withdrawal reads every admitted quote's live pools on chain and refuses a venue a route uses; the evidence and the post-check), verify_batch.py's price-venue kind (the call re-derived from the known list; the pins re-read at verify) and a price-pools batch's on-chain venue approval. Item 2: the known-venue refusals (bundle 1, the preflight, a pool's venue kind, ROUTES, the admission winner, the clone check, a factory without code). One guard per mutant; killed by tools/deploy-config/test_venues.py, test_price_pools.py, test_arc_constants.py, test_measure.py, test_preflight.py.",
+ "tests": [
+  "python3",
+  "-m",
+  "unittest",
+  "discover",
+  "-s",
+  "tools/deploy-config",
+  "-p",
+  "test_*.py"
+ ],
+ "mutants": [
+  {
+   "id": "A18-1",
+   "file": "tools/deploy-config/venues.py",
+   "find": "    if action == APPROVE and v[\"stage\"] != ac.POST_DEPLOY:\n",
+   "replace": "    if False:\n",
+   "desc": "a DEPLOY venue (Aero Lite, v3, the PoolManager) can be approved by a venue batch"
+  },
+  {
+   "id": "A18-2",
+   "file": "tools/deploy-config/venues.py",
+   "find": "        raise vb.Refused(f\"{factory} is the {v['addon']} add-on's {v['key']}, not this config's\")\n    if v is None:\n",
+   "replace": "        raise vb.Refused(f\"{factory} is the {v['addon']} add-on's {v['key']}, not this config's\")\n    if False:\n",
+   "desc": "an unknown factory reaches the batch (it crashes instead of a named refusal)"
+  },
+  {
+   "id": "A18-3",
+   "file": "tools/deploy-config/venues.py",
+   "find": "        if rpc is None:\n            raise vb.Refused(\"a withdrawal reads",
+   "replace": "        if False:\n            raise vb.Refused(\"a withdrawal reads",
+   "desc": "a withdrawal is built offline, its live routes never read"
+  },
+  {
+   "id": "A18-4",
+   "file": "tools/deploy-config/venues.py",
+   "find": "        if live:\n",
+   "replace": "        if False:\n",
+   "desc": "a withdrawal under a live route passes"
+  },
+  {
+   "id": "A18-5",
+   "file": "tools/deploy-config/venues.py",
+   "find": "            if venue == vb.lo(factory):\n",
+   "replace": "            if False:\n",
+   "desc": "no live route pool is ever matched to the venue"
+  },
+  {
+   "id": "A18-6",
+   "file": "tools/deploy-config/venues.py",
+   "find": "        if not int.from_bytes(adm, \"big\"):\n            continue\n",
+   "replace": "        if False:\n            continue\n",
+   "desc": "the pools of a quote the registry does not admit are read as live routes"
+  },
+  {
+   "id": "A18-7",
+   "file": "tools/deploy-config/venues.py",
+   "find": "                venue = pool  # a v4 entry's `pool` is the PoolManager; run D3: an add-on entry's, the recorder or the feed\n",
+   "replace": "                venue = \"0x\" + \"00\" * 20\n",
+   "desc": "a v4 (current-price-only) route is not seen on the PoolManager: the v4 venue can be withdrawn under it"
+  },
+  {
+   "id": "A18-8",
+   "file": "tools/deploy-config/venues.py",
+   "find": "    if not approved or kind != vb.b32(v[\"kind\"]):\n",
+   "replace": "    if not approved:\n",
+   "desc": "the post-check accepts the venue approved under another kind"
+  },
+  {
+   "id": "A18-9",
+   "file": "tools/deploy-config/venues.py",
+   "find": "        raise vb.Refused(f\"setPricePools({quote}, [{pool} on {v['key']}], 0) does not pass in an eth_call from the Safe: \"\n                         f\"{e}\")\n",
+   "replace": "        return approved, kind\n",
+   "desc": "the post-check ignores a failing setPricePools simulation"
+  },
+  {
+   "id": "A18-10",
+   "file": "tools/deploy-config/venues.py",
+   "find": "        ok = str(got).lower() == str(want).lower()\n",
+   "replace": "        ok = True\n",
+   "desc": "the evidence never compares a pin"
+  },
+  {
+   "id": "A18-11",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "        if not ok:\n            p.append(f\"pools[{i}]: the registry does not approve",
+   "replace": "        if False:\n            p.append(f\"pools[{i}]: the registry does not approve",
+   "desc": "a price-pools batch on an unapproved venue passes verify"
+  },
+  {
+   "id": "A18-12",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "        ok = len(r) == 64 and int.from_bytes(r[:32], \"big\") == 1 and \"0x\" + r[32:].hex() == b32(x.get(\"venue\") or \"\")\n",
+   "replace": "        ok = len(r) == 64 and int.from_bytes(r[:32], \"big\") == 1\n",
+   "desc": "a venue approved under another kind passes a price-pools verify"
+  },
+  {
+   "id": "A18-13",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "        if rpc is not None:  # run A18: on chain, every pool's venue is approved with its kind\n",
+   "replace": "        if False:\n",
+   "desc": "verify never reads the venue approvals of a price-pools batch"
+  },
+  {
+   "id": "A18-14",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "        same_calls(batch, [venues.expected_call(predicted, sigs, v, action)], f\"price venue {action} {name}\")\n",
+   "replace": "        pass\n",
+   "desc": "a venue batch's call is not re-derived (any factory, kind, flag or target passes)"
+  },
+  {
+   "id": "A18-15",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "        if action == venues.APPROVE and rpc is not None:  # the signer's verify: the venue's pins read live\n",
+   "replace": "        if False:\n",
+   "desc": "the signer's verify does not re-read the venue's pins"
+  },
+  {
+   "id": "A18-16",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "        if kv is None or kv[\"kind\"] != v[\"kind\"] or kv[\"stage\"] != arc_constants.DEPLOY:\n",
+   "replace": "        if kv is None or kv[\"kind\"] != v[\"kind\"]:\n",
+   "desc": "bundle 1's re-derivation accepts a post-deploy venue (0x7F83) in priceVenues"
+  },
+  {
+   "id": "A18-17",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "        if why:\n            p.append(f\"pools[{i}]: {why}\")\n",
+   "replace": "        if False:\n            p.append(f\"pools[{i}]: {why}\")\n",
+   "desc": "a price-pools batch on an unknown factory passes"
+  },
+  {
+   "id": "A18-18",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "        if kv is not None and kv[\"stage\"] == POST_DEPLOY:\n            add(f\".priceVenues[{i}] is the POST-DEPLOY",
+   "replace": "        if False:\n            add(f\".priceVenues[{i}] is the POST-DEPLOY",
+   "desc": "the preflight does not name 0x7F83 in priceVenues"
+  },
+  {
+   "id": "A18-19",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "            if kv is not None and kv[\"stage\"] == POST_DEPLOY:  # run A18\n",
+   "replace": "            if False:\n",
+   "desc": "the preflight does not name 0x7F83 in a route pool"
+  },
+  {
+   "id": "A18-20",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "    if v[\"kind\"] != kind:\n        return f\"factory {factory} is the known",
+   "replace": "    if False:\n        return f\"factory {factory} is the known",
+   "desc": "a known venue is accepted under another kind"
+  },
+  {
+   "id": "A18-21",
+   "file": "tools/deploy-config/measure.py",
+   "find": "            if kind in POST_DEPLOY_VENUE:\n",
+   "replace": "            if False:\n",
+   "desc": "a ROUTES pool on the post-deploy venue is refused only as unknown, not named"
+  },
+  {
+   "id": "A18-22",
+   "file": "tools/deploy-config/measure.py",
+   "find": "        winner = deploy[0][\"key\"] if deploy else None\n",
+   "replace": "        winner = elig[0][\"key\"] if elig else None\n",
+   "desc": "the admission winner can be a pool on a post-deploy venue"
+  },
+  {
+   "id": "A18-23",
+   "file": "tools/deploy-config/measure.py",
+   "find": "    if p.get(\"poolCodeOk\") is False:  # run A18: an Aero CL pool that is not the pinned clone\n",
+   "replace": "    if False:\n",
+   "desc": "an Aero CL pool with unknown code is eligible"
+  },
+  {
+   "id": "A18-24",
+   "file": "tools/deploy-config/measure.py",
+   "find": "        if kind not in (\"UNI_V3_TWAP\", \"AERO_LITE_TWAP\") or not ch.has_code(factory, block):\n",
+   "replace": "        if kind not in (\"UNI_V3_TWAP\", \"AERO_LITE_TWAP\"):\n",
+   "desc": "a factory without code at the block (0x7F83 at the pin) is called"
+  }
+ ]
+}

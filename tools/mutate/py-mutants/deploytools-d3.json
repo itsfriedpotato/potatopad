@@ -1,0 +1,562 @@
+{
+ "_comment": "Run D3 (T3, T4): one mutant per new guard of the add-on's Safe batches and routes. The test command is their own suites, stopping at the first failure.",
+ "tests": [
+  "python3",
+  "-m",
+  "unittest",
+  "discover",
+  "-f",
+  "-s",
+  "tools/deploy-config",
+  "-p",
+  "test_addon_[br]*.py"
+ ],
+ "mutants": [
+  {
+   "id": "D3-25",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "    if not 1 <= spacing <= MAX_MIN_SPACING_S:",
+   "replace": "    if not 0 <= spacing <= MAX_MIN_SPACING_S:",
+   "desc": "minSpacing 0"
+  },
+  {
+   "id": "D3-26",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "    if not 1 <= spacing <= MAX_MIN_SPACING_S:\n",
+   "replace": "    if not 1 <= spacing <= MAX_MIN_SPACING_S + 1:\n",
+   "desc": "minSpacing 3,601"
+  },
+  {
+   "id": "D3-27",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "    if age < spacing or age > spacing * MAX_AGE_SPACINGS:",
+   "replace": "    if age > spacing * MAX_AGE_SPACINGS:",
+   "desc": "maxAge under minSpacing"
+  },
+  {
+   "id": "D3-28",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "    if age < spacing or age > spacing * MAX_AGE_SPACINGS:\n",
+   "replace": "    if age < spacing or age > spacing * MAX_AGE_SPACINGS + 1:\n",
+   "desc": "maxAge over 10 x minSpacing"
+  },
+  {
+   "id": "D3-29",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "    if not 1 <= samples <= MAX_MIN_SAMPLES:",
+   "replace": "    if not 0 <= samples <= MAX_MIN_SAMPLES:",
+   "desc": "minSamples 0"
+  },
+  {
+   "id": "D3-30",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "    if not 1 <= samples <= MAX_MIN_SAMPLES:\n",
+   "replace": "    if not 1 <= samples <= MAX_MIN_SAMPLES + 1:\n",
+   "desc": "minSamples 256"
+  },
+  {
+   "id": "D3-31",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "    if floor == 0:\n",
+   "replace": "    if False:\n",
+   "desc": "a zero floor"
+  },
+  {
+   "id": "D3-32",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "    if window < MIN_WINDOW_S:\n",
+   "replace": "    if window < MIN_WINDOW_S - 1:\n",
+   "desc": "a 599-s window"
+  },
+  {
+   "id": "D3-33",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "    if samples * 2 * spacing < window:",
+   "replace": "    if samples * 2 * spacing + 1 < window:",
+   "desc": "WindowTooThin at its edge"
+  },
+  {
+   "id": "D3-34",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "    if type(ts) is not int or not 1 <= ts <= 32_767:",
+   "replace": "    if type(ts) is not int or not 0 <= ts <= 32_767:",
+   "desc": "tick spacing 0"
+  },
+  {
+   "id": "D3-35",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "    if int(c0, 16) >= int(c1, 16):",
+   "replace": "    if False:",
+   "desc": "currencies out of order"
+  },
+  {
+   "id": "D3-36",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "    if asset not in (c0, c1):",
+   "replace": "    if False:",
+   "desc": "the asset not in the key"
+  },
+  {
+   "id": "D3-37",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "    if counter not in (vb.lo(ac.USDC), vb.ZERO):",
+   "replace": "    if False:",
+   "desc": "any counter"
+  },
+  {
+   "id": "D3-38",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "    if bits in M1_ONLY_FAMILIES:\n",
+   "replace": "    if False:\n",
+   "desc": "Portal 7/8 hooks' M1-only refusal, by name: the return-delta rule still catches them"
+  },
+  {
+   "id": "D3-39",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "    if bits & RETURN_DELTA_FLAGS and bits != TAX_HOOK_BITS:",
+   "replace": "    if False:",
+   "desc": "any return-delta hook"
+  },
+  {
+   "id": "D3-40",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "        return None if got == hook else (f\"the hook {hook} is not the launch's own",
+   "replace": "        return None if got else (f\"the hook {hook} is not the launch's own",
+   "desc": "another launch's hook"
+  },
+  {
+   "id": "D3-41",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "    if len(r) == 32 and int.from_bytes(r, \"big\") == 1:\n        return None\n    return f\"the hook {hook} is not named",
+   "replace": "    return None\n    return f\"the hook {hook} is not named",
+   "desc": "an unnamed hook"
+  },
+  {
+   "id": "D3-42",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "    return BAND_CEILING_HOOKED if int(key[\"hooks\"], 16) else BAND_CEILING_HOOKLESS",
+   "replace": "    return BAND_CEILING_HOOKLESS",
+   "desc": "a hooked feed gets the hookless ceiling"
+  },
+  {
+   "id": "D3-43",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "    if lo == 0 or hi <= lo:",
+   "replace": "    if lo == 0 or hi < lo:",
+   "desc": "lo = hi"
+  },
+  {
+   "id": "D3-44",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "    if lo == 0 or hi <= lo:\n",
+   "replace": "    if hi <= lo:\n",
+   "desc": "lo 0"
+  },
+  {
+   "id": "D3-45",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "    if hi > lo * ceiling:",
+   "replace": "    if hi > lo * ceiling + 1:",
+   "desc": "the ceiling at its edge"
+  },
+  {
+   "id": "D3-46",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "    if abs(new - old) * 10_000 > old * MAX_CHANGE_BPS:",
+   "replace": "    if abs(new - old) * 10_000 > old * MAX_CHANGE_BPS + 10_000:",
+   "desc": "the change limit at its edge"
+  },
+  {
+   "id": "D3-47",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "    if abs(new - old) * 10_000 > old * MAX_CHANGE_BPS:\n",
+   "replace": "    if (new - old) * 10_000 > old * MAX_CHANGE_BPS:\n",
+   "desc": "a fall is unlimited"
+  },
+  {
+   "id": "D3-48",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "        if subject not in ac.ADDON_KINDS:",
+   "replace": "        if False:",
+   "desc": "setPriceReader for a line kind"
+  },
+  {
+   "id": "D3-49",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "    if not named or a != vb.lo(named):\n",
+   "replace": "    if False:\n",
+   "desc": "setKeeper on for anyone (run A23: re-pointed, D3's rule became addon_keeper_problem)"
+  },
+  {
+   "id": "D3-50",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "            if why or int(a, 16) & HOOK_FLAGS_MASK == TAX_HOOK_BITS:",
+   "replace": "            if why:",
+   "desc": "a TaxHook named"
+  },
+  {
+   "id": "D3-51",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "            if live is not None and live != key:",
+   "replace": "            if False:",
+   "desc": "a config's key over the chain's"
+  },
+  {
+   "id": "D3-52",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "        if blk.get(\"removeFeed\") is not True:",
+   "replace": "        if False:",
+   "desc": "a removal unnamed"
+  },
+  {
+   "id": "D3-53",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "        if blk.get(\"clearPrice\") is not True:",
+   "replace": "        if False:",
+   "desc": "a clearing unnamed"
+  },
+  {
+   "id": "D3-54",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "    if type(flag) is not bool:",
+   "replace": "    if False:",
+   "desc": "a non-bool override"
+  },
+  {
+   "id": "D3-55",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "    if price == 0:\n",
+   "replace": "    if False:\n",
+   "desc": "a zero price"
+  },
+  {
+   "id": "D3-56",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "    if expiry <= now or expiry > now + span:",
+   "replace": "    if expiry < now or expiry > now + span:",
+   "desc": "an expiry at now"
+  },
+  {
+   "id": "D3-57",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "    if expiry <= now or expiry > now + span:\n",
+   "replace": "    if expiry <= now:\n",
+   "desc": "an expiry beyond the maximum"
+  },
+  {
+   "id": "D3-58",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "    if why and not flag:",
+   "replace": "    if False:",
+   "desc": "no change limit"
+  },
+  {
+   "id": "D3-59",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "    if flag:\n        print(f\"WARNING:",
+   "replace": "    if False:\n        print(f\"WARNING:",
+   "desc": "no override warning"
+  },
+  {
+   "id": "D3-60",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "    if nonce < after:\n",
+   "replace": "    if False:\n",
+   "desc": "a nonce inside the plan"
+  },
+  {
+   "id": "D3-61",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "        if got < after:\n",
+   "replace": "        if False:\n",
+   "desc": "a chain before 12.11b"
+  },
+  {
+   "id": "D3-62",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "        if len(r) != 32 or int.from_bytes(r, \"big\") != 0:",
+   "replace": "        if False:",
+   "desc": "launches paused"
+  },
+  {
+   "id": "D3-63",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "    if str(want).lower() != got:\n        return f\"the batch was built from another add-on",
+   "replace": "    if False:\n        return f\"the batch was built from another add-on",
+   "desc": "another predicted file"
+  },
+  {
+   "id": "D3-64",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "    if want is None:\n        return \"the batch names no add-on",
+   "replace": "    if False:\n        return \"the batch names no add-on",
+   "desc": "no predicted file named"
+  },
+  {
+   "id": "D3-65",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "        if len(rpc.call(\"eth_getCode\", [asset, \"latest\"], cache=False) or \"0x\") <= 2:",
+   "replace": "        if False:",
+   "desc": "a new asset without code"
+  },
+  {
+   "id": "D3-66",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "        if len(r) != 32 or int.from_bytes(r, \"big\") != q.get(\"decimals\"):",
+   "replace": "        if False:",
+   "desc": "other decimals"
+  },
+  {
+   "id": "D3-67",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "            if not f[\"bandHi\"]:\n",
+   "replace": "            if False:\n",
+   "desc": "a route with no band"
+  },
+  {
+   "id": "D3-68",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "            elif expiry < chain_now(rpc):",
+   "replace": "            elif expiry <= chain_now(rpc):",
+   "desc": "a price valid through its expiry"
+  },
+  {
+   "id": "D3-69",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "            bad += feed_param_problems(params, int(p[\"twapWindow\"]))",
+   "replace": "            pass",
+   "desc": "a thin route"
+  },
+  {
+   "id": "D3-70",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "    if not is_addon_op(batch):\n        return idx",
+   "replace": "    if False:\n        return idx",
+   "desc": "the add-on's ABIs for any batch"
+  },
+  {
+   "id": "D3-71",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "    if is_addon_op(batch):  # run D3 (T3): the recorder and the Safe feed, for an add-on op only",
+   "replace": "    if True:  # run D3 (T3): the recorder and the Safe feed, for an add-on op only",
+   "desc": "the recorder a target for any batch"
+  },
+  {
+   "id": "D3-72",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "    why = addon_batch.addon_predicted_binding_problem(batch, cfg)\n    if why:",
+   "replace": "    why = addon_batch.addon_predicted_binding_problem(batch, cfg)\n    if False:",
+   "desc": "no predicted binding"
+  },
+  {
+   "id": "D3-73",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "    why = addon_batch.after_12_11b_problem(_MANIFEST[\"man\"] if _MANIFEST[\"path\"] else None, nonce, rpc, predicted,\n                                           cfg[\"addresses\"][\"safe\"])\n    if why:",
+   "replace": "    why = addon_batch.after_12_11b_problem(_MANIFEST[\"man\"] if _MANIFEST[\"path\"] else None, nonce, rpc, predicted,\n                                           cfg[\"addresses\"][\"safe\"])\n    if False:",
+   "desc": "no 12.11b gate"
+  },
+  {
+   "id": "D3-74",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "        check_addon_gates(b, cfg, n, predicted, rpc)  # run D3 (T3)\n",
+   "replace": "",
+   "desc": "anchors: no gate"
+  },
+  {
+   "id": "D3-75",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "    check_addon_gates(batch, cfg, a.nonce, predicted, rpc)  # run D3 (T3)\n",
+   "replace": "",
+   "desc": "verify: no gate"
+  },
+  {
+   "id": "D3-76",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "    if (addon_batch.uses_addon(kind, batch_kind(batch)[1], cfg) and n == a.nonce  # run D3 (T3): the Safe's next transaction",
+   "replace": "    if (addon_batch.uses_addon(kind, batch_kind(batch)[1], cfg)  # run D3 (T3): the Safe's next transaction",
+   "desc": "a queued batch simulated"
+  },
+  {
+   "id": "D3-77",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "            and len(batch[\"transactions\"]) == 1):  # (an admission's setPricePools needs its admitQuote: post-check)",
+   "replace": "            ):  # (an admission's setPricePools needs its admitQuote: post-check)",
+   "desc": "an admission simulated call by call"
+  },
+  {
+   "id": "D3-78",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "    if m.group(1).startswith(\"addon \"):  # run D3 (T3): the add-on's Safe batches (addon_batch.py)\n        import addon_batch  # noqa: E402  (it imports this module)\n        if m.group(9) not in addon_batch.OPS:",
+   "replace": "    if m.group(1).startswith(\"addon \"):  # run D3 (T3): the add-on's Safe batches (addon_batch.py)\n        import addon_batch  # noqa: E402  (it imports this module)\n        if False:",
+   "desc": "an unknown add-on op's name"
+  },
+  {
+   "id": "D3-79",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "        addon_batch.check_batch(batch, cfg, predicted, sigs, kind.split(\"-\", 1)[1], name, rpc)",
+   "replace": "        pass",
+   "desc": "an add-on batch not re-derived"
+  },
+  {
+   "id": "D3-80",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "    if venues and venues[0] not in TWAP_VENUES + ADDON_KINDS:",
+   "replace": "    if venues and venues[0] not in TWAP_VENUES:",
+   "desc": "an add-on primary refused"
+  },
+  {
+   "id": "D3-81",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "    twaps = sum(1 for v in venues if v in TWAP_VENUES + ADDON_KINDS)",
+   "replace": "    twaps = sum(1 for v in venues if v in TWAP_VENUES)",
+   "desc": "a v4 pool next to two add-on pools"
+  },
+  {
+   "id": "D3-82",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "        if x.get(\"venue\") in TWAP_VENUES + (RECORDED_KIND,) and not (type(x.get(\"twapWindow\")) is int",
+   "replace": "        if x.get(\"venue\") in TWAP_VENUES and not (type(x.get(\"twapWindow\")) is int",
+   "desc": "a recorded window under 600"
+  },
+  {
+   "id": "D3-83",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "        if x.get(\"venue\") == SAFE_PRICE_KIND and x.get(\"twapWindow\") != 0:",
+   "replace": "        if False:",
+   "desc": "a Safe price with a window"
+  },
+  {
+   "id": "D3-84",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "            if asset is not None and lo(x.get(\"pool\")) != lo(asset):",
+   "replace": "            if False:",
+   "desc": "another asset as the pool"
+  },
+  {
+   "id": "D3-85",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "    keys = [(lo(x.get(\"factory\")) if x.get(\"venue\") in ADDON_KINDS else \"\", lo(x.get(\"pool\") or ZERO),",
+   "replace": "    keys = [(\"\", lo(x.get(\"pool\") or ZERO),",
+   "desc": "a recorded route beside a Safe price reads as a duplicate"
+  },
+  {
+   "id": "D3-86",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "            bad = addon_batch.route_chain_problems(rpc, cfg, name)  # run D3 (T4): only a route onto the add-on\n            if bad:",
+   "replace": "            bad = addon_batch.route_chain_problems(rpc, cfg, name)  # run D3 (T4): only a route onto the add-on\n            if False:",
+   "desc": "no on-chain route check"
+  },
+  {
+   "id": "D3-87",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "    if name not in (cfg.get(\"quotes\") or {}):\n        import addon_batch  # noqa: E402  (it imports this module)\n        addon_batch.asset_of(cfg, name)  # no USDC, no other quote's address",
+   "replace": "    if False:\n        import addon_batch  # noqa: E402  (it imports this module)\n        addon_batch.asset_of(cfg, name)  # no USDC, no other quote's address",
+   "desc": "verify: a new asset's address unchecked"
+  },
+  {
+   "id": "D3-88",
+   "file": "tools/deploy-config/venues.py",
+   "find": "    if v is not None and v.get(\"addon\") and (cfg is None or v[\"addon\"] != ac.addon_variant(cfg)):",
+   "replace": "    if False:",
+   "desc": "another config's venue"
+  },
+  {
+   "id": "D3-89",
+   "file": "tools/deploy-config/venues.py",
+   "find": "            if p[\"currentPriceOnly\"] or kind in ADDON_KIND_WORDS:",
+   "replace": "            if p[\"currentPriceOnly\"]:",
+   "desc": "an add-on route answers no factory()"
+  },
+  {
+   "id": "D3-90",
+   "file": "tools/deploy-config/venues.py",
+   "find": "    if v.get(\"addon\"):  # run D3 (T4): 12.11b's batch is unchanged",
+   "replace": "    if True:  # run D3 (T4): 12.11b's batch is unchanged",
+   "desc": "12.11b's batch changed"
+  },
+  {
+   "id": "D3-91",
+   "file": "tools/deploy-config/venues.py",
+   "find": "        if not config_path:\n",
+   "replace": "        if False:\n",
+   "desc": "no config file named"
+  },
+  {
+   "id": "D3-92",
+   "file": "tools/deploy-config/venues.py",
+   "find": "    if v.get(\"addon\"):\n        addon_evidence(rpc, v, cfg, predicted, code_hash, same)",
+   "replace": "    if False:\n        addon_evidence(rpc, v, cfg, predicted, code_hash, same)",
+   "desc": "no add-on evidence"
+  },
+  {
+   "id": "D3-93",
+   "file": "tools/deploy-config/venues.py",
+   "find": "    same(\"safe()\", addr(factory, \"safe()\"), (cfg.get(\"addresses\") or {}).get(\"safe\"))\n",
+   "replace": "",
+   "desc": "the owner unread"
+  },
+  {
+   "id": "D3-94",
+   "file": "tools/deploy-config/venues.py",
+   "find": "    same(f\"reader {reader} runtime code hash ({n} bytes)\", h, v[\"readerCodeHash\"])\n",
+   "replace": "",
+   "desc": "the reader's hash unread"
+  },
+  {
+   "id": "D3-95",
+   "file": "tools/deploy-config/venues.py",
+   "find": "    same(\"the reader's venueKind()\", \"0x\" + r.hex() if len(r) == 32 else \"(no answer)\", vb.b32(v[\"kind\"]))\n",
+   "replace": "",
+   "desc": "the reader's kind unread"
+  },
+  {
+   "id": "D3-96",
+   "file": "tools/deploy-config/venues.py",
+   "find": "                same(f\"{name}'s {k}\", f[k], int(blk[\"feed\"][k]))",
+   "replace": "                pass",
+   "desc": "a feed's parameters unread"
+  },
+  {
+   "id": "D3-97",
+   "file": "tools/deploy-config/venues.py",
+   "find": "            same(f\"{name}'s key\", json.dumps(ab.recorder_key(rpc, factory, asset), sort_keys=True),\n                 json.dumps(ab.key_of(blk[\"feed\"]), sort_keys=True))\n",
+   "replace": "",
+   "desc": "a feed's key unread"
+  },
+  {
+   "id": "D3-98",
+   "file": "tools/deploy-config/venues.py",
+   "find": "        if vb.chain_admitted(rpc, predicted, asset):\n            rpc.call(\"eth_call\", [{\"from\": cfg[\"addresses\"][\"safe\"], \"to\": predicted[\"line\"][\"QuoteRegistry\"]",
+   "replace": "        if False:\n            rpc.call(\"eth_call\", [{\"from\": cfg[\"addresses\"][\"safe\"], \"to\": predicted[\"line\"][\"QuoteRegistry\"]",
+   "desc": "post-check never runs setPricePools"
+  },
+  {
+   "id": "D3-99",
+   "file": "tools/deploy-config/venues.py",
+   "find": "            rpc.call(\"eth_call\", [{\"to\": factory, \"data\": consult}, \"latest\"], cache=False)\n",
+   "replace": "",
+   "desc": "post-check without consult"
+  },
+  {
+   "id": "D3-100",
+   "file": "tools/deploy-config/price_pools.py",
+   "find": "    if quote not in (cfg.get(\"quotes\") or {}):  # run D3 (T4): a new asset: no USDC, no committed quote's address",
+   "replace": "    if False:  # run D3 (T4): a new asset: no USDC, no committed quote's address",
+   "desc": "price_pools: a new asset's address unchecked"
+  },
+  {
+   "id": "D3-101",
+   "file": "tools/deploy-config/price_pools.py",
+   "find": "    if any(p.get(\"venue\") in vb.ADDON_KINDS for p in pools):  # run D3 (T4): a route onto the add-on names its file too",
+   "replace": "    if False:  # run D3 (T4): a route onto the add-on names its file too",
+   "desc": "a route batch names no predicted file"
+  },
+  {
+   "id": "D3-102",
+   "file": "tools/deploy-config/price_pools.py",
+   "find": "    bad = vb.pool_venue_problems(q.get(\"pricePools\") or [], cfg)  # run A18: known venues only (a post-deploy one allowed)",
+   "replace": "    bad = vb.pool_venue_problems(q.get(\"pricePools\") or [])  # run A18: known venues only (a post-deploy one allowed)",
+   "desc": "an add-on route without its config: refused, never passed"
+  }
+ ]
+}

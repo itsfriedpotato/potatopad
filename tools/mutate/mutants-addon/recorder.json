@@ -1,0 +1,923 @@
+{
+ "contract": "ArgusV6V4PriceRecorder: roles, hook allowlist, counter, ring, sampling, consult",
+ "file": "src/ArgusV6V4PriceRecorder.sol",
+ "tests": [
+  "test/unit/Recorder.t.sol",
+  "test/unit/RingAndTwap.t.sol",
+  "test/unit/RealPoolManager.t.sol",
+  "test/unit/RecordedTwapReader.t.sol",
+  "test/unit/WindowLiquidity.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "R1",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "setKeeper open to anyone",
+   "find": "function setKeeper(address keeper, bool on) external onlySafe {",
+   "replace": "function setKeeper(address keeper, bool on) external {"
+  },
+  {
+   "id": "R2",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "setKeeper accepts address 0",
+   "find": "        if (keeper == address(0)) revert ZeroAddress();\n",
+   "replace": ""
+  },
+  {
+   "id": "R3",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "setKeeper emits the wrong old value",
+   "find": "emit KeeperSet(keeper, isKeeper[keeper], on);",
+   "replace": "emit KeeperSet(keeper, on, on);"
+  },
+  {
+   "id": "R4",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "setKeeper writes nothing",
+   "find": "        isKeeper[keeper] = on;\n",
+   "replace": ""
+  },
+  {
+   "id": "R5",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "setNamedHook open to anyone",
+   "find": "function setNamedHook(address hook, bool on) external onlySafe {",
+   "replace": "function setNamedHook(address hook, bool on) external {"
+  },
+  {
+   "id": "R6",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "setNamedHook accepts address 0",
+   "find": "        if (hook == address(0)) revert ZeroAddress();\n",
+   "replace": ""
+  },
+  {
+   "id": "R7",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "setNamedHook: return-delta check removed",
+   "find": "        if (on && uint160(hook) & RETURN_DELTA_FLAGS != 0) revert HookHasReturnDelta(hook);\n",
+   "replace": ""
+  },
+  {
+   "id": "R8",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "setNamedHook: the check also blocks un-naming",
+   "find": "if (on && uint160(hook) & RETURN_DELTA_FLAGS != 0)",
+   "replace": "if (uint160(hook) & RETURN_DELTA_FLAGS != 0)"
+  },
+  {
+   "id": "R9",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "only AFTER_SWAP return delta refused",
+   "find": "Hooks.BEFORE_SWAP_RETURNS_DELTA_FLAG | Hooks.AFTER_SWAP_RETURNS_DELTA_FLAG",
+   "replace": "Hooks.AFTER_SWAP_RETURNS_DELTA_FLAG"
+  },
+  {
+   "id": "R10",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "only BEFORE_SWAP return delta refused",
+   "find": "Hooks.BEFORE_SWAP_RETURNS_DELTA_FLAG | Hooks.AFTER_SWAP_RETURNS_DELTA_FLAG",
+   "replace": "Hooks.BEFORE_SWAP_RETURNS_DELTA_FLAG"
+  },
+  {
+   "id": "R11",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "setNamedHook writes nothing",
+   "find": "        isNamedHook[hook] = on;\n",
+   "replace": ""
+  },
+  {
+   "id": "R12",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "addFeed open to anyone",
+   "find": "    ) external onlySafe returns (bytes32 poolId) {",
+   "replace": "    ) external returns (bytes32 poolId) {"
+  },
+  {
+   "id": "R13",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "addFeed: one-per-asset check removed",
+   "find": "        if (_feeds[asset].poolId != bytes32(0)) revert FeedExists(asset);\n",
+   "replace": ""
+  },
+  {
+   "id": "R14",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "addFeed: params unchecked",
+   "find": "        _checkParams(minSpacing, maxAge, minSamples, minLiquidity);\n        bool nativeCounter",
+   "replace": "        bool nativeCounter"
+  },
+  {
+   "id": "R15",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "addFeed: hook allowlist removed",
+   "find": "if (hooks != address(0) && !isNamedHook[hooks] && IArgusV6Portal(portal).launches(asset).hook != hooks) {",
+   "replace": "if (false) {"
+  },
+  {
+   "id": "R16",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "addFeed: named hooks not honoured",
+   "find": "hooks != address(0) && !isNamedHook[hooks] && IArgusV6Portal",
+   "replace": "hooks != address(0) && IArgusV6Portal"
+  },
+  {
+   "id": "R17",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "addFeed: the Portal is not asked",
+   "find": "&& !isNamedHook[hooks] && IArgusV6Portal(portal).launches(asset).hook != hooks) {",
+   "replace": "&& !isNamedHook[hooks]) {"
+  },
+  {
+   "id": "R18",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "addFeed: any launch hook passes, not the asset's own",
+   "find": "IArgusV6Portal(portal).launches(asset).hook != hooks",
+   "replace": "IArgusV6Portal(portal).launches(asset).hook == address(0)"
+  },
+  {
+   "id": "R19",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "addFeed: one-per-pool check removed",
+   "find": "        if (assetOfPool[poolId] != address(0)) revert PoolFeedExists(poolId);\n",
+   "replace": ""
+  },
+  {
+   "id": "R20",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "addFeed: key not stored",
+   "find": "        _keys[asset] = key;\n",
+   "replace": ""
+  },
+  {
+   "id": "R21",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "addFeed: reverse map not stored",
+   "find": "        assetOfPool[poolId] = asset;\n",
+   "replace": ""
+  },
+  {
+   "id": "R22",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "addFeed: minSpacing not stored",
+   "find": "        f.minSpacing = minSpacing;\n",
+   "replace": ""
+  },
+  {
+   "id": "R23",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "addFeed: maxAge not stored",
+   "find": "        f.maxAge = maxAge;\n",
+   "replace": ""
+  },
+  {
+   "id": "R24",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "addFeed: minSamples not stored",
+   "find": "        f.minSamples = minSamples;\n",
+   "replace": ""
+  },
+  {
+   "id": "R25",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "addFeed: minLiquidity not stored",
+   "find": "        f.minLiquidity = minLiquidity;\n        f.nativeCounter",
+   "replace": "        f.nativeCounter"
+  },
+  {
+   "id": "R26",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "addFeed: native flag not stored",
+   "find": "        f.nativeCounter = nativeCounter;\n",
+   "replace": ""
+  },
+  {
+   "id": "R27",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "addFeed: card starts at 0",
+   "find": "        f.card = 1;\n",
+   "replace": ""
+  },
+  {
+   "id": "R28",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "addFeed: lastTick not stored",
+   "find": "        f.lastTick = tick;\n        // A removed",
+   "replace": "        // A removed"
+  },
+  {
+   "id": "R29",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "addFeed: first sample omitted (a re-add would read the old ring)",
+   "find": "        _obs[asset][0] = Observation(uint32(block.timestamp), 0, 1, liq, 0);\n",
+   "replace": ""
+  },
+  {
+   "id": "R30",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "setFeedParams open to anyone",
+   "find": "function setFeedParams(address asset, uint32 minSpacing, uint32 maxAge, uint32 minSamples, uint128 minLiquidity)\n        external\n        onlySafe\n    {",
+   "replace": "function setFeedParams(address asset, uint32 minSpacing, uint32 maxAge, uint32 minSamples, uint128 minLiquidity)\n        external\n    {"
+  },
+  {
+   "id": "R31",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "setFeedParams: params unchecked",
+   "find": "        _checkParams(minSpacing, maxAge, minSamples, minLiquidity);\n        emit FeedParamsSet(",
+   "replace": "        emit FeedParamsSet("
+  },
+  {
+   "id": "R32",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "setFeedParams writes nothing",
+   "find": "        (f.minSpacing, f.maxAge, f.minSamples, f.minLiquidity) = (minSpacing, maxAge, minSamples, minLiquidity);\n",
+   "replace": ""
+  },
+  {
+   "id": "R33",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "setBand open to anyone",
+   "find": "function setBand(address asset, uint128 lo, uint128 hi) external onlySafe {",
+   "replace": "function setBand(address asset, uint128 lo, uint128 hi) external {"
+  },
+  {
+   "id": "R34",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "setBand: lo 0 allowed",
+   "find": "if (lo == 0 || hi <= lo) revert BadBand(lo, hi);",
+   "replace": "if (hi <= lo) revert BadBand(lo, hi);"
+  },
+  {
+   "id": "R35",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "setBand: empty band allowed (lo == hi)",
+   "find": "if (lo == 0 || hi <= lo) revert BadBand(lo, hi);",
+   "replace": "if (lo == 0 || hi < lo) revert BadBand(lo, hi);"
+  },
+  {
+   "id": "R36",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "setBand: no shape check: can be cleared (M2)",
+   "find": "        if (lo == 0 || hi <= lo) revert BadBand(lo, hi);\n",
+   "replace": ""
+  },
+  {
+   "id": "R37",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "setBand writes nothing",
+   "find": "        (f.bandLo, f.bandHi) = (lo, hi);\n",
+   "replace": ""
+  },
+  {
+   "id": "R38",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "removeFeed open to anyone",
+   "find": "function removeFeed(address asset) external onlySafe {",
+   "replace": "function removeFeed(address asset) external {"
+  },
+  {
+   "id": "R39",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "removeFeed: route check removed",
+   "find": "if (pools[i].pool == address(this)) revert RouteUsesFeed(asset);",
+   "replace": "if (false) revert RouteUsesFeed(asset);"
+  },
+  {
+   "id": "R40",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "removeFeed: any route blocks it",
+   "find": "if (pools[i].pool == address(this)) revert RouteUsesFeed(asset);",
+   "replace": "revert RouteUsesFeed(asset);"
+  },
+  {
+   "id": "R41",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "removeFeed: only the first pool looked at",
+   "find": "for (uint256 i; i < pools.length; ++i) {\n            if (pools[i].pool",
+   "replace": "for (uint256 i; i < 1 && i < pools.length; ++i) {\n            if (pools[i].pool"
+  },
+  {
+   "id": "R42",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "removeFeed: feed record kept",
+   "find": "        delete _feeds[asset];\n",
+   "replace": ""
+  },
+  {
+   "id": "R43",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "removeFeed: key kept",
+   "find": "        delete _keys[asset];\n",
+   "replace": ""
+  },
+  {
+   "id": "R44",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "removeFeed: reverse map kept",
+   "find": "        delete assetOfPool[poolId];\n",
+   "replace": ""
+  },
+  {
+   "id": "R45",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "poke: keeper check removed",
+   "find": "        if (!isKeeper[msg.sender]) revert NotKeeper();\n",
+   "replace": ""
+  },
+  {
+   "id": "R46",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "poke: deviation check removed",
+   "find": "if (d > int256(uint256(maxDevTicks)) || d < -int256(uint256(maxDevTicks))) {",
+   "replace": "if (false) {"
+  },
+  {
+   "id": "R47",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "poke: downward deviation not checked",
+   "find": "if (d > int256(uint256(maxDevTicks)) || d < -int256(uint256(maxDevTicks))) {",
+   "replace": "if (d > int256(uint256(maxDevTicks))) {"
+  },
+  {
+   "id": "R48",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "poke: upward deviation not checked",
+   "find": "if (d > int256(uint256(maxDevTicks)) || d < -int256(uint256(maxDevTicks))) {",
+   "replace": "if (d < -int256(uint256(maxDevTicks))) {"
+  },
+  {
+   "id": "R49",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "poke: boundary exclusive upward",
+   "find": "d > int256(uint256(maxDevTicks))",
+   "replace": "d >= int256(uint256(maxDevTicks))"
+  },
+  {
+   "id": "R50",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "poke: boundary exclusive downward",
+   "find": "d < -int256(uint256(maxDevTicks))",
+   "replace": "d <= -int256(uint256(maxDevTicks))"
+  },
+  {
+   "id": "R51",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "poke: spacing check removed",
+   "find": "        if (uint256(nowTs) < uint256(last.ts) + f.minSpacing) return false;\n",
+   "replace": ""
+  },
+  {
+   "id": "R52",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "poke: one second more spacing required",
+   "find": "uint256(nowTs) < uint256(last.ts) + f.minSpacing",
+   "replace": "uint256(nowTs) <= uint256(last.ts) + f.minSpacing"
+  },
+  {
+   "id": "R53",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "poke: the ring does not wrap at 256",
+   "find": "uint16 next = uint16((index + 1) % CARDINALITY);",
+   "replace": "uint16 next = uint16(index + 1);"
+  },
+  {
+   "id": "R54",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "poke: new tick folded instead of the held one",
+   "find": "            _cumulative(last, f.lastTick, nowTs),\n",
+   "replace": "            _cumulative(last, tick, nowTs),\n"
+  },
+  {
+   "id": "R55",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "poke: index not advanced",
+   "find": "        f.index = next;\n",
+   "replace": ""
+  },
+  {
+   "id": "R56",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "poke: card not advanced",
+   "find": "        if (f.card < CARDINALITY) ++f.card;\n",
+   "replace": ""
+  },
+  {
+   "id": "R57",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "poke: card past 256",
+   "find": "if (f.card < CARDINALITY) ++f.card;",
+   "replace": "++f.card;"
+  },
+  {
+   "id": "R58",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "poke: lastTick not updated",
+   "find": "        f.lastTick = tick;\n        emit Sampled(asset, tick, liq, n);",
+   "replace": "        emit Sampled(asset, tick, liq, n);"
+  },
+  {
+   "id": "R59",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "poke: returns false after storing",
+   "find": "        emit Sampled(asset, tick, liq, n);\n        return true;",
+   "replace": "        emit Sampled(asset, tick, liq, n);\n        return false;"
+  },
+  {
+   "id": "R60",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "sample n not incremented",
+   "find": "uint32 n = last.n + 1;",
+   "replace": "uint32 n = last.n;"
+  },
+  {
+   "id": "R61",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: zero-window check removed (division by zero stays a revert)",
+   "find": "        if (window == 0) revert ZeroWindow();\n",
+   "replace": ""
+  },
+  {
+   "id": "R62",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: thinness check removed",
+   "find": "if (uint256(minSamples) * 2 * minSpacing < window) revert WindowTooThin(window, minSamples, minSpacing);",
+   "replace": "if (false) revert WindowTooThin(window, minSamples, minSpacing);"
+  },
+  {
+   "id": "R63",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: thinness boundary exclusive",
+   "find": "uint256(minSamples) * 2 * minSpacing < window",
+   "replace": "uint256(minSamples) * 2 * minSpacing <= window"
+  },
+  {
+   "id": "R64",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: stale check removed",
+   "find": "        if (age > maxAge) revert Stale(age, maxAge);\n",
+   "replace": ""
+  },
+  {
+   "id": "R65",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: stale boundary exclusive",
+   "find": "if (age > maxAge) revert Stale(age, maxAge);",
+   "replace": "if (age >= maxAge) revert Stale(age, maxAge);"
+  },
+  {
+   "id": "R66",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: samples check removed",
+   "find": "        if (samples < minSamples) revert TooFewSamples(samples, minSamples);\n",
+   "replace": ""
+  },
+  {
+   "id": "R67",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: samples boundary exclusive",
+   "find": "if (samples < minSamples) revert TooFewSamples(samples, minSamples);",
+   "replace": "if (samples <= minSamples) revert TooFewSamples(samples, minSamples);"
+  },
+  {
+   "id": "R68",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: floor check removed",
+   "find": "        if (last.liq < floor) revert LiquidityBelowFloor(last.liq, floor);\n",
+   "replace": ""
+  },
+  {
+   "id": "R69",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: floor boundary exclusive",
+   "find": "if (last.liq < floor) revert LiquidityBelowFloor(last.liq, floor);",
+   "replace": "if (last.liq <= floor) revert LiquidityBelowFloor(last.liq, floor);"
+  },
+  {
+   "id": "R70",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: whole-window branch boundary",
+   "find": "        if (last.ts <= target) {",
+   "replace": "        if (last.ts < target) {"
+  },
+  {
+   "id": "R71",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: whole-window branch counts a sample inside",
+   "find": "nAtTarget = last.n; //",
+   "replace": "nAtTarget = last.n - 1; //"
+  },
+  {
+   "id": "R72",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: window start from a, not interpolated",
+   "find": "cumTarget = aCum + tickAB * int56(uint56(target - aTs));",
+   "replace": "cumTarget = aCum;"
+  },
+  {
+   "id": "R73",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: samples counted from b",
+   "find": "            nAtTarget = a.n;\n",
+   "replace": "            nAtTarget = b.n;\n"
+  },
+  {
+   "id": "R74",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: no flooring of a negative mean",
+   "find": "        if (delta < 0 && delta % w != 0) --meanTick;\n",
+   "replace": ""
+  },
+  {
+   "id": "R75",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: positive means floored too",
+   "find": "if (delta < 0 && delta % w != 0) --meanTick;",
+   "replace": "if (delta % w != 0) --meanTick;"
+  },
+  {
+   "id": "R76",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: exact negative means floored one further",
+   "find": "if (delta < 0 && delta % w != 0) --meanTick;",
+   "replace": "if (delta < 0) --meanTick;"
+  },
+  {
+   "id": "R77",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: returns the band swapped",
+   "find": "return (meanTick, harmonicMeanLiquidity, last.liq, f.bandLo, f.bandHi, f.nativeCounter);",
+   "replace": "return (meanTick, harmonicMeanLiquidity, last.liq, f.bandHi, f.bandLo, f.nativeCounter);"
+  },
+  {
+   "id": "R78",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: native flag dropped",
+   "find": "return (meanTick, harmonicMeanLiquidity, last.liq, f.bandLo, f.bandHi, f.nativeCounter);",
+   "replace": "return (meanTick, harmonicMeanLiquidity, last.liq, f.bandLo, f.bandHi, false);"
+  },
+  {
+   "id": "R79",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "unknown feed not refused",
+   "find": "        if (f.poolId == bytes32(0)) revert UnknownFeed(asset);\n",
+   "replace": ""
+  },
+  {
+   "id": "R80",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "params: zero spacing allowed",
+   "find": "minSpacing == 0 || minSpacing > MAX_MIN_SPACING",
+   "replace": "minSpacing > MAX_MIN_SPACING"
+  },
+  {
+   "id": "R81",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "params: spacing cap removed",
+   "find": "minSpacing == 0 || minSpacing > MAX_MIN_SPACING",
+   "replace": "minSpacing == 0"
+  },
+  {
+   "id": "R82",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "params: spacing cap off by one",
+   "find": "minSpacing > MAX_MIN_SPACING",
+   "replace": "minSpacing >= MAX_MIN_SPACING"
+  },
+  {
+   "id": "R83",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "params: maxAge under spacing allowed",
+   "find": "|| maxAge < minSpacing\n",
+   "replace": "\n"
+  },
+  {
+   "id": "R84",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "params: maxAge floor exclusive",
+   "find": "|| maxAge < minSpacing\n",
+   "replace": "|| maxAge <= minSpacing\n"
+  },
+  {
+   "id": "R85",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "params: maxAge cap removed",
+   "find": "|| uint256(maxAge) > uint256(minSpacing) * MAX_AGE_SPACINGS || minSamples == 0",
+   "replace": "|| minSamples == 0"
+  },
+  {
+   "id": "R86",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "params: maxAge cap off by one",
+   "find": "uint256(maxAge) > uint256(minSpacing) * MAX_AGE_SPACINGS",
+   "replace": "uint256(maxAge) >= uint256(minSpacing) * MAX_AGE_SPACINGS"
+  },
+  {
+   "id": "R87",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "params: zero samples allowed",
+   "find": "|| uint256(maxAge) > uint256(minSpacing) * MAX_AGE_SPACINGS || minSamples == 0",
+   "replace": "|| uint256(maxAge) > uint256(minSpacing) * MAX_AGE_SPACINGS"
+  },
+  {
+   "id": "R88",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "params: unreachable minSamples allowed",
+   "find": "|| minSamples >= CARDINALITY",
+   "replace": "|| minSamples > CARDINALITY"
+  },
+  {
+   "id": "R89",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "params: zero floor allowed",
+   "find": "|| minSamples >= CARDINALITY || minLiquidity == 0",
+   "replace": "|| minSamples >= CARDINALITY"
+  },
+  {
+   "id": "R90",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "counter: asset not in key passes",
+   "find": "if (asset == address(0) || (asset != c0 && asset != c1)) revert AssetNotInKey(asset);",
+   "replace": "if (asset == address(0)) revert AssetNotInKey(asset);"
+  },
+  {
+   "id": "R91",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "counter: native asset passes",
+   "find": "if (asset == address(0) || (asset != c0 && asset != c1)) revert AssetNotInKey(asset);",
+   "replace": "if (asset != c0 && asset != c1) revert AssetNotInKey(asset);"
+  },
+  {
+   "id": "R92",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "counter: any other currency passes",
+   "find": "if (asset == usdc || (counter != usdc && counter != address(0))) revert BadCounter(counter);",
+   "replace": "if (asset == usdc) revert BadCounter(counter);"
+  },
+  {
+   "id": "R93",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "counter: USDC as the asset passes",
+   "find": "if (asset == usdc || (counter != usdc && counter != address(0))) revert BadCounter(counter);",
+   "replace": "if (counter != usdc && counter != address(0)) revert BadCounter(counter);"
+  },
+  {
+   "id": "R94",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "counter: native refused",
+   "find": "(counter != usdc && counter != address(0))",
+   "replace": "counter != usdc"
+  },
+  {
+   "id": "R95",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "counter: USDC refused",
+   "find": "(counter != usdc && counter != address(0))",
+   "replace": "counter != address(0)"
+  },
+  {
+   "id": "R96",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "counter: native flag inverted",
+   "find": "return counter == address(0);",
+   "replace": "return counter != address(0);"
+  },
+  {
+   "id": "R97",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "live: unlock check removed (design §6.2)",
+   "find": "        if (IExttload(address(poolManager)).exttload(IS_UNLOCKED_SLOT) != bytes32(0)) revert PoolManagerUnlocked();\n",
+   "replace": ""
+  },
+  {
+   "id": "R98",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "live: the wrong transient slot",
+   "find": "bytes32 internal constant IS_UNLOCKED_SLOT = 0xc090fc4683624cfc3884e9d8de5eca132f2d0ec062aff75d43c0465d5ceeab23;",
+   "replace": "bytes32 internal constant IS_UNLOCKED_SLOT = 0xc090fc4683624cfc3884e9d8de5eca132f2d0ec062aff75d43c0465d5ceeab24;"
+  },
+  {
+   "id": "R99",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "live: uninitialized pool passes",
+   "find": "        if (sqrtP == 0) revert PoolNotInitialized(poolId);\n",
+   "replace": ""
+  },
+  {
+   "id": "R100",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "bracket: short history not refused",
+   "find": "        if (oldestTs > target) revert ShortHistory(oldestTs, target);\n",
+   "replace": ""
+  },
+  {
+   "id": "R101",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "bracket: boundary exclusive",
+   "find": "if (oldestTs > target) revert ShortHistory(oldestTs, target);",
+   "replace": "if (oldestTs >= target) revert ShortHistory(oldestTs, target);"
+  },
+  {
+   "id": "R102",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "bracket: the oldest slot after the wrap is wrong",
+   "find": "uint256 oldestSlot = card < CARDINALITY ? 0 : (index + 1) % CARDINALITY;",
+   "replace": "uint256 oldestSlot = 0;"
+  },
+  {
+   "id": "R103",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "bracket: the search is biased",
+   "find": "if (o[(oldestSlot + mid) % CARDINALITY].ts <= target) lo = mid;",
+   "replace": "if (o[(oldestSlot + mid) % CARDINALITY].ts < target) lo = mid;"
+  },
+  {
+   "id": "R104",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "bracket: logical index does not wrap",
+   "find": "a = o[(oldestSlot + lo) % CARDINALITY];",
+   "replace": "a = o[lo];"
+  },
+  {
+   "id": "R105",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "bracket: logical index does not wrap (b)",
+   "find": "b = o[(oldestSlot + hi) % CARDINALITY];",
+   "replace": "b = o[hi];"
+  },
+  {
+   "id": "R106",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "constructor: zero portal accepted",
+   "find": "if (portal_ == address(0) || address(poolManager_) == address(0) || usdc_ == address(0)) revert ZeroAddress();",
+   "replace": "if (address(poolManager_) == address(0) || usdc_ == address(0)) revert ZeroAddress();"
+  },
+  {
+   "id": "R107",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "constructor: zero PoolManager accepted",
+   "find": "if (portal_ == address(0) || address(poolManager_) == address(0) || usdc_ == address(0)) revert ZeroAddress();",
+   "replace": "if (portal_ == address(0) || usdc_ == address(0)) revert ZeroAddress();"
+  },
+  {
+   "id": "R108",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "constructor: zero USDC accepted",
+   "find": "if (portal_ == address(0) || address(poolManager_) == address(0) || usdc_ == address(0)) revert ZeroAddress();",
+   "replace": "if (portal_ == address(0) || address(poolManager_) == address(0)) revert ZeroAddress();"
+  },
+  {
+   "id": "R109",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "poke: cumulative not advanced",
+   "find": "            last.secPerLiqCum + _secPerLiq(nowTs - last.ts, last.liq)\n",
+   "replace": "            last.secPerLiqCum\n"
+  },
+  {
+   "id": "R110",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "poke: cumulative restarts each sample",
+   "find": "            last.secPerLiqCum + _secPerLiq(nowTs - last.ts, last.liq)\n",
+   "replace": "            _secPerLiq(nowTs - last.ts, last.liq)\n"
+  },
+  {
+   "id": "R111",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "poke: advanced with the NEW sample's liquidity (a spike's own)",
+   "find": "_secPerLiq(nowTs - last.ts, last.liq)\n        );",
+   "replace": "_secPerLiq(nowTs - last.ts, liq)\n        );"
+  },
+  {
+   "id": "R112",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "poke: advanced over minSpacing, not the elapsed time",
+   "find": "last.secPerLiqCum + _secPerLiq(nowTs - last.ts, last.liq)",
+   "replace": "last.secPerLiqCum + _secPerLiq(f.minSpacing, last.liq)"
+  },
+  {
+   "id": "R113",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: window mean check removed",
+   "find": "        if (harmonicMeanLiquidity < floor) revert WindowLiquidityBelowFloor(harmonicMeanLiquidity, floor);\n",
+   "replace": ""
+  },
+  {
+   "id": "R114",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: window mean boundary exclusive",
+   "find": "if (harmonicMeanLiquidity < floor) revert",
+   "replace": "if (harmonicMeanLiquidity <= floor) revert"
+  },
+  {
+   "id": "R115",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: mean not capped (2^128 truncates to 0)",
+   "find": "harmonicMeanLiquidity = hm > type(uint128).max ? type(uint128).max : uint128(hm);",
+   "replace": "harmonicMeanLiquidity = uint128(hm);"
+  },
+  {
+   "id": "R116",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: mean numerator at half scale",
+   "find": "uint256 hm = (uint256(window) << 128) / splDelta;",
+   "replace": "uint256 hm = (uint256(window) << 127) / splDelta;"
+  },
+  {
+   "id": "R117",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: delta drops the tail after the latest sample",
+   "find": "splDelta = _secPerLiq(nowTs - last.ts, last.liq) + (last.secPerLiqCum - b.secPerLiqCum)",
+   "replace": "splDelta = (last.secPerLiqCum - b.secPerLiqCum)"
+  },
+  {
+   "id": "R118",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: delta drops the whole intervals",
+   "find": "_secPerLiq(nowTs - last.ts, last.liq) + (last.secPerLiqCum - b.secPerLiqCum)",
+   "replace": "_secPerLiq(nowTs - last.ts, last.liq)"
+  },
+  {
+   "id": "R119",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: delta drops the cut first interval",
+   "find": "                + _secPerLiq(bTs - target, a.liq);",
+   "replace": ";"
+  },
+  {
+   "id": "R120",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: cut first interval at b's liquidity",
+   "find": "_secPerLiq(bTs - target, a.liq);",
+   "replace": "_secPerLiq(bTs - target, b.liq);"
+  },
+  {
+   "id": "R121",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: cut first interval measured from a",
+   "find": "_secPerLiq(bTs - target, a.liq);",
+   "replace": "_secPerLiq(target - aTs, a.liq);"
+  },
+  {
+   "id": "R122",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: tail at the wrong liquidity (the mean's own first term)",
+   "find": "splDelta = _secPerLiq(nowTs - last.ts, last.liq) +",
+   "replace": "splDelta = _secPerLiq(nowTs - last.ts, a.liq) +"
+  },
+  {
+   "id": "R123",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: returns the latest as the mean",
+   "find": "return (meanTick, harmonicMeanLiquidity, last.liq, f.bandLo, f.bandHi, f.nativeCounter);",
+   "replace": "return (meanTick, last.liq, last.liq, f.bandLo, f.bandHi, f.nativeCounter);"
+  },
+  {
+   "id": "R124",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: returns the mean as the latest",
+   "find": "return (meanTick, harmonicMeanLiquidity, last.liq, f.bandLo, f.bandHi, f.nativeCounter);",
+   "replace": "return (meanTick, harmonicMeanLiquidity, harmonicMeanLiquidity, f.bandLo, f.bandHi, f.nativeCounter);"
+  },
+  {
+   "id": "R125",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "secPerLiq: liquidity 0 divides (reverts every poke after it)",
+   "find": "return liq == 0 ? uint256(dt) << ZERO_LIQUIDITY_SHIFT : (uint256(dt) << 128) / liq;",
+   "replace": "return (uint256(dt) << 128) / liq;"
+  },
+  {
+   "id": "R126",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "secPerLiq: liquidity 0 counts as liquidity 1, as v3 (not below a low floor)",
+   "find": "return liq == 0 ? uint256(dt) << ZERO_LIQUIDITY_SHIFT :",
+   "replace": "return liq == 0 ? uint256(dt) << 128 :"
+  },
+  {
+   "id": "R127",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "secPerLiq: liquidity 0 adds nothing",
+   "find": "return liq == 0 ? uint256(dt) << ZERO_LIQUIDITY_SHIFT :",
+   "replace": "return liq == 0 ? 0 :"
+  },
+  {
+   "id": "R128",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "secPerLiq: zero's shift just above the scale, not enough for a long window",
+   "find": "uint256 internal constant ZERO_LIQUIDITY_SHIFT = 192;",
+   "replace": "uint256 internal constant ZERO_LIQUIDITY_SHIFT = 129;"
+  },
+  {
+   "id": "R129",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "secPerLiq: Q96, not Q128",
+   "find": "(uint256(dt) << 128) / liq;",
+   "replace": "(uint256(dt) << 96) / liq;"
+  },
+  {
+   "id": "R130",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: rounding up every term (steady at the floor refused)",
+   "find": "(uint256(dt) << 128) / liq;",
+   "replace": "((uint256(dt) << 128) + liq - 1) / liq;"
+  }
+ ]
+}

@@ -12,7 +12,13 @@
 # builds at used=7913MB avail=24MB swap_used=12287MB/12287MB, then exit 143. Memory exhaustion is proven and swap does
 # not fix it; the workflow takes a bigger runner from vars.PORTAL9_RUNNER (see its header).
 #
-#   swap   print nproc/free/df, then add up to PORTAL9_SWAP_GB (default 10) GB of swap on the roomier of / and /mnt
+# AF-46 (P9 audit final changes, 2026-10-16; `R2 J7`): `R2`'s cold build of the audit tag needed 31.5 GB resident plus
+# about 19 GB of swap and 1 h 45 min single-threaded, so no 16 GB runner builds it. The runner is M's decision (a
+# >= 64 GB larger runner or a self-hosted one, vars.PORTAL9_RUNNER). On such a runner swap is pointless, and a
+# self-hosted runner may have no passwordless sudo: `swap` then adds none and says why, instead of failing the job.
+#
+#   swap   print nproc/free/df, then add up to PORTAL9_SWAP_GB (default 10) GB of swap on the roomier of / and /mnt;
+#          none when RAM >= PORTAL9_SWAP_SKIP_GB (default 60) or sudo needs a password
 #   build  `make build` (forge build -D warnings, unchanged) with a memory line every 30 s
 #   diag   after a failure: free, swap, df, and the kernel log (OOM killer lines first)
 set -euo pipefail
@@ -23,6 +29,15 @@ case "${1:-}" in
     free -m
     swapon --show || true
     df -h / /mnt 2>/dev/null || df -h /
+    ram=$(free -g | awk '/^Mem:/{print $2}')
+    if [ "$ram" -ge "${PORTAL9_SWAP_SKIP_GB:-60}" ]; then
+      echo "RAM ${ram}G >= ${PORTAL9_SWAP_SKIP_GB:-60}G: no swap added (a large or self-hosted runner, AF-46)"
+      exit 0
+    fi
+    if ! sudo -n true 2>/dev/null; then
+      echo "::warning::no passwordless sudo on this runner: no swap added (RAM ${ram}G; the cold via-IR build peaked at 31.5G resident + 19G swap in R2's run)"
+      exit 0
+    fi
     want="${PORTAL9_SWAP_GB:-10}"
     best=/
     bestfree=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)
@@ -61,9 +76,9 @@ case "${1:-}" in
     swapon --show
     df -h
     echo "--- kernel log: OOM / killed lines"
-    sudo dmesg -T | grep -iE 'out of memory|oom-kill|killed process' | tail -20
+    sudo -n dmesg -T | grep -iE 'out of memory|oom-kill|killed process' | tail -20
     echo "--- kernel log: last 50 lines"
-    sudo dmesg -T | tail -50
+    sudo -n dmesg -T | tail -50 || echo "(no passwordless sudo: kernel log not readable)"
     exit 0
     ;;
   *)

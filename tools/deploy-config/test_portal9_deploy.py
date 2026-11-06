@@ -419,7 +419,8 @@ class Wiring(Exits):
                 pd.main()
                 self.assertEqual(calls, ["build", "audit", "arc", "cmd"])
                 calls.clear()
-                _sys.argv = ["portal9-deploy", "safe-creation", "--rpc-url", "https://x"]
+                os.environ["ARC_RPC_URL"] = "https://x"  # AF-13: --rpc-url takes the alias
+                _sys.argv = ["portal9-deploy", "safe-creation", "--rpc-url", "arc"]
                 pd.main()
                 self.assertEqual(calls, ["build", "audit", "arc", "rpc https://x", "cmd"])
         finally:
@@ -453,6 +454,31 @@ class NoAsserts(Exits):
             self.refused(pd.write_bundle, "never-written", batch, ["one note"], want="1 notes for 2 transactions")
         finally:
             pd.DEPLOY = real
+
+    def test_AF_93_write_bundle_names_its_predicted_file(self):
+        """AF-93 (PRE_HANDOFF_DELTA §3 Low 5): every bundle file carries the sha256 of the predicted file it was built
+        from, inside `meta` (so the Transaction Builder's checksum covers it); verify_batch compares it."""
+        import hashlib
+        import tempfile
+        batch = {"chainId": "5042", "meta": {"name": "t", "description": "", "createdFromSafeAddress": "0x0"},
+                 "transactions": [{"to": "0x1", "value": "0", "data": "0x"}]}
+        d = tempfile.mkdtemp(prefix="af93-")
+        pred = os.path.join(d, "pred.json")
+        with open(pred, "w") as f:
+            f.write('{"line": {}}\n')
+        real = pd.DEPLOY, pd.PREDICTED
+        pd.DEPLOY, pd.PREDICTED = d, pred
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                pd.write_bundle("af93", batch, ["one note"])
+            with open(os.path.join(d, f"af93{pd.VARIANT}.json")) as f:
+                written = json.load(f)
+        finally:
+            pd.DEPLOY, pd.PREDICTED = real
+        with open(pred, "rb") as f:
+            want = hashlib.sha256(f.read()).hexdigest()
+        self.assertEqual(written["meta"]["portal9PredictedSha256"], want)
+        self.assertEqual(written["meta"]["checksum"], pd.tx_builder_checksum(written))
 
     def test_PHI1_no_assert_statement_gates_anything(self):
         import ast
@@ -736,3 +762,490 @@ class PredictionsCurrent(Exits):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CanaryManifest(Exits):
+    """Run A12 (M, 2026-10-25): the canary manifest `bundle --rpc-url` writes, --skip-unpriced, the nonce plan and
+    `canary-manifest --drop` (runbook §6.3's shifted-nonce path)."""
+
+    SAFE = "0x" + "5a" * 20
+
+    def cfg(self, chain_id=5042, safe=SAFE):
+        return {"chainId": chain_id, "addresses": {"safe": safe},
+                "quoteOrder": ["USDC", "EURC", "WETH", "GBPA"],
+                "quotes": {"USDC": {"admitAtDeploy": True}, "EURC": {"admitAtDeploy": True},
+                           "WETH": {"admitAtDeploy": False}, "GBPA": {"admitAtDeploy": True}}}
+
+    def batch(self, chain_id="5042", safe=SAFE, name="Portal 9 canary USDC"):
+        return {"chainId": chain_id, "meta": {"name": name, "createdFromSafeAddress": safe},
+                "transactions": [{"to": "0x" + "e1" * 20, "value": "0", "data": "0x" + "ab" * 4}]}
+
+    def set(self):
+        return {"block": 100, "canaries": [
+            {"name": "USDC", "quote": "0x" + "01" * 20, "token": "0x" + "a1" * 20, "file": "canary-USDC"},
+            {"name": "EURC", "quote": "0x" + "02" * 20, "token": "0x" + "a2" * 20, "file": "canary-EURC"},
+            {"name": "bUSDC-EURC", "quote": "0x" + "03" * 20, "token": "0x" + "a3" * 20, "file": "canary-bUSDC-EURC"}],
+            "skipped": [{"name": "GBPA", "quote": "0x" + "04" * 20, "reason": "priceUsd not ok at block 100"}]}
+
+    def test_the_nonce_plan_follows_the_set_from_the_build_nonce(self):
+        man = pd.canary_manifest(self.set(), 3, self.cfg(), ("GBPA",))
+        self.assertEqual([c["safeTxNonce"] for c in man["canaries"]], [3, 4, 5])
+        self.assertEqual([c["kind"] for c in man["canaries"]], ["quote", "quote", "basket"])
+        self.assertEqual((man["fund"]["safeTxNonce"], man["fund"]["nonceAfter"]), (6, 7))
+        self.assertEqual((man["claims"]["safeTxNonce"], man["claims"]["nonceAfter"]), (7, 8))
+        self.assertEqual((man["unpause"]["safeTxNonce"], man["unpause"]["nonceAfter"]), (8, 9))
+        self.assertEqual(man["counts"], {"canaries": 3, "quotes": 2, "baskets": 1, "skipped": 1, "dropped": 0,
+                                         "admittedQuotesInConfig": 3})
+        self.assertEqual(man["steps"]["12.6 PORTAL9_CANARY_CONVERGED"], "3/3")
+        self.assertEqual(man["steps"]["12.11 check --safe-nonce (nonce() after the claims)"], 8)
+        self.assertEqual(man["skipped"][0]["name"], "GBPA")
+        self.assertIn("--skip-unpriced GBPA", man["generatedBy"])
+        self.assertTrue(man["canaries"][0]["file"].endswith(f"portal9-safe-bundle-canary-USDC{pd.VARIANT}.json"))
+
+    def test_the_committed_set_gives_eight_canaries_and_nonces_3_to_10(self):
+        """The runbook's plan since run A17 (M, 2026-10-27; GBPA admitted later): seven canaries at Safe tx nonces 3-9,
+        the fund at 10, the claims at 11, the unpause at 12 (nonce() 13 after). Run A12's was eight at 3-10, the fund
+        11, the claims 12, the unpause 13. (The function keeps its indexed name.)"""
+        names = ["USDC", "EURC", "cirBTC", "XAUM", "ARGUS", "bUSDC-EURC", "bUSDC-ARGUS"]
+        s = {"block": 1, "canaries": [{"name": n, "quote": "0x" + "00" * 20, "token": "0x" + "00" * 20, "file": f"canary-{n}"}
+                                      for n in names], "skipped": []}
+        c = {"chainId": 5042, "addresses": {"safe": self.SAFE},
+             "quoteOrder": ["USDC", "EURC", "cirBTC", "XAUM", "WETH", "ARGUS", "GBPA"],
+             "quotes": {q: {"admitAtDeploy": q not in ("WETH", "GBPA")}
+                        for q in ["USDC", "EURC", "cirBTC", "XAUM", "WETH", "ARGUS", "GBPA"]}}
+        man = pd.canary_manifest(s, 3, c)
+        self.assertEqual([x["safeTxNonce"] for x in man["canaries"]], list(range(3, 10)))
+        self.assertEqual((man["fund"]["safeTxNonce"], man["claims"]["safeTxNonce"], man["unpause"]["safeTxNonce"]), (10, 11, 12))
+        self.assertEqual(man["unpause"]["nonceAfter"], 13)
+        self.assertEqual(man["counts"]["canaries"], 7)
+        self.assertEqual(man["steps"]["12.5 canary-trade --safe-nonce (nonce() after the fund)"], 11)
+
+    def test_a_stale_skip_flag_is_refused(self):
+        s = self.set()
+        s["skipped"] = []
+        self.refused(pd.canary_manifest, s, 3, self.cfg(), ("GBPA",), want="named no skipped canary")
+        self.refused(pd.canary_manifest, {"canaries": "x"}, 3, self.cfg(), want="not what this tool reads")
+
+    def claims(self, n=3):
+        return {"chainId": "5042", "meta": {"name": "Portal 9 canary claims (10 step 6)", "description": "",
+                                             "createdFromSafeAddress": self.SAFE, "checksum": "0x0"},
+                "transactions": [{"to": "0x" + f"e{i}" * 20, "value": "0", "data": "0x" + "ab" * 4} for i in range(1, n + 1)]}
+
+    def drop(self, man, name, live=None, claims=None):
+        """canary-manifest --drop's core, the Safe's nonce() read live = the dropped canary's own (its batch reverted)."""
+        g = next(c for c in man["canaries"] if c["name"] == name)
+        return pd.drop_canary(man, name, f"priceUsd({name}) not ok at block 200; M dropped it",
+                              claims or self.claims(len(man["canaries"])), g["safeTxNonce"] if live is None else live,
+                              "c1" * 32, self.SAFE, "d2" * 32)
+
+    def test_T1_drop_moves_no_nonce_and_a_rejection_takes_the_dropped_ones(self):
+        """Run A21 (T1, Andrew's round 7): a drop never shifts a safeTxNonce / nonceAfter. The dropped canary's nonce is a
+        Safe rejection (to the Safe, value 0, empty data); the claims batch is rebuilt at its SAME nonce and the old
+        file is superseded by sha256; 12.11a and 12.11b keep their nonces."""
+        man = pd.canary_manifest(self.set(), 3, self.cfg(), ("GBPA",))
+        claims = self.claims()
+        out, rebuilt, rej = self.drop(man, "EURC", claims=claims)
+        self.assertEqual([c["name"] for c in out["canaries"]], ["USDC", "bUSDC-EURC"])
+        self.assertEqual([c["safeTxNonce"] for c in out["canaries"]], [3, 5])  # bUSDC-EURC keeps 5
+        for k in ("fund", "claims", "unpause", "dexFactory", "priceVenue"):
+            self.assertEqual((out[k]["safeTxNonce"], out[k]["nonceAfter"]), (man[k]["safeTxNonce"], man[k]["nonceAfter"]), k)
+        self.assertEqual(out["rejections"], [{"name": "EURC", "safeTxNonce": 4, "nonceAfter": 5,
+                                              "file": f"portal9-safe-tx-rejection-EURC{pd.VARIANT}.json"}])
+        self.assertEqual(out["dropped"][0]["name"], "EURC")
+        self.assertEqual(out["dropped"][0]["droppedSafeTxNonce"], 4)  # the keeper's rehearse-p9 reads it
+        self.assertEqual(out["dropped"][0]["rejectionFile"], out["rejections"][0]["file"])
+        self.assertEqual(out["superseded"], [{"file": man["claims"]["file"], "sha256": "c1" * 32,
+                                              "supersededBy": out["claims"]["file"],
+                                              "reason": "the claims batch without EURC's escrow (canary-manifest --drop "
+                                                        "EURC), at the same nonce 7"}])
+        self.assertEqual(out["counts"], {"canaries": 2, "quotes": 1, "baskets": 1, "skipped": 1, "dropped": 1,
+                                         "admittedQuotesInConfig": 3})
+        self.assertEqual(out["steps"]["12.3 rejection Safe tx nonces (dropped canaries)"], [4])
+        self.assertEqual(out["steps"]["12.6 PORTAL9_CANARY_CONVERGED"], "2/2")
+        self.assertTrue(out["claims"]["file"].endswith(f"portal9-safe-bundle-canary-claims.rebuilt{pd.VARIANT}.json"))
+        self.assertEqual([t["to"] for t in rebuilt["transactions"]], [claims["transactions"][0]["to"], claims["transactions"][2]["to"]])
+        self.assertEqual(rebuilt["meta"]["name"], "Portal 9 canary claims (10 step 6) (rebuilt, runbook 6.3)")
+        self.assertEqual(rebuilt["meta"]["checksum"], pd.tx_builder_checksum(rebuilt))
+        self.assertEqual(claims["meta"]["checksum"], "0x0")  # the input is not changed in place
+        self.assertEqual(rej["transactions"], [{"to": self.SAFE, "value": "0", "data": "0x"}])
+        self.assertEqual(rej["meta"]["name"], "Portal 9 rejection of canary EURC at Safe tx nonce 4 (runbook 6.3)")
+        self.assertEqual((rej["chainId"], rej["meta"]["createdFromSafeAddress"], rej["meta"]["portal9PredictedSha256"]),
+                         ("5042", self.SAFE, "d2" * 32))
+        self.assertEqual(rej["meta"]["checksum"], pd.tx_builder_checksum(rej))
+
+    def test_T1_drop_at_every_canary_position(self):
+        """Run A21 (T1): the committed seven-canary plan, each canary dropped in turn: every other nonce unchanged, the
+        rejection at the dropped one's nonce, the rebuilt claims at 11 without that escrow, 12.11a 13 and 12.11b 14."""
+        names = ["USDC", "EURC", "cirBTC", "XAUM", "ARGUS", "bUSDC-EURC", "bUSDC-ARGUS"]
+        s = {"block": 1, "canaries": [{"name": n, "quote": "0x" + "%02x" % i * 20, "token": "0x" + "%02x" % (i + 16) * 20,
+                                       "file": f"canary-{n}"} for i, n in enumerate(names)], "skipped": []}
+        c = {"chainId": 5042, "addresses": {"safe": self.SAFE}, "quoteOrder": names[:5],
+             "quotes": {q: {"admitAtDeploy": True} for q in names[:5]}}
+        man = pd.canary_manifest(s, 3, c)
+        claims = self.claims(7)
+        for i, n in enumerate(names):
+            out, rebuilt, rej = self.drop(man, n, claims=claims)
+            self.assertEqual({x["name"]: x["safeTxNonce"] for x in out["canaries"]},
+                             {m: 3 + j for j, m in enumerate(names) if m != n}, n)
+            self.assertEqual([r["safeTxNonce"] for r in out["rejections"]], [3 + i], n)
+            self.assertEqual((out["fund"]["safeTxNonce"], out["claims"]["safeTxNonce"], out["unpause"]["safeTxNonce"],
+                              out["dexFactory"]["safeTxNonce"], out["priceVenue"]["safeTxNonce"],
+                              out["priceVenue"]["nonceAfter"]), (10, 11, 12, 13, 14, 15), n)
+            self.assertEqual(len(rebuilt["transactions"]), 6, n)
+            self.assertNotIn(claims["transactions"][i], rebuilt["transactions"], n)
+            self.assertIn(f"nonce {3 + i} ", rej["meta"]["name"], n)
+        # a second drop after the first: the first rejection stays, the rebuilt claims is superseded in turn
+        out, rebuilt, _ = self.drop(man, "EURC", claims=claims)
+        out2, rebuilt2, _ = pd.drop_canary(out, "XAUM", "r", rebuilt, 6, "e3" * 32, self.SAFE, "d2" * 32)
+        self.assertEqual([r["safeTxNonce"] for r in out2["rejections"]], [4, 6])
+        self.assertEqual([x["sha256"] for x in out2["superseded"]], ["c1" * 32, "e3" * 32])
+        self.assertEqual(len(rebuilt2["transactions"]), 5)
+        self.assertEqual(out2["claims"]["safeTxNonce"], 11)
+
+    def test_T1_a_drop_is_refused_for_a_canary_whose_nonce_executed(self):
+        man = pd.canary_manifest(self.set(), 3, self.cfg(), ("GBPA",))
+        self.refused(self.drop, man, "EURC", 5, want="its Safe tx nonce 4 has already executed (the Safe's nonce() is 5)")
+        self.refused(self.drop, man, "USDC", 4, want="has already executed")
+        out, _, _ = self.drop(man, "bUSDC-EURC", 4)  # a later canary may be dropped before its turn (nonce() 4 < 5)
+        self.assertEqual(out["rejections"][0]["safeTxNonce"], 5)
+        self.refused(self.drop, man, "EURC", -1, want="is not a nonce")
+        self.refused(pd.drop_canary, man, "XAUM", "r", self.claims(), 3, "c1" * 32, self.SAFE, "d2" * 32,
+                     want="is not a canary of the manifest")
+        self.refused(pd.drop_canary, man, "EURC", "r", self.claims(2), 4, "c1" * 32, self.SAFE, "d2" * 32,
+                     want="calls, the manifest")
+        one = pd.canary_manifest({"block": 1, "canaries": self.set()["canaries"][:1], "skipped": []}, 3, self.cfg())
+        self.refused(pd.drop_canary, one, "USDC", "r", self.claims(1), 3, "c1" * 32, self.SAFE, "d2" * 32,
+                     want="the last canary")
+
+    def test_T1_drop_needs_the_live_nonce(self):
+        """main(): canary-manifest --drop without --rpc-url is refused before anything is written."""
+        real, saved = sys.argv, pd.load_manifest
+        pd.load_manifest = lambda *a, **k: {"canaries": []}
+        try:
+            sys.argv = ["x", "canary-manifest", "--drop", "EURC", "--reason", "r"]
+            for f in ("require_build_settings", "require_audit_binding", "require_known_arc"):
+                setattr(self, "_" + f, getattr(pd, f))
+                setattr(pd, f, lambda *a, **k: None)
+            self.refused(pd.main, want="needs --rpc-url arc")
+        finally:
+            sys.argv, pd.load_manifest = real, saved
+            for f in ("require_build_settings", "require_audit_binding", "require_known_arc"):
+                setattr(pd, f, getattr(self, "_" + f))
+
+    def test_R1_12_11a_and_12_11b_are_in_the_nonce_plan(self):
+        """Run A21 (R1, M 2026-10-30; DR-C-113): the manifest plans 12.11a (addDexFactory, by hand) at the unpause's
+        nonceAfter and 12.11b (setPriceVenue, the venue batch) right after it; their factory and kinds come from
+        arc_constants, never a constant."""
+        man = pd.canary_manifest(self.set(), 3, self.cfg(), ("GBPA",))
+        v = pd.arc_constants.post_deploy_venues()[0]
+        self.assertEqual(man["dexFactory"], {
+            "step": "12.11a", "safeTxNonce": 9, "nonceAfter": 10, "to": "line.LineControl",
+            "signature": "addDexFactory(address,uint8)", "factory": v["factory"], "kind": 2, "kindName": "CL_TICKSPACING",
+            "how": man["dexFactory"]["how"]})
+        self.assertEqual((man["priceVenue"]["step"], man["priceVenue"]["safeTxNonce"], man["priceVenue"]["nonceAfter"]),
+                         ("12.11b", 10, 11))
+        self.assertEqual((man["priceVenue"]["factory"], man["priceVenue"]["venueKind"], man["priceVenue"]["venueKey"],
+                          man["priceVenue"]["approved"], man["priceVenue"]["signature"]),
+                         ("0x7F83235643181E440433400a027618Cd50879751", "AERO_LITE_TWAP", "AERO_CL", True,
+                          "setPriceVenue(address,bytes32,bool)"))
+        self.assertEqual(man["priceVenue"]["file"], f"portal9-safe-bundle-price-venue-AERO_CL{pd.VARIANT}.json")
+        self.assertEqual(man["steps"]["12.11a addDexFactory Safe tx nonce"], 9)
+        self.assertEqual(man["steps"]["12.11b nonce() after (12.12, 12.13)"], 11)
+        saved = pd.arc_constants.post_deploy_venues
+        pd.arc_constants.post_deploy_venues = lambda: []
+        try:
+            self.refused(pd.post_unpause_steps, 9, want="0 POST_DEPLOY venues")
+        finally:
+            pd.arc_constants.post_deploy_venues = saved
+
+    def test_R1_the_committed_anvil_plan_ends_at_nonce_15(self):
+        """The rehearsal's plan (run A21): seven canaries 3-9, fund 10, claims 11, unpause 12, 12.11a 13, 12.11b 14,
+        nonce() 15 for 12.12 and 12.13; load_manifest refuses a manifest without the two steps."""
+        man = json.load(open(os.path.join(pd.DEPLOY, "portal9-canary-manifest.anvil.json")))
+        self.assertEqual((man["dexFactory"]["safeTxNonce"], man["dexFactory"]["nonceAfter"],
+                          man["priceVenue"]["safeTxNonce"], man["priceVenue"]["nonceAfter"]), (13, 14, 14, 15))
+        import tempfile
+        p = os.path.join(tempfile.mkdtemp(), "m.json")
+        old = pd.canary_manifest(self.set(), 3, self.cfg(), ("GBPA",))
+        del old["priceVenue"]
+        with open(p, "w") as f:
+            json.dump(old, f)
+        self.refused(pd.load_manifest, p, self.cfg(), want="has no `priceVenue`")
+
+    def test_skip_unpriced_needs_rpc_and_distinct_symbols(self):
+        """main(): --skip-unpriced applies to the canary bundles (--rpc-url); a repeated or malformed name is refused."""
+        import sys
+        real = sys.argv
+        try:
+            for argv, want in ((["x", "bundle", "--skip-unpriced", "WETH"], "pass --rpc-url"),
+                               (["x", "bundle", "--rpc-url", "http://127.0.0.1:8545", "--safe-nonce", "3",
+                                 "--skip-unpriced", "WETH", "--skip-unpriced", "WETH"], "distinct quote")):
+                sys.argv = argv
+                self.refused(pd.main, want=want)
+        finally:
+            sys.argv = real
+
+    def test_the_tool_passes_the_manifest_and_skip_list_to_forge(self):
+        """run(): PORTAL9_CANARY_MANIFEST always; PORTAL9_CANARY_SKIP_UNPRICED only from --skip-unpriced (a shell
+        variable of that name is dropped)."""
+        seen = {}
+        real_run = pd.subprocess.run
+
+        def fake(cmd, cwd=None, env=None, capture_output=None, text=None):
+            seen.update(env)
+            return pd.subprocess.CompletedProcess(cmd, 0, "", "")
+        saved = pd.SKIP_UNPRICED
+        pd.subprocess.run = fake
+        try:
+            os.environ[pd.SKIP_UNPRICED_ENV] = "stale"
+            pd.run(["forge", "build"])
+            self.assertNotIn(pd.SKIP_UNPRICED_ENV, seen)
+            self.assertEqual(seen["PORTAL9_CANARY_MANIFEST"], os.path.abspath(pd.MANIFEST))
+            pd.SKIP_UNPRICED = ("WETH", "GBPA")
+            pd.run(["forge", "build"])
+            self.assertEqual(seen[pd.SKIP_UNPRICED_ENV], "WETH,GBPA")
+        finally:
+            pd.subprocess.run = real_run
+            pd.SKIP_UNPRICED = saved
+            os.environ.pop(pd.SKIP_UNPRICED_ENV, None)
+
+    def test_load_manifest_refuses_a_missing_or_short_file(self):
+        import tempfile
+        d = tempfile.mkdtemp()
+        self.refused(pd.load_manifest, os.path.join(d, "none.json"), self.cfg(), want="run `bundle")
+        p = os.path.join(d, "m.json")
+        with open(p, "w") as f:
+            json.dump({"canaries": []}, f)
+        self.refused(pd.load_manifest, p, self.cfg(), want="has no `skipped`")
+        man = pd.canary_manifest(self.set(), 3, self.cfg(), ("GBPA",))
+        del man["chainId"]
+        with open(p, "w") as f:
+            json.dump(man, f)
+        self.refused(pd.load_manifest, p, self.cfg(), want="has no `chainId`")  # run A13: an A12 manifest is refused
+
+    # ---- run A13 (keeper run B12 found #7): the manifest names its chain and Safe
+
+    def test_A13_the_manifest_names_the_configs_chain_and_safe(self):
+        man = pd.canary_manifest(self.set(), 3, self.cfg(), ("GBPA",))
+        self.assertEqual((man["chainId"], man["safe"]), (5042, self.SAFE))
+        self.assertIn("`chainId` and `safe`", man["_comment"])
+        self.assertEqual(pd.manifest_identity(self.cfg(chain_id=1, safe="0x" + "0b" * 20)), (1, "0x" + "0b" * 20))
+        # never typed, never defaulted: a config without them (the production config before the Safe exists) refuses
+        self.refused(pd.canary_manifest, self.set(), 3, self.cfg(safe=None), want="addresses.safe is None, not an address")
+        self.refused(pd.canary_manifest, self.set(), 3, self.cfg(safe="0x" + "00" * 20), want="not an address")
+        self.refused(pd.canary_manifest, self.set(), 3, self.cfg(safe="5a" * 20), want="not an address")
+        self.refused(pd.canary_manifest, self.set(), 3, self.cfg(chain_id=None), want="chainId is None, not a chain id")
+        self.refused(pd.canary_manifest, self.set(), 3, self.cfg(chain_id="5042"), want="not a chain id")
+        self.refused(pd.canary_manifest, self.set(), 3, self.cfg(chain_id=True), want="not a chain id")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            pd.print_plan(man)
+        self.assertIn(f"chain 5042, Safe {self.SAFE}", out.getvalue())
+
+    def test_A13_the_build_checks_the_chain_and_every_canary_batch_against_the_manifest(self):
+        man = pd.canary_manifest(self.set(), 3, self.cfg(), ("GBPA",))
+        checksummed = "0x" + "5A" * 20  # the forge script writes a checksummed address; the config may be lower-case
+        self.assertEqual(pd.manifest_identity_problems(man, 5042, [self.batch(), self.batch(safe=checksummed)]), [])
+        self.assertEqual(pd.manifest_identity_problems(man, 5042, []), [])
+        self.assertEqual(pd.manifest_identity_problems(man, 1, [self.batch()]),
+                         ["the RPC answers chain id 1, the manifest (the config) names 5042"])
+        bad = pd.manifest_identity_problems(man, 5042, [self.batch(chain_id="1"), self.batch(safe="0x" + "0b" * 20),
+                                                        self.batch(safe=None, name="EURC")])
+        self.assertEqual(len(bad), 3)
+        self.assertIn("'Portal 9 canary USDC' is for chain 1, the manifest names 5042", bad[0])
+        self.assertIn(f"was created from Safe 0x{'0b' * 20}, the manifest names {self.SAFE}", bad[1])
+        self.assertIn("'EURC' was created from Safe None", bad[2])
+        # a manifest without the fields (A12's) never passes the build check either
+        self.assertEqual(len(pd.manifest_identity_problems({"canaries": []}, 5042, [self.batch()])), 3)
+
+    def test_A13_load_manifest_refuses_another_chain_or_safe_and_drop_keeps_them(self):
+        import tempfile
+        d = tempfile.mkdtemp()
+        p = os.path.join(d, "m.json")
+        man = pd.canary_manifest(self.set(), 3, self.cfg(), ("GBPA",))
+        with open(p, "w") as f:
+            json.dump(man, f)
+        self.assertEqual(pd.load_manifest(p, self.cfg())["safe"], self.SAFE)
+        self.assertEqual(pd.load_manifest(p, self.cfg(safe="0x" + "5A" * 20))["safe"], self.SAFE)  # case-insensitive
+        self.refused(pd.load_manifest, p, self.cfg(chain_id=1), want="is for chain 5042, the config's is 1")
+        self.refused(pd.load_manifest, p, self.cfg(safe="0x" + "0b" * 20),
+                     want=f"is for Safe {self.SAFE}, the config's is 0x{'0b' * 20}")
+        self.refused(pd.load_manifest, p, self.cfg(safe=None), want="not an address")  # the config's Safe is gone
+        bad = dict(man, safe=5)
+        with open(p, "w") as f:
+            json.dump(bad, f)
+        self.refused(pd.load_manifest, p, self.cfg(), want="is for Safe 5")
+        # canary-manifest --drop keeps both fields (dict(man) copies every key; pinned here)
+        out, _, _ = self.drop(man, "EURC")
+        self.assertEqual((out["chainId"], out["safe"]), (5042, self.SAFE))
+        with open(p, "w") as f:
+            json.dump(out, f)
+        self.assertEqual(pd.load_manifest(p, self.cfg())["counts"]["dropped"], 1)
+    def test_A13_the_committed_anvil_manifest_names_the_rehearsal_chain_and_its_predicted_safe(self):
+        """The committed `.anvil` manifest (regenerated in run A13) carries both fields: chain 5042 and the rehearsal's
+        Safe, the one the predicted file names (the committed anvil config keeps its placeholder; the rehearsal writes
+        the created Safe into the config before `bundle --rpc-url`)."""
+        man = json.load(open(os.path.join(pd.DEPLOY, "portal9-canary-manifest.anvil.json")))
+        pred = json.load(open(os.path.join(pd.DEPLOY, "portal9-predicted-addresses.anvil.json")))
+        self.assertEqual(man["chainId"], 5042)
+        self.assertEqual(man["safe"].lower(), pred["safe"].lower())
+        self.assertEqual(pd.manifest_identity_problems(man, 5042, [
+            json.load(open(os.path.join(pd.DEPLOY, c["file"]))) for c in man["canaries"]]), [])
+        anvil = json.load(open(os.path.join(pd.DEPLOY, "portal9-deploy-config.anvil.json")))
+        self.assertEqual(pd.load_manifest(os.path.join(pd.DEPLOY, "portal9-canary-manifest.anvil.json"),
+                                          dict(anvil, addresses=dict(anvil["addresses"], safe=pred["safe"])))["counts"]["canaries"], 7)  # run A17 (8 in run A13)
+        self.refused(pd.load_manifest, os.path.join(pd.DEPLOY, "portal9-canary-manifest.anvil.json"), anvil,
+                     want="is for Safe")  # the placeholder Safe is not the manifest's
+
+
+class R2SafeTxHash(Exits):
+    """Run A21 (R2, Andrew's round 7): `portal9-deploy safe-tx-hash --step 12.11a|12.11b` computes the step's SafeTx hash
+    from the Safe's live domain and checks it against the Safe's own getTransactionHash; the nonce is the canary
+    manifest's. Andrew's test vector: on the rehearsal Safe at nonce 13, 12.11a's hash is 0x94d557be…694f."""
+
+    ANDREW = "0x94d557bee896155c8037f948860b1203db23faf9945fa023353cd86f2857694f"
+
+    def setUp(self):
+        sys.path.insert(0, HERE)
+        import verify_batch
+        self.vb = verify_batch
+        self.man = json.load(open(os.path.join(pd.DEPLOY, "portal9-canary-manifest.anvil.json")))
+        self.pred = json.load(open(os.path.join(pd.DEPLOY, "portal9-predicted-addresses.anvil.json")))
+
+    def safe(self, domain=None, theirs=None):
+        """A fake Safe: domainSeparator() (Safe >= 1.3.0's), getTransactionHash() as verify_batch computes it (pinned
+        to a real Arc Safe's in test_verify_batch), nonce() 13."""
+        vb, safe = self.vb, self.man["safe"]
+        seen = []
+
+        def call(to, data):
+            seen.append(data[:10])
+            self.assertEqual(to.lower(), safe.lower())
+            if data == pd.rpc_mod.selector("domainSeparator()"):
+                return domain or vb.keccak256(vb.DOMAIN_TYPEHASH + vb.word(5042) + vb.word(safe))
+            if data.startswith(pd.rpc_mod.selector(pd.GET_TX_HASH)):
+                if theirs:
+                    return bytes.fromhex(theirs[2:])
+                vals = vb.abicodec.decode([("elem", "address"), ("elem", "uint256"), ("elem", "bytes"), ("elem", "uint8")]
+                                          + [("elem", "uint256")] * 3 + [("elem", "address")] * 2 + [("elem", "uint256")],
+                                          bytes.fromhex(data[10:]))
+                d = vals[2] if isinstance(vals[2], str) else "0x" + bytes(vals[2]).hex()
+                tx = dict(to=vals[0], value=vals[1], data=d, operation=vals[3], safeTxGas=vals[4], baseGas=vals[5],
+                          gasPrice=vals[6], gasToken=vals[7], refundReceiver=vals[8])
+                return bytes.fromhex(vb.safe_tx_hash(tx, vals[9], safe, 5042)[2:])
+            if data == pd.rpc_mod.selector("nonce()"):
+                return vb.word(13)
+            raise AssertionError(data)
+        call.seen = seen
+        return call
+
+    def test_R2_andrews_vector_on_the_rehearsal_safe_at_nonce_13(self):
+        h, to, data, nonce, live = pd.safe_tx_hash_for("12.11a", self.man, self.pred, 5042, self.safe())
+        self.assertEqual(h, self.ANDREW)
+        self.assertEqual((to, nonce, live), (self.pred["line"]["LineControl"], 13, 13))
+        self.assertEqual(data, "0x21a8c1cc0000000000000000000000007f83235643181e440433400a027618cd50879751"
+                               "0000000000000000000000000000000000000000000000000000000000000002")
+
+    def test_R2_12_11b_at_nonce_14(self):
+        h, to, data, nonce, _ = pd.safe_tx_hash_for("12.11b", self.man, self.pred, 5042, self.safe())
+        self.assertEqual((to, nonce), (self.pred["line"]["QuoteRegistry"], 14))
+        self.assertEqual(data[:10], pd.rpc_mod.selector("setPriceVenue(address,bytes32,bool)"))
+        self.assertIn("4145524f5f4c4954455f54574150", data)  # bytes32("AERO_LITE_TWAP")
+        self.assertTrue(data.endswith("0" * 63 + "1"))
+        tx = dict(to=to, value=0, data=data, operation=0, safeTxGas=0, baseGas=0, gasPrice=0, gasToken=self.vb.ZERO,
+                  refundReceiver=self.vb.ZERO)
+        self.assertEqual(h, self.vb.safe_tx_hash(tx, 14, self.man["safe"], 5042))
+
+    def test_R2_refused_unless_the_safe_agrees(self):
+        self.refused(pd.safe_tx_hash_for, "12.11a", self.man, self.pred, 5042, self.safe(theirs="0x" + "11" * 32),
+                     want="getTransactionHash is 0x1111")
+        self.refused(pd.safe_tx_hash_for, "12.11a", self.man, self.pred, 5042, self.safe(domain=b"\x22" * 32),
+                     want="is not the EIP-712 domain")
+        self.refused(pd.safe_tx_hash_for, "12.11a", self.man, self.pred, 1, self.safe(), want="is not the EIP-712 domain")
+        bad = copy.deepcopy(self.man)
+        bad["dexFactory"]["signature"] = "transfer(address,uint256)"
+        self.refused(pd.safe_tx_hash_for, "12.11a", bad, self.pred, 5042, self.safe(), want="is not this step's call")
+        self.refused(pd.post_unpause_call, self.man, self.pred, "12.11c", want="12.11a or 12.11b")
+
+    def test_R2_the_venue_batch_must_be_the_manifests_call(self):
+        import tempfile
+        d = tempfile.mkdtemp()
+        saved = pd.DEPLOY
+        pd.DEPLOY = d
+        self.addCleanup(setattr, pd, "DEPLOY", saved)
+        to, data, _ = pd.post_unpause_call(self.man, self.pred, "12.11b")
+        with open(os.path.join(d, self.man["priceVenue"]["file"]), "w") as f:
+            json.dump({"transactions": [{"to": to, "value": "0", "data": data}]}, f)
+        self.assertEqual(pd.post_unpause_call(self.man, self.pred, "12.11b")[1], data)
+        with open(os.path.join(d, self.man["priceVenue"]["file"]), "w") as f:
+            json.dump({"transactions": [{"to": to, "value": "0", "data": data[:-1] + "0"}]}, f)
+        self.refused(pd.post_unpause_call, self.man, self.pred, "12.11b", want="is not the manifest's 12.11b call")
+
+
+class T6CheckStage(Exits):
+    """Run A21 (T6): `check --stage post-unpause --after <step>` reaches CheckPortal9 as PORTAL9_CHECK_STAGE /
+    PORTAL9_CHECK_AFTER; a stale shell variable never does; --after only with the post-unpause stage."""
+
+    def test_T6_the_stage_reaches_forge_and_only_from_the_flag(self):
+        seen = {}
+        real_run = pd.subprocess.run
+
+        def fake(cmd, cwd=None, env=None, capture_output=None, text=None):
+            seen.clear()
+            seen.update(env)
+            return pd.subprocess.CompletedProcess(cmd, 0, "", "")
+        saved = pd.CHECK_AFTER
+        pd.subprocess.run = fake
+        try:
+            os.environ["PORTAL9_CHECK_STAGE"], os.environ["PORTAL9_CHECK_AFTER"] = "post-unpause", "12.11b"
+            pd.run(["forge", "build"])
+            self.assertNotIn("PORTAL9_CHECK_STAGE", seen)
+            self.assertNotIn("PORTAL9_CHECK_AFTER", seen)
+            pd.CHECK_AFTER = "12.11a"
+            pd.run(["forge", "build"])
+            self.assertEqual((seen["PORTAL9_CHECK_STAGE"], seen["PORTAL9_CHECK_AFTER"]), ("post-unpause", "12.11a"))
+        finally:
+            pd.subprocess.run = real_run
+            pd.CHECK_AFTER = saved
+            os.environ.pop("PORTAL9_CHECK_STAGE", None)
+            os.environ.pop("PORTAL9_CHECK_AFTER", None)
+
+    def test_D3_after_addon_names_the_addons_predicted_file_and_only_then(self):
+        """Run D3 (T6): `--after addon` reaches forge with the predicted file of this kind of config; a stale shell variable
+        never does."""
+        seen = {}
+        real_run = pd.subprocess.run
+
+        def fake(cmd, cwd=None, env=None, capture_output=None, text=None):
+            seen.clear()
+            seen.update(env)
+            return pd.subprocess.CompletedProcess(cmd, 0, "", "")
+        saved = pd.CHECK_AFTER
+        pd.subprocess.run = fake
+        try:
+            os.environ["PORTAL9_ADDON_PREDICTED"] = "/stale"
+            pd.run(["forge", "build"])
+            self.assertNotIn("PORTAL9_ADDON_PREDICTED", seen)
+            pd.CHECK_AFTER = "12.11b"
+            pd.run(["forge", "build"])
+            self.assertNotIn("PORTAL9_ADDON_PREDICTED", seen)
+            pd.CHECK_AFTER = "addon"
+            pd.run(["forge", "build"])
+            self.assertEqual(seen["PORTAL9_CHECK_AFTER"], "addon")
+            with open(pd.CONFIG) as f:
+                self.assertEqual(seen["PORTAL9_ADDON_PREDICTED"], pd.arc_constants.addon_predicted_path(json.load(f)))
+        finally:
+            pd.subprocess.run = real_run
+            pd.CHECK_AFTER = saved
+            os.environ.pop("PORTAL9_ADDON_PREDICTED", None)
+
+    def test_T6_after_goes_with_the_post_unpause_stage(self):
+        real = sys.argv
+        try:
+            for argv in (["x", "check", "--rpc-url", "http://127.0.0.1:8545", "--safe-nonce", "13", "--stage",
+                          "post-unpause"],
+                         ["x", "check", "--rpc-url", "http://127.0.0.1:8545", "--safe-nonce", "13", "--after", "12.11a"]):
+                sys.argv = argv
+                self.refused(pd.main, want="--after is required with --stage post-unpause, and only with it")
+        finally:
+            sys.argv = real

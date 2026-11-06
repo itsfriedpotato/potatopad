@@ -49,8 +49,8 @@
   {
    "id": "I6",
    "file": "tools/deploy-config/arc_constants.py",
-   "find": "            if not _same(pool.get(\"factory\"), factory):",
-   "replace": "            if False:",
+   "find": "            elif not _same(pool.get(\"factory\"), factory):",
+   "replace": "            elif False:",
    "desc": "L11: a price pool's factory is not compared"
   },
   {

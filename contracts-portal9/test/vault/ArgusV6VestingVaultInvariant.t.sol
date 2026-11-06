@@ -163,7 +163,7 @@ contract ArgusV6VestingVaultInvariantTest is Test {
     ///         the releases paid is exactly `released` (every outbound lock transfer went to the beneficiary,
     ///         asserted per call in the handler).
     ///         Cites R-VV-11 (spec v2.30 §6.13).
-    function invariant_V1_V3_V4_locksAndTotalsAgree() public {
+    function invariant_V1_V3_V4_locksAndTotalsAgree() public view {
         uint256 n = vault.lockCount();
         uint256[2] memory sums;
         for (uint256 id = 1; id <= n; ++id) {
@@ -182,6 +182,7 @@ contract ArgusV6VestingVaultInvariantTest is Test {
             assertLe(l.released, vested, "V-3 released <= vested");
             assertLe(vested, l.amount, "V-3 vested <= amount");
             // V-3: at or after the last tranche, vested == amount (the exact remainder).
+            // forge-lint: disable-next-line(block-timestamp)
             if (block.timestamp >= uint256(l.firstUnlock) + uint256(l.count - 1) * l.interval) {
                 assertEq(vested, l.amount, "V-3 the end vests everything");
             }
@@ -465,7 +466,7 @@ contract ArgusV6VestingVaultAdversarialInvariantTest is Test {
     ///         amount, released only increases, the vault's payments equal `released`, `lockedTotal` per token is the
     ///         sum of what is still locked and never above the vault's balance.
     ///         Cites R-VV-11 (spec v2.30 §6.13).
-    function invariant_R2_C_3_adversarialTokensKeepV1toV4() public {
+    function invariant_R2_C_3_adversarialTokensKeepV1toV4() public view {
         uint256 n = vault.lockCount();
         uint256[3] memory sums;
         for (uint256 id = 1; id <= n; ++id) {

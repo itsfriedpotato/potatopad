@@ -139,7 +139,10 @@ positions or locked tokens; move the treasury, burn, liquidity, lock or dividend
 DEX-pool classification); or upgrade anything.
 
 **Off-chain trust:** the 2-of-3 identity signer set authorises identity payouts with no limit (accepted, §15). Owners and
-infrastructure for the three signers and the claim monitor are not yet named (§0.1 item 3). The site and relayers
+infrastructure for the three signers and the claim monitor are not yet named (§0.1 item 3). **AF-01 / AF-70 (M,
+2026-10-15, confirmed 2026-10-16):** the three keys are held by three **independent** signing services, one each.
+**GOV-02 stays "reduced and accepted" on an independent 2-of-3 set**; the option-A note drafted for this package
+(`POTATO_HANDOFF.md` (d) item 5, 2026-10-06) is **withdrawn** and is not part of it. The site and relayers
 simulate every launch (§8.1).
 
 ## 5. Accepted risks (§15, signed off by M)
@@ -185,7 +188,7 @@ The auditor should treat these as known and accepted. A finding that only restat
 |---|---|---|---|
 | 1 | **Lock vault R-LV-1** (§0.1 #1, DEC-4) | **OPEN.** `src/interfaces/IArgusLockVault.sol` is still the "!!! PLACEHOLDER !!!" file on every branch (`notify` and `deposit` both declared); tested only against `MockLockVault`. Spec required it frozen before **P4 exit**, and P4 has run to R10c without that. R-EX-0's lock leg stays OPEN (v2.17 R10c Q2) | The vault and the executor's lock path cannot be audited until the interface is frozen and the vault exists. A vault change after the audit means a new executor **and** a new Portal (Q-7) |
 | 2 | Independent auditor (§0.1 #2) | Not named | Blocks P6 |
-| 3 | Identity signers and claim monitor (§0.1 #3) | Owners / infrastructure not named | Off-chain; affects the GOV-02 residual risk |
+| 3 | Identity signers and claim monitor (§0.1 #3) | Owners / infrastructure not named. **2026-10-16:** three independent services, 2-of-3 (AF-01); their addresses are a deploy input (Potato); claim alerts go through the keeper's webhook (AF-34) | Off-chain; GOV-02 reduced and accepted on an independent 2-of-3 set (no option-A note, AF-70) |
 | 4 | Deploy config (§0.2 #10b) | Proposed on `portal9/deploy-config`; **Q1–Q5 unanswered** (minLiquidity basis for drained pools; admit or defer XAUM, which fails the $10k test; GBPA cardinality; basket unit $1; 5% reference move). Addresses (Safe, pauser, deployer, wallets, vault) are null | Config, not code; the auditor should review `twapWindow` / `minLiquidity` against R-QR-3 |
 | 5 | P5 full-line merge | In progress (W2); p2b-baskets not yet in it. **Merge hazard:** `test/p2b/P2bBase.sol` and `test/p2b/mocks/P2bMocks.sol` exist on main (desk) and on p2b-baskets (baskets) with different contents, and both declare `abstract contract P2bBase` | The audit commit must be the merged line |
 | 6 | Signed heartbeat (CTO-C) | Shipped (P2a), §0.2 #11 not ticked | Housekeeping |
@@ -204,7 +207,9 @@ The auditor should treat these as known and accepted. A finding that only restat
 3. Order: LineControl → QuoteRegistry → FeeRouter → **lock vault (verified first)** → LaneExecutor → IdentityClaims →
    CreatorRegistry → TakeoverDesk → TokenFactory / PartsFactory / HookFactory → price readers, BasketFactory, Zap →
    **`ArgusV6LaunchMath`, then the Portal linked to it** → one-shot setters and the cross-check.
-4. Configure: price venues; the seven quotes (USDC, EURC, cirBTC, XAUM, WETH, ARGUS, GBPA) with the R-QR-4 routes;
+4. Configure: price venues; ~~the seven quotes (USDC, EURC, cirBTC, XAUM, WETH, ARGUS, GBPA)~~ **six quotes at deploy
+   (USDC, EURC, cirBTC, XAUM, ARGUS, GBPA; WETH is admitted later by runbook §6.4: run A12, 2026-10-25, DR-C-107; noted
+   2026-10-26, run A14)** with the R-QR-4 routes (EURC on two TWAP pools);
    `launchFee = 0`; `treasuryBps = 3000`; providers `x`, `github`; the identity signer set (3, threshold 2) before unpause;
    router wallets; DEX factories for `markPool`.
 5. Reproducible build (below). Verify all sources, byte-match, run the wiring checks. Seed one exact-match verification
@@ -278,3 +283,50 @@ No deploy profile, script or `--libraries` invocation is committed yet (open ite
 - Portal 8 harness port: `HARNESS_PORT_PLAN.md` (the harness is not on this machine).
 - Differential vs Portal 8: `DIFFERENTIAL_PLAN.md` (none written yet).
 - Fork attack suite and Portal 8 replay: P4b/P4c reports on `portal9/p4c-bucket-split`.
+
+## 10. Static analysis: Slither's reentrancy detectors (AF-49, 2026-10-16)
+
+**The gap `R2` reported.** `R2`'s Slither 0.11.6 run (2026-10-15) over the whole build (533 contracts: `src/`, the
+tests, the scripts and the libraries) could not run the reentrancy detectors: their analysis exceeded Python's recursion
+limit. Its curated run of the 28 other detectors gave 125 results, none a real defect (`P9_AUDIT_FINAL_CHANGES.md` §6).
+Row AF-49 (CONFIRMED by M, 2026-10-16): run them alone, with a raised recursion limit or per contract on `src/`.
+
+**Run (session (al), on `portal9/audit-final-1`; `src/` byte-identical to the audit tag `portal9-audit-2026-10-14`).**
+Slither 0.11.6 (Python 3.12 venv), crytic-compile on a scratch Foundry project holding only `src/` and `lib/` (symlinks),
+with the line's compiler settings (solc 0.8.26, via-IR, optimizer 200, cancun, the eight remappings of
+`contracts-portal9/foundry.toml`). The `src/` build alone takes 16 s and 0.44 GB: the full build's 31.5 GB comes from the
+tests. Command (from the scratch project, after `forge build`):
+
+```bash
+slither . --foundry-ignore-compile --exclude-dependencies \
+  --detect reentrancy-eth,reentrancy-no-eth,reentrancy-benign,reentrancy-events,reentrancy-unlimited-gas,reentrancy-balance
+```
+
+**Result: the detectors run to completion at Python's DEFAULT recursion limit** once the test tree is out of the build
+(154 contracts, 6 detectors, 4.7 s, 0.62 GB). The recursion problem is in the test contracts, which are out of the audit
+scope; no raised limit was needed. 27 results, 0 real defects:
+
+| Detector | Impact | n | Where | Why none is a defect |
+|---|---|---|---|---|
+| `reentrancy-no-eth` | Medium | 5 | `FeeRouter._unwrap`, `LaneExecutor.crank`, `CreatorRegistry.ctoApply`, `CreatorRegistry.reassignIdentity`, `Portal.launchWithPermit` | Three sit under `nonReentrant` (`_unwrap` is reached only from `FeeRouter.redeem` / `distribute`; `crank`; `launchWithPermit`). `ctoApply` is callable only by the TakeoverDesk inside its `onlySafe nonReentrant` `approve`; `reassignIdentity` only by IdentityClaims (the Safe's `reassign`). Every external callee is a line contract (the line's basket, escrow, locker, PoolManager, factories, vault), and the escrow's fund movers are themselves `nonReentrant` (R-ESC-8) |
+| `reentrancy-benign` | Low | 10 | `Portal._execute` / `launch`, `FeeRouter._unwrap`, `IdentityClaims.reassign` / `_payAll`, `TaxHook.afterSwap`, `LaneExecutor._executeBuy` / `_executeLiquidity`, `CreatorRegistry.ctoApply`, `Escrow._claimDividends` | State written after a call to a line contract (or, in `launch`, after pulling USDC from the launcher), inside the guarded or single-caller paths above |
+| `reentrancy-events` | Low | 12 | `CreatorRegistry` (seven paths), `IdentityClaims._payAll`, `BasketFactory.create`, `Locker.increaseLiquidity`, `TaxHook._book` / `afterSwap` | An event emitted after a call to a line contract; ordering only |
+
+**For the external auditor.** Reentrancy is the one class the static pass had skipped; it is now covered on `src/`. The
+dynamic evidence stays as before: the vault's guard is exercised by `R2`'s vault adversarial test ("re-entrant deposit
+stopped only by the guard") and by `test/vault/ArgusV6VestingVault.t.sol::test_reentrantToken_lockInsideLockIsRefused`.
+The JSON output is not committed (it embeds local paths); the command above regenerates it. A run over the whole build
+(tests included) with a raised limit was not attempted here: this machine has 16 GB, and the full build-info is 1.8 GB.
+
+## 11. P9 audit final changes: the four contract Lows of audit round 2's follow-up (`R2 J8`; 2026-10-16)
+
+Each is the dev team's decision with its reason, CONFIRMED by M (2026-10-16); **none is coded** (no `src/` change,
+rule 1). A finding that only restates one of these is Info. Source: `P9_AUDIT_FINAL_CHANGES.md` §4.6.
+
+| ID | Low | Decision | Reason |
+|---|---|---|---|
+| AF-60 | **Zap sell revert band (RA-C-1):** a Zap sell on a refresh-due launch reverts when its gas limit is within about one read's cost below its full cost, even with a working registry. Spec §15 and I-16 said it reverts only when the registry uses its whole stipend | Accept (as ruled, DR-C-95); spec v2.31 §15 and I-16 state the real condition | The site's 2,300,000-gas floor covers every first-party Zap call; `R2`'s `Review2ZapSellBand` did not reproduce the band with a working registry over 241 limits. The text, not the risk, was wrong |
+| AF-61 | **`wire` vault slot** not checked against the PoolManager, PositionManager, FeeRouter or Portal (`src/libraries/ArgusV6LaunchMath.sol:325-343`) | Accept on chain; enforced off chain: stage B and the pre-wire check refuse such a vault (`test/deploy/StageBPreWireGates.t.sol::test_AF_61_*`) | The vault is a stage-A CREATE2 contract at a predicted address; a collision can only come from a wrong config, which the gates refuse before `wire` |
+| AF-62 | **Double-entry-point token in the vault:** `lockedTotal` per address, balance shared; the Safe could sweep locked tokens through the second address (`src/ArgusV6VestingVault.sol:84`, `:183-189`) | Accept as Info (Safe-gated); documented (vault doc §5.2, spec §15, the site's "Lock tokens" copy) | Only the Safe can sweep; launch tokens have one entry point; the case is third-party tokens |
+| AF-63 | **Rebase and reflection yield** on a locked token becomes surplus the Safe can sweep | Accept; documented (vault doc §5.2, §6; spec §15; the "Lock tokens" copy) | The same reach as AF-62 |
+

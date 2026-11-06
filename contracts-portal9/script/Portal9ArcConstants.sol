@@ -101,6 +101,15 @@ library Portal9ArcConstants {
         address factory;
     }
 
+    struct KnownVenue {
+        string kind;
+        address factory;
+        address poolImplementation;
+        bytes32 factoryCodeHash;
+        bytes32 poolImplementationCodeHash;
+        bytes32 poolCodeHash;
+    }
+
     struct DexFactory {
         string kind;
         address factory;
@@ -120,15 +129,15 @@ library Portal9ArcConstants {
         q[1] = Quote("EURC", 0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1, false, true, 0, 0);
         q[2] = Quote("cirBTC", 0x171A4217b86A807A64eB94757Db6849fb4bDbAA0, false, true, 0, 25);
         q[3] = Quote("XAUM", 0x178b01f61CBeA1D2a5581Fe1621Be607835EC349, false, true, 0, 0);
-        q[4] = Quote("WETH", 0x128cC466B61f542da60c70e3aA11c10e19B84EDB, false, true, 0, 0);
+        q[4] = Quote("WETH", 0x128cC466B61f542da60c70e3aA11c10e19B84EDB, false, false, 0, 0);
         q[5] = Quote("ARGUS", 0xeCe5cA8bf9220718E5727754026757512212cb3c, false, true, 2, 0);
-        q[6] = Quote("GBPA", 0xbBe6aAB0Ed76e90AeA0d1cd978EC231c8AdCDF8b, false, true, 0, 0);
+        q[6] = Quote("GBPA", 0xbBe6aAB0Ed76e90AeA0d1cd978EC231c8AdCDF8b, false, false, 0, 0);
     }
 
     /// @notice Every quote's price pools in `quotes()` order, then ROUTES order (measure.py ROUTES, VENUE).
     function pricePools() internal pure returns (PricePool[] memory p) {
         p = new PricePool[](7);
-        p[0] = PricePool(1, 0xb89Df768aF2CFE637ceB352c587Fe8edAf491d03, 0xbe080aC37ad1305DFCc9521F5e6F68CFDc41B7fa, 0x0000000000000000000000000000000000000000, 0x0000000000000000000000000000000000000000, 0, 0);
+        p[0] = PricePool(1, 0xf0db7b58379503491d857dB50AC9ece64c653918, 0x6fd5F2fb831940DcD61A98c5B3aCB7D8C6f3bFc1, 0x0000000000000000000000000000000000000000, 0x0000000000000000000000000000000000000000, 0, 0);
         p[1] = PricePool(2, 0xf0db7b58379503491d857dB50AC9ece64c653918, 0x82916bee18fCEF517B26C72d7Cb5F13694E1dB41, 0x0000000000000000000000000000000000000000, 0x0000000000000000000000000000000000000000, 0, 0);
         p[2] = PricePool(2, 0xb89Df768aF2CFE637ceB352c587Fe8edAf491d03, 0xd945cAEe4635BcD7FB8A9fA74dC1D0c4C1472782, 0x0000000000000000000000000000000000000000, 0x0000000000000000000000000000000000000000, 0, 0);
         p[3] = PricePool(3, 0xf0db7b58379503491d857dB50AC9ece64c653918, 0x5E82892d361A6C680027A97da2280064B8FC8A52, 0x0000000000000000000000000000000000000000, 0x0000000000000000000000000000000000000000, 0, 0);
@@ -143,6 +152,24 @@ library Portal9ArcConstants {
         v[0] = Venue("UNI_V3_TWAP", 0xf0db7b58379503491d857dB50AC9ece64c653918);
         v[1] = Venue("AERO_LITE_TWAP", 0xb89Df768aF2CFE637ceB352c587Fe8edAf491d03);
         v[2] = Venue("UNI_V4_SPOT", 0x8366a39CC670B4001A1121B8F6A443A643e40951);
+    }
+
+    /// @notice Run A18: the KNOWN post-deploy price venues (arc_constants.py KNOWN_VENUES, stage POST_DEPLOY): never in
+    ///         `priceVenues` (bundle 1); the Safe approves each after the deploy (runbook 6.7). Each with its pins:
+    ///         the factory's runtime code hash, its pool implementation and that implementation's code hash, and
+    ///         the code hash of every pool it creates (an EIP-1167 clone of the implementation).
+    function postDeployVenues() internal pure returns (KnownVenue[] memory v) {
+        v = new KnownVenue[](1);
+        v[0] = KnownVenue("AERO_LITE_TWAP", 0x7F83235643181E440433400a027618Cd50879751, 0x1642634C8CB1C9f1B84c9a1a08534F8c3F4E89f8, 0xa1e59904fa067e5c6dd0fb484a46a61a49eb583dac80777bb51c9544d551af77, 0x041172c7cbffc45627f9dd52727a0124cd6eeb2b5830ab392df54f71a6948693, 0x55e3735acd886d76160bfd959db31dd476e73e46e8a0d70ac36e4c53ef5a2a45);
+    }
+
+    /// @notice Run D3 (T2): the v4 quote add-on's venue kinds (arc_constants.py ADDON_KINDS), refused at deploy. Their
+    ///         venues' addresses depend on the Safe, so they are not compiled in: `postDeployVenues` stays the line's
+    ///         own (12.11a / 12.11b), and the add-on's are in its predicted file (`CheckPortal9` reads it).
+    function addonKinds() internal pure returns (string[] memory k) {
+        k = new string[](2);
+        k[0] = "V4_RECORDED_TWAP";
+        k[1] = "SAFE_SET_PRICE";
     }
 
     /// @notice `line.dexFactories`, in measure.py's order (kindId: ArgusV6Types VenueKind).
@@ -171,7 +198,7 @@ library Portal9ArcConstants {
     /// @notice `zapPoolWhitelist`: each basket constituent's primary pool (arc_constants.py expected_zap).
     function zapPoolWhitelist() internal pure returns (address[] memory z) {
         z = new address[](2);
-        z[0] = 0xbe080aC37ad1305DFCc9521F5e6F68CFDc41B7fa;
+        z[0] = 0x6fd5F2fb831940DcD61A98c5B3aCB7D8C6f3bFc1;
         z[1] = 0x6A3bAcAa6493734c1Ac221EBF42CF530A96C1e02;
     }
 }

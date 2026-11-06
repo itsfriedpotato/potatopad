@@ -25,7 +25,7 @@ python3 tools/portal9-eventscan/eventscan.py --dry-run
 # The scan (runbook §5.3, see below)
 python3 tools/portal9-eventscan/eventscan.py \
   --from-block <stage A's first block> --to-block <block after the checker passed> --stage final \
-  --rpc-url "$ARC_RPC_URL" --report portal9-eventscan-report.json
+  --rpc-url arc --report portal9-eventscan-report.json   # ARC_RPC_URL exported; never a URL on argv (AF-13)
 
 # Tests (no network)
 python3 -m unittest discover -s tools/portal9-eventscan/tests -v
@@ -34,9 +34,11 @@ python3 -m unittest discover -s tools/portal9-eventscan/tests -v
 | Flag | Meaning |
 |---|---|
 | `--from-block` | The block of stage A's **first** transaction. Nothing of the line can exist earlier (every address is a fresh CREATE2 target), so this range is complete. If it is set too late, the constructor and wiring events show as MISSING. |
-| `--to-block` | The block when the scan runs, taken **after** the checker passed (`cast block-number --rpc-url "$ARC_RPC_URL"`). It must not be past the head. |
+| `--to-block` | The block when the scan runs, taken **after** the checker passed (`cast block-number --rpc-url arc`, with `FOUNDRY_CONFIG` set as in runbook §2). It must not be past the head. |
 | `--stage configured` | After step 10 (bundles 1-2, signer set, checker), before the canary: **no** `Launched` and **no** vesting-vault `Locked` is expected. |
-| `--stage final` | Step 12.11, after the canary: **exactly one** `Launched` per admitted quote and standard basket (9 with the committed config), each with the Safe as creator, and (Vesting vault V5) **exactly one** `Locked` deposited by the Portal: the dev-lock canary's (`devLocks` below). Audit round 2 R2-T-1: a `Locked` from any other depositor is third-party activity (printed `third-party lock (activity, not compared)`, listed in the report's `thirdPartyLocks`), never a difference, at either stage. |
+| `--stage final` | Step 12.11, after the canary: **exactly one** `Launched` per admitted quote and standard basket (9 with the committed config), each with the Safe as creator and (AF-121, v2.32) as `launcher`, and (Vesting vault V5) **exactly one** `Locked` deposited by the Portal: the dev-lock canary's (`devLocks` below). Audit round 2 R2-T-1: a `Locked` from any other depositor is third-party activity (printed `third-party lock (activity, not compared)`, listed in the report's `thirdPartyLocks`), never a difference, at either stage. |
+| `--stage post-unpause --after 12.11\|12.11a\|12.11b` | Run A21 (T6, Andrew's round 7), after step 12.11's unpause: `final`'s set with `launchesPaused` **false**; with `--after 12.11a` also **exactly one** `DexFactoryAdded(factory, kind)` and the factory in `dexFactories`, with `--after 12.11b` also **exactly one** `PriceVenueSet(factory, false, 0, true, kind)` and the venue in `priceVenues`, the factory and kinds from the canary manifest's `dexFactory` / `priceVenue` (refused without them). A launch whose `launcher` is not the Safe (anyone may launch after the unpause), its Portal-deposited dev lock, and trades are activity: printed `third-party launch (activity, not compared)`, listed in the report's `thirdPartyLaunches` / `thirdPartyLocks`, never a difference. The Safe launching again is still `EXTRA launches`. |
+| `--stage post-unpause --after addon` | Run D3 (T6), after the v4 quote add-on's steps: 12.11b's set, plus what `--config`'s `addon` block plans: `PriceReaderSet` and `PriceVenueSet` for the add-on's two kinds, `QuoteAdmitted` and `PricePoolsSet` for each asset with a route onto them (no canary launch on one), and the recorder's and the Safe feed's own events: its keepers, named hooks, feeds with their parameters, bands, and the assets the feed may price. Anything else there is `EXTRA`, anything planned and absent `MISSING`, `Sampled` is activity, and a price set with the override is printed, not a difference. Only this stage scans the add-on's contracts (`--addon-predicted`, default its file for this kind of config). |
 | `--config` / `--predicted` | Default `docs/portal9/deploy/portal9-deploy-config.json` and `portal9-predicted-addresses.json` (written by `tools/portal9-deploy predict`). The config's `safe`, `pauser`, `buybackWallet` and `teamWallet` must be filled; `safe` must equal the predicted file's. A config or predicted file that still names a `lockVault` input predates Vesting vault V5 and is refused (exit 2): the vault is a stage-A contract, `line.VestingVault`. |
 | `--rpc-url` | Repeatable. The default is `ARC_RPC_URL`, then the config's `rpc.endpoints`. Each endpoint must answer `eth_chainId` = the config's `chainId` before its first `eth_getLogs`, or it is dropped (printed). |
 | `--chunk` | Blocks per `eth_getLogs` (default 1,000: what `rpc.mainnet.arc.io` serves, measured below). |
@@ -57,7 +59,7 @@ each run twice against two different RPCs with the same `--to-block`, both repor
 runbook's text is authoritative; the original proposal was:
 
 - **Step 12.11**, between the checker and the Safe's `LineControl.unpause()`: run
-  `python3 tools/portal9-eventscan/eventscan.py --from-block <stage A's first block> --to-block $(cast block-number --rpc-url "$ARC_RPC_URL") --stage final --rpc-url "$ARC_RPC_URL" --report docs/portal9/deploy/portal9-eventscan-report.json`.
+  `python3 tools/portal9-eventscan/eventscan.py --from-block <stage A's first block> --to-block $(cast block-number --rpc-url arc) --stage final --rpc-url arc --report docs/portal9/deploy/portal9-eventscan-report.json`.
   It must print `Portal9 eventscan CLEAN`. Any difference means no unpause, the same rule as the checker. No Safe
   transaction may run between this scan and the unpause: the scan does not see blocks after `--to-block`.
 - **Optionally after step 10** (the checker's first pass), with `--stage configured`, which catches an extra entry before
@@ -95,7 +97,7 @@ event below in log order, then compares the final state.
 | identitySigners | `line.identitySigners.signers` (sorted) and `threshold`, not paused (no set expected while the config's list is empty) | a different set, threshold or pause |
 | wiring | the eight one-shot wiring events with the predicted addresses (`Portal.Wired`'s `vestingVault` = `line.VestingVault`) | missing, different, or more than one |
 | adminActions | none | any Safe action on a launch or the vault (`VestingVault.SurplusSwept`, `Approved`, `Rejected`, `Reassigned`, `IdentityMigrated`, `IdentityEmergencySweep`, `PayoutRecovered`, `ClosedPayoutRecovered`, `PayoutChangeApproved`, `CtoApplied`, `PayoutReassigned`, `PayoutMigrated`) before the final unpause |
-| launches | `--stage` (above) | a launch at `configured`; at `final`, a non-Safe creator, an unexpected quote, a second canary on one quote, or a missing canary |
+| launches | `--stage` (above) | a launch at `configured`; at `final`, a non-Safe creator, a non-Safe `launcher` (AF-121: a contract naming the Safe as its creator of record), an unexpected quote, a second canary on one quote, or a missing canary |
 | devLocks | Vesting vault V5: at `final`, one `VestingVault.Locked` deposited by the Portal, of the canary token on `DEV_LOCK_QUOTE` (EURC), read with the other terms from `script/CanaryPortal9.s.sol` (`canary_dev_lock`): beneficiary the Safe, interval and count the canary's, `firstUnlock` = the lock's block timestamp + `DEV_LOCK_FIRST_UNLOCK_AFTER` (R2-T-9), amount = floor(the same transaction's `OpeningBuy.tokensOut` x `DEV_LOCK_BPS` / 10,000), and that `OpeningBuy`'s recipient the Safe. Only Portal-deposited locks are compared (R2-T-1) | a Portal-deposited lock at `configured`; at `final`, any other Portal-deposited lock, a second one, a missing one, or a different term |
 | events | every log has the topic0 of an event its contract's src can emit and decodes against it | anything else (UNKNOWN) |
 
@@ -179,7 +181,7 @@ emitted are OpenZeppelin's `EIP712DomainChanged` on IdentityClaims and CreatorRe
 | BasketFactory | `BasketCreated(address,address[],uint256[],bytes32,string,string)` | registry | baskets | `0x2dc52d0dc7dffc7a4250893f7fab35e8930a71f8952a44f125d0d10a567a8391` |
 | Zap | `PoolWhitelistSet(address,bool,bool)` | registry | zapPools | `0xeef74cf7dc8fda0b40d719f3d30c6b3b446cad6e8c12d7b52710d43cb363c16e` |
 | Portal | `Wired((address,address,address,address,address,address,address,address,address,address))` | wiring | wiring | `0xd844574aedbbdaab62002387fd2f3622c2c91446e051de4c445665c24a2f2e0a` |
-| Portal | `Launched(address,address,address,bytes32,address,address,address,uint256,uint8,bytes32,bytes32,uint16,uint16,uint16[4],uint16,int24,int24,uint256,uint256)` | launch | launches | `0xbeab4017325c44f2a1b045bfaae7f7b9beb9852acc7ebbe0a1620cb79dc24a4c` |
+| Portal | `Launched(address,address,address,bytes32,address,address,address,uint256,uint8,bytes32,bytes32,uint16,uint16,uint16[4],uint16,int24,int24,uint256,uint256,address)` | launch | launches | `0x9ad211c1348d630e40d203775284d9a4f7fb8a8fd5afc7395c3525bbcd210c73` |
 
 ## Arc's USDC log rule
 
@@ -190,12 +192,14 @@ transactionHash, logIndex), so a chunk an RPC serves twice, or a retried chunk, 
 
 ## RPC behaviour
 
-**Tooling D1 I9a (M, 2026-10-08): official endpoints only.** The scan accepts `ARC_RPC_URL` and Arc's official
-`https://rpc.mainnet.arc.io` and `https://rpc.drpc.mainnet.arc.io`; any other `--rpc-url` (or `rpc.endpoints` entry) is
-refused before a request, host only in the message. A 429 or rate-limit message backs off and retries the **same**
-endpoint; only a 5xx / network error rotates. Measured 2026-10-10 (one 1,000-block `eth_getLogs`): `rpc.mainnet.arc.io`
-serves it; `rpc.drpc.mainnet.arc.io`'s free plan answers code 35 `"ranges over 10000 blocks are not supported on free
-plan"`, which the halving absorbs.
+**Tooling D1 I9a (M, 2026-10-08): official endpoints only.** The scan accepts `ARC_RPC_URL` / `ARC_RPC_URL_2` on Arc's
+official host or a host the config pins in `rpc.paidNodeHosts`, and Arc's official `https://rpc.mainnet.arc.io`; any
+other `--rpc-url` (or `rpc.endpoints` entry) is refused before a request, host only in the message. ~~and
+`https://rpc.drpc.mainnet.arc.io`~~ (AF-107, M 2026-10-16: dRPC retired). A 429 or rate-limit message backs off and
+retries the **same** endpoint; only a 5xx / network error rotates. Measured 2026-10-10 (one 1,000-block `eth_getLogs`):
+`rpc.mainnet.arc.io` serves it; `rpc.drpc.mainnet.arc.io`'s free plan answered code 35 `"ranges over 10000 blocks are
+not supported on free plan"` (history; retired). With two endpoints for the cross-check, the second is the paid node
+(`arc2`), now that dRPC is gone.
 
 Historical (2026-10-05, read-only; third-party endpoints the tooling no longer uses):
 

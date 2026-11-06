@@ -14,9 +14,9 @@
   {
    "id": "R2E1",
    "file": "tools/portal9-eventscan/eventscan.py",
-   "find": "    portal_locks = [x for x in st[\"devLocks\"] if lo(x[\"depositor\"]) == dl[\"portal\"]]",
-   "replace": "    portal_locks = list(st[\"devLocks\"])",
-   "desc": "R2-T-1: every vault Locked is compared, whoever deposited it (a stranger's lock fails the scan)"
+   "find": "    portal_locks = [x for x in st[\"devLocks\"] if lo(x[\"depositor\"]) == dl[\"portal\"]\n",
+   "replace": "    portal_locks = [x for x in st[\"devLocks\"] if True\n",
+   "desc": "R2-T-1: every vault Locked is compared, whoever deposited it (a stranger's lock fails the scan) (find updated in run A21: the line changed)"
   },
   {
    "id": "R2E2",

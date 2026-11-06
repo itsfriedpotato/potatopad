@@ -8,6 +8,7 @@ cancel out in the comparison. `fixtures/clean_logs.json` freezes the encoded log
 """
 import copy
 import json
+import tempfile
 import os
 import sys
 import unittest
@@ -173,7 +174,7 @@ def canary_events():
                     "escrow": a("e5"), "locker": a("10"), "positionId": 1 + i, "payoutMode": 0,
                     "payoutHash": "0x" + "88" * 32, "identityKey": Z32, "buyTax": 300, "sellTax": 300,
                     "alloc": [2000, 4000, 2000, 2000], "treasuryBps": 3000, "tickStart": -887220,
-                    "tickBond": -600, "quotePriceUsd": 10 ** 18, "launchFee": 0}
+                    "tickBond": -600, "quotePriceUsd": 10 ** 18, "launchFee": 0, "launcher": SAFE}
         out += [
             (blk, "LineControl", "LaunchesPausedSet", {"oldPaused": True, "newPaused": False, "by": SAFE}),
             (blk, "QuoteRegistry", "BondPriceUpdated", {"quote": q, "price": 10 ** 18, "updatedAt": blk}),
@@ -270,6 +271,21 @@ class FakeChain:
         return 200, json.dumps({"jsonrpc": "2.0", "id": 1, "error": {"code": -32601, "message": "nope"}}).encode()
 
 
+
+def rpc_argv(*urls):
+    """AF-13: the scan takes `--rpc-url arc` / `arc2` (ARC_RPC_URL / ARC_RPC_URL_2), never a URL on the command line;
+    a loopback node may still be named by its URL. Sets the variables and returns the argv words."""
+    out = []
+    os.environ.pop("ARC_RPC_URL_2", None)
+    for i, u in enumerate(urls):
+        if eventscan.deploy_rpc.is_loopback(u):
+            out += ["--rpc-url", u]
+            continue
+        alias, var = (("arc", "ARC_RPC_URL"), ("arc2", "ARC_RPC_URL_2"))[i]
+        os.environ[var] = u
+        out += ["--rpc-url", alias]
+    return out
+
 def run(events=None, stage="final", frm=1, to=1000, chunk=1000, chain=None, config=CONFIG, report=None, logs=None):
     if logs is None:
         logs = to_logs(events if events is not None else all_events(stage))
@@ -277,7 +293,7 @@ def run(events=None, stage="final", frm=1, to=1000, chunk=1000, chain=None, conf
     lines = []
     report = report or os.path.join(os.environ.get("TMPDIR", "/tmp"), "portal9-eventscan-test-report.json")
     args = eventscan.parse_args(["--from-block", str(frm), "--to-block", str(to), "--stage", stage, "--config", config,
-                                 "--predicted", PREDICTED, "--rpc-url", "https://rpc.mainnet.arc.io", "--chunk",
+                                 "--predicted", PREDICTED, *rpc_argv("https://rpc.mainnet.arc.io"), "--chunk",
                                  str(chunk), "--report", report])
     code = eventscan.run(args, transport=chain, sleep=lambda s: None, log=lines.append)
     with open(report) as f:
@@ -404,12 +420,23 @@ class TestDifferences(unittest.TestCase):
     def test_admin_action_and_foreign_launch(self):
         evs = all_events() + [(600, "IdentityClaims", "IdentityEmergencySweep",
                                {"token": USDC, "to": a("66"), "amount": 1})]
-        launched = dict(canary_events()[2][3], token=a("71"), creator=a("66"))
+        launched = dict(canary_events()[2][3], token=a("71"), creator=a("66"), launcher=a("66"))
         evs.append((601, "Portal", "Launched", launched))
         code, rep, _, _ = run(events=evs)
         self.assertEqual((code, kinds(rep)), (1, [("EXTRA", "adminActions"), ("EXTRA", "launches")]))
         self.assertEqual([x["note"] for x in rep["differences"] if x["registry"] == "launches"],
                          ["a launch whose creator is not the Safe"])
+
+    def test_impersonated_creator_launch(self):
+        """AF-121 (v2.32): a contract's WALLET launch naming the Safe as creator of record is not a canary: `Launched`
+        names the real launcher, and a launch the Safe did not make is reported even though `creator` is the Safe."""
+        launched = dict(canary_events()[2][3], token=a("71"), creator=SAFE, launcher=a("66"))
+        evs = all_events() + [(601, "Portal", "Launched", launched)]
+        code, rep, _, _ = run(events=evs)
+        self.assertEqual((code, kinds(rep)), (1, [("EXTRA", "launches")]))
+        x = next(x for x in rep["differences"] if x["registry"] == "launches")
+        self.assertEqual(x["note"], "a launch naming the Safe as creator that the Safe did not launch")
+        self.assertEqual(x["actual"]["launcher"], a("66"))
 
     def test_missing_canary(self):
         evs = [e for e in all_events() if not (e[2] == "Launched" and e[3]["quote"] == BASKET)]
@@ -475,7 +502,7 @@ class TestChunking(unittest.TestCase):
         chain = FakeChain([], chain=hex(1))
         lines = []
         args = eventscan.parse_args(["--from-block", "1", "--to-block", "10", "--stage", "final", "--config", CONFIG,
-                                     "--predicted", PREDICTED, "--rpc-url", "https://rpc.mainnet.arc.io"])
+                                     "--predicted", PREDICTED, *rpc_argv("https://rpc.mainnet.arc.io")])
         with self.assertRaises(scan.RpcError):
             eventscan.run(args, transport=chain, sleep=lambda s: None, log=lines.append)
         self.assertTrue(any("DROPPED" in ln for ln in lines))
@@ -484,9 +511,9 @@ class TestChunking(unittest.TestCase):
         """Tooling D1 I9a: the scan uses only ARC_RPC_URL and Arc's official endpoints; another is refused before any
         request, host only in the message."""
         chain = FakeChain([])
-        for u in ("https://5042.rpc.thirdweb.com", "https://arc.drpc.org/KEY5"):
+        for u in ("https://5042.rpc.thirdweb.com", "https://arc.drpc.org/KEY5"):  # as ARC_RPC_URL (AF-13: unpinned)
             args = eventscan.parse_args(["--from-block", "1", "--to-block", "10", "--stage", "final", "--config",
-                                         CONFIG, "--predicted", PREDICTED, "--rpc-url", u])
+                                         CONFIG, "--predicted", PREDICTED, *rpc_argv(u)])
             with self.assertRaises(eventscan.InputError) as cm:
                 eventscan.run(args, transport=chain, sleep=lambda s: None, log=lambda s: None)
             self.assertIn("Tooling D1 I9a", str(cm.exception))
@@ -548,7 +575,7 @@ class TestChunking(unittest.TestCase):
         def transport(url, body, timeout):
             urls.append(url)
             return chain(url, body, timeout)
-        c = scan.Client(["https://rpc.mainnet.arc.io", "https://rpc.drpc.mainnet.arc.io"], 5042, transport=transport,
+        c = scan.Client(["https://rpc.mainnet.arc.io", OFFICIAL_2], 5042, transport=transport,
                         sleep=lambda s: None, log=lambda s: None)
         c.head()
         self.assertEqual(set(urls), {"https://rpc.mainnet.arc.io"}, urls)
@@ -671,15 +698,26 @@ def run_multi(chains, events=None, stage="final", frm=1, to=1000, chunk=1000):
     report = os.path.join(os.environ.get("TMPDIR", "/tmp"), "portal9-eventscan-test-report.json")
     argv = ["--from-block", str(frm), "--to-block", str(to), "--stage", stage, "--config", CONFIG, "--predicted",
             PREDICTED, "--chunk", str(chunk), "--report", report]
-    for u in chains:
-        argv += ["--rpc-url", u]
+    argv += rpc_argv(*chains)
     code = eventscan.run(eventscan.parse_args(argv), transport=lambda u, b, t: chains[u](u, b, t),
                          sleep=lambda s: None, log=lines.append)
     with open(report) as f:
         return code, json.load(f), lines
 
 
-OFFICIAL_1, OFFICIAL_2 = "https://rpc.mainnet.arc.io", "https://rpc.drpc.mainnet.arc.io"
+# AF-107 (M, 2026-10-16): dRPC is retired, so the cross-check's second endpoint is the paid node (ARC_RPC_URL_2 on a
+# host pinned in rpc.paidNodeHosts): a stand-in host, pinned for this module.
+OFFICIAL_1, OFFICIAL_2 = "https://rpc.mainnet.arc.io", "https://paid.example/v2/KEY2"
+_PINNED = {}
+
+
+def setUpModule():
+    _PINNED["hosts"] = eventscan.deploy_rpc.paid_hosts
+    eventscan.deploy_rpc.paid_hosts = lambda path=None: {"paid.example"}
+
+
+def tearDownModule():
+    eventscan.deploy_rpc.paid_hosts = _PINNED["hosts"]
 
 
 class TestR2ThirdPartyLocks(unittest.TestCase):
@@ -795,7 +833,7 @@ class TestR2EndpointsAndSchedule(unittest.TestCase):
         lagging = FakeChain(None, head=999)
         code, rep, lines = run_multi({OFFICIAL_1: lagging, OFFICIAL_2: FakeChain(None)})
         self.assertEqual((code, rep["differences"]), (0, []), lines)
-        self.assertEqual(rep["endpoints"], ["rpc.drpc.mainnet.arc.io"])
+        self.assertEqual(rep["endpoints"], ["paid.example"])
         self.assertTrue(any("DROPPED, its head 999 is below --to-block 1000" in ln for ln in lines), lines)
         self.assertEqual([m for m, _ in lagging.calls if m == "eth_getLogs"], [])
 
@@ -806,7 +844,7 @@ class TestR2EndpointsAndSchedule(unittest.TestCase):
         code, rep, lines = run_multi({OFFICIAL_1: short, OFFICIAL_2: FakeChain(None)})
         self.assertEqual((code, rep["differences"]), (0, []), lines)
         self.assertEqual(rep["logs"]["total"], len(all_events()))
-        self.assertEqual(rep["endpoints"], ["rpc.drpc.mainnet.arc.io"])
+        self.assertEqual(rep["endpoints"], ["paid.example"])
         self.assertEqual(rep["rpc"]["crossChecked"], 1)
         self.assertTrue(any("DROPPED, it answered 1..1000 with" in ln for ln in lines), lines)
         # neither answer contains the other: an error (exit 2), never a guess
@@ -879,9 +917,10 @@ class TestTableAndCodec(unittest.TestCase):
         """Values from `cast sig-event` (foundry 1.7.1), 2026-10-05."""
         self.assertEqual(TABLE["QuoteRegistry"]["PricePoolsSet"]["topic0"],
                          "0x6c093067471a1699bb58c6414fe20817489bd3331707e4ac93796bfbab79fe01")
-        # Lane removal (2026-10-10): `uint16[4] alloc`; `cast sig-event` (foundry 1.7.1), 2026-10-10.
+        # Lane removal (2026-10-10): `uint16[4] alloc`; AF-121 (v2.32, 2026-10-19): `address launcher` appended;
+        # `cast sig-event` (foundry 1.7.1), 2026-10-19. Before AF-121: 0xbeab4017...dc24a4c.
         self.assertEqual(TABLE["Portal"]["Launched"]["topic0"],
-                         "0xbeab4017325c44f2a1b045bfaae7f7b9beb9852acc7ebbe0a1620cb79dc24a4c")
+                         "0x9ad211c1348d630e40d203775284d9a4f7fb8a8fd5afc7395c3525bbcd210c73")
 
     def test_every_event_classified_and_registry_events_named(self):
         for role, evs in TABLE.items():
@@ -918,7 +957,9 @@ class TestTableAndCodec(unittest.TestCase):
 class TestRealConfig(unittest.TestCase):
     def test_mainnet_config_expected_set_matches_bundle1(self):
         """The committed mainnet config (addresses filled from the anvil config) implies exactly bundle 1's entries:
-        7 quotes (Tooling D1 I2), 6 setPricePools (7 pools, PRICE-1), 3 venues and readers, 3 DEX factories, 2 Zap pools, 2 baskets."""
+        5 quotes (Tooling D1 I2 minus WETH, run A12, and GBPA, run A17), 4 setPricePools (5 pools: cirBTC's two, one
+        each for EURC (its v3 pool alone since run A17), ARGUS, XAUM), 3 venues and readers, 3 DEX factories, 2 Zap pools, 2 baskets;
+        WETH and GBPA are the quotes the config knows and does not admit."""
         dep = os.path.join(REPO, "docs", "portal9", "deploy")
         with open(os.path.join(dep, "portal9-deploy-config.json")) as f:
             cfg = json.load(f)
@@ -929,14 +970,18 @@ class TestRealConfig(unittest.TestCase):
         # regenerated with the rehearsal, design F.3).
         contracts = {r: v.lower() for r, v in C.items()}
         exp = eventscan.expected_state(cfg, contracts, "final")
-        self.assertEqual(sorted(q["name"] for q in exp["quotes"].values()), ["ARGUS", "EURC", "GBPA", "USDC", "WETH", "XAUM", "cirBTC"])
-        self.assertEqual(len(exp["pricePools"]), 6)
-        self.assertEqual(sum(len(p["pools"]) for p in exp["pricePools"].values()), 7)  # PRICE-1: no v4 pools
+        self.assertEqual(sorted(q["name"] for q in exp["quotes"].values()), ["ARGUS", "EURC", "USDC", "XAUM", "cirBTC"])
+        self.assertEqual(len(exp["pricePools"]), 4)
+        self.assertEqual(sum(len(p["pools"]) for p in exp["pricePools"].values()), 5)  # PRICE-1: no v4; A17: EURC 1
+        eurc = next(p for a, p in exp["pricePools"].items() if a == "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1")
+        self.assertEqual((len(eurc["pools"]), eurc["maxDeviationBps"]), (1, 0))  # run A17: the v3 pool alone
         self.assertEqual((len(exp["priceVenues"]), len(exp["priceReaders"])), (3, 3))
         self.assertEqual(len(exp["dexFactories"]), 3)
         self.assertEqual(len(exp["zapPools"]), 2)
         self.assertEqual([b["symbol"] for b in exp["baskets"]], ["bUSDC-EURC", "bUSDC-ARGUS"])
-        self.assertEqual(exp["notAdmittedInConfig"], {})
+        self.assertEqual(exp["notAdmittedInConfig"], {"0x128cc466b61f542da60c70e3aa11c10e19b84edb": "WETH",
+                                                      "0xbbe6aab0ed76e90aea0d1cd978ec231c8adcdf8b": "GBPA"})
+        self.assertEqual(exp["canaryExcluded"], [])
 
     def test_source_defaults(self):
         d = eventscan.source_defaults()
@@ -949,3 +994,182 @@ class TestRealConfig(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestCanaryManifest(unittest.TestCase):
+    """Run A12 (M, 2026-10-25): the canary manifest's skipped / dropped canaries have no launch at --stage final; the
+    quotes stay admitted. Without the manifest the same scan is MISSING a launch."""
+
+    def manifest(self, skipped=(), dropped=()):
+        d = tempfile.mkdtemp(prefix="p9-a12-manifest-")
+        p = os.path.join(d, "portal9-canary-manifest.json")
+        with open(p, "w") as f:
+            json.dump({"skipped": [{"name": n} for n in skipped], "dropped": [{"name": n} for n in dropped]}, f)
+        return p
+
+    def scan(self, events, manifest=None):
+        logs = to_logs(events)
+        chain = FakeChain(logs)
+        lines = []
+        report = os.path.join(os.environ.get("TMPDIR", "/tmp"), "portal9-eventscan-test-manifest.json")
+        argv = ["--from-block", "1", "--to-block", "1000", "--stage", "final", "--config", CONFIG, "--predicted",
+                PREDICTED, *rpc_argv("https://rpc.mainnet.arc.io"), "--chunk", "1000", "--report", report]
+        if manifest:
+            argv += ["--canary-manifest", manifest]
+        code = eventscan.run(eventscan.parse_args(argv), transport=chain, sleep=lambda s: None, log=lines.append)
+        with open(report) as f:
+            return code, json.load(f), lines
+
+    def test_a_skipped_canary_has_no_launch_and_the_scan_is_clean(self):
+        evs = [e for e in all_events() if not (e[2] in ("Launched", "SeedBurned") and e[3].get("token") == "0x" + "72" * 20)]
+        code, rep, _ = self.scan(evs)  # ARGUS's canary (token 0x72..) missing, no manifest
+        self.assertEqual((code, kinds(rep)), (1, [("MISSING", "launches")]))
+        code, rep, lines = self.scan(evs, self.manifest(skipped=("ARGUS",)))
+        self.assertEqual((code, rep["differences"]), (0, []), "\n".join(lines))
+        code, rep, _ = self.scan(evs, self.manifest(dropped=("ARGUS",)))
+        self.assertEqual((code, rep["differences"]), (0, []))
+        # the manifest excludes the launch only: an ARGUS canary that still exists is an EXTRA
+        code, rep, _ = self.scan(all_events(), self.manifest(skipped=("ARGUS",)))
+        self.assertEqual((code, kinds(rep)), (1, [("EXTRA", "launches")]))
+
+    def test_helpers(self):
+        self.assertEqual(eventscan.canary_manifest_excluded(None), ())
+        self.assertEqual(eventscan.canary_manifest_excluded(self.manifest(("b", "a"), ("a",))), ("a", "b"))
+        self.assertEqual(os.path.basename(eventscan.manifest_beside("/x/portal9-deploy-config.anvil.json")),
+                         "portal9-canary-manifest.anvil.json")
+        self.assertIsNone(eventscan.manifest_beside(CONFIG))
+        p = self.manifest()
+        with open(p, "w") as f:
+            json.dump({"skipped": 1}, f)
+        with self.assertRaises(eventscan.InputError):
+            eventscan.canary_manifest_excluded(p)
+
+
+# ---- run A21 (T6, Andrew's round 7): the post-unpause stage
+F7 = "0x7f83235643181e440433400a027618cd50879751"
+AERO_LITE = k32("AERO_LITE_TWAP")
+
+
+def post_manifest(**kw):
+    m = {"skipped": [], "dropped": [], "dexFactory": {"step": "12.11a", "factory": F7, "kind": 2},
+         "priceVenue": {"step": "12.11b", "factory": F7, "venueKind": "AERO_LITE_TWAP"}}
+    m.update(kw)
+    p = os.path.join(tempfile.mkdtemp(), "portal9-canary-manifest.json")
+    with open(p, "w") as f:
+        json.dump(m, f)
+    return p
+
+
+def post_events(after="12.11b"):
+    evs = all_events() + [(500, "LineControl", "LaunchesPausedSet", {"oldPaused": True, "newPaused": False, "by": SAFE})]
+    if after in ("12.11a", "12.11b"):
+        evs.append((501, "LineControl", "DexFactoryAdded", {"factory": F7, "kind": 2}))
+    if after == "12.11b":
+        evs.append((502, "QuoteRegistry", "PriceVenueSet", {"factory": F7, "oldApproved": False, "oldKind": Z32,
+                                                            "newApproved": True, "newKind": AERO_LITE}))
+    return evs
+
+
+def run_post(events, after, manifest=None):
+    logs = to_logs(events)
+    lines = []
+    report = os.path.join(os.environ.get("TMPDIR", "/tmp"), "portal9-eventscan-test-post.json")
+    args = eventscan.parse_args(["--from-block", "1", "--to-block", "1000", "--stage", "post-unpause", "--after", after,
+                                 "--config", CONFIG, "--predicted", PREDICTED, "--canary-manifest",
+                                 manifest or post_manifest(), *rpc_argv("https://rpc.mainnet.arc.io"), "--report",
+                                 report])
+    code = eventscan.run(args, transport=FakeChain(logs), sleep=lambda s: None, log=lines.append)
+    with open(report) as f:
+        return code, json.load(f), lines
+
+
+class TestT6PostUnpause(unittest.TestCase):
+    """Run A21 (T6): --stage final fails once 12.11 unpaused and reports 12.11a's factory as EXTRA (AF-333); the
+    post-unpause stage expects the unpause, then exactly one DexFactoryAdded(0x7F83…, 2) after 12.11a and exactly one
+    PriceVenueSet(0x7F83…, false, 0, true, AERO_LITE_TWAP) after 12.11b (from the canary manifest); launches by anyone
+    but the Safe (with their dev locks) and trades are listed, never differences."""
+
+    def test_T6_final_fails_after_the_unpause_and_12_11a(self):
+        code, rep, _, _ = run(events=post_events("12.11a"))
+        self.assertEqual((code, kinds(rep)), (1, [("CHANGED", "pause"), ("EXTRA", "dexFactories")]))
+
+    def test_T6_clean_after_each_step(self):
+        for after in ("12.11", "12.11a", "12.11b"):
+            code, rep, lines = run_post(post_events(after), after)
+            self.assertEqual((code, rep["differences"]), (0, []), (after, lines))
+            self.assertEqual(rep["inputs"]["after"], after)
+            self.assertFalse(rep["expected"]["launchesPaused"])
+        self.assertEqual(rep["expected"]["dexFactories"][F7], 2)
+        self.assertEqual(rep["expected"]["priceVenues"][F7], AERO_LITE)
+
+    def test_T6_a_step_missing_or_not_yet_expected(self):
+        code, rep, _ = run_post(post_events("12.11a"), "12.11b")  # 12.11b expected, not executed
+        self.assertEqual((code, kinds(rep)), (1, [("MISSING", "priceVenues"), ("MISSING", "priceVenues")]))
+        code, rep, _ = run_post(post_events("12.11"), "12.11a")
+        self.assertEqual((code, kinds(rep)), (1, [("MISSING", "dexFactories"), ("MISSING", "dexFactories")]))
+        code, rep, _ = run_post(post_events("12.11b"), "12.11a")  # an approval not yet expected
+        self.assertEqual((code, kinds(rep)), (1, [("EXTRA", "priceVenues")]))
+        code, rep, _ = run_post(all_events(), "12.11")  # still paused
+        self.assertEqual((code, kinds(rep)), (1, [("CHANGED", "pause")]))
+
+    def test_T6_exactly_one_event_of_the_right_shape(self):
+        evs = post_events("12.11b")
+        evs[-2] = (501, "LineControl", "DexFactoryAdded", {"factory": F7, "kind": 1})
+        code, rep, _ = run_post(evs, "12.11b")
+        self.assertIn(("CHANGED", "dexFactories"), kinds(rep))
+        self.assertTrue(any(x["key"] == f"{F7}.12.11a" for x in rep["differences"]))
+        evs = post_events("12.11b") + [
+            (503, "QuoteRegistry", "PriceVenueSet", {"factory": F7, "oldApproved": True, "oldKind": AERO_LITE,
+                                                    "newApproved": False, "newKind": AERO_LITE}),
+            (504, "QuoteRegistry", "PriceVenueSet", {"factory": F7, "oldApproved": False, "oldKind": AERO_LITE,
+                                                    "newApproved": True, "newKind": AERO_LITE})]
+        code, rep, _ = run_post(evs, "12.11b")  # withdrawn and approved again: the end state matches, the events do not
+        self.assertEqual((code, kinds(rep)), (1, [("CHANGED", "priceVenues")]))
+        evs = post_events("12.11b")
+        evs.append((505, "LineControl", "DexFactoryKindCorrected", {"factory": F7, "oldKind": 2, "newKind": 2}))
+        code, rep, _ = run_post(evs, "12.11b")
+        self.assertIn(("CHANGED", "dexFactories"), kinds(rep))
+
+    def test_T6_third_party_launches_locks_and_trades_are_listed(self):
+        stranger = a("66")
+        tok = a("81")  # not a canary token (those are 0x70…, 0x71…, 0x72…, 0x73…)
+        launched = dict(canary_events()[2][3], token=tok, creator=stranger, launcher=stranger, quote=EURC)
+        evs = post_events("12.11b") + [(600, "Portal", "Launched", launched)] + [
+            (600, "VestingVault", "Locked", dict(dev_lock_events(600, tok)[0][3], beneficiary=stranger)),
+            (601, "Zap", "ZapBuy", {k: 0 for k in []} or TABLE_ARGS("Zap", "ZapBuy"))]
+        impersonated = dict(launched, token=a("82"), creator=SAFE, launcher=stranger)  # AF-121's shape, after unpause
+        evs.append((602, "Portal", "Launched", impersonated))
+        code, rep, lines = run_post(evs, "12.11b")
+        self.assertEqual((code, rep["differences"]), (0, []), lines)
+        self.assertEqual(sorted(x["token"] for x in rep["thirdPartyLaunches"]), sorted([tok, a("82")]))
+        self.assertEqual([x["token"] for x in rep["thirdPartyLocks"]], [tok])
+        self.assertTrue(any(ln.startswith("third-party launch (activity, not compared)") for ln in lines))
+        # the Safe launching again after the unpause is still a difference
+        again = dict(canary_events()[2][3], token=a("83"))
+        code, rep, _ = run_post(post_events("12.11b") + [(603, "Portal", "Launched", again)], "12.11b")
+        self.assertEqual((code, kinds(rep)), (1, [("EXTRA", "launches")]))
+
+    def test_T6_arguments_and_the_manifest(self):
+        base = ["--from-block", "1", "--to-block", "10", "--config", CONFIG]
+        with self.assertRaises(SystemExit):
+            eventscan.parse_args(base + ["--stage", "post-unpause"])
+        with self.assertRaises(SystemExit):
+            eventscan.parse_args(base + ["--stage", "final", "--after", "12.11a"])
+        with self.assertRaisesRegex(eventscan.InputError, "no dexFactory / priceVenue"):
+            eventscan.post_unpause_plan(post_manifest(dexFactory=None), "12.11a")
+        with self.assertRaisesRegex(eventscan.InputError, "none beside the config"):
+            eventscan.post_unpause_plan(None, "12.11a")
+        self.assertEqual(eventscan.post_unpause_plan(post_manifest(), "12.11"),
+                         {"after": "12.11", "dexFactory": None, "priceVenue": None})
+
+
+def TABLE_ARGS(role, name):
+    """Zero arguments for an event of the table (an ACTIVITY event: a trade)."""
+    def zero(t):
+        if t[0] == "elem":
+            return {"address": ZERO, "bool": False}.get(t[1], 0 if not t[1].startswith("bytes") else
+                                                        ("0x" if t[1] == "bytes" else "0x" + "00" * int(t[1][5:])))
+        if t[0] == "array":
+            return []
+        return {k: zero(v) for k, v in t[1]}
+    return {p["name"]: zero(p["tree"]) for p in TABLE[role][name]["params"]}

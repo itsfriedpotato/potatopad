@@ -15,7 +15,7 @@
    "id": "F1",
    "file": "tools/deploy-config/preflight.py",
    "find": "        if k not in a:\n            add(f\"addresses.{k} is absent (a required input",
-   "replace": "        if False:\n            add(f\"addresses.{k} is absent (a required input",
+   "replace": "        if False:\n        sys.exit(\n            add(f\"addresses.{k} is absent (a required input",
    "desc": "PH-4: a deleted address key is not reported (re-anchored 2026-10-12, 10-08 backlog item 11: Tooling D1's signer_set_problems added a second `if k not in a:` / `addresses.{k} is absent`; the anchor now includes the message)"
   },
   {
@@ -126,9 +126,9 @@
   {
    "id": "F17",
    "file": "tools/deploy-config/preflight.py",
-   "find": "    if nonce != 0:",
+   "find": "    if nonce != safe_nonce:",
    "replace": "    if False:",
-   "desc": "a used Safe (nonce > 0) admitted"
+   "desc": "a used Safe (nonce > 0) admitted (run A14, AF-202: the line compares with the expected nonce, 0 by default)"
   },
   {
    "id": "F18",
@@ -224,8 +224,8 @@
   {
    "id": "D1",
    "file": "tools/portal9-deploy",
-   "find": "           if cfg.get(k, \"<absent>\") != v]",
-   "replace": "           if False]",
+   "find": "FROZEN_BUILD.items()\n           if cfg.get(k, \"<absent>\") != v]",
+   "replace": "FROZEN_BUILD.items()\n           if False]",
    "desc": "PH-1: frozen compiler settings unchecked"
   },
   {
@@ -245,14 +245,14 @@
   {
    "id": "D4",
    "file": "tools/portal9-deploy",
-   "find": "    if bad:\n        sys.exit(\"portal9-deploy: REFUSING: forge resolves other compiler settings",
-   "replace": "    if False:\n        sys.exit(\"portal9-deploy: REFUSING: forge resolves other compiler settings",
+   "find": "    if bad:\n        sys.exit(\"portal9-deploy: REFUSING: forge resolves other compiler settings than the frozen build",
+   "replace": "    if False:\n        sys.exit(\"portal9-deploy: REFUSING: forge resolves other compiler settings than the frozen build",
    "desc": "PH-1: require_build_settings ignores the problems"
   },
   {
    "id": "D5",
    "file": "tools/portal9-deploy",
-   "find": "    if cfg.get(\"auto_detect_remappings\") is not False:",
+   "find": "    if cfg.get(\"auto_detect_remappings\") is not False:\n        sys.exit(",
    "replace": "    if False:",
    "desc": "IA-F3: auto-detected remappings admitted"
   },

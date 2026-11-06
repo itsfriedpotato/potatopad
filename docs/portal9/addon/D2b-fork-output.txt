@@ -1,0 +1,97 @@
+cd ../contracts-portal9-addon && forge test --match-path 'test/fork/*' --threads 1 -vv
+No files changed, compilation skipped
+
+Ran 15 tests for test/fork/AddonFork.t.sol:AddonForkTest
+[PASS] test_D2_a_hooklessPool_onlyPool() (gas: 4093196)
+Logs:
+  CASE a WETH/USDC hookless v4, only pool, M3
+    priceUsd: 2361.410289218015425190
+    bond price: 2361.410289218015425190
+    Portal path priceUsd gas (cold): 56156
+    bond path refreshBondPrice gas (cold): 79074
+    largest single reader.read gas (cold): 39593
+
+[PASS] test_D2_b_launchTokensOwnHookedPool_tightBand() (gas: 17601996)
+Logs:
+  CASE b Q/USDC hooked Portal 9 pool, only pool, M3 +/-30%
+    priceUsd: 0.000314101595117495
+    bond price: 0.000314101595117495
+    Portal path priceUsd gas (cold): 56217
+    bond path refreshBondPrice gas (cold): 79112
+    largest single reader.read gas (cold): 39688
+
+[PASS] test_D2_c_basketWithOneRecordedConstituent_gas() (gas: 19683000)
+Logs:
+  CASE c basket [EURC (v3), ARGUS (v3), Q (M3)]
+    priceUsd: 0.989999729371942180
+    bond price: 0.989999729371942180
+    Portal path priceUsd gas (cold): 94316
+    bond path refreshBondPrice gas (cold): 162312
+    largest single reader.read gas (cold): 39694
+
+[PASS] test_D2_c_basketWithRecordedConstituents() (gas: 24896114)
+Logs:
+  c basket [EURC, WETH, Q] priceUsd: 0.989999729371940546
+  CASE c basket [EURC (v3), WETH (M3), Q (M3)]
+    priceUsd: 0.989999729371940546
+    bond price: 0.989999729371940546
+    Portal path priceUsd gas (cold): 117123
+    bond path refreshBondPrice gas (cold): 185112
+    largest single reader.read gas (cold): 41936
+
+[PASS] test_D2_d_launchOnRecordedQuote_refresh_latch() (gas: 35220744)
+Logs:
+  d refreshBondPrice(Q) gas (cold): 81729
+  d shared bond price of Q: 315328921704433
+  d bond level after the in-swap refresh: -20018
+
+[PASS] test_D2_e_outOfBand_refusesCleanly_existingLaunchesUnaffected() (gas: 36722743)
+[PASS] test_D2_e_realPush_beyondTheBand_failsClosed() (gas: 21385181)
+Logs:
+  e Q price before the push: 0.000314101595117495
+  e the mean, unbanded: 0.001089151589677379
+
+[PASS] test_D2_e_staleness_refusesCleanly_existingLaunchesUnaffected() (gas: 36665053)
+[PASS] test_D2_f_M1_thenSwitchToM3_withSetPricePools_andBack() (gas: 35209820)
+Logs:
+  CASE f Q under M1
+    priceUsd: 0.000300000000000000
+    bond price: 0.000300000000000000
+    Portal path priceUsd gas (cold): 20842
+    bond path refreshBondPrice gas (cold): 43745
+    largest single reader.read gas (cold): 4295
+  CASE f Q switched to M3
+    priceUsd: 0.000319998258940619
+    bond price: 0.000319998258940619
+    Portal path priceUsd gas (cold): 56123
+    bond path refreshBondPrice gas (cold): 79016
+    largest single reader.read gas (cold): 39595
+
+[PASS] test_D2_g_nativeCounterPool_realPool() (gas: 2681684)
+Logs:
+  g the real pool's tick: 107319
+  g the native-counter token's USD price: 0.000021848824406630
+  CASE g native-USDC-counter hookless pool, M3
+    priceUsd: 0.000021848824406630
+    bond price: 0.000021848824406630
+    Portal path priceUsd gas (cold): 55867
+    bond path refreshBondPrice gas (cold): 78824
+    largest single reader.read gas (cold): 39311
+
+[PASS] test_D2_h_namedHook_acceptedAndPriced_returnDeltaRefused() (gas: 4104686)
+[PASS] test_D2_keeperGas_receipts() (gas: 304467)
+Logs:
+  keeper: addFeed gas: 190917
+  keeper: a storing pokeChecked (fresh slot): 71667
+  keeper: a poke inside minSpacing (no store): 20470
+
+[PASS] test_D2_keeperOnly_noPermissionlessPath_checkedPokeRefusesASandwich() (gas: 581100)
+[PASS] test_D2_noSampleInsideAnUnlock_onTheRealPoolManager() (gas: 412165)
+[PASS] test_D2b_i_liquiditySpike_realHooklessPool_refused() (gas: 6164593)
+Logs:
+  i the real pool's in-range liquidity: 1449620770374196
+  i priced again once the depth stayed: 2440.144797651192179211
+
+Suite result: ok. 15 passed; 0 failed; 0 skipped; finished in 1.27s (131.40ms CPU time)
+
+Ran 1 test suite in 1.27s (1.27s CPU time): 15 tests passed, 0 failed, 0 skipped (15 total tests)

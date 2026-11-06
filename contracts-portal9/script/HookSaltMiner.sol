@@ -36,20 +36,20 @@ library HookSaltMiner {
     uint256 internal constant FLAGS = 0x28EC;
     uint256 internal constant MASK = 0x3FFF;
 
-    /// @notice R-FAC-2: the escrow's CREATE2 address (PartsFactory, salt keccak(portal, creator, partsSalt)).
-    function escrowOf(HookLine memory a, address creator, bytes32 partsSalt) internal pure returns (address) {
+    /// @notice R-FAC-2: the escrow's CREATE2 address (PartsFactory, salt keccak(portal, launcher, partsSalt)).
+    function escrowOf(HookLine memory a, address launcher, bytes32 partsSalt) internal pure returns (address) {
         return _create2(
             a.partsFactory,
-            keccak256(abi.encode(a.portal, creator, partsSalt)),
+            keccak256(abi.encode(a.portal, launcher, partsSalt)),
             keccak256(abi.encodePacked(type(ArgusV6Escrow).creationCode, abi.encode(a.portal, a.poolManager)))
         );
     }
 
-    /// @notice R-FAC-2: the locker's CREATE2 address (PartsFactory, salt keccak(portal, creator, partsSalt, "locker")).
-    function lockerOf(HookLine memory a, address creator, bytes32 partsSalt) internal pure returns (address) {
+    /// @notice R-FAC-2: the locker's CREATE2 address (PartsFactory, salt keccak(portal, launcher, partsSalt, "locker")).
+    function lockerOf(HookLine memory a, address launcher, bytes32 partsSalt) internal pure returns (address) {
         return _create2(
             a.partsFactory,
-            keccak256(abi.encode(a.portal, creator, partsSalt, "locker")),
+            keccak256(abi.encode(a.portal, launcher, partsSalt, "locker")),
             keccak256(
                 abi.encodePacked(
                     type(ArgusV6Locker).creationCode, abi.encode(a.portal, a.positionManager, a.laneExecutor)
@@ -61,7 +61,7 @@ library HookSaltMiner {
     /// @notice R-FAC-3: the hook's init-code hash for one launch; equals the Portal's `hookInitCodeHash(...)`.
     function hookInitCodeHash(
         HookLine memory a,
-        address creator,
+        address launcher,
         bytes32 partsSalt,
         address quote,
         uint16 buyTaxBps,
@@ -70,8 +70,8 @@ library HookSaltMiner {
         TaxHookConfig memory c = TaxHookConfig({
             poolManager: a.poolManager,
             portal: a.portal,
-            escrow: escrowOf(a, creator, partsSalt),
-            locker: lockerOf(a, creator, partsSalt),
+            escrow: escrowOf(a, launcher, partsSalt),
+            locker: lockerOf(a, launcher, partsSalt),
             positionManager: a.positionManager,
             router: a.feeRouter,
             laneExecutor: a.laneExecutor,

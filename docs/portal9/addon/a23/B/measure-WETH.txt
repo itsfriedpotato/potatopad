@@ -1,0 +1,7 @@
+    logs 100/121 chunks (504 requests, 0 cached)
+    logs 100/121 chunks (1566 requests, 0 cached)
+recorded route 0x128cC466B61f542da60c70e3aA11c10e19B84EDB on 0xA3A5e606504b474c735F00f9f0CFFa2Db0C037a2 at block 28,877,395 (pool 0x0e3778957c57c367e7ea5513122d3e300a1ee635166e22d07c284b01dcea1f95; hooks 0x0000000000000000000000000000000000000000)
+  (a) 455 recorder samples over 7.18 days (at least 7), largest gap 1816 s (at most 3600): pass
+  (b) 7-day minimum of the window's harmonic liquidity 1062904047299073 = 3.9999 x the floor (at least 0.25): pass
+  (c) largest position 0.1529 of in-range liquidity-time (at most 0.8; a lower bound, attributed 0.2958): pass
+DR-C-110: passes (advisory: M decides, runbook 6.4)

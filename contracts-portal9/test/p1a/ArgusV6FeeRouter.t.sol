@@ -224,6 +224,8 @@ contract ArgusV6FeeRouterTest is Test {
     // ---------------------------------------------------------------- R-FR-3 Safe config
     /// @notice R-FR-3: `setWallets` is Safe-only, instant, non-zero, old/new event; owed balances belong to the LEG and
     ///         are paid to its current wallet.
+    ///         Cites R-FR-3 as amended in spec v2.29 (§0.21 item 7: a balance already owed to a leg is paid to
+    ///         its new wallet).
     function test_R_FR_3_setWallets() public {
         vm.expectRevert(ArgusV6SafeOwned.NotSafe.selector);
         vm.prank(EVE);

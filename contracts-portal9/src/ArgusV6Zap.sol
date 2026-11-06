@@ -4,6 +4,7 @@ pragma solidity 0.8.26;
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {ReentrancyGuardTransient} from "@openzeppelin/contracts/utils/ReentrancyGuardTransient.sol";
+import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 import {IPoolManager} from "v4-core/interfaces/IPoolManager.sol";
 import {IUnlockCallback} from "v4-core/interfaces/callback/IUnlockCallback.sol";
 import {TickMath} from "v4-core/libraries/TickMath.sol";
@@ -34,8 +35,10 @@ interface IV3SwapPool {
 ///         transaction. No standing approvals: the basket is approved for exactly what `mint` pulls and the allowance
 ///         is cleared after; pools are paid in their own callbacks / settle. No Argus fee. `deadline`.
 ///         Admin power (§7 "Set the Zap's whitelisted pools"): the Safe's instant `setPoolWhitelisted`. It reaches no
-///         existing launch and no user funds (nothing is held between transactions); a bad pool can only fail a leg's
-///         `minOut`.
+///         existing launch and no funds held between transactions. Within a zap a whitelisted pool is paid whatever its
+///         callback asks in the leg's input token, so a bad pool can take up to the call's slack (on a buy, the pay
+///         token not yet spent by earlier legs, `payAmount` less what the earlier legs used) and fail the leg's `minOut`
+///         or the mint; that is why the whitelist holds standard Uniswap v3 and Aero Lite pools only (AF-103, AF-105).
 /// @dev v2.24 §0.16 (IA2-004): in `sell` the seller's launch tokens never sit at the Zap. They are settled to the
 ///      PoolManager straight from the seller (`transferFrom(seller -> PoolManager)` between `sync` and `settle`) inside
 ///      the Zap's unlock, AFTER the launch swap, so the seller still holds them when the hook accrues the sell's
@@ -178,23 +181,22 @@ contract ArgusV6Zap is IArgusV6Zap, IUnlockCallback, ArgusV6SafeOwned, Reentranc
         internal
         returns (uint256)
     {
-        if (amountIn > uint256(type(int256).max)) revert ZeroAmount();
-        return abi.decode(poolManager.unlock(abi.encode(key, zeroForOne, amountIn, payer, to)), (uint256));
+        // v2.32 (AF-103): an amount above int256's maximum reverts `SafeCastOverflowedUintToInt`, not `ZeroAmount`.
+        int256 amountSpecified = -SafeCast.toInt256(amountIn);
+        return abi.decode(poolManager.unlock(abi.encode(key, zeroForOne, amountSpecified, payer, to)), (uint256));
     }
 
     /// @dev Only the PoolManager, and it calls back only inside this Zap's own `unlock` (from `buy` / `sell`, both under
     ///      the reentrancy lock), so `payer` is always the Zap or that call's own `msg.sender`.
     function unlockCallback(bytes calldata data) external returns (bytes memory) {
         if (msg.sender != address(poolManager)) revert NotPoolManager();
-        (PoolKey memory key, bool zeroForOne, uint256 amountIn, address payer, address to) =
-            abi.decode(data, (PoolKey, bool, uint256, address, address));
+        (PoolKey memory key, bool zeroForOne, int256 amountSpecified, address payer, address to) =
+            abi.decode(data, (PoolKey, bool, int256, address, address));
         BalanceDelta d = poolManager.swap(
             key,
             SwapParams({
                 zeroForOne: zeroForOne,
-                // casting is safe: `_swapLaunch` bounds amountIn to int256.
-                // forge-lint: disable-next-line(unsafe-typecast)
-                amountSpecified: -int256(amountIn),
+                amountSpecified: amountSpecified, // exact-in, checked in `_swapLaunch`
                 sqrtPriceLimitX96: zeroForOne ? TickMath.MIN_SQRT_PRICE + 1 : TickMath.MAX_SQRT_PRICE - 1
             }),
             ""

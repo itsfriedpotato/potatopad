@@ -10,7 +10,7 @@ Subcommands (run from anywhere; Python 3 standard library only):
                                     build) and the exact `--libraries` flag stage B must be compiled with.
   tools/portal9-deploy predict      R17 3a: stage A (plain build) + stage B (linked build) predictions; prints the table
                                     and writes docs/portal9/deploy/portal9-predicted-addresses.json.
-  tools/portal9-deploy bundle [--rpc-url URL --safe-nonce N]
+  tools/portal9-deploy bundle [--rpc-url arc --safe-nonce N]
                                     R17 3c: writes docs/portal9/deploy/portal9-safe-bundle-configure.json and
                                     portal9-safe-bundle-baskets.json: exactly the Safe Transaction Builder schema (to,
                                     value, data per transaction; meta.description a summary; meta.checksum as the
@@ -30,7 +30,41 @@ Subcommands (run from anywhere; Python 3 standard library only):
                                     Refuses while addresses.canaryTrader or addresses.keeper is null. --safe-nonce
                                     (required with --rpc-url; IA-F3b) is the Safe's expected nonce() (runbook §5.3
                                     step 12.2: 3).
-  tools/portal9-deploy check --rpc-url URL --safe-nonce N
+                                    Run A12 (M, 2026-10-25): it also writes THE CANARY MANIFEST,
+                                    portal9-canary-manifest.json: the canary set actually built (one row per canary with
+                                    its token, file and Safe transaction nonce), the quotes skipped, the fund, claims
+                                    and unpause nonces and the counts every later step reads (12.3's order and nonces,
+                                    12.5's and 12.6's --safe-nonce, 12.6's converged N/N, 12.7's keeper count, 12.11's
+                                    check --safe-nonce, the final eventscan's launch set). A quote that cannot price
+                                    (QuoteRegistry.priceUsd not ok: its pool under its floor) refuses the whole build,
+                                    naming the quote, unless named in --skip-unpriced QUOTE (one flag per skipped quote;
+                                    never silent): then the other canaries are built and the manifest records the skip.
+                                    Run A13 (keeper run B12 found #7): the manifest names its chainId and safe, read
+                                    from the config and checked against the RPC's eth_chainId and every canary batch's
+                                    chainId / createdFromSafeAddress (never typed); load_manifest and the keeper's
+                                    rehearsal driver refuse a manifest whose chain or Safe is not the config's.
+  tools/portal9-deploy canary-manifest [--drop QUOTE --reason TEXT --rpc-url arc]
+                                    Run A12: prints the manifest's nonce plan and counts (offline). --drop QUOTE: a
+                                    canary whose Safe batch reverted after the build because its quote drained (runbook
+                                    §6.3 step 5; M decides first): moves it to `dropped`. Run A21 (T1, Andrew's round 7):
+                                    NO NONCE MOVES. Its own nonce is consumed by a Safe rejection (to the Safe, value 0,
+                                    empty data: portal9-safe-tx-rejection-<QUOTE>.json, recorded under `rejections`);
+                                    the claims batch is rebuilt without its escrow AT ITS SAME NONCE
+                                    (portal9-safe-bundle-canary-claims.rebuilt.json, meta.name "(rebuilt, runbook
+                                    6.3)") and the file it replaces is recorded under `superseded` by sha256
+                                    (verify_batch refuses it); the signed fund batch is kept as it is. --rpc-url is
+                                    required: a canary whose nonce has executed (nonce() above it, read live) is
+                                    refused. No config value changes (AF-110).
+                                    Run A21 (R1): the plan also holds 12.11a (`dexFactory`) and 12.11b (`priceVenue`),
+                                    the two Safe transactions after the unpause; every tool and check reads them there.
+  tools/portal9-deploy safe-tx-hash --step 12.11a|12.11b --rpc-url arc
+                                    Run A21 (R2, Andrew's round 7): READ-ONLY. The SafeTx hash of the step's Safe
+                                    transaction (12.11a: LineControl.addDexFactory by hand; 12.11b: the venue batch's
+                                    setPriceVenue), its nonce from the canary manifest, computed twice: from the
+                                    Safe's live domain (domainSeparator(), the EIP-712 encoding) and by the Safe's own
+                                    getTransactionHash(...) eth_call; refused unless both agree. Sent to every signer
+                                    out of band; a signer signs only if the hardware wallet shows exactly this hash.
+  tools/portal9-deploy check --rpc-url arc --safe-nonce N [--stage post-unpause --after 12.11|12.11a|12.11b]
                                     R17 3d / IA3-006 (v2.24 §0.16): the READ-ONLY checker, both halves: CheckPortal9 on
                                     the plain build (the line re-predicted, wiring, every config value, the Safe, the
                                     signer set) and CheckPortal9Portal on the linked build (the Portal's CREATE2
@@ -39,16 +73,21 @@ Subcommands (run from anywhere; Python 3 standard library only):
                                     right before the final unpause (PORTAL9_DEPLOY_SCRIPTS_REPORT.md §5.3).
                                     IA-F3b: first verifies the Safe's creation transaction (safe-creation, below);
                                     --safe-nonce N (required) is the number of Safe transactions executed by then, which
-                                    the Safe's nonce() must equal (gate check 14, via PORTAL9_SAFE_NONCE): 3 at step 10,
-                                    14 at step 12.11 (Tooling D1 I2: nine canaries), plus every rejection the Safe executed (runbook §5.3).
-  tools/portal9-deploy prewire --rpc-url URL [--safe-nonce N]
+                                    the Safe's nonce() must equal (gate check 14, via PORTAL9_SAFE_NONCE): 3 at step 10;
+                                    at step 12.11 the canary manifest's claims.nonceAfter (13 with the eight canaries of
+                                    run A12; 14 with nine before it), plus every rejection the Safe executed (runbook §5.3).
+                                    Run A21 (T6): --stage post-unpause --after <step> checks the line after 12.11's
+                                    unpause (launches unpaused) and the canary manifest's 12.11a / 12.11b as executed
+                                    by then (PORTAL9_CHECK_STAGE / PORTAL9_CHECK_AFTER). Run D3 (T6): --after addon is
+                                    12.11b's set, plus the v4 quote add-on's readers and venues from its predicted file.
+  tools/portal9-deploy prewire --rpc-url arc [--safe-nonce N]
                                     Audit round 2 R2-T-3: after stage A, BEFORE stage B's irreversible Portal.wire:
                                     the predicted file equals the predictions recomputed now (as `bundle` checks), and
                                     CheckPortal9PreWire (plain build, read-only) finds every line address with code and
                                     the vault this build's ArgusV6VestingVault(Safe) (DEPLOY-16). tools/portal9-broadcast
                                     stage-b runs it first. --safe-nonce N (re-audit RA-T-11; default 0) is the Safe's
                                     expected nonce() (gate check 14), as for `check`.
-  tools/portal9-deploy safe-creation --rpc-url URL
+  tools/portal9-deploy safe-creation --rpc-url arc
                                     IA-F3b: verifies addresses.safeCreationTx OFF CHAIN (tools/deploy-config/
                                     safe_creation.py; read-only RPC, no forge): the Safe UI's createProxyWithNonce on
                                     the version's canonical SafeProxyFactory, setup's delegatecall none or exactly
@@ -66,7 +105,7 @@ Subcommands (run from anywhere; Python 3 standard library only):
                                     NOT COMMITTED (spec v2.20 §0.12 R17 Q12; the folder is git-ignored): the inputs go
                                     stale with any source change (e.g. ESCROW-03). Generate them with --verify at the
                                     audit tag and again at P7, from a clean checkout of the commit being deployed.
-  tools/portal9-deploy etherscan-launch --rpc-url URL --token T [T ...] [--from-block N] [--verify]
+  tools/portal9-deploy etherscan-launch --rpc-url arc --token T [T ...] [--from-block N] [--verify]
                                     Runbook §5 item 4 (v2.12 DEC-6, §8.4c): per launch, the standard-JSON input and the
                                     ABI-encoded constructor args of its token, hook, escrow and locker, into
                                     docs/portal9/deploy/etherscan/launches/<token>/ (git-ignored, as above). READ-ONLY:
@@ -101,7 +140,8 @@ FOUNDRY_OPTIMIZER_RUNS, FOUNDRY_EVM_VERSION, FOUNDRY_BYTECODE_HASH, FOUNDRY_OUT 
 remappings are the frozen 8, and every artifact it reads was compiled with those settings (its metadata).
 AUDIT BINDING (PH-2): with the production config (no variant), every subcommand refuses unless AUDIT is exported and the
 checkout equals it in AUDITED_PATHS (contracts-portal9 foundry.toml / src / script / lib, this tool, tools/portal9-broadcast
-(audit round 2 R2-T-6), tools/deploy-config, tools/portal9-eventscan (re-audit RA-T-9);
+(audit round 2 R2-T-6), tools/deploy-config, tools/portal9-eventscan (re-audit RA-T-9), contracts-portal9-addon and
+tools/portal9-addon-deploy (run D3);
 no untracked files there; every lib/ submodule at its recorded commit). A variant config (the rehearsal) only warns.
 Regression for both: tools/deploy-config/test_portal9_deploy.py.
 KNOWN ARC VALUES (2026-10-06 (i), pre-handoff Lows 11-13): every subcommand also refuses a config whose PoolManager,
@@ -138,10 +178,46 @@ _base = os.path.basename(CONFIG)
 _m = re.fullmatch(r"portal9-deploy-config(\.[a-z0-9]+)?\.json", _base)
 VARIANT = (_m.group(1) or "") if _m else "." + hashlib.sha256(_base.encode()).hexdigest()[:8]
 PREDICTED = os.environ.get("PORTAL9_PREDICTED", os.path.join(DEPLOY, f"portal9-predicted-addresses{VARIANT}.json"))
+# Run A12: the canary manifest, beside the predicted file, named like it (`.anvil` for the rehearsal).
+MANIFEST = os.environ.get("PORTAL9_CANARY_MANIFEST", os.path.join(DEPLOY, f"portal9-canary-manifest{VARIANT}.json"))
+SKIP_UNPRICED_ENV = "PORTAL9_CANARY_SKIP_UNPRICED"  # CanaryPortal9.s.sol SKIP_UNPRICED_ENV (set here only)
 ETHERSCAN = os.path.join(DEPLOY, "etherscan")
 LIB_ID = "src/libraries/ArgusV6LaunchMath.sol:ArgusV6LaunchMath"
 LINKED = ["--out", "out/linked", "--cache-path", "cache/linked"]
-SOLC = os.path.expanduser("~/Library/Application Support/svm/0.8.26/solc-0.8.26")
+# AF-86 item 2 (independent review, 2026-10-17): solc for `etherscan --verify` and the recompiles. It was the macOS svm
+# path alone, so the `stdjson` workflow job (Linux) could not run. PORTAL9_SOLC if set, else the first that exists of
+# svm's Linux and macOS paths; refused unless `solc --version` reports SOLC_LONG (below), the build's compiler.
+SOLC_CANDIDATES = ("~/.svm/0.8.26/solc-0.8.26", "~/Library/Application Support/svm/0.8.26/solc-0.8.26")
+_solc = None
+
+
+def solc_path(env=None, candidates=SOLC_CANDIDATES, version=None):
+    """The solc 0.8.26+commit.8a97fa7a binary (cached after the first call with the defaults); exits otherwise."""
+    global _solc
+    default = env is None and candidates is SOLC_CANDIDATES and version is None
+    if default and _solc:
+        return _solc
+    env = os.environ if env is None else env
+    if env.get("PORTAL9_SOLC"):
+        path, why = env["PORTAL9_SOLC"], "PORTAL9_SOLC"
+    else:
+        found = [os.path.expanduser(c) for c in candidates if os.path.isfile(os.path.expanduser(c))]
+        if not found:
+            sys.exit("portal9-deploy: no solc 0.8.26: set PORTAL9_SOLC, or install it (forge build does) at one of "
+                     + ", ".join(candidates))
+        path, why = found[0], "svm"
+    try:
+        out = (version or (lambda b: subprocess.run([b, "--version"], capture_output=True, text=True,
+                                                    timeout=60).stdout))(path)
+    except (OSError, subprocess.SubprocessError) as e:
+        sys.exit(f"portal9-deploy: solc at {path} ({why}) does not run: {e}")
+    if not re.search(r"^Version: " + re.escape(SOLC_LONG) + r"(\.|$)", out or "", re.M):
+        sys.exit(f"portal9-deploy: solc at {path} ({why}) is not {SOLC_LONG}: {(out or '').strip()!r}")
+    if default:
+        _solc = path
+    return path
+
+
 # Published name -> (source path, contract), §10 step 3 order. The Portal comes from the linked build.
 CONTRACTS = [
     ("LineControl", "src/ArgusV6LineControl.sol", "ArgusV6LineControl"),
@@ -190,6 +266,15 @@ FROZEN_REMAPPINGS = sorted([
     "permit2/=lib/permit2/", "solmate/=lib/v4-core/lib/solmate/", "forge-std/=lib/forge-std/src/",
 ])
 SOLC_LONG = "0.8.26+commit.8a97fa7a"
+# Run D3 (T1): the add-on's project builds with the line's frozen settings, from the line's lib/ (its foundry.toml).
+ADDON_PROJ = os.path.join(REPO, "contracts-portal9-addon")
+FROZEN_ADDON_BUILD = dict(FROZEN_BUILD, libs=["../contracts-portal9/lib"])
+FROZEN_ADDON_REMAPPINGS = sorted([
+    "@openzeppelin/contracts/=../contracts-portal9/lib/openzeppelin-contracts/contracts/",
+    "@uniswap/v4-core/=../contracts-portal9/lib/v4-core/", "v4-core/=../contracts-portal9/lib/v4-core/src/",
+    "solmate/=../contracts-portal9/lib/v4-core/lib/solmate/", "forge-std/=../contracts-portal9/lib/forge-std/src/",
+    "argus-v6/=../contracts-portal9/src/",
+])
 
 
 def build_settings_problems(cfg, declared):
@@ -199,6 +284,29 @@ def build_settings_problems(cfg, declared):
     if declared != FROZEN_REMAPPINGS:
         bad.append(f"foundry.toml declares {declared}, not the frozen {len(FROZEN_REMAPPINGS)} remappings")
     return bad
+
+
+def addon_build_settings_problems(cfg):
+    """Run D3 (T1): every way the add-on project's resolved forge config differs from its frozen build."""
+    bad = [f"{k} = {json.dumps(cfg.get(k, '<absent>'))}, frozen {json.dumps(v)}" for k, v in FROZEN_ADDON_BUILD.items()
+           if cfg.get(k, "<absent>") != v]
+    if cfg.get("auto_detect_remappings") is not False:
+        bad.append(f"auto_detect_remappings = {json.dumps(cfg.get('auto_detect_remappings'))}, frozen false")
+    if sorted(cfg.get("remappings", [])) != FROZEN_ADDON_REMAPPINGS:
+        bad.append(f"remappings {sorted(cfg.get('remappings', []))}, not the frozen {len(FROZEN_ADDON_REMAPPINGS)}")
+    return bad
+
+
+def require_addon_build_settings():
+    """Run D3 (T1): PH-1 for the add-on's project, whose addresses depend on its build as the line's do on its own."""
+    p = subprocess.run(["forge", "config", "--json"], cwd=ADDON_PROJ, env=dict(os.environ), capture_output=True, text=True)
+    if p.returncode != 0:
+        sys.stderr.write(p.stderr[-4000:])
+        sys.exit("portal9-deploy: `forge config --json` failed in contracts-portal9-addon; refusing")
+    bad = addon_build_settings_problems(json.loads(p.stdout))
+    if bad:
+        sys.exit("portal9-deploy: REFUSING: forge resolves other compiler settings than the add-on's frozen build:\n  "
+                 + "\n  ".join(bad))
 
 
 def require_frozen_metadata(meta, what):
@@ -246,9 +354,13 @@ def require_build_settings():
 # it names no file and exits 0 whatever foundry.toml holds (measured). The tool now checks it itself.
 # Audit round 2 R2-T-6 (M, 2026-10-13, decision 1): tools/portal9-broadcast too, the only tool that sends or signs.
 # Re-audit RA-T-9: tools/portal9-eventscan too: its CLEAN gates the final unpause (runbook §5.3 step 12.11).
+# Run D3 (T1): the v4 quote add-on, so $AUDIT binds it too. Its lib is the line's (foundry.toml `libs`), already above;
+# its own lib and remappings.txt do not exist, and are named so that adding either one is seen.
 AUDITED_PATHS = ["contracts-portal9/foundry.toml", "contracts-portal9/src", "contracts-portal9/script",
                  "contracts-portal9/lib", "contracts-portal9/remappings.txt", "tools/portal9-deploy",
-                 "tools/portal9-broadcast", "tools/deploy-config", "tools/portal9-eventscan"]
+                 "tools/portal9-broadcast", "tools/deploy-config", "tools/portal9-eventscan",
+                 "contracts-portal9-addon/foundry.toml", "contracts-portal9-addon/src", "contracts-portal9-addon/script",
+                 "contracts-portal9-addon/lib", "contracts-portal9-addon/remappings.txt", "tools/portal9-addon-deploy"]
 
 
 def git(*args, repo=None):
@@ -412,6 +524,8 @@ def require_arc_rpc(url, cfg=None, version=preflight.client_version, chain_id=rp
 
 
 SAFE_NONCE = None  # IA-F3b: --safe-nonce, passed to forge as PORTAL9_SAFE_NONCE (gate check 14)
+SKIP_UNPRICED = ()  # run A12: bundle --skip-unpriced, passed to the canary bundle script as PORTAL9_CANARY_SKIP_UNPRICED
+CHECK_AFTER = None  # run A21 (T6): check --stage post-unpause --after <step>, passed as PORTAL9_CHECK_STAGE / _AFTER
 
 
 def run(cmd, rpc=None):
@@ -421,17 +535,29 @@ def run(cmd, rpc=None):
               "--trezor", "--rpc-url", "--fork-url", "-f"}
     if banned.intersection(cmd):  # PH-I1: an explicit refusal (an assert vanishes under python3 -O)
         sys.exit(f"portal9-deploy: refusing: {cmd}")
-    if rpc:
-        cmd = [*cmd, "--rpc-url", rpc]
+    if rpc:  # AF-13: the alias (`arc`), never the URL, on forge's command line
+        cmd = [*cmd, "--rpc-url", rpc_mod.forge_rpc(rpc)]
     env = dict(os.environ)
     if not rpc:  # round 3: an "offline" forge run never forks whatever chain the shell's ETH_RPC_URL names
         for k in ("ETH_RPC_URL", "FOUNDRY_ETH_RPC_URL"):
             env.pop(k, None)
     env["PORTAL9_CONFIG"] = os.path.abspath(CONFIG)
     env["PORTAL9_PREDICTED"] = os.path.abspath(PREDICTED)
+    env["PORTAL9_CANARY_MANIFEST"] = os.path.abspath(MANIFEST)  # run A12: the later canary scripts read the set from it
     env.pop("PORTAL9_SAFE_NONCE", None)  # IA-F3b: only --safe-nonce sets it, never a stale shell variable
     if SAFE_NONCE is not None:
         env["PORTAL9_SAFE_NONCE"] = str(SAFE_NONCE)
+    for k in ("PORTAL9_CHECK_STAGE", "PORTAL9_CHECK_AFTER"):  # run A21 (T6): only check --stage sets them
+        env.pop(k, None)
+    if CHECK_AFTER is not None:
+        env["PORTAL9_CHECK_STAGE"], env["PORTAL9_CHECK_AFTER"] = "post-unpause", CHECK_AFTER
+    env.pop("PORTAL9_ADDON_PREDICTED", None)
+    if CHECK_AFTER == "addon":  # run D3 (T6): the predicted file of this kind of config
+        with open(CONFIG) as f:
+            env["PORTAL9_ADDON_PREDICTED"] = arc_constants.addon_predicted_path(json.load(f))
+    env.pop(SKIP_UNPRICED_ENV, None)  # run A12: only bundle --skip-unpriced sets it, never a stale shell variable
+    if SKIP_UNPRICED:
+        env[SKIP_UNPRICED_ENV] = ",".join(SKIP_UNPRICED)
     p = subprocess.run(cmd, cwd=PROJ, env=env, capture_output=True, text=True)
     if p.returncode != 0:  # R2-T-5: forge's output and the command line, every URL redacted (the RPC may be keyed)
         sys.stderr.write(scrub(p.stdout[-4000:] + p.stderr[-4000:]))
@@ -553,6 +679,10 @@ def write_bundle(name, batch, notes):
     """The batch file (exactly the Transaction Builder schema, plus meta.checksum) and its sidecar notes `.md`."""
     if len(notes) != len(batch["transactions"]):  # PH-I1: else zip() would silently drop .md rows
         sys.exit(f"portal9-deploy: {name}: {len(notes)} notes for {len(batch['transactions'])} transactions")
+    # AF-93 (DR-D-24; PRE_HANDOFF_DELTA_2026-10-06 §3 Low 5): the batch names the predicted file it was built from;
+    # verify_batch refuses it against any other (a meta field: the Transaction Builder's checksum covers it).
+    with open(PREDICTED, "rb") as f:
+        batch["meta"]["portal9PredictedSha256"] = hashlib.sha256(f.read()).hexdigest()
     batch["meta"]["checksum"] = tx_builder_checksum(batch)
     path = os.path.join(DEPLOY, f"{name}{VARIANT}.json")
     write_json(path, batch)
@@ -582,8 +712,361 @@ def cmd_bundle(a):
               "and the checker)")
         return
     out = run(["forge", "script", "script/CanaryPortal9.s.sol:CanaryPortal9SafeBundles"], rpc=a.rpc_url)
+    batches = []
     for b in marker(out, "PORTAL9_SAFE_BUNDLE_CANARY"):
         write_bundle(f"portal9-safe-bundle-{b['file']}", b["batch"], b["notes"])
+        batches.append(b["batch"])
+    # Run A12: the canary manifest, from the set the script built (PORTAL9_CANARY_SET) and --safe-nonce.
+    cfg = json.load(open(CONFIG))
+    man = canary_manifest(marker(out, "PORTAL9_CANARY_SET"), a.safe_nonce, cfg, SKIP_UNPRICED)
+    # Run A13: the manifest's chainId and safe (the config's) against the chain and the batches just written.
+    bad = manifest_identity_problems(man, rpc_chain_id(a.rpc_url), batches)
+    if bad:
+        sys.exit("portal9-deploy: REFUSING to write the canary manifest:\n  - " + "\n  - ".join(bad))
+    for sk in man["skipped"]:
+        print(f"canary SKIPPED (--skip-unpriced): {sk['name']} {sk['quote']}: {sk['reason']}")
+    # Run A21 (T1): the fund batch's sha256 as built, so verify_batch can bind the signed file after a drop (a dropped
+    # quote that no longer prices cannot bound its share live)
+    with open(os.path.join(DEPLOY, man["fund"]["file"]), "rb") as f:
+        man["fund"]["sha256"] = hashlib.sha256(f.read()).hexdigest()
+    write_json(MANIFEST, man)
+    print_plan(man)
+
+
+# ---------------------------------------------------------------- run A12: the canary manifest
+def nonce_plan(first, canaries, fund_file="portal9-safe-bundle-canary-fund", claims_file="portal9-safe-bundle-canary-claims"):
+    """Safe transaction nonces from `first` (12.2's --safe-nonce, the nonce() when the canaries start): one per canary
+    in order, then the canary-fund batch, the claims batch and the unpause. `nonceAfter` is the Safe's nonce() once that
+    transaction executed, which `--safe-nonce` / PORTAL9_SAFE_NONCE take at the steps that follow it."""
+    rows = []
+    for i, c in enumerate(canaries):
+        rows.append(dict(c, safeTxNonce=first + i, nonceAfter=first + i + 1))
+    n = first + len(canaries)
+    fund = {"file": f"{fund_file}{VARIANT}.json", "safeTxNonce": n, "nonceAfter": n + 1}
+    claims = {"file": f"{claims_file}{VARIANT}.json", "safeTxNonce": n + 1, "nonceAfter": n + 2}
+    unpause = {"safeTxNonce": n + 2, "nonceAfter": n + 3}
+    dex, venue = post_unpause_steps(unpause["nonceAfter"])
+    steps = {
+        "12.2 bundle --safe-nonce": first,
+        "12.3 canary Safe tx nonces": [r["safeTxNonce"] for r in rows],
+        "12.3 nonce() after the last canary": n,
+        "12.4 fund Safe tx nonce": fund["safeTxNonce"],
+        "12.5 canary-trade --safe-nonce (nonce() after the fund)": fund["nonceAfter"],
+        "12.6 PORTAL9_SAFE_NONCE": fund["nonceAfter"],
+        "12.6 PORTAL9_CANARY_CONVERGED": f"{len(rows)}/{len(rows)}",
+        "12.7 keeper launches cranked": len(rows),
+        "12.8 claims Safe tx nonce": claims["safeTxNonce"],
+        "12.10 etherscan-launch tokens": len(rows),
+        "12.11 check --safe-nonce (nonce() after the claims)": claims["nonceAfter"],
+        "12.11 unpause Safe tx nonce": unpause["safeTxNonce"],
+        "12.11 nonce() after the unpause": unpause["nonceAfter"],
+        "final eventscan Launched expected": len(rows),
+        "12.11a addDexFactory Safe tx nonce": dex["safeTxNonce"],
+        "12.11a nonce() after": dex["nonceAfter"],
+        "12.11b setPriceVenue Safe tx nonce": venue["safeTxNonce"],
+        "12.11b nonce() after (12.12, 12.13)": venue["nonceAfter"],
+    }
+    return rows, fund, claims, unpause, steps
+
+
+def post_unpause_steps(first):
+    """Run A21 (R1, M 2026-10-30): the two Safe transactions right after the unpause, in the plan so every tool and
+    check reads their nonces and arguments here, never a constant. 12.11a (DR-C-112): LineControl.addDexFactory(the
+    post-deploy CL factory, CL_TICKSPACING), by hand in the Safe UI. 12.11b (DR-C-113): QuoteRegistry.setPriceVenue(the
+    same factory, its kind, true), built by venues.py and checked by verify_batch.py. The factory and kinds come from
+    arc_constants (its one POST_DEPLOY venue; DEX_KIND_ID)."""
+    post = arc_constants.post_deploy_venues()
+    if len(post) != 1:
+        sys.exit(f"portal9-deploy: {len(post)} POST_DEPLOY venues in arc_constants KNOWN_VENUES; 12.11a / 12.11b name one")
+    v = post[0]
+    dex = {"step": "12.11a", "safeTxNonce": first, "nonceAfter": first + 1, "to": "line.LineControl",
+           "signature": "addDexFactory(address,uint8)", "factory": v["factory"],
+           "kind": arc_constants.DEX_KIND_ID["CL_TICKSPACING"], "kindName": "CL_TICKSPACING",
+           "how": "by hand in the Safe UI (runbook 6, the 12.11a checklist); portal9-deploy safe-tx-hash --step 12.11a"}
+    venue = {"step": "12.11b", "safeTxNonce": first + 1, "nonceAfter": first + 2, "to": "line.QuoteRegistry",
+             "signature": "setPriceVenue(address,bytes32,bool)", "factory": v["factory"], "venueKind": v["kind"],
+             "venueKey": v["key"], "approved": True, "file": f"portal9-safe-bundle-price-venue-{v['key']}{VARIANT}.json",
+             "how": "venues.py bundle, verify_batch.py anchors / verify (runbook 6.7); portal9-deploy safe-tx-hash "
+                    "--step 12.11b"}
+    return dex, venue
+
+
+def canary_manifest(canary_set, first, cfg, skip_flags=()):
+    """The manifest from the canary bundle script's PORTAL9_CANARY_SET (its block, canaries and skipped quotes)."""
+    if not isinstance(canary_set, dict) or not isinstance(canary_set.get("canaries"), list):
+        sys.exit("portal9-deploy: the canary script's PORTAL9_CANARY_SET is not what this tool reads")
+    canaries = [{"name": c["name"], "kind": "quote" if c["name"] in cfg["quotes"] else "basket", "quote": c["quote"],
+                 "token": c["token"], "file": f"portal9-safe-bundle-{c['file']}{VARIANT}.json"}
+                for c in canary_set["canaries"]]
+    skipped = list(canary_set.get("skipped") or [])
+    names = {c["name"] for c in canaries} | {s["name"] for s in skipped}
+    stale = sorted(set(skip_flags) - {s["name"] for s in skipped})
+    if stale:  # the script refuses a listed quote that prices; this is the belt
+        sys.exit(f"portal9-deploy: --skip-unpriced {stale} named no skipped canary; drop the flag")
+    quotes = [c["name"] for c in canaries if c["kind"] == "quote"]
+    baskets = [c["name"] for c in canaries if c["kind"] == "basket"]
+    rows, fund, claims, unpause, steps = nonce_plan(first, canaries)
+    dex, venue = post_unpause_steps(unpause["nonceAfter"])  # run A21 (R1): 12.11a and 12.11b
+    chain_id, safe = manifest_identity(cfg)
+    return {
+        "_comment": ("Run A12 (M, 2026-10-25): the canary set tools/portal9-deploy bundle --rpc-url actually built, "
+                     "and the Safe transaction nonces that follow from it. Every later step reads its count and nonce "
+                     "here, never from a constant: 12.3's order and nonces, 12.5's and 12.6's --safe-nonce, 12.6's "
+                     "converged N/N, 12.7's keeper count, 12.8's claims, 12.11's check --safe-nonce, the final "
+                     "eventscan's launch set (runbook 3, 6, 6.3). `skipped`: quotes that could not price at the build "
+                     "and were named in --skip-unpriced (never silent). `dropped`: canaries whose batch reverted after "
+                     "the build (a drained quote; runbook 6.3) and were dropped by `canary-manifest --drop`; since run A21 (T1) "
+                     "no nonce moves: each dropped canary's nonce is a Safe rejection (`rejections`), the claims batch "
+                     "is rebuilt at its same nonce and the file it replaces is listed by sha256 (`superseded`, never "
+                     "signed). The forge canary scripts exclude both lists from the canary set. "
+                     "`chainId` and `safe` (run A13; keeper run B12 found #7): the chain and the Safe this manifest "
+                     "belongs to, the config's, checked at the build against the RPC's eth_chainId and every canary "
+                     "batch's chainId and createdFromSafeAddress; `canary-manifest`, the later steps and the keeper's "
+                     "rehearsal driver refuse a manifest whose chain or Safe is not the config's. `dexFactory` and `priceVenue` "
+                     "(run A21, R1): steps 12.11a and 12.11b after the unpause, their nonces and arguments (DR-C-112, "
+                     "DR-C-113)."),
+        "generatedBy": "tools/portal9-deploy bundle --rpc-url arc --safe-nonce " + str(first)
+                       + "".join(f" --skip-unpriced {n}" for n in skip_flags),
+        "chainId": chain_id,
+        "safe": safe,
+        "builtAtBlock": canary_set.get("block"),
+        "safeNonceAtBuild": first,
+        "counts": {"canaries": len(rows), "quotes": len(quotes), "baskets": len(baskets), "skipped": len(skipped),
+                   "dropped": 0, "admittedQuotesInConfig": sum(1 for q in cfg["quoteOrder"]
+                                                              if cfg["quotes"][q]["admitAtDeploy"])},
+        "canaries": rows,
+        "skipped": skipped,
+        "dropped": [],
+        "rejections": [],
+        "superseded": [],
+        "fund": fund,
+        "claims": claims,
+        "unpause": unpause,
+        "dexFactory": dex,
+        "priceVenue": venue,
+        "steps": steps,
+        "_names": sorted(names),
+    }
+
+
+ADDRESS_RE = re.compile(r"0x[0-9a-fA-F]{40}")
+
+
+def manifest_identity(cfg):
+    """Run A13: the chain id and Safe the manifest names, read from the config (`chainId`, `addresses.safe`), never
+    typed. Refused unless the chain id is a positive integer and the Safe a non-zero address (the production config
+    holds null until the Safe exists: no manifest before it)."""
+    cid = cfg.get("chainId")
+    if not isinstance(cid, int) or isinstance(cid, bool) or cid <= 0:
+        sys.exit(f"portal9-deploy: the config's chainId is {cid!r}, not a chain id; the manifest names its chain")
+    safe = (cfg.get("addresses") or {}).get("safe")
+    if not isinstance(safe, str) or not ADDRESS_RE.fullmatch(safe) or int(safe, 16) == 0:
+        sys.exit(f"portal9-deploy: the config's addresses.safe is {safe!r}, not an address; the manifest names its Safe")
+    return cid, safe
+
+
+def manifest_identity_problems(man, chain_id, batches=()):
+    """Run A13: why the manifest's `chainId` / `safe` do not match the chain the bundles were built against (`chain_id`,
+    the RPC's eth_chainId) and the canary batches just written (each one's `chainId` and `meta.createdFromSafeAddress`
+    come from the forge script, which read the deployed line). Empty when they agree."""
+    bad = []
+    if man.get("chainId") != chain_id:
+        bad.append(f"the RPC answers chain id {chain_id}, the manifest (the config) names {man.get('chainId')}")
+    safe = man.get("safe")
+    for b in batches:
+        name = (b.get("meta") or {}).get("name")
+        if str(b.get("chainId")) != str(man.get("chainId")):
+            bad.append(f"canary batch {name!r} is for chain {b.get('chainId')}, the manifest names {man.get('chainId')}")
+        got = (b.get("meta") or {}).get("createdFromSafeAddress")
+        if not isinstance(got, str) or not isinstance(safe, str) or got.lower() != safe.lower():
+            bad.append(f"canary batch {name!r} was created from Safe {got}, the manifest names {safe}")
+    return bad
+
+
+def print_plan(man):
+    print(f"canary manifest: {man['counts']['canaries']} canaries ({man['counts']['quotes']} quotes + "
+          f"{man['counts']['baskets']} baskets), {man['counts']['skipped']} skipped, {man['counts']['dropped']} dropped; "
+          f"built at block {man.get('builtAtBlock')}, Safe nonce() {man['safeNonceAtBuild']} at the build; "
+          f"chain {man.get('chainId')}, Safe {man.get('safe')}")
+    for c in man["canaries"]:
+        print(f"  Safe tx nonce {c['safeTxNonce']:>3} -> nonce() {c['nonceAfter']:>3}  {c['name']:12} {c['file']}")
+    for sk in man["skipped"]:
+        print(f"  skipped  {sk['name']:12} {sk['reason']}")
+    for d in man["dropped"]:
+        print(f"  dropped  {d['name']:12} {d['reason']}")
+    for r in man.get("rejections") or []:  # run A21 (T1): a dropped canary's nonce is a Safe rejection
+        print(f"  Safe tx nonce {r['safeTxNonce']:>3} -> nonce() {r['nonceAfter']:>3}  REJECTION    {r['file']} "
+              f"(the dropped {r['name']}'s nonce)")
+    for x in man.get("superseded") or []:
+        print(f"  superseded {x['file']} (sha256 {x['sha256'][:16]}...): never signed or executed; by {x['supersededBy']}")
+    print(f"  Safe tx nonce {man['fund']['safeTxNonce']:>3} -> nonce() {man['fund']['nonceAfter']:>3}  canary fund   {man['fund']['file']}")
+    print(f"  Safe tx nonce {man['claims']['safeTxNonce']:>3} -> nonce() {man['claims']['nonceAfter']:>3}  claims        {man['claims']['file']}")
+    print(f"  Safe tx nonce {man['unpause']['safeTxNonce']:>3} -> nonce() {man['unpause']['nonceAfter']:>3}  LineControl.unpause()")
+    for k in ("dexFactory", "priceVenue"):  # run A21 (R1)
+        x = man.get(k)
+        if x:
+            print(f"  Safe tx nonce {x['safeTxNonce']:>3} -> nonce() {x['nonceAfter']:>3}  {x['step']} "
+                  f"{x['signature'].split('(')[0]}({x['factory']}, {x.get('kindName') or x.get('venueKind')})")
+    for k, v in man["steps"].items():
+        print(f"  {k}: {v}")
+
+
+def load_manifest(path=None, cfg=None):
+    """The manifest at `path` (default the config's), refused unless complete and, since run A13, unless its `chainId`
+    and `safe` are the config's (`cfg`, default PORTAL9_CONFIG): a manifest from another chain, another Safe or an
+    older config never drives a nonce plan here."""
+    path = path or MANIFEST
+    try:
+        with open(path) as f:
+            man = json.load(f)
+    except (OSError, ValueError) as e:
+        sys.exit(f"portal9-deploy: cannot read the canary manifest {os.path.relpath(path, REPO)} ({e}); run `bundle "
+                 "--rpc-url arc --safe-nonce N` first (step 12.2)")
+    for k in ("canaries", "skipped", "dropped", "fund", "claims", "unpause", "dexFactory", "priceVenue",
+              "safeNonceAtBuild", "chainId", "safe"):
+        if k not in man:
+            sys.exit(f"portal9-deploy: the canary manifest has no `{k}`")
+    if cfg is None:
+        with open(CONFIG) as f:
+            cfg = json.load(f)
+    chain_id, safe = manifest_identity(cfg)
+    if man["chainId"] != chain_id:
+        sys.exit(f"portal9-deploy: the canary manifest is for chain {man['chainId']}, the config's is {chain_id}")
+    if not isinstance(man["safe"], str) or man["safe"].lower() != safe.lower():
+        sys.exit(f"portal9-deploy: the canary manifest is for Safe {man['safe']}, the config's is {safe}")
+    return man
+
+
+def drop_canary(man, name, reason, claims_batch, live_nonce, claims_sha256, safe, predicted_sha256):
+    """Runbook §6.3 step 5, as fixed in run A21 (T1, Andrew's round 7): `name`'s batch reverted after the build (its
+    quote drained) and M decided to drop it. NO NONCE MOVES: before run A21 every later safeTxNonce / nonceAfter moved
+    down by one while the batches already signed kept theirs, so the old fund batch could execute again at the new
+    claims nonce. Now the dropped canary's own Safe tx nonce is consumed by a Safe REJECTION (a 0-value CALL to the Safe
+    itself with empty data, at that nonce: what the Safe UI's "Reject" builds; `rejection_batch`), recorded under
+    `rejections`; every later batch keeps its nonce, 12.11a and 12.11b included. The one batch that must change, the
+    claims batch without the dropped canary's escrow, is rebuilt AT ITS SAME NONCE, so only one version can ever
+    execute; the file it replaces is recorded under `superseded` by sha256 (`claims_sha256`), and verify_batch refuses
+    it at any nonce. Refused for a canary whose nonce has already executed (`live_nonce`, the Safe's nonce() read live,
+    above its safeTxNonce). Returns (the new manifest, the rebuilt claims batch, the rejection batch). No config value
+    changes (AF-110)."""
+    rows = [c for c in man["canaries"] if c["name"] != name]
+    gone = [c for c in man["canaries"] if c["name"] == name]
+    if len(gone) != 1:
+        sys.exit(f"portal9-deploy: {name!r} is not a canary of the manifest ({[c['name'] for c in man['canaries']]})")
+    if not rows:
+        sys.exit("portal9-deploy: refusing to drop the last canary")
+    g = gone[0]
+    if not isinstance(live_nonce, int) or live_nonce < 0:
+        sys.exit(f"portal9-deploy: the Safe's nonce() {live_nonce!r} is not a nonce")
+    if live_nonce > g["safeTxNonce"]:
+        sys.exit(f"portal9-deploy: refusing to drop {name}: its Safe tx nonce {g['safeTxNonce']} has already executed "
+                 f"(the Safe's nonce() is {live_nonce}); a canary that executed is launched, not dropped")
+    rejection = {"name": name, "safeTxNonce": g["safeTxNonce"], "nonceAfter": g["nonceAfter"],
+                 "file": os.path.basename(rejection_name(name))}
+    out = dict(man)
+    out["canaries"] = rows
+    out["dropped"] = list(man["dropped"]) + [dict(g, reason=reason, droppedSafeTxNonce=g["safeTxNonce"],
+                                                  rejectionFile=rejection["file"])]
+    out["rejections"] = list(man.get("rejections") or []) + [rejection]
+    out["superseded"] = list(man.get("superseded") or []) + [
+        {"file": man["claims"]["file"], "sha256": claims_sha256, "supersededBy": os.path.basename(rebuilt_claims_name()),
+         "reason": f"the claims batch without {name}'s escrow (canary-manifest --drop {name}), at the same nonce "
+                   f"{man['claims']['safeTxNonce']}"}]
+    out["claims"] = dict(man["claims"], file=os.path.basename(rebuilt_claims_name()))  # the same nonce
+    out["counts"] = dict(man["counts"], canaries=len(rows), dropped=len(out["dropped"]),
+                         quotes=sum(1 for c in rows if c["kind"] == "quote"),
+                         baskets=sum(1 for c in rows if c["kind"] == "basket"))
+    out["steps"] = dict(man["steps"])
+    out["steps"].update({
+        "12.3 canary Safe tx nonces": [c["safeTxNonce"] for c in rows],
+        "12.3 rejection Safe tx nonces (dropped canaries)": [r["safeTxNonce"] for r in out["rejections"]],
+        "12.6 PORTAL9_CANARY_CONVERGED": f"{len(rows)}/{len(rows)}",
+        "12.7 keeper launches cranked": len(rows),
+        "12.10 etherscan-launch tokens": len(rows),
+        "final eventscan Launched expected": len(rows)})
+    # the claims batch without the dropped canary's escrow: one claimCreator() per canary of the manifest, in order
+    txs = claims_batch["transactions"]
+    if len(txs) != len(man["canaries"]):
+        sys.exit(f"portal9-deploy: the claims batch has {len(txs)} calls, the manifest {len(man['canaries'])} canaries")
+    i = [c["name"] for c in man["canaries"]].index(name)
+    rebuilt = dict(claims_batch, transactions=txs[:i] + txs[i + 1:], meta=dict(claims_batch["meta"]))
+    suffix = " (rebuilt, runbook 6.3)"
+    if not rebuilt["meta"]["name"].endswith(suffix):
+        rebuilt["meta"]["name"] += suffix
+    rebuilt["meta"]["checksum"] = tx_builder_checksum(rebuilt)
+    return out, rebuilt, rejection_batch(man["chainId"], safe, name, g["safeTxNonce"], predicted_sha256)
+
+
+REJECTION_NAME = "Portal 9 rejection of canary {name} at Safe tx nonce {nonce} (runbook 6.3)"
+
+
+def rejection_batch(chain_id, safe, name, nonce, predicted_sha256):
+    """Run A21 (T1): the record of the Safe rejection that consumes a dropped canary's nonce, in the Transaction Builder
+    schema so verify_batch anchors and verifies it like every batch: one transaction, to the Safe itself, value 0, data
+    empty (operation CALL, every gas field 0: the SafeTx the Safe UI's "Reject" proposes at that nonce)."""
+    b = {"version": "1.0", "chainId": str(chain_id), "createdAt": 0,
+         "meta": {"name": REJECTION_NAME.format(name=name, nonce=nonce),
+                  "description": (f"Safe rejection at Safe tx nonce {nonce}: it consumes the nonce of the dropped canary "
+                                  f"{name} (runbook 6.3 step 5, run A21) so that no later batch moves. Propose it with "
+                                  "the Safe UI's Reject on the queued transaction at that nonce; verify with "
+                                  "verify_batch.py before signing."),
+                  "txBuilderVersion": "1.16.5", "createdFromSafeAddress": safe, "createdFromOwnerAddress": "",
+                  "portal9PredictedSha256": predicted_sha256},
+         "transactions": [{"to": safe, "value": "0", "data": "0x"}]}
+    b["meta"]["checksum"] = tx_builder_checksum(b)
+    return b
+
+
+def rebuilt_claims_name():
+    return os.path.join(DEPLOY, f"portal9-safe-bundle-canary-claims.rebuilt{VARIANT}.json")
+
+
+def rejection_name(name):
+    return os.path.join(DEPLOY, f"portal9-safe-tx-rejection-{name}{VARIANT}.json")
+
+
+def rpc_safe_nonce(url, safe):
+    """Run A21 (T1): the Safe's nonce() at latest, one read-only eth_call (as rpc_chain_id: 20 s, no retry)."""
+    import urllib.request
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "eth_call",
+                       "params": [{"to": safe, "data": "0xaffed0e0"}, "latest"]}).encode()
+    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return int(json.loads(r.read())["result"], 16)
+
+
+def cmd_canary_manifest(a):
+    man = load_manifest()
+    if not a.drop:
+        print_plan(man)
+        return
+    if not a.reason:
+        sys.exit("portal9-deploy: canary-manifest --drop needs --reason (why M dropped it: the revert, the block)")
+    if not a.rpc_url:
+        sys.exit("portal9-deploy: canary-manifest --drop needs --rpc-url arc: the Safe's nonce() is read live, and a "
+                 "canary whose nonce has executed is refused (run A21, T1)")
+    claims_path = os.path.join(DEPLOY, man["claims"]["file"])
+    try:
+        with open(claims_path, "rb") as f:
+            raw = f.read()
+        claims_batch = json.loads(raw)
+    except (OSError, ValueError) as e:
+        sys.exit(f"portal9-deploy: cannot read the claims batch {man['claims']['file']} ({e})")
+    with open(PREDICTED, "rb") as f:
+        predicted_sha = hashlib.sha256(f.read()).hexdigest()
+    out, rebuilt, rejection = drop_canary(man, a.drop, a.reason, claims_batch, rpc_safe_nonce(a.rpc_url, man["safe"]),
+                                          hashlib.sha256(raw).hexdigest(), man["safe"], predicted_sha)
+    write_json(rebuilt_claims_name(), rebuilt)
+    write_json(rejection_name(a.drop), rejection)
+    out["generatedBy"] += f" ; canary-manifest --drop {a.drop}"
+    write_json(MANIFEST, out)
+    print_plan(out)
+    r = out["rejections"][-1]
+    print(f"dropped {a.drop}: NO nonce moved. Safe tx nonce {r['safeTxNonce']} is now a Safe REJECTION "
+          f"({r['file']}: the Safe UI's Reject at that nonce); the claims batch is rebuilt at its same nonce "
+          f"{out['claims']['safeTxNonce']} ({out['claims']['file']}); the old claims file is superseded (verify_batch "
+          "refuses it): every signer DISCARDS their signature of it. Anchor the rejection and the rebuilt claims "
+          "(verify_batch.py anchors, runbook 6.3 step 5) before anyone signs")
 
 
 def standard_json(meta):
@@ -629,8 +1112,8 @@ def cmd_etherscan(a):
                  "creationBytecodeSha256": hashlib.sha256(bytes.fromhex(art["bytecode"]["object"][2:])).hexdigest(),
                  "constructorArgs": args}
         if a.verify:
-            p = subprocess.run([SOLC, "--standard-json"], input=json.dumps(inp), capture_output=True, text=True,
-                               cwd=PROJ)
+            p = subprocess.run([solc_path(), "--standard-json"], input=json.dumps(inp), capture_output=True,
+                               text=True, cwd=PROJ)
             outj = json.loads(p.stdout)
             errs = [e for e in outj.get("errors", []) if e["severity"] == "error"]
             if errs:
@@ -654,7 +1137,8 @@ def solc_compile(inp, sol, cname):
     (an output selection: it changes no bytecode, which the creation comparison below proves)."""
     inp = dict(inp, settings=dict(inp["settings"], outputSelection={"*": {"*": [
         "evm.bytecode.object", "evm.deployedBytecode.object", "evm.deployedBytecode.immutableReferences"]}}))
-    p = subprocess.run([SOLC, "--standard-json"], input=json.dumps(inp), capture_output=True, text=True, cwd=PROJ)
+    p = subprocess.run([solc_path(), "--standard-json"], input=json.dumps(inp), capture_output=True, text=True,
+                       cwd=PROJ)
     outj = json.loads(p.stdout)
     errs = [e for e in outj.get("errors", []) if e["severity"] == "error"]
     if errs:
@@ -705,7 +1189,7 @@ def cmd_etherscan_launch(a):
         outdir = os.path.join(ETHERSCAN, "launches", ev["token"])
         os.makedirs(outdir, exist_ok=True)
         index = {"compiler": "v0.8.26+commit.8a97fa7a", "chainId": cid, "portal": portal.lower(), "block": block,
-                 "launch": {k: ev[k] for k in ("token", "creator", "quote", "poolId", "blockNumber",
+                 "launch": {k: ev[k] for k in ("token", "creator", "launcher", "quote", "poolId", "blockNumber",
                                                "transactionHash")}, "parts": {}}
         print(f"launch {ev['token']} (Launched in block {ev['blockNumber']:,}, tx {ev['transactionHash']}); read at "
               f"block {block:,}")
@@ -761,6 +1245,109 @@ def require_safe_creation(rpc_url):
         safe_creation.report(safe_creation.verify_config(cfg, Rpc(endpoints=[rpc_url], rehearsal=is_rehearsal(cfg))))
     except safe_creation.Refused as e:
         sys.exit("portal9-deploy: Safe creation REFUSED (IA-F3b):\n" + "\n".join(f"  - {m}" for m in e.failures))
+
+
+# ---------------------------------------------------------------- run A21 (R2): the SafeTx hash of 12.11a / 12.11b
+SAFE_TX_TYPEHASH = keccak256(b"SafeTx(address to,uint256 value,bytes data,uint8 operation,uint256 safeTxGas,"
+                             b"uint256 baseGas,uint256 gasPrice,address gasToken,address refundReceiver,uint256 nonce)")
+DOMAIN_TYPEHASH = keccak256(b"EIP712Domain(uint256 chainId,address verifyingContract)")  # Safe >= 1.3.0
+GET_TX_HASH = "getTransactionHash(address,uint256,bytes,uint8,uint256,uint256,uint256,address,address,uint256)"
+
+
+def _w(v):
+    return (int(v, 16) if isinstance(v, str) else int(v)).to_bytes(32, "big")
+
+
+def post_unpause_call(man, predicted, step):
+    """Run A21 (R2): (target, calldata, nonce) of step 12.11a or 12.11b, from the canary manifest's plan (`dexFactory`,
+    `priceVenue`) and the predicted file's line; never a constant. 12.11b's must equal its venue batch's one call when
+    the batch file exists (venues.py bundle wrote it)."""
+    sel = lambda sig: keccak256(sig.encode())[:4]  # noqa: E731
+    if step == "12.11a":
+        x = man["dexFactory"]
+        to = predicted["line"]["LineControl"]
+        data = sel(x["signature"]) + _w(x["factory"]) + _w(x["kind"])
+    elif step == "12.11b":
+        x = man["priceVenue"]
+        to = predicted["line"]["QuoteRegistry"]
+        kind = x["venueKind"].encode()
+        if len(kind) > 32:
+            sys.exit(f"portal9-deploy: the venue kind {x['venueKind']!r} is longer than 32 bytes")
+        data = sel(x["signature"]) + _w(x["factory"]) + kind.ljust(32, b"\0") + _w(1 if x["approved"] else 0)
+    else:
+        sys.exit(f"portal9-deploy: --step {step!r}: 12.11a or 12.11b")
+    if x["signature"] not in ("addDexFactory(address,uint8)", "setPriceVenue(address,bytes32,bool)") or \
+            x["step"] != step:
+        sys.exit(f"portal9-deploy: the manifest's {step} entry is not this step's call ({x['step']}, {x['signature']})")
+    data = "0x" + data.hex()
+    if step == "12.11b" and os.path.exists(os.path.join(DEPLOY, x["file"])):
+        with open(os.path.join(DEPLOY, x["file"])) as f:
+            b = json.load(f)
+        txs = b.get("transactions") or []
+        if len(txs) != 1 or txs[0]["to"].lower() != to.lower() or txs[0]["data"].lower() != data or str(txs[0]["value"]) != "0":
+            sys.exit(f"portal9-deploy: the venue batch {x['file']} is not the manifest's 12.11b call (one call, to "
+                     f"{to}, value 0, {data[:10]}...)")
+    return to, data, x["safeTxNonce"]
+
+
+def safe_tx_struct_hash(to, data, nonce):
+    """The EIP-712 struct hash of a CALL with value 0 and every gas field 0 (as the Safe UI proposes 12.11a / 12.11b)."""
+    return keccak256(SAFE_TX_TYPEHASH + _w(to) + _w(0) + keccak256(bytes.fromhex(data[2:])) + _w(0) + _w(0) + _w(0)
+                     + _w(0) + _w(0) + _w(0) + _w(nonce))
+
+
+def rpc_eth_call(url, to, data):
+    """One read-only eth_call at latest (as rpc_chain_id: 20 s, no retry); the returned bytes."""
+    import urllib.request
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "eth_call",
+                       "params": [{"to": to, "data": data}, "latest"]}).encode()
+    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        out = json.loads(r.read())
+    if "error" in out:
+        sys.exit(f"portal9-deploy: eth_call to {to} failed: {out['error']}")
+    return bytes.fromhex(out["result"][2:])
+
+
+def safe_tx_hash_for(step, man, predicted, chain_id, call):
+    """Run A21 (R2, Andrew's round 7): the SafeTx hash of `step`, computed TWICE from the Safe's live state: (1) the
+    EIP-712 digest over the Safe's own `domainSeparator()` (checked equal to the domain of (chain id, the Safe), Safe >=
+    1.3.0), and (2) the Safe's own `getTransactionHash(...)` eth_call. Refused unless they agree. `call(to, data)` is
+    an eth_call returning bytes. Returns (hash, to, data, nonce, live nonce())."""
+    safe = man["safe"]
+    to, data, nonce = post_unpause_call(man, predicted, step)
+    sel = lambda sig: "0x" + keccak256(sig.encode())[:4].hex()  # noqa: E731
+    domain = call(safe, sel("domainSeparator()"))
+    want_domain = keccak256(DOMAIN_TYPEHASH + _w(chain_id) + _w(safe))
+    if domain != want_domain:
+        sys.exit(f"portal9-deploy: the Safe's domainSeparator() 0x{domain.hex()} is not the EIP-712 domain of chain "
+                 f"{chain_id} and the Safe {safe} (0x{want_domain.hex()})")
+    mine = "0x" + keccak256(b"\x19\x01" + domain + safe_tx_struct_hash(to, data, nonce)).hex()
+    raw = bytes.fromhex(data[2:])
+    args = (_w(to) + _w(0) + _w(10 * 32) + _w(0) + _w(0) + _w(0) + _w(0) + _w(0) + _w(0) + _w(nonce) + _w(len(raw))
+            + raw + b"\0" * (-len(raw) % 32))
+    theirs = "0x" + call(safe, sel(GET_TX_HASH) + args.hex())[:32].hex()
+    if theirs != mine:
+        sys.exit(f"portal9-deploy: the Safe's getTransactionHash is {theirs}, the EIP-712 digest {mine}: refusing")
+    live = int.from_bytes(call(safe, sel("nonce()"))[:32], "big")
+    return mine, to, data, nonce, live
+
+
+def cmd_safe_tx_hash(a):
+    man = load_manifest()
+    with open(PREDICTED) as f:
+        predicted = json.load(f)
+    url = a.rpc_url
+    h, to, data, nonce, live = safe_tx_hash_for(a.step, man, predicted, rpc_chain_id(url),
+                                                lambda t, d: rpc_eth_call(url, t, d))
+    print(f"step {a.step}: Safe {man['safe']} (chain {man['chainId']}), to {to}, value 0, operation CALL, every gas "
+          f"field 0, nonce {nonce} (the canary manifest's)")
+    print(f"  data {data}")
+    print(f"  the Safe's nonce() now: {live}" + ("" if live == nonce else
+                                                 f" (the step signs at {nonce}; it executes when nonce() reaches it)"))
+    print(f"PORTAL9_SAFE_TX_HASH {a.step} {h}")
+    print("  equal from the Safe's domainSeparator() and its getTransactionHash(); send it to every signer OUT OF BAND: "
+          "sign only if the hardware wallet shows exactly this hash")
 
 
 def cmd_safe_creation(a):
@@ -819,27 +1406,48 @@ def main():
     sub.add_parser("launchmath").set_defaults(f=cmd_launchmath)
     sub.add_parser("predict").set_defaults(f=cmd_predict)
     b = sub.add_parser("bundle")
-    b.add_argument("--rpc-url", help="read-only: also write the canary bundles from the deployed line (R17c)")
+    b.add_argument("--rpc-url", type=rpc_mod.rpc_arg, help="read-only: also write the canary bundles from the deployed line (R17c)")
     b.add_argument("--safe-nonce", type=int, help="with --rpc-url: the Safe's expected nonce() (IA-F3b; step 12.2: 3)")
+    b.add_argument("--skip-unpriced", action="append", default=[], metavar="QUOTE",
+                   help="run A12: build the other canaries without this quote, which cannot price now (one flag per "
+                        "skipped quote; recorded in the manifest; never silent)")
     b.set_defaults(f=cmd_bundle)
+    cm = sub.add_parser("canary-manifest")
+    cm.add_argument("--drop", metavar="QUOTE", help="run A12 / runbook 6.3: drop a canary whose batch reverted (M decides)")
+    cm.add_argument("--reason", help="with --drop: why (the revert, the block, M's decision)")
+    cm.add_argument("--rpc-url", type=rpc_mod.rpc_arg,
+                    help="with --drop (run A21, T1): read the Safe's nonce() live; a canary whose nonce executed is refused")
+    cm.set_defaults(f=cmd_canary_manifest)
     c = sub.add_parser("check")
-    c.add_argument("--rpc-url", required=True, help="read-only: the chain to check (forge script simulation)")
+    c.add_argument("--rpc-url", type=rpc_mod.rpc_arg, required=True, help="read-only: the chain to check (forge script simulation)")
+    c.add_argument("--stage", choices=["deploy", "post-unpause"], default="deploy",
+                   help="run A21 (T6): deploy (default; up to 12.11's unpause, launches paused) or post-unpause (after "
+                        "12.11; with --after)")
+    c.add_argument("--after", choices=["12.11", "12.11a", "12.11b", "addon"],
+                   help="with --stage post-unpause: the last post-unpause step executed (the canary manifest's "
+                        "dexFactory / priceVenue are checked as executed by then); addon (run D3): also the add-on's "
+                        "readers and venues, from its predicted file")
     c.add_argument("--safe-nonce", type=int, required=True,
-                   help="IA-F3b: the Safe transactions executed by now (runbook §5.3: 3 at step 10, 12 at step 12.11)")
+                   help="IA-F3b: the Safe transactions executed by now (runbook §5.3: 3 at step 10; at step 12.11 the canary "
+                        "manifest's claims.nonceAfter, 13 with eight canaries)")
     c.set_defaults(f=cmd_check)
     pw = sub.add_parser("prewire")
-    pw.add_argument("--rpc-url", required=True, help="read-only: after stage A, before stage B (R2-T-3)")
+    pw.add_argument("--rpc-url", type=rpc_mod.rpc_arg, required=True, help="read-only: after stage A, before stage B (R2-T-3)")
     pw.add_argument("--safe-nonce", type=int, help="RA-T-11: the Safe's expected nonce() (default 0: nothing executed "
                                                    "before stage B; plus every rejection the Safe executed, runbook §5.3)")
     pw.set_defaults(f=cmd_prewire)
+    sth = sub.add_parser("safe-tx-hash")
+    sth.add_argument("--step", required=True, choices=["12.11a", "12.11b"])
+    sth.add_argument("--rpc-url", type=rpc_mod.rpc_arg, required=True, help="read-only: the Safe's domain and its getTransactionHash")
+    sth.set_defaults(f=cmd_safe_tx_hash)
     sc = sub.add_parser("safe-creation")
-    sc.add_argument("--rpc-url", required=True, help="read-only: the chain the Safe was created on")
+    sc.add_argument("--rpc-url", type=rpc_mod.rpc_arg, required=True, help="read-only: the chain the Safe was created on")
     sc.set_defaults(f=cmd_safe_creation)
     e = sub.add_parser("etherscan")
     e.add_argument("--verify", action="store_true")
     e.set_defaults(f=cmd_etherscan)
     el = sub.add_parser("etherscan-launch")
-    el.add_argument("--rpc-url", required=True, help="read-only: the chain the launch is on")
+    el.add_argument("--rpc-url", type=rpc_mod.rpc_arg, required=True, help="read-only: the chain the launch is on")
     el.add_argument("--token", required=True, nargs="+", type=address_arg, help="the launch's token address(es)")
     el.add_argument("--from-block", type=int,
                     help="first block of the Launched scan (default: the stage B broadcast record's first block)")
@@ -848,6 +1456,17 @@ def main():
     a = ap.parse_args()
     if getattr(a, "rpc_url", None) and a.cmd == "bundle" and a.safe_nonce is None:
         sys.exit("portal9-deploy: bundle --rpc-url needs --safe-nonce N (IA-F3b; runbook §5.3 step 12.2: 3)")
+    if a.cmd == "bundle" and a.skip_unpriced:
+        if not a.rpc_url:
+            sys.exit("portal9-deploy: --skip-unpriced applies to the canary bundles only: pass --rpc-url arc --safe-nonce N")
+        bad = [n for n in a.skip_unpriced if not re.fullmatch(r"[A-Za-z][A-Za-z0-9-]*", n)]
+        if bad or len(set(a.skip_unpriced)) != len(a.skip_unpriced):
+            sys.exit(f"portal9-deploy: --skip-unpriced takes distinct quote or basket symbols, not {a.skip_unpriced}")
+        globals()["SKIP_UNPRICED"] = tuple(a.skip_unpriced)
+    if a.cmd == "check":  # run A21 (T6)
+        if (a.stage == "post-unpause") != (a.after is not None):
+            sys.exit("portal9-deploy: check --after is required with --stage post-unpause, and only with it")
+        globals()["CHECK_AFTER"] = a.after
     if getattr(a, "safe_nonce", None) is not None:
         if a.safe_nonce < 0:
             sys.exit("portal9-deploy: --safe-nonce must be >= 0")

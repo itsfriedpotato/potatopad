@@ -1,0 +1,43 @@
+=== launchcan 03:25:01
+== launchcan: nonce() 6, block 28876080
+the canary token's key {'currency0': '0x3600000000000000000000000000000000000000', 'currency1': '0x5d7ece49b253d77ddde096e74b190b487ece92d7', 'fee': 8388608, 'tickSpacing': 200, 'hooks': '0x4f98b65a36e5d1e1b767cc6b8c19adb80a6ae8ec'}
+trader holds 15405706727391008699710415 slot0 (49034465714806146963917640498246648326, 404889, 1590866393529635768)
+== launchcan done in 0 s: nonce() 6
+=== enable 03:25:02
+== enable: nonce() 6, block 28876087
+    refused as it should be: Portal9 verify-batch REFUSED: Portal 9 addon set-reader SAFE_SET_PRICE (ADDON_CONTRACTS 5): nonce 5 is inside the deploy's plan: the add-on's first nonce is 6, after 12.11b (design §7 item 6)
+set-reader V4_RECORDED_TWAP	nonce 6	0x315594b25f6ddc3712e63f28c34b6334ef52156cbceda34bd56888d81e90c9e5	simulated	{"hash": "0x986a000b431a2912e9d5cfc7206718a6c06c3e28fa63828e0e0b43043fecf8b3", "gasUsed": 105009, "nonce": 7, "approvals": ["0x871819ec69156e02279f01657cfa36aa61adb88f4d8f5e687e30ad6bd5611df9", "0x2cfd23078785e8f69d2a3c9f327625eb5403617eb75d24c8133e399fcd94bc79"]}
+venue approve RECORDER	nonce 7	0xed61417a58cb71b5ef42397c7eedf6bee7ef94993069a8232acf03e2d02f256d	simulated	{"hash": "0x1ffb60b4680897f75c9410d9a9d8bf47ec9061d374c5e90062f02dea538bfe71", "gasUsed": 104635, "nonce": 8, "approvals": ["0xa98386e24f415161e78b56a908039c638d391606fb4d3585dc94609eca783a1b", "0x53e9763c969d72dca1a11707e5379e6dcf8b64889a2e4470b137f19a208290a6"]}
+    evidence: MATCHES every pin
+set-reader SAFE_SET_PRICE	nonce 8	0xe0ad6219534f934e6d99202faeaa619d2946e89b06e74e4fb0ae23bcda4c11b8	simulated	{"hash": "0xa8eaba517bf442cfc4779edfdf160cb9c6373572f78a13b0ba759ab73af394e6", "gasUsed": 104941, "nonce": 9, "approvals": ["0xfdebc11556940888bdc052af8085df38977c53831435420897e7ab9afa475b2b", "0x2b03a75f55b140d2d4b9d50a2546a5b704b0dbbcb1d02ff670fa646e1dbf0d67"]}
+venue approve SAFE_FEED	nonce 9	0xb23d8f5be515df8d8839301f556114d3bc42a203dad6c8d32a139f915ce31511	simulated	{"hash": "0xc58f1035ad3ae91bbfe6212983e4315b72e1d1ef83ea2076d95adbb49088183c", "gasUsed": 104623, "nonce": 10, "approvals": ["0x3f60a569b3d501744989e648ebd34e6dff7f9d098ddbef93aa66f6195d4eec9d", "0x9674895783772619a1144e6cfa3d4367552fc03d806e5a97a6f8969b80c702f3"]}
+    evidence: MATCHES every pin
+keeper 0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266	nonce 10	0xe725ddc5a28739d26b3e9dddd69ca250d95453998e63f1ea56434f992765d30b	simulated	{"hash": "0xad203e4d901360bc9fbcb13be1ffff7e63d5b65ce9e433343d2f543a413e7f7f", "gasUsed": 78853, "nonce": 11, "approvals": ["0x0c928965afb9398fd1402e4550e5e7d51101089553f05161986cfe68c7eaa512", "0xbdb5a4e007300ab738c4ea81408597614b9d7948343acd640e417199057a2c4b"]}
+check+scan after the enabling steps (nonce 11, cfg portal9-deploy-config.addon.temp.json): exit 1: 
+Traceback (most recent call last):
+  File "~/argus/p9-af-contracts/docs/portal9/addon/a23/rehearse_b.py", line 634, in <module>
+    sys.exit(main())
+             ~~~~^^
+  File "~/argus/p9-af-contracts/docs/portal9/addon/a23/rehearse_b.py", line 628, in main
+    STAGES[a.stage](b)
+    ~~~~~~~~~~~~~~~^^^
+  File "~/argus/p9-af-contracts/docs/portal9/addon/a23/rehearse_b.py", line 263, in stage_enable
+    b.check_and_scan("after the enabling steps")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~/argus/p9-af-contracts/docs/portal9/addon/a23/rehearse_b.py", line 199, in check_and_scan
+    raise RuntimeError(f"check+scan {label}: {p.stdout[-1500:]} {p.stderr[-800:]}")
+RuntimeError: check+scan after the enabling steps: ] VM::envOr("PORTAL9_CHECK_AFTER", "") [staticcall]
+    │   └─ ← [Return] <env var value>
+    ├─ [0] VM::projectRoot() [staticcall]
+    │   └─ ← [Return] "$S/wt-b/contracts-portal9"
+    ├─ [0] VM::envOr("PORTAL9_CANARY_MANIFEST", "$S/wt-b/contracts-portal9/../docs/portal9/deploy/portal9-canary-manifest.json") [staticcall]
+    │   └─ ← [Return] <env var value>
+    ├─ [0] VM::readFile("$S/logs/b/out/manifest-no-canaries.json") [staticcall]
+    │   └─ ← [Revert] vm.readFile: the path $S/logs/b/out/manifest-no-canaries.json is not allowed to be accessed for read operations
+    └─ ← [Revert] vm.readFile: the path $S/logs/b/out/manifest-no-canaries.json is not allowed to be accessed for read operations
+
+
+Error: script failed: vm.readFile: the path $S/logs/b/out/manifest-no-canaries.json is not allowed to be accessed for read operations
+CheckPortal9 --after addon failed
+ 
+STOPPED at enable

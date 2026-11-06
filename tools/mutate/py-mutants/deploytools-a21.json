@@ -1,0 +1,204 @@
+{
+ "_comment": "Run A21 (2026-10-30; Andrew's round 7): one mutant per new guard of T1 (the drop's rejection, the nonce binding, the superseded file, the fund after a drop, the broadcast's exclusions), R1 (12.11a / 12.11b in the plan), R2 (the SafeTx hash), T2 (the committed quotes, the config's sha256), T3 (limits per endpoint), T4 (admitted on chain), T5 (the window start, unrounded) and T6 (check --stage). Killed by the deploy-config suite.",
+ "tests": [
+  "python3",
+  "-m",
+  "unittest",
+  "discover",
+  "-s",
+  "tools/deploy-config",
+  "-p",
+  "test_*.py"
+ ],
+ "mutants": [
+  {
+   "id": "A21-1",
+   "file": "tools/portal9-deploy",
+   "find": "    if live_nonce > g[\"safeTxNonce\"]:",
+   "replace": "    if live_nonce > g[\"safeTxNonce\"] + 1:",
+   "desc": "T1: a canary whose nonce executed can be dropped"
+  },
+  {
+   "id": "A21-2",
+   "file": "tools/portal9-deploy",
+   "find": "    out[\"canaries\"] = rows\n",
+   "replace": "    out[\"canaries\"] = nonce_plan(man[\"safeNonceAtBuild\"], [{k: c[k] for k in (\"name\", \"kind\", \"quote\", \"token\", \"file\")} for c in rows])[0]\n",
+   "desc": "T1: the drop shifts the later canaries' nonces again"
+  },
+  {
+   "id": "A21-3",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "        if x.get(\"sha256\") == sha:",
+   "replace": "        if x.get(\"sha256\") == sha and False:",
+   "desc": "T1: a superseded claims file verifies"
+  },
+  {
+   "id": "A21-4",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "    if want is not None and want != nonce:",
+   "replace": "    if want is not None and want != nonce and False:",
+   "desc": "T1: a planned batch verifies at any nonce"
+  },
+  {
+   "id": "A21-5",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "            and lo(txs[0].get(\"data\")) in (\"0x\", \"\")):",
+   "replace": "            ):",
+   "desc": "T1: a rejection may carry calldata"
+  },
+  {
+   "id": "A21-6",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "            if not want or want != _MANIFEST.get(\"current_sha\"):",
+   "replace": "            if not want:",
+   "desc": "T1: a fund batch other than the build's passes unbounded after a drop"
+  },
+  {
+   "id": "A21-7",
+   "file": "tools/portal9-broadcast",
+   "find": "        if name in excluded or (q.lower() != usdc",
+   "replace": "        if False or (q.lower() != usdc",
+   "desc": "T1: usdc_canaries expects a dropped canary"
+  },
+  {
+   "id": "A21-8",
+   "file": "tools/portal9-deploy",
+   "find": "    venue = {\"step\": \"12.11b\", \"safeTxNonce\": first + 1, \"nonceAfter\": first + 2,",
+   "replace": "    venue = {\"step\": \"12.11b\", \"safeTxNonce\": first + 2, \"nonceAfter\": first + 3,",
+   "desc": "R1: 12.11b planned one nonce late"
+  },
+  {
+   "id": "A21-9",
+   "file": "tools/portal9-deploy",
+   "find": "\"unpause\", \"dexFactory\", \"priceVenue\",",
+   "replace": "\"unpause\", \"dexFactory\",",
+   "desc": "R1: a manifest without 12.11b's entry is accepted"
+  },
+  {
+   "id": "A21-10",
+   "file": "tools/portal9-deploy",
+   "find": "    if theirs != mine:",
+   "replace": "    if theirs != mine and False:",
+   "desc": "R2: the Safe's getTransactionHash is not compared"
+  },
+  {
+   "id": "A21-11",
+   "file": "tools/portal9-deploy",
+   "find": "    if domain != want_domain:",
+   "replace": "    if False:",
+   "desc": "R2: the Safe's domainSeparator is not checked"
+  },
+  {
+   "id": "A21-12",
+   "file": "tools/portal9-deploy",
+   "find": "+ _w(0) + _w(0) + _w(0) + _w(nonce))",
+   "replace": "+ _w(0) + _w(0) + _w(0) + _w(nonce + 1))",
+   "desc": "R2: the struct hash at the next nonce"
+  },
+  {
+   "id": "A21-13",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "            if g.get(\"decimals\") != w.get(\"decimals\") or type(g.get(\"decimals\")) is not int:",
+   "replace": "            if False:",
+   "desc": "T2: a swapped decimals passes"
+  },
+  {
+   "id": "A21-14",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "            if str(g.get(\"address\") or \"\").lower() != str(w.get(\"address\") or \"\").lower():",
+   "replace": "            if False:",
+   "desc": "T2: a swapped address passes"
+  },
+  {
+   "id": "A21-15",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "    if rows[0].get(\"configSha256\") not in (None, cfg_sha):",
+   "replace": "    if False:",
+   "desc": "T2: a row made from another config verifies"
+  },
+  {
+   "id": "A21-16",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "    if str(want).lower() != sha:",
+   "replace": "    if False:",
+   "desc": "T2: a price-pools batch built from another config verifies"
+  },
+  {
+   "id": "A21-17",
+   "file": "tools/deploy-config/rpc.py",
+   "find": "    return {\"min_interval\": max(min_interval, OFFICIAL_MIN_INTERVAL_S),",
+   "replace": "    return {\"min_interval\": min_interval,",
+   "desc": "T3: the official host takes the caller's spacing"
+  },
+  {
+   "id": "A21-18",
+   "file": "tools/deploy-config/rpc.py",
+   "find": "            wait = lim[\"min_interval\"] - (time.time() - self._last[i])",
+   "replace": "            wait = self.limits[0][\"min_interval\"] - (time.time() - self._last[i])",
+   "desc": "T3: the first endpoint's spacing on every endpoint"
+  },
+  {
+   "id": "A21-19",
+   "file": "tools/deploy-config/rpc.py",
+   "find": "            return False  # a symbolic block",
+   "replace": "            return True  # a symbolic block",
+   "desc": "T3: an unbounded log query reaches the official host"
+  },
+  {
+   "id": "A21-20",
+   "file": "tools/deploy-config/rpc.py",
+   "find": "                work.insert(0, (group, start, end))  # a fallback moved it: split again by the new endpoint's caps\n                continue",
+   "replace": "                raise",
+   "desc": "T3: a piece moved to the official host is not split again"
+  },
+  {
+   "id": "A21-21",
+   "file": "tools/deploy-config/price_pools.py",
+   "find": "    return vb.chain_admitted(rpc, predicted, q.get(\"address\")), \"the chain (QuoteRegistry.admitted at latest)\"",
+   "replace": "    return bool(q.get(\"admitAtDeploy\")), \"the chain (QuoteRegistry.admitted at latest)\"",
+   "desc": "T4: the config decides even with an RPC"
+  },
+  {
+   "id": "A21-22",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "        if not admit and not on:",
+   "replace": "        if False:",
+   "desc": "T4: a 6.5 batch for a quote not admitted on chain verifies"
+  },
+  {
+   "id": "A21-23",
+   "file": "tools/deploy-config/measure.py",
+   "find": "        if m < 0:\n            pos[k] = -m",
+   "replace": "        if m < 0:\n            pass",
+   "desc": "T5: a position live at the window's start is not seeded"
+  },
+  {
+   "id": "A21-24",
+   "file": "tools/deploy-config/measure.py",
+   "find": "    elif exact < A18_HARMONIC_MIN_OVER_FLOOR:",
+   "replace": "    elif round(exact, 4) < A18_HARMONIC_MIN_OVER_FLOOR:",
+   "desc": "T5: (b) compared rounded"
+  },
+  {
+   "id": "A21-25",
+   "file": "tools/deploy-config/measure.py",
+   "find": "    return math.floor(x * 10_000) / 10_000",
+   "replace": "    return round(x, 4)",
+   "desc": "T5: (b) printed rounded to nearest"
+  },
+  {
+   "id": "A21-26",
+   "file": "tools/deploy-config/measure.py",
+   "find": "    return math.ceil(x * 10_000) / 10_000",
+   "replace": "    return round(x, 4)",
+   "desc": "T5: (c) printed rounded to nearest"
+  },
+  {
+   "id": "A21-27",
+   "file": "tools/portal9-deploy",
+   "find": "        env[\"PORTAL9_CHECK_STAGE\"], env[\"PORTAL9_CHECK_AFTER\"] = \"post-unpause\", CHECK_AFTER",
+   "replace": "        pass",
+   "desc": "T6: check --stage post-unpause never reaches forge"
+  }
+ ]
+}

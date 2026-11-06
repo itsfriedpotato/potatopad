@@ -13,6 +13,14 @@ mention anywhere else (a function body, a contract header, a comment above a hel
 not count (M, 2026-10-12: the 10-08 review's "check-reqs counts any text mention"). Mocks and helpers (non-`.t.sol`)
 never count.
 
+AMENDED REQUIREMENTS (AF-44, P9 audit final changes; `R2 J7`; CONFIRMED by M, 2026-10-16). One citation per requirement
+let an amended row pass on a test written before the amendment. A requirement whose text changed in spec v2.29 or
+later (its bold `**R-…**` item, whitespace-normalised, differs from the previous spec file's) must also be cited by at
+least one test DATED at or after its last amendment. A citation's date is the highest spec version its citing text names
+(`v2.30`, `spec v2.31 §…`): write "Cites R-X-N (spec v2.31 …)" in the comment block of a test that proves the amended
+part. Dating by the text, not by git, keeps the check offline and right on a shallow clone (CI checks out one commit).
+--strict fails on an amended on-chain MUST with no dated citation; --report lists them.
+
 Before measuring coverage it re-derives the R-ID set from the spec and fails (in both modes) if
 docs/portal9/REQUIREMENTS.md is missing an R-ID, lists one the spec does not define, or disagrees on its level.
 Rows whose kind is OFF-CHAIN are excluded from MUST coverage and from --strict (PRD v2.9 §12: off-chain MUSTs are
@@ -32,11 +40,56 @@ def spec_version(path):
     return tuple(int(x) for x in m.group(1).split(".")) if m else ()
 
 
-def spec_path():
+def spec_paths():
     specs = sorted(glob.glob(os.path.join(DOCS, "ARGUS_PORTAL9_PRD_FINAL_v*.md")), key=spec_version)
     if not specs:
         sys.exit("check-reqs: no spec in docs/portal9")
-    return specs[-1]
+    return specs
+
+
+def spec_path():
+    return spec_paths()[-1]
+
+
+# AF-44: amendments are tracked from this spec version on.
+AMEND_FROM = (2, 29)
+REQ_ITEM = re.compile(r"^\s*(?:[-*]\s+)?\*\*(" + ID + r")\b")
+
+
+def requirement_texts(text):
+    """Each requirement's text in one spec: its bold item line and the lines after it, up to a blank line, a heading or
+    the next requirement item, whitespace-normalised. The first definition of an R-ID wins."""
+    out = {}
+    cur, buf = None, []
+
+    def close():
+        if cur is not None and cur not in out:
+            out[cur] = " ".join(" ".join(buf).split())
+
+    for line in text.splitlines():
+        m = REQ_ITEM.match(line)
+        if m or line.startswith("#") or not line.strip():
+            close()
+            cur, buf = (m.group(1), [line]) if m else (None, [])
+        elif cur is not None:
+            buf.append(line)
+    close()
+    return out
+
+
+def amendments(paths, since=AMEND_FROM):
+    """R-ID -> the last spec version >= `since` whose text of it differs from the previous spec file's."""
+    out = {}
+    prev = None
+    for path in paths:
+        v = spec_version(path)
+        texts = requirement_texts(open(path, encoding="utf-8").read())
+        if prev is not None and v >= since:
+            for rid, t in texts.items():
+                if prev.get(rid) != t:
+                    out[rid] = v
+        prev = texts
+    return out
 
 
 def spec_ids(path):
@@ -70,6 +123,7 @@ def index_rows():
 
 
 CITE = re.compile(r"R[-_]([A-Z]+)[-_]([0-9]+[a-z]?)(?![0-9a-z])")
+VERSION = re.compile(r"\bv(\d+)\.(\d+)\b")
 TEST_FN = re.compile(r"^\s*function\s+((?:test|invariant)\w*)\s*\(")
 
 
@@ -77,34 +131,64 @@ def _is_comment(line):
     return line.strip().startswith(("//", "/*", "*"))
 
 
-def citing_text(src):
-    """The only text of a test file that may cite (M, 2026-10-12): each test function's name and the comment block
-    immediately above it (consecutive comment lines, no blank line between)."""
+def citing_blocks(src):
+    """Per test function, the only text that may cite (M, 2026-10-12): its name and the comment block immediately
+    above it (consecutive comment lines, no blank line between)."""
     lines = src.splitlines()
     out = []
     for i, line in enumerate(lines):
         m = TEST_FN.match(line)
         if not m:
             continue
-        out.append(m.group(1))
+        block = [m.group(1)]
         j = i - 1
         while j >= 0 and _is_comment(lines[j]):
-            out.append(lines[j])
+            block.append(lines[j])
             j -= 1
+        out.append(block)
     return out
 
 
+def citing_text(src):
+    return [t for block in citing_blocks(src) for t in block]
+
+
 def file_citations(src):
-    return {f"R-{m.group(1)}-{m.group(2)}" for t in citing_text(src) for m in CITE.finditer(t)}
+    return set(dated_citations(src))
 
 
-def citations(test_dirs):
+def dated_citations(src):
+    """R-ID -> the latest date of any test citing it in this file: the highest spec version (major, minor) its citing
+    block names, or () when the block names none (AF-44)."""
+    out = {}
+    for block in citing_blocks(src):
+        text = "\n".join(block)
+        date = max(((int(a), int(b)) for a, b in VERSION.findall(text)), default=())
+        for m in CITE.finditer(text):
+            rid = f"R-{m.group(1)}-{m.group(2)}"
+            out[rid] = max(out.get(rid, ()), date)
+    return out
+
+
+def citations(test_dirs, dates=None):
+    """R-ID -> the test files citing it; with `dates` (a dict), also fills R-ID -> the latest citation date."""
     cited = {}
     for d in test_dirs:
         for f in glob.glob(os.path.join(d, "**", "*.t.sol"), recursive=True):
-            for rid in file_citations(open(f, encoding="utf-8").read()):
+            for rid, date in dated_citations(open(f, encoding="utf-8").read()).items():
                 cited.setdefault(rid, set()).add(os.path.relpath(f, ROOT))
+                if dates is not None:
+                    dates[rid] = max(dates.get(rid, ()), date)
     return cited
+
+
+def undated_amendments(must, amended, dates):
+    """AF-44: the on-chain MUSTs amended since v2.29 that no test dated at or after the amendment cites."""
+    return [r for r in must if r in amended and dates.get(r, ()) < amended[r]]
+
+
+def vstr(v):
+    return "v" + ".".join(str(x) for x in v) if v else "undated"
 
 
 def main():
@@ -134,7 +218,9 @@ def main():
         sys.exit(2)
 
     dirs = [os.path.join(ROOT, "contracts-portal9", "test")] + a.tests_dir
-    cited = citations(dirs)
+    dates = {}
+    cited = citations(dirs, dates)
+    amended = amendments(spec_paths())
     unknown = sorted(set(cited) - set(rows))
     offchain = sorted((r for r, v in rows.items() if v["level"] == "MUST" and v["kind"] == "OFF-CHAIN"),
                       key=lambda r: list(rows).index(r))
@@ -162,7 +248,13 @@ def main():
         print(f"  uncited [{ph}]: {' '.join(by_phase[ph])}")
     if unknown:
         print(f"WARNING: tests cite IDs the spec does not define: {' '.join(unknown)}")
-    if a.strict and missing:
+    amended_must = [r for r in must if r in amended]
+    stale = undated_amendments(must, amended, dates)
+    print(f"amended since {vstr(AMEND_FROM)} (on-chain MUST): {len(amended_must)}; cited by a test dated at or after "
+          f"the amendment: {len(amended_must) - len(stale)}/{len(amended_must)} (AF-44)")
+    for r in stale:
+        print(f"  amended in {vstr(amended[r])}, latest citation {vstr(dates.get(r, ()))}: {r}")
+    if a.strict and (missing or stale):
         print("check-reqs --strict: FAIL")
         sys.exit(1)
     print("check-reqs: " + ("PASS (strict)" if a.strict else "report only - not failing"))

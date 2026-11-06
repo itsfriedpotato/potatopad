@@ -17,9 +17,24 @@
 # added 9 GB of swap (12,287 MB in all). Their last memory lines before the kill read used=7913MB avail=24MB
 # swap_used=12287MB/12287MB: 7.9 GB of RAM and all of the swap full. Both were then shut down mid-build, exit 143.
 # The cold via-IR compile needs more than 8 GB, so the heavy jobs take their runner from the repository variable
-# PORTAL9_RUNNER (one label: a >= 16 GB GitHub larger runner or a self-hosted runner). Unset, they run on
+# PORTAL9_RUNNER (one label: a self-hosted runner, or a GitHub larger runner of at least 64 GB: AF-46, below;
+# "a >= 16 GB larger runner" here was stale, corrected 2026-10-21, run A7). Unset, they run on
 # ubuntu-24.04 exactly as before. The swap/build/diag steps use sudo, nproc, free and dmesg, so the runner must be
 # Linux with passwordless sudo.
+#
+# THE RUNNER (AF-46, P9 audit final changes, 2026-10-16; `R2 J7`, RV1 I12). `R2`'s cold build of the audit tag
+# (2026-10-15, clean Ubuntu 24.04, forge 1.7.1) needed 31.5 GB resident plus about 19 GB of swap and 1 h 45 min
+# single-threaded (round 1: 23.5 GB, 53 min): no 16 GB hosted runner builds it. The runner is M's decision (a spend,
+# row AF-46 INPUT): a GitHub larger runner of at least 64 GB, or a self-hosted Linux runner, named by its label in the
+# repository variable PORTAL9_RUNNER. Ready for either:
+#   - on >= 60 GB of RAM (PORTAL9_SWAP_SKIP_GB) the swap step adds none; without passwordless sudo (self-hosted) it
+#     adds none and warns, and the diagnostics skip the kernel log, instead of failing the job;
+#   - each job's timeout comes from the variable PORTAL9_TIMEOUT_MINUTES (default 240: the cold build alone took 105
+#     min in R2's run; the build cache, saved after the first green build, takes later runs well under that);
+#   - the `stdjson` job (workflow_dispatch with `stdjson: true`) publishes the standard JSON of the dispatched commit
+#     (`make stdjson-bundle`) as a workflow artifact, for the release of the deploy commit; its timeout is its own
+#     (PORTAL9_STDJSON_TIMEOUT_MINUTES, default 420; AF-86 item 2).
+# Goal before deploy (RV1 I12): one green hosted run per job (gate, invariants, fork) at the deploy head.
 #
 # Lanes:
 #   gate        `FOUNDRY_PROFILE=ci make ci` WITHOUT the full-line invariant suite (TEST_EXCLUDE, spec v2.23 §0.15
@@ -29,6 +44,7 @@
 #               R15b Q5) `make ci` itself excludes the fork suites (deterministic, no network). Since R16d (v2.22 R16a
 #               Q3) and IA-0 (v2.23 R17d Q5) every fork test reads ARC_RPC_URL only, through test/arc/ArcForkRpc.sol,
 #               and lives under a fork/ directory: unset, a fork test fails at setUp, and `make ci` opens no fork.
+#               Before the build: `make mutate-check` (seconds; AF-86 item 3, so a stale mutant list cannot hide).
 #   invariants  `FOUNDRY_PROFILE=ci make fullline-invariants`: test/fullline/ArgusV6FullLineInvariant.t.sol alone
 #               under ci (512 x 500), in parallel with the gate (v2.23 §0.15 R16d Q1). Since 2026-10-12 (y) the file also
 #               holds the dev-lock (vesting vault) invariants VV and the dev-lock actions (release / releaseMany by any
@@ -47,6 +63,17 @@
 #               evidence: the fork suites count only from a run on a branch of this repository (or locally, `make
 #               ci-fork`). The path stays as it is: failing it would block every outside contribution, and no secret
 #               may reach a fork's PR.
+#   arc-fork    (run A15, 2026-10-26; Andrew's round-6 R6) `make ci-fork` with Circle's Arc Foundry forge
+#               (circlefin/arc-foundry v0.8.0-2 = foundry 1.7.1-dev d497bee, whose EVM runs Arc's precompiles; the release
+#               archive pinned by its published sha256, extracted into its own directory and put first on PATH as `forge`
+#               for this job only; never foundry-rs/foundry-toolchain, which installs upstream Foundry): the same fork
+#               suites, the same ARC_RPC_URL rule as `fork`. INFORMATIONAL: `continue-on-error`, so it is never a
+#               required check and a red run blocks nothing; its value is what the suites do on an EVM where the USDC
+#               precompile is real instead of the cheatcode mocks (test/arc/ArcUsdcPrecompiles.sol). Same triggers.
+#   stdjson     (AF-46) workflow_dispatch only, with the input `stdjson: true`: `make build`, then `make stdjson-bundle`
+#               (tools/portal9-deploy etherscan --verify: every line contract's standard-JSON input recompiled by solc
+#               0.8.26 to the build's creation bytecode), uploaded as the artifact portal9-stdjson-<commit>. Run it at
+#               the deploy commit and attach the bundle and its .sha256 to the release.
 # Locally `make ci` is unchanged: it still runs the full-line invariant suite (TEST_EXCLUDE is empty).
 # The contracts-ark workflows are separate and untouched.
 # =============================================================================
@@ -59,6 +86,11 @@ on:
       - 'portal9/**'
       - 'arc-chain'
   workflow_dispatch:
+    inputs:
+      stdjson:
+        description: 'Also publish the standard JSON of this commit (make stdjson-bundle; AF-46)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -71,8 +103,9 @@ jobs:
   gate:
     runs-on: ${{ vars.PORTAL9_RUNNER || 'ubuntu-24.04' }}  # header: MEMORY EXHAUSTION PROVEN (run 37481904241)
     # 120 since R16d (v2.22 R16a Q1): the full-line invariants at 512 x 500 put `ci` at ~11,600 test CPU-seconds,
-    # >= 97 min on a 2-vCPU runner (estimate: docs/portal9/PORTAL9_R16A_REPORT.md, R16d section).
-    timeout-minutes: 120
+    # >= 97 min on a 2-vCPU runner (estimate: docs/portal9/PORTAL9_R16A_REPORT.md, R16d section). AF-46: 240 by
+    # default, set by vars.PORTAL9_TIMEOUT_MINUTES (R2's cold build alone took 105 min).
+    timeout-minutes: ${{ fromJSON(vars.PORTAL9_TIMEOUT_MINUTES || '240') }}
     defaults:
       run:
         working-directory: contracts-portal9
@@ -92,6 +125,10 @@ jobs:
         run: |
           forge --version
           python3 --version
+      # AF-86 item 3 (independent review, 2026-10-17): seconds, no forge run, before the build. `make mutate-check` had
+      # gone stale unseen (three mutants matched no source); now a stale mutant list fails the gate in its first minute.
+      - name: make mutate-check (every mutant's text matches its source exactly once)
+        run: make mutate-check
       - name: Swap for the cold via-IR build (prints nproc, free, df)
         run: bash ../.github/scripts/portal9-ci.sh swap
       - name: Restore the forge build cache
@@ -132,7 +169,8 @@ jobs:
     runs-on: ${{ vars.PORTAL9_RUNNER || 'ubuntu-24.04' }}  # header: MEMORY EXHAUSTION PROVEN (run 37481904241)
     # The full-line invariant suite alone (I-1...I-18, 512 x 500 under ci; ~30 min locally on 8 cores). 120 as the gate
     # had it before the split (R16d estimate: >= 97 min for the whole ci lane on a 2-vCPU runner, mostly this suite).
-    timeout-minutes: 120
+    # AF-46: as the gate (vars.PORTAL9_TIMEOUT_MINUTES, default 240).
+    timeout-minutes: ${{ fromJSON(vars.PORTAL9_TIMEOUT_MINUTES || '240') }}
     defaults:
       run:
         working-directory: contracts-portal9
@@ -181,7 +219,8 @@ jobs:
     # IA3-004 (v2.24 §0.16): no job-level `if`. A skipped job satisfies a required check; this one fails instead,
     # except on a pull request from a fork (see the header).
     runs-on: ${{ vars.PORTAL9_RUNNER || 'ubuntu-24.04' }}  # header: MEMORY EXHAUSTION PROVEN (run 37481904241)
-    timeout-minutes: 60
+    # AF-46: as the gate (the job builds cold too; vars.PORTAL9_TIMEOUT_MINUTES, default 240).
+    timeout-minutes: ${{ fromJSON(vars.PORTAL9_TIMEOUT_MINUTES || '240') }}
     defaults:
       run:
         working-directory: contracts-portal9
@@ -243,4 +282,135 @@ jobs:
         run: make ci-fork
       - name: Diagnostics (memory, disk, kernel log)
         if: failure() && steps.rpc.outputs.run == 'true'
+        run: bash ../.github/scripts/portal9-ci.sh diag
+
+  arc-fork:
+    # Run A15 (round-6 R6): the fork suites on Arc Foundry's forge (see the header). Informational: never required.
+    continue-on-error: true
+    runs-on: ${{ vars.PORTAL9_RUNNER || 'ubuntu-24.04' }}  # header: MEMORY EXHAUSTION PROVEN (run 37481904241)
+    timeout-minutes: ${{ fromJSON(vars.PORTAL9_TIMEOUT_MINUTES || '240') }}
+    defaults:
+      run:
+        working-directory: contracts-portal9
+    env:
+      ARC_RPC_URL: ${{ secrets.ARC_RPC_URL }}
+      # circlefin/arc-foundry release v0.8.0-2 (2026-09-18), the Linux x86_64 archive and its published .sha256
+      # (https://github.com/circlefin/arc-foundry/releases/tag/v0.8.0-2); the macOS arm64 archive's sha256 is
+      # 90e3eefbf7dd80652fd283a7562e9263301a48797bc2224cc21a3964e2d5db87 (run A15 installed it on M's Mac).
+      ARC_FOUNDRY_VERSION: v0.8.0-2
+      ARC_FOUNDRY_TARGET: x86_64-unknown-linux-gnu
+      ARC_FOUNDRY_SHA256: 088bdb96a84418b757f9825d491e702792f1d1d1e29a9145af305a6600a79556
+    steps:
+      - name: ARC_RPC_URL present, or a pull request from a fork (IA3-004; as the fork job)
+        id: rpc
+        working-directory: ${{ github.workspace }}
+        env:
+          FROM_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+        run: |
+          if [ -n "$ARC_RPC_URL" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          elif [ "$FROM_FORK" = "true" ]; then
+            echo "::notice::arc-fork lane not run: a pull request from a fork gets no secrets (ARC_RPC_URL)."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::the ARC_RPC_URL secret is missing or empty; the arc-fork lane must run here (as the fork lane, IA3-004)."
+            exit 1
+          fi
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        if: steps.rpc.outputs.run == 'true'
+        with:
+          submodules: recursive
+      - name: Install Arc Foundry beside nothing (its own directory; the archive's sha256 checked against the release's)
+        if: steps.rpc.outputs.run == 'true'
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          f="arc-foundry-${ARC_FOUNDRY_VERSION}-${ARC_FOUNDRY_TARGET}.tar.gz"
+          url="https://github.com/circlefin/arc-foundry/releases/download/${ARC_FOUNDRY_VERSION}/${f}"
+          mkdir -p "$RUNNER_TEMP/arc-foundry-dl" "$RUNNER_TEMP/arc-foundry/bin"
+          curl -sSL -o "$RUNNER_TEMP/arc-foundry-dl/$f" "$url"
+          curl -sSL -o "$RUNNER_TEMP/arc-foundry-dl/$f.sha256" "$url.sha256"
+          echo "published: $(cat "$RUNNER_TEMP/arc-foundry-dl/$f.sha256")"
+          echo "${ARC_FOUNDRY_SHA256}  $RUNNER_TEMP/arc-foundry-dl/$f" | sha256sum -c -
+          grep -q "^${ARC_FOUNDRY_SHA256} " "$RUNNER_TEMP/arc-foundry-dl/$f.sha256"
+          tar -xzf "$RUNNER_TEMP/arc-foundry-dl/$f" -C "$RUNNER_TEMP/arc-foundry/bin"
+          chmod +x "$RUNNER_TEMP/arc-foundry/bin/"*
+          echo "$RUNNER_TEMP/arc-foundry/bin" >> "$GITHUB_PATH"
+      - name: Versions (Arc Foundry's forge is `forge` in this job)
+        if: steps.rpc.outputs.run == 'true'
+        run: |
+          which forge
+          forge --version
+          cast --version
+      - name: Swap for the cold via-IR build (prints nproc, free, df)
+        if: steps.rpc.outputs.run == 'true'
+        run: bash ../.github/scripts/portal9-ci.sh swap
+      - name: Restore the forge build cache
+        id: forge-cache
+        if: steps.rpc.outputs.run == 'true'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            contracts-portal9/out
+            contracts-portal9/cache
+          key: portal9-arcforge-${{ env.ARC_FOUNDRY_VERSION }}-${{ runner.os }}-${{ github.job }}-${{ hashFiles('contracts-portal9/foundry.toml') }}-${{ github.sha }}
+          restore-keys: portal9-arcforge-${{ env.ARC_FOUNDRY_VERSION }}-${{ runner.os }}-${{ github.job }}-${{ hashFiles('contracts-portal9/foundry.toml') }}-
+      - name: make build (forge build -D warnings; memory logged every 30 s)
+        id: build
+        if: steps.rpc.outputs.run == 'true'
+        run: bash ../.github/scripts/portal9-ci.sh build
+      - name: Save the forge build cache
+        if: steps.rpc.outputs.run == 'true' && steps.build.outcome == 'success' && steps.forge-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            contracts-portal9/out
+            contracts-portal9/cache
+          key: portal9-arcforge-${{ env.ARC_FOUNDRY_VERSION }}-${{ runner.os }}-${{ github.job }}-${{ hashFiles('contracts-portal9/foundry.toml') }}-${{ github.sha }}
+      - name: make ci-fork on Arc Foundry (the fork suites only; Arc, pinned block, read-only)
+        if: steps.rpc.outputs.run == 'true'
+        run: make ci-fork
+      - name: Diagnostics (memory, disk, kernel log)
+        if: failure() && steps.rpc.outputs.run == 'true'
+        run: bash ../.github/scripts/portal9-ci.sh diag
+
+  stdjson:
+    # AF-46 (P9 audit final changes; RV1 I12: "standard JSON published"): the standard JSON of the dispatched commit,
+    # for the release of the deploy commit. Never on a pull request.
+    if: github.event_name == 'workflow_dispatch' && inputs.stdjson
+    runs-on: ${{ vars.PORTAL9_RUNNER || 'ubuntu-24.04' }}  # header: THE RUNNER
+    # AF-86 item 2: its own, larger timeout (vars.PORTAL9_STDJSON_TIMEOUT_MINUTES, default 420): the cold build (105 min
+    # in R2's run) and then 18 via-IR recompiles by solc itself (`etherscan --verify`), which the build cache never
+    # shortens. solc is svm's ~/.svm/0.8.26/solc-0.8.26 (the build installs it) or PORTAL9_SOLC (tools/portal9-deploy).
+    timeout-minutes: ${{ fromJSON(vars.PORTAL9_STDJSON_TIMEOUT_MINUTES || '420') }}
+    defaults:
+      run:
+        working-directory: contracts-portal9
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          submodules: recursive
+      - uses: foundry-rs/foundry-toolchain@82dee4ba654bd2146511f85f0d013af94670c4de # v1.4.0
+        with:
+          version: v1.7.1
+      - name: Swap for the cold via-IR build (prints nproc, free, df)
+        run: bash ../.github/scripts/portal9-ci.sh swap
+      - name: make build (forge build -D warnings; memory logged every 30 s)
+        run: bash ../.github/scripts/portal9-ci.sh build
+      - name: make stdjson-bundle (every input recompiled to the build's creation bytecode)
+        # AF-108: tools/portal9-deploy refuses the production config unless AUDIT is the commit being built (PH-2),
+        # a full 40-hex hash: the dispatched commit's, which is what this job checked out.
+        env:
+          AUDIT: ${{ github.sha }}
+        run: make stdjson-bundle
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: portal9-stdjson-${{ github.sha }}
+          path: |
+            contracts-portal9/out/stdjson/portal9-stdjson-${{ github.sha }}.tar.gz
+            contracts-portal9/out/stdjson/portal9-stdjson-${{ github.sha }}.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 90
+      - name: Diagnostics (memory, disk, kernel log)
+        if: failure()
         run: bash ../.github/scripts/portal9-ci.sh diag

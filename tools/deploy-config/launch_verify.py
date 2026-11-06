@@ -30,8 +30,9 @@ PARTS = [  # published name -> (source path, contract name, factory in the predi
     ("Escrow", "src/ArgusV6Escrow.sol", "ArgusV6Escrow", "PartsFactory"),
     ("Locker", "src/ArgusV6Locker.sol", "ArgusV6Locker", "PartsFactory"),
 ]
+# alloc[4]: lane removal, 2026-10-10; `address launcher` appended: AF-121 (v2.32), 2026-10-19, topic0 0x9ad211c1...
 LAUNCHED_SIG = ("Launched(address,address,address,bytes32,address,address,address,uint256,uint8,bytes32,bytes32,uint16,"
-                "uint16,uint16[4],uint16,int24,int24,uint256,uint256)")  # alloc[4]: lane removal, 2026-10-10
+                "uint16,uint16[4],uint16,int24,int24,uint256,uint256,address)")
 LAUNCHED = topic(LAUNCHED_SIG)
 HOOK_CONFIG_FIELDS = ["poolManager", "portal", "escrow", "locker", "positionManager", "router", "laneExecutor",
                       "quoteRegistry", "quote", "buyTaxBps", "sellTaxBps"]  # TaxHookConfig, in declaration order
@@ -125,12 +126,13 @@ def call_strings(sig, *strings):
 
 # ---------------------------------------------------------------- the launch's own records
 def decode_launched(log):
-    """The `Launched` event (IArgusV6Portal): 3 indexed topics, 19 data words (uint16[4] is inline; lane removal)."""
+    """The `Launched` event (IArgusV6Portal): 3 indexed topics, 20 data words (uint16[4] is inline; lane removal). The
+    last word is `launcher` (AF-121): who launched, the parts' address key; `creator` is the creator of record."""
     if not log["topics"] or log["topics"][0].lower() != LAUNCHED:
         raise ValueError("not a Launched log")
     w = words(log["data"])
-    if len(w) != 19:
-        raise ValueError(f"Launched data has {len(w)} words, not 19")
+    if len(w) != 20:
+        raise ValueError(f"Launched data has {len(w)} words, not 20")
     t = [bytes.fromhex(x[2:]) for x in log["topics"][1:]]
     return {
         "token": as_addr(t[0]), "creator": as_addr(t[1]), "quote": as_addr(t[2]),
@@ -139,6 +141,7 @@ def decode_launched(log):
         "identityKey": "0x" + w[7].hex(), "buyTaxBps": as_uint(w[8]), "sellTaxBps": as_uint(w[9]),
         "alloc": [as_uint(x) for x in w[10:14]], "treasuryBps": as_uint(w[14]), "tickStart": as_int(w[15]),
         "tickBond": as_int(w[16]), "quotePriceUsd": as_uint(w[17]), "launchFee": as_uint(w[18]),
+        "launcher": as_addr(w[19]),
         "blockNumber": int(log["blockNumber"], 16), "transactionHash": log["transactionHash"],
         "address": log["address"].lower(),
     }

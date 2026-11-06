@@ -1,0 +1,58 @@
+{
+ "_comment": "Run A23 item 2: M's band ceilings (2026-11-02) as exact values. The test command is their own suite, stopping at the first failure.",
+ "tests": [
+  "python3",
+  "-m",
+  "unittest",
+  "discover",
+  "-f",
+  "-s",
+  "tools/deploy-config",
+  "-p",
+  "test_addon_batch.py"
+ ],
+ "mutants": [
+  {
+   "id": "A23-1",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "BAND_CEILING_HOOKED = 2\n",
+   "replace": "BAND_CEILING_HOOKED = 3\n",
+   "desc": "the hooked ceiling back at run D3's proposal"
+  },
+  {
+   "id": "A23-2",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "BAND_CEILING_HOOKLESS = 4\n",
+   "replace": "BAND_CEILING_HOOKLESS = 5\n",
+   "desc": "a wider hookless ceiling"
+  },
+  {
+   "id": "A23-3",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "    if \"_standIns\" not in cfg and addresses.get(\"keeper\") and a == vb.lo(addresses[\"keeper\"]):\n",
+   "replace": "    if False:\n",
+   "desc": "production may feed from the crank wallet"
+  },
+  {
+   "id": "A23-4",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "    if \"_standIns\" not in cfg and addresses.get(\"keeper\") and a == vb.lo(addresses[\"keeper\"]):\n",
+   "replace": "    if addresses.get(\"keeper\") and a == vb.lo(addresses[\"keeper\"]):\n",
+   "desc": "a rehearsal may not name its one stand-in"
+  },
+  {
+   "id": "A23-5",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "    for role in (\"safe\", \"deployer\", \"canaryTrader\"):\n",
+   "replace": "    for role in ():\n",
+   "desc": "the add-on's keeper may be an actor of the line"
+  },
+  {
+   "id": "A23-6",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "        if keepers[a]:\n            problem = addon_keeper_problem(cfg, a, subject)\n",
+   "replace": "        if False:\n            problem = addon_keeper_problem(cfg, a, subject)\n",
+   "desc": "setKeeper on without the rule"
+  }
+ ]
+}

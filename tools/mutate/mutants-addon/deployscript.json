@@ -1,0 +1,171 @@
+{
+ "contract": "the deploy script: salts, constructor args, gates",
+ "file": "script/AddonDeployBase.sol",
+ "tests": [
+  "test/unit/DeployAddon.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "D1",
+   "file": "script/AddonDeployBase.sol",
+   "desc": "another salt prefix",
+   "find": "string internal constant SALT_PREFIX = \"argus.portal9.addon.v1:\";",
+   "replace": "string internal constant SALT_PREFIX = \"argus.portal9.addon.v2:\";"
+  },
+  {
+   "id": "D2",
+   "file": "script/AddonDeployBase.sol",
+   "desc": "the recorder without the Safe first",
+   "find": "abi.encode(c.safe, c.portal, IPoolManager(c.poolManager), c.usdc)",
+   "replace": "abi.encode(c.portal, c.safe, IPoolManager(c.poolManager), c.usdc)"
+  },
+  {
+   "id": "D3",
+   "file": "script/AddonDeployBase.sol",
+   "desc": "the feed with the wrong span",
+   "find": "abi.encode(c.safe, c.usdc, c.maxExpirySpan)",
+   "replace": "abi.encode(c.safe, c.usdc, c.maxExpirySpan + 1)"
+  },
+  {
+   "id": "D4",
+   "file": "script/AddonDeployBase.sol",
+   "desc": "line count check removed",
+   "find": "        require(line.length == LINE_ADDRESSES, \"addon: the line's predicted file does not hold 18 addresses\");\n",
+   "replace": "",
+   "equivalent": "the committed line file always holds 18; only a corrupted input file would reach it"
+  },
+  {
+   "id": "D5",
+   "file": "script/AddonDeployBase.sol",
+   "desc": "Safe check removed",
+   "find": "        require(c.safe == safe, \"addon: config.safe is not the line's Safe\");\n",
+   "replace": ""
+  },
+  {
+   "id": "D6",
+   "file": "script/AddonDeployBase.sol",
+   "desc": "Portal check removed",
+   "find": "        require(c.portal == portal, \"addon: config.portal is not the line's Portal\");\n",
+   "replace": ""
+  },
+  {
+   "id": "D7",
+   "file": "script/AddonDeployBase.sol",
+   "desc": "span check removed",
+   "find": "        require(c.maxExpirySpan != 0, \"addon: config.maxExpirySpan is 0\");\n",
+   "replace": ""
+  },
+  {
+   "id": "D8",
+   "file": "script/AddonDeployBase.sol",
+   "desc": "line collision check removed",
+   "find": "                require(its[i].predicted != line[k], \"addon: a predicted address collides with the line\");\n",
+   "replace": ""
+  },
+  {
+   "id": "D9",
+   "file": "script/AddonDeployBase.sol",
+   "desc": "self collision check removed",
+   "find": "                require(its[i].predicted != its[k].predicted, \"addon: two add-on addresses collide\");\n",
+   "replace": ""
+  },
+  {
+   "id": "D10",
+   "file": "script/AddonDeployBase.sol",
+   "desc": "the Portal is left out of the 18",
+   "find": "all[keys.length] = portal;",
+   "replace": "all[keys.length] = address(0);"
+  },
+  {
+   "id": "D11",
+   "file": "script/AddonDeployBase.sol",
+   "desc": "deployed values: span not read back",
+   "find": "        require(feed.maxExpirySpan() == c.maxExpirySpan, \"addon: feed.maxExpirySpan\");\n",
+   "replace": ""
+  },
+  {
+   "id": "D12",
+   "file": "script/AddonDeployBase.sol",
+   "desc": "the predicted file's address not compared",
+   "find": "vm.parseJsonAddress(j, string.concat(p, \".address\")) == it.predicted\n",
+   "replace": "it.predicted != address(0)\n"
+  },
+  {
+   "id": "D13",
+   "file": "script/AddonDeployBase.sol",
+   "desc": "the predicted file's salt not compared",
+   "find": "&& vm.parseJsonBytes32(j, string.concat(p, \".salt\")) == it.salt\n",
+   "replace": "\n"
+  },
+  {
+   "id": "D14",
+   "file": "script/AddonDeployBase.sol",
+   "desc": "the predicted file's init code not compared",
+   "find": "&& vm.parseJsonBytes32(j, string.concat(p, \".initCodeHash\")) == keccak256(it.initCode)\n",
+   "replace": "\n"
+  },
+  {
+   "id": "D15",
+   "file": "script/AddonDeployBase.sol",
+   "desc": "the predicted file's runtime hash not compared",
+   "find": "&& vm.parseJsonBytes32(j, string.concat(p, \".runtimeCodeHash\")) == _runtimeCodeHash(it.initCode),",
+   "replace": "&& true,"
+  },
+  {
+   "id": "D16",
+   "file": "script/AddonDeployBase.sol",
+   "desc": "before stage B passes",
+   "find": "require(c.portal.code.length != 0, \"addon: stage B has not run: the line's Portal has no code\");",
+   "replace": "require(c.portal.code.length == 0 || c.portal != address(0), \"addon: stage B has not run: the line's Portal has no code\");"
+  },
+  {
+   "id": "D17",
+   "file": "script/AddonDeployBase.sol",
+   "desc": "a Safe without code passes",
+   "find": "require(c.safe.code.length != 0, \"addon: the Safe has no code\");",
+   "replace": ""
+  },
+  {
+   "id": "D18",
+   "file": "script/AddonDeployBase.sol",
+   "desc": "the approved hash not compared",
+   "find": "vm.parseJsonBytes32(approval, \".sha256\") == sha256(bytes(config)),",
+   "replace": "vm.parseJsonBytes32(approval, \".sha256\") != bytes32(0) || bytes(config).length != 0,"
+  },
+  {
+   "id": "D19",
+   "file": "script/AddonDeployBase.sol",
+   "desc": "any sender passes",
+   "find": "sender == vm.parseJsonAddress(vm.readFile(_lineConfigPath()), \".addresses.deployer\"),",
+   "replace": "sender != address(0) || bytes(_lineConfigPath()).length != 0,"
+  },
+  {
+   "id": "D20",
+   "file": "script/AddonDeployBase.sol",
+   "desc": "a non-loopback rehearsal passes",
+   "find": "if (u[i] != loop[i]) return false;",
+   "replace": ""
+  },
+  {
+   "id": "D21",
+   "file": "script/AddonDeployBase.sol",
+   "desc": "the broadcast redeploys what exists",
+   "find": "if (its[i].predicted.code.length != 0) continue;",
+   "replace": ""
+  },
+  {
+   "id": "D22",
+   "file": "script/AddonDeployBase.sol",
+   "desc": "the gas headroom's factor",
+   "find": "return (used + intrinsic) * GAS_HEADROOM_PCT / 100 + GAS_HEADROOM_FLAT;",
+   "replace": "return (used + intrinsic) * 100 / 100 + GAS_HEADROOM_FLAT;"
+  },
+  {
+   "id": "D23",
+   "file": "script/AddonDeployBase.sol",
+   "desc": "the runtime hash of the init code",
+   "find": "return keccak256(a.code);",
+   "replace": "return keccak256(initCode);"
+  }
+ ]
+}

@@ -369,6 +369,8 @@ contract ArgusV6QuoteRegistryTest is Test {
 
     /// @notice Delta D1 (I5, owner ruling 2026-10-08): the floor is 150,000. 149,999 reverts, 150,000 passes, and the
     ///         default (also the deploy config's `priceReadGasCap`, 150,000) is at or above the floor.
+    ///         Cites R-QR-7 as amended in spec v2.29 (the 150,000 floor on chain: the 120,000 band can no longer
+    ///         be set).
     function test_DeltaD1_I5_priceReadGasCapFloor150k() public {
         assertEq(reg.MIN_PRICE_READ_GAS_CAP(), 150_000);
         assertGe(reg.DEFAULT_PRICE_READ_GAS_CAP(), reg.MIN_PRICE_READ_GAS_CAP(), "the default passes the floor");

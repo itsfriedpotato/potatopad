@@ -62,7 +62,7 @@ contract P8DiffSurchargeForkTest is IntegrationBase {
 
     function _give(address asset, address who, uint256 amount) internal override {
         require(asset == USDC, "USDC only");
-        ArcUsdc.deal6(who, amount);
+        ArcUsdc.give6(who, amount);
     }
 
     // ================================================================ Portal 8 side
@@ -99,7 +99,7 @@ contract P8DiffSurchargeForkTest is IntegrationBase {
             h.tickSpacing(),
             IHooks(hook)
         );
-        ArcUsdc.deal6(BUYER, gross);
+        ArcUsdc.give6(BUYER, gross);
         vm.startPrank(BUYER, BUYER);
         IERC20(USDC).approve(address(trader), type(uint256).max);
         SwapParams memory sp;

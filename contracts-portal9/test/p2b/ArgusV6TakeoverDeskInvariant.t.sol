@@ -33,6 +33,9 @@ contract P2bHandler is Test {
     mapping(address asset => uint256) public refundedIn;
     mapping(address asset => uint256) public withdrawnOut;
     mapping(uint256 appId => IArgusV6TakeoverDesk.Status) public seen;
+    // AF-102 ghosts: the fees the router is owed (approved and, since v2.32, rejected) and what it was paid.
+    uint256 public routerFeesIn;
+    uint256 public routerPaidOut;
     mapping(bytes32 => uint256) public calls;
 
     constructor(
@@ -94,19 +97,23 @@ contract P2bHandler is Test {
         }
     }
 
-    /// @dev Book every application that left PENDING for a refund (I-11: refunds are its full deposit and fee).
+    /// @dev Book every application that left PENDING (I-11): a refund is its full deposit, plus its fee when it expired
+    ///      or was cancelled; a rejected or approved application's fee is the router's (v2.32, AF-102).
     function _scanStatuses() internal {
         uint256 n = desk.nextAppId();
         for (uint256 id = 1; id < n; ++id) {
             IArgusV6TakeoverDesk.Status s = desk.applicationOf(id).status;
             if (s == seen[id]) continue;
+            IArgusV6TakeoverDesk.Application memory a = desk.applicationOf(id);
             if (
                 s == IArgusV6TakeoverDesk.Status.REJECTED || s == IArgusV6TakeoverDesk.Status.EXPIRED
                     || s == IArgusV6TakeoverDesk.Status.CANCELLED
-            ) {
-                IArgusV6TakeoverDesk.Application memory a = desk.applicationOf(id);
-                refundedIn[a.token] += a.deposit;
+            ) refundedIn[a.token] += a.deposit;
+            if (s == IArgusV6TakeoverDesk.Status.EXPIRED || s == IArgusV6TakeoverDesk.Status.CANCELLED) {
                 refundedIn[address(usdc)] += a.snap.fee;
+            }
+            if (s == IArgusV6TakeoverDesk.Status.REJECTED || s == IArgusV6TakeoverDesk.Status.APPROVED) {
+                routerFeesIn += a.snap.fee;
             }
             seen[id] = s;
         }
@@ -254,6 +261,7 @@ contract P2bHandler is Test {
     }
 
     function withdrawRouterFees() external recorded {
+        routerPaidOut += desk.routerFeesOwed();
         desk.withdrawRouterFees();
         ++calls["routerFees"];
     }
@@ -327,12 +335,21 @@ contract ArgusV6TakeoverDeskInvariantTest is P2bBase {
     }
 
     /// forge-config: default.invariant.fail-on-revert = true
-    /// @notice I-11: every rejected, expired or cancelled application is refunded in full (owed + withdrawn).
+    /// @notice I-11: every rejected, expired or cancelled application's deposit is refunded in full, and the fee of
+    ///         every expired or cancelled one (owed + withdrawn; v2.32 AF-102: a rejected fee is the router's).
     function invariant_R_CTO_5_refundsInFull() public view {
         address[3] memory assets = [address(l0.token), address(l1.token), address(usdc)];
         for (uint256 i; i < 3; ++i) {
             assertEq(_owedIn(assets[i]) + handler.withdrawnOut(assets[i]), handler.refundedIn(assets[i]));
         }
+    }
+
+    /// forge-config: default.invariant.fail-on-revert = true
+    /// @notice AF-102: the router is owed exactly the fees of approved and rejected applications, less what
+    ///         `withdrawRouterFees` paid it.
+    ///         Cites R-CTO-5 (spec v2.32 §0.24, AF-102).
+    function invariant_R_CTO_5_routerOwedApprovedAndRejectedFees() public view {
+        assertEq(desk.routerFeesOwed() + handler.routerPaidOut(), handler.routerFeesIn());
     }
 
     /// forge-config: default.invariant.fail-on-revert = true

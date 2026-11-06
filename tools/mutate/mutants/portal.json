@@ -152,11 +152,46 @@
    "replace": "            w.identityClaims,\n            w.identityClaims\n        ];"
   },
   {
-   "id": "P21",
+   "id": "P21b",
    "file": "src/ArgusV6Portal.sol",
-   "desc": "§5 step 12: the opening buy may cross the bond",
-   "find": "        if (c.q0 ? tick <= c.tickBond : tick >= c.tickBond) revert BundleCrossedTheBond();\n",
+   "desc": "AF-101 (J11): a contract launcher stays its own creator of record (the payout wallet ignored)",
+   "find": "            creator = p.payout.wallet;\n",
    "replace": ""
+  },
+  {
+   "id": "P21c",
+   "file": "src/ArgusV6Portal.sol",
+   "desc": "AF-101 (J11): a contract launcher with no payout wallet is not refused",
+   "find": "            if (creator == address(0)) revert ContractLauncherWithoutWallet();\n",
+   "replace": ""
+  },
+  {
+   "id": "P21d",
+   "file": "src/ArgusV6Portal.sol",
+   "desc": "AF-101 (J11): a constructor-time call (no code yet, msg.sender != tx.origin) is not a contract launcher",
+   "find": "if ((msg.sender.code.length != 0 || msg.sender != tx.origin) && p.payout.mode != PayoutMode.IDENTITY) {",
+   "replace": "if (msg.sender.code.length != 0 && p.payout.mode != PayoutMode.IDENTITY) {"
+  },
+  {
+   "id": "P21e",
+   "file": "src/ArgusV6Portal.sol",
+   "desc": "AF-101 (J11): an IDENTITY launch by a contract launcher is refused too (the directed-launch rule changed)",
+   "find": "if ((msg.sender.code.length != 0 || msg.sender != tx.origin) && p.payout.mode != PayoutMode.IDENTITY) {",
+   "replace": "if (msg.sender.code.length != 0 || msg.sender != tx.origin) {"
+  },
+  {
+   "id": "P21f",
+   "file": "src/ArgusV6Portal.sol",
+   "desc": "AF-120 (A5 finding 1): a contract launcher's addresses keyed on payout.wallet again (the hijack)",
+   "find": "        (Terms memory t, Ctx memory c) = _prepare(p, msg.sender);\n        c.creator = creator;\n",
+   "replace": "        (Terms memory t, Ctx memory c) = _prepare(p, creator);\n"
+  },
+  {
+   "id": "P21g",
+   "file": "src/libraries/ArgusV6LaunchMath.sol",
+   "desc": "AF-121 (A5b finding 1): Launched's launcher field dropped (emits the creator of record in its place)",
+   "find": "            launcher: launcher\n",
+   "replace": "            launcher: creator\n"
   },
   {
    "id": "P22",

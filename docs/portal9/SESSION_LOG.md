@@ -1367,3 +1367,2003 @@ Earlier entries are in the root `SESSION_LOG.md` (frozen after `97536097`; never
 - **Checks:** `git diff 6981aef7 e1fac943` over `contracts-portal9/src`, `script`, `test` and `tools/` empty;
   `tools/check-reqs --strict` PASS; `make audit-index` 730 rows, 0 misses; `make session-log` ok.
 - **Free space:** 113 GiB at the start, 113 GiB at the end.
+
+## 2026-10-15 (ak) — P9 audit final changes started (docs only)
+
+- **Branch:** `portal9/audit-final-changes`, from `cfd928f6` (`portal9/vesting-vault`). The tag
+  `portal9-audit-2026-10-14` (`e1fac943`) is not moved.
+- **Commit:** this entry's commit. Only `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md` (new) and this log. No `src/`,
+  `script/`, `tools/`, test or deploy-config change; no build, no broadcast, no key. Untouched: the root `SESSION_LOG.md`.
+- **What:** the file every remaining change runs through, from the hand-off to the deploy. Sources: Andrew's review
+  round 2 (`R2`, items J1–J9, read from its claude.ai page on 2026-10-15) and M's rulings of 2026-10-15 (as recorded on
+  that page, plus "no `src/` changes unless needed"). Rows AF-01…AF-98, each with a status (RULED, PROPOSED, OPEN,
+  INPUT, WAITING). D-1 (keeper bond refresh at deploy) is OPEN at M's request.
+- **Not done here:** every row. A later code run implements the RULED and CONFIRMED rows (the file's §7).
+
+## 2026-10-16 (ak-2) — P9 audit final changes: scope final (docs only)
+
+- **Branch:** `portal9/audit-final-changes` (from `cfd928f6`). The tag is not moved.
+- **Commits:** `R2`'s completed runs folded in (§6; AF-45 closed; AF-17, AF-49 added), then this entry's commit: M's
+  2026-10-16 rulings — the scope is final (`R2` as updated 2026-10-15 22:22 UTC is the last input), bond refresh off
+  (D-1), every PROPOSED row CONFIRMED as written, deploy inputs come last, the external audit follows the code. Only
+  `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md` and this log. No `src/`, `script/`, `tools/`, test or deploy-config
+  change. Untouched: the root `SESSION_LOG.md`.
+
+## 2026-10-16 (al) — P9 audit final changes, run A (contracts repo: tests, deploy tooling, runbook, spec, register, hand-off)
+
+- **Branch:** `portal9/audit-final-1`, from `origin/portal9/audit-final-changes` `5656dff7`; not pushed. The tag
+  `portal9-audit-2026-10-14` (`e1fac943`) is not moved. Keeper and site rows are other windows (run B on
+  `portal9/audit-final-1-keeper`, the site on `portal9/audit-final-1-site`), read only here.
+- **Commits:** `963890e6` (area 1: build and tests), `f1d6f3e6` (area 1 records, AF-49), `eab9113d` (area 2: deploy
+  day), `16906f6b` (area 3: text), `c54676f7` (area 4: spec v2.31), `a5c81a89` (area 5: register), `919c1a5c` (area 6:
+  hand-off), and this entry's records commit (`P9_AUDIT_FINAL_CHANGES.md` statuses and §8, `AUDIT_TEST_INDEX.md` §23,
+  `AUDIT_CHANGELOG.md` (al), this log). **No `src/` change** (`git diff 5656dff7 -- contracts-portal9/src` empty).
+  Untouched: the root `SESSION_LOG.md`.
+- **Machine:** 16 GB RAM (`hw.memsize` 17,179,869,184), below the 48 GB the full build needs (`R2`: 31.5 GB resident +
+  19 GB swap), so **no full cold build: `make build` and `make ci` were not run.** A warm forge cache was cloned from the
+  `p9-vesting` worktree (`cfd928f6`, docs-only after the tag): every build here is incremental (the largest, 22 files,
+  514 s; peak 2.75 GB). No `ARC_RPC_URL`: no fork suite ran.
+- **Checks (final):** `forge build -D warnings` exit 0; `make test` 69 suites, 663 passed, 0 failed (at `963890e6`);
+  full-line invariants 22 / 22 (32 × 100) and `invariant_I_15_bondNeverFalse` at 512 × 500 (256,000 calls, 0 reverts);
+  deploy suites (non-fork) 24 / 24, `IA3DeployChecks` 59 / 59, `ArgusV6IdentityClaims` 26 / 26; `make pytests`
+  deploy-config 277, eventscan 61, crank replay 6, check-reqs 18; `tools/check-reqs --strict` PASS (119 / 119, 28 / 28
+  amended dated); `make audit-index` 762 rows, 0 misses; `make session-log` ok.
+- **Tools installed outside the repo:** Slither 0.11.6 in a scratch Python 3.12 venv (AF-49); nothing committed from it.
+
+## 2026-10-16 (al-B) — P9 audit final, run B: keeper (AF-20…AF-29, AF-34 (b), (d))
+
+_Copied verbatim by run A2 (2026-10-17) from the keeper branch's history: `git show 47031d72:docs/portal9/SESSION_LOG.md` (`portal9/audit-final-1-keeper`; the file was removed there by `56a72145`, M's ruling of 2026-10-17)._
+
+- **Scope:** `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md` (`portal9/audit-final-changes`, scope final, M 2026-10-16),
+  keeper rows only. Keeper code and keeper docs, plus the keeper's own CI workflow fixture; no contracts, no
+  `contracts-portal9/`, no site files; root `SESSION_LOG.md` untouched; nothing pushed. Bond refresh stays OFF (AF-03).
+- **Baseline** (`f2c99fbc`, Node 24.21.0, `npm ci`): typecheck clean; `npm test` 655 tests, 654 pass, 0 fail, 1 skipped
+  (real-snapshot import), 85 s.
+- **Commits:** AF-20 `2ea22531` basket bond-refresh proof per constituent; AF-21 `782943d5` skip-reason receipts are
+  no-ops for the degraded-mode backoff; AF-22 `b24c0ac5` holder policy p9 with send.json holders off refused (startup,
+  reload), critical `holder-p9-gate-off`; AF-23 `998c1b39` `wallet-underfunded` band warning; AF-24 `441e3814` webhook
+  required in every mode, `handoff-check` requires D-1's five conditions; AF-25 `34f0fa6a` P8 failover on at cutover,
+  `cutover-compare.ts preflight`; AF-26 `fccbb177` + `920b0329` official endpoints only, URLs from env, never argv or
+  printed; AF-29 `e83704c1` TWAP-versus-spot alert, `twapGuard.band` required with no default; AF-34 `8cf5f409` fresh
+  recipient warns, 3 identities in an hour critical, delivered through the webhook; AF-27 and the record in
+  `keeper/HANDOFF.md` "P9 audit final: keeper rows (2026-10-16)" (with this entry).
+- **Decisions recorded** (HANDOFF): AF-25 (failover on, preflight before the old keeper stops), AF-27 (one launch per
+  pass, bound B(N) = 4·N·(1 s + t_pass); B(9) ≈ 73 s at 1.03 s, ≈ 372 s at 9.32 s; revisit near the 1,200-block bucket
+  window), AF-29 (band from the deploy measurements, two levels, venue against a USD quote), AF-34 (3 identities, 1 h of
+  block time).
+- **D-1's five conditions (AF-24):** webhook; P9 module on; P9 deployment params; P9 monitor file; `p8.yaml` with
+  `params.portal` and `params.fromBlock`. Derived from the code (R2 J5's own list is not in the repo).
+- **After** (`920b0329`): typecheck clean; `npm test` 673 tests, 672 pass, 0 fail, 1 skipped, 84 s; `test:a6` 1/1
+  (256 s); SIGKILL store test (100 kills) 1/1. Hosted CI blocked (AF-28: waits on M's runner decision); the CI `image`
+  job (Docker) not run, its new synthetic config checked locally against `handoff-check`.
+
+## 2026-10-17 (al-2) — P9 audit final, run A2: contracts follow-up (AF-04, AF-18, AF-83…AF-85) and the reconcile
+
+- **Branch:** `portal9/audit-final-1`, after run A's 8 commits (`3e647343`); not pushed. The tag
+  `portal9-audit-2026-10-14` (`e1fac943`) is not moved. **No `src/` change** (`git diff 3e647343 --
+  contracts-portal9/src` empty), no `script/` change. Untouched: the root `SESSION_LOG.md`. The keeper and site
+  branches were read with `git log` / `git show` only, never edited from here.
+- **Run B's entry** is the (al-B) entry above, copied verbatim from the keeper branch's history (`47031d72`), where
+  `56a72145` removed the file.
+- **Commits:** `70f53284` (AF-18: `tools/portal9-broadcast canary-trade-usdc`; runbook 12.5 (b)), `5e61ffe3` (AF-04:
+  the preflight's signer-key check), `e2fd5e7d` and `85750818` (AF-83: the R-ID-3 recovery test), `08318a59`
+  (register: DR-D-47, DR-K-21…23, DR-OPS-40 new, 15 updated; AF-84), `832245fe` (the changes file: §3.2 rows 10 and 11,
+  the new rows, §4.8 deploy inputs (AF-85), every keeper and site status), `19c70591` (spec v2.31 §0.23), `40a227a7`
+  (the four hand-off documents), and this entry's records commit (`AUDIT_TEST_INDEX.md` §24, `AUDIT_CHANGELOG.md`
+  (al-2), this log).
+- **Keeper runs B2 and B3** (`portal9/audit-final-1-keeper`, head `6941a652`): their log is `keeper/HANDOFF.md`
+  "Run B2 (2026-10-17)" (AF-26b `f989f13d`, `b11d498b`; AF-24b `c7d2804e`; the session-log removal `56a72145`; record
+  `552fc3ef`; `npm test` 681 / 680 pass at `56a72145`) and "Run B3 (2026-10-17)" (AF-24c `738fc15a`; AF-26c
+  `e5955943`, `12da2158`; record `6941a652`; `npm test` 689 tests, 688 pass, 0 fail, 1 skipped at `12da2158`).
+- **Site run C2** (`portal9/audit-final-1-site`, head `38f03c10`): its log is `docs/portal9/site/SESSION_LOG_SITE.md`
+  (s8) (the burst count `aef29082`, the explorer `441743c1`, AF-97 extended `8fced06c`, the link check `38f03c10`);
+  run C is (s7) there.
+- **Machine:** 16 GB RAM; no full build. The one forge build here was incremental (one test file; peak 2.8 GB). No
+  `ARC_RPC_URL`: no fork suite, and `canary-trade-usdc` was tested against a fake cast node only.
+- **Checks (final):** `make session-log` ok; `tools/check-reqs --strict` PASS (119 / 119; 28 / 28 amended dated);
+  `make audit-index` 778 rows, 0 misses; `make pytests` deploy-config 292, eventscan 61, crank replay 6, check-reqs 18;
+  `forge test --match-path test/p3/ArgusV6IdentityClaims.t.sol` 26 passed, 0 failed (at `e2fd5e7d` and `85750818`).
+  `make mutate-check` fails on 3 entries (`ra-t5-prewire-run` PR1–PR3, `script/CheckPortal9.s.sol`), stale since
+  run A's `eab9113d`; not fixed here (listed).
+
+## 2026-10-17 (al-3) — P9 audit final, run A3: the independent review's fixes (AF-86)
+
+- **Branch:** `portal9/audit-final-1`, after run A2's records (`2e9e5ad3`); not pushed. The tag
+  `portal9-audit-2026-10-14` (`e1fac943`) is not moved. **No `src/` change** (`git diff 2e9e5ad3 --
+  contracts-portal9/src` empty). `script/` changed once beyond comments: `Portal9DeployBase._approvalPath()` (virtual,
+  the committed approval in every script; item 1's test). Untouched: the root `SESSION_LOG.md`.
+- **Brief:** M's run-A3 brief: the independent review of `2e9e5ad3`, 15 items (2 blockers, 5 should-fix, 8 nits), one
+  new row AF-86 "Independent review fixes (2026-10-17)" in `audit/P9_AUDIT_FINAL_CHANGES.md` §4.9.
+- **Commits:** `3e2f0435` (item 1), `e22d05c7` (item 2), `00c1030d` (item 3), `45806629` (items 4, 5, 6, 11, 12), `40791553` (item 7), `30a62c82` (item 8), `5eeb970c` (items 9, 10), `ce9e4cd4` (item 13), `13c8371e` (item 14), `d085c2a0` (item 15), and this entry's records commit (the changes file's §4.9 and change log, `AUDIT_TEST_INDEX.md`
+  §25, `AUDIT_CHANGELOG.md` (al-3), this log).
+- **The two blockers.** (1) `remeasure.approve` wrote the approval's sha256 without "0x"; forge's `_hash` refuses that
+  (measured: the bare form fails `_requireApprovedConfig` with "config .sha256 is not null or a 32-byte hash"), so every
+  broadcasting entry point would have refused on deploy day. Every writer and reader now uses the 0x form. (2)
+  `tools/portal9-deploy`'s solc was the macOS svm path only: now `PORTAL9_SOLC`, svm's Linux path, then macOS, and only
+  `0.8.26+commit.8a97fa7a`; the `stdjson` job has its own 420-minute default timeout.
+- **Item 11's choice:** `--keeper-stopped` removed (not a documented no-op).
+- **Keeper and site:** the keeper and site review fixes run in parallel on their branches: run **B4**
+  (`portal9/audit-final-1-keeper`, `keeper/HANDOFF.md` "Run B4") and run **C3** (`portal9/audit-final-1-site`,
+  `docs/portal9/site/SESSION_LOG_SITE.md` (s9)); cited by section, their commits not awaited or read here.
+- **Machine:** 16 GB RAM; `make build` / `make ci` not run. One incremental `forge build` (20 files, 538 s, peak memory
+  footprint 3.31 GB, max RSS 8.19 GB). No `ARC_RPC_URL`: no fork suite; `canary-trade-usdc` tested against a fake cast
+  node only.
+- **Checks (final):** `make session-log` ok; `tools/check-reqs --strict` PASS (119 / 119; 28 / 28 amended dated);
+  `make audit-index` 795 rows, 0 misses; `make pytests` deploy-config 303, eventscan 61, crank replay 6, check-reqs 18;
+  `make mutate-check` 40 lists, 450 mutants, all valid; `make mutate` PR5 killed (87 s) and SB2 killed (84 s); `forge test
+  --match-path`: `test/deploy/AuditFinalGates.t.sol` 4 / 4, `test/p3/ArgusV6IdentityClaims.t.sol` 26 / 26,
+  `test/fullline/ArgusV6FullLineInvariant.t.sol` 22 / 22 (default profile).
+
+## 2026-10-17 (al-4) — P9 audit final, run A4: the last AF-86 fixes; the keeper and site fixes recorded
+
+- **Branch:** `portal9/audit-final-1`, after run A3's records (`cbcd0e7d`); not pushed. The tag
+  `portal9-audit-2026-10-14` (`e1fac943`) is not moved. **No `src/`, `script/` or `test/` change** (`git diff cbcd0e7d
+  -- contracts-portal9/src contracts-portal9/script contracts-portal9/test` empty). Untouched: the root `SESSION_LOG.md`.
+- **Brief:** M's run-A4 brief: items 1–3 (AF-86 (16)…(18)) were committed and pushed before an interrupted pymutate
+  run left mutant RA12 in `tools/deploy-config/verify_batch.py`; it was restored (`git checkout`) before this session,
+  and `git status` was clean at the start.
+- **Commits:** `fa7ec6d5` (item 16), `9cba1013` (item 17), `30462ab9` (item 18), `a3d62add` (item 19: the hand-off
+  decisions change log's DR-OPS-01 heading), `767d7a0a` (item 20: §4.9 rows (16)…(19), (K-B4), (K-B5), (S-C3), (S-C4),
+  §3.2 row 12, change log row), and this entry's records commit (`AUDIT_TEST_INDEX.md` §26, `AUDIT_CHANGELOG.md`
+  (al-4), this log).
+- **pymutate re-run** (`tools/mutate/pymutate.py --only AB1,…,AB11,RA9,RA11,RA12,RC9,RC10`, at `30462ab9`; one mutant
+  at a time, every list's baseline green first): **16 / 16 KILLED**, 0 survived, 0 timeouts, 46–52 s each (18 min 51 s
+  in all). AB1, AB2, AB4 by `test_AF_86_item6_the_python_gates_refuse`; AB3, AB5, AB7 by
+  `test_AF_18_main_runs_every_gate_before_cast`; AB6, AB8 by `test_AF_86_A4_item1_the_safe_nonce_is_read_before_every_round`;
+  AB9, AB10 by `test_AF_86_item5_a_resumed_basket_canary_mints_only_the_shortfall`; AB11 by
+  `test_AF_86_A4_item1_a_broadcast_unmined_send_is_never_reported_not_sent`; RA9, RC9, RC10 by
+  `test_AF_16_timing_fields_within_1_10_of_the_live_value`; RA11, RA12 by
+  `test_anchors_and_verify_refuse_the_attack_end_to_end`. Afterwards `git diff -- tools` empty and no `.orig` backup
+  left: no mutant in any file.
+- **Keeper and site:** every commit of runs B4 / B5 and C3 / C4 read from `portal9/audit-final-1-keeper` (head
+  `c10cc6c6`) and `portal9/audit-final-1-site` (head `6750c798`), local and origin, each an ancestor of its head.
+  The dev team's rulings recorded as §3.2 row 12 from `keeper/HANDOFF.md` "Run B4" item 4 and the site spec §3.3 /
+  `SESSION_LOG_SITE.md` (s9)–(s11).
+- **Machine:** 16 GB RAM; `make build` / `make ci` not run; no forge build or test (no Solidity touched).
+- **Checks (final):** `make session-log` ok; `tools/check-reqs --strict` PASS (119 / 119; 28 / 28 amended dated);
+  `make audit-index` 798 rows, 0 misses; `make pytests` deploy-config 306, eventscan 61, crank replay 6, check-reqs 18;
+  `make mutate-check` 40 lists, 450 mutants, all valid; `pymutate --check` 9 lists, 229 mutants, all valid.
+
+## 2026-10-19 (am) — P9 audit final, run A5: audit round 3 (R3): contracts, tooling, spec v2.32
+
+- **Branch:** `portal9/audit-final-1`, from `5a2a0f3c` (run A4's records); `git status` clean at the start; not
+  pushed. The tag `portal9-audit-2026-10-14` (`e1fac943`) is not moved and no new tag is made (run A6's). Untouched:
+  the root `SESSION_LOG.md`.
+- **Brief:** M's run-A5 brief: `R3` (Andrew's heavy pass, round 3, 2026-10-17 / 18) and M's rulings on it (J10, J11
+  2026-10-17; the takeover fee, the dust sells, the Zap legs 2026-10-18; dRPC retired 2026-10-16); M confirmed every R3
+  recommendation on 2026-10-19. **The no-`src/` rule ends for AF-100…AF-103 only.** `R3`'s page is not in the repo.
+- **M's answer in this session (2026-10-19), J11's modes:** a contract launcher's WALLET launch names `payout.wallet`;
+  a SPLIT is refused (no single recipient); an IDENTITY launch (the directed-launch rule) keeps the launcher.
+- **Commits:** `62d6ba50` (§4.10 rows), `c3981e95` (AF-100), `be84bdbb` (AF-101), `d30d1d1e` (AF-102), `bf45a47a`
+  (AF-103), `b3982be3` (AF-104), `29089c6a` (AF-105), `546ff088` (AF-106), `d82c841c` and `52a045c9` (AF-107),
+  `13155653` (AF-108), `2de0473c` and `be43191b` (AF-109), `250cf1fb` (AF-110), `686712d9` (AF-111), `6c748904`
+  (AF-112), `f906ad04` (spec v2.32), `479635e7` (register), `9cd176d0` (hand-off docs), and this records commit
+  (the §4.10 statuses, §1, `AUDIT_TEST_INDEX.md` §27, `AUDIT_CHANGELOG.md` (am), this log)
+- **J10 latch, measured** (`test_J10_openingBuyPastTheBondLatchesOnTheNextBlocksFirstPublicSwap`, a priced 18-decimal
+  quote and USDC): the launch never latches; a public buy later in the launch block does not latch (the latch compares
+  the block-opening tick, and the launch block opened at the start tick); the next block's first public-class swap
+  (here a small sell) latches, `Bonded` at that block's opening tick.
+- **Dust sells (AF-104), measured:** in second 0 at 1%/1% on USDC, sells of gross 2, 5, 10, 21, 43, 87 base units paid
+  tax 1 plus surcharge 1, 4, 9, 20, 42, 85: their whole gross; a zero-gross sell reverts.
+- **Build (16 GB machine, Foundry 1.7.1):** incremental `forge build -D warnings` after the `src/` edits: 113 files,
+  23 min 44 s, **peak resident 9.19 GB** (`/usr/bin/time -l`: maximum resident set 9,193,259,008 bytes), swap grew to
+  about 16 GB, default threads (no `--threads 1` needed); it compiled, then lint stopped it on two `bytes4(err)` casts in
+  the new Zap test (annotated); the rebuild (2 files) passed in 42 s. `make test`: 230 s, peak resident 2.9 GB.
+- **Sizes** (`forge build --sizes`; gate 24,000): Portal 21,208 (margin 2,792; 3,368 to EIP-170; hand-off 21,234),
+  PartsFactory 22,930 (1,070; 1,646), TakeoverDesk 9,856 (14,144), Zap 7,891 (16,109), VestingVault 5,460; `make sizes`
+  OK. Predictions recomputed (deploy-scripts report §10): seven line contracts (CreatorRegistry, HookFactory,
+  LaneExecutor, LaunchMath, PartsFactory, TakeoverDesk, Zap) and the Portal move. The committed `.anvil` rehearsal set
+  is **not** regenerated (its canary bundles need a fork; a partial regeneration fails `verify_batch`).
+- **Checks (final):** `forge build -D warnings` ok; `make test` **70 suites, 679 tests, 0 failed** (the full-line
+  invariants at the default profile included; the desk's new `invariant_R_CTO_5_routerOwedApprovedAndRejectedFees`
+  256 × 500, 0 reverts); `make sizes` ok; `make pytests` deploy-config 322, eventscan 61, crank replay 6, check-reqs
+  18; `tools/check-reqs --strict` PASS (119 / 119; 31 / 31 amended dated); `make audit-index` 817 rows, 0 misses;
+  `make mutate-check` 40 lists, 456 mutants, all valid; `pymutate --check` 229 valid (AB9 re-anchored, killed alone);
+  `make session-log` ok.
+- **Not run:** `make ci` and the fork suites (no `ARC_RPC_URL`); AF-110's rehearsal-fork test (skipped: Andrew's
+  round 4); forge mutation runs of the new mutants (P21b…P21e, D6b, D6c, Z-AF103; listed and valid, not run: each
+  needs a via-IR rebuild); the canary `.anvil` bundles (they read a deployed line: a rehearsal fork).
+- **Found, not fixed (for M and the external audit):**
+  1. **AF-101 opens a salt-squatting front-run.** The creator is no longer always the caller, and the predicted
+     token, escrow, locker and hook are keyed on it. Anyone can launch from a contract with a victim's wallet as
+     `payout.wallet` and the victim's salts, name and symbol (seen in the mempool, or announced), at the victim's
+     predicted addresses with the attacker's taxes, allocation, snipe list and opening buy. The victim's own launch then
+     reverts `TokenSaltUsed`. The attacker pays the launch, and the victim is payee and creator of record. A fix would key
+     the CREATE2 salts on the caller as well (a `src/` change and a new ruling).
+  2. **Site run C5's AF-119 (a) says such a launch "may show as bonded from its first block".** Measured here: never
+     within the launch block; the first public swap of the next block latches. Run C6 should take the measured wording.
+  3. **Row numbering:** the brief names the keeper and site rows AF-113…AF-118; the branches use AF-113…AF-116 (keeper
+     B6) and AF-117…AF-119 (site C5). §4.10 records the branches' numbers.
+  4. **LaunchMath's address moves with the Portal interface** (its metadata hash covers `IArgusV6Portal.sol`): any
+     interface edit moves the library and the four line contracts that name it. Worth stating for the auditors.
+  5. **`cast estimate` takes no state overrides** (Foundry 1.7.1), so AF-109's basket mint is an `eth_call` under
+     overridden allowances, not an estimate, and a token whose allowance is not a plain mapping (possibly Arc USDC's
+     precompile-backed view) prints `SKIPPED`. Check on deploy day which constituents skip.
+  6. **The committed `.anvil` rehearsal set predates AF-100…AF-103** until the next full rehearsal regenerates it.
+  7. **J11 and smart-account users:** a contract wallet (a Safe, a 4337 or EIP-7702 account) can no longer make a SPLIT
+     launch with plain `launch` (only through `launchWithPermit` as the signer, or WALLET mode).
+
+## 2026-10-19 (am-1) — P9 audit final, run A5b: J11's address key (AF-120, run A5's finding 1)
+
+- **Branch:** `portal9/audit-final-1`, from `2b97d8d8` (run A5's records, 20 commits ahead of origin); `git status`
+  clean at the start; not pushed. The tag `portal9-audit-2026-10-14` is not moved and no new tag is made. Untouched:
+  the root `SESSION_LOG.md`. Official Arc endpoints only (no RPC used); no invented addresses (the rehearsal Safe and
+  its creation transaction are the committed run's, `portal9-rehearsal-log.anvil.txt`).
+- **Brief:** the dev team's fix of run A5's finding 1 (2026-10-19; M may veto): separate AF-101's two roles. `src/`
+  changes allowed for this fix only.
+- **Creator-use classification** (`src/`): *address key* (`Ctx.launcher`): `_predict`'s four predictions and the
+  in-flight `LaunchRecord` parts it records; `_deployAndBind`'s `deployToken` / `deployEscrow` / `deployLocker` (the
+  hook through `_hookConfig`'s escrow and locker); the views `predictToken`, `predictEscrow`, `hookInitCodeHash` and
+  the PartsFactory's `predictLocker`; the factories' `_salt`, `_escrowSalt`, `_lockerSalt`. *Creator of record*
+  (`Ctx.creator`): `CreatorRegistry.bind` (step 9) and `Launched`'s indexed `creator` (`ArgusV6LaunchMath.emitLaunched`).
+  Neither: the payer (`Ctx.payer`, `msg.sender` or the Portal); `ContractLauncherWithoutWallet` (still on `launch`,
+  before the fee pull). The token, escrow and locker store no creator; `LaunchRecord` has no creator field; the escrow
+  reads the registry's `creatorOfRecord`.
+- **Commits:** `6e6ce852` (the fix, tests, tools, P21f), `742bd557` (spec), `7085e7c4` (register), `c6459ef5`
+  (hand-off), `80d3c884` (types comments reverted), `09481f84` (report §11), and this records commit (§4.10 row AF-120
+  and §1, `AUDIT_TEST_INDEX.md` §28, `AUDIT_CHANGELOG.md` (am-1), this log).
+- **The types-file revert:** the first build also edited two comments in `src/types/ArgusV6Types.sol`; the predictions
+  then moved LineControl, FeeRouter, QuoteRegistry, the three readers, BasketFactory and IdentityClaims too (the ipfs
+  metadata hash covers every imported source). Reverted; the address key is stated on the views and factories.
+- **Build (16 GB, Foundry 1.7.1):** full `forge build -D warnings`, 151 files, 22 min 52 s (and 22 min 48 s after the
+  revert); `make test` 3 min 47 s.
+- **Mutation:** `make mutate TARGET=portal ONLY=P21f` refuses without `ARC_RPC_URL` (the portal list includes
+  `test/p1d/fork/`). Run by hand instead: a copy of `contracts-portal9` in the scratchpad, P21f's exact find / replace,
+  `forge test` on the AF tests (incremental, 38 s, peak resident 3.1 GB): **KILLED**, 5 of 8 fail (the EOA hijack's
+  exact replay no longer reverts; the contract-launcher tests revert `HookMismatch`, their salts mined for the
+  launcher). The copy was deleted.
+- **Checks (final):** `forge build -D warnings` ok; `make test` **70 suites, 683 tests, 0 failed**; `make sizes` ok,
+  Portal 21,225 (margin 2,775; 3,351 to EIP-170), PartsFactory 22,930 (1,070; 1,646); `make pytests` deploy-config 322,
+  eventscan 61, crank replay 6, check-reqs 18; `tools/check-reqs --strict` PASS (119 / 119; 32 / 32 amended dated);
+  `make audit-index` 823 rows, 0 misses; `make mutate-check` 40 lists, 457 mutants, all valid; `pymutate --check` 229
+  valid; `make session-log` ok.
+- **Not run:** `make ci` and the fork suites (no `ARC_RPC_URL`); the other new forge mutants of run A5; the `.anvil`
+  rehearsal set (a rehearsal fork).
+- **Found, not fixed:**
+  1. **Creator-of-record impersonation stays possible.** Anyone can launch from a contract, at its own addresses, a
+     token naming a victim's wallet (with the victim's name and symbol), so `Launched.creator` and the registry name
+     the victim. The victim only gains (the creator fees, a claim that counts), but an indexer or the site must not
+     read `Launched.creator` as "who launched": the address key is in no event (the transaction's caller of the
+     Portal, from a trace).
+  2. **`ArgusV6Types.sol`'s comments still say `keccak(portal, creator, tokenSalt)`** (`LaunchParams.tokenSalt`) and
+     "the creator of record" for `PermitData.signer`; left for the next edit that changes the file anyway.
+  3. **The mutation runner has no way to skip a list's fork suites**, so the portal list (P21b…P21f) cannot run without
+     `ARC_RPC_URL`.
+  4. **The site's AF-119 (b) and the keeper** may still describe the wallet as the key (not read here): run C6 and the
+     keeper sync follow the deploy-scripts report §11.
+  5. **Comment-only edits to shared sources move addresses** (run A5's item 4, widened: the types file reaches
+     LineControl and the readers). Worth stating for the auditors and for any edit before deploy.
+
+## 2026-10-19 (am-2) — P9 audit final, run A5c: `Launched` names the launcher (AF-121, AF-122; run A5b's finding 1)
+
+- **Branch:** `portal9/audit-final-1`, from `f06c18cc` (run A5b's records, 27 commits ahead of origin); `git status`
+  clean at the start; not pushed. The tag `portal9-audit-2026-10-14` is not moved and no new tag is made. Untouched:
+  the root `SESSION_LOG.md`. Official Arc endpoints only (no RPC used); no invented addresses (the rehearsal Safe
+  `0xa9bf19e9…95c5` and its creation transaction `0x73a66869…aa19` are the committed run's,
+  `portal9-rehearsal-log.anvil.txt`, as in run A5b).
+- **Brief:** M's ruling of 2026-10-19 on run A5b's finding 1: `Launched` also emits the real launcher. `src/` changes
+  allowed for AF-121 and AF-122 only.
+- **AF-121:** `Launched(..., uint256 launchFee, address launcher)`, the address key (`Ctx.launcher`) appended last and
+  unindexed: `token`, `creator` and `quote` already take the three indexed slots, and appending keeps every earlier
+  data word at its offset. topic0 `0x9ad211c1348d630e40d203775284d9a4f7fb8a8fd5afc7395c3525bbcd210c73` (`cast
+  sig-event`, Foundry 1.7.1; was `0xbeab4017…dc24a4c`). `emitLaunched` takes `launcher` after `creator`, in
+  `LaunchedData`'s last slot; the Portal passes `c.launcher`.
+- **AF-122:** the two types comments run A5b reverted (`80d3c884`) are back. Predicted addresses: everything but the
+  VestingVault moves (the deploy-scripts report §12).
+- **Commits:** `b9c0bb52` (AF-121: `src`, tests, P21g), `8edc146f` (AF-122), `24f0c12d` (eventscan, `launch_verify.py`,
+  `portal9-deploy`), `64008ba9` (spec), `b85d16b2` (register DR-C-106), `f4fb6c38` (hand-off), `aefed700` (report §12),
+  and this records commit (§4.10 rows AF-121 and AF-122, §1, `AUDIT_TEST_INDEX.md` §29, `AUDIT_CHANGELOG.md` (am-2),
+  this log).
+- **Build (Foundry 1.7.1):** full `forge build -D warnings`, 151 files, 22 min 34 s; `make test` 4 min 11 s.
+- **Predictions:** `tools/portal9-deploy predict` needs a config with `addresses.safe` and `safeCreationTx` set, and
+  forge reads only under `docs/portal9` (`fs_permissions`). So a filled copy of the committed anvil config went in the
+  git-ignored `docs/portal9/deploy/etherscan/a5c-tmp/` (Safe and creation transaction from the rehearsal log), was
+  run, then deleted. The unchanged VestingVault address matches run A5b's, which confirms the config.
+- **Mutation:** P21g (`launcher: creator`) was run by hand, as for P21f: a scratch copy of `contracts-portal9` with
+  `out/` and `cache/`, P21g's exact find / replace, and `forge test` on the AF-121, full-launch and permit tests
+  (incremental, 66 s, peak resident 3.0 GB). **KILLED**: 2 of 7 fail, the contract WALLET and impersonation tests (the
+  EOA and permit tests pass under it: launcher = creator there). The copy was deleted. `make mutate-check`: 458 valid.
+- **Checks (final):** `forge build -D warnings` ok; `make test` **70 suites, 688 tests, 0 failed** (683 + 5 AF-121);
+  `make sizes` ok, Portal 21,254 (margin 2,746; 3,322 to EIP-170), LaunchMath 13,070 (10,930), PartsFactory 22,930
+  (1,070; 1,646); `make pytests` deploy-config 323, eventscan 62, crank replay 6, check-reqs 18; `tools/check-reqs
+  --strict` PASS (119 / 119; 32 / 32 amended dated); `make audit-index` 830 rows, 0 misses; `make
+  mutate-check` 40 lists, 458 mutants, all valid; `pymutate --check` 229 valid; `make session-log` ok.
+- **Not run:** `make ci` and the fork suites (no `ARC_RPC_URL`); the `.anvil` rehearsal set (a rehearsal fork).
+- **Found, not fixed:**
+  1. **The keeper's and the site's `Launched` decoders are on their own branches** (`portal9/audit-final-1-keeper`,
+     `portal9/audit-final-1-site`; not read here). Both must take the new topic0 and the 20-word data before they
+     run against this line, or they see no launches. The signature is in report §12 and the spec's R-POR-9.
+  2. **`ark-web` on this branch** is the earlier site (no Portal 9 `Launched` decoder found); untouched.
+  3. **`launch_verify.py`'s fixture is now reshaped twice** (`_four_lane`, then `_with_launcher`): it predates the lane
+     removal and AF-121, pending the next rehearsal, like the `.anvil` set.
+  4. **`tools/p4b-crank-replay/fetch/fetch_consts.py`'s `T_LAUNCHED`** is an earlier Portal's eight-field `Launched`, not
+     Portal 9's; left as it is (a replay of that line).
+  5. **The mutation runner still cannot skip a list's fork suites** (run A5b's item 3), so P21g, like P21f, was killed
+     by hand.
+  6. **`check-reqs --strict` warns that tests cite the off-chain R-CTO-8**; not from this run.
+  7. **A one-line comment moved 17 of the 18 predicted addresses** (AF-122), which confirms run A5b's item 5: any later
+     edit to a shared source, comment or not, regenerates every prediction and every bundle.
+
+## 2026-10-19 (am-3) — P9 audit final, run A6: the close (reconcile, rehearsal set, final checks, the new audit tag)
+
+- **Branch:** `portal9/audit-final-1`, from `45f3f996` (run A5c's records); `git status` clean at the start; not pushed
+  (no branch, no tag). The tag `portal9-audit-2026-10-14` (`e1fac943`) is not moved. Untouched: the root
+  `SESSION_LOG.md`, `contracts-portal9/src/` (`git diff 45f3f996 HEAD -- contracts-portal9/src` empty), and the keeper
+  and site worktrees (read and tested only; both `git status` clean at their heads). Official Arc endpoints only:
+  `ARC_RPC_URL` (host `rpc.mainnet.arc.io`) through `--rpc-url arc` for the tools; anvil and the AF-110 test take it on
+  anvil's own argv (anvil reads no fork URL from the environment), never printed.
+- **Brief:** M's run-A6 brief (2026-10-19): reconcile `P9_AUDIT_FINAL_CHANGES.md`, regenerate the rehearsal set, the
+  final checks, the records, and the new audit tag.
+- **Heads read:** keeper `portal9/audit-final-1-keeper` **`e84f5648`** (run B7, as expected), site
+  `portal9/audit-final-1-site` **`8d47e8f3`** (run C6, as expected). All 31 commits the brief names (B6 6, B7 9, C5 6,
+  C6 10) are ancestors of their heads; none missing.
+- **Commits:** `3135b845` (item 2: the `.anvil` set, the anchor sheets, the keeper and `launch_verify` fixtures, the
+  tests pinned to them, runbook §9 (A6)), `acd385e2` (item 1: the reconcile, §4.11), `594ca5c6` (item 3: AF-137, a test
+  helper `view`), the records commit (`AUDIT_CHANGELOG.md` (am-3), `AUDIT_TEST_INDEX.md` §30, AF-137 and §6 in the
+  reconcile, this log), and the hand-off commit.
+- **Reconcile:** AF-113…AF-122 DONE with their keeper and site commits; AF-28b's queued items DONE (keeper `fbb58631`,
+  run B4); C6's "stale keeper ABIs" closed by B7 (`d0c40dff`). Final statuses of AF-01…AF-122 (101 rows): DONE 92,
+  CLOSED 3, DONE in part 3, INPUT 2, WAITING 1; not final: AF-01 (Potato), AF-28 (M), AF-46 (M), AF-47 (Andrew), AF-48
+  (M), AF-96 (Potato). New rows AF-123…AF-137 (§4.11).
+- **Rehearsal:** `tools/portal9-rehearsal --fresh all`, fresh anvil 1.7.1 fork of Arc at 23,926,200 (`127.0.0.1:8571`),
+  `REHEARSAL_KEEPER_ROOT=~/argus/p9-af-keeper/keeper` (`e84f5648`), Node 24.21.0, `FOUNDRY_SKIP` every `test/`
+  directory but `test/rehearsal`; 23:47–23:51 UTC; every step passed (figures: runbook §9 (A6)). Eventscan `--stage
+  final` to the block before the unpause: 194 logs, CLEAN, cross-checked; `etherscan-launch --verify` 36 / 36;
+  `checkLaunchedBy` passed; every canary's `Launched.launcher` and creator is the Safe `0xa9bf19e9…95c5`. **Peak
+  memory:** forge 2.95 GB resident (largest process), sampled total 2.6 GB, anvil 0.39 GB. Attempts discarded: (1) the
+  block-hash probe refused on a `0xEF…` hash at `canary-bUSDC-ARGUS` (AF-136); (2) one `-32603` at `gas` left a
+  transaction pending. Each attempt's changed files went to the scratchpad and the committed set was restored first.
+  The anvil node stopped (confirmed gone) and its `~/.foundry/anvil/tmp` state (796 MB) was removed.
+- **Regenerated and committed:** the `.anvil` predictions (all 18 equal to report §12), bundles 1–2, eleven canary
+  bundles with sidecars, both anchor sheets (`verify_batch.py anchors` from the run's config; 13 / 13 equal the
+  executed digests), the keeper fixture, the log section, `launch_verify.py`'s fixture (re-captured from the USDC
+  canary; `_four_lane` / `_with_launcher` removed). Tests pinned to the old set moved with it: `test_verify_batch`'s stub
+  hook init hash and AF-93's binding, `test_runbook`'s `EURC_OPENING`. The anvil config keeps its placeholder Safe.
+- **Checks (final):** forced full `forge build -D warnings` (341 files): failed once on AF-137's warning, ok after
+  `594ca5c6` (1,357 s, 9.97 GB); `make test` 70 suites, 688 / 688; `make sizes` ok (Portal 21,254, margin 2,746;
+  LaunchMath 13,070; PartsFactory 22,930, 1,070); `make pytests` 323 / 62 / 6 / 18; `check-reqs --strict` PASS (119 /
+  119; 32 / 32); `make audit-index` 0 misses; `make mutate-check` 458 valid; `pymutate --check` 229 valid; `make
+  session-log` ok; **`make ci` with `ARC_RPC_URL`: passes** (359 s). `make test-fork`: 26 suites, 199 / 199 after 8
+  suites that failed on the endpoint alone (429, `-32603`) were re-run one at a time. AF-110's fork test passes (2 / 2).
+  Keeper at `e84f5648` under Node 24: typecheck clean, `npm test` 736, 735 pass, 1 skipped.
+- **Found, not fixed:**
+  1. **The rehearsal gate's block-hash probe** fails about 1 in 256 gated calls (AF-136, OPEN, M): a `script/` fix.
+  2. **The official endpoint rate-limits fork bursts** (HTTP 429, `-32603 internal error` on account reads, also at
+     anvil's genesis with its ten default accounts): the fork suites and AF-110's test need a re-run on a transient
+     failure; the full `make test-fork` does not pass in one go against `rpc.mainnet.arc.io` from this Mac.
+  3. **An incremental `forge build -D warnings` does not re-report a cached file's warning** (AF-137): only a forced
+     or clean build is evidence for the gate.
+
+## 2026-10-19 (am-4) — P9 audit final, run A6b: the rehearsal's block-hash probe (AF-136), re-proved, the tag re-made
+
+- **Branch:** `portal9/audit-final-1`, from `fe49483b` (run A6's hand-off); `git status` clean at the start; not pushed
+  (no branch, no tag). Untouched: the root `SESSION_LOG.md`, `contracts-portal9/src/` (`git diff 45f3f996 HEAD --
+  contracts-portal9/src` empty), the keeper and site worktrees (the keeper's driver run at 12.7 only; both `git status`
+  clean at `e84f5648` and `8d47e8f3`). Official Arc endpoint only: `ARC_RPC_URL` through `--rpc-url arc` and on anvil's
+  own argv, never printed (anvil's output kept redacted).
+- **Brief:** M's run-A6b brief (2026-10-19): fix AF-136, re-prove it, re-make the local audit tag on the fixed commit.
+- **Commits:** `9e28c23e` (item 1: the probe, its tests, the mutants), the records commit (`P9_AUDIT_FINAL_CHANGES.md`
+  AF-136 DONE, §1, §4.11, §6, §8; `AUDIT_CHANGELOG.md` (am-4); `AUDIT_TEST_INDEX.md` §31; runbook §9 (A6b); this log),
+  and the hand-off commit. Item 2 committed nothing: the rehearsal regenerated no real change.
+- **The fix:** `_blockhashProbe` was `7f <n> 40 5f 52 60 20 5f f3` (return the 32-byte hash as code), refused by
+  EIP-3541 on an `0xEF…` hash; now `7f <n> 40 60 01 52 60 21 5f f3` (return `0x00 ‖ hash`, 33 bytes), and
+  `_localRehearsalProblem` ties only `h.length == 33 && h[0] == 0x00`, the hash `mload(add(h, 33))`. Two new tests,
+  two moved to the 33-byte form (RehearsalGuard 7 / 7); mutants RG11, RF5, RF6 new and RG9, RF1, RF2 re-pointed, 11 / 11
+  and 6 / 6 killed (RG11 by `test_AF_136_aHashStartingWithEFPassesTheGate` and the probe test).
+- **Rehearsal (runbook §9 (A6b)):** one attempt on a fresh fork at 23,926,200, keeper `e84f5648`, Node 24.21.0,
+  02:57–03:01 UTC: every step passed, no 429 or `-32603`. Byte-identical to (A6): the predictions (18, report §12),
+  bundles 1–2, canary-fund, claims. Fork-time only: nine canary launch bundles and sidecars (deadline +10 s; the
+  bUSDC-ARGUS terms hash through the basket's `minCrankRaw`, set from ARGUS's TWAP at admission: recomputing with
+  (A6)'s logged value gives (A6)'s hash), the keeper fixture (`actionId`s, `finishedAt`), the anvil config (the run's
+  Safe). Committed set restored; the log section, Safe state and sqlite went to the scratchpad. Peak memory: forge
+  2.13 GB resident, anvil 0.40 GB, node 0.35 GB, sampled total 2.82 GB. anvil stopped; `~/.foundry/anvil/tmp` (796 MB,
+  1 entry) removed.
+- **Checks:** forced full `forge build -D warnings` 341 files ok, 1,376 s, max resident 9.47 GB; `make test` 70
+  suites, 690 / 690 (217 s); `make sizes` ok (unchanged); `make pytests` 323 / 62 / 6 / 18; `check-reqs --strict` PASS
+  (119 / 119; 32 / 32); `make audit-index` 0 misses; `make mutate-check` 461 valid; `pymutate --check` 229 valid; `make
+  session-log` ok; **`make ci` with `ARC_RPC_URL`: passes** (375 s); `make test-fork` 26 suites, **199 / 199 in one
+  pass** (49 s, no re-run).
+- **Tag:** `git ls-remote --tags origin portal9-audit-2026-10-19` empty (only `-10-14` is on origin; **corrected
+  2026-10-21 (am-7), run A9:** true then; pushed to `origin` 2026-10-20, tag object `15dc369a` → `3fe7f7b7`), so the local tag
+  was deleted and made again, annotated, on this branch's tip after the hand-off commit; `portal9-audit-2026-10-14`
+  (`e1fac943`) untouched.
+- **Found, not fixed:**
+  1. **`make test-fork` passed in one go this time** (A6's found #2 said it does not against the official endpoint):
+     the pinned-block reads were most likely served by Foundry's local RPC cache (`~/.foundry/cache/rpc`, 71 MB). A
+     clean machine should still expect A6's 429s.
+  2. **A canary bundle on a TWAP-priced basket is never byte-reproducible across rehearsals**: the basket's
+     `minCrankRaw` comes from the live price at admission, so bUSDC-ARGUS's `expectedTermsHash` moves with fork time
+     (as every launch deadline does). Comparisons of the `.anvil` set must allow it.
+  3. **`forge fmt --check` reports 13 diffs in `script/Portal9DeployBase.sol`**, the same 13 at `fe49483b`: none in
+     the lines this run changed, and `fmt-check` is not in `make ci`.
+  4. **3 of the run's 797 local blocks have `0xEF…` hashes** (23,926,216, 23,926,427, 23,926,789); which block each
+     gated call probed was not pinned down, so the live run is not claimed as a hit; the unit test is the proof.
+
+## 2026-10-21 (am-5) — P9 audit final, run A7: stale hand-off lines and the mutation runner's fork skip (AF-138…AF-144)
+
+- **Branch:** `portal9/audit-final-1`, from `3fe7f7b7` (run A6b's hand-off, tagged `portal9-audit-2026-10-19`);
+  `git status` clean at the start; not pushed; no tag moved or re-made. Untouched: the root `SESSION_LOG.md`,
+  `contracts-portal9/src/` and `script/` (`git diff 3fe7f7b7 HEAD -- contracts-portal9/src contracts-portal9/script`
+  empty). No RPC: `ARC_RPC_URL` was not set on this machine.
+- **Brief:** M's run-A7 brief (2026-10-21): correct the stale documents before the Potato hand-off, give the mutation
+  runner a way to skip a list's fork suites (AF-123), check `deploy.requiredAddresses`, and log what is left alone.
+- **Commits:** `6fb86a54` (item 1, AF-138, the runbook), `0050ed12` (item 2, AF-139, the deploy-scripts report),
+  `1defac3c` (item 3, AF-140, the hand-off, `DECISIONS_TREE.md` §6, the workflow comment), `6eeb3124` (item 4, AF-141,
+  spec v2.32), `953fe225` (item 5, AF-142, §4.8 and DR-OPS-40), `9ab6d528` (item 7, AF-144, runbook §2),
+  `cca71b78` (item 6, AF-143, `mutate.py --no-fork` and its tests), and the records commit (item 9:
+  `P9_AUDIT_FINAL_CHANGES.md` §4.12, AF-123, §4.11, §6, §8; `AUDIT_CHANGELOG.md` (am-5); `AUDIT_TEST_INDEX.md` §32;
+  this log).
+- **Item 1, the preflight re-run:** `preflight.py` offline on the production config at `3fe7f7b7`: **15 problems**
+  (the seven required role addresses, `safeCreationTx` and `identityColdSigner` null; `safeOwners`, `safeThreshold`
+  null; `measuredAtBlock` the R12b pin; the signer set empty; the approval's sha256 null; no `--rpc-url`), exit 1; the
+  anvil config 21. The live count is not re-measured.
+- **Item 6, the proofs:** (1) `mutate.py --target portal --only P21f,P21g --no-fork`, `ARC_RPC_URL` unset: the
+  skipped suite `test/p1d/fork/ArgusV6P1dFork.t.sol` named in the log, the summary and stdout; baseline 92 / 92 on six
+  non-fork suites; **P21f KILLED** (7 failing, `test_AF120_hijackOfAContractVictimLandsElsewhere` among them), **P21g
+  KILLED** (2, `test_AF121_contractWalletLaunchNamesTheContract`, `test_AF121_impersonationLaunchNamesTheImpersonator`);
+  exit 0, 387 s. (2) The default path: no `ARC_RPC_URL` here, so no live full run (none was possible: the brief needs no RPC). Instead, the runner as it was at `3fe7f7b7` and the new one, on the same default (no `--no-fork`) run, `--target feerouter --only R1,R2`: the same `--match-path` glob, R1 and R2 KILLED by both, `results.json` equal apart from seconds, exit 0 both; and on `--target portal` without `ARC_RPC_URL` both refuse before cloning (the new message adds the `--no-fork` hint). The 12 unit tests cover the `ARC_RPC_URL`-set path (glob, environment, verdicts, exit code unchanged). (3) 12 unit tests (`tools/mutate/test_mutate.py`), 12 / 12.
+- **Item 7, `deploy.requiredAddresses`:** read by nothing (only `measure.py` writes it, from `INPUT_ADDRESSES`;
+  `test_preflight.py` asserts it names no `lockVault`); aligning the config would change no prediction, bundle or test,
+  but step 1's mandatory re-measure rewrites it to 5, and `measure.py` is outside this run's allowed files: **left,
+  documented in runbook §2**.
+- **Item 8, left alone:** the `treasuryAddOn` check (it cannot be written until Potato gives the add-on's address and
+  type, Q-15), and the config's `.spec` / `.status` fields (left on purpose, SH §8).
+- **Checks:** `make pytests` deploy-config 323, eventscan 62, crank replay 6, check-reqs 18; `tools/mutate/test_mutate.py` 12 / 12 (not in `make pytests`); `tools/check-reqs --strict` PASS (119 / 119; amended since v2.29 32 / 32); `make audit-index` 0 misses (850 rows with §32); `make mutate-check` 40 lists, 461 mutants, all valid; `pymutate --check` 9 lists, 229, all valid; `make session-log` ok (the frozen blob); `git diff 3fe7f7b7 HEAD -- contracts-portal9/src contracts-portal9/script` empty. No forge build (the mutation runs compiled incrementally in their scratch clones); no `make test` / `make ci` (no `src/`, `script/` or `test/` change).
+- **Found, not fixed:**
+  1. **`tools/mutate/test_mutate.py` is not in `make pytests`:** `PYTEST_DIRS` (`contracts-portal9/Makefile:117`) does
+     not list `../tools/mutate`, so neither `make pytests` nor `make ci` runs the 12 tests; the Makefile was outside
+     this run's allowed files. A one-line change adds it.
+  2. **Keeper run B8 is on the keeper branch but not reconciled here:** `portal9/audit-final-1-keeper` is at
+     `317b6a6c` (B8 items 1–2, `cccbc33e`, `317b6a6c`), while the hand-off's "Final heads" and §4.11 still name
+     `e84f5648`. §4.8 row 6 is marked pending B8.
+  3. **`preflight.py`'s docstring still shows `--rpc-url "$ARC_RPC_URL"`** (its `--help`), which AF-13's tools refuse
+     (they take the `arc` / `arc2` aliases); the runbook's command is right.
+  4. **`DECISIONS_TREE.md` §6 also said K2, S1 and S2–S4 were OPEN**; corrected with the hand-off (item 3), its count
+     now 15 open; the other rows were not re-checked.
+  5. **Bundle 1's gas (2,008,555) is R17's, for 27 calls**; the 31-call bundle's gas was not re-measured here.
+
+## 2026-10-21 (am-6) — P9 audit final, run A8: keeper run B8 and site run C7 reconciled, run A7's leftovers, the hand-off tag
+
+- **Branch:** `portal9/audit-final-1`, from `d7ccc1ed` (run A7); `git status` clean at the start; not pushed (no
+  branch, no tag). Untouched: the root `SESSION_LOG.md`, `contracts-portal9/src/` and `script/` (`git diff 3fe7f7b7
+  HEAD -- contracts-portal9/src contracts-portal9/script` empty), and the keeper and site worktrees (read only, `git
+  -C`; both still clean at the end). No RPC.
+- **Brief:** M's run-A8 brief (2026-10-21): record the final fix runs, clear run A7's leftovers, make the hand-off tag.
+- **Commits:** `af02f958` (item 2a, AF-165), `71b22b5d` (2b, AF-166), `d6b6a83e` (2c, AF-144 aligned), `36aca614`
+  (2e, AF-168), `887e11f2` (item 1, the reconcile: §4.13 AF-145…AF-164; AF-129, AF-130, AF-142, §4.8 row 6, AF-118,
+  register DR-S-02 (am-6)), `156d6b68` (item 3, the hand-off documents), `a4945a79` (2d, AF-167, `DECISIONS_TREE.md`),
+  and the records commit (item 6: §4.13's own rows AF-165…AF-168, AF-144, §6 run A8's checks, §8;
+  `AUDIT_CHANGELOG.md` (am-6); `AUDIT_TEST_INDEX.md` §33; this log).
+- **Item 1:** keeper `rev-parse HEAD` = `09850bac` and site = `f7618e8d`, as expected; all 11 B8 commits and 7 C7
+  commits exist and are ancestors of their heads (and are the only commits since `e84f5648` / `8d47e8f3`). Rows
+  AF-145…AF-152 (B8), AF-153…AF-159 (C7), residuals AF-160…AF-164 (B8 found #1, #3–#6; #2 into AF-130; #7 a record).
+- **Item 2c:** `measure.py` `REQUIRED_ADDRESSES = INPUT_ADDRESSES + CANARY_ADDRESSES`, written as
+  `deploy.requiredAddresses`; `preflight.py` imports it. Both configs carry the 7. `predict` on a filled copy of the
+  anvil config in the git-ignored `docs/portal9/deploy/etherscan/a8-tmp/` (the rehearsal Safe `0xA9BF19e9…95c5` and its
+  creation transaction from the log): **byte-identical** to the committed `.anvil` predictions; offline `bundle`
+  rewrote bundles 1–2's `.anvil` files with no change; the copy deleted. `make test` 70 suites, 690 / 690.
+- **Item 2e:** run A6's committed rehearsal log: bundle 1, one Safe transaction at nonce 1, **gasUsed 2,524,016**, 31
+  calls (the `.anvil` configure bundle has 31); bundle 2 2,884,576; signer set 238,241.
+- **Item 2d:** delegated to a helper agent, then spot-checked (`[rpc_endpoints]` is `arc` only; the keeper's
+  ProtocolFeeUpdated monitor exists at `09850bac`; 256 rows).
+- **Checks:** `make pytests` deploy-config 324, eventscan 62, crank replay 6, check-reqs 18, mutate 12;
+  `tools/check-reqs --strict` PASS (119 / 119; 32 / 32); `make audit-index` 0 misses (851 rows with §33); `make mutate-check` 40
+  lists, 461 mutants; `pymutate --check` 9 lists, 229, all valid; `make session-log` ok; keeper `npm run typecheck`
+  clean, `npm test` 745 / 744 pass / 0 fail / 1 skipped; site `recompute-selectors-c6.py` 79 checked, 0 not matching;
+  the src/script diff empty.
+- **Found, not fixed:**
+  1. **`portal9-audit-2026-10-19` is on `origin`** (`git ls-remote --tags origin`: the same tag object `15dc369a` →
+     `3fe7f7b7`), while runs A6b and A7 call it "local, not pushed". Not moved; the new tag is local only.
+  2. **The B8 residuals** AF-160…AF-164 (keeper, M; AF-163 Potato) stay OPEN.
+  3. `DECISIONS_TREE.md` counts the same signer input three times (DR-OPS-01, DR-OPS-37, §6 G4); CI billing's owner
+     differs between the hand-off (Potato) and §4.11 (M, for the runner and hosted runs).
+
+## 2026-10-21 (am-7) — P9 audit final, run A9: keeper run B9 reconciled, the tag status corrected, the hand-off tag re-made
+
+- **Branch:** `portal9/audit-final-1`, from `f3a4db60` (run A8); `git status` clean at the start; not pushed (no
+  branch, no tag). Untouched: the root `SESSION_LOG.md`, `contracts-portal9/src/` and `script/` (`git diff 3fe7f7b7
+  HEAD -- contracts-portal9/src contracts-portal9/script` empty), and the keeper and site worktrees (read only, `git
+  -C`; the keeper's tests run in place, both still clean at the end). No RPC.
+- **Brief:** M's run-A9 brief (2026-10-21): record keeper run B9 and re-make the hand-off tag on the final heads.
+- **Commits:** `1e3636ff` (item 1, the reconcile: §4.14), `13563feb` (item 2, the tag status), `5f1eef01` (item 3, the
+  hand-off documents), and the records commit (item 4: §6 run A9's checks, §8; `AUDIT_CHANGELOG.md` (am-7); this log).
+- **Item 1:** keeper `rev-parse HEAD` = `379218e2`, as expected; `1943a957`, `125b7153`, `aa623940`, `379218e2` exist,
+  are ancestors of the head and are the only commits since `09850bac`. Site still `f7618e8d`. AF-160, AF-162, AF-164
+  DONE; AF-169…AF-172 from B9's found #1–#3 (#2 split in two); B9's #4 (B8's residuals stand) adds no row. Counts: 151
+  rows; DONE 125, CLOSED 5, DONE in part 4, INPUT 2, WAITING 2, OPEN 13. Not final: 21 (M 10, Potato 8, Andrew 3).
+- **Item 2:** `git ls-remote --tags origin "portal9-audit-*"`: `-10-14` and `-10-19` (`15dc369a` → `3fe7f7b7`). Every
+  "local, not pushed" / "never pushed" for `-10-19` given a dated note (it was true at run A6b, stale from the push on
+  2026-10-20); records of what a run saw then are kept, with the note beside them.
+- **Item 3:** `POTATO_HANDOFF.md`, `PORTAL9_SCOPE_AND_HANDOFF.md` (a new run-A9 bullet; run A8's marked superseded),
+  the runbook header, `OPEN_QUESTIONS_FOR_POTATO.md`, `PORTAL9_DECISIONS_CHANGELOG.md`, `PORTAL9_VESTING_VAULT.md`,
+  P9_AUDIT_FINAL_CHANGES §1: keeper `379218e2`, site `f7618e8d`, the tag on run A9's tip.
+- **Checks:** `make pytests` deploy-config 324, eventscan 62, crank replay 6, check-reqs 18, mutate 12;
+  `tools/check-reqs --strict` PASS (119 / 119; 32 / 32); `make audit-index` 0 misses (851); `make mutate-check` 40
+  lists, 461 mutants; `pymutate --check` 9 lists, 229, all valid; `make session-log` ok; keeper (Node 24.21.0) `npm run
+  typecheck` clean, `npm test` 749 / 748 pass / 0 fail / 1 skipped (89 s); site `recompute-selectors-c6.py` 79
+  checked, 0 not matching; the src/script diff empty.
+- **Tag:** `git ls-remote --tags origin portal9-audit-2026-10-21` empty, so run A8's local tag (on `f3a4db60`) is
+  deleted and made again, annotated, on this branch's tip after this commit; `-10-19` and `-10-14` untouched.
+- **Found, not fixed:** none new. The OPEN rows stand with their owners (§4.14); AF-170 and AF-171 are accepted, M may
+  veto.
+
+## 2026-10-21 (am-8) — P9 audit final, run A10: the last stale lines before the hand-off (AF-173…AF-175)
+
+- **Branch:** `portal9/audit-final-1`, from `67caa621` (run A9; the tag `portal9-audit-2026-10-21`, both on `origin`);
+  `git status` clean at the start; not pushed. Docs only. Untouched: the root `SESSION_LOG.md`, every `AUDITED_PATHS`
+  entry (`tools/portal9-deploy:282-284`; `git diff 67caa621 HEAD -- <path>` empty for all nine), and every tag. No RPC.
+- **Brief:** M's run-A10 brief (2026-10-21): the tag's status, the external audit's scope, `$AUDIT`'s form.
+- **Commits:** `35112cf7` (item 1), `9ae665ef` (item 2), `472d5a89` (item 3), and the records commit (item 4: §4.15
+  AF-173…AF-175, §6 run A10's checks, §8; `AUDIT_CHANGELOG.md` (am-8); this log).
+- **Item 1 (AF-173):** `git ls-remote`: `portal9-audit-2026-10-21` = tag object `3253f21f` → `67caa621`. "Local, not
+  pushed" for it corrected at `POTATO_HANDOFF.md` :33, `PORTAL9_SCOPE_AND_HANDOFF.md` :16-17 and P9_AUDIT_FINAL_CHANGES
+  §1 (:178-179). Kept as written: run A8's block (its tag on `f3a4db60` was never pushed), `AUDIT_CHANGELOG.md` (am-6)
+  and (am-7), and this log's (am-7), records of what those runs saw.
+- **Item 2 (AF-174):** `git rev-parse 3fe7f7b7:<path>` vs `67caa621:<path>`: `tools/portal9-deploy`,
+  `tools/deploy-config`, `tools/portal9-eventscan` differ (run A8, `71b22b5d`, `d6b6a83e`); `tools/portal9-broadcast`,
+  `foundry.toml`, `src`, `script`, `lib` equal. So the scope is the tree at `67caa621`. Row 5, AF-48 and
+  `DECISIONS_TREE.md` §6 say so; `DECISIONS_REGISTER.md` has no scope entry. M's ruling unchanged.
+- **Item 3 (AF-175):** `audit_problems` (`tools/portal9-deploy:305-306`) refuses anything but `[0-9a-f]{40}`. Runbook
+  row 16 and the report §5.3 step 1 say so, with today's value `67caa621fed53c2586a66d9d6df3e415ba30d76e`.
+- **Checks:** `make pytests` deploy-config 324, eventscan 62, crank replay 6, check-reqs 18, mutate 12;
+  `tools/check-reqs --strict` PASS (119 / 119; 32 / 32); `make audit-index` 0 misses (851); `make session-log` ok;
+  the nine `AUDITED_PATHS` diffs against `67caa621` empty; `git ls-remote --tags origin "portal9-audit-*"` unchanged
+  (`-10-14`, `-10-19`, `-10-21` → `67caa621`).
+- **Found, not fixed:** none. The 21 rows not final stand with their owners (§4.14).
+
+## 2026-10-25 (am-9) — P9 audit final, run A12: Portal 9's price routes after run A11 (AF-176…AF-183)
+
+- **Branch:** `portal9/audit-final-1`, from `ce96e4b9` (run A10); `git status` clean at the start; not pushed; no tag
+  made, moved or deleted. Untouched: the root `SESSION_LOG.md`, `contracts-portal9/src/` (`git diff 3fe7f7b7 HEAD --
+  contracts-portal9/src` empty; the 18 predicted addresses unchanged), `~/argus/p9-af-keeper` (keeper run B11 was
+  working there; the rehearsal used a separate clean worktree of `0220297c`, made with `git worktree add` and removed at
+  the end) and the site worktree (read only). **Changed audited paths:** `contracts-portal9/script`,
+  `tools/deploy-config`, `tools/portal9-deploy`, `tools/portal9-broadcast`, `tools/portal9-eventscan`: the next
+  hand-off tag's audit scope includes them. RPC: `ARC_RPC_URL` (the official host) through `--rpc-url arc`; it serves
+  10,000-block `eth_getLogs` ranges and 429s about every second request, so the full measurement ran at about one
+  request per second (3,319 s for 5,248 requests; the v4 `Initialize` scan 2,207 chunks once).
+- **Brief:** M's run-A12 brief (2026-10-25): WETH not admitted at deploy (I2 reversed for WETH only), EURC's second
+  TWAP pool (PRICE-1 reversed for EURC only), build all three: the factory enumeration in `measure.py`, a canary fallback
+  in the tooling, a runbook procedure for adding or replacing a price pool.
+- **Commits:** `5fe844f6` (item 1, WETH out at deploy), `243ecc15` (item 2, the WETH admission procedure, `price_pools.py`,
+  `verify_batch.py`'s price-pools kind), `1f477c6c` (item 3, EURC's second pool: the re-measured configs, the generated
+  constants, the spec line, register DR-C-107 and DR-C-108; `7af169ad`, its follow-up: the IA3 fixtures `test/ia/fixtures/j-*`
+  regenerated from the new config, found by `make test`), `09ce25ec` (item 4, the enumeration, the cardinality guard,
+  `LOG_CHUNK`, `remeasure.py routes`, the v4 pool index), `817341cb` (item 5, the canary manifest, `--skip-unpriced`, the
+  drained-quote path, the manifest in every later step), `b0907906` (item 6, runbook §6.5), `71afa269` (item 7, the
+  rehearsal's regenerated `.anvil` set and fixtures, runbook §9 (A12)), and the records commit (item 9; item 8 is report
+  only). Items 1 and 3 share one re-measure: commit 1 carries `measure.py`'s `NOT_AT_DEPLOY` and the count pins, commit 3
+  the regenerated configs and constants, so `make ci` is green from commit 3 on, not between.
+- **Item 1:** `NOT_AT_DEPLOY["WETH"]` with run A11's reason; the config keeps WETH (`admitAtDeploy` false,
+  `notAdmittedReason`, its pool measured); `CheckPortal9` counts the config's admitted quotes; bundle 1 29 calls; eight
+  canaries at Safe tx nonces 3–10, the fund 11, the claims 12, the unpause 13 (`nonce()` 14); the funding rows, the
+  deploy-scripts report, every test that pinned seven or nine. No basket uses WETH (USDC/EURC, USDC/ARGUS).
+- **Item 2:** runbook §6.4 with the exact calls and their argument sources (the temp config's `quotes.WETH`);
+  `price_pools.py bundle --quote WETH --admit`; `verify_batch.py` kind "price pools" (`pool_rule_problems`).
+- **Item 3:** the v3 fee-500 EURC/USDC pool `0x6fd5F2fb831940DcD61A98c5B3aCB7D8C6f3bFc1` (`getPool(EURC, USDC, 500)`;
+  44,287 hex chars of code and cardinality 1,000 at the pin, observation 0 at ts 1790703274, ceiling 999 s: enough
+  history for the 600 s floor). Both configs re-measured at the pin with the fixed head 24,004,120 (the cache was empty).
+  Diff (`remeasure.py diff`, 65 changed values): EURC's second pool (window 960 s, floor 517,077,775,894; at the pin
+  $45,957 balances, cost $1,129 to move 5% over the window, flagged as not reaching $10,000, headroom 15.8), EURC's price
+  1125575077889346560 → 1125687641025010880 (the two-TWAP mean) and `minCrankRaw` 888435 → 888346, `maxDeviationBps`
+  0 → 25, WETH's `admitAtDeploy` and `notAdmittedReason`, the EURC-derived bUSDC-EURC unit 444217 → 444173 (and its
+  expected value), the flags (two new EURC v3 lines), the head check's rows for the new pool, `rpc.methods` (the
+  generator's text). **Every other quote's values unchanged.** The anvil config: the same 65 (its `_standIns` header
+  kept: `keep_inputs` re-heads a rehearsal config). `arc_constants.py --write-sol`: `Quote("EURC", …, 25)`,
+  `Quote("WETH", …, false, false, 0, 0)`, 8 `pricePools()` rows. The spec's "7 price pools" line amended in place.
+- **Item 4:** the enumeration (v3 fee tiers 100/500/3000/10000, Aero spacings 1/50/100/200/2000/10, the hookless v4
+  pools: 261 of 241,180 `Initialize` logs from the PoolManager's deployment block 1,948,056, cursor 24,004,120 in
+  `docs/portal9/deploy/portal9-v4-pools.json`); 280 pools scored at the pin (8 routed): every winner is the committed
+  route; the candidates are not eligible (cardinality ≤ 1, dust, or v4 cross-checks); the cardinality guard;
+  `LOG_CHUNK` 10,000; `remeasure.py routes`; 14 tests in `test_measure.py`, 2 in `test_remeasure.py`.
+- **Item 5:** `CanaryPortal9.s.sol` `_buildSet` / `_quotes` (the skip list, the manifest), `tools/portal9-deploy bundle
+  --skip-unpriced`, the manifest and `canary-manifest --drop`, `tools/portal9-broadcast` (12.5's nonce from the
+  manifest), `tools/portal9-rehearsal` (counts and nonces from the manifest), `verify_batch.py` and the eventscan
+  (skipped / dropped excluded); runbook §6.3 (the drained-quote path, step 5) and its stop table, §8; 7 tests in
+  `test_portal9_deploy.py`, 3 forge tests, 2 eventscan tests; 28 mutants (`deploytools-a12.json`).
+- **Item 6:** runbook §6.5, the six steps.
+- **Item 7:** `tools/portal9-rehearsal --fresh all` on a fresh anvil 1.7.1 fork of Arc at 23,926,200 with a clean worktree of the keeper at `0220297c` (Node 24.21.0; `git worktree add`, removed after), 3 min 57 s, every step passed in one attempt: bundle 1 29 calls (2,338,555 gas), stage A 17 tx 38,232,544 gas and stage B 9 tx 5,386,836 gas (unchanged), `CheckPortal9` 256 / 0, the manifest 8 canaries (6 quotes + 2 baskets, 0 skipped), eight canary Safe transactions at nonces 3–10 (11.21–11.84M gas), the fund at 11 (6 transfers), `PORTAL9_CANARY_CONVERGED 8/8` after 100 blocks, the keeper's `rehearse-p9` `expectedLaunches` 8 (from the config's admitted quotes and baskets) = 8 discovered = the manifest's count, 30 passes, 0 refusals, 71 sends all proved, the claims at 12, the unpause at 13 (`nonce()` 14); the `.anvil` set regenerated (the WETH canary files removed, the manifest added, both anchor sheets regenerated against the fork), the predicted file byte-identical (runbook §9 (A12))
+- **Checks:** `forge build --force -D warnings` 342 files ok, 1,442 s solc (1,445 s wall), max resident 8.74 GB, peak
+  footprint 4.11 GB; `make test` 71 suites, 693 / 693 (234 s); `make ci` (`ARC_RPC_URL` set) passes, 6 min 12 s; `make
+  test-fork` 26 suites, 198 / 199 in the first pass (53 s; `test_deployScripts_launchEveryQuoteAndBasket` on an endpoint
+  `-32603`), the one re-run alone PASS (4.4 s): 199 / 199; `make pytests` deploy-config 358, eventscan 64, crank replay 6,
+  check-reqs 18, mutate 12; `tools/check-reqs --strict` PASS (119 / 119; 32 / 32); `make audit-index` 0 misses (864 rows,
+  §34); `make mutate-check` 40 lists, 461 mutants; `pymutate --check` 10 lists, 257 mutants, all valid; `make session-log`
+  ok (the frozen blob `90ece721`); `git diff 3fe7f7b7 HEAD -- contracts-portal9/src` empty; the 18 predicted addresses
+  (`portal9-predicted-addresses.anvil.json`) byte-identical to `3fe7f7b7`'s.
+- **Item 8 (report only):** keeper `0220297c`: `keeper/scripts/rehearse-p9.ts:102`; `keeper/test/rehearse-p9.test.ts:15,
+  :17-18, :26, :33, :63, :139`; `keeper/docs/FOLLOWUP_2026-10-12.md:163, :171, :175`; `keeper/docs/GK-15_DRIVER.md:5`;
+  nothing outside `keeper/` on that branch. Site `f7618e8d`: §4.16's AF-183 list (its copies of this branch's older
+  files). The keeper's `p9:price-liquidity-warn` and `p9:route-thin` do not exist at `0220297c` (`p9:price-liquidity`
+  and `p9:deeper-pool` do).
+- **Found, not fixed:**
+  1. The official host rate-limits bursts (a 429 about every second request): a first enumeration costs ~55 min; the
+     cursor and the cache make re-runs fast. `measure.py --no-enumerate` skips it.
+  2. The keeper's `rehearse-p9` expects one launch per admitted quote and basket from the config: a skipped or dropped
+     canary makes its count differ from the manifest's until the keeper reads the manifest (AF-183, M / the dev team).
+  3. The committed configs' `rpc.methods` text lacked `eth_getCode` (the generator writes it since IA-R3b); now written.
+  4. `test/ia/fixtures/j-*-config.json` are hand-maintained copies of the committed config plus one deviation each, so a
+     re-measure silently strands them until `make test` fails at `_requireMeasuredPins` (regenerated here, `7af169ad`); a
+     generator for them would remove the step.
+  5. `_quotes` in the fork test harness points at no manifest (`_manifestPath` override): a committed production manifest
+     with a skipped canary would otherwise change the fork tests' canary set.
+
+## 2026-10-25 (am-10) — P9 audit final, run A13: keeper runs B11 and B12 reconciled, the manifest's chain and Safe, the hand-off tag `portal9-audit-2026-10-25` (AF-184…AF-201)
+
+- **Branch:** `portal9/audit-final-1`, from `6660bfaf` (run A12); `git status` clean at the start; not pushed; **the
+  annotated tag `portal9-audit-2026-10-25` made on the tip after the records commit, local, not pushed**; no earlier tag
+  moved (`-10-14`, `-10-19`, `-10-21` as they were, the last two on `origin`). Untouched: the root `SESSION_LOG.md`,
+  `contracts-portal9/src/` (`git diff 3fe7f7b7 HEAD -- contracts-portal9/src` empty; the 18 predicted addresses
+  byte-identical), `contracts-portal9/script/`, `~/argus/p9-af-keeper` (read with `git -C`; the rehearsal and the keeper
+  checks used a clean temporary worktree of `14a9c77d`, `git worktree add`, `npm ci` 17 packages, removed at the end) and
+  `~/argus/p9-af-site` (read only; tip `f7618e8d`). **Changed audited path:** `tools/portal9-deploy` (item 1), so the tag's
+  audit scope is its tree: `src/` = `3fe7f7b7`'s, `script/` and `tools/deploy-config` as changed by runs A12 and A13. RPC:
+  `ARC_RPC_URL` (the official host) on anvil's argv and through `--rpc-url arc`; never printed.
+- **Brief:** M's run-A13 brief (2026-10-25): close out the price-route work and make the next hand-off tag (seven items).
+- **Commits:** `141ac79f` (item 1, the manifest's `chainId` and `safe`), `a4464b38` (item 2, the runbook lines that predate
+  keeper run B12), `94894fd8` (item 3, keeper runs B11 and B12 reconciled: §4.17), `31e0c4fd` (item 4, the rehearsal with
+  the final keeper), and the records commit (item 6; item 5 is the checks, item 7 the tag).
+- **Item 1:** `tools/portal9-deploy` `canary_manifest` writes `chainId` and `safe` from the config (`manifest_identity`:
+  a positive integer and a non-zero address, never typed or defaulted); `cmd_bundle` checks them against the RPC's
+  `eth_chainId` and every canary batch's `chainId` / `createdFromSafeAddress` before writing (`manifest_identity_problems`);
+  `load_manifest(path, cfg)` requires both keys and refuses another chain or Safe (case-insensitive), so an A12 manifest is
+  refused by name; `--drop` keeps them (`dict(man)`; pinned); `print_plan` shows them. The committed `.anvil` manifest
+  regenerated by item 4's rehearsal (`chainId` 5042, `safe` the rehearsal Safe `0xa9bf…95c5`; nothing else changed). Tests:
+  `CanaryManifest` `test_A13_*` (4) and the extended `test_load_manifest_refuses_a_missing_or_short_file`; mutants
+  `deploytools-a13.json` (8). The keeper's driver at `14a9c77d` checks `chainId` (5042) and `safe` (the bindings' Safe)
+  when present (`manifestPopulation`, `scripts/rehearse-p9.ts:187-190`): its test file passes 12 / 12 in the clean
+  worktree, and the rehearsal's report (`expectedLaunchesFrom` `manifest`) is its acceptance of the new manifest.
+- **Item 2:** runbook §6.3 (the skipped-quote path and step 5's dropped-canary path) and the 12.7 row: since keeper run B12
+  (`dc11cd59`) the keeper's `rehearse-p9` takes its expected launches from the manifest; the old text struck through, the
+  new dated. `AUDIT_CHANGELOG.md` (am-9)'s AF-183 paragraph carries the dated note. Runbook §9 (A12)'s record of the
+  `0220297c` driver kept as written.
+- **Item 3:** keeper tip `14a9c77d`; the twelve commits confirmed (`git -C ~/argus/p9-af-keeper log -1 <sha>` each): B11
+  `3eb75d53`, `c06397f7`, `9aeb6415`, `b004d36e`, `030c283f`, `382950ed`; B12 `be0953e0`, `0ec0f851`, `f4f57519`,
+  `432ded6b`, `dc11cd59`, `14a9c77d`. §4.17: AF-184…AF-188 (B11), AF-189…AF-192 (B12), the found-not-fixed items
+  AF-193…AF-197 (OPEN, M: the v4 in-range notional's ±2 % span; the band fallback at `maxDeviationBps` 0; no
+  native-currency v4 candidates; the unlaunched quote's TWAP guard at the route cadence, HANDOFF's #7 (the brief's #6);
+  the backfill's estimated pass count and the route alerts' silence about an incomplete backfill); A12's rows AF-180,
+  AF-181, AF-182 annotated, AF-183 DONE in part (the keeper side by `f4f57519` and `dc11cd59`; the site's lines OPEN,
+  Potato). The site tip is still `f7618e8d`: a grep of `docs/portal9/site/*.md` for seven / nine / eight / six quotes or
+  canaries, Safe tx nonces, `maxDeviation`, two TWAP pools and the fee-500 pool finds nothing but
+  `SITE_SPEC_FOR_POTATO.md:777` (a WETH seed) and `APPENDIX_B_PR144_LOGIC.md:42`'s unrelated "eight rules": the site spec
+  itself pins none of the changed counts, as run A12's item 8 said.
+- **Item 4 (runbook §9 (A13)):** `tools/portal9-rehearsal --fresh all`, `REHEARSAL_KEEPER_ROOT` the `14a9c77d` worktree,
+  Node 24.21.0, `FOUNDRY_SKIP` every `test/` directory but `test/rehearsal`. **Two attempts**: attempt 1 (01:48 UTC) stopped
+  at step `usdc`, the fork's first upstream account fetch answering `-32603 internal error` (the official host); the anvil
+  was stopped, its state removed, a fresh fork started. Attempt 2 (01:50–01:54 UTC, 3 min 53 s wall) passed every step:
+  the predicted file equals the recomputed predictions; stage A 17 tx 38,232,544 gas, `prewire` 36 / 0, stage B 9 tx
+  5,386,836 gas; bundles 1–2 at Safe tx nonces 0–1 (2,338,555 and 2,966,090 gas); `CheckPortal9` 256 / 0; the manifest
+  8 canaries (6 quotes + 2 baskets), 0 skipped, built at block 23,926,252, **chain 5042, Safe `0xa9bf…95c5`**; eight canary
+  Safe transactions at nonces 3–10 (11.21–11.84 M gas), `allowance(Safe, Portal)` 0 after each; the fund at 11; 240 trades;
+  `PORTAL9_CANARY_CONVERGED 8/8` after 100 blocks; **the keeper's driver: `expectedLaunchesFrom` `manifest`, 8 expected =
+  8 discovered, 30 passes, 0 refusals, 71 sends all proved** (`crankBuy` 8, `crankLiquidity` 8, `pushTreasury` 8,
+  `claimDividendsFor` 9, `claimCreatorLeg` 8, `redeem` 8, `distribute` 8, `withdraw` 14; all five duties on each launch);
+  the claims at 12 (the Safe's USDC 1,169,622,756 unchanged); eight dry runs ok; the unpause at 13, `nonce()` 14.
+  **Diff against A12's committed set:** the manifest gained `chainId` and `safe` (and its `_comment` says so), nothing
+  else; the keeper report gained the driver's `expectedLaunchesFrom`, `canaryManifest`, `canaries`, `skippedCanaries`,
+  `droppedCanaries` (new `actionId`s and `finishedAt`, the same 71 sends and journal); the eight canary batches and the
+  fund batch with their sidecars differed only in fork-time values: the launch deadline word (1791572849 → 1791572689),
+  the price-dependent amounts the fork's clock moves (the EURC opening buy 44,421,737 → 44,419,516 and its `minTokensOut`,
+  the ARGUS / XAUM / EURC seeds and approvals, the baskets' mint amounts and terms hashes, the fund's five transfer
+  amounts) and so `meta.checksum`; the USDC, GBPA and cirBTC batches in the deadline alone; the claims batch unchanged.
+  **Committed:** the manifest, the keeper report, the log (the aborted attempt's four-line section included). **Not
+  committed:** the batches and sidecars (restored to A12's, so both anchor sheets and `test_runbook.py`'s pin stand), the
+  anvil config (the run writes the created Safe, its creation tx and the stand-in signers into it; restored), the run's
+  `.sqlite` and Safe-state files (removed).
+- **Checks:** `forge build --force -D warnings` 342 files ok, 1,441.7 s solc (1,444 s wall), max resident 9.91 GB,
+  peak footprint 4.11 GB; `make test` 71 suites, 693 / 693 (241 s); `make ci` (`ARC_RPC_URL` set) passes, 392 s (6 min 32 s: session-log, build
+  with no warnings, sizes unchanged (Portal 21,254, PartsFactory 22,930, LaunchMath 13,070), test 693 / 693 in 251 s,
+  reqs-strict, audit-index, pytests);
+  `make test-fork` 26 suites, 199 / 199 in the first pass (48 s; no endpoint-only failure to re-run); `make pytests`
+  deploy-config 362 (358 + 4), eventscan 64, crank replay 6, check-reqs 18, mutate 12; `tools/check-reqs --strict` PASS
+  (119 / 119; 32 / 32); `make audit-index` 0 misses (869 rows, §35's 5; checked again on the records commit);
+  `make mutate-check` 40 lists, 461 mutants; `pymutate --check` 11 lists, 265 mutants, all valid; `make session-log` ok
+  (the frozen blob `90ece721`); the keeper, read-only in the `14a9c77d` worktree (Node 24.21.0): `npm run typecheck`
+  clean, `npm test` 776 tests, 775 pass, 0 fail, 1 skipped (90.6 s), the worktree clean after; the site selector check
+  (`OUT=` this build's `out/`) 79 checked, 0 not matching; `git diff 3fe7f7b7 HEAD -- contracts-portal9/src` empty; the
+  18 predicted addresses byte-identical to `3fe7f7b7`'s.
+- **Item 6:** `POTATO_HANDOFF.md` (the run-A13 block: the heads, the tag, the scope, the backfill), `PORTAL9_SCOPE_AND_HANDOFF.md`
+  (the run-A13 bullet), `OPEN_QUESTIONS_FOR_POTATO.md`, `PORTAL9_VESTING_VAULT.md`, `PORTAL9_DECISIONS_CHANGELOG.md` (the
+  "Since" lines), `DECISIONS_TREE.md` §6 (the external auditor's scope), `PORTAL9_DEPLOY_SCRIPTS_REPORT.md` (`$AUDIT`),
+  `P9_AUDIT_FINAL_CHANGES.md` (§1, AF-48, AF-174, AF-175, §4.17's AF-200 / AF-201, the counts, §6, §8), `AUDIT_CHANGELOG.md`
+  (am-10), `AUDIT_TEST_INDEX.md` §35 (5 rows), this entry. **The keeper's first v4 backfill** (about 3,230 passes, about
+  27 h, at the default 1,000-block chunk; about 324 at a 10,000-block range) is to run during the keeper's `SEND=0` shadow
+  period, before deploy day.
+- **Item 7:** the annotated tag `portal9-audit-2026-10-25` on the tip after the records commit (its name free locally and on
+  `origin` first: `git ls-remote --tags origin 'portal9-audit-2026-10-25*'` empty); its message lists the contracts head (this records commit, in full), keeper `14a9c77d`, site `f7618e8d`, the spec
+  v2.32, the changelog (am-10), that `src/` is identical to `3fe7f7b7` while `script/` and `tools/deploy-config` changed
+  (runs A12, A13), that it supersedes `portal9-audit-2026-10-21` (on `origin`, not moved), and the rows still WAITING,
+  INPUT or OPEN with owners (§4.17); `git cat-file tag portal9-audit-2026-10-25` shows it, the run's final report gives
+  the tag object's hash. Not pushed.
+- **Found, not fixed:**
+  1. The official host answered `-32603 internal error` to the fresh fork's first account fetch once (attempt 1); the
+     retry on a fresh fork passed. Same class as run A12's `test_deployScripts_launchEveryQuoteAndBasket` endpoint failure.
+  2. The regenerated canary batches differ from the committed ones in fork-time values on every run (deadline, prices),
+     so a rehearsal that changes nothing real still rewrites 18 files and both anchor sheets fall stale; a run that only
+     re-anchors (or a comparison tool that ignores the fork-time words) would make "commit only real changes" mechanical.
+  3. `portal9-keeper-rehearsal.anvil.json`'s `canaryManifest` is an absolute path (the driver records the path it read);
+     a relative path would make the fixture machine-independent (keeper, M / the dev team).
+  4. The keeper's `HANDOFF.md` "Run B11" numbers its found items 1–8; the brief's "#6" (the unlaunched quote's TWAP guard)
+     is HANDOFF's #7 (its #6 is the spot-priced fresh candidate). §4.17's AF-196 names both.
+  5. `verify_batch.py`'s and the eventscan's manifest loaders read `skipped` / `dropped` only and do not check `chainId` /
+     `safe` (the batch's own chain and Safe are verified against the config there); `tools/portal9-deploy`'s loader does.
+
+
+## 2026-10-26 (am-11) — P9 audit final, run A14: the preflight after bundle 1, the stale hand-off lines, the hand-off tag `portal9-audit-2026-10-26` (AF-202…AF-208)
+
+- **Branch:** `portal9/audit-final-1`, from `95c04a77` (run A13, `portal9-audit-2026-10-25`); `git status` clean at the
+  start; not pushed; **the annotated tag `portal9-audit-2026-10-26` made on the tip after the records commit, local, not
+  pushed**; no earlier tag moved (`-10-14`, `-10-19`, `-10-21`, `-10-25` as they were). Untouched: the root `SESSION_LOG.md`,
+  `contracts-portal9/src/` (`git diff 3fe7f7b7 HEAD -- contracts-portal9/src` empty; the 18 predicted addresses
+  byte-identical), `contracts-portal9/script/`, `~/argus/p9-af-keeper` (read with `git -C`; the rehearsal and the keeper
+  checks used a clean temporary worktree of `14a9c77d` in the session scratch directory, `git worktree add`, `npm ci` 17
+  packages under Node 24.21.0 from Homebrew's `node@24`, removed at the end) and `~/argus/p9-af-site` (read only; tip
+  `f7618e8d`, its `recompute-selectors-c6.py` run against this build's `out/`). **Changed audited paths:**
+  `tools/deploy-config` (item 1) and `tools/portal9-broadcast` (text only, item 2d). RPC: `ARC_RPC_URL` was not set in
+  this session's environment; the official host was taken from `tools/deploy-config/rpc.py`'s `OFFICIAL_ENDPOINTS`
+  (`export ARC_RPC_URL=$(python3 -c '… print(rpc.OFFICIAL_ENDPOINTS[0])')`, never typed) and used on anvil's argv and
+  through `--rpc-url arc`; `ARC_RPC_URL_2` unavailable (the paid node), so no `--rpc-url-2` run; never printed.
+- **Brief:** M's run-A14 brief (2026-10-26): one tooling defect and the stale lines a hand-off review found, the checks,
+  a new hand-off tag (four items).
+- **Commits:** `327dd934` (item 1, the preflight after bundle 1), `0174e008` (item 2, the stale lines), `8fb56356` (item 3,
+  the rehearsal and the extension end to end), and the records commit (item 4's documents; the tag after it).
+- **Item 1 (AF-202):** `tools/deploy-config/preflight.py` `--safe-nonce N` (default 0): `expected_safe_nonce(n, approval)`
+  accepts N above 0 only when the approval record beside the config is an extension approval (`approve --extension`
+  wrote `extension`), else 0 with a refusal by name (a normal approval, no approval, a rehearsal config, an unreadable
+  file, a negative N); `live_problems(..., safe_nonce)` requires `nonce() == N` exactly (the mismatch names the resume);
+  `main` passes the gated value. Tests `test_remeasure.py` `A14PreflightSafeNonce` (5); deploy-config 367 / 367. Mutants
+  `deploytools-a14.json` (7) + F17 re-pointed: 8 / 8 KILLED (each run of the 367-test suite about 62 s). Runbook §2, §3.2
+  (the block reads N with `cast call … nonce()`), the deploy-scripts report §5.3 step 1, `tools/deploy-config/README.md`.
+- **Item 2 (AF-203…AF-206):** (a)–(h) as the brief lists them, each struck through and dated; (i) AF-194 corrected (XAUM,
+  ARGUS and GBPA are band 0 at deploy), §4.8 row 8 and Q-17 corrected, the second venues reported from the committed
+  files (no second TWAP pool for XAUM, GBPA or WETH; run A12's enumeration found every non-route candidate not
+  eligible; hookless v4 QUOTE/USDC pools in `portal9-v4-pools.json`: XAUM 16, GBPA 3, WETH 20, ARGUS 132; no depth
+  committed) and left as M's decision (AF-204, OPEN); (j) the v4 backfill's timing corrected in `POTATO_HANDOFF.md`,
+  `PORTAL9_SCOPE_AND_HANDOFF.md`, AF-189, AF-197, AF-201 (keeper `monitor-runner.ts:36`, `crank.ts:89-95`,
+  `handoff-check.ts:216-219` read at `14a9c77d`: the backfill starts at the `MONITOR` step after stage B; AF-205); (k) C3:
+  no contracts-branch document still calls it open; keeper `HANDOFF.md` §D row C3 and `docs/CUTOVER_RUNBOOK.md` §A.1
+  do, report-only (AF-206). **The sweep** (seven quotes, nine canaries, WETH at deploy, EURC on one pool, nonces 3–11 /
+  12 / 13 / 14, `67caa621` / `portal9-audit-2026-10-21` as current, outside struck text): fixed `AUDIT_PACKAGE_DRAFT.md:210`,
+  `DECISIONS_TREE.md:397`, `DECISIONS_REGISTER.md:186` and the DR-OPS-10 heading, `REQUIREMENTS.md` R-QR-4's ruling note,
+  `PORTAL9_DEPLOY_SCRIPTS_REPORT.md:18`, the runbook header's AF-12 line. **Left as they are, with the reason:** runbook §9's
+  (A12), (A6b), (A6), (final), (ai), (ah), (ag), (V5), (j), (g) tables and §6.3's dated A7 note (dated rehearsal records);
+  the report's dated AF-12 note (:213) and run-A5 note (:608) and its `MAP`/history lines; `PORTAL9_SCOPE_AND_HANDOFF.md`'s
+  (final) rehearsal table (:1070–1086) and its superseded-tag lines; `V5.md:142`, `TOOLING_D1.md:14, :75`,
+  `PORTAL9_P1A_REPORT.md`, `PORTAL9_P1A_FIXES.md`, `PORTAL9_DEPLOY_CONFIG_PROPOSAL.md` (phase reports of their day);
+  `DECISIONS_REGISTER.md:1538` (a dated 2026-10-16 note) and DR-OPS-10's body (marked history); `P9_AUDIT_FINAL_CHANGES.md`
+  §3.1's I2 ruling row, AF-71, AF-138 and §6's run-A5 rehearsal row (dated records); `POTATO_HANDOFF.md:121` (already
+  annotated by run A12); the `IA_*` and mutation reports' "9/9" (unrelated counts).
+- **Item 3 (AF-207):** `forge build --force -D warnings` 342 files ok, 1,468.5 s solc (1,471 s wall), max resident 9.09 GB,
+  peak footprint 4.11 GB; `make test` 71 suites, 693 / 693 (269 s); `make ci` (`ARC_RPC_URL` set) passes, 401 s (6 min 41 s:
+  session-log, build with no warnings, sizes unchanged (Portal 21,254, PartsFactory 22,930, LaunchMath 13,070), test
+  693 / 693 in 257 s, reqs-strict, audit-index 869 rows / 0 misses at `0174e008`, pytests 467); `make test-fork` 26 suites,
+  199 / 199 in the first pass (169 s; one suite 127 s on the official host); `make pytests` deploy-config 367 (362 + 5),
+  eventscan 64, crank replay 6, check-reqs 18, mutate 12; `tools/check-reqs --strict` PASS (119 / 119; 32 / 32); `make
+  audit-index` 0 misses (874 rows, §36's 5; checked on the records commit); `make mutate-check` 40 lists, 461 mutants;
+  `pymutate --check` 12 lists, 272 mutants, all valid; `make session-log` ok (the frozen blob `90ece721`); the keeper,
+  read-only in the `14a9c77d` worktree (Node 24.21.0): `npm run typecheck` clean, `npm test` 776 tests, 775 pass, 0 fail,
+  1 skipped (90.0 s), the worktree clean after; the site selector check 79 checked, 0 not matching; `git diff 3fe7f7b7
+  HEAD -- contracts-portal9/src` empty; `script/` unchanged since `portal9-audit-2026-10-25`.
+  **The rehearsal** (runbook §9 (A14)): three attempts on fresh anvil 1.7.1 forks at 23,926,200 (`127.0.0.1:8571`, Node
+  24.21.0, the keeper worktree at `14a9c77d`): attempts 1 and 2 (`--compute-units-per-second 100`) stopped at step `usdc`
+  on the official host's `-32603 internal error` at the fork's first account fetch (the host refuses bursts: probed by
+  hand, five spaced `eth_getTransactionCount` answers, then five refusals in a burst); attempt 3 at
+  `--compute-units-per-second 25` (11:49–11:53 UTC, 3 min 51 s) passed every step: stage A 17 tx 38,232,544 gas, stage B
+  9 tx 5,386,836, bundle 1 2,338,555, bundle 2 2,966,090, `check` 256 / 0, the manifest 8 canaries (6 + 2, 0 skipped) with
+  chain 5042 and Safe `0xa9bf…95c5`, **byte-identical to the committed one**, eight canary Safe transactions at nonces
+  3–10 (11.21–11.84 M gas), the fund at 11 (327,237), 240 trades all status 1, `PORTAL9_CANARY_CONVERGED 8/8` after 100
+  blocks, the keeper's driver `expectedLaunchesFrom` `manifest`, 8 = 8, 30 passes, 0 refusals, 71 sends all proved, the
+  claims at 12 (844,020; the Safe's USDC 1,169,633,256 unchanged), eight dry runs ok, the unpause at 13 (60,544),
+  `nonce()` 14. **The extension end to end** on the same fork at `nonce()` 14, in a temp copy of the `.anvil` config:
+  `freshness` 810 blocks old; `extend` 23,926,200 → 23,927,010, one line; `approve --by M --extension` on a copy without
+  `_standIns` (`--baseline` the copy before): 25 pinned values exact, `extension.measuredAtBlock` 23,927,010; `remeasure
+  check` PASSED; `preflight.py --safe-nonce 14` offline: the option accepted (15 refusals, all the rehearsal config's
+  stand-ins and "no --rpc-url"); with a normal approval: `--safe-nonce 14 above 0 is accepted only after bundle 1 … not an
+  extension approval`; `--rpc-url` on the loopback: refused before any request (RA-T-3); the live Safe checks run in
+  process against the fork (the official-endpoint and local-node guards left in the list): at 14 no nonce refusal, the
+  code hash, `VERSION()`, owners, threshold and creation transaction verified; at 0 exactly `the Safe's nonce() is 14, not
+  0: it has executed a transaction before bundle 1 (gate check 15)`. **Committed:** the log (attempt 3's section). **Not
+  committed:** the eight canary batches and the fund batch with sidecars (calldata words and checksums only; the claims
+  batch unchanged), the keeper report (71 `actionId`s and `finishedAt` only), the anvil config (restored), the run's
+  `.sqlite` and Safe-state files (removed); the manifest and the predicted file did not change.
+- **Item 4 (AF-208):** `POTATO_HANDOFF.md` (the run-A14 block; row 5's scope), `PORTAL9_SCOPE_AND_HANDOFF.md` (the run-A14
+  bullet), `OPEN_QUESTIONS_FOR_POTATO.md`, `PORTAL9_VESTING_VAULT.md`, `PORTAL9_DECISIONS_CHANGELOG.md` (the "Since"
+  lines), `DECISIONS_TREE.md` §6, `PORTAL9_DEPLOY_SCRIPTS_REPORT.md` (`$AUDIT`), `P9_AUDIT_FINAL_CHANGES.md` (the header,
+  Contents, §1's tag (run A13's paragraph moved from §2 D-1, where run A13 had left it, to the tag bullet), AF-48, AF-174,
+  AF-175, §4.18 (AF-202…AF-208, the not-final list of 29 with owners, the counts: 187 rows, DONE 153, CLOSED 5, DONE in
+  part 5, INPUT 2, WAITING 2, OPEN 20), §6, §8), `AUDIT_CHANGELOG.md` (am-11), `AUDIT_TEST_INDEX.md` §36 (5 rows), this
+  entry; then the annotated tag `portal9-audit-2026-10-26` on the tip (its name free locally and on `origin` first: `git
+  ls-remote --tags origin 'portal9-audit-2026-10-26*'` empty), message as run A13's: the contracts head in full, keeper
+  `14a9c77d`, site `f7618e8d`, spec v2.32, changelog (am-11), `src/` identical to `3fe7f7b7`'s, the paths changed since
+  `portal9-audit-2026-10-25` (`tools/deploy-config`, `tools/portal9-broadcast` text, the documents), the rows still
+  WAITING, INPUT or OPEN with owners (§4.18); `portal9-audit-2026-10-25` not moved. Not pushed. The run's final report
+  gives the tag's commit hash.
+- **Found, not fixed:**
+  1. The official host answers `-32603 internal error` to bursts of account reads at the pinned block (two of three
+     fresh-fork attempts failed at the first account fetch; a lower `--compute-units-per-second` passed). anvil's
+     `--fork-retry-backoff` does not retry a `-32603`. A rehearsal note for the next run: start anvil at 25 CU/s.
+  2. `preflight.py` never runs its live checks against a loopback node (RA-T-3, by design), so the extension's live
+     nonce check can only be rehearsed in process on a fork, as §9 (A14) did; the CLI path is production-only.
+  3. The `.anvil` canary batches and the keeper report change on every rehearsal in fork-time values and ids only (A13's
+     finding 2 again); a comparison tool that ignores those words would make "commit only real changes" mechanical.
+  4. Run A13 had placed its §1 tag paragraph in `P9_AUDIT_FINAL_CHANGES.md` under §2 D-1's "Background" instead of §1's
+     tag bullet; moved in this run's records commit.
+  5. `tools/deploy-config/fixtures/safe141-runtime.json` holds the factory and the singleton but not the SafeProxy runtime,
+     so a main-level preflight test cannot serve a canonical proxy code from a fixture; `A14PreflightSafeNonce` answers
+     the stub's code hash through the module's `keccak256` name instead (test only).
+  6. `ARC_RPC_URL_2` (the paid node) is not available in this environment, so no `--rpc-url-2` command was run; the
+     preflight's `--rpc-url-2` path is covered by the unit tests only.
+
+## 2026-10-26 (am-12) — P9 audit final, run A15: Andrew's round 6 recorded, keeper run B13 reconciled, his runbook rules, the native-USDC canary path on Circle's Arc Foundry, the two-pool EURC basket's gas (AF-209…AF-248)
+
+- **Branch:** `portal9/audit-final-1`, from `cc6a2b41` (run A14, the commit tagged `portal9-audit-2026-10-26`); `git status`
+  clean at the start; not pushed; **no tag made or moved** (`git ls-remote --tags origin 'portal9-audit-*'` on 2026-10-26:
+  `-10-14`, `-10-19`, `-10-21`, `-10-25` (`6f486d99` → `95c04a77`) and `-10-26` (`7c1533f2` → `cc6a2b41`) are on `origin`;
+  run A14 recorded the last two as local). **No audited path changed:** `git diff cc6a2b41 HEAD --` over
+  `contracts-portal9/foundry.toml`, `src`, `script`, `lib`, `remappings.txt`, `tools/portal9-deploy`,
+  `tools/portal9-broadcast`, `tools/deploy-config`, `tools/portal9-eventscan` is empty, so `$AUDIT` stays `cc6a2b41`; `git
+  diff 3fe7f7b7 HEAD -- contracts-portal9/src` empty, the 18 predicted addresses byte-identical. Untouched: the root
+  `SESSION_LOG.md`, `~/argus/p9-af-keeper` (read with `git -C` at `bbade053`; the rehearsals and the keeper checks used a
+  clean temporary worktree of `bbade053` in the session scratch directory, `git worktree add`, `npm ci` under Node 24.21.0,
+  removed at the end) and `~/argus/p9-af-site` (read only; `f7618e8d`, its `recompute-selectors-c6.py` run against this
+  build's `out/`). RPC: `ARC_RPC_URL` was not set in the session; the official host was taken from `rpc.py`'s
+  `OFFICIAL_ENDPOINTS` (never typed), used on each anvil's argv and through `--rpc-url arc`; `ARC_RPC_URL_2` unavailable.
+- **Brief:** M's run-A15 brief (2026-10-26): six items, one commit each, prefixed "Portal 9 audit-final (run A15)"; stop any
+  item that needs an audited path.
+- **Commits:** `75a2b635` (item 1), `e57a166e` (item 2), `b5f7d3fe` (item 3), `c6dde1ff` (item 4), `f6955738` (item 5), and
+  the records commit (item 6).
+- **Item 1 (AF-209…AF-230):** §4.19 records Andrew's round 6 as he wrote it (heads, tools, verdict, results, what it does not
+  cover: the canary manifest and its nonce plan, `--skip-unpriced` / `--drop`, `price_pools.py` and the WETH / price-pool
+  batches, `preflight --safe-nonce`, the six-quote eight-canary set and EURC's second pool, the mutation runner's
+  `--no-fork`, the keeper's route monitoring, v4 backfill and manifest-driven driver and B13's items, the compose
+  secrets layout, site run C7); one row per finding with its owner; AF-47 (none of his evidence is committed, from `R2` or
+  round 6: searched the tree, every branch and both worktrees), AF-123 (his report does not mention the fork-backed
+  mutation run), AF-130 (his Docker hour at `e84f5648` predates the compose change; B13 could not run Docker).
+- **Item 2 (AF-231…AF-244):** B13's eleven items with their commits; its found-not-fixed list, one row each; found #12: a
+  dated run-A15 note in DR-OPS-20 (item 2 and its Risk line), the register's Top-10 row 9, `POTATO_HANDOFF.md` (b) item 4,
+  `PORTAL9_DECISIONS_CHANGELOG.md`'s DR-OPS-20 copy, `DECISIONS_TREE.md`'s K2 row and runbook §10: the old keeper's cranks
+  stop at the cutover, its Portal 8 dividend pushes keep running until the keeper's holder census is proved (M, 2026-10-26,
+  following O1; the proof: keeper `docs/CUTOVER_RUNBOOK.md` §0 item 5). `PORTAL9_SCOPE_AND_HANDOFF.md` made no such claim;
+  `POTATO_HANDOFF.md:383` ((n), 2026-10-07) is a dated record and stays. AF-206 DONE by B13 `eff39bfd`.
+- **Item 3 (AF-211…AF-215, AF-222…AF-229):** runbook §3.1 step 5 (O2; `verify_batch.py` measured: its selector-keyed ABI
+  index names `0x095ea7b3`'s inputs `spender` / `value` from `ArgusV6Basket`'s ERC-20 ABI and lists `ArgusV6TakeoverDesk`
+  among seven contracts, so a desk `approve(EURC, 7)` prints `{'spender': <EURC>, 'value': 7}`: reported, audited path);
+  §3's cap paragraph and §6.5 step 2 (O3 / R1); §6.6 new (O5, O6; R9's fee note); §1 row 14; `DISCLOSURES.md` D-2 and D-1's
+  R5 row; `OPEN_QUESTIONS_FOR_POTATO.md` §6, Q-22…Q-29 (S1–S4, C1, R2, R3, R4 with item 5's figures, O4's placement) and
+  the summary rows; R6: the runbook row 12.5, both USDC mock headers (`test/arc/ArcUsdcPrecompiles.sol`: the blocklist item
+  rewritten from the Arc Foundry trace, `transferFrom` STATICCALLs `0x1800…0001` `isBlocklisted(address)` `0x8e204c43`
+  once on the spender, `transfer` not at all, the proxy's `isBlacklisted` forwards, and from docs.arc.io: a transfer whose
+  sender or recipient is blocklisted reverts, pre-mempool rejection, the `Blocklisted` / `UnBlocklisted` events; the from /
+  to enforcement is the Native Coin Authority's and is not modelled; `test/rehearsal/ArcUsdcAnvilStandIn.sol`),
+  `tools/portal9-rehearsal`'s step comment, `POTATO_HANDOFF.md:191`, `DECISIONS_TREE.md:437`, DR-D-43 / DR-D-47 / DR-OPS-35,
+  the changelog's copies, `V5.md` §8, each dated; **left as dated records:** `PORTAL9_R18_REHEARSAL.md` D1, the spec v2.32
+  N2 and C2 lines (the spec changes at the next bump), the AF-10 / AF-18 rows' history; **audited paths, reported only:**
+  `script/CanaryPortal9.s.sol:103-105`, `:974-980`, `:1103-1108`, `tools/portal9-broadcast:25` and `usdc_main`'s docstring
+  (true of the pinned forge they run under). R7: the owners' gas 5 USDC (the native fork's 21 gwei: ~0.24 USDC a canary
+  execution, 14 executions). R8: `ArcUsdc.deal6` sets; `give6` adds; the eleven plain-amount callers take `give6`;
+  `test/arc/fork/ArcUsdcDeal6Fork.t.sol` 2 / 2; `make test-fork` 28 suites 204 / 204. The `REHEARSAL_USDC=native` mode
+  (item 4's) is in the same file.
+- **Item 4 (AF-245, AF-246):** Arc Foundry v0.8.0-2 (`circlefin/arc-foundry`, release 2026-09-18; foundry 1.7.1-dev
+  `d497bee`; the macOS arm64 archive's sha256 `90e3eefb…db87` equal to the published `.sha256`) extracted into
+  `~/.arc-foundry/v0.8.0-2/bin/` as `arc-forge` / `arc-cast` / `arc-anvil`, never on PATH (`which forge` stays
+  `~/.foundry/bin/forge` 1.7.1); the binaries needed Homebrew's `libusb` (installed). Probe on an `arc-anvil` fork at
+  23,926,200 (port 8572; `web3_clientVersion` `anvil/v1.7.1`, `anvil_nodeInfo.network` `arc`, hardfork Zero6, base fee 20
+  gwei): a holder's `transfer` of 1 USDC status 1, 73,746 gas, the 18-decimal log from `0xffff…fffe` then the 6-decimal
+  one from `0x3600…0000`, native balances moved; `debug_traceCall` (callTracer) of `transfer`: `DELEGATECALL` the
+  implementation → `CALL 0x1800…0000` `0xbeabacc8`; of `transferFrom`: one `STATICCALL 0x1800…0001` `0x8e204c43` with
+  the spender, then the move; `eth_simulateV1`, `anvil_mine`, `anvil_setBalance` answered. **The native rehearsal**
+  (port 8573, 25 CU/s, keeper `bbade053`): 15:07–15:09 UTC to 12.4 in one pass; the first forge trade round refused
+  `vm.isFile` on the mode's temp manifest in `$TMPDIR` (foundry.toml's `fs_permissions`): moved beside the real manifest
+  (the tool's one fix); `trade` to `unpause` 15:09–15:12 UTC on the same fork. Figures: runbook §9 (A15) (stage A
+  38,232,544; stage B 5,386,836; bundles 2,343,358 / 2,992,608 (the real implementation's reads); `check` 256 / 0; the
+  manifest byte-identical; eight canaries 3–10 (USDC 11,201,096 … bUSDC-ARGUS 11,438,739); the fund 314,312; forge 8 × 15
+  tx for the five non-USDC canaries; `run_usdc_buys`: the dry run read 3 canaries (`PLAN`, `DRYRUN` lines; approve
+  estimates 55,772; 55,832 / 55,831 / 45,933; 55,820 / 49,466 / 45,933), then 24 buys status 1 (blocks 23,926,430–
+  23,926,554), the Safe's nonce 12 read before every round, `wait_next_block` satisfied by `anvil_mine`; converged 8/8 at
+  200 blocks; the keeper `expectedLaunchesFrom` `manifest`, 8 = 8, 30 passes, 0 refusals, 71 proved (8 `crankBuy`, 8
+  `crankLiquidity`, 8 treasury, 9 dividend, 8 creator, 8 redeem, 8 distribute, 14 withdraw); claims at 12 (839,422 gas; the
+  Safe's USDC 1,169,633,256 unchanged); dry runs 8 / 8; unpause at 13 (60,544); `nonce()` 14). **The plain rehearsal**
+  (port 8574, `--hardfork prague`): attempts 1 and 2 (25 CU/s) stopped at `usdc` and `gas` on the host's `-32603`; attempt 3
+  (15 CU/s, 15:15–15:19 UTC) passed to 12.6, then the keeper's driver `discovery head regressed` (the native run's
+  `portal9-keeper-rehearsal.anvil.sqlite`, cursor 23,926,760, still beside the report: removed); `crank` to `unpause`
+  15:19–15:20 UTC: (A14)'s figures, 240 buys, 71 proved, `nonce()` 14. **Committed:** the log's two sections. **Not
+  committed:** the canary and fund batches and sidecars (words only), the keeper report, the anvil config (restored), the
+  `.sqlite` and Safe-state files (removed); the manifest, the predicted file and the configure, baskets and claims batches
+  unchanged. **The fork suites on `arc-forge`** (its own `out/arc`, `cache/arc`; cold build 342 files, 1,466 s, 9.6 GB):
+  28 suites, 204 / 204, 99.6 s (a first run with `--match-path` after the build reported "Nothing to compile" and ran no
+  test; the new test files compiled on the next invocation, 543 s; then the run above). `.github/workflows/portal9.yml`:
+  the `arc-fork` job. The hand-off lines that said `canary-trade-usdc`'s first run is the deploy (DR-D-47, the changelog,
+  AF-18, AF-109) say what this run proved, and what stays deploy day's (the CLI's production gates, the wallet flag, the
+  official host).
+- **Item 5 (AF-247):** `test/fullline/fork/BasketEurcTwoPoolGas.t.sol`, 3 / 3 (`FullLineForkBase`'s two hooks virtual):
+  cold `priceUsd(bUSDC-EURC)` 164,117, `refreshBondPrice(bUSDC-EURC)` 110,717 (EURC alone 160,797 / 107,581), unchanged by
+  the cap; a sparsely traded bUSDC-EURC launch: lowest passing 114,268 (buy) / 104,668 (sell), first latch 455,000 /
+  452,500 at 150,000, 670,000 at 350,000, 832,500 at 500,000; the worst launch shape 13,273,224 (`launch`) / 13,003,392
+  (`launchWithPermit`, 5 USDC fee), ±240 across the caps. 150,000 is enough for the two-pool EURC basket: no config change.
+- **Item 6 (AF-248):** §6 "Run A15's checks": `forge build --force -D warnings` 344 files ok, 1,458.8 s solc (1,462 s wall), max resident 10.09 GB, peak footprint 4.13 GB; `make test` 71 suites 693 / 693 (265 s); `make ci` passes
+  (421 s: test 693 / 693 in 277 s, audit-index 874 / 0 at `f6955738`); `make test-fork` 28 suites 204 / 204 (47 s); `make pytests` 367 / 64 / 6 / 18 / 12; `tools/check-reqs --strict`
+  PASS 119 / 119, 32 / 32; `make audit-index` 879 rows, 0 misses (checked on the records commit); `make mutate-check` 40
+  lists, 461; `pymutate --check` 12 lists, 272; `make session-log` ok; the keeper in the `bbade053` worktree: typecheck
+  clean, `npm test` 798 / 797 / 0 / 1 skipped (92.1 s); the site selectors 79 / 0; the audited-path diffs empty.
+  Records: `P9_AUDIT_FINAL_CHANGES.md` (the header, Contents, §1's tag note, §4.19 with the not-final list of 44 and the
+  counts 227 / DONE 175 / CLOSED 8 / DONE in part 5 / INPUT 2 / WAITING 2 / OPEN 35, §6, §8), `AUDIT_CHANGELOG.md`
+  (am-12), `AUDIT_TEST_INDEX.md` §37 (5 rows), `POTATO_HANDOFF.md` and `PORTAL9_SCOPE_AND_HANDOFF.md` (the run-A15
+  blocks), this entry.
+- **Found, not fixed:**
+  1. The rehearsal's `--fresh` moves the Safe-state file aside but not the keeper's `portal9-keeper-rehearsal.anvil.sqlite`;
+     a second rehearsal in the same checkout against a fresh fork then fails at `crank` with `discovery head regressed`
+     (the store's cursor is past the new fork's head). Remove the `.sqlite` between runs (done here); a `--fresh` that
+     moves it aside too is a tool change for a later run.
+  2. The official host's `-32603` under bursts again (two plain attempts; the native run had just used the host); 15
+     CU/s passed. `anvil --fork-retry-backoff` does not retry it.
+  3. `tools/deploy-config/verify_batch.py` decodes a TakeoverDesk `approve(token, appId)` as ERC-20 `approve(spender,
+     value)` (AF-211): a `tools/deploy-config` change is M's (it moves `$AUDIT`); the runbook rule covers the signer.
+  4. `script/CanaryPortal9.s.sol` and `tools/portal9-broadcast` say forge or revm "cannot" run the USDC precompile without
+     "plain Foundry" (AF-226): audited paths, reported.
+  5. `arc-forge test --match-path …` right after `arc-forge build` into the same `--out` reported "Nothing to compile" and
+     ran no test once (the new test files were not in that build); the next invocation compiled them and ran everything.
+     The `arc-fork` CI job builds and tests in one checkout, so it does not meet this; noted for a local run.
+  6. The tags `portal9-audit-2026-10-25` and `-10-26` are on `origin` (pushed after run A14 recorded them as local): the
+     hand-off blocks of runs A13 and A14 still say "local, not pushed"; the run-A15 blocks and §1 say where they are.
+  7. The spec's lines for R2–R5, R9 and R6's N2 / C2 wait for the next bump (the standing rule, §4.7); nothing in v2.32
+     was edited.
+  8. The native rehearsal's keeper report, batches and anvil config were regenerated and not committed (fork-time values
+     only), as in (A14): the comparison tool (A14's found #3) would still help.
+
+## 2026-10-27 (am-13) — P9 audit final, run A17: GBPA out and EURC on its Uniswap v3 pool after Aero's full launch, the runbook after the move, both rehearsals, the hand-off tag `portal9-audit-2026-10-27` (AF-249…AF-268)
+
+- **Branch:** `portal9/audit-final-1`, from `ba11555e` (run A15); `git status` clean at the start; not pushed. **The
+  hand-off tag `portal9-audit-2026-10-27`** (annotated, local) on this branch's tip after this records commit (its full
+  hash: `git rev-parse portal9-audit-2026-10-27^{}`, and the tag message); `portal9-audit-2026-10-26` not moved (`git
+  ls-remote` on 2026-10-27: `-10-25` `6f486d99` → `95c04a77` and `-10-26` `7c1533f2` → `cc6a2b41` on `origin`).
+  **Audited paths changed:** `contracts-portal9/script` (the generated constants, three comments and one check label),
+  `tools/deploy-config` (`measure.py`, the README, nine test files), `tools/portal9-broadcast` (the fallback
+  `USDC_SAFE_NONCE` 11 and its text), `tools/portal9-eventscan/tests`; so the new tag is the new `$AUDIT`. `git diff
+  3fe7f7b7 HEAD -- contracts-portal9/src` empty; the 18 predicted addresses byte-identical. Untouched: the root
+  `SESSION_LOG.md`, `~/argus/p9-af-keeper` (read with `git -C` at `1a29cae1`, run B14; a clean temporary worktree of it in
+  the session scratch directory for both rehearsals, `npm ci` under Node 24.21.0, removed at the end), `~/argus/p9-af-site`
+  (`f7618e8d`, read only: its app code names neither the old EURC pool nor GBPA). RPC: `ARC_RPC_URL` exported from
+  `rpc.py`'s `OFFICIAL_ENDPOINTS` (never typed), on each anvil's argv and through `--rpc-url arc` / `rpc.py`; every RPC
+  user serial; the forks at `--compute-units-per-second 25`.
+- **Brief:** M's run-A17 brief and rulings (2026-10-27): five items, one commit each, prefixed "Portal 9 audit-final (run
+  A17)". Read-only runs A16 / A16b's figures (their scratch notes outside the repo) are the source of AF-255…AF-261.
+- **Commits:** `35a1f0c3` (item 1), `77b08823` (item 2), `5cf05676` (item 3), `60f108e0` (item 4), and the records commit
+  (item 5).
+- **Item 1 (AF-249):** `NOT_AT_DEPLOY["GBPA"]`; both configs re-measured at the pin with the fixed head 24,004,120 from the
+  cache (2 requests): GBPA's `admitAtDeploy`, its reason and the comment only; the constants; every pin of six quotes or
+  eight canaries (forge: `ArgusV6DeployConfig`, `ArgusV6DeployScripts`; Python: arc_constants, measure, remeasure,
+  verify_batch, portal9_deploy, portal9_broadcast, eventscan); the IA3 `j-*` fixtures regenerated by a script that first
+  reproduced the old ones byte for byte; the rehearsal's funding; the docs.
+- **Item 2 (AF-250):** `ROUTES["EURC"]` the v3 pool alone, band 0; both configs re-measured at the pin (153 requests,
+  serial); `remeasure.py diff`: 89 changed values, all EURC's or derived; every other quote unchanged. Register DR-C-109
+  (both rulings); the count table recounted (it had missed run A12's two entries); the spec's R-QR-4 table and §10 step
+  4 (which still said seven quotes after run A12) dated in place. `BasketEurcTwoPoolGas` follows the committed route.
+- **Item 3 (AF-251…AF-264):** runbook §6.4 generalised, §6.5's primary-pool rule, §3.2's expected deploy-day `--accept`
+  list (computed offline from A16b's measurements file by `measure.build_config` and `remeasure`'s bands: four values),
+  §4.20 with runs A16 / A16b, AF-204's swapped pools corrected, the "local, not pushed" tag lines dated.
+- **Item 4 (AF-265…AF-267):** the plain rehearsal 14:46–14:50 UTC and the native one 14:55–14:59 UTC, each every step in
+  one attempt (runbook §9 (A17)); the `.anvil` set from the plain run, both anchor sheets re-made against its fork; each
+  run's `.sqlite` and Safe state moved out of the repo. Checks: build 344 files ok (1,486.5 s solc); `make test` 693 / 693;
+  the chain's first `make ci` stopped at pytests (`test_portal9_deploy.py`'s manifest count 8) and its `make test-fork`
+  had 202 / 204 (the checker case's Aero Lite reader for EURC's pool 0; one `-32603` from the host): both fixed, then
+  `make test-fork` 204 / 204 and `make ci` passing (418 s); pytests 368 / 64 / 6 / 18 / 12; audit-index 880 / 0;
+  mutate-check 461; pymutate 272.
+- **Item 5 (AF-268):** the hand-off documents name the tag and how to get its hash (runbook header and §1 row 16, the
+  deploy-scripts report §5.3 step 1, `POTATO_HANDOFF.md`, `PORTAL9_SCOPE_AND_HANDOFF.md`, `OPEN_QUESTIONS_FOR_POTATO.md`,
+  `PORTAL9_DECISIONS_CHANGELOG.md`, `DECISIONS_TREE.md`); `P9_AUDIT_FINAL_CHANGES.md` header, §1, §4.20's not-final list
+  (50) and counts (247 rows), §6, §8; `AUDIT_CHANGELOG.md` (am-13); `AUDIT_TEST_INDEX.md` §38; this entry.
+- **Found, not fixed:**
+  1. The keeper (`1a29cae1`) rates `p9:price-liquidity` on a drained primary `warn` while another route pool prices, and
+     its bond-refresh duty drops a `(0,false)` simulation with no alert (AF-253): a keeper item for a later run.
+  2. EURC's TWAP-guard candidate on an approved venue at A16b's head is its old Aero Lite pool at $29,330, under keeper
+     B14's default `autoMinUsd` $30,000 (AF-264): the automatic guard may find nothing for EURC on deploy day.
+  3. `measure.py` enumerates only Uniswap v3, Aero Lite and the v4 index: Aero's new factory `0x7F83` is invisible to the
+     admission table, and nothing measures how many positions make up a pool's liquidity (run A18).
+  4. Run A16b needed its own serial RPC client (single-address 2,000-block `eth_getLogs`, ≥ 1.2 s apart) to measure at a
+     recent head through the official host; `measure.py`'s own client was not used for that. The deploy-day re-measure
+     and the fresh check within a day of the deploy may meet the same limits (run A18 or deploy prep).
+  5. `tools/portal9-rehearsal --fresh` still does not move the keeper's `.sqlite` aside (A15's found #1); done by hand.
+  6. With EURC on one pool, no test on the committed config exercises a two-pool basket constituent any more
+     (`BasketEurcTwoPoolGas` now measures the one-pool route; run A15's two-pool figures stay the record).
+  7. `DECISIONS_TREE.md` has no rows for DR-C-107…DR-C-109 (run A12 added none either).
+  8. The keeper's own tests and the site selector check were not re-run (nothing in either repo changed in this run);
+     nor the fork suites on `arc-forge`.
+
+## 2026-10-28 (am-14) — P9 audit final, run A18: keeper run B14 recorded, Aero's full-launch CL factory as a post-deploy price venue (the tooling, the venue batch, the fork test, the bytecode check, the planned route changes), a concentration rule stopped before it gates, the official host's limits in `rpc.py`, the hand-off tag `portal9-audit-2026-10-28` (AF-269…AF-298)
+
+- **Branch:** `portal9/audit-final-1`, from `f74f4dea` (run A17, tag `portal9-audit-2026-10-27`); `git status` clean at the
+  start; not pushed. **The hand-off tag `portal9-audit-2026-10-28`** (annotated, local) on this branch's tip after this
+  records commit (its full hash: `git rev-parse portal9-audit-2026-10-28^{}`, and the tag message); no earlier tag moved.
+  RPC: `ARC_RPC_URL` exported from `rpc.py`'s `OFFICIAL_ENDPOINTS` (never typed; on each anvil's argv, as run A17, since
+  anvil reads its fork URL from no variable); every RPC user serial and one at a time (the run's scratch client and then
+  `rpc.py` itself at >= 1 s, `eth_getLogs` at most 2,000 blocks and one address, backoff to 10 min; forge and the forks
+  at 25 CU/s). Untouched: the root `SESSION_LOG.md`, `contracts-portal9/src`, `~/argus/p9-af-keeper` (read with `git -C`
+  at `1a29cae1`; a clean temporary worktree of it for the rehearsals, removed at the end), `~/argus/p9-af-site`.
+- **The hard rule held:** `git diff f74f4dea HEAD -- docs/portal9/deploy` is empty but the runbook (both configs, the
+  predicted file, bundles 1–2, the seven canary batches, the fund and claims, the manifest, both anchor sheets, the v4
+  index, the rehearsal log); `-- contracts-portal9/src` empty; the generated constants' `priceVenues()` byte-identical.
+  The pin re-measure from the cache (fixed head 24,004,120) gave both configs byte-identical after items 2, 4 and 8.
+- **Commits:** `10e4e628` (1), `93db7ba0` (2), `6da78ca7` (3), `5b63564d` (4), `78e31916` (5), `481d4925` (6), `8483451b`
+  (7), `2c75dd44` (8), and this records commit (9).
+- **Item 1 (AF-269…AF-283):** B14's three items and record; ten found-not-fixed; AF-238 DONE; AF-204 and AF-264 updated
+  (AF-264 recomputed offline from run A16b's measurements by the keeper's own rule: EURC v4 `0xeb0f…d1ae` $213,364 and
+  ARGUS v4 `0xebde…1455` $35,501 chosen `v4Only`, XAUM none); the docs that said the guard venue is hand-set or H23
+  optional.
+- **Item 2 (AF-284):** `KNOWN_VENUES`, pinned at 28,173,121 (118 requests); 0x7F83 POST_DEPLOY everywhere refused at
+  deploy; `measure.py` enumerates it.
+- **Item 3 (AF-285):** `venues.py`, `verify_batch.py`'s venue kinds, runbook §6.7; 24 mutants, 24 / 24 killed (A18-9's
+  first form was stillborn, an IndentationError: re-anchored to its whole `raise` and killed by the post-check test).
+- **Item 4 (AF-286):** the three rules; at the pin EURC v3 (b) 0.48, XAUM (b) 0.993, GBPA (b) 0.0064 and (c) 0.95 fail,
+  so by the brief's stop condition the rules are advisory columns, not `eligible`, until M rules on the defaults. A first
+  block-weighted (c) let GBPA's dust stretch dilute the share (a fixture showed it): it is liquidity-weighted.
+- **Item 5 (AF-287, AF-288):** the fork test at 28,173,121, 4 / 4; the bytecode check (CLPool 24,262, its library
+  18,208, the factory 9,494 executable bytes identical; the metadata hash not reproduced).
+- **Item 6 (AF-289), item 7 (AF-290):** runbook §6.5's four planned changes with their primaries; the keeper's
+  monitor-file entry, checked against the keeper's parser; AF-253 and AF-264 as the next keeper run's items.
+- **Item 8 (AF-291):** `rpc.py` serial by default; the head re-measure `measure.py --block 28184551 --no-head` on the
+  official host: 18,002 requests in 18,112 s (19:24:28–00:26:20 UTC), no retry; its out-of-band list is AF-254's four.
+- **Item 9 (AF-292…AF-294):** the rehearsals (runbook §9 (A18)): plain 00:29–00:33 UTC and native 00:36–00:39 UTC, each
+  every step in one attempt (the native run's first fork stopped at its first funding transfer on the host's `-32014`;
+  a fresh fork, then the full run); run A17's figures but the clock-dependent canary gas; the regenerated bundles 1–2,
+  claims, manifest and predicted file byte-identical; nothing committed from them. An operator slip: restoring the
+  `.anvil` set after the plain run, a failed one-liner before the copy let a `git checkout` run first, so the plain run's
+  regenerated files were discarded unsaved (its stdout and the figures above were kept; nothing from it was to be
+  committed). Checks: build 345 ok (1,475 s solc), `make test` 694 / 694, `make test-fork` 208 / 208, pytests 402 / 64 /
+  6 / 18 / 12, check-reqs 119 / 119, audit-index 889 / 0, mutate-check 461, pymutate 296, `make ci` passes (470 s: session-log, build, sizes, test 694 / 694, reqs-strict, audit-index, pytests).
+- **Found, not fixed:**
+  1. The concentration rule does not gate eligibility (AF-286): M rules on its defaults.
+  2. The event scan will read the approved `0x7F83` as an EXTRA venue (AF-295).
+  3. `venues.py`'s withdrawal reads the config's quotes only (AF-296).
+  4. An Aero Lite upgrade would make its new pools "not eligible" until the pins are re-measured (AF-297).
+  5. The published source's metadata hash did not reproduce; the executable code matches (AF-298).
+  6. On today's chain every `0x7F83` pool fails rules (a) and (b) (under 7 days old), and EURC's deepest pool there is one
+     position at 92% of its in-range liquidity-time: §6.5 step 1's gate will not pass until that changes.
+  7. A head re-measure on the official host is a 5-hour job (runbook §3.2); the paid node is still unmeasured.
+  8. The keeper's own tests and the site selector check were not re-run (neither repo changed); nor the fork suites on
+     `arc-forge`.
+
+## 2026-10-28 (am-15) — P9 audit final, run A19: keeper run B15 recorded, M's concentration rule, Archery v3 read-only, B15's DEX-factory question; no audited path changed (AF-299…AF-329)
+
+- **Branch:** `portal9/audit-final-1`, from `11030c23` (run A18, the tag `portal9-audit-2026-10-28`); `git status` clean
+  at the start; not pushed. **No audited path changed**, so `$AUDIT` stays `11030c23` and no tag was made or moved:
+  `git diff 11030c23 HEAD -- contracts-portal9/foundry.toml contracts-portal9/src contracts-portal9/script
+  contracts-portal9/lib contracts-portal9/remappings.txt tools/portal9-deploy tools/portal9-broadcast tools/deploy-config
+  tools/portal9-eventscan` is empty (the `lib` submodules at their recorded commits); only `docs/portal9` changed.
+  RPC: `ARC_RPC_URL` exported from `rpc.py`'s `OFFICIAL_ENDPOINTS` (never typed, never on a command line); every read
+  through `rpc.py`'s serial client from scratch scripts (at least 1 s apart, `eth_getLogs` at most 2,000 blocks and one
+  address, backoff to 10 min), one client at a time; about 8,300 requests. Untouched: the root `SESSION_LOG.md`,
+  `~/argus/p9-af-keeper` (read with `git -C` at `ec677d77`), `~/argus/p9-af-site`.
+- **Commits:** `b8a043b8` (1), `c9163583` (2), `443a480a` (3), `1445ec0c` (4; committed before item 3 because item 3's
+  census was still running), and this records commit (5).
+- **Item 1 (AF-299…AF-313):** keeper run B15 at `ec677d77` (`340877e1`, `f0145e80`, `04996e39`): `0x7F83` in the example
+  monitor file, `p9:deeper-pool-unapproved` (warn; expected at deploy for EURC's `0x6f57` and possibly cirBTC's `0x86a6`),
+  a drained primary critical, `p9:bond-refresh-failed` (critical), the guard's keep floor (3/4 of the bar); 824 / 823 /
+  0 / 1 skipped; nine found-not-fixed rows. AF-253, AF-273, AF-290 DONE, AF-274 CLOSED, AF-264 updated. Runbook §6.4,
+  §6.5 (step 1, the primary-pool rule, "After §6.7"), §6.7; POTATO_HANDOFF, Q-17.
+- **Item 2 (AF-314, AF-315; DR-C-110):** M's rule for every post-deploy route change: (a) 7 days, (b) 7-day harmonic
+  minimum >= 0.25x the floor, (c) no position above 80%; advisory columns, no tool change; a failing deploy route shown
+  to M. From A18's head: every deploy route passes; EURC's upgrade waits (0x6f57 at 0.92); WETH's `0xad5e` passes (c)
+  (0.52) and needs (a), (b) on the day; GBPA waits (0.998; the brief's 95% is the pin figure of its Aero Lite pool).
+  Runbook §3.2, §6.4 (the rule and table), §6.5, §6.7; README left as is (AF-315).
+- **Item 3 (AF-316…AF-325):** Archery v3 at 28,229,236: a Velodrome Slipstream v1 fork (not Uniswap v3; not
+  byte-identical to Aero's build), factory owned by one EOA, no source or audit published; the Uniswap v3 reader reverts
+  on it, the Aero Lite reader reads it exactly (state-override `eth_call`; equal to the wei to the Python maths), so the
+  registry would accept it as `AERO_LITE_TWAP`; WETH ($193k) and cirBTC ($227k) pools pass M's rule (c 0.63 each, by a
+  full census), EURC's ($196k) fails; oracle capped at 659 s. Verdict: a candidate second pool for WETH behind Aero's
+  `0xad5e`, band 25, Aero primary; adding it is a later audited run and M's decision.
+- **Item 4 (AF-326):** `LineControl.dexFactories` (add-only) feeds only `Token.markPool`; the Zap has its own
+  whitelist. Launch-token pools on `0x7F83` cannot be marked until it is listed. Recommended: list it as
+  `CL_TICKSPACING` (at deploy by an audited run, or after by a new verified batch kind). Nothing changed.
+- **Item 5 (AF-327, AF-328):** checks (§6 "Run A19's checks"): `make ci` passes; the runbook test 6 / 6. Records: §4.22,
+  the not-final list (64: M 45, Potato 16, Andrew 3), the counts (308 rows: DONE 224, CLOSED 20, DONE in part 5,
+  INPUT 2, WAITING 2, OPEN 55), §6, §8, the changelog (am-15), POTATO_HANDOFF and PORTAL9_SCOPE_AND_HANDOFF run-A19
+  blocks, register DR-C-110.
+- **Operator slips:** a first `markPool` gas probe sent `eth_call` with 10,000 gas, under the 21,000 intrinsic cost; the
+  host's "intrinsic gas too low" answer was backed off as a transient error (2 s to 32 s) until the script was stopped
+  and re-run at intrinsic + 10,000 / + 30,000. Item 3's 7-day measurement had no v4 pool, which made `measure.py` fetch
+  the week's whole PoolManager log (AF-329).
+- **Found, not fixed:**
+  1. `measure.py`'s `A18` column applies run A18's stricter defaults (1.0, 0.5), not M's 0.25 / 80%; its README rule 7
+     lacks the thresholds (AF-315).
+  2. Rule (c) reads 0.0 for a pool whose liquidity predates the week (no information; a census was needed) (AF-315).
+  3. `measure.py` scans every PoolManager log when it measures no v4 pool (AF-329).
+  4. Archery's oracle cardinality caps its window at 659 s; a 5% move over 600 s costs about $4.6k (AF-322).
+  5. Archery publishes no source; its bytecode was not compared with Velodrome's Slipstream source (AF-324).
+  6. Archery's two WETH positions sit on its position manager; their holders are unknown and may be one LP (AF-321).
+  7. No tool builds a later `addDexFactory` batch, and the list is add-only (AF-326).
+  8. Not re-run (nothing they cover changed): `make test-fork`, the rehearsals, the mutation suites, the keeper's tests.
+
+## 2026-10-28 (am-16) — P9 audit final, run A20: Archery v3 declined, `0x7F83` into LineControl's DEX factories after the unpause (step 12.11a); no audited path changed (AF-330…AF-337)
+
+- **Branch:** `portal9/audit-final-1`, from `8ffe5bf9` (run A19); `git status` clean at the start; not pushed. **No
+  audited path changed**, so `$AUDIT` stays `11030c23` (the tag `portal9-audit-2026-10-28`) and no tag was made or moved:
+  `git diff 11030c23 HEAD -- contracts-portal9/foundry.toml contracts-portal9/src contracts-portal9/script
+  contracts-portal9/lib contracts-portal9/remappings.txt tools/portal9-deploy tools/portal9-broadcast tools/deploy-config
+  tools/portal9-eventscan` is empty; only `docs/portal9` changed. **No RPC** was read. Untouched: the root
+  `SESSION_LOG.md`, `~/argus/p9-af-keeper` (read with `git -C` at `ec677d77`, branch `portal9/audit-final-1-keeper`),
+  `~/argus/p9-af-site`.
+- **Commits:** `579600d7` (1), `db97392c` (2), and this records commit (3).
+- **Item 1 (AF-330; DR-C-111):** M's decision: Archery v3 is not a price venue (EOA owner and fee roles, no source or
+  audit, a 659 s oracle so a 5% move over 600 s costs about $4.6k, unknown LPs). Revisit only with all four: matching
+  published source (immutables masked), owner and fee roles on a multisig or timelock, a raised cardinality meeting the
+  $10,000 target, DR-C-110 passing. WETH on Aero's `0xad5e…` alone. Runbook §6.7 "The venues considered"; AF-322,
+  AF-324 CLOSED; the run-A19 Archery lines in both hand-offs annotated.
+- **Item 2 (AF-331, AF-332; DR-C-112):** the reads: `addDexFactory(address,VenueKind)` `onlySafe`
+  (`ArgusV6LineControl.sol:78-83`), `DexFactoryAdded(address indexed, VenueKind)`, add-only (one kind correction);
+  `CL_TICKSPACING` = 2 (`ArgusV6Types.sol:44-49`, config `kindId` 2, `DEX_KIND_ID`, `Portal9ArcConstants.sol:167-172`,
+  the keeper's `cl: 2`); `markPool` (`ArgusV6Token.sol:254-297`) permissionless, no time bound, reads the listing at
+  the call: **a pool made on `0x7F83` before the listing can be marked after it; the gap does not matter for marking**
+  (no stop). The keeper marks automatically for the factories in its `p9.yaml` `dexFactories`, once listed. Runbook:
+  step 12.11a (`addDexFactory(0x7F83…, 2)` by hand in the Safe UI, to `.line.LineControl`, selector `0x21a8c1cc`, Safe
+  tx nonce 13, `nonce()` 14 after; check `dexFactories` = (`true`, `2`)), §6's six-point signer checklist, the keeper's
+  entry; 12.12, 12.13 at 14; §6.2, §6.3 step 5, §6.7, the header; report §5.3 step 11a. AF-305, AF-326 DONE.
+- **Item 3 (AF-336, AF-337):** checks (§6 "Run A20's checks"): `make ci` at `db97392c` passes (355 s; 694 / 694, audit-index 889 / 0, pytests 402 / 64 / 6 / 18 / 12); the runbook test 6 / 6
+  after each runbook edit. Records: §4.23, the not-final list (63: M 43, Potato 17, Andrew 3), the counts (316 rows:
+  DONE 231, CLOSED 22, DONE in part 5, INPUT 2, WAITING 2, OPEN 54), §6, §8, the register (DR-C-111, DR-C-112; contracts
+  112 / 60 ★, total 262 / 167 ★), the changelog (am-16), POTATO_HANDOFF and PORTAL9_SCOPE_AND_HANDOFF run-A20 blocks.
+- **Operator slip:** item 2's first edit script inserted the AF-331…AF-335 table before an anchor that did not exist yet
+  (it was skipped silently while the status edits applied); caught by a grep before the commit and inserted at §4.23's end.
+- **Found, not fixed:**
+  1. The event scan reports step 12.11a's `0x7F83` as `EXTRA dexFactories` (exit 1) in any range that includes it
+     (AF-333; AF-295's class).
+  2. `Escrow.claimDividendsFor(pool)` lets anyone push an unmarked pool's accrued dividends into the pool, where a CL or
+     v3 pool strands them (AF-334; every unmarked pool, V-A-05's case).
+  3. The keeper's production `p9.yaml` `dexFactories` values (the three deploy-time factories with their creation
+     blocks, then `0x7F83`) are written nowhere; with none the keeper marks no pool (AF-335; the three creation blocks
+     not read, no RPC).
+  4. 12.11a is a hand-built Safe transaction: no tool re-derives or verifies it (the checklist is the control; a
+     `verify_batch.py` kind would be an audited change).
+  5. Pools of the canary tokens on `0x7F83` can exist from 12.3, not only from the unpause; they are marked after
+     12.11a like any other (recorded in the runbook).
+  6. Not re-run (nothing they cover changed): `make test-fork`, the rehearsals, the mutation suites, the keeper's tests.
+
+## 2026-10-30 (am-17) — P9 audit final, run A21: Andrew's round 7 (T1–T6, R1–R7), step 12.11b, three rehearsals through 12.11a / 12.11b, keeper runs B16 / B16b recorded, the hand-off tag `portal9-audit-2026-10-30` (AF-338…AF-373)
+
+- **Branch:** `portal9/audit-final-1`, from `3dbde45b` (run A20; confirmed after `git fetch`); not pushed. **Audited
+  paths changed** (`contracts-portal9/script`, tests, `tools/`), `git diff 3fe7f7b7 HEAD -- contracts-portal9/src`
+  empty. Untouched: the root `SESSION_LOG.md`, `~/argus/p9-af-keeper` (read with `git -C` / `git archive` at
+  `0f5ee432`), `~/argus/p9-af-site`. No mainnet broadcast; no RPC URL typed on a command line (`ARC_RPC_URL` from
+  `rpc.py`'s `OFFICIAL_ENDPOINTS`, exported; on anvil's own argv, as in A17 / A18); the official host serial.
+- **Commits (one per item):** R1 `be68c0af`; T1 `b47ed073`; R2 `2e6ae6c9`; T6 `3e1747c0` (+ `a37fafd2`, `5e82de83`
+  lint); T2 `0b130358`; T3 `3d3f61dd`; T4 `1c5a4579` (+ `e1ef66c7`, the test that kills A12-26); T5 `80f46d84`; R4
+  `a0c49bc2`; R3 `abe20316`; R5 `8326742b`; R7 `58c1884b`; the rehearsals `e38d68b9`; the mutants `d1e19d96`; the audit
+  index `8cabeeb5`; and this records commit (R6, runbook §9 (A21), §4.24, §6, §8, this log).
+- **T1:** `canary-manifest --drop` moves no nonce: the dropped canary's nonce is consumed by a Safe rejection (CALL to
+  the Safe, value 0, data `0x`), the claims batch is rebuilt at its own nonce, the replaced fund / claims files are
+  `superseded` and refused by hash, and a drop is refused for an executed nonce (`--rpc-url` reads `nonce()`).
+  `verify_batch.py` and `portal9-broadcast` read the manifest's dropped / skipped names. Runbook §6.3 step 5.
+- **T2:** each quote's address and decimals pinned to the committed config (`arc_constants.quote_identity_problems`);
+  the config's sha256 in the price-pools batch (`meta.portal9ConfigSha256`), the anchor row and `remeasure diff`.
+- **T3:** `rpc.py` limits per endpoint: the official host ≥ 1 s apart, ≤ 2,000 blocks, one address, backoff, also when
+  reached on fallback. **T4:** `admitted()` read on chain with `--rpc-url`, the source printed. **T5:** rule (c)
+  seeds positions live at the window start; (b) and (c) compared unrounded, printed to 4 dp toward the fail. **T6:** the
+  scan's and CheckPortal9's `post-unpause` stage (`--after 12.11a|12.11b`): exactly one `DexFactoryAdded` / one
+  `PriceVenueSet`; third-party launches and trades listed, not failures (AF-333 DONE).
+- **R1:** step 12.11b (`setPriceVenue(0x7F83…, AERO_LITE_TWAP, true)`) at Safe tx nonce 14, `nonce()` 15; 12.11a and
+  12.11b in the manifest's plan; DR-C-113. **R2:** `portal9-deploy safe-tx-hash --step` (read-only; the Safe's own
+  `domainSeparator` and `getTransactionHash` must agree); Andrew's `0x94d557be…694f` reproduced offline and on the
+  rehearsal Safe; 12.11a stays by hand. **R3–R5, R7:** runbook and register (DR-C-114, DR-C-60 retired, AF-230 CLOSED).
+- **The nonce table (runbook §3):** 12.2 `nonce()` 3; 12.3 nonces 3–9 → 10; 12.4 at 10 → 11; 12.5–12.7 at 11; 12.8 at
+  11 → 12; 12.11 at 12 → 13; 12.11a at 13 → 14; 12.11b at 14 → 15; 12.12 / 12.13 at 15.
+- **Rehearsals (runbook §9 (A21)):** plain, native and drop at the pin 23,926,200 with keeper `0f5ee432`; 12.11a
+  79,036 gas, 12.11b 104,623 gas in all three; the drop's rejection 52,631 gas at nonce 4; deploy artefacts
+  byte-identical to A18's (manifest: `fund.sha256` only). `venues.py evidence` at head 28,709,751: MATCHES.
+- **Checks:** `make test` 698 / 698; `make test-fork` 208 / 208; `make ci` passes at `8cabeeb5` (audit-index 906 / 0;
+  pytests 433 / 70 / 6 / 18 / 12); `mutate-check` 467, `pymutate --check` 329 valid; new mutants all killed
+  (Python 38 / 38 after `e1ef66c7`, Solidity 6 / 6).
+- **Tag:** `portal9-audit-2026-10-30`, object `456f351bcb799de85f5d7d4eba322d1f560a7cba` on
+  `8cabeeb58ea7f83f965c696b1e3e92e670c5ac6a`; not pushed; no tag moved.
+- **Found, not fixed:** keeper `0f5ee432`'s `rehearse-p9` refuses a manifest after a drop (needs consecutive canary
+  nonces; AF-369, Potato). Not done: none. Disagreed or interpreted: R4 named `PricePoolSpec`, but the view returns
+  `PricePool` (fixed against the ABI); several brief line numbers were off by a few lines; T2's "an approval" read as
+  `remeasure approve` / `diff`; `verify` of the venue batch refuses at the pin (no code at `0x7F83` before 27,050,844),
+  so the pins were read at the live head.
+
+### Run B16 (keeper `0f5ee432`, copied from `keeper/HANDOFF.md` at that commit)
+
+Andrew's round-7 report (2026-10-28, keeper `ec677d77`), eight items on `portal9/audit-final-1-keeper` from `ec677d77`
+(run B15's record). Commits prefixed `Keeper audit-final (run B16)`, one per item, each with a test that fails before
+the fix; not pushed. Keeper only; no RPC or network call (fakes and fixtures in every test); no URL on any command
+line; no run against mainnet; Node 24 (24.21.0). The root `SESSION_LOG.md` is untouched; `contracts-portal9/` and
+`tools/` are untouched; the contracts worktree (`~/argus/p9-af-contracts`, `portal9/audit-final-1` at `3dbde45b`, run
+A20) was read with `git -C` and `grep` only (the token factory's CREATE2 prediction, `markPool`, the deploy config's
+`admitAtDeploy`). No tag moved or created.
+
+| Item | Commit | Change |
+|---|---|---|
+| 1 (High: an empty v3 tier aborted the route check) | `0e052d9e` | `StandardLiquidityMonitor.routeCandidates`: an approved venue's pool that cannot be verified or valued (an empty Uniswap v3 pool on an unused fee tier answers `slot0` zero: `twapGuard: zero spot price`, `monitor-liquidity.ts:171-177` through `usdFromSqrtPrice`) is skipped and named (`failed`: pool, venue, kind, tier, error); `prices()` raises **`p9:route-candidate-skipped:<quote>:<pool>`** (warn, a condition of the route check: pool, venue, kind, fee tier, reason). The floor and primary alerts (`p9:price-liquidity`, `p9:price-liquidity-warn`) are committed in their own transaction **before** the primary price is read or the candidates are listed (`monitor.ts` early commit), so nothing later can suppress them; the full commit writes the rest and resolves keys that left. Test: an empty v3 tier next to a drained primary (one-pool XAUM, two-pool cirBTC): the critical fires, the empty pool is named with tier 3000 and its reason, the check completes and the key resolves once the pool is initialised; a later dollar read throwing still leaves the critical. Three older tests that expected an approved candidate's failure to reject the check now assert it is skipped and named. |
+| 2 (Medium, AF-334: pools paid before marked) | `68b99660` | **(a)** `P9Planner.poolGate`: before `claimDividendsFor(holder)` on a holder with code (`eth_getCode` at the plan's block), an `eth_call` of `token.markPool(holder)` from the keeper wallet (`markPool` is permissionless: the token checks `factory()`, LineControl's `dexFactories`, the pair and the factory's lookup, `ArgusV6Token.sol:262-297`): a mark that would succeed is planned **instead of** the payment (one target with the factory scan's mark); a holder that reverts the mark but answers `factory()` with a non-zero address is **not paid** and raises **`p9:unmarkable-pool:<token>:<holder>`** (warn); a contract with no `factory()` (a wallet, a Safe) and an account are paid; an RPC failure (not an answer) throws, nobody is paid that pass. Used by the crank's dividend duty and by the holder process (when it observes a P9 job and again at the send's block). **(b)** `module.plan` lists the marks first (before cranks and dividends), every pass. **(c)** one cursor per `dexFactories` entry, never restarted per launch (below). **(d)** 10,000-block windows where the endpoints take them, Arc's official host's serial rules otherwise (below). |
+| 3 (Medium: keeper-api could not deliver alerts) | `d4b19f7d` | `deploy/compose.yaml`: keeper-api mounts `/etc/argus-keeper/secrets/webhook.json` at `/secrets/webhook.json` read-only (the webhook file only, no keystore), so the run B13 alert watchdog (`src/processes/api.ts:28`) delivers a frozen or dead crank's alerts. Test: every process under `src/processes` that builds the webhook (api, crank, holder, ledger; found from the source) has a compose service that mounts it read-only at `operations.json.example`'s `webhookFile`. The systemd unit and the single-container Railway service needed no change. |
+| 4 (Medium: an unpriceable quote was silent) | `63f886da` | **`p9:quote-unpriced:<quote>`** (critical) whenever `priceUsd` is not ok (or 0), whatever the cause (pools under their floors, or two TWAPs outside the band with every pool deep, which raised nothing before: the route check fell back to the primary's spot, `monitor.ts:831-832`); the spot is context only (`spotUsd`, or `spotError`); committed with the floor alerts, so a primary with no spot cannot hide it. Test: two TWAPs apart on a deep two-pool route (critical, no floor alert), resolved when priced, and an empty primary. |
+| 5 (Medium: the Portal 8 cutover) | `0e7fb24d` | **(a)** `p8SendStall`: a P8 crank tick whose every send was refused or dropped (or whose submit threw) is the stall `refused`, not a planned launch (`crank.ts:286-297`), so the preflight cannot say stoppable after every send was refused. **(b)** census caught-up by cursor lag: `caughtUp` counts cursors within `lagBlocks` of the head (`p8HolderLagBlocks`: one round of the census over every group at about two blocks a tick, doubled, at least 120), `atHead` keeps the old count (`p8/reader.ts:204-246`); 900 launches now report caught up. **(c)** `P8Runtime.plan`: the registry cursor (the crank's discovery head) may be within `P8_REGISTRY_HEAD_LAG_BLOCKS` (120) of the planning block either side; completeness stays the `launchCount` at the planning block; holder push mode no longer throws on every tick (`holders/p8.ts:50, :58`). **(d)** `docs/CUTOVER_RUNBOOK.md`: who pushes Portal 8 dividends, phase by phase (below), proof (1) by cursor lag, the preflight's new stall, and step 2's stop proof (below). |
+| 6 (Low: a truncated `eth_getLogs` lost holders) | `09105cac` | `holderRescanTick` (`src/modules/holders/rescan.ts`): one launch at a time, one window of its `Transfer` logs a tick (one address per request, the census's span), from its origin up to the regular scan's cursor, launch by launch, then over again; a holder the regular scan never recorded is inserted and raised, **`holders:rescan-added:<module>:<token>`** (warn); a failing window **`holders:rescan-error:<module>`** (warn). Run by the holder process after each P9 holder tick and each P8 census tick. |
+| 7 (Low: AR-5) | `dbd58bd8` | `ar5Revert` matches Arc's native USDC's `Error("Blocked address")` (the data and the message alone), `ar5.ts:33-52`. |
+| 8 (docs) | `6aca4be6` | `TwapGuardBandError` (and its doc comment, `EXAMPLES.md`): "(EURC, XAUM and ARGUS at deploy; WETH and GBPA once admitted)", as the deploy config (`portal9-deploy-config.json`: EURC, XAUM, ARGUS one pool each, `admitAtDeploy` true; WETH, GBPA false). |
+| 9 | (this record) | Checks below. |
+
+**Item 2(c): can a launch token's address be known before Portal 9's deployment block? Yes, so the one-time backfill
+applies.** The token factory and the Portal are CREATE2-deployed at addresses the deploy tool predicts from the
+published config (`DEPLOY_RUNBOOK.md` stage A: "17 CREATE2 deploys … each address asserted equal to its
+prediction"), and a token lands at CREATE2(tokenFactory, `keccak256(abi.encode(portal, launcher, tokenSalt))`,
+`keccak256(creationCode ++ abi.encode(name, symbol))`) (`ArgusV6TokenFactory.sol:8-12, 39-45`): a launcher knows its
+token's address before it launches, and before the deploy. A Uniswap v3 or Aerodrome CL factory creates a pool for an
+address with no code. So a pool of a launch token can predate the deployment block. **Design:** the forward cursor
+(`p9_anchors` `factory:<factory>`) starts at max(the factory's creation block, `p9.yaml` `fromBlock`; the deployment
+block); each factory created before the deployment gets ONE one-time backfill from its creation block up to the
+deployment (`factory-backfill:<factory>`), read only after every forward cursor is at the head (no backfill window is
+read while a forward one is behind), and never again. Every `PoolCreated` of the factory is recorded with both tokens
+(migration 024, `p9_factory_pools`), so a launch found later already has its candidates (the rows naming it; 006's
+rows of the old per-launch scan are read too). A reorganised forward anchor drops that factory's rows since its start
+and rescans (`p9-reorg:factory:<factory>`; the backfill is below the deployment and kept). The scan runs in its own
+crank loop (`p9-factories`, 1 s), so its spacing never holds up a plan; a failing factory backs off 1 s, doubling, at
+most 600 s, and stays in `p9-factory-scan` while it waits. `p9.yaml` `dexFactories` `fromBlock` is each factory's
+**creation** block (the example says so; the production values are still AF-335, Potato's).
+
+**Item 2(d): ranges and the official host.** `factoryScanPacing`: whenever an endpoint is `rpc.mainnet.arc.io` (the
+pool may fail over to it at any request), the serial rules: 2,000-block windows, one address per `eth_getLogs` (each
+request names one factory, no token filter), at least 1 s between the scan's requests (headers and approval reads
+included), the backoff above, 8 windows a tick. Otherwise the widest range the pool's endpoints take now
+(`logsRangeMax`, `KEEPER_RPC_CAPS` holds), at most 10,000, no spacing. Progress in `keeper_runtime` `p9:factory-scan`
+(`behind` per factory and phase).
+
+**Item 2: time to a launch's first markPool candidate, before and after.** The report's own parameters were not
+available here, so Andrew's two cases were re-run on a fixed synthetic model (`test/audit-final-b16.test.ts`
+`timeToCandidate`; the "before" figures from the same harness run against `ec677d77`'s `factories.ts`): four
+configured factories (the three deploy-time ones and `0x7F83`), each created 100,000 blocks (about 14 h) before the
+deployment block, the launch's pool created 3,000 blocks after it, the head 5,000 after it, every request (an
+`eth_getLogs`, a header, an approval read) one second apart (the official host's serial rule):
+
+| Launches | Before (`ec677d77`): requests (`eth_getLogs`), ticks | ≈ time at 1 s/request | After: requests (`eth_getLogs`), ticks | time |
+|---|---|---|---|---|
+| 7 | 14,948 (5,824), 104 | about 4.2 h | 28 (8), 1 | 27 s |
+| 200 | 415,616 (166,400), 104 | about 4.8 days | 28 (8), 1 | 27 s |
+
+Before, each (factory, launch) pair scanned from the factory's creation block in 1,000-block chunks with two
+`eth_getLogs` each (both token orderings), so a tick cost 2 × launches × factories requests and a launch found later
+started over; the time grows with the launches and with the blocks since the factory's creation (on Arc's real
+factories, created millions of blocks before the deployment, weeks). After, it depends on neither: a pool created
+after the deployment is found within the forward windows of the first tick (with 10,000-block windows: one window per
+factory, no spacing). The first mark then goes out at that launch's next plan (`module.plan` lists marks first). The
+one-time backfill below the deployment costs about ⌈(deployment − creation) / 2,000⌉ windows of three requests per
+factory on the official host (25,000,000 blocks: about 10.4 h per factory), a fifth of that at 10,000 blocks, and
+starts only once the forward cursors are at the head.
+
+**Item 5(d): who pushes Portal 8 dividends, and the stop proof.** The runbook's §0 item 5 now has a phase table: the
+old keeper pushes them through the shadow, the preflight and from `STOP` (its dividend schedule only, C2) until the
+GK's census is caught up **by cursor lag** for a full day and proof (2) has passed; then `holderFile` `p8: true`, the
+GK's holder wallets from their first clean rotation (proof (3)), and the old keeper's dividend schedule stopped right
+after (a short overlap). **Whether the old keeper's crank and dividend sends share a wallet cannot be checked here**
+(its code and wallets are not in this repo; C1 and C2 are Potato's). Because its dividend pushes keep running after
+`STOP`, a shared wallet's nonce keeps moving, so step 2's proof is now **"no crank transaction since `STOP`"**:
+`cutover-compare.ts shadow` prints `stopProof[]` per wallet (`crankSends`: every transaction that is not purely
+Portal 8 `claimDividendsFor`, unclassified and reverted ones included; `p8DividendSends`; `sharesCrankAndDividends`;
+`stopped`), and every `stopped` must be true; the old "`startNonce` = `endNonce`" rule is struck through and kept for
+a wallet that pushes no dividends; a shadow over the 24 h before `STOP` shows whether a wallet shares.
+
+**New config keys.** None. `p9.yaml` `dexFactories` `fromBlock` now means the factory's creation block (the scan
+starts its forward cursor at max(it, `deploymentBlock`) and reads below the deployment once). New constants:
+`OFFICIAL_SCAN_PACING`, `FACTORY_SCAN_SPAN_MAX`, `FACTORY_SCAN_BACKOFF_MAX_MS`, `P8_HOLDER_LAG_MIN_BLOCKS`,
+`P8_REGISTRY_HEAD_LAG_BLOCKS` (120). Migration 024 (`p9_factory_pools`). No new environment variable.
+
+**Alerts (§6).** New: `p9:route-candidate-skipped:<quote>:<pool>` (warn), `p9:unmarkable-pool:<token>:<holder>`
+(warn), `p9:quote-unpriced:<quote>` (**critical**), `holders:rescan-added:<module>:<token>` and
+`holders:rescan-error:<module>` (warn). Changed: `p9-factory-scan` (per factory, paced, backoff), `p9:ar-5:<target>`
+(also "Blocked address"), `p9-reorg:factory:<factory>` (the subject is the factory, no longer factory:token). The §6
+header recount: 84 rows, 96 key patterns (B15: 80, 91).
+
+**Runtime and status surface.** `keeper_runtime`: `p9:factory-scan`, `holders:rescan:p9`, `holders:rescan:p8`.
+`p9_anchors`: `factory:<factory>`, `factory-backfill:<factory>` (the old `factory:<factory>:<token>` rows are no longer
+read or written). `p9_monitor_state` `prices:<quote>` gains `failed`. `/status` `p8Holders` gains `lagBlocks` and
+`atHead` (`caughtUp` and `behind` by lag). `cutover-compare.ts shadow` gains `stopProof[]`; the preflight's reasons
+can name the stall `refused`. A new crank loop, `p9-factories`. `/healthz` body unchanged.
+
+**Checks (item 9; local; hosted CI still blocked, AF-28).** macOS, Node 24.21.0 (`/opt/homebrew/opt/node@24`), at
+`6aca4be6`: `npm run typecheck` clean; `npm test > /tmp/b16-test.log 2>&1` exit 0: **839 tests, 838 pass, 0 fail, 1
+skipped** (the real-snapshot import, as before), 90.8 s (run B15: 824, 823 pass, 1 skipped; +15 in
+`test/audit-final-b16.test.ts`: item 1 two, item 2 four, items 3, 4, 6, 7 and 8 one each, item 5 four). Every
+item's new test fails against the source before its fix (items 2, 5 and 6 at the import of the new
+module or export, the others on their assertions; items 1, 3, 4 and 7 were run so). Not re-run this time: `npm run test:a6` (the sender is unchanged),
+`handoff-check` in its three modes on the CI fixture (only its unit tests, which pass), Docker (not checked).
+
+**Found, not fixed (for M).**
+1. **Fixed in run B16b (`115ffcf3`).** Item 1: `p9:route-candidate-skipped` is a standing warn for every empty fee tier on an approved venue (cirBTC's and XAUM's at deploy) for as long as the pool stays empty: the report asked for a warning; an "empty pool" exemption (or info severity for `slot0` zero) would quiet it. M's call.
+2. Item 2(a): a contract holder that answers `factory()` but is not a pool (some smart wallets) is not paid and alerted (`p9:unmarkable-pool`): by the rule asked for; the alert names it.
+3. Item 2(a): the gate costs one `eth_getCode` per payable holder per plan (and two `eth_call`s for a holder with code); a gate read that fails (an RPC failure) fails that launch's plan for the pass, as any planner read does.
+4. Item 2(c): `p9_factory_pools` keeps every pool the configured factories ever create (all of Arc's Uniswap v3 and Aero CL pools), not only launch pools: bounded by the chain's history, not by config.
+5. Item 2(d): the 1 s spacing is the factory scan's own; the keeper's other loops (planning, the monitor, the holder census) are not spaced by it on the official host (the pool's 429 handling applies to them, as before). The official rules apply whenever any endpoint is the official host, even beside a paid node (conservative).
+6. Item 2: the 7- and 200-launch figures are this run's synthetic model (the report's parameters were not available here); Andrew's own figures may differ in Δ and factory count, not in the shape (before: ∝ launches × factories × blocks since creation; after: independent of launches).
+7. **Fixed in run B16b (`719c11e2`).** Item 5(b): `lagBlocks` assumes about two Arc blocks a 1 s holder tick; a `holders.json` `intervalMs` far above 1 s makes a real round longer than the tolerance (not configurable).
+8. Item 5(c): the tolerance applies to the crank's own P8 plans too (they plan at the registry cursor, 0 apart, so nothing changes for them).
+9. Item 5(d): whether the old keeper's cranks and dividend pushes share a wallet stays unknown until Potato runs the pre-`STOP` shadow (C1, C2).
+10. Item 6: a P8 rescan round over about 14,000 launches at 10,000-block windows and 1,000,000 blocks each takes about 1.4 M ticks (16 days at 1 s): a safety net, found within one round; the rescan's own `eth_getLogs` could be truncated too (the next round repeats it).
+11. Item 7: the exact on-chain shape of Arc USDC's blocked-address revert was not measured (no RPC this run): matched by the text "Blocked address" in an `Error(string)` or the message; a custom error with its own selector would not match.
+12. **Fixed in run B16b (`1386a3c4`).** Item 8: `scripts/rehearse-p9.ts:102` and `test/rehearse-p9.test.ts:18` still say six quotes are admitted at deploy, GBPA included; the deploy config has GBPA `admitAtDeploy` false. Outside item 8 (the rehearsal binding's counts); not changed.
+13. Session log: run B2 (`56a72145`) removed `docs/portal9/SESSION_LOG.md` from this branch (the integration log is the contracts branch's, which run A copies keeper entries into) and runs B3 to B6 noted it "not recreated". This run's instructions asked for a "Run B16" entry there, so it is recreated in its own commit (the record commit's successor), easy to drop if the integration log should stay on the contracts branch only.
+
+### Run B16b (keeper `0f5ee432`, copied from `keeper/HANDOFF.md` at that commit)
+
+Three of run B16's found-not-fixed items (#1, #7, #12), on `portal9/audit-final-1-keeper` from `39b37fe0`. Commits
+prefixed `Keeper audit-final (run B16b)`, one per item, each with a test that fails before the fix; not pushed. Keeper
+only; no RPC or network call (fakes and fixtures); no URL on any command line; Node 24 (24.21.0). The root
+`SESSION_LOG.md` is untouched and `docs/portal9/SESSION_LOG.md` is not recreated (run B2 removed it; B16's recreation
+was reverted in `39b37fe0`); `contracts-portal9/` and `tools/` are untouched; the contracts worktree (`3dbde45b`) was
+read with `git -C` only. No tag moved or created.
+
+| Item | Commit | Change |
+|---|---|---|
+| 1 (B16 #1: an empty fee tier was a standing warn) | `115ffcf3` | `StandardLiquidityMonitor.verify` (`monitor-liquidity.ts`) throws `EmptyPoolError` for an approved venue's pool that is uninitialised or empty: v3/CL `slot0` `sqrtPriceX96` zero, or in-range `liquidity()` zero while `observe` reverts (no TWAP history; an `observe` RPC failure never counts); v4 the Slot0 price zero, or in-range liquidity zero (a hookless v4 pool keeps no TWAP). `routeCandidates` lists it in `empty`, not `failed`. `P9Monitor.prices` logs it **once per pool at info level** (`p9: route candidate empty, skipped`: quote, pool, venue, kind, tier, reason; when it first appears in `prices:<quote>` `empty`), raises and keeps **no alert key**, and evaluates it as a normal candidate from the first route check that finds it non-empty. Any other failure (an RPC error, a revert, bad data) stays `p9:route-candidate-skipped` (warn). The floor/primary early commit and `p9:quote-unpriced` are unchanged. The monitor's logger was `nullLogger` in production: `createP9MonitorRuntime(module, input, log)` and the crank passes its logger. Tests: B16 item 1's (the critical fires next to the empty tier; that tier now raises no key, is recorded as empty, and is a candidate once initialised; B16's second item-1 test unchanged, passes) and `B16b item 1`. §6 row updated. |
+| 2 (B16 #7: the census lag assumed a 1 s tick) | `719c11e2` | `p8HolderBlocksPerTick(intervalMs, blockMs = ARC_BLOCK_MS (500), measured?)` = ⌈`holders.json` `intervalMs` / block time⌉, or the head's advance measured since the previous holder tick (the `holders:p8` row, if within three intervals) when that is more. `p8HolderLagBlocks(…, blocksPerTick)` = max(120, 60 ticks, two rounds) in those blocks: at 1 s exactly B16's value, at 10 s ten times it; B16's 120-block floor kept. `holderP8Tick` derives it and passes it to `censusHolders`; `/status` `p8Holders` gains `blocksPerTick`. Test `B16b item 2`: 1 s = B16's formula, 10 s = ten times it (900, 14,000, 40,000 launches); the census driven through `holderP8Tick` at 900 launches is caught up at 1 s and 10 s, and 2,000 launches at 60 s (cursors up to 240 blocks behind) where B16's fixed 120 was not. `CUTOVER_RUNBOOK.md` §0 item 5 (proof (1)'s tolerance). The B13 and B14 tests that pin `censusHolders`' options now include `blocksPerTick`. |
+| 3 (B16 #12: the rehearsal said six quotes) | `1386a3c4` | The deploy config is `docs/portal9/deploy/portal9-deploy-config.json` at contracts `3dbde45b` (the brief's `tools/deploy-config/portal9-deploy-config.json` does not exist at that commit): `quoteOrder` USDC, EURC, cirBTC, XAUM, WETH, ARGUS, GBPA; WETH and GBPA `admitAtDeploy` false (contracts run A17, M 2026-10-27): **five quotes at deploy plus two baskets, seven canaries**. `scripts/rehearse-p9.ts` already derives the names and count from the config; its comment (`:101-106`) now says five / seven (nine once both are admitted) and names the source. `test/rehearse-p9.test.ts`'s binding fixture mirrors the config, and its counts follow; A12's anvil manifest fixture keeps its own GBPA-admitted config (noted in the file). Test `B16b item 3`. |
+| 4 | (this record) | Checks below. |
+
+**Checks.** macOS, Node 24.21.0, at `1386a3c4`: `npm run typecheck` clean; `npm test > /tmp/b16b-test.log 2>&1` exit 0:
+**842 tests, 841 pass, 0 fail, 1 skipped** (the real-snapshot import, as before), 93.2 s (run B16: 839 / 838 / 0 / 1;
++3: `B16b item 1` and `B16b item 2` in `test/audit-final-b16.test.ts`, `B16b item 3` in `test/rehearse-p9.test.ts`).
+Each new test fails against the source before its fix: items 1 and 3 on their assertions, item 2 at the import of the
+new export (`ARC_BLOCK_MS`); B16 item 1's updated test fails before as well. Not re-run: `npm run test:a6`,
+`handoff-check` on the CI fixture, Docker.
+
+**No new config keys, no migration, no new alert key.** New: `EmptyPoolError`, `EmptyCandidate`, `ARC_BLOCK_MS`,
+`P8_HOLDER_LAG_MIN_TICKS`, `p8HolderBlocksPerTick`; `p9_monitor_state` `prices:<quote>` gains `empty`; `/status`
+`p8Holders` gains `blocksPerTick`; the P9 monitor now logs through the crank's logger.
+
+**Found, not fixed (for M).**
+1. Item 1: an unapproved venue's empty pool still lands in `unapprovedSkipped` (no alert either way, as before); only the approved-venue case was asked for.
+2. Item 1: "empty" for v3/CL with a non-zero price needs `observe` to revert; a pool with TWAP history whose in-range liquidity is now zero is a normal candidate (valued by its balances), as asked. The "once per pool" log is keyed on the route check's stored `empty` list (`p9_monitor_state`, so a restart does not repeat it); a pool that fills and empties again is logged again (by design).
+3. Item 2: the floor now scales with the tick (60 ticks): at 1 s it is B16's 120, at the 60 s maximum 7,200 blocks (about an hour of Arc blocks). The brief said "keep B16's floor of 120 blocks"; it is kept as the absolute minimum, but a fixed 120 alone would leave 900 launches at 10 s at 120 (not proportionally larger), so the floor is expressed in ticks. M's call if a tighter tolerance at slow ticks is wanted.
+4. Item 2: the measured advance comes from the previous holder tick's `holders:p8` row; one long tick (an RPC stall) widens that tick's tolerance only.
+5. Item 3: `HANDOFF.md:206` (the GK-15 timing estimate, "six quotes at deploy plus two baskets; N = 8") and run B12's records still say six / eight; they are records of their dates and were not edited.
+
+## 2026-10-31 — copies for run A22: keeper run B17 and site run C8 (s15)
+
+### Run B17 (keeper `3a5500ec`, copied from `keeper/HANDOFF.md` "Run B17 (2026-10-31)" at that commit)
+
+
+Contracts run A21's finding **AF-369** (tag `portal9-audit-2026-10-30` = `8cabeeb5`, branch head `9a8bfc5e`), on
+`portal9/audit-final-1-keeper` from `0f5ee432`. One fix commit with its tests, then this record; not pushed. The root
+`SESSION_LOG.md` is untouched and `docs/portal9/SESSION_LOG.md` is not recreated; `~/argus/p9-af-contracts` was read
+with `git -C` only (`tools/portal9-deploy` `canary_manifest`, `nonce_plan`, `post_unpause_steps`, `drop_canary`,
+`rejection_batch`; the runbook's 12.3, 12.7, 12.11a/b, §6.3 and §9 (A21) at `9a8bfc5e`). No tag moved or created. No
+mainnet broadcast. Node 24.21.0.
+
+| Item | Commit | Change |
+|---|---|---|
+| AF-369 (a drop stopped 12.7): **fixed** | **`a4d79665`** | `scripts/rehearse-p9.ts` `manifestPopulation` (`:286-366`; the gap walk `:312-326`, the later steps `:327-345`): since A21 (T1) a dropped canary's Safe tx nonce is consumed by a Safe rejection (`rejections`) and no later nonce moves, so the canaries' nonces have a gap there. The plan check now walks the canaries' block from `safeNonceAtBuild` and accepts a nonce only as the next canary in the 12.3 order or as a rejection of a canary listed in `dropped`, at that row's `droppedSafeTxNonce`. **Refused, each with its own message:** any other gap ("cirBTC's Safe tx nonce 6 -> 7 breaks the plan from 3: nonce 5 is neither the next canary nor a dropped canary's rejection"); a rejection naming a canary that is not dropped, or at another nonce than its drop; two rejections for one canary; a rejection outside the canaries' block; a dropped canary without a rejection (the pre-A21 shifted drop, which would let the signed fund batch run again at the shifted claims nonce); a dropped canary still listed among the canaries (already refused, "listed twice"); a `claims.file` listed under `superseded`; `steps["12.7 keeper launches cranked"]` that is not the canaries' count. **fund, claims, unpause, `dexFactory` (12.11a) and `priceVenue` (12.11b) are read from the manifest**, each checked as one Safe transaction at the next nonce (nothing is derived from a canary count), and returned as `safeNonces` (the report's new `safeNoncePlan`). Expected launches are unchanged in shape: the manifest's `canaries` (dropped and skipped are never in it, B12), equal to `counts.canaries`. **Other readers:** `git grep` for the manifest's file name, `PORTAL9_CANARY_MANIFEST`, `safeNonceAtBuild`, `nonceAfter` and `droppedSafeTxNonce` finds only `rehearse-p9.ts` (and its tests and `docs/GK-15_DRIVER.md`, which states no nonce rule): nothing else to fix. |
+| Record | (this record) | Below. |
+
+**Tests** (`test/rehearse-p9.test.ts`; the B12 helper `manifest()` now writes the A21 shape: a dropped canary keeps its
+place and nonce, a rejection there, the rebuilt claims file at the same nonce, `superseded`, `dexFactory` /
+`priceVenue`): `B17 (AF-369): a drop at each of the seven canary positions: …`; `… a skip plus a drop: …` (also two
+drops, the last canary among them); `… an unexplained gap, a pre-A21 shifted drop, and a dropped canary still expected
+are refused`; `… a rejection without its dropped canary is refused`; `… A21's drop case, EURC dropped at nonce 4: the
+rejection there, claims rebuilt at 11, unpause 12, 12.11a 13, 12.11b 14`; `… the driver reads A21's post-drop manifest
+and expects its six (it no longer stops at "breaks the plan")` (anvil). Against `0f5ee432`'s source all six fail, the
+A21 case with A21's own message ("cirBTC's Safe tx nonce 5 -> 6 breaks the plan from 3"), and so does the updated B12
+"dropped canary likewise" test; all pass at `a4d79665`.
+
+**Checks.** At `a4d79665`: `npm run typecheck` clean; `npm test > /tmp/b17-test.log 2>&1` exit 0: **848 tests, 847
+pass, 0 fail, 1 skipped** (the real-snapshot import, as before), 91.0 s (B16b: 842 / 841 / 0 / 1; +6, the B17 tests).
+Not re-run: `npm run test:a6`, `handoff-check`, Docker.
+
+**A21's drop rehearsal re-run with this keeper (runbook §9 (A21) run 3).** A throwaway worktree
+(`git -C ~/argus/p9-af-contracts worktree add --detach /tmp/p9-a21-tag portal9-audit-2026-10-30`, `8cabeeb5`; its five
+submodules copied from the contracts worktree at the tag's recorded commits, no network clone); the keeper from
+`git archive a4d79665` with `npm ci` in a scratch directory (`REHEARSAL_KEEPER_ROOT`, this repository not used); plain
+anvil 1.7.1 forked at **23,926,200** from the official host (its URL from `rpc.py`'s `OFFICIAL_ENDPOINTS`, on anvil's
+argv only, as in A17/A18/A21; `--accounts 0 --auto-impersonate --chain-id 5042 --retries 20 --fork-retry-backoff 2000
+--compute-units-per-second 25 --hardfork prague`), port 8575; `REHEARSAL_DROP=EURC`, the USDC stand-in, no
+`REHEARSAL_CRANK`. 18:10–18:44 UTC. The first two starts stopped at step `usdc` on the host's `-32603 internal error`
+for one account read at the pin (intermittent: a direct `cast nonce` at the pin failed once, then answered); the
+third ran without a stop. At convergence the chain was snapshotted (`evm_snapshot`, with the Safe-state file and the
+manifest): **path B** ran A21's way (`REHEARSAL_CRANK=canary`, then 12.8) to measure the claims; then `evm_revert` and
+**path A**, the keeper's driver at 12.7 and every step through `postcheck`. Nothing in the throwaway worktree was
+committed; the evidence (keeper report, manifest, rejection record, rebuilt claims, both log sections) was copied out
+and the worktree removed (`worktree remove` refuses a tree with submodules: `--force`).
+
+| Step | Gas | `nonce()` after |
+|---|---|---|
+| stage A / stage B | 17 tx 38,232,544 / 9 tx 5,386,836 | 0 |
+| bundle 1 / bundle 2 / signers | 1,937,890 / 2,767,003 / 238,241 | 1 / 2 / 3 |
+| `check` | `Portal9 check passed` | 3 |
+| 12.2 manifest | 7 canaries, 0 skipped; plan 3–9, fund 10, claims 11, unpause 12, 12.11a 13, 12.11b 14 | 3 |
+| 12.3 USDC (nonce 3) | 11,211,643 | 4 |
+| 12.3 EURC (nonce 4): **dropped** | `--drop USDC` refused ("its Safe tx nonce 3 has already executed"); `--drop EURC --rpc-url`: no nonce moved, the rejection anchored and verified, the old claims file REFUSED (SUPERSEDED); **the rejection: 52,631**; `isPortal9Launch(EURC canary)` false | 5 |
+| 12.3 cirBTC, XAUM, ARGUS (5–7) | 11,258,982; 11,215,316; 11,216,210 | 6–8 |
+| 12.3 bUSDC-EURC, bUSDC-ARGUS (8–9) | 11,392,229; 11,391,999 | 9–10 |
+| 12.4 fund (nonce 10) | 278,680 (the signed batch, EURC's share included) | 11 |
+| 12.5 | 8 × 24 transactions, all status 1 | 11 |
+| 12.6 | `CONVERGED 6/6` after 150 blocks (23,926,635); plant skipped (no EURC canary), zero `DEVLOCK` | 11 |
+| **12.7 (path A, keeper `a4d79665`)** | **`expectedLaunchesFrom` `manifest`: 6 expected = 6 discovered = `launchCount` 6 = `counts.canaries` 6** (`droppedCanaries` [EURC]; `safeNoncePlan`: canaries 3, 5–9, rejection EURC 4, fund 10, claims 11, unpause 12, 12.11a 13, 12.11b 14); 30 passes; **54 sends, all proved, 0 refused**; 11,472,633 gas (`crankBuy` 6, 2,322,303; `crankLiquidity` 6, 3,855,551; `claimDividendsFor` 6, 1,209,464; `claimCreatorLeg` 6, 1,100,414; `pushTreasury` 6, 794,688; `redeem` 6, 470,472; `distribute` 6, 886,507; `withdraw` 12, 833,234); all five duties proved on each launch | 11 |
+| 12.8 claims, the rebuilt file (nonce 11) | **path A 643,696**; path B (after `CanaryPortal9Crank`, 6 tx 4,968,983) **1,117,163** (A21's figure, reproduced) | 12 |
+| 12.9 dry-runs | ctoApply / recoverLeg ok on all six; creator of record the Safe | 12 |
+| 12.11 unpause (nonce 12) | 60,544 | 13 |
+| 12.11a `addDexFactory(0x7F83…, 2)` (nonce 13) | 79,036; SafeTx hash `0x94d557be…694f`, Andrew's vector reproduced; `dexFactories` = (true, 2) | 14 |
+| 12.11b `setPriceVenue(0x7F83…, AERO_LITE_TWAP, true)` (nonce 14) | 104,623; SafeTx hash `0x2c657100…3599` = the anchor sheet's; `verify` at the pin REFUSED on the venue's 0-byte code (expected, as A21) | 15 |
+| post-unpause | `CheckPortal9` post-unpause **233 / 0**; scan `--stage final` 3 differences (pause, `dexFactories`, `priceVenues`, as A21); **`--stage post-unpause --after 12.11b` CLEAN** | 15 |
+
+**Why the rebuilt claims cost 1,117,163 in A21's drop run and 741,957 in its normal run (and 643,696 here).** Not
+the claims file, the tokens or the drop: path B and path A executed the same rebuilt batch at the same nonce on the
+same chain state up to 12.7, and differ only in who cranked. `claimCreator()` → `_claimLeg` pays only what is owed,
+and `_pay` (`ArgusV6Escrow.sol:556-571`) unlocks the v4 PoolManager to burn and take the escrow's ERC-6909 claim
+whenever its ERC-20 balance is short. **Path B** (`CanaryPortal9Crank` only cranks: no `claimCreatorLeg`, no
+`redeem`): all six `CreatorClaimed` events pay a non-zero leg (USDC 1,680,000; cirBTC 1,996; XAUM 405,620,561,404,326;
+ARGUS 104,688,004,735,453,177,388; bUSDC-EURC 1,680,335,111,489,351,174; bUSDC-ARGUS 1,681,511,923,996,860,856 raw),
+each escrow holds 1 wei of its quote, so each claim writes `legDrawn` / `creatorDrawn`, runs a PoolManager unlock with
+an ERC-6909 burn (6) and a take (PoolManager → escrow), then the transfer to the Safe: 31 logs, 12 ERC-20 transfers,
+≈186,000 gas an escrow. **Path A** (the keeper's `claimCreatorLeg` already paid the Safe and `redeem` moved the
+claims to ERC-20 during 12.7): all six `CreatorClaimed` are **0**, no storage write, no unlock, no transfer: 13 logs,
+≈107,000 an escrow (the registry's creator-of-record read and `markActive`, the event, the MultiSend). A21's normal run
+was keeper-cranked like path A: 741,957 / 7 ≈ 106,000 an escrow, the same per-escrow cost, so **741,957 → 643,696 is
+the one escrow fewer, and 643,696 → 1,117,163 is the escrow state the crank left** (≈79,000 an escrow for the unlock,
+burn, take, transfers and the zero-to-non-zero writes). The Safe ends with the same USDC either way (1,169,428,610:
+path B's claims raise it by 1,680,000, path A's keeper had already paid it). The claimed amounts and the token mix
+matter only through whether anything is owed; any non-zero claim costs the unlock path.
+
+**No new config keys, no migration, no new alert key.** New: `SafeNoncePlan`, `CanaryPopulation.safeNonces`, the
+report's `safeNoncePlan`.
+
+**Found, not fixed / disagreements.**
+1. A manifest without `dexFactory` / `priceVenue` (written before A21: the A12 fixture) is still accepted, the two
+   steps simply not checked; both must be present together. The tool's `load_manifest` requires them since A21; making
+   the keeper require them would refuse the committed A12 fixture. M's call.
+2. A pre-A21 drop (shifted nonces, no rejection) is now refused. That is deliberate (A21's T1: it would re-run the
+   signed fund batch), but it means a manifest dropped with an older tool cannot be read by this keeper at all.
+3. The keeper checks the rejection's place in the plan, not its file (the record's hash, its single CALL to the Safe):
+   that is `verify_batch.py`'s, and the keeper never signs Safe transactions.
+4. The runbook's §6.3 and 12.7 rows (`9a8bfc5e`) still say "after a drop, stop and tell M before 12.7 … until a keeper
+   run accepts `rejections`, AF-369": a contracts-side edit for the next A run, naming `a4d79665`.
+5. The brief's `read -rs ARC_RPC_URL` needs an interactive terminal; as in A13/A14 (and this machine's sessions), the
+   official host was taken from `rpc.OFFICIAL_ENDPOINTS` into the environment and onto anvil's argv only. The direct
+   probe of the host used `cast` with the URL in `ETH_RPC_URL` (8 requests, 1.5–5 s apart, block 23,926,200 reads);
+   four earlier `urllib` requests were answered 403 by the host and not retried.
+6. The path-B branch (snapshot, `CanaryPortal9Crank`, claims, revert) was added to measure the claims gas instead of
+   inferring it; path A's chain is the reverted one, so path B's transactions are not in its history.
+
+### Run C8 (s15) (site `baa158d0`, copied from `docs/portal9/site/SESSION_LOG_SITE.md` at that commit)
+
+- **(s15) 2026-10-31, run C8: Andrew's rounds 6 and 7** (branch `portal9/audit-final-1-site`, from `f7618e8d` =
+  `origin/portal9/audit-final-1-site`). Andrew's round-6 site findings (run 2026-10-24…26 at `8d47e8f3`, frozen site
+  code `b3fdee41`; run C7 did not take them in) and his round-7 site items (2026-10-28, at `f7618e8d`), given to this
+  run as he wrote them (his reports are not in the repo). Each read at `[SITE]` `b3fdee41` and every contract claim at
+  `portal9/audit-final-1` `3fe7f7b7` with `git show` (`src/` unchanged at the tag `portal9-audit-2026-10-30` =
+  `8cabeeb5`). Spec only; no PR #144 code, contracts or keeper files edited. No RPC, no network call, no build. One
+  commit per group:
+  - R6-1 (`7c6371bf`): §7 X20, the transport drops a revert's `data` (`lib/rpc.ts:148-150`; `code` is already kept)
+    and the quote is read from `V4TooLittleReceived`; keep `data`, test through the real transport.
+  - R6-2 (`f83d04fe`): folded into §7 X11: `alloc()` read as `uint16[5]` (the escrow returns `uint16[4]`), the old
+    `Launched`, the Portal 9 branch uncaught in the one `fetch`.
+  - R6-3 (`07682241`): §2.1 item 3's quote re-specified, on the server through the paid node, the pool math as the
+    fallback, `debug_traceCall` withdrawn (§3.1, §6.2 O6); §7 X21, the relay (calls not requests, an address in
+    `eth_getLogs`, no overrides).
+  - R6-4 (`d0ad91c8`): §7 X22 (`rpc.arc-scan.org`, the six `arc-scan.org` links), X23 (`arguspad.io`, no `Origin`
+    check), X24 (the takeover page), X25 and §1.7 (the latch's gas), X26 (a finite seed bound); X5 takes the
+    lock-lane leftovers.
+  - R6-5 (`4f6aaec9`): §6.1, an input to the claim signing service (split above Arc's 16,777,216 cap; simulate).
+  - R7-1 (`e996e5d6`): §2.5, an approval sends the rest of the deposit (`ArgusV6TakeoverDesk.sol:215-216`); only
+    `_refund`'s outcomes are credited; what the takeover page shows; §6.1.
+  - R7-2, the header and §6 (this commit): R6-1, R6-3 and R6-2 each have their row; the hand-off tag
+    `portal9-audit-2026-10-30` (`8cabeeb5`, `src/` identical to `3fe7f7b7`'s: no ABI, address or selector change; ABIs
+    not regenerated); §6.9; §8.
+  - `recompute-selectors-c6.py`: 79 checked, 0 not matching.
+  - Found wrong: none of Andrew's findings. Not verified here (live measurements, no network): the official RPC's
+    "not supported" for `eth_simulateV1` / `debug_traceCall`, the 64 MB response, the ~100,000 latch gas, the claim
+    gas figures, a buy filling exactly at its quote. Found, not fixed: the spec's old approval citation `:205-212`
+    (corrected to `:194-218`); whether the paid node serves `eth_simulateV1` (OPEN: Potato, §6.2 O6).
+  - Logged here; the root `SESSION_LOG.md` is untouched (`make session-log` passes). No tag made or moved. Not pushed.
+
+## 2026-10-31 (am-18) — P9 audit final, run A22: keeper run B17 and site run C8 recorded, the drop rehearsal with the keeper at 12.7, the stale owner lines; docs only (AF-374, AF-375)
+
+- **Branch:** `portal9/audit-final-1`, from `9a8bfc5e` (run A21; `git fetch`, HEAD = `origin/portal9/audit-final-1`);
+  the tag `portal9-audit-2026-10-30` → `8cabeeb5` confirmed (tag object `456f351b`). **Docs only:** no audited path
+  changed (`contracts-portal9/{foundry.toml,src,script,lib,remappings.txt}`, `tools/portal9-deploy`,
+  `tools/portal9-broadcast`, `tools/deploy-config`, `tools/portal9-eventscan`: `git diff --name-only 8cabeeb5 HEAD --`
+  them prints nothing). Untouched: the root `SESSION_LOG.md`, `~/argus/p9-af-keeper` (read with `git -C` at
+  `3a5500ec`), `~/argus/p9-af-site` (read with `git -C` at `baa158d0`). No RPC, no network call besides the brief's
+  `git fetch`; no tag made or moved; not pushed.
+- **Commits (one per item):** D1 `c35ce932` (runbook §6.3 step 5 and row 12.7: after a drop 12.7 runs as normal since
+  keeper `a4d79665`; a stop kept for anything the driver refuses); D2 `87fadc4f` (runbook §9 (B17): the B17 step table,
+  the claims-gas explanation, bundle 2 as observed); D3 `820405f2` (the heads to use now: tag `portal9-audit-2026-10-30`
+  (`8cabeeb5`), keeper `3a5500ec`, site spec `baa158d0`: the runbook header and §1 row 16, `POTATO_HANDOFF.md`'s start
+  here and (0.5) row 5's scope, the deploy-scripts report's `$AUDIT`); D4 `b9ba6338` (`P9_AUDIT_FINAL_CHANGES.md`
+  §4.25: AF-369 DONE; AF-364…AF-368 DONE with their C8 commits `7c6371bf`, `07682241`, `f83d04fe`, `e996e5d6`;
+  AF-353…AF-363 confirmed at `3a5500ec`; AF-374, AF-375; §8); D5 `af1d1885` (the external audit is M's, AF-48; CI
+  billing is Potato's and the runner M's, AF-46; the identity-signer input counted once in `DECISIONS_TREE.md`, as
+  AF-01); D6 (this entry, with the copies above).
+- **Not final after run A22: 62 (M 41, Potato 17, Andrew 4)**, from A21's 68 (M 42, Potato 22, Andrew 4) less AF-364…
+  AF-367 and AF-369 (Potato) and AF-368 (M). A21's 68 re-derived from §4.23's 63 (M 43, Potato 17, Andrew 3): − AF-333
+  (M), − AF-230 (M), + AF-350 (Andrew), + AF-364…AF-367, AF-369 (Potato), + AF-368 (M). All rows: 354 (DONE 269,
+  CLOSED 23, DONE in part 5, INPUT 2, WAITING 2, OPEN 53). `DECISIONS_TREE.md`: the register's open entries 9 (M 1,
+  Potato 7, the dev team 1), 21 open in all with §6's 12 (M 6, Potato 14, the dev team 1).
+- **Checks:** `make -C contracts-portal9 ci` passes at this branch's head after this commit (the tail is in the run's
+  report); `tools/deploy-config/test_runbook.py` 6 / 6 after each runbook edit.
+- **Interpreted:** D2's bundle-2 range "2.88–2.90M" is (A21)'s three runs, 2,877,709–2,903,971. D3: the §10 cutover
+  order names no keeper head to use (only `34f0fa6a`, where the preflight was built), so it is unchanged; the dated
+  records (the tag message, §9 sections, the earlier start-here blocks, every "read at" keeper commit) are left as
+  written. D4: AF-368 is DONE on the site spec alone because PRD v2.32 R-CTO-5 (`:2103-2105`) already names only
+  reject, rejectAll, expire and cancelAll as credited; AF-365's site-spec O6 (whether the paid node serves
+  `eth_simulateV1`) stays the site spec's open question for Potato, not a row here. D5: the identity-signer input's
+  three counts are DR-OPS-01, DR-OPS-37 and DR-OPS-40 (§4.8 row 1); DR-OPS-40 stays open for §4.8 rows 2–9, so the
+  correction removes one open entry; `POTATO_HANDOFF.md` already said Potato fixes billing and M decides the runner, so
+  its billing lines are unchanged; the AF-28 owner cells in the earlier §4.x lists are corrected in place (an owner
+  attribution, not an event).
+- **Found, not fixed:** `DECISIONS_TREE.md` §6's external-auditor row and `handoff/OPEN_QUESTIONS_FOR_POTATO.md:57`
+  ("who audits") still predate the tag `portal9-audit-2026-10-30` / M's AF-48 ownership; not in this brief's list.
+
+## 2026-11-02 — copies for run A23: the add-on runs D1, D2, D2b and D3, keeper run B18, site run C9 (s16)
+
+Copied as they stand; the source files win. The add-on's runs from `docs/portal9/addon/SESSION_LOG_ADDON.md` at `da459cd1`, keeper run B18 from `ca2af9d2:keeper/HANDOFF.md`, site run C9 from `5f82d00a:docs/portal9/site/SESSION_LOG_SITE.md`.
+
+### 2026-10-31 — run D1: Uniswap v4 tokens as quote assets, design and proof (no `src` change)
+
+**Branch and starting point**
+
+- `portal9/v4-quote-addon` (worktree `~/argus/p9-v4-addon`), from `portal9/audit-final-1` at `fc966d42`. HEAD
+  confirmed `fc966d42` at the start.
+- The tag `portal9-audit-2026-10-30` → `8cabeeb5` confirmed.
+- Five submodules initialised (forge-std v1.17.0, openzeppelin `5fd1781b`, permit2 `cc56ad0f`, v4-core `59d3ecf5`,
+  v4-periphery `03b2d093`).
+- Read: AGENTS.md, CLAUDE.md, DR-C-60, DR-C-110, DR-C-113, DR-C-114, and AF-349 / AF-350 (§4.24).
+
+**Goal (M, 2026-10-31).** v4 tokens as Portal 9 quotes through a Safe-registered add-on, no `src` change.
+**Deliverable:** `V4_QUOTE_READER_DESIGN.md` (this folder).
+
+**The brief's claims, checked (design doc §1).**
+
+- All correct except two line numbers: `_validatePool` ends at `:587`, not `:590`; the Portal's registry immutable
+  is `:105`, not `:107` (already noted in DR-C-114).
+- Newly recorded constraint: the Zap has no v4 constituent legs (`ArgusV6Zap.sol:48-51`).
+
+**Fork**
+
+- Plain anvil 1.7.1 forked from Arc at **28,876,000** (head 28,876,190). The official host from
+  `rpc.OFFICIAL_ENDPOINTS`, on anvil's argv only; 25 CU/s; port 8590.
+- The line deployed by `tools/portal9-rehearsal` (node … check, `RUN_LABEL=D1`):
+  - stage A 17 tx, 38,232,544 gas;
+  - stage B 9 tx, 5,386,836 gas;
+  - bundle 1 / bundle 2 / signers: 1,937,890 / 2,766,875 / 238,241 gas, `nonce()` 3;
+  - **CheckPortal9 230 / 0**.
+- **Local-only departures** (restored with `git checkout` after; nothing committed under `docs/portal9/deploy/`):
+  - the anvil config's top-level `measuredAtBlock` set to the fork block. Stage A refused 23,926,200 as 4,949,808
+    blocks old (Tooling D1 I9b), and a head re-measure is about 5 h;
+  - three 2026-10 holders topped up with `anvil_setBalance` / `anvil_dealERC20`.
+- The first attempt ran past the refused stage A (bundles executed against empty addresses). That anvil was
+  discarded and the run repeated on a fresh fork.
+
+**Proof.** `contracts-portal9/test/addon-proto/` (test-only, NOT AUDITED). **5 / 5 pass** on the fork; skipped
+without `ADDON_FORK_RPC`. Cold gas against `priceReadGasCap` 150,000:
+
+| Case | Price | Portal path | Bond path | Largest read |
+|---|---|---|---|---|
+| (a) WETH/USDC hookless v4, only pool | $2,488.94 | 56,583 | 79,523 | 38,039 |
+| (b) a Portal 9 launch token's own hooked pool, only pool | $0.000324 | 56,686 | 79,598 | 38,208 |
+| (c) a three-part basket [EURC, WETH, Q] | — | 153,995 | 185,001 | 40,330 |
+| M1 Safe price | — | 20,759 | 43,705 | 4,204 |
+
+- **(d)** A launch on Q: terms at `priceUsd(Q)`; keeper refresh 62,695 gas; an in-swap `BondLevelUpdated`; then
+  `Bonded` at $49,989.
+- **(e)** Staleness: `Stale(122, 120)` gives not ok on both paths; new launches on Q and on the basket refuse
+  `PriceUnavailable`; existing launches on Q trade both ways with their level untouched; recovery after 10 samples;
+  the M3 band refuses outside and passes inside.
+- **M2 checks:** no sample inside an unlock; keeper-only; the checked poke refuses a 2% sandwich. Permissionless
+  slot-taking moved WETH's 600-s TWAP +10.3% for **$838** in fees.
+- **Keeper receipts:** `addFeed` 195,271 gas; storing poke 68,748; no-store poke 42,101.
+
+**Survey**
+
+- **Scan:** 2,437 serial requests on the official host (`rpc.py`: 1 rps, 2,000-block single-address logs, backoff);
+  0 refusals.
+- **Pools:** 32,140 v4 pools initialised 24,004,121–28,876,000, of which Argus Portal 8 launches 9,553 and Portal 7
+  launches 1,739 (one hook each checked by `portal()`), and 15,096 tokens with one hookless pool each against native
+  USDC.
+- **Top 20 by pool count:** read live at 28,876,000 (about 700 further serial requests, no refusals). Mostly dust;
+  `CRCL` $84 and `ASTOCK` are stock-like (issuers unverified, both also on v3).
+- **Native counter:** native is USDC on Arc, so a native-counter feed needs a decimals adjustment, not a second hop.
+
+**Manipulation maths** (`manipulation_math.py`, measure.py's `round_cost_usd` copied):
+
+- WETH's v4 pool: a 5% hold for 600 s costs $66–$1,691 (t_arb 600 s to 12 s).
+- An Argus token's own pool (no arbitrage, LP fee 0, tax both legs): about notional × taxes. At the fork's $29.3k
+  depth with 1% / 1% taxes, doubling the price costs about $243, for any window.
+
+**Recommendation.** M3 (a recorded price inside a Safe band), keeper-only checked pokes. Real assets first; Argus
+tokens later, opt-in, with tight bands and the auditor's view on AF-350.
+
+**Commits:** `d2ddc188` (item 1, the prototype), `f4778bd7` (item 2, the evidence and calculators), `6aba39e4`
+(item 3, the design doc), `a727d84f` (item 4, lint and fmt; proof re-run 5 / 5), `07fc6d3e` (item 5, the survey),
+`2645cedb` (item 6, §7 / §8 from the survey), item 7 (this entry).
+
+**Rules kept**
+
+- **No audited path changed:** `git diff --name-only fc966d42 HEAD -- contracts-portal9/{foundry.toml,src,script,lib,remappings.txt} tools/portal9-deploy tools/portal9-broadcast tools/deploy-config tools/portal9-eventscan`
+  prints nothing.
+- The root `SESSION_LOG.md` is untouched, and so is `docs/portal9/SESSION_LOG.md`.
+- No mainnet broadcast.
+- `ARC_RPC_URL` was exported from `rpc.OFFICIAL_ENDPOINTS` and never typed; the anvil fork URL on argv was the one
+  exception.
+- No tag made or moved; not pushed.
+- `forge build -D warnings` is clean.
+- `make -C contracts-portal9 ci` **passes** (session-log; build -D warnings; sizes; 72 suites, 698 tests, 0 failed (the 5 add-on fork tests are under `test/*/fork/*`, not run); check-reqs strict PASS; audit index 906 / 0 misses; pytests 433 + 70 + 6 + 18 + 12).
+
+### 2026-11-01 — run D2: the add-on's production contracts (M3 and M1), deploy script and tests
+
+**Branch and starting point.** `portal9/v4-quote-addon` (worktree `~/argus/p9-v4-addon`). `git fetch`, then HEAD and
+`origin/portal9/v4-quote-addon` both `ea529f77`. Read: the design doc, the prototypes, this log.
+
+**M's decision (2026-11-01).** Build both M3 (`V4_RECORDED_TWAP`) and M1 (`SAFE_SET_PRICE`). M2 is not built.
+**Deliverable:** `contracts-portal9-addon/`, `tools/portal9-addon-deploy`, `ADDON_CONTRACTS.md`.
+
+**Built**
+
+- `ArgusV6V4PriceRecorder`, `ArgusV6V4RecordedTwapReader`, `ArgusV6SafePriceFeed`, `ArgusV6SafePriceReader`: same compiler
+  settings as the line.
+- The deploy script: CREATE2, predict, simulate, no broadcast path.
+- `tools/mutate --project addon`; without the flag the runner still sees only the line's 41 lists and 467 mutants.
+- Makefile: `addon-build`, `addon-lint`, `addon-test`, `addon-test-fork`, `addon-predict`, `addon-mutate`. The first three
+  follow the line's targets in `make ci`.
+
+**Found, for M (`ADDON_CONTRACTS.md` §1)**
+
+- **The Safe-named hook rule refuses every Portal 7 and Portal 8 hook.** Bits `0x2044` and `0x20CC` both carry a return-delta
+  flag. Real hooks, read from `Initialize` logs and confirmed by `portal()`, are refused in fork case (h). Those tokens have
+  only M1 unless M and the auditor change the rule. Design §7 now says so.
+- **M1's `confirm` returns the asset in the pool id, not 0:** `PriceRead` has no quote address.
+- **`setBand(asset, 1, type(uint128).max)` is accepted,** which is M2 by another name. Proposed: a ceiling in
+  `verify_batch.py` in the tooling run.
+- **D1's settings (12 s, minSamples 10, window 600 s) now refuse** with `WindowTooThin`, because the contract enforces design
+  §6.5's own rule. The proposed defaults are 30 s, 150 s, 10, 600 s.
+
+**Fork**
+
+- Plain anvil 1.7.1 forked from Arc at **28,876,000**, the official host on anvil's argv only, 25 CU/s, port 8590.
+- The line deployed by `tools/portal9-rehearsal` (node … check, `RUN_LABEL=D2`; `D2-rehearsal-log.txt`): stage A 17 tx,
+  38,232,544 gas; bundle 2 2,766,875 gas; signers 238,241 gas; `nonce()` 3; **CheckPortal9 230 / 0**.
+- **Local-only departures** (restored with `git checkout` after; the Safe-state file moved out of the tree): the anvil
+  config's `measuredAtBlock` set to the fork block; the short holders topped up.
+- **A mistake in this run:** the first top-ups passed `anvil_dealERC20`'s arguments in the wrong order, so the rehearsal stopped
+  at `fundsafe` (ARGUS balance 0). I corrected the top-ups and resumed from `fundsafe` on the same anvil.
+- **Reads on the official host, beyond anvil's own forking:** four `eth_getLogs` of 2,000 blocks on the PoolManager, about
+  1.2 s apart, and about 44 `eth_call`s through anvil, 0.5 s apart per pool. **Those calls were not individually spaced ≥ 1 s;**
+  only anvil's 25 CU/s limited them. Anvil's log shows no 429 or refusal.
+
+**Tests**
+
+- **Non-fork: 130 / 130,** in 8 suites, also under `FOUNDRY_PROFILE=ci` (5,000 fuzz runs; 512 x 500 invariants).
+- **Fork: 14 / 14** (`D2-fork-output.txt`), cases (a) to (h) at the predicted addresses.
+- The ring and TWAP are checked against a reference model that integrates each window directly: 3 fuzz tests, 3 invariants.
+- **Via-IR caches `block.timestamp` across `vm.warp` in a test.** A failing assertion showed it, so every add-on test uses
+  `vm.getBlockTimestamp()` and `vm.getBlockNumber()`.
+- **Band in practice:** with a $5,000 buy into Q's pool before the launch, (d)'s in-swap level refresh did not happen; with $200
+  it did. That fits a ±30% band refusing, but I did not isolate the cause.
+
+**Gas.** Largest read 44,375 of 150,000 (30%; full ring, cold). Worst bond path 252,508 of the hook's 396,000 (three recorded
+constituents on full rings). Table in `ADDON_CONTRACTS.md` §4.
+
+**Mutants.** 191: 189 killed, 0 survived, 2 not killed and recorded (S10 equivalent; D4 a guard only a corrupted file reaches).
+The first run's survivors R18 and R80 were test gaps, now closed; six fuzz-only kills got deterministic tests. Unit suites
+only. `mutation/SUMMARY.md`.
+
+**Predicted addresses (anvil config).** Recorder `0x8881…9565`, recorded reader `0x61A6…0905`, feed `0xEB3C…222f`, M1 reader
+`0x27A5…49D0`. No collision with the line's 18. Same from a clean build and from another checkout path. An earlier committed
+copy was stale (a cached build hid a remapping change); the freshness test caught it.
+
+**Not built.** Tooling, keeper, site, runbook (later runs, by M's brief). The fork still uses the rehearsal's USDC stand-in, and
+cases (g) and (h) add test liquidity, because those real pools hold none in range at this block.
+
+**Rules kept**
+
+- `git diff --name-only fc966d42 HEAD -- contracts-portal9/{foundry.toml,src,script,lib,remappings.txt} tools/portal9-deploy tools/portal9-broadcast tools/deploy-config tools/portal9-eventscan`
+  prints nothing.
+- The root `SESSION_LOG.md` is untouched, and so is `docs/portal9/SESSION_LOG.md`.
+- No mainnet broadcast. `ARC_RPC_URL` exported from `rpc.OFFICIAL_ENDPOINTS` and never typed, except anvil's fork URL on argv.
+- No tag made or moved; not pushed.
+
+### 2026-11-01 — run D2b: the liquidity floor over the window
+
+**Branch and starting point.** `portal9/v4-quote-addon` (worktree `~/argus/p9-v4-addon`). `git fetch`, then HEAD and origin both
+`146b746c`. Read: `ADDON_CONTRACTS.md` §1 and §5, the two contracts, D2's entry above.
+
+**M's decisions (2026-11-01).**
+
+1. Portal 7/8 tokens are M1 only. `setNamedHook`'s return-delta refusal stays as built, with no code-hash exception. Whether known
+   hook families could later be trusted for M3 is a question for the external auditor, alongside AF-350. Recorded in
+   `ADDON_CONTRACTS.md` §1 and design §7/§8.
+2. The band-width ceiling goes into `verify_batch.py` in run D3, with no contract change. **My proposal, for M to confirm in D3:**
+   `hi / lo` ≤ 4 hookless, ≤ 2 hooked. I did not measure 7-day price ranges; D3 should check the ceilings against them.
+3. Fix now: D2's floor read only the latest sample. Built below.
+
+**Built**
+
+- **Recorder.** Each `Observation` gains a Q128 seconds-per-liquidity cumulative, advanced with the tick cumulative using the previous
+  sample's liquidity over the elapsed time. It takes a second storage slot. `consult` now returns
+  `(meanTick, harmonicMeanLiquidity, latestLiquidity, bandLo, bandHi, nativeCounter)`. It refuses with `LiquidityTooLow` when the latest
+  is under the floor, and with the new `WindowLiquidityBelowFloor` when the harmonic mean is.
+- **Zero liquidity.** An interval at liquidity 0 adds `dt << 192` in place of dividing by zero. v3's `max(L, 1)` would count it as
+  liquidity 1, which is not "below any floor". The scale is what makes it refuse at any floor. The overflow and rounding review is in
+  the NatSpec, and the mean is capped at the `uint128` maximum.
+- **Reader.** Still a pure view. It applies the route's `minLiquidity` to both the latest and the mean. Applying it to both was my
+  choice; the brief named only the feed floor.
+
+**Fork.** The rehearsal line was deployed on anvil at block 28,876,000. Stage A 17 tx, 38,232,544 gas; stage B 9 tx, 5,386,836 gas;
+Safe nonce 3; **CheckPortal9 230 / 0** (`D2b-rehearsal-log.txt`). Local-only departures, restored after: the anvil config's
+`measuredAtBlock`; the short holders topped up; the Safe-state file moved out of the tree.
+
+**Tests**
+
+- **Non-fork: 164 / 164,** in 9 suites, also under `FOUNDRY_PROFILE=ci`. New: `WindowLiquidity.t.sol` (30), with the one-sample
+  spike in a thin window refused, steady liquidity passing, a zero-liquidity sample, and the boundary at exactly the floor. The
+  reference model and its invariants now integrate the mean too.
+- **Fork: 15 / 15** (`D2b-fork-output.txt`): cases (a) to (h) again, plus (i), liquidity added on the real hookless WETH/USDC pool just
+  before a sample and removed after, which the read refuses.
+- **Mutants: 216: 214 killed, 0 survived, 2 not killed and recorded** (S10 equivalent; D4 a guard only a corrupted file reaches).
+  Unit suites only. `mutation/SUMMARY.md`.
+
+**Gas** (full table with changes: `ADDON_CONTRACTS.md` §4). Worst single read 49,300 of 150,000 (33%, +4,925). `[M3,M3,M3]`:
+Portal 199,134 (+14,775), bond path 267,283 (+14,775), which is 67.5% of the hook's 396,000 and leaves 128,717. A storing `pokeChecked`
+on fresh slots 71,667 (+24,600), so about 92,600 as a transaction while the ring fills; ring wrapped 38,649, about 60,000 as a
+transaction. D2 did not measure the wrapped case.
+
+**Predicted addresses (anvil config), regenerated.** Recorder `0xA3A5e606504b474c735F00f9f0CFFa2Db0C037a2`, recorded reader
+`0x78f759D30D942d0707546835268f1E15D29FC893`. Feed `0xEB3C…222f` and M1 reader `0x27A5…49D0` did not move. `addon-config.anvil.json`
+holds constructor inputs only, so it did not change. Same file from a clean build and from another path.
+
+**Limits this fix leaves, for M**
+
+- One zero-liquidity interval refuses the whole window at any floor, so the feed pauses for up to the window (600 s or more).
+- Recovery lags: after a real drop under the floor, reads refuse for up to nearly a window after depth returns.
+- Liquidity spiked at every sample still passes. To do that an attacker must hold the liquidity across each sample, so a mean
+  above the floor needs a spiked share of at least `1 − L / floor` of the window. The band still bounds the price.
+- A stored bond price still outlives refusals by up to about 10 minutes (D2's note); this run does not change it.
+
+**Mistakes and corrections in this run.** My first rounding note overstated it: below 2^64 a mean within 1 wei under the floor can
+pass, and the NatSpec and fuzz test now say so. D2's entry says anvil's 25 CU/s limited its calls; I did not verify how that limit
+works and do not rely on it here.
+
+**Rules kept**
+
+- `git diff --name-only fc966d42 HEAD -- contracts-portal9/{foundry.toml,src,script,lib,remappings.txt} tools/portal9-deploy tools/portal9-broadcast tools/deploy-config tools/portal9-eventscan`
+  prints nothing.
+- The root `SESSION_LOG.md` is untouched, and so is `docs/portal9/SESSION_LOG.md`.
+- **Spacing:** every request to the official host went through `rpc_pacer.py`. Its log shows 26 requests, minimum gap 1.051 s, all
+  status 200, no refusals, and no `eth_getLogs`. The count is low because anvil's disk cache for this block already held D2's reads.
+- `ARC_RPC_URL` came from `rpc.OFFICIAL_ENDPOINTS`, in the pacer's environment only. Anvil's argv held only the loopback pacer.
+- No mainnet broadcast. No tag made or moved; not pushed.
+
+### 2026-11-02 — run D3: the deploy tooling for the add-on
+
+**Branch and starting point.** `portal9/v4-quote-addon` (worktree `~/argus/p9-v4-addon`). `git fetch`, then HEAD and origin both
+`69613873`. Read: `ADDON_CONTRACTS.md`, design §6.5 and §7, the add-on's sources, `tools/portal9-addon-deploy`, runbook §3.1, §6.4, §6.5, §6.7.
+
+**Built** (one commit per item; each item's tests failed before it, since they name what it adds; details: `ADDON_CONTRACTS.md` §9)
+
+- **T1.** The add-on and its deploy tool in `AUDITED_PATHS`; `tools/portal9-broadcast addon-deploy` under stage A's gates, simulate first, refused before stage B; `BroadcastAddon`; `tools/portal9-addon-deploy predict --production`; the predicted file holds runtime code hashes (the four addresses did not move).
+- **T2.** The two kinds and readers; `KNOWN_VENUES` POST_DEPLOY rows from the predicted file; both refused at deploy by the preflight, bundle 1's check and the forge gate.
+- **T3.** `addon_batch.py` and `verify_batch.py`'s `addon-<op>` kinds; the floors, the hook rule, the band ceiling, M1's expiry and change limits refused in the tool first; nothing before 12.11b.
+- **T4.** `venues.py` for the recorder and feed; `price_pools.py` recorded and M1 routes, with `--admit` for a new asset.
+- **T5.** `measure.py --recorded-route`; AF-315 (0.25, 80%); AF-329.
+- **T6.** `CheckPortal9` and the event scan's `--after addon`.
+- **T7.** The proof below.
+
+**The 7-day ranges and the ceilings (`ADDON_CONTRACTS.md` §9.2; M confirms them).** 633,522 swaps on 6,845 pools, blocks 27,955,031 to 29,147,998 (2026-10-26 to 2026-11-02 UTC). Hi / lo of 600-s means:
+WETH's pool 1.139, hookless whole-week pools at most 1.77. **`BAND_CEILING_HOOKLESS` stays 4.** Launch-hook pools with a whole week (no Portal 9 pool exists to measure): median 1.74, 16 of 19 at or under 3,
+6 of 19 above 2. **`BAND_CEILING_HOOKED` is 3, not D2b's 2.** I decided this against my own earlier proposal: at 2 a median week has only 1.15 times the room, so a hooked quote would keep pausing. It costs bound: 1.73 times either way instead of 1.41.
+
+**The proof (`ADDON_CONTRACTS.md` §9.5).**
+
+- **The pin, 23,926,200, keeper `3a5500ec`, through 12.11b, then the add-on deployed and M1 for COOL.** Deploy day against the committed `.anvil` set: predicted file, bundles 1 and 2 and claims byte-identical; the manifest equal but `fund.sha256`; 12.11a and 12.11b the same SafeTx hashes. **The seven canary batches and the fund batch are not byte-identical:** they differ in their time- and price-dependent words only, as every earlier run does, and `compare_deploy_day.py` fails on any other word. COOL priced at the Safe's price; `check --after addon` 251 / 0 and 26 / 0; the scan CLEAN.
+- **Block 28,876,000, WETH's real pool, 340 half-hourly samples simulated, then the defaults.** Priced at $2,256.15 inside a 3.0 band; `check --after addon` 251 / 0; the scan CLEAN; DR-C-110 passes on `measure.py --recorded-route`. What that cannot show is in §9.5: above all, a still pool, no real week.
+
+**Tests.** 145 new pytest cases: `tools/deploy-config` 567 (from 433), `tools/portal9-eventscan/tests` 81 (from 70). 13 new forge tests. **Mutants:** 169 new, 168 killed, PU7 explained (`mutation/SUMMARY.md`). The nine earlier mutants this run moved were re-pointed and re-run: 9 of 9 killed. **The add-on's fork suite was not re-run:** `contracts-portal9-addon/src` did not change.
+
+**Problems the proof found, fixed before it counted:**
+
+- `venues.py evidence` refused a Safe feed whose planned price was not set yet, which is every first approval. Unit tests with a price set could not see it.
+- `CheckPortal9` flagged WETH as "NOT admitted at deploy" after the add-on admitted it. It now allows that at `--after addon` only.
+- `measure.py --recorded-route` crashed on its first real call: I had unit-tested its parts and not the whole, so it now has a fake-node test too.
+- My first 7-day scan asked for only 40 of the 80 pools' keys per chunk, so most came back without one; `--keys` finds each by a binary search on its price instead.
+- `make ci` ran `pytests` before `addon-build`, so on a clean checkout the new tests would have skipped silently. `addon-build` now runs first.
+- Mutants found gaps: four predicted-file fields not separately bound (D12-D15), a stale predicted file (D3-10), a second re-add of a feed (D3M-4), the last sample's liquidity (D3M-9), a new asset's address at `verify` (D3-87), the reader's kind in `evidence` (D3-95). Each has a test now.
+
+**Rehearsal departures, local only, restored after:** the pin's anvil runs with the runbook's flags, without D2b's `--gas-limit 30000000` (a Safe transaction with `gas` 30,000,000 stayed pending, with no upstream request and no CPU, under that flag at Prague; I did not find out why). `rehearsal_safe.py` polls by `REHEARSAL_RECEIPT_POLL_S` and `REHEARSAL_RECEIPT_TIMEOUT_S`, defaults as before, because anvil forwards a pending transaction's receipt query to the host and each poll then costs a paced request. The M3 fork: the config's `measuredAtBlock`, topped-up holders, a temp manifest with no canaries.
+
+**Rules kept**
+
+- `git diff --name-only fc966d42 HEAD -- contracts-portal9/src` prints nothing.
+- The root `SESSION_LOG.md` and `docs/portal9/SESSION_LOG.md` are untouched.
+- No mainnet broadcast. `ARC_RPC_URL` came from `rpc.OFFICIAL_ENDPOINTS`, in the pacer's environment only. Anvil's argv held only the loopback pacer.
+- **Spacing:** every request to the official host went through `rpc_pacer.py`: 10,967 requests, minimum gap 1.048 s, `eth_getLogs` of at most 2,000 blocks and one address. 10,966 answered 200. **One answered HTTP 400,** on a body the log could not name a method for; I could not tell which client sent it, and it was passed back as received. The host's `-32014 internal error` stopped three rehearsal starts, on account reads at the pin. I added a resend with a doubling wait to the pacer for that error (logged as `internal-retry`), since rpc.py already treats it so; after that it did not recur (0 resends logged), so the resend is untested on a real error. User-agents untouched.
+- No tag made or moved; not pushed.
+
+### Run B18 and its two follow-ups (keeper `ca2af9d2`, copied from `keeper/HANDOFF.md` "Run B18 (2026-11-02)" at that commit)
+
+
+The keeper's side of the v4 quote add-on (M's decision 2026-11-01; contracts runs D2, D2b, D3 at `da459cd1`, branch
+`portal9/v4-quote-addon`, read with `git -C` and its build's `out/` read only), on `portal9/audit-final-1-keeper` from
+`3a5500ec`. Commits prefixed `Keeper audit-final (run B18)`, one per item; not pushed. M3 (`V4_RECORDED_TWAP`): a recorder the
+keeper feeds, read as a 600 s mean inside a Safe band. M1 (`SAFE_SET_PRICE`): a Safe-set price with an expiry; Portal 7/8
+tokens are M1-only. Enabled only after deploy day (after 12.11b). The root `SESSION_LOG.md` is untouched and
+`docs/portal9/SESSION_LOG.md` is not recreated; `contracts-portal9/` and `tools/` are untouched; no tag moved or created; no
+mainnet broadcast. Node 24.21.0.
+
+| Item | Commit | Change |
+|---|---|---|
+| 1 (feeding) | `e03e47f8`, follow-up `f65fabbc` | `src/modules/p9/addon.ts`: `AddonDuty` (`:219`), the crank's `p9-addon` loop (1 s; reads nothing while no feed is due, at most 15 s between reads). For each feed, once the head's timestamp reaches the last sample + the recorder's `minSpacing` (read every time, so a Safe `setFeedParams` needs no restart), the tick from the PoolManager's Slot0 at the latest block, then `pokeChecked(asset, tick, maxDevTicks)`. **Never earlier:** a later block's timestamp cannot be smaller, so the send stores. Its own send module `addon`; through the lane, journal, gates, failover and final-gas preflight (`createAddonVerifier`: a `Sampled` log of that asset from the recorder, at the signed gas). **Refused:** `recorder.isKeeper(addon.keeper)` false, read every pass; a closed gate. **A skip:** a refusal before signing (`TickMoved`, `PoolManagerUnlocked`, inside `minSpacing`, named in `lastRefusal`), or an included poke that stored nothing; it retries at the next tick and counts toward `p9:addon-poke-skip-run:<asset>`, not `reverted:` or `silent-noop:` (`recordSkipRun`, the lane's `skipRuns`). The keeper lane is kept from other work while a poke is due. `abi/addon/` vendored from `da459cd1` (`SOURCE.json`); `abi/p9` untouched. |
+| 2 (alerts) | `518a0355`, follow-up `f65fabbc` | `src/modules/p9/monitor-addon.ts` `addonPass` (`:93`), one pass per monitor pass, sending or not, before the runner's population check. §6's rows below. `/status` `addon.feeds[]`, `addon.reads[]`. |
+| 3 (route monitor) | `c5060bf5` | Reader modes; floors; the guard; below. |
+| 4 (validation, examples) | `9253ef40` | `handoff-check` `checkAddon` (`scripts/handoff-check.ts:227`), `AddonConfigError`; the examples; below. |
+| 5 (rehearsal) | `256d7883` | `scripts/rehearse-p9.ts --addon` (`runAddonRehearsal` `:625`, `addonBindings` `:580`); proved on a fork, below. `maxDevTicks` default 20, measured. |
+| Record | (this record) | §6 rows and recount; `KEEPER_MAX_GAS` row; `config/keeper.env.example` note. |
+
+**New config keys.**
+
+| Where | Key | Default | Rule | Meaning |
+|---|---|---|---|---|
+| `send.json` | `modules.addon` | absent, so closed | boolean | the feeding duty's switch. Needs `send: true`, KEEPER_SEND=1 and `p9.yaml` CRANK with `send: true`; **`modules.p9` does not apply**, so feeding can run with the cranks off |
+| `p9.yaml` `params.addon` | `recorder`, `keeper` | none (the block absent: off) | addresses; `keeper` one of `operations.json` wallets, not a holder or the hub (`handoff-check` refuses both); **a dedicated key is required in production** (role `addon`; `handoff-check` warns on a crank wallet) | the recorder; the one wallet that pokes. **The feeding duty runs on the paid node, not the official host** |
+| | `feeds` | none | `all`, or a non-empty list of assets | **The recorder has no list:** `all` reads its `FeedAdded` logs (one address, at most 2,000 blocks a request, 8 windows a tick while behind, once a minute at the head with a 120-block overlap) |
+| | `fromBlock` | none | decimal string; required with `all` | the recorder's deployment block |
+| | `maxDevTicks` | **20** | 0 to 5,000 | below |
+| | `pokeSkipRunAlert` | 10 | 2 to 1,000 | a refused poke retries a second later, so about ten seconds of a moving pool; `crankSkipRunAlert`'s 5 would fire on one busy few seconds |
+| `p9MonitorFile` `readers` | `{ "mode": "recorded", "recorder" }`, `{ "mode": "safe", "feed" }` | | an address each; any other key refused | the add-on's two readers |
+| `p9MonitorFile` `addon` | `enabled` | true when the block is present | boolean | `false`: validated and unused, and with no `params.addon` no add-on read is spent |
+| | `m1Pools` | `{}` | asset → `{ "kind": "v4", "manager", "key" }`; hooks and a native counter allowed | the asset's own pool, for the divergence check |
+| | `m1DivergenceWarnBps` | none | 1 to 10,000; required with any pool | M's band; no default, as AF-29. The example's 500 is a placeholder |
+
+**`maxDevTicks` 20, and why.** Too low costs a retry; too high lets a sandwich around the keeper's transaction write a moved
+tick. Measured, read-only: PoolManager `Swap` logs of seven real pools, blocks 27,955,031 to 28,385,030 (430,000 blocks, 60.7
+hours; `ticks across 2 blocks`, the read-to-inclusion gap). **Only 60.7 hours of the planned week:** the official host's 429s
+rose (88 of 498 requests at 1.05 s spacing), so I stopped rather than keep asking, and used what had been answered.
+
+| Pool (D3's table) | Swaps | Moves over 20 ticks in 2 blocks | Over 50 | Share of pokes refused at 20 |
+|---|---|---|---|---|
+| EURC hookless | 590 | 0 | 0 | 0 |
+| cirBTC hookless | 120 | 4 | 1 | about 0.002 % |
+| WETH hookless | 187 | 5 | 1 | about 0.002 % |
+| ARGUS hookless | 1,667 | 213 | 97 | about 0.1 % |
+| ASTOCK hookless | 508 | 337 | 275 | about 0.16 % |
+| Portal 8 hook, two pools (no Portal 9 pool exists to measure) | 633, 768 | 55, 581 | 37, 271 | about 0.03 %, 0.27 % |
+
+Share = moves × 2 blocks / 430,000: a poke is refused only if a swap that large lands between its read and its inclusion. At
+2,880 pokes a day the worst hookless pool refuses about 4.5 a day, and a refused poke retries a second later, so a run of ten
+needs a pool moving past the bound every second for ten seconds. 50 refuses barely less (275 against 337 on the worst pool), so
+it buys nothing. **The bound at 20:** about 0.2 %; one sandwiched sample moves a 600 s mean of 20 samples by at most about 0.01 %,
+and sandwiching every sample moves it by at most 0.2 %, at a cost each time. Only the band bounds a compromised keeper, which
+can pass any value (ADDON_CONTRACTS §3).
+
+**Item 3: what applies to which kind, and why.**
+
+| | M3 (recorded) | M1 (Safe price) |
+|---|---|---|
+| Floor alerts | Yes: **the lower of the window's harmonic mean and the latest sample**, because `read` refuses when either is under `minLiquidity` (the brief said the harmonic mean; a route floor above the feed's would otherwise miss a drained latest). A `consult` refusal's own figure (`WindowLiquidityBelowFloor`, `LiquidityBelowFloor`); with none (`Stale`, ...), the latest sample | No pool, so none: only expiry |
+| Primary rule, `p9:quote-unpriced` | As any pool; the spot context is the live pool's, at 18 decimals on a native counter | Unpriced fires as before and the route check completes clean |
+| `p9:deeper-pool`, `-unapproved`, `p9:route-thin` | **Apply.** The recorded pool's dollars are the live pool's in-range notional, the same measure as a v4 candidate. Its own pool is excluded by pool id. A second pool is a real option (the registry cross-checks) | **Do not apply.** A Safe price has no dollars to compare, and adding a pool is moving the quote to another model, the Safe's decision (ADDON_CONTRACTS §5). No candidate is read |
+| TWAP guard | **Yes, when a second venue qualifies:** the mean against another market catches a held tick or a price steered inside the band. **With none, no `p9:twap-guard-missing`:** the Safe's band is on chain and a plain TWAP quote has nothing like it, and a launch's own hooked pool is often its only pool, so the warning would stand forever. `/status` `twapGuard[]` `bandBounded: true` says so. | **No second venue.** `p9:addon-m1-divergence` instead: the Safe's price against the asset's own v4 spot, the one market it can be wrong about. Warn only: a thin pool's spot is easily moved, and the Safe's price exists because that pool is not trusted to price |
+
+A mixed route (an M1 pool beside a market pool) applies each column to its own pool. A route of the add-on's kinds whose reader
+the file does not bind is a configuration error, as any kind; a host with neither `params.addon` nor a bound reader spends no read.
+
+**Gas and cost: measured on a fork, plain anvil, block 28,876,000, the real WETH/USDC pool `0x0e37…` (`rehearse-p9 --addon`), gasUsed from receipts.**
+
+| A poke | gasUsed | Signed gas limit (estimate × 1.2 margin) | ADDON_CONTRACTS §4 said |
+|---|---|---|---|
+| While the ring fills (2.1 hours at 30 s) | **95,446** (every one of the 55 reported) | 147,760 | about 92,600 |
+| Ring wrapped | **mean 62,065**, min 60,925; one at 78,025 (the first overwrite) | about 95,979 | about 60,000 |
+
+**`KEEPER_MAX_GAS`'s guidance covers it:** the run planned under 3,000,000, and a poke is signed at estimate × margin, never at
+the ceiling (a P9 send is). At `KEEPER_MAX_GAS_PRICE_WEI` 125 gwei a poke's balance check is about 0.018 USDC.
+**Cost at Arc's price,** read through the pacer at head 29,198,183: base fee 20 gwei, `eth_gasPrice` 20.00115 gwei; 2,880 pokes a day:
+
+| | Gas a day | Cost a day, per asset |
+|---|---|---|
+| Ring wrapped | 178.7 M | **$3.58** |
+| First day (256 filling, then wrapped) | 187.3 M | **$3.75** |
+
+ADDON_CONTRACTS §3 estimated $3.7 and about $5.7 while filling (a rate that lasts 2.1 hours). **Not measured on Arc itself:** the
+gas is plain anvil's (`--hardfork prague`) and the price Arc's. A poke that reverts after its simulation is paid (unmeasured; it
+needs a swap past the bound inside one block).
+
+**Item 5: the rehearsal.** `node scripts/rehearse-p9.ts --addon RPC ADDON_PREDICTED FEEDS DATABASE OUTPUT POKES [LINE_PREDICTED]`
+(`FEEDS`: `all:<recorder's block>` or `asset,asset`. `runAddonRehearsal` also takes the path from `PORTAL9_ADDON_PREDICTED`;
+the command line names it). The predicted file is held to the line's rules (the chain, the actors, every address
+and runtime hash; with the line's file, the same Safe and Portal), and each contract's code on the fork must hash to its
+prediction. **Proved:** plain anvil 1.7.1 through one `rpc_pacer.py` (ARC_RPC_URL in its environment only; anvil's argv loopback),
+fork block 28,876,000; 498 host requests, smallest gap 1.05 s, `eth_getLogs` at most 2,000 blocks with one address; 88 answered
+429, each waited out. The four contracts by their CREATE2 salts and constructor args from `addon-predicted-addresses.anvil.json`
+through `0x4e59…`, **all four runtime hashes MATCH**; by impersonating the Safe: `setKeeper`, `addFeed(WETH, 30, 150, 10, floor)`
+(D3's floor), `setBand` (D3's). Then the duty: three runs (30 pokes; about 200 in a run stopped by my own 5 s receipt wait, which had no report, so its gas is not in the table; 40), 273 samples on the feed in all, the ring wrapped:
+
+| Check | Result |
+|---|---|
+| Every poke | `proved` in the journal, `Sampled` from the recorder |
+| A tick straight after each poke | **sent nothing, 70 of 70** in the two reported runs |
+| `feeds: all:<block>` | found WETH from the recorder's real `FeedAdded` log |
+| A stale tick through the real lane | **refused before signing, no nonce spent;** named `TickMoved(-199106,-198086,20)` from the contract's real revert |
+| `consult(WETH, 600)` | mean tick -199,106; harmonic and latest 1,062,904,047,299,574; the band; D3's figures |
+| `reader.read` (a direct call: no registry on this fork) | **$2,256.15**, D3's price; with no poke past `maxAge`, the custom error `0x2147b2c0`, `Stale` |
+| Past `maxAge` with no poke | `consult` refuses `Stale(153,150)`; **`p9:addon-feed-stale` critical on the real answers;** the next poke resolves it |
+
+**What remains for A23 (not shown here).** The line is not deployed on this fork, so the registry never routes a price: `prices`,
+`twapGuard`, `p9:addon-unreadable`, the band edge and M1's alerts ran on fakes, with `reader.read` and the error decoding shown
+once by hand above. A23 should, after 12.11b, with `REHEARSAL_ADDON` routes in place, pass `LINE_PREDICTED`, run the P9 monitor
+over the real routes (M3 and M1), and run a hooked pool. No swap ran during the fork, so a tick that moves between read and inclusion
+(a paid revert) was forced only through the stale-tick case. One feed only, one lane. **It takes a while through the pacer:** a poke
+on the fork waits on host reads, 429s included (about a minute a poke at worst here): `--addon` has 10-minute timeouts for that.
+
+**Alerts (§6).** New: `p9:addon-feed-stale:<asset>`, `p9:addon-unreadable:<asset>:<reason>`, `p9:addon-band-edge:<asset>`,
+`p9:addon-m1-expiring:<asset>`, `p9:addon-keeper-mismatch`, `p9:addon-poke-skip-run:<asset>`, as the brief; **two more:**
+`p9:addon-m1-divergence:<asset>` (item 3) and `p9:addon-unknown-feed:<asset>` (a named asset with no feed would go unfed silently);
+`p9:monitor-error:addon` (warn, the pass's RPC failure, by the runner's pattern, not a new row). Recount: 92 rows, 104 key patterns.
+**No migration; no new environment variable** beside `PORTAL9_ADDON_PREDICTED` (the rehearsal's).
+
+**Runtime and status surface.** `keeper_runtime`: `p9:addon:<asset>` (the duty), `p9:addon-read:<asset>` (the monitor),
+`p9:addon-feeds` (`feeds: all`'s assets and cursor), `p9:addon-poke-skip-run:<asset>`. `p9_monitor_state`: `addon:keys`.
+`/status` `addon`; `twapGuard[]` `bandBounded`. A new crank loop, `p9-addon`. `/healthz` unchanged. The journal gains module `addon`.
+
+**Tests.** `test/audit-final-b18.test.ts` (item 1 eleven, item 2 six, item 3 eight, item 4 one, the review's one),
+`test/rehearse-p9.test.ts` (item 5 two), `test/examples.test.ts` (the examples, the commented block through the real parser).
+Against the source before each item: items 1 to 3 and 5 fail at the import of the new module or export, item 4 on its assertion
+(checked for items 1 to 4 by archiving each commit with the final test file). `test/handoff-check.test.ts` and `test/audit-final-b15.test.ts`
+each changed one line with item 1 and item 4: the switch list's text and the example's count of pool readers.
+
+**Checks.** At `256d7883` plus this record: `npm run typecheck` clean; `npm test > /tmp/b18-test.log 2>&1` exit 0: **877 tests, 876 pass, 0 fail, 1 skipped** (the real-snapshot import, as before), 91.8 s (B17: 848 / 847 / 0 / 1; +29: 27 in `test/audit-final-b18.test.ts`, 2 in `test/rehearse-p9.test.ts`). `handoff-check` through `checkHandoff` in full and `--post-deploy` on an example-built
+host (tests); not re-run: its command line on the CI fixture, `npm run test:a6` (the sender changed only in `#skipRun`'s key and threshold, covered by
+`test/journal`, `test/audit-final-b13`), Docker.
+
+**Found, not fixed / for M.**
+1. **`p9:addon-feed-stale` is critical at `maxAge` on a feed no quote prices from** (the 7 days of history, §5), as the brief says. It pages for a gap that stops nothing, though DR-C-110 reads the gap later (`routed: false` in the payload). M's call whether that stays critical before a route exists.
+2. **Two criticals for one cause on a Stale M3 quote:** `p9:addon-feed-stale` and `p9:addon-unreadable:<asset>:Stale`, plus `p9:quote-unpriced` when alone. As the brief. For M1 I folded `Expired` and `NoPrice` into `p9:addon-m1-expiring` (the brief's "cleared or expired" is that alert).
+3. **Critical at `age >= maxAge`, a second before the contract refuses** (`age > maxAge`): "critical at maxAge" as written.
+4. **`p9:addon-band-edge` sees only a routed feed:** an unrouted feed has no route to build a price with, and the Safe sets its first band from a measurement anyway.
+5. **The brief's "all feeds the recorder lists" has no contract getter**: `all` reads `FeedAdded` logs from `fromBlock`. A removed feed is dropped at its `feed()` read. For the next contract run: an `assets()` view would remove this (not asked; the add-on is unaudited, so it is still cheap).
+6. **A poke is sent from one wallet, one nonce at a time.** Round trips of 1 to 2 s against a 30 s slot give about 15 to 30 feeds on one key; more would need a list of keepers (the recorder allows it, this block names one). Not measured. If `addon.keeper` is a working crank wallet, its lane is held for a due poke, which delays cranks by about a second per poke; a dedicated wallet avoids that. M's call; both work.
+7. **"Retry next block" is the next loop tick:** 1 s, about two Arc blocks.
+8. **The official host's 1 s spacing is not enforced on this duty in production.** Like the keeper's other loops (B16 found #5), it relies on the pool's 429 handling, and only `factoryScanPacing` paces. With the official host as an endpoint, one feed costs a few reads every 15 s and a few a slot. The 429 rate above (18 % at 1.05 s) says a paid node should carry it.
+9. **The first-sample gas is D2b's estimate + 3 %** (95,446 against about 92,600), the wrapped 62,065 against about 60,000. Not a discrepancy in the contract; the estimate was scaled from forge's call gas.
+10. **`handoff-check` cannot see the Safe's `setKeeper`,** being offline: `p9:addon-keeper-mismatch` does, at the first pass. Likewise a keystore for `addon.keeper`: `keyOnThisHost` in the same alert.
+11. **M1's `m1Pools` are per asset by hand:** the monitor cannot find a Portal 7/8 token's hooked pool by itself (the `v4-pools` stream records hookless pools only). An M1 asset with no entry has no divergence check, and `/status` shows `divergence: null`.
+12. For the runbook's §6.8 (contracts): after `setKeeper`, `params.addon` and `modules.addon: true` go in before the `addFeed` batch, or the first sample ages; the duty polls, so no restart is needed for `addFeed` itself, but editing `p9.yaml` needs one.
+
+**Follow-up (M's answers, 2026-11-02; commit `0d3bfc4a`).** Found items 1, 5 and 6 are decided. (1) `p9:addon-feed-stale` with no admitted quote on the feed (`routed` false) is a warning at both `maxAge / 2` and `maxAge`; with a route it stays warn, then critical at `maxAge`, and a stale feed goes critical at the first pass after a route appears. (5) No `assets()` view: `feeds: all` stays on the `FeedAdded` logs. (6) **`addon.keeper` must be a dedicated key in production, and the feeding duty runs on the paid node, not the official host.** Every valid keeper used to be a crank wallet, so `operations.json` gains the role `addon`: that lane sends only the pokes, takes no crank work and is topped up like a crank wallet. `handoff-check` (full, `--post-deploy`) warns on stderr, without refusing, when the keeper is a crank wallet. It refuses (`AddonConfigError`, every mode) a holder keeper, which can never feed because the crank opens no lane for it (M, follow-up 2, restoring B18's refusal), and a hub keeper; an `addon` keeper passes. The rehearsal now expects the warning past `maxAge` (no route on the fork), and that one-line assertion was **not re-run on the fork**; the table above is the original run. H2's key count now includes this wallet.
+
+### Run C9 (s16) (site `5f82d00a`, copied from `docs/portal9/site/SESSION_LOG_SITE.md` at that commit)
+
+- **(s16) 2026-11-02, run C9: the v4 quote add-on** (branch `portal9/audit-final-1-site`, from `baa158d0` =
+  `origin/portal9/audit-final-1-site`). M's decision of 2026-11-01/02: v4 tokens as quote assets through an add-on the Safe enables
+  after deploy day, with no change to the line (`git diff 3fe7f7b7 da459cd1 -- contracts-portal9/src` is empty). Read with `git show`
+  at the add-on's `da459cd1` (`portal9/v4-quote-addon`; not audited, nothing deployed), the line's `3fe7f7b7`, `[SITE]` `b3fdee41` and
+  the keeper's `ca2af9d2` (Run B18), and from the two finished builds, read only (the add-on's `out/` in `~/argus/p9-v4-addon`, the
+  line's in `~/argus/p9-af-contracts`, each checked by source keccak). Docs only, under `docs/portal9/site/`. No RPC, no network
+  call, no build; no other worktree edited. One commit per item (§6.10):
+  - Item 1 (`133f61e8`): §2.6, §2.6.1, the list from the index and the registry's views, each entry's source by `kind`, every call's
+    selector. Item 2 (`e8e8b6af`): §2.6.2, the reason from each entry's own reader, copy. Item 3 (`3b329a4c`): §2.6.3, W1…W4, draft for M.
+    Item 4 (`b3f6d0b0`): §2.6.4, the price used and the hash, `TermsChanged`. Item 5 (`49ec7b1c`): §2.6.5, the two-hop route, its quote
+    through the real transport, what is refused. Item 6 (`8f2a5133`): §2.6.6, mint and redeem only. Item 7 (`e88dd66f`): §2.6.7, §5,
+    `recompute-selectors-c9.py`. Item 8 (`db5d1888`): §2.6.8, the add-on's events, DefiLlama. Item 9 (`58418875`): §2.6.9, proposed.
+  - This commit: §7 X27…X33, §6.1, §6.2 O20…O27, §6.10, §0, the header, §8, Appendix A's pointer, Appendix B.7's row.
+  - `recompute-selectors-c9.py`: **83 values, 105 checks, 0 not matching** (a planted wrong selector and address each failed it).
+    `recompute-selectors-c6.py`: 79 checked, 0 not matching.
+  - Found where the brief and the source differ (§6.10): `PartialFill` binds all four orientations; `sell` with `outToken = 0` needs
+    no Zap leg (kept off the panel under M's rule, O23); the reason is not in `priceUsd`; the registry has no list view; the manifest
+    check is §5's; a new launch's seed and start tick are fixed by the price at launch (W4). Corrected in this run before it was
+    final: a Portal line citation that was still `e1fac943`'s.
+  - Not verified (no network; O22, O26): the two-hop revert quote on Arc; the reserve's margin with a hooked second hop; Portal 7's
+    hook source; what DefiLlama prices.
+  - Logged here; the root `SESSION_LOG.md` is untouched and `docs/portal9/SESSION_LOG.md` is not created on this branch. No tag made or
+    moved. Not pushed.
+
+## 2026-11-03 (am-19) — P9 audit final, run A23: the v4 quote add-on on the audit branch, M's decisions, the rehearsals, the tag (AF-376…AF-402)
+
+- **Branch:** `portal9/audit-final-1`, from `fc966d42`, fast-forwarded to `da459cd1` (`portal9/v4-quote-addon`). The add-on's runs,
+  keeper B18 and site C9 are copied above. `contracts-portal9/src` unchanged (`git diff 3fe7f7b7 HEAD -- contracts-portal9/src` empty).
+  No mainnet broadcast; nothing pushed; the keeper and site worktrees read with `git -C` only. Root `SESSION_LOG.md` untouched.
+- **Found and fixed:** `make ci` on a clean checkout (`d92e43fa`; the add-on's size gate had seen 0 contracts and the batch tools' tests
+  had skipped silently); the dedicated add-on keeper could not be enabled (`cd2da081`).
+- **Items:** M's decisions `f7ed399e`; register `6d7ddc90`; runbook §6.8 `0099639f`; rehearsals `6d574156`, runbook §9 (A23); records, hand-off
+  docs and tag below. Full record: `audit/P9_AUDIT_FINAL_CHANGES.md` §4.26; checks in §6.
+- **The rehearsals:** (A) pin 23,926,200 plain and Arc: through 12.11b, deploy-day comparison clean but the named words, add-on 4 tx
+  3,674,598, M1, a launch, 251 / 0, scan CLEAN, `nonce()` 22. (B) block 28,876,000: real WETH/USDC v4 pool and a canary's own hooked pool, the keeper
+  feeding, the week **simulated**, M3 routes, a latch, the alerts on real routes, B18's unrun assertion re-run and holding, M1 ↔ M3 live, `nonce()` 28.
+- **The host:** 429s throughout. Pacer at 2.5 s, 11,586 requests through the rehearsals, 137 answered 429, each waited out; no user-agent changed.
+- **Disclosures (detail in §9 (A23)):** the CLI gates cannot run on a fork, so three named substitutions; `measure` ran after the routes, not before; an M1 price had expired at the first switch, re-done live; the rehearsal keeper is the crank address; the opt-in for Argus tokens on M3 is a rule, not a tool gate; `make test-fork` needed the pacer named `localhost`.
+- **Tag:** `portal9-audit-2026-11-03` on `cd2da081`. Existing tags not moved.
+- **Not final:** 66 (M 41, Potato 20, Andrew 4, the dev team 1).

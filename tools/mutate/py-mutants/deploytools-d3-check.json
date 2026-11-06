@@ -1,0 +1,29 @@
+{
+ "_comment": "Run D3 (T6): check --after addon reaches forge.",
+ "tests": [
+  "python3",
+  "-m",
+  "unittest",
+  "discover",
+  "-s",
+  "tools/deploy-config",
+  "-p",
+  "test_portal9_deploy.py"
+ ],
+ "mutants": [
+  {
+   "id": "D3C-1",
+   "file": "tools/portal9-deploy",
+   "find": "    if CHECK_AFTER == \"addon\":  # run D3 (T6): the predicted file of this kind of config",
+   "replace": "    if False:  # run D3 (T6): the predicted file of this kind of config",
+   "desc": "check --after addon names no file"
+  },
+  {
+   "id": "D3C-2",
+   "file": "tools/portal9-deploy",
+   "find": "    env.pop(\"PORTAL9_ADDON_PREDICTED\", None)\n",
+   "replace": "",
+   "desc": "a stale shell variable reaches forge"
+  }
+ ]
+}

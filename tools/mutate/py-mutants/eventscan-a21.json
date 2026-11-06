@@ -1,0 +1,57 @@
+{
+ "_comment": "Run A21 (2026-10-30; Andrew's round 7, T6): the event scan's post-unpause stage. Killed by tools/portal9-eventscan/tests.",
+ "tests": [
+  "python3",
+  "-m",
+  "unittest",
+  "discover",
+  "-s",
+  "tools/portal9-eventscan/tests",
+  "-p",
+  "test_*.py"
+ ],
+ "mutants": [
+  {
+   "id": "A21E-1",
+   "file": "tools/portal9-eventscan/eventscan.py",
+   "find": "        \"launchesPaused\": stage != \"post-unpause\",",
+   "replace": "        \"launchesPaused\": True,",
+   "desc": "T6: the post-unpause stage expects launches paused"
+  },
+  {
+   "id": "A21E-2",
+   "file": "tools/portal9-eventscan/eventscan.py",
+   "find": "        if [(x[\"kind\"], bool(x.get(\"corrected\"))) for x in evs] != [(k, False)]:",
+   "replace": "        if not evs:",
+   "desc": "T6: 12.11a's event of another kind passes"
+  },
+  {
+   "id": "A21E-3",
+   "file": "tools/portal9-eventscan/eventscan.py",
+   "find": "        if got != want:\n            d(\"CHANGED\" if evs else \"MISSING\", \"priceVenues\"",
+   "replace": "        if not got:\n            d(\"CHANGED\" if evs else \"MISSING\", \"priceVenues\"",
+   "desc": "T6: 12.11b withdrawn and re-approved passes"
+  },
+  {
+   "id": "A21E-4",
+   "file": "tools/portal9-eventscan/eventscan.py",
+   "find": "                continue  # run A21 (T6): a launch after the unpause by anyone but the Safe: listed, never compared",
+   "replace": "                pass",
+   "desc": "T6: a third-party launch after the unpause is a difference"
+  },
+  {
+   "id": "A21E-5",
+   "file": "tools/portal9-eventscan/eventscan.py",
+   "find": "\n                    and (exp[\"stage\"] != \"post-unpause\" or lo(x[\"token\"]) in safe_launch_tokens(exp, st))]",
+   "replace": "]",
+   "desc": "T6: a third-party launch's dev lock is compared"
+  },
+  {
+   "id": "A21E-6",
+   "file": "tools/portal9-eventscan/eventscan.py",
+   "find": "\"kind\": int(dex[\"kind\"])} if after != \"12.11\" else None,",
+   "replace": "\"kind\": int(dex[\"kind\"])} if True else None,",
+   "desc": "T6: 12.11a expected after 12.11 alone"
+  }
+ ]
+}

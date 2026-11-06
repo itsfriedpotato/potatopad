@@ -1,5 +1,5 @@
 {
- "_comment": "Re-audit (2026-10-13, session (ai)): one mutant per Part 3 guard: every RA-T-2 argument rule of verify_batch, RA-T-3 (loopback only with _standIns), RA-T-6, RA-T-9, RA-T-10, RA-T-11, and RA-T-5's Python gaps (dynamic_target's escrow identity, the broadcaster's guarded run and echo). Killed by tools/deploy-config/test_*.py.",
+ "_comment": "Re-audit (2026-10-13, session (ai)): one mutant per Part 3 guard: every RA-T-2 argument rule of verify_batch, RA-T-3 (loopback only with _standIns), RA-T-6, RA-T-9, RA-T-10, RA-T-11, and RA-T-5's Python gaps (dynamic_target's escrow identity, the broadcaster's guarded run and echo). Killed by tools/deploy-config/test_*.py. AF-86 run A4 item 3: RA9, RA11, RA12, RC9 and RC10 re-anchored to verify_batch.py's text since run A's AF-16 (`live`, the 1.10x seed cap; eab9113d), which they matched no longer (pymutate --check refused every list).",
  "tests": [
   "python3",
   "-m",
@@ -70,7 +70,7 @@
   {
    "id": "RA9",
    "file": "tools/deploy-config/verify_batch.py",
-   "find": "        check_canary(batch, cfg, predicted, sigs, idx, rpc, name, canary_constants())",
+   "find": "        check_canary(batch, cfg, predicted, sigs, idx, rpc, name, canary_constants(), live)",
    "replace": "        pass",
    "desc": "RA-T-2: a canary bundle is not checked"
   },
@@ -84,14 +84,14 @@
   {
    "id": "RA11",
    "file": "tools/deploy-config/verify_batch.py",
-   "find": "        check_arguments(b, cfg, predicted, idx, rpc)  # RA-T-2: every argument derived or bounded",
+   "find": "        check_arguments(b, cfg, predicted, index_for(b, idx), rpc, live)  # RA-T-2: every argument derived or bounded",
    "replace": "        pass",
    "desc": "RA-T-2: anchors does not bind arguments"
   },
   {
    "id": "RA12",
    "file": "tools/deploy-config/verify_batch.py",
-   "find": "    kind = check_arguments(batch, cfg, predicted, idx, rpc)  # RA-T-2",
+   "find": "    kind = check_arguments(batch, cfg, predicted, idx, rpc, live)  # RA-T-2",
    "replace": "    kind = batch_kind(batch)[0]",
    "desc": "RA-T-2: verify does not bind arguments"
   },
@@ -154,15 +154,15 @@
   {
    "id": "RC9",
    "file": "tools/deploy-config/verify_batch.py",
-   "find": "    need(0 < p[\"maxSeedQuote\"] <= 2 * seed, f\"maxSeedQuote in (0, 2 x the live seed {seed}]\")",
-   "replace": "    need(True or 0 < p[\"maxSeedQuote\"] <= 2 * seed, f\"maxSeedQuote in (0, 2 x the live seed {seed}]\")",
+   "find": "    need(0 < p[\"maxSeedQuote\"] <= seed_cap,",
+   "replace": "    need(True or 0 < p[\"maxSeedQuote\"] <= seed_cap,",
    "desc": "RA-T-2: canary the seed bound not bound"
   },
   {
    "id": "RC10",
    "file": "tools/deploy-config/verify_batch.py",
-   "find": "        need(0 < p[\"openingBuyQuote\"] <= cap, f\"the opening buy in (0, {cap}] (1.5 x ${CANARY_BUY_USD} at the live price)\")",
-   "replace": "        need(True or 0 < p[\"openingBuyQuote\"] <= cap, f\"the opening buy in (0, {cap}] (1.5 x ${CANARY_BUY_USD} at the live price)\")",
+   "find": "        need(0 < p[\"openingBuyQuote\"] <= cap,",
+   "replace": "        need(True or 0 < p[\"openingBuyQuote\"] <= cap,",
    "desc": "RA-T-2: canary the opening-buy bound not bound"
   },
   {
@@ -252,9 +252,9 @@
   {
    "id": "RF3",
    "file": "tools/deploy-config/verify_batch.py",
-   "find": "        if not 0 < amount <= cap:",
-   "replace": "        if not 0 < amount:",
-   "desc": "RA-T-2: a fund amount without a cap"
+   "find": "        elif not 0 < amount <= cap:",
+   "replace": "        elif not 0 < amount:",
+   "desc": "RA-T-2: a fund amount without a cap (find updated in run A21: the line changed)"
   },
   {
    "id": "RF4",
@@ -315,8 +315,8 @@
   {
    "id": "RP1",
    "file": "tools/portal9-deploy",
-   "find": "                 \"tools/portal9-broadcast\", \"tools/deploy-config\", \"tools/portal9-eventscan\"]",
-   "replace": "                 \"tools/portal9-broadcast\", \"tools/deploy-config\"]",
+   "find": "                 \"tools/portal9-broadcast\", \"tools/deploy-config\", \"tools/portal9-eventscan\",",
+   "replace": "                 \"tools/portal9-broadcast\", \"tools/deploy-config\",",
    "desc": "RA-T-9: the eventscan is not audit-bound"
   },
   {
