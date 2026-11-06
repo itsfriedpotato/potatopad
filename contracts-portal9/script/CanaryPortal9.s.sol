@@ -97,8 +97,8 @@ abstract contract Portal9Canary is Portal9Bundles {
         return (num + price - 1) / price;
     }
 
-    function _alloc() internal pure returns (uint16[5] memory) {
-        return [uint16(2_000), 2_000, 2_000, 2_000, 2_000];
+    function _alloc() internal pure returns (uint16[4] memory) {
+        return [uint16(2_000), 4_000, 2_000, 2_000];
     }
 
     /// @notice Safe v1.4.1's MultiSendCallOnly (present on Arc, measured at 23,926,200): the contract the Safe
@@ -260,7 +260,7 @@ abstract contract Portal9Canary is Portal9Bundles {
                 name,
                 " canary: Portal.launch (creator and payout WALLET = the Safe; token ",
                 vm.toString(token),
-                "; taxes 300/500; alloc 2000 x5; no opening buy; deadline ",
+                "; taxes 300/500; alloc 2000/4000/2000/2000; no opening buy; deadline ",
                 vm.toString(deadline),
                 ")"
             )
@@ -642,8 +642,6 @@ contract CanaryPortal9Status is Portal9Canary {
                     vm.toString(tick),
                     " | burn ",
                     vm.toString(e.laneBudget(Lane.BURN)),
-                    " lock ",
-                    vm.toString(e.laneBudget(Lane.LOCK)),
                     " liq ",
                     vm.toString(e.laneBudget(Lane.LIQUIDITY)),
                     " min ",

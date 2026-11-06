@@ -277,8 +277,8 @@ contract ArgusV6PortalPermitTest is P1dBase, PermitSigning {
     }
 
     function _chAlloc(LaunchParams memory q, uint256 i) internal view returns (LaunchParams memory) {
-        if (i == 0) q.alloc = [uint16(6_000), 0, 2_000, 2_000, 0]; // all to the creator lane and LP
-        if (i == 1) q.alloc = [uint16(0), 4_000, 2_000, 2_000, 2_000];
+        if (i == 0) q.alloc = [uint16(6_000), 0, 2_000, 2_000]; // all to the creator lane and LP
+        if (i == 1) q.alloc = [uint16(0), 6_000, 2_000, 2_000];
         _finalize(q, signer);
         return q;
     }
@@ -550,7 +550,7 @@ contract ArgusV6PortalPermitTest is P1dBase, PermitSigning {
         // No `permit`-style entry point exists on the Portal (and it has no fallback).
         (bool ok,) = address(portal).call(
             abi.encodeWithSignature(
-                "launchWithPermit((string,string,bytes32,bytes32,bytes32,uint16,uint16,uint16[5],address,(uint8,address,(address,uint16)[],bytes32,uint256),address[],uint256,address,uint256,uint256,bytes32,uint256,uint256),uint256,uint8,bytes32,bytes32)"
+                "launchWithPermit((string,string,bytes32,bytes32,bytes32,uint16,uint16,uint16[4],address,(uint8,address,(address,uint16)[],bytes32,uint256),address[],uint256,address,uint256,uint256,bytes32,uint256,uint256),uint256,uint8,bytes32,bytes32)"
             )
         );
         assertFalse(ok);

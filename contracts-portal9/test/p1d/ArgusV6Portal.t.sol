@@ -54,7 +54,7 @@ contract ArgusV6PortalTest is P1dBase {
         bytes32 identityKey;
         uint16 buyTax;
         uint16 sellTax;
-        uint16[5] alloc;
+        uint16[4] alloc;
         uint16 treasuryBps;
         int24 tickStart;
         int24 tickBond;
@@ -73,7 +73,7 @@ contract ArgusV6PortalTest is P1dBase {
         bytes32 identityKey;
         uint16 buyTax;
         uint16 sellTax;
-        uint16[5] alloc;
+        uint16[4] alloc;
         uint16 treasuryBps;
         int24 tickStart;
         int24 tickBond;
@@ -187,7 +187,7 @@ contract ArgusV6PortalTest is P1dBase {
         assertEq(e.identityKey, bytes32(0));
         assertEq(e.buyTax, 300);
         assertEq(e.sellTax, 500);
-        for (uint256 j; j < 5; ++j) {
+        for (uint256 j; j < 4; ++j) {
             assertEq(e.alloc[j], p.alloc[j]);
         }
         assertEq(e.treasuryBps, 3_000);
@@ -297,7 +297,7 @@ contract ArgusV6PortalTest is P1dBase {
         p.quote = unadmitted;
         p.expectedTermsHash = bytes32(uint256(1));
         p.buyTaxBps = 99;
-        p.alloc = [uint16(2_000), 2_000, 1_000, 2_000, 2_000];
+        p.alloc = [uint16(2_000), 4_000, 1_000, 2_000];
         p.name = "0123456789012345678901234567890123456789012345678901234567890123X"; // 65 bytes
         p.symbol = "0123456789ABCDEFG"; // 17 bytes
         p.snipeList = new address[](26);
@@ -347,10 +347,10 @@ contract ArgusV6PortalTest is P1dBase {
         p.buyTaxBps = 100;
         _rehash(p);
         _expectLaunchRevert(p, abi.encodeWithSelector(IArgusV6Portal.AllocationSum.selector, uint256(9_000)));
-        p.alloc = [uint16(2_000), 2_000, 1, 1_999, 4_000]; // sums to 10,000; (7,000 x 1) % 10,000 != 0
+        p.alloc = [uint16(2_000), 6_000, 1, 1_999]; // sums to 10,000; (7,000 x 1) % 10,000 != 0
         _rehash(p);
         _expectLaunchRevert(p, IArgusV6Portal.DividendShareNotExact.selector);
-        p.alloc = [uint16(2_000), 2_000, 2_000, 2_000, 2_000];
+        p.alloc = [uint16(2_000), 4_000, 2_000, 2_000];
         _rehash(p);
         _expectLaunchRevert(p, IArgusV6Portal.NameTooLong.selector);
         p.name = used.name; // (64 bytes is allowed: test_R_POR_3_symbolExactBytesOnly)
@@ -400,7 +400,7 @@ contract ArgusV6PortalTest is P1dBase {
     ///         R-MCAP-5: the Safe cannot re-size a quote's economics; its only lever, the price source, is hashed.
     function test_R_POR_4_R_MCAP_5_termsHashCoversEverySnapshot() public {
         address q = quotes[2];
-        uint16[5] memory alloc = [uint16(2_000), 2_000, 2_000, 2_000, 2_000];
+        uint16[4] memory alloc = [uint16(2_000), 4_000, 2_000, 2_000];
         (bytes32 h, uint256 seed, uint16 tb, uint256 fee, uint256 price) = portal.previewTerms(q, 200, 300, alloc);
         // All fields are static, so abi.encode(a..n) == abi.encode(a..g) ++ abi.encode(h..n) (split for the stack).
         bytes32 manual = keccak256(
@@ -446,7 +446,7 @@ contract ArgusV6PortalTest is P1dBase {
         vm.stopPrank();
         if (i == 2) _repoint(q);
         if (i == 4) p.buyTaxBps = 250; // the launcher's own fields are hashed too
-        if (i == 5) p.alloc = [uint16(1_000), 3_000, 2_000, 2_000, 2_000];
+        if (i == 5) p.alloc = [uint16(1_000), 5_000, 2_000, 2_000];
         (bytes32 actual,,,,) = portal.previewTerms(q, p.buyTaxBps, p.sellTaxBps, p.alloc);
         assertTrue(actual != expected);
         _fund(q, CREATOR, 1e40);
@@ -851,6 +851,48 @@ contract ArgusV6PortalTest is P1dBase {
             assertEq(PoolId.unwrap(k.toId()), r.poolId, "in this launch's pool");
             assertEq(address(k.hooks), r.hook);
         }
+    }
+
+    // ================================================================ lane removal (2026-10-10): four lanes
+    /// @notice Lane removal: `alloc` is FOUR shares (creator, burn, dividends, liquidity) and the Portal checks their
+    ///         sum over exactly those four (§5 step 3). Sums 9,999 and 10,001 are refused with `AllocationSum(sum)`,
+    ///         and so is the old five-lane default without its fifth share (8,000: nothing can be parked in a lock).
+    ///         Each lane alone at 10,000 launches, and the escrow binds the same four shares. The five-share
+    ///         `previewTerms(address,uint16,uint16,uint16[5])` selector is gone.
+    function test_LaneRemoval_allocSumEnforcedOverFourLanes() public {
+        address q = quotes[0];
+        uint16[4][3] memory bad = [
+            [uint16(2_000), 4_000, 2_000, 1_999],
+            [uint16(2_000), 4_000, 2_000, 2_001],
+            [uint16(2_000), 2_000, 2_000, 2_000]
+        ];
+        for (uint256 i; i < 3; ++i) {
+            LaunchParams memory p = _params(CREATOR, q);
+            p.alloc = bad[i];
+            _rehash(p);
+            uint256 sum = uint256(bad[i][0]) + bad[i][1] + bad[i][2] + bad[i][3];
+            _expectLaunchRevert(p, abi.encodeWithSelector(IArgusV6Portal.AllocationSum.selector, sum));
+        }
+        for (uint256 lane; lane < 4; ++lane) {
+            LaunchParams memory p = _params(CREATOR, q);
+            p.alloc = [uint16(0), 0, 0, 0];
+            p.alloc[lane] = 10_000;
+            _rehash(p);
+            address token = _launch(p, CREATOR);
+            uint16[4] memory got = ArgusV6Escrow(portal.launches(token).escrow).alloc();
+            assertEq(abi.encode(got), abi.encode(p.alloc), "the escrow binds the four shares");
+        }
+        (bool ok,) = address(portal)
+            .staticcall(
+                abi.encodeWithSignature(
+                    "previewTerms(address,uint16,uint16,uint16[5])",
+                    q,
+                    uint16(100),
+                    uint16(100),
+                    [uint16(2_000), 2_000, 2_000, 2_000, 2_000]
+                )
+            );
+        assertFalse(ok, "no five-share previewTerms");
     }
 
     // ================================================================ payout modes (§6.9, v2.12)

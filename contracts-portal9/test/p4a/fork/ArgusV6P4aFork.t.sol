@@ -42,7 +42,7 @@ import {
     CrankGroup,
     SkipReason
 } from "../../../src/types/ArgusV6Types.sol";
-import {MockLockVault} from "../../mocks/MockLockVault.sol";
+import {MockVestingVault} from "../../mocks/MockVestingVault.sol";
 import {MockTokenFactory, MockCreatorRegistry, MockIdentityClaims} from "../../p1b/mocks/P1bMocks.sol";
 import {ArcUsdc} from "../../arc/ArcUsdcPrecompiles.sol";
 import {SwapHelper} from "../../p1c/P1cBase.sol";
@@ -51,10 +51,10 @@ import {ArcForkRpc} from "../../arc/ArcForkRpc.sol";
 /// @notice Arc mainnet fork, block 23,926,200 (the P1a/P1b/P1c pin): the REAL `ArgusV6LaneExecutor` cranking launches
 ///         wired from the real P1a/P1b/P1c contracts (token, escrow, locker, hook, QuoteRegistry with Arc's EURC route,
 ///         LineControl, FeeRouter) on Arc's REAL PoolManager `0x8366…0951` and PositionManager `0x6049…f82b`. The test
-///         contract plays the Portal (P1d) and answers `launches(token)`; CreatorRegistry / IdentityClaims / the lock
-///         vault are mocks. USDC runs through the P1b Arc precompile mocks, so USDC-path gas is not Arc's; read gas off
-///         the EURC runs. Lane budgets come from real taxed trades (fees as 6909 claims, so every draw redeems through
-///         the escrow's own unlock before the executor opens its own, R-EX-3).
+///         contract plays the Portal (P1d) and answers `launches(token)`; CreatorRegistry / IdentityClaims / the
+///         vesting-vault slot are mocks. USDC runs through the P1b Arc precompile mocks, so USDC-path gas is not Arc's;
+///         read gas off the EURC runs. Lane budgets come from real taxed trades (fees as 6909 claims, so every draw
+///         redeems through the escrow's own unlock before the executor opens its own, R-EX-3).
 contract ArgusV6P4aForkTest is Test {
     using StateLibrary for IPoolManager;
 
@@ -80,7 +80,7 @@ contract ArgusV6P4aForkTest is Test {
     MockTokenFactory factory;
     MockCreatorRegistry creatorRegistry;
     MockIdentityClaims identity;
-    MockLockVault vault;
+    MockVestingVault vault;
     ArgusV6LaneExecutor ex;
     SwapHelper trader;
     uint256 n;
@@ -132,8 +132,8 @@ contract ArgusV6P4aForkTest is Test {
         factory = new MockTokenFactory(address(this));
         creatorRegistry = new MockCreatorRegistry();
         identity = new MockIdentityClaims(PM);
-        vault = new MockLockVault();
-        ex = new ArgusV6LaneExecutor(PM, POSM, address(vault), address(this));
+        vault = new MockVestingVault();
+        ex = new ArgusV6LaneExecutor(PM, POSM, address(this));
         ex.setPortal(address(this));
         trader = new SwapHelper(PM);
     }
@@ -193,7 +193,7 @@ contract ArgusV6P4aForkTest is Test {
         b.creatorRegistry = address(creatorRegistry);
         b.identityClaims = address(identity);
         b.treasuryBps = 3_000;
-        b.alloc = [uint16(2_000), 2_000, 2_000, 2_000, 2_000];
+        b.alloc = [uint16(2_000), 4_000, 2_000, 2_000];
         b.minCrankRaw = reg.minCrankRaw(quote);
         l.escrow.bind(b);
         creatorRegistry.setWallet(address(l.token), address(0xC0FFEE));
@@ -369,15 +369,15 @@ contract ArgusV6P4aForkTest is Test {
         if (skipped) console2.log("  skipped, reason", uint256(abi.decode(d, (SkipReason))));
     }
 
-    // ================================================================ BUY: burn + lock in one swap
-    /// @notice R-EX-0, R-EX-1, R-EX-3, R-EX-5 on Arc: one swap buys for both lanes; the burn share goes to dEaD and the
-    ///         lock share to the vault; the escrow's 6909 claims are redeemed by the draw (outside the executor's
-    ///         unlock); gas per BUY crank logged.
-    function test_fork_buyCrankBurnAndLockOneSwap_EURC() public {
+    // ================================================================ BUY: burn, one swap
+    /// @notice R-EX-0, R-EX-1, R-EX-3, R-EX-5 on Arc: one swap; every token bought goes to dEaD (the BUY group is
+    ///         burn-only since the lane removal, 2026-10-10); the escrow's 6909 claims are redeemed by the draw (outside
+    ///         the executor's unlock); gas per BUY crank logged.
+    function test_fork_buyCrankBurnOneSwap_EURC() public {
         _buyCrank(EURC);
     }
 
-    function test_fork_buyCrankBurnAndLockOneSwap_USDC() public {
+    function test_fork_buyCrankBurnOneSwap_USDC() public {
         _buyCrank(USDC);
     }
 
@@ -385,9 +385,8 @@ contract ArgusV6P4aForkTest is Test {
         L memory l = _launch(quote, 300, 500);
         _trade(l, 8, 300 * 10 ** l.dec);
         assertEq(IERC20(quote).balanceOf(address(l.escrow)), 0, "lane budgets are 6909 claims");
-        uint256[3] memory pre =
-            [l.escrow.laneBudget(Lane.BURN), l.escrow.laneBudget(Lane.LOCK), l.token.balanceOf(DEAD)];
-        assertGe(pre[0] + pre[1], l.escrow.minCrankRaw());
+        uint256[2] memory pre = [l.escrow.laneBudget(Lane.BURN), l.token.balanceOf(DEAD)];
+        assertGe(pre[0], l.escrow.minCrankRaw());
         vm.recordLogs();
         uint256 g = gasleft();
         ex.crankBuy(address(l.token));
@@ -406,23 +405,20 @@ contract ArgusV6P4aForkTest is Test {
         console2.log("  skip gas (warm), reason", g, uint256(abi.decode(why, (SkipReason))));
     }
 
-    function _checkBuy(L memory l, Vm.Log[] memory logs, uint256[3] memory pre) internal view {
+    function _checkBuy(L memory l, Vm.Log[] memory logs, uint256[2] memory pre) internal view {
         (bool cranked,) = _has(logs, IArgusV6LaneExecutor.Cranked.selector, CrankGroup.BUY);
         _logSkip(logs, CrankGroup.BUY);
         assertTrue(cranked, "BUY executed");
-        assertEq(_swapsBy(logs, address(ex)), 1, "ONE swap for burn + lock");
+        assertEq(_swapsBy(logs, address(ex)), 1, "ONE swap");
         (, bytes memory bd) = _has(logs, IArgusV6LaneExecutor.Burned.selector, CrankGroup.BUY);
-        (, bytes memory ld) = _has(logs, IArgusV6LaneExecutor.Locked.selector, CrankGroup.BUY);
         (uint256 qb, uint256 tb) = abi.decode(bd, (uint256, uint256));
-        (uint256 ql, uint256 tl,) = abi.decode(ld, (uint256, uint256, address));
-        assertEq(l.token.balanceOf(DEAD) - pre[2], tb, "burn share to dEaD");
-        assertEq(vault.lockedOf(address(l.token)), tl, "lock share to the vault");
-        assertEq(tl, FullMath.mulDiv(tb + tl, ql, qb + ql), "pro rata");
+        assertGt(tb, 0);
+        assertEq(l.token.balanceOf(DEAD) - pre[1], tb, "every token bought to dEaD");
+        assertEq(l.token.balanceOf(address(vault)), 0, "nothing to the vault slot");
         assertEq(l.escrow.laneBudget(Lane.BURN), pre[0] - qb);
-        assertEq(l.escrow.laneBudget(Lane.LOCK), pre[1] - ql);
         assertEq(IERC20(l.quote).balanceOf(address(ex)), 0);
         assertEq(l.token.balanceOf(address(ex)), 0);
-        console2.log("  quote spent / tokens bought", qb + ql, tb + tl);
+        console2.log("  quote spent / tokens bought", qb, tb);
     }
 
     // ================================================================ LIQUIDITY onto the same position

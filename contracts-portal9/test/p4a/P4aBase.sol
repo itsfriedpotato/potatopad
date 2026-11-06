@@ -41,18 +41,19 @@ import {
 } from "../../src/types/ArgusV6Types.sol";
 import {MockERC20D} from "../p1a/mocks/MockTokens.sol";
 import {MockKindReader, MockUniV3Pool} from "../p1a/mocks/PriceVenueMocks.sol";
-import {MockLockVault} from "../mocks/MockLockVault.sol";
+import {MockVestingVault} from "../mocks/MockVestingVault.sol";
 import {MockTokenFactory, MockCreatorRegistry, MockIdentityClaims} from "../p1b/mocks/P1bMocks.sol";
 import {SwapHelper} from "../p1c/P1cBase.sol";
 import {MockPositionManager} from "./mocks/MockPositionManager.sol";
 
 /// @notice P4a unit fixture: the REAL P1a/P1b/P1c contracts (QuoteRegistry, LineControl, FeeRouter, token, escrow,
-///         locker, hook) and the REAL `ArgusV6LaneExecutor`, on a fresh v4-core PoolManager. The test contract plays the
-///         Portal (P1d stand-in, as in P1c): it initialises the pool, mints the whole supply single-sided to the locker
-///         through the PositionManager stand-in (so `msgSender() == portal` passes the gate, R-HOOK-12), binds
-///         everything, makes the SEED buy and answers `launches(token)` (R-EX-1 reads the position from it).
-///         Mocks: the Portal (this contract), CreatorRegistry, IdentityClaims, the lock vault (`MockLockVault`, with
-///         its fail modes) and the PositionManager (`MockPositionManager`; Arc's real one is in the fork test).
+///         locker, hook) and the REAL `ArgusV6LaneExecutor`, on a fresh v4-core PoolManager. The test contract plays
+///         the Portal (P1d stand-in, as in P1c): it initialises the pool, mints the whole supply single-sided to the
+///         locker through the PositionManager stand-in (so `msgSender() == portal` passes the gate, R-HOOK-12), binds
+///         everything, makes the SEED buy and answers `launches(token)` (R-EX-1 reads the position from it). Mocks: the
+///         Portal (this contract), CreatorRegistry, IdentityClaims, the vesting-vault slot (`MockVestingVault`, bound
+///         as the token's `vault`; the executor never calls it) and the PositionManager (`MockPositionManager`; Arc's
+///         real one is in the fork test).
 abstract contract P4aBase is Test, IUnlockCallback {
     using StateLibrary for IPoolManager;
 
@@ -82,7 +83,7 @@ abstract contract P4aBase is Test, IUnlockCallback {
     MockTokenFactory factory;
     MockCreatorRegistry creatorRegistry;
     MockIdentityClaims identity;
-    MockLockVault vault;
+    MockVestingVault vault;
     ArgusV6LaneExecutor ex;
     SwapHelper trader;
     uint256 nLaunches;
@@ -109,7 +110,7 @@ abstract contract P4aBase is Test, IUnlockCallback {
         bool quoteLow; // quote address below the token's -> quote = currency0
         uint16 buyBps;
         uint16 sellBps;
-        uint16[5] alloc; // creator, burn, dividends, liquidity, lock
+        uint16[4] alloc; // creator, burn, dividends, liquidity
         address escrowExecutor; // the lane executor the escrow binds (default: `ex`)
     }
 
@@ -123,11 +124,9 @@ abstract contract P4aBase is Test, IUnlockCallback {
         factory = new MockTokenFactory(address(this));
         creatorRegistry = new MockCreatorRegistry();
         identity = new MockIdentityClaims(IPoolManager(address(pm)));
-        vault = new MockLockVault();
+        vault = new MockVestingVault();
         trader = new SwapHelper(IPoolManager(address(pm)));
-        ex = new ArgusV6LaneExecutor(
-            IPoolManager(address(pm)), IPositionManager(address(posm)), address(vault), address(this)
-        );
+        ex = new ArgusV6LaneExecutor(IPoolManager(address(pm)), IPositionManager(address(posm)), address(this));
         ex.setPortal(address(this));
         deployCodeTo("MockTokens.sol:MockERC20D", abi.encode("USD Coin", "USDC", uint8(6)), USDC);
         vm.startPrank(SAFE);
@@ -153,10 +152,10 @@ abstract contract P4aBase is Test, IUnlockCallback {
         c.quoteLow = quoteLow;
         c.buyBps = 100;
         c.sellBps = 100;
-        c.alloc = [uint16(2_000), 2_000, 2_000, 2_000, 2_000];
+        c.alloc = [uint16(2_000), 4_000, 2_000, 2_000];
     }
 
-    function _cfgTax(uint8 dec, bool quoteLow, uint16 b, uint16 s, uint16[5] memory alloc)
+    function _cfgTax(uint8 dec, bool quoteLow, uint16 b, uint16 s, uint16[4] memory alloc)
         internal
         pure
         returns (Cfg memory c)
@@ -400,10 +399,10 @@ abstract contract P4aBase is Test, IUnlockCallback {
     function _bucketTuple(L memory l)
         internal
         view
-        returns (uint256 lvBuy, uint256 lvLiq, uint256 blk, uint256 cap, uint256 pend)
+        returns (uint256 lvBuy, uint256 lvLiq, uint256 blk, uint256 cap)
     {
-        (uint32 a, uint32 a2, uint32 b, uint64 c, uint96 d) = ex.bucketState(address(l.token));
-        return (a, a2, b, c, d);
+        (uint32 a, uint32 a2, uint32 b, uint64 c) = ex.bucketState(address(l.token));
+        return (a, a2, b, c);
     }
 
     /// @dev Both group levels now and their `cap_g` (current budgets), as a single-group crank would see them.
@@ -417,7 +416,7 @@ abstract contract P4aBase is Test, IUnlockCallback {
     }
 
     /// @dev Overwrite a launch's bucket slot (slot 2 mapping) - a test-only way to pin the levels. Layout (v2.14):
-    ///      levelBuy bits 0-31, levelLiq 32-63, bucketBlock 64-95, cap 96-159, lockPending 160-255 (cleared).
+    ///      levelBuy bits 0-31, levelLiq 32-63, bucketBlock 64-95, cap 96-159 (160 bits since the lane removal).
     function _storeBucket(L memory l, uint256 levelBuy, uint256 levelLiq, uint256 blk, uint256 cap) internal {
         require(levelBuy < 1 << 32 && levelLiq < 1 << 32, "u32 levels");
         bytes32 slot = keccak256(abi.encode(address(l.token), uint256(2)));
@@ -436,10 +435,6 @@ abstract contract P4aBase is Test, IUnlockCallback {
         bool burned;
         uint256 burnQuote;
         uint256 burnTokens;
-        bool locked;
-        uint256 lockQuote;
-        uint256 lockTokens;
-        bool deferred;
         bool liqAdded;
         uint256 liqQuoteSwapped;
         uint256 liqTokensBought;
@@ -463,11 +458,6 @@ abstract contract P4aBase is Test, IUnlockCallback {
             } else if (g == CrankGroup.BUY && t0 == IArgusV6LaneExecutor.Burned.selector) {
                 r.burned = true;
                 (r.burnQuote, r.burnTokens) = abi.decode(logs[i].data, (uint256, uint256));
-            } else if (g == CrankGroup.BUY && t0 == IArgusV6LaneExecutor.Locked.selector) {
-                r.locked = true;
-                (r.lockQuote, r.lockTokens,) = abi.decode(logs[i].data, (uint256, uint256, address));
-            } else if (g == CrankGroup.BUY && t0 == IArgusV6LaneExecutor.LockDeferred.selector) {
-                r.deferred = true;
             } else if (g == CrankGroup.LIQUIDITY && t0 == IArgusV6LaneExecutor.LiquidityAdded.selector) {
                 r.liqAdded = true;
                 (r.liqQuoteSwapped, r.liqTokensBought, r.liqQuoteAdded, r.liqTokensAdded, r.liqAdded_) =

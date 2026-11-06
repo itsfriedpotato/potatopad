@@ -78,22 +78,43 @@ contract ArgusV6EscrowTest is P1bBase {
         vm.prank(ALICE);
         vm.expectRevert(ArgusV6Escrow.NotPortal.selector);
         e.bind(b);
-        b.alloc = [uint16(2_000), 2_000, 2_000, 2_000, 1_999];
+        b.alloc = [uint16(2_000), 3_999, 2_000, 2_000];
         vm.expectRevert(ArgusV6Escrow.SharesInvalid.selector);
         e.bind(b);
-        b.alloc = [uint16(1_999), 2_000, 2_001, 2_000, 2_000]; // 7,000 x 2,001 = 14,007,000: not divisible by 10,000
+        b.alloc = [uint16(1_999), 4_000, 2_001, 2_000]; // 7,000 x 2,001 = 14,007,000: not divisible by 10,000
         vm.expectRevert(ArgusV6Escrow.DividendShareNotExact.selector);
         e.bind(b);
         b = _binding();
         b.laneExecutor = address(0);
         vm.expectRevert(ArgusV6Escrow.ExecutorNotWired.selector);
         e.bind(b);
-        b.alloc = [uint16(5_000), 0, 5_000, 0, 0];
+        b.alloc = [uint16(5_000), 0, 5_000, 0];
         e.bind(b); // no funded executor lane: no executor needed
         assertEq(e.dividendShareBps(), 3_500);
 
         assertEq(escrow.dividendShareBps(), 1_400);
         assertEq(escrow.sharesHash(), keccak256(abi.encode(address(quote), treasuryBps, alloc)));
+    }
+
+    /// @notice Lane removal (2026-10-10): `bind` sums exactly the four shares (creator, burn, dividends, liquidity). Any
+    ///         four shares not summing to 10,000 are refused (`SharesInvalid`); a sum of 10,000 binds unless the dividend
+    ///         share is inexact; funded BURN or LIQUIDITY needs an executor. There is no fifth share to fund.
+    function testFuzz_LaneRemoval_bindSumsExactlyFourShares(uint16[4] memory a, bool withExecutor) public {
+        for (uint256 i; i < 4; ++i) {
+            a[i] = uint16(bound(a[i], 0, 10_001));
+        }
+        uint256 sum = uint256(a[0]) + a[1] + a[2] + a[3];
+        ArgusV6Escrow e = new ArgusV6Escrow(address(this), IPoolManager(address(pm)));
+        EscrowBinding memory b = _binding();
+        b.alloc = a;
+        if (!withExecutor) b.laneExecutor = address(0);
+        if (sum != 10_000) vm.expectRevert(ArgusV6Escrow.SharesInvalid.selector);
+        else if ((uint256(10_000 - treasuryBps) * a[uint8(Lane.DIVIDENDS)]) % 10_000 != 0) {
+            vm.expectRevert(ArgusV6Escrow.DividendShareNotExact.selector);
+        } else if (!withExecutor && (a[uint8(Lane.BURN)] | a[uint8(Lane.LIQUIDITY)]) != 0) {
+            vm.expectRevert(ArgusV6Escrow.ExecutorNotWired.selector);
+        }
+        e.bind(b);
     }
 
     // ================================================================ R-ESC-1, R-ESC-9
@@ -109,7 +130,7 @@ contract ArgusV6EscrowTest is P1bBase {
         assertEq(escrow.receipts(), 1_000_000);
         assertEq(escrow.owedTreasury(), 300_000);
         assertEq(escrow.creatorAccrued(), 140_000);
-        assertEq(escrow.laneBudget(Lane.BURN), 140_000);
+        assertEq(escrow.laneBudget(Lane.BURN), 280_000, "4,000 bps of the remainder (the four-lane default)");
         assertEq(escrow.laneAccrued(Lane.DIVIDENDS), 140_000);
         assertEq(escrow.dividendSpent(), 140_000, "the reclassified slice is the dividend lane's spending");
         assertEq(_surplus(), 0);
@@ -134,7 +155,8 @@ contract ArgusV6EscrowTest is P1bBase {
         quote.mint(address(escrow), 100_000);
         assertEq(escrow.receipts(), 1_100_000);
         assertEq(escrow.owedTreasury(), 330_000);
-        assertEq(escrow.laneBudget(Lane.LOCK), 154_000);
+        assertEq(escrow.laneBudget(Lane.LIQUIDITY), 154_000);
+        assertEq(escrow.laneBudget(Lane.BURN), 308_000);
         assertEq(_surplus(), 100_000);
         // A 6909 donation counts the same way.
         _mintClaimsTo(address(escrow), 10_000);
@@ -174,7 +196,8 @@ contract ArgusV6EscrowTest is P1bBase {
         assertEq(escrow.claimDividends(), alicePending);
         assertLe(escrow.dividendSpent() + token.rawLiability(), escrow.laneAccrued(Lane.DIVIDENDS));
         // The other lanes keep their share of the donation (R-ESC-9: split as income).
-        assertEq(escrow.laneBudget(Lane.LOCK), 155_400);
+        assertEq(escrow.laneBudget(Lane.LIQUIDITY), 155_400);
+        assertEq(escrow.laneBudget(Lane.BURN), 310_800);
         // Further pushes find nothing: the surplus is non-decreasing and paid once.
         escrow.pushTreasury();
         assertEq(escrow.dividendSurplusPaid(), 15_400);
@@ -264,9 +287,8 @@ contract ArgusV6EscrowTest is P1bBase {
         assertEq(escrow.treasuryPaid(), 300_000);
 
         // Drain the 6909 claims (creator + executor lanes) so that the next push needs ERC-20 for its remainder.
-        executor.draw(IArgusV6Escrow(address(escrow)), 140_000, Lane.BURN);
+        executor.draw(IArgusV6Escrow(address(escrow)), 280_000, Lane.BURN);
         executor.draw(IArgusV6Escrow(address(escrow)), 140_000, Lane.LIQUIDITY);
-        executor.draw(IArgusV6Escrow(address(escrow)), 140_000, Lane.LOCK);
         escrow.claimCreator();
         assertEq(_claims(address(escrow)), 0);
         quote.mint(address(escrow), 1_000); // a donation: 300 to the treasury, 140 dividend share (v2.11)
@@ -320,16 +342,17 @@ contract ArgusV6EscrowTest is P1bBase {
     }
 
     /// @notice R-ESC-1 (R15b, kills mutants E3 and E4): every share floors toward the escrow on a receipt total that
-    ///         does not divide. 7 quote-wei at treasuryBps 3,000 and 20% per lane: treasury 2 (not 3), remainder 5 (not
-    ///         4), each lane 1. The treasury plus the five lanes never exceed receipts.
+    ///         does not divide. 7 quote-wei at treasuryBps 3,000 and 20/40/20/20% per lane (the four-lane default):
+    ///         treasury 2 (not 3), remainder 5 (not 4), each 20% lane 1 (5 x 0.2) and BURN 2 (5 x 0.4). The treasury
+    ///         plus the four lanes never exceed receipts.
     function test_R_ESC_1_sharesFloorOnIndivisibleReceipts() public {
         _book(7, 0); // dividend slice 7 x 14% floors to 0: no accrual, all 7 to the escrow
         assertEq(escrow.receipts(), 7);
         assertEq(escrow.owedTreasury(), 2);
         assertEq(escrow.remainder(), 5);
         uint256 lanes;
-        for (uint8 i; i < 5; ++i) {
-            assertEq(escrow.laneAccrued(Lane(i)), 1);
+        for (uint8 i; i < 4; ++i) {
+            assertEq(escrow.laneAccrued(Lane(i)), Lane(i) == Lane.BURN ? 2 : 1);
             lanes += escrow.laneAccrued(Lane(i));
         }
         assertLe(escrow.owedTreasury() + lanes, escrow.receipts());
@@ -695,7 +718,7 @@ contract ArgusV6EscrowTest is P1bBase {
 
     // ================================================================ R-ESC-7
     /// @notice R-ESC-7: `drawBudget(amount, lane)` routes by the lane argument, only the snapshotted lane executor, only
-    ///         BURN / LIQUIDITY / LOCK, never past the lane's budget; `refundBudget` decrements `drawn[lane]`, so receipts
+    ///         BURN / LIQUIDITY, never past the lane's budget; `refundBudget` decrements `drawn[lane]`, so receipts
     ///         are unchanged and nothing is re-split as income (B8). Events `ExecutorDraw` / `ExecutorRefund`.
     function test_R_ESC_7_drawAndRefundBudget() public {
         _book(1_000_000, 0);
@@ -714,7 +737,7 @@ contract ArgusV6EscrowTest is P1bBase {
         executor.draw(e, 100_000, Lane.LIQUIDITY);
         assertEq(quote.balanceOf(address(executor)), 100_000);
         assertEq(escrow.laneBudget(Lane.LIQUIDITY), 40_000);
-        assertEq(escrow.laneBudget(Lane.BURN), 140_000, "other lanes untouched");
+        assertEq(escrow.laneBudget(Lane.BURN), 280_000, "other lanes untouched");
         uint256 receiptsBefore = escrow.receipts();
 
         vm.expectEmit(address(escrow));

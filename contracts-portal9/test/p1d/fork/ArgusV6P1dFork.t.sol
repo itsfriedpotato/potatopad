@@ -41,7 +41,7 @@ import {
 import {ArgusV6LaunchMath} from "../../../src/libraries/ArgusV6LaunchMath.sol";
 import {HookSaltMiner, HookLine} from "../../../script/HookSaltMiner.sol";
 import {PermitSigning} from "../PermitSigning.sol";
-import {MockLockVault} from "../../mocks/MockLockVault.sol";
+import {MockVestingVault} from "../../mocks/MockVestingVault.sol";
 import {ArcUsdc} from "../../arc/ArcUsdcPrecompiles.sol";
 import {
     MockP1dCreatorRegistry, MockP1dTakeoverDesk, MockP1dLaneExecutor, MockP1dIdentityClaims,
@@ -120,7 +120,7 @@ contract ArgusV6P1dForkTest is Test, PermitSigning {
     MockP1dTakeoverDesk desk;
     MockP1dLaneExecutor executor;
     MockP1dIdentityClaims identity;
-    MockLockVault vault;
+    MockVestingVault vault;
     P1dForkTrader trader;
     uint256 nonce;
 
@@ -157,7 +157,7 @@ contract ArgusV6P1dForkTest is Test, PermitSigning {
         desk = new MockP1dTakeoverDesk();
         executor = new MockP1dLaneExecutor();
         identity = new MockP1dIdentityClaims();
-        vault = new MockLockVault();
+        vault = new MockVestingVault();
         trader = new P1dForkTrader(PM);
 
         // §10 steps 9-11 and step 2.
@@ -177,7 +177,6 @@ contract ArgusV6P1dForkTest is Test, PermitSigning {
         desk.setPortal(address(portal));
         desk.setRegistry(address(creatorRegistry));
         executor.setPortal(address(portal));
-        executor.setLockVault(address(vault));
         identity.setPortal(address(portal));
         PortalWiring memory w = PortalWiring({
             tokenFactory: address(tokenFactory),
@@ -215,7 +214,7 @@ contract ArgusV6P1dForkTest is Test, PermitSigning {
         p.partsSalt = keccak256(abi.encode("parts", nonce));
         p.buyTaxBps = 300;
         p.sellTaxBps = 500;
-        p.alloc = [uint16(2_000), 2_000, 2_000, 2_000, 2_000];
+        p.alloc = [uint16(2_000), 4_000, 2_000, 2_000];
         p.quote = quote;
         p.payout.mode = PayoutMode.WALLET;
         p.payout.wallet = address(0xC0FFEE);

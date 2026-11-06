@@ -11,7 +11,7 @@ import {IArgusV6Escrow} from "../../src/interfaces/IArgusV6Escrow.sol";
 import {IArgusV6Token} from "../../src/interfaces/IArgusV6Token.sol";
 import {EscrowBinding, Lane} from "../../src/types/ArgusV6Types.sol";
 import {MockERC20D} from "../p1a/mocks/MockTokens.sol";
-import {MockLockVault} from "../mocks/MockLockVault.sol";
+import {MockVestingVault} from "../mocks/MockVestingVault.sol";
 import {
     MockTokenFactory,
     MockTaxHook,
@@ -41,11 +41,11 @@ abstract contract P1bBase is Test {
     MockTakeoverDesk desk;
     MockIdentityClaims identity;
     MockLaneExecutor executor;
-    MockLockVault vault;
+    MockVestingVault vault;
     ArgusV6LineControl lineControl;
 
     uint16 treasuryBps = 3_000;
-    uint16[5] alloc = [uint16(2_000), 2_000, 2_000, 2_000, 2_000]; // creator, burn, dividends, liquidity, lock
+    uint16[4] alloc = [uint16(2_000), 4_000, 2_000, 2_000]; // creator, burn, dividends, liquidity
 
     function setUp() public virtual {
         pm = new PoolManager(address(this));
@@ -59,7 +59,7 @@ abstract contract P1bBase is Test {
         registry.setDesk(address(desk));
         identity = new MockIdentityClaims(IPoolManager(address(pm)));
         executor = new MockLaneExecutor();
-        vault = new MockLockVault();
+        vault = new MockVestingVault();
         lineControl = new ArgusV6LineControl(SAFE, address(0));
         _wire();
     }
@@ -128,7 +128,7 @@ abstract contract P1bBase is Test {
     /// @notice The R-ESC-1 identity: left side minus right side (the `surplus`, donations). Reverts on a shortfall.
     function _surplus() internal view returns (uint256) {
         uint256 left = quote.balanceOf(address(escrow)) + _claims(address(escrow)) + escrow.treasuryPaid()
-            + escrow.creatorDrawn() + escrow.drawn(Lane.BURN) + escrow.drawn(Lane.LIQUIDITY) + escrow.drawn(Lane.LOCK)
+            + escrow.creatorDrawn() + escrow.drawn(Lane.BURN) + escrow.drawn(Lane.LIQUIDITY)
             + escrow.dividendsPaid() + token.totalReclassifiedRaw() + escrow.poolForfeitPaid() + escrow.dividendSurplusPaid();
         uint256 right = hook.bookedToEscrowPlusReclassified();
         require(left >= right, "R-ESC-1 shortfall");

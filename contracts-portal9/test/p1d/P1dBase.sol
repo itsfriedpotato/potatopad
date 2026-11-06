@@ -39,7 +39,7 @@ import {
 } from "../../src/types/ArgusV6Types.sol";
 import {MockERC20D} from "../p1a/mocks/MockTokens.sol";
 import {MockKindReader, MockUniV3Pool} from "../p1a/mocks/PriceVenueMocks.sol";
-import {MockLockVault} from "../mocks/MockLockVault.sol";
+import {MockVestingVault} from "../mocks/MockVestingVault.sol";
 import {DeployPermit2} from "permit2/test/utils/DeployPermit2.sol";
 import {HookSaltMiner} from "../../script/HookSaltMiner.sol";
 import {
@@ -87,9 +87,9 @@ contract P1dTrader is IUnlockCallback {
 /// @notice Unit fixture for P1d: a fresh v4-core PoolManager and v4-periphery PositionManager, the REAL P1a contracts
 ///         (LineControl, QuoteRegistry, FeeRouter), the REAL P1b/P1c per-launch contracts deployed by the REAL P1d
 ///         factories, and the REAL Portal, wired by its one-shot setter (§10 step 2, R-POR-11). Mocks: CreatorRegistry,
-///         TakeoverDesk, IdentityClaims, lane executor, lock vault. USDC is a 6-decimal mock at `0x3600…0000` (the
-///         Portal's launch-fee asset, R-LC-5); the other quotes are 6/8/18-decimal mocks priced by a mock TWAP reader,
-///         placed below (quote = currency0) or above (quote = currency1) any token address.
+///         TakeoverDesk, IdentityClaims, lane executor, the vesting-vault slot. USDC is a 6-decimal mock at
+///         `0x3600…0000` (the Portal's launch-fee asset, R-LC-5); the other quotes are 6/8/18-decimal mocks priced by a
+///         mock TWAP reader, placed below (quote = currency0) or above (quote = currency1) any token address.
 abstract contract P1dBase is Test {
     using StateLibrary for IPoolManager;
 
@@ -125,7 +125,7 @@ abstract contract P1dBase is Test {
     MockP1dIdentityClaims identity;
     MockP1dBasketFactory basketFactory;
     address constant ZAP = address(0x2A9);
-    MockLockVault vault;
+    MockVestingVault vault;
     P1dTrader trader;
     uint256 nonce;
     mapping(address quote => address) quotePool;
@@ -152,7 +152,7 @@ abstract contract P1dBase is Test {
         identity = new MockP1dIdentityClaims();
         // forge-lint: disable-next-line(unsafe-typecast)
         identity.addProvider(bytes32("x"));
-        vault = new MockLockVault();
+        vault = new MockVestingVault();
         basketFactory = new MockP1dBasketFactory();
         trader = new P1dTrader(IPoolManager(address(pm)));
 
@@ -218,7 +218,6 @@ abstract contract P1dBase is Test {
         dk.setPortal(portal_);
         dk.setRegistry(address(cr));
         ex.setPortal(portal_);
-        ex.setLockVault(address(vault));
         ic.setPortal(portal_);
     }
 
@@ -257,7 +256,7 @@ abstract contract P1dBase is Test {
     }
 
     // ================================================================ launch params
-    /// @dev A valid WALLET launch at 1%/1%, 20% per lane, no snipe list, no opening buy, finalized for `creator`.
+    /// @dev A valid WALLET launch at 1%/1%, creator/burn/dividends/liquidity 20/40/20/20%, no snipe list, no opening buy, finalized for `creator`.
     function _params(address creator, address quote) internal returns (LaunchParams memory p) {
         ++nonce;
         p.name = "Launch";
@@ -266,7 +265,7 @@ abstract contract P1dBase is Test {
         p.partsSalt = keccak256(abi.encode("parts", nonce));
         p.buyTaxBps = 100;
         p.sellTaxBps = 100;
-        p.alloc = [uint16(2_000), 2_000, 2_000, 2_000, 2_000];
+        p.alloc = [uint16(2_000), 4_000, 2_000, 2_000];
         p.quote = quote;
         p.payout.mode = PayoutMode.WALLET;
         p.payout.wallet = PAYEE;

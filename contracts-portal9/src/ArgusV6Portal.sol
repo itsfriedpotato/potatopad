@@ -58,11 +58,6 @@ interface IDeskWiring {
     function registry() external view returns (address);
 }
 
-/// @dev Lane executor: its lock vault (a constructor immutable, R-LV-1 q5 / P4a Q-7).
-interface IExecutorWiring {
-    function lockVault() external view returns (address);
-}
-
 /// @title ArgusV6Portal - launch orchestration (PRD §5, §6.1, §6.15)
 /// @notice ONE transaction, all-or-nothing: `launch(p)` runs §5 steps 0-13. No owner and no admin function (R-POR-1):
 ///         it reads LineControl and the QuoteRegistry at launch and snapshots everything into the launch's own
@@ -177,7 +172,7 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
         bytes32 identityKey;
         uint16 buyTax;
         uint16 sellTax;
-        uint16[5] alloc;
+        uint16[4] alloc;
         uint16 treasuryBps;
         int24 tickStart;
         int24 tickBond;
@@ -220,7 +215,7 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
                 || w.identityClaims == address(0) || w.lockVault == address(0) || w.basketFactory == address(0)
                 || w.zap == address(0)
         ) revert ZeroAddress();
-        // Delta D1 (I8a): the ten wired addresses are pairwise distinct (e.g. a lock vault that is also the TakeoverDesk
+        // Delta D1 (I8a): the ten wired addresses are pairwise distinct (e.g. a vault that is also the TakeoverDesk
         // would merge two exclusions and two write surfaces into one contract).
         address[10] memory all = [
             w.tokenFactory,
@@ -257,11 +252,12 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
         _expect(w.partsFactory, IArgusV6PartsFactory.laneExecutor.selector, w.laneExecutor);
         _expect(w.partsFactory, IArgusV6PartsFactory.poolManager.selector, address(poolManager));
         _expect(w.partsFactory, IArgusV6PartsFactory.positionManager.selector, address(positionManager));
-        // The CreatorRegistry <-> TakeoverDesk <-> IdentityClaims triangle, and the executor's vault.
+        // The CreatorRegistry <-> TakeoverDesk <-> IdentityClaims triangle. (Lane removal, 2026-10-10: the executor has
+        // no vault, so the former `laneExecutor.lockVault()` cross-check is gone; slot `lockVault` is the vesting
+        // vault's, checked non-zero and distinct above.)
         _expect(w.creatorRegistry, IRegistryWiring.takeoverDesk.selector, w.takeoverDesk);
         _expect(w.creatorRegistry, IRegistryWiring.identityClaims.selector, w.identityClaims);
         _expect(w.takeoverDesk, IDeskWiring.registry.selector, w.creatorRegistry);
-        _expect(w.laneExecutor, IExecutorWiring.lockVault.selector, w.lockVault);
         // Builder addition: the BasketFactory must ANSWER `isBasket` (every `isReserved` calls it, so a BasketFactory
         // without it would refuse every launch of this immutable Portal). `_expect` sends one zero argument word, so
         // this asks `isBasket(address(0))` and requires `false`.
@@ -352,7 +348,7 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
     // ---------------------------------------------------------------- step 1: the quote, step 2: the terms (R-POR-4)
     /// @dev Step 1 (admitted, not revoked, live `decimals()` = the registry's, a price under R-QR-3 unless `isUsd`) and
     ///      the terms hash, with the seed (R-POR-6) at that price.
-    function _terms(address quote, uint16 buyTaxBps, uint16 sellTaxBps, uint16[5] memory alloc)
+    function _terms(address quote, uint16 buyTaxBps, uint16 sellTaxBps, uint16[4] memory alloc)
         internal
         view
         returns (Terms memory t)
@@ -397,7 +393,7 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
     }
 
     /// @inheritdoc IArgusV6Portal
-    function previewTerms(address quote, uint16 buyTaxBps, uint16 sellTaxBps, uint16[5] calldata alloc)
+    function previewTerms(address quote, uint16 buyTaxBps, uint16 sellTaxBps, uint16[4] calldata alloc)
         external
         view
         returns (bytes32 hash, uint256 seedAmountNow, uint16 treasuryBps, uint256 launchFee, uint256 priceUsed)
@@ -453,7 +449,7 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
         // The allocation sums to 10,000 with an exact dividend share. (The lane executor is always wired for funded
         // lanes: `launch` refuses until `wire` has passed, and `wire` refuses a zero executor.)
         uint256 sum;
-        for (uint256 i; i < 5; ++i) {
+        for (uint256 i; i < 4; ++i) {
             sum += p.alloc[i];
         }
         if (sum != BPS) revert AllocationSum(sum);
@@ -544,7 +540,7 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
             c.locker,
             c.hook,
             w.laneExecutor,
-            w.lockVault,
+            w.lockVault, // the vesting vault's slot since the lane removal (2026-10-10): locked supply earns nothing
             w.takeoverDesk,
             w.identityClaims,
             feeRouter

@@ -1,5 +1,5 @@
 {
- "contract": "ArgusV6LaneExecutor (R-EX-0…5: the P4 phases' strongest mutants, the per-group bucket, skips, retryLock)",
+ "contract": "ArgusV6LaneExecutor (R-EX-0…5: the P4 phases' strongest mutants, the per-group bucket, skips)",
  "file": "src/ArgusV6LaneExecutor.sol",
  "tests": [
   "test/p4a/ArgusV6LaneExecutor.t.sol",
@@ -36,14 +36,8 @@
   {
    "id": "X5",
    "desc": "BUY charged on its planned size, not the quote actually swapped [P4a M11]",
-   "find": "_commit(c, p, CrankGroup.BUY, l.spent);",
+   "find": "_commit(c, p, CrankGroup.BUY, spent);",
    "replace": "_commit(c, p, CrankGroup.BUY, p.size);"
-  },
-  {
-   "id": "X6",
-   "desc": "tokens split by the burn quote instead of the lock quote [P4a M12]",
-   "find": "l.tokensLock = l.spent == 0 ? 0 : FullMath.mulDiv(l.got, l.quoteLock, l.spent);",
-   "replace": "l.tokensLock = l.spent == 0 ? 0 : FullMath.mulDiv(l.got, l.quoteBurn, l.spent);"
   },
   {
    "id": "X7",
@@ -74,36 +68,6 @@
    "desc": "R-EX-1: the escrow's token view not authenticated [P4 integration M1]",
    "find": "if (address(e.token()) != token || e.quote() != r.quote",
    "replace": "if (e.quote() != r.quote"
-  },
-  {
-   "id": "X12",
-   "desc": "R-LV-1 q1: a failed vault call reverts the crank [P4a M8]",
-   "find": "        } catch {}\n",
-   "replace": "        } catch {\n            revert InsufficientGasForVault();\n        }\n"
-  },
-  {
-   "id": "X13",
-   "desc": "retryLock does nothing [P4b A10]",
-   "find": "        _lock(token, 0, 0);\n",
-   "replace": "        token;\n"
-  },
-  {
-   "id": "X14",
-   "desc": "retryLock / _lock: the pending share is never cleared (a delivered lock stays pending)",
-   "find": "b.lockPending = uint96(amount - locked);",
-   "replace": "b.lockPending = uint96(amount);"
-  },
-  {
-   "id": "X15",
-   "desc": "retryLock / _lock: the 63/64 gas-starvation guard removed (a starved vault call is deferred, not refused)",
-   "find": "        if (gasleft() < (LOCK_VAULT_GAS * 64) / 63 + LOCK_VAULT_RESERVE) revert InsufficientGasForVault();\n",
-   "replace": ""
-  },
-  {
-   "id": "X16",
-   "desc": "LIQUIDITY adds the pending lock share as LP [P4a M17]",
-   "find": "uint256 tokensHave = t.balanceOf(address(this)) - _bucket[c.token].lockPending;",
-   "replace": "uint256 tokensHave = t.balanceOf(address(this));"
   },
   {
    "id": "X17",
@@ -212,6 +176,18 @@
    "desc": "LiquidityAdded quote principal measured net of what came back (ia-base's IA3-002 rule) [IA-R1 1c]",
    "find": "        quoteAdded = Math.min(quoteAdded, quoteHave);",
    "replace": "        quoteAdded = quoteHave - Math.min(quoteBack, quoteHave);"
+  },
+  {
+   "id": "X35",
+   "desc": "lane removal: BUY keeps the bought tokens in the executor instead of sending them to dEaD",
+   "find": "(uint256 spent, uint256 got) = _swap(c, p.size, p.limitPool, DEAD);",
+   "replace": "(uint256 spent, uint256 got) = _swap(c, p.size, p.limitPool, address(this));"
+  },
+  {
+   "id": "X36",
+   "desc": "lane removal: BUY's unspent quote is not refunded to the BURN lane",
+   "find": "        _refund(c, Lane.BURN, p.size - spent);\n",
+   "replace": ""
   }
  ]
 }

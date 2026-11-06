@@ -273,3 +273,26 @@ Earlier entries are in the root `SESSION_LOG.md` (frozen after `97536097`; never
   (superseded v2.14); rewritten with the lane removal.
 - **Scope:** no `src/`, `script/`, `tools/`, `keeper/`, `ark-web/` or spec change; no tests compiled; root
   `SESSION_LOG.md` untouched.
+
+## 2026-10-11 (w) — Lane removal: tests and docs (resumed window)
+
+- **Branch:** `portal9/lane-removal` from `portal9/vault-design` (`8002ff1`). Resumed a window that died with the tests
+  and docs uncommitted. Found: no orphaned forge / solc / runner processes; the old window's logs gone. Commits:
+  `077f682` contracts and `db8905e` scripts / tools (earlier window); `6163ef3` tests; this docs-and-spec commit.
+- **Compile fix (tests only):** `test/integration` failed via-IR "stack too deep" (1 slot). Located by compiling one file
+  at a time: `fork/ArgusV6LaneExecutorIntegrationFork.t.sol`, whose `_launch` (unchanged but for the `uint16[4]` literal)
+  inlined into the two-ordering loops. `_launch` split into `_launchParams` / `_hookSalt`, loops unrolled. Splits in
+  `LaneIntegrationBase` (log parsing, memory-struct decodes) and the non-fork integration tests were made while the
+  frame was being located, before the per-file compile found it; kept. No `src/`, `foundry.toml` or optimizer change.
+- **Runs** (one group or file at a time; table in `LANE_REMOVAL.md` §4): **675 passed, 0 failed, 0 skipped** (163 fork):
+  p1a 99, p1b 58, p1c 44, p1d 59, p2a 41, p2b 90, p3 39, p4a 41, p4b 36, p4c 8, p8diff 18, fullline 32,
+  integration 28, `test/ia` 17 files 45, `test/deploy` 5 files 37. Groups the old window had run were re-run from the
+  forge cache (no recompile) for exact counts. Not run (OOM here): `ArgusV6DeployScripts.t.sol`, `IA3DeployChecks.t.sol`.
+- **Environment:** the exported `ARC_RPC_URL` begins with two terminal focus escape sequences (`ESC[O ESC[I`), so forge
+  rejected it; runs used the value with ANSI sequences stripped, in the command's environment only. Fix the export.
+- **Sizes** (`forge build --skip test --skip script --sizes`): as in `LANE_REMOVAL.md` §2; Portal 22,646, 1,354 under
+  24,000. **Docs:** `LANE_REMOVAL.md` runs table; `AUDIT_CHANGELOG.md` LR-1 tests commit; `AUDIT_TEST_INDEX.md` §14
+  (4 rows, the `#lane-removal` anchor LR-1 links to); spec v2.29 §0.21 item 10 and the lane sections.
+  `tools/check-reqs --strict` PASS. Mutants X35 / X36 not run.
+- **Scope:** not pushed; no predictions, pins or ABIs regenerated; vesting vault not started; root `SESSION_LOG.md`
+  untouched.

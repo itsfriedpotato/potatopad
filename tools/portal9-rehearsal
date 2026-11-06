@@ -3,8 +3,10 @@
 # two impersonated owners and approved-hash signatures; no authority key bytes.
 # REHEARSAL_RPC defaults to http://127.0.0.1:8545 and refuses non-loopback URLs.
 # Start a fresh Anvil fork of Arc block23926200, chain5042, with auto-impersonation
-# and accounts0. Keep the fork's USDC runtime stand-in and MockLockVault limits
-# explicit: neither certifies production Arc native-USDC or the actual lock vault.
+# and accounts0. Keep the fork's USDC runtime stand-in and MockVestingVault limits
+# explicit: neither certifies production Arc native-USDC or the coming vesting vault.
+# Lane removal (2026-10-10): the vault slot (config addresses.lockVault) belongs to the vesting vault; until the vault
+# commit it is a local stand-in that only has to exist (MockVestingVault replaced MockLockVault, same CREATE address).
 # Machine: local Mac, repository root. tools/portal9-rehearsal all (or one step).
 # Generated deployment addresses and Safe nonce state belong to this local run.
 set -euo pipefail
@@ -162,10 +164,10 @@ step_gas() { # native gas from a real holder to every stand-in that sends a tran
   log "gas\tlocal anvil_setBalance keeper $KEEPER = $(cast balance "$KEEPER" --rpc-url "$RPC") wei (REHEARSAL-ONLY)"
 }
 
-step_standins() { # Canonical Safe1.4.1; the lock vault remains a local fixture.
+step_standins() { # Canonical Safe1.4.1; the vault slot remains a local fixture.
   guard
   local r vault
-  r=$(cd "$PROJ" && forge create "test/mocks/MockLockVault.sol:MockLockVault" --rpc-url "$RPC" --unlocked --from "$OPERATOR" --broadcast --json)
+  r=$(cd "$PROJ" && forge create "test/mocks/MockVestingVault.sol:MockVestingVault" --rpc-url "$RPC" --unlocked --from "$OPERATOR" --broadcast --json)
   vault=$(jq -r .deployedTo <<<"$r")
   python3 - "$PORTAL9_CONFIG" "$vault" <<'PYCFG'
 import json,sys

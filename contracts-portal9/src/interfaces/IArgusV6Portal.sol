@@ -15,6 +15,9 @@ struct PortalWiring {
     address creatorRegistry;
     address takeoverDesk;
     address identityClaims;
+    /// @dev Slot 7. Lane removal (2026-10-10): no lock lane uses it any more; it now belongs to the coming dev-supply
+    ///      vesting vault, which stays excluded (§5 step 6), bound as the token's `vault` and reserved (R-POR-8). The
+    ///      field is renamed `vestingVault` with the vault commit (VAULT_AND_LANE_REMOVAL_DESIGN.md E item 18).
     address lockVault;
     address basketFactory;
     address zap;
@@ -28,9 +31,9 @@ struct PortalWiring {
 ///      buyTaxBps, sellTaxBps)`; the §5 step 3 errors below the step-0..13 block.
 ///      P1d-2 (R8) names: `launchDigest`, `isLaunchPart`; `PermitData` (in the types file) replaces the P0
 ///      placeholder; `LAUNCH_TYPEHASH`, `WITNESS_TYPEHASH`, `WITNESS_TYPE_STRING` live in `ArgusV6LaunchMath`.
-///      Lock-vault coupling (R-LV-1, DEC-4, OPEN with Redbullish): if the vault takes per-launch terms (R-LV-1 q2),
-///      they join `LaunchParams` and `termsHash` (R-POR-4); the vault address is reserved (R-POR-8) and excluded
-///      (§5 step 6) subject to R-LV-1 q4.
+///      Vault slot (lane removal, 2026-10-10): there is no lock lane. `PortalWiring.lockVault` is kept for the coming
+///      dev-supply vesting vault (PENDING, VAULT_AND_LANE_REMOVAL_DESIGN.md §C/§D): reserved (R-POR-8), excluded
+///      (§5 step 6) and bound as the token's `vault`.
 interface IArgusV6Portal {
     // ---------------------------------------------------------------- errors (§5 table, refusal order R-POR-3)
     error LaunchesPaused(); // §5 step 0, R-LC-1
@@ -95,7 +98,7 @@ interface IArgusV6Portal {
         bytes32 identityKey,
         uint16 buyTax,
         uint16 sellTax,
-        uint16[5] alloc,
+        uint16[4] alloc,
         uint16 treasuryBps,
         int24 tickStart,
         int24 tickBond,
@@ -128,7 +131,7 @@ interface IArgusV6Portal {
     ///         counterpart (v2.13 Q-D3): `portal()` on the three factories, the lane executor, CreatorRegistry,
     ///         TakeoverDesk and IdentityClaims; the PartsFactory's lane executor / PoolManager / PositionManager;
     ///         `creatorRegistry.takeoverDesk()` and `.identityClaims()`; `takeoverDesk.registry()`;
-    ///         `laneExecutor.lockVault()`; every slot non-zero, the BasketFactory answering `isBasket`. Any failure is
+    ///         every slot non-zero and pairwise distinct, the BasketFactory answering `isBasket`. Any failure is
     ///         `WiringMismatch(counterpart)`. `launch` refuses (`LaunchesPaused`) until it has passed.
     function wire(PortalWiring calldata w) external;
 
@@ -137,7 +140,7 @@ interface IArgusV6Portal {
 
     // ---------------------------------------------------------------- views
     /// @notice Front-end preview of the terms hash and the seed (R-POR-4).
-    function previewTerms(address quote, uint16 buyTaxBps, uint16 sellTaxBps, uint16[5] calldata alloc)
+    function previewTerms(address quote, uint16 buyTaxBps, uint16 sellTaxBps, uint16[4] calldata alloc)
         external
         view
         returns (bytes32 hash, uint256 seedAmountNow, uint16 treasuryBps, uint256 launchFee, uint256 priceUsed);

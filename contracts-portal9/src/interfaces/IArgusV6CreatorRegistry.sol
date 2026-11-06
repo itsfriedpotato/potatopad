@@ -15,8 +15,8 @@ import {PayoutConfig, PayoutMode} from "../types/ArgusV6Types.sol";
 ///      - the IdentityClaims-only reassign / migrate write paths (R-CR-5);
 ///      - the escrow-only `markActive` parameters (R-CR-7 names it; signature P2's).
 ///      Event parameter lists marked "P0 choice" are not given by the PRD.
-///      Lock-vault coupling (R-LV-1 q3, OPEN): what recovery, payout change, CTO or reassign does to the vault's
-///      unlock recipient.
+///      Vault coupling (lane removal, 2026-10-10): none. A vesting lock's beneficiary is fixed at lock time; no registry
+///      path (recovery, payout change, CTO, reassign) reaches it.
 interface IArgusV6CreatorRegistry {
     // ---------------------------------------------------------------- events
     event CreatorOfRecordChanged(address indexed token, address oldCreator, address newCreator); // R-CR-1b

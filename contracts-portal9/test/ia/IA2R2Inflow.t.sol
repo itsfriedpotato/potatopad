@@ -617,7 +617,7 @@ contract IA2R2InflowTest is FullLineUnitBase {
         uint256 holdings = IERC20(USDC).balanceOf(address(esc)) + esc.claims6909();
         uint256 owed = esc.owedTreasury() + esc.poolForfeitOwed() + esc.dividendSurplusOwed()
             + (esc.creatorAccrued() - esc.creatorDrawn()) + esc.laneBudget(Lane.BURN) + esc.laneBudget(Lane.LIQUIDITY)
-            + esc.laneBudget(Lane.LOCK) + IArgusV6Token(token).rawLiability();
+            + IArgusV6Token(token).rawLiability();
         assertGe(holdings, owed, string.concat(where, ": I-3"));
     }
 }

@@ -29,7 +29,7 @@ import {PredictPortal9Line, DeployPortal9Line} from "../../../script/DeployPorta
 import {PredictPortal9Portal, DeployPortal9Portal} from "../../../script/DeployPortal9Portal.s.sol";
 import {Portal9SafeBundle} from "../../../script/Portal9SafeBundle.s.sol";
 import {CheckPortal9} from "../../../script/CheckPortal9.s.sol";
-import {MockLockVault} from "../../mocks/MockLockVault.sol";
+import {MockVestingVault} from "../../mocks/MockVestingVault.sol";
 import {ArcUsdc} from "../../arc/ArcUsdcPrecompiles.sol";
 import {ArcForkRpc} from "../../arc/ArcForkRpc.sol";
 import {SafeV141Fixture, ISafeV141} from "./SafeV141.sol";
@@ -244,7 +244,7 @@ contract Portal9DeployHarness is Portal9Checker {
 
 /// @notice R17 step 4 (spec v2.18 §10 steps 2-4): the deploy scripts on an Arc mainnet fork at 23,926,200, with
 ///         CLEARLY LABELLED TEST-ONLY stand-ins for the addresses the config leaves null (Safe, pauser, deploy key,
-///         buyback / team wallets, a MockLockVault). Prediction == deployment through Arc's real CREATE2 deployer; the
+///         buyback / team wallets, a MockVestingVault). Prediction == deployment through Arc's real CREATE2 deployer; the
 ///         Safe bundles applied by pranking the Safe; the checker passes, then fails on one tampered value; after the
 ///         Safe sets a stand-in signer set and unpauses, one launch on each of the seven quotes and on each standard
 ///         basket (Tooling D1 I2: XAUM and GBPA admitted); every script refuses to run on the committed (null-address) config.
@@ -283,7 +283,7 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
         cfg.deployer = TEST_DEPLOYER;
         cfg.buybackWallet = TEST_BUYBACK;
         cfg.teamWallet = TEST_TEAM;
-        cfg.lockVault = address(new MockLockVault());
+        cfg.lockVault = address(new MockVestingVault());
         cfg.canaryTrader = address(0xC4EA7); // the canary test replaces it with its harness (which buys)
         cfg.keeper = TEST_KEEPER;
         cfg.identitySigners = _signers(); // IA3-006: the checker asserts the signer set against the config's
@@ -365,7 +365,7 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
         p.partsSalt = keccak256(abi.encode("r17.parts", nonce));
         p.buyTaxBps = 100;
         p.sellTaxBps = 100;
-        p.alloc = [uint16(2_000), 2_000, 2_000, 2_000, 2_000];
+        p.alloc = [uint16(2_000), 4_000, 2_000, 2_000];
         p.quote = quote;
         p.payout.mode = PayoutMode.WALLET;
         p.payout.wallet = address(0xC0FFEE);
@@ -382,7 +382,7 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
         internal
         returns (address token, uint256 gasUsed)
     {
-        (, uint256 seed,,,) = portal.previewTerms(quote, 100, 100, [uint16(2_000), 2_000, 2_000, 2_000, 2_000]);
+        (, uint256 seed,,,) = portal.previewTerms(quote, 100, 100, [uint16(2_000), 4_000, 2_000, 2_000]);
         LaunchParams memory p = _params(portal, hookFactory, quote, seed);
         vm.prank(CREATOR);
         IERC20(quote).approve(address(portal), type(uint256).max);
@@ -808,10 +808,10 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
         emit log_named_uint("blocks until every reference converged", waited);
         for (uint256 i; i < q.length; ++i) {
             IArgusV6Escrow e = IArgusV6Escrow(ArgusV6Portal(portal).launches(tokens[i]).escrow);
-            uint256 b0 = e.laneBudget(Lane.BURN) + e.laneBudget(Lane.LOCK) + e.laneBudget(Lane.LIQUIDITY);
+            uint256 b0 = e.laneBudget(Lane.BURN) + e.laneBudget(Lane.LIQUIDITY);
             vm.prank(cfg.keeper);
             ArgusV6LaneExecutor(l.laneExecutor).crank(tokens[i]);
-            uint256 b1 = e.laneBudget(Lane.BURN) + e.laneBudget(Lane.LOCK) + e.laneBudget(Lane.LIQUIDITY);
+            uint256 b1 = e.laneBudget(Lane.BURN) + e.laneBudget(Lane.LIQUIDITY);
             assertLt(b1, b0, string.concat("a crank while paused spends lane budget: ", names[i]));
         }
         // The Safe's claims batch, one Safe transaction.

@@ -21,7 +21,7 @@ contract PredictPortal9Line is Portal9DeployBase {
         for (uint256 i; i < N_LINE; ++i) {
             console2.log(string.concat("  ", vm.toString(i + 1), ". ", names[i]), _lineAt(l, i));
         }
-        console2.log("  (lock vault, input)", c.lockVault);
+        console2.log("  (vault slot lockVault, input)", c.lockVault);
         console2.log(string.concat("PORTAL9_PREDICTED_LINE ", _lineJson(c)));
     }
 }

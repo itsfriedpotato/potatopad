@@ -13,8 +13,8 @@ import {FullLineBase} from "./FullLineBase.sol";
 ///         1. six launches: WALLET, SPLIT(10), IDENTITY, each through `launch` and `launchWithPermit` (§9.2: <= 12.5M hard,
 ///            12M target; IA-M);
 ///         2. public trades on each (the real hook books every lane);
-///         3. both crank groups on each by a keeper (the real executor: BUY burns to dEaD and locks in the vault, LIQUIDITY
-///            grows the launch's own position);
+///         3. both crank groups on each by a keeper (the real executor: BUY burns every token it buys to dEaD,
+///            LIQUIDITY grows the launch's own position);
 ///         4. dividends claimed by the holder (the real escrow pays in the quote);
 ///         5. creator payouts (WALLET payee, every SPLIT leg);
 ///         6. a CTO approved by the Safe on the WALLET launch (the real desk and registry);
@@ -146,21 +146,21 @@ abstract contract FullLineFlow is FullLineBase {
     }
 
     /// @dev 2-3: four rounds of public trading, the reference settles, then BUY and LIQUIDITY by the keeper. Checks the
-    ///      executor's effects against balances: dEaD and the vault receive tokens, the own position grows, the
-    ///      executor keeps no quote.
+    ///      executor's effects against balances: dEaD receives tokens (the vault slot none: the BUY group is burn-only
+    ///      since the lane removal, 2026-10-10), the own position grows, the executor keeps no quote.
     function _tradeAndCrank(address token, uint256 unit) internal {
         LaunchRecord memory r = portal.launches(token);
         _tradeRounds(token, 4, 300 * unit);
         uint256 dead0 = _bal(token, DEAD);
-        uint256 locked0 = vault.lockedOf(token);
+        uint256 vault0 = _bal(token, address(vault));
         uint256 liq0 = posm.getPositionLiquidity(r.positionId);
         (bool buyRan, bool liqRan, uint256 gBuy, uint256 gLiq) = _crankBoth(token);
         emit log_named_uint("crankBuy gas", gBuy);
         emit log_named_uint("crankLiquidity gas", gLiq);
         assertTrue(buyRan, "BUY executed");
         assertTrue(liqRan, "LIQUIDITY executed");
-        assertGt(_bal(token, DEAD), dead0, "burn share to dEaD");
-        assertGt(vault.lockedOf(token), locked0, "lock share to the vault");
+        assertGt(_bal(token, DEAD), dead0, "BUY burns to dEaD");
+        assertEq(_bal(token, address(vault)), vault0, "nothing to the vault slot");
         assertGt(posm.getPositionLiquidity(r.positionId), liq0, "the launch's own position grew");
         assertEq(_bal(r.quote, executor), 0, "the executor keeps no quote");
     }

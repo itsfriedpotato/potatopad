@@ -42,7 +42,7 @@ import {
     CrankGroup,
     SkipReason
 } from "../../src/types/ArgusV6Types.sol";
-import {MockLockVault} from "../mocks/MockLockVault.sol";
+import {MockVestingVault} from "../mocks/MockVestingVault.sol";
 import {MockTokenFactory, MockCreatorRegistry, MockIdentityClaims} from "../p1b/mocks/P1bMocks.sol";
 import {ArcUsdc} from "../arc/ArcUsdcPrecompiles.sol";
 import {SwapHelper} from "../p1c/P1cBase.sol";
@@ -52,8 +52,8 @@ import {ArcForkRpc} from "../arc/ArcForkRpc.sol";
 ///         the REAL `ArgusV6LaneExecutor` on Arc's REAL PoolManager `0x8366…0951` and PositionManager `0x6049…f82b`,
 ///         with the REAL P1a/P1b contracts (QuoteRegistry with Arc's EURC route, LineControl, FeeRouter, token, escrow,
 ///         locker). The test contract plays the Portal (P1d) and answers `launches(token)`; CreatorRegistry,
-///         IdentityClaims and the lock vault are mocks. Quote = EURC (a real Arc token with a real price route) unless
-///         a test says otherwise.
+///         IdentityClaims and the vesting-vault slot are mocks. Quote = EURC (a real Arc token with a real price route)
+///         unless a test says otherwise.
 ///         Adds to the P4a fork fixture: per-launch taxes and allocation, the token ORDERING chosen (the token is
 ///         redeployed until it sorts the wanted side of the quote), an attacker that trades with price limits (sell
 ///         back to the anchor), the own-position depth `Y`, snapshots for "exit now" PnL, and a per-crank check of
@@ -89,7 +89,7 @@ abstract contract P4bForkBase is Test {
     MockTokenFactory factory;
     MockCreatorRegistry creatorRegistry;
     MockIdentityClaims identity;
-    MockLockVault vault;
+    MockVestingVault vault;
     ArgusV6LaneExecutor ex;
     SwapHelper trader;
     uint256 n;
@@ -118,7 +118,7 @@ abstract contract P4bForkBase is Test {
         address quote;
         uint16 buyBps;
         uint16 sellBps;
-        uint16[5] alloc; // creator, burn, dividends, liquidity, lock
+        uint16[4] alloc; // creator, burn, dividends, liquidity
         uint8 ordering; // 0: any, 1: quote = token0, 2: quote = token1
     }
 
@@ -131,7 +131,7 @@ abstract contract P4bForkBase is Test {
         c.quote = EURC;
         c.buyBps = b;
         c.sellBps = s;
-        c.alloc = [uint16(2_000), 2_000, 2_000, 2_000, 2_000]; // the default allocation (five equal lanes)
+        c.alloc = [uint16(2_000), 4_000, 2_000, 2_000]; // the default allocation (BUY 40%, LIQUIDITY 20%)
         c.ordering = ordering;
     }
 
@@ -165,8 +165,8 @@ abstract contract P4bForkBase is Test {
         factory = new MockTokenFactory(address(this));
         creatorRegistry = new MockCreatorRegistry();
         identity = new MockIdentityClaims(PM);
-        vault = new MockLockVault();
-        ex = new ArgusV6LaneExecutor(PM, POSM, address(vault), address(this));
+        vault = new MockVestingVault();
+        ex = new ArgusV6LaneExecutor(PM, POSM, address(this));
         ex.setPortal(address(this));
         trader = new SwapHelper(PM);
     }
@@ -476,7 +476,7 @@ abstract contract P4bForkBase is Test {
     }
 
     function _budgetBuy(L memory l) internal view returns (uint256) {
-        return l.escrow.laneBudget(Lane.BURN) + l.escrow.laneBudget(Lane.LOCK);
+        return l.escrow.laneBudget(Lane.BURN);
     }
 
     function _budgetLiq(L memory l) internal view returns (uint256) {
@@ -576,11 +576,8 @@ abstract contract P4bForkBase is Test {
                 uint8 why = uint8(abi.decode(logs[i].data, (SkipReason)));
                 if (uint256(logs[i].topics[2]) == uint256(CrankGroup.BUY)) o.buySkip = why;
                 else o.liqSkip = why;
-            } else if (t0 == IArgusV6LaneExecutor.Burned.selector || t0 == IArgusV6LaneExecutor.Locked.selector) {
+            } else if (t0 == IArgusV6LaneExecutor.Burned.selector) {
                 (uint256 q,) = abi.decode(logs[i].data, (uint256, uint256));
-                o.spentBuy += q;
-            } else if (t0 == IArgusV6LaneExecutor.LockDeferred.selector) {
-                (uint256 q,,) = abi.decode(logs[i].data, (uint256, uint256, uint256));
                 o.spentBuy += q;
             } else if (t0 == IArgusV6LaneExecutor.LiquidityAdded.selector) {
                 (uint256 q,,,,) = abi.decode(logs[i].data, (uint256, uint256, uint256, uint256, uint128));

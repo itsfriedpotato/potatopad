@@ -31,10 +31,10 @@ contract ArgusV6P4cBucketSplitTest is P4aBase {
     // ================================================================ cap_g and the share-shift cut
     /// R-EX-2 v2.14: `cap_g = CAP × share_g` (each rounded down, Σ ≤ CAP); a never-cranked launch is full at each.
     function test_R_EX_2_capGIsCapTimesShare() public {
-        L memory l = _launch(_cfgTax(6, false, 1_000, 1_000, [uint16(2_000), 2_000, 2_000, 2_000, 2_000]));
+        L memory l = _launch(_cfgTax(6, false, 1_000, 1_000, [uint16(2_000), 4_000, 2_000, 2_000]));
         _fund(l, 1_000e6);
         uint256 cap = (ex.theta(1_000, 1_000) * UNIT) / 2;
-        uint256 bBuy = _budget(l, Lane.BURN) + _budget(l, Lane.LOCK);
+        uint256 bBuy = _budget(l, Lane.BURN);
         uint256 bLiq = _budget(l, Lane.LIQUIDITY);
         (uint256 lvB, uint256 lvL, uint256 cB, uint256 cL) = _levels(l);
         assertEq(cB, FullMath.mulDiv(cap, bBuy, bBuy + bLiq), "cap_BUY = CAP x share");
@@ -48,7 +48,7 @@ contract ArgusV6P4cBucketSplitTest is P4aBase {
     /// below a new, larger `cap_g` is never raised (only the per-block refill adds to it).
     function test_R_EX_2_shareShiftCutsNeverRaises() public {
         for (uint256 o; o < 2; ++o) {
-            L memory l = _launch(_cfgTax(6, o == 0, 1_000, 1_000, [uint16(2_000), 2_000, 2_000, 2_000, 2_000]));
+            L memory l = _launch(_cfgTax(6, o == 0, 1_000, 1_000, [uint16(2_000), 4_000, 2_000, 2_000]));
             _pumpTicks(l, ALICE, 3_000);
             _fund(l, 2_000e6);
             _next(400);
@@ -62,7 +62,7 @@ contract ArgusV6P4cBucketSplitTest is P4aBase {
             assertEq(lvL, cL, "read cut to the new, smaller cap_g");
             CrankLog memory b = _crankBuy(l);
             assertTrue(b.cranked, "BUY ran");
-            (uint256 sB, uint256 sL,,,) = _bucketTuple(l);
+            (uint256 sB, uint256 sL,,) = _bucketTuple(l);
             assertEq(sB, 80 * UNIT - b.charge, "BUY charged off its own level");
             assertEq(sL, cL, "LIQUIDITY's level stored cut to its cap_g (start shares of this call)");
             // BUY's draw moved the shares towards LIQUIDITY: its cap_g grew, its level did not.
@@ -81,7 +81,7 @@ contract ArgusV6P4cBucketSplitTest is P4aBase {
     /// its new `cap_g` (never restored).
     function test_R_EX_2_subFloorGroupCutToZeroThenRefillsFromZero() public {
         // Liquidity lane 1 bps: 10,000 USD of income leaves it at ~0.7 USD, under the ~1 USD floor.
-        L memory l = _launch(_cfgTax(6, false, 100, 100, [uint16(3_000), 2_000, 3_000, 1, 1_999]));
+        L memory l = _launch(_cfgTax(6, false, 100, 100, [uint16(3_000), 3_999, 3_000, 1]));
         _fund(l, 10_000e6);
         _next(20);
         uint256 cap = (ex.theta(100, 100) * UNIT) / 2;
@@ -95,7 +95,7 @@ contract ArgusV6P4cBucketSplitTest is P4aBase {
         assertTrue(_crankLiq(l).reason == SkipReason.DUST, "the sub-floor group cannot crank");
         CrankLog memory b = _crankBuy(l);
         assertTrue(b.cranked);
-        (, uint256 sL,,,) = _bucketTuple(l);
+        (, uint256 sL,,) = _bucketTuple(l);
         assertEq(sL, 0, "stored cut to 0 by BUY's crank");
         // BUY alone refills to the whole CAP.
         _next(ArgusV6Fees.BUCKET_WINDOW);
@@ -115,14 +115,13 @@ contract ArgusV6P4cBucketSplitTest is P4aBase {
     /// R-EX-2 v2.14, the BUY side (R16a, mutant X18): a BUY group budget one wei under `minCrankRaw` counts 0, so
     /// LIQUIDITY's `cap_g` is all of CAP, and BUY skips DUST.
     function test_R_EX_2_subFloorBuyGroupCountsZero() public {
-        L memory l = _launch(_cfgTax(6, true, 100, 100, [uint16(2_000), 2_000, 2_000, 2_000, 2_000]));
+        L memory l = _launch(_cfgTax(6, true, 100, 100, [uint16(2_000), 4_000, 2_000, 2_000]));
         _fund(l, 1_000e6);
         _next(20);
         uint256 cap = (ex.theta(100, 100) * UNIT) / 2;
         vm.mockCall(
             address(l.escrow), abi.encodeCall(ArgusV6Escrow.laneBudget, (Lane.BURN)), abi.encode(l.minCrank - 1)
         );
-        vm.mockCall(address(l.escrow), abi.encodeCall(ArgusV6Escrow.laneBudget, (Lane.LOCK)), abi.encode(uint256(0)));
         vm.mockCall(
             address(l.escrow), abi.encodeCall(ArgusV6Escrow.laneBudget, (Lane.LIQUIDITY)), abi.encode(l.minCrank)
         );
@@ -135,12 +134,11 @@ contract ArgusV6P4cBucketSplitTest is P4aBase {
     /// R-EX-2 v2.14: "under `minCrankRaw`" is strict, as for DUST: a group budget AT the floor counts, gets its share
     /// of CAP and executes.
     function test_R_EX_2_groupAtFloorCounts() public {
-        L memory l = _launch(_cfgTax(6, true, 100, 100, [uint16(2_000), 2_000, 2_000, 2_000, 2_000]));
+        L memory l = _launch(_cfgTax(6, true, 100, 100, [uint16(2_000), 4_000, 2_000, 2_000]));
         _fund(l, 1_000e6);
         _next(20);
         uint256 cap = (ex.theta(100, 100) * UNIT) / 2;
         vm.mockCall(address(l.escrow), abi.encodeCall(ArgusV6Escrow.laneBudget, (Lane.BURN)), abi.encode(l.minCrank));
-        vm.mockCall(address(l.escrow), abi.encodeCall(ArgusV6Escrow.laneBudget, (Lane.LOCK)), abi.encode(uint256(0)));
         vm.mockCall(
             address(l.escrow), abi.encodeCall(ArgusV6Escrow.laneBudget, (Lane.LIQUIDITY)), abi.encode(l.minCrank)
         );
@@ -155,19 +153,18 @@ contract ArgusV6P4cBucketSplitTest is P4aBase {
     /// start) has `bucketQ = 0` and `fairQ = 0`. `bucketQ < MIN_FILL × min(full, 0)` is false, so without the explicit
     /// `bucketQ == 0` skip it would run a zero-size swap, which the PoolManager reverts (`SwapAmountCannotBeZero`).
     function test_R_EX_2_zeroAllowanceSkipsBucketNeverReverts() public {
-        L memory l = _launch(_cfgTax(6, false, 100, 100, [uint16(2_000), 2_000, 2_000, 2_000, 2_000]));
+        L memory l = _launch(_cfgTax(6, false, 100, 100, [uint16(2_000), 4_000, 2_000, 2_000]));
         _fund(l, 1_000e6);
         _next(20);
         // BUY exactly at the floor, LIQUIDITY 1e9 times larger: cap_BUY = 100.5e6 × 1e6 / (1e6 + 1e15) = 0.
         vm.mockCall(address(l.escrow), abi.encodeCall(ArgusV6Escrow.laneBudget, (Lane.BURN)), abi.encode(l.minCrank));
-        vm.mockCall(address(l.escrow), abi.encodeCall(ArgusV6Escrow.laneBudget, (Lane.LOCK)), abi.encode(uint256(0)));
         vm.mockCall(address(l.escrow), abi.encodeCall(ArgusV6Escrow.laneBudget, (Lane.LIQUIDITY)), abi.encode(1e15));
         (,, uint256 cB,) = _levels(l);
         assertEq(cB, 0, "cap_BUY rounds to 0");
-        bytes memory before = abi.encode(_bucketTuple5(l), l.escrow.drawn(Lane.BURN));
+        bytes memory before = abi.encode(_bucketTuple4(l), l.escrow.drawn(Lane.BURN));
         CrankLog memory r = _crankBuy(l);
         assertTrue(r.skipped && r.reason == SkipReason.BUCKET, "skips BUCKET, never reverts");
-        assertEq(abi.encode(_bucketTuple5(l), l.escrow.drawn(Lane.BURN)), before, "no state change");
+        assertEq(abi.encode(_bucketTuple4(l), l.escrow.drawn(Lane.BURN)), before, "no state change");
         vm.clearMockedCalls();
     }
 
@@ -183,7 +180,7 @@ contract ArgusV6P4cBucketSplitTest is P4aBase {
         uint16[2][4] memory t = [[uint16(100), 100], [uint16(200), 200], [uint16(1_000), 1_000], [uint16(100), 1_000]];
         uint256 ti = seed % 4;
         L memory l =
-            _launch(_cfgTax(6, (seed >> 2) & 1 == 0, t[ti][0], t[ti][1], [uint16(2_000), 2_000, 2_000, 2_000, 2_000]));
+            _launch(_cfgTax(6, (seed >> 2) & 1 == 0, t[ti][0], t[ti][1], [uint16(2_000), 4_000, 2_000, 2_000]));
         uint256 cap = (ex.theta(t[ti][0], t[ti][1]) * UNIT) / 2;
         _pumpTicks(l, ALICE, 3_000); // depth, and ALICE holds tokens to sell for room
         _fund(l, 1e15); // real lane budgets 1.4e14 each, far above anything mocked
@@ -227,8 +224,8 @@ contract ArgusV6P4cBucketSplitTest is P4aBase {
 
     /// Budgets the executor reads: per lane 0, just under the floor, the floor, or up to ~1M USD.
     function _mockBudgets(L memory l, uint256 r) internal {
-        Lane[3] memory lanes = [Lane.BURN, Lane.LOCK, Lane.LIQUIDITY];
-        for (uint256 k; k < 3; ++k) {
+        Lane[2] memory lanes = [Lane.BURN, Lane.LIQUIDITY];
+        for (uint256 k; k < 2; ++k) {
             uint256 x = r >> (k * 40);
             uint256 pick = x % 8;
             uint256 v = pick == 0 ? 0 : pick == 1 ? l.minCrank - 1 : pick == 2 ? l.minCrank : (x >> 3) % 1e12;
@@ -237,8 +234,8 @@ contract ArgusV6P4cBucketSplitTest is P4aBase {
     }
 
     // ================================================================ helpers
-    function _bucketTuple5(L memory l) internal view returns (bytes memory) {
-        (uint256 a, uint256 b, uint256 c, uint256 d, uint256 e) = _bucketTuple(l);
-        return abi.encode(a, b, c, d, e);
+    function _bucketTuple4(L memory l) internal view returns (bytes memory) {
+        (uint256 a, uint256 b, uint256 c, uint256 d) = _bucketTuple(l);
+        return abi.encode(a, b, c, d);
     }
 }

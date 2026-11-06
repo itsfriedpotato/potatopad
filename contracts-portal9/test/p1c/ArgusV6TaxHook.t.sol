@@ -622,7 +622,7 @@ contract ArgusV6TaxHookTest is P1cBase {
         c = _cfg(6, quoteLow, 1_000, 1_000);
         c.split = true;
         c.treasuryBps = 0;
-        c.alloc = [uint16(0), 0, 10_000, 0, 0];
+        c.alloc = [uint16(0), 0, 10_000, 0];
     }
 
     /// @notice HOOK-07 / R-HOOK-9 (AUDIT_REGRESSION_MAP §3.1): `FeeBooked` is exact when part of the fee is
@@ -834,7 +834,7 @@ contract ArgusV6TaxHookTest is P1cBase {
     ///      ledger's liability, the dividend surplus and pool forfeits.
     function _obligations(L memory l) internal view returns (uint256) {
         return l.escrow.owedTreasury() + l.escrow.laneBudget(Lane.BURN)
-            + l.escrow.laneBudget(Lane.LIQUIDITY) + l.escrow.laneBudget(Lane.LOCK)
+            + l.escrow.laneBudget(Lane.LIQUIDITY)
             + (l.escrow.creatorAccrued() - l.escrow.creatorDrawn()) + l.token.rawLiability()
             + l.escrow.dividendSurplusOwed() + l.escrow.poolForfeitOwed();
     }

@@ -301,8 +301,8 @@ contract FullLineHandler {
 }
 
 /// @notice R14 Part C: the §9.1 invariants I-1…I-18 as Foundry invariant tests on the FULL LINE (every contract real
-///         except the lock vault, R-LV-1). Five launches cover both token orderings and 6- and 18-decimal quotes, every
-///         payout mode, a basket quote and a blocklistable 6-decimal quote:
+///         except the vesting-vault slot, a stand-in until the vault commit). Five launches cover both token orderings
+///         and 6- and 18-decimal quotes, every payout mode, a basket quote and a blocklistable 6-decimal quote:
 ///         - L0: USDC (6, USD), quote = currency0, WALLET(W), 3%/5%
 ///         - L1: USDC, quote = currency1, SPLIT(3), 1%/10%
 ///         - L2: the basket (18, USDC 0.5 + Q18 0.25), IDENTITY(x:42), 10%/1%
@@ -553,7 +553,6 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
                 e.creatorAccrued(),
                 e.laneAccrued(Lane.BURN),
                 e.laneAccrued(Lane.LIQUIDITY),
-                e.laneAccrued(Lane.LOCK),
                 e.laneAccrued(Lane.DIVIDENDS),
                 IArgusV6Token(ls[i].token).totalAccruedRaw()
             )
@@ -745,7 +744,7 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
         i = i % N;
         LL memory l = ls[i];
         ArgusV6Escrow e = _esc(i);
-        uint256 budBuy = e.laneBudget(Lane.BURN) + e.laneBudget(Lane.LOCK);
+        uint256 budBuy = e.laneBudget(Lane.BURN);
         uint256 budLiq = e.laneBudget(Lane.LIQUIDITY);
         uint256 minRaw = e.minCrankRaw();
         bytes32 s0 = _execState(l.token);
@@ -787,7 +786,7 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
         if (!any && _execState(l.token) != s0) _crankFail("a skip changed state");
         _checkReceipts(i, r0, logs);
         if (any) {
-            (,,, uint64 cap,) = _ex().bucketState(l.token);
+            (,,, uint64 cap) = _ex().bucketState(l.token);
             uint256 h = vm.getBlockNumber() - firstCrankBlock[i];
             if (chargeSum[i] > uint256(cap) + uint256(cap) * h / ArgusV6Fees.BUCKET_WINDOW) {
                 _crankFail("charges over the window exceed CAP + CAP h / BUCKET_WINDOW");
@@ -855,8 +854,8 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
 
     function _execState(address token) internal view returns (bytes32) {
         (uint160 s, uint32 ab, uint32 lb, uint32 ll) = _ex().launchState(token);
-        (uint32 lvB, uint32 lvL, uint32 bb, uint64 cap, uint96 pend) = _ex().bucketState(token);
-        return keccak256(abi.encode(s, ab, lb, ll, lvB, lvL, bb, cap, pend));
+        (uint32 lvB, uint32 lvL, uint32 bb, uint64 cap) = _ex().bucketState(token);
+        return keccak256(abi.encode(s, ab, lb, ll, lvB, lvL, bb, cap));
     }
 
     function actRoll(uint256 blocks) external action(false) {
@@ -1248,7 +1247,7 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
             uint256 holdings = IERC20(ls[i].quote).balanceOf(address(e)) + e.claims6909();
             uint256 owed = e.owedTreasury() + e.poolForfeitOwed() + e.dividendSurplusOwed()
                 + (e.creatorAccrued() - e.creatorDrawn()) + e.laneBudget(Lane.BURN) + e.laneBudget(Lane.LIQUIDITY)
-                + e.laneBudget(Lane.LOCK) + IArgusV6Token(ls[i].token).rawLiability();
+                + IArgusV6Token(ls[i].token).rawLiability();
             assertGe(holdings, owed, "I-3: escrow insolvent");
         }
         assertEq(receiptsBad, 0, "R-ESC-1: receipts moved across a crank other than by the credit's income (IA-F1)");
@@ -1265,7 +1264,6 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
             assertLe(e.creatorDrawn() + e.identityCarryTotal(), e.creatorAccrued(), "I-4: creator draws");
             assertLe(e.drawn(Lane.BURN), e.laneAccrued(Lane.BURN), "I-4: BURN");
             assertLe(e.drawn(Lane.LIQUIDITY), e.laneAccrued(Lane.LIQUIDITY), "I-4: LIQUIDITY");
-            assertLe(e.drawn(Lane.LOCK), e.laneAccrued(Lane.LOCK), "I-4: LOCK");
             for (uint256 ep; ep <= e.currentEpoch(); ++ep) {
                 (PayoutMode mode,, address[] memory payees,) = e.epochInfo(ep);
                 if (mode == PayoutMode.IDENTITY) continue; // owed per identity key: I-10

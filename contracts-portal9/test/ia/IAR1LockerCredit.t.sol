@@ -254,7 +254,7 @@ abstract contract IAR1LockerCreditBase is FullLineUnitBase {
         ArgusV6Escrow e = _escrow(token);
         uint256 owed = e.owedTreasury() + e.poolForfeitOwed() + e.dividendSurplusOwed()
             + (e.creatorAccrued() - e.creatorDrawn()) + e.laneBudget(Lane.BURN) + e.laneBudget(Lane.LIQUIDITY)
-            + e.laneBudget(Lane.LOCK) + IArgusV6Token(token).rawLiability();
+            + IArgusV6Token(token).rawLiability();
         assertGe(IERC20(USDC).balanceOf(address(e)) + e.claims6909(), owed, "I-3: escrow solvent");
     }
 }
@@ -297,10 +297,10 @@ contract IAR1LockerCreditTest is IAR1LockerCreditBase {
     ///         `(draw - swapped - quoteAdded) + C`, through `refundBudget` up to `drawn[LIQUIDITY]` at the refund
     ///         (`d0 + draw`), and pays only the part above as plain income. So:
     ///         (a) a credit the refund can absorb (C = 2 x quoteAdded, the IA1-001 freeze size) leaves `receipts()`
-    ///             unchanged, raises only the LIQUIDITY lane's budget, by C, and draws nothing from BURN or LOCK;
+    ///             unchanged, raises only the LIQUIDITY lane's budget, by C, and draws nothing from BURN;
     ///         (b) a credit above everything the lane drew raises `receipts()` by exactly
-    ///             `C - swapped - quoteAdded - d0` (R-ESC-9 income), leaves `drawn[LIQUIDITY] = 0` and the BURN and
-    ///             LOCK draws unchanged.
+    ///             `C - swapped - quoteAdded - d0` (R-ESC-9 income), leaves `drawn[LIQUIDITY] = 0` and the BURN draw
+    ///             unchanged. (Lane removal, 2026-10-10: there is no LOCK lane to check.)
     ///         I-3 holds after both.
     function test_IAVB_creditPreservesReceipts() public {
         address token = _readyLaunch();
@@ -309,11 +309,11 @@ contract IAR1LockerCreditTest is IAR1LockerCreditBase {
         uint256 snap = vm.snapshotState();
         uint256 r0 = e.receipts();
         uint256 d0 = e.drawn(Lane.LIQUIDITY);
-        (uint256 db, uint256 dl) = (e.drawn(Lane.BURN), e.drawn(Lane.LOCK));
+        uint256 db = e.drawn(Lane.BURN);
         Out memory ctl = _crank(token);
         assertTrue(ctl.executed, "control executes");
         assertEq(e.receipts(), r0, "control: a crank moves no receipts");
-        (uint256 bb, uint256 bl) = (e.laneBudget(Lane.BURN), e.laneBudget(Lane.LOCK));
+        uint256 bb = e.laneBudget(Lane.BURN);
         vm.revertToState(snap);
 
         // (a) within drawn
@@ -324,9 +324,7 @@ contract IAR1LockerCreditTest is IAR1LockerCreditBase {
         assertEq(e.receipts(), r0, "(a) receipts unchanged across a credit within drawn");
         assertEq(o.budgetAfter, ctl.budgetAfter + f, "(a) the LIQUIDITY lane's budget rises by the credit");
         assertEq(e.laneBudget(Lane.BURN), bb, "(a) BURN budget unchanged");
-        assertEq(e.laneBudget(Lane.LOCK), bl, "(a) LOCK budget unchanged");
         assertEq(e.drawn(Lane.BURN), db, "(a) nothing drawn from BURN");
-        assertEq(e.drawn(Lane.LOCK), dl, "(a) nothing drawn from LOCK");
         _assertSolvent(token);
         vm.revertToState(snap);
 
@@ -341,7 +339,6 @@ contract IAR1LockerCreditTest is IAR1LockerCreditBase {
         assertEq(e.receipts(), r0 + income, "(b) receipts rise by exactly the credit above drawn");
         assertEq(o.drawnAfter, 0, "(b) refunded down to drawn[LIQUIDITY] = 0");
         assertEq(e.drawn(Lane.BURN), db, "(b) nothing drawn from BURN");
-        assertEq(e.drawn(Lane.LOCK), dl, "(b) nothing drawn from LOCK");
         _assertSolvent(token);
     }
 

@@ -338,7 +338,7 @@ singleton" (IA-F3 replaced the mock Safe); the IA-V findings and the IA-F rows a
 | IA2-005 | Info | NatSpec only (`41fdb4ee`): the closed-epoch dust bound is documented (§0.16 "document the dust bound") | none: IA-V's diff review (AL-1 Q3) |
 | IA2-006 | Info | NatSpec only (`41fdb4ee`): the shared nonce is documented | none: IA-V's diff review (AL-1 Q3) |
 | IA3-004 | Info | a workflow change (`a7eebf74`). IA-R3 ran the step's script under bash for its three cases by hand; no committed test. **First GitHub runs (IA-V-C3, 2026-10-06):** on every `pull_request` run from a branch of this repository since the job lost its `if` (37413573506, 37421090860, 37443409889) the `fork` job failed in 4–6 s with the IA3-004 error, the secret being empty (e.g. job `112202355894`). The secret-set and fork-PR paths have not run on GitHub | none: IA-V records the workflow's first GitHub run as the evidence (M, AL-1 Q4); recorded |
-| IA3-008 | Info | carried to the lock-vault review (G5); no fix, no test | — (carried by §0.16) |
+| IA3-008 | Info | ~~carried to the lock-vault review (G5); no fix, no test~~ closed by removal (lane removal, 2026-10-10: `_lock` and the lock lane are deleted); no test, the code path is gone | ~~— (carried by §0.16)~~ [`LANE_REMOVAL.md`](../LANE_REMOVAL.md) |
 
 ### 2.2 IA-V findings and the IA-F fix round (IA-F1, IA-F2, IA-F3, IA-F3b; merged by IA-M2)
 
@@ -848,3 +848,17 @@ J-R1-L1/L3 review round 1; J-R2-M round 2; J-R2V-M / -L2 the round-2 verificatio
 | I9 | `test/p1a/ArgusV6LineControl.t.sol::test_DeltaD1_I9_constructorStartsPaused` | forge regression (offline) | `forge test --match-path test/p1a/ArgusV6LineControl.t.sol --match-test '^test_DeltaD1_I9_constructorStartsPaused\('` | not run on the pre-fix code | d1 2903b1d8 [D1] | Delta D1 |
 | I9 | `test/p1d/ArgusV6Portal.t.sol::test_DeltaD1_I9_freshLineLaunchesOnlyAfterSafeUnpause` | forge regression (offline) | `forge test --match-path test/p1d/ArgusV6Portal.t.sol --match-test '^test_DeltaD1_I9_freshLineLaunchesOnlyAfterSafeUnpause\('` | not run on the pre-fix code | d1 2903b1d8 [D1] | Delta D1 |
 | I11 | `test/p2b/ArgusV6TakeoverDesk.t.sol::test_DeltaD1_I11_identityLaunchNotTakeoverEligible` | forge regression (offline) | `forge test --match-path test/p2b/ArgusV6TakeoverDesk.t.sol --match-test '^test_DeltaD1_I11_identityLaunchNotTakeoverEligible\('` | not run on the pre-fix code | d1 f5a8913a [D1] | Delta D1 |
+
+## 14. Lane removal: the LOCK lane deleted (2026-10-10)
+
+<a id="lane-removal"></a>The tests behind row LR-1 ([`AUDIT_CHANGELOG.md`](AUDIT_CHANGELOG.md#lane-removal)), on
+`portal9/lane-removal`. [LR]: each passed in its group run at `6163ef3` ([`LANE_REMOVAL.md`](../LANE_REMOVAL.md) §4
+"Runs"; this machine cannot run `make ci`). New tests only; none could run on the pre-removal code (the four-share ABI
+does not exist there). **4 rows.**
+
+| ID | Test | Kind | Run (from `contracts-portal9/`) | Fails on | Passes on | Source |
+|---|---|---|---|---|---|---|
+| LR-1 | `test/p4a/ArgusV6LaneExecutor.t.sol::test_LaneRemoval_buyCrankSendsEveryBoughtTokenToDead` | forge regression (offline) | `forge test --match-path test/p4a/ArgusV6LaneExecutor.t.sol --match-test '^test_LaneRemoval_buyCrankSendsEveryBoughtTokenToDead\('` | not run on the pre-removal code; mutant X35 (BUY keeps the tokens instead of sending them to dEaD) should fail it, not yet run | lr 6163ef3 [LR] | LANE_REMOVAL §4 |
+| LR-1 | `test/p4a/ArgusV6LaneExecutor.t.sol::test_LaneRemoval_noFunctionRoutesQuoteIntoALock` | forge regression (offline) | `forge test --match-path test/p4a/ArgusV6LaneExecutor.t.sol --match-test '^test_LaneRemoval_noFunctionRoutesQuoteIntoALock\('` | not run on the pre-removal code (there `retryLock` and `lockVault` exist) | lr 6163ef3 [LR] | LANE_REMOVAL §4 |
+| LR-1 | `test/p1d/ArgusV6Portal.t.sol::test_LaneRemoval_allocSumEnforcedOverFourLanes` | forge regression (offline) | `forge test --match-path test/p1d/ArgusV6Portal.t.sol --match-test '^test_LaneRemoval_allocSumEnforcedOverFourLanes\('` | not run on the pre-removal code | lr 6163ef3 [LR] | LANE_REMOVAL §4 |
+| LR-1 | `test/p1b/ArgusV6Escrow.t.sol::testFuzz_LaneRemoval_bindSumsExactlyFourShares` | forge fuzz (offline) | `forge test --match-path test/p1b/ArgusV6Escrow.t.sol --match-test '^testFuzz_LaneRemoval_bindSumsExactlyFourShares\('` | not run on the pre-removal code | lr 6163ef3 [LR] | LANE_REMOVAL §4 |

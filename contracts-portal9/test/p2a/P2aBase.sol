@@ -12,7 +12,7 @@ import {IArgusV6Escrow} from "../../src/interfaces/IArgusV6Escrow.sol";
 import {IArgusV6Token} from "../../src/interfaces/IArgusV6Token.sol";
 import {EscrowBinding, PayoutConfig, PayoutMode, SplitLeg} from "../../src/types/ArgusV6Types.sol";
 import {MockERC20D} from "../p1a/mocks/MockTokens.sol";
-import {MockLockVault} from "../mocks/MockLockVault.sol";
+import {MockVestingVault} from "../mocks/MockVestingVault.sol";
 import {MockTokenFactory, MockTaxHook, MockLaneExecutor} from "../p1b/mocks/P1bMocks.sol";
 import {MockDeskP2a, MockIdentityP2a} from "./mocks/P2aMocks.sol";
 
@@ -34,7 +34,7 @@ abstract contract P2aBase is Test {
     MockERC20D quote;
     MockTokenFactory factory;
     MockLaneExecutor executor;
-    MockLockVault vault;
+    MockVestingVault vault;
     ArgusV6LineControl lineControl;
     ArgusV6CreatorRegistry registry;
     MockDeskP2a desk;
@@ -49,7 +49,7 @@ abstract contract P2aBase is Test {
     }
 
     uint16 treasuryBps = 3_000;
-    uint16[5] alloc = [uint16(2_000), 2_000, 2_000, 2_000, 2_000];
+    uint16[4] alloc = [uint16(2_000), 4_000, 2_000, 2_000];
     uint256 nonce;
 
     function setUp() public virtual {
@@ -58,7 +58,7 @@ abstract contract P2aBase is Test {
         quote = new MockERC20D("Quote", "QT", 6);
         factory = new MockTokenFactory(address(this));
         executor = new MockLaneExecutor();
-        vault = new MockLockVault();
+        vault = new MockVestingVault();
         lineControl = new ArgusV6LineControl(SAFE, address(0));
         registry = new ArgusV6CreatorRegistry(SAFE, address(this));
         desk = new MockDeskP2a();
