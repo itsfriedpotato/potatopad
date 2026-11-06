@@ -779,10 +779,17 @@ arguments are not measured; `prewire` and `check` re-derive the predictions and 
   it is an eligible holder (V-A-05): it accrues dividends; at the mark they move to `poolForfeitRaw` (`:304-315`) and
   reach the router through `Escrow.pushTreasury`. One leak: anyone may call `Escrow.claimDividendsFor(pool)`
   (`src/ArgusV6Escrow.sol:477-480`, "pays the holder, never the caller") before the mark, which pays the pool's accrued
-  dividends into the pool itself, where a CL pool cannot return them (AF-334; true of every unmarked pool on any factory).
-  **The keeper, after it** (keeper `ec677d77`, read only; the keeper's own change, Potato's input): the keeper marks pools
+  dividends into the pool itself, ~~where a CL pool cannot return them (AF-334; true of every unmarked pool on any factory)~~
+  **(round 8, T3) where a v3 or CL pool strands them; a Uniswap v2 pair does not lose them, but anyone can take them
+  with the pair's `skim`** (AF-334; true of every unmarked pool on any factory).
+  **The keeper, after it** (keeper `ec677d77`, read only; the keeper's own change, Potato's input): ~~the keeper marks pools
   only on the factories in its `p9.yaml` `params.dexFactories` (`keeper/src/modules/p9/factories.ts`; omitted, the
-  watcher is off), and only once `LineControl.dexFactories` lists the factory with the configured kind (`:80-85`: a
+  watcher is off), and only once~~ **(round 8, T3; AF-354, `keeper/src/modules/p9/planner.ts:235`, `:256-271`) the keeper
+  marks a pool with or without `params.dexFactories`: once a holder's pending reaches the dividend floor it would be paid,
+  and for a holder with code the keeper first simulates `token.markPool(holder)` and plans the mark instead of the payment
+  when it succeeds (it succeeds only for a factory `LineControl.dexFactories` lists). `params.dexFactories` only adds
+  earlier marking: its watcher (`keeper/src/modules/p9/factories.ts`) finds the factory's pools and marks them before they
+  accrue the floor, which closes the `claimDividendsFor` window above sooner. The watcher marks a factory's pools only once `LineControl.dexFactories` lists the factory with the configured kind (`:80-85`: a
   configured factory not yet listed is reported "configured factory is not approved for cl" at every scan and scanned no
   further). So add, **after** this transaction executes:
   `{ address: "0x7F83235643181E440433400a027618Cd50879751", kind: cl, fromBlock: "27050844" }` (the factory's creation

@@ -132,6 +132,13 @@ deploy-scripts report, this file, `docs/portal9/SESSION_LOG.md`.
   window, floor, band) and `route_chain_problems` (feed and band; Safe price set and unexpired). Done Python-side so
   `contracts-portal9/script` is untouched. Runbook §6.8. `test_acceptance.R8T12AddonRoutes`. Commit `214792de`.
 
+### T3 (runbook part, added by the lead). Pool marking and pushed dividends (done; docs)
+
+Runbook §6 (12.11a, about line 782): the keeper marks a pool without `params.dexFactories` once its pending reaches the
+floor (it simulates `markPool` before paying a holder with code; checked in `keeper/src/modules/p9/planner.ts:235`,
+`:256-271` at this base); the `p9.yaml` list only adds earlier marking. A v2 pair's pushed dividends are taken by anyone
+with `skim`, not lost; a v3 or CL pool strands them. The old text struck, not deleted.
+
 ### T17. The deploy key signs the add-on deploy (done; docs)
 
 Runbook §1 row 5 and §6.8 A: 4 transactions, 3,674,598 gas in the rehearsal, signed limits 5,386,248; keep the deploy
