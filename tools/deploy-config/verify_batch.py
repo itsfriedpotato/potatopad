@@ -1184,8 +1184,31 @@ def config_identity(cfg, path):
     return file_sha256(path)
 
 
+def manifest_identity_problems(man, cfg, required=False):
+    """Round 8 (T11): the canary manifest in use is this deploy's: its chainId and Safe are the config's (as
+    tools/portal9-deploy load_manifest requires since run A13). `required` (an add-on batch): both must be present."""
+    bad = []
+    for k, want in (("chainId", cfg.get("chainId")), ("safe", (cfg.get("addresses") or {}).get("safe"))):
+        if k not in (man or {}):
+            if required:
+                bad.append(f"the canary manifest names no {k}")
+            continue
+        if str(man[k]).lower() != str(want).lower():
+            bad.append(f"the canary manifest is for {k} {man[k]}, the config's is {want}")
+    return bad
+
+
+def manifest_sha256():
+    """Round 8 (T11): the sha256 of the canary manifest in use, or None. anchors records it in each row and verify
+    requires the same file, as for the config (run A21, T2)."""
+    return file_sha256(_MANIFEST["path"]) if _MANIFEST["path"] else None
+
+
 def check_addon_gates(batch, cfg, nonce, predicted, rpc=None):
-    """Run D3 (T3): a batch that reaches the add-on names its predicted file (AF-93's rule) and runs after 12.11b."""
+    """Run D3 (T3): a batch that reaches the add-on names its predicted file (AF-93's rule) and runs after 12.11b.
+    Round 8 (T11): and that predicted file is recomputed here from the add-on's build (each salt, init code hash and
+    CREATE2 address; before round 8 only its sha256 was compared), and the canary manifest that decides "after 12.11b"
+    is this deploy's (chain and Safe; its sha256 is in the anchor row)."""
     import addon_batch  # noqa: E402  (it imports this module)
     kind, name = batch_kind(batch)
     if not addon_batch.uses_addon(kind, name, cfg):
@@ -1193,6 +1216,14 @@ def check_addon_gates(batch, cfg, nonce, predicted, rpc=None):
     why = addon_batch.addon_predicted_binding_problem(batch, cfg)
     if why:
         raise Refused(f"{batch['meta']['name']}: {why}")
+    bad = addon_batch.ac.addon_predicted_problems(cfg)  # round 8 (T11)
+    if bad:
+        raise Refused(f"{batch['meta']['name']}: the add-on's predicted file is not this build's (recomputed; round 8, "
+                      "T11): " + "; ".join(bad))
+    if _MANIFEST["path"]:
+        bad = manifest_identity_problems(_MANIFEST["man"], cfg, required=True)
+        if bad:
+            raise Refused(f"{batch['meta']['name']}: " + "; ".join(bad) + " (round 8, T11)")
     why = addon_batch.after_12_11b_problem(_MANIFEST["man"] if _MANIFEST["path"] else None, nonce, rpc, predicted,
                                            cfg["addresses"]["safe"], _MANIFEST["path"])
     if why:
@@ -1222,6 +1253,9 @@ def check_batch_config(batch, sha, cfg=None):
 def anchors(a):
     cfg = load(a.config)
     cfg_sha = config_identity(cfg, a.config)  # run A21 (T2)
+    bad = manifest_identity_problems(_MANIFEST["man"], cfg) if _MANIFEST["path"] else []  # round 8 (T11)
+    if bad:
+        raise Refused("; ".join(bad) + " (round 8, T11)")
     expected_signers(cfg)
     if not cfg.get("addresses", {}).get("safe"):
         raise Refused("addresses.safe is null")
@@ -1247,7 +1281,8 @@ def anchors(a):
                "to": tx["to"], "operation": tx["operation"],
                "dataKeccak": "0x" + keccak256(bytes.fromhex(tx["data"][2:])).hex(),
                "safeTxHash": safe_tx_hash(tx, n, cfg["addresses"]["safe"], int(cfg["chainId"])),
-               "configSha256": cfg_sha}  # run A21 (T2): the config every argument was re-derived from
+               "configSha256": cfg_sha,  # run A21 (T2): the config every argument was re-derived from
+               "canaryManifestSha256": manifest_sha256()}  # round 8 (T11): the manifest the nonce plan came from
         if live:  # AF-16: the live values the bounds were taken from, for the signers to compare out of band
             row["liveValues"] = live
         rows.append(row)
@@ -1269,6 +1304,9 @@ def anchors(a):
 def verify(a):
     cfg = load(a.config)
     cfg_sha = config_identity(cfg, a.config)  # run A21 (T2)
+    bad = manifest_identity_problems(_MANIFEST["man"], cfg) if _MANIFEST["path"] else []  # round 8 (T11)
+    if bad:
+        raise Refused("; ".join(bad) + " (round 8, T11)")
     owners, threshold = expected_signers(cfg)
     if not cfg.get("addresses", {}).get("safe"):
         raise Refused("addresses.safe is null")
@@ -1323,6 +1361,9 @@ def verify(a):
     if rows[0].get("configSha256") not in (None, cfg_sha):  # run A21 (T2); a sheet from before run A21 has none
         raise Refused(f"the anchor sheet's row was made from another config (sha256 {rows[0]['configSha256']}, --config's "
                       f"{cfg_sha}) (run A21, T2)")
+    if "canaryManifestSha256" in rows[0] and rows[0]["canaryManifestSha256"] != manifest_sha256():  # round 8 (T11)
+        raise Refused(f"the anchor sheet's row was made with another canary manifest (sha256 "
+                      f"{rows[0]['canaryManifestSha256']}, in use now {manifest_sha256()}) (round 8, T11)")
     print(f"anchor sheet: matches ({h}); --config sha256 {cfg_sha} (run A21, T2: its quotes the committed config's)")
     print(f"chain: owners and threshold ({threshold} of {len(owners)}) are the config's; nonce() {n} <= {a.nonce}; "
           "every target known and with code, every value 0, the MultiSend canonical (R2-T-7); every argument of the "

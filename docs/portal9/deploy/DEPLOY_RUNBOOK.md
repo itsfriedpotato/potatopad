@@ -1803,16 +1803,16 @@ transaction.** The contracts and the reasons: `docs/portal9/addon/ADDON_CONTRACT
 `tools/deploy-config/README.md`, "The v4 quote add-on's Safe batches"; `quotes` stay the committed ones, a new asset goes in `addon.assets`), then
 
 ```bash
-python3 tools/deploy-config/verify_batch.py anchors --bundle B.json --nonce N --config C --rpc-url arc --out B.anchors.json
+python3 tools/deploy-config/verify_batch.py anchors --bundle B.json --nonce N --config C --canary-manifest docs/portal9/deploy/portal9-canary-manifest.json --rpc-url arc --out B.anchors.json
 # M sends the sheet's hash out of band; each signer, before signing:
-python3 tools/deploy-config/verify_batch.py verify  --bundle B.json --nonce N --config C --anchors B.anchors.json --safe-tx <the Safe UI's JSON> --rpc-url arc
+python3 tools/deploy-config/verify_batch.py verify  --bundle B.json --nonce N --config C --canary-manifest docs/portal9/deploy/portal9-canary-manifest.json --anchors B.anchors.json --safe-tx <the Safe UI's JSON> --rpc-url arc
 ```
 
-One call per Safe transaction: each step below is one signature, at the next nonce (`nonce()`, first 15). **After each step:**
+**Round 8 (T11): `--canary-manifest` is needed with a temp config** (the tools find a manifest only beside a config named `portal9-deploy-config<variant>.json`; without it every add-on batch was refused and the scan stopped). The four lines fixed in round 8: these two, the scan below, and the `bundle` lines that lacked `--out` (and `--rpc-url` where the op reads the chain); `test_runbook.py` parses every §6.8 command with its tool's own argument parser. One call per Safe transaction: each step below is one signature, at the next nonce (`nonce()`, first 15). **After each step:**
 
 ```bash
 tools/portal9-deploy check --stage post-unpause --after addon --safe-nonce <nonce() now> --rpc-url arc
-python3 tools/portal9-eventscan/eventscan.py --stage post-unpause --after addon --config C --from-block <stage A's block> --to-block <now> --rpc-url arc
+python3 tools/portal9-eventscan/eventscan.py --stage post-unpause --after addon --config C --canary-manifest docs/portal9/deploy/portal9-canary-manifest.json --from-block <stage A's block> --to-block <now> --rpc-url arc
 ```
 
 Both must pass: `check` 0 mismatches, the scan `CLEAN`. They read the add-on's predicted file and the config's `addon` block, so a step outside C shows as `EXTRA`.
@@ -1855,16 +1855,16 @@ approved hash, the frozen builds of both projects, `$AUDIT`, Arc's known values,
 
 #### D. An asset on M3: `addFeed`, 7 days, `setBand`, then admit and route
 
-1. **Only for a hook the recorder must name** (rare; never Portal 7/8): `addon_batch.py bundle --op named-hook --subject <hook> --config C`.
-2. **`addFeed`:** `addon_batch.py bundle --op add-feed --subject <asset> --config C`, from `addon.assets.<asset>.feed`: the full key, the defaults **30 s, 150 s, 10 samples**, and `minLiquidity`. The tools refuse the contracts' floors, `WindowTooThin`, a key without the asset or with another counter, and a hook off the allowlist. A Portal 9 launch's own TaxHook passes (read from `Portal.launches(asset).hook`) only under DR-C-115's opt-in.
+1. **Only for a hook the recorder must name** (rare; never Portal 7/8): `addon_batch.py bundle --op named-hook --subject <hook> --config C --out B.json`.
+2. **`addFeed`:** `addon_batch.py bundle --op add-feed --subject <asset> --config C --rpc-url arc --out B.json`, from `addon.assets.<asset>.feed`: the full key, the defaults **30 s, 150 s, 10 samples**, and `minLiquidity`. The tools refuse the contracts' floors, `WindowTooThin`, a key without the asset or with another counter, and a hook off the allowlist. A Portal 9 launch's own TaxHook passes (read from `Portal.launches(asset).hook`) only under DR-C-115's opt-in.
 3. **7 days of samples (DR-C-110 (a), as amended).** The keeper feeds; a quote cannot price yet (`BandNotSet`). `p9:addon-feed-stale:<asset>` warns on a gap (it stays a warning until a route exists). Then, read-only: `python3 tools/deploy-config/measure.py --recorded-route <asset> --recorder <recorder> --portal <portal> --rpc-url arc` must show **(a)** 7 days of the recorder's samples, **(b)** the sampled harmonic liquidity's minimum ≥ 0.25 × the floor, **(c)** no position above 80%, a Portal 9 locker's position exempt. On a hooked pool it also prints design §5.2's no-arbitrage push cost. Advisory, as DR-C-110; M reads it.
-4. **`setBand`:** `addon_batch.py bundle --op set-band --subject <asset> --config C`, `addon.assets.<asset>.band`. **`hi / lo` ≤ 4 on a hookless key, ≤ 2 on a hooked one** (M, 2026-11-02), by the key read on chain; set around the 7-day range of 600-s means. `post-check` then: `venues.py post-check --factory <recorder> --config C --rpc-url arc --quote <asset> --pool <asset> --twap-window 600 --min-liquidity <n>` passes.
+4. **`setBand`:** `addon_batch.py bundle --op set-band --subject <asset> --config C --rpc-url arc --out B.json`, `addon.assets.<asset>.band`. **`hi / lo` ≤ 4 on a hookless key, ≤ 2 on a hooked one** (M, 2026-11-02), by the key read on chain; set around the 7-day range of 600-s means. `post-check` then: `venues.py post-check --factory <recorder> --config C --rpc-url arc --quote <asset> --pool <asset> --twap-window 600 --min-liquidity <n>` passes.
 5. **Admit and route, one Safe transaction, two calls:** `python3 tools/deploy-config/price_pools.py bundle --config C --quote <asset> --admit --rpc-url arc --out B.json` (`admitQuote`, then `setPricePools` with `{factory: recorder, pool: asset, v4Key: 0, twapWindow: 600, minLiquidity}`, band 0 alone). Without `--admit` for an admitted quote.
 6. **Read back:** `cast call <qr> "priceUsd(address)(uint256,uint256,bool)" <asset> --rpc-url arc` prints a price inside the band and `true`. If a placeholder `minCrankRaw` was used: `setMinCrankRaw` to $1 of the asset. Restart nothing: the monitor's `quotes` stream sees the admission.
 
 #### E. An asset on M1: `setPrice`, then admit and route
 
-1. **`setPrice`:** `addon_batch.py bundle --op set-price --subject <asset> --config C`, `addon.assets.<asset>.price` (`priceUsd1e18`, `expiry`). Refused: an expiry at or before now or beyond the feed's maximum (7 days), a change above 50% of the last price unless the batch carries `overrideMaxChange` true (a WARNING at every step). **Nothing checks a Safe price against a market:** the signers do.
+1. **`setPrice`:** `addon_batch.py bundle --op set-price --subject <asset> --config C --rpc-url arc --out B.json`, `addon.assets.<asset>.price` (`priceUsd1e18`, `expiry`). Refused: an expiry at or before now or beyond the feed's maximum (7 days), a change above 50% of the last price unless the batch carries `overrideMaxChange` true (a WARNING at every step). **Nothing checks a Safe price against a market:** the signers do.
 2. **Admit and route:** `price_pools.py bundle --config C --quote <asset> --admit --rpc-url arc --out B.json` (`{factory: feed, pool: asset, v4Key: 0, twapWindow: 0, minLiquidity: 1}`).
 3. **Read back:** `priceUsd(asset)` prints exactly the Safe's price and `true`.
 4. **`set-price` again before each expiry.** `p9:addon-m1-expiring:<asset>` warns within 24 h and is critical once expired or cleared. An expired quote refuses new launches; existing launches keep trading.
@@ -1873,12 +1873,12 @@ approved hash, the frozen builds of both projects, `$AUDIT`, Arc's known values,
 
 `setPricePools` moves it; `priceSourceHash` changes, so a launch signed against the old terms re-previews, and the shared bond price is cleared.
 
-- **M1 → M3:** D1–D4 (the route stays on M1 throughout; `confirm` refuses until the feed covers the window and has a band), then `price_pools.py bundle --config C --quote <asset> --rpc-url arc` with the recorded pool. For an Argus token this is the opt-in: AF-350 first.
+- **M1 → M3:** D1–D4 (the route stays on M1 throughout; `confirm` refuses until the feed covers the window and has a band), then `price_pools.py bundle --config C --quote <asset> --rpc-url arc --out B.json` with the recorded pool. For an Argus token this is the opt-in: AF-350 first.
 - **M3 → M1:** E1, then `price_pools.py bundle` with the Safe price pool, then optionally G.
 
 #### G. Removing a feed
 
-`addon_batch.py bundle --op remove-feed --subject <asset> --config C` (`addon.assets.<asset>.removeFeed` true). **The recorder refuses while a live route reads the feed:** re-point the route first (F). A later `addFeed` starts a new ring and a new 7 days. A venue's withdrawal: §6.7's, and it sees only the assets its config lists.
+`addon_batch.py bundle --op remove-feed --subject <asset> --config C --out B.json` (`addon.assets.<asset>.removeFeed` true). **The recorder refuses while a live route reads the feed:** re-point the route first (F). A later `addFeed` starts a new ring and a new 7 days. A venue's withdrawal: §6.7's, and it sees only the assets its config lists.
 
 #### H. Incidents
 
@@ -1888,7 +1888,7 @@ approved hash, the frozen builds of both projects, `$AUDIT`, Arc's known values,
 | `p9:addon-unreadable:<asset>:OutsideBand`, `p9:addon-band-edge:<asset>` | The recorded price is past, or within 20% of the width of, a band edge | **Decide first whether the market moved or the pool was pushed.** If the market: `set-band` around the new range, inside the ceiling. If pushed: leave it refusing. Do not widen a hooked band past 2 |
 | `p9:addon-unreadable:<asset>:LiquidityBelowFloor`, `…:WindowLiquidityBelowFloor` | The pool's liquidity is under the floor, now or over the window. After depth returns, reads refuse for up to nearly a window | `set-feed-params` only with M's decision. A drained pool is a reason to move the quote (F), not to lower the floor |
 | `p9:addon-m1-expiring:<asset>` | §E4 | `set-price` |
-| A wrong Safe price | | **`clearPrice`:** `addon_batch.py bundle --op clear-price --subject <asset> --config C` (`addon.assets.<asset>.clearPrice` true): the reader refuses from then on. A stored bond price can outlive it by about 10 minutes (`ADDON_CONTRACTS.md` §2.3) |
+| A wrong Safe price | | **`clearPrice`:** `addon_batch.py bundle --op clear-price --subject <asset> --config C --out B.json` (`addon.assets.<asset>.clearPrice` true): the reader refuses from then on. A stored bond price can outlive it by about 10 minutes (`ADDON_CONTRACTS.md` §2.3) |
 | `p9:addon-keeper-mismatch` | `recorder.isKeeper` false, or no keystore here | Step 5 or §C |
 
 ## 7. Portal 1–8 treasury forwarding into the router (A4)

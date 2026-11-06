@@ -164,6 +164,106 @@ class CanaryRebuild(unittest.TestCase):
         self.assertEqual(int(new[2][22], 16), 2 ** 256 - 1)
 
 
+class R8T11AddonCommandsRun(unittest.TestCase):
+    """Round 8 (T11; Andrew: "four §6.8 commands cannot run as written"): every command of §6.8 is parsed by its own tool's
+    argument parser (placeholders filled; nothing runs past the parse, nothing reads the chain), and the rules a parser
+    cannot see hold: a verify_batch.py or eventscan.py line with a temp config names the canary manifest, every `bundle`
+    writes a file, and an op that reads the chain passes --rpc-url."""
+
+    PLACEHOLDERS = (("(--ledger | --trezor | --account NAME)", "--ledger"), ("<nonce() now>", "15"), ("--nonce N", "--nonce 15"),
+                    ("<stage A's block>", "1"), ("<now>", "2"), ("<n>", "1"), ("<the Safe UI's JSON>", "S.json"))
+
+    def section(self):
+        s = text()
+        i = s.index("### 6.8 Adding a v4 quote")
+        return s[i:s.index("\n## 7. ", i)]
+
+    def commands(self):
+        sec = self.section()
+        out = []
+        for b in re.findall(r"```[a-z]*\n(.*?)```", sec, re.S):
+            out += [ln.split("  #")[0].strip() for ln in b.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+        for span in re.findall(r"`([^`\n]+)`", re.sub(r"```.*?```", "", sec, flags=re.S)):
+            if re.match(r"^(python3 tools/|tools/portal9|[a-z_]+\.py (bundle|check|evidence|post-check) )", span) \
+                    and "…" not in span and span.split()[-1] not in ("bundle", "addon-deploy"):
+                out.append(span)
+        return out
+
+    def fill(self, cmd):
+        for a, b in self.PLACEHOLDERS:
+            cmd = cmd.replace(a, b)
+        cmd = re.sub(r"<[^>]+>", "0x" + "11" * 20, cmd)
+        argv = cmd.split()
+        if argv[0] == "python3":
+            argv = argv[1:]
+        if not argv[0].startswith("tools/"):
+            argv[0] = "tools/deploy-config/" + argv[0]
+        return argv
+
+    def parse(self, argv):
+        """argv's tool, its main() run until its parser returns: Parsed(namespace), or SystemExit from the parser."""
+        import argparse
+        import importlib.machinery
+        import importlib.util
+
+        class Parsed(Exception):
+            pass
+        real = argparse.ArgumentParser.parse_args
+
+        def stop(self, args=None, namespace=None):
+            raise Parsed(real(self, args, namespace))
+        path = os.path.join(REPO, argv[0])
+        name = "r8_" + re.sub(r"\W", "_", argv[0])
+        ld = importlib.machinery.SourceFileLoader(name, path)
+        mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, ld))
+        saved_argv, saved_env = sys.argv, dict(os.environ)
+        os.environ.setdefault("ARC_RPC_URL", "https://rpc.mainnet.arc.io")
+        sys.argv = argv
+        argparse.ArgumentParser.parse_args = stop
+        try:
+            sys.path.insert(0, HERE)
+            ld.exec_module(mod)
+            import io as _io
+            import contextlib as _cl
+            with _cl.redirect_stderr(_io.StringIO()), _cl.redirect_stdout(_io.StringIO()):
+                if argv[0].endswith("measure.py"):
+                    mod.recorded_main(argv[1:])
+                elif argv[0].endswith((".py",)):
+                    mod.main(argv[1:])
+                else:
+                    mod.main() if "argv" not in mod.main.__code__.co_varnames else mod.main(argv[1:])
+        except Parsed as e:
+            return e.args[0]
+        finally:
+            argparse.ArgumentParser.parse_args = real
+            sys.argv = saved_argv
+            os.environ.clear()
+            os.environ.update(saved_env)
+        self.fail(f"{argv[0]} ran past its parser")
+
+    def test_R8_T11_every_68_command_parses(self):
+        cmds = self.commands()
+        self.assertGreaterEqual(len(cmds), 24, cmds)
+        for cmd in cmds:
+            argv = self.fill(cmd)
+            if argv[0].startswith("tools/portal9-addon-deploy"):
+                continue  # predict reads no flag beyond --production (its parser is checked by its own tests)
+            try:
+                ns = self.parse(argv)
+            except SystemExit as e:
+                self.fail(f"§6.8 command does not parse ({e.code}): {cmd}")
+            self.assertIsNotNone(ns, cmd)
+
+    def test_R8_T11_the_rules_a_parser_cannot_see(self):
+        for cmd in self.commands():
+            if ("verify_batch.py" in cmd or "eventscan.py" in cmd) and "--config C" in cmd:
+                self.assertIn("--canary-manifest docs/portal9/deploy/portal9-canary-manifest.json", cmd, cmd)
+            if " bundle " in f" {cmd} " and cmd.split()[0].endswith(".py") or "addon_batch.py bundle" in cmd:
+                self.assertIn("--out ", cmd, cmd)
+            if re.search(r"--op (set-price|add-feed) ", cmd):
+                self.assertIn("--rpc-url arc", cmd, cmd)
+
+
 if __name__ == "__main__":
     unittest.main()
 

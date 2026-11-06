@@ -167,5 +167,29 @@ class R8T9AddonDeploy(Base):
             self.run_gate(Chain())
 
 
+class R8T11ManifestIdentity(unittest.TestCase):
+    """Round 8 (T11): verify_batch holds the canary manifest in use to the config's chain and Safe (both required for an
+    add-on batch), and records its sha256 in each anchor row."""
+
+    def test_R8_T11_manifest_identity(self):
+        import verify_batch as vb
+        cfg = {"chainId": 5042, "addresses": {"safe": "0x" + "ab" * 20}}
+        self.assertEqual(vb.manifest_identity_problems({"chainId": 5042, "safe": "0x" + "AB" * 20}, cfg), [])
+        self.assertIn("chainId 1", " ".join(vb.manifest_identity_problems({"chainId": 1, "safe": "0x" + "ab" * 20}, cfg)))
+        self.assertIn("safe 0x", " ".join(vb.manifest_identity_problems({"chainId": 5042, "safe": "0x" + "cd" * 20}, cfg)))
+        self.assertEqual(vb.manifest_identity_problems({}, cfg), [])  # a deploy batch's minimal manifest: unchanged
+        self.assertEqual(len(vb.manifest_identity_problems({}, cfg, required=True)), 2)
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        self.addCleanup(vb.use_manifest, None)
+        p = os.path.join(d, "m.json")
+        with open(p, "w") as f:
+            json.dump({"skipped": [], "dropped": []}, f)
+        vb.use_manifest(p)
+        self.assertEqual(vb.manifest_sha256(), vb.file_sha256(p))
+        vb.use_manifest(None)
+        self.assertIsNone(vb.manifest_sha256())
+
+
 if __name__ == "__main__":
     unittest.main()
