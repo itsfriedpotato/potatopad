@@ -90,13 +90,17 @@ def signed_off_manifest(path, cfg, nonce_after=15, record=True):
 
 
 LINE_INDEX = {}
+HEAD = 30_000_000  # the fake chain's head block
 
 
 class Node:
     """The reads an add-on batch makes."""
 
-    def __init__(self, cfg, nonce=20, paused=False, price=(0, 0), named=(), launch_hook=None, chain_key=None, reverts=False):
+    def __init__(self, cfg, nonce=20, paused=False, price=(0, 0), named=(), launch_hook=None, chain_key=None, reverts=False,
+                 baseline=None, head=HEAD):
         self.cfg, self.nonce, self.paused, self.price, self.named = cfg, nonce, paused, price, {vb.lo(x) for x in named}
+        # round 8 (C2): the feed's baseline, the last price set; by default the live price, set before the head's block
+        self.baseline, self.head = baseline if baseline is not None else (price[0], head - 10 if price[0] else 0), head
         self.launch_hook, self.chain_key, self.reverts = launch_hook, chain_key, reverts
         self.calls = []
         self.line = predicted()["line"]
@@ -106,7 +110,7 @@ class Node:
         if method == "eth_chainId":
             return hex(5042)
         if method == "eth_getBlockByNumber":
-            return {"timestamp": hex(NOW)}
+            return {"timestamp": hex(NOW), "number": hex(self.head)}
         if method == "eth_getCode":
             if vb.lo(params[0]) == vb.lo(vb.multisend_call_only()):
                 return "0x" + "00"
@@ -133,6 +137,8 @@ class Node:
             return "0x" + format(1 if ok else 0, "064x") + (vb.b32("AERO_LITE_TWAP")[2:] if ok else "00" * 32)
         if s == vb.selector("priceOf(address)"):
             return w(*self.price)
+        if s == vb.selector("baselineOf(address)"):
+            return w(*self.baseline)
         if s == vb.selector("maxExpirySpan()"):
             return w(604_800)
         if s == vb.selector("isNamedHook(address)"):
@@ -427,6 +433,55 @@ class Price(Base):
         c = self.cfg(priceUsd1e18=10 ** 30)
         self.derive("set-price", "NEW", c, Node(c))  # a first price has no limit
 
+    def test_R8_C2_the_limit_reads_the_baseline_kept_through_a_stop(self):
+        """After stop-price (or clear-price) priceOf is 0, but the feed compares with baselineOf, which clearPrice keeps:
+        the next correction is limited against the stopped price, never read as a first price."""
+        stopped = dict(price=(0, 0), baseline=(1000, HEAD - 10))
+        c = self.cfg(priceUsd1e18=9000)
+        self.refused("ChangeTooLarge", "set-price", "NEW", c, Node(c, **stopped))
+        c = self.cfg(priceUsd1e18=1500)
+        self.derive("set-price", "NEW", c, Node(c, **stopped))
+        c = self.cfg(priceUsd1e18=9000, overrideMaxChange=True)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.derive("set-price", "NEW", c, Node(c, **stopped))
+        c = self.cfg(priceUsd1e18=10 ** 30)
+        self.derive("set-price", "NEW", c, Node(c, price=(0, 0), baseline=(0, 0)))  # never priced: a first price
+
+    def test_R8_C2_one_unflagged_change_per_block(self):
+        """The feed refuses a second, different unflagged price in its baseline's block: a baseline set in the head block
+        is refused here (wait one block); the same price, the flag, or an older baseline pass."""
+        c = self.cfg(priceUsd1e18=1200)
+        self.refused("OneChangePerBlock", "set-price", "NEW", c, Node(c, price=(1000, 0), baseline=(1000, HEAD)))
+        self.derive("set-price", "NEW", c, Node(c, price=(1000, 0), baseline=(1000, HEAD - 1)))
+        c = self.cfg(priceUsd1e18=1000)
+        self.derive("set-price", "NEW", c, Node(c, price=(1000, 0), baseline=(1000, HEAD)))  # a new expiry only
+        c = self.cfg(priceUsd1e18=1200, overrideMaxChange=True)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.derive("set-price", "NEW", c, Node(c, price=(1000, 0), baseline=(1000, HEAD)))
+
+    def test_R8_C2_a_batch_holds_one_unflagged_change_per_asset(self):
+        sig = ab.ADDON_SIGS["set-price"]
+        feed = "0x" + "fe" * 20
+        unflagged = (feed, vb.calldata(self.sigs, sig, [HI_ASSET, 1000, NOW + 60, False]))
+        flagged = (feed, vb.calldata(self.sigs, sig, [HI_ASSET, 1200, NOW + 60, True]))
+        other = (feed, vb.calldata(self.sigs, sig, [WETH, 1200, NOW + 60, False]))
+        clear = (feed, vb.calldata(self.sigs, ab.ADDON_SIGS["clear-price"], [HI_ASSET]))
+        self.assertIn("OneChangePerBlock", ab.batch_price_problem([unflagged, clear, unflagged], self.sigs))
+        for ok in ([unflagged], [unflagged, flagged], [unflagged, other], [clear, unflagged], [flagged, flagged]):
+            self.assertIsNone(ab.batch_price_problem(ok, self.sigs))
+
+    def test_R8_C2_a_feed_without_baselineOf_is_refused(self):
+        c = self.cfg(priceUsd1e18=1000)
+        n = Node(c, price=(1000, 0))
+        real = n.call
+
+        def call(method, params, cache=True):
+            if method == "eth_call" and params[0]["data"][:10] == vb.selector("baselineOf(address)"):
+                return "0x"
+            return real(method, params, cache)
+        n.call = call
+        self.refused("not the round 8 feed", "set-price", "NEW", c, n)
+
     def test_the_override_is_explicit_warned_and_in_the_calldata(self):
         c = self.cfg(priceUsd1e18=9000, overrideMaxChange=True)
         out = io.StringIO()
@@ -575,6 +630,30 @@ class EndToEnd(Base):
         self.addCleanup(setattr, vb, "check_multisend", vb.check_multisend)
         vb.check_multisend = lambda m, rpc=None: None
 
+    def use_m1_route(self, c, op):
+        """Round 8 (C3): NEW priced by the Safe feed, alone, and that route live on chain as the config names it; a stop
+        names clearPrice, a correction does not. The baseline is the live price, set blocks before the head."""
+        import test_addon_routes as tar
+        blk = c["addon"]["assets"]["NEW"]
+        blk.update(pricePools=[tar.safe_price(c, asset=HI_ASSET)], maxDeviationBps=0, decimals=18, minCrankRaw="1000",
+                   flags=0)
+        blk["clearPrice"] = op == "stop-price"
+        with open(self.cfg_path, "w") as f:
+            json.dump(c, f)
+        fd = tar.fd(c)
+        live = [{"reader": fd["readerAddress"], "currentPriceOnly": False, "kind": vb.b32(fd["kind"]), "pool": fd["factory"],
+                 "poolId": "0x" + HI_ASSET[2:].rjust(64, "0"), "quoteIsToken0": True, "usdDecimals": 6, "twapWindow": 0,
+                 "minLiquidity": 1}]
+        n = tar.Node(c, nonce=15, admitted=[HI_ASSET], price=(PRICE, NOW + 5))
+        real = n.call
+
+        def call(method, params, cache=True):
+            if method == "eth_call" and params[0]["data"][:10] == vb.selector("pricePools(address)"):
+                return "0x" + vb.abicodec.encode([("array", tar.venues.POOL_TYPE, None), ("elem", "uint16")], [live, 0]).hex()
+            return real(method, params, cache)
+        n.call = call
+        self.node = n
+
     def test_every_op_builds_anchors_and_verifies(self):
         self.fix_multisend()
         c = self.cfg
@@ -585,9 +664,12 @@ class EndToEnd(Base):
         self.node = Node(c, nonce=15)
         ops = [("set-reader", "V4_RECORDED_TWAP"), ("set-reader", "SAFE_SET_PRICE"), ("keeper", c["addresses"]["keeper"]),
                ("named-hook", PLAIN_HOOK), ("add-feed", "WETH"), ("set-band", "WETH"), ("set-feed-params", "WETH"),
-               ("remove-feed", "WETH"), ("set-price", "NEW"), ("clear-price", "NEW")]
+               ("remove-feed", "WETH"), ("set-price", "NEW"), ("clear-price", "NEW"),
+               ("stop-price", "NEW"), ("correct-price", "NEW")]
         self.assertEqual({o for o, _ in ops}, set(ab.OPS))
         for op, subject in ops:
+            if op in ab.COMPOSITE_OPS:
+                self.use_m1_route(c, op)
             path = self.bundle(op, subject, f"{op}.json")
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(vb.anchors(self.args(path)), 0, op)

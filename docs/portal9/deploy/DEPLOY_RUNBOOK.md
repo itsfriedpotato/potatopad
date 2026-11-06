@@ -1908,7 +1908,10 @@ leave no block in between:
 - **To correct the price** (the market is fine, the number was wrong): `feed.setPrice(asset, corrected, expiry, override)`
   then `QuoteRegistry.refreshBondPrice(asset)`, which stores the corrected price as the bond price at once. In C:
   `addon.assets.<asset>.price` = the corrected `priceUsd1e18` and `expiry` (and `overrideMaxChange` true if the change is
-  above 50%: a WARNING at every step), `clearPrice` absent.
+  above 50% of the last price set: a WARNING at every step), `clearPrice` absent. The feed keeps the last price set
+  through `clearPrice` (`baselineOf`, round 8 C2), so a correction after a stop is compared with the stopped price; and
+  without the flag it takes one change per block, so the tool refuses a baseline set in the head block (rebuild a block
+  later).
 
   ```bash
   python3 tools/deploy-config/addon_batch.py bundle --op correct-price --subject <asset> --config C --rpc-url arc --out B.json

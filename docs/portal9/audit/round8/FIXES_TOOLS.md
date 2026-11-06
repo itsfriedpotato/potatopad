@@ -214,3 +214,29 @@ no forge build (`test_verify_batch` `T2ConfigPinned`), `test_mutate` D2. Not run
    end or a baseline is stored there), the event scan's `ADDON_CLASSES` (a new event is refused until classified),
    and `addon_batch.feed_param_problems` if `minSamples` 15 becomes a floor (`DEFAULT_MIN_SAMPLES` is 10 today).
 5. A new price pool's `minLiquidity` is not banded (T10).
+
+## Post-merge: the add-on's C2, and C3's ops run with both builds (branch `fix/r8-addon-tools`, from `e4f17cd4`)
+
+Done by the add-on agent after the merge, with the add-on build and the line's `src` build both present.
+
+- **The 50% pre-check reads `baselineOf`, not `priceOf`** (`addon_batch.py` `feed_baseline`, set-price in
+  `expected_call`). The round 8 feed keeps the last price set through `clearPrice`. So a `correct-price` after a
+  `stop-price` (or a `clear-price`) is limited against the stopped price, where `priceOf` read 0 and the tool used to
+  call it a first price, which the feed now refuses (`ChangeTooLarge`). A feed that does not answer `baselineOf` is
+  refused, never read as "no baseline".
+- **One unflagged change per block** is modelled twice. `one_change_per_block_problem`: a baseline set in the head block
+  refuses an unflagged, different price (a simulation there refuses; rebuild a block later). `batch_price_problem`, in
+  `expected_calls` for every op: a batch holds at most one unflagged `setPrice` per asset, because a Safe transaction
+  runs in one block. The same price (a new expiry only) and the flag pass, as in the contract.
+- **Tests** (`test_addon_batch.py`): `EndToEnd.test_every_op_builds_anchors_and_verifies` now includes `stop-price` and
+  `correct-price` (each on an M1 route live on the fake chain; both build, anchor, verify and simulate). New in `Price`:
+  the baseline kept through a stop; one change per block; a batch's one unflagged change per asset; a feed without
+  `baselineOf`. Mutation check: with the pre-check reading `priceOf` again, three of the four new tests fail. The fakes
+  in `test_addon_batch.py` and `test_addon_routes.py` answer `baselineOf` and the head's number.
+- **Runs, both builds present:** `test_addon*.py` 111 run, 110 passed, 1 error (`test_addon_deploy`
+  `test_a_change_to_the_addon_breaks_the_binding`: Windows will not delete a read-only git object; the box issue above);
+  `test_verify_batch.py` 34 passed; `test_acceptance.py` 12 passed. This closes item 3's add-on suites above.
+- **Runbook §6.8 H:** one sentence added to "To correct the price" (the baseline kept through a stop, one change per
+  block).
+- Item 4 above: the predicted file, `ADDON_SIGS`, `FEED_FIELDS` and `ADDON_CLASSES` were matched on `fix/r8-addon`
+  (no signature or layout changed; two events classified). `DEFAULT_MIN_SAMPLES` is still 10.
