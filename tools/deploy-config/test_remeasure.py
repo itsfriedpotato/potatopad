@@ -496,13 +496,93 @@ class A14PreflightSafeNonce(unittest.TestCase):
         self.assertIn("--safe-nonce 2 above 0 is accepted only", out.getvalue())
 
 
+def relay(upstream):
+    """Round 8 (T18): a JSON-RPC relay on 127.0.0.1, in a daemon thread of this process, forwarding each POST body to
+    `upstream` (from the environment). Returns (the server, its loopback URL); `shutdown()` stops it."""
+    import http.server
+    import threading
+    import urllib.error
+    import urllib.request
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            req = urllib.request.Request(upstream, body, {"Content-Type": "application/json"})
+            try:
+                with urllib.request.urlopen(req, timeout=60) as r:
+                    data, code = r.read(), r.status
+            except urllib.error.HTTPError as e:
+                data, code = e.read(), e.code
+            except OSError:
+                data, code = b"", 502
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *a):  # quiet
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, f"http://127.0.0.1:{srv.server_address[1]}"
+
+
+class R8T18Relay(unittest.TestCase):
+    """Round 8 (T18): the relay forwards a body to its upstream and back, answers 502 for a dead upstream, and stops
+    when asked (offline: the upstream is a second loopback server)."""
+
+    def test_R8_T18_the_relay_forwards_and_stops(self):
+        import http.server
+        import threading
+        import urllib.error
+        import urllib.request
+        dead, dead_url = relay("http://127.0.0.1:9")
+        try:
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                urllib.request.urlopen(urllib.request.Request(dead_url, b"{}", {"Content-Type": "application/json"}),
+                                       timeout=30)
+            self.assertEqual(e.exception.code, 502)
+        finally:
+            dead.shutdown()
+            dead.server_close()
+
+        class Echo(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                b = self.rfile.read(int(self.headers["Content-Length"]))
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+
+            def log_message(self, *a):
+                pass
+        echo = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Echo)
+        threading.Thread(target=echo.serve_forever, daemon=True).start()
+        srv, url = relay(f"http://127.0.0.1:{echo.server_address[1]}")
+        try:
+            body = json.dumps({"jsonrpc": "2.0", "id": 7, "method": "eth_chainId"}).encode()
+            got = urllib.request.urlopen(urllib.request.Request(url, body, {"Content-Type": "application/json"}),
+                                         timeout=30).read()
+            self.assertEqual(got, body)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            echo.shutdown()
+            echo.server_close()
+
+
 @unittest.skipUnless(os.environ.get("ARC_RPC_URL") and shutil.which("anvil"),
                      "AF-110 rehearsal-fork test: needs ARC_RPC_URL and anvil (Andrew's round 4 when unset here)")
 class AF110RehearsalFork(unittest.TestCase):
     """AF-110 on a loopback anvil fork of Arc at the rehearsal block (23,926,200): a Safe whose nonce() is 1 (a stub
     at the rehearsal config's Safe address: bundle 1 executed) lets `remeasure.py extend` move measuredAtBlock to the
-    fork's head and nothing else; at nonce() 0 it refuses. anvil takes the fork URL on its own argv (anvil 1.7.1 reads
-    none from the environment, as keeper run B4 measured); it is never printed."""
+    fork's head and nothing else; at nonce() 0 it refuses. anvil reads no fork URL from the environment (anvil 1.7.1,
+    keeper run B4 measured; 1.5.1 has no env for it either), so before round 8 this test put ARC_RPC_URL on anvil's
+    argv, where `ps` shows it to every user of the machine (T18). Now anvil forks a relay on 127.0.0.1 that this process
+    runs in a thread (`relay`): the relay forwards each JSON-RPC body to ARC_RPC_URL, read from the environment, and the
+    paid URL is on no command line. The thread stops in tearDown, so no relay outlives the test (the T13 lesson)."""
     BLOCK = 23_926_200
     NONCE1 = "0x600160005260206000f3"  # returns uint256(1) for any call
     NONCE0 = "0x600060005260206000f3"
@@ -516,9 +596,11 @@ class AF110RehearsalFork(unittest.TestCase):
             s.bind(("127.0.0.1", 0))
             self.port = s.getsockname()[1]
         self.url = f"http://127.0.0.1:{self.port}"
-        self.anvil = subprocess.Popen(
-            ["anvil", "--fork-url", os.environ["ARC_RPC_URL"], "--fork-block-number", str(self.BLOCK), "--port",
-             str(self.port), "--chain-id", "5042", "--silent"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.relay, relay_url = relay(os.environ["ARC_RPC_URL"])
+        argv = ["anvil", "--fork-url", relay_url, "--fork-block-number", str(self.BLOCK), "--port", str(self.port),
+                "--chain-id", "5042", "--silent"]
+        assert os.environ["ARC_RPC_URL"] not in " ".join(argv)  # round 8 (T18): never on a command line
+        self.anvil = subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for _ in range(120):
             try:
                 body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "eth_chainId", "params": []}).encode()
@@ -534,6 +616,8 @@ class AF110RehearsalFork(unittest.TestCase):
     def tearDown(self):
         self.anvil.kill()
         self.anvil.wait()
+        self.relay.shutdown()
+        self.relay.server_close()
 
     def rpc(self, method, params):
         import urllib.request

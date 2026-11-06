@@ -16,6 +16,7 @@ import rpc as rpc_mod
 import venues
 import verify_batch as vb
 from test_addon_batch import HI_ASSET, NOW, PLAIN_HOOK, PREDICTED, PRICE, USDC, WETH, config, feed_block, key, predicted
+from test_addon_batch import POST_DEPLOY_VENUE, signed_off_manifest
 
 ZERO_KEY = {"currency0": vb.ZERO, "currency1": vb.ZERO, "fee": 0, "tickSpacing": 0, "hooks": vb.ZERO}
 HAS_BUILD = os.path.isdir(vb.OUT) and os.path.isdir(ac.ADDON_OUT)
@@ -55,6 +56,7 @@ class Node:
                  decimals=18, reverts=None, code=True, read_price=PRICE):
         self.c, self.nonce, self.admitted, self.feed, self.chain_key = c, nonce, {vb.lo(a) for a in admitted}, feed, chain_key
         self.price, self.approved, self.routes = price, approved if approved is not None else {}, routes or {}
+        self.approved.setdefault(POST_DEPLOY_VENUE, "AERO_LITE_TWAP")  # round 8 (T9): 12.11b executed
         self.decimals, self.reverts, self.code, self.read_price = decimals, reverts or [], code, read_price
         self.qr = vb.lo(predicted()["line"]["QuoteRegistry"])
         self.seen = []
@@ -492,8 +494,7 @@ class Verify(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.mkdtemp()
         self.man = os.path.join(self.d, "m.json")
-        with open(self.man, "w") as f:
-            json.dump({"priceVenue": {"nonceAfter": 15}, "skipped": [], "dropped": []}, f)
+        signed_off_manifest(self.man, config())  # round 8 (T9, T11)
         line = LINE_INDEX.setdefault("idx", vb.abi_index())
         for mod, name, val in ((vb, "abi_index", lambda out=vb.OUT: line), (vb, "make_rpc", lambda url, rehearsal=False: self.node),
                                (vb, "check_multisend", lambda m, rpc=None: None)):

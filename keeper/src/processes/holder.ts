@@ -1,7 +1,7 @@
 import { P8Runtime } from "../modules/p8/runtime.ts";
 import { p8LiveGate } from "../modules/p8/operations.ts";
 import { holderP8Tick } from "../modules/holders/p8.ts";
-import { holderRescanTick } from "../modules/holders/rescan.ts";
+import { holderRescanAlerted, p9RescanTargets } from "../modules/holders/rescan.ts";
 import type { RescanTarget } from "../modules/holders/rescan.ts";
 /** Separate holder service: its environment lists only holder keystores. */
 import type { Address } from 'viem';
@@ -94,12 +94,8 @@ try {
     }
     const deferred = new Map<string, number>();
     // Run B16 item 6: one window of one launch's Transfer logs per tick; a failure is alerted and retried next tick.
-    const rescan = async (module: 'p9' | 'p8', targets: RescanTarget[]) => {
-        try {
-            await holderRescanTick({ store, log, module, targets, rpc, span: Math.min(LOGS_RANGE_CEILING, Math.max(policy.scanSpan, rpc.logsRangeMax())) });
-            resolveAlert(store, `holders:rescan-error:${module}`);
-        } catch (error) { raiseAlert(store, log, `holders:rescan-error:${module}`, 'warn', { module, error: alertText(error) }); }
-    };
+    const rescan = (module: 'p9' | 'p8', targets: RescanTarget[]) =>
+        holderRescanAlerted({ store, log, module, targets, rpc, span: Math.min(LOGS_RANGE_CEILING, Math.max(policy.scanSpan, rpc.logsRangeMax())) });
     await Promise.all([
         loop('holder-scan', async () => {
             const block = await rpc.blockNumber(), result = await runtime.scan(block);
@@ -124,8 +120,7 @@ try {
                 const result = await runtime.p9(p9.module, p9.deploymentBlock, block, wallet);
                 setRuntime(store, 'holders:p9', { ...result, block: String(block), at: Date.now() });
                 // Run B16 item 6: the slow per-launch rescan (a silently truncated eth_getLogs answer cannot lose a holder for good).
-                await rescan('p9', p9.module.planner.store.launches().map(l => ({ token: l.token.toLowerCase() as Address, origin: Number(p9.deploymentBlock),
-                    cursor: p9.module.planner.store.scan(l.token)?.block ?? null })));
+                await rescan('p9', p9RescanTargets(p9.module.planner.store, p9.deploymentBlock));
                 // R2-K-6: this process uses the fallback too, so it also settles it once eth_simulateV1 is served again.
                 await settleSimulateFallbackIfServed(store, log, rpc);
             }, policy.intervalMs, abort.signal, log)] : []),

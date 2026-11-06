@@ -28,6 +28,17 @@
 
 ## Start here (2026-10-14): the four hand-off documents
 
+> **Round 8 (2026-11-06): read first.** The internal review of the 2026-11-04 hand-off pack found no defect in the
+> Portal 9 line, and five contract-level weaknesses in the add-on and `ArgusMigration` (C1…C5) plus tooling and text
+> items (T1…T19): [`audit/round8/ROUND8_FINDINGS.md`](audit/round8/ROUND8_FINDINGS.md), recorded in
+> `audit/P9_AUDIT_FINAL_CHANGES.md` §4.27. **There is no external audit** (the owner's ruling of 2026-11-05): the
+> internal review rounds are the audit, AF-48 is CLOSED, and `$AUDIT` is `cd2da081a2493f3f76e290d8a9a8801221f89572`
+> (`portal9-audit-2026-11-03`). Read "after the external audit" below as "after the next review round". AF-350 is
+> answered (§4.27), so "after the external auditor's view" below is met; M3 for an Argus token is M's per-token opt-in
+> (AF-390). The fixes sit on `fix/r8-addon`, `fix/r8-keeper`, `fix/r8-tools` and `fix/r8-docs`, each with
+> `audit/round8/FIXES_<AREA>.md`; any code change among them gets a re-test round before mainnet use. Create the Safe
+> as v1.4.1 (T2). The site spec's W1, W2, W2a and W3 now carry round 8's wording (AF-397, still draft).
+
 > **Run A23 (2026-11-03, session (am-19)): start here; the heads to use now.** Contracts: `portal9/audit-final-1`, the commit tagged
 > **`portal9-audit-2026-11-03`** (`cd2da081`, the last commit that changes an audited path; annotated, local, not pushed; it supersedes
 > `-10-30`, not moved); **it is `$AUDIT`** (`export AUDIT=$(git rev-parse portal9-audit-2026-11-03^{})`). The runbook's §6.8 and §9 (A23),
@@ -69,7 +80,10 @@
 > `nonce()` is **14** at the end (12.12, 12.13), not 13; it cannot be removed, so the signers run the runbook's
 > six-point "12.11a checklist" (§6). Bundle 1, the manifest and every nonce up to the unpause are unchanged. **Then the
 > keeper's `p9.yaml` `dexFactories`:** the three deploy-time factories (each with its creation block, to be read) and,
-> after 12.11a, `0x7F83` (`kind: cl`, `fromBlock: "27050844"`); with none the keeper marks no launch-token pool (AF-335,
+> after 12.11a, `0x7F83235643181E440433400a027618Cd50879751` (`kind: cl`, `fromBlock: "27050844"`); ~~with none the keeper marks no launch-token pool~~
+> **corrected in round 8 (T3, 2026-11-06):** with none, the keeper still marks a pool on a factory LineControl lists once
+> that pool's pending dividends reach the floor (keeper B16 `68b99660`, AF-354: the dividend pass marks a markable pool
+> instead of paying it, `keeper/src/modules/p9/planner.ts:235`, `:256-271`); the list only adds earlier marking (AF-335,
 > yours). **Archery v3 is not approved** as a price venue (DR-C-111): WETH is admitted on Aero's `0xad5e…` alone
 > (runbook §6.4). Open or waiting: `audit/P9_AUDIT_FINAL_CHANGES.md` §4.23 (63 rows).
 > **Run A19 (2026-10-28, session (am-15)): records only; `$AUDIT` is still the commit tagged `portal9-audit-2026-10-28`**

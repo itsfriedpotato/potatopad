@@ -158,8 +158,11 @@ function gateRig() {
                 if (holder === MARKABLE) return '0x' as T;
                 throw new ExecutionRevert('synthetic', 3, holder === UNLISTED ? 'FactoryNotListed(0x...)' : 'BadFactoryReturn()', '0x');
             }
-            calls.push(`factory:${to}`);
-            if (to === UNLISTED) return enc([{ type: 'address' }], [a(0x999)]) as T;
+            const fn = String(data).slice(0, 10);
+            calls.push(`${fn === '0xc45a0155' ? 'factory' : fn}:${to}`);
+            // Round 8 T8: the unlisted pool is a pair of the token (token0); a factory() answer alone is not a pool.
+            if (to === UNLISTED && fn === '0xc45a0155') return enc([{ type: 'address' }], [a(0x999)]) as T;
+            if (to === UNLISTED && fn === '0x0dfe1681') return enc([{ type: 'address' }], [TOKEN]) as T;
             throw new ExecutionRevert('synthetic', 3, 'execution reverted', '0x');
         }
         throw Error(`unexpected ${method}`);
@@ -370,7 +373,7 @@ test('B16 item 5(a): a P8 tick whose every send was refused (or dropped, or whos
         assert.equal(store.db.get<{ n: number }>('SELECT count(*) n FROM p8_pass_launches WHERE planned_at IS NOT NULL')!.n, 0);
         // The crank records the stall the tick's sends produced (not the launch as planned).
         const crank = readFileSync(join(fileURLToPath(new URL('..', import.meta.url)), 'src', 'processes', 'crank.ts'), 'utf8');
-        assert.match(crank, /const stall = p8SendStall\(plan\.actions\.length, results, threw\);\n\s*recordP8Pass\(store, \{ live: true, known, planned: launch\.token, \.\.\.\(stall \? \{ stall \} : \{\}\), crankWallets \}/);
+        assert.match(crank, /const stall = p8SendStall\(plan\.actions\.length, results, threw, plan\.errors\.length\);\n\s*recordP8Pass\(store, \{ live: true, known, planned: launch\.token, \.\.\.\(stall \? \{ stall \} : \{\}\), \.\.\.\(plan\.errors\.length \? \{ planErrors: plan\.errors \} : \{\}\), crankWallets \}/);
         assert.ok(store.db.get('SELECT 1 FROM keeper_runtime WHERE key=?', P8_PASS_KEY));
     } finally { store.close(); }
 });

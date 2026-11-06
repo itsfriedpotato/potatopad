@@ -1,0 +1,23 @@
+{
+ "_comment": "Round 8 (T12 c): rule (c) seeded from the chain. Its own suite.",
+ "tests": [
+  "python3",
+  "-m",
+  "unittest",
+  "discover",
+  "-f",
+  "-s",
+  "tools/deploy-config",
+  "-p",
+  "test_measure.py"
+ ],
+ "mutants": [
+  {
+   "id": "R8-60",
+   "file": "tools/deploy-config/measure.py",
+   "find": "        if v > pos.get(k, 0):\n            pos[k] = v",
+   "replace": "        if False:\n            pos[k] = v",
+   "desc": "T12 c: the start reads ignored"
+  }
+ ]
+}

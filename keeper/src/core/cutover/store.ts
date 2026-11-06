@@ -61,7 +61,15 @@ export function loadEpisodes(store: Store, fromMs: number, toMs: number, slackMs
 
 /** In flight now, any age: pending, or included but not yet settled (rollback step 2 waits for this to be empty). */
 export const IN_FLIGHT_SQL = "SELECT wallet,count(*) rows,min(nonce) minNonce,max(nonce) maxNonce FROM tx_journal WHERE state='pending' OR (state='included' AND settled=0) GROUP BY wallet ORDER BY wallet";
-export function inFlight(store: Store) { return store.db.all<{ wallet: string; rows: number; minNonce: number; maxNonce: number }>(IN_FLIGHT_SQL); }
+/**
+ * Round 8 T4: rollback with Portal 9 live switches off only P6/P7 and P8 (runbook §D step 1) and leaves Portal 9 and the
+ * add-on sending on the same lanes, so step 2 waits only for those modules' rows (`inflight --modules p6p7,p8`).
+ */
+export const IN_FLIGHT_MODULES_SQL = "SELECT wallet,count(*) rows,min(nonce) minNonce,max(nonce) maxNonce FROM tx_journal WHERE (state='pending' OR (state='included' AND settled=0)) AND module IN (SELECT value FROM json_each(?)) GROUP BY wallet ORDER BY wallet";
+export function inFlight(store: Store, modules?: readonly string[]) {
+  type Row = { wallet: string; rows: number; minNonce: number; maxNonce: number };
+  return modules ? store.db.all<Row>(IN_FLIGHT_MODULES_SQL, JSON.stringify(modules)) : store.db.all<Row>(IN_FLIGHT_SQL);
+}
 
 export function loadUptime(store: Store): Uptime[] {
   const has = store.db.get<{ n: number }>("SELECT count(*) n FROM sqlite_master WHERE type='table' AND name='crank_uptime'")!.n;
@@ -79,6 +87,21 @@ export function registryCoverage(store: Store): { portal: string; registrySeen: 
 
 /** Alerts that are informational by design (HANDOFF §6) and do not break "alerts quiet". */
 export const INFORMATIONAL_ALERTS = [/^oldest-target$/, /^legacy:balance:/, /^v3:balance:/];
+/**
+ * Round 8 T4: Portal 9's own alerts do not break "alerts quiet". The acceptance window judges the cutover of Portals
+ * 6, 7 and 8 from the old keeper; Portal 9 has no old keeper (runbook §E) and some of its alerts stand by design from
+ * deploy day (`p9:twap-guard-missing:<quote>`, `p9:cto-inactive`), so with Portal 9 live C.4 could never pass. They are
+ * listed under `alerts-quiet` `portal9` instead, to be read with the Portal 9 checks of §E. Covered: every `p9:` key
+ * (the add-on's `p9:addon-*` included), `p9-` keys (`p9-reorg-loop:*`, `p9-receipt:*`), `c9:` keys, the P9 planner's
+ * simulation alert `reverted:<token>:<group>` (token-keyed, raised only by the P9 planner), `silent-noop:p9-fallback:*`,
+ * the sender's `reverted:` / `silent-noop:` for modules `p9` and `addon`, the Portal 9 holder rescan's
+ * `holders:rescan-added:p9:*` and `holders:rescan-error:p9` (the crank runs it since T7), and `holder-p9-gate-off` (a
+ * Portal 9 dividend configuration conflict, AF-22). Still loud: `v4-protocol-fee*` (it
+ * watches Portal 8 pools too), `rpc:*`, every sender and wallet alert, and anything of P6/P7/P8. C.2 still counts P9's
+ * journal rows (its no-op and duplicate checks read the whole journal).
+ */
+export const PORTAL9_ALERTS = [/^p9[:-]/, /^c9:/, /^reverted:0x[0-9a-fA-F]{40}:/, /^silent-noop:p9-fallback:/, /^(reverted|silent-noop):(p9|addon):/, /^holders:[a-z-]+:p9(:|$)/, /^holder-p9-gate-off$/];
+export const isPortal9Alert = (key: string): boolean => PORTAL9_ALERTS.some((r) => r.test(key));
 /** Alerts that mean a lane is wedged or at risk of it (HANDOFF §6, Sending). */
 export const WEDGE_ALERTS = /^(second-sender|lease-lost|nonce-gap|unsettled|stuck):/;
 export const PENDING_WEDGE_MS = 10 * 60_000;
@@ -139,7 +162,8 @@ export function acceptance(store: Store, o: AcceptanceOptions) {
   // KEEPER_SEND=0) began before the window and does not count.
   const windowAlerts = store.db.all<{ key: string; severity: string; state: string; first_at: number; last_at: number; count: number }>(
     "SELECT key,severity,state,first_at,last_at,count FROM alerts WHERE key NOT LIKE 'condition:%' AND (state='firing' OR first_at>=?) ORDER BY severity='critical' DESC,last_at DESC", sinceMs);
-  const loud = windowAlerts.filter((a) => !INFORMATIONAL_ALERTS.some((r) => r.test(a.key)));
+  const loud = windowAlerts.filter((a) => !INFORMATIONAL_ALERTS.some((r) => r.test(a.key)) && !isPortal9Alert(a.key));
+  const portal9 = windowAlerts.filter((a) => !INFORMATIONAL_ALERTS.some((r) => r.test(a.key)) && isPortal9Alert(a.key));
   // Gas per duty from the receipts the keeper already recorded (gas-cost:<hash> = gasUsed × price; sends are type 0,
   // so the price is the signed gas_price and gasUsed = wei / gas_price).
   const costed = store.db.all<{ module: string; kind: string; targets: string; gas_price: string; value: string }>(
@@ -166,7 +190,7 @@ export function acceptance(store: Store, o: AcceptanceOptions) {
     { name: "backlog-drained", pass: stale.length === 0 && backlogAlerts.length === 0, detail: { staleOverUsd1For1h: stale.length, examples: stale.slice(0, 10), firing: backlogAlerts.map((a) => a.key), queuedTargets: queued.n, queuedUsd: queued.usd ?? 0 } },
     { name: "no-duplicate-or-noop-sends", pass: noop.length === 0 && duplicates.length === 0, detail: { noop, duplicates, reverted } },
     { name: "no-wedged-lane", pass: halted.length === 0 && oldPending.length === 0 && wedgeAlerts.length === 0, detail: { halted, pendingOver10min: oldPending, firing: wedgeAlerts.map((a) => a.key) } },
-    { name: "alerts-quiet", pass: loud.length === 0 && s.healthy, detail: { healthy: s.healthy, unhealthy: s.unhealthy, alerts: loud } },
+    { name: "alerts-quiet", pass: loud.length === 0 && s.healthy, detail: { healthy: s.healthy, unhealthy: s.unhealthy, alerts: loud, portal9 } },
     { name: "gas-per-duty-in-range", pass: !o.baseline || gasChecks.length === 0 ? null : gasChecks.some((c) => !c.pass) ? false : uncosted > 0 ? null : true,
       detail: { gas, baseline: o.baseline ?? null, checks: gasChecks, notCompared: gasNotCompared, ratioMax: GAS_RATIO_MAX, includedSends: included, withoutRecordedCost: uncosted, neverCosted,
         ...(!o.baseline ? { note: "no --baseline: pass the shadow comparison's JSON to compare with the old keeper" } : uncosted > 0 ? { note: "some included sends have no gas-cost record yet (the crank records them within a minute); re-run" } : {}) } },

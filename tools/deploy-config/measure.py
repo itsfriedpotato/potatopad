@@ -434,6 +434,15 @@ class Chain:
         return {"sqrtPriceX96": s0 & ((1 << 160) - 1), "tick": signed((s0 >> 160) & 0xFFFFFF, 24), "liquidity": liq}
 
 
+def v3_start_positions(ch, pool, events, block):
+    """Round 8 (T12): each touched position's liquidity at `block` (the state the history starts from), or None (the
+    window's own seeding, as before round 8) if the pool does not answer positions(bytes32)."""
+    try:
+        return start_positions_v3(lambda k: ch.call_words(pool, selector("positions(bytes32)") + k.hex(), block)[0], events)
+    except (RpcError, IndexError, ValueError):
+        return None
+
+
 def v4_pool_id(quote, fee, spacing):
     a, b = sorted([USDC.lower(), quote.lower()])
     return "0x" + keccak256(addr_word(a) + addr_word(b) + enc_uint(fee) + enc_uint(spacing) + bytes(32)).hex(), a, b
@@ -637,7 +646,47 @@ def liquidity_series(start_l, start_tick, events, frm, to):
     return segs, l
 
 
-def position_concentration(start_l, start_tick, events, frm, to):
+# Round 8 (T12; Andrew: "rule (c) still under-reads a rebalanced position", measure.py:640-660): run A21 seeded each position
+# with the deepest its running sum went below zero, which is only what the window's own burns reveal. A position live at the
+# start that is rebalanced in part (a burn of some of it, or a mint on top that is later trimmed) kept the rest of its
+# liquidity out of the count, so the largest share read low. Now each position the window touches is seeded with its real
+# liquidity at the window's start, read from the pool's state (`start_positions`), and never less than its burns show.
+def v3_position_key(owner, lower, upper):
+    """Uniswap v3 / Slipstream PositionKey.compute: keccak256(abi.encodePacked(owner, int24 lower, int24 upper))."""
+    return keccak256(bytes.fromhex(owner[2:].rjust(40, "0")[-40:]) + (lower % (1 << 24)).to_bytes(3, "big")
+                     + (upper % (1 << 24)).to_bytes(3, "big"))
+
+
+def v4_position_key(owner, lower, upper, salt):
+    """v4-core Position.calculatePositionKey: keccak256(abi.encodePacked(owner, int24 lower, int24 upper, bytes32 salt)).
+    `owner` may be a 32-byte topic (the ModifyLiquidity sender); `salt` 64 hex digits."""
+    return keccak256(bytes.fromhex(owner[2:][-40:]) + (lower % (1 << 24)).to_bytes(3, "big")
+                     + (upper % (1 << 24)).to_bytes(3, "big") + bytes.fromhex(salt.removeprefix("0x").rjust(64, "0")))
+
+
+V4_POSITIONS_OFFSET = 6  # v4-core StateLibrary.POSITIONS_OFFSET (Pool.State.positions)
+
+
+def start_positions_v3(read, events):
+    """{(owner, lower, upper): liquidity at the window's start} for every position key the window's events touch.
+    `read(position_key_bytes) -> liquidity` (a v3 / Slipstream pool's positions(bytes32), first word)."""
+    keys = {(e.get("owner"), e["lower"], e["upper"]) for e in events if e["type"] != "swap" and e.get("owner")}
+    return {k: read(v3_position_key(*k)) for k in sorted(keys, key=str)}
+
+
+def start_positions_v4(read, events):
+    """As start_positions_v3 for v4 ModifyLiquidity events, whose owner is (sender topic, salt)."""
+    keys = {(e.get("owner"), e["lower"], e["upper"]) for e in events if e["type"] != "swap" and e.get("owner")}
+    return {k: read(v4_position_key(k[0][0], k[1], k[2], k[0][1])) for k in sorted(keys, key=str)}
+
+
+def v4_position_slot(pool_id, position_key):
+    """The PoolManager storage slot of pools[pool_id].positions[position_key] (its liquidity is the low 128 bits)."""
+    base = int.from_bytes(keccak256(bytes.fromhex(pool_id[2:]) + enc_uint(V4_POOLS_SLOT)), "big")
+    return int.from_bytes(keccak256(position_key + enc_uint(base + V4_POSITIONS_OFFSET)), "big")
+
+
+def position_concentration(start_l, start_tick, events, frm, to, start_positions=None):
     """Run A18 item 4, rule (c): the share of in-range liquidity held by the largest single position, from the window's
     Mint / Burn logs. A position is the pool's own key (owner, lower tick, upper tick): exact for what the pool records,
     but (1) liquidity minted before the history's first block is not attributed to any position (`attributedMean` says
@@ -662,7 +711,10 @@ def position_concentration(start_l, start_tick, events, frm, to):
     for k, m in low.items():
         if m < 0:
             pos[k] = -m
-    seeded = len(pos)
+    for k, v in (start_positions or {}).items():  # round 8 (T12): the real liquidity at the start, when read
+        if v > pos.get(k, 0):
+            pos[k] = v
+    seeded = sum(1 for v in pos.values() if v > 0)
     l, tick, cur = start_l, start_tick, frm
     wsum = share_sum = attr_sum = high = 0
 
@@ -697,6 +749,7 @@ def position_concentration(start_l, start_tick, events, frm, to):
     return {"largestShareMean": ceil4(share_sum / wsum), "largestShareExact": share_sum / wsum,
             "attributedMean": round(attr_sum / wsum, 4), "blocksLargestOver90pct": int(high),
             "positionsOpened": len(opened), "seededAtStart": seeded,
+            "seededFrom": "chain" if start_positions is not None else "window",
             "liquidityEvents": sum(1 for e in events if e["type"] == "mod")}
 
 
@@ -908,7 +961,7 @@ def usdc_depth_usd(liquidity, tick, usdc_is_token0, usdc_decimals):
     return (liquidity / s if usdc_is_token0 else liquidity * s) / 10 ** usdc_decimals
 
 
-def recorded_concentration(start_l, start_tick, logs, frm, to, locker_pool):
+def recorded_concentration(start_l, start_tick, logs, frm, to, locker_pool, read_slot=None, pool_id=None):
     """DR-C-110 (c). Design §6.5: a Portal 9 launch's own pool admits only its locker (R-HOOK-12), whose position can never be
     withdrawn, so (c)'s purpose does not apply: exempt. Any other pool: the largest position's share, where a position is
     (sender, salt, range), which tells a position manager's tokens apart, and M's 80%."""
@@ -921,7 +974,13 @@ def recorded_concentration(start_l, start_tick, logs, frm, to, locker_pool):
         if e["type"] == "mod":
             lg = by_key[e["key"]]
             e["owner"] = (lg["topics"][2].lower(), lg["data"][-64:])
-    conc = position_concentration(start_l, start_tick, evs, frm, to)
+    start = None  # round 8 (T12): each touched position's liquidity at the start, from the PoolManager's storage
+    if read_slot is not None and pool_id is not None:
+        try:
+            start = start_positions_v4(lambda k: read_slot(v4_position_slot(pool_id, k)) & ((1 << 128) - 1), evs)
+        except (RpcError, ValueError):
+            start = None
+    conc = position_concentration(start_l, start_tick, evs, frm, to, start)
     if conc is None:
         return {"exempt": False, "largestPositionShare": None, "attributedShare": None, "pass": False}
     return {"exempt": False, "largestPositionShare": conc["largestShareMean"], "attributedShare": conc["attributedMean"],
@@ -960,7 +1019,8 @@ def measure_recorded_route(rpc, recorder, portal, usdc, asset, block, window=600
         logs = v4_history_logs(rpc, [pool_id], frm + 1, block)
     start = samples[0] if samples else (0, 0, 0, 0)
     out["c"] = recorded_concentration(start[2], start[1], [lg for lg in logs if lg["topics"][0] in (T_SWAP4, T_MODLIQ)],
-                                      start[0] or frm, block, locker_pool)
+                                      start[0] or frm, block, locker_pool,
+                                      lambda slot: rpc.storage(POOL_MANAGER, slot, frm), pool_id)
     if samples and int(hooks, 16):
         usdc_is_token0 = native or c0 == usdc.lower()
         depth = usdc_depth_usd(samples[-1][2], samples[-1][1], usdc_is_token0, 18 if native else 6)
@@ -1139,7 +1199,8 @@ def measure(rpc, block, log_progress=True, v4_index=None):
         out["pools"][key] = {
             "quote": q, "index": i, "route": i is not None, "venue": ALL_VENUES[kind][0], "factory": ALL_VENUES[kind][1],
             "venueKey": kind, "approvedAtDeploy": kind in VENUE, **code, "codeAtHistoryStart": existed,
-            "positions7d": position_concentration(st0["liquidity"], st0["tick"], evs, frm, block),
+            "positions7d": position_concentration(st0["liquidity"], st0["tick"], evs, frm, block,
+                                                  v3_start_positions(ch, pool, evs, frm) if existed else {}),
             "pool": pool, "token0": t0, "token1": t1, "quoteIsToken0": t0.lower() == QUOTES[q].lower(), "feePpm": fee,
             "tickSpacing": spacing, **st, "oldestObservationAgeS": ts - ob["blockTimestamp"],
             "observationInitialized": ob["initialized"],

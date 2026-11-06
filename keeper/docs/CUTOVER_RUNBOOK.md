@@ -308,7 +308,8 @@ transaction it already broadcast.
    `send.json` `modules.ops: true`. Repeat the §0 item 4 disjointness check now, with `wallets[]` filled in.
    Note the UTC time `ON` once the first `/status` shows the lanes (the start of §C).
 4. **First sends.** Within minutes: `/status` `sends[]` gains rows, `lastSuccessfulSendAt` is set,
-   `successRate10m` ≥ 0.5, `/healthz` 200. At any sign of trouble, step 1 of §D (`"send": false`) is immediate.
+   `successRate10m` ≥ 0.5, `/healthz` 200. At any sign of trouble, step 1 of §D (`modules.p6p7` and `modules.p8`
+   `false`, `send` left `true`; round 8 T4) is immediate.
 
 ## C. Acceptance window (24–72 h after `ON`)
 
@@ -328,8 +329,19 @@ gas criteria. The backlog criterion covers P6/P7 targets only; for P8 read the `
 | **C.1 Backlog drained** | no P6/P7 target ≥ $1 older than 1 h; none of the backlog alerts firing | `backlog-drained` (`staleOverUsd1For1h`, `examples`, `queuedTargets`, `queuedUsd`) | `portals[].targets`, `collectable`, `unallocatedQuote`, `unallocatedToken`, `creatorCredit`, `largeLaunches` = `[]`, `oldestLargeTargetAt` = `null` | `backlog:<portal>`, `single-launch:<portal>:<token>`, `old-target:<portal>` |
 | **C.2 0 duplicate or no-op sends** | 0 included sends that proved nothing or only part (`no-proof`, `partial`); 0 duplicates: a later separate send request (fee-bump replacements share one and never count) carrying a target of an earlier included send, either sent while the earlier one was still unsettled, or, for P6/P7, after the earlier one proved that target. P8, P9, holder and top-up targets keep one id for every repeat, so a repeat after settlement is normal | `no-duplicate-or-noop-sends` (`noop[]`, `duplicates[]`; `reverted[]` shown too, each one to be investigated) | `sends[]` (`attempts` vs `proved` per wallet), `successRate10m` | `silent-noop:<module>:<kind>`, `reverted:<module>:<kind>` (events: resolved on delivery, so read them from the command, not `/status`) |
 | **C.3 No wedged lane** | no halted lane; no send pending over 10 min; none of the sender alerts firing | `no-wedged-lane` (`halted`, `pendingOver10min`, `firing`); `inFlight[]` (any age) | `/healthz` `unhealthy` has no `lane-halted:<wallet>` | `second-sender:*`, `lease-lost:*`, `nonce-gap:*`, `unsettled:*`, `stuck:*` |
-| **C.4 Alerts quiet** | `/healthz` healthy; no alert first raised in the window or still firing, except `oldest-target`, `legacy:balance:*`, `v3:balance:*` (and the engine's internal `condition:*` delay timers, which are not alerts). `send-idle` from the shadow must have resolved | `alerts-quiet` (`healthy`, `unhealthy`, `alerts`) | `/healthz` 200; `alerts`, `alertsFiring` | all of HANDOFF §6 |
+| **C.4 Alerts quiet** | `/healthz` healthy; no alert first raised in the window or still firing, except `oldest-target`, `legacy:balance:*`, `v3:balance:*` (and the engine's internal `condition:*` delay timers, which are not alerts), **and Portal 9's own alerts** (round 8 T4, below). `send-idle` from the shadow must have resolved | `alerts-quiet` (`healthy`, `unhealthy`, `alerts`; Portal 9's under `portal9`, not judged) | `/healthz` 200; `alerts`, `alertsFiring` | all of HANDOFF §6 |
 | **C.5 Gas per action within range** | for each kind the old keeper also sent, the GK's median gas per duty ≤ 1.5 × the old keeper's median from the final shadow (`oldKeeperGas`, built from its sends where every duty proved work). Kinds it never sent (hub top-ups, holder claims, P9) are listed under `notCompared`, not judged. 1.5× allows the cold/warm storage mix, which moved means by +22–51 % in the soak (`AUDIT_STEP2_2026-10-06.md` §9) | `gas-per-duty-in-range` (`gas`, `checks[]` with `ratio`) | `dailyBurnUsd`; `wallets[].balanceUsd` | `wallet-low:*`, `hub-low:*`, `gas-price-skew:*` |
+
+**C.4 and Portal 9 (round 8 T4).** The window judges the move of Portals 6, 7 and 8 off the old keeper. Portal 9 has
+no old keeper (§E), and some of its alerts stand by design from deploy day (`p9:twap-guard-missing:XAUM`,
+`p9:cto-inactive`), so with Portal 9 live C.4 could never pass. The command leaves out of C.4, and lists under
+`alerts-quiet` `portal9`, every key matching `p9:*` (the add-on's `p9:addon-*` included), `p9-*` (`p9-reorg-loop:*`,
+`p9-receipt:*`), `c9:*`, the P9 planner's `reverted:<token>:<group>`, `silent-noop:p9-fallback:*`, and the sender's
+`reverted:p9:*`, `silent-noop:p9:*`, `reverted:addon:*`, `silent-noop:addon:*`, the Portal 9 holder rescan's
+`holders:rescan-added:p9:*` and `holders:rescan-error:p9`, and `holder-p9-gate-off` (`PORTAL9_ALERTS`,
+`src/core/cutover/store.ts`). Read that list with the Portal 9 checks of §E. Still judged: `v4-protocol-fee*` (it
+watches Portal 8 pools too), `rpc:*`, every sender, lane and wallet alert (the lanes are shared), and everything of
+P6/P7/P8. C.2 to C.5 still read the whole journal, P9 included.
 
 `gas-per-duty-in-range` is `null` (exit 3) without `--baseline`, when no kind is in both, or while some included
 sends from the last 24 h have no recorded gas cost yet. The crank records each one within about a minute
@@ -342,20 +354,38 @@ until the old service is removed.
 
 ## D. Rollback
 
-1. **Stop the GK signing now:** set `"send": false` in `/state/config/send.json`. It is read on every signature, so
-   it takes effect with no restart (HANDOFF step 5). Lanes keep watching what they already sent.
-2. **Make sure nothing of the GK's is pending.** In the GK shell, until it exits 0 (`"inFlight": []`; exit 2 while
-   anything is pending or included but not yet settled):
+1. **Stop the GK's Portal 6/7 and Portal 8 sends now:** in `/state/config/send.json` set `modules.p6p7: false` and
+   `modules.p8: false`, and **leave `"send": true`** and every other switch as it is. It is read on every signature,
+   so it takes effect with no restart (HANDOFF step 5). Lanes keep watching what they already sent; an explicit
+   `false` also cancels that module's pending nonce (R2-K-5, `module-off-cancel:*`). `modules.p8: false` also stops
+   the holder process's Portal 8 dividend pushes, if `holderFile` had reached `p8: true` (the holder gate needs `p8`),
+   so the old keeper's dividend schedule must be back on too (step 4).
+   **Round 8 T4: not `"send": false`.** `send` is the switch of every module (`send-control.ts`), so `false` also
+   stops the Portal 9 cranks, the holder lane's Portal 9 dividend pushes and the add-on's feeding duty, which no other
+   keeper runs (§E); a recorder left unfed goes `Stale` after `maxAge` and every M3 quote stops pricing. Use
+   `"send": false` only before Portal 9 is deployed (it is then the same thing), or as the emergency stop of
+   everything, with Portal 9 down on purpose (HANDOFF step 5).
+2. **Make sure nothing of the GK's Portal 6/7 or 8 work is pending.** In the GK shell, until it exits 0
+   (`"inFlight": []`; exit 2 while any P6/P7 or P8 row is pending or included but not yet settled):
    ```sh
-   node /app/scripts/cutover-compare.ts inflight; echo "exit $?"
+   node /app/scripts/cutover-compare.ts inflight --modules p6p7,p8; echo "exit $?"
    ```
+   Without `--modules` it lists every module's rows, and with Portal 9 live it may never reach 0 (P9 and the add-on
+   keep sending on the same lanes).
    Then, for each GK wallet on two endpoints, `cast nonce 0xGK --block latest` = `--block pending`. A GK send
    still pending cannot collide with the old keeper's nonces (separate wallets). It can only make one duplicate crank
-   when the old keeper restarts, so waiting is about gas, not safety. If a send stays pending (underpriced, and with
-   sending off no fee bump can be signed), it is a `stuck:*` / `unsettled:*` case: HANDOFF step 5.
-3. **Return the GK to shadow mode:** `KEEPER_SEND=0`, unset the keystore and signer variables (HANDOFF 1.4), and
-   redeploy. It keeps planning, recording `target_history` and alerting, so the next attempt can start from a fresh
-   shadow. To stop it entirely instead, use bootstrap mode (`KEEPER_BOOTSTRAP=1`, HANDOFF step 0).
+   when the old keeper restarts, so waiting is about gas, not safety. The `cast nonce` check reads the whole wallet,
+   so with Portal 9 live a P9 send can make the two differ for a moment: repeat it, and trust `inflight --modules`.
+   If a send stays pending (underpriced; a cancelled module's row follows the rebroadcast rules within the fee
+   ceiling), it is a `stuck:*` / `unsettled:*` case: HANDOFF step 5.
+3. **Return the GK's Portal 6/7/8 side to shadow mode.** *Before Portal 9 is deployed:* `KEEPER_SEND=0`, unset the
+   keystore and signer variables (HANDOFF 1.4), and redeploy. *With Portal 9 live (round 8 T4):* keep `KEEPER_SEND=1`,
+   the keystores and `send: true` (Portal 9 and the add-on need them); set `p6p7.yaml` `mode: MONITOR`, `send: false`,
+   `p8.yaml` `mode: MONITOR`, `send: false` (keep its `params.portal` and `params.fromBlock`: the C9 watch needs
+   them, R2-K-3), and redeploy; `holderFile` may stay as it is (with `modules.p8` false no Portal 8 dividend push
+   goes out); `modules.p6p7` and `modules.p8` stay `false`. Either way it keeps planning P6/P7, recording `target_history` and alerting, so the next
+   attempt can start from a fresh shadow. To stop it entirely instead, use bootstrap mode (`KEEPER_BOOTSTRAP=1`,
+   HANDOFF step 0), which with Portal 9 live stops Portal 9 too.
 4. **Restart the old keeper** (re-enable its deployment and its cron schedule). Check that its wallets send again
    (`cast nonce` rising, or a shadow run over the last hour).
 
@@ -378,11 +408,14 @@ themselves (60 s) and matter only to the GK.
   wallet, and no GK wallet may be any launch's creator or payee (`p9:r-cr-7:<token>`). `eth_simulateV1` should be
   served (HANDOFF step 2); without it P9 runs only in the degraded mode on the `eth_call` fallback, with the critical
   `rpc:simulate-fallback` alert (DR-K-13; `rpc:simulate-unsupported` no longer exists).
-- **P9 acceptance** uses the same command: criteria C.2–C.5 read the whole journal, P9 included. C.1 is P6/P7 only.
-  For P9 read `/status` (the P9 entry in `portals[]`) and the P9 alerts: `p9:plan-error:*`, `p9:refusing:*`,
-  `p9:buy-backlog:*`, `p9:keeper-tx-stale`, `p9:keeper-pass-stale`, `p9-reorg-loop:*`.
+- **P9 acceptance** uses the same command: criteria C.2, C.3 and C.5 read the whole journal, P9 included. C.1 is
+  P6/P7 only, and since round 8 T4 C.4 leaves Portal 9's alerts out (they are listed under `alerts-quiet`
+  `portal9`). For P9 read `/status` (the P9 entry in `portals[]`), that `portal9` list and the P9 alerts:
+  `p9:plan-error:*`, `p9:refusing:*`, `p9:buy-backlog:*`, `p9:keeper-tx-stale`, `p9:keeper-pass-stale`,
+  `p9-reorg-loop:*`. Some stand by design (`p9:twap-guard-missing:<quote>` from deploy day, `p9:cto-inactive`).
 - **P9 rollback** is `send.json` `modules.p9: false`. P9 duties then wait, because there is no other keeper. P9 is
-  never shadowed against anything.
+  never shadowed against anything. The add-on's feeding duty has its own switch, `modules.addon` (`modules.p9` does
+  not stop it); the §D rollback of Portals 6/7/8 touches neither.
 
 ## F. What is and is not verified
 

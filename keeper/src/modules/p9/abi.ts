@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { decodeErrorResult } from 'viem';
+import { decodeErrorResult, parseAbiItem } from 'viem';
 import { formatAbiItem } from 'viem/utils';
 import type { Abi, AbiEvent, Hex } from 'viem';
 type AbiError = Extract<Abi[number], { type: 'error' }>;
@@ -35,4 +35,21 @@ export function revertName(data: unknown): string | undefined {
     catch {
         return undefined;
     }
+}
+
+/**
+ * Round 8 T8 (T16): Uniswap v4 wraps a revert from a token transfer or a hook call as
+ * `WrappedError(address target, bytes4 selector, bytes reason, bytes details)` (selector 0x90bfb865), so Arc USDC's
+ * `Error("Blocked address")` inside a v4 settle arrives one (or more) levels deep. The innermost `reason` that is not
+ * itself a WrappedError, or the data unchanged when it is not one. At most 4 levels.
+ */
+export const WRAPPED_ERROR_SELECTOR = '0x90bfb865';
+const WRAPPED_ERROR = [parseAbiItem('error WrappedError(address target, bytes4 selector, bytes reason, bytes details)')];
+export function unwrapRevert(data: unknown): unknown {
+    let d = data;
+    for (let i = 0; i < 4 && typeof d === 'string' && d.toLowerCase().startsWith(WRAPPED_ERROR_SELECTOR); i++) {
+        try { d = (decodeErrorResult({ abi: WRAPPED_ERROR, data: d as Hex }).args as readonly unknown[])[2]; }
+        catch { return d; }
+    }
+    return d;
 }

@@ -351,9 +351,9 @@
   {
    "id": "D3-73",
    "file": "tools/deploy-config/verify_batch.py",
-   "find": "    why = addon_batch.after_12_11b_problem(_MANIFEST[\"man\"] if _MANIFEST[\"path\"] else None, nonce, rpc, predicted,\n                                           cfg[\"addresses\"][\"safe\"])\n    if why:",
-   "replace": "    why = addon_batch.after_12_11b_problem(_MANIFEST[\"man\"] if _MANIFEST[\"path\"] else None, nonce, rpc, predicted,\n                                           cfg[\"addresses\"][\"safe\"])\n    if False:",
-   "desc": "no 12.11b gate"
+   "find": "                                           cfg[\"addresses\"][\"safe\"], _MANIFEST[\"path\"])\n    if why:\n        raise Refused(f\"{batch['meta']['name']}: {why}\")\n\n\ndef check_batch_config",
+   "replace": "                                           cfg[\"addresses\"][\"safe\"], _MANIFEST[\"path\"])\n    if False:\n        raise Refused(f\"{batch['meta']['name']}: {why}\")\n\n\ndef check_batch_config",
+   "desc": "no 12.11b gate (round 8: re-pointed past the manifest path argument)"
   },
   {
    "id": "D3-74",
@@ -379,9 +379,9 @@
   {
    "id": "D3-77",
    "file": "tools/deploy-config/verify_batch.py",
-   "find": "            and len(batch[\"transactions\"]) == 1):  # (an admission's setPricePools needs its admitQuote: post-check)",
-   "replace": "            ):  # (an admission's setPricePools needs its admitQuote: post-check)",
-   "desc": "an admission simulated call by call"
+   "find": "            and (len(batch[\"transactions\"]) == 1  # (an admission's setPricePools needs its admitQuote: post-check)",
+   "replace": "            and (True  # (an admission's setPricePools needs its admitQuote: post-check)",
+   "desc": "an admission simulated call by call (round 8: re-pointed; the condition also admits C3's two-call ops)"
   },
   {
    "id": "D3-78",

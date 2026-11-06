@@ -138,6 +138,15 @@ export const skipRunKey = (module: string, target: string) => `skip-run:${module
  * condition alert is raised (warn: once, then on the usual backoff while the run goes on). Run B18 item 1: shared with the
  * add-on's duty, whose poke the preflight refused before signing, so both kinds of skip count toward one run.
  */
+/**
+ * Round 8 T8: end a skip run without a proved send (the work went away: done by another sender, or no longer due, so no
+ * paid no-op is coming). Deletes the run and resolves its alert; true when there was a run.
+ */
+export function clearSkipRun(store: Store, key: string, now: number): boolean {
+  if (store.db.run("DELETE FROM keeper_runtime WHERE key=?", key).changes === 0) return false;
+  resolveAlert(store, key, now);
+  return true;
+}
 export function recordSkipRun(store: Store, log: Logger, r: { key: string; module: string; target: string; threshold: number; reason: number; hash?: string | null | undefined; block?: number | null | undefined; detail?: string | null | undefined }, now: number): number {
   const prev = store.db.get<{ value: string }>("SELECT value FROM keeper_runtime WHERE key=?", r.key);
   const run = (prev ? Number((JSON.parse(prev.value) as { run: number }).run) : 0) + 1;

@@ -349,13 +349,19 @@ def addon_plan(cfg, contracts):
             "quotes": {}, "pools": {},
             "keepers": sorted(lo(k) for k, on in (a.get("keepers") or {}).items() if on is True),
             "namedHooks": sorted(lo(k) for k, on in (a.get("namedHooks") or {}).items() if on is True),
-            "feeds": {}, "bands": {}, "priced": []}
+            "feeds": {}, "bands": {}, "priced": [], "prices": {}}
     quotes = cfg.get("quotes") or {}
     assets = a.get("assets") or {}
     for name, blk in assets.items():
         addr = lo((quotes.get(name) or {}).get("address") or blk.get("address"))
         if isinstance(blk.get("price"), dict) or blk.get("clearPrice") is True:
             plan["priced"].append(addr)
+            # Round 8 (T11): the Safe's price and expiry are the config's (the last event of the asset), or it is cleared
+            if blk.get("clearPrice") is True:
+                plan["prices"][addr] = {"cleared": True}
+            else:
+                plan["prices"][addr] = {"cleared": False, "price": int(blk["price"]["priceUsd1e18"]),
+                                        "expiry": int(blk["price"]["expiry"])}
         f = blk.get("feed")
         if isinstance(f, dict) and blk.get("removeFeed") is not True:
             k = f["key"]
@@ -404,7 +410,7 @@ def apply_addon_plan(exp, plan):
         for e in p["pools"]:
             e["reader"] = exp["priceReaders"].get(e["kind"])
         exp["pricePools"][addr] = p
-    exp["addon"] = {k: plan[k] for k in ("recorder", "feed", "keepers", "namedHooks", "feeds", "bands", "priced")}
+    exp["addon"] = {k: plan[k] for k in ("recorder", "feed", "keepers", "namedHooks", "feeds", "bands", "priced", "prices")}
     return exp
 
 
@@ -570,11 +576,11 @@ def replay(events, defaults):
             elif n == "FeedRemoved":
                 ad["feeds"].pop(a["asset"], None)
             elif n == "PriceSet":
-                ad["pricedAssets"][a["asset"]] = ref(e)
+                ad["pricedAssets"][a["asset"]] = dict(ref(e), cleared=False, price=a["price"], expiry=a["expiry"])
                 if a["overrideUsed"]:
                     ad["overrides"].append(dict(ref(e), asset=a["asset"], oldPrice=a["oldPrice"], price=a["price"]))
             elif n == "PriceCleared":
-                ad["pricedAssets"][a["asset"]] = ref(e)
+                ad["pricedAssets"][a["asset"]] = dict(ref(e), cleared=True)
         elif e["cls"] == ACTIVITY:
             st["activity"][f"{c}.{n}"] = st["activity"].get(f"{c}.{n}", 0) + 1
             if n == "OpeningBuy":  # V5: the dev-lock canary's amount is checked against its opening buy
@@ -812,6 +818,19 @@ def compare(exp, st):
         for asset, x in got["pricedAssets"].items():
             if lo(asset) not in want["priced"]:
                 d("EXTRA", "addon", f"prices.{asset}", at=x, note="a price for an asset the config's addon block does not name")
+                continue
+            w = (want.get("prices") or {}).get(lo(asset))  # round 8 (T11): the Safe's price and expiry are the config's
+            if w is None:
+                continue
+            at = {k: x[k] for k in ("block", "tx", "logIndex") if k in x}
+            if w["cleared"] or x.get("cleared"):
+                scalar("addon", f"prices.{asset}.cleared", w["cleared"], bool(x.get("cleared")), at)
+            else:
+                scalar("addon", f"prices.{asset}.price", w["price"], x.get("price"), at)
+                scalar("addon", f"prices.{asset}.expiry", w["expiry"], x.get("expiry"), at)
+        for asset in (want.get("prices") or {}):
+            if asset not in {lo(x) for x in got["pricedAssets"]}:
+                d("MISSING", "addon", f"prices.{asset}")
 
     # --- one-shot basket-factory pointers
     for key, label in (("registryBasketFactory", "QuoteRegistry"), ("routerBasketFactory", "FeeRouter")):

@@ -17,7 +17,7 @@ import { holderPolicy } from '../src/modules/holders/runtime.ts';
 import { ledgerPolicy } from '../src/modules/ledger/runtime.ts';
 import { p8Config } from '../src/modules/p8/config.ts';
 import { parseTwapGuard } from '../src/modules/p9/monitor-twap-guard.ts';
-import { ADDON_MAX_DEV_TICKS, ADDON_SKIP_RUN_ALERT, parseAddonConfig } from '../src/modules/p9/addon.ts';
+import { ADDON_MAX_DEV_TICKS, ADDON_REF_BLOCKS, ADDON_SKIP_RUN_ALERT, parseAddonConfig } from '../src/modules/p9/addon.ts';
 import { parseAddonMonitor } from '../src/modules/p9/monitor-addon.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -79,10 +79,10 @@ test('B8 item 7: every example loads through the real validators, and a host bui
         // (uncommented here, through the real parser); the monitor file's is present with enabled false (JSON has no comments).
         assert.equal((cfg.modules.p9!.params as { addon?: unknown }).addon, undefined, 'p9.yaml: the addon block is commented');
         const p9Text = readFileSync(ex('config/modules/p9.yaml.example'), 'utf8');
-        const block = p9Text.split('\n').filter(l => /^  # {1,}/.test(l) && /^  # (addon:|  (recorder|keeper|feeds|fromBlock|maxDevTicks|pokeSkipRunAlert):)/.test(l)).map(l => l.replace(/^  # /, ''));
-        assert.equal(block.length, 7, 'the block, whole');
+        const block = p9Text.split('\n').filter(l => /^  # {1,}/.test(l) && /^  # (addon:|  (recorder|keeper|feeds|fromBlock|maxDevTicks|pokeSkipRunAlert|refBlocks):)/.test(l)).map(l => l.replace(/^  # /, ''));
+        assert.equal(block.length, 8, 'the block, whole');
         const uncommented = parseAddonConfig((parse(block.join('\n')) as { addon: unknown }).addon)!;
-        assert.deepEqual([uncommented.feeds, uncommented.maxDevTicks, uncommented.pokeSkipRunAlert], ['all', ADDON_MAX_DEV_TICKS, ADDON_SKIP_RUN_ALERT], 'the commented values are the defaults');
+        assert.deepEqual([uncommented.feeds, uncommented.maxDevTicks, uncommented.pokeSkipRunAlert, uncommented.refBlocks], ['all', ADDON_MAX_DEV_TICKS, ADDON_SKIP_RUN_ALERT, ADDON_REF_BLOCKS], 'the commented values are the defaults');
         const addonMonitor = parseAddonMonitor(monitorExample.addon)!;
         assert.deepEqual([addonMonitor.enabled, Object.keys(addonMonitor.m1Pools)], [false, []]);
         assert.deepEqual((monitorExample.readers as Record<string, unknown>)['0x0000000000000000000000000000000000000933'], { mode: 'recorded', recorder: '0x0000000000000000000000000000000000000941' });

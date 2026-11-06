@@ -1,0 +1,44 @@
+{
+ "_comment": "Round 8 (T10): the economic pin. Its own suite.",
+ "tests": [
+  "python3",
+  "-m",
+  "unittest",
+  "discover",
+  "-f",
+  "-s",
+  "tools/deploy-config",
+  "-p",
+  "test_arc_constants.py"
+ ],
+ "mutants": [
+  {
+   "id": "R8-30",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "        if not remeasure.in_band(old_i, new_i, f):",
+   "replace": "        if False:",
+   "desc": "T10: no band"
+  },
+  {
+   "id": "R8-31",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "            band(f\"quotes.{name}.minCrankRaw\", w.get(\"minCrankRaw\"), g.get(\"minCrankRaw\"), remeasure.BANDS[\"minCrankRaw\"])",
+   "replace": "            pass",
+   "desc": "T10: minCrankRaw not banded"
+  },
+  {
+   "id": "R8-32",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "                band(path + \".twapWindow\", primary, p.get(\"twapWindow\"), remeasure.BANDS[\"twapWindow\"])",
+   "replace": "                pass",
+   "desc": "T10: a new pool's window not banded"
+  },
+  {
+   "id": "R8-33",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "    bad = [m for p, m in found if p not in acc]",
+   "replace": "    bad = []",
+   "desc": "T10: every finding accepted"
+  }
+ ]
+}

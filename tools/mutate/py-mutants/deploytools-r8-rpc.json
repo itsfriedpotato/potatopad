@@ -1,0 +1,23 @@
+{
+ "_comment": "Round 8 (T12 a): the official host by host. Its own suite.",
+ "tests": [
+  "python3",
+  "-m",
+  "unittest",
+  "discover",
+  "-f",
+  "-s",
+  "tools/deploy-config",
+  "-p",
+  "test_rpc.py"
+ ],
+ "mutants": [
+  {
+   "id": "R8-40",
+   "file": "tools/deploy-config/rpc.py",
+   "find": "    return host_of(url).lower() in official_hosts()\n",
+   "replace": "    return _norm(url) in map(_norm, OFFICIAL_ENDPOINTS)\n",
+   "desc": "T12 a: back to the URL match"
+  }
+ ]
+}

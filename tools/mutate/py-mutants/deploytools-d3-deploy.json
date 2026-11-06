@@ -64,9 +64,9 @@
   {
    "id": "D3-8",
    "file": "tools/portal9-broadcast",
-   "find": "        require_stage_b(a.rpc_url, json.load(f))",
-   "replace": "        json.load(f)",
-   "desc": "T1: no stage B read"
+   "find": "    require_stage_b(a.rpc_url, predicted)\n",
+   "replace": "    pass\n",
+   "desc": "T1: no stage B read (round 8: re-pointed; addon_main reads the predicted file once for two gates)"
   },
   {
    "id": "D3-9",

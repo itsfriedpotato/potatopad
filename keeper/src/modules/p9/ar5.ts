@@ -25,6 +25,7 @@ import type { Action as SendAction } from '../../core/sender/index.ts';
 import { raiseAlert, resolveAlert } from '../../core/alerts/index.ts';
 import { getRuntime, setRuntime } from '../../core/api/observations.ts';
 import type { Launch } from './read.ts';
+import { unwrapRevert } from './abi.ts';
 
 /** About one hour at Arc's 0.5 s blocks: how long a blocklisted target waits before its next simulation. */
 export const AR5_HOLD_BLOCKS = 7200n;
@@ -43,7 +44,11 @@ export function ar5Revert(revert: string | undefined): { message: string } | und
     if (!revert) return undefined;
     let parsed: { error?: unknown; message?: unknown; data?: unknown } | undefined;
     try { parsed = JSON.parse(revert) as typeof parsed; } catch { parsed = undefined; }
-    const data = parsed && typeof parsed === 'object' ? parsed.data : undefined;
+    // Round 8 T8 (T16): inside a v4 settle the token's revert comes wrapped in WrappedError (0x90bfb865): unwrap it.
+    // revertText also keeps the inner revert as `inner`, so a long WrappedError cut at its length limit still decodes.
+    const raw = parsed && typeof parsed === 'object' ? parsed.data : undefined;
+    const inner = parsed && typeof parsed === 'object' ? (parsed as { inner?: unknown }).inner : undefined;
+    const data = typeof inner === 'string' && ERROR_SELECTOR.test(inner) ? inner : unwrapRevert(raw);
     if (typeof data === 'string' && ERROR_SELECTOR.test(data)) {
         try {
             const d = decodeErrorResult({ abi: ERROR_STRING, data: data as Hex });

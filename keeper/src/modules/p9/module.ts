@@ -10,6 +10,8 @@ import type { PoolCandidate } from './planner.ts';
 import type { Launch, Log } from './read.ts';
 import { event } from './abi.ts';
 import { canonicalJson } from './persistence.ts';
+import type { P9Store } from './persistence.ts';
+import { clearSkipRun } from '../../core/sender/index.ts';
 import { admitReorgRecovery, settleReorgAlert } from './reorg.ts';
 import { activeP9Quarantine, applyP9Clear, isP9Quarantined, quarantineP9Position } from './quarantine.ts';
 import { clearRequests, P9_MODULE, refuseClear } from '../../core/registry/quarantine.ts';
@@ -297,4 +299,26 @@ export class P9Module {
         }
         return result;
     }
+}
+
+/**
+ * Round 8 T8: a P9 skip run (`skip-run:p9:<target>`, run B13 item 9) used to end only with a proved send of its target,
+ * so once the work went away (another sender cranked it, the budget fell under minCrankRaw) the warn stood forever.
+ * After a completed plan of `token` at `block`, a run whose target the plan did not consider (not among its actions,
+ * refusals or AR-5 holds), that has no send in flight, and, for a crank, whose group is due (a group held by its own
+ * schedule after a skip is not "gone": its next due pass decides) is cleared and its alert resolved. Returns the
+ * targets cleared.
+ */
+export function settleSkipRuns(store: P9Store, token: string, plan: { actions: readonly { targets: readonly string[] }[]; refused: readonly { target: string }[]; held: readonly string[] },
+    block: bigint, inFlight: (target: string) => boolean, now = Date.now()): string[] {
+    const prefix = 'skip-run:p9:', considered = new Set([...plan.actions.flatMap(a => a.targets), ...plan.refused.map(r => r.target), ...plan.held].map(t => t.toLowerCase()));
+    const cleared: string[] = [];
+    for (const { key } of store.store.db.all<{ key: string }>("SELECT key FROM keeper_runtime WHERE key LIKE ? ESCAPE '\\'", `${prefix}${token.toLowerCase().replace(/[%_\\]/g, c => '\\' + c)}:%`)) {
+        const target = key.slice(prefix.length), kind = target.split(':')[1];
+        if (considered.has(target.toLowerCase()) || inFlight(target)) continue;
+        const group = kind === 'crankBuy' ? 0 : kind === 'crankLiquidity' ? 1 : undefined;
+        if (group !== undefined && !store.due(token as Address, group, block)) continue;
+        if (clearSkipRun(store.store, key, now)) cleared.push(target);
+    }
+    return cleared;
 }

@@ -309,5 +309,50 @@ class ConfigInputs(unittest.TestCase):
         finally:
             os.unlink(t.name)
 
+
+class R8T2OnlyV141(unittest.TestCase):
+    """Round 8 (T2): verify_batch.py accepts only v1.4.1's MultiSendCallOnly, so the deploy check refuses a v1.5.0 Safe up
+    front with the reason; the decoder (verify, --samples) still reads v1.5.0 creations."""
+
+    class FixtureRpc:
+        def __init__(self, f):
+            self.f, self.methods = f, []
+
+        def call(self, method, params, cache=True):
+            self.methods.append(method)
+            if method == "eth_chainId":
+                return hex(5042)
+            if method == "eth_getTransactionByHash":
+                return self.f["tx"]
+            if method == "eth_getTransactionReceipt":
+                return self.f["receipt"]
+            if method == "eth_getCode":
+                raise AssertionError("the v1.5.0 refusal came after a code read: not up front")
+            raise AssertionError(method)
+
+    def cfg_for(self, f):
+        cfg = copy.deepcopy(CONFIG)
+        cfg["addresses"]["safe"], cfg["addresses"]["safeCreationTx"] = f["safe"], f["tx"]["hash"]
+        return cfg
+
+    def test_R8_T2_a_v150_safe_is_refused_before_any_code_read(self):
+        import safe_creation
+        rpc = self.FixtureRpc(TO_L2_150)
+        with self.assertRaises(Refused) as e:
+            safe_creation.verify_config(self.cfg_for(TO_L2_150), rpc)
+        msg = " ".join(e.exception.failures)
+        for want in ("v1.5.0", "v1.4.1 Safe only", "0x9641d764fc13c8B624c04430C7356C1C7C8102e2", "bundle 1"):
+            self.assertIn(want, msg)
+        self.assertNotIn("eth_getCode", rpc.methods)
+
+    def test_R8_T2_the_decoder_still_reads_v150(self):
+        self.assertEqual(run(TO_L2_150)["version"], "1.5.0")
+        self.assertIsNone(sc_mod.version_problem("1.4.1"))
+        self.assertIsNotNone(sc_mod.version_problem("1.5.0"))
+
+    def test_R8_T2_the_pinned_multisend_is_verify_batchs(self):
+        import verify_batch
+        self.assertEqual(verify_batch.multisend_call_only().lower(), sc_mod.V141_MULTISEND_CALL_ONLY.lower())
+
 if __name__ == "__main__":
     unittest.main()

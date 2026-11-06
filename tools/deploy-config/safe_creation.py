@@ -287,6 +287,29 @@ def fetch(rpc, txh, cache=False):
             rpc.call("eth_getTransactionReceipt", [txh], cache=cache))
 
 
+# Round 8 (T2): the deploy takes a v1.4.1 Safe only. verify_batch.py accepts only v1.4.1's MultiSendCallOnly
+# (MULTISEND_CALL_ONLY in CanaryPortal9.s.sol, pinned code hash MULTISEND_CODE_HASH); a v1.5.0 Safe proposes every batch
+# through v1.5.0's 0xA83c336B20401Af773B6219BA5027174338D1836, so bundle 1 would stop after the line is already bound to that
+# Safe. The decoding (verify, --samples) still knows v1.5.0; only the deploy's own Safe is refused.
+DEPLOY_SAFE_VERSION = "1.4.1"
+V141_MULTISEND_CALL_ONLY = "0x9641d764fc13c8B624c04430C7356C1C7C8102e2"
+
+
+def version_problem(ver):
+    """Round 8 (T2): why a Safe of version `ver` cannot run the deploy, or None for v1.4.1."""
+    if ver == DEPLOY_SAFE_VERSION:
+        return None
+    return (f"the Safe is v{ver}, and the deploy takes a v{DEPLOY_SAFE_VERSION} Safe only: verify_batch.py accepts only "
+            f"v{DEPLOY_SAFE_VERSION}'s MultiSendCallOnly {V141_MULTISEND_CALL_ONLY}, so a v{ver} Safe would stop the deploy at "
+            "bundle 1, after the line is bound to it. Create a NEW v1.4.1 Safe in the Safe UI (runbook §1 row 1)")
+
+
+def safe_version_of_factory(sc, factory):
+    """The Safe version the config's proxyFactories entry `factory` creates, or None (not a listed factory)."""
+    pf, pv = sc.get("proxyFactories") or [], sc.get("proxyVersions") or []
+    return {f.lower(): v for f, v in zip(pf, pv)}.get((factory or "").lower())
+
+
 # PH-7 (pre-handoff review 2026-10-06 (h)): the SafeProxy runtime code hash of each version, as measure.py measured it
 # (IA-F3: the canonical factory's proxyCreationCode and 13 real Arc proxies agree; committed config at 23,926,200).
 CANONICAL_PROXY_CODE_HASHES = {
@@ -340,7 +363,13 @@ def verify_config(cfg, rpc):
     tx, rc = fetch(rpc, txh)
     if not rc:
         raise Refused(["the creation transaction's receipt was not found (not mined, or the wrong hash)"])
-    return verify(safe, tx, rc, cfg["safeChecks"], cfg["chainId"], live_code_hash(rpc, int(rc["blockNumber"], 16)))
+    ver = safe_version_of_factory(cfg["safeChecks"], (tx or {}).get("to"))
+    if ver is not None and version_problem(ver):  # round 8 (T2): up front, before the full verification
+        raise Refused([version_problem(ver)])
+    r = verify(safe, tx, rc, cfg["safeChecks"], cfg["chainId"], live_code_hash(rpc, int(rc["blockNumber"], 16)))
+    if version_problem(r["version"]):  # round 8 (T2): whatever the lookup above saw
+        raise Refused([version_problem(r["version"])])
+    return r
 
 
 def report(r):

@@ -9,6 +9,7 @@ import { p9Action, verifyP9 } from './receipts.ts';
 import type { OutcomeDetail } from './receipts.ts';
 import { alertText, firing, raiseAlert, resolveAlert } from '../../core/alerts/index.ts';
 import { nullLogger } from '../../core/log/index.ts';
+import { getRuntime, setRuntime } from '../../core/api/observations.ts';
 import { AllEndpointsFailed, DeterministicRpcError, EndpointFailure } from '../../core/rpc/errors.ts';
 import { AR5_HOLD_BLOCKS, ar5Parties, ar5Revert, clearAr5, holdAr5 } from './ar5.ts';
 export interface P9Addresses {
@@ -60,6 +61,8 @@ export const SIMULATE_CONCURRENCY = 8;
 export const BOND_REFRESH_FAILED_ALERT = 'p9:bond-refresh-failed';
 /** Run B16 item 2(a): a dividend holder that looks like a DEX pool (answers `factory()`) but cannot be marked: never paid. */
 export const UNMARKABLE_POOL_ALERT = 'p9:unmarkable-pool';
+/** Round 8 T8: how often the monitor simulates a quote's bond read (about 50 s at Arc's 0.5 s blocks; the stored bond price serves 119 blocks). */
+export const BOND_PROBE_BLOCKS = 100n;
 const MARK_POOL_ABI = parseAbi(['function markPool(address)']);
 /** An RPC that did not answer (every endpoint failed, a timeout), as opposed to an answer: a revert, or a reply that does not decode. */
 export function isTransportFailure(error: unknown): boolean {
@@ -229,6 +232,9 @@ export class P9Planner {
             this.reader.call<bigint>('Token', l.token, 'pendingOf', [holder], block),
         ])));
         const payable = holders.filter((_, i) => !reads[i]![0] && reads[i]![1] >= floor);
+        // Round 8 T8: a holder no longer payable (marked by anyone, so excluded, or its pending below the floor) is not
+        // gated again, so its `p9:unmarkable-pool` alert is settled here; before, it fired forever.
+        holders.forEach((holder, i) => { if (reads[i]![0] || reads[i]![1] < floor) this.settleUnmarkable(l.token, holder); });
         // Run B16 item 2(a) (AF-334): a holder with code is checked before it is paid: a markable pool is marked instead
         // (the mark forfeits its pending to the router; a payment would strand it in the pool), a pool that cannot be
         // marked is never paid (alerted).
@@ -251,6 +257,12 @@ export class P9Planner {
      * - code, the mark reverts, and the holder answers `factory()` with a non-zero address: `unmarkable` (a pool on a
      *   venue LineControl does not list, or one its factory does not confirm): never paid, `p9:unmarkable-pool` (warn);
      * - code, the mark reverts and no `factory()` answer (a wallet contract, a Safe): `pay`.
+     * Round 8 T8: `factory()` alone is not a pool: smart wallets answer it too (an ERC-4337 account naming its deployer),
+     * and were never paid. A holder that answers `factory()` is `unmarkable` only when it is also shaped like a pool of
+     * this token: `token0()` or `token1()` (Uniswap v2/v3, Slipstream, Aerodrome) or `coins(0)` or `coins(1)` (Curve)
+     * names the launch token. Anything else is `pay`. A pool of another shape that holds the token is paid as before
+     * the AF-334 gate (the venue list on LineControl is the real defence; a v4 pool is held by the PoolManager, which
+     * answers none of these).
      * An RPC failure (not an answer) throws: the holder is not paid this pass.
      */
     async poolGate(l: Launch, holder: Address, block: bigint, from?: Address): Promise<'pay' | 'mark' | 'unmarkable'> {
@@ -276,11 +288,27 @@ export class P9Planner {
             return 'pay';
         }
         if (factory.toLowerCase() === zeroAddress) { this.#settleUnmarkable(key); return 'pay'; }
+        if (!(await this.#pairOf(holder, l.token, block))) { this.#settleUnmarkable(key); return 'pay'; }
         raiseAlert(this.store.store, nullLogger, key, 'warn', { token: l.token, holder, factory, markRevert: revert, block: block.toString(),
             note: 'a dividend holder with code answers factory() but token.markPool(holder) reverts: it looks like a DEX pool the token cannot mark (its factory is not on LineControl.dexFactories, or the factory does not confirm it). Its dividends are NOT pushed (a pool would strand them, AF-334). If the factory should be listed, that is a Safe decision (LineControl.addDexFactory); the keeper never sends for it' }, Date.now());
         return 'unmarkable';
     }
     #settleUnmarkable(key: string) { resolveAlert(this.store.store, key); }
+    /** Round 8 T8: settle `p9:unmarkable-pool:<token>:<holder>` (the holder is no longer gated: marked, or not payable). */
+    settleUnmarkable(token: Address, holder: Address) { this.#settleUnmarkable(`${UNMARKABLE_POOL_ALERT}:${token.toLowerCase()}:${holder.toLowerCase()}`); }
+    /** Round 8 T8: does `holder` name `token` as one side of a pair (token0/token1) or a Curve coin (coins(0), coins(1))? */
+    async #pairOf(holder: Address, token: Address, block: bigint): Promise<boolean> {
+        const reads: [string, string, readonly unknown[]][] = [
+            ['function token0() view returns (address)', 'token0', []], ['function token1() view returns (address)', 'token1', []],
+            ['function coins(uint256) view returns (address)', 'coins', [0n]], ['function coins(uint256) view returns (address)', 'coins', [1n]]];
+        for (const [sig, name, args] of reads) {
+            try {
+                const side = await this.external<Address>(holder, sig, name, args, block);
+                if (typeof side === 'string' && side.toLowerCase() === token.toLowerCase()) return true;
+            } catch (error) { if (isTransportFailure(error)) throw error; }
+        }
+        return false;
+    }
     /**
      * Day-one D1 item 1: QuoteRegistry.refreshBondPrice(quote) insurance duty. Emits at most one refresh
      * per pass, and only when ALL hold: the duty is enabled (policy.bondRefresh set), the launch's quote is
@@ -307,22 +335,56 @@ export class P9Planner {
         // Symmetric band around the bond tick; the hook publishes the exact width (BOND_NEAR_TICKS).
         if (BigInt(Math.abs(bondTick - refTick)) > (near < 0n ? -near : near))
             return [];
-        // AF-20: a basket's refresh emits one BondPriceUpdated per non-USD constituent and none for the basket, so
-        // its proof names every one of them. A basket of USD constituents only has nothing to refresh.
-        const match: Record<string, string> = { quote: l.quote };
-        if (Number(await this.reader.call<number>('QuoteRegistry', this.addresses.quoteRegistry, 'kind', [l.quote], block)) === QUOTE_KIND_BASKET) {
-            const [constituents] = await this.reader.call<readonly [readonly Address[], readonly bigint[]]>('QuoteRegistry', this.addresses.quoteRegistry, 'basketParts', [l.quote], block);
+        const action = await this.bondRefreshAction(l.quote, block);
+        // AF-86 (run B4): nothing to refresh (a basket of USD constituents only), but the next check is still scheduled.
+        this.store.scheduleBondRefresh(l.quote, block + cfg.cadenceBlocks);
+        return action ? [action] : [];
+    }
+    /**
+     * The `refreshBondPrice(quote)` action, or null when there is nothing to refresh. AF-20: a basket's refresh emits one
+     * BondPriceUpdated per non-USD constituent and none for the basket, so its proof names every one of them; a basket of
+     * USD constituents only has nothing to refresh.
+     */
+    async bondRefreshAction(quote: Address, block: bigint): Promise<SendAction | null> {
+        const match: Record<string, string> = { quote };
+        if (Number(await this.reader.call<number>('QuoteRegistry', this.addresses.quoteRegistry, 'kind', [quote], block)) === QUOTE_KIND_BASKET) {
+            const [constituents] = await this.reader.call<readonly [readonly Address[], readonly bigint[]]>('QuoteRegistry', this.addresses.quoteRegistry, 'basketParts', [quote], block);
             const usd = await Promise.all(constituents.map(c => this.reader.call<boolean>('QuoteRegistry', this.addresses.quoteRegistry, 'isUsd', [c], block)));
             const priced = [...new Set(constituents.filter((_, i) => !usd[i]).map(c => c.toLowerCase()))];
-            // AF-86 (run B4): nothing to refresh, but the next check is still scheduled (it re-read the basket every pass).
-            if (priced.length === 0) {
-                this.store.scheduleBondRefresh(l.quote, block + cfg.cadenceBlocks);
-                return [];
-            }
+            if (priced.length === 0) return null;
             match.constituents = priced.join(',');
         }
-        this.store.scheduleBondRefresh(l.quote, block + cfg.cadenceBlocks);
-        return [p9Action('refreshBondPrice', this.addresses.quoteRegistry, [l.quote], `registry:refreshBondPrice:${l.quote}`, match)];
+        return p9Action('refreshBondPrice', this.addresses.quoteRegistry, [quote], `registry:refreshBondPrice:${quote}`, match);
+    }
+    /** Launches seen bonded (permanent: the bond latch never clears), so the probe below reads each one at most once. */
+    #bonded = new Set<string>();
+    /**
+     * Round 8 T8: the bond read, simulated read-only from the monitor, with or without the duty. The refresh duty is
+     * OFF by M's ruling (AF-03), so before this nothing ever exercised `refreshBondPrice` and `p9:bond-refresh-failed`
+     * could not fire: a bond path that fails (a drained primary, an add-on reader that refuses, a basket constituent)
+     * went unseen until a launch failed to latch. For a non-USD launch quote with at least one unbonded launch, at most
+     * every BOND_PROBE_BLOCKS blocks: `refreshBondPrice(quote)` is simulated (eth_simulateV1, never sent) and its outcome
+     * goes to `noteBondRefresh` (source `monitor`): not proved raises the critical alert, proved resolves it. A
+     * simulation that throws (an RPC failure) leaves the alert as it is and is the runner's `p9:monitor-error:bond:*`.
+     */
+    async probeBondRefresh(quote: Address, launches: readonly Launch[], block: bigint): Promise<'proved' | 'failed' | 'skipped'> {
+        const key = `p9:bond-probe:${quote.toLowerCase()}`, next = getRuntime<{ next: string }>(this.store.store, key);
+        if (next && BigInt(next.next) > block) return 'skipped';
+        if (await this.reader.call<boolean>('QuoteRegistry', this.addresses.quoteRegistry, 'isUsd', [quote], block)) return 'skipped';
+        let launch: Launch | undefined;
+        for (const l of launches) {
+            if (this.#bonded.has(l.token.toLowerCase())) continue;
+            if (await this.reader.call<boolean>('TaxHook', l.hook, 'bonded', [], block)) { this.#bonded.add(l.token.toLowerCase()); continue; }
+            launch = l;
+            break;
+        }
+        setRuntime(this.store.store, key, { next: (block + BOND_PROBE_BLOCKS).toString() });
+        if (!launch) return 'skipped';
+        const action = await this.bondRefreshAction(quote, block);
+        if (!action) return 'skipped';
+        const v = await this.verifiedWith(action, this.wallets[0] ?? zeroAddress, block);
+        await this.noteBondRefresh(launch, action, v.proved, block, 'monitor');
+        return v.proved ? 'proved' : 'failed';
     }
     /**
      * Run B15 item 2 (AF-253): a bond refresh's outcome, where the keeper refreshes a bond (the duty above; the keeper
@@ -336,7 +398,7 @@ export class P9Planner {
      * basket the first failing constituent stops the whole basket bond. A simulation that threw (an RPC failure, not an
      * answer) is unknown: the alert is left as it is.
      */
-    async noteBondRefresh(l: Launch, action: SendAction, proved: boolean, block: bigint, source: 'simulation' | 'receipt', now = Date.now()) {
+    async noteBondRefresh(l: Launch, action: SendAction, proved: boolean, block: bigint, source: 'simulation' | 'receipt' | 'monitor', now = Date.now()) {
         const quote = l.quote.toLowerCase() as Address, key = `${BOND_REFRESH_FAILED_ALERT}:${quote}`;
         if (proved) { resolveAlert(this.store.store, key, now); return; }
         let constituents: string[] | null = null, primaryPool: string | null = null;
