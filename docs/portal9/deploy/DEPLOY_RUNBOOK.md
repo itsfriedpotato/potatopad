@@ -1811,11 +1811,11 @@ python3 tools/deploy-config/verify_batch.py verify  --bundle B.json --nonce N --
 **Round 8 (T11): `--canary-manifest` is needed with a temp config** (the tools find a manifest only beside a config named `portal9-deploy-config<variant>.json`; without it every add-on batch was refused and the scan stopped). The four lines fixed in round 8: these two, the scan below, and the `bundle` lines that lacked `--out` (and `--rpc-url` where the op reads the chain); `test_runbook.py` parses every §6.8 command with its tool's own argument parser. One call per Safe transaction: each step below is one signature, at the next nonce (`nonce()`, first 15). **After each step:**
 
 ```bash
-tools/portal9-deploy check --stage post-unpause --after addon --safe-nonce <nonce() now> --rpc-url arc
+tools/portal9-deploy check --stage post-unpause --after addon --addon-config C --safe-nonce <nonce() now> --rpc-url arc
 python3 tools/portal9-eventscan/eventscan.py --stage post-unpause --after addon --config C --canary-manifest docs/portal9/deploy/portal9-canary-manifest.json --from-block <stage A's block> --to-block <now> --rpc-url arc
 ```
 
-Both must pass: `check` 0 mismatches, the scan `CLEAN`. They read the add-on's predicted file and the config's `addon` block, so a step outside C shows as `EXTRA`.
+Both must pass: `check` 0 mismatches (**round 8, T12: and `add-on routes: N checked ..., 0 mismatches`: every route of C onto the add-on, read on chain, is C's, with its feed and band or its unexpired Safe price**), the scan `CLEAN`. They read the add-on's predicted file and the config's `addon` block, so a step outside C shows as `EXTRA`.
 
 #### A. The add-on's deploy (once)
 

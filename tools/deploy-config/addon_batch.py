@@ -547,6 +547,68 @@ def route_chain_problems(rpc, cfg, name):
     return bad
 
 
+# ArgusV6Types PricePool, as QuoteRegistry.pricePools(address) returns it (venues.POOL_TYPE; repeated to keep the imports one way)
+_POOL_TYPE = ("tuple", [("reader", ("elem", "address")), ("currentPriceOnly", ("elem", "bool")),
+                        ("kind", ("elem", "bytes32")), ("pool", ("elem", "address")), ("poolId", ("elem", "bytes32")),
+                        ("quoteIsToken0", ("elem", "bool")), ("usdDecimals", ("elem", "uint8")),
+                        ("twapWindow", ("elem", "uint32")), ("minLiquidity", ("elem", "uint128"))])
+
+
+def chain_routes_problems(rpc, cfg, predicted):
+    """Round 8 (T12; Andrew: "`check --after addon` does not check routes"): every quote or asset whose route in the config
+    (the temp config `C` of runbook 6.8) is on an add-on venue is admitted, and its QuoteRegistry.pricePools on chain are
+    exactly the config's (count, kind, pool: the recorder or the feed for an add-on entry, window, floor, the kind's add-on
+    reader, the band), and `route_chain_problems` holds (a recorded route's feed and band, a Safe price set and unexpired).
+    Returns (problems, the names checked)."""
+    qr = (predicted.get("line") or {}).get("QuoteRegistry")
+    if not qr:
+        raise Refused("the predicted file has no line.QuoteRegistry: the routes cannot be read")
+    venues_by_kind = {v["kind"]: v for v in ac.addon_venues(cfg)}
+    names = list(cfg.get("quotes") or {}) + [n for n in (addon_block(cfg).get("assets") or {}) if n not in (cfg.get("quotes") or {})]
+    bad, checked = [], []
+    for name in names:
+        q = vb.quote_block(cfg, name) or {}
+        pools = q.get("pricePools") or []
+        if q.get("isUsd") or not any(p.get("venue") in ac.ADDON_KINDS for p in pools):
+            continue
+        checked.append(name)
+        asset = vb.lo(q["address"]) if q.get("address") else asset_of(cfg, name)[1]
+        if not vb.chain_admitted(rpc, predicted, asset):
+            bad.append(f"{name}: QuoteRegistry.admitted({asset}) is false")
+            continue
+        raw = vb.eth_call(rpc, qr, selector("pricePools(address)") + vb.word(asset).hex())
+        try:
+            live, band = vb.abicodec.decode([("array", _POOL_TYPE, None), ("elem", "uint16")], raw)
+        except (ValueError, IndexError) as e:
+            bad.append(f"{name}: QuoteRegistry.pricePools did not decode ({e})")
+            continue
+        if int(band) != int(q.get("maxDeviationBps") or 0):
+            bad.append(f"{name}: the band on chain is {band} bps, the config's {q.get('maxDeviationBps')}")
+        if len(live) != len(pools):
+            bad.append(f"{name}: {len(live)} price pool(s) on chain, {len(pools)} in the config")
+            continue
+        for i, (got, want) in enumerate(zip(live, pools)):
+            kind = vb.jsonable(got["kind"])
+            pool = vb.lo(got["pool"] if isinstance(got["pool"], str) else "0x" + bytes(got["pool"]).hex())
+            reader = vb.lo(got["reader"] if isinstance(got["reader"], str) else "0x" + bytes(got["reader"]).hex())
+            if kind != vb.b32(want.get("venue")):
+                bad.append(f"{name}: pricePools[{i}] is of kind {kind} on chain, the config's {want.get('venue')}")
+                continue
+            v = venues_by_kind.get(want["venue"])
+            if v is not None:
+                if pool != vb.lo(v["factory"]):
+                    bad.append(f"{name}: pricePools[{i}] reads {pool}, not the add-on's {v['key']} {v['factory']}")
+                if reader != vb.lo(v["readerAddress"]):
+                    bad.append(f"{name}: pricePools[{i}]'s reader {reader} is not the add-on's {v['readerAddress']}")
+            elif want.get("pool") and int(want["pool"], 16) and pool != vb.lo(want["pool"]):
+                bad.append(f"{name}: pricePools[{i}] is the pool {pool}, the config's {want['pool']}")
+            for k in ("twapWindow", "minLiquidity"):
+                if int(got[k]) != int(want.get(k) or 0):
+                    bad.append(f"{name}: pricePools[{i}].{k} is {got[k]} on chain, the config's {want.get(k)}")
+        bad += [f"{name}: {x}" for x in route_chain_problems(rpc, cfg, name)]
+    return bad, checked
+
+
 def simulate(rpc, cfg, batch):
     """The batch's calls in an eth_call from the Safe, when it is the Safe's next transaction: the contract's own rules at
     today's state. A revert is a refusal, nothing is sent."""

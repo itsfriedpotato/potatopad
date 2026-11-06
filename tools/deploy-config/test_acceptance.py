@@ -191,5 +191,73 @@ class R8T11ManifestIdentity(unittest.TestCase):
         self.assertIsNone(vb.manifest_sha256())
 
 
+class R8T12AddonRoutes(unittest.TestCase):
+    """Round 8 (T12): `check --after addon` checks the routes onto the add-on on chain against the temp config
+    (addon_batch.chain_routes_problems). Offline: test_addon_routes' stub node, its pricePools answered exactly."""
+
+    def setUp(self):
+        import test_addon_routes as tar
+        import verify_batch as vb
+        self.tar, self.vb = tar, vb
+        if not tar.ac.addon_venues(tar.config()):
+            self.skipTest("no add-on predicted file for the rehearsal config")
+
+    def node(self, c, live, band=0, **kw):
+        tar, vb = self.tar, self.vb
+        n = tar.Node(c, **kw)
+        real = n.call
+
+        def call(method, params, cache=True):
+            if method == "eth_call" and params[0]["data"][:10] == vb.selector("pricePools(address)"):
+                return "0x" + vb.abicodec.encode([("array", tar.venues.POOL_TYPE, None), ("elem", "uint16")],
+                                                 [live, band]).hex()
+            return real(method, params, cache)
+        n.call = call
+        return n
+
+    def entry(self, v, window, floor, asset):
+        return {"reader": v["readerAddress"], "currentPriceOnly": False, "kind": self.vb.b32(v["kind"]), "pool": v["factory"],
+                "poolId": "0x" + asset[2:].rjust(64, "0"), "quoteIsToken0": True, "usdDecimals": 6, "twapWindow": window,
+                "minLiquidity": floor}
+
+    def test_R8_T12_an_m1_route_matches_or_is_reported(self):
+        tar, vb = self.tar, self.vb
+        import addon_batch as ab
+        c = tar.route_config(lambda c: tar.safe_price(c, asset=tar.HI_ASSET), name="NEW")
+        fd = tar.fd(c)
+        live = [self.entry(fd, 0, 1, tar.HI_ASSET)]
+        ok = self.node(c, live, admitted=[tar.HI_ASSET], price=(tar.PRICE, tar.NOW + 5))
+        self.assertEqual(ab.chain_routes_problems(ok, c, tar.predicted()), ([], ["NEW"]))
+        bad, _ = ab.chain_routes_problems(self.node(c, [self.entry(fd, 0, 7, tar.HI_ASSET)], admitted=[tar.HI_ASSET],
+                                                    price=(tar.PRICE, tar.NOW + 5)), c, tar.predicted())
+        self.assertTrue(any("minLiquidity is 7 on chain" in b for b in bad), bad)
+        bad, _ = ab.chain_routes_problems(self.node(c, live, band=25, admitted=[tar.HI_ASSET], price=(tar.PRICE, tar.NOW + 5)),
+                                          c, tar.predicted())
+        self.assertTrue(any("band on chain is 25" in b for b in bad), bad)
+        bad, _ = ab.chain_routes_problems(self.node(c, live, admitted=[tar.HI_ASSET], price=(tar.PRICE, tar.NOW - 5)),
+                                          c, tar.predicted())
+        self.assertTrue(any("expired" in b for b in bad), bad)
+        bad, _ = ab.chain_routes_problems(self.node(c, live, price=(tar.PRICE, tar.NOW + 5)), c, tar.predicted())
+        self.assertTrue(any("admitted" in b for b in bad), bad)
+        other = dict(self.entry(fd, 0, 1, tar.HI_ASSET), reader="0x" + "0e" * 20)
+        bad, _ = ab.chain_routes_problems(self.node(c, [other], admitted=[tar.HI_ASSET], price=(tar.PRICE, tar.NOW + 5)), c,
+                                          tar.predicted())
+        self.assertTrue(any("reader" in b for b in bad), bad)
+
+    def test_R8_T12_check_needs_the_config_with_after_addon(self):
+        import test_addon_deploy as tad
+        pd = tad.pb.pd
+        saved = sys.argv
+        self.addCleanup(setattr, sys, "argv", saved)
+        for argv, want in ((["x", "check", "--stage", "post-unpause", "--after", "addon", "--safe-nonce", "15", "--rpc-url",
+                             "http://127.0.0.1:8545"], "--addon-config C is required"),
+                           (["x", "check", "--stage", "post-unpause", "--after", "12.11b", "--addon-config", "C", "--safe-nonce",
+                             "15", "--rpc-url", "http://127.0.0.1:8545"], "only with it")):
+            sys.argv = argv
+            with self.assertRaises(SystemExit) as e:
+                pd.main()
+            self.assertIn(want, str(e.exception.code))
+
+
 if __name__ == "__main__":
     unittest.main()

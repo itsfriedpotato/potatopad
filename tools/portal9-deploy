@@ -1380,6 +1380,30 @@ def cmd_safe_creation(a):
     require_safe_creation(a.rpc_url)
 
 
+def check_addon_routes(rpc_url, config_path):
+    """Round 8 (T12): `check --after addon` also checks the routes onto the add-on, read on chain, against the temp
+    config `C` the add-on's batches were built from (`--addon-config`; its quotes the committed config's, T2 and T10):
+    addon_batch.chain_routes_problems. Exits non-zero on any mismatch."""
+    import addon_batch  # noqa: E402  (tools/deploy-config)
+    import verify_batch as vb  # noqa: E402
+    cfg = vb.load(config_path)
+    bad = arc_constants.quote_identity_problems(cfg) + arc_constants.economic_pin_problems(cfg)
+    if bad:
+        sys.exit("portal9-deploy: --addon-config's quotes are not the committed config's: " + "; ".join(bad))
+    with open(PREDICTED) as f:
+        predicted = json.load(f)
+    rpc = vb.make_rpc(rpc_url, is_rehearsal(cfg))
+    try:
+        bad, names = addon_batch.chain_routes_problems(rpc, cfg, predicted)
+    except (vb.Refused, rpc_mod.RpcError) as e:
+        sys.exit(f"portal9-deploy: the add-on's routes could not be read: {scrub(str(e))}")
+    for b in bad:
+        print(f"MISMATCH add-on route: {b}")
+    print(f"add-on routes: {len(names)} checked ({', '.join(names) or 'none in --addon-config'}), {len(bad)} mismatches")
+    if bad:
+        sys.exit(1)
+
+
 def cmd_check(a):
     require_safe_creation(a.rpc_url)  # IA-F3b: fail closed before the on-chain checks
     run(["forge", "build"])
@@ -1393,6 +1417,8 @@ def cmd_check(a):
     for line in out.splitlines():
         if "MISMATCH" in line or "checks:" in line or "check passed" in line:
             print(line.strip())
+    if CHECK_AFTER == "addon":  # round 8 (T12): the routes, from the temp config the add-on's batches were built from
+        check_addon_routes(a.rpc_url, a.addon_config)
 
 
 def require_prewire(rpc_url, safe_nonce=0):
@@ -1453,6 +1479,8 @@ def main():
                    help="with --stage post-unpause: the last post-unpause step executed (the canary manifest's "
                         "dexFactory / priceVenue are checked as executed by then); addon (run D3): also the add-on's "
                         "readers and venues, from its predicted file")
+    c.add_argument("--addon-config", help="with --after addon (round 8, T12; required): the temp config C of runbook "
+                                          "6.8, whose routes onto the add-on are checked on chain")
     c.add_argument("--safe-nonce", type=int, required=True,
                    help="IA-F3b: the Safe transactions executed by now (runbook §5.3: 3 at step 10; at step 12.11 the canary "
                         "manifest's claims.nonceAfter, 13 with eight canaries)")
@@ -1492,6 +1520,9 @@ def main():
     if a.cmd == "check":  # run A21 (T6)
         if (a.stage == "post-unpause") != (a.after is not None):
             sys.exit("portal9-deploy: check --after is required with --stage post-unpause, and only with it")
+        if (a.after == "addon") != bool(a.addon_config):  # round 8 (T12)
+            sys.exit("portal9-deploy: check --addon-config C is required with --after addon, and only with it (the "
+                     "routes onto the add-on are checked against it)")
         globals()["CHECK_AFTER"] = a.after
     if getattr(a, "safe_nonce", None) is not None:
         if a.safe_nonce < 0:
