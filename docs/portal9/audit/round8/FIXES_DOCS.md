@@ -8,7 +8,7 @@ verbatim copy of the round-8 page (the record). The rows are `../P9_AUDIT_FINAL_
 
 | Item | File | Change |
 |---|---|---|
-| W1 (AF-397, C2) | `site/SITE_SPEC_FOR_POTATO.md` §2.6.3 | New W1: "...The Safe can change or withdraw it at any time. A single change of more than 50% from the last price set, even after the price was withdrawn, needs an explicit override flag; several smaller changes, in separate transactions, can add up to more without it. Every change is recorded on chain." The Facts cell names the C2 fix and round 8's fallback text |
+| W1 (AF-397, C2) | `site/SITE_SPEC_FOR_POTATO.md` §2.6.3 | New W1: "...The Safe can change or withdraw it at any time. A single change of more than 50% from the last price set, even after the price was withdrawn, needs an explicit override flag. Without the flag the price can change at most once per block; changes in later blocks can add up to more. Every change is recorded on chain." The Facts cell names the C2 fix and round 8's fallback text |
 | W2, W2a | the same | "The Safe can move this range at any time." added to both (the band, the feed's settings and the M1 price are outside `priceSourceHash`) |
 | W3 | the same | The pause causes gain the Safe's settings or range and the liquidity floor ("this can last about one window after liquidity returns"); the last sentence is round 8's: about 1 minute for the bonded mark (TaxHook `:399`), about 10 minutes for the bond level (`:90-91`, `:411`) |
 | W3's source | the same, §2.6.2 | "A stored bond price can outlive the pause" said a launch can latch for about 10 minutes; corrected to 119 / 1,199 blocks, with C3's procedure (runbook §6.8 H) |
@@ -27,7 +27,7 @@ verbatim copy of the round-8 page (the record). The rows are `../P9_AUDIT_FINAL_
    recorded on chain." The site spec's W1 row names this fallback. The text assumes the fix checks each `setPrice`
    against a baseline that survives `clearPrice`, with no cumulative cap. Read against r8-addon's uncommitted
    `ArgusV6SafePriceFeed.sol` on 2026-11-06: it keeps `baselineOf` through `clearPrice` and also allows one change per
-   block without the flag, so one Safe transaction moves at most 50%; hence "in separate transactions". If the merged
+   block without the flag, so one Safe transaction moves at most 50%; W1 uses r8-addon's wording for that (its message of 2026-11-06). If the merged
    fix differs, re-read W1 against it.
 2. **W2a gets W2's new sentence too.** Round 8 names W2 only, but W2a describes the same Safe-set band, which is equally
    outside `priceSourceHash`.
