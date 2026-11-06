@@ -9,7 +9,7 @@ import { createP9MonitorRuntime } from "../modules/p9/monitor-runtime.ts";
 import type { Address } from "viem";
 import { loadConfig } from "../core/config/index.ts";
 import { Store } from "../core/store/index.ts";
-import { RpcPool } from "../core/rpc/pool.ts";
+import { LOGS_RANGE_CEILING, RpcPool } from "../core/rpc/pool.ts";
 import { createLogger, scrub } from "../core/log/index.ts";
 import { operationsConfig, webhook, readConfigFile, checkRpcHosts } from "../core/supervisor/config.ts";
 import { heartbeat, onShutdownSignals } from "../core/supervisor/index.ts";
@@ -45,6 +45,7 @@ import { dispatchP9Plan } from "../modules/p9/dispatch.ts";
 import { bindCaller, p9Group, P9_GROUPS } from "../modules/p9/receipts.ts";
 import { pruneJournal } from "../core/store/retention.ts";
 import { holderPolicy } from "../modules/holders/runtime.ts";
+import { P9_RESCAN_MIN_SPAN, holderRescanAlerted, p9RescanTargets } from "../modules/holders/rescan.ts";
 import { checkHolderP9Gate, dividendPushedByHolder } from "../modules/holders/control.ts";
 // AF-115 (e) (R3): a config refusal (KEEPER_RPC_CAPS included) prints its scrubbed message only, never a stack or
 // cause: loadConfig has registered the endpoint URLs as secrets by the time it refuses.
@@ -329,6 +330,12 @@ try {
                     isPending: inFlight, skip: a => doneAfter(a.targets[0]!, block) });
             } } : {}),
         ...(p9 ? { p9Factories: async () => { await scanP9Factories(store, log, p9.factories, BigInt(await rpc.blockNumber())); } } : {}),
+        // Round 8 T7: the crank owns Portal 9 dividends (no holderFile, or p9 false), so it also runs the slow holder rescan
+        // the holder service runs when it owns them (run B16 item 6): one window of one launch's Transfer logs a second.
+        ...(p9 && !p9DividendsByHolder ? { p9HolderRescan: async () => {
+                await holderRescanAlerted({ store, log, module: "p9", targets: p9RescanTargets(p9.module.planner.store, p9.deploymentBlock), rpc,
+                    span: Math.min(LOGS_RANGE_CEILING, Math.max(P9_RESCAN_MIN_SPAN, rpc.logsRangeMax())) });
+            } } : {}),
         ...(p9 ? { p9: async () => {
                 await reconcileP9Receipts(store, p9.module);
                 const block = BigInt(await rpc.blockNumber());
