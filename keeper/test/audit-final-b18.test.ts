@@ -17,7 +17,7 @@ import { createP9Runtime } from '../src/modules/p9/runtime.ts';
 import { P9Store } from '../src/modules/p9/persistence.ts';
 import { P9Reader } from '../src/modules/p9/read.ts';
 import { P9Planner } from '../src/modules/p9/planner.ts';
-import { ADDON_MAX_DEV_TICKS, AddonDuty, POKE_SKIP, addonAbis, addonPokeTarget, addonRevert, addonSkipRuns, createAddonVerifier, parseAddonConfig, pokeAction, pokeVerifier, verifyPoke } from '../src/modules/p9/addon.ts';
+import { ADDON_MAX_DEV_TICKS, ADDON_REF_BLOCKS, AddonDuty, POKE_SKIP, addonAbis, addonPokeTarget, addonRevert, addonSkipRuns, createAddonVerifier, parseAddonConfig, pokeAction, pokeVerifier, verifyPoke } from '../src/modules/p9/addon.ts';
 import type { AddonConfig, RecorderFeed, RecorderObservation } from '../src/modules/p9/addon.ts';
 import { SimChain, SimEndpoint, simNet, SIM_CHAIN_ID } from './fakes/chain.ts';
 import { Rig } from './fakes/rig.ts';
@@ -53,7 +53,7 @@ function chain(config: Partial<AddonConfig> = {}) {
         if (name === 'extsload') { assert.equal(to, MANAGER); return slot0Word(s.tick) as T; }
         throw Error(`unexpected read ${name}`);
     }) as P9Planner['external'];
-    const cfg: AddonConfig = { recorder: RECORDER, keeper: KEEPER, feeds: [WETH], fromBlock: null, maxDevTicks: ADDON_MAX_DEV_TICKS, pokeSkipRunAlert: 3, ...config };
+    const cfg: AddonConfig = { recorder: RECORDER, keeper: KEEPER, feeds: [WETH], fromBlock: null, maxDevTicks: ADDON_MAX_DEV_TICKS, pokeSkipRunAlert: 3, refBlocks: ADDON_REF_BLOCKS, ...config };
     const duty = new AddonDuty(planner, cfg, store);
     const sent: { to: string; data: Hex; target: string }[] = [];
     const lane = (answer: () => { status: string; reason?: string; detail?: string } = () => ({ status: 'submitted' })) => ({ wallet: KEEPER, submit: async (x: { to: string; data: Hex; targets: readonly string[] }) => {
@@ -65,7 +65,7 @@ function chain(config: Partial<AddonConfig> = {}) {
 test('B18 item 1: the addon block: defaults, and each refusal names its key', () => {
     assert.equal(parseAddonConfig(undefined), undefined, 'absent is off');
     assert.deepEqual(parseAddonConfig({ recorder: RECORDER, keeper: KEEPER, feeds: [WETH] }),
-        { recorder: RECORDER, keeper: KEEPER, feeds: [WETH], fromBlock: null, maxDevTicks: ADDON_MAX_DEV_TICKS, pokeSkipRunAlert: 10 });
+        { recorder: RECORDER, keeper: KEEPER, feeds: [WETH], fromBlock: null, maxDevTicks: ADDON_MAX_DEV_TICKS, pokeSkipRunAlert: 10, refBlocks: ADDON_REF_BLOCKS });
     assert.equal(parseAddonConfig({ recorder: RECORDER, keeper: KEEPER, feeds: 'all', fromBlock: '100' })!.fromBlock, 100n);
     const base = { recorder: RECORDER, keeper: KEEPER, feeds: [WETH] };
     for (const [bad, why] of [[{ ...base, recorder: zeroAddress }, /addon\.recorder/], [{ ...base, keeper: 'x' }, /addon\.keeper/], [{ ...base, feeds: [] }, /addon\.feeds/], [{ ...base, feeds: [WETH, WETH] }, /twice/],
@@ -323,7 +323,7 @@ function monitorRig(addon: Partial<AddonConfig> | null = {}, config: Record<stri
     const planner = new P9Planner(reader, ps, { executor: a(10), router: a(11), creatorRegistry: a(12), desk: a(13), lineControl: a(14), quoteRegistry: a(15) }, [KEEPER], { floorRaw: { [WETH]: 1n }, rateBlocks: 10n, bucketWindow: 1200n, creatorEpochPage: 2 }, { async simulate() { throw Error('never'); } });
     const module = new P9Module(planner), s = { now: 100_000, isKeeper: true, tick: -199106, liquidity: 10_000n, sqrt: sqrtAtTick(-199106) };
     module.header = async () => ({ hash: H, timestamp: toHex(BigInt(s.now)) });
-    if (addon) module.addon = new AddonDuty(planner, { recorder: RECORDER, keeper: KEEPER, feeds: [WETH], fromBlock: null, maxDevTicks: 50, pokeSkipRunAlert: 10, ...addon }, store);
+    if (addon) module.addon = new AddonDuty(planner, { recorder: RECORDER, keeper: KEEPER, feeds: [WETH], fromBlock: null, maxDevTicks: 50, pokeSkipRunAlert: 10, refBlocks: ADDON_REF_BLOCKS, ...addon }, store);
     const routes: Record<string, PricePool[]> = {}, feeds: Record<string, RecorderFeed> = { [WETH]: feedOf({ bandLo: 1000n * E18, bandHi: 2000n * E18 }) }, obs: Record<string, Partial<RecorderObservation>> = { [WETH]: { ts: s.now - 10, n: 40, liq: 5000n } };
     const reads: Record<string, () => bigint> = {}, prices: Record<string, readonly [bigint, bigint]> = {};
     let priceUsd: readonly [bigint, bigint, boolean] = [1500n * E18, 1n, true], consult: () => readonly unknown[] = () => [-199106, 5000n, 5000n, 1000n * E18, 2000n * E18, false];
@@ -496,7 +496,7 @@ test('B18 item 2: p9:addon-keeper-mismatch: critical while the wallet is not the
     f.s.isKeeper = false;
     f.obs[WETH] = { ts: f.s.now, n: 40 };
     f.feeds[ARGUS] = feedOf({ poolId: ZERO32 });
-    f.module.addon = new AddonDuty(f.planner, { recorder: RECORDER, keeper: KEEPER, feeds: [WETH, ARGUS], fromBlock: null, maxDevTicks: 50, pokeSkipRunAlert: 10 }, f.store);
+    f.module.addon = new AddonDuty(f.planner, { recorder: RECORDER, keeper: KEEPER, feeds: [WETH, ARGUS], fromBlock: null, maxDevTicks: 50, pokeSkipRunAlert: 10, refBlocks: ADDON_REF_BLOCKS }, f.store);
     await assert.rejects(f.runner.pass(100n, 1), /empty P9 population/, 'the alerts ran before the population check');
     assert.deepEqual(f.firing('p9:addon'), [`p9:addon-keeper-mismatch critical`, `p9:addon-unknown-feed:${ARGUS} warn`]);
     f.s.isKeeper = true;

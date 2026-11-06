@@ -76,6 +76,25 @@ export const ADDON_MAX_DEV_TICKS_MAX = 5_000;
  */
 export const ADDON_SKIP_RUN_ALERT = 10;
 export const ADDON_SKIP_RUN_MIN = 2, ADDON_SKIP_RUN_MAX = 1_000;
+/**
+ * Round 8 T6: the reference tick a poke is checked against is the median of the pool's tick over the last `refBlocks`
+ * blocks (the head included), not the tick at the head. The keeper's next sample time is public (last sample +
+ * `minSpacing`), so with the head's tick a push one block before the read was written as the sample and held for a
+ * whole spacing: 20 such pushes owned a 600 s window. The median of 9 blocks moves only when the push is held for 5 of
+ * them (about 2.5 s on Arc, exposed to arbitrage all the while). The poke passes the median as `tickReadOffChain`, so
+ * the contract's own check (`|live - median| <= maxDevTicks`, at inclusion) refuses a push that lands after the read
+ * too, and the keeper defers (sends nothing, retries next tick, counts toward the skip run) while the head's tick is
+ * already outside that bound. No contract change: the recorder still stores its live tick; only what the keeper
+ * vouches for changed. 1 is the old behaviour (the head's tick). Odd, so the median is one block's tick.
+ */
+export const ADDON_REF_BLOCKS = 9;
+export const ADDON_REF_BLOCKS_MAX = 63;
+/** The median of the ticks (odd count: the middle one; even: the lower middle). */
+export function medianTick(ticks: readonly number[]): number {
+    if (!ticks.length) throw Error('medianTick: no ticks');
+    const s = [...ticks].sort((x, y) => x - y);
+    return s[Math.floor((s.length - 1) / 2)]!;
+}
 export const addonPokeTarget = (asset: Address) => `addon:poke:${asset.toLowerCase()}`;
 export const ADDON_POKE_SKIP_RUN_ALERT = 'p9:addon-poke-skip-run';
 export const addonSkipRunKey = (target: string) => `${ADDON_POKE_SKIP_RUN_ALERT}:${target.split(':').pop()!}`;
@@ -91,6 +110,8 @@ export interface AddonConfig {
     fromBlock: bigint | null;
     maxDevTicks: number;
     pokeSkipRunAlert: number;
+    /** Round 8 T6: the blocks whose median tick is the poke's reference (1 to 63, odd; default 9). */
+    refBlocks: number;
 }
 const refuseAddress = (value: unknown, what: string): Address => {
     if (typeof value !== 'string' || !isAddress(value) || value.toLowerCase() === zeroAddress) throw Error(`P9 addon.${what} must be an address`);
@@ -101,7 +122,7 @@ export function parseAddonConfig(input: unknown): AddonConfig | undefined {
     if (input === undefined) return undefined;
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('P9 addon must be a mapping');
     const a = input as Record<string, unknown>;
-    const unknown = Object.keys(a).find(k => !['recorder', 'keeper', 'feeds', 'fromBlock', 'maxDevTicks', 'pokeSkipRunAlert'].includes(k));
+    const unknown = Object.keys(a).find(k => !['recorder', 'keeper', 'feeds', 'fromBlock', 'maxDevTicks', 'pokeSkipRunAlert', 'refBlocks'].includes(k));
     if (unknown) throw Error(`unknown P9 addon key: ${unknown}`);
     const recorder = refuseAddress(a.recorder, 'recorder'), keeper = refuseAddress(a.keeper, 'keeper');
     let feeds: AddonConfig['feeds'];
@@ -117,7 +138,9 @@ export function parseAddonConfig(input: unknown): AddonConfig | undefined {
     if (!Number.isSafeInteger(maxDevTicks) || Number(maxDevTicks) < 0 || Number(maxDevTicks) > ADDON_MAX_DEV_TICKS_MAX) throw Error(`P9 addon.maxDevTicks must be a whole number from 0 to ${ADDON_MAX_DEV_TICKS_MAX}`);
     const pokeSkipRunAlert = a.pokeSkipRunAlert ?? ADDON_SKIP_RUN_ALERT;
     if (!Number.isSafeInteger(pokeSkipRunAlert) || Number(pokeSkipRunAlert) < ADDON_SKIP_RUN_MIN || Number(pokeSkipRunAlert) > ADDON_SKIP_RUN_MAX) throw Error(`P9 addon.pokeSkipRunAlert must be a whole number from ${ADDON_SKIP_RUN_MIN} to ${ADDON_SKIP_RUN_MAX}`);
-    return { recorder, keeper, feeds, fromBlock: typeof a.fromBlock === 'string' ? BigInt(a.fromBlock) : null, maxDevTicks: Number(maxDevTicks), pokeSkipRunAlert: Number(pokeSkipRunAlert) };
+    const refBlocks = a.refBlocks ?? ADDON_REF_BLOCKS;
+    if (!Number.isSafeInteger(refBlocks) || Number(refBlocks) < 1 || Number(refBlocks) > ADDON_REF_BLOCKS_MAX || Number(refBlocks) % 2 !== 1) throw Error(`P9 addon.refBlocks must be an odd whole number from 1 to ${ADDON_REF_BLOCKS_MAX}`);
+    return { recorder, keeper, feeds, fromBlock: typeof a.fromBlock === 'string' ? BigInt(a.fromBlock) : null, maxDevTicks: Number(maxDevTicks), pokeSkipRunAlert: Number(pokeSkipRunAlert), refBlocks: Number(refBlocks) };
 }
 
 // ---------------------------------------------------------------- the send
@@ -225,6 +248,8 @@ export class AddonDuty {
     #hold = false;
     #manager: Address | undefined;
     #scanAt = 0;
+    /** Round 8 T6: ticks already read below the head, by `poolId:block` (a past block's tick does not change). */
+    #ticks = new Map<string, number>();
     /** Set by the crank: `addon.keeper` has no key on this host while sending is on, so nothing could be poked. */
     keyMissing: () => boolean = () => false;
     constructor(planner: P9Planner, config: AddonConfig, store: Store, log: Logger = nullLogger) {
@@ -251,6 +276,29 @@ export class AddonDuty {
             const named = addonRevertOf(error);
             return named ? describeRevert(named) : null;
         }
+    }
+    /** The pool's tick at one block, from the PoolManager's Slot0 (sqrtPriceX96 160 | tick 24 | protocolFee 24 | lpFee 24). */
+    async tickAt(poolId: Hex, block: bigint): Promise<number> {
+        const key = `${poolId}:${block}`, hit = this.#ticks.get(key);
+        if (hit !== undefined) return hit;
+        const word = await this.planner.external<Hex>(this.#manager!, 'function extsload(bytes32) view returns (bytes32)', 'extsload', [slot0Slot(poolId)], block);
+        return Number(BigInt.asIntN(24, BigInt(word) >> 160n));
+    }
+    /**
+     * Round 8 T6: the head's tick and the reference, the median over the `refBlocks` blocks ending at the head. Past
+     * blocks are cached (the head is not: it is the one block a reorg can still replace).
+     */
+    async reference(poolId: Hex, block: bigint): Promise<{ live: number; ref: number; ticks: number[] }> {
+        const ticks: number[] = [];
+        for (let i = 0; i < this.config.refBlocks; i++) {
+            const b = block - BigInt(i);
+            if (b < 0n) break;
+            const t = await this.tickAt(poolId, b);
+            if (i > 0) this.#ticks.set(`${poolId}:${b}`, t);
+            ticks.push(t);
+        }
+        if (this.#ticks.size > 4 * ADDON_REF_BLOCKS_MAX * 64) this.#ticks.clear();
+        return { live: ticks[0]!, ref: medianTick(ticks), ticks };
     }
     /** `feeds: all`: the recorder keeps no list, so the assets come from its `FeedAdded` logs, one address, at most 2,000 blocks a request. */
     async scanFeeds(block: bigint, now = Date.now()): Promise<void> {
@@ -290,15 +338,25 @@ export class AddonDuty {
         }
         const due = feeds.filter(f => headTs >= f.dueAt).sort((x, y) => x.dueAt - y.dueAt || (x.asset < y.asset ? -1 : 1));
         let submitted: string[] = [], refused: { target: string; reason: string; detail?: string }[] = [], busy = false, underfunded = false;
+        const deferred: { target: string; reason: string; detail: string }[] = [];
         const lane = input.lane;
         if (lane && keeperOk && due.length > 0) {
             this.#hold = true;
             this.#manager ??= (await p.external<Address>(recorder, 'function poolManager() view returns (address)', 'poolManager', [], block)).toLowerCase() as Address;
             const actions: SendAction[] = [];
             for (const f of due) {
-                const word = await p.external<Hex>(this.#manager, 'function extsload(bytes32) view returns (bytes32)', 'extsload', [slot0Slot(f.feed.poolId)], block);
-                // Slot0: sqrtPriceX96 160 | tick 24 | protocolFee 24 | lpFee 24.
-                actions.push(pokeAction(recorder, f.asset, Number(BigInt.asIntN(24, BigInt(word) >> 160n)), this.config.maxDevTicks));
+                // Round 8 T6: the poke vouches for the median of the last refBlocks blocks, and is deferred while the head's
+                // tick is further from it than maxDevTicks (the contract would refuse it with TickMoved anyway).
+                const { live, ref } = await this.reference(f.feed.poolId, block), dev = Math.abs(live - ref);
+                if (dev > this.config.maxDevTicks) {
+                    const target = addonPokeTarget(f.asset), detail = `deferred: the head's tick ${live} is ${dev} ticks from the ${this.config.refBlocks}-block median ${ref} (maxDevTicks ${this.config.maxDevTicks}): a short push or a fast move`;
+                    deferred.push({ target, reason: 'reference-deviation', detail });
+                    const row = state.find(s => s.asset === f.asset)!;
+                    row.lastRefusal = detail;
+                    recordSkipRun(this.store, this.log, { key: addonSkipRunKey(target), module: 'addon', target, threshold: this.config.pokeSkipRunAlert, reason: POKE_SKIP.REFUSED_BEFORE_SIGNING, detail }, now);
+                    continue;
+                }
+                actions.push(pokeAction(recorder, f.asset, ref, this.config.maxDevTicks));
             }
             const details = new Map<string, string>();
             const out = await dispatchP9Plan({ actions, lanes: [{ wallet: lane.wallet, submit: async (a) => {
@@ -325,7 +383,7 @@ export class AddonDuty {
                 else this.log.warn('addon: poke not sent', { target: r.target, reason: r.reason, detail: r.detail });
             }
             for (const t of submitted) { const row = state.find(s => addonPokeTarget(s.asset) === t)!; row.lastPokeAt = now; row.lastRefusal = null; }
-            if (refused.length) this.#hold = false;
+            if (refused.length || deferred.length) this.#hold = false;
             if (underfunded) this.#hold = false;
         } else this.#hold = Boolean(input.busy) && keeperOk && due.length > 0;
         for (const row of state) setRuntime(this.store, `p9:addon:${row.asset}`, { ...row, keeperOk, sending: Boolean(lane), block: block.toString(), at: now }, now);
@@ -333,7 +391,7 @@ export class AddonDuty {
         const nextDue = feeds.length ? Math.min(...feeds.map(f => f.dueAt)) : Infinity;
         const idle = Math.min(ADDON_IDLE_READ_MS, Math.max(0, (nextDue - headTs) * 1000));
         // An underfunded wallet has its own alerts and will not change in a second: not every second's gas plan on top.
-        this.#nextReadAt = underfunded ? now + ADDON_UNDERFUNDED_RETRY_MS : submitted.length || refused.length || busy || (lane && keeperOk && due.length) ? 0 : now + idle;
-        return { keeperOk, due: due.map(f => f.asset), submitted, refused, feeds: state };
+        this.#nextReadAt = underfunded ? now + ADDON_UNDERFUNDED_RETRY_MS : submitted.length || refused.length || deferred.length || busy || (lane && keeperOk && due.length) ? 0 : now + idle;
+        return { keeperOk, due: due.map(f => f.asset), submitted, refused, deferred, feeds: state };
     }
 }

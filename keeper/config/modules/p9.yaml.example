@@ -34,5 +34,6 @@ params:
   #   keeper: "0x0000000000000000000000000000000000000c01"     # a dedicated wallet, role "addon" in operations.json; must be recorder.isKeeper
   #   feeds: all                                               # or a list of assets; all reads the recorder's FeedAdded logs from fromBlock
   #   fromBlock: "0"                                           # decimal string: the recorder's deployment block (needed with feeds: all)
-  #   maxDevTicks: 20                                          # how far the live tick may be from the keeper's read (0..5000); see HANDOFF run B18
+  #   maxDevTicks: 20                                          # how far the live tick may be from the keeper's reference (0..5000); see HANDOFF run B18
+  #   refBlocks: 9                                             # round 8 T6: the reference is the median tick of this many blocks to the head (odd, 1..63)
   #   pokeSkipRunAlert: 10                                     # pokes in a row that store nothing before p9:addon-poke-skip-run (2..1000)
