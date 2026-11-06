@@ -8,12 +8,12 @@ verbatim copy of the round-8 page (the record). The rows are `../P9_AUDIT_FINAL_
 
 | Item | File | Change |
 |---|---|---|
-| W1 (AF-397, C2) | `site/SITE_SPEC_FOR_POTATO.md` §2.6.3 | New W1: "...The Safe can change or withdraw it at any time. A single change of more than 50% from the last price set, even after the price was withdrawn, needs an explicit override flag; several smaller changes can add up to more without it. Every change is recorded on chain." The Facts cell names the C2 fix and round 8's fallback text |
+| W1 (AF-397, C2) | `site/SITE_SPEC_FOR_POTATO.md` §2.6.3 | New W1: "...The Safe can change or withdraw it at any time. A single change of more than 50% from the last price set, even after the price was withdrawn, needs an explicit override flag; several smaller changes, in separate transactions, can add up to more without it. Every change is recorded on chain." The Facts cell names the C2 fix and round 8's fallback text |
 | W2, W2a | the same | "The Safe can move this range at any time." added to both (the band, the feed's settings and the M1 price are outside `priceSourceHash`) |
 | W3 | the same | The pause causes gain the Safe's settings or range and the liquidity floor ("this can last about one window after liquidity returns"); the last sentence is round 8's: about 1 minute for the bonded mark (TaxHook `:399`), about 10 minutes for the bond level (`:90-91`, `:411`) |
 | W3's source | the same, §2.6.2 | "A stored bond price can outlive the pause" said a launch can latch for about 10 minutes; corrected to 119 / 1,199 blocks, with C3's procedure (runbook §6.8 H) |
 | O20, O24, O25 | the same, §6.2 | O20 notes the round-8 wording; O24: no external audit, AF-350 answered, M3 for an Argus token is M's per-token call; O25 no longer says the add-on "is not audited" |
-| T16 | the same, §1.5; `site/APPENDIX_A_ERRORS.md` §A.3; `DISCLOSURES.md` D-2 | `Error("Blocked address")` from Arc's USDC, raw from a direct payout or inside v4's `WrappedError` (`0x90bfb865`, `cast sig "WrappedError(address,bytes4,bytes,bytes)"`) in a hook call; FiatToken's "Blacklistable" text struck. A decoder unwraps and matches both |
+| T16 | the same, §1.5; `site/APPENDIX_A_ERRORS.md` §A.3; `DISCLOSURES.md` D-2 | `Error("Blocked address")` from Arc's USDC, raw from an escrow payout (`safeTransfer`, `src/ArgusV6Escrow.sol:570`), or inside v4's `WrappedError` (`0x90bfb865`, `cast sig "WrappedError(address,bytes4,bytes,bytes)"`, the token and `transfer`) when the PoolManager moves the token (P5a's blocklisted-escrow case, `PORTAL9_P5A_REPORT.md` Q1); FiatToken's "Blacklistable" text struck. A decoder unwraps and matches both |
 | T3 | `audit/P9_AUDIT_FINAL_CHANGES.md` AF-334, AF-335 (notes added, rows not rewritten, as §7 rule 4 asks); `POTATO_HANDOFF.md` | Without the keeper's `dexFactories` list the keeper still marks a pool on a factory LineControl lists once its pending reaches the floor (keeper `keeper/src/modules/p9/planner.ts:235`, `:256-271`, read at `e4a57239`: `dividends()` gates every payable holder through `poolGate`, whose `eth_call` of `markPool` plans the mark instead of the payment); the list only adds earlier marking (the factory watcher). A v2 pair's pushed dividends are taken by anyone with `skim`; a v3 or CL pool still returns them to nobody |
 | T1 | `audit/P9_AUDIT_FINAL_CHANGES.md` (AF-48 CLOSED, §6 note, §4.27); `PORTAL9_DEPLOY_SCRIPTS_REPORT.md` §5.3 step 1; `POTATO_HANDOFF.md` "Start here" | No external audit (the owner's ruling of 2026-11-05); `$AUDIT` = `cd2da081a2493f3f76e290d8a9a8801221f89572`; "after the external audit" reads "after the next review round" |
 | Round 8 recorded | `audit/P9_AUDIT_FINAL_CHANGES.md` §4.27, §8 | Rows AF-403…AF-427 with owners and statuses; AF-48 CLOSED; AF-123, AF-130 DONE; AF-350 DONE with round 8's answer; AF-349 gains the design limit (a v4-primary asset cannot be a quote; the add-on is the route); the not-final list (82) and the counts (406 rows) |
@@ -25,7 +25,10 @@ verbatim copy of the round-8 page (the record). The rows are `../P9_AUDIT_FINAL_
    not merged, round 8's W1 applies instead:** "A single change of more than 50% from the last price set needs an
    explicit override flag. Clearing the price first, or making several smaller changes, avoids the flag. Every change is
    recorded on chain." The site spec's W1 row names this fallback. The text assumes the fix checks each `setPrice`
-   against a baseline that survives `clearPrice`, with no cumulative cap; r8-addon was asked to say if its fix differs.
+   against a baseline that survives `clearPrice`, with no cumulative cap. Read against r8-addon's uncommitted
+   `ArgusV6SafePriceFeed.sol` on 2026-11-06: it keeps `baselineOf` through `clearPrice` and also allows one change per
+   block without the flag, so one Safe transaction moves at most 50%; hence "in separate transactions". If the merged
+   fix differs, re-read W1 against it.
 2. **W2a gets W2's new sentence too.** Round 8 names W2 only, but W2a describes the same Safe-set band, which is equally
    outside `priceSourceHash`.
 3. **W3's added causes are merged into its first sentence** ("the Safe withdraws it or changes the feed's settings or
