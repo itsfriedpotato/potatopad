@@ -35,6 +35,30 @@
  },
  {
   "type": "function",
+  "name": "baselineOf",
+  "inputs": [
+   {
+    "name": "asset",
+    "type": "address",
+    "internalType": "address"
+   }
+  ],
+  "outputs": [
+   {
+    "name": "price",
+    "type": "uint192",
+    "internalType": "uint192"
+   },
+   {
+    "name": "blockNumber",
+    "type": "uint64",
+    "internalType": "uint64"
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
   "name": "clearPrice",
   "inputs": [
    {
@@ -263,6 +287,22 @@
   "type": "error",
   "name": "NotSafe",
   "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "OneChangePerBlock",
+  "inputs": [
+   {
+    "name": "oldPrice",
+    "type": "uint256",
+    "internalType": "uint256"
+   },
+   {
+    "name": "price",
+    "type": "uint256",
+    "internalType": "uint256"
+   }
+  ]
  },
  {
   "type": "error",

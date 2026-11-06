@@ -281,6 +281,44 @@
  },
  {
   "type": "function",
+  "name": "feedHookCodehash",
+  "inputs": [
+   {
+    "name": "asset",
+    "type": "address",
+    "internalType": "address"
+   }
+  ],
+  "outputs": [
+   {
+    "name": "",
+    "type": "bytes32",
+    "internalType": "bytes32"
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
+  "name": "gapEndOf",
+  "inputs": [
+   {
+    "name": "asset",
+    "type": "address",
+    "internalType": "address"
+   }
+  ],
+  "outputs": [
+   {
+    "name": "",
+    "type": "uint32",
+    "internalType": "uint32"
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
   "name": "isKeeper",
   "inputs": [
    {
@@ -359,6 +397,25 @@
       "internalType": "contract IHooks"
      }
     ]
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
+  "name": "namedHookCodehash",
+  "inputs": [
+   {
+    "name": "hook",
+    "type": "address",
+    "internalType": "address"
+   }
+  ],
+  "outputs": [
+   {
+    "name": "",
+    "type": "bytes32",
+    "internalType": "bytes32"
    }
   ],
   "stateMutability": "view"
@@ -774,6 +831,31 @@
  },
  {
   "type": "event",
+  "name": "GapRecorded",
+  "inputs": [
+   {
+    "name": "asset",
+    "type": "address",
+    "indexed": true,
+    "internalType": "address"
+   },
+   {
+    "name": "lastSample",
+    "type": "uint32",
+    "indexed": false,
+    "internalType": "uint32"
+   },
+   {
+    "name": "gapEnd",
+    "type": "uint32",
+    "indexed": false,
+    "internalType": "uint32"
+   }
+  ],
+  "anonymous": false
+ },
+ {
+  "type": "event",
   "name": "KeeperSet",
   "inputs": [
    {
@@ -793,6 +875,25 @@
     "type": "bool",
     "indexed": false,
     "internalType": "bool"
+   }
+  ],
+  "anonymous": false
+ },
+ {
+  "type": "event",
+  "name": "NamedHookPinned",
+  "inputs": [
+   {
+    "name": "hook",
+    "type": "address",
+    "indexed": true,
+    "internalType": "address"
+   },
+   {
+    "name": "codehash",
+    "type": "bytes32",
+    "indexed": false,
+    "internalType": "bytes32"
    }
   ],
   "anonymous": false
@@ -909,6 +1010,65 @@
  },
  {
   "type": "error",
+  "name": "GapInWindow",
+  "inputs": [
+   {
+    "name": "gapEnd",
+    "type": "uint32",
+    "internalType": "uint32"
+   },
+   {
+    "name": "target",
+    "type": "uint32",
+    "internalType": "uint32"
+   }
+  ]
+ },
+ {
+  "type": "error",
+  "name": "HookCodeChanged",
+  "inputs": [
+   {
+    "name": "hook",
+    "type": "address",
+    "internalType": "address"
+   },
+   {
+    "name": "pinned",
+    "type": "bytes32",
+    "internalType": "bytes32"
+   },
+   {
+    "name": "current",
+    "type": "bytes32",
+    "internalType": "bytes32"
+   }
+  ]
+ },
+ {
+  "type": "error",
+  "name": "HookGatesSwaps",
+  "inputs": [
+   {
+    "name": "hook",
+    "type": "address",
+    "internalType": "address"
+   }
+  ]
+ },
+ {
+  "type": "error",
+  "name": "HookHasNoCode",
+  "inputs": [
+   {
+    "name": "hook",
+    "type": "address",
+    "internalType": "address"
+   }
+  ]
+ },
+ {
+  "type": "error",
   "name": "HookHasReturnDelta",
   "inputs": [
    {
@@ -942,6 +1102,17 @@
     "name": "floor",
     "type": "uint128",
     "internalType": "uint128"
+   }
+  ]
+ },
+ {
+  "type": "error",
+  "name": "NamedHookDynamicFee",
+  "inputs": [
+   {
+    "name": "hook",
+    "type": "address",
+    "internalType": "address"
    }
   ]
  },
