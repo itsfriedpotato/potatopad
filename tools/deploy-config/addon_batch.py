@@ -63,7 +63,8 @@ MAX_AGE_SPACINGS = 10  # MAX_AGE_SPACINGS: maxAge <= 10 x minSpacing
 MAX_MIN_SAMPLES = 255  # CARDINALITY - 1
 MIN_WINDOW_S = 600  # the recorded reader's MIN_WINDOW
 # ADDON_CONTRACTS.md §3's proposed defaults: a config may choose others inside the bounds above.
-DEFAULT_MIN_SPACING_S, DEFAULT_MAX_AGE_S, DEFAULT_MIN_SAMPLES, DEFAULT_WINDOW_S = 30, 150, 10, 600
+# Round 8 (C1): minSamples 15, raised from 10 (the contract's gap rule bounds an outage; this bounds a thin window).
+DEFAULT_MIN_SPACING_S, DEFAULT_MAX_AGE_S, DEFAULT_MIN_SAMPLES, DEFAULT_WINDOW_S = 30, 150, 15, 600
 MAX_CHANGE_BPS = 5_000  # ArgusV6SafePriceFeed.MAX_CHANGE_BPS
 
 # ---------------------------------------------------------------- the band ceiling (M's decision: tooling, no contract change)
@@ -80,6 +81,8 @@ BAND_CEILING_HOOKED = 2
 # ---------------------------------------------------------------- the recorder's hook rule (design §6.1, M 2026-11-01)
 HOOK_FLAGS_MASK = (1 << 14) - 1
 RETURN_DELTA_FLAGS = (1 << 3) | (1 << 2)  # BEFORE_SWAP_RETURNS_DELTA, AFTER_SWAP_RETURNS_DELTA
+SWAP_FLAGS = (1 << 7) | (1 << 6)  # BEFORE_SWAP, AFTER_SWAP: a hook that runs on a swap can refuse one (round 8 C4)
+DYNAMIC_FEE_FLAG = 0x800000  # v4's LPFeeLibrary.DYNAMIC_FEE_FLAG
 TAX_HOOK_BITS = 0x28EC  # a Portal 9 TaxHook (HookSaltMiner.sol): its return-delta flags are the audited tax legs
 M1_ONLY_FAMILIES = {0x2044: "Portal 7", 0x20CC: "Portal 8"}
 
@@ -241,6 +244,9 @@ def hook_family_problem(hook):
                 "only (SAFE_SET_PRICE; M's decision, ADDON_CONTRACTS.md §1)")
     if bits & RETURN_DELTA_FLAGS and bits != TAX_HOOK_BITS:
         return f"the hook {hook} carries a swap return-delta flag (bits 0x{bits:04x}), and it is no Portal 9 TaxHook"
+    if bits & SWAP_FLAGS and bits != TAX_HOOK_BITS:
+        return (f"the hook {hook} carries a swap callback (bits 0x{bits:04x}: BEFORE_SWAP or AFTER_SWAP), and it is no "
+                "Portal 9 TaxHook: a hook that runs on a swap can refuse one (HookGatesSwaps, round 8 C4)")
     return None
 
 
@@ -431,6 +437,14 @@ def expected_call(cfg, predicted, sigs, op, subject, rpc=None, out=None):
             if why or int(a, 16) & HOOK_FLAGS_MASK == TAX_HOOK_BITS:
                 raise Refused(why or f"setNamedHook({subject}, true): a Portal 9 TaxHook is never named, it passes as its "
                               "launch's own; and it carries a return-delta flag (HookHasReturnDelta)")
+            if rpc is None:
+                raise Refused(f"setNamedHook({subject}, true): the hook's code is read on chain (naming pins its code "
+                              "hash): pass --rpc-url")
+            if len(rpc.call("eth_getCode", [a, "latest"], cache=False) or "0x") <= 2:
+                raise Refused(f"setNamedHook({subject}, true): the address has no code (HookHasNoCode, round 8 C4): code "
+                              "deployed later would be trusted unseen")
+            print(f"NOTE: setNamedHook({subject}, true) pins the hook's code hash, not a proxy's logic: signers, read its "
+                  "runtime code first (ADDON_CONTRACTS.md §5, round 8 C4).", file=out)
         return rec["factory"], vb.calldata(sigs, sig, [a, hooks[a]])
 
     blk, asset = asset_of(cfg, subject)
@@ -452,6 +466,10 @@ def expected_call(cfg, predicted, sigs, op, subject, rpc=None, out=None):
             why = hook_family_problem(key["hooks"])
             if why:
                 raise Refused(f"add-feed {subject}: {why}")
+            named = int(key["hooks"], 16) & HOOK_FLAGS_MASK != TAX_HOOK_BITS  # a TaxHook passes only as the launch's own
+            if named and key["fee"] == DYNAMIC_FEE_FLAG:
+                raise Refused(f"add-feed {subject}: a named hook on a dynamic-fee key: its owner would set the fee "
+                              "(NamedHookDynamicFee, round 8 C4)")
             if rpc is None:
                 raise Refused(f"add-feed {subject}: a hooked key's allowlist is read on chain: pass --rpc-url")
             why = hook_chain_problem(rpc, cfg, predicted, key, asset)

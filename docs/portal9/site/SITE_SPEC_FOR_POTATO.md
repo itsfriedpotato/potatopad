@@ -1274,15 +1274,16 @@ addon-deploy` deploys at them, refusing before stage B (`ADDON_CONTRACTS.md` §9
 the CREATE2 deployer `0x4e59b44847b379578588920cA78FbF26c0B4956C` (`ADDON_CONTRACTS.md` §6).
 
 **No production address exists yet.** These are the **rehearsal's**, from `addon-predicted-addresses.anvil.json` at
-`da459cd1`, keyed on the rehearsal Safe and Portal, for the local rehearsal only. "Any contract edit moves these"
-(`ADDON_CONTRACTS.md` §6), and the add-on is not yet audited:
+round 8's add-on fixes (C1, C2, C4; `docs/portal9/audit/round8/FIXES_ADDON.md`), keyed on the rehearsal Safe and Portal, for
+the local rehearsal only. "Any contract edit moves these" (`ADDON_CONTRACTS.md` §6), and the round 8 changes await the next
+review round:
 
 | Contract | Rehearsal prediction (never a production value) | Constructor |
 |---|---|---|
-| `ArgusV6V4PriceRecorder` | `0xA3A5e606504b474c735F00f9f0CFFa2Db0C037a2` | Safe, Portal, PoolManager, USDC |
-| `ArgusV6V4RecordedTwapReader` | `0x78f759D30D942d0707546835268f1E15D29FC893` | none |
-| `ArgusV6SafePriceFeed` | `0xEB3CF340b5780CC08088f5D982a777f36f05222f` | Safe, USDC, `maxExpirySpan` |
-| `ArgusV6SafePriceReader` | `0x27A5e7b1DA325d5902B5d9A0EF7d89fF4E3749D0` | none |
+| `ArgusV6V4PriceRecorder` | `0x8Ed6313e29635B58aC91a4cd46574e80EdD6668c` | Safe, Portal, PoolManager, USDC |
+| `ArgusV6V4RecordedTwapReader` | `0xb8DDFA584f2c106F493309dc8C4099F3D6F4Dc2d` | none |
+| `ArgusV6SafePriceFeed` | `0xd3045Ec0102FEBC199F882E8edD845C65046e402` | Safe, USDC, `maxExpirySpan` |
+| `ArgusV6SafePriceReader` | `0x9B9150671beF54476CB6c52E571bd8409806C2d4` | none |
 
 **The inputs** (all **proposed**, §5's rule: Potato may rename, the rules follow the input; §6.2 O21). They are also in §5's table.
 

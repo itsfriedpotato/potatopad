@@ -405,7 +405,7 @@ class Venues(unittest.TestCase):
         self.assertEqual(venues.live_routes_on(n, c, predicted(), aero), [])
 
     def evidence_node(self, c):
-        n = Node(c, feed={"poolId": 7, "minSpacing": 30, "maxAge": 150, "minSamples": 10, "minLiquidity": 1000},
+        n = Node(c, feed={"poolId": 7, "minSpacing": 30, "maxAge": 150, "minSamples": ab.DEFAULT_MIN_SAMPLES, "minLiquidity": 1000},
                  chain_key=key(), price=(PRICE, NOW + 5))
         return n
 

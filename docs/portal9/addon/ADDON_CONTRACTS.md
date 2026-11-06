@@ -6,7 +6,7 @@ Run D2, 2026-11-01, branch `portal9/v4-quote-addon`, with run D2b's change to th
 Safe-set USD price with an expiry. A quote moves between them with `setPricePools`. M2 (recorded without a band) is not
 built, and the reader enforces that: a feed with no band never prices, and a band can be moved but never cleared.
 
-**Not audited.** `contracts-portal9/src` is untouched. Run D3 built the deploy tooling (§9). Keeper run B18, site run C9 and the runbook's
+**Review status.** The internal review rounds are the audit (owner's ruling, 2026-11-05). Round 8's changes here (C1, C2, C4) await the next review round before mainnet use. `contracts-portal9/src` is untouched. Run D3 built the deploy tooling (§9). Keeper run B18, site run C9 and the runbook's
 §6.8 (run A23) followed; rehearsed in the runbook's §9 (A23). Nothing is deployed.
 
 ## 1. Decisions M needs to see

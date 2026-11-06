@@ -239,4 +239,8 @@ Done by the add-on agent after the merge, with the add-on build and the line's `
 - **Runbook §6.8 H:** one sentence added to "To correct the price" (the baseline kept through a stop, one change per
   block).
 - Item 4 above: the predicted file, `ADDON_SIGS`, `FEED_FIELDS` and `ADDON_CLASSES` were matched on `fix/r8-addon`
-  (no signature or layout changed; two events classified). `DEFAULT_MIN_SAMPLES` is still 10.
+  (no signature or layout changed; two events classified). `DEFAULT_MIN_SAMPLES` is now 15 (C1; its test and README too).
+- **The C4 refusals first:** `named-hook` refuses a swap callback (BEFORE_SWAP or AFTER_SWAP, `HookGatesSwaps`) and, read
+  on chain (so `--rpc-url` is now needed to name a hook), an address without code (`HookHasNoCode`), and notes that the
+  pin is a code hash, not a proxy's logic; `add-feed` refuses a named hook on a dynamic-fee key (`NamedHookDynamicFee`).
+  The tests' plain hook is now `0x...2800` (no swap callback); the real `0x20c0` hook is the refused one.

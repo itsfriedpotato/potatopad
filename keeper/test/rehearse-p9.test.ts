@@ -513,15 +513,16 @@ test('B17 (AF-369): the driver reads A21\'s post-drop manifest and expects its s
 
 import { ADDON_PREDICTED_ENV, addonBindings, addonPredictedPath } from '../scripts/rehearse-p9.ts';
 
+// Round 8: the add-on's addresses after its C1, C2 and C4 fixes (docs/portal9/addon/addon-predicted-addresses.anvil.json).
 const ADDON_PREDICTED = { chainId: 5042, safe: '0xA9BF19e95cD5a03ab4E7D8aa0b7f4F7e357395c5', portal: '0xedB5e89801B764cC39ae75DF1F356d67Dc6A3574', contracts: {
-    ArgusV6V4PriceRecorder: { address: '0xA3A5e606504b474c735F00f9f0CFFa2Db0C037a2', runtimeCodeHash: '0x679726d32d55fa7d8276740758ab15cc31b3e4004ea393161b5abd116facff7a' },
-    ArgusV6V4RecordedTwapReader: { address: '0x78f759D30D942d0707546835268f1E15D29FC893', runtimeCodeHash: '0xd3549e43c3cdf4e955fa0cb6df4f0e8fb6d9a7f1cfb01aa4b37c0c63fc7d727c' },
-    ArgusV6SafePriceFeed: { address: '0xEB3CF340b5780CC08088f5D982a777f36f05222f', runtimeCodeHash: '0xd872da20fde8e094f6c680870d9370fbaa3fd6c459e590e2bd65af01e8a84ff6' },
-    ArgusV6SafePriceReader: { address: '0x27A5e7b1DA325d5902B5d9A0EF7d89fF4E3749D0', runtimeCodeHash: '0xe926e855c4bcf4c3656b7b4eb380b43e2da8493af159e39d31a2097fb83cdeb3' } } };
+    ArgusV6V4PriceRecorder: { address: '0x8Ed6313e29635B58aC91a4cd46574e80EdD6668c', runtimeCodeHash: '0xe104538d1ab5071864284ddde71a621879e9f44faa1fb05ff6b1bf25c9e837f1' },
+    ArgusV6V4RecordedTwapReader: { address: '0xb8DDFA584f2c106F493309dc8C4099F3D6F4Dc2d', runtimeCodeHash: '0x2208c194f9de80e8057bc27935071c80d33d4927e9fe81569d496d7b8993ed5d' },
+    ArgusV6SafePriceFeed: { address: '0xd3045Ec0102FEBC199F882E8edD845C65046e402', runtimeCodeHash: '0x584a9d2a55e6d2acbbcf23b8ff9ddf0f1065836a80d30867d715502ec172cbff' },
+    ArgusV6SafePriceReader: { address: '0x9B9150671beF54476CB6c52E571bd8409806C2d4', runtimeCodeHash: '0x922ca3cf389ff90873cdd4da63d06d2b8a098024a2db318e6d6fc85c17616acc' } } };
 
 test('B18 item 5: the add-on\'s predicted file is held to the line\'s rules: the chain, the actors, every address and code hash, and the same Safe and Portal as the line\'s file when given', () => {
     const b = addonBindings(ADDON_PREDICTED);
-    assert.equal(b.contracts.ArgusV6V4PriceRecorder.address, '0xa3a5e606504b474c735f00f9f0cffa2db0c037a2');
+    assert.equal(b.contracts.ArgusV6V4PriceRecorder.address, '0x8ed6313e29635b58ac91a4cd46574e80edd6668c');
     assert.equal(b.safe, '0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5');
     const line = { safe: ADDON_PREDICTED.safe, portal: { address: ADDON_PREDICTED.portal } };
     assert.equal(addonBindings(ADDON_PREDICTED, line).portal, b.portal);
