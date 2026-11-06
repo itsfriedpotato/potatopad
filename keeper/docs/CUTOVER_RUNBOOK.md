@@ -337,7 +337,8 @@ no old keeper (§E), and some of its alerts stand by design from deploy day (`p9
 `p9:cto-inactive`), so with Portal 9 live C.4 could never pass. The command leaves out of C.4, and lists under
 `alerts-quiet` `portal9`, every key matching `p9:*` (the add-on's `p9:addon-*` included), `p9-*` (`p9-reorg-loop:*`,
 `p9-receipt:*`), `c9:*`, the P9 planner's `reverted:<token>:<group>`, `silent-noop:p9-fallback:*`, and the sender's
-`reverted:p9:*`, `silent-noop:p9:*`, `reverted:addon:*`, `silent-noop:addon:*` (`PORTAL9_ALERTS`,
+`reverted:p9:*`, `silent-noop:p9:*`, `reverted:addon:*`, `silent-noop:addon:*`, the Portal 9 holder rescan's
+`holders:rescan-added:p9:*` and `holders:rescan-error:p9`, and `holder-p9-gate-off` (`PORTAL9_ALERTS`,
 `src/core/cutover/store.ts`). Read that list with the Portal 9 checks of §E. Still judged: `v4-protocol-fee*` (it
 watches Portal 8 pools too), `rpc:*`, every sender, lane and wallet alert (the lanes are shared), and everything of
 P6/P7/P8. C.2 to C.5 still read the whole journal, P9 included.

@@ -841,11 +841,11 @@ test("round 8 T4: C.4 leaves Portal 9's alerts out (listed under portal9) and st
   };
   const p9 = ["p9:twap-guard-missing:XAUM", "p9:cto-inactive", "p9:addon-feed-stale:0x4200000000000000000000000000000000000006", "p9:unmarkable-pool:0xabc",
     "p9-reorg-loop:launches", "c9:p8-unwatched", "c9:not-watching", "reverted:0x00000000000000000000000000000000000000aa:dividends", "silent-noop:p9-fallback:0xt:crank",
-    "reverted:p9:crank", "silent-noop:addon:poke"];
+    "reverted:p9:crank", "silent-noop:addon:poke", "holders:rescan-added:p9:0x00000000000000000000000000000000000000aa", "holders:rescan-error:p9", "holder-p9-gate-off"];
   const r = run(p9), c = crit(r, "alerts-quiet");
   assert.equal(c.pass, true, "Portal 9's alerts alone do not fail C.4");
   assert.deepEqual((c.detail as { portal9: { key: string }[] }).portal9.map((a) => a.key).sort(), [...p9].sort(), "they are listed, not dropped");
-  for (const loud of ["reverted:p6p7:collect", "p8:launch-unplanned:0xt", "v4-protocol-fee:0x01", "rpc:simulate-fallback", "stuck:5042:0xw1:4", "wallet-low:0xw1", "reverted:p8:claimTreasury", "module-gated:5042:0xw1:3"]) {
+  for (const loud of ["reverted:p6p7:collect", "p8:launch-unplanned:0xt", "v4-protocol-fee:0x01", "rpc:simulate-fallback", "stuck:5042:0xw1:4", "wallet-low:0xw1", "reverted:p8:claimTreasury", "module-gated:5042:0xw1:3", "holders:rescan-added:p8:0xt", "holders:rescan-error:p8"]) {
     const x = crit(run([...p9, loud]), "alerts-quiet");
     assert.equal(x.pass, false, loud);
     assert.deepEqual((x.detail as { alerts: { key: string }[] }).alerts.map((a) => a.key), [loud]);

@@ -94,11 +94,13 @@ export const INFORMATIONAL_ALERTS = [/^oldest-target$/, /^legacy:balance:/, /^v3
  * listed under `alerts-quiet` `portal9` instead, to be read with the Portal 9 checks of §E. Covered: every `p9:` key
  * (the add-on's `p9:addon-*` included), `p9-` keys (`p9-reorg-loop:*`, `p9-receipt:*`), `c9:` keys, the P9 planner's
  * simulation alert `reverted:<token>:<group>` (token-keyed, raised only by the P9 planner), `silent-noop:p9-fallback:*`,
- * and the sender's `reverted:` / `silent-noop:` for modules `p9` and `addon`. Still loud: `v4-protocol-fee*` (it
+ * the sender's `reverted:` / `silent-noop:` for modules `p9` and `addon`, the Portal 9 holder rescan's
+ * `holders:rescan-added:p9:*` and `holders:rescan-error:p9` (the crank runs it since T7), and `holder-p9-gate-off` (a
+ * Portal 9 dividend configuration conflict, AF-22). Still loud: `v4-protocol-fee*` (it
  * watches Portal 8 pools too), `rpc:*`, every sender and wallet alert, and anything of P6/P7/P8. C.2 still counts P9's
  * journal rows (its no-op and duplicate checks read the whole journal).
  */
-export const PORTAL9_ALERTS = [/^p9[:-]/, /^c9:/, /^reverted:0x[0-9a-fA-F]{40}:/, /^silent-noop:p9-fallback:/, /^(reverted|silent-noop):(p9|addon):/];
+export const PORTAL9_ALERTS = [/^p9[:-]/, /^c9:/, /^reverted:0x[0-9a-fA-F]{40}:/, /^silent-noop:p9-fallback:/, /^(reverted|silent-noop):(p9|addon):/, /^holders:[a-z-]+:p9(:|$)/, /^holder-p9-gate-off$/];
 export const isPortal9Alert = (key: string): boolean => PORTAL9_ALERTS.some((r) => r.test(key));
 /** Alerts that mean a lane is wedged or at risk of it (HANDOFF §6, Sending). */
 export const WEDGE_ALERTS = /^(second-sender|lease-lost|nonce-gap|unsettled|stuck):/;
