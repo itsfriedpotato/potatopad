@@ -766,3 +766,63 @@ class T5ConcentrationRule(unittest.TestCase):
         finally:
             m.A18_HARMONIC_MIN_OVER_FLOOR, m.A18_MAX_POSITION_SHARE = saved
         self.assertEqual((m.floor4(0.24996), m.ceil4(0.80001), m.floor4(0.4799067)), (0.2499, 0.8001, 0.4799))
+
+
+class R8T12RebalancedPosition(unittest.TestCase):
+    """Round 8 (T12): rule (c) under-read a position live at the window's start and rebalanced in part: only the part
+    its burns revealed was counted. Now each touched position is seeded with its liquidity read at the start."""
+    LP = "0x" + "c1" * 20
+
+    def partial(self):
+        """1e12 in-range liquidity, ONE position before the window; at block 1,500 its owner moves 4e11 of it to a new
+        range (burn 4e11, mint 4e11): it holds all of the pool's liquidity the whole window."""
+        return [{"block": 1_500, "type": "mod", "lower": -10, "upper": 10, "delta": -4 * 10 ** 11, "owner": self.LP},
+                {"block": 1_500, "type": "mod", "lower": -11, "upper": 9, "delta": 4 * 10 ** 11, "owner": self.LP}]
+
+    def test_R8_T12_a_partly_rebalanced_position_counts_whole(self):
+        evs = self.partial()
+        old = m.position_concentration(10 ** 12, 0, evs, 1_000, 2_000)
+        self.assertLess(old["largestShareExact"], 0.41)  # the window alone: 4e11 seeded, so 0.4 throughout
+        start = m.start_positions_v3(lambda k: 10 ** 12 if k == m.v3_position_key(self.LP, -10, 10) else 0, evs)
+        new = m.position_concentration(10 ** 12, 0, evs, 1_000, 2_000, start)
+        self.assertEqual(new["seededFrom"], "chain")
+        # read at the start: 1.0 until the move, then the old range's 6e11 of 1e12: about 0.8 over the window
+        self.assertAlmostEqual(new["largestShareExact"], (1.0 * 500 + 0.6 * 501) / 1001, places=6)
+
+    def test_R8_T12_the_burns_still_bound_it_from_below(self):
+        evs = [{"block": 1_500, "type": "mod", "lower": -10, "upper": 10, "delta": -10 ** 12, "owner": self.LP}]
+        c = m.position_concentration(10 ** 12, 0, evs, 1_000, 2_000, {(self.LP, -10, 10): 5})  # a read below the burn
+        self.assertGreater(c["largestShareMean"], 0.999)
+
+    def test_R8_T12_position_keys(self):
+        k = m.v3_position_key(self.LP, -10, 10)
+        self.assertEqual(k, m.keccak256(bytes.fromhex("c1" * 20) + bytes.fromhex("fffff6") + bytes.fromhex("00000a")))
+        salt = "00" * 31 + "07"
+        k4 = m.v4_position_key("0x" + "00" * 12 + "c1" * 20, -10, 10, salt)
+        self.assertEqual(k4, m.keccak256(bytes.fromhex("c1" * 20 + "fffff6" + "00000a" + salt)))
+        pid = "0x" + "ab" * 32
+        base = int.from_bytes(m.keccak256(bytes.fromhex("ab" * 32) + m.enc_uint(6)), "big")
+        self.assertEqual(m.v4_position_slot(pid, k4), int.from_bytes(m.keccak256(k4 + m.enc_uint(base + 6)), "big"))
+
+    def test_R8_T12_the_recorded_route_reads_the_start(self):
+        """recorded_concentration with a storage reader: the v4 position of (sender, salt, range) seeded from it."""
+        sender = "0x" + "00" * 12 + "c1" * 20
+        salt = "00" * 32
+
+        def mod(block, lower, upper, delta):
+            d = "".join(format(x % (1 << 256), "064x") for x in (lower, upper, delta)) + salt
+            return {"blockNumber": hex(block), "logIndex": "0x0", "topics": [m.T_MODLIQ, "0x" + "ab" * 32, sender],
+                    "data": "0x" + d}
+        logs = [mod(1_500, -10, 10, -4 * 10 ** 11), mod(1_500, -11, 9, 4 * 10 ** 11)]
+        key = m.v4_position_key(sender, -10, 10, salt)
+        slot = m.v4_position_slot("0x" + "ab" * 32, key)
+        reads = []
+
+        def read(s):
+            reads.append(s)
+            return 10 ** 12 if s == slot else 0
+        c = m.recorded_concentration(10 ** 12, 0, logs, 1_000, 2_000, False, read, "0x" + "ab" * 32)
+        self.assertIn(slot, reads)
+        self.assertGreater(c["largestPositionShare"], 0.79)
+        c0 = m.recorded_concentration(10 ** 12, 0, logs, 1_000, 2_000, False)  # no reader: the window alone, as before
+        self.assertLess(c0["largestPositionShare"], c["largestPositionShare"])
