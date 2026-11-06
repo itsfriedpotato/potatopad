@@ -3377,3 +3377,18 @@ host (tests); not re-run: its command line on the CI fixture, `npm run test:a6` 
   next review round and a new tag before mainnet use.
 - No broadcast, no transaction, no RPC URL on a command line, no forge build; `contracts-portal9/src`, `script`, the add-on,
   the keeper and the site untouched. Root `SESSION_LOG.md` untouched. Pushed to `origin fix/r8-tools`; no PR, no merge.
+
+## 2026-11-06: Portal 9 round 8, the v4 quote add-on's fixes (branches `fix/r8-addon`, `fix/r8-addon-tools`)
+
+- **`fix/r8-addon`** (from `arc-chain` `e4a57239`, merged): C1 the recorder's gap rule, measured before (`90bf6508`: 55% of
+  the window held, 21.7% high) and after (none); C2 the Safe feed's baseline survives `clearPrice`, one unflagged change per
+  block; C4 named hooks refused with a swap callback or no code, pinned by code hash, a dynamic-fee named key refused; T18 D4
+  killed, 256 mutants, the 38 new or changed ones run (38 killed); the four predicted addresses and the keeper ABI copies
+  regenerated (additions only). Full record: `audit/round8/FIXES_ADDON.md`.
+- **`fix/r8-addon-tools`** (from `e4f17cd4`): the add-on's batches read `baselineOf` and model one change per block;
+  `DEFAULT_MIN_SAMPLES` 15; the C4 refusals pre-checked; `correct-price` and `stop-price` run end to end. The keeper names
+  the new errors and events, and a `GapInWindow` alert says when the quote reads again. New addresses in the keeper's
+  rehearsal test and the site spec; the add-on doc's review status per the owner's ruling. Record: `FIXES_TOOLS.md`
+  post-merge section and `FIXES_ADDON.md`.
+- The round 8 changes await the next review round before mainnet use. No broadcast, no RPC URL; `contracts-portal9/src`
+  untouched (tree `1d6915f4`); root `SESSION_LOG.md` untouched. The add-on fork suite was not run (no `ADDON_FORK_RPC`).
