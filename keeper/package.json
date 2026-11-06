@@ -1,0 +1,24 @@
+{
+  "name": "argus-global-keeper",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Argus Global Keeper (GK). GK-1: config, log, store, RPC pool. GK-2: signer, sender lanes, gas, tx journal, event verification.",
+  "engines": {
+    "node": ">=24.11.0 <25"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node --test --test-reporter=spec \"test/**/*.test.ts\"",
+    "probe": "node scripts/probe.ts",
+    "test:a6": "GK_PROP_SENDS=10000 node --test --test-reporter=spec test/property.test.ts"
+  },
+  "dependencies": {
+    "viem": "2.56.0",
+    "yaml": "2.9.1"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.1",
+    "typescript": "5.9.3"
+  }
+}

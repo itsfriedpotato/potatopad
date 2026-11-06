@@ -1,0 +1,73 @@
+{
+  "tool": "keeper/scripts/probe.ts",
+  "startedAt": "2026-10-06T01:27:44.426Z",
+  "chainId": 5042,
+  "probes": [
+    {
+      "endpoint": "https://rpc.mainnet.arc.io",
+      "measuredAt": "2026-10-06T01:27:49.233Z",
+      "chainId": 5042,
+      "head": 24481990,
+      "caps": {
+        "logsMaxRange": 0,
+        "logsMaxTopics": 0,
+        "historyDepth": 0,
+        "batchMax": 50,
+        "canSend": false
+      },
+      "calls": 6,
+      "ms": 4805,
+      "outcome": "active",
+      "incomplete": [
+        "logsMaxRange (at 10000)"
+      ],
+      "notes": [
+        "http-429 HTTP 429",
+        "http-429 HTTP 429",
+        "http-429 HTTP 429"
+      ]
+    }
+  ],
+  "probeMs": 4806,
+  "error": {
+    "name": "AllEndpointsFailed",
+    "message": "eth_getLogs: no endpoint can serve this call after 0 attempt(s): "
+  },
+  "snapshot": [
+    {
+      "endpoint": "https://rpc.mainnet.arc.io",
+      "state": "active",
+      "caps": {
+        "logsMaxRange": 0,
+        "logsMaxTopics": 0,
+        "historyDepth": 0,
+        "batchMax": 50,
+        "canSend": false,
+        "logsMaxRangeNow": 0
+      },
+      "benchedForMs": 0,
+      "rateLimitedForMs": 0,
+      "calls": 8,
+      "health": {
+        "samples": 2,
+        "successRate": 1,
+        "p95Ms": 29
+      },
+      "byMethod": {
+        "eth_blockNumber": {
+          "samples": 2,
+          "successRate": 1,
+          "p95Ms": 29
+        }
+      }
+    }
+  ],
+  "stats": {
+    "requests": 8,
+    "logWindows": 0,
+    "logSplits": 0,
+    "failovers": 0
+  },
+  "events": [],
+  "finishedAt": "2026-10-06T01:27:49.289Z"
+}

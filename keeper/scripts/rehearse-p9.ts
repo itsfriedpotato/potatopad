@@ -1,0 +1,249 @@
+/** Local Anvil rehearsal only. Public default test account; no supplied keys. */
+import { readFileSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { isAddress, zeroAddress } from 'viem';
+import type { Address } from 'viem';
+import { Store } from '../src/core/store/index.ts';
+import { RpcPool } from '../src/core/rpc/pool.ts';
+import { fetchTransport } from '../src/core/rpc/transport.ts';
+import type { Transport } from '../src/core/rpc/transport.ts';
+import { Signer } from '../src/core/signer/index.ts';
+import type { UnsignedTx } from '../src/core/signer/index.ts';
+import { Secret, nullLogger } from '../src/core/log/index.ts';
+import { Lane, WalletLease } from '../src/core/sender/index.ts';
+import type { Action } from '../src/core/sender/index.ts';
+import { Journal } from '../src/core/journal/index.ts';
+import { GasPlanner } from '../src/core/gas/index.ts';
+import { createP9Runtime } from '../src/modules/p9/runtime.ts';
+import { reconcileP9Receipts } from '../src/modules/p9/operations.ts';
+import { createP9Verifier } from '../src/modules/p9/simulation.ts';
+export const REHEARSAL_KEEPER = '0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266' as Address;
+// Anvil public default account0, never a user-supplied credential.
+const PUBLIC_ANVIL_KEY = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
+export function localUrl(value: string) {
+    if (!/^http:\/\/127\.0\.0\.1:[0-9]+\/?$/.test(value))
+        throw Error('explicit http://127.0.0.1:port required');
+    const url = new URL(value);
+    if (!url.port || Number(url.port) < 1 || Number(url.port) > 65535)
+        throw Error('invalid local port');
+    return url.href;
+}
+/** All wire traffic uses one immutable loopback destination, with redirect:error.
+ * Identity is remeasured before every signature and every raw broadcast, including retries. */
+export class LocalAnvil {
+    readonly url: string;
+    readonly wire: Transport;
+    constructor(url: string, wire: Transport = fetchTransport) { this.url = localUrl(url); this.wire = wire; }
+    private async requestRaw<T>(method: string, params: unknown[] = []): Promise<T> {
+        const response = await this.wire(this.url, JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), 30000);
+        if (response.status !== 200)
+            throw Error('local RPC HTTP failure');
+        const data = JSON.parse(response.body);
+        if (data.error || !Object.hasOwn(data, 'result'))
+            throw Error(`local RPC refused ${method}`);
+        return data.result as T;
+    }
+    async guard() {
+        const client = await this.requestRaw<string>('web3_clientVersion');
+        const chain = await this.requestRaw<string>('eth_chainId');
+        if (typeof client !== 'string' || !client.toLowerCase().startsWith('anvil/') || chain !== '0x13b2')
+            throw Error('local Anvil chain5042 required');
+        return { client, chainId: 5042 };
+    }
+    readonly transport: Transport = async (url, body, timeout) => {
+        if (localUrl(url) !== this.url)
+            throw Error('rehearsal endpoint changed');
+        const payload = JSON.parse(body), requests = Array.isArray(payload) ? payload : [payload];
+        const reads = new Set(['web3_clientVersion', 'eth_chainId', 'eth_blockNumber', 'eth_getBlockByNumber', 'eth_getCode', 'eth_getBalance', 'eth_getLogs', 'eth_call', 'eth_simulateV1', 'eth_getTransactionCount', 'eth_getTransactionReceipt', 'eth_getTransactionByHash', 'eth_estimateGas', 'eth_createAccessList', 'eth_gasPrice', 'eth_maxPriorityFeePerGas', 'eth_feeHistory']);
+        for (const r of requests) {
+            if (r.method === 'eth_sendRawTransaction')
+                await this.guard();
+            else if (!reads.has(r.method))
+                throw Error('unsupported rehearsal RPC method');
+        }
+        return this.wire(this.url, body, timeout);
+    };
+    async mine(blocks: number) {
+        if (!Number.isSafeInteger(blocks) || blocks < 1 || blocks > 20)
+            throw Error('local mining bound1..20');
+        await this.guard();
+        return this.requestRaw('anvil_mine', ['0x' + blocks.toString(16), '0x1']);
+    }
+}
+class LocalSigner extends Signer {
+    readonly local: LocalAnvil;
+    constructor(local: LocalAnvil) {
+        super(new Secret(PUBLIC_ANVIL_KEY), { chainId: 5042, gate: () => true, chainIdOf: async () => { await local.guard(); return 5042; } });
+        this.local = local;
+    }
+    override async sign(tx: UnsignedTx, gate: () => boolean = () => true) { const observed = await this.local.guard(); console.log(JSON.stringify({ rehearsalSignatureGuard: observed, localOnly: true })); return super.sign(tx, gate); }
+}
+const addr = (v: unknown): Address => {
+    if (typeof v !== 'string' || !isAddress(v) || v.toLowerCase() === zeroAddress)
+        throw Error('missing rehearsal address');
+    return v.toLowerCase() as Address;
+};
+export function deploymentBindings(config: any, predicted: any, deploymentBlock: string) {
+    if (config.chainId !== 5042 || predicted.chainId !== 5042 || !/^(0|[1-9][0-9]*)$/.test(deploymentBlock))
+        throw Error('invalid rehearsal chain/block');
+    const safe = addr(config.addresses?.safe);
+    if (safe === REHEARSAL_KEEPER || addr(config.addresses?.keeper) !== REHEARSAL_KEEPER || addr(predicted.safe) !== safe || addr(predicted.lockVault) !== addr(config.addresses?.lockVault))
+        throw Error('stale predicted artifacts or wrong rehearsal actors');
+    const quoteNames = config.quoteOrder.filter((q: string) => config.quotes[q]?.admitAtDeploy);
+    if (quoteNames.length !== 5 || config.baskets?.length !== 2 || new Set(quoteNames).size !== 5)
+        throw Error('expected five quotes plus two baskets');
+    const quotes: Address[] = quoteNames.map((q: string) => addr(config.quotes[q].address));
+    const baskets: Address[][] = config.baskets.map((b: any) => b.constituentAddresses.map(addr).sort());
+    if (new Set(quotes).size !== 5 || baskets.some(x => x.length !== 2) || new Set(baskets.map(x => x.join(':'))).size !== 2)
+        throw Error('duplicate/invalid quote population');
+    const line = predicted.line;
+    return { safe, quotes, baskets, params: { portal: addr(predicted.portal?.address), executor: addr(line?.LaneExecutor), router: addr(line?.FeeRouter), creatorRegistry: addr(line?.CreatorRegistry), desk: addr(line?.TakeoverDesk), lineControl: addr(line?.LineControl), quoteRegistry: addr(line?.QuoteRegistry), deploymentBlock, floorRaw: Object.fromEntries(quotes.map(q => [q, '1'])) as Record<string, string> } };
+}
+export async function rehearsalLane(local: LocalAnvil, store: Store, pool: RpcPool, maxGas = 30000000n) {
+    await local.guard();
+    const signer = new LocalSigner(local);
+    const lane = new Lane({ store, pool, signer, journal: new Journal(store, 5042), lease: new WalletLease(store, 5042, signer.address, { ttlMs: 60000 }), gate: module => module === 'p9',
+        gas: new GasPlanner(pool, { maxGas, maxGasPriceWei: 200000000000n, marginPct: 120, headroomPct: 110, balanceFloorWei: 0n }), semanticVerifiers: { p9: createP9Verifier(pool) } });
+    await lane.open();
+    return lane;
+}
+export async function submitAndProve(lane: Lane, action: Action) {
+    const sent = await lane.submit(action);
+    if (sent.status !== 'submitted')
+        return { target: action.targets[0], kind: action.kind, sent };
+    for (let i = 0; i < 100; i++) {
+        await lane.tick();
+        const outcome = lane.outcome(sent.actionId);
+        if (outcome.state !== 'pending') {
+            if (outcome.state !== 'included' || outcome.verdict !== 'proved')
+                throw Error(`unproved rehearsal action ${action.kind}`);
+            return { target: action.targets[0], kind: action.kind, sent, outcome };
+        }
+        await new Promise(r => setTimeout(r, 50));
+    }
+    throw Error('rehearsal receipt timeout; persisted journal must be reconciled before retry');
+}
+export interface RehearsalOptions {
+    rpc: string;
+    config: string;
+    predicted: string;
+    deploymentBlock: string;
+    database: string;
+    output: string;
+    passes: number;
+}
+/**
+ * The rehearsal's one-endpoint pool (exported so the step-3b test drives exactly this construction).
+ * Step 3b: the GK15 dry run on a forked node failed here with "AllEndpointsFailed: eth_getLogs ... after 0
+ * attempt(s)": windows reaching pre-fork history time out upstream, and the probe read those timeouts as
+ * "inconclusive", leaving no usable range or depth. The pool now reads a timeout on a size rung as "too big".
+ */
+export function rehearsalPool(local: LocalAnvil) {
+    return new RpcPool({ chainId: 5042, endpoints: [{ url: local.url, canSend: true, priority: 0, logsMaxRange: 500 }], transport: local.transport, logger: nullLogger });
+}
+export async function runRehearsal(options: RehearsalOptions) {
+    if (!Number.isSafeInteger(options.passes) || options.passes < 1 || options.passes > 300)
+        throw Error('passes must be1..300');
+    const paths = [options.config, options.predicted, options.database, options.output].map(p => resolve(p));
+    if (new Set(paths).size !== paths.length)
+        throw Error('rehearsal paths must be distinct');
+    const local = new LocalAnvil(options.rpc);
+    await local.guard();
+    const bindings = deploymentBindings(JSON.parse(readFileSync(options.config, 'utf8')), JSON.parse(readFileSync(options.predicted, 'utf8')), options.deploymentBlock);
+    const store = Store.open(options.database), pool = rehearsalPool(local);
+    let lane: Lane | undefined;
+    const evidence: unknown[] = [];
+    const report: Record<string, unknown> = { scope: 'local-Anvil-only', liveDeploymentAcceptance: false, keeper: REHEARSAL_KEEPER, creator: bindings.safe, expectedLaunches: 7, discoveredLaunches: 0, passesCompleted: 0, actions: evidence, dutiesNotDemonstrated: ['seven-launch full fork until run', 'identity recovery/CTO lifecycle', 'hosted restart and seven-day operation'] };
+    try {
+        console.log(JSON.stringify({ measurement: 'local rehearsal RPC probe', probes: await pool.start() }));
+        const initial = BigInt(await pool.blockNumber());
+        if (BigInt(options.deploymentBlock) > initial)
+            throw Error('deployment block beyond head');
+        const code = await pool.request<string>('eth_getCode', [bindings.safe, 'latest']);
+        if (code === '0x')
+            throw Error('creator Safe has no code');
+        let runtime = createP9Runtime({ rpc: pool, store, params: bindings.params, wallets: [REHEARSAL_KEEPER], maxGas: 30000000n });
+        await runtime.module.discover(initial);
+        const launches = runtime.store.launches();
+        const count = await runtime.reader.call<bigint>('Portal', bindings.params.portal, 'launchCount', [], initial);
+        report.discoveredLaunches = launches.length;
+        console.log(JSON.stringify({ measurement: 'P9 local launchCount plus production discovery', block: String(initial), count: String(count), records: launches.length, expected: 7 }));
+        if (count !== 7n || launches.length !== 7)
+            throw Error('seven actual local launches required');
+        const remaining = new Set(bindings.quotes), baskets = new Set(bindings.baskets.map(x => x.join(':')));
+        for (const l of launches) {
+            const creator = await runtime.reader.call<Address>('CreatorRegistry', bindings.params.creatorRegistry, 'creatorOfRecord', [l.token], initial);
+            if (creator.toLowerCase() !== bindings.safe)
+                throw Error('launch creator differs from actual rehearsal Safe');
+            const kind = await runtime.reader.call<number>('QuoteRegistry', bindings.params.quoteRegistry, 'kind', [l.quote], initial);
+            if (kind === 0) {
+                if (!remaining.delete(l.quote.toLowerCase() as Address))
+                    throw Error('unexpected/duplicate simple quote');
+            }
+            else if (kind === 1) {
+                const [parts] = await runtime.reader.call<readonly [
+                    Address[],
+                    bigint[]
+                ]>('QuoteRegistry', bindings.params.quoteRegistry, 'basketParts', [l.quote], initial);
+                if (!baskets.delete(parts.map(x => x.toLowerCase()).sort().join(':')))
+                    throw Error('unexpected/duplicate basket');
+                bindings.params.floorRaw[l.quote.toLowerCase()] = '1';
+            }
+            else
+                throw Error('unrecognized quote kind');
+        }
+        if (remaining.size || baskets.size)
+            throw Error('incomplete seven-quote coverage');
+        runtime = createP9Runtime({ rpc: pool, store, params: bindings.params, wallets: [REHEARSAL_KEEPER], maxGas: 30000000n });
+        await runtime.module.planner.assertWallets(launches, initial);
+        lane = await rehearsalLane(local, store, pool);
+        if (lane.hasPending())
+            throw Error('existing pending rehearsal journal needs explicit resolution');
+        report.launches = launches.map(l => ({ token: l.token, quote: l.quote, escrow: l.escrow }));
+        for (let pass = 0; pass < options.passes; pass++) {
+            for (const l of launches) {
+                const block = BigInt(await pool.blockNumber());
+                await runtime.module.followHolders(l, runtime.deploymentBlock, block);
+                const plan = await runtime.module.plan(l, REHEARSAL_KEEPER, block);
+                evidence.push({ pass, token: l.token, block: String(block), refused: plan.refused });
+                for (const action of plan.actions)
+                    evidence.push({ pass, token: l.token, ...await submitAndProve(lane, action) });
+                await reconcileP9Receipts(store, runtime.module);
+            }
+            report.passesCompleted = pass + 1;
+            if (pass + 1 < options.passes)
+                await local.mine(10);
+        }
+        report.journal = store.db.all("SELECT kind,verdict,count(*) count FROM tx_journal WHERE module='p9' GROUP BY kind,verdict");
+        const dutyEvidence = launches.map(l => ({ token: l.token, duties: Object.fromEntries(['crankBuy', 'crankLiquidity', 'pushTreasury', 'claimDividendsFor', 'claimCreatorLeg'].map(kind => [kind, store.db.get<{
+                    n: number;
+                }>("SELECT count(*) n FROM tx_journal WHERE module='p9' AND kind=? AND verdict='proved' AND (to_addr=? OR EXISTS(SELECT 1 FROM json_each(targets) t WHERE t.value LIKE ?))", kind, l.escrow.toLowerCase(), l.token.toLowerCase() + ':%')!.n])) }));
+        report.dutyEvidence = dutyEvidence;
+        if (dutyEvidence.some(row => Object.values(row.duties).some(count => count < 1)))
+            throw Error('each of the seven launches needs a proved receipt for all five keeper duties');
+        report.dutiesNotDemonstrated = ['identity recovery/CTO lifecycle', 'hosted restart and seven-day operation'];
+        report.completed = true;
+        return report;
+    }
+    catch (error) {
+        report.error = String(error);
+        throw error;
+    }
+    finally {
+        try {
+            report.finishedAt = new Date().toISOString();
+            writeFileSync(options.output, JSON.stringify(report, (_k, v) => typeof v === 'bigint' ? String(v) : v, 2) + '\n');
+        }
+        finally {
+            lane?.close();
+            store.close();
+        }
+    }
+}
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+    const [rpc, config, predicted, deploymentBlock, database, output, passes, ...extra] = process.argv.slice(2);
+    if (!rpc || !config || !predicted || !deploymentBlock || !database || !output || !passes || extra.length)
+        throw Error('usage: node scripts/rehearse-p9.ts RPC CONFIG PREDICTED DEPLOYMENT_BLOCK DATABASE OUTPUT PASSES');
+    await runRehearsal({ rpc, config, predicted, deploymentBlock, database, output, passes: Number(passes) });
+}

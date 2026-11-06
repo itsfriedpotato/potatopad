@@ -1,0 +1,5 @@
+# Per-module config. Keys: mode, send, params. Anything else is a startup error,
+# and so is any secret-shaped key (password, privateKey, mnemonic, ...) at any depth.
+mode: MONITOR   # CRANK | MONITOR | OFF
+send: false     # true requires mode: CRANK and KEEPER_SEND=1
+params: {}      # validated by the module itself (GK-3 onward)

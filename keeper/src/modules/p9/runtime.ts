@@ -1,0 +1,81 @@
+import { highWaterRpc, windowedReadRpc } from './rpc.ts';
+import { BatchingRpc } from '../../core/rpc/batcher.ts';
+import type { Logger } from '../../core/log/index.ts';
+import type { RpcPool } from '../../core/rpc/pool.ts';
+import { P9FactoryFollower } from './factories.ts';
+import type { FactoryConfig } from './factories.ts';
+import { isAddress, zeroAddress } from 'viem';
+import type { Address } from 'viem';
+import type { Store } from '../../core/store/index.ts';
+import { P9Reader } from './read.ts';
+import type { ReadRpc } from './read.ts';
+import { P9Store } from './persistence.ts';
+import { P9Planner } from './planner.ts';
+import { P9Module } from './module.ts';
+import { P9Simulator, createP9Verifier } from './simulation.ts';
+
+/** Explicit operator deployment bindings. Undefined configuration means disabled. */
+export function createP9Runtime(input: {
+    rpc: ReadRpc & Partial<Pick<RpcPool, 'getLogs'>>;
+    store: Store;
+    params: unknown;
+    wallets: readonly Address[];
+    maxGas: bigint;
+    /** O-4 (step 3b): Multicall3 address for per-pass read batching; null or absent disables it. */
+    multicall?: Address | null;
+    log?: Logger;
+}) {
+    const p = input.params;
+    if (!p || typeof p !== 'object' || Array.isArray(p)) throw Error('P9 params required');
+    const params = p as Record<string, unknown>;
+    const addressKeys = ['portal', 'executor', 'router', 'creatorRegistry', 'desk', 'lineControl', 'quoteRegistry'] as const;
+    const allowed = new Set<string>([...addressKeys, 'deploymentBlock', 'floorRaw', 'creatorEpochPage', 'dexFactories']);
+    for (const key of Object.keys(params)) if (!allowed.has(key)) throw Error(`unknown P9 param: ${key}`);
+    const address = (key: string): Address => {
+        const value = params[key];
+        if (typeof value !== 'string' || !isAddress(value) || value.toLowerCase() === zeroAddress)
+            throw Error(`invalid P9 ${key}`);
+        return value.toLowerCase() as Address;
+    };
+    const integer = (value: unknown, key: string): bigint => {
+        if (typeof value !== 'string' || !/^(0|[1-9][0-9]*)$/.test(value)) throw Error(`P9 ${key} must be decimal string`);
+        return BigInt(value);
+    };
+    const deploymentBlock = integer(params.deploymentBlock, 'deploymentBlock');
+    const raw = params.floorRaw;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw) || Object.keys(raw).length === 0)
+        throw Error('P9 floorRaw requires explicit quote and constituent floors');
+    const floorRaw: Record<string, bigint> = {};
+    for (const [quote, value] of Object.entries(raw)) {
+        if (!isAddress(quote) || quote.toLowerCase() === zeroAddress || floorRaw[quote.toLowerCase()] !== undefined)
+            throw Error('invalid/duplicate P9 floor address');
+        floorRaw[quote.toLowerCase()] = integer(value, 'floorRaw');
+    }
+    const windowed = windowedReadRpc(input.rpc);
+    const rpc = highWaterRpc(input.multicall ? new BatchingRpc(windowed, input.multicall, input.log) : windowed);
+    const reader = new P9Reader(rpc, address('portal'));
+    const store = new P9Store(input.store);
+    const addresses = {
+        executor: address('executor'), router: address('router'), creatorRegistry: address('creatorRegistry'),
+        desk: address('desk'), lineControl: address('lineControl'), quoteRegistry: address('quoteRegistry'),
+    };
+    const creatorEpochPage = params.creatorEpochPage ?? 2;
+    if (typeof creatorEpochPage !== 'number') throw Error('P9 creatorEpochPage must be an integer');
+    const planner = new P9Planner(reader, store, addresses, input.wallets, {
+        floorRaw, rateBlocks: 10n, bucketWindow: 1200n, creatorEpochPage,
+    }, new P9Simulator(rpc, input.maxGas));
+    const module = new P9Module(planner);
+    const bindings = params.dexFactories ?? [];
+    if (!Array.isArray(bindings)) throw Error('P9 dexFactories must be an array');
+    const factories: FactoryConfig[] = bindings.map(binding => {
+        if (!binding || typeof binding !== 'object' || Array.isArray(binding) ||
+            Object.keys(binding).some(key => !['address', 'kind', 'fromBlock'].includes(key))) throw Error('invalid factory params');
+        if (typeof binding.address !== 'string' || !isAddress(binding.address) || binding.address.toLowerCase() === zeroAddress)
+            throw Error('invalid factory address');
+        if (!['v2', 'v3', 'cl', 'algebra'].includes(binding.kind)) throw Error('unsupported factory event schema');
+        return { address: binding.address.toLowerCase() as Address, kind: binding.kind as FactoryConfig['kind'],
+            fromBlock: integer(binding.fromBlock, 'factory fromBlock') };
+    });
+    return { module, store, reader, deploymentBlock, verifier: createP9Verifier(rpc),
+        factories: new P9FactoryFollower(module, factories) };
+}

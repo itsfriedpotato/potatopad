@@ -1,0 +1,10 @@
+# Service settings: root directory /keeper; config path /keeper/railway.toml.
+# Exactly one replica and one persistent volume mounted at /state are required.
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "deploy/Dockerfile.railway"
+
+[deploy]
+startCommand = "node src/processes/service.ts"
+restartPolicyType = "ALWAYS"
+# No healthcheckPath: the existing health endpoint requires bearer authentication.

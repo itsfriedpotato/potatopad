@@ -1,0 +1,279 @@
+{
+  "tool": "keeper/scripts/probe.ts",
+  "startedAt": "2026-10-05T21:30:21.719Z",
+  "chainId": 5042,
+  "probes": [
+    {
+      "endpoint": "https://rpc.mainnet.arc.io",
+      "measuredAt": "2026-10-05T21:30:26.703Z",
+      "chainId": 5042,
+      "head": 24453920,
+      "caps": {
+        "logsMaxRange": 10000,
+        "logsMaxTopics": 0,
+        "historyDepth": "full",
+        "batchMax": 50,
+        "canSend": false
+      },
+      "calls": 8,
+      "ms": 4983,
+      "outcome": "active",
+      "incomplete": [
+        "logsMaxTopics (at 32)"
+      ],
+      "notes": [
+        "rpc-error -32012",
+        "rpc-error -32012",
+        "rpc-error -32012"
+      ]
+    },
+    {
+      "endpoint": "https://rpc.arc-scan.org",
+      "measuredAt": "2026-10-05T21:30:21.884Z",
+      "chainId": null,
+      "head": null,
+      "caps": {
+        "logsMaxRange": 0,
+        "logsMaxTopics": 0,
+        "historyDepth": 0,
+        "batchMax": 0,
+        "canSend": false
+      },
+      "calls": 1,
+      "ms": 137,
+      "outcome": "benched",
+      "incomplete": [
+        "identity"
+      ],
+      "notes": [
+        "http-5xx HTTP 530 on identity"
+      ]
+    },
+    {
+      "endpoint": "https://rpc.drpc.mainnet.arc.io",
+      "measuredAt": "2026-10-05T21:30:22.930Z",
+      "chainId": 5042,
+      "head": 24453920,
+      "caps": {
+        "logsMaxRange": 100,
+        "logsMaxTopics": 32,
+        "historyDepth": "full",
+        "batchMax": 10,
+        "canSend": false
+      },
+      "calls": 12,
+      "ms": 1182,
+      "outcome": "active",
+      "incomplete": [],
+      "notes": [
+        "http-4xx HTTP 400",
+        "http-4xx HTTP 400",
+        "http-4xx HTTP 400",
+        "http-4xx HTTP 400",
+        "http-4xx HTTP 400",
+        "http-5xx HTTP 500"
+      ]
+    },
+    {
+      "endpoint": "https://5042.rpc.thirdweb.com",
+      "measuredAt": "2026-10-05T21:30:22.916Z",
+      "chainId": 5042,
+      "head": 24453921,
+      "caps": {
+        "logsMaxRange": 1000,
+        "logsMaxTopics": 32,
+        "historyDepth": "full",
+        "batchMax": 50,
+        "canSend": false
+      },
+      "calls": 9,
+      "ms": 1168,
+      "outcome": "active",
+      "incomplete": [],
+      "notes": [
+        "rate-limit -32005",
+        "rate-limit -32005",
+        "rate-limit -32005"
+      ]
+    },
+    {
+      "endpoint": "https://arc.drpc.org",
+      "measuredAt": "2026-10-05T21:30:22.726Z",
+      "chainId": 5042,
+      "head": 24453920,
+      "caps": {
+        "logsMaxRange": 100,
+        "logsMaxTopics": 32,
+        "historyDepth": "full",
+        "batchMax": 10,
+        "canSend": false
+      },
+      "calls": 12,
+      "ms": 978,
+      "outcome": "active",
+      "incomplete": [],
+      "notes": [
+        "http-4xx HTTP 400",
+        "http-4xx HTTP 400",
+        "http-4xx HTTP 400",
+        "http-4xx HTTP 400",
+        "http-4xx HTTP 400",
+        "http-5xx HTTP 500"
+      ]
+    }
+  ],
+  "probeMs": 4984,
+  "getLogs": {
+    "address": "0x3600000000000000000000000000000000000000",
+    "topic0": "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+    "fromBlock": 24451920,
+    "toBlock": 24453919,
+    "logs": 6028,
+    "ms": 5099,
+    "windows": 2,
+    "splits": 0,
+    "failovers": 0
+  },
+  "snapshot": [
+    {
+      "endpoint": "https://rpc.mainnet.arc.io",
+      "state": "active",
+      "caps": {
+        "logsMaxRange": 10000,
+        "logsMaxTopics": 0,
+        "historyDepth": "full",
+        "batchMax": 50,
+        "canSend": false,
+        "logsMaxRangeNow": 10000
+      },
+      "benchedForMs": 0,
+      "rateLimitedForMs": 0,
+      "calls": 10,
+      "health": {
+        "samples": 2,
+        "successRate": 1,
+        "p95Ms": 32
+      },
+      "byMethod": {
+        "eth_blockNumber": {
+          "samples": 2,
+          "successRate": 1,
+          "p95Ms": 32
+        }
+      }
+    },
+    {
+      "endpoint": "https://rpc.arc-scan.org",
+      "state": "benched",
+      "caps": {
+        "logsMaxRange": 0,
+        "logsMaxTopics": 0,
+        "historyDepth": 0,
+        "batchMax": 0,
+        "canSend": false,
+        "logsMaxRangeNow": 0
+      },
+      "benchedForMs": 50049,
+      "rateLimitedForMs": 0,
+      "calls": 1,
+      "health": {
+        "samples": 1,
+        "successRate": 0,
+        "p95Ms": null
+      },
+      "byMethod": {
+        "eth_chainId": {
+          "samples": 1,
+          "successRate": 0,
+          "p95Ms": null
+        }
+      }
+    },
+    {
+      "endpoint": "https://rpc.drpc.mainnet.arc.io",
+      "state": "active",
+      "caps": {
+        "logsMaxRange": 100,
+        "logsMaxTopics": 32,
+        "historyDepth": "full",
+        "batchMax": 10,
+        "canSend": false,
+        "logsMaxRangeNow": 100
+      },
+      "benchedForMs": 0,
+      "rateLimitedForMs": 0,
+      "calls": 12,
+      "health": {
+        "samples": 0,
+        "successRate": 1,
+        "p95Ms": null
+      },
+      "byMethod": {}
+    },
+    {
+      "endpoint": "https://5042.rpc.thirdweb.com",
+      "state": "active",
+      "caps": {
+        "logsMaxRange": 1000,
+        "logsMaxTopics": 32,
+        "historyDepth": "full",
+        "batchMax": 50,
+        "canSend": false,
+        "logsMaxRangeNow": 1000
+      },
+      "benchedForMs": 0,
+      "rateLimitedForMs": 0,
+      "calls": 11,
+      "health": {
+        "samples": 2,
+        "successRate": 1,
+        "p95Ms": 3397
+      },
+      "byMethod": {
+        "eth_getLogs": {
+          "samples": 2,
+          "successRate": 1,
+          "p95Ms": 3397
+        }
+      }
+    },
+    {
+      "endpoint": "https://arc.drpc.org",
+      "state": "active",
+      "caps": {
+        "logsMaxRange": 100,
+        "logsMaxTopics": 32,
+        "historyDepth": "full",
+        "batchMax": 10,
+        "canSend": false,
+        "logsMaxRangeNow": 100
+      },
+      "benchedForMs": 0,
+      "rateLimitedForMs": 0,
+      "calls": 12,
+      "health": {
+        "samples": 0,
+        "successRate": 1,
+        "p95Ms": null
+      },
+      "byMethod": {}
+    }
+  ],
+  "stats": {
+    "requests": 46,
+    "logWindows": 2,
+    "logSplits": 0,
+    "failovers": 0
+  },
+  "events": [
+    {
+      "ts": "2026-10-05T21:30:21.884Z",
+      "level": "warn",
+      "msg": "rpc endpoint benched",
+      "endpoint": "https://rpc.arc-scan.org",
+      "why": "probe failed before chain id was established",
+      "untilMs": 60000
+    }
+  ],
+  "finishedAt": "2026-10-05T21:30:31.835Z"
+}

@@ -1,0 +1,157 @@
+import type { Store } from "../store/index.ts";
+import type { Logger } from "../log/index.ts";
+import { nullLogger } from "../log/index.ts";
+import type { KeeperStatus } from "../api/status.ts";
+import { getRuntime, setRuntime } from "../api/observations.ts";
+import { raiseAlert, resolveAlert } from "./index.ts";
+import type { Severity } from "./index.ts";
+
+/** Persist the start of a condition; downtime does not reset a sustained-threshold clock. */
+function condition(store: Store, log: Logger, key: string, active: boolean, delay: number, payload: Record<string, unknown>, now: number, severity: Severity = "warn") {
+  const timer = `condition:${key}`;
+  if (!active) {
+    store.db.run("DELETE FROM alerts WHERE key=?", timer);
+    resolveAlert(store, key, now);
+    return;
+  }
+  store.db.run("INSERT INTO alerts(key,severity,state,first_at,last_at,payload) VALUES(?,'info','resolved',?,?,'{}') ON CONFLICT(key) DO NOTHING", timer, now, now);
+  const first = store.db.get<{ first_at: number }>("SELECT first_at FROM alerts WHERE key=?", timer)!.first_at;
+  if (now - first >= delay) raiseAlert(store, log, key, severity, payload, now);
+}
+
+export function evaluateAlerts(store: Store, log: Logger, s: KeeperStatus, now = Date.now()) {
+  const check = (key: string, active: boolean, delay = 0, payload: Record<string, unknown> = {}, severity: Severity = "warn") => condition(store, log, key, active, delay, payload, now, severity);
+  // G-6: a dead required process is critical: nothing it does (sends, alerts, the API) happens.
+  for (const h of s.heartbeat) check(`heartbeat:${h.process}`, !h.healthy, 0, { at: h.at, ...(h.phase ? { phase: h.phase } : {}) }, "critical");
+  // G-4: the keeper is not doing its work although its processes are alive.
+  check("keeper-unhealthy", !s.healthy && s.heartbeat.every(h => h.healthy), 60_000, { reasons: s.unhealthy }, "critical");
+  check("observations-stale", s.observationsStale);
+  check("send-success", s.successRate10m !== null && s.successRate10m < .5, 0, { rate: s.successRate10m, samples: s.resolved10m });
+  const targets = s.portals.reduce((n, p) => n + p.targets, 0);
+  check("send-idle", targets > 0 && (s.lastSuccessfulSendAt === null || now - s.lastSuccessfulSendAt > 900_000), s.lastSuccessfulSendAt === null ? 900_000 : 0, { targets });
+  // Stale snapshots cannot clear balance/backlog alerts using old observations.
+  if (s.observationsStale) return;
+  for (const p of s.portals) {
+    check(`targets-stale:${p.portal}`,p.targetsKnown===false);
+    check(`census-stale:${p.portal}`, p.censusAt === null || now - p.censusAt > 1_800_000);
+    check(`tail-stale:${p.portal}`, p.tailAt === null || now - p.tailAt > 300_000);
+    check(`registry-gap:${p.portal}`, p.registryExpected !== null && p.registrySeen < p.registryExpected, 300_000, { seen: p.registrySeen, expected: p.registryExpected });
+    const values = [p.collectable, p.unallocatedQuote, p.unallocatedToken, p.creatorCredit];
+    if (values.every(v => v !== null)) check(`backlog:${p.portal}`, values.reduce<number>((n, v) => n + v!, 0) > 2000, 3_600_000);
+    else store.db.run("DELETE FROM alerts WHERE key=?", `condition:backlog:${p.portal}`);
+    if (p.holderReserve !== null) check(`holder-reserve:${p.portal}`, p.holderReserve > 8000);
+    for (const launch of p.largeLaunches) check(`single-launch:${p.portal}:${launch.token}`, launch.valueUsd > 2000 && now - launch.waitingSince > 3_600_000);
+    const active = new Set(p.largeLaunches.map(l => `single-launch:${p.portal}:${l.token}`));
+    for (const prior of store.db.all<{key:string}>("SELECT key FROM alerts WHERE key LIKE ? AND state='firing'", `single-launch:${p.portal}:%`)) {
+      if (!active.has(prior.key)) check(prior.key, false);
+    }
+    check(`old-target:${p.portal}`, p.oldestLargeTargetAt !== null && now - p.oldestLargeTargetAt > 3_600_000);
+  }
+  for (const w of s.wallets) if (w.balanceUsd !== null) {
+    check(`wallet-low:${w.address}`, w.balanceUsd < 5, 0, { balanceUsd: w.balanceUsd });
+    // G-6: a hub below two days of burn is gas insolvency for every wallet it funds.
+    if (w.role === "hub" && s.dailyBurnUsd !== null) check(`hub-low:${w.address}`, w.balanceUsd < 2 * s.dailyBurnUsd, 0, { balanceUsd: w.balanceUsd, dailyBurnUsd: s.dailyBurnUsd }, "critical");
+  }
+}
+
+export interface Webhook { url: string; kind: "discord" | "telegram"; chatId?: string }
+
+/** Delivery state (G-7): when the channel last worked, and since when it has been failing. */
+export interface DeliveryState { okAt?: number; failingSince?: number | undefined; retryAt?: number | undefined; lastError?: string }
+export const DELIVERY_KEY = "alerts:delivery";
+/** G-7: a channel failing this long makes the keeper unhealthy (api/status.ts). */
+export const DELIVERY_FAILING_MS = 300_000;
+/** A row a channel refuses this many times (a message it will never take) is parked, with its own critical alert. */
+export const POISON_FAILS = 5;
+const RANK: Record<string, number> = { info: 0, warn: 1, critical: 2 };
+
+/**
+ * G-1: when a firing row is due again. Never sent, or escalated: now. An event:
+ * once per dedup window while it keeps being raised (it resolves at delivery).
+ * A condition: 15 min, 1 h, 4 h, then daily, while it fires.
+ */
+function due(r: { kind: string; sends: number; sent_at: number | null; severity: string; sent_severity: string | null }, now: number, dedupMs: number): boolean {
+  if (r.sent_at === null) return true;
+  if ((RANK[r.severity] ?? 0) > (RANK[r.sent_severity ?? r.severity] ?? 0)) return true;
+  if (r.kind === "event") return now - r.sent_at >= dedupMs;
+  return now - r.sent_at >= dedupMs * [1, 4, 16, 96][Math.min(Math.max(r.sends, 1), 4) - 1]!;
+}
+
+/**
+ * Deliver what is due: critical first, then never-sent, then oldest (G-2). A 429
+ * stops the batch and honours retry_after; a broken channel (network, 401/403/404,
+ * 5xx) stops it and is recorded for /healthz (G-7); a message the channel refuses
+ * (400, Telegram ok=false) counts against that row only and the batch goes on, and
+ * a row refused POISON_FAILS times is parked with a critical alert (G-2b). Errors
+ * are thrown at the end, after every deliverable row was delivered, so the loop
+ * still logs them. No token, URL or remote response is logged.
+ */
+export async function deliverAlerts(store: Store, hook: Webhook, now = Date.now(), send: typeof fetch = fetch, dedupMs = 900_000) {
+  const parsed = new URL(hook.url);
+  if (parsed.protocol !== "https:") throw new Error("alert webhook requires HTTPS");
+  if (hook.kind === "telegram" && !hook.chatId) throw new Error("Telegram chat id required");
+  const state = getRuntime<DeliveryState>(store, DELIVERY_KEY) ?? {};
+  if (state.retryAt !== undefined && now < state.retryAt) return 0;
+  const rows = store.db.all<{ key: string; severity: string; payload: string; kind: string; sends: number; sent_at: number | null; sent_severity: string | null; fails: number; first_at: number; count: number }>(
+    "SELECT key,severity,payload,kind,sends,sent_at,sent_severity,fails,first_at,count FROM alerts WHERE state='firing' AND parked_at IS NULL")
+    .filter(r => due(r, now, dedupMs))
+    .sort((a, b) => (RANK[b.severity] ?? 0) - (RANK[a.severity] ?? 0) || Number(a.sent_at !== null) - Number(b.sent_at !== null) || a.first_at - b.first_at || (a.key < b.key ? -1 : 1))
+    .slice(0, 25);
+  const errors: string[] = [];
+  const channelFailed = (why: string, retryAt?: number) => {
+    errors.push(why);
+    setRuntime(store, DELIVERY_KEY, { ...state, failingSince: state.failingSince ?? now, lastError: why, ...(retryAt !== undefined ? { retryAt } : {}) } satisfies DeliveryState, now);
+  };
+  let delivered = 0, refusedRows = 0;
+  for (const row of rows) {
+    const message = JSON.stringify({ service: "Argus Keeper", alert: row.key, severity: row.severity, ...(row.count > 1 ? { count: row.count } : {}), data: JSON.parse(row.payload) }).slice(0, 1900);
+    const body = hook.kind === "discord" ? { content: message, allowed_mentions: { parse: [] } } : { chat_id: hook.chatId, text: message };
+    let response: Response;
+    try {
+      response = await send(hook.url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(10_000), redirect: "error" });
+    } catch {
+      channelFailed("alert delivery failed: network or timeout");
+      break;
+    }
+    if (response.status === 429) {
+      const text = await response.text().catch(() => "");
+      let after = Number(response.headers.get("retry-after") ?? NaN);
+      try { const j = JSON.parse(text) as { retry_after?: unknown; parameters?: { retry_after?: unknown } }; after = Number(j.parameters?.retry_after ?? j.retry_after ?? after); } catch { /* no body */ }
+      channelFailed("alert delivery HTTP 429", Number.isFinite(after) && after > 0 ? now + Math.min(after, 3_600) * 1_000 : undefined);
+      break;
+    }
+    if ([401, 403, 404].includes(response.status) || response.status >= 500) {
+      await response.body?.cancel();
+      channelFailed(`alert delivery HTTP ${response.status}`);
+      break;
+    }
+    let refused: string | undefined;
+    if (!response.ok) refused = `alert delivery HTTP ${response.status}`;
+    else if (hook.kind === "telegram" && (await response.json().catch(() => ({})) as { ok?: boolean }).ok !== true) refused = "Telegram refused alert";
+    if (hook.kind === "discord" || refused) await response.body?.cancel().catch(() => undefined);
+    if (refused) {
+      errors.push(refused);
+      refusedRows++;
+      const fails = row.fails + 1;
+      store.db.run("UPDATE alerts SET fails=?, parked_at=? WHERE key=? AND state='firing'", fails, fails >= POISON_FAILS ? now : null, row.key);
+      // Review round 1 (M4): a parked undeliverable-alert alert never spawns another one.
+      if (fails >= POISON_FAILS && !row.key.startsWith("alert-undeliverable:"))
+        raiseAlert(store, nullLogger, `alert-undeliverable:${row.key}`, "critical",
+          { key: row.key, attempts: fails, note: "the alert channel refused this message every time; it is parked and no longer delivered" }, now);
+      continue;
+    }
+    store.db.run(`UPDATE alerts SET sent_at=?, sends=sends+1, sent_severity=severity, fails=0,
+      state=CASE WHEN kind='event' THEN 'resolved' ELSE state END, resolved_at=CASE WHEN kind='event' THEN ? ELSE resolved_at END
+      WHERE key=? AND state='firing'`, now, now, row.key);
+    delivered++;
+    setRuntime(store, DELIVERY_KEY, { okAt: now } satisfies DeliveryState, now);
+    state.failingSince = undefined; state.retryAt = undefined;
+  }
+  // Review round 1 (M4): when the channel refuses EVERY message it was given (a wrong chat id answers 400
+  // to all of them), that is the channel failing, not each message: /healthz must see it (G-7).
+  // One message refused alone is that message (parked after POISON_FAILS); two or more, and nothing delivered, is the channel.
+  if (delivered === 0 && refusedRows >= 2 && refusedRows === rows.length && !state.failingSince)
+    setRuntime(store, DELIVERY_KEY, { ...state, failingSince: now, lastError: "every message refused" } satisfies DeliveryState, now);
+  if (errors.length) throw new Error([...new Set(errors)].join("; "));
+  return delivered;
+}

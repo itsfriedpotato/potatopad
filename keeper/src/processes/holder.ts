@@ -1,0 +1,124 @@
+import { P8Runtime } from "../modules/p8/runtime.ts";
+import { p8LiveGate } from "../modules/p8/operations.ts";
+/** Separate holder service: its environment lists only holder keystores. */
+import type { Address } from 'viem';
+import { loadConfig } from '../core/config/index.ts';
+import { Store } from '../core/store/index.ts';
+import { RpcPool } from '../core/rpc/pool.ts';
+import { createLogger } from '../core/log/index.ts';
+import { operationsConfig } from '../core/supervisor/config.ts';
+import { SendControl } from '../core/supervisor/send-control.ts';
+import { heartbeat, loop, onShutdownSignals } from '../core/supervisor/index.ts';
+import { alertText } from '../core/alerts/index.ts';
+import { openKeystore } from '../core/signer/index.ts';
+import { Lane, WalletLease } from '../core/sender/index.ts';
+import { Journal } from '../core/journal/index.ts';
+import { GasPlanner } from '../core/gas/index.ts';
+import { raiseAlert } from '../core/alerts/index.ts';
+import { setRuntime } from '../core/api/observations.ts';
+import { createP9Runtime } from '../modules/p9/runtime.ts';
+import { holderGate } from '../modules/holders/control.ts';
+import { HolderRuntime, holderPolicy } from '../modules/holders/runtime.ts';
+const cfg = loadConfig(), ops = operationsConfig(process.env.KEEPER_OPERATIONS_FILE ?? '');
+if (!ops.holderFile)
+    throw Error('holderFile required for holder process');
+if (cfg.send && !ops.sendControlFile)
+    throw Error('holder signing requires live send-control file');
+const policy = holderPolicy(ops.holderFile), control = new SendControl(ops.sendControlFile ?? ''), log = createLogger({ level: cfg.logLevel });
+const store = Store.open(cfg.dbPath), abort = new AbortController();
+const lanes: Lane[] = [];
+/** B-3: every exit path releases the leases first. */
+const releaseAll = () => { for (const lane of lanes) { try { lane.close(); } catch { /* store may be gone */ } } };
+const beat = heartbeat(store, 'keeper-holder', () => { releaseAll(); process.exit(1); });
+onShutdownSignals(() => abort.abort(), log);
+const rpc = new RpcPool({ chainId: cfg.chainId, endpoints: cfg.rpc.endpoints, timeoutMs: cfg.rpc.timeoutMs, deadlineMs: cfg.rpc.deadlineMs, logger: log });
+const runtime = new HolderRuntime(store, rpc, policy);
+try {
+    if (Object.keys(policy.p6p7FromBlock).length && (!cfg.modules.p6p7 || cfg.modules.p6p7.mode === 'OFF'))
+        throw Error('holder P6/P7 source config requires enabled p6p7 module');
+    if (policy.p9 && (!cfg.modules.p9 || cfg.modules.p9.mode === 'OFF'))
+        throw Error('holder P9 config requires enabled p9 module');
+    if (policy.p8 && (!cfg.modules.p8 || cfg.modules.p8.mode === "OFF")) throw Error("holder P8 requires enabled p8 module");
+    const p8 = policy.p8 ? new P8Runtime(store, rpc, cfg.modules.p8!.params, log) : undefined;
+    let p8Index = 0;
+    const p9 = policy.p9 ? createP9Runtime({ rpc, store, params: cfg.modules.p9!.params, wallets: ops.wallets.map(w => w.address.toLowerCase() as Address), maxGas: cfg.sender?.gas.maxGas ?? 30000000n }) : undefined;
+    await rpc.start();
+    if (abort.signal.aborted)
+        throw Error('holder startup stopped');
+    const moduleGate = (module: string) => (module === "p8" ? control.allowed("holders") && control.allowed("p8") && !!p8 && p8LiveGate(p8.config) : holderGate(control, policy.p9, module));
+    if (cfg.send) {
+        if (!cfg.sender)
+            throw Error('holder send enabled without sender config');
+        for (const path of cfg.sender.keystores) {
+            const signer = await openKeystore(path, { file: cfg.sender.passwordFile }, { chainId: cfg.chainId, gate: () => control.allowed('holders'), chainIdOf: async () => Number(await rpc.request<string>('eth_chainId')) });
+            const wallet = ops.wallets.find(w => w.address.toLowerCase() === signer.address);
+            if (!wallet || wallet.role !== 'holder' || lanes.some(l => l.wallet === signer.address))
+                throw Error('holder keystore must bind one unique holder inventory wallet');
+            const floor = BigInt(wallet.gasFloorWei) > cfg.sender.gas.balanceFloorWei ? BigInt(wallet.gasFloorWei) : cfg.sender.gas.balanceFloorWei;
+            const lane = new Lane({ store, pool: rpc, signer, gas: new GasPlanner(rpc, { ...cfg.sender.gas, balanceFloorWei: floor }), lease: new WalletLease(store, cfg.chainId, signer.address, { ttlMs: cfg.sender.leaseTtlMs }), journal: new Journal(store, cfg.chainId), gate: moduleGate, log, options: { dropMs: cfg.sender.dropMs, confirmDepth: cfg.sender.confirmDepth }, semanticVerifiers: { ...(p9 ? { p9: p9.verifier } : {}), ...(p8 ? { p8: p8.verifier } : {}) } });
+            lanes.push(lane); // B-3: registered before open(), so a failed open is released on the way out
+            await lane.open();
+            lane.startLeaseRenewal();
+        }
+    }
+    const deferred = new Map<string, number>();
+    await Promise.all([
+        loop('holder-scan', async () => {
+            const block = await rpc.blockNumber(), result = await runtime.scan(block);
+            setRuntime(store, 'holders:scan', { ...result, block, at: Date.now() });
+            for (const error of result.errors)
+                raiseAlert(store, log, `holders:scan:${error.source}`, 'warn', error);
+            if (!result.sources && !policy.p9 && !policy.p8)
+                raiseAlert(store, log, 'holders:no-sources', 'warn', { note: 'zero sources is not acceptance' });
+        }, policy.intervalMs, abort.signal, log),
+        loop('holder-plan', async () => {
+            const block = await rpc.blockNumber(), result = await runtime.plan(block);
+            setRuntime(store, 'holders:plan', { ...result, block, at: Date.now() });
+            for (const error of result.errors)
+                raiseAlert(store, log, `holders:read:${error.source}`, 'warn', error);
+        }, policy.intervalMs, abort.signal, log),
+        ...(p9 ? [loop('holder-p9', async () => {
+                const wallet = ops.wallets.find(w => w.role === 'holder')?.address as Address | undefined;
+                if (!wallet)
+                    throw Error('P9 holder planning needs explicit holder wallet binding');
+                const block = BigInt(await rpc.blockNumber());
+                const result = await runtime.p9(p9.module, p9.deploymentBlock, block, wallet);
+                setRuntime(store, 'holders:p9', { ...result, block: String(block), at: Date.now() });
+            }, policy.intervalMs, abort.signal, log)] : []),
+        ...(p8 ? [loop('holder-p8', async () => {
+            const launches = p8.db.launches();
+            if (!launches.length) return;
+            const launch = launches[p8Index++ % launches.length]!, block = await rpc.blockNumber();
+            await p8.reader.followHolders(launch, block, policy.scanSpan);
+            if (!moduleGate('p8')) return;
+            const lane = lanes.find(l => !l.halted && !l.hasPending() && (deferred.get(l.wallet) ?? 0) <= Date.now());
+            if (!lane) return;
+            const plan = await p8.plan(launch, lane.wallet, block, 'CRANK', true, 'holders');
+            for (const action of plan.actions) {
+                const result = await lane.submit(action);
+                if (result.status === 'submitted' || result.status === 'journaled-unsent') break;
+                if (result.status === 'refused' && result.reason === 'underfunded') { deferred.set(lane.wallet, Date.now() + 30000); break; }
+            }
+        }, policy.intervalMs, abort.signal, log)] : []),
+        loop('holder-send', async () => {
+            // Lane isolation: one lane's fault never stops the others' ticks or dispatch.
+            const ticks = await Promise.allSettled(lanes.map(l => l.tick()));
+            ticks.forEach((t, i) => { if (t.status === 'rejected') log.error('lane-tick-failed', { wallet: lanes[i]!.wallet, error: alertText(t.reason) }); });
+            runtime.db.reconcile();
+            if (!control.allowed('holders'))
+                return;
+            for (const lane of lanes) {
+                if (lane.halted || lane.hasPending() || (deferred.get(lane.wallet) ?? 0) > Date.now())
+                    continue;
+                const result = await runtime.dispatch(lane.wallet, action => lane.submit(action), p9?.module);
+                if (result?.status === 'refused' && result.reason === 'underfunded')
+                    deferred.set(lane.wallet, Date.now() + 30000);
+            }
+        }, 1000, abort.signal, log),
+    ]);
+}
+finally {
+    beat();
+    releaseAll();
+    store.close();
+}

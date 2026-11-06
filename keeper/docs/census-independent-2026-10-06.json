@@ -1,0 +1,24 @@
+{
+  "input": "test/fixtures/census-2026-10-06.json.gz",
+  "url": "https://rpc.drpc.mainnet.arc.io",
+  "block": 24482332,
+  "blockHash": "0x899a1452982bd3593d3c6a7c3e3be32e4777ab73f39dbfa2fa32d4ecae97db05",
+  "launches": 3323,
+  "at": "2026-10-06T01:35:23.103Z",
+  "totals": {
+    "collectable": 4.3620589568703885,
+    "unallocated": 30.453606018865777,
+    "creatorCredit": 0.13104817738169197,
+    "holderReserve": 437.87323175086044,
+    "parkedPrincipal": 6.791924097937031
+  },
+  "differences": {
+    "collectable": 0,
+    "unallocated": 0,
+    "creatorCredit": 0,
+    "holderReserve": 0,
+    "parkedPrincipal": 0
+  },
+  "withinOneDollar": true,
+  "requests": 251
+}

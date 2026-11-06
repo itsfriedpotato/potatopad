@@ -1,0 +1,8 @@
+{
+  "send": false,
+  "modules": {
+    "p6p7": false,
+    "p9": false,
+    "ops": false
+  }
+}

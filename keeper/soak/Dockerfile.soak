@@ -1,0 +1,17 @@
+# SOAK HARNESS ONLY. Not referenced by railway.toml, compose.yaml or any CI job.
+#
+# The Railway image (deploy/Dockerfile.railway, built first and passed as BASE) plus anvil and the
+# soak harness, so one image serves both soak containers:
+#   chain  : anvil + soak/proxy-main.ts (the fault-injecting proxy), ports published to host loopback only
+#   keeper : the UNCHANGED production entry, node src/processes/service.ts, run with --cpus/--memory,
+#            --restart always and a volume at /state, inside the chain container's network namespace,
+#            so the keeper's RPC is container-local (http://127.0.0.1:8546) and nothing else is reachable.
+# Build (soak/docker-soak.sh does this):
+#   docker build -f deploy/Dockerfile.railway -t argus-keeper-railway:soak .
+#   docker build -f soak/Dockerfile.soak --build-arg BASE=argus-keeper-railway:soak -t argus-keeper-soak:local .
+ARG BASE=argus-keeper-railway:soak
+FROM ghcr.io/foundry-rs/foundry:v1.7.1 AS foundry
+FROM ${BASE}
+COPY --from=foundry /usr/local/bin/anvil /usr/local/bin/anvil
+COPY soak ./soak
+RUN rm -rf ./soak/runs

@@ -1,0 +1,124 @@
+{
+  "retrieved": "2026-10-06",
+  "scope": "Event discovery only; configured deployed factory kind and Token.markPool confirmation are authoritative. These exact schemas do not imply all forks emit the same events.",
+  "events": {
+    "v2": {
+      "source": "https://raw.githubusercontent.com/Uniswap/v2-core/v1.0.1/contracts/interfaces/IUniswapV2Factory.sol",
+      "abi": {
+        "name": "PairCreated",
+        "type": "event",
+        "inputs": [
+          {
+            "type": "address",
+            "name": "token0",
+            "indexed": true
+          },
+          {
+            "type": "address",
+            "name": "token1",
+            "indexed": true
+          },
+          {
+            "type": "address",
+            "name": "pair"
+          },
+          {
+            "type": "uint256",
+            "name": "count"
+          }
+        ]
+      },
+      "sha256": "b48f0a325afd74ad4239c6dec2f59c2ea0a7a416493b72f5e2542f3293a495ca",
+      "topic0": "0x0d3648bd0f6ba80134a33ba9275ac585d9d315f0ad8355cddefde31afa28d0e9"
+    },
+    "v3": {
+      "source": "https://raw.githubusercontent.com/Uniswap/v3-core/v1.0.0/contracts/interfaces/IUniswapV3Factory.sol",
+      "abi": {
+        "name": "PoolCreated",
+        "type": "event",
+        "inputs": [
+          {
+            "type": "address",
+            "name": "token0",
+            "indexed": true
+          },
+          {
+            "type": "address",
+            "name": "token1",
+            "indexed": true
+          },
+          {
+            "type": "uint24",
+            "name": "fee",
+            "indexed": true
+          },
+          {
+            "type": "int24",
+            "name": "tickSpacing"
+          },
+          {
+            "type": "address",
+            "name": "pool"
+          }
+        ]
+      },
+      "sha256": "cda0ff5fb7f53b12d00ce44fe881534494012fe23cbb30c16156c3e4ec089be9",
+      "topic0": "0x783cca1c0412dd0d695e784568c96da2e9c22ff989357a2e8b1d9b2b4e6b7118"
+    },
+    "cl": {
+      "source": "https://raw.githubusercontent.com/aerodrome-finance/slipstream/f8717faaae6e6717db3c8e3850149c01a79c0603/contracts/core/interfaces/ICLFactory.sol",
+      "abi": {
+        "name": "PoolCreated",
+        "type": "event",
+        "inputs": [
+          {
+            "type": "address",
+            "name": "token0",
+            "indexed": true
+          },
+          {
+            "type": "address",
+            "name": "token1",
+            "indexed": true
+          },
+          {
+            "type": "int24",
+            "name": "tickSpacing",
+            "indexed": true
+          },
+          {
+            "type": "address",
+            "name": "pool"
+          }
+        ]
+      },
+      "sha256": "7ea38356599b49ba706b12e22c401b6c1a03cbbd3089d879550f1af157fd9534",
+      "topic0": "0xab0d57f0df537bb25e80245ef7748fa62353808c54d6e528a9dd20887aed9ac2"
+    },
+    "algebra": {
+      "source": "https://raw.githubusercontent.com/cryptoalgebra/AlgebraV1/789384bc5084dd694f3d1e189250491086e44653/src/core/contracts/interfaces/IAlgebraFactory.sol",
+      "abi": {
+        "name": "Pool",
+        "type": "event",
+        "inputs": [
+          {
+            "type": "address",
+            "name": "token0",
+            "indexed": true
+          },
+          {
+            "type": "address",
+            "name": "token1",
+            "indexed": true
+          },
+          {
+            "type": "address",
+            "name": "pool"
+          }
+        ]
+      },
+      "sha256": "dfdbff3160f1e383096c76e2fb9c2dfd1a74860a47205ebf32ca9ead66074ea8",
+      "topic0": "0x91ccaa7a278130b65168c3a0c8d3bcae84cf5e43704342bd3ec0b59e59c036db"
+    }
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "crawler": {
+    "path": "../outputs/ARGUS_GK_PHASE0_KIT_2026-10-05/files/ledger.mjs",
+    "sha256": "23fa888f2d68c1fb1e5c8ba0e4eb515f885263ba8cddffe56499daede6ba7a72",
+    "bytes": 48684,
+    "originalTopics": 12,
+    "v3Bindings": 59
+  },
+  "snapshot": {
+    "sha256": "12c4b23adb626665d36121bbd7e2144599660b064662584e44e7c89017c7c874",
+    "bytes": 20325016,
+    "rows": 47411,
+    "head": 24444062
+  },
+  "p9AbiPin": "3dab81ac",
+  "liveBalanceObservations": 0,
+  "p8AccountingSource": {
+    "commit": "12535a83dcca186544c24bee689aa5e48f1502b7",
+    "files": [
+      "contracts-ark/src/ArgusV5PayoutEscrow.sol",
+      "contracts-ark/src/ArgusV5TaxHook.sol"
+    ],
+    "finding": "cumulative entitlement and hook reclassification make per-event lane estimates non-exact"
+  },
+  "migration010Dependency": {
+    "commit": "a276b527",
+    "sha256": "b0ceb8943a71965f635640750c7344118d800011400b03989d587360ba7494c8"
+  }
+}
