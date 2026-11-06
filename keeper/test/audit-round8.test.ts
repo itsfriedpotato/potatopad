@@ -202,3 +202,198 @@ test('round 8 T7: the crank runs the rescan when it owns Portal 9 dividends (hol
     const s = { launches: () => [{ token: a(0xB1) }, { token: a(0xb2) }], scan: (t: Address) => t.toLowerCase() === a(0xb1) ? { block: 700 } : undefined };
     assert.deepEqual(p9RescanTargets(s, 100n), [{ token: a(0xb1), origin: 100, cursor: 700 }, { token: a(0xb2), origin: 100, cursor: null }]);
 });
+
+// ---------------------------------------------------------------- T8: the smaller keeper items
+
+import { decodeFunctionData as decodeCall, encodeErrorResult, parseAbi } from 'viem';
+import { ExecutionRevert } from '../src/core/rpc/errors.ts';
+import { UNMARKABLE_POOL_ALERT, BOND_PROBE_BLOCKS } from '../src/modules/p9/planner.ts';
+import type { Launch } from '../src/modules/p9/read.ts';
+import { p9Action } from '../src/modules/p9/receipts.ts';
+import { ar5Held, ar5Revert } from '../src/modules/p9/ar5.ts';
+import { revertText } from '../src/modules/p9/simulation.ts';
+import { WRAPPED_ERROR_SELECTOR } from '../src/modules/p9/abi.ts';
+import { settleSkipRuns } from '../src/modules/p9/module.ts';
+import { settleQuoteRoute } from '../src/modules/p9/monitor-runner.ts';
+import { recordSkipRun } from '../src/core/sender/index.ts';
+import { raiseAlert } from '../src/core/alerts/index.ts';
+
+const TOKEN8 = a(0x701), ESCROW8 = a(0x702), QUOTE8 = a(0x703), WALLET8 = a(99), OTHER = a(0x777);
+const LAUNCH8: Launch = { token: TOKEN8, hook: a(0x704), escrow: ESCROW8, locker: a(0x705), quote: QUOTE8, poolId: H32, positionId: 1n, tickStart: 0, tickBond: 1, tokenIsToken0: true };
+const SEL = { factory: '0xc45a0155', token0: '0x0dfe1681', token1: '0xd21220a7', coins: '0xc6610657' } as const;
+const word = (x: Address) => encodeAbiParameters([{ type: 'address' }], [x]);
+/**
+ * Holders with code: a v2/v3-shaped pool of the token (token0), a Curve-shaped one (coins(1)), a pair of two other
+ * tokens, and a smart wallet that answers factory() and nothing else. None can be marked.
+ */
+const PAIR = a(0x811), CURVE = a(0x812), FOREIGN_PAIR = a(0x813), SMART_WALLET = a(0x814);
+function unmarkableRig() {
+    const store = Store.open(':memory:'), ps = new P9Store(store), state = { excluded: new Set<string>(), pending: 10n ** 9n };
+    ps.savePage(a(9), 0n, 1n, [LAUNCH8], 10n, H32);
+    const answers: Record<string, Record<string, Address>> = {
+        [PAIR]: { [SEL.factory]: a(0x999), [SEL.token0]: TOKEN8, [SEL.token1]: QUOTE8 },
+        [CURVE]: { [SEL.factory]: a(0x998), [SEL.coins + '1']: TOKEN8, [SEL.coins + '0']: QUOTE8 },
+        [FOREIGN_PAIR]: { [SEL.factory]: a(0x999), [SEL.token0]: OTHER, [SEL.token1]: QUOTE8 },
+        [SMART_WALLET]: { [SEL.factory]: a(0x4337) },
+    };
+    const reader = new P9Reader({ async request<T>(method: string, params?: unknown[]) {
+        const p = params as [Record<string, string> | string, string];
+        if (method === 'eth_getCode') return '0x6080' as T;
+        if (method === 'eth_call') {
+            const { to, data } = p[0] as Record<string, string>;
+            if (to === TOKEN8) throw new ExecutionRevert('synthetic', 3, 'FactoryNotListed(0x...)', '0x');
+            const sel = String(data).slice(0, 10), arg = sel === SEL.coins ? String(BigInt('0x' + String(data).slice(10))) : '';
+            const out = answers[to!]?.[sel + arg];
+            if (out) return word(out) as T;
+            throw new ExecutionRevert('synthetic', 3, 'execution reverted', '0x');
+        }
+        throw Error(`unexpected ${method}`);
+    } }, a(9));
+    reader.call = async <T>(...[, , name, args]: Parameters<P9Reader['call']>) => (name === 'isExcluded' ? state.excluded.has(String(args[0]).toLowerCase()) : state.pending) as T;
+    const planner = new P9Planner(reader, ps, { executor: a(10), router: a(11), creatorRegistry: a(12), desk: a(13), lineControl: a(14), quoteRegistry: a(15) }, [WALLET8],
+        { floorRaw: { [QUOTE8]: 1000n }, rateBlocks: 10n, bucketWindow: 1200n, creatorEpochPage: 2 }, { async simulate() { throw Error('not used'); } });
+    const alert = (holder: Address) => store.db.get<{ state: string }>('SELECT state FROM alerts WHERE key=?', `${UNMARKABLE_POOL_ALERT}:${TOKEN8}:${holder}`)?.state;
+    return { store, planner, state, alert };
+}
+
+test('round 8 T8: factory() alone is not a pool: a smart wallet and a pair of other tokens are paid; a pair or Curve pool of the token is unmarkable and alerted', async () => {
+    const f = unmarkableRig();
+    const out = await f.planner.dividends(LAUNCH8, WALLET8, 100n, [PAIR, CURVE, FOREIGN_PAIR, SMART_WALLET]);
+    assert.deepEqual(out.map(x => x.targets[0]), [`${TOKEN8}:dividend:${FOREIGN_PAIR}`, `${TOKEN8}:dividend:${SMART_WALLET}`]);
+    assert.deepEqual([f.alert(PAIR), f.alert(CURVE), f.alert(FOREIGN_PAIR), f.alert(SMART_WALLET)], ['firing', 'firing', undefined, undefined]);
+    f.store.close();
+});
+
+test('round 8 T8: p9:unmarkable-pool resolves once the pool is marked by anyone (excluded) or its pending drops below the floor (planner and holder runtime)', async () => {
+    const f = unmarkableRig();
+    await f.planner.dividends(LAUNCH8, WALLET8, 100n, [PAIR, CURVE]);
+    assert.deepEqual([f.alert(PAIR), f.alert(CURVE)], ['firing', 'firing']);
+    // Someone else marked PAIR: excluded, never gated again.
+    f.state.excluded.add(PAIR);
+    await f.planner.dividends(LAUNCH8, WALLET8, 101n, [PAIR, CURVE]);
+    assert.deepEqual([f.alert(PAIR), f.alert(CURVE)], ['resolved', 'firing']);
+    // CURVE's pending falls under the floor (1,000 raw).
+    f.state.pending = 999n;
+    await f.planner.dividends(LAUNCH8, WALLET8, 102n, [CURVE]);
+    assert.equal(f.alert(CURVE), 'resolved');
+    f.store.close();
+    // The holder service's P9 loop settles on the same two branches.
+    const holder = readFileSync(join(root, 'src', 'modules', 'holders', 'runtime.ts'), 'utf8');
+    assert.equal(holder.match(/p\.settleUnmarkable\(l\.token, holder\);/g)?.length, 2);
+    assert.match(holder, /'isExcluded', \[holder\], block\)\) \{\s*this\.db\.clear\(target, Number\(block\)\);\s*\/\/[^\n]*\n\s*p\.settleUnmarkable/);
+});
+
+const ERROR_STRING = parseAbiItem('error Error(string)'), WRAPPED = parseAbiItem('error WrappedError(address target, bytes4 selector, bytes reason, bytes details)');
+const errorString = (message: string) => encodeErrorResult({ abi: [ERROR_STRING], errorName: 'Error', args: [message] });
+const wrap = (reason: Hex, details: Hex = '0x') => encodeErrorResult({ abi: [WRAPPED], errorName: 'WrappedError', args: [a(0x3600), '0xa9059cbb', reason, details] });
+
+test('round 8 T8 (T16): Arc USDC\'s Error("Blocked address") inside v4\'s WrappedError (0x90bfb865), once or nested, long details or not, is AR-5; a wrapped non-blocklist revert is not', () => {
+    assert.equal(wrap(errorString('x')).slice(0, 10), WRAPPED_ERROR_SELECTOR);
+    const blocked = errorString('Blocked address');
+    for (const [data, what] of [[wrap(blocked), 'one wrap'], [wrap(wrap(blocked)), 'two wraps'], [wrap(blocked, ('0x' + 'ab'.repeat(400)) as Hex), 'long details (the JSON is cut)']] as const) {
+        const text = revertText({ code: 3, message: 'execution reverted', data });
+        assert.ok(text.length <= 512, what);
+        assert.doesNotThrow(() => JSON.parse(text), `${what}: still JSON`);
+        assert.deepEqual(ar5Revert(text), { message: 'Blocked address' }, what);
+    }
+    assert.equal(ar5Revert(revertText({ code: 3, message: 'execution reverted', data: wrap(errorString('insufficient balance')) })), undefined);
+    assert.equal(ar5Revert(revertText({ code: 3, message: 'execution reverted', data: wrap('0x12345678') })), undefined);
+});
+
+test('round 8 T8 (T16): the planner holds a target whose simulation reverted with a wrapped blocklist revert (noteAr5)', async () => {
+    const store = Store.open(':memory:'), reader = new P9Reader({ async request<T>(): Promise<T> { throw Error('no raw RPC'); } });
+    const planner = p9Planner(store, reader);
+    planner.external = (async <T>() => false as T) as P9Planner['external'];
+    const action = p9Action('claimDividendsFor', ESCROW8, [a(0x801)], `${TOKEN8}:dividend:${a(0x801)}`, { holder: a(0x801), caller: KEEPER });
+    const revert = revertText({ code: 3, message: 'execution reverted', data: wrap(errorString('Blocked address')) });
+    assert.equal(await planner.noteAr5(LAUNCH8, action, revert, 500n), true);
+    assert.equal(ar5Held(store, action.targets[0]!, 501n), true);
+    assert.equal(store.db.get<{ state: string }>('SELECT state FROM alerts WHERE key=?', `p9:ar-5:${action.targets[0]}`)?.state, 'firing');
+    store.close();
+});
+
+test('round 8 T8: the bond read is simulated read-only from the monitor with the refresh duty off: not proved raises p9:bond-refresh-failed (source monitor), proved resolves it; USD quotes and bonded launches are skipped', async () => {
+    const store = Store.open(':memory:'), reader = new P9Reader({ async request<T>(): Promise<T> { throw Error('no raw RPC'); } });
+    const planner = p9Planner(store, reader), s = { usd: false, bonded: new Set<string>(), proved: false, simulated: 0, bondedReads: 0 };
+    assert.equal(planner.policy.bondRefresh, undefined, 'the duty is off');
+    reader.call = (async <T>(...[, , name, args]: Parameters<P9Reader['call']>) => {
+        if (name === 'isUsd') return s.usd as T;
+        if (name === 'kind') return 0 as T;
+        if (name === 'bonded') { s.bondedReads++; return s.bonded.has(String(args[0] ?? '')) as T; }
+        if (name === 'pricePools') return [[{ pool: a(0x5001), poolId: H32 }], 0] as T;
+        throw Error(`unexpected ${name}`);
+    }) as P9Reader['call'];
+    planner.verifiedWith = async (action) => { s.simulated++; assert.equal(decodeCall({ abi: parseAbi(['function refreshBondPrice(address)']), data: action.data }).functionName, 'refreshBondPrice'); return { proved: s.proved, revert: undefined }; };
+    const key = `p9:bond-refresh-failed:${QUOTE8}`, alert = () => store.db.get<{ state: string; severity: string; payload: string }>('SELECT state,severity,payload FROM alerts WHERE key=?', key);
+    assert.equal(await planner.probeBondRefresh(QUOTE8, [LAUNCH8], 1000n), 'failed');
+    assert.deepEqual([alert()?.state, alert()?.severity, JSON.parse(alert()!.payload).source], ['firing', 'critical', 'monitor']);
+    assert.equal(await planner.probeBondRefresh(QUOTE8, [LAUNCH8], 1000n + BOND_PROBE_BLOCKS - 1n), 'skipped', 'at most every BOND_PROBE_BLOCKS');
+    s.proved = true;
+    assert.equal(await planner.probeBondRefresh(QUOTE8, [LAUNCH8], 1000n + BOND_PROBE_BLOCKS), 'proved');
+    assert.equal(alert()?.state, 'resolved');
+    assert.equal(s.simulated, 2, 'simulated, never sent: no lane is involved');
+    s.usd = true;
+    assert.equal(await planner.probeBondRefresh(QUOTE8, [LAUNCH8], 2000n), 'skipped', 'a USD quote has no bond read');
+    s.usd = false;
+    planner.reader.call = (async <T>(...[, , name]: Parameters<P9Reader['call']>) => { if (name === 'isUsd') return false as T; if (name === 'bonded') { s.bondedReads++; return true as T; } throw Error(name); }) as P9Reader['call'];
+    const before = s.bondedReads;
+    assert.equal(await planner.probeBondRefresh(QUOTE8, [LAUNCH8], 3000n), 'skipped', 'every launch bonded');
+    assert.equal(await planner.probeBondRefresh(QUOTE8, [LAUNCH8], 4000n), 'skipped');
+    assert.equal(s.bondedReads - before, 1, 'a bonded launch is read once');
+    store.close();
+    const runner = readFileSync(join(root, 'src', 'modules', 'p9', 'monitor-runner.ts'), 'utf8');
+    assert.match(runner, /for \(const quote of quotes\) await run\(`bond:\$\{quote\}`, \(\) => p\.probeBondRefresh\(quote, launches\.filter\(l => l\.quote\.toLowerCase\(\) === quote\), block\)\);/);
+});
+
+test('round 8 T8: a revoked quote\'s route alerts resolve (critical p9:quote-unpriced included, and their condition timers); another quote\'s, and the same quote\'s non-route alerts, stand', () => {
+    const store = Store.open(':memory:'), A = a(0xa1), B = a(0xb1);
+    const keys = [`p9:quote-unpriced:${A}`, `p9:price-liquidity:${A}:0x${'11'.repeat(32)}`, `p9:twap-guard-missing:${A}`, `condition:p9:route-thin:${A}`,
+        `p9:quote-unpriced:${B}`, `p9:addon-feed-stale:${A}`, `p9:router-pending:${A}:burn`];
+    for (const k of keys) raiseAlert(store, nullLogger, k, 'critical', {}, 1);
+    const resolved = settleQuoteRoute(store, A, 2);
+    assert.deepEqual(resolved.sort(), keys.slice(0, 4).sort());
+    for (const k of keys.slice(4)) assert.equal(store.db.get<{ state: string }>('SELECT state FROM alerts WHERE key=?', k)?.state, 'firing', k);
+    store.close();
+    const runner = readFileSync(join(root, 'src', 'modules', 'p9', 'monitor-runner.ts'), 'utf8');
+    assert.match(runner, /'revoked', \[quote\], block\)\) \{ settleQuoteRoute\(m\.store, quote, now\); return; \}/);
+});
+
+test('round 8 T8: a P9 skip run ends without a proved send when a completed plan no longer has its work (and nothing is in flight); a crank group held by its schedule keeps it', () => {
+    const store = Store.open(':memory:'), ps = new P9Store(store), T = TOKEN8.toLowerCase(), H1 = a(0x801);
+    const run = (target: string) => { for (let i = 0; i < 5; i++) recordSkipRun(store, nullLogger, { key: `skip-run:p9:${target}`, module: 'p9', target, threshold: 5, reason: 2 }, 1 + i); };
+    for (const t of [`${T}:crankBuy`, `${T}:crankLiquidity`, `${T}:dividend:${H1}`, `${T}:dividend:${a(0x802)}`, `${a(0x999)}:crankBuy`]) run(t);
+    const firing = (t: string) => store.db.get<{ state: string }>('SELECT state FROM alerts WHERE key=?', `skip-run:p9:${t}`)?.state;
+    assert.equal(firing(`${T}:crankBuy`), 'firing');
+    ps.schedule(TOKEN8, 1, 600n, 'BUCKET', 500n); // the liquidity group waits for its bucket
+    const cleared = settleSkipRuns(ps, T, { actions: [], refused: [{ target: `${T}:dividend:${a(0x802)}` }], held: [] }, 500n, () => false, 10);
+    assert.deepEqual(cleared, [`${T}:crankBuy`, `${T}:dividend:${H1}`], 'gone: crankBuy (due, not planned), the first dividend (not planned)');
+    assert.deepEqual([firing(`${T}:crankBuy`), firing(`${T}:crankLiquidity`), firing(`${T}:dividend:${a(0x802)}`), firing(`${a(0x999)}:crankBuy`)], ['resolved', 'firing', 'firing', 'firing'],
+        'held by its schedule, refused this pass (still due), another launch: kept');
+    assert.deepEqual(settleSkipRuns(ps, T, { actions: [], refused: [], held: [] }, 500n, t => t === `${T}:dividend:${a(0x802)}`, 11), [], 'in flight: kept');
+    store.close();
+    const crank = readFileSync(join(root, 'src', 'processes', 'crank.ts'), 'utf8');
+    assert.match(crank, /settleSkipRuns\(p9\.module\.planner\.store, launch\.token, plan, plan\.block, inFlight\);/);
+});
+
+test('round 8 T8: an add-on skip run ends when the feed is sampled inside its spacing (by anyone), without a proved poke of ours', async () => {
+    let pushing = true;
+    const f = addonRig(b => pushing && b === 502n ? BASE + PUSH : BASE);
+    for (let i = 0; i < 3; i++) await f.duty.tick(502n, 1030n, { lane: f.lane }, 1_000 + i);
+    const key = `p9:addon-poke-skip-run:${WETH}`;
+    assert.equal(f.alert(key)?.state, 'firing');
+    pushing = false;
+    // Another keeper's poke landed: the feed's next due time is in the future at this head.
+    await f.duty.tick(503n, 1029n, { lane: f.lane }, 5_000);
+    assert.equal(f.alert(key)?.state, 'resolved');
+    assert.equal(f.store.db.get('SELECT 1 FROM keeper_runtime WHERE key=?', key), undefined);
+    f.store.close();
+});
+
+test('round 8 T8: the three startup refusals are in the keeper\'s own docs (HANDOFF), with the code that raises them', () => {
+    const handoff = readFileSync(join(root, 'HANDOFF.md'), 'utf8'), config = readFileSync(join(root, 'src', 'core', 'config', 'index.ts'), 'utf8');
+    for (const [doc, code] of [
+        [/`KEEPER_RPC_DEADLINE_MS` is not at least `KEEPER_RPC_TIMEOUT_MS` \(`:431`/, /KEEPER_RPC_DEADLINE_MS \(\$\{deadlineMs\}\) must be at least KEEPER_RPC_TIMEOUT_MS/],
+        [/`KEEPER_LEASE_TTL_MS` is not at least 2 × `KEEPER_RPC_DEADLINE_MS` \(`:484-485`/, /must be at least 2 × KEEPER_RPC_DEADLINE_MS/],
+        [/`KEEPER_KEYSTORES` needs `KEEPER_RPC_SEND_URLS`: keystores with an\s+empty send list are refused, nothing could broadcast \(`:482`\)/, /KEEPER_KEYSTORES is set but KEEPER_RPC_SEND_URLS is empty/],
+    ] as const) { assert.match(handoff, doc); assert.match(config, code); }
+});

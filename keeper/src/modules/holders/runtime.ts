@@ -152,6 +152,8 @@ export class HolderRuntime {
                 const target = `${l.token}:dividend:${holder}`;
                 if (await p.reader.call<boolean>('Token', l.token, 'isExcluded', [holder], block)) {
                     this.db.clear(target, Number(block));
+                    // Round 8 T8: marked (by anyone): its p9:unmarkable-pool alert, if any, is settled.
+                    p.settleUnmarkable(l.token, holder);
                     continue;
                 }
                 const raw = await p.reader.call<bigint>('Token', l.token, 'pendingOf', [holder], block);
@@ -164,8 +166,11 @@ export class HolderRuntime {
                     this.db.observe(p9Action('claimDividendsFor', l.escrow, [holder], target, { holder, caller: wallet }), l.escrow, holder, Number(block), Number(raw) / 10 ** decimals * Number(price) / 1e18);
                     eligible++;
                 }
-                else
+                else {
                     this.db.clear(target, Number(block));
+                    // Round 8 T8: below the floor, it is not gated: its p9:unmarkable-pool alert, if any, is settled.
+                    p.settleUnmarkable(l.token, holder);
+                }
               } catch(error) { errors.push({token:l.token,holder,error:String(error)}); }
             }
           } catch(error) { errors.push({token:l.token,error:String(error)}); }

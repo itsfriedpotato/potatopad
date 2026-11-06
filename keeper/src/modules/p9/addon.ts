@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { decodeErrorResult, decodeEventLog, decodeFunctionData, encodeFunctionData, isAddress, toEventSelector, zeroAddress } from 'viem';
 import type { Abi, AbiEvent, Address, Hex } from 'viem';
 import type { Action as SendAction, SemanticVerifier } from '../../core/sender/index.ts';
-import { recordSkipRun } from '../../core/sender/index.ts';
+import { clearSkipRun, recordSkipRun } from '../../core/sender/index.ts';
 import type { ProofRequirement, ReceiptLike, VerifyResult } from '../../core/verify/index.ts';
 import { GasRefusal } from '../../core/gas/index.ts';
 import { ExecutionRevert } from '../../core/rpc/errors.ts';
@@ -337,6 +337,9 @@ export class AddonDuty {
             }
         }
         const due = feeds.filter(f => headTs >= f.dueAt).sort((x, y) => x.dueAt - y.dueAt || (x.asset < y.asset ? -1 : 1));
+        // Round 8 T8: a feed that is not due was sampled inside its spacing (by this keeper or another): its skip run, if
+        // any, is over without a proved send of ours.
+        for (const f of feeds) if (headTs < f.dueAt) clearSkipRun(this.store, addonSkipRunKey(addonPokeTarget(f.asset)), now);
         let submitted: string[] = [], refused: { target: string; reason: string; detail?: string }[] = [], busy = false, underfunded = false;
         const deferred: { target: string; reason: string; detail: string }[] = [];
         const lane = input.lane;

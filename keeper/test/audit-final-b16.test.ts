@@ -158,8 +158,11 @@ function gateRig() {
                 if (holder === MARKABLE) return '0x' as T;
                 throw new ExecutionRevert('synthetic', 3, holder === UNLISTED ? 'FactoryNotListed(0x...)' : 'BadFactoryReturn()', '0x');
             }
-            calls.push(`factory:${to}`);
-            if (to === UNLISTED) return enc([{ type: 'address' }], [a(0x999)]) as T;
+            const fn = String(data).slice(0, 10);
+            calls.push(`${fn === '0xc45a0155' ? 'factory' : fn}:${to}`);
+            // Round 8 T8: the unlisted pool is a pair of the token (token0); a factory() answer alone is not a pool.
+            if (to === UNLISTED && fn === '0xc45a0155') return enc([{ type: 'address' }], [a(0x999)]) as T;
+            if (to === UNLISTED && fn === '0x0dfe1681') return enc([{ type: 'address' }], [TOKEN]) as T;
             throw new ExecutionRevert('synthetic', 3, 'execution reverted', '0x');
         }
         throw Error(`unexpected ${method}`);

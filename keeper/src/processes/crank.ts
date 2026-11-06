@@ -39,6 +39,7 @@ import { IN_FLIGHT } from "../core/journal/index.ts";
 import { isolate, isolatedUntil, recovered } from "../modules/p9/isolation.ts";
 import { observeP9Lanes, p9Snapshot, recordP9Plan } from "../modules/p9/status.ts";
 import { reconcileP9Receipts } from "../modules/p9/operations.ts";
+import { settleSkipRuns } from "../modules/p9/module.ts";
 import { createP9Runtime } from "../modules/p9/runtime.ts";
 import { addonSkipRuns } from "../modules/p9/addon.ts";
 import { dispatchP9Plan } from "../modules/p9/dispatch.ts";
@@ -425,6 +426,8 @@ try {
                 // G-4: the "last completed plan" marker; stale if every launch is isolated or the registry never completes.
                 setRuntime(store, "p9:planned-at", Date.now());
                 recordP9Plan(store, launch.token, plan.actions.flatMap(a => a.targets), Date.now(), plan.refused.map(r => r.target));
+                // Round 8 T8: a skip run whose work this completed plan no longer has ends here, not only on a proved send.
+                settleSkipRuns(p9.module.planner.store, launch.token, plan, plan.block, inFlight);
                 log.info("p9-plan", { token: launch.token, block, actions: plan.actions.length, refused: plan.refused.length });
                 // C-4: one action per idle lane, targets claimed before any await, in-flight and already-done work skipped.
                 let unsent: string[] = [];
