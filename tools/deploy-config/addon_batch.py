@@ -24,6 +24,9 @@ After clearPrice the registry's stored bond price still serves the bonded latch 
   stop-price       an asset's name   QuoteRegistry.setPricePools(asset, its live spec unchanged),  assets[name].clearPrice
                                      then feed.clearPrice(asset); the spec read on chain must be   and the route in the
                                      the config's (setPricePools clears the shared bond price)     config
+The feed's 50% limit compares with `baselineOf` (round 8 C2), which `clearPrice` keeps: a correct-price after a stop-price
+is limited against the stopped price. Without the flag the feed takes one change of an asset's price per block, so a batch
+holds at most one unflagged setPrice per asset, and a baseline set in the head block is refused until the next.
 
 The venues themselves are venues.py's (setPriceVenue, kind `venue-approve` / `venue-withdraw`) and a route is
 price_pools.py's. The temp config is the deploy config plus the `addon` block; its `quotes` stay the committed ones (A21 T2),
@@ -290,7 +293,9 @@ def band_problems(lo, hi, key):
 
 
 def price_change_problem(old, new):
-    """`setPrice`'s limit: a change above MAX_CHANGE_BPS of the last price set. None for a first price."""
+    """`setPrice`'s limit: a change above MAX_CHANGE_BPS of the baseline, the last price set (round 8 C2: `baselineOf`,
+    which `clearPrice` does not delete, so after a stop the next price is compared with the stopped one). None for an
+    asset's very first price."""
     if not old:
         return None
     if abs(new - old) * 10_000 > old * MAX_CHANGE_BPS:
@@ -299,9 +304,55 @@ def price_change_problem(old, new):
     return None
 
 
+def one_change_per_block_problem(base_price, base_block, head_block, new):
+    """Round 8 C2: without the flag the feed refuses a second, different price in the block its baseline was set in
+    (OneChangePerBlock). A batch runs after the head, so this refuses only a baseline set in the head block itself (a
+    simulation there refuses; wait one block and rebuild). The same rule inside one batch is `batch_price_problem`."""
+    if base_price and new != base_price and base_block >= head_block:
+        return (f"the feed's baseline was set in block {base_block}, the chain's head (OneChangePerBlock): without "
+                "overrideMaxChange a second, different price needs a later block; wait one block and rebuild")
+    return None
+
+
+def batch_price_problem(calls, sigs):
+    """Round 8 C2: the feed takes one unflagged change of an asset's price per block, and one Safe transaction runs in one
+    block, so a batch may hold at most one unflagged `setPrice` per asset (a `clearPrice` is not a change: it leaves the
+    baseline)."""
+    seen = {}
+    sel = selector(ADDON_SIGS["set-price"])
+    for to, data in calls:
+        if not data.startswith(sel):
+            continue
+        raw = bytes.fromhex(data[10:])
+        asset, flag = "0x" + raw[12:32].hex(), int.from_bytes(raw[96:128], "big") != 0
+        if flag:
+            continue
+        key = (vb.lo(to), asset)
+        seen[key] = seen.get(key, 0) + 1
+        if seen[key] > 1:
+            return (f"the batch sets {asset}'s price twice without overrideMaxChange: the feed takes one unflagged change "
+                    "per block, and one Safe transaction is one block (OneChangePerBlock)")
+    return None
+
+
 # ---------------------------------------------------------------- reading the chain
 def chain_now(rpc):
     return int(rpc.call("eth_getBlockByNumber", ["latest", False], cache=False)["timestamp"], 16)
+
+
+def chain_head_block(rpc):
+    """The head's number (a node that omits it reads as 0: then OneChangePerBlock is left to the simulation)."""
+    b = rpc.call("eth_getBlockByNumber", ["latest", False], cache=False)
+    return int(b.get("number") or "0x0", 16)
+
+
+def feed_baseline(rpc, feed_addr, asset):
+    """ArgusV6SafePriceFeed.baselineOf(asset): (price, blockNumber), round 8 C2. A feed that does not answer it is not
+    this build's: refused, never read as "no baseline"."""
+    r = vb.eth_call(rpc, feed_addr, selector("baselineOf(address)") + vb.word(asset).hex())
+    if len(r) != 64:
+        raise Refused(f"the feed {feed_addr} did not answer baselineOf({asset}): not the round 8 feed (C2)")
+    return int.from_bytes(r[:32], "big"), int.from_bytes(r[32:], "big")
 
 
 def feed_read(rpc, feed_addr, asset):
@@ -446,9 +497,14 @@ def expected_call(cfg, predicted, sigs, op, subject, rpc=None, out=None):
     if expiry <= now or expiry > now + span:
         raise Refused(f"set-price {subject}: the expiry {expiry} is not in (now {now}, now + the feed's maximum {span} s] "
                       "(BadExpiry)")
-    why = price_change_problem(feed_read(rpc, feed["factory"], asset)[0], price)
+    base_price, base_block = feed_baseline(rpc, feed["factory"], asset)
+    why = price_change_problem(base_price, price)
     if why and not flag:
         raise Refused(f"set-price {subject}: {why}; a batch that means it sets price.overrideMaxChange true")
+    if not flag:
+        late = one_change_per_block_problem(base_price, base_block, chain_head_block(rpc), price)
+        if late:
+            raise Refused(f"set-price {subject}: {late}")
     if flag:
         print(f"WARNING: set-price {subject} carries overrideMaxChange: " + (why or "(the change is within the limit)")
               + ". Signers: read the old and the new price before signing; the event marks it.", file=out)
@@ -457,6 +513,14 @@ def expected_call(cfg, predicted, sigs, op, subject, rpc=None, out=None):
 
 def expected_calls(cfg, predicted, sigs, op, subject, rpc=None, out=None):
     """[(to, calldata)] of this batch: one call, or round 8's two (C3, runbook 6.8 H)."""
+    calls = _expected_calls(cfg, predicted, sigs, op, subject, rpc, out)
+    why = batch_price_problem(calls, sigs)
+    if why:
+        raise Refused(f"{op} {subject}: {why}")
+    return calls
+
+
+def _expected_calls(cfg, predicted, sigs, op, subject, rpc=None, out=None):
     if op not in COMPOSITE_OPS:
         return [expected_call(cfg, predicted, sigs, op, subject, rpc, out)]
     qr = (predicted.get("line") or {}).get("QuoteRegistry")

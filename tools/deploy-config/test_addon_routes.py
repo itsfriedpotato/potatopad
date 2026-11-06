@@ -65,7 +65,7 @@ class Node:
         if method == "eth_chainId":
             return hex(5042)
         if method == "eth_getBlockByNumber":
-            return {"timestamp": hex(NOW)}
+            return {"timestamp": hex(NOW), "number": hex(30_000_000)}
         if method == "eth_getCode":
             a = vb.lo(params[0])
             if a == vb.lo(vb.multisend_call_only()):
@@ -112,6 +112,8 @@ class Node:
             return w(k["currency0"], k["currency1"], k["fee"], k["tickSpacing"], k["hooks"]) if k else w(0, 0, 0, 0, 0)
         if s == sel("priceOf(address)"):
             return w(*self.price)
+        if s == sel("baselineOf(address)"):  # round 8 (C2): the last price set, kept through clearPrice
+            return w(*getattr(self, "baseline", (self.price[0], 29_999_990 if self.price[0] else 0)))
         if s == sel("consult(address,uint32)"):
             return w(0, 1000, 1000, 1, 2, 0)
         if s.startswith("0x") and s in getattr(self, "reader_sels", ()):
