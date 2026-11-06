@@ -219,7 +219,7 @@ is named under `addon.assets`:
   "namedHooks": {"<address>": true},
   "assets": {
     "WETH": {"feed": {"key": {"currency0": "...", "currency1": "...", "fee": 2500, "tickSpacing": 25, "hooks": "0x00..."},
-                      "minSpacing": 30, "maxAge": 150, "minSamples": 10, "minLiquidity": "..."},
+                      "minSpacing": 30, "maxAge": 150, "minSamples": 15, "minLiquidity": "..."},
              "band": {"lo": "...", "hi": "..."}},
     "NEW":  {"address": "0x...", "decimals": 18, "symbol": "NEW", "minCrankRaw": "...", "flags": 0, "maxDeviationBps": 0,
              "price": {"priceUsd1e18": "...", "expiry": 1800000000, "overrideMaxChange": false},
@@ -246,9 +246,12 @@ deploy batch can carry their calls. At `verify`, a single-call batch that is the
 **Refused in the tool first:**
 
 - the contracts' floors: `minSpacing` 1 to 3,600, `maxAge` from `minSpacing` to 10 x `minSpacing`, `minSamples` 1 to 255, `minLiquidity` above
-  0, a window of at least 600 s, and `WindowTooThin`. **Proposed defaults, as constants: 30 s, 150 s, 10, 600 s;**
+  0, a window of at least 600 s, and `WindowTooThin`. **Proposed defaults, as constants: 30 s, 150 s, 15 (round 8 C1, from 10), 600 s;**
 - the hook rule: hookless; a Portal 9 TaxHook only as the asset's own launch's, read from the Portal; a named hook only if the recorder has it
-  named, never with a return-delta flag. **Portal 7 and 8 hooks are M1 only** (M, 2026-11-01), by their bits, even if a key names one;
+  named, never with a return-delta flag or (round 8 C4) a swap callback, never on a dynamic-fee key, and named only when it has code
+  (`--rpc-url`: naming pins the code hash). **Portal 7 and 8 hooks are M1 only** (M, 2026-11-01), by their bits, even if a key names one;
+- the Safe price's limit (round 8 C2): 50% of `baselineOf`, the last price set, which `clearPrice` keeps; without the flag, one change
+  per block (a baseline set in the head block is refused, and a batch holds one unflagged `setPrice` per asset);
 - **the band ceiling,** `BAND_CEILING_HOOKLESS` 4, `BAND_CEILING_HOOKED` 2 in `addon_batch.py`: M's decision of 2026-11-02 (DR-C-115), on the
   ranges measured in `ADDON_CONTRACTS.md` §9.2. No config can raise one: a wider band is an edit, a diff, and a new audit binding. Once a feed exists its key is read on
   chain, so a config cannot call a hooked feed hookless;

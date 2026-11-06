@@ -25,7 +25,9 @@ WETH = "0x128cc466b61f542da60c70e3aa11c10e19b84edb"
 NEW = "0x3f675e9e318ee1aa75bee5e306b2eeb4ba02d777"  # above USDC? it sorts below: see key()
 HI_ASSET = "0x7777777777777777777777777777777777777777"  # above USDC
 P8_HOOK, P7_HOOK = "0xc3d66c7099fc9f12fdb918950a97a6f45c1920cc", "0xfda9f51656633d93055047c3cf91e43e5e572044"
-PLAIN_HOOK = "0xbb4938c7a7091889dec5e6ead7b65c8fc00560c0"  # bits 0x20c0: no return-delta flag
+# Round 8 (C4): a nameable hook has no swap callback; 0x2800 is BEFORE_INITIALIZE | BEFORE_ADD_LIQUIDITY.
+PLAIN_HOOK = "0x" + "bb" * 18 + "2800"
+GATE_HOOK = "0xbb4938c7a7091889dec5e6ead7b65c8fc00560c0"  # the real hook, bits 0x20c0: both swap callbacks
 TAX_HOOK = "0x" + "ab" * 18 + "e8ec"  # bits 0x28ec
 DELTA_HOOK = "0x" + "ab" * 18 + "0008"
 NOW = 1_800_000_000
@@ -59,7 +61,7 @@ def config():
     c["addon"] = {
         "keeper": c["addresses"]["keeper"],
         "keepers": {c["addresses"]["keeper"]: True, "0x" + "e1" * 20: True, "0x" + "e2" * 20: False},
-        "namedHooks": {PLAIN_HOOK: True, P8_HOOK: True, P7_HOOK: False, DELTA_HOOK: True, TAX_HOOK: True},
+        "namedHooks": {PLAIN_HOOK: True, P8_HOOK: True, P7_HOOK: False, DELTA_HOOK: True, TAX_HOOK: True, GATE_HOOK: True},
         "assets": {"WETH": {"feed": feed_block(), "band": {"lo": PRICE, "hi": PRICE * ab.BAND_CEILING_HOOKLESS}},
                    "NEW": {"address": HI_ASSET, "price": {"priceUsd1e18": str(PRICE), "expiry": NOW + 86_400}}},
     }
@@ -170,7 +172,7 @@ class Base(unittest.TestCase):
 class Constants(Base):
     def test_the_proposed_defaults_and_the_ceilings_are_visible(self):
         self.assertEqual((ab.DEFAULT_MIN_SPACING_S, ab.DEFAULT_MAX_AGE_S, ab.DEFAULT_MIN_SAMPLES, ab.DEFAULT_WINDOW_S),
-                         (30, 150, 10, 600))
+                         (30, 150, 15, 600))
         self.assertEqual(ab.feed_param_problems(feed_block()), [])
         src = read(os.path.join(HERE, "addon_batch.py"))
         self.assertIn("M DECIDED THESE, 2026-11-02", src)
@@ -245,7 +247,25 @@ class Keeper(Base):
 
 class NamedHook(Base):
     def test_a_plain_hook_may_be_named(self):
-        self.assertEqual(self.derive("named-hook", PLAIN_HOOK)[0], ac.known_venue_by_key("RECORDER", config())["factory"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            to = self.derive("named-hook", PLAIN_HOOK, None, Node(config()))[0]
+        self.assertEqual(to, ac.known_venue_by_key("RECORDER", config())["factory"])
+
+    def test_R8_C4_a_swap_callback_or_no_code_is_never_named(self):
+        self.refused("swap callback", "named-hook", GATE_HOOK, None, Node(config()))
+        for bits in ("0080", "0040"):  # BEFORE_SWAP alone, AFTER_SWAP alone
+            h = "0x" + "bb" * 18 + bits
+            c = config()
+            c["addon"]["namedHooks"][h] = True
+            self.refused("HookGatesSwaps", "named-hook", h, c, Node(c))
+        self.refused("pass --rpc-url", "named-hook", PLAIN_HOOK)
+        n = Node(config())
+        real = n.call
+        n.call = lambda m, p, cache=True: "0x" if m == "eth_getCode" else real(m, p, cache)
+        self.refused("HookHasNoCode", "named-hook", PLAIN_HOOK, None, n)
+        c = config()
+        c["addon"]["namedHooks"][GATE_HOOK] = False
+        self.derive("named-hook", GATE_HOOK, c)  # un-naming needs neither
 
     def test_portal_7_and_8_are_m1_only_and_no_return_delta_hook_is_named(self):
         self.refused("Portal 8 tokens are M1 only", "named-hook", P8_HOOK)
@@ -293,7 +313,8 @@ class FeedParams(Base):
         self.good(minSpacing=12, maxAge=60, minSamples=25)
         self.assertIn("under 600 s", ab.feed_param_problems(feed_block(), window=599)[0])
         self.assertEqual(ab.feed_param_problems(feed_block(), window=600), [])
-        self.assertTrue(ab.feed_param_problems(feed_block(), window=601))  # 10 x 2 x 30 = 600
+        self.assertEqual(ab.feed_param_problems(feed_block(), window=900), [])  # the default 15 x 2 x 30 = 900
+        self.assertTrue(ab.feed_param_problems(feed_block(), window=901))
 
 
 class AddFeed(Base):
@@ -306,7 +327,7 @@ class AddFeed(Base):
         c = config()
         to, data = self.derive("add-feed", "WETH", c)
         self.assertEqual(to, ac.known_venue_by_key("RECORDER", c)["factory"])
-        self.assertEqual(data, vb.calldata(self.sigs, ab.ADDON_SIGS["add-feed"], [key(), WETH, 30, 150, 10, 1000]))
+        self.assertEqual(data, vb.calldata(self.sigs, ab.ADDON_SIGS["add-feed"], [key(), WETH, 30, 150, 15, 1000]))
 
     def test_the_counter_and_the_order(self):
         self.refused("is not a currency of the key", "add-feed", "WETH", self.cfg(currency0="0x" + "11" * 20))
@@ -323,6 +344,12 @@ class AddFeed(Base):
         self.refused("Portal 8 tokens are M1 only", "add-feed", "WETH", self.cfg(hooks=P8_HOOK), Node(config()))
         self.refused("Portal 7 tokens are M1 only", "add-feed", "WETH", self.cfg(hooks=P7_HOOK), Node(config()))
         self.refused("return-delta flag", "add-feed", "WETH", self.cfg(hooks=DELTA_HOOK), Node(config()))
+
+    def test_R8_C4_a_named_hook_on_a_dynamic_fee_key_or_with_a_swap_callback(self):
+        c = self.cfg(hooks=PLAIN_HOOK)
+        c["addon"]["assets"]["WETH"]["feed"]["key"]["fee"] = ab.DYNAMIC_FEE_FLAG
+        self.refused("NamedHookDynamicFee", "add-feed", "WETH", c, Node(c, named=[PLAIN_HOOK]))
+        self.refused("swap callback", "add-feed", "WETH", self.cfg(hooks=GATE_HOOK), Node(config(), named=[GATE_HOOK]))
 
     def test_a_hooked_key_reads_the_allowlist_on_chain(self):
         c = self.cfg(hooks=PLAIN_HOOK)
