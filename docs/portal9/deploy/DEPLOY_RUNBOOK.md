@@ -966,6 +966,20 @@ panel sell path before deploy; item 1 is the one live confirmation of it. It is 
 already done).
 Row 2 (C9) is not a gate either: M's ruling is to disclose and monitor; no ruling makes it an unpause condition.
 
+**Round 8 (T9): the sign-off record, which every add-on step requires (§6.8).** When both rows have passed, the person who
+ran them records it (read-only; it refuses unless 12.11b has executed: `nonce()` at least the manifest's
+`priceVenue.nonceAfter`, launches unpaused, and `QuoteRegistry.priceVenues(0x7F83235643181E440433400a027618Cd50879751)`
+= (true, `AERO_LITE_TWAP`) on chain):
+
+```bash
+python3 tools/deploy-config/acceptance.py record --by "<who ran 6.2>" --evidence "<the session log entry; row 1's tx>" --rpc-url arc
+python3 tools/deploy-config/acceptance.py check --rpc-url arc     # prints `12.13 sign-off: holds (record and chain)`
+```
+
+It writes `docs/portal9/deploy/portal9-acceptance-12.13.json` beside the canary manifest, bound to the manifest's chain,
+Safe and sha256, the live `nonce()` and block, the venue, the name and the date. Commit it with the session log entry.
+Without it, `verify_batch.py` refuses every add-on batch and `tools/portal9-broadcast addon-deploy` refuses to simulate.
+
 ### 6.3 A canary batch reverts after a canary has launched (`nonce()` ~~4–10~~ 4–9 since run A17; M, 2026-10-07; rewritten for AF-12, 2026-10-16; the drained-quote path added by run A12, 2026-10-25)
 
 M's ruling (2026-10-07, (n); spec v2.27 §0.19 answer 3): this case gets a written procedure. Before it, the only
@@ -1771,7 +1785,10 @@ measured.
 
 **Never on deploy day.** Nothing here starts before 12.11b has executed and 12.13 has passed; deploy day, the canary manifest and every
 nonce in it are unchanged. `verify_batch.py` refuses an add-on batch at a nonce inside the deploy's plan, while `nonce()` is below the
-manifest's `priceVenue.nonceAfter` (15), and while launches are paused. **M decides each step; the Safe executes; no tool sends a Safe
+manifest's `priceVenue.nonceAfter` (15), and while launches are paused. **Round 8 (T9): those three let a Safe Reject at nonce 14 in
+place of 12.11b through. Now `verify_batch.py` (every add-on batch) and `tools/portal9-broadcast addon-deploy` also refuse unless
+`QuoteRegistry.priceVenues(0x7F83235643181E440433400a027618Cd50879751)` is (true, `AERO_LITE_TWAP`) on chain (the factory pinned in
+`arc_constants`, never the manifest's) and the 12.13 sign-off record exists and is bound to this manifest (§6.2, `acceptance.py`).** **M decides each step; the Safe executes; no tool sends a Safe
 transaction.** The contracts and the reasons: `docs/portal9/addon/ADDON_CONTRACTS.md`. Rehearsed in §9 (A23).
 
 **Which model for which token (DR-C-115):**

@@ -158,7 +158,7 @@ class SimulateFirst(unittest.TestCase):
 
     def setUp(self):
         self.calls = []
-        names = {pb: ["require_approved", "require_addon_predicted", "require_stage_b"],
+        names = {pb: ["require_approved", "require_addon_predicted", "require_stage_b", "require_after_12_13"],
                  pb.pd: ["require_build_settings", "require_addon_build_settings", "require_audit_binding",
                          "require_known_arc", "require_arc_rpc", "require_safe_creation", "require_predictions_current"]}
         for mod, ns in names.items():
@@ -188,7 +188,7 @@ class SimulateFirst(unittest.TestCase):
         self.assertEqual(gates, ["require_approved", "require_build_settings", "require_addon_build_settings",
                                  "require_audit_binding", "require_known_arc", "require_arc_rpc",
                                  "require_safe_creation", "require_predictions_current", "require_addon_predicted",
-                                 "require_stage_b"])
+                                 "require_stage_b", "require_after_12_13"])
         self.assertEqual(self.calls[-2:], [("forge", False, pb.pd.ADDON_PROJ), ("forge", True, pb.pd.ADDON_PROJ)])
 
     def test_a_failed_simulation_sends_nothing(self):

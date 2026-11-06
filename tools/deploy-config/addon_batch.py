@@ -464,10 +464,12 @@ def uses_addon(kind, name, cfg):
     return False
 
 
-def after_12_11b_problem(manifest, nonce, rpc=None, predicted=None, safe=None):
+def after_12_11b_problem(manifest, nonce, rpc=None, predicted=None, safe=None, manifest_path=None):
     """Design §7 item 6: the add-on is enabled after 12.11b, never on deploy day. Refuses without a manifest (nothing shows
     where 12.11b is), a nonce inside the manifest's plan, and on chain a Safe whose nonce() has not reached it or launches
-    still paused."""
+    still paused. Round 8 (T9): and unless 12.13 is signed off (acceptance.py's record beside `manifest_path`, bound to
+    that manifest) and, on chain, QuoteRegistry.priceVenues(the generated post-deploy venue) is (true, its kind): a Safe
+    rejection at 12.11b's nonce moves nonce() past it and approves nothing."""
     pv = (manifest or {}).get("priceVenue") or {}
     after = pv.get("nonceAfter")
     if type(after) is not int:
@@ -484,6 +486,11 @@ def after_12_11b_problem(manifest, nonce, rpc=None, predicted=None, safe=None):
         r = vb.eth_call(rpc, lc, selector("launchesPaused()"))
         if len(r) != 32 or int.from_bytes(r, "big") != 0:
             return "launches are still paused: the add-on is enabled after the final unpause (design §7 item 6)"
+    import acceptance  # noqa: E402  (round 8, T9)
+    call = (lambda to, data: vb.eth_call(rpc, to, data)) if rpc is not None else None
+    bad = acceptance.addon_gate_problems(manifest, manifest_path, call, predicted, safe)
+    if bad:
+        return "; ".join(bad) + " (round 8, T9: never on deploy day)"
     return None
 
 

@@ -1189,7 +1189,7 @@ def check_addon_gates(batch, cfg, nonce, predicted, rpc=None):
     if why:
         raise Refused(f"{batch['meta']['name']}: {why}")
     why = addon_batch.after_12_11b_problem(_MANIFEST["man"] if _MANIFEST["path"] else None, nonce, rpc, predicted,
-                                           cfg["addresses"]["safe"])
+                                           cfg["addresses"]["safe"], _MANIFEST["path"])
     if why:
         raise Refused(f"{batch['meta']['name']}: {why}")
 
