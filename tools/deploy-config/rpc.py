@@ -212,7 +212,12 @@ class _WiderThanEndpoint(TooLarge):
 
 
 def is_official(url):
-    return _norm(url) in map(_norm, OFFICIAL_ENDPOINTS)
+    """Round 8 (T12): the official HOST, by the parsed host, not the whole URL. An ARC_RPC_URL on rpc.mainnet.arc.io with
+    a keyed path or a query (`endpoint_allowed` admits it, AF-13) is the official host and gets its limits; before round 8
+    only the exact URL did, so such an endpoint was read unthrottled. A loopback URL is never official."""
+    if not url or is_loopback(url):
+        return False
+    return host_of(url).lower() in official_hosts()
 
 
 def endpoint_limits(url, min_interval, max_log_range, max_log_addresses):
