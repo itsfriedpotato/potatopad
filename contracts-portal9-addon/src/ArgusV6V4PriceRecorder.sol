@@ -7,6 +7,7 @@ import {PoolId} from "v4-core/types/PoolId.sol";
 import {PoolKey} from "v4-core/types/PoolKey.sol";
 import {Currency} from "v4-core/types/Currency.sol";
 import {Hooks} from "v4-core/libraries/Hooks.sol";
+import {LPFeeLibrary} from "v4-core/libraries/LPFeeLibrary.sol";
 import {StateLibrary} from "v4-core/libraries/StateLibrary.sol";
 import {ArgusV6SafeOwned} from "argus-v6/base/ArgusV6SafeOwned.sol";
 import {IArgusV6Portal} from "argus-v6/interfaces/IArgusV6Portal.sol";
@@ -34,8 +35,17 @@ interface IPortalQuoteRegistry {
 ///         HOOK ALLOWLIST (design §6.1; the registry's `V4PoolHasHook` never sees this key, see the reader). A feed's
 ///         key must be: hookless; or the asset's own Portal 9 launch hook (`portal.launches(asset).hook == key.hooks`,
 ///         whose return-delta flags are the audited tax legs, with the LP fee 0 on the curve); or a hook the Safe
-///         named, which is refused at naming if its address carries BEFORE_SWAP_RETURNS_DELTA or
-///         AFTER_SWAP_RETURNS_DELTA (a hook with those can run its own curve, so slot0 need not be the price).
+///         named. Naming refuses (round 8 C4): an address carrying BEFORE_SWAP_RETURNS_DELTA or
+///         AFTER_SWAP_RETURNS_DELTA (a hook with those can run its own curve, so slot0 need not be the price); one
+///         carrying BEFORE_SWAP or AFTER_SWAP (a hook that runs on a swap can refuse one, and so freeze arbitrage at its
+///         owner's price); and an address with no code (code deployed later would be trusted unseen). Naming pins the
+///         hook's EXTCODEHASH. `addFeed` refuses a named hook whose code is not the pinned code, or on a dynamic-fee key
+///         (its owner would set the fee, up to 100%, and so could stop arbitrage too), and copies the pin to the feed.
+///         `pokeChecked` refuses to sample once the hook's code is not the feed's pin, so the feed's reads refuse
+///         `Stale` within `maxAge`. THE PIN'S LIMIT: under EIP-6780 deployed code cannot change in place, so the pin
+///         catches code that was not there at naming and a redeploy at the same address, NOT a proxy upgrade (a
+///         delegating proxy keeps its own code hash). Never naming a proxy, or a hook whose logic lives in another
+///         contract, is the Safe's check.
 ///         Un-naming a hook stops new feeds only; a live feed on it goes when the Safe re-points the quote and removes
 ///         the feed.
 ///
@@ -47,9 +57,13 @@ interface IPortalQuoteRegistry {
 ///         secondsPerLiquidityCumulative), two storage slots each, at most one stored
 ///         observation per `minSpacing` seconds. A poke inside `minSpacing` changes nothing, so no sample can re-weight
 ///         time already elapsed. The cumulative is a left Riemann sum: a sample's tick holds until the next stored
-///         sample. A keeper gap is therefore held at the last tick, and `maxAge` (at the end of the window) and
-///         `minSamples` (in the window) are what bound it: after an outage `minSamples` new samples must exist, though
-///         the rest of the window still weighs the tick held through the gap.
+///         sample. A keeper gap is therefore held at the last tick. THE GAP RULE (round 8 C1): a stored sample that
+///         follows the one before it by more than `maxAge` (the feed's value at that poke) records its time as the
+///         feed's `gapEndOf`, and `consult` refuses any window that starts before it. So no passing window holds a
+///         gap: every interval in it is at most `maxAge`, and one held sample weighs at most `maxAge / window` of it
+///         (150 / 600 = 25% at the defaults). After an outage the feed reads again one full window after the keeper's
+///         first new sample. Before this rule `minSamples` alone bounded it: a 20-minute outage through a 30% fall
+///         left the old tick 55% of the first passing window at `minSamples` 10 (test/unit/OutageGap.t.sol).
 ///
 ///         THE LIQUIDITY FLOOR (run D2b). `consult` refuses when the latest sample is under the feed's floor AND when the
 ///         window's time-weighted harmonic mean is, so liquidity added for one keeper sample and then removed does not
@@ -111,6 +125,8 @@ contract ArgusV6V4PriceRecorder is ArgusV6SafeOwned {
     uint32 public constant MAX_AGE_SPACINGS = 10;
     uint160 internal constant RETURN_DELTA_FLAGS =
         Hooks.BEFORE_SWAP_RETURNS_DELTA_FLAG | Hooks.AFTER_SWAP_RETURNS_DELTA_FLAG;
+    /// @dev The callbacks that run on a swap, and so can refuse one (round 8 C4).
+    uint160 internal constant SWAP_FLAGS = Hooks.BEFORE_SWAP_FLAG | Hooks.AFTER_SWAP_FLAG;
     /// @dev See the secPerLiqCum review: a zero-liquidity second counts 2^64 times a liquidity-1 second.
     uint256 internal constant ZERO_LIQUIDITY_SHIFT = 192;
 
@@ -148,6 +164,14 @@ contract ArgusV6V4PriceRecorder is ArgusV6SafeOwned {
     mapping(bytes32 poolId => address) public assetOfPool;
     mapping(address => bool) public isKeeper;
     mapping(address hook => bool) public isNamedHook;
+    /// @notice The EXTCODEHASH pinned when the hook was named (0 = not named). Round 8 C4.
+    mapping(address hook => bytes32) public namedHookCodehash;
+    /// @notice A named-hook feed's pin, copied from `namedHookCodehash` at `addFeed`; 0 for a hookless feed or one on
+    ///         the asset's own launch hook. `pokeChecked` refuses while the hook's code hash differs.
+    mapping(address asset => bytes32) public feedHookCodehash;
+    /// @notice The time of the first stored sample after the feed's latest gap (an interval over `maxAge`), 0 = none.
+    ///         `consult` refuses a window that starts before it. Round 8 C1.
+    mapping(address asset => uint32) public gapEndOf;
 
     error NotKeeper();
     error UnknownFeed(address asset);
@@ -159,6 +183,10 @@ contract ArgusV6V4PriceRecorder is ArgusV6SafeOwned {
     error BadBand(uint128 lo, uint128 hi);
     error HookNotAllowed(address hook);
     error HookHasReturnDelta(address hook);
+    error HookGatesSwaps(address hook);
+    error HookHasNoCode(address hook);
+    error HookCodeChanged(address hook, bytes32 pinned, bytes32 current);
+    error NamedHookDynamicFee(address hook);
     error PoolNotInitialized(bytes32 poolId);
     error PoolManagerUnlocked();
     error TickMoved(int24 tick, int24 expected, uint24 maxDevTicks);
@@ -170,9 +198,11 @@ contract ArgusV6V4PriceRecorder is ArgusV6SafeOwned {
     error LiquidityBelowFloor(uint128 liquidity, uint128 floor);
     error WindowLiquidityBelowFloor(uint128 harmonicMeanLiquidity, uint128 floor);
     error WindowTooThin(uint32 window, uint32 minSamples, uint32 minSpacing);
+    error GapInWindow(uint32 gapEnd, uint32 target);
 
     event KeeperSet(address indexed keeper, bool oldOn, bool on);
     event NamedHookSet(address indexed hook, bool oldOn, bool on);
+    event NamedHookPinned(address indexed hook, bytes32 codehash);
     event FeedAdded(
         address indexed asset,
         bytes32 indexed poolId,
@@ -197,6 +227,7 @@ contract ArgusV6V4PriceRecorder is ArgusV6SafeOwned {
     event BandSet(address indexed asset, uint128 oldLo, uint128 oldHi, uint128 lo, uint128 hi);
     event FeedRemoved(address indexed asset, bytes32 indexed poolId);
     event Sampled(address indexed asset, int24 tick, uint128 liquidity, uint32 n);
+    event GapRecorded(address indexed asset, uint32 lastSample, uint32 gapEnd);
 
     /// @param portal_ The line's Portal: the source of launch hooks and, read when needed, of the registry.
     /// @param usdc_ The USDC token, the only ERC-20 counter a feed may have.
@@ -215,12 +246,19 @@ contract ArgusV6V4PriceRecorder is ArgusV6SafeOwned {
     }
 
     /// @notice Names a hook a feed's key may carry (Portal 7/8-style hook families are per-launch: one name per hook).
-    ///         Refused when the address's permission bits include a swap return-delta flag.
+    ///         Refused when the address's permission bits include a swap return-delta flag or a swap callback, or when
+    ///         it has no code. Naming pins its code hash (naming again re-pins it, for new feeds only); un-naming clears
+    ///         the pin and leaves live feeds' own pins as they were.
     function setNamedHook(address hook, bool on) external onlySafe {
         if (hook == address(0)) revert ZeroAddress();
         if (on && uint160(hook) & RETURN_DELTA_FLAGS != 0) revert HookHasReturnDelta(hook);
+        if (on && uint160(hook) & SWAP_FLAGS != 0) revert HookGatesSwaps(hook);
+        if (on && hook.code.length == 0) revert HookHasNoCode(hook);
         emit NamedHookSet(hook, isNamedHook[hook], on);
         isNamedHook[hook] = on;
+        bytes32 codehash = on ? hook.codehash : bytes32(0);
+        namedHookCodehash[hook] = codehash;
+        if (on) emit NamedHookPinned(hook, codehash);
     }
 
     /// @notice One feed per asset, one feed per pool. Takes the first sample. The feed has no band until `setBand`, and
@@ -238,8 +276,12 @@ contract ArgusV6V4PriceRecorder is ArgusV6SafeOwned {
         _checkParams(minSpacing, maxAge, minSamples, minLiquidity);
         bool nativeCounter = _checkCounter(key, asset);
         address hooks = address(key.hooks);
-        if (hooks != address(0) && !isNamedHook[hooks] && IArgusV6Portal(portal).launches(asset).hook != hooks) {
-            revert HookNotAllowed(hooks);
+        bytes32 pin;
+        if (hooks != address(0) && IArgusV6Portal(portal).launches(asset).hook != hooks) {
+            if (!isNamedHook[hooks]) revert HookNotAllowed(hooks);
+            if (key.fee == LPFeeLibrary.DYNAMIC_FEE_FLAG) revert NamedHookDynamicFee(hooks);
+            pin = namedHookCodehash[hooks];
+            if (hooks.codehash != pin) revert HookCodeChanged(hooks, pin, hooks.codehash);
         }
         poolId = PoolId.unwrap(key.toId());
         if (assetOfPool[poolId] != address(0)) revert PoolFeedExists(poolId);
@@ -247,6 +289,7 @@ contract ArgusV6V4PriceRecorder is ArgusV6SafeOwned {
 
         _keys[asset] = key;
         assetOfPool[poolId] = asset;
+        feedHookCodehash[asset] = pin;
         Feed storage f = _feeds[asset];
         f.poolId = poolId;
         f.minSpacing = minSpacing;
@@ -300,16 +343,24 @@ contract ArgusV6V4PriceRecorder is ArgusV6SafeOwned {
         delete _feeds[asset];
         delete _keys[asset];
         delete assetOfPool[poolId];
+        delete feedHookCodehash[asset];
+        delete gapEndOf[asset];
         emit FeedRemoved(asset, poolId);
     }
 
     // ================================================================ keepers
     /// @notice Takes a sample, carrying the tick the keeper read off-chain: refused when the live tick is more than
-    ///         `maxDevTicks` away, so a sandwich around the keeper's transaction writes nothing.
+    ///         `maxDevTicks` away, so a sandwich around the keeper's transaction writes nothing. Refused while a
+    ///         named hook's code is not the feed's pin. A sample more than `maxAge` after the last one ends a gap.
     /// @return stored False (and no state change, no event) inside `minSpacing` of the last stored sample.
     function pokeChecked(address asset, int24 tickReadOffChain, uint24 maxDevTicks) external returns (bool stored) {
         if (!isKeeper[msg.sender]) revert NotKeeper();
         Feed storage f = _feed(asset);
+        bytes32 pin = feedHookCodehash[asset];
+        if (pin != bytes32(0)) {
+            address h = address(_keys[asset].hooks);
+            if (h.codehash != pin) revert HookCodeChanged(h, pin, h.codehash);
+        }
         (int24 tick, uint128 liq) = _live(f.poolId);
         int256 d = int256(tick) - int256(tickReadOffChain);
         if (d > int256(uint256(maxDevTicks)) || d < -int256(uint256(maxDevTicks))) {
@@ -322,6 +373,10 @@ contract ArgusV6V4PriceRecorder is ArgusV6SafeOwned {
         // forge-lint: disable-next-line(unsafe-typecast) -- (index + 1) % 256 < 2^16
         uint16 next = uint16((index + 1) % CARDINALITY);
         uint32 n = last.n + 1;
+        if (nowTs - last.ts > f.maxAge) {
+            gapEndOf[asset] = nowTs;
+            emit GapRecorded(asset, last.ts, nowTs);
+        }
         _obs[asset][next] = Observation(
             nowTs,
             _cumulative(last, f.lastTick, nowTs),
@@ -354,7 +409,8 @@ contract ArgusV6V4PriceRecorder is ArgusV6SafeOwned {
     /// @notice The time-weighted mean tick over [now - window, now], for the reader. Reads stored samples only.
     /// @dev Refuses: an unknown feed; a zero window; a window that the feed's own `minSamples` leaves too thinly sampled
     ///      (design §6.5: `minSamples >= window / (2 x minSpacing)`); history shorter than the window; fewer than
-    ///      `minSamples` samples stored inside the window; a latest sample older than `maxAge`; a latest sampled
+    ///      `minSamples` samples stored inside the window; a latest sample older than `maxAge`; a window that starts
+    ///      before the feed's latest gap ends (`gapEndOf`: the contract's gap rule); a latest sampled
     ///      liquidity under the feed's `minLiquidity`; a harmonic-mean liquidity over the window under it. The band is the
     ///      reader's check, so tooling can read a feed that has none yet. When this refuses, the latest liquidity is
     ///      `observation(asset, feed(asset).index).liq`, and `WindowLiquidityBelowFloor` carries the mean.
@@ -412,6 +468,8 @@ contract ArgusV6V4PriceRecorder is ArgusV6SafeOwned {
         if (age > maxAge) revert Stale(age, maxAge);
         uint32 samples = last.n - nAtTarget;
         if (samples < minSamples) revert TooFewSamples(samples, minSamples);
+        uint32 gapEnd = gapEndOf[asset];
+        if (gapEnd > target) revert GapInWindow(gapEnd, target);
         uint128 floor = f.minLiquidity;
         if (last.liq < floor) revert LiquidityBelowFloor(last.liq, floor);
         // splDelta >= window > 0, and the quotient is at most 2^128 (the review above).

@@ -47,12 +47,18 @@ contract RecorderTest is AddonUnitBase {
         uint128 minLiquidity
     );
 
-    // A hook address with only AFTER_SWAP set (allowed when named), and each return-delta flag.
-    address constant HOOK_PLAIN = address(uint160(0xA000 << 14) | Hooks.AFTER_SWAP_FLAG);
+    // A hook address with only BEFORE_ADD_LIQUIDITY set (allowed when named, with code: setUp gives it some), and
+    // each return-delta flag. Round 8 C4: a swap callback (BEFORE_SWAP or AFTER_SWAP) is refused at naming.
+    address constant HOOK_PLAIN = address(uint160(0xA000 << 14) | Hooks.BEFORE_ADD_LIQUIDITY_FLAG);
     address constant HOOK_BEFORE_RD =
         address(uint160(0xA001 << 14) | Hooks.BEFORE_SWAP_FLAG | Hooks.BEFORE_SWAP_RETURNS_DELTA_FLAG);
     address constant HOOK_AFTER_RD =
         address(uint160(0xA002 << 14) | Hooks.AFTER_SWAP_FLAG | Hooks.AFTER_SWAP_RETURNS_DELTA_FLAG);
+
+    function setUp() public override {
+        super.setUp();
+        vm.etch(HOOK_PLAIN, hex"00");
+    }
 
     // ---------------------------------------------------------------- constructor
     function test_constructor_refusesZeros() public {
@@ -863,6 +869,10 @@ contract RecorderTest is AddonUnitBase {
         vm.warp(type(uint32).max - 1);
         vm.prank(KEEPER);
         assertTrue(rec.pokeChecked(address(asset), 887_272, 0));
+        // that sample ends a gap (the gap rule): one more second, and a 1-s window starts at the gap's end
+        vm.warp(type(uint32).max);
+        vm.prank(KEEPER);
+        assertTrue(rec.pokeChecked(address(asset), 887_272, 0));
         (int24 m,,,,,) = rec.consult(address(asset), 1);
         assertEq(m, 887_272);
     }
@@ -872,6 +882,8 @@ contract RecorderTest is AddonUnitBase {
         vm.prank(SAFE);
         rec.setFeedParams(address(asset), 1, 10, 1, 1);
         vm.warp(type(uint32).max - 1);
+        _poke(address(asset), poolId, -887_272, 1e6);
+        vm.warp(type(uint32).max); // as above: past the gap's end
         _poke(address(asset), poolId, -887_272, 1e6);
         (int24 m,,,,,) = rec.consult(address(asset), 1);
         assertEq(m, -887_272);

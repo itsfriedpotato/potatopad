@@ -163,7 +163,8 @@ contract RecordedTwapReaderTest is AddonUnitBase {
     }
 
     function test_registry_hookedFeed_passesBecauseKeyIsEmpty() public {
-        address hook = address(uint160(0xA000 << 14) | 0x40);
+        address hook = address(uint160(0xA000 << 14) | 0x800); // BEFORE_ADD_LIQUIDITY only: no swap callback (C4)
+        vm.etch(hook, hex"00");
         PoolKey memory k = _keyFor(address(asset), address(usdc), hook);
         bytes32 id = PoolId.unwrap(k.toId());
         _setPool(id, _tick(), 1e6);

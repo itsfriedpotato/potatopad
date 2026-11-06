@@ -9,12 +9,16 @@ import {FullMath} from "v4-core/libraries/FullMath.sol";
 import {ArgusV6V4PriceRecorder as R} from "../../src/ArgusV6V4PriceRecorder.sol";
 import {AddonUnitBase} from "../helpers/AddonUnitBase.sol";
 
-/// @notice Round 8 C1: a keeper outage through a price fall. Before the fix the sample held through the gap could weigh
-///         most of the first window `consult` passes; this file measures that weight and the price error it gives.
+/// @notice Round 8 C1: a keeper outage through a price fall. Before the fix (commit 90bf6508, this file's first version)
+///         the sample held through the gap weighed 55% of the first window `consult` passed at `minSamples` 10 (21.7%
+///         above the fallen price) and 30% at 15 (11.3%). The gap rule now refuses any window that starts before the
+///         gap's end, so the first read holds none of it.
 contract OutageGapTest is AddonUnitBase {
     /// @dev A 30% fall in the asset's USD price: ln(0.7) / ln(1.0001) = -3,566.7 ticks, rounded to a whole tick.
     int24 constant FALL_TICKS = 3_567;
     uint32 constant OUTAGE = 1_200; // 20 minutes
+
+    event GapRecorded(address indexed asset, uint32 lastSample, uint32 gapEnd);
 
     int24 t0;
     int24 t1;
@@ -62,25 +66,101 @@ contract OutageGapTest is AddonUnitBase {
         revert("never passed");
     }
 
-    // ---------------------------------------------------------------- before the fix (round 8's figures)
-    function test_outage_minSamples10_heldSampleWeighsMostOfTheFirstWindow() public {
+    // ---------------------------------------------------------------- after the fix
+    function test_outage_minSamples10_firstReadAFullWindowAfter_holdsNoneOfTheGap() public {
         _historyThenOutage(10);
-        (uint256 since, int24 mean) = _firstPassingRead();
+        uint32 back = uint32(vm.getBlockTimestamp());
+        uint32 lastBefore = back - OUTAGE;
+        _setPool(poolId, t1, 1e6);
+        vm.expectEmit(true, true, true, true, address(rec));
+        emit GapRecorded(address(asset), lastBefore, back);
+        vm.prank(KEEPER);
+        assertTrue(rec.pokeChecked(address(asset), t1, 0));
+        assertEq(rec.gapEndOf(address(asset)), back);
+        // the 10th new sample, where the read used to pass with 55% of the window at the old tick
+        for (uint256 i; i < 9; ++i) {
+            vm.warp(vm.getBlockTimestamp() + SPACING);
+            assertTrue(_poke(address(asset), poolId, t1, 1e6));
+        }
+        assertEq(vm.getBlockTimestamp() - back, 270);
+        vm.expectRevert(abi.encodeWithSelector(R.GapInWindow.selector, back, back - 330));
+        rec.consult(address(asset), WINDOW);
+        uint256 since = 270;
+        int24 mean;
+        bool passed;
+        while (!passed && since < 1_200) {
+            vm.warp(vm.getBlockTimestamp() + SPACING);
+            since += SPACING;
+            assertTrue(_poke(address(asset), poolId, t1, 1e6));
+            try rec.consult(address(asset), WINDOW) returns (int24 m, uint128, uint128, uint128, uint128, bool) {
+                (mean, passed) = (m, true);
+            } catch {}
+        }
         emit log_named_uint("first read, seconds after the keeper came back", since);
-        emit log_named_decimal_uint("held sample's weight", _heldWeight(mean), 18);
-        emit log_named_decimal_uint("premium over the live price", _premium(mean), 18);
-        assertEq(since, 270, "the 10th new sample");
-        assertApproxEqAbs(_heldWeight(mean), 0.55e18, 0.001e18, "330 of 600 s held at the old tick");
-        assertApproxEqAbs(_premium(mean), 0.2167e18, 0.0005e18, "21.7% above the fallen price");
+        assertEq(since, WINDOW, "one full window after the gap's end");
+        assertEq(mean, t1, "none of the window at the old tick");
+        assertEq(_heldWeight(mean), 0);
     }
 
-    function test_outage_minSamples15_configOnly() public {
+    function test_outage_minSamples15_sameRule() public {
         _historyThenOutage(15);
         (uint256 since, int24 mean) = _firstPassingRead();
-        emit log_named_decimal_uint("held sample's weight", _heldWeight(mean), 18);
-        emit log_named_decimal_uint("premium over the live price", _premium(mean), 18);
-        assertEq(since, 420, "the 15th new sample");
-        assertApproxEqAbs(_heldWeight(mean), 0.3e18, 0.001e18, "180 of 600 s held at the old tick");
-        assertApproxEqAbs(_premium(mean), 0.1129e18, 0.0005e18, "11.3% above the fallen price");
+        assertEq(since, WINDOW);
+        assertEq(mean, t1);
+    }
+
+    function test_gap_boundary_maxAgeIsNotAGap_onePastIs() public {
+        _addFeed(t0);
+        _feedFor(30, t0);
+        // exactly maxAge: no gap, and the read passes at once
+        vm.warp(vm.getBlockTimestamp() + MAX_AGE);
+        assertTrue(_poke(address(asset), poolId, t0, 1e6));
+        assertEq(rec.gapEndOf(address(asset)), 0);
+        rec.consult(address(asset), WINDOW);
+        // one second more: a gap, and the window must start at or after its end
+        vm.warp(vm.getBlockTimestamp() + MAX_AGE + 1);
+        assertTrue(_poke(address(asset), poolId, t0, 1e6));
+        uint32 end = uint32(vm.getBlockTimestamp());
+        assertEq(rec.gapEndOf(address(asset)), end);
+        _feedFor(19, t0); // 570 s of samples after the gap's end
+        vm.expectRevert(abi.encodeWithSelector(R.GapInWindow.selector, end, end - 30));
+        rec.consult(address(asset), WINDOW);
+        vm.warp(vm.getBlockTimestamp() + 29);
+        vm.expectRevert(abi.encodeWithSelector(R.GapInWindow.selector, end, end - 1));
+        rec.consult(address(asset), WINDOW);
+        vm.warp(vm.getBlockTimestamp() + 1); // the window starts exactly at the gap's end
+        (int24 m,,,,,) = rec.consult(address(asset), WINDOW);
+        assertEq(m, t0);
+    }
+
+    function test_gap_usesTheMaxAgeInForceAtThePoke() public {
+        _addFeed(t0);
+        _feedFor(30, t0);
+        vm.prank(SAFE);
+        rec.setFeedParams(address(asset), SPACING, 300, MIN_SAMPLES, FLOOR);
+        vm.warp(vm.getBlockTimestamp() + 200);
+        assertTrue(_poke(address(asset), poolId, t0, 1e6));
+        assertEq(rec.gapEndOf(address(asset)), 0, "200 s is not a gap at maxAge 300");
+        vm.prank(SAFE);
+        rec.setFeedParams(address(asset), SPACING, MAX_AGE, MIN_SAMPLES, FLOOR);
+        assertEq(rec.gapEndOf(address(asset)), 0, "lowering maxAge later marks nothing");
+        rec.consult(address(asset), WINDOW);
+    }
+
+    function test_gap_theFirstSampleAfterAddFeedCanEndOne_shortHistoryAnyway() public {
+        _addFeed(t0);
+        uint32 added = uint32(vm.getBlockTimestamp());
+        vm.warp(vm.getBlockTimestamp() + MAX_AGE + 1);
+        assertTrue(_poke(address(asset), poolId, t0, 1e6));
+        assertEq(rec.gapEndOf(address(asset)), added + MAX_AGE + 1);
+    }
+
+    function test_removeFeed_clearsTheGap() public {
+        _historyThenOutage(10);
+        assertTrue(_poke(address(asset), poolId, t1, 1e6));
+        assertGt(rec.gapEndOf(address(asset)), 0);
+        vm.prank(SAFE);
+        rec.removeFeed(address(asset));
+        assertEq(rec.gapEndOf(address(asset)), 0);
     }
 }
