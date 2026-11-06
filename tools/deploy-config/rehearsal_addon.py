@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Run D3 (T7), LOCAL ANVIL ONLY: the v4 quote add-on's Safe steps on a rehearsal fork, each through the real tools: built
 (venues.py, addon_batch.py, price_pools.py), anchored and verified (verify_batch.py), then executed with the rehearsal Safe's
-impersonated owners (rehearsal_safe.py), and read back. No key; it refuses a non-loopback node.
+impersonated owners (rehearsal_safe.py), and read back. No key; it refuses a non-loopback node. Round 8 (T9): first the 12.13
+sign-off record (acceptance.py record, beside the manifest), which every add-on gate now requires.
 
     rehearsal_addon.py --rpc URL --state SAFE_STATE --out DIR [--manifest M] m1 --asset NAME --address 0x.. --price P
     rehearsal_addon.py --rpc URL --state SAFE_STATE --out DIR [--manifest M] m3 --asset WETH --address 0x.. --fee F --spacing S
@@ -57,6 +58,17 @@ class Run:
 
     def nonce(self):
         return int(self.cast("call", self.cfg["addresses"]["safe"], "nonce()(uint256)").split()[0])
+
+    def sign_off_12_13(self):
+        """Round 8 (T9): every add-on gate needs the 12.13 record. The rehearsal writes it through the real tool (which
+        reads 12.11b on the fork first), unless one is already beside the manifest, then checks it."""
+        import acceptance  # noqa: E402
+        tool = os.path.join(HERE, "acceptance.py")
+        common = ["--config", CONFIG, "--predicted", PREDICTED, "--canary-manifest", self.manifest, "--rpc-url", self.rpc]
+        if not os.path.exists(acceptance.record_path(self.manifest)):
+            self.tool(tool, "record", *common, "--by", "rehearsal_addon.py", "--evidence", "a local anvil rehearsal")
+        self.tool(tool, "check", *common)
+        self.rows.append({"step": "12.13 sign-off", "record": os.path.basename(acceptance.record_path(self.manifest))})
 
     def write_cfg(self):
         with open(self.cfg_path, "w") as f:
@@ -306,6 +318,7 @@ def main():
     p.add_argument("--samples", type=int, default=340)  # a little over 7 days at 1,800 s
     a = ap.parse_args()
     r = Run(a)
+    r.sign_off_12_13()
     (m1 if a.cmd == "m1" else m3)(r)
 
 

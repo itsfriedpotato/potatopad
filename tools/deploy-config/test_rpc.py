@@ -552,5 +552,25 @@ class NoKeysCommitted(unittest.TestCase):
         self.assertEqual(scan.host("https://paid.example/v2/SECRET0123456789abcdefABCDEF?k=1"), "paid.example")
 
 
+
+class R8T12OfficialByHost(unittest.TestCase):
+    """Round 8 (T12): the official host is matched by its parsed host, so a keyed path or a query on it keeps the official
+    limits; another host whose URL merely contains the official name does not get them (or the official exemption)."""
+
+    def test_R8_T12_is_official_by_host(self):
+        for u in ("https://rpc.mainnet.arc.io", "https://rpc.mainnet.arc.io/", "https://RPC.Mainnet.Arc.io/v2/KEY9",
+                  "https://rpc.mainnet.arc.io:443/"):
+            self.assertTrue(rpc.is_official(u), u)
+        for u in ("https://rpc.mainnet.arc.io.evil.example/", "https://evil.example/rpc.mainnet.arc.io",
+                  "https://evil.example/?h=rpc.mainnet.arc.io", "http://127.0.0.1:8545/rpc.mainnet.arc.io", "", None):
+            self.assertFalse(rpc.is_official(u), u)
+
+    def test_R8_T12_a_keyed_official_url_gets_the_official_limits(self):
+        lim = rpc.endpoint_limits("https://rpc.mainnet.arc.io/v2/KEY9", 0, 50_000, 10)
+        self.assertEqual((lim["min_interval"] >= rpc.OFFICIAL_MIN_INTERVAL_S, lim["range"], lim["addresses"]),
+                         (True, rpc.DEFAULT_LOG_RANGE, 1))
+        lim = rpc.endpoint_limits("https://paid.example/KEY", 0, 50_000, 10)
+        self.assertEqual((lim["min_interval"], lim["range"], lim["addresses"]), (0, 50_000, 10))
+
 if __name__ == "__main__":
     unittest.main()

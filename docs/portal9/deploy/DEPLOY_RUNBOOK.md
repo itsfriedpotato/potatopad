@@ -152,11 +152,11 @@ Every row is checked by the preflight (§2) unless it says otherwise; the forge 
 
 | # | Input | Where it goes | Null today | Validated by |
 |---|---|---|---|---|
-| 1 | **The Safe**: a NEW Safe v1.4.1 or v1.5.0, created in the Safe UI on Arc through that version's canonical SafeProxyFactory, **nothing else in the creation transaction** | `addresses.safe` | yes | preflight: not a stand-in; live: code, its own code hash in `safeChecks.proxyCodeHashes`, `VERSION()` 1.4.1/1.5.0, threshold ≥ 2, `nonce()` 0, no operational key an owner. Gate: `_requireSafe`, all 15 checks (§5.1 of the report; spec §10 step 1) |
+| 1 | **The Safe**: a NEW Safe ~~v1.4.1 or v1.5.0~~ **v1.4.1 only (round 8, T2): `verify_batch.py` accepts only v1.4.1's MultiSendCallOnly `0x9641d764fc13c8B624c04430C7356C1C7C8102e2`; a v1.5.0 Safe proposes through `0xA83c336B20401Af773B6219BA5027174338D1836` and would stop the deploy at bundle 1, after the line is bound to it. In the Safe UI, pick version 1.4.1 when creating it**, created in the Safe UI on Arc through ~~that version's~~ **v1.4.1's** canonical SafeProxyFactory, **nothing else in the creation transaction** | `addresses.safe` | yes | preflight: not a stand-in; live: code, its own code hash in `safeChecks.proxyCodeHashes` **(a v1.5.0 proxy's is refused up front, with the reason)**, `VERSION()` ~~1.4.1/1.5.0~~ **1.4.1**; `safe_creation.py` (and `tools/portal9-deploy safe-creation`) refuses a creation through the v1.5.0 factory before anything else; threshold ≥ 2, `nonce()` 0, no operational key an owner. Gate: `_requireSafe`, all 15 checks (§5.1 of the report; spec §10 step 1) |
 | 2 | **Safe owners and threshold** | ~~not in the config: they live on the Safe.~~ **Since Tooling D1 (DEPLOY-1..4, §3.1): also in the config, `addresses.safeOwners` and `addresses.safeThreshold`, so `verify_batch.py` can check every batch against them** (corrected in v2.30: this row predated it). Record the owner list and threshold in the deploy session log too | yes (both) | threshold ≥ 2 (§7: "e.g. 2-of-3 or 3-of-5"); no owner is the deployer, pauser, a `hotKeys` entry, `canaryTrader`, `keeper` or `buybackWallet` (preflight live, gate check 12, checker), nor `identityColdSigner` (preflight live, (j): row 9). The hot EOA (the ARGUS dev wallet, `buybackWallet`) is not an owner (§7): **checked since PH-6** (2026-10-06 (h)); before, this row claimed a check nothing ran |
 | 3 | **Safe creation transaction hash** | `addresses.safeCreationTx` | yes | 32-byte hash (preflight); `safe_creation.py` verifies it (preflight live; `tools/portal9-deploy safe-creation`, §5.3 step 4). Every forge entry point refuses a Safe without it (IA-M2). **Since Tooling D1 I6 the forge gate verifies the creation itself** (`_verifySafeCreation`, last in `_requireReady`): it reads the receipt (`vm.rpc`) and that block's logs and refuses unless one canonical SafeProxyFactory (pinned code hash) logged `ProxyCreation(addresses.safe)` and the Safe's only logs are one `SafeSetup` whose `to` is zero, or the version's canonical SafeToL2Setup (pinned address and code hash) with one `ChangedMasterCopy`; `safe_creation.py` applies the same rule off chain |
 | 4 | **Pauser**: a separate key that can only pause | `addresses.pauser` | yes | not null / stand-in / the Safe / the deployer; not a Safe owner |
-| 5 | **Deploy key** (not the hot EOA), funded with ~~about 42M gas in USDC (Arc gas; this dry run: 41,966,239 execution gas for 25 transactions, R18: 41,158,760)~~ **Corrected 2026-10-21 (run A7):** **~50M gas in USDC** (Arc gas): the final line measured **43,619,380 gas for 26 transactions** (stage A 17, 38,232,544; stage B 9, 5,386,836; runs A6 and A6b, §9), plus a 15% margin for a re-sent transaction and the gas price moving. The deploy key signs stages A and B only | `addresses.deployer` | yes | not the Safe, not `buybackWallet` (spec §10 step 2; R-FR-3: the dev wallet is the hot EOA), not a Safe owner |
+| 5 | **Deploy key** (not the hot EOA), funded with ~~about 42M gas in USDC (Arc gas; this dry run: 41,966,239 execution gas for 25 transactions, R18: 41,158,760)~~ **Corrected 2026-10-21 (run A7):** **~50M gas in USDC** (Arc gas): the final line measured **43,619,380 gas for 26 transactions** (stage A 17, 38,232,544; stage B 9, 5,386,836; runs A6 and A6b, §9), plus a 15% margin for a re-sent transaction and the gas price moving. The deploy key signs stages A and B ~~only~~ **and, after deploy day, the v4 quote add-on's deploy (§6.8 A; round 8, T17): 4 transactions, 3,674,598 gas in the rehearsal (§9 (A23); signed limits 5,386,248, which is what the balance must cover before the first is sent). Keep the deploy key funded after deploy day for it: about 6M gas in USDC on top of the line's, or top it up before §6.8 A** | `addresses.deployer` | yes | not the Safe, not `buybackWallet` (spec §10 step 2; R-FR-3: the dev wallet is the hot EOA), not a Safe owner |
 | 6 | **buybackWallet: the existing ARGUS dev wallet**, receives 80% (`line.buybackBps` 8,000) | `addresses.buybackWallet` | yes | not null / stand-in; ≠ deployer; **never the Portal 8 treasury Safe `0x1D79…767f`** (Tooling D1 DEPLOY-5..8, preflight and gate). FeeRouter constructor + bundle 1 `setWallets` (R-FR-3). ⚠️ It is the hot EOA, accepted by M (R-FR-3) |
 | 7 | **teamWallet: a NEW team treasury**, receives 20%. **It may be the Safe itself** (M, 2026-10-06 (j)): the preflight and the forge gate admit `teamWallet` = `addresses.safe` (tests: `test_ruling2_team_wallet_may_be_the_safe`, `test_J_gateAdmitsTheSafeAsTeamWallet`). The 20% then accrues to the Safe: anyone can call `FeeRouter.withdraw(TEAM, token)`, an ERC-20 transfer to the Safe; native dust goes by `sweepNativeDust` with a 100,000-gas stipend (not measured against a Safe proxy here) | `addresses.teamWallet` | yes | not null / stand-in; ≠ buybackWallet (R-FR-3); may equal the Safe; **never the Portal 8 treasury Safe `0x1D79…767f`** (Tooling D1 DEPLOY-5..8, preflight and gate; the Portal 9 team Safe stays null until supplied) |
 | 8 | **Paid RPC** for the deploy, and a **second, independent** RPC for the event scans. **Official endpoints only (Tooling D1 I9a, M 2026-10-08):** `ARC_RPC_URL` (the paid one), or Arc's `https://rpc.mainnet.arc.io`; nothing else. ~~`/ https://rpc.drpc.mainnet.arc.io`~~ **AF-107 (M, 2026-10-16): dRPC is retired**, so the allowlist is `rpc.mainnet.arc.io` plus the pinned `rpc.paidNodeHosts`, and the two RPCs are the paid node and `rpc.mainnet.arc.io` (one as `ARC_RPC_URL`, the other as `ARC_RPC_URL_2`) | **not in the config**: `ARC_RPC_URL` and `ARC_RPC_URL_2` in the deploy shell. `rpc.endpoints` holds the official endpoint `measure.py` uses, `rpc.mainnet.arc.io` (it never writes `ARC_RPC_URL` there); leave it | n/a | preflight `--rpc-url` / `--rpc-url-2`: **each** answers chain 5042 (the second since PH-L1), neither a local node (anvil/hardhat/ganache by `web3_clientVersion`, or a loopback host; a LAN node such as M's own is allowed), the two differ after normalising scheme, host case, default port and trailing slash; short and octal IPv4 loopback forms (`127.1`, `0177.0.0.1`) are refused too ((i)). **Since Tooling D1 I9a** each is refused unless it is `ARC_RPC_URL` or an official Arc endpoint (preflight, `tools/portal9-deploy`, the event scan, `rpc.py`); a 429 retries the same endpoint after a back-off. `tools/portal9-deploy` runs the same loopback / client / chain tests on its own `--rpc-url` for the production config ((i)). Free endpoints are rate-limited (R18 D6: a 408 killed a fork node). **AF-13 (P9 audit final, 2026-10-16):** every tool takes `--rpc-url arc` / `arc2` (the URL from `ARC_RPC_URL` / `ARC_RPC_URL_2`), never a URL, and `ARC_RPC_URL` / `ARC_RPC_URL_2` are refused unless their host is an official Arc host or one of `rpc.paidNodeHosts` in the config: ~~**Potato supplies the paid node's host name** (host only, no key) for `rpc.paidNodeHosts` (empty today), before the re-measure~~ **Corrected 2026-10-21 (run A7):** **Potato gives M the QuickNode host** (host only, no key), and **M fills it in both places**: the deploy config's `rpc.paidNodeHosts` (empty today; part of the approved sha256, so before M approves the re-measured config) and the keeper's `operations.json` `rpc.paidNodeHosts` (before the new keeper's first start on Railway) (`audit/P9_AUDIT_FINAL_CHANGES.md` §4.8 rows 4–5; register DR-OPS-40) |
@@ -167,7 +167,7 @@ Every row is checked by the preflight (§2) unless it says otherwise; the forge 
 | 13 | **Other hot keys** (crank keys, desk ops: every EOA that signs operationally) | `addresses.hotKeys` | empty list | each not null / stand-in / the Safe; none a Safe owner. `canaryTrader` and `keeper` are included automatically (IA-R3d 1). Empty is allowed |
 | 14 | **Launch fee** | `line.launchFee` | 0 | spec §10 step 4: `launchFee = 0`. The preflight refuses any other value; a fee needs M's spec ruling first. Same for `treasuryBps` 3,000 and `buybackBps` 8,000. **Run A15:** the rules for any later change of the fee or the treasury share are §6.6 (round-6 O5, O6) |
 | 15 | **Re-measured config** at the head, approved by M | the whole file (`measure.py --block <head> --no-head --write`) | still at the R12b pin 23,926,200 | preflight refuses `measuredAtBlock` absent, not an integer, ≤ 23,926,200, or (live) above the RPC's head; and a `headCheck` whose `proposedValuesHold` is not `true` ((i)). **Freshness ((j), M's ruling 3): live, `measuredAtBlock` may be at most 170,000 blocks below the RPC's head (~24 h at ~0.508 s per block); older is refused: re-measure.** **Since Tooling D1 I9b the forge gate (`_requireReady`, every stage, checker and canary entry point) refuses the same against `block.number`, and a `measuredAtBlock` above the head.** An optional top-level `measuredAtBlockMaxAge` (blocks, 1 to 170,000) may only LOWER that limit; any other value is refused offline and the live check keeps 170,000. `measure.py --write` keeps it, and keeps `addresses.identityColdSigner`. Plan the re-measure, M's diff approval and the preflight inside one day. `--no-head` writes `"headCheck": null`, which the preflight admits by design (PH-5; before, the runbook's own command produced a config it refused). **Re-measure before filling row 9:** `--write` keeps filled addresses but resets `line.identitySigners.signers` to `[]` (fails closed: the preflight then refuses). M approves the diff (§5.3 step 1) |
-| 16 | **The audited commit** `$AUDIT` | the shell (`export AUDIT=…`), §5.3 | n/a | external audit gate (§9.3, P6) passed; `foundry.toml` asserted unchanged before every build. `tools/portal9-deploy` refuses the production config without `AUDIT`, or when the checkout differs from it (PH-2). **Corrected 2026-10-21 (run A10):** the full 40-hex commit hash: `audit_problems` in `tools/portal9-deploy` refuses a tag name, a branch or a short hash (~~`tools/portal9-deploy:305-306`~~ **`tools/portal9-deploy:330-331` at run A14's head, 2026-10-26; `AUDITED_PATHS` `:307-309`; cite them by name if they move again**). ~~Today's value: `67caa621fed53c2586a66d9d6df3e415ba30d76e`, the commit of the hand-off tag `portal9-audit-2026-10-21`~~ ~~**Today's value (run A14, 2026-10-26): the commit of the hand-off tag `portal9-audit-2026-10-26`: `export AUDIT=$(git rev-parse portal9-audit-2026-10-26^{})` (the hash cannot be written into the tagged commit itself; the tag message and the session log (am-11) give it)**~~ ~~**Today's value (run A17, 2026-10-27): the commit of the hand-off tag `portal9-audit-2026-10-27`: `export AUDIT=$(git rev-parse portal9-audit-2026-10-27^{})` (the hash cannot be written into the tagged commit itself; the tag message and the session log (am-13) give it)**~~ ~~**Today's value (run A18, 2026-10-28): the commit of the hand-off tag `portal9-audit-2026-10-28`: `export AUDIT=$(git rev-parse portal9-audit-2026-10-28^{})` (the tag message and the session log (am-14) give it)**~~ **Today's value (run A22, 2026-10-31): the commit of the hand-off tag `portal9-audit-2026-10-30`, `8cabeeb58ea7f83f965c696b1e3e92e670c5ac6a`: `export AUDIT=$(git rev-parse portal9-audit-2026-10-30^{})` (the tag message and the session log (am-17) give it; unchanged by run A22, which changed no audited path)**, subject to the external audit (if it needs changes, `$AUDIT` is the commit it signs off) |
+| 16 | **The audited commit** `$AUDIT` | the shell (`export AUDIT=…`), §5.3 | n/a | ~~external audit gate (§9.3, P6) passed~~ **no external audit (owner, 2026-11-05): the review rounds are the audit gate; `$AUDIT` is the commit the last round signed off**; `foundry.toml` asserted unchanged before every build. `tools/portal9-deploy` refuses the production config without `AUDIT`, or when the checkout differs from it (PH-2). **Corrected 2026-10-21 (run A10):** the full 40-hex commit hash: `audit_problems` in `tools/portal9-deploy` refuses a tag name, a branch or a short hash (~~`tools/portal9-deploy:305-306`~~ **`tools/portal9-deploy:330-331` at run A14's head, 2026-10-26; `AUDITED_PATHS` `:307-309`; cite them by name if they move again**). ~~Today's value: `67caa621fed53c2586a66d9d6df3e415ba30d76e`, the commit of the hand-off tag `portal9-audit-2026-10-21`~~ ~~**Today's value (run A14, 2026-10-26): the commit of the hand-off tag `portal9-audit-2026-10-26`: `export AUDIT=$(git rev-parse portal9-audit-2026-10-26^{})` (the hash cannot be written into the tagged commit itself; the tag message and the session log (am-11) give it)**~~ ~~**Today's value (run A17, 2026-10-27): the commit of the hand-off tag `portal9-audit-2026-10-27`: `export AUDIT=$(git rev-parse portal9-audit-2026-10-27^{})` (the hash cannot be written into the tagged commit itself; the tag message and the session log (am-13) give it)**~~ ~~**Today's value (run A18, 2026-10-28): the commit of the hand-off tag `portal9-audit-2026-10-28`: `export AUDIT=$(git rev-parse portal9-audit-2026-10-28^{})` (the tag message and the session log (am-14) give it)**~~ ~~**Today's value (run A22, 2026-10-31): the commit of the hand-off tag `portal9-audit-2026-10-30`, `8cabeeb58ea7f83f965c696b1e3e92e670c5ac6a`: `export AUDIT=$(git rev-parse portal9-audit-2026-10-30^{})` (the tag message and the session log (am-17) give it; unchanged by run A22, which changed no audited path)**, subject to the external audit (if it needs changes, `$AUDIT` is the commit it signs off)~~ **Today's value (round 8, the owner's ruling of 2026-11-05: there is no external audit; the internal review rounds are the audit, and `$AUDIT` is the commit they signed off): the commit of the hand-off tag `portal9-audit-2026-11-03`, `cd2da081a2493f3f76e290d8a9a8801221f89572`: `export AUDIT=$(git rev-parse portal9-audit-2026-11-03^{})` (AF-48 closed). That commit is the tree the tools accept. Any code change after it (round 8's fixes on `fix/r8-tools` and the add-on's branch change audited paths) makes every tool refuse until the next review round re-tests it and its commit becomes `$AUDIT`; read "after the external audit" anywhere in this runbook as "after the next review round"** |
 | 17 | **Funding** | the treasury, at the steps below | n/a | deploy key gas (#5); bundle 2's basket amounts (step 7, read from `portal9-safe-bundle-baskets.md`, generated after the re-measure); canary seeds + the trader's buys (step 12.1, totals in `portal9-safe-bundle-canary-fund.md`, ~~about $2,940 in R17d~~ **Corrected 2026-10-21 (run A7):** ~$2,940 was R17d's seven canaries; **run A12 (2026-10-25): the canary trader buys for eight canaries (no WETH canary: WETH is not admitted at deploy, §6.4), six quotes funded, read the totals from `portal9-safe-bundle-canary-fund.md` once 12.2 has written it;** for the ~~**nine**~~ it ~~is~~ was **~$3,780** of the trader's buys (9 × 8 buys × $50 + 500 bps, the rule of the committed `portal9-safe-bundle-canary-fund.anvil.md`); ~~**for the eight the same rule gives ~$3,360 (8 × 8 buys × $50 + 500 bps; run A14, 2026-10-26)**~~ **run A17
 (2026-10-27): seven canaries (no GBPA canary either: GBPA is not admitted at deploy, §6.4), five quotes funded (USDC,
 EURC, cirBTC, XAUM, ARGUS); the same rule gives ~$2,940 (7 × 8 buys × $50 + 500 bps)**, plus the EURC canary's $50 opening buy and the seeds (about $0.01 each in the rehearsal); **the exact totals come from the production `portal9-safe-bundle-canary-fund.md` after 12.2**, which prices them at that block, so fund 12.1 with a margin); the trader's own USDC gas |
@@ -779,10 +779,17 @@ arguments are not measured; `prewire` and `check` re-derive the predictions and 
   it is an eligible holder (V-A-05): it accrues dividends; at the mark they move to `poolForfeitRaw` (`:304-315`) and
   reach the router through `Escrow.pushTreasury`. One leak: anyone may call `Escrow.claimDividendsFor(pool)`
   (`src/ArgusV6Escrow.sol:477-480`, "pays the holder, never the caller") before the mark, which pays the pool's accrued
-  dividends into the pool itself, where a CL pool cannot return them (AF-334; true of every unmarked pool on any factory).
-  **The keeper, after it** (keeper `ec677d77`, read only; the keeper's own change, Potato's input): the keeper marks pools
+  dividends into the pool itself, ~~where a CL pool cannot return them (AF-334; true of every unmarked pool on any factory)~~
+  **(round 8, T3) where a v3 or CL pool strands them; a Uniswap v2 pair does not lose them, but anyone can take them
+  with the pair's `skim`** (AF-334; true of every unmarked pool on any factory).
+  **The keeper, after it** (keeper `ec677d77`, read only; the keeper's own change, Potato's input): ~~the keeper marks pools
   only on the factories in its `p9.yaml` `params.dexFactories` (`keeper/src/modules/p9/factories.ts`; omitted, the
-  watcher is off), and only once `LineControl.dexFactories` lists the factory with the configured kind (`:80-85`: a
+  watcher is off), and only once~~ **(round 8, T3; AF-354, `keeper/src/modules/p9/planner.ts:235`, `:256-271`) the keeper
+  marks a pool with or without `params.dexFactories`: once a holder's pending reaches the dividend floor it would be paid,
+  and for a holder with code the keeper first simulates `token.markPool(holder)` and plans the mark instead of the payment
+  when it succeeds (it succeeds only for a factory `LineControl.dexFactories` lists). `params.dexFactories` only adds
+  earlier marking: its watcher (`keeper/src/modules/p9/factories.ts`) finds the factory's pools and marks them before they
+  accrue the floor, which closes the `claimDividendsFor` window above sooner. The watcher marks a factory's pools only once `LineControl.dexFactories` lists the factory with the configured kind (`:80-85`: a
   configured factory not yet listed is reported "configured factory is not approved for cl" at every scan and scanned no
   further). So add, **after** this transaction executes:
   `{ address: "0x7F83235643181E440433400a027618Cd50879751", kind: cl, fromBlock: "27050844" }` (the factory's creation
@@ -965,6 +972,20 @@ run A21; the manifest's `priceVenue.nonceAfter`); neither check sends a Safe tra
 panel sell path before deploy; item 1 is the one live confirmation of it. It is not a gate for the unpause (12.11 is
 already done).
 Row 2 (C9) is not a gate either: M's ruling is to disclose and monitor; no ruling makes it an unpause condition.
+
+**Round 8 (T9): the sign-off record, which every add-on step requires (§6.8).** When both rows have passed, the person who
+ran them records it (read-only; it refuses unless 12.11b has executed: `nonce()` at least the manifest's
+`priceVenue.nonceAfter`, launches unpaused, and `QuoteRegistry.priceVenues(0x7F83235643181E440433400a027618Cd50879751)`
+= (true, `AERO_LITE_TWAP`) on chain):
+
+```bash
+python3 tools/deploy-config/acceptance.py record --by "<who ran 6.2>" --evidence "<the session log entry; row 1's tx>" --rpc-url arc
+python3 tools/deploy-config/acceptance.py check --rpc-url arc     # prints `12.13 sign-off: holds (record and chain)`
+```
+
+It writes `docs/portal9/deploy/portal9-acceptance-12.13.json` beside the canary manifest, bound to the manifest's chain,
+Safe and sha256, the live `nonce()` and block, the venue, the name and the date. Commit it with the session log entry.
+Without it, `verify_batch.py` refuses every add-on batch and `tools/portal9-broadcast addon-deploy` refuses to simulate.
 
 ### 6.3 A canary batch reverts after a canary has launched (`nonce()` ~~4–10~~ 4–9 since run A17; M, 2026-10-07; rewritten for AF-12, 2026-10-16; the drained-quote path added by run A12, 2026-10-25)
 
@@ -1306,7 +1327,7 @@ the `winner`: `postDeployWinner`), and a route may use it once the Safe has appr
 
 **What run A16b found (read-only, head 28,070,266, 2026-10-27; AF-255…AF-261): both quotes' best pools are now on
 Aero's new CL factory `0x7F83235643181E440433400a027618Cd50879751`**, which the registry cannot price from until the
-Safe approves it as a venue (run A18 builds that path, before the external audit: the venue batch and its reader,
+Safe approves it as a venue (run A18 builds that path, before ~~the external audit~~ **the next review round (round 8)**: the venue batch and its reader,
 `measure.py`'s enumeration of the new factory, and the checks below; nothing in run A17 approves it). WETH's committed
 Aero Lite pool `0x6F302dECb49fB30B2D2c609BDD16e04e7Dd096FC` sat at 0.61x its committed floor; its pool on `0x7F83`,
 `0xad5eea00214715cce97cdc4d0d13e9ee2b57eace`, held about $471k. GBPA's Aero Lite pool
@@ -1511,7 +1532,7 @@ deploy session log:
    basket's constituents (a three-constituent basket), the price-read gas cap rule in §3 applies: at or below about
    350,000 while such a basket is admitted; check the live `priceReadGasCap()` here and record it.** To propose a route change, edit **the temp config's**
    `quotes.<Q>.pricePools` and `maxDeviationBps` by hand to the proposed pools (the values from the table's rows:
-   `twapWindow`, `minLiquidity`; never the committed config), then `price_pools.py check --config <temp> --quote <Q>`
+   `twapWindow`, `minLiquidity`; never the committed config; **round 8 (T10): every quote's `minCrankRaw`, windows and floors must stay within AF-91's bands of the committed config's (2x, 2x, 4x; a new pool's window within 2x of the quote's committed primary; `isUsd`, `flags`, `admitAtDeploy` exact), or `verify_batch.py`, `price_pools.py` and `addon_batch.py` refuse the temp config; a value M accepts outside its band is named in the temp config's `_acceptOutOfBand` list, which every tool prints as a WARNING**), then `price_pools.py check --config <temp> --quote <Q>`
    (the registry's rules). **Record:** `$H`, the admission table (the whole `admission.<Q>` block of the measurements
    file), the proposed pools and the proposed band. Rules: 1 to 3 pools; the primary a TWAP; at most one v4 pool; never
    a v4 pool next to two TWAPs; every TWAP window ≥ 600 s; band 0 for one pool, in (0, 10,000] for more (25 bps is the
@@ -1771,7 +1792,10 @@ measured.
 
 **Never on deploy day.** Nothing here starts before 12.11b has executed and 12.13 has passed; deploy day, the canary manifest and every
 nonce in it are unchanged. `verify_batch.py` refuses an add-on batch at a nonce inside the deploy's plan, while `nonce()` is below the
-manifest's `priceVenue.nonceAfter` (15), and while launches are paused. **M decides each step; the Safe executes; no tool sends a Safe
+manifest's `priceVenue.nonceAfter` (15), and while launches are paused. **Round 8 (T9): those three let a Safe Reject at nonce 14 in
+place of 12.11b through. Now `verify_batch.py` (every add-on batch) and `tools/portal9-broadcast addon-deploy` also refuse unless
+`QuoteRegistry.priceVenues(0x7F83235643181E440433400a027618Cd50879751)` is (true, `AERO_LITE_TWAP`) on chain (the factory pinned in
+`arc_constants`, never the manifest's) and the 12.13 sign-off record exists and is bound to this manifest (§6.2, `acceptance.py`).** **M decides each step; the Safe executes; no tool sends a Safe
 transaction.** The contracts and the reasons: `docs/portal9/addon/ADDON_CONTRACTS.md`. Rehearsed in §9 (A23).
 
 **Which model for which token (DR-C-115):**
@@ -1779,30 +1803,30 @@ transaction.** The contracts and the reasons: `docs/portal9/addon/ADDON_CONTRACT
 | Token | Model | Note |
 |---|---|---|
 | A real asset on a v4 pool with USDC (a stock-like token, WETH) | **M3**, `V4_RECORDED_TWAP` | hookless key, band ceiling `hi / lo` ≤ 4 |
-| An Argus token (a Portal 9 launch) | **M1** at launch, `SAFE_SET_PRICE`. M3 only opt-in per token, after the external auditor's view (AF-350) | hooked key, ceiling `hi / lo` ≤ 2 |
+| An Argus token (a Portal 9 launch) | **M1** at launch, `SAFE_SET_PRICE`. M3 only opt-in per token, after ~~the external auditor's view~~ **the next review round's view (round 8: no external audit)** (AF-350) | hooked key, ceiling `hi / lo` ≤ 2 |
 | A Portal 7 or 8 token | **M1 only** | the tools and `setNamedHook` refuse their hooks |
 
 **Every batch, the same way (§3.1):** build it with the command shown, from a temp config `C` (the deploy config plus an `addon` block,
 `tools/deploy-config/README.md`, "The v4 quote add-on's Safe batches"; `quotes` stay the committed ones, a new asset goes in `addon.assets`), then
 
 ```bash
-python3 tools/deploy-config/verify_batch.py anchors --bundle B.json --nonce N --config C --rpc-url arc --out B.anchors.json
+python3 tools/deploy-config/verify_batch.py anchors --bundle B.json --nonce N --config C --canary-manifest docs/portal9/deploy/portal9-canary-manifest.json --rpc-url arc --out B.anchors.json
 # M sends the sheet's hash out of band; each signer, before signing:
-python3 tools/deploy-config/verify_batch.py verify  --bundle B.json --nonce N --config C --anchors B.anchors.json --safe-tx <the Safe UI's JSON> --rpc-url arc
+python3 tools/deploy-config/verify_batch.py verify  --bundle B.json --nonce N --config C --canary-manifest docs/portal9/deploy/portal9-canary-manifest.json --anchors B.anchors.json --safe-tx <the Safe UI's JSON> --rpc-url arc
 ```
 
-One call per Safe transaction: each step below is one signature, at the next nonce (`nonce()`, first 15). **After each step:**
+**Round 8 (T11): `--canary-manifest` is needed with a temp config** (the tools find a manifest only beside a config named `portal9-deploy-config<variant>.json`; without it every add-on batch was refused and the scan stopped). The four lines fixed in round 8: these two, the scan below, and the `bundle` lines that lacked `--out` (and `--rpc-url` where the op reads the chain); `test_runbook.py` parses every §6.8 command with its tool's own argument parser. One call per Safe transaction: each step below is one signature, at the next nonce (`nonce()`, first 15). **After each step:**
 
 ```bash
-tools/portal9-deploy check --stage post-unpause --after addon --safe-nonce <nonce() now> --rpc-url arc
-python3 tools/portal9-eventscan/eventscan.py --stage post-unpause --after addon --config C --from-block <stage A's block> --to-block <now> --rpc-url arc
+tools/portal9-deploy check --stage post-unpause --after addon --addon-config C --safe-nonce <nonce() now> --rpc-url arc
+python3 tools/portal9-eventscan/eventscan.py --stage post-unpause --after addon --config C --canary-manifest docs/portal9/deploy/portal9-canary-manifest.json --from-block <stage A's block> --to-block <now> --rpc-url arc
 ```
 
-Both must pass: `check` 0 mismatches, the scan `CLEAN`. They read the add-on's predicted file and the config's `addon` block, so a step outside C shows as `EXTRA`.
+Both must pass: `check` 0 mismatches (**round 8, T12: and `add-on routes: N checked ..., 0 mismatches`: every route of C onto the add-on, read on chain, is C's, with its feed and band or its unexpired Safe price**), the scan `CLEAN`. They read the add-on's predicted file and the config's `addon` block, so a step outside C shows as `EXTRA`.
 
 #### A. The add-on's deploy (once)
 
-Inputs (§1 row 19): `addresses.safe` set, the line deployed. Not a Safe step: the deployer's wallet, as stage A. The clean clone at `$AUDIT` (the audit scope includes the add-on, AF-48).
+Inputs (§1 row 19): `addresses.safe` set, the line deployed. Not a Safe step: the deployer's wallet, as stage A. The clean clone at `$AUDIT` (the audit scope includes the add-on, AF-48; round 8: AF-48 is closed, `$AUDIT` is §1 row 16's, and a changed add-on needs the next review round first).
 
 ```bash
 tools/portal9-addon-deploy predict --production     # writes docs/portal9/addon/addon-config.json and addon-predicted-addresses.json from the line's files; commit them
@@ -1811,7 +1835,7 @@ tools/portal9-broadcast addon-deploy --rpc-url arc --sender <deployer> (--ledger
 tools/portal9-broadcast addon-deploy --rpc-url arc --sender <deployer> (--ledger | --trezor | --account NAME)
 ```
 
-Stage A's gates apply: hardware wallet or keystore only, no raw key in the environment, `--sender` the deployer, a production config with the
+**The deploy key signs it (§1 row 5; round 8, T17): 4 transactions, 3,674,598 gas in the rehearsal, each sent with an explicit limit (5,386,248 together); check its USDC balance covers the limits before `--simulate`.** Stage A's gates apply: hardware wallet or keystore only, no raw key in the environment, `--sender` the deployer, a production config with the
 approved hash, the frozen builds of both projects, `$AUDIT`, Arc's known values, an official RPC, the Safe's creation, both predicted files recomputed.
 **It reads `Portal.quoteRegistry()` on chain and refuses before stage B.** Each address must hold the predicted file's runtime hash afterwards
 (`venues.py evidence` reads them). The Safe's `nonce()` does not move. Rerunning after a partial broadcast skips what is there.
@@ -1838,16 +1862,16 @@ approved hash, the frozen builds of both projects, `$AUDIT`, Arc's known values,
 
 #### D. An asset on M3: `addFeed`, 7 days, `setBand`, then admit and route
 
-1. **Only for a hook the recorder must name** (rare; never Portal 7/8): `addon_batch.py bundle --op named-hook --subject <hook> --config C`.
-2. **`addFeed`:** `addon_batch.py bundle --op add-feed --subject <asset> --config C`, from `addon.assets.<asset>.feed`: the full key, the defaults **30 s, 150 s, 10 samples**, and `minLiquidity`. The tools refuse the contracts' floors, `WindowTooThin`, a key without the asset or with another counter, and a hook off the allowlist. A Portal 9 launch's own TaxHook passes (read from `Portal.launches(asset).hook`) only under DR-C-115's opt-in.
+1. **Only for a hook the recorder must name** (rare; never Portal 7/8): `addon_batch.py bundle --op named-hook --subject <hook> --config C --out B.json`.
+2. **`addFeed`:** `addon_batch.py bundle --op add-feed --subject <asset> --config C --rpc-url arc --out B.json`, from `addon.assets.<asset>.feed`: the full key, the defaults **30 s, 150 s, 10 samples**, and `minLiquidity`. The tools refuse the contracts' floors, `WindowTooThin`, a key without the asset or with another counter, and a hook off the allowlist. A Portal 9 launch's own TaxHook passes (read from `Portal.launches(asset).hook`) only under DR-C-115's opt-in.
 3. **7 days of samples (DR-C-110 (a), as amended).** The keeper feeds; a quote cannot price yet (`BandNotSet`). `p9:addon-feed-stale:<asset>` warns on a gap (it stays a warning until a route exists). Then, read-only: `python3 tools/deploy-config/measure.py --recorded-route <asset> --recorder <recorder> --portal <portal> --rpc-url arc` must show **(a)** 7 days of the recorder's samples, **(b)** the sampled harmonic liquidity's minimum ≥ 0.25 × the floor, **(c)** no position above 80%, a Portal 9 locker's position exempt. On a hooked pool it also prints design §5.2's no-arbitrage push cost. Advisory, as DR-C-110; M reads it.
-4. **`setBand`:** `addon_batch.py bundle --op set-band --subject <asset> --config C`, `addon.assets.<asset>.band`. **`hi / lo` ≤ 4 on a hookless key, ≤ 2 on a hooked one** (M, 2026-11-02), by the key read on chain; set around the 7-day range of 600-s means. `post-check` then: `venues.py post-check --factory <recorder> --config C --rpc-url arc --quote <asset> --pool <asset> --twap-window 600 --min-liquidity <n>` passes.
+4. **`setBand`:** `addon_batch.py bundle --op set-band --subject <asset> --config C --rpc-url arc --out B.json`, `addon.assets.<asset>.band`. **`hi / lo` ≤ 4 on a hookless key, ≤ 2 on a hooked one** (M, 2026-11-02), by the key read on chain; set around the 7-day range of 600-s means. `post-check` then: `venues.py post-check --factory <recorder> --config C --rpc-url arc --quote <asset> --pool <asset> --twap-window 600 --min-liquidity <n>` passes.
 5. **Admit and route, one Safe transaction, two calls:** `python3 tools/deploy-config/price_pools.py bundle --config C --quote <asset> --admit --rpc-url arc --out B.json` (`admitQuote`, then `setPricePools` with `{factory: recorder, pool: asset, v4Key: 0, twapWindow: 600, minLiquidity}`, band 0 alone). Without `--admit` for an admitted quote.
 6. **Read back:** `cast call <qr> "priceUsd(address)(uint256,uint256,bool)" <asset> --rpc-url arc` prints a price inside the band and `true`. If a placeholder `minCrankRaw` was used: `setMinCrankRaw` to $1 of the asset. Restart nothing: the monitor's `quotes` stream sees the admission.
 
 #### E. An asset on M1: `setPrice`, then admit and route
 
-1. **`setPrice`:** `addon_batch.py bundle --op set-price --subject <asset> --config C`, `addon.assets.<asset>.price` (`priceUsd1e18`, `expiry`). Refused: an expiry at or before now or beyond the feed's maximum (7 days), a change above 50% of the last price unless the batch carries `overrideMaxChange` true (a WARNING at every step). **Nothing checks a Safe price against a market:** the signers do.
+1. **`setPrice`:** `addon_batch.py bundle --op set-price --subject <asset> --config C --rpc-url arc --out B.json`, `addon.assets.<asset>.price` (`priceUsd1e18`, `expiry`). Refused: an expiry at or before now or beyond the feed's maximum (7 days), a change above 50% of the last price unless the batch carries `overrideMaxChange` true (a WARNING at every step). **Nothing checks a Safe price against a market:** the signers do.
 2. **Admit and route:** `price_pools.py bundle --config C --quote <asset> --admit --rpc-url arc --out B.json` (`{factory: feed, pool: asset, v4Key: 0, twapWindow: 0, minLiquidity: 1}`).
 3. **Read back:** `priceUsd(asset)` prints exactly the Safe's price and `true`.
 4. **`set-price` again before each expiry.** `p9:addon-m1-expiring:<asset>` warns within 24 h and is critical once expired or cleared. An expired quote refuses new launches; existing launches keep trading.
@@ -1856,12 +1880,12 @@ approved hash, the frozen builds of both projects, `$AUDIT`, Arc's known values,
 
 `setPricePools` moves it; `priceSourceHash` changes, so a launch signed against the old terms re-previews, and the shared bond price is cleared.
 
-- **M1 → M3:** D1–D4 (the route stays on M1 throughout; `confirm` refuses until the feed covers the window and has a band), then `price_pools.py bundle --config C --quote <asset> --rpc-url arc` with the recorded pool. For an Argus token this is the opt-in: AF-350 first.
+- **M1 → M3:** D1–D4 (the route stays on M1 throughout; `confirm` refuses until the feed covers the window and has a band), then `price_pools.py bundle --config C --quote <asset> --rpc-url arc --out B.json` with the recorded pool. For an Argus token this is the opt-in: AF-350 first.
 - **M3 → M1:** E1, then `price_pools.py bundle` with the Safe price pool, then optionally G.
 
 #### G. Removing a feed
 
-`addon_batch.py bundle --op remove-feed --subject <asset> --config C` (`addon.assets.<asset>.removeFeed` true). **The recorder refuses while a live route reads the feed:** re-point the route first (F). A later `addFeed` starts a new ring and a new 7 days. A venue's withdrawal: §6.7's, and it sees only the assets its config lists.
+`addon_batch.py bundle --op remove-feed --subject <asset> --config C --out B.json` (`addon.assets.<asset>.removeFeed` true). **The recorder refuses while a live route reads the feed:** re-point the route first (F). A later `addFeed` starts a new ring and a new 7 days. A venue's withdrawal: §6.7's, and it sees only the assets its config lists.
 
 #### H. Incidents
 
@@ -1871,8 +1895,40 @@ approved hash, the frozen builds of both projects, `$AUDIT`, Arc's known values,
 | `p9:addon-unreadable:<asset>:OutsideBand`, `p9:addon-band-edge:<asset>` | The recorded price is past, or within 20% of the width of, a band edge | **Decide first whether the market moved or the pool was pushed.** If the market: `set-band` around the new range, inside the ceiling. If pushed: leave it refusing. Do not widen a hooked band past 2 |
 | `p9:addon-unreadable:<asset>:LiquidityBelowFloor`, `…:WindowLiquidityBelowFloor` | The pool's liquidity is under the floor, now or over the window. After depth returns, reads refuse for up to nearly a window | `set-feed-params` only with M's decision. A drained pool is a reason to move the quote (F), not to lower the floor |
 | `p9:addon-m1-expiring:<asset>` | §E4 | `set-price` |
-| A wrong Safe price | | **`clearPrice`:** `addon_batch.py bundle --op clear-price --subject <asset> --config C` (`addon.assets.<asset>.clearPrice` true): the reader refuses from then on. A stored bond price can outlive it by about 10 minutes (`ADDON_CONTRACTS.md` §2.3) |
+| A wrong Safe price | | ~~**`clearPrice`:** `addon_batch.py bundle --op clear-price --subject <asset> --config C --out B.json` (`addon.assets.<asset>.clearPrice` true): the reader refuses from then on. A stored bond price can outlive it by about 10 minutes (`ADDON_CONTRACTS.md` §2.3)~~ **Round 8 (C3): never `clearPrice` alone. Correct it or stop it in ONE Safe transaction, §H.1 below** |
 | `p9:addon-keeper-mismatch` | `recorder.isKeeper` false, or no keystore here | Step 5 or §C |
+
+#### H.1 A wrong Safe price: correct it, or stop it, in one Safe transaction (round 8, C3)
+
+**Why one transaction.** The registry stores a bond price per quote. After `clearPrice` alone, that stored price, the wrong
+one, still serves the bonded latch for up to 119 blocks (about 1 minute) and a launch's bond level for up to 1,199 blocks
+(about 10 minutes), and the Safe has no call that purges it. Two calls in the same Safe transaction (MultiSendCallOnly)
+leave no block in between:
+
+- **To correct the price** (the market is fine, the number was wrong): `feed.setPrice(asset, corrected, expiry, override)`
+  then `QuoteRegistry.refreshBondPrice(asset)`, which stores the corrected price as the bond price at once. In C:
+  `addon.assets.<asset>.price` = the corrected `priceUsd1e18` and `expiry` (and `overrideMaxChange` true if the change is
+  above 50%: a WARNING at every step), `clearPrice` absent.
+
+  ```bash
+  python3 tools/deploy-config/addon_batch.py bundle --op correct-price --subject <asset> --config C --rpc-url arc --out B.json
+  ```
+
+- **To stop the quote pricing** (no price is right now): `QuoteRegistry.setPricePools(asset, the same spec)` then
+  `feed.clearPrice(asset)`. Re-setting the route unchanged clears the shared bond price (§F); the clear then makes the
+  reader refuse, so new launches on the quote refuse `PriceUnavailable` and existing launches keep trading. In C:
+  `addon.assets.<asset>.clearPrice` true and the quote's route exactly as it is on chain (the tool reads
+  `pricePools(asset)` and refuses any difference: this is not a route change).
+
+  ```bash
+  python3 tools/deploy-config/addon_batch.py bundle --op stop-price --subject <asset> --config C --rpc-url arc --out B.json
+  ```
+
+Then, as every batch: `verify_batch.py anchors` / `verify` (§3.1; `verify` simulates each of the two calls from the Safe
+when the batch is the Safe's next transaction), the Safe, `check` and the scan. Read back: correct, `priceUsd(asset)`
+prints the corrected price and `true`; stop, `priceUsd(asset)` prints `false`. A later restart
+of the quote is §E (a new `set-price`, which needs `clearPrice` absent from C). Both ops refuse a quote whose route is not
+on the Safe feed, and they need `--rpc-url` (the route and the price are read on chain).
 
 ## 7. Portal 1–8 treasury forwarding into the router (A4)
 

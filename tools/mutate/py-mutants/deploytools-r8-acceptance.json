@@ -1,0 +1,86 @@
+{
+ "_comment": "Round 8 (T9, T11, T12 d, C3): the add-on's never-on-deploy-day gate, the manifest binding, the route check, the two-call ops. Their own suite.",
+ "tests": [
+  "python3",
+  "-m",
+  "unittest",
+  "discover",
+  "-f",
+  "-s",
+  "tools/deploy-config",
+  "-p",
+  "test_acceptance.py"
+ ],
+ "mutants": [
+  {
+   "id": "R8-1",
+   "file": "tools/deploy-config/acceptance.py",
+   "find": "    ok = len(r) >= 64 and int.from_bytes(r[:32], \"big\") == 1 and r[32:64] == b32(v[\"kind\"])",
+   "replace": "    ok = True",
+   "desc": "T9: priceVenues of the post-deploy venue not read"
+  },
+  {
+   "id": "R8-2",
+   "file": "tools/deploy-config/acceptance.py",
+   "find": "    if man_path and os.path.exists(man_path) and rec.get(\"canaryManifestSha256\") != file_sha256(man_path):",
+   "replace": "    if False:",
+   "desc": "T9: a record of another manifest admitted"
+  },
+  {
+   "id": "R8-3",
+   "file": "tools/deploy-config/acceptance.py",
+   "find": "    if type(rec.get(\"safeNonce\")) is not int or type(after) is not int or rec[\"safeNonce\"] < after:",
+   "replace": "    if False:",
+   "desc": "T9: a record made before 12.11b admitted"
+  },
+  {
+   "id": "R8-4",
+   "file": "tools/deploy-config/acceptance.py",
+   "find": "    bad = record_problems(load_record(man_path), man, man_path) + manifest_venue_problems(man)",
+   "replace": "    bad = manifest_venue_problems(man)",
+   "desc": "T9: no record needed"
+  },
+  {
+   "id": "R8-5",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "    bad = acceptance.addon_gate_problems(manifest, manifest_path, call, predicted, safe)\n    if bad:",
+   "replace": "    bad = acceptance.addon_gate_problems(manifest, manifest_path, call, predicted, safe)\n    if False:",
+   "desc": "T9: the verify gate ignores the sign-off"
+  },
+  {
+   "id": "R8-7",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "        if str(man[k]).lower() != str(want).lower():",
+   "replace": "        if False:",
+   "desc": "T11: a manifest of another chain or Safe admitted"
+  },
+  {
+   "id": "R8-8",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "    if int(band) != int(q.get(\"maxDeviationBps\") or 0):",
+   "replace": "    if False:",
+   "desc": "T12 d: the live band not compared"
+  },
+  {
+   "id": "R8-9",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "            if reader != vb.lo(v[\"readerAddress\"]):",
+   "replace": "            if False:",
+   "desc": "T12 d: the live reader not compared"
+  },
+  {
+   "id": "R8-10",
+   "file": "tools/portal9-deploy",
+   "find": "        if (a.after == \"addon\") != bool(a.addon_config):",
+   "replace": "        if False:",
+   "desc": "T12 d: check --after addon without the config"
+  },
+  {
+   "id": "R8-11",
+   "file": "tools/deploy-config/addon_batch.py",
+   "find": "    bad = live_route_problems(rpc, cfg, predicted, subject)\n    if bad:\n        raise Refused(f\"stop-price",
+   "replace": "    bad = []\n    if bad:\n        raise Refused(f\"stop-price",
+   "desc": "C3: stop-price re-sets a route that is not the live one"
+  }
+ ]
+}

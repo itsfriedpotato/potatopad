@@ -40,7 +40,8 @@ passed through with every URL redacted.
 Run D3 (T1): `addon-deploy` deploys the v4 quote add-on's four contracts, after the line and never before stage B, under
 stage A's rules: DEPLOY-13's signing, DEPLOY-15's approved config, DEPLOY-12's production config, `--sender` the deployer,
 the frozen builds, the $AUDIT binding, Arc's known values, an official RPC, the line's and the add-on's predicted files
-recomputed, the Portal read on chain. The same script always runs first without --broadcast (`--simulate first`): a failed
+recomputed, the Portal read on chain, and (round 8, T9) after 12.11b and 12.13 only: QuoteRegistry.priceVenues of the
+post-deploy venue on chain and acceptance.py's 12.13 record. The same script always runs first without --broadcast (`--simulate first`): a failed
 simulation sends nothing, and --simulate stops there. Enabling the add-on is the Safe's, after 12.11b (verify_batch.py).
 
 Usage (from anywhere; runbook §3 / §6):
@@ -215,6 +216,22 @@ def require_stage_b(url, predicted, call=None):
                       "deploys after the line")
 
 
+def require_after_12_13(url, predicted, cfg, call=None):
+    """Round 8 (T9): the add-on deploys only after 12.11b executed and 12.13 is signed off: the canary manifest's chain and
+    Safe are the config's, nonce() has reached priceVenue.nonceAfter, launches are unpaused, QuoteRegistry.priceVenues of
+    the generated post-deploy venue is (true, its kind) on chain, and acceptance.py's 12.13 record is bound to the manifest.
+    Before round 8 only stage B was checked, so the add-on could deploy on deploy day."""
+    import acceptance  # noqa: E402  (tools/deploy-config, on pd's path)
+    call = call or (lambda to, data: pd.rpc_eth_call(url, to, data))
+    man_path = pd.MANIFEST
+    if not os.path.exists(man_path):
+        raise Refused(f"no canary manifest {os.path.basename(man_path)}: the add-on deploys after deploy day only")
+    man = pd.load_manifest(man_path, cfg)  # its chain and Safe are the config's, or it exits
+    bad = acceptance.addon_gate_problems(man, man_path, call, predicted, cfg["addresses"]["safe"])
+    if bad:
+        raise Refused("never on deploy day (runbook 6.8; round 8, T9): " + "; ".join(bad))
+
+
 def addon_main(a, cfg, env):
     """Every refusal, then the simulation, then (unless --simulate) the broadcast."""
     sim, cast, run_env = addon_commands(a, cfg, env)
@@ -228,7 +245,9 @@ def addon_main(a, cfg, env):
     pd.require_predictions_current()
     require_addon_predicted(cfg)
     with open(pd.PREDICTED) as f:
-        require_stage_b(a.rpc_url, json.load(f))
+        predicted = json.load(f)
+    require_stage_b(a.rpc_url, predicted)
+    require_after_12_13(a.rpc_url, predicted, cfg)  # round 8 (T9)
     print("portal9-broadcast: " + pd.scrub(" ".join(sim)), file=sys.stderr)
     rc = stream(sim, run_env, cwd=pd.ADDON_PROJ)
     if rc != 0 or cast is None:

@@ -16,6 +16,15 @@ ONE Safe transaction, ONE call, each re-derived from the config the batch names 
   set-price        an asset's name   feed.setPrice(asset, price, expiry, override)                 assets[name].price
   clear-price      an asset's name   feed.clearPrice(asset)                                        assets[name].clearPrice
 
+Round 8 (C3, runbook 6.8 H): two ops of TWO calls, one Safe transaction each (MultiSendCallOnly), for a wrong Safe price.
+After clearPrice the registry's stored bond price still serves the bonded latch for 119 blocks and the bond level for
+1,199, and the Safe cannot purge it; these two leave no window:
+  correct-price    an asset's name   feed.setPrice(asset, price, expiry, override), then           assets[name].price
+                                     QuoteRegistry.refreshBondPrice(asset)                         (as set-price)
+  stop-price       an asset's name   QuoteRegistry.setPricePools(asset, its live spec unchanged),  assets[name].clearPrice
+                                     then feed.clearPrice(asset); the spec read on chain must be   and the route in the
+                                     the config's (setPricePools clears the shared bond price)     config
+
 The venues themselves are venues.py's (setPriceVenue, kind `venue-approve` / `venue-withdraw`) and a route is
 price_pools.py's. The temp config is the deploy config plus the `addon` block; its `quotes` stay the committed ones (A21 T2),
 so a new asset is named here and not there. ONLY AFTER 12.11b: verify_batch.py refuses an add-on batch at a nonce before the
@@ -79,7 +88,10 @@ ADDON_SIGS = {
     "remove-feed": "removeFeed(address)", "set-price": "setPrice(address,uint256,uint64,bool)",
     "clear-price": "clearPrice(address)",
 }
-OPS = tuple(ADDON_SIGS)
+# Round 8 (C3): the two-call ops (runbook 6.8 H); each is re-derived in full like the others (expected_calls)
+COMPOSITE_OPS = ("correct-price", "stop-price")
+OPS = tuple(ADDON_SIGS) + COMPOSITE_OPS
+REFRESH_SIG = "refreshBondPrice(address)"
 ADDON_ARTIFACTS = ac.ADDON_CONTRACT_NAMES
 
 
@@ -443,14 +455,42 @@ def expected_call(cfg, predicted, sigs, op, subject, rpc=None, out=None):
     return feed["factory"], vb.calldata(sigs, sig, [asset, price, expiry, flag])
 
 
+def expected_calls(cfg, predicted, sigs, op, subject, rpc=None, out=None):
+    """[(to, calldata)] of this batch: one call, or round 8's two (C3, runbook 6.8 H)."""
+    if op not in COMPOSITE_OPS:
+        return [expected_call(cfg, predicted, sigs, op, subject, rpc, out)]
+    qr = (predicted.get("line") or {}).get("QuoteRegistry")
+    if not qr:
+        raise Refused("the predicted file has no line.QuoteRegistry")
+    blk, asset = asset_of(cfg, subject)
+    q = vb.quote_block(cfg, subject) or blk
+    if not any(p.get("venue") == "SAFE_SET_PRICE" for p in q.get("pricePools") or []):
+        raise Refused(f"{op} {subject}: the config's route for {subject} is not on the Safe feed (SAFE_SET_PRICE): {op} is "
+                      "for a quote priced by the Safe (runbook 6.8 H)")
+    if rpc is None:
+        raise Refused(f"{op} {subject}: the route and the price are read on chain: pass --rpc-url")
+    if op == "correct-price":
+        if blk.get("clearPrice") is True:
+            raise Refused(f"correct-price {subject}: addon.assets.{subject}.clearPrice is true; a correction sets a price")
+        first = expected_call(cfg, predicted, sigs, "set-price", subject, rpc, out)
+        return [first, (qr, vb.calldata(sigs, REFRESH_SIG, [asset]))]
+    if blk.get("clearPrice") is not True:
+        raise Refused(f"stop-price {subject}: addon.assets.{subject}.clearPrice is not true: a stop is named in the config")
+    bad = live_route_problems(rpc, cfg, predicted, subject)
+    if bad:
+        raise Refused(f"stop-price {subject}: setPricePools must re-set the live route unchanged, and the config's is not "
+                      "the chain's: " + "; ".join(bad))
+    spp = vb.expected_pricepools(cfg, predicted, sigs, subject, False, rpc)
+    return spp + [expected_call(cfg, predicted, sigs, "clear-price", subject, rpc, out)]
+
+
 def targets(cfg):
     """The two contracts an add-on batch may call, beside the line (empty until the predicted file exists)."""
     return {vb.lo(v["factory"]) for v in ac.addon_venues(cfg)}
 
 
 def check_batch(batch, cfg, predicted, sigs, op, subject, rpc=None):
-    to, data = expected_call(cfg, predicted, sigs, op, subject, rpc)
-    vb.same_calls(batch, [(to, data)], f"addon {op} {subject}")
+    vb.same_calls(batch, expected_calls(cfg, predicted, sigs, op, subject, rpc), f"addon {op} {subject}")
 
 
 def uses_addon(kind, name, cfg):
@@ -464,10 +504,12 @@ def uses_addon(kind, name, cfg):
     return False
 
 
-def after_12_11b_problem(manifest, nonce, rpc=None, predicted=None, safe=None):
+def after_12_11b_problem(manifest, nonce, rpc=None, predicted=None, safe=None, manifest_path=None):
     """Design §7 item 6: the add-on is enabled after 12.11b, never on deploy day. Refuses without a manifest (nothing shows
     where 12.11b is), a nonce inside the manifest's plan, and on chain a Safe whose nonce() has not reached it or launches
-    still paused."""
+    still paused. Round 8 (T9): and unless 12.13 is signed off (acceptance.py's record beside `manifest_path`, bound to
+    that manifest) and, on chain, QuoteRegistry.priceVenues(the generated post-deploy venue) is (true, its kind): a Safe
+    rejection at 12.11b's nonce moves nonce() past it and approves nothing."""
     pv = (manifest or {}).get("priceVenue") or {}
     after = pv.get("nonceAfter")
     if type(after) is not int:
@@ -484,6 +526,11 @@ def after_12_11b_problem(manifest, nonce, rpc=None, predicted=None, safe=None):
         r = vb.eth_call(rpc, lc, selector("launchesPaused()"))
         if len(r) != 32 or int.from_bytes(r, "big") != 0:
             return "launches are still paused: the add-on is enabled after the final unpause (design §7 item 6)"
+    import acceptance  # noqa: E402  (round 8, T9)
+    call = (lambda to, data: vb.eth_call(rpc, to, data)) if rpc is not None else None
+    bad = acceptance.addon_gate_problems(manifest, manifest_path, call, predicted, safe)
+    if bad:
+        return "; ".join(bad) + " (round 8, T9: never on deploy day)"
     return None
 
 
@@ -540,6 +587,76 @@ def route_chain_problems(rpc, cfg, name):
     return bad
 
 
+# ArgusV6Types PricePool, as QuoteRegistry.pricePools(address) returns it (venues.POOL_TYPE; repeated to keep the imports one way)
+_POOL_TYPE = ("tuple", [("reader", ("elem", "address")), ("currentPriceOnly", ("elem", "bool")),
+                        ("kind", ("elem", "bytes32")), ("pool", ("elem", "address")), ("poolId", ("elem", "bytes32")),
+                        ("quoteIsToken0", ("elem", "bool")), ("usdDecimals", ("elem", "uint8")),
+                        ("twapWindow", ("elem", "uint32")), ("minLiquidity", ("elem", "uint128"))])
+
+
+def chain_routes_problems(rpc, cfg, predicted):
+    """Round 8 (T12; Andrew: "`check --after addon` does not check routes"): every quote or asset whose route in the config
+    (the temp config `C` of runbook 6.8) is on an add-on venue is admitted, and its QuoteRegistry.pricePools on chain are
+    exactly the config's (count, kind, pool: the recorder or the feed for an add-on entry, window, floor, the kind's add-on
+    reader, the band), and `route_chain_problems` holds (a recorded route's feed and band, a Safe price set and unexpired).
+    Returns (problems, the names checked)."""
+    names = list(cfg.get("quotes") or {}) + [n for n in (addon_block(cfg).get("assets") or {}) if n not in (cfg.get("quotes") or {})]
+    bad, checked = [], []
+    for name in names:
+        q = vb.quote_block(cfg, name) or {}
+        if q.get("isUsd") or not any(p.get("venue") in ac.ADDON_KINDS for p in q.get("pricePools") or []):
+            continue
+        checked.append(name)
+        live = live_route_problems(rpc, cfg, predicted, name)
+        bad += [f"{name}: {x}" for x in live]
+        if not any("admitted" in x for x in live):
+            bad += [f"{name}: {x}" for x in route_chain_problems(rpc, cfg, name)]
+    return bad, checked
+
+
+def live_route_problems(rpc, cfg, predicted, name):
+    """`name`'s route on chain against the config's: admitted, QuoteRegistry.pricePools (count, kind, pool: the recorder
+    or the feed for an add-on entry, the kind's add-on reader, window, floor) and the band. Empty when they agree."""
+    qr = (predicted.get("line") or {}).get("QuoteRegistry")
+    if not qr:
+        raise Refused("the predicted file has no line.QuoteRegistry: the routes cannot be read")
+    venues_by_kind = {v["kind"]: v for v in ac.addon_venues(cfg)}
+    q = vb.quote_block(cfg, name) or {}
+    pools = q.get("pricePools") or []
+    asset = vb.lo(q["address"]) if q.get("address") else asset_of(cfg, name)[1]
+    if not vb.chain_admitted(rpc, predicted, asset):
+        return [f"QuoteRegistry.admitted({asset}) is false"]
+    raw = vb.eth_call(rpc, qr, selector("pricePools(address)") + vb.word(asset).hex())
+    try:
+        live, band = vb.abicodec.decode([("array", _POOL_TYPE, None), ("elem", "uint16")], raw)
+    except (ValueError, IndexError) as e:
+        return [f"QuoteRegistry.pricePools did not decode ({e})"]
+    bad = []
+    if int(band) != int(q.get("maxDeviationBps") or 0):
+        bad.append(f"the band on chain is {band} bps, the config's {q.get('maxDeviationBps')}")
+    if len(live) != len(pools):
+        return bad + [f"{len(live)} price pool(s) on chain, {len(pools)} in the config"]
+    for i, (got, want) in enumerate(zip(live, pools)):
+        kind = vb.jsonable(got["kind"])
+        pool = vb.lo(got["pool"] if isinstance(got["pool"], str) else "0x" + bytes(got["pool"]).hex())
+        reader = vb.lo(got["reader"] if isinstance(got["reader"], str) else "0x" + bytes(got["reader"]).hex())
+        if kind != vb.b32(str(want.get("venue"))):
+            bad.append(f"pricePools[{i}] is of kind {kind} on chain, the config's {want.get('venue')}")
+            continue
+        v = venues_by_kind.get(want["venue"])
+        if v is not None:
+            if pool != vb.lo(v["factory"]):
+                bad.append(f"pricePools[{i}] reads {pool}, not the add-on's {v['key']} {v['factory']}")
+            if reader != vb.lo(v["readerAddress"]):
+                bad.append(f"pricePools[{i}]'s reader {reader} is not the add-on's {v['readerAddress']}")
+        elif want.get("pool") and int(want["pool"], 16) and pool != vb.lo(want["pool"]):
+            bad.append(f"pricePools[{i}] is the pool {pool}, the config's {want['pool']}")
+        for k in ("twapWindow", "minLiquidity"):
+            if int(got[k]) != int(want.get(k) or 0):
+                bad.append(f"pricePools[{i}].{k} is {got[k]} on chain, the config's {want.get(k)}")
+    return bad
+
+
 def simulate(rpc, cfg, batch):
     """The batch's calls in an eth_call from the Safe, when it is the Safe's next transaction: the contract's own rules at
     today's state. A revert is a refusal, nothing is sent."""
@@ -552,7 +669,8 @@ def simulate(rpc, cfg, batch):
 
 
 def description(op, subject, cfg_sha, predicted_sha):
-    return (f"Portal 9 v4 quote add-on (run D3, ADDON_CONTRACTS.md §5): {op} {subject}, one call, re-derived from the config "
+    calls = "two calls (round 8, C3: runbook 6.8 H)" if op in COMPOSITE_OPS else "one call"
+    return (f"Portal 9 v4 quote add-on (run D3, ADDON_CONTRACTS.md §5): {op} {subject}, {calls}, re-derived from the config "
             f"with file sha256 {cfg_sha}, against the add-on's predicted file with sha256 {predicted_sha}. After 12.11b only "
             "(design §7 item 6). Execute only after M decided; verify with verify_batch.py before signing.")
 
@@ -568,7 +686,7 @@ def build(cfg, predicted, op, subject, predicted_path, config_path, rpc=None):
     if bad:
         raise Refused("the add-on's predicted file is not this build's: " + "; ".join(bad))
     sigs = vb.sig_index(abi_index())
-    to, data = expected_call(cfg, predicted, sigs, op, subject, rpc)
+    calls = expected_calls(cfg, predicted, sigs, op, subject, rpc)
     sha = vb.file_sha256(config_path)
     batch = {
         "version": "1.0", "chainId": str(cfg["chainId"]), "createdAt": 0,
@@ -576,7 +694,7 @@ def build(cfg, predicted, op, subject, predicted_path, config_path, rpc=None):
                  "description": description(op, subject, sha, vb.file_sha256(ac.addon_predicted_path(cfg))),
                  "txBuilderVersion": "1.16.5", "createdFromSafeAddress": cfg["addresses"]["safe"],
                  "createdFromOwnerAddress": ""},
-        "transactions": [{"to": to, "value": "0", "data": data}],
+        "transactions": [{"to": to, "value": "0", "data": data} for to, data in calls],
     }
     with open(predicted_path, "rb") as f:
         batch["meta"]["portal9PredictedSha256"] = hashlib.sha256(f.read()).hexdigest()  # AF-93
@@ -604,26 +722,31 @@ def main(argv=None):
         bad = ac.quote_identity_problems(cfg)
         if bad:
             raise Refused("the config's quotes are not the committed deploy config's (run A21, T2): " + "; ".join(bad))
+        bad = ac.economic_pin_problems(cfg, out=sys.stdout)  # round 8 (T10)
+        if bad:
+            raise Refused("the config's values are not within their bands of the committed deploy config's (round 8, "
+                          "T10): " + "; ".join(bad))
         if not (cfg.get("addresses") or {}).get("safe"):
             raise Refused("addresses.safe is null")
         rpc = vb.make_rpc(a.rpc_url, vb.is_rehearsal(cfg)) if a.rpc_url else None
         predicted = vb.load(a.predicted)
         if a.cmd == "check":
-            expected_call(cfg, predicted, vb.sig_index(abi_index()), a.op, a.subject, rpc)
+            expected_calls(cfg, predicted, vb.sig_index(abi_index()), a.op, a.subject, rpc)
             print(f"addon {a.op} {a.subject}: every rule holds")
             return 0
         batch = build(cfg, predicted, a.op, a.subject, a.predicted, a.config, rpc)
         with open(a.out, "w") as f:
             json.dump(batch, f, indent=2)
             f.write("\n")
-        t = batch["transactions"][0]
         md = a.out[:-5] + ".md" if a.out.endswith(".json") else a.out + ".md"
         with open(md, "w") as f:
             f.write(f"# {batch['meta']['name']}: per-transaction notes\n\n{batch['meta']['description']}\n\n"
-                    f"| # | To | Selector | What |\n|---|---|---|---|\n| 1 | `{t['to']}` | `{t['data'][:10]}` | {a.op} "
-                    f"{a.subject} |\n")
-        print(f"wrote {a.out} (1 call, checksum {batch['meta']['checksum']}) and {md}; next: verify_batch.py anchors / verify "
-              "(runbook 3.1), then the Safe (M's decision; nothing is sent here)")
+                    "| # | To | Selector | What |\n|---|---|---|---|\n")
+            for i, t in enumerate(batch["transactions"]):
+                f.write(f"| {i + 1} | `{t['to']}` | `{t['data'][:10]}` | {a.op} {a.subject} |\n")
+        n = len(batch["transactions"])
+        print(f"wrote {a.out} ({n} call{'s' if n > 1 else ''}, checksum {batch['meta']['checksum']}) and {md}; next: "
+              "verify_batch.py anchors / verify (runbook 3.1), then the Safe (M's decision; nothing is sent here)")
         return 0
     except (vb.Refused, RpcError, OSError, ValueError, KeyError) as e:
         print(f"addon-batch REFUSED: {e}")

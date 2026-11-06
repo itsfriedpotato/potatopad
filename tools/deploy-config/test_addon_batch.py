@@ -4,6 +4,7 @@ import contextlib
 import copy
 import io
 import json
+import shutil
 import os
 import tempfile
 import types
@@ -70,6 +71,24 @@ def predicted():
         return json.load(f)
 
 
+POST_DEPLOY_VENUE = "0x7f83235643181e440433400a027618cd50879751"
+
+
+def signed_off_manifest(path, cfg, nonce_after=15, record=True):
+    """Round 8 (T9, T11): a canary manifest of this deploy (the config's chain and Safe, 12.11b's pinned venue) and, with
+    `record`, the 12.13 sign-off beside it, as every add-on gate now requires."""
+    import acceptance  # noqa: E402
+    man = {"chainId": cfg["chainId"], "safe": cfg["addresses"]["safe"], "skipped": [], "dropped": [],
+           "priceVenue": {"nonceAfter": nonce_after, "safeTxNonce": nonce_after - 1,
+                          "factory": "0x7F83235643181E440433400a027618Cd50879751", "venueKind": "AERO_LITE_TWAP"}}
+    with open(path, "w") as f:
+        json.dump(man, f)
+    if record:
+        with open(acceptance.record_path(path), "w") as f:
+            json.dump(acceptance.make_record(man, path, nonce_after, 1, "test", "test", today="2026-11-06"), f)
+    return man
+
+
 LINE_INDEX = {}
 
 
@@ -109,6 +128,9 @@ class Node:
                                              [self.cfg["addresses"]["safeOwners"]]).hex()
         if s == vb.selector("launchesPaused()"):
             return w(1 if self.paused else 0)
+        if s == vb.selector("priceVenues(address)"):  # round 8 (T9): 12.11b approved the post-deploy venue
+            ok = "0x" + arg[24:64] == POST_DEPLOY_VENUE and not getattr(self, "venue_rejected", False)
+            return "0x" + format(1 if ok else 0, "064x") + (vb.b32("AERO_LITE_TWAP")[2:] if ok else "00" * 32)
         if s == vb.selector("priceOf(address)"):
             return w(*self.price)
         if s == vb.selector("maxExpirySpan()"):
@@ -455,21 +477,30 @@ class ConfigShape(Base):
 
 
 class Gates(Base):
-    MAN = {"priceVenue": {"nonceAfter": 15}, "skipped": [], "dropped": []}
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d)
+        self.man_path = os.path.join(self.d, "m.json")
+        self.MAN = signed_off_manifest(self.man_path, config())
 
     def test_after_12_11b_offline(self):
         self.assertIn("no priceVenue.nonceAfter", ab.after_12_11b_problem(None, 99))
         self.assertIn("no priceVenue.nonceAfter", ab.after_12_11b_problem({"priceVenue": {}}, 99))
-        self.assertIn("inside the deploy's plan", ab.after_12_11b_problem(self.MAN, 14))
-        self.assertIsNone(ab.after_12_11b_problem(self.MAN, 15))
+        self.assertIn("inside the deploy's plan", ab.after_12_11b_problem(self.MAN, 14, manifest_path=self.man_path))
+        self.assertIsNone(ab.after_12_11b_problem(self.MAN, 15, manifest_path=self.man_path))
+        self.assertIn("no 12.13 sign-off", ab.after_12_11b_problem(self.MAN, 15))  # round 8 (T9): no record, no add-on
 
     def test_after_12_11b_on_chain(self):
         c = config()
         p = predicted()
         safe = c["addresses"]["safe"]
-        self.assertIn("12.11b has not executed", ab.after_12_11b_problem(self.MAN, 15, Node(c, nonce=14), p, safe))
-        self.assertIn("still paused", ab.after_12_11b_problem(self.MAN, 15, Node(c, nonce=15, paused=True), p, safe))
-        self.assertIsNone(ab.after_12_11b_problem(self.MAN, 15, Node(c, nonce=15), p, safe))
+        mp = self.man_path
+        self.assertIn("12.11b has not executed", ab.after_12_11b_problem(self.MAN, 15, Node(c, nonce=14), p, safe, mp))
+        self.assertIn("still paused", ab.after_12_11b_problem(self.MAN, 15, Node(c, nonce=15, paused=True), p, safe, mp))
+        self.assertIsNone(ab.after_12_11b_problem(self.MAN, 15, Node(c, nonce=15), p, safe, mp))
+        n = Node(c, nonce=15)
+        n.venue_rejected = True  # round 8 (T9): a Safe Reject at 12.11b's nonce
+        self.assertIn("priceVenues(", ab.after_12_11b_problem(self.MAN, 15, n, p, safe, mp))
 
     def test_uses_addon(self):
         c = config()
@@ -514,8 +545,7 @@ class EndToEnd(Base):
         with open(self.cfg_path, "w") as f:
             json.dump(self.cfg, f)
         self.man = os.path.join(self.d, "m.json")
-        with open(self.man, "w") as f:
-            json.dump({"priceVenue": {"nonceAfter": 15}, "skipped": [], "dropped": []}, f)
+        signed_off_manifest(self.man, self.cfg)  # round 8 (T9, T11)
         self.node = Node(self.cfg, nonce=15)
         self.saved = vb.make_rpc
         vb.make_rpc = lambda url, rehearsal=False: self.node

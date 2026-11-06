@@ -191,9 +191,30 @@ class AddonScan(unittest.TestCase):
     def test_a_price_override_is_shown_not_a_difference(self):
         ev = (600, "SafePriceFeed", "PriceSet", {"asset": ASSET_M1, "oldPrice": 5, "oldExpiry": 1, "price": 50, "expiry": 2,
                                                  "overrideUsed": True})
-        code, rep, lines = self.scan(addon_events() + [ev])
+        c = config()  # round 8 (T11): the override batch's config names the new price and expiry
+        c["addon"]["assets"]["M1"]["price"] = {"priceUsd1e18": "50", "expiry": 2, "overrideMaxChange": True}
+        code, rep, lines = self.scan(addon_events() + [ev], c)
         self.assertEqual(code, 0)
         self.assertTrue(any(x.startswith("price override: ") for x in lines), lines)
+
+    def test_R8_T11_the_safe_price_and_expiry_are_the_configs(self):
+        """Round 8 (T11): the scan compares the asset's last PriceSet with addon.assets.<a>.price (price and expiry), and
+        a PriceCleared with clearPrice; before round 8 any price passed."""
+        for price, expiry, key in ((6, 1, "price"), (5, 9, "expiry")):
+            ev = (600, "SafePriceFeed", "PriceSet", {"asset": ASSET_M1, "oldPrice": 5, "oldExpiry": 1, "price": price,
+                                                     "expiry": expiry, "overrideUsed": False})
+            code, rep, _ = self.scan(addon_events() + [ev])
+            self.assertEqual(code, 1, key)
+            self.assertIn(("CHANGED", "addon", f"prices.{ASSET_M1}.{key}"), self.kinds(rep))
+        cleared = (600, "SafePriceFeed", "PriceCleared", {"asset": ASSET_M1, "oldPrice": 5, "oldExpiry": 1})
+        code, rep, _ = self.scan(addon_events() + [cleared])
+        self.assertIn(("CHANGED", "addon", f"prices.{ASSET_M1}.cleared"), self.kinds(rep))
+        c = config()
+        c["addon"]["assets"]["M1"]["clearPrice"] = True
+        code, rep, _ = self.scan(addon_events() + [cleared], c)
+        self.assertNotIn(("CHANGED", "addon", f"prices.{ASSET_M1}.cleared"), self.kinds(rep))
+        code, rep, _ = self.scan([e for e in addon_events() if e[2] != "PriceSet"])
+        self.assertIn(("MISSING", "addon", f"prices.{ASSET_M1}"), self.kinds(rep))
 
     def test_needs_the_addon_block_and_the_predicted_file(self):
         c = config()

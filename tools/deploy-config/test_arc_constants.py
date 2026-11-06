@@ -1,5 +1,7 @@
 """arc_constants.py (2026-10-06 (i), pre-handoff Lows 11 and 13): the known Arc values equal their sources, and both
 committed configs hold them. Offline, stdlib only."""
+import contextlib
+import io
 import json
 import os
 import re
@@ -601,6 +603,72 @@ class RoundTwo(unittest.TestCase):
                     ac.load_config(f.name)
             finally:
                 os.remove(f.name)
+
+
+class R8T10EconomicPin(unittest.TestCase):
+    """Round 8 (T10): a post-deploy temp config's minCrankRaw, windows and floors stay within AF-91's bands of the
+    committed config's; Andrew's example (minCrankRaw x 1,000 and a 1,000,000 s window) is refused by every tool's check."""
+
+    def cfg(self):
+        return load("portal9-deploy-config.json")
+
+    def test_R8_T10_the_committed_configs_pass(self):
+        self.assertEqual(ac.economic_pin_problems(self.cfg()), [])
+        self.assertEqual(ac.economic_pin_problems(load("portal9-deploy-config.anvil.json")), [])
+
+    def test_R8_T10_andrews_example_is_refused(self):
+        c = self.cfg()
+        c["quotes"]["EURC"]["minCrankRaw"] = int(c["quotes"]["EURC"]["minCrankRaw"]) * 1000
+        c["quotes"]["EURC"]["pricePools"][0]["twapWindow"] = 1_000_000
+        bad = " ".join(ac.economic_pin_problems(c, out=io.StringIO()))
+        self.assertIn("quotes.EURC.minCrankRaw 888258000 is not within 2x", bad)
+        self.assertIn("quotes.EURC.pricePools[0].twapWindow 1000000 is not within 2x of the committed 960", bad)
+        import verify_batch as vb
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            json.dump(c, f)
+        self.addCleanup(os.remove, f.name)
+        with self.assertRaisesRegex(vb.Refused, "round 8, T10"), contextlib.redirect_stdout(io.StringIO()):
+            vb.config_identity(c, f.name)
+
+    def test_R8_T10_a_remeasure_inside_the_bands_passes(self):
+        c = self.cfg()
+        q = c["quotes"]["XAUM"]
+        q["minCrankRaw"] = int(q["minCrankRaw"]) * 3 // 2
+        q["pricePools"][0]["twapWindow"] = 1_200
+        q["pricePools"][0]["minLiquidity"] = str(int(q["pricePools"][0]["minLiquidity"]) * 3)
+        self.assertEqual(ac.economic_pin_problems(c), [])
+        q["pricePools"][0]["minLiquidity"] = str(int(q["pricePools"][0]["minLiquidity"]) * 2)  # now 6x: out
+        self.assertTrue(any("minLiquidity" in b for b in ac.economic_pin_problems(c)))
+
+    def test_R8_T10_a_new_pool_is_banded_by_the_primary_window(self):
+        c = self.cfg()
+        new = dict(c["quotes"]["WETH"]["pricePools"][0], pool="0xad5eea00214715cce97cdc4d0d13e9ee2b57eace",
+                   factory="0x7F83235643181E440433400a027618Cd50879751", minLiquidity="1")
+        c["quotes"]["WETH"]["pricePools"] = [dict(new, twapWindow=1_200)]  # 2x the committed 600: in
+        self.assertEqual(ac.economic_pin_problems(c), [])
+        c["quotes"]["WETH"]["pricePools"] = [dict(new, twapWindow=1_260)]
+        self.assertTrue(any("pricePools[0].twapWindow 1260" in b for b in ac.economic_pin_problems(c)))
+
+    def test_R8_T10_exact_fields(self):
+        c = self.cfg()
+        c["quotes"]["ARGUS"]["flags"] = 0
+        c["quotes"]["WETH"]["admitAtDeploy"] = True
+        bad = " ".join(ac.economic_pin_problems(c))
+        self.assertIn("quotes.ARGUS.flags 0 is not the committed 2", bad)
+        self.assertIn("quotes.WETH.admitAtDeploy True", bad)
+
+    def test_R8_T10_an_out_of_band_value_needs_an_explicit_named_acceptance(self):
+        c = self.cfg()
+        c["quotes"]["WETH"]["minCrankRaw"] = int(c["quotes"]["WETH"]["minCrankRaw"]) * 3
+        self.assertEqual(len(ac.economic_pin_problems(c)), 1)
+        c[ac.ACCEPT_OUT_OF_BAND] = ["quotes.WETH.minCrankRaw"]
+        out = io.StringIO()
+        self.assertEqual(ac.economic_pin_problems(c, out=out), [])
+        self.assertIn("WARNING: quotes.WETH.minCrankRaw", out.getvalue())
+        c[ac.ACCEPT_OUT_OF_BAND] = ["quotes.WETH.minCrankRaw", "quotes.EURC.minCrankRaw"]  # EURC is in band
+        self.assertTrue(any("names quotes.EURC.minCrankRaw" in b for b in ac.economic_pin_problems(c, out=io.StringIO())))
+        c[ac.ACCEPT_OUT_OF_BAND] = "all"
+        self.assertTrue(ac.economic_pin_problems(c))
 
 
 if __name__ == "__main__":

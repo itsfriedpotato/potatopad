@@ -1167,6 +1167,23 @@ class R2SafeTxHash(Exits):
         self.refused(pd.safe_tx_hash_for, "12.11a", bad, self.pred, 5042, self.safe(), want="is not this step's call")
         self.refused(pd.post_unpause_call, self.man, self.pred, "12.11c", want="12.11a or 12.11b")
 
+    def test_R8_T12_the_factory_is_pinned_not_the_manifests(self):
+        """Round 8 (T12): a manifest naming another factory, kind or venue for 12.11a / 12.11b is refused before any
+        hash is computed; the factory is arc_constants.post_deploy_venues()'s 0x7F83235643181E440433400a027618Cd50879751."""
+        other = "0x" + "ab" * 20
+        for step, key, field, value, want in (
+                ("12.11a", "dexFactory", "factory", other, "is not 0x7F83"),
+                ("12.11a", "dexFactory", "kind", 1, "is not CL_TICKSPACING"),
+                ("12.11b", "priceVenue", "factory", other, "is not 0x7F83"),
+                ("12.11b", "priceVenue", "venueKind", "UNI_V3_TWAP", "is not AERO_LITE_TWAP"),
+                ("12.11b", "priceVenue", "approved", False, "approved is not true")):
+            bad = copy.deepcopy(self.man)
+            bad[key][field] = value
+            self.refused(pd.post_unpause_call, bad, self.pred, step, want=want)
+            self.refused(pd.safe_tx_hash_for, step, bad, self.pred, 5042, self.safe(), want="post-deploy venue")
+        self.assertEqual(pd.post_unpause_pin_problems(self.man, "12.11a") + pd.post_unpause_pin_problems(self.man, "12.11b"),
+                         [])
+
     def test_R2_the_venue_batch_must_be_the_manifests_call(self):
         import tempfile
         d = tempfile.mkdtemp()

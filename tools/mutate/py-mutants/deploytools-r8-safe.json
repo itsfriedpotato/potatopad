@@ -1,0 +1,30 @@
+{
+ "_comment": "Round 8 (T2): a v1.5.0 Safe refused up front. Its own suite.",
+ "tests": [
+  "python3",
+  "-m",
+  "unittest",
+  "discover",
+  "-f",
+  "-s",
+  "tools/deploy-config",
+  "-p",
+  "test_safe_creation.py"
+ ],
+ "mutants": [
+  {
+   "id": "R8-20",
+   "file": "tools/deploy-config/safe_creation.py",
+   "find": "    if ver is not None and version_problem(ver):  # round 8 (T2): up front, before the full verification",
+   "replace": "    if False:",
+   "desc": "T2: the v1.5.0 factory not refused before the code reads"
+  },
+  {
+   "id": "R8-21",
+   "file": "tools/deploy-config/safe_creation.py",
+   "find": "    if ver == DEPLOY_SAFE_VERSION:\n        return None",
+   "replace": "    if True:\n        return None",
+   "desc": "T2: any version admitted"
+  }
+ ]
+}

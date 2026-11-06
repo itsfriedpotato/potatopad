@@ -240,6 +240,27 @@ class Live(unittest.TestCase):
         self.assertTrue(has(p, "nonce() is 2"))
         self.assertTrue(has(p, "creation transaction"))  # the stub cannot serve it: refused, never skipped
 
+
+    def test_R8_T2_a_v150_safe_is_refused(self):
+        """Round 8 (T2): VERSION() 1.5.0, and a v1.5.0 proxy's code hash up front, are refused with the reason."""
+        code = "0x60016002"
+        c = self.cfg(code)
+        calls = safe_calls([addr("owner1"), addr("owner2")], version="1.5.0")
+        p = pf.live_problems(c, StubRpc(code=code, calls=calls), "https://rpc.mainnet.arc.io", SECOND,
+                             version=lambda u: "", rpc2=STUB2)
+        self.assertTrue(has(p, "VERSION() is '1.5.0'"), p)
+        self.assertTrue(has(p, "0x9641d764fc13c8B624c04430C7356C1C7C8102e2"), p)
+        import safe_creation
+        saved = dict(safe_creation.CANONICAL_PROXY_CODE_HASHES)
+        safe_creation.CANONICAL_PROXY_CODE_HASHES["1.5.0"] = "0x" + keccak256(bytes.fromhex(code[2:])).hex()
+        try:
+            p = pf.live_problems(c, StubRpc(code=code, calls=calls), "https://rpc.mainnet.arc.io", SECOND,
+                                 version=lambda u: "", rpc2=STUB2)
+        finally:
+            safe_creation.CANONICAL_PROXY_CODE_HASHES.clear()
+            safe_creation.CANONICAL_PROXY_CODE_HASHES.update(saved)
+        self.assertTrue(has(p, "runs the v1.5.0 SafeProxy"), p)
+        self.assertFalse(has(p, "threshold"), p)  # up front: nothing else of the Safe is read
     def test_good_safe_still_needs_its_creation_tx(self):
         code = "0x60016002"
         c = self.cfg(code)

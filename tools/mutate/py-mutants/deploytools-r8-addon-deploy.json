@@ -1,0 +1,23 @@
+{
+ "_comment": "Round 8 (T9): addon-deploy's gate order (SimulateFirst). Its own suite.",
+ "tests": [
+  "python3",
+  "-m",
+  "unittest",
+  "discover",
+  "-f",
+  "-s",
+  "tools/deploy-config",
+  "-p",
+  "test_addon_deploy.py"
+ ],
+ "mutants": [
+  {
+   "id": "R8-6",
+   "file": "tools/portal9-broadcast",
+   "find": "    require_after_12_13(a.rpc_url, predicted, cfg)  # round 8 (T9)\n",
+   "replace": "\n",
+   "desc": "T9: addon-deploy without the 12.13 gate"
+  }
+ ]
+}

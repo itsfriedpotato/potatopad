@@ -328,6 +328,82 @@ def quote_identity_problems(cfg, committed=None):
     return out
 
 
+# Round 8 (T10; Andrew: "the post-deploy config pin covers address and decimals only: a temp config with minCrankRaw x 1,000
+# and a 1,000,000 s window passes every tool check"). A post-deploy temp config (runbook 6.4 / 6.5 / 6.8) is a re-measured
+# copy of the committed config, so its values move, but only as far as a re-measure moves them: each quote's minCrankRaw
+# and each price pool's twapWindow and minLiquidity stay within remeasure.BANDS of the committed value (AF-91's bands:
+# 2x, 4x, 2x; a decimal slip is 10x). A pool is matched to the committed one by its identity (venue, factory, pool,
+# poolId); a pool the committed config lacks (a 6.5 replacement, 6.4's new WETH pool) has no floor to band, and its window
+# is banded against the quote's committed primary window. isUsd, flags and admitAtDeploy are exact. A value outside its
+# band passes only when the temp config names its path in `_acceptOutOfBand` (M's explicit decision, as remeasure.py
+# approve --accept): the config's sha256 is in the batch and the anchor sheet, and every tool prints each accepted path as
+# a WARNING, so every signer sees it.
+ACCEPT_OUT_OF_BAND = "_acceptOutOfBand"
+
+
+def _pool_identity(p):
+    return (str(p.get("venue")), str(p.get("factory") or "").lower(), str(p.get("pool") or "").lower(),
+            str(p.get("poolId") or "").lower())
+
+
+def economic_pin_findings(cfg, committed=None):
+    """[(path, problem)] of every economic or timing value of `cfg`'s quotes outside its band of the committed config's
+    (`committed`, default the committed file for this kind of config). Quote identity (address, decimals, the set of
+    quotes) is quote_identity_problems'."""
+    import remeasure  # noqa: E402  (its BANDS; it imports this module)
+    if committed is None:
+        with open(committed_config_path(cfg)) as f:
+            committed = json.load(f)
+    want, got = committed.get("quotes") or {}, (cfg.get("quotes") or {}) if isinstance(cfg, dict) else {}
+    out = []
+
+    def band(path, old, new, f):
+        try:
+            old_i, new_i = int(old), int(new)
+        except (TypeError, ValueError):
+            out.append((path, f"{path} {new!r} is not an integer"))
+            return
+        if not remeasure.in_band(old_i, new_i, f):
+            out.append((path, f"{path} {new_i} is not within {f}x of the committed {old_i}"))
+
+    for name in sorted(set(want) & set(got)):
+        w, g = want[name], got[name]
+        for k in ("isUsd", "flags", "admitAtDeploy"):
+            if g.get(k) != w.get(k):
+                out.append((f"quotes.{name}.{k}", f"quotes.{name}.{k} {g.get(k)!r} is not the committed {w.get(k)!r}"))
+        if not w.get("isUsd"):
+            band(f"quotes.{name}.minCrankRaw", w.get("minCrankRaw"), g.get("minCrankRaw"), remeasure.BANDS["minCrankRaw"])
+        wp = {_pool_identity(p): p for p in w.get("pricePools") or []}
+        primary = (w.get("pricePools") or [{}])[0].get("twapWindow")
+        for i, p in enumerate(g.get("pricePools") or []):
+            path = f"quotes.{name}.pricePools[{i}]"
+            c = wp.get(_pool_identity(p))
+            if c is not None:
+                band(path + ".twapWindow", c.get("twapWindow"), p.get("twapWindow"), remeasure.BANDS["twapWindow"])
+                band(path + ".minLiquidity", c.get("minLiquidity"), p.get("minLiquidity"), remeasure.BANDS["minLiquidity"])
+            elif primary is not None and p.get("venue") not in ADDON_KINDS:
+                band(path + ".twapWindow", primary, p.get("twapWindow"), remeasure.BANDS["twapWindow"])
+    return out
+
+
+def economic_pin_problems(cfg, committed=None, out=None):
+    """Round 8 (T10): the refusals (every finding not accepted), after printing a WARNING for each accepted one to `out`
+    (default stderr). An accepted path that is not out of band is refused too: the list names exactly the decisions."""
+    acc = cfg.get(ACCEPT_OUT_OF_BAND, []) if isinstance(cfg, dict) else []
+    if not isinstance(acc, list) or not all(isinstance(x, str) for x in acc):
+        return [f"{ACCEPT_OUT_OF_BAND} is not a list of value paths"]
+    found = economic_pin_findings(cfg, committed)
+    paths = {p for p, _ in found}
+    bad = [m for p, m in found if p not in acc]
+    bad += [f"{ACCEPT_OUT_OF_BAND} names {p}, which is within its band (or no such value): name only the values M "
+            "accepted out of band" for p in acc if p not in paths]
+    for p, m in found:
+        if p in acc:
+            print(f"WARNING: {m}: accepted out of band by the config's {ACCEPT_OUT_OF_BAND} (M's decision; round 8, T10). "
+                  "Signers: confirm the decision out of band before signing.", file=out or sys.stderr)
+    return bad
+
+
 def load_config(path):
     """The config, refusing a duplicated JSON key (round-1 I2: Python keeps the last value; forge's reader need not).
     Any file that does not load (not UTF-8, not JSON, nested too deep) is a DuplicateKey-class refusal too (round 2)."""
