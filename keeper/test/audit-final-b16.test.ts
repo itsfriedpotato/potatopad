@@ -370,7 +370,7 @@ test('B16 item 5(a): a P8 tick whose every send was refused (or dropped, or whos
         assert.equal(store.db.get<{ n: number }>('SELECT count(*) n FROM p8_pass_launches WHERE planned_at IS NOT NULL')!.n, 0);
         // The crank records the stall the tick's sends produced (not the launch as planned).
         const crank = readFileSync(join(fileURLToPath(new URL('..', import.meta.url)), 'src', 'processes', 'crank.ts'), 'utf8');
-        assert.match(crank, /const stall = p8SendStall\(plan\.actions\.length, results, threw\);\n\s*recordP8Pass\(store, \{ live: true, known, planned: launch\.token, \.\.\.\(stall \? \{ stall \} : \{\}\), crankWallets \}/);
+        assert.match(crank, /const stall = p8SendStall\(plan\.actions\.length, results, threw, plan\.errors\.length\);\n\s*recordP8Pass\(store, \{ live: true, known, planned: launch\.token, \.\.\.\(stall \? \{ stall \} : \{\}\), \.\.\.\(plan\.errors\.length \? \{ planErrors: plan\.errors \} : \{\}\), crankWallets \}/);
         assert.ok(store.db.get('SELECT 1 FROM keeper_runtime WHERE key=?', P8_PASS_KEY));
     } finally { store.close(); }
 });

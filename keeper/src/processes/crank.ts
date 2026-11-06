@@ -305,8 +305,9 @@ try {
                     }
                     threw = false;
                 } finally {
-                    const stall = p8SendStall(plan.actions.length, results, threw);
-                    recordP8Pass(store, { live: true, known, planned: launch.token, ...(stall ? { stall } : {}), crankWallets }, Date.now(), log);
+                    // Round 8 T5: a plan error (a due duty whose simulation or read failed) is a stall too.
+                    const stall = p8SendStall(plan.actions.length, results, threw, plan.errors.length);
+                    recordP8Pass(store, { live: true, known, planned: launch.token, ...(stall ? { stall } : {}), ...(plan.errors.length ? { planErrors: plan.errors } : {}), crankWallets }, Date.now(), log);
                 }
             },
         } : {}),
