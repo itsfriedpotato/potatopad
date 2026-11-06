@@ -220,18 +220,18 @@ All in `keeper/test/audit-round8.test.ts`, "round 8 T8":
 The keeper uses npm (`package-lock.json`). Dependencies were installed with `npm ci --ignore-scripts`, and node_modules is a real directory in the worktree. Node 24.14.0 is the only version on this machine; the image runs 24.21.
 
 - `npm run typecheck` (`tsc -p tsconfig.json`): clean.
-- `npm test` at `bbe51828`: RESULT_LINE.
-- The same suite at `e4a57239`, in a separate worktree, as the baseline: BASE_LINE.
-- FAIL_COMPARE
+- `node --test --test-reporter=spec --test-skip-pattern="bootstrap: the service stays up with nothing running" "test/**/*.test.ts"` at `bbe51828` (the npm test command, minus one bootstrap test that hangs on Windows; see below): **898 tests, 871 pass, 26 fail, 1 skipped**.
+- The same command at `e4a57239`, in a separate worktree, as the baseline: **880 tests, 853 pass, 26 fail, 1 skipped**.
+- **The 26 failing test names are identical at both commits** (compared by name). The 18 extra tests at HEAD are the new ones: 2 in `test/cutover.test.ts` and 16 in `test/audit-round8.test.ts`, and they all pass. An earlier full `npm test` run mid-work, with that test unblocked by hand, gave 890 / 862 / 27 / 1; the extra failure was that bootstrap test.
 
-Every failing test was compared with the baseline; the results are in the line above. The failures come from this Windows machine, not from the round 8 changes. Examples:
+Every failing test also fails at the baseline. The failures come from this Windows machine, not from the round 8 changes. Examples:
 
 - Node 24.14's SQLite ExperimentalWarning lands in children's stderr, which `handoff-check` and the signer tests compare exactly.
 - Symlinks and `chmod`.
 - POSIX signals for the bootstrap, api and backup children.
 - The Dockerfile image checks.
 
-One test file (`handoff-fixes.test.ts`, the bootstrap SIGTERM test) left its child running after `child.kill("SIGTERM")` timed out on Windows. I stopped that child (my own run's) so the suite could finish.
+One test file (`handoff-fixes.test.ts`, the bootstrap SIGTERM test) left its child running after `child.kill("SIGTERM")` timed out on Windows. In the first run I stopped that child (my own run's) so the suite could finish. In the final runs that one test was skipped by name, because the tool refused a second process stop; two orphaned harness children from the stopped runs may still be on this machine (`%TEMP%\gk-handoff-fix-*\harness.mjs`, bootstrap mode, which never signs).
 
 ## Not done here
 
