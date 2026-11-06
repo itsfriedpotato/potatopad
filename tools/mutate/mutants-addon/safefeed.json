@@ -1,5 +1,5 @@
 {
- "contract": "ArgusV6SafePriceFeed: roles, expiry span, maximum change",
+ "contract": "ArgusV6SafePriceFeed: roles, expiry span, maximum change, baseline, one change per block",
  "file": "src/ArgusV6SafePriceFeed.sol",
  "tests": [
   "test/unit/SafePriceFeed.t.sol"
@@ -100,36 +100,36 @@
    "id": "F14",
    "file": "src/ArgusV6SafePriceFeed.sol",
    "desc": "setPrice: override flag ignored",
-   "find": "if (!overrideMaxChange && old.price != 0) {",
-   "replace": "if (old.price != 0) {"
+   "find": "if (!overrideMaxChange && base.price != 0) {",
+   "replace": "if (base.price != 0) {"
   },
   {
    "id": "F15",
    "file": "src/ArgusV6SafePriceFeed.sol",
    "desc": "setPrice: the maximum change never applies",
-   "find": "if (!overrideMaxChange && old.price != 0) {",
+   "find": "if (!overrideMaxChange && base.price != 0) {",
    "replace": "if (false) {"
   },
   {
    "id": "F16",
    "file": "src/ArgusV6SafePriceFeed.sol",
    "desc": "setPrice: downward change unbounded",
-   "find": "uint256 diff = priceUsd1e18 > old.price ? priceUsd1e18 - old.price : old.price - priceUsd1e18;",
-   "replace": "uint256 diff = priceUsd1e18 > old.price ? priceUsd1e18 - old.price : 0;"
+   "find": "uint256 diff = priceUsd1e18 > base.price ? priceUsd1e18 - base.price : base.price - priceUsd1e18;",
+   "replace": "uint256 diff = priceUsd1e18 > base.price ? priceUsd1e18 - base.price : 0;"
   },
   {
    "id": "F17",
    "file": "src/ArgusV6SafePriceFeed.sol",
    "desc": "setPrice: upward change unbounded",
-   "find": "uint256 diff = priceUsd1e18 > old.price ? priceUsd1e18 - old.price : old.price - priceUsd1e18;",
-   "replace": "uint256 diff = priceUsd1e18 > old.price ? 0 : old.price - priceUsd1e18;"
+   "find": "uint256 diff = priceUsd1e18 > base.price ? priceUsd1e18 - base.price : base.price - priceUsd1e18;",
+   "replace": "uint256 diff = priceUsd1e18 > base.price ? 0 : base.price - priceUsd1e18;"
   },
   {
    "id": "F18",
    "file": "src/ArgusV6SafePriceFeed.sol",
    "desc": "setPrice: boundary exclusive",
-   "find": "if (diff * 10_000 > uint256(old.price) * MAX_CHANGE_BPS)",
-   "replace": "if (diff * 10_000 >= uint256(old.price) * MAX_CHANGE_BPS)"
+   "find": "if (diff * 10_000 > uint256(base.price) * MAX_CHANGE_BPS)",
+   "replace": "if (diff * 10_000 >= uint256(base.price) * MAX_CHANGE_BPS)"
   },
   {
    "id": "F19",
@@ -158,6 +158,48 @@
    "desc": "clearPrice clears nothing",
    "find": "        delete priceOf[asset];\n",
    "replace": ""
+  },
+  {
+   "id": "F23",
+   "file": "src/ArgusV6SafePriceFeed.sol",
+   "desc": "clearPrice deletes the baseline: the round 8 bypass (C2)",
+   "find": "        delete priceOf[asset];\n",
+   "replace": "        delete priceOf[asset];\n        delete baselineOf[asset];\n"
+  },
+  {
+   "id": "F24",
+   "file": "src/ArgusV6SafePriceFeed.sol",
+   "desc": "setPrice: the baseline not written (C2)",
+   "find": "        baselineOf[asset] = Baseline(uint192(priceUsd1e18), uint64(block.number));\n",
+   "replace": ""
+  },
+  {
+   "id": "F25",
+   "file": "src/ArgusV6SafePriceFeed.sol",
+   "desc": "setPrice: the baseline is the live price, which clearPrice deletes (C2)",
+   "find": "Baseline memory base = baselineOf[asset];",
+   "replace": "Baseline memory base = Baseline(old.price, 0);"
+  },
+  {
+   "id": "F26",
+   "file": "src/ArgusV6SafePriceFeed.sol",
+   "desc": "setPrice: one change per block not enforced (C2)",
+   "find": "            if (diff != 0 && base.blockNumber == block.number) revert OneChangePerBlock(base.price, priceUsd1e18);\n",
+   "replace": ""
+  },
+  {
+   "id": "F27",
+   "file": "src/ArgusV6SafePriceFeed.sol",
+   "desc": "setPrice: the same price refused in the same block (C2)",
+   "find": "if (diff != 0 && base.blockNumber == block.number)",
+   "replace": "if (base.blockNumber == block.number)"
+  },
+  {
+   "id": "F28",
+   "file": "src/ArgusV6SafePriceFeed.sol",
+   "desc": "setPrice: the baseline's block not recorded (C2)",
+   "find": "Baseline(uint192(priceUsd1e18), uint64(block.number))",
+   "replace": "Baseline(uint192(priceUsd1e18), 0)"
   }
  ]
 }

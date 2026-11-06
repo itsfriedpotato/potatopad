@@ -1,12 +1,14 @@
 {
- "contract": "ArgusV6V4PriceRecorder: roles, hook allowlist, counter, ring, sampling, consult",
+ "contract": "ArgusV6V4PriceRecorder: roles, hook allowlist and pins, counter, ring, sampling, gap rule, consult",
  "file": "src/ArgusV6V4PriceRecorder.sol",
  "tests": [
   "test/unit/Recorder.t.sol",
   "test/unit/RingAndTwap.t.sol",
   "test/unit/RealPoolManager.t.sol",
   "test/unit/RecordedTwapReader.t.sol",
-  "test/unit/WindowLiquidity.t.sol"
+  "test/unit/WindowLiquidity.t.sol",
+  "test/unit/OutageGap.t.sol",
+  "test/unit/NamedHookPin.t.sol"
  ],
  "mutants": [
   {
@@ -111,22 +113,22 @@
    "id": "R15",
    "file": "src/ArgusV6V4PriceRecorder.sol",
    "desc": "addFeed: hook allowlist removed",
-   "find": "if (hooks != address(0) && !isNamedHook[hooks] && IArgusV6Portal(portal).launches(asset).hook != hooks) {",
+   "find": "if (hooks != address(0) && IArgusV6Portal(portal).launches(asset).hook != hooks) {",
    "replace": "if (false) {"
   },
   {
    "id": "R16",
    "file": "src/ArgusV6V4PriceRecorder.sol",
    "desc": "addFeed: named hooks not honoured",
-   "find": "hooks != address(0) && !isNamedHook[hooks] && IArgusV6Portal",
-   "replace": "hooks != address(0) && IArgusV6Portal"
+   "find": "            if (!isNamedHook[hooks]) revert HookNotAllowed(hooks);\n",
+   "replace": "            revert HookNotAllowed(hooks);\n"
   },
   {
    "id": "R17",
    "file": "src/ArgusV6V4PriceRecorder.sol",
    "desc": "addFeed: the Portal is not asked",
-   "find": "&& !isNamedHook[hooks] && IArgusV6Portal(portal).launches(asset).hook != hooks) {",
-   "replace": "&& !isNamedHook[hooks]) {"
+   "find": "hooks != address(0) && IArgusV6Portal(portal).launches(asset).hook != hooks)",
+   "replace": "hooks != address(0))"
   },
   {
    "id": "R18",
@@ -918,6 +920,160 @@
    "desc": "consult: rounding up every term (steady at the floor refused)",
    "find": "(uint256(dt) << 128) / liq;",
    "replace": "((uint256(dt) << 128) + liq - 1) / liq;"
+  },
+  {
+   "id": "R131",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "setNamedHook: swap-callback check removed (C4)",
+   "find": "        if (on && uint160(hook) & SWAP_FLAGS != 0) revert HookGatesSwaps(hook);\n",
+   "replace": ""
+  },
+  {
+   "id": "R132",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "only AFTER_SWAP refused (C4)",
+   "find": "Hooks.BEFORE_SWAP_FLAG | Hooks.AFTER_SWAP_FLAG",
+   "replace": "Hooks.AFTER_SWAP_FLAG"
+  },
+  {
+   "id": "R133",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "only BEFORE_SWAP refused (C4)",
+   "find": "Hooks.BEFORE_SWAP_FLAG | Hooks.AFTER_SWAP_FLAG",
+   "replace": "Hooks.BEFORE_SWAP_FLAG"
+  },
+  {
+   "id": "R134",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "setNamedHook: the swap-callback check also blocks un-naming (C4)",
+   "find": "if (on && uint160(hook) & SWAP_FLAGS != 0)",
+   "replace": "if (uint160(hook) & SWAP_FLAGS != 0)"
+  },
+  {
+   "id": "R135",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "setNamedHook: an address without code passes (C4)",
+   "find": "        if (on && hook.code.length == 0) revert HookHasNoCode(hook);\n",
+   "replace": ""
+  },
+  {
+   "id": "R136",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "setNamedHook: the code check also blocks un-naming (C4)",
+   "find": "if (on && hook.code.length == 0)",
+   "replace": "if (hook.code.length == 0)"
+  },
+  {
+   "id": "R137",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "setNamedHook: the pin not written (C4)",
+   "find": "        namedHookCodehash[hook] = codehash;\n",
+   "replace": ""
+  },
+  {
+   "id": "R138",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "setNamedHook: un-naming keeps the pin (C4)",
+   "find": "bytes32 codehash = on ? hook.codehash : bytes32(0);",
+   "replace": "bytes32 codehash = hook.codehash;"
+  },
+  {
+   "id": "R139",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "setNamedHook: no pin event (C4)",
+   "find": "        if (on) emit NamedHookPinned(hook, codehash);\n",
+   "replace": ""
+  },
+  {
+   "id": "R140",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "addFeed: a dynamic-fee key on a named hook passes (C4)",
+   "find": "            if (key.fee == LPFeeLibrary.DYNAMIC_FEE_FLAG) revert NamedHookDynamicFee(hooks);\n",
+   "replace": ""
+  },
+  {
+   "id": "R141",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "addFeed: a named hook's changed code passes (C4)",
+   "find": "            if (hooks.codehash != pin) revert HookCodeChanged(hooks, pin, hooks.codehash);\n",
+   "replace": ""
+  },
+  {
+   "id": "R142",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "addFeed: the pin not copied to the feed (C4)",
+   "find": "        feedHookCodehash[asset] = pin;\n",
+   "replace": ""
+  },
+  {
+   "id": "R143",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "removeFeed: the feed's pin kept (C4)",
+   "find": "        delete feedHookCodehash[asset];\n",
+   "replace": ""
+  },
+  {
+   "id": "R144",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "pokeChecked: the pin not checked (C4)",
+   "find": "            if (h.codehash != pin) revert HookCodeChanged(h, pin, h.codehash);\n",
+   "replace": ""
+  },
+  {
+   "id": "R145",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "pokeChecked: the pin check skipped (C4)",
+   "find": "if (pin != bytes32(0)) {",
+   "replace": "if (false) {"
+  },
+  {
+   "id": "R146",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "pokeChecked: a gap never recorded (C1)",
+   "find": "if (nowTs - last.ts > f.maxAge) {",
+   "replace": "if (false) {"
+  },
+  {
+   "id": "R147",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "pokeChecked: an interval of exactly maxAge counts as a gap (C1)",
+   "find": "if (nowTs - last.ts > f.maxAge) {",
+   "replace": "if (nowTs - last.ts >= f.maxAge) {"
+  },
+  {
+   "id": "R148",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "pokeChecked: the gap's end recorded as the sample before it (C1)",
+   "find": "            gapEndOf[asset] = nowTs;\n",
+   "replace": "            gapEndOf[asset] = last.ts;\n"
+  },
+  {
+   "id": "R149",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "pokeChecked: no gap event (C1)",
+   "find": "            emit GapRecorded(asset, last.ts, nowTs);\n",
+   "replace": ""
+  },
+  {
+   "id": "R150",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: the gap rule removed (C1)",
+   "find": "        if (gapEnd > target) revert GapInWindow(gapEnd, target);\n",
+   "replace": ""
+  },
+  {
+   "id": "R151",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "consult: a window starting exactly at the gap's end refused (C1)",
+   "find": "if (gapEnd > target) revert",
+   "replace": "if (gapEnd >= target) revert"
+  },
+  {
+   "id": "R152",
+   "file": "src/ArgusV6V4PriceRecorder.sol",
+   "desc": "removeFeed: the gap kept (C1)",
+   "find": "        delete gapEndOf[asset];\n",
+   "replace": ""
   }
  ]
 }

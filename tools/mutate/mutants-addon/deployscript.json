@@ -31,8 +31,7 @@
    "file": "script/AddonDeployBase.sol",
    "desc": "line count check removed",
    "find": "        require(line.length == LINE_ADDRESSES, \"addon: the line's predicted file does not hold 18 addresses\");\n",
-   "replace": "",
-   "equivalent": "the committed line file always holds 18; only a corrupted input file would reach it"
+   "replace": ""
   },
   {
    "id": "D5",

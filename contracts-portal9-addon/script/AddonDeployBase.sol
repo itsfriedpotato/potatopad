@@ -43,7 +43,8 @@ abstract contract AddonDeployBase is Script {
         return vm.envOr("ADDON_CONFIG", string("../docs/portal9/addon/addon-config.anvil.json"));
     }
 
-    function _linePath() internal view returns (string memory) {
+    /// @dev Virtual for the unit tests only (a corrupted line file, round 8 T18); the scripts do not override it.
+    function _linePath() internal view virtual returns (string memory) {
         return vm.envOr("ADDON_LINE_PREDICTED", string("../docs/portal9/deploy/portal9-predicted-addresses.anvil.json"));
     }
 
