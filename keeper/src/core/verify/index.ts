@@ -38,6 +38,15 @@ export interface ReceiptLike {
   status: string; // "0x1" | "0x0"
   blockNumber: string;
   logs: { address: string; topics: string[]; data?: string }[];
+  /** Day-one D1 item 2: revert reason/data captured from a reverting simulation, for alert payloads. */
+  revert?: string;
+  /**
+   * Day-one D1 item 6: set ONLY by the P9 eth_call fallback when no endpoint serves eth_simulateV1
+   * (spec §8.4). An eth_call cannot return the proving logs, so a non-reverting fallback receipt is
+   * accepted as proof in degraded mode. Chain receipts never carry this flag, so on-chain receipt
+   * verification is unchanged.
+   */
+  fallback?: boolean;
 }
 
 export interface VerifyResult {

@@ -5,14 +5,13 @@ import { serviceHeartbeats } from "../core/supervisor/environment.ts";
 import { reconcileP9 } from "../modules/p9/reconcile.ts";
 import { HeadFollower } from "../core/follower/index.ts";
 import { p9Follower } from "../modules/p9/follower.ts";
-import { readFileSync } from "node:fs";
 import { createP9MonitorRuntime } from "../modules/p9/monitor-runtime.ts";
 import type { Address } from "viem";
 import { loadConfig } from "../core/config/index.ts";
 import { Store } from "../core/store/index.ts";
 import { RpcPool } from "../core/rpc/pool.ts";
 import { createLogger } from "../core/log/index.ts";
-import { operationsConfig, webhook } from "../core/supervisor/config.ts";
+import { operationsConfig, webhook, readConfigFile } from "../core/supervisor/config.ts";
 import { heartbeat, onShutdownSignals } from "../core/supervisor/index.ts";
 import { runCrank } from "../core/supervisor/crank.ts";
 import { SendControl } from "../core/supervisor/send-control.ts";
@@ -41,9 +40,15 @@ import { createP9Runtime } from "../modules/p9/runtime.ts";
 import { dispatchP9Plan } from "../modules/p9/dispatch.ts";
 import { bindCaller, p9Group, P9_GROUPS } from "../modules/p9/receipts.ts";
 import { pruneJournal } from "../core/store/retention.ts";
+import { holderPolicy } from "../modules/holders/runtime.ts";
+import { dividendPushedByHolder } from "../modules/holders/control.ts";
 const cfg = loadConfig(), ops = operationsConfig(process.env.KEEPER_OPERATIONS_FILE ?? "");
 if (cfg.send && !ops.sendControlFile)
     throw new Error("sending requires a live sendControlFile");
+// Day-one D1 item 4: the crank yields P9 dividend pushes to the holder service only when the holder
+// POLICY actually owns them (policy.p9), not whenever a holderFile merely exists — a holderFile scoped
+// to P6/P7 (p9: false) must not silently strip P9 dividends that nothing else would then claim.
+const p9DividendsByHolder = ops.holderFile ? holderPolicy(ops.holderFile).p9 : false;
 const control = new SendControl(ops.sendControlFile ?? "");
 const log = createLogger({ level: cfg.logLevel });
 const store = Store.open(cfg.dbPath), controller = new AbortController();
@@ -75,8 +80,12 @@ try {
     const p9 = cfg.modules.p9 && cfg.modules.p9.mode !== "OFF" ? createP9Runtime({ rpc, store, params: cfg.modules.p9.params, wallets: ops.wallets.map(w => w.address.toLowerCase() as Address), maxGas: cfg.sender?.gas.maxGas ?? 30000000n, multicall: cfg.rpc.multicall as Address | null, log }) : undefined;
     if (p9 && !ops.p9MonitorFile)
         throw new Error("P9 runtime requires explicit p9MonitorFile");
-    const monitors = p9 ? createP9MonitorRuntime(p9.module, JSON.parse(readFileSync(ops.p9MonitorFile!, "utf8"))) : undefined;
+    // Day-one D1 item 11: a missing or invalid p9 monitor config raises config-invalid:p9MonitorFile, not a silent crash.
+    const monitors = p9 ? createP9MonitorRuntime(p9.module, readConfigFile(store, log, "p9MonitorFile", ops.p9MonitorFile!, JSON.parse)) : undefined;
     const p9Head = p9 && monitors ? new HeadFollower(store, rpc, p9Follower(p9.module, monitors.monitor.policy.identityClaims, () => setRuntime(store, "p9:head-gap", Number(getRuntime(store, "p9:head-gap") ?? 0) + 1))) : undefined;
+    // Day-one D1 item 7: a misconfigured webhook is still refused at startup (H-1): webhook() throws and the
+    // crank crash-loops, which shows on /healthz (the remaining channel). A FAILING (but valid) channel is
+    // surfaced separately as alert-delivery-failing in the health check (status.ts).
     const hook = webhook(ops);
     // G-8: a sending crank with no alert channel would sign with every critical alert going nowhere.
     if (cfg.send && !hook)
@@ -97,7 +106,10 @@ try {
             const floor = effectiveFloor(wallet);
             const gate = (module: string) => control.allowed(module) && (wallet.role === "hub" ? module === "ops" && ops.hubTopups?.enabled === true : module === "p6p7" || module === "p9" || (module === "p8" && !!p8 && p8LiveGate(p8.config)));
             const lane = new Lane({ store, pool: rpc, signer, gas: new GasPlanner(rpc, { ...cfg.sender.gas, balanceFloorWei: floor }, { onSkew: (k) => raiseAlert(store, log, `gas-price-skew:${cfg.chainId}`, "warn",
-                    { market: String(k.market), baseFee: String(k.baseFee), second: k.second === undefined ? null : String(k.second), used: String(k.used), note: "eth_gasPrice is far above the head base fee: the lower cross-checked price was used (K-1)" }, Date.now(), { event: true }) }),
+                    { market: String(k.market), baseFee: String(k.baseFee), second: k.second === undefined ? null : String(k.second), used: String(k.used), note: "eth_gasPrice is far above the head base fee: the lower cross-checked price was used (K-1)" }, Date.now(), { event: true }),
+                    // Day-one D1 item 11: eth_createAccessList unsupported — gas bounds degraded to padded eth_estimateGas.
+                    onAccessListUnsupported: () => raiseAlert(store, log, `rpc:access-list-degraded:${cfg.chainId}`, "critical",
+                    { note: "no RPC endpoint serves eth_createAccessList; gas bounds now use a padded eth_estimateGas with no EIP-2930 warm-list correction. assertExecutable still re-checks at the final gas limit. Restore an endpoint that serves eth_createAccessList." }, Date.now()) }),
                 lease: new WalletLease(store, cfg.chainId, signer.address, { ttlMs: cfg.sender.leaseTtlMs }), journal: new Journal(store, cfg.chainId), gate, log,
                 options: { dropMs: cfg.sender.dropMs, confirmDepth: cfg.sender.confirmDepth }, semanticVerifiers: { ops: nativeTopupVerifier, ...(p8 ? { p8: p8.verifier } : {}), ...(p9 ? { p9: p9.verifier } : {}) } });
             // B-3: registered before open(), so a failed open is released on the way out.
@@ -105,6 +117,18 @@ try {
             roles.set(lane.wallet, wallet.role);
             await lane.open();
             lane.startLeaseRenewal();
+        }
+        // Day-one D1 item 11: probe eth_createAccessList once at startup (a self no-op from a crank wallet), so
+        // its absence is known and alerted before the first send — not only when a send degrades. The call
+        // populates the pool's per-endpoint unsupported set; supports() then tells whether any endpoint serves it.
+        const probeWallet = lanes.find(l => roles.get(l.wallet) === "crank")?.wallet;
+        if (probeWallet) {
+            await rpc.request("eth_createAccessList", [{ from: probeWallet, to: probeWallet, data: "0x", value: "0x0" }, "latest"]).catch(() => undefined);
+            if (!rpc.supports("eth_createAccessList"))
+                raiseAlert(store, log, `rpc:access-list-degraded:${cfg.chainId}`, "critical",
+                    { note: "no RPC endpoint serves eth_createAccessList (probed at startup); gas bounds will use a padded eth_estimateGas with no EIP-2930 warm-list correction. Restore an endpoint that serves eth_createAccessList." }, Date.now());
+            else
+                resolveAlert(store, `rpc:access-list-degraded:${cfg.chainId}`);
         }
     }
     let wallets: WalletSnapshot[] = ops.wallets.map(w => ({ ...w, balanceWei: null, balanceUsd: null }));
@@ -170,7 +194,13 @@ try {
         observe: async () => {
             // G-4: "last successful RPC" progress marker; observations themselves are recorded even with RPC down.
             await rpc.blockNumber().then(() => setRuntime(store, "crank:rpc-ok-at", Date.now()), () => undefined);
-            await refreshBalances(); recordSnapshot(store, { portals: [...(p6?.snapshots() ?? []), ...(p8 ? [p8Snapshot(p8)] : []), ...(p9 ? [p9Snapshot(store, p9.module)] : [])], wallets, dailyBurnUsd: await dailyBurn(store, rpc, cfg.chainId).catch(() => null) }); },
+            // Day-one D1 item 8: read the live gas price every observe pass (independent of sends) so a price
+            // above the ceiling is seen even when nothing is sending; the alert then fires after a bounded time.
+            const gasPriceWei = cfg.sender ? await rpc.request<string>("eth_gasPrice", []).then(p => String(BigInt(p)), () => null) : null;
+            await refreshBalances(); recordSnapshot(store, { portals: [...(p6?.snapshots() ?? []), ...(p8 ? [p8Snapshot(p8)] : []), ...(p9 ? [p9Snapshot(store, p9.module)] : [])], wallets, dailyBurnUsd: await dailyBurn(store, rpc, cfg.chainId).catch(() => null),
+                // Day-one D1 item 5: cost of one send at the current gas ceiling, for the wallet-low alert.
+                oneSendWei: cfg.sender ? String(cfg.sender.gas.maxGas * cfg.sender.gas.maxGasPriceWei) : null,
+                gasPriceWei, gasCeilingWei: cfg.sender ? String(cfg.sender.gas.maxGasPriceWei) : null }); },
         gas: async () => {
             if (gasManager && hub && ops.hubTopups?.enabled && cfg.sender) {
                 await refreshBalances();
@@ -213,15 +243,25 @@ try {
                     error => raiseAlert(store, log, "registry-quarantine-clear:p9", "warn", { error: alertText(error) }));
                 // Factory discovery only feeds markPool candidates: a refused pair must not stop planning.
                 await scanP9Factories(store, log, p9.factories, block);
-                // Step 3b (D-3): every plan and every final-gas preflight needs eth_simulateV1. If no endpoint serves it,
-                // P9 stops planning and sending cleanly with one critical alert (not a per-launch storm, not a generic
-                // warn); discovery above keeps the census fresh, and the endpoints are re-probed every minute.
-                if (!rpc.supports("eth_simulateV1") && !(await rpc.recheckSimulate())) {
-                    raiseAlert(store, log, "rpc:simulate-unsupported", "critical", { endpoints: rpc.snapshot().map(e => ({ endpoint: e.endpoint, state: e.state, simulate: e.caps.simulate, unsupported: e.unsupported })),
-                        note: "no RPC endpoint serves eth_simulateV1 (method not found). P9 needs it for every plan and every final-gas preflight: P9 planning and sends are stopped until an endpoint serves it. Add or switch to an endpoint that supports it." });
-                    return;
-                }
-                resolveAlert(store, "rpc:simulate-unsupported");
+                // Day-one D1 item 6: eth_simulateV1 is needed for every plan and final-gas preflight. When no
+                // endpoint serves it (-32601 everywhere) P9 no longer halts: the P9 simulator falls back to
+                // eth_call per call (spec §8.4) and keeps planning/sending in degraded mode. Raise CRITICAL that
+                // the fallback is active (sends gated on a non-reverting eth_call, not proven logs); resolve it
+                // once a serving endpoint returns. Endpoints are re-probed every minute.
+                if (!rpc.supports("eth_simulateV1") && !(await rpc.recheckSimulate()))
+                    raiseAlert(store, log, "rpc:simulate-fallback", "critical", { endpoints: rpc.snapshot().map(e => ({ endpoint: e.endpoint, state: e.state, simulate: e.caps.simulate, unsupported: e.unsupported })),
+                        note: "no RPC endpoint serves eth_simulateV1 (method not found). P9 is running on the degraded eth_call fallback (spec §8.4): sends are gated on a non-reverting eth_call, not on proven semantic logs. Add or switch to an endpoint that serves eth_simulateV1." });
+                else
+                    resolveAlert(store, "rpc:simulate-fallback");
+                // Day-one D1 item 6: an endpoint that answers eth_simulateV1 with an error OTHER than -32601
+                // reports caps.simulate "unknown" and otherwise only produces per-launch plan errors. Surface it
+                // once as a top-level alert instead of a silent per-launch warn.
+                const simErr = rpc.snapshot().filter(e => e.state === "active" && e.caps.simulate === "unknown");
+                if (simErr.length)
+                    raiseAlert(store, log, "rpc:simulate-error", "warn", { endpoints: simErr.map(e => ({ endpoint: e.endpoint, state: e.state })),
+                        note: "an endpoint answered eth_simulateV1 with an error other than method-not-found; P9 simulations through it fail. Check its eth_simulateV1 support." });
+                else
+                    resolveAlert(store, "rpc:simulate-error");
                 const launches = p9.store.launches();
                 setRuntime(store, "p9:head", Number(block));
                 setRuntime(store, "p9:discovered-at", Date.now());
@@ -293,7 +333,7 @@ try {
                 let unsent: string[] = [];
                 if (lanesNow.length > 0) {
                     const out = await dispatchP9Plan({
-                        actions: plan.actions.filter(a => !(ops.holderFile && a.kind === "claimDividendsFor")),
+                        actions: plan.actions.filter(a => !dividendPushedByHolder(p9DividendsByHolder, a.kind)),
                         lanes: lanesNow.map(l => ({ wallet: l.wallet, submit: (a: Action) => l.submit(a) })),
                         isPending: inFlight,
                         skip: a => doneAfter(a.targets[0]!, plan.block),

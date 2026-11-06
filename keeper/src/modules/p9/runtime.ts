@@ -29,7 +29,7 @@ export function createP9Runtime(input: {
     if (!p || typeof p !== 'object' || Array.isArray(p)) throw Error('P9 params required');
     const params = p as Record<string, unknown>;
     const addressKeys = ['portal', 'executor', 'router', 'creatorRegistry', 'desk', 'lineControl', 'quoteRegistry'] as const;
-    const allowed = new Set<string>([...addressKeys, 'deploymentBlock', 'floorRaw', 'creatorEpochPage', 'dexFactories']);
+    const allowed = new Set<string>([...addressKeys, 'deploymentBlock', 'floorRaw', 'creatorEpochPage', 'dexFactories', 'bondRefresh']);
     for (const key of Object.keys(params)) if (!allowed.has(key)) throw Error(`unknown P9 param: ${key}`);
     const address = (key: string): Address => {
         const value = params[key];
@@ -61,8 +61,23 @@ export function createP9Runtime(input: {
     };
     const creatorEpochPage = params.creatorEpochPage ?? 2;
     if (typeof creatorEpochPage !== 'number') throw Error('P9 creatorEpochPage must be an integer');
+    // Day-one D1 item 1: bond-refresh insurance duty. DEFAULTS OFF — absent, or enabled: false, means the
+    // policy field stays undefined and the duty never emits. Turning it on is config only (enabled: true).
+    let bondRefresh: { cadenceBlocks: bigint } | undefined;
+    const br = params.bondRefresh;
+    if (br !== undefined) {
+        if (!br || typeof br !== 'object' || Array.isArray(br)) throw Error('P9 bondRefresh must be a mapping');
+        const b = br as Record<string, unknown>;
+        if (Object.keys(b).some(k => !['enabled', 'cadenceBlocks'].includes(k))) throw Error('unknown P9 bondRefresh key');
+        if (b.enabled !== undefined && typeof b.enabled !== 'boolean') throw Error('P9 bondRefresh.enabled must be a boolean');
+        if (b.enabled === true) {
+            const cadenceBlocks = b.cadenceBlocks === undefined ? 100n : integer(b.cadenceBlocks, 'bondRefresh.cadenceBlocks');
+            if (cadenceBlocks < 1n || cadenceBlocks >= 120n) throw Error('P9 bondRefresh.cadenceBlocks must be a schedule under 120 blocks (1..119)');
+            bondRefresh = { cadenceBlocks };
+        }
+    }
     const planner = new P9Planner(reader, store, addresses, input.wallets, {
-        floorRaw, rateBlocks: 10n, bucketWindow: 1200n, creatorEpochPage,
+        floorRaw, rateBlocks: 10n, bucketWindow: 1200n, creatorEpochPage, bondRefresh,
     }, new P9Simulator(rpc, input.maxGas));
     const module = new P9Module(planner);
     const bindings = params.dexFactories ?? [];

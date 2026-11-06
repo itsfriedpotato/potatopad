@@ -120,4 +120,45 @@ export class P9Store {
     schedule(token: Address, group: 0 | 1, next: bigint, reason: string): void {
         this.store.db.run('INSERT INTO p9_groups(token,group_id,next_block,reason) VALUES(?,?,?,?) ON CONFLICT(token,group_id) DO UPDATE SET next_block=excluded.next_block,reason=excluded.reason', token.toLowerCase(), group, number(next), reason);
     }
+    /**
+     * Day-one D1 follow-up: per-(token, kind) backoff for silent no-ops seen while the eth_call fallback is
+     * active. The backoff is at least the group rate window (rateBlocks), doubling per repeat, capped at 1200
+     * blocks (the bucket window). Returns the new repeat count.
+     */
+    recordNoopBackoff(token: Address, kind: string, block: bigint, rateBlocks: bigint): number {
+        const key = `p9:noop-backoff:${token.toLowerCase()}:${kind}`;
+        const prev = this.store.db.get<{ value: string }>('SELECT value FROM keeper_runtime WHERE key=?', key);
+        const count = (prev ? Number(JSON.parse(prev.value).count) : 0) + 1;
+        const span = rateBlocks << BigInt(Math.min(count - 1, 20));
+        const next = block + (span < 1200n ? span : 1200n);
+        this.store.db.run('INSERT INTO keeper_runtime(key,value,at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,at=excluded.at', key, JSON.stringify({ count, next_block: number(next) }), Date.now());
+        return count;
+    }
+    /** True when the (token, kind) target is sendable: no backoff, or its backoff window has elapsed. */
+    noopBackoffDue(token: Address, kind: string, block: bigint): boolean {
+        const row = this.store.db.get<{ value: string }>('SELECT value FROM keeper_runtime WHERE key=?', `p9:noop-backoff:${token.toLowerCase()}:${kind}`);
+        return !row || BigInt(JSON.parse(row.value).next_block) <= block;
+    }
+    clearNoopBackoff(token: Address, kind: string): void {
+        this.store.db.run('DELETE FROM keeper_runtime WHERE key=?', `p9:noop-backoff:${token.toLowerCase()}:${kind}`);
+    }
+    /** Day-one D1 item 2: consecutive crank simulation failures per (token, group). Returns the new count. */
+    recordCrankSimFail(token: Address, group: 0 | 1, block: bigint): number {
+        const key = `p9:crank-simfail:${token.toLowerCase()}:${group}`;
+        const prev = this.store.db.get<{ value: string }>('SELECT value FROM keeper_runtime WHERE key=?', key);
+        const count = (prev ? Number(JSON.parse(prev.value).count) : 0) + 1;
+        this.store.db.run('INSERT INTO keeper_runtime(key,value,at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,at=excluded.at', key, JSON.stringify({ count, block: number(block) }), Date.now());
+        return count;
+    }
+    clearCrankSimFail(token: Address, group: 0 | 1): void {
+        this.store.db.run('DELETE FROM keeper_runtime WHERE key=?', `p9:crank-simfail:${token.toLowerCase()}:${group}`);
+    }
+    /** Day-one D1 item 1: per-quote re-emit floor for the refreshBondPrice insurance duty (keeper_runtime kv). */
+    bondRefreshDue(quote: Address, block: bigint): boolean {
+        const row = this.store.db.get<{ value: string }>('SELECT value FROM keeper_runtime WHERE key=?', `p9:bond-refresh:${quote.toLowerCase()}`);
+        return !row || BigInt(JSON.parse(row.value).next_block) <= block;
+    }
+    scheduleBondRefresh(quote: Address, next: bigint): void {
+        this.store.db.run('INSERT INTO keeper_runtime(key,value,at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,at=excluded.at', `p9:bond-refresh:${quote.toLowerCase()}`, JSON.stringify({ next_block: number(next) }), Date.now());
+    }
 }

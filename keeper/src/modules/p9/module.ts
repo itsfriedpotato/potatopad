@@ -13,6 +13,8 @@ import { canonicalJson } from './persistence.ts';
 import { admitReorgRecovery, settleReorgAlert } from './reorg.ts';
 import { activeP9Quarantine, applyP9Clear, isP9Quarantined, quarantineP9Position } from './quarantine.ts';
 import { clearRequests, P9_MODULE, refuseClear } from '../../core/registry/quarantine.ts';
+import { raiseAlert } from '../../core/alerts/index.ts';
+import { nullLogger } from '../../core/log/index.ts';
 /** O-8 (step 3b): how long a header read may be reused by a later read of the same block in the same pass. */
 export const HEADER_CACHE_MS = 2_000;
 export class P9Module {
@@ -200,11 +202,11 @@ export class P9Module {
         }>('SELECT next_epoch FROM p9_epoch_cursors WHERE token=?', l.token.toLowerCase());
         // O-4 (step 3b): the duties read independently, so their reads go out together and are batched; the
         // candidate order is the same as when they ran one after another.
-        const [creators, cranks, dividends, treasury, desk, singletons, marks] = await Promise.all([
+        const [creators, cranks, dividends, treasury, desk, singletons, marks, bonds] = await Promise.all([
             p.creators(l, wallet, block, BigInt(row?.next_epoch ?? '0')), p.cranks(l, wallet, block), p.dividends(l, wallet, block, p.store.holders(l.token)),
-            p.treasury(l, block), p.desk(l, block, timestamp), p.singletonActions(block), p.markPools(pools, block),
+            p.treasury(l, block), p.desk(l, block, timestamp), p.singletonActions(block), p.markPools(pools, block), p.bondRefresh(l, block),
         ]);
-        const candidates = [...cranks, ...dividends, ...creators.actions, ...treasury, ...desk, ...singletons, ...marks];
+        const candidates = [...cranks, ...dividends, ...creators.actions, ...treasury, ...desk, ...singletons, ...marks, ...bonds];
         const actions: SendAction[] = [], refused: {
             target: string;
             reason: string;
@@ -239,16 +241,28 @@ export class P9Module {
     }
     async receipt(action: SendAction, receipt: ReceiptLike, l: Launch) {
         const result = verifyP9(receipt, action.proof, action.kind), block = BigInt(receipt.blockNumber);
+        const hasSkipReason = (result.details as OutcomeDetail[] | undefined)?.some(x => x.status === 'skipped' && x.reason !== undefined) === true;
         if (action.kind === 'crankBuy' || action.kind === 'crankLiquidity') {
             const group = action.kind === 'crankBuy' ? 0 : 1;
             if (result.verdict === 'proved')
                 this.planner.store.schedule(l.token, group, block + this.planner.policy.rateBlocks, 'EXECUTED');
-            else {
-                const skipped = (result.details as OutcomeDetail[] | undefined)?.find(x => x.status === 'skipped');
-                if (skipped?.reason !== undefined) {
-                    const state = await this.planner.reader.state(this.planner.addresses.executor, l, block);
-                    this.planner.reschedule(l.token, group, skipped.reason, block, BigInt(state.launchState![group === 0 ? 2 : 3]), state.bucketLevelsNow![group], state.bucketLevelsNow![group + 2]!);
-                }
+            else if (hasSkipReason) {
+                const skipped = (result.details as OutcomeDetail[]).find(x => x.status === 'skipped')!;
+                const state = await this.planner.reader.state(this.planner.addresses.executor, l, block);
+                this.planner.reschedule(l.token, group, skipped.reason!, block, BigInt(state.launchState![group === 0 ? 2 : 3]), state.bucketLevelsNow![group], state.bucketLevelsNow![group + 2]!);
+            }
+        }
+        // Day-one D1 follow-up: while the eth_call fallback is active the simulation cannot distinguish a skip
+        // from real work, so a silent no-op (included, succeeded, no proving event and no skip reason) would be
+        // re-sent every pass. Back off that exact (token, kind) target — at least the group rate window, doubling
+        // per repeat up to 1200 blocks — and alert with the target and count. A proved receipt clears the streak.
+        if (this.planner.simulator.fallbackActive === true) {
+            if (result.verdict === 'proved')
+                this.planner.store.clearNoopBackoff(l.token, action.kind);
+            else if (receipt.status === '0x1' && !hasSkipReason) {
+                const count = this.planner.store.recordNoopBackoff(l.token, action.kind, block, this.planner.policy.rateBlocks);
+                raiseAlert(this.planner.store.store, nullLogger, `silent-noop:p9-fallback:${l.token}:${action.kind}`, 'warn',
+                    { token: l.token, kind: action.kind, count, note: 'eth_call fallback active: this target returned a silent no-op on chain; backed off to avoid re-sending it every pass' }, Date.now());
             }
         }
         return result;

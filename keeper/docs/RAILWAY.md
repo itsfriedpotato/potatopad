@@ -1,6 +1,8 @@
 # Railway deployment package
 
-One Railway service runs **two OS child processes**, crank and API, plus a **third, holder**, whenever operations JSON specifies `holderFile`. The Node supervisor restarts each independently, including clean unexpected exits, with 1–30 second crash backoff. SIGTERM stops all children; children still running after 20 seconds receive SIGKILL. This package does not deploy anything.
+One Railway service runs **two OS child processes**, crank and API, plus a **third, holder**, whenever operations JSON specifies `holderFile`. The Node supervisor restarts each independently, including clean unexpected exits, with 1–30 second crash backoff. On SIGTERM the supervisor stops all children, which drain and **release their wallet leases** before exiting; a child still running after the drain grace receives SIGKILL. The grace is derived from `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` (default 30) less a 5 s margin, so the supervisor force-kills and exits before Railway SIGKILLs it (Day-one D1 item 10). This package does not deploy anything.
+
+**Set the service variable `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=30`** so Railway waits 30 seconds between SIGTERM and SIGKILL, long enough for a clean lease-releasing shutdown. The Dockerfile path is `deploy/Dockerfile.railway` (railway.toml `build.dockerfilePath`); Railway's `RAILWAY_DOCKERFILE_PATH` service variable overrides it and must point to the same file if used.
 
 Use the repository's `/keeper` root directory and `/keeper/railway.toml` config path. Railway resolves the config path independently of the service root ([monorepo documentation](https://docs.railway.com/deployments/monorepo)). Select **one replica in one region**, attach **one persistent volume at `/state`**, and disable overlapping deployments. Do not create separate crank/API Railway services: SQLite requires this shared local volume. Scaling beyond one replica is unsupported.
 

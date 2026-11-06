@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { operationsConfig } from "../core/supervisor/config.ts";
 import { childEnvironment } from "../core/supervisor/environment.ts";
 import type { ServiceChild } from "../core/supervisor/service.ts";
-import { superviseServices } from "../core/supervisor/service.ts";
+import { superviseServices, drainStopMs } from "../core/supervisor/service.ts";
 import { onShutdownSignals } from "../core/supervisor/index.ts";
 import { bootstrapRequested, runBootstrap } from "../core/supervisor/bootstrap.ts";
 import { createLogger } from "../core/log/index.ts";
@@ -38,6 +38,8 @@ if (bootstrapRequested(process.env)) {
   process.env.KEEPER_SEND = "0";
   const stop = new AbortController();
   onShutdownSignals(() => stop.abort());
+  // Day-one D1 item 7: runBootstrap itself builds a best-effort Telegram/Discord notifier from the env it
+  // already reads for its report, so this branch still reads no config before entering bootstrap (H-1 order).
   await runBootstrap(process.env, { signal: stop.signal, log: createLogger({ level: "info", base: { process: "keeper-service" } }) });
   process.exit(0);
 }
@@ -57,4 +59,6 @@ if (config.holderFile) {
 if (config.ledgerFile) {
   children.push({ name: "ledger", args: [fileURLToPath(new URL("./ledger.ts", import.meta.url))], env: childEnvironment("ledger", process.env) });
 }
-await superviseServices(children, { signal: controller.signal });
+// Day-one D1 item 10: on a clean SIGTERM, give each child most of Railway's draining window
+// (RAILWAY_DEPLOYMENT_DRAINING_SECONDS, default 30) to release its leases before being SIGKILLed.
+await superviseServices(children, { signal: controller.signal, stopMs: drainStopMs(process.env) });

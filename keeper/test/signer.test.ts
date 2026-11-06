@@ -28,8 +28,11 @@ let pwFile: string;
 
 before(() => {
   dir = mkdtempSync(join(tmpdir(), "gk2-ks-"));
-  const out = execFileSync("cast", ["wallet", "new", dir, "lane0"], { env: { ...process.env, CAST_PASSWORD: PASSWORD }, encoding: "utf8" });
-  const m = /Address:\s+(0x[0-9a-fA-F]{40})/.exec(out);
+  // cast >=1.8 prints the bare address to stdout and the "Address:" line to stderr when writing a keystore
+  // file; older cast put "Address:" on stdout. Read both and accept either form so the harness is version-proof.
+  const r = spawnSync("cast", ["wallet", "new", dir, "lane0"], { env: { ...process.env, CAST_PASSWORD: PASSWORD }, encoding: "utf8" });
+  const out = `${r.stdout ?? ""}\n${r.stderr ?? ""}`;
+  const m = /(?:Address:\s+)?(0x[0-9a-fA-F]{40})/.exec(out);
   assert.ok(m, "cast printed an address");
   expected = m[1]!.toLowerCase();
   keystore = join(dir, readdirSync(dir).find((f) => f === "lane0")!);

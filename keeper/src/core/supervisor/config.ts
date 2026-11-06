@@ -1,7 +1,30 @@
 import { readFileSync } from "node:fs";
 import { isAddress } from "viem";
 import { registerSecret } from "../log/index.ts";
+import type { Logger } from "../log/index.ts";
+import type { Store } from "../store/index.ts";
+import { raiseAlert, resolveAlert, alertText } from "../alerts/index.ts";
 import type { Webhook } from "../alerts/engine.ts";
+
+/**
+ * Day-one D1 item 11: read and parse a config file; on an unreadable or invalid file raise a durable
+ * critical `config-invalid:<label>` alert (shown on /healthz and delivered to Telegram) and rethrow, so a
+ * bad config is loud instead of only crashing the process. Use it only for non-secret config files — the
+ * raw parse error can quote file content, so webhook/keystore files keep their own content-free handling.
+ */
+export function readConfigFile<T>(store: Store, log: Logger, label: string, path: string, parse: (text: string) => T): T {
+    let text: string;
+    try { text = readFileSync(path, "utf8"); }
+    catch (error) {
+        raiseAlert(store, log, `config-invalid:${label}`, "critical", { file: label, note: "config file could not be read", error: alertText(error) });
+        throw error;
+    }
+    try { const value = parse(text); resolveAlert(store, `config-invalid:${label}`); return value; }
+    catch (error) {
+        raiseAlert(store, log, `config-invalid:${label}`, "critical", { file: label, note: "config file is invalid", error: alertText(error) });
+        throw error;
+    }
+}
 export interface OperationsConfig {
     apiTokenFile: string;
     port: number;

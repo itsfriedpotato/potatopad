@@ -136,6 +136,13 @@ export const WEAK_PROBE_MS = 10_000;
 export const READMIT_EARLY_MS = 2_000;
 /** D-3: while eth_simulateV1 is unsupported everywhere, each endpoint is re-asked at most this often (recheckSimulate). */
 export const SIMULATE_RECHECK_MS = 3_000;
+/**
+ * Day-one D1 item 9: an endpoint that is fully measured but permanently answers -32601 to a method (e.g. a
+ * fallback that does not serve eth_simulateV1) kept `unsupported` non-empty, so the per-minute reprobe timer
+ * re-ran the WHOLE probe ladder on it every 60 s forever — a re-probe storm. Re-detect a newly-enabled method
+ * at most this often instead; eth_simulateV1 is still re-checked quickly and cheaply by recheckSimulate.
+ */
+export const REPROBE_UNSUPPORTED_MS = 10 * 60_000;
 
 /** Probe ladders, largest first; the first rung that answers is the measurement. */
 export const RANGE_LADDER = [10_000, 5_000, 2_000, 1_000, 500, 100, 10, 1];
@@ -227,6 +234,8 @@ class Endpoint {
   /** D-1: when findFirst last asked this (weak) endpoint, per method. */
   readonly weakProbeAt = new Map<string, number>();
   simulateCheckedAt = 0;
+  /** Day-one D1 item 9: when the full probe ladder last ran on this endpoint (to rate-limit unsupported re-probes). */
+  lastFullProbeAt = 0;
   constructor(c: EndpointConfig, label: string) {
     this.url = c.url;
     this.label = label;
@@ -980,6 +989,7 @@ export class RpcPool {
 
   async #probe(ep: Endpoint): Promise<ProbeRecord> {
     const t0 = this.#now();
+    ep.lastFullProbeAt = t0; // Day-one D1 item 9: stamp the full-ladder run so unsupported re-probes are rate-limited.
     const calls0 = ep.calls;
     const notes: string[] = [];
     let chainId: number | null = null;
@@ -1161,8 +1171,13 @@ export class RpcPool {
   }
 
   async #reprobe(): Promise<ProbeRecord[]> {
+    const now = this.#now();
+    // Day-one D1 item 9: an incomplete or never-measured endpoint is re-probed every timer tick (it still needs
+    // measuring); one that is fully measured but only carries a known-unsupported method is re-probed at most
+    // every REPROBE_UNSUPPORTED_MS, so a provider enabling a method is still picked up without the 60 s storm.
     const due = this.#eps.filter((ep) => ep.state !== "disabled"
-      && (ep.incomplete.length > 0 || ep.measured === undefined || (ep.state === "active" && ep.unsupported.size > 0)));
+      && (ep.incomplete.length > 0 || ep.measured === undefined
+        || (ep.state === "active" && ep.unsupported.size > 0 && now - ep.lastFullProbeAt >= REPROBE_UNSUPPORTED_MS)));
     const recs = await Promise.all(due.map((ep) => this.#probe(ep)));
     for (const r of recs) {
       const i = this.probes.findIndex((p) => p.endpoint === r.endpoint);

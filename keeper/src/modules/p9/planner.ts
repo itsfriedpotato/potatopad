@@ -1,5 +1,6 @@
-import { decodeFunctionResult, encodeFunctionData, parseAbi, zeroAddress } from 'viem';
+import { decodeFunctionResult, encodeFunctionData, parseAbi, toEventSelector, zeroAddress } from 'viem';
 import type { Address, Hex, Abi } from 'viem';
+import { event } from './abi.ts';
 import type { Action as SendAction } from '../../core/sender/index.ts';
 import type { ReceiptLike } from '../../core/verify/index.ts';
 import { P9Reader } from './read.ts';
@@ -7,6 +8,10 @@ import type { Launch } from './read.ts';
 import { P9Store } from './persistence.ts';
 import { p9Action, verifyP9 } from './receipts.ts';
 import type { OutcomeDetail } from './receipts.ts';
+import { raiseAlert, resolveAlert } from '../../core/alerts/index.ts';
+import { nullLogger } from '../../core/log/index.ts';
+/** Day-one D1 item 3: LaneExecutor.LockDeferred topic0, precomputed once for opaque-signal detection. */
+const LOCK_DEFERRED_TOPIC = toEventSelector(event('LaneExecutor', 'LockDeferred')).toLowerCase();
 export interface P9Addresses {
     executor: Address;
     router: Address;
@@ -20,10 +25,18 @@ export interface P9Policy {
     rateBlocks: bigint;
     bucketWindow: bigint;
     creatorEpochPage: number;
+    /**
+     * Day-one D1 item 1: optional insurance duty. Present only when the operator turns it on
+     * (config `params.bondRefresh.enabled: true`); undefined means the duty never emits anything.
+     * `cadenceBlocks` is the per-quote re-emit floor and is validated < 120 blocks by config.
+     */
+    bondRefresh?: { cadenceBlocks: bigint } | undefined;
 }
 /** Mandatory execution simulation with logs. eth_call returning 0x alone cannot distinguish a skip. */
 export interface ActionSimulator {
     simulate(action: SendAction, from: Address, block: bigint): Promise<ReceiptLike>;
+    /** Day-one D1 follow-up: true while this simulator is on the eth_call fallback (no proving logs available). */
+    fallbackActive?: boolean;
 }
 export interface PoolCandidate {
     token: Address;
@@ -108,23 +121,52 @@ export class P9Planner {
                 continue;
             }
             const kind = group === 0 ? 'crankBuy' : 'crankLiquidity';
+            // Day-one D1 follow-up: while the eth_call fallback is active, a target that returned a silent no-op
+            // on chain is held off until its backoff expires — the fallback cannot tell a skip from real work,
+            // so without this the same no-op crank would be re-sent every pass. Outside fallback this is a no-op.
+            if (this.simulator.fallbackActive && !this.store.noopBackoffDue(l.token, kind, block))
+                continue;
             const action = p9Action(kind, this.addresses.executor, [l.token], `${l.token}:${kind}`, { token: l.token });
             const simulation = await this.simulator.simulate(action, wallet, block);
             const verdict = verifyP9(simulation, action.proof, action.kind);
-            if (verdict.verdict === 'proved')
+            if (verdict.verdict === 'proved') {
                 out.push(action);
+                this.store.clearCrankSimFail(l.token, group);
+            }
             else {
                 const detail = (verdict.details as OutcomeDetail[] | undefined)?.find(d => d.status === 'skipped');
-                if (detail?.reason !== undefined)
+                if (detail?.reason !== undefined) {
+                    // A known skip reason is a durable explanation, not a failure: reschedule and clear the streak.
                     this.reschedule(l.token, group, detail.reason, block, last, levels[group], levels[group + 2]!);
+                    this.store.clearCrankSimFail(l.token, group);
+                }
+                else {
+                    // Day-one D1 item 2: a crank whose simulation reverts (or proves nothing) with NO skip reason
+                    // used to be dropped silently. Back it off instead of re-simulating every pass, and once it
+                    // has failed twice in a row raise an alert carrying the token, crank group and revert data.
+                    const fails = this.store.recordCrankSimFail(l.token, group, block);
+                    this.store.schedule(l.token, group, block + this.policy.rateBlocks, `SIM-FAIL x${fails} backoff`);
+                    if (fails >= 2)
+                        raiseAlert(this.store.store, nullLogger, `reverted:${l.token}:${group}`, 'warn',
+                            { token: l.token, group, fails, revert: simulation.revert ?? null, verdict: verdict.verdict, unproved: verdict.unproved }, Date.now());
+                }
             }
         }
         if (state.bucketState![4] > 0n) {
+            // Day-one D1 item 3: lockPending > 0 is an opaque stuck-lock signal (the vault is being
+            // redesigned; we read it, never interpret it). Always alert while it is nonzero.
+            raiseAlert(this.store.store, nullLogger, `lock-pending:${l.token}`, 'warn', { token: l.token, lockPending: state.bucketState![4].toString() }, Date.now());
             const retry = p9Action('retryLock', this.addresses.executor, [l.token], `${l.token}:retryLock`, { token: l.token });
+            const simulation = await this.simulator.simulate(retry, wallet, block);
+            // Day-one D1 item 3: any LockDeferred the retry would emit is likewise an opaque signal: alert.
+            if (simulation.logs.some(lg => (lg.topics[0] ?? '').toLowerCase() === LOCK_DEFERRED_TOPIC && lg.address.toLowerCase() === this.addresses.executor))
+                raiseAlert(this.store.store, nullLogger, `lock-deferred:${l.token}`, 'warn', { token: l.token }, Date.now(), { event: true });
             // A known still-failing vault is not sent merely because its transaction would succeed.
-            if (await this.verified(retry, wallet, block))
+            if (verifyP9(simulation, retry.proof, retry.kind).verdict === 'proved')
                 out.push(retry);
         }
+        else
+            resolveAlert(this.store.store, `lock-pending:${l.token}`);
         return out;
     }
     reschedule(token: Address, group: 0 | 1, reason: number, block: bigint, last: bigint, level: bigint, cap: bigint) {
@@ -157,6 +199,35 @@ export class P9Planner {
                 out.push(p9Action('claimDividendsFor', l.escrow, [holder], `${l.token}:dividend:${holder}`, { holder, caller: wallet }));
         });
         return out;
+    }
+    /**
+     * Day-one D1 item 1: QuoteRegistry.refreshBondPrice(quote) insurance duty. Emits at most one refresh
+     * per pass, and only when ALL hold: the duty is enabled (policy.bondRefresh set), the launch's quote is
+     * NOT a USD quote (a USD quote never needs a USD bond-price refresh), the launch has not bonded yet, its
+     * reference tick is within the hook's own BOND_NEAR_TICKS band of the bond tick, and the per-quote cadence
+     * floor (< 120 blocks) has elapsed. The simulation in plan() is still authoritative: a refresh that would
+     * not change the stored price simulates to (0,false), emits no BondPriceUpdated, and is refused there — so
+     * this never sends a no-op. Defaults OFF; turning it on is config only.
+     */
+    async bondRefresh(l: Launch, block: bigint): Promise<SendAction[]> {
+        const cfg = this.policy.bondRefresh;
+        if (!cfg || !this.store.bondRefreshDue(l.quote, block))
+            return [];
+        if (await this.reader.call<boolean>('QuoteRegistry', this.addresses.quoteRegistry, 'isUsd', [l.quote], block))
+            return [];
+        if (await this.reader.call<boolean>('TaxHook', l.hook, 'bonded', [], block))
+            return [];
+        const [live, refTick, near] = await Promise.all([
+            this.reader.call<readonly [number, bigint]>('TaxHook', l.hook, 'bondTickLive', [], block),
+            this.reader.call<number>('TaxHook', l.hook, 'effectiveRefTick', [], block),
+            this.reader.call<bigint>('TaxHook', l.hook, 'BOND_NEAR_TICKS', [], block),
+        ]);
+        const bondTick = live[0];
+        // Symmetric band around the bond tick; the hook publishes the exact width (BOND_NEAR_TICKS).
+        if (BigInt(Math.abs(bondTick - refTick)) > (near < 0n ? -near : near))
+            return [];
+        this.store.scheduleBondRefresh(l.quote, block + cfg.cadenceBlocks);
+        return [p9Action('refreshBondPrice', this.addresses.quoteRegistry, [l.quote], `registry:refreshBondPrice:${l.quote}`, { quote: l.quote })];
     }
     /** Bounded epoch pages; caller rotates the returned cursor forever so closed epochs remain claimable. */
     async creators(l: Launch, wallet: Address, block: bigint, startEpoch: bigint) {
