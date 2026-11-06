@@ -1,3 +1,5 @@
+// Superseded 2026-10-19 (run C6) by recompute-selectors-c6.py, which reads the final contract build: these vendored ABIs
+// predate AF-121, so the `Launched` row below (0xbeab4017…) is the pre-AF-121 topic0 and no longer the current one.
 // Audit round 2 (R2-S-2, 2026-10-13): recompute every selector / topic in SITE_SPEC_FOR_POTATO.md and Appendices A, B.
 // ABI items from the vendored ABIs at origin/portal9/keeper-followup (keeper/abi/p9), read with `git show`;
 // items not vendored (ArgusV6LaunchMath, historical struct shapes, the salt) from the Solidity text at
