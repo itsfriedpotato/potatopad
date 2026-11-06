@@ -184,3 +184,12 @@ pinned block, read-only, through Foundry's cache) and the full-line unit e2e.
 fallback, bond freshness, `setPricePools` clearing), LaunchMath separately from the Portal (digest, EIP-3009, Permit2,
 anchor ticks). **Still not mutated:** Locker, LineControl, the price readers, the factories (other than BasketFactory),
 the rest of the Token. The audit run is one full pass at 256 × 500 on the audit-tag commit (v2.20 R15b Q7).
+
+## 8. The v4 quote add-on (round 8, 2026-11-06)
+
+The add-on (`contracts-portal9-addon/`) has its own lists, `tools/mutate/mutants-addon/` (`make addon-mutate`), and its own
+results, [`../addon/mutation/SUMMARY.md`](../addon/mutation/SUMMARY.md). Its 2026-11-01 run reported 216 mutants, 214
+killed and 2 equivalent; the lists then held 228 (D12-D23 were added after it), and one of the two equivalents, D4, is
+killable. Round 8 added a test that kills D4, 28 mutants for its contract fixes (C1, C2, C4) and re-pointed 8: **256
+mutants. The 38 new, changed or re-decided ones were run: 38 killed.** The other 218 were not re-run in round 8. S10 stays
+the one recorded equivalent. Details: `docs/portal9/audit/round8/FIXES_ADDON.md`.

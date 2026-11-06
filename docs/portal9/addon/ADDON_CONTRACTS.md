@@ -20,7 +20,8 @@ built, and the reader enforces that: a feed with no band never prices, and a ban
    | Portal 8 | `0x20CC` | both | `0xc3d6…20cc`, Portal 8 `0xeed7…5D93` |
 
    `setNamedHook` keeps that refusal exactly as built, with no code-hash exception. Fork case (h) shows it refusing both real
-   addresses. **Whether these known hook families could later be trusted for M3 is a question for the external auditor,
+   addresses. Since round 8 (C4) naming also refuses any swap callback (BEFORE_SWAP, AFTER_SWAP), which both families
+   carry too, so the refusal no longer rests on the return-delta flags alone. **Whether these known hook families could later be trusted for M3 is a question for the external auditor,
    alongside AF-350.** It would need the auditor to accept that those hooks' tax legs leave slot0 as the curve price.
 
    Portal 9 TaxHooks (`0x28EC`, also with return-delta flags) are unaffected. They pass as the launch's own hook, verified
@@ -91,7 +92,7 @@ primary and price alone. Both are stateless.
 |---|---|
 | Safe | `setKeeper`, `setNamedHook`, `addFeed`, `setFeedParams`, `setBand`, `removeFeed` |
 | Keeper | `pokeChecked` only. There is no permissionless poke |
-| Anyone | `consult`, `feed`, `keyOf`, `observation`, `assetOfPool`, `isKeeper`, `isNamedHook` |
+| Anyone | `consult`, `feed`, `keyOf`, `observation`, `assetOfPool`, `isKeeper`, `isNamedHook`, `namedHookCodehash`, `feedHookCodehash`, `gapEndOf` |
 
 **Refusals**
 
@@ -101,10 +102,14 @@ primary and price alone. Both are stateless.
 | `pokeChecked` | `NotKeeper` | caller isn't a keeper (the Safe isn't one either) |
 | `setKeeper`, `setNamedHook` | `ZeroAddress` | address 0 |
 | `setNamedHook(on)` | `HookHasReturnDelta` | the address carries BEFORE_ or AFTER_SWAP_RETURNS_DELTA |
+| `setNamedHook(on)` | `HookGatesSwaps` | the address carries BEFORE_SWAP or AFTER_SWAP: a hook that runs on a swap can refuse one (round 8 C4) |
+| `setNamedHook(on)` | `HookHasNoCode` | the address has no code: code deployed later would be trusted unseen (C4) |
 | `addFeed` | `FeedExists` / `PoolFeedExists` | the asset, or the pool, already has a feed |
 | `addFeed` | `AssetNotInKey` | asset 0, or not a currency of the key |
 | `addFeed` | `BadCounter` | the other currency is neither USDC nor native, or the asset is USDC |
 | `addFeed` | `HookNotAllowed` | the hook is not 0, not named, and not `portal.launches(asset).hook` |
+| `addFeed` | `NamedHookDynamicFee` | a named hook on a dynamic-fee key: its owner would set the fee (C4). A launch's own hook is exempt: Portal 9 keys are dynamic-fee by design |
+| `addFeed`, `pokeChecked` | `HookCodeChanged` | a named hook's EXTCODEHASH is not the one pinned at naming (C4) |
 | `addFeed`, `pokeChecked` | `PoolManagerUnlocked` | the PoolManager is unlocked |
 | `addFeed` | `PoolNotInitialized` | the pool has no price |
 | `addFeed`, `setFeedParams` | `BadFeedParams` | see the bounds in §3 |
@@ -116,6 +121,7 @@ primary and price alone. Both are stateless.
 | `consult` | `ShortHistory` | the ring's oldest sample is after the window's start |
 | `consult` | `Stale` | the latest sample is older than `maxAge` |
 | `consult` | `TooFewSamples` | fewer than `minSamples` samples inside the window |
+| `consult` | `GapInWindow` | the window starts before `gapEndOf(asset)`, the first sample after the feed's latest gap (round 8 C1) |
 | `consult` | `LiquidityBelowFloor` | the latest sampled liquidity is under the feed's floor |
 | `consult` | `WindowLiquidityBelowFloor` | the window's harmonic-mean liquidity is under the feed's floor (it carries the mean) |
 
@@ -126,8 +132,27 @@ A poke inside `minSpacing` is not refused: it returns `false`, changes nothing a
 the reader reports the pool as (asset, USDC), and a USD quote takes no pools. Baskets hold no pools; they read their
 constituents' routes, so the one check covers them. A route on another recorder doesn't block removal.
 
-**Events:** `KeeperSet`, `NamedHookSet`, `FeedAdded`, `FeedParamsSet`, `BandSet`, `FeedRemoved`, `Sampled`. Setters give old
-and new values.
+**Events:** `KeeperSet`, `NamedHookSet`, `NamedHookPinned`, `FeedAdded`, `FeedParamsSet`, `BandSet`, `FeedRemoved`,
+`Sampled`, `GapRecorded`. Setters give old and new values.
+
+**The gap rule (round 8 C1).** A stored sample that comes more than `maxAge` after the one before it (the feed's `maxAge`
+at that poke) ends a gap: its time is written to `gapEndOf` and `GapRecorded` is emitted. `consult` refuses any window
+that starts before it. So no passing window holds a gap, every interval in it is at most `maxAge`, and one held sample
+weighs at most `maxAge / window` (25% at 150 / 600). After an outage the feed reads again one full window after the
+keeper's first new sample. Before this rule, a 20-minute outage through a 30% fall held the old tick for 55% of the first
+passing window at `minSamples` 10 (the read 21.7% above the fallen price) and 30% at 15 (11.3%):
+`test/unit/OutageGap.t.sol`, whose first version (`90bf6508`) measured it on the old contract. The `Feed` struct and every
+earlier function, event and error are unchanged; `gapEndOf` is a separate mapping, one more cold read in `consult`.
+
+**Named hooks are pinned (round 8 C4).** `setNamedHook(hook, true)` pins the hook's EXTCODEHASH (`namedHookCodehash`,
+event `NamedHookPinned`); un-naming clears it. `addFeed` on a named hook refuses a dynamic-fee key and a hook whose code
+is not the pin, and copies the pin to the feed (`feedHookCodehash`). `pokeChecked` refuses while the hook's code hash is not
+the feed's pin, so the feed's reads refuse `Stale` within `maxAge`; it samples again if the code matches again. Re-naming
+re-pins for new feeds only: a live feed keeps its pin, and moving it to new code is `removeFeed` and `addFeed` (a fresh
+history). A launch's own hook and a hookless feed have no pin. **The pin's limit:** under EIP-6780 deployed code cannot
+change in place, so the pin catches an address named before its code existed and a redeploy at the same address, but NOT
+a proxy upgrade, since a delegating proxy keeps its own code hash. Never naming a proxy, or a hook whose logic lives in
+another contract, stays the Safe's check before `setNamedHook`.
 
 **`consult` returns** `(meanTick, harmonicMeanLiquidity, latestLiquidity, bandLo, bandHi, nativeCounter)`. When it refuses, the
 keeper and tooling still have the latest liquidity at `observation(asset, feed(asset).index).liq` and in `Sampled`, and
@@ -167,9 +192,16 @@ time. The mean is `window × 2^128 / delta`. The reader stays a pure view over r
 
 - `setPrice(asset, priceUsd1e18, expiry, overrideMaxChange)`. Safe only. Refuses: asset 0 or USDC (`BadAsset`); price 0 or
   above 192 bits (`BadPrice`, since the bond path stores 192); `expiry ≤ now` or beyond `now + maxExpirySpan` (`BadExpiry`);
-  a change above 50% of the last price set, unless `overrideMaxChange` is true (`ChangeTooLarge`). The override shows in
-  the event.
-- `clearPrice(asset)`. Safe only. Added for incidents: it stops a wrong price at once.
+  a change above 50% of the baseline, unless `overrideMaxChange` is true (`ChangeTooLarge`); and, without the flag, a
+  second, different price in the block the baseline was set in (`OneChangePerBlock`; the same price, a new expiry only,
+  passes). The override shows in the event.
+- **The baseline (round 8 C2)** is `baselineOf(asset)`: the last price set and its block, written by `setPrice` only.
+  Before round 8 the limit compared with `priceOf`, which `clearPrice` deletes, so clear then set moved the price any
+  amount with `overrideUsed` false. Only an asset's very first price now has no limit. One Safe transaction, a batch
+  included, moves the price at most 50% without the flag; separate transactions can still compound 50% steps, each one
+  signed on its own and recorded on chain.
+- `clearPrice(asset)`. Safe only. Added for incidents: it stops a wrong price at once. It leaves the baseline, so a
+  correction more than 50% away from the cleared price needs the flag.
 - **Spec:** `factory` = feed, `pool` = asset, `v4Key` empty, `twapWindow` 0, `minLiquidity` > 0 (required by the registry,
   ignored here).
 - `read` refuses `BadWindow`, `NoPrice` and `Expired`. A price is valid through its expiry second.
@@ -190,7 +222,7 @@ time. The mean is `window × 2^128 / delta`. The reader stays a pure view over r
 |---|---|---|---|
 | `minSpacing` | 30 s | 1 – 3,600 s | D1 proved 12 s. At 30 s a feed costs about $5.7 a day while its ring fills (about 2 hours) and about $3.7 after, scaling D2's $4.2 by the gas in §4. The ring then spans 7,680 s |
 | `maxAge` | 150 s | `minSpacing` – 10 × `minSpacing` | five missed slots before the quote pauses |
-| `minSamples` | 10 | 1 – 255 | half the slots in a 600-s window at 30 s |
+| `minSamples` | 15 | 1 – 255 | three quarters of the slots in a 600-s window at 30 s. Round 8 C1 raised it from 10; the gap rule (§2.1) is what bounds an outage, this bounds a thinly sampled window |
 | `twapWindow` | 600 s | ≥ 600 s, and `minSamples × 2 × minSpacing ≥ window` | design §6.5's floor |
 | Feed floor, route `minLiquidity` | 25% of the pool's liquidity at admission | > 0 | D1's setting. **Each applies to the latest sample and to the window's harmonic mean,** so it refuses a drained pool and a window that was thin (run D2b) |
 | Band, real assets | ±50% of the 7-day range | `0 < lo < hi` | design §8. Reset when the price nears an edge |
@@ -208,8 +240,10 @@ time. The mean is `window × 2^128 / delta`. The reader stays a pure view over r
   liquidity before **every** sample and removes it after still does, paying for that each time. With a pool at `L` between
   spikes, the spiked share of the window's time must be at least `1 − L / floor`: half the window at half the floor, 90% at a
   tenth of it. Only the band bounds the price from there.
-- After a keeper outage the window still weighs the tick held through the gap, until new samples replace it. `minSamples`
-  and `maxAge` bound how soon it prices again, not how much of the window is old.
+- After a keeper outage the gap rule (§2.1) refuses until a full window has passed since the keeper's first new sample,
+  so no window holds the gap. A held interval up to `maxAge` is not a gap: one sample can still weigh `maxAge / window`
+  (25% at the defaults). Before round 8 this bullet read "`minSamples` and `maxAge` bound how soon it prices again, not
+  how much of the window is old"; that is what C1 found.
 - A compromised keeper can pick when to sample and can pass any `maxDevTicks`, so it can steer the average, inside the band.
 
 ## 4. Gas
@@ -262,8 +296,9 @@ Every step is a Safe transaction after 12.11b, never on deploy day. Deploying th
 
 **To enable an asset under M3:**
 
-1. Only for a named hook: `recorder.setNamedHook(hook, true)`
-2. `recorder.addFeed(fullKey, asset, 30, 150, 10, floor)`
+1. Only for a named hook: `recorder.setNamedHook(hook, true)`. The hook must have code and no swap callback, and its
+   key a static fee (round 8 C4). Before it, read the hook's runtime code: it pins the code hash, not a proxy's logic
+2. `recorder.addFeed(fullKey, asset, 30, 150, 15, floor)`
 3. The keeper feeds it, for ≥ 7 days under DR-C-110 (a) as design §6.5 reads it. It can gather history but cannot price yet
 4. `recorder.setBand(asset, lo, hi)`
 5. `QuoteRegistry.admitQuote(asset, TOKEN, false, minCrankRaw, 0)`
@@ -299,12 +334,13 @@ The script refuses a config whose Safe or Portal isn't the line's, and any addre
 
 | Contract | Address |
 |---|---|
-| `ArgusV6V4PriceRecorder` | `0xA3A5e606504b474c735F00f9f0CFFa2Db0C037a2` (D2: `0x8881…9565`) |
-| `ArgusV6V4RecordedTwapReader` | `0x78f759D30D942d0707546835268f1E15D29FC893` (D2: `0x61A6…0905`) |
-| `ArgusV6SafePriceFeed` | `0xEB3CF340b5780CC08088f5D982a777f36f05222f` |
-| `ArgusV6SafePriceReader` | `0x27A5e7b1DA325d5902B5d9A0EF7d89fF4E3749D0` |
+| `ArgusV6V4PriceRecorder` | `0x8Ed6313e29635B58aC91a4cd46574e80EdD6668c` (D2b: `0xA3A5…37a2`) |
+| `ArgusV6V4RecordedTwapReader` | `0xb8DDFA584f2c106F493309dc8C4099F3D6F4Dc2d` (D2b: `0x78f7…C893`) |
+| `ArgusV6SafePriceFeed` | `0xd3045Ec0102FEBC199F882E8edD845C65046e402` (D2b: `0xEB3C…222f`) |
+| `ArgusV6SafePriceReader` | `0x9B9150671beF54476CB6c52E571bd8409806C2d4` (D2b: `0x27A5…49D0`) |
 
-The recorder and its reader moved in run D2b; the M1 pair did not change. `addon-config.anvil.json` holds only constructor
+All four moved in round 8 (C1, C2, C4: the readers' metadata names the contracts they import). The recorder and its reader
+also moved in run D2b. Rehearsal logs and outputs in this folder (`a23/`, `D3-*`) keep the addresses they ran at. `addon-config.anvil.json` holds only constructor
 inputs, so it did not change. The same four addresses came from `forge clean` then `make addon-predict`, and from a copy of
 the tree at another path with the predicted file removed first (byte-identical file).
 
@@ -316,12 +352,14 @@ Any contract edit moves these. `test_committedPredictedFile_matchesThisBuild` fa
 |---|---|---|
 | `test/unit/Recorder.t.sol` | 62 | every role and refusal, boundaries, events, `removeFeed`, overflow at the extreme ticks |
 | `test/unit/RecordedTwapReader.t.sol` | 29 | spec shape, refusals, band edges, the native rescale, the route floor on both liquidity values, the real registry |
-| `test/unit/SafePriceFeed.t.sol` | 19 | M1's roles, refusals, maximum change, the real registry on both paths |
+| `test/unit/SafePriceFeed.t.sol` | 22 | M1's roles, refusals, maximum change, the baseline kept through `clearPrice` and one change per block (round 8 C2), the real registry on both paths |
 | `test/unit/WindowLiquidity.t.sol` | 30 | the floor over the window: a spike, steady depth, liquidity 0, the exact boundary at every window offset, the extremes; hand-worked means and a fuzz against exact rationals |
-| `test/unit/RingAndTwap.t.sol` | 6 | fuzz and invariants against a reference model: plain arrays, each window integrated directly, now the mean tick and the harmonic mean |
+| `test/unit/RingAndTwap.t.sol` | 7 | fuzz and invariants against a reference model: plain arrays, each window integrated directly, the mean tick, the harmonic mean and (round 8) the gap rule |
+| `test/unit/OutageGap.t.sol` | 6 | round 8 C1: the 20-minute outage case (its first version, `90bf6508`, measured the old contract), the gap rule's boundaries |
+| `test/unit/NamedHookPin.t.sol` | 11 | round 8 C4: swap callbacks and code refused at naming, the pin, a dynamic-fee key, a poke refused on changed code |
 | `test/unit/ReadGas.t.sol` | 6 | cold reads on full rings; both paths; three-token baskets; a storing poke, fresh and wrapped |
-| `test/unit/RealPoolManager.t.sol` | 4 | the real v4 PoolManager's slots, its unlock slot, hook addresses |
-| `test/unit/DeployAddon.t.sol` | 8 | salts, predictions, collisions, the committed JSON, the simulate path |
+| `test/unit/RealPoolManager.t.sol` | 5 | the real v4 PoolManager's slots, its unlock slot, hook addresses, a dynamic-fee key on a named hook |
+| `test/unit/DeployAddon.t.sol` | 18 | salts, predictions, collisions, the line file's count (round 8 T18), the committed JSON, the simulate path |
 | `test/fork/AddonFork.t.sol` | 15 | cases (a)–(i) on a deployed line, at the predicted addresses. (i) is the liquidity spike on the real WETH/USDC pool |
 
 **Run the fork suite** (D1's method; local-only departures restored after). `rpc_pacer.py` holds every request that reaches the
@@ -340,7 +378,10 @@ ADDON_FORK_RPC=http://127.0.0.1:8590 make -C contracts-portal9 addon-test-fork
 hooks and prices, but those pools hold no in-range liquidity at this block, so the test adds its own around the pool's price.
 Case (i) raises the feed's floor above the real pool's depth, so the pool reads as thin.
 
-**Mutation:** `make -C contracts-portal9 addon-mutate`. 216 mutants (D2's 191, re-pointed where the lines changed, and 25 new ones of the cumulative, the mean and the route floor): **214 killed, 0 survived, 2 recorded as not killed.** D2's first run left 3 survivors. R18 and R80 were real test gaps and now have tests. S10 is equivalent (an unset price always has expiry 0, so the expiry check already refuses it). D4 is a guard no test reaches: it checks that the committed line file holds 18 addresses, and only a corrupted file would fail it. Mutants run against the unit suites only, not the fork suite. Details: `docs/portal9/addon/mutation/SUMMARY.md`.
+**Mutation (round 8):** the lists hold **256**: the 228 below the next sentence's run (it predated D12-D23), plus 28 for
+round 8's fixes. D4 is killed by `test_check_refusesALineFileThatDoesNotHold18`, so it is no longer recorded as equivalent.
+The 38 new, changed or re-decided mutants were run in round 8, 38 killed; the rest were not re-run (`mutation/SUMMARY.md`).
+**Mutation (run D2b):** `make -C contracts-portal9 addon-mutate`. 216 mutants (D2's 191, re-pointed where the lines changed, and 25 new ones of the cumulative, the mean and the route floor): **214 killed, 0 survived, 2 recorded as not killed.** D2's first run left 3 survivors. R18 and R80 were real test gaps and now have tests. S10 is equivalent (an unset price always has expiry 0, so the expiry check already refuses it). D4 is a guard no test reaches: it checks that the committed line file holds 18 addresses, and only a corrupted file would fail it. Mutants run against the unit suites only, not the fork suite. Details: `docs/portal9/addon/mutation/SUMMARY.md`.
 
 ## 9. Run D3: the deploy tooling
 

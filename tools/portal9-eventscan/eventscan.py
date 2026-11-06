@@ -281,7 +281,9 @@ ADDON_DOCS = os.path.join(REPO, "docs", "portal9", "addon")
 ADDON_ROLES = {"V4PriceRecorder": "ArgusV6V4PriceRecorder", "V4RecordedTwapReader": "ArgusV6V4RecordedTwapReader",
                "SafePriceFeed": "ArgusV6SafePriceFeed", "SafePriceReader": "ArgusV6SafePriceReader"}
 ADDON_CLASSES = {"V4PriceRecorder": {"KeeperSet": ADDON, "NamedHookSet": ADDON, "FeedAdded": ADDON, "FeedParamsSet": ADDON,
-                                     "BandSet": ADDON, "FeedRemoved": ADDON, "Sampled": ACTIVITY},
+                                     "BandSet": ADDON, "FeedRemoved": ADDON, "Sampled": ACTIVITY,
+                                     # round 8 (C4, C1): the pin comes with each NamedHookSet(on); a gap's end is a sample
+                                     "NamedHookPinned": ADDON, "GapRecorded": ACTIVITY},
                  "SafePriceFeed": {"PriceSet": ADDON, "PriceCleared": ADDON},
                  "V4RecordedTwapReader": {}, "SafePriceReader": {}}
 

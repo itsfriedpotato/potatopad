@@ -1,7 +1,8 @@
 {
   "_comment": "Run B18: the add-on's ABIs, vendored exactly as built (`.abi` of contracts-portal9-addon/out/<Name>.sol/<Name>.json). Not the line's: abi/p9 and scripts/vendor-p9.ts are untouched.",
-  "branch": "portal9/v4-quote-addon",
-  "commit": "da459cd130e0a6a9d356b2676fbcfae370a5104e",
+  "branch": "fix/r8-addon",
+  "commit": "7cb8fc8915b0f07e9ea81d52dc2f0c6d01b92eaa",
+  "_round8": "Re-vendored the same way at round 8's add-on fixes (C1, C2, C4; docs/portal9/audit/round8/FIXES_ADDON.md). Additions only: every entry of the B18 ABIs (da459cd1) is unchanged. ArgusV6V4PriceRecorder adds gapEndOf, namedHookCodehash, feedHookCodehash, the errors GapInWindow, HookGatesSwaps, HookHasNoCode, HookCodeChanged, NamedHookDynamicFee and the events GapRecorded, NamedHookPinned; ArgusV6SafePriceFeed adds baselineOf and OneChangePerBlock. The two readers are byte-identical.",
   "build": "contracts-portal9-addon/foundry.toml (solc 0.8.26, cancun, via-IR, 200 runs)",
   "contracts": ["ArgusV6V4PriceRecorder", "ArgusV6V4RecordedTwapReader", "ArgusV6SafePriceFeed", "ArgusV6SafePriceReader"]
 }

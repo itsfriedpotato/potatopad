@@ -36,6 +36,10 @@ contract RingModel is Test {
     uint128 public floorLiq = 1_000;
     uint256 public stores;
     uint256 public skips;
+    /// @dev The gap rule (round 8 C1): the time of the latest stored sample that came more than maxAge after the one
+    ///      before it, with maxAge as it stood at that poke.
+    uint256 public gapEnd;
+    uint256 public gaps;
 
     enum Out {
         Ok,
@@ -44,6 +48,7 @@ contract RingModel is Test {
         Short,
         Stale,
         Few,
+        Gap,
         Floor,
         WindowFloor
     }
@@ -105,6 +110,10 @@ contract RingModel is Test {
         stored = rec.pokeChecked(asset, curTick, 0);
         if (stored) {
             ++stores;
+            if (vm.getBlockTimestamp() - ts[ts.length - 1] > maxAge) {
+                gapEnd = vm.getBlockTimestamp();
+                ++gaps;
+            }
             ts.push(uint32(vm.getBlockTimestamp()));
             ticks.push(curTick);
             liqs.push(curLiq);
@@ -181,6 +190,7 @@ contract RingModel is Test {
             else break;
         }
         if (inside < minSamples) return (Out.Few, 0, 0, 0);
+        if (gapEnd > target) return (Out.Gap, 0, 0, 0);
         if (liqs[last] < floorLiq) return (Out.Floor, 0, 0, 0);
         uint256 full = (uint256(window) << 128) / sumDown;
         hm = full > type(uint128).max ? type(uint128).max : uint128(full);
@@ -212,6 +222,7 @@ contract RingModel is Test {
             else if (want == Out.Short) wantSel = R.ShortHistory.selector;
             else if (want == Out.Stale) wantSel = R.Stale.selector;
             else if (want == Out.Few) wantSel = R.TooFewSamples.selector;
+            else if (want == Out.Gap) wantSel = R.GapInWindow.selector;
             else if (want == Out.Floor) wantSel = R.LiquidityBelowFloor.selector;
             else if (want == Out.WindowFloor) wantSel = R.WindowLiquidityBelowFloor.selector;
             else revert("consult refused where the model passes");
@@ -310,6 +321,10 @@ contract RingInvariantTest is Test {
     function invariant_consultAgreesWithTheModel() public view {
         m.check(600);
         m.check(120);
+    }
+
+    function invariant_gapEndAsModelled() public view {
+        assertEq(m.rec().gapEndOf(m.asset()), m.gapEnd(), "gapEndOf");
     }
 
     function invariant_ringBookkeeping() public view {

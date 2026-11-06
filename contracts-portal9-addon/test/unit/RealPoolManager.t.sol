@@ -13,6 +13,7 @@ import {PoolKey} from "v4-core/types/PoolKey.sol";
 import {PoolId} from "v4-core/types/PoolId.sol";
 import {Currency} from "v4-core/types/Currency.sol";
 import {Hooks} from "v4-core/libraries/Hooks.sol";
+import {LPFeeLibrary} from "v4-core/libraries/LPFeeLibrary.sol";
 import {TickMath} from "v4-core/libraries/TickMath.sol";
 import {StateLibrary} from "v4-core/libraries/StateLibrary.sol";
 import {ArgusV6V4PriceRecorder as R} from "../../src/ArgusV6V4PriceRecorder.sol";
@@ -92,7 +93,7 @@ contract RealPoolManagerTest is Test {
     }
 
     function test_real_namedHook_acceptedOnARealPool_flaggedOneRefused() public {
-        address plain = address(uint160(0x7777 << 14) | Hooks.AFTER_SWAP_FLAG);
+        address plain = address(uint160(0x7777 << 14) | Hooks.BEFORE_ADD_LIQUIDITY_FLAG);
         vm.etch(plain, hex"00");
         PoolKey memory k = _key(plain);
         pm.initialize(k, TickMath.getSqrtPriceAtTick(0));
@@ -101,10 +102,34 @@ contract RealPoolManagerTest is Test {
         rec.addFeed(k, address(asset), 30, 150, 10, 1);
         rec.setNamedHook(plain, true);
         rec.addFeed(k, address(asset), 30, 150, 10, 1);
+        assertEq(rec.feedHookCodehash(address(asset)), keccak256(hex"00"));
         address rd = address(uint160(0x7778 << 14) | Hooks.AFTER_SWAP_FLAG | Hooks.AFTER_SWAP_RETURNS_DELTA_FLAG);
         vm.expectRevert(abi.encodeWithSelector(R.HookHasReturnDelta.selector, rd));
         rec.setNamedHook(rd, true);
+        address gate = address(uint160(0x7779 << 14) | Hooks.AFTER_SWAP_FLAG);
+        vm.etch(gate, hex"00");
+        vm.expectRevert(abi.encodeWithSelector(R.HookGatesSwaps.selector, gate));
+        rec.setNamedHook(gate, true);
         vm.stopPrank();
+    }
+
+    /// @dev Round 8 C4: a dynamic-fee pool on a named hook is a real v4 pool (the PoolManager accepts it), and the
+    ///      recorder refuses it; the same hook on a static-fee key is accepted.
+    function test_real_namedHook_dynamicFeeKeyRefused() public {
+        address plain = address(uint160(0x777A << 14) | Hooks.BEFORE_ADD_LIQUIDITY_FLAG);
+        vm.etch(plain, hex"00");
+        PoolKey memory k = _key(plain);
+        k.fee = LPFeeLibrary.DYNAMIC_FEE_FLAG;
+        pm.initialize(k, TickMath.getSqrtPriceAtTick(0));
+        vm.startPrank(SAFE);
+        rec.setNamedHook(plain, true);
+        vm.expectRevert(abi.encodeWithSelector(R.NamedHookDynamicFee.selector, plain));
+        rec.addFeed(k, address(asset), 30, 150, 10, 1);
+        vm.stopPrank();
+        k.fee = 2500;
+        pm.initialize(k, TickMath.getSqrtPriceAtTick(0));
+        vm.prank(SAFE);
+        rec.addFeed(k, address(asset), 30, 150, 10, 1);
     }
 
     function test_real_nativeCounterPool() public {

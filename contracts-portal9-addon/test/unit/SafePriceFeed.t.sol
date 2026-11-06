@@ -43,6 +43,10 @@ contract SafePriceFeedTest is AddonUnitBase {
         feed.setPrice(address(asset), p, _exp(secs), false);
     }
 
+    function _nextBlock() internal {
+        vm.roll(vm.getBlockNumber() + 1);
+    }
+
     function _id() internal view returns (bytes32) {
         return bytes32(uint256(uint160(address(asset))));
     }
@@ -108,6 +112,7 @@ contract SafePriceFeedTest is AddonUnitBase {
         vm.expectEmit(true, true, true, true);
         emit PriceSet(address(asset), 0, 0, 2e18, _exp(1 days), false);
         _set(2e18, 1 days);
+        _nextBlock();
         vm.expectEmit(true, true, true, true);
         emit PriceSet(address(asset), 2e18, _exp(1 days), 3e18, _exp(2 days), false);
         _set(3e18, 2 days);
@@ -120,7 +125,9 @@ contract SafePriceFeedTest is AddonUnitBase {
         feed.setPrice(address(asset), 150e18 + 1, _exp(1 days), false);
         vm.expectRevert(abi.encodeWithSelector(Feed.ChangeTooLarge.selector, 100e18, 50e18 - 1));
         feed.setPrice(address(asset), 50e18 - 1, _exp(1 days), false);
+        _nextBlock();
         feed.setPrice(address(asset), 150e18, _exp(1 days), false); // exactly +50%
+        _nextBlock();
         feed.setPrice(address(asset), 75e18, _exp(1 days), false); // exactly -50%
         vm.stopPrank();
         (uint192 p,) = feed.priceOf(address(asset));
@@ -146,6 +153,7 @@ contract SafePriceFeedTest is AddonUnitBase {
     function testFuzz_maxChange(uint128 oldP, uint128 newP) public {
         vm.assume(oldP > 0 && newP > 0);
         _set(oldP, 1 days);
+        _nextBlock();
         uint256 diff = newP > oldP ? uint256(newP) - oldP : uint256(oldP) - newP;
         bool tooLarge = diff * 2 > oldP;
         vm.prank(SAFE);
@@ -153,7 +161,8 @@ contract SafePriceFeedTest is AddonUnitBase {
         feed.setPrice(address(asset), newP, _exp(1 days), false);
     }
 
-    function test_clearPrice_stopsAtOnce_clearsTheBaseline() public {
+    /// @dev Round 8 C2: clear then set used to move the price any amount without the flag.
+    function test_clearPrice_stopsAtOnce_keepsTheBaseline() public {
         _set(100e18, 1 days);
         vm.expectEmit(true, true, true, true);
         emit PriceCleared(address(asset), 100e18, _exp(1 days));
@@ -162,9 +171,58 @@ contract SafePriceFeedTest is AddonUnitBase {
         (uint192 p, uint64 e) = feed.priceOf(address(asset));
         assertEq(p, 0);
         assertEq(e, 0);
+        (uint192 bp, uint64 bb) = feed.baselineOf(address(asset));
+        assertEq(bp, 100e18, "the baseline survives the clear");
+        assertEq(bb, vm.getBlockNumber());
         vm.expectRevert(IArgusV6PriceReader.NoPrice.selector);
         r1.read(_pr());
-        _set(1_000e18, 1 days); // no baseline: no limit
+        _nextBlock();
+        vm.startPrank(SAFE);
+        vm.expectRevert(abi.encodeWithSelector(Feed.ChangeTooLarge.selector, 100e18, 1_000e18));
+        feed.setPrice(address(asset), 1_000e18, _exp(1 days), false);
+        feed.setPrice(address(asset), 150e18, _exp(1 days), false); // within 50% of the cleared price
+        vm.stopPrank();
+    }
+
+    function test_clearPrice_thenOverride_movesTheBaseline() public {
+        _set(100e18, 1 days);
+        vm.startPrank(SAFE);
+        feed.clearPrice(address(asset));
+        vm.expectEmit(true, true, true, true);
+        emit PriceSet(address(asset), 0, 0, 1_000e18, _exp(1 days), true);
+        feed.setPrice(address(asset), 1_000e18, _exp(1 days), true);
+        vm.stopPrank();
+        (uint192 bp,) = feed.baselineOf(address(asset));
+        assertEq(bp, 1_000e18);
+    }
+
+    /// @dev Round 8 C2, compounding: one Safe batch of 50% steps used to multiply them without the flag.
+    function test_oneChangePerBlock_aBatchCannotCompound() public {
+        _set(100e18, 1 days);
+        _nextBlock();
+        vm.startPrank(SAFE);
+        feed.setPrice(address(asset), 150e18, _exp(1 days), false);
+        vm.expectRevert(abi.encodeWithSelector(Feed.OneChangePerBlock.selector, 150e18, 225e18));
+        feed.setPrice(address(asset), 225e18, _exp(1 days), false); // 1.5 x 1.5 in one block
+        vm.expectRevert(abi.encodeWithSelector(Feed.OneChangePerBlock.selector, 150e18, 150e18 - 1));
+        feed.setPrice(address(asset), 150e18 - 1, _exp(1 days), false); // any other price, however close
+        feed.setPrice(address(asset), 150e18, _exp(2 days), false); // the same price: a new expiry only
+        feed.setPrice(address(asset), 225e18, _exp(1 days), true); // the flag: the signers meant it
+        vm.stopPrank();
+        (uint192 p, uint64 e) = feed.priceOf(address(asset));
+        assertEq(p, 225e18);
+        assertEq(e, _exp(1 days));
+        _nextBlock();
+        _set(300e18, 1 days); // the next block, against the new baseline
+    }
+
+    function test_firstPriceEver_noLimit_baselineRecorded() public {
+        (uint192 bp0,) = feed.baselineOf(address(asset));
+        assertEq(bp0, 0);
+        _set(type(uint192).max, 1 days);
+        (uint192 bp, uint64 bb) = feed.baselineOf(address(asset));
+        assertEq(bp, type(uint192).max);
+        assertEq(bb, vm.getBlockNumber());
     }
 
     // ---------------------------------------------------------------- the reader
@@ -314,6 +372,7 @@ contract SafePriceFeedTest is AddonUnitBase {
         reg.setPricePools(address(asset), _spec(address(feed), address(asset), 0, 1), 0);
         vm.stopPrank();
         reg.refreshBondPrice(address(asset));
+        _nextBlock();
         _set(50e18, 1 days);
         (uint256 price,,) = reg.priceUsd(address(asset));
         assertEq(price, 50e18);

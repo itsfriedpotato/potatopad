@@ -70,6 +70,19 @@ contract DeployHarness is AddonDeployBase {
     }
 }
 
+/// @notice The harness over another line file (round 8 T18: a file one contract short).
+contract OtherLineHarness is DeployHarness {
+    string internal path;
+
+    constructor(string memory p) {
+        path = p;
+    }
+
+    function _linePath() internal view override returns (string memory) {
+        return path;
+    }
+}
+
 contract PortalStub {
     address public immutable quoteRegistry;
 
@@ -128,6 +141,42 @@ contract DeployAddonTest is Test {
         its[3].predicted = its[0].predicted;
         vm.expectRevert("addon: two add-on addresses collide");
         h.check(c, its);
+    }
+
+    /// @dev Round 8 T18: mutant D4 (this guard removed) was recorded as equivalent. A line file one contract short, with
+    ///      the right Safe and Portal, reaches it: without the guard the check passes on 17 addresses.
+    function test_check_refusesALineFileThatDoesNotHold18() public {
+        string memory j = vm.readFile("../docs/portal9/deploy/portal9-predicted-addresses.anvil.json");
+        string[] memory keys = vm.parseJsonKeys(j, ".line");
+        assertEq(keys.length, 17);
+        string memory entries;
+        for (uint256 i = 1; i < keys.length; ++i) {
+            address a = vm.parseJsonAddress(j, string.concat(".line.", keys[i]));
+            entries = string.concat(entries, i == 1 ? "" : ",", '"', keys[i], '":"', vm.toString(a), '"');
+        }
+        string memory short = string.concat(
+            '{"safe":"',
+            vm.toString(vm.parseJsonAddress(j, ".safe")),
+            '","portal":{"address":"',
+            vm.toString(vm.parseJsonAddress(j, ".portal.address")),
+            '"},"line":{',
+            entries,
+            "}}"
+        );
+        string memory path = "../docs/portal9/addon/.t18-line-file-one-short.json";
+        vm.writeFile(path, short);
+        OtherLineHarness sh = new OtherLineHarness(path);
+        AddonDeployBase.AddonConfig memory c = h.config();
+        AddonDeployBase.Item[] memory its = h.items(c);
+        (address[] memory line,,) = sh.line();
+        (bool ok, bytes memory err) = address(sh).call(abi.encodeCall(sh.check, (c, its)));
+        vm.removeFile(path);
+        assertEq(line.length, 17, "the short file reads as 17 addresses");
+        assertFalse(ok, "refused");
+        assertEq(
+            err, abi.encodeWithSignature("Error(string)", "addon: the line's predicted file does not hold 18 addresses")
+        );
+        h.check(c, its); // the committed file passes
     }
 
     function test_check_refusesAnotherSafeOrPortalOrZeroExpiry() public {

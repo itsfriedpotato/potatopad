@@ -282,3 +282,22 @@ WETH's pool 1.139, hookless whole-week pools at most 1.77. **`BAND_CEILING_HOOKL
 - No mainnet broadcast. `ARC_RPC_URL` came from `rpc.OFFICIAL_ENDPOINTS`, in the pacer's environment only. Anvil's argv held only the loopback pacer.
 - **Spacing:** every request to the official host went through `rpc_pacer.py`: 10,967 requests, minimum gap 1.048 s, `eth_getLogs` of at most 2,000 blocks and one address. 10,966 answered 200. **One answered HTTP 400,** on a body the log could not name a method for; I could not tell which client sent it, and it was passed back as received. The host's `-32014 internal error` stopped three rehearsal starts, on account reads at the pin. I added a resend with a doubling wait to the pacer for that error (logged as `internal-retry`), since rpc.py already treats it so; after that it did not recur (0 resends logged), so the resend is untested on a real error. User-agents untouched.
 - No tag made or moved; not pushed.
+
+## 2026-11-06, round 8: the add-on's contract fixes (C1, C2, C4, T18)
+
+**Branch** `fix/r8-addon` from `arc-chain` `e4a57239`. The review's add-on code is this code (`git diff 21f6c2ba e4a57239
+-- contracts-portal9-addon` is empty). Everything is in `docs/portal9/audit/round8/FIXES_ADDON.md`.
+
+- **C1:** the recorder's gap rule (`gapEndOf`, `GapInWindow`); proposed `minSamples` 15. The outage case measured before
+  the fix (`90bf6508`: 55% held, 21.7% high) and after (0%, one window after the keeper's return).
+- **C2:** the Safe feed's baseline (`baselineOf`) survives `clearPrice`; one unflagged change per block.
+- **C4:** named hooks refused with swap callbacks or no code, pinned by EXTCODEHASH, re-checked at `addFeed` and
+  `pokeChecked`; a dynamic-fee key on a named hook refused. The pin does not catch proxy upgrades (stated).
+- **T18:** D4 is killed by a new test; 256 mutants listed (228 before).
+- All four predicted addresses moved; the keeper's ABI copies re-vendored (additions only).
+- **Rules kept:** `contracts-portal9/src` untouched; root `SESSION_LOG.md` and `docs/portal9/SESSION_LOG.md` untouched; no
+  RPC, no broadcast. The fork suite was not run (no `ADDON_FORK_RPC`).
+- **Machine notes:** Windows, forge 1.5.1 (CI pins 1.7.1, so `forge build -D warnings` fails here on the unknown lint id
+  `block-timestamp`, before and after this branch). Submodules checked out with CRLF by the global `core.autocrlf` move the
+  recorder's bytecode; re-checked out with LF. `tools/mutate/mutate.py` needs symlinks, which this machine refuses; it was
+  run through a scratch wrapper that copies the two linked folders instead (not committed).

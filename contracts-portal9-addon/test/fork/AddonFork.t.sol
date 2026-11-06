@@ -74,7 +74,7 @@ contract ForkUnlockedPoker is IUnlockCallback {
 ///         (node .. check), then this suite forks that anvil's head. The add-on lands at its predicted CREATE2 addresses,
 ///         and is registered through the real registry by pranking the Safe, as the Safe would after deploy. Skipped
 ///         unless ADDON_FORK_RPC names that anvil, so `make ci` is unaffected. Feed settings are the proposed defaults
-///         (ADDON_CONTRACTS.md): spacing 30 s, maxAge 150 s, minSamples 10, window 600 s.
+///         (ADDON_CONTRACTS.md): spacing 30 s, maxAge 150 s, minSamples 15, window 600 s.
 contract AddonForkTest is Test, AddonDeployBase {
     using StateLibrary for IPoolManager;
 
@@ -93,14 +93,14 @@ contract AddonForkTest is Test, AddonDeployBase {
     uint32 constant WINDOW = 600;
     uint32 constant SPACING = 30;
     uint32 constant MAX_AGE = 150;
-    uint32 constant MIN_SAMPLES = 10;
+    uint32 constant MIN_SAMPLES = 15; // round 8 C1: the proposed default, raised from 10
     uint16 constant TIGHT_BPS = 3_000; // +/- 30%: the Argus-token band (design §8)
     uint16 constant WIDE_BPS = 5_000; // +/- 50%: the real-asset band
 
     // Real hooks and pools, read from Initialize logs on the fork (ADDON_CONTRACTS.md).
     address constant P8_HOOK = 0xc3d66C7099FC9F12Fdb918950A97a6F45c1920Cc; // bits 0x20CC; portal() = Portal 8
     address constant P7_HOOK = 0xfdA9f51656633D93055047c3cF91e43E5E572044; // bits 0x2044; portal() = Portal 7
-    address constant PLAIN_HOOK = 0xBB4938C7A7091889DEc5e6eAD7b65C8Fc00560c0; // bits 0x20C0: no return-delta flag
+    address constant PLAIN_HOOK = 0xBB4938C7A7091889DEc5e6eAD7b65C8Fc00560c0; // bits 0x20C0: swap callbacks, no return delta
     address constant PLAIN_HOOK_TOKEN = 0x9AD2EB50fFe065dDcB16737E9F20d0c236d05A27;
     address constant NATIVE_POOL_TOKEN = 0x3F675e9E318eE1aa75BeE5E306B2EEb4BA02D777; // VOLITION; hookless, native
 
@@ -526,8 +526,12 @@ contract AddonForkTest is Test, AddonDeployBase {
         emit log_named_decimal_uint("i priced again once the depth stayed", after_, 18);
     }
 
-    // ================================================================ (h) a Safe-named hook, and a return-delta one
-    function test_D2_h_namedHook_acceptedAndPriced_returnDeltaRefused() public onlyLive {
+    // ================================================================ (h) the Safe-named hook rule, on real hooks
+    /// @dev Round 8 C4: naming now also refuses a hook with a swap callback (BEFORE_SWAP or AFTER_SWAP), since a hook that
+    ///      runs on a swap can refuse one and freeze arbitrage. The real plain hook this case used to name and price
+    ///      (bits 0x20C0) carries both, so it is refused too. Naming and pricing a hook without them is proven on the
+    ///      real v4 PoolManager in test/unit/RealPoolManager.t.sol; no such real hook was found on Arc for this fork.
+    function test_D2_h_namedHook_realHooksRefused() public onlyLive {
         // Real hooks. The Portal 8 and Portal 7 launches' own: both refused, the family the design hoped to name.
         vm.startPrank(safe);
         vm.expectRevert(abi.encodeWithSelector(R.HookHasReturnDelta.selector, P8_HOOK));
@@ -538,40 +542,18 @@ contract AddonForkTest is Test, AddonDeployBase {
         assertEq(uint160(P8_HOOK) & 0x3FFF, 0x20CC);
         assertEq(uint160(P7_HOOK) & 0x3FFF, 0x2044);
 
-        // A real hook with no return-delta flag (bits 0x20C0; its issuer is not identified, a mechanism test only).
+        // A real hook with no return-delta flag but both swap callbacks (bits 0x20C0; its issuer is not identified).
         PoolKey memory k =
             PoolKey(Currency.wrap(USDC), Currency.wrap(PLAIN_HOOK_TOKEN), 10_000, 200, IHooks(PLAIN_HOOK));
-        (uint160 s0, int24 t0,,) = PM.getSlot0(k.toId());
+        (uint160 s0,,,) = PM.getSlot0(k.toId());
         assertGt(s0, 0, "the real pool exists");
+        assertGt(PLAIN_HOOK.code.length, 0, "the real hook has code");
+        vm.prank(safe);
+        vm.expectRevert(abi.encodeWithSelector(R.HookGatesSwaps.selector, PLAIN_HOOK));
+        rec.setNamedHook(PLAIN_HOOK, true);
         vm.prank(safe);
         vm.expectRevert(abi.encodeWithSelector(R.HookNotAllowed.selector, PLAIN_HOOK));
         rec.addFeed(k, PLAIN_HOOK_TOKEN, SPACING, MAX_AGE, MIN_SAMPLES, 1);
-        vm.startPrank(safe);
-        rec.setNamedHook(PLAIN_HOOK, true);
-        rec.addFeed(k, PLAIN_HOOK_TOKEN, SPACING, MAX_AGE, MIN_SAMPLES, 1);
-        vm.stopPrank();
-        fed.push(PLAIN_HOOK_TOKEN);
-        assertFalse(rec.feed(PLAIN_HOOK_TOKEN).nativeCounter);
-        // The pool's in-range liquidity is 0 at this block: the floor refuses cleanly, as it would for a drained pool.
-        _sampleFor(660, false);
-        vm.expectRevert(abi.encodeWithSelector(R.LiquidityBelowFloor.selector, uint128(0), uint128(1)));
-        rec.consult(PLAIN_HOOK_TOKEN, WINDOW);
-        // Test liquidity at the pool's own price: it records and prices through the registry.
-        _addLiquidity(k, t0, 1e12);
-        _sampleFor(660, false);
-        (int24 mean,,,,,) = rec.consult(PLAIN_HOOK_TOKEN, WINDOW);
-        assertEq(mean, t0);
-        uint256 p = _priceFromTickRaw(mean, false, 6, 6);
-        // forge-lint: disable-next-line(unsafe-typecast) -- a price far below 2^127
-        vm.prank(safe);
-        rec.setBand(PLAIN_HOOK_TOKEN, uint128(p / 2), uint128(p * 2));
-        vm.startPrank(safe);
-        reg.admitQuote(PLAIN_HOOK_TOKEN, QuoteKind.TOKEN, false, 1, 0);
-        reg.setPricePools(PLAIN_HOOK_TOKEN, _specM3(PLAIN_HOOK_TOKEN, WINDOW, 1), 0);
-        vm.stopPrank();
-        (uint256 got,, bool ok) = reg.priceUsd(PLAIN_HOOK_TOKEN);
-        assertTrue(ok, "priced from a Safe-named hook's pool");
-        assertEq(got, p);
     }
 
     // ================================================================ D1's manipulation checks, on the production contracts
