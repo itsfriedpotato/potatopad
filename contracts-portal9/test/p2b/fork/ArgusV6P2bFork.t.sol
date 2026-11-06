@@ -182,6 +182,9 @@ contract ArgusV6P2bForkTest is Test {
 
     function _deployLine() internal {
         lineControl = new ArgusV6LineControl(SAFE, address(0));
+        // Delta D1 (I9): a new LineControl starts paused; the Safe opens launches (this fixture's §10 step 4).
+        vm.prank(SAFE);
+        lineControl.unpause();
         MockP1dCreatorRegistry creatorRegistry = new MockP1dCreatorRegistry();
         MockP1dTakeoverDesk desk = new MockP1dTakeoverDesk();
         executor = new MockP1dLaneExecutor();

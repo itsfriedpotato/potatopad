@@ -192,3 +192,27 @@ Earlier entries are in the root `SESSION_LOG.md` (frozen after `97536097`; never
 - **Checks:** `make ci` exit 0 (session-log; 578/578; reqs; audit-index 475 / 0 misses; pytests 174 + 33).
   `tools/check-reqs --strict` PASS against v2.28.
 - **Scope:** docs only. No `contracts-portal9/`, `script/` or `tools/` change; root `SESSION_LOG.md` untouched.
+
+## 2026-10-09 (r) — Delta D1, Step 0 audit only; stopped on I8d (no code)
+
+- **Branch:** `portal9/delta-decided` at `0105ca95`. Foundry 1.7.1. Read-only audit of the seven D1 rulings, plus a
+  contracts-only `--sizes` baseline (1:35, 1.8 GB).
+- **Stopped:** I8d as stated ("flag set on the first `markPool` through it") needs `ArgusV6Token.markPool` to write a
+  usage flag into LineControl. LineControl has no Portal reference and is deployed before the Portal, so it cannot tell
+  a Portal 9 token from any other caller without new wiring (a deploy step, out of scope). Owner decision requested.
+- **Scope:** no `contracts-portal9/` change, no commit; root `SESSION_LOG.md` untouched.
+
+## 2026-10-09 (s) — Delta D1 implemented: seven owner-ruled contract changes
+
+- **Rulings:** M 2026-10-08, and 2026-10-09 on (r)'s questions (I8d = option E, LineControl only; I11 by the current
+  payout mode; I8b test note). Commits `b35efce1` (I5), `7c1b5a3c` (I14), `a4348c84` (I8a), `c47c17b7` (I8b),
+  `e0bfeecb` (I8d), `2903b1d8` (I9), `f5a8913a` (I11), `563d6bb4` (I9 test setup), then the docs. Not pushed; no PR.
+- **I14:** measured worst tail after a real bond read 154,884 (Arc fork, Universal Router, EURC sell) → reserve
+  186,000. The reported 402,920–432,920 window did not reproduce on this fixture.
+- **Docs:** new `docs/portal9/DELTA_D1.md`; `audit/AUDIT_CHANGELOG.md` (entry, Delta D1 rows, F1 graded Low,
+  Fixed-pending-verify); `audit/AUDIT_TEST_INDEX.md` §13 (15 rows; `check.py`: all 15 resolve, the 475 older misses
+  are the shallow clone's).
+- **Checks:** groups one at a time (`DELTA_D1.md` "Test runs"); the sweep was stopped by the memory guard at
+  `ArgusV6DeployScripts.t.sol`; that file, three deploy fork files and test/ia were not run. `make ci` not run.
+- **Environment:** `ARC_RPC_URL` in this shell held one URL twice back to back; the runs used one copy (never printed).
+- **Scope:** no deploy script, config, prediction, pin, PRD, ark-web or keeper change; root `SESSION_LOG.md` untouched.

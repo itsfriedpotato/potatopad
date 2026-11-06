@@ -84,6 +84,13 @@ abstract contract LaneIntegrationBase is P1dBase {
 
     ArgusV6LaneExecutor ex;
 
+    /// @dev Delta D1 (I9): a new LineControl starts paused; the Safe opens launches (this fixture's §10 step 4). Called
+    ///      as an EXTERNAL self-call from `setUp`: inlined, one more statement puts `setUp` over the via-IR stack limit.
+    function openLineD1() external {
+        vm.prank(SAFE);
+        lineControl.unpause();
+    }
+
     /// @dev §10 step 3, items 1-11 (the P1d `setUp` with the real executor in place of `MockP1dLaneExecutor`).
     function setUp() public virtual override {
         pm = new PoolManager(address(this));
@@ -100,6 +107,7 @@ abstract contract LaneIntegrationBase is P1dBase {
         Create2Deployer.ensure(vm);
 
         lineControl = new ArgusV6LineControl(SAFE, address(0)); // 1
+        this.openLineD1(); // Delta D1 (I9)
         reg = new ArgusV6QuoteRegistry(SAFE, address(0)); // 2
         router = new ArgusV6FeeRouter(SAFE, IPoolManager(address(pm)), BUYBACK, TEAM); // 3
         vault = new MockLockVault(); // 4

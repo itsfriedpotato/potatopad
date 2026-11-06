@@ -67,6 +67,10 @@ folded into another are named in the absorbing row's title, `MAP` §4). Internal
 2026-10-05) found two of them not fixed as claimed (IA2-003 through V-A-01, IA3-005 through V-A-02), fixed again in the
 IA-F round. **IA-V and IA-F: 19 rows** (V-A-01 … V-A-10, N1 … N8, IA-F3-Q1): 1 High, 2 Medium, 1 Low, 15 Info; 15 Fixed
 (N6 by the v2.25 spec text), 4 not fixed in code (below; V-A-05, V-A-08, N7 now have v2.25 §15 lines; N4 is a measurement). **Pre-handoff review (2026-10-06 (h)): 8 rows**, all Medium, all Fixed ([below](#pre-handoff)); no High.
+**Measurement finding F1 (basket cap measurement, 2026-10-07): 1 row, Low** ([below](#f1)): it was open from
+2026-10-07 (spec v2.28 §0.20 item 4, Q-28-1) but had no row here, so the "0 Open" above never counted it; graded and
+added by Delta D1, now **Fixed-pending-verify** (I5). **Delta D1 (2026-10-09): 7 owner rulings** implemented
+([below](#delta-d1)), all Fixed-pending-verify.
 
 ### Internal audit (IA-1, IA-2, IA-3 of `portal9/ia-base` `4f507edc`, 2026-10-04)
 
@@ -175,6 +179,36 @@ Severity by the reviewers. **No High.**
 | J-R2V-M | round-2 verification | **Medium** | `setWallets` took the wallets from the config with the predicted line unchecked in forge | **Fixed**: `_requireLineIsPredicted` | dd6e3509 | [tests](AUDIT_TEST_INDEX.md#j) | R-FR-3 |
 | J-R2-SC | (j) review round 2 | **Medium** (pre-existing) | Forge requires `safeCreationTx` non-zero but never verifies it; only `safe_creation.py` does | **Accepted (M ruling, no §15 entry)** (M, 2026-10-07): logged, not fixed; covered by the tool-first rule, `DEPLOY_RUNBOOK.md` top and §3; entry (k) | — | — | §10 step 1 |
 
+### <a id="f1"></a>Measurement finding F1 (basket cap measurement, 2026-10-07)
+
+Found by `reports/BASKET_CAP_MEASUREMENT_2026-10-07.md` ("Found along the way", F1; spec v2.28 §0.20 item 4, Q-28-1;
+runbook interim rule "the Safe keeps `priceReadGasCap` ≥ 150,000", register DR-C-53). **Graded in Delta D1 (§9.1):**
+impact *Minor* (a bond-path call reverts out of gas and loses that call's refresh progress, a liveness degradation;
+I-16 holds, the swap never reverts; no funds), likelihood *Unlikely* (the Safe must have set the cap to the old
+120,000 floor, and the route must be griefed) → **Low**. M has not confirmed the grade.
+
+| ID | Source audit | Severity | Title | Status | Fix commit(s) + branch | Regression tests | Spec ref |
+|---|---|---|---|---|---|---|---|
+| F1 | Basket cap measurement 2026-10-07 | **Low** (graded in Delta D1) | At `priceReadGasCap` = 120,000 (the Safe-settable floor) a griefed read leaves too little gas for `_refreshBond`'s write: `bondPriceUsd` reverts and loses the call's progress (bands up to 315,000 stipend at N = 3; none at 150,000 or 500,000) | **Fixed-pending-verify** (Delta D1 I5: the floor is now 150,000, where the measurement found no revert; the report's alternative, reserving the write in the `_read` guard, was not done) | `b35efce1` `portal9/delta-decided` | [1 test](AUDIT_TEST_INDEX.md#delta-d1) | R-QR-3, R-QR-7, v2.28 §0.20 item 4, Q-28-1 |
+
+### <a id="delta-d1"></a>Delta D1 (2026-10-09): seven owner-ruled contract changes
+
+M's rulings of 2026-10-08 and the 2026-10-09 follow-ups (I8d option E; I11 by the current payout mode; I8b test
+note), on `portal9/delta-decided` from `0105ca95`. One commit per item. Detail, the I14 measurement and the
+follow-ups: [`DELTA_D1.md`](../DELTA_D1.md). Paths relative to `contracts-portal9/`, lines at `f5a8913a`.
+
+| ID | Source audit | Severity | Title | Status | Fix commit(s) + branch | Regression tests | Spec ref |
+|---|---|---|---|---|---|---|---|
+| I5 | M's ruling 2026-10-08 | (ruling) | `MIN_PRICE_READ_GAS_CAP` 120,000 → 150,000; the setter refuses below it (`src/ArgusV6QuoteRegistry.sol:37-40`, `:375-378`) | **Fixed-pending-verify** | `b35efce1` `portal9/delta-decided` | [3 tests](AUDIT_TEST_INDEX.md#delta-d1) | R-QR-3; F1 |
+| I14 | M's ruling 2026-10-08 | (ruling) | `BOND_READ_RESERVE` 60,000 → 186,000: measured tail after a real bond read 154,884 (EURC sell through the Universal Router, Arc fork) + 20% (`src/ArgusV6TaxHook.sol:97-101`) | **Fixed-pending-verify** | `7c1b5a3c` | [4 fork tests](AUDIT_TEST_INDEX.md#delta-d1) | I-16, R-MCAP-7, R-HOOK-7 |
+| I8a | M's ruling 2026-10-08 | (ruling) | `Portal.wire`'s ten addresses must be pairwise distinct: `DuplicateWiredAddress(addr)` (`src/ArgusV6Portal.sol:222-242`) | **Fixed-pending-verify** | `a4348c84` | [1 test](AUDIT_TEST_INDEX.md#delta-d1) | R-POR-11 |
+| I8b | M's ruling 2026-10-08 | (ruling) | The opening buy's `-int256(amountIn)` → `-SafeCast.toInt256(amountIn)`; before D1, `openingBuyQuote = 2^256 − 10^21` on plain `launch` became an exact-output buy with a false `OpeningBuy.quoteIn` (`src/ArgusV6Portal.sol:648-651`) | **Fixed-pending-verify** | `c47c17b7` | [2 tests](AUDIT_TEST_INDEX.md#delta-d1) | R-POR-5 |
+| I8d | M's rulings 2026-10-08 / -09 (option E) | (ruling) | `LineControl.correctDexFactoryKind`: Safe-only, an added factory, a different kind, once per factory; `DexFactoryKindCorrected(factory, old, new)` (`src/ArgusV6LineControl.sol:85-99`) | **Fixed-pending-verify** | `e0bfeecb` | [2 tests](AUDIT_TEST_INDEX.md#delta-d1) | R-LC-3, R-TOK-5 |
+| I9 | M's ruling 2026-10-08 (contract half) | (ruling) | `LineControl` starts with launches paused (`LaunchesPausedSet(false, true, deployer)` in the constructor, `src/ArgusV6LineControl.sol:31-39`); deploy scripts untouched (follow-ups in `DELTA_D1.md`) | **Fixed-pending-verify** | `2903b1d8` | [2 tests](AUDIT_TEST_INDEX.md#delta-d1) | R-LC-1, I-13 |
+| I11 | M's rulings 2026-10-08 / -09 | (ruling) | `applyForTakeover` reverts `IdentityLaunchNotTakeoverEligible` when the launch's current payout mode is IDENTITY (`src/ArgusV6TakeoverDesk.sol:160-166`) | **Fixed-pending-verify** | `f5a8913a` | [1 test](AUDIT_TEST_INDEX.md#delta-d1) | R-CTO-3, R-CR-5 |
+
+**Not in this delta (blocked on the lock vault):** I1 vault guards, I8c, lock terms.
+
 ### Portal 8 external audit (2026-09-27), as dispositioned on V6
 
 Status and verdict from `MAP` §2 (R15a, updated R15b, R16a, R16b). "Fix commit": V6 was written to its requirements, so
@@ -239,6 +273,49 @@ the map records no fix commit for most rows (question 6); the commits given are 
 | GOV-09 | Portal 8 ext. 2026-09-27 | Info | Decimals guard; hot deployer | Fixed. Map verdict: PROVEN [MAP §2.4]. Touched by IA-3: hot-deployer check holds only partly, IA3-005 (IA3_FINDINGS regression check) | — (V6 built to the requirement; the map records no fix commit) | [1 test](AUDIT_TEST_INDEX.md#gov-09) | §5 step 1, §7 |
 
 ## Entries
+
+### 2026-10-09 — Delta D1: seven owner-ruled contract changes; F1 graded
+
+- **What ran.** Branch `portal9/delta-decided`, cut from `codex/argus-portal9-integration` at `0105ca95` (PR #143);
+  seven commits `b35efce1` … `f5a8913a`, one per ruling, plus the docs commit. Not pushed; no PR. Rulings: M,
+  2026-10-08 (I5, I14, I8a, I8b, I8d, I9, I11) and 2026-10-09 (I8d = option E, LineControl only, no usage tracking;
+  I11 by the current payout mode; the I8b test note). Rows: [Delta D1](#delta-d1); detail:
+  [`DELTA_D1.md`](../DELTA_D1.md).
+- **Per item** (ruling, change, files and lines at `f5a8913a`, tests):
+  - **I5** — `MIN_PRICE_READ_GAS_CAP` 120,000 → 150,000 (`src/ArgusV6QuoteRegistry.sol:37-40`, setter NatSpec
+    `:375-378`; interface `:77`, `:189-190`). Tests: `test_DeltaD1_I5_priceReadGasCapFloor150k` (new);
+    `test_R_QR_3_priceReadGasCapSetter`, `test_R_QR_3_guardFollowsNewCap` (updated to the new floor).
+  - **I14** — `BOND_READ_RESERVE` 60,000 → 186,000 (`src/ArgusV6TaxHook.sol:97-101`). Measured on the Arc fork through
+    the real Universal Router: worst tail after a real bond read **154,884** (an EURC sell at a 450k limit; a buy to a
+    fresh holder 140,932); × 1.2 = 185,861. Tests (`test/fullline/fork/BondLatchGasSweep.t.sol`): `urEurcBuy`,
+    `urEurcSell` (every limit from the lowest passing one to 700,000 in 2,500 steps: no revert; no read below 522,500
+    / 525,000, refresh + latch from there), `tailCost` (the measurement, reproducible), `registryKeepsEverything`
+    (I-16 with the real bytecode). The reported 402,920–432,920 window did not reproduce on this fixture before the
+    fix (a real read hands back most of its stipend); the I-16 worst case did fail (`DELTA_D1.md`).
+  - **I8a** — `wire` refuses a repeated address among its ten: `DuplicateWiredAddress` (`src/ArgusV6Portal.sol:222-242`;
+    interface `:79-80`). Test: `test_DeltaD1_I8a_wireRefusesDuplicateAddresses`.
+  - **I8b** — `-SafeCast.toInt256(amountIn)` (`src/ArgusV6Portal.sol:7`, `:648-651`). Plain `launch` reaches the cast
+    and reverts `SafeCastOverflowedUintToInt`; the permit paths reject the amount earlier (the full-total pull: USDC
+    `ERC20InsufficientBalance`, Permit2 `TRANSFER_FROM_FAILED`). Tests: `test_DeltaD1_I8b_openingBuyAmountIsCheckedCast`,
+    `test_DeltaD1_I8b_hugeOpeningBuyRejectedBeforeTheCast`.
+  - **I8d** — `correctDexFactoryKind` (`src/ArgusV6LineControl.sol:18-22`, `:85-99`; interface `:21-26`, `:36-37`,
+    `:69-75`). Rationale (M): a wrong kind makes every `markPool` through the factory revert, so it was never used.
+    Tests: `test_DeltaD1_I8d_correctDexFactoryKindOnce`, `test_DeltaD1_I8d_markPoolAfterKindCorrection`.
+  - **I9** — paused at construction (`src/ArgusV6LineControl.sol:31-39`; interface `:29-30`, `:41`). Tests:
+    `test_DeltaD1_I9_constructorStartsPaused`, `test_DeltaD1_I9_freshLineLaunchesOnlyAfterSafeUnpause`; six setups
+    now unpause explicitly (list in `DELTA_D1.md`).
+  - **I11** — `IdentityLaunchNotTakeoverEligible` (`src/ArgusV6TakeoverDesk.sol:160-166`; interface `:39-44`,
+    `:114-115`). Test: `test_DeltaD1_I11_identityLaunchNotTakeoverEligible`; nine p2b / p3 tests updated (names kept).
+- **F1 graded and added** ([row](#f1)): Low; Fixed-pending-verify by I5. It had been open since 2026-10-07 without a
+  row, so the master table's "0 Open" never counted it.
+- **Sizes** (runtime, before → after): Portal 22,279 → 22,694; LineControl 1,878 → 2,342; TakeoverDesk 9,643 →
+  9,806; QuoteRegistry 13,688 → 13,664; TaxHook 15,425 → 15,429; PartsFactory 22,992 (unchanged, the largest). All
+  under 24,576 and the 24,000 gate; contracts-only build with `-D warnings` clean.
+- **Checks.** Test groups run one at a time (the machine cannot compile the whole project at once): see
+  `DELTA_D1.md` "Test runs". `make ci` was not run (it compiles everything at once).
+- **Not in this delta (blocked on the lock vault):** I1 vault guards, I8c, lock terms. **Open for the tooling window:**
+  predictions and pins, the Safe bundle's pause, the event scan (`DexFactoryKindCorrected`; the constructor's pause
+  event), the site's bond-read headroom (660,000 → 786,000) and ABIs, spec text (`DELTA_D1.md`).
 
 ### 2026-10-07 (k) — M's ruling on the two (j) questions; Potato hand-off (docs only)
 

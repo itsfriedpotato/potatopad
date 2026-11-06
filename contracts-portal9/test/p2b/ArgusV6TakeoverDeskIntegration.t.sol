@@ -55,16 +55,26 @@ contract ArgusV6TakeoverDeskIntegrationTest is P2bBase {
         assertEq(l.escrow.currentEpoch(), 2);
     }
 
-    /// @notice R-CTO-4 on an IDENTITY launch: the identity's undrawn goes to its carry (R-ESC-5) and stays claimable
-    ///         through IdentityClaims; the old identity's later claim is not activity (Q-P2A-4).
+    /// @notice R-CTO-4 and an IDENTITY launch, after Delta D1 (I11): it cannot be taken over while IDENTITY. Once the
+    ///         Safe reassigns it to WALLET (through IdentityClaims), the identity's undrawn goes to its carry
+    ///         (R-ESC-5) at the reassign; a CTO then runs under the normal rules, and the carry stays claimable through
+    ///         IdentityClaims; the old identity's later claim is not activity (Q-P2A-4).
     function test_int_R_CTO_4_identityLaunch() public {
         L memory l = _launch(_identity(X, 7));
         address t = address(l.token);
         _book(l, 1_000_000);
-        uint256 id = _apply(l, ALICE);
+        _fund(l, ALICE);
+        vm.prank(ALICE);
+        vm.expectRevert(abi.encodeWithSelector(IArgusV6TakeoverDesk.IdentityLaunchNotTakeoverEligible.selector, t));
+        desk.applyForTakeover(t, 1234, "tg:@who");
+        identity.reassign(t, _wallet(address(0xD00F)));
+        assertEq(l.escrow.identityCarry(_key(X, 7)), SHARE);
+        vm.prank(ALICE);
+        uint256 id = desk.applyForTakeover(t, 1234, "tg:@who");
         vm.warp(vm.getBlockTimestamp() + 3 days);
         _approve(l, id);
         assertEq(uint8(registry.configOf(t).mode), uint8(PayoutMode.WALLET));
+        assertEq(registry.configOf(t).wallet, ALICE);
         assertEq(l.escrow.identityCarry(_key(X, 7)), SHARE);
         uint256 alicesWindow = registry.lastActive(t);
         vm.warp(vm.getBlockTimestamp() + 1 days);
@@ -134,10 +144,20 @@ contract ArgusV6TakeoverDeskIntegrationTest is P2bBase {
         _assertActivityBlocks(l, _apply(l, ALICE), _corClaim);
     }
 
+    /// @notice Delta D1 (I11): an identity claim no longer has an application to block - none can be made on an
+    ///         IDENTITY launch (was: the claim blocked `approve` like any activity). The claim still counts as activity.
     function test_int_R_CTO_4_identityClaimBlocks() public {
         L memory l = _launch(_identity(X, 9));
+        address t = address(l.token);
         _book(l, 1_000_000);
-        _assertActivityBlocks(l, _apply(l, ALICE), _identityClaim);
+        _fund(l, ALICE);
+        vm.prank(ALICE);
+        vm.expectRevert(abi.encodeWithSelector(IArgusV6TakeoverDesk.IdentityLaunchNotTakeoverEligible.selector, t));
+        desk.applyForTakeover(t, 1234, "tg:@who");
+        uint256 t0 = registry.lastActive(t);
+        vm.warp(t0 + 2 days);
+        _identityClaim(l);
+        assertEq(registry.lastActive(t), t0 + 2 days, "the identity claim is still activity");
     }
 
     /// @notice CTO-C: a signed heartbeat relayed by a keeper blocks too.

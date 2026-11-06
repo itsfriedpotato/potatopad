@@ -54,9 +54,17 @@ abstract contract IAR1LockerCreditBase is FullLineUnitBase {
     }
 
     /// @dev A USDC launch with lane income and a converged reference, ready for a LIQUIDITY crank. USDC (`0x3600…`)
-    ///      sorts below this launch's token: quote = currency0 (asserted, IA-F1).
+    ///      sorts below this launch's token: quote = currency0 (asserted, IA-F1). Delta D1: the token salt is chosen
+    ///      for that ordering (as `_readyLaunchQuote1` does for the other); the default salt's token depends on the
+    ///      Portal's address, which moves with the Portal's bytecode, and after D1 it sorted below USDC.
     function _readyLaunch() internal returns (address token) {
-        token = _launchOne(USDC, _wallet(W));
+        LaunchParams memory p = _params(CREATOR, USDC, _wallet(W));
+        for (uint256 k;; ++k) {
+            p.tokenSalt = keccak256(abi.encode("iavb.quote0", k));
+            if (portal.predictToken(CREATOR, p.tokenSalt, p.name, p.symbol) > USDC) break;
+        }
+        _finalize(p, CREATOR);
+        (token,) = _launch(p, CREATOR);
         (, bool q0) = _key(token);
         assertTrue(q0, "quote = currency0");
         _ready(token);

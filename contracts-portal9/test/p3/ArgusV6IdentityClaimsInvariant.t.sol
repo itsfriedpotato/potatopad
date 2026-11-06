@@ -13,12 +13,16 @@ import {MockTaxHook} from "../p1b/mocks/P1bMocks.sol";
 import {P3Base} from "./P3Base.sol";
 
 /// @notice Drives IdentityClaims, the registry, the desk and four real escrows with random claims, bookings,
-///         reassigns, migrations, remaps, CTOs, sweeps and time. Every claim is really signed 2-of-3.
+///         reassigns, migrations, remaps, CTOs, sweeps and time. Every claim is really signed 2-of-3. Delta D1 (I11):
+///         CTOs also target two WALLET launches (identity launches refuse applications).
 contract P3Handler is Test {
     address constant SAFE = address(0x5AFE);
     address constant SINK = address(0x51C);
     uint256 constant NT = 4; // tokens
     uint256 constant NK = 8; // identity keys: X/1..4 and GITHUB/1..4
+    /// @dev Delta D1 (I11): WALLET launches, the takeover action's own targets (an IDENTITY launch refuses every
+    ///      application, so the identity tokens reach a CTO only after a `reassign` away from IDENTITY).
+    uint256 constant NW = 2;
 
     ArgusV6IdentityClaims public ic;
     ArgusV6CreatorRegistry public registry;
@@ -28,6 +32,7 @@ contract P3Handler is Test {
     ArgusV6Token[NT] public tokens;
     ArgusV6Escrow[NT] public escrows;
     MockTaxHook[NT] hooks;
+    ArgusV6Token[NW] public walletTokens;
     uint256[] keysPk; // signer private keys, ascending by address
 
     bytes32[NK] public providers;
@@ -60,6 +65,10 @@ contract P3Handler is Test {
 
     function setLaunch(uint256 i, ArgusV6Token t, ArgusV6Escrow e, MockTaxHook h) external {
         (tokens[i], escrows[i], hooks[i]) = (t, e, h);
+    }
+
+    function setWalletLaunch(uint256 i, ArgusV6Token t) external {
+        walletTokens[i] = t;
     }
 
     function keyAt(uint256 i) public view returns (bytes32) {
@@ -184,10 +193,13 @@ contract P3Handler is Test {
         }
     }
 
+    /// @dev Delta D1 (I11): the target is one of the identity tokens (refused while IDENTITY; a CTO after a
+    ///      `reassign` away from IDENTITY) or one of the WALLET launches (the takeover path itself, under I11).
     function cto(uint256 ti, uint256 wi) external {
         if (wi % 6 != 0) return; // rare: a CTO ends a launch's identity phase for good
-        ti %= NT;
-        ArgusV6Token t = tokens[ti];
+        ti %= NT + NW;
+        bool walletLaunch = ti >= NT;
+        ArgusV6Token t = walletLaunch ? walletTokens[ti - NT] : tokens[ti];
         uint256 hold = t.totalSupply() / 10;
         if (t.balanceOf(address(this)) < hold) return;
         // forge-lint: disable-next-line(unsafe-typecast)
@@ -203,6 +215,7 @@ contract P3Handler is Test {
             id = id_;
         } catch {
             vm.stopPrank();
+            ++calls[walletLaunch ? "ctoApplyRefusedWallet" : "ctoApplyRefused"];
             return;
         }
         vm.stopPrank();
@@ -210,6 +223,7 @@ contract P3Handler is Test {
         vm.prank(SAFE);
         try desk.approve(address(t), id) {
             ++calls["cto"];
+            if (walletLaunch) ++calls["ctoWallet"];
         } catch {
             vm.prank(SAFE);
             desk.reject(address(t), id);
@@ -268,6 +282,14 @@ contract ArgusV6IdentityClaimsInvariantTest is P3Base {
             h.setLaunch(i, l.token, l.escrow, l.hook);
             // forge-lint: disable-next-line(erc20-unchecked-transfer)
             l.token.transfer(address(h), 300_000_000e18); // CTO deposits
+        }
+        // Delta D1 (I11): two WALLET launches, so takeovers are exercised (identity launches refuse them).
+        for (uint256 i; i < 2; ++i) {
+            // forge-lint: disable-next-line(unsafe-typecast)
+            L memory w = _launch(_wallet(address(uint160(0xC0FF00 + i))));
+            h.setWalletLaunch(i, w.token);
+            // forge-lint: disable-next-line(erc20-unchecked-transfer)
+            w.token.transfer(address(h), 300_000_000e18); // CTO deposits
         }
         targetContract(address(h));
         bytes4[] memory sels = new bytes4[](8);

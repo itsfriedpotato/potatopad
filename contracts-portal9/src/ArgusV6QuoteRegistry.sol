@@ -35,8 +35,9 @@ contract ArgusV6QuoteRegistry is IArgusV6QuoteRegistry, ArgusV6SafeOwned {
     ///         maximum-size history plus the reader's own work. The v2.10 fixed 120,000 is withdrawn.
     uint256 public constant DEFAULT_PRICE_READ_GAS_CAP = 150_000;
     /// @notice R-QR-3 (v2.11): `setPriceReadGasCap` bounds. The floor keeps the cap above the griefable range; the
-    ///         ceiling bounds what one read can cost a swap on the bond path.
-    uint256 public constant MIN_PRICE_READ_GAS_CAP = 120_000;
+    ///         ceiling bounds what one read can cost a swap on the bond path. Delta D1 (I5): the floor is raised from
+    ///         120,000 to 150,000 (the default), so the Safe can no longer set a cap below the evidenced read budget.
+    uint256 public constant MIN_PRICE_READ_GAS_CAP = 150_000;
     uint256 public constant MAX_PRICE_READ_GAS_CAP = 500_000;
     /// @notice R-QR-3 guard overhead: covers the CALL itself (cold reader access 2,600 + base cost; the guard runs after
     ///         the call data is built) so that, when `gasleft() >= cap * 64/63 + overhead`, the reader receives the full
@@ -372,8 +373,8 @@ contract ArgusV6QuoteRegistry is IArgusV6QuoteRegistry, ArgusV6SafeOwned {
     }
 
     /// @notice R-QR-3 (v2.11, dev review C23; §7 "Set the price-read gas cap"): Safe-only, instant, within
-    ///         [120,000, 500,000]. Emits the old and new values. Reaches existing launches through their price reads
-    ///         (the Portal path and the bond path) from the next read on.
+    ///         [150,000, 500,000] (Delta D1, I5: the floor was 120,000). Emits the old and new values. Reaches existing
+    ///         launches through their price reads (the Portal path and the bond path) from the next read on.
     function setPriceReadGasCap(uint256 newCap) external onlySafe {
         if (newCap < MIN_PRICE_READ_GAS_CAP || newCap > MAX_PRICE_READ_GAS_CAP) {
             revert PriceReadGasCapOutOfRange(newCap);

@@ -18,12 +18,15 @@ import {ArgusV6TaxHook} from "../../src/ArgusV6TaxHook.sol";
 import {ArgusV6PriceMath} from "../../src/libraries/ArgusV6PriceMath.sol";
 import {ArgusV6Fees} from "../../src/libraries/ArgusV6Fees.sol";
 import {IArgusV6Portal} from "../../src/interfaces/IArgusV6Portal.sol";
+import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 import {IArgusV6TaxHook} from "../../src/interfaces/IArgusV6TaxHook.sol";
 import {
     LaunchParams, LaunchRecord, PayoutConfig, PayoutMode, SplitLeg, PricePoolSpec, Lane
 } from "../../src/types/ArgusV6Types.sol";
 import {MockUniV3Pool} from "../p1a/mocks/PriceVenueMocks.sol";
 import {P1dBase} from "./P1dBase.sol";
+import {ArgusV6LineControl} from "../../src/ArgusV6LineControl.sol";
+import {ArgusV6SafeOwned} from "../../src/base/ArgusV6SafeOwned.sol";
 
 /// @notice The launch flow (§5 steps 0-13) through plain `launch(p)`, on the REAL P1a/P1b/P1c contracts deployed by the
 ///         REAL factories: every refusal in its stated order (R-POR-3), the terms hash (R-POR-4), the opening buy and
@@ -499,6 +502,64 @@ contract ArgusV6PortalTest is P1dBase {
             assertEq(IERC20(token).balanceOf(RECIPIENT), out);
             _assertOpeningBuyLog(vm.getRecordedLogs(), token, 3_000e18, out);
         }
+    }
+
+    /// @notice Delta D1 (I8b, owner ruling 2026-10-08): the opening buy's `-amountIn` is a checked `SafeCast.toInt256`.
+    ///         On the plain `launch` path nothing rejects `openingBuyQuote = 2^256 - 10^21` before the cast (the launcher
+    ///         is funded, the seed buy runs): before D1 `-int256(q)` wrapped to +10^21, an exact-OUTPUT buy of 10^21
+    ///         token units with `OpeningBuy.quoteIn = q` (false). It now reverts at the cast,
+    ///         `SafeCastOverflowedUintToInt(q)`; the permit paths reject it earlier (ArgusV6PortalPermit). A normal
+    ///         opening buy still emits the exact `quoteIn`.
+    function test_DeltaD1_I8b_openingBuyAmountIsCheckedCast() public {
+        address q = quotes[4];
+        uint256 huge = type(uint256).max - 1e21 + 1; // 2^256 - 10^21
+        LaunchParams memory p = _params(CREATOR, q);
+        p.openingBuyQuote = huge;
+        p.openingBuyRecipient = RECIPIENT;
+        _finalize(p, CREATOR);
+        _fund(q, CREATOR, 1e40);
+        _fund(USDC, CREATOR, 1e12);
+        _expectLaunchRevert(p, abi.encodeWithSelector(SafeCast.SafeCastOverflowedUintToInt.selector, huge));
+        // The bound itself: 2^255 is the smallest amount that does not cast.
+        p.openingBuyQuote = uint256(type(int256).max) + 1;
+        _expectLaunchRevert(
+            p, abi.encodeWithSelector(SafeCast.SafeCastOverflowedUintToInt.selector, uint256(type(int256).max) + 1)
+        );
+
+        // A normal opening buy: the event carries exactly the quote paid in.
+        p = _params(CREATOR, q);
+        p.openingBuyQuote = 100e18;
+        p.openingBuyRecipient = RECIPIENT;
+        _finalize(p, CREATOR);
+        uint256 before = IERC20(q).balanceOf(CREATOR);
+        vm.recordLogs();
+        address token = _launch(p, CREATOR);
+        uint256 out = IERC20(token).balanceOf(RECIPIENT);
+        assertGt(out, 0);
+        _assertOpeningBuyLog(vm.getRecordedLogs(), token, 100e18, out);
+        (, uint256 seed,,,) = portal.previewTerms(p.quote, p.buyTaxBps, p.sellTaxBps, p.alloc);
+        assertEq(before + 1e40 - IERC20(q).balanceOf(CREATOR), seed + 100e18, "paid exactly the seed + quoteIn");
+    }
+
+    /// @notice Delta D1 (I9, owner ruling 2026-10-08): a line built on a FRESH LineControl (factories, Portal, wiring,
+    ///         all as in setUp) refuses every launch with `LaunchesPaused` until the Safe unpauses; the pauser cannot
+    ///         open it; then the same params launch.
+    function test_DeltaD1_I9_freshLineLaunchesOnlyAfterSafeUnpause() public {
+        lineControl = new ArgusV6LineControl(SAFE, address(0xBA05E));
+        _deployLine(); // a new Portal wired to the fresh LineControl
+        assertTrue(portal.wired());
+        assertTrue(lineControl.launchesPaused());
+        LaunchParams memory p = _params(CREATOR, USDC);
+        _fund(USDC, CREATOR, 1e12);
+        _expectLaunchRevert(p, IArgusV6Portal.LaunchesPaused.selector);
+        vm.prank(address(0xBA05E));
+        vm.expectRevert(ArgusV6SafeOwned.NotSafe.selector);
+        lineControl.unpause();
+        _expectLaunchRevert(p, IArgusV6Portal.LaunchesPaused.selector);
+        vm.prank(SAFE);
+        lineControl.unpause();
+        address token = _launch(p, CREATOR);
+        assertTrue(portal.isPortal9Launch(token));
     }
 
     function _assertOpeningBuyLog(Vm.Log[] memory logs, address token, uint256 quoteIn, uint256 out) internal view {

@@ -349,16 +349,47 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
         assertEq(desk.pendingOf(t).length, 0);
     }
 
-    /// @notice R-CTO-3: identity launches are eligible.
-    function test_R_CTO_3_identityLaunchEligible() public {
+    /// @notice Delta D1 (I11, owner ruling 2026-10-08; replaces "R-CTO-3: identity launches are eligible"): a launch
+    ///         whose CURRENT payout mode is IDENTITY can never be taken over: `applyForTakeover` reverts
+    ///         `IdentityLaunchNotTakeoverEligible` and moves nothing. Reassigned to WALLET (the Safe, through
+    ///         IdentityClaims), the same launch follows the normal rules: apply, wait out the window, approve. WALLET and
+    ///         SPLIT launches are unchanged.
+    function test_DeltaD1_I11_identityLaunchNotTakeoverEligible() public {
         L memory l = _launch(_identity(X, 1));
-        uint256 id = _apply(l, ALICE);
-        assertEq(desk.openCount(address(l.token)), 1);
+        address t = address(l.token);
+        _fund(l, ALICE);
+        uint256 tokens = l.token.balanceOf(ALICE);
+        vm.prank(ALICE);
+        vm.expectRevert(abi.encodeWithSelector(IArgusV6TakeoverDesk.IdentityLaunchNotTakeoverEligible.selector, t));
+        desk.applyForTakeover(t, 1234, "tg:@who");
+        assertEq(desk.nextAppId(), 1, "no application");
+        assertEq(l.token.balanceOf(ALICE), tokens, "no deposit taken");
+        assertEq(usdc.balanceOf(ALICE), FEE, "no fee taken");
+
+        // Reassigned away from IDENTITY: normal rules.
+        identity.reassign(t, _wallet(address(0xD00F)));
+        assertEq(registry.identityKeyOf(t), bytes32(0));
+        vm.prank(ALICE);
+        uint256 id = desk.applyForTakeover(t, 1234, "tg:@who");
+        assertEq(desk.openCount(t), 1);
+        vm.prank(SAFE);
+        vm.expectRevert(IArgusV6TakeoverDesk.PayeeStillActive.selector); // the reassign restarted the window
+        desk.approve(t, id);
         vm.warp(vm.getBlockTimestamp() + 3 days);
         _approve(l, id);
-        PayoutConfig memory c = registry.configOf(address(l.token));
+        PayoutConfig memory c = registry.configOf(t);
         assertEq(uint8(c.mode), uint8(PayoutMode.WALLET));
         assertEq(c.wallet, ALICE);
+
+        // WALLET and SPLIT from launch: unchanged.
+        L memory lw = _walletLaunch();
+        assertEq(_apply(lw, BOB), id + 1);
+        address[] memory ws = new address[](2);
+        (ws[0], ws[1]) = (address(0x5B1), address(0x5B2));
+        uint16[] memory bps = new uint16[](2);
+        (bps[0], bps[1]) = (6_000, 4_000);
+        L memory ls = _launch(_split(ws, bps));
+        assertEq(_apply(ls, CAROL), id + 2);
     }
 
     /// @notice R-CTO-3: several applications are allowed and make the token contested.
@@ -680,16 +711,19 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
         registry.approvePayoutRequest(t, 0, address(0xD00E));
         assertEq(uint8(desk.applicationOf(id2).status), uint8(IArgusV6TakeoverDesk.Status.CANCELLED));
 
-        // Reassign and migrate cancel (IDENTITY launches).
+        // Reassign and migrate still run the desk's `cancelAll` (IDENTITY launches). Delta D1 (I11): an IDENTITY launch
+        // can hold no application (apply reverts), so there is nothing for them to cancel any more.
         L memory li = _launch(_identity(X, 1));
-        uint256 id3 = _apply(li, CAROL);
+        _fund(li, CAROL);
+        vm.prank(CAROL);
+        vm.expectRevert(
+            abi.encodeWithSelector(IArgusV6TakeoverDesk.IdentityLaunchNotTakeoverEligible.selector, address(li.token))
+        );
+        desk.applyForTakeover(address(li.token), 1, "x");
+        vm.expectCall(address(desk), abi.encodeCall(desk.cancelAll, (address(li.token))), 2); // migrate + reassign
         identity.migrate(address(li.token), GITHUB, 2);
-        assertEq(uint8(desk.applicationOf(id3).status), uint8(IArgusV6TakeoverDesk.Status.CANCELLED));
-        uint256 id4 = _apply(li, CAROL);
         identity.reassign(address(li.token), _wallet(address(0xD00F)));
-        assertEq(uint8(desk.applicationOf(id4).status), uint8(IArgusV6TakeoverDesk.Status.CANCELLED));
-        assertEq(desk.refundOf(CAROL, address(li.token)), 2 * HOLD);
-        assertEq(desk.refundOf(CAROL, address(usdc)), 2 * FEE);
+        assertEq(desk.refundOf(CAROL, address(li.token)), 0);
 
         // A closed-leg recovery cancels nothing (R-CR-3 v2.11).
         L memory l3 = _walletLaunch();

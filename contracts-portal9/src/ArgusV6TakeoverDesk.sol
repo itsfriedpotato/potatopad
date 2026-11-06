@@ -21,7 +21,8 @@ import {ArgusV6SafeOwned} from "./base/ArgusV6SafeOwned.sol";
 ///         SNAPSHOTS them when it is made: holdBps 1,000, burnBps 500, fee 250 USDC, lapse 14 days, minAge 0,
 ///         inactivityWindow 3 days.
 ///
-///         APPLY (R-CTO-3): the token is a Portal 9 launch, the applicant is not reserved (R-POR-8); pulls
+///         APPLY (R-CTO-3): the token is a Portal 9 launch whose current payout mode is not IDENTITY (Delta D1, I11),
+///         the applicant is not reserved (R-POR-8); pulls
 ///         `holdBps x totalSupply / 10,000` tokens and `fee` USDC. More than one open application = contested.
 ///
 ///         APPROVE (R-CTO-4): Safe-only; exactly one open application ("open" = unresolved and `now < appliedAt +
@@ -157,6 +158,12 @@ contract ArgusV6TakeoverDesk is IArgusV6TakeoverDesk, ArgusV6SafeOwned, Reentran
         IArgusV6Portal p = IArgusV6Portal(portal);
         if (address(p) == address(0)) revert NotWired();
         if (!p.isPortal9Launch(token)) revert NotPortal9Launch(token);
+        // Delta D1 (I11): never an IDENTITY launch, by its CURRENT mode (`identityKeyOf` is non-zero exactly then). A
+        // launch reassigned away from IDENTITY follows the normal rules; a reassign or migrate cancels open
+        // applications (R-CR-5) and nothing turns a launch INTO identity, so `approve` needs no second check.
+        if (IArgusV6CreatorRegistry(registry).identityKeyOf(token) != bytes32(0)) {
+            revert IdentityLaunchNotTakeoverEligible(token);
+        }
         if (p.isReserved(token, msg.sender)) revert ReservedApplicant(msg.sender);
         uint256[] storage pending = _pending[token];
         if (pending.length >= MAX_PENDING_PER_TOKEN) revert TooManyApplications(token);
