@@ -23,7 +23,7 @@ the spec header's PoolManager / PositionManager / Universal Router / Permit2, US
 a mixed-case address that fails its EIP-55 checksum, and a headCheck whose proposedValuesHold is not true; it notes
 every all-lowercase input address (no checksum). With --rpc-url it also refuses: an RPC that is not chain 5042 or is a local
 node (anvil, hardhat, ganache), no code at the Safe, a Safe whose own code is not a listed SafeProxy
-runtime, whose VERSION() is not 1.4.1 / 1.5.0, whose threshold is < 2, which an operational key owns, whose nonce() is
+runtime, whose VERSION() is not 1.4.1 (round 8, T2: a v1.5.0 Safe is refused, its proxy code hash up front), whose threshold is < 2, which an operational key owns, whose nonce() is
 not the expected one (0, the default, before bundle 1, gate check 15; run A14, AF-202: `--safe-nonce N` above 0 is
 accepted only when the approval beside the config is an extension approval after bundle 1, AF-110, runbook §3.2, and
 then nonce() must equal N exactly, as `tools/portal9-deploy check --safe-nonce`; every other check is unchanged), or
@@ -495,6 +495,10 @@ def live_problems(cfg, rpc, url, url2=None, version=client_version, rpc2=lambda 
         return p
     sc = cfg.get("safeChecks", {})
     h = "0x" + keccak256(bytes.fromhex(code[2:])).hex()
+    v150 = safe_creation.CANONICAL_PROXY_CODE_HASHES["1.5.0"]
+    if h == v150:  # round 8 (T2): a v1.5.0 proxy is refused up front, with the reason
+        add("addresses.safe runs the v1.5.0 SafeProxy: " + safe_creation.version_problem("1.5.0"))
+        return p
     if h not in [x.lower() for x in sc.get("proxyCodeHashes", [])]:
         add(f"addresses.safe's code hash {h} is not a listed SafeProxy runtime (safeChecks.proxyCodeHashes): not a "
             "canonical Safe proxy")
@@ -504,8 +508,10 @@ def live_problems(cfg, rpc, url, url2=None, version=client_version, rpc2=lambda 
         ver = bytes.fromhex(raw[2:])[64:64 + int(raw[66:130], 16)].decode()
     except (RpcError, ValueError) as e:
         ver = f"<no answer: {e}>"
-    if ver not in ("1.4.1", "1.5.0"):
-        add(f"the Safe's VERSION() is {ver!r}, not 1.4.1 or 1.5.0")
+    if ver == "1.5.0":  # round 8 (T2): the deploy's batches go through v1.4.1's MultiSendCallOnly only
+        add("the Safe's VERSION() is '1.5.0': " + safe_creation.version_problem("1.5.0"))
+    elif ver != safe_creation.DEPLOY_SAFE_VERSION:
+        add(f"the Safe's VERSION() is {ver!r}, not {safe_creation.DEPLOY_SAFE_VERSION} (round 8, T2: v1.5.0 is refused too)")
     try:
         threshold = _uint(_call(rpc, safe, "getThreshold()", block))
         raw = bytes.fromhex(_call(rpc, safe, "getOwners()", block)[2:])
