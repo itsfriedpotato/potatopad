@@ -212,8 +212,10 @@ time. The mean is `window × 2^128 / delta`. The reader stays a pure view over r
   admitted USD quote. No market is checked: the pair is a statement about this feed.
 - `setPricePools` changes `priceSourceHash` and clears the shared bond price.
 - **Bond path:** a swap accepting a stored price up to `maxAge` blocks old gets it without calling the reader. The TaxHook
-  asks for 119 or 1,199 blocks by distance (`ArgusV6TaxHook.sol:90-91`, `:399`, `:482`), so a stored price can outlive the
-  feed's expiry, or a `clearPrice`, by up to about 10 minutes (at 2 blocks a second). The same holds for M3 after a feed goes
+  asks for 119 or 1,199 blocks by distance (`ArgusV6TaxHook.sol:90-91`, `:399`, `:482`). So after the feed's expiry, or
+  a `clearPrice`, the bonded latch can still use a stored price at most 119 blocks old (about 1 minute,
+  `ArgusV6TaxHook.sol:399`), and the bond level one up to 1,199 blocks old (about 10 minutes). Neither can be purged by
+  the feed; runbook §6.8 H (round 8 C3) has the batches that correct or stop it. The same holds for M3 after a feed goes
   stale or out of band. The unit test `test_registry_route_primaryAlone_expiry_failsClosed` shows it.
 
 ## 3. Parameters and proposed defaults
