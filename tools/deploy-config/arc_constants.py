@@ -58,6 +58,18 @@ DEX_FACTORY = {"V3_FEE": measure.UNI_V3_FACTORY, "CL_TICKSPACING": measure.AERO_
 DEX_KIND_ID = {"V2": 0, "V3_FEE": 1, "CL_TICKSPACING": 2}  # ArgusV6Types VenueKind, as measure.py writes kindId
 ZERO = "0x" + "0" * 40
 SPEC_LINE = {"launchFee": 0, "treasuryBps": 3000, "buybackBps": 8000}  # spec §10 step 4, R-FR-2 (preflight.py checks it)
+# Tooling D1 I5 / DEPLOY-17 (M, 2026-10-08): floors on the measured numbers the configure bundle sends. Every price pool
+# is a TWAP (UNI_V3_TWAP / AERO_LITE_TWAP) with a window of at least MIN_TWAP_WINDOW_S, and the price-read gas cap is at
+# least MIN_PRICE_READ_GAS_CAP. Checked here (preflight, tools/portal9-deploy) and, generated, by `_requireMeasuredPins`.
+MIN_PRICE_READ_GAS_CAP = 150_000
+# (j) M's ruling 3, Tooling D1 I9b: measuredAtBlock at most ~24 h below the head (170,000 blocks at ~0.508 s), checked
+# live by the preflight and, since I9b, by the forge gate (`_requireReady`) against block.number.
+MAX_MEASURE_AGE_BLOCKS = 170_000
+# Tooling D1 DEPLOY-5..8 (M, 2026-10-08): the Portal 8 treasury Safe (runbook §7; PORTAL9_P0_REPORT.md:164,
+# ArgusV5Portal.treasury() live) is never Portal 9's team or buyback wallet (preflight and the forge gate refuse it).
+PORTAL8_TREASURY_SAFE = "0x1D79DF4e2e8BF1847e9a07bBAa9aEd67EA09767f"
+MIN_TWAP_WINDOW_S = 600
+TWAP_KINDS = ("UNI_V3_TWAP", "AERO_LITE_TWAP")
 
 ADDRESS = re.compile(r"0x[0-9a-fA-F]{40}")
 ADDRESS_ANY_PREFIX = re.compile(r"0[xX][0-9a-fA-F]{40}")
@@ -186,7 +198,11 @@ def solidity():
          f"library {SOL_LIBRARY} {{",
          f"    uint256 internal constant CHAIN_ID = {measure.CHAIN_ID}; // Arc mainnet (measure.py CHAIN_ID)",
          f"    uint256 internal constant LAUNCH_FEE = {SPEC_LINE['launchFee']}; // spec §10 step 4 (arc_constants.py SPEC_LINE)",
-         f"    uint256 internal constant TREASURY_BPS = {SPEC_LINE['treasuryBps']}; // spec §10 step 4, R-LC-2 (SPEC_LINE)"]
+         f"    uint256 internal constant TREASURY_BPS = {SPEC_LINE['treasuryBps']}; // spec §10 step 4, R-LC-2 (SPEC_LINE)",
+         f"    uint256 internal constant MIN_PRICE_READ_GAS_CAP = {MIN_PRICE_READ_GAS_CAP}; // Tooling D1 I5 / DEPLOY-17",
+         f"    uint256 internal constant MIN_TWAP_WINDOW_S = {MIN_TWAP_WINDOW_S}; // Tooling D1 I5 / DEPLOY-17",
+         f"    uint256 internal constant MAX_MEASURE_AGE_BLOCKS = {MAX_MEASURE_AGE_BLOCKS}; // (j) ruling 3, Tooling D1 I9b",
+         f"    address internal constant PORTAL8_TREASURY_SAFE = {eip55(PORTAL8_TREASURY_SAFE)}; // Tooling D1 DEPLOY-5..8"]
     for name, v, src in sol_pins():
         o.append(f"    address internal constant {name} = {eip55(v)}; // {src}")
     o += ["",
@@ -214,6 +230,28 @@ def solidity():
           f"        (v, h) = (new string[]({len(proxies)}), new bytes32[]({len(proxies)}));"]
     for i, (v, h) in enumerate(proxies):
         o.append(f'        (v[{i}], h[{i}]) = ("{v}", {h.lower()});')
+    o += ["    }"]
+    o += ["",
+          "    /// @notice Tooling D1 I6: the canonical SafeProxyFactory of each version (measure.py SAFE_PROXY_FACTORIES).",
+          "    function safeProxyFactories()",
+          "        internal",
+          "        pure",
+          "        returns (address[] memory a, string[] memory v, bytes32[] memory h)",
+          "    {",
+          f"        (a, v, h) = (new address[]({len(measure.SAFE_PROXY_FACTORIES)}), new string[]({len(measure.SAFE_PROXY_FACTORIES)}), new bytes32[]({len(measure.SAFE_PROXY_FACTORIES)}));"]
+    for i, (v, a, h) in enumerate(measure.SAFE_PROXY_FACTORIES):
+        o.append(f'        (a[{i}], v[{i}], h[{i}]) = ({eip55(a)}, "{v}", {h.lower()});')
+    o += ["    }",
+          "",
+          "    /// @notice Tooling D1 I6: the canonical SafeToL2Setup of each version (measure.py SAFE_TO_L2_SETUPS).",
+          "    function safeToL2Setups()",
+          "        internal",
+          "        pure",
+          "        returns (address[] memory a, string[] memory v, bytes32[] memory h)",
+          "    {",
+          f"        (a, v, h) = (new address[]({len(measure.SAFE_TO_L2_SETUPS)}), new string[]({len(measure.SAFE_TO_L2_SETUPS)}), new bytes32[]({len(measure.SAFE_TO_L2_SETUPS)}));"]
+    for i, (v, a, h) in enumerate(measure.SAFE_TO_L2_SETUPS):
+        o.append(f'        (a[{i}], v[{i}], h[{i}]) = ({eip55(a)}, "{v}", {h.lower()});')
     o += ["    }"]
     o += _sol_measured()
     o += ["}", ""]
@@ -473,6 +511,28 @@ def _infra_problems(cfg, script):
     zap = cfg.get("zapPoolWhitelist")
     if not (isinstance(zap, list) and len(zap) == len(want_zap) and all(_same(z, w) for z, w in zip(zap, want_zap))):
         add(f"zapPoolWhitelist is {zap!r}, not {want_zap} (each basket constituent's primary pool, measure.py)")
+    p += floor_problems(cfg)
+    return p
+
+
+def floor_problems(cfg):
+    """Tooling D1 I5 / DEPLOY-17: priceReadGasCap >= MIN_PRICE_READ_GAS_CAP; every price pool a TWAP whose twapWindow
+    is >= MIN_TWAP_WINDOW_S (s). Same rule as `_requireMeasuredPins`."""
+    p = []
+    cap = cfg.get("priceReadGasCap")
+    if not (type(cap) is int and cap >= MIN_PRICE_READ_GAS_CAP):
+        p.append(f".priceReadGasCap is {cap!r}, below the floor {MIN_PRICE_READ_GAS_CAP:,} (Tooling D1 I5 / DEPLOY-17)")
+    quotes = cfg.get("quotes")
+    for sym, q in (quotes.items() if isinstance(quotes, dict) else []):
+        pools = q.get("pricePools") if isinstance(q, dict) else None
+        for i, pool in enumerate(pools if isinstance(pools, list) else []):
+            at = f".quotes.{sym}.pricePools[{i}]"
+            venue = pool.get("venue") if isinstance(pool, dict) else None
+            w = pool.get("twapWindow") if isinstance(pool, dict) else None
+            if venue not in TWAP_KINDS:
+                p.append(f"{at}.venue is {venue!r}, not a TWAP {TWAP_KINDS} (Tooling D1 I5 / DEPLOY-17)")
+            elif not (type(w) is int and w >= MIN_TWAP_WINDOW_S):
+                p.append(f"{at}.twapWindow is {w!r}, below the floor {MIN_TWAP_WINDOW_S} s (Tooling D1 I5 / DEPLOY-17)")
     return p
 
 

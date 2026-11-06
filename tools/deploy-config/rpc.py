@@ -7,29 +7,70 @@
   same block makes no requests. `eth_blockNumber` is never cached. The key includes the endpoints' chain id (one
   uncached eth_chainId per instance) and the endpoint list, so a cache written for one chain, or for a local fork,
   never answers another (2026-10-06 (i), Low 8). A fully cached re-run therefore still makes that one request.
-- 429 / 5xx / network errors back off exponentially and rotate endpoints (two other windows share the free RPCs).
+- Tooling D1 I9a (M, 2026-10-08): official endpoints only. An endpoint is ARC_RPC_URL, https://rpc.mainnet.arc.io or
+  https://rpc.drpc.mainnet.arc.io (or a loopback node: a local anvil fork for the rehearsal, itself forked from one of
+  those); anything else raises before a request is made. A 429 or a JSON-RPC rate-limit error backs off exponentially
+  and retries the SAME endpoint; only a 5xx / network error moves to the next allowed endpoint. Measured 2026-10-10:
+  rpc.mainnet.arc.io serves 1,000-block eth_getLogs ranges, rpc.drpc.mainnet.arc.io's free plan refuses them, so it is
+  second.
 """
 import hashlib
 import json
 import os
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 READ_METHODS = {"eth_call", "eth_getLogs", "eth_getBlockByNumber", "eth_getStorageAt", "eth_getCode", "eth_chainId",
                 "eth_blockNumber", "eth_getTransactionByHash", "eth_getTransactionReceipt"}
-# thirdweb first: its free getLogs range is 1,000 blocks; drpc's free plan refuses ranges much over ~500.
-DEFAULT_ENDPOINTS = ["https://5042.rpc.thirdweb.com", "https://arc.drpc.org"]
+# Tooling D1 I9a: Arc's official endpoints, the only defaults (rpc.mainnet.arc.io first: it serves 1,000-block logs).
+OFFICIAL_ENDPOINTS = ["https://rpc.mainnet.arc.io", "https://rpc.drpc.mainnet.arc.io"]
+DEFAULT_ENDPOINTS = OFFICIAL_ENDPOINTS
+RATE_LIMIT_MARKERS = ("rate", "limit exceeded", "too many")
 
 
 class RpcError(Exception):
     pass
 
 
+def _norm(url):
+    return (url or "").strip().rstrip("/").lower()
+
+
+def host_of(url):
+    """The host only (an endpoint URL may carry a paid key in its path or query; messages never print more)."""
+    try:
+        return urllib.parse.urlsplit((url or "").strip()).hostname or "?"
+    except ValueError:
+        return "?"
+
+
+def is_loopback(url):
+    h = host_of(url)
+    return h == "localhost" or h == "::1" or h.startswith("127.")
+
+
+def endpoint_allowed(url):
+    """Tooling D1 I9a: ARC_RPC_URL, an official Arc endpoint, or a loopback node (a local fork); nothing else."""
+    env = os.environ.get("ARC_RPC_URL")
+    return bool(url) and ((bool(env) and _norm(url) == _norm(env)) or _norm(url) in map(_norm, OFFICIAL_ENDPOINTS)
+                          or is_loopback(url))
+
+
+def require_allowed(url, what="endpoint"):
+    if not endpoint_allowed(url):
+        raise RpcError(f"refusing {what} on host {host_of(url)}: tooling uses only ARC_RPC_URL, "
+                       f"{' or '.join(OFFICIAL_ENDPOINTS)} (Tooling D1 I9a)")
+    return url
+
+
 class Rpc:
     def __init__(self, endpoints=None, cache_dir=None, min_interval=0.15, verbose=False):
         env = os.environ.get("ARC_RPC_URL")
-        self.endpoints = endpoints or ([env] if env else []) + [e for e in DEFAULT_ENDPOINTS if e != env]
+        self.endpoints = endpoints or ([env] if env else []) + [e for e in DEFAULT_ENDPOINTS if _norm(e) != _norm(env)]
+        for e in self.endpoints:
+            require_allowed(e)
         self.cache_dir = cache_dir or os.path.join(os.environ.get("TMPDIR", "/tmp"), "portal9-deploy-config-cache")
         os.makedirs(self.cache_dir, exist_ok=True)
         self.min_interval = min_interval
@@ -74,20 +115,22 @@ class Rpc:
             except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, ConnectionError, json.JSONDecodeError) as e:
                 code = getattr(e, "code", None)
                 if self.verbose:
-                    print(f"  rpc {method} {ep}: {e} (retry in {delay:.0f}s)")
+                    print(f"  rpc {method} {host_of(ep)}: {type(e).__name__} {code or ''} (retry in {delay:.0f}s)")
                 time.sleep(delay)
                 delay = min(delay * 2, 60)
-                if code != 429:
+                if code != 429:  # I9a: a 429 retries the same official endpoint; only 5xx / network errors move on
                     self._ep += 1
                 continue
             if "error" in resp:
                 msg = json.dumps(resp["error"])
-                if any(s in msg.lower() for s in ("rate", "limit exceeded", "too many", "timeout", "temporar")):
+                low = msg.lower()
+                if any(s in low for s in RATE_LIMIT_MARKERS + ("timeout", "temporar")):
                     if self.verbose:
-                        print(f"  rpc {method} {ep}: {msg} (retry in {delay:.0f}s)")
+                        print(f"  rpc {method} {host_of(ep)}: {msg} (retry in {delay:.0f}s)")
                     time.sleep(delay)
                     delay = min(delay * 2, 60)
-                    self._ep += 1
+                    if not any(s in low for s in RATE_LIMIT_MARKERS):  # I9a: rate limits stay on this endpoint
+                        self._ep += 1
                     continue
                 raise RpcError(msg)
             if cache:

@@ -215,7 +215,7 @@ def match(name, addr, provenance, rpc_url, refetch):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--rpc", default=os.environ.get("ARC_RPC_URL") or "https://arc.drpc.org")
+    ap.add_argument("--rpc", default=os.environ.get("ARC_RPC_URL") or "https://rpc.mainnet.arc.io")  # Tooling D1 I9a
     ap.add_argument("--refetch", action="store_true")
     a = ap.parse_args()
     if int(rpc(a.rpc, "eth_chainId", []), 16) != 5042:

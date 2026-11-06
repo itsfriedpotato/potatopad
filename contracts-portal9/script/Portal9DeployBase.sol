@@ -2,6 +2,7 @@
 pragma solidity 0.8.26;
 
 import {Script, console2} from "forge-std/Script.sol";
+import {Vm} from "forge-std/Vm.sol";
 import {IPoolManager} from "v4-core/interfaces/IPoolManager.sol";
 import {IPositionManager} from "v4-periphery/src/interfaces/IPositionManager.sol";
 import {ArgusV6LineControl} from "../src/ArgusV6LineControl.sol";
@@ -249,7 +250,350 @@ abstract contract Portal9DeployBase is Script {
         _hasCode(c.poolManager, "poolManager");
         _hasCode(c.positionManager, "positionManager");
         _requireSafe(c);
-        _requireArcPins(c); // last, so every earlier refusal keeps its message
+        _requireArcPins(c); // after the checks above, so every earlier refusal keeps its message
+        _requireFresh(c);
+        _verifySafeCreation(c); // Tooling D1 I6: reads the chain's receipt and logs
+        _requireProductionRun(c); // Tooling D1 DEPLOY-12
+    }
+
+    // ================================================================ Tooling D1 DEPLOY-10..15: broadcasting
+    /// @notice DEPLOY-10: every broadcast call carries an explicit gas limit (forge sends `{gas: N}` as the transaction's
+    ///         gas limit, measured 2026-10-10 on Foundry 1.7.1): the same call dry-run as the sender on the current state
+    ///         (execution, plus an upper bound of the intrinsic gas: 21,000 + 40 per non-zero and 10 per zero calldata
+    ///         byte, the EIP-7623 floor's rates) x 130% + 25,000. The dry run is reverted; a reverting dry run refuses.
+    uint256 internal constant GAS_HEADROOM_PCT = 130;
+    uint256 internal constant GAS_HEADROOM_FLAT = 25_000;
+    /// @notice DEPLOY-15: the approved config's sha256, recorded after M approves the config diff (null until then).
+    string internal constant APPROVAL_FILE = "/../docs/portal9/deploy/portal9-deploy-config.approval.json";
+    string internal constant APPROVAL_NULL =
+        "Portal9: no approved config hash (docs/portal9/deploy/portal9-deploy-config.approval.json sha256 is null): M approves the config, then its sha256 is recorded (Tooling D1 DEPLOY-15)";
+    string internal constant APPROVAL_DIFFERS =
+        "Portal9: the config is not the approved one (its sha256 differs from portal9-deploy-config.approval.json): a changed config never broadcasts (Tooling D1 DEPLOY-15)";
+
+    /// @dev The broadcasting sender while `_startBroadcast` is active, else zero (tests and read-only runs).
+    address internal _broadcaster;
+
+    function _startBroadcast(address sender) internal {
+        _broadcaster = sender;
+        vm.startBroadcast(sender);
+    }
+
+    function _stopBroadcast() internal {
+        vm.stopBroadcast();
+        _broadcaster = address(0);
+    }
+
+    /// @notice One call: while broadcasting, with its explicit gas limit (DEPLOY-10); otherwise a plain call.
+    function _send(address to, bytes memory data) internal returns (bool ok, bytes memory ret) {
+        if (_broadcaster == address(0)) return to.call(data);
+        uint256 limit = _gasLimitFor(to, data);
+        (ok, ret) = to.call{gas: limit}(data);
+    }
+
+    /// @notice `_send` that bubbles a revert.
+    function _sendOk(address to, bytes memory data) internal returns (bytes memory ret) {
+        bool ok;
+        (ok, ret) = _send(to, data);
+        if (!ok) {
+            assembly ("memory-safe") {
+                revert(add(ret, 0x20), mload(ret))
+            }
+        }
+    }
+
+    function _gasLimitFor(address to, bytes memory data) internal returns (uint256) {
+        address s = _broadcaster;
+        vm.stopBroadcast();
+        uint256 snap = vm.snapshotState();
+        vm.prank(s);
+        uint256 g = gasleft();
+        (bool ok,) = to.call(data);
+        uint256 used = g - gasleft();
+        vm.revertToState(snap);
+        vm.startBroadcast(s);
+        require(ok, "Portal9: a broadcast call reverts in its gas dry run (Tooling D1 DEPLOY-10)");
+        return _gasLimitFrom(used, data);
+    }
+
+    function _gasLimitFrom(uint256 used, bytes memory data) internal pure returns (uint256) {
+        uint256 intrinsic = 21_000;
+        for (uint256 i; i < data.length; ++i) {
+            intrinsic += data[i] == 0 ? 10 : 40;
+        }
+        return (used + intrinsic) * GAS_HEADROOM_PCT / 100 + GAS_HEADROOM_FLAT;
+    }
+
+    /// @notice DEPLOY-11: the canary buy's slippage bound, 1% (as the §6.1 sell-back's), applied to the buy's quote
+    ///         (`Portal9Canary._quoteBuy`: the same buy dry-run as the trader, reverted).
+    uint256 internal constant CANARY_SLIPPAGE_BPS = 100;
+
+    /// @notice DEPLOY-11: the minimum out from a quote, `CANARY_SLIPPAGE_BPS` below it; never zero.
+    function _minOut(uint256 quoted) internal pure returns (uint256 m) {
+        m = quoted * (10_000 - CANARY_SLIPPAGE_BPS) / 10_000;
+        require(m > 0, "Portal9 canary: the buy quotes zero tokens out; refusing a zero minimum (Tooling D1 DEPLOY-11)");
+    }
+
+    /// @notice DEPLOY-12: a production config (no `_standIns`) takes no `CANARY_*` override, and `CANARY_CREATOR`, when
+    ///         set, is the Safe; a rehearsal config (`_standIns`) runs only on a local anvil node (web3_clientVersion).
+    function _requireProductionRun(Portal9Cfg memory c) internal view {
+        if (vm.keyExistsJson(c.json, "._standIns")) {
+            bytes memory r = _rpcView("web3_clientVersion", "[]");
+            string memory v = r.length >= 64 ? abi.decode(r, (string)) : "";
+            require(
+                bytes(v).length >= 6 && keccak256(bytes(_prefix(v, 6))) == keccak256("anvil/"),
+                "Portal9: a rehearsal config (_standIns) runs only on a local anvil fork, never on Arc (Tooling D1 DEPLOY-12)"
+            );
+            return;
+        }
+        string[3] memory overrides = ["CANARY_SEED_TOLERANCE_BPS", "CANARY_BUY_USD", "CANARY_DEADLINE_SECONDS"];
+        for (uint256 i; i < 3; ++i) {
+            require(
+                bytes(vm.envOr(overrides[i], string(""))).length == 0, // set and non-empty
+                string.concat("Portal9: ", overrides[i], " is set: the production config takes no CANARY_* override (Tooling D1 DEPLOY-12)")
+            );
+        }
+        string memory creator = vm.envOr("CANARY_CREATOR", string(""));
+        require(
+            bytes(creator).length == 0 || vm.parseAddress(creator) == c.safe,
+            "Portal9: CANARY_CREATOR is not addresses.safe (Tooling D1 DEPLOY-12)"
+        );
+    }
+
+    function _prefix(string memory s, uint256 n) internal pure returns (string memory p) {
+        bytes memory b = bytes(s);
+        bytes memory o = new bytes(n);
+        for (uint256 i; i < n; ++i) {
+            o[i] = b[i];
+        }
+        p = string(o);
+    }
+
+    /// @notice DEPLOY-15: a production config broadcasts only when its sha256 is the approved one (the rehearsal's
+    ///         `_standIns` config is exempt). Called by every broadcasting entry point after `_requireReady`.
+    function _requireApprovedConfig(Portal9Cfg memory c) internal view {
+        if (vm.keyExistsJson(c.json, "._standIns")) return;
+        bytes32 approved = _hash(vm.readFile(string.concat(vm.projectRoot(), APPROVAL_FILE)), ".sha256");
+        _requireApproved(approved, c.json);
+    }
+
+    function _requireApproved(bytes32 approved, string memory json) internal pure {
+        require(approved != bytes32(0), APPROVAL_NULL);
+        require(sha256(bytes(json)) == approved, APPROVAL_DIFFERS);
+    }
+
+    // ================================================================ Tooling D1 I6: the Safe's creation, in the gate
+    bytes32 internal constant T_PROXY_CREATION = keccak256("ProxyCreation(address,address)");
+    bytes32 internal constant T_SAFE_SETUP = keccak256("SafeSetup(address,address[],uint256,address,address)");
+    bytes32 internal constant T_CHANGED_MASTER_COPY = keccak256("ChangedMasterCopy(address)");
+
+    /// @notice The head of an `eth_getTransactionReceipt` answer as `vm.rpc` returns it (the JSON object ABI-encoded
+    ///         as a tuple, keys in sorted order: `blockHash` is a bytes32, `blockNumber` a minimal big-endian byte
+    ///         string). Only these two are read; the logs' own blockHash must equal it, so a node that answers another
+    ///         shape fails closed.
+    struct Portal9ReceiptHead {
+        bytes32 blockHash;
+        bytes blockNumber;
+    }
+
+    /// @notice Tooling D1 I6 (M 2026-10-08/10): the gate verifies the Safe's creation itself. It reads the creation
+    ///         receipt (`vm.rpc`) and that block's logs (`vm.eth_getLogs`) from the fork's RPC, and refuses unless the
+    ///         transaction holds exactly one log from a canonical SafeProxyFactory (its pinned code hash), and that log
+    ///         is ProxyCreation(addresses.safe, a canonical singleton of the factory's version); and the Safe's own logs
+    ///         in it are exactly one SafeSetup (initiator the factory) whose `to` (setup's delegatecall target) is
+    ///         zero, or that version's canonical SafeToL2Setup at its pinned address with its pinned code hash (then
+    ///         exactly one ChangedMasterCopy to a canonical singleton of the version), and nothing else.
+    ///         safe_creation.py applies the same rule to the full transaction off chain.
+    ///         Virtual ONLY so test harnesses whose Safes are created in-process (no receipt on the RPC) can skip it;
+    ///         no script overrides it.
+    function _verifySafeCreation(Portal9Cfg memory c) internal view virtual {
+        (bytes32 bh, uint256 bn) = _creationReceiptHead(c.safeCreationTx);
+        Vm.EthGetLogs[] memory fl = _factoryLogsIn(bn, c.safeCreationTx);
+        Vm.EthGetLogs[] memory sl = _txLogs(vm.eth_getLogs(bn, bn, c.safe, new bytes32[](0)), c.safeCreationTx);
+        string memory problem = _safeCreationProblem(c.safe, bh, fl, sl);
+        require(
+            bytes(problem).length == 0,
+            string.concat("Portal9: the Safe's creation transaction does not verify: ", problem, " (Tooling D1 I6)")
+        );
+    }
+
+    /// @notice The rule itself, over the logs of the creation transaction (testable without an RPC). "" = verified.
+    function _safeCreationProblem(
+        address safe,
+        bytes32 blockHash,
+        Vm.EthGetLogs[] memory factoryLogs,
+        Vm.EthGetLogs[] memory safeLogs
+    ) internal view returns (string memory) {
+        if (factoryLogs.length != 1) return "not exactly one log from a canonical SafeProxyFactory";
+        (string memory problem, string memory version) = _factoryLogProblem(safe, blockHash, factoryLogs[0]);
+        if (bytes(problem).length != 0) return problem;
+        return _safeLogsProblem(blockHash, factoryLogs[0].emitter, version, safeLogs);
+    }
+
+    /// @dev The factory half: a canonical factory (pinned code hash) logged ProxyCreation(safe, a singleton of its
+    ///      version) in the receipt's block. Returns (problem, the factory's version).
+    function _factoryLogProblem(address safe, bytes32 blockHash, Vm.EthGetLogs memory f)
+        internal
+        view
+        returns (string memory, string memory version)
+    {
+        (address[] memory fs, string[] memory fv, bytes32[] memory fh) = ArcK.safeProxyFactories();
+        bool canonical;
+        for (uint256 i; i < fs.length; ++i) {
+            if (f.emitter == fs[i]) (canonical, version) = (f.emitter.codehash == fh[i], fv[i]);
+        }
+        if (!canonical) return ("the factory is not a canonical SafeProxyFactory with its pinned code hash", version);
+        if (
+            f.blockHash != blockHash || f.topics.length != 2 || f.topics[0] != T_PROXY_CREATION
+                || f.topics[1] != bytes32(uint256(uint160(safe))) || f.data.length != 32
+        ) return ("the factory's log is not ProxyCreation(addresses.safe, singleton) in the receipt's block", version);
+        if (!_isSingletonOf(abi.decode(f.data, (address)), version)) {
+            return ("ProxyCreation's singleton is not a canonical singleton of the factory's version", version);
+        }
+        return ("", version);
+    }
+
+    /// @dev The Safe half: exactly one SafeSetup (initiator the factory) whose `to` is zero (no ChangedMasterCopy) or
+    ///      the version's canonical SafeToL2Setup (then exactly one ChangedMasterCopy to a singleton of the version),
+    ///      and no other log.
+    function _safeLogsProblem(bytes32 blockHash, address factory, string memory version, Vm.EthGetLogs[] memory logs)
+        internal
+        view
+        returns (string memory)
+    {
+        uint256 setups;
+        uint256 cmcs;
+        address to;
+        address cmcTarget;
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].blockHash != blockHash || logs[i].topics.length == 0) {
+                return "a log of the Safe is not in the receipt's block";
+            }
+            bytes32 t0 = logs[i].topics[0];
+            if (t0 == T_SAFE_SETUP && logs[i].topics.length == 2) {
+                ++setups;
+                if (logs[i].topics[1] != bytes32(uint256(uint160(factory)))) return "SafeSetup's initiator is not the factory";
+                (,, to,) = abi.decode(logs[i].data, (address[], uint256, address, address));
+            } else if (t0 == T_CHANGED_MASTER_COPY && logs[i].topics.length == 1 && logs[i].data.length == 32) {
+                ++cmcs;
+                cmcTarget = abi.decode(logs[i].data, (address));
+            } else {
+                return "the Safe emitted a log other than SafeSetup / ChangedMasterCopy in its creation";
+            }
+        }
+        if (setups != 1) return "not exactly one SafeSetup from the Safe";
+        if (to == address(0)) return cmcs == 0 ? "" : "a ChangedMasterCopy without SafeToL2Setup";
+        if (!_isToL2SetupOf(to, version)) {
+            return "setup's `to` is neither zero nor the version's canonical SafeToL2Setup (pinned address and code hash)";
+        }
+        if (cmcs != 1 || !_isSingletonOf(cmcTarget, version)) {
+            return "SafeToL2Setup ran without exactly one ChangedMasterCopy to a canonical singleton";
+        }
+        return "";
+    }
+
+    function _isToL2SetupOf(address to, string memory version) internal view returns (bool) {
+        (address[] memory ts, string[] memory tv, bytes32[] memory th) = ArcK.safeToL2Setups();
+        for (uint256 i; i < ts.length; ++i) {
+            if (to == ts[i] && _strEq(tv[i], version) && to.codehash == th[i]) return true;
+        }
+        return false;
+    }
+
+    function _isSingletonOf(address s, string memory version) internal pure returns (bool) {
+        (address[] memory a, string[] memory v,) = ArcK.safeSingletons();
+        for (uint256 i; i < a.length; ++i) {
+            if (a[i] == s && _strEq(v[i], version)) return true;
+        }
+        return false;
+    }
+
+    /// @dev Every log the canonical factories emitted in transaction `txHash` (block `bn`).
+    function _factoryLogsIn(uint256 bn, bytes32 txHash) internal view returns (Vm.EthGetLogs[] memory fl) {
+        (address[] memory fs,,) = ArcK.safeProxyFactories();
+        fl = new Vm.EthGetLogs[](4);
+        uint256 n;
+        for (uint256 i; i < fs.length; ++i) {
+            Vm.EthGetLogs[] memory mine = _txLogs(vm.eth_getLogs(bn, bn, fs[i], new bytes32[](0)), txHash);
+            for (uint256 j; j < mine.length; ++j) {
+                require(n < fl.length, "Portal9: the Safe's creation transaction has too many factory logs (Tooling D1 I6)");
+                fl[n++] = mine[j];
+            }
+        }
+        assembly ("memory-safe") {
+            mstore(fl, n)
+        }
+    }
+
+    function _txLogs(Vm.EthGetLogs[] memory all, bytes32 txHash) internal pure returns (Vm.EthGetLogs[] memory out) {
+        out = new Vm.EthGetLogs[](all.length);
+        uint256 n;
+        for (uint256 i; i < all.length; ++i) {
+            if (all[i].transactionHash == txHash) out[n++] = all[i];
+        }
+        assembly ("memory-safe") {
+            mstore(out, n)
+        }
+    }
+
+    /// @notice `eth_getTransactionReceipt` through `vm.rpc` (a staticcall, so the gate stays `view`): the block hash and
+    ///         number. A missing receipt (no such transaction on this chain) refuses.
+    function _creationReceiptHead(bytes32 txHash) internal view returns (bytes32 bh, uint256 bn) {
+        bytes memory r = _rpcView("eth_getTransactionReceipt", _hashParam(txHash));
+        // A receipt is an ABI-encoded tuple (first word: its offset, 0x20); a null receipt comes back as one zero word.
+        require(
+            r.length > 96 && uint256(bytes32(r)) == 0x20,
+            "Portal9: the Safe's creation receipt could not be read from the RPC (addresses.safeCreationTx on this chain?) (Tooling D1 I6)"
+        );
+        Portal9ReceiptHead memory h = abi.decode(r, (Portal9ReceiptHead));
+        require(
+            h.blockNumber.length > 0 && h.blockNumber.length <= 8,
+            "Portal9: the creation receipt's blockNumber is malformed (Tooling D1 I6)"
+        );
+        for (uint256 i; i < h.blockNumber.length; ++i) {
+            bn = (bn << 8) | uint8(h.blockNumber[i]);
+        }
+        bh = h.blockHash;
+    }
+
+    function _hashParam(bytes32 txHash) internal pure returns (string memory) {
+        return string.concat('["', vm.toString(txHash), '"]');
+    }
+
+    /// @dev `vm.rpc(method, params)` as a staticcall (the cheatcode reads only), so view functions can use it. A failed
+    ///      call returns empty bytes.
+    function _rpcView(string memory method, string memory params) internal view returns (bytes memory) {
+        (bool ok, bytes memory ret) = address(vm).staticcall(abi.encodeWithSignature("rpc(string,string)", method, params));
+        if (!ok || ret.length < 64) return "";
+        return abi.decode(ret, (bytes));
+    }
+
+    /// @notice Tooling D1 I9b ((j) M's ruling 3, in the gate): `measuredAtBlock` is not above the head and at most
+    ///         170,000 blocks (~24 h at ~0.508 s) below it, or below the config's own lower `measuredAtBlockMaxAge`
+    ///         (1 to 170,000; any other value refuses). The preflight checks the same against its RPC's head.
+    function _requireFresh(Portal9Cfg memory c) internal view {
+        uint256 mab = vm.parseJsonUint(c.json, ".measuredAtBlock");
+        uint256 limit = ArcK.MAX_MEASURE_AGE_BLOCKS;
+        if (vm.keyExistsJson(c.json, ".measuredAtBlockMaxAge")) {
+            uint256 own = vm.parseJsonUint(c.json, ".measuredAtBlockMaxAge");
+            require(
+                own >= 1 && own <= limit,
+                "Portal9: config measuredAtBlockMaxAge is not 1 to 170,000 (it may only lower the limit) (Tooling D1 I9b)"
+            );
+            limit = own;
+        }
+        require(mab <= block.number, "Portal9: config measuredAtBlock is above the chain's head (Tooling D1 I9b)");
+        require(
+            block.number - mab <= limit,
+            string.concat(
+                "Portal9: config measuredAtBlock ",
+                vm.toString(mab),
+                " is ",
+                vm.toString(block.number - mab),
+                " blocks below the head, more than ",
+                vm.toString(limit),
+                ": re-measure at the head (Tooling D1 I9b)"
+            )
+        );
     }
 
     // ================================================================ (j) Arc's known values
@@ -286,7 +630,8 @@ abstract contract Portal9DeployBase is Script {
     ///         arc_constants.py). Exact order, as measure.py writes the file. Before, only the Python tool checked them,
     ///         and a config edited after its check (or `forge script` run directly) reached the bundle unchecked. The
     ///         measured-at-block numbers (TWAP windows, liquidity floors, minCrankRaw, unit amounts, the price-read gas
-    ///         cap) are not pinned. Also run by the canary scripts (`_ctx`).
+    ///         cap) are not pinned, but (Tooling D1 I5 / DEPLOY-17) every pool must be a TWAP with a window >= 600 s
+    ///         and the gas cap >= 150,000. Also run by the canary scripts (`_ctx`).
     function _requireMeasuredPins(Portal9Cfg memory c) internal view {
         string memory j = c.json;
         ArcK.Quote[] memory q = ArcK.quotes();
@@ -329,6 +674,13 @@ abstract contract Portal9DeployBase is Script {
                         && vm.parseJsonInt(j, string.concat(p, ".v4Key.tickSpacing")) == e.tickSpacing
                         && vm.parseJsonAddress(j, string.concat(p, ".v4Key.hooks")) == address(0),
                     p
+                );
+                // Tooling D1 I5 / DEPLOY-17: every price pool is a TWAP with a window of at least 600 s.
+                string memory venue = vm.parseJsonString(j, string.concat(p, ".venue"));
+                require(
+                    (_strEq(venue, "UNI_V3_TWAP") || _strEq(venue, "AERO_LITE_TWAP"))
+                        && vm.parseJsonUint(j, string.concat(p, ".twapWindow")) >= ArcK.MIN_TWAP_WINDOW_S,
+                    string.concat("Portal9: config ", p, " is not a TWAP with twapWindow >= 600 s (Tooling D1 I5 / DEPLOY-17)")
                 );
             }
         }
@@ -373,6 +725,11 @@ abstract contract Portal9DeployBase is Script {
         // (j) r2 verify: the two spec §10 step 4 values the configure bundle sets
         _requireMeasured(vm.parseJsonUint(j, ".line.launchFee") == ArcK.LAUNCH_FEE, ".line.launchFee");
         _requireMeasured(vm.parseJsonUint(j, ".line.treasuryBps") == ArcK.TREASURY_BPS, ".line.treasuryBps");
+        // Tooling D1 I5 / DEPLOY-17: the price-read gas cap the configure bundle sets.
+        require(
+            vm.parseJsonUint(j, ".priceReadGasCap") >= ArcK.MIN_PRICE_READ_GAS_CAP,
+            "Portal9: config .priceReadGasCap is below 150,000 (Tooling D1 I5 / DEPLOY-17)"
+        );
     }
 
     /// @notice (j) r2 verify: the predicted file's line is exactly this config's CREATE2 predictions (plain build), so
@@ -636,6 +993,11 @@ abstract contract Portal9DeployBase is Script {
         _nonNull(c.argusFeeOnTransferException, "argusFeeOnTransferException");
         _nonNull(c.usdc, "deploy.usdc");
         require(c.deployer != c.safe && c.pauser != c.safe, "Portal9: deployer / pauser must not be the Safe");
+        // Tooling D1 DEPLOY-5..8 (M 2026-10-08): the Portal 8 treasury Safe is never Portal 9's team or buyback wallet.
+        require(
+            c.teamWallet != ArcK.PORTAL8_TREASURY_SAFE && c.buybackWallet != ArcK.PORTAL8_TREASURY_SAFE,
+            "Portal9: teamWallet / buybackWallet is the Portal 8 treasury Safe 0x1D79...767f (Tooling D1 DEPLOY-5..8)"
+        );
         require(c.safeSingletons.length > 0, "Portal9: config safeChecks.singletons is empty (IA3-005)");
         require(
             c.safeSingletonVersions.length == c.safeSingletons.length,
@@ -730,7 +1092,7 @@ abstract contract Portal9DeployBase is Script {
             return 0;
         }
         uint256 g = gasleft();
-        (bool ok, bytes memory ret) = create2.call(abi.encodePacked(salt, initCode));
+        (bool ok, bytes memory ret) = _send(create2, abi.encodePacked(salt, initCode)); // DEPLOY-10: explicit gas
         gasUsed = g - gasleft();
         require(ok && ret.length == 20, string.concat("Portal9: CREATE2 deploy failed: ", name));
         // forge-lint: disable-next-line(unsafe-typecast)

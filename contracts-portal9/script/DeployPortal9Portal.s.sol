@@ -62,6 +62,7 @@ contract DeployPortal9Portal is Portal9LinkedBuild {
     function run() external returns (address portal) {
         Portal9Cfg memory c = _loadConfig(_configPath());
         _requireReady(c);
+        _requireApprovedConfig(c); // Tooling D1 DEPLOY-15
         (Portal9Line memory l, string memory pj) = _loadLine(c);
         address predicted = _addr(pj, ".portal.address");
         require(
@@ -69,10 +70,10 @@ contract DeployPortal9Portal is Portal9LinkedBuild {
         );
         require(_predictPortal(c, l) == predicted, "Portal9: this build's Portal prediction differs from the file");
         console2.log("stage B: deploying the Portal and wiring as", c.deployer);
-        vm.startBroadcast(c.deployer);
+        _startBroadcast(c.deployer);
         uint256[N_SETTERS + 2] memory g;
         (portal, g) = _deployPortal(c, l);
-        vm.stopBroadcast();
+        _stopBroadcast();
         uint256 total;
         for (uint256 i; i < g.length; ++i) {
             total += g[i];

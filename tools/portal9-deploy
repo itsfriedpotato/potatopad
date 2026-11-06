@@ -40,7 +40,7 @@ Subcommands (run from anywhere; Python 3 standard library only):
                                     IA-F3b: first verifies the Safe's creation transaction (safe-creation, below);
                                     --safe-nonce N (required) is the number of Safe transactions executed by then, which
                                     the Safe's nonce() must equal (gate check 14, via PORTAL9_SAFE_NONCE): 3 at step 10,
-                                    12 at step 12.11, plus every rejection the Safe executed (runbook §5.3).
+                                    14 at step 12.11 (Tooling D1 I2: nine canaries), plus every rejection the Safe executed (runbook §5.3).
   tools/portal9-deploy safe-creation --rpc-url URL
                                     IA-F3b: verifies addresses.safeCreationTx OFF CHAIN (tools/deploy-config/
                                     safe_creation.py; read-only RPC, no forge): the Safe UI's createProxyWithNonce on
@@ -116,6 +116,7 @@ REPO = os.path.dirname(HERE)
 PROJ = os.path.join(REPO, "contracts-portal9")
 sys.path.insert(0, os.path.join(HERE, "deploy-config"))
 from rpc import Rpc, keccak256  # noqa: E402  (pure-Python keccak-256, stdlib only)
+import rpc as rpc_mod  # noqa: E402  (Tooling D1 I9a: the official-endpoint rule)
 import safe_creation  # noqa: E402  (IA-F3b)
 import arc_constants  # noqa: E402  ((i) Lows 11, 13)
 import preflight  # noqa: E402  ((i) Low 12: its local-node tests)
@@ -370,6 +371,9 @@ def require_arc_rpc(url, cfg=None, version=preflight.client_version, chain_id=rp
         return
     bad = []
     shown = redact(url)
+    if not rpc_mod.endpoint_allowed(url):  # Tooling D1 I9a: ARC_RPC_URL or an official Arc endpoint, nothing else
+        bad.append(f"{shown} is not ARC_RPC_URL or an official Arc endpoint ({', '.join(rpc_mod.OFFICIAL_ENDPOINTS)}; "
+                   "Tooling D1 I9a)")
     if preflight.is_local_host(url):
         bad.append(f"{shown} is a loopback address (a local node), not Arc mainnet")
     v = version(url)

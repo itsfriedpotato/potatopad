@@ -2,16 +2,19 @@
 
 - Only `eth_chainId`, `eth_blockNumber` and `eth_getLogs` are sent; any other method raises before a request.
 - Every endpoint is asked `eth_chainId` before its first `eth_getLogs`; a different chain drops it (printed).
-- 429, 5xx, network errors and rate-limit messages back off exponentially (1 s doubling to 60 s) and rotate endpoints.
+- 429, 5xx, network errors and rate-limit messages back off exponentially (1 s doubling to 60 s). A 429 / rate limit
+  retries the SAME endpoint; only a 5xx / network error rotates (Tooling D1 I9a: the endpoints are ARC_RPC_URL and
+  Arc's official ones only, eventscan.py refuses any other).
 - A range refusal halves the chunk and retries both halves; a one-block range that is still refused is an error.
-  Measured 2026-10-05: thirdweb answers a range over 1,000 blocks with -32005 "Log response size exceeded. Maximum
-  allowed number of requested blocks is 1000" (HTTP 200); drpc's free plan answers HTTP 400 "ranges over 10000 blocks
-  are not supported on free plan" for 500 blocks of USDC logs and accepts 100.
+  Measured 2026-10-10 (Tooling D1 I9a): rpc.mainnet.arc.io serves a 1,000-block range; rpc.drpc.mainnet.arc.io's free
+  plan answers "ranges over 10000 blocks are not supported on free plan" (code 35) for 1,000 blocks, which halving
+  absorbs.
 - Logs are de-duplicated by (blockHash, transactionHash, logIndex), so an overlap or a retried chunk never counts a log
   twice; `removed: true` logs are dropped; a log outside the asked range or address set is an error.
 """
 import json
 import time
+import urllib.parse
 import urllib.error
 import urllib.request
 
@@ -25,6 +28,15 @@ RANGE_MARKERS = ("requested blocks", "block range", "blocks range", "range too",
 
 class RpcError(Exception):
     pass
+
+
+def host(url):
+    """Tooling D1 DEPLOY-9: the host only. An endpoint may carry a paid key in its path or query, and these lines go
+    to the terminal and the committed report."""
+    try:
+        return urllib.parse.urlsplit((url or "").strip()).hostname or "?"
+    except ValueError:
+        return "?"
 
 
 class RangeRefused(RpcError):
@@ -100,10 +112,10 @@ class Client:
         if kind != "ok":
             return kind, res
         got = int(res, 16)
-        self.log(f"  rpc {ep}: eth_chainId = {got}")
+        self.log(f"  rpc {host(ep)}: eth_chainId = {got}")
         if got != self.chain_id:
             self.endpoints.remove(ep)
-            self.log(f"  rpc {ep}: DROPPED, chain {got} is not {self.chain_id}")
+            self.log(f"  rpc {host(ep)}: DROPPED, chain {got} is not {self.chain_id}")
             if not self.endpoints:
                 raise RpcError(f"no endpoint serves chain {self.chain_id}")
             return "dropped", None
@@ -128,16 +140,14 @@ class Client:
             if kind == "ok":
                 return res
             if kind == "range":
-                raise RangeRefused(f"{ep}: {res}")
+                raise RangeRefused(f"{host(ep)}: {res}")
             if kind == "error":
-                raise RpcError(f"{method} {ep}: {res}")
+                raise RpcError(f"{method} {host(ep)}: {res}")
             self.retries += 1
-            self.log(f"  rpc {method} {ep}: {res[:160]} (retry in {delay:.0f}s)")
+            self.log(f"  rpc {method} {host(ep)}: {res[:160]} (retry in {delay:.0f}s)")
             self.sleep(delay)
             delay = min(delay * 2, 60)
-            if kind != "rate":
-                self._rotate()
-            elif len(self.endpoints) > 1:
+            if kind != "rate":  # Tooling D1 I9a: a rate limit retries the same endpoint
                 self._rotate()
         raise RpcError(f"{method}: gave up after {self.max_attempts} attempts")
 

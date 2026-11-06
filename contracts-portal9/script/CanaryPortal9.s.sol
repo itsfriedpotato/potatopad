@@ -423,16 +423,37 @@ abstract contract Portal9Canary is Portal9Bundles {
         uint256[] memory need = b.amountsFor(amount, true);
         address[] memory cs = b.constituents();
         for (uint256 j; j < cs.length; ++j) {
-            IERC20(cs[j]).approve(address(b), need[j]);
+            _sendOk(cs[j], abi.encodeCall(IERC20.approve, (address(b), need[j]))); // Tooling D1 DEPLOY-10
         }
-        b.mint(amount, to);
+        _sendOk(address(b), abi.encodeCall(ArgusV6Basket.mint, (amount, to)));
     }
 
-    function _buy(Portal9Cfg memory c, LaunchRecord memory r, address token, uint256 amount) internal {
+    /// @notice DEPLOY-11: the buy's quote: the same buy run as the sender on the current state (approvals, Permit2,
+    ///         the router), the token received measured, then reverted. Nothing is broadcast by the quote.
+    function _quoteBuy(Portal9Cfg memory c, LaunchRecord memory r, address token, uint256 amount, address sender)
+        internal
+        returns (uint256 out)
+    {
+        address b = _broadcaster;
+        if (b != address(0)) _stopBroadcast();
+        uint256 snap = vm.snapshotState();
+        uint256 before = IERC20(token).balanceOf(sender);
+        vm.startPrank(sender);
+        _buy(c, r, token, amount, 0);
+        vm.stopPrank();
+        out = IERC20(token).balanceOf(sender) - before;
+        vm.revertToState(snap);
+        if (b != address(0)) _startBroadcast(b);
+    }
+
+    function _buy(Portal9Cfg memory c, LaunchRecord memory r, address token, uint256 amount, uint256 minOut) internal {
         require(amount <= type(uint128).max, "Portal9 canary: amount");
-        IERC20(r.quote).approve(PERMIT2, amount);
-        // forge-lint: disable-next-line(unsafe-typecast)
-        IPermit2Allowance(PERMIT2).approve(r.quote, c.universalRouter, uint160(amount), uint48(block.timestamp + 1 hours));
+        _sendOk(r.quote, abi.encodeCall(IERC20.approve, (PERMIT2, amount))); // Tooling D1 DEPLOY-10: explicit gas
+        _sendOk(
+            PERMIT2,
+            // forge-lint: disable-next-line(unsafe-typecast)
+            abi.encodeCall(IPermit2Allowance.approve, (r.quote, c.universalRouter, uint160(amount), uint48(block.timestamp + 1 hours)))
+        );
         PoolKey memory k = _key(r, token);
         bool zeroForOne = Currency.unwrap(k.currency0) == r.quote;
         bytes[] memory params = new bytes[](3);
@@ -440,12 +461,18 @@ abstract contract Portal9Canary is Portal9Bundles {
         // v4-periphery pinned here; the older 5-field struct reverts in its unlock callback. The amount <= 2^128 - 1,
         // checked above.
         // forge-lint: disable-next-line(unsafe-typecast)
-        params[0] = abi.encode(IV4Router.ExactInputSingleParams(k, zeroForOne, uint128(amount), 0, 0, ""));
+        // Tooling D1 DEPLOY-11: a non-zero minimum out (`_minOut` of `_quoteBuy`), on the swap and on TAKE_ALL; 0 only
+        // inside `_quoteBuy` itself.
+        // forge-lint: disable-next-line(unsafe-typecast)
+        params[0] = abi.encode(IV4Router.ExactInputSingleParams(k, zeroForOne, uint128(amount), uint128(minOut), 0, ""));
         params[1] = abi.encode(Currency.wrap(r.quote), amount); // SETTLE_ALL (in, max)
-        params[2] = abi.encode(Currency.wrap(token), uint256(0)); // TAKE_ALL (out, min)
+        params[2] = abi.encode(Currency.wrap(token), minOut); // TAKE_ALL (out, min)
         bytes[] memory inputs = new bytes[](1);
         inputs[0] = abi.encode(abi.encodePacked(uint8(0x06), uint8(0x0c), uint8(0x0f)), params);
-        IUniversalRouterV4(c.universalRouter).execute(abi.encodePacked(V4_SWAP), inputs, block.timestamp + 1 hours);
+        _sendOk(
+            c.universalRouter,
+            abi.encodeCall(IUniversalRouterV4.execute, (abi.encodePacked(V4_SWAP), inputs, block.timestamp + 1 hours))
+        );
     }
 }
 
@@ -556,7 +583,8 @@ contract CanaryPortal9Trade is Portal9Canary {
         require(creator != address(0), "Portal9 canary: set CANARY_CREATOR (the launches' creator, the Safe)");
         address trader = msg.sender;
         require(trader == c.canaryTrader, "Portal9 canary: the sender is not addresses.canaryTrader");
-        vm.startBroadcast(trader);
+        _requireApprovedConfig(c); // Tooling D1 DEPLOY-15
+        _startBroadcast(trader);
         for (uint256 i; i < q.length; ++i) {
             address token = _token(portal, creator, q[i]);
             require(portal.isPortal9Launch(token), "Portal9 canary: execute the canary Safe bundles first");
@@ -567,10 +595,11 @@ contract CanaryPortal9Trade is Portal9Canary {
                 "Portal9 canary: the trader lacks the buy's quote (execute the canary-fund batch first)"
             );
             LaunchRecord memory r = portal.launches(token);
-            _buy(c, r, token, amount);
-            console2.log(string.concat("  bought on ", names[i], ", quote raw:"), amount);
+            uint256 minOut = _minOut(_quoteBuy(c, r, token, amount, trader)); // Tooling D1 DEPLOY-11
+            _buy(c, r, token, amount, minOut);
+            console2.log(string.concat("  bought on ", names[i], ", quote raw / min out:"), amount, minOut);
         }
-        vm.stopBroadcast();
+        _stopBroadcast();
     }
 }
 
@@ -635,15 +664,16 @@ contract CanaryPortal9Crank is Portal9Canary {
         address creator = vm.envOr("CANARY_CREATOR", address(0));
         require(creator != address(0), "Portal9 canary: set CANARY_CREATOR (the launches' creator)");
         require(msg.sender == c.keeper, "Portal9 canary: the sender is not addresses.keeper");
-        vm.startBroadcast(msg.sender);
+        _requireApprovedConfig(c); // Tooling D1 DEPLOY-15
+        _startBroadcast(msg.sender);
         for (uint256 i; i < q.length; ++i) {
             address token = _token(portal, creator, q[i]);
             (bool ok,,) = _converged(c, portal, token);
             if (!ok) console2.log("  WARNING: reference not converged, the crank may skip:", names[i]);
-            ArgusV6LaneExecutor(l.laneExecutor).crank(token);
+            _sendOk(l.laneExecutor, abi.encodeCall(ArgusV6LaneExecutor.crank, (token))); // DEPLOY-10: explicit gas
             console2.log(string.concat("  cranked ", names[i], ":"), token);
         }
-        vm.stopBroadcast();
+        _stopBroadcast();
     }
 }
 
@@ -656,12 +686,13 @@ contract CanaryPortal9Claim is Portal9Canary {
         (address[] memory q, string[] memory names) = _quotes(c, l);
         address creator = vm.envOr("CANARY_CREATOR", address(0));
         require(creator != address(0), "Portal9 canary: set CANARY_CREATOR (the launches' creator, the Safe)");
-        vm.startBroadcast(msg.sender);
+        _requireApprovedConfig(c); // Tooling D1 DEPLOY-15
+        _startBroadcast(msg.sender);
         for (uint256 i; i < q.length; ++i) {
             IArgusV6Escrow e = IArgusV6Escrow(portal.launches(_token(portal, creator, q[i])).escrow);
-            uint256 paid = e.claimCreator();
+            uint256 paid = abi.decode(_sendOk(address(e), abi.encodeWithSignature("claimCreator()")), (uint256));
             console2.log(string.concat("  creator claim on ", names[i], ", paid raw:"), paid);
         }
-        vm.stopBroadcast();
+        _stopBroadcast();
     }
 }

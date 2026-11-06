@@ -37,6 +37,7 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from rpc import Rpc, RpcError, keccak256, selector  # noqa: E402
+import rpc as rpc_mod  # noqa: E402  (Tooling D1 I9a: the official-endpoint rule)
 import arc_constants  # noqa: E402
 import safe_creation  # noqa: E402
 
@@ -49,8 +50,10 @@ SPEC_LINE = arc_constants.SPEC_LINE  # spec §10 step 4, R-FR-2; (j): one defini
 SIGNER_COUNT, SIGNER_THRESHOLD = 3, 2  # spec §10 step 4, R-ID-3
 # (j) M's ruling 3: measuredAtBlock may be at most ~24 hours old at the live preflight: 170,000 blocks at ~0.508 s
 # (86,360 s). The config may only LOWER it (`measuredAtBlockMaxAge`, optional; measure.py keeps it on --write).
-MAX_MEASURE_AGE_BLOCKS = 170_000
+MAX_MEASURE_AGE_BLOCKS = arc_constants.MAX_MEASURE_AGE_BLOCKS  # 170,000; one definition, also the forge gate's (I9b)
 MAX_AGE_KEY = "measuredAtBlockMaxAge"
+SAFE_OWNERS, SAFE_THRESHOLD = "safeOwners", "safeThreshold"  # Tooling D1 DEPLOY-1..4 (verify_batch.py)
+TREASURY_ADD_ON = "treasuryAddOn"  # Tooling D1 DEPLOY-5..8: null until Potato supplies it (the add-on check is pending)
 # (j) M's ruling 4 (identity signers option A): the cold third signer key, one of line.identitySigners.signers. It is
 # never any of these roles (nor a Safe owner, checked live); a Safe signer PERSON may hold it, as a separate key.
 COLD_SIGNER = "identityColdSigner"
@@ -89,6 +92,10 @@ def by_design_null(cfg, path):
     if m:  # a 32-byte key is a v4 pool id (v3 / Aero pools are keyed by their 20-byte address)
         return any(p.get("poolId") == m.group(1) and p.get("venue") == "UNI_V4_SPOT"
                    for q in cfg.get("quotes", {}).values() for p in q.get("pricePools", []))
+    # Tooling D1 DEPLOY-5..8: the treasury add-on's address is pending (Potato to supply it and its type); its null is
+    # not an input the deploy waits for, and no check uses it yet.
+    if path == f".addresses.{TREASURY_ADD_ON}":
+        return True
     # PH-5: `measure.py --block <head> --no-head --write` (runbook §1 row 15, §5.3 step 1) writes "headCheck": null by
     # design (the pin IS the head, so there is no separate head re-measurement). Only the whole object, exactly null.
     if path == ".headCheck":
@@ -178,6 +185,14 @@ def _offline_problems(cfg):
                 add(f"addresses.{k} is the Safe (§5.1: an operational key is never the Safe)")
     if "deployer" in lo and lo.get("buybackWallet") == lo["deployer"]:
         add("addresses.deployer is buybackWallet, the ARGUS dev wallet (spec §10 step 2: the deploy key is not the hot EOA)")
+    for k in ("teamWallet", "buybackWallet"):  # Tooling D1 DEPLOY-5..8
+        if lo.get(k) == arc_constants.PORTAL8_TREASURY_SAFE.lower():
+            add(f"addresses.{k} is the Portal 8 treasury Safe {arc_constants.PORTAL8_TREASURY_SAFE} (Tooling D1 "
+                "DEPLOY-5..8: never Portal 9's team or buyback wallet)")
+    if TREASURY_ADD_ON not in a:
+        add(f"addresses.{TREASURY_ADD_ON} is absent (Tooling D1 DEPLOY-5..8: null until Potato supplies it)")
+    elif a[TREASURY_ADD_ON] is not None and not is_address(a[TREASURY_ADD_ON]):
+        add(f"addresses.{TREASURY_ADD_ON} {a[TREASURY_ADD_ON]!r} is not a 20-byte hex address")
     if "buybackWallet" in lo and lo.get("teamWallet") == lo["buybackWallet"]:
         add("addresses.teamWallet equals buybackWallet (R-FR-3: the team wallet is a NEW team treasury)")
     if "deployer" in lo and lo.get("pauser") == lo["deployer"]:
@@ -240,6 +255,7 @@ def _offline_problems(cfg):
             if s.lower() in lo.values():
                 add(f"line.identitySigners signer {s} is also one of addresses.* (a signer key is never a role address)")
     cold_problems(a, signers, hot, add)
+    signer_set_problems(a, hot, add)
     # PH-7: the Safe facts every gate trusts are measure.py's canonical deployments, not just this file's say-so.
     p += safe_creation.canonical_problems(cfg.get("safeChecks", {}))
     # (i) Lows 11 and 13: infrastructure addresses pinned to Arc's known values; mixed-case addresses EIP-55 valid.
@@ -252,6 +268,36 @@ def cold_signer(a):
     """addresses.identityColdSigner in lower case, or None when it is not an address."""
     v = a.get(COLD_SIGNER)
     return v.lower() if is_address(v) else None
+
+
+def expected_safe_signers(a):
+    """Tooling D1 DEPLOY-1..4: (owners lowercased and sorted, threshold) when both are set and well formed, else None."""
+    owners, t = a.get(SAFE_OWNERS), a.get(SAFE_THRESHOLD)
+    if not (isinstance(owners, list) and owners and all(is_address(o) for o in owners)
+            and len({o.lower() for o in owners}) == len(owners) and type(t) is int and 2 <= t <= len(owners)):
+        return None
+    return sorted(o.lower() for o in owners), t
+
+
+def signer_set_problems(a, hot, add):
+    """Tooling D1 DEPLOY-1..4: the expected Safe owners and threshold (verify_batch.py and the live check compare the
+    Safe with them). Null: reported by the null walk; absent: refused here."""
+    for k in (SAFE_OWNERS, SAFE_THRESHOLD):
+        if k not in a:
+            add(f"addresses.{k} is absent (Tooling D1 DEPLOY-1..4: null until Potato supplies it)")
+    owners, t = a.get(SAFE_OWNERS), a.get(SAFE_THRESHOLD)
+    if owners is None or t is None:
+        return
+    if expected_safe_signers(a) is None:
+        add(f"addresses.{SAFE_OWNERS} / {SAFE_THRESHOLD} are not distinct addresses and an integer threshold in "
+            f"[2, owners] ({owners!r}, {t!r})")
+        return
+    ops = [a.get(k) for k in ("deployer", "pauser", "canaryTrader", "keeper", "buybackWallet", COLD_SIGNER)] + list(hot)
+    for o in owners:
+        if stand_in_reason(o):
+            add(f"addresses.{SAFE_OWNERS} entry {o} is {stand_in_reason(o)}")
+        if any(is_address(x) and x.lower() == o.lower() for x in ops):
+            add(f"addresses.{SAFE_OWNERS} lists {o}, an operational key (§5.1: no operational key owns the Safe)")
 
 
 def cold_problems(a, signers, hot, add):
@@ -335,13 +381,17 @@ def max_measure_age(cfg):
 def live_problems(cfg, rpc, url, url2=None, version=client_version, rpc2=lambda u: Rpc(endpoints=[u])):
     p = []
     add = p.append
+    for flag, u in (("--rpc-url", url), ("--rpc-url-2", url2)):  # Tooling D1 I9a: official endpoints only
+        if u and not rpc_mod.endpoint_allowed(u):
+            add(f"{flag} (host {rpc_mod.host_of(u)}) is not ARC_RPC_URL or an official Arc endpoint "
+                f"({', '.join(rpc_mod.OFFICIAL_ENDPOINTS)}; Tooling D1 I9a)")
     for u in [url] + ([url2] if url2 else []):
         v = version(u)
         if v.lower().startswith(LOCAL_CLIENTS):
-            add(f"the RPC {u} is a local node ({v}), not Arc mainnet")
+            add(f"the RPC on host {rpc_mod.host_of(u)} is a local node ({v}), not Arc mainnet")
     for u in [url] + ([url2] if url2 else []):
         if is_local_host(u):
-            add(f"the RPC {u} is a loopback address (a local node), not Arc mainnet")
+            add(f"the RPC on host {rpc_mod.host_of(u)} is a loopback address (a local node), not Arc mainnet")
     if url2 and endpoint_key(url2) == endpoint_key(url):
         add("--rpc-url-2 is the same endpoint as --rpc-url (the event scans need two independent RPCs, §5.3 step 10)")
     try:
@@ -403,6 +453,10 @@ def live_problems(cfg, rpc, url, url2=None, version=client_version, rpc2=lambda 
         return p + [f"the Safe did not answer getThreshold / getOwners / nonce: {e}"]
     if threshold is None or threshold < 2:
         add(f"the Safe's threshold is {threshold}, not >= 2")
+    want = expected_safe_signers(a)  # Tooling D1 DEPLOY-1..4: the Safe is the one Potato named
+    if want and (sorted(owners) != want[0] or threshold != want[1]):
+        add(f"the Safe's owners / threshold on chain ({sorted(owners)}, {threshold}) are not addresses.{SAFE_OWNERS} / "
+            f"{SAFE_THRESHOLD} ({want[0]}, {want[1]})")
     # PH-6: buybackWallet is the hot ARGUS dev wallet (R-FR-3), an operational key like the deployer (runbook §1 row 2).
     ops = {k: a[k].lower() for k in ("deployer", "pauser", "canaryTrader", "keeper", "buybackWallet")
            if is_address(a.get(k))}
@@ -442,7 +496,10 @@ def main(argv=None):
         if os.environ.get(var):
             problems.append(f"{var} is set ({os.environ[var]}): unset it (runbook §5.3 step 1) so every tool reads the "
                             "committed files this preflight checked")
-    if a.rpc_url:
+    if a.rpc_url and not rpc_mod.endpoint_allowed(a.rpc_url):  # Tooling D1 I9a: refused before any request
+        problems.append(f"--rpc-url (host {rpc_mod.host_of(a.rpc_url)}) is not ARC_RPC_URL or an official Arc endpoint "
+                        f"({', '.join(rpc_mod.OFFICIAL_ENDPOINTS)}; Tooling D1 I9a): the live checks did not run")
+    elif a.rpc_url:
         try:
             problems += live_problems(cfg, Rpc(endpoints=[a.rpc_url]), a.rpc_url, a.rpc_url_2)
         except (AttributeError, TypeError, KeyError, IndexError, ValueError) as e:  # round 2: a refusal, not a traceback

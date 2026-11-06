@@ -66,6 +66,10 @@ contract StandInSafe {
 /// @notice TEST-ONLY harness around the canary's Safe-bundle internals (script/CanaryPortal9.s.sol). It is also the
 ///         canary trader wallet in the fork test (it holds the quotes it buys with).
 contract Portal9CanaryHarness is Portal9Canary {
+    /// @dev TEST-ONLY (Tooling D1 I6): this suite's Safes are created in-process, so the RPC has no creation receipt
+    ///      for them; ToolingD1GateFork tests the creation check itself. No script overrides it.
+    function _verifySafeCreation(Portal9Cfg memory) internal view override {}
+
     function multiSend() external pure returns (address) {
         return MULTISEND_CALL_ONLY;
     }
@@ -121,7 +125,7 @@ contract Portal9CanaryHarness is Portal9Canary {
     function buy(Portal9Cfg memory c, ArgusV6Portal portal, address token, uint256 amount, bool basket) external {
         LaunchRecord memory r = portal.launches(token);
         if (basket) _mintFor(ArgusV6Basket(r.quote), address(this), amount);
-        _buy(c, r, token, amount);
+        _buy(c, r, token, amount, _minOut(_quoteBuy(c, r, token, amount, address(this)))); // Tooling D1 DEPLOY-11
     }
 }
 
@@ -132,6 +136,10 @@ contract Portal9CanaryHarness is Portal9Canary {
 ///         IntegrationBase technique). Production (`DeployPortal9Portal`) instead requires a `--libraries` build, whose
 ///         Portal differs only in the 53-byte CBOR tail (P1d-2 report §7).
 contract Portal9DeployHarness is Portal9Checker {
+    /// @dev TEST-ONLY (Tooling D1 I6): this suite's Safes are created in-process, so the RPC has no creation receipt
+    ///      for them; ToolingD1GateFork tests the creation check itself. No script overrides it.
+    function _verifySafeCreation(Portal9Cfg memory) internal view override {}
+
     /// @dev IA-F3b: the `nonce()` check 14 expects; 0 (the stages') unless a test sets it.
     uint256 public expectedSafeNonce;
 
@@ -238,8 +246,8 @@ contract Portal9DeployHarness is Portal9Checker {
 ///         CLEARLY LABELLED TEST-ONLY stand-ins for the addresses the config leaves null (Safe, pauser, deploy key,
 ///         buyback / team wallets, a MockLockVault). Prediction == deployment through Arc's real CREATE2 deployer; the
 ///         Safe bundles applied by pranking the Safe; the checker passes, then fails on one tampered value; after the
-///         Safe sets a stand-in signer set and unpauses, one launch on each of the five quotes and on each standard
-///         basket; XAUM and GBPA absent; every script refuses to run on the committed (null-address) config.
+///         Safe sets a stand-in signer set and unpauses, one launch on each of the seven quotes and on each standard
+///         basket (Tooling D1 I2: XAUM and GBPA admitted); every script refuses to run on the committed (null-address) config.
 contract ArgusV6DeployScriptsTest is SafeV141Fixture {
     uint256 constant PIN = 23_926_200;
     bytes32 constant SAFE_GUARD_SLOT_T = 0x4a204f620c8c5ccdca3fd54d003badd85ba500436a431f0cbda4f558c93c34c8;
@@ -623,7 +631,7 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
         assertEq(h.check(cfg, l, portal), 0, "every tamper undone: passes again");
     }
 
-    /// @notice R17 4: after the Safe sets a stand-in 2-of-3 signer set and unpauses, one launch on each of the five
+    /// @notice R17 4: after the Safe sets a stand-in 2-of-3 signer set and unpauses, one launch on each of the seven
     ///         quotes and on each standard basket.
     function test_deployScripts_launchEveryQuoteAndBasket() public {
         (Portal9Line memory l, address portal) = _deployConfigured();
@@ -643,7 +651,7 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
             emit log_named_uint(string.concat("launch gas on ", qs[i]), g);
             ++launched;
         }
-        assertEq(launched, 5, "five quotes");
+        assertEq(launched, 7, "seven quotes (Tooling D1 I2)");
         ArgusV6BasketFactory bf = ArgusV6BasketFactory(l.basketFactory);
         for (uint256 i; i < bf.basketCount(); ++i) {
             ArgusV6Basket b = ArgusV6Basket(bf.basketAt(i));
@@ -662,7 +670,7 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
             assertTrue(ArgusV6Portal(portal).isPortal9Launch(token));
             emit log_named_uint(string.concat("launch gas on basket ", b.symbol()), g);
         }
-        assertEq(ArgusV6Portal(portal).launchCount(), 7, "five quotes + two baskets");
+        assertEq(ArgusV6Portal(portal).launchCount(), 9, "seven quotes + two baskets");
     }
 
     /// @notice R17c / R17d (v2.22 §10 step 6, R18 Q1, R17c Q2 / Q5): the canary as Safe transactions. After bundles 1
@@ -684,7 +692,7 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
         address multiSend = k.multiSend();
         assertGt(multiSend.code.length, 0, "MultiSendCallOnly v1.4.1 is on Arc");
         (address[] memory q, string[] memory names) = k.quotes(cfg, l);
-        assertEq(q.length, 7, "five quotes + two standard baskets");
+        assertEq(q.length, 9, "seven quotes + two standard baskets");
         address[] memory tokens = new address[](q.length);
         bool[] memory isBasket = new bool[](q.length);
         uint256 deadline = vm.getBlockTimestamp() + 7 days;
@@ -864,22 +872,20 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
         h.requireReady(d);
     }
 
-    /// @notice v2.18 §0.10 Q2 / Q3: XAUM and GBPA are not admitted by the bundles, and a launch on either is refused.
-    function test_deployScripts_xaumGbpaAbsent() public {
-        (Portal9Line memory l, address portal) = _deployConfigured();
+    /// @notice Tooling D1 I2 (M, 2026-10-07): bundle 1 admits XAUM and GBPA like the other five quotes.
+    function test_deployScripts_xaumGbpaAdmitted() public {
+        (Portal9Line memory l,) = _deployConfigured();
         ArgusV6QuoteRegistry reg = ArgusV6QuoteRegistry(l.quoteRegistry);
-        assertFalse(reg.admitted(XAUM), "XAUM not admitted");
-        assertFalse(reg.admitted(GBPA), "GBPA not admitted");
+        assertTrue(reg.admitted(XAUM), "XAUM admitted");
+        assertTrue(reg.admitted(GBPA), "GBPA admitted");
         SafeTx[] memory a = h.configureTxs(cfg, l);
+        uint256 seen;
         for (uint256 i; i < a.length; ++i) {
             if (bytes4(a[i].data) != ArgusV6QuoteRegistry.admitQuote.selector) continue;
             (address q,,,,) = abi.decode(_args(a[i].data), (address, uint8, bool, uint256, uint8));
-            assertTrue(q != XAUM && q != GBPA, "no admitQuote for XAUM / GBPA");
+            if (q == XAUM || q == GBPA) ++seen;
         }
-        vm.prank(testSafe);
-        ArgusV6LineControl(l.lineControl).unpause();
-        vm.expectRevert();
-        ArgusV6Portal(portal).previewTerms(XAUM, 100, 100, [uint16(2_000), 2_000, 2_000, 2_000, 2_000]);
+        assertEq(seen, 2, "one admitQuote each for XAUM and GBPA");
     }
 
     string constant SAFE_CREATION_TX_NULL =

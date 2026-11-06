@@ -39,7 +39,7 @@ python3 -m unittest discover -s tools/portal9-eventscan/tests -v
 | `--stage final` | Step 12.11, after the canary: **exactly one** `Launched` per admitted quote and standard basket (7 with the committed config), each with the Safe as creator. |
 | `--config` / `--predicted` | Default `docs/portal9/deploy/portal9-deploy-config.json` and `portal9-predicted-addresses.json` (written by `tools/portal9-deploy predict`). The config's `safe`, `pauser`, `buybackWallet`, `teamWallet` and `lockVault` must be filled; `safe` and `lockVault` must equal the predicted file's. |
 | `--rpc-url` | Repeatable. The default is `ARC_RPC_URL`, then the config's `rpc.endpoints`. Each endpoint must answer `eth_chainId` = the config's `chainId` before its first `eth_getLogs`, or it is dropped (printed). |
-| `--chunk` | Blocks per `eth_getLogs` (default 1,000: thirdweb's limit, measured below). |
+| `--chunk` | Blocks per `eth_getLogs` (default 1,000: what `rpc.mainnet.arc.io` serves, measured below). |
 | `--report` | JSON report path (default `$TMPDIR/portal9-eventscan-<from>-<to>.json`). |
 
 **Exit codes:** 0 means clean (`Portal9 eventscan CLEAN`). 1 means at least one difference (`Portal9 eventscan FAILED:
@@ -177,14 +177,23 @@ once from `0xffff…fffe` (18 decimals). It does not apply here. The scan reads 
 USDC address is one of them, and no `Transfer` is read. De-duplication here is by log identity (blockHash,
 transactionHash, logIndex), so a chunk an RPC serves twice, or a retried chunk, never counts a log twice.
 
-## RPC behaviour (measured 2026-10-05, read-only)
+## RPC behaviour
+
+**Tooling D1 I9a (M, 2026-10-08): official endpoints only.** The scan accepts `ARC_RPC_URL` and Arc's official
+`https://rpc.mainnet.arc.io` and `https://rpc.drpc.mainnet.arc.io`; any other `--rpc-url` (or `rpc.endpoints` entry) is
+refused before a request, host only in the message. A 429 or rate-limit message backs off and retries the **same**
+endpoint; only a 5xx / network error rotates. Measured 2026-10-10 (one 1,000-block `eth_getLogs`): `rpc.mainnet.arc.io`
+serves it; `rpc.drpc.mainnet.arc.io`'s free plan answers code 35 `"ranges over 10000 blocks are not supported on free
+plan"`, which the halving absorbs.
+
+Historical (2026-10-05, read-only; third-party endpoints the tooling no longer uses):
 
 - **thirdweb** (`https://5042.rpc.thirdweb.com`): 1,000 blocks per `eth_getLogs`. Over that it answers HTTP 200 with
   `-32005 "Log response size exceeded. Maximum allowed number of requested blocks is 1000"`.
 - **drpc** (`https://arc.drpc.org`, free plan): HTTP 400 `"ranges over 10000 blocks are not supported on free plan"`,
   even for 500 blocks of USDC logs. 100 blocks passed.
 - A range refusal halves the range and retries both halves. A one-block refusal is an error. 429s, 5xx and rate-limit
-  messages back off 1 s doubling to 60 s and rotate endpoints.
+  messages back off 1 s doubling to 60 s (since I9a a rate limit retries the same endpoint).
 - **Live run.** The deployed line does not exist yet, so I mapped the anvil prediction's QuoteRegistry to native USDC
   (`0x3600…0000`) and scanned blocks 24,429,444..24,431,943 (2,500 blocks) of Arc mainnet:
   - thirdweb: 3 chunks, 0 splits, 11,773 logs;
@@ -198,7 +207,7 @@ transactionHash, logIndex), so a chunk an RPC serves twice, or a retried chunk, 
 ## Tests
 
 `tests/test_eventscan.py` has 33 tests and uses no network: a fake transport serves fixture logs and reproduces the
-measured thirdweb refusal.
+measured 1,000-block refusal (the thirdweb message of 2026-10-05).
 
 - **Clean events.** The clean list is written by hand from the deploy sequence: stage A/B constructors and wiring,
   bundle 1 in `_configureTxs` order, bundle 2, step 9's signer set, and four canaries with activity events. It is not

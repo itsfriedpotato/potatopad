@@ -33,7 +33,7 @@ PREFIXES = [
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--rpc", default=os.environ.get("ARC_RPC_URL") or "https://arc.drpc.org")
+    ap.add_argument("--rpc", default=os.environ.get("ARC_RPC_URL") or "https://rpc.mainnet.arc.io")  # Tooling D1 I9a
     a = ap.parse_args()
     out = []
     for name, addr in TARGETS:

@@ -23,8 +23,9 @@ struct SafeTx {
 }
 
 /// @title Portal9Bundles - §10 step 4 as Safe transactions, built from the deploy config (R17 step 3c)
-/// @notice Bundle 1 (configure): pause (idempotent), the three price venues and readers, the price-read gas cap, the
-///         `admitAtDeploy` quotes (v2.18: USDC, EURC, cirBTC, WETH, ARGUS) with their routes, windows, floors and
+/// @notice Bundle 1 (configure): pause (idempotent: LineControl is paused since its constructor, Delta D1 I9; the step
+///         is kept so the bundle re-pauses if the pauser unpaused in between, Tooling D1), the three price venues and readers, the price-read gas cap, the
+///         `admitAtDeploy` quotes (Tooling D1 I2: all seven) with their routes, windows, floors and
 ///         `minCrankRaw`, `launchFee`, `treasuryBps`, the DEX factories, the registry's and router's
 ///         `setBasketFactory`, the Zap whitelist, the router wallets.
 ///         Bundle 2 (baskets): per standard basket, the Safe approves each constituent's unit amount and calls
@@ -90,7 +91,9 @@ abstract contract Portal9Bundles is Portal9DeployBase {
         return n + 1;
     }
 
-    /// @notice Bundle 1: §10 step 4 (configure). Launches stay paused: the first transaction pauses, none unpauses.
+    /// @notice Bundle 1: §10 step 4 (configure). Launches stay paused: LineControl's constructor pauses them (Delta D1);
+    ///         the first transaction pauses again (a no-op unless someone unpaused; `pause()` never reverts when
+    ///         paused, Tooling D1 item 6 keeps it for that case), none unpauses.
     function _configureTxs(Portal9Cfg memory c, Portal9Line memory l) internal view returns (SafeTx[] memory out) {
         SafeTx[] memory t = new SafeTx[](64);
         uint256 n;

@@ -7,6 +7,10 @@ import {SafeV141Fixture, ISafeV141} from "./SafeV141.sol";
 
 /// @notice The deploy gate (`_requireReady`) and each of its Safe checks, over the committed config.
 contract SafeProxyCodeHarness is Portal9DeployBase {
+    /// @dev TEST-ONLY (Tooling D1 I6): this suite's Safes are created in-process, so the RPC has no creation receipt
+    ///      for them; ToolingD1GateFork tests the creation check itself. No script overrides it.
+    function _verifySafeCreation(Portal9Cfg memory) internal view override {}
+
     /// @dev IA-F3b: the `nonce()` check 14 expects; 0 (the stages') unless a test sets it.
     uint256 public expectedSafeNonce;
 

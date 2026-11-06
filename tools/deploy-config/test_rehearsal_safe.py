@@ -18,7 +18,7 @@ ROOT = HERE.parent.parent
 class RehearsalSafeTest(unittest.TestCase):
     def test_nonlocal_url_refused_before_network(self):
         with patch.object(rs.Local, "rpc", side_effect=AssertionError("network")):
-            for url in ["https://arc.drpc.org", "http://localhost:8545", "http://127.0.0.1:8545@evil.test", "http://127.0.0.1:8545/?redirect=x"]:
+            for url in ["https://rpc.mainnet.arc.io", "http://localhost:8545", "http://127.0.0.1:8545@evil.test", "http://127.0.0.1:8545/?redirect=x"]:
                 with self.assertRaises(ValueError):
                     rs.Local(url)
 

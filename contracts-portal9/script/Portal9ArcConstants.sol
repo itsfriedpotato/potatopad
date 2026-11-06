@@ -13,6 +13,10 @@ library Portal9ArcConstants {
     uint256 internal constant CHAIN_ID = 5042; // Arc mainnet (measure.py CHAIN_ID)
     uint256 internal constant LAUNCH_FEE = 0; // spec §10 step 4 (arc_constants.py SPEC_LINE)
     uint256 internal constant TREASURY_BPS = 3000; // spec §10 step 4, R-LC-2 (SPEC_LINE)
+    uint256 internal constant MIN_PRICE_READ_GAS_CAP = 150000; // Tooling D1 I5 / DEPLOY-17
+    uint256 internal constant MIN_TWAP_WINDOW_S = 600; // Tooling D1 I5 / DEPLOY-17
+    uint256 internal constant MAX_MEASURE_AGE_BLOCKS = 170000; // (j) ruling 3, Tooling D1 I9b
+    address internal constant PORTAL8_TREASURY_SAFE = 0x1D79DF4e2e8BF1847e9a07bBAa9aEd67EA09767f; // Tooling D1 DEPLOY-5..8
     address internal constant POOL_MANAGER = 0x8366a39CC670B4001A1121B8F6A443A643e40951; // spec v2.26 header, row Chain
     address internal constant POSITION_MANAGER = 0x6049c9a0e26405C0985f9E3685C87d0aE917f82B; // spec v2.26 header, row Chain
     address internal constant UNIVERSAL_ROUTER = 0x4fcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1; // spec v2.26 header, row Chain
@@ -47,6 +51,28 @@ library Portal9ArcConstants {
         (v, h) = (new string[](2), new bytes32[](2));
         (v[0], h[0]) = ("1.4.1", 0xd7d408ebcd99b2b70be43e20253d6d92a8ea8fab29bd3be7f55b10032331fb4c);
         (v[1], h[1]) = ("1.5.0", 0x4e381985ca68b3e5d27b4425fa581c19cf33146d3f887a3cfca96f55528ea46f);
+    }
+
+    /// @notice Tooling D1 I6: the canonical SafeProxyFactory of each version (measure.py SAFE_PROXY_FACTORIES).
+    function safeProxyFactories()
+        internal
+        pure
+        returns (address[] memory a, string[] memory v, bytes32[] memory h)
+    {
+        (a, v, h) = (new address[](2), new string[](2), new bytes32[](2));
+        (a[0], v[0], h[0]) = (0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67, "1.4.1", 0x50c3cdc4074750a7a974204a716c999edd37482f907608d960b2b025ee0b3317);
+        (a[1], v[1], h[1]) = (0x14F2982D601c9458F93bd70B218933A6f8165e7b, "1.5.0", 0x967dae4cda22b0c9ef7f31b010bdc1ceb0af9904b0c3dc060b5302e4c18a4529);
+    }
+
+    /// @notice Tooling D1 I6: the canonical SafeToL2Setup of each version (measure.py SAFE_TO_L2_SETUPS).
+    function safeToL2Setups()
+        internal
+        pure
+        returns (address[] memory a, string[] memory v, bytes32[] memory h)
+    {
+        (a, v, h) = (new address[](2), new string[](2), new bytes32[](2));
+        (a[0], v[0], h[0]) = (0xBD89A1CE4DDe368FFAB0eC35506eEcE0b1fFdc54, "1.4.1", 0x2f25df28caf984366ee584e13241707e85dcd5a6ea0c14267928dafc1fd6274b);
+        (a[1], v[1], h[1]) = (0x900C7589200010D6C6eCaaE5B06EBe653bc2D82a, "1.5.0", 0xf6034d841bcbff8912aa55526b0f1609212536aaf60bb16f5e8a269a4ab38f18);
     }
 
     /// @notice (j) review round 2: what the Safe bundles send on chain, measured (measure.py; arc_constants.py
@@ -91,26 +117,24 @@ library Portal9ArcConstants {
     function quotes() internal pure returns (Quote[] memory q) {
         q = new Quote[](7);
         q[0] = Quote("USDC", 0x3600000000000000000000000000000000000000, true, true, 0, 0);
-        q[1] = Quote("EURC", 0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1, false, true, 0, 25);
+        q[1] = Quote("EURC", 0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1, false, true, 0, 0);
         q[2] = Quote("cirBTC", 0x171A4217b86A807A64eB94757Db6849fb4bDbAA0, false, true, 0, 25);
-        q[3] = Quote("XAUM", 0x178b01f61CBeA1D2a5581Fe1621Be607835EC349, false, false, 0, 0);
+        q[3] = Quote("XAUM", 0x178b01f61CBeA1D2a5581Fe1621Be607835EC349, false, true, 0, 0);
         q[4] = Quote("WETH", 0x128cC466B61f542da60c70e3aA11c10e19B84EDB, false, true, 0, 0);
-        q[5] = Quote("ARGUS", 0xeCe5cA8bf9220718E5727754026757512212cb3c, false, true, 2, 500);
-        q[6] = Quote("GBPA", 0xbBe6aAB0Ed76e90AeA0d1cd978EC231c8AdCDF8b, false, false, 0, 0);
+        q[5] = Quote("ARGUS", 0xeCe5cA8bf9220718E5727754026757512212cb3c, false, true, 2, 0);
+        q[6] = Quote("GBPA", 0xbBe6aAB0Ed76e90AeA0d1cd978EC231c8AdCDF8b, false, true, 0, 0);
     }
 
     /// @notice Every quote's price pools in `quotes()` order, then ROUTES order (measure.py ROUTES, VENUE).
     function pricePools() internal pure returns (PricePool[] memory p) {
-        p = new PricePool[](9);
+        p = new PricePool[](7);
         p[0] = PricePool(1, 0xb89Df768aF2CFE637ceB352c587Fe8edAf491d03, 0xbe080aC37ad1305DFCc9521F5e6F68CFDc41B7fa, 0x0000000000000000000000000000000000000000, 0x0000000000000000000000000000000000000000, 0, 0);
-        p[1] = PricePool(1, 0x8366a39CC670B4001A1121B8F6A443A643e40951, 0x0000000000000000000000000000000000000000, 0x3600000000000000000000000000000000000000, 0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1, 500, 10);
-        p[2] = PricePool(2, 0xf0db7b58379503491d857dB50AC9ece64c653918, 0x82916bee18fCEF517B26C72d7Cb5F13694E1dB41, 0x0000000000000000000000000000000000000000, 0x0000000000000000000000000000000000000000, 0, 0);
-        p[3] = PricePool(2, 0xb89Df768aF2CFE637ceB352c587Fe8edAf491d03, 0xd945cAEe4635BcD7FB8A9fA74dC1D0c4C1472782, 0x0000000000000000000000000000000000000000, 0x0000000000000000000000000000000000000000, 0, 0);
-        p[4] = PricePool(3, 0xf0db7b58379503491d857dB50AC9ece64c653918, 0x5E82892d361A6C680027A97da2280064B8FC8A52, 0x0000000000000000000000000000000000000000, 0x0000000000000000000000000000000000000000, 0, 0);
-        p[5] = PricePool(4, 0xb89Df768aF2CFE637ceB352c587Fe8edAf491d03, 0x6F302dECb49fB30B2D2c609BDD16e04e7Dd096FC, 0x0000000000000000000000000000000000000000, 0x0000000000000000000000000000000000000000, 0, 0);
-        p[6] = PricePool(5, 0xf0db7b58379503491d857dB50AC9ece64c653918, 0x6A3bAcAa6493734c1Ac221EBF42CF530A96C1e02, 0x0000000000000000000000000000000000000000, 0x0000000000000000000000000000000000000000, 0, 0);
-        p[7] = PricePool(5, 0x8366a39CC670B4001A1121B8F6A443A643e40951, 0x0000000000000000000000000000000000000000, 0x3600000000000000000000000000000000000000, 0xeCe5cA8bf9220718E5727754026757512212cb3c, 9850, 99);
-        p[8] = PricePool(6, 0xb89Df768aF2CFE637ceB352c587Fe8edAf491d03, 0x5e9331bf2731887556F7064CEBCA00BA6d0b02AE, 0x0000000000000000000000000000000000000000, 0x0000000000000000000000000000000000000000, 0, 0);
+        p[1] = PricePool(2, 0xf0db7b58379503491d857dB50AC9ece64c653918, 0x82916bee18fCEF517B26C72d7Cb5F13694E1dB41, 0x0000000000000000000000000000000000000000, 0x0000000000000000000000000000000000000000, 0, 0);
+        p[2] = PricePool(2, 0xb89Df768aF2CFE637ceB352c587Fe8edAf491d03, 0xd945cAEe4635BcD7FB8A9fA74dC1D0c4C1472782, 0x0000000000000000000000000000000000000000, 0x0000000000000000000000000000000000000000, 0, 0);
+        p[3] = PricePool(3, 0xf0db7b58379503491d857dB50AC9ece64c653918, 0x5E82892d361A6C680027A97da2280064B8FC8A52, 0x0000000000000000000000000000000000000000, 0x0000000000000000000000000000000000000000, 0, 0);
+        p[4] = PricePool(4, 0xb89Df768aF2CFE637ceB352c587Fe8edAf491d03, 0x6F302dECb49fB30B2D2c609BDD16e04e7Dd096FC, 0x0000000000000000000000000000000000000000, 0x0000000000000000000000000000000000000000, 0, 0);
+        p[5] = PricePool(5, 0xf0db7b58379503491d857dB50AC9ece64c653918, 0x6A3bAcAa6493734c1Ac221EBF42CF530A96C1e02, 0x0000000000000000000000000000000000000000, 0x0000000000000000000000000000000000000000, 0, 0);
+        p[6] = PricePool(6, 0xb89Df768aF2CFE637ceB352c587Fe8edAf491d03, 0x5e9331bf2731887556F7064CEBCA00BA6d0b02AE, 0x0000000000000000000000000000000000000000, 0x0000000000000000000000000000000000000000, 0, 0);
     }
 
     /// @notice `priceVenues`, in measure.py's order.

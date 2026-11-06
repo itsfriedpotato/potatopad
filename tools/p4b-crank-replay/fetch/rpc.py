@@ -3,9 +3,9 @@ import json, os, time, urllib.request, urllib.error, hashlib
 OUT = os.path.join(os.environ["TMPDIR"], "r10", "p8logs")
 CACHE = os.path.join(OUT, "cache")
 os.makedirs(CACHE, exist_ok=True)
-# drpc (free plan) refuses eth_getLogs ranges above a few hundred blocks (HTTP 400, code 35, measured 2026-10-02:
-# 100 blocks ok, 500 refused); thirdweb serves 1000-block ranges. Logs therefore go to thirdweb first.
-URLS = [os.environ["ARC_RPC_URL"]] if os.environ.get("ARC_RPC_URL") else ["https://5042.rpc.thirdweb.com", "https://arc.drpc.org"]
+# Tooling D1 I9a (M, 2026-10-08): ARC_RPC_URL or Arc's official endpoints only (rpc.mainnet.arc.io serves 1,000-block
+# getLogs, measured 2026-10-10; rpc.drpc.mainnet.arc.io's free plan refuses them).
+URLS = [os.environ["ARC_RPC_URL"]] if os.environ.get("ARC_RPC_URL") else ["https://rpc.mainnet.arc.io", "https://rpc.drpc.mainnet.arc.io"]
 STATS_F = os.path.join(OUT, "rpc_stats.json")
 STATS = json.load(open(STATS_F)) if os.path.exists(STATS_F) else {"calls": 0, "http429": 0, "errors": 0, "by_url": {}, "wall": 0.0}
 _last = [0.0]

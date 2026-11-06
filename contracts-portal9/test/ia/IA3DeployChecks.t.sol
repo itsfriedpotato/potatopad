@@ -19,6 +19,10 @@ import {
 
 /// @notice Exposes the deploy scripts' fail-closed gate (`_requireReady`, v2.18 Q6; IA3-005) and its Safe checks.
 contract IA3DeployHarness is Portal9DeployBase {
+    /// @dev TEST-ONLY (Tooling D1 I6): this suite's Safes are created in-process, so the RPC has no creation receipt
+    ///      for them; ToolingD1GateFork tests the creation check itself. No script overrides it.
+    function _verifySafeCreation(Portal9Cfg memory) internal view override {}
+
     /// @dev IA-F3b: the `nonce()` check 14 expects; 0 (the stages') unless a test sets it.
     uint256 public expectedSafeNonce;
 
@@ -117,6 +121,10 @@ contract IA3DeployHarness is Portal9DeployBase {
 
 /// @notice IA-F3b: the gate's DEFAULT expected nonce (`PORTAL9_SAFE_NONCE`, the checker's and the canary's).
 contract IA3bEnvNonceHarness is Portal9DeployBase {
+    /// @dev TEST-ONLY (Tooling D1 I6): this suite's Safes are created in-process, so the RPC has no creation receipt
+    ///      for them; ToolingD1GateFork tests the creation check itself. No script overrides it.
+    function _verifySafeCreation(Portal9Cfg memory) internal view override {}
+
     function expected() external view returns (uint256) {
         return _expectedSafeNonce();
     }
@@ -129,12 +137,20 @@ contract IA3bEnvNonceHarness is Portal9DeployBase {
 
 /// @notice IA-F3b: stage A's and stage B's expected nonce (the production scripts' own override).
 contract IA3bStageANonce is DeployPortal9Line {
+    /// @dev TEST-ONLY (Tooling D1 I6): this suite's Safes are created in-process, so the RPC has no creation receipt
+    ///      for them; ToolingD1GateFork tests the creation check itself. No script overrides it.
+    function _verifySafeCreation(Portal9Cfg memory) internal view override {}
+
     function expected() external pure returns (uint256) {
         return _expectedSafeNonce();
     }
 }
 
 contract IA3bStageBNonce is DeployPortal9Portal {
+    /// @dev TEST-ONLY (Tooling D1 I6): this suite's Safes are created in-process, so the RPC has no creation receipt
+    ///      for them; ToolingD1GateFork tests the creation check itself. No script overrides it.
+    function _verifySafeCreation(Portal9Cfg memory) internal view override {}
+
     function expected() external pure returns (uint256) {
         return _expectedSafeNonce();
     }
@@ -142,6 +158,10 @@ contract IA3bStageBNonce is DeployPortal9Portal {
 
 /// @notice (j): reads the canary trade's compiled-in PERMIT2.
 contract IA3CanaryPermit2Probe is CanaryPortal9Trade {
+    /// @dev TEST-ONLY (Tooling D1 I6): this suite's Safes are created in-process, so the RPC has no creation receipt
+    ///      for them; ToolingD1GateFork tests the creation check itself. No script overrides it.
+    function _verifySafeCreation(Portal9Cfg memory) internal view override {}
+
     function permit2() external pure returns (address) {
         return PERMIT2;
     }
@@ -332,6 +352,7 @@ contract IA3DeployChecksTest is Test {
 
     function setUp() public {
         vm.chainId(ArcK.CHAIN_ID); // (j): the gate pins Arc mainnet's chain id
+        vm.roll(23_926_200); // Tooling D1 I9b: the gate refuses a stale config; these offline tests sit at its measuredAtBlock
         h = new IA3DeployHarness();
         assertEq(
             keccak256(PROXY_141), 0xd7d408ebcd99b2b70be43e20253d6d92a8ea8fab29bd3be7f55b10032331fb4c, "v1.4.1 proxy"
@@ -1285,20 +1306,20 @@ contract IA3DeployChecksTest is Test {
         string[23] memory from = [
             string('"address": "0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1"'),
             '"isUsd": false',
-            '"admitAtDeploy": false',
+            '"admitAtDeploy": true',
             '"flags": 2',
-            '"maxDeviationBps": 500',
+            '"maxDeviationBps": 25',
             '"quoteOrder": [\n    "USDC",\n    "EURC"',
             '"pool": "0x6F302dECb49fB30B2D2c609BDD16e04e7Dd096FC"',
-            '"fee": 9850',
-            '"tickSpacing": 99',
+            '"fee": 0,',
+            '"tickSpacing": 0,',
             '"factory": "0x89e5db8b5aa49aa85ac63f691524311aeb649eba"',
             '"kindId": 0',
             '"kind": "UNI_V4_SPOT"',
             '"0x6A3bAcAa6493734c1Ac221EBF42CF530A96C1e02"\n  ]',
             '"constituentAddresses": [\n        "0x3600000000000000000000000000000000000000",\n        "0xeCe5cA8bf9220718E5727754026757512212cb3c"',
             '"factory": "0xb89Df768aF2CFE637ceB352c587Fe8edAf491d03"',
-            '"currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1"',
+            '"currency1": "0x0000000000000000000000000000000000000000"',
             '"hooks": "0x0000000000000000000000000000000000000000"',
             '"kind": "UNI_V3_TWAP",\n      "factory": "0xf0db7b58379503491d857dB50AC9ece64c653918"',
             '"symbol": "bUSDC-ARGUS"',
@@ -1310,20 +1331,20 @@ contract IA3DeployChecksTest is Test {
         string[23] memory to = [
             string('"address": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c2"'),
             '"isUsd": true',
-            '"admitAtDeploy": true',
+            '"admitAtDeploy": false',
             '"flags": 0',
-            '"maxDeviationBps": 5000',
+            '"maxDeviationBps": 2500',
             '"quoteOrder": [\n    "EURC",\n    "USDC"',
             '"pool": "0x6f302decb49fb30b2d2c609bdd16e04e7dd096fd"',
-            '"fee": 9851',
-            '"tickSpacing": 98',
+            '"fee": 1,',
+            '"tickSpacing": 1,',
             '"factory": "0x89e5db8b5aa49aa85ac63f691524311aeb649ebb"',
             '"kindId": 1',
             '"kind": "UNI_V3_TWAP"',
             '"0x6a3bacaa6493734c1ac221ebf42cf530a96c1e03"\n  ]',
             '"constituentAddresses": [\n        "0x3600000000000000000000000000000000000000",\n        "0xece5ca8bf9220718e5727754026757512212cb3d"',
             '"factory": "0xb89df768af2cfe637ceb352c587fe8edaf491d04"',
-            '"currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c2"',
+            '"currency1": "0x0000000000000000000000000000000000000001"',
             '"hooks": "0x0000000000000000000000000000000000000001"',
             '"kind": "UNI_V3_TWAP",\n      "factory": "0xf0db7b58379503491d857db50ac9ece64c653919"',
             '"symbol": "bUSDC-ARGUZ"',
@@ -1335,20 +1356,20 @@ contract IA3DeployChecksTest is Test {
         string[23] memory at = [
             string(".quotes.EURC.address"),
             ".quotes.EURC.isUsd",
-            ".quotes.XAUM.admitAtDeploy",
+            ".quotes.USDC.admitAtDeploy",
             ".quotes.ARGUS.flags",
-            ".quotes.ARGUS.maxDeviationBps",
+            ".quotes.cirBTC.maxDeviationBps",
             ".quoteOrder[0]",
             ".quotes.WETH.pricePools[0]",
-            ".quotes.ARGUS.pricePools[1]",
-            ".quotes.ARGUS.pricePools[1]",
+            ".quotes.EURC.pricePools[0]",
+            ".quotes.EURC.pricePools[0]",
             ".line.dexFactories[2]",
             ".line.dexFactories[2]",
             ".priceVenues[2]",
             ".zapPoolWhitelist",
             ".baskets[1].constituentAddresses",
             ".quotes.EURC.pricePools[0]",
-            ".quotes.EURC.pricePools[1]",
+            ".quotes.EURC.pricePools[0]",
             ".quotes.EURC.pricePools[0]",
             ".priceVenues[0]",
             ".baskets[1].symbol",

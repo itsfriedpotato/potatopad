@@ -8,6 +8,7 @@ import contextlib
 import copy
 import io
 import json
+import re
 import os
 import subprocess
 import sys
@@ -137,6 +138,23 @@ class BuildSettings(Exits):
             m = copy.deepcopy(frozen_meta())
             m[path[0]][path[1]] = val
             self.refused(pd.require_frozen_metadata, m, "t", want="frozen settings")
+
+    def test_I9c_portal_storage_layout(self):
+        """Tooling D1 I9c: Portal9PortalStage._portalHoldsWiring reads the Portal's `_w` from slots 0-9 (PortalWiring's
+        field order) and `wired` from slot 10; the build's storageLayout must say so."""
+        art = os.path.join(pd.PROJ, "out", "ArgusV6Portal.sol", "ArgusV6Portal.json")
+        if not os.path.exists(art):
+            self.skipTest("no build in contracts-portal9/out")
+        with open(art) as f:
+            st = {x["label"]: x for x in json.load(f)["storageLayout"]["storage"]}
+        self.assertEqual((st["_w"]["slot"], st["_w"]["offset"]), ("0", 0))
+        self.assertIn("PortalWiring", st["_w"]["type"])
+        self.assertEqual((st["wired"]["slot"], st["wired"]["offset"]), ("10", 0))
+        with open(os.path.join(pd.PROJ, "src", "interfaces", "IArgusV6Portal.sol")) as f:
+            body = re.search(r"struct PortalWiring \{(.*?)\}", f.read(), re.S).group(1)
+        self.assertEqual(re.findall(r"address (\w+);", body),
+                         ["tokenFactory", "partsFactory", "hookFactory", "laneExecutor", "creatorRegistry",
+                          "takeoverDesk", "identityClaims", "lockVault", "basketFactory", "zap"])
 
     def test_PH1_the_committed_build_artifacts_are_frozen(self):
         art = os.path.join(pd.PROJ, "out", "ArgusV6FeeRouter.sol", "ArgusV6FeeRouter.json")
@@ -425,7 +443,11 @@ class KnownArc(Exits):
 
     def test_L12_production_rpc_must_be_remote_arc(self):
         c = self.cfg()
-        pd.require_arc_rpc("https://arc.example", c, lambda u: "", self.stub())  # control: passes
+        pd.require_arc_rpc("https://rpc.mainnet.arc.io", c, lambda u: "", self.stub())  # control: passes
+        # Tooling D1 I9a: a third-party endpoint is refused for the production config, host only in the message
+        msg = self.refused(pd.require_arc_rpc, "https://5042.rpc.thirdweb.com/KEY9", c, lambda u: "", self.stub(),
+                           want="is not ARC_RPC_URL or an official Arc endpoint")
+        self.assertNotIn("KEY9", msg)
         self.refused(pd.require_arc_rpc, "http://127.0.0.1:8545", c, lambda u: "", self.stub(), want="loopback")
         self.refused(pd.require_arc_rpc, "http://127.1:8545", c, lambda u: "", self.stub(), want="loopback")
         self.refused(pd.require_arc_rpc, "https://n.lan", c, lambda u: "anvil/v1.7.1", self.stub(), want="local node")

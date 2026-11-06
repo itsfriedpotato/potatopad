@@ -14,9 +14,10 @@ Usage (from the repo root; Python 3 standard library only):
     python3 tools/deploy-config/measure.py --config <path> ...     # IA-R3d 2: read and write another config file
 
 A HAND-RUN TOOL (v2.24 §0.16, IA-0 Q2), like tools/p4b-crank-replay, tools/portal8-baseline and tools/v4-pin (v2.23
-§0.15 R16d Q4): CI and `make` never run it, and it KEEPS ITS RPC FALLBACKS (rpc.py: ARC_RPC_URL first if set, then
-https://5042.rpc.thirdweb.com, then https://arc.drpc.org, rotating on 429 / 5xx). The fork tests are different: they
-read ARC_RPC_URL only (test/arc/ArcForkRpc.sol) and fail without it.
+§0.15 R16d Q4): CI and `make` never run it. Its RPCs (Tooling D1 I9a, M 2026-10-08): ARC_RPC_URL first if set, then
+Arc's official https://rpc.mainnet.arc.io and https://rpc.drpc.mainnet.arc.io, nothing else (rpc.py refuses any other);
+a 429 backs off and retries the same endpoint, only a 5xx / network error moves on. The fork tests read ARC_RPC_URL
+only (test/arc/ArcForkRpc.sol) and fail without it.
 
 Env: ARC_RPC_URL (optional; tried first). Cache: $TMPDIR/portal9-deploy-config-cache (a re-run at the same block makes
 no requests). The method, every model assumption and its limits: tools/deploy-config/README.md.
@@ -30,7 +31,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from rpc import Rpc, keccak256, selector, topic  # noqa: E402
+from rpc import OFFICIAL_ENDPOINTS, Rpc, keccak256, selector, topic  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CONFIG_PATH = os.path.join(REPO, "docs", "portal9", "deploy", "portal9-deploy-config.json")
@@ -45,7 +46,7 @@ HEADROOM_FLAG = 1.5  # flag a pool whose current (or harmonic-over-window) L is 
 WINDOW_FLOOR_S = 600  # never propose a shorter window (the P1a-P2b tested value; ~ the bond's 1,200-block interval)
 WINDOW_STEP_S = 60  # windows are whole minutes
 HISTORY_DAYS = 7
-LOG_CHUNK = 1_000  # thirdweb's getLogs limit; chunks are aligned so the pin and head runs share the cache
+LOG_CHUNK = 1_000  # rpc.mainnet.arc.io serves 1,000-block getLogs (2026-10-10); aligned so pin and head share the cache
 MIN_CRANK_USD = 1  # §0 item 12 / R-QR-1: ~$1 of the quote
 BASKET_USD_EACH = 0.5  # standard baskets: $0.50 of each constituent per whole basket (a $1 basket at the pin)
 
@@ -144,25 +145,23 @@ QUOTES = {  # symbol -> (address, decimals are read live)
     "GBPA": "0xbBe6aAB0Ed76e90AeA0d1cd978EC231c8AdCDF8b",
 }
 QUOTE_ORDER = ["USDC", "EURC", "cirBTC", "XAUM", "WETH", "ARGUS", "GBPA"]  # §10 step 4's order
-# v2.18 §0.10: five quotes at deploy. XAUM and GBPA keep their measurements and values in the file for a later admission.
-NOT_AT_DEPLOY = {
-    "XAUM": "v2.18 Q2: not admitted at deploy. A 5% hold over the longest allowed window (960 s) costs ~$214 at the "
-            "7-day minimum L, ~$863 at the median; $10k needs ~16 h. The Safe admits it later (instant, DEC-8) once a "
-            "re-measure passes the $10k test.",
-    "GBPA": "v2.18 Q3: not admitted at deploy (thin trading, ~851 swap blocks a week; an 8.6 h drain in the measured "
-            "week). Path: anyone raises the pool's cardinality to >= 2,161; once a re-measure with a 2,160 s window and "
-            "the Q1 floor passes the $10k test, the Safe admits it.",
-}
-# R-QR-4 routes. Two-pool bands: R-QR-3 "0.25% for EURC and cirBTC, 5% for ARGUS".
+# Tooling D1 I2 (M's ruling 2026-10-07): all seven quotes are admitted at deploy. The v2.18 Q2 / Q3 exclusions of XAUM
+# and GBPA (the $10k window test and the trade-count test) no longer gate admission; the window heuristic below still
+# proposes windows and only FLAGS a pool whose ceiling does not reach TARGET_COST_USD (advisory, never a refusal).
+NOT_AT_DEPLOY = {}
+# R-QR-4 routes. Two-pool band: R-QR-3 "0.25% for cirBTC". Tooling D1 (PRICE-1, M's ruling 2026-10-08): EURC and ARGUS
+# are TWAP-only (one pool, band 0, as setPricePools requires for one pool); their v4 spot cross-checks (SPEC_V4_IDS) are
+# no longer routes. Runbook rule: never add a v4 route next to two TWAPs.
 ROUTES = {
     "WETH": {"pools": [("AERO", "0x6F302dECb49fB30B2D2c609BDD16e04e7Dd096FC")], "maxDeviationBps": 0},
-    "EURC": {"pools": [("AERO", "0xbe080aC37ad1305DFCc9521F5e6F68CFDc41B7fa"), ("V4", (500, 10))], "maxDeviationBps": 25},
+    "EURC": {"pools": [("AERO", "0xbe080aC37ad1305DFCc9521F5e6F68CFDc41B7fa")], "maxDeviationBps": 0},
     "cirBTC": {"pools": [("V3", "0x82916bee18fCEF517B26C72d7Cb5F13694E1dB41"),
                          ("AERO", "0xd945cAEe4635BcD7FB8A9fA74dC1D0c4C1472782")], "maxDeviationBps": 25},
-    "ARGUS": {"pools": [("V3", "0x6A3bAcAa6493734c1Ac221EBF42CF530A96C1e02"), ("V4", (9_850, 99))], "maxDeviationBps": 500},
+    "ARGUS": {"pools": [("V3", "0x6A3bAcAa6493734c1Ac221EBF42CF530A96C1e02")], "maxDeviationBps": 0},
     "XAUM": {"pools": [("V3", "0x5E82892d361A6C680027A97da2280064B8FC8A52")], "maxDeviationBps": 0},
     "GBPA": {"pools": [("AERO", "0x5e9331bf2731887556F7064CEBCA00BA6d0b02AE")], "maxDeviationBps": 0},
 }
+# The spec's v4 pool ids (R-QR-3 cross-checks). Since PRICE-1 no route uses them; kept for a v4 route's id check.
 SPEC_V4_IDS = {"EURC": "0xeb0fd02fb8044d5514fb6e165ee134fd547eff0378bb33b76f4b81d8b03bd1ae",
                "ARGUS": "0xb3f441e8871840ecfcb284e5cbb5b9c21a50e961e1c50109bdced25e429f00cc"}
 VENUE = {"V3": ("UNI_V3_TWAP", UNI_V3_FACTORY), "AERO": ("AERO_LITE_TWAP", AERO_LITE_FACTORY),
@@ -195,6 +194,12 @@ COLD_SIGNER = "identityColdSigner"
 # limit; kept on --write when the file has it.
 MAX_AGE_KEY = "measuredAtBlockMaxAge"
 SAFE_CREATION_TX = "safeCreationTx"
+# Tooling D1 DEPLOY-1..4: the Safe's expected owners and threshold (Potato's to supply), which verify_batch.py checks on
+# chain before any batch is signed; null until supplied (verify_batch.py refuses to run while null); kept on --write.
+SAFE_OWNERS, SAFE_THRESHOLD = "safeOwners", "safeThreshold"
+# Tooling D1 DEPLOY-5..8: the treasury add-on (a contract outside this repo; module or guard, partial address
+# 0x2b02...500D). Null until Potato supplies its full address and type; the add-on check is pending. Kept on --write.
+TREASURY_ADD_ON = "treasuryAddOn"
 
 # ---------------------------------------------------------------- ABI bits
 SEL = {k: selector(v) for k, v in {
@@ -843,8 +848,8 @@ def build_config(pin, pin_pools, pin_flags, head, head_check, rpc_note, safe_che
         "_comment": "Portal 9 deploy config (spec v2.18 §0 item 10b / §0.10, §10 steps 3-4), with the rules M approved "
                     "in v2.18 §0.10. Generated by tools/deploy-config/measure.py; do not hand-edit numbers, re-run it. "
                     "Raw uint values are decimal strings. Addresses marked null are M's or the team's to fill before "
-                    "the deploy scripts run (v2.18 Q6: they refuse to run while any required one is null). Quotes with "
-                    "admitAtDeploy false are measured but not admitted at deploy (v2.18 Q2/Q3).",
+                    "the deploy scripts run (v2.18 Q6: they refuse to run while any required one is null). All seven "
+                    "quotes are admitted at deploy (Tooling D1 I2).",
         "spec": "ARGUS_PORTAL9_PRD_FINAL_v2.18_2026-10-03.md",
         "status": "APPROVED (v2.18 §0.10) - values re-measured at P7 and re-approved by M before the Safe applies them",
         "chainId": CHAIN_ID,
@@ -867,6 +872,7 @@ def build_config(pin, pin_pools, pin_flags, head, head_check, rpc_note, safe_che
             "canaryTrader": None, "keeper": None,
             HOT_KEYS: [],
             COLD_SIGNER: None,
+            SAFE_OWNERS: None, SAFE_THRESHOLD: None, TREASURY_ADD_ON: None,
         },
         "safeChecks": safe_checks,
         "priceVenues": [{"kind": "UNI_V3_TWAP", "factory": UNI_V3_FACTORY, "reader": "ArgusV6UniV3TwapReader"},
@@ -925,7 +931,8 @@ def keep_inputs(cfg, old_cfg):
     hot-key addresses, the Safe's creation transaction, (j) the cold identity signer and a lowered freshness limit.
     line.identitySigners.signers is NOT kept (runbook §1 row 15)."""
     old = old_cfg.get("addresses", {})
-    for k in INPUT_ADDRESSES + CANARY_ADDRESSES + [HOT_KEYS, SAFE_CREATION_TX, COLD_SIGNER]:
+    for k in INPUT_ADDRESSES + CANARY_ADDRESSES + [HOT_KEYS, SAFE_CREATION_TX, COLD_SIGNER, SAFE_OWNERS, SAFE_THRESHOLD,
+                                                    TREASURY_ADD_ON]:
         if old.get(k):
             cfg["addresses"][k] = old[k]
     if MAX_AGE_KEY in old_cfg:  # (j): a lowered freshness limit survives a re-measure
@@ -1011,7 +1018,9 @@ def main():
     for fl in pin_flags:
         print("  -", fl)
     cfg = build_config(pin, pin_pools, pin_flags, head, head_check,
-                       {"endpoints": rpc.endpoints, "methods": "eth_call, eth_getLogs, eth_getBlockByNumber, "
+                       # Tooling D1 I9a / DEPLOY-9: the official endpoints only, never ARC_RPC_URL (it may carry a
+                       # paid key, and this file is committed).
+                       {"endpoints": list(OFFICIAL_ENDPOINTS), "methods": "eth_call, eth_getLogs, eth_getBlockByNumber, "
                         "eth_getStorageAt, eth_getCode, eth_chainId, eth_blockNumber (read-only)"},
                        measure_safe(rpc, args.block))
     print("\nquotes:")

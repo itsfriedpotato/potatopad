@@ -1,0 +1,6 @@
+{
+  "_comment": "Tooling D1 DEPLOY-15: the sha256 of the approved docs/portal9/deploy/portal9-deploy-config.json (the exact file bytes). Recorded after M approves the config diff (runbook §5.3 step 1; `tools/portal9-broadcast approve-hash` prints it). Every broadcasting forge entry point (stages A and B, CanaryPortal9Trade / Crank / Claim) and tools/portal9-broadcast refuse while it is null or differs from the config's sha256: a changed config never broadcasts. Null until the re-measured config is approved.",
+  "sha256": null,
+  "approvedBy": null,
+  "approvedAt": null
+}

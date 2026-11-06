@@ -70,7 +70,8 @@ IA-F round. **IA-V and IA-F: 19 rows** (V-A-01 … V-A-10, N1 … N8, IA-F3-Q1):
 **Measurement finding F1 (basket cap measurement, 2026-10-07): 1 row, Low** ([below](#f1)): it was open from
 2026-10-07 (spec v2.28 §0.20 item 4, Q-28-1) but had no row here, so the "0 Open" above never counted it; graded and
 added by Delta D1, now **Fixed-pending-verify** (I5). **Delta D1 (2026-10-09): 7 owner rulings** implemented
-([below](#delta-d1)), all Fixed-pending-verify.
+([below](#delta-d1)), all Fixed-pending-verify. **Tooling D1 (2026-10-10): 12 owner-ruled deploy-tooling items**
+([below](#tooling-d1)), all Fixed-pending-verify; the treasury add-on check (part of DEPLOY-5..8) is Open.
 
 ### Internal audit (IA-1, IA-2, IA-3 of `portal9/ia-base` `4f507edc`, 2026-10-04)
 
@@ -209,6 +210,30 @@ follow-ups: [`DELTA_D1.md`](../DELTA_D1.md). Paths relative to `contracts-portal
 
 **Not in this delta (blocked on the lock vault):** I1 vault guards, I8c, lock terms.
 
+### <a id="tooling-d1"></a>Tooling D1 (2026-10-10): owner-ruled deploy-tooling changes
+
+M's rulings of 2026-10-07/08 and the 2026-10-10 answers, on `portal9/deploy-tooling-d1` from `6d54308`. Deploy scripts
+and tools only: no `src/` change, nothing on the lock vault, no prediction or rehearsal fixture regenerated. One commit
+per item. Detail, bundle changes, open items and test runs: [`TOOLING_D1.md`](../TOOLING_D1.md).
+
+| ID | Source audit | Severity | Title | Status | Fix commit(s) + branch | Regression tests | Spec ref |
+|---|---|---|---|---|---|---|---|
+| PRICE-1 | M's ruling 2026-10-08 | (ruling) | EURC and ARGUS TWAP-only (band 0); v4 spot pools removed from ROUTES, configs and ArcK (`pricePools` 9 → 7); runbook: never a v4 route next to two TWAPs | **Fixed-pending-verify** | `adcd894` `portal9/deploy-tooling-d1` | `test_arc_constants.py` `test_price1_*` | R-QR-3 / R-QR-4 |
+| I9 (tooling) | M's ruling 2026-10-08 | (ruling) | Bundle `pause()` kept (idempotent); stage-B message; eventscan classifies `DexFactoryKindCorrected`, constructor `launchesPaused` = true (`--dry-run` passes again) | **Fixed-pending-verify** | `5546429` | `test_eventscan.py` | R-LC-1 |
+| I2 | M's ruling 2026-10-07 | (ruling) | All seven quotes admitted at deploy (XAUM, GBPA); checker expects 7; the $10k / trade-count admission gate removed | **Fixed-pending-verify** | `434e12d` | `test_i2_*`; `ArgusV6DeployConfig.t.sol` `test_deployConfig_allSevenAdmitted` | R-QR-1 |
+| I5 / DEPLOY-17 | M's ruling 2026-10-08 | (ruling) | Preflight and `_requireMeasuredPins` refuse `priceReadGasCap` < 150,000 and any pool not a TWAP with window ≥ 600 s | **Fixed-pending-verify** | `0304971` | `test_i5_*`; `ToolingD1GateFork` `test_I5_*` | R-QR-3 |
+| I9a | M's ruling 2026-10-08 | (ruling) | Official RPCs only (ARC_RPC_URL, `rpc.mainnet.arc.io`, `rpc.drpc.mainnet.arc.io`); 429 retries the same endpoint | **Fixed-pending-verify** | `e265e02` | `test_rpc.py` `OfficialOnly`; preflight / driver / eventscan I9a tests | — |
+| I9c | M's ruling 2026-10-08 | (ruling) | Stage B re-runnable: each one-shot skipped when it holds this config's value, refused otherwise | **Fixed-pending-verify** | `a029de8` | `ToolingD1GateFork` `test_I9c_*`; `test_I9c_portal_storage_layout` | R-POR-11 |
+| DEPLOY-1..4 | M's rulings 2026-10-08/10 | (ruling) | `verify_batch.py`: decodes every argument, refuses calls to the Safe, gas fields ≠ 0, anchor mismatch, owners/threshold ≠ config (null: refuse); anchor sheet out of band | **Fixed-pending-verify** | `029fcd6` | `test_verify_batch.py` (11) | §10 step 4 |
+| I9b | M's ruling 2026-10-08 | (ruling) | `_requireReady` refuses `block.number − measuredAtBlock` > 170,000 | **Fixed-pending-verify** | `d602772` | `ToolingD1GateFork` `test_I9b_*` | (j) ruling 3 |
+| I6 | M's rulings 2026-10-08/10 | (ruling) | The forge gate verifies the Safe's creation (receipt + logs): canonical factory, `ProxyCreation(safe)`, setup.to zero or the canonical SafeToL2Setup | **Fixed-pending-verify** | `d418484` | `ToolingD1GateFork` `test_I6_*` (3) | IA-F3b |
+| DEPLOY-5..8 | M's rulings 2026-10-08/10 | (ruling) | Treasury Safe `0x1D79…767f` refused as team or buyback (preflight + gate); add-on field null (check pending Potato); runbook rules | **Fixed-pending-verify** (add-on: **Open**) | `f489e1a` | `TreasuryD58`; `test_DEPLOY5_8_*` | R-FR-3 |
+| DEPLOY-9 | M's ruling 2026-10-08 | (ruling) | No keyed RPC URL committed (search: none in scope); scan logs and report print hosts only; guard test | **Fixed-pending-verify** | `af82179` | `test_rpc.py` `NoKeysCommitted` | — |
+| DEPLOY-10..15 | M's rulings 2026-10-08 | (ruling) | Explicit gas limits; canary min-out (quote − 1%); no CANARY_* / `_standIns` in production; `tools/portal9-broadcast` (HW wallet / keystore only, keeper stopped in 12.7); approved config hash | **Fixed-pending-verify** | `fb2f551` | `ToolingD1GateFork` `test_DEPLOY10/11/12/15_*`; `test_portal9_broadcast.py` (7) | §10 |
+
+**Pending:** DEPLOY-16 and the other vault-dependent pins, prediction / rehearsal-fixture / anchor-sheet regeneration,
+`ArgusV6DeployScripts.t.sol` and `IA3DeployChecks.t.sol` on a larger machine (both updated, not run).
+
 ### Portal 8 external audit (2026-09-27), as dispositioned on V6
 
 Status and verdict from `MAP` §2 (R15a, updated R15b, R16a, R16b). "Fix commit": V6 was written to its requirements, so
@@ -273,6 +298,21 @@ the map records no fix commit for most rows (question 6); the commits given are 
 | GOV-09 | Portal 8 ext. 2026-09-27 | Info | Decimals guard; hot deployer | Fixed. Map verdict: PROVEN [MAP §2.4]. Touched by IA-3: hot-deployer check holds only partly, IA3-005 (IA3_FINDINGS regression check) | — (V6 built to the requirement; the map records no fix commit) | [1 test](AUDIT_TEST_INDEX.md#gov-09) | §5 step 1, §7 |
 
 ## Entries
+
+### 2026-10-10 — Tooling D1: twelve owner-ruled deploy-tooling items
+
+- **What ran.** Branch `portal9/deploy-tooling-d1` from `portal9/delta-decided` at `6d54308`; twelve commits
+  `adcd894` … `fb2f551`, one per item, plus the docs commit. Not pushed; no PR. Rulings: M, 2026-10-07/08, and the
+  2026-10-10 answers (I6's two setup cases; PRICE-1 → I2 → I5 order; the add-on left null; owners/threshold from the
+  config; the pause step kept). Rows: [Tooling D1](#tooling-d1); detail: [`TOOLING_D1.md`](../TOOLING_D1.md).
+- **Scope held.** No `src/` change; nothing on the lock vault (DEPLOY-16, the canary's `Locked` assertion, eventscan's
+  `LockDeferred` pending); no prediction, rehearsal fixture or bundle hash regenerated (the `.anvil` bundles, the
+  predicted file and the anchor sheet are pending regeneration); `foundry.toml` untouched (its `[rpc_endpoints]` still
+  names third-party RPCs: owner to change at the next settings sign-off).
+- **Tests.** Python: deploy-config 209, eventscan 36 (unittest; pytest is not installed here). Forge, one file at a
+  time: `ToolingD1GateFork` (new), `ArgusV6DeployConfig`, `SafeVersionsFork`, `SafeProxyCodeFork`,
+  `SafeSetupDelegatecallFork`; `forge build script`. Not run (memory): `ArgusV6DeployScripts.t.sol`,
+  `IA3DeployChecks.t.sol` (both updated). Counts in `TOOLING_D1.md`.
 
 ### 2026-10-09 — Delta D1: seven owner-ruled contract changes; F1 graded
 

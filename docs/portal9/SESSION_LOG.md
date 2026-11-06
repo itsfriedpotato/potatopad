@@ -216,3 +216,20 @@ Earlier entries are in the root `SESSION_LOG.md` (frozen after `97536097`; never
   `ArgusV6DeployScripts.t.sol`; that file, three deploy fork files and test/ia were not run. `make ci` not run.
 - **Environment:** `ARC_RPC_URL` in this shell held one URL twice back to back; the runs used one copy (never printed).
 - **Scope:** no deploy script, config, prediction, pin, PRD, ark-web or keeper change; root `SESSION_LOG.md` untouched.
+
+## 2026-10-10 (t) — Tooling D1: twelve owner-ruled deploy-tooling items
+
+- **Branch:** `portal9/deploy-tooling-d1` from `portal9/delta-decided` at `6d54308`. Foundry 1.7.1. Step 0 audit
+  reported first; M's 2026-10-10 answers (I6 two setup cases; PRICE-1 → I2 → I5; add-on null; owners/threshold from
+  the config; pause step kept). Twelve commits `adcd894` … `fb2f551`, then the docs. Not pushed; no PR.
+- **Items:** PRICE-1, I9 follow-ups (eventscan `--dry-run` passes again), I2, I5/DEPLOY-17, I9a, I9c, DEPLOY-1..4
+  (`verify_batch.py`), I9b, I6 (gate reads the creation receipt and logs), DEPLOY-5..8, DEPLOY-9, DEPLOY-10..15
+  (`tools/portal9-broadcast`). Detail: `docs/portal9/TOOLING_D1.md`; audit change log section "Tooling D1".
+- **Checks:** Python unittest (pytest not installed): deploy-config 209, eventscan 36. `forge build script` (4–7 min
+  each). Forge files one at a time: ToolingD1GateFork 12, ArgusV6DeployConfig 5, SafeVersionsFork, SafeProxyCodeFork,
+  SafeSetupDelegatecallFork (counts in TOOLING_D1.md). Not run (memory): ArgusV6DeployScripts, IA3DeployChecks.
+- **Pending:** vault-dependent pins, prediction / rehearsal-fixture / anchor-sheet regeneration, the two heavy files,
+  the treasury add-on (Potato), owners/threshold (Potato), the approved config hash (M), `foundry.toml [rpc_endpoints]`
+  (frozen; owner at the next settings sign-off).
+- **Environment:** `ARC_RPC_URL` used, never printed. Official RPCs probed once (public URLs).
+- **Scope:** no `src/`, vault, PRD, identity-signer, keeper/ or ark-web/ change; root `SESSION_LOG.md` untouched.

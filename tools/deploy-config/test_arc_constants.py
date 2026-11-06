@@ -184,13 +184,13 @@ class Configs(unittest.TestCase):
     def test_an_unknown_quote_a_missing_pool_or_venue_is_refused(self):
         c = load("portal9-deploy-config.json")
         c["quotes"]["DOGE"] = {"address": "0x" + "1" * 40}
-        c["quotes"]["EURC"]["pricePools"].pop()
+        c["quotes"]["cirBTC"]["pricePools"].pop()
         c["priceVenues"].pop()
         c["line"]["dexFactories"].pop()
-        c["quotes"]["ARGUS"]["pricePools"][1]["poolId"] = "0x" + "2" * 64
+        c["quotes"]["ARGUS"]["pricePools"].append(dict(c["quotes"]["ARGUS"]["pricePools"][0], poolId="0x" + "2" * 64))
         p = ac.infra_problems(c)
-        for want in ("quotes.DOGE is not a quote", ".quotes.EURC.pricePools has 1 pool(s)", "priceVenues does not list",
-                     "line.dexFactories does not list", ".quotes.ARGUS.pricePools[1].poolId is"):
+        for want in ("quotes.DOGE is not a quote", ".quotes.cirBTC.pricePools has 1 pool(s)", "priceVenues does not list",
+                     "line.dexFactories does not list", ".quotes.ARGUS.pricePools has 2 pool(s)"):
             self.assertTrue(any(want in x for x in p), (want, p))
         c = load("portal9-deploy-config.json")
         del c["addresses"]["universalRouter"]
@@ -205,6 +205,76 @@ class Configs(unittest.TestCase):
         self.assertNotIn(".deploy.usdc", notes)  # no letters: nothing to checksum
 
 
+    def test_price1_eurc_and_argus_are_twap_only(self):
+        """Tooling D1 PRICE-1 (M, 2026-10-08): EURC and ARGUS have one TWAP pool each and band 0; no route anywhere
+        puts a v4 spot pool next to two TWAPs; the committed configs agree."""
+        for sym in ("EURC", "ARGUS"):
+            self.assertEqual([v for v, _ in measure.ROUTES[sym]["pools"]], [measure.ROUTES[sym]["pools"][0][0]])
+            self.assertIn(measure.ROUTES[sym]["pools"][0][0], ("V3", "AERO"))
+            self.assertEqual(measure.ROUTES[sym]["maxDeviationBps"], 0)
+        for sym, r in measure.ROUTES.items():
+            venues = [v for v, _ in r["pools"]]
+            self.assertFalse("V4" in venues and venues.count("V3") + venues.count("AERO") >= 2, sym)
+        for name in ("portal9-deploy-config.json", "portal9-deploy-config.anvil.json"):
+            c = load(name)
+            for sym in ("EURC", "ARGUS"):
+                self.assertEqual(c["quotes"][sym]["maxDeviationBps"], 0, (name, sym))
+                self.assertEqual([p["venue"] for p in c["quotes"][sym]["pricePools"]],
+                                 [ac.expected_pools(sym)[0]["kind"]], (name, sym))
+            self.assertEqual(ac.infra_problems(c), [], name)
+
+
+    def test_i2_all_seven_quotes_admitted_at_deploy(self):
+        """Tooling D1 I2 (M, 2026-10-07): every quote is admitAtDeploy, with no notAdmittedReason, in the generator,
+        the generated Solidity and both committed configs."""
+        self.assertEqual(measure.NOT_AT_DEPLOY, {})
+        self.assertTrue(all(ac.quote_fields(q)["admitAtDeploy"] for q in measure.QUOTE_ORDER))
+        with open(ac.SOL_PATH) as f:
+            self.assertEqual(f.read().count(", false, true, "), 6)  # six non-USD quotes, each admitted
+        for name in ("portal9-deploy-config.json", "portal9-deploy-config.anvil.json"):
+            c = load(name)
+            self.assertEqual([q for q in c["quoteOrder"] if c["quotes"][q]["admitAtDeploy"] is True], measure.QUOTE_ORDER)
+            self.assertFalse(any("notAdmittedReason" in q for q in c["quotes"].values()), name)
+
+
+    def test_i5_gas_cap_and_twap_window_floors(self):
+        """Tooling D1 I5 / DEPLOY-17: priceReadGasCap >= 150,000; every price pool a TWAP with twapWindow >= 600 s."""
+        self.assertEqual((ac.MIN_PRICE_READ_GAS_CAP, ac.MIN_TWAP_WINDOW_S), (150_000, 600))
+        for name in ("portal9-deploy-config.json", "portal9-deploy-config.anvil.json"):
+            self.assertEqual(ac.floor_problems(load(name)), [], name)
+        c = load("portal9-deploy-config.json")
+        c["priceReadGasCap"] = 149_999
+        self.assertTrue(any(".priceReadGasCap is 149999, below the floor 150,000" in x for x in ac.infra_problems(c)))
+        c = load("portal9-deploy-config.json")
+        c["priceReadGasCap"] = "150000"  # a string is not the integer
+        self.assertTrue(any(".priceReadGasCap is '150000'" in x for x in ac.floor_problems(c)))
+        c = load("portal9-deploy-config.json")
+        c["quotes"]["GBPA"]["pricePools"][0]["twapWindow"] = 599
+        self.assertEqual(ac.floor_problems(c), [".quotes.GBPA.pricePools[0].twapWindow is 599, below the floor 600 s "
+                                                "(Tooling D1 I5 / DEPLOY-17)"])
+        c["quotes"]["GBPA"]["pricePools"][0]["twapWindow"] = 600  # the floor itself passes
+        self.assertEqual(ac.floor_problems(c), [])
+        c["quotes"]["EURC"]["pricePools"].append(dict(c["quotes"]["EURC"]["pricePools"][0], venue="UNI_V4_SPOT",
+                                                      twapWindow=0))
+        self.assertTrue(any(".quotes.EURC.pricePools[1].venue is 'UNI_V4_SPOT', not a TWAP" in x
+                            for x in ac.floor_problems(c)))
+        with open(ac.SOL_PATH) as f:
+            sol = f.read()
+        self.assertIn("uint256 internal constant MIN_PRICE_READ_GAS_CAP = 150000;", sol)
+        self.assertIn("uint256 internal constant MIN_TWAP_WINDOW_S = 600;", sol)
+
+
+    def test_i6_gate_and_safe_creation_trust_the_same_rows(self):
+        """Tooling D1 I6: the forge gate's factory and SafeToL2Setup rows (generated) are measure.py's, which
+        safe_creation.canonical_problems trusts too; the committed safeChecks rows are canonical."""
+        import safe_creation
+        with open(ac.SOL_PATH) as f:
+            sol = f.read()
+        for v, a, h in measure.SAFE_PROXY_FACTORIES + measure.SAFE_TO_L2_SETUPS:
+            self.assertIn(f'= ({ac.eip55(a)}, "{v}", {h.lower()});', sol)
+        self.assertEqual(safe_creation.canonical_problems(load("portal9-deploy-config.json")["safeChecks"]), [])
+
+
 class RoundOne(unittest.TestCase):
     """2026-10-06 (i) review round 1: M1, M2, L1, L2, I1, I2."""
 
@@ -214,19 +284,18 @@ class RoundOne(unittest.TestCase):
         return ac.infra_problems(c) + ac.eip55_problems(c)[0]
 
     def test_M1_each_v4_key_field_is_pinned(self):
-        for sym in ("EURC", "ARGUS"):
+        # Tooling D1 (PRICE-1): no route has a v4 pool any more, so every price pool's v4Key is pinned to zero.
+        for sym in ("EURC", "ARGUS", "cirBTC"):
             for k, v in (("fee", 3000), ("tickSpacing", 60), ("hooks", "0x" + "11" * 20),
                          ("currency0", "0x" + "22" * 20), ("currency1", "0x" + "33" * 20)):
-                p = self.problems(lambda c: c["quotes"][sym]["pricePools"][1]["v4Key"].__setitem__(k, v))
-                self.assertTrue(any(f".quotes.{sym}.pricePools[1].v4Key.{k} is" in x for x in p), (sym, k, p))
-        p = self.problems(lambda c: c["quotes"]["EURC"]["pricePools"][1]["v4Key"].__setitem__("fee", "500"))
-        self.assertTrue(any("v4Key.fee is '500'" in x for x in p), p)  # a string is not the integer fee
+                p = self.problems(lambda c: c["quotes"][sym]["pricePools"][0]["v4Key"].__setitem__(k, v))
+                self.assertTrue(any(f".quotes.{sym}.pricePools[0].v4Key.{k} is" in x for x in p), (sym, k, p))
         p = self.problems(lambda c: c["quotes"]["EURC"]["pricePools"][0]["v4Key"].__setitem__("fee", False))
         self.assertTrue(any("v4Key.fee is False" in x for x in p), p)  # pymutate I33: a bool is not the integer 0
         p = self.problems(lambda c: c["quotes"]["EURC"]["pricePools"][0]["v4Key"].__setitem__("fee", 500))
         self.assertTrue(any(".quotes.EURC.pricePools[0].v4Key.fee is 500" in x for x in p), p)  # TWAP: zero key
-        p = self.problems(lambda c: c["quotes"]["EURC"]["pricePools"][1].__setitem__("pool", "0x" + "44" * 20))
-        self.assertTrue(any(".quotes.EURC.pricePools[1].pool is" in x for x in p), p)
+        p = self.problems(lambda c: c["quotes"]["EURC"]["pricePools"][0].__setitem__("pool", "0x" + "44" * 20))
+        self.assertTrue(any(".quotes.EURC.pricePools[0].pool is" in x for x in p), p)
 
     def test_M2_dex_kind_ids_baskets_and_zap_whitelist_are_pinned(self):
         p = self.problems(lambda c: c["line"]["dexFactories"][0].__setitem__("kindId", 99))
@@ -290,7 +359,7 @@ class RoundTwo(unittest.TestCase):
         return ac.infra_problems(c)
 
     def test_R2_admission_fields_and_quote_order_are_pinned(self):
-        for sym, k, v in (("EURC", "isUsd", True), ("USDC", "isUsd", False), ("XAUM", "admitAtDeploy", True),
+        for sym, k, v in (("EURC", "isUsd", True), ("USDC", "isUsd", False), ("XAUM", "admitAtDeploy", False),
                           ("EURC", "admitAtDeploy", False), ("ARGUS", "flags", 0), ("EURC", "flags", 2),
                           ("EURC", "maxDeviationBps", 500), ("ARGUS", "maxDeviationBps", 25), ("EURC", "kind", "BASKET"),
                           ("EURC", "isUsd", 0)):

@@ -26,7 +26,9 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, HERE)
+sys.path.insert(1, os.path.join(REPO, "tools", "deploy-config"))
 import abi  # noqa: E402
+import rpc as deploy_rpc  # noqa: E402  (Tooling D1 I9a: the official-endpoint rule, one definition)
 import scan  # noqa: E402
 from solevents import Sources, SolParseError, keccak256  # noqa: E402
 
@@ -52,7 +54,7 @@ CLASSES = {
                       "PriceReadGasCapSet": REGISTRY, "BasketFactorySet": REGISTRY, "BasketAdmitted": REGISTRY,
                       "BondPriceUpdated": ACTIVITY},
     "LineControl": {"LaunchesPausedSet": REGISTRY, "PauserSet": REGISTRY, "TreasuryBpsSet": REGISTRY,
-                    "LaunchFeeSet": REGISTRY, "DexFactoryAdded": REGISTRY},
+                    "LaunchFeeSet": REGISTRY, "DexFactoryAdded": REGISTRY, "DexFactoryKindCorrected": REGISTRY},
     "BasketFactory": {"BasketCreated": REGISTRY},
     "Zap": {"PoolWhitelistSet": REGISTRY, "ZapBuy": ACTIVITY, "ZapSell": ACTIVITY},
     "FeeRouter": {"WalletsSet": REGISTRY, "BuybackBpsSet": REGISTRY, "BasketFactorySet": REGISTRY,
@@ -86,7 +88,7 @@ REGISTRY_OF = {
     "BasketAdmitted": "baskets", "BasketCreated": "baskets",
     "PricePoolsSet": "pricePools", "PriceVenueSet": "priceVenues", "PriceReaderSet": "priceReaders",
     "PriceReadGasCapSet": "registrySettings", "BasketFactorySet": "basketFactory",
-    "DexFactoryAdded": "dexFactories", "LaunchesPausedSet": "pause", "PauserSet": "lineSettings",
+    "DexFactoryAdded": "dexFactories", "DexFactoryKindCorrected": "dexFactories", "LaunchesPausedSet": "pause", "PauserSet": "lineSettings",
     "TreasuryBpsSet": "lineSettings", "LaunchFeeSet": "lineSettings", "PoolWhitelistSet": "zapPools",
     "WalletsSet": "routerSettings", "BuybackBpsSet": "routerSettings",
     "HoldBpsSet": "deskSettings", "BurnBpsSet": "deskSettings", "FeeSet": "deskSettings", "LapseSet": "deskSettings",
@@ -164,10 +166,16 @@ def source_defaults(src_dir=SRC):
         raise SolParseError("ArgusV6QuoteRegistry: DEFAULT_PRICE_READ_GAS_CAP not found")
     with open(os.path.join(src_dir, "ArgusV6LineControl.sol")) as f:
         lc = f.read()
-    if not re.search(r"\bbool public launchesPaused;", lc) or not re.search(r"\buint256 public launchFee;", lc):
-        raise SolParseError("ArgusV6LineControl: launchesPaused / launchFee are no longer zero-initialised")
+    # Delta D1 (I9): the constructor sets launchesPaused = true (and emits LaunchesPausedSet(false, true, deployer));
+    # launchFee stays zero-initialised.
+    ctor = re.search(r"constructor\s*\([^)]*\)[^{]*\{(.*?)\n    \}", lc, re.S)
+    if (not re.search(r"\bbool public launchesPaused;", lc) or not ctor
+            or not re.search(r"\blaunchesPaused\s*=\s*true\s*;", ctor.group(1))
+            or not re.search(r"\buint256 public launchFee;", lc) or re.search(r"\blaunchFee\s*=", ctor.group(1))):
+        raise SolParseError("ArgusV6LineControl: the constructor no longer pauses launches, or launchFee is no longer "
+                            "zero-initialised")
     return {"desk": desk_defaults, "priceReadGasCap": int(m.group(1).replace("_", "")),
-            "launchesPaused": False, "launchFee": 0}
+            "launchesPaused": True, "launchFee": 0}
 
 
 def print_table(table, out=None):
@@ -369,6 +377,10 @@ def replay(events, defaults):
         elif n == "DexFactoryAdded":
             st["dexFactories"][a["factory"]] = a["kind"]
             st["dexFactoryEvents"].append(dict(ref(e), factory=a["factory"], kind=a["kind"]))
+        elif n == "DexFactoryKindCorrected":  # Delta D1 (I8d): the Safe's one correction of a listed factory's kind
+            st["dexFactories"][a["factory"]] = a["newKind"]
+            st["dexFactoryEvents"].append(dict(ref(e), factory=a["factory"], kind=a["newKind"], oldKind=a["oldKind"],
+                                               corrected=True))
         elif n == "LaunchesPausedSet":
             st["launchesPaused"] = a["newPaused"]
             st["pauseEvents"].append(dict(ref(e), paused=a["newPaused"], by=a["by"]))
@@ -529,6 +541,10 @@ def compare(exp, st):
     for f, k in exp["dexFactories"].items():
         if f not in st["dexFactories"]:
             d("MISSING", "dexFactories", f, expected=k)
+    for x in st["dexFactoryEvents"]:  # no deploy step corrects a kind: each correction is reported for review
+        if x.get("corrected"):
+            d("EXTRA", "dexFactories", x["factory"], actual=x["kind"], at={k: x[k] for k in ("block", "tx", "logIndex")},
+              note=f"DexFactoryKindCorrected {x['oldKind']} -> {x['kind']}: no deploy step corrects a kind")
     for k, v in exp["lineSettings"].items():
         scalar("lineSettings", k, v, lo(st["lineSettings"][k]))
     scalar("pause", "launchesPaused", exp["launchesPaused"], st["launchesPaused"])
@@ -622,6 +638,10 @@ def run(args, transport=None, sleep=None, log=print):
     defaults = source_defaults(args.src)
     endpoints = args.rpc_url or ([os.environ["ARC_RPC_URL"]] if os.environ.get("ARC_RPC_URL") else []) + \
         [e for e in cfg.get("rpc", {}).get("endpoints", []) if e != os.environ.get("ARC_RPC_URL")]
+    bad = [deploy_rpc.host_of(e) for e in endpoints if not deploy_rpc.endpoint_allowed(e)]
+    if bad:  # Tooling D1 I9a: ARC_RPC_URL or Arc's official endpoints, nothing else (host only in the message)
+        raise InputError(f"refusing RPC host(s) {bad}: the scan uses only ARC_RPC_URL, "
+                         f"{' or '.join(deploy_rpc.OFFICIAL_ENDPOINTS)} (Tooling D1 I9a)")
     kw = {"log": log}
     if transport:
         kw["transport"] = transport
@@ -649,7 +669,8 @@ def run(args, transport=None, sleep=None, log=print):
                    "predicted": os.path.relpath(args.predicted, REPO), "predictedSha256": sha256_file(args.predicted),
                    "stage": args.stage},
         "chainId": int(cfg["chainId"]), "fromBlock": args.from_block, "toBlock": args.to_block, "head": head,
-        "endpoints": client.endpoints, "rpc": dict(stats, requests=client.requests, retries=client.retries),
+        "endpoints": [scan.host(e) for e in client.endpoints],  # DEPLOY-9: hosts only (the report is committed)
+        "rpc": dict(stats, requests=client.requests, retries=client.retries),
         "contracts": contracts,
         "logs": {"total": len(logs), "decoded": len(events), "unknown": len(unknown), "byClass": by_class},
         "expected": exp, "state": st, "differences": diffs, "result": "CLEAN" if not diffs else "DIFFERENCES",
@@ -686,11 +707,14 @@ def parse_args(argv):
     p.add_argument("--stage", choices=["configured", "final"],
                    help="configured: after step 10, no launch expected; final: after the canary (step 12.11), exactly "
                         "one Safe-created canary per admitted quote and basket")
-    p.add_argument("--rpc-url", action="append", help="repeatable; default ARC_RPC_URL then the config's rpc.endpoints")
+    p.add_argument("--rpc-url", action="append",
+                   help="repeatable; default ARC_RPC_URL then the config's rpc.endpoints; only ARC_RPC_URL and Arc's "
+                        "official endpoints are accepted (Tooling D1 I9a)")
     p.add_argument("--config", default=DEFAULT_CONFIG)
     p.add_argument("--predicted", default=DEFAULT_PREDICTED)
     p.add_argument("--report", help="JSON report path (default $TMPDIR/portal9-eventscan-<from>-<to>.json)")
-    p.add_argument("--chunk", type=int, default=1000, help="blocks per eth_getLogs (thirdweb's limit, measured)")
+    p.add_argument("--chunk", type=int, default=1000,
+                   help="blocks per eth_getLogs (rpc.mainnet.arc.io serves 1,000, measured 2026-10-10)")
     p.add_argument("--src", default=SRC, help=argparse.SUPPRESS)
     a = p.parse_args(argv)
     if not a.dry_run and (a.from_block is None or a.to_block is None or a.stage is None):

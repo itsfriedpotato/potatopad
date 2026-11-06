@@ -37,6 +37,7 @@ def a(h):
 
 
 SAFE, PAUSER, BUYBACK, TEAM, LOCKVAULT = a("5a"), a("9a"), a("b0"), a("7e"), a("c1")
+DEPLOYER = a("de")
 USDC, EURC, XAUM, ARGUS = "0x3600000000000000000000000000000000000000", a("e0"), a("aa"), a("a9")
 F3, F2, PM = a("f3"), a("f2"), a("44")
 P1, P2 = a("a1"), a("a2")
@@ -75,6 +76,8 @@ def deploy_events():
     return [
         (100, "LineControl", "PauserSet", {"oldPauser": ZERO, "newPauser": PAUSER}),
         (100, "LineControl", "TreasuryBpsSet", {"oldBps": 0, "newBps": 3000}),
+        # Delta D1 (I9): LineControl's constructor pauses launches and says so
+        (100, "LineControl", "LaunchesPausedSet", {"oldPaused": False, "newPaused": True, "by": DEPLOYER}),
         (102, "FeeRouter", "WalletsSet", {"oldBuyback": ZERO, "oldTeam": ZERO, "newBuyback": BUYBACK,
                                           "newTeam": TEAM}),
         (102, "FeeRouter", "BuybackBpsSet", {"oldBps": 0, "newBps": 8000}),
@@ -240,7 +243,7 @@ def run(events=None, stage="final", frm=1, to=1000, chunk=1000, chain=None, conf
     lines = []
     report = report or os.path.join(os.environ.get("TMPDIR", "/tmp"), "portal9-eventscan-test-report.json")
     args = eventscan.parse_args(["--from-block", str(frm), "--to-block", str(to), "--stage", stage, "--config", config,
-                                 "--predicted", PREDICTED, "--rpc-url", "https://fixture.invalid", "--chunk",
+                                 "--predicted", PREDICTED, "--rpc-url", "https://rpc.mainnet.arc.io", "--chunk",
                                  str(chunk), "--report", report])
     code = eventscan.run(args, transport=chain, sleep=lambda s: None, log=lines.append)
     with open(report) as f:
@@ -261,6 +264,7 @@ class TestClean(unittest.TestCase):
         self.assertEqual(rep["logs"]["total"], len(all_events()))
         self.assertEqual(rep["logs"]["unknown"], 0)
         self.assertIn("Portal9 eventscan CLEAN", lines)
+        self.assertEqual(rep["endpoints"], ["rpc.mainnet.arc.io"])  # Tooling D1 DEPLOY-9: hosts only, never a key
 
     def test_clean_configured(self):
         code, rep, lines, _ = run(stage="configured")
@@ -346,6 +350,16 @@ class TestDifferences(unittest.TestCase):
         code, rep, _, _ = run(events=evs)
         self.assertEqual((code, kinds(rep)), (1, [("EXTRA", "baskets"), ("EXTRA", "priceVenues")]))
 
+    def test_dex_factory_kind_corrected_is_extra(self):
+        """Tooling D1 (I9): DexFactoryKindCorrected is classified and replayed; no deploy step corrects a kind, so a
+        correction is reported even when it lands on the config's kind."""
+        fix = (500, "LineControl", "DexFactoryKindCorrected", {"factory": F3, "oldKind": 1, "newKind": 0})
+        code, rep, _, _ = run(events=all_events() + [fix])
+        self.assertEqual(code, 1)
+        self.assertIn(("EXTRA", "dexFactories"), kinds(rep))
+        self.assertTrue(any("DexFactoryKindCorrected 1 -> 0" in (x.get("note") or "") for x in rep["differences"]))
+        self.assertEqual(TABLE["LineControl"]["DexFactoryKindCorrected"]["class"], eventscan.REGISTRY)
+
     def test_launches_left_unpaused(self):
         evs = all_events() + [(600, "LineControl", "LaunchesPausedSet",
                                {"oldPaused": True, "newPaused": False, "by": SAFE})]
@@ -400,7 +414,7 @@ class TestChunking(unittest.TestCase):
         self.assertEqual(ranges, [(1, 500), (501, 1000), (1001, 1001)])
 
     def test_range_refusal_splits(self):
-        """A chunk over the RPC's limit (thirdweb's message, measured) halves until it fits; nothing lost."""
+        """A chunk over the RPC's limit (a measured limit message) halves until it fits; nothing lost."""
         chain = FakeChain(to_logs(all_events()), max_range=300)
         code, rep, _, _ = run(chain=chain, frm=1, to=1000, chunk=1000)
         self.assertEqual((code, rep["differences"]), (0, []))
@@ -426,13 +440,38 @@ class TestChunking(unittest.TestCase):
         chain = FakeChain([], chain=hex(1))
         lines = []
         args = eventscan.parse_args(["--from-block", "1", "--to-block", "10", "--stage", "final", "--config", CONFIG,
-                                     "--predicted", PREDICTED, "--rpc-url", "https://fixture.invalid"])
+                                     "--predicted", PREDICTED, "--rpc-url", "https://rpc.mainnet.arc.io"])
         with self.assertRaises(scan.RpcError):
             eventscan.run(args, transport=chain, sleep=lambda s: None, log=lines.append)
         self.assertTrue(any("DROPPED" in ln for ln in lines))
 
+    def test_I9a_third_party_endpoint_refused(self):
+        """Tooling D1 I9a: the scan uses only ARC_RPC_URL and Arc's official endpoints; another is refused before any
+        request, host only in the message."""
+        chain = FakeChain([])
+        for u in ("https://5042.rpc.thirdweb.com", "https://arc.drpc.org/KEY5"):
+            args = eventscan.parse_args(["--from-block", "1", "--to-block", "10", "--stage", "final", "--config",
+                                         CONFIG, "--predicted", PREDICTED, "--rpc-url", u])
+            with self.assertRaises(eventscan.InputError) as cm:
+                eventscan.run(args, transport=chain, sleep=lambda s: None, log=lambda s: None)
+            self.assertIn("Tooling D1 I9a", str(cm.exception))
+            self.assertNotIn("KEY5", str(cm.exception))
+        self.assertEqual(chain.calls, [])
+
+    def test_I9a_rate_limit_retries_the_same_endpoint(self):
+        urls = []
+        chain = FakeChain([], rate_limit_first=2)
+
+        def transport(url, body, timeout):
+            urls.append(url)
+            return chain(url, body, timeout)
+        c = scan.Client(["https://rpc.mainnet.arc.io", "https://rpc.drpc.mainnet.arc.io"], 5042, transport=transport,
+                        sleep=lambda s: None, log=lambda s: None)
+        c.head()
+        self.assertEqual(set(urls), {"https://rpc.mainnet.arc.io"}, urls)
+
     def test_non_read_method_refused(self):
-        c = scan.Client(["https://fixture.invalid"], 5042, transport=FakeChain([]), sleep=lambda s: None,
+        c = scan.Client(["https://rpc.mainnet.arc.io"], 5042, transport=FakeChain([]), sleep=lambda s: None,
                         log=lambda s: None)
         with self.assertRaises(scan.RpcError):
             c.call("eth_sendRawTransaction", ["0x00"])
@@ -499,7 +538,7 @@ class TestTableAndCodec(unittest.TestCase):
 class TestRealConfig(unittest.TestCase):
     def test_mainnet_config_expected_set_matches_bundle1(self):
         """The committed mainnet config (addresses filled from the anvil config) implies exactly bundle 1's entries:
-        5 quotes, 4 setPricePools, 3 venues and readers, 3 DEX factories, 2 Zap pools, 2 baskets."""
+        7 quotes (Tooling D1 I2), 6 setPricePools (7 pools, PRICE-1), 3 venues and readers, 3 DEX factories, 2 Zap pools, 2 baskets."""
         dep = os.path.join(REPO, "docs", "portal9", "deploy")
         with open(os.path.join(dep, "portal9-deploy-config.json")) as f:
             cfg = json.load(f)
@@ -510,20 +549,22 @@ class TestRealConfig(unittest.TestCase):
         contracts = {r: pred["line"][r].lower() for r in pred["line"]}
         contracts["Portal"] = pred["portal"]["address"].lower()
         exp = eventscan.expected_state(cfg, contracts, "final")
-        self.assertEqual(sorted(q["name"] for q in exp["quotes"].values()), ["ARGUS", "EURC", "USDC", "WETH", "cirBTC"])
-        self.assertEqual(len(exp["pricePools"]), 4)
-        self.assertEqual(sum(len(p["pools"]) for p in exp["pricePools"].values()), 7)
+        self.assertEqual(sorted(q["name"] for q in exp["quotes"].values()), ["ARGUS", "EURC", "GBPA", "USDC", "WETH", "XAUM", "cirBTC"])
+        self.assertEqual(len(exp["pricePools"]), 6)
+        self.assertEqual(sum(len(p["pools"]) for p in exp["pricePools"].values()), 7)  # PRICE-1: no v4 pools
         self.assertEqual((len(exp["priceVenues"]), len(exp["priceReaders"])), (3, 3))
         self.assertEqual(len(exp["dexFactories"]), 3)
         self.assertEqual(len(exp["zapPools"]), 2)
         self.assertEqual([b["symbol"] for b in exp["baskets"]], ["bUSDC-EURC", "bUSDC-ARGUS"])
-        self.assertEqual(sorted(exp["notAdmittedInConfig"].values()), ["GBPA", "XAUM"])
+        self.assertEqual(exp["notAdmittedInConfig"], {})
 
     def test_source_defaults(self):
         d = eventscan.source_defaults()
         self.assertEqual(d["desk"], {"holdBps": 1000, "burnBps": 500, "lapse": 1209600, "minAge": 0,
                                      "inactivityWindow": 259200, "fee": 250000000})
         self.assertEqual(d["priceReadGasCap"], 150000)
+        self.assertIs(d["launchesPaused"], True)  # Delta D1 (I9): paused at construction
+        self.assertEqual(d["launchFee"], 0)
 
 
 if __name__ == "__main__":

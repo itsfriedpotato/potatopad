@@ -1,12 +1,19 @@
 """rpc.py's disk cache (2026-10-06 (i), pre-handoff Low 8): keyed by chain id. Offline: urlopen is replaced."""
 import io
 import json
+import os
+import re
+import subprocess
+import sys
 import shutil
 import tempfile
 import unittest
+import urllib.error
 import urllib.request
 
 import rpc
+
+HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 class FakeNode:
@@ -31,7 +38,7 @@ class Cache(unittest.TestCase):
         urllib.request.urlopen = self.real
         shutil.rmtree(self.dir)
 
-    def read(self, node, endpoint="https://node.invalid"):
+    def read(self, node, endpoint="https://rpc.mainnet.arc.io"):
         urllib.request.urlopen = node
         r = rpc.Rpc(endpoints=[endpoint], cache_dir=self.dir, min_interval=0)
         return r.call("eth_call", [{"to": "0x" + "11" * 20, "data": "0x"}, hex(100)])
@@ -53,6 +60,100 @@ class Cache(unittest.TestCase):
         fork = FakeNode(5042, "0xdd")  # anvil --fork answers chain 5042 too (round-1 L3)
         self.assertEqual(self.read(fork, "http://127.0.0.1:8545"), "0xdd")
         self.assertIn("eth_call", fork.requests)
+
+
+class OfficialOnly(unittest.TestCase):
+    """Tooling D1 I9a (M, 2026-10-08): ARC_RPC_URL or Arc's official endpoints only (a loopback fork for the rehearsal);
+    a 429 or a JSON-RPC rate limit backs off and retries the SAME endpoint; only a 5xx / network error moves on."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="rpc-cache-")
+        self.real_open, self.real_sleep = urllib.request.urlopen, rpc.time.sleep
+        rpc.time.sleep = lambda s: None
+        self.env = os.environ.pop("ARC_RPC_URL", None)
+
+    def tearDown(self):
+        urllib.request.urlopen, rpc.time.sleep = self.real_open, self.real_sleep
+        shutil.rmtree(self.dir)
+        if self.env is not None:
+            os.environ["ARC_RPC_URL"] = self.env
+
+    def test_defaults_are_the_official_endpoints(self):
+        self.assertEqual(rpc.DEFAULT_ENDPOINTS, ["https://rpc.mainnet.arc.io", "https://rpc.drpc.mainnet.arc.io"])
+        self.assertEqual(rpc.Rpc(cache_dir=self.dir).endpoints, rpc.DEFAULT_ENDPOINTS)
+        os.environ["ARC_RPC_URL"] = "https://paid.example/v2/KEY"
+        self.assertEqual(rpc.Rpc(cache_dir=self.dir).endpoints, ["https://paid.example/v2/KEY"] + rpc.DEFAULT_ENDPOINTS)
+
+    def test_third_party_endpoints_are_refused_before_any_request(self):
+        urllib.request.urlopen = lambda *a, **k: self.fail("no request may be made")
+        for u in ("https://5042.rpc.thirdweb.com", "https://arc.drpc.org", "https://rpc.arc-scan.org/KEY7"):
+            with self.assertRaises(rpc.RpcError) as cm:
+                rpc.Rpc(endpoints=[u], cache_dir=self.dir)
+            self.assertIn("Tooling D1 I9a", str(cm.exception))
+            self.assertNotIn("KEY7", str(cm.exception))
+        for u in ("https://rpc.mainnet.arc.io/", "https://RPC.DRPC.MAINNET.ARC.IO", "http://127.0.0.1:8545"):
+            rpc.Rpc(endpoints=[u], cache_dir=self.dir)  # allowed
+
+    def _flaky(self, first):
+        """Answers `first` once (an HTTP error code, or a JSON-RPC error message), then eth_chainId / eth_call."""
+        seen = []
+
+        def node(req, timeout=None):
+            seen.append(req.full_url)
+            body = json.loads(req.data)
+            if len(seen) == 1:
+                if isinstance(first, int):
+                    raise urllib.error.HTTPError(req.full_url, first, "x", {}, None)
+                return io.BytesIO(json.dumps({"jsonrpc": "2.0", "id": 1, "error": {"message": first}}).encode())
+            return io.BytesIO(json.dumps({"jsonrpc": "2.0", "id": 1, "result": "0x13b2" if body["method"] ==
+                                          "eth_chainId" else "0xaa"}).encode())
+        urllib.request.urlopen = node
+        r = rpc.Rpc(cache_dir=self.dir, min_interval=0)
+        self.assertEqual(r.call("eth_chainId", [], cache=False), "0x13b2")
+        return seen
+
+    def test_429_retries_the_same_endpoint(self):
+        self.assertEqual(self._flaky(429), [rpc.OFFICIAL_ENDPOINTS[0]] * 2)
+
+    def test_rate_limit_error_retries_the_same_endpoint(self):
+        self.assertEqual(self._flaky("Too many requests, rate limit exceeded"), [rpc.OFFICIAL_ENDPOINTS[0]] * 2)
+
+    def test_5xx_moves_to_the_next_official_endpoint(self):
+        self.assertEqual(self._flaky(503), rpc.OFFICIAL_ENDPOINTS)
+
+
+class NoKeysCommitted(unittest.TestCase):
+    """Tooling D1 DEPLOY-9: no committed Portal 9 file (tools/, docs/portal9/, contracts-portal9/ outside lib/) holds an
+    RPC URL that carries a key (a long token in its path or query, or a key=/apikey= parameter). The paths are printed,
+    never the values."""
+    KEYED = re.compile(r"https?://[^\s\"'`<>)]+?(?:/[A-Za-z0-9_-]{24,}|[?&](?:api[-_]?key|apikey|key|token|dkey)=[^\s\"'&]+)")
+    PLACEHOLDERS = ("0123456789abcdef0123456789abcdef", "SECRET", "KEY", "<")
+
+    def test_no_rpc_url_with_a_key_is_committed(self):
+        repo = os.path.dirname(os.path.dirname(HERE))
+        files = subprocess.run(["git", "ls-files", "--", "tools", "docs/portal9", "contracts-portal9"], cwd=repo,
+                               capture_output=True, text=True, check=True).stdout.split("\n")
+        bad = []
+        for f in files:
+            if not f or "/lib/" in f or f.endswith((".png", ".jpg", ".pdf")):
+                continue
+            try:
+                with open(os.path.join(repo, f), encoding="utf-8") as fh:
+                    text = fh.read()
+            except (UnicodeDecodeError, OSError):
+                continue
+            for m in self.KEYED.finditer(text):
+                u = m.group(0)
+                if any(p in u for p in self.PLACEHOLDERS) or "/tx/" in u or "/address/" in u or "github.com" in u:
+                    continue
+                bad.append(f)
+                break
+        self.assertEqual(bad, [], "files with a keyed RPC URL (values not printed)")
+
+    def test_scan_and_report_print_hosts_only(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(HERE), "portal9-eventscan"))
+        import scan
+        self.assertEqual(scan.host("https://paid.example/v2/SECRET0123456789abcdefABCDEF?k=1"), "paid.example")
 
 
 if __name__ == "__main__":
