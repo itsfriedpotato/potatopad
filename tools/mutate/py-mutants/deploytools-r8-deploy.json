@@ -1,0 +1,23 @@
+{
+ "_comment": "Round 8 (T12 b): the 12.11a / 12.11b pin. Its own suite.",
+ "tests": [
+  "python3",
+  "-m",
+  "unittest",
+  "discover",
+  "-f",
+  "-s",
+  "tools/deploy-config",
+  "-p",
+  "test_portal9_deploy.py"
+ ],
+ "mutants": [
+  {
+   "id": "R8-50",
+   "file": "tools/portal9-deploy",
+   "find": "    if str(x.get(\"factory\", \"\")).lower() != v[\"factory\"].lower():\n        bad.append(f\"factory",
+   "replace": "    if False:\n        bad.append(f\"factory",
+   "desc": "T12 b: the manifest's factory trusted"
+  }
+ ]
+}

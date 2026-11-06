@@ -1,0 +1,30 @@
+{
+ "_comment": "Round 8 (T2): the preflight's v1.5.0 refusals. Its own suite.",
+ "tests": [
+  "python3",
+  "-m",
+  "unittest",
+  "discover",
+  "-f",
+  "-s",
+  "tools/deploy-config",
+  "-p",
+  "test_preflight.py"
+ ],
+ "mutants": [
+  {
+   "id": "R8-22",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "    if h == v150:  # round 8 (T2): a v1.5.0 proxy is refused up front, with the reason",
+   "replace": "    if False:",
+   "desc": "T2: a v1.5.0 proxy not refused up front"
+  },
+  {
+   "id": "R8-23",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "    if ver == \"1.5.0\":  # round 8 (T2)",
+   "replace": "    if False:  # round 8 (T2)",
+   "desc": "T2: VERSION() 1.5.0 admitted"
+  }
+ ]
+}
