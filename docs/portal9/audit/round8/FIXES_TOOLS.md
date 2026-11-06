@@ -173,7 +173,20 @@ pytest here). Windows 11, Python 3.14.3, `PYTHONUTF8=1`. **No forge build exists
 out of bounds), so every test class marked "needs the forge builds" skipped; those include the add-on suites I edited
 for T9 / T11 (`test_addon_batch.EndToEnd`, `Gates`, `test_addon_routes.Verify`), which are unrun here.
 
-RESULTS_TABLE
+| Directory | Run | Result |
+|---|---|---|
+| `tools/deploy-config` | 601 (569 at the base, +32 new) | errors 5, skipped 135. All 5 are baseline failures of this box (below); no new failure |
+| `tools/portal9-eventscan/tests` | 82 (+1) | OK |
+| `tools/p4b-crank-replay` | 6 | OK |
+| `tools/check-reqs-tests` | 18 | OK |
+| `tools/mutate` | 14 | errors 1 (`test_D2`, baseline) |
+| `tools/audit-log/check.py --strict` | 906 rows | 0 misses |
+| `pymutate.py --check` | 30 lists, 505 mutants | all valid |
+
+The 5 deploy-config errors: `test_addon_deploy` `test_a_change_to_the_addon_breaks_the_binding` (a git object Windows
+will not delete), `test_portal9_broadcast` `test_DEPLOY15_approved_config_hash`, `R2_T_5`, `RA_T_10` (`/bin/sh`), and
+`test_verify_batch` `T2ConfigPinned` (no forge build). With `PYTHONUTF8=1` the baseline's three cp1252 errors in
+`test_arc_constants` do not occur.
 
 Baseline at `e4a57239` (same box, before any change): deploy-config 569 run, failures 1, errors 8, skipped 135;
 eventscan 81 OK; p4b-crank-replay 6 OK; check-reqs-tests 18 OK; mutate 14, errors 1. The failures and errors are this
