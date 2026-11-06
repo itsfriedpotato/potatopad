@@ -1,0 +1,577 @@
+"""preflight.py: offline, stdlib only. The committed config and the anvil config must refuse; a filled config passes
+the offline checks; the live checks refuse a wrong chain, a local node and a malformed Safe (stub RPC, no network)."""
+import contextlib
+import copy
+import io
+import json
+import os
+import unittest
+
+import arc_constants as ac
+import preflight as pf
+from rpc import RpcError, keccak256, selector
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+DEPLOY = os.path.join(os.path.dirname(os.path.dirname(HERE)), "docs", "portal9", "deploy")
+
+
+def load(name):
+    with open(os.path.join(DEPLOY, name)) as f:
+        return json.load(f)
+
+
+def addr(tag):
+    """A realistic (non-placeholder) address, deterministic per tag."""
+    return "0x" + keccak256(tag.encode()).hex()[-40:]
+
+
+def filled():
+    c = load("portal9-deploy-config.json")
+    a = c["addresses"]
+    for k in pf.REQUIRED_ADDRESSES:
+        a[k] = addr(k)
+    a["safeCreationTx"] = "0x" + keccak256(b"creation").hex()
+    a["hotKeys"] = [addr("hot1")]
+    # (j) ruling 3: 1,000 blocks below StubRpc's default head, inside the live freshness limit
+    c["measuredAtBlock"] = STUB_HEAD - 1000
+    c["line"]["identitySigners"]["signers"] = sorted((addr(f"signer{i}") for i in range(3)), key=lambda s: int(s, 16))
+    a[pf.COLD_SIGNER] = c["line"]["identitySigners"]["signers"][1]  # (j) ruling 4: the cold third key
+    return c
+
+
+STUB_HEAD = pf.R12B_PIN + 10 ** 6
+
+
+def has(problems, text):
+    return any(text in p for p in problems)
+
+
+class Offline(unittest.TestCase):
+    def test_committed_config_refuses_every_null_input(self):
+        p = pf.offline_problems(load("portal9-deploy-config.json"))
+        for k in ["safe", "safeCreationTx", "pauser", "deployer", "buybackWallet", "teamWallet", "lockVault",
+                  "canaryTrader", "keeper", pf.COLD_SIGNER]:
+            self.assertTrue(has(p, f".addresses.{k} is null"), k)
+        self.assertTrue(has(p, "identitySigners.signers has 0"))
+        self.assertTrue(has(p, "R12b pin"))
+        # The v4 cross-check pools' measured nulls are by design, never reported.
+        self.assertFalse(has(p, "pricePools[1].measured"))
+        self.assertFalse(has(p, "headroomOfPinFloors"))
+        self.assertEqual(len(p), 12, p)  # (j): + addresses.identityColdSigner is null
+
+    def test_filled_config_passes_offline(self):
+        self.assertEqual(pf.offline_problems(filled()), [])
+
+    def test_anvil_config_refuses(self):
+        # tools/portal9-rehearsal rewrites safe / lockVault / signers in this file while it runs; every assertion
+        # below holds both for the committed file and mid-rehearsal.
+        p = pf.offline_problems(load("portal9-deploy-config.anvil.json"))
+        self.assertTrue(has(p, "_standIns block"))
+        self.assertTrue(has(p, "STAND-IN"))
+        self.assertTrue(has(p, "LOCAL ANVIL"))
+        self.assertTrue(has(p, "addresses.keeper 0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266 is an anvil default"))
+        for k in ["buybackWallet", "teamWallet", "deployer", "pauser", "canaryTrader"]:
+            self.assertTrue(has(p, f"addresses.{k} 0x"), k)
+        c = load("portal9-deploy-config.anvil.json")
+        c["addresses"].update(safe="0x0000000000000000000000000000000000000001",
+                              lockVault="0x0000000000000000000000000000000000000000")  # the committed values
+        p = pf.offline_problems(c)
+        self.assertTrue(has(p, "addresses.lockVault 0x0000000000000000000000000000000000000000 is the zero address"))
+        self.assertTrue(has(p, "addresses.safe 0x0000000000000000000000000000000000000001 is a low placeholder"))
+
+    def test_placeholder_patterns(self):
+        self.assertIsNone(pf.stand_in_reason(addr("x")))
+        self.assertIsNone(pf.stand_in_reason("0x4e59b44847b379578588920ca78fbf26c0b4956c"))  # the CREATE2 deployer
+        self.assertIsNone(pf.stand_in_reason("0x000000000022D473030F116dDEE9F6B43aC78BA3"))  # Permit2 (vanity zeros)
+        self.assertIn("anvil", pf.stand_in_reason("0x70997970C51812dc3A010C7d01b50e0d17dc79C8"))
+        self.assertIn("pattern", pf.stand_in_reason("0x5afE000000000000000000000000000000000005"[:-1] + "f"))
+        self.assertIn("low", pf.stand_in_reason("0x0000000000000000000000000000000000000051"))
+
+    def test_wrong_chain_and_line_values(self):
+        c = filled()
+        c["chainId"] = 1
+        c["line"]["launchFee"] = 5
+        c["line"]["buybackBps"] = 7000
+        p = pf.offline_problems(c)
+        self.assertTrue(has(p, "chainId is 1"))
+        self.assertTrue(has(p, "line.launchFee is 5"))
+        self.assertTrue(has(p, "line.buybackBps is 7000"))
+
+    def test_address_roles(self):
+        c = filled()
+        a = c["addresses"]
+        a["buybackWallet"] = a["deployer"]
+        a["teamWallet"] = a["deployer"]
+        a["keeper"] = a["safe"]
+        a["hotKeys"] = [a["safe"]]
+        p = pf.offline_problems(c)
+        self.assertTrue(has(p, "deployer is buybackWallet"))
+        self.assertTrue(has(p, "teamWallet equals buybackWallet"))
+        self.assertTrue(has(p, "addresses.keeper is the Safe"))
+        self.assertTrue(has(p, "hotKeys[0] is the Safe"))
+
+    def test_signers(self):
+        c = filled()
+        s = c["line"]["identitySigners"]["signers"]
+        c["line"]["identitySigners"]["signers"] = list(reversed(s))
+        self.assertTrue(has(pf.offline_problems(c), "not strictly ascending"))
+        c["line"]["identitySigners"]["signers"] = s[:2]
+        self.assertTrue(has(pf.offline_problems(c), "has 2 address(es)"))
+
+    def test_unexpected_null_is_reported(self):
+        c = filled()
+        c["quotes"]["EURC"]["pricePools"][0]["minLiquidity"] = None
+        self.assertTrue(has(pf.offline_problems(c), ".quotes.EURC.pricePools[0].minLiquidity is null"))
+
+    def test_bad_hash(self):
+        c = filled()
+        c["addresses"]["safeCreationTx"] = "0x1234"
+        self.assertTrue(has(pf.offline_problems(c), "not a 32-byte transaction hash"))
+
+
+class StubRpc:
+    """eth_* answers from a table; no network."""
+
+    def __init__(self, chain=5042, code="0x6001", calls=None, head=STUB_HEAD):
+        self.chain, self.code_, self.calls, self.head = chain, code, calls or {}, head
+
+    def call(self, method, params, cache=True):
+        if method == "eth_chainId":
+            return hex(self.chain)
+        if method == "eth_blockNumber":
+            if self.head is None:
+                raise RpcError("stub: no head")
+            return hex(self.head)
+        if method == "eth_getCode":
+            return self.code_
+        if method == "eth_call":
+            return self.calls[params[0]["data"]]
+        raise RpcError(f"stub: {method}")
+
+
+def word(n):
+    return n.to_bytes(32, "big").hex()
+
+
+def safe_calls(owners, threshold=2, nonce=0, version="1.4.1"):
+    v = version.encode()
+    return {
+        selector("VERSION()"): "0x" + word(32) + word(len(v)) + v.hex().ljust(64, "0"),
+        selector("getThreshold()"): "0x" + word(threshold),
+        selector("getOwners()"): "0x" + word(32) + word(len(owners)) + "".join(o[2:].rjust(64, "0") for o in owners),
+        selector("nonce()"): "0x" + word(nonce),
+    }
+
+
+def STUB2(url):
+    """The second RPC (--rpc-url-2): a chain-5042 stub, never the network."""
+    return StubRpc()
+
+
+class Live(unittest.TestCase):
+    def cfg(self, code):
+        c = filled()
+        c["safeChecks"]["proxyCodeHashes"] = ["0x" + keccak256(bytes.fromhex(code[2:])).hex()]
+        return c
+
+    def test_wrong_chain(self):
+        p = pf.live_problems(filled(), StubRpc(chain=1), "https://x", "https://y", version=lambda u: "", rpc2=STUB2)
+        self.assertTrue(has(p, "chain id is 1"))
+
+    def test_local_node_and_same_rpc(self):
+        p = pf.live_problems(filled(), StubRpc(code="0x"), "http://127.0.0.1:8545", "http://127.0.0.1:8545/",
+                             version=lambda u: "anvil/v1.7.1", rpc2=STUB2)
+        self.assertTrue(has(p, "is a local node (anvil/v1.7.1)"))
+        self.assertTrue(has(p, "same endpoint"))
+        self.assertTrue(has(p, "addresses.lockVault"))
+        self.assertTrue(has(p, "R-LV-1"))
+
+    def test_not_a_safe_proxy(self):
+        p = pf.live_problems(filled(), StubRpc(code="0x6001"), "https://x", "https://y", version=lambda u: "", rpc2=STUB2)
+        self.assertTrue(has(p, "not a listed SafeProxy runtime"))
+
+    def test_safe_shape(self):
+        code = "0x60016002"
+        c = self.cfg(code)
+        calls = safe_calls([c["addresses"]["deployer"], addr("owner2")], threshold=1, nonce=2, version="1.3.0")
+        p = pf.live_problems(c, StubRpc(code=code, calls=calls), "https://x", "https://y", version=lambda u: "", rpc2=STUB2)
+        self.assertTrue(has(p, "VERSION() is '1.3.0'"))
+        self.assertTrue(has(p, "threshold is 1"))
+        self.assertTrue(has(p, "addresses.deployer"))
+        self.assertTrue(has(p, "is a Safe owner"))
+        self.assertTrue(has(p, "nonce() is 2"))
+        self.assertTrue(has(p, "creation transaction"))  # the stub cannot serve it: refused, never skipped
+
+    def test_good_safe_still_needs_its_creation_tx(self):
+        code = "0x60016002"
+        c = self.cfg(code)
+        calls = safe_calls([addr("owner1"), addr("owner2")])
+        p = pf.live_problems(c, StubRpc(code=code, calls=calls), "https://x", "https://y", version=lambda u: "", rpc2=STUB2)
+        self.assertEqual(len(p), 1, p)
+        self.assertTrue(has(p, "creation transaction"))
+
+
+class PreHandoff(unittest.TestCase):
+    """Pre-handoff review 2026-10-06 (h): PH-4 .. PH-7 and the preflight Lows. Offline stubs, no network."""
+
+    def test_PH4_deleted_key_is_refused_offline_and_live(self):
+        for k in pf.REQUIRED_ADDRESSES + ["safeCreationTx", "hotKeys"]:
+            c = filled()
+            del c["addresses"][k]
+            self.assertTrue(has(pf.offline_problems(c), f"addresses.{k} is absent"), k)
+        c = filled()
+        del c["addresses"]["safe"]
+        p = pf.live_problems(c, StubRpc(), "https://x", "https://y", version=lambda u: "", rpc2=STUB2)
+        self.assertTrue(has(p, "live Safe checks and the creation check did not run"), p)
+        c = filled()
+        del c["measuredAtBlock"]
+        self.assertTrue(has(pf.offline_problems(c), "measuredAtBlock is absent"))
+
+    def test_PH4_main_refuses_a_deleted_safe(self):
+        c = filled()
+        for k in ("safe", "safeCreationTx", "lockVault"):
+            del c["addresses"][k]
+        path = os.path.join(os.environ.get("TMPDIR", "/tmp"), "ph4-preflight-config.json")
+        with open(path, "w") as f:
+            json.dump(c, f)
+        try:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(pf.main(["--config", path]), 1)
+            for k in ("safe", "safeCreationTx", "lockVault"):
+                self.assertIn(f"REFUSED: addresses.{k} is absent", out.getvalue())
+        finally:
+            os.remove(path)
+
+    def test_PH4_measured_at_block_must_be_a_later_int(self):
+        for bad in ("23926200", 1, True, 23926200.0):
+            c = filled()
+            c["measuredAtBlock"] = bad
+            self.assertTrue(has(pf.offline_problems(c), "measuredAtBlock"), bad)
+
+    def test_PH5_a_remeasured_config_with_null_headCheck_passes_offline(self):
+        c = filled()
+        c["headCheck"] = None  # what measure.py --no-head --write writes
+        self.assertEqual(pf.offline_problems(c), [])
+        c["headCheck"] = {"block": None}  # only the whole object, exactly null
+        self.assertTrue(has(pf.offline_problems(c), ".headCheck.block is null"))
+
+    def test_PH6_buyback_wallet_owner_is_refused(self):
+        code = "0x60016002"
+        c = filled()
+        c["safeChecks"]["proxyCodeHashes"] = ["0x" + keccak256(bytes.fromhex(code[2:])).hex()]
+        calls = safe_calls([c["addresses"]["buybackWallet"], addr("owner2")])
+        p = pf.live_problems(c, StubRpc(code=code, calls=calls), "https://x", "https://y", version=lambda u: "",
+                             rpc2=STUB2)
+        self.assertTrue(has(p, "addresses.buybackWallet"), p)
+        self.assertTrue(has(p, "is a Safe owner"), p)
+
+    def test_PH6_buyback_wallet_or_lock_vault_as_the_safe_is_refused(self):
+        for k in ("buybackWallet", "lockVault"):
+            c = filled()
+            c["addresses"][k] = c["addresses"]["safe"]
+            self.assertTrue(has(pf.offline_problems(c), f"addresses.{k} is the Safe"), k)
+
+    def test_PH7_non_canonical_safe_checks_are_refused(self):
+        c = filled()
+        sc = c["safeChecks"]
+        sc["proxyFactories"].append(addr("evil-factory"))
+        sc["proxyVersions"].append("1.4.1")
+        sc["proxyFactoryCodeHashes"].append("0x" + keccak256(b"evil").hex())
+        sc["proxyCodeHashes"].append("0x" + keccak256(b"evil-proxy").hex())
+        p = pf.offline_problems(c)
+        self.assertTrue(has(p, "not a canonical Safe deployment"), p)
+        c = filled()
+        c["safeChecks"]["singletonCodeHashes"][0] = "0x" + keccak256(b"x").hex()
+        self.assertTrue(has(pf.offline_problems(c), "singletons / singletonNames"))
+
+    def test_PH7_committed_safe_checks_are_canonical(self):
+        self.assertEqual(pf.safe_creation.canonical_problems(load("portal9-deploy-config.json")["safeChecks"]), [])
+
+    def test_PHL1_rpc2_chain_spelling_and_loopback(self):
+        p = pf.live_problems(filled(), StubRpc(), "https://RPC.example.io:443/", "https://rpc.example.io",
+                             version=lambda u: "", rpc2=STUB2)
+        self.assertTrue(has(p, "same endpoint"), p)
+        p = pf.live_problems(filled(), StubRpc(), "https://x", "http://localhost:8545", version=lambda u: "",
+                             rpc2=STUB2)
+        self.assertTrue(has(p, "is a loopback address"), p)
+        p = pf.live_problems(filled(), StubRpc(), "https://x", "http://192.168.1.20:8545", version=lambda u: "",
+                             rpc2=STUB2)
+        self.assertFalse(has(p, "loopback"), p)  # M's own LAN node is allowed (§5.3 step 10)
+
+    def test_N6_every_loopback_spelling_is_refused(self):
+        for u in ("http://2130706433:8545", "http://0x7f000001:8545", "http://[::ffff:127.0.0.1]:8545",
+                  "http://localhost.:8545", "http://foo.localhost:8545", "http://0:8545", "http://[::1]:8545",
+                  "http://127.0.0.2:8545", "http://0.0.0.0:8545"):
+            self.assertTrue(pf.is_local_host(u), u)
+        for u in ("https://5042.rpc.thirdweb.com", "http://192.168.1.20:8545", "http://10.0.0.5:8545", "https://x"):
+            self.assertFalse(pf.is_local_host(u), u)
+        p = pf.live_problems(filled(), StubRpc(), "https://x", "https://y", version=lambda u: "",
+                             rpc2=lambda u: StubRpc(chain=1))
+        self.assertTrue(has(p, "--rpc-url-2's chain id is 1"), p)
+
+    def test_PHL10_main_refuses_while_portal9_config_is_set(self):
+        old = os.environ.get("PORTAL9_CONFIG")
+        os.environ["PORTAL9_CONFIG"] = os.path.join(DEPLOY, "portal9-deploy-config.anvil.json")
+        try:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(pf.main(["--config", os.path.join(DEPLOY, "portal9-deploy-config.json")]), 1)
+            self.assertIn("REFUSED: PORTAL9_CONFIG is set", out.getvalue())
+        finally:
+            os.environ.pop("PORTAL9_CONFIG") if old is None else os.environ.__setitem__("PORTAL9_CONFIG", old)
+
+
+class PreHandoffI(unittest.TestCase):
+    """2026-10-06 (i): the pre-handoff Lows fixed in the preflight (11, 13, 14, 15, 20). Offline stubs, no network."""
+
+    def test_L11_each_infrastructure_address_is_pinned(self):
+        evil = addr("evil")
+        for path in (("addresses", "universalRouter"), ("addresses", "poolManager"), ("addresses", "positionManager"),
+                     ("deploy", "usdc"), ("addresses", "create2Deployer"), ("addresses", "argusFeeOnTransferException"),
+                     ("quotes", "USDC", "address"), ("quotes", "EURC", "address")):
+            c = filled()
+            o = c
+            for k in path[:-1]:
+                o = o[k]
+            o[path[-1]] = evil
+            p = pf.offline_problems(c)
+            self.assertTrue(has(p, "." + ".".join(path) + " is '" + evil + "', not "), (path, p))
+        c = filled()
+        c["quotes"]["cirBTC"]["pricePools"][0]["pool"] = evil
+        self.assertTrue(has(pf.offline_problems(c), ".quotes.cirBTC.pricePools[0].pool is"))
+        c = filled()
+        c["priceVenues"][2]["factory"] = evil
+        self.assertTrue(has(pf.offline_problems(c), ".priceVenues[2].factory is"))
+        c = filled()  # pymutate I6 survived without this: a price pool's own factory
+        c["quotes"]["EURC"]["pricePools"][0]["factory"] = evil
+        self.assertTrue(has(pf.offline_problems(c), ".quotes.EURC.pricePools[0].factory is"))
+        c = filled()  # pymutate I8 survived without this: the line's DEX factories
+        c["line"]["dexFactories"][2]["factory"] = evil
+        self.assertTrue(has(pf.offline_problems(c), ".line.dexFactories[2].factory is"))
+
+    def test_L11_a_case_change_of_a_known_value_is_not_a_mismatch(self):
+        c = filled()
+        c["addresses"]["universalRouter"] = c["addresses"]["universalRouter"].lower()
+        self.assertEqual(pf.offline_problems(c), [])
+
+    def test_L13_a_mistyped_mixed_case_address_is_refused(self):
+        def flip_one(a):  # one letter's case flipped: still mixed case, no longer the EIP-55 spelling
+            i = next(i for i, ch in enumerate(a) if i >= 2 and ch.isalpha())
+            return a[:i] + a[i].swapcase() + a[i + 1:]
+        c = filled()
+        c["quotes"]["WETH"]["address"] = flip_one(c["quotes"]["WETH"]["address"])
+        p = pf.offline_problems(c)
+        self.assertTrue(has(p, ".quotes.WETH.address 0x"), p)
+        self.assertTrue(has(p, "fails its EIP-55 checksum"), p)
+        c = filled()
+        c["addresses"]["safe"] = pf.arc_constants.eip55(c["addresses"]["safe"])  # a valid checksum passes
+        self.assertEqual(pf.offline_problems(c), [])
+        c["addresses"]["safe"] = flip_one(c["addresses"]["safe"])
+        self.assertTrue(has(pf.offline_problems(c), ".addresses.safe 0x"))
+        # EIP-55's own test vectors
+        for v in ("0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed", "0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359",
+                  "0xdbF03B407c01E7cD3CBea99509d93f8DDDC8C6FB", "0xD1220A0cf47c7B9Be7A2E6BA89F429762e7b9aDb"):
+            self.assertEqual(pf.arc_constants.eip55(v.lower()), v)
+
+    def test_L13_main_notes_lowercase_inputs_and_still_refuses_only_on_problems(self):
+        c = filled()  # filled() addresses are all lowercase: notes, not problems
+        path = os.path.join(os.environ.get("TMPDIR", "/tmp"), "i-preflight-config.json")
+        with open(path, "w") as f:
+            json.dump(c, f)
+        try:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                pf.main(["--config", path])
+            self.assertIn("NOTE: .addresses.safe is all one case", out.getvalue())
+            self.assertIn("NOTE: .line.identitySigners.signers[0] is all one case", out.getvalue())
+            self.assertNotIn("NOTE: .addresses.create2Deployer", out.getvalue())  # pinned by value instead
+            self.assertNotIn("EIP-55", "".join(x for x in out.getvalue().splitlines() if "REFUSED" in x))
+        finally:
+            os.remove(path)
+
+    def test_I2_main_refuses_a_duplicated_json_key(self):
+        path = os.path.join(os.environ.get("TMPDIR", "/tmp"), "i-dup-config.json")
+        with open(path, "w") as f:
+            f.write('{"chainId": 5042, "chainId": 1}')
+        try:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(pf.main(["--config", path]), 1)
+            self.assertIn("REFUSED: duplicate JSON key", out.getvalue())
+        finally:
+            os.remove(path)
+
+    def test_R2_odd_shapes_are_refusals_not_tracebacks(self):
+        for mutate in (lambda c: c.__setitem__("line", None), lambda c: c.__setitem__("addresses", []),
+                       lambda c: c.__setitem__("addresses", None), lambda c: c.__setitem__("safeChecks", None),
+                       lambda c: c.__setitem__("quotes", None), lambda c: c["quotes"].__setitem__("USDC", None),
+                       lambda c: c["quotes"]["EURC"].__setitem__("pricePools", None),
+                       lambda c: c["line"]["identitySigners"].__setitem__("signers", 1)):
+            c = filled()
+            mutate(c)
+            p = pf.offline_problems(c)
+            self.assertTrue(p, mutate)
+        self.assertTrue(pf.offline_problems(None))
+        c = filled()
+        c["addresses"] = []
+        path = os.path.join(os.environ.get("TMPDIR", "/tmp"), "i-shape-config.json")
+        with open(path, "w") as f:
+            json.dump(c, f)
+        try:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(pf.main(["--config", path]), 1)
+            self.assertIn("REFUSED: the config's shape", out.getvalue())
+        finally:
+            os.remove(path)
+
+    def test_L14_keeper_or_canary_trader_as_the_deploy_key_is_refused(self):
+        for k in ("keeper", "canaryTrader"):
+            c = filled()
+            c["addresses"][k] = c["addresses"]["deployer"]
+            self.assertTrue(has(pf.offline_problems(c), f"addresses.{k} equals the deployer"), k)
+
+    def test_L15_head_check_that_does_not_hold_is_refused(self):
+        c = filled()
+        self.assertIs(c["headCheck"]["proposedValuesHold"], True)
+        for bad in (False, None, "true", 1):
+            c["headCheck"]["proposedValuesHold"] = bad
+            self.assertTrue(has(pf.offline_problems(c), "proposedValuesHold"), bad)
+        del c["headCheck"]["proposedValuesHold"]
+        self.assertTrue(has(pf.offline_problems(c), "proposedValuesHold"))
+
+    def test_L15_measured_at_block_above_the_head_is_refused(self):
+        c = filled()
+        p = pf.live_problems(c, StubRpc(head=c["measuredAtBlock"] - 1), "https://x", "https://y",
+                             version=lambda u: "", rpc2=STUB2)
+        self.assertTrue(has(p, "is above the RPC's head"), p)
+        p = pf.live_problems(c, StubRpc(head=c["measuredAtBlock"]), "https://x", "https://y",
+                             version=lambda u: "", rpc2=STUB2)
+        self.assertFalse(has(p, "above the RPC's head"), p)
+        p = pf.live_problems(c, StubRpc(head=None), "https://x", "https://y", version=lambda u: "", rpc2=STUB2)
+        self.assertTrue(has(p, "did not answer eth_blockNumber"), p)
+        stub = StubRpc()
+        real = stub.call
+        stub.call = lambda m, params, cache=True: None if m == "eth_blockNumber" else real(m, params, cache)
+        p = pf.live_problems(c, stub, "https://x", "https://y", version=lambda u: "", rpc2=STUB2)
+        self.assertTrue(has(p, "did not answer eth_blockNumber"), p)  # round-1 L6: a null result, not a traceback
+
+    def test_L20_short_and_octal_loopback_forms_are_refused(self):
+        for u in ("http://127.1:8545", "http://0177.0.0.1:8545", "http://0x7f.1:8545", "http://127.0.1:8545"):
+            self.assertTrue(pf.is_local_host(u), u)
+        for u in ("http://10.1:8545", "https://arc.drpc.org"):
+            self.assertFalse(pf.is_local_host(u), u)
+
+class RulingsJ(unittest.TestCase):
+    """2026-10-06 (j), M's rulings 2-4: teamWallet may be the Safe; measuredAtBlock at most ~24 h old against the live
+    head (the config may only lower the limit); the cold identity signer is never a role key or a Safe owner."""
+
+    def test_ruling2_team_wallet_may_be_the_safe(self):
+        c = filled()
+        c["addresses"]["teamWallet"] = c["addresses"]["safe"]
+        self.assertEqual(pf.offline_problems(c), [])
+        code = "0x60016002"
+        c["safeChecks"]["proxyCodeHashes"] = ["0x" + keccak256(bytes.fromhex(code[2:])).hex()]
+        p = pf.live_problems(c, StubRpc(code=code, calls=safe_calls([addr("owner1"), addr("owner2")])), "https://x",
+                             "https://y", version=lambda u: "", rpc2=STUB2)
+        self.assertEqual(len(p), 1, p)  # only the stub's unreadable creation transaction
+        self.assertTrue(has(p, "creation transaction"))
+
+    def test_ruling3_the_limit_is_170000_blocks(self):
+        self.assertEqual(pf.MAX_MEASURE_AGE_BLOCKS, 170_000)
+        self.assertAlmostEqual(170_000 * 0.508 / 3600, 24.0, delta=0.05)
+
+    def _live(self, c, head):
+        return pf.live_problems(c, StubRpc(head=head), "https://x", "https://y", version=lambda u: "", rpc2=STUB2)
+
+    def test_ruling3_live_refuses_a_pin_older_than_the_limit(self):
+        c = filled()
+        mab = c["measuredAtBlock"]
+        self.assertFalse(has(self._live(c, mab + 170_000), "blocks below the RPC's head"))  # exactly the limit: ok
+        p = self._live(c, mab + 170_001)
+        self.assertTrue(has(p, f"measuredAtBlock {mab:,} is 170,001 blocks below the RPC's head"), p)
+        self.assertTrue(has(p, "more than the limit 170,000"), p)
+        self.assertFalse(has(self._live(c, mab), "blocks below"))  # the head itself
+
+    def test_ruling3_the_config_may_only_lower_the_limit(self):
+        c = filled()
+        mab = c["measuredAtBlock"]
+        c[pf.MAX_AGE_KEY] = 1000
+        self.assertEqual(pf.offline_problems(c), [])
+        self.assertFalse(has(self._live(c, mab + 1000), "blocks below"))
+        self.assertTrue(has(self._live(c, mab + 1001), "more than the limit 1,000"))
+        for bad in (170_001, 10 ** 9, 0, -1, True, 1000.0, "1000", None):
+            c[pf.MAX_AGE_KEY] = bad
+            self.assertTrue(has(pf.offline_problems(c), "it may only lower the limit"), bad)
+            # live: the ruled limit stands whatever the bad value says
+            self.assertTrue(has(self._live(c, mab + 170_001), "more than the limit 170,000"), bad)
+            self.assertFalse(has(self._live(c, mab + 170_000), "blocks below"), bad)
+        c[pf.MAX_AGE_KEY] = 170_000
+        self.assertEqual(pf.offline_problems(c), [])
+
+    def test_ruling4_the_cold_signer_is_required_and_one_of_the_signers(self):
+        c = filled()
+        del c["addresses"][pf.COLD_SIGNER]
+        self.assertTrue(has(pf.offline_problems(c), f"addresses.{pf.COLD_SIGNER} is absent"))
+        c = filled()
+        c["addresses"][pf.COLD_SIGNER] = None
+        self.assertTrue(has(pf.offline_problems(c), f".addresses.{pf.COLD_SIGNER} is null"))
+        c["addresses"][pf.COLD_SIGNER] = "0x1234"
+        self.assertTrue(has(pf.offline_problems(c), "is not a 20-byte hex address"))
+        c["addresses"][pf.COLD_SIGNER] = addr("not a signer")
+        self.assertTrue(has(pf.offline_problems(c), "is not one of line.identitySigners.signers"))
+        c["addresses"][pf.COLD_SIGNER] = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
+        self.assertTrue(has(pf.offline_problems(c), "is an anvil default account"))
+        for s in c["line"]["identitySigners"]["signers"]:  # any of the three, any case
+            c["addresses"][pf.COLD_SIGNER] = s.upper().replace("0X", "0x")
+            self.assertEqual([x for x in pf.offline_problems(c) if pf.COLD_SIGNER in x], [], s)
+
+    def test_ruling4_the_cold_signer_is_no_role_key_or_hot_key(self):
+        for k in pf.COLD_SIGNER_NOT:
+            c = filled()
+            c["addresses"][pf.COLD_SIGNER] = c["addresses"][k]
+            self.assertTrue(has(pf.offline_problems(c), f"addresses.{pf.COLD_SIGNER} is addresses.{k}"), k)
+        self.assertEqual(set(pf.COLD_SIGNER_NOT),
+                         {"deployer", "pauser", "keeper", "canaryTrader", "buybackWallet", "teamWallet"})
+        c = filled()
+        c["addresses"]["hotKeys"] = [addr("hot1"), c["addresses"][pf.COLD_SIGNER]]
+        self.assertTrue(has(pf.offline_problems(c), f"addresses.{pf.COLD_SIGNER} is addresses.hotKeys[1]"))
+
+    def test_ruling4_live_refuses_a_cold_signer_that_owns_the_safe(self):
+        code = "0x60016002"
+        c = filled()
+        c["safeChecks"]["proxyCodeHashes"] = ["0x" + keccak256(bytes.fromhex(code[2:])).hex()]
+        cold = c["addresses"][pf.COLD_SIGNER]
+        p = pf.live_problems(c, StubRpc(code=code, calls=safe_calls([addr("owner1"), cold])), "https://x",
+                             "https://y", version=lambda u: "", rpc2=STUB2)
+        self.assertTrue(has(p, f"addresses.{pf.COLD_SIGNER} {cold.lower()} is a Safe owner"), p)
+        # round 1 L2: the config's EIP-55 (mixed-case) spelling of the same key is still caught
+        c["addresses"][pf.COLD_SIGNER] = ac.eip55(cold)
+        self.assertNotEqual(c["addresses"][pf.COLD_SIGNER], cold)
+        p = pf.live_problems(c, StubRpc(code=code, calls=safe_calls([addr("owner1"), cold])), "https://x",
+                             "https://y", version=lambda u: "", rpc2=STUB2)
+        self.assertTrue(has(p, f"addresses.{pf.COLD_SIGNER} {cold.lower()} is a Safe owner"), p)
+        p = pf.live_problems(c, StubRpc(code=code, calls=safe_calls([addr("owner1"), addr("owner2")])), "https://x",
+                             "https://y", version=lambda u: "", rpc2=STUB2)
+        self.assertFalse(has(p, pf.COLD_SIGNER), p)
+
+    def test_measure_write_keeps_the_cold_signer_and_a_lowered_limit(self):
+        """Round 1 L3: `measure.py --write` carries the filled inputs over (keep_inputs), (j)'s two included; the
+        signer list is not kept (runbook §1 row 15)."""
+        import measure
+        old = filled()
+        old[pf.MAX_AGE_KEY] = 1000
+        fresh = load("portal9-deploy-config.json")
+        fresh.pop(pf.MAX_AGE_KEY, None)
+        out = measure.keep_inputs(copy.deepcopy(fresh), old)
+        self.assertEqual(out["addresses"][pf.COLD_SIGNER], old["addresses"][pf.COLD_SIGNER])
+        self.assertEqual(out[pf.MAX_AGE_KEY], 1000)
+        for k in pf.REQUIRED_ADDRESSES + ["safeCreationTx", "hotKeys"]:
+            self.assertEqual(out["addresses"][k], old["addresses"][k], k)
+        self.assertEqual(out["line"]["identitySigners"]["signers"], [])
+        self.assertNotIn(pf.MAX_AGE_KEY, measure.keep_inputs(copy.deepcopy(fresh), load("portal9-deploy-config.json")))
+        self.assertEqual((pf.COLD_SIGNER, pf.MAX_AGE_KEY), (measure.COLD_SIGNER, measure.MAX_AGE_KEY))
+
+if __name__ == "__main__":
+    unittest.main()

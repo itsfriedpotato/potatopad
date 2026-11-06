@@ -1,0 +1,17 @@
+{
+ "name": "ArgusV5Locker",
+ "address": "0x3De1aab82543F75A858ed834263D21A607f6C0BA",
+ "provenance": "sample per-launch locker: first Portal 8 launch (token 0xEDf569700fE57704f3A6d4AD3210366CFB33081A, block 22,257,558), outputs/argus-portal8-2026-09-23/data/launched.json; confirmed live via Portal.launches(token)",
+ "result": "MATCH",
+ "compiler": "0.8.24+commit.e11b9ed9",
+ "runtimeBytes_chain": 5254,
+ "runtimeBytes_rebuilt": 5254,
+ "immutableRanges": 13,
+ "immutableBytesMasked": 416,
+ "library": false,
+ "cborTailIdentical": true,
+ "sourcifyMatch": "exact_match",
+ "librariesLinkedByTool": [],
+ "firstDiffOffset": null,
+ "chainCodeKeccakNote": "eth_getCode at 'latest' via https://arc.drpc.org"
+}

@@ -1,0 +1,322 @@
+"""arc_constants.py (2026-10-06 (i), pre-handoff Lows 11 and 13): the known Arc values equal their sources, and both
+committed configs hold them. Offline, stdlib only."""
+import json
+import os
+import re
+import tempfile
+import unittest
+
+import arc_constants as ac
+import measure
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+DEPLOY = os.path.join(os.path.dirname(os.path.dirname(HERE)), "docs", "portal9", "deploy")
+
+
+def load(name):
+    with open(os.path.join(DEPLOY, name)) as f:
+        return json.load(f)
+
+
+class Sources(unittest.TestCase):
+    def test_each_constant_is_the_spec_headers_value(self):
+        with open(ac.SPEC) as f:
+            chain = next(line for line in f if line.startswith("| **Chain** |"))
+        for name, want in (("PoolManager", ac.POOL_MANAGER), ("PositionManager", ac.POSITION_MANAGER),
+                           ("Permit2", ac.PERMIT2), ("Universal Router", ac.UNIVERSAL_ROUTER)):
+            m = re.search(re.escape(name) + r" `(0x[0-9a-fA-F]{40})`", chain)
+            self.assertIsNotNone(m, name)
+            self.assertEqual(m.group(1).lower(), want.lower(), name)
+
+    def test_usdc_and_create2_are_the_specs_values(self):
+        with open(ac.SPEC) as f:
+            spec = f.read()
+        self.assertIn(f"- **Quote:** the asset a launch trades against: USDC `{ac.USDC}`", spec)
+        self.assertIn(f"`{ac.CREATE2_DEPLOYER}` (present on Arc)", spec)
+
+    def test_measure_writes_the_same_values(self):
+        self.assertEqual(measure.POOL_MANAGER, ac.POOL_MANAGER)
+        self.assertEqual(measure.USDC, ac.USDC)
+        with open(measure.__file__) as f:
+            src = f.read()
+        for v in (ac.POSITION_MANAGER, ac.UNIVERSAL_ROUTER, ac.CREATE2_DEPLOYER):
+            self.assertIn(f'"{v}"', src)
+
+    def test_every_mixed_case_constant_is_eip55(self):
+        for v in (ac.POOL_MANAGER, ac.POSITION_MANAGER, ac.PERMIT2, ac.UNIVERSAL_ROUTER, measure.ARGUS_TOKEN,
+                  measure.UNI_V3_FACTORY, measure.AERO_LITE_FACTORY, *measure.QUOTES.values()):
+            self.assertEqual(ac.eip55(v), v, v)
+
+    def test_the_canary_script_compiles_in_arcs_permit2(self):
+        self.assertEqual(ac.permit2_in_script(), ac.PERMIT2)
+
+
+class GeneratedSolidity(unittest.TestCase):
+    """(j) M's ruling 1: ONE source of truth. The forge gate's pins (script/Portal9ArcConstants.sol) are generated from
+    this module; a hand edit there, or a change here without `--write-sol`, fails `make ci` here."""
+
+    def test_the_committed_solidity_is_what_the_generator_writes(self):
+        with open(ac.SOL_PATH, encoding="utf-8") as f:
+            got = f.read()
+        self.assertEqual(got, ac.solidity(), "run: python3 tools/deploy-config/arc_constants.py --write-sol")
+        self.assertEqual(ac.main(["--check-sol"]), 0)
+
+    def test_check_sol_fails_on_drift(self):
+        real = ac.SOL_PATH
+        with tempfile.NamedTemporaryFile("w", suffix=".sol", delete=False) as f:
+            f.write(ac.solidity().replace(ac.eip55(ac.POOL_MANAGER), ac.eip55("0x" + "8" * 40)))
+        try:
+            ac.SOL_PATH = f.name
+            self.assertEqual(ac.main(["--check-sol"]), 1)
+        finally:
+            ac.SOL_PATH = real
+            os.remove(f.name)
+
+    def test_a_renamed_basket_is_refused(self):
+        """(j) round-2 verification: the basket names go on chain (BasketFactory.create, immutable)."""
+        c = load("portal9-deploy-config.json")
+        self.assertEqual(ac.infra_problems(c), [])
+        c["baskets"][1]["name"] = "USDC/ARGUS 60/40"
+        self.assertTrue(any("baskets' names are" in p for p in ac.infra_problems(c)))
+
+    def test_the_measured_tables_are_in_the_solidity(self):
+        """Round 2: `_requireMeasuredPins`' tables are measure.py's values, through the same helpers infra_problems uses."""
+        sol = ac.solidity()
+        for i, s in enumerate(measure.QUOTE_ORDER):
+            f = ac.quote_fields(s)
+            self.assertIn(f'q[{i}] = Quote("{s}", {ac.eip55(measure.QUOTES[s])}, {str(f["isUsd"]).lower()}, '
+                          f'{str(f["admitAtDeploy"]).lower()}, {f["flags"]}, {f["maxDeviationBps"]});', sol)
+        self.assertEqual(sol.count("PricePool("), sum(len(ac.expected_pools(s)) for s in measure.QUOTE_ORDER) + 0)
+        for z in ac.expected_zap():
+            self.assertIn(ac.eip55(z), sol)
+        c = load("portal9-deploy-config.json")
+        self.assertEqual(c["zapPoolWhitelist"], ac.expected_zap())
+        self.assertEqual(c["quoteOrder"], measure.QUOTE_ORDER)
+
+    def test_every_pin_and_canonical_row_is_in_the_solidity(self):
+        sol = ac.solidity()
+        self.assertIn(f"uint256 internal constant CHAIN_ID = {measure.CHAIN_ID};", sol)
+        self.assertEqual(measure.CHAIN_ID, 5042)
+        for name, v, _ in ac.sol_pins():
+            self.assertEqual(ac._constant_in(ac.SOL_PATH, name), ac.eip55(v), name)
+        # the six config paths the gate compares, each pinned to the value the Python check uses
+        by_path = {".addresses.poolManager": "POOL_MANAGER", ".addresses.positionManager": "POSITION_MANAGER",
+                   ".addresses.universalRouter": "UNIVERSAL_ROUTER", ".deploy.usdc": "USDC",
+                   ".addresses.create2Deployer": "CREATE2_DEPLOYER",
+                   ".addresses.argusFeeOnTransferException": "ARGUS_TOKEN"}
+        self.assertEqual(set(by_path), set(ac.FIXED))
+        pins = {n: v for n, v, _ in ac.sol_pins()}
+        for path, name in by_path.items():
+            self.assertEqual(pins[name].lower(), ac.FIXED[path][0].lower(), path)
+        singletons, handlers, proxies = ac._safe_rows()
+        self.assertEqual(len(singletons), 4)
+        self.assertEqual(len(handlers), 2)
+        self.assertEqual(len(proxies), 2)
+        for a, v, h in singletons + handlers:
+            self.assertIn(f'({ac.eip55(a)}, "{v}", {h.lower()})', sol)
+        for v, h in proxies:
+            self.assertIn(f'("{v}", {h.lower()})', sol)
+
+    def test_no_script_repeats_a_pinned_literal(self):
+        """Round 1 L1: every script/*.sol but the generated file uses the generated constants, never a second copy of a
+        pinned address or code hash."""
+        script = os.path.dirname(ac.SOL_PATH)
+        singletons, handlers, proxies = ac._safe_rows()
+        values = {v.lower()[2:] for _, v, _ in ac.sol_pins()}
+        values |= {a.lower()[2:] for a, _, _ in singletons + handlers}
+        values |= {h.lower()[2:] for _, _, h in singletons + handlers} | {h.lower()[2:] for _, h in proxies}
+        # round 2: the measured addresses the bundles send (quotes, pools, factories); the zero address excluded
+        values |= {a.lower()[2:] for a in measure.QUOTES.values()} | {z.lower()[2:] for z in ac.expected_zap()}
+        values |= {p[k].lower()[2:] for s in measure.QUOTE_ORDER for p in ac.expected_pools(s) for k in ("factory", "pool")}
+        values |= {f.lower()[2:] for f in ac.DEX_FACTORY.values()}
+        values.discard("0" * 40)
+        names = sorted(n for n in os.listdir(script) if n.endswith(".sol") and n != os.path.basename(ac.SOL_PATH))
+        self.assertIn("Portal9DeployBase.sol", names)
+        for name in names:
+            with open(os.path.join(script, name), encoding="utf-8") as f:
+                src = f.read().lower()
+            self.assertEqual({v for v in values if v in src}, set(), name)
+
+    def test_no_script_overrides_the_canonical_safe_rows(self):
+        """Round 1 L3: `_safeCanon` is virtual only for the offline gate tests; no script may override it."""
+        script = os.path.dirname(ac.SOL_PATH)
+        for name in os.listdir(script):
+            if name.endswith(".sol") and name != "Portal9DeployBase.sol":
+                with open(os.path.join(script, name), encoding="utf-8") as f:
+                    self.assertNotIn("_safeCanon", f.read(), name)
+
+    def test_the_canary_permit2_resolves_through_the_generated_file(self):
+        self.assertEqual(ac._constant_in(ac.CANARY_SCRIPT, "PERMIT2"), "Portal9ArcConstants.PERMIT2")
+        with tempfile.NamedTemporaryFile("w", suffix=".sol", delete=False) as f:
+            f.write(ac.solidity().replace(ac.PERMIT2, "0x000000000022D473030F116dDEE9F6B43aC78BA4"))
+        try:
+            # a generated file holding another Permit2 is what the canary compiles in: the check sees it
+            self.assertEqual(ac.permit2_in_script(sol=f.name), "0x000000000022D473030F116dDEE9F6B43aC78BA4")
+        finally:
+            os.remove(f.name)
+        with tempfile.NamedTemporaryFile("w", suffix=".sol", delete=False) as f:
+            f.write("    address internal constant PERMIT2 = Portal9ArcConstants.PERMIT2;\n")
+        try:
+            self.assertEqual(ac.permit2_in_script(f.name), ac.PERMIT2)
+            self.assertIsNone(ac.permit2_in_script(f.name, sol="/nonexistent.sol"))
+        finally:
+            os.remove(f.name)
+
+
+class Configs(unittest.TestCase):
+    def test_both_committed_configs_hold_the_known_values(self):
+        for name in ("portal9-deploy-config.json", "portal9-deploy-config.anvil.json"):
+            c = load(name)
+            self.assertEqual(ac.infra_problems(c), [], name)
+            self.assertEqual(ac.eip55_problems(c)[0], [], name)
+
+    def test_a_different_permit2_in_the_script_or_no_script_is_refused(self):
+        c = load("portal9-deploy-config.json")
+        with tempfile.NamedTemporaryFile("w", suffix=".sol", delete=False) as f:
+            f.write("    address internal constant PERMIT2 = 0x000000000022D473030F116dDEE9F6B43aC78BA4;\n")
+        try:
+            self.assertTrue(any("PERMIT2 is '0x000000000022D473030F116dDEE9F6B43aC78BA4'" in p
+                                for p in ac.infra_problems(c, script=f.name)))
+        finally:
+            os.remove(f.name)
+        self.assertTrue(any("PERMIT2 is None" in p for p in ac.infra_problems(c, script="/nonexistent.sol")))
+
+    def test_an_unknown_quote_a_missing_pool_or_venue_is_refused(self):
+        c = load("portal9-deploy-config.json")
+        c["quotes"]["DOGE"] = {"address": "0x" + "1" * 40}
+        c["quotes"]["EURC"]["pricePools"].pop()
+        c["priceVenues"].pop()
+        c["line"]["dexFactories"].pop()
+        c["quotes"]["ARGUS"]["pricePools"][1]["poolId"] = "0x" + "2" * 64
+        p = ac.infra_problems(c)
+        for want in ("quotes.DOGE is not a quote", ".quotes.EURC.pricePools has 1 pool(s)", "priceVenues does not list",
+                     "line.dexFactories does not list", ".quotes.ARGUS.pricePools[1].poolId is"):
+            self.assertTrue(any(want in x for x in p), (want, p))
+        c = load("portal9-deploy-config.json")
+        del c["addresses"]["universalRouter"]
+        self.assertTrue(any(".addresses.universalRouter is None" in x for x in ac.infra_problems(c)))
+
+    def test_all_one_case_is_a_note_not_a_problem(self):
+        c = load("portal9-deploy-config.json")
+        c["addresses"]["universalRouter"] = ac.UNIVERSAL_ROUTER.upper().replace("0X", "0x")
+        problems, notes = ac.eip55_problems(c)
+        self.assertEqual(problems, [])
+        self.assertIn(".addresses.universalRouter", notes)
+        self.assertNotIn(".deploy.usdc", notes)  # no letters: nothing to checksum
+
+
+class RoundOne(unittest.TestCase):
+    """2026-10-06 (i) review round 1: M1, M2, L1, L2, I1, I2."""
+
+    def problems(self, mutate):
+        c = load("portal9-deploy-config.json")
+        mutate(c)
+        return ac.infra_problems(c) + ac.eip55_problems(c)[0]
+
+    def test_M1_each_v4_key_field_is_pinned(self):
+        for sym in ("EURC", "ARGUS"):
+            for k, v in (("fee", 3000), ("tickSpacing", 60), ("hooks", "0x" + "11" * 20),
+                         ("currency0", "0x" + "22" * 20), ("currency1", "0x" + "33" * 20)):
+                p = self.problems(lambda c: c["quotes"][sym]["pricePools"][1]["v4Key"].__setitem__(k, v))
+                self.assertTrue(any(f".quotes.{sym}.pricePools[1].v4Key.{k} is" in x for x in p), (sym, k, p))
+        p = self.problems(lambda c: c["quotes"]["EURC"]["pricePools"][1]["v4Key"].__setitem__("fee", "500"))
+        self.assertTrue(any("v4Key.fee is '500'" in x for x in p), p)  # a string is not the integer fee
+        p = self.problems(lambda c: c["quotes"]["EURC"]["pricePools"][0]["v4Key"].__setitem__("fee", False))
+        self.assertTrue(any("v4Key.fee is False" in x for x in p), p)  # pymutate I33: a bool is not the integer 0
+        p = self.problems(lambda c: c["quotes"]["EURC"]["pricePools"][0]["v4Key"].__setitem__("fee", 500))
+        self.assertTrue(any(".quotes.EURC.pricePools[0].v4Key.fee is 500" in x for x in p), p)  # TWAP: zero key
+        p = self.problems(lambda c: c["quotes"]["EURC"]["pricePools"][1].__setitem__("pool", "0x" + "44" * 20))
+        self.assertTrue(any(".quotes.EURC.pricePools[1].pool is" in x for x in p), p)
+
+    def test_M2_dex_kind_ids_baskets_and_zap_whitelist_are_pinned(self):
+        p = self.problems(lambda c: c["line"]["dexFactories"][0].__setitem__("kindId", 99))
+        self.assertTrue(any(".line.dexFactories[0].kindId is 99" in x for x in p), p)
+        p = self.problems(lambda c: c["baskets"][1]["constituentAddresses"].__setitem__(1, "0x" + "55" * 20))
+        self.assertTrue(any(".baskets[1].constituentAddresses is" in x for x in p), p)
+        p = self.problems(lambda c: c["baskets"].pop())
+        self.assertTrue(any("baskets are" in x for x in p), p)
+        p = self.problems(lambda c: c["zapPoolWhitelist"].append("0x000000000000000000000000000000000000dEaD"))
+        self.assertTrue(any("zapPoolWhitelist is" in x for x in p), p)
+        p = self.problems(lambda c: c["zapPoolWhitelist"].__setitem__(0, "0x" + "66" * 20))
+        self.assertTrue(any("zapPoolWhitelist is" in x for x in p), p)
+        p = self.problems(lambda c: c["quotes"].pop("GBPA"))
+        self.assertTrue(any("quotes has" in x for x in p), p)
+
+    def test_L1_malformed_shapes_are_problems_not_tracebacks(self):
+        for mutate in (lambda c: c["priceVenues"][0].__setitem__("kind", []),
+                       lambda c: c["line"]["dexFactories"][0].__setitem__("kind", []),
+                       lambda c: c["quotes"]["EURC"].__setitem__("pricePools", None),
+                       lambda c: c["quotes"].__setitem__("EURC", None),
+                       lambda c: c.__setitem__("line", []),
+                       lambda c: c["baskets"].__setitem__(0, None)):
+            p = self.problems(mutate)
+            self.assertTrue(p, mutate)
+
+    def test_L2_an_uppercase_0X_prefix_is_refused(self):
+        p = self.problems(lambda c: c["addresses"].__setitem__("safe", "0XaBcdef0000000000000000000000000000000001"))
+        self.assertTrue(any("uppercase 0X prefix" in x for x in p), p)
+
+    def test_I1_a_commented_out_or_second_permit2_declaration_is_not_read(self):
+        decl = "address internal constant PERMIT2 = {};\n"
+        other = "0x000000000022D473030F116dDEE9F6B43aC78BA4"
+        for text in ("// " + decl.format(ac.PERMIT2), "/* " + decl.format(ac.PERMIT2) + " */",  # pymutate I38
+                     "// " + decl.format(ac.PERMIT2) + "    " + decl.format(other),
+                     "/* " + decl.format(ac.PERMIT2) + " */ " + decl.format(other),
+                     decl.format(ac.PERMIT2) + decl.format(other)):
+            with tempfile.NamedTemporaryFile("w", suffix=".sol", delete=False) as f:
+                f.write(text)
+            try:
+                self.assertNotEqual(ac.permit2_in_script(f.name), ac.PERMIT2, text)
+            finally:
+                os.remove(f.name)
+
+    def test_I2_a_duplicated_json_key_is_refused(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            f.write('{"addresses": {"universalRouter": "0x1", "universalRouter": "0x2"}}')
+        try:
+            with self.assertRaises(ac.DuplicateKey):
+                ac.load_config(f.name)
+        finally:
+            os.remove(f.name)
+        self.assertEqual(ac.load_config(os.path.join(DEPLOY, "portal9-deploy-config.json"))["chainId"], 5042)
+
+
+class RoundTwo(unittest.TestCase):
+    """2026-10-06 (i) review round 2: the admission fields, the order, duplicate entries, load errors."""
+
+    def problems(self, mutate):
+        c = load("portal9-deploy-config.json")
+        mutate(c)
+        return ac.infra_problems(c)
+
+    def test_R2_admission_fields_and_quote_order_are_pinned(self):
+        for sym, k, v in (("EURC", "isUsd", True), ("USDC", "isUsd", False), ("XAUM", "admitAtDeploy", True),
+                          ("EURC", "admitAtDeploy", False), ("ARGUS", "flags", 0), ("EURC", "flags", 2),
+                          ("EURC", "maxDeviationBps", 500), ("ARGUS", "maxDeviationBps", 25), ("EURC", "kind", "BASKET"),
+                          ("EURC", "isUsd", 0)):
+            p = self.problems(lambda c: c["quotes"][sym].__setitem__(k, v))
+            self.assertTrue(any(f".quotes.{sym}.{k} is" in x for x in p), (sym, k, v, p))
+        p = self.problems(lambda c: c["quoteOrder"].remove("WETH"))
+        self.assertTrue(any("quoteOrder is" in x for x in p), p)
+        p = self.problems(lambda c: c["quoteOrder"].reverse())
+        self.assertTrue(any("quoteOrder is" in x for x in p), p)
+
+    def test_R2_a_duplicated_venue_or_dex_entry_is_refused(self):
+        p = self.problems(lambda c: c["priceVenues"].append(dict(c["priceVenues"][0])))
+        self.assertTrue(any("priceVenues does not list" in x for x in p), p)
+        p = self.problems(lambda c: c["line"]["dexFactories"].append(dict(c["line"]["dexFactories"][0])))
+        self.assertTrue(any("line.dexFactories does not list" in x for x in p), p)
+
+    def test_R2_a_file_that_does_not_load_is_a_refusal(self):
+        for raw in (b"\xff\xfe{", b"{not json", b"[" * 100000 + b"]" * 100000):
+            with tempfile.NamedTemporaryFile("wb", suffix=".json", delete=False) as f:
+                f.write(raw)
+            try:
+                with self.assertRaises(ac.ConfigLoadError):
+                    ac.load_config(f.name)
+            finally:
+                os.remove(f.name)
+
+
+if __name__ == "__main__":
+    unittest.main()

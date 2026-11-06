@@ -1,0 +1,517 @@
+"""tools/portal9-deploy's gates (pre-handoff review 2026-10-06 (h)): offline, stdlib, no forge run, no network.
+
+PH-1  the frozen compiler settings: a resolved forge config or an artifact built with any other setting is refused.
+PH-2  the audit binding: the production config builds only from a checkout equal to $AUDIT.
+PH-I1 the gates are explicit exits, not asserts (an assert vanishes under python3 -O).
+"""
+import contextlib
+import copy
+import io
+import json
+import os
+import subprocess
+import sys
+import unittest
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TOOL = os.path.join(os.path.dirname(HERE), "portal9-deploy")
+
+
+def load_tool():
+    loader = SourceFileLoader("portal9_deploy", TOOL)
+    mod = module_from_spec(spec_from_loader("portal9_deploy", loader))
+    loader.exec_module(mod)
+    return mod
+
+
+pd = load_tool()
+
+# What `forge config --json` resolves for this project with a clean environment (forge 1.7.1, measured 2026-10-06 (h)).
+# Round-2 N4: the fixture is a captured `forge config --json` (forge 1.7.1, clean environment, 2026-10-06 (h)), not a
+# copy of the pin, so a key dropped from FROZEN_BUILD is noticed (BYTECODE_KEYS is listed independently).
+with open(os.path.join(HERE, "fixtures", "forge-config-1.7.1.json")) as _f:
+    RESOLVED = json.load(_f)
+BYTECODE_KEYS = {"solc", "auto_detect_solc", "evm_version", "optimizer", "optimizer_runs", "optimizer_details", "via_ir",
+                 "bytecode_hash", "cbor_metadata", "libraries", "model_checker", "revert_strings", "use_literal_content",
+                 "compilation_restrictions", "additional_compiler_profiles", "out", "src", "libs"}
+
+
+def frozen_meta():
+    """An artifact's metadata as the frozen build writes it (shape of out/ArgusV6FeeRouter.sol/ArgusV6FeeRouter.json)."""
+    return {"compiler": {"version": pd.SOLC_LONG},
+            "settings": {"evmVersion": "cancun", "viaIR": True, "optimizer": {"enabled": True, "runs": 200},
+                         "metadata": {"bytecodeHash": "ipfs"}, "remappings": [":" + r for r in pd.FROZEN_REMAPPINGS]}}
+
+
+class Exits(unittest.TestCase):
+    def refused(self, fn, *args, want=""):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as cm:
+            fn(*args)
+        self.assertNotIn(cm.exception.code, (0, None))
+        self.assertIn(want, str(cm.exception.code) + err.getvalue())
+        return str(cm.exception.code)
+
+
+class BuildSettings(Exits):
+    def test_PH1_clean_resolution_passes(self):
+        self.assertEqual(pd.build_settings_problems(RESOLVED, pd.declared_remappings()), [])
+
+    def test_N4_every_bytecode_key_is_pinned_to_the_captured_value(self):
+        self.assertLessEqual(BYTECODE_KEYS, set(pd.FROZEN_BUILD))
+        for k in BYTECODE_KEYS:
+            self.assertEqual(pd.FROZEN_BUILD[k], RESOLVED[k], k)
+        self.assertEqual(sorted(RESOLVED["remappings"]), pd.FROZEN_REMAPPINGS)
+        self.assertIs(RESOLVED["auto_detect_remappings"], False)
+
+    def test_PH1_each_env_override_is_refused(self):
+        # Each value below is what forge 1.7.1 resolved with the named variable exported (measured, 2026-10-06 (h)).
+        for key, val in [("via_ir", False), ("optimizer_runs", 201), ("evm_version", "paris"),
+                         ("bytecode_hash", "none"), ("out", "out2"), ("solc", "/tmp/other-solc"),
+                         ("auto_detect_solc", True), ("optimizer", False), ("cbor_metadata", False),
+                         ("libraries", ["src/X.sol:X:0x0000000000000000000000000000000000000001"]),
+                         ("optimizer_details", {"yul": False})]:
+            cfg = dict(RESOLVED, **{key: val})
+            bad = pd.build_settings_problems(cfg, pd.declared_remappings())
+            self.assertTrue(any(b.startswith(key + " = ") for b in bad), (key, bad))
+
+    def test_PH1_an_absent_key_is_refused(self):
+        cfg = dict(RESOLVED)
+        del cfg["via_ir"]
+        self.assertTrue(pd.build_settings_problems(cfg, pd.declared_remappings()))
+
+    def test_PH1_foundry_toml_remappings_are_pinned(self):
+        self.assertEqual(pd.declared_remappings(), pd.FROZEN_REMAPPINGS)  # the committed file is the frozen one
+        edited = sorted(pd.FROZEN_REMAPPINGS[1:] + ["forge-std/=lib/other/"])
+        self.assertTrue(pd.build_settings_problems(RESOLVED, edited))
+
+    def test_PH1_require_build_settings_exits_on_a_resolved_override(self):
+        real = subprocess.run
+
+        def fake(cmd, **kw):
+            if cmd[:3] == ["forge", "config", "--json"]:
+                return subprocess.CompletedProcess(cmd, 0, json.dumps(dict(RESOLVED, via_ir=False)), "")
+            return real(cmd, **kw)
+        pd.subprocess.run = fake
+        try:
+            self.refused(pd.require_build_settings, want="via_ir = false")
+        finally:
+            pd.subprocess.run = real
+
+    def _resolved(self, cfg):
+        real = subprocess.run
+
+        def fake(cmd, **kw):
+            if cmd[:3] == ["forge", "config", "--json"]:
+                return subprocess.CompletedProcess(cmd, 0, json.dumps(cfg), "")
+            return real(cmd, **kw)
+        pd.subprocess.run = fake
+        return real
+
+    def test_IAF3_auto_detect_and_extra_remappings_are_refused(self):
+        # The IA-F3 checks (IA3_003_build_env.sh case E), in-process: auto-detection on, an extra resolved remapping.
+        for cfg, want in [(dict(RESOLVED, auto_detect_remappings=True), "auto_detect_remappings = true"),
+                          (dict(RESOLVED, remappings=list(pd.FROZEN_REMAPPINGS) + ["x/=lib/x/"]),
+                           "remappings, not exactly foundry.toml")]:
+            real = self._resolved(cfg)
+            try:
+                self.refused(pd.require_build_settings, want=want)
+            finally:
+                pd.subprocess.run = real
+
+    def test_IAF3_control_the_clean_resolution_passes(self):
+        real = self._resolved(RESOLVED)
+        try:
+            pd.require_build_settings()
+        finally:
+            pd.subprocess.run = real
+
+    def test_PH1_artifact_metadata_is_pinned(self):
+        pd.require_frozen_metadata(frozen_meta(), "control")  # control: the frozen build passes
+        for path, val in [(("compiler", "version"), "0.8.27+commit.40a35a09"), (("settings", "evmVersion"), "paris"),
+                          (("settings", "viaIR"), False), (("settings", "optimizer"), {"enabled": True, "runs": 1}),
+                          (("settings", "metadata"), {"bytecodeHash": "none"}),
+                          (("settings", "remappings"), list(pd.FROZEN_REMAPPINGS) + ["x/=lib/x/"])]:
+            m = copy.deepcopy(frozen_meta())
+            m[path[0]][path[1]] = val
+            self.refused(pd.require_frozen_metadata, m, "t", want="frozen settings")
+
+    def test_PH1_the_committed_build_artifacts_are_frozen(self):
+        art = os.path.join(pd.PROJ, "out", "ArgusV6FeeRouter.sol", "ArgusV6FeeRouter.json")
+        if not os.path.exists(art):
+            self.skipTest("no build in contracts-portal9/out")
+        pd.artifact("ArgusV6FeeRouter", "src/ArgusV6FeeRouter.sol")  # exits if not frozen
+
+
+class AuditBinding(Exits):
+    def setUp(self):
+        self.audit = os.environ.get("AUDIT")
+
+    def tearDown(self):
+        os.environ.pop("AUDIT", None) if self.audit is None else os.environ.__setitem__("AUDIT", self.audit)
+
+    def test_PH2_production_config_without_AUDIT_is_refused(self):
+        os.environ.pop("AUDIT", None)
+        self.refused(pd.require_audit_binding, {"chainId": 5042}, want="AUDIT is not set")
+
+    def test_PH2_a_rehearsal_config_without_AUDIT_only_warns(self):
+        os.environ.pop("AUDIT", None)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            pd.require_audit_binding({"chainId": 5042, "_standIns": {}})
+        self.assertIn("rehearsal config", err.getvalue())
+
+    def test_N2_a_renamed_copy_of_the_real_config_is_not_a_rehearsal(self):
+        # Round-2 N2: the decision is the content, not the file name.
+        real = load_json(os.path.join(pd.DEPLOY, "portal9-deploy-config.json"))
+        anvil = load_json(os.path.join(pd.DEPLOY, "portal9-deploy-config.anvil.json"))
+        self.assertFalse(pd.is_rehearsal(real))
+        self.assertTrue(pd.is_rehearsal(anvil))
+        os.environ.pop("AUDIT", None)
+        self.refused(pd.require_audit_binding, real, want="AUDIT is not set")
+
+    def test_PH2_an_unknown_commit_is_refused(self):
+        self.assertTrue(any("is not a commit" in b for b in pd.audit_problems("0" * 40)))
+
+    def test_N3_a_moving_ref_is_refused(self):
+        for ref in ("HEAD", "@", "arc-chain", pd.git("rev-parse", "--short", "HEAD").stdout.strip()):
+            self.assertTrue(any("full 40-hex-digit" in b for b in pd.audit_problems(ref)), ref)
+
+    def test_PH2_a_commit_that_differs_in_the_audited_paths_is_refused(self):
+        # The root commit has none of contracts-portal9/: every audited path differs from it.
+        root = pd.git("rev-list", "--max-parents=0", "HEAD").stdout.split()[0]
+        self.assertTrue(any("differs from AUDIT" in b for b in pd.audit_problems(root)))
+
+    def test_PH2_the_audited_paths_include_foundry_toml_from_the_repo_root(self):
+        # The runbook's cwd-relative `git diff -- foundry.toml` named no file from the root; the tool's paths do.
+        self.assertIn("contracts-portal9/foundry.toml", pd.AUDITED_PATHS)
+        out = pd.git("ls-files", "--", "contracts-portal9/foundry.toml").stdout.strip()
+        self.assertEqual(out, "contracts-portal9/foundry.toml")
+
+
+def load_json(path):
+    with open(path) as f:
+        return json.load(f)
+
+
+def put(path, text):
+    with open(path, "w") as f:
+        f.write(text)
+
+
+def sh(cwd, *cmd):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t",
+               GIT_CONFIG_NOSYSTEM="1", HOME=cwd)
+    return subprocess.run(list(cmd), cwd=cwd, env=env, capture_output=True, text=True, check=True).stdout.strip()
+
+
+class SubmoduleBinding(Exits):
+    """Round-2 N1: a scratch repository with a submodule at contracts-portal9/lib/dep (all in a temp dir)."""
+
+    @classmethod
+    def setUpClass(cls):
+        import tempfile
+        cls.tmp = tempfile.mkdtemp(prefix="ph-n1-")
+        child, dep, top = (os.path.join(cls.tmp, n) for n in ("child", "dep", "top"))
+        for d in (child, dep, top):
+            os.makedirs(d)
+        # Round 3: a NESTED submodule (dep/lib/child), as the real lib/ has (v4-core/lib/solmate).
+        sh(child, "git", "init", "-q")
+        put(os.path.join(child, "Child.sol"), "// c1\n")
+        sh(child, "git", "add", "-A")
+        sh(child, "git", "commit", "-qm", "child")
+        sh(dep, "git", "init", "-q")
+        put(os.path.join(dep, "Lib.sol"), "// v1\n")
+        sh(dep, "git", "-c", "protocol.file.allow=always", "submodule", "add", "-q", child, "lib/child")
+        sh(dep, "git", "add", "-A")
+        sh(dep, "git", "commit", "-qm", "dep")
+        sh(top, "git", "init", "-q")
+        os.makedirs(os.path.join(top, "contracts-portal9", "src"))
+        put(os.path.join(top, "contracts-portal9", "foundry.toml"), "x\n")
+        put(os.path.join(top, "contracts-portal9", "src", "A.sol"), "// a\n")
+        sh(top, "git", "-c", "protocol.file.allow=always", "submodule", "add", "-q", dep, "contracts-portal9/lib/dep")
+        sh(top, "git", "-c", "protocol.file.allow=always", "submodule", "update", "-q", "--init", "--recursive")
+        sh(top, "git", "add", "-A")
+        sh(top, "git", "commit", "-qm", "top")
+        cls.top, cls.commit = top, sh(top, "git", "rev-parse", "HEAD")
+        cls.depdir = os.path.join(top, "contracts-portal9", "lib", "dep")
+        cls.lib = os.path.join(cls.depdir, "Lib.sol")
+        cls.child = os.path.join(cls.depdir, "lib", "child", "Child.sol")
+
+    @classmethod
+    def tearDownClass(cls):
+        import shutil
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def problems(self):
+        return pd.audit_problems(self.commit, repo=self.top)
+
+    def test_N1_control_the_clean_checkout_passes(self):
+        self.assertEqual(self.problems(), [])
+
+    def test_N1_an_edited_submodule_source_is_refused_even_when_git_config_ignores_submodules(self):
+        put(self.lib, "// EDITED\n")
+        try:
+            for key, val in [("diff.ignoreSubmodules", "all"), ("diff.ignoreSubmodules", "dirty"),
+                             ("submodule.contracts-portal9/lib/dep.ignore", "all")]:
+                sh(self.top, "git", "config", key, val)
+                try:
+                    self.assertTrue(self.problems(), (key, val))
+                finally:
+                    sh(self.top, "git", "config", "--unset", key)
+            os.environ["GIT_CONFIG_COUNT"], os.environ["GIT_CONFIG_KEY_0"] = "1", "diff.ignoreSubmodules"
+            os.environ["GIT_CONFIG_VALUE_0"] = "all"
+            try:
+                self.assertTrue(self.problems(), "GIT_CONFIG_* in the environment")
+            finally:
+                for k in ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"):
+                    os.environ.pop(k)
+        finally:
+            put(self.lib, "// v1\n")
+        self.assertEqual(self.problems(), [])
+
+    def test_R3_a_nested_submodule_edit_is_refused_even_when_its_parent_ignores_it(self):
+        # Kills D14: only the per-submodule foreach sees this (the parent's own config ignores its child).
+        self.assertTrue(os.path.exists(self.child))
+        put(self.child, "// EDITED\n")
+        sh(self.depdir, "git", "config", "submodule.lib/child.ignore", "all")
+        try:
+            self.assertTrue(any("submodule has modified" in b for b in self.problems()), self.problems())
+        finally:
+            sh(self.depdir, "git", "config", "--unset", "submodule.lib/child.ignore")
+            put(self.child, "// c1\n")
+        self.assertEqual(self.problems(), [])
+
+    def test_R3_assume_unchanged_and_skip_worktree_bits_are_refused(self):
+        src = os.path.join(self.top, "contracts-portal9", "src", "A.sol")
+        for bit in ("--assume-unchanged", "--skip-worktree"):
+            sh(self.top, "git", "update-index", bit, "contracts-portal9/src/A.sol")
+            put(src, "// EDITED\n")
+            try:
+                self.assertTrue(any("told not to check" in b for b in self.problems()), (bit, self.problems()))
+            finally:
+                sh(self.top, "git", "update-index", bit.replace("--", "--no-"), "contracts-portal9/src/A.sol")
+                put(src, "// a\n")
+        self.assertEqual(self.problems(), [])
+
+    def test_N1_an_untracked_file_under_src_is_refused(self):
+        extra = os.path.join(self.top, "contracts-portal9", "src", "Extra.sol")
+        put(extra, "// new\n")
+        try:
+            self.assertTrue(any("untracked or modified" in b for b in self.problems()))
+        finally:
+            os.remove(extra)
+
+    def test_N1_GIT_DIR_cannot_repoint_the_check(self):
+        os.environ["GIT_DIR"] = os.path.join(self.tmp, "dep", ".git")
+        try:
+            self.assertEqual(self.problems(), [])  # still the scratch top repo, not dep
+            self.assertTrue(pd.audit_problems("0" * 40, repo=self.top))
+        finally:
+            os.environ.pop("GIT_DIR")
+
+
+class Wiring(Exits):
+    """Round-2 N4: main() runs both gates before any subcommand; artifact() runs the metadata pin."""
+
+    def test_N4_main_runs_both_gates_before_the_subcommand(self):
+        import sys as _sys
+        calls = []
+        saved = (pd.require_build_settings, pd.require_audit_binding, pd.require_known_arc, pd.require_arc_rpc,
+                 pd.cmd_launchmath, pd.cmd_safe_creation, _sys.argv)
+        pd.require_build_settings = lambda: calls.append("build")
+        pd.require_audit_binding = lambda: calls.append("audit")
+        pd.require_known_arc = lambda: calls.append("arc")  # (i) Lows 11, 13
+        pd.require_arc_rpc = lambda u: calls.append("rpc " + u)  # (i) Low 12
+        pd.cmd_launchmath = lambda a: calls.append("cmd")
+        pd.cmd_safe_creation = lambda a: calls.append("cmd")
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                _sys.argv = ["portal9-deploy", "launchmath"]
+                pd.main()
+                self.assertEqual(calls, ["build", "audit", "arc", "cmd"])
+                calls.clear()
+                _sys.argv = ["portal9-deploy", "safe-creation", "--rpc-url", "https://x"]
+                pd.main()
+                self.assertEqual(calls, ["build", "audit", "arc", "rpc https://x", "cmd"])
+        finally:
+            (pd.require_build_settings, pd.require_audit_binding, pd.require_known_arc, pd.require_arc_rpc,
+             pd.cmd_launchmath, pd.cmd_safe_creation, _sys.argv) = saved
+
+    def test_N4_artifact_refuses_a_non_frozen_artifact(self):
+        import tempfile
+        d = tempfile.mkdtemp(prefix="ph-n4-")
+        os.makedirs(os.path.join(d, "out", "X.sol"))
+        meta = frozen_meta()
+        meta["settings"]["viaIR"] = False
+        put(os.path.join(d, "out", "X.sol", "X.json"), json.dumps({"rawMetadata": json.dumps(meta)}))
+        saved, pd.PROJ = pd.PROJ, d
+        try:
+            self.refused(pd.artifact, "X", "src/X.sol", want="frozen settings")
+        finally:
+            pd.PROJ = saved
+
+
+class NoAsserts(Exits):
+    def test_PHI1_run_refuses_a_broadcast_flag_without_assert(self):
+        self.refused(pd.run, ["forge", "script", "x", "--broadcast"], want="refusing")
+
+    def test_PHI1_write_bundle_refuses_a_note_count_mismatch(self):
+        batch = {"chainId": "5042", "meta": {"name": "t", "description": "", "createdFromSafeAddress": "0x0"},
+                 "transactions": [{"to": "0x1", "value": "0", "data": "0x"}] * 2}
+        import tempfile
+        real, pd.DEPLOY = pd.DEPLOY, tempfile.mkdtemp(prefix="ph-i1-")  # a mutant that writes, writes here
+        try:
+            self.refused(pd.write_bundle, "never-written", batch, ["one note"], want="1 notes for 2 transactions")
+        finally:
+            pd.DEPLOY = real
+
+    def test_PHI1_no_assert_statement_gates_anything(self):
+        import ast
+        with open(TOOL) as f:
+            tree = ast.parse(f.read())
+        self.assertEqual([n.lineno for n in ast.walk(tree) if isinstance(n, ast.Assert)], [])
+
+    def test_L17_no_deploy_config_module_gates_on_an_assert(self):
+        """(i) Low 17: measure.py (it writes the mainnet config) and every module the gates import: explicit exits."""
+        import ast
+        names = sorted(f for f in os.listdir(HERE) if f.endswith(".py") and not f.startswith("test_"))
+        self.assertIn("measure.py", names)
+        for name in names:
+            with open(os.path.join(HERE, name)) as f:
+                tree = ast.parse(f.read())
+            self.assertEqual([n.lineno for n in ast.walk(tree) if isinstance(n, ast.Assert)], [], name)
+
+
+class KnownArc(Exits):
+    """2026-10-06 (i): the tool's own gates for Lows 11-13 (the forge gate reads these values from the config)."""
+
+    def cfg(self, name="portal9-deploy-config.json"):
+        with open(os.path.join(os.path.dirname(os.path.dirname(HERE)), "docs", "portal9", "deploy", name)) as f:
+            return json.load(f)
+
+    def test_L11_committed_and_rehearsal_configs_pass(self):
+        for name in ("portal9-deploy-config.json", "portal9-deploy-config.anvil.json"):
+            with contextlib.redirect_stderr(io.StringIO()):
+                pd.require_known_arc(self.cfg(name))
+
+    def test_L11_another_router_pool_manager_or_usdc_is_refused(self):
+        for path in (("addresses", "universalRouter"), ("addresses", "poolManager"), ("deploy", "usdc"),
+                     ("quotes", "USDC", "address")):
+            c = self.cfg()
+            o = c
+            for k in path[:-1]:
+                o = o[k]
+            o[path[-1]] = "0x" + "ab" * 20
+            self.refused(pd.require_known_arc, c, want="." + ".".join(path) + " is ")
+        c = self.cfg("portal9-deploy-config.anvil.json")  # the rehearsal is not exempt
+        c["addresses"]["universalRouter"] = "0x" + "ab" * 20
+        self.refused(pd.require_known_arc, c, want="universalRouter")
+
+    def test_L13_a_bad_checksum_is_refused(self):
+        c = self.cfg()
+        c["addresses"]["universalRouter"] = "0x4FcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1"  # one letter's case flipped
+        self.refused(pd.require_known_arc, c, want="fails its EIP-55 checksum")
+
+    def stub(self, chain=5042, fail=False):
+        def chain_id(u):
+            if fail:
+                raise OSError("connection refused")
+            return chain
+        return chain_id
+
+    def test_L12_production_rpc_must_be_remote_arc(self):
+        c = self.cfg()
+        pd.require_arc_rpc("https://arc.example", c, lambda u: "", self.stub())  # control: passes
+        self.refused(pd.require_arc_rpc, "http://127.0.0.1:8545", c, lambda u: "", self.stub(), want="loopback")
+        self.refused(pd.require_arc_rpc, "http://127.1:8545", c, lambda u: "", self.stub(), want="loopback")
+        self.refused(pd.require_arc_rpc, "https://n.lan", c, lambda u: "anvil/v1.7.1", self.stub(), want="local node")
+        self.refused(pd.require_arc_rpc, "https://n.lan", c, lambda u: "", self.stub(chain=1), want="chain id 1")
+        self.refused(pd.require_arc_rpc, "https://n.lan", c, lambda u: "", self.stub(fail=True),
+                     want="did not answer eth_chainId")
+
+    def test_L12_messages_never_show_the_endpoints_path_or_key(self):
+        msg = self.refused(pd.require_arc_rpc, "https://user:pw@n.example/v2/SECRETKEY?k=SECRET2", self.cfg(),
+                           lambda u: "", self.stub(chain=1), want="chain id 1")
+        for secret in ("SECRETKEY", "SECRET2", "pw"):
+            self.assertNotIn(secret, msg)
+
+    def test_L12_the_rehearsal_reads_its_loopback_fork(self):
+        c = self.cfg("portal9-deploy-config.anvil.json")
+        pd.require_arc_rpc("http://127.0.0.1:8545", c, lambda u: "anvil/v1.7.1", self.stub(chain=1))
+
+    def test_I2_a_duplicated_json_key_is_refused(self):
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            f.write('{"chainId": 5042, "chainId": 1}')
+        real, pd.CONFIG = pd.CONFIG, f.name
+        try:
+            self.refused(pd.require_known_arc, want="duplicate JSON key")
+        finally:
+            pd.CONFIG = real
+            os.remove(f.name)
+
+class PredictionsCurrent(Exits):
+    """(i) review round 2: `bundle` refuses a predicted file that differs from the predictions recomputed now."""
+
+    LINE = {"chainId": 5042, "deployer": "0x" + "d" * 40, "line": {"LaunchMath": "0x" + "1" * 40,
+                                                                    "BasketFactory": "0x" + "2" * 40}}
+    PORTAL = {"address": "0x" + "3" * 40, "constructorArgs": "0x00"}
+
+    def run_with(self, have):
+        import tempfile
+        saved = (pd.PREDICTED, pd.predict_line, pd.predict_portal)
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            json.dump(have, f)
+        pd.PREDICTED = f.name
+        pd.predict_line = lambda: copy.deepcopy(self.LINE)
+        pd.predict_portal = lambda lib: copy.deepcopy(self.PORTAL)
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                return pd.require_predictions_current()
+        finally:
+            pd.PREDICTED, pd.predict_line, pd.predict_portal = saved
+            os.remove(f.name)
+
+    def good(self):
+        return dict(copy.deepcopy(self.LINE), portal=copy.deepcopy(self.PORTAL), _comment="any")
+
+    def test_R2_the_recomputed_file_passes(self):
+        self.run_with(self.good())
+
+    def test_R2_an_edited_line_address_is_refused(self):
+        have = self.good()
+        have["line"]["BasketFactory"] = "0x" + "e" * 40
+        self.refused(self.run_with, have, want="differs from the predictions recomputed now in ['line']")
+
+    def test_R2_an_edited_portal_or_a_missing_file_is_refused(self):
+        have = self.good()
+        have["portal"]["address"] = "0x" + "e" * 40
+        self.refused(self.run_with, have, want="in ['portal']")
+        self.refused(self.run_with, [], want="not a JSON object")
+
+    def test_R2_bundle_runs_the_check_before_any_forge_script(self):
+        calls = []
+        saved = (pd.require_predictions_current, pd.run)
+        pd.require_predictions_current = lambda: calls.append("check") or sys.exit("stop")
+        pd.run = lambda *a, **k: calls.append("forge")
+        try:
+            with self.assertRaises(SystemExit):
+                pd.cmd_bundle(type("A", (), {"rpc_url": None})())
+        finally:
+            pd.require_predictions_current, pd.run = saved
+        self.assertEqual(calls, ["check"])
+
+    def test_R2_redact_never_shows_userinfo_path_or_query(self):
+        for url in ("https://user:pa/ss@host.example/x", "https://u:p@host.example:8443/v2/KEY?k=KEY2#f"):
+            r = pd.redact(url)
+            for secret in ("pa/ss", "user", "KEY", "u:p", "#f"):
+                self.assertNotIn(secret, r, url)
+        self.assertEqual(pd.redact("http://[::1]:8545"), "http://[::1]:8545/…")
+
+
+if __name__ == "__main__":
+    unittest.main()

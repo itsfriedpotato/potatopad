@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Hook-salt miner for the Portal 9 front end (B2, R-HOOK-1, R-FAC-2). OFFLINE and deterministic: it runs
+`forge script` with no RPC URL, no --broadcast and no key, against this repo's own build of the line.
+
+A launch's hook lands at CREATE2(HookFactory, hookSalt, keccak256(ArgusV6TaxHook creation code ++ abi.encode(config))).
+The config embeds the Portal, the launch's predicted escrow and locker (from the creator and partsSalt), the quote and
+the two taxes, so it is fixed before mining. The miner returns the first salt >= --start whose hook address has low 14
+bits exactly 0x28EC (the hook's permission bits since v2.24, BEFORE_DONATE added); the Portal refuses any other
+with HookMismatch.
+
+Usage (line addresses from a JSON file, or each as a flag; flags win):
+  tools/mine-hook-salt --line line.json --creator 0x.. --parts-salt 0x.. --quote 0x.. --buy 300 --sell 500
+  tools/mine-hook-salt --hook-factory 0x.. --init-code-hash 0x..        # mine against a known init-code hash
+
+line.json keys: portal, hookFactory, partsFactory, poolManager, positionManager, feeRouter, laneExecutor, quoteRegistry.
+
+  --creator     the launcher: msg.sender of launch(), or the SIGNER of launchWithPermit() (never the relayer)
+  --parts-salt  the launch's partsSalt (bytes32); the escrow and locker addresses come from it
+  --quote       the quote token address
+  --buy/--sell  buyTaxBps / sellTaxBps (100..1000)
+  --start       first salt tried (default 0); pass a found salt + 1 for the next valid one
+  --json        print one JSON object instead of the forge output
+
+Output: hookSalt (bytes32), the hook address, the init-code hash, and the predicted escrow and locker.
+The init-code hash is right only for a build from the SAME sources and compiler settings (contracts-portal9/foundry.toml,
+frozen for the line) as the deployed factories. Cross-check it once against the Portal's hookInitCodeHash(creator,
+partsSalt, quote, buyTaxBps, sellTaxBps) view, or mine with --init-code-hash taken from that view.
+"""
+import argparse, json, os, re, subprocess, sys
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "contracts-portal9")
+LINE_KEYS = ["portal", "hookFactory", "partsFactory", "poolManager", "positionManager", "feeRouter", "laneExecutor",
+             "quoteRegistry"]
+ADDR = re.compile(r"^0x[0-9a-fA-F]{40}$")
+B32 = re.compile(r"^0x[0-9a-fA-F]{64}$")
+
+
+def die(msg):
+    sys.exit(f"mine-hook-salt: {msg}")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--line")
+    for k in LINE_KEYS:
+        ap.add_argument("--" + re.sub(r"([A-Z])", lambda m: "-" + m.group(1).lower(), k), dest=k)
+    ap.add_argument("--creator")
+    ap.add_argument("--parts-salt")
+    ap.add_argument("--quote")
+    ap.add_argument("--buy", type=int)
+    ap.add_argument("--sell", type=int)
+    ap.add_argument("--start", type=int, default=0)
+    ap.add_argument("--init-code-hash")
+    ap.add_argument("--json", action="store_true")
+    a = ap.parse_args()
+
+    line = {}
+    if a.line:
+        line.update(json.load(open(a.line)))
+    for k in LINE_KEYS:
+        if getattr(a, k):
+            line[k] = getattr(a, k)
+
+    if a.init_code_hash:
+        if not B32.match(a.init_code_hash):
+            die("--init-code-hash must be a 0x-prefixed bytes32")
+        if not ADDR.match(line.get("hookFactory", "")):
+            die("--hook-factory (or line.json hookFactory) is required")
+        sig = "runWithHash(address,bytes32,uint256)"
+        args = [line["hookFactory"], a.init_code_hash, str(a.start)]
+    else:
+        missing = [k for k in LINE_KEYS if not ADDR.match(line.get(k, ""))]
+        if missing:
+            die("missing or malformed line address(es): " + ", ".join(missing))
+        for name, v in (("--creator", a.creator), ("--quote", a.quote)):
+            if not v or not ADDR.match(v):
+                die(f"{name} must be a 0x-prefixed address")
+        if not a.parts_salt or not B32.match(a.parts_salt):
+            die("--parts-salt must be a 0x-prefixed bytes32")
+        for name, v in (("--buy", a.buy), ("--sell", a.sell)):
+            if v is None or not 100 <= v <= 1000:
+                die(f"{name} must be 100..1000 bps (ArgusV6Fees)")
+        tup = "(" + ",".join(line[k] for k in LINE_KEYS) + ")"
+        sig = ("run((address,address,address,address,address,address,address,address),"
+               "address,bytes32,address,uint16,uint16,uint256)")
+        args = [tup, a.creator, a.parts_salt, a.quote, str(a.buy), str(a.sell), str(a.start)]
+
+    # No --rpc-url, no --broadcast, no key: a local simulation of pure functions.
+    cmd = ["forge", "script", "script/MineHookSalt.s.sol:MineHookSalt", "--sig", sig] + args + ["--json"]
+    r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.stderr.write(r.stdout + r.stderr)
+        die("forge script failed")
+    out = None
+    for ln in r.stdout.splitlines():
+        ln = ln.strip()
+        if ln.startswith("{") and '"returns"' in ln:
+            out = json.loads(ln)
+    if out is None:
+        sys.stderr.write(r.stdout + r.stderr)
+        die("no result from forge script")
+    result = {k: v["value"] for k, v in out["returns"].items()}
+    if a.json:
+        print(json.dumps(result))
+    else:
+        for k in ("hookSalt", "hook", "initCodeHash"):
+            if k in result:
+                print(f"{k:13} {result[k]}")
+        for ln in out.get("logs", []):
+            if ln.startswith(("escrow", "locker")):
+                print(ln)
+
+
+if __name__ == "__main__":
+    main()

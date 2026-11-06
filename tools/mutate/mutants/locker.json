@@ -1,0 +1,66 @@
+{
+ "contract": "ArgusV6Locker (IA-R1: both-sign resolution of an add, R-LCK-1)",
+ "file": "src/ArgusV6Locker.sol",
+ "tests": [
+  "test/ia/IAR1LockerCredit.t.sol",
+  "test/ia/IA3Findings.t.sol",
+  "test/ia/IA1Findings.t.sol",
+  "test/p4a/ArgusV6LaneExecutor.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "K1",
+   "desc": "no TAKE of the credit: SETTLE(OPEN_DELTA) meets a positive delta (IA1-001 layer 2 regress)",
+   "find": "        params[1] = abi.encode(Currency.wrap(c0), Currency.wrap(c1), address(this));",
+   "replace": "        params[1] = abi.encode(Currency.wrap(c0), Currency.wrap(c1), address(0xdead));"
+  },
+  {
+   "id": "K2",
+   "desc": "the credit is taken straight to the executor (not measured apart from the residue)",
+   "find": "        params[1] = abi.encode(Currency.wrap(c0), Currency.wrap(c1), address(this));",
+   "replace": "        params[1] = abi.encode(Currency.wrap(c0), Currency.wrap(c1), msg.sender);"
+  },
+  {
+   "id": "K3",
+   "desc": "the currency0 credit is kept by the locker",
+   "find": "        if (credit0 != 0) IERC20(c0).safeTransfer(msg.sender, credit0);",
+   "replace": "        if (credit0 != 0) IERC20(c0).safeTransfer(msg.sender, 0);"
+  },
+  {
+   "id": "K4",
+   "desc": "the currency1 credit is kept by the locker",
+   "find": "        if (credit1 != 0) IERC20(c1).safeTransfer(msg.sender, credit1);",
+   "replace": "        if (credit1 != 0) IERC20(c1).safeTransfer(msg.sender, 0);"
+  },
+  {
+   "id": "K5",
+   "desc": "CreditReturned never emitted",
+   "find": "        if (credit0 != 0 || credit1 != 0) emit CreditReturned(id, credit0, credit1);",
+   "replace": "        if (false) emit CreditReturned(id, credit0, credit1);"
+  },
+  {
+   "id": "K6",
+   "desc": "principal0 reported as everything handed in (residue not subtracted)",
+   "find": "        used0 = have0 > back0 ? have0 - back0 : 0;",
+   "replace": "        used0 = have0;"
+  },
+  {
+   "id": "K7",
+   "desc": "principal1 reported as everything handed in (residue not subtracted)",
+   "find": "        used1 = have1 > back1 ? have1 - back1 : 0;",
+   "replace": "        used1 = have1;"
+  },
+  {
+   "id": "K8",
+   "desc": "the residue swept to the locker instead of the executor (it would stay in the locker)",
+   "find": "        params[5] = abi.encode(Currency.wrap(c0), msg.sender);",
+   "replace": "        params[5] = abi.encode(Currency.wrap(c0), address(this));"
+  },
+  {
+   "id": "K9",
+   "desc": "the poke becomes a real decrease of 1 liquidity (N8, IA-V-B: add-only rests on the literal 0)",
+   "find": "        params[0] = abi.encode(id, uint256(0), uint128(0), uint128(0), bytes(\"\"));",
+   "replace": "        params[0] = abi.encode(id, uint256(1), uint128(0), uint128(0), bytes(\"\"));"
+  }
+ ]
+}

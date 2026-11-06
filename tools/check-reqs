@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Requirement-coverage gate for Portal 9 (P0 Step 6; PRD §12 acceptance: "every R-* requirement implemented and
+cited by at least one test").
+
+  check-reqs --report   (P0 default) print coverage; exit 0 unless the index itself is inconsistent with the spec
+  check-reqs --strict   exit 1 if any MUST R-ID is cited by no test
+
+A test "cites" an R-ID when the ID appears in a `*.t.sol` file under the scanned test dirs, written either as
+`R-HOOK-2b` or `R_HOOK_2b` (so it can sit in a test function name). Matching is exact: `R-HOOK-2` does not match
+`R-HOOK-2b`. Mocks and helpers (non-`.t.sol`) never count.
+
+Before measuring coverage it re-derives the R-ID set from the spec and fails (in both modes) if
+docs/portal9/REQUIREMENTS.md is missing an R-ID, lists one the spec does not define, or disagrees on its level.
+Rows whose kind is OFF-CHAIN are excluded from MUST coverage and from --strict (PRD v2.9 §12: off-chain MUSTs are
+"tested in the off-chain build, and excluded from the contract repo's check"); they are listed separately.
+"""
+import argparse, glob, os, re, sys
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+DOCS = os.path.join(ROOT, "docs", "portal9")
+INDEX = os.path.join(DOCS, "REQUIREMENTS.md")
+ID = r"R-[A-Z]+-[0-9]+[a-z]?"
+
+
+def spec_version(path):
+    # Numeric version from the file name: "..._v2.10_..." -> (2, 10). A plain string sort puts v2.10 BEFORE v2.9.
+    m = re.search(r"_v(\d+(?:\.\d+)*)_", os.path.basename(path))
+    return tuple(int(x) for x in m.group(1).split(".")) if m else ()
+
+
+def spec_path():
+    specs = sorted(glob.glob(os.path.join(DOCS, "ARGUS_PORTAL9_PRD_FINAL_v*.md")), key=spec_version)
+    if not specs:
+        sys.exit("check-reqs: no spec in docs/portal9")
+    return specs[-1]
+
+
+def spec_ids(path):
+    text = open(path, encoding="utf-8").read()
+    out = {}
+    for m in re.finditer(r"\*\*(" + ID + r")\s*(MUST|SHOULD|MAY)?[^*]*\*\*", text):
+        rid, lvl = m.group(1), m.group(2)
+        if lvl is None and re.search(r"removed", text[m.start():m.start() + 120], re.I):
+            lvl = "REMOVED"
+        # The first occurrence that carries a level wins: a bold mention without one (v2.20 §0.12's
+        # "**R-HOOK-8 → DECIDED**") may precede the definition.
+        if out.get(rid, "?") == "?":
+            out[rid] = lvl or "?"
+    return out
+
+
+def index_rows():
+    rows = {}
+    for line in open(INDEX, encoding="utf-8"):
+        if not line.startswith("| R-"):
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        rid, level, contract, phase, status, kind = cells[:6]
+        if not re.fullmatch(ID, rid):
+            continue  # header row
+        if rid in rows:
+            sys.exit(f"check-reqs: duplicate row {rid} in REQUIREMENTS.md")
+        rows[rid] = {"level": "REMOVED" if status == "REMOVED" else level, "contract": contract, "phase": phase,
+                     "status": status, "kind": kind}
+    return rows
+
+
+def citations(test_dirs):
+    cited = {}
+    for d in test_dirs:
+        for f in glob.glob(os.path.join(d, "**", "*.t.sol"), recursive=True):
+            src = open(f, encoding="utf-8").read()
+            for m in re.finditer(r"R[-_]([A-Z]+)[-_]([0-9]+[a-z]?)(?![0-9a-z])", src):
+                cited.setdefault(f"R-{m.group(1)}-{m.group(2)}", set()).add(os.path.relpath(f, ROOT))
+    return cited
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    g = ap.add_mutually_exclusive_group()
+    g.add_argument("--report", action="store_true")
+    g.add_argument("--strict", action="store_true")
+    ap.add_argument("--tests-dir", action="append", default=[], help="extra dir to scan (repeatable)")
+    a = ap.parse_args()
+
+    spec = spec_path()
+    want = spec_ids(spec)
+    rows = index_rows()
+    problems = []
+    for rid, lvl in want.items():
+        if rid not in rows:
+            problems.append(f"{rid} is in the spec but not in REQUIREMENTS.md")
+        elif rows[rid]["level"] != lvl:
+            problems.append(f"{rid}: spec says {lvl}, REQUIREMENTS.md says {rows[rid]['level']}")
+    for rid in rows:
+        if rid not in want:
+            problems.append(f"{rid} is in REQUIREMENTS.md but not defined in the spec")
+    if problems:
+        print("REQUIREMENTS.md is inconsistent with " + os.path.basename(spec) + ":")
+        for p in problems:
+            print("  - " + p)
+        sys.exit(2)
+
+    dirs = [os.path.join(ROOT, "contracts-portal9", "test")] + a.tests_dir
+    cited = citations(dirs)
+    unknown = sorted(set(cited) - set(rows))
+    offchain = sorted((r for r, v in rows.items() if v["level"] == "MUST" and v["kind"] == "OFF-CHAIN"),
+                      key=lambda r: list(rows).index(r))
+    must = [r for r, v in rows.items() if v["level"] == "MUST" and v["kind"] != "OFF-CHAIN"]
+    covered = [r for r in must if r in cited]
+    missing = [r for r in must if r not in cited]
+
+    n_total = len(rows)
+    n_removed = sum(1 for v in rows.values() if v["level"] == "REMOVED")
+    print(f"spec: {os.path.relpath(spec, ROOT)}")
+    print(f"R-IDs: {n_total} defined ({len(must) + len(offchain)} MUST = {len(must)} on-chain + {len(offchain)} OFF-CHAIN, "
+          f"{sum(1 for v in rows.values() if v['level'] == 'SHOULD')} SHOULD, "
+          f"{sum(1 for v in rows.values() if v['level'] == 'MAY')} MAY, {n_removed} REMOVED); index consistent with spec")
+    print(f"test files scanned: {sum(len(glob.glob(os.path.join(d, '**', '*.t.sol'), recursive=True)) for d in dirs)} "
+          f"under {', '.join(os.path.relpath(d, ROOT) for d in dirs)}")
+    print(f"MUST coverage (on-chain): {len(covered)}/{len(must)} cited by at least one test ({len(missing)} uncited)")
+    print(f"OFF-CHAIN MUSTs excluded from this check (v2.9 §12): {len(offchain)}: {' '.join(offchain)}")
+    cited_off = [r for r in offchain if r in cited]
+    if cited_off:
+        print(f"WARNING: tests cite OFF-CHAIN IDs, which no contract test can prove: {' '.join(cited_off)}")
+    by_phase = {}
+    for r in missing:
+        by_phase.setdefault(rows[r]["phase"], []).append(r)
+    for ph in sorted(by_phase):
+        print(f"  uncited [{ph}]: {' '.join(by_phase[ph])}")
+    if unknown:
+        print(f"WARNING: tests cite IDs the spec does not define: {' '.join(unknown)}")
+    if a.strict and missing:
+        print("check-reqs --strict: FAIL")
+        sys.exit(1)
+    print("check-reqs: " + ("PASS (strict)" if a.strict else "report only - not failing"))
+
+
+if __name__ == "__main__":
+    main()

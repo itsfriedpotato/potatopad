@@ -1,0 +1,44 @@
+{
+ "contract": "ArgusKeeperForwarder",
+ "fullyQualifiedName": "src/ArgusKeeperForwarder.sol:ArgusKeeperForwarder",
+ "address": "0x26f46ca87e97c50461eef64a0af2421df4697be1",
+ "chainId": 5042,
+ "addressProvenance": "outputs/ARGUS_PORTAL8_AUDIT_2026-09-27_extract.txt \u00a7'What was audited' (no Portal getter)",
+ "sourceUrl": "https://arc.etherscan.io/address/0x26f46ca87e97c50461eef64a0af2421df4697be1#code (embedded verifier input)",
+ "explorerUrls": [
+  "https://arc.etherscan.io/address/0x26f46ca87e97c50461eef64a0af2421df4697be1#code",
+  "https://explorer.arc.io/address/0x26f46ca87e97c50461eef64a0af2421df4697be1"
+ ],
+ "sourcify": {
+  "match": "etherscan: Exact Match",
+  "runtimeMatch": null,
+  "creationMatch": null,
+  "verifiedAt": null,
+  "matchId": null
+ },
+ "compiler": "0.8.24+commit.e11b9ed9",
+ "language": "Solidity",
+ "settings": {
+  "evmVersion": "cancun",
+  "libraries": {},
+  "metadata": {
+   "appendCBOR": true,
+   "bytecodeHash": "ipfs",
+   "useLiteralContent": false
+  },
+  "optimizer": {
+   "enabled": true,
+   "runs": 200
+  },
+  "remappings": [
+   "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
+   "erc4626-tests/=lib/openzeppelin-contracts/lib/erc4626-tests/",
+   "forge-std/=lib/forge-std/src/",
+   "halmos-cheatcodes/=lib/openzeppelin-contracts/lib/halmos-cheatcodes/src/",
+   "openzeppelin-contracts/=lib/openzeppelin-contracts/"
+  ],
+  "viaIR": false
+ },
+ "stdJsonSha256": "81fc0a7587c0fd6d92eab76a2be3b7a71eec13fd23cee8834a351efce8ec0341",
+ "fetchedAt": "2026-10-02T18:34:25+00:00"
+}

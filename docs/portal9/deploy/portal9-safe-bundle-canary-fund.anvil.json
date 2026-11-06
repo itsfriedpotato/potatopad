@@ -1,0 +1,40 @@
+{
+  "version": "1.0",
+  "chainId": "5042",
+  "createdAt": 1790967813000,
+  "meta": {
+    "name": "Portal 9 canary fund (10 step 6)",
+    "description": "Portal 9 canary fund (spec v2.22 10 step 6, R17c Q5), ONE Safe transaction of 5 transfers from the treasury to the canary trader 0xc4eA700000000000000000000000000000C4ea70: exactly what its canary buys need (8 x $50 per launch at the live price, rounded up, + 500 bps; a basket's as its constituents). Execute after the canary launches and before the trades, while launches are paused. Per-transaction notes: the .md file beside this bundle.",
+    "txBuilderVersion": "1.16.5",
+    "createdFromSafeAddress": "0x37EDF89E32aa6787dE071f97C821bF6178692328",
+    "createdFromOwnerAddress": "",
+    "checksum": "0x9edc0483da99a3b33c7fd7464143ca6cee4f70c8bcc014b0ad0473a2ee61f8ef"
+  },
+  "transactions": [
+    {
+      "to": "0x3600000000000000000000000000000000000000",
+      "value": "0",
+      "data": "0xa9059cbb000000000000000000000000c4ea700000000000000000000000000000c4ea70000000000000000000000000000000000000000000000000000000003211b465"
+    },
+    {
+      "to": "0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1",
+      "value": "0",
+      "data": "0xa9059cbb000000000000000000000000c4ea700000000000000000000000000000c4ea7000000000000000000000000000000000000000000000000000000000215d444c"
+    },
+    {
+      "to": "0x171A4217b86A807A64eB94757Db6849fb4bDbAA0",
+      "value": "0",
+      "data": "0xa9059cbb000000000000000000000000c4ea700000000000000000000000000000c4ea700000000000000000000000000000000000000000000000000000000000079c3e"
+    },
+    {
+      "to": "0x128cC466B61f542da60c70e3aA11c10e19B84EDB",
+      "value": "0",
+      "data": "0xa9059cbb000000000000000000000000c4ea700000000000000000000000000000c4ea70000000000000000000000000000000000000000000000000022fee52651911e6"
+    },
+    {
+      "to": "0xeCe5cA8bf9220718E5727754026757512212cb3c",
+      "value": "0",
+      "data": "0xa9059cbb000000000000000000000000c4ea700000000000000000000000000000c4ea7000000000000000000000000000000000000000000000084c87cd8b6f4fbabe6c"
+    }
+  ]
+}

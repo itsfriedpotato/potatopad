@@ -1,0 +1,94 @@
+# Argus Portal 9 (the V6 line). Its own project: nothing here is shared with contracts-ark.
+#
+# REPRODUCIBLE BUILD - PRD v2.8 §10 step 5 / DEC-6 (MUST). Every per-launch contract (token, hook, escrow,
+# locker) must exact-match on Sourcify/Etherscan, so these settings are frozen for the whole line. Changing
+# any of them after the first deploy breaks exact matches for every later launch: treat an edit here as a
+# line-wide decision, recorded in docs/portal9/PORTAL9_P0_REPORT.md (compiler section) before it lands.
+[profile.default]
+src = "src"
+test = "test"
+script = "script"
+out = "out"
+libs = ["lib"]
+cache_path = "cache"
+
+# One compiler for the whole line. 0.8.26, because Arc's deployed PoolManager 0x8366…0951 and
+# PositionManager 0x6049…f82b were both built with 0.8.26+commit.8a97fa7a (byte-compared, see
+# tools/v4-pin/check_v4_pin.py), and v4-core's PoolManager.sol / v4-periphery's PositionManager.sol pin
+# `pragma solidity 0.8.26` exactly, so tests that deploy a fresh v4 stack need it. The Portal 8 baseline
+# used 0.8.24; it cannot be matched at the same time (report §3).
+solc_version = "0.8.26"
+auto_detect_solc = false
+
+# Cancun: Portal 8 baseline and Arc's v4 stack both use it; TSTORE/TLOAD/MCOPY measured live on Arc.
+evm_version = "cancun"
+
+# FROZEN for the line (v2.13, M; §10 step 5, R-POR-12): optimizer 200 runs, via-IR. Set in P1d-2 (R8) because the
+# legacy pipeline left the Portal 448 bytes of margin, too little for `launchWithPermit`. Measured before/after in
+# docs/portal9/PORTAL9_P1D2_REPORT.md. Any later change needs M's sign-off and breaks every exact match.
+optimizer = true
+optimizer_runs = 200
+via_ir = true
+
+# KEEP the CBOR metadata hash (DEC-6: Sourcify exact matches need it). Never set bytecode_hash = "none".
+bytecode_hash = "ipfs"
+cbor_metadata = true
+
+# Standard-JSON inputs for publication come from build-info (make stdjson).
+build_info = true
+extra_output = ["storageLayout"]
+
+# IA3-003 (v2.24 §0.16; M signed off this change to the frozen build settings: metadata only, the compiler settings
+# above are unchanged). Remappings come from this list ONLY. With auto-detection (the default) forge also read the nested
+# lib/ submodules (lib/*/remappings.txt, nested lib/ and node_modules folders) and embedded 15 remappings in every
+# contract's CBOR metadata (IA-3; again in IA-R3 on this machine), 3 of them pointing at directories absent here, so the
+# bytecode and every CREATE2 address depended on the build machine. Every source this build compiles resolves through
+# the 8 below (measured from build-info: 310 source units, none under a nested lib/). test/ia/IA3_003_build_env.sh
+# shows the bytecode is identical with and without the nested remapping files. Every address moved with this change.
+auto_detect_remappings = false
+remappings = [
+    "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
+    "@uniswap/v4-core/=lib/v4-core/",
+    "@uniswap/v4-periphery/=lib/v4-periphery/",
+    "v4-core/=lib/v4-core/src/",
+    "v4-periphery/=lib/v4-periphery/",
+    "permit2/=lib/permit2/",
+    # v4-core's nested solmate (pinned by v4-core's gitlink 4b47a190): PoolManager imports solmate Owned. Tests only.
+    "solmate/=lib/v4-core/lib/solmate/",
+    "forge-std/=lib/forge-std/src/",
+]
+
+fs_permissions = [{ access = "read", path = "../docs/portal9" }, { access = "read", path = "./test" }, { access = "read", path = "./src" }]
+
+[profile.default.fuzz]
+runs = 512
+
+[profile.ci.fuzz]
+runs = 5000
+
+# Invariant settings (v2.19 §0.11 Q8; not compiler settings, so outside the §10 step 5 freeze). Foundry's own defaults,
+# made explicit. No suite may set its own runs below the default (inline forge-config may only raise them). `make ci`
+# runs the default profile; the GitHub workflow (.github/workflows/portal9.yml) runs `FOUNDRY_PROFILE=ci make ci`.
+# Timings: docs/portal9/audit/R15B_REPORT.md.
+[profile.default.invariant]
+runs = 256
+depth = 500
+
+[profile.ci.invariant]
+runs = 512
+depth = 500
+
+[rpc_endpoints]
+# Arc mainnet (5042). READ-ONLY use: fork tests and eth_call. Nothing in this project broadcasts in P0.
+# Set ARC_RPC_URL. Measured 2026-10-02 (P0): the contracts-ark alternates were down
+# (rpc.arc-scan.org 530/1033, arc-mainnet-rpc.baracat.meme 502); these public endpoints answered
+# eth_chainId = 0x13b2 (5042):
+#   https://arc.drpc.org
+#   https://5042.rpc.thirdweb.com
+arc = "${ARC_RPC_URL}"
+
+[fmt]
+line_length = 120
+tab_width = 4
+bracket_spacing = false
+int_types = "long"

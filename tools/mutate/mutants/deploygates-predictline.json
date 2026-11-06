@@ -1,0 +1,15 @@
+{
+ "contract": "(j) review round 1 M1: the Arc pins at an offline entry point (script/DeployPortal9Line.s.sol)",
+ "file": "script/DeployPortal9Line.s.sol",
+ "tests": [
+  "test/ia/IA3DeployChecks.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "E1",
+   "desc": "(j) the offline entry point skips _requireArcPins",
+   "find": "        _requireArcPins(c); // (j) review round 1 M1: offline entry points pin Arc's values too\n",
+   "replace": "\n"
+  }
+ ]
+}

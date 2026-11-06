@@ -1,0 +1,509 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.26;
+
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {ArgusV6Escrow} from "../../src/ArgusV6Escrow.sol";
+import {ArgusV6CreatorRegistry} from "../../src/ArgusV6CreatorRegistry.sol";
+import {IArgusV6Portal} from "../../src/interfaces/IArgusV6Portal.sol";
+import {IArgusV6TakeoverDesk} from "../../src/interfaces/IArgusV6TakeoverDesk.sol";
+import {IArgusV6IdentityClaims} from "../../src/interfaces/IArgusV6IdentityClaims.sol";
+import {Claim, LaunchParams, LaunchRecord, PayoutConfig, PayoutMode} from "../../src/types/ArgusV6Types.sol";
+import {IntegrationUnitBase} from "./IntegrationUnitBase.sol";
+
+/// @notice R11c part B: end to end through the REAL Portal (P1) and the REAL CreatorRegistry (P2a), TakeoverDesk (P2b)
+///         and IdentityClaims (P3), on the real per-launch token / hook / escrow / locker and a fresh v4 stack. Lane
+///         executor and lock vault are mocks (W3). Every launch is a real §5 launch; every fee is booked by the real
+///         hook from a real public swap; every payout is a real escrow payment.
+contract ArgusV6IntegrationTest is IntegrationUnitBase {
+    uint256 constant SIGNER_PK = 0xA11CE5161;
+    address constant TRADER = address(0x7AADE);
+    address constant W = address(0xC0FFEE);
+    address constant W2 = address(0xC0FFEE2);
+    address constant W3 = address(0xC0FFEE3);
+    address constant KEEPER = address(0x4EE9);
+    address constant APPLICANT = address(0xA991);
+    address constant APPLICANT2 = address(0xA992);
+    address constant ID_RECIPIENT = address(0x1D1D);
+    uint256 constant SUBJECT = 42;
+
+    /// @dev After the 3-second snipe-surcharge window (R-HOOK-4), with a day's gap so activity is observable.
+    function _afterWindow() internal {
+        vm.warp(vm.getBlockTimestamp() + 1 days);
+    }
+
+    function _usdc(address who) internal view returns (uint256) {
+        return IERC20(USDC).balanceOf(who);
+    }
+
+    // ================================================================ 1. launch modes, both entry points, gas
+    /// @notice WALLET, SPLIT (10 legs) and IDENTITY through plain `launch` and through `launchWithPermit` (USDC,
+    ///         EIP-3009): the REAL registry binds each (R-CR-1), records the launcher / permit signer as creator of
+    ///         record (R-CR-1b), starts the window, and agrees with the Portal's record. Gas per launch is logged
+    ///         (via-IR) and held to §9.2 (typical <= 12M, worst <= 15M).
+    function test_e2e_launchModesBothEntryPoints() public {
+        address signer = vm.addr(SIGNER_PK);
+        PayoutConfig[3] memory modes = [_wallet(W), _split(10, 0), _identity(X, SUBJECT)];
+        string[3] memory names = ["WALLET", "SPLIT(10)", "IDENTITY"];
+        for (uint256 m; m < 3; ++m) {
+            for (uint256 e; e < 2; ++e) {
+                address creator = e == 0 ? CREATOR : signer;
+                LaunchParams memory p = _params(creator, USDC, modes[m]);
+                (address token, uint256 g) = e == 0 ? _launch(p, CREATOR) : _launchWithPermit3009(p, SIGNER_PK);
+                emit log_named_uint(
+                    string.concat("launch gas, ", names[m], e == 0 ? ", launch" : ", launchWithPermit (EIP-3009)"), g
+                );
+                assertLe(g, 12_000_000, "typical launch <= 12M (9.2)");
+                _assertBound(token, p.payout, creator);
+            }
+        }
+    }
+
+    /// @notice §9.2 (v2.13 Q-D7): the worst case the Portal allows (64/16-byte name/symbol, 25 snipes, 10-leg split,
+    ///         opening buy, the maximum launch fee) with the REAL registry storing ten legs: <= 15M, both entry points.
+    function test_e2e_launchGasWorstCase() public {
+        vm.prank(SAFE);
+        lineControl.setLaunchFee(50e6);
+        address signer = vm.addr(SIGNER_PK);
+        for (uint256 e; e < 2; ++e) {
+            address creator = e == 0 ? CREATOR : signer;
+            LaunchParams memory p = _params(creator, USDC, _split(10, e == 0 ? 0 : 0x100));
+            p.name = "Sixty-four bytes of token name, the longest the Portal accepts!!";
+            p.symbol = "SIXTEENBYTESYMBL";
+            p.snipeList = new address[](25);
+            for (uint256 i; i < 25; ++i) {
+                // forge-lint: disable-next-line(unsafe-typecast)
+                p.snipeList[i] = address(uint160(0x5100 + i));
+            }
+            p.tokenSalt = keccak256(abi.encode("worst", e));
+            _finalize(p, creator);
+            assertEq(bytes(p.name).length, 64);
+            (address token, uint256 g) = e == 0 ? _launch(p, CREATOR) : _launchWithPermit3009(p, SIGNER_PK);
+            emit log_named_uint(
+                e == 0 ? "launch gas, worst case, launch" : "launch gas, worst case, launchWithPermit", g
+            );
+            assertLe(g, 15_000_000, "worst case <= 15M (9.2, Q-D7)");
+            assertEq(registry.configOf(token).split.length, 10);
+        }
+    }
+
+    // ================================================================ 2. WALLET: trade, claims, heartbeat, recovery, change
+    /// @notice R-CR-7 / R-CR-3 / R-CR-3b end to end on a WALLET launch: a public swap books the creator lane (real hook);
+    ///         the payee's self-claim pays it and counts; a keeper's claim pays the payee and does not count; the
+    ///         creator of record's claim counts; heartbeat counts and is payee-only; the Safe's recovery moves the
+    ///         leg (undrawn follows, window restarts); a payee-requested change approved by the Safe moves it again.
+    function test_e2e_walletTradeClaimHeartbeatRecoveryChange() public {
+        (address t,) = _launch(_params(CREATOR, USDC, _wallet(W)), CREATOR);
+        ArgusV6Escrow esc = _escrow(t);
+        _afterWindow();
+        _trade(t, TRADER, 1_000e6);
+        uint256 accrued = esc.creatorAccrued();
+        assertGt(accrued, 0, "the hook booked the creator lane");
+
+        // Keeper claim: pays W, not activity.
+        uint64 la = registry.lastActive(t);
+        uint256 before = _usdc(W);
+        vm.prank(KEEPER);
+        uint256 paid = esc.claimCreator();
+        assertEq(_usdc(W) - before, paid);
+        assertEq(paid, accrued, "everything accrued so far");
+        assertEq(registry.lastActive(t), la, "a keeper's claim never counts");
+
+        // Payee self-claim (zero amount) counts.
+        _afterWindow();
+        vm.prank(W);
+        assertEq(esc.claimCreator(), 0);
+        assertEq(registry.lastActive(t), vm.getBlockTimestamp(), "self-claim counts");
+
+        // Creator of record (the launcher) claims for the payee: counts.
+        _afterWindow();
+        _trade(t, TRADER, 500e6);
+        before = _usdc(W);
+        vm.prank(CREATOR);
+        paid = esc.claimCreator();
+        assertGt(paid, 0);
+        assertEq(_usdc(W) - before, paid);
+        assertEq(registry.lastActive(t), vm.getBlockTimestamp(), "creator-of-record claim counts");
+
+        // Heartbeat: payee only.
+        _afterWindow();
+        vm.prank(KEEPER);
+        vm.expectRevert(ArgusV6CreatorRegistry.NotPayee.selector);
+        registry.heartbeat(t, 0);
+        vm.prank(W);
+        registry.heartbeat(t, 0);
+        assertEq(registry.lastActive(t), vm.getBlockTimestamp());
+
+        // Safe recovery W -> W2: the undrawn follows, the window restarts (CTO-B).
+        _afterWindow();
+        _trade(t, TRADER, 500e6);
+        (,, uint256 owed) = esc.legOwed(0, 0);
+        assertGt(owed, 0);
+        vm.prank(SAFE);
+        registry.recoverLeg(t, 0, W2);
+        assertEq(registry.configOf(t).wallet, W2);
+        assertEq(registry.lastActive(t), vm.getBlockTimestamp());
+        assertEq(esc.currentEpoch(), 0, "recovery opens no epoch");
+        before = _usdc(W2);
+        vm.prank(KEEPER);
+        assertEq(esc.claimCreator(), owed, "the undrawn followed the leg");
+        assertEq(_usdc(W2) - before, owed);
+
+        // Payee-requested change W2 -> W3, approved by the Safe.
+        _afterWindow();
+        vm.prank(W);
+        vm.expectRevert(ArgusV6CreatorRegistry.NotPayee.selector);
+        registry.requestPayoutChange(t, 0, W3);
+        vm.prank(W2);
+        registry.requestPayoutChange(t, 0, W3);
+        assertEq(registry.configOf(t).wallet, W2, "a request alone changes nothing (R-CR-2)");
+        vm.warp(vm.getBlockTimestamp() + 2 days);
+        vm.prank(SAFE);
+        registry.approvePayoutRequest(t, 0, W3);
+        assertEq(registry.configOf(t).wallet, W3);
+        assertEq(registry.lastActive(t), vm.getBlockTimestamp(), "a payout change restarts the window");
+        (address pending,) = registry.pendingRequest(t, 0);
+        assertEq(pending, address(0));
+        _trade(t, TRADER, 500e6);
+        before = _usdc(W3);
+        vm.prank(KEEPER);
+        paid = esc.claimCreator();
+        assertGt(paid, 0);
+        assertEq(_usdc(W3) - before, paid);
+        assertEq(esc.creatorDrawn(), esc.creatorAccrued(), "every booked creator fee paid out");
+    }
+
+    // ================================================================ 2b. SPLIT (10 legs)
+    /// @notice R-ESC-4 / R-CR-3 / R-CR-3b / R-CR-7 on a 10-leg SPLIT: each leg's self-claim pays its bps of the creator
+    ///         lane; one leg's heartbeat counts for the launch (CTO-A); recovering one leg and an approved change of
+    ///         another touch only those legs.
+    function test_e2e_split10TradeClaimHeartbeatRecoveryChange() public {
+        PayoutConfig memory c = _split(10, 0);
+        (address t,) = _launch(_params(CREATOR, USDC, c), CREATOR);
+        ArgusV6Escrow esc = _escrow(t);
+        _afterWindow();
+        _trade(t, TRADER, 2_000e6);
+        uint256 accrued = esc.creatorAccrued();
+        uint256 sum;
+        for (uint256 i; i < 10; ++i) {
+            address leg = c.split[i].wallet;
+            uint256 before = _usdc(leg);
+            vm.prank(leg);
+            uint256 paid = esc.claimCreatorLeg(0, i);
+            assertEq(_usdc(leg) - before, paid);
+            assertEq(paid, accrued * c.split[i].bps / 10_000, "leg i gets its bps");
+            sum += paid;
+        }
+        assertLe(sum, accrued);
+        assertGe(sum + 10, accrued, "rounding only");
+        assertEq(registry.lastActive(t), vm.getBlockTimestamp(), "any leg's self-claim counts (CTO-A)");
+
+        _afterWindow();
+        vm.prank(c.split[7].wallet);
+        registry.heartbeat(t, 7);
+        assertEq(registry.lastActive(t), vm.getBlockTimestamp());
+
+        // Recover leg 3; an approved change of leg 5.
+        _afterWindow();
+        _trade(t, TRADER, 1_000e6);
+        vm.prank(SAFE);
+        registry.recoverLeg(t, 3, W2);
+        vm.prank(c.split[5].wallet);
+        registry.requestPayoutChange(t, 5, W3);
+        vm.prank(SAFE);
+        registry.approvePayoutRequest(t, 5, W3);
+        PayoutConfig memory now_ = registry.configOf(t);
+        for (uint256 i; i < 10; ++i) {
+            address want = i == 3 ? W2 : i == 5 ? W3 : c.split[i].wallet;
+            assertEq(now_.split[i].wallet, want);
+            assertEq(now_.split[i].bps, c.split[i].bps, "bps untouched");
+        }
+        (,, uint256 owed3) = esc.legOwed(0, 3);
+        (,, uint256 owed5) = esc.legOwed(0, 5);
+        vm.startPrank(KEEPER);
+        assertEq(esc.claimCreatorLeg(0, 3), owed3);
+        assertEq(esc.claimCreatorLeg(0, 5), owed5);
+        vm.stopPrank();
+        assertEq(_usdc(W2), owed3);
+        assertEq(_usdc(W3), owed5);
+    }
+
+    // ================================================================ 3. CTO through the real desk
+    /// @notice R-CTO-1…6b / R-CR-4: apply (hold 10% of supply + 250 USDC), refused while the payee is active, approved
+    ///         after the inactivity window: the registry settles the escrow (old payee keeps its closed epoch), sets
+    ///         WALLET(applicant), creator of record = applicant; 5% of supply burned to dEaD, the rest returned; the
+    ///         fee owed to the router; the new payee is paid from new fees.
+    function test_e2e_ctoFull() public {
+        (address t,) = _launch(_params(CREATOR, USDC, _wallet(W)), CREATOR);
+        ArgusV6Escrow esc = _escrow(t);
+        _afterWindow();
+        _trade(t, TRADER, 1_000e6);
+        uint256 oldOwed = esc.creatorAccrued();
+
+        uint256 supply = IERC20(t).totalSupply();
+        uint256 hold = supply * 1_000 / 10_000;
+        _swap(APPLICANT, t, true, 600e6);
+        assertGe(IERC20(t).balanceOf(APPLICANT), hold, "bought the hold");
+        uint256 tokensBefore = IERC20(t).balanceOf(APPLICANT);
+        _give(USDC, APPLICANT, 250e6);
+        vm.startPrank(APPLICANT);
+        IERC20(t).approve(address(desk), type(uint256).max);
+        IERC20(USDC).approve(address(desk), type(uint256).max);
+        uint256 id = desk.applyForTakeover(t, 1, "tg:@new");
+        vm.stopPrank();
+        assertEq(IERC20(t).balanceOf(address(desk)), hold);
+
+        // The payee claimed a day ago -> still active.
+        vm.prank(W);
+        esc.claimCreator();
+        vm.warp(vm.getBlockTimestamp() + 1 days);
+        vm.prank(SAFE);
+        vm.expectRevert(IArgusV6TakeoverDesk.PayeeStillActive.selector);
+        desk.approve(t, id);
+        // Buys by the creator of record and a keeper's claim do not count; three quiet days pass.
+        vm.warp(vm.getBlockTimestamp() + 2 days);
+        _swap(CREATOR, t, true, 10e6);
+        vm.prank(KEEPER);
+        esc.claimCreator();
+        uint256 deadBefore = IERC20(t).balanceOf(DEAD);
+        vm.prank(SAFE);
+        desk.approve(t, id);
+
+        assertEq(uint8(registry.configOf(t).mode), uint8(PayoutMode.WALLET));
+        assertEq(registry.configOf(t).wallet, APPLICANT);
+        assertEq(registry.creatorOfRecord(t), APPLICANT);
+        assertEq(registry.lastActive(t), vm.getBlockTimestamp());
+        assertEq(esc.currentEpoch(), 1, "settleCreator closed epoch 0");
+        assertEq(IERC20(t).balanceOf(DEAD) - deadBefore, supply * 500 / 10_000, "5% burned");
+        assertEq(IERC20(t).balanceOf(APPLICANT), tokensBefore - hold + (hold - supply * 500 / 10_000), "rest returned");
+        assertEq(desk.routerFeesOwed(), 250e6);
+        desk.withdrawRouterFees();
+        assertEq(_usdc(address(router)), 250e6);
+        // The old payee's closed epoch stays pull-claimable; the new payee earns from here.
+        assertGe(oldOwed, 0);
+        (address p0,, uint256 o0) = esc.legOwed(0, 0);
+        assertEq(p0, W);
+        uint256 before = _usdc(W);
+        vm.prank(KEEPER);
+        esc.claimCreator(0);
+        assertEq(_usdc(W) - before, o0);
+        _trade(t, TRADER, 500e6);
+        before = _usdc(APPLICANT);
+        vm.prank(APPLICANT);
+        uint256 paid = esc.claimCreator();
+        assertGt(paid, 0);
+        assertEq(_usdc(APPLICANT) - before, paid);
+    }
+
+    /// @notice R-CTO-4 contest: two open applications block `approve` (Contested); the Safe rejects one (its deposit
+    ///         and fee become pull refunds); a payee heartbeat then blocks again; after a quiet window the other wins.
+    function test_e2e_ctoContested() public {
+        (address t,) = _launch(_params(CREATOR, USDC, _wallet(W)), CREATOR);
+        _afterWindow();
+        uint256 hold = IERC20(t).totalSupply() * 1_000 / 10_000;
+        uint256[2] memory ids;
+        address[2] memory who = [APPLICANT, APPLICANT2];
+        for (uint256 i; i < 2; ++i) {
+            _swap(who[i], t, true, 900e6);
+            assertGe(IERC20(t).balanceOf(who[i]), hold);
+            _give(USDC, who[i], 250e6);
+            vm.startPrank(who[i]);
+            IERC20(t).approve(address(desk), type(uint256).max);
+            IERC20(USDC).approve(address(desk), type(uint256).max);
+            ids[i] = desk.applyForTakeover(t, i, "c");
+            vm.stopPrank();
+        }
+        assertTrue(desk.isContested(t));
+        vm.warp(vm.getBlockTimestamp() + 4 days);
+        vm.startPrank(SAFE);
+        vm.expectRevert(IArgusV6TakeoverDesk.Contested.selector);
+        desk.approve(t, ids[0]);
+        desk.reject(t, ids[1]);
+        vm.stopPrank();
+        assertEq(desk.refundOf(APPLICANT2, t), hold);
+        assertEq(desk.refundOf(APPLICANT2, USDC), 250e6);
+        vm.prank(APPLICANT2);
+        desk.withdrawRefund();
+        assertEq(_usdc(APPLICANT2), 250e6);
+        // The payee wakes up: blocked again.
+        vm.prank(W);
+        registry.heartbeat(t, 0);
+        vm.prank(SAFE);
+        vm.expectRevert(IArgusV6TakeoverDesk.PayeeStillActive.selector);
+        desk.approve(t, ids[0]);
+        vm.warp(vm.getBlockTimestamp() + 3 days);
+        vm.prank(SAFE);
+        desk.approve(t, ids[0]);
+        assertEq(registry.configOf(t).wallet, APPLICANT);
+    }
+
+    // ================================================================ 4. identity: claim, reassign, migrate, relaunch
+    /// @notice R-ID-3/4/7/8, R-CR-1 v2.14 (Q-P3-3) end to end: two IDENTITY launches on x:42; a 2-of-3 claim of A
+    ///         (1-of-3 refused) pays it and marks it claimed; reassign of A refused (claimed) and of B allowed (its
+    ///         undrawn stays reserved for x:42); x:42 migrates to github:77 and A is remapped; x:42 can no longer
+    ///         claim; github:77 claims A's new fees and B's carry; a NEW launch on x:42 is refused by the REAL registry
+    ///         (`IdentityMigrated`), and one on github:77 is accepted.
+    function test_e2e_identityClaimReassignMigrateRelaunch() public {
+        bytes32 oldKey = ic.identityKey(X, SUBJECT);
+        (address a,) = _launch(_params(CREATOR, USDC, _identity(X, SUBJECT)), CREATOR);
+        (address b,) = _launch(_params(CREATOR, USDC, _identity(X, SUBJECT)), CREATOR);
+        _afterWindow();
+        _trade(a, TRADER, 1_000e6);
+        _trade(b, TRADER, 1_000e6);
+        ArgusV6Escrow ea = _escrow(a);
+        ArgusV6Escrow eb = _escrow(b);
+
+        // 1-of-3 refused; 2-of-3 pays.
+        Claim memory c = _claimStruct(X, SUBJECT, ID_RECIPIENT, _one(a));
+        uint256[] memory one = new uint256[](1);
+        bytes[] memory s1 = _sigs(c, one);
+        vm.prank(RELAYER);
+        vm.expectRevert(abi.encodeWithSelector(IArgusV6IdentityClaims.WrongSignatureCount.selector, 1, 2));
+        ic.claim(c, s1);
+        uint256 owedA = ea.identityOwed(oldKey);
+        assertGt(owedA, 0);
+        uint256 g = gasleft();
+        _claim(X, SUBJECT, ID_RECIPIENT, _one(a));
+        emit log_named_uint("identity claim gas (1 token, 2-of-3)", g - gasleft());
+        assertEq(_usdc(ID_RECIPIENT), owedA);
+        assertTrue(ic.claimedFrom(a));
+        assertEq(registry.lastActive(a), vm.getBlockTimestamp(), "an identity claim counts");
+
+        // Reassign: A refused (claimed), B allowed; B's undrawn stays reserved for x:42.
+        uint256 owedB = eb.identityOwed(oldKey);
+        vm.startPrank(SAFE);
+        vm.expectRevert(abi.encodeWithSelector(IArgusV6IdentityClaims.AlreadyClaimed.selector, a));
+        ic.reassign(a, _wallet(W));
+        ic.reassign(b, _wallet(W));
+        vm.stopPrank();
+        assertEq(uint8(registry.configOf(b).mode), uint8(PayoutMode.WALLET));
+        assertEq(registry.creatorOfRecord(b), address(0), "R-CR-1b: cleared on reassign");
+        assertEq(eb.identityCarry(oldKey), owedB, "accrued fees stay reserved");
+
+        _migrateClaimRelaunch(a, b, owedA);
+    }
+
+    /// @dev Phase 2 of the identity test (split for the legacy pipeline's stack): migrate, claim, relaunch.
+    function _migrateClaimRelaunch(address a, address b, uint256 owedA) internal {
+        bytes32 oldKey = ic.identityKey(X, SUBJECT);
+        bytes32 newKey = ic.identityKey(GITHUB, 77);
+        ArgusV6Escrow ea = _escrow(a);
+        ArgusV6Escrow eb = _escrow(b);
+        // Migrate x:42 -> github:77, remap A.
+        vm.startPrank(SAFE);
+        ic.migrateIdentity(X, SUBJECT, GITHUB, 77);
+        ic.migrateTokens(oldKey, _one(a));
+        vm.stopPrank();
+        assertEq(registry.identityKeyOf(a), newKey);
+        assertEq(registry.lastActive(a), vm.getBlockTimestamp(), "migrate restarts the window");
+        Claim memory c = _claimStruct(X, SUBJECT, ID_RECIPIENT, _one(a));
+        bytes[] memory s2 = _sigs2(c);
+        vm.prank(RELAYER);
+        vm.expectRevert(abi.encodeWithSelector(IArgusV6IdentityClaims.IdentityMigratedAway.selector, oldKey));
+        ic.claim(c, s2);
+
+        // github:77 claims A's new fees and B's carry (claim right, Q-P3-1).
+        _afterWindow();
+        _trade(a, TRADER, 500e6);
+        uint256 want = ea.identityOwed(newKey) + eb.identityCarry(oldKey);
+        assertGt(ea.identityOwed(newKey), 0);
+        _claim(GITHUB, 77, ID_RECIPIENT, _two(a, b));
+        assertEq(_usdc(ID_RECIPIENT), owedA + want);
+        assertEq(eb.identityCarry(oldKey), 0);
+
+        // A new launch on the migrated-away key: refused by the REAL registry at §5 step 9.
+        LaunchParams memory p = _params(CREATOR, USDC, _identity(X, SUBJECT));
+        _give(USDC, CREATOR, 1_000e6);
+        vm.prank(CREATOR, CREATOR);
+        vm.expectRevert(abi.encodeWithSelector(ArgusV6CreatorRegistry.IdentityMigrated.selector, oldKey));
+        uint256 g = gasleft();
+        portal.launch(p);
+        // The Portal does not pre-check `migratedTo` (v2.14 Q-P3-3: "the Portal is unchanged"), so the refusal comes
+        // after steps 4-8 (deploys, pool, single-sided position): logged for the report.
+        emit log_named_uint("refused launch on a migrated-away key, gas burnt", g - gasleft());
+        // On the final key: accepted.
+        (address d,) = _launch(_params(CREATOR, USDC, _identity(GITHUB, 77)), CREATOR);
+        assertEq(registry.identityKeyOf(d), newKey);
+        assertEq(registry.creatorOfRecord(d), CREATOR);
+    }
+
+    /// @notice v2.14 Q-P3-10 ("re-measured at integration"): one claim of `MAX_TOKENS_PER_CLAIM` = 50 real launches,
+    ///         each escrow holding only 6909 claims booked by the real hook (the redeem path), under one PoolManager
+    ///         unlock: <= 15M under via-IR.
+    function test_e2e_identityClaim50RealLaunchesGas() public {
+        uint256 n = ic.MAX_TOKENS_PER_CLAIM();
+        address[] memory t = new address[](n);
+        uint256 owed;
+        bytes32 key = ic.identityKey(X, SUBJECT);
+        for (uint256 i; i < n; ++i) {
+            LaunchParams memory p = _params(CREATOR, USDC, _identity(X, SUBJECT));
+            p.openingBuyQuote = 0;
+            p.openingBuyRecipient = address(0);
+            _finalize(p, CREATOR);
+            (t[i],) = _launch(p, CREATOR);
+        }
+        _afterWindow();
+        for (uint256 i; i < n; ++i) {
+            _swap(TRADER, t[i], true, 100e6);
+            owed += _escrow(t[i]).identityOwed(key);
+        }
+        Claim memory c = _claimStruct(X, SUBJECT, ID_RECIPIENT, t);
+        bytes[] memory s = _sigs2(c);
+        vm.prank(RELAYER);
+        uint256 g = gasleft();
+        ic.claim(c, s);
+        g -= gasleft();
+        emit log_named_uint("identity claim gas, 50 real launches (2-of-3)", g);
+        assertLe(g, 15_000_000, "Q-P3-10 ceiling");
+        assertEq(_usdc(ID_RECIPIENT), owed);
+    }
+
+    // ================================================================ 5. isReserved line-wide (Q-D10)
+    /// @notice R-POR-8 v2.13 (Q-D10) through the REAL registry and desk: every part of launch A (token, hook, escrow,
+    ///         locker) is reserved for launch B too: refused as a launch payee (Portal), as a recovered / requested leg
+    ///         and a reassign target (registry), and as a CTO applicant (desk).
+    function test_e2e_isReservedLineWide() public {
+        (address a,) = _launch(_params(CREATOR, USDC, _wallet(W)), CREATOR);
+        (address b,) = _launch(_params(CREATOR, USDC, _wallet(W2)), CREATOR);
+        (address idt,) = _launch(_params(CREATOR, USDC, _identity(X, 9)), CREATOR);
+        LaunchRecord memory r = portal.launches(a);
+        address[4] memory parts = [a, r.hook, r.escrow, r.locker];
+        for (uint256 i; i < 4; ++i) {
+            address part = parts[i];
+            assertTrue(portal.isReserved(b, part));
+            vm.prank(SAFE);
+            vm.expectRevert(abi.encodeWithSelector(ArgusV6CreatorRegistry.ReservedAddress.selector, part));
+            registry.recoverLeg(b, 0, part);
+            vm.prank(W2);
+            vm.expectRevert(abi.encodeWithSelector(ArgusV6CreatorRegistry.ReservedAddress.selector, part));
+            registry.requestPayoutChange(b, 0, part);
+            vm.prank(SAFE);
+            vm.expectRevert(abi.encodeWithSelector(ArgusV6CreatorRegistry.ReservedAddress.selector, part));
+            ic.reassign(idt, _wallet(part));
+            vm.prank(part);
+            vm.expectRevert(abi.encodeWithSelector(IArgusV6TakeoverDesk.ReservedApplicant.selector, part));
+            desk.applyForTakeover(b, 1, "x");
+        }
+        // As a new launch's payee (the Portal refuses first, R-POR-8).
+        LaunchParams memory p = _params(CREATOR, USDC, _wallet(r.escrow));
+        _give(USDC, CREATOR, 1_000e6);
+        vm.prank(CREATOR, CREATOR);
+        vm.expectRevert(abi.encodeWithSelector(IArgusV6Portal.ReservedAddress.selector, r.escrow));
+        portal.launch(p);
+    }
+
+    // ================================================================ helpers
+    function _assertBound(address token, PayoutConfig memory want, address creator) internal view {
+        LaunchRecord memory r = portal.launches(token);
+        assertTrue(portal.isPortal9Launch(token));
+        assertEq(registry.escrowOf(token), r.escrow, "registry and Portal agree on the escrow");
+        assertEq(registry.creatorOfRecord(token), creator, "creator of record (R-CR-1b)");
+        assertEq(registry.lastActive(token), vm.getBlockTimestamp(), "window starts at bind");
+        PayoutConfig memory got = registry.configOf(token);
+        assertEq(keccak256(abi.encode(got)), keccak256(abi.encode(want)), "config stored verbatim");
+        if (want.mode == PayoutMode.IDENTITY) {
+            assertEq(registry.identityKeyOf(token), ic.identityKey(want.provider, want.subject));
+        } else {
+            assertEq(registry.payeesOf(token).length, want.mode == PayoutMode.WALLET ? 1 : want.split.length);
+        }
+    }
+}

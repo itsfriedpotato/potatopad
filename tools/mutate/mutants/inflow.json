@@ -1,0 +1,160 @@
+{
+ "contract": "IA2-003 inflow logic (v2.24 §0.16): ArgusV6RewardAccounting's transient inflow (IA-F2: out of ANY excluded address, deny-by-default; the re-checkpoint list deduped per transaction) and ArgusV6Token's use of it",
+ "file": "src/libraries/ArgusV6RewardAccounting.sol",
+ "tests": [
+  "test/ia/IA2Findings.t.sol",
+  "test/ia/IA2R2Inflow.t.sol",
+  "test/p8diff/P8DiffLedger.t.sol",
+  "test/p1b/ArgusV6Token.t.sol",
+  "test/ia/IAVAPosmSweep.t.sol",
+  "test/ia/IAVAInflowGas.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "I1",
+   "desc": "the accrual divides by the whole eligible supply (inflow not subtracted)",
+   "find": "        uint256 supply = self.eligibleSupply - ineligible;\n",
+   "replace": "        uint256 supply = self.eligibleSupply;\n"
+  },
+  {
+   "id": "I2",
+   "desc": "accounts holding inflow are not re-checkpointed after the accrual",
+   "find": "            if (f != 0) checkpoint(self, a, balanceOf_(a) - f);\n",
+   "replace": "            if (f != 0) {}\n"
+  },
+  {
+   "id": "I3",
+   "desc": "the re-checkpoint uses the whole balance (inflow counted)",
+   "find": "checkpoint(self, a, balanceOf_(a) - f);",
+   "replace": "checkpoint(self, a, balanceOf_(a));"
+  },
+  {
+   "id": "I4",
+   "desc": "the re-checkpoint loop skipped exactly when inflow exists",
+   "find": "        if (ineligible == 0 || self.cumulativeQuotePerEligibleToken == cumBefore) return reclassifiedRaw;\n",
+   "replace": "        if (ineligible != 0 || self.cumulativeQuotePerEligibleToken == cumBefore) return reclassifiedRaw;\n"
+  },
+  {
+   "id": "I5",
+   "desc": "a transfer does not move the sender's inflow (it stays behind)",
+   "find": "                moved = f < value ? f : value;\n",
+   "replace": "                moved = 0;\n"
+  },
+  {
+   "id": "I6",
+   "desc": "a transfer moves the whole value as inflow, not min(value, inflow)",
+   "find": "                moved = f < value ? f : value;\n",
+   "replace": "                moved = value;\n"
+  },
+  {
+   "id": "I7",
+   "desc": "tokens out of an excluded address (PoolManager, PositionManager, marked pool, ...) are not inflow",
+   "find": "            uint256 add = fromExcluded ? value : moved;",
+   "replace": "            uint256 add = moved;"
+  },
+  {
+   "id": "I8",
+   "desc": "the inflow total is not raised by new inflow from an excluded sender",
+   "find": "            if (fromExcluded) _setInflowTotal(inflowTotal() + value);\n",
+   "replace": ""
+  },
+  {
+   "id": "I9",
+   "desc": "inflow reaching an excluded address stays in the total",
+   "find": "            _setInflowTotal(inflowTotal() - moved);\n        }\n    }",
+   "replace": "            _setInflowTotal(inflowTotal());\n        }\n    }"
+  },
+  {
+   "id": "I10",
+   "desc": "a relayed receiver gets none of the moved inflow",
+   "find": "            uint256 add = fromExcluded ? value : moved;",
+   "replace": "            uint256 add = fromExcluded ? value : 0;"
+  },
+  {
+   "id": "I11",
+   "desc": "a new inflow holder is never listed (so never re-checkpointed)",
+   "find": "            if (t == 0) _listPush(to);\n",
+   "replace": ""
+  },
+  {
+   "id": "I12",
+   "desc": "the list's length is not advanced (every push overwrites entry 0)",
+   "find": "            tstore(slot, add(n, 1))\n",
+   "replace": "            tstore(slot, 1)\n"
+  },
+  {
+   "id": "I13",
+   "file": "src/ArgusV6Token.sol",
+   "desc": "bindHook never flags the PoolManager (no inflow is ever recorded)",
+   "find": "        _exclusion[pm] = EXCLUDED_POOL_MANAGER;\n",
+   "replace": "        _exclusion[pm] = EXCLUDED;\n",
+   "equivalent": "IA-F2 (deny-by-default): `_update` makes every non-zero flag an inflow source, so the PoolManager at flag 1 behaves exactly as at flag 2. `_exclusion` is private and `isExcluded` reads `!= 0`; `bindHook` checks the PoolManager's flag BEFORE it writes. No observable difference remains: flag 2 is now a label only (IA-F2 report, question 1)."
+  },
+  {
+   "id": "I14",
+   "file": "src/ArgusV6Token.sol",
+   "desc": "bindHook does not require the PoolManager to be excluded",
+   "find": "        if (_exclusion[pm] != EXCLUDED) revert PlumbingNotExcluded(pm);\n",
+   "replace": ""
+  },
+  {
+   "id": "I15",
+   "file": "src/ArgusV6Token.sol",
+   "desc": "IA-F2 reverted: only flags 2 and 3 (PoolManager, marked pools) are inflow sources, as on ia-fixed; a loan hopped through the PositionManager (flag 1, permissionless SWEEP) earns at once (V-A-01). Must be killed by test/ia/IAVAPosmSweep.t.sol",
+   "find": "toEligible, fromFlag != 0",
+   "replace": "toEligible, fromFlag >= EXCLUDED_POOL_MANAGER"
+  },
+  {
+   "id": "I16",
+   "file": "src/ArgusV6Token.sol",
+   "desc": "the token settles and checkpoints at the whole balance (`_earning` ignores inflow)",
+   "find": "        return balanceOf(holder) - ArgusV6RewardAccounting.inflowOf(holder);\n",
+   "replace": "        return balanceOf(holder);\n",
+   "equivalent": "an account holding inflow is re-checkpointed by every accrual that moves the accumulator (I2/I3 guard it), so whenever `_update`, `pendingOf` or `consumeClaim` reads it mid-transaction its `paidAccumulator` already equals the accumulator: the balance passed multiplies a zero delta. Outside a transaction inflow is 0 and both read the plain balance. The token keeps `balance - inflow` as the spec's statement of the rule (§0.16 \"a settle uses balance - inflow\")"
+  },
+  {
+   "id": "I17",
+   "file": "src/ArgusV6Token.sol",
+   "desc": "_exclude (markPool) settles the pool at its whole balance and leaves its inflow in the total",
+   "find": "        forfeit = _rewards.consume(account, bal - ArgusV6RewardAccounting.dropInflow(account));\n",
+   "replace": "        forfeit = _rewards.consume(account, bal);\n"
+  },
+  {
+   "id": "I18",
+   "file": "src/ArgusV6Token.sol",
+   "desc": "IA-R2b: markPool flags the pool as plain EXCLUDED (the marked-pool check removed: a marked pool's flash loan earns at once)",
+   "find": "        uint256 forfeit = _exclude(a, EXCLUDED_MARKED_POOL);\n",
+   "replace": "        uint256 forfeit = _exclude(a, EXCLUDED);\n",
+   "equivalent": "IA-F2 (deny-by-default): a marked pool at flag 1 behaves exactly as at flag 3 (every non-zero flag is an inflow source; `markPool`'s idempotency return and `isExcluded` both read `!= 0`). The marked-pool flag is now a label only (IA-F2 report, question 1); the marked-pool rule itself is guarded by I15/I19/I20 and the IA-R2b and IAVA tests."
+  },
+  {
+   "id": "I19",
+   "file": "src/ArgusV6Token.sol",
+   "desc": "only the PoolManager is an inflow source (marked pools and every flag-1 address ignored by the transfer)",
+   "find": "toEligible, fromFlag != 0",
+   "replace": "toEligible, fromFlag == EXCLUDED_POOL_MANAGER"
+  },
+  {
+   "id": "I20",
+   "file": "src/ArgusV6Token.sol",
+   "desc": "only marked pools are inflow sources (the PoolManager and every flag-1 address ignored by the transfer)",
+   "find": "toEligible, fromFlag != 0",
+   "replace": "toEligible, fromFlag > EXCLUDED_POOL_MANAGER"
+  },
+  {
+   "id": "I22",
+   "desc": "IA-F2 (V-A-03) dedupe removed: an account is pushed on every 0 -> non-zero inflow transition, as on ia-fixed (duplicates; each later accrual re-checkpoints every duplicate)",
+   "find": "            if iszero(tload(listed)) {\n",
+   "replace": "            if 1 {\n"
+  },
+  {
+   "id": "I23",
+   "desc": "IA-F2 (V-A-03) the listed marker is never set (the dedupe check always passes)",
+   "find": "                tstore(listed, 1)\n",
+   "replace": ""
+  }
+ ],
+ "retired": {
+  "I21": "IA-F2 (deny-by-default): `_update` treats every non-zero flag alike, so flagging the launch-transaction exclusions 3 instead of 1 no longer changes any transfer. The only remaining effect is that `bindHook` refuses the PoolManager (it requires flag 1 before it writes 2), which every launch test kills without testing inflow. Its inflow question is now I15/I19/I20's (which flags are sources), so it is retired rather than kept as a trivially-killed mutant."
+ }
+}

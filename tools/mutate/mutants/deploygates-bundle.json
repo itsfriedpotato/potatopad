@@ -1,0 +1,21 @@
+{
+ "contract": "(j) review round 1 M1: the Arc pins at an offline entry point (script/Portal9SafeBundle.s.sol)",
+ "file": "script/Portal9SafeBundle.s.sol",
+ "tests": [
+  "test/ia/IA3DeployChecks.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "E3",
+   "desc": "(j) the offline entry point skips _requireArcPins",
+   "find": "        _requireArcPins(c); // (j) review round 1 M1: offline entry points pin Arc's values too\n",
+   "replace": "\n"
+  },
+  {
+   "id": "E4",
+   "desc": "(j) r2: the Safe bundle skips _requireMeasuredPins",
+   "find": "        _requireMeasuredPins(c); // (j) review round 2: and the measured values this bundle sends on chain\n",
+   "replace": "\n"
+  }
+ ]
+}

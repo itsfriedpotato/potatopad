@@ -1,0 +1,17 @@
+{
+ "name": "ArgusV5PayoutEscrow",
+ "address": "0x6eb8c79948a1AFd7954cdfB54FcC92e8DE5f1B4d",
+ "provenance": "sample per-launch escrow: first Portal 8 launch (token 0xEDf569700fE57704f3A6d4AD3210366CFB33081A, block 22,257,558), outputs/argus-portal8-2026-09-23/data/launched.json; confirmed live via Portal.launches(token)",
+ "result": "MATCH",
+ "compiler": "0.8.24+commit.e11b9ed9",
+ "runtimeBytes_chain": 8310,
+ "runtimeBytes_rebuilt": 8310,
+ "immutableRanges": 2,
+ "immutableBytesMasked": 64,
+ "library": false,
+ "cborTailIdentical": true,
+ "sourcifyMatch": "exact_match",
+ "librariesLinkedByTool": [],
+ "firstDiffOffset": null,
+ "chainCodeKeccakNote": "eth_getCode at 'latest' via https://arc.drpc.org"
+}

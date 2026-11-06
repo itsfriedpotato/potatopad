@@ -1,0 +1,123 @@
+{
+ "contract": "ArgusV6Basket + ArgusV6BasketFactory (R-BSK-1, R-BSK-2: mint/redeem rounding, collateral, composition, admission)",
+ "file": "src/ArgusV6Basket.sol",
+ "tests": [
+  "test/p2b/ArgusV6Baskets.t.sol",
+  "test/p2b/ArgusV6BasketInvariant.t.sol",
+  "test/p2b/ArgusV6FeeRouterBaskets.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "K1",
+   "file": "src/ArgusV6Basket.sol",
+   "desc": "mint pulls each constituent rounded DOWN (rounding for the user)",
+   "find": "IERC20(c).safeTransferFrom(msg.sender, address(this), Math.mulDiv(u, amount, ONE, Math.Rounding.Ceil));",
+   "replace": "IERC20(c).safeTransferFrom(msg.sender, address(this), Math.mulDiv(u, amount, ONE, Math.Rounding.Floor));"
+  },
+  {
+   "id": "K2",
+   "file": "src/ArgusV6Basket.sol",
+   "desc": "redeem pays each constituent rounded UP",
+   "find": "uint256 out = Math.mulDiv(u, amount, ONE);",
+   "replace": "uint256 out = Math.mulDiv(u, amount, ONE, Math.Rounding.Ceil);"
+  },
+  {
+   "id": "K3",
+   "file": "src/ArgusV6Basket.sol",
+   "desc": "mint: the full-collateral check after each pull removed (R-BSK-1)",
+   "find": "            if (IERC20(c).balanceOf(address(this)) < Math.mulDiv(u, supplyAfter, ONE)) revert Undercollateralised(c);\n",
+   "replace": ""
+  },
+  {
+   "id": "K4",
+   "file": "src/ArgusV6Basket.sol",
+   "desc": "redeem burns nothing",
+   "find": "        _burn(msg.sender, amount);\n",
+   "replace": ""
+  },
+  {
+   "id": "K5",
+   "file": "src/ArgusV6Basket.sol",
+   "desc": "amountsFor ignores roundUp (always floors)",
+   "find": "roundUp ? Math.Rounding.Ceil : Math.Rounding.Floor",
+   "replace": "Math.Rounding.Floor"
+  },
+  {
+   "id": "K6",
+   "file": "src/ArgusV6Basket.sol",
+   "desc": "compositionHash over the constituents only (unit amounts dropped)",
+   "find": "compositionHash = keccak256(abi.encode(cs, us));",
+   "replace": "compositionHash = keccak256(abi.encode(cs));"
+  },
+  {
+   "id": "K7",
+   "file": "src/ArgusV6Basket.sol",
+   "desc": "slot 2 returns slot 3's unit amount",
+   "find": "if (i == 2) return (_c2, _u2);",
+   "replace": "if (i == 2) return (_c2, _u3);"
+  },
+  {
+   "id": "K8",
+   "file": "src/ArgusV6Basket.sol",
+   "desc": "mint with a zero amount allowed",
+   "find": "    function mint(uint256 amount, address to) external nonReentrant {\n        if (amount == 0) revert ZeroAmount();\n",
+   "replace": "    function mint(uint256 amount, address to) external nonReentrant {\n"
+  },
+  {
+   "id": "BF1",
+   "file": "src/factories/ArgusV6BasketFactory.sol",
+   "desc": "a basket may hold another basket (NestedBasket check removed)",
+   "find": "            if (isBasket[c]) revert NestedBasket(c);\n",
+   "replace": ""
+  },
+  {
+   "id": "BF2",
+   "file": "src/factories/ArgusV6BasketFactory.sol",
+   "desc": "duplicate constituents allowed",
+   "find": "                if (cs[j] == c) revert DuplicateConstituent(c);\n",
+   "replace": ""
+  },
+  {
+   "id": "BF3",
+   "file": "src/factories/ArgusV6BasketFactory.sol",
+   "desc": "MAX_CONSTITUENTS 3 -> 4 (the measured gas cap, R-BSK-2)",
+   "find": "uint256 public constant MAX_CONSTITUENTS = 3;",
+   "replace": "uint256 public constant MAX_CONSTITUENTS = 4;"
+  },
+  {
+   "id": "BF4",
+   "file": "src/factories/ArgusV6BasketFactory.sol",
+   "desc": "no test transfer of each constituent at creation",
+   "find": "            _testTransfer(cs[i], us[i]);\n",
+   "replace": ""
+  },
+  {
+   "id": "BF5",
+   "file": "src/factories/ArgusV6BasketFactory.sol",
+   "desc": "test transfer: the arrival check removed (fee-on-transfer admitted)",
+   "find": "        if (t.balanceOf(address(this)) - before != amount) revert TransferTestFailed(c);\n",
+   "replace": ""
+  },
+  {
+   "id": "BF6",
+   "file": "src/factories/ArgusV6BasketFactory.sol",
+   "desc": "the new basket is never marked isBasket",
+   "find": "        isBasket[basket] = true;\n",
+   "replace": ""
+  },
+  {
+   "id": "BF7",
+   "file": "src/factories/ArgusV6BasketFactory.sol",
+   "desc": "the QuoteRegistry is never asked to admit the basket",
+   "find": "        quoteRegistry.admitBasket(basket);\n",
+   "replace": ""
+  },
+  {
+   "id": "BF8",
+   "file": "src/factories/ArgusV6BasketFactory.sol",
+   "desc": "unit amounts above uint96 accepted",
+   "find": "            if (us[i] > type(uint96).max) revert UnitAmountTooLarge(c);\n",
+   "replace": ""
+  }
+ ]
+}

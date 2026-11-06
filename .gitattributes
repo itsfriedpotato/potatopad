@@ -30,3 +30,17 @@
 # not the shebang, so it reads as a missing file. ark-web/tools/container-entrypoint.sh
 # was written with CRLF and would have crash-looped the keeper service on boot.
 *.sh text eol=lf
+
+# Portal 9 review (IA-M): machine-generated files, collapsed in pull-request diffs (linguist-generated). Hand-written
+# code, tests and docs are never marked. Listed in docs/portal9/audit/REVIEW_GUIDE.md ("Generated files").
+# The byte-matched Portal 8 sources (tools/portal8-baseline/fetch_and_match.py); its hand-written README stays visible.
+portal8-baseline/** linguist-generated=true
+portal8-baseline/README.md -linguist-generated
+# Deploy run outputs: the R18 rehearsal log, the predicted addresses, and the Safe Transaction Builder batches with
+# their sidecars (tools/portal9-deploy bundle; "do not edit"). The deploy configs are inputs and stay visible.
+docs/portal9/deploy/portal9-rehearsal-log.*.txt linguist-generated=true
+docs/portal9/deploy/portal9-predicted-addresses.*.json linguist-generated=true
+docs/portal9/deploy/portal9-safe-bundle-*.json linguist-generated=true
+docs/portal9/deploy/portal9-safe-bundle-*.md linguist-generated=true
+# The mutation summary (tools/mutate/mutate.py --summary).
+docs/portal9/audit/mutation/SUMMARY.md linguist-generated=true

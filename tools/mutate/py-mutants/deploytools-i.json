@@ -1,0 +1,379 @@
+{
+ "_comment": "2026-10-06 (i): the guards added for the pre-handoff Lows 8, 11-15, 17, 20 (tools/mutate/pymutate.py). One guard per mutant; killed by tools/deploy-config/test_*.py. I43 (round-1 redact) was replaced by I52 when round 2 rewrote redact.",
+ "tests": [
+  "python3",
+  "-m",
+  "unittest",
+  "discover",
+  "-s",
+  "tools/deploy-config",
+  "-p",
+  "test_*.py"
+ ],
+ "mutants": [
+  {
+   "id": "I1",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "        v = _get(cfg, path)\n        if not _same(v, want):",
+   "replace": "        v = _get(cfg, path)\n        if False:",
+   "desc": "L11: a FIXED infrastructure address (router, PoolManager, USDC...) is not compared"
+  },
+  {
+   "id": "I2",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "    if not _same(got, PERMIT2):",
+   "replace": "    if False:",
+   "desc": "L11: the canary script's PERMIT2 is not compared"
+  },
+  {
+   "id": "I3",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "        if not _same(v, want):\n            add(f\".quotes.{sym}.address",
+   "replace": "        if False:\n            add(f\".quotes.{sym}.address",
+   "desc": "L11: a quote token address is not compared"
+  },
+  {
+   "id": "I4",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "                if not _same(pool.get(\"pool\"), ref):",
+   "replace": "                if False:",
+   "desc": "L11: a TWAP price pool address is not compared"
+  },
+  {
+   "id": "I5",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "                if not _same(pool.get(\"poolId\"), measure.SPEC_V4_IDS.get(sym, \"\")) or not _same(pid, pool.get(\"poolId\")):",
+   "replace": "                if False:",
+   "desc": "L11: a v4 pool id is not compared"
+  },
+  {
+   "id": "I6",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "            if not _same(pool.get(\"factory\"), factory):",
+   "replace": "            if False:",
+   "desc": "L11: a price pool's factory is not compared"
+  },
+  {
+   "id": "I7",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "        if want and not _same(v.get(\"factory\"), want):",
+   "replace": "        if False:",
+   "desc": "L11: a priceVenues factory is not compared"
+  },
+  {
+   "id": "I8",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "        if want and not _same(d.get(\"factory\"), want):",
+   "replace": "        if False:",
+   "desc": "L11: a line.dexFactories factory is not compared"
+  },
+  {
+   "id": "I9",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "        if want is None:\n            add(f\"quotes.{sym} is not a quote",
+   "replace": "        if False:\n            add(f\"quotes.{sym} is not a quote",
+   "desc": "L11: an unknown quote symbol is admitted"
+  },
+  {
+   "id": "I10",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "    return isinstance(v, str) and v.lower() == want.lower()",
+   "replace": "    return isinstance(v, str) and v == want",
+   "desc": "L11: the known-value compare becomes case-sensitive (a lowercase spelling of the right address is refused)"
+  },
+  {
+   "id": "I11",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "        elif v != eip55(v):",
+   "replace": "        elif False:",
+   "desc": "L13: a mixed-case address with a bad checksum is admitted"
+  },
+  {
+   "id": "I12",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "int(k[i], 16) >= 8",
+   "replace": "int(k[i], 16) > 8",
+   "desc": "L13: the EIP-55 nibble threshold is off by one"
+  },
+  {
+   "id": "I13",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "        if h == h.lower() or h == h.upper():",
+   "replace": "        if h == h.lower():",
+   "desc": "L13: an all-uppercase address is treated as a bad checksum, not a note"
+  },
+  {
+   "id": "I14",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "    p += arc_constants.infra_problems(cfg)\n",
+   "replace": "    p += []\n",
+   "desc": "L11: the preflight does not run the known-value checks"
+  },
+  {
+   "id": "I15",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "    p += arc_constants.eip55_problems(cfg)[0]\n",
+   "replace": "    p += []\n",
+   "desc": "L13: the preflight does not run the EIP-55 check"
+  },
+  {
+   "id": "I16",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "        if \"deployer\" in lo and lo.get(k) == lo[\"deployer\"]:",
+   "replace": "        if False:",
+   "desc": "L14: keeper / canaryTrader = deployer admitted"
+  },
+  {
+   "id": "I17",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "    if hc is not None and not (isinstance(hc, dict) and hc.get(\"proposedValuesHold\") is True):",
+   "replace": "    if False:",
+   "desc": "L15: a headCheck that does not hold is admitted"
+  },
+  {
+   "id": "I18",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "hc.get(\"proposedValuesHold\") is True):",
+   "replace": "hc.get(\"proposedValuesHold\")):",
+   "desc": "L15: a truthy non-true proposedValuesHold (\"true\", 1) is admitted"
+  },
+  {
+   "id": "I19",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "not isinstance(mab, bool) and mab > head:",
+   "replace": "not isinstance(mab, bool) and mab >= head:",
+   "desc": "L15: a pin AT the head is refused (off by one)"
+  },
+  {
+   "id": "I20",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "        add(f\"the RPC did not answer eth_blockNumber: {e}\")",
+   "replace": "        pass",
+   "desc": "L15: no head answer is a silent skip"
+  },
+  {
+   "id": "I21",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "                  lambda x: ipaddress.ip_address(socket.inet_aton(x))):",
+   "replace": "                  ):",
+   "desc": "L20: short / octal loopback forms (127.1) admitted"
+  },
+  {
+   "id": "I22",
+   "file": "tools/portal9-deploy",
+   "find": "    if bad:\n        sys.exit(\"portal9-deploy: REFUSING: the config is not pinned",
+   "replace": "    if False:\n        sys.exit(\"portal9-deploy: REFUSING: the config is not pinned",
+   "desc": "L11/L13: the tool's known-value refusal does not exit"
+  },
+  {
+   "id": "I23",
+   "file": "tools/portal9-deploy",
+   "find": "    require_known_arc()  # (i)",
+   "replace": "    pass  # (i)",
+   "desc": "L11/L13: main() does not run the known-value gate"
+  },
+  {
+   "id": "I24",
+   "file": "tools/portal9-deploy",
+   "find": "        require_arc_rpc(a.rpc_url)  # (i)",
+   "replace": "        pass  # (i)",
+   "desc": "L12: main() does not run the RPC gate"
+  },
+  {
+   "id": "I25",
+   "file": "tools/portal9-deploy",
+   "find": "    if is_rehearsal(cfg):\n        return\n    bad = []",
+   "replace": "    if True:\n        return\n    bad = []",
+   "desc": "L12: the production config is exempted too"
+  },
+  {
+   "id": "I26",
+   "file": "tools/portal9-deploy",
+   "find": "    if preflight.is_local_host(url):",
+   "replace": "    if False:",
+   "desc": "L12: a loopback RPC admitted by the tool"
+  },
+  {
+   "id": "I27",
+   "file": "tools/portal9-deploy",
+   "find": "    if v.lower().startswith(preflight.LOCAL_CLIENTS):",
+   "replace": "    if False:",
+   "desc": "L12: an anvil / hardhat / ganache client admitted by the tool"
+  },
+  {
+   "id": "I28",
+   "file": "tools/portal9-deploy",
+   "find": "        if cid != preflight.ARC_CHAIN_ID:",
+   "replace": "        if False:",
+   "desc": "L12: another chain admitted by the tool"
+  },
+  {
+   "id": "I29",
+   "file": "tools/portal9-deploy",
+   "find": "        bad.append(f\"{shown} did not answer eth_chainId: {type(e).__name__}\")",
+   "replace": "        pass",
+   "desc": "L12: an RPC that does not answer is admitted by the tool"
+  },
+  {
+   "id": "I30",
+   "file": "tools/deploy-config/rpc.py",
+   "find": "json.dumps([self._chain, eps, method, params], sort_keys=True)",
+   "replace": "json.dumps([eps, method, params], sort_keys=True)",
+   "desc": "L8: the cache key drops the chain id"
+  },
+  {
+   "id": "I31",
+   "file": "tools/deploy-config/measure.py",
+   "find": "    if cid != CHAIN_ID:\n        raise SystemExit(f\"measure.py: chain id {cid} != {CHAIN_ID}\")",
+   "replace": "    assert cid == CHAIN_ID, f\"chain id {cid} != {CHAIN_ID}\"",
+   "desc": "L17: an assert gates measure.py again (vanishes under python3 -O)"
+  },
+  {
+   "id": "I32",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "                if not (_same(v, want) if isinstance(want, str) else (type(v) is int and v == want)):",
+   "replace": "                if False:",
+   "desc": "R1-M1: a v4Key field is not compared"
+  },
+  {
+   "id": "I33",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "(type(v) is int and v == want)):",
+   "replace": "(v == want)):",
+   "desc": "R1-M1: a v4Key integer given as another type (True for 1) is admitted"
+  },
+  {
+   "id": "I34",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "        if want and not (type(d.get(\"kindId\")) is int and d.get(\"kindId\") == DEX_KIND_ID[kind]):",
+   "replace": "        if False:",
+   "desc": "R1-M2: a dexFactories kindId is not compared"
+  },
+  {
+   "id": "I35",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "                add(f\".baskets[{i}].constituentAddresses is",
+   "replace": "                pass  # add(f\".baskets[{i}].constituentAddresses is",
+   "desc": "R1-M2: a basket constituent address is not compared"
+  },
+  {
+   "id": "I36",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "    if not (isinstance(zap, list) and len(zap) == len(want_zap) and all(_same(z, w) for z, w in zip(zap, want_zap))):",
+   "replace": "    if not (isinstance(zap, list) and all(_same(z, w) for z, w in zip(zap, want_zap))):",
+   "desc": "R1-M2: an extra Zap whitelist entry is admitted (length not compared)"
+  },
+  {
+   "id": "I37",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "            problems.append(f\"{path} {v} has an uppercase 0X prefix",
+   "replace": "            pass  # problems.append(f\"{path} {v} has an uppercase 0X prefix",
+   "desc": "R1-L2: a 0X-prefixed address is admitted"
+  },
+  {
+   "id": "I38",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "    src = re.sub(r\"//[^\\n]*\", \"\", src)\n",
+   "replace": "",
+   "desc": "R1-I1: a commented-out PERMIT2 declaration is read"
+  },
+  {
+   "id": "I39",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "    return m[0] if len(m) == 1 else None",
+   "replace": "    return m[0] if m else None",
+   "desc": "R1-I1: a second PERMIT2 declaration is ignored"
+  },
+  {
+   "id": "I40",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "        raise DuplicateKey(f\"duplicate JSON key(s)",
+   "replace": "        return dict(pairs)\n        raise DuplicateKey(f\"duplicate JSON key(s)",
+   "desc": "R1-I2: a duplicated JSON key is admitted"
+  },
+  {
+   "id": "I41",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "    except (AttributeError, TypeError, KeyError, IndexError, ValueError) as e:\n        return [",
+   "replace": "    except ZeroDivisionError as e:\n        return [",
+   "desc": "R1-L1: a malformed shape raises a traceback"
+  },
+  {
+   "id": "I42",
+   "file": "tools/deploy-config/rpc.py",
+   "find": "        return hashlib.sha256(json.dumps([self._chain, eps, method, params]",
+   "replace": "        return hashlib.sha256(json.dumps([self._chain, method, params]",
+   "desc": "R1-L3: the cache key drops the endpoints (a 5042 fork shares mainnet's cache)"
+  },
+  {
+   "id": "I44",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "    except (RpcError, ValueError, TypeError, KeyError) as e:  # round-1 L6",
+   "replace": "    except (RpcError, ValueError) as e:  # round-1 L6",
+   "desc": "R1-L6: a null eth_blockNumber result is a traceback"
+  },
+  {
+   "id": "I45",
+   "file": "tools/portal9-deploy",
+   "find": "    diff = sorted(k for k in set(want) | set(have) if k not in (\"_comment\", \"portal\") and want.get(k) != have.get(k))",
+   "replace": "    diff = []",
+   "desc": "R2-M: an edited predicted line is admitted by bundle"
+  },
+  {
+   "id": "I46",
+   "file": "tools/portal9-deploy",
+   "find": "    if not diff and predict_portal(want[\"line\"][\"LaunchMath\"]) != have.get(\"portal\"):",
+   "replace": "    if False:",
+   "desc": "R2-M: an edited predicted Portal is admitted by bundle"
+  },
+  {
+   "id": "I47",
+   "file": "tools/portal9-deploy",
+   "find": "    require_predictions_current()  # (i) round 2: never a bundle from an edited prediction",
+   "replace": "    pass  # (i) round 2: never a bundle from an edited prediction",
+   "desc": "R2-M: bundle does not run the prediction check"
+  },
+  {
+   "id": "I48",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "            if type(q.get(k)) is not type(w) or q.get(k) != w:",
+   "replace": "            if False:",
+   "desc": "R2-L: a quote's admission field (isUsd, admitAtDeploy, flags...) is not compared"
+  },
+  {
+   "id": "I49",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "    if cfg.get(\"quoteOrder\") != measure.QUOTE_ORDER:",
+   "replace": "    if False:",
+   "desc": "R2-L: quoteOrder is not compared"
+  },
+  {
+   "id": "I50",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "    if not isinstance(venues, list) or len(venues) != len(VENUE_FACTORY) or \\",
+   "replace": "    if not isinstance(venues, list) or \\",
+   "desc": "R2-I: a duplicated priceVenues entry is admitted"
+  },
+  {
+   "id": "I51",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "    try:\n        return _offline_problems(cfg)\n    except (AttributeError, TypeError, KeyError, IndexError, ValueError) as e:",
+   "replace": "    try:\n        return _offline_problems(cfg)\n    except ZeroDivisionError as e:",
+   "desc": "R2-L: a preflight shape error is a traceback"
+  },
+  {
+   "id": "I52",
+   "file": "tools/portal9-deploy",
+   "find": "    host = f\"[{host}]\" if \":\" in host else host  # round 2: never the netloc (a password may contain '/')\n    return f\"{u.scheme}://{host}{f':{port}' if port else ''}/…\"",
+   "replace": "    return url",
+   "desc": "R2-L: redact prints the URL"
+  },
+  {
+   "id": "I53",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "        if d > MAX_DEPTH:",
+   "replace": "        if False:",
+   "desc": "R2-I: an absurdly deep config is not refused at load"
+  }
+ ]
+}

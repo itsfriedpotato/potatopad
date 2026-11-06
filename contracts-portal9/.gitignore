@@ -1,0 +1,4 @@
+out/
+cache/
+# forge script broadcast records (the R18 rehearsal log keeps the hashes and gas)
+broadcast/

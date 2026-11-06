@@ -1,0 +1,17 @@
+{
+ "name": "ArgusQuoteRouteRegistry",
+ "address": "0x58398c03c7a6240d8aa1ced42592933ad857843a",
+ "provenance": "outputs/ARGUS_PORTAL8_AUDIT_2026-09-27_extract.txt \u00a7'What was audited'; live getter on ArgusV5Portal 0xeed7\u20265D93 registry()",
+ "result": "MATCH",
+ "compiler": "0.8.24+commit.e11b9ed9",
+ "runtimeBytes_chain": 16521,
+ "runtimeBytes_rebuilt": 16521,
+ "immutableRanges": 39,
+ "immutableBytesMasked": 1248,
+ "library": false,
+ "cborTailIdentical": true,
+ "sourcifyMatch": "exact_match",
+ "librariesLinkedByTool": [],
+ "firstDiffOffset": null,
+ "chainCodeKeccakNote": "eth_getCode at 'latest' via https://arc.drpc.org"
+}

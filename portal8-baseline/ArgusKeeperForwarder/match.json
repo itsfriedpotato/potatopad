@@ -1,0 +1,17 @@
+{
+ "name": "ArgusKeeperForwarder",
+ "address": "0x26f46ca87e97c50461eef64a0af2421df4697be1",
+ "provenance": "outputs/ARGUS_PORTAL8_AUDIT_2026-09-27_extract.txt \u00a7'What was audited' (no Portal getter)",
+ "result": "MATCH",
+ "compiler": "0.8.24+commit.e11b9ed9",
+ "runtimeBytes_chain": 4828,
+ "runtimeBytes_rebuilt": 4828,
+ "immutableRanges": 6,
+ "immutableBytesMasked": 192,
+ "library": false,
+ "cborTailIdentical": true,
+ "sourcifyMatch": "etherscan: Exact Match",
+ "librariesLinkedByTool": [],
+ "firstDiffOffset": null,
+ "chainCodeKeccakNote": "eth_getCode at 'latest' via https://arc.drpc.org"
+}

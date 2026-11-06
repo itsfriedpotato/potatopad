@@ -1,0 +1,17 @@
+{
+ "name": "ArgusV5IdentityEscrow",
+ "address": "0x10634798c7f5C37009026BAb3f81773389F4e97d",
+ "provenance": "outputs/ARGUS_PORTAL8_AUDIT_2026-09-27_extract.txt \u00a7'What was audited'; CreatorRegistry.identityEscrow() live",
+ "result": "MATCH",
+ "compiler": "0.8.24+commit.e11b9ed9",
+ "runtimeBytes_chain": 4400,
+ "runtimeBytes_rebuilt": 4400,
+ "immutableRanges": 2,
+ "immutableBytesMasked": 64,
+ "library": false,
+ "cborTailIdentical": true,
+ "sourcifyMatch": "exact_match",
+ "librariesLinkedByTool": [],
+ "firstDiffOffset": null,
+ "chainCodeKeccakNote": "eth_getCode at 'latest' via https://arc.drpc.org"
+}

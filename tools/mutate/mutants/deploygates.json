@@ -1,0 +1,388 @@
+{
+ "contract": "Deploy gates (script/Portal9DeployBase.sol): _requireReady / _requireNonNull / _safeChecks / _addr. Pre-handoff review 2026-10-06 (h). (j) M's ruling 1: G21-G39, the Arc pins (_requireArcPins); G40-G62, the measured pins (_requireMeasuredPins, review round 2); G63, the bundle's predicted-line check.",
+ "file": "script/Portal9DeployBase.sol",
+ "tests": [
+  "test/ia/IA3DeployChecks.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "G1",
+   "desc": "check 1: the deploy key as a Safe owner admitted",
+   "find": "            if (owners[i] == c.deployer) ok[1] = false;",
+   "replace": "            if (false) ok[1] = false;"
+  },
+  {
+   "id": "G2",
+   "desc": "check 2: threshold 1 admitted",
+   "find": "        ok[2] = s && r.length == 32 && abi.decode(r, (uint256)) >= MIN_SAFE_THRESHOLD;",
+   "replace": "        ok[2] = s && r.length == 32 && abi.decode(r, (uint256)) >= 1;"
+  },
+  {
+   "id": "G3",
+   "desc": "check 3: an enabled module admitted",
+   "find": "            ok[3] = modules.length == 0;",
+   "replace": "            ok[3] = true;"
+  },
+  {
+   "id": "G4",
+   "desc": "check 4: a guard admitted",
+   "find": "        ok[4] = vm.load(c.safe, SAFE_GUARD_SLOT) == bytes32(0);",
+   "replace": "        ok[4] = true;"
+  },
+  {
+   "id": "G5",
+   "desc": "check 10: singleton code hash unchecked",
+   "find": "                ok[10] = i < c.safeSingletonCodeHashes.length && singleton.codehash == c.safeSingletonCodeHashes[i];",
+   "replace": "                ok[10] = i < c.safeSingletonCodeHashes.length;"
+  },
+  {
+   "id": "G6",
+   "desc": "check 13 (V-A-02): the Safe's own code unchecked",
+   "find": "                if (_strEq(c.safeProxyVersions[i], version) && c.safe.codehash == c.safeProxyCodeHashes[i]) {",
+   "replace": "                if (_strEq(c.safeProxyVersions[i], version)) {"
+  },
+  {
+   "id": "G7",
+   "desc": "check 14 (IA-F3b): a higher nonce admitted",
+   "find": "        ok[14] = s && r.length == 32 && abi.decode(r, (uint256)) == _expectedSafeNonce();",
+   "replace": "        ok[14] = s && r.length == 32 && abi.decode(r, (uint256)) >= _expectedSafeNonce();"
+  },
+  {
+   "id": "G8",
+   "desc": "check 7: a module guard admitted",
+   "find": "        ok[7] = vm.load(c.safe, SAFE_MODULE_GUARD_SLOT) == bytes32(0);",
+   "replace": "        ok[7] = true;"
+  },
+  {
+   "id": "G9",
+   "desc": "check 9: the pauser as a Safe owner admitted",
+   "find": "            if (owners[i] == c.pauser) ok[9] = false;",
+   "replace": "            if (false) ok[9] = false;"
+  },
+  {
+   "id": "G10",
+   "desc": "check 12: a hotKeys owner admitted",
+   "find": "                if (owners[i] == c.hotKeys[j]) ok[12] = false;",
+   "replace": "                if (false) ok[12] = false;"
+  },
+  {
+   "id": "G11",
+   "desc": "check 12 (IA-R3d): the keeper as a Safe owner admitted",
+   "find": "            if (c.keeper != address(0) && owners[i] == c.keeper) ok[12] = false;",
+   "replace": "            if (false) ok[12] = false;"
+  },
+  {
+   "id": "G12",
+   "desc": "check 12 (PH-6): the buybackWallet as a Safe owner admitted",
+   "find": "            if (c.buybackWallet != address(0) && owners[i] == c.buybackWallet) ok[12] = false;",
+   "replace": "            if (false) ok[12] = false;"
+  },
+  {
+   "id": "G13",
+   "desc": "IA-R3b: any Safe version admitted",
+   "find": "        return _strEq(v, SAFE_V141) || _strEq(v, SAFE_V150);",
+   "replace": "        return true;"
+  },
+  {
+   "id": "G14",
+   "desc": "_requireReady: chain id unchecked",
+   "find": "        require(block.chainid == c.chainId, \"Portal9: block.chainid differs from the config's chainId\");",
+   "replace": ""
+  },
+  {
+   "id": "G15",
+   "desc": "IA-M2: _requireNonNull admits a null creation tx",
+   "find": "        require(c.safeCreationTx != bytes32(0), SAFE_CREATION_TX_NULL);\n        _nonNull(c.pauser, \"pauser\");",
+   "replace": "        _nonNull(c.pauser, \"pauser\");"
+  },
+  {
+   "id": "G16",
+   "desc": "deployer / pauser equal to the Safe admitted",
+   "find": "        require(c.deployer != c.safe && c.pauser != c.safe, \"Portal9: deployer / pauser must not be the Safe\");",
+   "replace": ""
+  },
+  {
+   "id": "G17",
+   "desc": "IA-R3c: a hot key equal to the Safe admitted",
+   "find": "                c.hotKeys[i] != address(0) && c.hotKeys[i] != c.safe,",
+   "replace": "                c.hotKeys[i] != address(0),"
+  },
+  {
+   "id": "G18",
+   "desc": "PH-3: a dynamic-bytes / string value decodes to its offset word",
+   "find": "        require(raw.length == 32, string.concat(\"Portal9: config \", key, \" is not null or a 20-byte hex address\"));",
+   "replace": ""
+  },
+  {
+   "id": "G19",
+   "desc": "PH-3: a 39-hex-digit address admitted",
+   "find": "            bytes(s).length == 42 && bytes(s)[0] == \"0\" && (bytes(s)[1] == \"x\" || bytes(s)[1] == \"X\")\n                && vm.parseAddress(s) == a,",
+   "replace": "            bytes(s).length >= 40 && vm.parseAddress(s) == a,",
+   "equivalent": "Every value reaching this line already passed raw.length == 32 and decoded non-zero: a 0x+40-hex string (both versions admit), a 0x+39-hex string (zero-padded to 20 bytes; vm.parseAddress refuses odd-length hex in both), a JSON number or bool (its string form is not 0x+40 hex: refused in both, by length or by parseAddress != a), or a 0x+64-hex bytes32 (abi.decode as address reverts on dirty high bits in both). No input separates `== 42 && 0x` from `>= 40 && parseAddress == a` (pre-handoff gate mutation run 2026-10-06 (h))."
+  },
+  {
+   "id": "G20",
+   "desc": "_requireReady: a Safe with no code admitted",
+   "find": "        _hasCode(c.safe, \"safe\");",
+   "replace": ""
+  },
+  {
+   "id": "G21",
+   "desc": "(j) chain id pin dropped",
+   "find": "            c.chainId == ArcK.CHAIN_ID,\n",
+   "replace": "            true || c.chainId == ArcK.CHAIN_ID,\n"
+  },
+  {
+   "id": "G22",
+   "desc": "(j) PoolManager pin dropped",
+   "find": "        _requirePinned(c.poolManager, ArcK.POOL_MANAGER, \"addresses.poolManager\");\n",
+   "replace": "\n"
+  },
+  {
+   "id": "G23",
+   "desc": "(j) PositionManager pin dropped",
+   "find": "        _requirePinned(c.positionManager, ArcK.POSITION_MANAGER, \"addresses.positionManager\");\n",
+   "replace": "\n"
+  },
+  {
+   "id": "G24",
+   "desc": "(j) Universal Router pin dropped",
+   "find": "        _requirePinned(c.universalRouter, ArcK.UNIVERSAL_ROUTER, \"addresses.universalRouter\");\n",
+   "replace": "\n"
+  },
+  {
+   "id": "G25",
+   "desc": "(j) USDC pin dropped",
+   "find": "        _requirePinned(c.usdc, ArcK.USDC, \"deploy.usdc\");\n",
+   "replace": "\n"
+  },
+  {
+   "id": "G26",
+   "desc": "(j) CREATE2 deployer pin dropped",
+   "find": "        _requirePinned(c.create2Deployer, ArcK.CREATE2_DEPLOYER, \"addresses.create2Deployer\");\n",
+   "replace": "\n"
+  },
+  {
+   "id": "G27",
+   "desc": "(j) ARGUS fee-on-transfer exception pin dropped",
+   "find": "        _requirePinned(c.argusFeeOnTransferException, ArcK.ARGUS_TOKEN, \"addresses.argusFeeOnTransferException\");\n",
+   "replace": "\n"
+  },
+  {
+   "id": "G28",
+   "desc": "(j) _requirePinned compares the value with itself",
+   "find": "            got == want,\n",
+   "replace": "            got == got,\n"
+  },
+  {
+   "id": "G29",
+   "desc": "(j) canonical safeChecks rows not checked",
+   "find": "        _requireCanonicalSafeRows(c);\n    }\n",
+   "replace": "    }\n"
+  },
+  {
+   "id": "G30",
+   "desc": "(j) a singleton/handler row matches on its address alone",
+   "find": "            if (a == as_[j] && _strEq(v, vs[j]) && h == hs[j]) return true;",
+   "replace": "            if (a == as_[j]) return true;"
+  },
+  {
+   "id": "G31",
+   "desc": "(j) a singleton/handler row matches without its address",
+   "find": "            if (a == as_[j] && _strEq(v, vs[j]) && h == hs[j]) return true;",
+   "replace": "            if (_strEq(v, vs[j]) && h == hs[j]) return true;"
+  },
+  {
+   "id": "G32",
+   "desc": "(j) a singleton/handler row matches without its code hash",
+   "find": "            if (a == as_[j] && _strEq(v, vs[j]) && h == hs[j]) return true;",
+   "replace": "            if (a == as_[j] && _strEq(v, vs[j])) return true;"
+  },
+  {
+   "id": "G33",
+   "desc": "(j) the handler rows are not checked",
+   "find": "        for (uint256 i; i < c.safeFallbackHandlers.length; ++i) {\n            require(\n                _isRow(",
+   "replace": "        for (uint256 i; i < 0; ++i) {\n            require(\n                _isRow("
+  },
+  {
+   "id": "G34",
+   "desc": "(j) the singleton rows are not checked",
+   "find": "        for (uint256 i; i < c.safeSingletons.length; ++i) {\n            require(\n                _isRow(",
+   "replace": "        for (uint256 i; i < 0; ++i) {\n            require(\n                _isRow("
+  },
+  {
+   "id": "G35",
+   "desc": "(j) a proxy row matches without its version",
+   "find": "                if (_strEq(c.safeProxyVersions[i], k.proxyVersions[j]) && c.safeProxyCodeHashes[i] == k.proxyCodeHashes[j]) {",
+   "replace": "                if (c.safeProxyCodeHashes[i] == k.proxyCodeHashes[j]) {"
+  },
+  {
+   "id": "G36",
+   "desc": "(j) a proxy row matches without its code hash",
+   "find": "                if (_strEq(c.safeProxyVersions[i], k.proxyVersions[j]) && c.safeProxyCodeHashes[i] == k.proxyCodeHashes[j]) {",
+   "replace": "                if (_strEq(c.safeProxyVersions[i], k.proxyVersions[j])) {"
+  },
+  {
+   "id": "G37",
+   "desc": "(j) _requireReady never calls the Arc pins",
+   "find": "        _requireArcPins(c); // last, so every earlier refusal keeps its message\n",
+   "replace": "\n"
+  },
+  {
+   "id": "G38",
+   "desc": "(j) the production canonical rows are replaced by the config's own (a config pins itself)",
+   "find": "        (k.singletons, k.singletonVersions, k.singletonCodeHashes) = ArcK.safeSingletons();",
+   "replace": "        (k.singletons, k.singletonVersions, k.singletonCodeHashes) = (new address[](0), new string[](0), new bytes32[](0));"
+  },
+  {
+   "id": "G39",
+   "desc": "(j) round 1 M2: quotes.USDC.address pin dropped",
+   "find": "        _requirePinned(c.quoteUsdc, ArcK.USDC, \"quotes.USDC.address\");\n",
+   "replace": "\n"
+  },
+  {
+   "id": "G40",
+   "desc": "(j) r2: a quoteOrder symbol not compared",
+   "find": "            _requireMeasured(_strEq(order[i], q[i].symbol), string.concat(\".quoteOrder[\", vm.toString(i), \"]\"));",
+   "replace": "            _requireMeasured(true, string.concat(\".quoteOrder[\", vm.toString(i), \"]\"));"
+  },
+  {
+   "id": "G41",
+   "desc": "(j) r2: a quote address not compared",
+   "find": "            _requireMeasured(vm.parseJsonAddress(j, string.concat(p, \".address\")) == q[i].token, string.concat(p, \".address\"));",
+   "replace": "            _requireMeasured(true, string.concat(p, \".address\"));"
+  },
+  {
+   "id": "G42",
+   "desc": "(j) r2: isUsd not compared",
+   "find": "            _requireMeasured(vm.parseJsonBool(j, string.concat(p, \".isUsd\")) == q[i].isUsd, string.concat(p, \".isUsd\"));",
+   "replace": "            _requireMeasured(true, string.concat(p, \".isUsd\"));"
+  },
+  {
+   "id": "G43",
+   "desc": "(j) r2: admitAtDeploy not compared",
+   "find": "                vm.parseJsonBool(j, string.concat(p, \".admitAtDeploy\")) == q[i].admitAtDeploy,",
+   "replace": "                true,"
+  },
+  {
+   "id": "G44",
+   "desc": "(j) r2: flags not compared",
+   "find": "            _requireMeasured(vm.parseJsonUint(j, string.concat(p, \".flags\")) == q[i].flags, string.concat(p, \".flags\"));",
+   "replace": "            _requireMeasured(true, string.concat(p, \".flags\"));"
+  },
+  {
+   "id": "G45",
+   "desc": "(j) r2: maxDeviationBps not compared",
+   "find": "                vm.parseJsonUint(j, string.concat(p, \".maxDeviationBps\")) == q[i].maxDeviationBps,",
+   "replace": "                true,"
+  },
+  {
+   "id": "G46",
+   "desc": "(j) r2: a price pool's pool address not compared",
+   "find": "                        && vm.parseJsonAddress(j, string.concat(p, \".pool\")) == e.pool\n",
+   "replace": "\n"
+  },
+  {
+   "id": "G47",
+   "desc": "(j) r2: a v4 key's fee not compared",
+   "find": "                        && vm.parseJsonUint(j, string.concat(p, \".v4Key.fee\")) == e.fee\n",
+   "replace": "\n"
+  },
+  {
+   "id": "G48",
+   "desc": "(j) r2: a v4 key's tick spacing not compared",
+   "find": "                        && vm.parseJsonInt(j, string.concat(p, \".v4Key.tickSpacing\")) == e.tickSpacing\n",
+   "replace": "\n"
+  },
+  {
+   "id": "G49",
+   "desc": "(j) r2: a price venue's kind not compared",
+   "find": "                _strEq(vm.parseJsonString(j, string.concat(p, \".kind\")), v[i].kind)\n                    && vm.parseJsonAddress(j, string.concat(p, \".factory\")) == v[i].factory,",
+   "replace": "                vm.parseJsonAddress(j, string.concat(p, \".factory\")) == v[i].factory,"
+  },
+  {
+   "id": "G50",
+   "desc": "(j) r2: a DEX factory address not compared",
+   "find": "                    && vm.parseJsonAddress(j, string.concat(p, \".factory\")) == d[i].factory\n",
+   "replace": "\n"
+  },
+  {
+   "id": "G51",
+   "desc": "(j) r2: a DEX kindId not compared",
+   "find": "                    && vm.parseJsonUint(j, string.concat(p, \".kindId\")) == d[i].kindId,",
+   "replace": "                    && true,"
+  },
+  {
+   "id": "G52",
+   "desc": "(j) r2: basket constituents not compared",
+   "find": "                keccak256(abi.encode(vm.parseJsonAddressArray(j, string.concat(p, \".constituentAddresses\"))))\n                    == keccak256(abi.encode(b[i].constituents)),",
+   "replace": "                true,"
+  },
+  {
+   "id": "G53",
+   "desc": "(j) r2: the Zap whitelist not compared",
+   "find": "            keccak256(abi.encode(vm.parseJsonAddressArray(j, \".zapPoolWhitelist\")))\n                == keccak256(abi.encode(ArcK.zapPoolWhitelist())),",
+   "replace": "            true,"
+  },
+  {
+   "id": "G54",
+   "desc": "(j) r2v: basket name not compared",
+   "find": "            _requireMeasured(_strEq(vm.parseJsonString(j, string.concat(p, \".name\")), b[i].name), string.concat(p, \".name\"));",
+   "replace": "            _requireMeasured(true, string.concat(p, \".name\"));"
+  },
+  {
+   "id": "G55",
+   "desc": "(j) r2v: basket symbol not compared",
+   "find": "            _requireMeasured(_strEq(vm.parseJsonString(j, string.concat(p, \".symbol\")), b[i].symbol), string.concat(p, \".symbol\"));",
+   "replace": "            _requireMeasured(true, string.concat(p, \".symbol\"));"
+  },
+  {
+   "id": "G56",
+   "desc": "(j) r2v: launchFee not compared",
+   "find": "        _requireMeasured(vm.parseJsonUint(j, \".line.launchFee\") == ArcK.LAUNCH_FEE, \".line.launchFee\");",
+   "replace": "        _requireMeasured(true, \".line.launchFee\");"
+  },
+  {
+   "id": "G57",
+   "desc": "(j) r2v: treasuryBps not compared",
+   "find": "        _requireMeasured(vm.parseJsonUint(j, \".line.treasuryBps\") == ArcK.TREASURY_BPS, \".line.treasuryBps\");",
+   "replace": "        _requireMeasured(true, \".line.treasuryBps\");"
+  },
+  {
+   "id": "G58",
+   "desc": "(j) r2v: quoteOrder length not compared",
+   "find": "        _requireMeasured(order.length == q.length, \".quoteOrder\");",
+   "replace": "        _requireMeasured(true, \".quoteOrder\");"
+  },
+  {
+   "id": "G59",
+   "desc": "(j) r2v: a price pool's factory not compared",
+   "find": "                    vm.parseJsonAddress(j, string.concat(p, \".factory\")) == e.factory\n                        && vm.parseJsonAddress(j, string.concat(p, \".pool\")) == e.pool",
+   "replace": "                    vm.parseJsonAddress(j, string.concat(p, \".pool\")) == e.pool"
+  },
+  {
+   "id": "G60",
+   "desc": "(j) r2v: a v4 key's currency1 not compared",
+   "find": "                        && vm.parseJsonAddress(j, string.concat(p, \".v4Key.currency1\")) == e.currency1\n",
+   "replace": "\n"
+  },
+  {
+   "id": "G61",
+   "desc": "(j) r2v: a v4 key's hooks not compared",
+   "find": "                        && vm.parseJsonAddress(j, string.concat(p, \".v4Key.hooks\")) == address(0),",
+   "replace": "                        && true,"
+  },
+  {
+   "id": "G62",
+   "desc": "(j) r2v: a price venue's factory not compared",
+   "find": "                    && vm.parseJsonAddress(j, string.concat(p, \".factory\")) == v[i].factory,",
+   "replace": "                    && true,"
+  },
+  {
+   "id": "G63",
+   "desc": "(j) r2v: the predicted line is not compared with the config's predictions",
+   "find": "                _lineAt(l, i) == _lineAt(want, i),",
+   "replace": "                true,"
+  }
+ ]
+}

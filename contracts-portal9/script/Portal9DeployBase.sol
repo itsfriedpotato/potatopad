@@ -1,0 +1,918 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.26;
+
+import {Script, console2} from "forge-std/Script.sol";
+import {IPoolManager} from "v4-core/interfaces/IPoolManager.sol";
+import {IPositionManager} from "v4-periphery/src/interfaces/IPositionManager.sol";
+import {ArgusV6LineControl} from "../src/ArgusV6LineControl.sol";
+import {ArgusV6QuoteRegistry} from "../src/ArgusV6QuoteRegistry.sol";
+import {ArgusV6FeeRouter} from "../src/ArgusV6FeeRouter.sol";
+import {ArgusV6LaneExecutor} from "../src/ArgusV6LaneExecutor.sol";
+import {ArgusV6IdentityClaims} from "../src/ArgusV6IdentityClaims.sol";
+import {ArgusV6CreatorRegistry} from "../src/ArgusV6CreatorRegistry.sol";
+import {ArgusV6TakeoverDesk} from "../src/ArgusV6TakeoverDesk.sol";
+import {ArgusV6TokenFactory} from "../src/factories/ArgusV6TokenFactory.sol";
+import {ArgusV6PartsFactory} from "../src/factories/ArgusV6PartsFactory.sol";
+import {ArgusV6HookFactory} from "../src/factories/ArgusV6HookFactory.sol";
+import {ArgusV6BasketFactory} from "../src/factories/ArgusV6BasketFactory.sol";
+import {ArgusV6Zap} from "../src/ArgusV6Zap.sol";
+import {ArgusV6UniV3TwapReader} from "../src/readers/ArgusV6UniV3TwapReader.sol";
+import {ArgusV6AeroLiteTwapReader} from "../src/readers/ArgusV6AeroLiteTwapReader.sol";
+import {ArgusV6UniV4SpotReader} from "../src/readers/ArgusV6UniV4SpotReader.sol";
+import {ArgusV6LaunchMath} from "../src/libraries/ArgusV6LaunchMath.sol";
+import {IArgusV6QuoteRegistry} from "../src/interfaces/IArgusV6QuoteRegistry.sol";
+import {IArgusV6BasketFactory} from "../src/interfaces/IArgusV6Baskets.sol";
+import {Portal9ArcConstants as ArcK} from "./Portal9ArcConstants.sol";
+
+/// @notice The deployed singletons except the Portal, in §10 step 3's order (the lock vault, step 4, is an input).
+struct Portal9Line {
+    address lineControl;
+    address quoteRegistry;
+    address feeRouter;
+    address lockVault;
+    address laneExecutor;
+    address identityClaims;
+    address creatorRegistry;
+    address takeoverDesk;
+    address tokenFactory;
+    address partsFactory;
+    address hookFactory;
+    address v3Reader;
+    address aeroReader;
+    address v4Reader;
+    address basketFactory;
+    address zap;
+    address launchMath;
+}
+
+/// @notice Everything the scripts read from `docs/portal9/deploy/portal9-deploy-config.json`.
+struct Portal9Cfg {
+    string json;
+    uint256 chainId;
+    address safe;
+    bytes32 safeCreationTx; // IA-F3b Q1 (IA-M2): `.addresses.safeCreationTx`, the Safe's creation transaction (safe_creation.py)
+    address pauser;
+    address deployer;
+    address buybackWallet;
+    address teamWallet;
+    address lockVault;
+    address create2Deployer;
+    address poolManager;
+    address positionManager;
+    address universalRouter;
+    address argusFeeOnTransferException;
+    address usdc;
+    address quoteUsdc; // (j) review round 1 M2: `.quotes.USDC.address` (that it is the only isUsd quote: `_requireMeasuredPins`)
+    address canaryTrader; // v2.22 R17c Q5: the canary's buys (a team wallet M names); only the canary needs it
+    address keeper; // v2.22 R17c Q5: the canary's cranks (the production keeper wallet); only the canary needs it
+    address[] safeSingletons; // IA3-005 (v2.24 §0.16): `.safeChecks.singletons`, the Safe singletons (from Arc)
+    string[] safeSingletonVersions; // IA-R3b Q1: `.safeChecks.singletonVersions`, each singleton's VERSION() (from Arc)
+    address[] safeFallbackHandlers; // IA-R3b Q2: `.safeChecks.fallbackHandlers`, CompatibilityFallbackHandlers (Arc)
+    string[] safeFallbackHandlerVersions; // IA-R3b Q2: `.safeChecks.fallbackHandlerVersions`, each one's Safe version
+    bytes32[] safeSingletonCodeHashes; // IA-R3c 1: `.safeChecks.singletonCodeHashes`, each singleton's runtime code hash
+    bytes32[] safeFallbackHandlerCodeHashes; // IA-R3c 1: `.safeChecks.fallbackHandlerCodeHashes`, each handler's
+    string[] safeProxyVersions; // IA-F3 (V-A-02): `.safeChecks.proxyVersions`, the Safe version of each proxy code hash
+    bytes32[] safeProxyCodeHashes; // IA-F3 (V-A-02): `.safeChecks.proxyCodeHashes`, that version's SafeProxy runtime
+    address[] hotKeys; // IA-R3c 3: `.addresses.hotKeys`, every EOA that signs operationally (may be empty; M fills it);
+    //                    IA-R3d 1: the gate also treats a non-null canaryTrader and keeper as hot keys
+    address[] identitySigners; // IA3-006: `.line.identitySigners.signers` (3, ascending; empty until M fills it)
+}
+
+/// @notice (j) M's ruling 1: the canonical safeChecks rows the gate admits (`_safeCanon`; production: the generated
+///         `Portal9ArcConstants`, measure.py SAFE_SINGLETONS / SAFE_FALLBACK_HANDLERS and safe_creation.py
+///         CANONICAL_PROXY_CODE_HASHES). Each config row must be one of these, (address, version, code hash) together.
+struct Portal9SafeCanon {
+    address[] singletons;
+    string[] singletonVersions;
+    bytes32[] singletonCodeHashes;
+    address[] handlers;
+    string[] handlerVersions;
+    bytes32[] handlerCodeHashes;
+    string[] proxyVersions;
+    bytes32[] proxyCodeHashes;
+}
+
+/// @notice The Safe v1.4.1 / v1.5.0 views the deploy gate reads (IA3-005; identical in both versions). Every one is called with a low-level staticcall, so a
+///         contract without it fails the check instead of being skipped.
+interface ISafe141 {
+    function getOwners() external view returns (address[] memory);
+    function getThreshold() external view returns (uint256);
+    function getModulesPaginated(address start, uint256 pageSize) external view returns (address[] memory, address);
+    // forge-lint: disable-next-line(mixed-case-function)
+    function VERSION() external view returns (string memory);
+    function nonce() external view returns (uint256);
+}
+
+/// @title Portal9DeployBase - shared core of the Portal 9 deploy scripts (spec v2.18 §10, R17)
+/// @notice NO KEYS: the scripts take addresses only. `vm.startBroadcast(deployer)` names the sender; nothing is signed
+///         unless the operator runs `forge script` with `--broadcast` and a wallet flag, which these scripts never
+///         require for a simulation. Every input comes from the deploy config JSON (`PORTAL9_CONFIG` may point at another
+///         file under docs/portal9, e.g. the anvil rehearsal config; since (j) it must still be chain 5042 with Arc's
+///         known infrastructure addresses, so a testnet config is refused).
+///         FAIL CLOSED (v2.18 Q6): every entry point that reads the chain calls `_requireReady`; the offline ones (both
+///         predictions, Portal9SafeBundle) call `_requireNonNull` and, since (j), `_requireArcPins`. `_requireReady`
+///         reverts while any required address is
+///         null, or has no code where code is required (the Safe, the lock vault), or the chain id differs, or (IA3-005,
+///         v2.24 §0.16; IA-R3b; IA-R3c) the Safe is not a Safe v1.4.1 or v1.5.0 proxy with the §7 shape, its
+///         singleton's (or non-zero fallback handler's) code is not the recorded code, or the pauser or a hot key
+///         (`hotKeys` ∪ a non-null `canaryTrader` / `keeper`, IA-R3d) is one of its owners, or (IA-F3, V-A-02) the
+///         Safe's own code is not the recorded SafeProxy code of its version, or (IA-F3b) its `nonce()` is not the
+///         number of Safe transactions expected by then (`_expectedSafeNonce`: 0 at stages A and B) (`_safeChecks`),
+///         or ((j), M's ruling 1) the config's chain id, PoolManager, PositionManager, Universal Router, USDC (deploy.usdc
+///         and quotes.USDC.address), CREATE2
+///         deployer, ARGUS fee-on-transfer exception or any safeChecks row is not Arc's known value
+///         (`_requireArcPins`, against `Portal9ArcConstants`, generated from tools/deploy-config/arc_constants.py).
+///         TWO BUILDS (measured, R17): compiling with `--libraries` changes EVERY contract's CBOR metadata hash, the
+///         library's own included. So everything except the Portal is deployed from the plain build (stage A,
+///         `DeployPortal9Line`), and the Portal from the build linked to the library's precomputed CREATE2 address
+///         (stage B, `DeployPortal9Portal`, R8 / v2.14 Q-R8-10). Nothing in this base references the Portal's creation
+///         code, so a plain-build script never needs (or auto-deploys) the library.
+abstract contract Portal9DeployBase is Script {
+    string internal constant DEFAULT_CONFIG = "/../docs/portal9/deploy/portal9-deploy-config.json";
+    string internal constant DEFAULT_PREDICTED = "/../docs/portal9/deploy/portal9-predicted-addresses.json";
+    uint256 internal constant N_LINE = 16; // CREATE2 deploys in stage A (the lock vault is an input, not deployed)
+
+    // IA3-005 (v2.24 §0.16, GOV-04): the Safe that binds every §7 power must be a Safe proxy, threshold >= 2, no module,
+    // no guard, the deploy key not an owner. IA-R3b (M's Q1 answer): Safe v1.4.1 AND v1.5.0, plain and L2, and nothing
+    // else. IA-R3c (M's answers to IA-R3b Q2 / Q3 / Q5): the singleton's and a non-zero fallback handler's code hash
+    // equal the config's; the v1.5.0 module-guard slot is empty on every version; no hot key is an owner. Slots and
+    // sentinel from safe-smart-account (GuardManager, ModuleManager; the guard slot and the sentinel are the same in
+    // both versions). IA-F3 (IA-V-A V-A-02): every other check reads what the address answers or stores, which a
+    // contract that is not a Safe can copy (slot 0 = a listed singleton, delegating to it, plus its own entry point);
+    // check 13 requires the address's own runtime code to be the SafeProxy of its singleton's version, as measured on
+    // Arc from proxies of that version's canonical SafeProxyFactory. SafeProxy's runtime only delegates to slot 0, so
+    // the views the other checks read are then the singleton's own answers. IA-F3b (IA-F3 question 1): setup's (to,
+    // data) delegatecall can write a module or owner entry no view lists, and no check here can see it
+    // (test/deploy/fork/SafeSetupDelegatecallFork.t.sol). tools/deploy-config/safe_creation.py verifies the creation
+    // transaction off chain; check 14 (`nonce()`, the 15th) proves that nothing executed after it at stages A and B,
+    // and that exactly the runbook's Safe transactions did by the checker and the canary.
+    uint256 internal constant N_SAFE_CHECKS = 15;
+    uint256 internal constant MIN_SAFE_THRESHOLD = 2;
+    string internal constant SAFE_V141 = "1.4.1";
+    string internal constant SAFE_V150 = "1.5.0";
+    address internal constant SAFE_MODULES_SENTINEL = address(0x1);
+    /// @dev keccak256("guard_manager.guard.address"), `GuardManager.GUARD_STORAGE_SLOT` (v1.4.1 and v1.5.0).
+    bytes32 internal constant SAFE_GUARD_SLOT = 0x4a204f620c8c5ccdca3fd54d003badd85ba500436a431f0cbda4f558c93c34c8;
+    /// @dev keccak256("module_manager.module_guard.address"), Safe v1.5.0 `ModuleManager.MODULE_GUARD_STORAGE_SLOT`
+    ///      (safe-smart-account tag v1.5.0, contracts/base/ModuleManager.sol line 65; written by `setModuleGuard`,
+    ///      line 258). v1.4.1 has no module guard and never reads it; IA-R3c 2 requires it empty there too.
+    bytes32 internal constant SAFE_MODULE_GUARD_SLOT =
+        0xb104e0b93118902c651344349b610029d694cfdec91c589c91ebafbcd0289947;
+    /// @dev keccak256("fallback_manager.handler.address"), `FallbackManager.FALLBACK_HANDLER_STORAGE_SLOT` (v1.4.1
+    ///      contracts/base/FallbackManager.sol line 14; v1.5.0 line 13).
+    bytes32 internal constant SAFE_FALLBACK_HANDLER_SLOT =
+        0x6c9a6c4a39284e37ed1cf53d337577d14212a4870fb976a4366c693b939918d5;
+    /// @dev IA-F3b: the Safe's expected `nonce()` for the checker and the canary (runbook §5.3: 3 at step 10 and 12.2,
+    ///      11 at steps 12.5-12.7, 12 at step 12.11, plus each rejection executed). Unset: no nonce matches, check 14
+    ///      fails. Stages A and B override `_expectedSafeNonce` with 0 and do not read it.
+    string internal constant SAFE_NONCE_ENV = "PORTAL9_SAFE_NONCE";
+    uint256 internal constant SAFE_NONCE_UNSET = type(uint256).max;
+    string internal constant SAFE_CREATION_TX_NULL =
+        "Portal9: config addresses.safeCreationTx is null - record the Safe's creation transaction and verify it (tools/portal9-deploy safe-creation) before running (IA-F3b)";
+
+    // ================================================================ config
+    function _configPath() internal view returns (string memory) {
+        return vm.envOr("PORTAL9_CONFIG", string.concat(vm.projectRoot(), DEFAULT_CONFIG));
+    }
+
+    function _predictedPath() internal view returns (string memory) {
+        return vm.envOr("PORTAL9_PREDICTED", string.concat(vm.projectRoot(), DEFAULT_PREDICTED));
+    }
+
+    /// @dev JSON `null` decodes to address(0) through `parseJson` (measured); `parseJsonAddress` would revert instead.
+    ///      PH-3 (pre-handoff review 2026-10-06 (h)): anything else must be exactly a 0x-prefixed 40-hex-digit string
+    ///      naming that address. Without this, a typo decoded silently to a different non-null address (41 hex digits,
+    ///      or a non-hex string, as dynamic bytes: its 0x20 offset word; 39 digits, zero-padded; a JSON number), and
+    ///      no gate caught it for the addresses that need no code (pauser, the two router wallets, ...).
+    function _addr(string memory json, string memory key) internal pure returns (address a) {
+        bytes memory raw = vm.parseJson(json, key);
+        require(raw.length == 32, string.concat("Portal9: config ", key, " is not null or a 20-byte hex address"));
+        a = abi.decode(raw, (address));
+        if (a == address(0)) return a; // null: refused later by _nonNull wherever the address is required
+        string memory s = vm.parseJsonString(json, key);
+        require(
+            bytes(s).length == 42 && bytes(s)[0] == "0" && (bytes(s)[1] == "x" || bytes(s)[1] == "X")
+                && vm.parseAddress(s) == a,
+            string.concat("Portal9: config ", key, " is not null or a 0x-prefixed 40-hex-digit address")
+        );
+    }
+
+    /// @dev IA-F3b Q1 (IA-M2): JSON `null` decodes to bytes32(0) (measured); a 32-byte hex string to itself. Anything
+    ///      else (a shorter hex string decodes as dynamic bytes, > 32 bytes) refuses; an absent key reverts.
+    function _hash(string memory json, string memory key) internal pure returns (bytes32) {
+        bytes memory raw = vm.parseJson(json, key);
+        require(raw.length == 32, string.concat("Portal9: config ", key, " is not null or a 32-byte hash"));
+        return abi.decode(raw, (bytes32));
+    }
+
+    function _loadConfig(string memory path) internal view returns (Portal9Cfg memory c) {
+        c.json = vm.readFile(path);
+        c.chainId = vm.parseJsonUint(c.json, ".chainId");
+        c.safe = _addr(c.json, ".addresses.safe");
+        c.safeCreationTx = _hash(c.json, ".addresses.safeCreationTx"); // absent key: reverts
+        // IA-F3b Q1 (IA-M2): a config that names a Safe names its creation transaction. Checked here, at load, so every
+        // entry point that reads a config refuses it; `_requireNonNull` repeats it for configs built in memory.
+        require(c.safe == address(0) || c.safeCreationTx != bytes32(0), SAFE_CREATION_TX_NULL);
+        c.pauser = _addr(c.json, ".addresses.pauser");
+        c.deployer = _addr(c.json, ".addresses.deployer");
+        c.buybackWallet = _addr(c.json, ".addresses.buybackWallet");
+        c.teamWallet = _addr(c.json, ".addresses.teamWallet");
+        c.lockVault = _addr(c.json, ".addresses.lockVault");
+        c.create2Deployer = _addr(c.json, ".addresses.create2Deployer");
+        c.poolManager = _addr(c.json, ".addresses.poolManager");
+        c.positionManager = _addr(c.json, ".addresses.positionManager");
+        c.universalRouter = _addr(c.json, ".addresses.universalRouter");
+        c.argusFeeOnTransferException = _addr(c.json, ".addresses.argusFeeOnTransferException");
+        c.usdc = _addr(c.json, ".deploy.usdc");
+        c.quoteUsdc = _addr(c.json, ".quotes.USDC.address"); // absent key: reverts
+        c.canaryTrader = _addr(c.json, ".addresses.canaryTrader");
+        c.keeper = _addr(c.json, ".addresses.keeper");
+        c.safeSingletons = vm.parseJsonAddressArray(c.json, ".safeChecks.singletons"); // absent key: reverts
+        c.safeSingletonVersions = vm.parseJsonStringArray(c.json, ".safeChecks.singletonVersions"); // absent: reverts
+        c.safeFallbackHandlers = vm.parseJsonAddressArray(c.json, ".safeChecks.fallbackHandlers"); // absent: reverts
+        c.safeFallbackHandlerVersions = vm.parseJsonStringArray(c.json, ".safeChecks.fallbackHandlerVersions");
+        c.safeSingletonCodeHashes = vm.parseJsonBytes32Array(c.json, ".safeChecks.singletonCodeHashes"); // absent: reverts
+        c.safeFallbackHandlerCodeHashes = vm.parseJsonBytes32Array(c.json, ".safeChecks.fallbackHandlerCodeHashes");
+        c.safeProxyVersions = vm.parseJsonStringArray(c.json, ".safeChecks.proxyVersions"); // absent key: reverts
+        c.safeProxyCodeHashes = vm.parseJsonBytes32Array(c.json, ".safeChecks.proxyCodeHashes"); // absent key: reverts
+        c.hotKeys = vm.parseJsonAddressArray(c.json, ".addresses.hotKeys"); // absent key: reverts; [] is allowed
+        c.identitySigners = vm.parseJsonAddressArray(c.json, ".line.identitySigners.signers");
+    }
+
+    /// @notice v2.18 Q6: refuse to run while any required address is null or has no code where code is required.
+    function _requireReady(Portal9Cfg memory c) internal view {
+        _requireNonNull(c);
+        require(block.chainid == c.chainId, "Portal9: block.chainid differs from the config's chainId");
+        _hasCode(c.safe, "safe");
+        _hasCode(c.lockVault, "lockVault");
+        _hasCode(c.create2Deployer, "create2Deployer");
+        _hasCode(c.poolManager, "poolManager");
+        _hasCode(c.positionManager, "positionManager");
+        _requireSafe(c);
+        _requireArcPins(c); // last, so every earlier refusal keeps its message
+    }
+
+    // ================================================================ (j) Arc's known values
+    /// @notice (j) M's ruling 1: the same pins as tools/deploy-config/arc_constants.py, in the gate. Before (j) the gate
+    ///         read these from the config only, so a config edited to another PoolManager, router, USDC or Safe
+    ///         singleton deployed and checked green against itself (pre-handoff Low 11). ONE source of truth: every
+    ///         constant comes from `Portal9ArcConstants`, which arc_constants.py generates (`--write-sol`) and whose
+    ///         drift fails test_arc_constants.py. Permit2 is not a config key: the canary trade compiles in
+    ///         `Portal9ArcConstants.PERMIT2` itself. The measured values the Safe bundles send (quotes, pools, factories,
+    ///         baskets, Zap whitelist) are `_requireMeasuredPins` (review round 2).
+    ///         (j) review round 1: the offline entry points (both predictions, Portal9SafeBundle) call it too, after
+    ///         `_requireNonNull`; it reads no chain state.
+    function _requireArcPins(Portal9Cfg memory c) internal view {
+        require(
+            c.chainId == ArcK.CHAIN_ID,
+            string.concat(
+                "Portal9: config chainId is not Arc mainnet's ", vm.toString(ArcK.CHAIN_ID), " (Portal9ArcConstants, (j))"
+            )
+        );
+        _requirePinned(c.poolManager, ArcK.POOL_MANAGER, "addresses.poolManager");
+        _requirePinned(c.positionManager, ArcK.POSITION_MANAGER, "addresses.positionManager");
+        _requirePinned(c.universalRouter, ArcK.UNIVERSAL_ROUTER, "addresses.universalRouter");
+        _requirePinned(c.usdc, ArcK.USDC, "deploy.usdc");
+        _requirePinned(c.quoteUsdc, ArcK.USDC, "quotes.USDC.address");
+        _requirePinned(c.create2Deployer, ArcK.CREATE2_DEPLOYER, "addresses.create2Deployer");
+        _requirePinned(c.argusFeeOnTransferException, ArcK.ARGUS_TOKEN, "addresses.argusFeeOnTransferException");
+        _requireCanonicalSafeRows(c);
+    }
+
+    /// @notice (j) review round 2: the MEASURED values the Safe bundles send on chain (Portal9SafeBundle reads them
+    ///         from the config: the admitted quotes and their admission fields, each quote's price pools and full v4
+    ///         keys, the price venues' and DEX factories' addresses and kind ids, the standard baskets' constituents
+    ///         and the Zap whitelist) equal `Portal9ArcConstants` (measure.py's constants, generated by
+    ///         arc_constants.py). Exact order, as measure.py writes the file. Before, only the Python tool checked them,
+    ///         and a config edited after its check (or `forge script` run directly) reached the bundle unchecked. The
+    ///         measured-at-block numbers (TWAP windows, liquidity floors, minCrankRaw, unit amounts, the price-read gas
+    ///         cap) are not pinned. Also run by the canary scripts (`_ctx`).
+    function _requireMeasuredPins(Portal9Cfg memory c) internal view {
+        string memory j = c.json;
+        ArcK.Quote[] memory q = ArcK.quotes();
+        string[] memory order = vm.parseJsonStringArray(j, ".quoteOrder");
+        _requireMeasured(order.length == q.length, ".quoteOrder");
+        for (uint256 i; i < q.length; ++i) {
+            _requireMeasured(_strEq(order[i], q[i].symbol), string.concat(".quoteOrder[", vm.toString(i), "]"));
+            string memory p = string.concat(".quotes.", q[i].symbol);
+            _requireMeasured(vm.parseJsonAddress(j, string.concat(p, ".address")) == q[i].token, string.concat(p, ".address"));
+            _requireMeasured(vm.parseJsonBool(j, string.concat(p, ".isUsd")) == q[i].isUsd, string.concat(p, ".isUsd"));
+            _requireMeasured(
+                vm.parseJsonBool(j, string.concat(p, ".admitAtDeploy")) == q[i].admitAtDeploy,
+                string.concat(p, ".admitAtDeploy")
+            );
+            _requireMeasured(vm.parseJsonUint(j, string.concat(p, ".flags")) == q[i].flags, string.concat(p, ".flags"));
+            _requireMeasured(
+                vm.parseJsonUint(j, string.concat(p, ".maxDeviationBps")) == q[i].maxDeviationBps,
+                string.concat(p, ".maxDeviationBps")
+            );
+        }
+        ArcK.PricePool[] memory pp = ArcK.pricePools();
+        uint256 k;
+        for (uint256 i; i < q.length; ++i) {
+            string memory base = string.concat(".quotes.", q[i].symbol, ".pricePools");
+            uint256 n = _jsonLen(j, base);
+            uint256 want;
+            for (uint256 x; x < pp.length; ++x) {
+                if (pp[x].quote == i) ++want;
+            }
+            _requireMeasured(n == want, base);
+            for (uint256 x; x < n; ++x) {
+                string memory p = string.concat(base, "[", vm.toString(x), "]");
+                ArcK.PricePool memory e = pp[k++];
+                _requireMeasured(
+                    vm.parseJsonAddress(j, string.concat(p, ".factory")) == e.factory
+                        && vm.parseJsonAddress(j, string.concat(p, ".pool")) == e.pool
+                        && vm.parseJsonAddress(j, string.concat(p, ".v4Key.currency0")) == e.currency0
+                        && vm.parseJsonAddress(j, string.concat(p, ".v4Key.currency1")) == e.currency1
+                        && vm.parseJsonUint(j, string.concat(p, ".v4Key.fee")) == e.fee
+                        && vm.parseJsonInt(j, string.concat(p, ".v4Key.tickSpacing")) == e.tickSpacing
+                        && vm.parseJsonAddress(j, string.concat(p, ".v4Key.hooks")) == address(0),
+                    p
+                );
+            }
+        }
+        ArcK.Venue[] memory v = ArcK.priceVenues();
+        _requireMeasured(_jsonLen(j, ".priceVenues") == v.length, ".priceVenues");
+        for (uint256 i; i < v.length; ++i) {
+            string memory p = string.concat(".priceVenues[", vm.toString(i), "]");
+            _requireMeasured(
+                _strEq(vm.parseJsonString(j, string.concat(p, ".kind")), v[i].kind)
+                    && vm.parseJsonAddress(j, string.concat(p, ".factory")) == v[i].factory,
+                p
+            );
+        }
+        ArcK.DexFactory[] memory d = ArcK.dexFactories();
+        _requireMeasured(_jsonLen(j, ".line.dexFactories") == d.length, ".line.dexFactories");
+        for (uint256 i; i < d.length; ++i) {
+            string memory p = string.concat(".line.dexFactories[", vm.toString(i), "]");
+            _requireMeasured(
+                _strEq(vm.parseJsonString(j, string.concat(p, ".kind")), d[i].kind)
+                    && vm.parseJsonAddress(j, string.concat(p, ".factory")) == d[i].factory
+                    && vm.parseJsonUint(j, string.concat(p, ".kindId")) == d[i].kindId,
+                p
+            );
+        }
+        ArcK.Basket[] memory b = ArcK.baskets();
+        _requireMeasured(_jsonLen(j, ".baskets") == b.length, ".baskets");
+        for (uint256 i; i < b.length; ++i) {
+            string memory p = string.concat(".baskets[", vm.toString(i), "]");
+            _requireMeasured(_strEq(vm.parseJsonString(j, string.concat(p, ".name")), b[i].name), string.concat(p, ".name"));
+            _requireMeasured(_strEq(vm.parseJsonString(j, string.concat(p, ".symbol")), b[i].symbol), string.concat(p, ".symbol"));
+            _requireMeasured(
+                keccak256(abi.encode(vm.parseJsonAddressArray(j, string.concat(p, ".constituentAddresses"))))
+                    == keccak256(abi.encode(b[i].constituents)),
+                string.concat(p, ".constituentAddresses")
+            );
+        }
+        _requireMeasured(
+            keccak256(abi.encode(vm.parseJsonAddressArray(j, ".zapPoolWhitelist")))
+                == keccak256(abi.encode(ArcK.zapPoolWhitelist())),
+            ".zapPoolWhitelist"
+        );
+        // (j) r2 verify: the two spec §10 step 4 values the configure bundle sets
+        _requireMeasured(vm.parseJsonUint(j, ".line.launchFee") == ArcK.LAUNCH_FEE, ".line.launchFee");
+        _requireMeasured(vm.parseJsonUint(j, ".line.treasuryBps") == ArcK.TREASURY_BPS, ".line.treasuryBps");
+    }
+
+    /// @notice (j) r2 verify: the predicted file's line is exactly this config's CREATE2 predictions (plain build), so
+    ///         every constructor argument (the Safe, the pauser, the wallets, the ARGUS exception, ...) and every `to` the
+    ///         bundle uses is the config's. Before, a config edited after deploy (e.g. `buybackWallet`) went into the
+    ///         bundle's `setWallets` with only the Python tool to stop it.
+    function _requireLineIsPredicted(Portal9Cfg memory c, Portal9Line memory l) internal pure {
+        (,,, Portal9Line memory want) = _lineSpec(c);
+        for (uint256 i; i < N_LINE; ++i) {
+            require(
+                _lineAt(l, i) == _lineAt(want, i),
+                "Portal9: the predicted file's line is not this config's CREATE2 predictions (a constructor argument changed?) ((j))"
+            );
+        }
+    }
+
+    function _requireMeasured(bool ok, string memory path) internal pure {
+        require(ok, string.concat("Portal9: config ", path, " is not Arc's measured value (Portal9ArcConstants, (j))"));
+    }
+
+    /// @dev The length of the JSON array at `path` (0 if absent).
+    function _jsonLen(string memory json, string memory path) internal view returns (uint256 n) {
+        while (vm.keyExistsJson(json, string.concat(path, "[", vm.toString(n), "]"))) {
+            ++n;
+        }
+    }
+
+    function _requirePinned(address got, address want, string memory key) internal pure {
+        require(
+            got == want,
+            string.concat(
+                "Portal9: config ", key, " is ", vm.toString(got), ", not Arc's ", vm.toString(want), " (Portal9ArcConstants, (j))"
+            )
+        );
+    }
+
+    /// @notice The canonical safeChecks rows. Virtual only so the offline gate tests (IA3DeployChecks) can run every
+    ///         Safe check over stand-in singletons; no script overrides it.
+    function _safeCanon() internal view virtual returns (Portal9SafeCanon memory k) {
+        (k.singletons, k.singletonVersions, k.singletonCodeHashes) = ArcK.safeSingletons();
+        (k.handlers, k.handlerVersions, k.handlerCodeHashes) = ArcK.safeFallbackHandlers();
+        (k.proxyVersions, k.proxyCodeHashes) = ArcK.safeProxyCodeHashes();
+    }
+
+    /// @notice PH-7 in the gate ((j)): every safeChecks row the Safe checks trust (singletons, fallback handlers, proxy
+    ///         code hashes) is a canonical one, as a whole row. `_requireNonNull` (run first) gives equal lengths.
+    function _requireCanonicalSafeRows(Portal9Cfg memory c) internal view {
+        Portal9SafeCanon memory k = _safeCanon();
+        for (uint256 i; i < c.safeSingletons.length; ++i) {
+            require(
+                _isRow(
+                    c.safeSingletons[i],
+                    c.safeSingletonVersions[i],
+                    c.safeSingletonCodeHashes[i],
+                    k.singletons,
+                    k.singletonVersions,
+                    k.singletonCodeHashes
+                ),
+                "Portal9: config safeChecks lists a singleton (address, version, code hash) that is not a canonical Safe deployment (PH-7, (j))"
+            );
+        }
+        for (uint256 i; i < c.safeFallbackHandlers.length; ++i) {
+            require(
+                _isRow(
+                    c.safeFallbackHandlers[i],
+                    c.safeFallbackHandlerVersions[i],
+                    c.safeFallbackHandlerCodeHashes[i],
+                    k.handlers,
+                    k.handlerVersions,
+                    k.handlerCodeHashes
+                ),
+                "Portal9: config safeChecks lists a fallback handler (address, version, code hash) that is not a canonical Safe deployment (PH-7, (j))"
+            );
+        }
+        for (uint256 i; i < c.safeProxyVersions.length; ++i) {
+            bool found;
+            for (uint256 j; j < k.proxyVersions.length; ++j) {
+                if (_strEq(c.safeProxyVersions[i], k.proxyVersions[j]) && c.safeProxyCodeHashes[i] == k.proxyCodeHashes[j]) {
+                    found = true;
+                }
+            }
+            require(
+                found,
+                "Portal9: config safeChecks lists a proxy (version, code hash) that is not a canonical SafeProxy runtime (PH-7, (j))"
+            );
+        }
+    }
+
+    function _isRow(
+        address a,
+        string memory v,
+        bytes32 h,
+        address[] memory as_,
+        string[] memory vs,
+        bytes32[] memory hs
+    ) internal pure returns (bool) {
+        for (uint256 j; j < as_.length; ++j) {
+            if (a == as_[j] && _strEq(v, vs[j]) && h == hs[j]) return true;
+        }
+        return false;
+    }
+
+    /// @notice IA-F3b: the number of Safe transactions the Safe must have executed (its `nonce()`) at this entry point.
+    ///         Default: `PORTAL9_SAFE_NONCE` (the checker, the canary); unset, `SAFE_NONCE_UNSET`, which no Safe reaches,
+    ///         so check 14 fails closed. `DeployPortal9Line` and `DeployPortal9Portal` return 0: a fresh Safe, so its
+    ///         storage is exactly what its creation transaction (verified by safe_creation.py) wrote.
+    function _expectedSafeNonce() internal view virtual returns (uint256) {
+        return vm.envOr(SAFE_NONCE_ENV, SAFE_NONCE_UNSET);
+    }
+
+    /// @notice IA-R3b Q1: the Safe versions the gate admits, compiled in (a config cannot widen it).
+    function _safeVersionAdmitted(string memory v) internal pure returns (bool) {
+        return _strEq(v, SAFE_V141) || _strEq(v, SAFE_V150);
+    }
+
+    function _strEq(string memory a, string memory b) internal pure returns (bool) {
+        return keccak256(bytes(a)) == keccak256(bytes(b));
+    }
+
+    /// @notice IA3-005 (v2.24 §0.16; §7, §10 step 1, GOV-04) and IA-R3b: every Safe check, fail closed. A view that
+    ///         reverts or answers malformed data FAILS its check (nothing is skipped). The checker logs each; the gate
+    ///         reverts on the first that fails, with its message. The proxy's version is the one the config records for
+    ///         its singleton (slot 0); the checks that depend on the version (the fallback handler) fail while it is not
+    ///         established. Code hashes are `extcodehash` of the live address (IA-R3c 1): an address whose code was
+    ///         replaced, or that has none, fails. Check 13 (IA-F3, V-A-02) is the Safe's OWN code: without it, every
+    ///         other check is satisfiable by a contract that is not a Safe. Check 14 (IA-F3b) is its `nonce()` against
+    ///         `_expectedSafeNonce()`: storage written by a delegatecall is invisible to checks 0-13, so the creation
+    ///         transaction is verified off chain, and the nonce shows that only the expected Safe transactions ran after it.
+    function _safeChecks(Portal9Cfg memory c)
+        internal
+        view
+        returns (bool[N_SAFE_CHECKS] memory ok, string[N_SAFE_CHECKS] memory what)
+    {
+        what[0] = "Portal9: the Safe's getOwners() fails or lists no owner - not a Safe (IA3-005)";
+        what[1] = "Portal9: the deploy key is an owner of the Safe (10 step 1)";
+        what[2] = "Portal9: the Safe's threshold is below 2 (7, IA3-005)";
+        what[3] = "Portal9: the Safe has a module enabled, or getModulesPaginated() fails (7, IA3-005)";
+        what[4] = "Portal9: the Safe has a guard set (IA3-005)";
+        what[5] = "Portal9: the Safe proxy's singleton (slot 0) is not a config safeChecks.singletons entry (IA3-005)";
+        what[6] = "Portal9: the Safe's VERSION() is not its singleton's config version, or not 1.4.1 / 1.5.0 (IA-R3b)";
+        what[7] = "Portal9: the Safe has a module guard set (v1.5.0's slot, checked on every version; IA-R3c)";
+        what[8] =
+            "Portal9: the Safe's fallback handler is neither zero nor its version's config fallbackHandlers entry (IA-R3b)";
+        what[9] = "Portal9: the pauser is an owner of the Safe (7, IA-R3b)";
+        what[10] = "Portal9: the Safe's singleton's code hash is not its config singletonCodeHashes entry (IA-R3c)";
+        what[11] =
+            "Portal9: the Safe's fallback handler's code hash is not its config fallbackHandlerCodeHashes entry (IA-R3c)";
+        what[12] =
+            "Portal9: a config hotKeys entry, the canaryTrader, the keeper or the buybackWallet is an owner of the Safe (7, IA-R3c, PH-6)";
+        what[13] =
+            "Portal9: the Safe's own code is not the config proxyCodeHashes entry of its singleton's version - not a SafeProxy (V-A-02)";
+        what[14] =
+            "Portal9: the Safe's nonce() is not the expected number of executed Safe transactions (0 at stages A and B; PORTAL9_SAFE_NONCE for the checker and the canary) (IA-F3b)";
+
+        (bool s, bytes memory r) = c.safe.staticcall(abi.encodeCall(ISafe141.getOwners, ()));
+        address[] memory owners;
+        if (s && r.length >= 64) owners = abi.decode(r, (address[]));
+        ok[0] = owners.length > 0;
+        ok[1] = ok[0];
+        ok[9] = ok[0]; // IA-R3b Q3 (IA3-006's list, now the gate's too): the pauser is a separate key (§7)
+        ok[12] = ok[0]; // IA-R3c 3: no operational signer (canary trader, keeper or crank key, desk ops) is an owner
+        for (uint256 i; i < owners.length; ++i) {
+            if (owners[i] == c.deployer) ok[1] = false;
+            if (owners[i] == c.pauser) ok[9] = false;
+            for (uint256 j; j < c.hotKeys.length; ++j) {
+                if (owners[i] == c.hotKeys[j]) ok[12] = false;
+            }
+            // IA-R3d 1: hotKeys ∪ {canaryTrader, keeper}, each when non-null (null still refuses only at the canary).
+            if (c.canaryTrader != address(0) && owners[i] == c.canaryTrader) ok[12] = false;
+            if (c.keeper != address(0) && owners[i] == c.keeper) ok[12] = false;
+            // PH-6 (pre-handoff review 2026-10-06 (h)): buybackWallet is the hot ARGUS dev wallet (R-FR-3, spec §7: the
+            // hot EOA is not an owner); runbook §1 row 2 listed this as checked, and nothing checked it.
+            if (c.buybackWallet != address(0) && owners[i] == c.buybackWallet) ok[12] = false;
+        }
+
+        (s, r) = c.safe.staticcall(abi.encodeCall(ISafe141.getThreshold, ()));
+        ok[2] = s && r.length == 32 && abi.decode(r, (uint256)) >= MIN_SAFE_THRESHOLD;
+
+        // Page size 1 from the sentinel: an empty page means no module at all.
+        (s, r) = c.safe.staticcall(abi.encodeCall(ISafe141.getModulesPaginated, (SAFE_MODULES_SENTINEL, 1)));
+        if (s && r.length >= 96) {
+            (address[] memory modules,) = abi.decode(r, (address[], address));
+            ok[3] = modules.length == 0;
+        }
+
+        ok[4] = vm.load(c.safe, SAFE_GUARD_SLOT) == bytes32(0);
+
+        address singleton = address(uint160(uint256(vm.load(c.safe, bytes32(0)))));
+        string memory version; // the config's version for the proxy's singleton ("" if it lists none)
+        for (uint256 i; i < c.safeSingletons.length; ++i) {
+            if (singleton != address(0) && singleton == c.safeSingletons[i]) {
+                ok[5] = true;
+                if (i < c.safeSingletonVersions.length) version = c.safeSingletonVersions[i];
+                // IA-R3c 1: the singleton runs the code the config recorded (measure.py: = safe-deployments).
+                ok[10] = i < c.safeSingletonCodeHashes.length && singleton.codehash == c.safeSingletonCodeHashes[i];
+            }
+        }
+
+        // IA-F3 (V-A-02): the address runs exactly the SafeProxy runtime of its singleton's version (measure.py: read on
+        // Arc from proxies that version's canonical SafeProxyFactory created). No listed singleton: no version, fails.
+        if (ok[5] && _safeVersionAdmitted(version)) {
+            for (uint256 i; i < c.safeProxyVersions.length && i < c.safeProxyCodeHashes.length; ++i) {
+                if (_strEq(c.safeProxyVersions[i], version) && c.safe.codehash == c.safeProxyCodeHashes[i]) {
+                    ok[13] = true;
+                }
+            }
+        }
+
+        (s, r) = c.safe.staticcall(abi.encodeCall(ISafe141.VERSION, ()));
+        if (s && r.length >= 64 && ok[5] && _safeVersionAdmitted(version)) {
+            ok[6] = _strEq(abi.decode(r, (string)), version);
+        }
+
+        // IA-F3b: nothing but the expected Safe transactions ran since the (off-chain verified) creation.
+        (s, r) = c.safe.staticcall(abi.encodeCall(ISafe141.nonce, ()));
+        ok[14] = s && r.length == 32 && abi.decode(r, (uint256)) == _expectedSafeNonce();
+
+        // v1.5.0's ModuleManager adds a module guard. IA-R3c 2: its slot must be empty on every version (v1.4.1 never
+        // reads it, so a value there is inert today; empty costs a real Safe nothing).
+        ok[7] = vm.load(c.safe, SAFE_MODULE_GUARD_SLOT) == bytes32(0);
+
+        // IA-R3b Q2: no fallback handler, or the CompatibilityFallbackHandler of the Safe's own version; IA-R3c 1: a
+        // non-zero one runs the code the config recorded for it.
+        if (ok[6]) {
+            address handler = address(uint160(uint256(vm.load(c.safe, SAFE_FALLBACK_HANDLER_SLOT))));
+            ok[8] = handler == address(0);
+            ok[11] = ok[8];
+            for (uint256 i; i < c.safeFallbackHandlers.length && i < c.safeFallbackHandlerVersions.length; ++i) {
+                if (handler == c.safeFallbackHandlers[i] && _strEq(c.safeFallbackHandlerVersions[i], version)) {
+                    ok[8] = true;
+                    ok[11] = i < c.safeFallbackHandlerCodeHashes.length
+                        && handler.codehash == c.safeFallbackHandlerCodeHashes[i];
+                }
+            }
+        }
+    }
+
+    function _requireSafe(Portal9Cfg memory c) internal view {
+        (bool[N_SAFE_CHECKS] memory ok, string[N_SAFE_CHECKS] memory what) = _safeChecks(c);
+        for (uint256 i; i < N_SAFE_CHECKS; ++i) {
+            require(ok[i], what[i]);
+        }
+    }
+
+    /// @notice The offline half (prediction touches no chain): every required address is non-null.
+    function _requireNonNull(Portal9Cfg memory c) internal pure {
+        _nonNull(c.safe, "safe");
+        // IA-F3b Q1 (IA-M2): wherever the Safe is set, its creation transaction is recorded, at every entry point (both
+        // stages, their predictions, the bundles, the checkers, the canary). Forge cannot fetch it; safe_creation.py
+        // verifies it (runbook §5.3 step 4). This makes a forgotten hash a refusal, not a runbook slip.
+        require(c.safeCreationTx != bytes32(0), SAFE_CREATION_TX_NULL);
+        _nonNull(c.pauser, "pauser");
+        _nonNull(c.deployer, "deployer");
+        _nonNull(c.buybackWallet, "buybackWallet");
+        _nonNull(c.teamWallet, "teamWallet");
+        _nonNull(c.lockVault, "lockVault");
+        _nonNull(c.create2Deployer, "create2Deployer");
+        _nonNull(c.poolManager, "poolManager");
+        _nonNull(c.positionManager, "positionManager");
+        _nonNull(c.universalRouter, "universalRouter");
+        _nonNull(c.argusFeeOnTransferException, "argusFeeOnTransferException");
+        _nonNull(c.usdc, "deploy.usdc");
+        require(c.deployer != c.safe && c.pauser != c.safe, "Portal9: deployer / pauser must not be the Safe");
+        require(c.safeSingletons.length > 0, "Portal9: config safeChecks.singletons is empty (IA3-005)");
+        require(
+            c.safeSingletonVersions.length == c.safeSingletons.length,
+            "Portal9: config safeChecks.singletonVersions does not give one version per singleton (IA-R3b)"
+        );
+        for (uint256 i; i < c.safeSingletonVersions.length; ++i) {
+            require(
+                _safeVersionAdmitted(c.safeSingletonVersions[i]),
+                "Portal9: config safeChecks.singletonVersions lists a version other than 1.4.1 / 1.5.0 (IA-R3b)"
+            );
+        }
+        require(
+            c.safeFallbackHandlerVersions.length == c.safeFallbackHandlers.length,
+            "Portal9: config safeChecks.fallbackHandlerVersions does not give one version per handler (IA-R3b)"
+        );
+        for (uint256 i; i < c.safeFallbackHandlers.length; ++i) {
+            require(
+                c.safeFallbackHandlers[i] != address(0) && _safeVersionAdmitted(c.safeFallbackHandlerVersions[i]),
+                "Portal9: config safeChecks.fallbackHandlers lists a null handler or a version other than 1.4.1 / 1.5.0 (IA-R3b)"
+            );
+        }
+        // IA-R3c 1: one recorded code hash per singleton and per handler, none zero.
+        require(
+            c.safeSingletonCodeHashes.length == c.safeSingletons.length
+                && c.safeFallbackHandlerCodeHashes.length == c.safeFallbackHandlers.length,
+            "Portal9: config safeChecks.singletonCodeHashes / fallbackHandlerCodeHashes does not give one hash per entry (IA-R3c)"
+        );
+        for (uint256 i; i < c.safeSingletonCodeHashes.length; ++i) {
+            require(
+                c.safeSingletonCodeHashes[i] != bytes32(0), "Portal9: config safeChecks lists a zero code hash (IA-R3c)"
+            );
+        }
+        for (uint256 i; i < c.safeFallbackHandlerCodeHashes.length; ++i) {
+            require(
+                c.safeFallbackHandlerCodeHashes[i] != bytes32(0),
+                "Portal9: config safeChecks lists a zero code hash (IA-R3c)"
+            );
+        }
+        // IA-F3 (V-A-02): one non-zero SafeProxy code hash per entry, each for an admitted version.
+        require(
+            c.safeProxyVersions.length > 0 && c.safeProxyCodeHashes.length == c.safeProxyVersions.length,
+            "Portal9: config safeChecks.proxyVersions / proxyCodeHashes is empty or does not give one hash per version (V-A-02)"
+        );
+        for (uint256 i; i < c.safeProxyVersions.length; ++i) {
+            require(
+                _safeVersionAdmitted(c.safeProxyVersions[i]) && c.safeProxyCodeHashes[i] != bytes32(0),
+                "Portal9: config safeChecks.proxyVersions lists a version other than 1.4.1 / 1.5.0, or a zero proxy code hash (V-A-02)"
+            );
+        }
+        // IA-R3c 3: a hot key is a real operational EOA, never null and never the Safe.
+        for (uint256 i; i < c.hotKeys.length; ++i) {
+            require(
+                c.hotKeys[i] != address(0) && c.hotKeys[i] != c.safe,
+                "Portal9: config addresses.hotKeys lists a null address or the Safe (IA-R3c)"
+            );
+        }
+    }
+
+    /// @notice v2.22 R17c Q5: the canary (its scripts and its Safe bundles) also needs the canary trader and the keeper.
+    ///         Null refuses, as for every other address; the deploy stages and bundles 1 and 2 do not need them.
+    function _requireCanaryReady(Portal9Cfg memory c) internal pure {
+        _nonNull(c.canaryTrader, "canaryTrader");
+        _nonNull(c.keeper, "keeper");
+        require(c.canaryTrader != c.safe && c.keeper != c.safe, "Portal9: canaryTrader / keeper must not be the Safe");
+    }
+
+    function _nonNull(address a, string memory name) internal pure {
+        require(a != address(0), string.concat("Portal9: config address ", name, " is null - fill it before running"));
+    }
+
+    function _hasCode(address a, string memory name) internal view {
+        require(a.code.length > 0, string.concat("Portal9: config address ", name, " has no code on this chain"));
+    }
+
+    function _salt(Portal9Cfg memory c, string memory name) internal pure returns (bytes32) {
+        return vm.parseJsonBytes32(c.json, string.concat(".deploy.salts.", name));
+    }
+
+    // ================================================================ CREATE2 (§10 step 2)
+    function _c2Address(address create2, bytes32 salt, bytes memory initCode) internal pure returns (address) {
+        return address(uint160(uint256(keccak256(abi.encodePacked(bytes1(0xff), create2, salt, keccak256(initCode))))));
+    }
+
+    /// @dev `create2Deployer(salt ‖ initcode)` (the 0x4e59 convention, raw 20-byte return). Asserts the address equals
+    ///      the prediction. Already deployed at the prediction (a re-run after a partial broadcast): skipped.
+    function _c2Deploy(address create2, bytes32 salt, bytes memory initCode, address expected, string memory name)
+        internal
+        returns (uint256 gasUsed)
+    {
+        if (expected.code.length > 0) {
+            console2.log("  already deployed, skipped:", name, expected);
+            return 0;
+        }
+        uint256 g = gasleft();
+        (bool ok, bytes memory ret) = create2.call(abi.encodePacked(salt, initCode));
+        gasUsed = g - gasleft();
+        require(ok && ret.length == 20, string.concat("Portal9: CREATE2 deploy failed: ", name));
+        // forge-lint: disable-next-line(unsafe-typecast)
+        address a = address(bytes20(ret)); // exactly 20 bytes, checked above
+        require(a == expected, string.concat("Portal9: deployed address != prediction: ", name));
+        require(a.code.length > 0, string.concat("Portal9: no code after deploy: ", name));
+    }
+
+    // ================================================================ stage A: the line (§10 step 3, items 1-11a)
+    /// @notice Names, init codes (creation code ‖ constructor args), constructor args and predicted addresses, in
+    ///         §10 step 3's order. Dependent constructor arguments use the earlier predictions.
+    function _lineSpec(Portal9Cfg memory c)
+        internal
+        pure
+        returns (
+            string[N_LINE] memory names,
+            bytes[N_LINE] memory args,
+            bytes[N_LINE] memory codes,
+            Portal9Line memory l
+        )
+    {
+        names = [
+            "LineControl",
+            "QuoteRegistry",
+            "FeeRouter",
+            "LaneExecutor",
+            "IdentityClaims",
+            "CreatorRegistry",
+            "TakeoverDesk",
+            "TokenFactory",
+            "PartsFactory",
+            "HookFactory",
+            "UniV3TwapReader",
+            "AeroLiteTwapReader",
+            "UniV4SpotReader",
+            "BasketFactory",
+            "Zap",
+            "LaunchMath"
+        ];
+        address[N_LINE] memory a;
+        bytes[N_LINE] memory cc;
+        cc[0] = type(ArgusV6LineControl).creationCode;
+        args[0] = abi.encode(c.safe, c.pauser);
+        cc[1] = type(ArgusV6QuoteRegistry).creationCode;
+        args[1] = abi.encode(c.safe, c.argusFeeOnTransferException);
+        cc[2] = type(ArgusV6FeeRouter).creationCode;
+        args[2] = abi.encode(c.safe, IPoolManager(c.poolManager), c.buybackWallet, c.teamWallet);
+        cc[3] = type(ArgusV6LaneExecutor).creationCode;
+        args[3] = abi.encode(IPoolManager(c.poolManager), IPositionManager(c.positionManager), c.lockVault, c.deployer);
+        cc[4] = type(ArgusV6IdentityClaims).creationCode;
+        args[4] = abi.encode(c.safe, c.deployer, IPoolManager(c.poolManager));
+        cc[5] = type(ArgusV6CreatorRegistry).creationCode;
+        args[5] = abi.encode(c.safe, c.deployer);
+        for (uint256 i; i < 6; ++i) {
+            codes[i] = bytes.concat(cc[i], args[i]);
+            a[i] = _c2Address(c.create2Deployer, _salt(c, names[i]), codes[i]);
+        }
+        cc[6] = type(ArgusV6TakeoverDesk).creationCode;
+        args[6] = abi.encode(c.safe, c.deployer, c.usdc, a[5], a[2]); // registry = CreatorRegistry, router = FeeRouter
+        cc[7] = type(ArgusV6TokenFactory).creationCode;
+        args[7] = abi.encode(c.deployer);
+        cc[8] = type(ArgusV6PartsFactory).creationCode;
+        args[8] = abi.encode(c.deployer, c.poolManager, c.positionManager, a[3]);
+        cc[9] = type(ArgusV6HookFactory).creationCode;
+        args[9] = abi.encode(c.deployer);
+        cc[10] = type(ArgusV6UniV3TwapReader).creationCode;
+        cc[11] = type(ArgusV6AeroLiteTwapReader).creationCode;
+        cc[12] = type(ArgusV6UniV4SpotReader).creationCode;
+        cc[13] = type(ArgusV6BasketFactory).creationCode;
+        args[13] = abi.encode(c.safe, IArgusV6QuoteRegistry(a[1]));
+        for (uint256 i = 6; i < 14; ++i) {
+            codes[i] = bytes.concat(cc[i], args[i]);
+            a[i] = _c2Address(c.create2Deployer, _salt(c, names[i]), codes[i]);
+        }
+        cc[14] = type(ArgusV6Zap).creationCode;
+        args[14] = abi.encode(c.safe, IPoolManager(c.poolManager), IArgusV6BasketFactory(a[13]));
+        cc[15] = type(ArgusV6LaunchMath).creationCode; // no constructor, no links: the plain build's bytecode
+        for (uint256 i = 14; i < N_LINE; ++i) {
+            codes[i] = bytes.concat(cc[i], args[i]);
+            a[i] = _c2Address(c.create2Deployer, _salt(c, names[i]), codes[i]);
+        }
+        l = Portal9Line({
+            lineControl: a[0],
+            quoteRegistry: a[1],
+            feeRouter: a[2],
+            lockVault: c.lockVault,
+            laneExecutor: a[3],
+            identityClaims: a[4],
+            creatorRegistry: a[5],
+            takeoverDesk: a[6],
+            tokenFactory: a[7],
+            partsFactory: a[8],
+            hookFactory: a[9],
+            v3Reader: a[10],
+            aeroReader: a[11],
+            v4Reader: a[12],
+            basketFactory: a[13],
+            zap: a[14],
+            launchMath: a[15]
+        });
+    }
+
+    function _lineAt(Portal9Line memory l, uint256 i) internal pure returns (address) {
+        address[N_LINE] memory a = [
+            l.lineControl,
+            l.quoteRegistry,
+            l.feeRouter,
+            l.laneExecutor,
+            l.identityClaims,
+            l.creatorRegistry,
+            l.takeoverDesk,
+            l.tokenFactory,
+            l.partsFactory,
+            l.hookFactory,
+            l.v3Reader,
+            l.aeroReader,
+            l.v4Reader,
+            l.basketFactory,
+            l.zap,
+            l.launchMath
+        ];
+        return a[i];
+    }
+
+    /// @notice Stage A: the 16 CREATE2 deploys, in order, each asserted equal to its prediction. Returns the line and
+    ///         the gas of each deploy (0 if it was already there).
+    function _deployLine(Portal9Cfg memory c) internal returns (Portal9Line memory l, uint256[N_LINE] memory gasUsed) {
+        string[N_LINE] memory names;
+        bytes[N_LINE] memory codes;
+        (names,, codes, l) = _lineSpec(c);
+        for (uint256 i; i < N_LINE; ++i) {
+            gasUsed[i] = _c2Deploy(c.create2Deployer, _salt(c, names[i]), codes[i], _lineAt(l, i), names[i]);
+            console2.log(string.concat("  ", vm.toString(i + 1), ". ", names[i]), _lineAt(l, i), gasUsed[i]);
+        }
+    }
+
+    // ================================================================ predicted-addresses file
+    /// @notice The line as written by `tools/portal9-deploy` from stage A's prediction (the Portal is in `.portal`).
+    function _readLine(string memory json) internal pure returns (Portal9Line memory l) {
+        l.lineControl = _addr(json, ".line.LineControl");
+        l.quoteRegistry = _addr(json, ".line.QuoteRegistry");
+        l.feeRouter = _addr(json, ".line.FeeRouter");
+        l.lockVault = _addr(json, ".lockVault");
+        l.laneExecutor = _addr(json, ".line.LaneExecutor");
+        l.identityClaims = _addr(json, ".line.IdentityClaims");
+        l.creatorRegistry = _addr(json, ".line.CreatorRegistry");
+        l.takeoverDesk = _addr(json, ".line.TakeoverDesk");
+        l.tokenFactory = _addr(json, ".line.TokenFactory");
+        l.partsFactory = _addr(json, ".line.PartsFactory");
+        l.hookFactory = _addr(json, ".line.HookFactory");
+        l.v3Reader = _addr(json, ".line.UniV3TwapReader");
+        l.aeroReader = _addr(json, ".line.AeroLiteTwapReader");
+        l.v4Reader = _addr(json, ".line.UniV4SpotReader");
+        l.basketFactory = _addr(json, ".line.BasketFactory");
+        l.zap = _addr(json, ".line.Zap");
+        l.launchMath = _addr(json, ".line.LaunchMath");
+    }
+
+    /// @notice The predicted file must belong to this config: same chain, deployer, Safe and lock vault.
+    function _requirePredictedMatches(Portal9Cfg memory c, string memory pj) internal pure {
+        require(vm.parseJsonUint(pj, ".chainId") == c.chainId, "Portal9: predicted file is for another chain");
+        require(_addr(pj, ".deployer") == c.deployer, "Portal9: predicted file is for another deployer");
+        require(_addr(pj, ".safe") == c.safe, "Portal9: predicted file is for another Safe");
+        require(_addr(pj, ".lockVault") == c.lockVault, "Portal9: predicted file is for another lock vault");
+    }
+
+    /// @notice A line JSON object for the predicted file: name -> address, plus each contract's constructor args (the
+    ///         Etherscan input, R17 step 3e).
+    function _lineJson(Portal9Cfg memory c) internal returns (string memory out) {
+        (string[N_LINE] memory names, bytes[N_LINE] memory args,, Portal9Line memory l) = _lineSpec(c);
+        string memory lineObj;
+        string memory argsObj;
+        for (uint256 i; i < N_LINE; ++i) {
+            lineObj = vm.serializeAddress("p9line", names[i], _lineAt(l, i));
+            argsObj = vm.serializeBytes("p9args", names[i], args[i]);
+        }
+        vm.serializeUint("p9pred", "chainId", c.chainId);
+        vm.serializeAddress("p9pred", "create2Deployer", c.create2Deployer);
+        vm.serializeAddress("p9pred", "deployer", c.deployer);
+        vm.serializeAddress("p9pred", "safe", c.safe);
+        vm.serializeAddress("p9pred", "lockVault", c.lockVault);
+        vm.serializeString("p9pred", "line", lineObj);
+        out = vm.serializeString("p9pred", "constructorArgs", argsObj);
+    }
+}

@@ -1,0 +1,194 @@
+Earlier entries are in the root `SESSION_LOG.md` (frozen after `97536097`; never edit it, see `AGENTS.md`).
+
+# Argus Portal 9 — session log (from 2026-10-06 (i))
+
+## 2026-10-06 (i) — rulings recorded; pre-handoff Lows fixed; three review rounds (tools and docs only)
+
+- **Rule:** root `SESSION_LOG.md` frozen (blob `90ece721`, as at `97536097`); `make ci`'s first target `session-log`
+  fails otherwise (content pin, after round 1 showed a history walk misses the PR's own commits on GitHub's merge ref).
+  Scratch-clone proof, 9 cases: clean 0; working-tree edit, merged edit, edit inside a merge, deleted, renamed, PR merge
+  ref with a violation all 2; clean merge ref and squash 0; mutant `exit 1` → `true` lets an edit pass.
+- **Rulings (M, 2026-10-06), docs only:** identity signers option A (runbook §1 row 9; spec wording it departs from
+  listed there; GOV-02's acceptance basis changes, tell the auditor); X/GitHub verification is Potato's; sell-back to the
+  12.1 funder (§6.1, now checked against the 12.1 transactions' Transfer logs); panel sell path once by hand (§6.2, 12.13).
+  Also in `control/decisions.md`.
+- **Code:** `e2bd300d` Lows 8, 11, 12, 13, 14 (part), 15 (part), 17, 20; `6b67010f` round 1 (guard H, v4 keys M1, bundle
+  inputs M2, Lows); `0978d753` round 2 (bundle re-derives the predictions M, guard message M, admission fields, Lows).
+  No `src/`, `script/`, `foundry.toml`, `lib/` change; no ci-fork / invariants.
+- **Evidence:** `make ci` exit 0 at `e2bd300d`, `6b67010f`, `0978d753`: 562/562, pytests 139 → 149 → 158 (+ 33).
+  pymutate both lists at `0978d753`: 105, 103 killed, 2 equivalent (D13, F21), 0 survived. Bundle gate proven with forge
+  on a rehearsal-config copy (control 4 files; edited `line.BasketFactory` refused, 0 files; temp files deleted).
+  Preflight on the committed config: 12 offline, 12 with both public RPCs (read-only), anvil 19. Raw logs:
+  `outputs/argus/PRE_HANDOFF_2026-10-06i/`.
+- **Review:** round 1 ×2, round 2 ×2, round 3 ×1. Highs and Mediums fixed; round-3 Lows logged (`AUDIT_CHANGELOG.md`).
+
+## 2026-10-06 (j) — M's rulings 1–5: forge gate pins Arc's values; preflight rulings; rehearsal with the real keeper
+
+- **Ruling 1 (script change):** `script/Portal9ArcConstants.sol` generated from `tools/deploy-config/arc_constants.py`
+  (`--write-sol` / `--check-sol`; drift fails `make ci`). `_requireArcPins` at every forge entry point (chain id,
+  PoolManager, PositionManager, Universal Router, USDC ×2, CREATE2 deployer, ARGUS exception, canonical `safeChecks`
+  rows); canary `PERMIT2` from the generated file; after review, `_requireMeasuredPins` (bundle + canary) and
+  `_requireLineIsPredicted` (bundle). Commits `50f0ccbe`, `77e8f3b3`, `f39d6f95`, `dd6e3509`, `0d9884a9`.
+- **Rulings 2–4 (preflight):** teamWallet = Safe allowed; live freshness 170,000 blocks (config may only lower it);
+  `addresses.identityColdSigner` checked offline and against the Safe owners live. Preflight: 13 / 14 / anvil 20.
+- **Evidence:** `make ci` 578/578 at `dd6e3509` (baseline 562); `ci-fork` 146/146 and invariants 18/18 at 512×500 at
+  `0d9884a9`; forge gate mutants 47/47 killed; Python mutants 125/125 (2 equivalent). Rehearsal `all`: exit 0, real
+  keeper driver at crank (30 passes, every duty proved), `nonce()` 13, `.anvil.*` restored byte for byte. Raw:
+  `outputs/argus/PRE_HANDOFF_2026-10-06j/`.
+- **Review:** 2 rounds × 2 reviewers + 2 verifications; Mediums fixed; open: forge does not verify `safeCreationTx`
+  (question for M); Lows logged in `AUDIT_CHANGELOG.md` (j).
+
+## 2026-10-07 (k) — M's ruling on the (j) questions; Potato hand-off (docs only)
+
+- **Ruling (M, 2026-10-07):** J-R2-SC (forge never verifies `safeCreationTx`, Medium, pre-existing) and the (j) canary
+  Low stay logged, not fixed. Instead, the tool-first rule at the top of `DEPLOY_RUNBOOK.md` and in §3: no forge
+  deploy, bundle or canary script directly; only the listed direct runs, in order, inputs unchanged from step 3; a
+  reverted canary batch is regenerated only while `nonce()` is 3. CTO monitor: a follow-up PR (M).
+  `AUDIT_CHANGELOG.md` row J-R2-SC and entry (k).
+- **New:** `docs/portal9/POTATO_HANDOFF.md`, the single entry point for Potato across #143, #144 and #142. Facts
+  gathered read-only from the site, keeper and keeper-fix worktrees and GitHub's run history. Fact-check: fresh
+  read-only reviewers, round 1 (4 High, 10 Medium, 11 Low), round 2 (0 High, 4 Medium, 10 Low), round 3, targeted
+  (0 High, 2 Medium, 6 Low); all fixed or reworded. Round 1 corrected the CI history: checks passed on #142 and #144 before GitHub billing broke
+  (~2026-10-06 22:58 UTC); the keeper image was built in CI at `fe5ae8c9`.
+- **Scope:** docs only. No `contracts-portal9/`, `script/` or `tools/` change; no forge or anvil run. The keeper soak in
+  `argus-portal9` was not touched.
+
+## 2026-10-07 (l) — decisions register for Potato (docs only)
+
+- **New:** `docs/portal9/DECISIONS_REGISTER.md`: every decision taken during the build that changes, adds to, or fills a
+  gap in spec v2.26, across #143, #144 and #142, each with who decided, where it is recorded, alternatives, reason,
+  risk accepted, where it lives and how to change it (Safe call / config / code plus re-audit / redeploy). "Top 10 for
+  Potato to review" first, then the register by area, then an index. 145 entries (contracts 50, deploy tooling 24,
+  site 28, keeper 12, ops 31; 92 flagged for review) plus 22 contract confirmation ledger rows. Linked from the top of
+  `POTATO_HANDOFF.md` and its (c).
+- **Sources:** spec §0.1–§0.18 and the inline v2.9–v2.12 answers, DEC-1…8, §15 additions, the builder-named surface,
+  `docs/portal9/audit/`, the runbook, `control/decisions.md`, the keeper (`[KFIX]` `b821d65c`: HANDOFF §A/§0, AUDIT_STEP2
+  §8–§10, the keeper PRD), the site (`306a0c6b`, its docs and 11 PR bodies). Swept by four read-only subagents.
+- **Found, not fixed (other branches or the frozen spec):** 12 inconsistencies, listed in the register (e.g. `SPEC:51`
+  stale price-read gas cap, `SPEC:1741` stale Zap-buy question, `SPEC:2100` "two compromised signers" under option A,
+  `control/decisions.md` lacks the (j)/(k) rulings, the keeper cutover plan is in no committed file).
+- **Fact-check:** round 1, three fresh reviewers by slice (~530 citations): 2 High (QuoteRegistry `setBasketFactory`
+  does not validate; the keeper PRD does define phase-exit criteria for the cutover), 9 Medium, ~30 Low; all fixed.
+  Round 2, one reviewer on every fix plus counts, index and a random sample: 1 High from source drift (the site PR body
+  gained 47 lines and M answered the (k) log-leak questions during the session: `PR144k` lines shifted, DR-S-28
+  rewritten), 2 Medium, 6 Low; all fixed. No third round checked the round-2 fixes.
+- **Scope:** docs only. No `contracts-portal9/`, `script/` or `tools/` change; no forge or anvil run; the root
+  `SESSION_LOG.md` untouched.
+
+## 2026-10-07 (m) — spec v2.27, the hand-off spec (docs only)
+
+- **New:** `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.27_2026-10-07.md` from v2.26 (266,150 bytes, SHA-256 `e2e48ba9…1c95`;
+  `outputs/` copy `cmp` identical). §0.19 "Handoff reconciliation" records 16 changes: STATUS's "next spec bump"
+  items 1–11 (item 9 is not spec: no change) and the register's spec-side inconsistencies 1–6. Option A is written into
+  §0 items 3/18, §0.11 Q1, §1 item 11, R-ID-3, R-ID-11, §8.2, §12, §13 ID1, §14 GOV-02, §15. Builder defaults (A4
+  timing, P1b Q-B8/Q-B12) are tagged as such. Open questions for M: Q-27-1…Q-27-5.
+- **Repointed:** `README.md` (current spec, v2.26 into history); `DECISIONS_REGISTER.md` (`SPEC` = v2.27, 473 citations
+  remapped by line diff, 2 mis-mapped non-spec citations caught and restored; inconsistencies marked fixed / open /
+  flagged for owners; `decisions.md` lines +7); `POTATO_HANDOFF.md` (spec v2.27, Q-27 list). `control/decisions.md`
+  (root repo, not committed): (j) rulings 1–5, (k) tool-first rule, CTO-monitor follow-up.
+- **Checks:** `tools/check-reqs --strict` PASS (107/107 on-chain MUSTs). Fact-check: fresh read-only reviewers, round 1
+  (58 items: 0 High, 3 Medium, 11 Low), round 2 (63 items: 0 High, 1 Medium, 4 Low); all fixed. No third round checked
+  the round-2 fixes.
+- **Scope:** docs only. No `contracts-portal9/`, `script/` or `tools/` change; no forge or anvil run; root
+  `SESSION_LOG.md` untouched.
+
+## 2026-10-07 (n) — M's answers to Q-27-1…5 and five hand-off rulings recorded; runbook §6.3 (docs only)
+
+- **Recorded in place (no version bump):** spec v2.27 §0.19 "M's answers" 1–10, with Q-27-1…5 marked resolved and the
+  passages they touch updated (§0 item 2, §0.11 Q1, §5 step 7, R-ESC-2, R-ID-11, §8.4 head note, §11, §14 GOV-02,
+  Appendix A). Spec now 272,707 bytes, SHA-256 `24532c6b…5441`; README updated; `outputs/` copy `cmp` identical.
+- **Answers:** (1) #143 merge commit, not squash (recommendation; Potato merges); (2) tool-first reading confirmed;
+  (3) canary revert after a launch: new runbook §6.3; (4) `argus-keeper` start command a Potato input; (5) Global
+  Keeper PRD governs, §8.4 interim; (6) A4 after the final unpause, not a gate; (7) Q-B8 / Q-B12 confirmed;
+  (8) Potato commissions the external audit, GOV-02 note in `POTATO_HANDOFF.md` (d) item 5; (9) cold-key claim is an
+  anomaly to flag, build deferred to the CTO-monitor follow-up PR (DR-S-29); (10) keeper cutover: 72 h shadow as three
+  24 h windows with a restart (H10), Portal 8 enabled in the GK's crank and holder paths before the old keeper stops
+  (H12), citing `[KFIX]` `keeper/docs/CUTOVER_RUNBOOK.md` at `c683d1e3`.
+- **Runbook §6.3:** state, checks, re-execute the signed batch or rebuild that one batch from its own file (only the
+  price words; helper script in the runbook, tested read-only against the 7 `.anvil.json` canary batches, checksum via
+  `tools/portal9-deploy`'s function) and re-sign at the same nonce; stop conditions. `CanaryPortal9SafeBundles`
+  refuses after any launch (`script/CanaryPortal9.s.sol:465`), so 12.2 cannot do it. **Open for M:** whether the
+  rebuild is a tool-first exception; until then step 3 needs M's go.
+- **Register:** 147 entries (new DR-S-29, DR-OPS-32; DR-C-50, DR-D-01, DR-D-21, DR-K-12, DR-OPS-01/03/20/21/31
+  updated); counts re-measured from the index; 87 `SPEC:` / `RB:` citations remapped by line diff. **Hand-off:** (a)
+  heads re-read with `ls-remote` (#143 `30380541`, #144 `0ccfbe40`, #142 `3d9ed679`; `[KFIX]` now `c683d1e3`, not on
+  GitHub), (b) items 4, 5, 10, (c), (d) item 5, (e), (f).
+- **Checks:** `tools/check-reqs --strict` PASS. Fact-check: round 1 (2 High, 4 Medium, 5 Low: shell overflow in
+  NEW_MAX, GOV-02 note overstated the monitor, balance check, exception wrongly attributed to M, shifted citations,
+  #144 head), round 2 (0 High, 1 Medium, 3 Low: stale `[SITE]` lines, wrapped one-liner, alert wording, pointer
+  caveats); all fixed; no third round.
+- **Scope:** docs only. No `contracts-portal9/`, `script/` or `tools/` change; no forge or anvil run; root
+  `SESSION_LOG.md` untouched.
+
+## 2026-10-07 (o) — basket cap measurement; spec v2.28 (§0.20); register, runbook, hand-off (docs only)
+
+- **Measurement (before the docs, same session):** can `MAX_CONSTITUENTS` go from 3 to 5? Measured in local scratchpad
+  copies only (forge, Arc fork 23,926,200, solc 0.8.26 / 200 / via-IR unchanged), griefed worst case (3 UniV3 TWAP pools
+  per constituent, 65,535-slot histories, `isolate`) and live routes, at 3 / 4 / 5. Worktree untouched: SHA-256 of all
+  271 files under `contracts-portal9/{src,script,test}` and `tools/` identical before and after. Two full scratch
+  compiles were OOM-killed (default jobs, then `-j 1`, max RSS 6.42 GB); sparse compiles only. Report:
+  `docs/portal9/reports/BASKET_CAP_MEASUREMENT_2026-10-07.md` (copy of `outputs/argus/BASKET_CAP_5_MEASUREMENT_2026-10-07.md`).
+- **M's rulings (2026-10-07):** the cap stays 3 (a griefed one-call basket bond refresh needs 480,000 at 3, 622,500 at
+  4, 767,500 at 5, against the hook's 600,000); a griefed price route is a worst-case launch (≤ 15M), live routes
+  typical (≤ 12.5M); F1 open for Potato (Q-28-1) with the interim rule `priceReadGasCap` ≥ 150,000.
+- **Spec v2.28** = v2.27 + §0.20 (cap kept, 3 / 4 / 5 table, path to 4; F3 measured figures replace the "~420k
+  griefed" model in the §0.8 cap row, R-BSK-1 and R-QR-3; F2; F1 and Q-28-1, also in R-QR-7, §0.8 R12 Q4, §9.2 and
+  §13). 284,121 bytes; `outputs/` copy `cmp` identical; README repointed (v2.27 to history).
+- **Register:** 150 entries (new DR-C-51, DR-C-52, DR-C-53; DR-C-08, DR-C-46 updated); DR-C-53 (F1) is Top 10 #4 and
+  bumps DR-S-22 / DR-S-23 to "Next in line"; counts re-measured (M 112, OPEN 2); 197 `SPEC:` citations remapped
+  v2.27 → v2.28 and 8 `RB:` citations remapped, by line diff. Inconsistencies 7 and 11 and DR-S-28 RESOLVED by site
+  session (l) (`[SITE]` `0ccfbe40`, `2a9b75f2`; code `c1edcb33`): 12 inconsistencies, 11 closed, 1 open (10, tools).
+  #142's cutover runbook is on GitHub since `2da61d50` (read with `ls-remote`).
+- **Runbook §3:** "Price-read gas cap" rule (≥ 150,000) at bundle 1 (step 6) and at any later `setPriceReadGasCap`
+  (§8 row too). No tool checks a floor: `tools/deploy-config` only writes 150,000 (`measure.py:875`); the preflight
+  has no `priceReadGasCap` check; a floor is proposed, not applied (`tools/` frozen this session).
+- **Hand-off:** review list (F1, F2, cap 3 / path to 4); (a) heads re-read with `ls-remote` (#143 `d2e7467e`, #144
+  `2a9b75f2`, #142 `2da61d50`); (c) row (o); (f) F1 row.
+- **ARGUS check:** ARGUS is a constituent of the planned standard basket `bUSDC-ARGUS`
+  (`deploy/portal9-deploy-config.json:845-846`; spec §0.10 Q4). Production names ARGUS as the fee-on-transfer
+  exception (`addresses.argusFeeOnTransferException`, config :163, pinned at `script/Portal9DeployBase.sol:278`); the
+  measurement could not admit it only because the test fixture passes `address(0)` (`test/integration/IntegrationBase.sol:300-302`).
+- **Checks:** `make ci` exit 0 (session-log; build skipped, cache warm; sizes; 578/578; reqs; audit-index 475 / 0 misses;
+  pytests 174 + 33). `tools/check-reqs --strict` PASS against v2.28. Review (one internal round, fresh reviewer):
+  0 High, 6 Medium (README and hand-off still naming v2.27 as current; README's unbacked outputs-copy and session-log
+  claims; "exactly" for a 1-gas difference against P2b), 5 Low (`~660k` vs `~640k`, missing TARGET EXCEEDED labels,
+  report provenance wording, runbook "§7 powers", a register "v2.27 lines" phrase) and one nit (constructor
+  `:56-63`); all fixed. Counts, all 197 `SPEC:` and 32 `RB:` citations, code citations and tables: no findings.
+- **Scope:** docs only. No `contracts-portal9/`, `script/` or `tools/` change; root `SESSION_LOG.md` untouched.
+
+## 2026-10-07 (p) — M confirms the runbook §6.3 rebuild as a tool-first exception (docs only)
+
+- **M's ruling (2026-10-07):** §6.3's canary-batch rebuild (rebuild that one batch at the current price and re-sign it
+  at the same nonce) is confirmed as an exception to the tool-first rule; M's go is no longer needed first. §6.3's
+  stop-and-tell-M conditions are unchanged.
+- **Runbook:** the pending wording removed and the confirmation stated with its date in §3 (the tool-first rule's 12.2
+  note), §6 (the canary seed note), §6.3 (the rebuild paragraph; the only §6.3 hunk) and §8 ("A canary batch reverts").
+- **Register:** DR-D-01 and DR-D-21 say "confirmed by M 2026-10-07 (p)"; the header names (p) among the labelled new
+  decisions ("two labelled exceptions", already stale at three, now "these labelled exceptions"). Index, counts and
+  Top 10 unchanged.
+- **Spec v2.28:** §0.19 answer 3 records the confirmation in place (no version bump, as (n) did). 284,206 bytes,
+  SHA-256 `18ecd6956f00768fdd3d48aa17af91e39c84158677961e5303e8d158e6544d30`; README updated; `outputs/` copy `cmp`
+  identical. **Hand-off:** (b) item 10 says confirmed; (c) gains a (p) row.
+- **Line-neutral:** the runbook, spec and register keep their line counts (777 / 2631 / 1702), so no `RB:` or `SPEC:`
+  citation moved.
+- **Checks:** `tools/check-reqs --strict` PASS; `make ci` result in the commit message / PR body. Review (one internal
+  round, fresh reviewer): 0 High, 1 Medium (this entry was not yet written), 1 Low (the register's exceptions list
+  lacked (p)), 1 cosmetic (date form at runbook §6.3); all fixed.
+- **Scope:** docs only. No `contracts-portal9/`, `script/` or `tools/` change; root `SESSION_LOG.md` untouched.
+
+## 2026-10-07 (q) — the overnight keeper soak result and M's disk-target ruling (docs only)
+
+- **Source:** `[KEEP]` `codex/argus-gk5` at `2da61d50` (unchanged since (o)), `keeper/soak/REPORT_2026-10-06.md`,
+  addendum "2026-10-07: overnight soak `overnight-3b`": all 8 H findings harness artifacts, no keeper `src/` change
+  (`:399`); re-run on the final code 13 of 13 reorgs applied first attempt, 0 findings (`:548-550`, `:572`); disk after
+  the 6 h retention window +3.48 MB/day (`:413`) against the ≤ 1 MiB/day target (`AUDIT_STEP2_2026-10-06.md:664`).
+- **M's ruling (2026-10-07):** the disk target is missed (about 1.2 GiB a year) and accepted for the hand-off; tightening
+  retention (report item 10, `:342`) is Potato's call.
+- **Hand-off:** (f) row "Overnight keeper soak" filled in with the result, the ruling and `[KEEP]` line citations
+  (was "running; result: to be filled in"). No other row or pending list said the soak was running. Line-neutral
+  (258 lines); no (c) row added, to keep it so.
+- **Register:** no entry covers the soak or the disk target (DR-K-08 is the step-3b results only), so it is unchanged.
+  No `RB:` or `SPEC:` citation moved (runbook, spec and register not edited).
+- **Checks:** `make ci` exit 0 (session-log; 578/578; reqs; audit-index 475 / 0 misses; pytests 174 + 33).
+  `tools/check-reqs --strict` PASS against v2.28.
+- **Scope:** docs only. No `contracts-portal9/`, `script/` or `tools/` change; root `SESSION_LOG.md` untouched.

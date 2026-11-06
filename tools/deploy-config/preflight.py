@@ -1,0 +1,467 @@
+#!/usr/bin/env python3
+"""Portal 9 deploy preflight (DEPLOY_RUNBOOK.md §2). READ-ONLY: no key, no signing, no broadcast, no forge.
+
+It lists EVERY reason the config is not ready for P7 at once, then exits 1 if there is any (0 only when there are
+none). It is a pre-check for the hand-off, not the gate: the authoritative gates stay where they are and still run
+(forge `_requireReady` in script/Portal9DeployBase.sol at every entry point, `tools/portal9-deploy safe-creation`,
+and `tools/portal9-deploy check`). Python 3 standard library only; keccak-256 and the read-only RPC client come from
+rpc.py beside it.
+
+    python3 tools/deploy-config/preflight.py                          # offline: the config alone
+    python3 tools/deploy-config/preflight.py --rpc-url "$ARC_RPC_URL" --rpc-url-2 "$ARC_RPC_URL_2"
+                                                                      # + live reads on Arc (chain, code, the Safe)
+
+Offline it refuses: any null outside the by-design list (`BY_DESIGN_NULL`), a stand-in or anvil address, a
+rehearsal-marked config, the wrong chain id, an un-re-measured config (still at the R12b pin), the identity signer set
+not 3 ascending addresses, line values that differ from spec §10 step 4, and the address-role rules of
+PORTAL9_DEPLOY_SCRIPTS_REPORT.md §5.1, an infrastructure address that is not Arc's known value (arc_constants.py:
+the spec header's PoolManager / PositionManager / Universal Router / Permit2, USDC, the quotes, factories and pools),
+a mixed-case address that fails its EIP-55 checksum, and a headCheck whose proposedValuesHold is not true; it notes
+every all-lowercase input address (no checksum). With --rpc-url it also refuses: an RPC that is not chain 5042 or is a local
+node (anvil, hardhat, ganache), no code at the Safe or the lock vault, a Safe whose own code is not a listed SafeProxy
+runtime, whose VERSION() is not 1.4.1 / 1.5.0, whose threshold is < 2, which an operational key owns, whose nonce() is
+not 0, or whose creation transaction does not verify (safe_creation.py, IA-F3b), a measuredAtBlock above the
+RPC's head or more than MAX_MEASURE_AGE_BLOCKS (~24 h) below it ((j), M's ruling 3), and an identity cold signer that
+is a Safe owner ((j), M's ruling 4). Offline, (j) also refuses a measuredAtBlockMaxAge that would raise that limit, and
+an addresses.identityColdSigner that is absent, not one of the three signers, or any of the deployer, the pauser, the
+keeper, the canary trader, a hotKeys entry, buybackWallet or teamWallet. teamWallet may be the Safe ((j), M's ruling 2).
+"""
+import argparse
+import json
+import os
+import re
+import sys
+import urllib.parse
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from rpc import Rpc, RpcError, keccak256, selector  # noqa: E402
+import arc_constants  # noqa: E402
+import safe_creation  # noqa: E402
+
+REPO = os.path.dirname(os.path.dirname(HERE))
+CONFIG = os.path.join(REPO, "docs", "portal9", "deploy", "portal9-deploy-config.json")
+
+ARC_CHAIN_ID = 5042
+R12B_PIN = 23926200  # measuredAtBlock as committed (R12b); P7 re-measures at the head (runbook §5.3 step 1)
+SPEC_LINE = arc_constants.SPEC_LINE  # spec §10 step 4, R-FR-2; (j): one definition, also generated for forge
+SIGNER_COUNT, SIGNER_THRESHOLD = 3, 2  # spec §10 step 4, R-ID-3
+# (j) M's ruling 3: measuredAtBlock may be at most ~24 hours old at the live preflight: 170,000 blocks at ~0.508 s
+# (86,360 s). The config may only LOWER it (`measuredAtBlockMaxAge`, optional; measure.py keeps it on --write).
+MAX_MEASURE_AGE_BLOCKS = 170_000
+MAX_AGE_KEY = "measuredAtBlockMaxAge"
+# (j) M's ruling 4 (identity signers option A): the cold third signer key, one of line.identitySigners.signers. It is
+# never any of these roles (nor a Safe owner, checked live); a Safe signer PERSON may hold it, as a separate key.
+COLD_SIGNER = "identityColdSigner"
+COLD_SIGNER_NOT = ("deployer", "pauser", "keeper", "canaryTrader", "buybackWallet", "teamWallet")
+
+# Every address the preflight requires, with the input it is (DEPLOY_RUNBOOK.md §1).
+REQUIRED_ADDRESSES = ["safe", "pauser", "deployer", "buybackWallet", "teamWallet", "lockVault", "canaryTrader", "keeper"]
+
+# Anvil's ten default accounts (the public test mnemonic) and every stand-in this repo uses (the anvil config, the
+# rehearsal, test/deploy/ArgusV6DeployScripts.t.sol). Lower-case.
+ANVIL_ACCOUNTS = {
+    "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266", "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+    "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc", "0x90f79bf6eb2c4f870365e785982e1f101e93b906",
+    "0x15d34aaf54267db7d7c367839aaf71a00a2c6a65", "0x9965507d1a55bcc2695c58ba16fb37d819b0a4dc",
+    "0x976ea74026e726554db657fa54763abd0c3a0aa9", "0x14dc79964da2c08b23698b3d3cc7ca32193d9955",
+    "0x23618e81e3f5cdf7f54c3d65f7fbc0abf5b21e8f", "0xa0ee7a142d267c1f36714e4a8f75612f20a79720",
+}
+KNOWN_STAND_INS = {
+    "0xb0b0000000000000000000000000000000000b0b", "0x7ea000000000000000000000000000000000007e",
+    "0xde91000000000000000000000000000000000de9", "0x9a05e00000000000000000000000000000009a05",
+    "0xc4ea700000000000000000000000000000c4ea70", "0x00000000000000000000000000000000000a11ce",
+    "0x00000000000000000000000000000000000b0b01", "0x1818000000000000000000000000000000001818",
+}
+LOCAL_CLIENTS = ("anvil", "hardhat", "ganache")
+
+
+def by_design_null(cfg, path):
+    """Nulls that are not inputs: a v4 spot cross-check pool has no TWAP, so measure.py writes null for its observation
+    and window fields (pricePools[i].measured.*, and headCheck's harmonic* for its pool id)."""
+    m = re.fullmatch(r"\.quotes\.([^.]+)\.pricePools\[(\d+)\]\.measured\..+", path)
+    if m:
+        pools = cfg.get("quotes", {}).get(m.group(1), {}).get("pricePools", [])
+        i = int(m.group(2))
+        return i < len(pools) and pools[i].get("venue") == "UNI_V4_SPOT"
+    m = re.fullmatch(r"\.headCheck\.headroomOfPinFloors\.(0x[0-9a-fA-F]{64})\.harmonic\w+", path)
+    if m:  # a 32-byte key is a v4 pool id (v3 / Aero pools are keyed by their 20-byte address)
+        return any(p.get("poolId") == m.group(1) and p.get("venue") == "UNI_V4_SPOT"
+                   for q in cfg.get("quotes", {}).values() for p in q.get("pricePools", []))
+    # PH-5: `measure.py --block <head> --no-head --write` (runbook §1 row 15, §5.3 step 1) writes "headCheck": null by
+    # design (the pin IS the head, so there is no separate head re-measurement). Only the whole object, exactly null.
+    if path == ".headCheck":
+        return cfg.get("headCheck", 0) is None
+    return False
+
+
+def walk(o, path=""):
+    if isinstance(o, dict):
+        for k, v in o.items():
+            yield from walk(v, f"{path}.{k}")
+    elif isinstance(o, list):
+        for i, v in enumerate(o):
+            yield from walk(v, f"{path}[{i}]")
+    else:
+        yield path, o
+
+
+def stand_in_reason(a):
+    """Why `a` (a 0x address string) is a stand-in, or None."""
+    lo = a.lower()
+    if int(lo, 16) == 0:
+        return "the zero address"
+    if lo in ANVIL_ACCOUNTS:
+        return "an anvil default account"
+    if lo in KNOWN_STAND_INS:
+        return "a rehearsal / test stand-in"
+    if int(lo, 16) < 2 ** 32:
+        return "a low placeholder address"
+    if "0" * 16 in lo[2:]:  # 64 zero bits in a row: a hand-written placeholder, not a real key or contract
+        return "a placeholder pattern (16 zero hex digits in a row)"
+    return None
+
+
+def is_address(v):
+    return isinstance(v, str) and re.fullmatch(r"0x[0-9a-fA-F]{40}", v) is not None
+
+
+def offline_problems(cfg):
+    """Every offline problem; a config whose shape the checks cannot read is one problem, never a traceback (round 2)."""
+    try:
+        return _offline_problems(cfg)
+    except (AttributeError, TypeError, KeyError, IndexError, ValueError) as e:
+        return [f"the config's shape is not what measure.py writes ({type(e).__name__}: {e}); the offline checks "
+                "could not run"]
+
+
+def _offline_problems(cfg):
+    p = []
+    add = p.append
+    if cfg.get("chainId") != ARC_CHAIN_ID:
+        add(f"chainId is {cfg.get('chainId')!r}, not Arc mainnet {ARC_CHAIN_ID}")
+    # A rehearsal config is never the deploy config.
+    if "_standIns" in cfg:
+        add("the config has a _standIns block: it is a rehearsal config (use portal9-deploy-config.json)")
+    for path, v in walk(cfg):
+        if isinstance(v, str) and ("STAND-IN" in v.upper() or "LOCAL ANVIL" in v.upper()):
+            add(f"{path} is marked {'STAND-IN' if 'STAND-IN' in v.upper() else 'LOCAL ANVIL'}: {v[:80]!r}")
+    # Every null outside the by-design list is a missing input.
+    for path, v in walk(cfg):
+        if v is None and not by_design_null(cfg, path):
+            add(f"{path} is null")
+    a = cfg.get("addresses", {})
+    # PH-4: a deleted key is as missing as a null one (the null walk sees only keys that exist).
+    for k in REQUIRED_ADDRESSES + ["safeCreationTx", "hotKeys", COLD_SIGNER]:
+        if k not in a:
+            add(f"addresses.{k} is absent (a required input: set it, or null while unknown)")
+    for k in ("chainId", "measuredAtBlock", "line", "safeChecks"):
+        if k not in cfg:
+            add(f"{k} is absent")
+    for k in REQUIRED_ADDRESSES:
+        v = a.get(k)
+        if v is None:
+            continue  # reported by the null walk or the absence check
+        if not is_address(v):
+            add(f"addresses.{k} {v!r} is not a 20-byte hex address")
+        elif stand_in_reason(v):
+            add(f"addresses.{k} {v} is {stand_in_reason(v)}")
+    txh = a.get("safeCreationTx")
+    if txh is not None and not (isinstance(txh, str) and re.fullmatch(r"0x[0-9a-fA-F]{64}", txh)):
+        add(f"addresses.safeCreationTx {txh!r} is not a 32-byte transaction hash")
+    # Address roles (PORTAL9_DEPLOY_SCRIPTS_REPORT.md §5.1; spec §10 steps 1-2, R-FR-3).
+    lo = {k: a[k].lower() for k in REQUIRED_ADDRESSES if is_address(a.get(k))}
+    if "safe" in lo:
+        for k in ("deployer", "pauser", "canaryTrader", "keeper", "buybackWallet", "lockVault"):
+            if lo.get(k) == lo["safe"]:
+                add(f"addresses.{k} is the Safe (§5.1: an operational key is never the Safe)")
+    if "deployer" in lo and lo.get("buybackWallet") == lo["deployer"]:
+        add("addresses.deployer is buybackWallet, the ARGUS dev wallet (spec §10 step 2: the deploy key is not the hot EOA)")
+    if "buybackWallet" in lo and lo.get("teamWallet") == lo["buybackWallet"]:
+        add("addresses.teamWallet equals buybackWallet (R-FR-3: the team wallet is a NEW team treasury)")
+    if "deployer" in lo and lo.get("pauser") == lo["deployer"]:
+        add("addresses.pauser equals the deployer (§5.1: the pauser is a separate key)")
+    for k in ("keeper", "canaryTrader"):  # (i) Low 14: §5.1, the deploy key signs stages A and B only
+        if "deployer" in lo and lo.get(k) == lo["deployer"]:
+            add(f"addresses.{k} equals the deployer (§5.1: the deploy key signs stages A and B only)")
+    hot = a.get("hotKeys")
+    if not isinstance(hot, list):
+        add("addresses.hotKeys is not a list")
+        hot = []
+    for i, h in enumerate(hot):
+        if not is_address(h):
+            add(f"addresses.hotKeys[{i}] {h!r} is not a 20-byte hex address")
+        elif stand_in_reason(h):
+            add(f"addresses.hotKeys[{i}] {h} is {stand_in_reason(h)}")
+        elif h.lower() == lo.get("safe"):
+            add(f"addresses.hotKeys[{i}] is the Safe")
+    # (j) M's ruling 3: the config may only lower the live freshness limit.
+    if MAX_AGE_KEY in cfg:
+        m = cfg[MAX_AGE_KEY]
+        if not (type(m) is int and 0 < m <= MAX_MEASURE_AGE_BLOCKS):
+            add(f"{MAX_AGE_KEY} is {m!r}: it may only lower the limit, to an integer from 1 to "
+                f"{MAX_MEASURE_AGE_BLOCKS:,} blocks (~24 h at ~0.508 s; M's ruling, 2026-10-06 (j))")
+    # Re-measured at P7 (runbook §5.3 step 1).
+    mab = cfg.get("measuredAtBlock")
+    if not isinstance(mab, int) or isinstance(mab, bool) or mab <= R12B_PIN:
+        if mab != R12B_PIN:
+            add(f"measuredAtBlock is {mab!r}: not a block number after the R12b pin {R12B_PIN:,}")
+    if mab == R12B_PIN:
+        add(f"measuredAtBlock is still the R12b pin {R12B_PIN:,}: re-measure at the head "
+            "(tools/deploy-config/measure.py --block <head> --no-head --write) and have M approve the diff")
+    hc = cfg.get("headCheck")
+    if hc is not None and not (isinstance(hc, dict) and hc.get("proposedValuesHold") is True):
+        # (i) Low 15: measure.py's head re-measurement says the pinned values no longer hold at the head. A config written
+        # with --no-head has headCheck null (PH-5): there is no head re-measurement to read, and nothing is checked here.
+        add(f"headCheck.proposedValuesHold is {hc.get('proposedValuesHold') if isinstance(hc, dict) else hc!r}, not "
+            "true: the values do not hold at the head; re-measure (runbook §1 row 15)")
+    line = cfg.get("line", {})
+    for k, want in SPEC_LINE.items():
+        if line.get(k) != want:
+            add(f"line.{k} is {line.get(k)!r}, not spec §10 step 4's {want} (a different value needs M's spec ruling)")
+    ids = line.get("identitySigners", {})
+    signers = ids.get("signers") or []
+    if ids.get("count") != SIGNER_COUNT or ids.get("threshold") != SIGNER_THRESHOLD:
+        add(f"line.identitySigners count/threshold is {ids.get('count')}/{ids.get('threshold')}, not "
+            f"{SIGNER_COUNT}/{SIGNER_THRESHOLD} (R-ID-3)")
+    if len(signers) != SIGNER_COUNT:
+        add(f"line.identitySigners.signers has {len(signers)} address(es), not {SIGNER_COUNT} "
+            "(the Safe's setSignerSet, runbook §5.3 step 9; the checker requires them)")
+    elif not all(is_address(s) for s in signers):
+        add("line.identitySigners.signers has an entry that is not a 20-byte hex address")
+    else:
+        ints = [int(s, 16) for s in signers]
+        if ints != sorted(ints) or len(set(ints)) != len(ints):
+            add("line.identitySigners.signers is not strictly ascending (setSignerSet requires it)")
+        for s in signers:
+            if stand_in_reason(s):
+                add(f"line.identitySigners signer {s} is {stand_in_reason(s)}")
+            if s.lower() in lo.values():
+                add(f"line.identitySigners signer {s} is also one of addresses.* (a signer key is never a role address)")
+    cold_problems(a, signers, hot, add)
+    # PH-7: the Safe facts every gate trusts are measure.py's canonical deployments, not just this file's say-so.
+    p += safe_creation.canonical_problems(cfg.get("safeChecks", {}))
+    # (i) Lows 11 and 13: infrastructure addresses pinned to Arc's known values; mixed-case addresses EIP-55 valid.
+    p += arc_constants.infra_problems(cfg)
+    p += arc_constants.eip55_problems(cfg)[0]
+    return p
+
+
+def cold_signer(a):
+    """addresses.identityColdSigner in lower case, or None when it is not an address."""
+    v = a.get(COLD_SIGNER)
+    return v.lower() if is_address(v) else None
+
+
+def cold_problems(a, signers, hot, add):
+    """(j) M's ruling 4: the offline half of the cold-signer rule (the Safe owners are compared live)."""
+    v = a.get(COLD_SIGNER)
+    if v is None:
+        return  # null: reported by the null walk; absent: by the absence check
+    if not is_address(v):
+        add(f"addresses.{COLD_SIGNER} {v!r} is not a 20-byte hex address")
+        return
+    if stand_in_reason(v):
+        add(f"addresses.{COLD_SIGNER} {v} is {stand_in_reason(v)}")
+    cold = v.lower()
+    if cold not in [s.lower() for s in (signers if isinstance(signers, list) else []) if is_address(s)]:
+        add(f"addresses.{COLD_SIGNER} {v} is not one of line.identitySigners.signers (option A: the cold key is the "
+            "third of the three signers, runbook §1 row 9)")
+    # Defense in depth: a signer equal to any role address is already refused above (the signer check), and the cold
+    # key must be a signer; these name the rule M gave. hotKeys and the Safe owners (live) are checked only here.
+    for k in COLD_SIGNER_NOT:
+        if is_address(a.get(k)) and a[k].lower() == cold:
+            add(f"addresses.{COLD_SIGNER} is addresses.{k} (option A: the cold signer is its own key, M's ruling 4)")
+    for i, h in enumerate(hot):
+        if is_address(h) and h.lower() == cold:
+            add(f"addresses.{COLD_SIGNER} is addresses.hotKeys[{i}] (option A: the cold signer is never a hot key)")
+
+
+def endpoint_key(url):
+    """PH-L1: two spellings of one endpoint compare equal (scheme / host case, default port, trailing slash, spaces)."""
+    u = urllib.parse.urlsplit(url.strip())
+    port = u.port or {"http": 80, "https": 443}.get(u.scheme.lower())
+    return (u.hostname or "", port, u.path.rstrip("/"), u.query)
+
+
+def is_local_host(url):
+    """Loopback only (a rehearsal fork on this Mac). A LAN host stays allowed: §5.3 step 10 suggests M's own node
+    for the second RPC; it must still answer chain 5042 and not be anvil / hardhat / ganache (round-2 I-1). Round-2 N6:
+    the host is parsed as an address (decimal / hex / IPv4-mapped forms), not matched by string prefix."""
+    import ipaddress
+    h = (urllib.parse.urlsplit(url.strip()).hostname or "").lower().rstrip(".")
+    if h == "localhost" or h.endswith(".localhost"):
+        return True
+    import socket
+    # (i) Low 20: inet_aton also reads the short and octal IPv4 forms a URL host may use (127.1, 0177.0.0.1, 0x7f.1).
+    for parse in (lambda x: ipaddress.ip_address(x), lambda x: ipaddress.ip_address(int(x, 0)),
+                  lambda x: ipaddress.ip_address(socket.inet_aton(x))):
+        try:
+            ip = parse(h)
+        except (ValueError, OSError):
+            continue
+        ip = getattr(ip, "ipv4_mapped", None) or ip
+        return ip.is_loopback or ip.is_unspecified
+    return False
+
+
+def client_version(url):
+    """web3_clientVersion (read-only; not in rpc.py's eth_* list, so sent here), or '' when the node does not answer."""
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "web3_clientVersion", "params": []}).encode()
+    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return str(json.loads(r.read()).get("result") or "")
+    except Exception:  # noqa: BLE001  (a node that refuses the method is not a local one by this test)
+        return ""
+
+
+def _uint(hexstr):
+    return int(hexstr, 16) if hexstr and hexstr != "0x" else None
+
+
+def _call(rpc, to, sig, block):
+    return rpc.call("eth_call", [{"to": to, "data": selector(sig)}, block], cache=False)
+
+
+def max_measure_age(cfg):
+    """(j) M's ruling 3: the live freshness limit, in blocks. The config may only lower it; any other value is an
+    offline problem and the live check then keeps the ruled limit."""
+    m = cfg.get(MAX_AGE_KEY)
+    return m if type(m) is int and 0 < m <= MAX_MEASURE_AGE_BLOCKS else MAX_MEASURE_AGE_BLOCKS
+
+
+def live_problems(cfg, rpc, url, url2=None, version=client_version, rpc2=lambda u: Rpc(endpoints=[u])):
+    p = []
+    add = p.append
+    for u in [url] + ([url2] if url2 else []):
+        v = version(u)
+        if v.lower().startswith(LOCAL_CLIENTS):
+            add(f"the RPC {u} is a local node ({v}), not Arc mainnet")
+    for u in [url] + ([url2] if url2 else []):
+        if is_local_host(u):
+            add(f"the RPC {u} is a loopback address (a local node), not Arc mainnet")
+    if url2 and endpoint_key(url2) == endpoint_key(url):
+        add("--rpc-url-2 is the same endpoint as --rpc-url (the event scans need two independent RPCs, §5.3 step 10)")
+    try:
+        cid = int(rpc.call("eth_chainId", [], cache=False), 16)
+    except RpcError as e:
+        return p + [f"the RPC did not answer eth_chainId: {e}"]
+    if cid != ARC_CHAIN_ID:
+        return p + [f"the RPC's chain id is {cid}, not Arc mainnet {ARC_CHAIN_ID}"]
+    if url2:  # PH-L1: the second RPC is checked for its chain too
+        try:
+            cid2 = int(rpc2(url2).call("eth_chainId", [], cache=False), 16)
+            if cid2 != ARC_CHAIN_ID:
+                add(f"--rpc-url-2's chain id is {cid2}, not Arc mainnet {ARC_CHAIN_ID}")
+        except RpcError as e:
+            add(f"--rpc-url-2 did not answer eth_chainId: {e}")
+    mab = cfg.get("measuredAtBlock")
+    try:  # (i) Low 15: a pin above the head is a typo, not a measurement
+        head = int(rpc.call("eth_blockNumber", [], cache=False), 16)
+        if isinstance(mab, int) and not isinstance(mab, bool) and mab > head:
+            add(f"measuredAtBlock {mab:,} is above the RPC's head {head:,}")
+        limit = max_measure_age(cfg)
+        if isinstance(mab, int) and not isinstance(mab, bool) and head - mab > limit:
+            add(f"measuredAtBlock {mab:,} is {head - mab:,} blocks below the RPC's head {head:,}, more than the limit "
+                f"{limit:,} (~{limit * 0.508 / 3600:.1f} h at ~0.508 s; M's ruling 3, (j)): re-measure at the head")
+    except (RpcError, ValueError, TypeError, KeyError) as e:  # round-1 L6: a null or missing result too
+        add(f"the RPC did not answer eth_blockNumber: {e}")
+    a = cfg.get("addresses", {})
+    block = "latest"
+    for k in ("safe", "lockVault"):
+        if is_address(a.get(k)) and rpc.call("eth_getCode", [a[k], block], cache=False) in ("0x", "", None):
+            add(f"addresses.{k} {a[k]} has no code on chain {cid}"
+                + (" (R-LV-1: the lock vault is deployed and verified before Portal 9)" if k == "lockVault" else ""))
+    safe = a.get("safe")
+    if not is_address(safe):  # PH-4: never a silent skip of every Safe check
+        return p + [f"addresses.safe {safe!r} is not an address: the live Safe checks and the creation check did not run"]
+    code = rpc.call("eth_getCode", [safe, block], cache=False)
+    if code in ("0x", "", None):
+        return p
+    sc = cfg.get("safeChecks", {})
+    h = "0x" + keccak256(bytes.fromhex(code[2:])).hex()
+    if h not in [x.lower() for x in sc.get("proxyCodeHashes", [])]:
+        add(f"addresses.safe's code hash {h} is not a listed SafeProxy runtime (safeChecks.proxyCodeHashes): not a "
+            "canonical Safe proxy")
+        return p
+    try:
+        raw = _call(rpc, safe, "VERSION()", block)
+        ver = bytes.fromhex(raw[2:])[64:64 + int(raw[66:130], 16)].decode()
+    except (RpcError, ValueError) as e:
+        ver = f"<no answer: {e}>"
+    if ver not in ("1.4.1", "1.5.0"):
+        add(f"the Safe's VERSION() is {ver!r}, not 1.4.1 or 1.5.0")
+    try:
+        threshold = _uint(_call(rpc, safe, "getThreshold()", block))
+        raw = bytes.fromhex(_call(rpc, safe, "getOwners()", block)[2:])
+        n = int.from_bytes(raw[32:64], "big")
+        owners = {"0x" + raw[64 + 32 * i + 12:64 + 32 * (i + 1)].hex() for i in range(n)}
+        nonce = _uint(_call(rpc, safe, "nonce()", block))
+    except (RpcError, ValueError) as e:
+        return p + [f"the Safe did not answer getThreshold / getOwners / nonce: {e}"]
+    if threshold is None or threshold < 2:
+        add(f"the Safe's threshold is {threshold}, not >= 2")
+    # PH-6: buybackWallet is the hot ARGUS dev wallet (R-FR-3), an operational key like the deployer (runbook §1 row 2).
+    ops = {k: a[k].lower() for k in ("deployer", "pauser", "canaryTrader", "keeper", "buybackWallet")
+           if is_address(a.get(k))}
+    ops.update({f"hotKeys[{i}]": h.lower() for i, h in enumerate(a.get("hotKeys") or []) if is_address(h)})
+    for k, v in ops.items():
+        if v in owners:
+            add(f"addresses.{k} {v} is a Safe owner (§5.1: no operational key owns the Safe)")
+    cold = cold_signer(a)
+    if cold in owners:  # (j) M's ruling 4
+        add(f"addresses.{COLD_SIGNER} {cold} is a Safe owner (option A: a Safe signer person may hold the cold signer "
+            "key, but as a separate key, never an owner key)")
+    if nonce != 0:
+        add(f"the Safe's nonce() is {nonce}, not 0: it has executed a transaction before bundle 1 (gate check 15)")
+    try:
+        safe_creation.verify_config(cfg, rpc)
+    except safe_creation.Refused as e:
+        add("the Safe's creation transaction does not verify (IA-F3b): " + "; ".join(e.failures))
+    except RpcError as e:
+        add(f"the Safe's creation transaction could not be read: {e}")
+    return p
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--config", default=CONFIG)
+    ap.add_argument("--rpc-url", help="read-only: the deploy RPC (ARC_RPC_URL, M's paid endpoint)")
+    ap.add_argument("--rpc-url-2", help="read-only: the second, independent RPC for the event scans (ARC_RPC_URL_2)")
+    a = ap.parse_args(argv)
+    try:
+        cfg = arc_constants.load_config(a.config)
+    except arc_constants.DuplicateKey as e:
+        print(f"Portal 9 preflight: {a.config}\n  REFUSED: {e}\nPortal9 preflight REFUSED: 1 problem(s). Do not start stage A.")
+        return 1
+    problems = offline_problems(cfg)
+    # PH-L10: the forge scripts and tools/portal9-deploy honour these; a PASS must be for the file they will build from.
+    for var in ("PORTAL9_CONFIG", "PORTAL9_PREDICTED"):
+        if os.environ.get(var):
+            problems.append(f"{var} is set ({os.environ[var]}): unset it (runbook §5.3 step 1) so every tool reads the "
+                            "committed files this preflight checked")
+    if a.rpc_url:
+        try:
+            problems += live_problems(cfg, Rpc(endpoints=[a.rpc_url]), a.rpc_url, a.rpc_url_2)
+        except (AttributeError, TypeError, KeyError, IndexError, ValueError) as e:  # round 2: a refusal, not a traceback
+            problems.append(f"the live checks could not read the config's shape ({type(e).__name__}: {e})")
+    else:
+        problems.append("no --rpc-url: the live checks (chain, code at the Safe and the lock vault, the Safe's shape, "
+                        "nonce and creation transaction) did not run")
+    if a.rpc_url and not a.rpc_url_2:
+        problems.append("no --rpc-url-2: the event scans need a second, independent RPC (runbook §5.3 steps 10, 12.11)")
+    print(f"Portal 9 preflight: {os.path.relpath(os.path.abspath(a.config), REPO)}")
+    arc_constants.report_notes(arc_constants.eip55_problems(cfg)[1], sys.stdout)
+    if problems:
+        for x in problems:
+            print(f"  REFUSED: {x}")
+        print(f"Portal9 preflight REFUSED: {len(problems)} problem(s). Do not start stage A.")
+        return 1
+    print("Portal9 preflight PASSED (the forge gate, safe-creation and the checker still run at their steps)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

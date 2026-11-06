@@ -1,0 +1,158 @@
+{
+ "contract": "ArgusV6FeeRouter (80/20 split, legs, redeem, native dust)",
+ "file": "src/ArgusV6FeeRouter.sol",
+ "tests": [
+  "test/p1a/ArgusV6FeeRouter.t.sol",
+  "test/p1c/ArgusV6TaxHook.t.sol",
+  "test/integration/ArgusV6Integration.t.sol",
+  "test/ia/IA2Findings.t.sol",
+  "test/ia/IA2R2Info.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "R1",
+   "desc": "buyback share rounds up instead of down",
+   "find": "uint256 toBuyback = amount * bps / 10_000;",
+   "replace": "uint256 toBuyback = (amount * bps + 9_999) / 10_000;"
+  },
+  {
+   "id": "R2",
+   "desc": "team share computed by its own floor (loses the split's dust)",
+   "find": "uint256 toTeam = amount - toBuyback;",
+   "replace": "uint256 toTeam = amount * (10_000 - bps) / 10_000;"
+  },
+  {
+   "id": "R3",
+   "desc": "buyback leg credited the team amount",
+   "find": "_owed[RouterLeg.BUYBACK][token] += toBuyback;",
+   "replace": "_owed[RouterLeg.BUYBACK][token] += toTeam;"
+  },
+  {
+   "id": "R4",
+   "desc": "team leg ledger overwritten, not incremented",
+   "find": "_owed[RouterLeg.TEAM][token] += toTeam;",
+   "replace": "_owed[RouterLeg.TEAM][token] = toTeam;"
+  },
+  {
+   "id": "R5",
+   "desc": "allocated not advanced: the same balance is distributed again",
+   "find": "allocated[token] = balance;",
+   "replace": "allocated[token] = alloc;"
+  },
+  {
+   "id": "R6",
+   "desc": "distribute when balance == allocated (zero amount); IA-R2: the no-op branch now emits too",
+   "find": "if (balance <= alloc) {",
+   "replace": "if (balance < alloc) {",
+   "equivalent": "IA-R2 (IA2-008) made the no-op branch emit `Distributed(token, 0, 0, 0, bps)`. At balance == alloc the mutant runs the split with amount 0: both owed ledgers += 0, `allocated` is re-set to the same balance, and it emits the same `Distributed(token, 0, 0, 0, bps)`. Same state, same event"
+  },
+  {
+   "id": "R7",
+   "desc": "withdraw does not zero the leg (double withdraw)",
+   "find": "        _owed[leg][token] = 0;\n",
+   "replace": ""
+  },
+  {
+   "id": "R8",
+   "desc": "withdraw does not release allocated",
+   "find": "        allocated[token] -= amount;\n",
+   "replace": ""
+  },
+  {
+   "id": "R9",
+   "desc": "legs paid to each other's wallet",
+   "find": "address wallet = leg == RouterLeg.BUYBACK ? buybackWallet : teamWallet;",
+   "replace": "address wallet = leg == RouterLeg.BUYBACK ? teamWallet : buybackWallet;"
+  },
+  {
+   "id": "R10",
+   "desc": "default buybackBps 80/20 -> 20/80",
+   "find": "uint16 public buybackBps = 8_000; // R-FR-2 default",
+   "replace": "uint16 public buybackBps = 2_000; // R-FR-2 default"
+  },
+  {
+   "id": "R11",
+   "desc": "setBuybackBps refuses the 10,000 maximum",
+   "find": "if (x > MAX_BUYBACK_BPS) revert BuybackBpsAboveMax(x);",
+   "replace": "if (x >= MAX_BUYBACK_BPS) revert BuybackBpsAboveMax(x);"
+  },
+  {
+   "id": "R12",
+   "desc": "setWallets not Safe-only",
+   "find": "function setWallets(address buyback, address team) external onlySafe {",
+   "replace": "function setWallets(address buyback, address team) external {"
+  },
+  {
+   "id": "R13",
+   "desc": "redeem skips a 1-wei claim balance",
+   "find": "if (amount != 0) poolManager.unlock(abi.encode(quote, amount));",
+   "replace": "if (amount > 1) poolManager.unlock(abi.encode(quote, amount));"
+  },
+  {
+   "id": "R14",
+   "desc": "native dust: the team gets the whole dust",
+   "find": "uint256 toTeam = dust - toBuyback;",
+   "replace": "uint256 toTeam = dust;"
+  },
+  {
+   "id": "R15",
+   "desc": "native dust taken as the 1e12 quotient, not the remainder",
+   "find": "uint256 dust = address(this).balance % NATIVE_DUST_UNIT;",
+   "replace": "uint256 dust = address(this).balance / NATIVE_DUST_UNIT;"
+  },
+  {
+   "id": "R16",
+   "desc": "distribute(NATIVE) no longer a no-op",
+   "find": "        if (token == NATIVE) {\n            emit Distributed(NATIVE, 0, 0, 0, buybackBps); // R-FR-1 no-op alias\n            return;\n        }\n",
+   "replace": ""
+  },
+  {
+   "id": "R17",
+   "desc": "IA2-002: setBasketFactory accepts an address with no code (the code check removed)",
+   "find": "        if (factory.code.length == 0) revert BasketFactoryNoCode(factory);\n",
+   "replace": ""
+  },
+  {
+   "id": "R18",
+   "desc": "IA2-002: setBasketFactory without the isBasket(0) probe",
+   "find": "        if (!ok || ret.length != 32 || abi.decode(ret, (uint256)) != 0) revert BasketFactoryProbeFailed(factory);\n",
+   "replace": "        ok;\n        ret;\n"
+  },
+  {
+   "id": "R19",
+   "desc": "IA2-002: the probe accepts a factory answering isBasket(0) == true",
+   "find": "abi.decode(ret, (uint256)) != 0) revert BasketFactoryProbeFailed(factory);",
+   "replace": "abi.decode(ret, (uint256)) > 1) revert BasketFactoryProbeFailed(factory);"
+  },
+  {
+   "id": "R20",
+   "desc": "IA2-002: the probe's exactly-one-word check removed",
+   "find": "if (!ok || ret.length != 32 || abi.decode",
+   "replace": "if (!ok || abi.decode"
+  },
+  {
+   "id": "R21",
+   "desc": "IA2-008: a withdraw with nothing owed emits nothing",
+   "find": "            emit Withdrawn(leg, token, wallet, 0);\n",
+   "replace": ""
+  },
+  {
+   "id": "R22",
+   "desc": "IA2-008: a distribute with nothing unallocated emits nothing",
+   "find": "            emit Distributed(token, 0, 0, 0, bps); // IA2-008\n",
+   "replace": ""
+  },
+  {
+   "id": "R23",
+   "desc": "IA2-008: distribute(NATIVE) emits nothing",
+   "find": "            emit Distributed(NATIVE, 0, 0, 0, buybackBps); // R-FR-1 no-op alias\n",
+   "replace": ""
+  },
+  {
+   "id": "R24",
+   "desc": "IA2-008: a basket distribute with nothing unallocated emits nothing",
+   "find": "            emit Distributed(basket, 0, 0, 0, buybackBps); // IA2-008\n",
+   "replace": ""
+  }
+ ]
+}

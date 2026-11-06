@@ -1,0 +1,245 @@
+# tools/portal9-eventscan — Portal 9 post-deploy event scan
+
+IA3-006's open item (`docs/portal9/audit/IA_R3_REPORT.md`, question 8: "the absence of anything extra").
+
+The checker (`tools/portal9-deploy check`) reads views. It confirms every entry the config names, but it cannot show
+that nothing else was added: admitted quotes, price venues, readers, DEX factories, baskets and Zap pools live in
+mappings, and mappings cannot be enumerated. Only events show them. This tool reads every log the 17 deployed contracts
+emitted over the deploy's block range. It rebuilds each registry's final state from them and compares that state with
+the set the deploy config implies. It prints every **EXTRA** entry (on chain, not in the config), every **MISSING**
+entry (in the config, not on chain), every **CHANGED** value, and every **UNKNOWN** log (a topic0 no src event of that
+contract has).
+
+**Read-only.** It sends `eth_chainId`, `eth_blockNumber` and `eth_getLogs` and nothing else (anything else raises before
+a request). It uses no key and does no signing. It needs Python 3 and its standard library only; keccak-256 comes from
+`tools/deploy-config/rpc.py`.
+
+## Run
+
+From the repo root:
+
+```bash
+# The event / topic0 table, derived from contracts-portal9/src (no network)
+python3 tools/portal9-eventscan/eventscan.py --dry-run
+
+# The scan (runbook §5.3, see below)
+python3 tools/portal9-eventscan/eventscan.py \
+  --from-block <stage A's first block> --to-block <block after the checker passed> --stage final \
+  --rpc-url "$ARC_RPC_URL" --report portal9-eventscan-report.json
+
+# Tests (no network)
+python3 -m unittest discover -s tools/portal9-eventscan/tests -v
+```
+
+| Flag | Meaning |
+|---|---|
+| `--from-block` | The block of stage A's **first** transaction. Nothing of the line can exist earlier (every address is a fresh CREATE2 target), so this range is complete. If it is set too late, the constructor and wiring events show as MISSING. |
+| `--to-block` | The block when the scan runs, taken **after** the checker passed (`cast block-number --rpc-url "$ARC_RPC_URL"`). It must not be past the head. |
+| `--stage configured` | After step 10 (bundles 1-2, signer set, checker), before the canary: **no** `Launched` is expected. |
+| `--stage final` | Step 12.11, after the canary: **exactly one** `Launched` per admitted quote and standard basket (7 with the committed config), each with the Safe as creator. |
+| `--config` / `--predicted` | Default `docs/portal9/deploy/portal9-deploy-config.json` and `portal9-predicted-addresses.json` (written by `tools/portal9-deploy predict`). The config's `safe`, `pauser`, `buybackWallet`, `teamWallet` and `lockVault` must be filled; `safe` and `lockVault` must equal the predicted file's. |
+| `--rpc-url` | Repeatable. The default is `ARC_RPC_URL`, then the config's `rpc.endpoints`. Each endpoint must answer `eth_chainId` = the config's `chainId` before its first `eth_getLogs`, or it is dropped (printed). |
+| `--chunk` | Blocks per `eth_getLogs` (default 1,000: thirdweb's limit, measured below). |
+| `--report` | JSON report path (default `$TMPDIR/portal9-eventscan-<from>-<to>.json`). |
+
+**Exit codes:** 0 means clean (`Portal9 eventscan CLEAN`). 1 means at least one difference (`Portal9 eventscan FAILED:
+N difference(s)`; each one is printed with its block and transaction). 2 means bad input, an RPC failure, or a src event
+this tool does not classify.
+
+**The report** holds the inputs and their SHA-256s, the chain, the range, the head, the endpoints, the RPC statistics
+(requests, chunks, splits, retries, duplicates dropped), the 17 addresses, the log counts by class, the expected set, the
+replayed final state (including activity counts per event), and every difference.
+
+## Where it goes in the runbook (`PORTAL9_DEPLOY_SCRIPTS_REPORT.md` §5.3)
+
+**Added to the runbook by IA-M2** (M's answers): step 10 with `--stage configured` and step 12.11 with `--stage final`,
+each run twice against two different RPCs with the same `--to-block`, both reports committed on deploy day. The
+runbook's text is authoritative; the original proposal was:
+
+- **Step 12.11**, between the checker and the Safe's `LineControl.unpause()`: run
+  `python3 tools/portal9-eventscan/eventscan.py --from-block <stage A's first block> --to-block $(cast block-number --rpc-url "$ARC_RPC_URL") --stage final --rpc-url "$ARC_RPC_URL" --report docs/portal9/deploy/portal9-eventscan-report.json`.
+  It must print `Portal9 eventscan CLEAN`. Any difference means no unpause, the same rule as the checker. No Safe
+  transaction may run between this scan and the unpause: the scan does not see blocks after `--to-block`.
+- **Optionally after step 10** (the checker's first pass), with `--stage configured`, which catches an extra entry before
+  the canary spends anything.
+
+Stage A's first block is in Foundry's broadcast record of stage A. Foundry's standard path is
+`contracts-portal9/broadcast/DeployPortal9Line.s.sol/5042/run-latest.json`; nothing has been broadcast yet, so this
+path is not verified in this repo.
+
+```bash
+python3 -c "import json; r=json.load(open('contracts-portal9/broadcast/DeployPortal9Line.s.sol/5042/run-latest.json'))['receipts']; print(min(int(x['blockNumber'], 16) for x in r))"
+```
+
+## What it compares
+
+The expected set comes from the config in the order of `Portal9SafeBundle.s.sol`'s bundle 1. The tool replays every
+event below in log order, then compares the final state.
+
+| Registry | Expected (config / predicted) | Flagged |
+|---|---|---|
+| quotes | `quotes.*` with `admitAtDeploy: true` (kind, isUsd, decimals, `symbolHash` = keccak(name), minCrankRaw after any `MinCrankRawSet`, flags, not revoked), plus each matched basket as kind BASKET | an admitted quote not in that set, including XAUM / GBPA (`admitAtDeploy: false`); a missing one; a changed field; a second `QuoteAdmitted` |
+| pricePools | each admitted non-USD quote's `pricePools` (kind, pool or, for v4, the PoolManager with `poolId`, twapWindow, minLiquidity, the predicted reader of its kind) and `maxDeviationBps` | a quote with pools the config gives none; missing pools; any difference in the final route |
+| priceVenues | `priceVenues` (factory → kind), approved | an approved venue not in the config; a missing or withdrawn one; a different kind |
+| priceReaders | each venue kind → the predicted reader | a kind not in the config; a different reader; **any reader ever registered** that is not one of the three predicted (`isPriceReader` never clears, and `Portal.isReserved` uses it) |
+| registrySettings | `priceReadGasCap` (seeded with `DEFAULT_PRICE_READ_GAS_CAP` from src) | a different final value |
+| basketFactory | the predicted BasketFactory, once each on the QuoteRegistry and the FeeRouter | missing, different, or more than one |
+| baskets | `baskets` matched by (constituents, unitAmounts); name, symbol; `BasketAdmitted` with the same composition hash | a basket the factory created that the config does not list; a missing one; `BasketAdmitted` with no `BasketCreated` |
+| dexFactories | `line.dexFactories` (factory → kindId) | extra, missing or a different kind |
+| lineSettings | `addresses.pauser`, `line.treasuryBps`, `line.launchFee` (launchFee seeded 0) | a different final value |
+| pause | `launchesPaused` = true (the line stays paused until after the scan) | false |
+| zapPools | `zapPoolWhitelist`, whitelisted | extra, missing, or later removed |
+| routerSettings | `addresses.buybackWallet` / `teamWallet`, `line.buybackBps` | a different final value |
+| deskSettings | `line.takeoverDesk` (seeded with the constructor's `_params` read from src; the constructor emits no event) | a different final value |
+| identityProviders | `line.identityProviders` as ASCII bytes32 | extra or missing |
+| identitySigners | `line.identitySigners.signers` (sorted) and `threshold`, not paused (no set expected while the config's list is empty) | a different set, threshold or pause |
+| wiring | the eight one-shot wiring events with the predicted addresses and `lockVault` | missing, different, or more than one |
+| adminActions | none | any Safe action on a launch (`Approved`, `Rejected`, `Reassigned`, `IdentityMigrated`, `IdentityEmergencySweep`, `PayoutRecovered`, `ClosedPayoutRecovered`, `PayoutChangeApproved`, `CtoApplied`, `PayoutReassigned`, `PayoutMigrated`) before the final unpause |
+| launches | `--stage` (above) | a launch at `configured`; at `final`, a non-Safe creator, an unexpected quote, a second canary on one quote, or a missing canary |
+| events | every log has the topic0 of an event its contract's src can emit and decodes against it | anything else (UNKNOWN) |
+
+Activity events (users, keepers, launches) are counted in the report, not compared: QuoteRegistry.BondPriceUpdated;
+FeeRouter.Redeemed, Distributed, Withdrawn, NativeDustSwept, BasketUnwrapped, BasketUnwrapFailed; LaneExecutor.Cranked,
+Burned, Locked, LiquidityAdded, CrankSkipped, LockDeferred; IdentityClaims.Claimed; CreatorRegistry.CreatorActivity,
+CreatorOfRecordChanged, PayeeActive, PayoutBound, PayoutChangeRequested, PayoutChangeCancelled, PayoutChangeCleared;
+TakeoverDesk.Applied, Cancelled, Expired, RefundCredited, RefundWithdrawn, RouterFeesWithdrawn; Zap.ZapBuy, ZapSell;
+Portal.OpeningBuy, SeedBurned.
+
+## The event / topic0 table
+
+These rows are derived at run time from `contracts-portal9/src` (`solevents.py`, with no compile). Each row is an
+event the contract's own unit and its src ancestors can emit (`emit X(...)`, plus `X.selector` fed to an assembly
+`logN`: that is how the Portal emits `Launched`). Enums become `uint8`, structs become tuples (scoped to the declaring
+unit), and contract types become `address`. Every event in src must be classified in `eventscan.py`, or the tool exits
+2. The table below is `--dry-run` without the 31 activity rows: 48 rows over the 17 contracts. The three readers and
+LaunchMath emit nothing.
+
+**Cross-checks, 2026-10-05:** all 79 topic0s (48 + 31) equal the compiler's ABI events in `contracts-portal9/out/`.
+Those artifacts were read, not built; another session built them at 10:46 that day, and the only ABI events not
+emitted are OpenZeppelin's `EIP712DomainChanged` on IdentityClaims and CreatorRegistry, which nothing emits.
+`PricePoolsSet` and `Launched` were also checked with `cast sig-event` (pinned in the tests).
+
+| Contract | Event | Class | Registry | topic0 |
+|---|---|---|---|---|
+| LineControl | `DexFactoryAdded(address,uint8)` | registry | dexFactories | `0xc8cad1e6e54fdf9735aefa03c2f76f4afec889341d566542acbfc28f37c9dd5a` |
+| LineControl | `LaunchFeeSet(uint256,uint256)` | registry | lineSettings | `0x0b655edfa260a8a66ae38fef7efcdac038a9d1a56581c0ca1ad4f1520018c8a9` |
+| LineControl | `LaunchesPausedSet(bool,bool,address)` | registry | pause | `0x2333540fa69f903484383cd1c9bd793d090f9271988c613d6c4ff030586b7859` |
+| LineControl | `PauserSet(address,address)` | registry | lineSettings | `0x5dcaa27e7d9a9fdd8d01662749f4c51d8a9d7933cc5c31bc05ce70aef865d004` |
+| LineControl | `TreasuryBpsSet(uint16,uint16)` | registry | lineSettings | `0x99b90c3f61e8eb82cf5acaa34bcae3116128660e0b12e99cbd08cac91a2a27b2` |
+| QuoteRegistry | `BasketAdmitted(address,bytes32,address[],uint256[])` | registry | baskets | `0x0e2220a7fe49cae1c1eac60620cdf56d989f052d9024e1d999208d4d203d4e25` |
+| QuoteRegistry | `BasketFactorySet(address,address)` | registry | basketFactory | `0x5cb8740bc016bceea73ba4b212b30d225283410e5aac2799ce1d103d655b08c4` |
+| QuoteRegistry | `MinCrankRawSet(address,uint256,uint256)` | registry | quotes | `0xe2f1786e0dd88c5773bcec8b090f4a28461735ee720118cdeed79850033dcb4b` |
+| QuoteRegistry | `PricePoolsSet(address,(address,bool,bytes32,address,bytes32,bool,uint8,uint32,uint128)[],uint16,bytes32,(address,bool,bytes32,address,bytes32,bool,uint8,uint32,uint128)[],uint16,bytes32)` | registry | pricePools | `0x6c093067471a1699bb58c6414fe20817489bd3331707e4ac93796bfbab79fe01` |
+| QuoteRegistry | `PriceReadGasCapSet(uint256,uint256)` | registry | registrySettings | `0x35fa1c27185ef401b70cd1fd884674f40cd9d1032c029b377cc4bf424c85ee57` |
+| QuoteRegistry | `PriceReaderSet(bytes32,address,address,bool)` | registry | priceReaders | `0xc5acc20adad5331342e923b0472695208cd2e50558a89f628ae92542f51d9c58` |
+| QuoteRegistry | `PriceVenueSet(address,bool,bytes32,bool,bytes32)` | registry | priceVenues | `0x1b018a86596f2f3299490de0385759d25c6cf116df8d1dbe3ad1287dbb1eb347` |
+| QuoteRegistry | `QuoteAdmitted(address,uint8,bool,uint8,bytes32,uint256,uint8)` | registry | quotes | `0x76d1028eb3a32f9babff269f544a544569eacfaa3174d0d7d321d14beb8982f5` |
+| QuoteRegistry | `QuoteRevokedSet(address,bool,bool)` | registry | quotes | `0x821c3990768f75196fde9ec040392b79909f3f722d3bcae4f836eda1b0095465` |
+| FeeRouter | `BasketFactorySet(address,address)` | registry | basketFactory | `0x5cb8740bc016bceea73ba4b212b30d225283410e5aac2799ce1d103d655b08c4` |
+| FeeRouter | `BuybackBpsSet(uint16,uint16)` | registry | routerSettings | `0xea4e25571b3814ba45c6afcc841a67be4b92ed3d24932a9e0b1a17be73526fbd` |
+| FeeRouter | `WalletsSet(address,address,address,address)` | registry | routerSettings | `0x52b47f1ba26c2ee426fbf018dd47e477fc9dfbca9f4f4bd6448e8cb42cca80d9` |
+| LaneExecutor | `PortalSet(address)` | wiring | wiring | `0xe68ed9a5f6775ff991348cdd6032abd92a64765a1e11ff58b28fa2b5ba0fe90a` |
+| IdentityClaims | `ProviderAdded(bytes32)` | registry | identityProviders | `0xce9f5e65652799fae9cda174e649b1576d4054cb527f2e997ce5c4017518a1f1` |
+| IdentityClaims | `SignerPaused(bool)` | registry | identitySigners | `0x0c56be45dabfd140b9760578a71f5965ebf6a2ffbc40b0c873d773f4ff39abc0` |
+| IdentityClaims | `SignerSetChanged(address[],uint8)` | registry | identitySigners | `0x0e86766c411b7b4865fe770392c05237f75d937bd5f280429ad0a0e64e5e67b9` |
+| IdentityClaims | `Wired(address,address)` | wiring | wiring | `0xce454530599629df9da536b647088db8c52b39355f210fa0b3016000433adff4` |
+| IdentityClaims | `IdentityEmergencySweep(address,address,uint256)` | admin | - | `0x1806798b40c37953666227aebb3b1fe1787089c6e71b9617c32e3594ddd99d48` |
+| IdentityClaims | `IdentityMigrated(bytes32,bytes32)` | admin | - | `0xaa0e84a594964d11515b61d3b93b5073bd03fe692fbef697c337959bc0037c61` |
+| IdentityClaims | `Reassigned(address,bytes32)` | admin | - | `0x8bb09ecd15c93a52f6fee1d9236cc87836ce1f7e2d0c4ca1eead76d980f40b14` |
+| CreatorRegistry | `Wired(address,address,address)` | wiring | wiring | `0x909da40a476e699e9b1275419501ea894c9f1e09165e866d3ddfbd0148c40d76` |
+| CreatorRegistry | `ClosedPayoutRecovered(address,uint256,uint8,address,address)` | admin | - | `0xc7a4b1fccd8704c9f82f2e239800150f45e1080cb53420686fe3e4653c94701d` |
+| CreatorRegistry | `CtoApplied(address,bytes32,address)` | admin | - | `0x9982f3edf5ce84c9a308df5197ca66c3a78e037e6d4bfa358e3262b5ae81fa44` |
+| CreatorRegistry | `PayoutChangeApproved(address,uint8,address,address)` | admin | - | `0xda48503ac1b9ce0abf5b76f8ac509858539234f4bcd28009fa31459cd40e0593` |
+| CreatorRegistry | `PayoutMigrated(address,bytes32,bytes32)` | admin | - | `0x71aeb203e409f948fc073258d1311d5445943f93ca88aa41471befdfc61293b8` |
+| CreatorRegistry | `PayoutReassigned(address,bytes32,uint8,bytes32)` | admin | - | `0xc14c79c43f6260887075dc7b4d83f804bf5c3ebef549e0679285ef3e37331b02` |
+| CreatorRegistry | `PayoutRecovered(address,uint8,address,address)` | admin | - | `0xa338f1294368567d1a2c49f26eec170f602c04ba17979157d00daa4dc0bcf00d` |
+| TakeoverDesk | `BurnBpsSet(uint16,uint16)` | registry | deskSettings | `0x8223870f29a005044811ca7202e2a73bfa982cc4c7b93a1d20a0f9652ef2d91d` |
+| TakeoverDesk | `FeeSet(uint256,uint256)` | registry | deskSettings | `0x74dbbbe280ef27b79a8a0c449d5ae2ba7a31849103241d0f98df70bbc9d03e37` |
+| TakeoverDesk | `HoldBpsSet(uint16,uint16)` | registry | deskSettings | `0x9bbadc898dfe25cdf5b52d1eef5735e2d27505c97e2f88d8db0cabb25c1e5af4` |
+| TakeoverDesk | `InactivityWindowSet(uint64,uint64)` | registry | deskSettings | `0xa272aba3a12ec7a5438bacd6c8954c57da868a7d358720e676da1bc76a4f6fd1` |
+| TakeoverDesk | `LapseSet(uint64,uint64)` | registry | deskSettings | `0x4c803558f3af62069966433751bf884e46414ddffc587d0ff6bc3416818783f0` |
+| TakeoverDesk | `MinAgeSet(uint64,uint64)` | registry | deskSettings | `0xc2f81e9d8f7dd95d86ba7ce84e2c74d0489d99a57c7898e3ead0c3794ac759e6` |
+| TakeoverDesk | `Wired(address)` | wiring | wiring | `0xcb1e6893a94f1584f97cfe7bc5f6468faace93d3346fd4cc35f1243252ac1ffe` |
+| TakeoverDesk | `Approved(address,uint256,address,uint256,uint256,uint256)` | admin | - | `0xcd3f2c1f116e40585e49cc09883f6419093917e10128b4e340f870313a8a2113` |
+| TakeoverDesk | `Rejected(address,uint256)` | admin | - | `0xd1b7634754abb5b1c8114d54e3847f71a56f8e64676e51befd276ab5c4fd95c5` |
+| TokenFactory | `PortalSet(address)` | wiring | wiring | `0xe68ed9a5f6775ff991348cdd6032abd92a64765a1e11ff58b28fa2b5ba0fe90a` |
+| PartsFactory | `PortalSet(address)` | wiring | wiring | `0xe68ed9a5f6775ff991348cdd6032abd92a64765a1e11ff58b28fa2b5ba0fe90a` |
+| HookFactory | `PortalSet(address)` | wiring | wiring | `0xe68ed9a5f6775ff991348cdd6032abd92a64765a1e11ff58b28fa2b5ba0fe90a` |
+| BasketFactory | `BasketCreated(address,address[],uint256[],bytes32,string,string)` | registry | baskets | `0x2dc52d0dc7dffc7a4250893f7fab35e8930a71f8952a44f125d0d10a567a8391` |
+| Zap | `PoolWhitelistSet(address,bool,bool)` | registry | zapPools | `0xeef74cf7dc8fda0b40d719f3d30c6b3b446cad6e8c12d7b52710d43cb363c16e` |
+| Portal | `Wired((address,address,address,address,address,address,address,address,address,address))` | wiring | wiring | `0xd844574aedbbdaab62002387fd2f3622c2c91446e051de4c445665c24a2f2e0a` |
+| Portal | `Launched(address,address,address,bytes32,address,address,address,uint256,uint8,bytes32,bytes32,uint16,uint16,uint16[5],uint16,int24,int24,uint256,uint256)` | launch | launches | `0x46ecfa7c1e1499041f05d0f3320f4c371e983de519d59feff822c48815bde084` |
+
+## Arc's USDC log rule
+
+The Global Keeper rule in PRD v2.24 §8 says Arc USDC logs `Transfer` twice: once from `0x3600…0000` (6 decimals) and
+once from `0xffff…fffe` (18 decimals). It does not apply here. The scan reads only the 17 Portal 9 addresses; neither
+USDC address is one of them, and no `Transfer` is read. De-duplication here is by log identity (blockHash,
+transactionHash, logIndex), so a chunk an RPC serves twice, or a retried chunk, never counts a log twice.
+
+## RPC behaviour (measured 2026-10-05, read-only)
+
+- **thirdweb** (`https://5042.rpc.thirdweb.com`): 1,000 blocks per `eth_getLogs`. Over that it answers HTTP 200 with
+  `-32005 "Log response size exceeded. Maximum allowed number of requested blocks is 1000"`.
+- **drpc** (`https://arc.drpc.org`, free plan): HTTP 400 `"ranges over 10000 blocks are not supported on free plan"`,
+  even for 500 blocks of USDC logs. 100 blocks passed.
+- A range refusal halves the range and retries both halves. A one-block refusal is an error. 429s, 5xx and rate-limit
+  messages back off 1 s doubling to 60 s and rotate endpoints.
+- **Live run.** The deployed line does not exist yet, so I mapped the anvil prediction's QuoteRegistry to native USDC
+  (`0x3600…0000`) and scanned blocks 24,429,444..24,431,943 (2,500 blocks) of Arc mainnet:
+  - thirdweb: 3 chunks, 0 splits, 11,773 logs;
+  - drpc: 40 chunks, 37 splits, 11,773 logs;
+  - `cast logs` over the same three ranges: 4,414 + 4,606 + 2,753 = 11,773.
+
+  Every log was reported UNKNOWN (USDC is not the QuoteRegistry), and every config entry was reported MISSING, so the
+  run exited 1. This run proves the RPC path on real data. It does not prove the comparison on a real deployment: no
+  Portal 9 event exists on chain yet (n = 0 for the real population).
+
+## Tests
+
+`tests/test_eventscan.py` has 33 tests and uses no network: a fake transport serves fixture logs and reproduces the
+measured thirdweb refusal.
+
+- **Clean events.** The clean list is written by hand from the deploy sequence: stage A/B constructors and wiring,
+  bundle 1 in `_configureTxs` order, bundle 2, step 9's signer set, and four canaries with activity events. It is not
+  derived from `expected_state`, so a bug in the expected set cannot cancel itself out. `fixtures/clean_logs.json`
+  freezes the encoded logs.
+- **Cases:** a clean run (both stages); an extra quote (XAUM, and an unknown one); an extra DEX factory; a missing Zap
+  pool and a later-removed one; missing price pools; a changed `minLiquidity`; a replaced reader that stays EXTRA; an
+  extra basket and venue; launches left unpaused; an admin action and a foreign launch; a missing canary; a signer-set
+  difference; an unknown topic; a desk setting changed from its default.
+- **Chunk boundaries.** Logs on blocks 999, 1,000 and 1,001 with 500-block chunks, asserting the exact ranges
+  requested. Also a refusal that forces splits (asserting every block is covered once), duplicate RPC results, a 429
+  backoff, a wrong-chain endpoint, a non-read method, and the two measured refusal messages.
+- **Codec and table.** Decoding is checked against `cast abi-encode` vectors (`fixtures/*_cast.hex`: a `PricePool[]`
+  route, `BasketCreated`, negative `int24`). The `--dry-run` table is checked. The committed mainnet config (addresses
+  filled from the anvil config) must imply bundle 1's 5 quotes, 4 routes with 7 pools, 3 venues, 3 readers, 3 DEX
+  factories, 2 Zap pools and 2 baskets. The src defaults are checked too.
+- **Mutants.** Eight throwaway mutants, applied in memory, were all killed: compare returns nothing, Zap set ignored,
+  readers-ever ignored, no de-dup, a chunk gap, no split, DEX extra ignored, launch creator unchecked.
+
+## Limits
+
+- **Events only.** A registry change that emits no event is invisible to this tool. In src, none of the 46 functions
+  callable by the Safe or the deployer changes state without an event: `migrateTokens` emits through
+  `CreatorRegistry.migrateIdentity` (`PayoutMigrated`), and `rejectAll` emits once per pending application. The values
+  a constructor sets without an event are seeded from src, and the checker reads them as views:
+  - TakeoverDesk `_params`;
+  - QuoteRegistry `priceReadGasCap` and the immutable `feeOnTransferException`;
+  - LineControl `launchFee` = 0 and `launchesPaused` = false;
+  - IdentityClaims' empty signer set.
+- **The range.** Events before `--from-block` cannot exist (fresh CREATE2 addresses), and a late `--from-block` shows
+  as MISSING constructor and wiring events. Blocks after `--to-block` are not seen, so nothing may run between the
+  scan and the unpause.
+- **Only the line.** The scan covers the 17 contracts in the predicted file. Per-launch contracts are not scanned:
+  tokens, hooks, escrows, lockers, and the baskets themselves.
+- **The RPC is trusted for completeness.** The chain ID is asserted, and every log is checked to be inside the asked
+  range and address set, but an RPC that omits logs cannot be detected from one source. For an independent second
+  source, run the scan again with a different `--rpc-url` (for example M's own node) and compare the reports'
+  `differences` and `logs.total`.
+- **Baskets' `minCrankRaw` and decimals are not compared.** They are derived from the price at admission. The report
+  keeps the on-chain value, and the config's `expectedMinCrankRaw` is a pin-time estimate.
+- **The source is the checkout's.** Topics and defaults come from `contracts-portal9/src` in the working tree, so run
+  the scan from the audited commit (the runbook's fresh clone). A new event added in src stops the tool (exit 2) until
+  it is classified.
+- **The code is not checked.** `eth_getCode` is not a method this tool sends; the checker owns code and immutables.
