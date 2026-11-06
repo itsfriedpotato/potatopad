@@ -1,6 +1,6 @@
 import type { Store } from "../store/index.ts";
 import type { Logger } from "../log/index.ts";
-import { nullLogger } from "../log/index.ts";
+import { nullLogger, scrub } from "../log/index.ts";
 import type { KeeperStatus } from "../api/status.ts";
 import { getRuntime, setRuntime } from "../api/observations.ts";
 import { raiseAlert, resolveAlert } from "./index.ts";
@@ -57,6 +57,14 @@ export function evaluateAlerts(store: Store, log: Logger, s: KeeperStatus, now =
     // price-agnostic. When the keeper is not sending (oneSendWei null) there is no send to afford, so no alert.
     if (w.balanceWei !== null && s.oneSendWei !== null)
       check(`wallet-low:${w.address}`, BigInt(w.balanceWei) < BigInt(s.oneSendWei), 0, { balanceWei: w.balanceWei, oneSendWei: s.oneSendWei });
+    // AF-23 (R2 J5): a lane sends only with balance >= its floor + one send (GasPlanner), so a wallet funded between
+    // one send and floor + one send is refused every send while wallet-low stays quiet. Warned in that band and
+    // repeated like wallet-low (a condition: 15 min, 1 h, 4 h, then daily while it holds).
+    if (w.balanceWei !== null && s.oneSendWei !== null) {
+      const balance = BigInt(w.balanceWei), oneSend = BigInt(s.oneSendWei), floor = BigInt(w.floorWei ?? w.gasFloorWei);
+      check(`wallet-underfunded:${w.address}`, balance >= oneSend && balance < floor + oneSend, 0,
+        { balanceWei: w.balanceWei, oneSendWei: s.oneSendWei, floorWei: floor.toString(), neededWei: (floor + oneSend).toString(), note: "above one send but under floor + one send: every send from this lane is refused (underfunded)" });
+    }
     // G-6: a hub below two days of burn is gas insolvency for every wallet it funds.
     if (w.role === "hub" && w.balanceUsd !== null && s.dailyBurnUsd !== null) check(`hub-low:${w.address}`, w.balanceUsd < 2 * s.dailyBurnUsd, 0, { balanceUsd: w.balanceUsd, dailyBurnUsd: s.dailyBurnUsd }, "critical");
   }
@@ -77,15 +85,55 @@ function channelBody(hook: Webhook, message: string): Record<string, unknown> {
 export async function notifyDirect(hook: Webhook, message: string, send: typeof fetch = fetch): Promise<void> {
   if (new URL(hook.url).protocol !== "https:") throw new Error("alert webhook requires HTTPS");
   if (hook.kind === "telegram" && !hook.chatId) throw new Error("Telegram chat id required");
-  const response = await send(hook.url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(channelBody(hook, message.slice(0, 1900))), signal: AbortSignal.timeout(10_000), redirect: "error" });
+  // AF-115 (e) (R3, round-2 L-3): the body is scrubbed of every registered secret (an RPC URL in an error), as the log line is.
+  const response = await send(hook.url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(channelBody(hook, scrub(message).slice(0, 1900))), signal: AbortSignal.timeout(10_000), redirect: "error" });
   const ok = response.ok && (hook.kind !== "telegram" || (await response.json().catch(() => ({})) as { ok?: boolean }).ok === true);
   await response.body?.cancel().catch(() => undefined);
   if (!ok) throw new Error(`alert delivery HTTP ${response.status}`);
 }
 
-/** Delivery state (G-7): when the channel last worked, and since when it has been failing. */
-export interface DeliveryState { okAt?: number; failingSince?: number | undefined; retryAt?: number | undefined; lastError?: string }
+/**
+ * Delivery state (G-7): when the channel last worked, and since when it has been failing. AF-115 (b) (R3):
+ * `refusedKeys`, the distinct alerts the channel refused since its last delivery, across passes.
+ */
+export interface DeliveryState { okAt?: number; failingSince?: number | undefined; retryAt?: number | undefined; lastError?: string; refusedKeys?: string[] }
+/** AF-115 (b): this many distinct alerts refused with no delivery between them is the channel failing, not the messages. */
+export const REFUSED_CHANNEL_KEYS = 2;
 export const DELIVERY_KEY = "alerts:delivery";
+/**
+ * Run B13 item 10 (Andrew's round-6 finding: a wedged crank pages nobody). The crank's alert pass stamps this marker
+ * (`alerts:evaluated-at`) each time it runs; the api process delivers in its place once the marker is older than
+ * ALERT_PASS_STALE_MS (the crank is dead, or alive but frozen: its loops hung, its heartbeat timer still beating).
+ * Delivery is claimed (`alerts:deliverer`, a short lease in keeper_runtime taken in one BEGIN IMMEDIATE) so the two
+ * processes never deliver at once: the crank claims every pass and keeps the claim; the api claims only while the
+ * marker is stale and releases its claim after each pass, so a recovered crank delivers again at once and nothing
+ * is sent twice (a row is marked sent inside the one pass that sent it).
+ */
+export const ALERT_PASS_KEY = "alerts:evaluated-at";
+export const ALERT_PASS_STALE_MS = 120_000;
+export const DELIVERER_KEY = "alerts:deliverer";
+export const DELIVERER_TTL_MS = 90_000;
+export function markAlertPass(store: Store, now = Date.now()): void { setRuntime(store, ALERT_PASS_KEY, now, now); }
+/** Is the crank's alert pass stale (never ran, or older than ALERT_PASS_STALE_MS)? */
+export function alertPassStale(store: Store, now = Date.now()): boolean {
+  const at = getRuntime<number>(store, ALERT_PASS_KEY);
+  return typeof at !== "number" || at > now || now - at > ALERT_PASS_STALE_MS;
+}
+/** Take (or renew) the delivery claim for `owner`; false while another owner's claim is younger than its TTL. */
+export function claimDelivery(store: Store, owner: string, now = Date.now(), ttlMs = DELIVERER_TTL_MS): boolean {
+  return store.tx((db) => {
+    const row = db.get<{ value: string }>("SELECT value FROM keeper_runtime WHERE key=?", DELIVERER_KEY);
+    const cur = row ? (JSON.parse(row.value) as { owner: string; at: number }) : undefined;
+    if (cur && cur.owner !== owner && cur.at <= now && now - cur.at <= ttlMs) return false;
+    db.run("INSERT INTO keeper_runtime(key,value,at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,at=excluded.at", DELIVERER_KEY, JSON.stringify({ owner, at: now }), now);
+    return true;
+  });
+}
+/** Give the claim up (the api after each of its passes), so the crank's next pass takes it without waiting out the TTL. */
+export function releaseDelivery(store: Store, owner: string): void {
+  const row = store.db.get<{ value: string }>("SELECT value FROM keeper_runtime WHERE key=?", DELIVERER_KEY);
+  if (row && (JSON.parse(row.value) as { owner: string }).owner === owner) store.db.run("DELETE FROM keeper_runtime WHERE key=?", DELIVERER_KEY);
+}
 /** G-7: a channel failing this long makes the keeper unhealthy (api/status.ts). */
 export const DELIVERY_FAILING_MS = 300_000;
 /** Day-one D1 item 8: gas price above the ceiling for this long alerts, well before send-idle's 15 min. */
@@ -143,9 +191,11 @@ export async function deliverAlerts(store: Store, hook: Webhook, now = Date.now(
     errors.push(why);
     setRuntime(store, DELIVERY_KEY, { ...state, failingSince: state.failingSince ?? now, lastError: why, ...(retryAt !== undefined ? { retryAt } : {}) } satisfies DeliveryState, now);
   };
-  let delivered = 0, refusedRows = 0;
+  let delivered = 0;
+  const refusedKeys = new Set(state.refusedKeys ?? []);
   for (const row of rows) {
-    const message = JSON.stringify({ service: "Argus Keeper", alert: row.key, severity: row.severity, ...(row.count > 1 ? { count: row.count } : {}), data: JSON.parse(row.payload) }).slice(0, 1900);
+    // AF-115 (e) (R3, round-2 L-3): scrubbed like the log line, so a payload quoting a registered RPC URL never leaves.
+    const message = scrub(JSON.stringify({ service: "Argus Keeper", alert: row.key, severity: row.severity, ...(row.count > 1 ? { count: row.count } : {}), data: JSON.parse(row.payload) })).slice(0, 1900);
     const body = channelBody(hook, message);
     let response: Response;
     try {
@@ -172,7 +222,7 @@ export async function deliverAlerts(store: Store, hook: Webhook, now = Date.now(
     if (hook.kind === "discord" || refused) await response.body?.cancel().catch(() => undefined);
     if (refused) {
       errors.push(refused);
-      refusedRows++;
+      refusedKeys.add(row.key);
       const fails = row.fails + 1;
       store.db.run("UPDATE alerts SET fails=?, parked_at=? WHERE key=? AND state='firing'", fails, fails >= POISON_FAILS ? now : null, row.key);
       // Review round 1 (M4): a parked undeliverable-alert alert never spawns another one.
@@ -187,12 +237,22 @@ export async function deliverAlerts(store: Store, hook: Webhook, now = Date.now(
     delivered++;
     setRuntime(store, DELIVERY_KEY, { okAt: now } satisfies DeliveryState, now);
     state.failingSince = undefined; state.retryAt = undefined;
+    refusedKeys.clear();
   }
-  // Review round 1 (M4): when the channel refuses EVERY message it was given (a wrong chat id answers 400
-  // to all of them), that is the channel failing, not each message: /healthz must see it (G-7).
-  // One message refused alone is that message (parked after POISON_FAILS); two or more, and nothing delivered, is the channel.
-  if (delivered === 0 && refusedRows >= 2 && refusedRows === rows.length && !state.failingSince)
-    setRuntime(store, DELIVERY_KEY, { ...state, failingSince: now, lastError: "every message refused" } satisfies DeliveryState, now);
+  // Review round 1 (M4): when the channel refuses every message it is given (a wrong chat id answers 400 to all of
+  // them), that is the channel failing, not each message: /healthz must see it (G-7). One message refused alone is
+  // that message (parked after POISON_FAILS); two or more distinct ones, and nothing delivered, is the channel.
+  // AF-115 (b) (R3): counted across passes since the last delivery, so a dead channel whose alerts arrive one at a
+  // time (each pass refuses one, then parks it) also turns /healthz unhealthy.
+  const before = state.refusedKeys ?? [];
+  if (refusedKeys.size !== before.length || [...refusedKeys].some(k => !before.includes(k))) {
+    const current = getRuntime<DeliveryState>(store, DELIVERY_KEY) ?? {};
+    const failing = refusedKeys.size >= REFUSED_CHANNEL_KEYS;
+    setRuntime(store, DELIVERY_KEY, {
+      ...current, refusedKeys: [...refusedKeys].slice(-16),
+      ...(failing && !current.failingSince ? { failingSince: now, lastError: "every message refused" } : {}),
+    } satisfies DeliveryState, now);
+  }
   if (errors.length) throw new Error([...new Set(errors)].join("; "));
   return delivered;
 }

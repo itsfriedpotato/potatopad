@@ -13,14 +13,16 @@ const homes = new Set<string>();
 let hooked = false;
 const remove = (dir: string) => { rmSync(dir, { recursive: true, force: true, maxRetries: 3 }); homes.delete(dir); };
 
-export function anvilHome(): { dir: string; env: NodeJS.ProcessEnv; own(proc: ChildProcess): void } {
+export function anvilHome(): { dir: string; env: NodeJS.ProcessEnv; own(proc: ChildProcess): void; release(): void } {
   const dir = mkdtempSync(join(tmpdir(), "keeper-anvil-home-"));
   homes.add(dir);
   if (!hooked) {
     hooked = true;
     process.on("exit", () => { for (const d of [...homes]) { try { remove(d); } catch { /* best effort at exit */ } } });
   }
-  return { dir, env: { ...process.env, HOME: dir }, own: (proc) => { proc.once("exit", () => { try { remove(dir); } catch { /* the exit hook retries */ } }); } };
+  const release = () => { try { remove(dir); } catch { /* the exit hook retries */ } };
+  // AF-86 (run B5): `release` for a spawn that failed: it emits 'error' and may never emit 'exit'.
+  return { dir, env: { ...process.env, HOME: dir }, own: (proc) => { proc.once("exit", release); }, release };
 }
 
 /** For tests: the anvil HOME directories not yet removed. */

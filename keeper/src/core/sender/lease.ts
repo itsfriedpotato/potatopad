@@ -104,6 +104,16 @@ export class WalletLease {
     return this.#dead.some((g) => owner.startsWith(`${g}:`));
   }
 
+  /** B13 item 6: acquire's own rule, read-only: the live owner that would refuse this process, or null. */
+  heldByOther(): { owner: string; pid: number; host: string; heartbeatAgeMs: number } | null {
+    const now = this.#now();
+    const cur = this.#store.db.get<{ owner: string; pid: number; host: string; heartbeat_at: number }>(
+      "SELECT owner, pid, host, heartbeat_at FROM wallet_leases WHERE chain_id = ? AND wallet = ?", this.chainId, this.wallet,
+    );
+    return cur && cur.owner !== this.owner && now - cur.heartbeat_at <= this.ttlMs && !this.#attestedDead(cur.owner)
+      ? { owner: cur.owner, pid: cur.pid, host: cur.host, heartbeatAgeMs: now - cur.heartbeat_at } : null;
+  }
+
   /** Take the lease, or renew it if already ours. Throws LeaseHeld if a live owner has it. */
   acquire(): void {
     const now = this.#now();

@@ -68,7 +68,7 @@ const planned = store.db.all<{
 }>('SELECT kind,token FROM targets ORDER BY kind,token');
 const actual = new Set(planned.map(r => r.kind + ':' + r.token));
 const missing = Object.entries(expected).flatMap(([kind, tokens]) => tokens.filter(token => !actual.has(kind + ':' + token)).map(token => kind + ':' + token));
-const report = { block: f.block, blockHash: f.header.hash, population: f.states.length, deploymentTotal: 179386, independentEndpoint: independent.report.url, independentRequests: independent.results.length,
+const report = { block: f.block, blockHash: f.header.hash, population: f.states.length, deploymentTotal: 179386, independentEndpoint: independent.report.endpoint ?? independent.report.url, independentRequests: independent.results.length,
     source: 'ARGUS_KEEPER_BACKLOG_2026-09-15/swarm.mjs scan rules lines175-224', prices: 'Recorded historical inputs; no current-price claim', threshold: '0.01 for all three kinds; stronger than source defaults collect2/distribute1/claim1', expected, historicalDefaults, planned, missing, superset: missing.length === 0 };
 writeFileSync('docs/GK-4_TARGET_PARITY.json', JSON.stringify(report, null, 2) + '\n');
 console.log(JSON.stringify({ expected: Object.fromEntries(Object.entries(expected).map(([k, v]) => [k, v.length])), planned: planned.length, missing }));

@@ -441,7 +441,9 @@ try {
     } else {
       const fresh = outcome.fresh!;
       const rec = await w.read<{ escrow: Address; poolId: Hex }>(d.portal, "SoakPortal", "launches", [fresh]);
-      w.launches.push({ token: fresh, escrow: rec.escrow.toLowerCase() as Address, poolId: rec.poolId, salt: "0x", positionId: 0n, holders: [] });
+      // The replacement transaction is the deployer's (Workload.launchTx): creator of record and launcher both.
+      const by = ANVIL_ADDRESSES[ROLES.deployer]!.toLowerCase() as Address;
+      w.launches.push({ token: fresh, escrow: rec.escrow.toLowerCase() as Address, poolId: rec.poolId, salt: "0x", positionId: 0n, holders: [], creator: by, launcher: by });
       const refused = cli("--token", l.token, "--operator", "soak", "--reason", "soak: replaced launch, expect refusal on next pass");
       out.clearFiled = refused.code === 0;
       await sleep(15_000);

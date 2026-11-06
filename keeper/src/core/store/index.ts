@@ -77,6 +77,9 @@ export function readMigrations(dir = MIGRATIONS_DIR): Migration[] {
   const out: Migration[] = [];
   for (const f of readdirSync(dir).sort()) {
     const m = /^(\d{3})(?:[-_].*)?\.sql$/.exec(f);
+    // AF-116 (c) (R3): a .sql file off the numbering rule (0021.sql, 21.sql, 021.SQL) is refused, not skipped: a
+    // skipped migration leaves its schema change out while every later one runs.
+    if (!m && /\.sql$/i.test(f)) throw new StoreError(`migration file ${f} does not match the numbering rule (three digits, optional -name, lower-case .sql: 021.sql or 021-name.sql)`);
     if (!m) continue;
     const sql = readFileSync(join(dir, f), "utf8");
     out.push({ version: Number(m[1]), name: f, sql, sha256: createHash("sha256").update(sql).digest("hex") });
@@ -129,6 +132,11 @@ export class Store {
     db.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
       version INTEGER PRIMARY KEY, name TEXT NOT NULL, sha256 TEXT NOT NULL, applied_at INTEGER NOT NULL) STRICT`);
     const done = db.all<{ version: number; name: string; sha256: string }>("SELECT version, name, sha256 FROM schema_migrations ORDER BY version");
+    // AF-116 (c) (R3): the applied versions must be exactly 1..n. Comparing the count alone let a gap (1, 2, 4) pass:
+    // the pending list then started after the gap and migration 3 was never applied.
+    done.forEach((row, i) => {
+      if (row.version !== i + 1) throw new StoreError(`schema_migrations has a gap: version ${i + 1} is missing but ${row.version} (${row.name}) is applied; refusing to run on this database`);
+    });
     for (const row of done) {
       const f = files[row.version - 1];
       if (!f) throw new StoreError(`database has migration ${row.version} (${row.name}) but no such file exists; refusing to run on a newer schema`);

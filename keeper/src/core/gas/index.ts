@@ -30,6 +30,7 @@ import { ExecutionRevert, DeterministicRpcError } from "../rpc/errors.ts";
 import { decodeFunctionResult, toFunctionSelector } from "viem";
 import type { Hex } from "viem";
 import { AGGREGATE3, MULTICALL3 } from "../rpc/multicall.ts";
+import { ARC_MAX_TX_GAS } from "./cap.ts";
 
 /** KEEP-5: the refusal detail names the failed inner calls (bundle indices), so a caller can back off just those. */
 export const INNER_CALLS_FAILED = "aggregate3 inner call(s) failed at the final gas: ";
@@ -113,6 +114,7 @@ export class GasRefusal extends Error {
 }
 
 export const CANCEL_GAS = 21_000n;
+export { ARC_MAX_TX_GAS } from "./cap.ts";
 
 const big = (v: unknown, what: string): bigint => {
   if (typeof v !== "string" || !/^0x[0-9a-fA-F]+$/.test(v)) throw new Error(`${what}: not a quantity`);
@@ -130,6 +132,7 @@ export class GasPlanner {
 
   constructor(rpc: GasReader, limits: GasLimits, o: { onSkew?: (s: GasSkew) => void; onAccessListUnsupported?: () => void } = {}) {
     if (limits.maxGas <= 0n || limits.maxGasPriceWei <= 0n) throw new Error("explicit gas and gas-price ceilings are required");
+    if (limits.maxGas > ARC_MAX_TX_GAS) throw new Error(`gas ceiling ${limits.maxGas} is above Arc's per-transaction gas cap ${ARC_MAX_TX_GAS}`);
     if (!(limits.marginPct >= 100) || !(limits.headroomPct >= 100)) throw new Error("gas margin and price headroom must be ≥ 100%");
     if ((limits.balanceFloorWei ?? 0n) < 0n) throw new Error("negative native floor");
     this.#rpc = rpc;

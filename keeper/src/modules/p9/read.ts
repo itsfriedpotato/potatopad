@@ -5,6 +5,8 @@ import { abis, event } from './abi.ts';
 import type { Contract } from './abi.ts';
 export interface ReadRpc {
     request<T = unknown>(method: string, params?: unknown[]): Promise<T>;
+    /** Run B12 item 1: the largest `eth_getLogs` block range some endpoint takes now (KEEPER_RPC_CAPS and refusals included); absent when unknown. */
+    logsRange?(): number;
 }
 export interface Launch {
     token: Address;
@@ -18,6 +20,13 @@ export interface Launch {
     tickBond: number;
     tokenIsToken0: boolean;
 }
+/** A decoded `Launched`: both roles, kept side by side (see P9Reader.decodeLaunch). */
+export type LaunchedArgs = Record<string, unknown> & {
+    token: Address;
+    creator: Address;
+    launcher: Address;
+    quote: Address;
+};
 export interface Log {
     address: string;
     topics: Hex[];
@@ -75,13 +84,22 @@ export class P9Reader {
         poolMap(launches);
         return { status: 'configured' as const, total, next: end, launches, block };
     }
-    decodeLaunch(log: Log) {
+    /**
+     * AF-121 (contracts 45f3f996): `Launched` ends with an unindexed `launcher` (20 data words). Two roles (J11, AF-120):
+     * `creator` is the creator of record (ownership, payouts, the CreatorRegistry; a contract launcher's WALLET launch
+     * names `payout.wallet`); `launcher` is the address key (the caller, or the permit signer: predictToken,
+     * predictEscrow, predictLocker and the salts), the one who launched. The old 19-word log does not decode.
+     */
+    decodeLaunch(log: Log): LaunchedArgs {
         if (!this.portal || log.address.toLowerCase() !== this.portal || log.removed)
             throw Error('noncanonical/foreign launch log');
-        return decodeEventLog({ abi: [event('Portal', 'Launched')], data: log.data, topics: log.topics as [
+        const args = decodeEventLog({ abi: [event('Portal', 'Launched')], data: log.data, topics: log.topics as [
                 Hex,
                 ...Hex[]
-            ], strict: true }).args as unknown as Record<string, unknown>;
+            ], strict: true }).args as unknown as LaunchedArgs;
+        if (!isAddress(args.creator) || !isAddress(args.launcher) || args.launcher === zeroAddress)
+            throw Error('launch log without creator/launcher');
+        return args;
     }
     async launchLogs(from: bigint, to: bigint) {
         if (from < 0n || to < from)

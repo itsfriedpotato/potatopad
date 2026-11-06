@@ -206,7 +206,7 @@
     "name": "hookInitCodeHash",
     "inputs": [
       {
-        "name": "creator",
+        "name": "launcher",
         "type": "address",
         "internalType": "address"
       },
@@ -801,7 +801,7 @@
     "name": "predictEscrow",
     "inputs": [
       {
-        "name": "creator",
+        "name": "launcher",
         "type": "address",
         "internalType": "address"
       },
@@ -825,7 +825,7 @@
     "name": "predictToken",
     "inputs": [
       {
-        "name": "creator",
+        "name": "launcher",
         "type": "address",
         "internalType": "address"
       },
@@ -1167,6 +1167,12 @@
         "type": "uint256",
         "indexed": false,
         "internalType": "uint256"
+      },
+      {
+        "name": "launcher",
+        "type": "address",
+        "indexed": false,
+        "internalType": "address"
       }
     ],
     "anonymous": false
@@ -1337,7 +1343,7 @@
   },
   {
     "type": "error",
-    "name": "BundleCrossedTheBond",
+    "name": "ContractLauncherWithoutWallet",
     "inputs": []
   },
   {

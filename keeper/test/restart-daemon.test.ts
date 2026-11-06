@@ -52,7 +52,9 @@ test('actual crank SIGKILL/restart restores recorded registry and resumes head c
     const port = (server.address() as { port: number }).port;
     const modules = join(dir, 'modules'), ops = join(dir, 'operations.json'); mkdirSync(modules);
     writeFileSync(join(modules, 'p6p7.yaml'), 'mode: MONITOR\nsend: false\nparams: {}\n');
-    writeFileSync(ops, JSON.stringify({ apiTokenFile: join(dir, 'unused-api-token'), port: 8787, wallets: [] }));
+    // AF-24: every crank mode needs a valid webhook; loopback port 9 refuses, so delivery never leaves the machine.
+    writeFileSync(join(dir, 'webhook.json'), JSON.stringify({ kind: 'telegram', url: 'https://127.0.0.1:9/bot1:test/sendMessage', chatId: '-100123' }));
+    writeFileSync(ops, JSON.stringify({ apiTokenFile: join(dir, 'unused-api-token'), port: 8787, wallets: [], webhookFile: join(dir, 'webhook.json') }));
     let child: ChildProcess | undefined, output = '';
     const start = () => {
         child = spawn(process.execPath, [fileURLToPath(new URL('../src/processes/crank.ts', import.meta.url))], {

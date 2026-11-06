@@ -57,15 +57,20 @@ export class Anvil {
       const home = anvilHome();
       const proc = spawn("anvil", ["--port", String(port), "--silent", ...extra], { stdio: "ignore", env: home.env });
       home.own(proc);
+      // AF-86 (AF-26b): a failed spawn (no anvil on PATH) emits 'error'; unhandled, Node prints the error with its
+      // spawnargs, a fork URL included. Handled, it ends in the "anvil did not start" error below, which names none.
+      // Run B5: it may never emit 'exit', so its HOME is removed here too, not only by the process-exit hook.
+      let spawnFailed = false;
+      proc.once("error", () => { spawnFailed = true; home.release(); });
       const a = new Anvil(`http://127.0.0.1:${port}`, proc);
-      for (let i = 0; i < 100; i++) {
+      for (let i = 0; i < 100 && !spawnFailed; i++) {
         try {
           if ((await a.rpc("eth_chainId")) === "0x7a69") return a;
         } catch {
           /* not up yet */
         }
         await new Promise((r) => setTimeout(r, 50));
-        if (proc.exitCode !== null) break;
+        if (proc.exitCode !== null || spawnFailed) break;
       }
       a.stop();
     }

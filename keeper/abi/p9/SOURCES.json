@@ -1,27 +1,27 @@
 {
-  "commit": "e8faa2af1c2522964573bb6d38031b1c22c8c9b6",
-  "artifactProvenance": "contracts-portal9, contracts-only build (forge build --skip test --skip script, scratch out); every first-party compiler input matched pinned git source keccak256",
+  "commit": "45f3f996070da561dccc3e6bba324cb7a66d2c42",
+  "artifactProvenance": "contracts-portal9 compiled out/ (not rebuilt by this script); every first-party compiler input matched pinned git source keccak256",
   "files": {
     "ArgusV6Portal.json": {
-      "sha256": "3fb17a9f9ce8879f90a8993ae62b8f987d6277583fe57bfcf4cdc02b21cf93bc",
+      "sha256": "a041639cfcff9bc7ddb2b1131c9ba1e7117f1a79a3b295a7b8299ebcf993fc13",
       "compiler": "0.8.26+commit.8a97fa7a",
       "sources": {
-        "src/ArgusV6Portal.sol": "053e5eaa587820416ad749745065696ab32926d51ce859bef894277551699987",
+        "src/ArgusV6Portal.sol": "83deb2df0895cf2dcd8df496ca15aa670a4642d53f40bd89194ea49a65859822",
         "src/interfaces/IArgusV6Baskets.sol": "1e45b1d5d726b3c0feaee371a8fdd44a091f25932fd38c8122675f1ac5cf3e5d",
         "src/interfaces/IArgusV6CreatorRegistry.sol": "245d3175c01c43b4cd7555fd097cfd887008522049194735c6e165fc26c6efdc",
         "src/interfaces/IArgusV6Escrow.sol": "e2596b26fd2a27d3857d11c652ccfa2d38112d339f8d520e9e221a562a4a9d2a",
-        "src/interfaces/IArgusV6Factories.sol": "cbd982c92c6855e3ace96be0bcde74be5c127f456bb62bad80cd7b100fb137f1",
+        "src/interfaces/IArgusV6Factories.sol": "2f58e6a63ae649a19e0f095ea1d19703eaab12807470f2665f9b43ccee575a0e",
         "src/interfaces/IArgusV6IdentityClaims.sol": "a5e19142c3f8d08ce9f50ad999455c46f07b04c56406a6ff0d22a4b70bb0940c",
         "src/interfaces/IArgusV6LineControl.sol": "b9563c95891b2b68dbdd34069ca86f61471ce9b34d74a69d0bfc0cadf2a0802e",
         "src/interfaces/IArgusV6Locker.sol": "d750f78bdf8164fcc817c4a8e09388ed9fb362c7a66334c421f3faa00cd720b0",
-        "src/interfaces/IArgusV6Portal.sol": "049618df1901943a227ef327dbce90aa6ca5d3f90cb45fe5c0dbdef3d917a104",
+        "src/interfaces/IArgusV6Portal.sol": "2353791043d0dfca8976171c9ade007a9f401c408f877596e40e1ec63630dd7a",
         "src/interfaces/IArgusV6QuoteRegistry.sol": "ac5925f51f03a65837e3112a8bc2f59f2eb384869bc825e6f70db589157e65b8",
         "src/interfaces/IArgusV6TaxHook.sol": "a4c844f2ef26286a73f76b5f7edc5c60ac4d2fc410b8c23ec09779482bef155f",
         "src/interfaces/IArgusV6Token.sol": "eb5b005b8a727d088e6989e9eb01a4d3ccb9ec707f2e7c915be98369d0badf57",
         "src/interfaces/IArgusV6VestingVault.sol": "d8e773afe3264fbeefe44da6f92a98f7b7c2b4f7a39958992ac8e430b000b9d6",
         "src/libraries/ArgusV6Fees.sol": "43696b8864182f33a16f8e8fae2b58929068e20751b28f84d2f6e2ab7e82571e",
-        "src/libraries/ArgusV6LaunchMath.sol": "04ae867fd4ae801c8ccee814a5865222eda1efff6e25cd72eb21ee0b70fd95b6",
-        "src/types/ArgusV6Types.sol": "ecc2a1c17c02242f40528e625ce200c01854604d339e021b29827ac37ea9cb6c"
+        "src/libraries/ArgusV6LaunchMath.sol": "347cd8af1a09ec1356e7b9e6ea0e15c1481588bc2084ccbe433989dddca8067a",
+        "src/types/ArgusV6Types.sol": "5cb146235263bf11aa33b44a278cfacac636252aefbb98a1b24794e14541a9bd"
       }
     },
     "ArgusV6LaneExecutor.json": {
@@ -32,11 +32,11 @@
         "src/interfaces/IArgusV6Escrow.sol": "e2596b26fd2a27d3857d11c652ccfa2d38112d339f8d520e9e221a562a4a9d2a",
         "src/interfaces/IArgusV6LaneExecutor.sol": "73c84b42abc2656fd0dd0f21fb0c5ea6eff59da7130c04f4601623aa5bb1f20a",
         "src/interfaces/IArgusV6Locker.sol": "d750f78bdf8164fcc817c4a8e09388ed9fb362c7a66334c421f3faa00cd720b0",
-        "src/interfaces/IArgusV6Portal.sol": "049618df1901943a227ef327dbce90aa6ca5d3f90cb45fe5c0dbdef3d917a104",
+        "src/interfaces/IArgusV6Portal.sol": "2353791043d0dfca8976171c9ade007a9f401c408f877596e40e1ec63630dd7a",
         "src/interfaces/IArgusV6TaxHook.sol": "a4c844f2ef26286a73f76b5f7edc5c60ac4d2fc410b8c23ec09779482bef155f",
         "src/interfaces/IArgusV6Token.sol": "eb5b005b8a727d088e6989e9eb01a4d3ccb9ec707f2e7c915be98369d0badf57",
         "src/libraries/ArgusV6Fees.sol": "43696b8864182f33a16f8e8fae2b58929068e20751b28f84d2f6e2ab7e82571e",
-        "src/types/ArgusV6Types.sol": "ecc2a1c17c02242f40528e625ce200c01854604d339e021b29827ac37ea9cb6c"
+        "src/types/ArgusV6Types.sol": "5cb146235263bf11aa33b44a278cfacac636252aefbb98a1b24794e14541a9bd"
       }
     },
     "ArgusV6Escrow.json": {
@@ -47,7 +47,7 @@
         "src/interfaces/IArgusV6CreatorRegistry.sol": "245d3175c01c43b4cd7555fd097cfd887008522049194735c6e165fc26c6efdc",
         "src/interfaces/IArgusV6Escrow.sol": "e2596b26fd2a27d3857d11c652ccfa2d38112d339f8d520e9e221a562a4a9d2a",
         "src/interfaces/IArgusV6Token.sol": "eb5b005b8a727d088e6989e9eb01a4d3ccb9ec707f2e7c915be98369d0badf57",
-        "src/types/ArgusV6Types.sol": "ecc2a1c17c02242f40528e625ce200c01854604d339e021b29827ac37ea9cb6c"
+        "src/types/ArgusV6Types.sol": "5cb146235263bf11aa33b44a278cfacac636252aefbb98a1b24794e14541a9bd"
       }
     },
     "ArgusV6Token.json": {
@@ -55,11 +55,11 @@
       "compiler": "0.8.26+commit.8a97fa7a",
       "sources": {
         "src/ArgusV6Token.sol": "92617d4d266684dc61b35973267f5531fdab58870c90c0a0936402cce4272073",
-        "src/interfaces/IArgusV6Factories.sol": "cbd982c92c6855e3ace96be0bcde74be5c127f456bb62bad80cd7b100fb137f1",
+        "src/interfaces/IArgusV6Factories.sol": "2f58e6a63ae649a19e0f095ea1d19703eaab12807470f2665f9b43ccee575a0e",
         "src/interfaces/IArgusV6LineControl.sol": "b9563c95891b2b68dbdd34069ca86f61471ce9b34d74a69d0bfc0cadf2a0802e",
         "src/interfaces/IArgusV6Token.sol": "eb5b005b8a727d088e6989e9eb01a4d3ccb9ec707f2e7c915be98369d0badf57",
         "src/libraries/ArgusV6RewardAccounting.sol": "785c2020a2d1790ad65c79dc49aca8f4757e4c3726894247ebc717b97528ac56",
-        "src/types/ArgusV6Types.sol": "ecc2a1c17c02242f40528e625ce200c01854604d339e021b29827ac37ea9cb6c"
+        "src/types/ArgusV6Types.sol": "5cb146235263bf11aa33b44a278cfacac636252aefbb98a1b24794e14541a9bd"
       }
     },
     "ArgusV6FeeRouter.json": {
@@ -70,19 +70,19 @@
         "src/base/ArgusV6SafeOwned.sol": "b94fb556e666c372758d6ecc0105cac9a872ac096140dfddcbdca158882a93e8",
         "src/interfaces/IArgusV6Baskets.sol": "1e45b1d5d726b3c0feaee371a8fdd44a091f25932fd38c8122675f1ac5cf3e5d",
         "src/interfaces/IArgusV6FeeRouter.sol": "e4d96ffafb94ffb6569b2c8307a6228c76b83c1b1a658909c79e9c3defca9d78",
-        "src/types/ArgusV6Types.sol": "ecc2a1c17c02242f40528e625ce200c01854604d339e021b29827ac37ea9cb6c"
+        "src/types/ArgusV6Types.sol": "5cb146235263bf11aa33b44a278cfacac636252aefbb98a1b24794e14541a9bd"
       }
     },
     "ArgusV6TakeoverDesk.json": {
       "sha256": "98a909a1ffca87065d60679a5e0f025c4c47ad3b0a19dd6acc4dd36ab904311c",
       "compiler": "0.8.26+commit.8a97fa7a",
       "sources": {
-        "src/ArgusV6TakeoverDesk.sol": "a616df3c33f8b469d4b124e0b638e0a6ea2b99881e6e1a0da71fb68e057dca37",
+        "src/ArgusV6TakeoverDesk.sol": "ebe27c425e77f37f5bc15c7736d4cd919fe485b926a404b1063ed89d30123795",
         "src/base/ArgusV6SafeOwned.sol": "b94fb556e666c372758d6ecc0105cac9a872ac096140dfddcbdca158882a93e8",
         "src/interfaces/IArgusV6CreatorRegistry.sol": "245d3175c01c43b4cd7555fd097cfd887008522049194735c6e165fc26c6efdc",
-        "src/interfaces/IArgusV6Portal.sol": "049618df1901943a227ef327dbce90aa6ca5d3f90cb45fe5c0dbdef3d917a104",
-        "src/interfaces/IArgusV6TakeoverDesk.sol": "8df7d826e638f861b3ab7e54ccf1de3018201042f2a67b61c027b4f61f0ffdf8",
-        "src/types/ArgusV6Types.sol": "ecc2a1c17c02242f40528e625ce200c01854604d339e021b29827ac37ea9cb6c"
+        "src/interfaces/IArgusV6Portal.sol": "2353791043d0dfca8976171c9ade007a9f401c408f877596e40e1ec63630dd7a",
+        "src/interfaces/IArgusV6TakeoverDesk.sol": "d05b3b5bad30cd27ab6676be4446dec751f9e25c62853c3918b448e42ef4430e",
+        "src/types/ArgusV6Types.sol": "5cb146235263bf11aa33b44a278cfacac636252aefbb98a1b24794e14541a9bd"
       }
     },
     "ArgusV6TaxHook.json": {
@@ -91,7 +91,7 @@
       "sources": {
         "src/ArgusV6TaxHook.sol": "dfc809e6c5b8a72a58f0bc2bda85e08063ecf4bff4e0e13f41a5a3dab9ea9080",
         "src/interfaces/IArgusV6Escrow.sol": "e2596b26fd2a27d3857d11c652ccfa2d38112d339f8d520e9e221a562a4a9d2a",
-        "src/interfaces/IArgusV6Portal.sol": "049618df1901943a227ef327dbce90aa6ca5d3f90cb45fe5c0dbdef3d917a104",
+        "src/interfaces/IArgusV6Portal.sol": "2353791043d0dfca8976171c9ade007a9f401c408f877596e40e1ec63630dd7a",
         "src/interfaces/IArgusV6QuoteRegistry.sol": "ac5925f51f03a65837e3112a8bc2f59f2eb384869bc825e6f70db589157e65b8",
         "src/interfaces/IArgusV6TaxHook.sol": "a4c844f2ef26286a73f76b5f7edc5c60ac4d2fc410b8c23ec09779482bef155f",
         "src/interfaces/IArgusV6Token.sol": "eb5b005b8a727d088e6989e9eb01a4d3ccb9ec707f2e7c915be98369d0badf57",
@@ -100,7 +100,7 @@
         "src/libraries/ArgusV6PriceMath.sol": "acbb69e61153a103d609ac49bf2bb375d1542c1058194cc10161b6eb5c249d11",
         "src/libraries/ArgusV6SwapCases.sol": "ad5b8512aa65657e4646340708afd14bbd050dca2ba776acb039b4abe1db1519",
         "src/libraries/ArgusV6SwapHandshake.sol": "d051eb755bab4b2f68e5033ddeaad464dcb81e29930114e252620cba85208d77",
-        "src/types/ArgusV6Types.sol": "ecc2a1c17c02242f40528e625ce200c01854604d339e021b29827ac37ea9cb6c"
+        "src/types/ArgusV6Types.sol": "5cb146235263bf11aa33b44a278cfacac636252aefbb98a1b24794e14541a9bd"
       }
     },
     "ArgusV6QuoteRegistry.json": {
@@ -112,7 +112,7 @@
         "src/interfaces/IArgusV6Baskets.sol": "1e45b1d5d726b3c0feaee371a8fdd44a091f25932fd38c8122675f1ac5cf3e5d",
         "src/interfaces/IArgusV6PriceReader.sol": "6ad24b1f6d19f33552e19c45c11abcd705981bd998989c67805b201640b40109",
         "src/interfaces/IArgusV6QuoteRegistry.sol": "ac5925f51f03a65837e3112a8bc2f59f2eb384869bc825e6f70db589157e65b8",
-        "src/types/ArgusV6Types.sol": "ecc2a1c17c02242f40528e625ce200c01854604d339e021b29827ac37ea9cb6c"
+        "src/types/ArgusV6Types.sol": "5cb146235263bf11aa33b44a278cfacac636252aefbb98a1b24794e14541a9bd"
       }
     },
     "ArgusV6CreatorRegistry.json": {
@@ -124,10 +124,10 @@
         "src/interfaces/IArgusV6CreatorRegistry.sol": "245d3175c01c43b4cd7555fd097cfd887008522049194735c6e165fc26c6efdc",
         "src/interfaces/IArgusV6Escrow.sol": "e2596b26fd2a27d3857d11c652ccfa2d38112d339f8d520e9e221a562a4a9d2a",
         "src/interfaces/IArgusV6IdentityClaims.sol": "a5e19142c3f8d08ce9f50ad999455c46f07b04c56406a6ff0d22a4b70bb0940c",
-        "src/interfaces/IArgusV6Portal.sol": "049618df1901943a227ef327dbce90aa6ca5d3f90cb45fe5c0dbdef3d917a104",
-        "src/interfaces/IArgusV6TakeoverDesk.sol": "8df7d826e638f861b3ab7e54ccf1de3018201042f2a67b61c027b4f61f0ffdf8",
+        "src/interfaces/IArgusV6Portal.sol": "2353791043d0dfca8976171c9ade007a9f401c408f877596e40e1ec63630dd7a",
+        "src/interfaces/IArgusV6TakeoverDesk.sol": "d05b3b5bad30cd27ab6676be4446dec751f9e25c62853c3918b448e42ef4430e",
         "src/interfaces/IArgusV6Token.sol": "eb5b005b8a727d088e6989e9eb01a4d3ccb9ec707f2e7c915be98369d0badf57",
-        "src/types/ArgusV6Types.sol": "ecc2a1c17c02242f40528e625ce200c01854604d339e021b29827ac37ea9cb6c"
+        "src/types/ArgusV6Types.sol": "5cb146235263bf11aa33b44a278cfacac636252aefbb98a1b24794e14541a9bd"
       }
     },
     "ArgusV6IdentityClaims.json": {
@@ -140,7 +140,7 @@
         "src/interfaces/IArgusV6Escrow.sol": "e2596b26fd2a27d3857d11c652ccfa2d38112d339f8d520e9e221a562a4a9d2a",
         "src/interfaces/IArgusV6IdentityClaims.sol": "a5e19142c3f8d08ce9f50ad999455c46f07b04c56406a6ff0d22a4b70bb0940c",
         "src/interfaces/IArgusV6Token.sol": "eb5b005b8a727d088e6989e9eb01a4d3ccb9ec707f2e7c915be98369d0badf57",
-        "src/types/ArgusV6Types.sol": "ecc2a1c17c02242f40528e625ce200c01854604d339e021b29827ac37ea9cb6c"
+        "src/types/ArgusV6Types.sol": "5cb146235263bf11aa33b44a278cfacac636252aefbb98a1b24794e14541a9bd"
       }
     },
     "ArgusV6LineControl.json": {
@@ -150,7 +150,7 @@
         "src/ArgusV6LineControl.sol": "c3db234add99423a4e4bf5c79889296f794e1c7486ea05c223d265301bb009ac",
         "src/base/ArgusV6SafeOwned.sol": "b94fb556e666c372758d6ecc0105cac9a872ac096140dfddcbdca158882a93e8",
         "src/interfaces/IArgusV6LineControl.sol": "b9563c95891b2b68dbdd34069ca86f61471ce9b34d74a69d0bfc0cadf2a0802e",
-        "src/types/ArgusV6Types.sol": "ecc2a1c17c02242f40528e625ce200c01854604d339e021b29827ac37ea9cb6c"
+        "src/types/ArgusV6Types.sol": "5cb146235263bf11aa33b44a278cfacac636252aefbb98a1b24794e14541a9bd"
       }
     },
     "ArgusV6VestingVault.json": {

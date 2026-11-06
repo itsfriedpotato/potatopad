@@ -1,0 +1,38 @@
+# Portal 9 module (copy to <KEEPER_MODULES_DIR>/p9.yaml once Portal 9 is deployed: HANDOFF P9-H1, step 6).
+# Before the deploy keep it absent or mode: OFF. Placeholder addresses only: replace every 0x00…09xx from the deploy output.
+mode: MONITOR   # MONITOR after the deploy (then handoff-check --post-deploy); CRANK with send: true to sign
+send: false
+params:
+  portal: "0x0000000000000000000000000000000000000901"
+  executor: "0x0000000000000000000000000000000000000902"
+  router: "0x0000000000000000000000000000000000000903"
+  creatorRegistry: "0x0000000000000000000000000000000000000904"
+  desk: "0x0000000000000000000000000000000000000905"
+  lineControl: "0x0000000000000000000000000000000000000906"
+  quoteRegistry: "0x0000000000000000000000000000000000000907"
+  deploymentBlock: "0"                 # decimal string: the Portal 9 deployment block
+  floorRaw:                            # every quote and constituent: address -> raw floor (decimal string)
+    "0x0000000000000000000000000000000000000911": "1000000"
+  # Bond refresh stays OFF (D1 item 1). Absent or enabled: false both mean off.
+  bondRefresh:
+    enabled: false
+  # optional: creatorEpochPage: 2; dexFactories: [{ address, kind: v2|v3|cl|algebra, fromBlock: "N" }]
+  # Run B16: each dexFactories fromBlock is that factory's CREATION block. The scan keeps one cursor per factory from
+  # max(fromBlock, deploymentBlock) and reads the blocks below deploymentBlock once (a pool can be made for a launch
+  # token's predictable address before the deploy).
+  # Run B13: an included crank the executor skipped (CrankSkipped: another sender cranked first, or the state moved) is
+  # retried at the next eligible block and alerted only after this many skips in a row for one target (skip-run:p9:<target>).
+  # A whole number from 2 to 1000; default 5.
+  crankSkipRunAlert: 5
+  # The v4 quote add-on's feeding duty (run B18). Off: leave this commented until after deploy day (after 12.11b), when the
+  # Safe has deployed the recorder and run recorder.setKeeper(keeper, true). Turning it on also needs send.json modules.addon:
+  # true; mode CRANK and send: true above apply, modules.p9 does not. handoff-check validates it (AddonConfigError).
+  # Production: keeper is a dedicated key (role "addon" in operations.json wallets), and the feeding duty runs on the paid node
+  # (first in KEEPER_RPC_URLS), not the official host. handoff-check warns when keeper is a crank wallet and refuses a holder or hub wallet.
+  # addon:
+  #   recorder: "0x0000000000000000000000000000000000000941"   # addon-predicted-addresses.json: ArgusV6V4PriceRecorder
+  #   keeper: "0x0000000000000000000000000000000000000c01"     # a dedicated wallet, role "addon" in operations.json; must be recorder.isKeeper
+  #   feeds: all                                               # or a list of assets; all reads the recorder's FeedAdded logs from fromBlock
+  #   fromBlock: "0"                                           # decimal string: the recorder's deployment block (needed with feeds: all)
+  #   maxDevTicks: 20                                          # how far the live tick may be from the keeper's read (0..5000); see HANDOFF run B18
+  #   pokeSkipRunAlert: 10                                     # pokes in a row that store nothing before p9:addon-poke-skip-run (2..1000)

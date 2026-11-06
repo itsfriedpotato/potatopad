@@ -15,12 +15,19 @@ import { activeP9Quarantine, applyP9Clear, isP9Quarantined, quarantineP9Position
 import { clearRequests, P9_MODULE, refuseClear } from '../../core/registry/quarantine.ts';
 import { raiseAlert } from '../../core/alerts/index.ts';
 import { nullLogger } from '../../core/log/index.ts';
+import { ar5Held, ar5Revert, clearAr5 } from './ar5.ts';
+import type { AddonDuty } from './addon.ts';
+
+/** A simulation that ran and did not prove the action's completion (the plan's refusal reason). */
+const NOT_PROVED = 'simulation did not prove completion';
 /** O-8 (step 3b): how long a header read may be reused by a later read of the same block in the same pass. */
 export const HEADER_CACHE_MS = 2_000;
 export class P9Module {
     readonly planner: P9Planner;
     /** O-9 (step 3b): launchCount as read by the last discovery, so a pass reads it once. */
     lastDiscovery: { block: bigint; total: bigint } | undefined;
+    /** Run B18 item 1: the add-on's feeding duty, when p9.yaml has an `addon` block. */
+    addon: AddonDuty | undefined;
     readonly #headers = new Map<bigint, { h: { hash: Hex; timestamp: Hex }; at: number }>();
     constructor(planner: P9Planner) { this.planner = planner; }
     /**
@@ -206,29 +213,42 @@ export class P9Module {
             p.creators(l, wallet, block, BigInt(row?.next_epoch ?? '0')), p.cranks(l, wallet, block), p.dividends(l, wallet, block, p.store.holders(l.token)),
             p.treasury(l, block), p.desk(l, block, timestamp), p.singletonActions(block), p.markPools(pools, block), p.bondRefresh(l, block),
         ]);
-        const candidates = [...cranks, ...dividends, ...creators.actions, ...treasury, ...desk, ...singletons, ...marks, ...bonds];
+        // Run B16 item 2(b) (AF-334): marks first, so a pool's mark is planned (and dispatched) before any dividend, and a
+        // holder the dividend duty turned into a mark (`poolGate`) is one target with the factory scan's mark.
+        const candidates = [...marks, ...cranks, ...dividends, ...creators.actions, ...treasury, ...desk, ...singletons, ...bonds];
         const actions: SendAction[] = [], refused: {
             target: string;
             reason: string;
         }[] = [];
-        const seen = new Set<string>();
+        const seen = new Set<string>(), held: string[] = [];
         const unique = candidates.filter(action => {
             const target = action.targets[0]!;
             if (seen.has(target))
                 return false;
             seen.add(target);
+            // Run B13 item 5: a target whose payout reverted on a blocklist (AR-5) waits out its hold unsimulated.
+            if (ar5Held(p.store.store, target, block)) { held.push(target); return false; }
             return true;
         });
         // O-4: the proving simulations run SIMULATE_CONCURRENCY at a time; verdicts are applied in candidate order.
         const verdicts = await mapLimit(unique, SIMULATE_CONCURRENCY, async (action) => {
             try {
                 p9Verifier.validate(action, wallet);
-                return await p.verified(action, wallet, block) ? undefined : 'simulation did not prove completion';
+                const v = await p.verifiedWith(action, wallet, block);
+                if (v.proved) { clearAr5(p.store.store, action.targets[0]!); return undefined; }
+                // Run B13 item 5: the blocklist revert is named, alerted once and held; any other revert as before.
+                if (await p.noteAr5(l, action, v.revert, block)) return `AR-5: blocklisted (${ar5Revert(v.revert)!.message})`;
+                return NOT_PROVED;
             }
             catch (error) {
                 return String(error);
             }
         });
+        // Run B15 item 2 (AF-253): a bond refresh that does not prove is a failed bond read: alerted, never only a refusal.
+        // A simulation that threw (verdict text other than the not-proved one) is unknown and changes nothing.
+        for (const [i, action] of unique.entries())
+            if (action.kind === 'refreshBondPrice' && (verdicts[i] === undefined || verdicts[i] === NOT_PROVED))
+                await p.noteBondRefresh(l, action, verdicts[i] === undefined, block, 'simulation');
         unique.forEach((action, i) => {
             const reason = verdicts[i];
             if (reason === undefined)
@@ -237,15 +257,21 @@ export class P9Module {
                 refused.push({ target: action.targets[0]!, reason });
         });
         p.store.store.db.run('INSERT INTO p9_epoch_cursors(token,next_epoch) VALUES(?,?) ON CONFLICT(token) DO UPDATE SET next_epoch=excluded.next_epoch', l.token.toLowerCase(), creators.nextEpoch.toString());
-        return { actions, refused, block };
+        return { actions, refused, held, block };
     }
     async receipt(action: SendAction, receipt: ReceiptLike, l: Launch) {
         const result = verifyP9(receipt, action.proof, action.kind), block = BigInt(receipt.blockNumber);
         const hasSkipReason = (result.details as OutcomeDetail[] | undefined)?.some(x => x.status === 'skipped' && x.reason !== undefined) === true;
+        // Run B15 item 2: an included refresh that emitted no BondPriceUpdated failed on chain; a proved one recovers.
+        if (action.kind === 'refreshBondPrice' && (result.verdict === 'proved' || receipt.status === '0x1'))
+            await this.planner.noteBondRefresh(l, action, result.verdict === 'proved', block, 'receipt');
         if (action.kind === 'crankBuy' || action.kind === 'crankLiquidity') {
-            const group = action.kind === 'crankBuy' ? 0 : 1;
-            if (result.verdict === 'proved')
-                this.planner.store.schedule(l.token, group, block + this.planner.policy.rateBlocks, 'EXECUTED');
+            const group = action.kind === 'crankBuy' ? 0 : 1, held = this.planner.store.holdBlock(l.token, group);
+            // Run B7 (B6 #2): a receipt from a block below the stored hold's block (settled late, or a newer pass
+            // already re-read the views) is older evidence than that hold: it never moves it, in either direction.
+            if (held !== undefined && block < held) { /* keep the newer hold */ }
+            else if (result.verdict === 'proved')
+                this.planner.store.schedule(l.token, group, block + this.planner.policy.rateBlocks, 'EXECUTED', block);
             else if (hasSkipReason) {
                 const skipped = (result.details as OutcomeDetail[]).find(x => x.status === 'skipped')!;
                 const state = await this.planner.reader.state(this.planner.addresses.executor, l, block);
@@ -256,13 +282,17 @@ export class P9Module {
         // from real work, so a silent no-op (included, succeeded, no proving event and no skip reason) would be
         // re-sent every pass. Back off that exact (token, kind) target — at least the group rate window, doubling
         // per repeat up to 1200 blocks — and alert with the target and count. A proved receipt clears the streak.
+        // AF-21 (R2 J5): a receipt carrying a skip reason (CrankSkipped: BUCKET, ROOM, …) is a paid no-op too. The
+        // fallback simulation cannot see the skip either, and ROOM reschedules to the next block, so without this
+        // the same skipped crank was re-sent and paid for every pass.
         if (this.planner.simulator.fallbackActive === true) {
             if (result.verdict === 'proved')
                 this.planner.store.clearNoopBackoff(l.token, action.kind);
-            else if (receipt.status === '0x1' && !hasSkipReason) {
+            else if (receipt.status === '0x1') {
+                const skipReason = hasSkipReason ? (result.details as OutcomeDetail[]).find(x => x.status === 'skipped')!.reason! : null;
                 const count = this.planner.store.recordNoopBackoff(l.token, action.kind, block, this.planner.policy.rateBlocks);
                 raiseAlert(this.planner.store.store, nullLogger, `silent-noop:p9-fallback:${l.token}:${action.kind}`, 'warn',
-                    { token: l.token, kind: action.kind, count, note: 'eth_call fallback active: this target returned a silent no-op on chain; backed off to avoid re-sending it every pass' }, Date.now());
+                    { token: l.token, kind: action.kind, count, skipReason, note: skipReason === null ? 'eth_call fallback active: this target returned a silent no-op on chain; backed off to avoid re-sending it every pass' : 'eth_call fallback active: the executor skipped this crank on chain (CrankSkipped); counted as a no-op and backed off to avoid re-sending it every pass' }, Date.now());
             }
         }
         return result;

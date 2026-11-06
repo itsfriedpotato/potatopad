@@ -1,6 +1,6 @@
-import { ledgerPolicy } from "../modules/ledger/runtime.ts";
+import { checkCrankModules } from "./crank-modules.ts";
 import { P8Runtime } from "../modules/p8/runtime.ts";
-import { p8LiveGate, p8Snapshot } from "../modules/p8/operations.ts";
+import { p8LanesSettling, p8LiveGate, p8SendStall, p8Snapshot, recordP8Pass } from "../modules/p8/operations.ts";
 import { serviceHeartbeats } from "../core/supervisor/environment.ts";
 import { reconcileP9 } from "../modules/p9/reconcile.ts";
 import { HeadFollower } from "../core/follower/index.ts";
@@ -10,21 +10,22 @@ import type { Address } from "viem";
 import { loadConfig } from "../core/config/index.ts";
 import { Store } from "../core/store/index.ts";
 import { RpcPool } from "../core/rpc/pool.ts";
-import { createLogger } from "../core/log/index.ts";
-import { operationsConfig, webhook, readConfigFile } from "../core/supervisor/config.ts";
+import { createLogger, scrub } from "../core/log/index.ts";
+import { operationsConfig, webhook, readConfigFile, checkRpcHosts } from "../core/supervisor/config.ts";
 import { heartbeat, onShutdownSignals } from "../core/supervisor/index.ts";
 import { runCrank } from "../core/supervisor/crank.ts";
-import { SendControl } from "../core/supervisor/send-control.ts";
+import { SendControl, walletRoleSends } from "../core/supervisor/send-control.ts";
 import { status, recordSnapshot } from "../core/api/status.ts";
 import type { WalletSnapshot } from "../core/api/status.ts";
-import { evaluateAlerts, deliverAlerts } from "../core/alerts/engine.ts";
-import { scanP9Factories } from "../modules/p9/factories.ts";
+import { evaluateAlerts, deliverAlerts, claimDelivery, markAlertPass } from "../core/alerts/engine.ts";
+import { factoryScanPacing, scanP9Factories } from "../modules/p9/factories.ts";
 import { settleSimulateFallbackIfServed } from "../modules/p9/simulation.ts";
 import { c9P8Source, stateC9Watch } from "../modules/p9/c9.ts";
 import { isP9Quarantined } from "../modules/p9/quarantine.ts";
 import { alertText, raiseAlert, resolveAlert } from "../core/alerts/index.ts";
-import { GasPlanner } from "../core/gas/index.ts";
+import { ARC_MAX_TX_GAS, GasPlanner } from "../core/gas/index.ts";
 import { Lane, WalletLease } from "../core/sender/index.ts";
+import { awaitLeasesFree } from "../core/sender/duplicate.ts";
 import type { Action, SubmitResult } from "../core/sender/index.ts";
 import { Journal } from "../core/journal/index.ts";
 import { openKeystore } from "../core/signer/index.ts";
@@ -39,64 +40,87 @@ import { isolate, isolatedUntil, recovered } from "../modules/p9/isolation.ts";
 import { observeP9Lanes, p9Snapshot, recordP9Plan } from "../modules/p9/status.ts";
 import { reconcileP9Receipts } from "../modules/p9/operations.ts";
 import { createP9Runtime } from "../modules/p9/runtime.ts";
+import { addonSkipRuns } from "../modules/p9/addon.ts";
 import { dispatchP9Plan } from "../modules/p9/dispatch.ts";
 import { bindCaller, p9Group, P9_GROUPS } from "../modules/p9/receipts.ts";
 import { pruneJournal } from "../core/store/retention.ts";
 import { holderPolicy } from "../modules/holders/runtime.ts";
-import { dividendPushedByHolder } from "../modules/holders/control.ts";
-const cfg = loadConfig(), ops = operationsConfig(process.env.KEEPER_OPERATIONS_FILE ?? "");
+import { checkHolderP9Gate, dividendPushedByHolder } from "../modules/holders/control.ts";
+// AF-115 (e) (R3): a config refusal (KEEPER_RPC_CAPS included) prints its scrubbed message only, never a stack or
+// cause: loadConfig has registered the endpoint URLs as secrets by the time it refuses.
+const { cfg, ops } = (() => {
+    try { return { cfg: loadConfig(), ops: operationsConfig(process.env.KEEPER_OPERATIONS_FILE ?? "") }; }
+    catch (error) {
+        process.stderr.write(`keeper-crank refused to start: ${scrub(error instanceof Error ? `${error.name}: ${error.message}` : String(error))}\n`);
+        process.exit(1);
+    }
+})();
 if (cfg.send && !ops.sendControlFile)
     throw new Error("sending requires a live sendControlFile");
 // Day-one D1 item 4: the crank yields P9 dividend pushes to the holder service only when the holder
 // POLICY actually owns them (policy.p9), not whenever a holderFile merely exists — a holderFile scoped
 // to P6/P7 (p9: false) must not silently strip P9 dividends that nothing else would then claim.
 const p9DividendsByHolder = ops.holderFile ? holderPolicy(ops.holderFile).p9 : false;
-const control = new SendControl(ops.sendControlFile ?? "");
+const control = new SendControl(ops.sendControlFile ?? "", process.env, p9DividendsByHolder);
 const log = createLogger({ level: cfg.logLevel });
 const store = Store.open(cfg.dbPath), controller = new AbortController();
 const lanes: Lane[] = [];
 /** B-3: every exit path releases the leases first (a fatal heartbeat used to exit with them held). */
 const releaseAll = () => { for (const lane of lanes) { try { lane.close(); } catch { /* store may be gone */ } } };
+// Run B13 item 8: the leases are released on the signal itself, before the loops drain (a loop stuck in an RPC call
+// during an outage used to hold them until the drain window ended and the TTL lapsed); a closed lane signs nothing.
+onShutdownSignals(() => { controller.abort(); releaseAll(); }, log);
+// Run B13 item 6: a sending crank whose wallets another live crank still leases (a redeploy overlap) waits here, before
+// it writes a heartbeat or a start the health check reads; a wait past two lease TTLs is alerted as crank-duplicate.
+if (cfg.send && cfg.sender) {
+    const wait = await awaitLeasesFree(store, log, { process: "crank", chainId: cfg.chainId, ttlMs: cfg.sender.leaseTtlMs, signal: controller.signal,
+        wallets: ops.wallets.filter(w => w.role !== "holder").map(w => w.address.toLowerCase()) });
+    if (wait.aborted) { store.close(); process.exit(0); }
+}
 const fatal = () => { releaseAll(); process.exit(1); };
 // G-4: the boot heartbeat says "boot"; /healthz is not green until runCrank says "running". Each start is
 // recorded, so a crash loop that reaches its run loop between crashes is still visible (3 starts in 5 min).
 setRuntime(store, "crank:starts", [...(getRuntime<number[]>(store, "crank:starts") ?? []).filter(t => Date.now() - t <= 3_600_000).slice(-9), Date.now()]);
 const stopBootHeartbeat = heartbeat(store, "keeper-crank", fatal, 30_000, { phase: "boot" });
-onShutdownSignals(() => controller.abort(), log);
 const rpc = new RpcPool({ chainId: cfg.chainId, endpoints: cfg.rpc.endpoints, timeoutMs: cfg.rpc.timeoutMs, deadlineMs: cfg.rpc.deadlineMs, logger: log });
 const roles = new Map<string, string>();
+// AF-86 (AF-29, AF-24): the alert channel is built first, so every startup refusal after it (a refused p9 monitor
+// policy's config-invalid:p9MonitorFile included) is delivered before the crank exits (the catch below).
+let hook: ReturnType<typeof webhook>;
+let starting = true;
 try {
-    const ledger = ops.ledgerFile ? ledgerPolicy(ops.ledgerFile) : undefined;
-    // Unsupported modules cannot silently claim that their requested work is running.
-    for (const [name, module] of Object.entries(cfg.modules)) {
-        if (module?.mode === "OFF") continue;
-        if (name === "legacy" || name === "v3") {
-            if (!ledger?.[name] || module.mode !== "MONITOR" || module.send || Object.keys(module.params).length)
-                throw Error(`${name} requires matching read-only ledger policy and empty params`);
-        } else if (!["p6p7", "p8", "p9"].includes(name)) throw new Error(`module ${name} runtime is not installed`);
-    }
-    if (cfg.modules.p6p7 && Object.keys(cfg.modules.p6p7.params).length)
-        throw new Error("p6p7 runtime currently uses PRD defaults; unknown params refused");
+    // Day-one D1 item 7: a misconfigured webhook is still refused at startup (H-1): webhook() throws and the
+    // crank crash-loops, which shows on /healthz (the remaining channel). A FAILING (but valid) channel is
+    // surfaced separately as alert-delivery-failing in the health check (status.ts).
+    hook = webhook(ops);
+    // Unsupported modules cannot silently claim that their requested work is running (AF-115 (d): shared with handoff-check).
+    checkCrankModules(cfg.modules, ops);
     const p6 = cfg.modules.p6p7 && cfg.modules.p6p7.mode !== "OFF" ? new P6P7Runtime(store, rpc) : undefined;
     const p8 = cfg.modules.p8 && cfg.modules.p8.mode !== "OFF" ? new P8Runtime(store, rpc, cfg.modules.p8.params, log) : undefined;
-    const p9 = cfg.modules.p9 && cfg.modules.p9.mode !== "OFF" ? createP9Runtime({ rpc, store, params: cfg.modules.p9.params, wallets: ops.wallets.map(w => w.address.toLowerCase() as Address), maxGas: cfg.sender?.gas.maxGas ?? 30000000n, multicall: cfg.rpc.multicall as Address | null, log }) : undefined;
+    const p9 = cfg.modules.p9 && cfg.modules.p9.mode !== "OFF" ? createP9Runtime({ rpc, store, params: cfg.modules.p9.params, wallets: ops.wallets.map(w => w.address.toLowerCase() as Address), maxGas: cfg.sender?.gas.maxGas ?? ARC_MAX_TX_GAS, multicall: cfg.rpc.multicall as Address | null, log,
+        factoryPacing: factoryScanPacing(cfg.rpc.endpoints.map(e => e.url), () => rpc.logsRangeMax()) }) : undefined;
     if (p9 && !ops.p9MonitorFile)
         throw new Error("P9 runtime requires explicit p9MonitorFile");
     // Day-one D1 item 11: a missing or invalid p9 monitor config raises config-invalid:p9MonitorFile, not a silent crash.
-    const monitors = p9 ? createP9MonitorRuntime(p9.module, readConfigFile(store, log, "p9MonitorFile", ops.p9MonitorFile!, JSON.parse)) : undefined;
+    // AF-29: the monitor policy is built inside the parse, so a refused policy (e.g. twapGuard venues without a band)
+    // also raises config-invalid:p9MonitorFile before the crank refuses to start.
+    const monitors = p9 ? readConfigFile(store, log, "p9MonitorFile", ops.p9MonitorFile!, text => createP9MonitorRuntime(p9.module, JSON.parse(text), log)) : undefined;
     // R2-K-3: the C9 watch covers Portal 8 pools whatever the P8 crank mode: with P8 OFF a read-only watcher
     // discovers its launches from the same p8.yaml params. Stated at startup and on /status (`c9`).
     const c9 = c9P8Source(cfg.modules.p8, p8, params => new P8Runtime(store, rpc, params, log));
     const p8Watch = monitors ? c9.watcher : undefined;
     stateC9Watch(store, log, Boolean(monitors), c9.source);
     const p9Head = p9 && monitors ? new HeadFollower(store, rpc, p9Follower(p9.module, monitors.monitor.policy.identityClaims, () => setRuntime(store, "p9:head-gap", Number(getRuntime(store, "p9:head-gap") ?? 0) + 1))) : undefined;
-    // Day-one D1 item 7: a misconfigured webhook is still refused at startup (H-1): webhook() throws and the
-    // crank crash-loops, which shows on /healthz (the remaining channel). A FAILING (but valid) channel is
-    // surfaced separately as alert-delivery-failing in the health check (status.ts).
-    const hook = webhook(ops);
-    // G-8: a sending crank with no alert channel would sign with every critical alert going nowhere.
-    if (cfg.send && !hook)
-        throw new Error("sending requires an alert channel: set webhookFile in operations.json");
+    // AF-26b (b): every endpoint on an official Arc host or a pinned paid-node host; refused before any request.
+    checkRpcHosts(store, log, cfg.rpc.endpoints.map(e => e.url), ops);
+    // AF-22: the holder policy owns P9 dividends but send.json leaves the holder lane off with P9 on: refused, loudly.
+    if (checkHolderP9Gate(store, log, control, "startup"))
+        throw new Error("refused: holder policy p9 true with send.json holders off (AF-22, alert holder-p9-gate-off)");
+    // G-8, widened by AF-24 (R2 J5): every mode needs a valid alert channel, a monitor-only crank (KEEPER_SEND=0,
+    // modules MONITOR) included: its alerts are its only output, and disclosure D-1 promises that Argus monitors.
+    // webhook() above has already refused an invalid file (H-1); this refuses a missing one.
+    if (!hook)
+        throw new Error("every keeper mode requires an alert channel (AF-24): set webhookFile in operations.json");
     await rpc.start();
     if (controller.signal.aborted)
         throw new Error("startup stopped");
@@ -109,9 +133,9 @@ try {
             const signer = await openKeystore(path, { file: cfg.sender.passwordFile }, { chainId: cfg.chainId, gate: signGate, chainIdOf: async () => Number(await rpc.request<string>("eth_chainId")) });
             const wallet = ops.wallets.find(w => w.address.toLowerCase() === signer.address);
             if (!wallet || wallet.role === "holder" || lanes.some(l => l.wallet === signer.address))
-                throw new Error("crank keystore must bind one unique crank/hub inventory wallet");
+                throw new Error("crank keystore must bind one unique crank/hub/addon inventory wallet");
             const floor = effectiveFloor(wallet);
-            const gate = (module: string) => control.allowed(module) && (wallet.role === "hub" ? module === "ops" && ops.hubTopups?.enabled === true : module === "p6p7" || module === "p9" || (module === "p8" && !!p8 && p8LiveGate(p8.config)));
+            const gate = (module: string) => control.allowed(module) && walletRoleSends(wallet.role, module, { isKeeper: signer.address === p9?.addon?.keeper, hubTopups: ops.hubTopups?.enabled === true, p8Live: () => !!p8 && p8LiveGate(p8.config) });
             const lane = new Lane({ store, pool: rpc, signer, gas: new GasPlanner(rpc, { ...cfg.sender.gas, balanceFloorWei: floor }, { onSkew: (k) => raiseAlert(store, log, `gas-price-skew:${cfg.chainId}`, "warn",
                     { market: String(k.market), baseFee: String(k.baseFee), second: k.second === undefined ? null : String(k.second), used: String(k.used), note: "eth_gasPrice is far above the head base fee: the lower cross-checked price was used (K-1)" }, Date.now(), { event: true }),
                     // Day-one D1 item 11: eth_createAccessList unsupported — gas bounds degraded to padded eth_estimateGas.
@@ -125,9 +149,14 @@ try {
                 // RA-K-1: why `gate` is closed, named in the per-nonce `module-gated` alert.
                 gateReason: (module: string) => control.closedReason(module) ?? (wallet.role === "hub"
                     ? (module !== "ops" ? `a hub lane sends only ops, not ${module}` : "hub top-ups are disabled (operations.json hubTopups.enabled is not true)")
+                    : wallet.role === "addon" && module !== "addon" ? `an addon wallet's lane sends only the add-on's pokes, not ${module}`
                     : module === "p8" ? (!p8 ? "the P8 module is not running in this crank (p8.yaml mode OFF or absent)" : "the P8 live gate is closed: p8.yaml mode or send no longer allows sending, failover is not allowed, or its params changed since start")
+                    : module === "addon" ? (!p9?.addon ? "p9.yaml has no addon block" : "only addon.keeper's lane sends the add-on's pokes")
                     : `a crank lane does not send ${module}`),
-                options: { dropMs: cfg.sender.dropMs, confirmDepth: cfg.sender.confirmDepth }, semanticVerifiers: { ops: nativeTopupVerifier, ...(p8 ? { p8: p8.verifier } : {}), ...(p9 ? { p9: p9.verifier } : {}) } });
+                // Run B13 item 9: p9.yaml's crankSkipRunAlert (default 5) is the run of on-chain skips before skip-run:p9:<target>.
+                options: { dropMs: cfg.sender.dropMs, confirmDepth: cfg.sender.confirmDepth, ...(p9 ? { skipRunAlert: p9.crankSkipRunAlert } : {}) }, semanticVerifiers: { ops: nativeTopupVerifier, ...(p8 ? { p8: p8.verifier } : {}), ...(p9 ? { p9: p9.verifier } : {}), ...(p9?.addonVerifier ? { addon: p9.addonVerifier } : {}) },
+                // Run B18 item 1: an included poke that stored nothing counts toward p9:addon-poke-skip-run:<asset>.
+                ...(p9?.addon ? { skipRuns: addonSkipRuns(p9.addon.pokeSkipRunAlert) } : {}) });
             // B-3: registered before open(), so a failed open is released on the way out.
             lanes.push(lane);
             roles.set(lane.wallet, wallet.role);
@@ -147,22 +176,26 @@ try {
                 resolveAlert(store, `rpc:access-list-degraded:${cfg.chainId}`);
         }
     }
-    let wallets: WalletSnapshot[] = ops.wallets.map(w => ({ ...w, balanceWei: null, balanceUsd: null }));
+    let wallets: WalletSnapshot[] = ops.wallets.map(w => ({ ...w, balanceWei: null, balanceUsd: null, floorWei: String(effectiveFloor(w)) }));
     let balancesAt = 0, launchIndex = 0, p8Index = 0, p9Pass = 0;
+    // AF-86: the crank wallets whose wallet-low, wallet-underfunded or module-gated alert blocks the AF-25 preflight.
+    const crankWallets = ops.wallets.filter(w => w.role === "crank").map(w => w.address);
+    const journal = new Journal(store, cfg.chainId);
     const refreshBalances = async () => {
         wallets = await Promise.all(ops.wallets.map(async (w) => {
             try {
                 const balance = BigInt(await rpc.request<string>("eth_getBalance", [w.address, "latest"]));
-                return { ...w, balanceWei: String(balance), balanceUsd: cfg.chainId === 5042 ? Number(balance) / 1e18 : null };
+                return { ...w, balanceWei: String(balance), balanceUsd: cfg.chainId === 5042 ? Number(balance) / 1e18 : null, floorWei: String(effectiveFloor(w)) };
             }
             catch {
-                return { ...w, balanceWei: null, balanceUsd: null };
+                return { ...w, balanceWei: null, balanceUsd: null, floorWei: String(effectiveFloor(w)) };
             }
         }));
         balancesAt = Date.now();
     };
     const deferredWallets = new Map<string, number>();
-    const eligible = (address: string) => roles.get(address) === "crank" && (deferredWallets.get(address) ?? 0) <= Date.now() && wallets.some(w => w.address.toLowerCase() === address && w.balanceWei !== null && BigInt(w.balanceWei) >= effectiveFloor(w));
+    // Run B18 item 1: the add-on's keeper lane is kept for a poke that is due, so other work cannot hold a feed past its slot.
+    const eligible = (address: string) => roles.get(address) === "crank" && !p9?.addonDuty?.holdsLane(address) && (deferredWallets.get(address) ?? 0) <= Date.now() && wallets.some(w => w.address.toLowerCase() === address && w.balanceWei !== null && BigInt(w.balanceWei) >= effectiveFloor(w));
     const defer = (address: string) => { deferredWallets.set(address, Date.now() + 30000); };
     const idle = () => lanes.find(l => !l.halted && !l.hasPending() && eligible(l.wallet));
     /** C-4: every idle, eligible crank lane, rotated so no lane is always first (lane 3 sent 0 in the step-1 soak). */
@@ -192,6 +225,7 @@ try {
     for (const key of ["crank:dispatch-at", "crank:rpc-ok-at", ...(p9 ? ["p9:discovered-at", "p9:planned-at"] : [])]) setRuntime(store, key, runningAt);
     if (!p9) store.db.run("DELETE FROM keeper_runtime WHERE key IN ('p9:discovered-at','p9:planned-at')");
     setRuntime(store, "crank:running-since", runningAt);
+    starting = false;
     await runCrank(store, {
         head: async () => { const results = await Promise.allSettled([p6?.follow(), p9Head?.tick(await rpc.blockNumber())]); const failed = results.find(r => r.status === "rejected"); if (failed?.status === "rejected")
             throw failed.reason; },
@@ -226,8 +260,12 @@ try {
         alerts: async () => {
             // R2-K-6: the fallback's recovery notice in every process setup (a holder-only P9 deployment has no crank P9 pass).
             await settleSimulateFallbackIfServed(store, log, rpc).catch(error => log.warn("simulate-fallback settle failed", { error: alertText(error) }));
+            checkHolderP9Gate(store, log, control, "reload");
             evaluateAlerts(store, log, status(store, serviceHeartbeats(Boolean(ops.holderFile), Boolean(ops.ledgerFile))));
-            if (hook)
+            // Run B13 item 10: the pass is stamped (the api delivers in this crank's place once it goes stale) and
+            // delivery is claimed, so the api's watchdog and this crank never deliver at once.
+            markAlertPass(store);
+            if (hook && claimDelivery(store, "keeper-crank"))
                 await deliverAlerts(store, hook);
         },
         ...(p8 ? {
@@ -235,17 +273,40 @@ try {
             p8: async () => {
                 const block = await rpc.blockNumber();
                 const registry = await p8.discover(block);
-                if (!registry.complete || !p8LiveGate(p8.config)) return;
-                const launches = p8.db.launches();
-                if (!launches.length) return;
-                const launch = launches[p8Index++ % launches.length]!;
+                const launches = p8.db.launches(), known = launches.map(l => l.token);
+                // AF-25: every tick is recorded for the cutover preflight (cutover-compare.ts preflight). Run B13 item 1: the
+                // record carries every known launch and the one planned, so the preflight compares sets, not counts.
+                const closed = !registry.complete ? "the Portal 8 registry census is not complete" : !p8LiveGate(p8.config)
+                    ? "the P8 live gate is closed: p8.yaml mode CRANK, send true, failover enabled with teamDecision and floors, KEEPER_SEND=1, params unchanged since start"
+                    : control.closedReason("p8");
+                if (closed) { recordP8Pass(store, { live: false, reason: closed, known, planned: false, crankWallets }, Date.now(), log); return; }
+                if (!launches.length) { recordP8Pass(store, { live: true, known, planned: false, crankWallets }, Date.now(), log); return; }
                 const lane = idle();
-                if (!lane || !control.allowed("p8")) return;
+                // AF-86: a tick with no lane able to send restarts the pass; run B5: unless every crank lane is busy
+                // settling our own P8 send (a single-wallet host between a send and its receipt), which is progress.
+                if (!lane) {
+                    const settling = p8LanesSettling(store, cfg.chainId, lanes.filter(l => roles.get(l.wallet) === "crank")
+                        .map(l => ({ wallet: l.wallet, halted: l.halted, eligible: eligible(l.wallet), pending: journal.pending(l.wallet) })));
+                    recordP8Pass(store, { live: true, known, planned: false, ...(settling ? { settling } : { stall: "no-idle-lane" as const }), crankWallets }, Date.now(), log);
+                    return;
+                }
+                const launch = launches[p8Index++ % launches.length]!;
                 const plan = await p8.plan(launch, lane.wallet, block, "CRANK", true, "crank");
-                for (const action of plan.actions) {
-                    const result = await lane.submit(action);
-                    if (result.status === "submitted" || result.status === "journaled-unsent") break;
-                    if (result.status === "refused" && result.reason === "underfunded") { defer(lane.wallet); break; }
+                // Run B16 item 5(a): a launch counts as planned only when a send went out or there was nothing to send;
+                // every send refused or dropped (or a submit that threw) is a stall and breaks the pass window.
+                const results: SubmitResult[] = [];
+                let threw = true;
+                try {
+                    for (const action of plan.actions) {
+                        const result = await lane.submit(action);
+                        results.push(result);
+                        if (result.status === "submitted" || result.status === "journaled-unsent") break;
+                        if (result.status === "refused" && result.reason === "underfunded") { defer(lane.wallet); break; }
+                    }
+                    threw = false;
+                } finally {
+                    const stall = p8SendStall(plan.actions.length, results, threw);
+                    recordP8Pass(store, { live: true, known, planned: launch.token, ...(stall ? { stall } : {}), crankWallets }, Date.now(), log);
                 }
             },
         } : {}),
@@ -253,6 +314,20 @@ try {
         ...(p8Watch ? { p8: async () => { await p8Watch.discover(await rpc.blockNumber()); } } : {}),
         ...(p9 && p9Head ? { p9Reconcile: async () => { await reconcileP9(p9.module, p9Head, BigInt(await rpc.blockNumber())); } } : {}),
         ...(monitors ? { p9Identity: { intervalMs: monitors.identityPollMs, run: async () => { await monitors.runner.identity(BigInt(await rpc.blockNumber())); } }, p9Monitor: async () => { await monitors.runner.pass(BigInt(await rpc.blockNumber())); } } : {}),
+        // Factory discovery only feeds markPool candidates: a refused window must not stop planning. Run B16 item 2: its
+        // own loop (one cursor per factory, paced by the endpoint's rules), so the official host's 1 s spacing never
+        // holds up a plan.
+        ...(p9?.addonDuty ? { p9Addon: async () => {
+                const duty = p9.addonDuty!;
+                const keeperLane = lanes.find(l => l.wallet === duty.config.keeper && !l.halted), open = Boolean(keeperLane) && control.allowed("addon");
+                duty.keyMissing = () => control.allowed("addon") && !lanes.some(l => l.wallet === duty.config.keeper);
+                if (duty.waiting()) return;
+                const block = BigInt(await rpc.blockNumber()), pending = keeperLane?.hasPending() ?? false;
+                await duty.tick(block, BigInt((await p9.module.header(block)).timestamp), {
+                    lane: open && !pending ? { wallet: keeperLane!.wallet, submit: (a: Action) => keeperLane!.submit(a) } : undefined, busy: open && pending,
+                    isPending: inFlight, skip: a => doneAfter(a.targets[0]!, block) });
+            } } : {}),
+        ...(p9 ? { p9Factories: async () => { await scanP9Factories(store, log, p9.factories, BigInt(await rpc.blockNumber())); } } : {}),
         ...(p9 ? { p9: async () => {
                 await reconcileP9Receipts(store, p9.module);
                 const block = BigInt(await rpc.blockNumber());
@@ -261,8 +336,6 @@ try {
                 await p9.module.applyQuarantineClears(block).then(
                     () => store.db.run("UPDATE alerts SET state='resolved' WHERE key='registry-quarantine-clear:p9' AND state='firing'"),
                     error => raiseAlert(store, log, "registry-quarantine-clear:p9", "warn", { error: alertText(error) }));
-                // Factory discovery only feeds markPool candidates: a refused pair must not stop planning.
-                await scanP9Factories(store, log, p9.factories, block);
                 // Day-one D1 item 6: eth_simulateV1 is needed for every plan and final-gas preflight. When no endpoint serves
                 // it (-32601 everywhere) P9 does not halt: the P9 simulator falls back to eth_call per call (spec §8.4).
                 // DR-K-13 / R2-K-6 (M, 2026-10-13, decision 2): each fallback USE raises the critical rpc:simulate-fallback
@@ -394,6 +467,11 @@ try {
             if (r.rows || r.alerts || r.targetHistory) log.info("retention", { ...r, windowDays: cfg.retentionDays });
         },
     }, controller.signal, log, fatal, rpc);
+}
+catch (error) {
+    // AF-86: a startup refusal's alerts (config-invalid:*, holder-p9-gate-off, …) go out before the crank exits.
+    if (starting && hook) await deliverAlerts(store, hook).catch(e => log.warn("startup alert delivery failed", { error: alertText(e) }));
+    throw error;
 }
 finally {
     stopBootHeartbeat();

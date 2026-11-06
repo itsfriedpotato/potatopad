@@ -75,7 +75,7 @@ function fixture(logs: MonitorLog[], fees: Record<string, number> = {}) {
     let hash = H;
     module.header = async () => ({ hash, timestamp: toHex(300000n) });
     const policy = { identityClaims: a(20), deploymentBlock: 10n, identityLargeRaw: {}, routerPendingRaw: {}, maxTxAgeMs: 1000, maxPassAgeMs: 2000, identityPollMs: 10000, identityHeadLookbackBlocks: 10n,
-        liquidity: { async measure() { return 5n; }, async alternatives() { return []; } } };
+        liquidity: { async measure() { return 5n; }, async dollars() { return 5n * 10n ** 18n; }, async spot() { return 10n ** 18n; }, async alternatives() { return []; } } };
     return { store, queries, slotReads, monitor: new P9Monitor(module, policy), setHash: (h: Hex) => { hash = h; } };
 }
 const alert = (s: Store, pool: Hex) => s.db.get<{ severity: string; state: string; kind: string; count: number; payload: string }>('SELECT severity,state,kind,count,payload FROM alerts WHERE key=?', `v4-protocol-fee:${pool}`);

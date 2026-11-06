@@ -2,5 +2,7 @@
   "apiTokenFile": "/secrets/api-token",
   "port": 8787,
   "wallets": [],
-  "sendControlFile": "/config/send.json"
+  "webhookFile": "/secrets/webhook.json",
+  "sendControlFile": "/config/send.json",
+  "rpc": { "paidNodeHosts": ["paid-node.example.com"] }
 }

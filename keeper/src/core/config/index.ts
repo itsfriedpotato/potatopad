@@ -12,8 +12,10 @@
  * is refused, so a password pasted into a committed file stops the process
  * instead of being read.
  */
-import { readFileSync, readdirSync, existsSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync, readdirSync, existsSync, realpathSync } from "node:fs";
+import { ARC_MAX_TX_GAS } from "../gas/cap.ts";
+import { isIPv4 } from "node:net";
+import { join, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { safeUrl, registerSecret } from "../log/index.ts";
 import type { Level } from "../log/index.ts";
@@ -140,10 +142,16 @@ function senderConfig(problems: string[], env: NodeJS.ProcessEnv): SenderConfig 
   // Paths may contain spaces ("Agent Mac"), so the separator is a comma or a newline only.
   const keystores = raw.split(/[,\n]/).map((s) => s.trim()).filter(Boolean);
   if (new Set(keystores).size !== keystores.length) problems.push("KEEPER_KEYSTORES lists the same file twice: one key, one lane (R-SND-1)");
+  else problems.push(...sameKeystores(keystores));
   const passwordFile = env["KEEPER_PASSWORD_FILE"] ?? "";
   if (!passwordFile) problems.push("KEEPER_PASSWORD_FILE is required when KEEPER_KEYSTORES is set");
   const maxGasRaw = env["KEEPER_MAX_GAS"];
-  const maxGas = wei(problems, "KEEPER_MAX_GAS", maxGasRaw);
+  let maxGas = wei(problems, "KEEPER_MAX_GAS", maxGasRaw);
+  // Run B13 item 4: above Arc's per-transaction gas cap every Portal 9 send (signed at KEEPER_MAX_GAS, O-15) is refused.
+  if (maxGas !== undefined && maxGas > ARC_MAX_TX_GAS) {
+    problems.push(`KEEPER_MAX_GAS must be at most ${ARC_MAX_TX_GAS} (Arc's per-transaction gas cap), got ${maxGas}`);
+    maxGas = undefined;
+  }
   const maxGasPriceWei = wei(problems, "KEEPER_MAX_GAS_PRICE_WEI", env["KEEPER_MAX_GAS_PRICE_WEI"]);
   const floorRaw = env["KEEPER_GAS_FLOOR_WEI"] ?? "0";
   if (!/^\d+$/.test(floorRaw)) problems.push("KEEPER_GAS_FLOOR_WEI must be nonnegative whole wei");
@@ -155,6 +163,33 @@ function senderConfig(problems: string[], env: NodeJS.ProcessEnv): SenderConfig 
   const confirmDepth = intIn(problems, "KEEPER_CONFIRM_DEPTH", env["KEEPER_CONFIRM_DEPTH"], 1, 1, 128);
   if (maxGas === undefined || maxGasPriceWei === undefined) return undefined;
   return { keystores, passwordFile, gas: { maxGas, maxGasPriceWei, marginPct, headroomPct, balanceFloorWei }, dropMs, leaseTtlMs, confirmDepth };
+}
+
+/**
+ * AF-116 (d) (R3): one keystore spelled two ways (./k.json and /abs/k.json, a/../k.json, a symlink) or two files
+ * holding the same key would give two lanes on one key. Entries are compared
+ * by resolved path (realpath when the file exists) and by the address the keystore JSON states (read, never
+ * decrypted; a file that cannot be read or states none is left to openKeystore). Problems name entry indexes only.
+ */
+function sameKeystores(keystores: readonly string[]): string[] {
+  const problems: string[] = [];
+  const byPath = new Map<string, number>(), byAddress = new Map<string, number>();
+  keystores.forEach((path, i) => {
+    let real = resolve(path);
+    try { real = realpathSync.native(path); } catch { /* missing: openKeystore refuses it */ }
+    if (byPath.has(real)) {
+      problems.push(`KEEPER_KEYSTORES entries [${byPath.get(real)}] and [${i}] are the same file: one key, one lane (R-SND-1)`);
+      return;
+    }
+    byPath.set(real, i);
+    let address: unknown;
+    try { address = (JSON.parse(readFileSync(path, "utf8")) as { address?: unknown }).address; } catch { return; }
+    if (typeof address !== "string" || !/^(0x)?[0-9a-fA-F]{40}$/.test(address)) return;
+    const a = address.toLowerCase().replace(/^0x/, "");
+    if (byAddress.has(a)) problems.push(`KEEPER_KEYSTORES entries [${byAddress.get(a)}] and [${i}] hold the same address: one key, one lane (R-SND-1)`);
+    else byAddress.set(a, i);
+  });
+  return problems;
 }
 
 function intIn(problems: string[], name: string, raw: string | undefined, def: number, lo: number, hi: number): number {
@@ -175,9 +210,25 @@ function bool01(problems: string[], name: string, raw: string | undefined): bool
   return false;
 }
 
+/**
+ * AF-116 (a) (R3): one node, however it is spelled: scheme and host in lower case (the URL parser), no default port,
+ * percent-encoded unreserved characters decoded and other escapes upper-cased, and no trailing slash on the path. Two
+ * endpoints with the same form are one node, so it cannot count twice for the two-endpoint settle rule or the
+ * multi-source gas price check.
+ */
+export function endpointIdentity(url: string): string {
+  const u = new URL(url);
+  const path = u.pathname.replace(/%[0-9a-f]{2}/gi, (e) => {
+    const c = String.fromCharCode(parseInt(e.slice(1), 16));
+    return /[A-Za-z0-9\-._~]/.test(c) ? c : e.toUpperCase();
+  }).replace(/\/+$/, "");
+  return `${u.protocol}//${u.username}${u.password ? `:${u.password}` : ""}${u.username || u.password ? "@" : ""}${u.host}${path}${u.search}`;
+}
+
 function urls(problems: string[], name: string, raw: string | undefined): string[] {
   const out: string[] = [];
-  for (const u of String(raw ?? "").split(/[\s,]+/).filter(Boolean)) {
+  const seen = new Map<string, number>();
+  for (const [i, u] of String(raw ?? "").split(/[\s,]+/).filter(Boolean).entries()) {
     let parsed: URL | undefined;
     try {
       parsed = new URL(u);
@@ -185,10 +236,11 @@ function urls(problems: string[], name: string, raw: string | undefined): string
       problems.push(`${name}: not a URL: ${safeUrl(u)}`);
       continue;
     }
+    const id = endpointIdentity(u);
     if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && ["127.0.0.1", "localhost"].includes(parsed.hostname)))
       problems.push(`${name}: ${safeUrl(u)} must be https (http only for localhost)`);
-    else if (out.includes(u)) problems.push(`${name}: duplicate ${safeUrl(u)}`);
-    else out.push(u);
+    else if (seen.has(id)) problems.push(`${name}: duplicate ${safeUrl(u)}: endpoint[${i}] is endpoint[${seen.get(id)}] spelled another way (AF-116: one node counts once)`);
+    else { seen.set(id, i); out.push(u); }
   }
   return out;
 }
@@ -200,27 +252,49 @@ type CapEntry = { logsMaxRange?: number; batchMax?: number; logsMaxTopics?: numb
  * Keyed by host so the value never repeats a URL path that may carry an API key. Every limit is also
  * measured at startup; a configured value can only lower what the probe measured.
  */
+/** A KEEPER_RPC_CAPS key: host[:port] (a name or a bracketed IPv6 literal), never a scheme, path or key. */
+const CAPS_HOST = /^(\[[0-9a-f:.]+\]|[a-z0-9-]+(\.[a-z0-9-]+)*)(:\d{1,5})?$/i;
+
 function caps(problems: string[], raw: string | undefined): Map<string, CapEntry> {
   const m = new Map<string, CapEntry>();
-  for (const part of String(raw ?? "").split(";").map((s) => s.trim()).filter(Boolean)) {
-    const [host, spec] = part.split("=");
-    if (!host || !spec) {
-      problems.push(`KEEPER_RPC_CAPS: cannot parse ${JSON.stringify(part)}`);
-      continue;
+  const fields = { logs: "logsMaxRange", batch: "batchMax", topics: "logsMaxTopics", addresses: "logsMaxAddresses" } as const;
+  String(raw ?? "").split(";").map((s) => s.trim()).filter(Boolean).forEach((part, i) => {
+    // AF-115 (e) (R3): a problem names the entry's index, and its host only once it is host-shaped: an entry keyed by a
+    // pasted URL would otherwise be echoed (lower-cased, so the registered URL secret no longer matches it).
+    const at = `KEEPER_RPC_CAPS entry[${i}]`;
+    // AF-116 (b) (R3): a spec is parsed whole or refused, never half: exactly one "=", each cap exactly "name:n",
+    // a cap named once per host and a host named once (host=logs:100=5, logs:1:2 and a repeated host are refused).
+    const sides = part.split("=");
+    const [host, spec] = sides;
+    if (sides.length !== 2 || !host || !spec) {
+      problems.push(`${at}: cannot parse (expected host=cap:n/cap:n, one "=")`);
+      return;
+    }
+    if (!CAPS_HOST.test(host)) {
+      problems.push(`${at}: the key must be a host name (host[:port] only, never a URL)`);
+      return;
+    }
+    const key = host.toLowerCase();
+    if (m.has(key)) {
+      problems.push(`${at} ${key}: host listed twice`);
+      return;
     }
     const entry: CapEntry = {};
+    let bad = false;
     for (const kv of spec.split("/")) {
-      const [k, v] = kv.split(":");
-      const n = Number(v);
-      if (!v || !/^\d+$/.test(v) || n < 1) problems.push(`KEEPER_RPC_CAPS: ${host}: bad value ${JSON.stringify(kv)}`);
-      else if (k === "logs") entry.logsMaxRange = n;
-      else if (k === "batch") entry.batchMax = n;
-      else if (k === "topics") entry.logsMaxTopics = n;
-      else if (k === "addresses") entry.logsMaxAddresses = n;
-      else problems.push(`KEEPER_RPC_CAPS: ${host}: unknown cap ${JSON.stringify(k)}`);
+      const pair = kv.split(":");
+      const [k, v] = pair;
+      const name = /^[a-z]{1,16}$/.test(k ?? "") ? k! : "(unnamed)";
+      const field = Object.hasOwn(fields, name) ? fields[name as keyof typeof fields] : undefined;
+      let why: string | undefined;
+      if (!field) why = `unknown cap ${name} (logs, batch, topics, addresses)`;
+      else if (pair.length !== 2 || !v || !/^\d+$/.test(v) || Number(v) < 1) why = `bad value for ${name} (one whole number of at least 1)`;
+      else if (entry[field] !== undefined) why = `cap ${name} given twice`;
+      if (why) { problems.push(`${at} ${key}: ${why}`); bad = true; }
+      else entry[field!] = Number(v);
     }
-    m.set(host.toLowerCase(), entry);
-  }
+    if (!bad) m.set(key, entry);
+  });
   return m;
 }
 
@@ -270,6 +344,74 @@ export function parseModuleYaml(name: string, text: string, problems: string[]):
   };
 }
 
+/**
+ * Day-one D1 item 11: RPC URLs carry provider API keys (in the path or query). Register the full URL and its
+ * token-bearing parts as secrets so scrub() removes them from EVERY log line and alert payload, not only the ones
+ * that already pass through safeUrl. registerSecret ignores values under 8 chars (e.g. "v2"). AF-26: the read-only
+ * probe scripts, which build their own pool, register theirs the same way. AF-26c (b): a bare official Arc endpoint
+ * (https, an official host, no port, user, path, query or fragment) carries no key, so it is not registered and
+ * prints as its host name (https://rpc.mainnet.arc.io) instead of [redacted]; every other URL is registered as before.
+ */
+export function registerUrlSecrets(urls: readonly string[]): void {
+  for (const url of urls) {
+    if (isBareOfficialRpcUrl(url)) continue;
+    registerSecret(url);
+    try {
+      const u = new URL(url);
+      // AF-115 (e) (R3): a percent-encoded path key in both forms (an error may quote either), and each query
+      // value on its own (?apikey=K registers K, raw and decoded), besides the whole query string.
+      for (const segment of u.pathname.split("/")) { registerSecret(segment); registerSecret(decoded(segment)); }
+      if (u.search) registerSecret(u.search.slice(1));
+      for (const pair of u.search.slice(1).split("&")) {
+        const value = pair.slice(pair.indexOf("=") + 1);
+        if (pair.includes("=")) { registerSecret(value); registerSecret(decoded(value.replace(/\+/g, " "))); }
+      }
+      for (const part of [u.username, u.password]) if (part) { registerSecret(part); registerSecret(decoded(part)); }
+    } catch { /* an unparsable URL is refused by its caller; a parse failure here cannot leak a token */ }
+  }
+}
+
+/** decodeURIComponent, or the text as given when it is not valid percent-encoding. */
+function decoded(text: string): string {
+  try { return decodeURIComponent(text); } catch { return text; }
+}
+
+/** Arc's official RPC hosts (spec v2.30 §0.21 item 2c), the deploy tooling's OFFICIAL_ENDPOINTS (AF-13). AF-114 (R3):
+ * rpc.drpc.mainnet.arc.io is retired (M, 2026-10-16), so rpc.mainnet.arc.io is the only one. */
+export const OFFICIAL_ARC_RPC_HOSTS = ["rpc.mainnet.arc.io"] as const;
+
+/** AF-26c (b): an official Arc endpoint with nothing that could hold a key: no port, user, path, query or fragment. */
+export function isBareOfficialRpcUrl(url: string): boolean {
+  let u: URL;
+  try { u = new URL(url); } catch { return false; }
+  return u.protocol === "https:" && (OFFICIAL_ARC_RPC_HOSTS as readonly string[]).includes(u.hostname.toLowerCase())
+    && !u.port && !u.username && !u.password && (u.pathname === "/" || u.pathname === "") && !u.search && !u.hash;
+}
+
+/** A loopback IP literal (127.0.0.0/8, ::1): a local anvil (rehearsal, soak, tests). Never a name (R2-T-4). */
+export function isLoopbackHost(hostname: string): boolean {
+  const h = hostname.replace(/^\[|\]$/g, "");
+  if (h === "::1") return true;
+  return isIPv4(h) && h.startsWith("127.");
+}
+
+/**
+ * AF-26b (b), the deploy tooling's AF-13 rule for the keeper: every endpoint's host is an official Arc host, a
+ * paid-node host pinned in operations.json `rpc.paidNodeHosts` (empty by default), or a loopback IP literal.
+ * Matching is on the host name only, lower case, port ignored. Each problem names the host only, never the URL.
+ */
+export function rpcHostProblems(urls: readonly string[], paidNodeHosts: readonly string[] = []): string[] {
+  const allowed = new Set<string>([...OFFICIAL_ARC_RPC_HOSTS, ...paidNodeHosts.map(h => h.trim().toLowerCase())]);
+  const problems: string[] = [];
+  urls.forEach((url, i) => {
+    let host: string;
+    try { host = new URL(url).hostname.toLowerCase(); } catch { problems.push(`KEEPER_RPC_URLS endpoint[${i}]: not a URL`); return; }
+    if (!allowed.has(host) && !isLoopbackHost(host))
+      problems.push(`KEEPER_RPC_URLS endpoint[${i}]: host ${host} is not an official Arc host (${OFFICIAL_ARC_RPC_HOSTS.join(", ")}) or a paid-node host pinned in operations.json rpc.paidNodeHosts`);
+  });
+  return problems;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): KeeperConfig {
   const problems: string[] = [];
   for (const k of Object.keys(env)) if (k.startsWith("KEEPER_") && !ENV_KEYS.has(k)) problems.push(`unknown env ${k}`);
@@ -298,29 +440,19 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): KeeperConfig {
 
   const readUrls = urls(problems, "KEEPER_RPC_URLS", env["KEEPER_RPC_URLS"]);
   if (readUrls.length === 0) problems.push("KEEPER_RPC_URLS needs at least one endpoint");
-  const sendUrls = new Set(urls(problems, "KEEPER_RPC_SEND_URLS", env["KEEPER_RPC_SEND_URLS"]));
-  for (const u of sendUrls) if (!readUrls.includes(u)) problems.push(`KEEPER_RPC_SEND_URLS: ${safeUrl(u)} is not in KEEPER_RPC_URLS`);
+  const sendUrls = urls(problems, "KEEPER_RPC_SEND_URLS", env["KEEPER_RPC_SEND_URLS"]);
+  // AF-116 (a): matched by endpointIdentity, so a send URL spelled differently from its read URL still names it.
+  const readIds = readUrls.map(endpointIdentity), sendIds = new Set(sendUrls.map(endpointIdentity));
+  for (const u of sendUrls) if (!readIds.includes(endpointIdentity(u))) problems.push(`KEEPER_RPC_SEND_URLS: ${safeUrl(u)} is not in KEEPER_RPC_URLS`);
   const capMap = caps(problems, env["KEEPER_RPC_CAPS"]);
   const hosts = new Set(readUrls.map((u) => new URL(u).host.toLowerCase()));
   for (const h of capMap.keys()) if (!hosts.has(h)) problems.push(`KEEPER_RPC_CAPS: host ${h} is not in KEEPER_RPC_URLS`);
 
-  // Day-one D1 item 11: RPC URLs carry provider API keys (in the path or query). Register the full URL and
-  // its token-bearing parts as secrets so scrub() removes them from EVERY log line and alert payload, not
-  // only the ones that already pass through safeUrl. registerSecret ignores values under 8 chars (e.g. "v2").
-  for (const url of readUrls) {
-    registerSecret(url);
-    try {
-      const u = new URL(url);
-      for (const segment of u.pathname.split("/")) registerSecret(segment);
-      if (u.search) registerSecret(u.search.slice(1));
-      if (u.username) registerSecret(u.username);
-      if (u.password) registerSecret(u.password);
-    } catch { /* urls() already validated these; a parse failure here cannot leak a token */ }
-  }
+  registerUrlSecrets(readUrls);
 
   const endpoints: EndpointConfig[] = readUrls.map((url, i) => {
     const c = capMap.get(new URL(url).host.toLowerCase()) ?? {};
-    return { url, priority: i, canSend: sendUrls.has(url), ...c };
+    return { url, priority: i, canSend: sendIds.has(readIds[i]!), ...c };
   });
 
   const modules: Partial<Record<ModuleName, ModuleConfig>> = {};
@@ -347,7 +479,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): KeeperConfig {
     problems.push(`KEEPER_RETENTION_DAYS must be a number of days in [${retFloor}, 3650], got ${JSON.stringify(retRaw)}`);
 
   const sender = senderConfig(problems, env);
-  if (sender && sendUrls.size === 0) problems.push("KEEPER_KEYSTORES is set but KEEPER_RPC_SEND_URLS is empty: nothing could broadcast");
+  if (sender && sendUrls.length === 0) problems.push("KEEPER_KEYSTORES is set but KEEPER_RPC_SEND_URLS is empty: nothing could broadcast");
   // Audit B-L3: the lease must outlive two full RPC deadlines, so one stalled call can never let it lapse.
   if (sender && sender.leaseTtlMs < 2 * deadlineMs)
     problems.push(`KEEPER_LEASE_TTL_MS (${sender.leaseTtlMs}) must be at least 2 × KEEPER_RPC_DEADLINE_MS (${deadlineMs})`);

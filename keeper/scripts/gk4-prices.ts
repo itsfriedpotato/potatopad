@@ -1,9 +1,12 @@
-/** Read-only real quote-source evidence. No hard-coded USD inputs. */
+/** Read-only real quote-source evidence. No hard-coded USD inputs.
+ * AF-26b (a): the first KEEPER_RPC_URLS endpoint (official Arc hosts or the pinned paid node), never argv, never printed. */
 import { writeFileSync } from 'node:fs';
+import { scrub } from '../src/core/log/index.ts';
+import { endpointLabel, scriptRpcUrls } from './rpc-env.ts';
 import type { Address } from 'viem';
 import { onchainQuotePrices } from '../src/modules/p6p7/quote-pricer.ts';
 import { QUOTES } from '../src/modules/p6p7/buckets.ts';
-const url = process.env['PRICE_RPC'] ?? 'https://5042.rpc.thirdweb.com';
+const url = scriptRpcUrls(process.argv.slice(2), process.env)[0]!;
 const transcript: unknown[] = [];
 let id = 0;
 const rpc = { async request(method: string, params: unknown[]) {
@@ -23,7 +26,7 @@ if (BigInt(await rpc.request('eth_chainId', []) as string) !== 5042n)
     throw new Error('chain mismatch');
 const block = Number(BigInt(await rpc.request('eth_blockNumber', []) as string)) - 10;
 const results = [];
-console.log(JSON.stringify({ quoteMetadataCount: Object.keys(QUOTES).length, provenance: 'sevenquote table + live canonical pool discovery', block }));
+console.log(scrub(JSON.stringify({ quoteMetadataCount: Object.keys(QUOTES).length, provenance: 'sevenquote table + live canonical pool discovery', endpoint: endpointLabel(url, 0), block })));
 for (const [asset, meta] of Object.entries(QUOTES)) {
     try {
         const prices = await onchainQuotePrices(rpc, asset as Address, block);
@@ -32,6 +35,6 @@ for (const [asset, meta] of Object.entries(QUOTES)) {
     catch (e) {
         results.push({ asset, symbol: meta.symbol, error: String(e) });
     }
-    console.log(JSON.stringify(results.at(-1)));
+    console.log(scrub(JSON.stringify(results.at(-1))));
 }
-writeFileSync(process.env['PRICE_OUTPUT'] ?? 'docs/GK-4_PRICE_EVIDENCE.json', JSON.stringify({ url, block, at: new Date().toISOString(), results, transcript }, null, 2) + '\n');
+writeFileSync(process.env['PRICE_OUTPUT'] ?? 'docs/GK-4_PRICE_EVIDENCE.json', scrub(JSON.stringify({ endpoint: endpointLabel(url, 0), block, at: new Date().toISOString(), results, transcript }, null, 2)) + '\n');

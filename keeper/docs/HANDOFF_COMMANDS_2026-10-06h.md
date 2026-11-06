@@ -10,6 +10,10 @@ Synthetic config: `operations.json` `{apiTokenFile, port 18787, wallets [], webh
 `send.json` all false, `modules/p6p7.yaml` `mode: MONITOR, send: false, params: {}`, `KEEPER_CHAIN_ID=5042`,
 `KEEPER_SEND=0`, two placeholder `KEEPER_RPC_URLS`.
 
+*Note (run B10, 2026-10-21): a record of what ran then. Since run B9 item 1 every `handoff-check` refusal is named:
+the `KEEPER_SEND=1` run below now prints `handoff check failed: SendNotOffError: first host run must use
+KEEPER_SEND=0: KEEPER_SEND is 1 (…); inspect host config locally` (`HANDOFF.md` step 3.2).*
+
 ## Operator scripts
 
 ```text

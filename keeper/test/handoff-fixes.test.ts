@@ -68,7 +68,7 @@ test("H-1: the webhook file is refused by webhook() (crank startup) and by hando
     mkdirSync(modules);
     writeFileSync(join(modules, "p6p7.yaml"), "mode: MONITOR\nsend: false\nparams: {}\n");
     const env: NodeJS.ProcessEnv = { KEEPER_CHAIN_ID: "5042", KEEPER_DB_PATH: join(d, "state.sqlite"), KEEPER_SEND: "0",
-      KEEPER_RPC_URLS: "https://example.invalid", KEEPER_MODULES_DIR: modules, KEEPER_OPERATIONS_FILE: operations };
+      KEEPER_RPC_URLS: "https://rpc.mainnet.arc.io", KEEPER_MODULES_DIR: modules, KEEPER_OPERATIONS_FILE: operations };
     writeFileSync(hook, JSON.stringify({ kind: "telegram", url: BOT }));
     assert.throws(() => webhook({ apiTokenFile: token, port: 1, wallets: [], webhookFile: hook }), /telegram requires chatId/);
     assert.throws(() => checkHandoff(env), /telegram requires chatId/);
@@ -82,7 +82,8 @@ test("H-1: the webhook file is refused by webhook() (crank startup) and by hando
     assert.match(bad.stderr, /webhook file is not valid JSON/);
     assert.ok(!bad.stderr.includes("SECRET"), "a JSON syntax error must not quote the bot token");
     writeFileSync(hook, JSON.stringify({ kind: "telegram", url: BOT, chatId: "-100123" }));
-    assert.equal(checkHandoff(env).send, false);
+    // The webhook now passes; this layout lacks the rest of disclosure D-1's conditions (AF-24, handoff-check.test.ts).
+    assert.throws(() => checkHandoff(env), (e: Error) => /disclosure D-1 conditions missing/.test(e.message) && !/webhook:/.test(e.message));
     // The crank itself: same refusal at startup, before any RPC call.
     writeFileSync(hook, JSON.stringify({ kind: "telegram", url: BOT, chatId: "" }));
     const refused = spawnSync(process.execPath, [join(root, "src/processes/crank.ts")], { env: { ...env, PATH: process.env.PATH }, encoding: "utf8", timeout: 30_000 });
@@ -303,9 +304,9 @@ test("--help: every operator script the checklist names prints usage, environmen
     const d = dir();
     try {
       const r = spawnSync(process.execPath, [join(root, "scripts", `${name}.ts`), flag], { cwd: d, encoding: "utf8", timeout: 30_000,
-        env: { PATH: process.env.PATH, KEEPER_DB_PATH: join(d, "keeper.sqlite"), KEEPER_RPC_URLS: "http://127.0.0.1:9", KEEPER_CHAIN_ID: "5042" } });
+        env: { PATH: process.env.PATH, KEEPER_DB_PATH: join(d, "keeper.sqlite"), KEEPER_RPC_URLS: "http://127.0.0.1:9", KEEPER_CHAIN_ID: "5042", NODE_NO_WARNINGS: "1" } });
       assert.equal(r.status, 0, `${name} ${flag}: ${r.stderr}`);
-      assert.equal(r.stderr, "", name);
+      assert.equal(r.stderr, "", name); // AF-86: NODE_NO_WARNINGS, so Node 24.11's SQLite ExperimentalWarning is not stderr
       for (const part of ["Usage:", "Environment", "Examples:", "Exit codes:", `scripts/${name}.ts`]) assert.ok(r.stdout.includes(part), `${name} help lacks ${part}`);
       assert.deepEqual(readdirSync(d), [], `${name} ${flag} wrote a file`);
     } finally { rmSync(d, { recursive: true, force: true }); }
@@ -347,7 +348,7 @@ s.close(); process.stdout.write(String(n));
     for (let i = 0; i < 3; i++) {
       const b = backupStore(db, join(d, "backups", `b${i}.sqlite`));
       assert.equal(b.integrity, "ok");
-      assert.equal(b.migrations, 20);
+      assert.equal(b.migrations, 24);
       assert.equal(inspectStore(b.path).integrity, "ok");
       counts.push(count(b.path));
       assert.equal(counts[i]! % 20, 0, "a backup holds whole transactions only");
@@ -398,13 +399,13 @@ test("F-5: restore refuses a live keeper and a foreign or damaged backup; then r
     const bytes = readFileSync(b.path); bytes.fill(0x00, (rootpage - 1) * pageSize, rootpage * pageSize); writeFileSync(damaged, bytes);
     assert.notEqual(inspectStore(damaged).integrity, "ok");
     const raw = new DatabaseSync(damaged);
-    assert.equal((raw.prepare("SELECT count(*) n FROM schema_migrations").get() as { n: number }).n, 20, "the damage leaves schema_migrations readable");
+    assert.equal((raw.prepare("SELECT count(*) n FROM schema_migrations").get() as { n: number }).n, 24, "the damage leaves schema_migrations readable");
     raw.close();
     assert.throws(() => restoreStore(damaged, db, now), /backup failed integrity_check/);
     assert.ok(!readdirSync(d).some(n => n.includes("pre-restore") || n.includes("restore-tmp")), "a refusal moved nothing");
     const r = restoreStore(b.path, db, now);
     assert.equal(r.integrity, "ok");
-    assert.equal(inspectStore(db).migrations.length, 20);
+    assert.equal(inspectStore(db).migrations.length, 24);
     assert.ok(r.movedAside.length >= 1 && r.movedAside.every(p => existsSync(p)));
     assert.match(r.note, /KEEPER_SEND=0/);
     s = Store.open(db);

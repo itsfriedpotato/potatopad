@@ -79,3 +79,27 @@ test('LineControl: the one kind correction (Delta D1) is in the keeper ABI', () 
     assert.equal(toEventSelector(event('LineControl', 'DexFactoryKindCorrected')), sig('DexFactoryKindCorrected(address,uint8,uint8)'));
     assert.equal(toFunctionSelector(fn(abis.LineControl, 'dexFactoryCorrected')), toFunctionSelector('dexFactoryCorrected(address)'));
 });
+
+test('Portal Launched (AF-121, contracts 45f3f996): the dev-lock-era fields plus a trailing unindexed launcher round-trip', () => {
+    const e = event('Portal', 'Launched');
+    assert.equal(toEventSelector(e), '0x9ad211c1348d630e40d203775284d9a4f7fb8a8fd5afc7395c3525bbcd210c73');
+    assert.equal(toEventSelector(e), sig('Launched(address,address,address,bytes32,address,address,address,uint256,uint8,bytes32,bytes32,uint16,uint16,uint16[4],uint16,int24,int24,uint256,uint256,address)'));
+    assert.deepEqual(e.inputs.filter(i => i.indexed).map(i => i.name), ['token', 'creator', 'quote']);
+    assert.deepEqual(e.inputs.at(-1), { name: 'launcher', type: 'address', indexed: false, internalType: 'address' });
+    const args = { token: a(1), creator: a(2), quote: a(3), poolId: ('0x' + '11'.repeat(32)) as Hex, hook: a(4), escrow: a(5), locker: a(6), positionId: 9n, payoutMode: 0,
+        payoutHash: ('0x' + '22'.repeat(32)) as Hex, identityKey: ('0x' + '00'.repeat(32)) as Hex, buyTax: 100, sellTax: 200, alloc: [1000, 3000, 3000, 3000] as const, treasuryBps: 3000,
+        tickStart: -60, tickBond: 60, quotePriceUsd: 10n ** 18n, launchFee: 5n, launcher: a(7) };
+    const bare = e.inputs.filter(i => !i.indexed);
+    const data = encodeAbiParameters(bare, bare.map(i => (args as Record<string, unknown>)[i.name!]));
+    assert.equal((data.length - 2) / 64, 20);
+    const d = decodeEventLog({ abi: abis.Portal, topics: encodeEventTopics({ abi: [e], eventName: 'Launched', args }) as [Hex, ...Hex[]], data, strict: true });
+    assert.deepEqual(d.args, args);
+});
+
+test('ContractLauncherWithoutWallet (AF-101) is named in a revert; BundleCrossedTheBond (AF-100) is gone from every line ABI', () => {
+    const data = encodeErrorResult({ abi: abis.Portal, errorName: 'ContractLauncherWithoutWallet' });
+    assert.equal(data, toFunctionSelector('ContractLauncherWithoutWallet()'));
+    assert.equal(revertName(data), 'ContractLauncherWithoutWallet()');
+    assert.equal(revertName(toFunctionSelector('BundleCrossedTheBond()')), undefined);
+    for (const abi of Object.values(abis)) assert.ok(!abi.some(i => i.type === 'error' && i.name === 'BundleCrossedTheBond'));
+});

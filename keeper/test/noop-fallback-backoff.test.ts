@@ -88,3 +88,36 @@ test('(b) outside fallback mode the backoff is neither recorded nor consulted', 
     assert.equal(await produces(f.planner, 1000n), true, 'normal mode ignores the backoff and re-sends');
     f.s.close();
 });
+
+function skippedLog(reason: number): Log {
+    const e = event('LaneExecutor', 'CrankSkipped'), bare = e.inputs.filter(i => !i.indexed);
+    const args: Record<string, unknown> = { token: TOKEN, group: 0, reason };
+    return { address: EX, topics: encodeEventTopics({ abi: [e], eventName: 'CrankSkipped', args }) as Hex[], data: encodeAbiParameters(bare, bare.map(i => args[i.name!])), blockNumber: '0xa' };
+}
+
+test('(c) AF-21: in fallback mode a receipt with a skip reason (ROOM, BUCKET) counts as a no-op and is backed off', async () => {
+    for (const [reason, name] of [[2, 'ROOM'], [3, 'BUCKET']] as const) {
+        const f = build();
+        f.sim.fallbackActive = true;
+        assert.equal(await produces(f.planner, 1000n), true, `${name}: first pass attempts the crank`);
+        await f.module.receipt(buyAction, { status: '0x1', blockNumber: '0x3e8', logs: [skippedLog(reason)] }, launch);
+        const alert = fired(f.s);
+        assert.ok(alert, `${name}: a skipped crank in fallback mode alerts`);
+        assert.equal(JSON.parse(alert!.payload).count, 1);
+        assert.equal(JSON.parse(alert!.payload).skipReason, reason);
+        // The skip's own reschedule is one block for both here; the no-op backoff (rate window, 10 blocks) holds it.
+        assert.equal(await produces(f.planner, 1001n), false, `${name}: not re-sent on the next block`);
+        assert.equal(await produces(f.planner, 1009n), false, `${name}: held off within the backoff window`);
+        assert.equal(await produces(f.planner, 1010n), true, `${name}: re-attempted once the backoff expires`);
+        await f.module.receipt(buyAction, { status: '0x1', blockNumber: '0x3f2', logs: [skippedLog(reason)] }, launch);
+        assert.equal(JSON.parse(fired(f.s)!.payload).count, 2, `${name}: a repeated skip doubles the backoff`);
+        assert.equal(await produces(f.planner, 1029n), false);
+        f.s.close();
+    }
+    // Outside fallback mode a skip only reschedules (the simulation sees the skip itself); no backoff, no alert.
+    const g = build();
+    await g.module.receipt(buyAction, { status: '0x1', blockNumber: '0x3e8', logs: [skippedLog(2)] }, launch);
+    assert.equal(fired(g.s), undefined);
+    assert.equal(g.store.noopBackoffDue(TOKEN, 'crankBuy', 1001n), true);
+    g.s.close();
+});

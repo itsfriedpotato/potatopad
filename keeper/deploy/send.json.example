@@ -2,7 +2,10 @@
   "send": false,
   "modules": {
     "p6p7": false,
+    "p8": false,
     "p9": false,
-    "ops": false
+    "ops": false,
+    "holders": false,
+    "addon": false
   }
 }

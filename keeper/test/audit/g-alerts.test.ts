@@ -148,11 +148,12 @@ test("G-7: an alert that cannot be delivered for 5 min makes the keeper unhealth
   } finally { store.close(); }
 });
 
-test("G-8: a sending crank refuses to start without an alert channel", () => {
-  // operations.json.example has no webhookFile; crank.ts:70 `const hook = webhook(ops)` may be undefined and
-  // crank.ts:141 then skips delivery silently, even with KEEPER_SEND=1.
+test("G-8: a sending crank refuses to start without an alert channel (AF-24: every mode does)", () => {
+  // operations.json.example had no webhookFile (it names one since AF-86 run B5); crank.ts:70 `const hook = webhook(ops)` may be undefined and
+  // crank.ts:141 then skips delivery silently, even with KEEPER_SEND=1. AF-24 widened the guard to every mode
+  // (a monitor-only crank's alerts are its only output); test/audit-final.test.ts boots one to prove it.
   const crank = src("../../src/processes/crank.ts");
-  assert.ok(/cfg\.send\s*&&\s*!hook|!hook\s*&&\s*cfg\.send/.test(crank), "KEEPER_SEND=1 with no webhookFile starts with zero alert delivery");
+  assert.ok(/if \(!hook\)\s*throw/.test(crank), "a crank with no webhookFile starts with zero alert delivery");
 });
 
 test("G-9: a critical alert that re-fires after being resolved is delivered at once, not after the 15 min dedup", async () => {

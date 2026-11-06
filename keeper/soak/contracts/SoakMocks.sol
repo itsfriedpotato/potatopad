@@ -232,7 +232,7 @@ contract SoakDesk {
     function expire(uint256 appId) external {
         App storage a = apps[appId];
         if (a.status != 1) { noops += 1; return; }
-        a.status = 3; settled += 1;
+        a.status = 4; settled += 1; // EXPIRED (IArgusV6TakeoverDesk.Status: 3 is REJECTED)
         uint256[] storage ids = open[a.token];
         for (uint256 i = 0; i < ids.length; i++) if (ids[i] == appId) { ids[i] = ids[ids.length - 1]; ids.pop(); break; }
         emit Expired(appId);
@@ -241,7 +241,7 @@ contract SoakDesk {
 }
 
 contract SoakPortal {
-    event Launched(address indexed token, address indexed creator, address indexed quote, bytes32 poolId, address hook, address escrow, address locker, uint256 positionId, uint8 payoutMode, bytes32 payoutHash, bytes32 identityKey, uint16 buyTax, uint16 sellTax, uint16[4] alloc, uint16 treasuryBps, int24 tickStart, int24 tickBond, uint256 quotePriceUsd, uint256 launchFee);
+    event Launched(address indexed token, address indexed creator, address indexed quote, bytes32 poolId, address hook, address escrow, address locker, uint256 positionId, uint8 payoutMode, bytes32 payoutHash, bytes32 identityKey, uint16 buyTax, uint16 sellTax, uint16[4] alloc, uint16 treasuryBps, int24 tickStart, int24 tickBond, uint256 quotePriceUsd, uint256 launchFee, address launcher);
     struct Launch { address hook; address escrow; address locker; address quote; bytes32 poolId; uint256 positionId; int24 tickStart; int24 tickBond; bool tokenIsToken0; }
     address[] internal tokens;
     mapping(address => Launch) internal records;
@@ -268,6 +268,6 @@ contract SoakPortal {
         records[token] = Launch(hook, address(e), address(0x10c4), quote, poolId, positionId, -1, 1, true);
         tokens.push(token);
         uint16[4] memory alloc;
-        emit Launched(token, msg.sender, quote, poolId, hook, address(e), address(0x10c4), positionId, 0, bytes32(0), bytes32(0), 100, 100, alloc, 0, -1, 1, 1e18, 0);
+        emit Launched(token, msg.sender, quote, poolId, hook, address(e), address(0x10c4), positionId, 0, bytes32(0), bytes32(0), 100, 100, alloc, 0, -1, 1, 1e18, 0, msg.sender);
     }
 }

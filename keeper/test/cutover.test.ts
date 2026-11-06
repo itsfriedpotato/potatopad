@@ -156,7 +156,7 @@ test("020 target_history: an upgrade in the middle of a shadow run backfills the
     store.close();
     store = Store.open(path, { now: () => 8_000 });
     try {
-      assert.equal(store.applied.length, 20);
+      assert.equal(store.applied.length, 24);
       const h = store.db.all<Episode>("SELECT * FROM target_history");
       assert.equal(h.length, 1);
       assert.equal(h[0]!.opened_at, 7_000);
@@ -596,7 +596,7 @@ test("cutover-compare shadow: usage errors are refused before any read", async (
     await assert.rejects(run(["shadow", "--wallets", F.wallets[0]!, "--from-block", "100", "--to-block", "120", "--skew-sec", "-1"]), /skew-sec/);
     await assert.rejects(run(["shadow", "--wallets", F.wallets[0]!, "--from-block", "100", "--to-block", "120", "--bogus"]), /Unknown option/);
     await assert.rejects(run(shadowArgs(), {}), /KEEPER_DB_PATH is required/);
-    await assert.rejects(run(["nope"]), /give a mode: shadow, acceptance or inflight/);
+    await assert.rejects(run(["nope"]), /give a mode: shadow, acceptance, inflight or preflight/);
     assert.equal(chain.calls.nonceAt ?? 0, 0);
   } finally { rmSync(d, { recursive: true, force: true }); }
 });

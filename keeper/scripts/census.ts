@@ -1,6 +1,10 @@
 /** Read-only reproducible bounded census. No signer imports. Output is gzip JSON.
- * Default: ALL P6 + newest 3000 P7. --full requests all P7 too; scope is recorded. */
+ * Default: ALL P6 + newest 3000 P7. --full requests all P7 too; scope is recorded.
+ * AF-26b (a): endpoints from KEEPER_RPC_URLS (official Arc hosts or the pinned paid node; a retry moves to the next),
+ * never argv (argv is the output path and --full), never printed: the output names each as endpoint[i] and its host only. */
 import { writeFileSync } from "node:fs";
+import { scrub } from "../src/core/log/index.ts";
+import { endpointLabel, scriptRpcUrls } from "./rpc-env.ts";
 import { gzipSync } from "node:zlib";
 import { Store } from "../src/core/store/index.ts";
 import { LaunchRegistry } from "../src/core/registry/index.ts";
@@ -8,8 +12,8 @@ import { MulticallReader } from "../src/core/rpc/multicall.ts";
 import { counts, discoverRange, PORTALS } from "../src/modules/p6p7/discover.ts";
 import { readStates } from "../src/modules/p6p7/read.ts";
 import { QUOTES, summarize } from "../src/modules/p6p7/buckets.ts";
-const url = process.env["CENSUS_RPC"] ?? "https://5042.rpc.thirdweb.com";
-const path = process.argv[2] ?? "test/fixtures/census-2026-10-06.json.gz";
+const urls = scriptRpcUrls(process.argv.slice(2), process.env), endpoints = urls.map(endpointLabel);
+const path = process.argv.slice(2).find(a => a !== "--full") ?? "test/fixtures/census-2026-10-06.json.gz";
 const transcript: {
     method: string;
     params: unknown[];
@@ -22,7 +26,7 @@ const rpc = { async request(method: string, params: unknown[]): Promise<unknown>
         let last: unknown;
         for (let retry = 0; retry < 4; retry++)
             try {
-                const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }), signal: AbortSignal.timeout(20000) });
+                const r = await fetch(urls[retry % urls.length]!, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }), signal: AbortSignal.timeout(20000) });
                 const j = await r.json() as {
                     result?: unknown;
                     error?: unknown;
@@ -44,7 +48,7 @@ const block = Number(BigInt(await rpc.request("eth_blockNumber", []) as string))
 const header = await rpc.request("eth_getBlockByNumber", ["0x" + block.toString(16), false]);
 const reader = new MulticallReader(rpc, "0x0000000000000000000000000000000000000001");
 const ns = await counts(reader, block);
-console.log(JSON.stringify({ block, counts: ns, provenance: url }));
+console.log(scrub(JSON.stringify({ block, counts: ns, provenance: endpoints })));
 const store = Store.open(":memory:"), registry = new LaunchRegistry(store);
 const ranges = ns.map((n, i) => ({ portal: PORTALS[i]!, from: i === 0 || process.argv.includes("--full") ? 0 : Math.max(0, n - 3000), to: n }));
 const launches = [];
@@ -57,7 +61,7 @@ const states = await readStates(reader, launches, block);
 const symbols: Record<string, number> = { USDC: 1, ARGUS: .02, ARCASH: .000279, EURC: 1.1604, cirBTC: 81084, WETH: 2603.51, XAUM: 3450 };
 const prices = Object.fromEntries(Object.entries(QUOTES).map(([a, q]) => [a, symbols[q.symbol]!]));
 const summary = summarize(states, prices);
-const data = { version: 1, chainId: 5042, block, header, recordedAt: new Date().toISOString(), url, counts: ns, ranges, prices, priceNote: "fixed historical swarm valuation; not live prices", states, summary, transcript };
-writeFileSync(path, gzipSync(JSON.stringify(data, (_k, v) => typeof v === "bigint" ? v.toString() : v)));
+const data = { version: 1, chainId: 5042, block, header, recordedAt: new Date().toISOString(), endpoints, counts: ns, ranges, prices, priceNote: "fixed historical swarm valuation; not live prices", states, summary, transcript };
+writeFileSync(path, gzipSync(scrub(JSON.stringify(data, (_k, v) => typeof v === "bigint" ? v.toString() : v))));
 console.log(JSON.stringify({ path, summary, calls: transcript.length }));
 store.close();

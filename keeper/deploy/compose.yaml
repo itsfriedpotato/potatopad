@@ -13,9 +13,12 @@ services:
     volumes:
       - keeper-state:/state
       - /etc/argus-keeper:/config:ro
-      - /etc/argus-keeper/secrets:/secrets:ro
+      # Run B8 item 5 (B5 #5): each role sees only its own secrets: the webhook file and secrets/crank (the crank
+      # keystores and their password file). The secrets directory under /config is hidden by an empty tmpfs.
+      - /etc/argus-keeper/secrets/webhook.json:/secrets/webhook.json:ro
+      - /etc/argus-keeper/secrets/crank:/secrets/crank:ro
     read_only: true
-    tmpfs: [/tmp]
+    tmpfs: [/tmp, /config/secrets]
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     stop_grace_period: 30s
@@ -34,9 +37,11 @@ services:
     volumes:
       - keeper-state:/state
       - /etc/argus-keeper:/config:ro
-      - /etc/argus-keeper/secrets:/secrets:ro
+      # Run B8 item 5 (B5 #5): the webhook file and secrets/holder (the holder keystores and their password file) only.
+      - /etc/argus-keeper/secrets/webhook.json:/secrets/webhook.json:ro
+      - /etc/argus-keeper/secrets/holder:/secrets/holder:ro
     read_only: true
-    tmpfs: [/tmp]
+    tmpfs: [/tmp, /config/secrets]
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     stop_grace_period: 30s
@@ -56,6 +61,8 @@ services:
       - keeper-state:/state
       - /etc/argus-keeper/operations.json:/config/operations.json:ro
       - /etc/argus-keeper/ledger.json:/config/ledger.json:ro
+      # AF-86 (AF-24): the ledger refuses to start without operations.json webhookFile; the crank's path, this file only.
+      - /etc/argus-keeper/secrets/webhook.json:/secrets/webhook.json:ro
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]
@@ -76,6 +83,9 @@ services:
       - keeper-state:/state
       - /etc/argus-keeper/operations.json:/config/operations.json:ro
       - /etc/argus-keeper/secrets/api-token:/secrets/api-token:ro
+      # Run B16 item 3: the alert watchdog (run B13 item 10) delivers a dead or frozen crank's alerts through the
+      # operations file's webhook: the webhook file only, read-only (no keystore).
+      - /etc/argus-keeper/secrets/webhook.json:/secrets/webhook.json:ro
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]

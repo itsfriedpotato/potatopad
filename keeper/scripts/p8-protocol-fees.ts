@@ -10,12 +10,12 @@
  * are at least `launchCount()` read before the walk (a launch during the walk only adds). Each phase reads at the head
  * it records (Arc nodes keep little history, so one old pinned block is not served for minutes of reads).
  * protocolFee = slot0 bits 184..207 (v4 Slot0: sqrtPriceX96 160 | tick 24 | protocolFee 24 | lpFee 24).
- * Only the two official endpoints are used (spec §0.21 item 2c); a URL is never printed, only its host.
+ * Only the official endpoint is used (spec §0.21 item 2c; AF-114 retired the drpc one); a URL is never printed, only its host.
  */
 import { writeFileSync } from 'node:fs';
 import { decodeFunctionResult, encodeAbiParameters, encodeFunctionData, keccak256, parseAbi, parseAbiParameters } from 'viem';
 import type { Address, Hex } from 'viem';
-import { AGGREGATE3, MULTICALL3 } from '../src/core/rpc/multicall.ts';
+import { AGGREGATE3, MULTICALL3, MULTICALL_READ_GAS } from '../src/core/rpc/multicall.ts';
 import { protocolFeeOfSlot0, slot0Slot, splitProtocolFee } from '../src/modules/p9/monitor.ts';
 import { helpRequested } from './help.ts';
 
@@ -26,7 +26,8 @@ export const HELP = `Usage:
 Read-only. Reads the Uniswap v4 protocol fee of every Portal 8 pool on Arc (official RPCs, eth_call only) and prints
 one JSON report: the pools with a nonzero fee (both directions, in pips; 1,000 = 0.1%) and the count at zero.`;
 
-export const OFFICIAL_RPCS = ['https://rpc.mainnet.arc.io', 'https://rpc.drpc.mainnet.arc.io'] as const;
+// AF-114 (R3): rpc.drpc.mainnet.arc.io is retired (M, 2026-10-16).
+export const OFFICIAL_RPCS = ['https://rpc.mainnet.arc.io'] as const;
 export const PORTAL8: Address = '0xeed7559b8a6abf64427dc41cb5cc6400109c5d93';
 export const POOL_MANAGER: Address = '0x8366a39cc670b4001a1121b8f6a443a643e40951';
 export const POSITION_MANAGER: Address = '0x6049c9a0e26405c0985f9e3685c87d0ae917f82b';
@@ -93,7 +94,7 @@ export class Rpc {
     /** aggregate3 with allowFailure; a failed subcall comes back as undefined, never as a zero. */
     async many<T>(calls: { to: Address; functionName: string; args: readonly unknown[] }[]): Promise<(T | undefined)[]> {
         const data = encodeFunctionData({ abi: AGGREGATE3, functionName: 'aggregate3', args: [calls.map(c => ({ target: c.to, allowFailure: true, callData: encodeFunctionData({ abi: ABI, functionName: c.functionName as never, args: c.args as never }) }))] });
-        const raw = await this.request<Hex>('eth_call', [{ to: MULTICALL3, data, gas: '0x1c9c380' }, 'latest']);
+        const raw = await this.request<Hex>('eth_call', [{ to: MULTICALL3, data, gas: MULTICALL_READ_GAS }, 'latest']);
         const rows = decodeFunctionResult({ abi: AGGREGATE3, functionName: 'aggregate3', data: raw });
         if (rows.length !== calls.length) throw Error(`partial aggregate3 ${rows.length}/${calls.length}`);
         return rows.map((r, i) => r.success && r.returnData !== '0x' ? decodeFunctionResult({ abi: ABI, functionName: calls[i]!.functionName as never, data: r.returnData }) as T : undefined);

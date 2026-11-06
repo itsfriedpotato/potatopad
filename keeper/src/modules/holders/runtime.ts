@@ -13,6 +13,7 @@ import { PORTALS } from '../p6p7/discover.ts';
 import type { Action, SubmitResult } from '../../core/sender/index.ts';
 import type { P9Module } from '../p9/module.ts';
 import { p9Action } from '../p9/receipts.ts';
+import { ar5Held, clearAr5 } from '../p9/ar5.ts';
 import { TRACKER } from './abi.ts';
 import { HolderStore } from './store.ts';
 import { HolderFollower } from './follower.ts';
@@ -21,15 +22,24 @@ import { payout } from './actions.ts';
 export interface HolderPolicy {
     p6p7FromBlock: Readonly<Record<string, number>>;
     p9: boolean;
+    /** The Portal 8 runtime is on: the holder census runs (`p8: true` or `p8: "census"`). */
     p8?: boolean;
+    /**
+     * Run B14 item 2: Portal 8 dividend pushes may be planned (`p8: true` only). With `p8: "census"` the census runs and
+     * `/status` `p8Holders` reports as with `true`, and no push is ever planned or sent, whatever send.json says.
+     */
+    p8Push?: boolean;
     intervalMs: number;
     scanSpan: number;
 }
+/** Run B14 item 2: the values of holderFile `p8`: absent or `false` (off), `"census"` (census only), `true` (census and pushes). */
+export const HOLDER_P8_VALUES = 'true, false or "census"';
 export function holderPolicy(file: string): HolderPolicy {
     const c = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
     if (!c || typeof c !== 'object' || Array.isArray(c) || Object.keys(c).some(k => !['p6p7FromBlock', 'p9', 'p8', 'intervalMs', 'scanSpan'].includes(k)))
         throw Error('invalid holder config');
-    if (c.p8 !== undefined && typeof c.p8 !== 'boolean') throw Error('invalid holder p8 flag');
+    // Run B14 item 2: one key, three exclusive states; any other value (a string "true", "push", "Census", 1) is refused by name.
+    if (c.p8 !== undefined && typeof c.p8 !== 'boolean' && c.p8 !== 'census') throw Error(`invalid holder p8 flag: holderFile p8 must be ${HOLDER_P8_VALUES}`);
     if (typeof c.p9 !== 'boolean' || !Number.isSafeInteger(c.intervalMs) || Number(c.intervalMs) < 100 || Number(c.intervalMs) > 60000 || !Number.isInteger(c.scanSpan) || Number(c.scanSpan) < 1 || Number(c.scanSpan) > 10000)
         throw Error('invalid holder intervals');
     if (!c.p6p7FromBlock || typeof c.p6p7FromBlock !== 'object' || Array.isArray(c.p6p7FromBlock))
@@ -42,7 +52,7 @@ export function holderPolicy(file: string): HolderPolicy {
     }
     if (!Object.keys(starts).length && !c.p9 && !c.p8)
         throw Error('no holder modules configured');
-    return { p6p7FromBlock: starts, p9: c.p9, p8: c.p8 === true, intervalMs: Number(c.intervalMs), scanSpan: Number(c.scanSpan) };
+    return { p6p7FromBlock: starts, p9: c.p9, p8: c.p8 === true || c.p8 === 'census', p8Push: c.p8 === true, intervalMs: Number(c.intervalMs), scanSpan: Number(c.scanSpan) };
 }
 export class HolderRuntime {
     readonly db: HolderStore;
@@ -145,6 +155,11 @@ export class HolderRuntime {
                     continue;
                 }
                 const raw = await p.reader.call<bigint>('Token', l.token, 'pendingOf', [holder], block);
+                // Run B16 item 2(a) (AF-334): a pool is marked (the crank plans the mark), never paid; an unmarkable one is alerted.
+                if (raw >= threshold && await p.poolGate(l, holder, block, wallet) !== 'pay') {
+                    this.db.clear(target, Number(block));
+                    continue;
+                }
                 if (raw >= threshold) {
                     this.db.observe(p9Action('claimDividendsFor', l.escrow, [holder], target, { holder, caller: wallet }), l.escrow, holder, Number(block), Number(raw) / 10 ** decimals * Number(price) / 1e18);
                     eligible++;
@@ -187,8 +202,16 @@ export class HolderRuntime {
                     throw Error('P9 holder launch quarantined or unregistered');
                 await this.assertP9(p9, block, [launch]);
                 action = p9Action('claimDividendsFor', first.source, [first.holder!], first.target, { holder: first.holder!, caller: wallet });
-                if (!await p9.planner.verified(action, wallet, block))
+                // Run B13 item 5: a blocklisted holder (AR-5) waits out its hold (about an hour) with one alert, not a 30 s retry.
+                if (ar5Held(this.db.store, first.target, block)) { this.db.defer(first.target, now + 3_600_000); return undefined; }
+                // Run B16 item 2(a) (AF-334): checked again at the send's block: a holder that is a pool is never paid.
+                if (await p9.planner.poolGate(launch, first.holder!, block, wallet) !== 'pay') { this.db.clear(first.target, Number(block)); return undefined; }
+                const verdict = await p9.planner.verifiedWith(action, wallet, block);
+                if (!verdict.proved) {
+                    if (await p9.planner.noteAr5(launch, action, verdict.revert, block)) { this.db.defer(first.target, now + 3_600_000); return undefined; }
                     throw Error('P9 holder semantic simulation did not prove payout');
+                }
+                clearAr5(this.db.store, first.target);
                 // H22c: the launch may have been quarantined while this job was simulated.
                 if (!p9.planner.store.launches().some(l => l.escrow.toLowerCase() === first.source.toLowerCase()))
                     throw Error('P9 holder launch quarantined or unregistered');

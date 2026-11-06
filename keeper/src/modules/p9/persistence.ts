@@ -117,20 +117,29 @@ export class P9Store {
         }>('SELECT next_block FROM p9_groups WHERE token=? AND group_id=?', token.toLowerCase(), group);
         return !row || BigInt(row.next_block) <= block;
     }
-    schedule(token: Address, group: 0 | 1, next: bigint, reason: string): void {
-        this.store.db.run('INSERT INTO p9_groups(token,group_id,next_block,reason) VALUES(?,?,?,?) ON CONFLICT(token,group_id) DO UPDATE SET next_block=excluded.next_block,reason=excluded.reason', token.toLowerCase(), group, number(next), reason);
+    /** `at`: the block the hold was decided at (the planning block, or the receipt's block). */
+    schedule(token: Address, group: 0 | 1, next: bigint, reason: string, at: bigint): void {
+        this.store.db.run('INSERT INTO p9_groups(token,group_id,next_block,reason,hold_block) VALUES(?,?,?,?,?) ON CONFLICT(token,group_id) DO UPDATE SET next_block=excluded.next_block,reason=excluded.reason,hold_block=excluded.hold_block', token.toLowerCase(), group, number(next), reason, number(at));
+    }
+    /** The block the stored hold was decided at; undefined without a hold, or for one written before migration 021. */
+    holdBlock(token: Address, group: 0 | 1): bigint | undefined {
+        const row = this.store.db.get<{ hold_block: number | null }>('SELECT hold_block FROM p9_groups WHERE token=? AND group_id=?', token.toLowerCase(), group);
+        return row?.hold_block == null ? undefined : BigInt(row.hold_block);
     }
     /**
      * Day-one D1 follow-up: per-(token, kind) backoff for silent no-ops seen while the eth_call fallback is
      * active. The backoff is at least the group rate window (rateBlocks), doubling per repeat, capped at 1200
-     * blocks (the bucket window). Returns the new repeat count.
+     * blocks (the bucket window). Returns the new repeat count. AF-116 (d) (R3): the hold only ever lengthens: a no-op
+     * receipt from an older block (settled late) keeps a later next_block already in force.
      */
     recordNoopBackoff(token: Address, kind: string, block: bigint, rateBlocks: bigint): number {
         const key = `p9:noop-backoff:${token.toLowerCase()}:${kind}`;
         const prev = this.store.db.get<{ value: string }>('SELECT value FROM keeper_runtime WHERE key=?', key);
         const count = (prev ? Number(JSON.parse(prev.value).count) : 0) + 1;
         const span = rateBlocks << BigInt(Math.min(count - 1, 20));
-        const next = block + (span < 1200n ? span : 1200n);
+        const proposed = block + (span < 1200n ? span : 1200n);
+        const held = prev ? BigInt(JSON.parse(prev.value).next_block) : 0n;
+        const next = proposed > held ? proposed : held;
         this.store.db.run('INSERT INTO keeper_runtime(key,value,at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,at=excluded.at', key, JSON.stringify({ count, next_block: number(next) }), Date.now());
         return count;
     }

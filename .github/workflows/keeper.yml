@@ -1,5 +1,5 @@
 # =============================================================================
-# keeper: the Global Keeper package (keeper/) on every pull request into arc-chain.
+# keeper: the Global Keeper package (keeper/) on every pull request into arc-chain or a portal9/** branch.
 #
 # Before this file, keeper/ had no CI: fee-orchestration.yml tests only
 # contracts-ark/tools/keeper/service, and contracts-ark.yml (and portal9.yml on the
@@ -39,8 +39,10 @@ name: keeper
 
 on:
   pull_request:
+    # Run B8: also every PR into a portal9/** branch, as portal9.yml (Portal 9 integration branches) triggers.
     branches:
       - arc-chain
+      - 'portal9/**'
   push:
     branches:
       - arc-chain
@@ -93,6 +95,7 @@ jobs:
     env:
       KEEPER_SEND: '0'
       IMAGE: argus-keeper-ci:${{ github.run_id }}-${{ github.run_attempt }}
+      IMAGE_PLAIN: argus-keeper-ci-plain:${{ github.run_id }}-${{ github.run_attempt }}
       VOLUME: keeper-ci-state-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -105,14 +108,31 @@ jobs:
           dockerfile=$(sed -n 's/^dockerfilePath = "\(.*\)"$/\1/p' railway.toml)
           test "$dockerfile" = "deploy/Dockerfile.railway"
           docker build --file "$dockerfile" --tag "$IMAGE" .
+      # AF-113 (R3): the compose/systemd image too, so a script left out of either Dockerfile fails here.
+      - name: Build the plain image (deploy/Dockerfile; local only, no push)
+        working-directory: keeper
+        run: docker build --file deploy/Dockerfile --tag "$IMAGE_PLAIN" .
+      # AF-24: handoff-check also requires disclosure D-1's five operating conditions (a valid webhook, the P9 module
+      # on with its deployment params and monitor policy, a Portal 8 source). Synthetic addresses, mirroring
+      # keeper/test/handoff-check.test.ts; the webhook is never called (handoff-check is offline, --network none).
       - name: Write a synthetic SEND=0 host config (no keys, no secrets)
         run: |
           cfg="$RUNNER_TEMP/keeper-config"
           mkdir -p "$cfg/modules"
+          a() { printf '0x%040x' "$1"; }
           head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$cfg/api-token"
           printf '%s' '{"send":false,"modules":{"p6p7":false,"p9":false,"ops":false}}' > "$cfg/send.json"
-          printf '%s' '{"apiTokenFile":"/config/api-token","port":8787,"wallets":[],"sendControlFile":"/config/send.json"}' > "$cfg/operations.json"
+          printf '%s' '{"kind":"telegram","url":"https://api.telegram.org/bot1:synthetic/sendMessage","chatId":"-100123"}' > "$cfg/webhook.json"
+          printf '{"apiTokenFile":"/config/api-token","port":8787,"wallets":[{"address":"%s","role":"crank","gasFloorWei":"0"}],"sendControlFile":"/config/send.json","webhookFile":"/config/webhook.json","p9MonitorFile":"/config/p9-monitor.json"}' "$(a 768)" > "$cfg/operations.json"
+          printf '{"identityClaims":"%s","deploymentBlock":"10","identityLargeRaw":{"%s":"100"},"routerPendingRaw":{"%s":"50"},"maxTxAgeMs":1000,"maxPassAgeMs":2000,"identityPollMs":10000,"identityHeadLookbackBlocks":"10","readers":{"%s":{"mode":"v3"}},"priceFactories":[{"factory":"%s","kind":"v3","tiers":[3000]}]}' \
+            "$(a 32)" "$(a 5)" "$(a 5)" "$(a 96)" "$(a 128)" > "$cfg/p9-monitor.json"
           printf 'mode: MONITOR\nsend: false\nparams: {}\n' > "$cfg/modules/p6p7.yaml"
+          printf 'mode: MONITOR\nsend: false\nparams:\n  portal: "%s"\n  executor: "%s"\n  router: "%s"\n  creatorRegistry: "%s"\n  desk: "%s"\n  lineControl: "%s"\n  quoteRegistry: "%s"\n  deploymentBlock: "10"\n  floorRaw:\n    "%s": "1"\n' \
+            "$(a 256)" "$(a 257)" "$(a 258)" "$(a 259)" "$(a 260)" "$(a 261)" "$(a 262)" "$(a 5)" > "$cfg/modules/p9.yaml"
+          printf 'mode: OFF\nsend: false\nparams:\n  portal: "%s"\n  fromBlock: 1\n' "$(a 512)" > "$cfg/modules/p8.yaml"
+          # AF-26c (c): the same host before Portal 9 deploys (HANDOFF step 1): no p9.yaml, for --pre-deploy.
+          mkdir -p "$cfg/modules-pre-deploy"
+          cp "$cfg/modules/p6p7.yaml" "$cfg/modules/p8.yaml" "$cfg/modules-pre-deploy/"
           chmod -R a+rX "$cfg"
           docker volume create "$VOLUME"
       # One argument list for every run below: read-only root, no network, throwaway state volume.
@@ -123,18 +143,27 @@ jobs:
             docker run --rm --network none --read-only --tmpfs /tmp --user 1000:1000 \
               --volume "$VOLUME:/state" --volume "$RUNNER_TEMP/keeper-config:/config:ro" \
               --env KEEPER_CHAIN_ID=5042 --env KEEPER_DB_PATH=/state/keeper.sqlite \
-              --env KEEPER_RPC_URLS=https://rpc.example.invalid --env KEEPER_MODULES_DIR=/config/modules \
-              --env KEEPER_OPERATIONS_FILE=/config/operations.json "$@" "$IMAGE" node scripts/handoff-check.ts
+              --env KEEPER_RPC_URLS=https://rpc.mainnet.arc.io --env KEEPER_MODULES_DIR="${MODULES:-/config/modules}" \
+              --env KEEPER_OPERATIONS_FILE=/config/operations.json "$@" "$IMAGE" node scripts/handoff-check.ts ${MODE:-}
           }
           out=$(run --env KEEPER_SEND=0)
           echo "$out"
-          test "$out" = '{"chainId":5042,"endpoints":1,"modules":["p6p7"],"wallets":{"crank":0,"holder":0,"hub":0},"send":false}'
+          test "$out" = '{"chainId":5042,"endpoints":1,"modules":["p6p7","p9"],"wallets":{"crank":1,"holder":0,"hub":0},"send":false}'
           # The gate is live inside the image: the same config with SEND=1 must be refused BY THE
-          # CHECK (its own failure line), not by docker or a missing file. The line names no cause
-          # (it never echoes config); the only difference from the passing run above is KEEPER_SEND.
+          # SENDING-OFF GATE (its named refusal, run B9 item 1), not by docker, a missing file or the
+          # config loader; the only difference from the passing run above is KEEPER_SEND.
           if refused=$(run --env KEEPER_SEND=1 2>&1); then echo "handoff-check accepted KEEPER_SEND=1"; exit 1; fi
           echo "$refused"
-          case "$refused" in *"handoff check failed:"*) ;; *) echo "SEND=1 failed for another reason"; exit 1 ;; esac
+          case "$refused" in *"handoff check failed: SendNotOffError: first host run must use KEEPER_SEND=0: KEEPER_SEND is 1 "*) ;; *) echo "SEND=1 failed for another reason"; exit 1 ;; esac
+          # AF-26c (c): --pre-deploy (AF-24b) against the fixture before Portal 9 deploys: webhook and p8-source
+          # checked, the three P9 conditions named as deferred.
+          out=$(MODE=--pre-deploy MODULES=/config/modules-pre-deploy run --env KEEPER_SEND=0)
+          echo "$out"
+          test "$out" = '{"chainId":5042,"endpoints":1,"modules":["p6p7"],"wallets":{"crank":1,"holder":0,"hub":0},"send":false,"mode":"pre-deploy","d1":{"webhook":"ok","p9-module-on":"deferred until deploy","p9-deployment":"deferred until deploy","p9-monitor":"deferred until deploy","p8-source":"ok"}}'
+          # AF-24c: against the fixture itself (p9.yaml MONITOR) --pre-deploy is refused, naming --post-deploy.
+          if refused=$(MODE=--pre-deploy run --env KEEPER_SEND=0 2>&1); then echo "--pre-deploy accepted p9.yaml MONITOR"; exit 1; fi
+          echo "$refused"
+          case "$refused" in *"--pre-deploy refused: p9.yaml mode is MONITOR"*"run handoff-check --post-deploy (AF-24c)"*) ;; *) echo "--pre-deploy failed for another reason"; exit 1 ;; esac
       # The operator CLIs (H22 quarantine, H17 lane resume) open the store on the mounted volume.
       - name: Open the store on the throwaway volume through the operator CLIs
         run: |
@@ -153,14 +182,10 @@ jobs:
           # F-5 (2026-10-07): an online backup of that store, verified, on the same volume.
           box node scripts/store-backup.ts --out /state/backups/ci.sqlite
           box node scripts/store-restore.ts --verify /state/backups/ci.sqlite
-      # 2026-10-07: every operator script shipped in the image answers --help (exit 0) without the volume.
-      - name: Operator scripts answer --help inside the image
-        run: |
-          set -euo pipefail
-          for s in handoff-check lane-resume registry-quarantine reorg-alert-clear store-backup store-restore probe finality-probe cutover-compare; do
-            out=$(docker run --rm --network none --read-only --tmpfs /tmp --user 1000:1000 "$IMAGE" node "scripts/$s.ts" --help)
-            case "$out" in "Usage:"*) ;; *) echo "$s --help printed no usage"; exit 1 ;; esac
-          done
+      # AF-113 (R3; was the 2026-10-07 --help loop): in both images every scripts/ file imports and every operator
+      # command answers --help, without the volume. The same test runs locally: keeper/deploy/image-test.sh.
+      - name: Every operator script imports and starts inside both images
+        run: keeper/deploy/image-test.sh "$IMAGE" "$IMAGE_PLAIN"
       # Volume bootstrap (HANDOFF step 0): with KEEPER_BOOTSTRAP set the service stays up and runs nothing.
       - name: Bootstrap mode stays up with nothing running
         run: |
@@ -181,4 +206,4 @@ jobs:
         run: |
           docker rm --force "keeper-ci-bootstrap-${{ github.run_id }}" >/dev/null 2>&1 || true
           docker volume rm --force "$VOLUME" || true
-          docker image rm --force "$IMAGE" || true
+          docker image rm --force "$IMAGE" "$IMAGE_PLAIN" || true

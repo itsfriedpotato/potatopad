@@ -44,3 +44,51 @@ test('with sending off (oneSendWei null) there is no send to afford, so no walle
     assert.equal(state(s, 'wallet-low:any'), undefined);
     s.close();
 });
+
+test('AF-23: a lane funded between one send and floor + one send warns (wallet-underfunded), repeated like wallet-low', () => {
+    const s = Store.open(':memory:'), now = 1000, FLOOR = 4n * gwei;
+    const f = (address: string, balance: bigint): WalletSnapshot => ({ ...w(address, String(balance)), floorWei: String(FLOOR) });
+    recordSnapshot(s, snap(String(ONE_SEND), [
+        f('short', ONE_SEND - 1n),               // below one send: wallet-low, not this band
+        f('oneSend', ONE_SEND),                  // the band's lower edge
+        f('justUnder', ONE_SEND + FLOOR - 1n),   // one wei short of floor + one send
+        f('enough', ONE_SEND + FLOOR),           // exactly floor + one send: the lane can send
+    ]), now);
+    evaluateAlerts(s, nullLogger, status(s, [], now), now);
+    assert.equal(state(s, 'wallet-low:short')?.state, 'firing');
+    assert.equal(state(s, 'wallet-underfunded:short'), undefined, 'under one send is wallet-low only');
+    for (const k of ['oneSend', 'justUnder']) {
+        const a = state(s, `wallet-underfunded:${k}`);
+        assert.equal(a?.state, 'firing', `${k} is in the band`);
+        assert.equal(JSON.parse(a!.payload).neededWei, String(ONE_SEND + FLOOR));
+        assert.equal(state(s, `wallet-low:${k}`), undefined, `${k}: wallet-low stays quiet, which was the gap`);
+    }
+    assert.equal(state(s, 'wallet-underfunded:enough'), undefined);
+    assert.equal(s.db.get<{ severity: string }>("SELECT severity FROM alerts WHERE key='wallet-underfunded:oneSend'")!.severity, 'warn');
+    // Repeated like wallet-low: both are conditions on the same delivery schedule; funding it resolves it.
+    recordSnapshot(s, snap(String(ONE_SEND), [f('oneSend', ONE_SEND + FLOOR)]), now + 1);
+    evaluateAlerts(s, nullLogger, status(s, [], now + 1), now + 1);
+    assert.equal(state(s, 'wallet-underfunded:oneSend')?.state, 'resolved');
+    // Without a recorded effective floor the operations gasFloorWei is used; a zero floor has no band.
+    const s2 = Store.open(':memory:');
+    recordSnapshot(s2, snap(String(ONE_SEND), [{ ...w('ops', String(ONE_SEND + 1n)), gasFloorWei: '2' }, w('zero', String(ONE_SEND))]), now);
+    evaluateAlerts(s2, nullLogger, status(s2, [], now), now);
+    assert.equal(state(s2, 'wallet-underfunded:ops')?.state, 'firing');
+    assert.equal(state(s2, 'wallet-underfunded:zero'), undefined);
+    // Not sending: no send to afford, no band.
+    const s3 = Store.open(':memory:');
+    recordSnapshot(s3, snap(null, [f('idle', 1n)]), now);
+    evaluateAlerts(s3, nullLogger, status(s3, [], now), now);
+    assert.equal(state(s3, 'wallet-underfunded:idle'), undefined);
+    s.close(); s2.close(); s3.close();
+});
+
+test('AF-23: wallet-underfunded is delivered on the same re-send schedule as wallet-low', () => {
+    const s = Store.open(':memory:'), t0 = 1000;
+    recordSnapshot(s, snap(String(ONE_SEND), [{ ...w('band', String(ONE_SEND)), floorWei: '5' }, w('low', '1')]), t0);
+    evaluateAlerts(s, nullLogger, status(s, [], t0), t0);
+    const row = (k: string) => s.db.get<Record<string, unknown>>('SELECT severity,state,first_at,count FROM alerts WHERE key=?', k);
+    const band = row('wallet-underfunded:band'), low = row('wallet-low:low');
+    assert.deepEqual({ ...band, first_at: 0 }, { ...low, first_at: 0 }, 'same severity, state and count: one condition class');
+    s.close();
+});

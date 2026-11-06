@@ -5,6 +5,7 @@
  * rule lifted from service/notifications.mjs.
  */
 import type { Store } from "../store/index.ts";
+import { redactFields, withoutUrls } from "../log/index.ts";
 import type { Logger } from "../log/index.ts";
 
 export type Severity = "info" | "warn" | "critical";
@@ -18,6 +19,16 @@ export type Severity = "info" | "warn" | "critical";
 export const EVENT_PREFIXES: readonly string[] = ["p9:identity:", "silent-noop:", "reverted:", "holders:", "oldest-target", "lease-lapsed:", "p9-receipt:", "alert-undeliverable:"];
 export const isEventKey = (key: string) => EVENT_PREFIXES.some((p) => key.startsWith(p));
 
+/**
+ * Run B7 (B6 found-not-fixed #3): an alert payload as it may be STORED, not only logged or sent. The logger's rules
+ * (Secret values, secret-named fields such as privateKey / apiKey / authorization, every registered secret value:
+ * RPC URLs, their keys and path segments, the webhook token), and every URL reduced to scheme and host (`safeUrl`),
+ * registered or not, since vendors put keys in the path and query (`withoutUrls`, shared with the logger: AF-129).
+ */
+export function alertPayloadJson(payload: Record<string, unknown>): string {
+  return JSON.stringify(withoutUrls(redactFields(payload)));
+}
+
 export function raiseAlert(
   store: Store,
   log: Logger,
@@ -28,6 +39,7 @@ export function raiseAlert(
   o: { event?: boolean } = {},
 ): void {
   const kind = o.event === true || isEventKey(key) ? "event" : "condition";
+  const stored = alertPayloadJson(payload);
   // A row that was resolved and fires again starts a new episode (G-9): a condition is announced at
   // once (sent_at cleared); an event keeps its last sent_at, so a recurring event is coalesced.
   store.db.run(
@@ -39,9 +51,9 @@ export function raiseAlert(
        fails = CASE WHEN alerts.state = 'resolved' THEN 0 ELSE alerts.fails END,
        parked_at = CASE WHEN alerts.state = 'resolved' THEN NULL ELSE alerts.parked_at END,
        state = 'firing', resolved_at = NULL, last_at = excluded.last_at, count = alerts.count + 1, payload = excluded.payload`,
-    key, severity, now, now, JSON.stringify(payload), kind,
+    key, severity, now, now, stored, kind,
   );
-  log[severity === "critical" ? "error" : severity === "warn" ? "warn" : "info"]("alert", { key, severity, ...payload });
+  log[severity === "critical" ? "error" : severity === "warn" ? "warn" : "info"]("alert", { key, severity, ...JSON.parse(stored) });
 }
 
 /** End a firing condition. Its next raise is a new episode, announced at once. */

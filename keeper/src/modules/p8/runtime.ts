@@ -18,6 +18,13 @@ import { p8Action, p8Verifier } from './actions.ts';
 import type { Kind } from './actions.ts';
 const HOUR = 3600000, DAY = 24 * HOUR;
 const SIZING = new Set([toFunctionSelector('PriceMovedTooFar(int24,int24)'), toFunctionSelector('FillBelowReference(uint256,uint256)')]);
+/**
+ * Run B16 item 5(c): how far (in blocks, either side) the registry's launch cursor, which the crank's discovery keeps
+ * at the crank's head every second, may be from the block a P8 plan is made at: about a minute of Arc blocks. The
+ * crank plans at its own cursor (0 apart); the holder process plans at its own head. Beyond it the registry is stale
+ * (the crank's discovery is not running) and nothing is planned.
+ */
+export const P8_REGISTRY_HEAD_LAG_BLOCKS = 120;
 export class P8Runtime {
     readonly config;
     readonly db: P8Store;
@@ -152,8 +159,13 @@ export class P8Runtime {
         if (!known || JSON.stringify(known) !== JSON.stringify(l))
             throw Error('P8 failover launch not registered');
         const expected = await this.reader.call<bigint>(this.config.portal, 'launchCount', [], block);
-        if (BigInt(this.db.launches().length) !== expected || this.db.cursor('launches')?.block !== block)
-            throw Error('P8 failover registry incomplete');
+        // Run B16 item 5(c) (Andrew round 7): the registry's launch cursor is written by the CRANK's discovery at the
+        // crank's head; the holder process plans at its own head, which is never exactly the crank's, so the old
+        // equality made holder push mode throw on every tick. Completeness is the count at the planning block; the
+        // cursor only has to be fresh: within P8_REGISTRY_HEAD_LAG_BLOCKS of it, either side.
+        const cursor = this.db.cursor('launches')?.block;
+        if (BigInt(this.db.launches().length) !== expected || cursor === undefined || Math.abs(cursor - block) > P8_REGISTRY_HEAD_LAG_BLOCKS)
+            throw Error(`P8 failover registry incomplete (${this.db.launches().length} recorded, launchCount ${expected} at block ${block}; registry cursor ${cursor ?? 'none'}, at most ${P8_REGISTRY_HEAD_LAG_BLOCKS} blocks from it)`);
         const floor = this.config.failover.floors[l.quote];
         if (floor === undefined)
             throw Error('P8 failover quote floor missing');

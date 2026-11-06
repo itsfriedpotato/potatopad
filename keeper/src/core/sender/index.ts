@@ -121,6 +121,35 @@ export interface LaneOptions {
   confirmDepth: number;
   /** A-1: how long the chain's count must stay behind an included nonce, receipt gone everywhere, before re-opening it. */
   gapMs: number;
+  /**
+   * Run B13 item 9: an included send whose unproved targets the verifier explains as skipped (a P9 `CrankSkipped`: another
+   * sender cranked first, or the state moved) is not a silent no-op; it is counted per target, and `skip-run:<module>:<target>`
+   * (warn) fires once the run of consecutive skips reaches this many. A proved send for the target clears the run.
+   */
+  skipRunAlert: number;
+}
+
+/** Run B13 item 9: the default run of consecutive skipped sends of one target before `skip-run:<module>:<target>` fires. */
+export const SKIP_RUN_ALERT_DEFAULT = 5;
+export const SKIP_RUN_ALERT_MIN = 2, SKIP_RUN_ALERT_MAX = 1_000;
+export const skipRunKey = (module: string, target: string) => `skip-run:${module}:${target}`;
+/**
+ * Run B13 item 9: one more skip in a target's run (`keeper_runtime`, under the alert's own key): at `threshold` the
+ * condition alert is raised (warn: once, then on the usual backoff while the run goes on). Run B18 item 1: shared with the
+ * add-on's duty, whose poke the preflight refused before signing, so both kinds of skip count toward one run.
+ */
+export function recordSkipRun(store: Store, log: Logger, r: { key: string; module: string; target: string; threshold: number; reason: number; hash?: string | null | undefined; block?: number | null | undefined; detail?: string | null | undefined }, now: number): number {
+  const prev = store.db.get<{ value: string }>("SELECT value FROM keeper_runtime WHERE key=?", r.key);
+  const run = (prev ? Number((JSON.parse(prev.value) as { run: number }).run) : 0) + 1;
+  store.db.run("INSERT INTO keeper_runtime(key,value,at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,at=excluded.at",
+    r.key, JSON.stringify({ run, lastHash: r.hash ?? null, lastBlock: r.block ?? null, lastReason: r.reason, ...(r.detail ? { lastDetail: r.detail } : {}), since: prev ? (JSON.parse(prev.value) as { since?: number }).since ?? now : now }), now);
+  log.info("send skipped on chain; retried at the next eligible block", { module: r.module, target: r.target, reason: r.reason, run, hash: r.hash ?? null });
+  if (run >= r.threshold)
+    raiseAlert(store, log, r.key, "warn", { module: r.module, target: r.target, run, threshold: r.threshold, lastHash: r.hash ?? null, lastReason: r.reason, ...(r.detail ? { lastDetail: r.detail } : {}),
+      note: r.module === "addon"
+        ? "this feed's pokes keep storing nothing: its pool's tick moves past maxDevTicks between the read and inclusion, or the recorder refuses. Each is retried next block; no gas is spent on one refused before signing. A long run ends in p9:addon-feed-stale: look at the pool and at addon.maxDevTicks"
+        : "this target's sends keep being skipped on chain (another sender did the work first, or the state moved before inclusion); each one is retried at the next eligible block. A long run means paid no-ops: check what else cranks it" }, now);
+  return run;
 }
 
 export const DEFAULT_LANE_OPTIONS: LaneOptions = {
@@ -131,6 +160,7 @@ export const DEFAULT_LANE_OPTIONS: LaneOptions = {
   foreignGraceMs: 10_000,
   confirmDepth: 1,
   gapMs: 30_000,
+  skipRunAlert: SKIP_RUN_ALERT_DEFAULT,
 };
 
 /** Review round 2 (H-2): an inclusion unsettled this long raises a critical alert. */
@@ -157,6 +187,8 @@ export interface SemanticVerifier {
 }
 
 export interface LaneDeps {
+  /** Run B18 item 1: a module's own skip-run alert key and threshold, in place of `skip-run:<module>:<target>` and `skipRunAlert`. */
+  skipRuns?: Readonly<Record<string, { key(target: string): string; threshold: number }>>;
   /** P9 is fail-closed without its semantic verifier, including after restart. */
   semanticVerifiers?: Readonly<Record<string, SemanticVerifier>>;
   store: Store;
@@ -215,6 +247,8 @@ export class Lane {
   readonly #gapSince = new Map<number, number>();
   #foreignCheckedAt = 0;
   #renewTimer: NodeJS.Timeout | undefined;
+  /** Run B13 item 8: close() released the lease; the lane signs, broadcasts, renews and alerts nothing after it. */
+  #closed = false;
   /** The chain's nonce when foreign activity at idle was seen; becomes the floor on resume(). */
   #seenLatest: number | undefined;
   readonly stats = { submitted: 0, broadcasts: 0, rebroadcasts: 0, replacements: 0, cancels: 0, included: 0, dropped: 0, foreign: 0 };
@@ -224,6 +258,8 @@ export class Lane {
     this.#d = { now: Date.now, hooks: {}, ...d, log: (d.log ?? nullLogger).child({ wallet: this.wallet }) } as LaneInternals;
     this.opts = { ...DEFAULT_LANE_OPTIONS, ...d.options };
     if (this.opts.bumpPct < 110) throw new Error("bumpPct must be ≥ 110 (nodes refuse smaller replacement bumps)");
+    if (!Number.isInteger(this.opts.skipRunAlert) || this.opts.skipRunAlert < SKIP_RUN_ALERT_MIN || this.opts.skipRunAlert > SKIP_RUN_ALERT_MAX)
+      throw new Error(`skipRunAlert must be a whole number from ${SKIP_RUN_ALERT_MIN} to ${SKIP_RUN_ALERT_MAX}`);
   }
 
   get halted(): string | undefined {
@@ -258,7 +294,7 @@ export class Lane {
    * a submit or a tick can never outlast the TTL. Idempotent; stopped by close().
    */
   startLeaseRenewal(intervalMs = Math.max(1_000, Math.floor(this.#d.lease.ttlMs / 4))): void {
-    if (this.#renewTimer) return;
+    if (this.#renewTimer || this.#closed) return;
     this.#renewTimer = setInterval(() => {
       try {
         if (this.#haltKind !== "lease") this.#renewLease();
@@ -276,6 +312,8 @@ export class Lane {
    */
   #renewLease(): boolean {
     const { lease, store, log } = this.#d;
+    // Run B13 item 8: a closed lane released its lease itself; its row being gone is not a loss to alert.
+    if (this.#closed) return false;
     const r = lease.renew();
     if (r.status === "renewed") return true;
     const chain = this.#d.journal.chainId;
@@ -304,11 +342,22 @@ export class Lane {
     this.#haltKind = undefined;
   }
 
-  /** Release the lease. Safe to call more than once and on every exit path (B-3). */
+  /**
+   * Release the lease. Safe to call more than once and on every exit path (B-3). Run B13 item 8: called from the
+   * shutdown signal itself, before the loops drain, so a lane busy in an RPC call during an outage still gives its
+   * lease up at once (not after the drain window and a SIGKILL, when it was left for the TTL, about a minute). A
+   * closed lane refuses every submit, renews nothing and raises no lease-lost; a submit or tick already in flight
+   * finds the lease gone before it signs or broadcasts (assertHeld / held()), as any lost lease.
+   */
   close(): void {
     if (this.#renewTimer) clearInterval(this.#renewTimer);
     this.#renewTimer = undefined;
+    this.#closed = true;
     this.#d.lease.release();
+  }
+
+  get closed(): boolean {
+    return this.#closed;
   }
 
   #secondSenderKey(): string {
@@ -328,6 +377,7 @@ export class Lane {
   async #submit(a: Action): Promise<SubmitResult> {
     const { journal, gas, signer, lease, pool, log } = this.#d;
     const refused = (reason: RefusalReason, detail: string): SubmitResult => ({ status: "refused", reason, detail });
+    if (this.#closed) return refused("lease-lost", "the lane is closed: its lease was released at shutdown");
     if (this.#halted) return refused("halted", this.#halted);
     if (!this.#d.gate(a.module)) return refused("send-off", "module/global SEND is off");
     if (!lease.held()) return refused("lease-lost", "this process does not hold the wallet lease");
@@ -486,6 +536,7 @@ export class Lane {
   /** Heartbeat the lease and resolve what can be resolved. Safe to call any time. */
   tick(): Promise<{ pending: number; halted: string | undefined }> {
     return this.#serial(async () => {
+      if (this.#closed) return { pending: this.#d.journal.pending(this.wallet).length, halted: this.#halted };
       if (this.#haltKind !== "lease") this.#renewLease();
       await this.#reconcile();
       if (this.#haltKind === "second-sender") await this.#recheckForeign();
@@ -972,8 +1023,8 @@ export class Lane {
 
   async #preflight(action: Action, gas: bigint): Promise<void> {
     const verifier = this.#d.semanticVerifiers?.[action.module];
-    if (action.module === "p9" && !verifier?.preflight)
-      throw new GasRefusal("simulated-revert", "P9 requires final-gas semantic simulation");
+    if ((action.module === "p9" || action.module === "addon") && !verifier?.preflight)
+      throw new GasRefusal("simulated-revert", `${action.module === "p9" ? "P9" : "addon"} requires final-gas semantic simulation`);
     if (verifier) {
       verifier.validate(action, this.wallet);
       await verifier.preflight?.(action, this.wallet, gas);
@@ -1097,11 +1148,37 @@ export class Lane {
     resolveAlert(store, `stuck:${journal.chainId}:${this.wallet}:${row.nonce}`, this.#d.now());
     resolveAlert(store, this.nonceGapKey(row.nonce), this.#d.now());
     log.info("tx included", { nonce: row.nonce, hash: row.hash, block, verdict: v.verdict });
-    if (v.verdict === "no-proof" || v.verdict === "partial")
+    // Run B13 item 9: a skip the verifier explains (every unproved target has a `skipped` detail with a reason: a P9
+    // CrankSkipped after a front-run, or a state that moved) is retried by the planner at the next eligible block and
+    // counted here; only a long run of skips alerts (`skip-run`), never each one as a silent no-op.
+    const details = (v.details as { target: string; status: string; reason?: number }[] | undefined) ?? [];
+    const explained = v.unproved.length > 0 && v.unproved.every((t) => details.some((d) => d.target === t && d.status === "skipped" && d.reason !== undefined));
+    for (const target of v.proved) this.#skipRun(row.module, target, null, row);
+    if (explained) {
+      for (const target of v.unproved) this.#skipRun(row.module, target, details.find((d) => d.target === target && d.status === "skipped")!.reason!, row);
+    }
+    else if (v.verdict === "no-proof" || v.verdict === "partial")
       raiseAlert(store, log, `silent-noop:${row.module}:${row.kind}`, "warn",
         { hash: row.hash, verdict: v.verdict, unproved: v.unproved, note: "included and succeeded, but the proving event is missing" }, this.#d.now(), { event: true });
     else if (v.verdict === "reverted")
       raiseAlert(store, log, `reverted:${row.module}:${row.kind}`, "warn", { hash: row.hash, note: "simulation passed, execution reverted" }, this.#d.now(), { event: true });
+  }
+
+  /**
+   * Run B13 item 9: the run of consecutive skipped sends of one target (`keeper_runtime` `skip-run:<module>:<target>`):
+   * `reason` null is a proved send, which clears the run and resolves its alert; a skip adds one and, at the configured
+   * run, raises `skip-run:<module>:<target>` (warn, a condition: once, then on the usual backoff while the run goes on).
+   */
+  #skipRun(module: string, target: string, reason: number | null, row: JournalRow): void {
+    const { store, log } = this.#d;
+    // Run B18 item 1: a module may name its own key and threshold (the add-on's `p9:addon-poke-skip-run:<asset>`).
+    const own = this.#d.skipRuns?.[module];
+    const key = own ? own.key(target) : skipRunKey(module, target);
+    if (reason === null) {
+      if (store.db.run("DELETE FROM keeper_runtime WHERE key=?", key).changes > 0) resolveAlert(store, key, this.#d.now());
+      return;
+    }
+    recordSkipRun(store, log, { key, module, target, threshold: own?.threshold ?? this.opts.skipRunAlert, reason, hash: row.hash, block: row.block }, this.#d.now());
   }
 
   #foreign(nonce: number, why: string, kind: "second-sender" | "idle-foreign"): void {
