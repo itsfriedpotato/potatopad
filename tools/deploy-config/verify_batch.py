@@ -1332,7 +1332,8 @@ def verify(a):
     kind = check_arguments(batch, cfg, predicted, idx, rpc, live)  # RA-T-2
     import addon_batch  # noqa: E402  (it imports this module)
     if (addon_batch.uses_addon(kind, batch_kind(batch)[1], cfg) and n == a.nonce  # run D3 (T3): the Safe's next transaction
-            and len(batch["transactions"]) == 1):  # (an admission's setPricePools needs its admitQuote: post-check)
+            and (len(batch["transactions"]) == 1  # (an admission's setPricePools needs its admitQuote: post-check)
+                 or kind in ("addon-" + o for o in addon_batch.COMPOSITE_OPS))):  # round 8 (C3): each call alone succeeds
         addon_batch.simulate(rpc, cfg, batch)
         print("simulated from the Safe at latest: the batch does not revert (nothing sent)")
     if live:  # AF-16: the same live values the anchor sheet printed

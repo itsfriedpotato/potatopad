@@ -259,5 +259,38 @@ class R8T12AddonRoutes(unittest.TestCase):
             self.assertIn(want, str(e.exception.code))
 
 
+class R8C3CompositeOps(R8T12AddonRoutes):
+    """Round 8 (C3, runbook 6.8 H): correct-price (setPrice, then refreshBondPrice) and stop-price (setPricePools with the
+    live spec, then clearPrice). Offline: the rules before any calldata (the calldata needs the forge builds' ABIs; the
+    add-on suites cover it with the builds)."""
+
+    def test_R8_C3_the_ops_exist_and_refuse_what_they_should(self):
+        import addon_batch as ab
+        tar = self.tar
+        self.assertIn("correct-price", ab.OPS)
+        self.assertIn("stop-price", ab.OPS)
+        c = tar.route_config(lambda c: tar.safe_price(c, asset=tar.HI_ASSET), name="NEW")
+        live = [self.entry(tar.fd(c), 0, 1, tar.HI_ASSET)]
+        n = self.node(c, live, admitted=[tar.HI_ASSET], price=(tar.PRICE, tar.NOW + 5))
+        with self.assertRaisesRegex(self.vb.Refused, "pass --rpc-url"):
+            ab.expected_calls(c, tar.predicted(), {}, "correct-price", "NEW")
+        with self.assertRaisesRegex(self.vb.Refused, "clearPrice is not true"):
+            ab.expected_calls(c, tar.predicted(), {}, "stop-price", "NEW", n)
+        c["addon"]["assets"]["NEW"]["clearPrice"] = True
+        with self.assertRaisesRegex(self.vb.Refused, "a correction sets a price"):
+            ab.expected_calls(c, tar.predicted(), {}, "correct-price", "NEW", n)
+        moved = self.node(c, [self.entry(tar.fd(c), 0, 9, tar.HI_ASSET)], admitted=[tar.HI_ASSET])
+        with self.assertRaisesRegex(self.vb.Refused, "re-set the live route unchanged.*minLiquidity is 9"):
+            ab.expected_calls(c, tar.predicted(), {}, "stop-price", "NEW", moved)
+        m3 = tar.route_config(lambda c: tar.recorded(c), name="WETH")
+        with self.assertRaisesRegex(self.vb.Refused, "not on the Safe feed"):
+            ab.expected_calls(m3, tar.predicted(), {}, "correct-price", "WETH", n)
+        self.assertEqual(self.vb.batch_kind({"meta": {"name": ab.batch_name("stop-price", "NEW")}}),
+                         ("addon-stop-price", "NEW"))
+
+    test_R8_T12_an_m1_route_matches_or_is_reported = None  # inherited helpers only, not the tests
+    test_R8_T12_check_needs_the_config_with_after_addon = None
+
+
 if __name__ == "__main__":
     unittest.main()

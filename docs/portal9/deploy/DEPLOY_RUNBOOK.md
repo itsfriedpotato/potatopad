@@ -1888,8 +1888,40 @@ approved hash, the frozen builds of both projects, `$AUDIT`, Arc's known values,
 | `p9:addon-unreadable:<asset>:OutsideBand`, `p9:addon-band-edge:<asset>` | The recorded price is past, or within 20% of the width of, a band edge | **Decide first whether the market moved or the pool was pushed.** If the market: `set-band` around the new range, inside the ceiling. If pushed: leave it refusing. Do not widen a hooked band past 2 |
 | `p9:addon-unreadable:<asset>:LiquidityBelowFloor`, `…:WindowLiquidityBelowFloor` | The pool's liquidity is under the floor, now or over the window. After depth returns, reads refuse for up to nearly a window | `set-feed-params` only with M's decision. A drained pool is a reason to move the quote (F), not to lower the floor |
 | `p9:addon-m1-expiring:<asset>` | §E4 | `set-price` |
-| A wrong Safe price | | **`clearPrice`:** `addon_batch.py bundle --op clear-price --subject <asset> --config C --out B.json` (`addon.assets.<asset>.clearPrice` true): the reader refuses from then on. A stored bond price can outlive it by about 10 minutes (`ADDON_CONTRACTS.md` §2.3) |
+| A wrong Safe price | | ~~**`clearPrice`:** `addon_batch.py bundle --op clear-price --subject <asset> --config C --out B.json` (`addon.assets.<asset>.clearPrice` true): the reader refuses from then on. A stored bond price can outlive it by about 10 minutes (`ADDON_CONTRACTS.md` §2.3)~~ **Round 8 (C3): never `clearPrice` alone. Correct it or stop it in ONE Safe transaction, §H.1 below** |
 | `p9:addon-keeper-mismatch` | `recorder.isKeeper` false, or no keystore here | Step 5 or §C |
+
+#### H.1 A wrong Safe price: correct it, or stop it, in one Safe transaction (round 8, C3)
+
+**Why one transaction.** The registry stores a bond price per quote. After `clearPrice` alone, that stored price, the wrong
+one, still serves the bonded latch for up to 119 blocks (about 1 minute) and a launch's bond level for up to 1,199 blocks
+(about 10 minutes), and the Safe has no call that purges it. Two calls in the same Safe transaction (MultiSendCallOnly)
+leave no block in between:
+
+- **To correct the price** (the market is fine, the number was wrong): `feed.setPrice(asset, corrected, expiry, override)`
+  then `QuoteRegistry.refreshBondPrice(asset)`, which stores the corrected price as the bond price at once. In C:
+  `addon.assets.<asset>.price` = the corrected `priceUsd1e18` and `expiry` (and `overrideMaxChange` true if the change is
+  above 50%: a WARNING at every step), `clearPrice` absent.
+
+  ```bash
+  python3 tools/deploy-config/addon_batch.py bundle --op correct-price --subject <asset> --config C --rpc-url arc --out B.json
+  ```
+
+- **To stop the quote pricing** (no price is right now): `QuoteRegistry.setPricePools(asset, the same spec)` then
+  `feed.clearPrice(asset)`. Re-setting the route unchanged clears the shared bond price (§F); the clear then makes the
+  reader refuse, so new launches on the quote refuse `PriceUnavailable` and existing launches keep trading. In C:
+  `addon.assets.<asset>.clearPrice` true and the quote's route exactly as it is on chain (the tool reads
+  `pricePools(asset)` and refuses any difference: this is not a route change).
+
+  ```bash
+  python3 tools/deploy-config/addon_batch.py bundle --op stop-price --subject <asset> --config C --rpc-url arc --out B.json
+  ```
+
+Then, as every batch: `verify_batch.py anchors` / `verify` (§3.1; `verify` simulates each of the two calls from the Safe
+when the batch is the Safe's next transaction), the Safe, `check` and the scan. Read back: correct, `priceUsd(asset)`
+prints the corrected price and `true`; stop, `priceUsd(asset)` prints `false`. A later restart
+of the quote is §E (a new `set-price`, which needs `clearPrice` absent from C). Both ops refuse a quote whose route is not
+on the Safe feed, and they need `--rpc-url` (the route and the price are read on chain).
 
 ## 7. Portal 1–8 treasury forwarding into the router (A4)
 
