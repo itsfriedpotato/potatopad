@@ -33,6 +33,16 @@ contract SafeVersionsHarness is Portal9DeployBase {
     function requireNonNull(Portal9Cfg memory c) external pure {
         _requireNonNull(c);
     }
+
+    /// @dev Round 8 (T2): each Safe check (dynamic arrays, so the test does not hard-code N_SAFE_CHECKS).
+    function safeChecks(Portal9Cfg memory c) external view returns (bool[] memory ok, string[] memory what) {
+        (bool[N_SAFE_CHECKS] memory o, string[N_SAFE_CHECKS] memory w) = _safeChecks(c);
+        ok = new bool[](N_SAFE_CHECKS);
+        what = new string[](N_SAFE_CHECKS);
+        for (uint256 i; i < N_SAFE_CHECKS; ++i) {
+            (ok[i], what[i]) = (o[i], w[i]);
+        }
+    }
 }
 
 /// @notice A v1.5.0 module guard: answers ERC-165 for IModuleGuard (0x58401ed8), which `setModuleGuard` requires (GS301).
@@ -49,6 +59,8 @@ contract IAR3bModuleGuard {
 ///         admits only no fallback handler or the Safe's own version's CompatibilityFallbackHandler, and refuses a
 ///         pauser that is a Safe owner. Every Safe is created through its version's SafeProxyFactory on Arc; every change to one is a Safe
 ///         transaction with two owners' approvals (`_safeExec`). The offline one-per-refusal tests: test/ia/IA3DeployChecks.
+///         Round 8 (T2, 2026-11-08): the deploy takes a v1.4.1 Safe only. Where a v1.5.0 proxy used to pass, it now
+///         passes checks 0-14 and check 15 alone refuses it (`_readyOrV150Refused`); every refusal above is unchanged.
 contract SafeVersionsForkTest is SafeV141Fixture {
     uint256 constant PIN = 23_926_200;
     /// @dev keccak256("module_manager.module_guard.address"): Safe v1.5.0 ModuleManager.sol line 65.
@@ -80,6 +92,24 @@ contract SafeVersionsForkTest is SafeV141Fixture {
         c.safe = safe;
     }
 
+    /// @dev Round 8 (T2): a Safe on a v1.4.1 singleton passes the gate; one on a v1.5.0 singleton passes checks 0-14
+    ///      and is refused by check 15 alone, whose message names v1.4.1's MultiSendCallOnly.
+    function _readyOrV150Refused(Portal9Cfg memory c, address singleton) internal {
+        if (singleton != SAFE150_SINGLETON && singleton != SAFE150_SINGLETON_L2) {
+            h.requireReady(c);
+            return;
+        }
+        (bool[] memory ok, string[] memory what) = h.safeChecks(c);
+        assertEq(ok.length, 16);
+        for (uint256 i; i < 15; ++i) {
+            assertTrue(ok[i], what[i]);
+        }
+        assertFalse(ok[15], "check 15: the deploy takes a v1.4.1 Safe only");
+        assertTrue(vm.indexOf(what[15], "0x9641d764fc13c8B624c04430C7356C1C7C8102e2") != type(uint256).max);
+        vm.expectRevert(bytes(what[15]));
+        h.requireReady(c);
+    }
+
     /// @notice The committed config lists the four singletons with the versions measured on Arc.
     function test_IA_R3b_configListsV141AndV150Singletons() public view {
         assertEq(cfg.safeSingletons.length, 4);
@@ -93,16 +123,19 @@ contract SafeVersionsForkTest is SafeV141Fixture {
         }
     }
 
-    /// @notice A 2-of-3 on each of the four admitted singletons passes the gate.
-    function test_IA_R3b_gateAdmitsV141AndV150Proxies() public {
+    /// @notice Round 8 (T2). Was `test_IA_R3b_gateAdmitsV141AndV150Proxies` (a 2-of-3 on each of the four singletons
+    ///         passed): a 2-of-3 on each v1.4.1 singleton passes the gate; on each v1.5.0 singleton, created by the real
+    ///         v1.5.0 factory, it passes checks 0-14 and check 15 alone refuses it.
+    function test_R8_T2_gateAdmitsV141RefusesV150Proxies() public {
         address[4] memory singletons = [SAFE_SINGLETON, SAFE_SINGLETON_L2, SAFE150_SINGLETON, SAFE150_SINGLETON_L2];
         for (uint256 i; i < 4; ++i) {
-            h.requireReady(_with(_newSafe(singletons[i], 2, 0x30 + i)));
+            _readyOrV150Refused(_with(_newSafe(singletons[i], 2, 0x30 + i)), singletons[i]);
         }
     }
 
     /// @notice A real v1.5.0 proxy that set a module guard by a Safe transaction: the guard lands in the slot the gate
-    ///         reads (so the cited slot is the one v1.5.0 writes), and the gate refuses. Cleared again, it passes.
+    ///         reads (so the cited slot is the one v1.5.0 writes), and the gate refuses. Cleared again, it passes
+    ///         (round 8 T2: every check but 15, which refuses a v1.5.0 Safe).
     function test_IA_R3b_gateRefusesAV150ModuleGuard() public {
         address guard = address(new IAR3bModuleGuard());
         address[2] memory singletons = [SAFE150_SINGLETON, SAFE150_SINGLETON_L2];
@@ -115,7 +148,7 @@ contract SafeVersionsForkTest is SafeV141Fixture {
             h.requireReady(_with(safe));
             _safeExec(safe, safe, 0, abi.encodeCall(ISafeV141.setModuleGuard, (address(0))), 0);
             h.setExpectedSafeNonce(2); // IA-F3b: check 14 counts the two Safe transactions
-            h.requireReady(_with(safe));
+            _readyOrV150Refused(_with(safe), singletons[i]);
         }
     }
 
@@ -162,7 +195,7 @@ contract SafeVersionsForkTest is SafeV141Fixture {
             address safe = _newSafe(singletons[i], 2, 0x60 + i);
             h.setExpectedSafeNonce(0);
             assertEq(vm.load(safe, HANDLER_SLOT), bytes32(uint256(uint160(own[i]))), "created with its own handler");
-            h.requireReady(_with(safe));
+            _readyOrV150Refused(_with(safe), singletons[i]);
             _safeExec(safe, safe, 0, abi.encodeCall(ISafeV141.setFallbackHandler, (other[i])), 0);
             assertEq(vm.load(safe, HANDLER_SLOT), bytes32(uint256(uint160(other[i]))), "the slot the gate reads");
             vm.expectRevert(bytes(err));
@@ -172,7 +205,7 @@ contract SafeVersionsForkTest is SafeV141Fixture {
             h.requireReady(_with(safe));
             _safeExec(safe, safe, 0, abi.encodeCall(ISafeV141.setFallbackHandler, (address(0))), 0);
             h.setExpectedSafeNonce(3); // IA-F3b: check 14 counts the three Safe transactions
-            h.requireReady(_with(safe));
+            _readyOrV150Refused(_with(safe), singletons[i]);
         }
     }
 
@@ -183,14 +216,14 @@ contract SafeVersionsForkTest is SafeV141Fixture {
         for (uint256 i; i < 2; ++i) {
             address safe = _newSafe(singletons[i], 2, 0x70 + i);
             h.setExpectedSafeNonce(0);
-            h.requireReady(_with(safe));
+            _readyOrV150Refused(_with(safe), singletons[i]);
             _safeExec(safe, safe, 0, abi.encodeCall(ISafeV141.addOwnerWithThreshold, (cfg.pauser, 2)), 0);
             assertEq(ISafeV141(safe).getOwners()[0], cfg.pauser);
             vm.expectRevert(bytes("Portal9: the pauser is an owner of the Safe (7, IA-R3b)"));
             h.requireReady(_with(safe));
             _safeExec(safe, safe, 0, abi.encodeCall(ISafeV141.removeOwner, (address(0x1), cfg.pauser, 2)), 0);
             h.setExpectedSafeNonce(2); // IA-F3b: check 14 counts the two Safe transactions
-            h.requireReady(_with(safe));
+            _readyOrV150Refused(_with(safe), singletons[i]);
         }
     }
 
@@ -212,7 +245,7 @@ contract SafeVersionsForkTest is SafeV141Fixture {
         address[4] memory sibling = [SAFE_SINGLETON_L2, SAFE_SINGLETON, SAFE150_SINGLETON_L2, SAFE150_SINGLETON];
         for (uint256 i; i < 4; ++i) {
             address safe = _newSafe(singletons[i], 2, 0x80 + i);
-            h.requireReady(_with(safe));
+            _readyOrV150Refused(_with(safe), singletons[i]);
             bytes memory code = singletons[i].code;
             vm.etch(singletons[i], sibling[i].code);
             vm.expectRevert(
@@ -220,7 +253,7 @@ contract SafeVersionsForkTest is SafeV141Fixture {
             );
             h.requireReady(_with(safe));
             vm.etch(singletons[i], code);
-            h.requireReady(_with(safe));
+            _readyOrV150Refused(_with(safe), singletons[i]);
         }
     }
 
@@ -235,7 +268,7 @@ contract SafeVersionsForkTest is SafeV141Fixture {
         );
         for (uint256 i; i < 2; ++i) {
             address safe = _newSafe(singletons[i], 2, 0x90 + i);
-            h.requireReady(_with(safe));
+            _readyOrV150Refused(_with(safe), singletons[i]);
             bytes memory code = own[i].code;
             vm.etch(own[i], other[i].code);
             vm.expectRevert(err);
@@ -244,7 +277,7 @@ contract SafeVersionsForkTest is SafeV141Fixture {
             vm.expectRevert(err);
             h.requireReady(_with(safe));
             vm.etch(own[i], code);
-            h.requireReady(_with(safe));
+            _readyOrV150Refused(_with(safe), singletons[i]);
         }
     }
 
@@ -276,13 +309,13 @@ contract SafeVersionsForkTest is SafeV141Fixture {
             c.hotKeys[0] = address(0x4EE9E7); // keeper stand-in, not an owner
             c.hotKeys[1] = hot;
             h.setExpectedSafeNonce(0);
-            h.requireReady(c);
+            _readyOrV150Refused(c, singletons[i]);
             _safeExec(safe, safe, 0, abi.encodeCall(ISafeV141.addOwnerWithThreshold, (hot, 2)), 0);
             vm.expectRevert(bytes(HOT_KEY_ERR));
             h.requireReady(c);
             _safeExec(safe, safe, 0, abi.encodeCall(ISafeV141.removeOwner, (address(0x1), hot, 2)), 0);
             h.setExpectedSafeNonce(2); // IA-F3b: check 14 counts the two Safe transactions
-            h.requireReady(c);
+            _readyOrV150Refused(c, singletons[i]);
         }
     }
 

@@ -498,16 +498,22 @@ class A14PreflightSafeNonce(unittest.TestCase):
 
 def relay(upstream):
     """Round 8 (T18): a JSON-RPC relay on 127.0.0.1, in a daemon thread of this process, forwarding each POST body to
-    `upstream` (from the environment). Returns (the server, its loopback URL); `shutdown()` stops it."""
+    `upstream` (from the environment). Returns (the server, its loopback URL); `shutdown()` stops it. Round 8
+    leftovers (F3): it sends rpc.py's User-Agent (the official host answers 403 to urllib's default, so anvil never
+    started and the fork test skipped), and the server keeps the upstream's status codes in `upstream_codes`."""
     import http.server
+    import sys
     import threading
     import urllib.error
     import urllib.request
+    import rpc as _rpc
+    codes = []
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_POST(self):
             body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
-            req = urllib.request.Request(upstream, body, {"Content-Type": "application/json"})
+            req = urllib.request.Request(upstream, body, {"Content-Type": "application/json",
+                                                          "User-Agent": _rpc.USER_AGENT})
             try:
                 with urllib.request.urlopen(req, timeout=60) as r:
                     data, code = r.read(), r.status
@@ -515,6 +521,7 @@ def relay(upstream):
                 data, code = e.read(), e.code
             except OSError:
                 data, code = b"", 502
+            codes.append(code)
             self.send_response(code)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))
@@ -524,9 +531,72 @@ def relay(upstream):
         def log_message(self, *a):  # quiet
             pass
 
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    class Server(http.server.ThreadingHTTPServer):
+        def handle_error(self, request, client_address):  # anvil dropping a connection at kill: not a test failure
+            if not isinstance(sys.exc_info()[1], ConnectionError):
+                super().handle_error(request, client_address)
+
+    srv = Server(("127.0.0.1", 0), Handler)
+    srv.upstream_codes = codes
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv, f"http://127.0.0.1:{srv.server_address[1]}"
+
+
+# Round 8 leftovers (F3): the shell's ARC_RPC_URL, read once at import. unittest discover imports every module before it
+# runs any test, and other suites set ARC_RPC_URL without restoring it (e.g. test_portal9_deploy's "https://x"), so the
+# value at test time is not the operator's; the fork test decides and forks from this one.
+SHELL_ARC_RPC_URL = os.environ.get("ARC_RPC_URL")
+
+
+class ForkDidNotStart(Exception):
+    """Round 8 leftovers (F3): the relay or anvil did not come up. The message names the upstream's host and its answers
+    to the relay, never the URL."""
+
+
+def start_fork(upstream, block, anvil="anvil", tries=120):
+    """Round 8 (T18), leftovers (F3): the relay to `upstream`, then anvil forking the relay at `block` on a free
+    loopback port. Returns (relay server, anvil process, anvil's URL). Raises ForkDidNotStart, both stopped, when anvil
+    cannot run, exits, or does not answer eth_chainId within `tries` half-seconds. The upstream is on no command line."""
+    import socket
+    import subprocess
+    import time
+    import urllib.parse
+    import urllib.request
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    url = f"http://127.0.0.1:{port}"
+    srv, relay_url = relay(upstream)
+    argv = [anvil, "--fork-url", relay_url, "--fork-block-number", str(block), "--port", str(port),
+            "--chain-id", "5042", "--silent"]
+    assert upstream not in " ".join(argv)  # round 8 (T18): never on a command line
+
+    def stop_relay():
+        srv.shutdown()
+        srv.server_close()
+
+    host = urllib.parse.urlsplit(upstream).hostname
+    try:
+        proc = subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError as e:
+        stop_relay()
+        raise ForkDidNotStart(f"anvil could not be run ({type(e).__name__})") from None
+    for _ in range(tries):
+        if proc.poll() is not None:
+            break
+        try:
+            body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "eth_chainId", "params": []}).encode()
+            urllib.request.urlopen(urllib.request.Request(url, body, {"Content-Type": "application/json"}),
+                                   timeout=2).read()
+            return srv, proc, url
+        except OSError:
+            time.sleep(0.5)
+    if proc.poll() is None:
+        proc.kill()
+    proc.wait()
+    stop_relay()
+    raise ForkDidNotStart(f"anvil did not answer on its loopback port (exit code {proc.returncode}); the upstream "
+                          f"host {host} answered the relay {srv.upstream_codes[-5:] or 'nothing'}")
 
 
 class R8T18Relay(unittest.TestCase):
@@ -572,9 +642,92 @@ class R8T18Relay(unittest.TestCase):
             echo.shutdown()
             echo.server_close()
 
+    def test_R8_F3_the_relay_sends_rpc_pys_user_agent(self):
+        """Round 8 leftovers (F3): the official host answers 403 to urllib's default User-Agent; the relay sends rpc.py's,
+        and keeps the upstream's status codes for the fork test's failure message."""
+        import http.server
+        import threading
+        import urllib.request
+        import rpc as _rpc
+        seen = []
 
-@unittest.skipUnless(os.environ.get("ARC_RPC_URL") and shutil.which("anvil"),
-                     "AF-110 rehearsal-fork test: needs ARC_RPC_URL and anvil (Andrew's round 4 when unset here)")
+        class Agent(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                seen.append(self.headers.get("User-Agent"))
+                self.send_response(403 if self.headers.get("User-Agent", "").startswith("Python-urllib") else 200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+            def log_message(self, *a):
+                pass
+        up = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Agent)
+        threading.Thread(target=up.serve_forever, daemon=True).start()
+        srv, url = relay(f"http://127.0.0.1:{up.server_address[1]}")
+        try:
+            got = urllib.request.urlopen(urllib.request.Request(url, b"{}", {"Content-Type": "application/json"}),
+                                         timeout=30)
+            self.assertEqual(got.status, 200)
+            self.assertEqual(seen, [_rpc.USER_AGENT])
+            self.assertEqual(_rpc.USER_AGENT, "portal9-deploy-config/1")
+            self.assertEqual(srv.upstream_codes, [200])
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            up.shutdown()
+            up.server_close()
+
+    def test_R8_F3_a_fork_that_cannot_start_raises_with_the_reason(self):
+        """start_fork never returns a dead fork: no anvil binary is ForkDidNotStart, with the relay stopped."""
+        with self.assertRaises(ForkDidNotStart) as e:
+            start_fork("http://127.0.0.1:9", 1, anvil="no-such-anvil-r8f3", tries=2)
+        self.assertIn("anvil could not be run", str(e.exception))
+
+    @unittest.skipUnless(shutil.which("anvil"), "needs anvil")
+    def test_R8_F3_anvil_on_a_dead_upstream_raises_with_the_upstreams_answers(self):
+        with self.assertRaises(ForkDidNotStart) as e:
+            start_fork("http://127.0.0.1:9", 1, tries=60)
+        msg = str(e.exception)
+        self.assertIn("anvil did not answer", msg)
+        self.assertIn("502", msg)  # the relay could not reach the upstream
+
+    def test_R8_F3_with_ARC_RPC_URL_set_the_fork_test_fails_never_skips(self):
+        """AF110RehearsalFork skips only without ARC_RPC_URL. With it set, no anvil or a fork that does not start fails
+        its setUp (a failure, not a skip), naming the reason."""
+        import unittest.mock as mock
+        t = AF110RehearsalFork("test_extension_on_the_rehearsal_fork")
+
+        def outcome():
+            """What setUp raised: a skip or a failure, caught here so a skip cannot pass for this test's own skip."""
+            try:
+                t.setUp()
+            except (unittest.SkipTest, AssertionError) as e:
+                return e
+            return None
+        with mock.patch(f"{__name__}.SHELL_ARC_RPC_URL", None), mock.patch("shutil.which", return_value=None), \
+                mock.patch.dict(os.environ, {"ARC_RPC_URL": "https://" + "leaked.example" + "/v2/x"}):
+            # unset in the shell: the one skip, whatever another suite left in os.environ
+            self.assertIsInstance(outcome(), unittest.SkipTest, "unset: the one skip")
+        with mock.patch(f"{__name__}.SHELL_ARC_RPC_URL", "https://" + "upstream.example" + "/v2/x"):
+            with mock.patch("shutil.which", return_value=None):
+                e = outcome()
+            self.assertIsInstance(e, AssertionError, "no anvil: a failure, not a skip")
+            self.assertIn("anvil is not on PATH", str(e))
+            asked = []
+
+            def dead(upstream, block):
+                asked.append(upstream)
+                raise ForkDidNotStart("the upstream host answered [403]")
+            with mock.patch("shutil.which", return_value="anvil"), mock.patch(f"{__name__}.start_fork", dead), \
+                    mock.patch.dict(os.environ, {"ARC_RPC_URL": "https://" + "leaked.example" + "/v2/x"}):
+                e = outcome()
+            self.assertIsInstance(e, AssertionError, "a fork that did not start: a failure, not a skip")
+            self.assertIn("the fork did not start: the upstream host answered [403]", str(e))
+            self.assertEqual(asked, ["https://" + "upstream.example" + "/v2/x"], "the shell's URL, not a leaked one")
+        self.assertFalse(getattr(AF110RehearsalFork, "__unittest_skip__", False), "no class-level skip: setUp decides")
+
+
 class AF110RehearsalFork(unittest.TestCase):
     """AF-110 on a loopback anvil fork of Arc at the rehearsal block (23,926,200): a Safe whose nonce() is 1 (a stub
     at the rehearsal config's Safe address: bundle 1 executed) lets `remeasure.py extend` move measuredAtBlock to the
@@ -582,36 +735,23 @@ class AF110RehearsalFork(unittest.TestCase):
     keeper run B4 measured; 1.5.1 has no env for it either), so before round 8 this test put ARC_RPC_URL on anvil's
     argv, where `ps` shows it to every user of the machine (T18). Now anvil forks a relay on 127.0.0.1 that this process
     runs in a thread (`relay`): the relay forwards each JSON-RPC body to ARC_RPC_URL, read from the environment, and the
-    paid URL is on no command line. The thread stops in tearDown, so no relay outlives the test (the T13 lesson)."""
+    paid URL is on no command line. The thread stops in tearDown, so no relay outlives the test (the T13 lesson).
+    Round 8 leftovers (F3): it skips only when ARC_RPC_URL is unset. With ARC_RPC_URL set, no anvil, or a relay or anvil
+    that does not come up, FAILS with the reason (it skipped before, so a 403 from the official host to the relay's
+    urllib User-Agent looked like a pass)."""
     BLOCK = 23_926_200
     NONCE1 = "0x600160005260206000f3"  # returns uint256(1) for any call
     NONCE0 = "0x600060005260206000f3"
 
     def setUp(self):
-        import socket
-        import subprocess
-        import time
-        import urllib.request
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            self.port = s.getsockname()[1]
-        self.url = f"http://127.0.0.1:{self.port}"
-        self.relay, relay_url = relay(os.environ["ARC_RPC_URL"])
-        argv = ["anvil", "--fork-url", relay_url, "--fork-block-number", str(self.BLOCK), "--port", str(self.port),
-                "--chain-id", "5042", "--silent"]
-        assert os.environ["ARC_RPC_URL"] not in " ".join(argv)  # round 8 (T18): never on a command line
-        self.anvil = subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        for _ in range(120):
-            try:
-                body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "eth_chainId", "params": []}).encode()
-                req = urllib.request.Request(self.url, body, {"Content-Type": "application/json"})
-                urllib.request.urlopen(req, timeout=2).read()
-                break
-            except OSError:
-                time.sleep(0.5)
-        else:
-            self.anvil.kill()
-            self.skipTest("anvil did not start")
+        if not SHELL_ARC_RPC_URL:
+            self.skipTest("AF-110 rehearsal-fork test: needs ARC_RPC_URL (Andrew's round 4 when unset here)")
+        if not shutil.which("anvil"):
+            self.fail("ARC_RPC_URL is set but anvil is not on PATH: the AF-110 fork test cannot run")
+        try:
+            self.relay, self.anvil, self.url = start_fork(SHELL_ARC_RPC_URL, self.BLOCK)
+        except ForkDidNotStart as e:
+            self.fail(f"ARC_RPC_URL is set but the fork did not start: {e}")
 
     def tearDown(self):
         self.anvil.kill()

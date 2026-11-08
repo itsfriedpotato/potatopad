@@ -116,7 +116,8 @@ interface ISafe141 {
 ///         predictions, Portal9SafeBundle) call `_requireNonNull` and, since (j), `_requireArcPins`. `_requireReady`
 ///         reverts while any required address is
 ///         null, or has no code where code is required (the Safe), or the chain id differs, or (IA3-005,
-///         v2.24 §0.16; IA-R3b; IA-R3c) the Safe is not a Safe v1.4.1 or v1.5.0 proxy with the §7 shape, its
+///         v2.24 §0.16; IA-R3b; IA-R3c) the Safe is not a Safe v1.4.1 or v1.5.0 proxy with the §7 shape (round 8 T2:
+///         or is not v1.4.1, check 15; and `_verifySafeCreation` refuses a creation by the v1.5.0 factory), its
 ///         singleton's (or non-zero fallback handler's) code is not the recorded code, or the pauser or a hot key
 ///         (`hotKeys` ∪ a non-null `canaryTrader` / `keeper`, IA-R3d) is one of its owners, or (IA-F3, V-A-02) the
 ///         Safe's own code is not the recorded SafeProxy code of its version, or (IA-F3b) its `nonce()` is not the
@@ -148,11 +149,21 @@ abstract contract Portal9DeployBase is Script {
     // data) delegatecall can write a module or owner entry no view lists, and no check here can see it
     // (test/deploy/fork/SafeSetupDelegatecallFork.t.sol). tools/deploy-config/safe_creation.py verifies the creation
     // transaction off chain; check 14 (`nonce()`, the 15th) proves that nothing executed after it at stages A and B,
-    // and that exactly the runbook's Safe transactions did by the checker and the canary.
-    uint256 internal constant N_SAFE_CHECKS = 15;
+    // and that exactly the runbook's Safe transactions did by the checker and the canary. Round 8 (T2, 2026-11-08):
+    // check 15 (the 16th) admits a v1.4.1 Safe only, as tools/deploy-config/safe_creation.py `version_problem` and
+    // preflight.py do. v1.5.0 stays a version the config's rows may name and the checks above read (the Python decoder
+    // reads it too), but the deploy's own Safe is refused: every Safe batch goes through v1.4.1's MultiSendCallOnly.
+    uint256 internal constant N_SAFE_CHECKS = 16;
     uint256 internal constant MIN_SAFE_THRESHOLD = 2;
     string internal constant SAFE_V141 = "1.4.1";
     string internal constant SAFE_V150 = "1.5.0";
+    /// @dev Round 8 (T2): the one Safe version the deploy takes (safe_creation.py DEPLOY_SAFE_VERSION; test_safe_creation
+    ///      R8T2OnlyV141 holds the two equal).
+    string internal constant SAFE_DEPLOY_VERSION = SAFE_V141;
+    /// @dev Round 8 (T2): why (safe_creation.py `version_problem`). The address is v1.4.1's MultiSendCallOnly, the
+    ///      canary's MULTISEND_CALL_ONLY and verify_batch.py's (IA3DeployChecks and test_safe_creation hold them equal).
+    string internal constant SAFE_DEPLOY_VERSION_WHY =
+        "the deploy takes a v1.4.1 Safe only: verify_batch.py accepts only v1.4.1's MultiSendCallOnly 0x9641d764fc13c8B624c04430C7356C1C7C8102e2, so a v1.5.0 Safe would stop the deploy at bundle 1, after the line is bound to it. Create a new v1.4.1 Safe (runbook row 1; round 8 T2)";
     address internal constant SAFE_MODULES_SENTINEL = address(0x1);
     /// @dev keccak256("guard_manager.guard.address"), `GuardManager.GUARD_STORAGE_SLOT` (v1.4.1 and v1.5.0).
     bytes32 internal constant SAFE_GUARD_SLOT = 0x4a204f620c8c5ccdca3fd54d003badd85ba500436a431f0cbda4f558c93c34c8;
@@ -565,7 +576,8 @@ abstract contract Portal9DeployBase is Script {
     ///         is ProxyCreation(addresses.safe, a canonical singleton of the factory's version); and the Safe's own logs
     ///         in it are exactly one SafeSetup (initiator the factory) whose `to` (setup's delegatecall target) is
     ///         zero, or that version's canonical SafeToL2Setup at its pinned address with its pinned code hash (then
-    ///         exactly one ChangedMasterCopy to a canonical singleton of the version), and nothing else.
+    ///         exactly one ChangedMasterCopy to a canonical singleton of the version), and nothing else. Round 8 (T2):
+    ///         the factory must be the v1.4.1 one; a creation by the v1.5.0 factory is refused, with the reason.
     ///         safe_creation.py applies the same rule to the full transaction off chain.
     ///         Virtual ONLY so test harnesses whose Safes are created in-process (no receipt on the RPC) can skip it;
     ///         no script overrides it.
@@ -604,6 +616,14 @@ abstract contract Portal9DeployBase is Script {
         bool canonical;
         for (uint256 i; i < fs.length; ++i) {
             if (f.emitter == fs[i]) (canonical, version) = (f.emitter.codehash == fh[i], fv[i]);
+        }
+        // Round 8 (T2): a canonical factory of another version (v1.5.0) is refused by its address, before its code is
+        // compared, as safe_creation.py `verify_config` refuses it before any code read.
+        if (bytes(version).length != 0 && !_strEq(version, SAFE_DEPLOY_VERSION)) {
+            return (
+                string.concat("the Safe was created by the v", version, " SafeProxyFactory: ", SAFE_DEPLOY_VERSION_WHY),
+                version
+            );
         }
         if (!canonical) return ("the factory is not a canonical SafeProxyFactory with its pinned code hash", version);
         if (
@@ -1059,9 +1079,20 @@ abstract contract Portal9DeployBase is Script {
         return vm.envOr(SAFE_NONCE_ENV, SAFE_NONCE_UNSET);
     }
 
-    /// @notice IA-R3b Q1: the Safe versions the gate admits, compiled in (a config cannot widen it).
+    /// @notice IA-R3b Q1: the Safe versions the gate admits, compiled in (a config cannot widen it). Round 8 (T2): the
+    ///         versions the config's safeChecks rows may name and checks 0-14 read; the deploy's own Safe must also be
+    ///         `SAFE_DEPLOY_VERSION` (check 15).
     function _safeVersionAdmitted(string memory v) internal pure returns (bool) {
         return _strEq(v, SAFE_V141) || _strEq(v, SAFE_V150);
+    }
+
+    /// @notice Round 8 (T2): the canonical SafeProxy runtime code hash of version `v` (`_safeCanon`, compiled in; never
+    ///         the config's), or zero if it lists none.
+    function _canonProxyCodeHash(string memory v) internal view returns (bytes32 h) {
+        Portal9SafeCanon memory k = _safeCanon();
+        for (uint256 i; i < k.proxyVersions.length; ++i) {
+            if (_strEq(k.proxyVersions[i], v)) h = k.proxyCodeHashes[i];
+        }
     }
 
     function _strEq(string memory a, string memory b) internal pure returns (bool) {
@@ -1077,6 +1108,9 @@ abstract contract Portal9DeployBase is Script {
     ///         other check is satisfiable by a contract that is not a Safe. Check 14 (IA-F3b) is its `nonce()` against
     ///         `_expectedSafeNonce()`: storage written by a delegatecall is invisible to checks 0-13, so the creation
     ///         transaction is verified off chain, and the nonce shows that only the expected Safe transactions ran after it.
+    ///         Check 15 (round 8 T2) is the deploy's version: v1.4.1 on all three readings (its singleton's config
+    ///         version, its `VERSION()`, its own code the canonical v1.4.1 SafeProxy runtime). A v1.5.0 Safe that passes
+    ///         checks 0-14 is refused here alone, with the reason (v1.4.1's MultiSendCallOnly).
     function _safeChecks(Portal9Cfg memory c)
         internal
         view
@@ -1102,6 +1136,10 @@ abstract contract Portal9DeployBase is Script {
             "Portal9: the Safe's own code is not the config proxyCodeHashes entry of its singleton's version - not a SafeProxy (V-A-02)";
         what[14] =
             "Portal9: the Safe's nonce() is not the expected number of executed Safe transactions (0 at stages A and B; PORTAL9_SAFE_NONCE for the checker and the canary) (IA-F3b)";
+        what[15] = string.concat(
+            "Portal9: the Safe is not v1.4.1 (its singleton's config version, VERSION() and SafeProxy code): ",
+            SAFE_DEPLOY_VERSION_WHY
+        );
 
         (bool s, bytes memory r) = c.safe.staticcall(abi.encodeCall(ISafe141.getOwners, ()));
         address[] memory owners;
@@ -1161,6 +1199,12 @@ abstract contract Portal9DeployBase is Script {
         if (s && r.length >= 64 && ok[5] && _safeVersionAdmitted(version)) {
             ok[6] = _strEq(abi.decode(r, (string)), version);
         }
+
+        // Round 8 (T2): the deploy takes a v1.4.1 Safe only. Its singleton's config version is v1.4.1, its VERSION()
+        // answered that (check 6), and its own code is the canonical v1.4.1 SafeProxy (compiled in, not the config's).
+        bytes32 deployProxy = _canonProxyCodeHash(SAFE_DEPLOY_VERSION);
+        ok[15] = ok[6] && _strEq(version, SAFE_DEPLOY_VERSION) && deployProxy != bytes32(0)
+            && c.safe.codehash == deployProxy;
 
         // IA-F3b: nothing but the expected Safe transactions ran since the (off-chain verified) creation.
         (s, r) = c.safe.staticcall(abi.encodeCall(ISafe141.nonce, ()));

@@ -142,7 +142,9 @@ with `skim`, not lost; a v3 or CL pool strands them. The old text struck, not de
 ### T17. The deploy key signs the add-on deploy (done; docs)
 
 Runbook §1 row 5 and §6.8 A: 4 transactions, 3,674,598 gas in the rehearsal, signed limits 5,386,248; keep the deploy
-key funded after deploy day. Commit `b6b6ec03`.
+key funded after deploy day. Commit `b6b6ec03`. **(2026-11-08: the re-test round 9 rehearsal at `675734cb`, after round 8
+moved the add-on, measured 4 transactions, 3,914,857 gas, signed limits 5,733,068; the runbook's two lines are updated
+on `fix/r8-leftovers` (`FIXES_LEFTOVERS.md`). Row 5's "about 6M gas in USDC" top-up still covers the limits.)**
 
 ### T18 (tools part). The RPC URL on anvil's command line (done)
 
@@ -203,8 +205,9 @@ no forge build (`test_verify_batch` `T2ConfigPinned`), `test_mutate` D2. Not run
 
 ## Left open, for the next round
 
-1. The forge Safe gate still admits v1.5.0 (T2, above).
-2. `POTATO_HANDOFF.md` row 5 still waits for an external audit (T1).
+1. The forge Safe gate still admits v1.5.0 (T2, above). **(2026-11-08: done on `fix/r8-leftovers`, `FIXES_LEFTOVERS.md`.)**
+2. `POTATO_HANDOFF.md` row 5 still waits for an external audit (T1). **(2026-11-08: done on `fix/r8-leftovers`,
+   `FIXES_LEFTOVERS.md`.)**
 3. The build-dependent suites (the add-on's `EndToEnd`, `Gates`, `Verify`; `test_price_pools`; `test_verify_batch`) must
    run on a box with both builds: their manifests and stub nodes were updated for T9 / T11 without being run.
 4. **The sibling add-on branch (C1, C2, C4) moves the add-on's addresses.** No tool here hardcodes add-on bytecode or

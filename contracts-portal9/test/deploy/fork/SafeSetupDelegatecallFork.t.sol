@@ -45,7 +45,8 @@ contract IAF3bOnlySafeTarget {
 ///         canonical SafeProxyFactory, created exactly as the Safe UI does (`createProxyWithNonce` + `setup`), on a
 ///         listed SafeL2 singleton, 2-of-3, the version's handler. The ONLY difference: `setup`'s (to, data) delegatecall
 ///         writes an unlinked module entry. It passes EVERY on-chain check the gate has (all `N_SAFE_CHECKS`, the
-///         nonce check included: nothing has executed), and one key then acts as the Safe with no owner signature.
+///         nonce check included: nothing has executed; round 8 T2: on v1.4.1, the one version the deploy takes), and
+///         one key then acts as the Safe with no owner signature.
 ///         THIS TEST ASSERTS THAT THE HOLE EXISTS ON CHAIN, BY DESIGN: mappings are not enumerable, so no view and no
 ///         storage read the gate can make sees the entry. The fix is off chain: `tools/deploy-config/safe_creation.py`
 ///         verifies the Safe's creation transaction (runbook §5.1 / §5.3) and refuses this one, whose calldata
@@ -108,7 +109,9 @@ contract SafeSetupDelegatecallForkTest is SafeV141Fixture {
     }
 
     /// @notice IA-F3b regression: on v1.4.1 and v1.5.0 (SafeL2 singletons), the backdoored Safe passes every check of
-    ///         the gate, `getModulesPaginated` lists nothing, and KEY alone calls a target as the Safe.
+    ///         the gate, `getModulesPaginated` lists nothing, and KEY alone calls a target as the Safe. Round 8 (T2):
+    ///         on v1.4.1, the deploy's version, every check and the gate pass; on v1.5.0 every check but 15 (the deploy
+    ///         version) passes, and check 15 refuses it for its version, not its module.
     function test_IAF3b_fork_hiddenModulePassesEveryOnChainCheck() public {
         address[2] memory factories = [SAFE_PROXY_FACTORY, SAFE150_PROXY_FACTORY];
         address[2] memory singletons = [SAFE_SINGLETON_L2, SAFE150_SINGLETON_L2];
@@ -127,12 +130,21 @@ contract SafeSetupDelegatecallForkTest is SafeV141Fixture {
             assertEq(mods.length, 0, "getModulesPaginated lists no module");
             assertEq(next, SENTINEL, "the module list is empty");
 
-            // ... so EVERY check of the gate passes, and the gate itself does not revert.
+            // ... so EVERY check of the gate passes, and the gate itself does not revert (round 8 T2: on v1.4.1; on
+            // v1.5.0 every check but the deploy version's, check 15, which refuses the v1.5.0 Safe whatever it hides).
             (bool[] memory ok, string[] memory what) = h.safeChecks(c);
-            for (uint256 j; j < ok.length; ++j) {
+            assertEq(ok.length, 16);
+            for (uint256 j; j < 15; ++j) {
                 assertTrue(ok[j], what[j]);
             }
-            h.requireReady(c);
+            if (i == 0) {
+                assertTrue(ok[15], what[15]);
+                h.requireReady(c);
+            } else {
+                assertFalse(ok[15], "check 15: v1.5.0");
+                vm.expectRevert(bytes(what[15]));
+                h.requireReady(c);
+            }
 
             // But KEY is a module: alone, with no owner signature, it acts as the Safe.
             assertTrue(ISafeModuleExec(safe).isModuleEnabled(KEY), "the hidden module is enabled");
@@ -151,7 +163,8 @@ contract SafeSetupDelegatecallForkTest is SafeV141Fixture {
 
     /// @notice IA-F3b, why check 14 exists: a CLEAN creation (safe_creation.py would admit it) followed by one 2-of-3
     ///         Safe transaction that DELEGATECALLs the same writer plants the same invisible module. Checks 0-13 still
-    ///         pass; at stages A and B (expected nonce 0) check 14 refuses it, alone, on v1.4.1 and v1.5.0.
+    ///         pass; at stages A and B (expected nonce 0) check 14 refuses it, alone, on v1.4.1 and v1.5.0 (round 8 T2:
+    ///         alone of checks 0-14; check 15 refuses the v1.5.0 Safe for its version, fresh or not).
     function test_IAF3b_fork_nonceRefusesAModulePlantedAfterCreation() public {
         address[2] memory singletons = [SAFE_SINGLETON_L2, SAFE150_SINGLETON_L2];
         for (uint256 i; i < 2; ++i) {
@@ -159,7 +172,14 @@ contract SafeSetupDelegatecallForkTest is SafeV141Fixture {
             Portal9Cfg memory c = cfg;
             c.safe = safe;
             h.setExpectedSafeNonce(0);
-            h.requireReady(c); // fresh: passes
+            if (i == 0) {
+                h.requireReady(c); // fresh: passes
+            } else {
+                (bool[] memory fresh, string[] memory why) = h.safeChecks(c);
+                assertFalse(fresh[15], "fresh v1.5.0: check 15");
+                vm.expectRevert(bytes(why[15]));
+                h.requireReady(c);
+            }
             _safeExec(safe, WRITER, 0, abi.encodeCall(IAF3bHiddenModuleWriter.write, (KEY)), 1);
             assertTrue(ISafeModuleExec(safe).isModuleEnabled(KEY), "the module is planted");
             (address[] memory mods,) = ISafeModuleExec(safe).getModulesPaginated(SENTINEL, 10);
@@ -175,9 +195,10 @@ contract SafeSetupDelegatecallForkTest is SafeV141Fixture {
     }
 
     /// @notice IA-F3b on a real Safe: the checker's expected count must be exact (runbook §5.3: 3 by step 10; here the
-    ///         Safe runs 3 transactions). 2 and 4 are refused by check 14; 3 passes.
+    ///         Safe runs 3 transactions). 2 and 4 are refused by check 14; 3 passes. Round 8 (T2): on a v1.4.1 SafeL2 (it
+    ///         was the v1.5.0 SafeL2, which check 15 now refuses at any nonce).
     function test_IAF3b_fork_nonceMustEqualTheExpectedCount() public {
-        address safe = _newSafe(SAFE150_SINGLETON_L2, 2, 0xF3B9);
+        address safe = _newSafe(SAFE_SINGLETON_L2, 2, 0xF3B9);
         Portal9Cfg memory c = cfg;
         c.safe = safe;
         for (uint256 i; i < 3; ++i) {

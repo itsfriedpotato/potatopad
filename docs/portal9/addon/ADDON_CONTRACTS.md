@@ -21,8 +21,11 @@ built, and the reader enforces that: a feed with no band never prices, and a ban
 
    `setNamedHook` keeps that refusal exactly as built, with no code-hash exception. Fork case (h) shows it refusing both real
    addresses. Since round 8 (C4) naming also refuses any swap callback (BEFORE_SWAP, AFTER_SWAP), which both families
-   carry too, so the refusal no longer rests on the return-delta flags alone. **Whether these known hook families could later be trusted for M3 is a question for the external auditor,
-   alongside AF-350.** It would need the auditor to accept that those hooks' tax legs leave slot0 as the curve price.
+   carry too, so the refusal no longer rests on the return-delta flags alone. ~~**Whether these known hook families could later be trusted for M3 is a question for the external auditor,
+   alongside AF-350.** It would need the auditor to accept that those hooks' tax legs leave slot0 as the curve price.~~
+   **(2026-11-08) Answered by round 8 with AF-350 (`../audit/round8/ROUND8_FINDINGS.md`; there is no external audit, the
+   owner's ruling of 2026-11-05):** Portal 7 and 8 hook families could be M3 sources only through a recorder exception
+   keyed by `hook.portal()` with a pinned runtime code hash. None is built; they stay M1-only.
 
    Portal 9 TaxHooks (`0x28EC`, also with return-delta flags) are unaffected. They pass as the launch's own hook, verified
    by `portal.launches(asset).hook`, and never by name.
@@ -66,7 +69,7 @@ built, and the reader enforces that: a feed with no band never prices, and a ban
 |---|---|
 | Band ceiling on `hi / lo`: **4 hookless, 2 hooked** | Code: `tools/deploy-config/addon_batch.py` `BAND_CEILING_*`, read by `verify_batch.py` |
 | **Portal 7/8 tokens are M1-only** (first decided 2026-11-01, §1 item 1) | Code: `setNamedHook` refuses the return-delta flags; `addon_batch.py` refuses the two families by their bits |
-| **Argus tokens use M1 at launch; M3 only opt-in per token, after the external auditor's view** (AF-350) | **A rule, not a gate.** The tools still accept a Portal 9 launch's own TaxHook in `add-feed`, as the contract does: the signers and the register hold this rule. Run A23's rehearsal (B) uses that path on a fork, to prove it works when an opt-in comes |
+| **Argus tokens use M1 at launch; M3 only opt-in per token~~, after the external auditor's view~~** (AF-350) **(2026-11-08: AF-350 is answered by round 8; there is no external audit; M3 for an Argus token is M's per-token opt-in, AF-390)** | **A rule, not a gate.** The tools still accept a Portal 9 launch's own TaxHook in `add-feed`, as the contract does: the signers and the register hold this rule. Run A23's rehearsal (B) uses that path on a fork, to prove it works when an opt-in comes |
 | **The feeding key is dedicated (role `addon`) and runs on the paid node** (keeper run B18's follow-up) | Code: `addon_batch.py` `addon_keeper_problem`; the keeper's `handoff-check` |
 | Site O21: **no native-USDC counter leg in the site's trade path for now.** The recorder's native-counter feeds stay supported as prices | Site spec §2.6.5, O21 (not this branch's code) |
 | Site O23: **no Zap sell for a basket with a v4-only constituent for now,** though `sell` with `outToken = 0` works on chain | Site spec §2.6.6, O23 (not this branch's code) |

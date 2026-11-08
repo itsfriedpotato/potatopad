@@ -166,7 +166,8 @@ contract SafeProxyCodeForkTest is SafeV141Fixture {
     }
 
     /// @notice IA-F3: the committed config's `proxyCodeHashes` are the code of the proxies each version's canonical
-    ///         factory creates here at the pin (on all four singletons), and each such proxy passes all 15 checks.
+    ///         factory creates here at the pin (on all four singletons), and each such proxy passes checks 0-14. Round 8
+    ///         (T2): check 15 passes the v1.4.1 proxies and refuses the v1.5.0 ones (the deploy takes v1.4.1 only).
     function test_IAF3_fork_configProxyCodeHashesAreTheFactoriesProxies() public {
         assertEq(cfg.safeProxyVersions.length, 2);
         assertEq(cfg.safeProxyVersions[0], "1.4.1");
@@ -176,10 +177,11 @@ contract SafeProxyCodeForkTest is SafeV141Fixture {
             address safe = _newSafe(singletons[i], 2, 0xF3 + i);
             assertEq(safe.codehash, cfg.safeProxyCodeHashes[i / 2], "the factory's proxy code = the config's");
             (bool[] memory ok, string[] memory what) = h.safeChecks(_with(safe));
-            assertEq(ok.length, 15); // IA-F3b: + the nonce (0: a fresh Safe)
-            for (uint256 j; j < ok.length; ++j) {
+            assertEq(ok.length, 16); // IA-F3b: + the nonce (0: a fresh Safe); round 8 T2: + the deploy version
+            for (uint256 j; j < 15; ++j) {
                 assertTrue(ok[j], what[j]);
             }
+            assertEq(ok[15], i < 2, what[15]);
         }
     }
 

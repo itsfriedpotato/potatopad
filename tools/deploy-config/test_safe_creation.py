@@ -354,5 +354,22 @@ class R8T2OnlyV141(unittest.TestCase):
         import verify_batch
         self.assertEqual(verify_batch.multisend_call_only().lower(), sc_mod.V141_MULTISEND_CALL_ONLY.lower())
 
+    def test_R8_T2_the_forge_gate_holds_the_same_rule(self):
+        """Round 8 leftovers (T2): the forge gate (Portal9DeployBase check 15 and `_verifySafeCreation`) admits this
+        module's DEPLOY_SAFE_VERSION only, and its reason names the same MultiSendCallOnly. A change to either side
+        without the other fails here."""
+        import re
+        path = os.path.join(os.path.dirname(os.path.dirname(HERE)), "contracts-portal9", "script",
+                            "Portal9DeployBase.sol")
+        with open(path, encoding="utf-8") as f:
+            src = f.read()
+        self.assertEqual(sc_mod.DEPLOY_SAFE_VERSION, "1.4.1")
+        self.assertIn(f'string internal constant SAFE_V141 = "{sc_mod.DEPLOY_SAFE_VERSION}";', src)
+        self.assertIn("string internal constant SAFE_DEPLOY_VERSION = SAFE_V141;", src)
+        m = re.search(r'string internal constant SAFE_DEPLOY_VERSION_WHY =\s*"([^"]*)";', src)
+        self.assertIsNotNone(m, "SAFE_DEPLOY_VERSION_WHY not found")
+        self.assertIn(f"v{sc_mod.DEPLOY_SAFE_VERSION}'s MultiSendCallOnly {sc_mod.V141_MULTISEND_CALL_ONLY}", m.group(1))
+        self.assertIn(f"v{sc_mod.DEPLOY_SAFE_VERSION} Safe only", m.group(1))
+
 if __name__ == "__main__":
     unittest.main()

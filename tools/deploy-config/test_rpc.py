@@ -10,6 +10,7 @@ import shutil
 import tempfile
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 
 import rpc
@@ -55,6 +56,20 @@ class Cache(unittest.TestCase):
         again = FakeNode(5042, "0xcc")
         self.assertEqual(self.read(again), "0xaa")
         self.assertEqual(again.requests, ["eth_chainId"])  # one uncached chain id read, no eth_call
+
+    def test_R8_F3_every_request_carries_USER_AGENT(self):
+        """Round 8 leftovers (F3): the official host answers 403 to urllib's default User-Agent; every request rpc.py
+        sends carries USER_AGENT (test_remeasure's relay sends the same constant)."""
+        agents = []
+        node = FakeNode(5042, "0xaa")
+
+        def capture(req, timeout=None):
+            agents.append(req.get_header("User-agent"))
+            return node(req, timeout)
+        self.assertEqual(self.read(capture), "0xaa")
+        self.assertEqual(set(agents), {rpc.USER_AGENT})
+        self.assertGreaterEqual(len(agents), 2)  # eth_chainId and eth_call
+        self.assertFalse(rpc.USER_AGENT.startswith("Python-urllib"))
 
     def test_L8_a_local_fork_of_the_same_chain_is_not_served_mainnets_answer(self):
         self.assertEqual(self.read(FakeNode(5042, "0xaa")), "0xaa")
@@ -524,27 +539,74 @@ class NoKeysCommitted(unittest.TestCase):
     never the values."""
     KEYED = re.compile(r"https?://[^\s\"'`<>)]+?(?:/[A-Za-z0-9_-]{24,}|[?&](?:api[-_]?key|apikey|key|token|dkey)=[^\s\"'&]+)")
     PLACEHOLDERS = ("0123456789abcdef0123456789abcdef", "SECRET", "KEY", "<")
+    # Round 8 leftovers (F2): the public npm registry, matched on the exact https host (no port, no user info). Its
+    # package-lock.json `resolved` URLs carry long package-name segments, not keys. Lockfiles are scanned like every
+    # other file: only this host's URLs pass, so a keyed RPC URL inside a lockfile is still found.
+    PUBLIC_HOSTS = ("registry.npmjs.org",)
 
-    def test_no_rpc_url_with_a_key_is_committed(self):
-        repo = os.path.dirname(os.path.dirname(HERE))
-        files = subprocess.run(["git", "ls-files", "--", "tools", "docs/portal9", "contracts-portal9"], cwd=repo,
-                               capture_output=True, text=True, check=True).stdout.split("\n")
+    @classmethod
+    def keyed_urls(cls, text):
+        """The URLs in `text` that look keyed and are not a placeholder, an explorer link or a public host's."""
+        out = []
+        for m in cls.KEYED.finditer(text):
+            u = m.group(0)
+            if any(p in u for p in cls.PLACEHOLDERS) or "/tx/" in u or "/address/" in u or "github.com" in u:
+                continue
+            try:
+                parts = urllib.parse.urlsplit(u)
+                public = parts.scheme == "https" and parts.netloc.lower() in cls.PUBLIC_HOSTS
+            except ValueError:  # a malformed URL is never passed
+                public = False
+            if not public:
+                out.append(u)
+        return out
+
+    @classmethod
+    def keyed_files(cls, root, files):
+        """The files (paths under `root`) that hold a keyed URL; the values are never returned."""
         bad = []
         for f in files:
             if not f or "/lib/" in f or f.endswith((".png", ".jpg", ".pdf")):
                 continue
             try:
-                with open(os.path.join(repo, f), encoding="utf-8") as fh:
+                with open(os.path.join(root, f), encoding="utf-8") as fh:
                     text = fh.read()
             except (UnicodeDecodeError, OSError):
                 continue
-            for m in self.KEYED.finditer(text):
-                u = m.group(0)
-                if any(p in u for p in self.PLACEHOLDERS) or "/tx/" in u or "/address/" in u or "github.com" in u:
-                    continue
+            if cls.keyed_urls(text):
                 bad.append(f)
-                break
-        self.assertEqual(bad, [], "files with a keyed RPC URL (values not printed)")
+        return bad
+
+    def test_no_rpc_url_with_a_key_is_committed(self):
+        repo = os.path.dirname(os.path.dirname(HERE))
+        files = subprocess.run(["git", "ls-files", "--", "tools", "docs/portal9", "contracts-portal9"], cwd=repo,
+                               capture_output=True, text=True, check=True).stdout.split("\n")
+        self.assertEqual(self.keyed_files(repo, files), [], "files with a keyed RPC URL (values not printed)")
+
+    def test_R8_F2_a_public_npm_resolved_url_passes_and_a_keyed_url_in_a_lockfile_does_not(self):
+        """Round 8 leftovers (F2): the two committed lockfiles (#157) failed the scan on registry.npmjs.org URLs. The URLs
+        are built at run time, so this file holds no keyed-looking literal."""
+        npm = ("https://" + "registry.npmjs.org" + "/@typescript/native-preview-darwin-arm64/-/"
+               "native-preview-darwin-arm64-7.0.0-dev.1.tgz")
+        keyed = "https://" + "paid-node.example" + "/v2/" + "Zq9x" * 8
+        self.assertIsNotNone(self.KEYED.search(npm), "the registry URL does look keyed to the pattern")
+        self.assertEqual(self.keyed_urls(npm), [])
+        self.assertEqual(self.keyed_urls(keyed), [keyed])
+        # host-exact: a look-alike host, a port, user info or plain http is not the public registry
+        for host in ("registry.npmjs.org.example", "registry.npmjs.org:8443", "u:" + "t" * 8 + "@registry.npmjs.org",
+                     "evil-registry.npmjs.org"):
+            u = "https://" + host + "/" + "Zq9x" * 8
+            self.assertEqual(self.keyed_urls(u), [u], host)
+        self.assertEqual(len(self.keyed_urls("http://" + "registry.npmjs.org" + "/" + "Zq9x" * 8)), 1)
+        lock = {"name": "x", "lockfileVersion": 3, "packages": {"node_modules/a": {"resolved": npm}}}
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "package-lock.json"), "w", encoding="utf-8") as f:
+                json.dump(lock, f, indent=2)
+            self.assertEqual(self.keyed_files(d, ["package-lock.json"]), [], "registry URLs only: passes")
+            lock["packages"]["node_modules/b"] = {"resolved": npm, "rpc": keyed}
+            with open(os.path.join(d, "package-lock.json"), "w", encoding="utf-8") as f:
+                json.dump(lock, f, indent=2)
+            self.assertEqual(self.keyed_files(d, ["package-lock.json"]), ["package-lock.json"], "a keyed URL in a lockfile")
 
     def test_scan_and_report_print_hosts_only(self):
         sys.path.insert(0, os.path.join(os.path.dirname(HERE), "portal9-eventscan"))

@@ -263,20 +263,47 @@ contract ToolingD1GateForkTest is Test {
     }
 
     /// @notice The gate accepts both canonical setups, read from real Arc creations (tools/deploy-config/fixtures):
-    ///         setup.to = 0 (v1.4.1), and setup.to = the version's SafeToL2Setup (v1.4.1 and v1.5.0).
+    ///         setup.to = 0 (v1.4.1), and setup.to = the version's SafeToL2Setup (v1.4.1). Round 8 (T2): the v1.5.0
+    ///         SafeToL2Setup creation this test also accepted is now refused (`test_R8_T2_gateRefusesAV150Creation`).
     function test_I6_gateAcceptsBothCanonicalSetups() public {
-        address[3] memory safes = [
+        address[2] memory safes = [
             0x544ebF74B3C00B5DB21E365B5258a589451529E4, // v1.4.1, setup.to = 0
-            0x602b3617B56f43B99A53d164cC476f48376267E2, // v1.4.1, SafeToL2Setup
-            0x72bB8416EeFE38Fe76A4568ed826359AC5253db1 // v1.5.0, SafeToL2Setup
+            0x602b3617B56f43B99A53d164cC476f48376267E2 // v1.4.1, SafeToL2Setup
         ];
-        bytes32[3] memory txs = [
+        bytes32[2] memory txs = [
             bytes32(0x0e0ac580167208bdc227992c095e8875b3150e295f6a552fbd0697025f9cd9a7),
-            0x4c636e7cb8f3e30ecfaa578551a829d889791e0c21da6477c1524026e6ca9318,
-            0x6ef85003d278eb2a6a0e461c0e09659abfda7ecc9890dbf562a2a3b666da02be
+            0x4c636e7cb8f3e30ecfaa578551a829d889791e0c21da6477c1524026e6ca9318
         ];
-        for (uint256 i; i < 3; ++i) {
+        for (uint256 i; i < 2; ++i) {
             _verifyCreation(safes[i], txs[i]);
+        }
+    }
+
+    /// @notice Round 8 (T2): the real v1.5.0 creation (SafeToL2Setup; tools/deploy-config/fixtures/arc-v150-tol2-
+    ///         0x72bb8416.json), which the gate accepted before, is refused: the deploy takes a v1.4.1 Safe only, and the
+    ///         reason names v1.4.1's MultiSendCallOnly. A transient RPC failure retries once, as `_verifyCreation`.
+    function test_R8_T2_gateRefusesAV150Creation() public {
+        bytes memory want = abi.encodeWithSignature(
+            "Error(string)",
+            "Portal9: the Safe's creation transaction does not verify: the Safe was created by the v1.5.0 SafeProxyFactory: the deploy takes a v1.4.1 Safe only: verify_batch.py accepts only v1.4.1's MultiSendCallOnly 0x9641d764fc13c8B624c04430C7356C1C7C8102e2, so a v1.5.0 Safe would stop the deploy at bundle 1, after the line is bound to it. Create a new v1.4.1 Safe (runbook row 1; round 8 T2) (Tooling D1 I6)"
+        );
+        for (uint256 attempt;; ++attempt) {
+            (ToolingD1GateHarness g, Portal9Cfg memory c) = _forkWithCreation(
+                0x72bB8416EeFE38Fe76A4568ed826359AC5253db1,
+                0x6ef85003d278eb2a6a0e461c0e09659abfda7ecc9890dbf562a2a3b666da02be
+            );
+            try g.verifySafeCreation(c) {
+                assertTrue(false, "a v1.5.0 creation verified");
+                return;
+            } catch (bytes memory err) {
+                if (attempt == 0 && _transientRpc(err)) {
+                    emit log_named_bytes("transient RPC failure; waiting 60 s, then one retry", err);
+                    vm.sleep(60_000);
+                    continue;
+                }
+                assertEq(err, want);
+                return;
+            }
         }
     }
 

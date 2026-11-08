@@ -63,6 +63,9 @@ READ_METHODS = {"eth_call", "eth_getLogs", "eth_getBlockByNumber", "eth_getStora
 # (rpc.drpc.mainnet.arc.io) is retired; the allowlist is this host plus the config's pinned rpc.paidNodeHosts.
 OFFICIAL_ENDPOINTS = ["https://rpc.mainnet.arc.io"]
 DEFAULT_ENDPOINTS = OFFICIAL_ENDPOINTS
+# The User-Agent of every request (the official host answers 403 to urllib's default, Python-urllib/x.y). Round 8
+# leftovers (F3): test_remeasure's relay sends this one too.
+USER_AGENT = "portal9-deploy-config/1"
 RATE_LIMIT_MARKERS = ("rate", "limit exceeded", "too many")
 # Run A18 item 8: the official host's limits (run A16b: about 11,100 requests in 3.7 h at >= 1.2 s, single-address
 # 2,000-block eth_getLogs, no error; the 0.15 s spacing and multi-address 10,000-block queries were refused under load).
@@ -328,7 +331,7 @@ class Rpc:
             move = True  # run A18: any failure that is not an answer backs off; I9a: a rate limit stays on the endpoint
             try:
                 req = urllib.request.Request(ep, data=body, headers={"content-type": "application/json",
-                                                                     "user-agent": "portal9-deploy-config/1"})
+                                                                     "user-agent": USER_AGENT})
                 with urllib.request.urlopen(req, timeout=60) as r:
                     resp = json.loads(r.read())
                 self.requests += 1

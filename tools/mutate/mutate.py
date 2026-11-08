@@ -3,7 +3,7 @@
 
 Each mutant is ONE exact, single-occurrence text replacement in one source file, listed in a committed JSON file under
 tools/mutate/mutants/. The runner never edits the repo: it clones contracts-portal9 into a scratch work directory
-($TMPDIR/argus-mutate/<run>/w<N>/, APFS clones of out/ and cache/ for a warm start, lib/ and docs/ symlinked), applies
+($TMPDIR/argus-mutate/<run>/w<N>/, APFS clones of out/ and cache/ for a warm start, lib/ symlinked, docs/portal9 copied), applies
 the mutant there, runs the target's test set with `forge test --match-path <glob>`, and restores the file (checked
 byte-for-byte) before the next mutant. Compiler settings are the repo's own foundry.toml: nothing here overrides them.
 
@@ -102,8 +102,13 @@ def use_project(name):
 
 
 def make_workdir(base, n):
-    """A scratch clone of the project: sources copied, out/ and cache/ cloned (APFS), lib/ and docs/ linked. The add-on
-    has no lib/ of its own: its clone links ../contracts-portal9 instead (read-only sources, the lib/ submodules)."""
+    """A scratch clone of the project: sources copied, out/ and cache/ cloned (APFS), lib/ linked, docs/portal9 copied.
+    The add-on has no lib/ of its own: its clone links ../contracts-portal9 instead (read-only sources, the lib/
+    submodules). Round 8 leftovers (F6): docs/portal9 is COPIED, never linked. forge resolves a symlink, so through a
+    linked docs/ the add-on's read-write fs_permissions path (../docs/portal9/addon) resolved outside the clone and was
+    refused (`DeployAddon.t.sol` `test_check_refusesALineFileThatDoesNotHold18`), the deployscript list's baseline failed
+    and none of its mutants ran. A copy also keeps a run's writes out of the repo and needs no symlink right on Windows
+    (WinError 1314) for that folder. Both projects read nothing else under docs/ (their fs_permissions)."""
     w = os.path.join(base, f"w{n}")
     proj = os.path.join(w, os.path.basename(PROJ))
     os.makedirs(proj)
@@ -114,7 +119,7 @@ def make_workdir(base, n):
         os.symlink(os.path.join(PROJ, "lib"), os.path.join(proj, "lib"))
     else:
         os.symlink(os.path.join(REPO, "contracts-portal9"), os.path.join(w, "contracts-portal9"))
-    os.symlink(os.path.join(REPO, "docs"), os.path.join(w, "docs"))
+    shutil.copytree(os.path.join(REPO, "docs", "portal9"), os.path.join(w, "docs", "portal9"))
     for d in ("out", "cache"):
         src = os.path.join(PROJ, d)
         if os.path.isdir(src):
@@ -219,8 +224,13 @@ def run_target(spec, proj, args, log, only):
     log.write(f"\n=== {spec['key']} ({spec['contract']}) tests: {glob}\n")
     rc, out, dt = run_tests(proj, glob, args, log)
     if rc != 0:
+        # Round 8 leftovers (F6): a list whose unmutated baseline fails runs none of its mutants. That is a failed run,
+        # named loudly here and in main()'s exit code, never a list quietly missing from the score.
+        n = sum(1 for m in spec["mutants"] if not only or m["id"] in only)
         log.write(out[-4000:])
-        r = {"key": spec["key"], "error": f"baseline test set is not green (rc={rc})", "results": []}
+        r = {"key": spec["key"], "error": f"BASELINE FAILED: the unmutated test set is not green (rc={rc}), so none of "
+                                          f"its {n} mutants ran", "results": []}
+        print(f"[{spec['key']}] {r['error']}; see log-{spec['key']}.txt", file=sys.stderr, flush=True)
         if skipped:
             r["skippedForkSuites"] = skipped
         return r
@@ -420,11 +430,13 @@ def main():
     if args.summary:
         write_summary(args.summary, specs, reports, args, base)
     bad = 0
+    not_run = []
     for r in reports:
         if r.get("skippedForkSuites"):
             print(f"mutate: {r['key']}: --no-fork skipped {', '.join(r['skippedForkSuites'])}")
         if r.get("error"):
             print(f"mutate: {r['key']}: {r['error']}")
+            not_run.append(r["key"])
             bad = 1
             continue
         n, c, d = score(r["results"])
@@ -433,6 +445,8 @@ def main():
               f"equivalent {c['EQUIVALENT']}, stillborn {c['STILLBORN']}{u}")
         bad |= c["SURVIVED"] != 0 or c["UNDECIDED"] != 0
     print(f"mutate: log {base}/log.txt")
+    if not_run:  # round 8 leftovers (F6): the last line says it, so a skipped list cannot read as a clean run
+        print(f"mutate: FAILED: {len(not_run)} list(s) ran no mutant: {', '.join(not_run)}", file=sys.stderr)
     sys.exit(1 if bad else 0)
 
 

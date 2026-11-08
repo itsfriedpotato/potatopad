@@ -59,6 +59,68 @@ class AddonProject(unittest.TestCase):
             self.assertFalse(os.path.islink(os.path.join(proj, "src")))
 
 
+class R8F6Workdir(unittest.TestCase):
+    """Round 8 leftovers (F6): the scratch clone COPIES docs/portal9 (forge resolves a symlink, so a linked docs/ put the
+    add-on's read-write path outside its fs_permissions). Symlinks and the out/ clone are stubbed, so this runs on any
+    box (no symlink right needed on Windows)."""
+
+    def tearDown(self):
+        mutate.use_project("line")
+        mutate.PROJ = os.path.join(mutate.REPO, "contracts-portal9")
+        mutate.LISTS = os.path.join(mutate.HERE, "mutants")
+
+    def test_R8_F6_docs_portal9_is_copied_not_linked(self):
+        links = []
+        mutate.use_project("addon")
+        with tempfile.TemporaryDirectory() as t, \
+                mock.patch.object(mutate.os, "symlink", lambda src, dst: links.append((src, dst))), \
+                mock.patch.object(mutate.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0)):
+            proj = mutate.make_workdir(t, 0)
+            docs = os.path.join(os.path.dirname(proj), "docs")
+            self.assertTrue(os.path.isdir(os.path.join(docs, "portal9", "addon")), "docs/portal9 is in the clone")
+            self.assertFalse(os.path.islink(docs) or os.path.islink(os.path.join(docs, "portal9")))
+            self.assertTrue(os.path.isfile(os.path.join(docs, "portal9", "addon", "addon-predicted-addresses.anvil.json")))
+            # the add-on's read-write path, resolved from its project, is inside the clone
+            rw = os.path.realpath(os.path.join(proj, "..", "docs", "portal9", "addon"))
+            self.assertTrue(rw.startswith(os.path.realpath(t)), "resolves inside the scratch clone")
+        self.assertFalse(any(os.path.basename(dst) == "docs" or "docs" in os.path.relpath(dst, t).split(os.sep)
+                             for _, dst in links), links)
+        self.assertEqual([os.path.basename(d) for _, d in links], ["contracts-portal9"], "only the frozen line is linked")
+
+
+class R8F6BaselineFails(unittest.TestCase):
+    """Round 8 leftovers (F6): a list whose unmutated baseline fails runs none of its mutants and fails the run, named;
+    it never drops silently out of the score."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.proj = self.tmp.name
+        os.makedirs(os.path.join(self.proj, "src"))
+        with open(os.path.join(self.proj, "src", "A.sol"), "w") as f:
+            f.write("x\n")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_R8_F6_a_failing_baseline_runs_no_mutant_and_names_the_list(self):
+        calls = []
+
+        def red(proj, glob, a, log):
+            calls.append(glob)
+            return 1, "[FAIL: not allowed to be accessed for write operations] test_check() (gas: 1)\n", 0.0
+        with mock.patch.object(mutate, "run_tests", red), mock.patch("builtins.print"):
+            r = mutate.run_target(dict(SPEC, key="deployscript"), self.proj, args(False), io.StringIO(), None)
+        self.assertEqual(len(calls), 1, "only the baseline ran")
+        self.assertEqual(r["results"], [])
+        self.assertIn("BASELINE FAILED", r["error"])
+        self.assertIn("none of its 3 mutants ran", r["error"])
+        with mock.patch.object(mutate, "run_tests", red), mock.patch("builtins.print") as p:
+            mutate.run_target(dict(SPEC, key="deployscript"), self.proj, args(False), io.StringIO(), {"M1"})
+        said = " ".join(str(c) for c in p.call_args_list)
+        self.assertIn("[deployscript] BASELINE FAILED", said)
+        self.assertIn("none of its 1 mutants ran", said)
+
+
 class NoForkMode(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -154,7 +216,7 @@ class Cli(unittest.TestCase):
     """main(): the ARC_RPC_URL refusal stands without --no-fork; --no-fork lifts it, and its exit code counts
     UNDECIDED as not passed."""
 
-    def main(self, argv, env, reports=None):
+    def main(self, argv, env, reports=None, printed=None):
         environ = {k: v for k, v in os.environ.items() if k != "ARC_RPC_URL"}
         environ.update(env)
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, dict(environ, TMPDIR=tmp), clear=True), \
@@ -163,10 +225,21 @@ class Cli(unittest.TestCase):
                 mock.patch.object(mutate, "check", lambda s: []), \
                 mock.patch.object(mutate, "make_workdir", lambda base, i: tmp), \
                 mock.patch.object(mutate, "run_target", lambda s, p, a, log, only: reports.pop(0)), \
-                mock.patch("builtins.print"):
+                mock.patch("builtins.print") as p:
             with self.assertRaises(SystemExit) as e:
                 mutate.main()
+        if printed is not None:
+            printed.extend(" ".join(str(x) for x in c.args) for c in p.call_args_list)
         return e.exception.code
+
+    def test_R8_F6_a_list_whose_baseline_failed_fails_the_run_by_name(self):
+        """Round 8 leftovers (F6): the run exits 1 and its last line names the list that ran no mutant."""
+        failed = {"key": "portal", "error": "BASELINE FAILED: the unmutated test set is not green (rc=1), so none of "
+                                            "its 3 mutants ran", "results": []}
+        printed = []
+        self.assertEqual(self.main(["--target", "portal"], {"ARC_RPC_URL": "https://x"}, [failed], printed), 1)
+        self.assertIn("mutate: portal: BASELINE FAILED", " ".join(printed))
+        self.assertEqual(printed[-1], "mutate: FAILED: 1 list(s) ran no mutant: portal")
 
     def test_AF_123_without_no_fork_a_fork_list_still_needs_ARC_RPC_URL(self):
         code = self.main(["--target", "portal"], {})

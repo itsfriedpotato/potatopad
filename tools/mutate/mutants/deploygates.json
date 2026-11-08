@@ -1,5 +1,5 @@
 {
- "contract": "Deploy gates (script/Portal9DeployBase.sol): _requireReady / _requireNonNull / _safeChecks / _addr. Pre-handoff review 2026-10-06 (h). (j) M's ruling 1: G21-G39, the Arc pins (_requireArcPins); G40-G62, the measured pins (_requireMeasuredPins, review round 2); G63, the bundle's predicted-line check.",
+ "contract": "Deploy gates (script/Portal9DeployBase.sol): _requireReady / _requireNonNull / _safeChecks / _addr. Pre-handoff review 2026-10-06 (h). (j) M's ruling 1: G21-G39, the Arc pins (_requireArcPins); G40-G62, the measured pins (_requireMeasuredPins, review round 2); G63, the bundle's predicted-line check. Round 8 T2 (2026-11-08): G64-G67, check 15 (the deploy's v1.4.1 Safe) and the v1.5.0 factory refusal.",
  "file": "script/Portal9DeployBase.sol",
  "tests": [
   "test/ia/IA3DeployChecks.t.sol"
@@ -383,6 +383,30 @@
    "desc": "(j) r2v: the predicted line is not compared with the config's predictions",
    "find": "                _lineAt(l, i) == _lineAt(want, i),",
    "replace": "                true,"
+  },
+  {
+   "id": "G64",
+   "desc": "round 8 T2, check 15: the singleton's config version not required to be v1.4.1",
+   "find": "        ok[15] = ok[6] && _strEq(version, SAFE_DEPLOY_VERSION) && deployProxy != bytes32(0)",
+   "replace": "        ok[15] = ok[6] && deployProxy != bytes32(0)"
+  },
+  {
+   "id": "G65",
+   "desc": "round 8 T2, check 15: VERSION() (check 6) not required",
+   "find": "        ok[15] = ok[6] && _strEq(version, SAFE_DEPLOY_VERSION) && deployProxy != bytes32(0)",
+   "replace": "        ok[15] = _strEq(version, SAFE_DEPLOY_VERSION) && deployProxy != bytes32(0)"
+  },
+  {
+   "id": "G66",
+   "desc": "round 8 T2, check 15: the Safe's own code not compared with the canonical v1.4.1 SafeProxy",
+   "find": "            && c.safe.codehash == deployProxy;",
+   "replace": "            && true;"
+  },
+  {
+   "id": "G67",
+   "desc": "round 8 T2: the creation check admits the v1.5.0 SafeProxyFactory",
+   "find": "        if (bytes(version).length != 0 && !_strEq(version, SAFE_DEPLOY_VERSION)) {",
+   "replace": "        if (false) {"
   }
  ]
 }

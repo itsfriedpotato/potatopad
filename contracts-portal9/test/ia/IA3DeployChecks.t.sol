@@ -2,6 +2,7 @@
 pragma solidity 0.8.26;
 
 import {Test} from "forge-std/Test.sol";
+import {Vm} from "forge-std/Vm.sol";
 import {Portal9DeployBase, Portal9Cfg, Portal9Line, Portal9SafeCanon} from "../../script/Portal9DeployBase.sol";
 import {Portal9ArcConstants as ArcK} from "../../script/Portal9ArcConstants.sol";
 import {ArgusV6VestingVault} from "../../src/ArgusV6VestingVault.sol";
@@ -100,6 +101,16 @@ contract IA3DeployHarness is Portal9DeployBase {
         return _hash(json, key);
     }
 
+    /// @dev Round 8 (T2): the creation rule over given logs (`_verifySafeCreation` reads them from the RPC; this suite is
+    ///      offline, so only the refusals that come before any code comparison are testable here).
+    function safeCreationProblem(address safe, bytes32 bh, Vm.EthGetLogs[] memory f, Vm.EthGetLogs[] memory s)
+        external
+        view
+        returns (string memory)
+    {
+        return _safeCreationProblem(safe, bh, f, s);
+    }
+
     /// @dev PH-3: the loader's address decoder.
     function addr(string memory json, string memory key) external pure returns (address) {
         return _addr(json, key);
@@ -171,6 +182,11 @@ contract IA3CanaryPermit2Probe is CanaryPortal9Trade {
     function permit2() external pure returns (address) {
         return PERMIT2;
     }
+
+    /// @dev Round 8 (T2): the MultiSendCallOnly the canary's Safe batches use (verify_batch.py reads the same constant).
+    function multisend() external pure returns (address) {
+        return MULTISEND_CALL_ONLY;
+    }
 }
 
 /// @notice A contract with code that is not a Safe at all (no `getOwners`).
@@ -213,7 +229,7 @@ contract IA3ModuleSafe {
 ///         views the gate reads, each configurable; the guard (and v1.5.0 module-guard) slots are written by the test.
 ///         The proxy is real; the singleton is a stand-in (the config's `safeChecks` lists it, with its code hash), so
 ///         these tests prove the gate's logic, not that a real Safe passes. That is proved on Arc's real Safe
-///         contracts: test/deploy/fork/SafeVersionsFork.t.sol (`test_IA_R3b_gateAdmitsV141AndV150Proxies`).
+///         contracts: test/deploy/fork/SafeVersionsFork.t.sol (`test_R8_T2_gateAdmitsV141RefusesV150Proxies`).
 contract IA3MockSafeSingleton {
     address internal singleton; // slot 0: SafeProxy's (never written here)
     address[] internal owners;
@@ -329,7 +345,8 @@ contract IA3SafeShapedNonProxy {
 ///         V-A-02): the Safe's own code is the SafeProxy runtime of its singleton's version. Every "Safe" here is
 ///         therefore Arc's REAL SafeProxy runtime (v1.4.1 or v1.5.0, measured by measure.py) over a stand-in singleton
 ///         (`IA3MockSafeSingleton`); no test asserts that a contract which is not a SafeProxy passes. One test per
-///         refusal, one control per version that passes, and the two flipped PoCs.
+///         refusal, one control per version that passes, and the two flipped PoCs. Round 8 (T2): check 15 admits the
+///         deploy's version only, v1.4.1; the v1.5.0 shapes pass checks 0-14 and are refused by check 15 alone.
 contract IA3DeployChecksTest is Test {
     IA3DeployHarness internal h;
     address internal constant SINGLETON = address(0x5161E70); // offline stand-in for a config safeChecks.singletons entry
@@ -495,22 +512,112 @@ contract IA3DeployChecksTest is Test {
         h.requireReady(c); // does not revert
     }
 
+    /// @dev Round 8 (T2): check 15's message, pinned here (it names v1.4.1's MultiSendCallOnly).
+    string internal constant VERSION_ERR =
+        "Portal9: the Safe is not v1.4.1 (its singleton's config version, VERSION() and SafeProxy code): the deploy takes a v1.4.1 Safe only: verify_batch.py accepts only v1.4.1's MultiSendCallOnly 0x9641d764fc13c8B624c04430C7356C1C7C8102e2, so a v1.5.0 Safe would stop the deploy at bundle 1, after the line is bound to it. Create a new v1.4.1 Safe (runbook row 1; round 8 T2)";
+
+    /// @dev Round 8 (T2): a Safe that would pass on v1.4.1 (checks 0-14 all pass) is refused by check 15 alone.
+    function _onlyTheVersionRefuses(Portal9Cfg memory c) internal {
+        (bool[] memory ok, string[] memory what) = h.safeChecks(c);
+        assertEq(ok.length, 16);
+        for (uint256 i; i < 15; ++i) {
+            assertTrue(ok[i], what[i]);
+        }
+        assertEq(what[15], VERSION_ERR);
+        _refuses(c, 15);
+    }
+
     // ================================================================ control
     /// @notice IA-F3 (IA-V-A A8: re-scoped, name kept for the audit index): Arc's REAL v1.4.1 SafeProxy runtime over the
-    ///         stand-in v1.4.1 singleton passes all 15 checks (IA-F3b: nonce 0). Until IA-F3 this passed `IA3MockSafe`, a contract that is
+    ///         stand-in v1.4.1 singleton passes all 16 checks (IA-F3b: nonce 0; round 8 T2: v1.4.1). Until IA-F3 this passed `IA3MockSafe`, a contract that is
     ///         not a Safe (V-A-02); that contract is now refused (`test_IAF3_refusesASafeShapedContractThatIsNotAProxy`).
     function test_IA3_005_requireReadyAcceptsASafeV141Shape() public {
         IA3MockSafeSingleton s = _goodSafe();
         assertEq(keccak256(address(s).code), keccak256(PROXY_141), "the real v1.4.1 SafeProxy runtime");
+        (bool[] memory ok,) = h.safeChecks(_cfg(address(s)));
+        assertEq(ok.length, 16);
         _passes(_cfg(address(s)));
     }
 
-    /// @notice IA-R3b Q1: a v1.5.0 proxy (v1.5.0 singleton, VERSION() 1.5.0, no module guard) passes. IA-F3: re-scoped
-    ///         like the v1.4.1 control, over Arc's real v1.5.0 SafeProxy runtime.
-    function test_IA_R3b_requireReadyAcceptsASafeV150Shape() public {
+    /// @notice Round 8 (T2). Was `test_IA_R3b_requireReadyAcceptsASafeV150Shape` (IA-R3b Q1's v1.5.0 control): a
+    ///         v1.5.0 proxy (v1.5.0 singleton, VERSION() 1.5.0, no module guard, Arc's real v1.5.0 SafeProxy runtime)
+    ///         passes checks 0-14 and is refused by check 15 alone, whose message names v1.4.1's MultiSendCallOnly.
+    function test_R8_T2_requireReadyRefusesASafeV150Shape() public {
         IA3MockSafeSingleton s = _goodSafe150();
         assertEq(keccak256(address(s).code), keccak256(PROXY_150), "the real v1.5.0 SafeProxy runtime");
-        _passes(_cfg(address(s)));
+        _onlyTheVersionRefuses(_cfg(address(s)));
+    }
+
+    /// @notice Round 8 (T2): check 15 reads the version three ways, and each alone refuses: the singleton's config
+    ///         version (the v1.4.1 SafeProxy runtime over the v1.5.0 singleton answering "1.5.0"; check 13 refuses it
+    ///         too), VERSION() (a v1.4.1 proxy answering "1.5.0"; check 6 refuses it too), and the Safe's own code (the
+    ///         v1.5.0 SafeProxy runtime over the v1.4.1 singleton; check 13 refuses it too). The v1.4.1 control passes.
+    function test_R8_T2_checkFifteenReadsEachVersionFacet() public {
+        (bool[] memory ok,) = h.safeChecks(_cfg(address(_goodSafe())));
+        assertTrue(ok[15], "v1.4.1: passes");
+        ok = _okOf(_cfg(address(_goodSafe150())));
+        assertFalse(ok[15], "the v1.5.0 shape");
+        ok = _okOf(_cfg(address(_proxy(PROXY_141, SINGLETON_150, _owners(), 2, "1.5.0"))));
+        assertTrue(ok[6], "VERSION() is its singleton's config version");
+        assertFalse(ok[13], "the v1.4.1 proxy code over the v1.5.0 singleton: check 13");
+        assertFalse(ok[15], "the v1.5.0 singleton under the v1.4.1 proxy code: check 15");
+        IA3MockSafeSingleton s = _goodSafe();
+        s.set(address(0), "1.5.0", false, false);
+        ok = _okOf(_cfg(address(s)));
+        assertFalse(ok[6], "VERSION() 1.5.0 on the v1.4.1 singleton: check 6");
+        assertFalse(ok[15], "VERSION() 1.5.0 on the v1.4.1 singleton: check 15");
+        Portal9Cfg memory c = _cfg(address(_proxy(PROXY_150, SINGLETON, _owners(), 2, "1.4.1")));
+        ok = _okOf(c);
+        assertFalse(ok[13], "the v1.5.0 proxy code: check 13");
+        assertFalse(ok[15], "the v1.5.0 proxy code: check 15");
+        assertTrue(ok[5] && ok[6], "that Safe's singleton and VERSION() are v1.4.1");
+        // The v1.4.1 SafeProxy code check 15 wants is compiled in (`_safeCanon`), never the config's: a config that
+        // labels the v1.5.0 runtime "1.4.1" gets that Safe past check 13, and check 15 alone refuses it.
+        c.safeProxyCodeHashes[0] = keccak256(PROXY_150);
+        _onlyTheVersionRefuses(c);
+    }
+
+    function _okOf(Portal9Cfg memory c) internal view returns (bool[] memory ok) {
+        (ok,) = h.safeChecks(c);
+    }
+
+    /// @notice Round 8 (T2): check 15's message names the canary's MultiSendCallOnly (the one verify_batch.py reads).
+    function test_R8_T2_theVersionMessageNamesTheCanarysMultiSend() public {
+        address ms = new IA3CanaryPermit2Probe().multisend();
+        assertEq(ms, 0x9641d764fc13c8B624c04430C7356C1C7C8102e2);
+        assertTrue(vm.indexOf(VERSION_ERR, vm.toString(ms)) != type(uint256).max, "names the MultiSendCallOnly");
+        (, string[] memory what) = h.safeChecks(_cfg(address(_goodSafe150())));
+        assertEq(what[15], VERSION_ERR);
+    }
+
+    /// @notice Round 8 (T2): the creation check refuses a Safe created by the v1.5.0 SafeProxyFactory, by its address,
+    ///         before any code comparison (as safe_creation.py `verify_config` does), with the reason. Offline, the
+    ///         v1.4.1 factory has no code here, so the same log from it gets the code refusal instead: the version
+    ///         refusal is the v1.5.0 factory's alone. (On Arc: ToolingD1GateFork `test_R8_T2_gateRefusesAV150Creation`.)
+    function test_R8_T2_creationByTheV150FactoryIsRefused() public view {
+        (address[] memory fs, string[] memory fv,) = ArcK.safeProxyFactories();
+        assertEq(fv[1], "1.5.0");
+        assertEq(fv[0], "1.4.1");
+        (address[] memory singletons,,) = ArcK.safeSingletons();
+        address safe = address(0x5AFE150);
+        bytes32 bh = keccak256("block");
+        Vm.EthGetLogs[] memory f = new Vm.EthGetLogs[](1);
+        f[0].emitter = fs[1];
+        f[0].topics = new bytes32[](2);
+        (f[0].topics[0], f[0].topics[1]) =
+            (keccak256("ProxyCreation(address,address)"), bytes32(uint256(uint160(safe))));
+        f[0].data = abi.encode(singletons[3]); // the v1.5.0 SafeL2 singleton
+        f[0].blockHash = bh;
+        assertEq(fs[1].code.length, 0, "offline: the v1.5.0 factory's code is never read");
+        assertEq(
+            h.safeCreationProblem(safe, bh, f, new Vm.EthGetLogs[](0)),
+            "the Safe was created by the v1.5.0 SafeProxyFactory: the deploy takes a v1.4.1 Safe only: verify_batch.py accepts only v1.4.1's MultiSendCallOnly 0x9641d764fc13c8B624c04430C7356C1C7C8102e2, so a v1.5.0 Safe would stop the deploy at bundle 1, after the line is bound to it. Create a new v1.4.1 Safe (runbook row 1; round 8 T2)"
+        );
+        f[0].emitter = fs[0];
+        assertEq(
+            h.safeCreationProblem(safe, bh, f, new Vm.EthGetLogs[](0)),
+            "the factory is not a canonical SafeProxyFactory with its pinned code hash"
+        );
     }
 
     // ================================================================ IA-F3 (IA-V-A V-A-02): the Safe's own code
@@ -524,7 +631,8 @@ contract IA3DeployChecksTest is Test {
         for (uint256 i; i < 2; ++i) {
             Portal9Cfg memory c = _cfg(address(new IA3SafeShapedNonProxy(singletons[i], _owners(), versions[i])));
             (bool[] memory ok, string[] memory what) = h.safeChecks(c);
-            assertEq(ok.length, 15);
+            assertEq(ok.length, 16); // round 8 T2: + the deploy version (it fails too: not the v1.4.1 SafeProxy code)
+            assertFalse(ok[15], what[15]);
             for (uint256 j; j < 13; ++j) {
                 assertTrue(ok[j], what[j]);
             }
@@ -757,7 +865,7 @@ contract IA3DeployChecksTest is Test {
         vm.etch(HANDLER_150, "");
         _refuses(c, 11);
         _setHandler(s, address(0));
-        _passes(c); // no handler: no code to compare
+        _onlyTheVersionRefuses(c); // no handler: no code to compare (round 8 T2: a v1.5.0 Safe, refused by check 15 alone)
     }
 
     /// @notice IA-R3c 1: the config gives one non-zero hash per singleton and per handler.
@@ -817,6 +925,8 @@ contract IA3DeployChecksTest is Test {
         _refuses(c, 12);
         c.canaryTrader = address(0xC4EA7);
         c.hotKeys[0] = address(0xC4EA7); // a duplicate that is not an owner
+        _onlyTheVersionRefuses(c); // round 8 T2: check 12 passes; the v1.5.0 Safe is refused by check 15 alone
+        c.safe = address(_goodSafe());
         _passes(c);
     }
 
@@ -851,7 +961,7 @@ contract IA3DeployChecksTest is Test {
         c.safe = address(_goodSafe150());
         _refuses(c, 12);
         c.buybackWallet = address(0xB0B0);
-        _passes(c);
+        _onlyTheVersionRefuses(c); // round 8 T2: not an owner; the v1.5.0 Safe is refused by check 15 alone
     }
 
     /// @notice PH-3 (pre-handoff review 2026-10-06 (h)): a config address that is not exactly null or a 0x-prefixed
@@ -889,14 +999,15 @@ contract IA3DeployChecksTest is Test {
         h.requireReady(c);
     }
 
-    /// @notice IA-R3b Q2: no handler (the mocks' default) passes, and so does each version's own handler.
+    /// @notice IA-R3b Q2: no handler (the mocks' default) passes, and so does each version's own handler. Round 8 (T2):
+    ///         the v1.5.0 Safe's own handler passes the handler checks (8, 11), and check 15 alone refuses that Safe.
     function test_IA_R3b_acceptsEachVersionsOwnFallbackHandler() public {
         IA3MockSafeSingleton s = _goodSafe();
         _setHandler(s, HANDLER_141);
         _passes(_cfg(address(s)));
         s = _goodSafe150();
         _setHandler(s, HANDLER_150);
-        _passes(_cfg(address(s)));
+        _onlyTheVersionRefuses(_cfg(address(s)));
     }
 
     /// @notice IA-R3b Q2: a handler the config does not list is refused.
@@ -980,10 +1091,11 @@ contract IA3DeployChecksTest is Test {
         address[2] memory safes = [address(_goodSafe()), address(_goodSafe150())];
         for (uint256 i; i < 2; ++i) {
             Portal9Cfg memory c = _cfg(safes[i]);
-            _passes(c);
+            if (i == 0) _passes(c);
+            else _onlyTheVersionRefuses(c); // round 8 T2: v1.5.0 passes checks 0-14 at nonce 0, and check 15 refuses it
             IA3MockSafeSingleton(safes[i]).setNonce(1, false);
             (bool[] memory ok, string[] memory what) = h.safeChecks(c);
-            assertEq(ok.length, 15);
+            assertEq(ok.length, 16);
             for (uint256 j; j < 14; ++j) {
                 assertTrue(ok[j], what[j]);
             }
@@ -993,9 +1105,10 @@ contract IA3DeployChecksTest is Test {
     }
 
     /// @notice IA-F3b, the checker and the canary: the nonce must equal the expected count EXACTLY (runbook §5.3: 3 at
-    ///         step 10), neither fewer (a bundle not executed) nor more (an unexpected Safe transaction).
+    ///         step 10), neither fewer (a bundle not executed) nor more (an unexpected Safe transaction). Round 8 (T2):
+    ///         on a v1.4.1 Safe (it was the v1.5.0 shape, which check 15 now refuses at any nonce).
     function test_IAF3b_requiresExactlyTheExpectedCount() public {
-        IA3MockSafeSingleton s = _goodSafe150();
+        IA3MockSafeSingleton s = _goodSafe();
         Portal9Cfg memory c = _cfg(address(s));
         h.setExpectedSafeNonce(3);
         _refuses(c, 14); // nonce 0
@@ -1252,7 +1365,7 @@ contract IA3DeployChecksTest is Test {
         _passes(c);
         c.safe = address(_goodSafe150());
         c.teamWallet = c.safe;
-        _passes(c);
+        _onlyTheVersionRefuses(c); // round 8 T2: the Safe as team wallet passes; the v1.5.0 Safe is refused by check 15
     }
 
     /// @notice (j): the canary trade's PERMIT2 is the generated constant, Arc's canonical Permit2 (spec v2.26 header).
