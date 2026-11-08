@@ -1,0 +1,33 @@
+# Owner-listed exclusions for the KAIRO snapshot, added to the tool's built-in defaults (zero, 0x...dEaD, the KAIRO v3
+# pool, the Arc v4 PoolManager). Evidence measured at block 29194401.
+#
+# RULE (PRD v1.2, ruling W6): exclude only proven pools and lockers. A contract that can't call deposit simply can't
+# claim, so including it costs depositors nothing. Anything not proven to be a pool or locker stays in.
+#
+# Every contract holder at that block was classified: 363 EIP-7702 wallets, 1 Safe, 8 ERC-4337 accounts, 7 proven pools
+# (below) and 22 identified as something else, the launcher among them. Zero remain ambiguous, with one judgment call for
+# M: the conditional tokens contract 0x34Ba, 625,217 KAIRO, is included. Evidence for the 29 that aren't wallets, 4337
+# accounts or the Safe is in tools/migrate-checks/holder-review.kairo.csv and docs/migrate/M1_2_REPORT.md. Re-run the classifier at the real snapshot
+# block before publishing a root: this list is measured at 29194401, and new contracts may hold the token by then.
+#
+# FeeLocker: ownerOf(position 7574) in the position manager; KAIRO's launcher returns it as locker(); it receives every
+# position fee and burns the KAIRO. 5,935 bytes of code, no name(). Holds 0 KAIRO today, listed so it stays out.
+0xE20E4297759597Da75c8998EE76Ec900600aD920 # Tolly FeeLocker
+# A second KAIRO pool: token0 USDC, token1 KAIRO, factory 0xb0C2B0acb9c13079dDd871eDaF43Aabf6e88C530 (not the shared
+# Uniswap V3 factory). Holds dust.
+0xCdC0a6E36e775d5070A381e5eAf7C712B81255E7 # second KAIRO pool
+# A pool of two other tokens on the shared factory, holding stray KAIRO. PRD 3: every pool holding the token.
+0x4052ee5aCcB46785bE42910a3fe965a1855B8313 # unrelated pool holding stray KAIRO
+# Prediction-market AMM: collateral() is KAIRO, conditionalTokens() is 0x34Ba, factory() is 0x8644, totalVolume() 13.28M
+# KAIRO, addLiquidity, removeLiquidity, quoteBuy and quoteSell in its bytecode. 165,964 KAIRO.
+0xE0d05c1FF11f663e36E2D1bffE62B73879FebFA7 # prediction-market AMM
+# Fixed-product market makers: collateralToken() is KAIRO, conditionalTokens() is 0x34Ba, buy, sell, addFunding and
+# removeFunding in their shared implementation, clones from fpmmFactory 0xb2D7. 1,828 KAIRO between them.
+0x22dd64c418410f726CCBd9fb63C29f6D412F67Ea # FPMM, 751 KAIRO
+0x152db6379e2ee6041c4d5b5162a200c2067C0d7C # FPMM, 602 KAIRO
+0x7bA4D11C87885Df6958f423FE5dA35031123Bb74 # FPMM, 272 KAIRO
+0x2a1402ECD940a3bAF498f8ba29B58345f0A53681 # FPMM, 203 KAIRO
+0x3f0fa3bA79E1E58D831cD2d8D0FADeca7cC9aaC1 # FPMM, dust
+# Singleton DEX vault: getLocker, isAppRegistered, reservesOfApp and getVaultReserve answer live; lock, settle, take, sync
+# and registerApp in its bytecode. The same role as the v4 PoolManager. 13.49 KAIRO.
+0x238a358808379702088667322f80aC48bAd5e6c4 # singleton DEX vault

@@ -1,0 +1,22 @@
+{
+  "name": "migrate-snapshot",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Builds the Argus Migrate holder snapshot and Merkle tree by replaying Transfer logs.",
+  "scripts": {
+    "snapshot": "tsx src/snapshot.ts",
+    "test": "tsx --test src/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "prove:local": "tsx scripts/prove-local.ts"
+  },
+  "dependencies": {
+    "@openzeppelin/merkle-tree": "1.0.8",
+    "viem": "2.57.14"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.6",
+    "tsx": "4.23.15",
+    "typescript": "7.0.2"
+  }
+}

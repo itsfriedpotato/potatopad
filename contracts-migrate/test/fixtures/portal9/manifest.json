@@ -1,0 +1,68 @@
+{
+  "portal9Commit": "da459cd130e0a6a9d356b2676fbcfae370a5104e",
+  "srcTree": "1d6915f47453d1771aa2f73c0d3de6ca67608b45",
+  "forge": "forge Version: 1.7.1",
+  "contracts": {
+    "ArgusV6LineControl": {
+      "bytes": 2783,
+      "sha256": "9a3fef10b3823fcc61d1d53cb00caa89531ba2bc8b97caca74cadf2ca2a7e3a6"
+    },
+    "ArgusV6QuoteRegistry": {
+      "bytes": 13931,
+      "sha256": "d3b39003d39b37f4bebe9e62659f5e18c85add54b1751e3975aed7b90d8791eb"
+    },
+    "ArgusV6FeeRouter": {
+      "bytes": 5626,
+      "sha256": "dbf51d5429adea4a14b350312fff41e3ab13f6668367640db2191a791db5f1c1"
+    },
+    "ArgusV6VestingVault": {
+      "bytes": 5614,
+      "sha256": "69d5929548226c1828a90b51e382b6878ee612534e7ea4b3dc653adc789671b4"
+    },
+    "ArgusV6LaneExecutor": {
+      "bytes": 18642,
+      "sha256": "f246eb3839c883d9f1485205cab0cdc606e59ea529f59f1263b972a359cd1c17"
+    },
+    "ArgusV6IdentityClaims": {
+      "bytes": 13796,
+      "sha256": "d19767da88999a1f73062214e43f6243814939b07fa4a3c9d78f433e0ad06367"
+    },
+    "ArgusV6CreatorRegistry": {
+      "bytes": 13293,
+      "sha256": "be2d130d0bdf4f0efb8163f475aa26e004aa3246f6e1f3852ed0b8225e455676"
+    },
+    "ArgusV6TakeoverDesk": {
+      "bytes": 10485,
+      "sha256": "eff012b724a315f1887df55cedde85600039c6f88f6ad541538672f91fd0d140"
+    },
+    "ArgusV6TokenFactory": {
+      "bytes": 11959,
+      "sha256": "1fbcdaf822be3abb32d058329fb87637a180fd37c00f0bcb174ffe4e84284684"
+    },
+    "ArgusV6PartsFactory": {
+      "bytes": 23267,
+      "sha256": "f3fe8402af074c53b717790ff32e5efe2d032461b98796d95fede1d9a18589dc"
+    },
+    "ArgusV6HookFactory": {
+      "bytes": 18508,
+      "sha256": "640d30e3a4a082dba125aedb47a276ffb9b47eb0108c02fafc0b08181ef442dc"
+    },
+    "ArgusV6BasketFactory": {
+      "bytes": 9417,
+      "sha256": "8d3b33976704c80643dbf6361a400a4f5abbbb013ffa4d21e0804f2766739372"
+    },
+    "ArgusV6Zap": {
+      "bytes": 8167,
+      "sha256": "f26f0f6abaa359b8036b9284b78b088faf555b8a1c66270ec56a3f2d2102ff9a"
+    },
+    "ArgusV6LaunchMath": {
+      "bytes": 13102,
+      "sha256": "8aa193a6e854eca98c359a6b181912d40d25f32adefe986f2d6a06eab21d302d"
+    },
+    "ArgusV6Portal": {
+      "bytes": 21976,
+      "sha256": "a368a8a6e5798aae09b04fffcca53139f712f83e9b971343dfd57c5436192fef",
+      "linkPlaceholder": "__$16421dfc211c68467cbea310b7fabb832b$__"
+    }
+  }
+}

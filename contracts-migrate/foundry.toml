@@ -1,0 +1,45 @@
+[profile.default]
+src = "src"
+out = "out"
+libs = ["lib"]
+test = "test"
+script = "script"
+
+# PRD section 2 build settings. These match the Portal 9 line on purpose.
+solc_version = "0.8.26"
+auto_detect_solc = false
+evm_version = "cancun"
+optimizer = true
+optimizer_runs = 200
+bytecode_hash = "ipfs"
+
+ffi = false
+# Read-only, and only the fixtures folder: the Merkle parity test reads the tree
+# the snapshot tool generated.
+fs_permissions = [{ access = "read", path = "./test/fixtures" }]
+
+[profile.default.fuzz]
+runs = 1024
+
+[profile.default.invariant]
+runs = 256
+depth = 200
+# The handler lets real reverts through instead of swallowing them, so that the
+# metrics table reports (calls - reverts) = the number of times each transition
+# actually happened. A handler that hides reverts cannot be counted.
+fail_on_revert = false
+show_metrics = true
+
+[rpc_endpoints]
+# The URL is only ever an environment variable. Never write one into this repo.
+arc = "${ARC_RPC_URL}"
+
+[lint]
+# The contract compares block.timestamp to its windows by design (PRD 2.3).
+lint_on_build = false
+
+[fmt]
+line_length = 110
+tab_width = 4
+bracket_spacing = false
+int_types = "long"

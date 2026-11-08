@@ -1,0 +1,110 @@
+/**
+ * A throwaway local fork of ARC_RPC_URL at the read block, and real Safe executions on it. Arc's USDC is a precompile that plain anvil
+ * can't run, so this needs Circle's arc-anvil at ~/.arc-foundry/v0.8.0-2/bin, or ARC_ANVIL. The endpoint reaches the child only
+ * through the read-only loopback relay, so its URL isn't in argv and nothing it could send writes upstream. Every send below goes to
+ * the local fork.
+ *
+ * A Safe execution here is a real execTransaction, with the Safe's own signature check: its owners are impersonated, approveHash for
+ * all but the last, and the last sends it. That's what the signers' signatures will do, including any guard on the Safe. No key exists.
+ */
+import { spawn, type ChildProcess } from "node:child_process";
+import { existsSync } from "node:fs";
+import type { Server } from "node:http";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { concatHex, createPublicClient, encodeFunctionData, getAddress, http, type Address, type Hex, type PublicClient, type TransactionReceipt } from "viem";
+import { safeMessage } from "./lib.js";
+import { freePort, scrubbedEnv, startRelay } from "./rpc-relay.js";
+import { SAFE_ABI, type SafeCall } from "./safe-tx.js";
+
+export class ForkFailed extends Error {}
+
+let anvil: ChildProcess | undefined;
+let relay: Server | undefined;
+/** Stops the child and the relay. Safe to call twice. */
+export const stopFork = () => {
+  anvil?.kill();
+  relay?.close();
+  anvil = undefined;
+  relay = undefined;
+};
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+  process.on(signal, () => {
+    stopFork();
+    process.exit(1);
+  });
+}
+process.on("exit", () => anvil?.kill());
+
+export interface Fork {
+  client: PublicClient;
+  rpc: (method: string, params: unknown[]) => Promise<unknown>;
+  /** Saves state. Pass the result to `revert` to come back. */
+  snapshot: () => Promise<Hex>;
+  revert: (id: Hex) => Promise<void>;
+}
+
+export async function startFork(url: string, block: bigint, chainId: number): Promise<Fork> {
+  const binary = process.env.ARC_ANVIL ?? join(homedir(), ".arc-foundry/v0.8.0-2/bin/arc-anvil");
+  if (!existsSync(binary)) throw new Error(`arc-anvil not found at ${binary}. Plain anvil can't run Arc's USDC precompile, so nothing was simulated. Do not sign`);
+  const port = await freePort();
+  const started = await startRelay(url);
+  relay = started.server;
+  anvil = spawn(binary, ["--fork-url", started.url, "--fork-block-number", block.toString(), "--port", String(port), "--host", "127.0.0.1", "--silent", "--retries", "12", "--timeout", "60000", "--no-storage-caching"], { stdio: "ignore", env: scrubbedEnv() });
+  const spawnFailed = new Promise<never>((_, no) => anvil!.once("error", (e) => no(new Error(`could not start arc-anvil: ${safeMessage(e)}`))));
+  const client = createPublicClient({ transport: http(`http://127.0.0.1:${port}`, { retryCount: 0, timeout: 300_000 }) }) as PublicClient;
+  const up = (async () => {
+    for (let i = 0; ; i++) {
+      try {
+        await client.getBlockNumber();
+        return;
+      } catch (error) {
+        if (i > 300) throw error;
+        await new Promise((r) => setTimeout(r, 200));
+      }
+    }
+  })();
+  await Promise.race([up, spawnFailed]);
+  // A port race could put this on someone else's node. Confirm it's the fork asked for before believing anything from it.
+  const [forkChain, forkBlock] = await Promise.all([client.getChainId(), client.getBlockNumber()]);
+  if (forkChain !== chainId || forkBlock !== block) throw new ForkFailed(`the local fork is chain ${forkChain} block ${forkBlock}, expected chain ${chainId} block ${block}`);
+  const rpc = (method: string, params: unknown[]) => client.request({ method: method as never, params: params as never }) as Promise<unknown>;
+  return { client, rpc, snapshot: async () => (await rpc("evm_snapshot", [])) as Hex, revert: async (id) => void (await rpc("evm_revert", [id])) };
+}
+
+const FUEL = "0x56BC75E2D63100000";
+const EXEC_GAS = "0x1BA8140";
+
+export interface SafeExecution {
+  receipt: TransactionReceipt;
+  input: Hex;
+  from: Address;
+  signers: Address[];
+}
+
+/**
+ * Runs the call through the Safe's real execTransaction on a node that takes impersonated sends. Owners are read from the Safe,
+ * sorted as the Safe requires, and the threshold's worth of them approve it. Returns the receipt even when it reverted.
+ */
+export async function execThroughSafe(rpc: Fork["rpc"], client: PublicClient, safe: Address, c: SafeCall): Promise<SafeExecution> {
+  const [owners, threshold, nonce] = await Promise.all([client.readContract({ address: safe, abi: SAFE_ABI, functionName: "getOwners" }), client.readContract({ address: safe, abi: SAFE_ABI, functionName: "getThreshold" }), client.readContract({ address: safe, abi: SAFE_ABI, functionName: "nonce" })]);
+  const signers = [...owners].map((o) => getAddress(o)).sort((a, b) => (BigInt(a) < BigInt(b) ? -1 : 1)).slice(0, Number(threshold));
+  if (signers.length < Number(threshold) || signers.length === 0) throw new ForkFailed(`the Safe has ${owners.length} owners and a threshold of ${threshold}`);
+  const hash = await client.readContract({ address: safe, abi: SAFE_ABI, functionName: "getTransactionHash", args: [c.to, c.value, c.data, c.operation, c.safeTxGas, c.baseGas, c.gasPrice, c.gasToken, c.refundReceiver, nonce] });
+  const sender = signers[signers.length - 1];
+  const send = async (from: Address, to: Address, data: Hex) => {
+    await rpc("anvil_impersonateAccount", [from]);
+    await rpc("anvil_setBalance", [from, FUEL]);
+    const tx = (await rpc("eth_sendTransaction", [{ from, to, data, gas: EXEC_GAS }])) as Hex;
+    return client.waitForTransactionReceipt({ hash: tx, timeout: 300_000 });
+  };
+  for (const owner of signers.slice(0, -1)) {
+    const r = await send(owner, safe, encodeFunctionData({ abi: SAFE_ABI, functionName: "approveHash", args: [hash] }));
+    if (r.status !== "success") throw new ForkFailed(`approveHash from owner ${owner} reverted`);
+  }
+  // The pre-validated form: r is the owner, s is 0, v is 1. The Safe accepts it for msg.sender or an owner that called approveHash.
+  const signatures = concatHex(signers.flatMap((o) => [`0x${o.slice(2).padStart(64, "0")}` as Hex, `0x${"0".repeat(64)}` as Hex, "0x01" as Hex]));
+  const input = encodeFunctionData({ abi: SAFE_ABI, functionName: "execTransaction", args: [c.to, c.value, c.data, c.operation, c.safeTxGas, c.baseGas, c.gasPrice, c.gasToken, c.refundReceiver, signatures] });
+  const receipt = await send(sender, safe, input);
+  return { receipt, input, from: sender, signers };
+}

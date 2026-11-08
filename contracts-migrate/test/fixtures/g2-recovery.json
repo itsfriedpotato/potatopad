@@ -1,0 +1,26 @@
+{
+  "note": "Written by tools/migrate-checks/src/g2-recovery.ts. The KairoSell fork test holds this math against a real pool.swap at this block.",
+  "block": 29194401,
+  "depositable": "832412140939783456914851565",
+  "sells": [
+    "83241214093978345691485156",
+    "208103035234945864228712891",
+    "416206070469891728457425782",
+    "624309105704837592686138673",
+    "832412140939783456914851565"
+  ],
+  "expectedUsdcOut": [
+    "25304101548",
+    "37105400590",
+    "43935615220",
+    "46807671944",
+    "48389267188"
+  ],
+  "expectedUnsold": [
+    "0",
+    "0",
+    "0",
+    "0",
+    "0"
+  ]
+}
