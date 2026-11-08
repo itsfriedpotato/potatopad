@@ -15,7 +15,8 @@ with F1's fix. Six findings, all in tests, harnesses or text (section 3): F2 to 
 re-tested; F1 is fixed by this branch's first commit. **`2b9afc07` is ready to tag as `$AUDIT`**:
 `tools/portal9-deploy`'s own binding check accepts `AUDIT=2b9afc07`. F1's commit touches only `keeper/test`, outside
 `AUDITED_PATHS`, so merging it later does not move the binding; until it is merged the keeper CI job stays red on its
-own Node pin.
+own Node pin. Later on 2026-11-08 `arc-chain` moved to `903aa7d9` (`2b9afc07` plus F1's commit, `keeper/test` only); the
+binding check accepts `AUDIT=903aa7d9` as well, and every row here holds for it (the keeper suite ran with F1's fix).
 
 ## 1. Box and tools
 
