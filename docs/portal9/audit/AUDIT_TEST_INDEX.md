@@ -1624,7 +1624,9 @@ Row AF-410 of [`P9_AUDIT_FINAL_CHANGES.md`](P9_AUDIT_FINAL_CHANGES.md) §4.27 (r
 ([`round8/FIXES_LEFTOVERS.md`](round8/FIXES_LEFTOVERS.md), branch `fix/r8-leftovers`). Every row fails on `675734cb` (the
 test absent, and the gate admitted a v1.5.0 Safe) and passes on `8720b8c5`. Evidence: **[R8L-forge]** `forge test
 --match-path test/ia/IA3DeployChecks.t.sol` (64 / 64, forge 1.5.1); **[R8L-py]** `test_safe_creation.py` (43 OK);
-**[R8L-fork]** compiled at `8720b8c5`, not run on the box that wrote it (no `ARC_RPC_URL`). The IA3-005 rows of
+**[R8L-fork]** the four fork suites at `8720b8c5` on the official endpoint, forge 1.5.1: 31 / 34; the 3 failures are
+`ToolingD1GateFork`'s creation-receipt reads ("could not be read from the RPC", the unchanged
+`test_I6_gateRefusesAnotherSafeOrAnUnknownTransaction` too), to rerun on forge 1.7.1 (`round8/FIXES_LEFTOVERS.md`). The IA3-005 rows of
 `test_IA_R3b_requireReadyAcceptsASafeV150Shape` and `test_IA_R3b_gateAdmitsV141AndV150Proxies` (§ IA3-005 above)
 renamed: T2 flipped them. **6 rows.**
 
@@ -1634,5 +1636,5 @@ renamed: T2 flipped them. **6 rows.**
 | AF-410 | `test/ia/IA3DeployChecks.t.sol::test_R8_T2_checkFifteenReadsEachVersionFacet` (the singleton's version, `VERSION()` and the proxy code each refuse alone; a config labelling the v1.5.0 runtime "1.4.1" gets past check 13, not check 15) | forge (regression) | `forge test --match-path test/ia/IA3DeployChecks.t.sol --match-test '^test_R8_T2_checkFifteenReadsEachVersionFacet\('` | `675734cb` | `8720b8c5` | [R8L-forge] |
 | AF-410 | `test/ia/IA3DeployChecks.t.sol::test_R8_T2_theVersionMessageNamesTheCanarysMultiSend` | forge | `forge test --match-path test/ia/IA3DeployChecks.t.sol --match-test '^test_R8_T2_theVersionMessageNamesTheCanarysMultiSend\('` | `675734cb` | `8720b8c5` | [R8L-forge] |
 | AF-410 | `test/ia/IA3DeployChecks.t.sol::test_R8_T2_creationByTheV150FactoryIsRefused` (by the factory's address, before any code read) | forge (regression) | `forge test --match-path test/ia/IA3DeployChecks.t.sol --match-test '^test_R8_T2_creationByTheV150FactoryIsRefused\('` | `675734cb` | `8720b8c5` | [R8L-forge] |
-| AF-410 | `test/deploy/fork/ToolingD1GateFork.t.sol::test_R8_T2_gateRefusesAV150Creation` (the real v1.5.0 creation `0x6ef85003…02be`, which `test_I6_gateAcceptsBothCanonicalSetups` accepted) | fork (regression) | `ARC_RPC_URL=… forge test --match-path test/deploy/fork/ToolingD1GateFork.t.sol --match-test '^test_R8_T2_gateRefusesAV150Creation\(' --threads 1` | `675734cb` | `8720b8c5` (compiled; run it with `ARC_RPC_URL`) | [R8L-fork] |
+| AF-410 | `test/deploy/fork/ToolingD1GateFork.t.sol::test_R8_T2_gateRefusesAV150Creation` (the real v1.5.0 creation `0x6ef85003…02be`, which `test_I6_gateAcceptsBothCanonicalSetups` accepted) | fork (regression) | `ARC_RPC_URL=… forge test --match-path test/deploy/fork/ToolingD1GateFork.t.sol --match-test '^test_R8_T2_gateRefusesAV150Creation\(' --threads 1` | `675734cb` | `8720b8c5` (compiled; its receipt read failed on forge 1.5.1 here: rerun on 1.7.1) | [R8L-fork] |
 | AF-410 | `../tools/deploy-config/test_safe_creation.py::R8T2OnlyV141.test_R8_T2_the_forge_gate_holds_the_same_rule` (the forge gate's version and reason equal `safe_creation.py`'s) | python | `python3 -m unittest discover -s ../tools/deploy-config -p test_safe_creation.py` | `675734cb` | `8720b8c5` | [R8L-py] |

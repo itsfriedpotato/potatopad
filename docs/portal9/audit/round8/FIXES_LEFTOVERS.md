@@ -21,6 +21,9 @@ gate (`contracts-portal9/script/Portal9DeployBase.sol`) still admitted one. Now 
 - **The creation check** (`_factoryLogProblem`, `:620-627`; doc `:579-580`): a creation by the v1.5.0 SafeProxyFactory
   is refused by the factory's address, before its code is compared (as `safe_creation.py` `verify_config` refuses it
   before any code read), with "the Safe was created by the v1.5.0 SafeProxyFactory: " and the same reason.
+- **Numbering:** "check 15" here is index 15 of `_safeChecks`, the 16th check, numbered as the code numbers checks 0 to
+  14. Some older records count from 1 and call the nonce check (index 14) "check 15" (`safe_creation.py`'s docstring, the
+  IA-F3b rows of `AUDIT_TEST_INDEX.md`): there it means the nonce check, not this one.
 - The constants: `SAFE_DEPLOY_VERSION = SAFE_V141` and `SAFE_DEPLOY_VERSION_WHY` (`:160-166`).
 - `CheckPortal9.s.sol:53-55`: the checker's header names check 15.
 - Mutants G64-G67 added to `tools/mutate/mutants/deploygates.json` (run against `test/ia/IA3DeployChecks.t.sol`): check
@@ -107,7 +110,7 @@ Windows 11, forge 1.5.1 (CI pins 1.7.1), Python 3.14.3, `PYTHONUTF8=1`. The code
 |---|---|
 | `forge build` (full, cold at `675734cb`, then incremental with the change: 11 files) | compiled, no compiler warning (forge-lint notes only, none on the new lines) |
 | `forge test --match-path test/ia/IA3DeployChecks.t.sol` | **64 passed, 0 failed** |
-| The four fork suites (`SafeVersionsFork`, `SafeProxyCodeFork`, `SafeSetupDelegatecallFork`, `ToolingD1GateFork`) | compiled; **not run** (no `ARC_RPC_URL` here) |
+| The four fork suites, `--threads 1`, `ARC_RPC_URL` = the official `https://rpc.mainnet.arc.io` (in the environment, not on the command line) | **31 passed, 3 failed.** `SafeVersionsFork` 13 / 13 (with `test_R8_T2_gateAdmitsV141RefusesV150Proxies`), `SafeProxyCodeFork` 3 / 3, `SafeSetupDelegatecallFork` 4 / 4, `ToolingD1GateFork` 11 / 14. The 3 are the suite's creation-receipt reads: `test_I6_gateAcceptsBothCanonicalSetups`, `test_I6_gateRefusesAnotherSafeOrAnUnknownTransaction` (unchanged by this branch) and the new `test_R8_T2_gateRefusesAV150Creation`, each "the Safe's creation receipt could not be read from the RPC", after the suite's one 60 s retry; rerun alone a few minutes later (`docs/portal9/SESSION_LOG.md`'s procedure for this known transient, which passed alone there), the same 3. The endpoint served the v1.5.0 creation's receipt to one direct `eth_getTransactionReceipt` (block `0x173e75c`, status 1, 3 logs), so the empty answer comes from the gate's `vm.rpc` read on this box (forge 1.5.1, not the CI pin 1.7.1), not from a missing receipt. **These three need a run on forge 1.7.1 (or the paid node).** The rule itself is proved offline by `test_R8_T2_creationByTheV150FactoryIsRefused` and mutant G67 |
 | Mutants G64, G65, G66, G67, hand-applied in the worktree (mutate.py's runner clones with symlinks and `cp -c`; this box is Windows), each against `IA3DeployChecks`, the file restored and its sha256 checked after each | **4 / 4 killed**: G64, G65 by `test_R8_T2_checkFifteenReadsEachVersionFacet`; G66 by it and `test_IAF3_refusesASafeShapedContractThatIsNotAProxy`; G67 by `test_R8_T2_creationByTheV150FactoryIsRefused` |
 | `mutate.py --check` | 41 lists, 480 mutants, all valid (476 before; the add-on's 5 lists, 256, unchanged) |
 | `test_safe_creation.py` / `test_arc_constants.py` / `test_preflight.py` | 43 OK / 48 OK / 58 OK |
@@ -120,8 +123,8 @@ Windows 11, forge 1.5.1 (CI pins 1.7.1), Python 3.14.3, `PYTHONUTF8=1`. The code
 
 ## Not done here
 
-- **The fork suites were compiled, not run:** this box has no `ARC_RPC_URL`. Run them with it:
-  `forge test --match-path 'test/deploy/fork/{SafeVersionsFork,SafeProxyCodeFork,SafeSetupDelegatecallFork,ToolingD1GateFork}.t.sol' --threads 1`.
+- **`ToolingD1GateFork`'s three creation-receipt tests** (above) did not run green here: rerun on forge 1.7.1,
+  `forge test --match-path test/deploy/fork/ToolingD1GateFork.t.sol --threads 1`.
 - **`forge build -D warnings`** fails on 1.5.1 for an unknown lint id (known); CI's 1.7.1 runs it.
 - The full `make ci` (and the whole `tools/deploy-config` discover) was not run; the modules above are the ones this
   change touches.
