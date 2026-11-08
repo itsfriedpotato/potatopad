@@ -92,15 +92,46 @@ None is in a contract, a deploy script or a deploy tool. F1 to F6 are in tests, 
   workdir linked `docs`; forge resolved the link and refused `DeployAddon.t.sol`'s `vm.writeFile`, so the list's
   baseline failed and its 23 mutants, D4 included, never ran: a full run covered 233. At F `make_workdir` copies
   `docs/portal9`, and the list ran unwrapped: 23 / 23 killed.
-- **F7. The Portal 8 cutover preflight can say "stoppable" while a buy duty fails only on its size (keeper, open; before
-  the keeper cutover, not before the tag).** Found by T5's fork run (mode d, section 5). In the P8 planner's halving loop
-  (`keeper/src/modules/p8/runtime.ts:200-219`), a simulation that reverts with a sizing error (`PriceMovedTooFar`,
-  `FillBelowReference`) halves the amount and retries; when every step reverts so until the amount is under the floor,
-  the loop ends with no action and **no entry in `plan.errors`**. Round 8's T5 fix reads `plan.errors`, so such a tick is
-  no stall: on the fork, with the three Portal 8 executors made to revert `PriceMovedTooFar` on every call, 34
-  simulations reverted, 0 plan errors were recorded, and `cutover-compare.ts preflight` exited 0 (stoppable) with 39.74
-  and 20.90 ARGUS of buys still due. Whether a real launch is in that state today was not checked. Fix: record a plan
-  error (or a sizing stall) when a due duty's halving ends without an action. The keeper is outside `AUDITED_PATHS`.
+- **F7. The Portal 8 cutover preflight says "stoppable" while a due buy cannot be sized (keeper, open; blocks the
+  keeper cutover, not the tag or deploy day).** Found by T5's fork run (mode d, section 5; run
+  `d-head-175505`, keeper at `675734cb`, whose `keeper/src` is the tag candidate's).
+  - **The case.** On the fork only, after the four launches were registered, the code of Portal 8's three executors
+    (burn `0x917e6e0dec873b8ee8a8f183a43c397ee3fe527d`, liquidity `0xdebebded037435ae0bfcb010840558a410c4ad0d`, lock
+    `0x52bf02bd941d246356bfa9ec9dc7afa7d42f5088`) was replaced by code that always reverts `PriceMovedTooFar(0,0)`
+    (`0x3992b8cb`). `claimTreasury` does not go through an executor and still works. On launch
+    `0xf32e5af59485aec214e85f787339021d65e19e61` two duties were due: `buyAndBurn` 20.898538 ARGUS (burn executor,
+    selector `0xfabbcdb4`) and `buyAndAdd` 39.743184 ARGUS (liquidity executor, `0x896ffa09`). In each of its two
+    planning ticks the planner simulated `buyAndAdd` at 39.74, 19.87, ... 0.155 ARGUS (9 sizes) and `buyAndBurn` at
+    20.90 ... 0.163 ARGUS (8 sizes), every one reverting `0x3992b8cb`, and stopped at the floor (0.1 ARGUS): 34
+    reverted simulations, **no action and no entry in `plan.errors`**, so `p8SendStall` returned no stall. The journal
+    (`tx_journal`) holds exactly two rows, `p8:0x8dc7…:claimTreasury` and `p8:0xf32e…:claimTreasury`, both `included` and
+    `proved` (85,259 gas each); no buy row, and no alert. `node keeper/scripts/cutover-compare.ts preflight` printed
+    `"oldKeeperStoppable": true, "reasons": []` with `p8.stall` null, `streak` 4, `unplanned` 0, `live` true, and **exited
+    0**, with 20.90 and 39.74 ARGUS of buys still owed on chain after the run.
+  - **The cause.** In the halving loop (`keeper/src/modules/p8/runtime.ts:200-219`) a sizing revert
+    (`PriceMovedTooFar`, `FillBelowReference`, the `SIZING` set at `:20`) halves the amount and retries; any other revert
+    is pushed to `errors` (`:213-214`). When the halving runs below the floor (or past 13 steps) the loop simply ends: the
+    duty is dropped without a trace. Round 8's T5 fix reads `plan.errors`, so this tick counts as a planned launch.
+  - **The record's (d) line, reconciled.** The first version of this record (`7021f249`) said "(d) ... no plan error,
+    stoppable after the real sends, as designed". Only the first half is the design: halving on a sizing revert is meant
+    to find a size the market takes, and a sizing revert is not a failure of the duty. The second half is the defect:
+    when no size down to the floor works, the duty is due, unsent and unreported, and "stoppable" then tells the
+    operator to stop the old keeper while the new one is not doing that work. Section 5's (d) now says so.
+  - **Expected.** Not stoppable, with a named reason, until a size works or the operator decides: the preflight's
+    reason should read like `p8:0xf32e…:buyAndBurn: no size down to the floor simulates (PriceMovedTooFar ...)`.
+  - **Smallest change (proposal only, no code here).** In the halving loop, keep the last sizing revert; when the loop
+    ends without `chosen` and without the `pending(action)` break, push one entry to `errors` for that target
+    (`sizing exhausted at the floor: <last revert>`). It then flows through round 8's T5 path unchanged: `plan.errors`,
+    the `plan-error` stall, the preflight's named first error. No new stall kind is needed.
+  - **The test that would prove it.** In `keeper/test/audit-round8.test.ts` (or a round 9 file), beside "round 8 T5":
+    a P8 plan whose simulate rejects every `buyAndBurn` size with data starting `0x3992b8cb` gives one `plan.errors` entry
+    naming `p8:<token>:buyAndBurn`, `p8SendStall` returns `plan-error`, and the preflight is not stoppable and names it.
+    Controls: a sizing revert at the full amount that passes at half still plans the half-size action with no error; a
+    pending action still breaks with no error. Mutation check: removing the new push must fail the first case.
+  - **Where it lives.** `keeper/` only (`keeper/src/modules/p8/runtime.ts`); no `keeper` path is in `AUDITED_PATHS`, and
+    the deploy, its tools and Portal 9's keeper modules do not use the P8 planner. It gates runbook §10's keeper cutover
+    (`cutover-compare.ts preflight`, `CUTOVER_RUNBOOK.md` §B step 0), not the tag or deploy day. Whether any real Portal 8
+    launch is in this state today was not checked.
 
 Observations, not findings:
 
