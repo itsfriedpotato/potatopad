@@ -13,7 +13,7 @@ Nothing was deployed, broadcast, signed or sent. No real RPC was used: every pro
 | T14, `openDeposits` unchecked | New tool `open-check`; PRD v1.8 corrected (the Safe calls it); Q11 is a gate (O14) |
 | T15 (a), dropped or repeated logs | Fixed and proven |
 | T15 (b), `sell-floor` with no deadline | Fixed, an hour at most (Q4); fork cases added but not run (no real RPC) |
-| T15 (c), 17.3M KAIRO in other LP ranges | Detected, valued, proven whole, and a decision required. **Needs M's ruling (O13)** |
+| T15 (c), 17.3M KAIRO in other LP ranges | Detected, valued, proven whole, and a decision required. ~~**Needs M's ruling (O13)**~~ **O13 ruled 2026-11-08 by the owner: include** (`--other-lp include`) |
 | T15 (d), viem pinned a day after release | Pinned 2.57.13, published 2026-10-28 |
 | T15, "M1.7 as ruled": Q2, Q4, Q5, Q6 | Built and proven (below) |
 | M1.7 Q3, the 1 bp dust cap | Kept, by ruling: no change |
@@ -108,7 +108,7 @@ Added, **compiled but not run** (no real RPC): `prove-sell-floor.ts:133-149` (th
 4. Positions of excluded owners (the FeeLocker's launch position) stay out with the pool. **If owners who aren't excluded hold any: `DECISION NEEDED`, exit 4.** `--other-lp include` adds each owner's amount to their leaf, one leaf per address, moved out of the pool's excluded balance so included plus excluded is still `totalSupply`; `--other-lp exclude` leaves it out. The owner is `ownerOf` at the snapshot block (`lib.ts:134`, `:144`; `snapshot.ts:305`, `:308`).
 5. `proofs.json` records it all in `otherLp` (`snapshot.ts:344`), and `other-lp.csv` and `lp-credits.csv` list it. `open-check` requires it, and with `include` **re-derives every credit from the position manager at the snapshot block** rather than trusting the file (T14 above).
 
-**My recommendation for M: include**, now that `open-check` re-derives every credit from the chain (without that, a wrong credit would have passed every check). Those LPs hold the KAIRO, just inside a position, and can deposit it after closing the position. Excluded, they get nothing, not even a late claim, because a late claim needs a leaf too. Including them changes no one's rate per KAIRO deposited; the only cost to others is the sale's curve, if they deposit. This is O13 in the PRD.
+**Ruling (the owner, 2026-11-08): include.** The runbook flag is `--other-lp include` (PRD v1.8 O13 and §5 step 2), and the tool still refuses a run with no flag, so a run never defaults silently. Before any root is published, the real `other-lp.csv` is compared with M1.1's six ranges. What follows was the recommendation, kept as written. **My recommendation for M: include**, now that `open-check` re-derives every credit from the chain (without that, a wrong credit would have passed every check). Those LPs hold the KAIRO, just inside a position, and can deposit it after closing the position. Excluded, they get nothing, not even a late claim, because a late claim needs a leaf too. Including them changes no one's rate per KAIRO deposited; the only cost to others is the sale's curve, if they deposit. This is O13 in the PRD.
 
 Proven in `prove:local` (`scripts/prove-local.ts:284`) against mock pool and manager contracts (`contracts-migrate/test/mocks/MockLpVenue.sol`): no decision is exit 4 with every live position listed, the locker's marked and the closed one gone; exclude; include (wallet plus position, 355 and 225; the locker gets nothing; the supply still sums); a position sold before the snapshot credits its buyer; a transfer into the pool is refused unless stated exactly; a direct position is refused; a pool that isn't excluded is refused. **Not proven against the real pool and manager on Arc** (no real RPC): run the snapshot at the real block and compare `other-lp.csv` with M1.1's six ranges before publishing a root.
 
@@ -163,7 +163,7 @@ Linux runs used a private Node 24.14.0 (checksum verified) and Foundry's anvil i
 
 ## Left open, or needing a decision
 
-1. **O13 (M):** `--other-lp include` or `exclude` for the KAIRO run. I recommend include.
+1. ~~**O13 (M):** `--other-lp include` or `exclude` for the KAIRO run. I recommend include.~~ **O13 ruled 2026-11-08 (the owner): include.** Still to do before any root is published: run the snapshot at the real block with `--other-lp include` and compare its `other-lp.csv` with M1.1's six ranges.
 2. **O14 / Q11 (M, Potato, Andrew):** a review round on `open-check`, and Q11's answer (what `snapshotUri` points to, who hosts it, whether `proofs.json` is published). Until both, nobody signs `openDeposits`.
 3. **O15, by ruling:** R7-L-1 and `--ack-safe-kairo`'s missing cap go to the next review round. A fork case for Q2 on real Safes isn't written: Q2 is proven by unit tests and `prove:step10`.
 4. **A re-test round** on every tool change here (T1), including the fork proofs on a real fork, which this session couldn't run.
