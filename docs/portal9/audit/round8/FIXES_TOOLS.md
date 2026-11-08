@@ -22,7 +22,7 @@ this branch changes:
 | `tools/portal9-broadcast` | `require_after_12_13` |
 | `tools/portal9-eventscan` | `eventscan.py`, `tests/test_addon_scan.py` |
 
-Not audited paths changed: `tools/mutate/py-mutants/` (8 new lists, 3 mutants re-pointed), the runbook, the
+Paths outside AUDITED_PATHS changed: `tools/mutate/py-mutants/` (8 new lists, 3 mutants re-pointed), the runbook, the
 deploy-scripts report, this file, `docs/portal9/SESSION_LOG.md`.
 
 ## Items

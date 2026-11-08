@@ -1036,7 +1036,7 @@ rebuilt; as run A7's brief records it, `R3`'s page is not in this repository).
 (`contracts-portal9/script/CanaryPortal9.s.sol`, "already launched"), and the gate refuses `--safe-nonce 3` at a later
 nonce. So the batch is **rebuilt from its own file**: the same calls, targets and order, with only the price-dependent
 words changed. The rebuild is a hand-built Safe batch made outside `tools/portal9-deploy`, by the helper script below
-(docs, not a tool; not audited). **M confirmed it as an exception to the tool-first rule (M, 2026-10-07 (p)): step 3
+(docs, not a tool; outside AUDITED_PATHS). **M confirmed it as an exception to the tool-first rule (M, 2026-10-07 (p)): step 3
 needs no go from M first.** Every other rule in §3 still holds, and no forge script is run.
 
 **What can move.** The launch's terms hash does not include the price (`ArgusV6Portal._terms`), so a price move breaks
