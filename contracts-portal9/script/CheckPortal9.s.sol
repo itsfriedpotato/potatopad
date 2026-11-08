@@ -51,7 +51,8 @@ interface ISafeOwned9 {
 ///         file (every price-pool field, the desk settings, the signer set: 3 signers, threshold 2); every
 ///         `admitAtDeploy: false` quote is not admitted (WETH since run A12, M 2026-10-25; GBPA since run A17, M
 ///         2026-10-27; the count comes from the config, never a constant); launches are paused; the Safe is a Safe v1.4.1 or
-///         v1.5.0 proxy with the §7 shape, its own code the recorded SafeProxy code of its version (IA-F3, V-A-02),
+///         v1.5.0 proxy with the §7 shape, and v1.4.1 (round 8 T2, check 15: v1.5.0 is refused), its own code the
+///         recorded SafeProxy code of its version (IA-F3, V-A-02),
 ///         running the recorded singleton and handler code, its `nonce()` exactly `PORTAL9_SAFE_NONCE` (IA-F3b: the
 ///         Safe transactions the runbook expects by then; unset fails), with no pauser or hot key
 ///         (`hotKeys` ∪ a non-null `canaryTrader` / `keeper`) among its owners (`_safeChecks`, IA-R3b, IA-R3c, IA-R3d). Each mismatch is logged; any mismatch reverts at the end
