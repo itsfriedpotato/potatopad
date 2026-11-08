@@ -3,20 +3,21 @@
 Run 2026-11-08 on Linux, for round 8's rule (T1): "Any code change from this page gets a re-test round before mainnet
 use." Evidence only: nothing here signed, tagged or deployed, and nothing reached a real network but read-only calls.
 
-**Final head: `2b9afc076009fac886e7ed30f4771b1f8eebeb86`** (`arc-chain`: round 8's fixes, #157, round 8's Migrate fixes,
-`fix/r8-leftovers`). `contracts-portal9/src` is tree `1d6915f47453d1771aa2f73c0d3de6ca67608b45` there, as at every head
-before it. The record's own commit on `retest/round9` adds only F1's test fix (keeper test files) and this file.
+**Tag candidate: `903aa7d9d0740c8417dc77215c70939646ebb711`** (`arc-chain`) = **`2b9afc076009fac886e7ed30f4771b1f8eebeb86`**
+(round 8's fixes, #157, round 8's Migrate fixes, `fix/r8-leftovers`) plus F1's commit, whose whole diff is
+`keeper/test/audit-final-b14.test.ts` and `keeper/test/handoff-check.test.ts`. Everything below ran at `2b9afc07`;
+the keeper suite and Migrate's suites and local proofs ran again at `903aa7d9`. `contracts-portal9/src` is tree
+`1d6915f47453d1771aa2f73c0d3de6ca67608b45` and the root `SESSION_LOG.md` blob `90ece721` at both.
 
-**Verdict: no defect in a contract, a deploy script, a deploy tool or the keeper.** At the final head `make ci` passes
-under the CI profile, the line's 214 fork tests pass, the add-on's 196 unit and 15 fork tests pass, the deploy rehearsal
-reproduces every recorded line figure plain and native through 12.11b with the add-on after it (M1 and M3, a launch on
-each), the add-on mutation kills 255 of 256 (one recorded equivalent), and the keeper suite passes on its pinned Node
-with F1's fix. Six findings, all in tests, harnesses or text (section 3): F2 to F6 are fixed at the final head and
-re-tested; F1 is fixed by this branch's first commit. **`2b9afc07` is ready to tag as `$AUDIT`**:
-`tools/portal9-deploy`'s own binding check accepts `AUDIT=2b9afc07`. F1's commit touches only `keeper/test`, outside
-`AUDITED_PATHS`, so merging it later does not move the binding; until it is merged the keeper CI job stays red on its
-own Node pin. Later on 2026-11-08 `arc-chain` moved to `903aa7d9` (`2b9afc07` plus F1's commit, `keeper/test` only); the
-binding check accepts `AUDIT=903aa7d9` as well, and every row here holds for it (the keeper suite ran with F1's fix).
+**Verdict: no defect in a contract, a deploy script or a deploy tool.** At `2b9afc07` `make ci` passes under the CI
+profile, the line's 214 fork tests pass, the add-on's 196 unit and 15 fork tests pass, the deploy rehearsal reproduces
+every recorded line figure plain and native through 12.11b with the add-on after it (M1 and M3, a launch on each), the
+add-on mutation kills 255 of 256 (one recorded equivalent) and the seven deploygates mutants the leftovers bear on are
+killed; at `903aa7d9` the keeper suite passes on its pinned Node (902, 0 fail). Seven findings (section 3): F1 to F6 are
+in tests, harnesses or text and all are fixed at `903aa7d9`; F7 is a keeper gap in the Portal 8 cutover preflight, found
+by T5's fork run, open, outside `AUDITED_PATHS` and needed before the keeper cutover, not before the tag.
+**`903aa7d9` is ready to tag as `$AUDIT`**: `tools/portal9-deploy`'s own binding check accepts `AUDIT=903aa7d9`
+(and `2b9afc07`, the same audited paths).
 
 ## 1. Box and tools
 
@@ -40,7 +41,8 @@ compile. No warning.
 
 ## 2. Results
 
-Heads: **F** = the final head `2b9afc07`; `675734cb` and `d9d77e3c` rows hold at F for the reasons in section 6.
+Heads: **F** = `2b9afc07`; **T** = the tag candidate `903aa7d9` (F plus F1's two keeper test files); `675734cb` and
+`d9d77e3c` rows hold at F and T for the reasons in section 6.
 
 | Suite | Head | Command | Result | Time |
 |---|---|---|---|---|
@@ -54,26 +56,27 @@ Heads: **F** = the final head `2b9afc07`; `675734cb` and `d9d77e3c` rows hold at
 | `tools/mutate` self-tests | F | `unittest discover tools/mutate` | **17 / 17** (round 8's WinError 1314 does not arise) | 0.7 s |
 | deploy-config | F | `ARC_RPC_URL=<official> unittest discover -v -s tools/deploy-config` | 614: **613 pass**, 0 skip, 1 fail: `AF110RehearsalFork` (O2: the official host's -32014 makes anvil panic; through `rpc_pacer.py` the test **passes**, 53 s). 0 build skips: EndToEnd 11, Gates 5, Verify 5, `test_price_pools` 18, `test_verify_batch` 34 (`T2ConfigPinned` included), `test_addon_*` 107, `test_acceptance` 12 | 154 s |
 | eventscan, p4b, check-reqs | F | `unittest discover` each | **82**, **6**, **18**, all pass | 15 s |
-| Keeper | `d9d77e3c` + F1 | `npm ci --ignore-scripts`; `npm run typecheck`; `npm test`; `npm run test:a6` | typecheck clean; **902: 900 pass, 0 fail**, 2 skip (root reads everything; the external ledger snapshot is absent, as `keeper.yml` notes); a6 **1 / 1** (10,000 sends). Without F1's fix: 896 pass, **4 fail** (F1) | 92 s; 561 s |
+| Keeper | T | `npm ci --ignore-scripts`; `npm run typecheck`; `npm test`; `npm run test:a6`, Node 24.11.0 | `npm ci` and typecheck clean; **902: 900 pass, 0 fail**, 2 skip (root reads everything; the external ledger snapshot is absent, as `keeper.yml` notes); a6 **1 / 1** (10,000 sends). Without F1's fix (`675734cb`): 896 pass, **4 fail** (F1) | 83 s; 481 s |
 | Keeper soak | `675734cb` | `soak/soak.ts --mode soak --duration 2h --burst-at 30m --burst-size 300 --reorgs-per-hour 2` (O3) | **0 failures, 0 harness errors**; 1,872 sends: 1,871 included (none reverted, none without its proof logs), 1 in flight at the end; 0 duplicates, 0 lost (created = settled 7,794,588); burst of 300 drained in 85 s; 4 reorgs; 0 restarts, 0 OOM; peak RSS 390 MB | 2 h |
-| Migrate, forge | `d9d77e3c` | `forge test --no-match-path 'test/fork/*'`, `ARC_PORTAL` unset | 8 suites, **194 / 194** (unit, fuzz, invariant, late) | 11 s |
-| Migrate tools | `d9d77e3c` | `npm ci`; `typecheck`; `npm test` in `migrate-checks`, `migrate-snapshot` | typecheck clean; **141 / 141**, **20 / 20**. No `prove:*` run | 4 s |
+| Migrate, forge | T | `forge test --no-match-path 'test/fork/*'`, `ARC_PORTAL` unset | 8 suites, **194 / 194** (unit, fuzz, invariant, late) | 10 s |
+| Migrate tools | T | `npm ci`; `typecheck`; `npm test` in `migrate-checks`, `migrate-snapshot` | typecheck clean; **141 / 141**, **20 / 20** | 4 s |
+| Migrate local proofs | T | `npm run prove:open-check`, `npm run prove:step10` (`migrate-checks`); `npm run prove:local` (`migrate-snapshot`); loopback anvil only, `ARC_RPC_URL` unset | **PROOF PASSED** 49 cases; **PLAN OK** 11 / 11 and **PROOF PASSED** 34 cases; snapshot self-checks PASS and round 8 T15 **9 / 9**. No anvil left running (T13). No real-RPC `prove:*` run | 40 s; 51 s; 7 s |
 | Deploy rehearsal | F | `tools/portal9-rehearsal --fresh` every step, plain and native, then the add-on (section 4) | every line figure as recorded; generated files as recorded | 12 min each |
-| T5 | `675734cb` | the keeper's P8 module and sender on a fork at 30,213,447 (section 5) | head: stalls `plan-error`, preflight exit 2; pre-fix: says stoppable | |
+| T5 | `675734cb` | the keeper's P8 module and sender on a fork at 30,213,447 (section 5) | head: stalls `plan-error`, preflight exit 2; pre-fix: says stoppable. A sizing-only failure is still stoppable (F7) | |
 | T6 | F | `rehearse-p9.ts --addon` on the plain rehearsal fork; 7 days of real swaps (section 5) | 20 pokes, 22 proved; 9 / 20 defers 0.008% of WETH blocks | |
 | `$AUDIT` binding | F | `tools/portal9-deploy`'s `audit_problems()` | `AUDIT=2b9afc07`: none; `AUDIT=cd2da081`: the audited paths differ, as they must | |
 | Add-on predictions | F | `tools/portal9-addon-deploy predict` | `addon-predicted-addresses.anvil.json` rewritten byte for byte (sha256 `683e11b2…7e34`) | |
 
 ## 3. Findings
 
-None is in a contract, a deploy script's logic, a deploy tool's logic or the keeper's code.
+None is in a contract, a deploy script or a deploy tool. F1 to F6 are in tests, harnesses or text; F7 is in the keeper.
 
-- **F1. Four keeper tests failed on the keeper's own pinned Node (test-only; fixed on this branch).** On Node 24.11.0,
+- **F1. Four keeper tests failed on the keeper's own pinned Node (test-only; fixed in `903aa7d9`).** On Node 24.11.0,
   the version `keeper.yml` and both Dockerfiles pin, `node:sqlite` prints an ExperimentalWarning on stderr (24.22.2 does
   not). Four tests spawn `scripts/handoff-check.ts` without `NODE_NO_WARNINGS` and match stderr exactly:
   `audit-final-b14.test.ts` items 1, 2 and 3 (spawns at `:418`, `:421`, `:554`, `:585`) and `handoff-check.test.ts` Run
   B8 item 1 (`:304`). Every other spawn in the suite already sets it (AF-86). The keeper CI job would fail on its own
-  pin; round 8's green came from a newer Node. This branch's first commit adds `NODE_NO_WARNINGS` to the five spawns.
+  pin; round 8's green came from a newer Node. `903aa7d9` adds `NODE_NO_WARNINGS` to the five spawns.
 - **F2. `make ci`'s `pytests` failed on `test_rpc.NoKeysCommitted` (test-only false positive; fixed at F).** #157
   committed two `package-lock.json` files whose `registry.npmjs.org` URLs matched the keyed-URL pattern. `0476148e`
   exempts that exact host; at F the test passes and `make ci` is green.
@@ -89,6 +92,15 @@ None is in a contract, a deploy script's logic, a deploy tool's logic or the kee
   workdir linked `docs`; forge resolved the link and refused `DeployAddon.t.sol`'s `vm.writeFile`, so the list's
   baseline failed and its 23 mutants, D4 included, never ran: a full run covered 233. At F `make_workdir` copies
   `docs/portal9`, and the list ran unwrapped: 23 / 23 killed.
+- **F7. The Portal 8 cutover preflight can say "stoppable" while a buy duty fails only on its size (keeper, open; before
+  the keeper cutover, not before the tag).** Found by T5's fork run (mode d, section 5). In the P8 planner's halving loop
+  (`keeper/src/modules/p8/runtime.ts:200-219`), a simulation that reverts with a sizing error (`PriceMovedTooFar`,
+  `FillBelowReference`) halves the amount and retries; when every step reverts so until the amount is under the floor,
+  the loop ends with no action and **no entry in `plan.errors`**. Round 8's T5 fix reads `plan.errors`, so such a tick is
+  no stall: on the fork, with the three Portal 8 executors made to revert `PriceMovedTooFar` on every call, 34
+  simulations reverted, 0 plan errors were recorded, and `cutover-compare.ts preflight` exited 0 (stoppable) with 39.74
+  and 20.90 ARGUS of buys still due. Whether a real launch is in that state today was not checked. Fix: record a plan
+  error (or a sizing stall) when a due duty's halving ends without an action. The keeper is outside `AUDITED_PATHS`.
 
 Observations, not findings:
 
@@ -101,12 +113,22 @@ Observations, not findings:
   F, `AF110RehearsalFork` fails three times out of three on the host: anvil panics ("pre-execution changes failed ...
   GetAccount(0x0000F90827F1C53a10cb7A02335B175320002935) ... -32014 internal error", the EIP-2935 history account) because
   the relay passes the host's -32014 straight to anvil; with `rpc_pacer.py` (which resends -32014s) as its upstream it
-  passes. No CI job runs that test with `ARC_RPC_URL` set (the gate job has no RPC; the fork job runs forge only), so it
-  fails only when the Python suites are run against the official host, as here; a relay that resends -32014 as
-  `rpc_pacer.py` does would make it pass there too. CI's paid `ARC_RPC_URL` should spare the forge forks the rest.
+  passes. **A known host flake, recorded, no code change before the tag.** The test is
+  `tools/deploy-config/test_remeasure.py` `AF110RehearsalFork` (under `AUDITED_PATHS`). `make ci`'s `pytests` imports it,
+  but the GitHub gate job sets no `ARC_RPC_URL`, so its `setUp` skips; the fork job sets `ARC_RPC_URL` but runs only
+  `make ci-fork` (forge); no other workflow runs `tools/deploy-config`. Only a manual run with `ARC_RPC_URL` set reaches
+  it. The passing run (53 s, 51 requests, all 200):
+  `ARC_RPC_URL=https://rpc.mainnet.arc.io python3 docs/portal9/addon/rpc_pacer.py 8593 <log file> &`, then in
+  `tools/deploy-config`: `ARC_RPC_URL=http://localhost:8593 python3 -m unittest test_remeasure.AF110RehearsalFork` (the pacer's loopback port).
+  A relay that resends -32014 as `rpc_pacer.py` does would make it pass on the host directly. CI's paid `ARC_RPC_URL`
+  should spare the forge forks the rest.
 - **O3.** The soak's local runtime is macOS-only (`hdiutil`). It ran here with a 15-line `hdiutil` stand-in that makes a
   size-limited ext4 loop image (ENOSPC stays real); the keeper and the harness were not changed. Round 8's soak sent
   3,005 at its own rates; this one's count is for this box's 2 hours.
+- **O4 (from T5's fork run).** The preflight names a plan error only when the latest record is the stall: in mode u it
+  said only "1 of 4 planned". One launch that keeps failing among 11,978 resets the window every rotation; that fails
+  closed, as designed, but is hard to diagnose. And the USDC send path was not proven on a fork: plain anvil cannot run
+  Arc's USDC precompile, and T5 did not use Arc Foundry's anvil.
 
 ## 4. The deploy rehearsal and the add-on, against the runbook
 
@@ -163,7 +185,7 @@ the line's D1 prototype suite, 5 / 5. Run at `675734cb` and again at F.
 | T1 `$AUDIT` | the tools' own `audit_problems()`: none for `AUDIT=2b9afc07` | a tag at F binds |
 | T2 v1.4.1 only | Python: `test_safe_creation`, `test_preflight`, R8-20 to R8-23 killed. Forge gate (leftovers): `IA3DeployChecks` in the 705, the four edited fork suites in the 214 (`SafeVersionsFork`, `SafeProxyCodeFork`, `SafeSetupDelegatecallFork`, `ToolingD1GateFork` with `test_R8_T2_gateRefusesAV150Creation`), G64 to G67 and G7, G11, G12 killed (section 2); check 15 counted on both rehearsals | holds |
 | T4 cutover with P9 live | `cutover.test.ts` round 8 T4 in the keeper suite | holds |
-| T5 P8 plan errors | keeper suite; on a fork (below) | holds |
+| T5 P8 plan errors | keeper suite; on a fork (below) | holds; a sizing-only failure is still stoppable (F7, open) |
 | T6 median reference | keeper suite; the duty on the rehearsal fork; real swaps (below) | holds |
 | T7, T8 | `audit-round8.test.ts` in the keeper suite | hold |
 | T9 never on deploy day | `test_acceptance` 12; R8-1 to R8-11 killed; refused before the record on both forks, deployed after | holds |
@@ -174,29 +196,55 @@ the line's D1 prototype suite, 5 / 5. Run at `675734cb` and again at F.
 | T18 | D4 killed; the lists hold 256; the relay test now runs and fails loudly (F3, O2) | holds |
 | T3, T16, T17, T19, W1 to W3 | text | not a test item (T17's figure: F5) |
 
-**T5 on real Portal 8 state.** A loopback anvil fork at 30,213,447 (chain id 31337), four real Portal 8 launches with
-due duties (`0xf32e5af5…`, `0x8dc7b0ad…`, `0xb38f4685…`, `0x9a48c54a…`), the census scoped to them (the fork's
-`launchCount` set to the sample), the keeper's own P8 module, lane, journal and pass record, driven by a copy of
-`crank.ts`'s P8 job body (`:275-314`) inside a harness (not the crank process), then the real `cutover-compare.ts
-preflight` on the store. (a) Due duties planned, sent, proved
-(`claimTreasury` 85,259 twice, `buyAndAdd` 509,588): preflight exit 0, stoppable. (b) Every due duty made to fail
-simulation (each escrow's reentrancy guard set to entered on the fork): stall `plan-error` on every planning tick,
-preflight exit 2 naming the first error. (b) on the pre-fix keeper (`2f08a612` reverted in a scratch copy): stoppable
-with nothing sent, round 8's defect reproduced. (d) Executors that always revert a sizing error: no plan error,
-stoppable after the real sends, as designed. (u) A USDC floor that makes some duties revert on the fork only (the same
-calls pass read-only on the host): the head is not stoppable, the pre-fix keeper is.
+**T5 on real Portal 8 state.** A loopback anvil fork at 30,213,447 (chain id 31337) and four real Portal 8 launches
+picked from a QuoteFeeTaken scan of the 60,000 blocks before it (Portal 8 is quiet: no launch in that span): the only two
+with duties at or above the floors, both ARGUS-quoted (`0xf32e5af59485aec214e85f787339021d65e19e61`: owed treasury 3.73,
+burn budget 20.90, liquidity budget 39.74 ARGUS; `0x8dc7b0ade2c3224874d413e0de86757d0fcd4038`: owed treasury 0.325
+ARGUS), and two USDC launches with nothing due as controls (`0xb38f46851825dd9413687e62ce57a3f178d4af84`,
+`0x9a48c54a4b8151ffba28d9ecac1a5c08386c49c1`). The census is scoped to them (the fork's `launchCount`, slot 2, set from
+11,978 to 4); floors USDC 1,000,000 raw and ARGUS 1e17 raw. The keeper's own P8 module, verifier, lane, journal, gas
+planner, signer, lease and pass record run, driven by a copy of `crank.ts`'s P8 job body (`:275-314`) inside a harness
+(not the crank process), then the real `cutover-compare.ts preflight` judges the store. The pre-fix keeper is the same
+tree with only `2f08a612`'s `keeper/src` hunks reversed (`audit-round8.test.ts` 16 / 16 at the head, 15 / 16 there).
+(a) Due duties planned, sent, proved (`claimTreasury` 85,259 twice, `buyAndAdd` of 39.74 ARGUS 509,588): preflight
+exit 0, stoppable. (b) Every due duty made to fail simulation (each sample escrow's reentrancy guard slot set to entered
+on the fork; its views still read, so the duties stay due): 8 reverts with `0x3ee5aeb5`, stall `plan-error` on each,
+preflight exit 2 naming the first. (c) (b) on the pre-fix keeper: stall null on every tick, exit 0, stoppable with
+nothing sent: round 8's defect reproduced. (d) The three executors made to revert `PriceMovedTooFar` on every call:
+34 reverts, no plan error, exit 0 with 39.74 and 20.90 ARGUS of buys still due: **F7**. (u) A USDC floor of 0.1 USDC, so
+the controls' duties are due; they revert on plain anvil, which cannot run the USDC precompile, while the same calls pass
+read-only on the host: the head is not stoppable (exit 2), the pre-fix keeper is (exit 0). About 370 reads of the host,
+none refused; every transaction went to the loopback fork only, from anvil's key 0.
 
 **T6.** The duty (`rehearse-p9.ts --addon`, `refBlocks` default 9) on the plain rehearsal fork after M3, at
 `675734cb` and at F: 20 samples, 22 pokes proved (63,403 each, signed limit 99,785), a stale tick refused by the contract
 (`TickMoved(-197445,-196425,20)`, nonce unmoved), `consult(600)` answered, `Stale(151,150)` past `maxAge`, recovered. The
-measurement: Swap logs of seven hookless and hooked v4 pools over 1,200,000 blocks (29,010,701 to 30,210,700, 2026-11-01
-to 11-08; 617 requests, none refused; each pool's reconstructed end tick equals its `slot0`). At `refBlocks` 9 and
-`maxDevTicks` 20 a poke at a random block is deferred: WETH/USDC 0.008% (longest 4 blocks, about 2 s), cirBTC 0.012%,
-EURC 0%, ARGUS 0.15%, ASTOCK 0.57% (longest 14), the two busiest Portal 8 hooked pools 2.3% and 2.5% (longest 12 blocks,
-about 6 s). No run reached 20 blocks at 9 / 20, so a deferral never approaches `maxAge` 150 s; at 15 / 20 the busiest pool
-reaches 23.
+measurement, read-only: Swap logs of seven v4 pools over 1,200,000 blocks (29,010,701 to 30,210,700, 2026-11-01 15:45Z
+to 11-08 17:02Z, 0.508 s a block; 600 windows of 2,000 blocks, 617 requests, none refused): the hookless WETH/USDC pool
+(fee 2,500, spacing 25) and the six pools B18 measured, by id from `docs/portal9/addon/D3-7d-ranges.json` (hookless
+ARGUS, ASTOCK, cirBTC, EURC; the two most active hooked pools with `0x20cc` hook bits, native/token, fee 0, spacing 200,
+not Portal 8 keys). B18's per-swap data is not in the repo, so it was not used. The per-block tick is the block's last
+swap, carried forward from `slot0` before the window; each pool's end tick and 45 mid-window `slot0` reads match it.
+The rule is `addon.ts`'s: the poke is deferred while |head - median of the last k blocks| > m. One tick move larger than
+m defers exactly (k - 1) / 2 blocks.
 
-## 6. Why the `675734cb` and `d9d77e3c` rows hold at F
+| Pool (swaps) | k = 9, m = 10 | k = 9, m = 20 | k = 9, m = 50 |
+|---|---|---|---|
+| WETH (730) | 0.071%, longest 6 blocks | **0.008%, 4 (2 s)** | under 0.001%, 1 |
+| ARGUS (2,281) | 0.236%, 13 | 0.151%, 7 (4 s) | 0.073%, 7 |
+| ASTOCK (2,545) | 0.656%, 14 | 0.566%, 14 (7 s) | 0.425%, 14 |
+| cirBTC (282) | 0.065%, 4 | 0.012%, 4 (2 s) | under 0.001% |
+| EURC (1,384) | under 0.001%, 4 | 0 | 0 |
+| hooked `0xd913` (19,943) | 4.18%, 12 | 2.34%, 12 (6 s) | 0.35%, 8 |
+| hooked `0x1c05` (9,531) | 3.06%, 8 | 2.51%, 7 (4 s) | 1.37%, 7 |
+
+k = 15 defers about 1.7 times as often (`0xd913`: runs of 28 blocks at m = 10, and four runs of 20 or more at m = 20);
+k = 5 about half; k = 1 never. At 9 / 20 no run reached 20 blocks on any pool, so a deferral never approaches `maxAge`
+150 s or the skip-run alert. A poke the contract refuses at inclusion (the tick 1 or 2 blocks later more than m from the
+reference) is about as likely at k = 9 as at k = 1 (at m = 20: WETH 0.005% against 0.004%, `0xd913` 1.17% against
+1.26%). **9 / 20 holds on real data.**
+
+## 6. Why the earlier rows hold at F and at T
 
 `git diff 675734cb 2b9afc07` touches no file under `contracts-portal9/src`, `contracts-portal9-addon`, `keeper`,
 `lib` or the committed configs and predicted files. It touches `contracts-portal9/script` and five line tests (the
@@ -209,8 +257,12 @@ leftovers), `tools/deploy-config/rpc.py` and three of its tests, `tools/mutate`,
 - The add-on mutation's other 233 verdicts read only add-on sources and tests, the line's `src` and `lib`, and the
   `docs/portal9` JSON the add-on tests load: none moved. The runner's change (F6) is the workdir's `docs` copy, which
   the deployscript re-run exercised.
-- The keeper and its soak read `keeper/` only (unchanged since `675734cb`); T5 reads the keeper and the chain.
-- The Migrate rows ran at `d9d77e3c`; `d9d77e3c..2b9afc07` changes `tools/migrate-snapshot/README.md` only there.
+- The keeper's sources are unchanged from `675734cb` to T, so the soak and T5 carry; its suite ran again at T.
+- `git diff 2b9afc07 903aa7d9` is `keeper/test/audit-final-b14.test.ts` and `keeper/test/handoff-check.test.ts`
+  (F1), outside `AUDITED_PATHS`, read by the keeper suite only, which ran at T. Every F row therefore holds at T, and the
+  binding check gives no problem for either SHA.
+- Migrate's rows ran at T (and at `d9d77e3c` before; `d9d77e3c..903aa7d9` changes only `tools/migrate-snapshot/README.md`
+  in Migrate's paths).
 
 ## 7. Not run, and limits
 
