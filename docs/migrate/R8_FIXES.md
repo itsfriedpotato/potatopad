@@ -129,7 +129,7 @@ Both tool folders pinned viem 2.57.14, published 2026-11-01 and committed a day 
 | **Q6**: fold the M1.6 report's §8 runbook text into the PRD, and correct AR-4 | **PRD v1.8**, a new version per the folder's convention. §5 carries the §8 operator text, updated for Q2, Q4, Q5, `open-check` and day 44; AR-4 now names all three ways the sale can be taken from (a sell before the read up to the 5% limit, a sell after it up to the 1% floor, and a reverted batch replayed until its deadline, measured at up to about 5.9%) | `ARGUS_MIGRATE_PRD_FINAL_v1.8_2026-11-08.md:7`, `:171`, `:262` | |
 | **R7-L-1**: not ruled for a fix | Logged for the next review round, with `--ack-safe-kairo`'s missing cap | PRD v1.8 O15 | |
 
-AR-7 in v1.7 contains a word these documents don't use about the source venue. v1.8 words it anew with the same meaning.
+v1.8 opens with a short list of its changes from v1.7. It leaves AR-7's wording alone: it says AR-7 is unchanged, as worded in v1.7 §6, rather than restating it.
 
 ## T18
 

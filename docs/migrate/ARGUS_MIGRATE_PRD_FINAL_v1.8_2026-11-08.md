@@ -2,7 +2,16 @@
 
 **Date:** 2026-11-08 · **Owners:** M and Potato · **Reviewer:** Andrew · **Repo:** iRedFox/ArgusPad, `contracts-migrate/` and `tools/migrate-*`, merged into `arc-chain` (#157); this version from branch `fix/r8-migrate`
 **First case:** KAIRO (Tolly, Arc) → a new Portal 9 launch
-**Supersedes:** v1.7 and every earlier version. All kept for the record. The contract is unchanged since v1.4's build (`contracts-migrate/src/ArgusMigration.sol`, sha256 `d2aa158d6c7da35866b72187517a701406c856e6221bcf7b875c75110947fcbb`).
+**Supersedes:** v1.7 and every earlier version. All kept for the record, v1.7 byte for byte. The contract is unchanged since v1.4's build (`contracts-migrate/src/ArgusMigration.sol`, sha256 `d2aa158d6c7da35866b72187517a701406c856e6221bcf7b875c75110947fcbb`).
+
+**Changes from v1.7:**
+- §5 step 3: **the Safe calls `openDeposits`** (it is `onlyOwner`); v1.7 named Potato. Each signer runs `open-check` first, and **Q11 is a gate** (O14). (Round 8 T14)
+- §5 carries the M1.6 report's §8 operator text for steps 5 to 8, plus step 9 with `plan-step10`'s two `safeTxHash`es. (Q6, Q5)
+- §6 AR-4 corrected: the 5% limit before the read, the 1% floor after it, and the replay window. (Q6)
+- Q2 (no override for a sale below the deposits) and Q4 (an hour at most) in §5 steps 5 to 9.
+- §2.1 and §5: durations are in seconds; `cancelStale` opens to anyone on day 44 (v1.0's C5, unchanged). (Round 8 T18)
+- §3: the snapshot's reconciliation and the other-LP decision. (Round 8 T15)
+- §7: O13 (other LPs, include or exclude, for the owner), O14 (the Q11 gate), O15 (the next review round).
 
 ## v1.8 rulings (M, 2026-11-04, on the M1.6 report's §9; built 2026-11-08)
 Source: the hand-off pack of 2026-11-04, `05_M_RULINGS.md`, its "Argus Migrate" table, restated in `04_ARGUS_MIGRATE.md` §10 "Decided, not yet built (M1.7)". Built in the round 8 session, recorded in `docs/migrate/R8_FIXES.md`.
@@ -266,7 +275,7 @@ v1.8 folds in the operator text of the M1.6 report's §8 (Q6), updated for M1.7 
   Private signing, executing at once, landing a replacement at the same nonce, and short windows reduce these. They don't remove them.
 - **AR-5** Snapshot trust.
 - **AR-6** The burn takes unclaimed entitlements and the penalty.
-- **AR-7** The source venue (Tolly's pool, launcher and locker) is third-party code outside Argus's review. *(v1.8: worded anew, same meaning.)*
+- **AR-7** Unchanged: as worded in v1.7 §6, not restated here.
 - **AR-9** Ownership can later move to an EOA.
 - **AR-10** Rounding dust.
 - **AR-11 (v1.4) Late-claim swaps** depend on two live pools. A late claimer can be sandwiched within their own `minUsdcOut` and `minNewOut`. The site must compute both, conservatively.
