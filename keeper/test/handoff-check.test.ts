@@ -301,7 +301,7 @@ test("Run B8 item 1: the holder environment is checked only when holderFile is s
     assert.match(error!.message, /holderFile is set, so the service starts the holder, which refuses: HolderEnvironmentError: Sending holder service requires KEEPER_HOLDER_KEYSTORES/);
     assert.ok(!error!.message.includes(dir), "names no path");
     // The command line shows the name and the reason, never a bare "Error".
-    const r = spawnSync(process.execPath, [fileURLToPath(new URL("../scripts/handoff-check.ts", import.meta.url)), "--post-deploy"], {env: {PATH: process.env.PATH, ...sending}, encoding: "utf8"});
+    const r = spawnSync(process.execPath, [fileURLToPath(new URL("../scripts/handoff-check.ts", import.meta.url)), "--post-deploy"], {env: {PATH: process.env.PATH, NODE_NO_WARNINGS: "1", ...sending}, encoding: "utf8"});
     assert.equal(r.status, 1);
     assert.match(r.stderr, /^handoff check failed: OperatorConfigError: holderFile is set, .*HolderEnvironmentError: Sending holder service requires KEEPER_HOLDER_KEYSTORES; inspect host config locally\n$/);
     // With the holder's keystores and password the same host passes.

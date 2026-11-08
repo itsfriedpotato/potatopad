@@ -415,10 +415,10 @@ test('B14 item 1: handoff-check --post-deploy refuses by name (TwapGuardBandErro
         rmSync(join(modules, 'p9.yaml'));
         assert.equal(checkHandoff(env, 'pre-deploy').mode, 'pre-deploy');
         // The CLI prints the name.
-        const r = spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/handoff-check.ts', import.meta.url)), '--post-deploy'], { env: { PATH: process.env.PATH, ...env }, encoding: 'utf8' });
+        const r = spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/handoff-check.ts', import.meta.url)), '--post-deploy'], { env: { PATH: process.env.PATH, NODE_NO_WARNINGS: '1', ...env }, encoding: 'utf8' });
         writeFileSync(join(modules, 'p9.yaml'), `mode: MONITOR\nsend: false\nparams:\n${['portal', 'executor', 'router', 'creatorRegistry', 'desk', 'lineControl', 'quoteRegistry'].map((k, i) => `  ${k}: "${a(0x100 + i)}"\n`).join('')}  deploymentBlock: "10"\n  floorRaw:\n    "${a(5)}": "1"\n`);
         writeFileSync(monitor, JSON.stringify(policy));
-        const refused = spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/handoff-check.ts', import.meta.url)), '--post-deploy'], { env: { PATH: process.env.PATH, ...env }, encoding: 'utf8' });
+        const refused = spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/handoff-check.ts', import.meta.url)), '--post-deploy'], { env: { PATH: process.env.PATH, NODE_NO_WARNINGS: '1', ...env }, encoding: 'utf8' });
         assert.equal(r.status, 1, 'p9 off: --post-deploy fails the D-1 conditions as before');
         assert.equal(refused.status, 1);
         assert.match(refused.stderr, /^handoff check failed: TwapGuardBandError: Portal 9 is on \(p9.yaml mode MONITOR\) and p9MonitorFile sets no twapGuard\.band: .*; inspect host config locally\n$/);
@@ -551,7 +551,7 @@ test('B14 item 2: handoff-check validates holderFile through holderPolicy (Holde
         writeFileSync(holders, JSON.stringify({ p6p7FromBlock: {}, p9: false, intervalMs: 1000, scanSpan: 1000 }));
         assert.throws(() => checkHandoff(env, 'post-deploy'), /HolderPolicyError: operations.json holderFile: no holder modules configured/);
         policy('push');
-        const r = spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/handoff-check.ts', import.meta.url))], { env: { PATH: process.env.PATH, ...env }, encoding: 'utf8' });
+        const r = spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/handoff-check.ts', import.meta.url))], { env: { PATH: process.env.PATH, NODE_NO_WARNINGS: '1', ...env }, encoding: 'utf8' });
         assert.equal(r.status, 1);
         assert.match(r.stderr, /^handoff check failed: HolderPolicyError: operations.json holderFile: invalid holder p8 flag: holderFile p8 must be true, false or "census"; inspect host config locally\n$/);
         assert.ok(!r.stderr.includes(dir));
@@ -582,7 +582,7 @@ test('B14 item 3 (AF-238): handoff-check prints one reminder line on stderr afte
         }
         writeFileSync(join(modules, 'p9.yaml'), `mode: MONITOR\nsend: false\nparams:\n${['portal', 'executor', 'router', 'creatorRegistry', 'desk', 'lineControl', 'quoteRegistry'].map((k, i) => `  ${k}: "${a(0x100 + i)}"\n`).join('')}  deploymentBlock: "10"\n  floorRaw:\n    "${a(5)}": "1"\n`);
         const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, KEEPER_CHAIN_ID: '5042', KEEPER_DB_PATH: join(dir, 'state.sqlite'), KEEPER_SEND: '0', KEEPER_RPC_URLS: 'https://rpc.mainnet.arc.io', KEEPER_MODULES_DIR: modules, KEEPER_OPERATIONS_FILE: operations };
-        const cli = (args: string[], over: NodeJS.ProcessEnv = {}) => spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/handoff-check.ts', import.meta.url)), ...args], { env: { ...env, ...over }, encoding: 'utf8' });
+        const cli = (args: string[], over: NodeJS.ProcessEnv = {}) => spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/handoff-check.ts', import.meta.url)), ...args], { env: { NODE_NO_WARNINGS: '1', ...env, ...over }, encoding: 'utf8' });
         const line = `${H23_REMINDER}\n`;
         assert.match(H23_REMINDER, /^reminder \(AF-238; not checked here\): the external dead-man monitor \(HANDOFF step 4, H23\) .* is required before KEEPER_SEND=1; handoff-check cannot see it$/);
         const full = cli([]);
