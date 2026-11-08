@@ -1617,3 +1617,22 @@ pytests`; **[A21-forge]** `make test` (698 / 698). The AF-180 row of §34 rename
 | AF-344 | `../tools/deploy-config/test_verify_batch.py::R1VenueStepNonce.test_R1_the_venue_batch_at_the_manifests_nonce_only` | python (regression) | `python3 -m unittest discover -s ../tools/deploy-config -p test_verify_batch.py` | `3dbde45b` | `b47ed073` | [A21-py] |
 | AF-345 | `../tools/deploy-config/test_portal9_deploy.py::R2SafeTxHash.test_R2_andrews_vector_on_the_rehearsal_safe_at_nonce_13` (`0x94d557be…`; and `test_R2_12_11b_at_nonce_14`, `test_R2_refused_unless_the_safe_agrees`, `test_R2_the_venue_batch_must_be_the_manifests_call`) | python (regression) | `python3 -m unittest discover -s ../tools/deploy-config -p test_portal9_deploy.py` | `3dbde45b` | `2e6ae6c9` | [A21-py] |
 | AF-347 | `../tools/deploy-config/test_runbook.py::R4PricePoolsSignature.test_R4_every_pricePools_signature_is_the_views_abi` (and `test_R4_a_round_trip_through_the_runbook_signature`) | python (regression) | `python3 -m unittest discover -s ../tools/deploy-config -p test_runbook.py` | `3dbde45b` | `a0c49bc2` | [A21-py] |
+
+## 41. Round 8 leftovers: T2's forge gate (2026-11-08)
+
+Row AF-410 of [`P9_AUDIT_FINAL_CHANGES.md`](P9_AUDIT_FINAL_CHANGES.md) §4.27 (round 8 T2), its forge half
+([`round8/FIXES_LEFTOVERS.md`](round8/FIXES_LEFTOVERS.md), branch `fix/r8-leftovers`). Every row fails on `675734cb` (the
+test absent, and the gate admitted a v1.5.0 Safe) and passes on `8720b8c5`. Evidence: **[R8L-forge]** `forge test
+--match-path test/ia/IA3DeployChecks.t.sol` (64 / 64, forge 1.5.1); **[R8L-py]** `test_safe_creation.py` (43 OK);
+**[R8L-fork]** compiled at `8720b8c5`, not run on the box that wrote it (no `ARC_RPC_URL`). The IA3-005 rows of
+`test_IA_R3b_requireReadyAcceptsASafeV150Shape` and `test_IA_R3b_gateAdmitsV141AndV150Proxies` (§ IA3-005 above)
+renamed: T2 flipped them. **6 rows.**
+
+| ID | Test | Kind | Run (from `contracts-portal9/`) | Fails on | Passes on | Source |
+|---|---|---|---|---|---|---|
+| AF-410 | `test/ia/IA3DeployChecks.t.sol::test_R8_T2_requireReadyRefusesASafeV150Shape` (a v1.5.0 proxy passes checks 0-14; check 15 alone refuses it, naming v1.4.1's MultiSendCallOnly) | forge (regression) | `forge test --match-path test/ia/IA3DeployChecks.t.sol --match-test '^test_R8_T2_requireReadyRefusesASafeV150Shape\('` | `675734cb` (the v1.5.0 shape passed) | `8720b8c5` | [R8L-forge] |
+| AF-410 | `test/ia/IA3DeployChecks.t.sol::test_R8_T2_checkFifteenReadsEachVersionFacet` (the singleton's version, `VERSION()` and the proxy code each refuse alone; a config labelling the v1.5.0 runtime "1.4.1" gets past check 13, not check 15) | forge (regression) | `forge test --match-path test/ia/IA3DeployChecks.t.sol --match-test '^test_R8_T2_checkFifteenReadsEachVersionFacet\('` | `675734cb` | `8720b8c5` | [R8L-forge] |
+| AF-410 | `test/ia/IA3DeployChecks.t.sol::test_R8_T2_theVersionMessageNamesTheCanarysMultiSend` | forge | `forge test --match-path test/ia/IA3DeployChecks.t.sol --match-test '^test_R8_T2_theVersionMessageNamesTheCanarysMultiSend\('` | `675734cb` | `8720b8c5` | [R8L-forge] |
+| AF-410 | `test/ia/IA3DeployChecks.t.sol::test_R8_T2_creationByTheV150FactoryIsRefused` (by the factory's address, before any code read) | forge (regression) | `forge test --match-path test/ia/IA3DeployChecks.t.sol --match-test '^test_R8_T2_creationByTheV150FactoryIsRefused\('` | `675734cb` | `8720b8c5` | [R8L-forge] |
+| AF-410 | `test/deploy/fork/ToolingD1GateFork.t.sol::test_R8_T2_gateRefusesAV150Creation` (the real v1.5.0 creation `0x6ef85003…02be`, which `test_I6_gateAcceptsBothCanonicalSetups` accepted) | fork (regression) | `ARC_RPC_URL=… forge test --match-path test/deploy/fork/ToolingD1GateFork.t.sol --match-test '^test_R8_T2_gateRefusesAV150Creation\(' --threads 1` | `675734cb` | `8720b8c5` (compiled; run it with `ARC_RPC_URL`) | [R8L-fork] |
+| AF-410 | `../tools/deploy-config/test_safe_creation.py::R8T2OnlyV141.test_R8_T2_the_forge_gate_holds_the_same_rule` (the forge gate's version and reason equal `safe_creation.py`'s) | python | `python3 -m unittest discover -s ../tools/deploy-config -p test_safe_creation.py` | `675734cb` | `8720b8c5` | [R8L-py] |

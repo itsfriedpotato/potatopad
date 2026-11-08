@@ -2203,7 +2203,9 @@ the keeper's nonce unmoved. `consult(600)` answered.
   itself lists "hosted restart and seven-day operation" and "identity recovery/CTO lifecycle" as not demonstrated.
 - **The real wallet and approval gates** on `addon-deploy` (hardware wallet or keystore, `require_approved`), and real Safe
   owners signing: every Safe step here is impersonated.
-- **The audit outcome:** AF-350's question to the auditor, including whether M3 is ever right for an Argus token.
+- ~~**The audit outcome:** AF-350's question to the auditor, including whether M3 is ever right for an Argus token.~~
+  **(2026-11-08) Answered:** there is no external audit (the owner's ruling of 2026-11-05); round 8 answered AF-350
+  (`../audit/round8/ROUND8_FINDINGS.md`), and M3 for an Argus token stays M's per-token opt-in (AF-390).
 - **A real market:** every swap during feeding is mine. No arbitrageur, no manipulator with capital, no real depth changing
   under a band. Manipulation cost stays design §5.2's arithmetic.
 - **Real Arc block production and fees:** both anvils mine on demand. Slot timing against real blocks, gas price and

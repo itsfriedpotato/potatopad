@@ -203,8 +203,9 @@ no forge build (`test_verify_batch` `T2ConfigPinned`), `test_mutate` D2. Not run
 
 ## Left open, for the next round
 
-1. The forge Safe gate still admits v1.5.0 (T2, above).
-2. `POTATO_HANDOFF.md` row 5 still waits for an external audit (T1).
+1. The forge Safe gate still admits v1.5.0 (T2, above). **(2026-11-08: done on `fix/r8-leftovers`, `FIXES_LEFTOVERS.md`.)**
+2. `POTATO_HANDOFF.md` row 5 still waits for an external audit (T1). **(2026-11-08: done on `fix/r8-leftovers`,
+   `FIXES_LEFTOVERS.md`.)**
 3. The build-dependent suites (the add-on's `EndToEnd`, `Gates`, `Verify`; `test_price_pools`; `test_verify_batch`) must
    run on a box with both builds: their manifests and stub nodes were updated for T9 / T11 without being run.
 4. **The sibling add-on branch (C1, C2, C4) moves the add-on's addresses.** No tool here hardcodes add-on bytecode or
