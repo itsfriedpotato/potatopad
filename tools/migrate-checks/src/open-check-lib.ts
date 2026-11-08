@@ -24,6 +24,7 @@ export type OpenCode =
   | "SNAPSHOT_SUPPLY"
   | "SNAPSHOT_BALANCE"
   | "SNAPSHOT_LP"
+  | "SNAPSHOT_LP_CHAIN"
   | "URI"
   | "MIGRATION"
   | "WRONG_PHASE"
@@ -227,6 +228,59 @@ export function checkSnapshot(s: Snapshot, ctx: { chainId: number; oldToken: Add
   for (const h of s.holders) if (!proofVerifies(root, standardLeaf(h.address, h.balance), h.proof)) bad("SNAPSHOT_PROOF", `${h.address}'s proof doesn't verify against the root, so it couldn't deposit`);
   checkOtherLp(s.otherLp, seen);
   return root;
+}
+
+// ---- LP credits, re-derived from the chain
+
+/** Arc's shared Uniswap V3 position manager, which minted every KAIRO pool position (docs/migrate/M1_1_REPORT.md). */
+export const ARC_V3_POSITION_MANAGER = getAddress("0x39654A85A4C05127f5Fd6ED22CAeC077A0fB1377");
+export const NPM_ABI = parseAbi([
+  "function ownerOf(uint256 tokenId) view returns (address)",
+  "function positions(uint256 tokenId) view returns (uint96 nonce, address operator, address token0, address token1, uint24 fee, int24 tickLower, int24 tickUpper, uint128 liquidity, uint256 feeGrowthInside0LastX128, uint256 feeGrowthInside1LastX128, uint128 tokensOwed0, uint128 tokensOwed1)",
+  "function decreaseLiquidity((uint256 tokenId, uint128 liquidity, uint256 amount0Min, uint256 amount1Min, uint256 deadline) params) payable returns (uint256 amount0, uint256 amount1)",
+  "function collect((uint256 tokenId, address recipient, uint128 amount0Max, uint128 amount1Max) params) payable returns (uint256 amount0, uint256 amount1)",
+  "function multicall(bytes[] data) payable returns (bytes[] results)",
+]);
+export const LP_POOL_ABI = parseAbi(["function token0() view returns (address)", "function token1() view returns (address)", "function fee() view returns (uint24)"]);
+
+/** What the chain says about one credited position at the snapshot block. Null where the read failed. */
+export interface LpReading {
+  owner: Address | null;
+  inPool: boolean;
+  /** The old token its owner would get back by the manager's own decreaseLiquidity and collect, read-only from the owner. */
+  value: bigint | null;
+}
+
+/**
+ * Round 8 review of T15: a credit moves old tokens from the pool's excluded side into a leaf, and the supply check can't see that move,
+ * because both sides of it are in the file. So with "include", nothing about a credit is taken from the file: the pool must be the
+ * migration's own sourcePool, on Arc the manager must be the shared one, and every credited position must belong to its owner at the
+ * snapshot block, sit in that pool, and give back exactly the credited amount through the manager's own collect.
+ */
+export function checkLpSource(lp: OtherLp, a: { chainId: number; sourcePool: Address }): void {
+  if (lp.pool !== getAddress(a.sourcePool)) bad("SNAPSHOT_LP_CHAIN", `the credits come from ${lp.pool}, and the migration's sourcePool() is ${a.sourcePool}. Only that pool is excluded for this`);
+  if (a.chainId === 5042 && lp.positionManager !== ARC_V3_POSITION_MANAGER) bad("SNAPSHOT_LP_CHAIN", `the positions are read from ${lp.positionManager}, not Arc's position manager ${ARC_V3_POSITION_MANAGER}. Another contract could report any amount`);
+}
+
+export function checkLpAgainstChain(lp: OtherLp, a: { chainId: number; sourcePool: Address; readings: ReadonlyMap<bigint, LpReading> }): number {
+  if (lp.decision !== "include") return 0;
+  checkLpSource(lp, a);
+  const seen = new Set<bigint>();
+  let checked = 0;
+  for (const p of lp.positions) {
+    if (!p.credited) continue;
+    if (seen.has(p.tokenId)) bad("SNAPSHOT_LP_CHAIN", `position ${p.tokenId} is credited twice`);
+    seen.add(p.tokenId);
+    const r = a.readings.get(p.tokenId);
+    if (!r) bad("SNAPSHOT_LP_CHAIN", `position ${p.tokenId} wasn't read`);
+    if (r!.owner === null) bad("SNAPSHOT_LP_CHAIN", `position ${p.tokenId} has no owner at the snapshot block: it doesn't exist there`);
+    if (r!.owner !== p.owner) bad("SNAPSHOT_LP_CHAIN", `position ${p.tokenId} belongs to ${r!.owner} at the snapshot block, and the snapshot credits ${p.owner}`);
+    if (!r!.inPool) bad("SNAPSHOT_LP_CHAIN", `position ${p.tokenId} isn't in ${lp.pool}`);
+    if (r!.value === null) bad("SNAPSHOT_LP_CHAIN", `position ${p.tokenId} couldn't be valued by the position manager's own collect at the snapshot block`);
+    if (r!.value !== p.kairo) bad("SNAPSHOT_LP_CHAIN", `position ${p.tokenId} gives back ${r!.value} raw at the snapshot block, and the snapshot credits ${p.kairo}`);
+    checked++;
+  }
+  return checked;
 }
 
 /** The chain's totalSupply at the snapshot block must be the recorded one. */

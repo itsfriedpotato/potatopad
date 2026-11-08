@@ -17,11 +17,11 @@
  */
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { createPublicClient, decodeEventLog, getAddress, http, isAddress, parseAbi, type Address, type Hex, type PublicClient } from "viem";
+import { createPublicClient, decodeEventLog, decodeFunctionResult, encodeFunctionData, getAddress, http, isAddress, maxUint128, maxUint256, parseAbi, type Address, type Hex, type PublicClient } from "viem";
 import { execThroughSafe, ForkFailed, startFork, stopFork } from "./fork-sim.js";
 import { safeMessage, withRetry } from "./lib.js";
 import { migrationProblem, migrationSummary } from "./migration-checks.js";
-import { checkBalances, checkOpenCall, checkOpened, checkSnapshot, checkSupply, checkUri, OPEN_ABI, openDepositsData, OpenRefused, OpenSimFailed, parseSnapshot, uriKeccak, utc, type OpenedEvent } from "./open-check-lib.js";
+import { checkBalances, checkLpAgainstChain, checkLpSource, checkOpenCall, checkOpened, checkSnapshot, checkSupply, checkUri, LP_POOL_ABI, NPM_ABI, OPEN_ABI, openDepositsData, OpenRefused, OpenSimFailed, parseSnapshot, uriKeccak, utc, type LpPosition, type LpReading, type OpenedEvent } from "./open-check-lib.js";
 import { SAFE_EXECUTION_FAILURE_TOPIC, SAFE_EXECUTION_SUCCESS_TOPIC } from "./own-launch.js";
 import { parseSafeTxFile, readSafeTxHash, SAFE_ABI, TxFileRefused } from "./safe-tx.js";
 
@@ -40,6 +40,7 @@ const MIGRATION = parseAbi([
   "function snapshotBlock() view returns (uint64)",
   "function snapshotUri() view returns (string)",
   "function depositEnd() view returns (uint256)",
+  "function sourcePool() view returns (address)",
 ]);
 const ERC20 = parseAbi(["function balanceOf(address) view returns (uint256)", "function totalSupply() view returns (uint256)"]);
 
@@ -49,6 +50,43 @@ async function balancesAt(client: PublicClient, token: Address, holders: readonl
     const batch = holders.slice(i, i + BALANCE_CONCURRENCY);
     const read = await Promise.all(batch.map((who) => withRetry(() => client.readContract({ address: token, abi: ERC20, functionName: "balanceOf", args: [who], blockNumber }))));
     batch.forEach((who, j) => out.set(who, read[j]));
+  }
+  return out;
+}
+
+/**
+ * Each credited position as the chain has it at the snapshot block: its owner, whether it sits in the pool, and what the position
+ * manager's own decreaseLiquidity and collect would give that owner back, read-only from the owner. Nothing here comes from the file.
+ */
+async function readCreditedPositions(client: PublicClient, a: { npm: Address; pool: Address; oldToken: Address; blockNumber: bigint; positions: readonly LpPosition[] }): Promise<Map<bigint, LpReading>> {
+  const { npm, pool, blockNumber } = a;
+  const at = { blockNumber };
+  const poolRead = <T>(functionName: "token0" | "token1" | "fee") => withRetry(() => client.readContract({ address: pool, abi: LP_POOL_ABI, functionName, ...at }) as Promise<T>);
+  const [token0, token1, fee] = await Promise.all([poolRead<Address>("token0"), poolRead<Address>("token1"), poolRead<number>("fee")]);
+  const side = getAddress(token0) === getAddress(a.oldToken) ? 0 : getAddress(token1) === getAddress(a.oldToken) ? 1 : -1;
+  if (side < 0) throw new OpenRefused("SNAPSHOT_LP_CHAIN", `the source pool ${pool} doesn't trade ${a.oldToken}`);
+  const out = new Map<bigint, LpReading>();
+  for (const p of a.positions) {
+    if (!p.credited || out.has(p.tokenId)) continue;
+    const owner = await client.readContract({ address: npm, abi: NPM_ABI, functionName: "ownerOf", args: [p.tokenId], ...at }).then((o) => getAddress(o), () => null);
+    const position = await client.readContract({ address: npm, abi: NPM_ABI, functionName: "positions", args: [p.tokenId], ...at }).catch(() => null);
+    const inPool = position !== null && getAddress(position[2]) === getAddress(token0) && getAddress(position[3]) === getAddress(token1) && position[4] === fee;
+    let value: bigint | null = null;
+    if (owner !== null && position !== null && inPool) {
+      const liquidity = position[7];
+      const calls: Hex[] = [];
+      if (liquidity > 0n) calls.push(encodeFunctionData({ abi: NPM_ABI, functionName: "decreaseLiquidity", args: [{ tokenId: p.tokenId, liquidity, amount0Min: 0n, amount1Min: 0n, deadline: maxUint256 }] }));
+      calls.push(encodeFunctionData({ abi: NPM_ABI, functionName: "collect", args: [{ tokenId: p.tokenId, recipient: owner, amount0Max: maxUint128, amount1Max: maxUint128 }] }));
+      try {
+        const { data } = await withRetry(() => client.call({ account: owner, to: npm, data: encodeFunctionData({ abi: NPM_ABI, functionName: "multicall", args: [calls] }), ...at }));
+        const results = decodeFunctionResult({ abi: NPM_ABI, functionName: "multicall", data: data ?? "0x" });
+        const [c0, c1] = decodeFunctionResult({ abi: NPM_ABI, functionName: "collect", data: results[results.length - 1] });
+        value = side === 0 ? c0 : c1;
+      } catch {
+        value = null;
+      }
+    }
+    out.set(p.tokenId, { owner, inPool, value });
   }
   return out;
 }
@@ -102,6 +140,14 @@ async function main(): Promise<number> {
   checkSupply(snapshot.totalSupply, supply, snapshot.snapshotBlock);
   const onChain = await balancesAt(client, snapshot.token, snapshot.holders.map((h) => h.address), snapshot.snapshotBlock);
   checkBalances(snapshot.holders, onChain, snapshot.otherLp.credits, snapshot.snapshotBlock);
+  // A credit can't be checked against balanceOf, so with "include" each one is re-derived from the position manager itself.
+  let lpChecked = 0;
+  if (snapshot.otherLp.decision === "include") {
+    const sourcePool = getAddress(await m<Address>("sourcePool"));
+    checkLpSource(snapshot.otherLp, { chainId, sourcePool });
+    const readings = await readCreditedPositions(client, { npm: snapshot.otherLp.positionManager, pool: sourcePool, oldToken, blockNumber: snapshot.snapshotBlock, positions: snapshot.otherLp.positions });
+    lpChecked = checkLpAgainstChain(snapshot.otherLp, { chainId, sourcePool, readings });
+  }
   const data = openDepositsData(root, snapshot.snapshotBlock, uri);
 
   const credited = [...snapshot.otherLp.credits.values()].reduce((s, v) => s + v, 0n);
@@ -113,6 +159,7 @@ async function main(): Promise<number> {
     `  2. Snapshot block ${snapshot.snapshotBlock}. Every leaf equals the holder's balanceOf at that block${snapshot.otherLp.decision === "include" ? " plus its LP credit" : ""}, ${snapshot.holders.length} of ${snapshot.holders.length} read. totalSupply there is ${supply}: included ${snapshot.includedTotal} + excluded ${snapshot.excludedTotal}.`,
     `  3. URI ${JSON.stringify(uri)}, ${uri.length} bytes, keccak ${uriKeccak(uri)}. Compare it with where the CSV, tree and root were published.`,
     `  4. KAIRO in other LP ranges of ${snapshot.otherLp.pool}: decision ${snapshot.otherLp.decision.toUpperCase()}, ${snapshot.otherLp.positions.length} positions holding ${snapshot.otherLp.kairoOutsideExcluded} raw, ${credited} raw credited to ${snapshot.otherLp.credits.size} leaves.${snapshot.otherLp.decision === "none" ? " None held any." : ""}`,
+    ...(snapshot.otherLp.decision === "include" ? [`     Every credit re-derived here, not taken from the file: ${lpChecked} positions, each its owner's at the snapshot block, in the migration's sourcePool, and giving back exactly the credited amount through ${snapshot.otherLp.positionManager}'s own collect.`] : []),
     `     The snapshot tool reconciled ${snapshot.reconciled.addresses} addresses against balanceOf over ${snapshot.reconciled.logs} Transfer logs.`,
     `  5. The caller is the Safe ${safe}, the migration's owner and only possible caller: a CALL to ${migration}, no value, no refund, at Safe nonce ${safeNonce}.`,
     `     Deposits then run for ${depositDuration} s. Once depositEnd + cancelGrace (${cancelGrace} s more) passes with the migration still Open, ANYONE can cancelStale it (PRD v1.0 ruling C5): the Safe must withdraw before then.`,

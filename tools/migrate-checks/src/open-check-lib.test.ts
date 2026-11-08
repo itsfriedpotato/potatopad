@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { getAddress, type Address, type Hex } from "viem";
-import { checkBalances, checkOpenCall, checkOpened, checkOtherLp, checkSnapshot, checkUri, openDepositsData, OpenRefused, OpenSimFailed, parseSnapshot, proofVerifies, standardLeaf, standardRoot, type OtherLp } from "./open-check-lib.js";
+import { ARC_V3_POSITION_MANAGER, checkBalances, checkLpAgainstChain, checkOpenCall, checkOpened, checkOtherLp, checkSnapshot, checkUri, openDepositsData, OpenRefused, OpenSimFailed, parseSnapshot, proofVerifies, standardLeaf, standardRoot, type LpReading, type OtherLp } from "./open-check-lib.js";
 import type { SafeTx } from "./safe-tx.js";
 
 const fixture = JSON.parse(readFileSync(new URL("../../../contracts-migrate/test/fixtures/merkle-parity.json", import.meta.url), "utf8")) as { chainId: number; token: string; snapshotBlock: string; root: Hex; holderCount: number; includedTotal: string; excludedTotal: string; totalSupply: string; holders: Array<{ address: string; balance: string; proof: Hex[] }> };
@@ -121,4 +121,26 @@ test("the fork must show exactly what was checked", () => {
   assert.throws(() => checkOpened({ ...ok, phase: 5 }, w), sim("SIM_STATE"));
   assert.throws(() => checkOpened({ ...ok, snapshotUri: "ipfs://y" }, w), sim("SIM_STATE"));
   assert.throws(() => checkOpened({ ...ok, depositEnd: ok.depositEnd + 1n }, w), sim("SIM_STATE"));
+});
+
+test("round 8 review: with include, every credit is re-derived from the chain, and nothing about it is taken from the file", () => {
+  const POOLX = getAddress("0x00000000000000000000000000000000000000d4");
+  const OWNER = getAddress("0x00000000000000000000000000000000000000a1");
+  const OTHER = getAddress("0x00000000000000000000000000000000000000b2");
+  const lp: OtherLp = { decision: "include", pool: POOLX, positionManager: ARC_V3_POSITION_MANAGER, kairoOutsideExcluded: 42n, positions: [{ tokenId: 1n, owner: OWNER, kairo: 42n, credited: true }], credits: new Map([[OWNER, 42n]]) };
+  const reading = (r: Partial<LpReading> = {}) => new Map([[1n, { owner: OWNER, inPool: true, value: 42n, ...r }]]);
+  const ok = { chainId: 5042, sourcePool: POOLX, readings: reading() };
+  assert.equal(checkLpAgainstChain(lp, ok), 1);
+  assert.equal(checkLpAgainstChain({ ...lp, decision: "exclude" }, { ...ok, readings: new Map() }), 0, "exclude and none credit nothing, so there is nothing to re-derive");
+  const chainRefused = (o: Parameters<typeof checkLpAgainstChain>[1], l: OtherLp = lp) => assert.throws(() => checkLpAgainstChain(l, o), refused("SNAPSHOT_LP_CHAIN"));
+  chainRefused({ ...ok, sourcePool: OTHER });
+  chainRefused(ok, { ...lp, positionManager: OTHER });
+  assert.equal(checkLpAgainstChain({ ...lp, positionManager: OTHER }, { ...ok, chainId: 31337 }), 1, "the manager is pinned on Arc only");
+  chainRefused({ ...ok, readings: reading({ value: 43n }) });
+  chainRefused({ ...ok, readings: reading({ owner: OTHER }) });
+  chainRefused({ ...ok, readings: reading({ owner: null }) });
+  chainRefused({ ...ok, readings: reading({ inPool: false }) });
+  chainRefused({ ...ok, readings: reading({ value: null }) });
+  chainRefused({ ...ok, readings: new Map() });
+  chainRefused(ok, { ...lp, positions: [...lp.positions, ...lp.positions] });
 });

@@ -170,9 +170,9 @@ Fixed round 8's Migrate items on `fix/r8-migrate`, from `arc-chain` `675734cb`. 
 
 - C5 accepted by the owner, not fixed. Contract source unchanged: `d2aa158d...`.
 - T13: the relay is node with the tsx loader, takes the endpoint on stdin, and exits when its parent goes; every fork proof waits for its children and exits. Proven with mutants on Linux and Windows.
-- T14: new `open-check` for `openDeposits`; PRD §5 step 3 corrected in place (the Safe calls it); Q11 is a gate until open-check is signed off.
+- T14: new `open-check` for `openDeposits`, which with `--other-lp include` re-derives every LP credit from the chain; PRD §5 step 3 corrected in place (the Safe calls it); Q11 is a gate until open-check is signed off.
 - T15: the snapshot refuses repeated logs and reconciles every address with `balanceOf`; `sell-floor` signs a sale with a deadline; KAIRO in other LP positions is valued, proven whole and needs `--other-lp include|exclude` (O13, for M); viem 2.57.13.
 - T18: the deploy test holds with `ARC_PORTAL` pinned or not; durations are seconds; `cancelStale` on day 44 is ruling C5, documented.
 - "M1.7 as ruled" isn't written down anywhere: open, asked the lead.
-- Tests: forge 194 passed, 0 failed, 20 skipped (fork lane, no RPC). Unit 139 and 20. Linux: snapshot `prove:local` pass, `prove:step10` 32, `prove:open-check` 44; checks `prove:local` fails as it did before (anvil's `anvil_mine`). Fork proofs not run (no real RPC).
+- Tests: forge 194 passed, 0 failed, 20 skipped (fork lane, no RPC). Unit 140 and 20. Linux: snapshot `prove:local` pass, `prove:step10` 32, `prove:open-check` 49; checks `prove:local` fails as it did before (anvil's `anvil_mine`). Fork proofs not run (no real RPC).
 - Nothing deployed, broadcast, signed or pushed but this branch.

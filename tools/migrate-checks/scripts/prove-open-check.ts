@@ -32,6 +32,8 @@ const TOKEN = artifact("MockERC20.sol", "MockERC20");
 const POOL = artifact("MockSwapVenues.sol", "MockSourcePool");
 const MANAGER = artifact("MockSwapVenues.sol", "MockPoolManager");
 const PORTAL = artifact("MockSwapVenues.sol", "MockPortal");
+const LP_POOL = artifact("MockLpVenue.sol", "MockLpPool");
+const LP_NPM = artifact("MockLpVenue.sol", "MockPositionManager");
 const tmp = mkdtempSync(join(tmpdir(), "open-check-"));
 
 const DEPLOYER = getAddress("0x000000000000000000000000000000000000de91");
@@ -145,6 +147,11 @@ async function main() {
   const mig = await migrationDeploy(SAFE);
   const opened = await migrationDeploy(SAFE);
   const otherOwned = await migrationDeploy(OTHER_SAFE);
+  // Round 8 review of T15: an LP position of holders[5] in a pool that a second migration sells into, so its credit can be re-derived.
+  const lpPool = (await deploy(LP_POOL, [oldT, usdc, 10_000])).address;
+  const npm = (await deploy(LP_NPM, [lpPool])).address;
+  await tx(DEPLOYER, npm, encodeFunctionData({ abi: LP_NPM.abi as Abi, functionName: "mint", args: [holders[5], -200, 200, 1_000n, 42n, 0n] }));
+  const migLp = await deploy(MIG, [oldT, usdc, lpPool, portal, SAFE, 14n * 86_400n, 90n * 86_400n, 2500, 30n * 86_400n]);
   const snapshotBlock = await client.getBlockNumber({ cacheTime: 0 });
   // After the snapshot: must not count. A leaf at the head balance would be wrong.
   await tx(holders[2], oldT, encodeFunctionData({ abi: ERC20, functionName: "transfer", args: [holders[3], 500n * 10n ** 18n] }));
@@ -152,7 +159,7 @@ async function main() {
   const balance = (who: Address, blockNumber: bigint) => client.readContract({ address: oldT, abi: ERC20, functionName: "balanceOf", args: [who], blockNumber });
   const supply = await client.readContract({ address: oldT, abi: ERC20, functionName: "totalSupply", blockNumber: snapshotBlock });
   const atSnapshot = await Promise.all(holders.map(async (h) => [h, await balance(h, snapshotBlock)] as const));
-  const excludedAt = await balance(pool, snapshotBlock);
+  const excludedAt = (await balance(pool, snapshotBlock)) + (await balance(lpPool, snapshotBlock));
 
   /** A proofs.json as migrate-snapshot writes it, from these leaves, with the OpenZeppelin library. */
   const NONE_LP = { decision: "none", pool, positionManager: OUTSIDER, kairoOutsideExcluded: "0", positions: [] as unknown[], credits: [] as unknown[] };
@@ -256,11 +263,23 @@ async function main() {
   // An LP credit: the leaf is the wallet balance plus the credit, and only "include" may credit.
   const [lpHolder, lpWallet] = leaves[5];
   const credited = leaves.map(([a, b]) => [a, a === lpHolder ? b + 42n : b] as const);
-  const includeLp = { decision: "include", pool, positionManager: OUTSIDER, kairoOutsideExcluded: "42", positions: [{ tokenId: "7", owner: lpHolder, kairo: "42", credited: true }], credits: [{ address: lpHolder, amount: "42" }] };
-  const included = run(base({ snapshot: writeSnapshot("include", credited, { excluded: excludedAt - 42n, otherLp: includeLp }) }).concat("--expected"));
-  expectRun(included, 0, /decision INCLUDE, 1 positions holding 42 raw, 42 raw credited to 1 leaves/, `include: ${lpHolder} leaf ${lpWallet} + 42 credited passes, and the decision is printed`);
-  expectRun(run(base({ snapshot: writeSnapshot("include-missing", leaves, { otherLp: includeLp }) }).concat("--expected")), 2, /SNAPSHOT_BALANCE/, "include, but the credit never reached the leaf: refused, SNAPSHOT_BALANCE");
-  expectRun(run(base({ snapshot: writeSnapshot("exclude-credit", credited, { excluded: excludedAt - 42n, otherLp: { ...includeLp, decision: "exclude" } }) }).concat("--expected")), 2, /SNAPSHOT_LP/, "exclude, with a credit anyway: refused, SNAPSHOT_LP");
+  const lpOf = (tokenId: string, owner: Address, kairo: bigint, o: { pool?: Address; positionManager?: Address } = {}) => ({ decision: "include", pool: o.pool ?? lpPool, positionManager: o.positionManager ?? npm, kairoOutsideExcluded: kairo.toString(), positions: [{ tokenId, owner, kairo: kairo.toString(), credited: true }], credits: [{ address: owner, amount: kairo.toString() }] });
+  const includeLp = lpOf("1", lpHolder, 42n);
+  const lpBase = (snapshot: string) => base({ migration: migLp, snapshot }).concat("--expected");
+  const included = run(lpBase(writeSnapshot("include", credited, { excluded: excludedAt - 42n, otherLp: includeLp })));
+  expectRun(included, 0, /decision INCLUDE, 1 positions holding 42 raw, 42 raw credited to 1 leaves/, `include: ${lpHolder} leaf ${lpWallet} + its real 42 in the pool passes, and the decision is printed`);
+  assert(/Every credit re-derived here, not taken from the file: 1 positions/.test(included.stdout), "include must say the credit was re-derived on chain");
+  expectRun(run(lpBase(writeSnapshot("include-missing", leaves, { otherLp: includeLp }))), 2, /SNAPSHOT_BALANCE/, "include, but the credit never reached the leaf: refused, SNAPSHOT_BALANCE");
+  expectRun(run(lpBase(writeSnapshot("exclude-credit", credited, { excluded: excludedAt - 42n, otherLp: { ...includeLp, decision: "exclude" } }))), 2, /SNAPSHOT_LP/, "exclude, with a credit anyway: refused, SNAPSHOT_LP");
+  // A credit is taken out of the excluded side, which the supply check can't see. Each of these is consistent with itself, and the library's own root.
+  const inflated = leaves.map(([a, b]) => [a, a === lpHolder ? b + 43n : b] as const);
+  expectRun(run(lpBase(writeSnapshot("include-inflated", inflated, { excluded: excludedAt - 43n, otherLp: lpOf("1", lpHolder, 43n) }))), 2, /SNAPSHOT_LP_CHAIN: position 1 gives back 42 raw at the snapshot block, and the snapshot credits 43/, "include, a self-consistent file crediting one raw unit more than the position holds: refused, SNAPSHOT_LP_CHAIN");
+  const [thief] = leaves[6];
+  const stolen = leaves.map(([a, b]) => [a, a === thief ? b + 42n : b] as const);
+  expectRun(run(lpBase(writeSnapshot("include-owner", stolen, { excluded: excludedAt - 42n, otherLp: lpOf("1", thief, 42n) }))), 2, /SNAPSHOT_LP_CHAIN: position 1 belongs to/, "include, the real position credited to someone else: refused, SNAPSHOT_LP_CHAIN");
+  expectRun(run(lpBase(writeSnapshot("include-invented", credited, { excluded: excludedAt - 42n, otherLp: lpOf("99", lpHolder, 42n) }))), 2, /SNAPSHOT_LP_CHAIN: position 99 has no owner/, "include, a position that doesn't exist: refused, SNAPSHOT_LP_CHAIN");
+  expectRun(run(base({ snapshot: writeSnapshot("include-pool", credited, { excluded: excludedAt - 42n, otherLp: includeLp }) }).concat("--expected")), 2, /SNAPSHOT_LP_CHAIN: the credits come from .*sourcePool/, "include, from a pool that isn't the migration's sourcePool: refused, SNAPSHOT_LP_CHAIN");
+  expectRun(run(lpBase(writeSnapshot("include-manager", credited, { excluded: excludedAt - 42n, otherLp: lpOf("1", lpHolder, 42n, { positionManager: OUTSIDER }) }))), 2, /SNAPSHOT_LP_CHAIN: position 1 has no owner/, "include, positions read from a contract that isn't the manager: refused, SNAPSHOT_LP_CHAIN");
 
   // ---- the migration and the caller
   expectRun(run(base({ safe: OTHER_SAFE }).concat("--expected")), 2, /OWNER_NOT_SAFE/, "--safe that isn't the migration's owner: refused, OWNER_NOT_SAFE");
