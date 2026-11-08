@@ -21,6 +21,14 @@ contract DeployWithPinnedPortal is DeployArgusMigration {
     }
 }
 
+/// The real script, unmodified, with one read-only accessor for the Portal it pins. The pin is a constant in the script
+/// (`ARC_PORTAL`), not an environment value, so this is the only way a test can know which case applies today.
+contract ReadArcPin is DeployArgusMigration {
+    function arcPin() external view returns (address) {
+        return _arcPortal();
+    }
+}
+
 /// @dev One test function on purpose. vm.setEnv is process-wide and forge runs test functions in parallel, so
 ///      separate functions overwrite each other's environment (measured: 3 of 6 failed on each other's values).
 contract DeployScriptTest is Test {
@@ -186,10 +194,29 @@ contract DeployScriptTest is Test {
         script.run();
     }
 
-    /// The real script, unmodified, can't deploy to Arc until Portal 9's address is pinned in a reviewed commit.
+    /// Round 8 T18: this used to assume `ARC_PORTAL` is zero, so pinning it (AA1, a launch gate) failed the whole test.
+    /// Now both cases hold whatever the constant is: an unpinned script refuses Arc, and the real script either refuses
+    /// (unpinned today) or accepts only its own pin.
     function _r13_arc_refusesUntilThePortalIsPinned() internal {
+        DeployWithPinnedPortal unpinned = new DeployWithPinnedPortal(address(0));
         vm.expectRevert(abi.encodeWithSelector(DeployArgusMigration.ExpectedAddressNotPinned.selector, "portal", ARC_CHAIN_ID));
+        unpinned.run();
+
+        address pin = new ReadArcPin().arcPin();
+        if (pin == address(0)) {
+            vm.expectRevert(abi.encodeWithSelector(DeployArgusMigration.ExpectedAddressNotPinned.selector, "portal", ARC_CHAIN_ID));
+            script.run();
+            return;
+        }
+        // Pinned: any other Portal is refused by name, even one wired to Arc's PoolManager.
+        vm.expectRevert(abi.encodeWithSelector(DeployArgusMigration.UnexpectedAddress.selector, "MIGRATE_PORTAL", address(arcPortal), pin));
         script.run();
+        // And the pin itself deploys, once it answers Arc's PoolManager (MockPortal's is an immutable, so its code carries it).
+        vm.etch(pin, address(arcPortal).code);
+        vm.setEnv("MIGRATE_PORTAL", vm.toString(pin));
+        ArgusMigration m = script.run();
+        assertEq(m.portal(), pin);
+        assertEq(m.poolManager(), ARC_PM);
     }
 
     function _r13_arc_expectedAddresses() internal {

@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { LAUNCH_SELECTOR } from "../src/own-launch.js";
+import { stopChild, TSX_NODE } from "./children.js";
 import { createPublicClient, encodeAbiParameters, encodeFunctionData, getAddress, http, keccak256, parseAbi, type Abi, type Address, type Hex, type PublicClient } from "viem";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -143,7 +144,7 @@ async function withdrawnMigration(client: PublicClient, opts: { deposit?: boolea
 }
 
 function planner(rpc: string | undefined, args: string[]) {
-  const r = spawnSync("npx", ["tsx", "src/plan-step10.ts", ...args], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
+  const r = spawnSync(process.execPath, [...TSX_NODE, "src/plan-step10.ts", ...args], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
   if (rpc) assert(!(r.stdout + r.stderr).includes(rpc), "the RPC URL reached the output");
   return r;
 }
@@ -371,7 +372,8 @@ main()
     console.error(error instanceof Error ? error.message.replace(/https?:\/\/\S+/g, "<url>") : error);
     process.exitCode = 1;
   })
-  .finally(() => {
-    for (const a of anvils) a.kill();
+  .finally(async () => {
+    await Promise.all(anvils.map(stopChild));
     rmSync(tmp, { recursive: true, force: true });
+    process.exit(process.exitCode ?? 0);
   });

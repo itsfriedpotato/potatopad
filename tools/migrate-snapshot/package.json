@@ -12,7 +12,7 @@
   },
   "dependencies": {
     "@openzeppelin/merkle-tree": "1.0.8",
-    "viem": "2.57.14"
+    "viem": "2.57.13"
   },
   "devDependencies": {
     "@types/node": "26.6.6",

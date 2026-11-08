@@ -7,16 +7,15 @@
  * The planner is pointed at this fork as if it were Arc. Everything is sent to the local fork, and ARC_RPC_URL only serves
  * reads to it. Prerequisite: `forge build` in contracts-migrate, and arc-anvil at ~/.arc-foundry/v0.8.0-2/bin (or ARC_ANVIL).
  */
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { createServer } from "node:net";
-import { homedir, tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { concatHex, createPublicClient, decodeFunctionData, encodeAbiParameters, encodeDeployData, encodeFunctionData, getAddress, http, keccak256, parseAbi, parseAbiParameters, parseEventLogs, type Abi, type Address, type Hex, type PublicClient, type TransactionReceipt } from "viem";
+import { concatHex, decodeFunctionData, encodeAbiParameters, encodeDeployData, encodeFunctionData, getAddress, keccak256, parseAbi, parseAbiParameters, parseEventLogs, type Abi, type Address, type Hex, type TransactionReceipt } from "viem";
 import { LAUNCHED_TOPIC, PORTAL_EVENTS } from "../src/own-launch.js";
-import { scrubbedEnv } from "../src/rpc-relay.js";
-import { startRelayProcess } from "./relay-process.js";
+import { exitAfterStopping, startArcFork } from "./arc-fork-node.js";
+import { TSX_NODE } from "./children.js";
 import { deployPortal9Line, PM, PORTAL, TEAM, USDC, type SendTx } from "./portal9-line.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -68,39 +67,12 @@ const pass = (name: string) => {
   cases++;
   console.log(`  ok ${String(cases).padStart(2)}. ${name}`);
 };
-const freePort = () =>
-  new Promise<number>((ok, no) => {
-    const s = createServer();
-    s.once("error", no);
-    s.listen(0, "127.0.0.1", () => {
-      const { port } = s.address() as { port: number };
-      s.close(() => ok(port));
-    });
-  });
 
-let node: ChildProcess | undefined;
-let relay: Awaited<ReturnType<typeof startRelayProcess>> | undefined;
 
 async function main() {
   const upstream = process.env.ARC_RPC_URL;
   if (!upstream) throw new Error("ARC_RPC_URL is not set, so nothing was proven");
-  const binary = process.env.ARC_ANVIL ?? join(homedir(), ".arc-foundry/v0.8.0-2/bin/arc-anvil");
-  if (!existsSync(binary)) throw new Error(`arc-anvil not found at ${binary}. Plain anvil can't run Arc's USDC precompile, so this proof needs it`);
-  const port = await freePort();
-  console.log(`arc-anvil on 127.0.0.1:${port}, fork of Arc at block ${PIN}`);
-  relay = await startRelayProcess(upstream);
-  node = spawn(binary, ["--fork-url", relay.url, "--fork-block-number", PIN.toString(), "--port", String(port), "--host", "127.0.0.1", "--auto-impersonate", "--silent", "--retries", "20", "--timeout", "60000", "--no-storage-caching"], { stdio: "ignore", env: scrubbedEnv() });
-  const rpc = `http://127.0.0.1:${port}`;
-  const client = createPublicClient({ transport: http(rpc, { timeout: 300_000, retryCount: 0 }) }) as PublicClient;
-  for (let i = 0; ; i++) {
-    try {
-      await client.getBlockNumber();
-      break;
-    } catch (error) {
-      if (i > 300) throw error;
-      await new Promise((r) => setTimeout(r, 200));
-    }
-  }
+  const { rpcUrl: rpc, client } = await startArcFork(upstream, PIN);
   assert((await client.getChainId()) === 5042, "not Arc");
   const raw = (method: string, params: unknown[]) => client.request({ method: method as never, params: params as never });
   const send = async (from: Address, to: Address | null, data: Hex) => {
@@ -207,7 +179,7 @@ async function main() {
   };
   const planner = async (args: string[], o: { keepLineSafe?: boolean } = {}) => {
     if (!o.keepLineSafe) await setLineSafe(getAddress(args[args.indexOf("--safe") + 1]));
-    const r = spawnSync("npx", ["tsx", "src/plan-step10.ts", ...args], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
+    const r = spawnSync(process.execPath, [...TSX_NODE, "src/plan-step10.ts", ...args], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
     assert(!(r.stdout + r.stderr).includes(upstream), "the upstream URL reached the output");
     return r;
   };
@@ -545,7 +517,7 @@ async function main() {
   // ---- round 4 M-1: --preflight, in any phase, before anything irreversible
   const preflightArgs = (m: Address) => ["--preflight", "--migration", m, "--safe", migInfo.get(m)!.safe, "--portal", portal, "--migration-deploy-tx", migInfo.get(m)!.deployTx];
   await setLineSafe(safe);
-  const preflightGood = spawnSync("npx", ["tsx", "src/plan-step10.ts", ...preflightArgs(mig)], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
+  const preflightGood = spawnSync(process.execPath, [...TSX_NODE, "src/plan-step10.ts", ...preflightArgs(mig)], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
   assert(preflightGood.status === 0 && /PREFLIGHT OK/.test(preflightGood.stdout), `preflight: ${preflightGood.status} ${preflightGood.stderr}`);
   assert(/phase 2 /.test(preflightGood.stdout) && /claimDuration 7776000 s, 90 days/.test(preflightGood.stdout) && /THE PORTAL IS NOT PINNED/.test(preflightGood.stdout), "round 5 M-2: preflight must print the phase, every immutable and the Portal caveat");
   pass("round 4 M-1: --preflight on a good deployment: exit 0, with no launch to cite yet");
@@ -554,9 +526,9 @@ async function main() {
   await setLineSafe(runs[1].safe);
   needs(await planner(preflightArgs(mig), { keepLineSafe: true }), /OWNER_NOT_LINE_SAFE/, "round 4 M-1: --preflight on an owner that isn't the Portal's admin Safe: refused before anything irreversible");
   needs(await planner(preflightArgs(forged), { keepLineSafe: true }), /MIGRATION_PROVENANCE/, "round 4 M-1: --preflight on the forgery: refused");
-  const preflightMixed = spawnSync("npx", ["tsx", "src/plan-step10.ts", ...preflightArgs(mig), "--new-token", token], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
+  const preflightMixed = spawnSync(process.execPath, [...TSX_NODE, "src/plan-step10.ts", ...preflightArgs(mig), "--new-token", token], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
   assert(preflightMixed.status === 1, `--preflight with a plan's inputs: ${preflightMixed.status}`);
-  const preflightAck = spawnSync("npx", ["tsx", "src/plan-step10.ts", ...preflightArgs(mig), "--ack-dev-buy-short", "1"], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
+  const preflightAck = spawnSync(process.execPath, [...TSX_NODE, "src/plan-step10.ts", ...preflightArgs(mig), "--ack-dev-buy-short", "1"], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
   assert(preflightAck.status === 1, `--preflight with a statement: ${preflightAck.status}`);
   pass("--preflight with a plan's inputs: exit 1");
 
@@ -614,8 +586,4 @@ main()
     console.error(error instanceof Error ? error.message.replace(/https?:\/\/\S+/g, "<url>") : error);
     process.exitCode = 1;
   })
-  .finally(() => {
-    node?.kill();
-    relay?.stop();
-    rmSync(tmp, { recursive: true, force: true });
-  });
+  .finally(() => exitAfterStopping(() => rmSync(tmp, { recursive: true, force: true })));

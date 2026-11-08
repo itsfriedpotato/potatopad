@@ -8,14 +8,14 @@
  *
  *   ARC_RPC_URL=... npx tsx scripts/prove-sell-floor.ts
  */
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { concatHex, createPublicClient, encodeAbiParameters, encodeDeployData, encodeFunctionData, formatUnits, getAddress, http, keccak256, parseAbi, parseAbiParameters, type Abi, type Address, type Hex, type PublicClient } from "viem";
-import { freePort, scrubbedEnv } from "../src/rpc-relay.js";
-import { startRelayProcess } from "./relay-process.js";
+import { concatHex, encodeAbiParameters, encodeDeployData, encodeFunctionData, formatUnits, getAddress, keccak256, parseAbi, parseAbiParameters, type Abi, type Address, type Hex } from "viem";
+import { exitAfterStopping, startArcFork } from "./arc-fork-node.js";
+import { TSX_NODE } from "./children.js";
 import { deployPortal9Line, USDC } from "./portal9-line.js";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -44,29 +44,11 @@ const pass = (name: string) => {
   cases++;
   console.log(`  ok ${String(cases).padStart(2)}. ${name}`);
 };
-let node: ChildProcess | undefined;
-let relay: Awaited<ReturnType<typeof startRelayProcess>> | undefined;
 
 async function main() {
   const upstream = process.env.ARC_RPC_URL;
   if (!upstream) throw new Error("ARC_RPC_URL is not set, so nothing was proven");
-  const binary = process.env.ARC_ANVIL ?? join(homedir(), ".arc-foundry/v0.8.0-2/bin/arc-anvil");
-  if (!existsSync(binary)) throw new Error(`arc-anvil not found at ${binary}`);
-  relay = await startRelayProcess(upstream);
-  const port = await freePort();
-  console.log(`arc-anvil on 127.0.0.1:${port}, fork of Arc at block ${PIN}`);
-  node = spawn(binary, ["--fork-url", relay.url, "--fork-block-number", PIN.toString(), "--port", String(port), "--host", "127.0.0.1", "--auto-impersonate", "--silent", "--retries", "20", "--timeout", "60000", "--no-storage-caching"], { stdio: "ignore", env: scrubbedEnv() });
-  const rpc = `http://127.0.0.1:${port}`;
-  const client = createPublicClient({ transport: http(rpc, { timeout: 300_000, retryCount: 0 }) }) as PublicClient;
-  for (let i = 0; ; i++) {
-    try {
-      await client.getBlockNumber();
-      break;
-    } catch (error) {
-      if (i > 300) throw error;
-      await new Promise((r) => setTimeout(r, 200));
-    }
-  }
+  const { rpcUrl: rpc, client } = await startArcFork(upstream, PIN);
   assert((await client.getChainId()) === 5042, "not Arc");
   const raw = (method: string, params: unknown[]) => client.request({ method: method as never, params: params as never });
   const tx = async (from: Address, to: Address | null, data: Hex, what: string) => {
@@ -77,7 +59,7 @@ async function main() {
   };
   const balance = (token: Address, who: Address) => client.readContract({ address: token, abi: ERC20, functionName: "balanceOf", args: [who] });
   const run = (args: string[], env: Record<string, string> = { ARC_RPC_URL: rpc }) => {
-    const r = spawnSync("npx", ["tsx", "src/sell-floor.ts", ...args], { cwd: root, env: { ...process.env, ...env }, encoding: "utf8" });
+    const r = spawnSync(process.execPath, [...TSX_NODE, "src/sell-floor.ts", ...args], { cwd: root, env: { ...process.env, ...env }, encoding: "utf8" });
     assert(!(r.stdout + r.stderr).includes(upstream), "the upstream URL reached the output");
     return r;
   };
@@ -147,6 +129,24 @@ async function main() {
   assert(paid === BigInt(floor.expectedUsdcOut), `tool ${floor.expectedUsdcOut}, real ${paid}`);
   await raw("evm_revert", [snap]);
   pass(`the printed calldata sold ${formatUnits(DEPOSIT, 18)} KAIRO for ${formatUnits(paid, 6)} USDC, equal to the tool to the raw unit`);
+
+  // ---- round 8 T15: the signed sale has a deadline, and past it the router refuses the very same calldata
+  const head = (await client.getBlock()).timestamp;
+  assert(floor.deadline !== null && BigInt(floor.deadline) > head && BigInt(floor.deadline) <= head + 900n, `the default deadline should be within 15 minutes of the read: ${floor.deadline}, head ${head}`);
+  assert(floor.swapData.startsWith("0x5ae401dc") && floor.swapData.includes(floor.innerSwapData.slice(2)), "the printed swap isn't multicall(deadline, [the exactInputSingle])");
+  assert(/DEADLINE \d+: 900 s after this block/.test(clean.stdout) && !/NO DEADLINE:/.test(clean.stdout), "the output must state the deadline");
+  const snapLate = (await raw("evm_snapshot", [])) as Hex;
+  await tx(SAFE, KAIRO, floor.approveData, "printed approve");
+  await raw("evm_setNextBlockTimestamp", [Number(BigInt(floor.deadline) + 1n)]);
+  const lateHash = (await raw("eth_sendTransaction", [{ from: SAFE, to: ROUTER, data: floor.swapData, gas: "0x1BA8140" }])) as Hex;
+  const late = await client.waitForTransactionReceipt({ hash: lateHash, timeout: 300_000 });
+  assert(late.status === "reverted", "past its deadline the printed sale must revert");
+  assert((await balance(KAIRO, SAFE)) >= DEPOSIT, "the reverted sale must leave the KAIRO in the Safe");
+  await raw("evm_revert", [snapLate]);
+  pass("round 8 T15: the printed sale is multicall(deadline, [exactInputSingle]), 15 minutes by default, and one second past it the router reverts it with the KAIRO left in the Safe");
+  expect(run([...signing, "--deadline-seconds", "86401"]), 1, /--deadline-seconds must be from 1 to 86400/, "round 8 T15: a deadline past a day is refused");
+  expect(run([...signing, "--deadline-seconds", "0"]), 1, /--deadline-seconds must be from 1 to 86400/, "round 8 T15: a deadline of 0 s is refused");
+  expect(run(["--rehearsal", "--amount", DEPOSIT.toString(), "--deadline-seconds", "60"]), 1, /doesn't apply to --rehearsal/, "round 8 T15: --deadline-seconds doesn't apply to --rehearsal");
 
   // ---- inputs
   expect(run(signing.map((v) => (v === DEPOSIT.toString() ? (DEPOSIT - 1n).toString() : v))), 2, /not what the migration withdrew/, "round 1 L-5: one base unit less than withdrawnAmount is refused");
@@ -236,8 +236,4 @@ main()
     console.error(error instanceof Error ? error.message.replace(/https?:\/\/\S+/g, "<url>") : error);
     process.exitCode = 1;
   })
-  .finally(() => {
-    node?.kill();
-    relay?.stop();
-    rmSync(tmp, { recursive: true, force: true });
-  });
+  .finally(() => exitAfterStopping(() => rmSync(tmp, { recursive: true, force: true })));

@@ -1,0 +1,303 @@
+/**
+ * Round 8 T14: what open-check refuses, with no I/O, so every rule can be unit tested. open-check.ts reads the chain and calls this.
+ *
+ * openDeposits(root, snapshotBlock, uri) can be called once, by the owner only, and fixes all three for good
+ * (contracts-migrate/src/ArgusMigration.sol:251-263). The owner is the Portal 9 admin Safe, so the Safe is the caller. A wrong root
+ * can't be corrected: the only way out is cancel(), which ends the migration. So nothing here is a warning, everything is a refusal.
+ *
+ * The root is rebuilt here from the snapshot's own leaves, the way @openzeppelin/merkle-tree's StandardMerkleTree builds it, with viem
+ * only: a different library reaching the same root is the point. The leaf is the contract's (ArgusMigration.sol:574).
+ */
+import { concatHex, decodeFunctionData, encodeAbiParameters, encodeFunctionData, getAddress, isAddress, keccak256, parseAbi, parseAbiParameters, toBytes, type Address, type Hex } from "viem";
+import { refundProblem, type SafeTx } from "./safe-tx.js";
+
+export type OpenCode =
+  | "SNAPSHOT_FILE"
+  | "SNAPSHOT_OLD"
+  | "SNAPSHOT_CHAIN"
+  | "SNAPSHOT_TOKEN"
+  | "SNAPSHOT_BLOCK"
+  | "SNAPSHOT_DUPLICATE"
+  | "SNAPSHOT_TOTALS"
+  | "SNAPSHOT_ROOT"
+  | "SNAPSHOT_PROOF"
+  | "SNAPSHOT_SUPPLY"
+  | "SNAPSHOT_BALANCE"
+  | "SNAPSHOT_LP"
+  | "URI"
+  | "MIGRATION"
+  | "WRONG_PHASE"
+  | "NOT_A_SAFE"
+  | "NOT_THE_MIGRATION"
+  | "DELEGATECALL"
+  | "NONZERO_VALUE"
+  | "REFUND_FIELDS"
+  | "SAFE_TX_GAS"
+  | "STALE_NONCE"
+  | "NOT_OPEN_DEPOSITS"
+  | "CALLDATA_ROOT"
+  | "CALLDATA_BLOCK"
+  | "CALLDATA_URI"
+  | "NON_CANONICAL_CALLDATA";
+
+export class OpenRefused extends Error {
+  constructor(
+    readonly code: OpenCode,
+    message: string,
+  ) {
+    super(`${code}: ${message}`);
+  }
+}
+
+export type OpenSimCode = "SIM_REVERTED" | "SIM_SAFE_FAILED" | "SIM_EVENT" | "SIM_STATE";
+export class OpenSimFailed extends Error {
+  constructor(
+    readonly code: OpenSimCode,
+    message: string,
+  ) {
+    super(`${code}: ${message}`);
+  }
+}
+
+export const OPEN_ABI = parseAbi([
+  "function openDeposits(bytes32 root, uint64 snapshotBlock_, string uri)",
+  "event DepositsOpened(bytes32 root, uint64 snapshotBlock, string uri, uint256 depositEnd)",
+]);
+
+// ---- the OpenZeppelin StandardMerkleTree, rebuilt
+
+/** ArgusMigration._verify's leaf: keccak256(bytes.concat(keccak256(abi.encode(holder, snapshotBalance)))). */
+export function standardLeaf(address: Address, balance: bigint): Hex {
+  return keccak256(keccak256(encodeAbiParameters(parseAbiParameters("address,uint256"), [address, balance])));
+}
+
+const byValue = (a: Hex, b: Hex) => (BigInt(a) < BigInt(b) ? -1 : BigInt(a) > BigInt(b) ? 1 : 0);
+/** OpenZeppelin's commutative pair hash, as MerkleProof uses it. */
+export const hashPair = (a: Hex, b: Hex): Hex => keccak256(concatHex([a, b].sort(byValue)));
+
+/**
+ * StandardMerkleTree.of(values, ["address","uint256"]) with sortLeaves on, its default: leaves sorted by hash, laid out at the end of
+ * an array of 2n - 1 nodes in reverse, each parent the pair hash of its children at 2i + 1 and 2i + 2. The root is node 0.
+ */
+export function standardRoot(entries: ReadonlyArray<{ address: Address; balance: bigint }>): Hex {
+  if (entries.length === 0) throw new OpenRefused("SNAPSHOT_TOTALS", "the snapshot has no holders, so there is no tree");
+  const leaves = entries.map((e) => standardLeaf(e.address, e.balance)).sort(byValue);
+  const tree: Hex[] = new Array(2 * leaves.length - 1);
+  leaves.forEach((leaf, i) => (tree[tree.length - 1 - i] = leaf));
+  for (let i = tree.length - 1 - leaves.length; i >= 0; i--) tree[i] = hashPair(tree[2 * i + 1], tree[2 * i + 2]);
+  return tree[0];
+}
+
+/** MerkleProof.processProof, then compared to the root. */
+export function proofVerifies(root: Hex, leaf: Hex, proof: readonly Hex[]): boolean {
+  return BigInt(proof.reduce((computed, sibling) => hashPair(computed, sibling), leaf)) === BigInt(root);
+}
+
+// ---- the snapshot file
+
+export interface LpPosition {
+  tokenId: bigint;
+  owner: Address;
+  kairo: bigint;
+  credited: boolean;
+}
+export interface OtherLp {
+  decision: "none" | "include" | "exclude";
+  pool: Address;
+  positionManager: Address;
+  kairoOutsideExcluded: bigint;
+  positions: LpPosition[];
+  /** Per address, what the snapshot added to its leaf above its wallet balance. Empty unless the decision is include. */
+  credits: Map<Address, bigint>;
+}
+export interface Snapshot {
+  chainId: number;
+  token: Address;
+  snapshotBlock: bigint;
+  root: Hex;
+  holderCount: number;
+  includedTotal: bigint;
+  excludedTotal: bigint;
+  totalSupply: bigint;
+  holders: Array<{ address: Address; balance: bigint; proof: Hex[] }>;
+  otherLp: OtherLp;
+  reconciled: { addresses: number; logs: number };
+}
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const bad = (code: OpenCode, why: string): never => {
+  throw new OpenRefused(code, why);
+};
+const raw = (name: string, v: unknown): bigint => (typeof v === "string" && /^\d+$/.test(v) ? BigInt(v) : bad("SNAPSHOT_FILE", `${name} must be a whole number written as digits in a string: got ${JSON.stringify(v)}`));
+const addr = (name: string, v: unknown): Address => (typeof v === "string" && isAddress(v, { strict: false }) ? getAddress(v) : bad("SNAPSHOT_FILE", `${name} must be an address: got ${JSON.stringify(v)}`));
+const word = (name: string, v: unknown): Hex => (typeof v === "string" && /^0x[0-9a-fA-F]{64}$/.test(v) ? (v.toLowerCase() as Hex) : bad("SNAPSHOT_FILE", `${name} must be 32 bytes of hex: got ${JSON.stringify(v)}`));
+const count = (name: string, v: unknown): number => (typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : bad("SNAPSHOT_FILE", `${name} must be a whole number: got ${JSON.stringify(v)}`));
+
+/** Reads migrate-snapshot's proofs.json strictly. A snapshot from before round 8 has no LP decision and no reconciliation, and is refused. */
+export function parseSnapshot(text: string): Snapshot {
+  let o: unknown;
+  try {
+    o = JSON.parse(text);
+  } catch {
+    return bad("SNAPSHOT_FILE", "it isn't JSON");
+  }
+  if (!isObject(o)) return bad("SNAPSHOT_FILE", "it isn't a JSON object");
+  if (o.otherLp === undefined || o.reconciled === undefined) bad("SNAPSHOT_OLD", "the snapshot has no otherLp or no reconciled field, so it was built before round 8: the tool then didn't check each balance against balanceOf, or decide about KAIRO in other LP ranges. Re-run tools/migrate-snapshot at the snapshot block");
+  if (!Array.isArray(o.holders)) return bad("SNAPSHOT_FILE", "holders must be an array");
+  const holders = o.holders.map((h: unknown, i: number) => {
+    if (!isObject(h)) return bad("SNAPSHOT_FILE", `holders[${i}] isn't an object`);
+    const stray = Object.keys(h).filter((k) => !["address", "balance", "proof"].includes(k));
+    if (stray.length > 0) bad("SNAPSHOT_FILE", `holders[${i}] has fields this tool doesn't know: ${stray.join(", ")}`);
+    if (!Array.isArray(h.proof)) return bad("SNAPSHOT_FILE", `holders[${i}].proof must be an array`);
+    return { address: addr(`holders[${i}].address`, h.address), balance: raw(`holders[${i}].balance`, h.balance), proof: h.proof.map((p: unknown, j: number) => word(`holders[${i}].proof[${j}]`, p)) };
+  });
+  const lp = o.otherLp;
+  if (!isObject(lp)) return bad("SNAPSHOT_FILE", "otherLp must be an object");
+  if (lp.decision !== "none" && lp.decision !== "include" && lp.decision !== "exclude") bad("SNAPSHOT_FILE", `otherLp.decision must be none, include or exclude: got ${JSON.stringify(lp.decision)}`);
+  if (!Array.isArray(lp.positions) || !Array.isArray(lp.credits)) return bad("SNAPSHOT_FILE", "otherLp.positions and otherLp.credits must be arrays");
+  const positions = lp.positions.map((p: unknown, i: number) => {
+    if (!isObject(p)) return bad("SNAPSHOT_FILE", `otherLp.positions[${i}] isn't an object`);
+    if (typeof p.credited !== "boolean") bad("SNAPSHOT_FILE", `otherLp.positions[${i}].credited must be true or false`);
+    return { tokenId: raw(`otherLp.positions[${i}].tokenId`, p.tokenId), owner: addr(`otherLp.positions[${i}].owner`, p.owner), kairo: raw(`otherLp.positions[${i}].kairo`, p.kairo), credited: p.credited as boolean };
+  });
+  const credits = new Map<Address, bigint>();
+  lp.credits.forEach((c: unknown, i: number) => {
+    if (!isObject(c)) return bad("SNAPSHOT_FILE", `otherLp.credits[${i}] isn't an object`);
+    const a = addr(`otherLp.credits[${i}].address`, c.address);
+    if (credits.has(a)) bad("SNAPSHOT_LP", `otherLp.credits names ${a} twice`);
+    credits.set(a, raw(`otherLp.credits[${i}].amount`, c.amount));
+  });
+  const rec = o.reconciled;
+  if (!isObject(rec)) return bad("SNAPSHOT_FILE", "reconciled must be an object");
+  return {
+    chainId: count("chainId", o.chainId),
+    token: addr("token", o.token),
+    snapshotBlock: raw("snapshotBlock", o.snapshotBlock),
+    root: word("root", o.root),
+    holderCount: count("holderCount", o.holderCount),
+    includedTotal: raw("includedTotal", o.includedTotal),
+    excludedTotal: raw("excludedTotal", o.excludedTotal),
+    totalSupply: raw("totalSupply", o.totalSupply),
+    holders,
+    otherLp: { decision: lp.decision as OtherLp["decision"], pool: addr("otherLp.pool", lp.pool), positionManager: addr("otherLp.positionManager", lp.positionManager), kairoOutsideExcluded: raw("otherLp.kairoOutsideExcluded", lp.kairoOutsideExcluded), positions, credits },
+    reconciled: { addresses: count("reconciled.addresses", rec.addresses), logs: count("reconciled.logs", rec.logs) },
+  };
+}
+
+/** The LP decision must say one thing. Only "include" credits anyone, and the credits must be exactly the credited positions. */
+export function checkOtherLp(lp: OtherLp, holders: ReadonlySet<Address>): void {
+  const total = lp.positions.reduce((s, p) => s + p.kairo, 0n);
+  if (total !== lp.kairoOutsideExcluded) bad("SNAPSHOT_LP", `the positions hold ${total} raw KAIRO, and kairoOutsideExcluded says ${lp.kairoOutsideExcluded}`);
+  if (lp.decision === "none" && (lp.positions.length > 0 || lp.kairoOutsideExcluded !== 0n)) bad("SNAPSHOT_LP", `the decision is none, but ${lp.positions.length} positions hold ${lp.kairoOutsideExcluded} raw KAIRO`);
+  if (lp.decision !== "include") {
+    if (lp.credits.size > 0 || lp.positions.some((p) => p.credited)) bad("SNAPSHOT_LP", `the decision is ${lp.decision}, and yet the snapshot credits LP KAIRO to leaves`);
+    return;
+  }
+  if (lp.credits.size === 0) bad("SNAPSHOT_LP", "the decision is include, and no leaf was credited");
+  const byOwner = new Map<Address, bigint>();
+  for (const p of lp.positions) if (p.credited) byOwner.set(p.owner, (byOwner.get(p.owner) ?? 0n) + p.kairo);
+  for (const [a, amount] of lp.credits) {
+    if ((byOwner.get(a) ?? 0n) !== amount) bad("SNAPSHOT_LP", `${a} is credited ${amount} raw KAIRO, and its credited positions hold ${byOwner.get(a) ?? 0n}`);
+    if (!holders.has(a)) bad("SNAPSHOT_LP", `${a} is credited ${amount} raw KAIRO but has no leaf, so the credit never reached the tree`);
+  }
+  for (const [a, amount] of byOwner) if (!lp.credits.has(a)) bad("SNAPSHOT_LP", `${a}'s credited positions hold ${amount} raw KAIRO, and it has no credit`);
+}
+
+/**
+ * Everything about the file that needs no chain read beyond the context: the chain, the token, the block, the totals, the root rebuilt
+ * from the leaves, every proof, and the LP decision. Returns the rebuilt root.
+ */
+export function checkSnapshot(s: Snapshot, ctx: { chainId: number; oldToken: Address; readBlock: bigint }): Hex {
+  if (s.chainId !== ctx.chainId) bad("SNAPSHOT_CHAIN", `the snapshot is for chain ${s.chainId}, and this is chain ${ctx.chainId}`);
+  if (s.token !== getAddress(ctx.oldToken)) bad("SNAPSHOT_TOKEN", `the snapshot is of ${s.token}, and the migration's oldToken() is ${ctx.oldToken}`);
+  if (s.snapshotBlock === 0n || s.snapshotBlock > ctx.readBlock) bad("SNAPSHOT_BLOCK", `the snapshot block ${s.snapshotBlock} must be from 1 to the read block ${ctx.readBlock}`);
+  const seen = new Set<Address>();
+  let sum = 0n;
+  for (const h of s.holders) {
+    if (seen.has(h.address)) bad("SNAPSHOT_DUPLICATE", `${h.address} has two leaves. The contract tracks deposits per address, so the larger leaf would win`);
+    seen.add(h.address);
+    if (h.balance === 0n) bad("SNAPSHOT_TOTALS", `${h.address} has a leaf of 0, which the snapshot tool never writes`);
+    sum += h.balance;
+  }
+  if (s.holderCount !== s.holders.length) bad("SNAPSHOT_TOTALS", `holderCount is ${s.holderCount}, and the file lists ${s.holders.length} holders`);
+  if (sum !== s.includedTotal) bad("SNAPSHOT_TOTALS", `the leaves add up to ${sum}, and includedTotal says ${s.includedTotal}`);
+  if (s.includedTotal + s.excludedTotal !== s.totalSupply) bad("SNAPSHOT_TOTALS", `includedTotal ${s.includedTotal} + excludedTotal ${s.excludedTotal} is not the recorded totalSupply ${s.totalSupply}`);
+  const root = standardRoot(s.holders);
+  if (BigInt(root) !== BigInt(s.root)) bad("SNAPSHOT_ROOT", `the leaves build root ${root}, and the file says ${s.root}. Every holder's proof would fail against one of them`);
+  for (const h of s.holders) if (!proofVerifies(root, standardLeaf(h.address, h.balance), h.proof)) bad("SNAPSHOT_PROOF", `${h.address}'s proof doesn't verify against the root, so it couldn't deposit`);
+  checkOtherLp(s.otherLp, seen);
+  return root;
+}
+
+/** The chain's totalSupply at the snapshot block must be the recorded one. */
+export function checkSupply(recorded: bigint, chain: bigint, block: bigint): void {
+  if (recorded !== chain) bad("SNAPSHOT_SUPPLY", `the snapshot records totalSupply ${recorded}, and the chain says ${chain} at block ${block}`);
+}
+
+/** Each leaf is the holder's balanceOf at the snapshot block, plus its LP credit when the decision was include. */
+export function checkBalances(holders: Snapshot["holders"], onChain: ReadonlyMap<Address, bigint>, credits: ReadonlyMap<Address, bigint>, block: bigint): void {
+  const wrong = holders.filter((h) => onChain.get(h.address) === undefined || h.balance !== onChain.get(h.address)! + (credits.get(h.address) ?? 0n));
+  if (wrong.length === 0) return;
+  const shown = wrong.slice(0, 5).map((h) => `${h.address} leaf ${h.balance}, balanceOf ${onChain.get(h.address)}${credits.has(h.address) ? ` + credit ${credits.get(h.address)}` : ""}`);
+  bad("SNAPSHOT_BALANCE", `${wrong.length} leaves aren't the chain's balance at block ${block}: ${shown.join("; ")}${wrong.length > 5 ? "; ..." : ""}`);
+}
+
+// ---- the URI
+
+export const MAX_URI_BYTES = 512;
+/** Printable ASCII with no space, so nothing can look like something else, and one of the two schemes the PRD publishes to. */
+export function checkUri(uri: string): void {
+  if (uri.length === 0) bad("URI", "the URI is empty");
+  if (!/^[\x21-\x7e]+$/.test(uri)) bad("URI", `the URI has a space, a control character or a non-ASCII character, so it could look like another: ${JSON.stringify(uri)}`);
+  if (uri.length > MAX_URI_BYTES) bad("URI", `the URI is ${uri.length} bytes, and the limit is ${MAX_URI_BYTES}`);
+  if (!/^(ipfs:\/\/|https:\/\/)./.test(uri)) bad("URI", `the URI must use the ipfs or the https scheme, with something after it, and this one starts ${JSON.stringify(uri.split(":")[0])}`);
+}
+export const uriKeccak = (uri: string): Hex => keccak256(toBytes(uri));
+
+// ---- the transaction
+
+export function openDepositsData(root: Hex, snapshotBlock: bigint, uri: string): Hex {
+  return encodeFunctionData({ abi: OPEN_ABI, functionName: "openDeposits", args: [root, snapshotBlock, uri] }).toLowerCase() as Hex;
+}
+
+/** The Safe calls openDeposits on the migration, and nothing else: a CALL, no value, no refund, the next nonce, these exact bytes. */
+export function checkOpenCall(tx: SafeTx, expected: { migration: Address; root: Hex; snapshotBlock: bigint; uri: string; safeNonce: bigint }): void {
+  if (getAddress(tx.to) !== getAddress(expected.migration)) bad("NOT_THE_MIGRATION", `the transaction calls ${tx.to}, and the migration is ${expected.migration}`);
+  if (tx.operation !== 0) bad("DELEGATECALL", `operation ${tx.operation}: only a CALL (0) runs openDeposits as the Safe, and a DELEGATECALL would run the migration's code in the Safe`);
+  if (tx.value !== 0n) bad("NONZERO_VALUE", `value ${tx.value}: on Arc native value is USDC, and openDeposits takes none`);
+  const refund = refundProblem(tx);
+  if (refund) bad("REFUND_FIELDS", refund);
+  if (tx.safeTxGas !== 0n) bad("SAFE_TX_GAS", `safeTxGas ${tx.safeTxGas}: with it set, the Safe can mark a failed call as executed and use up the nonce`);
+  if (tx.nonce !== null && tx.nonce !== expected.safeNonce) bad("STALE_NONCE", `the file's nonce is ${tx.nonce}, and the Safe's is ${expected.safeNonce}`);
+  let args: readonly [Hex, bigint, string];
+  try {
+    const decoded = decodeFunctionData({ abi: OPEN_ABI, data: tx.data });
+    if (decoded.functionName !== "openDeposits") throw new Error("not openDeposits");
+    args = decoded.args as readonly [Hex, bigint, string];
+  } catch {
+    return bad("NOT_OPEN_DEPOSITS", "the calldata isn't openDeposits(bytes32,uint64,string)");
+  }
+  if (BigInt(args[0]) !== BigInt(expected.root)) bad("CALLDATA_ROOT", `the calldata posts root ${args[0]}, and the snapshot's rebuilt root is ${expected.root}`);
+  if (args[1] !== expected.snapshotBlock) bad("CALLDATA_BLOCK", `the calldata posts snapshot block ${args[1]}, and the snapshot is at ${expected.snapshotBlock}`);
+  if (args[2] !== expected.uri) bad("CALLDATA_URI", `the calldata posts URI ${JSON.stringify(args[2])}, and --uri is ${JSON.stringify(expected.uri)}`);
+  if (tx.data.toLowerCase() !== openDepositsData(expected.root, expected.snapshotBlock, expected.uri)) bad("NON_CANONICAL_CALLDATA", "the calldata decodes to the right values but isn't their canonical encoding, so the bytes signed aren't the bytes checked");
+}
+
+export interface OpenedEvent {
+  root: Hex;
+  snapshotBlock: bigint;
+  uri: string;
+  depositEnd: bigint;
+}
+
+/** What the fork must show after the Safe's real execTransaction ran it. */
+export function checkOpened(a: { events: readonly OpenedEvent[]; phase: number; merkleRoot: Hex; snapshotBlock: bigint; snapshotUri: string; depositEnd: bigint; minedTimestamp: bigint; depositDuration: bigint }, want: { root: Hex; snapshotBlock: bigint; uri: string }): void {
+  if (a.events.length !== 1) throw new OpenSimFailed("SIM_EVENT", `the migration emitted ${a.events.length} DepositsOpened events`);
+  const e = a.events[0];
+  if (BigInt(e.root) !== BigInt(want.root) || e.snapshotBlock !== want.snapshotBlock || e.uri !== want.uri) throw new OpenSimFailed("SIM_EVENT", `DepositsOpened posted (${e.root}, ${e.snapshotBlock}, ${JSON.stringify(e.uri)}), not the checked values`);
+  if (a.phase !== 1) throw new OpenSimFailed("SIM_STATE", `the migration is in phase ${a.phase} afterwards, not Open (1)`);
+  if (BigInt(a.merkleRoot) !== BigInt(want.root) || a.snapshotBlock !== want.snapshotBlock || a.snapshotUri !== want.uri) throw new OpenSimFailed("SIM_STATE", "merkleRoot, snapshotBlock or snapshotUri read back differs from what was checked");
+  if (a.depositEnd !== a.minedTimestamp + a.depositDuration || e.depositEnd !== a.depositEnd) throw new OpenSimFailed("SIM_STATE", `depositEnd ${a.depositEnd} (event ${e.depositEnd}) isn't the block's time ${a.minedTimestamp} + depositDuration ${a.depositDuration}`);
+}
+
+export const utc = (seconds: bigint) => `${new Date(Number(seconds) * 1000).toISOString().replace(".000Z", "Z")} (${seconds})`;

@@ -17,10 +17,15 @@ import {ArgusMigration, IArgusPortal9} from "../src/ArgusMigration.sol";
 ///         Arc those are constants below, which the env can't change. Chain 31337 takes them from MIGRATE_EXPECTED_QUOTE_TOKEN,
 ///         MIGRATE_EXPECTED_SOURCE_POOL and MIGRATE_EXPECTED_PORTAL, because a local chain has no deployment to name. Any
 ///         other chain is refused.
-///         Optional, with PRD defaults: MIGRATE_DEPOSIT_DURATION (14 days), MIGRATE_CLAIM_DURATION (90 days),
-///         MIGRATE_LATE_PENALTY_BPS (2500), MIGRATE_CANCEL_GRACE (30 days).
-///         Ruling V3, on every chain including 31337: depositDuration 1 to 60 days, claimDuration 30 to 365 days,
-///         cancelGrace 7 to 90 days, both ends allowed. The contract stays chain-agnostic and only refuses zero.
+///         Optional, with PRD defaults. THE THREE DURATIONS ARE IN SECONDS, digits only, like the contract's immutables:
+///         MIGRATE_DEPOSIT_DURATION 1209600 (14 days), MIGRATE_CLAIM_DURATION 7776000 (90 days),
+///         MIGRATE_LATE_PENALTY_BPS 2500, MIGRATE_CANCEL_GRACE 2592000 (30 days). "14" is 14 seconds, and V3 refuses it.
+///         Ruling V3, on every chain including 31337: depositDuration 86400 to 5184000 s (1 to 60 days), claimDuration
+///         2592000 to 31536000 s (30 to 365 days), cancelGrace 604800 to 7776000 s (7 to 90 days), both ends allowed.
+///         The contract stays chain-agnostic and only refuses zero.
+///         cancelStale (PRD v1.0 ruling C5, still in force): once depositEnd + cancelGrace has passed and the migration is
+///         still Open, ANYONE can cancel it. With the defaults that is day 44 after openDeposits (14 + 30). The Safe must
+///         run withdrawDeposits (the bundled sale) before then, or the deposits go back to their owners.
 ///         Optional: MIGRATE_DEPLOYER, the address the prediction is made for (defaults to the script sender).
 contract DeployArgusMigration is Script {
     uint256 internal constant LOCAL_CHAIN_ID = 31337;

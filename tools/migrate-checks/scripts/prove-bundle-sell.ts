@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { encodeDeployData, encodeFunctionData, getAddress, parseAbi, type Abi, type Address, type Hex } from "viem";
 import { checkSale } from "../src/own-launch.js";
 import { parseSafeTxFile, type SafeCall } from "../src/safe-tx.js";
-import { assert, DEPLOYER, ERC20, HOLDER, KAIRO, KAIRO_POOL, MIG, ROUTER, SAFE_ABI, SAFE_L2_130, SAFE_L2_150, startRig, stopRig } from "./arc-rig.js";
+import { assert, DEPLOYER, ERC20, HOLDER, KAIRO, KAIRO_POOL, MIG, ROUTER, SAFE_ABI, SAFE_L2_130, SAFE_L2_150, startRig, endRig } from "./arc-rig.js";
 import { USDC } from "./portal9-line.js";
 
 const tmp = mkdtempSync(join(tmpdir(), "bundle-sell-"));
@@ -169,8 +169,4 @@ main()
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;
   })
-  .finally(() => {
-    stopRig();
-    rmSync(tmp, { recursive: true, force: true });
-    setTimeout(() => process.exit(process.exitCode ?? 0), 200);
-  });
+  .finally(() => endRig(() => rmSync(tmp, { recursive: true, force: true })));

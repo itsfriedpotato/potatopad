@@ -76,7 +76,7 @@
 
 ### 2.1 Constructor (all immutable)
 - `oldToken`, `initialOwner`
-- `depositDuration`, `claimDuration`, `latePenaltyBps` (≤ 5,000; KAIRO: 2,500), `cancelGrace`
+- `depositDuration`, `claimDuration`, `latePenaltyBps` (≤ 5,000; KAIRO: 2,500), `cancelGrace`. *(Round 8 T18: the three durations are in seconds, as is every `MIGRATE_*_DURATION` and `MIGRATE_CANCEL_GRACE` the deploy script reads.)*
 - **v1.4 additions:**
   - `quoteToken`: USDC on Arc, `0x3600000000000000000000000000000000000000`;
   - `sourcePool`: the old token's USDC pool, a Uniswap V3 pool (KAIRO: `0xe59c7FaDA87C866cfFC9261c4E7Cb19848f0F3Db`);
@@ -143,7 +143,7 @@ Pool state and exclusions: as in v1.2 §4. About $48.4k of USDC is reachable bef
 ## 5. Operator runbook (owner = the Portal 9 admin Safe)
 1. **Re-measure the pool at the snapshot block** with `tools/migrate-checks`, and re-run §4.
 2. **Snapshot.** Publish the CSV, tree and root.
-3. **Deploy through the script only** (R-13), with owner = the Portal 9 admin Safe. Potato reads every immutable and `owner()` on-chain and checks them against the plan, then calls `openDeposits`.
+3. **Deploy through the script only** (R-13), with owner = the Portal 9 admin Safe. Potato reads every immutable and `owner()` on-chain and checks them against the plan (`plan-step10 --preflight`). **Then the Safe calls `openDeposits(root, snapshotBlock, uri)`: it is `onlyOwner`, so only the Safe can.** It runs once and fixes the root, the snapshot block and the URI for good. Before signing, every signer runs `open-check` on the exact Safe transaction (round 8 T14). **Gate (Q11): until `open-check` is reviewed and signed off, nobody signs `openDeposits`.** *(Corrected in place 2026-11-08, round 8 T14: this step named Potato as the caller. No ruling changed. sha256 before the correction: `9b554ed6...5589`.)*
 4. **Announce:**
    - deposits are final, but the Safe can cancel and refund everyone before withdrawing;
    - there is no minimum;
@@ -153,7 +153,7 @@ Pool state and exclusions: as in v1.2 §4. About $48.4k of USDC is reachable bef
    - the 2.5% fee;
    - the 90-day burn;
    - the custody window (AR-1).
-5–6. **Day 14, as one bundled Safe transaction (AA2):** `withdrawDeposits(safe)`, the approval, and the sale of all the withdrawn KAIRO with the `sell-floor` minimum-out (W3), built and simulated by `bundle-sell`. Or `cancel()` instead.
+5–6. **Day 14, as one bundled Safe transaction (AA2):** `withdrawDeposits(safe)`, the approval, and the sale of all the withdrawn KAIRO with the `sell-floor` minimum-out (W3), built and simulated by `bundle-sell`. Or `cancel()` instead. *(Round 8 T18, 2026-11-08, no ruling changed: this must execute before `depositEnd + cancelGrace`, day 44 with the PRD's durations. From then on, while the migration is still Open, anyone can call `cancelStale()` (C5, unchanged), and `withdrawDeposits` is gone for good. The durations are immutables in seconds: 1209600, 7776000 and 2592000.)*
 7. **Send 2.5%** to the fee wallet.
 8. **Portal 9 launch** from the Safe. **Before signing, run `check-launch` on the exact Safe transaction (AA3):** it decodes the call, checks every term below against the plan, and simulates it from the Safe on a fork.
    - **the opening (dev) buy = all remaining USDC** (Y3, Y4), minus only the seed and any launch fee;
@@ -193,6 +193,8 @@ Pool state and exclusions: as in v1.2 §4. About $48.4k of USDC is reachable bef
 | O10 | Portal 9's Arc Portal address, for `ARC_PORTAL` (AA1) | Potato |
 | O11 | `check-launch` and `bundle-sell`, each with two audit rounds (AA2, AA3) | Built in M1.5; round 5 pending (BB3) |
 | O12 | How the Portal 9 admin Safe signs on Arc, and whether the tools' builder JSON imports into it (BB4) | Potato |
+| O13 | *(Added 2026-11-08, round 8 T15.)* KAIRO in other LPs' positions in the excluded pool, about 17.3M at block 29,194,401: credit it to those LPs' leaves (`snapshot --other-lp include`) or leave it out with the pool (`--other-lp exclude`). The snapshot tool refuses to build a root until one is given | M |
+| O14 | *(Added 2026-11-08, round 8 T14.)* Sign-off of `open-check`: until then Q11 is a gate and nobody signs `openDeposits` | M / Potato |
 
 ## 8. Test plan and audit gate
 - **All existing suites pass, updated** for the removed `topUp` and `lateReserve`.

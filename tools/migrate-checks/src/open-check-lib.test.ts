@@ -1,0 +1,124 @@
+/** Round 8 T14: open-check's rules, with no chain. The root builder is held to a tree the OpenZeppelin library itself made. */
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { getAddress, type Address, type Hex } from "viem";
+import { checkBalances, checkOpenCall, checkOpened, checkOtherLp, checkSnapshot, checkUri, openDepositsData, OpenRefused, OpenSimFailed, parseSnapshot, proofVerifies, standardLeaf, standardRoot, type OtherLp } from "./open-check-lib.js";
+import type { SafeTx } from "./safe-tx.js";
+
+const fixture = JSON.parse(readFileSync(new URL("../../../contracts-migrate/test/fixtures/merkle-parity.json", import.meta.url), "utf8")) as { chainId: number; token: string; snapshotBlock: string; root: Hex; holderCount: number; includedTotal: string; excludedTotal: string; totalSupply: string; holders: Array<{ address: string; balance: string; proof: Hex[] }> };
+const entries = fixture.holders.map((h) => ({ address: getAddress(h.address), balance: BigInt(h.balance) }));
+const NONE_LP = { decision: "none", pool: "0xe59c7FaDA87C866cfFC9261c4E7Cb19848f0F3Db", positionManager: "0x0000000000000000000000000000000000001377", kairoOutsideExcluded: "0", positions: [], credits: [] };
+const withRound8 = (o: Record<string, unknown> = {}) => JSON.stringify({ ...fixture, otherLp: NONE_LP, reconciled: { addresses: 30, logs: 90 }, ...o });
+const refused = (code: string) => (e: unknown) => e instanceof OpenRefused && e.code === code;
+const ctx = { chainId: fixture.chainId, oldToken: getAddress(fixture.token), readBlock: BigInt(fixture.snapshotBlock) + 10n };
+
+test("the root rebuilt with viem equals the OpenZeppelin library's, and every proof it wrote verifies against it", () => {
+  assert.equal(standardRoot(entries), fixture.root);
+  for (const h of fixture.holders) assert.ok(proofVerifies(fixture.root, standardLeaf(getAddress(h.address), BigInt(h.balance)), h.proof));
+  assert.equal(standardRoot([...entries].reverse()), fixture.root, "the order of the file's holders can't change the root");
+});
+
+test("a tampered list builds another root: one raw unit, a swapped address, an extra leaf, a missing leaf", () => {
+  const bumped = entries.map((e, i) => (i === 3 ? { ...e, balance: e.balance + 1n } : e));
+  const swapped = entries.map((e, i) => (i === 0 ? { ...e, address: getAddress("0x00000000000000000000000000000000000bad01") } : e));
+  const extra = [...entries, { address: getAddress("0x00000000000000000000000000000000000bad02"), balance: 1n }];
+  for (const list of [bumped, swapped, extra, entries.slice(1)]) assert.notEqual(standardRoot(list), fixture.root);
+  assert.ok(!proofVerifies(fixture.root, standardLeaf(entries[3].address, entries[3].balance + 1n), fixture.holders[3].proof as Hex[]));
+});
+
+test("the real snapshot shape passes, and the round-8 fields are required", () => {
+  assert.equal(checkSnapshot(parseSnapshot(withRound8()), ctx), fixture.root);
+  // The fixture is round 8 output now. Without its two round 8 fields it is what an older snapshot tool wrote.
+  const { otherLp: _lp, reconciled: _rec, ...older } = fixture as typeof fixture & { otherLp?: unknown; reconciled?: unknown };
+  assert.throws(() => parseSnapshot(JSON.stringify(older)), refused("SNAPSHOT_OLD"));
+  assert.ok(checkSnapshot(parseSnapshot(JSON.stringify(fixture)), ctx) === fixture.root, "the regenerated fixture, as migrate-snapshot wrote it, passes");
+  assert.throws(() => parseSnapshot(withRound8({ otherLp: undefined })), refused("SNAPSHOT_OLD"));
+  assert.throws(() => parseSnapshot("not json"), refused("SNAPSHOT_FILE"));
+  assert.throws(() => parseSnapshot(withRound8({ holders: [{ ...fixture.holders[0], extra: 1 }] })), refused("SNAPSHOT_FILE"));
+  assert.throws(() => parseSnapshot(withRound8({ snapshotBlock: 90 })), refused("SNAPSHOT_FILE"));
+});
+
+test("each file-level refusal names itself", () => {
+  const s = () => parseSnapshot(withRound8());
+  assert.throws(() => checkSnapshot(s(), { ...ctx, chainId: 5042 }), refused("SNAPSHOT_CHAIN"));
+  assert.throws(() => checkSnapshot(s(), { ...ctx, oldToken: getAddress("0x3EAd4E80e9e5bC0e01682D7Ee74C4881b040D3EA") }), refused("SNAPSHOT_TOKEN"));
+  assert.throws(() => checkSnapshot(s(), { ...ctx, readBlock: BigInt(fixture.snapshotBlock) - 1n }), refused("SNAPSHOT_BLOCK"));
+  assert.throws(() => checkSnapshot(parseSnapshot(withRound8({ snapshotBlock: "0" })), ctx), refused("SNAPSHOT_BLOCK"));
+  assert.throws(() => checkSnapshot(parseSnapshot(withRound8({ root: `0x${"11".repeat(32)}` })), ctx), refused("SNAPSHOT_ROOT"));
+  assert.throws(() => checkSnapshot(parseSnapshot(withRound8({ holders: [...fixture.holders, fixture.holders[0]], holderCount: fixture.holderCount + 1 })), ctx), refused("SNAPSHOT_DUPLICATE"));
+  assert.throws(() => checkSnapshot(parseSnapshot(withRound8({ holderCount: fixture.holderCount - 1 })), ctx), refused("SNAPSHOT_TOTALS"));
+  assert.throws(() => checkSnapshot(parseSnapshot(withRound8({ includedTotal: (BigInt(fixture.includedTotal) + 1n).toString() })), ctx), refused("SNAPSHOT_TOTALS"));
+  assert.throws(() => checkSnapshot(parseSnapshot(withRound8({ totalSupply: (BigInt(fixture.totalSupply) + 1n).toString() })), ctx), refused("SNAPSHOT_TOTALS"));
+  const badProof = fixture.holders.map((h, i) => (i === 5 ? { ...h, proof: [...h.proof].reverse() } : h));
+  assert.throws(() => checkSnapshot(parseSnapshot(withRound8({ holders: badProof })), ctx), refused("SNAPSHOT_PROOF"));
+});
+
+test("every leaf is the chain's balance, plus a credit only where the snapshot says so", () => {
+  const s = parseSnapshot(withRound8());
+  const chain = new Map<Address, bigint>(s.holders.map((h) => [h.address, h.balance]));
+  checkBalances(s.holders, chain, new Map(), s.snapshotBlock);
+  const short = new Map(chain);
+  short.set(s.holders[2].address, s.holders[2].balance - 1n);
+  assert.throws(() => checkBalances(s.holders, short, new Map(), s.snapshotBlock), refused("SNAPSHOT_BALANCE"));
+  checkBalances(s.holders, short, new Map([[s.holders[2].address, 1n]]), s.snapshotBlock);
+  const missing = new Map(chain);
+  missing.delete(s.holders[0].address);
+  assert.throws(() => checkBalances(s.holders, missing, new Map(), s.snapshotBlock), refused("SNAPSHOT_BALANCE"));
+});
+
+test("the LP decision says one thing: credits only with include, and exactly the credited positions", () => {
+  const holder = getAddress(fixture.holders[0].address);
+  const holders = new Set<Address>([holder]);
+  const lp = (o: Partial<OtherLp>): OtherLp => ({ decision: "include", pool: getAddress(NONE_LP.pool), positionManager: getAddress(NONE_LP.pool), kairoOutsideExcluded: 7n, positions: [{ tokenId: 1n, owner: holder, kairo: 7n, credited: true }], credits: new Map([[holder, 7n]]), ...o });
+  checkOtherLp(lp({}), holders);
+  checkOtherLp(lp({ decision: "exclude", positions: [{ tokenId: 1n, owner: holder, kairo: 7n, credited: false }], credits: new Map() }), holders);
+  checkOtherLp(lp({ decision: "none", kairoOutsideExcluded: 0n, positions: [], credits: new Map() }), holders);
+  assert.throws(() => checkOtherLp(lp({ decision: "exclude" }), holders), refused("SNAPSHOT_LP"));
+  assert.throws(() => checkOtherLp(lp({ decision: "none" }), holders), refused("SNAPSHOT_LP"));
+  assert.throws(() => checkOtherLp(lp({ credits: new Map([[holder, 8n]]) }), holders), refused("SNAPSHOT_LP"));
+  assert.throws(() => checkOtherLp(lp({ credits: new Map() }), holders), refused("SNAPSHOT_LP"));
+  assert.throws(() => checkOtherLp(lp({ kairoOutsideExcluded: 6n }), holders), refused("SNAPSHOT_LP"));
+  assert.throws(() => checkOtherLp(lp({}), new Set()), refused("SNAPSHOT_LP"));
+  assert.throws(() => parseSnapshot(withRound8({ otherLp: { ...NONE_LP, decision: "maybe" } })), refused("SNAPSHOT_FILE"));
+});
+
+test("the URI: printable ASCII, no space, no lookalike, ipfs:// or https://, at most 512 bytes", () => {
+  checkUri("ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi");
+  checkUri("https://argus.world/migrate/kairo/proofs.json");
+  for (const bad of ["", "ipfs://abc def", "http://argus.world/x", "ipfs://abсd", "argus.world/x", "ipfs://", `https://${"a".repeat(600)}`, "ipfs://abc\n"]) assert.throws(() => checkUri(bad), refused("URI"), JSON.stringify(bad));
+});
+
+const MIG = getAddress("0x00000000000000000000000000000000000000a1");
+const ROOT = fixture.root;
+const flat = (o: Partial<SafeTx> = {}): SafeTx => ({ to: MIG, value: 0n, data: openDepositsData(ROOT, 90n, "ipfs://x"), operation: 0, nonce: 3n, safeTxGas: 0n, baseGas: 0n, gasPrice: 0n, gasToken: "0x0000000000000000000000000000000000000000", refundReceiver: "0x0000000000000000000000000000000000000000", form: "flat", ...o });
+const want = { migration: MIG, root: ROOT, snapshotBlock: 90n, uri: "ipfs://x", safeNonce: 3n };
+
+test("the transaction is exactly the Safe calling openDeposits(root, block, uri) on the migration", () => {
+  checkOpenCall(flat(), want);
+  checkOpenCall(flat({ nonce: null }), want);
+  assert.throws(() => checkOpenCall(flat({ to: getAddress("0x00000000000000000000000000000000000000a2") }), want), refused("NOT_THE_MIGRATION"));
+  assert.throws(() => checkOpenCall(flat({ operation: 1 }), want), refused("DELEGATECALL"));
+  assert.throws(() => checkOpenCall(flat({ value: 1n }), want), refused("NONZERO_VALUE"));
+  assert.throws(() => checkOpenCall(flat({ gasPrice: 1n }), want), refused("REFUND_FIELDS"));
+  assert.throws(() => checkOpenCall(flat({ safeTxGas: 1n }), want), refused("SAFE_TX_GAS"));
+  assert.throws(() => checkOpenCall(flat({ nonce: 2n }), want), refused("STALE_NONCE"));
+  assert.throws(() => checkOpenCall(flat({ data: "0x12345678" }), want), refused("NOT_OPEN_DEPOSITS"));
+  assert.throws(() => checkOpenCall(flat({ data: openDepositsData(`0x${"22".repeat(32)}`, 90n, "ipfs://x") }), want), refused("CALLDATA_ROOT"));
+  assert.throws(() => checkOpenCall(flat({ data: openDepositsData(ROOT, 91n, "ipfs://x") }), want), refused("CALLDATA_BLOCK"));
+  assert.throws(() => checkOpenCall(flat({ data: openDepositsData(ROOT, 90n, "ipfs://y") }), want), refused("CALLDATA_URI"));
+  const trailing = `${openDepositsData(ROOT, 90n, "ipfs://x")}00` as Hex;
+  assert.throws(() => checkOpenCall(flat({ data: trailing }), want), refused("NON_CANONICAL_CALLDATA"));
+});
+
+test("the fork must show exactly what was checked", () => {
+  const ok = { events: [{ root: ROOT, snapshotBlock: 90n, uri: "ipfs://x", depositEnd: 1_000n + 1_209_600n }], phase: 1, merkleRoot: ROOT, snapshotBlock: 90n, snapshotUri: "ipfs://x", depositEnd: 1_000n + 1_209_600n, minedTimestamp: 1_000n, depositDuration: 1_209_600n };
+  const w = { root: ROOT, snapshotBlock: 90n, uri: "ipfs://x" };
+  checkOpened(ok, w);
+  const sim = (code: string) => (e: unknown) => e instanceof OpenSimFailed && e.code === code;
+  assert.throws(() => checkOpened({ ...ok, events: [] }, w), sim("SIM_EVENT"));
+  assert.throws(() => checkOpened({ ...ok, events: [{ ...ok.events[0], uri: "ipfs://y" }] }, w), sim("SIM_EVENT"));
+  assert.throws(() => checkOpened({ ...ok, phase: 5 }, w), sim("SIM_STATE"));
+  assert.throws(() => checkOpened({ ...ok, snapshotUri: "ipfs://y" }, w), sim("SIM_STATE"));
+  assert.throws(() => checkOpened({ ...ok, depositEnd: ok.depositEnd + 1n }, w), sim("SIM_STATE"));
+});

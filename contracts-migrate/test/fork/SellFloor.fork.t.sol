@@ -18,6 +18,7 @@ interface ISwapRouter02 {
     }
 
     function exactInputSingle(ExactInputSingleParams calldata params) external payable returns (uint256 amountOut);
+    function multicall(uint256 deadline, bytes[] calldata data) external payable returns (bytes[] memory results);
 }
 
 interface IV3PoolSwap {
@@ -139,6 +140,42 @@ contract SellFloorForkTest is Test {
     function test_fork_sellFloor_100pct() public {
         vm.skip(!forked);
         _sellAndRaise(2);
+    }
+
+    /// Round 8 T15. A signing run of sell-floor prints multicall(deadline, [exactInputSingle]). The fixture is rehearsal
+    /// output, so it holds the inner call: wrapped here as the tool wraps it, the real router pays the same output to the
+    /// raw unit before the deadline, and refuses the same bytes one second after it, leaving the KAIRO in the Safe.
+    function test_fork_sellFloor_deadlineWrapperPaysTheSameAndExpires() public {
+        vm.skip(!forked);
+        uint256 amount = amounts[1];
+        bytes[] memory inner = new bytes[](1);
+        inner[0] = swapData[1];
+        uint256 deadline = block.timestamp + 900;
+        bytes memory wrapped = abi.encodeCall(ISwapRouter02.multicall, (deadline, inner));
+        uint256 state = vm.snapshotState();
+
+        deal(KAIRO, safe, amount);
+        uint256 usdcBefore = _usdc(safe);
+        vm.startPrank(safe);
+        (bool approved,) = KAIRO.call(approveData[1]);
+        assertTrue(approved, "printed approve failed");
+        (bool swapped,) = router.call(wrapped);
+        vm.stopPrank();
+        assertTrue(swapped, "the wrapped swap failed before its deadline");
+        assertEq(_usdc(safe) - usdcBefore, expectedOut[1], "the wrapper changed the output");
+        assertEq(IERC20(KAIRO).balanceOf(safe), 0, "one transaction must sell everything");
+        vm.revertToState(state);
+
+        deal(KAIRO, safe, amount);
+        vm.warp(deadline + 1);
+        vm.startPrank(safe);
+        (approved,) = KAIRO.call(approveData[1]);
+        assertTrue(approved, "printed approve failed");
+        vm.expectRevert(bytes("Transaction too old"));
+        ISwapRouter02(router).multicall(deadline, inner);
+        vm.stopPrank();
+        assertEq(IERC20(KAIRO).balanceOf(safe), amount, "an expired sale must leave the KAIRO");
+        vm.revertToState(state);
     }
 
     /// With no --recipient the tool prints the router's "caller" alias, address(1). USDC must still reach the caller.
