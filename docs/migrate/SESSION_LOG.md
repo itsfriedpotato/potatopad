@@ -1,0 +1,96 @@
+# Argus Migrate session log
+
+> Moved here 2026-11-08 from the root SESSION_LOG.md, where the #157 merge had appended it (the root file is frozen, contracts-portal9/Makefile session-log). Entries unchanged.
+
+## 2026-11-02: Argus Migrate M1
+
+Built `contracts-migrate/` (ArgusMigration, tests, deploy script), `tools/migrate-snapshot/` and `tools/migrate-checks/` on `feat/argus-migrate`, per the final PRD. Full report: `docs/migrate/M1_BUILD_REPORT.md`.
+
+- Tests: 149 passed, 0 failed, 2 skipped. The 2 skipped are the fork lane: ARC_RPC_URL was unset, so real KAIRO, G1 and G2 were not measured.
+- Self-review: no High, 1 Medium (fixed), 8 Low (L-7 fixed, L-1 checked against the Portal 9 token, the rest logged). The PRD's two-round audit gate is still open.
+- Blocked on: an RPC URL, and Tolly's factory and FeeLocker addresses.
+- Nothing deployed, broadcast or pushed.
+
+## 2026-11-02: Argus Migrate M1.1
+
+Measured real Arc for the first time, fixed round-2 audit findings and added ruling V3's bounds. Full report: `docs/migrate/M1_1_REPORT.md`.
+
+- **M1 is not ready to push.** The PRD file named v1.1 is byte-identical to v1.0, so rulings V1, V2, V4 and V6 were never seen. One Medium (F-1) stays open until runbook step 10 gets its text.
+- Tests: 157 passed, 0 failed, 0 skipped, including 6 fork tests on real KAIRO. M1's 38 mutants: 38 killed.
+- G2 at block 29,194,401: 3 of 4 assumptions refuted. The factory is the shared Uniswap V3 one; the position stops at tick 198,000; a sell burns nothing itself and the locker later burns 0.8325%. FeeLocker confirmed at `0xE20E4297759597Da75c8998EE76Ec900600aD920`.
+- Recovery: net 24,671 to 47,180 USDC, 7 to 9% below the PRD. Runbook step 6's minimum-out can't work at any participation level.
+- G1: N+1 shares N's timestamp 49.28% of the time (93.0% if N is first in its second, 4.4% if not).
+- Round 2: 0 High, 2 Medium, both addressed. The surplus bound moved from 50% to 20% and needs a ruling.
+- 36 contract holders with 14.98M KAIRO remain unidentified, so no KAIRO root can be published.
+- Nothing deployed, broadcast or pushed.
+
+## 2026-11-02: Argus Migrate M1.2
+
+Installed the real PRD v1.1 and v1.2, audited the rulings, built the step-10 planner and step-6 sell floor, and classified the 36 unidentified holders. Full report: `docs/migrate/M1_2_REPORT.md`.
+
+- **Ready to push, with one runbook gap:** step 9 leaves the buy-in on the operator, and no step moves it to the Safe. The planner refuses that state, but the PRD needs the step.
+- Contract source unchanged: `d6527548...`.
+- Tests: 163 passed, 0 failed, 0 skipped, including 12 fork tests. `migrate-checks` local proof failed once in 5 runs under load, on an anvil wall-clock assertion.
+- `plan-step10` closes F-1 by process (W2): 25 of 25 proof cases. A rate can still be too low through a stated `topUpLater`, or by up to about 41% with `--operator` typed wrong and tokens elsewhere. Both are in the README.
+- `sell-floor`: printed calldata swapped at 3 sizes on a fork through SwapRouter02; `minOut` + 2% reverted at all 3.
+- W6: 7 proven pools now excluded, launcher back in, zero ambiguous. 1,352 holders, 832,244,334.05 KAIRO, self-check PASS.
+- Two audit rounds on the new tools: 1 High and 4 Mediums, all fixed.
+- Nothing deployed, broadcast or pushed.
+
+## 2026-11-02: Argus Migrate M1.3
+
+Moved late claims into the contract per PRD v1.4 (Y6), ran the whole migration on the real Portal 9 line, and added `late-quote`. Full report: `docs/migrate/M1_3_REPORT.md`.
+
+- **Ready to push.** Two fresh audit rounds on the new source: 0 High, 0 Medium in both, and no finding changed the contract or script.
+- Tests: 213 passed, 0 failed, 0 skipped, including 19 fork tests, 7 of them on the real Portal 9 line from pinned bytecode at `da459cd1`.
+- On the fork, 800M KAIRO recovered 48,191 USDC, and the opening buy took 94.83% of supply without latching the bond. The first public swap does latch it.
+- A late claim pays about 0.41% of the on-time rate, not the PRD's "roughly 1%". Gas about 450,000 on real USDC.
+- `late-quote` matched real swaps to the raw unit at 3 sizes in both pool orientations, on `arc-anvil` with Arc's real USDC.
+- Invariants 1 to 9: 1,382,400 calls, 11,182 real late claims. Mutants: 125, with 1 that can't be killed.
+- Open: `ARC_PORTAL` isn't pinned, so Arc deployment refuses. R-5 accepts a stranger's launch if signed. Y7's "creator of record" doesn't match Portal 9.
+- Nothing deployed, broadcast or pushed.
+
+## 2026-11-03: Argus Migrate M1.4
+
+Built Z2's own-launch check, ran the operator-tool audits (Z4) and re-measured Z3, per PRD v1.5. Full report: `docs/migrate/M1_4_REPORT.md`.
+
+- **Ready to push, not ready to launch.** Contract source unchanged: `d2aa158d...`. Tests: 213 passed, 0 failed, 0 skipped, including 19 fork tests.
+- Z2 proven on a fork with real Safes (v1.3.0, v1.4.1, v1.5.0) and the real Portal 9 line: `prove:own-launch` 49 of 49.
+- Audits took four full rounds and a narrow fifth: 2 Highs and 14 Mediums, all closed or, for the unpinned Portal, printed and gated. Round 2's High let a forged migration take every new token. The last commit has had no fresh review.
+- Launch gate: `ARC_PORTAL` needs O6. Until then a stub Portal naming the Safe would pass, and every tool's output says so.
+- `sell-floor` now bounds a sell ahead of the read to 5% instead of nothing; 4M KAIRO ahead still costs $2,123 on the 50% row.
+- Z3 at block 29,311,021: late claims pay about 3.5 to 3.9% of the on-time rate at d = 10%, 0.79 to 0.81% at 50%, 0.40% at 100%. PRD's 0.41% is the 100% figure.
+- Nothing deployed, broadcast or pushed.
+
+## 2026-11-03: Argus Migrate M1.5
+
+Built AA3's `check-launch` and AA2's `bundle-sell`, per PRD v1.6, and ran the audits. Full report: `docs/migrate/M1_5_REPORT.md`.
+
+- **Not ready to push.** Audit stopped at M's cap of 4 rounds, and round 4 found 3 Mediums. Each has a fix and a proof case, with no fresh review. Its M-1, a reverted batch staying replayable until its deadline, is reduced, not closed.
+- Rounds, High and Medium: 1 and 2, 0 and 2, 0 and 4, 0 and 3. No auditor got exit 0 on a wrong recipient, operation, value, terms hash, lanes or minimum-out.
+- Contract source unchanged: `d2aa158d...`. Tests: 213 passed, 0 failed, 0 skipped, including 19 fork tests. Unit 121 and 12. `prove:check-launch` 59, `prove:bundle-sell` 17, `prove:audit-fixes` 20.
+- Curve math matched the real pool to the raw unit, in both orientations. The whole path from the bundled sale through the launch to `PLAN OK` ran on the fork through a real 2-of-2 Safe.
+- Changed beyond the two tools, from findings: `own-launch`, `plan-step10`, `migration-checks`, `late-quote`, one test mock.
+- For M: `--ack-wider-floor-bps` departs from W3; a narrow round 5; the fee's destination; whether Safe's web app supports chain 5042.
+- Nothing deployed, broadcast or pushed.
+
+## 2026-11-03: Argus Migrate M1.6
+
+Ran BB1, BB2 and BB3, per PRD v1.7. Full report: `docs/migrate/M1_6_REPORT.md`.
+
+- **Not ready to push.** Round 6, the last allowed, found 1 Medium. It has a fix and a proof case, commit `e3501d75`, with no fresh review.
+- Rounds, High and Medium: 5 was 0 and 1, 6 was 0 and 1. Both Mediums were about `--verify-tx` and a stranger's KAIRO reaching the migration. The second was in the fix for the first.
+- BB1: the flag is gone, any input widening the floor is `FLOOR_TOO_WIDE`, and `--verify-tx` lost a drift allowance that let a floor sit 2% under the pool. Any buy before a co-signer verifies now refuses a default batch.
+- BB2: `feeWallet` and `feeTx` in the plan, `check-launch --step7` and `--fee-expected`, and the launch reads step 7's receipt. No flag gets past it.
+- Contract source unchanged: `d2aa158d...`. Tests: 213 passed, 0 failed, 0 skipped, including 19 fork tests. Unit 127 and 12. `prove:fee` 25, `prove:check-launch` 59, `prove:bundle-sell` 17, `prove:audit-fixes` 20, `prove:own-launch` 49, `prove:sell-floor` 34, `prove:late-quote` 13, `prove:step10` 32, `prove:local` pass.
+- For M: a narrow round 7 and its stop rule; R6-L-1, where later tools accept a sale below what depositors recorded; the 1 bp cap; the deadline's limit.
+- Nothing deployed, broadcast or pushed.
+
+## 2026-11-04: Argus Migrate M1.6b
+
+Ran the narrow audit round 7 on `e3501d75`, then the verdict. Full report: the Round 7 section of `docs/migrate/M1_6_REPORT.md`.
+
+- **READY TO PUSH**, by M's stop rule. Round 7: 0 High, 0 Medium, 1 Low. No round 8.
+- The auditor's answer on the fix was "No, but only narrowly". R7-L-1: `--verify-tx --block` can miss a large donation, so the 1 bp cap doesn't apply. Not fixed, logged for the external audit list. It's a source review, and its 6.5% is an estimate, not measured.
+- No code changed. Contract source unchanged: `d2aa158d...`. Tests: 213 passed, 0 failed, 0 skipped. Unit 127 and 12. `prove:fee` 25, `prove:check-launch` 59, `prove:bundle-sell` 17, `prove:audit-fixes` 20, `prove:own-launch` 49, `prove:sell-floor` 34, `prove:late-quote` 13, `prove:step10` 32, `prove:local` pass. `tsc` exit 0.
+- Nothing deployed, broadcast or pushed.
