@@ -1638,3 +1638,20 @@ renamed: T2 flipped them. **6 rows.**
 | AF-410 | `test/ia/IA3DeployChecks.t.sol::test_R8_T2_creationByTheV150FactoryIsRefused` (by the factory's address, before any code read) | forge (regression) | `forge test --match-path test/ia/IA3DeployChecks.t.sol --match-test '^test_R8_T2_creationByTheV150FactoryIsRefused\('` | `675734cb` | `8720b8c5` | [R8L-forge] |
 | AF-410 | `test/deploy/fork/ToolingD1GateFork.t.sol::test_R8_T2_gateRefusesAV150Creation` (the real v1.5.0 creation `0x6ef85003…02be`, which `test_I6_gateAcceptsBothCanonicalSetups` accepted) | fork (regression) | `ARC_RPC_URL=… forge test --match-path test/deploy/fork/ToolingD1GateFork.t.sol --match-test '^test_R8_T2_gateRefusesAV150Creation\(' --threads 1` | `675734cb` | `8720b8c5` (compiled; its receipt read failed on forge 1.5.1 here: rerun on 1.7.1) | [R8L-fork] |
 | AF-410 | `../tools/deploy-config/test_safe_creation.py::R8T2OnlyV141.test_R8_T2_the_forge_gate_holds_the_same_rule` (the forge gate's version and reason equal `safe_creation.py`'s) | python | `python3 -m unittest discover -s ../tools/deploy-config -p test_safe_creation.py` | `675734cb` | `8720b8c5` | [R8L-py] |
+## 42. The re-test round's findings at `675734cb`: F2, F3, F6 (2026-11-08)
+
+The lead's re-test of `675734cb` (round 9), fixed on `fix/r8-leftovers` ([`round8/FIXES_LEFTOVERS.md`](round8/FIXES_LEFTOVERS.md)
+§3). Every row fails or is absent on `8f672f99` (arc-chain: `NoKeysCommitted` fails there; the fork test skipped with
+`ARC_RPC_URL` set; the add-on's deployscript list ran no mutant on Linux) and passes on `0476148e`. Evidence: **[R9L-py]**
+`python3 -m unittest discover` of `tools/deploy-config` (614 run; the 5 not passing also fail at `8f672f99`) and of
+`tools/mutate`, Windows, `PYTHONUTF8=1`. **7 rows.**
+
+| ID | Test | Kind | Run (from `contracts-portal9/`) | Fails on | Passes on | Source |
+|---|---|---|---|---|---|---|
+| R9-F2 | `../tools/deploy-config/test_rpc.py::NoKeysCommitted.test_R8_F2_a_public_npm_resolved_url_passes_and_a_keyed_url_in_a_lockfile_does_not` (registry.npmjs.org, host-exact, passes; a keyed RPC URL inside a `package-lock.json` is still found) | python (regression) | `python3 -m unittest discover -s ../tools/deploy-config -p test_rpc.py` | `8f672f99` (absent; `test_no_rpc_url_with_a_key_is_committed` fails there) | `0476148e` | [R9L-py] |
+| R9-F3 | `../tools/deploy-config/test_rpc.py::Cache.test_R8_F3_every_request_carries_USER_AGENT` | python | as above | `8f672f99` (no `USER_AGENT`) | `0476148e` | [R9L-py] |
+| R9-F3 | `../tools/deploy-config/test_remeasure.py::R8T18Relay.test_R8_F3_the_relay_sends_rpc_pys_user_agent` | python (regression) | `python3 -m unittest discover -s ../tools/deploy-config -p test_remeasure.py` | `8f672f99` (urllib's default; the official host answers 403) | `0476148e` | [R9L-py] |
+| R9-F3 | `../tools/deploy-config/test_remeasure.py::R8T18Relay.test_R8_F3_with_ARC_RPC_URL_set_the_fork_test_fails_never_skips` (and `test_R8_F3_a_fork_that_cannot_start_raises_with_the_reason`, `test_R8_F3_anvil_on_a_dead_upstream_raises_with_the_upstreams_answers`) | python (regression) | as above | `8f672f99` (setUp skipped) | `0476148e` | [R9L-py] |
+| R9-F6 | `../tools/mutate/test_mutate.py::R8F6Workdir.test_R8_F6_docs_portal9_is_copied_not_linked` | python (regression) | `python3 -m unittest discover -s ../tools/mutate -p test_mutate.py` | `8f672f99` (docs/ linked) | `0476148e` | [R9L-py] |
+| R9-F6 | `../tools/mutate/test_mutate.py::R8F6BaselineFails.test_R8_F6_a_failing_baseline_runs_no_mutant_and_names_the_list` | python | as above | `8f672f99` | `0476148e` | [R9L-py] |
+| R9-F6 | `../tools/mutate/test_mutate.py::Cli.test_R8_F6_a_list_whose_baseline_failed_fails_the_run_by_name` | python | as above | `8f672f99` (no naming last line) | `0476148e` | [R9L-py] |

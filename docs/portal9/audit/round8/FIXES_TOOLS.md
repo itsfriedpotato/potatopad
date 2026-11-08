@@ -142,7 +142,9 @@ with `skim`, not lost; a v3 or CL pool strands them. The old text struck, not de
 ### T17. The deploy key signs the add-on deploy (done; docs)
 
 Runbook §1 row 5 and §6.8 A: 4 transactions, 3,674,598 gas in the rehearsal, signed limits 5,386,248; keep the deploy
-key funded after deploy day. Commit `b6b6ec03`.
+key funded after deploy day. Commit `b6b6ec03`. **(2026-11-08: the re-test round 9 rehearsal at `675734cb`, after round 8
+moved the add-on, measured 4 transactions, 3,914,857 gas, signed limits 5,733,068; the runbook's two lines are updated
+on `fix/r8-leftovers` (`FIXES_LEFTOVERS.md`). Row 5's "about 6M gas in USDC" top-up still covers the limits.)**
 
 ### T18 (tools part). The RPC URL on anvil's command line (done)
 

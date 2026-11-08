@@ -2,7 +2,8 @@
 
 Base `arc-chain` `675734cb` (round 8 fixes and #157 merged). Written 2026-11-08 so the merged head can be re-tested and
 tagged as the new `$AUDIT` (the owner's decision of 2026-11-08). The two items `FIXES_TOOLS.md` left open: T2's forge
-gate, and T1's stale external-audit text. `contracts-portal9/src` is not touched (tree `1d6915f4`); no predicted-addresses
+gate, and T1's stale external-audit text; section 3 adds the re-test round's F2, F3, F5 and F6 (`tools/deploy-config`
+`rpc.py` and two test files, `tools/mutate`, runbook text). `contracts-portal9/src` is not touched (tree `1d6915f4`); no predicted-addresses
 file changes; no config, `arc_constants.py` or generated `Portal9ArcConstants.sol` change. No broadcast, no transaction.
 
 ## 1. T2: the forge gate takes a v1.4.1 Safe only
@@ -102,6 +103,70 @@ record of M's answers (history; (d) item 5, which it points to, now says what ho
 positively. `DEPLOY_RUNBOOK.md:1039` uses one of the phrases the owner's rule bars, about the §6.3 helper script (docs,
 outside `AUDITED_PATHS`), not about an external audit: not edited here, for the owner's call (a word change, not a fact).
 
+## 3. The re-test round's findings at `675734cb` (F2, F3, F5, F6)
+
+Added 2026-11-08 at the lead's request, after `origin/arc-chain` `8f672f99` was merged in (docs-only Migrate merges and
+the frozen root `SESSION_LOG.md`, blob `90ece721`, restored; one conflict in `P9_AUDIT_FINAL_CHANGES.md`: AF-408's
+CLOSED from arc-chain kept beside this branch's AF-409 and AF-410 notes).
+
+**F2. `test_rpc.NoKeysCommitted` failed on every machine.** #157 committed `tools/migrate-checks/package-lock.json` and
+`tools/migrate-snapshot/package-lock.json`, whose `resolved` URLs on `registry.npmjs.org` carry package-name segments of
+24 or more characters, which the keyed-URL pattern reads as a key. `test_rpc.py:545`: `PUBLIC_HOSTS =
+("registry.npmjs.org",)`, matched on the exact `https` host (`urlsplit(u).netloc`, so no port, no user info, no look-alike
+host, no plain http); `keyed_urls` / `keyed_files` (`:548-578`) hold the scan, and lockfiles are scanned like every other
+file. New `test_R8_F2_a_public_npm_resolved_url_passes_and_a_keyed_url_in_a_lockfile_does_not` (`:586`): a registry URL
+passes; a keyed RPC URL passes neither alone nor inside a `package-lock.json` beside registry URLs; the look-alikes are
+refused. Its URLs are built at run time, so the file holds no keyed-looking literal. The lockfiles' URL hosts are
+`registry.npmjs.org`, `github.com` and `paulmillr.com` (the last two not matched as keyed). Three hand mutants (the
+host compared by `hostname`, by substring, and the filter removed): all killed.
+
+**F3. `test_remeasure.AF110RehearsalFork` skipped with `ARC_RPC_URL` set.** Checked once: `rpc.mainnet.arc.io` answers 403
+to urllib's default User-Agent and 200 to rpc.py's. So the relay's upstream refused every request, anvil never started,
+and setUp called `skipTest`.
+- `rpc.py:68`: `USER_AGENT = "portal9-deploy-config/1"`, the value rpc.py already sent, now a constant (`:334` uses it).
+- `test_remeasure.py:499-546`: `relay` sends `rpc.USER_AGENT`, keeps the upstream's status codes, and ignores the
+  connection anvil drops when it is killed.
+- `:551-599`: `start_fork` starts the relay and anvil and raises `ForkDidNotStart` (both stopped) with the reason: the
+  upstream's host and its answers, never the URL; the URL stays off every command line (T18).
+- `:747`: `AF110RehearsalFork.setUp` skips only when `ARC_RPC_URL` is unset (the class decorator is gone, so setUp
+  decides). With it set, no anvil or a fork that does not start FAILS, with the reason.
+- `:548`: setUp reads `SHELL_ARC_RPC_URL`, the shell's value read once at import (unittest discover imports every module
+  before it runs any test). A first full run found why: other suites set `ARC_RPC_URL` and do not restore it
+  (`test_portal9_deploy` leaves `https://x`), so with a run-time read the fork test ran on a stand-in URL and failed.
+  Those leaks predate this branch and are left as they are.
+- New tests (`:645-729`): the relay sends rpc.py's User-Agent (an upstream that answers 403 to `Python-urllib`);
+  `start_fork` with no anvil binary raises; anvil on a dead upstream raises naming the 502s; with `ARC_RPC_URL` set
+  setUp fails, never skips, and forks from the shell's URL, not a leaked one; it skips when the shell has none.
+  `test_rpc.test_R8_F3_every_request_carries_USER_AGENT` (`:60`).
+- **Run with `ARC_RPC_URL` = the official endpoint:** `AF110RehearsalFork.test_extension_on_the_rehearsal_fork`
+  PASSED (it skipped before). Hand mutants: the User-Agent removed, either `fail` turned back into `skipTest`, the old
+  skip condition (ARC_RPC_URL and anvil), the status codes not kept: all killed. One survives as equivalent: dropping
+  the early exit when anvil has died only makes `start_fork` wait out its tries before raising.
+
+**F5. The add-on deploy's gas.** The re-test round 9 rehearsal at `675734cb`, after round 8 moved the add-on: 4
+transactions, 3,914,857 gas, signed limits 5,733,068. Struck and noted, the files' way: `DEPLOY_RUNBOOK.md:159` (§1 row 5)
+and `:1838` (§6.8 A); dated notes in `FIXES_TOOLS.md:146` (T17, a record, not rewritten), `P9_AUDIT_FINAL_CHANGES.md`
+AF-425 and `PORTAL9_DEPLOY_SCRIPTS_REPORT.md:9` (run A23's values). **Row 5's "about 6M gas in USDC" top-up still
+covers the signed limits: 5,733,068 < 6,000,000** (said in row 5 and §6.8 A). Left as records: the §9 (A23) tables
+(`DEPLOY_RUNBOOK.md` :2089, :2134), the run logs under `docs/portal9/addon/`, `ADDON_CONTRACTS.md:490` (run D3's table), and
+`ROUND8_FINDINGS.md` (the verbatim round-8 page). No tool reads these figures.
+
+**F6. `make addon-mutate` silently skipped the deployscript list on Linux.**
+- `tools/mutate/mutate.py:104-122`: `make_workdir` COPIES `docs/portal9` into the scratch clone instead of linking
+  `docs/`. forge resolves the symlink, so the add-on's read-write path (`../docs/portal9/addon`) resolved outside its
+  fs_permissions and `DeployAddon.t.sol`'s `vm.writeFile` was refused. The copy also keeps a run's writes out of the repo
+  and needs no symlink right on Windows for that folder (14 MB, 225 files, per workdir). `lib/` and the add-on's
+  `../contracts-portal9` are still linked.
+- `:231-241`: a list whose unmutated baseline fails reports "BASELINE FAILED: ... none of its N mutants ran", on stderr
+  at once and in the summary row.
+- `main()` (`:433-449`): exits 1 and prints a last line naming each list that ran no mutant. At `675734cb` `main()` already
+  returned 1 when a list reported an error; what was missing was saying so, in a line a reader of the run cannot miss.
+- New tests in `tools/mutate/test_mutate.py`: `test_R8_F6_docs_portal9_is_copied_not_linked` (`:72`; symlinks and the
+  `out/` clone stubbed, so it runs on Windows), `test_R8_F6_a_failing_baseline_runs_no_mutant_and_names_the_list`
+  (`:105`), `Cli.test_R8_F6_a_list_whose_baseline_failed_fails_the_run_by_name` (`:235`).
+- Hand mutants: the docs symlink back, `bad` not set, the last line dropped, the baseline error dropped: all killed.
+- Not run here: `make addon-mutate` itself (Linux; this box needs symlink rights for `lib/`).
+
 ## Tests run
 
 Windows 11, forge 1.5.1 (CI pins 1.7.1), Python 3.14.3, `PYTHONUTF8=1`. The code commit is `8720b8c5`.
@@ -118,6 +183,12 @@ Windows 11, forge 1.5.1 (CI pins 1.7.1), Python 3.14.3, `PYTHONUTF8=1`. The code
 | `arc_constants.py --check-sol` | the generated file matches (unchanged) |
 | `check-reqs --strict` | PASS |
 | `audit-log/check.py --strict` (the working-tree index at `8720b8c5`) | 912 rows, 0 misses |
+| **Section 3 (code commit `0476148e`, after the arc-chain merge):** | |
+| `test_rpc.py` | 29 OK (27 at `8f672f99`, where `NoKeysCommitted` fails) |
+| `test_remeasure.py`, offline / with `ARC_RPC_URL` = the official endpoint | 31 OK, 1 skipped (`AF110RehearsalFork`) / `AF110RehearsalFork` **passes** (it skipped before) |
+| The whole `tools/deploy-config` discover, offline | 614 run: 1 failure, 4 errors, 98 skipped. All five also fail at `8f672f99`, run there singly: `test_addon_deploy` `test_a_change_to_the_addon_breaks_the_binding` (a FAIL and an ERROR: its temporary git repository, which Windows will not delete) and `test_portal9_broadcast`'s three (`/bin/sh` twice, `test_DEPLOY15_approved_config_hash`). A first run had one more failure, the fork test on a leaked stand-in URL; fixed (`SHELL_ARC_RPC_URL`, above) |
+| `tools/mutate` unit tests | 17 run, 1 error: `test_D2_addon_points_at_the_addon_project_and_lists` (WinError 1314, symlink right; this box's known one); the three new F6 tests pass |
+| `pymutate.py --check` / `mutate.py --check` (line, add-on) | 30 lists, 505 mutants / 41 lists, 480 / 5 lists, 256: all valid |
 | `git rev-parse HEAD:contracts-portal9/src` | `1d6915f47453d1771aa2f73c0d3de6ca67608b45` (unchanged) |
 | `docs/portal9/deploy/*predicted*`, `docs/portal9/addon/*predicted*`, the configs | unchanged |
 
