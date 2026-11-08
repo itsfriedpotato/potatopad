@@ -10,7 +10,7 @@ import { bundleCall, bundleLegs } from "../src/bundle-sell-lib.js";
 import { PORTAL_LAUNCH } from "../src/check-launch-lib.js";
 import { openingBuyCurve } from "../src/launch-curve.js";
 import type { SafeCall } from "../src/safe-tx.js";
-import { assert, ERC20, FEE_WALLET, HOLDER, KAIRO, mineLaunch, ROUTER, ROUTER_ABI, startRig, stopRig, STRANGER, WHALE } from "./arc-rig.js";
+import { assert, ERC20, FEE_WALLET, HOLDER, KAIRO, mineLaunch, ROUTER, ROUTER_ABI, startRig, endRig, STRANGER, WHALE } from "./arc-rig.js";
 import { PORTAL, TEAM, USDC } from "./portal9-line.js";
 
 const tmp = mkdtempSync(join(tmpdir(), "prove-fee-"));
@@ -90,9 +90,10 @@ async function main() {
   await scenario("BB1-5 --verify-tx: the file's own bytes must be the encoding, and a long window is said out loud", async () => {
     refused(verify({ ...flatBatch(), data: `${flatBatch().data}00` }), "VERIFY_MISMATCH", "trailing bytes");
     const head = await client.getBlock();
-    const long = verify(flatBatch({ deadline: head.timestamp + 80_000n }));
+    const long = verify(flatBatch({ deadline: head.timestamp + 3_000n }));
     assert(long.status === 0, `a long window: exit ${long.status}, ${long.stderr.slice(0, 240)}`);
-    assert(long.stdout.includes("LONGER THAN THE DEFAULT"), "a day's window went unsaid");
+    assert(long.stdout.includes("LONGER THAN THE DEFAULT"), "a window past the default went unsaid");
+    refused(verify(flatBatch({ deadline: head.timestamp + 80_000n })), "VERIFY_MISMATCH", "M1.7 Q4: a window past an hour");
   });
   await scenario("BB1-6 the printed guidance: re-sign privately, and cancelStale is the last resort", async () => {
     assert(printed.stdout.includes("If it keeps reverting because someone sells first: re-sign privately"), "no guidance");
@@ -309,8 +310,4 @@ main()
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;
   })
-  .finally(() => {
-    stopRig();
-    rmSync(tmp, { recursive: true, force: true });
-    setTimeout(() => process.exit(process.exitCode ?? 0), 200);
-  });
+  .finally(() => endRig(() => rmSync(tmp, { recursive: true, force: true })));

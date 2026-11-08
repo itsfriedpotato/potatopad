@@ -3,13 +3,13 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Read-only Arc measurements and pre-signing checks for Argus Migrate: G1, G2, the step-10 planner, the step-6 sell floor, the bundled sale and the launch check.",
+  "description": "Read-only Arc measurements and pre-signing checks for Argus Migrate: G1, G2, the openDeposits check, the step-10 planner, the step-6 sell floor, the bundled sale and the launch check.",
   "scripts": {
     "g1": "tsx src/g1-block-timing.ts",
     "g2": "tsx src/g2-pool-check.ts",
     "typecheck": "tsc --noEmit",
     "prove:local": "tsx scripts/prove-local.ts",
-    "test": "tsx --test src/*.test.ts",
+    "test": "tsx --test src/*.test.ts scripts/*.test.ts",
     "plan-step10": "tsx src/plan-step10.ts",
     "sell-floor": "tsx src/sell-floor.ts",
     "prove:step10": "tsx scripts/prove-step10.ts",
@@ -23,10 +23,12 @@
     "prove:check-launch": "tsx scripts/prove-check-launch.ts",
     "prove:bundle-sell": "tsx scripts/prove-bundle-sell.ts",
     "prove:audit-fixes": "tsx scripts/prove-audit-fixes.ts",
-    "prove:fee": "tsx scripts/prove-fee.ts"
+    "prove:fee": "tsx scripts/prove-fee.ts",
+    "open-check": "tsx src/open-check.ts",
+    "prove:open-check": "tsx scripts/prove-open-check.ts"
   },
   "dependencies": {
-    "viem": "2.57.14"
+    "viem": "2.57.13"
   },
   "devDependencies": {
     "@types/node": "26.6.6",

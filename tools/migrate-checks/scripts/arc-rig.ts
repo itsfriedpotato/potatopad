@@ -4,16 +4,15 @@
  * by impersonation, so no key exists. ARC_RPC_URL only serves reads to it, through the read-only relay.
  * Prerequisite: `forge build` in contracts-migrate, and arc-anvil at ~/.arc-foundry/v0.8.0-2/bin (or ARC_ANVIL).
  */
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { concatHex, createPublicClient, encodeAbiParameters, encodeDeployData, encodeFunctionData, getAddress, http, keccak256, parseAbi, parseAbiParameters, parseEventLogs, type Abi, type Address, type Hex, type PublicClient, type TransactionReceipt } from "viem";
+import { concatHex, encodeAbiParameters, encodeDeployData, encodeFunctionData, getAddress, keccak256, parseAbi, parseAbiParameters, parseEventLogs, type Abi, type Address, type Hex, type PublicClient, type TransactionReceipt } from "viem";
 import { execThroughSafe } from "../src/fork-sim.js";
-import { freePort, scrubbedEnv } from "../src/rpc-relay.js";
 import { plainCall, SAFE_ABI, type SafeCall } from "../src/safe-tx.js";
-import { startRelayProcess } from "./relay-process.js";
+import { exitAfterStopping, startArcFork, stopArcFork } from "./arc-fork-node.js";
+import { TSX_NODE } from "./children.js";
 import { deployPortal9Line, PORTAL, TEAM, USDC, type SendTx } from "./portal9-line.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -49,33 +48,15 @@ export function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`PROOF FAILED: ${message}`);
 }
 
-let node: ChildProcess | undefined;
-let relay: Awaited<ReturnType<typeof startRelayProcess>> | undefined;
-export const stopRig = () => {
-  node?.kill();
-  relay?.stop();
-};
+/** Stops arc-anvil and the relay, and resolves once both have exited (round 8 T13). */
+export const stopRig = stopArcFork;
+/** Every rig proof ends here, pass or fail: both children gone, then exit with the code set so far. */
+export const endRig = exitAfterStopping;
 
 export async function startRig() {
   const upstream = process.env.ARC_RPC_URL;
   if (!upstream) throw new Error("ARC_RPC_URL is not set, so nothing was proven");
-  const binary = process.env.ARC_ANVIL ?? join(homedir(), ".arc-foundry/v0.8.0-2/bin/arc-anvil");
-  if (!existsSync(binary)) throw new Error(`arc-anvil not found at ${binary}. Plain anvil can't run Arc's USDC precompile, so this proof needs it`);
-  const port = await freePort();
-  console.log(`arc-anvil on 127.0.0.1:${port}, fork of Arc at block ${PIN}`);
-  relay = await startRelayProcess(upstream);
-  node = spawn(binary, ["--fork-url", relay.url, "--fork-block-number", PIN.toString(), "--port", String(port), "--host", "127.0.0.1", "--auto-impersonate", "--silent", "--retries", "20", "--timeout", "60000", "--no-storage-caching"], { stdio: "ignore", env: scrubbedEnv() });
-  const rpcUrl = `http://127.0.0.1:${port}`;
-  const client = createPublicClient({ transport: http(rpcUrl, { timeout: 300_000, retryCount: 0 }) }) as PublicClient;
-  for (let i = 0; ; i++) {
-    try {
-      await client.getBlockNumber();
-      break;
-    } catch (error) {
-      if (i > 300) throw error;
-      await new Promise((r) => setTimeout(r, 200));
-    }
-  }
+  const { rpcUrl, client } = await startArcFork(upstream, PIN);
   assert((await client.getChainId()) === 5042, "not Arc");
   const raw = (method: string, params: unknown[]) => client.request({ method: method as never, params: params as never }) as Promise<unknown>;
   const send = async (from: Address, to: Address | null, data: Hex) => {
@@ -161,7 +142,7 @@ export async function startRig() {
   };
   /** Runs a tool against this fork as if it were Arc. Fails the proof if the upstream URL reaches its output. */
   const tool = (script: string, args: string[]) => {
-    const r = spawnSync("npx", ["tsx", `src/${script}.ts`, ...args], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpcUrl }, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+    const r = spawnSync(process.execPath, [...TSX_NODE, `src/${script}.ts`, ...args], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpcUrl }, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
     assert(!(r.stdout + r.stderr).includes(upstream), "the upstream URL reached the output");
     return r;
   };

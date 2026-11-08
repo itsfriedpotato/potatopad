@@ -33,7 +33,7 @@ const MAX_HEAD_AGE_SECONDS = 600n;
 const MAX_BLOCKS_BEHIND = 120n;
 const PHASE_WITHDRAWN = 2;
 const USDC = getAddress("0x3600000000000000000000000000000000000000");
-const MIGRATION = parseAbi(["function phase() view returns (uint8)", "function portal() view returns (address)", "function quoteToken() view returns (address)", "function sourcePool() view returns (address)", "function oldToken() view returns (address)", "function withdrawnAmount() view returns (uint256)"]);
+const MIGRATION = parseAbi(["function phase() view returns (uint8)", "function portal() view returns (address)", "function quoteToken() view returns (address)", "function sourcePool() view returns (address)", "function oldToken() view returns (address)", "function withdrawnAmount() view returns (uint256)", "function totalDeposited() view returns (uint256)"]);
 const PORTAL = parseAbi([
   "function previewTerms(address,uint16,uint16,uint16[4]) view returns (bytes32 hash, uint256 seedAmountNow, uint16 treasuryBps, uint256 launchFee, uint256 priceUsed)",
   "function predictToken(address,bytes32,string,string) view returns (address)",
@@ -48,7 +48,7 @@ const POOL_TOKEN0 = parseAbi(["function token0() view returns (address)"]);
 const logsOf = (logs: ReadonlyArray<{ address: Address; topics: readonly Hex[]; data: Hex; logIndex: number }>): LaunchLog[] => logs.map((l) => ({ address: l.address, topics: l.topics, data: l.data, logIndex: l.logIndex }));
 
 /** The sale's own Swap log, read the way plan-step10 will read it at step 9. Returns what it paid the Safe, and where it sits on the chain. */
-async function readSale(client: PublicClient, plan: LaunchPlan, block: bigint, sale: { sourcePool: Address; oldToken: Address; quoteToken: Address; withdrawn: bigint; ackSold?: bigint }): Promise<{ proceeds: bigint; blockNumber: bigint; transactionIndex: number }> {
+async function readSale(client: PublicClient, plan: LaunchPlan, block: bigint, sale: { sourcePool: Address; oldToken: Address; quoteToken: Address; withdrawn: bigint; deposited: bigint; ackSold?: bigint }): Promise<{ proceeds: bigint; blockNumber: bigint; transactionIndex: number }> {
   let receipt;
   try {
     receipt = await withRetry(() => client.getTransactionReceipt({ hash: plan.saleTx }));
@@ -60,7 +60,7 @@ async function readSale(client: PublicClient, plan: LaunchPlan, block: bigint, s
   const poolToken0 = await withRetry(() => client.readContract({ address: sale.sourcePool, abi: POOL_TOKEN0, functionName: "token0", blockNumber: block }));
   const phaseAtSaleBlock = await withRetry(() => client.readContract({ address: plan.migration, abi: MIGRATION, functionName: "phase", blockNumber: receipt.blockNumber }));
   if (sale.ackSold !== undefined) checkUnsoldHeld(sale.ackSold, await withRetry(() => client.readContract({ address: sale.oldToken, abi: ERC20, functionName: "balanceOf", args: [plan.safe], blockNumber: receipt.blockNumber })), plan.saleTx);
-  const proceeds = checkSale({ hash: plan.saleTx, status: receipt.status, blockNumber: receipt.blockNumber, transactionIndex: receipt.transactionIndex, logs: logsOf(receipt.logs), owner: plan.safe, sourcePool: sale.sourcePool, oldToken: sale.oldToken, quoteToken: sale.quoteToken, poolToken0, withdrawnAmount: sale.withdrawn, ackBelowWithdrawn: sale.ackSold, phaseAtSaleBlock, launch: { blockNumber: block + 1n, transactionIndex: 0 } });
+  const proceeds = checkSale({ hash: plan.saleTx, status: receipt.status, blockNumber: receipt.blockNumber, transactionIndex: receipt.transactionIndex, logs: logsOf(receipt.logs), owner: plan.safe, sourcePool: sale.sourcePool, oldToken: sale.oldToken, quoteToken: sale.quoteToken, poolToken0, withdrawnAmount: sale.withdrawn, totalDeposited: sale.deposited, ackBelowWithdrawn: sale.ackSold, phaseAtSaleBlock, launch: { blockNumber: block + 1n, transactionIndex: 0 } });
   return { proceeds, blockNumber: receipt.blockNumber, transactionIndex: receipt.transactionIndex };
 }
 
@@ -115,7 +115,7 @@ async function main(): Promise<number> {
   const problem = await migrationProblem({ client, chainId, block, migration: plan.migration, deployTx: plan.migrationDeployTx, safe: plan.safe, portal: plan.portal });
   if (problem) throw new LaunchRefused("MIGRATION", problem);
   const m = <T>(functionName: string) => withRetry(() => client.readContract({ address: plan.migration, abi: MIGRATION, functionName: functionName as never, blockNumber: block }) as Promise<T>);
-  const [phase, migrationPortal, quoteToken, sourcePool, oldToken, withdrawn] = await Promise.all([m<number>("phase"), m<Address>("portal"), m<Address>("quoteToken"), m<Address>("sourcePool"), m<Address>("oldToken"), m<bigint>("withdrawnAmount")]);
+  const [phase, migrationPortal, quoteToken, sourcePool, oldToken, withdrawn, deposited] = await Promise.all([m<number>("phase"), m<Address>("portal"), m<Address>("quoteToken"), m<Address>("sourcePool"), m<Address>("oldToken"), m<bigint>("withdrawnAmount"), m<bigint>("totalDeposited")]);
   if (phase !== PHASE_WITHDRAWN) throw new LaunchRefused("WRONG_PHASE", `the migration is in phase ${phase}. The launch comes after the withdrawal and the sale, in Withdrawn (${PHASE_WITHDRAWN}), and plan-step10 would refuse an earlier one for good`);
   if (getAddress(quoteToken) !== USDC) throw new LaunchRefused("MIGRATION", `the migration's quote token is ${quoteToken}, not USDC`);
 
@@ -129,7 +129,7 @@ async function main(): Promise<number> {
   if (values.tx === undefined) {
     if (plan.feeTx !== null) throw new LaunchRefused("FEE_TX_RECORDED", `the plan already names ${plan.feeTx} as the fee. Paying it twice would come out of the dev buy`);
     if (stated.usdcVsSale !== undefined || ackSupply !== undefined) throw new Error("--ack-usdc-vs-sale and --ack-safe-supply-bps are about the launch, not step 7");
-    const sale = await readSale(client, plan, block, { sourcePool, oldToken, quoteToken, withdrawn, ackSold });
+    const sale = await readSale(client, plan, block, { sourcePool, oldToken, quoteToken, withdrawn, deposited, ackSold });
     const fee = feeFor(sale.proceeds);
     const expected = feeTransferData(plan.feeWallet, fee);
     const before = await usdcAt(plan.safe);
@@ -186,7 +186,7 @@ async function main(): Promise<number> {
   const [termsHash, seed, treasuryBps, launchFee, priceUsed] = terms;
   const reg = <T>(functionName: string, args: readonly unknown[]) => withRetry(() => client.readContract({ address: registry, abi: REGISTRY, functionName: functionName as never, args: args as never, blockNumber: block }) as Promise<T>);
   const [isQuoteSymbol, decimals] = await Promise.all([reg<boolean>("isQuoteSymbol", [keccak256(toBytes(p.symbol))]), reg<number>("decimals", [USDC])]);
-  const sale = await readSale(client, plan, block, { sourcePool, oldToken, quoteToken, withdrawn, ackSold });
+  const sale = await readSale(client, plan, block, { sourcePool, oldToken, quoteToken, withdrawn, deposited, ackSold });
   const saleProceeds = sale.proceeds;
   const feePaid = feeFor(saleProceeds);
   await readFeePaid(client, plan, block, feePaid, sale);

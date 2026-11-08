@@ -8,6 +8,21 @@
   "includedTotal": "290253855544177848479214",
   "excludedTotal": "134000000000000000000",
   "totalSupply": "290387855544177848479214",
+  "reconciled": {
+    "addresses": 26,
+    "logs": 89
+  },
+  "otherLp": {
+    "decision": "none",
+    "pool": "0xe59c7FaDA87C866cfFC9261c4E7Cb19848f0F3Db",
+    "positionManager": "0x39654A85A4C05127f5Fd6ED22CAeC077A0fB1377",
+    "skipped": "0xe59c7FaDA87C866cfFC9261c4E7Cb19848f0F3Db has no code at block 90, so it isn't a pool here",
+    "kairoOutsideExcluded": "0",
+    "positions": [],
+    "credits": [],
+    "excludedOwnerPositions": [],
+    "poolAccount": null
+  },
   "holders": [
     {
       "address": "0xc940efAE23054Ee3E44Be98E76C94fe306661c4E",

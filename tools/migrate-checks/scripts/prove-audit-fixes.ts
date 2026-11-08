@@ -10,7 +10,7 @@ import { bundleCall, bundleLegs } from "../src/bundle-sell-lib.js";
 import { PORTAL_LAUNCH } from "../src/check-launch-lib.js";
 import { openingBuyCurve } from "../src/launch-curve.js";
 import { encodeMultiSend, type SafeCall } from "../src/safe-tx.js";
-import { assert, ERC20, FEE_WALLET, HOLDER, KAIRO, mineLaunch, ROUTER, ROUTER_ABI, SAFE_ABI, SIGNER_A, SIGNER_B, startRig, stopRig, STRANGER, WHALE } from "./arc-rig.js";
+import { assert, ERC20, FEE_WALLET, HOLDER, KAIRO, mineLaunch, ROUTER, ROUTER_ABI, SAFE_ABI, SIGNER_A, SIGNER_B, startRig, endRig, STRANGER, WHALE } from "./arc-rig.js";
 import { PORTAL, TEAM, USDC } from "./portal9-line.js";
 
 const tmp = mkdtempSync(join(tmpdir(), "audit-fixes-"));
@@ -106,7 +106,8 @@ async function main() {
     assert(big.status === 2 && big.stderr.includes("SALE_TX"), `2 stated: exit ${big.status}, ${big.stderr.slice(0, 200)}`);
     const launched = await r.safeCall(safe, plain(portal, l.data));
     const plan = planner(a, l.token, await balance(l.token, safe), launched.transactionHash, ["--ack-sale-below-withdrawn", "2"]);
-    assert(plan.status === 2 && plan.stderr.includes("SALE_TX"), `plan with 2: exit ${plan.status}`);
+    // M1.7 Q2: plan-step10 reads the sale before the Safe's holdings, and a statement of 2 here would leave one unit of the deposits unsold.
+    assert(plan.status === 2 && /Z2 SALE_(TX|BELOW_DEPOSITS)/.test(plan.stderr), `plan with 2: exit ${plan.status}`);
   });
 
   await scenario("M-1 a stranger wraps the signed batch with a same-size swap paying the Safe: only the Safe's own swap is the sale", async () => {
@@ -333,7 +334,7 @@ async function main() {
     assert(res.status === 0, `exit ${res.status}, ${res.stderr.slice(0, 200)}`);
     const b = JSON.parse(readFileSync(j, "utf8"));
     assert(BigInt(b.deadline) > 0n, "no deadline");
-    assert(tool("bundle-sell", bundleArgs(o.mig, o.deployTx, ["--deadline-seconds", "86401"])).status !== 0, "past a day must not pass");
+    assert(tool("bundle-sell", bundleArgs(o.mig, o.deployTx, ["--deadline-seconds", "3601"])).status !== 0, "M1.7 Q4: past an hour must not pass");
     const id2 = (await r.raw("evm_snapshot", [])) as Hex;
     assert((await r.safeCall(safe, plain(b.multiSend, b.data, 1))).status === "success", "within the deadline it runs");
     await r.raw("evm_revert", [id2]);
@@ -401,8 +402,4 @@ main()
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;
   })
-  .finally(() => {
-    stopRig();
-    rmSync(tmp, { recursive: true, force: true });
-    setTimeout(() => process.exit(process.exitCode ?? 0), 200);
-  });
+  .finally(() => endRig(() => rmSync(tmp, { recursive: true, force: true })));

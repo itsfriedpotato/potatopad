@@ -284,22 +284,51 @@ contract MockPortal {
     }
 }
 
-/// @notice The two things plan-step10 reads from a Safe, and how a Safe logs an execution. A real Safe runs in prove:own-launch;
-///         this only lets the local plan-step10 proof reach its other checks.
+/// @notice What plan-step10 reads from a Safe and how a Safe logs an execution, plus what the tools' execThroughSafe calls
+///         (M1.7 Q5: plan-step10 now runs step 9 through the Safe's execTransaction and prints its safeTxHash). A real Safe
+///         runs in prove:own-launch; this only lets the local plan-step10 proof reach its other checks.
 contract MockLaunchingSafe {
     event ExecutionSuccess(bytes32 indexed txHash, uint256 payment);
     event ExecutionFailure(bytes32 indexed txHash, uint256 payment);
+
+    /// @notice The one owner. A constant, because the proofs give this code to an address with anvil_setCode, so storage
+    ///         starts empty.
+    address public constant OWNER_EOA = address(uint160(0x51e1));
+    uint256 public nonce;
 
     function getThreshold() external pure returns (uint256) {
         return 1;
     }
 
+    function getOwners() external pure returns (address[] memory owners) {
+        owners = new address[](1);
+        owners[0] = OWNER_EOA;
+    }
+
+    function approveHash(bytes32) external {}
+
+    /// @notice Not Safe's EIP-712 hash: this mock's own, over the call and the nonce, so a proof can compare what a tool prints.
+    function getTransactionHash(
+        address to,
+        uint256 value,
+        bytes calldata data,
+        uint8 operation,
+        uint256,
+        uint256,
+        uint256,
+        address,
+        address,
+        uint256 nonce_
+    ) external pure returns (bytes32) {
+        return _hash(to, value, data, operation, nonce_);
+    }
+
     /// @notice The real selector. Signatures aren't checked: this is a mock, and prove:own-launch runs real Safes.
     function execTransaction(
         address to,
-        uint256,
+        uint256 value,
         bytes calldata data,
-        uint8,
+        uint8 operation,
         uint256,
         uint256,
         uint256,
@@ -307,8 +336,13 @@ contract MockLaunchingSafe {
         address payable,
         bytes calldata
     ) external payable returns (bool ok) {
+        bytes32 txHash = _hash(to, value, data, operation, nonce++);
         (ok,) = to.call(data);
-        if (ok) emit ExecutionSuccess(keccak256(data), 0);
-        else emit ExecutionFailure(keccak256(data), 0);
+        if (ok) emit ExecutionSuccess(txHash, 0);
+        else emit ExecutionFailure(txHash, 0);
+    }
+
+    function _hash(address to, uint256 value, bytes calldata data, uint8 operation, uint256 nonce_) internal pure returns (bytes32) {
+        return keccak256(abi.encode(to, value, keccak256(data), operation, nonce_));
     }
 }

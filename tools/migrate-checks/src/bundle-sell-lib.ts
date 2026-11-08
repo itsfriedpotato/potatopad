@@ -51,9 +51,12 @@ export function floorFor(output: bigint, floorBps: bigint): bigint {
   return (output * (10_000n - floorBps)) / 10_000n;
 }
 
-/** A signed batch stays executable by anyone, even after it reverts once, so it expires: 15 minutes by default, and a day at most. */
+/**
+ * A signed batch stays executable by anyone, even after it reverts once, so it expires: 15 minutes by default, and an hour at most
+ * (M1.7 Q4, M 2026-11-04; it was a day). The wider the window, the longer a reverted batch can be replayed at a moment someone picks.
+ */
 export const DEFAULT_DEADLINE_SECONDS = 900n;
-export const MAX_DEADLINE_SECONDS = 86_400n;
+export const MAX_DEADLINE_SECONDS = 3_600n;
 export function checkDeadlineSeconds(seconds: bigint): void {
   if (seconds === 0n || seconds > MAX_DEADLINE_SECONDS) throw new Error(`--deadline-seconds must be from 1 to ${MAX_DEADLINE_SECONDS}`);
 }
@@ -250,9 +253,9 @@ export function checkAtomic(a: { reverted: boolean; phaseBefore: number; phaseAf
 }
 
 /** The bundle's receipt must be what plan-step10 will accept as --sale-tx at step 9. Returns the USDC it paid. */
-export function checkBundleIsSale(a: { hash: Hex; blockNumber: bigint; logs: readonly LaunchLog[]; safe: Address; pool: Address; kairo: Address; usdc: Address; poolToken0: Address; amount: bigint; withdrawn?: bigint; phase: number }): bigint {
+export function checkBundleIsSale(a: { hash: Hex; blockNumber: bigint; logs: readonly LaunchLog[]; safe: Address; pool: Address; kairo: Address; usdc: Address; poolToken0: Address; amount: bigint; withdrawn?: bigint; deposited: bigint; phase: number }): bigint {
   try {
-    return checkSale({ hash: a.hash, status: "success", blockNumber: a.blockNumber, transactionIndex: 0, logs: a.logs, owner: a.safe, sourcePool: a.pool, oldToken: a.kairo, quoteToken: a.usdc, poolToken0: a.poolToken0, withdrawnAmount: a.withdrawn ?? a.amount, ackBelowWithdrawn: a.withdrawn !== undefined && a.withdrawn !== a.amount ? a.withdrawn - a.amount : undefined, phaseAtSaleBlock: a.phase, launch: { blockNumber: a.blockNumber + 1n, transactionIndex: 0 } });
+    return checkSale({ hash: a.hash, status: "success", blockNumber: a.blockNumber, transactionIndex: 0, logs: a.logs, owner: a.safe, sourcePool: a.pool, oldToken: a.kairo, quoteToken: a.usdc, poolToken0: a.poolToken0, withdrawnAmount: a.withdrawn ?? a.amount, totalDeposited: a.deposited, ackBelowWithdrawn: a.withdrawn !== undefined && a.withdrawn !== a.amount ? a.withdrawn - a.amount : undefined, phaseAtSaleBlock: a.phase, launch: { blockNumber: a.blockNumber + 1n, transactionIndex: 0 } });
   } catch (error) {
     throw new BundleSimFailed("SIM_SALE_LOG", `plan-step10 would refuse this as the sale: ${(error as Error).message}`);
   }

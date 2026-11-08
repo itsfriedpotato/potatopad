@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { encodeFunctionData, getAddress, keccak256, parseAbi, type Address, type Hex } from "viem";
 import { PORTAL_LAUNCH, type LaunchParams } from "../src/check-launch-lib.js";
 import { openingBuyCurve } from "../src/launch-curve.js";
-import { assert, FEE_WALLET, KAIRO, mineLaunch, startRig, stopRig, STRANGER, ERC20, SAFE_ABI } from "./arc-rig.js";
+import { assert, FEE_WALLET, KAIRO, mineLaunch, startRig, endRig, STRANGER, ERC20, SAFE_ABI } from "./arc-rig.js";
 import { PORTAL, TEAM, USDC } from "./portal9-line.js";
 
 const tmp = mkdtempSync(join(tmpdir(), "check-launch-"));
@@ -255,8 +255,4 @@ main()
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;
   })
-  .finally(() => {
-    stopRig();
-    rmSync(tmp, { recursive: true, force: true });
-    setTimeout(() => process.exit(process.exitCode ?? 0), 200);
-  });
+  .finally(() => endRig(() => rmSync(tmp, { recursive: true, force: true })));

@@ -37,8 +37,8 @@ test("the launch must be possible before cancel is given up, and the deadline is
   assert.doesNotThrow(() => checkLaunchReady({ wired: true, launchesPaused: false }));
   assert.throws(() => checkLaunchReady({ wired: false, launchesPaused: false }), refusal("LAUNCH_NOT_READY"));
   assert.throws(() => checkLaunchReady({ wired: true, launchesPaused: true }), refusal("LAUNCH_NOT_READY"));
-  assert.doesNotThrow(() => checkDeadlineSeconds(86_400n));
-  for (const bad of [0n, 86_401n]) assert.throws(() => checkDeadlineSeconds(bad));
+  assert.doesNotThrow(() => checkDeadlineSeconds(3_600n));
+  for (const bad of [0n, 3_601n, 86_400n]) assert.throws(() => checkDeadlineSeconds(bad), /must be from 1 to 3600/, `M1.7 Q4: ${bad} s is past the hour`);
 });
 
 test("only Safe's MultiSends, with the code measured on Arc", () => {
@@ -110,7 +110,8 @@ test("a proposed batch's floor and deadline, at this block", () => {
   const ok = { minOut: 9_900n, deadline: 200n, output: 10_000n, blockTimestamp: 100n };
   assert.doesNotThrow(() => checkGivenTerms(ok));
   assert.throws(() => checkGivenTerms({ ...ok, minOut: 9_899n }), refusal("FLOOR_TOO_WIDE"), "one raw unit past W3's floor");
-  for (const o of [{ deadline: 100n }, { deadline: 86_501n }]) assert.throws(() => checkGivenTerms({ ...ok, ...o }), refusal("VERIFY_MISMATCH"), JSON.stringify(o, (_, v) => (typeof v === "bigint" ? v.toString() : v)));
+  assert.doesNotThrow(() => checkGivenTerms({ ...ok, deadline: 3_700n }), "M1.7 Q4: exactly an hour after the block");
+  for (const o of [{ deadline: 100n }, { deadline: 3_701n }, { deadline: 86_500n }]) assert.throws(() => checkGivenTerms({ ...ok, ...o }), refusal("VERIFY_MISMATCH"), JSON.stringify(o, (_, v) => (typeof v === "bigint" ? v.toString() : v)));
 });
 
 test("a proposed batch's amount: all the deposits, and only a stated difference from the balance", () => {

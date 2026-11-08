@@ -7,15 +7,14 @@
  * Everything is sent to the local fork, by impersonation: no key, no broadcast, and ARC_RPC_URL only serves reads to the fork.
  * Prerequisite: `forge build` in contracts-migrate, and arc-anvil at ~/.arc-foundry/v0.8.0-2/bin (or ARC_ANVIL).
  */
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { createServer } from "node:net";
-import { homedir, tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { concatHex, createPublicClient, encodeAbiParameters, encodeDeployData, encodeFunctionData, getAddress, http, keccak256, parseAbi, parseAbiParameters, type Abi, type Address, type Hex, type PublicClient } from "viem";
-import { scrubbedEnv } from "../src/rpc-relay.js";
-import { startRelayProcess } from "./relay-process.js";
+import { concatHex, encodeAbiParameters, encodeDeployData, encodeFunctionData, getAddress, keccak256, parseAbi, parseAbiParameters, type Abi, type Address, type Hex } from "viem";
+import { exitAfterStopping, startArcFork } from "./arc-fork-node.js";
+import { TSX_NODE } from "./children.js";
 import { deployPortal9Line, PORTAL, TEAM } from "./portal9-line.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -46,39 +45,12 @@ const pass = (name: string) => {
   cases++;
   console.log(`  ok ${String(cases).padStart(2)}. ${name}`);
 };
-const freePort = () =>
-  new Promise<number>((ok, no) => {
-    const s = createServer();
-    s.once("error", no);
-    s.listen(0, "127.0.0.1", () => {
-      const { port } = s.address() as { port: number };
-      s.close(() => ok(port));
-    });
-  });
 
-let node: ChildProcess | undefined;
-let relay: Awaited<ReturnType<typeof startRelayProcess>> | undefined;
 
 async function main() {
   const upstream = process.env.ARC_RPC_URL;
   if (!upstream) throw new Error("ARC_RPC_URL is not set, so nothing was proven");
-  const binary = process.env.ARC_ANVIL ?? join(homedir(), ".arc-foundry/v0.8.0-2/bin/arc-anvil");
-  if (!existsSync(binary)) throw new Error(`arc-anvil not found at ${binary}. Plain anvil can't run Arc's USDC precompile, so this proof needs it`);
-  const port = await freePort();
-  console.log(`arc-anvil on 127.0.0.1:${port}, fork of Arc at block ${PIN}`);
-  relay = await startRelayProcess(upstream);
-  node = spawn(binary, ["--fork-url", relay.url, "--fork-block-number", PIN.toString(), "--port", String(port), "--host", "127.0.0.1", "--auto-impersonate", "--silent", "--retries", "20", "--timeout", "60000", "--no-storage-caching"], { stdio: "ignore", env: scrubbedEnv() });
-  const rpc = `http://127.0.0.1:${port}`;
-  const client = createPublicClient({ transport: http(rpc, { timeout: 300_000, retryCount: 0 }) }) as PublicClient;
-  for (let i = 0; ; i++) {
-    try {
-      await client.getBlockNumber();
-      break;
-    } catch (error) {
-      if (i > 300) throw error;
-      await new Promise((r) => setTimeout(r, 200));
-    }
-  }
+  const { rpcUrl: rpc, client } = await startArcFork(upstream, PIN);
   assert((await client.getChainId()) === 5042, "not Arc");
   const raw = (method: string, params: unknown[]) => client.request({ method: method as never, params: params as never });
   const send = async (from: Address, to: Address | null, data: Hex) => {
@@ -175,7 +147,7 @@ async function main() {
     for (const size of sizes) {
       const blockNow = await client.getBlockNumber({ cacheTime: 0 });
       const out = join(tmp, "q.json");
-      const r = spawnSync("npx", ["tsx", "src/late-quote.ts", "--migration", mig, "--amount", size.toString(), "--block", blockNow.toString(), "--slippage-bps", "100", "--json", out], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
+      const r = spawnSync(process.execPath, [...TSX_NODE, "src/late-quote.ts", "--migration", mig, "--amount", size.toString(), "--block", blockNow.toString(), "--slippage-bps", "100", "--json", out], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
       assert(r.status === 0, `late-quote exit ${r.status}: ${r.stderr}${r.stdout}`);
       assert(!(r.stdout + r.stderr).includes(upstream), "the upstream URL reached the output");
       const q = JSON.parse(readFileSync(out, "utf8"));
@@ -202,7 +174,7 @@ async function main() {
     // The printed minimums aren't decoration: past the truth by one unit, the real contract refuses.
     const blockNow = await client.getBlockNumber({ cacheTime: 0 });
     const out = join(tmp, "q0.json");
-    const r0 = spawnSync("npx", ["tsx", "src/late-quote.ts", "--migration", mig, "--amount", (lateHeld / 50n).toString(), "--block", blockNow.toString(), "--slippage-bps", "0", "--json", out], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
+    const r0 = spawnSync(process.execPath, [...TSX_NODE, "src/late-quote.ts", "--migration", mig, "--amount", (lateHeld / 50n).toString(), "--block", blockNow.toString(), "--slippage-bps", "0", "--json", out], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
     assert(r0.status === 0, `zero-margin quote: ${r0.stderr}`);
     const q0 = JSON.parse(readFileSync(out, "utf8"));
     const deadline = (await client.getBlock()).timestamp + 600n;
@@ -215,11 +187,11 @@ async function main() {
     pass(`${label}: at a zero margin, minNewOut + 1 reverts and minNewOut passes`);
 
     // Refusals.
-    const nothing = spawnSync("npx", ["tsx", "src/late-quote.ts", "--migration", mig, "--amount", "0"], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
+    const nothing = spawnSync(process.execPath, [...TSX_NODE, "src/late-quote.ts", "--migration", mig, "--amount", "0"], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
     assert(nothing.status === 1, "--amount 0 must be refused");
     if (tokenBelowUsdc) pass("--amount 0 is refused");
   }
-  const noRpc = spawnSync("npx", ["tsx", "src/late-quote.ts", "--migration", USDC, "--amount", "1"], { cwd: root, env: { ...process.env, ARC_RPC_URL: "" }, encoding: "utf8" });
+  const noRpc = spawnSync(process.execPath, [...TSX_NODE, "src/late-quote.ts", "--migration", USDC, "--amount", "1"], { cwd: root, env: { ...process.env, ARC_RPC_URL: "" }, encoding: "utf8" });
   assert(noRpc.status === 1, "no RPC must be an error");
   pass("no ARC_RPC_URL: exit 1");
   console.log(`\nPROOF PASSED: ${cases} cases. No anvil state left: the node stops with this script.`);
@@ -230,8 +202,4 @@ main()
     console.error(error instanceof Error ? error.message.replace(/https?:\/\/\S+/g, "<url>") : error);
     process.exitCode = 1;
   })
-  .finally(() => {
-    node?.kill();
-    relay?.stop();
-    rmSync(tmp, { recursive: true, force: true });
-  });
+  .finally(() => exitAfterStopping(() => rmSync(tmp, { recursive: true, force: true })));

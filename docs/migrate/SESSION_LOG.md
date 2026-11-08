@@ -94,3 +94,16 @@ Ran the narrow audit round 7 on `e3501d75`, then the verdict. Full report: the R
 - The auditor's answer on the fix was "No, but only narrowly". R7-L-1: `--verify-tx --block` can miss a large donation, so the 1 bp cap doesn't apply. Not fixed, logged for the external audit list. It's a source review, and its 6.5% is an estimate, not measured.
 - No code changed. Contract source unchanged: `d2aa158d...`. Tests: 213 passed, 0 failed, 0 skipped. Unit 127 and 12. `prove:fee` 25, `prove:check-launch` 59, `prove:bundle-sell` 17, `prove:audit-fixes` 20, `prove:own-launch` 49, `prove:sell-floor` 34, `prove:late-quote` 13, `prove:step10` 32, `prove:local` pass. `tsc` exit 0.
 - Nothing deployed, broadcast or pushed.
+
+## 2026-11-08: Argus Migrate, round 8 fixes and M1.7
+
+Fixed round 8's Migrate items and built M's rulings of 2026-11-04 (M1.7: Q2, Q4, Q5, Q6) on `fix/r8-migrate`, from `arc-chain` `675734cb`, with `arc-chain` `7a01986a` merged in. Full record: `docs/migrate/R8_FIXES.md`. PRD now v1.8.
+
+- C5 accepted by the owner, not fixed. Contract source unchanged: `d2aa158d...`.
+- T13: the relay is node with the tsx loader, takes the endpoint on stdin, and exits when its parent goes; every fork proof waits for its children and exits. Proven with mutants on Linux and Windows.
+- T14: new `open-check` for `openDeposits`, which with `--other-lp include` re-derives every LP credit from the chain. PRD v1.8 §5 step 3: the Safe calls it. Q11 (what `snapshotUri` points to) is a gate.
+- T15: the snapshot refuses repeated logs and reconciles every address with `balanceOf`; `sell-floor` signs a sale with a deadline; KAIRO in other LP positions is valued, proven whole and needs `--other-lp include|exclude` (O13, for M); viem 2.57.13.
+- T18: the deploy test holds with `ARC_PORTAL` pinned or not; durations are seconds; `cancelStale` on day 44 is ruling C5, documented.
+- M1.7: Q2 `SALE_BELOW_DEPOSITS` with no override; Q4 the sale's deadline an hour at most; Q5 `plan-step10` through the Safe's `execTransaction` with both `safeTxHash`es; Q6 PRD v1.8 with the runbook text and AR-4 corrected. Q3 unchanged, R7-L-1 open.
+- Tests: forge 194 passed, 0 failed, 20 skipped (fork lane, no RPC). Unit 141 and 20. Linux: snapshot `prove:local` pass, `prove:step10` 34, `prove:open-check` 49; checks `prove:local` fails as it did before (anvil's `anvil_mine`). Fork proofs not run (no real RPC).
+- Nothing deployed, broadcast or signed. Only this branch pushed.
