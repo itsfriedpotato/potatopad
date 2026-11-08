@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { encodeDeployData, encodeFunctionData, getAddress, parseAbi, type Abi, type Address, type Hex } from "viem";
 import { checkSale } from "../src/own-launch.js";
 import { parseSafeTxFile, type SafeCall } from "../src/safe-tx.js";
-import { assert, DEPLOYER, ERC20, HOLDER, KAIRO, KAIRO_POOL, MIG, ROUTER, SAFE_ABI, SAFE_L2_130, SAFE_L2_150, startRig, stopRig } from "./arc-rig.js";
+import { assert, DEPLOYER, ERC20, HOLDER, KAIRO, KAIRO_POOL, MIG, ROUTER, SAFE_ABI, SAFE_L2_130, SAFE_L2_150, startRig, endRig } from "./arc-rig.js";
 import { USDC } from "./portal9-line.js";
 
 const tmp = mkdtempSync(join(tmpdir(), "bundle-sell-"));
@@ -107,7 +107,7 @@ async function main() {
   assert(raced.status === "success", "the batch should still run");
   assert((await balance(KAIRO, safe)) === 1n, "the donated unit should stay in the Safe");
   const withdrawnRaced = await client.readContract({ address: mig, abi: M_READ, functionName: "withdrawnAmount" });
-  const saleArgs = { hash: raced.transactionHash, status: "success" as const, blockNumber: raced.blockNumber, transactionIndex: raced.transactionIndex, logs: raced.logs.map((l) => ({ address: l.address, topics: l.topics, data: l.data, logIndex: l.logIndex })), owner: safe, sourcePool: KAIRO_POOL, oldToken: KAIRO, quoteToken: USDC, poolToken0: USDC, withdrawnAmount: withdrawnRaced, phaseAtSaleBlock: 2, launch: { blockNumber: raced.blockNumber + 1n, transactionIndex: 0 } };
+  const saleArgs = { hash: raced.transactionHash, status: "success" as const, blockNumber: raced.blockNumber, transactionIndex: raced.transactionIndex, logs: raced.logs.map((l) => ({ address: l.address, topics: l.topics, data: l.data, logIndex: l.logIndex })), owner: safe, sourcePool: KAIRO_POOL, oldToken: KAIRO, quoteToken: USDC, poolToken0: USDC, withdrawnAmount: withdrawnRaced, totalDeposited: deposit, phaseAtSaleBlock: 2, launch: { blockNumber: raced.blockNumber + 1n, transactionIndex: 0 } };
   let threw = "";
   try {
     checkSale(saleArgs);
@@ -129,7 +129,7 @@ async function main() {
   assert(gained >= BigInt(out.minOut) && gained === BigInt(out.expectedOut), `the Safe gained ${gained}, expected exactly ${out.expectedOut}`);
   assert((await client.readContract({ address: KAIRO, abi: ERC20, functionName: "allowance", args: [safe, ROUTER] })) === 0n, "no allowance should be left");
   assert((await client.readContract({ address: mig, abi: M_READ, functionName: "withdrawnAmount" })) === deposit, "withdrawnAmount");
-  assert(checkSale({ hash: done.transactionHash, status: "success", blockNumber: done.blockNumber, transactionIndex: done.transactionIndex, logs: done.logs.map((l) => ({ address: l.address, topics: l.topics, data: l.data, logIndex: l.logIndex })), owner: safe, sourcePool: KAIRO_POOL, oldToken: KAIRO, quoteToken: USDC, poolToken0: USDC, withdrawnAmount: deposit, phaseAtSaleBlock: 2, launch: { blockNumber: done.blockNumber + 1n, transactionIndex: 0 } }) === gained, "plan-step10's reading of the sale");
+  assert(checkSale({ hash: done.transactionHash, status: "success", blockNumber: done.blockNumber, transactionIndex: done.transactionIndex, logs: done.logs.map((l) => ({ address: l.address, topics: l.topics, data: l.data, logIndex: l.logIndex })), owner: safe, sourcePool: KAIRO_POOL, oldToken: KAIRO, quoteToken: USDC, poolToken0: USDC, withdrawnAmount: deposit, totalDeposited: deposit, phaseAtSaleBlock: 2, launch: { blockNumber: done.blockNumber + 1n, transactionIndex: 0 } }) === gained, "plan-step10's reading of the sale");
   pass(`the printed batch through the real Safe: Withdrawn, Safe 0 KAIRO, contract 0 KAIRO, ${gained} raw USDC, exactly the math and >= minOut, and step 9 reads it as the sale`);
   refused(tool("bundle-sell", args(mig, safe, deployTx)), "already withdrawn", "WRONG_PHASE");
   pass("already Withdrawn: WRONG_PHASE");
@@ -169,8 +169,4 @@ main()
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;
   })
-  .finally(() => {
-    stopRig();
-    rmSync(tmp, { recursive: true, force: true });
-    setTimeout(() => process.exit(process.exitCode ?? 0), 200);
-  });
+  .finally(() => endRig(() => rmSync(tmp, { recursive: true, force: true })));

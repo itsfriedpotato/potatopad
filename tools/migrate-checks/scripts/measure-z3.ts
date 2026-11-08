@@ -13,16 +13,15 @@
  *
  *   ARC_RPC_URL=... npx tsx scripts/measure-z3.ts [--block N]
  */
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { createServer } from "node:net";
-import { homedir, tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { concatHex, createPublicClient, encodeAbiParameters, encodeDeployData, encodeFunctionData, formatUnits, getAddress, http, keccak256, parseAbi, parseAbiParameters, type Abi, type Address, type Hex, type PublicClient } from "viem";
-import { scrubbedEnv } from "../src/rpc-relay.js";
-import { startRelayProcess } from "./relay-process.js";
+import { exitAfterStopping, startArcFork } from "./arc-fork-node.js";
+import { TSX_NODE } from "./children.js";
 import { deployPortal9Line, PORTAL, TEAM, USDC, type SendTx } from "./portal9-line.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -42,44 +41,17 @@ const SAFE = getAddress("0x000000000000000000000000000000005afe0000"); // the li
 const FEE_WALLET = getAddress("0x000000000000000000000000000000000000fee0");
 const ERC20 = parseAbi(["function approve(address,uint256) returns (bool)", "function balanceOf(address) view returns (uint256)", "function transfer(address,uint256) returns (bool)", "function totalSupply() view returns (uint256)"]);
 
-const freePort = () =>
-  new Promise<number>((ok, no) => {
-    const s = createServer();
-    s.once("error", no);
-    s.listen(0, "127.0.0.1", () => {
-      const { port } = s.address() as { port: number };
-      s.close(() => ok(port));
-    });
-  });
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`MEASUREMENT FAILED: ${message}`);
 }
-let node: ChildProcess | undefined;
-let relay: Awaited<ReturnType<typeof startRelayProcess>> | undefined;
 
 async function main() {
   const { values } = parseArgs({ options: { block: { type: "string" } } });
   const upstream = process.env.ARC_RPC_URL;
   if (!upstream) throw new Error("ARC_RPC_URL is not set, so nothing was measured");
-  const binary = process.env.ARC_ANVIL ?? join(homedir(), ".arc-foundry/v0.8.0-2/bin/arc-anvil");
-  if (!existsSync(binary)) throw new Error(`arc-anvil not found at ${binary}`);
   const head = createPublicClient({ transport: http(upstream, { retryCount: 2, timeout: 60_000 }) }) as PublicClient;
   const block = values.block ? BigInt(values.block) : await head.getBlockNumber();
-  const port = await freePort();
-  console.log(`arc-anvil on 127.0.0.1:${port}, fork of Arc at block ${block}`);
-  relay = await startRelayProcess(upstream);
-  node = spawn(binary, ["--fork-url", relay.url, "--fork-block-number", block.toString(), "--port", String(port), "--host", "127.0.0.1", "--auto-impersonate", "--silent", "--retries", "20", "--timeout", "60000", "--no-storage-caching"], { stdio: "ignore", env: scrubbedEnv() });
-  const rpc = `http://127.0.0.1:${port}`;
-  const client = createPublicClient({ transport: http(rpc, { timeout: 300_000, retryCount: 0 }) }) as PublicClient;
-  for (let i = 0; ; i++) {
-    try {
-      await client.getBlockNumber();
-      break;
-    } catch (error) {
-      if (i > 300) throw error;
-      await new Promise((r) => setTimeout(r, 200));
-    }
-  }
+  const { rpcUrl: rpc, client } = await startArcFork(upstream, block);
   assert((await client.getChainId()) === 5042, "not Arc");
   const raw = (method: string, params: unknown[]) => client.request({ method: method as never, params: params as never });
   const tx: SendTx = async (from, to, data, what) => {
@@ -132,7 +104,7 @@ async function main() {
 
     // Runbook step 6: the sell, with sell-floor's own printed calldata.
     const floorOut = join(tmp, `floor-${share}.json`);
-    const floor = spawnSync("npx", ["tsx", "src/sell-floor.ts", "--amount", deposit.toString(), "--safe", safe, "--migration", mig, "--portal", portal, "--migration-deploy-tx", deployed.transactionHash, "--json", floorOut], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
+    const floor = spawnSync(process.execPath, [...TSX_NODE, "src/sell-floor.ts", "--amount", deposit.toString(), "--safe", safe, "--migration", mig, "--portal", portal, "--migration-deploy-tx", deployed.transactionHash, "--json", floorOut], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
     assert(floor.status === 0, `sell-floor exit ${floor.status}: ${floor.stderr}`);
     const f = JSON.parse(readFileSync(floorOut, "utf8"));
     await tx(safe, KAIRO, f.approveData, "approve the router");
@@ -176,7 +148,7 @@ async function main() {
     for (const late of LATE_SIZES) {
       const out = join(tmp, `q-${share}-${late}.json`);
       const blockNow = await client.getBlockNumber({ cacheTime: 0 });
-      const r = spawnSync("npx", ["tsx", "src/late-quote.ts", "--migration", mig, "--amount", late.toString(), "--block", blockNow.toString(), "--slippage-bps", "100", "--json", out], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
+      const r = spawnSync(process.execPath, [...TSX_NODE, "src/late-quote.ts", "--migration", mig, "--amount", late.toString(), "--block", blockNow.toString(), "--slippage-bps", "100", "--json", out], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
       if (r.status !== 0) {
         console.log(`  late ${formatUnits(late, 18)} KAIRO: late-quote exit ${r.status}: ${r.stderr.trim()}`);
         continue;
@@ -209,8 +181,4 @@ main()
     console.error(error instanceof Error ? error.message.replace(/https?:\/\/\S+/g, "<url>") : error);
     process.exitCode = 1;
   })
-  .finally(() => {
-    node?.kill();
-    relay?.stop();
-    rmSync(tmp, { recursive: true, force: true });
-  });
+  .finally(() => exitAfterStopping(() => rmSync(tmp, { recursive: true, force: true })));

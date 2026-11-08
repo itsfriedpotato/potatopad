@@ -2,7 +2,11 @@
  * Runbook step 6's minimum-out (ruling W3): the exact V3 output for the actual withdrawn amount, read at the block the
  * Safe signs, minus 1%. Read-only. It prints what the Safe should sign and sends nothing.
  *
- *   ARC_RPC_URL=... npx tsx src/sell-floor.ts --amount <raw KAIRO> --safe 0xSafe --migration 0xMigration --portal 0xPortal --migration-deploy-tx 0x.. [--ack-below-reference-bps N] [--json path]
+ *   ARC_RPC_URL=... npx tsx src/sell-floor.ts --amount <raw KAIRO> --safe 0xSafe --migration 0xMigration --portal 0xPortal --migration-deploy-tx 0x.. [--deadline-seconds 900] [--ack-below-reference-bps N] [--json path]
+ *
+ * Round 8 T15: the sale has a deadline. This router's exactInputSingle has none, so the swap is wrapped in the router's own
+ * multicall(deadline, [exactInputSingle]), as bundle-sell does: 15 minutes after the read block by default, an hour at most (M1.7 Q4). Past it
+ * the router reverts, so a signed sale left unexecuted can't be replayed later at a moment someone else picks.
  *
  * The floor is relative to the pool at the read, so it says nothing about movement before the read. The tool therefore checks:
  *  - --migration passes every check on the deployment (src/migration-checks.ts): the audited contract, deployed by the pinned creation
@@ -28,6 +32,7 @@ import { createPublicClient, encodeFunctionData, formatUnits, getAddress, http, 
 import { safeMessage, withRetry } from "./lib.js";
 import { readPoolState } from "./pool-state.js";
 import { migrationProblem, migrationSummary } from "./migration-checks.js";
+import { BUNDLE_ROUTER, checkDeadlineSeconds, DEFAULT_DEADLINE_SECONDS } from "./bundle-sell-lib.js";
 import { checkAgainstReference, computeFloor, FloorRefused, MAX_BELOW_REFERENCE_BPS, RECENT_REFERENCE_BLOCKS } from "./sell-floor-lib.js";
 import { sellToken1 } from "./v3-math.js";
 
@@ -41,6 +46,8 @@ const USDC = getAddress("0x3600000000000000000000000000000000000000");
 const SWAP_ROUTER_02 = getAddress("0x53BF6B0684Ec7eF91e1387Da3D1a1769bC5A6F77");
 /** exactInputSingle with seven fields, no deadline: SwapRouter02's shape. The v1 router's eight-field 0x414bf389 is not in this bytecode. */
 const EXACT_INPUT_SINGLE_SELECTOR = "04e45aaf";
+/** multicall(uint256 deadline, bytes[]): the router's way to give exactInputSingle a deadline (round 8 T15). */
+const MULTICALL_DEADLINE_SELECTOR = "5ae401dc";
 const ROUTER = parseAbi([
   "function factory() view returns (address)",
   "function getPool(address, address, uint24) view returns (address)",
@@ -66,6 +73,7 @@ async function main(): Promise<number> {
       portal: { type: "string" },
       "ack-below-reference-bps": { type: "string" },
       "recent-reference-blocks": { type: "string" },
+      "deadline-seconds": { type: "string" },
       rehearsal: { type: "boolean" },
       recipient: { type: "string" },
       json: { type: "string" },
@@ -86,6 +94,10 @@ async function main(): Promise<number> {
   const recentOverridden = recentText !== undefined;
   if (recentOverridden && (!/^[1-9]\d*$/.test(recentText) || rehearsal)) throw new Error("--recent-reference-blocks must be a positive number of blocks, and doesn't apply to --rehearsal");
   const recentBlocks = recentText === undefined ? RECENT_REFERENCE_BLOCKS : BigInt(recentText);
+  const deadlineText = values["deadline-seconds"];
+  if (deadlineText !== undefined && (!/^\d+$/.test(deadlineText) || rehearsal)) throw new Error("--deadline-seconds must be digits only, and doesn't apply to --rehearsal");
+  const deadlineSeconds = deadlineText === undefined ? DEFAULT_DEADLINE_SECONDS : BigInt(deadlineText);
+  checkDeadlineSeconds(deadlineSeconds);
   if (!rehearsal) {
     if (!values["migration-deploy-tx"] || !/^0x[0-9a-fA-F]{64}$/.test(values["migration-deploy-tx"])) throw new Error("--migration-deploy-tx must be the migration's deployment transaction hash, recorded at runbook step 3");
     if (!values.safe || !values.migration || !values.portal) throw new Error("--safe, --migration and --portal are required. --rehearsal gives a number at an old block that isn't for signing");
@@ -144,6 +156,9 @@ async function main(): Promise<number> {
   }
   const routerCode = (await withRetry(() => client.getCode({ address: SWAP_ROUTER_02, blockNumber }))) ?? "0x";
   if (!routerCode.toLowerCase().includes(`63${EXACT_INPUT_SINGLE_SELECTOR}`)) throw new FloorRefused(`router has no exactInputSingle ${EXACT_INPUT_SINGLE_SELECTOR}`);
+  if (!rehearsal && !routerCode.toLowerCase().includes(`63${MULTICALL_DEADLINE_SELECTOR}`)) throw new FloorRefused(`router has no multicall(deadline, bytes[]) ${MULTICALL_DEADLINE_SELECTOR}, so the sale can't carry a deadline`);
+  // A signing read is at the head (--block is rehearsal-only), so the head's time is the clock the deadline counts from.
+  const deadline = rehearsal ? null : headBlock.timestamp + deadlineSeconds;
 
   const floor = computeFloor(state, amount);
   const params = {
@@ -156,7 +171,9 @@ async function main(): Promise<number> {
     sqrtPriceLimitX96: 0n,
   };
   const approveData = encodeFunctionData({ abi: ERC20, functionName: "approve", args: [SWAP_ROUTER_02, amount] });
-  const swapData = encodeFunctionData({ abi: ROUTER, functionName: "exactInputSingle", args: [params] });
+  const innerSwapData = encodeFunctionData({ abi: ROUTER, functionName: "exactInputSingle", args: [params] });
+  // Rehearsal output stays the bare swap: it is NOT FOR SIGNING, and its fixtures replay it at old blocks.
+  const swapData = deadline === null ? innerSwapData : encodeFunctionData({ abi: BUNDLE_ROUTER, functionName: "multicall", args: [deadline, [innerSwapData]] });
 
   if (rehearsal) console.log("REHEARSAL. NOT FOR SIGNING: nothing below was checked against a migration, a holder or the current head.");
   console.log(`chain ${chainId}, block ${blockNumber}${blockNumber === head ? " (head)" : ` (${head - blockNumber} BLOCKS BEHIND THE HEAD ${head}: only the head is safe to sign from)`}, pool ${pool}`);
@@ -175,12 +192,14 @@ async function main(): Promise<number> {
   console.log(`   approve(spender ${SWAP_ROUTER_02}, amount ${amount})`);
   console.log(`   data ${approveData}`);
   console.log(`2. to ${SWAP_ROUTER_02} (SwapRouter02), value 0`);
-  console.log(`   exactInputSingle((tokenIn ${KAIRO}, tokenOut ${USDC}, fee ${state.feePips}, recipient ${recipient}, amountIn ${amount}, amountOutMinimum ${floor.minOut}, sqrtPriceLimitX96 0))`);
+  const swapText = `exactInputSingle((tokenIn ${KAIRO}, tokenOut ${USDC}, fee ${state.feePips}, recipient ${recipient}, amountIn ${amount}, amountOutMinimum ${floor.minOut}, sqrtPriceLimitX96 0))`;
+  console.log(deadline === null ? `   ${swapText}` : `   multicall(deadline ${deadline}, [${swapText}])`);
   console.log(`   data ${swapData}`);
   if (!named) console.log(`   recipient ${RECIPIENT_MSG_SENDER} is the router's alias for its caller.`);
   console.log(`\nWHY THE ROUTER, not pool.swap: pool.swap has no minimum-out and collects payment through a callback on its caller, so it would need a contract that implements the callback and enforces the floor. The router has both.`);
   console.log(`WHY sqrtPriceLimitX96 = 0: the router reads it as "no limit". amountOutMinimum is the protection. A real limit would add a way to fail quietly: a swap that stops at the limit takes only part of the input and can still clear the minimum, leaving KAIRO in the Safe and needing a second sale.`);
-  console.log(`NO DEADLINE: this router's exactInputSingle has no deadline field, so the floor stays valid until the Safe's transaction lands or is cancelled. Don't leave it signed and unexecuted.`);
+  if (deadline === null) console.log(`NO DEADLINE in rehearsal output, which isn't for signing. A signing run wraps the swap in the router's multicall(deadline, ...).`);
+  else console.log(`DEADLINE ${deadline}: ${deadlineSeconds} s after this block${deadlineSeconds > DEFAULT_DEADLINE_SECONDS ? `, LONGER THAN THE DEFAULT ${DEFAULT_DEADLINE_SECONDS} s: the wider the window, the more a price rise can be taken` : ""}. Past it the router reverts the sale. Until then anyone holding the signed transaction can execute it, even after it reverts once, at a moment they choose: sign privately and execute at once.`);
 
   if (values.json) {
     writeFileSync(
@@ -208,8 +227,11 @@ async function main(): Promise<number> {
           fee: state.feePips,
           recipient,
           sqrtPriceLimitX96: "0",
+          deadline: deadline === null ? null : deadline.toString(),
+          deadlineSeconds: deadline === null ? null : deadlineSeconds.toString(),
           approveData,
           swapData,
+          innerSwapData,
         },
         null,
         2,

@@ -1,0 +1,237 @@
+/**
+ * Round 8 T14: the pre-sign check for runbook step 3's openDeposits. It is the one call that fixes the snapshot's root, its block and
+ * its URI for good (contracts-migrate/src/ArgusMigration.sol:251-263), and only the owner, the Portal 9 admin Safe, can make it.
+ * It checks the snapshot file against the chain, builds the exact Safe transaction, and, given a proposed one, decodes it, holds it
+ * to those values byte for byte, and runs it through the Safe's real execTransaction on a local fork. Read-only: every send goes to
+ * the local fork.
+ *
+ *   ARC_RPC_URL=... npx tsx src/open-check.ts --migration 0x.. --migration-deploy-tx 0x.. --safe 0x.. --portal 0x.. \
+ *       --snapshot output/proofs.json --uri ipfs://... (--expected [--json tx.json] | --tx proposed.json) [--block N]
+ *
+ * --expected prints the transaction and, with --json, writes it as a flat Safe transaction. It checks everything but the transaction.
+ * --tx is what each signer runs on the transaction that will really be signed: flat { to, value, data, operation, nonce } or a Safe
+ * transaction-builder export with one transaction.
+ *
+ * Exit codes: 0 every check passed; 1 bad input or RPC failure; 2 refused, with a named reason; 3 the simulation disagreed.
+ * With no ARC_RPC_URL this exits 1: a missing check must not look like a pass. Chain 31337 is for local proofs, and says so.
+ */
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { parseArgs } from "node:util";
+import { createPublicClient, decodeEventLog, decodeFunctionResult, encodeFunctionData, getAddress, http, isAddress, maxUint128, maxUint256, parseAbi, type Address, type Hex, type PublicClient } from "viem";
+import { execThroughSafe, ForkFailed, startFork, stopFork } from "./fork-sim.js";
+import { safeMessage, withRetry } from "./lib.js";
+import { migrationProblem, migrationSummary } from "./migration-checks.js";
+import { checkBalances, checkLpAgainstChain, checkLpSource, checkOpenCall, checkOpened, checkSnapshot, checkSupply, checkUri, LP_POOL_ABI, NPM_ABI, OPEN_ABI, openDepositsData, OpenRefused, OpenSimFailed, parseSnapshot, uriKeccak, utc, type LpPosition, type LpReading, type OpenedEvent } from "./open-check-lib.js";
+import { SAFE_EXECUTION_FAILURE_TOPIC, SAFE_EXECUTION_SUCCESS_TOPIC } from "./own-launch.js";
+import { parseSafeTxFile, readSafeTxHash, SAFE_ABI, TxFileRefused } from "./safe-tx.js";
+
+const ALLOWED_CHAINS = new Set([5042, 31337]);
+const MAX_HEAD_AGE_SECONDS = 600n;
+/** --block may be this far behind the head: about a minute on Arc. */
+const MAX_BLOCKS_BEHIND = 120n;
+const PHASE_CREATED = 0;
+const BALANCE_CONCURRENCY = 16;
+const MIGRATION = parseAbi([
+  "function phase() view returns (uint8)",
+  "function oldToken() view returns (address)",
+  "function depositDuration() view returns (uint64)",
+  "function cancelGrace() view returns (uint64)",
+  "function merkleRoot() view returns (bytes32)",
+  "function snapshotBlock() view returns (uint64)",
+  "function snapshotUri() view returns (string)",
+  "function depositEnd() view returns (uint256)",
+  "function sourcePool() view returns (address)",
+]);
+const ERC20 = parseAbi(["function balanceOf(address) view returns (uint256)", "function totalSupply() view returns (uint256)"]);
+
+async function balancesAt(client: PublicClient, token: Address, holders: readonly Address[], blockNumber: bigint): Promise<Map<Address, bigint>> {
+  const out = new Map<Address, bigint>();
+  for (let i = 0; i < holders.length; i += BALANCE_CONCURRENCY) {
+    const batch = holders.slice(i, i + BALANCE_CONCURRENCY);
+    const read = await Promise.all(batch.map((who) => withRetry(() => client.readContract({ address: token, abi: ERC20, functionName: "balanceOf", args: [who], blockNumber }))));
+    batch.forEach((who, j) => out.set(who, read[j]));
+  }
+  return out;
+}
+
+/**
+ * Each credited position as the chain has it at the snapshot block: its owner, whether it sits in the pool, and what the position
+ * manager's own decreaseLiquidity and collect would give that owner back, read-only from the owner. Nothing here comes from the file.
+ */
+async function readCreditedPositions(client: PublicClient, a: { npm: Address; pool: Address; oldToken: Address; blockNumber: bigint; positions: readonly LpPosition[] }): Promise<Map<bigint, LpReading>> {
+  const { npm, pool, blockNumber } = a;
+  const at = { blockNumber };
+  const poolRead = <T>(functionName: "token0" | "token1" | "fee") => withRetry(() => client.readContract({ address: pool, abi: LP_POOL_ABI, functionName, ...at }) as Promise<T>);
+  const [token0, token1, fee] = await Promise.all([poolRead<Address>("token0"), poolRead<Address>("token1"), poolRead<number>("fee")]);
+  const side = getAddress(token0) === getAddress(a.oldToken) ? 0 : getAddress(token1) === getAddress(a.oldToken) ? 1 : -1;
+  if (side < 0) throw new OpenRefused("SNAPSHOT_LP_CHAIN", `the source pool ${pool} doesn't trade ${a.oldToken}`);
+  const out = new Map<bigint, LpReading>();
+  for (const p of a.positions) {
+    if (!p.credited || out.has(p.tokenId)) continue;
+    const owner = await client.readContract({ address: npm, abi: NPM_ABI, functionName: "ownerOf", args: [p.tokenId], ...at }).then((o) => getAddress(o), () => null);
+    const position = await client.readContract({ address: npm, abi: NPM_ABI, functionName: "positions", args: [p.tokenId], ...at }).catch(() => null);
+    const inPool = position !== null && getAddress(position[2]) === getAddress(token0) && getAddress(position[3]) === getAddress(token1) && position[4] === fee;
+    let value: bigint | null = null;
+    if (owner !== null && position !== null && inPool) {
+      const liquidity = position[7];
+      const calls: Hex[] = [];
+      if (liquidity > 0n) calls.push(encodeFunctionData({ abi: NPM_ABI, functionName: "decreaseLiquidity", args: [{ tokenId: p.tokenId, liquidity, amount0Min: 0n, amount1Min: 0n, deadline: maxUint256 }] }));
+      calls.push(encodeFunctionData({ abi: NPM_ABI, functionName: "collect", args: [{ tokenId: p.tokenId, recipient: owner, amount0Max: maxUint128, amount1Max: maxUint128 }] }));
+      try {
+        const { data } = await withRetry(() => client.call({ account: owner, to: npm, data: encodeFunctionData({ abi: NPM_ABI, functionName: "multicall", args: [calls] }), ...at }));
+        const results = decodeFunctionResult({ abi: NPM_ABI, functionName: "multicall", data: data ?? "0x" });
+        const [c0, c1] = decodeFunctionResult({ abi: NPM_ABI, functionName: "collect", data: results[results.length - 1] });
+        value = side === 0 ? c0 : c1;
+      } catch {
+        value = null;
+      }
+    }
+    out.set(p.tokenId, { owner, inPool, value });
+  }
+  return out;
+}
+
+async function main(): Promise<number> {
+  // Before parsing, so that a refused run can't leave an older transaction behind.
+  process.argv.forEach((arg, i) => {
+    const path = arg === "--json" ? process.argv[i + 1] : arg.startsWith("--json=") ? arg.slice("--json=".length) : undefined;
+    if (path) rmSync(path, { force: true });
+  });
+  const { values } = parseArgs({ options: { migration: { type: "string" }, "migration-deploy-tx": { type: "string" }, safe: { type: "string" }, portal: { type: "string" }, snapshot: { type: "string" }, uri: { type: "string" }, expected: { type: "boolean" }, tx: { type: "string" }, block: { type: "string" }, json: { type: "string" } } });
+  const url = process.env.ARC_RPC_URL;
+  if (!url) throw new Error("ARC_RPC_URL is not set, so nothing was checked. Do not sign");
+  if ((values.expected === true) === (values.tx !== undefined)) throw new Error("exactly one of --expected and --tx is required");
+  if (values.json !== undefined && !values.expected) throw new Error("--json only goes with --expected");
+  for (const name of ["migration", "safe", "portal"] as const) if (!values[name] || !isAddress(values[name]!, { strict: true })) throw new Error(`--${name} must be an address, with a valid checksum if it's mixed case`);
+  if (!values["migration-deploy-tx"] || !/^0x[0-9a-fA-F]{64}$/.test(values["migration-deploy-tx"])) throw new Error("--migration-deploy-tx must be the migration's deployment transaction hash, recorded at runbook step 3");
+  if (!values.snapshot) throw new Error("--snapshot must be the proofs.json that tools/migrate-snapshot wrote");
+  if (values.uri === undefined) throw new Error("--uri is required: the exact published location of the snapshot, as it will be posted on chain");
+  if (values.block !== undefined && !/^\d+$/.test(values.block)) throw new Error("--block must be digits only");
+  const migration = getAddress(values.migration!);
+  const safe = getAddress(values.safe!);
+  const portal = getAddress(values.portal!);
+  const uri = values.uri;
+  checkUri(uri);
+  const snapshot = parseSnapshot(readFileSync(values.snapshot, "utf8"));
+
+  const client = createPublicClient({ transport: http(url, { retryCount: 0, timeout: 60_000 }) }) as PublicClient;
+  const chainId = await withRetry(() => client.getChainId());
+  if (!ALLOWED_CHAINS.has(chainId)) throw new Error(`chain id ${chainId} is not Arc mainnet 5042 (or a local 31337 for proofs)`);
+  const head = await withRetry(() => client.getBlock());
+  const headAge = BigInt(Math.floor(Date.now() / 1000)) - head.timestamp;
+  if (headAge > MAX_HEAD_AGE_SECONDS) throw new OpenRefused("MIGRATION", `STALE_HEAD: the endpoint's head is ${headAge} seconds old, so this isn't the current block`);
+  const block = values.block === undefined ? head.number : BigInt(values.block);
+  if (block > head.number) throw new Error(`block ${block} is beyond the head ${head.number}`);
+  if (head.number - block > MAX_BLOCKS_BEHIND) throw new OpenRefused("MIGRATION", `STALE_READ: block ${block} is ${head.number - block} behind the head, and the limit is ${MAX_BLOCKS_BEHIND}`);
+
+  // ---- the migration: R-13 and Y7's checks, then Created, which is the only phase openDeposits runs in
+  const problem = await migrationProblem({ client, chainId, block, migration, deployTx: values["migration-deploy-tx"]!.toLowerCase() as Hex, safe, portal });
+  if (problem) throw new OpenRefused("MIGRATION", problem);
+  const m = <T>(functionName: string) => withRetry(() => client.readContract({ address: migration, abi: MIGRATION, functionName: functionName as never, blockNumber: block }) as Promise<T>);
+  const [phase, oldToken, depositDuration, cancelGrace] = await Promise.all([m<number>("phase"), m<Address>("oldToken"), m<bigint>("depositDuration"), m<bigint>("cancelGrace")]);
+  if (phase !== PHASE_CREATED) throw new OpenRefused("WRONG_PHASE", `the migration is in phase ${phase}. openDeposits runs once, in Created (${PHASE_CREATED}): it has already been opened, or cancelled`);
+  const threshold = await withRetry(() => client.readContract({ address: safe, abi: SAFE_ABI, functionName: "getThreshold", blockNumber: block })).catch(() => 0n);
+  if (threshold === 0n) throw new OpenRefused("NOT_A_SAFE", `${safe} doesn't answer getThreshold, so it isn't a Safe`);
+  const safeNonce = await withRetry(() => client.readContract({ address: safe, abi: SAFE_ABI, functionName: "nonce", blockNumber: block }));
+
+  // ---- the snapshot: the file, then the chain at its block
+  const root = checkSnapshot(snapshot, { chainId, oldToken, readBlock: block });
+  const supply = await withRetry(() => client.readContract({ address: snapshot.token, abi: ERC20, functionName: "totalSupply", blockNumber: snapshot.snapshotBlock }));
+  checkSupply(snapshot.totalSupply, supply, snapshot.snapshotBlock);
+  const onChain = await balancesAt(client, snapshot.token, snapshot.holders.map((h) => h.address), snapshot.snapshotBlock);
+  checkBalances(snapshot.holders, onChain, snapshot.otherLp.credits, snapshot.snapshotBlock);
+  // A credit can't be checked against balanceOf, so with "include" each one is re-derived from the position manager itself.
+  let lpChecked = 0;
+  if (snapshot.otherLp.decision === "include") {
+    const sourcePool = getAddress(await m<Address>("sourcePool"));
+    checkLpSource(snapshot.otherLp, { chainId, sourcePool });
+    const readings = await readCreditedPositions(client, { npm: snapshot.otherLp.positionManager, pool: sourcePool, oldToken, blockNumber: snapshot.snapshotBlock, positions: snapshot.otherLp.positions });
+    lpChecked = checkLpAgainstChain(snapshot.otherLp, { chainId, sourcePool, readings });
+  }
+  const data = openDepositsData(root, snapshot.snapshotBlock, uri);
+
+  const credited = [...snapshot.otherLp.credits.values()].reduce((s, v) => s + v, 0n);
+  const lines = [
+    `OPEN-CHECK, chain ${chainId}${chainId === 31337 ? " (LOCAL CHAIN, NOT FOR SIGNING)" : ""}, block ${block}${block === head.number ? " (head)" : ` (${head.number - block} blocks behind the head ${head.number})`}.`,
+    ...(await migrationSummary({ client, chainId, block, migration })),
+    `\nWHAT openDeposits FIXES FOR GOOD. Read each line against the published snapshot. It runs once, and no call changes any of it afterwards: a wrong value can only be undone by cancel(), which ends the migration.`,
+    `  1. Root ${root}: rebuilt here from the file's ${snapshot.holders.length} leaves, equal to the file's root, and every holder's proof verifies against it.`,
+    `  2. Snapshot block ${snapshot.snapshotBlock}. Every leaf equals the holder's balanceOf at that block${snapshot.otherLp.decision === "include" ? " plus its LP credit" : ""}, ${snapshot.holders.length} of ${snapshot.holders.length} read. totalSupply there is ${supply}: included ${snapshot.includedTotal} + excluded ${snapshot.excludedTotal}.`,
+    `  3. URI ${JSON.stringify(uri)}, ${uri.length} bytes, keccak ${uriKeccak(uri)}. Compare it with where the CSV, tree and root were published.`,
+    `  4. KAIRO in other LP ranges of ${snapshot.otherLp.pool}: decision ${snapshot.otherLp.decision.toUpperCase()}, ${snapshot.otherLp.positions.length} positions holding ${snapshot.otherLp.kairoOutsideExcluded} raw, ${credited} raw credited to ${snapshot.otherLp.credits.size} leaves.${snapshot.otherLp.decision === "none" ? " None held any." : ""}`,
+    ...(snapshot.otherLp.decision === "include" ? [`     Every credit re-derived here, not taken from the file: ${lpChecked} positions, each its owner's at the snapshot block, in the migration's sourcePool, and giving back exactly the credited amount through ${snapshot.otherLp.positionManager}'s own collect.`] : []),
+    `     The snapshot tool reconciled ${snapshot.reconciled.addresses} addresses against balanceOf over ${snapshot.reconciled.logs} Transfer logs.`,
+    `  5. The caller is the Safe ${safe}, the migration's owner and only possible caller: a CALL to ${migration}, no value, no refund, at Safe nonce ${safeNonce}.`,
+    `     Deposits then run for ${depositDuration} s. Once depositEnd + cancelGrace (${cancelGrace} s more) passes with the migration still Open, ANYONE can cancelStale it (PRD v1.0 ruling C5): the Safe must withdraw before then.`,
+  ];
+  for (const line of lines) console.log(line);
+
+  if (values.expected) {
+    if (values.json) writeFileSync(values.json, `${JSON.stringify({ to: migration, value: "0", data, operation: 0, nonce: safeNonce.toString() }, null, 2)}\n`);
+    console.log(`\n  to ${migration}, value 0, operation 0, nonce ${safeNonce}\n  data ${data}`);
+    console.log(`\nNOT CHECKED YET as a transaction. Each signer runs --tx on the transaction that will really be signed.`);
+    return 0;
+  }
+
+  const tx = parseSafeTxFile(readFileSync(values.tx!, "utf8"), { chainId, safe });
+  checkOpenCall(tx, { migration, root, snapshotBlock: snapshot.snapshotBlock, uri, safeNonce });
+
+  // ---- the exact transaction, from the Safe, at the read block
+  const fork = await startFork(url, block, chainId);
+  const execution = await execThroughSafe(fork.rpc, fork.client, safe, tx);
+  const { receipt } = execution;
+  if (receipt.status !== "success") throw new OpenSimFailed("SIM_REVERTED", `openDeposits reverted on the fork, in the Safe's real execTransaction (gas used ${receipt.gasUsed}). Do not sign`);
+  const fromSafe = receipt.logs.filter((l) => getAddress(l.address) === safe);
+  if (fromSafe.some((l) => l.topics[0] === SAFE_EXECUTION_FAILURE_TOPIC) || !fromSafe.some((l) => l.topics[0] === SAFE_EXECUTION_SUCCESS_TOPIC)) throw new OpenSimFailed("SIM_SAFE_FAILED", "the Safe didn't log ExecutionSuccess: the outer call succeeded, and openDeposits inside it didn't");
+  const events: OpenedEvent[] = receipt.logs
+    .filter((l) => getAddress(l.address) === migration)
+    .flatMap((l) => {
+      try {
+        const e = decodeEventLog({ abi: OPEN_ABI, eventName: "DepositsOpened", topics: l.topics as [Hex, ...Hex[]], data: l.data, strict: true }).args;
+        return [{ root: e.root, snapshotBlock: e.snapshotBlock, uri: e.uri, depositEnd: e.depositEnd }];
+      } catch {
+        return [];
+      }
+    });
+  const f = <T>(functionName: string) => fork.client.readContract({ address: migration, abi: MIGRATION, functionName: functionName as never }) as Promise<T>;
+  const [simPhase, merkleRoot, simBlock, snapshotUri, depositEnd] = await Promise.all([f<number>("phase"), f<Hex>("merkleRoot"), f<bigint>("snapshotBlock"), f<string>("snapshotUri"), f<bigint>("depositEnd")]);
+  const mined = await fork.client.getBlock({ blockNumber: receipt.blockNumber });
+  checkOpened({ events, phase: simPhase, merkleRoot, snapshotBlock: simBlock, snapshotUri, depositEnd, minedTimestamp: mined.timestamp, depositDuration }, { root, snapshotBlock: snapshot.snapshotBlock, uri });
+  const safeTxHash = await readSafeTxHash(client, safe, tx, tx.nonce ?? safeNonce, block);
+
+  console.log(`\nSIMULATED through the Safe's real execTransaction on a local fork at block ${block}, ${execution.signers.length} of its owners approving, gas ${receipt.gasUsed}:`);
+  console.log(`  ok the Safe logged ExecutionSuccess, and the migration emitted one DepositsOpened with exactly this root, block and URI`);
+  console.log(`  ok the migration is Open, and merkleRoot, snapshotBlock and snapshotUri read back equal`);
+  console.log(`  ok depositEnd is the block's time + depositDuration. Executed at the fork's time, deposits would close at ${utc(depositEnd)}, and cancelStale would open to anyone at ${utc(depositEnd + cancelGrace)}. On chain both count from the real execution`);
+  console.log(`\nSAFE TRANSACTION. Nothing has been sent. IRREVERSIBLE: once it executes, the root, the snapshot block and the URI are fixed for good.`);
+  console.log(`  to ${tx.to}, value 0, operation 0, safeTxGas ${tx.safeTxGas}`);
+  console.log(`  data ${tx.data}`);
+  console.log(`  safeTxHash ${safeTxHash} at nonce ${tx.nonce ?? safeNonce}. Compare this with what your wallet shows before you sign.`);
+  console.log(`\nOPEN-CHECK OK${chainId === 31337 ? " (LOCAL CHAIN, NOT FOR SIGNING)" : ""}.`);
+  return 0;
+}
+
+main()
+  .then(
+    (code) => code,
+    (error) => {
+      if (error instanceof OpenRefused || error instanceof TxFileRefused) {
+        console.error(`REFUSED: ${safeMessage(error)}`);
+        return 2;
+      }
+      if (error instanceof OpenSimFailed || error instanceof ForkFailed) {
+        console.error(`SIMULATION: ${safeMessage(error)}`);
+        return 3;
+      }
+      console.error(`ERROR: ${safeMessage(error)}`);
+      return 1;
+    },
+  )
+  .then((code) => {
+    stopFork();
+    // Leave by itself once the fork's children and sockets are gone. On Windows, Node 24.14's process.exit() after HTTP traffic can
+    // trip a libuv assertion (measured with plain node too) and turn a refusal (2) into a crash code. The unref'd timer only backs
+    // that up, so this can't hang.
+    process.exitCode = code;
+    setTimeout(() => process.exit(code), 3_000).unref();
+  });

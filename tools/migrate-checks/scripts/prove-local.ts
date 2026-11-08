@@ -10,6 +10,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createPublicClient, createWalletClient, encodeFunctionData, getAddress, http, parseAbi, type Abi, type Address, type Hex } from "viem";
 import { foundry } from "viem/chains";
+import { stopChild, TSX_NODE } from "./children.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..");
@@ -84,7 +85,7 @@ async function main() {
   for (let i = 0; i < 5; i++) await send(pool, poolAbi, "sell", [(BigInt(i) + 1n) * 10n ** 18n]);
 
   const run = (script: string, args: string[], env: Record<string, string | undefined>) =>
-    spawnSync("npx", ["tsx", `src/${script}.ts`, ...args], { cwd: root, env: { ...process.env, ...env }, encoding: "utf8" });
+    spawnSync(process.execPath, [...TSX_NODE, `src/${script}.ts`, ...args], { cwd: root, env: { ...process.env, ...env }, encoding: "utf8" });
 
   // ---- G2 with the factory recognised as the shared one, and not
   const g2Args = ["--pool", pool, "--token", kairo, "--chunk", "3"];
@@ -135,4 +136,7 @@ main()
     console.error(error instanceof Error ? error.message : error);
     process.exitCode = 1;
   })
-  .finally(() => anvil?.kill());
+  .finally(async () => {
+    await stopChild(anvil);
+    process.exit(process.exitCode ?? 0);
+  });

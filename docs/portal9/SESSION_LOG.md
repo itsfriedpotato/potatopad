@@ -3392,3 +3392,14 @@ host (tests); not re-run: its command line on the CI fixture, `npm run test:a6` 
   post-merge section and `FIXES_ADDON.md`.
 - The round 8 changes await the next review round before mainnet use. No broadcast, no RPC URL; `contracts-portal9/src`
   untouched (tree `1d6915f4`); root `SESSION_LOG.md` untouched. The add-on fork suite was not run (no `ADDON_FORK_RPC`).
+
+## 2026-11-08: Portal 9 round 8, the Migrate rows recorded (branch `docs/r8-migrate-af`, from `arc-chain` `d9d77e3c`)
+
+- Dated status notes in `audit/P9_AUDIT_FINAL_CHANGES.md`, from `fix/r8-migrate` (merged as `d9d77e3c`; record
+  `docs/migrate/R8_FIXES.md`): AF-408 CLOSED (C5 accepted by the owner, 2026-11-08), AF-421, AF-422 and AF-423 DONE
+  (AF-423 after the owner ruled O13 include, 2026-11-08), AF-426's Migrate part DONE; §4.27's dated note and its counts
+  (78 not final); §8.
+- O13 recorded in `docs/migrate/ARGUS_MIGRATE_PRD_FINAL_v1.8_2026-11-08.md` (dated notes on O13 and §5 step 2),
+  `docs/migrate/R8_FIXES.md` and `tools/migrate-snapshot/README.md`: the runbook flag is `--other-lp include`; the tool
+  still refuses a run with no flag. Before any root, the real `other-lp.csv` is compared with M1.1's six ranges.
+- Docs only. No code, no broadcast, no RPC. `contracts-portal9/src` and the root `SESSION_LOG.md` untouched.

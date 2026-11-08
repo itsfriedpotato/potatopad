@@ -209,7 +209,7 @@ const word = (a: Address) => `0x${a.slice(2).padStart(64, "0")}` as Hex;
 const TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef" as Hex;
 /** The pool collecting the old token inside its callback. */
 const paidLog = (o: { from?: Address; to?: Address; value?: bigint; logIndex?: number; token?: Address } = {}): LaunchLog => ({ address: o.token ?? STRANGER, topics: [TRANSFER, word(o.from ?? SAFE), word(o.to ?? POOL_ADDR)], data: encodeAbiParameters([{ type: "uint256" }], [o.value ?? 1_000n]), logIndex: o.logIndex ?? 0 });
-const sale = (o: { logs?: LaunchLog[]; status?: "success" | "reverted"; blockNumber?: bigint; transactionIndex?: number; phase?: number; withdrawn?: bigint } = {}) => ({
+const sale = (o: { logs?: LaunchLog[]; status?: "success" | "reverted"; blockNumber?: bigint; transactionIndex?: number; phase?: number; withdrawn?: bigint; deposited?: bigint } = {}) => ({
   hash: `0x${"cd".repeat(32)}` as Hex,
   status: o.status ?? ("success" as const),
   blockNumber: o.blockNumber ?? 90n,
@@ -221,6 +221,7 @@ const sale = (o: { logs?: LaunchLog[]; status?: "success" | "reverted"; blockNum
   quoteToken: USDC,
   poolToken0: USDC,
   withdrawnAmount: o.withdrawn ?? 1_000n,
+  totalDeposited: o.deposited ?? 999n,
   phaseAtSaleBlock: o.phase ?? 2,
   launch: { blockNumber: 100n, transactionIndex: 3 },
 });
@@ -235,13 +236,22 @@ test("only a swap the Safe paid for is the sale, so a stranger's copy of it chan
 test("a stated difference: the swap must be that much under what was withdrawn, and the Safe must have held it", () => {
   const under = { ...sale({ logs: [paidLog({ value: 999n }), swapLog({ amount1: 999n })] }), ackBelowWithdrawn: 1n };
   assert.equal(checkSale(under), 40_000n);
-  assert.throws(() => checkSale({ ...under, ackBelowWithdrawn: 2n }), /Z2 SALE_TX/);
+  assert.throws(() => checkSale({ ...under, ackBelowWithdrawn: 2n }), /Z2 SALE_BELOW_DEPOSITS/, "M1.7 Q2: that would leave a deposit unsold");
+  assert.throws(() => checkSale({ ...under, totalDeposited: 997n, ackBelowWithdrawn: 2n }), /Z2 SALE_TX/, "a statement that isn't the swap's exact shortfall");
   assert.throws(() => checkSale({ ...under, ackBelowWithdrawn: 1_000n }), /Z2 SALE_TX/);
   assert.doesNotThrow(() => checkUnsoldHeld(undefined, 0n, "0x00"));
   assert.doesNotThrow(() => checkUnsoldHeld(1n, 1n, "0x00"));
   assert.throws(() => checkUnsoldHeld(2n, 1n, "0x00"), /Z2 SALE_TX/);
 });
 test("the sale is read from the pool's own log", () => assert.equal(checkSale(sale()), 40_000n));
+test("M1.7 Q2: a sale below what depositors recorded is refused, and no statement gets past it", () => {
+  // Withdrew 1,000, depositors recorded 999: a stranger's 1 may stay unsold, if stated, and no more.
+  const under = (sold: bigint, ack: bigint) => ({ ...sale({ logs: [paidLog({ value: sold }), swapLog({ amount1: sold })] }), ackBelowWithdrawn: ack });
+  assert.equal(checkSale(under(999n, 1n)), 40_000n, "the stranger's unit, stated");
+  assert.throws(() => checkSale(under(998n, 2n)), /Z2 SALE_BELOW_DEPOSITS/, "one unit of the deposits unsold, stated exactly");
+  assert.throws(() => checkSale(under(500n, 500n)), /Z2 SALE_BELOW_DEPOSITS/, "R6-L-1's half the deposits unsold, stated exactly");
+  assert.throws(() => checkSale(sale({ deposited: 1_001n })), /Z2 SALE_BELOW_DEPOSITS/, "deposits above what was withdrawn can't be covered by any sale");
+});
 test("a stranger's swap bundled beside the sale is noise", () => assert.equal(checkSale(sale({ logs: [swapLog({ recipient: STRANGER, amount1: 1n, amount0: -1n, logIndex: 0 }), paidLog({ logIndex: 2 }), swapLog({ logIndex: 3 })] })), 40_000n));
 test("the sale's refusals", () => {
   for (const bad of [sale({ status: "reverted" }), sale({ logs: [] }), sale({ logs: [paidLog({ logIndex: 0 }), swapLog({ logIndex: 1 }), paidLog({ logIndex: 2 }), swapLog({ logIndex: 3 })] }), sale({ logs: [paidLog(), swapLog({ address: STRANGER })] }), sale({ logs: [paidLog(), swapLog({ recipient: STRANGER })] }), sale({ withdrawn: 999n }), sale({ logs: [paidLog(), swapLog({ amount0: 5n })] }), sale({ phase: 1 }), sale({ blockNumber: 101n }), sale({ blockNumber: 100n, transactionIndex: 3 })]) assert.throws(() => checkSale(bad), /Z2 SALE_TX/);
