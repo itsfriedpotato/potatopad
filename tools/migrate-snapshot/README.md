@@ -5,8 +5,10 @@ Builds the Argus Migrate snapshot (PRD section 3): replays `Transfer` logs from 
 ```
 npm ci --ignore-scripts
 ARC_RPC_URL=... npx tsx src/snapshot.ts --token 0x3EAd4E80e9e5bC0e01682D7Ee74C4881b040D3EA \
-    --block <snapshot block> --exclusions exclusions.kairo.txt --out output --other-lp include|exclude
+    --block <snapshot block> --exclusions exclusions.kairo.txt --out output --other-lp include
 ```
+
+**KAIRO runs use `--other-lp include`** (O13, ruled by the owner on 2026-11-08). The flag is never optional: without it the tool refuses, exit 4, so a run can't default silently. Before any root is published, compare the run's `other-lp.csv` with M1.1's six ranges (`docs/migrate/M1_1_REPORT.md` §3).
 
 Optional: `--creation-block N` (otherwise found by bisecting `eth_getCode`; both this and the replay need an archive-capable endpoint), `--chunk N` (default 10000, halved automatically when a range is refused; a rate limit is waited out), `--lp-pool <addr>|none` (default the KAIRO v3 pool), `--position-manager <addr>` (default Arc's shared Uniswap V3 position manager `0x39654A85A4C05127f5Fd6ED22CAeC077A0fB1377`), `--ack-pool-unexplained-raw N`.
 

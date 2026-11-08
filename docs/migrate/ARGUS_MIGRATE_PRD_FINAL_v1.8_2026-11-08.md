@@ -150,7 +150,7 @@ Replays Transfer logs, applies W6 exclusions, self-checks against `totalSupply` 
 
 **v1.8 (round 8 T15):**
 - It refuses a log returned twice (by transaction hash and log index) or outside the range asked for, and compares **every address any log touched with `balanceOf` at the snapshot block.** A dropped or repeated transfer between two holders leaves the supply total unchanged, so the old check couldn't see it.
-- **KAIRO in other LPs' positions in the excluded pool** (about 17.3M at block 29,194,401, in six ranges below the price) belongs to those LPs. The tool values every position the shared position manager holds in the pool at the snapshot block, by the manager's own `decreaseLiquidity` and `collect` read from the owner, and proves the list whole against the pool's balance. **It builds no root until `--other-lp include` (each owner's amount added to their leaf) or `--other-lp exclude` is given.** That is O13.
+- **KAIRO in other LPs' positions in the excluded pool** (about 17.3M at block 29,194,401, in six ranges below the price) belongs to those LPs. The tool values every position the shared position manager holds in the pool at the snapshot block, by the manager's own `decreaseLiquidity` and `collect` read from the owner, and proves the list whole against the pool's balance. **It builds no root until `--other-lp include` (each owner's amount added to their leaf) or `--other-lp exclude` is given.** That is O13, ruled include by the owner on 2026-11-08.
 - `proofs.json` records the decision and every credit, and `open-check` re-derives each credit from the chain before anyone signs `openDeposits`.
 
 ## 4. KAIRO numbers (measured on-chain, M1.1/M1.2, block 29,194,401)
@@ -172,7 +172,7 @@ Pool state and exclusions: as in v1.2 §4. About $48.4k of USDC is reachable bef
 v1.8 folds in the operator text of the M1.6 report's §8 (Q6), updated for M1.7 and round 8. Machine: the operator's Mac, in `tools/migrate-checks` (and `tools/migrate-snapshot` for step 2), with `ARC_RPC_URL` set and Circle's `arc-anvil` installed. Every tool exits 0 only when every check passed; read every line it prints against the plan. Each signer runs each check separately, compares the printed `safeTxHash` with their wallet's, and signs privately, not in a public queue. **The last signer executes straight away.**
 
 1. **Re-measure the pool at the snapshot block** with `tools/migrate-checks`, and re-run §4.
-2. **Snapshot** with `tools/migrate-snapshot` at the snapshot block, after re-running `classify-holders`, with `--other-lp` as ruled (O13). Publish the CSV, tree and root where Q11 says.
+2. **Snapshot** with `tools/migrate-snapshot` at the snapshot block, after re-running `classify-holders`, with `--other-lp` as ruled (O13). Publish the CSV, tree and root where Q11 says. *(2026-11-08: O13 is ruled include by the owner, so the flag is `--other-lp include`. Before any root is published, compare the run's `other-lp.csv` with M1.1's six ranges, and read its pool account: `POOL_UNEXPLAINED` must not be stated away without knowing why.)*
 3. **Deploy through the script only** (R-13), with owner = the Portal 9 admin Safe and the durations in seconds. Record the deployment's hash. Potato reads every immutable and `owner()` on-chain and checks them against the plan:
    ```
    npx tsx src/plan-step10.ts --preflight --migration <addr> --safe <Safe> --portal <addr> --migration-deploy-tx <step 3 hash>
@@ -285,7 +285,7 @@ v1.8 folds in the operator text of the M1.6 report's §8 (Q6), updated for M1.7 
 | O10 | Portal 9's Arc Portal address, for `ARC_PORTAL` (AA1) | Potato |
 | O11 | `check-launch` and `bundle-sell`, each with two audit rounds (AA2, AA3) | Built in M1.5; rounds through 7 in M1.6, ready to push |
 | O12 | How the Portal 9 admin Safe signs on Arc, and whether the tools' builder JSON imports into it (BB4) | Potato |
-| O13 | **(v1.8, T15)** KAIRO in other LPs' positions in the excluded pool, about 17.3M at block 29,194,401: credit it to those LPs' leaves (`--other-lp include`) or leave it out with the pool (`--other-lp exclude`). The snapshot tool builds no root until one is given | M |
+| O13 | **(v1.8, T15)** KAIRO in other LPs' positions in the excluded pool, about 17.3M at block 29,194,401: credit it to those LPs' leaves (`--other-lp include`) or leave it out with the pool (`--other-lp exclude`). The snapshot tool builds no root until one is given. **Ruled 2026-11-08 (the owner): include.** The runbook flag is `--other-lp include` (§5 step 2). The tool still refuses a run with no flag, so nothing defaults silently. Before any root is published, compare the real `other-lp.csv` with M1.1's six ranges | ~~M~~ Ruled (the owner, 2026-11-08) |
 | O14 | **(v1.8, T14)** Q11 is a gate for `openDeposits`: a review and sign-off of `open-check`, and an answer to Q11 itself (hand-off pack `04_ARGUS_MIGRATE.md` §11 question 11: what `snapshotUri` points to, one file or a folder, who hosts it, and whether `proofs.json` must be published) | M / Potato / Andrew |
 | O15 | **(v1.8)** For the next review round, unfixed by ruling: R7-L-1 (`--verify-tx --block` can miss a large donation) and `--ack-safe-kairo` with no cap (M1.6 Round 7); and every round 8 tool change (round 8 T1) | The next review round |
 
