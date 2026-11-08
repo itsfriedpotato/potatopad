@@ -12,8 +12,10 @@ under the CI profile, the line's 214 fork tests pass, the add-on's 196 unit and 
 reproduces every recorded line figure plain and native through 12.11b with the add-on after it (M1 and M3, a launch on
 each), the add-on mutation kills 255 of 256 (one recorded equivalent), and the keeper suite passes on its pinned Node
 with F1's fix. Six findings, all in tests, harnesses or text (section 3): F2 to F6 are fixed at the final head and
-re-tested; F1 is fixed by this branch's first commit. **The final head plus F1's commit is ready to tag as `$AUDIT`**:
-`tools/portal9-deploy`'s own binding check accepts `AUDIT=2b9afc07`, and F1 touches no audited path.
+re-tested; F1 is fixed by this branch's first commit. **`2b9afc07` is ready to tag as `$AUDIT`**:
+`tools/portal9-deploy`'s own binding check accepts `AUDIT=2b9afc07`. F1's commit touches only `keeper/test`, outside
+`AUDITED_PATHS`, so merging it later does not move the binding; until it is merged the keeper CI job stays red on its
+own Node pin.
 
 ## 1. Box and tools
 
@@ -46,13 +48,13 @@ Heads: **F** = the final head `2b9afc07`; `675734cb` and `d9d77e3c` rows hold at
 | Line, fork suites | F | `forge test --match-path 'test/*/fork/*' --threads 1`, `ARC_RPC_URL` a loopback anvil fork of each pin (23,926,200; 28,173,121 for `a18`) | 30 suites, 214 tests, **214 pass**, each where its block is served: 200 on the pin anvil and 4 on the second; `ToolingD1GateFork` **14 / 14** directly on the official host (through the pin anvil its DEPLOY12 reads `ARC_RPC_URL`'s own shape and its I6 and new R8 T2 tests need block 24,430,000), its 5 receipt-reading tests 5 / 5 again through `rpc_pacer.py`; the D1 prototype suite **5 / 5** on the add-on fork anvil (it needs `ADDON_FORK_RPC`) | about 4 min |
 | Add-on, fork suite | F | `ADDON_FORK_RPC=<loopback> make addon-test-fork` (section 4) | **15 / 15** (cases a to i; never run in round 8) | 2 min with the line's deploy |
 | Add-on, mutation | `675734cb`; F | `make addon-mutate JOBS=2`; the deployscript list again at F through the fixed `mutate.py` | **255 killed, 1 equivalent (S10, as recorded), 0 survived** of 256: recordedreader 34 / 34, recorder 152 / 152, safefeed 28 / 28, safereader 18 / 18 + S10; deployscript 23 / 23 (at `675734cb` through a scratch wrapper, F6; at F unwrapped, the runner fixed) | 9,012 s; 565 s |
-| Line mutation, deploygates | F | `mutate.py --target deploygates --only G64,G65,G66,G67` (the four the leftovers added) | running when this was committed: the unmutated baseline passed; each mutant is a cold via-IR compile of `IA3DeployChecks`' graph (about 6.4 GB) on this box. The verdicts follow in the next commit | |
+| Line mutation, deploygates | F | `mutate.py --target deploygates --only G64,G65,G66,G67` (the four the leftovers added) | **4 / 4 killed**: G64, G65 by `test_R8_T2_checkFifteenReadsEachVersionFacet`; G66 by it and `test_IAF3_refusesASafeShapedContractThatIsNotAProxy`; G67 by `test_R8_T2_creationByTheV150FactoryIsRefused` (the leftovers' hand-applied result, now through the runner). G7, G11, G12 (the older mutants whose only recorded killers are IA3 tests the leftovers adjusted): **3 / 3 killed**, by the adjusted tests themselves (`test_IAF3b_refusesASafeThatHasExecutedATransaction` and `test_IAF3b_requiresExactlyTheExpectedCount`; `test_IA_R3d_refusesAKeeperOwnerWithHotKeysEmpty`; `test_PH6_refusesABuybackWalletOwner`) | 2,977 s; 2,980 s |
 | Python mutation | F | `pymutate.py --check`; `--only` the 8 round 8 lists, D3-8, D3-73, D3-77, and every list whose mutants or tests the leftovers moved (35 mutants) | 30 lists, 505 valid; **35 / 35 killed** (R8-40 too: F2's fix gave its list a green baseline; at `675734cb` it was killed by hand) | 2,703 s |
 | `tools/mutate` self-tests | F | `unittest discover tools/mutate` | **17 / 17** (round 8's WinError 1314 does not arise) | 0.7 s |
 | deploy-config | F | `ARC_RPC_URL=<official> unittest discover -v -s tools/deploy-config` | 614: **613 pass**, 0 skip, 1 fail: `AF110RehearsalFork` (O2: the official host's -32014 makes anvil panic; through `rpc_pacer.py` the test **passes**, 53 s). 0 build skips: EndToEnd 11, Gates 5, Verify 5, `test_price_pools` 18, `test_verify_batch` 34 (`T2ConfigPinned` included), `test_addon_*` 107, `test_acceptance` 12 | 154 s |
 | eventscan, p4b, check-reqs | F | `unittest discover` each | **82**, **6**, **18**, all pass | 15 s |
 | Keeper | `d9d77e3c` + F1 | `npm ci --ignore-scripts`; `npm run typecheck`; `npm test`; `npm run test:a6` | typecheck clean; **902: 900 pass, 0 fail**, 2 skip (root reads everything; the external ledger snapshot is absent, as `keeper.yml` notes); a6 **1 / 1** (10,000 sends). Without F1's fix: 896 pass, **4 fail** (F1) | 92 s; 561 s |
-| Keeper soak | `675734cb` | `soak/soak.ts --mode soak --duration 2h --burst-at 30m --burst-size 300 --reorgs-per-hour 2` (O3) | **0 failures, 0 harness errors**; 1,872 sends: 1,871 included and proved, 1 in flight at the end; 0 duplicates, 0 lost (created = settled 7,794,588); burst of 300 drained in 85 s; 4 reorgs; 0 restarts, 0 OOM; peak RSS 390 MB | 2 h |
+| Keeper soak | `675734cb` | `soak/soak.ts --mode soak --duration 2h --burst-at 30m --burst-size 300 --reorgs-per-hour 2` (O3) | **0 failures, 0 harness errors**; 1,872 sends: 1,871 included (none reverted, none without its proof logs), 1 in flight at the end; 0 duplicates, 0 lost (created = settled 7,794,588); burst of 300 drained in 85 s; 4 reorgs; 0 restarts, 0 OOM; peak RSS 390 MB | 2 h |
 | Migrate, forge | `d9d77e3c` | `forge test --no-match-path 'test/fork/*'`, `ARC_PORTAL` unset | 8 suites, **194 / 194** (unit, fuzz, invariant, late) | 11 s |
 | Migrate tools | `d9d77e3c` | `npm ci`; `typecheck`; `npm test` in `migrate-checks`, `migrate-snapshot` | typecheck clean; **141 / 141**, **20 / 20**. No `prove:*` run | 4 s |
 | Deploy rehearsal | F | `tools/portal9-rehearsal --fresh` every step, plain and native, then the add-on (section 4) | every line figure as recorded; generated files as recorded | 12 min each |
@@ -98,8 +100,9 @@ Observations, not findings:
   F, `AF110RehearsalFork` fails three times out of three on the host: anvil panics ("pre-execution changes failed ...
   GetAccount(0x0000F90827F1C53a10cb7A02335B175320002935) ... -32014 internal error", the EIP-2935 history account) because
   the relay passes the host's -32014 straight to anvil; with `rpc_pacer.py` (which resends -32014s) as its upstream it
-  passes. CI's paid `ARC_RPC_URL` should avoid all of these; a relay that resends -32014 as `rpc_pacer.py` does would make
-  the test robust on the official host too.
+  passes. No CI job runs that test with `ARC_RPC_URL` set (the gate job has no RPC; the fork job runs forge only), so it
+  fails only when the Python suites are run against the official host, as here; a relay that resends -32014 as
+  `rpc_pacer.py` does would make it pass there too. CI's paid `ARC_RPC_URL` should spare the forge forks the rest.
 - **O3.** The soak's local runtime is macOS-only (`hdiutil`). It ran here with a 15-line `hdiutil` stand-in that makes a
   size-limited ext4 loop image (ENOSPC stays real); the keeper and the harness were not changed. Round 8's soak sent
   3,005 at its own rates; this one's count is for this box's 2 hours.
@@ -136,6 +139,11 @@ at `675734cb` gave the same except where a row says the figure moves run to run.
 | M3: add-feed, set-feed-params, set-band, price pools, launch | 237,018; 69,337; 87,037; 435,883; 11,228,867; `priceUsd` 2,663.80 | the same; launch 11,230,277 | a band of 4.0000 refused at the hookless ceiling |
 | check / scan `--after addon` | **252** / 0, CLEAN, after M1 and after M3 | the same | 251 / 0 (check 15), CLEAN |
 
+**Safe nonces** after each step, both runs: bundle 1 → 1, bundle 2 → 2, signers → 3, the canaries → 4 to 10, fund → 11,
+claims → 12, unpause → 13, 12.11a → 14, 12.11b → 15, as (A21); the add-on's steps → 16 to 22 (M1) and 16 to 24 (M3), as
+(A23)'s M1. The add-on's SafeTx hashes differ from (A23)'s because its addresses moved in round 8; plain and native, trial
+and F, they are equal, except `set-price COOL`, whose expiry follows the fork's clock.
+
 **The add-on fork suite** (ADDON_CONTRACTS.md §8's method): plain anvil at 28,876,000, the anvil config's
 `measuredAtBlock` set to it locally (restored after), the empty holders topped up (USDC natively, EURC and ARGUS by
 `anvil_dealERC20`), the line deployed by `tools/portal9-rehearsal` node to check (Safe nonce 3), then
@@ -152,7 +160,7 @@ the line's D1 prototype suite, 5 / 5. Run at `675734cb` and again at F.
 | C4 named hook pin | `NamedHookPin` 11, `RealPoolManager` 5; fork case (h) on the real hooks | holds |
 | C5 Migrate dividend share | accepted by round 8's Migrate fixes (`535e60b7`), no contract change | outside this round |
 | T1 `$AUDIT` | the tools' own `audit_problems()`: none for `AUDIT=2b9afc07` | a tag at F binds |
-| T2 v1.4.1 only | Python: `test_safe_creation`, `test_preflight`, R8-20 to R8-23 killed. Forge gate (leftovers): `IA3DeployChecks` in the 705, the four edited fork suites in the 214 (`SafeVersionsFork`, `SafeProxyCodeFork`, `SafeSetupDelegatecallFork`, `ToolingD1GateFork` with `test_R8_T2_gateRefusesAV150Creation`), G64 to G67 (row above); check 15 counted on both rehearsals | holds |
+| T2 v1.4.1 only | Python: `test_safe_creation`, `test_preflight`, R8-20 to R8-23 killed. Forge gate (leftovers): `IA3DeployChecks` in the 705, the four edited fork suites in the 214 (`SafeVersionsFork`, `SafeProxyCodeFork`, `SafeSetupDelegatecallFork`, `ToolingD1GateFork` with `test_R8_T2_gateRefusesAV150Creation`), G64 to G67 and G7, G11, G12 killed (section 2); check 15 counted on both rehearsals | holds |
 | T4 cutover with P9 live | `cutover.test.ts` round 8 T4 in the keeper suite | holds |
 | T5 P8 plan errors | keeper suite; on a fork (below) | holds |
 | T6 median reference | keeper suite; the duty on the rehearsal fork; real swaps (below) | holds |
@@ -167,8 +175,9 @@ the line's D1 prototype suite, 5 / 5. Run at `675734cb` and again at F.
 
 **T5 on real Portal 8 state.** A loopback anvil fork at 30,213,447 (chain id 31337), four real Portal 8 launches with
 due duties (`0xf32e5af5…`, `0x8dc7b0ad…`, `0xb38f4685…`, `0x9a48c54a…`), the census scoped to them (the fork's
-`launchCount` set to the sample), the keeper's own P8 module, lane, journal and pass record, the crank's P8 job body
-(`crank.ts:275-314`), then the real `cutover-compare.ts preflight` on the store. (a) Due duties planned, sent, proved
+`launchCount` set to the sample), the keeper's own P8 module, lane, journal and pass record, driven by a copy of
+`crank.ts`'s P8 job body (`:275-314`) inside a harness (not the crank process), then the real `cutover-compare.ts
+preflight` on the store. (a) Due duties planned, sent, proved
 (`claimTreasury` 85,259 twice, `buyAndAdd` 509,588): preflight exit 0, stoppable. (b) Every due duty made to fail
 simulation (each escrow's reentrancy guard set to entered on the fork): stall `plan-error` on every planning tick,
 preflight exit 2 naming the first error. (b) on the pre-fix keeper (`2f08a612` reverted in a scratch copy): stoppable
@@ -205,6 +214,11 @@ leftovers), `tools/deploy-config/rpc.py` and three of its tests, `tools/mutate`,
 ## 7. Not run, and limits
 
 - The line's other mutation lists (476 at `675734cb`, untouched by round 8) and Slither: not asked.
+- 60 of deploygates' older mutants (G1 to G63 but G7, G11, G12) were not re-run at F, though the leftovers edited both
+  their source (`Portal9DeployBase.sol`) and their test file (`IA3DeployChecks.t.sol`): each has a recorded killer
+  (`RESULTS_EXECUTOR_DEPLOYGATES.md`, 2026-10-13) outside the tests `FIXES_LEFTOVERS.md` names as renamed or adjusted. One mutant costs about
+  12 minutes here (a cold via-IR compile of the test's graph, 6.4 GB), so all 60 would take about 12 hours: a run for a
+  bigger box (`make mutate TARGET=deploygates`).
 - Rehearsals are local forks: real Safe owners, the real wallet and approval gates on `addon-deploy`, real block
   production and a real week of samples are not shown (as (A23) lists).
 - T5 is scoped to four launches; the full-pass rule over all 11,978 Portal 8 launches is shown by unit tests only.
