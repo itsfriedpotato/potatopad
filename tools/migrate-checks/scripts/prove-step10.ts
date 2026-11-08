@@ -106,7 +106,7 @@ function safeLaunch(c: ReturnType<typeof chain>, portal: Address, token: Address
 }
 
 /** A migration at the phase depositNewToken needs, with TOTAL deposited through the real deposit path. */
-async function withdrawnMigration(client: PublicClient, opts: { deposit?: boolean; newTokenFeeBps?: bigint; stopBeforeWithdraw?: boolean; launched?: boolean; quoteOverride?: Address; tokensOut?: bigint } = {}) {
+async function withdrawnMigration(client: PublicClient, opts: { deposit?: boolean; newTokenFeeBps?: bigint; stopBeforeWithdraw?: boolean; launched?: boolean; quoteOverride?: Address; tokensOut?: bigint; sold?: bigint } = {}) {
   const c = chain(client);
   await c.raw("anvil_setCode", [OWNER, SAFE.deployedBytecode.object]); // Z2: the owner is a Safe, and anvil still lets it send
   await c.raw("anvil_setBalance", [OWNER, "0x56BC75E2D63100000"]);
@@ -134,7 +134,7 @@ async function withdrawnMigration(client: PublicClient, opts: { deposit?: boolea
   }
   // The sale, as the pool logs it. The mock's token0 is the old token, and what it pays is one raw unit, so any spend covers it.
   await c.tx(OWNER, oldT, call(TOKEN.abi, "approve", [pool, TOTAL]) as Hex);
-  const sold = await c.tx(HOLDER, pool, call(POOL.abi, "announceSale", [OWNER, opts.stopBeforeWithdraw || opts.deposit === false ? 0n : TOTAL, -1n]) as Hex);
+  const sold = await c.tx(HOLDER, pool, call(POOL.abi, "announceSale", [OWNER, opts.stopBeforeWithdraw || opts.deposit === false ? 0n : (opts.sold ?? TOTAL), -1n]) as Hex);
   saleTxOf.set(mig, sold.transactionHash);
   // The Safe's launch, after the withdrawal as in the runbook. launched: false is a Safe transaction that launched nothing.
   const launch = await safeLaunch(c, portal, newT, opts.quoteOverride ?? usdc, opts.launched === false, opts.tokensOut ?? HELD);
@@ -161,7 +161,7 @@ async function main() {
   const read = <T>(functionName: string) => client.readContract({ address: mig, abi: MIG.abi, functionName } as never) as Promise<T>;
   const totalDeposited = await read<bigint>("totalDeposited");
   assert(totalDeposited === TOTAL, "setup");
-  const stateBefore = await client.getBlockNumber();
+  const stateBefore = await client.getBlockNumber({ cacheTime: 0 });
   console.log(`local anvil at block ${stateBefore}, migration ${mig}, totalDeposited ${TOTAL}\n`);
 
   // ---- 1. a correct plan
@@ -174,12 +174,20 @@ async function main() {
   assert(BigInt(plan.rateWad) === wantRate, "rate differs from the formula");
   assert(BigInt(plan.outstanding) === (TOTAL * wantRate) / WAD, "outstanding differs");
   assert(BigInt(plan.amount) === HELD, "amount is every new token the Safe holds");
-  assert(/PLAN OK: 9 of 9/.test(good.stdout), "expected nine checks");
+  assert(/PLAN OK: 11 of 11/.test(good.stdout), "expected eleven checks");
   assert(/to .*\n\s+approve\(spender/.test(good.stdout) && /depositNewToken\(newToken_/.test(good.stdout), "Safe parameters not printed");
   assert((await read<number>("phase")) === 2, "the planner changed the real chain");
-  assert((await client.getBlockNumber()) === stateBefore, "the planner sent something to the chain it was pointed at");
+  assert((await client.getBlockNumber({ cacheTime: 0 })) === stateBefore, "the planner sent something to the chain it was pointed at");
   assert(plan.launchedToken === newT && plan.launchTx === launchTxOf.get(mig), "the plan's JSON doesn't carry the launch evidence");
-  pass("correct plan: exit 0, formula holds, 9 fork checks including outstanding, and the chain it read did not move");
+  pass("correct plan: exit 0, formula holds, 11 fork checks including outstanding and both Safe executions, and the chain it read did not move");
+
+  // ---- M1.7 Q5: step 9 runs through the Safe's execTransaction, and the planner prints the hash the Safe itself gives each transaction
+  const safeNonce = (await client.readContract({ address: OWNER, abi: SAFE.abi, functionName: "nonce" } as never)) as bigint;
+  const safeHash = (to: Address, data: Hex, nonce: bigint) => client.readContract({ address: OWNER, abi: SAFE.abi, functionName: "getTransactionHash", args: [to, 0n, data, 0, 0n, 0n, 0n, SAFE_ZERO, SAFE_ZERO, nonce] } as never) as Promise<Hex>;
+  const [wantApproveHash, wantDepositHash] = [await safeHash(newT, plan.approveData, safeNonce), await safeHash(mig, plan.depositData, safeNonce + 1n)];
+  assert(plan.approveSafeTxHash === wantApproveHash && plan.depositSafeTxHash === wantDepositHash && plan.safeNonce === safeNonce.toString(), "the plan's safeTxHashes aren't the Safe's own, at its nonce and the next");
+  assert(good.stdout.includes(`safeTxHash ${wantApproveHash}`) && good.stdout.includes(`safeTxHash ${wantDepositHash}`) && /SIMULATED through the Safe's execTransaction/.test(good.stdout) && /approve executed through the Safe's execTransaction/.test(good.stdout) && /depositNewToken executed through the Safe's execTransaction/.test(good.stdout), "the output must print both hashes and say both ran through execTransaction");
+  pass("M1.7 Q5: approve and depositNewToken run through the Safe's execTransaction on the fork, and the printed safeTxHashes are the Safe's own at nonce n and n + 1");
 
   // ---- 2. the old concepts are gone
   for (const flag of ["--reserve-in-deposit", "--top-up-later", "--ack-total-reserve-bps", "--operator"]) {
@@ -265,6 +273,13 @@ async function main() {
   const noSale = planner(rpc, baseArgs(real.mig, real.newT, HELD).map((v) => (v === saleTxOf.get(real.mig) ? real.launchTx : v)));
   assert(noSale.status === 2 && /Z2 SALE_TX/.test(noSale.stderr), `sale: ${noSale.status} ${noSale.stderr}`);
   pass("--sale-tx with no sale in it: refused, SALE_TX");
+  // M1.7 Q2 (R6-L-1): a sale below what depositors recorded can't be stated away, as bundle-sell's --verify-tx already refuses it.
+  const shortSale = await withdrawnMigration(client, { sold: TOTAL - 5n });
+  const unstatedShort = planner(rpc, baseArgs(shortSale.mig, shortSale.newT, HELD));
+  assert(unstatedShort.status === 2 && /Z2 SALE_TX/.test(unstatedShort.stderr), `short, unstated: ${unstatedShort.status} ${unstatedShort.stderr}`);
+  const statedShort = planner(rpc, [...baseArgs(shortSale.mig, shortSale.newT, HELD), "--ack-sale-below-withdrawn", "5"]);
+  assert(statedShort.status === 2 && /Z2 SALE_BELOW_DEPOSITS/.test(statedShort.stderr), `short, stated: ${statedShort.status} ${statedShort.stderr}`);
+  pass("M1.7 Q2: a sale 5 raw below what depositors recorded: refused unstated, and refused again with the exact difference stated, SALE_BELOW_DEPOSITS");
   const lower = planner(rpc, baseArgs(real.mig, real.newT, HELD).map((v) => (v === real.mig ? v.replace(/[A-Fa-f]/, (c) => (c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase())) : v)));
   assert(lower.status === 1 && /checksum/.test(lower.stderr), `checksum: ${lower.status} ${lower.stderr}`);
   pass("a mixed-case address with a bad checksum: exit 1");

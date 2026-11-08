@@ -333,7 +333,7 @@ async function main() {
     assert(res.status === 0, `exit ${res.status}, ${res.stderr.slice(0, 200)}`);
     const b = JSON.parse(readFileSync(j, "utf8"));
     assert(BigInt(b.deadline) > 0n, "no deadline");
-    assert(tool("bundle-sell", bundleArgs(o.mig, o.deployTx, ["--deadline-seconds", "86401"])).status !== 0, "past a day must not pass");
+    assert(tool("bundle-sell", bundleArgs(o.mig, o.deployTx, ["--deadline-seconds", "3601"])).status !== 0, "M1.7 Q4: past an hour must not pass");
     const id2 = (await r.raw("evm_snapshot", [])) as Hex;
     assert((await r.safeCall(safe, plain(b.multiSend, b.data, 1))).status === "success", "within the deadline it runs");
     await r.raw("evm_revert", [id2]);

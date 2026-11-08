@@ -3,6 +3,10 @@
  * and the rate comes from `amount`. It simulates the Safe's calls on a throwaway fork at the current block, checks the
  * result, and prints what to sign. The tool keeps its old name; the step is now number 9.
  *
+ * M1.7 (M's rulings of 2026-11-04, PRD v1.8): Q5, the two Safe transactions run through the Safe's own execTransaction on the
+ * fork, and the planner prints each one's safeTxHash from the Safe (nonce n, then n + 1). Q2, a sale below what depositors
+ * recorded is refused, SALE_BELOW_DEPOSITS, and no flag gets past it.
+ *
  *   ARC_RPC_URL=... npx tsx src/plan-step10.ts --migration 0x.. --new-token 0x.. --new-tokens-held <raw> --safe 0x.. --portal 0x.. \
  *       --migration-deploy-tx 0x.. --sale-tx 0x.. --launch-tx 0x.. \
  *       [--ack-safe-supply-bps N] [--ack-held-below-dev-buy <raw>] [--ack-held-above-dev-buy <raw>] [--ack-dev-buy-short <raw>]
@@ -37,8 +41,10 @@ import { parseArgs } from "node:util";
 import { createPublicClient, encodeAbiParameters, encodeFunctionData, formatUnits, getAddress, http, isAddress, keccak256, parseAbi, TransactionNotFoundError, TransactionReceiptNotFoundError, type Abi, type Address, type Hex, type PublicClient } from "viem";
 import { safeMessage, withRetry } from "./lib.js";
 import { migrationProblem, migrationSummary } from "./migration-checks.js";
-import { assertPlannedTokenIsLaunched, checkUnsoldHeld, checkDevBuySpend, checkHoldingsMatchDevBuy, checkOwnLaunch, checkSale, launchPoolId, OwnLaunchRefused, type LaunchRecord, type LaunchTx, type OwnLaunchEvidence } from "./own-launch.js";
+import { assertPlannedTokenIsLaunched, checkUnsoldHeld, checkDevBuySpend, checkHoldingsMatchDevBuy, checkOwnLaunch, checkSale, launchPoolId, OwnLaunchRefused, SAFE_EXECUTION_FAILURE_TOPIC, SAFE_EXECUTION_SUCCESS_TOPIC, type LaunchRecord, type LaunchTx, type OwnLaunchEvidence } from "./own-launch.js";
+import { execThroughSafe } from "./fork-sim.js";
 import { freePort, scrubbedEnv, startRelay } from "./rpc-relay.js";
+import { plainCall, readSafeTxHash, SAFE_ABI, type SafeCall } from "./safe-tx.js";
 import { checkHoldingsComplete, computePlan, MAX_INITIAL_SURPLUS_BPS, parseBaseUnits, PlanRefused, type Plan } from "./step10-plan.js";
 
 const MIGRATION = parseAbi([
@@ -101,7 +107,7 @@ process.on("exit", () => anvil?.kill());
 async function simulate(
   url: string,
   blockNumber: bigint,
-  a: { chainId: number; migration: Address; owner: Address; newToken: Address; existing: bigint; held: bigint; poolId: Hex },
+  a: { chainId: number; migration: Address; owner: Address; newToken: Address; existing: bigint; held: bigint; poolId: Hex; calls: { approve: SafeCall; deposit: SafeCall } },
   plan: Plan,
 ) {
   const port = await freePort();
@@ -127,25 +133,23 @@ async function simulate(
   // A port race could put us on someone else's node. Confirm this is the fork asked for before believing anything from it.
   const [forkChain, forkBlock] = await Promise.all([fork.getChainId(), fork.getBlockNumber()]);
   if (forkChain !== a.chainId || forkBlock !== blockNumber) throw new SimulationMismatch(`the local fork is chain ${forkChain} block ${forkBlock}, expected chain ${a.chainId} block ${blockNumber}`);
-  const rpc = (method: string, params: unknown[]) => fork.request({ method: method as never, params: params as never });
-  await rpc("anvil_impersonateAccount", [a.owner]);
-  await rpc("anvil_setBalance", [a.owner, "0x56BC75E2D63100000"]);
-
-  const send = async (to: Address, data: Hex, what: string) => {
-    const hash = (await rpc("eth_sendTransaction", [{ from: a.owner, to, data }])) as Hex;
-    const receipt = await fork.waitForTransactionReceipt({ hash, timeout: 120_000 });
-    if (receipt.status !== "success") throw new SimulationMismatch(`${what} reverted on the fork`);
-  };
+  const rpc = (method: string, params: unknown[]) => fork.request({ method: method as never, params: params as never }) as Promise<unknown>;
   const m = <T>(functionName: string) => fork.readContract({ address: a.migration, abi: MIGRATION, functionName: functionName as never }) as Promise<T>;
   const balance = (who: Address) => fork.readContract({ address: a.newToken, abi: ERC20, functionName: "balanceOf", args: [who] });
 
-  const approve = encodeFunctionData({ abi: ERC20, functionName: "approve", args: [a.migration, plan.amount] });
-  const deposit = encodeFunctionData({ abi: MIGRATION, functionName: "depositNewToken", args: [a.newToken, plan.amount, plan.rateWad] });
-  await send(a.newToken, approve, "approve");
-  await send(a.migration, deposit, "depositNewToken");
-
   const checks: Array<[string, bigint | number | string, bigint | number | string]> = [];
   const check = (name: string, got: bigint | number | string, want: bigint | number | string) => checks.push([name, got, want]);
+  // M1.7 Q5 (M, 2026-11-04): the two Safe transactions run as the signers' signatures will run them, through the Safe's own
+  // execTransaction with its owners approving, not as sends from an impersonated owner. The same path check-launch and bundle-sell use.
+  let signers = 0;
+  for (const [what, call] of [["approve", a.calls.approve], ["depositNewToken", a.calls.deposit]] as const) {
+    const run = await execThroughSafe(rpc, fork, a.owner, call);
+    signers = run.signers.length;
+    const fromSafe = run.receipt.logs.filter((l) => getAddress(l.address) === a.owner);
+    const succeeded = run.receipt.status === "success" && fromSafe.some((l) => l.topics[0] === SAFE_EXECUTION_SUCCESS_TOPIC) && !fromSafe.some((l) => l.topics[0] === SAFE_EXECUTION_FAILURE_TOPIC);
+    if (!succeeded) throw new SimulationMismatch(`${what} failed on the fork, through the Safe's execTransaction (status ${run.receipt.status}, gas used ${run.receipt.gasUsed})`);
+    check(`${what} executed through the Safe's execTransaction, which logged ExecutionSuccess`, "yes", "yes");
+  }
   const [phase, rateWad, newToken, outstanding, credited, ownerAfter, migrationBalance, allowanceLeft, storedKey] = await Promise.all([
     m<number>("phase"),
     m<bigint>("rateWad"),
@@ -168,7 +172,7 @@ async function simulate(
   check("allowance fully spent", allowanceLeft, 0n);
   check("the pool the contract stored is the launch event's pool", storedPoolId, a.poolId);
 
-  return checks;
+  return { checks, signers };
 }
 
 /** Reads what Z2 needs at the plan's block and hands it to the pure check. A missing transaction is a refusal; a failing endpoint isn't. */
@@ -216,11 +220,11 @@ async function readSale(client: PublicClient, a: { hash: Hex; head: bigint; migr
   }
   if (receipt.blockNumber > head) throw new OwnLaunchRefused("SALE_TX", `the sale's block ${receipt.blockNumber} is past the plan's block ${head}`);
   const read = <T>(functionName: string) => withRetry(() => client.readContract({ address: migration, abi: MIGRATION, functionName: functionName as never, blockNumber: head }) as Promise<T>);
-  const [sourcePool, oldToken, quoteToken, withdrawnAmount] = await Promise.all([read<Address>("sourcePool"), read<Address>("oldToken"), read<Address>("quoteToken"), read<bigint>("withdrawnAmount")]);
+  const [sourcePool, oldToken, quoteToken, withdrawnAmount, totalDeposited] = await Promise.all([read<Address>("sourcePool"), read<Address>("oldToken"), read<Address>("quoteToken"), read<bigint>("withdrawnAmount"), read<bigint>("totalDeposited")]);
   const poolToken0 = await withRetry(() => client.readContract({ address: sourcePool, abi: POOL_TOKEN0, functionName: "token0", blockNumber: head }));
   const existedThen = ((await withRetry(() => client.getCode({ address: migration, blockNumber: receipt.blockNumber }))) ?? "0x") !== "0x";
   const phaseAtSaleBlock = existedThen ? await withRetry(() => client.readContract({ address: migration, abi: MIGRATION, functionName: "phase", blockNumber: receipt.blockNumber })) : 0;
-  const proceeds = checkSale({ hash, status: receipt.status, blockNumber: receipt.blockNumber, transactionIndex: receipt.transactionIndex, logs: receipt.logs.map((l) => ({ address: l.address, topics: l.topics, data: l.data, logIndex: l.logIndex })), owner, sourcePool, oldToken, quoteToken, poolToken0, withdrawnAmount, phaseAtSaleBlock, ackBelowWithdrawn: ackSold, launch: { blockNumber: launch.block, transactionIndex: launchIndex } });
+  const proceeds = checkSale({ hash, status: receipt.status, blockNumber: receipt.blockNumber, transactionIndex: receipt.transactionIndex, logs: receipt.logs.map((l) => ({ address: l.address, topics: l.topics, data: l.data, logIndex: l.logIndex })), owner, sourcePool, oldToken, quoteToken, poolToken0, withdrawnAmount, totalDeposited, phaseAtSaleBlock, ackBelowWithdrawn: ackSold, launch: { blockNumber: launch.block, transactionIndex: launchIndex } });
   if (ackSold !== undefined) checkUnsoldHeld(ackSold, await withRetry(() => client.readContract({ address: oldToken, abi: ERC20, functionName: "balanceOf", args: [owner], blockNumber: receipt.blockNumber })), hash);
   return { proceeds, short: checkDevBuySpend(proceeds, launch.spent, ackShort) };
 }
@@ -359,8 +363,12 @@ async function main(): Promise<number> {
   console.log(`depositors get ${pctOfSupply(plan.outstanding)}% of the new token's total supply.`);
   console.log(`READ THIS BEFORE SIGNING. The Safe holds ${Number(safeSupplyBps) / 100}% of the supply. PRD section 4 expects 90.7% to 94.9% from the one dev buy. Less means tokens are somewhere else and the rate is too low for good. More tokens in the Safe than are meant for depositors would make it too high.`);
 
-  const checks = await simulate(url, blockNumber, { chainId, migration, owner, newToken, existing, held, poolId: launch.poolId }, plan);
-  console.log(`\nSIMULATED from the owner on a local fork at block ${blockNumber}:`);
+  const approveData = encodeFunctionData({ abi: ERC20, functionName: "approve", args: [migration, plan.amount] });
+  const depositData = encodeFunctionData({ abi: MIGRATION, functionName: "depositNewToken", args: [newToken, plan.amount, plan.rateWad] });
+  assertPlannedTokenIsLaunched(depositData, launch.tokenTopic);
+  const calls = { approve: plainCall(newToken, approveData, 0), deposit: plainCall(migration, depositData, 0) };
+  const { checks, signers } = await simulate(url, blockNumber, { chainId, migration, owner, newToken, existing, held, poolId: launch.poolId, calls }, plan);
+  console.log(`\nSIMULATED through the Safe's execTransaction on a local fork at block ${blockNumber}, ${signers} of its owners approving each:`);
   let bad = 0;
   for (const [name, got, want] of checks) {
     const ok = got === want;
@@ -369,21 +377,25 @@ async function main(): Promise<number> {
   }
   if (bad > 0) throw new SimulationMismatch(`${bad} of ${checks.length} checks failed. Do not sign`);
 
-  const approveData = encodeFunctionData({ abi: ERC20, functionName: "approve", args: [migration, plan.amount] });
-  const depositData = encodeFunctionData({ abi: MIGRATION, functionName: "depositNewToken", args: [newToken, plan.amount, plan.rateWad] });
-  assertPlannedTokenIsLaunched(depositData, launch.tokenTopic);
-  console.log(`\nSAFE TRANSACTIONS, in order, from ${owner}. Nothing has been sent. Re-run this immediately before signing.`);
-  console.log(`1. to ${newToken} (${symbol}), value 0`);
+  // M1.7 Q5: the hash each signer's wallet must show, from the Safe itself at the read block, as check-launch prints it.
+  const safeNonce = await withRetry(() => client.readContract({ address: owner, abi: SAFE_ABI, functionName: "nonce", blockNumber }));
+  const approveSafeTxHash = await readSafeTxHash(client, owner, calls.approve, safeNonce, blockNumber);
+  const depositSafeTxHash = await readSafeTxHash(client, owner, calls.deposit, safeNonce + 1n, blockNumber);
+  console.log(`\nSAFE TRANSACTIONS, two, in order, from ${owner}. Each a CALL, value 0, operation 0, safeTxGas 0, no refund. Nothing has been sent. Re-run this immediately before signing.`);
+  console.log(`1. to ${newToken} (${symbol}), value 0, Safe nonce ${safeNonce}`);
   console.log(`   approve(spender ${migration}, amount ${plan.amount})`);
   console.log(`   data ${approveData}`);
-  console.log(`2. to ${migration} (ArgusMigration), value 0`);
+  console.log(`   safeTxHash ${approveSafeTxHash}`);
+  console.log(`2. to ${migration} (ArgusMigration), value 0, Safe nonce ${safeNonce + 1n}`);
   console.log(`   depositNewToken(newToken_ ${newToken}, amount ${plan.amount}, rateWad_ ${plan.rateWad})`);
   console.log(`   data ${depositData}`);
+  console.log(`   safeTxHash ${depositSafeTxHash}`);
+  console.log(`Compare each safeTxHash with what your wallet shows before you sign: a different one means a different transaction, or another nonce. The rate set by 2 is for good.`);
 
   if (values.json) {
     writeFileSync(
       values.json,
-      `${JSON.stringify({ ok: true, readAt: new Date().toISOString(), statedByHand: { safeSupplyBps: ackSupply?.toString() ?? null, heldBelowDevBuy: ackBelow?.toString() ?? null, heldAboveDevBuy: ackAbove?.toString() ?? null, devBuyShort: ackShort?.toString() ?? null, saleBelowWithdrawn: ackSold?.toString() ?? null, launchTerms: ackTerms ?? null, launchShape: ackShape ?? null, existingBalance: acceptExisting?.toString() ?? null }, chainId, block: blockNumber.toString(), migration, owner, newToken, launchTx: launch.txHash, launchBlock: launch.block.toString(), portal: launch.portal, launchedToken: launch.token, launchQuote: launch.quote, poolId: launch.poolId, hook: launch.hook, amount: plan.amount.toString(), rateWad: plan.rateWad.toString(), outstanding: plan.outstanding.toString(), roundingDust: plan.roundingDust.toString(), approveData, depositData }, null, 2)}\n`,
+      `${JSON.stringify({ ok: true, readAt: new Date().toISOString(), statedByHand: { safeSupplyBps: ackSupply?.toString() ?? null, heldBelowDevBuy: ackBelow?.toString() ?? null, heldAboveDevBuy: ackAbove?.toString() ?? null, devBuyShort: ackShort?.toString() ?? null, saleBelowWithdrawn: ackSold?.toString() ?? null, launchTerms: ackTerms ?? null, launchShape: ackShape ?? null, existingBalance: acceptExisting?.toString() ?? null }, chainId, block: blockNumber.toString(), migration, owner, newToken, launchTx: launch.txHash, launchBlock: launch.block.toString(), portal: launch.portal, launchedToken: launch.token, launchQuote: launch.quote, poolId: launch.poolId, hook: launch.hook, amount: plan.amount.toString(), rateWad: plan.rateWad.toString(), outstanding: plan.outstanding.toString(), roundingDust: plan.roundingDust.toString(), approveData, depositData, safeNonce: safeNonce.toString(), approveSafeTxHash, depositSafeTxHash }, null, 2)}\n`,
     );
   }
   console.log(`\nPLAN OK: ${checks.length} of ${checks.length} checks passed.`);

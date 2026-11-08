@@ -90,9 +90,10 @@ async function main() {
   await scenario("BB1-5 --verify-tx: the file's own bytes must be the encoding, and a long window is said out loud", async () => {
     refused(verify({ ...flatBatch(), data: `${flatBatch().data}00` }), "VERIFY_MISMATCH", "trailing bytes");
     const head = await client.getBlock();
-    const long = verify(flatBatch({ deadline: head.timestamp + 80_000n }));
+    const long = verify(flatBatch({ deadline: head.timestamp + 3_000n }));
     assert(long.status === 0, `a long window: exit ${long.status}, ${long.stderr.slice(0, 240)}`);
-    assert(long.stdout.includes("LONGER THAN THE DEFAULT"), "a day's window went unsaid");
+    assert(long.stdout.includes("LONGER THAN THE DEFAULT"), "a window past the default went unsaid");
+    refused(verify(flatBatch({ deadline: head.timestamp + 80_000n })), "VERIFY_MISMATCH", "M1.7 Q4: a window past an hour");
   });
   await scenario("BB1-6 the printed guidance: re-sign privately, and cancelStale is the last resort", async () => {
     assert(printed.stdout.includes("If it keeps reverting because someone sells first: re-sign privately"), "no guidance");

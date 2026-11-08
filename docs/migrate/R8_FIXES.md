@@ -1,6 +1,6 @@
 # Argus Migrate: round 8 fixes
 
-**Date:** 2026-11-08. **Branch:** `fix/r8-migrate`, from `arc-chain` `675734cb` (the merge of #157). **Findings:** `docs/portal9/audit/round8/ROUND8_FINDINGS.md`, the Migrate part (C5, T13, T14, T15, T18).
+**Date:** 2026-11-08. **Branch:** `fix/r8-migrate`, from `arc-chain` `675734cb` (the merge of #157). **Findings:** `docs/portal9/audit/round8/ROUND8_FINDINGS.md`, the Migrate part (C5, T13, T14, T15, T18). **Rulings built with them (T15's "M1.7 as ruled"):** M's rulings of 2026-11-04 on the M1.6 report's §9, in the hand-off pack of 2026-11-04, `ARGUS_HANDOFF_PACK_2026-11-04/05_M_RULINGS.md` lines 57-64 (outside git), restated in its `04_ARGUS_MIGRATE.md` §10 "Decided, not yet built (M1.7)". **The PRD is now v1.8** (`ARGUS_MIGRATE_PRD_FINAL_v1.8_2026-11-08.md`); v1.7 is left exactly as recorded.
 
 Nothing was deployed, broadcast, signed or sent. No real RPC was used: every proof here ran on a local anvil, and the relay tests use a loopback stand-in for the endpoint. **`contracts-migrate/src/ArgusMigration.sol` is unchanged**, sha256 `d2aa158d6c7da35866b72187517a701406c856e6221bcf7b875c75110947fcbb`. Round 8 asked for a re-test round after any code change (T1): every tool change below needs one before the KAIRO run.
 
@@ -10,12 +10,14 @@ Nothing was deployed, broadcast, signed or sent. No real RPC was used: every pro
 |---|---|
 | C5, the launch's dividend share not checked on chain | **Accepted by the owner, 2026-11-08** ("C5 should be fine"). Not fixed, by ruling |
 | T13, the relay left running | Fixed and proven, Linux and Windows |
-| T14, `openDeposits` unchecked | New tool `open-check`; PRD corrected; Q11 is a gate until it is signed off |
+| T14, `openDeposits` unchecked | New tool `open-check`; PRD v1.8 corrected (the Safe calls it); Q11 is a gate (O14) |
 | T15 (a), dropped or repeated logs | Fixed and proven |
-| T15 (b), `sell-floor` with no deadline | Fixed; unit-checked, fork cases added but not run (no real RPC) |
+| T15 (b), `sell-floor` with no deadline | Fixed, an hour at most (Q4); fork cases added but not run (no real RPC) |
 | T15 (c), 17.3M KAIRO in other LP ranges | Detected, valued, proven whole, and a decision required. **Needs M's ruling (O13)** |
 | T15 (d), viem pinned a day after release | Pinned 2.57.13, published 2026-10-28 |
-| T15, "M1.7 as ruled" | **Open: no M1.7 ruling is written down anywhere in the repo.** Asked the lead |
+| T15, "M1.7 as ruled": Q2, Q4, Q5, Q6 | Built and proven (below) |
+| M1.7 Q3, the 1 bp dust cap | Kept, by ruling: no change |
+| R7-L-1 | **Open by ruling:** a logged Low for the next review round (PRD v1.8 O15) |
 | T18, `ARC_PORTAL` and the deploy test | Fixed, proven with the pin set |
 | T18, durations in seconds | Script header, PRD and README say so |
 | T18, `cancelStale` on day 44 | Intended (PRD v1.0 ruling C5, still in force). Documented, no contract change |
@@ -74,7 +76,7 @@ The lifeline matters on POSIX, which is where the operator runs these.
 
 **Proofs.** `src/open-check-lib.test.ts`: 10 tests, including the root builder against `merkle-parity.json` (built by the OpenZeppelin library), tampered lists, and every way a credit can disagree with the chain. `npm run prove:open-check` (`scripts/prove-open-check.ts`): 49 of 49 on a local anvil with a real Safe 1.4.1 from `tools/deploy-config/fixtures/safe141-runtime.json`, ending with the checked transaction executed for real and the check refusing it afterwards. Its `include` cases use a real position in a mock pool and manager (`MockLpVenue.sol`) that a second migration sells into (`:150`), and refuse five self-consistent files: a credit one raw unit above the position, the real position credited to someone else, a position that doesn't exist, a pool that isn't `sourcePool()`, and a manager that isn't one (`:276` on). **Mutation checks:** turning off the balance check fails the proof; turning off the credit re-derivation lets the inflated credit through, exit 0, and fails it. **Cross-check:** the snapshot tool's own output, from its local proof (decisions none, exclude, include, and include with a stated pool transfer), passes `open-check`'s file checks.
 
-**Docs.** PRD v1.7 §5 step 3 named Potato as the caller. It is `onlyOwner`, so only the Safe can call it. Corrected in place and marked, with the gate: **until `open-check` is reviewed and signed off, Q11 is a gate and nobody signs `openDeposits`** (PRD §5 step 3, open item O14, `tools/migrate-checks/README.md`). The PRD's sha256 was `9b554ed6...5589` (as `M1_6_REPORT.md` records it) and is now `a4214d9c3455b85381f6cf61719daa0fba3b548a96978d78841ca4f794c1be80`. No ruling changed. Q11's own text is in the round 8 hand-off pack, not in this repo.
+**Docs.** PRD v1.7 §5 step 3 named Potato as the caller. It is `onlyOwner`, so only the Safe can call it. Corrected in **PRD v1.8** §5 step 3 (`ARGUS_MIGRATE_PRD_FINAL_v1.8_2026-11-08.md:176`), with the gate. **Q11** is the hand-off pack's `04_ARGUS_MIGRATE.md` §11 question 11: what `snapshotUri` points to (one file or a folder), who hosts it, and whether `proofs.json` must be published. `open-check` checks the URI's form and prints its keccak, but can't check what it points to. So **Q11 is a gate (v1.8 O14): nobody signs `openDeposits` until `open-check` is reviewed and signed off and Q11 is answered.** v1.7 is unchanged, sha256 `9b554ed68329a74398916dba8e5c119aeda4e83de9e2cce62ad90bc9c7cb5589`, as `M1_6_REPORT.md` records it.
 
 ## T15
 
@@ -92,7 +94,7 @@ Proven in `prove:local` (`scripts/prove-local.ts:254`) with a loopback proxy in 
 
 ### (b) `sell-floor` signed a sale with no deadline
 
-`SwapRouter02.exactInputSingle` has no deadline, so the signing output now wraps it in the router's `multicall(deadline, [exactInputSingle])`, as `bundle-sell` does: 15 minutes after the head by default, a day at most (`--deadline-seconds`), with bundle-sell's own bounds. The router's bytecode must carry `multicall(uint256,bytes[])`. Rehearsal output keeps the bare call, because it isn't for signing and the fork fixture replays it at old blocks. The "NO DEADLINE" line is gone. `tools/migrate-checks/src/sell-floor.ts:50`, `:100`, `:161`, `:176`, `:196`, `:202`; JSON gains `deadline`, `deadlineSeconds`, `innerSwapData`.
+`SwapRouter02.exactInputSingle` has no deadline, so the signing output now wraps it in the router's `multicall(deadline, [exactInputSingle])`, as `bundle-sell` does: 15 minutes after the head by default, an hour at most since M1.7 Q4 (`--deadline-seconds`), with bundle-sell's own bounds. The router's bytecode must carry `multicall(uint256,bytes[])`. Rehearsal output keeps the bare call, because it isn't for signing and the fork fixture replays it at old blocks. The "NO DEADLINE" line is gone. `tools/migrate-checks/src/sell-floor.ts:50`, `:100`, `:161`, `:176`, `:196`, `:202`; JSON gains `deadline`, `deadlineSeconds`, `innerSwapData`.
 
 Added, **compiled but not run** (no real RPC): `prove-sell-floor.ts:133-149` (the printed sale is the wrapper, within 15 minutes, reverts one second past it with the KAIRO left in the Safe, and bad `--deadline-seconds` values are refused) and `contracts-migrate/test/fork/SellFloor.fork.t.sol:148` (the fixture's call wrapped the same way pays the same to the raw unit, and expires with "Transaction too old").
 
@@ -116,15 +118,26 @@ Both tool folders pinned viem 2.57.14, published 2026-11-01 and committed a day 
 
 ### "M1.7 as ruled"
 
-Not done, because no M1.7 ruling exists in the repo: `docs/migrate` ends at PRD v1.7 (BB1 to BB4) and `M1_6_REPORT.md`, whose section 9 asks M questions 2 to 6 (R6-L-1, the 1 bp cap, a one-hour deadline cap, `plan-step10` with a `safeTxHash`, PRD §5 taking the report's text) and round 7 logs R7-L-1, all unanswered, and `git log --all --grep M1.7` is empty. Asked the lead. They stay open.
+**Source:** M's rulings of 2026-11-04, `ARGUS_HANDOFF_PACK_2026-11-04/05_M_RULINGS.md` lines 57-64, restated in `04_ARGUS_MIGRATE.md` §10 "Decided, not yet built (M1.7)". They answer the M1.6 report's §9 questions 2 to 6, tools and docs only, no contract change. They aren't in git; the lead pointed to them after my first report.
+
+| Ruling | Change | Where | Proof |
+|---|---|---|---|
+| **Q2** (R6-L-1): `check-launch` and `plan-step10` refuse a sale below what depositors recorded, with no override | `checkSale` takes `totalDeposited` and refuses a sale below it, `SALE_BELOW_DEPOSITS`, before any statement is considered. `--ack-sale-below-withdrawn` now only covers KAIRO beyond the deposits (a stranger's). Both tools read `totalDeposited`, and so does `bundle-sell`'s own sale check | `tools/migrate-checks/src/own-launch.ts:333`, `:354`; `check-launch.ts:36`, `:63`, `:118`; `plan-step10.ts:223`; `bundle-sell-lib.ts:258` | `own-launch.test.ts:247` (one unit of the deposits, R6-L-1's half, both stated exactly: refused); `prove-step10.ts:276-282` (a sale 5 raw short: refused unstated, refused stated). Mutant without the check: 2 unit tests fail |
+| **Q3**: keep the 1 bp dust cap | None | | |
+| **Q4**: cap the sale batch's deadline at 1 hour | `MAX_DEADLINE_SECONDS` 86,400 to 3,600, which `bundle-sell` and `sell-floor` share | `bundle-sell-lib.ts:59` | `bundle-sell-lib.test.ts` (3,600 passes, 3,601 and a day refused; a proposed batch an hour and a second out refused); fork cases in `prove-fee.ts`, `prove-audit-fixes.ts` and `prove-sell-floor.ts` updated, not run |
+| **Q5**: `plan-step10` gets `execThroughSafe` and a `safeTxHash` check | Step 9's two Safe transactions, `approve` at the Safe's nonce n and `depositNewToken` at n + 1, run through the Safe's own `execTransaction` on the fork, owners approving, instead of sends from an impersonated owner. Both are checked to have logged `ExecutionSuccess` (11 checks, from 9). The planner prints each one's `safeTxHash` from the Safe at the read block, and `--json` carries them | `plan-step10.ts:145`, `:381-383`, `:398` | `prove-step10.ts:184-190`: the printed hashes equal the Safe's own `getTransactionHash` at n and n + 1. The local proof's Safe is `MockLaunchingSafe`, given the reads `execThroughSafe` makes (`contracts-migrate/test/mocks/MockSwapVenues.sol:290`); `prove-own-launch.ts:415-418` checks the same against real Safes on a fork, not run |
+| **Q6**: fold the M1.6 report's §8 runbook text into the PRD, and correct AR-4 | **PRD v1.8**, a new version per the folder's convention. §5 carries the §8 operator text, updated for Q2, Q4, Q5, `open-check` and day 44; AR-4 now names all three ways the sale can be taken from (a sell before the read up to the 5% limit, a sell after it up to the 1% floor, and a reverted batch replayed until its deadline, measured at up to about 5.9%) | `ARGUS_MIGRATE_PRD_FINAL_v1.8_2026-11-08.md:7`, `:171`, `:262` | |
+| **R7-L-1**: not ruled for a fix | Logged for the next review round, with `--ack-safe-kairo`'s missing cap | PRD v1.8 O15 | |
+
+AR-7 in v1.7 contains a word these documents don't use about the source venue. v1.8 words it anew with the same meaning.
 
 ## T18
 
 **`ARC_PORTAL` broke `DeployScript.t.sol`.** It is a constant in the deploy script, not an environment value. The test ran the unmodified script on Arc and expected `ExpectedAddressNotPinned`, so setting the pin, a launch gate (AA1), would have failed the whole test. Now the not-pinned case runs through a harness pinned to zero, and the real script's pin is read through `ReadArcPin`: unpinned, it must refuse; pinned, it must refuse any other Portal by name and deploy with its own (`contracts-migrate/test/DeployScript.t.sol:26`, `:200`). **Proven with the pin set** to a nonzero address for the run, then reverted: the old test fails (`UnexpectedAddress` where it expected `ExpectedAddressNotPinned`), the new one passes; and it passes unpinned. `migration-code.test.ts` still holds the tools' pin equal to the script's.
 
-**Durations are in seconds.** The script's header now says so, with the values (`1209600`, `7776000`, `2592000`) and that `14` means 14 seconds and is refused (`DeployArgusMigration.s.sol:20`); PRD §2.1 and the README say so too. The tools already print seconds and days. No test mislabelled them.
+**Durations are in seconds.** The script's header now says so, with the values (`1209600`, `7776000`, `2592000`) and that `14` means 14 seconds and is refused (`DeployArgusMigration.s.sol:20`); PRD v1.8 §2.1 and the README say so too. The tools already print seconds and days. No test mislabelled them.
 
-**`cancelStale` opens to anyone on day 44: intended.** PRD v1.0 ruling C5, "Anyone may cancel if the owner has not withdrawn 30 days after the deadline", carried into every later version as still in force, and the contract implements it (`ArgusMigration.sol:308-314`). 14 + 30 days with the PRD's durations. Documented in the script header (`:26`), PRD §5 steps 5-6, the README and `open-check`'s output: the bundled sale must execute before then, because once anyone calls `cancelStale`, `withdrawDeposits` is gone. No contract change.
+**`cancelStale` opens to anyone on day 44: intended.** PRD v1.0 ruling C5, "Anyone may cancel if the owner has not withdrawn 30 days after the deadline", carried into every later version as still in force, and the contract implements it (`ArgusMigration.sol:308-314`). 14 + 30 days with the PRD's durations. Documented in the script header (`:26`), PRD v1.8 §1 and §5 steps 5-6, the README and `open-check`'s output: the bundled sale must execute before then, because once anyone calls `cancelStale`, `withdrawDeposits` is gone. No contract change.
 
 ## Tests
 
@@ -135,11 +148,11 @@ Before: `arc-chain` `675734cb`. After: this branch. Windows unless marked; `ARC_
 | `forge test`, contracts-migrate | 194 passed, 0 failed, 19 skipped | **194 passed, 0 failed, 20 skipped** (the new SellFloor fork test) |
 | of which unit / fuzz / invariant / late / parity / deploy | 107 / 13 / 27 / 39 / 7 / 1 | the same |
 | of which fork lane | 19 skipped, no RPC | 20 skipped, no RPC: **not run** |
-| migrate-checks `npm test` | 127 of 127 | **140 of 140**, Windows and Linux (+3 relay, +10 open-check) |
+| migrate-checks `npm test` | 127 of 127 | **141 of 141**, Windows and Linux (+3 relay, +10 open-check, +1 Q2) |
 | migrate-snapshot `npm test` | 12 of 12 | **20 of 20**, Windows and Linux |
 | `tsc --noEmit`, both folders | exit 0 | exit 0 |
 | migrate-snapshot `prove:local` | fails on Windows at its first tool run (npx) | **pass on Linux**, 9 of 9 T15 cases; the regenerated `merkle-parity.json` only gains the two new fields, same root and leaves |
-| migrate-checks `prove:step10` | fails on Windows (npx) | **32 of 32 on Linux** |
+| migrate-checks `prove:step10` | fails on Windows (npx) | **34 of 34 on Linux** (+ Q2, + Q5) |
 | migrate-checks `prove:open-check` | did not exist | **49 of 49 on Linux** (44 of 44 twice on Windows before the credit re-derivation was added) |
 | migrate-checks `prove:local` | fails on Windows (npx) | **fails** at "expected 100 intervals of 2 seconds". Pre-existing: the unmodified file fails the same way on Linux (anvil 1.7.1), so it's the newer anvil's `anvil_mine` interval, not this change |
 | Fork proofs (`prove:own-launch`, `prove:sell-floor`, `prove:late-quote`, `prove:fee`, `prove:check-launch`, `prove:bundle-sell`, `prove:audit-fixes`, `measure:z3`) | not run | **not run** (no real RPC by rule). Their start, failure and exit are proven by the relay test |
@@ -151,8 +164,8 @@ Linux runs used a private Node 24.14.0 (checksum verified) and Foundry's anvil i
 ## Left open, or needing a decision
 
 1. **O13 (M):** `--other-lp include` or `exclude` for the KAIRO run. I recommend include.
-2. **O14 / Q11 (M, Potato):** a review round on `open-check`. Until then nobody signs `openDeposits`.
-3. **"M1.7 as ruled":** the rulings aren't in the repo. M1.6 questions 2 to 6 and R7-L-1 stay open.
+2. **O14 / Q11 (M, Potato, Andrew):** a review round on `open-check`, and Q11's answer (what `snapshotUri` points to, who hosts it, whether `proofs.json` is published). Until both, nobody signs `openDeposits`.
+3. **O15, by ruling:** R7-L-1 and `--ack-safe-kairo`'s missing cap go to the next review round. A fork case for Q2 on real Safes isn't written: Q2 is proven by unit tests and `prove:step10`.
 4. **A re-test round** on every tool change here (T1), including the fork proofs on a real fork, which this session couldn't run.
 5. **Before the KAIRO run:** the snapshot at the real block, its `other-lp.csv` against M1.1's six ranges, and its `POOL_UNEXPLAINED` result.
 6. The AF rows for C5 and T13 to T15 (AF-408, AF-421 to AF-423) and AF-426's Migrate part, in `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md`, are not updated here.

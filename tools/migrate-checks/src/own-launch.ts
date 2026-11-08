@@ -73,6 +73,7 @@ export type OwnLaunchCode =
   | "DEV_BUY_NOT_TO_SAFE"
   | "HOLDINGS_DIFFER_FROM_DEV_BUY"
   | "SALE_TX"
+  | "SALE_BELOW_DEPOSITS"
   | "DEV_BUY_SHORT"
   | "PLANNED_TOKEN_MISMATCH";
 
@@ -328,6 +329,8 @@ export interface SaleInput {
   quoteToken: Address;
   poolToken0: Address;
   withdrawnAmount: bigint;
+  /** What depositors recorded: the migration's totalDeposited. M1.7 Q2: all of it must be sold, with no statement past it. */
+  totalDeposited: bigint;
   /** The migration's phase at the sale's block. */
   phaseAtSaleBlock: number;
   /**
@@ -346,6 +349,9 @@ export function checkSale(i: SaleInput): bigint {
   const quoteIs0 = same(i.poolToken0, i.quoteToken);
   const sold = i.withdrawnAmount - (i.ackBelowWithdrawn ?? 0n);
   if (i.ackBelowWithdrawn !== undefined && sold <= 0n) throw no(`--ack-sale-below-withdrawn ${i.ackBelowWithdrawn} is all of the ${i.withdrawnAmount} withdrawn`);
+  // M1.7 Q2 (M, 2026-11-04; R6-L-1): a sale below what depositors recorded is refused, and nothing states it away, as bundle-sell's
+  // --verify-tx already refuses one. A statement can only cover KAIRO that reached the migration beyond the deposits: a stranger's.
+  if (sold < i.totalDeposited) throw new OwnLaunchRefused("SALE_BELOW_DEPOSITS", `${i.hash} sells ${sold} raw of the old token, and depositors recorded ${i.totalDeposited}: ${i.totalDeposited - sold} raw of theirs sits unsold in the Safe, and the rate set at step 9 is for good. No flag gets past this (M1.7 Q2): stop before the launch, and settle with M how the rest is sold`);
   // Only the swap the Safe itself paid for, and that paid the Safe, is the sale. Recipient and size can be copied by a stranger who wraps the signed
   // batch, for the price of one swap. Paying can't: the pool collects inside its callback, so the old token's Transfer from the Safe to the
   // pool sits just before the Swap log, and only the Safe's own approval makes one.

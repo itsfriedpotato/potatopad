@@ -5,7 +5,7 @@
  *   ARC_RPC_URL=... npx tsx src/sell-floor.ts --amount <raw KAIRO> --safe 0xSafe --migration 0xMigration --portal 0xPortal --migration-deploy-tx 0x.. [--deadline-seconds 900] [--ack-below-reference-bps N] [--json path]
  *
  * Round 8 T15: the sale has a deadline. This router's exactInputSingle has none, so the swap is wrapped in the router's own
- * multicall(deadline, [exactInputSingle]), as bundle-sell does: 15 minutes after the read block by default, a day at most. Past it
+ * multicall(deadline, [exactInputSingle]), as bundle-sell does: 15 minutes after the read block by default, an hour at most (M1.7 Q4). Past it
  * the router reverts, so a signed sale left unexecuted can't be replayed later at a moment someone else picks.
  *
  * The floor is relative to the pool at the read, so it says nothing about movement before the read. The tool therefore checks:

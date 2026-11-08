@@ -144,8 +144,8 @@ async function main() {
   assert((await balance(KAIRO, SAFE)) >= DEPOSIT, "the reverted sale must leave the KAIRO in the Safe");
   await raw("evm_revert", [snapLate]);
   pass("round 8 T15: the printed sale is multicall(deadline, [exactInputSingle]), 15 minutes by default, and one second past it the router reverts it with the KAIRO left in the Safe");
-  expect(run([...signing, "--deadline-seconds", "86401"]), 1, /--deadline-seconds must be from 1 to 86400/, "round 8 T15: a deadline past a day is refused");
-  expect(run([...signing, "--deadline-seconds", "0"]), 1, /--deadline-seconds must be from 1 to 86400/, "round 8 T15: a deadline of 0 s is refused");
+  expect(run([...signing, "--deadline-seconds", "3601"]), 1, /--deadline-seconds must be from 1 to 3600/, "round 8 T15 and M1.7 Q4: a deadline past an hour is refused");
+  expect(run([...signing, "--deadline-seconds", "0"]), 1, /--deadline-seconds must be from 1 to 3600/, "round 8 T15: a deadline of 0 s is refused");
   expect(run(["--rehearsal", "--amount", DEPOSIT.toString(), "--deadline-seconds", "60"]), 1, /doesn't apply to --rehearsal/, "round 8 T15: --deadline-seconds doesn't apply to --rehearsal");
 
   // ---- inputs
