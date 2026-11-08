@@ -106,7 +106,8 @@ async function main() {
     assert(big.status === 2 && big.stderr.includes("SALE_TX"), `2 stated: exit ${big.status}, ${big.stderr.slice(0, 200)}`);
     const launched = await r.safeCall(safe, plain(portal, l.data));
     const plan = planner(a, l.token, await balance(l.token, safe), launched.transactionHash, ["--ack-sale-below-withdrawn", "2"]);
-    assert(plan.status === 2 && plan.stderr.includes("SALE_TX"), `plan with 2: exit ${plan.status}`);
+    // M1.7 Q2: plan-step10 reads the sale before the Safe's holdings, and a statement of 2 here would leave one unit of the deposits unsold.
+    assert(plan.status === 2 && /Z2 SALE_(TX|BELOW_DEPOSITS)/.test(plan.stderr), `plan with 2: exit ${plan.status}`);
   });
 
   await scenario("M-1 a stranger wraps the signed batch with a same-size swap paying the Safe: only the Safe's own swap is the sale", async () => {
