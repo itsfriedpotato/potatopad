@@ -39,6 +39,172 @@ test('round 8 T5: a P8 tick whose every due duty failed simulation (plan.errors,
     assert.match(crank, /p8SendStall\(plan\.actions\.length, results, threw, plan\.errors\.length\)/, 'the crank passes the plan errors');
 });
 
+// ---------------------------------------------------------------- round 9 F7: a buy that fails only on its size is a plan error
+// docs/portal9/audit/round9/FIX_F7.md. RETEST round 9 (T5 mode d, fork): the three P8 executors always reverting
+// PriceMovedTooFar(0,0); the halving ran each due buy below the floor, nothing reached plan.errors, and the preflight
+// said stoppable (exit 0) with the buys still owed. Now such a lane is one named entry, so T5's path above stalls it.
+
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { encodeFunctionResult } from 'viem';
+import type { Log } from '../src/core/rpc/pool.ts';
+import { P8Runtime } from '../src/modules/p8/runtime.ts';
+import { ACTIONS as P8_ACTIONS, FIELDS as P8_FIELDS } from '../src/modules/p8/abi.ts';
+import type { Field as P8Field } from '../src/modules/p8/abi.ts';
+import type { Kind as P8Kind } from '../src/modules/p8/actions.ts';
+import type { Launch as P8Launch } from '../src/modules/p8/store.ts';
+import { main as cutoverMain } from '../scripts/cutover-compare.ts';
+
+const F7_LAUNCH: P8Launch = { token: a(0xf71), creator: a(0xf72), hook: a(0xf73), escrow: a(0xf74), locker: a(0xf75), positionId: '1', tickStart: 0, tickBond: 200, tokenIsToken0: true,
+    quote: a(0xf76), payout: a(0xf76), quoteDecimals: 18, poolId: ('0x' + '11'.repeat(32)) as Hex, burn: a(0xf77), liquidity: a(0xf78), lock: a(0xf79) };
+const F7_WALLET = a(0xf99), ARGUS = 10n ** 18n, F7_FLOOR = ARGUS / 10n; // T5's ARGUS floor, 0.1
+const BURN_DUE = 20_898_538n * 10n ** 12n, ADD_DUE = 39_743_184n * 10n ** 12n; // T5's launch 0xf32e...: 20.898538 and 39.743184 ARGUS
+const f7Target = (kind: P8Kind) => `p8:${F7_LAUNCH.token}:${kind}`;
+const f7Sizing = (name: 'PriceMovedTooFar' | 'FillBelowReference') => Object.assign(Error('execution reverted'), {
+    data: name === 'PriceMovedTooFar' ? encodeErrorResult({ abi: P8_ACTIONS, errorName: name, args: [0, 0] }) : encodeErrorResult({ abi: P8_ACTIONS, errorName: name, args: [1n, 2n] }) });
+const f7SizeOf = (data: Hex) => decodeFunctionData({ abi: P8_ACTIONS, data }).args!.at(-1);
+/**
+ * The P8 runtime on one launch with `floor`, its fields from `fields` (0 when absent), and every buy simulation answered
+ * by `answer(kind, amount)`: 'pass' (the call did work) or the error it throws; claimTreasury always does work. `tried`
+ * keeps each buy size simulated, per kind. `plan()` is the crank's call (crank.ts:296).
+ */
+function f7Rig(fields: Partial<Record<P8Field, bigint>>, answer: (kind: P8Kind, amount: bigint, store: Store) => 'pass' | Error, floor = 1n, path = ':memory:') {
+    const store = Store.open(path), tried: Partial<Record<P8Kind, bigint[]>> = {};
+    const rpc = { async request<T>(_method?: string, params?: unknown[]): Promise<T> {
+        const d = decodeFunctionData({ abi: P8_ACTIONS, data: (params![0] as { data: Hex }).data }), kind = d.functionName as P8Kind;
+        if (kind !== 'claimTreasury') {
+            const amount = d.args!.at(-1) as bigint;
+            (tried[kind] ??= []).push(amount);
+            const verdict = answer(kind, amount, store);
+            if (verdict !== 'pass') throw verdict;
+        }
+        return encodeFunctionResult({ abi: P8_ACTIONS, functionName: kind, result: 1n }) as T;
+    }, async getLogs(): Promise<Log[]> { return []; } };
+    const runtime = new P8Runtime(store, rpc, { portal: a(0xf20), fromBlock: 10, thresholds: { [F7_LAUNCH.quote]: '10' },
+        failover: { enabled: true, teamDecision: 'offline test decision', floors: { [F7_LAUNCH.quote]: String(floor) } } });
+    runtime.db.save(F7_LAUNCH, 10);
+    runtime.db.commit('launches', 10, ('0x' + '11'.repeat(32)) as Hex);
+    runtime.reader.call = async () => 1n as never; // launchCount: the one launch
+    runtime.reader.fields = async () => Object.fromEntries(P8_FIELDS.map(f => [f, fields[f] ?? 0n])) as never;
+    return { store, tried, plan: () => runtime.plan(F7_LAUNCH, F7_WALLET, 10, 'CRANK', true, 'crank') };
+}
+/** crank.ts:297-313 after the plan: the lane accepts the first action, then the tick's stall and its pass record. */
+function f7CrankTick(store: Store, plan: Awaited<ReturnType<P8Runtime['plan']>>, now: number) {
+    const results = plan.actions.length ? [{ status: 'submitted' }] : [];
+    const stall = p8SendStall(plan.actions.length, results, false, plan.errors.length);
+    return recordP8Pass(store, { live: true, known: [F7_LAUNCH.token], planned: F7_LAUNCH.token, ...(stall ? { stall } : {}), ...(plan.errors.length ? { planErrors: plan.errors } : {}) }, now);
+}
+/** `cutover-compare.ts preflight` on the store at `path`, in process (its `main`): the exit code and the printed report. */
+async function f7Preflight(path: string, now: number) {
+    let out = '', err = '';
+    const code = await cutoverMain(['preflight'], { KEEPER_DB_PATH: path }, { out: s => { out += s; }, err: s => { err += s; } }, { chain: undefined as never, now });
+    assert.equal(err, '');
+    return { code, report: JSON.parse(out) as { oldKeeperStoppable: boolean; reasons: string[] } };
+}
+/** One of our own P8 sends of `kind` in flight (pending), as the journal holds it. */
+const f7Pending = (store: Store, kind: P8Kind) => store.db.run(`INSERT INTO tx_journal (chain_id, wallet, nonce, hash, raw, targets, state, created_at, updated_at, module, kind, action_id,
+    to_addr, calldata, gas, gas_price, out, send_status) VALUES (5042, ?, 0, ?, '0x', ?, 'pending', 0, 0, 'p8', ?, ?, ?, '0x', 1, '1', 1, 'accepted')`,
+    F7_WALLET, '0x' + 'f7'.repeat(32), JSON.stringify([f7Target(kind)]), kind, `f7-${kind}`, F7_LAUNCH.burn);
+
+test('round 9 F7: every buyAndBurn size reverting PriceMovedTooFar (0x3992b8cb) is one plan.errors entry naming p8:<token>:buyAndBurn, a plan-error stall, and a preflight that is not stoppable and names it', async () => {
+    const d = mkdtempSync(join(tmpdir(), 'r9-f7-')), t0 = 3_000_000;
+    try {
+        assert.equal(f7Sizing('PriceMovedTooFar').data.slice(0, 10), '0x3992b8cb', "the fork's revert");
+        const path = join(d, 'keeper.sqlite'), f = f7Rig({ owedTreasury: 373n * 10n ** 16n, budgetBurn: BURN_DUE }, () => f7Sizing('PriceMovedTooFar'), F7_FLOOR, path);
+        const plan = await f.plan();
+        assert.deepEqual(plan.actions.map(x => x.kind), ['claimTreasury'], 'the claim is planned, no buy');
+        assert.deepEqual([f.tried.buyAndBurn!.length, f.tried.buyAndBurn![0], f.tried.buyAndBurn!.at(-1)], [8, BURN_DUE, 163_269_828_125_000_000n], '20.90 down to 0.163 ARGUS, as on the fork');
+        assert.deepEqual(plan.errors, [{ target: f7Target('buyAndBurn'),
+            error: `SizingExhausted: buyAndBurn on ${F7_LAUNCH.token} reverted PriceMovedTooFar at every size from 20898538000000000000 down to 163269828125000000 (8 sizes, floor 100000000000000000)` }]);
+        recordP8Pass(f.store, { live: true, known: [F7_LAUNCH.token], planned: false }, t0); // the live window opens
+        assert.equal(f7CrankTick(f.store, plan, t0 + 1000).stall, 'plan-error', 'a plan-error stall although the claim went out');
+        f.store.close();
+        const v = await f7Preflight(path, t0 + 2000);
+        assert.deepEqual([v.code, v.report.oldKeeperStoppable], [2, false]);
+        assert.match(v.report.reasons.join(' | '), /\(plan errors\); first: p8:0x0+f71:buyAndBurn: SizingExhausted: buyAndBurn on 0x0+f71 reverted PriceMovedTooFar at every size from 20898538000000000000 down to 163269828125000000 \(8 sizes, floor 100000000000000000\)/);
+        // The control is the keeper before the fix: the same tick without the entry counts the launch as planned, and the
+        // preflight prints stoppable with no reason (exit 0), the fork's output.
+        const before = join(d, 'before.sqlite'), g = Store.open(before);
+        recordP8Pass(g, { live: true, known: [F7_LAUNCH.token], planned: false }, t0);
+        assert.equal(f7CrankTick(g, { ...plan, errors: [] }, t0 + 1000).stall, null);
+        g.close();
+        const was = await f7Preflight(before, t0 + 2000);
+        assert.deepEqual([was.code, was.report.oldKeeperStoppable, was.report.reasons], [0, true, []]);
+    } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test("round 9 F7: T5 mode d's launch (buyAndAdd 39.743184, buyAndBurn 20.898538 ARGUS, every executor reverting): 9 and 8 sizes, 17 reverts a tick (the fork's 34 over two), one entry per lane", async () => {
+    const f = f7Rig({ owedTreasury: 373n * 10n ** 16n, budgetBurn: BURN_DUE, budgetLiquidity: ADD_DUE }, () => f7Sizing('PriceMovedTooFar'), F7_FLOOR);
+    const plan = await f.plan();
+    assert.deepEqual([f.tried.buyAndAdd!.length, f.tried.buyAndAdd!.at(-1), f.tried.buyAndBurn!.length], [9, 155_246_812_500_000_000n, 8], 'the larger lane first, then the next');
+    assert.deepEqual(plan.errors.map(e => e.target), [f7Target('buyAndAdd'), f7Target('buyAndBurn')]);
+    assert.match(plan.errors[0]!.error, /^SizingExhausted: buyAndAdd on 0x0+f71 reverted PriceMovedTooFar at every size from 39743184000000000000 down to 155246812500000000 \(9 sizes, floor 100000000000000000\)$/);
+    assert.ok(plan.errors.every(e => e.error.length <= 300), 'kept whole on the record (operations.ts:141 cuts at 300)');
+    f.store.close();
+});
+
+test('round 9 F7: the 13-size cap ends the halving above the floor and is an entry too, naming the last size tried; mixed sizing errors are both named', async () => {
+    let f = f7Rig({ budgetBurn: 1n << 20n }, () => f7Sizing('FillBelowReference'));
+    let plan = await f.plan();
+    assert.equal(plan.actions.length, 0);
+    assert.deepEqual([f.tried.buyAndBurn!.length, f.tried.buyAndBurn!.at(-1)], [13, 256n]);
+    assert.deepEqual(plan.errors, [{ target: f7Target('buyAndBurn'), error: `SizingExhausted: buyAndBurn on ${F7_LAUNCH.token} reverted FillBelowReference at every size from 1048576 down to 256 (13 sizes, floor 1)` }]);
+    f.store.close();
+    f = f7Rig({ budgetBurn: 11n }, (_kind, amount) => f7Sizing(amount === 11n || amount === 2n ? 'PriceMovedTooFar' : 'FillBelowReference'));
+    plan = await f.plan();
+    assert.deepEqual(plan.errors.map(e => e.error), [`SizingExhausted: buyAndBurn on ${F7_LAUNCH.token} reverted PriceMovedTooFar or FillBelowReference at every size from 11 down to 1 (4 sizes, floor 1)`]);
+    f.store.close();
+});
+
+test('round 9 F7 control: a sizing revert at the full amount that passes at half plans with no plan error, at the size it planned before', async () => {
+    // Passes at half only: the half is planned (the safer quarter's own sizing revert keeps it).
+    let f = f7Rig({ budgetBurn: BURN_DUE }, (_kind, amount) => amount === BURN_DUE / 2n ? 'pass' : f7Sizing('PriceMovedTooFar'), F7_FLOOR);
+    let plan = await f.plan();
+    assert.deepEqual(plan.errors, []);
+    assert.deepEqual(f.tried.buyAndBurn, [BURN_DUE, BURN_DUE / 2n, BURN_DUE / 4n]);
+    assert.deepEqual(plan.actions.map(x => [x.kind, f7SizeOf(x.data)]), [['buyAndBurn', BURN_DUE / 2n]]);
+    f.store.close();
+    // Passes at half and below: the safer quarter passes too and is the one planned (unchanged); the next lane is not tried.
+    f = f7Rig({ budgetBurn: BURN_DUE, budgetLiquidity: BURN_DUE }, (_kind, amount) => amount > BURN_DUE / 2n ? f7Sizing('PriceMovedTooFar') : 'pass', F7_FLOOR);
+    plan = await f.plan();
+    assert.deepEqual(plan.errors, []);
+    assert.deepEqual(f.tried, { buyAndBurn: [BURN_DUE, BURN_DUE / 2n, BURN_DUE / 4n] });
+    assert.deepEqual(plan.actions.map(x => [x.kind, f7SizeOf(x.data)]), [['buyAndBurn', BURN_DUE / 4n]]);
+    f.store.close();
+});
+
+test('round 9 F7 control: a pending action still breaks the halving with no plan error, at the first size or after sizing reverts', async () => {
+    // In flight before the plan: buyAndBurn is not simulated; the other two lanes exhaust and are named.
+    let f = f7Rig({ budgetBurn: 11n, budgetLiquidity: 11n, budgetLock: 11n }, () => f7Sizing('PriceMovedTooFar'));
+    f7Pending(f.store, 'buyAndBurn');
+    let plan = await f.plan();
+    assert.equal(f.tried.buyAndBurn, undefined);
+    assert.deepEqual(plan.errors.map(e => e.target), [f7Target('buyAndAdd'), f7Target('buyAndLock')]);
+    f.store.close();
+    // In flight after the first sizing revert (a send of it journaled meanwhile): the halving stops there, unnamed.
+    f = f7Rig({ budgetBurn: 11n }, (kind, _amount, store) => { f7Pending(store, kind); return f7Sizing('PriceMovedTooFar'); });
+    plan = await f.plan();
+    assert.deepEqual(f.tried.buyAndBurn, [11n]);
+    assert.deepEqual(plan.errors, []);
+    f.store.close();
+});
+
+test('round 9 F7: a sizing revert then another fault is one plan error, the fault; a later lane that passes still acts, and an exhausted lane beside a send is a plan-error stall', async () => {
+    let f = f7Rig({ budgetBurn: 11n, budgetLiquidity: 11n }, (kind, amount) => kind !== 'buyAndBurn' ? 'pass' : amount === 11n ? f7Sizing('PriceMovedTooFar') : Error('boom'));
+    let plan = await f.plan();
+    assert.deepEqual(f.tried, { buyAndBurn: [11n, 5n], buyAndAdd: [11n] });
+    assert.deepEqual(plan.errors, [{ target: f7Target('buyAndBurn'), error: 'Error: boom' }]);
+    assert.deepEqual(plan.actions.map(x => [x.kind, f7SizeOf(x.data)]), [['buyAndAdd', 11n]]);
+    f.store.close();
+    // The largest lane exhausts, the next passes at its full size: the buy goes out and the exhausted duty is named.
+    f = f7Rig({ budgetBurn: 11n, budgetLiquidity: 7n }, kind => kind === 'buyAndBurn' ? f7Sizing('PriceMovedTooFar') : 'pass');
+    plan = await f.plan();
+    assert.deepEqual(plan.actions.map(x => [x.kind, f7SizeOf(x.data)]), [['buyAndAdd', 7n]]);
+    assert.deepEqual(plan.errors.map(e => e.target), [f7Target('buyAndBurn')]);
+    assert.equal(p8SendStall(plan.actions.length, [{ status: 'submitted' }], false, plan.errors.length), 'plan-error');
+    f.store.close();
+});
+
 // ---------------------------------------------------------------- T6: the poke's reference is the median of recent blocks
 
 import { decodeFunctionData, toHex } from 'viem';
