@@ -3415,3 +3415,12 @@ host (tests); not re-run: its command line on the CI fixture, `npm run test:a6` 
 - The runbook's Today's values and §1 row 1, and the hand-off's `$AUDIT` lines, name the new tag; row 1 says how to
   create the v1.4.1 Safe now that the Safe UI on Arc makes v1.5.0 only.
 - Docs and keeper only. No broadcast. `contracts-portal9/src` (tree `1d6915f4`) and the root `SESSION_LOG.md` untouched.
+
+## 2026-11-09: the admin Safe exists; config addresses filled
+
+- The owner sent the v1.4.1 creation from the local page: Safe `0xcDEa59790333D240bF63e6f65A20C220Bc31112C`, tx
+  `0xa47175297b08717ddf77b860051e9318b9df054757204db9a8bb4bf7c2e56e45` (block 30,382,894). Read back: canonical v1.4.1 proxy,
+  nonce 0, 4 owners, threshold 3, no module, no guard; `safe_creation.verify_config` passed.
+- `portal9-deploy-config.json`: `safe`, `safeCreationTx`, `safeOwners`, `safeThreshold`, `deployer`, `pauser`, `keeper`,
+  `buybackWallet` filled. Offline preflight: 7 refusals left (team wallet, canary trader, identity signers and cold
+  signer, re-measure, M's approval, the live checks). No broadcast; audited paths untouched.

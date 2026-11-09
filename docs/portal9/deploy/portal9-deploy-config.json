@@ -124,11 +124,11 @@
     "basketUsdEachConstituent": 0.5
   },
   "addresses": {
-    "safe": null,
-    "safeCreationTx": null,
-    "pauser": null,
-    "deployer": null,
-    "buybackWallet": null,
+    "safe": "0xcDEa59790333D240bF63e6f65A20C220Bc31112C",
+    "safeCreationTx": "0xa47175297b08717ddf77b860051e9318b9df054757204db9a8bb4bf7c2e56e45",
+    "pauser": "0xd716669319fA7AF1140FeDe69672322267449D91",
+    "deployer": "0xE3162AeCA780252ae5f960BC26BaeBb0f79Ea0aa",
+    "buybackWallet": "0x7d613c6316eDe9d257f3BF512777Cb4Ea4A6beE4",
     "teamWallet": null,
     "create2Deployer": "0x4e59b44847b379578588920ca78fbf26c0b4956c",
     "poolManager": "0x8366a39CC670B4001A1121B8F6A443A643e40951",
@@ -136,11 +136,16 @@
     "universalRouter": "0x4fcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1",
     "argusFeeOnTransferException": "0xeCe5cA8bf9220718E5727754026757512212cb3c",
     "canaryTrader": null,
-    "keeper": null,
+    "keeper": "0xa5F3De91B1439d5375aD5Fa6Db2A3D60a5b4e8d7",
     "hotKeys": [],
     "identityColdSigner": null,
-    "safeOwners": null,
-    "safeThreshold": null,
+    "safeOwners": [
+      "0xb06656EdC6598813e74A0056dC6b0e1360F26419",
+      "0xd366C84A9B1d606bC3c303d04c1A8EdefB68ad90",
+      "0xf2C56290bBb26bEbC0ff53E02b0c82841Ae0FB6b",
+      "0x8684BFB66F4Ccd3a4230f6a54d31640bb099d393"
+    ],
+    "safeThreshold": 3,
     "treasuryAddOn": null
   },
   "safeChecks": {
