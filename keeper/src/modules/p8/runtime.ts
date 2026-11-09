@@ -17,7 +17,7 @@ import type { P8Rpc } from './reader.ts';
 import { p8Action, p8Verifier } from './actions.ts';
 import type { Kind } from './actions.ts';
 const HOUR = 3600000, DAY = 24 * HOUR;
-const SIZING = new Set([toFunctionSelector('PriceMovedTooFar(int24,int24)'), toFunctionSelector('FillBelowReference(uint256,uint256)')]);
+const SIZING = new Map([[toFunctionSelector('PriceMovedTooFar(int24,int24)'), 'PriceMovedTooFar'], [toFunctionSelector('FillBelowReference(uint256,uint256)'), 'FillBelowReference']]);
 /**
  * Run B16 item 5(c): how far (in blocks, either side) the registry's launch cursor, which the crank's discovery keeps
  * at the crank's head every second, may be from the block a P8 plan is made at: about a minute of Arc blocks. The
@@ -197,10 +197,16 @@ export class P8Runtime {
                 continue;
             let amount = values[field];
             let chosen: Action | undefined;
+            // Round 9 F7: the halving ended on a pending target or a non-sizing error (already in `errors`); the last size
+            // tried, its count and the sizing errors seen, for the error when every size reverted on its size.
+            let stopped = false, last = 0n, sizes = 0;
+            const names = new Set<string>();
             for (let step = 0; step <= 12 && amount >= floor; step++) {
                 const action = p8Action(l, kind, amount);
-                if (pending(action))
+                if (pending(action)) {
+                    stopped = true;
                     break;
+                }
                 try {
                     await simulate(action);
                     chosen = action;
@@ -212,11 +218,20 @@ export class P8Runtime {
                     }).data;
                     if (!data || !SIZING.has(data.slice(0, 10) as Hex)) {
                         errors.push({ target: action.targets[0]!, error: String(error) });
+                        stopped = true;
                         break;
                     }
+                    names.add(SIZING.get(data.slice(0, 10) as Hex)!);
+                    last = amount;
+                    sizes++;
                     amount /= 2n;
                 }
             }
+            // Round 9 F7: every size tried reverted with a sizing error (down past the floor, or 13 sizes): the duty is
+            // due and nothing was planned for it. Named, so the tick is a plan-error stall; the next lane may still act.
+            if (!chosen && !stopped && sizes > 0)
+                errors.push({ target: p8Action(l, kind, values[field]).targets[0]!,
+                    error: `SizingExhausted: ${kind} on ${l.token} reverted ${[...names].join(' or ')} at every size from ${values[field]} down to ${last} (${sizes} sizes, floor ${floor})` });
             if (chosen) {
                 if (amount < values[field] && amount / 2n >= floor) {
                     const safer = p8Action(l, kind, amount / 2n);
