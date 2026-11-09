@@ -81,7 +81,9 @@ hours (`FillBelowReference`), the preflight will now never say stoppable, and no
 not check whether a real launch is in that state, and this fix ran no RPC. Before the cutover, either check the live set
 (the new keeper's `p8:cutover-pass` record names it on the tick that plans that launch; a `p8:stagnant` alert on a buy
 budget is a lead), or decide in advance what the runbook does then (for example raise that quote's floor, or stop the old
-keeper knowingly with the launch named).
+keeper knowingly with the launch named). A floor change is not free: the floors are in `p8LiveGate`'s fingerprint
+(`operations.ts:11-21`), so editing `p8.yaml` closes the P8 gate until the keeper restarts with it, and the pass starts
+again from nothing (`p8.test.ts` "live failover gate revokes queued policy after disable, decision or floor change").
 
 ## 5. The same pattern elsewhere in `keeper/src`
 
