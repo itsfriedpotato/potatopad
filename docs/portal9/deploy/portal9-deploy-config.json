@@ -129,7 +129,7 @@
     "pauser": "0xd716669319fA7AF1140FeDe69672322267449D91",
     "deployer": "0xE3162AeCA780252ae5f960BC26BaeBb0f79Ea0aa",
     "buybackWallet": "0x7d613c6316eDe9d257f3BF512777Cb4Ea4A6beE4",
-    "teamWallet": null,
+    "teamWallet": "0xcDEa59790333D240bF63e6f65A20C220Bc31112C",
     "create2Deployer": "0x4e59b44847b379578588920ca78fbf26c0b4956c",
     "poolManager": "0x8366a39CC670B4001A1121B8F6A443A643e40951",
     "positionManager": "0x6049c9a0e26405C0985f9E3685C87d0aE917f82B",

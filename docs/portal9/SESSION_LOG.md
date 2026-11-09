@@ -3424,3 +3424,5 @@ host (tests); not re-run: its command line on the CI fixture, `npm run test:a6` 
 - `portal9-deploy-config.json`: `safe`, `safeCreationTx`, `safeOwners`, `safeThreshold`, `deployer`, `pauser`, `keeper`,
   `buybackWallet` filled. Offline preflight: 7 refusals left (team wallet, canary trader, identity signers and cold
   signer, re-measure, M's approval, the live checks). No broadcast; audited paths untouched.
+- `teamWallet` = the admin Safe (owner, 2026-11-09; runbook §1 row 7 allows it): the FeeRouter already splits the treasury
+  share, 80% to `buybackWallet` and 20% to `teamWallet`, so the team 20% accrues to the Safe. Offline preflight: 6 refusals.
