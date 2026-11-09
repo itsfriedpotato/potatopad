@@ -3403,3 +3403,15 @@ host (tests); not re-run: its command line on the CI fixture, `npm run test:a6` 
   `docs/migrate/R8_FIXES.md` and `tools/migrate-snapshot/README.md`: the runbook flag is `--other-lp include`; the tool
   still refuses a run with no flag. Before any root, the real `other-lp.csv` is compared with M1.1's six ranges.
 - Docs only. No code, no broadcast, no RPC. `contracts-portal9/src` and the root `SESSION_LOG.md` untouched.
+
+## 2026-11-09: Portal 9 round 9 signed off, `$AUDIT` re-tagged
+
+- The round 9 re-test (`audit/round9/RETEST.md`) passed at `2b9afc07` and, with its F1 keeper test fix, at
+  `903aa7d9`. The owner signed off: annotated tag `portal9-audit-2026-11-08` on
+  `903aa7d9d0740c8417dc77215c70939646ebb711`, pushed. Supersedes `portal9-audit-2026-11-03`, not moved.
+- Merged after the tag: `retest/round9` (the record) and `fix/r9-keeper-f7` (F7, `audit/round9/FIX_F7.md`: a Portal 8
+  buy that fails only on its size is a named plan error, so the cutover preflight is not stoppable). Keeper paths are
+  outside `AUDITED_PATHS`; `git diff` of the audited paths against the tag is empty.
+- The runbook's Today's values and §1 row 1, and the hand-off's `$AUDIT` lines, name the new tag; row 1 says how to
+  create the v1.4.1 Safe now that the Safe UI on Arc makes v1.5.0 only.
+- Docs and keeper only. No broadcast. `contracts-portal9/src` (tree `1d6915f4`) and the root `SESSION_LOG.md` untouched.
