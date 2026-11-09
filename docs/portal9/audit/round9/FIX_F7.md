@@ -1,10 +1,15 @@
 # Round 9 F7: a Portal 8 buy that fails only on its size is a plan error
 
 Branch `fix/r9-keeper-f7` from `arc-chain` `903aa7d9` (the `$AUDIT` tag candidate), 2026-11-08. The finding is F7 of
-`docs/portal9/audit/round9/RETEST.md` (on `retest/round9` `923d9239`, section 3, and section 5 "T5 on real Portal 8 state",
-mode d). Scope: `keeper/` and this file. Nothing under `AUDITED_PATHS` changed (`tools/portal9-deploy`,
+`docs/portal9/audit/round9/RETEST.md` (on `retest/round9` `fa781e8f`, section 3 F7, and section 5 "T5 on real Portal 8
+state", mode d). Scope: `keeper/` and this file. Nothing under `AUDITED_PATHS` changed (`tools/portal9-deploy`,
 `tools/portal9-broadcast`, `tools/deploy-config`, `tools/portal9-eventscan`), nor any contract or other `tools/` path, so
 the tag does not move. No transaction, no RPC, no keeper started: unit tests only.
+
+**The gate this protects** is the keeper cutover's "may the old keeper be stopped": `docs/portal9/deploy/DEPLOY_RUNBOOK.md`
+§10 items 1 to 3 (failover on, then `cutover-compare.ts preflight`; "anything else ... is a wait, never a stop of the old
+keeper") and `keeper/docs/CUTOVER_RUNBOOK.md` §B step 0 ("Do not start step 1 before exit 0. If it does not get there, fix
+the reason it names, or abandon the cutover"). Not the tag, not deploy day.
 
 ## 1. The case
 
@@ -12,9 +17,14 @@ The P8 planner tries each due buy lane (`buyAndBurn`, `buyAndAdd`, `buyAndLock`,
 and halves the size on a sizing revert (`PriceMovedTooFar`, `FillBelowReference`), at most 13 sizes and never under the
 quote's floor. At `903aa7d9` (`keeper/src/modules/p8/runtime.ts:200-219`), when every size reverted that way the loop ended
 with no action and nothing in `plan.errors`. Round 8's T5 makes a plan error a `plan-error` stall, and the cutover preflight
-reads only that, so such a tick counted the launch as planned. T5's fork run (mode d: the three executors reverting
-`PriceMovedTooFar` on every call) gave 34 reverts, 0 plan errors and `cutover-compare.ts preflight` exit 0, "stoppable",
-with 39.74 and 20.90 ARGUS of buys still due.
+reads only that, so such a tick counted the launch as planned.
+
+T5's fork run (mode d, RETEST section 3 F7): the three Portal 8 executors' code replaced by code that always reverts
+`PriceMovedTooFar(0,0)` (`0x3992b8cb`). On launch `0xf32e5af59485aec214e85f787339021d65e19e61`, `buyAndBurn` 20.898538 and
+`buyAndAdd` 39.743184 ARGUS were due; each of its two planning ticks simulated `buyAndAdd` at 9 sizes (39.74 down to 0.155)
+and `buyAndBurn` at 8 (20.90 down to 0.163), all reverting, and stopped at the 0.1 ARGUS floor: 34 reverts, `plan.errors`
+empty, no stall, no buy row in `tx_journal`, no alert. The preflight printed `oldKeeperStoppable: true`, `reasons: []`,
+`p8.stall` null, and exited 0.
 
 ## 2. The change
 
@@ -26,10 +36,15 @@ All in `keeper/src/modules/p8/runtime.ts` (line numbers on this branch):
 - `:207`, `:221` set `stopped` at those two breaks; `:224-226` record the name, the size and the count before halving.
 - `:232-234` when the lane ends with no chosen action, not stopped, after at least one size: push
   `{ target: p8:<token>:<kind>, error: "SizingExhausted: <kind> on <token> reverted <names> at every size from <budget> down to <last> (<n> sizes, floor <floor>)" }`.
-  `<names>` is each sizing error seen, in order, joined by " or ". For T5's `buyAndAdd` (39.74 ARGUS, floor 0.1) the
-  message is about 200 characters (9 sizes, down to 0.155234375), under the record's 300-character cut
-  (`operations.ts:141`). T5's 34 reverts fit this count: 9 sizes for 39.74 and 8 for 20.90 make 17 a
-  plan, on two ticks of that launch.
+  `<names>` is each sizing error seen, in order, joined by " or ". For T5's `buyAndAdd` (39.743184 ARGUS, floor 0.1)
+  the message is about 200 characters (9 sizes, down to 0.1552468125), under the record's 300-character cut
+  (`operations.ts:141`).
+
+This is RETEST's proposed shape ("keep the last sizing revert; when the loop ends without `chosen` and without the
+`pending(action)` break, push one entry to `errors` for that target"), with two choices made here: the entry names the
+error (`PriceMovedTooFar`, `FillBelowReference`) and the first and last size, not the revert's raw data (its arguments,
+e.g. `(0,0)`, are not decoded); and a lane that ended on a non-sizing error after sizing reverts gets no second entry,
+since that error is already pushed (`:220`). It flows through round 8's T5 path unchanged; no new stall kind.
 
 The lane fall-through is unchanged: the next lane is still tried and may act, so a plan can now hold a later lane's action
 beside an earlier lane's SizingExhausted. Within a lane, every path that chooses an action (at full size, or at a smaller
@@ -46,7 +61,8 @@ the `submitted` check: that duty is due and the new keeper is not doing it). `re
 (every `planned_at` cleared, `liveSince` reset) and keeps the first five errors on the record. The preflight is not
 stoppable (exit 2); when the latest record is that tick, its reason names it:
 `... (the last tick could not send: a due duty of the planned launch failed simulation or its read (plan errors); first: p8:<token>:buyAndBurn: SizingExhausted: buyAndBurn on <token> reverted PriceMovedTooFar at every size from ...)`.
-Mode d now ends at exit 2, not 0.
+Mode d now ends at exit 2, not 0, which under DEPLOY_RUNBOOK §10 item 2 and CUTOVER_RUNBOOK §B step 0 is a wait: fix the
+named reason or abandon the cutover.
 
 O4 still applies: the preflight names a plan error only when the latest record is the stall. With 11,978 launches planned
 one a second, a later clean tick leaves only "not a full pass yet: N of M planned", and `windowBrokenBy` holds only the
@@ -78,12 +94,15 @@ What a Portal 8 plan error does, read from the code at `903aa7d9`, and so what t
 **A decision for the team, not built around.** If a real Portal 8 launch has a buy budget at or over its quote's floor and
 its pool cannot take even a floor-sized buy (`PriceMovedTooFar` at the floor), or its price sits past the reference for
 hours (`FillBelowReference`), the preflight will now never say stoppable, and nothing in the keeper escapes it. RETEST did
-not check whether a real launch is in that state, and this fix ran no RPC. Before the cutover, either check the live set
-(the new keeper's `p8:cutover-pass` record names it on the tick that plans that launch; a `p8:stagnant` alert on a buy
-budget is a lead), or decide in advance what the runbook does then (for example raise that quote's floor, or stop the old
-keeper knowingly with the launch named). A floor change is not free: the floors are in `p8LiveGate`'s fingerprint
+not check whether a real launch is in that state, and this fix ran no RPC. The runbooks' answer to a named reason is a wait
+(DEPLOY_RUNBOOK §10 item 2, "never a stop of the old keeper"; CUTOVER_RUNBOOK §B step 0, "fix the reason it names, or
+abandon the cutover"). Fixing a sizing reason means the market taking a size again (a reference that catches up, liquidity
+added) or a different floor for that quote, and a floor change is not free: the floors are in `p8LiveGate`'s fingerprint
 (`operations.ts:11-21`), so editing `p8.yaml` closes the P8 gate until the keeper restarts with it, and the pass starts
 again from nothing (`p8.test.ts` "live failover gate revokes queued policy after disable, decision or floor change").
+Stopping the old keeper with the launch named would be a decision against §10 as written. Before the cutover it is worth
+checking the live set: the new keeper's `p8:cutover-pass` record names such a launch on the tick that plans it, and a
+`p8:stagnant` alert on a buy budget is a lead.
 
 ## 5. The same pattern elsewhere in `keeper/src`
 
@@ -101,26 +120,28 @@ The P8 buy lanes are the only halving of a send's size in the keeper. The other 
 
 ## 6. Tests
 
-`keeper/test/audit-round9-f7.test.ts` (new), on the P8 runtime with a stub RPC (floor 1 raw):
+In `keeper/test/audit-round8.test.ts`, beside "round 8 T5" (section "round 9 F7"), on the P8 runtime with a stub RPC
+whose executor simulations answer per kind and size. The first two use T5's figures (18 decimals, floor 0.1 ARGUS):
 
 | Test | What it pins |
 |---|---|
-| `round 9 F7 (T5 mode d): the three executors revert PriceMovedTooFar at every size ...` | Mode d in a unit: the claim planned, each lane tried at 11, 5, 2, 1 (the fall-through), three SizingExhausted errors with exact text; the crank's tick body (`crank.ts:297-313`) records a `plan-error` stall; `cutover-compare.ts preflight` (its `main`, in process) on that file store exits **2** naming `SizingExhausted`. Control: the same tick without the errors (the keeper before the fix) exits **0** |
-| `round 9 F7: the 13-size cap ends the halving above the floor ...` | A budget of 2^20: 13 sizes, the last 256, still SizingExhausted with that size; mixed sizing errors are both named |
-| `round 9 F7: a sizing revert at full size that passes below it is no plan error ...` | Existing behaviour: 11 reverts, 5 passes, the safer half 2 passes and is planned; passing at 5 only, the safer half's revert keeps 5; no error either way, and the next lane is not tried |
-| `round 9 F7: a pending target ends the halving with no plan error ...` | Pending before the plan (no simulation of that lane) and pending after one sizing revert (the halving stops there): no error for that lane |
-| `round 9 F7: a sizing revert then another fault is one plan error ...` | Sizing then a plain fault: exactly one error, the fault; the next lane passes and acts. The largest lane exhausted beside a passing lane: the buy is planned, the exhausted lane named, and `p8SendStall` says `plan-error` |
+| `round 9 F7: every buyAndBurn size reverting PriceMovedTooFar (0x3992b8cb) is one plan.errors entry naming p8:<token>:buyAndBurn, a plan-error stall, and a preflight that is not stoppable and names it` | The revert's selector is `0x3992b8cb`; `buyAndBurn` 20.898538 ARGUS tried at 8 sizes, down to 0.163269828125; exactly one entry, target `p8:<token>:buyAndBurn`, exact text; the claim still planned; the crank's tick body (`crank.ts:297-313`) gives `p8SendStall` `plan-error`; `cutover-compare.ts preflight` (its `main`, in process) on that file store exits **2**, `oldKeeperStoppable` false, the reason naming the entry. Control, the keeper before the fix (the same tick without the entry): exit **0**, `oldKeeperStoppable` true, `reasons` [], the fork's output |
+| `round 9 F7: T5 mode d's launch (buyAndAdd 39.743184, buyAndBurn 20.898538 ARGUS, every executor reverting) ...` | 9 and 8 sizes (17 reverts a tick, the fork's 34 over two ticks), the larger lane first, one entry per lane, each under 300 characters |
+| `round 9 F7: the 13-size cap ends the halving above the floor ...` | A budget of 2^20 at floor 1: 13 sizes, the last 256, still an entry naming that size; mixed sizing errors are both named |
+| `round 9 F7 control: a sizing revert at the full amount that passes at half plans with no plan error ...` | Passing at half only: the half is planned (the existing "safer" probe tries the quarter, which reverts, and keeps the half). Passing at half and below: the probe's quarter passes and is planned, as before the fix. No entry either way; the next lane is not tried |
+| `round 9 F7 control: a pending action still breaks the halving with no plan error ...` | Pending before the plan (that lane is not simulated) and pending after one sizing revert (the halving stops there): no entry for that lane |
+| `round 9 F7: a sizing revert then another fault is one plan error, the fault ...` | Sizing then a plain fault: exactly one error, the fault, and the next lane acts. The largest lane exhausted beside a lane that passes: the buy is planned, the exhausted lane named, `p8SendStall` `plan-error` |
 
-**Mutation check** (Node 24.11.0, WSL; each mutant applied to `runtime.ts`, the new file run, the file restored and
-compared byte for byte):
+**Mutation check** (Node 24.11.0, WSL; each mutant applied to `runtime.ts`, `audit-round8.test.ts` run, the file
+restored and compared byte for byte):
 
 | Mutant | Result |
 |---|---|
-| M1: the push removed (`if (false)`, the keeper before the fix) | 4 of 5 fail (mode d, step cap, pending, fault); the passing-size test passes, as it must |
-| M2: the `!stopped` guard dropped | 2 of 5 fail (pending after a sizing revert, sizing then a fault) |
-| M3: `last` recorded after the halving (off by one) | 2 of 5 fail (mode d, step cap) |
+| M1: the push removed (`if (false)`, the keeper before the fix) | 5 of the 6 F7 tests fail, the first case included; the half-size control passes, as it must |
+| M2: the `!stopped` guard dropped | 2 fail (pending after a sizing revert; sizing then a fault) |
+| M3: `last` recorded after the halving (off by one) | 3 fail (the first case, mode d's launch, the step cap) |
 
-After restoring: 5 of 5 pass.
+Round 8's 16 tests in the file pass under every mutant. After restoring: 22 of 22.
 
 ## 7. Suite
 
@@ -132,15 +153,16 @@ tree: `npm ci --ignore-scripts` (RETEST's recipe), `npm run typecheck` (tsc; `no
 |---|---|---|
 | `npm ci --ignore-scripts` | clean, 0 vulnerabilities | |
 | `npm run typecheck` | exit 0 | |
-| `npm test` (Foundry 1.7.1 `anvil`, `cast` on PATH) | **907: 905 pass, 0 fail, 2 skip**; at `903aa7d9` 902: 900 pass, 2 skip. The 5 more are this file's; the 2 skips are RETEST's (root reads everything; the external ledger snapshot is absent) | 85 s |
-| `npm run test:a6` | **1 / 1** (10,000 sends) | 504 s |
+| `npm test` (Foundry 1.7.1 `anvil`, `cast` on PATH) | **908: 906 pass, 0 fail, 2 skip**; at `903aa7d9` 902: 900 pass, 2 skip. The 6 more are round 9 F7's; the 2 skips are RETEST's (root reads everything; the external real snapshot is absent) | 86 s |
+| `npm run test:a6` | **1 / 1** (10,000 sends) | 486 s |
 
-A first `npm test` run without Foundry on PATH failed 39 and cancelled 13, every one a test that spawns `anvil` or
+On this commit's tree. An earlier run of this branch (the tests then in their own file, 907: 905 pass, 2 skip; a6 1 / 1)
+first ran `npm test` without Foundry on PATH: 39 failed and 13 were cancelled, every one a test that spawns `anvil` or
 `cast` (ENOENT); with it on PATH, none fail.
 
 ## 8. Not done
 
-- No fork run: mode d on the fork is reproduced as a unit test only.
+- No fork run: mode d is reproduced as unit tests with the fork's figures and revert only.
 - `keeper/HANDOFF.md` and `keeper/docs/CUTOVER_RUNBOOK.md` are not edited; the preflight's reason carries the new error's
   name and sizes.
 - O4 (the preflight names a plan error only when it is the latest record) is unchanged.
