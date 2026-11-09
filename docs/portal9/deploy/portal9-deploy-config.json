@@ -135,7 +135,7 @@
     "positionManager": "0x6049c9a0e26405C0985f9E3685C87d0aE917f82B",
     "universalRouter": "0x4fcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1",
     "argusFeeOnTransferException": "0xeCe5cA8bf9220718E5727754026757512212cb3c",
-    "canaryTrader": null,
+    "canaryTrader": "0xE3339721761B1a3dF0A755Bdb1ABb6D21601255E",
     "keeper": "0xa5F3De91B1439d5375aD5Fa6Db2A3D60a5b4e8d7",
     "hotKeys": [],
     "identityColdSigner": null,
