@@ -130,14 +130,15 @@ contract R10PinnedSafeForkTest is Test {
     }
 
     /// @notice The committed config's own pin (owner ruling 2026-11-10: both modules kept with their keys, no key
-    ///         check) passes every Safe check and the pinned facts at the reviewed block.
+    ///         check) passes every Safe check and the pinned facts at its own `reviewedThroughBlock`.
     function test_R10_theCommittedPinPassesAtTheReviewedBlock() public {
-        vm.createSelectFork(ArcForkRpc.url(), REVIEWED_BLOCK);
+        string memory json = vm.readFile(string.concat(vm.projectRoot(), CONFIG));
+        vm.createSelectFork(ArcForkRpc.url(), vm.parseJsonUint(json, ".safePin.reviewedThroughBlock"));
         R10PinnedSafeForkHarness g = new R10PinnedSafeForkHarness();
         Portal9Cfg memory c = g.load(string.concat(vm.projectRoot(), CONFIG));
         assertTrue(c.safePinned, "the committed config pins the ops Safe");
         assertEq(c.safe, ArcK.PINNED_OPS_SAFE);
-        assertEq(c.safeNonceBase, 16);
+        assertEq(c.safeNonceBase, vm.parseJsonUint(json, ".safePin.expectedLiveNonce"));
         g.requireNonNull(c);
         (bool[] memory ok, string[] memory what) = g.safeChecks(c);
         for (uint256 i; i < ok.length; ++i) {

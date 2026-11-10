@@ -341,11 +341,11 @@ canaries as the manifest builds them, seven since run A17; a §6.3 drop moves no
 
 | Step | Safe transaction | Safe tx nonce | `nonce()` after | N = 16 (today's pin) |
 |---|---|---|---|---|
-| 1 to 5 (preflight, stage A, prewire, stage B) | none | — | N | 16; `preflight` and `prewire` default to N; stages A and B expect N |
+| 1 to 5 (preflight, stage A, prewire, stage B) | none | none | N | 16; `preflight` and `prewire` default to N; stages A and B expect N |
 | 6 | bundle 1 | N | N + 1 | 16 → 17 |
 | 8 | bundle 2 | N + 1 | N + 2 | 17 → 18 |
 | 9 | `setSignerSet` | N + 2 | N + 3 | 18 → 19 |
-| 10, 12.2 | none (`check --safe-nonce N+3`, `bundle --safe-nonce N+3`) | — | N + 3 | 19 |
+| 10, 12.2 | none (`check --safe-nonce N+3`, `bundle --safe-nonce N+3`) | none | N + 3 | 19 |
 | 12.3 | the seven canaries | N + 3 … N + 9 | N + 10 | 19 … 25 → 26 |
 | 12.4 | the canary fund (`fund.safeTxNonce`) | N + 10 | N + 11 | 26 → 27; 12.5 and 12.6 at 27 |
 | 12.8 | the claims (`claims.safeTxNonce`) | N + 11 | N + 12 | 27 → 28; 12.11's `check --safe-nonce 28` |
