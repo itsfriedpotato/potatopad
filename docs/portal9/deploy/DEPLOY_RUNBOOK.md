@@ -80,8 +80,13 @@
   Safe's `nonce()` is **15 at the end** (12.12, 12.13). It approves the venue only: no route changes on deploy day.
   12.11a and 12.11b are in the canary manifest's plan (`dexFactory`, `priceVenue`): every tool and check reads their
   nonces there. A canary dropped by §6.3 no longer shifts any nonce: its nonce is consumed by a Safe rejection.
-- **Round 10 (owner ruling 2026-11-09; M's agreement pending; `docs/portal9/audit/round10/RETEST.md`): the owner Safe
-  is the existing 2-of-3 ops Safe `0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB`, used as it is.** For that Safe only, the
+- **Round 10 (owner ruling 2026-11-09; agreed by M (Slabz) on 2026-11-10, as relayed by the owner;
+  `docs/portal9/audit/round10/RETEST.md`): the owner Safe is the existing 2-of-3 ops Safe
+  `0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB`, used as it is, `buybackWallet` among its owners.** M also agreed (the
+  same relay) that the identity signers are off at deploy: `setSignerSet` (step 9) sets the keyless set, three
+  hash-derived addresses for which no key exists, and the Safe sets real signers later; `line.identitySigners` and
+  `addresses.identityColdSigner` are filled after the re-measure (`measure.py --write` resets the signers). M's
+  approval of the final config is still the approval file after the re-measure (`remeasure.py approve --by M`). For that Safe only, the
   ruling replaces §1 rows 1 and 2 and the deploy-scripts report's §5.1 / IA-R3c rules that the Safe is new, has executed
   nothing before bundle 1 (`nonce()` 0), has no module, and that `buybackWallet` is not an owner. Its owners are
   `buybackWallet` (the ARGUS dev wallet `0x7d613c63…beE4`), `0x80e550d9…5C02` and `0x9d8E7171…44a7`, threshold 2; on

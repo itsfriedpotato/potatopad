@@ -3429,9 +3429,11 @@ host (tests); not re-run: its command line on the CI fixture, `npm run test:a6` 
 
 ## 2026-11-10: round 10, the owner Safe is the ops Safe `0xf5A0`, pinned (`fix/opsafe-0xf5a0`)
 
-- **Owner ruling, 2026-11-09 (M's agreement pending):** Portal 9's owner Safe is the existing 2-of-3 ops Safe
-  `0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB`, used as it is (runbook round 10 note, §1 rows 1 and 2, §3). The admin
-  Safe `0xcDEa…112C` stays `teamWallet` (not decided).
+- **Owner ruling, 2026-11-09; agreed by M (Slabz) on 2026-11-10, as relayed by the owner:** Portal 9's owner Safe is
+  the existing 2-of-3 ops Safe `0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB`, used as it is, `buybackWallet` among its
+  owners (runbook round 10 note, §1 rows 1 and 2, §3). M also agreed (the same relay) that the identity signers are off
+  at deploy (the keyless set at step 9; real signers set by the Safe later); they are filled after the re-measure. The
+  admin Safe `0xcDEa…112C` stays `teamWallet` (not decided).
 - **Read on Arc, 2026-11-10 (read-only, official host):** the canonical v1.4.1 SafeProxy over SafeL2 `0x29fc…C762`,
   `VERSION()` 1.4.1, owners `0x7d61…beE4` (`buybackWallet`), `0x80e5…5C02`, `0x9d8E…44a7`, threshold 2, `nonce()` 16,
   guard and module guard empty, handler `0xfd07…Ec99` (canonical code hash), modules `0xb4f1…204b` then `0x09F3…d7Ca`

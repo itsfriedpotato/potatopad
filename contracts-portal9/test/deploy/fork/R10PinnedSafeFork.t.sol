@@ -39,33 +39,74 @@ contract R10PinnedSafeForkHarness is Portal9DeployBase {
     }
 }
 
-/// @title R10PinnedSafeFork - round 10, on Arc (read-only): the committed config's pinned Safe, the real ops Safe
-///        `PINNED_OPS_SAFE`, at the chain's head: the forge gate's Safe checks pass with the pin, but check 3 passes
-///        exactly when every kept module's denied (leaked) key is off, read here directly; its pinned facts and its
-///        creation transaction (Tooling D1 I6) verify. It fails on any drift on chain (a module removed, a Safe
-///        transaction executed): then the pin is read again and moved, never this test loosened. Without the pin,
-///        checks 3, 12 (buybackWallet) and 14 (nonce 0) refuse it: the last part shows that.
+/// @title R10PinnedSafeFork - round 10, on Arc (read-only): the real ops Safe `PINNED_OPS_SAFE` through the production
+///        gate at block 30,475,061, the block its history review covered (p9-opsafe-review's full log scan): nonce()
+///        16, both modules enabled, both leaked module keys live. The pin here is that reviewed state, written out
+///        (not read from the committed config, which moves when the owner removes the modules), so this record
+///        reproduces at that block whatever the config says later.
 contract R10PinnedSafeForkTest is Test {
     string constant CONFIG = "/../docs/portal9/deploy/portal9-deploy-config.json";
+    uint256 constant REVIEWED_BLOCK = 30_475_061;
+    address constant ATTEST = 0xb4f1f596EBa7014634dE2CD2581175D46f28204b;
+    address constant ADMISSION = 0x09F375Ce35614bF91cA89541a3FebBDd4209d7Ca;
+    address constant ATTEST_SIGNER = 0xC50503470292657e3ADE6692e5CAe25f980e2968; // leaked (2026-10-21)
+    address constant ADMISSION_KEEPER = 0x4e2afb3341A8edc65215cC3028717920D21c2053; // leaked (2026-10-21)
 
-    function test_R10_theGateAdmitsTheRealPinnedSafeAtTheHead() public {
-        vm.createSelectFork(ArcForkRpc.url());
+    /// @dev The ops Safe as reviewed at REVIEWED_BLOCK (read on Arc 2026-11-10), on the committed config's other inputs.
+    function _reviewed(R10PinnedSafeForkHarness g) internal view returns (Portal9Cfg memory c) {
+        c = g.load(string.concat(vm.projectRoot(), CONFIG));
+        c.safe = ArcK.PINNED_OPS_SAFE;
+        c.safeCreationTx = 0x78ded9455e79e2180483d654122df605167550985578f6a4e172284e3b3cbd17;
+        c.buybackWallet = 0x7d613c6316eDe9d257f3BF512777Cb4Ea4A6beE4;
+        c.safePinned = true;
+        c.pinSafe = ArcK.PINNED_OPS_SAFE;
+        c.pinSingleton = 0x29fcB43b46531BcA003ddC8FCB67FFE91900C762;
+        c.pinVersion = "1.4.1";
+        c.pinOwners = new address[](3);
+        (c.pinOwners[0], c.pinOwners[1], c.pinOwners[2]) = (
+            0x7d613c6316eDe9d257f3BF512777Cb4Ea4A6beE4,
+            0x80e550d91e6b018C8618ac8bF16480859fC25C02,
+            0x9d8E7171CEA1B2619859c526B01085FA45B444a7
+        );
+        c.pinThreshold = 2;
+        c.pinFallbackHandler = 0xfd0732Dc9E303f09fCEf3a7388Ad10A83459Ec99;
+        c.pinModules = new address[](2);
+        (c.pinModules[0], c.pinModules[1]) = (ATTEST, ADMISSION);
+        c.pinModuleCodeHashes = new bytes32[](2);
+        (c.pinModuleCodeHashes[0], c.pinModuleCodeHashes[1]) = (
+            0xe1ae07d1fb3a3d4ebb776f9674618b11b85e384976365081dcbb5b010597888e,
+            0x455e0058c048dee69dba411c62ebe954139875f90cf06da3468b3ab28cd896bc
+        );
+        c.pinKeyGetters = new string[](2);
+        (c.pinKeyGetters[0], c.pinKeyGetters[1]) = ("signer()", "keeper()");
+        c.pinDeniedKeys = new address[](2);
+        (c.pinDeniedKeys[0], c.pinDeniedKeys[1]) = (ATTEST_SIGNER, ADMISSION_KEEPER);
+        c.pinOffGetters = new string[](2);
+        (c.pinOffGetters[0], c.pinOffGetters[1]) = ("paused()", "halted()");
+        c.safeNonceBase = 16;
+    }
+
+    function test_R10_theGateOnTheRealOpsSafeAtTheReviewedBlock() public {
+        vm.createSelectFork(ArcForkRpc.url(), REVIEWED_BLOCK);
         R10PinnedSafeForkHarness g = new R10PinnedSafeForkHarness();
-        Portal9Cfg memory c = g.load(string.concat(vm.projectRoot(), CONFIG));
-        if (!c.safePinned) {
-            vm.skip(true);
-            return;
-        }
-        assertEq(c.safe, ArcK.PINNED_OPS_SAFE);
+        Portal9Cfg memory c = _reviewed(g);
         g.requireNonNull(c);
+        // Both leaked keys are live and neither module is paused or halted: check 3 refuses; every other check passes.
         (bool[] memory ok, string[] memory what) = g.safeChecks(c);
         for (uint256 i; i < ok.length; ++i) {
             if (i != 3) assertTrue(ok[i], what[i]);
         }
-        // Check 3: the pinned modules exactly (asserted by their own tests) and each kept module's denied key off,
-        // read here directly: while a leaked key is live and not switched off, the gate must refuse.
-        assertEq(ok[3], _keysOff(c), "check 3 is exactly: every kept module's denied key is off");
+        assertFalse(ok[3], "the leaked module keys are live");
         assertEq(g.pinProblem(c), "");
+        // With other denied keys, check 3 passes: the module list, its order and both code hashes are the real Safe's.
+        (c.pinDeniedKeys[0], c.pinDeniedKeys[1]) = (address(0xDEAD1), address(0xDEAD2));
+        (ok, what) = g.safeChecks(c);
+        assertTrue(ok[3], what[3]);
+        // One module's code hash wrong: refused.
+        c.pinModuleCodeHashes[1] = bytes32(uint256(1));
+        (ok,) = g.safeChecks(c);
+        assertFalse(ok[3], "a wrong code hash");
+        // The creation transaction verifies (Tooling D1 I6); the official host may answer null once: one retry.
         for (uint256 attempt;; ++attempt) {
             try g.verifySafeCreation(c) {
                 break;
@@ -80,26 +121,11 @@ contract R10PinnedSafeForkTest is Test {
             }
         }
         // The same Safe without its pin: the fresh-Safe checks refuse it (its modules, buybackWallet, its nonce).
+        c = _reviewed(g);
         c.safePinned = false;
         (ok,) = g.safeChecks(c);
+        assertFalse(ok[3], "unpinned: a module");
         assertFalse(ok[12], "unpinned: buybackWallet as an owner");
         assertFalse(ok[14], "unpinned: nonce() is not 0");
-        if (c.pinModules.length != 0) assertFalse(ok[3], "unpinned: a module");
-    }
-
-    /// @dev Each pinned module's key, read directly: not the denied key, or its off getter true.
-    function _keysOff(Portal9Cfg memory c) internal view returns (bool) {
-        for (uint256 i; i < c.pinModules.length; ++i) {
-            (bool s, bytes memory r) =
-                c.pinModules[i].staticcall(abi.encodeWithSignature(c.pinKeyGetters[i]));
-            bool keyOk = s && r.length == 32 && abi.decode(r, (address)) != c.pinDeniedKeys[i];
-            bool off;
-            if (bytes(c.pinOffGetters[i]).length != 0) {
-                (s, r) = c.pinModules[i].staticcall(abi.encodeWithSignature(c.pinOffGetters[i]));
-                off = s && r.length == 32 && abi.decode(r, (bool));
-            }
-            if (!keyOk && !off) return false;
-        }
-        return true;
     }
 }
