@@ -3426,3 +3426,27 @@ host (tests); not re-run: its command line on the CI fixture, `npm run test:a6` 
   signer, re-measure, M's approval, the live checks). No broadcast; audited paths untouched.
 - `teamWallet` = the admin Safe (owner, 2026-11-09; runbook §1 row 7 allows it): the FeeRouter already splits the treasury
   share, 80% to `buybackWallet` and 20% to `teamWallet`, so the team 20% accrues to the Safe. Offline preflight: 6 refusals.
+
+## 2026-11-10: round 10, the owner Safe is the ops Safe `0xf5A0`, pinned (`fix/opsafe-0xf5a0`)
+
+- **Owner ruling, 2026-11-09 (M's agreement pending):** Portal 9's owner Safe is the existing 2-of-3 ops Safe
+  `0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB`, used as it is (runbook round 10 note, §1 rows 1 and 2, §3). The admin
+  Safe `0xcDEa…112C` stays `teamWallet` (not decided).
+- **Read on Arc, 2026-11-10 (read-only, official host):** the canonical v1.4.1 SafeProxy over SafeL2 `0x29fc…C762`,
+  `VERSION()` 1.4.1, owners `0x7d61…beE4` (`buybackWallet`), `0x80e5…5C02`, `0x9d8E…44a7`, threshold 2, `nonce()` 16,
+  guard and module guard empty, handler `0xfd07…Ec99` (canonical code hash), modules `0xb4f1…204b` then `0x09F3…d7Ca`
+  (code hashes `0xe1ae07d1…888e`, `0x455e0058…96bc`), then the sentinel. Its creation transaction `0x78ded945…bd17`
+  (block 19,870,284) verifies with `safe_creation.py` unchanged (v1.4.1 factory, SafeToL2Setup, the same three owners
+  and threshold 2); the official host answered null for it once before five good reads.
+- **Tools (audited paths):** the config's `safePin` (singleton, owners, threshold, handler, modules with code hashes,
+  `reviewedThroughNonce`, `reviewedThroughBlock`) is honoured only for `PINNED_OPS_SAFE` and only while every fact holds
+  live; the deploy's Safe tx k signs at `reviewedThroughNonce` + k; `buybackWallet` may own that Safe only. Python
+  (`safe_pin.py`, the preflight, remeasure, measure, `portal9-deploy`, `portal9-broadcast`) and the forge gate
+  (checks 3, 12, 14, `_safePinProblem`, the stages' and the pre-wire check's base). No pin: every decision as before.
+- **Config:** `safe`, `safeCreationTx`, `safeOwners` (3), `safeThreshold` 2, and `safePin` with today's values (both
+  modules, `reviewedThroughNonce` 16). `CANARY_BUY_USD` stays 50.
+- **Preflight on the new config:** offline 5 refusals (cold signer null, identity signers 0 / 3, the R12b pin, M's
+  approval, no `--rpc-url`); live on the official host no Safe refusal, 6 in all (those, the freshness limit, no
+  `--rpc-url-2`).
+- **Re-test:** `docs/portal9/audit/round10/RETEST.md`. A new `$AUDIT` tag is the owner's. No broadcast, no signature.
+  The root `SESSION_LOG.md` untouched.

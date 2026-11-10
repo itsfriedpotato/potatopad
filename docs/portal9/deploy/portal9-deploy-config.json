@@ -124,8 +124,8 @@
     "basketUsdEachConstituent": 0.5
   },
   "addresses": {
-    "safe": "0xcDEa59790333D240bF63e6f65A20C220Bc31112C",
-    "safeCreationTx": "0xa47175297b08717ddf77b860051e9318b9df054757204db9a8bb4bf7c2e56e45",
+    "safe": "0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB",
+    "safeCreationTx": "0x78ded9455e79e2180483d654122df605167550985578f6a4e172284e3b3cbd17",
     "pauser": "0xd716669319fA7AF1140FeDe69672322267449D91",
     "deployer": "0xE3162AeCA780252ae5f960BC26BaeBb0f79Ea0aa",
     "buybackWallet": "0x7d613c6316eDe9d257f3BF512777Cb4Ea4A6beE4",
@@ -140,12 +140,11 @@
     "hotKeys": [],
     "identityColdSigner": null,
     "safeOwners": [
-      "0xb06656EdC6598813e74A0056dC6b0e1360F26419",
-      "0xd366C84A9B1d606bC3c303d04c1A8EdefB68ad90",
-      "0xf2C56290bBb26bEbC0ff53E02b0c82841Ae0FB6b",
-      "0x8684BFB66F4Ccd3a4230f6a54d31640bb099d393"
+      "0x7d613c6316eDe9d257f3BF512777Cb4Ea4A6beE4",
+      "0x80e550d91e6b018C8618ac8bF16480859fC25C02",
+      "0x9d8E7171CEA1B2619859c526B01085FA45B444a7"
     ],
-    "safeThreshold": 3,
+    "safeThreshold": 2,
     "treasuryAddOn": null
   },
   "safeChecks": {
@@ -867,5 +866,29 @@
     "GBPA AERO_LITE_TWAP 0x5e9331bf2731887556f7064cebca00ba6d0b02ae: no window <= 899s reaches $10,000 (needs ~402,967s at the 7-day minimum L); proposed the maximum 840s",
     "GBPA AERO_LITE_TWAP 0x5e9331bf2731887556f7064cebca00ba6d0b02ae: at the minLiquidity floor the window costs only $6,021 to move 5%",
     "GBPA AERO_LITE_TWAP 0x5e9331bf2731887556f7064cebca00ba6d0b02ae: 7-day minimum L 2.55e+10 is <10% of the median 1.6e+13 (a transient drain); the median floor pauses the quote during one"
-  ]
+  ],
+  "safePin": {
+    "_comment": "Round 10 (tools/deploy-config/safe_pin.py; the forge gate's _safePinProblem). The owner Safe is the existing ops Safe, used as it is, so the fresh-Safe rules (nonce 0 before bundle 1, no module, buybackWallet never an owner; runbook 5.1, IA-R3c) are replaced, for this Safe only, by these facts, each checked live: singleton, owners, threshold, fallback handler, modules in list order with their runtime code hashes (an empty list is valid), guard and module guard empty, nonce() equal to reviewedThroughNonce before bundle 1 (the deploy's Safe tx k signs at reviewedThroughNonce + k), and no module execution or Safe configuration log after reviewedThroughBlock. Any drift refuses. A pin applies only when safe is addresses.safe, and only to arc_constants.PINNED_OPS_SAFE. Values read on Arc 2026-11-10.",
+    "ruling": "Owner, 2026-11-09: Portal 9's owner Safe is the 2-of-3 ops Safe 0xf5A0, used as it is (buybackWallet 0x7d61 stays an owner; the two modules may be removed first). M's agreement pending.",
+    "safe": "0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB",
+    "singleton": "0x29fcB43b46531BcA003ddC8FCB67FFE91900C762",
+    "version": "1.4.1",
+    "owners": [
+      "0x7d613c6316eDe9d257f3BF512777Cb4Ea4A6beE4",
+      "0x80e550d91e6b018C8618ac8bF16480859fC25C02",
+      "0x9d8E7171CEA1B2619859c526B01085FA45B444a7"
+    ],
+    "threshold": 2,
+    "fallbackHandler": "0xfd0732Dc9E303f09fCEf3a7388Ad10A83459Ec99",
+    "modules": [
+      "0xb4f1f596EBa7014634dE2CD2581175D46f28204b",
+      "0x09F375Ce35614bF91cA89541a3FebBDd4209d7Ca"
+    ],
+    "moduleCodeHashes": [
+      "0xe1ae07d1fb3a3d4ebb776f9674618b11b85e384976365081dcbb5b010597888e",
+      "0x455e0058c048dee69dba411c62ebe954139875f90cf06da3468b3ab28cd896bc"
+    ],
+    "reviewedThroughNonce": 16,
+    "reviewedThroughBlock": 30475584
+  }
 }

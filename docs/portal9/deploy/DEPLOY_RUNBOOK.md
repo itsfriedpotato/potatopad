@@ -80,6 +80,25 @@
   Safe's `nonce()` is **15 at the end** (12.12, 12.13). It approves the venue only: no route changes on deploy day.
   12.11a and 12.11b are in the canary manifest's plan (`dexFactory`, `priceVenue`): every tool and check reads their
   nonces there. A canary dropped by §6.3 no longer shifts any nonce: its nonce is consumed by a Safe rejection.
+- **Round 10 (owner ruling 2026-11-09; M's agreement pending; `docs/portal9/audit/round10/RETEST.md`): the owner Safe
+  is the existing 2-of-3 ops Safe `0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB`, used as it is.** For that Safe only, the
+  ruling replaces §1 rows 1 and 2 and the deploy-scripts report's §5.1 / IA-R3c rules that the Safe is new, has executed
+  nothing before bundle 1 (`nonce()` 0), has no module, and that `buybackWallet` is not an owner. Its owners are
+  `buybackWallet` (the ARGUS dev wallet `0x7d613c63…beE4`), `0x80e550d9…5C02` and `0x9d8E7171…44a7`, threshold 2; on
+  2026-11-10 it had two modules (`0xb4f1f596…204b`, the identity attest module, then `0x09F375Ce…d7Ca`, the quote
+  admission module) and `nonce()` 16. The config's `safePin` records what was reviewed: singleton, owners, threshold,
+  fallback handler, the modules in list order with their runtime code hashes (an empty list is valid),
+  `reviewedThroughNonce` and `reviewedThroughBlock`. The tools honour it only while every pinned fact holds on chain
+  (`tools/deploy-config/safe_pin.py`; the forge gate's `_safePinProblem` and checks 3, 12, 14), and only for
+  `Portal9ArcConstants.PINNED_OPS_SAFE`; any drift refuses. Unchanged: v1.4.1 only, guard and module guard empty, the
+  creation transaction verified, and every other operational key refused as an owner. **Nonces: the deploy's Safe
+  transaction k (k = 0..14: bundle 1, bundle 2, `setSignerSet`, the seven canaries, the fund, the claims, the unpause,
+  12.11a, 12.11b) signs at `safePin.reviewedThroughNonce` + k.** Add that base to every Safe tx nonce and `nonce()` value
+  in §3 and below (with the pin at 16: bundle 1 at 16, `check --safe-nonce 19` at step 10, `bundle --safe-nonce 19` at
+  12.2); the preflight's and `prewire`'s default is the base. Before bundle 1 the live `nonce()` must equal the base, and
+  no module execution or Safe configuration log may follow `reviewedThroughBlock`. If the owner removes the modules
+  first, the pin's module lists become empty and its nonce and block move: read them again and re-pin before the
+  preflight (and before M approves the config).
 - **What this is.** The P7 sequence in the order Potato and the Safe signers run it, built only from what already
   exists. **The authoritative command text is `docs/portal9/PORTAL9_DEPLOY_SCRIPTS_REPORT.md` §5.3** (written in R17,
   updated through IA-F3b and IA-M2). This runbook adds the inputs list (§1), a preflight (§2), the Safe-nonce table
@@ -156,11 +175,11 @@ Every row is checked by the preflight (§2) unless it says otherwise; the forge 
 
 | # | Input | Where it goes | Null today | Validated by |
 |---|---|---|---|---|
-| 1 | **The Safe**: a NEW Safe ~~v1.4.1 or v1.5.0~~ **v1.4.1 only (round 8, T2): `verify_batch.py` accepts only v1.4.1's MultiSendCallOnly `0x9641d764fc13c8B624c04430C7356C1C7C8102e2`; a v1.5.0 Safe proposes through `0xA83c336B20401Af773B6219BA5027174338D1836` and would stop the deploy at bundle 1, after the line is bound to it. ~~In the Safe UI, pick version 1.4.1 when creating it~~ **(2026-11-08) the Safe UI on Arc now creates v1.5.0 only: send
+| 1 | **Round 10 (owner ruling 2026-11-09): the existing ops Safe `0xf5A0…eeEB`, as it is, pinned by `safePin` (the round 10 note at the top); the rest of this row is the fresh-Safe rule it replaces for that Safe.** **The Safe**: a NEW Safe ~~v1.4.1 or v1.5.0~~ **v1.4.1 only (round 8, T2): `verify_batch.py` accepts only v1.4.1's MultiSendCallOnly `0x9641d764fc13c8B624c04430C7356C1C7C8102e2`; a v1.5.0 Safe proposes through `0xA83c336B20401Af773B6219BA5027174338D1836` and would stop the deploy at bundle 1, after the line is bound to it. ~~In the Safe UI, pick version 1.4.1 when creating it~~ **(2026-11-08) the Safe UI on Arc now creates v1.5.0 only: send
 the v1.4.1 creation as one direct `createProxyWithNonce` call in the Safe UI's own shape (same factory, singleton,
 `setup` call and fallback handler as a Safe UI creation; `safe_creation.py` checks it), then add it in the Safe UI as an
 existing Safe and never upgrade it**, ~~created in the Safe UI on Arc~~ through ~~that version's~~ **v1.4.1's** canonical SafeProxyFactory, **nothing else in the creation transaction** | `addresses.safe` | yes | preflight: not a stand-in; live: code, its own code hash in `safeChecks.proxyCodeHashes` **(a v1.5.0 proxy's is refused up front, with the reason)**, `VERSION()` ~~1.4.1/1.5.0~~ **1.4.1**; `safe_creation.py` (and `tools/portal9-deploy safe-creation`) refuses a creation through the v1.5.0 factory before anything else; threshold ≥ 2, `nonce()` 0, no operational key an owner. Gate: `_requireSafe`, all 15 checks (§5.1 of the report; spec §10 step 1) |
-| 2 | **Safe owners and threshold** | ~~not in the config: they live on the Safe.~~ **Since Tooling D1 (DEPLOY-1..4, §3.1): also in the config, `addresses.safeOwners` and `addresses.safeThreshold`, so `verify_batch.py` can check every batch against them** (corrected in v2.30: this row predated it). Record the owner list and threshold in the deploy session log too | yes (both) | threshold ≥ 2 (§7: "e.g. 2-of-3 or 3-of-5"); no owner is the deployer, pauser, a `hotKeys` entry, `canaryTrader`, `keeper` or `buybackWallet` (preflight live, gate check 12, checker), nor `identityColdSigner` (preflight live, (j): row 9). The hot EOA (the ARGUS dev wallet, `buybackWallet`) is not an owner (§7): **checked since PH-6** (2026-10-06 (h)); before, this row claimed a check nothing ran |
+| 2 | **Safe owners and threshold** (round 10: the ops Safe's three owners, `buybackWallet` among them, and threshold 2, also in `safePin`; `buybackWallet` as an owner is admitted for that Safe only) | ~~not in the config: they live on the Safe.~~ **Since Tooling D1 (DEPLOY-1..4, §3.1): also in the config, `addresses.safeOwners` and `addresses.safeThreshold`, so `verify_batch.py` can check every batch against them** (corrected in v2.30: this row predated it). Record the owner list and threshold in the deploy session log too | yes (both) | threshold ≥ 2 (§7: "e.g. 2-of-3 or 3-of-5"); no owner is the deployer, pauser, a `hotKeys` entry, `canaryTrader`, `keeper` or `buybackWallet` (preflight live, gate check 12, checker), nor `identityColdSigner` (preflight live, (j): row 9). The hot EOA (the ARGUS dev wallet, `buybackWallet`) is not an owner (§7): **checked since PH-6** (2026-10-06 (h)); before, this row claimed a check nothing ran |
 | 3 | **Safe creation transaction hash** | `addresses.safeCreationTx` | yes | 32-byte hash (preflight); `safe_creation.py` verifies it (preflight live; `tools/portal9-deploy safe-creation`, §5.3 step 4). Every forge entry point refuses a Safe without it (IA-M2). **Since Tooling D1 I6 the forge gate verifies the creation itself** (`_verifySafeCreation`, last in `_requireReady`): it reads the receipt (`vm.rpc`) and that block's logs and refuses unless one canonical SafeProxyFactory (pinned code hash) logged `ProxyCreation(addresses.safe)` and the Safe's only logs are one `SafeSetup` whose `to` is zero, or the version's canonical SafeToL2Setup (pinned address and code hash) with one `ChangedMasterCopy`; `safe_creation.py` applies the same rule off chain |
 | 4 | **Pauser**: a separate key that can only pause | `addresses.pauser` | yes | not null / stand-in / the Safe / the deployer; not a Safe owner |
 | 5 | **Deploy key** (not the hot EOA), funded with ~~about 42M gas in USDC (Arc gas; this dry run: 41,966,239 execution gas for 25 transactions, R18: 41,158,760)~~ **Corrected 2026-10-21 (run A7):** **~50M gas in USDC** (Arc gas): the final line measured **43,619,380 gas for 26 transactions** (stage A 17, 38,232,544; stage B 9, 5,386,836; runs A6 and A6b, §9), plus a 15% margin for a re-sent transaction and the gas price moving. The deploy key signs stages A and B ~~only~~ **and, after deploy day, the v4 quote add-on's deploy (§6.8 A; round 8, T17): 4 transactions, ~~3,674,598 gas in the rehearsal (§9 (A23); signed limits 5,386,248, which is what the balance must cover before the first is sent)~~ (2026-11-08) 3,914,857 gas in the re-test round 9 rehearsal at `675734cb`, after round 8 moved the add-on (§9 (A23) measured 3,674,598 before it); signed limits 5,733,068, which is what the balance must cover before the first is sent. Keep the deploy key funded after deploy day for it: about 6M gas in USDC on top of the line's (still enough on 2026-11-08: the signed limits are 5,733,068, below 6,000,000), or top it up before §6.8 A** | `addresses.deployer` | yes | not the Safe, not `buybackWallet` (spec §10 step 2; R-FR-3: the dev wallet is the hot EOA), not a Safe owner |
@@ -299,7 +318,9 @@ Without `FOUNDRY_CONFIG`, `cast` run from the repository root reads `arc` as a f
 Steps are §5.3's numbers. "Safe tx nonce" is the nonce the signers sign at; "`nonce()` after" is what the Safe reads
 after it executes, which is what `--safe-nonce` and `PORTAL9_SAFE_NONCE` take (gate check 15). Each Transaction
 Builder batch is **one** Safe transaction (MultiSendCallOnly). A Safe transaction that reverts as a whole uses no
-nonce; every executed rejection adds one (record it). A mismatch is a stop.
+nonce; every executed rejection adds one (record it). A mismatch is a stop. **Round 10: the numbers below are a fresh
+Safe's; with the pinned ops Safe add `safePin.reviewedThroughNonce` to every Safe tx nonce and `nonce()` value (the
+round 10 note at the top).**
 
 **The tool-first rule (M, 2026-10-07; this reading confirmed by M the same day, (n)).** Never run the forge deploy,
 bundle or canary scripts directly; always go through `tools/portal9-deploy`. Each subcommand runs its gates first: `safe-creation` and `check` verify the Safe's
