@@ -87,18 +87,21 @@
   `buybackWallet` (the ARGUS dev wallet `0x7d613c63…beE4`), `0x80e550d9…5C02` and `0x9d8E7171…44a7`, threshold 2; on
   2026-11-10 it had two modules (`0xb4f1f596…204b`, the identity attest module, then `0x09F375Ce…d7Ca`, the quote
   admission module) and `nonce()` 16. The config's `safePin` records what was reviewed: singleton, owners, threshold,
-  fallback handler, the modules in list order with their runtime code hashes (an empty list is valid),
-  `reviewedThroughNonce` and `reviewedThroughBlock`. The tools honour it only while every pinned fact holds on chain
+  fallback handler, the modules in list order with their runtime code hashes (an empty list is valid) and, per kept
+  module, the key that must be off (`moduleKeyGetters` must not answer `moduleDeniedKeys`, the two leaked module keys,
+  unless `moduleOffGetters` answers true: a code hash pins the code, not the key in its storage),
+  `expectedLiveNonce` and `reviewedThroughBlock`. The tools honour it only while every pinned fact holds on chain
   (`tools/deploy-config/safe_pin.py`; the forge gate's `_safePinProblem` and checks 3, 12, 14), and only for
   `Portal9ArcConstants.PINNED_OPS_SAFE`; any drift refuses. Unchanged: v1.4.1 only, guard and module guard empty, the
-  creation transaction verified, and every other operational key refused as an owner. **Nonces: the deploy's Safe
-  transaction k (k = 0..14: bundle 1, bundle 2, `setSignerSet`, the seven canaries, the fund, the claims, the unpause,
-  12.11a, 12.11b) signs at `safePin.reviewedThroughNonce` + k.** Add that base to every Safe tx nonce and `nonce()` value
-  in §3 and below (with the pin at 16: bundle 1 at 16, `check --safe-nonce 19` at step 10, `bundle --safe-nonce 19` at
-  12.2); the preflight's and `prewire`'s default is the base. Before bundle 1 the live `nonce()` must equal the base, and
-  no module execution or Safe configuration log may follow `reviewedThroughBlock`. If the owner removes the modules
-  first, the pin's module lists become empty and its nonce and block move: read them again and re-pin before the
-  preflight (and before M approves the config).
+  creation transaction verified, and every other operational key refused as an owner. **Nonces, without an off-by-one:
+  `expectedLiveNonce` (N) is the Safe's `nonce()` when its history was reviewed (transactions 0 .. N - 1; N = 16 today:
+  reviewed through nonce 15, block 23,247,684), it must still read N before bundle 1, and bundle 1 signs at Safe tx
+  nonce N. The deploy's Safe transaction k (k = 0..14) signs at N + k** (the plan below, §3 "Round 10: the plan with
+  base N"); the preflight's and `prewire`'s default is N. Before bundle 1 the preflight also refuses any log the Safe
+  emitted after `reviewedThroughBlock` (30,475,061 today, p9-opsafe-review's full scan) except `SafeReceived` (value
+  sent to it); the token funding of 12.1 logs from the token contracts, not the Safe. If the owner removes the modules
+  first (expected), the pin's module lists become empty and N and the block move (one or two Safe transactions): read
+  them again and re-pin before the preflight and before M approves the config.
 - **What this is.** The P7 sequence in the order Potato and the Safe signers run it, built only from what already
   exists. **The authoritative command text is `docs/portal9/PORTAL9_DEPLOY_SCRIPTS_REPORT.md` §5.3** (written in R17,
   updated through IA-F3b and IA-M2). This runbook adds the inputs list (§1), a preflight (§2), the Safe-nonce table
@@ -318,9 +321,30 @@ Without `FOUNDRY_CONFIG`, `cast` run from the repository root reads `arc` as a f
 Steps are §5.3's numbers. "Safe tx nonce" is the nonce the signers sign at; "`nonce()` after" is what the Safe reads
 after it executes, which is what `--safe-nonce` and `PORTAL9_SAFE_NONCE` take (gate check 15). Each Transaction
 Builder batch is **one** Safe transaction (MultiSendCallOnly). A Safe transaction that reverts as a whole uses no
-nonce; every executed rejection adds one (record it). A mismatch is a stop. **Round 10: the numbers below are a fresh
-Safe's; with the pinned ops Safe add `safePin.reviewedThroughNonce` to every Safe tx nonce and `nonce()` value (the
-round 10 note at the top).**
+nonce; every executed rejection adds one (record it). A mismatch is a stop. **Round 10: the numbers in the table
+below are a fresh Safe's (N = 0); with the pinned ops Safe read them as N + k, N = `safePin.expectedLiveNonce` (the
+round 10 note at the top):**
+
+**Round 10: the plan with base N** (N = `safePin.expectedLiveNonce`, the ops Safe's `nonce()` before bundle 1; the
+canaries as the manifest builds them, seven since run A17; a §6.3 drop moves none of these)
+
+| Step | Safe transaction | Safe tx nonce | `nonce()` after | N = 16 (today's pin) |
+|---|---|---|---|---|
+| 1 to 5 (preflight, stage A, prewire, stage B) | none | — | N | 16; `preflight` and `prewire` default to N; stages A and B expect N |
+| 6 | bundle 1 | N | N + 1 | 16 → 17 |
+| 8 | bundle 2 | N + 1 | N + 2 | 17 → 18 |
+| 9 | `setSignerSet` | N + 2 | N + 3 | 18 → 19 |
+| 10, 12.2 | none (`check --safe-nonce N+3`, `bundle --safe-nonce N+3`) | — | N + 3 | 19 |
+| 12.3 | the seven canaries | N + 3 … N + 9 | N + 10 | 19 … 25 → 26 |
+| 12.4 | the canary fund (`fund.safeTxNonce`) | N + 10 | N + 11 | 26 → 27; 12.5 and 12.6 at 27 |
+| 12.8 | the claims (`claims.safeTxNonce`) | N + 11 | N + 12 | 27 → 28; 12.11's `check --safe-nonce 28` |
+| 12.11 | `LineControl.unpause()` | N + 12 | N + 13 | 28 → 29 |
+| 12.11a | `addDexFactory` | N + 13 | N + 14 | 29 → 30 |
+| 12.11b | `setPriceVenue` | N + 14 | N + 15 | 30 → 31; 12.12 and 12.13 at 31 |
+
+Before stage A, a `safe-creation` or preflight refusal that the creation transaction "could not be read" or "was not
+found" can be the official host answering null for an old transaction (seen once on 2026-11-10 for the ops Safe's,
+block 19,870,284): run it again; never loosen it.
 
 **The tool-first rule (M, 2026-10-07; this reading confirmed by M the same day, (n)).** Never run the forge deploy,
 bundle or canary scripts directly; always go through `tools/portal9-deploy`. Each subcommand runs its gates first: `safe-creation` and `check` verify the Safe's
@@ -2063,11 +2087,11 @@ no quote is admitted) until 12.11; abandoning means "do not continue", not "undo
 
 | Point | State if you stop | How to stop or recover |
 |---|---|---|
-| Before stage A | only the Safe exists | Fix the input and restart from step 1. A `safe-creation` refusal: create a new Safe (§5.1) and restart |
+| Before stage A | only the Safe exists | Fix the input and restart from step 1. A `safe-creation` refusal: create a new Safe (§5.1) and restart (round 10, the pinned ops Safe: a "could not be read" / "not found" refusal may be the official host's null for its old creation transaction, run it again; any other refusal: stop and tell M). Round 10: a pin refusal before stage A (a Safe transaction or module execution since the review, a module, owner or key that drifted) is fixed by reviewing it and re-pinning (N, `reviewedThroughBlock`, the modules), then M's approval of the config and the preflight again |
 | During stage A (partial broadcast) | some CREATE2 contracts exist | Re-run the same command (inputs unchanged): `_c2Deploy` skips an address that already has the predicted code. **If any input changes, stop and tell M** (§3 tool-first rule): every prediction changes and the deployed ones are orphaned (no quote, no wiring) |
 | During stage B (partial broadcast) | the Portal and some one-shot setters ran | **Re-run stage B (Tooling D1 I9c, M 2026-10-08):** `_c2Deploy` skips the Portal, and each of the 7 setters and `portal.wire` is skipped when the chain already holds this config's value (`portal()` on LaneExecutor, TakeoverDesk and the three factories; `registry()` / `portal()` on IdentityClaims; `portal()` / `takeoverDesk()` / `identityClaims()` on CreatorRegistry; the Portal's `wired()` and its wiring slots), and **refused** when it holds any other value: then stop and tell M (a one-shot cannot be corrected). The re-run sends only the missing calls, in order, from the deploy key (each is deployer-only). Then `check` (§5.3 step 10). Before I9c a re-run reverted at the first setter that had run (PH-L1b) |
 | After stage B, before bundle 1 | ~~`launchesPaused` = false but no quote admitted: no launch can start (deploy-scripts report §8 Q1)~~ **`launchesPaused` = true since construction** (AF-14, `R2 J4`, `R2 J9`; Delta D1 I9, R-LC-1 v2.29: the `LineControl` constructor sets it and emits `LaunchesPausedSet(false, true, deployer)`), and no quote is admitted: no launch can start | Stop freely: nothing to do. Launches stay paused until 12.11's `unpause`; bundle 1's `pause()` re-asserts it. If `launchesPaused()` ever reads `false` here, stop and tell M (nothing but the Safe's `unpause` sets it) |
-| Bundle 1 / 2 / signer set | paused (bundle 1 calls `pause()` first) | A reverting batch uses no nonce: fix and regenerate. A wrong value set: the Safe re-sets it (spec §7, admin powers), except the one-shot `setBasketFactory` calls; a price-read gas cap only to a value ≥ 150,000 (§3, "Price-read gas cap"). A signed batch you will not execute: **burn its nonce** with a Safe UI "Reject" at the same nonce (the §5.4 step 5 pattern) |
+| Bundle 1 / 2 / signer set | paused (bundle 1 calls `pause()` first) | A reverting batch uses no nonce: fix and regenerate. A wrong value set: the Safe re-sets it (spec §7, admin powers), except the one-shot `setBasketFactory` calls; a price-read gas cap only to a value ≥ 150,000 (§3, "Price-read gas cap"). A signed batch you will not execute: **burn its nonce** with a Safe UI "Reject" at the same nonce (the §5.4 step 5 pattern). Round 10: with the pinned ops Safe these are Safe tx nonces N, N + 1, N + 2 (§3, the plan with base N) |
 | A measurement older than 170,000 blocks (any step) | paused, or nothing deployed | Every gate refuses (`_requireFresh`, the preflight). Run the freshness extension (§3.2, AF-11): re-measure, M's diff and approval, the preflight; then continue from where §3.2 says |
 | 12.2 refuses: a quote cannot price (run A12) | paused; nothing written | **Tell M.** `bundle --skip-unpriced <Q>` builds the other canaries only on M's decision (§6.3); the skip is in the manifest, never silent |
 | Checker mismatch / scan difference (10, 12.11) | paused | **Stop.** Find the cause (the unexpected Safe transaction, the extra registry entry) before anything else |

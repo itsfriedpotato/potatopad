@@ -50,9 +50,14 @@ def has(problems, text):
     return any(text in p for p in problems)
 
 
+DENIED = "0xC50503470292657e3ADE6692e5CAe25f980e2968"  # a leaked module key the pin denies (the attest signer's)
+ROTATED = tp.addr("a fresh key")
+
+
 def pinned(modules=(MOD1, MOD2)):
     """A filled config whose Safe is the owner-ruled one, pinned: 2-of-3 with buybackWallet an owner, modules pinned with
-    their code hashes, reviewed through nonce 16 and 100 blocks below the stub's head."""
+    their code hashes and their denied key (signer() must not be DENIED unless paused()), live nonce 16 (transactions
+    0..15 reviewed), logs reviewed through 100 blocks below the stub's head."""
     c = tp.filled()
     a = c["addresses"]
     a["safe"] = RULED
@@ -60,7 +65,9 @@ def pinned(modules=(MOD1, MOD2)):
     a["safeOwners"], a["safeThreshold"] = list(owners), 2
     c["safePin"] = {"_comment": "test", "ruling": "test", "safe": RULED, "singleton": SINGLETON, "version": "1.4.1",
                     "owners": list(owners), "threshold": 2, "fallbackHandler": HANDLER, "modules": list(modules),
-                    "moduleCodeHashes": [code_hash(MOD_CODE[m]) for m in modules], "reviewedThroughNonce": 16,
+                    "moduleCodeHashes": [code_hash(MOD_CODE[m]) for m in modules],
+                    "moduleKeyGetters": ["signer()"] * len(modules), "moduleDeniedKeys": [DENIED] * len(modules),
+                    "moduleOffGetters": ["paused()"] * len(modules), "expectedLiveNonce": 16,
                     "reviewedThroughBlock": HEAD - 100}
     return c
 
@@ -85,7 +92,7 @@ class PinChain:
         self.safe = pin["safe"].lower()
         self.owners = list(o.get("owners", pin["owners"]))
         self.threshold = o.get("threshold", pin["threshold"])
-        self.nonce = o.get("nonce", pin["reviewedThroughNonce"])
+        self.nonce = o.get("nonce", pin["expectedLiveNonce"])
         self.modules = list(o.get("modules", pin["modules"]))
         self.codes = dict(MOD_CODE)
         self.codes.update(o.get("codes", {}))
@@ -94,10 +101,15 @@ class PinChain:
                       int(sp.MODULE_GUARD_SLOT, 16): word_addr(o.get("moduleGuard", "0x" + "00" * 20)),
                       int(sp.HANDLER_SLOT, 16): word_addr(o.get("handler", pin["fallbackHandler"]))}
         self.logs_ = list(o.get("logs", []))
+        self.log_answer = o.get("logAnswer")  # "null": every eth_getLogs answers null (a malformed answer)
         self.head = o.get("head", HEAD)
         self.version = o.get("version", "1.4.1")
         self.next_ = o.get("next")
+        # each module's (key, off): signer() and paused(); a module absent here answers nothing
+        self.keys = {m.lower(): (ROTATED, False) for m in MOD_CODE}
+        self.keys.update({m.lower(): v for m, v in o.get("keys", {}).items()})
         self.seen = []
+        self.log_ranges = []
 
     def call(self, method, params, cache=True):
         self.seen.append(method)
@@ -110,9 +122,26 @@ class PinChain:
             return PROXY_141 if a == self.safe else self.codes.get(a, "0x")
         if method == "eth_getStorageAt":
             return self.slots.get(int(params[1], 16), "0x" + "00" * 32)
+        if method == "eth_getLogs":
+            q = params[0]
+            frm, to = int(q["fromBlock"], 16), int(q["toBlock"], 16)
+            self.log_ranges.append((frm, to))
+            if self.log_answer == "null":
+                return None
+            return [lg for lg in self.logs_ if frm <= int(lg["blockNumber"], 16) <= to]
         if method == "eth_call":
             data = params[0]["data"]
             sel = data[:10]
+            to = params[0]["to"].lower()
+            if to != self.safe:
+                if to not in self.keys:
+                    raise RpcError("stub: execution reverted")
+                key, off = self.keys[to]
+                if sel == selector("signer()"):
+                    return word_addr(key)
+                if sel == selector("paused()"):
+                    return "0x" + word(1 if off else 0)
+                raise RpcError("stub: execution reverted")
             if sel == selector("getModulesPaginated(address,uint256)"):
                 page = int(data[10 + 64:10 + 128], 16)
                 got = self.modules[:page]
@@ -238,8 +267,23 @@ class Offline(unittest.TestCase):
             c["safePin"]["moduleCodeHashes"] = hashes
             self.assertTrue(has(sp.problems(c), "moduleCodeHashes"), hashes)
 
+    def test_each_module_states_its_key_check(self):
+        for k, v in (("moduleKeyGetters", ["signer()"]), ("moduleKeyGetters", ["signer", "signer()"]),
+                     ("moduleKeyGetters", ["signer(address)", "signer()"]), ("moduleDeniedKeys", [DENIED]),
+                     ("moduleDeniedKeys", ["0x" + "00" * 20, DENIED]), ("moduleDeniedKeys", ["0x12", DENIED]),
+                     ("moduleOffGetters", ["paused()"]), ("moduleOffGetters", ["paused", ""]),
+                     ("moduleOffGetters", None)):
+            c = pinned()
+            c["safePin"][k] = v
+            self.assertTrue(has(sp.problems(c), f"safePin.{k}"), (k, v))
+        c = pinned()
+        c["safePin"]["moduleOffGetters"] = ["", "halted()"]  # no off switch for one: valid
+        self.assertEqual(sp.problems(c), [])
+        c = pinned(modules=())
+        self.assertEqual((c["safePin"]["moduleKeyGetters"], sp.problems(c)), ([], []))
+
     def test_the_reviewed_nonce_and_block(self):
-        for k in ("reviewedThroughNonce", "reviewedThroughBlock"):
+        for k in ("expectedLiveNonce", "reviewedThroughBlock"):
             for v in (-1, "16", True, 1.5, None):
                 c = pinned()
                 c["safePin"][k] = v
@@ -385,24 +429,78 @@ class Live(unittest.TestCase):
         self.assertTrue(has(p, "--safe-nonce 2 above 0 is accepted only after bundle 1"), p)
         self.assertTrue(has(p, "keeps expecting nonce() 0"), p)
 
-    def test_a_module_execution_after_the_reviewed_block_is_refused(self):
+    def test_a_log_after_the_reviewed_block_is_refused_before_bundle_1(self):
+        """Before bundle 1 the Safe's only log after reviewedThroughBlock may be SafeReceived: a module execution, an
+        owner transaction, an approveHash, a configuration change or any unknown log is refused."""
         c = pinned()
         rtb = c["safePin"]["reviewedThroughBlock"]
         for name, sig in (("ExecutionFromModuleSuccess", "ExecutionFromModuleSuccess(address)"),
-                          ("EnabledModule", "EnabledModule(address)"), ("AddedOwner", "AddedOwner(address)"),
-                          ("ChangedThreshold", "ChangedThreshold(uint256)"), ("ChangedGuard", "ChangedGuard(address)"),
+                          ("SafeModuleTransaction", "SafeModuleTransaction(address,address,uint256,bytes,uint8)"),
+                          ("ExecutionSuccess", "ExecutionSuccess(bytes32,uint256)"),
+                          ("ApproveHash", "ApproveHash(bytes32,address)"), ("SignMsg", "SignMsg(bytes32)"),
+                          ("EnabledModule", "EnabledModule(address)"), ("DisabledModule", "DisabledModule(address)"),
+                          ("AddedOwner", "AddedOwner(address)"), ("ChangedThreshold", "ChangedThreshold(uint256)"),
+                          ("ChangedGuard", "ChangedGuard(address)"),
                           ("ChangedFallbackHandler", "ChangedFallbackHandler(address)")):
             p = sp.live_problems(c, PinChain(c, logs=[log(topic(sig), rtb + 1)]))
-            self.assertTrue(has(p, f"emitted {name} at block"), (name, p))
+            self.assertTrue(has(p, f"emitted {name}"), (name, p))
+            # after bundle 1 the deploy's own transactions emit logs: the scan does not run there
+            self.assertEqual(sp.live_problems(c, PinChain(c, logs=[log(topic(sig), rtb + 1)]), before_bundle1=False), [])
         p = sp.live_problems(c, PinChain(c, logs=[log("0x" + "77" * 32, rtb + 5)]))
         self.assertTrue(has(p, "an unknown log"), p)
-        # before or at the reviewed block: reviewed
+        # at or before the reviewed block: reviewed
         self.assertEqual(sp.live_problems(c, PinChain(c, logs=[log(topic("ExecutionFromModuleSuccess(address)"), rtb)])), [])
-        # owner transactions, incoming transfers and approveHash are not module executions
-        allowed = [log(t, rtb + 1 + i) for i, t in enumerate(sp.ALLOWED_LOGS)]
-        self.assertEqual(sp.live_problems(c, PinChain(c, logs=allowed)), [])
+        # value sent to the Safe is all that may follow
+        self.assertEqual(list(sp.ALLOWED_LOGS.values()), ["SafeReceived"])
+        self.assertEqual(sp.live_problems(c, PinChain(c, logs=[log(topic("SafeReceived(address,uint256)"), rtb + 1)])), [])
         p = sp.live_problems(c, PinChain(c, head=rtb - 1))
         self.assertTrue(has(p, "is above the head"), p)
+
+    def test_the_log_scan_is_bounded_and_fails_closed(self):
+        c = pinned()
+        rtb = HEAD - 4_500
+        c["safePin"]["reviewedThroughBlock"] = rtb
+        chain = PinChain(c, logs=[log(topic("SignMsg(bytes32)"), HEAD - 1)])
+        p = sp.live_problems(c, chain)
+        self.assertTrue(has(p, "emitted SignMsg"), p)
+        self.assertEqual(chain.log_ranges, [(rtb + 1, rtb + 2_000), (rtb + 2_001, rtb + 4_000), (rtb + 4_001, HEAD)])
+        p = sp.live_problems(c, PinChain(c, logAnswer="null"))
+        self.assertTrue(has(p, "could not read the chain") and has(p, "not a list"), p)
+        # preflight: before bundle 1 (expected nonce() = the base) the scan runs; with the extension's N it does not
+        bad = PinChain(c, logs=[log(topic("ExecutionFromModuleSuccess(address)"), HEAD - 1)])
+        self.assertTrue(has(live(c, bad), "emitted ExecutionFromModuleSuccess"))
+        bad.nonce = 17
+        p = pf.live_problems(c, bad, "https://rpc.mainnet.arc.io", None, version=lambda u: "", safe_nonce=17)
+        self.assertFalse(has(p, "emitted"), p)
+
+    def test_a_kept_modules_denied_key_must_be_off(self):
+        """A code hash pins a module's code, not the key in its storage: a kept module whose key getter answers the
+        denied (leaked) key is refused unless its off getter answers true."""
+        c = pinned()
+        p = sp.live_problems(c, PinChain(c, keys={MOD2: (DENIED, False)}))
+        self.assertTrue(has(p, f"module {MOD2.lower()}'s signer() is {DENIED.lower()}"), p)
+        self.assertTrue(has(live(c, PinChain(c, keys={MOD2: (DENIED, False)})), "addresses.buybackWallet"))
+        self.assertEqual(sp.live_problems(c, PinChain(c, keys={MOD2: (DENIED, True)})), [])  # paused
+        self.assertEqual(sp.live_problems(c, PinChain(c, keys={MOD2: (ROTATED, False)})), [])  # rotated
+        c["safePin"]["moduleOffGetters"] = ["paused()", ""]
+        p = sp.live_problems(c, PinChain(c, keys={MOD2: (DENIED, True)}))
+        self.assertTrue(has(p, "no off switch pinned"), p)  # paused, but no off switch is pinned
+        c = pinned()
+        c["safePin"]["moduleKeyGetters"] = ["signer()", "keeper()"]  # the stub module has no keeper()
+        p = sp.live_problems(c, PinChain(c))
+        self.assertTrue(has(p, "keeper() is no answer"), p)
+        self.assertEqual(sp.live_problems(c, PinChain(c, keys={MOD2: (ROTATED, True)})), [])  # unreadable, but off
+
+    def test_expected_live_nonce_is_the_live_nonce_and_bundle_1s_nonce(self):
+        """expectedLiveNonce 16: transactions 0..15 were reviewed, nonce() reads 16 before bundle 1, and bundle 1 signs
+        at Safe tx nonce 16 (nonce() 17 after it). 15 and 17 are refused; the base is 16, not 15 or 17."""
+        c = pinned()
+        self.assertEqual(sp.nonce_base(c), c["safePin"]["expectedLiveNonce"])
+        self.assertEqual(only_creation(live(c, PinChain(c, nonce=16))), [])
+        for n in (15, 17):
+            self.assertTrue(has(live(c, PinChain(c, nonce=n)), f"nonce() is {n}, not 16"), n)
+        # after bundle 1, with the extension approval: --safe-nonce 17 = base + 1
+        self.assertEqual(pf.expected_safe_nonce(17, {"extension": {"measuredAtBlock": 1}}, sp.nonce_base(c)), (17, []))
 
     def test_the_exemption_needs_the_live_pin(self):
         """buybackWallet as an owner is accepted only while the pinned facts hold live; any drift refuses it too."""
@@ -611,9 +709,20 @@ class CommittedPinLive(unittest.TestCase):
             self.skipTest("the committed config has no safePin")
         self.assertEqual(sp.problems(cfg), [])
         r = rpc_mod.Rpc(endpoints=[os.environ["ARC_RPC_URL"]])
-        self.assertEqual(sp.live_problems(cfg, r), [])
-        n = int(r.call("eth_call", [{"to": cfg["safePin"]["safe"], "data": selector("nonce()")}, "latest"], cache=False), 16)
-        self.assertEqual(n, cfg["safePin"]["reviewedThroughNonce"])
+        p = sp.live_problems(cfg, r)
+        # Every pinned fact holds but the kept modules' keys, which are read here directly: a live leaked key that is
+        # not switched off is exactly one problem, for that module.
+        pin = cfg["safePin"]
+        want = []
+        for m, g, d, off in zip(pin["modules"], pin["moduleKeyGetters"], pin["moduleDeniedKeys"], pin["moduleOffGetters"]):
+            key = sp._word(r.call("eth_call", [{"to": m, "data": selector(g)}, "latest"], cache=False))
+            is_off = bool(off) and sp._word(r.call("eth_call", [{"to": m, "data": selector(off)}, "latest"], cache=False)) == 1
+            if key == int(d, 16) and not is_off:
+                want.append(m.lower())
+        self.assertEqual([x for x in p if "leaked key must be off" not in x], [], p)
+        self.assertEqual(sorted(x.split()[1][:-2] for x in p), sorted(want), p)
+        n = int(r.call("eth_call", [{"to": pin["safe"], "data": selector("nonce()")}, "latest"], cache=False), 16)
+        self.assertEqual(n, pin["expectedLiveNonce"])
 
 
 if __name__ == "__main__":

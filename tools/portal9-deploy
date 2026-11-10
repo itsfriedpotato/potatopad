@@ -87,7 +87,7 @@ Subcommands (run from anywhere; Python 3 standard library only):
                                     the vault this build's ArgusV6VestingVault(Safe) (DEPLOY-16). tools/portal9-broadcast
                                     stage-b runs it first. --safe-nonce N (re-audit RA-T-11; default 0) is the Safe's
                                     expected nonce() (gate check 14), as for `check`. Round 10: the default is the
-                                    nonce base, the pinned Safe's safePin.reviewedThroughNonce (0 for a fresh Safe);
+                                    nonce base, the pinned Safe's safePin.expectedLiveNonce (0 for a fresh Safe);
                                     every Safe tx nonce below is base + its fresh-Safe number.
   tools/portal9-deploy safe-creation --rpc-url arc
                                     IA-F3b: verifies addresses.safeCreationTx OFF CHAIN (tools/deploy-config/
@@ -1425,7 +1425,7 @@ def cmd_check(a):
 
 
 def safe_nonce_base(path=None):
-    """Round 10: the Safe's nonce base, safe_pin.nonce_base of the config (the pinned Safe's reviewedThroughNonce; 0 for
+    """Round 10: the Safe's nonce base, safe_pin.nonce_base of the config (the pinned Safe's expectedLiveNonce; 0 for
     every other Safe): the expected nonce() before bundle 1, the default wherever that default was 0."""
     return safe_pin.nonce_base(arc_constants.load_config(path or CONFIG))
 
@@ -1468,7 +1468,8 @@ def main():
     sub.add_parser("predict").set_defaults(f=cmd_predict)
     b = sub.add_parser("bundle")
     b.add_argument("--rpc-url", type=rpc_mod.rpc_arg, help="read-only: also write the canary bundles from the deployed line (R17c)")
-    b.add_argument("--safe-nonce", type=int, help="with --rpc-url: the Safe's expected nonce() (IA-F3b; step 12.2: 3)")
+    b.add_argument("--safe-nonce", type=int, help="with --rpc-url: the Safe's expected nonce() (IA-F3b; step 12.2: 3; "
+                                                  "round 10: N + 3 for the pinned Safe, N = safePin.expectedLiveNonce)")
     b.add_argument("--skip-unpriced", action="append", default=[], metavar="QUOTE",
                    help="run A12: build the other canaries without this quote, which cannot price now (one flag per "
                         "skipped quote; recorded in the manifest; never silent)")
@@ -1492,12 +1493,15 @@ def main():
                                           "6.8, whose routes onto the add-on are checked on chain")
     c.add_argument("--safe-nonce", type=int, required=True,
                    help="IA-F3b: the Safe transactions executed by now (runbook §5.3: 3 at step 10; at step 12.11 the canary "
-                        "manifest's claims.nonceAfter, 13 with eight canaries)")
+                        "manifest's claims.nonceAfter, 13 with eight canaries; round 10: N + those for the pinned Safe, "
+                        "N = safePin.expectedLiveNonce)")
     c.set_defaults(f=cmd_check)
     pw = sub.add_parser("prewire")
     pw.add_argument("--rpc-url", type=rpc_mod.rpc_arg, required=True, help="read-only: after stage A, before stage B (R2-T-3)")
     pw.add_argument("--safe-nonce", type=int, help="RA-T-11: the Safe's expected nonce() (default 0: nothing executed "
-                                                   "before stage B; plus every rejection the Safe executed, runbook §5.3)")
+                                                   "before stage B; plus every rejection the Safe executed, runbook §5.3; "
+                                                   "round 10: the default is N = safePin.expectedLiveNonce for the "
+                                                   "pinned Safe)")
     pw.set_defaults(f=cmd_prewire)
     sth = sub.add_parser("safe-tx-hash")
     sth.add_argument("--step", required=True, choices=["12.11a", "12.11b"])

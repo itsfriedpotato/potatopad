@@ -3439,12 +3439,12 @@ host (tests); not re-run: its command line on the CI fixture, `npm run test:a6` 
   (block 19,870,284) verifies with `safe_creation.py` unchanged (v1.4.1 factory, SafeToL2Setup, the same three owners
   and threshold 2); the official host answered null for it once before five good reads.
 - **Tools (audited paths):** the config's `safePin` (singleton, owners, threshold, handler, modules with code hashes,
-  `reviewedThroughNonce`, `reviewedThroughBlock`) is honoured only for `PINNED_OPS_SAFE` and only while every fact holds
-  live; the deploy's Safe tx k signs at `reviewedThroughNonce` + k; `buybackWallet` may own that Safe only. Python
+  `expectedLiveNonce`, `reviewedThroughBlock`) is honoured only for `PINNED_OPS_SAFE` and only while every fact holds
+  live; the deploy's Safe tx k signs at `expectedLiveNonce` + k; `buybackWallet` may own that Safe only. Python
   (`safe_pin.py`, the preflight, remeasure, measure, `portal9-deploy`, `portal9-broadcast`) and the forge gate
   (checks 3, 12, 14, `_safePinProblem`, the stages' and the pre-wire check's base). No pin: every decision as before.
 - **Config:** `safe`, `safeCreationTx`, `safeOwners` (3), `safeThreshold` 2, and `safePin` with today's values (both
-  modules, `reviewedThroughNonce` 16). `CANARY_BUY_USD` stays 50.
+  modules, `expectedLiveNonce` 16). `CANARY_BUY_USD` stays 50.
 - **Preflight on the new config:** offline 5 refusals (cold signer null, identity signers 0 / 3, the R12b pin, M's
   approval, no `--rpc-url`); live on the official host no Safe refusal, 6 in all (those, the freshness limit, no
   `--rpc-url-2`).

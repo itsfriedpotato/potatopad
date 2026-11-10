@@ -39,7 +39,8 @@ AF-04 (M, 2026-10-17; DR-D-08 over all three keys): any of the three line.identi
 Round 10 (owner ruling 2026-11-09; safe_pin.py): a config whose `safePin` names addresses.safe, and only the compiled-in
 arc_constants.PINNED_OPS_SAFE, is the owner's existing Safe used as it is. Offline, every problem of the pin itself is
 listed; live, every pinned fact is read (singleton, owners, threshold, guard and module guard empty, fallback handler,
-the modules in order with their code hashes, no unreviewed log after reviewedThroughBlock). Its reviewedThroughNonce is
+the modules in order with their code hashes and each kept module's denied key off, and before bundle 1 no log after
+reviewedThroughBlock but SafeReceived). Its expectedLiveNonce (the history 0 .. expectedLiveNonce - 1 was reviewed) is
 the nonce BASE: the expected nonce() before bundle 1 is the base (above it: unreviewed transactions), `--safe-nonce N`
 defaults to it, and N above it needs the extension approval exactly as N above 0 does for a fresh Safe. buybackWallet
 may be an owner of THAT Safe only, when the pin lists it and its live facts hold; every other operational key is still
@@ -444,7 +445,7 @@ def expected_safe_nonce(n, approval, base=0):
     config, as remeasure.load reads it) is an extension approval (`approve --by M --extension`); the live nonce() must
     then equal N exactly, as `tools/portal9-deploy check --safe-nonce N`. Anything else keeps expecting 0, so a normal
     approval, no approval (a rehearsal config: DEPLOY-15 skips it) or an unreadable one never loosens the check.
-    Round 10: `base` is the nonce base (safe_pin.nonce_base: the pinned Safe's reviewedThroughNonce, else 0). "0" above
+    Round 10: `base` is the nonce base (safe_pin.nonce_base: the pinned Safe's expectedLiveNonce, else 0). "0" above
     reads "the base": the default (`n` None) is the base, N above the base needs the extension approval, and N below it
     is refused. With base 0 every answer and message is as before."""
     if n is None:
@@ -454,7 +455,7 @@ def expected_safe_nonce(n, approval, base=0):
     if n == base:
         return base, []
     if n < base:
-        return base, [f"--safe-nonce {n} is below the pinned Safe's nonce base {base} (safePin.reviewedThroughNonce; "
+        return base, [f"--safe-nonce {n} is below the pinned Safe's nonce base {base} (safePin.expectedLiveNonce; "
                       f"round 10): the live check keeps expecting nonce() {base}"]
     if not isinstance(approval, dict) or approval.get("extension") is None:
         why = "absent, unreadable or a rehearsal config's" if approval is None else "not an extension approval"
@@ -548,8 +549,9 @@ def live_problems(cfg, rpc, url, url2=None, version=client_version, rpc2=lambda 
     if want and (sorted(owners) != want[0] or threshold != want[1]):
         add(f"the Safe's owners / threshold on chain ({sorted(owners)}, {threshold}) are not addresses.{SAFE_OWNERS} / "
             f"{SAFE_THRESHOLD} ({want[0]}, {want[1]})")
-    # Round 10 (owner ruling 2026-11-09): the pinned Safe's every fact, read live; [] with no pin.
-    pin_live = safe_pin.live_problems(cfg, rpc, block)
+    # Round 10 (owner ruling 2026-11-09): the pinned Safe's every fact, read live; [] with no pin. Before bundle 1 (the
+    # expected nonce() is the base) also no log after the pin's reviewedThroughBlock but SafeReceived.
+    pin_live = safe_pin.live_problems(cfg, rpc, block, before_bundle1=safe_nonce == safe_pin.nonce_base(cfg))
     p += pin_live
     # PH-6: buybackWallet is the hot ARGUS dev wallet (R-FR-3), an operational key like the deployer (runbook §1 row 2).
     ops = {k: a[k].lower() for k in ("deployer", "pauser", "canaryTrader", "keeper", "buybackWallet")
@@ -569,11 +571,11 @@ def live_problems(cfg, rpc, url, url2=None, version=client_version, rpc2=lambda 
         if is_address(s) and s.lower() in owners and s.lower() != cold:
             add(f"line.identitySigners signer {s.lower()} is a Safe owner on chain (AF-04, DR-D-08: no signer key is "
                 "a Safe owner key)")
-    base = safe_pin.nonce_base(cfg)  # round 10: the pinned Safe's reviewedThroughNonce, else 0
+    base = safe_pin.nonce_base(cfg)  # round 10: the pinned Safe's expectedLiveNonce, else 0
     if nonce != safe_nonce:
         add(f"the Safe's nonce() is {nonce}, not {safe_nonce}: "
             + ("it has executed a transaction before bundle 1 (gate check 15)" if safe_nonce == 0 else
-               f"the pinned Safe's nonce base is safePin.reviewedThroughNonce {base} (round 10); above it, a Safe "
+               f"the pinned Safe's nonce base is safePin.expectedLiveNonce {base} (round 10); above it, a Safe "
                "transaction nobody reviewed executed before bundle 1: review it, then move the pin" if safe_nonce == base else
                "a Safe transaction executed since the extension's nonce was read, or --safe-nonce is wrong (AF-202): "
                "read nonce() again and pass the live value; the extension approval itself stands"))
@@ -597,7 +599,7 @@ def main(argv=None):
                     help="the Safe's expected nonce() (default 0, before bundle 1). Run A14 (AF-202): above 0 only for "
                          "the freshness extension after bundle 1 (AF-110, runbook §3.2), with an extension approval "
                          "beside the config; the live nonce() must equal it exactly. Round 10: for the pinned Safe "
-                         "(safePin) read 0 as its nonce base, safePin.reviewedThroughNonce")
+                         "(safePin) read 0 as its nonce base, safePin.expectedLiveNonce")
     rpc_mod.add_rpc_args(ap)  # run A18 item 8: serial, the official host's limits by default
     a = ap.parse_args(argv)
     try:

@@ -254,7 +254,7 @@ def safe_nonce(cfg, rpc):
 def extend(cfg_path, rpc, block=None):
     """AF-110: move `measuredAtBlock` (and nothing else, byte for byte) to the head (or `block`, not above it), once the
     Safe's nonce() is at least 1. Returns (old block, new block, nonce). Round 10: at least the nonce base + 1
-    (safe_pin.nonce_base: the pinned Safe's reviewedThroughNonce, else 0), so the pinned Safe's own history before the
+    (safe_pin.nonce_base: the pinned Safe's expectedLiveNonce, else 0), so the pinned Safe's own history before the
     deploy never passes for bundle 1."""
     with open(cfg_path) as f:
         text = f.read()

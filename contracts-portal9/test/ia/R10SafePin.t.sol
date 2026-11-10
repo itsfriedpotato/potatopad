@@ -164,6 +164,32 @@ contract R10MockSafe {
     }
 }
 
+/// @notice A stand-in Safe module with a settable key (`signer()`) and off switch (`paused()`), as the attest module's.
+contract R10MockModule {
+    address internal key;
+    bool internal off;
+
+    function set(address k, bool o) external {
+        key = k;
+        off = o;
+    }
+
+    function signer() external view returns (address) {
+        return key;
+    }
+
+    function paused() external view returns (bool) {
+        return off;
+    }
+}
+
+/// @notice The same module with other code (one more function): only the code-hash check tells it apart.
+contract R10MockModuleSibling is R10MockModule {
+    function sibling() external pure returns (bool) {
+        return true;
+    }
+}
+
 /// @title R10SafePin - round 10 (owner ruling 2026-11-09): the deploy gate honours `.safePin` for the owner-ruled Safe
 ///        only, and only while every pinned fact holds. OFFLINE. The pinned Safe is Arc's real v1.4.1 SafeProxy
 ///        runtime etched at `Portal9ArcConstants.PINNED_OPS_SAFE`, over a stand-in singleton etched at the canonical
@@ -181,16 +207,19 @@ contract R10SafePinTest is Test {
     bytes internal constant HANDLER_150_CODE = hex"60046000f3";
     bytes32 internal constant HANDLER_SLOT = 0x6c9a6c4a39284e37ed1cf53d337577d14212a4870fb976a4366c693b939918d5;
     bytes32 internal constant GUARD_SLOT = 0x4a204f620c8c5ccdca3fd54d003badd85ba500436a431f0cbda4f558c93c34c8;
-    address internal constant BUYBACK = address(0xB0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0);
-    address internal constant OWNER2 = address(0x0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B);
-    address internal constant OWNER3 = address(0x0C0C0C0C0C0C0C0C0C0C0C0C0C0C0C0C0C0C0C0C);
+    address internal constant BUYBACK = address(0xB0B0B0);
+    address internal constant OWNER2 = address(0x0B0B0B);
+    address internal constant OWNER3 = address(0x0C0C0C);
     address internal constant MOD1 = address(0xA0D1);
     address internal constant MOD2 = address(0xA0D2);
     address internal constant MOD3 = address(0xA0D3);
+    address internal constant DENIED = address(0xC505); // a leaked key the pin denies
+    address internal constant ROTATED = address(0x5AFE); // a key that is not denied
     bytes internal constant PROXY_141 =
         hex"608060405273ffffffffffffffffffffffffffffffffffffffff600054167fa619486e0000000000000000000000000000000000000000000000000000000060003514156050578060005260206000f35b3660008037600080366000845af43d6000803e60008114156070573d6000fd5b3d6000f3fea264697066735822122003d1488ee65e08fa41e58e888a9865554c535f2c77126a82cb4c0f917f31441364736f6c63430007060033";
     string internal constant DEPLOY_DIR = "/../docs/portal9/deploy/";
     bytes internal mockCode;
+    bytes internal moduleCode;
     string internal committedJson;
 
     function setUp() public {
@@ -204,9 +233,12 @@ contract R10SafePinTest is Test {
         vm.etch(SINGLETON_150, mockCode);
         vm.etch(HANDLER, HANDLER_CODE);
         vm.etch(HANDLER_150, HANDLER_150_CODE);
-        vm.etch(MOD1, hex"6001");
-        vm.etch(MOD2, hex"6002");
-        vm.etch(MOD3, hex"6003");
+        moduleCode = address(new R10MockModule()).code;
+        address[3] memory mods = [MOD1, MOD2, MOD3];
+        for (uint256 i; i < 3; ++i) {
+            vm.etch(mods[i], moduleCode);
+            R10MockModule(mods[i]).set(ROTATED, false); // a key that is not the denied one, not paused
+        }
         h.setStandIns(
             [SINGLETON, SINGLETON_150],
             [HANDLER, HANDLER_150],
@@ -288,8 +320,19 @@ contract R10SafePinTest is Test {
         c.pinModules = _mods(MOD1, MOD2);
         c.pinModuleCodeHashes = new bytes32[](2);
         (c.pinModuleCodeHashes[0], c.pinModuleCodeHashes[1]) = (MOD1.codehash, MOD2.codehash);
+        _keys(c, 2, "paused()");
         c.safeNonceBase = 16;
         h.setExpectedSafeNonce(16); // the nonce base: stage A and B's expectation for the pinned Safe
+    }
+
+    /// @dev n modules' key checks: `signer()` must not be DENIED unless `off` ("" for none) answers true.
+    function _keys(Portal9Cfg memory c, uint256 n, string memory off) internal pure {
+        c.pinKeyGetters = new string[](n);
+        c.pinDeniedKeys = new address[](n);
+        c.pinOffGetters = new string[](n);
+        for (uint256 i; i < n; ++i) {
+            (c.pinKeyGetters[i], c.pinDeniedKeys[i], c.pinOffGetters[i]) = ("signer()", DENIED, off);
+        }
     }
 
     function _passes(Portal9Cfg memory c) internal view {
@@ -333,6 +376,7 @@ contract R10SafePinTest is Test {
         Portal9Cfg memory c = _cfg(SAFE);
         c.pinModules = new address[](0);
         c.pinModuleCodeHashes = new bytes32[](0);
+        _keys(c, 0, "");
         s.setModules(new address[](0));
         _passes(c);
         address[] memory one = new address[](1);
@@ -364,13 +408,62 @@ contract R10SafePinTest is Test {
         _refuses(c, 3);
     }
 
+    /// @notice Other code at a pinned module (it still answers its key and off switch the same) is refused, as is no
+    ///         code.
     function test_R10_aModulesCodeHashChangeIsRefused() public {
         _safe(SAFE);
         Portal9Cfg memory c = _cfg(SAFE);
-        vm.etch(MOD2, hex"6009");
+        vm.etch(MOD2, address(new R10MockModuleSibling()).code);
+        assertEq(R10MockModule(MOD2).signer(), ROTATED, "the sibling answers the same key");
         _refuses(c, 3);
         vm.etch(MOD2, "");
         _refuses(c, 3);
+    }
+
+    /// @notice A kept module's code hash does not pin the key in its storage: its denied (leaked) key must be off. The
+    ///         denied key, not paused: refused. Paused: admitted. Rotated: admitted. No off switch pinned: refused while
+    ///         the key is the denied one. A getter that does not answer: refused unless paused.
+    function test_R10_aKeptModulesDeniedKeyMustBeOff() public {
+        _safe(SAFE);
+        Portal9Cfg memory c = _cfg(SAFE);
+        (string memory modulesWhy,,,) = h.constants();
+        R10MockModule(MOD2).set(DENIED, false);
+        (bool[] memory ok, string[] memory what) = h.safeChecks(c);
+        assertFalse(ok[3], "the denied key, not paused");
+        assertEq(what[3], modulesWhy);
+        _refuses(c, 3);
+        R10MockModule(MOD2).set(DENIED, true);
+        _passes(c); // paused
+        R10MockModule(MOD2).set(ROTATED, false);
+        _passes(c); // rotated
+        Portal9Cfg memory noOff = _cfg(SAFE);
+        _keys(noOff, 2, "");
+        _passes(noOff);
+        R10MockModule(MOD2).set(DENIED, true);
+        _refuses(noOff, 3); // paused, but no off switch is pinned: the denied key alone decides
+        Portal9Cfg memory badGetter = _cfg(SAFE);
+        badGetter.pinKeyGetters[1] = "keeper()"; // the module has none: no answer
+        R10MockModule(MOD2).set(ROTATED, false);
+        _refuses(badGetter, 3);
+        R10MockModule(MOD2).set(ROTATED, true);
+        _passes(badGetter); // unreadable key, but switched off
+    }
+
+    /// @notice expectedLiveNonce is nonce() before bundle 1 (transactions 0 .. 15 reviewed at 16), and bundle 1's own
+    ///         Safe tx nonce: stage A expects exactly 16, refuses 15 and 17; after bundle 1 the checker's 17 is base + 1.
+    function test_R10_expectedLiveNonceIsTheLiveNonceAndBundle1sNonce() public {
+        R10MockSafe s = _safe(SAFE);
+        Portal9Cfg memory c = _cfg(SAFE);
+        R10StageA a = new R10StageA();
+        assertEq(a.expectedOf(c), c.safeNonceBase, "stage A expects the pin's expectedLiveNonce");
+        h.setExpectedSafeNonce(a.expectedOf(c));
+        _passes(c);
+        s.setNonce(15);
+        _refuses(c, 14);
+        s.setNonce(17);
+        _refuses(c, 14);
+        h.setExpectedSafeNonce(c.safeNonceBase + 1); // bundle 1 (Safe tx nonce 16) executed
+        _passes(c);
     }
 
     function test_R10_aListThatDoesNotEndAtTheSentinelIsRefused() public {
@@ -530,7 +623,7 @@ contract R10SafePinTest is Test {
     /// @notice `_requireNonNull` refuses a malformed pin of the owner-ruled Safe.
     function test_R10_aMalformedPinIsRefused() public {
         (string memory badShape,,,,) = h.pinWhys();
-        for (uint256 i; i < 10; ++i) {
+        for (uint256 i; i < 14; ++i) {
             Portal9Cfg memory c = _cfg(SAFE);
             if (i == 0) c.pinVersion = "1.5.0";
             if (i == 1) c.pinSingleton = SINGLETON_150; // not a canonical v1.4.1 singleton
@@ -542,6 +635,10 @@ contract R10SafePinTest is Test {
             if (i == 7) c.pinModules[1] = address(0x1); // the sentinel
             if (i == 8) c.pinModuleCodeHashes[1] = keccak256("");
             if (i == 9) c.pinModuleCodeHashes = new bytes32[](1);
+            if (i == 10) c.pinKeyGetters = new string[](1);
+            if (i == 11) c.pinDeniedKeys[0] = address(0);
+            if (i == 12) c.pinKeyGetters[0] = "";
+            if (i == 13) c.pinOffGetters = new string[](3);
             vm.expectRevert(bytes(badShape));
             h.requireNonNull(c);
         }
@@ -559,7 +656,7 @@ contract R10SafePinTest is Test {
             assertTrue(c.safePinned);
             assertEq(c.pinSafe, ArcK.PINNED_OPS_SAFE);
             assertEq(c.pinSafe, c.safe);
-            assertEq(c.safeNonceBase, vm.parseJsonUint(committedJson, ".safePin.reviewedThroughNonce"));
+            assertEq(c.safeNonceBase, vm.parseJsonUint(committedJson, ".safePin.expectedLiveNonce"));
             assertEq(c.pinModules.length, c.pinModuleCodeHashes.length);
             assertEq(c.pinOwners.length, vm.parseJsonAddressArray(committedJson, ".addresses.safeOwners").length);
             h.requireNonNull(c);

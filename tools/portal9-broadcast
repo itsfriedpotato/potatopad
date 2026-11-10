@@ -345,7 +345,7 @@ CANARY_NAME, CANARY_SYMBOL, CANARY_SALT_NS = "Portal9 Canary", "CNRY", "argus.po
 USDC_SAFE_NONCE = 11  # AF-86 item 6: runbook 12.5's Safe nonce with the committed canary set (run A17: seven canaries,
 #   the fund at Safe tx nonce 10, so nonce() 11 at 12.5; 12 with eight in run A12, 13 with nine before). The canary manifest's
 #   fund.nonceAfter is the source (`safe_nonce` reads it when the file exists); --safe-nonce overrides both. Round 10:
-#   the fallback is the nonce base (the pinned Safe's safePin.reviewedThroughNonce, else 0) + this.
+#   the fallback is the nonce base (the pinned Safe's safePin.expectedLiveNonce, else 0) + this.
 DEADLINE_SECONDS = 3600  # `_buy`: the Permit2 expiration and the router deadline, block time + 1 hours
 V4_SWAP, V4_ACTIONS = b"\x10", b"\x06\x0c\x0f"  # SWAP_EXACT_IN_SINGLE, SETTLE_ALL, TAKE_ALL
 DYNAMIC_FEE, TICK_SPACING = 0x800000, 200  # `_key`

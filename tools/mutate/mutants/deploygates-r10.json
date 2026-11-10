@@ -96,6 +96,24 @@
    "replace": "                && c.pinModuleCodeHashes[i] != bytes32(0);"
   },
   {
+   "id": "R10-17",
+   "desc": "a kept module's denied key is not checked",
+   "find": "            if (!_moduleKeyOff(m[i], c.pinKeyGetters[i], c.pinDeniedKeys[i], c.pinOffGetters[i])) return false;",
+   "replace": "            require(true);"
+  },
+  {
+   "id": "R10-18",
+   "desc": "a kept module's key may be the denied (leaked) key",
+   "find": "            if (w >> 160 == 0 && address(uint160(w)) != denied) return true;",
+   "replace": "            if (w >> 160 == 0) return true;"
+  },
+  {
+   "id": "R10-19",
+   "desc": "a kept module's off switch is ignored (paused does not count)",
+   "find": "        return s && r.length == 32 && abi.decode(r, (uint256)) == 1;",
+   "replace": "        return false;"
+  },
+  {
    "id": "R10-16",
    "desc": "the exemption is never applied (buybackWallet refused as an owner of the pinned Safe)",
    "find": "            if (c.buybackWallet != address(0) && owners[i] == c.buybackWallet && !buybackExempt) ok[12] = false;",

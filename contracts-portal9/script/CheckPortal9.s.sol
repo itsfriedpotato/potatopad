@@ -657,7 +657,7 @@ contract CheckPortal9PreWire is Portal9Checker {
     }
 
     /// @dev Round 10: with no `PORTAL9_SAFE_NONCE`, the nonce base (`_safeNonceBaseOf`: 0 for a fresh Safe, as above;
-    ///      the pinned Safe's `.safePin.reviewedThroughNonce` for it). Set, it is the absolute nonce, as before.
+    ///      the pinned Safe's `.safePin.expectedLiveNonce` for it). Set, it is the absolute nonce, as before.
     function _expectedSafeNonceOf(Portal9Cfg memory c) internal view override returns (uint256) {
         return vm.envOr(SAFE_NONCE_ENV, _safeNonceBaseOf(c));
     }

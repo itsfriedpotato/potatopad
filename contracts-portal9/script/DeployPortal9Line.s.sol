@@ -39,7 +39,7 @@ contract DeployPortal9Line is Portal9DeployBase {
     }
 
     /// @dev Round 10: 0 transactions of the deploy's own, above the nonce base (`_safeNonceBaseOf`: 0 for a fresh Safe,
-    ///      as before, and the pinned Safe's `.safePin.reviewedThroughNonce` for it: everything before it reviewed).
+    ///      as before, and the pinned Safe's `.safePin.expectedLiveNonce` for it: its transactions 0 .. base - 1 reviewed).
     function _expectedSafeNonceOf(Portal9Cfg memory c) internal pure override returns (uint256) {
         return _safeNonceBaseOf(c) + _expectedSafeNonce();
     }

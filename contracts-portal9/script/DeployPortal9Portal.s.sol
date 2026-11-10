@@ -60,7 +60,7 @@ contract DeployPortal9Portal is Portal9LinkedBuild {
     }
 
     /// @dev Round 10: as stage A, the nonce base (`_safeNonceBaseOf`: 0 for a fresh Safe, the pinned Safe's
-    ///      `.safePin.reviewedThroughNonce` for it).
+    ///      `.safePin.expectedLiveNonce` for it).
     function _expectedSafeNonceOf(Portal9Cfg memory c) internal pure override returns (uint256) {
         return _safeNonceBaseOf(c) + _expectedSafeNonce();
     }

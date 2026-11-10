@@ -20,14 +20,22 @@ tools honour it only while every pinned fact matches the chain:
   modules,              getModulesPaginated(SENTINEL, n + 1) answers exactly these, in list order, then the sentinel,
   moduleCodeHashes      and each one's EXTCODEHASH is its pinned hash. EMPTY is valid: then the no-module check runs as
                         for a fresh Safe
-  reviewedThroughNonce  the Safe's history was reviewed through this nonce(): it is the deploy's nonce BASE. The deploy's
-                        Safe transaction k (k = 0..14: bundle 1, bundle 2, setSignerSet, the seven canaries, the fund,
-                        the claims, the unpause, 12.11a, 12.11b) signs at Safe tx nonce base + k, and before bundle 1
-                        the live nonce() must EQUAL the base (above it: transactions nobody reviewed)
-  reviewedThroughBlock  module executions do not move nonce(): no log the Safe emitted after this block may be anything
-                        but an owner transaction's (ExecutionSuccess / ExecutionFailure / SafeMultiSigTransaction), an
-                        incoming transfer (SafeReceived) or an owner's approveHash (ApproveHash); a module execution,
-                        an owner, threshold, module, guard, handler or singleton change, or any other log is refused
+  moduleKeyGetters,     one entry per module: a kept module's key must be off. Its getter (a no-argument view
+  moduleDeniedKeys,     answering an address, e.g. "signer()") must not answer the denied key (a leaked key), unless its
+  moduleOffGetters      off getter (a no-argument view answering a bool, e.g. "paused()"; "" for none) answers true.
+                        A code hash pins the code, not the key in its storage
+  expectedLiveNonce     the Safe's nonce() when the history was reviewed: transactions 0 .. expectedLiveNonce - 1 were
+                        reviewed, and the next one, Safe tx nonce expectedLiveNonce, is bundle 1. It is the deploy's
+                        nonce BASE: the deploy's Safe transaction k (k = 0..14: bundle 1, bundle 2, setSignerSet, the
+                        seven canaries, the fund, the claims, the unpause, 12.11a, 12.11b) signs at Safe tx nonce
+                        base + k, and before bundle 1 the live nonce() must EQUAL the base (above it: a transaction
+                        nobody reviewed)
+  reviewedThroughBlock  module executions do not move nonce(): before bundle 1, the Safe's only logs after this block
+                        may be SafeReceived (value sent to it). Anything else (an owner transaction, a module execution,
+                        an approveHash, an owner, threshold, module, guard, handler or singleton change, a signed
+                        message, any log delegatecalled code wrote) is refused. The scan reads bounded ranges and fails
+                        closed on any error or malformed answer. After bundle 1 the deploy's own transactions emit
+                        logs, so from there the exact nonce and the module set carry it (the scan does not run)
 
 Unchanged for the pinned Safe: the guard and the module guard empty, the proxy's own code, the singleton's and the
 handler's code hashes, v1.4.1 only, the creation transaction (safe_creation.py), and every other operational key
@@ -49,34 +57,28 @@ PIN_KEY = "safePin"
 PINNED_OPS_SAFE = arc_constants.PINNED_OPS_SAFE
 PIN_VERSION = "1.4.1"  # safe_creation.DEPLOY_SAFE_VERSION (round 8 T2; test_safe_pin holds the two equal)
 REQUIRED = ("safe", "singleton", "version", "owners", "threshold", "fallbackHandler", "modules", "moduleCodeHashes",
-            "reviewedThroughNonce", "reviewedThroughBlock")
+            "moduleKeyGetters", "moduleDeniedKeys", "moduleOffGetters", "expectedLiveNonce", "reviewedThroughBlock")
 TEXT = ("_comment", "ruling")
 ZERO = "0x" + "00" * 20
 SENTINEL = "0x" + "00" * 19 + "01"
 EMPTY_CODE_HASH = "0x" + keccak256(b"").hex()
+GETTER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\(\)")
 # The slots the forge gate reads (Portal9DeployBase.sol SAFE_GUARD_SLOT / SAFE_MODULE_GUARD_SLOT /
 # SAFE_FALLBACK_HANDLER_SLOT; safe-smart-account GuardManager, ModuleManager v1.5.0, FallbackManager).
 GUARD_SLOT = "0x4a204f620c8c5ccdca3fd54d003badd85ba500436a431f0cbda4f558c93c34c8"
 MODULE_GUARD_SLOT = "0xb104e0b93118902c651344349b610029d694cfdec91c589c91ebafbcd0289947"
 HANDLER_SLOT = "0x6c9a6c4a39284e37ed1cf53d337577d14212a4870fb976a4366c693b939918d5"
-# reviewedThroughBlock: the only logs the Safe may emit after it (safe-smart-account v1.4.1 Safe / SafeL2 /
-# OwnerManager): an owner transaction (its nonce() moves, checked against the base), an incoming transfer, an owner's
-# approveHash. Anything else is refused: ExecutionFromModuleSuccess / Failure and SafeModuleTransaction (a module
-# executed: nonce() does not move), AddedOwner, RemovedOwner, ChangedThreshold, EnabledModule, DisabledModule,
-# ChangedGuard, ChangedModuleGuard, ChangedFallbackHandler, ChangedMasterCopy, SignMsg, and any log delegatecalled code
-# wrote under the Safe's address.
-ALLOWED_LOGS = {
-    topic("ExecutionSuccess(bytes32,uint256)"): "ExecutionSuccess",
-    topic("ExecutionFailure(bytes32,uint256)"): "ExecutionFailure",
+# reviewedThroughBlock: the only log the Safe may emit after it, before bundle 1 (safe-smart-account v1.4.1 Safe).
+ALLOWED_LOGS = {topic("SafeReceived(address,uint256)"): "SafeReceived"}
+KNOWN_LOGS = {
+    topic("ExecutionSuccess(bytes32,uint256)"): "ExecutionSuccess (an owner transaction)",
+    topic("ExecutionFailure(bytes32,uint256)"): "ExecutionFailure (an owner transaction)",
     topic("SafeMultiSigTransaction(address,uint256,bytes,uint8,uint256,uint256,uint256,address,address,bytes,bytes)"):
-        "SafeMultiSigTransaction",
-    topic("SafeReceived(address,uint256)"): "SafeReceived",
+        "SafeMultiSigTransaction (an owner transaction)",
     topic("ApproveHash(bytes32,address)"): "ApproveHash",
-}
-KNOWN_REFUSED_LOGS = {
-    topic("ExecutionFromModuleSuccess(address)"): "ExecutionFromModuleSuccess",
-    topic("ExecutionFromModuleFailure(address)"): "ExecutionFromModuleFailure",
-    topic("SafeModuleTransaction(address,address,uint256,bytes,uint8)"): "SafeModuleTransaction",
+    topic("ExecutionFromModuleSuccess(address)"): "ExecutionFromModuleSuccess (a module executed)",
+    topic("ExecutionFromModuleFailure(address)"): "ExecutionFromModuleFailure (a module executed)",
+    topic("SafeModuleTransaction(address,address,uint256,bytes,uint8)"): "SafeModuleTransaction (a module executed)",
     topic("AddedOwner(address)"): "AddedOwner",
     topic("RemovedOwner(address)"): "RemovedOwner",
     topic("ChangedThreshold(uint256)"): "ChangedThreshold",
@@ -88,6 +90,7 @@ KNOWN_REFUSED_LOGS = {
     topic("ChangedMasterCopy(address)"): "ChangedMasterCopy",
     topic("SignMsg(bytes32)"): "SignMsg",
 }
+LOG_CHUNK = 2_000  # blocks per eth_getLogs request (rpc.py DEFAULT_LOG_RANGE, the official host's cap)
 
 
 def is_address(v):
@@ -170,11 +173,21 @@ def problems(cfg):
             and len({m.lower() for m in mods}) == len(mods)
             and not any(m.lower() in (ZERO, SENTINEL) for m in mods)):
         add(f"{PIN_KEY}.modules {mods!r} is not a list of distinct addresses (none zero or the sentinel 0x1; [] is valid)")
-    elif not (isinstance(hashes, list) and len(hashes) == len(mods) and all(_is_hash(h) for h in hashes)
-              and not any(h.lower() in ("0x" + "00" * 32, EMPTY_CODE_HASH) for h in hashes)):
-        add(f"{PIN_KEY}.moduleCodeHashes {hashes!r} is not one 32-byte runtime code hash per module (none zero, none "
-            "the empty code's)")
-    for k in ("reviewedThroughNonce", "reviewedThroughBlock"):
+    else:
+        if not (isinstance(hashes, list) and len(hashes) == len(mods) and all(_is_hash(h) for h in hashes)
+                and not any(h.lower() in ("0x" + "00" * 32, EMPTY_CODE_HASH) for h in hashes)):
+            add(f"{PIN_KEY}.moduleCodeHashes {hashes!r} is not one 32-byte runtime code hash per module (none zero, "
+                "none the empty code's)")
+        kg, dk, og = pin.get("moduleKeyGetters"), pin.get("moduleDeniedKeys"), pin.get("moduleOffGetters")
+        if not (isinstance(kg, list) and len(kg) == len(mods)
+                and all(isinstance(g, str) and GETTER.fullmatch(g) for g in kg)):
+            add(f"{PIN_KEY}.moduleKeyGetters {kg!r} is not one no-argument getter per module, e.g. \"signer()\"")
+        if not (isinstance(dk, list) and len(dk) == len(mods) and all(is_address(k) and k.lower() != ZERO for k in dk)):
+            add(f"{PIN_KEY}.moduleDeniedKeys {dk!r} is not one non-zero denied key per module")
+        if not (isinstance(og, list) and len(og) == len(mods)
+                and all(isinstance(g, str) and (g == "" or GETTER.fullmatch(g)) for g in og)):
+            add(f"{PIN_KEY}.moduleOffGetters {og!r} is not one no-argument bool getter (or \"\") per module")
+    for k in ("expectedLiveNonce", "reviewedThroughBlock"):
         if k in pin and not _uint(pin[k]):
             add(f"{PIN_KEY}.{k} {pin[k]!r} is not a whole number")
     return p
@@ -187,9 +200,9 @@ def honoured(cfg):
 
 
 def nonce_base(cfg):
-    """The deploy's Safe nonce base: the pin's reviewedThroughNonce when it is honoured, else 0 (a fresh Safe; also a
-    pin with a problem, so the nonce checks keep expecting 0 and refuse a used Safe)."""
-    return cfg[PIN_KEY]["reviewedThroughNonce"] if honoured(cfg) else 0
+    """The deploy's Safe nonce base: the pin's expectedLiveNonce when it is honoured, else 0 (a fresh Safe; also a pin
+    with a problem, so the nonce checks keep expecting 0 and refuse a used Safe). Bundle 1 signs at this nonce."""
+    return cfg[PIN_KEY]["expectedLiveNonce"] if honoured(cfg) else 0
 
 
 def buyback_owner_exempt(cfg):
@@ -216,10 +229,53 @@ def decode_modules(ret):
     return [m.lower() for m in mods], nxt.lower()
 
 
-def live_problems(cfg, rpc, block="latest", head=None):
+def _word(ret):
+    """One ABI word as an int, or None when the answer is not exactly 32 bytes."""
+    raw = bytes.fromhex((ret or "0x")[2:]) if isinstance(ret, str) and ret.startswith("0x") else b""
+    return int.from_bytes(raw, "big") if len(raw) == 32 else None
+
+
+def key_problem(module, getter, denied, off_getter, call_at):
+    """A kept module's key: `getter` must answer an address other than `denied`, unless `off_getter` ("" for none)
+    answers true. `call_at(to, data)` returns the eth_call's hex answer (or raises RpcError: a problem, fail closed).
+    None when the key is off."""
+    def read(sig):
+        try:
+            return _word(call_at(module, selector(sig)))
+        except RpcError:
+            return None
+    w = read(getter)
+    if w is not None and w >> 160 == 0 and w != int(denied, 16):
+        return None
+    if off_getter and read(off_getter) == 1:
+        return None
+    key = "no answer" if w is None else ("0x%040x" % w if w >> 160 == 0 else "not an address")
+    off = f"; {off_getter} is not true" if off_getter else "; it has no off switch pinned"
+    return (f"module {module}'s {getter} is {key}, the denied key {denied} or unreadable{off}: a kept module's leaked "
+            "key must be off (round 10)")
+
+
+def scan_logs(rpc, safe, frm, to, chunk=LOG_CHUNK):
+    """Every log of `safe` in [frm, to], read in bounded ranges of `chunk` blocks. Raises ValueError on an answer that
+    is not a list (a null included): the caller refuses, never skips."""
+    out = []
+    b = frm
+    while b <= to:
+        e = min(b + chunk - 1, to)
+        got = rpc.call("eth_getLogs", [{"address": safe, "fromBlock": hex(b), "toBlock": hex(e)}], cache=False)
+        if not isinstance(got, list):
+            raise ValueError(f"eth_getLogs [{b:,}, {e:,}] answered {type(got).__name__}, not a list")
+        out.extend(got)
+        b = e + 1
+    return out
+
+
+def live_problems(cfg, rpc, block="latest", head=None, before_bundle1=True):
     """Every pinned fact against the chain ([] with no pin). `rpc` is rpc.Rpc (read-only); `head` the block number the
-    log scan ends at (default: eth_blockNumber). A pin with an offline problem is one problem here: nothing is read. An
-    inert pin (another Safe's) reads nothing: the fresh-Safe checks apply."""
+    log scan ends at (default: eth_blockNumber). `before_bundle1` (the preflight's expected nonce() is the base) runs
+    the reviewedThroughBlock scan; after bundle 1 the deploy's own transactions emit logs, so it does not run. A pin
+    with an offline problem is one problem here: nothing is read. An inert pin (another Safe's) reads nothing: the
+    fresh-Safe checks apply."""
     if not present(cfg) or (isinstance(cfg[PIN_KEY], dict) and is_address(cfg[PIN_KEY].get("safe")) and not applies(cfg)):
         return []
     if problems(cfg):
@@ -230,8 +286,11 @@ def live_problems(cfg, rpc, block="latest", head=None):
     p = []
     add = p.append
 
+    def call_at(to, data):
+        return rpc.call("eth_call", [{"to": to, "data": data}, block], cache=False)
+
     def call(sig, args=""):
-        return rpc.call("eth_call", [{"to": safe, "data": selector(sig) + args}, block], cache=False)
+        return call_at(safe, selector(sig) + args)
 
     def slot(s):
         return rpc.call("eth_getStorageAt", [safe, s, block], cache=False)
@@ -266,22 +325,28 @@ def live_problems(cfg, rpc, block="latest", head=None):
             add(f"the Safe's modules on chain {mods} (next {nxt}) are not exactly the pinned {want}, in that order, then "
                 "the sentinel 0x1")
         else:
-            for m, h in zip(want, pin["moduleCodeHashes"]):
+            for i, (m, h) in enumerate(zip(want, pin["moduleCodeHashes"])):
                 got = code_hash(m)
                 if got != h.lower():
                     add(f"module {m}'s runtime code hash is {got}, not the pinned {h}")
-        rtb = pin["reviewedThroughBlock"]
-        end = head if head is not None else int(rpc.call("eth_blockNumber", [], cache=False), 16)
-        if rtb > end:
-            add(f"{PIN_KEY}.reviewedThroughBlock {rtb:,} is above the head {end:,}")
-        elif rtb < end:
-            for lg in rpc.logs(safe, [], rtb + 1, end):
-                t0 = (lg.get("topics") or [None])[0]
-                t0 = t0.lower() if isinstance(t0, str) else t0
-                if t0 not in ALLOWED_LOGS:
-                    what = KNOWN_REFUSED_LOGS.get(t0, f"an unknown log (topic0 {t0})")
-                    add(f"the Safe emitted {what} at block {int(lg['blockNumber'], 16):,} (tx {lg.get('transactionHash')}), "
-                        f"after the reviewed block {rtb:,}: review it and move {PIN_KEY}.reviewedThroughBlock (round 10)")
-    except (RpcError, ValueError, TypeError, KeyError, IndexError) as e:
+                why = key_problem(m, pin["moduleKeyGetters"][i], pin["moduleDeniedKeys"][i],
+                                  pin["moduleOffGetters"][i], call_at)
+                if why:
+                    add(why)
+        if before_bundle1:
+            rtb = pin["reviewedThroughBlock"]
+            end = head if head is not None else int(rpc.call("eth_blockNumber", [], cache=False), 16)
+            if rtb > end:
+                add(f"{PIN_KEY}.reviewedThroughBlock {rtb:,} is above the head {end:,}")
+            elif rtb < end:
+                for lg in scan_logs(rpc, safe, rtb + 1, end):
+                    t0 = (lg.get("topics") or [None])[0]
+                    t0 = t0.lower() if isinstance(t0, str) else t0
+                    if t0 not in ALLOWED_LOGS:
+                        what = KNOWN_LOGS.get(t0, f"an unknown log (topic0 {t0})")
+                        add(f"the Safe emitted {what} at block {int(lg['blockNumber'], 16):,} (tx "
+                            f"{lg.get('transactionHash')}), after the reviewed block {rtb:,}: review it and move "
+                            f"{PIN_KEY}.reviewedThroughBlock (round 10)")
+    except (RpcError, ValueError, TypeError, KeyError, IndexError, AttributeError) as e:
         add(f"the pinned Safe's live checks could not read the chain: {type(e).__name__}: {e}")
     return p

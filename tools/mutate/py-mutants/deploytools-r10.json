@@ -1,5 +1,5 @@
 {
- "_comment": "Round 10 (owner ruling 2026-11-09): the Python half of the pinned Safe (tools/deploy-config/safe_pin.py, its use in preflight.py, remeasure.py, measure.py, tools/portal9-deploy and tools/portal9-broadcast). One guard per mutant; killed by tools/deploy-config/test_safe_pin.py.",
+ "_comment": "Round 10 (owner ruling 2026-11-09): the Python half of the pinned Safe (tools/deploy-config/safe_pin.py, its use in preflight.py, remeasure.py, measure.py, tools/portal9-deploy and tools/portal9-broadcast). Includes the kept modules' denied-key check and the before-bundle-1 log scan (the lead's follow-up). One guard per mutant; killed by tools/deploy-config/test_safe_pin.py.",
  "tests": [
   "python3",
   "-m",
@@ -91,29 +91,29 @@
   {
    "id": "R10P-12",
    "file": "tools/deploy-config/safe_pin.py",
-   "find": "                if t0 not in ALLOWED_LOGS:\n",
-   "replace": "                if False:\n",
+   "find": "                    if t0 not in ALLOWED_LOGS:\n",
+   "replace": "                    if False:\n",
    "desc": "a module execution (or any log) after the reviewed block is admitted"
   },
   {
    "id": "R10P-13",
    "file": "tools/deploy-config/safe_pin.py",
-   "find": "        elif rtb < end:\n",
-   "replace": "        elif False:\n",
+   "find": "            elif rtb < end:\n",
+   "replace": "            elif False:\n",
    "desc": "the Safe's logs after the reviewed block are never read"
   },
   {
    "id": "R10P-14",
    "file": "tools/deploy-config/safe_pin.py",
-   "find": "    return cfg[PIN_KEY][\"reviewedThroughNonce\"] if honoured(cfg) else 0\n",
+   "find": "    return cfg[PIN_KEY][\"expectedLiveNonce\"] if honoured(cfg) else 0\n",
    "replace": "    return 0\n",
    "desc": "the nonce base is always 0"
   },
   {
    "id": "R10P-15",
    "file": "tools/deploy-config/safe_pin.py",
-   "find": "              and not any(h.lower() in (\"0x\" + \"00\" * 32, EMPTY_CODE_HASH) for h in hashes)):\n",
-   "replace": "              ):\n",
+   "find": "                and not any(h.lower() in (\"0x\" + \"00\" * 32, EMPTY_CODE_HASH) for h in hashes)):\n",
+   "replace": "                ):\n",
    "desc": "a module pinned with a zero or the empty code's hash is admitted"
   },
   {
@@ -192,6 +192,48 @@
    "find": "        return (pd.safe_pin.nonce_base(cfg) if cfg is not None else pd.safe_nonce_base()) + USDC_SAFE_NONCE\n",
    "replace": "        return USDC_SAFE_NONCE\n",
    "desc": "12.5's fallback nonce ignores the base"
+  },
+  {
+   "id": "R10P-27",
+   "file": "tools/deploy-config/safe_pin.py",
+   "find": "    if w is not None and w >> 160 == 0 and w != int(denied, 16):\n",
+   "replace": "    if w is not None and w >> 160 == 0:\n",
+   "desc": "a kept module's key may be the denied (leaked) key"
+  },
+  {
+   "id": "R10P-28",
+   "file": "tools/deploy-config/safe_pin.py",
+   "find": "    if off_getter and read(off_getter) == 1:\n",
+   "replace": "    if off_getter:\n",
+   "desc": "a module with an off getter counts as off whatever it answers"
+  },
+  {
+   "id": "R10P-29",
+   "file": "tools/deploy-config/safe_pin.py",
+   "find": "                if why:\n                    add(why)\n",
+   "replace": "                if False:\n                    add(why)\n",
+   "desc": "the kept modules' key check is never reported"
+  },
+  {
+   "id": "R10P-30",
+   "file": "tools/deploy-config/safe_pin.py",
+   "find": "        if before_bundle1:\n",
+   "replace": "        if True:\n",
+   "desc": "the reviewedThroughBlock scan runs after bundle 1 too (the deploy's own logs refuse the extension)"
+  },
+  {
+   "id": "R10P-31",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "before_bundle1=safe_nonce == safe_pin.nonce_base(cfg))",
+   "replace": "before_bundle1=True)",
+   "desc": "the preflight scans the logs whatever the expected nonce"
+  },
+  {
+   "id": "R10P-32",
+   "file": "tools/deploy-config/safe_pin.py",
+   "find": "        if not isinstance(got, list):\n",
+   "replace": "        if False:\n",
+   "desc": "a null eth_getLogs answer is not named as such"
   }
  ]
 }

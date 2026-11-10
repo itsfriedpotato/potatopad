@@ -90,7 +90,11 @@ struct Portal9Cfg {
     address pinFallbackHandler; // `.safePin.fallbackHandler`: the handler slot exactly
     address[] pinModules; // `.safePin.modules`: getModulesPaginated exactly, in order ([] = no module, as a fresh Safe)
     bytes32[] pinModuleCodeHashes; // `.safePin.moduleCodeHashes`: each module's EXTCODEHASH
-    uint256 safeNonceBase; // `.safePin.reviewedThroughNonce` (0 with no pin): the deploy's Safe tx k is at base + k
+    string[] pinKeyGetters; // `.safePin.moduleKeyGetters`: each module's key getter, e.g. "signer()"
+    address[] pinDeniedKeys; // `.safePin.moduleDeniedKeys`: the key it must not answer (a leaked key) ...
+    string[] pinOffGetters; // `.safePin.moduleOffGetters`: ... unless this bool getter answers true ("" for none)
+    uint256 safeNonceBase; // `.safePin.expectedLiveNonce` (0 with no pin): nonce() before bundle 1, history 0 .. base - 1
+    //                        reviewed; the deploy's Safe tx k (k = 0 is bundle 1) signs at base + k
 }
 
 /// @notice (j) M's ruling 1: the canonical safeChecks rows the gate admits (`_safeCanon`; production: the generated
@@ -195,15 +199,15 @@ abstract contract Portal9DeployBase is Script {
     uint256 internal constant SAFE_NONCE_UNSET = type(uint256).max;
     // Round 10 (owner ruling 2026-11-09, runbook §5.1): the pinned Safe's refusals (`.safePin`, safe_pin.py).
     string internal constant PIN_MODULES_WHY =
-        "Portal9: the Safe's modules are not exactly safePin.modules, in list order, each with its safePin.moduleCodeHashes entry (round 10, owner ruling)";
+        "Portal9: the Safe's modules are not exactly safePin.modules, in list order, each with its safePin.moduleCodeHashes entry and its denied key off (round 10, owner ruling)";
     string internal constant PIN_HOT_OWNER_WHY =
         "Portal9: a config hotKeys entry, the canaryTrader, the keeper, or the buybackWallet while the Safe's owners are not exactly safePin.owners, is an owner of the Safe (7, IA-R3c, PH-6; round 10)";
     string internal constant PIN_NONCE_WHY =
-        "Portal9: the Safe's nonce() is not the expected number (safePin.reviewedThroughNonce + the deploy's Safe transactions so far: the base at stages A and B; PORTAL9_SAFE_NONCE for the checker and the canary) (IA-F3b; round 10)";
+        "Portal9: the Safe's nonce() is not the expected number (safePin.expectedLiveNonce + the deploy's Safe transactions so far: the base at stages A and B; PORTAL9_SAFE_NONCE for the checker and the canary) (IA-F3b; round 10)";
     string internal constant PIN_NOT_RULED =
         "Portal9: config safePin pins addresses.safe, which is not Portal9ArcConstants.PINNED_OPS_SAFE (round 10: only the owner-ruled Safe can be pinned)";
     string internal constant PIN_BAD_SHAPE =
-        "Portal9: config safePin is not a v1.4.1 canonical singleton, distinct owners with a threshold in [2, owners], a zero or canonical v1.4.1 fallback handler, and one non-zero code hash per distinct module (round 10)";
+        "Portal9: config safePin is not a v1.4.1 canonical singleton, distinct owners with a threshold in [2, owners], a zero or canonical v1.4.1 fallback handler, and per distinct module one non-zero code hash, a key getter, a non-zero denied key and an off getter (round 10)";
     string internal constant PIN_OWNERS_WHY =
         "Portal9: the Safe's owners are not exactly safePin.owners (round 10, owner ruling)";
     string internal constant PIN_THRESHOLD_WHY =
@@ -303,7 +307,10 @@ abstract contract Portal9DeployBase is Script {
         c.pinFallbackHandler = _addr(c.json, ".safePin.fallbackHandler");
         c.pinModules = vm.parseJsonAddressArray(c.json, ".safePin.modules"); // [] is allowed: no module
         c.pinModuleCodeHashes = vm.parseJsonBytes32Array(c.json, ".safePin.moduleCodeHashes");
-        c.safeNonceBase = vm.parseJsonUint(c.json, ".safePin.reviewedThroughNonce");
+        c.pinKeyGetters = vm.parseJsonStringArray(c.json, ".safePin.moduleKeyGetters");
+        c.pinDeniedKeys = vm.parseJsonAddressArray(c.json, ".safePin.moduleDeniedKeys");
+        c.pinOffGetters = vm.parseJsonStringArray(c.json, ".safePin.moduleOffGetters");
+        c.safeNonceBase = vm.parseJsonUint(c.json, ".safePin.expectedLiveNonce");
     }
 
     /// @notice v2.18 Q6: refuse to run while any required address is null or has no code where code is required.
@@ -1130,7 +1137,7 @@ abstract contract Portal9DeployBase is Script {
 
     /// @notice Round 10: the expected `nonce()` check 14 compares, for config `c`. Default: `_expectedSafeNonce()` (an
     ///         absolute nonce: `PORTAL9_SAFE_NONCE`, which the tools pass as base + k). Stages A and B override it with
-    ///         the nonce base (`_safeNonceBaseOf`: 0 for a fresh Safe, the pinned Safe's reviewedThroughNonce for it), as
+    ///         the nonce base (`_safeNonceBaseOf`: 0 for a fresh Safe, the pinned Safe's expectedLiveNonce for it), as
     ///         does the pre-wire check when no `PORTAL9_SAFE_NONCE` is set.
     function _expectedSafeNonceOf(Portal9Cfg memory) internal view virtual returns (uint256) {
         return _expectedSafeNonce();
@@ -1142,7 +1149,7 @@ abstract contract Portal9DeployBase is Script {
         return c.safePinned && c.pinSafe == c.safe;
     }
 
-    /// @notice Round 10: the deploy's Safe nonce base: the applying pin's `.safePin.reviewedThroughNonce`, else 0.
+    /// @notice Round 10: the deploy's Safe nonce base: the applying pin's `.safePin.expectedLiveNonce`, else 0.
     function _safeNonceBaseOf(Portal9Cfg memory c) internal pure returns (uint256) {
         return _pinApplies(c) ? c.safeNonceBase : 0;
     }
@@ -1166,10 +1173,12 @@ abstract contract Portal9DeployBase is Script {
     }
 
     /// @notice Round 10: `getModulesPaginated(SENTINEL, n + 1)` answers exactly the pin's n modules, in list order, then
-    ///         the sentinel (one more module, or a longer list, fails), and each one's EXTCODEHASH is its pinned hash.
+    ///         the sentinel (one more module, or a longer list, fails), each one's EXTCODEHASH is its pinned hash, and
+    ///         each one's key is off (`_moduleKeyOff`).
     function _pinnedModulesOk(Portal9Cfg memory c) internal view returns (bool) {
         uint256 n = c.pinModules.length;
-        if (c.pinModuleCodeHashes.length != n) return false;
+        if (c.pinModuleCodeHashes.length != n || c.pinKeyGetters.length != n || c.pinDeniedKeys.length != n) return false;
+        if (c.pinOffGetters.length != n) return false;
         (bool s, bytes memory r) =
             c.safe.staticcall(abi.encodeCall(ISafe141.getModulesPaginated, (SAFE_MODULES_SENTINEL, n + 1)));
         if (!s || r.length < 96) return false;
@@ -1177,8 +1186,28 @@ abstract contract Portal9DeployBase is Script {
         if (m.length != n || next != SAFE_MODULES_SENTINEL) return false;
         for (uint256 i; i < n; ++i) {
             if (m[i] != c.pinModules[i] || m[i].codehash != c.pinModuleCodeHashes[i]) return false;
+            if (!_moduleKeyOff(m[i], c.pinKeyGetters[i], c.pinDeniedKeys[i], c.pinOffGetters[i])) return false;
         }
         return true;
+    }
+
+    /// @notice Round 10: a kept module's key is off. A code hash pins the code, not the key in its storage: `getter`
+    ///         (a no-argument view answering an address) must answer an address other than `denied` (a leaked key),
+    ///         unless `offGetter` (a no-argument bool view; "" for none) answers true. A revert or a malformed answer
+    ///         is not off (fail closed).
+    function _moduleKeyOff(address module, string memory getter, address denied, string memory offGetter)
+        internal
+        view
+        returns (bool)
+    {
+        (bool s, bytes memory r) = module.staticcall(abi.encodeWithSelector(bytes4(keccak256(bytes(getter)))));
+        if (s && r.length == 32) {
+            uint256 w = abi.decode(r, (uint256));
+            if (w >> 160 == 0 && address(uint160(w)) != denied) return true;
+        }
+        if (bytes(offGetter).length == 0) return false;
+        (s, r) = module.staticcall(abi.encodeWithSelector(bytes4(keccak256(bytes(offGetter)))));
+        return s && r.length == 32 && abi.decode(r, (uint256)) == 1;
     }
 
     /// @dev Equal as sets with no duplicate: the same length and every `a` entry in `b` (and `b` has no duplicate,
@@ -1218,9 +1247,12 @@ abstract contract Portal9DeployBase is Script {
         }
         ok = ok && handlerOk && c.pinModuleCodeHashes.length == c.pinModules.length
             && _sameSet(c.pinModules, c.pinModules);
+        ok = ok && c.pinKeyGetters.length == c.pinModules.length && c.pinDeniedKeys.length == c.pinModules.length
+            && c.pinOffGetters.length == c.pinModules.length;
         for (uint256 i; i < c.pinModules.length && ok; ++i) {
             ok = c.pinModules[i] != address(0) && c.pinModules[i] != SAFE_MODULES_SENTINEL
                 && c.pinModuleCodeHashes[i] != bytes32(0) && c.pinModuleCodeHashes[i] != keccak256("");
+            ok = ok && bytes(c.pinKeyGetters[i]).length != 0 && c.pinDeniedKeys[i] != address(0);
         }
         require(ok, PIN_BAD_SHAPE);
     }
