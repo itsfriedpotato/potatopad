@@ -269,6 +269,27 @@
    "find": "        executed = any(((lg.get(\"topics\") or [None])[0] or \"\").lower() in (T_MODULE_OK, T_MODULE_FAIL)\n                       and module_of(lg) in pinned for lg in group)\n",
    "replace": "        executed = True\n",
    "desc": "SignMsg is admitted in any transaction (no pinned module's execution needed)"
+  },
+  {
+   "id": "R10P-38",
+   "file": "tools/deploy-config/safe_pin.py",
+   "find": "                if v == 0:\n                    continue\n",
+   "replace": "                if True:\n                    continue\n",
+   "desc": "an admitted SignMsg may leave a standing signed message"
+  },
+  {
+   "id": "R10P-39",
+   "file": "tools/deploy-config/safe_pin.py",
+   "find": "                for why in log_problems(scan_logs(rpc, safe, rtb + 1, end), want, signed):\n",
+   "replace": "                for why in log_problems(scan_logs(rpc, safe, rtb + 1, end), want):\n",
+   "desc": "the live scan never reads signedMessages"
+  },
+  {
+   "id": "R10P-40",
+   "file": "tools/deploy-config/safe_pin.py",
+   "find": "                    except RpcError:\n                        return None\n",
+   "replace": "                    except RpcError:\n                        return 0\n",
+   "desc": "a signedMessages read that reverts counts as cleared"
   }
  ]
 }

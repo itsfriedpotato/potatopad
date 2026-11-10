@@ -108,7 +108,8 @@
   emitted after `reviewedThroughBlock` (30,475,061 today, p9-opsafe-review's full scan) except `SafeReceived` (value
   sent to it) and the pinned modules' own executions: an X / GitHub claim through the site makes the attest module
   execute from the Safe (`SafeModuleTransaction` and `ExecutionFromModuleSuccess` naming the module, and `SignMsg` from
-  its SignMessageLib delegatecall in the same transaction), which moves no `nonce()`. A module not in the pin, a
+  its SignMessageLib delegatecall in the same transaction, whose `signedMessages(hash)` must read 0 at the head: no
+  standing signed message), which moves no `nonce()`. A module not in the pin, a
   `SignMsg` without a pinned module's execution, an owner transaction, an `approveHash`, or any owner, threshold,
   module, guard, handler or singleton change is refused. The token funding of 12.1 logs from the token contracts, not
   the Safe. Any Safe transaction before the deploy moves N: then read the chain again and re-pin before the preflight

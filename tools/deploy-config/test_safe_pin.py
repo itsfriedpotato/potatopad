@@ -113,6 +113,7 @@ class PinChain:
         # each module's (key, off): signer() and paused(); a module absent here answers nothing
         self.keys = {m.lower(): (ROTATED, False) for m in MOD_CODE}
         self.keys.update({m.lower(): v for m, v in o.get("keys", {}).items()})
+        self.signed = {h.lower(): v for h, v in o.get("signed", {}).items()}  # signedMessages(hash); "revert" reverts
         self.seen = []
         self.log_ranges = []
 
@@ -147,6 +148,11 @@ class PinChain:
                 if sel == selector("paused()"):
                     return "0x" + word(1 if off else 0)
                 raise RpcError("stub: execution reverted")
+            if sel == selector("signedMessages(bytes32)"):
+                v = self.signed.get("0x" + data[10:74].lower(), 0)
+                if v == "revert":
+                    raise RpcError("stub: execution reverted")
+                return "0x" if v is None else "0x" + word(v)
             if sel == selector("getModulesPaginated(address,uint256)"):
                 page = int(data[10 + 64:10 + 128], 16)
                 got = self.modules[:page]
@@ -514,6 +520,25 @@ class Live(unittest.TestCase):
         p = sp.live_problems(c2, PinChain(c2, logs=claim(MOD1, "0x" + "05" * 32)))
         self.assertTrue(has(p, "not a pinned module"), p)
 
+    def test_an_admitted_signmsg_must_leave_no_standing_signed_message(self):
+        """A SignMsg the scan admits (beside a pinned module's execution) is refused when the Safe's signedMessages(hash)
+        is not 0 at the head (the module's in-transaction clear did not hold: a standing EIP-1271 signature), and when it
+        cannot be read (a revert or an empty answer): fail closed."""
+        c = pinned(keys=False)
+        rtb = c["safePin"]["reviewedThroughBlock"]
+        mod, h = word_addr(MOD1), "0x" + "5a" * 32
+        t_tx, t_fail, t_sig = (topic(s) for s in ("SafeModuleTransaction(address,address,uint256,bytes,uint8)",
+                                                   "ExecutionFromModuleFailure(address)", "SignMsg(bytes32)"))
+        logs = [dict(log(t_tx, rtb + 1), data=mod + "00" * 32), dict(log(t_sig, rtb + 1), topics=[t_sig, h]),
+                dict(log(t_fail, rtb + 1), topics=[t_fail, mod])]
+        self.assertEqual(sp.live_problems(c, PinChain(c, logs=logs)), [])
+        for v, want in ((1, "is 1, not 0"), ("revert", "is unreadable"), (None, "is unreadable")):
+            p = sp.live_problems(c, PinChain(c, logs=logs, signed={h: v}))
+            self.assertEqual(len(p), 1, (v, p))
+            self.assertTrue(has(p, f"signedMessages({h}) {want}") and has(p, "standing signed message"), (v, p))
+        self.assertEqual(sp.log_problems(logs, [MOD1.lower()], lambda x: 0), [])
+        self.assertTrue(has(sp.log_problems(logs, [MOD1.lower()], lambda x: 7), "is 7, not 0"))
+
     def test_the_ops_safes_real_logs_are_its_pinned_modules_executions(self):
         """The ops Safe's 35 real logs after its last owner transaction (seven site claims through the attest module,
         p9-opsafe-review's read-only scan; fixtures/r10-ops-safe-logs-after-nonce15.json): all admitted with the
@@ -524,6 +549,8 @@ class Live(unittest.TestCase):
         cfg = ac.load_config(os.path.join(HERE, "..", "..", "docs", "portal9", "deploy", "portal9-deploy-config.json"))
         mods = [m.lower() for m in cfg["safePin"]["modules"]]
         self.assertEqual(sp.log_problems(fx["logs"], mods), [])
+        self.assertEqual(sp.log_problems(fx["logs"], mods, lambda h: 0), [])  # every message cleared (the review)
+        self.assertEqual(len(sp.log_problems(fx["logs"], mods, lambda h: 1)), 7)  # one per claim's SignMsg
         p = sp.log_problems(fx["logs"], [m for m in mods if m != "0xb4f1f596eba7014634de2cd2581175d46f28204b"])
         self.assertEqual(len(p), 35, p)
 

@@ -3432,12 +3432,17 @@ host (tests); not re-run: its command line on the CI fixture, `npm run test:a6` 
 - **Owner ruling, 2026-11-09; agreed by M (Slabz) on 2026-11-10, as relayed by the owner:** Portal 9's owner Safe is
   the existing 2-of-3 ops Safe `0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB`, used as it is, `buybackWallet` among its
   owners (runbook round 10 note, §1 rows 1 and 2, §3). M also agreed (the same relay) that the identity signers are off
-  at deploy (the keyless set at step 9; real signers set by the Safe later); they are filled after the re-measure. The
-  admin Safe `0xcDEa…112C` stays `teamWallet` (not decided).
+  at deploy (the keyless set at step 9; real signers set by the Safe later); they are filled after the re-measure.
 - **Owner ruling, 2026-11-10:** the owner keeps both modules (`0xb4f1…204b`, the attest module; `0x09F3…d7Ca`, the
   quote admission module) with their current keys through the deploy, and rotates or removes them after Portal 9. No
   Safe transaction before the deploy, so `expectedLiveNonce` stays 16. The pin holds no key check for them; the
-  preflight's log scan admits their own executions (a site claim) after `reviewedThroughBlock` 30,475,061.
+  preflight's log scan admits their own executions (a site claim) after `reviewedThroughBlock` 30,475,061, and for
+  every `SignMsg` it admits it reads the Safe's `signedMessages(hash)`, which must be 0 (no standing signed message).
+- **Owner ruling, 2026-11-10: `addresses.teamWallet` = `0xDa7809Cbc5EfbB07b1d602121d32FFCC702D20b8`**, the owner's
+  "Main Safe Treasury Fee" Safe (read on Arc 2026-11-10: v1.5.0 proxy, the admin Safe's four owners, threshold 3,
+  `nonce()` 0, no module, no guard). It only receives the FeeRouter's 20%; it is not the Portal 8 treasury Safe nor
+  `buybackWallet` (DEPLOY-5..8, R-FR-3). It replaces the admin Safe `0xcDEa…112C`. Offline preflight: 5 refusals (cold
+  signer, identity signers, the R12b pin, M's approval, no `--rpc-url`), none about it.
 - **Read on Arc, 2026-11-10 (read-only, official host):** the canonical v1.4.1 SafeProxy over SafeL2 `0x29fc…C762`,
   `VERSION()` 1.4.1, owners `0x7d61…beE4` (`buybackWallet`), `0x80e5…5C02`, `0x9d8E…44a7`, threshold 2, `nonce()` 16,
   guard and module guard empty, handler `0xfd07…Ec99` (canonical code hash), modules `0xb4f1…204b` then `0x09F3…d7Ca`

@@ -35,7 +35,9 @@ tools honour it only while every pinned fact matches the chain:
   reviewedThroughBlock  module executions do not move nonce(): before bundle 1, the Safe's only logs after this block
                         may be SafeReceived (value sent to it) and a PINNED module's executions: in one transaction,
                         SafeModuleTransaction and ExecutionFromModuleSuccess / Failure naming a pinned module, and
-                        SignMsg only beside such an execution (the attest module's SignMessageLib delegatecall).
+                        SignMsg only beside such an execution (the attest module's SignMessageLib delegatecall), and
+                        only while the Safe's signedMessages(hash) reads 0 at the head (no standing signed message;
+                        a revert or a malformed answer refuses).
                         Anything else (an owner transaction, an approveHash, an unpinned module, an owner, threshold,
                         module, guard, handler or singleton change, a SignMsg without a pinned module's execution, any
                         other log delegatecalled code wrote) is refused. The scan reads bounded ranges and fails closed
@@ -294,12 +296,14 @@ def _topic_addr(t):
     return "0x" + t[2:].rjust(64, "0")[-40:].lower() if isinstance(t, str) and t.startswith("0x") else None
 
 
-def log_problems(logs, modules):
+def log_problems(logs, modules, signed=None):
     """Before bundle 1, the Safe's logs after reviewedThroughBlock: one problem per log that is not SafeReceived or a
     PINNED module's execution. Grouped by transaction: SafeModuleTransaction (data word 0) and ExecutionFromModuleSuccess
     / Failure (topics[1]) must name a module in `modules` (lower case), and SignMsg is admitted only in a transaction
     that also holds such an ExecutionFromModule log (the attest module's SignMessageLib delegatecall). A malformed log
-    is a problem, never skipped."""
+    is a problem, never skipped. `signed(hash)` (the live preflight's: the Safe's signedMessages(hash) at the head, None
+    when it cannot be read) is asked for every admitted SignMsg: the attest module clears its message in the same
+    transaction, so anything but 0 is a standing signed message the Safe would honour (EIP-1271), and refused."""
     pinned = {m.lower() for m in modules}
     by_tx = {}
     for lg in logs:
@@ -325,6 +329,12 @@ def log_problems(logs, modules):
             if t0 in (T_MODULE_OK, T_MODULE_FAIL, T_MODULE_TX) and module_of(lg) in pinned:
                 continue
             if t0 == T_SIGN_MSG and len(t) == 2 and executed:
+                v = signed(t[1].lower()) if signed is not None else 0
+                if v == 0:
+                    continue
+                out.append(f"the Safe's signedMessages({t[1].lower()}) is "
+                           f"{'unreadable' if v is None else v}, not 0: the SignMsg of tx {tx or '?'} left a standing "
+                           "signed message (the module's in-transaction clear did not hold)")
                 continue
             what = KNOWN_LOGS.get(t0, f"an unknown log (topic0 {t0})")
             if t0 in (T_MODULE_OK, T_MODULE_FAIL, T_MODULE_TX):
@@ -409,7 +419,13 @@ def live_problems(cfg, rpc, block="latest", head=None, before_bundle1=True):
             if rtb > end:
                 add(f"{PIN_KEY}.reviewedThroughBlock {rtb:,} is above the head {end:,}")
             elif rtb < end:
-                for why in log_problems(scan_logs(rpc, safe, rtb + 1, end), want):
+                def signed(h):  # signedMessages(h) at the scan's end; None on a revert or a malformed answer
+                    try:
+                        return _word(rpc.call("eth_call", [{"to": safe, "data": selector("signedMessages(bytes32)")
+                                                            + h[2:].rjust(64, "0")}, hex(end)], cache=False))
+                    except RpcError:
+                        return None
+                for why in log_problems(scan_logs(rpc, safe, rtb + 1, end), want, signed):
                     add(f"{why}, after the reviewed block {rtb:,}: review it and move {PIN_KEY}.reviewedThroughBlock "
                         "(round 10)")
     except (RpcError, ValueError, TypeError, KeyError, IndexError, AttributeError) as e:
