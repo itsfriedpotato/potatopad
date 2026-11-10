@@ -113,7 +113,11 @@
   `SignMsg` without a pinned module's execution, an owner transaction, an `approveHash`, or any owner, threshold,
   module, guard, handler or singleton change is refused. The token funding of 12.1 logs from the token contracts, not
   the Safe. Any Safe transaction before the deploy moves N: then read the chain again and re-pin before the preflight
-  and before M approves the config.
+  and before M approves the config. **Also round 10 (2026-11-10):** `addresses.teamWallet` is the owner's treasury fee
+  Safe `0xDa7809Cbc5EfbB07b1d602121d32FFCC702D20b8` (owner ruling); `rpc.paidNodeHosts` holds the owner's QuickNode
+  host `aged-autumn-lambo.arc-mainnet.quiknode.pro` (host only, §1 row 8; the keyed URL stays in `ARC_RPC_URL`); and
+  every JSON-RPC request the Python tools send carries a fixed User-Agent (the official host answers urllib's default
+  with HTTP 403, so `tools/portal9-deploy`'s `--rpc-url arc` checks refused that host before).
 - **What this is.** The P7 sequence in the order Potato and the Safe signers run it, built only from what already
   exists. **The authoritative command text is `docs/portal9/PORTAL9_DEPLOY_SCRIPTS_REPORT.md` §5.3** (written in R17,
   updated through IA-F3b and IA-M2). This runbook adds the inputs list (§1), a preflight (§2), the Safe-nonce table

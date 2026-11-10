@@ -808,6 +808,88 @@ class SourcePins(unittest.TestCase):
         self.assertIn("_requirePinShape(c); // round 10", base)
 
 
+class UserAgent(unittest.TestCase):
+    """Round 10 (B7, p9-deploy-kit): the official Arc host answers urllib's default User-Agent with HTTP 403 (measured
+    2026-11-10). Every JSON-RPC request the tools send carries a fixed agent: here a loopback fake node that refuses
+    urllib's default (and a missing) agent answers each of tools/portal9-deploy's three requests and the preflight's
+    client_version; and no urllib request in the deploy tools is built without one."""
+
+    @classmethod
+    def setUpClass(cls):
+        import http.server
+        import threading
+
+        class Node(http.server.BaseHTTPRequestHandler):
+            seen = []
+
+            def do_POST(self):
+                ua = self.headers.get("User-Agent") or ""
+                Node.seen.append(ua)
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
+                if not ua or ua.startswith("Python-urllib"):
+                    self.send_response(403)
+                    self.end_headers()
+                    return
+                result = {"eth_chainId": "0x13b2", "web3_clientVersion": "fake/1"}.get(body["method"], "0x" + word(16))
+                out = json.dumps({"jsonrpc": "2.0", "id": body["id"], "result": result}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+
+            def log_message(self, *a):
+                pass
+
+        cls.Node = Node
+        cls.server = http.server.HTTPServer(("127.0.0.1", 0), Node)
+        cls.url = f"http://127.0.0.1:{cls.server.server_address[1]}"
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def test_every_request_carries_the_fixed_agent(self):
+        import rpc as rpc_mod
+        import urllib.error
+        import urllib.request
+        pd = _load("portal9_deploy_ua", os.path.join(TOOLS, "portal9-deploy"))
+        self.Node.seen.clear()
+        self.assertEqual(pd.rpc_chain_id(self.url), 5042)
+        self.assertEqual(pd.rpc_safe_nonce(self.url, RULED), 16)
+        self.assertEqual(pd.rpc_eth_call(self.url, RULED, "0xaffed0e0"), (16).to_bytes(32, "big"))
+        self.assertEqual(pf.client_version(self.url), "fake/1")
+        self.assertEqual(self.Node.seen, [rpc_mod.USER_AGENT] * 4)
+        # control: the fake node does refuse urllib's default agent, as the official host does
+        req = urllib.request.Request(self.url, data=b'{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}',
+                                     headers={"Content-Type": "application/json"})
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            urllib.request.urlopen(req, timeout=10)
+        self.assertEqual(cm.exception.code, 403)
+        cm.exception.close()
+
+    def test_no_request_in_the_deploy_tools_lacks_an_agent(self):
+        import glob
+        import re as _re
+        files = [os.path.join(TOOLS, f) for f in ("portal9-deploy", "portal9-broadcast", "portal9-addon-deploy",
+                                                   "portal9-rehearsal")]
+        files += [f for f in glob.glob(os.path.join(HERE, "*.py")) if not os.path.basename(f).startswith("test_")]
+        files += glob.glob(os.path.join(TOOLS, "portal9-eventscan", "*.py"))
+        n = 0
+        for f in files:
+            if not os.path.isfile(f):
+                continue
+            src = open(f, encoding="utf-8").read()
+            for m in _re.finditer(r"urllib\.request\.Request\(", src):
+                n += 1
+                call = src[m.start():src.index("\n\n", m.start()) if "\n\n" in src[m.start():] else len(src)]
+                head = call[:call.index(")\n") + 1 if ")\n" in call else len(call)]
+                self.assertTrue(_re.search(r"user-agent|User-Agent|RPC_HEADERS", head), f"{f}: {head[:160]}")
+        self.assertGreaterEqual(n, 7)
+
+
 # ======================================================================================================== Arc
 @unittest.skipUnless(os.environ.get("ARC_RPC_URL"), "reads Arc: set ARC_RPC_URL (read-only)")
 class CommittedPinLive(unittest.TestCase):

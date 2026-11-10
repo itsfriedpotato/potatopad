@@ -32,7 +32,8 @@ class Local:
 
     def rpc(self, method, params):
         data = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
-        req = urllib.request.Request(self.url, data, {"Content-Type": "application/json"})
+        req = urllib.request.Request(self.url, data, {"Content-Type": "application/json",
+                                                      "User-Agent": "portal9-rehearsal-safe/1"})  # round 10 (B7)
         class NoRedirect(urllib.request.HTTPRedirectHandler):
             def redirect_request(self, *args, **kwargs):
                 raise ValueError("local rehearsal RPC redirects are refused")

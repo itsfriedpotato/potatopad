@@ -148,7 +148,12 @@ class OfficialOnly(unittest.TestCase):
         finally:
             os.unlink(f.name)
         self.assertEqual(rpc.paid_hosts("/nonexistent.json"), set())
-        self.assertEqual(rpc.paid_hosts(rpc.CONFIG_PATH), set(), "the committed config pins none (a deploy input)")
+        # Round 10 (F2): the committed config pins the owner's QuickNode host since 2026-11-10 (a deploy input; host
+        # only, no key). Every pinned entry is a bare lower-case host name: no scheme, path, port or credentials.
+        pinned = rpc.paid_hosts(rpc.CONFIG_PATH)
+        self.assertEqual(pinned, {"aged-autumn-lambo.arc-mainnet.quiknode.pro"})
+        for h in pinned:
+            self.assertRegex(h, r"^[a-z0-9.-]+$", "a host name only: no scheme, path, port or key")
 
     def test_AF_13_rpc_url_takes_an_alias_never_a_url(self):
         """AF-13: `--rpc-url arc` resolves ARC_RPC_URL (its alias kept for forge); a URL on argv is refused, its key

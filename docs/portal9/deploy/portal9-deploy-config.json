@@ -111,7 +111,9 @@
       "https://rpc.mainnet.arc.io"
     ],
     "methods": "eth_call, eth_getLogs, eth_getBlockByNumber, eth_getStorageAt, eth_getCode, eth_chainId, eth_blockNumber (read-only)",
-    "paidNodeHosts": []
+    "paidNodeHosts": [
+      "aged-autumn-lambo.arc-mainnet.quiknode.pro"
+    ]
   },
   "policy": {
     "targetCostUsd": 10000,

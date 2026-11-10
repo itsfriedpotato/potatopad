@@ -3443,6 +3443,14 @@ host (tests); not re-run: its command line on the CI fixture, `npm run test:a6` 
   `nonce()` 0, no module, no guard). It only receives the FeeRouter's 20%; it is not the Portal 8 treasury Safe nor
   `buybackWallet` (DEPLOY-5..8, R-FR-3). It replaces the admin Safe `0xcDEa…112C`. Offline preflight: 5 refusals (cold
   signer, identity signers, the R12b pin, M's approval, no `--rpc-url`), none about it.
+- **`rpc.paidNodeHosts`** = `["aged-autumn-lambo.arc-mainnet.quiknode.pro"]`, the owner's QuickNode host (host only; the
+  keyed URL never enters the repo). Offline preflight unchanged (5); `rpc.paid_hosts()` reads it.
+- **User-Agent (B7, found by p9-deploy-kit):** `tools/portal9-deploy`'s three JSON-RPC requests (`rpc_chain_id`,
+  `rpc_safe_nonce`, `rpc_eth_call`), the preflight's `client_version` and `rehearsal_safe.py` sent urllib's default
+  agent, which the official host answers with HTTP 403 (measured: 403 without, 200 with rpc.py's agent), so
+  `require_arc_rpc` refused `--rpc-url arc` on that host. Each now sends a fixed agent (rpc.py's `USER_AGENT`), as rpc.py
+  and the event scan did; `require_arc_rpc`'s host rules unchanged. Tested against a loopback node that refuses the
+  default agent; a source check holds every urllib request in the deploy tools to an agent.
 - **Read on Arc, 2026-11-10 (read-only, official host):** the canonical v1.4.1 SafeProxy over SafeL2 `0x29fc…C762`,
   `VERSION()` 1.4.1, owners `0x7d61…beE4` (`buybackWallet`), `0x80e5…5C02`, `0x9d8E…44a7`, threshold 2, `nonce()` 16,
   guard and module guard empty, handler `0xfd07…Ec99` (canonical code hash), modules `0xb4f1…204b` then `0x09F3…d7Ca`

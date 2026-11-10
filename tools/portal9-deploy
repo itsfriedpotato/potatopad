@@ -488,11 +488,17 @@ def scrub(text):
     return URL_RE.sub(lambda m: redact(m.group(0)), text or "")
 
 
+# Round 10 (B7, p9-deploy-kit): every JSON-RPC request this tool sends carries rpc.py's fixed User-Agent, as
+# rpc.py and the event scan do. The official Arc host answers urllib's default agent with HTTP 403 (measured
+# 2026-11-10), so before this `require_arc_rpc` refused `--rpc-url arc` on that host.
+RPC_HEADERS = {"Content-Type": "application/json", "User-Agent": rpc_mod.USER_AGENT}
+
+
 def rpc_chain_id(url):
     """One read-only eth_chainId POST, 20 s timeout, no retry (round-1 L5: never minutes of backoff before a refusal)."""
     import urllib.request
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "eth_chainId", "params": []}).encode()
-    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
+    req = urllib.request.Request(url, data=body, headers=dict(RPC_HEADERS))
     with urllib.request.urlopen(req, timeout=20) as r:
         return int(json.loads(r.read())["result"], 16)
 
@@ -1033,7 +1039,7 @@ def rpc_safe_nonce(url, safe):
     import urllib.request
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "eth_call",
                        "params": [{"to": safe, "data": "0xaffed0e0"}, "latest"]}).encode()
-    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
+    req = urllib.request.Request(url, data=body, headers=dict(RPC_HEADERS))
     with urllib.request.urlopen(req, timeout=20) as r:
         return int(json.loads(r.read())["result"], 16)
 
@@ -1330,7 +1336,7 @@ def rpc_eth_call(url, to, data):
     import urllib.request
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "eth_call",
                        "params": [{"to": to, "data": data}, "latest"]}).encode()
-    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
+    req = urllib.request.Request(url, data=body, headers=dict(RPC_HEADERS))
     with urllib.request.urlopen(req, timeout=20) as r:
         out = json.loads(r.read())
     if "error" in out:

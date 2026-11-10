@@ -415,7 +415,9 @@ def is_local_host(url):
 def client_version(url):
     """web3_clientVersion (read-only; not in rpc.py's eth_* list, so sent here), or '' when the node does not answer."""
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "web3_clientVersion", "params": []}).encode()
-    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
+    # round 10 (B7): rpc.py's fixed User-Agent, as every other request (the official host 403s urllib's default)
+    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json",
+                                                          "User-Agent": rpc_mod.USER_AGENT})
     try:
         with urllib.request.urlopen(req, timeout=20) as r:
             return str(json.loads(r.read()).get("result") or "")

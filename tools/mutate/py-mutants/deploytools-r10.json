@@ -290,6 +290,27 @@
    "find": "                    except RpcError:\n                        return None\n",
    "replace": "                    except RpcError:\n                        return 0\n",
    "desc": "a signedMessages read that reverts counts as cleared"
+  },
+  {
+   "id": "R10P-41",
+   "file": "tools/portal9-deploy",
+   "find": "RPC_HEADERS = {\"Content-Type\": \"application/json\", \"User-Agent\": rpc_mod.USER_AGENT}\n",
+   "replace": "RPC_HEADERS = {\"Content-Type\": \"application/json\"}\n",
+   "desc": "portal9-deploy's RPC requests go out with urllib's default agent (the official host 403s it)"
+  },
+  {
+   "id": "R10P-42",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "                                                          \"User-Agent\": rpc_mod.USER_AGENT})\n",
+   "replace": "                                                          })\n",
+   "desc": "the preflight's client_version goes out with urllib's default agent"
+  },
+  {
+   "id": "R10P-43",
+   "file": "tools/portal9-deploy",
+   "find": "    req = urllib.request.Request(url, data=body, headers=dict(RPC_HEADERS))\n    with urllib.request.urlopen(req, timeout=20) as r:\n        return int(json.loads(r.read())[\"result\"], 16)\n\n\ndef cmd_canary_manifest",
+   "replace": "    req = urllib.request.Request(url, data=body, headers={\"Content-Type\": \"application/json\"})\n    with urllib.request.urlopen(req, timeout=20) as r:\n        return int(json.loads(r.read())[\"result\"], 16)\n\n\ndef cmd_canary_manifest",
+   "desc": "rpc_safe_nonce alone goes out with urllib's default agent"
   }
  ]
 }
