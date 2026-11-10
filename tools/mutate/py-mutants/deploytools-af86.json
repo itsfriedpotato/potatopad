@@ -56,14 +56,14 @@
   {
    "id": "AB7",
    "file": "tools/portal9-broadcast",
-   "find": "        require_safe_nonce(cfg, node, safe_nonce(a))\n        return run_usdc_buys",
+   "find": "        require_safe_nonce(cfg, node, safe_nonce(a, cfg))\n        return run_usdc_buys",
    "replace": "        return run_usdc_buys",
    "desc": "AF-86 item 6: usdc_main skips the Safe-nonce check before round 1"
   },
   {
    "id": "AB8",
    "file": "tools/portal9-broadcast",
-   "find": "            require_safe_nonce(cfg, node, safe_nonce(a))  # run A4 item 1: before every round, not only round 1",
+   "find": "            require_safe_nonce(cfg, node, safe_nonce(a, cfg))  # run A4 item 1: before every round, not only round 1",
    "replace": "            pass",
    "desc": "AF-86 run A4 item 1: the Safe's nonce() is not re-read before each round"
   },

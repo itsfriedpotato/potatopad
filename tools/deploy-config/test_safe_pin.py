@@ -1,0 +1,620 @@
+"""Round 10 (owner ruling 2026-11-09): the config's `safePin` (safe_pin.py) and the tools that honour it. Offline, stdlib
+only, no network: every live read is a stub of the chain (`PinChain`). One test per pinned dimension that must refuse on
+drift, the controls that pass, and the fresh-Safe paths unchanged. `CommittedPinLive` alone reads Arc (read-only, only
+with ARC_RPC_URL set): the committed pin against the real ops Safe."""
+import contextlib
+import copy
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
+
+import arc_constants as ac
+import measure
+import preflight as pf
+import remeasure as rm
+import safe_creation
+import safe_pin as sp
+import test_preflight as tp
+from rpc import RpcError, keccak256, selector, topic
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TOOLS = os.path.dirname(HERE)
+
+RULED = ac.PINNED_OPS_SAFE
+SINGLETON = "0x29fcB43b46531BcA003ddC8FCB67FFE91900C762"  # canonical v1.4.1 SafeL2 (measure.py SAFE_SINGLETONS)
+SINGLETON_150 = "0xEdd160fEBBD92E350D4D398fb636302fccd67C7e"  # canonical v1.5.0 SafeL2
+HANDLER = "0xfd0732Dc9E303f09fCEf3a7388Ad10A83459Ec99"  # canonical v1.4.1 CompatibilityFallbackHandler
+HANDLER_150 = "0x3EfCBb83A4A7AfcB4F68D501E2c2203a38be77f4"
+SENTINEL = "0x" + "00" * 19 + "01"
+HEAD = tp.STUB_HEAD
+# Arc's real v1.4.1 SafeProxy runtime (test/ia/IA3DeployChecks.t.sol PROXY_141; code hash 0xd7d408eb...fb4c).
+PROXY_141 = ("0x608060405273ffffffffffffffffffffffffffffffffffffffff600054167fa619486e0000000000000000000000000000000000"
+             "000000000000000000000060003514156050578060005260206000f35b3660008037600080366000845af43d6000803e6000"
+             "8114156070573d6000fd5b3d6000f3fea264697066735822122003d1488ee65e08fa41e58e888a9865554c535f2c77126a82"
+             "cb4c0f917f31441364736f6c63430007060033")
+MOD1, MOD2, MOD3 = tp.addr("module1"), tp.addr("module2"), tp.addr("module3")
+MOD_CODE = {MOD1: "0x6001", MOD2: "0x6002", MOD3: "0x6003"}
+
+
+def code_hash(code):
+    return "0x" + keccak256(bytes.fromhex(code[2:])).hex()
+
+
+def has(problems, text):
+    return any(text in p for p in problems)
+
+
+def pinned(modules=(MOD1, MOD2)):
+    """A filled config whose Safe is the owner-ruled one, pinned: 2-of-3 with buybackWallet an owner, modules pinned with
+    their code hashes, reviewed through nonce 16 and 100 blocks below the stub's head."""
+    c = tp.filled()
+    a = c["addresses"]
+    a["safe"] = RULED
+    owners = [a["buybackWallet"], tp.addr("owner1"), tp.addr("owner2")]
+    a["safeOwners"], a["safeThreshold"] = list(owners), 2
+    c["safePin"] = {"_comment": "test", "ruling": "test", "safe": RULED, "singleton": SINGLETON, "version": "1.4.1",
+                    "owners": list(owners), "threshold": 2, "fallbackHandler": HANDLER, "modules": list(modules),
+                    "moduleCodeHashes": [code_hash(MOD_CODE[m]) for m in modules], "reviewedThroughNonce": 16,
+                    "reviewedThroughBlock": HEAD - 100}
+    return c
+
+
+def word(n):
+    return n.to_bytes(32, "big").hex()
+
+
+def word_addr(a):
+    return "0x" + a[2:].lower().rjust(64, "0")
+
+
+def log(t0, block, tx="0x" + "ab" * 32):
+    return {"blockNumber": hex(block), "logIndex": "0x0", "topics": [t0], "transactionHash": tx, "data": "0x"}
+
+
+class PinChain:
+    """The chain as the pinned Safe answers it (eth_call, eth_getStorageAt, eth_getCode, logs); overrides are drift."""
+
+    def __init__(self, cfg, **o):
+        pin = cfg["safePin"]
+        self.safe = pin["safe"].lower()
+        self.owners = list(o.get("owners", pin["owners"]))
+        self.threshold = o.get("threshold", pin["threshold"])
+        self.nonce = o.get("nonce", pin["reviewedThroughNonce"])
+        self.modules = list(o.get("modules", pin["modules"]))
+        self.codes = dict(MOD_CODE)
+        self.codes.update(o.get("codes", {}))
+        self.slots = {0: word_addr(o.get("singleton", pin["singleton"])),
+                      int(sp.GUARD_SLOT, 16): word_addr(o.get("guard", "0x" + "00" * 20)),
+                      int(sp.MODULE_GUARD_SLOT, 16): word_addr(o.get("moduleGuard", "0x" + "00" * 20)),
+                      int(sp.HANDLER_SLOT, 16): word_addr(o.get("handler", pin["fallbackHandler"]))}
+        self.logs_ = list(o.get("logs", []))
+        self.head = o.get("head", HEAD)
+        self.version = o.get("version", "1.4.1")
+        self.next_ = o.get("next")
+        self.seen = []
+
+    def call(self, method, params, cache=True):
+        self.seen.append(method)
+        if method == "eth_chainId":
+            return hex(5042)
+        if method == "eth_blockNumber":
+            return hex(self.head)
+        if method == "eth_getCode":
+            a = params[0].lower()
+            return PROXY_141 if a == self.safe else self.codes.get(a, "0x")
+        if method == "eth_getStorageAt":
+            return self.slots.get(int(params[1], 16), "0x" + "00" * 32)
+        if method == "eth_call":
+            data = params[0]["data"]
+            sel = data[:10]
+            if sel == selector("getModulesPaginated(address,uint256)"):
+                page = int(data[10 + 64:10 + 128], 16)
+                got = self.modules[:page]
+                nxt = SENTINEL if len(self.modules) <= page else got[-1]
+                return "0x" + safe_creation.encode(["address[]", "address"], [got, self.next_ or nxt]).hex()
+            v = self.version.encode()
+            return {
+                selector("VERSION()"): "0x" + word(32) + word(len(v)) + v.hex().ljust(64, "0"),
+                selector("getThreshold()"): "0x" + word(self.threshold),
+                selector("getOwners()"): "0x" + word(32) + word(len(self.owners))
+                                         + "".join(x[2:].lower().rjust(64, "0") for x in self.owners),
+                selector("nonce()"): "0x" + word(self.nonce),
+            }[sel]
+        raise RpcError(f"stub: {method}")
+
+    def logs(self, address, topics, frm, to):
+        return [lg for lg in self.logs_ if frm <= int(lg["blockNumber"], 16) <= to]
+
+
+def live(cfg, chain, safe_nonce=None):
+    """preflight.live_problems as main runs it: the expected nonce from expected_safe_nonce with the config's base."""
+    want, _ = pf.expected_safe_nonce(safe_nonce, None, sp.nonce_base(cfg))
+    return pf.live_problems(cfg, chain, "https://rpc.mainnet.arc.io", None, version=lambda u: "", safe_nonce=want)
+
+
+def only_creation(problems):
+    """The stub serves no creation transaction: that one refusal is expected on every live run (never skipped)."""
+    return [p for p in problems if "creation transaction" not in p]
+
+
+# ======================================================================================================== offline
+class Offline(unittest.TestCase):
+    def test_a_valid_pin_passes_offline_with_buybackWallet_an_owner(self):
+        c = pinned()
+        self.assertEqual(sp.problems(c), [])
+        self.assertTrue(sp.honoured(c))
+        self.assertEqual(sp.nonce_base(c), 16)
+        self.assertTrue(sp.buyback_owner_exempt(c))
+        self.assertEqual(pf.offline_problems(c), [])
+
+    def test_an_empty_module_set_is_valid(self):
+        c = pinned(modules=())
+        self.assertEqual(sp.problems(c), [])
+        self.assertEqual(pf.offline_problems(c), [])
+
+    def test_no_pin_is_a_fresh_safe(self):
+        c = tp.filled()
+        self.assertNotIn("safePin", c)
+        self.assertEqual((sp.problems(c), sp.honoured(c), sp.nonce_base(c), sp.buyback_owner_exempt(c)), ([], False, 0, False))
+        self.assertEqual(pf.offline_problems(c), [])
+        c["addresses"]["safeOwners"][0] = c["addresses"]["buybackWallet"]  # no pin: buybackWallet still refused
+        self.assertTrue(has(pf.offline_problems(c), "an operational key"))
+
+    def test_a_pin_of_another_safe_is_refused_and_exempts_nothing(self):
+        """A pin of the config's Safe that is not the owner-ruled one is refused by name; either way nothing is exempt."""
+        c = pinned()
+        other = tp.addr("another safe")
+        c["safePin"]["safe"] = c["addresses"]["safe"] = other
+        p = pf.offline_problems(c)
+        self.assertTrue(has(p, "is not the owner-ruled Safe"), p)
+        self.assertFalse(sp.honoured(c))
+        self.assertEqual(sp.nonce_base(c), 0)
+        self.assertFalse(sp.buyback_owner_exempt(c))
+        self.assertTrue(has(p, "an operational key"), p)  # buybackWallet as an owner: refused again
+
+    def test_a_stale_pin_is_inert(self):
+        """A pin naming another Safe than addresses.safe applies to nothing: the config's Safe gets every fresh-Safe
+        check (as the forge gate's `_pinApplies`), so buybackWallet is an operational key again and the base is 0."""
+        for edit in ("addresses", "pin"):
+            c = pinned()
+            if edit == "addresses":
+                c["addresses"]["safe"] = tp.addr("a new safe")
+            else:
+                c["safePin"]["safe"] = tp.addr("a new safe")
+            self.assertFalse(sp.applies(c))
+            self.assertEqual((sp.problems(c), sp.honoured(c), sp.nonce_base(c), sp.buyback_owner_exempt(c)),
+                             ([], False, 0, False))
+            self.assertTrue(has(pf.offline_problems(c), "an operational key"), edit)
+        c = pinned()
+        c["safePin"]["safe"] = "0x12"
+        self.assertTrue(has(sp.problems(c), "safePin.safe '0x12' is not a 20-byte hex address"))
+
+    def test_owners_and_threshold_must_be_the_configs(self):
+        c = pinned()
+        c["safePin"]["owners"][2] = tp.addr("someone else")
+        self.assertTrue(has(sp.problems(c), "are not addresses.safeOwners / safeThreshold"))
+        c = pinned()
+        c["safePin"]["threshold"] = 3
+        self.assertTrue(has(sp.problems(c), "are not addresses.safeOwners / safeThreshold"))
+        for owners, t in (([], 2), ([RULED, RULED], 2), (["0x12", RULED], 2)):
+            c = pinned()
+            c["safePin"]["owners"], c["safePin"]["threshold"] = owners, t
+            self.assertTrue(has(sp.problems(c), "is not a non-empty list of distinct addresses"), owners)
+        for t in (1, 4, "2", True):
+            c = pinned()
+            c["safePin"]["threshold"] = t
+            self.assertTrue(has(sp.problems(c), "is not an integer in [2, 3]"), t)
+
+    def test_singleton_version_and_handler(self):
+        c = pinned()
+        c["safePin"]["singleton"] = SINGLETON_150
+        self.assertTrue(has(sp.problems(c), "is not a canonical v1.4.1 singleton"))
+        c = pinned()
+        c["safePin"]["version"] = "1.5.0"
+        self.assertTrue(has(sp.problems(c), "version is '1.5.0'"))
+        for h in (HANDLER_150, tp.addr("handler"), "0x12"):
+            c = pinned()
+            c["safePin"]["fallbackHandler"] = h
+            self.assertTrue(has(sp.problems(c), "fallbackHandler"), h)
+        c = pinned()
+        c["safePin"]["fallbackHandler"] = "0x" + "00" * 20
+        self.assertEqual(sp.problems(c), [])  # no handler is allowed (a fresh Safe's rule)
+
+    def test_modules_and_their_code_hashes(self):
+        for mods in ([MOD1, MOD1], [MOD1, "0x" + "00" * 20], [SENTINEL], [MOD1, "0x12"], "x"):
+            c = pinned()
+            c["safePin"]["modules"] = mods
+            c["safePin"]["moduleCodeHashes"] = [code_hash("0x6001")] * (len(mods) if isinstance(mods, list) else 1)
+            self.assertTrue(has(sp.problems(c), "safePin.modules"), mods)
+        for hashes in ([code_hash("0x6001")], ["0x" + "00" * 32, code_hash("0x6002")], [sp.EMPTY_CODE_HASH] * 2,
+                       ["0x1234", code_hash("0x6002")]):
+            c = pinned()
+            c["safePin"]["moduleCodeHashes"] = hashes
+            self.assertTrue(has(sp.problems(c), "moduleCodeHashes"), hashes)
+
+    def test_the_reviewed_nonce_and_block(self):
+        for k in ("reviewedThroughNonce", "reviewedThroughBlock"):
+            for v in (-1, "16", True, 1.5, None):
+                c = pinned()
+                c["safePin"][k] = v
+                self.assertTrue(has(sp.problems(c), f"safePin.{k}"), (k, v))
+                self.assertEqual(sp.nonce_base(c), 0)  # a pin with a problem moves no base
+            c = pinned()
+            del c["safePin"][k]
+            self.assertTrue(has(sp.problems(c), "lacks"), k)
+
+    def test_unknown_keys_and_shape(self):
+        c = pinned()
+        c["safePin"]["exemptions"] = ["deployer"]
+        self.assertTrue(has(sp.problems(c), "unknown keys ['exemptions']"))
+        c = pinned()
+        c["safePin"] = [RULED]
+        self.assertTrue(has(sp.problems(c), "is not an object"))
+        self.assertTrue(has(pf.offline_problems(c), "is not an object"))
+
+    def test_buybackWallet_is_exempt_only_when_the_pin_lists_it(self):
+        c = pinned()
+        others = [tp.addr("owner1"), tp.addr("owner2"), tp.addr("owner3")]
+        c["addresses"]["safeOwners"] = list(others)
+        c["safePin"]["owners"] = list(others)
+        self.assertTrue(sp.honoured(c))
+        self.assertFalse(sp.buyback_owner_exempt(c))
+        self.assertEqual(pf.offline_problems(c), [])
+
+    def test_only_buybackWallet_is_exempt(self):
+        """Every other operational key is still refused as an owner of the pinned Safe (offline)."""
+        c0 = pinned()
+        a0 = c0["addresses"]
+        for k in ("deployer", "pauser", "canaryTrader", "keeper", pf.COLD_SIGNER, "hotKey"):
+            c = copy.deepcopy(c0)
+            key = a0["hotKeys"][0] if k == "hotKey" else a0[k]
+            c["addresses"]["safeOwners"][1] = key
+            c["safePin"]["owners"][1] = key
+            self.assertTrue(has(pf.offline_problems(c), "an operational key"), k)
+
+    def test_the_pin_survives_a_re_measure(self):
+        """measure.py --write keeps the pin exactly (keep_inputs); without it, step 1's re-measure would drop it."""
+        old = pinned()
+        new = copy.deepcopy(old)
+        del new["safePin"]
+        self.assertEqual(measure.keep_inputs(copy.deepcopy(new), old)["safePin"], old["safePin"])
+        self.assertNotIn("safePin", measure.keep_inputs(copy.deepcopy(new), tp.filled()))
+
+    def test_constants_agree(self):
+        self.assertEqual(RULED, "0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB")
+        self.assertEqual(ac.eip55(RULED), RULED)
+        self.assertEqual(sp.PIN_VERSION, safe_creation.DEPLOY_SAFE_VERSION)
+        self.assertEqual(measure.SAFE_PIN, sp.PIN_KEY)
+        self.assertIn(f"address internal constant PINNED_OPS_SAFE = {RULED};", ac.solidity())
+        self.assertEqual(code_hash(PROXY_141), safe_creation.CANONICAL_PROXY_CODE_HASHES["1.4.1"])
+        self.assertEqual(sp.EMPTY_CODE_HASH, "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470")
+        base = os.path.join(TOOLS, "..", "contracts-portal9", "script", "Portal9DeployBase.sol")
+        with open(base, encoding="utf-8") as f:
+            src = f.read()
+        for name, slot in (("SAFE_GUARD_SLOT", sp.GUARD_SLOT), ("SAFE_MODULE_GUARD_SLOT", sp.MODULE_GUARD_SLOT),
+                           ("SAFE_FALLBACK_HANDLER_SLOT", sp.HANDLER_SLOT)):
+            i = src.index(f"bytes32 internal constant {name} =")
+            self.assertIn(slot, src[i:i + 140], name)
+
+
+# ======================================================================================================== live
+class Live(unittest.TestCase):
+    def test_a_matching_pinned_safe_passes(self):
+        c = pinned()
+        chain = PinChain(c)
+        self.assertEqual(sp.live_problems(c, chain), [])
+        p = live(c, chain)
+        self.assertEqual(only_creation(p), [], p)
+        self.assertEqual(len(p), 1, p)  # the creation transaction: the stub cannot serve it, refused, never skipped
+
+    def test_an_empty_pinned_set_passes_with_no_module(self):
+        c = pinned(modules=())
+        self.assertEqual(only_creation(live(c, PinChain(c))), [])
+        p = sp.live_problems(c, PinChain(c, modules=[MOD1]))
+        self.assertTrue(has(p, "are not exactly the pinned []"), p)
+
+    def test_owner_drift_is_refused(self):
+        c = pinned()
+        o = c["safePin"]["owners"]
+        for owners in ([o[0], o[1], tp.addr("x")], o + [tp.addr("extra")], o[:2], [o[0], o[1], o[1]]):
+            p = live(c, PinChain(c, owners=owners))
+            self.assertTrue(has(p, "are not exactly the pinned"), (owners, p))
+            # the pin does not hold, so buybackWallet as an owner is refused again
+            self.assertTrue(has(p, "addresses.buybackWallet"), p)
+
+    def test_threshold_drift_is_refused(self):
+        c = pinned()
+        p = live(c, PinChain(c, threshold=3))
+        self.assertTrue(has(p, "threshold on chain is 3, not the pinned 2"), p)
+        self.assertTrue(has(p, "addresses.buybackWallet"), p)
+
+    def test_guard_and_module_guard_are_refused(self):
+        c = pinned()
+        p = sp.live_problems(c, PinChain(c, guard=tp.addr("guard")))
+        self.assertTrue(has(p, "has a guard set"), p)
+        p = sp.live_problems(c, PinChain(c, moduleGuard=tp.addr("guard")))
+        self.assertTrue(has(p, "has a module guard set"), p)
+
+    def test_singleton_and_handler_drift(self):
+        c = pinned()
+        self.assertTrue(has(sp.live_problems(c, PinChain(c, singleton=SINGLETON_150)), "singleton (slot 0)"))
+        self.assertTrue(has(sp.live_problems(c, PinChain(c, handler="0x" + "00" * 20)), "fallback handler"))
+        self.assertTrue(has(sp.live_problems(c, PinChain(c, handler=HANDLER_150)), "fallback handler"))
+
+    def test_module_drift_is_refused(self):
+        c = pinned()
+        for mods in ([MOD1, MOD2, MOD3], [MOD1], [MOD2, MOD1], [MOD1, MOD3], []):
+            p = sp.live_problems(c, PinChain(c, modules=mods))
+            self.assertTrue(has(p, "are not exactly the pinned"), (mods, p))
+        p = sp.live_problems(c, PinChain(c, next=MOD2))  # the list does not end at the sentinel
+        self.assertTrue(has(p, "are not exactly the pinned"), p)
+        p = sp.live_problems(c, PinChain(c, codes={MOD2: "0x6009"}))
+        self.assertTrue(has(p, f"module {MOD2}'s runtime code hash"), p)
+        p = sp.live_problems(c, PinChain(c, codes={MOD1: "0x"}))  # a module whose code is gone
+        self.assertTrue(has(p, f"module {MOD1}'s runtime code hash"), p)
+
+    def test_a_live_nonce_above_the_reviewed_nonce_is_refused(self):
+        c = pinned()
+        p = live(c, PinChain(c, nonce=17))
+        self.assertTrue(has(p, "nonce() is 17, not 16"), p)
+        self.assertTrue(has(p, "nobody reviewed"), p)
+        self.assertEqual(only_creation(live(c, PinChain(c, nonce=16))), [])
+
+    def test_the_extension_after_bundle_1_still_needs_its_approval(self):
+        """--safe-nonce above the base needs the extension approval, exactly as above 0 for a fresh Safe."""
+        self.assertEqual(pf.expected_safe_nonce(None, None, 16), (16, []))
+        self.assertEqual(pf.expected_safe_nonce(16, None, 16), (16, []))
+        n, p = pf.expected_safe_nonce(17, {"sha256": "0x00", "extension": None}, 16)
+        self.assertEqual(n, 16)
+        self.assertTrue(has(p, "--safe-nonce 17 above 16 is accepted only after bundle 1"), p)
+        self.assertEqual(pf.expected_safe_nonce(17, {"extension": {"measuredAtBlock": 1}}, 16), (17, []))
+        n, p = pf.expected_safe_nonce(15, {"extension": {"measuredAtBlock": 1}}, 16)
+        self.assertEqual(n, 16)
+        self.assertTrue(has(p, "below the pinned Safe's nonce base 16"), p)
+        # base 0 (a fresh Safe): the answers and messages before round 10
+        self.assertEqual(pf.expected_safe_nonce(None, None), (0, []))
+        self.assertEqual(pf.expected_safe_nonce(0, None), (0, []))
+        n, p = pf.expected_safe_nonce(2, None)
+        self.assertEqual(n, 0)
+        self.assertTrue(has(p, "--safe-nonce 2 above 0 is accepted only after bundle 1"), p)
+        self.assertTrue(has(p, "keeps expecting nonce() 0"), p)
+
+    def test_a_module_execution_after_the_reviewed_block_is_refused(self):
+        c = pinned()
+        rtb = c["safePin"]["reviewedThroughBlock"]
+        for name, sig in (("ExecutionFromModuleSuccess", "ExecutionFromModuleSuccess(address)"),
+                          ("EnabledModule", "EnabledModule(address)"), ("AddedOwner", "AddedOwner(address)"),
+                          ("ChangedThreshold", "ChangedThreshold(uint256)"), ("ChangedGuard", "ChangedGuard(address)"),
+                          ("ChangedFallbackHandler", "ChangedFallbackHandler(address)")):
+            p = sp.live_problems(c, PinChain(c, logs=[log(topic(sig), rtb + 1)]))
+            self.assertTrue(has(p, f"emitted {name} at block"), (name, p))
+        p = sp.live_problems(c, PinChain(c, logs=[log("0x" + "77" * 32, rtb + 5)]))
+        self.assertTrue(has(p, "an unknown log"), p)
+        # before or at the reviewed block: reviewed
+        self.assertEqual(sp.live_problems(c, PinChain(c, logs=[log(topic("ExecutionFromModuleSuccess(address)"), rtb)])), [])
+        # owner transactions, incoming transfers and approveHash are not module executions
+        allowed = [log(t, rtb + 1 + i) for i, t in enumerate(sp.ALLOWED_LOGS)]
+        self.assertEqual(sp.live_problems(c, PinChain(c, logs=allowed)), [])
+        p = sp.live_problems(c, PinChain(c, head=rtb - 1))
+        self.assertTrue(has(p, "is above the head"), p)
+
+    def test_the_exemption_needs_the_live_pin(self):
+        """buybackWallet as an owner is accepted only while the pinned facts hold live; any drift refuses it too."""
+        c = pinned()
+        self.assertFalse(has(live(c, PinChain(c)), "addresses.buybackWallet"))
+        p = live(c, PinChain(c, modules=[MOD1]))
+        self.assertTrue(has(p, "addresses.buybackWallet"), p)
+
+    def test_no_exemption_for_any_other_safe(self):
+        """The same chain without a pin, or with a pin of another Safe: buybackWallet is an operational key again, and
+        the Safe's used nonce is refused (0 expected)."""
+        c = pinned()
+        for edit in ("drop", "inert", "other"):
+            d = copy.deepcopy(c)
+            if edit == "drop":
+                del d["safePin"]
+                chain = PinChain(c)  # the ops Safe itself, its pin gone
+            elif edit == "inert":
+                d["safePin"]["safe"] = tp.addr("another safe")
+                chain = PinChain(c)  # the ops Safe, its pin naming another Safe
+            else:
+                d["safePin"]["safe"] = d["addresses"]["safe"] = tp.addr("another safe")
+                chain = PinChain(d)  # another Safe with the same facts, pinned
+            p = live(d, chain)
+            self.assertTrue(has(p, "addresses.buybackWallet"), (edit, p))
+            self.assertTrue(has(p, "nonce() is 16, not 0"), (edit, p))
+            self.assertTrue(has(p, "it has executed a transaction before bundle 1 (gate check 15)"), (edit, p))
+
+    def test_only_buybackWallet_is_exempt_live(self):
+        c0 = pinned()
+        for k in ("deployer", "pauser", "canaryTrader", "keeper"):
+            c = copy.deepcopy(c0)
+            key = c["addresses"][k]
+            c["addresses"]["safeOwners"][1] = c["safePin"]["owners"][1] = key
+            p = live(c, PinChain(c))
+            self.assertTrue(has(p, f"addresses.{k} {key.lower()} is a Safe owner"), (k, p))
+            self.assertFalse(has(p, "addresses.buybackWallet"), (k, p))
+
+    def test_a_pin_with_a_problem_reads_nothing_live(self):
+        c = pinned()
+        c["safePin"]["version"] = "1.3.0"
+        chain = PinChain(c)
+        p = sp.live_problems(c, chain)
+        self.assertEqual(len(p), 1, p)
+        self.assertTrue(has(p, "is not honoured"), p)
+        self.assertEqual(chain.seen, [])
+        self.assertEqual(sp.live_problems(tp.filled(), chain), [])  # no pin: nothing
+
+    def test_an_unreadable_chain_is_a_problem_not_a_pass(self):
+        c = pinned()
+
+        class Dead(PinChain):
+            def call(self, method, params, cache=True):
+                raise RpcError("stub: down")
+        p = sp.live_problems(c, Dead(c))
+        self.assertTrue(has(p, "could not read the chain"), p)
+
+
+# ======================================================================================================== the tools
+def _load(name, path):
+    ld = SourceFileLoader(name, path)
+    m = module_from_spec(spec_from_loader(name, ld))
+    ld.exec_module(m)
+    return m
+
+
+class Tools(unittest.TestCase):
+    """The nonce base where the tools defaulted to 0: remeasure's extension, portal9-deploy prewire, portal9-broadcast's
+    stage B and its 12.5 fallback. Each with a temp pinned config, and with no pin (unchanged)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.pinned_path = os.path.join(self.tmp, "portal9-deploy-config.pinned.json")
+        self.fresh_path = os.path.join(self.tmp, "portal9-deploy-config.fresh.json")
+        for path, c in ((self.pinned_path, pinned()), (self.fresh_path, tp.filled())):
+            with open(path, "w", newline="") as f:
+                json.dump(c, f, indent=2)
+                f.write("\n")
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _nonce_rpc(self, nonce):
+        class R:
+            def call(self, method, params, cache=True):
+                if method == "eth_call":
+                    return "0x" + word(nonce)
+                if method == "eth_blockNumber":
+                    return hex(HEAD)
+                raise RpcError(method)
+        return R()
+
+    def test_remeasure_extension_needs_bundle_1_above_the_base(self):
+        with self.assertRaises(rm.Refused) as cm:
+            rm.extend(self.pinned_path, self._nonce_rpc(16))
+        self.assertIn("bundle 1 has not executed", str(cm.exception))
+        self.assertIn("Safe tx nonce 16", str(cm.exception))
+        old, new, n = rm.extend(self.pinned_path, self._nonce_rpc(17))
+        self.assertEqual((new, n), (HEAD, 17))
+        # a fresh Safe: nonce 0 refused, 1 accepted, the message as before
+        with self.assertRaises(rm.Refused) as cm:
+            rm.extend(self.fresh_path, self._nonce_rpc(0))
+        self.assertNotIn("round 10", str(cm.exception))
+        self.assertEqual(rm.extend(self.fresh_path, self._nonce_rpc(1))[2], 1)
+
+    def test_portal9_deploy_prewire_defaults_to_the_base(self):
+        pd = _load("portal9_deploy_r10", os.path.join(TOOLS, "portal9-deploy"))
+        self.assertEqual(pd.safe_nonce_base(self.pinned_path), 16)
+        self.assertEqual(pd.safe_nonce_base(self.fresh_path), 0)
+        seen = []
+        saved = (pd.require_predictions_current, subprocess.run, pd.SAFE_NONCE, pd.CONFIG)
+
+        def fake(cmd, **k):
+            seen.append((k.get("env") or {}).get("PORTAL9_SAFE_NONCE"))
+            return subprocess.CompletedProcess(cmd, 0, stdout="Portal9 pre-wire check passed (plain build)\n", stderr="")
+        pd.require_predictions_current = lambda: None
+        subprocess.run = fake
+        try:
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                for path in (self.pinned_path, self.fresh_path):
+                    pd.CONFIG = path
+                    pd.cmd_prewire(type("A", (), {"rpc_url": "https://rpc.mainnet.arc.io", "safe_nonce": None})())
+                    pd.cmd_prewire(type("A", (), {"rpc_url": "https://rpc.mainnet.arc.io", "safe_nonce": 5})())
+        finally:
+            pd.require_predictions_current, subprocess.run, pd.SAFE_NONCE, pd.CONFIG = saved
+        script = [n for n in seen if n is not None]
+        self.assertEqual(script, ["16", "5", "0", "5"], seen)
+
+    def test_portal9_broadcast_stage_b_and_the_usdc_fallback_use_the_base(self):
+        pb = _load("portal9_broadcast_r10", os.path.join(TOOLS, "portal9-broadcast"))
+        nonces = []
+        names = ("require_build_settings", "require_audit_binding", "require_known_arc", "require_arc_rpc",
+                 "require_safe_creation", "require_predictions_current")
+        saved = {n: getattr(pb.pd, n) for n in names + ("require_prewire", "CONFIG", "MANIFEST")}
+        saved_pb = (pb.require_approved, pb.build_command, pb.stream)
+        for n in names:
+            setattr(pb.pd, n, lambda *a, **k: None)
+        pb.pd.require_prewire = lambda url, nonce=None: nonces.append(nonce)
+        pb.require_approved = lambda *a, **k: None
+        pb.build_command = lambda a, c, e: (["forge"], {})
+        pb.stream = lambda cmd, env, out=None: 0
+        os.environ["ARC_RPC_URL"] = "https://rpc.mainnet.arc.io"
+        sender = tp.filled()["addresses"]["deployer"]
+        fallback = []
+        try:
+            pb.pd.MANIFEST = os.path.join(self.tmp, "no-manifest.json")
+            with contextlib.redirect_stderr(io.StringIO()):
+                for path in (self.pinned_path, self.fresh_path):
+                    pb.pd.CONFIG = path
+                    pb.main(["stage-b", "--rpc-url", "arc", "--sender", sender, "--ledger"])
+                    pb.main(["stage-b", "--rpc-url", "arc", "--sender", sender, "--ledger", "--safe-nonce", "4"])
+                    fallback.append(pb.safe_nonce(type("A", (), {"safe_nonce": None})()))
+        finally:
+            for n, f in saved.items():
+                setattr(pb.pd, n, f)
+            pb.require_approved, pb.build_command, pb.stream = saved_pb
+        self.assertEqual(nonces, [16, 4, 0, 4])
+        self.assertEqual(fallback, [16 + pb.USDC_SAFE_NONCE, pb.USDC_SAFE_NONCE])
+        # with the step's config (usdc_main passes it): that config's base, whatever the file says
+        saved_manifest = pb.pd.MANIFEST
+        pb.pd.MANIFEST = os.path.join(self.tmp, "no-manifest.json")
+        try:
+            a = type("A", (), {"safe_nonce": None})()
+            self.assertEqual(pb.safe_nonce(a, pinned()), 16 + pb.USDC_SAFE_NONCE)
+            self.assertEqual(pb.safe_nonce(a, tp.filled()), pb.USDC_SAFE_NONCE)
+        finally:
+            pb.pd.MANIFEST = saved_manifest
+
+
+class SourcePins(unittest.TestCase):
+    """The forge sides forge's own tests cannot reach (fs_permissions read only test/ and src/; a process-wide
+    PORTAL9_SAFE_NONCE makes the pre-wire default untestable in one forge run): pinned by their text here."""
+
+    def src(self, name):
+        with open(os.path.join(TOOLS, "..", "contracts-portal9", "script", name), encoding="utf-8") as f:
+            return f.read()
+
+    def test_stage_b_and_the_pre_wire_check_expect_the_base(self):
+        portal = self.src("DeployPortal9Portal.s.sol")
+        body = portal[portal.index("contract DeployPortal9Portal"):]
+        self.assertIn("return _safeNonceBaseOf(c) + _expectedSafeNonce();", body[:body.index("function run()")])
+        line = self.src("DeployPortal9Line.s.sol")
+        body = line[line.index("contract DeployPortal9Line"):]
+        self.assertIn("return _safeNonceBaseOf(c) + _expectedSafeNonce();", body[:body.index("function run()")])
+        check = self.src("CheckPortal9.s.sol")
+        pre = check[check.index("contract CheckPortal9PreWire"):]
+        self.assertIn("return vm.envOr(SAFE_NONCE_ENV, _safeNonceBaseOf(c));", pre[:pre.index("function run()")])
+        self.assertIn("if (_bundle2Ran(c, _expectedSafeNonceOf(c))) {", check)
+        base = self.src("Portal9DeployBase.sol")
+        self.assertIn("abi.decode(r, (uint256)) == _expectedSafeNonceOf(c);", base)
+        self.assertIn("_requirePinShape(c); // round 10", base)
+
+
+# ======================================================================================================== Arc
+@unittest.skipUnless(os.environ.get("ARC_RPC_URL"), "reads Arc: set ARC_RPC_URL (read-only)")
+class CommittedPinLive(unittest.TestCase):
+    """The committed config's pin against the real ops Safe on Arc (read-only). It fails on any drift on chain, which is
+    the point: a module removed, a Safe transaction executed or a module execution after the reviewed block is a pin to
+    review and move, not a test to loosen."""
+
+    def test_the_committed_pin_matches_the_chain(self):
+        import rpc as rpc_mod
+        cfg = ac.load_config(os.path.join(HERE, "..", "..", "docs", "portal9", "deploy", "portal9-deploy-config.json"))
+        if not sp.present(cfg):
+            self.skipTest("the committed config has no safePin")
+        self.assertEqual(sp.problems(cfg), [])
+        r = rpc_mod.Rpc(endpoints=[os.environ["ARC_RPC_URL"]])
+        self.assertEqual(sp.live_problems(cfg, r), [])
+        n = int(r.call("eth_call", [{"to": cfg["safePin"]["safe"], "data": selector("nonce()")}, "latest"], cache=False), 16)
+        self.assertEqual(n, cfg["safePin"]["reviewedThroughNonce"])
+
+
+if __name__ == "__main__":
+    unittest.main()

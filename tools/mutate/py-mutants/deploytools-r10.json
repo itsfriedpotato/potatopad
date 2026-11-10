@@ -1,0 +1,197 @@
+{
+ "_comment": "Round 10 (owner ruling 2026-11-09): the Python half of the pinned Safe (tools/deploy-config/safe_pin.py, its use in preflight.py, remeasure.py, measure.py, tools/portal9-deploy and tools/portal9-broadcast). One guard per mutant; killed by tools/deploy-config/test_safe_pin.py.",
+ "tests": [
+  "python3",
+  "-m",
+  "unittest",
+  "discover",
+  "-s",
+  "tools/deploy-config",
+  "-p",
+  "test_safe_pin.py"
+ ],
+ "mutants": [
+  {
+   "id": "R10P-1",
+   "file": "tools/deploy-config/safe_pin.py",
+   "find": "    return is_address(s) and is_address(a) and s.lower() == a.lower()\n",
+   "replace": "    return is_address(s) and is_address(a)\n",
+   "desc": "a pin applies to whatever Safe the config names (an inert pin is honoured)"
+  },
+  {
+   "id": "R10P-2",
+   "file": "tools/deploy-config/safe_pin.py",
+   "find": "    if safe.lower() != PINNED_OPS_SAFE.lower():\n",
+   "replace": "    if False:\n",
+   "desc": "a pin of a Safe other than PINNED_OPS_SAFE is admitted"
+  },
+  {
+   "id": "R10P-3",
+   "file": "tools/deploy-config/safe_pin.py",
+   "find": "                and sorted(o.lower() for o in want) == sorted(o.lower() for o in owners) and wt == t):\n",
+   "replace": "                and wt == t):\n",
+   "desc": "the pin's owners need not be addresses.safeOwners"
+  },
+  {
+   "id": "R10P-4",
+   "file": "tools/deploy-config/safe_pin.py",
+   "find": "    return is_address(bb) and bb.lower() in {o.lower() for o in cfg[PIN_KEY][\"owners\"]}\n",
+   "replace": "    return is_address(bb)\n",
+   "desc": "buybackWallet is exempt even when the pin does not list it"
+  },
+  {
+   "id": "R10P-5",
+   "file": "tools/deploy-config/safe_pin.py",
+   "find": "        if mods != want or nxt != SENTINEL:\n",
+   "replace": "        if mods != want:\n",
+   "desc": "the module list need not end at the sentinel"
+  },
+  {
+   "id": "R10P-6",
+   "file": "tools/deploy-config/safe_pin.py",
+   "find": "                if got != h.lower():\n",
+   "replace": "                if False:\n",
+   "desc": "a pinned module's code hash is not compared"
+  },
+  {
+   "id": "R10P-7",
+   "file": "tools/deploy-config/safe_pin.py",
+   "find": "        if len(owners) != len(pin[\"owners\"]) or set(owners) != {o.lower() for o in pin[\"owners\"]}:\n",
+   "replace": "        if False:\n",
+   "desc": "the live owners are not compared with the pin's"
+  },
+  {
+   "id": "R10P-8",
+   "file": "tools/deploy-config/safe_pin.py",
+   "find": "        if t != pin[\"threshold\"]:\n",
+   "replace": "        if False:\n",
+   "desc": "the live threshold is not compared"
+  },
+  {
+   "id": "R10P-9",
+   "file": "tools/deploy-config/safe_pin.py",
+   "find": "            if v != 0:\n",
+   "replace": "            if False:\n",
+   "desc": "a guard or a module guard is admitted"
+  },
+  {
+   "id": "R10P-10",
+   "file": "tools/deploy-config/safe_pin.py",
+   "find": "        if fh.lower() != pin[\"fallbackHandler\"].lower():\n",
+   "replace": "        if False:\n",
+   "desc": "the live fallback handler is not compared"
+  },
+  {
+   "id": "R10P-11",
+   "file": "tools/deploy-config/safe_pin.py",
+   "find": "        if singleton.lower() != pin[\"singleton\"].lower():\n",
+   "replace": "        if False:\n",
+   "desc": "the live singleton is not compared"
+  },
+  {
+   "id": "R10P-12",
+   "file": "tools/deploy-config/safe_pin.py",
+   "find": "                if t0 not in ALLOWED_LOGS:\n",
+   "replace": "                if False:\n",
+   "desc": "a module execution (or any log) after the reviewed block is admitted"
+  },
+  {
+   "id": "R10P-13",
+   "file": "tools/deploy-config/safe_pin.py",
+   "find": "        elif rtb < end:\n",
+   "replace": "        elif False:\n",
+   "desc": "the Safe's logs after the reviewed block are never read"
+  },
+  {
+   "id": "R10P-14",
+   "file": "tools/deploy-config/safe_pin.py",
+   "find": "    return cfg[PIN_KEY][\"reviewedThroughNonce\"] if honoured(cfg) else 0\n",
+   "replace": "    return 0\n",
+   "desc": "the nonce base is always 0"
+  },
+  {
+   "id": "R10P-15",
+   "file": "tools/deploy-config/safe_pin.py",
+   "find": "              and not any(h.lower() in (\"0x\" + \"00\" * 32, EMPTY_CODE_HASH) for h in hashes)):\n",
+   "replace": "              ):\n",
+   "desc": "a module pinned with a zero or the empty code's hash is admitted"
+  },
+  {
+   "id": "R10P-16",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "    if safe_pin.buyback_owner_exempt(cfg) and not pin_live:  # round 10: that Safe only, its pin honoured and live\n",
+   "replace": "    if safe_pin.buyback_owner_exempt(cfg):  # round 10: that Safe only, its pin honoured and live\n",
+   "desc": "live: buybackWallet stays exempt while the pinned facts do not hold"
+  },
+  {
+   "id": "R10P-17",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "    signer_set_problems(a, hot, add, buyback_owner_ok=safe_pin.buyback_owner_exempt(cfg))\n",
+   "replace": "    signer_set_problems(a, hot, add, buyback_owner_ok=True)\n",
+   "desc": "offline: buybackWallet is exempt as an owner of any Safe"
+  },
+  {
+   "id": "R10P-18",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "    if n is None:\n        n = base\n",
+   "replace": "    if n is None:\n        n = 0\n",
+   "desc": "--safe-nonce's default is 0, not the base"
+  },
+  {
+   "id": "R10P-19",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "    if n < base:\n",
+   "replace": "    if False:\n",
+   "desc": "--safe-nonce below the base is admitted with an extension approval"
+  },
+  {
+   "id": "R10P-20",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "    expected_nonce, nonce_problems = expected_safe_nonce(a.safe_nonce, rec, safe_pin.nonce_base(cfg))  # AF-202; round 10\n",
+   "replace": "    expected_nonce, nonce_problems = expected_safe_nonce(a.safe_nonce, rec)  # AF-202; round 10\n",
+   "desc": "main never passes the base: the pinned Safe is expected at nonce 0"
+  },
+  {
+   "id": "R10P-21",
+   "file": "tools/deploy-config/remeasure.py",
+   "find": "    if nonce < base + 1:\n",
+   "replace": "    if nonce < 1:\n",
+   "desc": "the extension runs on the pinned Safe before bundle 1 (its own history passes for bundle 1)"
+  },
+  {
+   "id": "R10P-22",
+   "file": "tools/deploy-config/measure.py",
+   "find": "    if SAFE_PIN in old_cfg:  # round 10",
+   "replace": "    if False:  # round 10",
+   "desc": "measure.py --write drops the pin"
+  },
+  {
+   "id": "R10P-23",
+   "file": "tools/portal9-deploy",
+   "find": "    return safe_pin.nonce_base(arc_constants.load_config(path or CONFIG))\n",
+   "replace": "    return 0\n",
+   "desc": "portal9-deploy's nonce base is always 0"
+  },
+  {
+   "id": "R10P-24",
+   "file": "tools/portal9-deploy",
+   "find": "    require_prewire(a.rpc_url, safe_nonce_base() if a.safe_nonce is None else a.safe_nonce)",
+   "replace": "    require_prewire(a.rpc_url, 0 if a.safe_nonce is None else a.safe_nonce)",
+   "desc": "prewire's default expected nonce is 0, not the base"
+  },
+  {
+   "id": "R10P-25",
+   "file": "tools/portal9-broadcast",
+   "find": "            pd.require_prewire(a.rpc_url, pd.safe_pin.nonce_base(cfg) if a.safe_nonce is None else a.safe_nonce)  # RA-T-11",
+   "replace": "            pd.require_prewire(a.rpc_url, 0 if a.safe_nonce is None else a.safe_nonce)  # RA-T-11",
+   "desc": "stage B's pre-wire default expected nonce is 0, not the base"
+  },
+  {
+   "id": "R10P-26",
+   "file": "tools/portal9-broadcast",
+   "find": "        return (pd.safe_pin.nonce_base(cfg) if cfg is not None else pd.safe_nonce_base()) + USDC_SAFE_NONCE\n",
+   "replace": "        return USDC_SAFE_NONCE\n",
+   "desc": "12.5's fallback nonce ignores the base"
+  }
+ ]
+}

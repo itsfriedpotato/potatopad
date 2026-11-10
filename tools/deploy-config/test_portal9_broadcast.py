@@ -298,7 +298,9 @@ class R2Gates(unittest.TestCase):
             for n, f in saved.items():
                 setattr(pb.pd, n, f)
             pb.require_approved, pb.build_command, pb.stream = saved_pb
-        self.assertEqual(nonces, [0, 1])
+        with open(pb.pd.CONFIG) as f:  # round 10: the default is the config's nonce base (0 for a fresh Safe)
+            base = pb.pd.safe_pin.nonce_base(json.load(f))
+        self.assertEqual(nonces, [base, 1])
 
     def test_R2_T_5_forge_output_is_scrubbed(self):
         key = "https://paid.example/v2/SECRETKEY?apikey=SECRET2"

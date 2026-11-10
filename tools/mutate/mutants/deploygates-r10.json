@@ -1,0 +1,105 @@
+{
+ "contract": "Round 10 (owner ruling 2026-11-09): the deploy gate's pinned Safe (script/Portal9DeployBase.sol `.safePin`): the pin applies to the Safe it names only and only to the compiled-in PINNED_OPS_SAFE, its modules in order with their code hashes, its owners / threshold / singleton / handler exactly, the nonce base, and the buybackWallet exemption for that Safe alone. Killed by test/ia/R10SafePin.t.sol.",
+ "file": "script/Portal9DeployBase.sol",
+ "tests": [
+  "test/ia/R10SafePin.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "R10-1",
+   "desc": "the buybackWallet exemption reaches a pinned Safe that is not PINNED_OPS_SAFE",
+   "find": "        if (!_pinApplies(c) || c.safe != ArcK.PINNED_OPS_SAFE) return false;",
+   "replace": "        if (!_pinApplies(c)) return false;"
+  },
+  {
+   "id": "R10-2",
+   "desc": "the buybackWallet exemption holds while the live owners are not the pin's",
+   "find": "        return listed && _sameSet(owners, c.pinOwners);",
+   "replace": "        return listed;"
+  },
+  {
+   "id": "R10-3",
+   "desc": "a pinned module's code hash is not compared",
+   "find": "            if (m[i] != c.pinModules[i] || m[i].codehash != c.pinModuleCodeHashes[i]) return false;",
+   "replace": "            if (m[i] != c.pinModules[i]) return false;"
+  },
+  {
+   "id": "R10-4",
+   "desc": "the module list need not end at the sentinel",
+   "find": "        if (m.length != n || next != SAFE_MODULES_SENTINEL) return false;",
+   "replace": "        if (m.length != n) return false;"
+  },
+  {
+   "id": "R10-5",
+   "desc": "the pinned module check never runs (the pinned Safe's modules refused as for a fresh Safe)",
+   "find": "        if (_pinApplies(c) && c.pinModules.length != 0) ok[3] = _pinnedModulesOk(c);",
+   "replace": "        if (false) ok[3] = _pinnedModulesOk(c);"
+  },
+  {
+   "id": "R10-6",
+   "desc": "the nonce base is always 0 (stages A and B expect 0 from the pinned Safe)",
+   "find": "        return _pinApplies(c) ? c.safeNonceBase : 0;",
+   "replace": "        return 0;"
+  },
+  {
+   "id": "R10-7",
+   "desc": "a pin applies to whatever Safe the config names (an inert pin of another Safe is honoured)",
+   "find": "        return c.safePinned && c.pinSafe == c.safe;",
+   "replace": "        return c.safePinned;"
+  },
+  {
+   "id": "R10-8",
+   "desc": "a pin of a Safe other than PINNED_OPS_SAFE is admitted",
+   "find": "        require(c.pinSafe == ArcK.PINNED_OPS_SAFE, PIN_NOT_RULED);",
+   "replace": "        require(true, PIN_NOT_RULED);"
+  },
+  {
+   "id": "R10-9",
+   "desc": "the pinned owner set is not compared",
+   "find": "        if (owners.length == 0 || !_sameSet(owners, c.pinOwners)) return PIN_OWNERS_WHY;",
+   "replace": "        if (owners.length == 0) return PIN_OWNERS_WHY;"
+  },
+  {
+   "id": "R10-10",
+   "desc": "the pinned threshold is not compared",
+   "find": "        if (!s || r.length != 32 || abi.decode(r, (uint256)) != c.pinThreshold) return PIN_THRESHOLD_WHY;",
+   "replace": "        if (!s || r.length != 32) return PIN_THRESHOLD_WHY;"
+  },
+  {
+   "id": "R10-11",
+   "desc": "the pinned singleton is not compared",
+   "find": "        if (address(uint160(uint256(vm.load(c.safe, bytes32(0))))) != c.pinSingleton) return PIN_SINGLETON_WHY;",
+   "replace": "        if (false) return PIN_SINGLETON_WHY;"
+  },
+  {
+   "id": "R10-12",
+   "desc": "the pinned fallback handler is not compared",
+   "find": "        if (address(uint160(uint256(vm.load(c.safe, SAFE_FALLBACK_HANDLER_SLOT)))) != c.pinFallbackHandler) {",
+   "replace": "        if (false) {"
+  },
+  {
+   "id": "R10-13",
+   "desc": "_requireSafe ignores the pin's live problems",
+   "find": "        require(bytes(pin).length == 0, pin);",
+   "replace": "        require(true, pin);"
+  },
+  {
+   "id": "R10-14",
+   "desc": "the checker's bundle-2 rule ignores the nonce base",
+   "find": "        return n != SAFE_NONCE_UNSET && n >= _safeNonceBaseOf(c) + 2;",
+   "replace": "        return n != SAFE_NONCE_UNSET && n >= 2;"
+  },
+  {
+   "id": "R10-15",
+   "desc": "a module pinned with the empty code's hash is admitted",
+   "find": "                && c.pinModuleCodeHashes[i] != bytes32(0) && c.pinModuleCodeHashes[i] != keccak256(\"\");",
+   "replace": "                && c.pinModuleCodeHashes[i] != bytes32(0);"
+  },
+  {
+   "id": "R10-16",
+   "desc": "the exemption is never applied (buybackWallet refused as an owner of the pinned Safe)",
+   "find": "            if (c.buybackWallet != address(0) && owners[i] == c.buybackWallet && !buybackExempt) ok[12] = false;",
+   "replace": "            if (c.buybackWallet != address(0) && owners[i] == c.buybackWallet) ok[12] = false;"
+  }
+ ]
+}

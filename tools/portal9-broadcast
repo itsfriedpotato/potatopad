@@ -310,7 +310,7 @@ def main(argv=None):
         if a.step in ("stage-a", "stage-b"):
             pd.require_safe_creation(a.rpc_url)
         if a.step == "stage-b":  # R2-T-3: the predictions recomputed and the vault pinned before the irreversible wire
-            pd.require_prewire(a.rpc_url, 0 if a.safe_nonce is None else a.safe_nonce)  # RA-T-11
+            pd.require_prewire(a.rpc_url, pd.safe_pin.nonce_base(cfg) if a.safe_nonce is None else a.safe_nonce)  # RA-T-11
         elif a.step != "stage-a":  # R2-T-3: every canary step reads the line from the predicted file too
             pd.require_predictions_current()
     except Refused as e:
@@ -344,7 +344,8 @@ GAS_HEADROOM_PCT, GAS_HEADROOM_FLAT = 130, 25_000  # Portal9DeployBase.sol `_gas
 CANARY_NAME, CANARY_SYMBOL, CANARY_SALT_NS = "Portal9 Canary", "CNRY", "argus.portal9.canary.v1"
 USDC_SAFE_NONCE = 11  # AF-86 item 6: runbook 12.5's Safe nonce with the committed canary set (run A17: seven canaries,
 #   the fund at Safe tx nonce 10, so nonce() 11 at 12.5; 12 with eight in run A12, 13 with nine before). The canary manifest's
-#   fund.nonceAfter is the source (`safe_nonce` reads it when the file exists); --safe-nonce overrides both.
+#   fund.nonceAfter is the source (`safe_nonce` reads it when the file exists); --safe-nonce overrides both. Round 10:
+#   the fallback is the nonce base (the pinned Safe's safePin.reviewedThroughNonce, else 0) + this.
 DEADLINE_SECONDS = 3600  # `_buy`: the Permit2 expiration and the router deadline, block time + 1 hours
 V4_SWAP, V4_ACTIONS = b"\x10", b"\x06\x0c\x0f"  # SWAP_EXACT_IN_SINGLE, SETTLE_ALL, TAKE_ALL
 DYNAMIC_FEE, TICK_SPACING = 0x800000, 200  # `_key`
@@ -810,7 +811,7 @@ def run_usdc_buys(a, cfg, node, out, sleep=time.sleep, predicted=None, progress=
         try:  # AF-86 item 4: a stop between rounds keeps its resume point too
             if last is not None:
                 wait_next_block(node, last, sleep)
-            require_safe_nonce(cfg, node, safe_nonce(a))  # run A4 item 1: before every round, not only round 1
+            require_safe_nonce(cfg, node, safe_nonce(a, cfg))  # run A4 item 1: before every round, not only round 1
         except Exception as e:
             print(_stop_line(rnd, canaries[first].name, sent, e, trader, canaries), file=out)
             return 1
@@ -860,15 +861,17 @@ def require_fresh(cfg, node):
                       f"{limit:,}: run the freshness extension (runbook §3.2, AF-11)")
 
 
-def safe_nonce(a):
-    """12.5's Safe nonce(): --safe-nonce, else the canary manifest's fund.nonceAfter (run A12), else USDC_SAFE_NONCE."""
+def safe_nonce(a, cfg=None):
+    """12.5's Safe nonce(): --safe-nonce, else the canary manifest's fund.nonceAfter (run A12), else USDC_SAFE_NONCE
+    above the nonce base of `cfg`, the config the step runs with (round 10: safe_pin.nonce_base, 0 for a fresh Safe;
+    without `cfg`, the config file's, `pd.safe_nonce_base()`)."""
     if a.safe_nonce is not None:
         return a.safe_nonce
     try:
         with open(pd.MANIFEST) as f:
             return int(json.load(f)["fund"]["nonceAfter"])
     except (OSError, ValueError, KeyError, TypeError):
-        return USDC_SAFE_NONCE
+        return (pd.safe_pin.nonce_base(cfg) if cfg is not None else pd.safe_nonce_base()) + USDC_SAFE_NONCE
 
 
 def require_safe_nonce(cfg, node, want):
@@ -901,7 +904,7 @@ def usdc_main(a, cfg, env, node=None, out=None, sleep=time.sleep):
     progress = {"sent": 0}
     try:
         require_fresh(cfg, node)
-        require_safe_nonce(cfg, node, safe_nonce(a))
+        require_safe_nonce(cfg, node, safe_nonce(a, cfg))
         return run_usdc_buys(a, cfg, node, out, sleep, progress=progress)
     except Stopped as e:  # reading the chain before the first buy (the canaries, the head, the Safe)
         print(f"portal9-broadcast: STOP after {progress['sent']} buys: {e}", file=out)

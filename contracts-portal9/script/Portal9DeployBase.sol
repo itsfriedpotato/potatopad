@@ -79,6 +79,18 @@ struct Portal9Cfg {
     address[] hotKeys; // IA-R3c 3: `.addresses.hotKeys`, every EOA that signs operationally (may be empty; M fills it);
     //                    IA-R3d 1: the gate also treats a non-null canaryTrader and keeper as hot keys
     address[] identitySigners; // IA3-006: `.line.identitySigners.signers` (3, ascending; empty until M fills it)
+    // Round 10 (owner ruling 2026-11-09; tools/deploy-config/safe_pin.py): `.safePin`, the owner's existing Safe pinned
+    // as reviewed. No `.safePin` key: `safePinned` false, every field below zero, and every check is a fresh Safe's.
+    bool safePinned;
+    address pinSafe; // `.safePin.safe`: must be `.addresses.safe` and `Portal9ArcConstants.PINNED_OPS_SAFE`
+    address pinSingleton; // `.safePin.singleton`: slot 0, a canonical v1.4.1 singleton
+    string pinVersion; // `.safePin.version`: "1.4.1"
+    address[] pinOwners; // `.safePin.owners`: getOwners() exactly, as a set
+    uint256 pinThreshold; // `.safePin.threshold`: getThreshold() exactly
+    address pinFallbackHandler; // `.safePin.fallbackHandler`: the handler slot exactly
+    address[] pinModules; // `.safePin.modules`: getModulesPaginated exactly, in order ([] = no module, as a fresh Safe)
+    bytes32[] pinModuleCodeHashes; // `.safePin.moduleCodeHashes`: each module's EXTCODEHASH
+    uint256 safeNonceBase; // `.safePin.reviewedThroughNonce` (0 with no pin): the deploy's Safe tx k is at base + k
 }
 
 /// @notice (j) M's ruling 1: the canonical safeChecks rows the gate admits (`_safeCanon`; production: the generated
@@ -181,6 +193,25 @@ abstract contract Portal9DeployBase is Script {
     ///      fails. Stages A and B override `_expectedSafeNonce` with 0 and do not read it.
     string internal constant SAFE_NONCE_ENV = "PORTAL9_SAFE_NONCE";
     uint256 internal constant SAFE_NONCE_UNSET = type(uint256).max;
+    // Round 10 (owner ruling 2026-11-09, runbook §5.1): the pinned Safe's refusals (`.safePin`, safe_pin.py).
+    string internal constant PIN_MODULES_WHY =
+        "Portal9: the Safe's modules are not exactly safePin.modules, in list order, each with its safePin.moduleCodeHashes entry (round 10, owner ruling)";
+    string internal constant PIN_HOT_OWNER_WHY =
+        "Portal9: a config hotKeys entry, the canaryTrader, the keeper, or the buybackWallet while the Safe's owners are not exactly safePin.owners, is an owner of the Safe (7, IA-R3c, PH-6; round 10)";
+    string internal constant PIN_NONCE_WHY =
+        "Portal9: the Safe's nonce() is not the expected number (safePin.reviewedThroughNonce + the deploy's Safe transactions so far: the base at stages A and B; PORTAL9_SAFE_NONCE for the checker and the canary) (IA-F3b; round 10)";
+    string internal constant PIN_NOT_RULED =
+        "Portal9: config safePin pins addresses.safe, which is not Portal9ArcConstants.PINNED_OPS_SAFE (round 10: only the owner-ruled Safe can be pinned)";
+    string internal constant PIN_BAD_SHAPE =
+        "Portal9: config safePin is not a v1.4.1 canonical singleton, distinct owners with a threshold in [2, owners], a zero or canonical v1.4.1 fallback handler, and one non-zero code hash per distinct module (round 10)";
+    string internal constant PIN_OWNERS_WHY =
+        "Portal9: the Safe's owners are not exactly safePin.owners (round 10, owner ruling)";
+    string internal constant PIN_THRESHOLD_WHY =
+        "Portal9: the Safe's threshold is not safePin.threshold (round 10, owner ruling)";
+    string internal constant PIN_SINGLETON_WHY =
+        "Portal9: the Safe's singleton (slot 0) is not safePin.singleton (round 10, owner ruling)";
+    string internal constant PIN_HANDLER_WHY =
+        "Portal9: the Safe's fallback handler is not safePin.fallbackHandler (round 10, owner ruling)";
     string internal constant LOCK_VAULT_INPUT_GONE =
         "Portal9: config addresses.lockVault is gone since Vesting vault V5 (the vault is deployed at stage A, constructor (Safe)): remove the key";
     string internal constant SAFE_CREATION_TX_NULL =
@@ -255,6 +286,24 @@ abstract contract Portal9DeployBase is Script {
         c.safeProxyCodeHashes = vm.parseJsonBytes32Array(c.json, ".safeChecks.proxyCodeHashes"); // absent key: reverts
         c.hotKeys = vm.parseJsonAddressArray(c.json, ".addresses.hotKeys"); // absent key: reverts; [] is allowed
         c.identitySigners = vm.parseJsonAddressArray(c.json, ".line.identitySigners.signers");
+        _loadSafePin(c);
+    }
+
+    /// @notice Round 10 (owner ruling 2026-11-09): the config's optional `.safePin` (tools/deploy-config/safe_pin.py).
+    ///         Absent: nothing is read and `safePinned` stays false. Present: every field is read (an absent one
+    ///         reverts), and `_requireNonNull` then refuses any pin that is not the owner-ruled Safe's.
+    function _loadSafePin(Portal9Cfg memory c) internal view {
+        if (!vm.keyExistsJson(c.json, ".safePin")) return;
+        c.safePinned = true;
+        c.pinSafe = _addr(c.json, ".safePin.safe");
+        c.pinSingleton = _addr(c.json, ".safePin.singleton");
+        c.pinVersion = vm.parseJsonString(c.json, ".safePin.version");
+        c.pinOwners = vm.parseJsonAddressArray(c.json, ".safePin.owners");
+        c.pinThreshold = vm.parseJsonUint(c.json, ".safePin.threshold");
+        c.pinFallbackHandler = _addr(c.json, ".safePin.fallbackHandler");
+        c.pinModules = vm.parseJsonAddressArray(c.json, ".safePin.modules"); // [] is allowed: no module
+        c.pinModuleCodeHashes = vm.parseJsonBytes32Array(c.json, ".safePin.moduleCodeHashes");
+        c.safeNonceBase = vm.parseJsonUint(c.json, ".safePin.reviewedThroughNonce");
     }
 
     /// @notice v2.18 Q6: refuse to run while any required address is null or has no code where code is required.
@@ -1079,6 +1128,121 @@ abstract contract Portal9DeployBase is Script {
         return vm.envOr(SAFE_NONCE_ENV, SAFE_NONCE_UNSET);
     }
 
+    /// @notice Round 10: the expected `nonce()` check 14 compares, for config `c`. Default: `_expectedSafeNonce()` (an
+    ///         absolute nonce: `PORTAL9_SAFE_NONCE`, which the tools pass as base + k). Stages A and B override it with
+    ///         the nonce base (`_safeNonceBaseOf`: 0 for a fresh Safe, the pinned Safe's reviewedThroughNonce for it), as
+    ///         does the pre-wire check when no `PORTAL9_SAFE_NONCE` is set.
+    function _expectedSafeNonceOf(Portal9Cfg memory) internal view virtual returns (uint256) {
+        return _expectedSafeNonce();
+    }
+
+    /// @notice Round 10: a pin applies to the Safe it names only (`.safePin.safe` is `.addresses.safe`, as safe_pin.py
+    ///         `applies`). A pin of another Safe is INERT: the config's Safe gets every fresh-Safe check.
+    function _pinApplies(Portal9Cfg memory c) internal pure returns (bool) {
+        return c.safePinned && c.pinSafe == c.safe;
+    }
+
+    /// @notice Round 10: the deploy's Safe nonce base: the applying pin's `.safePin.reviewedThroughNonce`, else 0.
+    function _safeNonceBaseOf(Portal9Cfg memory c) internal pure returns (uint256) {
+        return _pinApplies(c) ? c.safeNonceBase : 0;
+    }
+
+    /// @notice AF-93 (the checker's basket count), round 10: bundle 2 is the deploy's Safe tx base + 1, so it can have
+    ///         run once the expected nonce `n` is at least base + 2 (2 for a fresh Safe, as before).
+    function _bundle2Ran(Portal9Cfg memory c, uint256 n) internal pure returns (bool) {
+        return n != SAFE_NONCE_UNSET && n >= _safeNonceBaseOf(c) + 2;
+    }
+
+    /// @notice Round 10: buybackWallet may be an owner of the owner-ruled Safe only: the pin applies, names
+    ///         `Portal9ArcConstants.PINNED_OPS_SAFE`, lists buybackWallet among its owners, and the Safe's live owners
+    ///         are exactly the pin's. Every other Safe, and every other operational key, unchanged.
+    function _buybackOwnerExempt(Portal9Cfg memory c, address[] memory owners) internal pure returns (bool) {
+        if (!_pinApplies(c) || c.safe != ArcK.PINNED_OPS_SAFE) return false;
+        bool listed;
+        for (uint256 i; i < c.pinOwners.length; ++i) {
+            if (c.buybackWallet != address(0) && c.pinOwners[i] == c.buybackWallet) listed = true;
+        }
+        return listed && _sameSet(owners, c.pinOwners);
+    }
+
+    /// @notice Round 10: `getModulesPaginated(SENTINEL, n + 1)` answers exactly the pin's n modules, in list order, then
+    ///         the sentinel (one more module, or a longer list, fails), and each one's EXTCODEHASH is its pinned hash.
+    function _pinnedModulesOk(Portal9Cfg memory c) internal view returns (bool) {
+        uint256 n = c.pinModules.length;
+        if (c.pinModuleCodeHashes.length != n) return false;
+        (bool s, bytes memory r) =
+            c.safe.staticcall(abi.encodeCall(ISafe141.getModulesPaginated, (SAFE_MODULES_SENTINEL, n + 1)));
+        if (!s || r.length < 96) return false;
+        (address[] memory m, address next) = abi.decode(r, (address[], address));
+        if (m.length != n || next != SAFE_MODULES_SENTINEL) return false;
+        for (uint256 i; i < n; ++i) {
+            if (m[i] != c.pinModules[i] || m[i].codehash != c.pinModuleCodeHashes[i]) return false;
+        }
+        return true;
+    }
+
+    /// @dev Equal as sets with no duplicate: the same length and every `a` entry in `b` (and `b` has no duplicate,
+    ///      `_requirePinShape`).
+    function _sameSet(address[] memory a, address[] memory b) internal pure returns (bool) {
+        if (a.length != b.length) return false;
+        for (uint256 i; i < a.length; ++i) {
+            bool found;
+            for (uint256 j; j < b.length; ++j) {
+                if (a[i] == b[j]) found = true;
+            }
+            if (!found) return false;
+            for (uint256 k; k < i; ++k) {
+                if (a[k] == a[i]) return false;
+            }
+        }
+        return true;
+    }
+
+    /// @notice Round 10 (offline, every entry point through `_requireNonNull`): a pin that applies (`_pinApplies`) names
+    ///         the owner-ruled Safe, a canonical v1.4.1 singleton, distinct owners with a threshold in [2, owners], a
+    ///         zero or canonical v1.4.1 handler, and distinct modules (none zero or the sentinel) with one non-zero,
+    ///         non-empty-code hash each. No pin, or an inert one: nothing to check (every fresh-Safe check applies).
+    function _requirePinShape(Portal9Cfg memory c) internal pure {
+        if (!_pinApplies(c)) return;
+        require(c.pinSafe == ArcK.PINNED_OPS_SAFE, PIN_NOT_RULED);
+        bool ok = _strEq(c.pinVersion, SAFE_DEPLOY_VERSION) && _isSingletonOf(c.pinSingleton, SAFE_DEPLOY_VERSION);
+        ok = ok && c.pinOwners.length != 0 && c.pinThreshold >= MIN_SAFE_THRESHOLD
+            && c.pinThreshold <= c.pinOwners.length && _sameSet(c.pinOwners, c.pinOwners);
+        for (uint256 i; i < c.pinOwners.length; ++i) {
+            ok = ok && c.pinOwners[i] != address(0);
+        }
+        bool handlerOk = c.pinFallbackHandler == address(0);
+        (address[] memory ha, string[] memory hv,) = ArcK.safeFallbackHandlers();
+        for (uint256 i; i < ha.length; ++i) {
+            if (c.pinFallbackHandler == ha[i] && _strEq(hv[i], SAFE_DEPLOY_VERSION)) handlerOk = true;
+        }
+        ok = ok && handlerOk && c.pinModuleCodeHashes.length == c.pinModules.length
+            && _sameSet(c.pinModules, c.pinModules);
+        for (uint256 i; i < c.pinModules.length && ok; ++i) {
+            ok = c.pinModules[i] != address(0) && c.pinModules[i] != SAFE_MODULES_SENTINEL
+                && c.pinModuleCodeHashes[i] != bytes32(0) && c.pinModuleCodeHashes[i] != keccak256("");
+        }
+        require(ok, PIN_BAD_SHAPE);
+    }
+
+    /// @notice Round 10 (live): the pinned Safe's owners exactly the pin's (as a set), its threshold, its singleton (slot
+    ///         0) and its fallback handler exactly the pin's. "" when they hold, or with no pin. Its modules are check 3,
+    ///         its nonce check 14, its guard and module guard checks 4 and 7, unchanged.
+    function _safePinProblem(Portal9Cfg memory c) internal view returns (string memory) {
+        if (!_pinApplies(c)) return "";
+        (bool s, bytes memory r) = c.safe.staticcall(abi.encodeCall(ISafe141.getOwners, ()));
+        address[] memory owners;
+        if (s && r.length >= 64) owners = abi.decode(r, (address[]));
+        if (owners.length == 0 || !_sameSet(owners, c.pinOwners)) return PIN_OWNERS_WHY;
+        (s, r) = c.safe.staticcall(abi.encodeCall(ISafe141.getThreshold, ()));
+        if (!s || r.length != 32 || abi.decode(r, (uint256)) != c.pinThreshold) return PIN_THRESHOLD_WHY;
+        if (address(uint160(uint256(vm.load(c.safe, bytes32(0))))) != c.pinSingleton) return PIN_SINGLETON_WHY;
+        if (address(uint160(uint256(vm.load(c.safe, SAFE_FALLBACK_HANDLER_SLOT)))) != c.pinFallbackHandler) {
+            return PIN_HANDLER_WHY;
+        }
+        return "";
+    }
+
     /// @notice IA-R3b Q1: the Safe versions the gate admits, compiled in (a config cannot widen it). Round 8 (T2): the
     ///         versions the config's safeChecks rows may name and checks 0-14 read; the deploy's own Safe must also be
     ///         `SAFE_DEPLOY_VERSION` (check 15).
@@ -1140,10 +1304,19 @@ abstract contract Portal9DeployBase is Script {
             "Portal9: the Safe is not v1.4.1 (its singleton's config version, VERSION() and SafeProxy code): ",
             SAFE_DEPLOY_VERSION_WHY
         );
+        if (_pinApplies(c)) {
+            // Round 10 (owner ruling 2026-11-09): the pinned Safe's own refusals name the pin.
+            if (c.pinModules.length != 0) what[3] = PIN_MODULES_WHY;
+            what[12] = PIN_HOT_OWNER_WHY;
+            what[14] = PIN_NONCE_WHY;
+        }
 
         (bool s, bytes memory r) = c.safe.staticcall(abi.encodeCall(ISafe141.getOwners, ()));
         address[] memory owners;
         if (s && r.length >= 64) owners = abi.decode(r, (address[]));
+        // Round 10: buybackWallet may own the owner-ruled Safe only (`_buybackOwnerExempt`: pinned, listed by the pin,
+        // and the live owners exactly the pin's). Never another Safe, never another operational key.
+        bool buybackExempt = _buybackOwnerExempt(c, owners);
         ok[0] = owners.length > 0;
         ok[1] = ok[0];
         ok[9] = ok[0]; // IA-R3b Q3 (IA3-006's list, now the gate's too): the pauser is a separate key (§7)
@@ -1159,7 +1332,7 @@ abstract contract Portal9DeployBase is Script {
             if (c.keeper != address(0) && owners[i] == c.keeper) ok[12] = false;
             // PH-6 (pre-handoff review 2026-10-06 (h)): buybackWallet is the hot ARGUS dev wallet (R-FR-3, spec §7: the
             // hot EOA is not an owner); runbook §1 row 2 listed this as checked, and nothing checked it.
-            if (c.buybackWallet != address(0) && owners[i] == c.buybackWallet) ok[12] = false;
+            if (c.buybackWallet != address(0) && owners[i] == c.buybackWallet && !buybackExempt) ok[12] = false;
         }
 
         (s, r) = c.safe.staticcall(abi.encodeCall(ISafe141.getThreshold, ()));
@@ -1171,6 +1344,9 @@ abstract contract Portal9DeployBase is Script {
             (address[] memory modules,) = abi.decode(r, (address[], address));
             ok[3] = modules.length == 0;
         }
+        // Round 10: the pinned Safe's modules are exactly the pin's, in order, each with its code hash. An EMPTY pinned
+        // set keeps the check above as it is (no module at all, as for a fresh Safe).
+        if (_pinApplies(c) && c.pinModules.length != 0) ok[3] = _pinnedModulesOk(c);
 
         ok[4] = vm.load(c.safe, SAFE_GUARD_SLOT) == bytes32(0);
 
@@ -1208,7 +1384,7 @@ abstract contract Portal9DeployBase is Script {
 
         // IA-F3b: nothing but the expected Safe transactions ran since the (off-chain verified) creation.
         (s, r) = c.safe.staticcall(abi.encodeCall(ISafe141.nonce, ()));
-        ok[14] = s && r.length == 32 && abi.decode(r, (uint256)) == _expectedSafeNonce();
+        ok[14] = s && r.length == 32 && abi.decode(r, (uint256)) == _expectedSafeNonceOf(c);
 
         // v1.5.0's ModuleManager adds a module guard. IA-R3c 2: its slot must be empty on every version (v1.4.1 never
         // reads it, so a value there is inert today; empty costs a real Safe nothing).
@@ -1235,6 +1411,9 @@ abstract contract Portal9DeployBase is Script {
         for (uint256 i; i < N_SAFE_CHECKS; ++i) {
             require(ok[i], what[i]);
         }
+        // Round 10: the pinned Safe's owners, threshold, singleton and handler, exactly ("" with no pin).
+        string memory pin = _safePinProblem(c);
+        require(bytes(pin).length == 0, pin);
     }
 
     /// @notice The offline half (prediction touches no chain): every required address is non-null.
@@ -1255,6 +1434,7 @@ abstract contract Portal9DeployBase is Script {
         _nonNull(c.argusFeeOnTransferException, "argusFeeOnTransferException");
         _nonNull(c.usdc, "deploy.usdc");
         require(c.deployer != c.safe && c.pauser != c.safe, "Portal9: deployer / pauser must not be the Safe");
+        _requirePinShape(c); // round 10: a pin is the owner-ruled Safe's, well formed (no pin: nothing)
         // Tooling D1 DEPLOY-5..8 (M 2026-10-08): the Portal 8 treasury Safe is never Portal 9's team or buyback wallet.
         require(
             c.teamWallet != ArcK.PORTAL8_TREASURY_SAFE && c.buybackWallet != ArcK.PORTAL8_TREASURY_SAFE,

@@ -86,7 +86,9 @@ Subcommands (run from anywhere; Python 3 standard library only):
                                     CheckPortal9PreWire (plain build, read-only) finds every line address with code and
                                     the vault this build's ArgusV6VestingVault(Safe) (DEPLOY-16). tools/portal9-broadcast
                                     stage-b runs it first. --safe-nonce N (re-audit RA-T-11; default 0) is the Safe's
-                                    expected nonce() (gate check 14), as for `check`.
+                                    expected nonce() (gate check 14), as for `check`. Round 10: the default is the
+                                    nonce base, the pinned Safe's safePin.reviewedThroughNonce (0 for a fresh Safe);
+                                    every Safe tx nonce below is base + its fresh-Safe number.
   tools/portal9-deploy safe-creation --rpc-url arc
                                     IA-F3b: verifies addresses.safeCreationTx OFF CHAIN (tools/deploy-config/
                                     safe_creation.py; read-only RPC, no forge): the Safe UI's createProxyWithNonce on
@@ -168,6 +170,7 @@ import rpc as rpc_mod  # noqa: E402  (Tooling D1 I9a: the official-endpoint rule
 import safe_creation  # noqa: E402  (IA-F3b)
 import arc_constants  # noqa: E402  ((i) Lows 11, 13)
 import preflight  # noqa: E402  ((i) Low 12: its local-node tests)
+import safe_pin  # noqa: E402  (round 10: the owner ruling's pinned Safe)
 
 DEPLOY = os.path.join(REPO, "docs", "portal9", "deploy")
 CONFIG = os.environ.get("PORTAL9_CONFIG", os.path.join(DEPLOY, "portal9-deploy-config.json"))
@@ -1421,6 +1424,12 @@ def cmd_check(a):
         check_addon_routes(a.rpc_url, a.addon_config)
 
 
+def safe_nonce_base(path=None):
+    """Round 10: the Safe's nonce base, safe_pin.nonce_base of the config (the pinned Safe's reviewedThroughNonce; 0 for
+    every other Safe): the expected nonce() before bundle 1, the default wherever that default was 0."""
+    return safe_pin.nonce_base(arc_constants.load_config(path or CONFIG))
+
+
 def require_prewire(rpc_url, safe_nonce=0):
     """Audit round 2 R2-T-3: before stage B's irreversible `Portal.wire` (slot 7, the vesting vault, and the one-shot
     setters): the predicted file equals the predictions recomputed now from the build and the config (the line and the
@@ -1444,7 +1453,7 @@ def require_prewire(rpc_url, safe_nonce=0):
 
 
 def cmd_prewire(a):
-    require_prewire(a.rpc_url, 0 if a.safe_nonce is None else a.safe_nonce)
+    require_prewire(a.rpc_url, safe_nonce_base() if a.safe_nonce is None else a.safe_nonce)
 
 
 def _mk(d, fn):

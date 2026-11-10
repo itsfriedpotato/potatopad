@@ -332,6 +332,11 @@ abstract contract Portal9Checker is Portal9Bundles, Portal9PortalStage {
         for (uint256 i; i < N_SAFE_CHECKS; ++i) {
             _ok(ok[i], what[i]);
         }
+        // Round 10: the pinned Safe's owners, threshold, singleton and handler (one more check, pinned configs only).
+        if (_pinApplies(c)) {
+            string memory pin = _safePinProblem(c);
+            _ok(bytes(pin).length == 0, bytes(pin).length == 0 ? "Portal9: the Safe is exactly safePin (round 10)" : pin);
+        }
     }
 
     function _checkWiring(Portal9Cfg memory c, Portal9Line memory l, address portal) internal {
@@ -573,13 +578,13 @@ abstract contract Portal9Checker is Portal9Bundles, Portal9PortalStage {
     /// @dev Bundle 2 is optional at check time only before it can have run: with an expected Safe nonce of 2 or more
     ///      (bundle 2 is the Safe's nonce-1 transaction; the runbook checks at 3 and 14) the factory must hold exactly
     ///      the file's baskets, in order, and zero is refused (AF-93; PRE_HANDOFF_DELTA_2026-10-06 §3 Low 9). An
-    ///      extra registry entry is a count mismatch too.
+    ///      extra registry entry is a count mismatch too. Round 10: "2" is above the nonce base (`_safeNonceBaseOf`, 0
+    ///      for a fresh Safe; the pinned Safe's bundle 2 is its Safe tx base + 1).
     function _checkBaskets(Portal9Cfg memory c, Portal9Line memory l) internal {
         ArgusV6BasketFactory bf = ArgusV6BasketFactory(l.basketFactory);
         uint256 nb = _len(c.json, ".baskets");
         uint256 have = bf.basketCount();
-        uint256 n = _expectedSafeNonce();
-        if (n != SAFE_NONCE_UNSET && n >= 2) {
+        if (_bundle2Ran(c, _expectedSafeNonceOf(c))) {
             _ok(have == nb, "basket count: the file's (bundle 2 has run: zero refused, AF-93)");
         } else {
             _ok(have == 0 || have == nb, "basket count: 0 (bundle 2 not run) or the file's");
@@ -649,6 +654,12 @@ contract CheckPortal9PreWire is Portal9Checker {
     ///      --safe-nonce N` passes another expected nonce (re-audit RA-T-11, as `check` does: `PORTAL9_SAFE_NONCE`).
     function _expectedSafeNonce() internal view override returns (uint256) {
         return vm.envOr(SAFE_NONCE_ENV, uint256(0));
+    }
+
+    /// @dev Round 10: with no `PORTAL9_SAFE_NONCE`, the nonce base (`_safeNonceBaseOf`: 0 for a fresh Safe, as above;
+    ///      the pinned Safe's `.safePin.reviewedThroughNonce` for it). Set, it is the absolute nonce, as before.
+    function _expectedSafeNonceOf(Portal9Cfg memory c) internal view override returns (uint256) {
+        return vm.envOr(SAFE_NONCE_ENV, _safeNonceBaseOf(c));
     }
 
     function run() external {

@@ -49,6 +49,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import arc_constants  # noqa: E402
 import rpc as rpc_mod  # noqa: E402
+import safe_pin  # noqa: E402  (round 10: the pinned Safe's nonce base)
 
 REPO = os.path.dirname(os.path.dirname(HERE))
 DEPLOY = os.path.join(REPO, "docs", "portal9", "deploy")
@@ -252,14 +253,18 @@ def safe_nonce(cfg, rpc):
 
 def extend(cfg_path, rpc, block=None):
     """AF-110: move `measuredAtBlock` (and nothing else, byte for byte) to the head (or `block`, not above it), once the
-    Safe's nonce() is at least 1. Returns (old block, new block, nonce)."""
+    Safe's nonce() is at least 1. Returns (old block, new block, nonce). Round 10: at least the nonce base + 1
+    (safe_pin.nonce_base: the pinned Safe's reviewedThroughNonce, else 0), so the pinned Safe's own history before the
+    deploy never passes for bundle 1."""
     with open(cfg_path) as f:
         text = f.read()
     cfg = json.loads(text)
     nonce = safe_nonce(cfg, rpc)
-    if nonce < 1:
+    base = safe_pin.nonce_base(cfg)
+    if nonce < base + 1:
         raise Refused(f"the Safe's nonce() is {nonce}: bundle 1 has not executed, so nothing measured is on chain yet; "
-                      "re-measure in full instead (runbook §3.2, AF-11)")
+                      "re-measure in full instead (runbook §3.2, AF-11)"
+                      + (f" (round 10: the pinned Safe's bundle 1 is Safe tx nonce {base})" if base else ""))
     head = int(rpc.call("eth_blockNumber", [], cache=False), 16)
     new = head if block is None else int(block)
     if new > head:

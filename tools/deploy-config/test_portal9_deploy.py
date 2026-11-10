@@ -702,7 +702,9 @@ class PredictionsCurrent(Exits):
         finally:
             pd.require_predictions_current, subprocess.run, pd.SAFE_NONCE = saved
         script = [x for x in seen if x[0] == "script/CheckPortal9.s.sol:CheckPortal9PreWire"]
-        self.assertEqual([n for _, n in script], ["0", "2", "0", "3"], seen)
+        # round 10: prewire's default is the committed config's nonce base (the pinned Safe's reviewedThroughNonce;
+        # 0 for a fresh Safe); test_safe_pin.Tools covers both with temp configs
+        self.assertEqual([n for _, n in script], ["0", "2", str(pd.safe_nonce_base()), "3"], seen)
         self.assertIsNone(pd.SAFE_NONCE)
         with open(os.path.join(pd.PROJ, "script", "CheckPortal9.s.sol")) as f:
             src = f.read()

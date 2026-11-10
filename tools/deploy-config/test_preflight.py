@@ -51,6 +51,7 @@ def addr(tag):
 
 def filled():
     c = load("portal9-deploy-config.json")
+    c.pop("safePin", None)  # round 10: a fresh Safe's config (test_safe_pin.py builds the pinned one)
     a = c["addresses"]
     for k in pf.REQUIRED_ADDRESSES:
         a[k] = addr(k)
@@ -71,9 +72,23 @@ def has(problems, text):
     return any(text in p for p in problems)
 
 
+def unfilled():
+    """Round 10 (F1): the committed config as measure.py writes it before the team fills it, every input null. The
+    committed file itself is filled since 2026-11-09 (3624e381 and later), so the null-input tests start from this."""
+    c = load("portal9-deploy-config.json")
+    c.pop("safePin", None)
+    for k in pf.REQUIRED_ADDRESSES + ["safeCreationTx", pf.COLD_SIGNER, pf.SAFE_OWNERS, pf.SAFE_THRESHOLD]:
+        c["addresses"][k] = None
+    c["line"]["identitySigners"]["signers"] = []
+    c["measuredAtBlock"] = pf.R12B_PIN
+    return c
+
+
 class Offline(unittest.TestCase):
     def test_committed_config_refuses_every_null_input(self):
-        p = pf.offline_problems(load("portal9-deploy-config.json"))
+        """Name kept for the audit index. Since the team filled the committed file (2026-11-09), the null inputs are
+        those of `unfilled()`, the file before the fill (round 10, F1)."""
+        p = pf.offline_problems(unfilled())
         for k in ["safe", "safeCreationTx", "pauser", "deployer", "buybackWallet", "teamWallet",
                   "canaryTrader", "keeper", pf.COLD_SIGNER]:
             self.assertTrue(has(p, f".addresses.{k} is null"), k)

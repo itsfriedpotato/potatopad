@@ -35,6 +35,15 @@ keeper, the canary trader, a hotKeys entry, buybackWallet or teamWallet. teamWal
 AF-04 (M, 2026-10-17; DR-D-08 over all three keys): any of the three line.identitySigners.signers that is a Safe owner
 (offline: addresses.safeOwners; live: the Safe's getOwners), the deployer, the pauser or any other role address
 (every address in addresses.*, hotKeys included) is refused.
+
+Round 10 (owner ruling 2026-11-09; safe_pin.py): a config whose `safePin` names addresses.safe, and only the compiled-in
+arc_constants.PINNED_OPS_SAFE, is the owner's existing Safe used as it is. Offline, every problem of the pin itself is
+listed; live, every pinned fact is read (singleton, owners, threshold, guard and module guard empty, fallback handler,
+the modules in order with their code hashes, no unreviewed log after reviewedThroughBlock). Its reviewedThroughNonce is
+the nonce BASE: the expected nonce() before bundle 1 is the base (above it: unreviewed transactions), `--safe-nonce N`
+defaults to it, and N above it needs the extension approval exactly as N above 0 does for a fresh Safe. buybackWallet
+may be an owner of THAT Safe only, when the pin lists it and its live facts hold; every other operational key is still
+refused. Without a pin nothing here changes: base 0, and the checks and messages are as before.
 """
 import argparse
 import json
@@ -52,6 +61,7 @@ import arc_constants  # noqa: E402
 import safe_creation  # noqa: E402
 import remeasure  # noqa: E402  (AF-91: the approval's values within their bands)
 import measure  # noqa: E402  (AF-144: REQUIRED_ADDRESSES, the one list)
+import safe_pin  # noqa: E402  (round 10: the owner ruling's pinned Safe)
 
 REPO = os.path.dirname(os.path.dirname(HERE))
 CONFIG = os.path.join(REPO, "docs", "portal9", "deploy", "portal9-deploy-config.json")
@@ -282,7 +292,8 @@ def _offline_problems(cfg):
                 add(f"line.identitySigners signer {s} is {stand_in_reason(s)}")
     signer_role_problems(a, signers if isinstance(signers, list) else [], add)
     cold_problems(a, signers, hot, add)
-    signer_set_problems(a, hot, add)
+    signer_set_problems(a, hot, add, buyback_owner_ok=safe_pin.buyback_owner_exempt(cfg))
+    p += safe_pin.problems(cfg)  # round 10: the owner ruling's pin, when the config has one
     # PH-7: the Safe facts every gate trusts are measure.py's canonical deployments, not just this file's say-so.
     p += safe_creation.canonical_problems(cfg.get("safeChecks", {}))
     # (i) Lows 11 and 13: infrastructure addresses pinned to Arc's known values; mixed-case addresses EIP-55 valid.
@@ -324,9 +335,11 @@ def expected_safe_signers(a):
     return sorted(o.lower() for o in owners), t
 
 
-def signer_set_problems(a, hot, add):
+def signer_set_problems(a, hot, add, buyback_owner_ok=False):
     """Tooling D1 DEPLOY-1..4: the expected Safe owners and threshold (verify_batch.py and the live check compare the
-    Safe with them). Null: reported by the null walk; absent: refused here."""
+    Safe with them). Null: reported by the null walk; absent: refused here. Round 10: `buyback_owner_ok`
+    (safe_pin.buyback_owner_exempt: the owner ruling's pin is honoured and lists buybackWallet among its owners) drops
+    buybackWallet, and only it, from the operational keys an owner may not be."""
     for k in (SAFE_OWNERS, SAFE_THRESHOLD):
         if k not in a:
             add(f"addresses.{k} is absent (Tooling D1 DEPLOY-1..4: null until Potato supplies it)")
@@ -337,7 +350,8 @@ def signer_set_problems(a, hot, add):
         add(f"addresses.{SAFE_OWNERS} / {SAFE_THRESHOLD} are not distinct addresses and an integer threshold in "
             f"[2, owners] ({owners!r}, {t!r})")
         return
-    ops = [a.get(k) for k in ("deployer", "pauser", "canaryTrader", "keeper", "buybackWallet", COLD_SIGNER)] + list(hot)
+    ops = [a.get(k) for k in ("deployer", "pauser", "canaryTrader", "keeper", "buybackWallet", COLD_SIGNER)
+           if not (buyback_owner_ok and k == "buybackWallet")] + list(hot)
     for o in owners:
         if stand_in_reason(o):
             add(f"addresses.{SAFE_OWNERS} entry {o} is {stand_in_reason(o)}")
@@ -423,22 +437,30 @@ def max_measure_age(cfg):
     return m if type(m) is int and 0 < m <= MAX_MEASURE_AGE_BLOCKS else MAX_MEASURE_AGE_BLOCKS
 
 
-def expected_safe_nonce(n, approval):
+def expected_safe_nonce(n, approval, base=0):
     """Run A14 (AF-202): the Safe's nonce() the live check expects, and the problems with `--safe-nonce N`.
     0 (the default) before bundle 1: gate check 15 (nothing executed since the creation transaction). N above 0 is the
     freshness extension after bundle 1 (AF-110, runbook §3.2): accepted only when `approval` (the record beside the
     config, as remeasure.load reads it) is an extension approval (`approve --by M --extension`); the live nonce() must
     then equal N exactly, as `tools/portal9-deploy check --safe-nonce N`. Anything else keeps expecting 0, so a normal
-    approval, no approval (a rehearsal config: DEPLOY-15 skips it) or an unreadable one never loosens the check."""
+    approval, no approval (a rehearsal config: DEPLOY-15 skips it) or an unreadable one never loosens the check.
+    Round 10: `base` is the nonce base (safe_pin.nonce_base: the pinned Safe's reviewedThroughNonce, else 0). "0" above
+    reads "the base": the default (`n` None) is the base, N above the base needs the extension approval, and N below it
+    is refused. With base 0 every answer and message is as before."""
+    if n is None:
+        n = base
     if type(n) is not int or n < 0:
-        return 0, [f"--safe-nonce {n!r} is not a whole number (0, or the Safe's nonce() after bundle 1)"]
-    if n == 0:
-        return 0, []
+        return base, [f"--safe-nonce {n!r} is not a whole number ({base}, or the Safe's nonce() after bundle 1)"]
+    if n == base:
+        return base, []
+    if n < base:
+        return base, [f"--safe-nonce {n} is below the pinned Safe's nonce base {base} (safePin.reviewedThroughNonce; "
+                      f"round 10): the live check keeps expecting nonce() {base}"]
     if not isinstance(approval, dict) or approval.get("extension") is None:
         why = "absent, unreadable or a rehearsal config's" if approval is None else "not an extension approval"
-        return 0, [f"--safe-nonce {n} above 0 is accepted only after bundle 1, when the approval beside the config "
-                   f"is an extension approval (tools/deploy-config/remeasure.py approve --by M --extension; AF-110, "
-                   f"runbook §3.2, AF-202); the approval is {why}: the live check keeps expecting nonce() 0"]
+        return base, [f"--safe-nonce {n} above {base} is accepted only after bundle 1, when the approval beside the config "
+                      f"is an extension approval (tools/deploy-config/remeasure.py approve --by M --extension; AF-110, "
+                      f"runbook §3.2, AF-202); the approval is {why}: the live check keeps expecting nonce() {base}"]
     return n, []
 
 
@@ -526,9 +548,14 @@ def live_problems(cfg, rpc, url, url2=None, version=client_version, rpc2=lambda 
     if want and (sorted(owners) != want[0] or threshold != want[1]):
         add(f"the Safe's owners / threshold on chain ({sorted(owners)}, {threshold}) are not addresses.{SAFE_OWNERS} / "
             f"{SAFE_THRESHOLD} ({want[0]}, {want[1]})")
+    # Round 10 (owner ruling 2026-11-09): the pinned Safe's every fact, read live; [] with no pin.
+    pin_live = safe_pin.live_problems(cfg, rpc, block)
+    p += pin_live
     # PH-6: buybackWallet is the hot ARGUS dev wallet (R-FR-3), an operational key like the deployer (runbook §1 row 2).
     ops = {k: a[k].lower() for k in ("deployer", "pauser", "canaryTrader", "keeper", "buybackWallet")
            if is_address(a.get(k))}
+    if safe_pin.buyback_owner_exempt(cfg) and not pin_live:  # round 10: that Safe only, its pin honoured and live
+        ops.pop("buybackWallet", None)
     ops.update({f"hotKeys[{i}]": h.lower() for i, h in enumerate(a.get("hotKeys") or []) if is_address(h)})
     for k, v in ops.items():
         if v in owners:
@@ -542,9 +569,12 @@ def live_problems(cfg, rpc, url, url2=None, version=client_version, rpc2=lambda 
         if is_address(s) and s.lower() in owners and s.lower() != cold:
             add(f"line.identitySigners signer {s.lower()} is a Safe owner on chain (AF-04, DR-D-08: no signer key is "
                 "a Safe owner key)")
+    base = safe_pin.nonce_base(cfg)  # round 10: the pinned Safe's reviewedThroughNonce, else 0
     if nonce != safe_nonce:
         add(f"the Safe's nonce() is {nonce}, not {safe_nonce}: "
             + ("it has executed a transaction before bundle 1 (gate check 15)" if safe_nonce == 0 else
+               f"the pinned Safe's nonce base is safePin.reviewedThroughNonce {base} (round 10); above it, a Safe "
+               "transaction nobody reviewed executed before bundle 1: review it, then move the pin" if safe_nonce == base else
                "a Safe transaction executed since the extension's nonce was read, or --safe-nonce is wrong (AF-202): "
                "read nonce() again and pass the live value; the extension approval itself stands"))
     try:
@@ -563,10 +593,11 @@ def main(argv=None):
                     help="read-only: the deploy RPC, `arc` (ARC_RPC_URL, M's paid endpoint; AF-13: never a URL)")
     ap.add_argument("--rpc-url-2", type=rpc_mod.rpc_arg,
                     help="read-only: the second, independent RPC for the event scans, `arc2` (ARC_RPC_URL_2)")
-    ap.add_argument("--safe-nonce", type=int, default=0,
+    ap.add_argument("--safe-nonce", type=int, default=None,
                     help="the Safe's expected nonce() (default 0, before bundle 1). Run A14 (AF-202): above 0 only for "
                          "the freshness extension after bundle 1 (AF-110, runbook §3.2), with an extension approval "
-                         "beside the config; the live nonce() must equal it exactly")
+                         "beside the config; the live nonce() must equal it exactly. Round 10: for the pinned Safe "
+                         "(safePin) read 0 as its nonce base, safePin.reviewedThroughNonce")
     rpc_mod.add_rpc_args(ap)  # run A18 item 8: serial, the official host's limits by default
     a = ap.parse_args(argv)
     try:
@@ -593,7 +624,7 @@ def main(argv=None):
         except (AttributeError, TypeError, KeyError, ValueError) as e:
             rec = None
             problems.append(f"the approval file could not be read against the config ({type(e).__name__}: {e})")
-    expected_nonce, nonce_problems = expected_safe_nonce(a.safe_nonce, rec)  # AF-202
+    expected_nonce, nonce_problems = expected_safe_nonce(a.safe_nonce, rec, safe_pin.nonce_base(cfg))  # AF-202; round 10
     problems += nonce_problems
     # PH-L10: the forge scripts and tools/portal9-deploy honour these; a PASS must be for the file they will build from.
     for var in ("PORTAL9_CONFIG", "PORTAL9_PREDICTED"):

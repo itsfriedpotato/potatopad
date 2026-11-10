@@ -297,6 +297,9 @@ COLD_SIGNER = "identityColdSigner"
 # (j) M's ruling 3: an optional top-level measuredAtBlockMaxAge (blocks) that only lowers preflight's live freshness
 # limit; kept on --write when the file has it.
 MAX_AGE_KEY = "measuredAtBlockMaxAge"
+# Round 10 (owner ruling 2026-11-09): the optional top-level `safePin`, the owner's existing Safe pinned as reviewed
+# (safe_pin.py PIN_KEY; test_safe_pin holds the two equal). An input: kept on --write exactly as the file holds it.
+SAFE_PIN = "safePin"
 SAFE_CREATION_TX = "safeCreationTx"
 # Tooling D1 DEPLOY-1..4: the Safe's expected owners and threshold (Potato's to supply), which verify_batch.py checks on
 # chain before any batch is signed; null until supplied (verify_batch.py refuses to run while null); kept on --write.
@@ -1753,6 +1756,8 @@ def keep_inputs(cfg, old_cfg):
             cfg["addresses"][k] = old[k]
     if MAX_AGE_KEY in old_cfg:  # (j): a lowered freshness limit survives a re-measure
         cfg[MAX_AGE_KEY] = old_cfg[MAX_AGE_KEY]
+    if SAFE_PIN in old_cfg:  # round 10: the owner ruling's pinned Safe (safe_pin.py) is an input, kept as it is
+        cfg[SAFE_PIN] = old_cfg[SAFE_PIN]
     hosts = (old_cfg.get("rpc") or {}).get("paidNodeHosts")
     if hosts:  # AF-13: the paid node's pinned host is an input, kept like the addresses
         cfg.setdefault("rpc", {})["paidNodeHosts"] = hosts

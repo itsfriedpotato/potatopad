@@ -936,9 +936,17 @@ class Loopback(unittest.TestCase):
         self.assertIn("_standIns", out.getvalue())
 
 
+def unfilled_signers():
+    """Round 10 (F1): the committed config with its Safe owners and threshold null, as before the team filled them
+    (2026-11-09, 3624e381); the committed file itself now names them."""
+    c = load(os.path.join(DEPLOY, "portal9-deploy-config.json"))
+    c["addresses"]["safeOwners"] = c["addresses"]["safeThreshold"] = None
+    return c
+
+
 class Signers(unittest.TestCase):
     def test_refuses_while_owners_or_threshold_are_null(self):
-        committed = load(os.path.join(DEPLOY, "portal9-deploy-config.json"))
+        committed = unfilled_signers()  # name kept for the audit index; round 10 (F1)
         self.assertIsNone(committed["addresses"]["safeOwners"])
         self.assertIsNone(committed["addresses"]["safeThreshold"])
         with self.assertRaisesRegex(vb.Refused, "are null"):
@@ -949,9 +957,16 @@ class Signers(unittest.TestCase):
         self.assertEqual(vb.expected_signers(cfg()), (sorted(OWNERS), 2))
 
     def test_main_refuses_on_the_committed_config(self):
+        """Name kept for the audit index. Round 10 (F1): the committed config names its owners since 2026-11-09, so the
+        null case runs on `unfilled_signers()`, passed as --config."""
+        d = tempfile.mkdtemp()
+        path = os.path.join(d, "portal9-deploy-config.json")
+        with open(path, "w", newline="") as f:
+            json.dump(unfilled_signers(), f, indent=2)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            self.assertEqual(vb.main(["verify", "--bundle", CANARY, "--nonce", "0", "--anchors", CANARY]), 1)
+            self.assertEqual(vb.main(["verify", "--bundle", CANARY, "--nonce", "0", "--anchors", CANARY,
+                                      "--config", path]), 1)
         self.assertIn("REFUSED: addresses.safeOwners / addresses.safeThreshold are null", out.getvalue())
 
     def test_chain_owners_threshold_and_nonce(self):

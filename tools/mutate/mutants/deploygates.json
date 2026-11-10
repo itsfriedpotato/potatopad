@@ -44,8 +44,8 @@
   {
    "id": "G7",
    "desc": "check 14 (IA-F3b): a higher nonce admitted",
-   "find": "        ok[14] = s && r.length == 32 && abi.decode(r, (uint256)) == _expectedSafeNonce();",
-   "replace": "        ok[14] = s && r.length == 32 && abi.decode(r, (uint256)) >= _expectedSafeNonce();"
+   "find": "        ok[14] = s && r.length == 32 && abi.decode(r, (uint256)) == _expectedSafeNonceOf(c);",
+   "replace": "        ok[14] = s && r.length == 32 && abi.decode(r, (uint256)) >= _expectedSafeNonceOf(c);"
   },
   {
    "id": "G8",
@@ -74,7 +74,7 @@
   {
    "id": "G12",
    "desc": "check 12 (PH-6): the buybackWallet as a Safe owner admitted",
-   "find": "            if (c.buybackWallet != address(0) && owners[i] == c.buybackWallet) ok[12] = false;",
+   "find": "            if (c.buybackWallet != address(0) && owners[i] == c.buybackWallet && !buybackExempt) ok[12] = false;",
    "replace": "            if (false) ok[12] = false;"
   },
   {

@@ -268,6 +268,10 @@ MAX_MEASURE_AGE_BLOCKS = 170_000
 # Tooling D1 DEPLOY-5..8 (M, 2026-10-08): the Portal 8 treasury Safe (runbook §7; PORTAL9_P0_REPORT.md:164,
 # ArgusV5Portal.treasury() live) is never Portal 9's team or buyback wallet (preflight and the forge gate refuse it).
 PORTAL8_TREASURY_SAFE = "0x1D79DF4e2e8BF1847e9a07bBAa9aEd67EA09767f"
+# Round 10 (owner ruling 2026-11-09, runbook §5.1): the ONE Safe a config's `safePin` may name, the 2-of-3 ops Safe the
+# owner ruled Portal 9's owner Safe, used as it is (safe_pin.py; the forge gate's `_safePinProblem`). A pin naming any
+# other Safe is refused, so the pin's exemptions (its modules, its nonce base, buybackWallet as an owner) reach no other.
+PINNED_OPS_SAFE = "0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB"
 MIN_TWAP_WINDOW_S = 600
 TWAP_KINDS = ("UNI_V3_TWAP", "AERO_LITE_TWAP")
 
@@ -513,7 +517,8 @@ def solidity():
          f"    uint256 internal constant MIN_PRICE_READ_GAS_CAP = {MIN_PRICE_READ_GAS_CAP}; // Tooling D1 I5 / DEPLOY-17",
          f"    uint256 internal constant MIN_TWAP_WINDOW_S = {MIN_TWAP_WINDOW_S}; // Tooling D1 I5 / DEPLOY-17",
          f"    uint256 internal constant MAX_MEASURE_AGE_BLOCKS = {MAX_MEASURE_AGE_BLOCKS}; // (j) ruling 3, Tooling D1 I9b",
-         f"    address internal constant PORTAL8_TREASURY_SAFE = {eip55(PORTAL8_TREASURY_SAFE)}; // Tooling D1 DEPLOY-5..8"]
+         f"    address internal constant PORTAL8_TREASURY_SAFE = {eip55(PORTAL8_TREASURY_SAFE)}; // Tooling D1 DEPLOY-5..8",
+         f"    address internal constant PINNED_OPS_SAFE = {eip55(PINNED_OPS_SAFE)}; // round 10: the one Safe a safePin may name"]
     for name, v, src in sol_pins():
         o.append(f"    address internal constant {name} = {eip55(v)}; // {src}")
     o += ["",

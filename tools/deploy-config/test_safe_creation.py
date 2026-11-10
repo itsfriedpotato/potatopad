@@ -11,6 +11,7 @@ import copy
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -258,10 +259,15 @@ class RefusedCases(unittest.TestCase):
 
 class ConfigInputs(unittest.TestCase):
     def test_committedConfigRecordsNullCreationTx(self):
+        """Name kept for the audit index. Round 10 (F1): the committed config records the Safe's creation transaction
+        since the team filled it (2026-11-09); a config whose safeCreationTx is null is refused, as before."""
         self.assertIn("safeCreationTx", CONFIG["addresses"])
-        self.assertIsNone(CONFIG["addresses"]["safeCreationTx"])
+        txh = CONFIG["addresses"]["safeCreationTx"]
+        self.assertTrue(txh is None or re.fullmatch(r"0x[0-9a-fA-F]{64}", txh), txh)
+        cfg = copy.deepcopy(CONFIG)
+        cfg["addresses"]["safeCreationTx"] = None
         with self.assertRaises(Refused) as e:
-            sc_mod.config_inputs(CONFIG)
+            sc_mod.config_inputs(cfg)
         self.assertTrue(any("safeCreationTx is null" in m for m in e.exception.failures))
 
     def test_malformedHash(self):
@@ -273,6 +279,7 @@ class ConfigInputs(unittest.TestCase):
         """The CLI (and tools/portal9-deploy, which calls it) exits 1 on a null safeCreationTx, before any RPC read."""
         cfg = copy.deepcopy(CONFIG)
         cfg["addresses"]["safe"] = PLAIN["safe"]
+        cfg["addresses"]["safeCreationTx"] = None  # round 10 (F1): the committed file is filled since 2026-11-09
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as t:
             json.dump(cfg, t)
         try:

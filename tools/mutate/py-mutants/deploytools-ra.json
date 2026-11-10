@@ -336,15 +336,15 @@
   {
    "id": "RN2",
    "file": "tools/portal9-deploy",
-   "find": "    require_prewire(a.rpc_url, 0 if a.safe_nonce is None else a.safe_nonce)",
-   "replace": "    require_prewire(a.rpc_url, 0)",
+   "find": "    require_prewire(a.rpc_url, safe_nonce_base() if a.safe_nonce is None else a.safe_nonce)",
+   "replace": "    require_prewire(a.rpc_url, safe_nonce_base())",
    "desc": "RA-T-11: prewire's CLI drops --safe-nonce"
   },
   {
    "id": "RN3",
    "file": "tools/portal9-broadcast",
-   "find": "            pd.require_prewire(a.rpc_url, 0 if a.safe_nonce is None else a.safe_nonce)  # RA-T-11",
-   "replace": "            pd.require_prewire(a.rpc_url, 0)  # RA-T-11",
+   "find": "            pd.require_prewire(a.rpc_url, pd.safe_pin.nonce_base(cfg) if a.safe_nonce is None else a.safe_nonce)  # RA-T-11",
+   "replace": "            pd.require_prewire(a.rpc_url, pd.safe_pin.nonce_base(cfg))  # RA-T-11",
    "desc": "RA-T-11: stage-b drops --safe-nonce"
   },
   {

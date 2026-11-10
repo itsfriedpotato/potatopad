@@ -35,8 +35,8 @@
   {
    "id": "A14-4",
    "file": "tools/deploy-config/preflight.py",
-   "find": "        return 0, [f\"--safe-nonce {n} above 0 is accepted only after bundle 1, when the approval beside the config \"\n",
-   "replace": "        return n, [f\"--safe-nonce {n} above 0 is accepted only after bundle 1, when the approval beside the config \"\n",
+   "find": "        return base, [f\"--safe-nonce {n} above {base} is accepted only after bundle 1, when the approval beside the config \"\n",
+   "replace": "        return n, [f\"--safe-nonce {n} above {base} is accepted only after bundle 1, when the approval beside the config \"\n",
    "desc": "the refusal is printed but the live check still expects N: a normal approval at N > 0 no longer reports nonce() is N, not 0"
   },
   {
@@ -56,8 +56,8 @@
   {
    "id": "A14-7",
    "file": "tools/deploy-config/preflight.py",
-   "find": "    if n == 0:\n        return 0, []\n",
-   "replace": "    if n == 0:\n        return 0, []\n    if approval is None:\n        return n, []\n",
+   "find": "    if n == base:\n        return base, []\n",
+   "replace": "    if n == base:\n        return base, []\n    if approval is None:\n        return n, []\n",
    "desc": "no approval (a rehearsal config, or an unreadable file) lets N through"
   }
  ]
