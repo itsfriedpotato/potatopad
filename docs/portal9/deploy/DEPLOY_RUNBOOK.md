@@ -91,11 +91,13 @@
   nothing before bundle 1 (`nonce()` 0), has no module, and that `buybackWallet` is not an owner. Its owners are
   `buybackWallet` (the ARGUS dev wallet `0x7d613c63…beE4`), `0x80e550d9…5C02` and `0x9d8E7171…44a7`, threshold 2; on
   2026-11-10 it had two modules (`0xb4f1f596…204b`, the identity attest module, then `0x09F375Ce…d7Ca`, the quote
-  admission module) and `nonce()` 16. The config's `safePin` records what was reviewed: singleton, owners, threshold,
-  fallback handler, the modules in list order with their runtime code hashes (an empty list is valid) and, per kept
-  module, the key that must be off (`moduleKeyGetters` must not answer `moduleDeniedKeys`, the two leaked module keys,
-  unless `moduleOffGetters` answers true: a code hash pins the code, not the key in its storage),
-  `expectedLiveNonce` and `reviewedThroughBlock`. The tools honour it only while every pinned fact holds on chain
+  admission module) and `nonce()` 16. **Owner ruling, 2026-11-10: the owner keeps both modules with their current keys
+  through the deploy, and rotates or removes them after Portal 9; no Safe transaction before the deploy, so N stays 16.**
+  The config's `safePin` records what was reviewed: singleton, owners, threshold, fallback handler, the modules in list
+  order with their runtime code hashes (an empty list is valid), `expectedLiveNonce` and `reviewedThroughBlock`. A pin
+  may also hold, per kept module, a key that must be off (`moduleKeyGetters` must not answer `moduleDeniedKeys` unless
+  `moduleOffGetters` answers true; a code hash pins the code, not the key in its storage); the committed pin holds none,
+  by the ruling above. The tools honour it only while every pinned fact holds on chain
   (`tools/deploy-config/safe_pin.py`; the forge gate's `_safePinProblem` and checks 3, 12, 14), and only for
   `Portal9ArcConstants.PINNED_OPS_SAFE`; any drift refuses. Unchanged: v1.4.1 only, guard and module guard empty, the
   creation transaction verified, and every other operational key refused as an owner. **Nonces, without an off-by-one:
@@ -104,9 +106,13 @@
   nonce N. The deploy's Safe transaction k (k = 0..14) signs at N + k** (the plan below, §3 "Round 10: the plan with
   base N"); the preflight's and `prewire`'s default is N. Before bundle 1 the preflight also refuses any log the Safe
   emitted after `reviewedThroughBlock` (30,475,061 today, p9-opsafe-review's full scan) except `SafeReceived` (value
-  sent to it); the token funding of 12.1 logs from the token contracts, not the Safe. If the owner removes the modules
-  first (expected), the pin's module lists become empty and N and the block move (one or two Safe transactions): read
-  them again and re-pin before the preflight and before M approves the config.
+  sent to it) and the pinned modules' own executions: an X / GitHub claim through the site makes the attest module
+  execute from the Safe (`SafeModuleTransaction` and `ExecutionFromModuleSuccess` naming the module, and `SignMsg` from
+  its SignMessageLib delegatecall in the same transaction), which moves no `nonce()`. A module not in the pin, a
+  `SignMsg` without a pinned module's execution, an owner transaction, an `approveHash`, or any owner, threshold,
+  module, guard, handler or singleton change is refused. The token funding of 12.1 logs from the token contracts, not
+  the Safe. Any Safe transaction before the deploy moves N: then read the chain again and re-pin before the preflight
+  and before M approves the config.
 - **What this is.** The P7 sequence in the order Potato and the Safe signers run it, built only from what already
   exists. **The authoritative command text is `docs/portal9/PORTAL9_DEPLOY_SCRIPTS_REPORT.md` §5.3** (written in R17,
   updated through IA-F3b and IA-M2). This runbook adds the inputs list (§1), a preflight (§2), the Safe-nonce table

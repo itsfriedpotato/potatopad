@@ -91,9 +91,9 @@
   {
    "id": "R10P-12",
    "file": "tools/deploy-config/safe_pin.py",
-   "find": "                    if t0 not in ALLOWED_LOGS:\n",
-   "replace": "                    if False:\n",
-   "desc": "a module execution (or any log) after the reviewed block is admitted"
+   "find": "            if t0 in (T_MODULE_OK, T_MODULE_FAIL, T_MODULE_TX) and module_of(lg) in pinned:\n",
+   "replace": "            if t0 in (T_MODULE_OK, T_MODULE_FAIL, T_MODULE_TX):\n",
+   "desc": "a module execution by a module NOT in the pin is admitted after the reviewed block"
   },
   {
    "id": "R10P-13",
@@ -210,8 +210,8 @@
   {
    "id": "R10P-29",
    "file": "tools/deploy-config/safe_pin.py",
-   "find": "                if why:\n                    add(why)\n",
-   "replace": "                if False:\n                    add(why)\n",
+   "find": "                    if why:\n                        add(why)\n",
+   "replace": "                    if False:\n                        add(why)\n",
    "desc": "the kept modules' key check is never reported"
   },
   {
@@ -234,6 +234,41 @@
    "find": "        if not isinstance(got, list):\n",
    "replace": "        if False:\n",
    "desc": "a null eth_getLogs answer is not named as such"
+  },
+  {
+   "id": "R10P-33",
+   "file": "tools/deploy-config/safe_pin.py",
+   "find": "            if t0 == T_SIGN_MSG and len(t) == 2 and executed:\n",
+   "replace": "            if t0 == T_SIGN_MSG and len(t) == 2:\n",
+   "desc": "a SignMsg without a pinned module's execution in its transaction is admitted"
+  },
+  {
+   "id": "R10P-34",
+   "file": "tools/deploy-config/safe_pin.py",
+   "find": "            if t0 == T_SAFE_RECEIVED:\n                continue\n",
+   "replace": "            if t0 is not None:\n                continue\n",
+   "desc": "every log after the reviewed block is admitted"
+  },
+  {
+   "id": "R10P-35",
+   "file": "tools/deploy-config/safe_pin.py",
+   "find": "                        if not (is_address(d) and d.lower() == ZERO and o == \"\"):\n",
+   "replace": "                        if False:\n",
+   "desc": "an entry with no key getter may still name a denied key or an off getter"
+  },
+  {
+   "id": "R10P-36",
+   "file": "tools/deploy-config/safe_pin.py",
+   "find": "        if present_keys and len(present_keys) != len(KEY_CHECKS):\n",
+   "replace": "        if False:\n",
+   "desc": "the three key-check arrays need not go together"
+  },
+  {
+   "id": "R10P-37",
+   "file": "tools/deploy-config/safe_pin.py",
+   "find": "        executed = any(((lg.get(\"topics\") or [None])[0] or \"\").lower() in (T_MODULE_OK, T_MODULE_FAIL)\n                       and module_of(lg) in pinned for lg in group)\n",
+   "replace": "        executed = True\n",
+   "desc": "SignMsg is admitted in any transaction (no pinned module's execution needed)"
   }
  ]
 }

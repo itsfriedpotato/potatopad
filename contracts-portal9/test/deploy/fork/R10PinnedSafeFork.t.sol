@@ -41,9 +41,9 @@ contract R10PinnedSafeForkHarness is Portal9DeployBase {
 
 /// @title R10PinnedSafeFork - round 10, on Arc (read-only): the real ops Safe `PINNED_OPS_SAFE` through the production
 ///        gate at block 30,475,061, the block its history review covered (p9-opsafe-review's full log scan): nonce()
-///        16, both modules enabled, both leaked module keys live. The pin here is that reviewed state, written out
-///        (not read from the committed config, which moves when the owner removes the modules), so this record
-///        reproduces at that block whatever the config says later.
+///        16, both modules enabled, both leaked module keys live. The first case's pin is that reviewed state written
+///        out with a key check per module (the data-driven check, proved on the real modules); the second reads the
+///        committed config's pin (the owner keeps both modules with their keys: no key check).
 contract R10PinnedSafeForkTest is Test {
     string constant CONFIG = "/../docs/portal9/deploy/portal9-deploy-config.json";
     uint256 constant REVIEWED_BLOCK = 30_475_061;
@@ -127,5 +127,22 @@ contract R10PinnedSafeForkTest is Test {
         assertFalse(ok[3], "unpinned: a module");
         assertFalse(ok[12], "unpinned: buybackWallet as an owner");
         assertFalse(ok[14], "unpinned: nonce() is not 0");
+    }
+
+    /// @notice The committed config's own pin (owner ruling 2026-11-10: both modules kept with their keys, no key
+    ///         check) passes every Safe check and the pinned facts at the reviewed block.
+    function test_R10_theCommittedPinPassesAtTheReviewedBlock() public {
+        vm.createSelectFork(ArcForkRpc.url(), REVIEWED_BLOCK);
+        R10PinnedSafeForkHarness g = new R10PinnedSafeForkHarness();
+        Portal9Cfg memory c = g.load(string.concat(vm.projectRoot(), CONFIG));
+        assertTrue(c.safePinned, "the committed config pins the ops Safe");
+        assertEq(c.safe, ArcK.PINNED_OPS_SAFE);
+        assertEq(c.safeNonceBase, 16);
+        g.requireNonNull(c);
+        (bool[] memory ok, string[] memory what) = g.safeChecks(c);
+        for (uint256 i; i < ok.length; ++i) {
+            assertTrue(ok[i], what[i]);
+        }
+        assertEq(g.pinProblem(c), "");
     }
 }

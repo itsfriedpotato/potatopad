@@ -90,6 +90,8 @@ struct Portal9Cfg {
     address pinFallbackHandler; // `.safePin.fallbackHandler`: the handler slot exactly
     address[] pinModules; // `.safePin.modules`: getModulesPaginated exactly, in order ([] = no module, as a fresh Safe)
     bytes32[] pinModuleCodeHashes; // `.safePin.moduleCodeHashes`: each module's EXTCODEHASH
+    // Optional, the three together, one entry per module ([] when absent: no key check). A module whose getter is ""
+    // (denied key zero, off getter "") has no key check either.
     string[] pinKeyGetters; // `.safePin.moduleKeyGetters`: each module's key getter, e.g. "signer()"
     address[] pinDeniedKeys; // `.safePin.moduleDeniedKeys`: the key it must not answer (a leaked key) ...
     string[] pinOffGetters; // `.safePin.moduleOffGetters`: ... unless this bool getter answers true ("" for none)
@@ -207,7 +209,7 @@ abstract contract Portal9DeployBase is Script {
     string internal constant PIN_NOT_RULED =
         "Portal9: config safePin pins addresses.safe, which is not Portal9ArcConstants.PINNED_OPS_SAFE (round 10: only the owner-ruled Safe can be pinned)";
     string internal constant PIN_BAD_SHAPE =
-        "Portal9: config safePin is not a v1.4.1 canonical singleton, distinct owners with a threshold in [2, owners], a zero or canonical v1.4.1 fallback handler, and per distinct module one non-zero code hash, a key getter, a non-zero denied key and an off getter (round 10)";
+        "Portal9: config safePin is not a v1.4.1 canonical singleton, distinct owners with a threshold in [2, owners], a zero or canonical v1.4.1 fallback handler, and per distinct module one non-zero code hash and, when key checks are pinned, a getter with a non-zero denied key or none at all (round 10)";
     string internal constant PIN_OWNERS_WHY =
         "Portal9: the Safe's owners are not exactly safePin.owners (round 10, owner ruling)";
     string internal constant PIN_THRESHOLD_WHY =
@@ -307,9 +309,12 @@ abstract contract Portal9DeployBase is Script {
         c.pinFallbackHandler = _addr(c.json, ".safePin.fallbackHandler");
         c.pinModules = vm.parseJsonAddressArray(c.json, ".safePin.modules"); // [] is allowed: no module
         c.pinModuleCodeHashes = vm.parseJsonBytes32Array(c.json, ".safePin.moduleCodeHashes");
-        c.pinKeyGetters = vm.parseJsonStringArray(c.json, ".safePin.moduleKeyGetters");
-        c.pinDeniedKeys = vm.parseJsonAddressArray(c.json, ".safePin.moduleDeniedKeys");
-        c.pinOffGetters = vm.parseJsonStringArray(c.json, ".safePin.moduleOffGetters");
+        // Optional, the three together (an absent one of them reverts here): absent, no module's key is checked.
+        if (vm.keyExistsJson(c.json, ".safePin.moduleKeyGetters")) {
+            c.pinKeyGetters = vm.parseJsonStringArray(c.json, ".safePin.moduleKeyGetters");
+            c.pinDeniedKeys = vm.parseJsonAddressArray(c.json, ".safePin.moduleDeniedKeys");
+            c.pinOffGetters = vm.parseJsonStringArray(c.json, ".safePin.moduleOffGetters");
+        }
         c.safeNonceBase = vm.parseJsonUint(c.json, ".safePin.expectedLiveNonce");
     }
 
@@ -1177,8 +1182,7 @@ abstract contract Portal9DeployBase is Script {
     ///         each one's key is off (`_moduleKeyOff`).
     function _pinnedModulesOk(Portal9Cfg memory c) internal view returns (bool) {
         uint256 n = c.pinModules.length;
-        if (c.pinModuleCodeHashes.length != n || c.pinKeyGetters.length != n || c.pinDeniedKeys.length != n) return false;
-        if (c.pinOffGetters.length != n) return false;
+        if (c.pinModuleCodeHashes.length != n || !_keyChecksShaped(c)) return false;
         (bool s, bytes memory r) =
             c.safe.staticcall(abi.encodeCall(ISafe141.getModulesPaginated, (SAFE_MODULES_SENTINEL, n + 1)));
         if (!s || r.length < 96) return false;
@@ -1186,9 +1190,18 @@ abstract contract Portal9DeployBase is Script {
         if (m.length != n || next != SAFE_MODULES_SENTINEL) return false;
         for (uint256 i; i < n; ++i) {
             if (m[i] != c.pinModules[i] || m[i].codehash != c.pinModuleCodeHashes[i]) return false;
-            if (!_moduleKeyOff(m[i], c.pinKeyGetters[i], c.pinDeniedKeys[i], c.pinOffGetters[i])) return false;
+            if (c.pinKeyGetters.length != 0 && bytes(c.pinKeyGetters[i]).length != 0) {
+                if (!_moduleKeyOff(m[i], c.pinKeyGetters[i], c.pinDeniedKeys[i], c.pinOffGetters[i])) return false;
+            }
         }
         return true;
+    }
+
+    /// @notice Round 10: the optional key checks are absent (all three arrays empty) or one entry each per module.
+    function _keyChecksShaped(Portal9Cfg memory c) internal pure returns (bool) {
+        uint256 k = c.pinKeyGetters.length;
+        if (k == 0) return c.pinDeniedKeys.length == 0 && c.pinOffGetters.length == 0;
+        return k == c.pinModules.length && c.pinDeniedKeys.length == k && c.pinOffGetters.length == k;
     }
 
     /// @notice Round 10: a kept module's key is off. A code hash pins the code, not the key in its storage: `getter`
@@ -1201,9 +1214,8 @@ abstract contract Portal9DeployBase is Script {
         returns (bool)
     {
         (bool s, bytes memory r) = module.staticcall(abi.encodeWithSelector(bytes4(keccak256(bytes(getter)))));
-        if (s && r.length == 32) {
-            uint256 w = abi.decode(r, (uint256));
-            if (w >> 160 == 0 && address(uint160(w)) != denied) return true;
+        if (s && r.length == 32 && abi.decode(r, (uint256)) >> 160 == 0) {
+            if (abi.decode(r, (address)) != denied) return true; // a clean address word (checked above)
         }
         if (bytes(offGetter).length == 0) return false;
         (s, r) = module.staticcall(abi.encodeWithSelector(bytes4(keccak256(bytes(offGetter)))));
@@ -1247,12 +1259,16 @@ abstract contract Portal9DeployBase is Script {
         }
         ok = ok && handlerOk && c.pinModuleCodeHashes.length == c.pinModules.length
             && _sameSet(c.pinModules, c.pinModules);
-        ok = ok && c.pinKeyGetters.length == c.pinModules.length && c.pinDeniedKeys.length == c.pinModules.length
-            && c.pinOffGetters.length == c.pinModules.length;
+        ok = ok && _keyChecksShaped(c);
         for (uint256 i; i < c.pinModules.length && ok; ++i) {
             ok = c.pinModules[i] != address(0) && c.pinModules[i] != SAFE_MODULES_SENTINEL
                 && c.pinModuleCodeHashes[i] != bytes32(0) && c.pinModuleCodeHashes[i] != keccak256("");
-            ok = ok && bytes(c.pinKeyGetters[i]).length != 0 && c.pinDeniedKeys[i] != address(0);
+            if (ok && c.pinKeyGetters.length != 0) {
+                // a key check: a getter and a non-zero denied key; none: getter "", denied key zero, off getter ""
+                ok = bytes(c.pinKeyGetters[i]).length != 0
+                    ? c.pinDeniedKeys[i] != address(0)
+                    : c.pinDeniedKeys[i] == address(0) && bytes(c.pinOffGetters[i]).length == 0;
+            }
         }
         require(ok, PIN_BAD_SHAPE);
     }

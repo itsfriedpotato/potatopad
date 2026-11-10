@@ -98,14 +98,14 @@
   {
    "id": "R10-17",
    "desc": "a kept module's denied key is not checked",
-   "find": "            if (!_moduleKeyOff(m[i], c.pinKeyGetters[i], c.pinDeniedKeys[i], c.pinOffGetters[i])) return false;",
-   "replace": "            require(true);"
+   "find": "                if (!_moduleKeyOff(m[i], c.pinKeyGetters[i], c.pinDeniedKeys[i], c.pinOffGetters[i])) return false;",
+   "replace": "                require(true);"
   },
   {
    "id": "R10-18",
    "desc": "a kept module's key may be the denied (leaked) key",
-   "find": "            if (w >> 160 == 0 && address(uint160(w)) != denied) return true;",
-   "replace": "            if (w >> 160 == 0) return true;"
+   "find": "            if (abi.decode(r, (address)) != denied) return true; // a clean address word (checked above)",
+   "replace": "            return true; // a clean address word (checked above)"
   },
   {
    "id": "R10-19",
@@ -118,6 +118,24 @@
    "desc": "the exemption is never applied (buybackWallet refused as an owner of the pinned Safe)",
    "find": "            if (c.buybackWallet != address(0) && owners[i] == c.buybackWallet && !buybackExempt) ok[12] = false;",
    "replace": "            if (c.buybackWallet != address(0) && owners[i] == c.buybackWallet) ok[12] = false;"
+  },
+  {
+   "id": "R10-20",
+   "desc": "the key-check arrays need not be one entry each per module",
+   "find": "        return k == c.pinModules.length && c.pinDeniedKeys.length == k && c.pinOffGetters.length == k;",
+   "replace": "        return true;"
+  },
+  {
+   "id": "R10-21",
+   "desc": "an entry with no key getter may still name a denied key or an off getter",
+   "find": "                    : c.pinDeniedKeys[i] == address(0) && bytes(c.pinOffGetters[i]).length == 0;",
+   "replace": "                    : true;"
+  },
+  {
+   "id": "R10-22",
+   "desc": "a key check is skipped when its getter is set (the check never runs)",
+   "find": "            if (c.pinKeyGetters.length != 0 && bytes(c.pinKeyGetters[i]).length != 0) {",
+   "replace": "            if (false) {"
   }
  ]
 }

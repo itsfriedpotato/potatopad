@@ -20,10 +20,12 @@ tools honour it only while every pinned fact matches the chain:
   modules,              getModulesPaginated(SENTINEL, n + 1) answers exactly these, in list order, then the sentinel,
   moduleCodeHashes      and each one's EXTCODEHASH is its pinned hash. EMPTY is valid: then the no-module check runs as
                         for a fresh Safe
-  moduleKeyGetters,     one entry per module: a kept module's key must be off. Its getter (a no-argument view
-  moduleDeniedKeys,     answering an address, e.g. "signer()") must not answer the denied key (a leaked key), unless its
-  moduleOffGetters      off getter (a no-argument view answering a bool, e.g. "paused()"; "" for none) answers true.
-                        A code hash pins the code, not the key in its storage
+  moduleKeyGetters,     OPTIONAL, the three together, one entry per module: a key that must be off. A module's getter
+  moduleDeniedKeys,     (a no-argument view answering an address, e.g. "signer()") must not answer its denied key (a
+  moduleOffGetters      leaked key), unless its off getter (a no-argument bool view, e.g. "paused()"; "" for none)
+                        answers true. A code hash pins the code, not the key in its storage. An entry with getter ""
+                        (denied key zero, off getter "") checks nothing for that module, as do the three keys absent:
+                        a kept module whose key the owner accepts (owner ruling 2026-11-10 for 0xf5A0)
   expectedLiveNonce     the Safe's nonce() when the history was reviewed: transactions 0 .. expectedLiveNonce - 1 were
                         reviewed, and the next one, Safe tx nonce expectedLiveNonce, is bundle 1. It is the deploy's
                         nonce BASE: the deploy's Safe transaction k (k = 0..14: bundle 1, bundle 2, setSignerSet, the
@@ -31,11 +33,14 @@ tools honour it only while every pinned fact matches the chain:
                         base + k, and before bundle 1 the live nonce() must EQUAL the base (above it: a transaction
                         nobody reviewed)
   reviewedThroughBlock  module executions do not move nonce(): before bundle 1, the Safe's only logs after this block
-                        may be SafeReceived (value sent to it). Anything else (an owner transaction, a module execution,
-                        an approveHash, an owner, threshold, module, guard, handler or singleton change, a signed
-                        message, any log delegatecalled code wrote) is refused. The scan reads bounded ranges and fails
-                        closed on any error or malformed answer. After bundle 1 the deploy's own transactions emit
-                        logs, so from there the exact nonce and the module set carry it (the scan does not run)
+                        may be SafeReceived (value sent to it) and a PINNED module's executions: in one transaction,
+                        SafeModuleTransaction and ExecutionFromModuleSuccess / Failure naming a pinned module, and
+                        SignMsg only beside such an execution (the attest module's SignMessageLib delegatecall).
+                        Anything else (an owner transaction, an approveHash, an unpinned module, an owner, threshold,
+                        module, guard, handler or singleton change, a SignMsg without a pinned module's execution, any
+                        other log delegatecalled code wrote) is refused. The scan reads bounded ranges and fails closed
+                        on any error or malformed answer. After bundle 1 the deploy's own transactions emit logs, so
+                        from there the exact nonce and the module set carry it (the scan does not run)
 
 Unchanged for the pinned Safe: the guard and the module guard empty, the proxy's own code, the singleton's and the
 handler's code hashes, v1.4.1 only, the creation transaction (safe_creation.py), and every other operational key
@@ -57,7 +62,8 @@ PIN_KEY = "safePin"
 PINNED_OPS_SAFE = arc_constants.PINNED_OPS_SAFE
 PIN_VERSION = "1.4.1"  # safe_creation.DEPLOY_SAFE_VERSION (round 8 T2; test_safe_pin holds the two equal)
 REQUIRED = ("safe", "singleton", "version", "owners", "threshold", "fallbackHandler", "modules", "moduleCodeHashes",
-            "moduleKeyGetters", "moduleDeniedKeys", "moduleOffGetters", "expectedLiveNonce", "reviewedThroughBlock")
+            "expectedLiveNonce", "reviewedThroughBlock")
+KEY_CHECKS = ("moduleKeyGetters", "moduleDeniedKeys", "moduleOffGetters")  # optional, the three together
 TEXT = ("_comment", "ruling")
 ZERO = "0x" + "00" * 20
 SENTINEL = "0x" + "00" * 19 + "01"
@@ -68,8 +74,14 @@ GETTER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\(\)")
 GUARD_SLOT = "0x4a204f620c8c5ccdca3fd54d003badd85ba500436a431f0cbda4f558c93c34c8"
 MODULE_GUARD_SLOT = "0xb104e0b93118902c651344349b610029d694cfdec91c589c91ebafbcd0289947"
 HANDLER_SLOT = "0x6c9a6c4a39284e37ed1cf53d337577d14212a4870fb976a4366c693b939918d5"
-# reviewedThroughBlock: the only log the Safe may emit after it, before bundle 1 (safe-smart-account v1.4.1 Safe).
-ALLOWED_LOGS = {topic("SafeReceived(address,uint256)"): "SafeReceived"}
+# reviewedThroughBlock: what the Safe may emit after it, before bundle 1 (safe-smart-account v1.4.1 Safe / SafeL2 /
+# ModuleManager; SignMessageLib v1.4.1). SafeReceived always; the rest only as a pinned module's execution (`log_problem`).
+T_SAFE_RECEIVED = topic("SafeReceived(address,uint256)")
+T_MODULE_OK = topic("ExecutionFromModuleSuccess(address)")  # topics[1] = the module
+T_MODULE_FAIL = topic("ExecutionFromModuleFailure(address)")  # topics[1] = the module
+T_MODULE_TX = topic("SafeModuleTransaction(address,address,uint256,bytes,uint8)")  # SafeL2; data word 0 = the module
+T_SIGN_MSG = topic("SignMsg(bytes32)")  # SignMessageLib.signMessage, delegatecalled into the Safe
+ALLOWED_LOGS = {T_SAFE_RECEIVED: "SafeReceived"}
 KNOWN_LOGS = {
     topic("ExecutionSuccess(bytes32,uint256)"): "ExecutionSuccess (an owner transaction)",
     topic("ExecutionFailure(bytes32,uint256)"): "ExecutionFailure (an owner transaction)",
@@ -134,7 +146,7 @@ def problems(cfg):
         return []
     p = []
     add = p.append
-    extra = sorted(set(pin) - set(REQUIRED) - set(TEXT))
+    extra = sorted(set(pin) - set(REQUIRED) - set(KEY_CHECKS) - set(TEXT))
     missing = [k for k in REQUIRED if k not in pin]
     if extra:
         add(f"{PIN_KEY} has unknown keys {extra} (round 10: only {list(REQUIRED)} and {list(TEXT)})")
@@ -178,15 +190,23 @@ def problems(cfg):
                 and not any(h.lower() in ("0x" + "00" * 32, EMPTY_CODE_HASH) for h in hashes)):
             add(f"{PIN_KEY}.moduleCodeHashes {hashes!r} is not one 32-byte runtime code hash per module (none zero, "
                 "none the empty code's)")
-        kg, dk, og = pin.get("moduleKeyGetters"), pin.get("moduleDeniedKeys"), pin.get("moduleOffGetters")
-        if not (isinstance(kg, list) and len(kg) == len(mods)
-                and all(isinstance(g, str) and GETTER.fullmatch(g) for g in kg)):
-            add(f"{PIN_KEY}.moduleKeyGetters {kg!r} is not one no-argument getter per module, e.g. \"signer()\"")
-        if not (isinstance(dk, list) and len(dk) == len(mods) and all(is_address(k) and k.lower() != ZERO for k in dk)):
-            add(f"{PIN_KEY}.moduleDeniedKeys {dk!r} is not one non-zero denied key per module")
-        if not (isinstance(og, list) and len(og) == len(mods)
-                and all(isinstance(g, str) and (g == "" or GETTER.fullmatch(g)) for g in og)):
-            add(f"{PIN_KEY}.moduleOffGetters {og!r} is not one no-argument bool getter (or \"\") per module")
+        present_keys = [k for k in KEY_CHECKS if k in pin]
+        if present_keys and len(present_keys) != len(KEY_CHECKS):
+            add(f"{PIN_KEY} has {present_keys} but not all of {list(KEY_CHECKS)} (the key checks go together, or none)")
+        elif present_keys:
+            kg, dk, og = (pin[k] for k in KEY_CHECKS)
+            if not all(isinstance(x, list) and len(x) == len(mods) for x in (kg, dk, og)):
+                add(f"{PIN_KEY}.{' / '.join(KEY_CHECKS)} are not one entry each per module")
+            else:
+                for i, (g, d, o) in enumerate(zip(kg, dk, og)):
+                    if g == "":  # no key check for this module: denied key zero, off getter ""
+                        if not (is_address(d) and d.lower() == ZERO and o == ""):
+                            add(f"{PIN_KEY} module {i}: no key getter, so its denied key must be zero and its off "
+                                f"getter \"\" ({d!r}, {o!r})")
+                    elif not (isinstance(g, str) and GETTER.fullmatch(g) and is_address(d) and d.lower() != ZERO
+                              and isinstance(o, str) and (o == "" or GETTER.fullmatch(o))):
+                        add(f"{PIN_KEY} module {i}: key getter {g!r}, denied key {d!r}, off getter {o!r} are not a "
+                            "no-argument getter, a non-zero address and a no-argument getter or \"\"")
     for k in ("expectedLiveNonce", "reviewedThroughBlock"):
         if k in pin and not _uint(pin[k]):
             add(f"{PIN_KEY}.{k} {pin[k]!r} is not a whole number")
@@ -270,6 +290,55 @@ def scan_logs(rpc, safe, frm, to, chunk=LOG_CHUNK):
     return out
 
 
+def _topic_addr(t):
+    return "0x" + t[2:].rjust(64, "0")[-40:].lower() if isinstance(t, str) and t.startswith("0x") else None
+
+
+def log_problems(logs, modules):
+    """Before bundle 1, the Safe's logs after reviewedThroughBlock: one problem per log that is not SafeReceived or a
+    PINNED module's execution. Grouped by transaction: SafeModuleTransaction (data word 0) and ExecutionFromModuleSuccess
+    / Failure (topics[1]) must name a module in `modules` (lower case), and SignMsg is admitted only in a transaction
+    that also holds such an ExecutionFromModule log (the attest module's SignMessageLib delegatecall). A malformed log
+    is a problem, never skipped."""
+    pinned = {m.lower() for m in modules}
+    by_tx = {}
+    for lg in logs:
+        by_tx.setdefault((lg.get("transactionHash") or "").lower(), []).append(lg)
+    out = []
+    for tx, group in by_tx.items():
+        def module_of(lg):
+            t = lg.get("topics") or []
+            t0 = t[0].lower() if t and isinstance(t[0], str) else None
+            if t0 in (T_MODULE_OK, T_MODULE_FAIL) and len(t) == 2:
+                return _topic_addr(t[1])
+            if t0 == T_MODULE_TX and len(t) == 1:
+                d = lg.get("data") or ""
+                return _topic_addr(d[:66]) if isinstance(d, str) and len(d) >= 66 else None
+            return None
+        executed = any(((lg.get("topics") or [None])[0] or "").lower() in (T_MODULE_OK, T_MODULE_FAIL)
+                       and module_of(lg) in pinned for lg in group)
+        for lg in group:
+            t = lg.get("topics") or []
+            t0 = t[0].lower() if t and isinstance(t[0], str) else None
+            if t0 == T_SAFE_RECEIVED:
+                continue
+            if t0 in (T_MODULE_OK, T_MODULE_FAIL, T_MODULE_TX) and module_of(lg) in pinned:
+                continue
+            if t0 == T_SIGN_MSG and len(t) == 2 and executed:
+                continue
+            what = KNOWN_LOGS.get(t0, f"an unknown log (topic0 {t0})")
+            if t0 in (T_MODULE_OK, T_MODULE_FAIL, T_MODULE_TX):
+                what += f" by {module_of(lg)}, not a pinned module"
+            elif t0 == T_SIGN_MSG:
+                what += " without a pinned module's execution in its transaction"
+            try:
+                blk = f"{int(lg['blockNumber'], 16):,}"
+            except (KeyError, TypeError, ValueError):
+                blk = "?"
+            out.append(f"the Safe emitted {what} at block {blk} (tx {tx or '?'})")
+    return out
+
+
 def live_problems(cfg, rpc, block="latest", head=None, before_bundle1=True):
     """Every pinned fact against the chain ([] with no pin). `rpc` is rpc.Rpc (read-only); `head` the block number the
     log scan ends at (default: eth_blockNumber). `before_bundle1` (the preflight's expected nonce() is the base) runs
@@ -329,24 +398,20 @@ def live_problems(cfg, rpc, block="latest", head=None, before_bundle1=True):
                 got = code_hash(m)
                 if got != h.lower():
                     add(f"module {m}'s runtime code hash is {got}, not the pinned {h}")
-                why = key_problem(m, pin["moduleKeyGetters"][i], pin["moduleDeniedKeys"][i],
-                                  pin["moduleOffGetters"][i], call_at)
-                if why:
-                    add(why)
+                if "moduleKeyGetters" in pin and pin["moduleKeyGetters"][i]:  # the module's key check, when pinned
+                    why = key_problem(m, pin["moduleKeyGetters"][i], pin["moduleDeniedKeys"][i],
+                                      pin["moduleOffGetters"][i], call_at)
+                    if why:
+                        add(why)
         if before_bundle1:
             rtb = pin["reviewedThroughBlock"]
             end = head if head is not None else int(rpc.call("eth_blockNumber", [], cache=False), 16)
             if rtb > end:
                 add(f"{PIN_KEY}.reviewedThroughBlock {rtb:,} is above the head {end:,}")
             elif rtb < end:
-                for lg in scan_logs(rpc, safe, rtb + 1, end):
-                    t0 = (lg.get("topics") or [None])[0]
-                    t0 = t0.lower() if isinstance(t0, str) else t0
-                    if t0 not in ALLOWED_LOGS:
-                        what = KNOWN_LOGS.get(t0, f"an unknown log (topic0 {t0})")
-                        add(f"the Safe emitted {what} at block {int(lg['blockNumber'], 16):,} (tx "
-                            f"{lg.get('transactionHash')}), after the reviewed block {rtb:,}: review it and move "
-                            f"{PIN_KEY}.reviewedThroughBlock (round 10)")
+                for why in log_problems(scan_logs(rpc, safe, rtb + 1, end), want):
+                    add(f"{why}, after the reviewed block {rtb:,}: review it and move {PIN_KEY}.reviewedThroughBlock "
+                        "(round 10)")
     except (RpcError, ValueError, TypeError, KeyError, IndexError, AttributeError) as e:
         add(f"the pinned Safe's live checks could not read the chain: {type(e).__name__}: {e}")
     return p

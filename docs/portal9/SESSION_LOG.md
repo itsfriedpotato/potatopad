@@ -3434,6 +3434,10 @@ host (tests); not re-run: its command line on the CI fixture, `npm run test:a6` 
   owners (runbook round 10 note, §1 rows 1 and 2, §3). M also agreed (the same relay) that the identity signers are off
   at deploy (the keyless set at step 9; real signers set by the Safe later); they are filled after the re-measure. The
   admin Safe `0xcDEa…112C` stays `teamWallet` (not decided).
+- **Owner ruling, 2026-11-10:** the owner keeps both modules (`0xb4f1…204b`, the attest module; `0x09F3…d7Ca`, the
+  quote admission module) with their current keys through the deploy, and rotates or removes them after Portal 9. No
+  Safe transaction before the deploy, so `expectedLiveNonce` stays 16. The pin holds no key check for them; the
+  preflight's log scan admits their own executions (a site claim) after `reviewedThroughBlock` 30,475,061.
 - **Read on Arc, 2026-11-10 (read-only, official host):** the canonical v1.4.1 SafeProxy over SafeL2 `0x29fc…C762`,
   `VERSION()` 1.4.1, owners `0x7d61…beE4` (`buybackWallet`), `0x80e5…5C02`, `0x9d8E…44a7`, threshold 2, `nonce()` 16,
   guard and module guard empty, handler `0xfd07…Ec99` (canonical code hash), modules `0xb4f1…204b` then `0x09F3…d7Ca`
@@ -3441,14 +3445,14 @@ host (tests); not re-run: its command line on the CI fixture, `npm run test:a6` 
   (block 19,870,284) verifies with `safe_creation.py` unchanged (v1.4.1 factory, SafeToL2Setup, the same three owners
   and threshold 2); the official host answered null for it once before five good reads.
 - **Tools (audited paths):** the config's `safePin` (singleton, owners, threshold, handler, modules with code hashes,
-  `expectedLiveNonce`, `reviewedThroughBlock`) is honoured only for `PINNED_OPS_SAFE` and only while every fact holds
-  live; the deploy's Safe tx k signs at `expectedLiveNonce` + k; `buybackWallet` may own that Safe only. Python
+  optional per-module key checks, `expectedLiveNonce`, `reviewedThroughBlock`) is honoured only for `PINNED_OPS_SAFE`
+  and only while every fact holds live; the deploy's Safe tx k signs at `expectedLiveNonce` + k; `buybackWallet` may
+  own that Safe only; before bundle 1 no Safe log after `reviewedThroughBlock` but `SafeReceived` and the pinned
+  modules' own executions. Python
   (`safe_pin.py`, the preflight, remeasure, measure, `portal9-deploy`, `portal9-broadcast`) and the forge gate
   (checks 3, 12, 14, `_safePinProblem`, the stages' and the pre-wire check's base). No pin: every decision as before.
 - **Config:** `safe`, `safeCreationTx`, `safeOwners` (3), `safeThreshold` 2, and `safePin` with today's values (both
-  modules, `expectedLiveNonce` 16). `CANARY_BUY_USD` stays 50.
-- **Preflight on the new config:** offline 5 refusals (cold signer null, identity signers 0 / 3, the R12b pin, M's
-  approval, no `--rpc-url`); live on the official host no Safe refusal, 6 in all (those, the freshness limit, no
-  `--rpc-url-2`).
+  modules, no key check, `expectedLiveNonce` 16, `reviewedThroughBlock` 30,475,061). `CANARY_BUY_USD` stays 50.
+- **Preflight on the new config:** in `audit/round10/RETEST.md` section 7.
 - **Re-test:** `docs/portal9/audit/round10/RETEST.md`. A new `$AUDIT` tag is the owner's. No broadcast, no signature.
   The root `SESSION_LOG.md` untouched.

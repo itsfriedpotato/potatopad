@@ -449,6 +449,25 @@ contract R10SafePinTest is Test {
         _passes(badGetter); // unreadable key, but switched off
     }
 
+    /// @notice Owner ruling 2026-11-10: a kept module may have no key check. With the key arrays absent (empty), a
+    ///         module answering the denied key, not paused, passes; an entry with getter "" (denied key zero, off "")
+    ///         skips that module only, while the other module's entry still refuses its denied key.
+    function test_R10_aKeptModuleWithNoKeyCheckIsValid() public {
+        _safe(SAFE);
+        R10MockModule(MOD1).set(DENIED, false);
+        R10MockModule(MOD2).set(DENIED, false);
+        Portal9Cfg memory c = _cfg(SAFE);
+        _keys(c, 0, "");
+        h.requireNonNull(c);
+        _passes(c);
+        Portal9Cfg memory one = _cfg(SAFE); // MOD1 unchecked, MOD2 checked
+        (one.pinKeyGetters[0], one.pinDeniedKeys[0], one.pinOffGetters[0]) = ("", address(0), "");
+        h.requireNonNull(one);
+        _refuses(one, 3);
+        R10MockModule(MOD2).set(ROTATED, false);
+        _passes(one);
+    }
+
     /// @notice expectedLiveNonce is nonce() before bundle 1 (transactions 0 .. 15 reviewed at 16), and bundle 1's own
     ///         Safe tx nonce: stage A expects exactly 16, refuses 15 and 17; after bundle 1 the checker's 17 is base + 1.
     function test_R10_expectedLiveNonceIsTheLiveNonceAndBundle1sNonce() public {
@@ -623,7 +642,7 @@ contract R10SafePinTest is Test {
     /// @notice `_requireNonNull` refuses a malformed pin of the owner-ruled Safe.
     function test_R10_aMalformedPinIsRefused() public {
         (string memory badShape,,,,) = h.pinWhys();
-        for (uint256 i; i < 14; ++i) {
+        for (uint256 i; i < 16; ++i) {
             Portal9Cfg memory c = _cfg(SAFE);
             if (i == 0) c.pinVersion = "1.5.0";
             if (i == 1) c.pinSingleton = SINGLETON_150; // not a canonical v1.4.1 singleton
@@ -639,6 +658,8 @@ contract R10SafePinTest is Test {
             if (i == 11) c.pinDeniedKeys[0] = address(0);
             if (i == 12) c.pinKeyGetters[0] = "";
             if (i == 13) c.pinOffGetters = new string[](3);
+            if (i == 14) (c.pinKeyGetters[0], c.pinOffGetters[0]) = ("", "paused()"); // no getter, yet an off getter
+            if (i == 15) c.pinDeniedKeys = new address[](0); // the three go together
             vm.expectRevert(bytes(badShape));
             h.requireNonNull(c);
         }

@@ -27,6 +27,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
 
 RULED = ac.PINNED_OPS_SAFE
+ZERO = "0x" + "00" * 20
 SINGLETON = "0x29fcB43b46531BcA003ddC8FCB67FFE91900C762"  # canonical v1.4.1 SafeL2 (measure.py SAFE_SINGLETONS)
 SINGLETON_150 = "0xEdd160fEBBD92E350D4D398fb636302fccd67C7e"  # canonical v1.5.0 SafeL2
 HANDLER = "0xfd0732Dc9E303f09fCEf3a7388Ad10A83459Ec99"  # canonical v1.4.1 CompatibilityFallbackHandler
@@ -54,10 +55,11 @@ DENIED = "0xC50503470292657e3ADE6692e5CAe25f980e2968"  # a leaked module key the
 ROTATED = tp.addr("a fresh key")
 
 
-def pinned(modules=(MOD1, MOD2)):
+def pinned(modules=(MOD1, MOD2), keys=True):
     """A filled config whose Safe is the owner-ruled one, pinned: 2-of-3 with buybackWallet an owner, modules pinned with
-    their code hashes and their denied key (signer() must not be DENIED unless paused()), live nonce 16 (transactions
-    0..15 reviewed), logs reviewed through 100 blocks below the stub's head."""
+    their code hashes and (keys=True) their denied key (signer() must not be DENIED unless paused()), live nonce 16
+    (transactions 0..15 reviewed), logs reviewed through 100 blocks below the stub's head. keys=False: no key check (the
+    committed pin's shape, owner ruling 2026-11-10)."""
     c = tp.filled()
     a = c["addresses"]
     a["safe"] = RULED
@@ -69,6 +71,9 @@ def pinned(modules=(MOD1, MOD2)):
                     "moduleKeyGetters": ["signer()"] * len(modules), "moduleDeniedKeys": [DENIED] * len(modules),
                     "moduleOffGetters": ["paused()"] * len(modules), "expectedLiveNonce": 16,
                     "reviewedThroughBlock": HEAD - 100}
+    if not keys:
+        for k in sp.KEY_CHECKS:
+            del c["safePin"][k]
     return c
 
 
@@ -267,18 +272,35 @@ class Offline(unittest.TestCase):
             c["safePin"]["moduleCodeHashes"] = hashes
             self.assertTrue(has(sp.problems(c), "moduleCodeHashes"), hashes)
 
-    def test_each_module_states_its_key_check(self):
-        for k, v in (("moduleKeyGetters", ["signer()"]), ("moduleKeyGetters", ["signer", "signer()"]),
-                     ("moduleKeyGetters", ["signer(address)", "signer()"]), ("moduleDeniedKeys", [DENIED]),
-                     ("moduleDeniedKeys", ["0x" + "00" * 20, DENIED]), ("moduleDeniedKeys", ["0x12", DENIED]),
-                     ("moduleOffGetters", ["paused()"]), ("moduleOffGetters", ["paused", ""]),
-                     ("moduleOffGetters", None)):
+    def test_the_key_checks_are_optional_and_well_formed_when_present(self):
+        self.assertEqual(sp.problems(pinned(keys=False)), [])  # the committed pin's shape: no key check
+        self.assertEqual(pf.offline_problems(pinned(keys=False)), [])
+        for k, v in (("moduleKeyGetters", ["signer()"]), ("moduleDeniedKeys", [DENIED]), ("moduleOffGetters", None),
+                     ("moduleOffGetters", ["paused()"])):
             c = pinned()
             c["safePin"][k] = v
-            self.assertTrue(has(sp.problems(c), f"safePin.{k}"), (k, v))
+            self.assertTrue(has(sp.problems(c), "are not one entry each per module"), (k, v))
+        for k, v in (("moduleKeyGetters", ["signer", "signer()"]), ("moduleKeyGetters", ["signer(address)", "signer()"]),
+                     ("moduleDeniedKeys", ["0x" + "00" * 20, DENIED]), ("moduleDeniedKeys", ["0x12", DENIED]),
+                     ("moduleOffGetters", ["paused", ""])):
+            c = pinned()
+            c["safePin"][k] = v
+            self.assertTrue(has(sp.problems(c), "safePin module 0: key getter"), (k, v))
+        c = pinned()
+        del c["safePin"]["moduleDeniedKeys"]
+        self.assertTrue(has(sp.problems(c), "the key checks go together"))
         c = pinned()
         c["safePin"]["moduleOffGetters"] = ["", "halted()"]  # no off switch for one: valid
         self.assertEqual(sp.problems(c), [])
+        c = pinned()  # module 0 unchecked: getter "", denied key zero, off ""
+        c["safePin"]["moduleKeyGetters"][0], c["safePin"]["moduleDeniedKeys"][0] = "", ZERO
+        c["safePin"]["moduleOffGetters"][0] = ""
+        self.assertEqual(sp.problems(c), [])
+        for d, o in ((DENIED, ""), (ZERO, "paused()")):
+            c = pinned()
+            c["safePin"]["moduleKeyGetters"][0], c["safePin"]["moduleDeniedKeys"][0] = "", d
+            c["safePin"]["moduleOffGetters"][0] = o
+            self.assertTrue(has(sp.problems(c), "module 0: no key getter"), (d, o))
         c = pinned(modules=())
         self.assertEqual((c["safePin"]["moduleKeyGetters"], sp.problems(c)), ([], []))
 
@@ -456,6 +478,55 @@ class Live(unittest.TestCase):
         p = sp.live_problems(c, PinChain(c, head=rtb - 1))
         self.assertTrue(has(p, "is above the head"), p)
 
+    def test_a_pinned_modules_own_executions_are_admitted(self):
+        """Owner ruling 2026-11-10 (modules kept): a site claim makes the attest module execute from the Safe. In one
+        transaction SafeModuleTransaction (data word 0 the module) and ExecutionFromModuleSuccess / Failure (topics[1]
+        the module) naming a PINNED module are admitted, and SignMsg beside them; the same from an unpinned module, a
+        SignMsg alone, or anything else in the transaction is refused."""
+        c = pinned(keys=False)
+        rtb = c["safePin"]["reviewedThroughBlock"]
+        t_tx, t_ok, t_fail, t_sig = (topic(s) for s in (
+            "SafeModuleTransaction(address,address,uint256,bytes,uint8)", "ExecutionFromModuleSuccess(address)",
+            "ExecutionFromModuleFailure(address)", "SignMsg(bytes32)"))
+
+        def claim(module, tx, block=rtb + 1, extra=()):
+            mod = word_addr(module)
+            return [dict(log(t_tx, block, tx), data=mod + "00" * 32), dict(log(t_ok, block, tx), topics=[t_ok, mod]),
+                    dict(log(t_sig, block, tx), topics=[t_sig, "0x" + "5a" * 32]),
+                    dict(log(t_tx, block, tx), data=mod + "00" * 32), dict(log(t_fail, block, tx), topics=[t_fail, mod])
+                    ] + list(extra)
+        ok = claim(MOD1, "0x" + "01" * 32) + claim(MOD2, "0x" + "02" * 32, rtb + 7)
+        self.assertEqual(sp.live_problems(c, PinChain(c, logs=ok)), [])
+        stranger = tp.addr("not a pinned module")
+        p = sp.live_problems(c, PinChain(c, logs=claim(stranger, "0x" + "03" * 32)))
+        self.assertTrue(has(p, f"by {stranger.lower()}, not a pinned module"), p)
+        self.assertTrue(has(p, "SignMsg without a pinned module's execution"), p)
+        p = sp.live_problems(c, PinChain(c, logs=[dict(log(t_sig, rtb + 1), topics=[t_sig, "0x" + "5a" * 32])]))
+        self.assertTrue(has(p, "SignMsg without a pinned module's execution"), p)
+        for sig in ("AddedOwner(address)", "ChangedThreshold(uint256)", "EnabledModule(address)",
+                    "ChangedGuard(address)", "ExecutionSuccess(bytes32,uint256)"):
+            bad = claim(MOD1, "0x" + "04" * 32, extra=[log(topic(sig), rtb + 1, "0x" + "04" * 32)])
+            p = sp.live_problems(c, PinChain(c, logs=bad))
+            self.assertEqual(len(p), 1, (sig, p))
+            self.assertTrue(has(p, "emitted " + sig.split("(")[0]), (sig, p))
+        # a module removed from the pin: its executions are refused again
+        c2 = pinned(modules=(MOD2,), keys=False)
+        p = sp.live_problems(c2, PinChain(c2, logs=claim(MOD1, "0x" + "05" * 32)))
+        self.assertTrue(has(p, "not a pinned module"), p)
+
+    def test_the_ops_safes_real_logs_are_its_pinned_modules_executions(self):
+        """The ops Safe's 35 real logs after its last owner transaction (seven site claims through the attest module,
+        p9-opsafe-review's read-only scan; fixtures/r10-ops-safe-logs-after-nonce15.json): all admitted with the
+        committed pin's modules, all refused with the attest module out of the pin."""
+        with open(os.path.join(HERE, "fixtures", "r10-ops-safe-logs-after-nonce15.json"), encoding="utf-8") as f:
+            fx = json.load(f)
+        self.assertEqual(len(fx["logs"]), 35)
+        cfg = ac.load_config(os.path.join(HERE, "..", "..", "docs", "portal9", "deploy", "portal9-deploy-config.json"))
+        mods = [m.lower() for m in cfg["safePin"]["modules"]]
+        self.assertEqual(sp.log_problems(fx["logs"], mods), [])
+        p = sp.log_problems(fx["logs"], [m for m in mods if m != "0xb4f1f596eba7014634de2cd2581175d46f28204b"])
+        self.assertEqual(len(p), 35, p)
+
     def test_the_log_scan_is_bounded_and_fails_closed(self):
         c = pinned()
         rtb = HEAD - 4_500
@@ -490,6 +561,21 @@ class Live(unittest.TestCase):
         p = sp.live_problems(c, PinChain(c))
         self.assertTrue(has(p, "keeper() is no answer"), p)
         self.assertEqual(sp.live_problems(c, PinChain(c, keys={MOD2: (ROTATED, True)})), [])  # unreadable, but off
+
+    def test_a_kept_module_with_no_key_check_passes_with_its_key_live(self):
+        """Owner ruling 2026-11-10: both modules kept with their current keys. With no key check pinned (the committed
+        pin's shape) a module answering the denied key, not paused, passes; an entry with getter "" skips that module
+        only."""
+        live_keys = {MOD1: (DENIED, False), MOD2: (DENIED, False)}
+        c = pinned(keys=False)
+        self.assertEqual(sp.live_problems(c, PinChain(c, keys=live_keys)), [])
+        self.assertEqual(only_creation(live(c, PinChain(c, keys=live_keys))), [])
+        c = pinned()
+        c["safePin"]["moduleKeyGetters"][0], c["safePin"]["moduleDeniedKeys"][0] = "", ZERO
+        c["safePin"]["moduleOffGetters"][0] = ""
+        p = sp.live_problems(c, PinChain(c, keys=live_keys))
+        self.assertEqual(len(p), 1, p)
+        self.assertTrue(has(p, f"module {MOD2.lower()}'s signer()"), p)
 
     def test_expected_live_nonce_is_the_live_nonce_and_bundle_1s_nonce(self):
         """expectedLiveNonce 16: transactions 0..15 were reviewed, nonce() reads 16 before bundle 1, and bundle 1 signs
@@ -709,18 +795,8 @@ class CommittedPinLive(unittest.TestCase):
             self.skipTest("the committed config has no safePin")
         self.assertEqual(sp.problems(cfg), [])
         r = rpc_mod.Rpc(endpoints=[os.environ["ARC_RPC_URL"]])
-        p = sp.live_problems(cfg, r)
-        # Every pinned fact holds but the kept modules' keys, which are read here directly: a live leaked key that is
-        # not switched off is exactly one problem, for that module.
+        self.assertEqual(sp.live_problems(cfg, r), [])
         pin = cfg["safePin"]
-        want = []
-        for m, g, d, off in zip(pin["modules"], pin["moduleKeyGetters"], pin["moduleDeniedKeys"], pin["moduleOffGetters"]):
-            key = sp._word(r.call("eth_call", [{"to": m, "data": selector(g)}, "latest"], cache=False))
-            is_off = bool(off) and sp._word(r.call("eth_call", [{"to": m, "data": selector(off)}, "latest"], cache=False)) == 1
-            if key == int(d, 16) and not is_off:
-                want.append(m.lower())
-        self.assertEqual([x for x in p if "leaked key must be off" not in x], [], p)
-        self.assertEqual(sorted(x.split()[1][:-2] for x in p), sorted(want), p)
         n = int(r.call("eth_call", [{"to": pin["safe"], "data": selector("nonce()")}, "latest"], cache=False), 16)
         self.assertEqual(n, pin["expectedLiveNonce"])
 
