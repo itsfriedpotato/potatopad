@@ -670,7 +670,7 @@ contract R10SafePinTest is Test {
 
     // ------------------------------------------------------------------------------------------------ the loader
     /// @notice The committed config's `.safePin`, when it has one, loads as written; a config without one (the anvil
-    ///         rehearsal's) loads unpinned.
+    ///         rehearsal's) has no pin to read.
     function test_R10_theLoaderReadsThePin() public view {
         Portal9Cfg memory c = h.load(string.concat(vm.projectRoot(), DEPLOY_DIR, "portal9-deploy-config.json"));
         if (vm.keyExistsJson(committedJson, ".safePin")) {
@@ -682,8 +682,9 @@ contract R10SafePinTest is Test {
             assertEq(c.pinOwners.length, vm.parseJsonAddressArray(committedJson, ".addresses.safeOwners").length);
             h.requireNonNull(c);
         }
-        Portal9Cfg memory a = h.load(string.concat(vm.projectRoot(), DEPLOY_DIR, "portal9-deploy-config.anvil.json"));
-        assertFalse(a.safePinned);
-        assertEq(a.safeNonceBase, 0);
+        // The anvil rehearsal config carries no pin. (It cannot be loaded here: its placeholder Safe has no creation
+        // transaction, which the loader refuses, IA-F3b; `test_IAM2_refusesANullSafeCreationTxWhereverTheSafeIsSet`.)
+        string memory anvilJson = vm.readFile(string.concat(vm.projectRoot(), DEPLOY_DIR, "portal9-deploy-config.anvil.json"));
+        assertFalse(vm.keyExistsJson(anvilJson, ".safePin"));
     }
 }

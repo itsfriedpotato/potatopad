@@ -1652,7 +1652,7 @@ contract IA3DeployChecksTest is Test {
     ///         refused, at every entry point. (1) In memory: `_requireNonNull` and `_requireReady` refuse it; a null
     ///         Safe is still refused first. (2) At load: the anvil rehearsal config has a nonzero placeholder Safe and no creation
     ///         transaction; each of the 12 script entry points (both stages and their predictions, the Safe bundle, both
-    ///         checkers, the five canary scripts) refuses it. (3) The committed config (Safe null) still loads. (4) The
+    ///         checkers, the five canary scripts) refuses it. (3) The committed config (Safe and creation transaction both set, or both null) loads. (4) The
     ///         decoder: null is 0, a hash is itself, anything else refuses.
     function test_IAM2_refusesANullSafeCreationTxWhereverTheSafeIsSet() public {
         Portal9Cfg memory c = _cfg(address(_goodSafe()));
@@ -1675,8 +1675,8 @@ contract IA3DeployChecksTest is Test {
 
         string memory committed = string.concat(vm.projectRoot(), DEPLOY_DIR, "portal9-deploy-config.json");
         Portal9Cfg memory k = h.load(committed);
-        assertEq(k.safe, address(0), "committed: no Safe yet");
-        assertEq(k.safeCreationTx, bytes32(0), "committed: so no creation transaction, and it loads");
+        // Round 10: the committed config is filled (3624e381), so it loads with both set; unfilled, with neither.
+        assertEq(k.safe == address(0), k.safeCreationTx == bytes32(0), "committed: a Safe and its creation transaction go together, and it loads");
 
         address[12] memory scripts = [
             address(new PredictPortal9Line()),
