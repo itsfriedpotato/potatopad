@@ -1,17 +1,21 @@
 # Portal 9 · round 10 · the pinned owner Safe, and its scoped re-test
 
-Run 2026-11-10 and 2026-11-11 on Linux (WSL Ubuntu, the round 9 box), for the owner's ruling of 2026-11-09: Portal 9's owner Safe is
-the existing 2-of-3 ops Safe `0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB`, used as it is, `buybackWallet` among its
+Run 2026-11-10 and 2026-11-11 on Linux (WSL Ubuntu, the round 9 box), for the owner's ruling of 2026-11-09: Portal 9's
+owner Safe is the existing 2-of-3 ops Safe `0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB`, used as it is, `buybackWallet` among its
 owners (agreed by M (Slabz) on 2026-11-10, as relayed by the owner).
-Branch `fix/opsafe-0xf5a0` off `arc-chain` `3446ec12`. Evidence only: nothing here signed, tagged or deployed, and
-nothing reached a network but read-only calls to the official host `https://rpc.mainnet.arc.io`. A new `$AUDIT` tag
-is the owner's.
+Branch `fix/opsafe-0xf5a0` off `arc-chain` `3446ec12`. Evidence only: this re-test signed, tagged and deployed nothing, and
+nothing reached a network but read-only calls to the official host `https://rpc.mainnet.arc.io`.
 
-**Verdict: green on the scope run, at `876ddd2f`.** The scope, by the owner's decision of 2026-11-11: the line's CI
-gate (`make ci`, Python tests included), the two round 10 suites (`R10PinnedSafeFork` on the official host,
-`R10SafePin`), the audited-path diff and the offline preflight. By the same decision the Python mutants, the forge
-mutants (all groups) and the remaining fork suites were NOT run for this tag. The one full fork pass that did run before
-the scope was cut showed two red tests outside the scope (F3): both assert an unfilled committed config.
+**The tag.** The owner cut it on 2026-11-11: `arc-chain` fast-forwarded to `876ddd2f`, and the annotated tag
+`portal9-audit-2026-11-11` points at that commit (read in the local repository: an annotated tag, commit `876ddd2f`;
+this re-test did not make it). The remote-tracking `arc-chain` read `36296abe` when this was written: `876ddd2f` plus
+this record's first commit, which changes this file only.
+
+**Verdict: green on `make ci` and the round 10 suites, at `876ddd2f`.** That is the line's CI gate (Python tests
+included), `R10PinnedSafeFork` on the official host and `R10SafePin`. Two other fork tests are red at the tag (F3):
+test assertions that the committed config is unfilled, not fixed. By the owner's decision of 2026-11-11 the Python
+mutants, every forge mutant group and the F3 fix were NOT run before the tag; the fork suites ran once, with those two
+failures, and not again.
 
 ## 1. The Safe, read on Arc (2026-11-10, read-only)
 
@@ -115,7 +119,8 @@ network and a build of their own (`AF110RehearsalFork`, the rehearsals, the add-
   `test/ia/R10SafePin.t.sol` `test_R10_theLoaderReadsThePin` ("config addresses.safeCreationTx is null": it loaded the
   anvil config, whose creation transaction is null, not the committed one). Both were stale test assertions, the same
   kind as F1. `d2e1c760..876ddd2f` touches these two test files only. At `876ddd2f`: 724 / 724.
-- **F3. Two fork tests are red at `876ddd2f` (test-only by their messages; NOT fixed; outside this tag's scope).**
+- **F3. Two fork tests are red at the tag, `876ddd2f` (test assertions that the committed config is unfilled; NOT
+  fixed, by the owner's decision of 2026-11-11).**
   Before the scope was cut, the whole `test/*/fork/*` set ran once through the pacer (`fork2-all.txt`, 201 s):
   31 suites, 216 tests, 209 passed, 5 skipped (the D1 prototype suite, which needs `ADDON_FORK_RPC`, as in round 9),
   **2 failed**, both on every request answered 200 (not a host flake):
@@ -125,6 +130,16 @@ network and a build of their own (`AF110RehearsalFork`, the rehearsals, the add-
   `test_IA_R3d_gateRefusesAKeeperOwnerWithHotKeysEmpty` ("committed addresses.keeper is null: 0xa5F3… != 0x0000…":
   it asserts the committed keeper is null; it is filled). Like F1 and F2 they assert an unfilled committed config.
   `make ci-fork` is red until they are fixed; no audited path is involved.
+  **Coverage that did not run.** `test_deployScripts_refuseNullOrCodeless` fails at its first expectation
+  (`ArgusV6DeployScripts.t.sol:1176`), so nothing after it ran at the tag (lines 1189 on): the null refusal of
+  `safe`, `pauser`, `deployer`, `buybackWallet` and `teamWallet` at `requireReady` and `deployLine`; a Safe with no
+  code; the deploy key as a Safe owner; `_refuseSafesOnTheFork`; the wrong `chainId`; stage B before stage A's code;
+  the null `safeCreationTx` at the gate and at stage A (IA-M2); the canary's null `canaryTrader` and `keeper`, and
+  either being the Safe; and whatever follows in that test. `test_IA_R3d_gateRefusesAKeeperOwnerWithHotKeysEmpty`
+  stops at its second line, so its case (a keeper made a Safe owner, on a real SafeL2 v1.4.1 proxy, hotKeys empty) did
+  not run. The non-fork suites in `make ci` cover several of these refusals with stand-ins (IA3's
+  `test_IA_R3d_refusesAKeeperOwnerWithHotKeysEmpty` among them); this record did not map which, so treat the list as
+  not covered on a fork at this tag.
 
 ## 6. Audited paths
 
@@ -177,13 +192,14 @@ step not yet done. No refusal names the Safe, its owners, `buybackWallet` or the
 
 ## 8. Open
 
-- **Mutation was not run for this tag (owner's decision, 2026-11-11).** No Python mutant list ran
+- **Mutation was not run before the tag `portal9-audit-2026-11-11` (owner's decision, 2026-11-11).** No Python mutant list ran
   (`tools/mutate/py-mutants/`, `deploytools-r10.json` included) and no forge mutant ran: groups 1 (R10-1, R10-2,
   R10-7, R10-8, R10-16, G12), 2 (R10-6, G7, R10-14), 3 and 4 are all outstanding. So this record does not show that
   the round 10 tests kill the round 10 mutants. Group 3 must run before the stage A broadcast.
-- **The remaining fork suites are not green (F3).** Two stale tests fail in `test/deploy/fork`; the other 29 suites'
-  209 passes come from one pass, without a re-run. Fix the two tests (test-only) and run `make ci-fork` through the
-  pacer before the stage A broadcast.
+- **The fork suites are not green at the tag (F3).** Two stale tests fail in `test/deploy/fork` and the F3 fix was
+  not made before the tag (owner's decision, 2026-11-11); the other 29 suites' 209 passes come from one pass, without
+  a re-run. Fix the two tests (test-only; the tag's audited paths stay as they are) and run `make ci-fork` through
+  the pacer before the stage A broadcast.
 - **Preflight (section 7).** `identityColdSigner`, the re-measure at the head with M's approval of the diff, the
   three identity signers, M's approval of the config's sha256, and the live preflight with `--rpc-url`.
 - **The pin is a snapshot.** `reviewedThroughBlock` 30,475,061, `expectedLiveNonce` 16: any Safe transaction or
@@ -192,4 +208,4 @@ step not yet done. No refusal names the Safe, its owners, `buybackWallet` or the
   loosen.
 - The rehearsals, `AF110RehearsalFork`, the add-on fork suite and the keeper's suites were not re-run in round 10;
   round 9's record covers them at `903aa7d9`.
-- A new `$AUDIT` tag is the owner's. Nothing here signed, tagged, pushed or deployed.
+- This record's own commits sit on `fix/opsafe-0xf5a0` after the tag; they change this file only.
