@@ -75,7 +75,7 @@ test("every leaf is the chain's balance, plus a credit only where the snapshot s
 test("the LP decision says one thing: credits only with include, and exactly the credited positions", () => {
   const holder = getAddress(fixture.holders[0].address);
   const holders = new Set<Address>([holder]);
-  const lp = (o: Partial<OtherLp>): OtherLp => ({ decision: "include", pool: getAddress(NONE_LP.pool), positionManager: getAddress(NONE_LP.pool), kairoOutsideExcluded: 7n, positions: [{ tokenId: 1n, owner: holder, kairo: 7n, credited: true }], credits: new Map([[holder, 7n]]), ...o });
+  const lp = (o: Partial<OtherLp>): OtherLp => ({ decision: "include", pool: getAddress(NONE_LP.pool), positionManager: getAddress(NONE_LP.pool), kairoOutsideExcluded: 7n, positions: [{ tokenId: 1n, owner: holder, kairo: 7n, credited: true }], credits: new Map([[holder, 7n]]), excludedOwnerPositions: [], statedByHand: null, ...o });
   checkOtherLp(lp({}), holders);
   checkOtherLp(lp({ decision: "exclude", positions: [{ tokenId: 1n, owner: holder, kairo: 7n, credited: false }], credits: new Map() }), holders);
   checkOtherLp(lp({ decision: "none", kairoOutsideExcluded: 0n, positions: [], credits: new Map() }), holders);
@@ -132,7 +132,7 @@ test("round 8 review: with include, every credit is re-derived from the chain, a
   const POOLX = getAddress("0x00000000000000000000000000000000000000d4");
   const OWNER = getAddress("0x00000000000000000000000000000000000000a1");
   const OTHER = getAddress("0x00000000000000000000000000000000000000b2");
-  const lp: OtherLp = { decision: "include", pool: POOLX, positionManager: ARC_V3_POSITION_MANAGER, kairoOutsideExcluded: 42n, positions: [{ tokenId: 1n, owner: OWNER, kairo: 42n, credited: true }], credits: new Map([[OWNER, 42n]]) };
+  const lp: OtherLp = { decision: "include", pool: POOLX, positionManager: ARC_V3_POSITION_MANAGER, kairoOutsideExcluded: 42n, positions: [{ tokenId: 1n, owner: OWNER, kairo: 42n, credited: true }], credits: new Map([[OWNER, 42n]]), excludedOwnerPositions: [], statedByHand: null };
   const reading = (r: Partial<LpReading> = {}) => new Map([[1n, { owner: OWNER, inPool: true, value: 42n, ...r }]]);
   const ok = { chainId: 5042, sourcePool: POOLX, readings: reading() };
   assert.equal(checkLpAgainstChain(lp, ok), 1);

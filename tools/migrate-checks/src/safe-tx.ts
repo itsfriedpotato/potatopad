@@ -7,6 +7,7 @@
  */
 import { encodePacked, getAddress, isAddress, isHex, parseAbi, type Address, type Hex, type PublicClient } from "viem";
 import { withRetry } from "./lib.js";
+import { repeatedJsonKey } from "./safe-modules.js";
 
 export class TxFileRefused extends Error {
   constructor(
@@ -63,6 +64,9 @@ const BUILDER_TX_KEYS = ["to", "value", "data", "operation", "contractMethod", "
 
 /** Reads the file as the one Safe transaction it must be. `ctx` is what the file must agree with. */
 export function parseSafeTxFile(text: string, ctx: { chainId: number; safe: Address }): SafeTx {
+  // Tools audit round 3, L-1: JSON.parse keeps a repeated key's last value, while a person reads the first.
+  const repeated = repeatedJsonKey(text);
+  if (repeated !== null) bad(`it states ${JSON.stringify(repeated)} more than once in one object`);
   let o: unknown;
   try {
     o = JSON.parse(text);

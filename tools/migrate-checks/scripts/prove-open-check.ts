@@ -287,13 +287,16 @@ async function main() {
   // An LP credit: the leaf is the wallet balance plus the credit, and only "include" may credit.
   const [lpHolder, lpWallet] = leaves[5];
   const credited = leaves.map(([a, b]) => [a, a === lpHolder ? b + 42n : b] as const);
-  const lpOf = (tokenId: string, owner: Address, kairo: bigint, o: { pool?: Address; positionManager?: Address } = {}) => ({ decision: "include", pool: o.pool ?? lpPool, positionManager: o.positionManager ?? npm, kairoOutsideExcluded: kairo.toString(), positions: [{ tokenId, owner, kairo: kairo.toString(), credited: true }], credits: [{ address: owner, amount: kairo.toString() }] });
+  const lpOf = (tokenId: string, owner: Address, kairo: bigint, o: { pool?: Address; positionManager?: Address } = {}) => ({ decision: "include", pool: o.pool ?? lpPool, positionManager: o.positionManager ?? npm, kairoOutsideExcluded: kairo.toString(), positions: [{ tokenId, owner, kairo: kairo.toString(), credited: true }], credits: [{ address: owner, amount: kairo.toString() }], excludedOwnerPositions: [] as unknown[], poolAccount: null });
   const includeLp = lpOf("1", lpHolder, 42n);
   const lpBase = (snapshot: string) => base({ migration: migLp, snapshot }).concat("--expected");
   const included = run(lpBase(writeSnapshot("include", credited, { excluded: excludedAt - 42n, otherLp: includeLp })));
   expectRun(included, 0, /decision INCLUDE, 1 positions holding 42 raw, 42 raw credited to 1 leaves/, `include: ${lpHolder} leaf ${lpWallet} + its real 42 in the pool passes, and the decision is printed`);
   assert(/Every credit re-derived here, not taken from the file: 1 positions/.test(included.stdout), "include must say the credit was re-derived on chain");
   expectRun(run(lpBase(writeSnapshot("include-missing", leaves, { otherLp: includeLp }))), 2, /SNAPSHOT_BALANCE/, "include, but the credit never reached the leaf: refused, SNAPSHOT_BALANCE");
+  // Tools audit round 3, M-1: the LP's position left in the file uncredited, its leaf without the credit and the 42 back on the pool's row.
+  expectRun(run(lpBase(writeSnapshot("include-uncredited", leaves, { otherLp: { ...includeLp, positions: [{ ...includeLp.positions[0], credited: false }], credits: [] } }))), 2, /SNAPSHOT_LP/, "M1.8 round 3 M-1: include, the LP's position left uncredited and its KAIRO on the pool's row: refused, SNAPSHOT_LP");
+  expectRun(run(lpBase(writeSnapshot("include-no-eop", credited, { excluded: excludedAt - 42n, otherLp: { ...includeLp, excludedOwnerPositions: undefined } }))), 2, /SNAPSHOT_OLD: the snapshot's other-LP record has no excludedOwnerPositions/, "M1.8 round 3 M-1: include without excludedOwnerPositions: refused, SNAPSHOT_OLD");
   expectRun(run(lpBase(writeSnapshot("exclude-credit", credited, { excluded: excludedAt - 42n, otherLp: { ...includeLp, decision: "exclude" } }))), 2, /SNAPSHOT_LP/, "exclude, with a credit anyway: refused, SNAPSHOT_LP");
   // A credit is taken out of the excluded side, which the supply check can't see. Each of these is consistent with itself, and the library's own root.
   const inflated = leaves.map(([a, b]) => [a, a === lpHolder ? b + 43n : b] as const);

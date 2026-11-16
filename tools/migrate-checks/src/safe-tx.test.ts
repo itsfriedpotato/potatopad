@@ -79,3 +79,10 @@ test("the builder JSON a batch produces", () => {
   assert.equal(j.meta.createdFromSafeAddress, SAFE);
   assert.deepEqual(j.transactions, [{ to: TO, value: "0", data: "0x12", contractMethod: null, contractInputsValues: null }]);
 });
+
+test("tools audit round 3, L-1: a transaction file with a repeated key, plain or \\u-escaped, is refused", () => {
+  const A = "0x00000000000000000000000000000000000000a1";
+  const B = "0x00000000000000000000000000000000000000b2";
+  assert.throws(() => parse(`{"to":"${A}","value":"0","data":"0x","operation":0,"to":"${B}"}`), TxFileRefused);
+  assert.throws(() => parse(`{"to":"${A}","value":"0","data":"0x","operation":0,"\\u0074o":"${B}"}`), TxFileRefused);
+});

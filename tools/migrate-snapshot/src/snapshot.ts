@@ -340,7 +340,9 @@ async function main(): Promise<void> {
         excludedTotal: excludedTotal.toString(),
         // Tools audit round 2, M-1 (M1.8): the excluded addresses themselves, so open-check can read each one's balanceOf and prove
         // that leaves + exclusions are the whole supply, and signers see who is left out. The LP pool's row is less its LP credits.
-        excluded: excluded.map(([address, balance]) => ({ address, balance: balance.toString(), reason: exclusions.get(address) ?? "" })),
+        // Round 3, M-1: every exclusion, a zero balance too, so an excluded owner of a pool position (a locker holding no tokens itself)
+        // is on the list open-check holds the excluded-owner positions to. The rows still add up to excludedTotal.
+        excluded: [...exclusions.keys()].map((address) => ({ address, balance: (balances.get(address) ?? 0n).toString(), reason: exclusions.get(address) ?? "" })),
         totalSupply: totalSupply.toString(),
         reconciled: { addresses: touched.length, logs: logs.length },
         otherLp: {

@@ -9,6 +9,7 @@
  * only: a different library reaching the same root is the point. The leaf is the contract's (ArgusMigration.sol:574).
  */
 import { concatHex, decodeFunctionData, encodeAbiParameters, encodeFunctionData, getAddress, isAddress, keccak256, parseAbi, parseAbiParameters, toBytes, type Address, type Hex } from "viem";
+import { repeatedJsonKey } from "./safe-modules.js";
 import { refundProblem, type SafeTx } from "./safe-tx.js";
 
 export type OpenCode =
@@ -111,6 +112,10 @@ export interface OtherLp {
   positions: LpPosition[];
   /** Per address, what the snapshot added to its leaf above its wallet balance. Empty unless the decision is include. */
   credits: Map<Address, bigint>;
+  /** Round 3, M-1: the positions whose owner is excluded. With the credited ones they must account for the pool's whole balance. */
+  excludedOwnerPositions: Array<{ tokenId: bigint; owner: Address; kairo: bigint }>;
+  /** What the snapshot's operator stated by hand as unexplained in the pool (--ack-pool-unexplained-raw), or null. */
+  statedByHand: bigint | null;
 }
 export interface Snapshot {
   chainId: number;
@@ -139,6 +144,9 @@ const count = (name: string, v: unknown): number => (typeof v === "number" && Nu
 
 /** Reads migrate-snapshot's proofs.json strictly. A snapshot from before round 8 has no LP decision and no reconciliation, and is refused. */
 export function parseSnapshot(text: string): Snapshot {
+  // Round 3, L-1: a repeated key would be read one way by a person and the other by JSON.parse.
+  const repeated = repeatedJsonKey(text);
+  if (repeated !== null) bad("SNAPSHOT_FILE", `it states ${JSON.stringify(repeated)} more than once in one object`);
   let o: unknown;
   try {
     o = JSON.parse(text);
@@ -180,6 +188,17 @@ export function parseSnapshot(text: string): Snapshot {
     if (credits.has(a)) bad("SNAPSHOT_LP", `otherLp.credits names ${a} twice`);
     credits.set(a, raw(`otherLp.credits[${i}].amount`, c.amount));
   });
+  const eop = lp.excludedOwnerPositions ?? [];
+  if (!Array.isArray(eop)) return bad("SNAPSHOT_FILE", "otherLp.excludedOwnerPositions must be an array");
+  const excludedOwnerPositions = eop.map((p: unknown, i: number) => {
+    if (!isObject(p)) return bad("SNAPSHOT_FILE", `otherLp.excludedOwnerPositions[${i}] isn't an object`);
+    return { tokenId: raw(`otherLp.excludedOwnerPositions[${i}].tokenId`, p.tokenId), owner: addr(`otherLp.excludedOwnerPositions[${i}].owner`, p.owner), kairo: raw(`otherLp.excludedOwnerPositions[${i}].kairo`, p.kairo) };
+  });
+  if (lp.decision === "include" && lp.excludedOwnerPositions === undefined) bad("SNAPSHOT_OLD", "the snapshot's other-LP record has no excludedOwnerPositions, so the pool's account can't be rebuilt. Re-run tools/migrate-snapshot at the snapshot block");
+  const account = lp.poolAccount;
+  if (account !== undefined && account !== null && !isObject(account)) bad("SNAPSHOT_FILE", "otherLp.poolAccount must be an object or null");
+  const statedText = isObject(account) ? account.statedByHand : null;
+  const statedByHand = statedText === null || statedText === undefined ? null : raw("otherLp.poolAccount.statedByHand", statedText);
   const rec = o.reconciled;
   if (!isObject(rec)) return bad("SNAPSHOT_FILE", "reconciled must be an object");
   return {
@@ -193,7 +212,7 @@ export function parseSnapshot(text: string): Snapshot {
     totalSupply: raw("totalSupply", o.totalSupply),
     holders,
     excluded,
-    otherLp: { decision: lp.decision as OtherLp["decision"], pool: addr("otherLp.pool", lp.pool), positionManager: addr("otherLp.positionManager", lp.positionManager), kairoOutsideExcluded: raw("otherLp.kairoOutsideExcluded", lp.kairoOutsideExcluded), positions, credits },
+    otherLp: { decision: lp.decision as OtherLp["decision"], pool: addr("otherLp.pool", lp.pool), positionManager: addr("otherLp.positionManager", lp.positionManager), kairoOutsideExcluded: raw("otherLp.kairoOutsideExcluded", lp.kairoOutsideExcluded), positions, credits, excludedOwnerPositions, statedByHand },
     reconciled: { addresses: count("reconciled.addresses", rec.addresses), logs: count("reconciled.logs", rec.logs) },
   };
 }
@@ -208,6 +227,9 @@ export function checkOtherLp(lp: OtherLp, holders: ReadonlySet<Address>): void {
     return;
   }
   if (lp.credits.size === 0) bad("SNAPSHOT_LP", "the decision is include, and no leaf was credited");
+  // Round 3, M-1: under include every position of an owner who isn't excluded is credited. One left uncredited is an LP left out.
+  const uncredited = lp.positions.filter((p) => !p.credited);
+  if (uncredited.length > 0) bad("SNAPSHOT_LP", `the decision is include, and ${uncredited.length} positions aren't credited (${uncredited.slice(0, 3).map((p) => `${p.tokenId} of ${p.owner}`).join(", ")}): their owners would be left out`);
   const byOwner = new Map<Address, bigint>();
   for (const p of lp.positions) if (p.credited) byOwner.set(p.owner, (byOwner.get(p.owner) ?? 0n) + p.kairo);
   for (const [a, amount] of lp.credits) {
@@ -243,11 +265,17 @@ export function checkSnapshot(s: Snapshot, ctx: { chainId: number; oldToken: Add
   for (const e of s.excluded) {
     if (excludedSeen.has(e.address)) bad("SNAPSHOT_EXCLUDED", `${e.address} is excluded twice`);
     if (seen.has(e.address)) bad("SNAPSHOT_EXCLUDED", `${e.address} is both excluded and a leaf`);
-    if (e.balance === 0n) bad("SNAPSHOT_EXCLUDED", `${e.address} is excluded with a balance of 0, which the snapshot tool never writes`);
     excludedSeen.add(e.address);
     excludedSum += e.balance;
   }
   if (excludedSum !== s.excludedTotal) bad("SNAPSHOT_TOTALS", `the excluded list adds up to ${excludedSum}, and excludedTotal says ${s.excludedTotal}`);
+  // Round 3, M-1: a position may sit outside the credits only because its owner is excluded, and that owner must be on the list.
+  const tokenIds = new Set<bigint>();
+  for (const p of [...s.otherLp.positions, ...s.otherLp.excludedOwnerPositions]) {
+    if (tokenIds.has(p.tokenId)) bad("SNAPSHOT_LP", `position ${p.tokenId} is listed twice`);
+    tokenIds.add(p.tokenId);
+  }
+  for (const p of s.otherLp.excludedOwnerPositions) if (!excludedSeen.has(p.owner)) bad("SNAPSHOT_LP", `position ${p.tokenId} is listed as an excluded owner's, and ${p.owner} isn't excluded: its KAIRO would be left out`);
   // O13 (owner, 2026-11-08): on Arc the other LPs' KAIRO is included (a ruling on KAIRO, so only for KAIRO). A file that decided otherwise, or found none to decide, is refused:
   // "none" with no positions is exactly what a scan that missed every position writes.
   if (ctx.chainId === 5042 && s.token === KAIRO && s.otherLp.decision !== "include") bad("SNAPSHOT_LP", `the snapshot's other-LP decision is ${s.otherLp.decision}, and O13 rules include on Arc (KAIRO in other LPs' positions in the excluded pool belongs to those LPs). Re-run tools/migrate-snapshot with --other-lp include`);
@@ -270,7 +298,7 @@ export const NPM_ABI = parseAbi([
   "function collect((uint256 tokenId, address recipient, uint128 amount0Max, uint128 amount1Max) params) payable returns (uint256 amount0, uint256 amount1)",
   "function multicall(bytes[] data) payable returns (bytes[] results)",
 ]);
-export const LP_POOL_ABI = parseAbi(["function token0() view returns (address)", "function token1() view returns (address)", "function fee() view returns (uint24)"]);
+export const LP_POOL_ABI = parseAbi(["function token0() view returns (address)", "function token1() view returns (address)", "function fee() view returns (uint24)", "function protocolFees() view returns (uint128 token0, uint128 token1)"]);
 
 /** What the chain says about one credited position at the snapshot block. Null where the read failed. */
 export interface LpReading {
@@ -309,7 +337,33 @@ export function checkLpAgainstChain(lp: OtherLp, a: { chainId: number; sourcePoo
     if (r!.value !== p.kairo) bad("SNAPSHOT_LP_CHAIN", `position ${p.tokenId} gives back ${r!.value} raw at the snapshot block, and the snapshot credits ${p.kairo}`);
     checked++;
   }
+  // Round 3, M-1: the excluded owners' positions are held to the chain the same way, since the pool's account counts them.
+  for (const p of lp.excludedOwnerPositions) {
+    const r = a.readings.get(p.tokenId);
+    if (!r || r.owner === null) bad("SNAPSHOT_LP_CHAIN", `position ${p.tokenId} (an excluded owner's) has no owner at the snapshot block, or wasn't read`);
+    if (r!.owner !== p.owner) bad("SNAPSHOT_LP_CHAIN", `position ${p.tokenId} belongs to ${r!.owner} at the snapshot block, and the snapshot lists it as excluded ${p.owner}'s`);
+    if (!r!.inPool) bad("SNAPSHOT_LP_CHAIN", `position ${p.tokenId} isn't in ${lp.pool}`);
+    if (r!.value !== p.kairo) bad("SNAPSHOT_LP_CHAIN", `position ${p.tokenId} gives back ${r!.value} raw at the snapshot block, and the snapshot lists ${p.kairo}`);
+    checked++;
+  }
   return checked;
+}
+
+/** migrate-snapshot's rounding allowance for the pool's account (lib.ts POOL_DUST_RAW). */
+export const POOL_DUST_RAW = 10n ** 12n;
+/**
+ * Round 3, M-1: the pool's whole balance at the snapshot block is the listed positions (credited and excluded owners', each held to
+ * the chain) plus its protocol fees, within rounding. A position dropped from the file leaves its KAIRO unexplained here, where the
+ * supply check can't see it (the pool's excluded row would absorb it). A figure the operator stated by hand passes only if it is
+ * exactly this one, and is returned so it is printed.
+ */
+export function checkPoolAccount(lp: Pick<OtherLp, "positions" | "excludedOwnerPositions" | "statedByHand">, a: { poolBalance: bigint; protocolFees: bigint }): { positionsTotal: bigint; unexplained: bigint; stated: boolean } {
+  const positionsTotal = [...lp.positions, ...lp.excludedOwnerPositions].reduce((s, p) => s + p.kairo, 0n);
+  const unexplained = a.poolBalance - positionsTotal - a.protocolFees;
+  if (unexplained < 0n) bad("SNAPSHOT_LP_CHAIN", `the listed positions (${positionsTotal}) and protocol fees (${a.protocolFees}) come to more than the pool holds (${a.poolBalance})`);
+  if (unexplained <= POOL_DUST_RAW) return { positionsTotal, unexplained, stated: false };
+  if (lp.statedByHand === unexplained) return { positionsTotal, unexplained, stated: true };
+  return bad("SNAPSHOT_LP_CHAIN", `POOL_UNEXPLAINED: the pool holds ${unexplained} raw beyond every listed position and its protocol fees${lp.statedByHand === null ? "" : `, and the snapshot stated ${lp.statedByHand} by hand`}. A position left out of the file, and its owner, would be missing`);
 }
 
 /** The chain's totalSupply at the snapshot block must be the recorded one. */

@@ -23,7 +23,7 @@ import { safeMessage, withRetry } from "./lib.js";
 import { migrationProblem, migrationSummary } from "./migration-checks.js";
 import { modulesLines, ModulesRefused, requireStatedModules } from "./safe-modules.js";
 import { allowedModulesFromPlanFile } from "./plan-modules.js";
-import { checkBalances, checkExcluded, checkLpAgainstChain, checkLpSource, checkOpenCall, checkOpened, checkSnapshot, checkSupply, checkUri, LP_POOL_ABI, NPM_ABI, OPEN_ABI, openDepositsData, OpenRefused, OpenSimFailed, parseSnapshot, uriKeccak, utc, type LpPosition, type LpReading, type OpenedEvent } from "./open-check-lib.js";
+import { checkBalances, checkExcluded, checkPoolAccount, checkLpAgainstChain, checkLpSource, checkOpenCall, checkOpened, checkSnapshot, checkSupply, checkUri, LP_POOL_ABI, NPM_ABI, OPEN_ABI, openDepositsData, OpenRefused, OpenSimFailed, parseSnapshot, uriKeccak, utc, type LpPosition, type LpReading, type OpenedEvent } from "./open-check-lib.js";
 import { SAFE_EXECUTION_FAILURE_TOPIC, SAFE_EXECUTION_SUCCESS_TOPIC } from "./own-launch.js";
 import { parseSafeTxFile, readSafeTxHash, SAFE_ABI, TxFileRefused } from "./safe-tx.js";
 
@@ -60,7 +60,8 @@ async function balancesAt(client: PublicClient, token: Address, holders: readonl
  * Each credited position as the chain has it at the snapshot block: its owner, whether it sits in the pool, and what the position
  * manager's own decreaseLiquidity and collect would give that owner back, read-only from the owner. Nothing here comes from the file.
  */
-async function readCreditedPositions(client: PublicClient, a: { npm: Address; pool: Address; oldToken: Address; blockNumber: bigint; positions: readonly LpPosition[] }): Promise<Map<bigint, LpReading>> {
+/** Every listed position (credited and excluded owners'), each read from the manager at the snapshot block, and the pool's protocol fees. */
+async function readCreditedPositions(client: PublicClient, a: { npm: Address; pool: Address; oldToken: Address; blockNumber: bigint; positions: ReadonlyArray<Pick<LpPosition, "tokenId">> }): Promise<{ readings: Map<bigint, LpReading>; protocolFees: bigint }> {
   const { npm, pool, blockNumber } = a;
   const at = { blockNumber };
   const poolRead = <T>(functionName: "token0" | "token1" | "fee") => withRetry(() => client.readContract({ address: pool, abi: LP_POOL_ABI, functionName, ...at }) as Promise<T>);
@@ -68,8 +69,9 @@ async function readCreditedPositions(client: PublicClient, a: { npm: Address; po
   const side = getAddress(token0) === getAddress(a.oldToken) ? 0 : getAddress(token1) === getAddress(a.oldToken) ? 1 : -1;
   if (side < 0) throw new OpenRefused("SNAPSHOT_LP_CHAIN", `the source pool ${pool} doesn't trade ${a.oldToken}`);
   const out = new Map<bigint, LpReading>();
+  const [fees0, fees1] = await withRetry(() => client.readContract({ address: pool, abi: LP_POOL_ABI, functionName: "protocolFees", ...at }));
   for (const p of a.positions) {
-    if (!p.credited || out.has(p.tokenId)) continue;
+    if (out.has(p.tokenId)) continue;
     const owner = await client.readContract({ address: npm, abi: NPM_ABI, functionName: "ownerOf", args: [p.tokenId], ...at }).then((o) => getAddress(o), () => null);
     const position = await client.readContract({ address: npm, abi: NPM_ABI, functionName: "positions", args: [p.tokenId], ...at }).catch(() => null);
     const inPool = position !== null && getAddress(position[2]) === getAddress(token0) && getAddress(position[3]) === getAddress(token1) && position[4] === fee;
@@ -90,7 +92,7 @@ async function readCreditedPositions(client: PublicClient, a: { npm: Address; po
     }
     out.set(p.tokenId, { owner, inPool, value });
   }
-  return out;
+  return { readings: out, protocolFees: side === 0 ? fees0 : fees1 };
 }
 
 async function main(): Promise<number> {
@@ -150,11 +152,18 @@ async function main(): Promise<number> {
   checkExcluded(snapshot.excluded, excludedOnChain, snapshot.otherLp, snapshot.snapshotBlock);
   // A credit can't be checked against balanceOf, so with "include" each one is re-derived from the position manager itself.
   let lpChecked = 0;
+  let poolAccount: ReturnType<typeof checkPoolAccount> | null = null;
+  let poolBalance = 0n;
+  let protocolFees = 0n;
   if (snapshot.otherLp.decision === "include") {
     const sourcePool = getAddress(await m<Address>("sourcePool"));
     checkLpSource(snapshot.otherLp, { chainId, sourcePool });
-    const readings = await readCreditedPositions(client, { npm: snapshot.otherLp.positionManager, pool: sourcePool, oldToken, blockNumber: snapshot.snapshotBlock, positions: snapshot.otherLp.positions });
-    lpChecked = checkLpAgainstChain(snapshot.otherLp, { chainId, sourcePool, readings });
+    const read = await readCreditedPositions(client, { npm: snapshot.otherLp.positionManager, pool: sourcePool, oldToken, blockNumber: snapshot.snapshotBlock, positions: [...snapshot.otherLp.positions, ...snapshot.otherLp.excludedOwnerPositions] });
+    lpChecked = checkLpAgainstChain(snapshot.otherLp, { chainId, sourcePool, readings: read.readings });
+    // Round 3, M-1: the pool's whole balance is the listed positions plus its fees, so no LP position was left out of the file.
+    protocolFees = read.protocolFees;
+    poolBalance = await withRetry(() => client.readContract({ address: snapshot.token, abi: ERC20, functionName: "balanceOf", args: [sourcePool], blockNumber: snapshot.snapshotBlock }));
+    poolAccount = checkPoolAccount(snapshot.otherLp, { poolBalance, protocolFees });
   }
   const data = openDepositsData(root, snapshot.snapshotBlock, uri);
 
@@ -169,7 +178,8 @@ async function main(): Promise<number> {
     ...snapshot.excluded.map((e) => `       ${e.address} ${e.balance} raw, ${JSON.stringify(e.reason)}`),
     `  3. URI ${JSON.stringify(uri)}, ${uri.length} bytes, keccak ${uriKeccak(uri)}. Compare it with where the CSV, tree and root were published.`,
     `  4. KAIRO in other LP ranges of ${snapshot.otherLp.pool}: decision ${snapshot.otherLp.decision.toUpperCase()}, ${snapshot.otherLp.positions.length} positions holding ${snapshot.otherLp.kairoOutsideExcluded} raw, ${credited} raw credited to ${snapshot.otherLp.credits.size} leaves.${snapshot.otherLp.decision === "none" ? " None held any." : ""}`,
-    ...(snapshot.otherLp.decision === "include" ? [`     Every credit re-derived here, not taken from the file: ${lpChecked} positions, each its owner's at the snapshot block, in the migration's sourcePool, and giving back exactly the credited amount through ${snapshot.otherLp.positionManager}'s own collect.`] : []),
+    ...(snapshot.otherLp.decision === "include" ? [`     Every listed position re-derived here, not taken from the file: ${lpChecked} positions (${snapshot.otherLp.positions.length} credited, ${snapshot.otherLp.excludedOwnerPositions.length} of excluded owners), each its owner's at the snapshot block, in the migration's sourcePool, and giving back exactly the listed amount through ${snapshot.otherLp.positionManager}'s own collect.`] : []),
+    ...(poolAccount ? [`     The pool's account at the snapshot block: balance ${poolBalance} = listed positions ${poolAccount.positionsTotal} + protocol fees ${protocolFees} + ${poolAccount.unexplained} ${poolAccount.stated ? "STATED BY HAND IN THE SNAPSHOT (--ack-pool-unexplained-raw), NOT EXPLAINED: find out why before signing" : "of rounding"}. So no LP position was left out of the file.`] : []),
     `     The snapshot tool reconciled ${snapshot.reconciled.addresses} addresses against balanceOf over ${snapshot.reconciled.logs} Transfer logs.`,
     `  5. The caller is the Safe ${safe}, the migration's owner and only possible caller: a CALL to ${migration}, no value, no refund, at Safe nonce ${safeNonce}.`,
     `     Deposits then run for ${depositDuration} s. Once depositEnd + cancelGrace (${cancelGrace} s more) passes with the migration still Open, ANYONE can cancelStale it (PRD v1.0 ruling C5): the Safe must withdraw before then.`,
