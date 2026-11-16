@@ -189,17 +189,17 @@ Pool state and exclusions: as in v1.2 §4. About $48.4k of USDC is reachable bef
 **Late claims (Y6)** pay the market value of the claimer's own KAIRO, swapped into the new token, minus 25% (and minus the pool fee and the buy tax). Because the migration drains the old pool, that is a small amount: **about 0.4-3.9% of the on-time rate per KAIRO depending on turnout, measured in M1.4 (AA4)**. The announcement must say so, re-measured at launch.
 
 ## 5. Operator runbook (owner = the Portal 9 admin Safe)
-v1.8 folds in the operator text of the M1.6 report's §8 (Q6), updated for M1.7 and round 8. Machine: the operator's Mac, in `tools/migrate-checks` (and `tools/migrate-snapshot` for step 2), with `ARC_RPC_URL` set and Circle's `arc-anvil` installed. Every tool exits 0 only when every check passed; read every line it prints against the plan. Each signer runs each check separately, compares the printed `safeTxHash` with their wallet's, and signs privately, not in a public queue. **The last signer executes straight away.**
+v1.8 folds in the operator text of the M1.6 report's §8 (Q6), updated for M1.7 and round 8. **(v1.9, DD2, DD3)** On Arc every tool takes only the pinned Portal and the pinned owner Safe. Every tool that builds, prints or checks a Safe transaction takes `--plan plan.json`, and the plan's required `allowedModules` must equal the owner Safe's enabled modules exactly, or it refuses `MODULES_NOT_STATED`: write it at step 3 and keep it through step 9. The Safe holds 30 USDC of its own (read 2026-11-15): steps 7 and 8 state it with `--ack-usdc-left <exact>`, or it is moved out first. `npm run rehearse:live` runs the whole runbook on a fork; run it on launch day. Machine: the operator's Mac, in `tools/migrate-checks` (and `tools/migrate-snapshot` for step 2), with `ARC_RPC_URL` set and Circle's `arc-anvil` installed. Every tool exits 0 only when every check passed; read every line it prints against the plan. Each signer runs each check separately, compares the printed `safeTxHash` with their wallet's, and signs privately, not in a public queue. **The last signer executes straight away.**
 
 1. **Re-measure the pool at the snapshot block** with `tools/migrate-checks`, and re-run §4.
-2. **Snapshot** with `tools/migrate-snapshot` at the snapshot block, after re-running `classify-holders`, with `--other-lp` as ruled (O13). Publish the CSV, tree and root where Q11 says. *(2026-11-08: O13 is ruled include by the owner, so the flag is `--other-lp include`. Before any root is published, compare the run's `other-lp.csv` with M1.1's six ranges, and read its pool account: `POOL_UNEXPLAINED` must not be stated away without knowing why.)*
+2. **Snapshot** with `tools/migrate-snapshot` at the snapshot block, after re-running `classify-holders`, with `--other-lp` as ruled (O13). Publish the CSV, tree and root where Q11 says. *(2026-11-08: O13 is ruled include by the owner, so the flag is `--other-lp include`. Before any root is published, compare the run's `other-lp.csv` with M1.1's six ranges, and read its pool account: `POOL_UNEXPLAINED` must not be stated away without knowing why.)* *(v1.9, M1.8: re-run first, since a dropped position shows as a different figure each run, then `scripts/explain-pool-inflow.ts`. `proofs.json` now lists its exclusions, and `open-check` holds each to `balanceOf`.)*
 3. **Deploy through the script only** (R-13), with owner = the Portal 9 admin Safe and the durations in seconds. Record the deployment's hash. Potato reads every immutable and `owner()` on-chain and checks them against the plan:
    ```
    npx tsx src/plan-step10.ts --preflight --migration <addr> --safe <Safe> --portal <addr> --migration-deploy-tx <step 3 hash>
    ```
    **Then the Safe calls `openDeposits(root, snapshotBlock, uri)`.** It is `onlyOwner`, so only the Safe can, it runs once, and it fixes the root, the snapshot block and the URI for good. Before signing, each signer runs:
    ```
-   npx tsx src/open-check.ts --migration <addr> --migration-deploy-tx <hash> --safe <Safe> --portal <addr> --snapshot proofs.json --uri <exact URI> --tx proposed.json
+   npx tsx src/open-check.ts --migration <addr> --migration-deploy-tx <hash> --safe <Safe> --portal <addr> --snapshot proofs.json --uri <exact URI> --plan plan.json --tx proposed.json
    ```
    (`--expected --json tx.json` builds the transaction to propose.) It rebuilds the root, holds every leaf to `balanceOf` at the snapshot block plus any LP credit, re-derives every credit, checks the URI and that the Safe is the caller, and simulates the call through the Safe. It prints when deposits close and when `cancelStale` opens. **Gate (Q11, O14): until `open-check` is reviewed and signed off, and Q11 says what the URI points to, nobody signs `openDeposits`.**
 4. **Announce:**
@@ -215,14 +215,14 @@ v1.8 folds in the operator text of the M1.6 report's §8 (Q6), updated for M1.7 
 5-6. **Day 14 or later, as one bundled Safe transaction (AA2):** `withdrawDeposits(safe)`, the approval, and the sale of all the withdrawn KAIRO with the `sell-floor` minimum-out (W3), built and simulated by `bundle-sell`. Or `cancel()` instead. **Cancel is gone once this runs. It must execute before `depositEnd + cancelGrace` (day 44):** from then on, while the migration is still Open, anyone can call `cancelStale()` (C5), and `withdrawDeposits` is gone for good. Run the preflight again first.
    1. Proposer, at the head:
       ```
-      npx tsx src/bundle-sell.ts --migration <addr> --safe <Safe> --portal <addr> --migration-deploy-tx <hash> --builder-json batch.json --json batch-full.json
+      npx tsx src/bundle-sell.ts --migration <addr> --safe <Safe> --portal <addr> --migration-deploy-tx <hash> --plan plan.json --builder-json batch.json --json batch-full.json
       ```
       Add `--floor-bps 50` if the pool is trading, because any buy before a co-signer verifies refuses a default batch. It also takes a smaller sell to revert it.
    2. Read each line against the plan. Look at the pool's recent swaps. If it prints LOW TURNOUT, decide now whether to cancel.
    3. Make the Safe transaction: `to`, `operation 1` and `data` as printed, or import `batch.json` by the route the Portal 9 admin Safe uses (BB4, O12). **If the route shows another MultiSend, re-run with `--multi-send <that address>`.** Compare the `safeTxHash` in your wallet to the printed one.
    4. **Each other signer, separately,** saves the proposed transaction as `proposed.json`, `{ "to", "value": "0", "data", "operation": 1, "nonce" }`, or uses `batch.json`, and runs:
       ```
-      npx tsx src/bundle-sell.ts --migration <addr> --safe <Safe> --portal <addr> --migration-deploy-tx <hash> --verify-tx proposed.json
+      npx tsx src/bundle-sell.ts --migration <addr> --safe <Safe> --portal <addr> --migration-deploy-tx <hash> --plan plan.json --verify-tx proposed.json
       ```
       It must exit 0, and the printed hash must equal the wallet's.
       - `FLOOR_TOO_WIDE`: the pool rose. The proposer rebuilds, from step 1.
@@ -259,7 +259,7 @@ v1.8 folds in the operator text of the M1.6 report's §8 (Q6), updated for M1.7 
       npx tsx src/check-launch.ts --tx launch.json --plan plan.json
       ```
       ```json
-      { "name": "...", "symbol": "...", "payoutWallet": "0x.. the KAIRO team's", "feeWallet": "0x.. O3", "feeTx": "0x.. step 7", "migration": "0x..", "migrationDeployTx": "0x..", "safe": "0x..", "portal": "0x..", "saleTx": "0x.. steps 5-6", "slippageMarginBps": 50, "alloc": [10000, 0, 0, 0], "maxSeedQuoteRaw": "1000000", "maxLaunchFeeRaw": "2000000", "deadlineWindowSeconds": "86400", "snipeList": [] }
+      { "name": "...", "symbol": "...", "payoutWallet": "0x.. the KAIRO team's", "feeWallet": "0x.. O3", "feeTx": "0x.. step 7", "migration": "0x..", "migrationDeployTx": "0x..", "safe": "0x..", "portal": "0x..", "saleTx": "0x.. steps 5-6", "slippageMarginBps": 50, "alloc": [10000, 0, 0, 0], "maxSeedQuoteRaw": "1000000", "maxLaunchFeeRaw": "2000000", "deadlineWindowSeconds": "86400", "snipeList": [], "allowedModules": ["0x.. every module enabled on the owner Safe, exactly; [] for none (DD3)"] }
       ```
    4. Exit 0 only. Read all 10 lines, including that the fee went to the wallet you expect. **Check the Portal against Portal 9's deployment record** while `ARC_PORTAL` is unset. Check the team's wallet with the team.
    5. Compare the printed `safeTxHash` to your wallet's. Sign. **The last signer executes straight away.**
@@ -267,7 +267,7 @@ v1.8 folds in the operator text of the M1.6 report's §8 (Q6), updated for M1.7 
    **If a stranger's money reached the Safe:** `--ack-usdc-left <exact>` lets the same signed launch stand, and the money stays. Other money than the sale's, swept in on purpose, is `--ack-usdc-vs-sale=<exact>`: find out why first. **Neither gets past a missing or wrong fee, and nothing gets past a sale below the deposits (Q2).**
 9. **Set the rate and deposit** with the step-10 planner (W2, Z2, Q5):
    ```
-   npx tsx src/plan-step10.ts --migration <addr> --new-token <addr> --new-tokens-held <raw> --safe <Safe> --portal <addr> --migration-deploy-tx <hash> --sale-tx <hash> --launch-tx <hash> --json plan9.json
+   npx tsx src/plan-step10.ts --migration <addr> --new-token <addr> --new-tokens-held <raw> --safe <Safe> --portal <addr> --migration-deploy-tx <hash> --sale-tx <hash> --launch-tx <hash> --plan plan.json --json plan9.json
    ```
    - give the planner the Safe's launch transaction hash; it refuses unless the new token is the one that transaction launched;
    - `amount` = every new token the Safe holds;
