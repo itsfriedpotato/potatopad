@@ -26,7 +26,7 @@ const POSITIONS = new Map<bigint, { owner: Address; value: bigint }>([[1n, { own
 const FEES = 0n;
 
 const byValue = (a: Hex, b: Hex) => (BigInt(a) < BigInt(b) ? -1 : BigInt(a) > BigInt(b) ? 1 : 0);
-function proofsJson(o: { leaves: Array<[Address, bigint]>; credits: Array<[Address, bigint]>; positions: Array<{ tokenId: bigint; owner: Address; kairo: bigint; credited: boolean }>; excludedOwnerPositions: Array<{ tokenId: bigint; owner: Address; kairo: bigint }>; poolRow: bigint }): string {
+function proofsJson(o: { leaves: Array<[Address, bigint]>; credits: Array<[Address, bigint]>; positions: Array<{ tokenId: bigint; owner: Address; kairo: bigint; credited: boolean }>; excludedOwnerPositions: Array<{ tokenId: bigint; owner: Address; kairo: bigint }>; poolRow: bigint; excludedRows?: Array<{ address: Address; balance: bigint; reason: string }>; supply?: bigint }): string {
   const leaves = o.leaves.map(([address, balance]) => ({ address, balance, leaf: lib.standardLeaf(address, balance) })).sort((a, b) => byValue(a.leaf, b.leaf));
   const tree: Hex[] = new Array(2 * leaves.length - 1);
   leaves.forEach((l, i) => (tree[tree.length - 1 - i] = l.leaf));
@@ -37,7 +37,7 @@ function proofsJson(o: { leaves: Array<[Address, bigint]>; credits: Array<[Addre
     return out;
   };
   const included = o.leaves.reduce((s, [, b]) => s + b, 0n);
-  const excluded = [{ address: POOL, balance: o.poolRow, reason: "KAIRO v3 pool" }, { address: E, balance: 1n * U, reason: "a locker" }];
+  const excluded = o.excludedRows ?? [{ address: POOL, balance: o.poolRow, reason: "KAIRO v3 pool" }, { address: E, balance: 1n * U, reason: "a locker" }];
   return JSON.stringify({
     chainId: 5042,
     token: KAIRO,
@@ -45,8 +45,8 @@ function proofsJson(o: { leaves: Array<[Address, bigint]>; credits: Array<[Addre
     root: tree[0],
     holderCount: leaves.length,
     includedTotal: included.toString(),
-    excludedTotal: (o.poolRow + 1n * U).toString(),
-    totalSupply: SUPPLY.toString(),
+    excludedTotal: excluded.reduce((t, e) => t + e.balance, 0n).toString(),
+    totalSupply: (o.supply ?? SUPPLY).toString(),
     excluded: excluded.map((e) => ({ ...e, balance: e.balance.toString() })),
     reconciled: { addresses: 5, logs: 9 },
     otherLp: {
@@ -64,17 +64,17 @@ function proofsJson(o: { leaves: Array<[Address, bigint]>; credits: Array<[Addre
 }
 
 /** open-check's snapshot and LP checks, in its order, against the chain above. checkPoolAccount is called where the library has it. */
-function openCheck(text: string): void {
+function openCheck(text: string, chain: { wallets: ReadonlyMap<Address, bigint>; supply: bigint } = { wallets: WALLETS, supply: SUPPLY }): void {
   const s = lib.parseSnapshot(text);
   lib.checkSnapshot(s, { chainId: 5042, oldToken: KAIRO, readBlock: BLOCK + 10n });
-  lib.checkSupply(s.totalSupply, SUPPLY, BLOCK);
-  lib.checkBalances(s.holders, WALLETS, s.otherLp.credits, BLOCK);
-  lib.checkExcluded(s.excluded, WALLETS, s.otherLp, BLOCK);
+  lib.checkSupply(s.totalSupply, chain.supply, BLOCK);
+  lib.checkBalances(s.holders, chain.wallets, s.otherLp.credits, BLOCK);
+  lib.checkExcluded(s.excluded, chain.wallets, s.otherLp, BLOCK);
   const listed = [...s.otherLp.positions.map((p) => p.tokenId), ...((s.otherLp as { excludedOwnerPositions?: Array<{ tokenId: bigint }> }).excludedOwnerPositions ?? []).map((p) => p.tokenId)];
   const readings = new Map(listed.map((id) => [id, { owner: POSITIONS.get(id)?.owner ?? null, inPool: POSITIONS.has(id), value: POSITIONS.get(id)?.value ?? null }]));
   lib.checkLpAgainstChain(s.otherLp, { chainId: 5042, sourcePool: POOL, readings });
   const checkPoolAccount = (lib as Record<string, unknown>).checkPoolAccount as ((...a: unknown[]) => unknown) | undefined;
-  checkPoolAccount?.(s.otherLp, { poolBalance: WALLETS.get(POOL)!, protocolFees: FEES });
+  checkPoolAccount?.(s.otherLp, { poolBalance: chain.wallets.get(POOL)!, protocolFees: FEES });
 }
 const refused = (code: string) => (e: unknown) => e instanceof lib.OpenRefused && e.code === code;
 const P1 = { tokenId: 1n, owner: E, kairo: 90n * U };
@@ -98,4 +98,15 @@ test("an LP's position left in the file but not credited, its leaf gone: refused
 test("a position listed as an excluded owner's whose owner isn't excluded: refused", () => {
   const text = proofsJson({ leaves: [[A, 100n * U], [M, 20n * U]], credits: [[M, 15n * U]], positions: [P3], excludedOwnerPositions: [P1, { tokenId: 2n, owner: L, kairo: 20n * U }], poolRow: 125n * U - 15n * U });
   assert.throws(() => openCheck(text), (e: unknown) => refused("SNAPSHOT_LP")(e));
+});
+
+test("tools audit round 4, M-1: under include the LP pool must be excluded. The pool as a full-balance leaf, and a holder worth the credits dropped: refused", () => {
+  // A chain with one more holder, V, holding exactly the credited total (L's 20 + M's 15 = 35).
+  const V = getAddress("0x00000000000000000000000000000000000000d5");
+  const chain = { wallets: new Map<Address, bigint>([...WALLETS, [V, 35n * U]]), supply: SUPPLY + 35n * U };
+  const common = { credits: [[L, 20n * U], [M, 15n * U]] as Array<[Address, bigint]>, positions: [P2, P3], excludedOwnerPositions: [P1], supply: chain.supply };
+  openCheck(proofsJson({ ...common, leaves: [[A, 100n * U], [V, 35n * U], [L, 20n * U], [M, 20n * U]], poolRow: 125n * U - 35n * U }), chain);
+  // The auditor's forgery: the pool's whole balance as a leaf (its credit 0 passes checkBalances), V dropped, the pool not excluded.
+  const forged = proofsJson({ ...common, leaves: [[A, 100n * U], [L, 20n * U], [M, 20n * U], [POOL, 125n * U]], poolRow: 0n, excludedRows: [{ address: E, balance: 1n * U, reason: "a locker" }] });
+  assert.throws(() => openCheck(forged, chain), refused("SNAPSHOT_LP"));
 });

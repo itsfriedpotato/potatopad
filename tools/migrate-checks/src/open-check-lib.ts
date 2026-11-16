@@ -275,6 +275,10 @@ export function checkSnapshot(s: Snapshot, ctx: { chainId: number; oldToken: Add
     if (tokenIds.has(p.tokenId)) bad("SNAPSHOT_LP", `position ${p.tokenId} is listed twice`);
     tokenIds.add(p.tokenId);
   }
+  // Tools audit round 4, M-1: the LP pool is never a leaf, and under include it is excluded. Otherwise its full balanceOf passes as a leaf
+  // (credit 0), the credits count twice, and holders worth exactly the credits can be dropped with every total still right.
+  if (seen.has(s.otherLp.pool) && s.otherLp.pool !== ZERO_ADDRESS) bad("SNAPSHOT_LP", `the LP pool ${s.otherLp.pool} has a leaf. A pool is never a holder, and under include its KAIRO is the LPs' and the pool's excluded row`);
+  if (s.otherLp.decision === "include" && !excludedSeen.has(s.otherLp.pool)) bad("SNAPSHOT_LP", `the decision is include, and the LP pool ${s.otherLp.pool} isn't on the excluded list, so nothing holds its row to its balance less the credits`);
   for (const p of s.otherLp.excludedOwnerPositions) if (!excludedSeen.has(p.owner)) bad("SNAPSHOT_LP", `position ${p.tokenId} is listed as an excluded owner's, and ${p.owner} isn't excluded: its KAIRO would be left out`);
   // O13 (owner, 2026-11-08): on Arc the other LPs' KAIRO is included (a ruling on KAIRO, so only for KAIRO). A file that decided otherwise, or found none to decide, is refused:
   // "none" with no positions is exactly what a scan that missed every position writes.
@@ -395,6 +399,7 @@ export function checkExcluded(excluded: Snapshot["excluded"], onChain: ReadonlyM
   bad("SNAPSHOT_EXCLUDED", `${wrong.length} exclusions aren't the chain's balance at block ${block}: ${shown.join("; ")}${wrong.length > 5 ? "; ..." : ""}`);
 }
 
+const ZERO_ADDRESS = getAddress("0x0000000000000000000000000000000000000000");
 /** KAIRO on Arc, the token O13 rules on. */
 export const KAIRO = getAddress("0x3EAd4E80e9e5bC0e01682D7Ee74C4881b040D3EA");
 

@@ -178,14 +178,17 @@ async function main() {
       includedTotal: included.toString(),
       excludedTotal: (o.excluded ?? excludedAt).toString(),
       // M1.8: the rows, as migrate-snapshot writes them. What a case takes from the excluded side (an LP credit) comes off the LP pool's row.
+      // An LP credit comes off the LP pool's row; a case's larger shift on the excluded side comes off the token's pool's row.
       excluded:
         o.excludedList ??
-        [
-          { address: pool, balance: poolAt, reason: "the token's pool" },
-          { address: lpPool, balance: lpPoolAt - (excludedAt - (o.excluded ?? excludedAt)), reason: "the LP pool" },
-        ]
-          .filter((e) => e.balance > 0n)
-          .map((e) => ({ ...e, balance: e.balance.toString() })),
+        (() => {
+          const shift = excludedAt - (o.excluded ?? excludedAt);
+          const fromLp = shift >= 0n && shift <= lpPoolAt;
+          return [
+            { address: pool, balance: fromLp ? poolAt : poolAt - shift, reason: "the token's pool" },
+            { address: lpPool, balance: fromLp ? lpPoolAt - shift : lpPoolAt, reason: "the LP pool" },
+          ].map((e) => ({ ...e, balance: e.balance.toString() }));
+        })(),
       totalSupply: (o.totalSupply ?? supply).toString(),
       holders: leaves.map(([a, b]) => ({ address: a, balance: b.toString(), proof: tree.getProof([a, b.toString()]) })),
       otherLp: o.otherLp ?? NONE_LP,
@@ -292,7 +295,8 @@ async function main() {
   const lpBase = (snapshot: string) => base({ migration: migLp, snapshot }).concat("--expected");
   const included = run(lpBase(writeSnapshot("include", credited, { excluded: excludedAt - 42n, otherLp: includeLp })));
   expectRun(included, 0, /decision INCLUDE, 1 positions holding 42 raw, 42 raw credited to 1 leaves/, `include: ${lpHolder} leaf ${lpWallet} + its real 42 in the pool passes, and the decision is printed`);
-  assert(/Every credit re-derived here, not taken from the file: 1 positions/.test(included.stdout), "include must say the credit was re-derived on chain");
+  assert(/Every listed position re-derived here, not taken from the file: 1 positions \(1 credited, 0 of excluded owners\)/.test(included.stdout), "include must say the credit was re-derived on chain");
+  assert(/The pool's account at the snapshot block: balance 42 = listed positions 42 \+ protocol fees 0 \+ 0 of rounding/.test(included.stdout), "include must print the pool's account (round 3 M-1)");
   expectRun(run(lpBase(writeSnapshot("include-missing", leaves, { otherLp: includeLp }))), 2, /SNAPSHOT_BALANCE/, "include, but the credit never reached the leaf: refused, SNAPSHOT_BALANCE");
   // Tools audit round 3, M-1: the LP's position left in the file uncredited, its leaf without the credit and the 42 back on the pool's row.
   expectRun(run(lpBase(writeSnapshot("include-uncredited", leaves, { otherLp: { ...includeLp, positions: [{ ...includeLp.positions[0], credited: false }], credits: [] } }))), 2, /SNAPSHOT_LP/, "M1.8 round 3 M-1: include, the LP's position left uncredited and its KAIRO on the pool's row: refused, SNAPSHOT_LP");

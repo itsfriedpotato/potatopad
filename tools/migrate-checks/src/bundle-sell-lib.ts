@@ -5,6 +5,7 @@
 import { decodeFunctionData, encodeFunctionData, getAddress, parseAbi, type Address, type Hex } from "viem";
 import { checkSale, decodeMultiSendLegs, type LaunchLog } from "./own-launch.js";
 import { encodeMultiSend, MULTI_SEND_CODE, parseSafeTxFile, refundProblem, type SafeCall } from "./safe-tx.js";
+import { repeatedJsonKey } from "./safe-modules.js";
 
 export type BundleCode = "WRONG_PHASE" | "DEPOSIT_WINDOW_OPEN" | "NOTHING_TO_WITHDRAW" | "MULTISEND_NOT_CANONICAL" | "SAFE_HOLDS_KAIRO" | "NOT_A_SAFE" | "MIGRATION" | "POOL" | "STALE" | "LAUNCH_NOT_READY" | "VERIFY_MISMATCH" | "FLOOR_TOO_WIDE";
 
@@ -123,6 +124,9 @@ export function parseGivenBundle(text: string, ctx: { chainId: number; safe: Add
   const no = (why: string): never => {
     throw new BundleRefused("VERIFY_MISMATCH", why);
   };
+  // Tools audit round 4, L-1: before JSON.parse, which would keep a repeated key's last value in a builder file's legs.
+  const repeated = repeatedJsonKey(text);
+  if (repeated !== null) no(`the proposed transaction states ${JSON.stringify(repeated)} more than once in one object`);
   let o: { transactions?: unknown[] } & Record<string, unknown>;
   try {
     o = JSON.parse(text);

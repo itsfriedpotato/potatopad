@@ -307,8 +307,13 @@ async function main() {
       const rate = (got * 10n ** 18n) / d;
       await tx(SAFE, l.token, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [mig, got] }), "table: approve new");
       await tx(SAFE, mig, mcall("depositNewToken", [l.token, got, rate]), "table: depositNewToken");
+      // A late claim comes days after the launch. Within seconds of it the launch's anti-snipe surcharge still takes up to 98% of a buy
+      // (v4-math surchargeOnGross), which M1.8's first table read as a 0.08% late rate at d = 10%. A minute later the window is shut.
+      await raw("evm_increaseTime", [60]);
+      await raw("evm_mine", []);
       const q = await quoteLateClaim(client, { chainId: 5042, migration: mig, amount: late, blockNumber: await client.getBlockNumber({ cacheTime: 0 }), slippageBps: 100 });
       // The quote is held to the real late claim, sent from a fork snapshot and undone (as measure-z3 does): equal to the raw unit.
+      assert(q.surcharge === 0n, `table d ${pct}%: the late quote still pays a launch surcharge of ${q.surcharge}`);
       const claimSnap = (await raw("evm_snapshot", [])) as Hex;
       await tx(SCENARIO, KAIRO, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [mig, late] }), "table: approve late");
       const newBefore = await bal(l.token, SCENARIO);
@@ -527,10 +532,14 @@ async function main() {
     claimed += got;
     log(`   ${d.address} claimed ${fmt(got, 18)} (deposited x rate, floored)`);
   }
+  // As in the table: a late claim comes long after the launch, so a minute passes and the launch's surcharge window is shut.
+  await raw("evm_increaseTime", [60]);
+  await raw("evm_mine", []);
   const lateAmount = lateHolder.balance;
   const quoteJson = join(out, "late-quote.json");
   passes(toolRun("late-quote", ["--migration", mig, "--amount", lateAmount.toString(), "--json", quoteJson]), /minNewOut/, "late-quote");
   const lq = JSON.parse(readFileSync(quoteJson, "utf8"));
+  assert(BigInt(lq.surcharge) === 0n, `the late quote still pays a launch surcharge of ${lq.surcharge}`);
   await fuel(lateHolder.address);
   await tx(lateHolder.address, KAIRO, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [mig, lateAmount] }), "approve exactly the late deposit");
   const deadline = (await client.getBlock()).timestamp + 600n;

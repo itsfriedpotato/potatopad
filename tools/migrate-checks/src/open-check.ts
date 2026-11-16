@@ -147,9 +147,6 @@ async function main(): Promise<number> {
   checkSupply(snapshot.totalSupply, supply, snapshot.snapshotBlock);
   const onChain = await balancesAt(client, snapshot.token, snapshot.holders.map((h) => h.address), snapshot.snapshotBlock);
   checkBalances(snapshot.holders, onChain, snapshot.otherLp.credits, snapshot.snapshotBlock);
-  // Tools audit round 2, M-1: every exclusion against the chain too. With the leaves and the supply, this proves no holder is missing.
-  const excludedOnChain = await balancesAt(client, snapshot.token, snapshot.excluded.map((e) => e.address), snapshot.snapshotBlock);
-  checkExcluded(snapshot.excluded, excludedOnChain, snapshot.otherLp, snapshot.snapshotBlock);
   // A credit can't be checked against balanceOf, so with "include" each one is re-derived from the position manager itself.
   let lpChecked = 0;
   let poolAccount: ReturnType<typeof checkPoolAccount> | null = null;
@@ -165,6 +162,10 @@ async function main(): Promise<number> {
     poolBalance = await withRetry(() => client.readContract({ address: snapshot.token, abi: ERC20, functionName: "balanceOf", args: [sourcePool], blockNumber: snapshot.snapshotBlock }));
     poolAccount = checkPoolAccount(snapshot.otherLp, { poolBalance, protocolFees });
   }
+  // Tools audit round 2, M-1: every exclusion against the chain too. With the leaves and the supply, this proves no holder is missing.
+  // After the LP re-derivation, whose refusals are the more specific ones.
+  const excludedOnChain = await balancesAt(client, snapshot.token, snapshot.excluded.map((e) => e.address), snapshot.snapshotBlock);
+  checkExcluded(snapshot.excluded, excludedOnChain, snapshot.otherLp, snapshot.snapshotBlock);
   const data = openDepositsData(root, snapshot.snapshotBlock, uri);
 
   const credited = [...snapshot.otherLp.credits.values()].reduce((s, v) => s + v, 0n);
@@ -179,7 +180,7 @@ async function main(): Promise<number> {
     `  3. URI ${JSON.stringify(uri)}, ${uri.length} bytes, keccak ${uriKeccak(uri)}. Compare it with where the CSV, tree and root were published.`,
     `  4. KAIRO in other LP ranges of ${snapshot.otherLp.pool}: decision ${snapshot.otherLp.decision.toUpperCase()}, ${snapshot.otherLp.positions.length} positions holding ${snapshot.otherLp.kairoOutsideExcluded} raw, ${credited} raw credited to ${snapshot.otherLp.credits.size} leaves.${snapshot.otherLp.decision === "none" ? " None held any." : ""}`,
     ...(snapshot.otherLp.decision === "include" ? [`     Every listed position re-derived here, not taken from the file: ${lpChecked} positions (${snapshot.otherLp.positions.length} credited, ${snapshot.otherLp.excludedOwnerPositions.length} of excluded owners), each its owner's at the snapshot block, in the migration's sourcePool, and giving back exactly the listed amount through ${snapshot.otherLp.positionManager}'s own collect.`] : []),
-    ...(poolAccount ? [`     The pool's account at the snapshot block: balance ${poolBalance} = listed positions ${poolAccount.positionsTotal} + protocol fees ${protocolFees} + ${poolAccount.unexplained} ${poolAccount.stated ? "STATED BY HAND IN THE SNAPSHOT (--ack-pool-unexplained-raw), NOT EXPLAINED: find out why before signing" : "of rounding"}. So no LP position was left out of the file.`] : []),
+    ...(poolAccount ? [`     The pool's account at the snapshot block: balance ${poolBalance} = listed positions ${poolAccount.positionsTotal} + protocol fees ${protocolFees} + ${poolAccount.unexplained} ${poolAccount.stated ? `STATED BY HAND IN THE SNAPSHOT (--ack-pool-unexplained-raw), NOT EXPLAINED. It could hide an LP position left out of the file: before signing, compare it with scripts/explain-pool-inflow.ts --block ${snapshot.snapshotBlock}, which must total exactly this` : "of rounding. So no LP position was left out of the file"}.`] : []),
     `     The snapshot tool reconciled ${snapshot.reconciled.addresses} addresses against balanceOf over ${snapshot.reconciled.logs} Transfer logs.`,
     `  5. The caller is the Safe ${safe}, the migration's owner and only possible caller: a CALL to ${migration}, no value, no refund, at Safe nonce ${safeNonce}.`,
     `     Deposits then run for ${depositDuration} s. Once depositEnd + cancelGrace (${cancelGrace} s more) passes with the migration still Open, ANYONE can cancelStale it (PRD v1.0 ruling C5): the Safe must withdraw before then.`,
