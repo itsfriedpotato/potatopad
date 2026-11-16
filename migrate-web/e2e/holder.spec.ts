@@ -3,6 +3,9 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
+import { createPublicClient, encodeFunctionData, http, parseAbi, type Address, type PublicClient } from "viem";
+import { execThroughSafe } from "../../tools/migrate-checks/src/fork-sim.js";
+import { plainCall } from "../../tools/migrate-checks/src/safe-tx.js";
 import { connect, scenario, servers, serveSnapshot, shot, state, useTestWallet } from "./helpers";
 
 const TOOLS = resolve(import.meta.dirname, "../../tools/migrate-checks");
@@ -70,7 +73,9 @@ test("A migration that isn't owned by the pinned Safe is refused before anything
   await useTestWallet(page, { account: sc.holders.depositor });
   await serveSnapshot(page, sc.snapshot);
   await page.goto(servers()["wrong-owner"]);
+  // Its initial owner was never the pinned Safe: refused outright (page audit round 4, L-2), not an owner-change warning.
   await expect(page.getByTestId("migration-refused")).toContainText("SAFE_NOT_PINNED");
+  await expect(page.getByTestId("owner-warning")).toHaveCount(0);
   await expect(page.getByTestId("connect")).toBeVisible();
   await expect(page.getByTestId("deposit")).toHaveCount(0);
   await shot(page, "06-holder-wrong-migration-refused");
@@ -102,6 +107,28 @@ test("Claiming: with the snapshot file unreachable, the depositor is still offer
   await expect(page.getByTestId("claim")).toBeVisible();
   await expect(page.getByTestId("late-send")).toHaveCount(0);
   await shot(page, "14-holder-claim-without-snapshot");
+});
+
+test("Claiming: a pending owner set through the Safe shows a warning, keeps the claim, and offers no late claim (page audit round 3, M-1)", async ({ page }) => {
+  const sc = scenario("claiming");
+  const client = createPublicClient({ transport: http(state().rpcUrl) }) as PublicClient;
+  const raw = (method: string, params: unknown[]) => client.request({ method: method as never, params: params as never }) as Promise<unknown>;
+  const SAFE = "0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB" as Address;
+  const transfer = (to: Address) => execThroughSafe(raw as never, client, SAFE, plainCall(sc.migration as Address, encodeFunctionData({ abi: parseAbi(["function transferOwnership(address)"]), functionName: "transferOwnership", args: [to] }), 0));
+  expect((await transfer(state().stranger as Address)).receipt.status).toBe("success");
+  try {
+    await useTestWallet(page, { account: sc.holders.depositor });
+    await serveSnapshot(page, sc.snapshot);
+    await page.goto(servers().claiming);
+    await connect(page);
+    await expect(page.getByTestId("owner-warning")).toContainText("PENDING_OWNER");
+    await expect(page.getByTestId("claim")).toBeVisible();
+    await expect(page.getByTestId("late-send")).toHaveCount(0);
+    await expect(page.getByTestId("late-amount")).toHaveCount(0);
+    await shot(page, "15-holder-owner-warning-claim-kept");
+  } finally {
+    expect((await transfer("0x0000000000000000000000000000000000000000")).receipt.status).toBe("success");
+  }
 });
 
 test("Claiming: the depositor claims, and the burn warning shows", async ({ page }) => {

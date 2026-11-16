@@ -55,7 +55,8 @@ export function Holder({ config, read, chain }: Props) {
   }, [refresh]);
 
   useEffect(() => {
-    if (!verdict?.ok) return;
+    // Page audit round 4, M-1: owner-only mode must still read the state, or the claim it promises never renders.
+    if (!verdict || (!verdict.ok && !verdict.ownerOnly)) return;
     let live = true;
     readMigration(read, config.migration)
       .then(async (state) => {
@@ -77,7 +78,7 @@ export function Holder({ config, read, chain }: Props) {
   useEffect(() => {
     if (!m || m.phase === PHASE.Created || snapshotText !== null) return;
     // The snapshot URL is one of the page's two network destinations (PRD v1.9 §9.1). Its contents are checked, never trusted.
-    fetch(config.snapshotUrl, { cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer" })
+    fetch(config.snapshotUrl, { cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer", redirect: "error" })
       .then(async (r) => {
         if (!r.ok) throw new Error(`the snapshot file answered ${r.status}`);
         setSnapshotText(await r.text());
@@ -86,10 +87,21 @@ export function Holder({ config, read, chain }: Props) {
       .catch((e) => setSnapshotError(`The snapshot file couldn't be loaded: ${e instanceof Error ? e.message : String(e)}`));
   }, [m, config.snapshotUrl, snapshotText]);
 
+  // Page audit round 3, L-1: a refused or failed snapshot is fetched again on the next tick, so a bad response doesn't stick.
+  const [snapshotRetry, setSnapshotRetry] = useState(0);
+  useEffect(() => {
+    setSnapshotRetry((n) => n + 1);
+  }, [tick]);
   const eligibility: Eligibility | null = useMemo(() => {
+
     if (!m || !address || snapshotText === null) return null;
     return checkEligibility(snapshotText, { chainId: m.chainId, merkleRoot: m.merkleRoot, snapshotBlock: m.snapshotBlock, oldToken: m.oldToken }, address);
   }, [m, address, snapshotText]);
+
+  useEffect(() => {
+    if (eligibility?.kind === "refused" || snapshotError) setSnapshotText(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [snapshotRetry]);
 
   const wrongChain = m ? chainProblem(isConnected ? walletChainId : (refusedWalletChain ?? undefined), m.chainId) : null;
 
@@ -136,7 +148,14 @@ export function Holder({ config, read, chain }: Props) {
       </header>
 
       {verdict === null && <p>Checking the migration contract…</p>}
-      {verdict && !verdict.ok && (
+      {verdict && !verdict.ok && verdict.ownerOnly && (
+        <section className="refused" data-testid="owner-warning">
+          <h2>Warning: this migration's ownership is moving away from the pinned Safe</h2>
+          <p>{verdict.reason}</p>
+          <p>The contract is still the audited ArgusMigration. Deposits and late claims are not offered. You can still claim, take a refund, or cancel a stale migration: none of those gives the owner anything.</p>
+        </section>
+      )}
+      {verdict && !verdict.ok && !verdict.ownerOnly && (
         <section className="refused" data-testid="migration-refused">
           <h2>This page refuses this migration</h2>
           <p>{verdict.reason}</p>
@@ -145,7 +164,7 @@ export function Holder({ config, read, chain }: Props) {
       )}
       {loadError && <p className="refused">{loadError}</p>}
 
-      {verdict?.ok && m && (
+      {(verdict?.ok || (verdict && !verdict.ok && verdict.ownerOnly)) && m && (
         <>
           <Status m={m} config={config} />
           {wrongChain ? (
@@ -159,7 +178,7 @@ export function Holder({ config, read, chain }: Props) {
               <p>Connect a wallet to see your snapshot balance and what you can do.</p>
             </section>
           ) : (
-            <WalletPanel m={m} w={w} eligibility={eligibility} snapshotError={snapshotError} config={config} read={read} chain={chain} wallet={wallet ?? null} account={address} onDone={refresh} />
+            <WalletPanel m={m} w={w} eligibility={eligibility} snapshotError={snapshotError} ownerProblem={verdict && !verdict.ok ? verdict.reason : null} config={config} read={read} chain={chain} wallet={wallet ?? null} account={address} onDone={refresh} />
           )}
           <Warnings m={m} config={config} />
         </>
@@ -237,13 +256,15 @@ interface WalletProps {
   wallet: import("viem").WalletClient | null;
   account: Address;
   onDone: () => void;
+  /** Page audit round 3, M-1: the owner check failed (and only it). Only claim, refund and cancelStale are offered. */
+  ownerProblem?: string | null;
 }
 
 function WalletPanel(p: WalletProps) {
   const { m, w, eligibility, snapshotError } = p;
   if (m.phase === PHASE.Created) return <section><p>Deposits haven't opened yet.</p></section>;
   // Page audit round 2, M-1: claim, refund and cancelStale need no proof, so the snapshot's state never hides them.
-  const plan = holderPanel({ m, w, eligibility, snapshotError });
+  const plan = holderPanel({ m, w, eligibility, snapshotError, ownerProblem: p.ownerProblem ?? null });
   if (!plan.full || !eligibility || eligibility.kind !== "eligible") {
     const note = plan.snapshotNote;
     return (
@@ -346,14 +367,15 @@ function useSend(p: WalletProps) {
   const busy = busyState || locked;
   const setBusy = (v: boolean) => setBusyState(v);
   const [message, setMessage] = useState<string | null>(null);
-  const send = async (address: Address, abi: import("viem").Abi, functionName: string, args: readonly unknown[]) => {
+  const send = async (address: Address, abi: import("viem").Abi, functionName: string, args: readonly unknown[], o: { proofFree?: boolean } = {}) => {
     if (!p.wallet) {
       setMessage("Your wallet isn't ready. Reconnect it.");
       return false;
     }
     // Re-check the contract before every send: the verdict on screen may be minutes old.
     const v = await verifyMigration(p.read, p.config.migration, p.config.deployTx);
-    if (!v.ok) {
+    // Round 3, M-1: an owner-only refusal still allows claim, refund and cancelStale; never deposit or a late claim.
+    if (!v.ok && !(v.ownerOnly && o.proofFree)) {
       setMessage(v.reason);
       return false;
     }
@@ -389,7 +411,7 @@ function Simple(p: WalletProps & { label: string; fn: string; testid: string; no
         data-testid={p.testid}
         disabled={s.busy}
         onClick={s.guarded(async () => {
-          const ok = await s.send(p.config.migration, MIGRATION_ABI, p.fn, []);
+          const ok = await s.send(p.config.migration, MIGRATION_ABI, p.fn, [], { proofFree: ["claim", "refund", "cancelStale"].includes(p.fn) });
           if (ok) {
             s.setMessage("Done.");
             p.onDone();
@@ -440,7 +462,10 @@ function Deposit(p: WalletProps & { snapshotBalance: bigint; proof: `0x${string}
         disabled={s.busy || parsed === null || parsed === 0n || tooMuch}
         onClick={s.guarded(async () => {
           if (parsed === null) return;
-          const ok = (await approveExact(s, p, m.oldToken, parsed)) && (await s.send(p.config.migration, MIGRATION_ABI, "deposit", [parsed, p.snapshotBalance, p.proof]));
+          const approved = await approveExact(s, p, m.oldToken, parsed);
+          const ok = approved && (await s.send(p.config.migration, MIGRATION_ABI, "deposit", [parsed, p.snapshotBalance, p.proof]));
+          // Page audit round 4, L-3: after a mined approval, "nothing was sent" is not the whole story.
+          if (approved && !ok) s.setMessage((prev) => `${prev ?? "The deposit didn't go through."} Your exact approval of this amount to the migration still stands; only this migration can use it, and only when you send.`);
           if (ok) {
             s.setMessage("Deposited.");
             setText("");
@@ -559,6 +584,7 @@ function LateClaim(p: WalletProps & { snapshotBalance: bigint; proof: `0x${strin
             }
             const head = await p.read.getBlock();
             const ok = await s.send(p.config.migration, MIGRATION_ABI, "lateDepositAndClaim", [now.amount, p.snapshotBalance, p.proof, now.minUsdcOut, now.minNewOut, head.timestamp + LATE_DEADLINE_SECONDS]);
+            if (!ok) s.setMessage((prev) => `${prev ?? "The late claim didn't go through."} Your exact approval of this amount to the migration still stands; only this migration can use it, and only when you send.`);
             if (ok) {
               s.setMessage("Late claim done.");
               setQuote(null);

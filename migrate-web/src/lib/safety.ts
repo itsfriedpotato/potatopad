@@ -4,15 +4,20 @@
  * snapshot parser and the Merkle leaf and proof.
  */
 import { getAddress, type Address, type Hex, type PublicClient } from "viem";
-import { ARC_OWNER_SAFE, ARC_PORTAL, migrationProblem, portalPinProblem, safePinProblem } from "@tools/migration-checks.js";
-import { isPinnedMigration, notPinned } from "@tools/migration-code.js";
+import { ARC_OWNER_SAFE, ARC_PORTAL, contractProblem, migrationProblem, portalPinProblem, safePinProblem } from "@tools/migration-checks.js";
+import { deploymentArgs, isPinnedMigration, notPinned } from "@tools/migration-code.js";
 import { parseSnapshot, proofVerifies, standardLeaf, standardRoot, type Snapshot } from "@tools/open-check-lib.js";
 import { plainText } from "./text";
 import { safeMessage } from "@tools/lib.js";
 import { MIGRATION_ABI } from "./abi";
 import { ARC_CHAIN_ID } from "./arc";
 
-export type Verdict = { ok: true } | { ok: false; reason: string; transient?: boolean };
+/**
+ * ok: every check passed. ownerOnly (page audit round 3, M-1): the contract itself is the audited, pinned one, and only its owner, a
+ * pending owner or the line's Safe failed; claim, refund and cancelStale stay offered, with a warning, because none gives the owner
+ * anything, while deposit and late claim are refused. transient: a read failed, so a good verdict already on screen stands.
+ */
+export type Verdict = { ok: true } | { ok: false; reason: string; transient?: boolean; ownerOnly?: boolean };
 const no = (reason: string): Verdict => ({ ok: false, reason });
 
 /** The wallet must be on Arc. Checked before every send too (viem's writeContract also asserts the chain). */
@@ -51,15 +56,18 @@ export function migrationPinProblem(migration: Address, r: MigrationReads): stri
 export async function verifyMigration(client: PublicClient, migration: Address, deployTx: Hex): Promise<Verdict> {
   try {
     const chainId = await client.getChainId();
+    if (chainId !== ARC_CHAIN_ID) return no(`the RPC answers chain ${chainId}, not Arc`);
     const block = await client.getBlockNumber();
-    const code = await client.getCode({ address: migration, blockNumber: block });
-    if (!isPinnedMigration(code)) return no(notPinned(migration));
-    const read = (functionName: string) => client.readContract({ address: migration, abi: MIGRATION_ABI, functionName, blockNumber: block }) as Promise<Address>;
-    const [portal, owner, pendingOwner] = await Promise.all([read("portal"), read("owner"), read("pendingOwner")]);
-    const pin = migrationPinProblem(migration, { chainId, code, portal, owner, pendingOwner });
-    if (pin) return no(pin);
-    const problem = await migrationProblem({ client, chainId, block, migration, deployTx, safe: ARC_OWNER_SAFE, portal: ARC_PORTAL });
-    if (problem) return no(problem);
+    // The contract itself: hard. A lookup miss on the deployment (a lagging RPC backend) is transient, not a verdict (round 3, L-2).
+    const contract = await contractProblem({ client, chainId, block, migration, deployTx });
+    if (contract) return /has no mined transaction/.test(contract) ? { ok: false, transient: true, reason: contract } : no(contract);
+    // Round 4, L-2: a deployment whose initial owner wasn't the pinned Safe was never this migration: refuse it outright.
+    const input = (await client.getTransaction({ hash: deployTx })).input;
+    const initialOwner = getAddress(deploymentArgs(input).initialOwner);
+    if (initialOwner !== ARC_OWNER_SAFE) return no(`SAFE_NOT_PINNED: this deployment's initial owner is ${initialOwner}, not the pinned owner Safe ${ARC_OWNER_SAFE}. It was never the migration`);
+    // Then the owner, any pending owner and the line's Safe: owner-only, so the proof-free actions stay offered (round 3, M-1).
+    const owner = await migrationProblem({ client, chainId, block, migration, deployTx, safe: ARC_OWNER_SAFE, portal: ARC_PORTAL });
+    if (owner) return { ok: false, ownerOnly: true, reason: owner };
     return { ok: true };
   } catch (error) {
     return { ok: false, transient: true, reason: `the migration couldn't be read: ${safeMessage(error)}` };

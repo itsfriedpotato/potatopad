@@ -23,3 +23,9 @@ test("page audit round 2, M-1: the panel offers the claim when the snapshot file
   // With a verified entry, the full action set is used instead.
   expect(holderPanel({ m: m(), w: w(), eligibility: { kind: "eligible", snapshotBalance: 5n, proof: [] }, snapshotError: null }).full).toBe(true);
 });
+
+test("page audit round 3, M-1: with only the owner check failing, the panel offers the claim and never deposit or late claim", () => {
+  const plan = holderPanel({ m: m(), w: w(), eligibility: { kind: "eligible", snapshotBalance: 5n, proof: [] }, snapshotError: null, ownerProblem: "PENDING_OWNER: 0xabc" });
+  expect(plan.full).toBe(false);
+  expect(plan.proofFree).toBe("claim");
+});

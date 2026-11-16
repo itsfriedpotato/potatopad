@@ -44,7 +44,7 @@ The e2e suite starts `e2e/fixture.ts`: arc-anvil (`~/.arc-foundry/v0.8.0-2/bin/a
 
 Every send is simulated first against the configured RPC (`src/lib/send.ts`), so a revert is a sentence before the wallet is asked. A receipt that doesn't arrive in 3 minutes is reported as possibly still landing, with its hash, and every action locks until the page is reloaded, so nothing is sent twice.
 
-**The configured RPC is trusted.** A malicious endpoint could answer the pin checks, the pools and the root falsely. Use an endpoint the team controls.
+**The configured RPC must serve historical transactions and receipts** (the page reads the migration's deployment transaction on every check; an endpoint that prunes them refuses every action). **The configured RPC is trusted.** A malicious endpoint could answer the pin checks, the pools and the root falsely. Use an endpoint the team controls.
 
 **Approvals are exact.** Deposit and late claim each approve the old token for exactly the amount being sent, never unlimited (`approveExact`).
 

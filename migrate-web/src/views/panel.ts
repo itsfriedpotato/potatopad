@@ -11,8 +11,9 @@ export interface PanelPlan {
   snapshotNote: { kind: "error" | "refused" | "not-in-snapshot" | "loading"; text?: string } | null;
 }
 
-export function holderPanel(a: { m: GateMigration; w: GateWallet | null; eligibility: Eligibility | null; snapshotError: string | null }): PanelPlan {
-  if (!a.snapshotError && a.eligibility?.kind === "eligible" && a.w) return { full: true, proofFree: null, snapshotNote: null };
+export function holderPanel(a: { m: GateMigration; w: GateWallet | null; eligibility: Eligibility | null; snapshotError: string | null; ownerProblem?: string | null }): PanelPlan {
+  // Page audit round 3, M-1: an owner-only refusal never gives the full panel (no deposit, no late claim), only the proof-free action.
+  if (!a.ownerProblem && !a.snapshotError && a.eligibility?.kind === "eligible" && a.w) return { full: true, proofFree: null, snapshotNote: null };
   const snapshotNote: PanelPlan["snapshotNote"] = a.snapshotError
     ? { kind: "error", text: a.snapshotError }
     : !a.eligibility
