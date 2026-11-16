@@ -107,3 +107,13 @@ Fixed round 8's Migrate items and built M's rulings of 2026-11-04 (M1.7: Q2, Q4,
 - M1.7: Q2 `SALE_BELOW_DEPOSITS` with no override; Q4 the sale's deadline an hour at most; Q5 `plan-step10` through the Safe's `execTransaction` with both `safeTxHash`es; Q6 PRD v1.8 with the runbook text and AR-4 corrected. Q3 unchanged, R7-L-1 open.
 - Tests: forge 194 passed, 0 failed, 20 skipped (fork lane, no RPC). Unit 141 and 20. Linux: snapshot `prove:local` pass, `prove:step10` 34, `prove:open-check` 49; checks `prove:local` fails as it did before (anvil's `anvil_mine`). Fork proofs not run (no real RPC).
 - Nothing deployed, broadcast or signed. Only this branch pushed.
+## 2026-11-16: Argus Migrate M1.8
+
+Built M's rulings of 2026-11-15 (DD1 to DD5) on `feat/argus-migrate-m18`, from `arc-chain` `3e8d060c`. Full report: `docs/migrate/M1_8_REPORT.md`. PRD now v1.9.
+
+- **NOT READY.** The final audit round in both scopes, page and tools, found 1 Medium each. Both are fixed with tests that failed before and pass after, but they are unreviewed: the stop rule allows no round 5. The snapshot's receipt retry (`7f7df218`) also came after the last round.
+- DD1: contract source unchanged, `d2aa158d...`, at the start and the end. DD2: the deploy script and every tool pin Arc's Portal `0x4B3E...50EB` and owner Safe `0xf5A0...eeEB`, and check the live line's Safe; every fork proof runs on the live line. The live line has 8 `safe()` getters, not 9 (accepted). DD3: every Safe-transaction tool refuses `MODULES_NOT_STATED` unless the plan's `allowedModules` equals the Safe's live modules. Those are the two with leaked keys, which the owner kept through the Portal 9 deploy (Q1 for M). DD4: `npm run rehearse:live` passed from clean at block 31,612,399, money reconciled to the raw unit. DD5: `migrate-web/`, holder and team page.
+- Found by running it: the snapshot dropped LP positions on transient RPC errors, so two runs at the same block disagreed by 143.71 and then 52.8M KAIRO. Fixed. The 143.71 KAIRO was position #49399, not a transfer: the inflow query found 0 raw sent straight to the pool. No `--ack-pool-unexplained-raw` is needed.
+- Re-measured late-claim range: 0.82% to 7.39% of the on-time rate (PRD §4 said about 0.4 to 3.9%).
+- Tests: forge 218 passed, 0 failed, 0 skipped, fork lane on. Unit 172 and 28; page unit 29 and e2e 17. Proofs: step10 34, sell-floor 39, late-quote 13, own-launch 50, check-launch 59, bundle-sell 19, audit-fixes 20, fee 25, open-check 61, local pass; measure:z3 pass.
+- Nothing deployed, broadcast or pushed. No key used.
