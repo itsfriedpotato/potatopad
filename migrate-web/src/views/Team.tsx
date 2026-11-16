@@ -114,7 +114,8 @@ export function Team({ config, read }: { config: PageConfig; read: PublicClient 
         </section>
       )}
       {error && <p className="refused">{error}</p>}
-      {m && (
+      {/* Page audit round 1, L-4: nothing about a contract that failed the pin check, so no runbook or command reads as its. */}
+      {m && verdict?.ok === true && (
         <>
           <section>
             <h2>

@@ -311,7 +311,10 @@ function Action(p: WalletProps & { snapshotBalance: bigint; proof: `0x${string}`
 }
 
 function useSend(p: WalletProps) {
-  const [busy, setBusy] = useState(false);
+  const [busyState, setBusyState] = useState(false);
+  const [locked, setLocked] = useState(false);
+  const busy = busyState || locked;
+  const setBusy = (v: boolean) => setBusyState(v);
   const [message, setMessage] = useState<string | null>(null);
   const send = async (address: Address, abi: import("viem").Abi, functionName: string, args: readonly unknown[]) => {
     if (!p.wallet) {
@@ -325,7 +328,11 @@ function useSend(p: WalletProps) {
       return false;
     }
     const r = await sendChecked({ read: p.read, wallet: p.wallet, chain: p.chain, account: p.account, address, abi, functionName, args });
-    if (!r.ok) setMessage(r.message);
+    if (!r.ok) {
+      setMessage(r.message);
+      // L-3: a transaction that may still land locks every action until the page is reloaded.
+      if (r.pending) setLocked(true);
+    }
     return r.ok;
   };
   return { busy, setBusy, message, setMessage, send };

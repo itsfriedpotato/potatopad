@@ -18,7 +18,7 @@ export interface SendArgs {
   args: readonly unknown[];
 }
 
-export type SendResult = { ok: true; hash: `0x${string}` } | { ok: false; message: string };
+export type SendResult = { ok: true; hash: `0x${string}` } | { ok: false; message: string; pending?: `0x${string}` };
 
 export async function sendChecked(a: SendArgs): Promise<SendResult> {
   try {
@@ -26,7 +26,14 @@ export async function sendChecked(a: SendArgs): Promise<SendResult> {
     if (walletChain !== ARC_CHAIN_ID) return { ok: false, message: `Your wallet is on chain ${walletChain}. Switch it to Arc (chain ${ARC_CHAIN_ID}). Nothing was sent.` };
     const { request } = await a.read.simulateContract({ address: a.address, abi: a.abi, functionName: a.functionName, args: a.args, account: a.account });
     const hash = await a.wallet.writeContract({ ...(request as object), account: a.account, chain: a.chain } as never);
-    const receipt = await a.read.waitForTransactionReceipt({ hash, timeout: 180_000 });
+    let receipt;
+    try {
+      receipt = await a.read.waitForTransactionReceipt({ hash, timeout: 180_000 });
+    } catch {
+      // Page audit round 1, L-3: a slow receipt is not a failure. Say it may still land, and let the page lock its actions, so
+      // nobody sends the same deposit or late claim twice.
+      return { ok: false, pending: hash, message: `Sent as ${hash}, but not confirmed within 3 minutes. It may still land. Check this hash in your wallet before doing anything else, then reload the page. Nothing was sent again.` };
+    }
     if (receipt.status !== "success") return { ok: false, message: "The transaction was mined but reverted. Nothing changed." };
     return { ok: true, hash };
   } catch (error) {

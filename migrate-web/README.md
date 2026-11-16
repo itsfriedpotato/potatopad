@@ -17,7 +17,7 @@ npm run dev                   # http://127.0.0.1:5173 (Vite picks another port i
 npm run build                 # typecheck, then a static build in dist/
 ```
 
-Configuration is **build time only** (`.env.example` lists it): `VITE_ARC_RPC_URL`, `VITE_MIGRATION_ADDRESS`, `VITE_SNAPSHOT_URL` (where `proofs.json` is published, Q11), and optionally `VITE_MIGRATION_DEPLOY_TX`, `VITE_ALLOWED_MODULES` (the plan file's `allowedModules`, for the team view), `VITE_LATE_RANGE_TEXT` and `VITE_CARRY_OVER_TEXT` (the re-measured AA4 range and carry-over, from `npm run rehearse:live` on launch day). No URL is written in any file. A missing or malformed value stops the page with the reason.
+Configuration is **build time only** (`.env.example` lists it): `VITE_ARC_RPC_URL`, `VITE_MIGRATION_ADDRESS`, `VITE_SNAPSHOT_URL` (where `proofs.json` is published, Q11), `VITE_MIGRATION_DEPLOY_TX` (runbook step 3's hash: required, because the runtime code alone can't prove the contract's storage), `VITE_LATE_RANGE_TEXT` and `VITE_CARRY_OVER_TEXT` (the re-measured AA4 range and carry-over, from `npm run rehearse:live` on launch day: required, with no default), and optionally `VITE_ALLOWED_MODULES` (the plan file's `allowedModules`, for the team view). No URL is written in any file. A missing or malformed value stops the page with the reason.
 
 **Network:** the page talks to exactly two places, the RPC and the snapshot URL. No analytics, no fonts or CDNs, no WalletConnect relay (wagmi's injected connector only), and viem's CCIP-read is off so a revert can't make it fetch a URL a contract names.
 
@@ -37,12 +37,14 @@ The e2e suite starts `e2e/fixture.ts`: arc-anvil (`~/.arc-foundry/v0.8.0-2/bin/a
 | The RPC is chain 5042, and so is the wallet | `src/lib/safety.ts` `chainProblem`; again before each send in `src/lib/send.ts`, and viem's `writeContract` asserts the chain | |
 | The migration's runtime is the audited build | `src/lib/safety.ts` `verifyMigration` / `migrationPinProblem` | `tools/migrate-checks/src/migration-code.ts` `isPinnedMigration` |
 | Its `portal()` is the pinned Portal, its `owner()` the pinned Safe, no pending owner | same | `tools/migrate-checks/src/migration-checks.ts` `ARC_PORTAL`, `ARC_OWNER_SAFE`, `portalPinProblem`, `safePinProblem` |
-| With `VITE_MIGRATION_DEPLOY_TX`: the deployment's provenance, immutables, V3 bounds and the live line's Safe | same | `migration-checks.ts` `migrationProblem` |
-| The snapshot file's root, block, token and chain are the contract's; the wallet's leaf and proof verify against the **on-chain** `merkleRoot()` | `src/lib/safety.ts` `checkEligibility` | `tools/migrate-checks/src/open-check-lib.ts` `parseSnapshot`, `standardLeaf`, `proofVerifies` |
+| Always (page audit round 1, M-1): the deployment's provenance from `VITE_MIGRATION_DEPLOY_TX`, every immutable against R-13's Arc pins, V3's bounds, and the live line's Safe | same | `migration-checks.ts` `migrationProblem` |
+| The snapshot file's root, block, token and chain are the contract's; **the root rebuilt from every leaf in the file equals the on-chain `merkleRoot()`**, so a deleted or zeroed entry can't tell a holder "not in the snapshot" (page audit round 1, M-2); the wallet's leaf and proof verify against the on-chain root | `src/lib/safety.ts` `checkEligibility` | `tools/migrate-checks/src/open-check-lib.ts` `parseSnapshot`, `standardRoot`, `standardLeaf`, `proofVerifies` |
 | Names and symbols are plain text: React text nodes only, controls and bidi overrides stripped | `src/lib/text.ts` `plainText` | |
 | The migration is re-checked before every send | `src/views/Holder.tsx` `useSend` | |
 
-Every send is simulated first against the configured RPC (`src/lib/send.ts`), so a revert is a sentence before the wallet is asked.
+Every send is simulated first against the configured RPC (`src/lib/send.ts`), so a revert is a sentence before the wallet is asked. A receipt that doesn't arrive in 3 minutes is reported as possibly still landing, with its hash, and every action locks until the page is reloaded, so nothing is sent twice.
+
+**The configured RPC is trusted.** A malicious endpoint could answer the pin checks, the pools and the root falsely. Use an endpoint the team controls.
 
 **Approvals are exact.** Deposit and late claim each approve the old token for exactly the amount being sent, never unlimited (`approveExact`).
 
@@ -58,7 +60,7 @@ The "What to know" panel shows every item of §5 step 4: deposits are final but 
 
 ## Porting into arguspad: what must not change
 
-1. **The verifications** in the table above, before any action and again before each send: the chain, the pinned code, the pinned Portal and Safe, no pending owner, and the proof checked against the **on-chain** root (never the file's).
+1. **The verifications** in the table above, before any action and again before each send: the chain, the pinned code, the pinned Portal and Safe, no pending owner, **the deployment's provenance and immutables (`migrationProblem`, with the required deploy hash)**, **the whole file rebuilt to the on-chain root**, and the wallet's proof checked against the **on-chain** root (never the file's).
 2. **The shared modules.** Import them from `tools/migrate-checks/src` (or vendor them byte for byte with a test that holds them equal); never re-implement the code pin, the Merkle leaf, or the late-claim math. `late-quote-lib.ts` is what `late-quote` runs, which is what the fork proofs hold to real swaps.
 3. **Exact approvals.** Never `MaxUint256`, never an amount above what is being sent.
 4. **`minOut` on every late claim**, from `quoteLateClaim` at the head, re-quoted right before sending, with a short deadline. Never send zero minimums.

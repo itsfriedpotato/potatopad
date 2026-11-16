@@ -55,7 +55,7 @@ export default async function globalSetup() {
   const servers: Record<string, string> = {};
   for (const sc of state.scenarios) {
     const port = await freePort();
-    const env = { ...process.env, VITE_ARC_RPC_URL: state.rpcUrl, VITE_MIGRATION_ADDRESS: sc.migration, VITE_MIGRATION_DEPLOY_TX: sc.deployTx, VITE_SNAPSHOT_URL: "/snapshot/proofs.json", VITE_ALLOWED_MODULES: sc.name === "open" ? "" : STATED_MODULES };
+    const env = { ...process.env, VITE_ARC_RPC_URL: state.rpcUrl, VITE_MIGRATION_ADDRESS: sc.migration, VITE_MIGRATION_DEPLOY_TX: sc.deployTx, VITE_SNAPSHOT_URL: "/snapshot/proofs.json", VITE_LATE_RANGE_TEXT: "about 0.4% to 3.9% of the on-time rate per KAIRO (E2E FIXTURE TEXT, not a measurement)", VITE_CARRY_OVER_TEXT: "the USDC that carries over (E2E FIXTURE TEXT, not a measurement)", VITE_ALLOWED_MODULES: sc.name === "open" ? "" : STATED_MODULES };
     const vite = spawn(process.execPath, [join(root, "node_modules/vite/bin/vite.js"), "--port", String(port), "--strictPort", "--host", "127.0.0.1"], { cwd: root, env, stdio: "ignore" });
     pids.push(vite.pid!);
     servers[sc.name] = `http://127.0.0.1:${port}`;

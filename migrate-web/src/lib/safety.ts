@@ -6,7 +6,8 @@
 import { getAddress, type Address, type Hex, type PublicClient } from "viem";
 import { ARC_OWNER_SAFE, ARC_PORTAL, migrationProblem, portalPinProblem, safePinProblem } from "@tools/migration-checks.js";
 import { isPinnedMigration, notPinned } from "@tools/migration-code.js";
-import { parseSnapshot, proofVerifies, standardLeaf, type Snapshot } from "@tools/open-check-lib.js";
+import { parseSnapshot, proofVerifies, standardLeaf, standardRoot, type Snapshot } from "@tools/open-check-lib.js";
+import { plainText } from "./text";
 import { safeMessage } from "@tools/lib.js";
 import { MIGRATION_ABI } from "./abi";
 import { ARC_CHAIN_ID } from "./arc";
@@ -42,8 +43,12 @@ export function migrationPinProblem(migration: Address, r: MigrationReads): stri
   return null;
 }
 
-/** Reads and checks the configured migration. With a deployment hash, also the tools' full deployment check (provenance). */
-export async function verifyMigration(client: PublicClient, migration: Address, deployTx: Hex | null): Promise<Verdict> {
+/**
+ * Reads and checks the configured migration, always with the tools' full deployment check: provenance from the pinned creation
+ * code, and on Arc every immutable against R-13's pins and V3's bounds. The runtime check alone can't bind storage (page audit
+ * round 1, M-1), so a deployment hash is required.
+ */
+export async function verifyMigration(client: PublicClient, migration: Address, deployTx: Hex): Promise<Verdict> {
   try {
     const chainId = await client.getChainId();
     const block = await client.getBlockNumber();
@@ -53,10 +58,8 @@ export async function verifyMigration(client: PublicClient, migration: Address, 
     const [portal, owner, pendingOwner] = await Promise.all([read("portal"), read("owner"), read("pendingOwner")]);
     const pin = migrationPinProblem(migration, { chainId, code, portal, owner, pendingOwner });
     if (pin) return no(pin);
-    if (deployTx) {
-      const problem = await migrationProblem({ client, chainId, block, migration, deployTx, safe: ARC_OWNER_SAFE, portal: ARC_PORTAL });
-      if (problem) return no(problem);
-    }
+    const problem = await migrationProblem({ client, chainId, block, migration, deployTx, safe: ARC_OWNER_SAFE, portal: ARC_PORTAL });
+    if (problem) return no(problem);
     return { ok: true };
   } catch (error) {
     return no(`the migration couldn't be read: ${safeMessage(error)}`);
@@ -86,18 +89,22 @@ export function checkEligibility(text: string, chain: ChainSnapshotFacts, wallet
   try {
     s = parseSnapshot(text);
   } catch (error) {
-    return { kind: "refused", reason: `the snapshot file isn't valid: ${error instanceof Error ? error.message : String(error)}` };
+    // The parser quotes the file's own values: shown filtered and capped, so a tampered file can't write the page's message (L-1).
+    return { kind: "refused", reason: `the snapshot file isn't valid: ${plainText((error instanceof Error ? error.message : String(error)).replace(/https?:\/\/\S+|[a-z0-9-]+\.[a-z]{2,}\/?\S*/gi, "<link>"), 160)}` };
   }
   if (s.chainId !== chain.chainId) return { kind: "refused", reason: `the snapshot file is for chain ${s.chainId}, not ${chain.chainId}` };
   if (getAddress(s.token) !== getAddress(chain.oldToken)) return { kind: "refused", reason: `the snapshot file is for token ${s.token}, and the migration's old token is ${chain.oldToken}` };
   if (s.snapshotBlock !== chain.snapshotBlock) return { kind: "refused", reason: `the snapshot file is for block ${s.snapshotBlock}, and the migration's snapshot block is ${chain.snapshotBlock}` };
   if (BigInt(s.root) !== BigInt(chain.merkleRoot)) return { kind: "refused", reason: "the snapshot file's root isn't the migration's on-chain root, so the file isn't the published snapshot. Nothing is offered" };
+  // M-2: the root string alone doesn't prove the file is whole. Rebuild it from every leaf, so a deleted or zeroed entry can't turn a
+  // real holder away as "not in the snapshot".
+  if (s.holders.some((h) => h.balance === 0n)) return { kind: "refused", reason: "the snapshot file has a zero-balance entry, which the snapshot tool never writes, so the file was changed. Nothing is offered" };
+  if (BigInt(standardRoot(s.holders)) !== BigInt(chain.merkleRoot)) return { kind: "refused", reason: "the snapshot file's entries don't rebuild the migration's on-chain root, so the file isn't the whole published snapshot. Nothing is offered, and 'not in the snapshot' can't be told from it" };
   const me = getAddress(wallet);
   const entries = s.holders.filter((h) => getAddress(h.address) === me);
   if (entries.length === 0) return { kind: "not-in-snapshot" };
   if (entries.length > 1) return { kind: "refused", reason: "the snapshot file lists this wallet twice" };
   const [entry] = entries;
-  if (entry.balance === 0n) return { kind: "not-in-snapshot" };
   if (!proofVerifies(chain.merkleRoot, standardLeaf(me, entry.balance), entry.proof)) {
     return { kind: "refused", reason: "this wallet's balance and proof in the snapshot file don't verify against the migration's on-chain root, so the file was changed. Nothing is offered" };
   }

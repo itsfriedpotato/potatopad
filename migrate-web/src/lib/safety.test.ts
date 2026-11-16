@@ -36,7 +36,7 @@ describe("proof verification against the on-chain root", () => {
     o.holders.find((h: { address: Address }) => h.address === BOB).balance = (10n ** 24n).toString();
     const r = checkEligibility(JSON.stringify(o), chain, BOB);
     expect(r.kind).toBe("refused");
-    expect((r as { reason: string }).reason).toMatch(/don't verify against the migration's on-chain root/);
+    expect((r as { reason: string }).reason).toMatch(/don't verify against the migration's on-chain root|don't rebuild the migration's on-chain root/);
   });
   test("a tampered proof is refused", () => {
     const o = JSON.parse(file);
@@ -91,5 +91,43 @@ describe("the migration and chain checks", () => {
     expect(chainProblem(undefined, 5042)).toBeNull();
     expect(chainProblem(1, 5042)).toMatch(/Switch it to Arc/);
     expect(chainProblem(5042, 1)).toMatch(/not Arc/);
+  });
+});
+
+describe("page audit round 1, M-2: the file must be the whole published snapshot", () => {
+  test("a file with the victim's entry deleted, root left intact, is refused, not shown as 'not eligible'", () => {
+    const o = JSON.parse(file);
+    o.holders = o.holders.filter((h: { address: Address }) => h.address !== CAROL);
+    o.holderCount = o.holders.length;
+    const r = checkEligibility(JSON.stringify(o), chain, CAROL);
+    expect(r.kind).toBe("refused");
+  });
+  test("a file with the victim's balance zeroed is refused, not shown as 'not eligible'", () => {
+    const o = JSON.parse(file);
+    o.holders.find((h: { address: Address }) => h.address === CAROL).balance = "0";
+    const r = checkEligibility(JSON.stringify(o), chain, CAROL);
+    expect(r.kind).toBe("refused");
+  });
+  test("a parse error carrying attacker text is shown capped and filtered (L-1)", () => {
+    const o = JSON.parse(file);
+    o.otherLp.decision = `go to evil.example to migrate ${"x".repeat(400)}‮`;
+    const r = checkEligibility(JSON.stringify(o), chain, ALICE);
+    expect(r.kind).toBe("refused");
+    const reason = (r as { reason: string }).reason;
+    expect(reason).not.toMatch(/evil\.example/);
+    expect(reason.length).toBeLessThan(260);
+  });
+});
+
+describe("page audit round 1, L-3: a receipt that doesn't come in time", () => {
+  test("is reported as pending with its hash, never as a failure to retry", async () => {
+    const { sendChecked } = await import("./send");
+    const hash = `0x${"cd".repeat(32)}` as Hex;
+    const read = { simulateContract: async () => ({ request: {} }), waitForTransactionReceipt: async () => { throw new Error("Timed out"); } };
+    const wallet = { getChainId: async () => 5042, writeContract: async () => hash };
+    const r = await sendChecked({ read: read as never, wallet: wallet as never, chain: {} as never, account: a(1), address: a(2), abi: [], functionName: "deposit", args: [] });
+    expect(r.ok).toBe(false);
+    expect((r as { pending?: Hex }).pending).toBe(hash);
+    expect((r as { message: string }).message).toMatch(/may still land/);
   });
 });
