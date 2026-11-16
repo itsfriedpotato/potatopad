@@ -5,6 +5,13 @@ import {Script} from "forge-std/Script.sol";
 import {console2} from "forge-std/console2.sol";
 import {ArgusMigration, IArgusPortal9} from "../src/ArgusMigration.sol";
 
+/// @dev The Portal 9 line surface the Arc owner check reads (contracts-portal9 at da459cd1: src/ArgusV6Portal.sol:104,
+///      src/base/ArgusV6SafeOwned.sol:14).
+interface IPortal9LineControl {
+    function lineControl() external view returns (address);
+    function safe() external view returns (address);
+}
+
 /// @notice Deploys one ArgusMigration from environment parameters, after refusing the configurations the PRD
 ///         rules out. Run it without --broadcast to simulate: no key is needed and nothing leaves the machine.
 ///         Potato deploys to mainnet; no agent does (D6).
@@ -13,6 +20,9 @@ import {ArgusMigration, IArgusPortal9} from "../src/ArgusMigration.sol";
 ///         MIGRATE_PORTAL.
 ///         R-13 (Y7): MIGRATE_OWNER must equal MIGRATE_OWNER_SAFE, the Portal 9 admin Safe, on every chain, and that address
 ///         must have code. No chain is exempt. Stating the owner twice is the point: a typo in either refuses.
+///         PRD v1.9 DD2, on Arc: MIGRATE_OWNER_SAFE must equal ARC_OWNER_SAFE below (OwnerSafeNotPinned), and the live line
+///         must report that same Safe through the pinned Portal, lineControl().safe() (LineSafeMismatch). The env can't
+///         change either pin.
 ///         R-13: MIGRATE_QUOTE_TOKEN, MIGRATE_SOURCE_POOL and MIGRATE_PORTAL must match this chain's expected addresses. On
 ///         Arc those are constants below, which the env can't change. Chain 31337 takes them from MIGRATE_EXPECTED_QUOTE_TOKEN,
 ///         MIGRATE_EXPECTED_SOURCE_POOL and MIGRATE_EXPECTED_PORTAL, because a local chain has no deployment to name. Any
@@ -38,10 +48,12 @@ contract DeployArgusMigration is Script {
     address internal constant KAIRO = 0x3EAd4E80e9e5bC0e01682D7Ee74C4881b040D3EA;
     address internal constant KAIRO_SOURCE_POOL = 0xe59c7FaDA87C866cfFC9261c4E7Cb19848f0F3Db;
     address internal constant ARC_POOL_MANAGER = 0x8366a39CC670B4001A1121B8F6A443A643e40951;
-    /// NOT PINNED YET. Portal 9's mainnet address isn't in the repo at the pinned commit. While this is zero the script
-    /// refuses every Arc deployment. Set it in a reviewed commit when Portal 9 is live: it isn't an env value, so a
-    /// mistyped Portal can't reach mainnet.
-    address internal constant ARC_PORTAL = address(0);
+    /// PRD v1.9 DD2 (O10): Portal 9's live Portal on Arc. Its runtime is contracts-portal9 at da459cd1, matched by CBOR
+    /// metadata. A constant, not an env value, so a mistyped Portal can't reach mainnet.
+    address internal constant ARC_PORTAL = 0x4B3E00D773BF865804acDb956aFB5993285d50EB;
+    /// PRD v1.9 DD2 (O6): the Portal 9 admin Safe, Safe v1.4.1, 2-of-3 (read 2026-11-15, M1.8 report). Every safe()
+    /// getter on the live line answers it.
+    address internal constant ARC_OWNER_SAFE = 0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB;
 
     // Ruling V3. A duration typo is irreversible once deployed: claimDuration = 1 lets anyone burn at once.
     uint256 internal constant MIN_DEPOSIT_DURATION = 1 days;
@@ -59,6 +71,8 @@ contract DeployArgusMigration is Script {
     error DurationOutOfBounds(string name, uint256 value, uint256 min, uint256 max);
     error UnsupportedChain(uint256 chainId);
     error ExpectedAddressNotPinned(string name, uint256 chainId);
+    error OwnerSafeNotPinned(address safe, address pinned);
+    error LineSafeMismatch(address lineSafe, address pinned);
     error NoSourcePoolForOldToken(address oldToken, uint256 chainId);
     error UnexpectedAddress(string name, address got, address expected);
     error WrongPoolManager(address got, address expected);
@@ -78,14 +92,19 @@ contract DeployArgusMigration is Script {
     }
 
     function run() external returns (ArgusMigration deployed) {
-        Config memory c = _readEnv();
+        return _deploy(_readEnv());
+    }
 
+    /// @dev Every refusal and the deployment, from a parsed config. run() is the only entry the deploy uses; a fork test calls
+    ///      this directly so that it needs no process-wide env (vm.setEnv races between test contracts).
+    function _deploy(Config memory c) internal returns (ArgusMigration deployed) {
         // R-13 / Y7 / C9: the owner holds the old tokens, then USDC, then new tokens (AR-1), so it must be that one Safe.
         if (c.owner != c.safe) revert OwnerIsNotTheSafe(c.owner, c.safe);
         if (c.owner.code.length == 0) revert OwnerHasNoCode(c.owner, block.chainid);
         if (c.oldToken == KAIRO_LOOKALIKE) revert LookalikeToken(c.oldToken);
         if (c.oldToken.code.length == 0) revert OldTokenHasNoCode(c.oldToken);
         _requireExpected(c.oldToken, c.quoteToken, c.sourcePool, c.portal);
+        if (block.chainid == ARC_CHAIN_ID) _requireArcSafe(c.safe, c.portal);
         // These bounds also make the uint64 casts below safe. No chain is exempt.
         _requireWithin("MIGRATE_DEPOSIT_DURATION", c.depositDuration, MIN_DEPOSIT_DURATION, MAX_DEPOSIT_DURATION);
         _requireWithin("MIGRATE_CLAIM_DURATION", c.claimDuration, MIN_CLAIM_DURATION, MAX_CLAIM_DURATION);
@@ -163,9 +182,22 @@ contract DeployArgusMigration is Script {
         return (ARC_USDC, KAIRO_SOURCE_POOL, portal);
     }
 
-    /// @dev Virtual so a test harness can exercise the Arc path before the Portal's address exists.
+    /// @dev DD2: the configured Safe is the pinned one, and the line the Portal belongs to names it. `portal` has already
+    ///      been held to the pin by _requireExpected, so this reads the live line, not one the env chose.
+    function _requireArcSafe(address safe, address portal) private view {
+        address pinned = _arcOwnerSafe();
+        if (safe != pinned) revert OwnerSafeNotPinned(safe, pinned);
+        address lineSafe = IPortal9LineControl(IPortal9LineControl(portal).lineControl()).safe();
+        if (lineSafe != pinned) revert LineSafeMismatch(lineSafe, pinned);
+    }
+
+    /// @dev Virtual so a unit-test harness can run the Arc path against mocks. The real script returns the constants.
     function _arcPortal() internal view virtual returns (address) {
         return ARC_PORTAL;
+    }
+
+    function _arcOwnerSafe() internal view virtual returns (address) {
+        return ARC_OWNER_SAFE;
     }
 
     /// vm.envOr(name, uint256) silently returns its default for a value it cannot parse (measured on forge 1.7.1), so

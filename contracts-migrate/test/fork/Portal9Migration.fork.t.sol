@@ -38,7 +38,6 @@ contract Portal9MigrationForkTest is Portal9Line {
     address internal constant KAIRO_POOL = 0xe59c7FaDA87C866cfFC9261c4E7Cb19848f0F3Db;
     address internal constant SWAP_ROUTER = 0x53BF6B0684Ec7eF91e1387Da3D1a1769bC5A6F77;
     address internal constant DEAD = 0x000000000000000000000000000000000000dEaD;
-    uint256 internal constant PIN = 29_194_401;
     uint256 internal constant FEE_BPS = 250;
 
     uint256 internal constant ALICE_DEPOSIT = 700_000_000e18;
@@ -64,13 +63,13 @@ contract Portal9MigrationForkTest is Portal9Line {
             console2.log("SKIPPED: ARC_RPC_URL is not set, so the real Portal 9 integration did NOT run. This is not a pass.");
             return;
         }
-        vm.createSelectFork(url, PIN);
+        vm.createSelectFork(url, LIVE_BLOCK);
         forked = true;
         assertEq(block.chainid, 5042);
         assertGt(PM.code.length, 0, "Arc's real PoolManager");
         assertGt(POSM.code.length, 0, "Arc's real PositionManager");
         ArcShims.install();
-        _deployLine();
+        _useLiveLine();
         safe = new MockWallet();
         mig = new ArgusMigration(KAIRO, USDC, KAIRO_POOL, address(portal9), address(safe), 14 days, 90 days, 2_500, 30 days);
     }
@@ -92,7 +91,7 @@ contract Portal9MigrationForkTest is Portal9Line {
         deal(KAIRO, bob, BOB_DEPOSIT);
         deal(KAIRO, carol, CAROL_SNAP);
         assertEq(IERC20(KAIRO).balanceOf(alice), ALICE_DEPOSIT, "deal reached KAIRO's balance slot");
-        safe.exec(address(mig), abi.encodeCall(mig.openDeposits, (MerkleHelper.root(leaves), uint64(PIN), "fork")));
+        safe.exec(address(mig), abi.encodeCall(mig.openDeposits, (MerkleHelper.root(leaves), uint64(LIVE_BLOCK), "fork")));
         vm.startPrank(alice);
         IERC20(KAIRO).approve(address(mig), ALICE_DEPOSIT);
         mig.deposit(ALICE_DEPOSIT, ALICE_DEPOSIT, _proof(0));
@@ -144,7 +143,9 @@ contract Portal9MigrationForkTest is Portal9Line {
         uint256 got = IERC20(token).balanceOf(address(safe));
         console2.log("opening buy, new tokens", got);
         console2.log("opening buy, bps of supply", got * 10_000 / 1e27);
-        assertGe(got, 940_000_000e18, "the opening buy took about 95% of supply, uncapped (AF-100)");
+        // Uncapped (AF-100): the share follows the USDC the sale recovered, so it moves with the pool. About 95% at M1.1's block
+        // 29,194,401; 92.37% on the live line at LIVE_BLOCK 31,489,000 (M1.8). The floor is the launch's own minTokensOut.
+        assertGe(got, 900_000_000e18, "the opening buy took over 90% of supply, uncapped (AF-100)");
 
         // Y3: well past the bond, and the opening buy did not latch it.
         (, int24 tick) = _slot0(portal9.launches(token).poolId);

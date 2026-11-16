@@ -6,26 +6,37 @@ import {DeployArgusMigration} from "../script/DeployArgusMigration.s.sol";
 import {ArgusMigration} from "../src/ArgusMigration.sol";
 import {MockERC20} from "./mocks/MockERC20.sol";
 import {MockWallet} from "./mocks/MockWallet.sol";
-import {MockSourcePool, MockPoolManager, MockPortal} from "./mocks/MockSwapVenues.sol";
+import {MockSourcePool, MockPoolManager, MockPortal, MockLineControl} from "./mocks/MockSwapVenues.sol";
 
-/// The real script with Portal 9's Arc address filled in, which is all it lacks until Portal 9 is live.
+/// The real script with its two Arc pins (DD2) pointed at mocks, so the Arc path runs without a fork. The fork lane runs the
+/// unmodified script against the live line (test/fork/LivePortal9.fork.t.sol).
 contract DeployWithPinnedPortal is DeployArgusMigration {
     address internal immutable _portal;
+    address internal immutable _safe;
 
-    constructor(address portal_) {
+    constructor(address portal_, address safe_) {
         _portal = portal_;
+        _safe = safe_;
     }
 
     function _arcPortal() internal view override returns (address) {
         return _portal;
     }
+
+    function _arcOwnerSafe() internal view override returns (address) {
+        return _safe;
+    }
 }
 
-/// The real script, unmodified, with one read-only accessor for the Portal it pins. The pin is a constant in the script
-/// (`ARC_PORTAL`), not an environment value, so this is the only way a test can know which case applies today.
+/// The real script, unmodified, with read-only accessors for the two Arc pins (DD2). Both are constants in the script, not
+/// environment values, so this is the only way a test can read them.
 contract ReadArcPin is DeployArgusMigration {
     function arcPin() external view returns (address) {
         return _arcPortal();
+    }
+
+    function arcSafePin() external view returns (address) {
+        return _arcOwnerSafe();
     }
 }
 
@@ -39,6 +50,9 @@ contract DeployScriptTest is Test {
     address internal constant KAIRO_POOL = 0xe59c7FaDA87C866cfFC9261c4E7Cb19848f0F3Db;
     address internal constant ARC_USDC = 0x3600000000000000000000000000000000000000;
     address internal constant ARC_PM = 0x8366a39CC670B4001A1121B8F6A443A643e40951;
+    /// DD2 (M, 2026-11-15): what the real script must pin. Held equal to the tools' pins by tools/migrate-checks.
+    address internal constant LIVE_PORTAL = 0x4B3E00D773BF865804acDb956aFB5993285d50EB;
+    address internal constant LIVE_SAFE = 0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB;
 
     DeployArgusMigration internal script;
     MockERC20 internal token;
@@ -90,7 +104,8 @@ contract DeployScriptTest is Test {
         vm.etch(KAIRO_POOL, address(new MockSourcePool(KAIRO, ARC_USDC, 1e18)).code);
         vm.etch(ARC_PM, hex"00");
         arcPortal = new MockPortal(ARC_PM);
-        arcScript = new DeployWithPinnedPortal(address(arcPortal));
+        arcPortal.setLineControl(address(new MockLineControl(safe)));
+        arcScript = new DeployWithPinnedPortal(address(arcPortal), safe);
 
         _resetEnv();
         _localChain_appliesEveryParameter();
@@ -104,6 +119,12 @@ contract DeployScriptTest is Test {
         _r13_otherChainsAreRefused();
         _resetArc();
         _r13_arc_refusesUntilThePortalIsPinned();
+        _resetArc();
+        _dd2_realScriptPinsTheLivePortalAndSafe();
+        _resetArc();
+        _dd2_arc_refusesASafeThatIsNotPinned();
+        _resetArc();
+        _dd2_arc_refusesWhenTheLineNamesAnotherSafe();
         _resetArc();
         _r13_arc_expectedAddresses();
         _resetArc();
@@ -198,25 +219,60 @@ contract DeployScriptTest is Test {
     /// Now both cases hold whatever the constant is: an unpinned script refuses Arc, and the real script either refuses
     /// (unpinned today) or accepts only its own pin.
     function _r13_arc_refusesUntilThePortalIsPinned() internal {
-        DeployWithPinnedPortal unpinned = new DeployWithPinnedPortal(address(0));
+        DeployWithPinnedPortal unpinned = new DeployWithPinnedPortal(address(0), safe);
         vm.expectRevert(abi.encodeWithSelector(DeployArgusMigration.ExpectedAddressNotPinned.selector, "portal", ARC_CHAIN_ID));
         unpinned.run();
+    }
 
-        address pin = new ReadArcPin().arcPin();
-        if (pin == address(0)) {
-            vm.expectRevert(abi.encodeWithSelector(DeployArgusMigration.ExpectedAddressNotPinned.selector, "portal", ARC_CHAIN_ID));
-            script.run();
-            return;
-        }
-        // Pinned: any other Portal is refused by name, even one wired to Arc's PoolManager.
-        vm.expectRevert(abi.encodeWithSelector(DeployArgusMigration.UnexpectedAddress.selector, "MIGRATE_PORTAL", address(arcPortal), pin));
+    /// DD2: the real script, unmodified, pins exactly the live Portal and the live owner Safe. Any other Portal is refused by
+    /// name, even one wired to Arc's PoolManager; with the pinned Portal and the pinned Safe, it deploys.
+    function _dd2_realScriptPinsTheLivePortalAndSafe() internal {
+        ReadArcPin pins = new ReadArcPin();
+        assertEq(pins.arcPin(), LIVE_PORTAL, "the script's ARC_PORTAL");
+        assertEq(pins.arcSafePin(), LIVE_SAFE, "the script's ARC_OWNER_SAFE");
+        vm.expectRevert(abi.encodeWithSelector(DeployArgusMigration.UnexpectedAddress.selector, "MIGRATE_PORTAL", address(arcPortal), LIVE_PORTAL));
         script.run();
-        // And the pin itself deploys, once it answers Arc's PoolManager (MockPortal's is an immutable, so its code carries it).
-        vm.etch(pin, address(arcPortal).code);
-        vm.setEnv("MIGRATE_PORTAL", vm.toString(pin));
+        // The pinned addresses, with mock code: the Portal answers Arc's PoolManager (an immutable, so the code carries it) and
+        // a line naming the pinned Safe (storage, so it's set on the etched address).
+        vm.etch(LIVE_PORTAL, address(arcPortal).code);
+        MockPortal(LIVE_PORTAL).setLineControl(address(new MockLineControl(LIVE_SAFE)));
+        vm.etch(LIVE_SAFE, address(new MockWallet()).code);
+        vm.setEnv("MIGRATE_PORTAL", vm.toString(LIVE_PORTAL));
+        // The env still names the test's Safe: refused, because the real script takes only its pin.
+        vm.expectRevert(abi.encodeWithSelector(DeployArgusMigration.OwnerSafeNotPinned.selector, safe, LIVE_SAFE));
+        script.run();
+        vm.setEnv("MIGRATE_OWNER", vm.toString(LIVE_SAFE));
+        vm.setEnv("MIGRATE_OWNER_SAFE", vm.toString(LIVE_SAFE));
         ArgusMigration m = script.run();
-        assertEq(m.portal(), pin);
+        assertEq(m.portal(), LIVE_PORTAL);
         assertEq(m.poolManager(), ARC_PM);
+        assertEq(m.owner(), LIVE_SAFE);
+        // The live line names another Safe: refused, though the env and the pin agree.
+        MockPortal(LIVE_PORTAL).setLineControl(address(new MockLineControl(address(0xBEEF))));
+        vm.expectRevert(abi.encodeWithSelector(DeployArgusMigration.LineSafeMismatch.selector, address(0xBEEF), LIVE_SAFE));
+        script.run();
+        vm.etch(LIVE_PORTAL, "");
+        vm.etch(LIVE_SAFE, "");
+    }
+
+    /// DD2: on Arc, MIGRATE_OWNER_SAFE must be the pinned Safe, even when MIGRATE_OWNER agrees with it and it has code.
+    function _dd2_arc_refusesASafeThatIsNotPinned() internal {
+        address other = address(new MockWallet());
+        vm.setEnv("MIGRATE_OWNER", vm.toString(other));
+        vm.setEnv("MIGRATE_OWNER_SAFE", vm.toString(other));
+        vm.expectRevert(abi.encodeWithSelector(DeployArgusMigration.OwnerSafeNotPinned.selector, other, safe));
+        arcScript.run();
+    }
+
+    /// DD2: on Arc, the live line must name the pinned Safe too. Here the env and the pin agree and the line doesn't.
+    function _dd2_arc_refusesWhenTheLineNamesAnotherSafe() internal {
+        address other = address(new MockWallet());
+        arcPortal.setLineControl(address(new MockLineControl(other)));
+        vm.expectRevert(abi.encodeWithSelector(DeployArgusMigration.LineSafeMismatch.selector, other, safe));
+        arcScript.run();
+        arcPortal.setLineControl(address(new MockLineControl(safe)));
+        // And the line's own answer is read, not assumed: with it restored, the same script deploys.
+        assertEq(arcScript.run().owner(), safe);
     }
 
     function _r13_arc_expectedAddresses() internal {
@@ -243,7 +299,7 @@ contract DeployScriptTest is Test {
         // A Portal wired to another PoolManager is not Portal 9 on Arc.
         MockPoolManager otherManager = new MockPoolManager(100, 1e18);
         address wrongPortal = address(new MockPortal(address(otherManager)));
-        DeployWithPinnedPortal wrongLine = new DeployWithPinnedPortal(wrongPortal);
+        DeployWithPinnedPortal wrongLine = new DeployWithPinnedPortal(wrongPortal, safe);
         vm.setEnv("MIGRATE_PORTAL", vm.toString(wrongPortal));
         vm.expectRevert(abi.encodeWithSelector(DeployArgusMigration.WrongPoolManager.selector, address(otherManager), ARC_PM));
         wrongLine.run();

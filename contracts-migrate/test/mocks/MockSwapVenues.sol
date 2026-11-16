@@ -205,11 +205,26 @@ contract MockPoolManager {
     }
 }
 
+/// @dev Portal 9's LineControl as far as the deploy script reads it: the admin Safe (src/base/ArgusV6SafeOwned.sol:14).
+contract MockLineControl {
+    address public immutable safe;
+
+    constructor(address safe_) {
+        safe = safe_;
+    }
+}
+
 /// @notice The two Portal 9 reads ArgusMigration makes. setLaunch builds a record the way ArgusV6Portal._record does;
 ///         setRecord writes any record at all, for the spoofing tests.
 contract MockPortal {
     address public immutable poolManager;
+    /// @dev Portal 9's `lineControl()` (src/ArgusV6Portal.sol:104 at da459cd1). Zero until a test sets it.
+    address public lineControl;
     mapping(address token => Portal9LaunchRecord) private _records;
+
+    function setLineControl(address lineControl_) external {
+        lineControl = lineControl_;
+    }
 
     constructor(address poolManager_) {
         poolManager = poolManager_;

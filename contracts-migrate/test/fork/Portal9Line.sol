@@ -2,6 +2,7 @@
 pragma solidity 0.8.26;
 
 import {Test} from "forge-std/Test.sol";
+import {console2} from "forge-std/console2.sol";
 import {Portal9LaunchRecord, V4PoolKey} from "../../src/ArgusMigration.sol";
 
 // ABI copies of Portal 9's launch types (contracts-portal9/src/types/ArgusV6Types.sol at the pinned commit). This project
@@ -117,6 +118,23 @@ abstract contract Portal9Line is Test {
     string internal constant PORTAL9_COMMIT = "da459cd130e0a6a9d356b2676fbcfae370a5104e";
 
     IPortal9 internal portal9;
+
+    /// PRD v1.9 DD2: the LIVE Portal 9 line on Arc and its admin Safe. Fork proofs run on it at LIVE_BLOCK (read 2026-11-15:
+    /// launches unpaused, treasuryBps 3,000, launchFee 0, USDC admitted with a 10,000 raw seed).
+    uint256 internal constant LIVE_BLOCK = 31_489_000;
+    address internal constant LIVE_PORTAL = 0x4B3E00D773BF865804acDb956aFB5993285d50EB;
+    address internal constant LIVE_SAFE = 0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB;
+    /// The hookFactory in the Portal's one `Wired` event (block 30,794,328, tx 0x78291de2...); the Portal keeps its wiring internal.
+    address internal constant LIVE_HOOK_FACTORY = 0x8033Bba586BE79603cF20AF094ae4b7F21A14aBF;
+
+    /// Points this test at the live line instead of deploying one, and asserts it names the pinned Safe. That its code is the
+    /// pinned build is LivePortal9.fork.t.sol's test_livePortal_isThePinnedBuild.
+    function _useLiveLine() internal {
+        portal9 = IPortal9(LIVE_PORTAL);
+        hookFactory_ = LIVE_HOOK_FACTORY;
+        assertEq(ILineSafe(ILineSafe(LIVE_PORTAL).lineControl()).safe(), LIVE_SAFE, "the live line names the pinned Safe");
+        console2.log("LIVE Portal 9 line at block", block.number);
+    }
 
     function _code(string memory name) internal view returns (bytes memory) {
         return vm.parseBytes(vm.readFile(string.concat(FIXTURES, name, ".hex")));
@@ -257,6 +275,11 @@ abstract contract Portal9Line is Test {
     function _liquidity(bytes32 poolId) internal view returns (uint128) {
         return uint128(uint256(IExtsload(PM).extsload(bytes32(uint256(keccak256(abi.encode(poolId, uint256(6)))) + 3))));
     }
+}
+
+interface ILineSafe {
+    function lineControl() external view returns (address);
+    function safe() external view returns (address);
 }
 
 interface IExtsload {
