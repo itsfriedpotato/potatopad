@@ -7,6 +7,10 @@
  * beyond that stays in the pool and belongs to no position. A transaction with no pool event at all is a plain transfer.
  * Read-only: getLogs and getBlock only.
  *
+ * What it can't see (tools audit round 2, I-1): every Mint counts as required, so a position the snapshot scan missed never shows up
+ * here as excess. A missed position shows up instead as a POOL_UNEXPLAINED figure that changes from run to run: re-run the snapshot.
+ * Only a total here equal to the snapshot's figure says the figure is direct transfers.
+ *
  *   ARC_RPC_URL=... npx tsx scripts/explain-pool-inflow.ts --block 31500310 [--from 19609920] [--chunk 100000]
  */
 import { parseArgs } from "node:util";
@@ -40,7 +44,7 @@ async function main(): Promise<void> {
   const transfers = await chunked(from, to, chunk, async (a, b) => {
     calls++;
     const logs = await client.getLogs({ address: KAIRO, event: TRANSFER, args: { to: POOL }, fromBlock: a, toBlock: b, strict: true });
-    return logs.map((l) => ({ tx: l.transactionHash as Hex, block: l.blockNumber, from: getAddress(l.args.from), value: l.args.value }));
+    return logs.map((l) => ({ tx: l.transactionHash as Hex, block: l.blockNumber, logIndex: l.logIndex, from: getAddress(l.args.from), value: l.args.value }));
   });
   const poolLogs = await chunked(from, to, chunk, async (a, b) => {
     calls++;
@@ -52,9 +56,14 @@ async function main(): Promise<void> {
         const amt = side === 0 ? l.args.amount0 : l.args.amount1;
         need = amt > 0n ? amt : 0n;
       } else if (l.eventName === "Flash") need = side === 0 ? l.args.amount0 + l.args.paid0 : l.args.amount1 + l.args.paid1;
-      return { tx: l.transactionHash as Hex, event: l.eventName as string, need };
+      return { tx: l.transactionHash as Hex, logIndex: l.logIndex, event: l.eventName as string, need };
     });
   });
+  // A log twice (a chunk boundary served twice) would count twice: refuse it, as the snapshot's checkLogSet does.
+  for (const [what, list] of [["Transfer", transfers], ["pool", poolLogs]] as const) {
+    const keys = new Set(list.map((l) => `${l.tx}:${l.logIndex}`));
+    if (keys.size !== list.length) throw new Error(`the endpoint returned ${list.length - keys.size} ${what} logs twice: re-run`);
+  }
   console.log(`getLogs calls: ${calls}. KAIRO transfers into the pool: ${transfers.length}. Pool Mint/Swap/Flash events: ${poolLogs.length}.`);
 
   const byTx = new Map<Hex, { block: bigint; in: bigint; need: bigint; events: string[]; senders: Set<string> }>();

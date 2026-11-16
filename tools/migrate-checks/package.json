@@ -25,7 +25,8 @@
     "prove:audit-fixes": "tsx scripts/prove-audit-fixes.ts",
     "prove:fee": "tsx scripts/prove-fee.ts",
     "open-check": "tsx src/open-check.ts",
-    "prove:open-check": "tsx scripts/prove-open-check.ts"
+    "prove:open-check": "tsx scripts/prove-open-check.ts",
+    "rehearse:live": "tsx scripts/rehearse-live.ts"
   },
   "dependencies": {
     "viem": "2.57.13"
