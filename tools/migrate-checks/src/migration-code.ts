@@ -14,7 +14,7 @@
  * Immutables are masked in the runtime because each deployment's differ. Every reference of one immutable must hold the same value.
  * solc's CBOR metadata is masked in both, because it records the build's paths. `scripts/pin-migration-code.ts` regenerates the pin.
  */
-import { decodeAbiParameters, getAddress, keccak256, TransactionNotFoundError, TransactionReceiptNotFoundError, type Address, type Hex, type PublicClient } from "viem";
+import { bytesToHex, decodeAbiParameters, getAddress, hexToBytes, keccak256, TransactionNotFoundError, TransactionReceiptNotFoundError, type Address, type Hex, type PublicClient } from "viem";
 import { withRetry } from "./lib.js";
 import pin from "./argus-migration.pin.json" with { type: "json" };
 
@@ -25,30 +25,43 @@ interface Range {
 export const MIGRATION_PIN = pin as { sourceSha256: string; runtimeBytes: number; maskedKeccak: Hex; immutableRanges: Range[]; immutableGroups: Range[][]; creationBytes: number; creationMaskedKeccak: Hex; creationMetadata: Range };
 
 /** Zeroes the immutables and removes solc's CBOR metadata, whose length is the code's last two bytes. */
+/** Bytes of a hex string, or null if it isn't hex. Plain Uint8Array, no Node Buffer, so a browser page can import this file (DD5). */
+function bytesOf(code: Hex): Uint8Array | null {
+  try {
+    return hexToBytes(code);
+  } catch {
+    return null;
+  }
+}
+
 export function maskRuntime(code: Hex, ranges: readonly Range[]): Hex {
-  const bytes = Buffer.from(code.slice(2), "hex");
+  const bytes = bytesOf(code);
+  if (bytes === null) return "0x";
   for (const { start, length } of ranges) {
     if (start + length > bytes.length) return "0x";
     bytes.fill(0, start, start + length);
   }
   if (bytes.length < 2) return "0x";
-  const metadata = bytes.readUInt16BE(bytes.length - 2) + 2;
+  const metadata = ((bytes[bytes.length - 2] << 8) | bytes[bytes.length - 1]) + 2;
   if (metadata > bytes.length) return "0x";
-  return `0x${bytes.subarray(0, bytes.length - metadata).toString("hex")}`;
+  return bytesToHex(bytes.subarray(0, bytes.length - metadata));
 }
 
 export function maskCreation(code: Hex, metadata: Range): Hex {
-  const bytes = Buffer.from(code.slice(2), "hex");
+  const bytes = bytesOf(code);
+  if (bytes === null) return "0x";
   if (metadata.start + metadata.length > bytes.length) return "0x";
   bytes.fill(0, metadata.start, metadata.start + metadata.length);
-  return `0x${bytes.toString("hex")}`;
+  return bytesToHex(bytes);
 }
 
 export function isPinnedMigration(code: Hex | undefined): boolean {
   if (!code || (code.length - 2) / 2 !== MIGRATION_PIN.runtimeBytes) return false;
   if (keccak256(maskRuntime(code, MIGRATION_PIN.immutableRanges)) !== MIGRATION_PIN.maskedKeccak) return false;
-  const bytes = Buffer.from(code.slice(2), "hex");
-  return MIGRATION_PIN.immutableGroups.every((group) => group.every((r) => bytes.subarray(r.start, r.start + r.length).equals(bytes.subarray(group[0].start, group[0].start + group[0].length))));
+  const bytes = bytesOf(code);
+  if (bytes === null) return false;
+  const same = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i]);
+  return MIGRATION_PIN.immutableGroups.every((group) => group.every((r) => same(bytes.subarray(r.start, r.start + r.length), bytes.subarray(group[0].start, group[0].start + group[0].length))));
 }
 
 /** What each tool states when it refuses. */

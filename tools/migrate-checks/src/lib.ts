@@ -14,7 +14,8 @@ export function clientOrSkip(script: string): PublicClient | null {
 export function safeMessage(error: unknown): string {
   const shortMessage = (error as { shortMessage?: unknown })?.shortMessage;
   const message = typeof shortMessage === "string" ? shortMessage : error instanceof Error ? error.message : String(error);
-  const url = process.env.ARC_RPC_URL;
+  // A browser page imports this too (DD5): there is no `process` there, and the page's own URL is scrubbed by the regexes below.
+  const url = typeof process === "undefined" ? undefined : process.env.ARC_RPC_URL;
   const scrubbed = url ? message.split(url).join("<ARC_RPC_URL>") : message;
   return scrubbed.replace(/https?:\/\/\S+/g, "<url>").replace(/wss?:\/\/\S+/g, "<url>");
 }
