@@ -1,0 +1,357 @@
+# Argus Migrate: Product Requirements Document (FINAL v1.9)
+
+**Date:** 2026-11-15 · **Owners:** M and Potato · **Reviewer:** Andrew · **Repo:** iRedFox/ArgusPad, `contracts-migrate/`, `tools/migrate-*` and `migrate-web/`; this version from branch `feat/argus-migrate-m18`, off `arc-chain` `3e8d060c`
+**First case:** KAIRO (Tolly, Arc) → a new Portal 9 launch
+**Supersedes:** v1.8 and every earlier version. All kept for the record; v1.8 (sha256 `2b8891fc9429ce397f43a377fc1bab95a24a470f0dbf31a1bf2bc0e335375a18`) is unchanged, and this file began as a byte-for-byte copy of it. The contract is unchanged since v1.4's build (`contracts-migrate/src/ArgusMigration.sol`, sha256 `d2aa158d6c7da35866b72187517a701406c856e6221bcf7b875c75110947fcbb`).
+
+## v1.9 rulings (M, 2026-11-15)
+Built in the M1.8 session, recorded in `docs/migrate/M1_8_REPORT.md`.
+
+| ID | Ruling | Effect |
+|---|---|---|
+| DD1 | **C5 stays as accepted on 2026-11-08. No contract change.** The previous session's local commit `8a0735d5`, which added a dividend-share check to `contracts-migrate/src`, is not taken. | `ArgusMigration.sol` unchanged. `check-launch`'s `DIVIDENDS_LANE_NOT_ZERO` and `plan-step10`'s `TERMS_NOT_RUNBOOK` stay the guard. |
+| DD2 | **Pin Arc's Portal `0x4B3E00D773BF865804acDb956aFB5993285d50EB` and the owner Safe `0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB` in the deploy script and the tools.** On chain 5042, refuse unless `MIGRATE_OWNER_SAFE` equals the pinned Safe and the live line reports the same Safe. Skip anything `arc-chain` already has. | Deploy script and tools change. Supplies O6 and O10 (§7). |
+| DD3 | **No tool prints, builds or passes a Safe transaction unless the plan file states the owner Safe's enabled modules exactly.** | Every Safe-transaction tool refuses `MODULES_NOT_STATED` unless the plan file's required `allowedModules` equals the Safe's live module set, order-insensitive; `[]` requires zero modules. No flag skips it. |
+| DD4 | **A full fork rehearsal of the KAIRO migration on the live line and the real admin Safe,** as a re-runnable script, with re-measured numbers. | `tools/migrate-checks/scripts/rehearse-live.ts`, `npm run rehearse:live`. O8 (§7). |
+| DD5 | **Holder and team page v1 in `migrate-web/`,** a reference implementation for Potato to port into his `arguspad` repo. | §9 below. O7 (§7). |
+
+**v1.8's changes from v1.7 (kept as recorded):**
+- §5 step 3: **the Safe calls `openDeposits`** (it is `onlyOwner`); v1.7 named Potato. Each signer runs `open-check` first, and **Q11 is a gate** (O14). (Round 8 T14)
+- §5 carries the M1.6 report's §8 operator text for steps 5 to 8, plus step 9 with `plan-step10`'s two `safeTxHash`es. (Q6, Q5)
+- §6 AR-4 corrected: the 5% limit before the read, the 1% floor after it, and the replay window. (Q6)
+- Q2 (no override for a sale below the deposits) and Q4 (an hour at most) in §5 steps 5 to 9.
+- §2.1 and §5: durations are in seconds; `cancelStale` opens to anyone on day 44 (v1.0's C5, unchanged). (Round 8 T18)
+- §3: the snapshot's reconciliation and the other-LP decision. (Round 8 T15)
+- §7: O13 (other LPs, include or exclude, for the owner), O14 (the Q11 gate), O15 (the next review round).
+
+## v1.8 rulings (M, 2026-11-04, on the M1.6 report's §9; built 2026-11-08)
+Source: the hand-off pack of 2026-11-04, `05_M_RULINGS.md`, its "Argus Migrate" table, restated in `04_ARGUS_MIGRATE.md` §10 "Decided, not yet built (M1.7)". Built in the round 8 session, recorded in `docs/migrate/R8_FIXES.md`.
+
+| ID | Ruling | Effect |
+|---|---|---|
+| Q2 (R6-L-1) | **`check-launch` and `plan-step10` refuse a sale below what depositors recorded, with no override,** as `bundle-sell --verify-tx` already does. | Tool change: `SALE_BELOW_DEPOSITS`. `--ack-sale-below-withdrawn` can still state a stranger's KAIRO left unsold beyond the deposits, and never any of the deposits. |
+| Q3 | **Keep the 1 bp dust cap** on `--ack-batch-sells-less`. | No change. |
+| Q4 | **Cap the sale batch's deadline at 1 hour** (it was a day). | `bundle-sell` and `sell-floor`: 15 minutes after the read block by default, 3,600 s at most. |
+| Q5 | **`plan-step10` gets `execThroughSafe` and a `safeTxHash` check,** like the other signing tools. | Step 9's two Safe transactions are simulated through the Safe's own `execTransaction`, and the planner prints each one's `safeTxHash` from the Safe. |
+| Q6 | **Fold the M1.6 report's §8 runbook text into the PRD, and correct AR-4** (the replay window and the 5% limit). | §5 and §6 below. |
+| O3 | The fee wallet address is supplied at run time, in the operator plan file. | Unchanged (BB2). |
+| R7-L-1 | Not ruled for a fix. | Logged Low for the next review round (O15). |
+
+## v1.8 corrections (round 8, 2026-11-08)
+Round 8 is the internal review of the 2026-11-04 hand-off pack (`docs/portal9/audit/round8/ROUND8_FINDINGS.md`). Its Migrate items, as handled:
+
+| ID | Finding | Effect |
+|---|---|---|
+| C5 | The launch's dividend share isn't checked on chain. | **Accepted by the owner, 2026-11-08.** `check-launch`'s `DIVIDENDS_LANE_NOT_ZERO` stays the guard. No contract change. (Unrelated to v1.0's ruling C5, which is `cancelStale`.) |
+| T13 | The proof tools left a read-only relay to the paid node running. | Tools only. |
+| T14 | `openDeposits` is irreversible and unchecked, and §5 step 3 named Potato as its caller. | §5 step 3 corrected: **only the Safe can call it** (`onlyOwner`). New pre-signing tool `open-check`. Q11 is a gate (O14). |
+| T15 | The snapshot's supply check missed dropped or repeated logs; `sell-floor` signed a sale with no deadline; about 17.3M KAIRO in other LPs' ranges of the pool was outside the snapshot; viem was pinned a day after its release. | §3; §5 step 6; O13. viem 2.57.13. |
+| T18 | The deploy test assumed `ARC_PORTAL` unset; durations are in seconds; `cancelStale` opens to anyone on day 44. | §2.1 and §5 say seconds. `cancelStale` is v1.0's ruling C5, unchanged: §5 steps 5-6 say when it opens. No contract change. |
+
+## v1.7 rulings (M, 2026-11-03, after M1.5; report `docs/migrate/M1_5_REPORT.md`)
+| ID | Ruling | Effect |
+|---|---|---|
+| BB1 | **Remove `--ack-wider-floor-bps`.** W3's 1% margin stays. If a stranger keeps reverting the sale by selling first, the answer is private signing and re-signing. Griefing costs only time; a wider floor costs depositors money. | Tool change. `cancelStale` remains the last-resort backstop. |
+| BB2 | **Check the 2.5% fee's destination.** The fee transfer (runbook step 7) must go to the fee wallet named in the operator plan file, for exactly 2.5% of the measured sale proceeds. The address itself is supplied at run time (O3). | Tool change. The plan file gains a required fee-wallet field. |
+| BB3 | **Round 4's fixes get a narrow fifth audit round** (`bundle-sell --verify-tx`, `PENDING_OWNER`, the replay window), plus BB1 and BB2. | Gate before push. |
+| BB4 | **Signing route.** Safe's contracts work on Arc unmodified (Arc docs). Whether Safe's web app supports chain 5042 is unverified. The signers use whatever route the Portal 9 admin Safe already uses on Arc, and O8's rehearsal must prove the builder JSON imports into it. | Open item O12 for Potato. |
+
+## v1.6 rulings (M, 2026-11-03, after M1.4; report `docs/migrate/M1_4_REPORT.md`)
+| ID | Ruling | Effect |
+|---|---|---|
+| AA1 | **Potato supplies Portal 9's Arc Portal address** (`ARC_PORTAL`), alongside the Portal 9 admin Safe address (O6). | Launch gate. Until it is set, every tool prints the unpinned-Portal warning, and the deploy script refuses Arc. |
+| AA2 | **The sell floor's 5% limit stays.** Runbook steps 5 and 6 become **one bundled Safe transaction**: `withdrawDeposits(safe)`, the approval and the sale, together. | New tool `bundle-sell` builds and simulates that batch. It shrinks the window for anyone to sell ahead of the Safe's read. |
+| AA3 | **A pre-sign check for the Portal 9 launch (runbook step 8)** is required before launch, with its own two audit rounds. The launch is the largest transaction in the flow and can't be repeated. | New tool `check-launch` (§5 step 8). |
+| AA4 | **Late-claim payout is a range, not one number.** Measured in M1.4 at block 29,311,021: about **3.5-3.9%** of the on-time rate at 10% turnout, **0.8%** at 50%, and **0.4%** at 100%. This supersedes Z3's single 0.41%. | The announcement gives the range, re-measured at launch. |
+
+## v1.5 rulings (2026-11-02, after M1.3; report `docs/migrate/M1_3_REPORT.md`)
+| ID | Ruling | Effect |
+|---|---|---|
+| Z1 | **Y7 corrected.** The Portal 9 admin Safe is the **launcher** of the new token. Because a contract launcher names a payout wallet, Portal 9 makes that payout wallet (the KAIRO team's) the **creator of record** (`src/ArgusV6Portal.sol:194` at pin `da459cd1`). Y7's "and so the creator of record" was wrong. | Text only. Ownership of the migration contract is unchanged: the Portal 9 admin Safe only. |
+| Z2 | **Own-launch check.** R-5 can't tell the Safe's own launch from a stranger's look-alike USDC-quoted Portal 9 launch (M1.3 L-1), and `depositNewToken` can't be undone. | **Tool requirement, no contract change:** the step-10 planner takes the Safe's launch transaction hash. It refuses unless that transaction was executed by the owner Safe, called the pinned Portal, succeeded, and emitted the launch event for exactly `newToken`, and unless the token in the planned call equals that one. |
+| Z3 | **Late-claim payout, measured.** On the M1.3 fork, a late claim paid about **0.41%** of the on-time rate per KAIRO, not the "roughly 1%" estimated in v1.4. | The announcement uses the measured figure, re-measured at launch. |
+| Z4 | **The operator tools get two independent audit rounds** (`late-quote`, `plan-step10`; `sell-floor` re-checked) before launch, because a Safe signs what they print. | Gate before launch day. Does not block review of the contract. |
+
+**Portal 9 reference:** the current line, spec v2.32. Not v2.28, which earlier versions of this PRD cited by mistake.
+
+---
+
+## v1.4 rulings (Andrew's non-negotiables, relayed by M 2026-11-02, plus M's rulings the same day)
+| ID | Ruling | Effect |
+|---|---|---|
+| Y1 | **The owner can cancel at any time before withdrawing, including during the 14-day deposit window.** | Already true in the code (R-4). It is now explicit. |
+| Y2 | **A 2.5% fee** on USDC sale proceeds, sent to a separate fee wallet. | Unchanged (D3). |
+| Y3 | **The whole buy is one dev buy.** The Safe sells all the deposited KAIRO, takes the fee, and puts all the remaining USDC into the Portal 9 opening (dev) buy at launch. | Portal 9 already allows an uncapped dev buy (ruling J10, 2026-10-17; commit `c3981e95`, AF-100). The bonded flag is unchanged and is never set by the dev buy. **No Portal 9 change.** |
+| Y4 | **There is no leftover USDC.** | The second-0 buy-in, O1 and runbook steps 9 and 9b are removed. |
+| Y5 | **R-5's surplus bound is 20%** (fixes v1.3, where R-5's text still said 50% while W1 said 20%). | Text fix. The code already uses `MAX_INITIAL_SURPLUS_BPS = 2,000`. |
+| Y6 | **Late deposits are swapped inside the contract, in one transaction:** the late claimer's old KAIRO → USDC on the source pool → the new token on its Portal 9 pool. The claimer receives **75%**. The **25% penalty stays in the contract and is burned at day 90** with everything else. Nothing goes to on-time depositors, and nobody can withdraw it. | **Contract change** (R-7). Replaces the late reserve: `topUp`, `lateReserve` and `LateReserveExhausted` are removed. Late claims no longer dilute depositors. |
+| Y7 | **The owner is the Portal 9 admin Safe (Argus's), and only that Safe.** | The deploy script requires the owner to be that address (R-13). It is also the launcher of the new token. The creator of record is the payout wallet (Z1). |
+
+**Superseded by v1.4:**
+- V2 / AR-8: late-claim arbitrage is gone, because late claims now pay market value minus 25%.
+- W8 / O1 / AR-3: there is no second-0 buy-in.
+- X1 / step 9b: the dev buy goes straight to the Safe.
+- C4's "late claims are paid only from the surplus": there is no surplus to draw from.
+
+**Still in force:** V3-V7, W1-W7, W9, X2, X3, C1-C3, C5-C9, D1-D7.
+
+---
+
+## 1. Summary
+1. The Portal 9 admin Safe builds the snapshot and deploys `ArgusMigration` with itself as owner.
+2. The Safe calls `openDeposits(root, snapshotBlock, uri)`, which starts the 14-day clock.
+3. Holders deposit up to their snapshot balance. Deposits are final; only a cancel refunds them.
+4. At day 14 the Safe either:
+   - withdraws every deposited KAIRO, or
+   - cancels (it can cancel at any time before withdrawing), and depositors pull refunds.
+   If it has done neither by day 44 (`depositEnd + cancelGrace`), anyone can cancel (C5).
+5. The Safe, in order:
+   - sells all the withdrawn KAIRO in one transaction against a curve floor;
+   - sends 2.5% to the fee wallet;
+   - launches on Portal 9 with **all** remaining USDC as one dev buy, delivered to the Safe;
+   - deposits every new token it received into the contract with a rate.
+6. Depositors claim `deposited × rate`.
+7. Snapshot holders who missed the window late-claim in one transaction: their KAIRO is sold, the USDC buys the new token, they get 75%, and 25% stays in the contract.
+8. 90 days after claims open, anyone calls `burnAll()`. Everything left in the contract goes to `0x…dEaD`.
+
+## 2. Contract: `ArgusMigration`
+**Build settings:** solc 0.8.26, EVM cancun, optimizer 200 runs, OpenZeppelin v5.6.1, forge-std v1.16.2. No proxies, no `delegatecall`, no `selfdestruct`.
+
+### 2.1 Constructor (all immutable)
+- `oldToken`, `initialOwner`
+- `depositDuration`, `claimDuration`, `latePenaltyBps` (≤ 5,000; KAIRO: 2,500), `cancelGrace`. **The three durations are in seconds** (v1.8, T18), as is every `MIGRATE_*_DURATION` and `MIGRATE_CANCEL_GRACE` the deploy script reads: KAIRO's are 1,209,600 (14 days), 7,776,000 (90 days) and 2,592,000 (30 days).
+- **v1.4 additions:**
+  - `quoteToken`: USDC on Arc, `0x3600000000000000000000000000000000000000`;
+  - `sourcePool`: the old token's USDC pool, a Uniswap V3 pool (KAIRO: `0xe59c7FaDA87C866cfFC9261c4E7Cb19848f0F3Db`);
+  - `portal`: the Portal 9 Portal, from which the new token's pool is read in R-5.
+  - The constructor checks that `sourcePool`'s two tokens are exactly `oldToken` and `quoteToken`.
+
+The constructor stays chain-agnostic. The owner check, the duration bounds (V3) and the Safe-address check (R-13) live in the deploy script.
+
+### 2.2 State machine
+`Created → Open → (Withdrawn → Claiming → Burned) | Cancelled`. Unchanged.
+
+### 2.3 Requirements
+- **R-1 `openDeposits(root, snapshotBlock, uri)`:** `onlyOwner`, `Created → Open`, once. **R-2 `deposit`, R-3 `withdrawDeposits`.** Unchanged from v1.3.
+- **R-4 `cancel()`:** `onlyOwner`, in `Created` or `Open`, **at any time, including before `depositEnd`** (Y1). `cancelStale()` and `refund()` are unchanged: `cancelStale()` is open to anyone, in `Open`, once `depositEnd + cancelGrace` has passed (v1.0's C5). No cancel after withdraw.
+- **R-5 `depositNewToken(address newToken, uint256 amount, uint256 rateWad)`:** `onlyOwner`, `Withdrawn → Claiming`.
+  - `newToken` must be nonzero and not `oldToken`, and `rateWad` must be > 0.
+  - **v1.4:** `newToken` must be a Portal 9 launch quoted in `quoteToken`. The contract reads the launch's pool (pool id and hook, so the full v4 pool key) from `portal` and stores it. A token with no Portal 9 launch record, or one with a non-USDC quote, is refused.
+  - Credits the balance delta. Requires `credited ≥ ceil(totalDeposited × rateWad / 1e18)`.
+  - **When `totalDeposited > 0`, the surplus above coverage may be at most 20% of the deposit** (`MAX_INITIAL_SURPLUS_BPS = 2,000`, `ExcessiveSurplus`) (Y5).
+  - Sets `outstanding = floor(totalDeposited × rateWad / 1e18)`, `claimStart = now` and `burnAt = now + claimDuration`.
+- **R-6 `claim()`:** unchanged.
+- **R-7 `lateDepositAndClaim(uint256 amount, uint256 snapshotBalance, bytes32[] proof, uint256 minUsdcOut, uint256 minNewOut, uint256 deadline)` (v1.4, Y6):** `Claiming`, `now < burnAt`, `now ≤ deadline`.
+  1. Verify the proof (same leaf as R-2). Require `deposited + lateDeposited + credited ≤ snapshotBalance`.
+  2. Pull the old tokens and credit the balance delta. Update `lateDeposited` and `totalLateDeposited` **before any external swap**.
+  3. Sell the credited old tokens into **`sourcePool` only** for `quoteToken`, requiring `≥ minUsdcOut`.
+  4. Buy the new token with **all** of that USDC on **the stored Portal 9 pool only**, as an exact-input swap. It is an ordinary public-class swap: it pays the launch's buy tax, and the surcharge is long over.
+  5. Measure the new tokens received as a balance delta, so other contract balances never mix in. Pay `gross × (10,000 − latePenaltyBps) / 10,000` (floor) to the caller, requiring `payout ≥ minNewOut`.
+  6. **The rest (the penalty) stays in the contract**, counted in `totalPenaltyHeld`, and is burned by R-8. No function can move it.
+  7. The contract must end the call holding no USDC and no old tokens from that claim (dust above zero is a test failure). It emits `LateClaimed(holder, oldIn, usdcMid, newGross, payout, penalty)`.
+  - **Implementation:** direct calls to the pinned pools. That means `sourcePool.swap` with a callback that checks `msg.sender == sourcePool`, and the v4 `PoolManager.unlock` with a callback that checks `msg.sender == poolManager`. **No general-purpose router, and no caller-supplied path, pool or calldata.** If the build session judges a router safer, it must justify that in its report and pin the router as a constructor immutable.
+- **R-8 `burnAll()`:** unchanged. It burns the full old and new balances: unclaimed on-time tokens, the penalty and dust.
+- **R-9 `rescue`:** refuses `oldToken`, `newToken` and **`quoteToken`** (v1.4).
+- **R-10 No other exits.** No function moves `newToken` except R-6 claims, R-7 payouts and R-8. No function moves `oldToken` except R-3, R-4 refunds, the R-7 sell and R-8. **The owner can never take new tokens or the penalty.**
+- **R-11:** `renounceOwnership` reverts.
+- **R-12 Views:** `phase`, `entitlementOf`, `lateQuote` (removed or replaced: a quote now depends on two live pools, so it moves off-chain to the site; if kept, it must be named and documented as an estimate), `totalPenaltyHeld` and every counter. `lateReserve` and `topUp` are **removed**.
+- **R-13 Deploy script (v1.4, Y7):** refuses unless `initialOwner` equals the configured Portal 9 admin Safe address (`MIGRATE_OWNER_SAFE`, supplied by Potato) and that address has code. It also checks that `sourcePool`, `quoteToken` and `portal` match the expected deployed addresses for the chain. The V3 duration bounds are unchanged.
+
+### 2.4 Invariants
+1-6 are unchanged from v1.0 §2.4, with "late claimer" now meaning an R-7 payout. Added:
+7. While `Claiming`: `newToken.balanceOf(this) ≥ outstanding + totalPenaltyHeld`.
+8. After every R-7 call, the contract holds no more `quoteToken` and no more `oldToken` than before the call.
+9. `Burned` leaves zero balances of the old and new tokens.
+
+---
+
+## 3. Snapshot tool
+Replays Transfer logs, applies W6 exclusions, self-checks against `totalSupply` (v1.2/v1.3). At the M1.2 pin: 1,352 holders, 832,244,334.05 KAIRO.
+
+**v1.8 (round 8 T15):**
+- It refuses a log returned twice (by transaction hash and log index) or outside the range asked for, and compares **every address any log touched with `balanceOf` at the snapshot block.** A dropped or repeated transfer between two holders leaves the supply total unchanged, so the old check couldn't see it.
+- **KAIRO in other LPs' positions in the excluded pool** (about 17.3M at block 29,194,401, in six ranges below the price) belongs to those LPs. The tool values every position the shared position manager holds in the pool at the snapshot block, by the manager's own `decreaseLiquidity` and `collect` read from the owner, and proves the list whole against the pool's balance. **It builds no root until `--other-lp include` (each owner's amount added to their leaf) or `--other-lp exclude` is given.** That is O13, ruled include by the owner on 2026-11-08.
+- `proofs.json` records the decision and every credit, and `open-check` re-derives each credit from the chain before anyone signs `openDeposits`.
+
+## 4. KAIRO numbers (measured on-chain, M1.1/M1.2, block 29,194,401)
+Pool state and exclusions: as in v1.2 §4. About $48.4k of USDC is reachable before the fee.
+
+**Every row is one dev buy (Y3).** Net × 0.99 (1% buy tax) goes into Portal 9's single-sided curve from its $2.5k start. There is no cap and no leftover USDC.
+
+| d (of 832.4M) | Recovered | 2.5% fee | Net into the dev buy | New supply to depositors | Paper market cap | Rate |
+|---|---|---|---|---|---|---|
+| 10% | 25,304 | 633 | 24,671 | 90.7% | ~$290k | 10.90 |
+| 25% | 37,105 | 928 | 36,178 | 93.5% | ~$587k | 4.49 |
+| 50% | 43,936 | 1,098 | 42,837 | 94.4% | ~$807k | 2.27 |
+| 75% | 46,808 | 1,170 | 45,637 | 94.8% | ~$909k | 1.52 |
+| 100% | 48,389 | 1,210 | 47,180 | 94.9% | ~$969k | 1.14 |
+
+**Late claims (Y6)** pay the market value of the claimer's own KAIRO, swapped into the new token, minus 25% (and minus the pool fee and the buy tax). Because the migration drains the old pool, that is a small amount: **about 0.4-3.9% of the on-time rate per KAIRO depending on turnout, measured in M1.4 (AA4)**. The announcement must say so, re-measured at launch.
+
+## 5. Operator runbook (owner = the Portal 9 admin Safe)
+v1.8 folds in the operator text of the M1.6 report's §8 (Q6), updated for M1.7 and round 8. Machine: the operator's Mac, in `tools/migrate-checks` (and `tools/migrate-snapshot` for step 2), with `ARC_RPC_URL` set and Circle's `arc-anvil` installed. Every tool exits 0 only when every check passed; read every line it prints against the plan. Each signer runs each check separately, compares the printed `safeTxHash` with their wallet's, and signs privately, not in a public queue. **The last signer executes straight away.**
+
+1. **Re-measure the pool at the snapshot block** with `tools/migrate-checks`, and re-run §4.
+2. **Snapshot** with `tools/migrate-snapshot` at the snapshot block, after re-running `classify-holders`, with `--other-lp` as ruled (O13). Publish the CSV, tree and root where Q11 says. *(2026-11-08: O13 is ruled include by the owner, so the flag is `--other-lp include`. Before any root is published, compare the run's `other-lp.csv` with M1.1's six ranges, and read its pool account: `POOL_UNEXPLAINED` must not be stated away without knowing why.)*
+3. **Deploy through the script only** (R-13), with owner = the Portal 9 admin Safe and the durations in seconds. Record the deployment's hash. Potato reads every immutable and `owner()` on-chain and checks them against the plan:
+   ```
+   npx tsx src/plan-step10.ts --preflight --migration <addr> --safe <Safe> --portal <addr> --migration-deploy-tx <step 3 hash>
+   ```
+   **Then the Safe calls `openDeposits(root, snapshotBlock, uri)`.** It is `onlyOwner`, so only the Safe can, it runs once, and it fixes the root, the snapshot block and the URI for good. Before signing, each signer runs:
+   ```
+   npx tsx src/open-check.ts --migration <addr> --migration-deploy-tx <hash> --safe <Safe> --portal <addr> --snapshot proofs.json --uri <exact URI> --tx proposed.json
+   ```
+   (`--expected --json tx.json` builds the transaction to propose.) It rebuilds the root, holds every leaf to `balanceOf` at the snapshot block plus any LP credit, re-derives every credit, checks the URI and that the Safe is the caller, and simulates the call through the Safe. It prints when deposits close and when `cancelStale` opens. **Gate (Q11, O14): until `open-check` is reviewed and signed off, and Q11 says what the URI points to, nobody signs `openDeposits`.**
+4. **Announce:**
+   - deposits are final, but the Safe can cancel and refund everyone before withdrawing;
+   - there is no minimum;
+   - about $48k carries over, re-measured at the snapshot block;
+   - you can deposit up to your snapshot balance;
+   - non-depositors keep far less, and a late claim pays your KAIRO's market value minus 25%;
+   - the 2.5% fee;
+   - the 90-day burn;
+   - the custody window (AR-1);
+   - the date `cancelStale` opens to anyone if the Safe hasn't withdrawn.
+5-6. **Day 14 or later, as one bundled Safe transaction (AA2):** `withdrawDeposits(safe)`, the approval, and the sale of all the withdrawn KAIRO with the `sell-floor` minimum-out (W3), built and simulated by `bundle-sell`. Or `cancel()` instead. **Cancel is gone once this runs. It must execute before `depositEnd + cancelGrace` (day 44):** from then on, while the migration is still Open, anyone can call `cancelStale()` (C5), and `withdrawDeposits` is gone for good. Run the preflight again first.
+   1. Proposer, at the head:
+      ```
+      npx tsx src/bundle-sell.ts --migration <addr> --safe <Safe> --portal <addr> --migration-deploy-tx <hash> --builder-json batch.json --json batch-full.json
+      ```
+      Add `--floor-bps 50` if the pool is trading, because any buy before a co-signer verifies refuses a default batch. It also takes a smaller sell to revert it.
+   2. Read each line against the plan. Look at the pool's recent swaps. If it prints LOW TURNOUT, decide now whether to cancel.
+   3. Make the Safe transaction: `to`, `operation 1` and `data` as printed, or import `batch.json` by the route the Portal 9 admin Safe uses (BB4, O12). **If the route shows another MultiSend, re-run with `--multi-send <that address>`.** Compare the `safeTxHash` in your wallet to the printed one.
+   4. **Each other signer, separately,** saves the proposed transaction as `proposed.json`, `{ "to", "value": "0", "data", "operation": 1, "nonce" }`, or uses `batch.json`, and runs:
+      ```
+      npx tsx src/bundle-sell.ts --migration <addr> --safe <Safe> --portal <addr> --migration-deploy-tx <hash> --verify-tx proposed.json
+      ```
+      It must exit 0, and the printed hash must equal the wallet's.
+      - `FLOOR_TOO_WIDE`: the pool rose. The proposer rebuilds, from step 1.
+      - `VERIFY_MISMATCH` naming `--ack-batch-sells-less <n>`: KAIRO reached the migration. If you're sure it's a stranger's dust, add that flag with that number. If you aren't, the proposer rebuilds. Past 1 bp (Q3), the proposer must rebuild.
+   5. **Collect signatures privately.** **The last signer executes straight away.** The batch expires 15 minutes after the read block. `--deadline-seconds` changes that, **up to an hour** (Q4), and the wider the window, the more a price rise can be taken.
+   6. **If it reverts:** the deposits are safe, but that batch and its signatures are now public and live until the deadline. Land the replacement at once, from step 1, at the same nonce, or use up the nonce with another Safe transaction.
+   7. **If it keeps reverting** from someone selling first: re-sign privately. Nothing widens the 1% floor. Each re-sign reads the pool as it is then, so compare it with your first read. `cancelStale`, after the grace period, is the last resort.
+   8. Record the execution's hash: it's `saleTx` below.
+
+   **If someone sent the migration KAIRO after the read,** the extra stays in the Safe. Steps 7, 8 and 9 need `--ack-sale-below-withdrawn <exact difference>`, and no tool sells that KAIRO. **That statement only covers KAIRO beyond what depositors recorded: a sale below the deposits is refused, `SALE_BELOW_DEPOSITS`, with no override (Q2).**
+
+   If the migration is already Withdrawn, `sell-floor` gives the sale alone, as `multicall(deadline, [exactInputSingle])` on the same router, with the same deadline rules (T15).
+7. **Send 2.5% to the fee wallet, as its own Safe transaction (BB2).**
+   1. Write `plan.json` (step 8), **with `feeWallet` from O3 and no `feeTx`.** Check the wallet against O3 yourself.
+   2. Proposer:
+      ```
+      npx tsx src/check-launch.ts --fee-expected --plan plan.json --json fee.json
+      ```
+   3. **Each signer, separately, with their own plan file:**
+      ```
+      npx tsx src/check-launch.ts --step7 fee.json --plan plan.json
+      ```
+      Exit 0 only. Compare the printed `safeTxHash` to your wallet's. Sign. Execute.
+   4. Add the execution's hash to `plan.json` as `feeTx`.
+8. **Portal 9 launch** from the Safe. **Before signing, each signer runs `check-launch` on the exact Safe transaction (AA3):** it decodes the call, checks every term against the plan, and simulates it from the Safe on a fork.
+   - **the opening (dev) buy = all remaining USDC** (Y3, Y4), minus only the seed and any launch fee;
+   - `openingBuyRecipient` = the Safe, and `minTokensOut` from Portal 9's `previewTerms` and the curve;
+   - taxes 1%/1%, dividends lane 0;
+   - creator payout to the KAIRO team's wallet (O4).
+   1. Approve exactly what the launch spends, as its own Safe transaction, on USDC: `approve(<Portal>, <Safe's whole USDC balance>)`.
+   2. Build the launch: `openingBuyQuote` = the Safe's USDC − seed − launch fee, both from `previewTerms`; `openingBuyRecipient` = the Safe; taxes 100 and 100; lanes as the plan, dividends 0; wallet payout to the KAIRO team; no dev lock; `minTokensOut` within the margin; `expectedTermsHash` from `previewTerms`. Save it as `launch.json`: flat, or a builder export with one transaction and raw data.
+   3. **Each signer runs this separately:**
+      ```
+      npx tsx src/check-launch.ts --tx launch.json --plan plan.json
+      ```
+      ```json
+      { "name": "...", "symbol": "...", "payoutWallet": "0x.. the KAIRO team's", "feeWallet": "0x.. O3", "feeTx": "0x.. step 7", "migration": "0x..", "migrationDeployTx": "0x..", "safe": "0x..", "portal": "0x..", "saleTx": "0x.. steps 5-6", "slippageMarginBps": 50, "alloc": [10000, 0, 0, 0], "maxSeedQuoteRaw": "1000000", "maxLaunchFeeRaw": "2000000", "deadlineWindowSeconds": "86400", "snipeList": [] }
+      ```
+   4. Exit 0 only. Read all 10 lines, including that the fee went to the wallet you expect. **Check the Portal against Portal 9's deployment record** while `ARC_PORTAL` is unset. Check the team's wallet with the team.
+   5. Compare the printed `safeTxHash` to your wallet's. Sign. **The last signer executes straight away.**
+
+   **If a stranger's money reached the Safe:** `--ack-usdc-left <exact>` lets the same signed launch stand, and the money stays. Other money than the sale's, swept in on purpose, is `--ack-usdc-vs-sale=<exact>`: find out why first. **Neither gets past a missing or wrong fee, and nothing gets past a sale below the deposits (Q2).**
+9. **Set the rate and deposit** with the step-10 planner (W2, Z2, Q5):
+   ```
+   npx tsx src/plan-step10.ts --migration <addr> --new-token <addr> --new-tokens-held <raw> --safe <Safe> --portal <addr> --migration-deploy-tx <hash> --sale-tx <hash> --launch-tx <hash> --json plan9.json
+   ```
+   - give the planner the Safe's launch transaction hash; it refuses unless the new token is the one that transaction launched;
+   - `amount` = every new token the Safe holds;
+   - `rateWad = floor(amount × 1e18 / totalDeposited)`, so the surplus is only rounding dust;
+   - it runs the two Safe transactions, `approve(migration, amount)` at the Safe's nonce n and `depositNewToken` at n + 1, **through the Safe's own `execTransaction` on a fork** (Q5), asserts `outstanding` and the rest, and prints each one's `safeTxHash` from the Safe. Each signer runs it separately and compares both hashes with the wallet. The rate is for good.
+10. **Claims and late claims run for 90 days.** Then anyone calls `burnAll()`.
+
+## 6. Trust model and accepted risks
+- **AR-1 Custody:** from `withdrawDeposits` until `depositNewToken`, the Portal 9 admin Safe holds the depositors' value. Nothing on-chain forces the deposit. Disclosed.
+  - **v1.4:** this is Argus's protocol Safe, so a mistake or compromise there touches both Portal 9 and the migration (M's ruling, Y7, made knowing this).
+- **AR-2** No threshold.
+- **AR-4 (v1.8, Q6) The step 5-6 sale can be taken from three ways,** and only one of them is the 1% floor:
+  - **before the read:** anyone holding KAIRO can sell first, and the floor follows the pool down. The tools refuse only past **5% below** the higher of what the sale would have paid at the snapshot block and about an hour before (`BELOW_REFERENCE`), and a shortfall past that can be stated by hand. Measured on the 50% row: 4M KAIRO sold ahead passes at 484 bps, $2,123 less for depositors;
+  - **after the read:** a sell can take up to the **1% floor** (W3);
+  - **a replay:** a signed batch that reverts doesn't use the Safe's nonce and publishes its signatures, so anyone can execute it until its **deadline (15 minutes by default, an hour at most, Q4)**, after moving the pool down to its floor, at a moment they choose. Measured on a default batch (M1.6, R5 L-8): replayed for up to about 5.9% less than its floor's reference.
+  Private signing, executing at once, landing a replacement at the same nonce, and short windows reduce these. They don't remove them.
+- **AR-5** Snapshot trust.
+- **AR-6** The burn takes unclaimed entitlements and the penalty.
+- **AR-7** Unchanged: as worded in v1.7 §6, not restated here.
+- **AR-9** Ownership can later move to an EOA.
+- **AR-10** Rounding dust.
+- **AR-11 (v1.4) Late-claim swaps** depend on two live pools. A late claimer can be sandwiched within their own `minUsdcOut` and `minNewOut`. The site must compute both, conservatively.
+- **AR-12 (v1.4) External calls inside R-7** (a V3 pool, the v4 PoolManager and the Portal 9 hook). They are bounded by pinned addresses, callback sender checks, `nonReentrant`, updating state before the swap, and balance-delta accounting.
+
+## 7. Open items
+| ID | Item | Owner |
+|---|---|---|
+| O2 | Penalty confirmed at 25% (Y6) | Done |
+| O3 | Fee wallet address: supplied at run time in the operator plan file (M, 2026-11-04) | M |
+| O4 | New token name and ticker; the creator payout wallet | KAIRO team |
+| O6 | The Portal 9 admin Safe's address, for `MIGRATE_OWNER_SAFE` (Y7). **(v1.9, DD2) Supplied:** `0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB`, pinned in the deploy script (`ARC_OWNER_SAFE`) and the tools, subject to M1.8 Step 2's live reads (Safe v1.4.1, 2-of-3, and every `safe()` getter on the live line returning it), recorded in `M1_8_REPORT.md` | ~~Potato~~ Supplied (DD2) |
+| O7 | A holder-facing page (deposit, claim, late claim with min-out quotes). **(v1.9, DD5) v1 built** in `migrate-web/`, as specified in §9: a reference implementation for Potato to port into `arguspad` | v1 built; the port is Potato's |
+| O8 | A testnet or fork rehearsal of the full flow, Portal 9 launch included. **(v1.9, DD4) Rehearsed on a fork** of Arc on the live line and the real admin Safe, `npm run rehearse:live`, subject to M1.8 Step 4's result, recorded in `M1_8_REPORT.md`. Re-run it on launch day | Rehearsed on a fork (DD4); re-run at launch |
+| O9 | Two independent audit rounds on the operator tools (Z4) | Done in M1.4 |
+| O10 | Portal 9's Arc Portal address, for `ARC_PORTAL` (AA1). **(v1.9, DD2) Supplied:** `0x4B3E00D773BF865804acDb956aFB5993285d50EB`, the live line whose runtime is `contracts-portal9` at `da459cd1` (matched by CBOR metadata), pinned in the deploy script and the tools, subject to M1.8 Step 2's live reads | ~~Potato~~ Supplied (DD2) |
+| O11 | `check-launch` and `bundle-sell`, each with two audit rounds (AA2, AA3) | Built in M1.5; rounds through 7 in M1.6, ready to push |
+| O12 | How the Portal 9 admin Safe signs on Arc, and whether the tools' builder JSON imports into it (BB4) | Potato |
+| O13 | **(v1.8, T15)** KAIRO in other LPs' positions in the excluded pool, about 17.3M at block 29,194,401: credit it to those LPs' leaves (`--other-lp include`) or leave it out with the pool (`--other-lp exclude`). The snapshot tool builds no root until one is given. **Ruled 2026-11-08 (the owner): include.** The runbook flag is `--other-lp include` (§5 step 2). The tool still refuses a run with no flag, so nothing defaults silently. Before any root is published, compare the real `other-lp.csv` with M1.1's six ranges | ~~M~~ Ruled (the owner, 2026-11-08) |
+| O14 | **(v1.8, T14)** Q11 is a gate for `openDeposits`: a review and sign-off of `open-check`, and an answer to Q11 itself (hand-off pack `04_ARGUS_MIGRATE.md` §11 question 11: what `snapshotUri` points to, one file or a folder, who hosts it, and whether `proofs.json` must be published) | M / Potato / Andrew |
+| O15 | **(v1.8)** For the next review round, unfixed by ruling: R7-L-1 (`--verify-tx --block` can miss a large donation) and `--ack-safe-kairo` with no cap (M1.6 Round 7); and every round 8 tool change (round 8 T1) | The next review round |
+| O16 | **(v1.9, DD3)** The owner Safe's enabled modules: the plan file's `allowedModules` must state them exactly, or every Safe-transaction tool refuses `MODULES_NOT_STATED`. Whether the live modules (M1.8 Step 3) should stay enabled through the migration is the owner's decision | M |
+
+## 8. Test plan and audit gate
+- **All existing suites pass, updated** for the removed `topUp` and `lateReserve`.
+- **R-7 unit and fuzz tests** with mock pools.
+- **A fork test against real KAIRO** for the V3 leg.
+- **An integration test of the v4 leg against the real Portal 9 contracts,** deployed on a fork from the current Portal 9 src tree (pinned commit recorded).
+- **Invariants 1-9.**
+- **The contract source changes, so two fresh adversarial audit rounds before push.**
+- **(v1.8)** Every tool change from M1.7 and round 8 gets a re-test round before the KAIRO run, the fork proofs included.
+
+## 9. Holder and team page (v1.9, DD5)
+`migrate-web/` at the repo root: a reference implementation of O7 for Potato to port into `arguspad`. **It is not deployed by this repo.**
+
+### 9.1 Build
+- Vite, React, TypeScript, viem and wagmi, each at an exact pinned version, with a committed lockfile.
+- **Arc only** (chain 5042; gas is USDC). The RPC comes from `VITE_ARC_RPC_URL` at build time only; `.env.example` holds a placeholder. **No RPC URL in any file.**
+- The migration address and the snapshot URL (`proofs.json`) come from config.
+- **No analytics, and no network calls except the RPC and the snapshot URL.**
+
+### 9.2 Safety, before any action is offered
+1. Refuse a wrong chain.
+2. Verify the migration's runtime code against the tools' pinned code (`tools/migrate-checks/src/argus-migration.pin.json`) and its Portal against the pin, **by importing the tools' own modules, not copies of them.**
+3. Verify the connected wallet's leaf and proof against the contract's on-chain Merkle root, so a tampered `proofs.json` can't produce a bad deposit.
+4. Render token names and symbols as plain text.
+
+### 9.3 Holder view
+- The phase and its countdowns (deposit window, claim window, burn), the wallet's snapshot balance and what it has deposited, and the one action that fits the phase.
+- **Deposit** uses an exact-amount approval, never unlimited. **Refund** on Cancelled. **Claim** on Claiming.
+- **Late deposit and claim:** the quote comes from the same math as `late-quote` (imported); `minOut` is set with a default slippage the user can see; the 25% penalty and the late-rate range are shown plainly. A warning shows as day 90 nears.
+- Every custom error the contract or the Portal can raise is decoded into a plain sentence.
+- Every warning this PRD says users must be shown is shown: §5 step 4's announcement list, W9, and AA4's late-claim range.
+
+### 9.4 Team view (`/team`), read-only
+- Every immutable, the phase and totals, the owner Safe's address, threshold and modules (any module not in a stated list is flagged), the source pool's state, and the runbook (§5) as a checklist.
+- Each step's status is read on chain, and the exact CLI command for the next step is shown.
+- **It builds no transaction and signs nothing.**
+
+### 9.5 What a port must not change
+The verifications in 9.2, the shared modules it imports from `tools/migrate-checks`, exact approvals, and `minOut` on every late claim. `migrate-web/README.md` says how to run and port it.
+
+## Sources
+- Andrew's notes, relayed by M, 2026-11-02 (Y1-Y6); M's rulings, 2026-11-02 (Y6 burn, Y7 Safe)
+- M1.2 Portal 9 step-0 finding: AF-100 / J10, commit `c3981e95`, spec v2.32
+- v1.3 and earlier: `docs/migrate/`; measurements: `docs/migrate/M1_1_REPORT.md`, `M1_2_REPORT.md`
+- v1.9: M's rulings of 2026-11-15 (DD1 to DD5), built in M1.8, `docs/migrate/M1_8_REPORT.md`
+- v1.8: M's rulings of 2026-11-04, hand-off pack `ARGUS_HANDOFF_PACK_2026-11-04/05_M_RULINGS.md` (restated in its `04_ARGUS_MIGRATE.md` §10); the M1.6 report's §8 and §9; round 8, `docs/portal9/audit/round8/ROUND8_FINDINGS.md`; the owner's acceptance of C5, 2026-11-08; `docs/migrate/R8_FIXES.md`
