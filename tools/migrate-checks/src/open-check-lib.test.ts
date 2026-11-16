@@ -9,7 +9,10 @@ import type { SafeTx } from "./safe-tx.js";
 const fixture = JSON.parse(readFileSync(new URL("../../../contracts-migrate/test/fixtures/merkle-parity.json", import.meta.url), "utf8")) as { chainId: number; token: string; snapshotBlock: string; root: Hex; holderCount: number; includedTotal: string; excludedTotal: string; totalSupply: string; holders: Array<{ address: string; balance: string; proof: Hex[] }> };
 const entries = fixture.holders.map((h) => ({ address: getAddress(h.address), balance: BigInt(h.balance) }));
 const NONE_LP = { decision: "none", pool: "0xe59c7FaDA87C866cfFC9261c4E7Cb19848f0F3Db", positionManager: "0x0000000000000000000000000000000000001377", kairoOutsideExcluded: "0", positions: [], credits: [] };
-const withRound8 = (o: Record<string, unknown> = {}) => JSON.stringify({ ...fixture, otherLp: NONE_LP, reconciled: { addresses: 30, logs: 90 }, ...o });
+/** M1.8: proofs.json lists its exclusions. The fixture predates that, so its excludedTotal is given to one excluded address here. */
+const DEAD = getAddress("0x000000000000000000000000000000000000dEaD");
+const EXCLUDED = [{ address: DEAD, balance: fixture.excludedTotal, reason: "burn address" }];
+const withRound8 = (o: Record<string, unknown> = {}) => JSON.stringify({ ...fixture, otherLp: NONE_LP, reconciled: { addresses: 30, logs: 90 }, excluded: EXCLUDED, ...o });
 const refused = (code: string) => (e: unknown) => e instanceof OpenRefused && e.code === code;
 const ctx = { chainId: fixture.chainId, oldToken: getAddress(fixture.token), readBlock: BigInt(fixture.snapshotBlock) + 10n };
 
@@ -32,7 +35,9 @@ test("the real snapshot shape passes, and the round-8 fields are required", () =
   // The fixture is round 8 output now. Without its two round 8 fields it is what an older snapshot tool wrote.
   const { otherLp: _lp, reconciled: _rec, ...older } = fixture as typeof fixture & { otherLp?: unknown; reconciled?: unknown };
   assert.throws(() => parseSnapshot(JSON.stringify(older)), refused("SNAPSHOT_OLD"));
-  assert.ok(checkSnapshot(parseSnapshot(JSON.stringify(fixture)), ctx) === fixture.root, "the regenerated fixture, as migrate-snapshot wrote it, passes");
+  // M1.8: the fixture was written before proofs.json listed its exclusions, so it is now an old snapshot.
+  assert.throws(() => parseSnapshot(JSON.stringify(fixture)), refused("SNAPSHOT_OLD"));
+  assert.throws(() => parseSnapshot(withRound8({ excluded: undefined })), refused("SNAPSHOT_OLD"));
   assert.throws(() => parseSnapshot(withRound8({ otherLp: undefined })), refused("SNAPSHOT_OLD"));
   assert.throws(() => parseSnapshot("not json"), refused("SNAPSHOT_FILE"));
   assert.throws(() => parseSnapshot(withRound8({ holders: [{ ...fixture.holders[0], extra: 1 }] })), refused("SNAPSHOT_FILE"));

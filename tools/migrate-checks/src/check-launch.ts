@@ -24,6 +24,7 @@ import { safeMessage, withRetry } from "./lib.js";
 import { openingBuyCurve } from "./launch-curve.js";
 import { checkFeeCall, checkFeeTransfer, checkLaunchSimulation, checkLaunchTerms, checkUsdcBeforeFee, decodeLaunchCall, feeFor, feeTransferData, LaunchRefused, LaunchSimFailed, parsePlan, type LaunchPlan, type LaunchStated } from "./check-launch-lib.js";
 import { ARC_PORTAL, migrationProblem, migrationSummary } from "./migration-checks.js";
+import { modulesLines, ModulesRefused, requireStatedModules } from "./safe-modules.js";
 import { checkDevBuySpend, checkOwnLaunch, checkSale, checkUnsoldHeld, LAUNCHED_TOPIC, OwnLaunchRefused, PORTAL_EVENTS, type LaunchLog, type LaunchRecord } from "./own-launch.js";
 import { parseSafeTxFile, readSafeTxHash, SAFE_ABI, TxFileRefused } from "./safe-tx.js";
 import { checkHoldingsComplete, MIN_SAFE_SUPPLY_BPS, PlanRefused } from "./step10-plan.js";
@@ -122,6 +123,8 @@ async function main(): Promise<number> {
   const safeRead = async <T>(functionName: "getThreshold" | "nonce") => (await withRetry(() => client.readContract({ address: plan.safe, abi: SAFE_ABI, functionName, blockNumber: block }))) as T;
   const threshold = await safeRead<bigint>("getThreshold").catch(() => 0n);
   if (threshold === 0n) throw new LaunchRefused("NOT_A_SAFE", `${plan.safe} doesn't answer getThreshold, so it isn't a Safe`);
+  const liveModules = await requireStatedModules(client, plan.safe, plan.allowedModules, block);
+  for (const l of modulesLines(plan.safe, liveModules)) console.log(l);
   const safeNonce = await safeRead<bigint>("nonce");
   const usdcAt = (who: Address) => withRetry(() => client.readContract({ address: USDC, abi: ERC20, functionName: "balanceOf", args: [who], blockNumber: block }));
 
@@ -268,7 +271,7 @@ main()
   .then(
     (code) => code,
     (error) => {
-      if (error instanceof LaunchRefused || error instanceof TxFileRefused || error instanceof PlanRefused) {
+      if (error instanceof LaunchRefused || error instanceof ModulesRefused || error instanceof TxFileRefused || error instanceof PlanRefused) {
         console.error(`REFUSED: ${safeMessage(error)}`);
         return 2;
       }

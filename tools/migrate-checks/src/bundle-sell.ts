@@ -20,6 +20,8 @@ import { openingBuyCurve } from "./launch-curve.js";
 import { execThroughSafe, ForkFailed, startFork, stopFork } from "./fork-sim.js";
 import { safeMessage, withRetry } from "./lib.js";
 import { migrationProblem, migrationSummary } from "./migration-checks.js";
+import { modulesLines, ModulesRefused, requireStatedModules } from "./safe-modules.js";
+import { allowedModulesFromPlanFile } from "./plan-modules.js";
 import { decodeMultiSendLegs } from "./own-launch.js";
 import { readPoolState } from "./pool-state.js";
 import { callOnlyForVersion, readSafeTxHash, SAFE_ABI, txBuilderJson } from "./safe-tx.js";
@@ -51,9 +53,10 @@ async function main(): Promise<number> {
     if (path) rmSync(path, { force: true });
   });
   refuseFloorFlags(process.argv.slice(2));
-  const { values } = parseArgs({ options: { migration: { type: "string" }, safe: { type: "string" }, portal: { type: "string" }, "migration-deploy-tx": { type: "string" }, block: { type: "string" }, "floor-bps": { type: "string" }, "deadline-seconds": { type: "string" }, "multi-send": { type: "string" }, "ack-below-reference-bps": { type: "string" }, "ack-safe-kairo": { type: "string" }, "ack-batch-sells-less": { type: "string" }, "recent-reference-blocks": { type: "string" }, "builder-json": { type: "string" }, "verify-tx": { type: "string" }, json: { type: "string" } } });
+  const { values } = parseArgs({ options: { migration: { type: "string" }, safe: { type: "string" }, portal: { type: "string" }, "migration-deploy-tx": { type: "string" }, block: { type: "string" }, "floor-bps": { type: "string" }, "deadline-seconds": { type: "string" }, "multi-send": { type: "string" }, "ack-below-reference-bps": { type: "string" }, "ack-safe-kairo": { type: "string" }, "ack-batch-sells-less": { type: "string" }, "recent-reference-blocks": { type: "string" }, "builder-json": { type: "string" }, "verify-tx": { type: "string" }, json: { type: "string" }, plan: { type: "string" } } });
   const url = process.env.ARC_RPC_URL;
   if (!url) throw new Error("ARC_RPC_URL is not set, so nothing was checked. Do not sign");
+  const allowedModules = allowedModulesFromPlanFile(values.plan);
   for (const name of ["migration", "safe", "portal"] as const) if (!values[name] || !isAddress(values[name]!, { strict: true })) throw new Error(`--${name} must be an address, with a valid checksum if it's mixed case`);
   if (values["multi-send"] !== undefined && !isAddress(values["multi-send"], { strict: true })) throw new Error("--multi-send must be an address, with a valid checksum if it's mixed case");
   if (!values["migration-deploy-tx"] || !/^0x[0-9a-fA-F]{64}$/.test(values["migration-deploy-tx"])) throw new Error("--migration-deploy-tx must be the migration's deployment transaction hash, recorded at runbook step 3");
@@ -89,6 +92,8 @@ async function main(): Promise<number> {
   if (problem) throw new BundleRefused("MIGRATION", problem);
   const threshold = await withRetry(() => client.readContract({ address: safe, abi: SAFE_ABI, functionName: "getThreshold", blockNumber: block })).catch(() => 0n);
   if (threshold === 0n) throw new BundleRefused("NOT_A_SAFE", `${safe} doesn't answer getThreshold, so it isn't a Safe. A MultiSend batch needs a Safe`);
+  const liveModules = await requireStatedModules(client, safe, allowedModules, block);
+  for (const l of modulesLines(safe, liveModules)) console.log(l);
   const m = <T>(functionName: string) => withRetry(() => client.readContract({ address: migration, abi: MIGRATION, functionName: functionName as never, blockNumber: block }) as Promise<T>);
   const bal = (token: Address, who: Address) => withRetry(() => client.readContract({ address: token, abi: ERC20, functionName: "balanceOf", args: [who], blockNumber: block }));
   const [phase, depositEnd, totalDeposited, snapshotBlock, withdrawable, safeKairo, safeUsdc] = await Promise.all([m<number>("phase"), m<bigint>("depositEnd"), m<bigint>("totalDeposited"), m<bigint>("snapshotBlock"), bal(KAIRO, migration), bal(KAIRO, safe), bal(USDC, safe)]);
@@ -228,7 +233,7 @@ main()
   .then(
     (code) => code,
     (error) => {
-      if (error instanceof BundleRefused || error instanceof FloorRefused) {
+      if (error instanceof BundleRefused || error instanceof FloorRefused || error instanceof ModulesRefused) {
         console.error(`REFUSED: ${safeMessage(error)}`);
         return 2;
       }

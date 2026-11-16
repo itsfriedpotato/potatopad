@@ -10,6 +10,7 @@
  *  - dev lock: src/ArgusV6Portal.sol:518-521. The recipient gets only the liquid part, so the Safe's holdings wouldn't match the dev buy.
  *  - the Launched and OpeningBuy events: src/libraries/ArgusV6LaunchMath.sol:413, src/ArgusV6Portal.sol:522.
  */
+import { parseAllowedModules, repeatedJsonKey } from "./safe-modules.js";
 import { decodeFunctionData, encodeFunctionData, getAddress, isAddress, parseAbi, toEventSelector, type Address, type Hex } from "viem";
 import { LAUNCH_SELECTOR, LAUNCH_WITH_PERMIT_SELECTOR, SAFE_EXECUTION_FAILURE_TOPIC, SAFE_EXECUTION_SUCCESS_TOPIC, type LaunchLog } from "./own-launch.js";
 import { portalPinProblem } from "./migration-checks.js";
@@ -112,14 +113,20 @@ export interface LaunchPlan {
   maxLaunchFeeRaw: bigint;
   deadlineWindowSeconds: bigint;
   snipeList: readonly Address[];
+  /** PRD v1.9 DD3: the owner Safe's enabled modules, exactly. Required; [] states none. */
+  allowedModules: readonly Address[];
 }
 
-const PLAN_KEYS = ["name", "symbol", "payoutWallet", "feeWallet", "feeTx", "migration", "migrationDeployTx", "safe", "portal", "saleTx", "slippageMarginBps", "alloc", "maxSeedQuoteRaw", "maxLaunchFeeRaw", "deadlineWindowSeconds", "snipeList"];
+const PLAN_KEYS = ["name", "symbol", "payoutWallet", "feeWallet", "feeTx", "migration", "migrationDeployTx", "safe", "portal", "saleTx", "slippageMarginBps", "alloc", "maxSeedQuoteRaw", "maxLaunchFeeRaw", "deadlineWindowSeconds", "snipeList", "allowedModules"];
 
 export function parsePlan(text: string): LaunchPlan {
   const no = (why: string): never => {
     throw new LaunchRefused("PLAN_FILE", why);
   };
+  // Tools audit round 1, L-2: JSON.parse keeps a repeated key's last value, while a person reads the first.
+  // Round 2, L-2: decoded keys, in every object, so a \u-escaped spelling of a key is caught too.
+  const repeated = repeatedJsonKey(text);
+  if (repeated !== null) no(`the plan states ${JSON.stringify(repeated)} more than once`);
   let o: Record<string, unknown>;
   try {
     o = JSON.parse(text);
@@ -152,6 +159,7 @@ export function parsePlan(text: string): LaunchPlan {
   const notFee: ReadonlyArray<[string, Address]> = [["the Safe", safe], ["the KAIRO team's payout wallet", payoutWallet], ["the migration", migration], ["the Portal", portal], ["USDC", ARC_USDC], ["the zero address", ZERO_ADDRESS], ["the burn address", DEAD_ADDRESS]];
   for (const [what, address] of notFee) if (feeWallet === address) no(`feeWallet is ${what}. Y2 says a separate fee wallet`);
   return {
+    allowedModules: parseAllowedModules(o),
     name: text_("name"),
     symbol: text_("symbol"),
     payoutWallet,
@@ -174,7 +182,7 @@ export function parsePlan(text: string): LaunchPlan {
 // ---- the call itself
 
 /** What can be judged from the transaction alone: where it goes, how, and that it decodes one way. Returns the launch's parameters. */
-export function decodeLaunchCall(tx: SafeTx, i: { planPortal: Address; migrationPortal: Address; pin: Address | null; usdc: Address; safeNonce: bigint }): LaunchParams {
+export function decodeLaunchCall(tx: SafeTx, i: { planPortal: Address; migrationPortal: Address; pin: Address; usdc: Address; safeNonce: bigint }): LaunchParams {
   const pinned = portalPinProblem(tx.to, i.pin);
   if (pinned) throw new LaunchRefused("PORTAL_NOT_PINNED", `the transaction's target ${tx.to} isn't Arc's Portal 9: ${pinned}`);
   if (tx.to !== getAddress(i.planPortal) || tx.to !== getAddress(i.migrationPortal)) throw new LaunchRefused("NOT_PORTAL", `the transaction goes to ${tx.to}. The plan's Portal is ${i.planPortal}, and the migration's is ${i.migrationPortal}`);

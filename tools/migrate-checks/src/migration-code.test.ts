@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { Hex } from "viem";
-import { ARC_PORTAL, portalPinProblem } from "./migration-checks.js";
+import { ARC_OWNER_SAFE, ARC_PORTAL, portalPinProblem, safePinProblem } from "./migration-checks.js";
 import { deploymentArgs, deploymentProblem, isPinnedMigration, maskRuntime, MIGRATION_PIN } from "./migration-code.js";
 
 const contracts = join(dirname(fileURLToPath(import.meta.url)), "../../../contracts-migrate");
@@ -85,14 +85,23 @@ test("another contract's deployment, a failed one, and a call are refused", () =
 
 test("the tools' Portal pin equals the deploy script's", { skip: !existsSync(join(contracts, "script/DeployArgusMigration.s.sol")) }, () => {
   const script = readFileSync(join(contracts, "script/DeployArgusMigration.s.sol"), "utf8");
-  const match = /ARC_PORTAL = (address\(0\)|0x[0-9a-fA-F]{40})/.exec(script);
-  assert.ok(match, "ARC_PORTAL not found in the script");
-  assert.equal(match[1] === "address(0)" ? null : match[1].toLowerCase(), ARC_PORTAL?.toLowerCase() ?? null);
+  const portal = /address internal constant ARC_PORTAL = (0x[0-9a-fA-F]{40});/.exec(script);
+  assert.ok(portal, "ARC_PORTAL not found in the script, or not an address");
+  assert.equal(portal[1].toLowerCase(), ARC_PORTAL.toLowerCase());
+  assert.equal(ARC_PORTAL, "0x4B3E00D773BF865804acDb956aFB5993285d50EB");
 });
-test("a pinned Portal refuses any other, and no pin compares nothing", () => {
+test("the tools' Safe pin equals the deploy script's (DD2)", { skip: !existsSync(join(contracts, "script/DeployArgusMigration.s.sol")) }, () => {
+  const script = readFileSync(join(contracts, "script/DeployArgusMigration.s.sol"), "utf8");
+  const safe = /address internal constant ARC_OWNER_SAFE = (0x[0-9a-fA-F]{40});/.exec(script);
+  assert.ok(safe, "ARC_OWNER_SAFE not found in the script, or not an address");
+  assert.equal(safe[1].toLowerCase(), ARC_OWNER_SAFE.toLowerCase());
+  assert.equal(ARC_OWNER_SAFE, "0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB");
+});
+test("a pinned Portal or Safe refuses any other", () => {
   const a = "0x00000000000000000000000000000000000000aA";
   const b = "0x00000000000000000000000000000000000000bB";
   assert.match(portalPinProblem(a, b)!, /PORTAL_NOT_PINNED/);
   assert.equal(portalPinProblem(a, a), null);
-  assert.equal(portalPinProblem(a, null), null);
+  assert.match(safePinProblem(a, b)!, /SAFE_NOT_PINNED/);
+  assert.equal(safePinProblem(a.toLowerCase() as never, a), null);
 });

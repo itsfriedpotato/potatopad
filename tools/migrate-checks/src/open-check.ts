@@ -21,7 +21,9 @@ import { createPublicClient, decodeEventLog, decodeFunctionResult, encodeFunctio
 import { execThroughSafe, ForkFailed, startFork, stopFork } from "./fork-sim.js";
 import { safeMessage, withRetry } from "./lib.js";
 import { migrationProblem, migrationSummary } from "./migration-checks.js";
-import { checkBalances, checkLpAgainstChain, checkLpSource, checkOpenCall, checkOpened, checkSnapshot, checkSupply, checkUri, LP_POOL_ABI, NPM_ABI, OPEN_ABI, openDepositsData, OpenRefused, OpenSimFailed, parseSnapshot, uriKeccak, utc, type LpPosition, type LpReading, type OpenedEvent } from "./open-check-lib.js";
+import { modulesLines, ModulesRefused, requireStatedModules } from "./safe-modules.js";
+import { allowedModulesFromPlanFile } from "./plan-modules.js";
+import { checkBalances, checkExcluded, checkLpAgainstChain, checkLpSource, checkOpenCall, checkOpened, checkSnapshot, checkSupply, checkUri, LP_POOL_ABI, NPM_ABI, OPEN_ABI, openDepositsData, OpenRefused, OpenSimFailed, parseSnapshot, uriKeccak, utc, type LpPosition, type LpReading, type OpenedEvent } from "./open-check-lib.js";
 import { SAFE_EXECUTION_FAILURE_TOPIC, SAFE_EXECUTION_SUCCESS_TOPIC } from "./own-launch.js";
 import { parseSafeTxFile, readSafeTxHash, SAFE_ABI, TxFileRefused } from "./safe-tx.js";
 
@@ -97,9 +99,10 @@ async function main(): Promise<number> {
     const path = arg === "--json" ? process.argv[i + 1] : arg.startsWith("--json=") ? arg.slice("--json=".length) : undefined;
     if (path) rmSync(path, { force: true });
   });
-  const { values } = parseArgs({ options: { migration: { type: "string" }, "migration-deploy-tx": { type: "string" }, safe: { type: "string" }, portal: { type: "string" }, snapshot: { type: "string" }, uri: { type: "string" }, expected: { type: "boolean" }, tx: { type: "string" }, block: { type: "string" }, json: { type: "string" } } });
+  const { values } = parseArgs({ options: { migration: { type: "string" }, "migration-deploy-tx": { type: "string" }, safe: { type: "string" }, portal: { type: "string" }, snapshot: { type: "string" }, uri: { type: "string" }, expected: { type: "boolean" }, tx: { type: "string" }, block: { type: "string" }, json: { type: "string" }, plan: { type: "string" } } });
   const url = process.env.ARC_RPC_URL;
   if (!url) throw new Error("ARC_RPC_URL is not set, so nothing was checked. Do not sign");
+  const allowedModules = allowedModulesFromPlanFile(values.plan);
   if ((values.expected === true) === (values.tx !== undefined)) throw new Error("exactly one of --expected and --tx is required");
   if (values.json !== undefined && !values.expected) throw new Error("--json only goes with --expected");
   for (const name of ["migration", "safe", "portal"] as const) if (!values[name] || !isAddress(values[name]!, { strict: true })) throw new Error(`--${name} must be an address, with a valid checksum if it's mixed case`);
@@ -132,6 +135,8 @@ async function main(): Promise<number> {
   if (phase !== PHASE_CREATED) throw new OpenRefused("WRONG_PHASE", `the migration is in phase ${phase}. openDeposits runs once, in Created (${PHASE_CREATED}): it has already been opened, or cancelled`);
   const threshold = await withRetry(() => client.readContract({ address: safe, abi: SAFE_ABI, functionName: "getThreshold", blockNumber: block })).catch(() => 0n);
   if (threshold === 0n) throw new OpenRefused("NOT_A_SAFE", `${safe} doesn't answer getThreshold, so it isn't a Safe`);
+  const liveModules = await requireStatedModules(client, safe, allowedModules, block);
+  for (const l of modulesLines(safe, liveModules)) console.log(l);
   const safeNonce = await withRetry(() => client.readContract({ address: safe, abi: SAFE_ABI, functionName: "nonce", blockNumber: block }));
 
   // ---- the snapshot: the file, then the chain at its block
@@ -140,6 +145,9 @@ async function main(): Promise<number> {
   checkSupply(snapshot.totalSupply, supply, snapshot.snapshotBlock);
   const onChain = await balancesAt(client, snapshot.token, snapshot.holders.map((h) => h.address), snapshot.snapshotBlock);
   checkBalances(snapshot.holders, onChain, snapshot.otherLp.credits, snapshot.snapshotBlock);
+  // Tools audit round 2, M-1: every exclusion against the chain too. With the leaves and the supply, this proves no holder is missing.
+  const excludedOnChain = await balancesAt(client, snapshot.token, snapshot.excluded.map((e) => e.address), snapshot.snapshotBlock);
+  checkExcluded(snapshot.excluded, excludedOnChain, snapshot.otherLp, snapshot.snapshotBlock);
   // A credit can't be checked against balanceOf, so with "include" each one is re-derived from the position manager itself.
   let lpChecked = 0;
   if (snapshot.otherLp.decision === "include") {
@@ -157,6 +165,8 @@ async function main(): Promise<number> {
     `\nWHAT openDeposits FIXES FOR GOOD. Read each line against the published snapshot. It runs once, and no call changes any of it afterwards: a wrong value can only be undone by cancel(), which ends the migration.`,
     `  1. Root ${root}: rebuilt here from the file's ${snapshot.holders.length} leaves, equal to the file's root, and every holder's proof verifies against it.`,
     `  2. Snapshot block ${snapshot.snapshotBlock}. Every leaf equals the holder's balanceOf at that block${snapshot.otherLp.decision === "include" ? " plus its LP credit" : ""}, ${snapshot.holders.length} of ${snapshot.holders.length} read. totalSupply there is ${supply}: included ${snapshot.includedTotal} + excluded ${snapshot.excludedTotal}.`,
+    `     Left out, ${snapshot.excluded.length} addresses, each equal to its balanceOf at that block${snapshot.otherLp.credits.size > 0 ? ` (the LP pool's less the ${credited} raw credited to LPs)` : ""}; leaves and exclusions together are the whole supply, so no holder is missing. Check each against the published exclusions. The reason is the file's, not checked here:`,
+    ...snapshot.excluded.map((e) => `       ${e.address} ${e.balance} raw, ${JSON.stringify(e.reason)}`),
     `  3. URI ${JSON.stringify(uri)}, ${uri.length} bytes, keccak ${uriKeccak(uri)}. Compare it with where the CSV, tree and root were published.`,
     `  4. KAIRO in other LP ranges of ${snapshot.otherLp.pool}: decision ${snapshot.otherLp.decision.toUpperCase()}, ${snapshot.otherLp.positions.length} positions holding ${snapshot.otherLp.kairoOutsideExcluded} raw, ${credited} raw credited to ${snapshot.otherLp.credits.size} leaves.${snapshot.otherLp.decision === "none" ? " None held any." : ""}`,
     ...(snapshot.otherLp.decision === "include" ? [`     Every credit re-derived here, not taken from the file: ${lpChecked} positions, each its owner's at the snapshot block, in the migration's sourcePool, and giving back exactly the credited amount through ${snapshot.otherLp.positionManager}'s own collect.`] : []),
@@ -215,7 +225,7 @@ main()
   .then(
     (code) => code,
     (error) => {
-      if (error instanceof OpenRefused || error instanceof TxFileRefused) {
+      if (error instanceof OpenRefused || error instanceof TxFileRefused || error instanceof ModulesRefused) {
         console.error(`REFUSED: ${safeMessage(error)}`);
         return 2;
       }

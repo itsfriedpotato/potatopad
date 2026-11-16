@@ -41,6 +41,8 @@ import { parseArgs } from "node:util";
 import { createPublicClient, encodeAbiParameters, encodeFunctionData, formatUnits, getAddress, http, isAddress, keccak256, parseAbi, TransactionNotFoundError, TransactionReceiptNotFoundError, type Abi, type Address, type Hex, type PublicClient } from "viem";
 import { safeMessage, withRetry } from "./lib.js";
 import { migrationProblem, migrationSummary } from "./migration-checks.js";
+import { modulesLines, ModulesRefused, requireStatedModules } from "./safe-modules.js";
+import { allowedModulesFromPlanFile } from "./plan-modules.js";
 import { assertPlannedTokenIsLaunched, checkUnsoldHeld, checkDevBuySpend, checkHoldingsMatchDevBuy, checkOwnLaunch, checkSale, launchPoolId, OwnLaunchRefused, SAFE_EXECUTION_FAILURE_TOPIC, SAFE_EXECUTION_SUCCESS_TOPIC, type LaunchRecord, type LaunchTx, type OwnLaunchEvidence } from "./own-launch.js";
 import { execThroughSafe } from "./fork-sim.js";
 import { freePort, scrubbedEnv, startRelay } from "./rpc-relay.js";
@@ -256,15 +258,18 @@ async function main(): Promise<number> {
       "ack-safe-supply-bps": { type: "string" },
       "accept-existing-balance": { type: "string" },
       json: { type: "string" },
+      plan: { type: "string" },
     },
   });
   const url = process.env.ARC_RPC_URL;
   if (!url) throw new Error("ARC_RPC_URL is not set, so nothing was checked. Do not sign");
   const preflight = values.preflight === true;
-  if (preflight && ["new-token", "new-tokens-held", "launch-tx", "sale-tx", "json", "ack-safe-supply-bps", "ack-held-below-dev-buy", "ack-held-above-dev-buy", "ack-dev-buy-short", "ack-sale-below-withdrawn", "ack-launch-terms", "ack-launch-shape", "accept-existing-balance", "block"].some((name) => values[name as keyof typeof values] !== undefined)) throw new Error("--preflight takes only --migration, --safe, --portal and --migration-deploy-tx");
+  if (preflight && ["new-token", "new-tokens-held", "launch-tx", "sale-tx", "json", "ack-safe-supply-bps", "ack-held-below-dev-buy", "ack-held-above-dev-buy", "ack-dev-buy-short", "ack-sale-below-withdrawn", "ack-launch-terms", "ack-launch-shape", "accept-existing-balance", "block", "plan"].some((name) => values[name as keyof typeof values] !== undefined)) throw new Error("--preflight takes only --migration, --safe, --portal and --migration-deploy-tx");
   for (const name of preflight ? (["migration", "portal", "safe"] as const) : (["migration", "new-token", "portal", "safe"] as const)) {
     if (!values[name] || !isAddress(values[name]!, { strict: true })) throw new Error(`--${name} must be an address, with a valid checksum if it's mixed case`);
   }
+  // DD3: the planner prints two Safe transactions, so it needs the plan's allowedModules. The preflight prints none.
+  const allowedModules = preflight ? [] : allowedModulesFromPlanFile(values.plan);
   const statedPortal = getAddress(values.portal!);
   const statedSafe = getAddress(values.safe!);
   const hash32 = (name: "migration-deploy-tx" | "sale-tx") => {
@@ -312,6 +317,8 @@ async function main(): Promise<number> {
     for (const line of await migrationSummary({ client, chainId, block: blockNumber, migration })) console.log(line);
     return 0;
   }
+  const liveModules = await requireStatedModules(client, statedSafe, allowedModules, blockNumber);
+  for (const l of modulesLines(statedSafe, liveModules)) console.log(l);
   const [phase, owner, oldToken, totalDeposited, maxSurplusBps, latePenaltyBps] = await Promise.all([m<number>("phase"), m<Address>("owner"), m<Address>("oldToken"), m<bigint>("totalDeposited"), m<bigint>("MAX_INITIAL_SURPLUS_BPS"), m<number>("latePenaltyBps")]);
   if (phase !== PHASE_WITHDRAWN) throw new PlanRefused(`the migration is in phase ${phase}. depositNewToken needs Withdrawn (${PHASE_WITHDRAWN})`);
   if (getAddress(oldToken) === newToken) throw new PlanRefused(`the new token is the old token ${oldToken}`);
@@ -406,8 +413,8 @@ main()
   .then(
     (code) => code,
     (error) => {
-      if (error instanceof PlanRefused) {
-        console.error(`REFUSED: ${error.message}`);
+      if (error instanceof PlanRefused || error instanceof ModulesRefused) {
+        console.error(`REFUSED: ${safeMessage(error)}`);
         return 2;
       }
       if (error instanceof SimulationMismatch) {

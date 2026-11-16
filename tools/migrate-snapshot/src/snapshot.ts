@@ -338,6 +338,9 @@ async function main(): Promise<void> {
         holderCount: holders.length,
         includedTotal: includedTotal.toString(),
         excludedTotal: excludedTotal.toString(),
+        // Tools audit round 2, M-1 (M1.8): the excluded addresses themselves, so open-check can read each one's balanceOf and prove
+        // that leaves + exclusions are the whole supply, and signers see who is left out. The LP pool's row is less its LP credits.
+        excluded: excluded.map(([address, balance]) => ({ address, balance: balance.toString(), reason: exclusions.get(address) ?? "" })),
         totalSupply: totalSupply.toString(),
         reconciled: { addresses: touched.length, logs: logs.length },
         otherLp: {

@@ -322,6 +322,13 @@ contract MockLaunchingSafe {
 
     function approveHash(bytes32) external {}
 
+    /// @notice No modules, as Safe v1.4.1 answers getModulesPaginated(SENTINEL, n) for an empty list: [] and the sentinel.
+    ///         The tools read it for PRD v1.9 DD3.
+    function getModulesPaginated(address, uint256) external pure returns (address[] memory array, address next) {
+        array = new address[](0);
+        next = address(1);
+    }
+
     /// @notice Not Safe's EIP-712 hash: this mock's own, over the call and the nonce, so a proof can compare what a tool prints.
     function getTransactionHash(
         address to,

@@ -23,6 +23,7 @@ export type OpenCode =
   | "SNAPSHOT_PROOF"
   | "SNAPSHOT_SUPPLY"
   | "SNAPSHOT_BALANCE"
+  | "SNAPSHOT_EXCLUDED"
   | "SNAPSHOT_LP"
   | "SNAPSHOT_LP_CHAIN"
   | "URI"
@@ -121,6 +122,8 @@ export interface Snapshot {
   excludedTotal: bigint;
   totalSupply: bigint;
   holders: Array<{ address: Address; balance: bigint; proof: Hex[] }>;
+  /** Tools audit round 2, M-1 (M1.8): who the snapshot leaves out, with the balance it counted for each and the operator's reason. */
+  excluded: Array<{ address: Address; balance: bigint; reason: string }>;
   otherLp: OtherLp;
   reconciled: { addresses: number; logs: number };
 }
@@ -152,6 +155,15 @@ export function parseSnapshot(text: string): Snapshot {
     if (!Array.isArray(h.proof)) return bad("SNAPSHOT_FILE", `holders[${i}].proof must be an array`);
     return { address: addr(`holders[${i}].address`, h.address), balance: raw(`holders[${i}].balance`, h.balance), proof: h.proof.map((p: unknown, j: number) => word(`holders[${i}].proof[${j}]`, p)) };
   });
+  if (o.excluded === undefined) bad("SNAPSHOT_OLD", "the snapshot has no excluded list, so it was built before M1.8: nothing could prove that its leaves and exclusions are the whole supply, or show signers who is left out. Re-run tools/migrate-snapshot at the snapshot block");
+  if (!Array.isArray(o.excluded)) return bad("SNAPSHOT_FILE", "excluded must be an array");
+  const excluded = o.excluded.map((e: unknown, i: number) => {
+    if (!isObject(e)) return bad("SNAPSHOT_FILE", `excluded[${i}] isn't an object`);
+    const stray = Object.keys(e).filter((k) => !["address", "balance", "reason"].includes(k));
+    if (stray.length > 0) bad("SNAPSHOT_FILE", `excluded[${i}] has fields this tool doesn't know: ${stray.join(", ")}`);
+    if (typeof e.reason !== "string") bad("SNAPSHOT_FILE", `excluded[${i}].reason must be a string`);
+    return { address: addr(`excluded[${i}].address`, e.address), balance: raw(`excluded[${i}].balance`, e.balance), reason: e.reason as string };
+  });
   const lp = o.otherLp;
   if (!isObject(lp)) return bad("SNAPSHOT_FILE", "otherLp must be an object");
   if (lp.decision !== "none" && lp.decision !== "include" && lp.decision !== "exclude") bad("SNAPSHOT_FILE", `otherLp.decision must be none, include or exclude: got ${JSON.stringify(lp.decision)}`);
@@ -180,6 +192,7 @@ export function parseSnapshot(text: string): Snapshot {
     excludedTotal: raw("excludedTotal", o.excludedTotal),
     totalSupply: raw("totalSupply", o.totalSupply),
     holders,
+    excluded,
     otherLp: { decision: lp.decision as OtherLp["decision"], pool: addr("otherLp.pool", lp.pool), positionManager: addr("otherLp.positionManager", lp.positionManager), kairoOutsideExcluded: raw("otherLp.kairoOutsideExcluded", lp.kairoOutsideExcluded), positions, credits },
     reconciled: { addresses: count("reconciled.addresses", rec.addresses), logs: count("reconciled.logs", rec.logs) },
   };
@@ -222,6 +235,22 @@ export function checkSnapshot(s: Snapshot, ctx: { chainId: number; oldToken: Add
   }
   if (s.holderCount !== s.holders.length) bad("SNAPSHOT_TOTALS", `holderCount is ${s.holderCount}, and the file lists ${s.holders.length} holders`);
   if (sum !== s.includedTotal) bad("SNAPSHOT_TOTALS", `the leaves add up to ${sum}, and includedTotal says ${s.includedTotal}`);
+  // Tools audit round 2, M-1: the exclusions are listed, each once, none also a leaf, and they add up to excludedTotal. With every leaf
+  // checked against balanceOf (checkBalances) and every exclusion too (checkExcluded), and the total against the chain's totalSupply
+  // (checkSupply), this proves no holder is missing: listed balances that add up to the whole supply leave nothing for anyone else.
+  const excludedSeen = new Set<Address>();
+  let excludedSum = 0n;
+  for (const e of s.excluded) {
+    if (excludedSeen.has(e.address)) bad("SNAPSHOT_EXCLUDED", `${e.address} is excluded twice`);
+    if (seen.has(e.address)) bad("SNAPSHOT_EXCLUDED", `${e.address} is both excluded and a leaf`);
+    if (e.balance === 0n) bad("SNAPSHOT_EXCLUDED", `${e.address} is excluded with a balance of 0, which the snapshot tool never writes`);
+    excludedSeen.add(e.address);
+    excludedSum += e.balance;
+  }
+  if (excludedSum !== s.excludedTotal) bad("SNAPSHOT_TOTALS", `the excluded list adds up to ${excludedSum}, and excludedTotal says ${s.excludedTotal}`);
+  // O13 (owner, 2026-11-08): on Arc the other LPs' KAIRO is included (a ruling on KAIRO, so only for KAIRO). A file that decided otherwise, or found none to decide, is refused:
+  // "none" with no positions is exactly what a scan that missed every position writes.
+  if (ctx.chainId === 5042 && s.token === KAIRO && s.otherLp.decision !== "include") bad("SNAPSHOT_LP", `the snapshot's other-LP decision is ${s.otherLp.decision}, and O13 rules include on Arc (KAIRO in other LPs' positions in the excluded pool belongs to those LPs). Re-run tools/migrate-snapshot with --other-lp include`);
   if (s.includedTotal + s.excludedTotal !== s.totalSupply) bad("SNAPSHOT_TOTALS", `includedTotal ${s.includedTotal} + excludedTotal ${s.excludedTotal} is not the recorded totalSupply ${s.totalSupply}`);
   const root = standardRoot(s.holders);
   if (BigInt(root) !== BigInt(s.root)) bad("SNAPSHOT_ROOT", `the leaves build root ${root}, and the file says ${s.root}. Every holder's proof would fail against one of them`);
@@ -295,6 +324,25 @@ export function checkBalances(holders: Snapshot["holders"], onChain: ReadonlyMap
   const shown = wrong.slice(0, 5).map((h) => `${h.address} leaf ${h.balance}, balanceOf ${onChain.get(h.address)}${credits.has(h.address) ? ` + credit ${credits.get(h.address)}` : ""}`);
   bad("SNAPSHOT_BALANCE", `${wrong.length} leaves aren't the chain's balance at block ${block}: ${shown.join("; ")}${wrong.length > 5 ? "; ..." : ""}`);
 }
+
+/**
+ * Tools audit round 2, M-1: each exclusion is its address's balanceOf at the snapshot block. The LP pool's row is its balanceOf less
+ * every LP credit, because the snapshot moves that KAIRO from the pool to the credited owners' leaves.
+ */
+export function checkExcluded(excluded: Snapshot["excluded"], onChain: ReadonlyMap<Address, bigint>, lp: Pick<OtherLp, "pool" | "credits">, block: bigint): void {
+  const credited = [...lp.credits.values()].reduce((a, b) => a + b, 0n);
+  const expected = (a: Address) => {
+    const b = onChain.get(a);
+    return b === undefined ? undefined : a === lp.pool ? b - credited : b;
+  };
+  const wrong = excluded.filter((e) => expected(e.address) !== e.balance);
+  if (wrong.length === 0) return;
+  const shown = wrong.slice(0, 5).map((e) => `${e.address} excluded with ${e.balance}, balanceOf ${onChain.get(e.address)}${e.address === lp.pool && credited > 0n ? ` less LP credits ${credited}` : ""}`);
+  bad("SNAPSHOT_EXCLUDED", `${wrong.length} exclusions aren't the chain's balance at block ${block}: ${shown.join("; ")}${wrong.length > 5 ? "; ..." : ""}`);
+}
+
+/** KAIRO on Arc, the token O13 rules on. */
+export const KAIRO = getAddress("0x3EAd4E80e9e5bC0e01682D7Ee74C4881b040D3EA");
 
 // ---- the URI
 

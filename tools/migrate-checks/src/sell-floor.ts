@@ -32,6 +32,8 @@ import { createPublicClient, encodeFunctionData, formatUnits, getAddress, http, 
 import { safeMessage, withRetry } from "./lib.js";
 import { readPoolState } from "./pool-state.js";
 import { migrationProblem, migrationSummary } from "./migration-checks.js";
+import { modulesLines, ModulesRefused, requireStatedModules } from "./safe-modules.js";
+import { allowedModulesFromPlanFile } from "./plan-modules.js";
 import { BUNDLE_ROUTER, checkDeadlineSeconds, DEFAULT_DEADLINE_SECONDS } from "./bundle-sell-lib.js";
 import { checkAgainstReference, computeFloor, FloorRefused, MAX_BELOW_REFERENCE_BPS, RECENT_REFERENCE_BLOCKS } from "./sell-floor-lib.js";
 import { sellToken1 } from "./v3-math.js";
@@ -77,11 +79,14 @@ async function main(): Promise<number> {
       rehearsal: { type: "boolean" },
       recipient: { type: "string" },
       json: { type: "string" },
+      plan: { type: "string" },
     },
   });
   const url = process.env.ARC_RPC_URL;
   if (!url) throw new Error("ARC_RPC_URL is not set, so no floor was computed");
   const rehearsal = values.rehearsal === true;
+  // DD3: the signing output is the Safe's sale, so it needs the plan's allowedModules. --rehearsal names no Safe and prints NOT FOR SIGNING.
+  if (rehearsal && values.plan !== undefined) throw new Error("--plan doesn't apply to --rehearsal: it names no Safe");
   for (const name of ["safe", "migration", "recipient", "portal"] as const) {
     if (values[name] !== undefined && !isAddress(values[name]!, { strict: true })) throw new Error(`--${name} must be an address, with a valid checksum if it's mixed case`);
   }
@@ -103,6 +108,8 @@ async function main(): Promise<number> {
     if (!values.safe || !values.migration || !values.portal) throw new Error("--safe, --migration and --portal are required. --rehearsal gives a number at an old block that isn't for signing");
     if (values.block !== undefined || values.recipient !== undefined) throw new Error("--block and --recipient only exist with --rehearsal: a floor for signing is read at the head, and pays the Safe");
   } else if (values.safe || values.migration || values.portal || values["migration-deploy-tx"] || ackText !== undefined) throw new Error("--safe, --migration and --ack-below-reference-bps don't apply to --rehearsal");
+  // Read after the input checks above, so a missing or malformed flag is exit 1 before the plan is asked for.
+  const allowedModules = rehearsal ? [] : allowedModulesFromPlanFile(values.plan);
   const pool = POOL;
   const named = rehearsal ? values.recipient : values.safe;
   const recipient = named ? getAddress(named) : RECIPIENT_MSG_SENDER;
@@ -118,6 +125,9 @@ async function main(): Promise<number> {
   if (!rehearsal && headAge > MAX_HEAD_AGE_SECONDS) throw new FloorRefused(`STALE_HEAD: the endpoint's head is ${headAge} seconds old, so this isn't the current block. A stale pool gives a floor for a price that's gone`);
   const blockNumber = values.block !== undefined ? BigInt(values.block) : head;
   if (blockNumber > head) throw new Error(`block ${blockNumber} is beyond the head ${head}`);
+  // Tools audit round 1, L-1: rehearsal output has no deadline and no checks, so on Arc it is never printed for the head, where it
+  // could be pasted into the Safe. Name an older --block.
+  if (rehearsal && chainId === 5042 && blockNumber >= head) throw new FloorRefused("--rehearsal on Arc needs --block below the head: its calldata has no deadline and none of the signing checks, so it is never printed for the current block. For signing, run without --rehearsal");
   const state = await readPoolState(client, pool, blockNumber);
 
   // v3-math covers one direction. Selling anything but token1 here would produce a confident wrong number.
@@ -134,6 +144,8 @@ async function main(): Promise<number> {
     const migration = getAddress(values.migration!);
     const problem = await migrationProblem({ client, chainId, block: blockNumber, migration, deployTx: values["migration-deploy-tx"]!.toLowerCase() as `0x${string}`, safe: recipient, portal: getAddress(values.portal!) });
     if (problem) throw new FloorRefused(problem);
+    const liveModules = await requireStatedModules(client, recipient, allowedModules, blockNumber);
+    for (const l of modulesLines(recipient, liveModules)) console.log(l);
     const m = <T>(functionName: string) => withRetry(() => client.readContract({ address: migration, abi: MIGRATION, functionName: functionName as never, blockNumber }) as Promise<T>);
     const [phase, owner, oldToken, sourcePool, withdrawn, snapshotBlock] = await Promise.all([m<number>("phase"), m<Address>("owner"), m<Address>("oldToken"), m<Address>("sourcePool"), m<bigint>("withdrawnAmount"), m<bigint>("snapshotBlock")]);
     if (phase !== PHASE_WITHDRAWN) throw new FloorRefused(`the migration is in phase ${phase}. The sale comes after withdrawDeposits, in Withdrawn (${PHASE_WITHDRAWN})`);
@@ -244,8 +256,8 @@ async function main(): Promise<number> {
 main().then(
   (code) => process.exit(code),
   (error) => {
-    if (error instanceof FloorRefused) {
-      console.error(`REFUSED: ${error.message}`);
+    if (error instanceof FloorRefused || error instanceof ModulesRefused) {
+      console.error(`REFUSED: ${safeMessage(error)}`);
       process.exit(2);
     }
     console.error(`ERROR: ${safeMessage(error)}`);

@@ -125,7 +125,7 @@ export function accountPool(a: { poolBalance: bigint; positions: readonly LpPosi
   if (unexplained < 0n) throw new SelfCheckError(`POOL_OVERCOUNTED: the positions (${positionsTotal}) and protocol fees (${a.protocolFees}) come to more than the pool holds (${a.poolBalance}). A position was counted twice`);
   if (a.ackUnexplained !== undefined && a.ackUnexplained !== unexplained) throw new SelfCheckError(`POOL_UNEXPLAINED: --ack-pool-unexplained-raw ${a.ackUnexplained} isn't what the pool holds beyond its positions and fees: ${unexplained}`);
   if (unexplained > POOL_DUST_RAW && a.ackUnexplained === undefined) {
-    throw new SelfCheckError(`POOL_UNEXPLAINED: the pool holds ${unexplained} raw more than every position found and its protocol fees, past ${POOL_DUST_RAW} of rounding. Either the scan missed a position, and its owner would be left out, or someone sent the token straight to the pool. Find out which. If it's a transfer, state it with --ack-pool-unexplained-raw ${unexplained}`);
+    throw new SelfCheckError(`POOL_UNEXPLAINED: the pool holds ${unexplained} raw more than every position found and its protocol fees, past ${POOL_DUST_RAW} of rounding. Either the scan missed a position, and its owner would be left out, or someone sent the token straight to the pool. Find out which before anything else: re-run first (M1.8: a missed position gave a different figure on each run), then tools/migrate-checks/scripts/explain-pool-inflow.ts --block <this block> totals what was sent straight to the pool. Only if that total is this figure, state it with --ack-pool-unexplained-raw ${unexplained}`);
   }
   return { poolBalance: a.poolBalance, positionsTotal, protocolFees: a.protocolFees, unexplained };
 }
@@ -330,12 +330,19 @@ export async function fetchInChunks<T>(
   return out;
 }
 
-/** True when the call reached the contract and it reverted, as opposed to the endpoint failing (viem's error names, through every cause). */
+/**
+ * True when the call reached the contract and it reverted, as opposed to the endpoint failing (viem's error names, through every cause).
+ * Tools audit round 2, L-1: viem's getContractError also wraps a JSON-RPC -32603 ("internal error", e.g. an upstream timeout) in a
+ * ContractFunctionRevertedError, keeping the original as its cause. So any -32603 in the chain is an endpoint failure: it is retried,
+ * and if it persists the run stops. An endpoint that reports real reverts as -32603 therefore stops the run rather than drop a position.
+ */
 export function isRevert(error: unknown): boolean {
-  for (let e = error as { name?: unknown; cause?: unknown } | undefined, depth = 0; e && depth < 10; e = e.cause as typeof e, depth++) {
-    if (e.name === "ContractFunctionRevertedError" || e.name === "ExecutionRevertedError" || e.name === "RawContractError") return true;
+  let reverted = false;
+  for (let e = error as { name?: unknown; code?: unknown; cause?: unknown } | undefined, depth = 0; e && depth < 10; e = e.cause as typeof e, depth++) {
+    if (e.code === -32603 || e.name === "InternalRpcError") return false;
+    if (e.name === "ContractFunctionRevertedError" || e.name === "ExecutionRevertedError" || e.name === "RawContractError") reverted = true;
   }
-  return false;
+  return reverted;
 }
 
 const REVERTED = Symbol("reverted");
