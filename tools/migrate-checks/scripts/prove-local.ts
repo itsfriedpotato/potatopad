@@ -116,7 +116,10 @@ async function main() {
   const zero = Number(/same timestamp as prev:\s+(\d+) of 2000/.exec(g1.stdout)?.[1] ?? -1);
   const one = Number(/\n  1: (\d+), /.exec(g1.stdout)?.[1] ?? 0);
   assert(zero > 1800 && zero + one === 1900, `expected 1900 near-zero intervals of 2000, got ${zero} + ${one}`);
-  assert(/  2: 100, /.test(g1.stdout), "expected 100 intervals of 2 seconds");
+  // The same clock can stretch one 2-second interval to 3 (M1.8 saw 99 + 1 once, on a loaded machine): all 100 must still be there.
+  const two = Number(/\n  2: (\d+), /.exec(g1.stdout)?.[1] ?? 0);
+  const three = Number(/\n  3: (\d+), /.exec(g1.stdout)?.[1] ?? 0);
+  assert(two >= 99 && three <= 1 && two + three === 100, `expected 100 intervals of 2 seconds (at most one stretched to 3), got ${two} + ${three}`);
 
   // ---- both skip cleanly with no URL, and say that nothing was measured
   for (const script of ["g1-block-timing", "g2-pool-check"]) {
