@@ -145,7 +145,10 @@ async function scanPool(a: { client: PublicClient; token: Address; pool: Address
   const receipts = new Map<string, Array<{ address: Address; logIndex: number; tokenId: bigint | null }>>();
   const hashes = [...new Set(managed.map((m) => m.transactionHash.toLowerCase()))] as Hex[];
   await inBatches(hashes, async (hash) => {
-    const r = await withRetry(`receipt ${hash}`, () => client.getTransactionReceipt({ hash }));
+    // M1.8 Step 7: under this many reads at once the endpoint twice answered "receipt not found" four times running for a mined Mint
+    // (0xb29ef23c... and 0x48af604f..., both returned at once when asked again). A receipt gets 8 attempts over about 2 minutes; past
+    // that the run still stops, it never goes on without the receipt.
+    const r = await withRetry(`receipt ${hash}`, () => client.getTransactionReceipt({ hash }), 8, 1_000);
     receipts.set(
       hash,
       r.logs
