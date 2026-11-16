@@ -27,14 +27,17 @@ export async function sendChecked(a: SendArgs): Promise<SendResult> {
     const { request } = await a.read.simulateContract({ address: a.address, abi: a.abi, functionName: a.functionName, args: a.args, account: a.account });
     const hash = await a.wallet.writeContract({ ...(request as object), account: a.account, chain: a.chain } as never);
     let receipt;
+    let replaced: string | undefined;
     try {
-      receipt = await a.read.waitForTransactionReceipt({ hash, timeout: 180_000 });
+      receipt = await a.read.waitForTransactionReceipt({ hash, timeout: 180_000, onReplaced: (r) => (replaced = r.reason) });
     } catch {
       // Page audit round 1, L-3: a slow receipt is not a failure. Say it may still land, and let the page lock its actions, so
       // nobody sends the same deposit or late claim twice.
       return { ok: false, pending: hash, message: `Sent as ${hash}, but not confirmed within 3 minutes. It may still land. Check this hash in your wallet before doing anything else, then reload the page. Nothing was sent again.` };
     }
-    if (receipt.status !== "success") return { ok: false, message: "The transaction was mined but reverted. Nothing changed." };
+    // Page audit round 2, L-2: a cancelled or replaced transaction is not the one asked for, even if its replacement succeeded.
+    if (replaced !== undefined && replaced !== "repriced") return { ok: false, message: `Your wallet ${replaced === "cancelled" ? "cancelled" : "replaced"} this transaction, so it did not happen. Check your position before trying again.` };
+    if (receipt.status !== "success") return { ok: false, message: "The transaction was mined but reverted, so it did nothing. Any approval sent before it still stands; only this migration can use it, and only when you send." };
     return { ok: true, hash };
   } catch (error) {
     return { ok: false, message: explainError(error) };

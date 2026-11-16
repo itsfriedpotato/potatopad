@@ -8,6 +8,7 @@ import { amount as fmt, bps, countdown, parseAmount, utc } from "../lib/format";
 import { checkEligibility, chainProblem, verifyMigration, type Eligibility, type Verdict } from "../lib/safety";
 import { readMigration, readWallet, type MigrationState, type WalletState } from "../lib/reads";
 import { sendChecked } from "../lib/send";
+import { holderPanel } from "./panel";
 import { explainError } from "../lib/errors";
 
 /** The day-90 warning starts this long before the burn. */
@@ -38,7 +39,11 @@ export function Holder({ config, read, chain }: Props) {
 
   useEffect(() => {
     let live = true;
-    verifyMigration(read, config.migration, config.deployTx).then((v) => live && setVerdict(v));
+    verifyMigration(read, config.migration, config.deployTx).then((v) => {
+      if (!live) return;
+      // Page audit round 2, L-1: a transient read failure doesn't unmount the actions (and their in-flight lock); a real refusal does.
+      setVerdict((prev) => (prev?.ok && !v.ok && v.transient ? prev : v));
+    });
     return () => {
       live = false;
     };
@@ -57,8 +62,11 @@ export function Holder({ config, read, chain }: Props) {
         if (!live) return;
         setM(state);
         setLoadError(null);
-        if (address) setW(await readWallet(read, config.migration, state, address));
-        else setW(null);
+        if (address) {
+          const wallet = await readWallet(read, config.migration, state, address);
+          // Page audit round 2, L-4: an account switch while this read was in flight must not show the old account's position.
+          if (live) setW(wallet);
+        } else setW(null);
       })
       .catch((e) => live && setLoadError(explainError(e)));
     return () => {
@@ -73,6 +81,7 @@ export function Holder({ config, read, chain }: Props) {
       .then(async (r) => {
         if (!r.ok) throw new Error(`the snapshot file answered ${r.status}`);
         setSnapshotText(await r.text());
+        setSnapshotError(null);
       })
       .catch((e) => setSnapshotError(`The snapshot file couldn't be loaded: ${e instanceof Error ? e.message : String(e)}`));
   }, [m, config.snapshotUrl, snapshotText]);
@@ -233,24 +242,34 @@ interface WalletProps {
 function WalletPanel(p: WalletProps) {
   const { m, w, eligibility, snapshotError } = p;
   if (m.phase === PHASE.Created) return <section><p>Deposits haven't opened yet.</p></section>;
-  if (snapshotError) return <section className="refused" data-testid="snapshot-error"><p>{snapshotError}</p></section>;
-  if (!eligibility || !w) return <section><p>Reading your position…</p></section>;
-  if (eligibility.kind === "refused") {
+  // Page audit round 2, M-1: claim, refund and cancelStale need no proof, so the snapshot's state never hides them.
+  const plan = holderPanel({ m, w, eligibility, snapshotError });
+  if (!plan.full || !eligibility || eligibility.kind !== "eligible") {
+    const note = plan.snapshotNote;
     return (
-      <section className="refused" data-testid="snapshot-refused">
-        <h2>Snapshot refused</h2>
-        <p>{eligibility.reason}</p>
-      </section>
+      <>
+        {note?.kind === "error" && <section className="refused" data-testid="snapshot-error"><p>{note.text}</p><p>Deposits and late claims need the snapshot file. Claims, refunds and cancelling a stale migration don't.</p></section>}
+        {note?.kind === "refused" && (
+          <section className="refused" data-testid="snapshot-refused">
+            <h2>Snapshot refused</h2>
+            <p>{note.text}</p>
+            <p>Deposits and late claims need the published snapshot. Claims, refunds and cancelling a stale migration don't.</p>
+          </section>
+        )}
+        {note?.kind === "not-in-snapshot" && (
+          <section data-testid="not-eligible">
+            <h2>Not eligible</h2>
+            <p>This wallet isn't in the snapshot taken at block {m.snapshotBlock.toString()}, so it can't deposit or late-claim.</p>
+          </section>
+        )}
+        {note?.kind === "loading" && !w && <section><p>Reading your position…</p></section>}
+        {w && plan.proofFree === "claim" && <Simple {...p} label="Claim my new tokens" fn="claim" testid="claim" note={`You deposited on time. You can claim ${m.fresh ? fmt(w.entitlement, m.fresh.decimals, m.fresh.symbol) : w.entitlement.toString()}.`} />}
+        {w && plan.proofFree === "refund" && <Simple {...p} label="Refund my deposit" fn="refund" testid="refund" note={`The migration was cancelled. Your ${fmt(w.deposited, m.old.decimals, m.old.symbol)} comes back to this wallet.`} />}
+        {plan.proofFree === "cancelStale" && <CancelStale {...p} />}
+      </>
     );
   }
-  if (eligibility.kind === "not-in-snapshot") {
-    return (
-      <section data-testid="not-eligible">
-        <h2>Not eligible</h2>
-        <p>This wallet isn't in the snapshot taken at block {m.snapshotBlock.toString()}, so it can't deposit or late-claim.</p>
-      </section>
-    );
-  }
+  if (!w) return <section><p>Reading your position…</p></section>;
   const snap = eligibility.snapshotBalance;
   return (
     <section>
@@ -310,9 +329,20 @@ function Action(p: WalletProps & { snapshotBalance: bigint; proof: `0x${string}`
   return null;
 }
 
+/**
+ * Page audit round 2, L-1: accounts with a transaction that may still land. Module-level, so a re-render or remount of an action
+ * can't forget it; only a page reload clears it, and the message tells the holder to check the hash first.
+ */
+const pendingByAccount = new Set<Address>();
+
 function useSend(p: WalletProps) {
   const [busyState, setBusyState] = useState(false);
-  const [locked, setLocked] = useState(false);
+  const [, setLockTick] = useState(0);
+  const locked = pendingByAccount.has(p.account);
+  const setLocked = (on: boolean) => {
+    if (on) pendingByAccount.add(p.account);
+    setLockTick((t) => t + 1);
+  };
   const busy = busyState || locked;
   const setBusy = (v: boolean) => setBusyState(v);
   const [message, setMessage] = useState<string | null>(null);
@@ -335,7 +365,19 @@ function useSend(p: WalletProps) {
     }
     return r.ok;
   };
-  return { busy, setBusy, message, setMessage, send };
+  /** Page audit round 2, L-5: any throw in a click handler becomes a sentence, and the button is released. */
+  const guarded = (fn: () => Promise<void>) => async () => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      await fn();
+    } catch (error) {
+      setMessage(explainError(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { busy, setBusy, message, setMessage, send, guarded };
 }
 
 function Simple(p: WalletProps & { label: string; fn: string; testid: string; note: string }) {
@@ -346,16 +388,13 @@ function Simple(p: WalletProps & { label: string; fn: string; testid: string; no
       <button
         data-testid={p.testid}
         disabled={s.busy}
-        onClick={async () => {
-          s.setBusy(true);
-          s.setMessage(null);
+        onClick={s.guarded(async () => {
           const ok = await s.send(p.config.migration, MIGRATION_ABI, p.fn, []);
-          s.setBusy(false);
           if (ok) {
             s.setMessage("Done.");
             p.onDone();
           }
-        }}
+        })}
       >
         {s.busy ? "Waiting for your wallet…" : p.label}
       </button>
@@ -399,18 +438,15 @@ function Deposit(p: WalletProps & { snapshotBalance: bigint; proof: `0x${string}
       <button
         data-testid="deposit"
         disabled={s.busy || parsed === null || parsed === 0n || tooMuch}
-        onClick={async () => {
+        onClick={s.guarded(async () => {
           if (parsed === null) return;
-          s.setBusy(true);
-          s.setMessage(null);
           const ok = (await approveExact(s, p, m.oldToken, parsed)) && (await s.send(p.config.migration, MIGRATION_ABI, "deposit", [parsed, p.snapshotBalance, p.proof]));
-          s.setBusy(false);
           if (ok) {
             s.setMessage("Deposited.");
             setText("");
             p.onDone();
           }
-        }}
+        })}
       >
         {s.busy ? "Waiting for your wallet…" : "Approve exactly and deposit"}
       </button>
@@ -511,32 +547,25 @@ function LateClaim(p: WalletProps & { snapshotBalance: bigint; proof: `0x${strin
         <button
           data-testid="late-send"
           disabled={s.busy}
-          onClick={async () => {
-            s.setBusy(true);
-            s.setMessage(null);
+          onClick={s.guarded(async () => {
             const approved = await approveExact(s, p, m.oldToken, quote.amount);
             // Re-quote right before sending: the minimums are only right at the block they were read.
             const now = approved ? await getQuote() : null;
-            if (!now) {
-              s.setBusy(false);
-              return;
-            }
+            if (!now) return;
             if (now.payout < quote.payout || now.minNewOut < quote.minNewOut) {
               setQuote(now);
-              s.setMessage("The price moved since your quote. Read the new quote above, then send again.");
-              s.setBusy(false);
+              s.setMessage("The price moved since your quote. Read the new quote above, then send again. Your exact approval for this amount stands; only this migration can use it, and only when you send.");
               return;
             }
             const head = await p.read.getBlock();
             const ok = await s.send(p.config.migration, MIGRATION_ABI, "lateDepositAndClaim", [now.amount, p.snapshotBalance, p.proof, now.minUsdcOut, now.minNewOut, head.timestamp + LATE_DEADLINE_SECONDS]);
-            s.setBusy(false);
             if (ok) {
               s.setMessage("Late claim done.");
               setQuote(null);
               setText("");
               p.onDone();
             }
-          }}
+          })}
         >
           {s.busy ? "Waiting for your wallet…" : "Approve exactly, re-quote, and send"}
         </button>

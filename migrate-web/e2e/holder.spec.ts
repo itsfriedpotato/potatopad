@@ -47,7 +47,7 @@ test("Open: a tampered proofs.json is refused, and no deposit is offered", async
   await serveSnapshot(page, JSON.stringify(o));
   await page.goto(servers().open);
   await connect(page);
-  await expect(page.getByTestId("snapshot-refused")).toContainText("don't verify against the migration's on-chain root");
+  await expect(page.getByTestId("snapshot-refused")).toContainText(/don't verify against the migration's on-chain root|don't rebuild the migration's on-chain root/);
   await expect(page.getByTestId("deposit")).toHaveCount(0);
   await shot(page, "04-holder-tampered-snapshot-refused");
 });
@@ -89,6 +89,19 @@ test("Cancelled: the depositor takes a refund", async ({ page }) => {
   await expect(page.getByTestId("refunded")).toBeVisible({ timeout: 120_000 });
   await expect(page.getByTestId("refund")).toHaveCount(0);
   await shot(page, "08-holder-cancelled-refunded");
+});
+
+test("Claiming: with the snapshot file unreachable, the depositor is still offered the claim (page audit round 2, M-1)", async ({ page }) => {
+  const sc = scenario("claiming");
+  await useTestWallet(page, { account: sc.holders.depositor });
+  await page.route("**/snapshot/**", (route) => route.abort());
+  await page.goto(servers().claiming);
+  await connect(page);
+  await expect(page.getByTestId("phase")).toHaveText("Claiming");
+  await expect(page.getByTestId("snapshot-error")).toBeVisible();
+  await expect(page.getByTestId("claim")).toBeVisible();
+  await expect(page.getByTestId("late-send")).toHaveCount(0);
+  await shot(page, "14-holder-claim-without-snapshot");
 });
 
 test("Claiming: the depositor claims, and the burn warning shows", async ({ page }) => {

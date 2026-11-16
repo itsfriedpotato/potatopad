@@ -131,3 +131,15 @@ describe("page audit round 1, L-3: a receipt that doesn't come in time", () => {
     expect((r as { message: string }).message).toMatch(/may still land/);
   });
 });
+
+describe("page audit round 2, L-2: a replaced transaction", () => {
+  test("cancelled in the wallet is not reported as done, though the replacement's receipt succeeded", async () => {
+    const { sendChecked } = await import("./send");
+    const hash = `0x${"ef".repeat(32)}` as Hex;
+    const read = { simulateContract: async () => ({ request: {} }), waitForTransactionReceipt: async (o: { onReplaced?: (r: { reason: string }) => void }) => { o.onReplaced?.({ reason: "cancelled" }); return { status: "success", transactionHash: `0x${"00".repeat(32)}` }; } };
+    const wallet = { getChainId: async () => 5042, writeContract: async () => hash };
+    const r = await sendChecked({ read: read as never, wallet: wallet as never, chain: {} as never, account: a(1), address: a(2), abi: [], functionName: "claim", args: [] });
+    expect(r.ok).toBe(false);
+    expect((r as { message: string }).message).toMatch(/cancelled this transaction/);
+  });
+});

@@ -12,7 +12,7 @@ import { safeMessage } from "@tools/lib.js";
 import { MIGRATION_ABI } from "./abi";
 import { ARC_CHAIN_ID } from "./arc";
 
-export type Verdict = { ok: true } | { ok: false; reason: string };
+export type Verdict = { ok: true } | { ok: false; reason: string; transient?: boolean };
 const no = (reason: string): Verdict => ({ ok: false, reason });
 
 /** The wallet must be on Arc. Checked before every send too (viem's writeContract also asserts the chain). */
@@ -62,7 +62,7 @@ export async function verifyMigration(client: PublicClient, migration: Address, 
     if (problem) return no(problem);
     return { ok: true };
   } catch (error) {
-    return no(`the migration couldn't be read: ${safeMessage(error)}`);
+    return { ok: false, transient: true, reason: `the migration couldn't be read: ${safeMessage(error)}` };
   }
 }
 
