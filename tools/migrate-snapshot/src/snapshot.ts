@@ -36,6 +36,7 @@ import {
   fetchInChunks,
   KAIRO_V3_POOL,
   lpCredits,
+  ownerOrBurned,
   partition,
   readExclusions,
   reconcileWithChain,
@@ -155,15 +156,13 @@ async function scanPool(a: { client: PublicClient; token: Address; pool: Address
   const tokenIds = tokenIdsForMints(managed, receipts);
 
   const valued = await inBatches(tokenIds, async (tokenId): Promise<LpPosition | null> => {
-    let owner: Address;
-    try {
-      owner = getAddress(await client.readContract({ address: npm, abi: NPM, functionName: "ownerOf", args: [tokenId], ...at }));
-    } catch {
-      // Burned by the snapshot block: positions() must agree, or the read failed for some other reason.
-      const gone = await client.readContract({ address: npm, abi: NPM, functionName: "positions", args: [tokenId], ...at }).then(() => false, () => true);
-      if (gone) return null;
-      throw new ReplayError(`ownerOf(${tokenId}) failed on ${npm} at block ${snapshotBlock}, though the position exists`);
-    }
+    // Burned by the snapshot block only if ownerOf and positions both revert; an endpoint failure is retried, then stops the run.
+    const owner = await ownerOrBurned(
+      tokenId,
+      () => client.readContract({ address: npm, abi: NPM, functionName: "ownerOf", args: [tokenId], ...at }),
+      () => client.readContract({ address: npm, abi: NPM, functionName: "positions", args: [tokenId], ...at }),
+    );
+    if (owner === null) return null;
     const p = await read<readonly [bigint, Address, Address, Address, number, number, number, bigint, bigint, bigint, bigint, bigint]>(npm, NPM, "positions", [tokenId]);
     const [, , p0, p1, pFee, , , liquidity, , , owed0, owed1] = p;
     if (getAddress(p0) !== getAddress(token0) || getAddress(p1) !== getAddress(token1) || pFee !== fee) throw new ReplayError(`position ${tokenId} is in ${p0}/${p1} fee ${pFee}, not this pool, though its Mint was on ${pool}`);

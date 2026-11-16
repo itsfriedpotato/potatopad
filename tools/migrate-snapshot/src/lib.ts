@@ -329,3 +329,38 @@ export async function fetchInChunks<T>(
   }
   return out;
 }
+
+/** True when the call reached the contract and it reverted, as opposed to the endpoint failing (viem's error names, through every cause). */
+export function isRevert(error: unknown): boolean {
+  for (let e = error as { name?: unknown; cause?: unknown } | undefined, depth = 0; e && depth < 10; e = e.cause as typeof e, depth++) {
+    if (e.name === "ContractFunctionRevertedError" || e.name === "ExecutionRevertedError" || e.name === "RawContractError") return true;
+  }
+  return false;
+}
+
+const REVERTED = Symbol("reverted");
+/** The read, retried on every endpoint failure (withRetry), with a revert as an answer rather than an error. */
+async function readOrRevert<T>(label: string, fn: () => Promise<T>): Promise<T | typeof REVERTED> {
+  return withRetry(label, async () => {
+    try {
+      return await fn();
+    } catch (error) {
+      if (isRevert(error)) return REVERTED;
+      throw error;
+    }
+  });
+}
+
+/**
+ * Who owns a manager position at the snapshot block, or null only if it was burned by then: ownerOf AND positions both revert.
+ * M1.8: this used to read any failure of either as "burned", so a rate limit or a 503 dropped a live position, and the pool's
+ * account then showed 52.8M KAIRO unexplained where an earlier run at the same block showed 143.7. Every endpoint failure is now
+ * retried and, if it persists, stops the run (ReplayError). It never drops a position.
+ */
+export async function ownerOrBurned(tokenId: bigint, readOwner: () => Promise<Address>, readPositions: () => Promise<unknown>): Promise<Address | null> {
+  const owner = await readOrRevert(`ownerOf ${tokenId}`, readOwner);
+  if (owner !== REVERTED) return getAddress(owner);
+  const position = await readOrRevert(`positions ${tokenId}`, readPositions);
+  if (position === REVERTED) return null;
+  throw new ReplayError(`ownerOf(${tokenId}) reverted, though the manager still has the position`);
+}
