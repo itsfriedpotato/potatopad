@@ -25,7 +25,7 @@ export function buildTree(entries: readonly Entry[]) {
   return { root: tree[0], proofOf, leaves };
 }
 
-/** A proofs.json in migrate-snapshot's shape (parseSnapshot's), with decision "none" and no LP credits. */
+/** A proofs.json in migrate-snapshot's shape (parseSnapshot's, M1.8: with its excluded list), with decision "none" and no LP credits. */
 export function snapshotFile(a: { chainId: number; token: Address; snapshotBlock: bigint; entries: readonly Entry[]; totalSupply: bigint; pool: Address; positionManager: Address }): string {
   const t = buildTree(a.entries);
   const included = a.entries.reduce((s, e) => s + e.balance, 0n);
@@ -39,6 +39,9 @@ export function snapshotFile(a: { chainId: number; token: Address; snapshotBlock
       includedTotal: included.toString(),
       excludedTotal: (a.totalSupply - included).toString(),
       totalSupply: a.totalSupply.toString(),
+      // M1.8: proofs.json lists its exclusions (parseSnapshot requires the field). This fixture's four leaves are a sample, so the rest of
+      // the supply sits on one stated row; the page doesn't check exclusions against the chain, open-check does.
+      excluded: [{ address: getAddress(a.pool), balance: (a.totalSupply - included).toString(), reason: "e2e fixture: everyone outside these leaves" }],
       holders: a.entries.map((e) => ({ address: getAddress(e.address), balance: e.balance.toString(), proof: t.proofOf(e.address) })),
       otherLp: { decision: "none", pool: a.pool, positionManager: a.positionManager, kairoOutsideExcluded: "0", positions: [], credits: [] },
       reconciled: { addresses: a.entries.length, logs: 0 },
