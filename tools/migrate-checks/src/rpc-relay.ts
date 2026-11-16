@@ -21,6 +21,36 @@ export const freePort = () =>
     });
   });
 
+/**
+ * Paced forwarding (M1.8): a fork asks for state in bursts, and a rate-limited endpoint answers HTTP 429 or JSON-RPC -32005, which
+ * arc-anvil turns into a failed proof. At most MAX_IN_FLIGHT requests go upstream at once, and a rate-limited answer is retried
+ * after a growing wait. Every request is a read (relayAllows), so sending it again changes nothing.
+ */
+const MAX_IN_FLIGHT = 4;
+const RATE_LIMIT_RETRIES = 10;
+let inFlight = 0;
+const waiting: Array<() => void> = [];
+const acquire = () => (inFlight < MAX_IN_FLIGHT ? (inFlight++, Promise.resolve()) : new Promise<void>((ok) => waiting.push(() => (inFlight++, ok()))));
+const release = () => {
+  inFlight--;
+  waiting.shift()?.();
+};
+const isRateLimited = (status: number, body: string) => status === 429 || /"code"\s*:\s*-32005/.test(body);
+
+async function forward(url: string, body: string): Promise<{ status: number; answer: Buffer }> {
+  await acquire();
+  try {
+    for (let attempt = 0; ; attempt++) {
+      const upstream = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body });
+      const answer = Buffer.from(await upstream.arrayBuffer());
+      if (!isRateLimited(upstream.status, answer.toString("utf8")) || attempt >= RATE_LIMIT_RETRIES) return { status: upstream.status, answer };
+      await new Promise((r) => setTimeout(r, Math.min(500 * 2 ** attempt, 8_000) + Math.floor(Math.random() * 250)));
+    }
+  } finally {
+    release();
+  }
+}
+
 export async function startRelay(url: string): Promise<{ url: string; server: Server }> {
   const port = await freePort();
   const path = `/${randomUUID()}`;
@@ -40,9 +70,8 @@ export async function startRelay(url: string): Promise<{ url: string; server: Se
         const calls = (Array.isArray(parsed) ? parsed : [parsed]) as Array<{ method?: unknown }>;
         if (!calls.every((c) => relayAllows(c?.method))) return refuse(403);
         // Re-serialized: forwarding the raw body would let a duplicate or differently cased key hide a write from the check above.
-        const upstream = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(parsed) });
-        const answer = Buffer.from(await upstream.arrayBuffer());
-        if (!res.headersSent) res.writeHead(upstream.status, { "content-type": "application/json" });
+        const { status, answer } = await forward(url, JSON.stringify(parsed));
+        if (!res.headersSent) res.writeHead(status, { "content-type": "application/json" });
         res.end(answer);
       } catch {
         refuse(502);

@@ -96,7 +96,8 @@ export async function execThroughSafe(rpc: Fork["rpc"], client: PublicClient, sa
     await rpc("anvil_impersonateAccount", [from]);
     await rpc("anvil_setBalance", [from, FUEL]);
     const tx = (await rpc("eth_sendTransaction", [{ from, to, data, gas: EXEC_GAS }])) as Hex;
-    return client.waitForTransactionReceipt({ hash: tx, timeout: 300_000 });
+    // M1.8: 15 minutes. A launch on a fork of a rate-limited endpoint reads a lot of cold state through the paced relay.
+    return client.waitForTransactionReceipt({ hash: tx, timeout: 900_000 });
   };
   for (const owner of signers.slice(0, -1)) {
     const r = await send(owner, safe, encodeFunctionData({ abi: SAFE_ABI, functionName: "approveHash", args: [hash] }));

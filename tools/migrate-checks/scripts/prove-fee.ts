@@ -181,7 +181,7 @@ async function main() {
   const fee = (proceeds * 250n) / 10_000n;
   console.log(`  the sale paid ${proceeds} raw USDC, so the fee is ${fee} raw`);
 
-  const planObject = (o: Record<string, unknown> = {}) => ({ name: "Kairo Reborn", symbol: "KAIRO2", payoutWallet: TEAM, feeWallet: FEE_WALLET, migration: mig, migrationDeployTx: deployTx, safe, portal, saleTx: sale.transactionHash, slippageMarginBps: 50, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: "1000000", maxLaunchFeeRaw: "2000000", deadlineWindowSeconds: "86400", snipeList: [], ...o });
+  const planObject = (o: Record<string, unknown> = {}) => ({ name: "Kairo Reborn", symbol: "KAIRO2", payoutWallet: TEAM, feeWallet: FEE_WALLET, migration: mig, migrationDeployTx: deployTx, safe, portal, saleTx: sale.transactionHash, slippageMarginBps: 50, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: "1000000", maxLaunchFeeRaw: "2000000", deadlineWindowSeconds: "86400", snipeList: [], allowedModules: r.allowedModules, ...o });
   const step7 = (o: unknown, plan: Record<string, unknown> = {}, extra: string[] = []) => tool("check-launch", ["--step7", write(o), "--plan", write(planObject(plan)), ...extra]);
   const flatFee = (data: Hex, o: Record<string, unknown> = {}) => ({ to: USDC, value: "0", data, operation: 0, ...o });
   /** The launch's calldata for what the Safe holds now, approved. `leave` stays in the Safe. */

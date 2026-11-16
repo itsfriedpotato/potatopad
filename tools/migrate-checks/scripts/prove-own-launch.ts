@@ -8,7 +8,7 @@
  * reads to it. Prerequisite: `forge build` in contracts-migrate, and arc-anvil at ~/.arc-foundry/v0.8.0-2/bin (or ARC_ANVIL).
  */
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,7 +16,8 @@ import { concatHex, decodeFunctionData, encodeAbiParameters, encodeDeployData, e
 import { LAUNCHED_TOPIC, PORTAL_EVENTS } from "../src/own-launch.js";
 import { exitAfterStopping, startArcFork } from "./arc-fork-node.js";
 import { TSX_NODE } from "./children.js";
-import { deployPortal9Line, PM, PORTAL, TEAM, USDC, type SendTx } from "./portal9-line.js";
+import { readModules } from "../src/safe-modules.js";
+import { LIVE_BLOCK, LIVE_SAFE, livePortal9Line, PM, PORTAL, TEAM, USDC, type SendTx } from "./portal9-line.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..");
@@ -27,13 +28,12 @@ const TOKEN_MOCK = artifact("MockERC20.sol", "MockERC20");
 const IMPOSTOR = artifact("MockSwapVenues.sol", "MockPortal");
 const tmp = mkdtempSync(join(tmpdir(), "own-launch-"));
 
-const PIN = 29_194_401n;
+const PIN = LIVE_BLOCK; // M1.8 (DD2): the live line, at its real addresses
 const KAIRO = getAddress("0x3EAd4E80e9e5bC0e01682D7Ee74C4881b040D3EA");
 const KAIRO_POOL = getAddress("0xe59c7FaDA87C866cfFC9261c4E7Cb19848f0F3Db");
-const HOLDER = getAddress("0x34Ba6e273D8B41D02920864f0AEf0F5EB9f9474E"); // a real holder at the pin, from the W6 review
+const HOLDER = getAddress("0x34Ba6e273D8B41D02920864f0AEf0F5EB9f9474E"); // a real holder, from the W6 review
 const USDC_FUNDER = getAddress("0x000000000000000000000000000000000000f00d");
 const DEPLOYER = getAddress("0x000000000000000000000000000000000000de91");
-const LINE_SAFE = getAddress("0x0000000000000000000000000000000000005afe");
 const SIGNER = getAddress("0x00000000000000000000000000000000000051e1");
 const STRANGER = getAddress("0x00000000000000000000000000000000000bad01");
 const SAFE_FACTORY = getAddress("0xa6B71E26C5e0845f74c812102Ca7114b6a896AB2");
@@ -90,16 +90,44 @@ async function main() {
   // then run it ahead of now, which the freshness check allows.
   await raw("evm_setNextBlockTimestamp", [Math.floor(Date.now() / 1000)]);
   await raw("evm_mine", []);
-  for (const a of [DEPLOYER, LINE_SAFE, SIGNER, STRANGER, HOLDER]) await raw("anvil_setBalance", [a, "0x3635C9ADC5DEA00000"]);
+  for (const a of [DEPLOYER, SIGNER, STRANGER, HOLDER]) await raw("anvil_setBalance", [a, "0x3635C9ADC5DEA00000"]);
   await raw("anvil_setBalance", [USDC_FUNDER, `0x${(5_000_000n * 10n ** 18n).toString(16)}`]);
 
-  const line = await deployPortal9Line({ tx, deployer: DEPLOYER, lineSafe: LINE_SAFE });
+  const line = await livePortal9Line({ read: (address, abi, functionName) => client.readContract({ address, abi, functionName } as never) });
   const { portal, hookFactory } = line;
-  pass(`the Portal 9 line from the pinned bytecode, on Arc's real PoolManager and USDC: Portal ${portal}`);
+  // The registry's admin is the pinned Safe: a quote is admitted by impersonating it on the fork (no key).
+  const admitQuote = (quote: Address) => tx(LIVE_SAFE, line.reg, encodeFunctionData({ abi: parseAbi(["function admitQuote(address,uint8,bool,uint256,uint8)"]), functionName: "admitQuote", args: [quote, 0, true, 1_000_000n, 0] }), `admitQuote ${quote}`);
+  // DD3: plan-step10 needs --plan stating the owner Safe's modules: the real Safe's two, which this proof leaves in place.
+  const planFile = join(tmp, "plan.json");
+  writeFileSync(planFile, JSON.stringify({ allowedModules: await readModules(client, LIVE_SAFE) }));
+  pass(`the LIVE Portal 9 line ${portal} at block ${PIN}, on Arc's real PoolManager and USDC`);
 
-  // ---- real Safes, from Arc's own singletons and factory
-  let saltNonce = 0n;
+  // ---- DD2: the planner takes only the pinned Safe on Arc. Each owner Safe below is therefore the REAL Safe's address, made on this
+  // fork into the Safe the case needs: a 1-of-1 Safe owned by SIGNER, on the case's singleton, with its fallback handler. That rewrites
+  // the real Safe's owners, threshold, singleton and handler ON THE FORK ONLY (the live rehearsal, rehearse-live.ts, changes none of
+  // them). Its proxy code, nonce and modules stay. Strangers' Safes, and the nested case's parent, are fresh Safes from Arc's factory.
+  const OWNERS_SLOT = 2n;
+  const HANDLER_SLOT = "0x6c9a6c4a39284e37ed1cf53d337577d14212a4870fb976a4366c693b939918d5" as Hex;
+  const SENTINEL = getAddress("0x0000000000000000000000000000000000000001");
+  const word = (v: bigint) => `0x${v.toString(16).padStart(64, "0")}` as Hex;
+  const ownerSlot = (o: Address) => keccak256(encodeAbiParameters(parseAbiParameters("address,uint256"), [o, OWNERS_SLOT]));
+  const setSlot = (slot: Hex, v: bigint) => raw("anvil_setStorageAt", [LIVE_SAFE, slot, word(v)]);
   const newSafe = async (singleton: Address, fallbackHandler: Address = ZERO) => {
+    const owners = await client.readContract({ address: LIVE_SAFE, abi: parseAbi(["function getOwners() view returns (address[])"]), functionName: "getOwners" });
+    for (const o of [SENTINEL, ...owners]) await setSlot(ownerSlot(getAddress(o)), 0n);
+    await setSlot(ownerSlot(SENTINEL), BigInt(SIGNER));
+    await setSlot(ownerSlot(SIGNER), BigInt(SENTINEL));
+    await setSlot(word(3n), 1n); // ownerCount
+    await setSlot(word(4n), 1n); // threshold
+    await setSlot(word(0n), BigInt(singleton));
+    await setSlot(HANDLER_SLOT, BigInt(fallbackHandler));
+    const got = await client.readContract({ address: LIVE_SAFE, abi: parseAbi(["function getOwners() view returns (address[])"]), functionName: "getOwners" });
+    assert(got.length === 1 && getAddress(got[0]) === SIGNER, "the pinned Safe wasn't made 1-of-1 SIGNER on the fork");
+    return LIVE_SAFE;
+  };
+  // ---- strangers' Safes, from Arc's own singletons and factory
+  let saltNonce = 0n;
+  const newStrangerSafe = async (singleton: Address, fallbackHandler: Address = ZERO) => {
     const initializer = encodeFunctionData({ abi: SAFE, functionName: "setup", args: [[SIGNER], 1n, ZERO, "0x", fallbackHandler, ZERO, 0n, ZERO] });
     const r = await tx(SIGNER, SAFE_FACTORY, encodeFunctionData({ abi: FACTORY, functionName: "createProxyWithNonce", args: [singleton, initializer, saltNonce++] }), "create a Safe");
     const [created] = parseEventLogs({ abi: FACTORY, eventName: "ProxyCreation", logs: r.logs });
@@ -179,7 +207,8 @@ async function main() {
   };
   const planner = async (args: string[], o: { keepLineSafe?: boolean } = {}) => {
     if (!o.keepLineSafe) await setLineSafe(getAddress(args[args.indexOf("--safe") + 1]));
-    const r = spawnSync(process.execPath, [...TSX_NODE, "src/plan-step10.ts", ...args], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
+    const full = args.includes("--preflight") || args.includes("--plan") ? args : [...args, "--plan", planFile];
+    const r = spawnSync(process.execPath, [...TSX_NODE, "src/plan-step10.ts", ...full], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
     assert(!(r.stdout + r.stderr).includes(upstream), "the upstream URL reached the output");
     return r;
   };
@@ -222,7 +251,7 @@ async function main() {
   assert(lookAlikeHeld > 0n, "the look-alike's tokens should sit in the Safe");
 
   // ---- a stranger's Safe naming our Safe as the payout wallet: the event's creator is then our Safe (AF-101, AF-121)
-  const strangerSafe = await newSafe(SAFE_L2_141);
+  const strangerSafe = await newStrangerSafe(SAFE_L2_141);
   const posing = await prepareLaunch(strangerSafe, USDC, "POSE", { payoutWallet: own.safe, recipient: own.safe });
   await fundUsdc(strangerSafe, OPENING_BUY + posing.seed);
   await safeExec(strangerSafe, USDC, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [portal, OPENING_BUY + posing.seed] }), "approve");
@@ -232,7 +261,7 @@ async function main() {
 
   // ---- our Safe's launch on a non-USDC quote
   const otherQuote = getAddress((await tx(DEPLOYER, null, encodeDeployData({ abi: TOKEN_MOCK.abi, bytecode: TOKEN_MOCK.bytecode.object, args: [6, 0n] }), "another quote")).contractAddress!);
-  await line.admitQuote(otherQuote);
+  await admitQuote(otherQuote);
   const nonUsdc = await prepareLaunch(own.safe, otherQuote, "NUSD");
   await tx(DEPLOYER, otherQuote, encodeFunctionData({ abi: ERC20, functionName: "mint", args: [own.safe, OPENING_BUY + nonUsdc.seed] }), "fund the other quote");
   await safeExec(own.safe, otherQuote, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [portal, OPENING_BUY + nonUsdc.seed] }), "approve the other quote");
@@ -345,7 +374,7 @@ async function main() {
 
   // ---- round 2 M-2: legitimate shapes a Safe might really use. The owner's own signer is a Safe, and a batch executor.
   const child = await newSafe(SAFE_L2_141);
-  const parent = await newSafe(SAFE_L2_141);
+  const parent = await newStrangerSafe(SAFE_L2_141);
   await safeExec(child, child, encodeFunctionData({ abi: SAFE, functionName: "swapOwner", args: ["0x0000000000000000000000000000000000000001", SIGNER, parent] }), "make the parent the owner");
   const viaParent: Exec = (to, data, what) => tx(SIGNER, parent, execData(child, execData(to, data, 0n, parent)), what);
   const nestedMigration = await newMigration(child, { exec: viaParent });
@@ -353,6 +382,8 @@ async function main() {
   await fundUsdc(child, OPENING_BUY + nested.seed);
   await viaParent(USDC, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [portal, OPENING_BUY + nested.seed] }), "approve");
   const nestedTx = await viaParent(portal, nested.data, "the nested launch");
+  // Back to SIGNER, so the cases after this one execute as before (the planner reads the owners at its own block).
+  await viaParent(child, encodeFunctionData({ abi: SAFE, functionName: "swapOwner", args: ["0x0000000000000000000000000000000000000001", parent, SIGNER] }), "SIGNER back as the owner");
 
   const executed = await newSafe(SAFE_L2_141);
   const executedMigration = await newMigration(executed);
@@ -464,9 +495,12 @@ async function main() {
   pass("the same event from a contract that isn't the Portal, naming and executed by our Safe: refused, NO_LAUNCH_EVENT");
   refused(await planner(planArgs(mig, token, held, `0x${"cd".repeat(32)}`)), "TX_NOT_FOUND", "unknown hash");
   pass("a hash the chain doesn't know: refused, TX_NOT_FOUND");
-  const earlier = runs[1];
-  refused(await planner(planArgs(earlier.mig, token, held, launch.transactionHash)), "LAUNCHER_NOT_OWNER", "another Safe's migration");
-  pass("our Safe's launch against a migration another Safe owns: refused, LAUNCHER_NOT_OWNER");
+  // DD2: every owner Safe here is the pinned one, so "another Safe's migration" is a stranger Safe's, cited with the pinned --safe.
+  const strangerOwned = await tx(DEPLOYER, null, encodeDeployData({ abi: MIG.abi, bytecode: MIG.bytecode.object, args: [KAIRO, USDC, KAIRO_POOL, portal, strangerSafe, DEPOSIT_WINDOW, 90n * 86400n, 2500, 30n * 86400n] }), "a stranger Safe's migration");
+  migInfo.set(getAddress(strangerOwned.contractAddress!), { safe: LIVE_SAFE, deployTx: strangerOwned.transactionHash, saleTx: migInfo.get(mig)!.saleTx });
+  const otherOwned = await planner(planArgs(getAddress(strangerOwned.contractAddress!), token, held, launch.transactionHash));
+  assert(otherOwned.status === 2 && /OWNER_NOT_SAFE/.test(otherOwned.stderr), `another Safe's migration: exit ${otherOwned.status}, ${otherOwned.stderr}`);
+  pass("our Safe's launch against a migration a stranger's Safe owns: refused, OWNER_NOT_SAFE");
 
   // ---- round 1 findings
   const lockedHeld = await balance(locked.token, locked.safe);
@@ -491,8 +525,8 @@ async function main() {
   assert(cloneRun.status === 2 && /MIGRATION_CODE/.test(cloneRun.stderr), `clone: exit ${cloneRun.status}, ${cloneRun.stderr}${cloneRun.stdout}`);
   pass("M-2: a stranger's clone of a real migration, answering every getter: refused, MIGRATION_CODE");
   const wrongPortal = await planner(planArgs(mig, token, held, launch.transactionHash).map((v) => (v === portal ? impostor : v)));
-  assert(wrongPortal.status === 2 && /PORTAL_MISMATCH/.test(wrongPortal.stderr), `portal: exit ${wrongPortal.status}, ${wrongPortal.stderr}`);
-  pass("M-2: --portal that isn't the migration's: refused, PORTAL_MISMATCH");
+  assert(wrongPortal.status === 2 && /PORTAL_NOT_PINNED/.test(wrongPortal.stderr), `portal: exit ${wrongPortal.status}, ${wrongPortal.stderr}`);
+  pass("M-2 / DD2: --portal that isn't the migration's, nor the pinned Portal: refused, PORTAL_NOT_PINNED (on Arc the pin is checked first)");
 
   // ---- round 2
   const needs = (r: Awaited<ReturnType<typeof planner>>, pattern: RegExp, what: string) => {
@@ -514,21 +548,28 @@ async function main() {
   needs(await planner([...planArgs(taxed.mig, taxed.token, taxedHeld, taxed.launch.transactionHash), "--ack-launch-terms", "100,100,0,0"]), /Z2 TERMS_NOT_RUNBOOK/, "the same, stated wrongly: refused");
   passes(await planner([...planArgs(taxed.mig, taxed.token, taxedHeld, taxed.launch.transactionHash), "--ack-launch-terms", "100,200,0,0"]), "round 2 M-2: the same, stated exactly: exit 0, because the launch can't be repeated");
   needs(await planner(planArgs(shortClaimMigration.mig, token, held, launch.transactionHash)), /MIGRATION_IMMUTABLES: claimDuration/, "round 2 M-3: a genuine migration with a one-day claim window: refused, MIGRATION_IMMUTABLES");
-  needs(await planner(planArgs(mig, token, held, launch.transactionHash).map((v, i, all) => (all[i - 1] === "--safe" ? STRANGER : v))), /OWNER_NOT_SAFE/, "round 2 M-3: --safe that isn't the owner: refused, OWNER_NOT_SAFE");
-  await setLineSafe(runs[1].safe);
-  needs(await planner(planArgs(mig, token, held, launch.transactionHash), { keepLineSafe: true }), /OWNER_NOT_LINE_SAFE/, "round 2 M-3: an owner that isn't the Portal's admin Safe (Y7): refused, OWNER_NOT_LINE_SAFE");
+  needs(await planner(planArgs(mig, token, held, launch.transactionHash).map((v, i, all) => (all[i - 1] === "--safe" ? STRANGER : v))), /SAFE_NOT_PINNED/, "round 2 M-3 / DD2: --safe that isn't the pinned Safe: refused, SAFE_NOT_PINNED");
+  await setLineSafe(strangerSafe);
+  needs(await planner(planArgs(mig, token, held, launch.transactionHash), { keepLineSafe: true }), /LINE_SAFE_NOT_PINNED/, "round 2 M-3 / DD2: the live line naming another Safe (rewritten on the fork): refused, LINE_SAFE_NOT_PINNED");
+  {
+    const empty = join(tmp, "plan-empty.json");
+    writeFileSync(empty, JSON.stringify({ allowedModules: [] }));
+    await setLineSafe(safe);
+    needs(await planner([...planArgs(mig, token, held, launch.transactionHash), "--plan", empty], { keepLineSafe: true }), /MODULES_NOT_STATED/, "DD3: a plan stating [] while the real Safe has two modules: refused, MODULES_NOT_STATED");
+  }
 
   // ---- round 4 M-1: --preflight, in any phase, before anything irreversible
   const preflightArgs = (m: Address) => ["--preflight", "--migration", m, "--safe", migInfo.get(m)!.safe, "--portal", portal, "--migration-deploy-tx", migInfo.get(m)!.deployTx];
   await setLineSafe(safe);
   const preflightGood = spawnSync(process.execPath, [...TSX_NODE, "src/plan-step10.ts", ...preflightArgs(mig)], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
   assert(preflightGood.status === 0 && /PREFLIGHT OK/.test(preflightGood.stdout), `preflight: ${preflightGood.status} ${preflightGood.stderr}`);
-  assert(/phase 2 /.test(preflightGood.stdout) && /claimDuration 7776000 s, 90 days/.test(preflightGood.stdout) && /THE PORTAL IS NOT PINNED/.test(preflightGood.stdout), "round 5 M-2: preflight must print the phase, every immutable and the Portal caveat");
+  assert(/phase 2 /.test(preflightGood.stdout) && /claimDuration 7776000 s, 90 days/.test(preflightGood.stdout) && !/NOT PINNED/.test(preflightGood.stdout) && /Pinned \(PRD v1\.9 DD2\)/.test(preflightGood.stdout), "round 5 M-2: preflight must print the phase, every immutable and the Portal caveat");
   pass("round 4 M-1: --preflight on a good deployment: exit 0, with no launch to cite yet");
   await setLineSafe(shortClaim);
   needs(await planner(preflightArgs(shortClaimMigration.mig), { keepLineSafe: true }), /MIGRATION_IMMUTABLES: claimDuration/, "round 4 M-1: --preflight on a one-day claim window: refused before anything irreversible");
-  await setLineSafe(runs[1].safe);
-  needs(await planner(preflightArgs(mig), { keepLineSafe: true }), /OWNER_NOT_LINE_SAFE/, "round 4 M-1: --preflight on an owner that isn't the Portal's admin Safe: refused before anything irreversible");
+  await setLineSafe(strangerSafe);
+  needs(await planner(preflightArgs(mig), { keepLineSafe: true }), /LINE_SAFE_NOT_PINNED/, "round 4 M-1 / DD2: --preflight with the line naming another Safe: refused before anything irreversible");
+  await setLineSafe(safe);
   needs(await planner(preflightArgs(forged), { keepLineSafe: true }), /MIGRATION_PROVENANCE/, "round 4 M-1: --preflight on the forgery: refused");
   const preflightMixed = spawnSync(process.execPath, [...TSX_NODE, "src/plan-step10.ts", ...preflightArgs(mig), "--new-token", token], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
   assert(preflightMixed.status === 1, `--preflight with a plan's inputs: ${preflightMixed.status}`);

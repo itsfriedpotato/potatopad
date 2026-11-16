@@ -1,19 +1,29 @@
 /**
- * The fork both AA proofs share: arc-anvil on Arc at the M1.1 pin, so Arc's real USDC runs, with the Portal 9 line from the pinned
- * bytecode, real KAIRO and its real pool, and real Safes from Arc's own singletons and factory. Everything is sent to the local fork,
- * by impersonation, so no key exists. ARC_RPC_URL only serves reads to it, through the read-only relay.
+ * The fork the rig proofs share: arc-anvil on Arc at LIVE_BLOCK, so Arc's real USDC runs, with the LIVE Portal 9 line at its real
+ * address, real KAIRO and its real pool, and the REAL owner Safe (PRD v1.9 DD2: on chain 5042 the tools refuse any other Portal or
+ * Safe). The real Safe executes through its own execTransaction, its real owners approving by impersonation: no key exists, and its
+ * owners and threshold are not changed. Strangers' Safes come from Arc's own singletons and factory. Everything is sent to the local
+ * fork. ARC_RPC_URL only serves reads to it, through the read-only relay.
+ *
+ * The real Safe holds 30 USDC of protocol money at LIVE_BLOCK. The rig zeroes it on the fork, so each proof's exact-amount checks see
+ * only the proof's money (the live rehearsal, scripts/rehearse-live.ts, keeps it and states it instead).
+ *
+ * DD3: every Safe-transaction tool needs --plan with allowedModules. `tool()` adds `--plan <the rig's plan file>`, which states the
+ * real Safe's live modules, read at the fork block, unless the call passes its own --plan or { noPlan: true }; it prints that it did.
  * Prerequisite: `forge build` in contracts-migrate, and arc-anvil at ~/.arc-foundry/v0.8.0-2/bin (or ARC_ANVIL).
  */
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { concatHex, encodeAbiParameters, encodeDeployData, encodeFunctionData, getAddress, keccak256, parseAbi, parseAbiParameters, parseEventLogs, type Abi, type Address, type Hex, type PublicClient, type TransactionReceipt } from "viem";
 import { execThroughSafe } from "../src/fork-sim.js";
+import { readModules } from "../src/safe-modules.js";
 import { plainCall, SAFE_ABI, type SafeCall } from "../src/safe-tx.js";
 import { exitAfterStopping, startArcFork, stopArcFork } from "./arc-fork-node.js";
 import { TSX_NODE } from "./children.js";
-import { deployPortal9Line, PORTAL, TEAM, USDC, type SendTx } from "./portal9-line.js";
+import { LIVE_BLOCK, LIVE_SAFE, livePortal9Line, PORTAL, TEAM, USDC, type SendTx } from "./portal9-line.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const root = resolve(here, "..");
@@ -21,12 +31,13 @@ const contracts = resolve(root, "../../contracts-migrate");
 const artifact = (file: string, name: string) => JSON.parse(readFileSync(join(contracts, "out", file, `${name}.json`), "utf8"));
 export const MIG = artifact("ArgusMigration.sol", "ArgusMigration");
 
-export const PIN = 29_194_401n;
+/** The fork block. Was the M1.1 pin (29,194,401), before Portal 9 existed on Arc; now the live line's block (M1.8, DD2). */
+export const PIN = LIVE_BLOCK;
 export const KAIRO = getAddress("0x3EAd4E80e9e5bC0e01682D7Ee74C4881b040D3EA");
 export const KAIRO_POOL = getAddress("0xe59c7FaDA87C866cfFC9261c4E7Cb19848f0F3Db");
 export const ROUTER = getAddress("0x53BF6B0684Ec7eF91e1387Da3D1a1769bC5A6F77");
-export const HOLDER = getAddress("0x34Ba6e273D8B41D02920864f0AEf0F5EB9f9474E"); // a real holder at the pin, from the W6 review
-export const WHALE = getAddress("0x00000000Cf1cD5867BE5D90B99A6EBd683BC031c"); // a real holder of over 13M at the pin, from prove:sell-floor
+export const HOLDER = getAddress("0x34Ba6e273D8B41D02920864f0AEf0F5EB9f9474E"); // a real holder, from the W6 review
+export const WHALE = getAddress("0x00000000Cf1cD5867BE5D90B99A6EBd683BC031c"); // a real holder of over 13M, from prove:sell-floor
 export const USDC_FUNDER = getAddress("0x000000000000000000000000000000000000f00d");
 export const DEPLOYER = getAddress("0x000000000000000000000000000000000000de91");
 export const SIGNER_A = getAddress("0x00000000000000000000000000000000000051e1");
@@ -61,7 +72,7 @@ export async function startRig() {
   const raw = (method: string, params: unknown[]) => client.request({ method: method as never, params: params as never }) as Promise<unknown>;
   const send = async (from: Address, to: Address | null, data: Hex) => {
     const hash = (await raw("eth_sendTransaction", [{ from, ...(to ? { to } : {}), data, gas: "0x1BA8140" }])) as Hex;
-    return client.waitForTransactionReceipt({ hash, timeout: 300_000 });
+    return client.waitForTransactionReceipt({ hash, timeout: 900_000 });
   };
   const tx: SendTx = async (from, to, data, what) => {
     const receipt = await send(from, to, data);
@@ -91,15 +102,18 @@ export async function startRig() {
   };
   const fundUsdc = (to: Address, amount: bigint) => tx(USDC_FUNDER, USDC, encodeFunctionData({ abi: ERC20, functionName: "transfer", args: [to, amount] }), "fund USDC");
 
-  const firstSafe = await newSafe();
-  // The line's admin calls are sent from this Safe by impersonation, so it needs gas. On Arc gas is USDC, so that's taken back after.
-  await raw("anvil_setBalance", [firstSafe, "0x3635C9ADC5DEA00000"]);
-  const line = await deployPortal9Line({ tx, deployer: DEPLOYER, lineSafe: firstSafe });
-  await raw("anvil_setBalance", [firstSafe, "0x0"]);
+  const line = await livePortal9Line({ read: (address, abi, functionName) => client.readContract({ address, abi, functionName } as never) });
   const { portal, hookFactory, lineControl } = line;
-  console.log(`  the Portal 9 line from the pinned bytecode, on Arc's real PoolManager and USDC: Portal ${portal}, its admin Safe ${firstSafe}`);
+  const firstSafe = LIVE_SAFE;
+  // Arc's native coin is USDC: zero the real Safe's 30 USDC on the fork so each proof's exact checks see only its own money.
+  await raw("anvil_setBalance", [firstSafe, "0x0"]);
+  const allowedModules = await readModules(client, firstSafe);
+  const planDir = mkdtempSync(join(tmpdir(), "rig-plan-"));
+  const planFile = join(planDir, "plan.json");
+  writeFileSync(planFile, JSON.stringify({ allowedModules }));
+  console.log(`  the LIVE Portal 9 line ${portal} on Arc's real PoolManager and USDC, block ${PIN}; the REAL owner Safe ${firstSafe} (its 30 USDC zeroed on this fork); its modules ${allowedModules.join(", ") || "none"}, stated in the rig's plan file`);
 
-  /** Y7: chain 5042 needs the Portal's admin Safe to be the owner. For a proof with more Safes, rewrite LineControl's immutable. */
+  /** Rewrites LineControl's `safe` immutable on the fork. Only for refusal cases: the tools refuse any line Safe but the pin (DD2). */
   const setLineSafe = async (safe: Address) => {
     const code = (await client.getCode({ address: lineControl }))!;
     const from = (await client.readContract({ address: lineControl, abi: parseAbi(["function safe() view returns (address)"]), functionName: "safe" })).slice(2).toLowerCase();
@@ -140,15 +154,25 @@ export async function startRig() {
     await tx(WHALE, KAIRO, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [ROUTER, amount] }), "approve the router");
     return tx(WHALE, ROUTER, encodeFunctionData({ abi: ROUTER_ABI, functionName: "exactInputSingle", args: [{ tokenIn: KAIRO, tokenOut: USDC, fee: 10000, recipient: WHALE, amountIn: amount, amountOutMinimum: 0n, sqrtPriceLimitX96: 0n }] }), "the whale's sale");
   };
-  /** Runs a tool against this fork as if it were Arc. Fails the proof if the upstream URL reaches its output. */
-  const tool = (script: string, args: string[]) => {
-    const r = spawnSync(process.execPath, [...TSX_NODE, `src/${script}.ts`, ...args], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpcUrl }, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  /** Runs a tool against this fork as if it were Arc. Fails the proof if the upstream URL reaches its output. Adds the rig's --plan (DD3) where it's due. */
+  const SAFE_TX_TOOLS = new Set(["open-check", "bundle-sell", "plan-step10", "sell-floor"]);
+  const tool = (script: string, args: string[], o: { noPlan?: boolean } = {}) => {
+    const needsPlan = SAFE_TX_TOOLS.has(script) && !args.includes("--plan") && !args.includes("--preflight") && !args.includes("--rehearsal") && !o.noPlan;
+    const full = needsPlan ? [...args, "--plan", planFile] : args;
+    const r = spawnSync(process.execPath, [...TSX_NODE, `src/${script}.ts`, ...full], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpcUrl }, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
     assert(!(r.stdout + r.stderr).includes(upstream), "the upstream URL reached the output");
     return r;
   };
   const deployMigrationData = (safe: Address) => encodeDeployData({ abi: MIG.abi, bytecode: MIG.bytecode.object, args: [KAIRO, USDC, KAIRO_POOL, portal, safe, DEPOSIT_WINDOW, 90n * 86400n, 2500, 30n * 86400n] });
   const openDepositsData = () => encodeFunctionData({ abi: MIG.abi as Abi, functionName: "openDeposits", args: [keccak256("0x01"), PIN, "proof"] } as never);
-  return { DEPLOYER_ADDRESS: DEPLOYER, deployMigrationData, openDepositsData, client, raw, tx, send, balance, newSafe, safeCall, safeExec, fundUsdc, line, portal, hookFactory, lineControl, firstSafe, setLineSafe, newOpenMigration, passWindow, whaleSells, dealKairo, tool, TEAM, rpcUrl };
+  /** Points the real Safe's proxy at another singleton on the fork (same storage layout, same owners); returns the restore. For version cases only. */
+  const SINGLETON_SLOT = `0x${"0".repeat(64)}` as Hex;
+  const setSafeSingleton = async (singleton: Address) => {
+    const before = (await client.getStorageAt({ address: firstSafe, slot: SINGLETON_SLOT }))!;
+    await raw("anvil_setStorageAt", [firstSafe, SINGLETON_SLOT, `0x${singleton.slice(2).toLowerCase().padStart(64, "0")}`]);
+    return async () => void (await raw("anvil_setStorageAt", [firstSafe, SINGLETON_SLOT, before]));
+  };
+  return { DEPLOYER_ADDRESS: DEPLOYER, allowedModules, planFile, setSafeSingleton, deployMigrationData, openDepositsData, client, raw, tx, send, balance, newSafe, safeCall, safeExec, fundUsdc, line, portal, hookFactory, lineControl, firstSafe, setLineSafe, newOpenMigration, passWindow, whaleSells, dealKairo, tool, TEAM, rpcUrl };
 }
 
 export type Rig = Awaited<ReturnType<typeof startRig>>;

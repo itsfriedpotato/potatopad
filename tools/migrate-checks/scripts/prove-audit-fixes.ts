@@ -10,7 +10,7 @@ import { bundleCall, bundleLegs } from "../src/bundle-sell-lib.js";
 import { PORTAL_LAUNCH } from "../src/check-launch-lib.js";
 import { openingBuyCurve } from "../src/launch-curve.js";
 import { encodeMultiSend, type SafeCall } from "../src/safe-tx.js";
-import { assert, ERC20, FEE_WALLET, HOLDER, KAIRO, mineLaunch, ROUTER, ROUTER_ABI, SAFE_ABI, SIGNER_A, SIGNER_B, startRig, endRig, STRANGER, WHALE } from "./arc-rig.js";
+import { assert, ERC20, FEE_WALLET, HOLDER, KAIRO, mineLaunch, ROUTER, ROUTER_ABI, SAFE_ABI, startRig, endRig, STRANGER, WHALE } from "./arc-rig.js";
 import { PORTAL, TEAM, USDC } from "./portal9-line.js";
 
 const tmp = mkdtempSync(join(tmpdir(), "audit-fixes-"));
@@ -23,6 +23,12 @@ const MULTI_SEND = parseAbi(["function multiSend(bytes transactions) payable"]);
 async function main() {
   const r = await startRig();
   const { client, tool, balance, portal, firstSafe: safe } = r;
+  const realSigners = async () => {
+    const [all, threshold] = await Promise.all([client.readContract({ address: safe, abi: SAFE_ABI, functionName: "getOwners" }), client.readContract({ address: safe, abi: SAFE_ABI, functionName: "getThreshold" })]);
+    const sorted = [...all].map((o) => getAddress(o)).sort((x, y) => (BigInt(x) < BigInt(y) ? -1 : 1)).slice(0, Number(threshold));
+    for (const o of sorted) await r.raw("anvil_setBalance", [o, "0x3635C9ADC5DEA00000"]);
+    return sorted;
+  };
   let n = 0;
   const write = (o: unknown) => {
     const p = join(tmp, `f${n++}.json`);
@@ -56,7 +62,7 @@ async function main() {
     const buy = net - seed - launchFee;
     const curve = openingBuyCurve({ token: m.token, quote: USDC, priceUsd: price, decimals: 6, seed, openingBuy: buy, buyTaxBps: 100 });
     const data = encodeFunctionData({ abi: PORTAL_LAUNCH, functionName: "launch", args: [{ name: "Kairo Reborn", symbol: "KAIRO2", tokenSalt: m.tokenSalt, hookSalt: m.hookSalt, partsSalt: m.partsSalt, buyTaxBps: 100, sellTaxBps: 100, alloc: [10_000, 0, 0, 0], quote: USDC, payout: { mode: 0, wallet: TEAM, split: [], provider: `0x${"0".repeat(64)}`, subject: 0n }, snipeList: [], openingBuyQuote: buy, openingBuyRecipient: safe, minTokensOut: curve.tokensOut, devLock: { lockBps: 0, firstUnlockAfter: 0, interval: 0, count: 0 }, maxSeedQuote: seed, expectedTermsHash: terms, deadline: (await client.getBlock()).timestamp + 3600n, maxLaunchFee: launchFee }] });
-    const plan = write({ name: "Kairo Reborn", symbol: "KAIRO2", payoutWallet: TEAM, feeWallet: FEE_WALLET, feeTx, migration: a.mig, migrationDeployTx: a.deployTx, safe, portal, saleTx: a.saleTx, slippageMarginBps: 50, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: "1000000", maxLaunchFeeRaw: "2000000", deadlineWindowSeconds: "86400", snipeList: [] });
+    const plan = write({ name: "Kairo Reborn", symbol: "KAIRO2", payoutWallet: TEAM, feeWallet: FEE_WALLET, feeTx, migration: a.mig, migrationDeployTx: a.deployTx, safe, portal, saleTx: a.saleTx, slippageMarginBps: 50, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: "1000000", maxLaunchFeeRaw: "2000000", deadlineWindowSeconds: "86400", snipeList: [], allowedModules: r.allowedModules });
     return { data, token: m.token, plan, tx: write({ to: portal, value: "0", data, operation: 0 }), flat: { to: portal, value: "0", data, operation: 0 } };
   };
   const planner = (a: { mig: Address; deployTx: Hex; saleTx: Hex }, token: Address, held: bigint, launchTx: Hex, extra: string[] = []) => tool("plan-step10", ["--migration", a.mig, "--new-token", token, "--new-tokens-held", held.toString(), "--safe", safe, "--portal", portal, "--migration-deploy-tx", a.deployTx, "--sale-tx", a.saleTx, "--launch-tx", launchTx, ...extra]);
@@ -115,7 +121,7 @@ async function main() {
     // The signed transaction: both owners have approved its hash, so anyone can execute it.
     const nonce = await client.readContract({ address: safe, abi: SAFE_ABI, functionName: "nonce" });
     const hash = await client.readContract({ address: safe, abi: SAFE_ABI, functionName: "getTransactionHash", args: [s.call.to, 0n, s.call.data, 1, 0n, 0n, 0n, ZERO, ZERO, nonce] });
-    const owners = [SIGNER_A, SIGNER_B].sort((x, y) => (BigInt(x) < BigInt(y) ? -1 : 1));
+    const owners = await realSigners(); // DD2: the real Safe's owners, the threshold's worth, sorted as execTransaction requires
     for (const o of owners) await r.tx(o, safe, encodeFunctionData({ abi: SAFE_ABI, functionName: "approveHash", args: [hash] }), "approve the hash");
     const sigs = concatHex(owners.flatMap((o) => [`0x${o.slice(2).padStart(64, "0")}` as Hex, `0x${"0".repeat(64)}` as Hex, "0x01" as Hex]));
     const exec = encodeFunctionData({ abi: SAFE_ABI, functionName: "execTransaction", args: [s.call.to, 0n, s.call.data, 1, 0n, 0n, 0n, ZERO, ZERO, sigs] });
@@ -199,7 +205,7 @@ async function main() {
   // ---- the second round
   const approved = async (s_: Address, call: SafeCall, nonce: bigint) => {
     const hash = await client.readContract({ address: s_, abi: SAFE_ABI, functionName: "getTransactionHash", args: [call.to, call.value, call.data, call.operation, call.safeTxGas, 0n, 0n, ZERO, ZERO, nonce] });
-    const owners = [SIGNER_A, SIGNER_B].sort((x, y) => (BigInt(x) < BigInt(y) ? -1 : 1));
+    const owners = await realSigners(); // DD2: the real Safe's owners, the threshold's worth, sorted as execTransaction requires
     for (const o of owners) await r.tx(o, s_, encodeFunctionData({ abi: SAFE_ABI, functionName: "approveHash", args: [hash] }), "approve the hash");
     const sigs = concatHex(owners.flatMap((o) => [`0x${o.slice(2).padStart(64, "0")}` as Hex, `0x${"0".repeat(64)}` as Hex, "0x01" as Hex]));
     return encodeFunctionData({ abi: SAFE_ABI, functionName: "execTransaction", args: [call.to, call.value, call.data, call.operation, call.safeTxGas, 0n, 0n, ZERO, ZERO, sigs] });
@@ -298,7 +304,8 @@ async function main() {
     assert(res.status === 0, `exit ${res.status}, ${res.stderr.slice(0, 200)}`);
     assert(res.stdout.includes("Collect signatures privately"), "no procedure printed");
     const b = JSON.parse(readFileSync(j, "utf8"));
-    await r.whaleSells(800_000n * 10n ** 18n);
+    // Sized to the batch, not to M1.1's pool (M1.8: 800,000 KAIRO no longer moved the live pool past 1%): 2% of what the batch sells.
+    await r.whaleSells(BigInt(b.amount ?? FULL) / 50n);
     assert((await r.safeCall(safe, plain(b.multiSend, b.data, 1))).status === "reverted", "a small sell should revert the 1% floor");
     assert((await client.readContract({ address: o.mig, abi: parseAbi(["function phase() view returns (uint8)"]), functionName: "phase" })) === 1, "the deposits should stay");
   });

@@ -39,10 +39,12 @@ export async function startArcFork(upstream: string, block: bigint): Promise<Arc
   const binary = process.env.ARC_ANVIL ?? join(homedir(), ".arc-foundry/v0.8.0-2/bin/arc-anvil");
   if (!existsSync(binary)) throw new Error(`arc-anvil not found at ${binary}. Plain anvil can't run Arc's USDC precompile, so this proof needs it`);
   const port = await freePort();
-  console.log(`arc-anvil on 127.0.0.1:${port}, fork of Arc at block ${block}`);
+  // M1.8: storage caching is ON. Every proof forks the same fixed block, and the endpoint is rate-limited, so the fork's reads are kept
+  // in Foundry's cache (~/.foundry/cache/rpc/<chain>/<block>). It holds public chain state only; anvil sees the relay's loopback URL.
+  console.log(`arc-anvil on 127.0.0.1:${port}, fork of Arc at block ${block} (storage cache on)`);
   relay = await startRelayProcess(upstream);
   console.log(`read-only relay: process ${relay.pid}, loopback only. It stops with this script, and by itself if this script dies.`);
-  const child = spawn(binary, ["--fork-url", relay.url, "--fork-block-number", block.toString(), "--port", String(port), "--host", "127.0.0.1", "--auto-impersonate", "--silent", "--retries", "20", "--timeout", "60000", "--no-storage-caching"], { stdio: "ignore", env: scrubbedEnv() });
+  const child = spawn(binary, ["--fork-url", relay.url, "--fork-block-number", block.toString(), "--port", String(port), "--host", "127.0.0.1", "--auto-impersonate", "--silent", "--retries", "20", "--timeout", "60000"], { stdio: "ignore", env: scrubbedEnv() });
   node = child;
   // A node that dies at once (a wrong binary, a bad flag) fails the proof now, instead of after a minute of polling.
   const died = new Promise<never>((_, no) => {
@@ -51,7 +53,7 @@ export async function startArcFork(upstream: string, block: bigint): Promise<Arc
   });
   died.catch(() => undefined);
   const rpcUrl = `http://127.0.0.1:${port}`;
-  const client = createPublicClient({ transport: http(rpcUrl, { timeout: 300_000, retryCount: 0 }) }) as PublicClient;
+  const client = createPublicClient({ cacheTime: 0, transport: http(rpcUrl, { timeout: 300_000, retryCount: 0 }) }) as PublicClient;
   const up = (async () => {
     for (let i = 0; ; i++) {
       try {

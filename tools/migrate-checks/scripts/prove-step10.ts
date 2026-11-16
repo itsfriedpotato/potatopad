@@ -143,8 +143,12 @@ async function withdrawnMigration(client: PublicClient, opts: { deposit?: boolea
   return { mig, newT, oldT, portal, usdc, c, launchTx: launch.transactionHash };
 }
 
+// DD3: the planner needs --plan stating the owner Safe's modules. MockLaunchingSafe has none, so the plan states [].
+const noModulesPlan = join(mkdtempSync(join(tmpdir(), "step10-plan-")), "plan.json");
+writeFileSync(noModulesPlan, JSON.stringify({ allowedModules: [] }));
 function planner(rpc: string | undefined, args: string[]) {
-  const r = spawnSync(process.execPath, [...TSX_NODE, "src/plan-step10.ts", ...args], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
+  const full = args.includes("--preflight") || args.includes("--plan") ? args : [...args, "--plan", noModulesPlan];
+  const r = spawnSync(process.execPath, [...TSX_NODE, "src/plan-step10.ts", ...full], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
   if (rpc) assert(!(r.stdout + r.stderr).includes(rpc), "the RPC URL reached the output");
   return r;
 }

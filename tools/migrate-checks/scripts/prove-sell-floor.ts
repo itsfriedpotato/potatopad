@@ -9,14 +9,15 @@
  *   ARC_RPC_URL=... npx tsx scripts/prove-sell-floor.ts
  */
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { concatHex, encodeAbiParameters, encodeDeployData, encodeFunctionData, formatUnits, getAddress, keccak256, parseAbi, parseAbiParameters, type Abi, type Address, type Hex } from "viem";
 import { exitAfterStopping, startArcFork } from "./arc-fork-node.js";
 import { TSX_NODE } from "./children.js";
-import { deployPortal9Line, USDC } from "./portal9-line.js";
+import { readModules } from "../src/safe-modules.js";
+import { LIVE_BLOCK, LIVE_SAFE, livePortal9Line, USDC } from "./portal9-line.js";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const contracts = resolve(root, "../../contracts-migrate");
@@ -24,13 +25,13 @@ const artifact = (file: string, name: string) => JSON.parse(readFileSync(join(co
 const MIG = artifact("ArgusMigration.sol", "ArgusMigration");
 const tmp = mkdtempSync(join(tmpdir(), "sell-floor-"));
 
-const PIN = 29_194_401n;
+const PIN = LIVE_BLOCK; // M1.8 (DD2): the live line, at its real addresses
 const KAIRO = getAddress("0x3EAd4E80e9e5bC0e01682D7Ee74C4881b040D3EA");
 const POOL = getAddress("0xe59c7FaDA87C866cfFC9261c4E7Cb19848f0F3Db");
 const ROUTER = getAddress("0x53BF6B0684Ec7eF91e1387Da3D1a1769bC5A6F77");
-const SAFE = getAddress("0x00000000000000000000000000000000005AfE00");
+const SAFE = LIVE_SAFE; // DD2: the tools refuse any other Safe on Arc. Its sends below are impersonated on the fork; no key exists
 const DEPOSITOR = getAddress("0x00000000000000000000000000000000000c1a1e");
-const ATTACKER = getAddress("0x00000000Cf1cD5867BE5D90B99A6EBd683BC031c"); // holds 13.27M at the pin, from the W6 review
+const ATTACKER = getAddress("0x00000000Cf1cD5867BE5D90B99A6EBd683BC031c"); // a real holder of over 13M, from the W6 review
 const STRANGER = getAddress("0x00000000000000000000000000000000000bad01");
 const DEPOSIT = (832_412_141n * 10n ** 18n) / 2n; // the 50% row
 const ERC20 = parseAbi(["function approve(address,uint256) returns (bool)", "function balanceOf(address) view returns (uint256)"]);
@@ -58,8 +59,12 @@ async function main() {
     return receipt;
   };
   const balance = (token: Address, who: Address) => client.readContract({ address: token, abi: ERC20, functionName: "balanceOf", args: [who] });
+  // DD3: a signing run needs --plan stating the Safe's modules. Added here, where a run names --safe and no plan of its own.
+  const planFile = join(tmp, "plan.json");
+  writeFileSync(planFile, JSON.stringify({ allowedModules: await readModules(client, SAFE) }));
   const run = (args: string[], env: Record<string, string> = { ARC_RPC_URL: rpc }) => {
-    const r = spawnSync(process.execPath, [...TSX_NODE, "src/sell-floor.ts", ...args], { cwd: root, env: { ...process.env, ...env }, encoding: "utf8" });
+    const full = args.includes("--safe") && !args.includes("--rehearsal") && !args.includes("--plan") ? [...args, "--plan", planFile] : args;
+    const r = spawnSync(process.execPath, [...TSX_NODE, "src/sell-floor.ts", ...full], { cwd: root, env: { ...process.env, ...env }, encoding: "utf8" });
     assert(!(r.stdout + r.stderr).includes(upstream), "the upstream URL reached the output");
     return r;
   };
@@ -72,10 +77,10 @@ async function main() {
 
   // A real migration on the real Portal 9 line, past withdrawDeposits, with the 50% row's deposit written and deposited through the
   // real path. SAFE is the line's admin Safe, as Y7 has it.
-  const { portal } = await deployPortal9Line({ tx: (from, to, data, what) => tx(from, to, data, what), deployer: STRANGER, lineSafe: SAFE });
+  const { portal } = await livePortal9Line({ read: (address, abi, functionName) => client.readContract({ address, abi, functionName } as never) });
   const deployTxOf = new Map<Address, Hex>();
   const newMigration = async (o: { owner?: Address; claimDuration?: bigint } = {}) => {
-    const r = await tx(SAFE, null, encodeDeployData({ abi: MIG.abi, bytecode: MIG.bytecode.object, args: [KAIRO, USDC, POOL, portal, o.owner ?? SAFE, 86_400n, o.claimDuration ?? 90n * 86400n, 2500, 30n * 86400n] }), "migration");
+    const r = await tx(STRANGER, null, encodeDeployData({ abi: MIG.abi, bytecode: MIG.bytecode.object, args: [KAIRO, USDC, POOL, portal, o.owner ?? SAFE, 86_400n, o.claimDuration ?? 90n * 86400n, 2500, 30n * 86400n] }), "migration");
     const address = getAddress(r.contractAddress!);
     deployTxOf.set(address, r.transactionHash);
     return address;
@@ -116,7 +121,7 @@ async function main() {
   const out = join(tmp, "floor.json");
   const clean = run([...signing, "--json", out]);
   assert(/WEAKENED. NOT FOR SIGNING/.test(clean.stdout), "a shortened recent check must say it isn't for signing");
-  assert(clean.stdout.includes(`Portal ${portal}`) && /THE PORTAL IS NOT PINNED/.test(clean.stdout) && /claimDuration 7776000 s, 90 days/.test(clean.stdout), "round 5: the sale's output must name the Portal and every duration");
+  assert(clean.stdout.includes(`Portal ${portal}`) && !/NOT PINNED/.test(clean.stdout) && /Pinned \(PRD v1\.9 DD2\)/.test(clean.stdout) && /claimDuration 7776000 s, 90 days/.test(clean.stdout), "round 5: the sale's output must name the Portal and every duration");
   pass("round 5 M-1, M-2: the sale's output names the Portal, says it isn't pinned, and prints every duration");
   expect(clean, 0, new RegExp(`reference: .*snapshot block ${snapshotBlock}`), "the sale with nobody ahead of it: exit 0, and the reference is printed");
   const floor = JSON.parse(readFileSync(out, "utf8"));
@@ -150,12 +155,17 @@ async function main() {
 
   // ---- inputs
   expect(run(signing.map((v) => (v === DEPOSIT.toString() ? (DEPOSIT - 1n).toString() : v))), 2, /not what the migration withdrew/, "round 1 L-5: one base unit less than withdrawnAmount is refused");
-  expect(run(signing.map((v) => (v === SAFE ? STRANGER : v))), 2, /OWNER_NOT_SAFE/, "a --safe that isn't the owner is refused");
+  expect(run(signing.map((v) => (v === SAFE ? STRANGER : v))), 2, /SAFE_NOT_PINNED/, "DD2: a --safe that isn't the pinned Safe is refused");
   const notLineOwner = await newMigration({ owner: STRANGER });
-  expect(run(["--amount", DEPOSIT.toString(), "--safe", STRANGER, "--portal", portal, "--migration", notLineOwner, ...provenance(notLineOwner)]), 2, /OWNER_NOT_LINE_SAFE/, "round 4 M-1: an owner that isn't the Portal's admin Safe: refused at step 6, before the sale, not first at step 9");
+  expect(run(["--amount", DEPOSIT.toString(), "--safe", SAFE, "--portal", portal, "--migration", notLineOwner, ...provenance(notLineOwner)]), 2, /OWNER_NOT_SAFE/, "round 4 M-1: a migration whose owner isn't the pinned Safe: refused at step 6, before the sale, not first at step 9");
+  {
+    const plan = join(tmp, "plan-empty.json");
+    writeFileSync(plan, JSON.stringify({ allowedModules: [] }));
+    expect(run([...signing, "--plan", plan]), 2, /MODULES_NOT_STATED/, "DD3: a plan stating [] while the real Safe has two modules is refused");
+  }
   const shortClaim = await newMigration({ claimDuration: 86_400n });
   expect(run(["--amount", DEPOSIT.toString(), "--safe", SAFE, "--portal", portal, "--migration", shortClaim, ...provenance(shortClaim)]), 2, /MIGRATION_IMMUTABLES: claimDuration/, "round 4 M-1: a one-day claim window: refused at step 6, before the sale, not first at step 9");
-  expect(run(["--amount", DEPOSIT.toString(), "--safe", SAFE, "--portal", STRANGER, "--migration", mig, ...provenance(mig)]), 2, /PORTAL_MISMATCH/, "--portal that isn't the migration's: refused");
+  expect(run(["--amount", DEPOSIT.toString(), "--safe", SAFE, "--portal", STRANGER, "--migration", mig, ...provenance(mig)]), 2, /PORTAL_NOT_PINNED/, "DD2: --portal that isn't the pinned Portal: refused, PORTAL_NOT_PINNED (on Arc the pin is checked before the migration's own Portal)");
   expect(run(["--amount", DEPOSIT.toString(), "--safe", SAFE, "--portal", portal, "--migration", unwithdrawn, ...provenance(unwithdrawn)]), 2, /in phase 1/, "before withdrawDeposits is refused");
   expect(run(["--amount", DEPOSIT.toString(), "--safe", SAFE, "--portal", portal, "--migration", KAIRO, ...provenance(mig)]), 2, /MIGRATION_CODE/, "a --migration that isn't the audited contract is refused");
   expect(run(["--amount", DEPOSIT.toString(), "--safe", SAFE, "--portal", portal, "--migration", mig, ...provenance(unwithdrawn)]), 2, /MIGRATION_PROVENANCE/, "another migration's deployment: refused, MIGRATION_PROVENANCE");
@@ -172,7 +182,7 @@ async function main() {
   expect(run(["--rehearsal", "--amount", DEPOSIT.toString(), "--recipient", ROUTER]), 2, /would lose the USDC/, "the router as recipient is refused");
   expect(run(["--rehearsal", "--amount", DEPOSIT.toString(), "--recipient", "0x0000000000000000000000000000000000000002"]), 2, /would lose the USDC/, "round 1 L-4: address(2), the router's alias for itself, is refused");
   expect(run(["--rehearsal", "--amount", DEPOSIT.toString(), "--recipient", "0x0000000000000000000000000000000000000000"]), 2, /would lose the USDC/, "the zero address is refused");
-  expect(run(["--rehearsal", "--amount", "0"]), 2, /must be positive/, "zero is refused");
+  expect(run(["--rehearsal", "--amount", "0", "--block", PIN.toString()]), 2, /must be positive/, "zero is refused");
   expect(run(["--rehearsal", "--amount", "1e18"]), 1, /digits only/, "an amount written 1e18 is refused");
   expect(run(["--rehearsal", "--amount", "1", "--block", "0x10"]), 1, /digits only/, "a block in hex is refused");
   expect(run(signing, { ARC_RPC_URL: "" }), 1, /not set/, "no ARC_RPC_URL: exit 1, not a skip");
@@ -190,7 +200,10 @@ async function main() {
   const refused = run(signing);
   expect(refused, 2, /BELOW_REFERENCE/, "round 1 H-1: a real holder's 13M sold just before the read: refused, BELOW_REFERENCE, where it used to print a plan at exit 0");
   const quoted = join(tmp, "rehearsal.json");
-  assert(run(["--rehearsal", "--amount", DEPOSIT.toString(), "--json", quoted]).status === 0, "rehearsal at the head");
+  // Tools audit round 1, L-1: --rehearsal on Arc refuses the head. One empty block, then the block before it, which has the sell.
+  await raw("evm_mine", []);
+  const afterSell = (await client.getBlockNumber({ cacheTime: 0 })) - 1n;
+  assert(run(["--rehearsal", "--amount", DEPOSIT.toString(), "--block", afterSell.toString(), "--json", quoted]).status === 0, "rehearsal at the block after the sell");
   const nowOut = BigInt(JSON.parse(readFileSync(quoted, "utf8")).expectedUsdcOut);
   const reference = BigInt(floor.referenceOutput);
   const short = ((reference - nowOut) * 10_000n + reference - 1n) / reference;

@@ -159,11 +159,13 @@ async function main() {
   const balance = (who: Address, blockNumber: bigint) => client.readContract({ address: oldT, abi: ERC20, functionName: "balanceOf", args: [who], blockNumber });
   const supply = await client.readContract({ address: oldT, abi: ERC20, functionName: "totalSupply", blockNumber: snapshotBlock });
   const atSnapshot = await Promise.all(holders.map(async (h) => [h, await balance(h, snapshotBlock)] as const));
-  const excludedAt = (await balance(pool, snapshotBlock)) + (await balance(lpPool, snapshotBlock));
+  const poolAt = await balance(pool, snapshotBlock);
+  const lpPoolAt = await balance(lpPool, snapshotBlock);
+  const excludedAt = poolAt + lpPoolAt;
 
   /** A proofs.json as migrate-snapshot writes it, from these leaves, with the OpenZeppelin library. */
   const NONE_LP = { decision: "none", pool, positionManager: OUTSIDER, kairoOutsideExcluded: "0", positions: [] as unknown[], credits: [] as unknown[] };
-  const writeSnapshot = (name: string, leaves: ReadonlyArray<readonly [Address, bigint]>, o: { excluded?: bigint; totalSupply?: bigint; root?: Hex; token?: Address; chainId?: number; block?: bigint; otherLp?: unknown; reconciled?: unknown; drop?: string[] } = {}) => {
+  const writeSnapshot = (name: string, leaves: ReadonlyArray<readonly [Address, bigint]>, o: { excluded?: bigint; excludedList?: Array<{ address: Address; balance: string; reason: string }>; totalSupply?: bigint; root?: Hex; token?: Address; chainId?: number; block?: bigint; otherLp?: unknown; reconciled?: unknown; drop?: string[] } = {}) => {
     const tree = StandardMerkleTree.of(leaves.map(([a, b]) => [a, b.toString()]), ["address", "uint256"]);
     const included = leaves.reduce((s, [, b]) => s + b, 0n);
     const file: Record<string, unknown> = {
@@ -175,6 +177,15 @@ async function main() {
       holderCount: leaves.length,
       includedTotal: included.toString(),
       excludedTotal: (o.excluded ?? excludedAt).toString(),
+      // M1.8: the rows, as migrate-snapshot writes them. What a case takes from the excluded side (an LP credit) comes off the LP pool's row.
+      excluded:
+        o.excludedList ??
+        [
+          { address: pool, balance: poolAt, reason: "the token's pool" },
+          { address: lpPool, balance: lpPoolAt - (excludedAt - (o.excluded ?? excludedAt)), reason: "the LP pool" },
+        ]
+          .filter((e) => e.balance > 0n)
+          .map((e) => ({ ...e, balance: e.balance.toString() })),
       totalSupply: (o.totalSupply ?? supply).toString(),
       holders: leaves.map(([a, b]) => ({ address: a, balance: b.toString(), proof: tree.getProof([a, b.toString()]) })),
       otherLp: o.otherLp ?? NONE_LP,
@@ -188,7 +199,14 @@ async function main() {
   const good = writeSnapshot("good", atSnapshot);
   const plainRoot = StandardMerkleTree.of(atSnapshot.map(([a, b]) => [a, b.toString()]), ["address", "uint256"]).root as Hex;
 
-  const run = (args: string[], env: Record<string, string> = {}) => spawnSync(process.execPath, [...TSX_NODE, "src/open-check.ts", ...args], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc, ARC_ANVIL: fork, ...env }, encoding: "utf8" });
+  // DD3: open-check needs --plan stating the Safe's modules. This Safe 1.4.1 has none, so the default plan states [].
+  const planOf = (modules: unknown, name: string) => {
+    const path = join(tmp, `plan-${name}.json`);
+    writeFileSync(path, JSON.stringify(modules === undefined ? {} : { allowedModules: modules }));
+    return path;
+  };
+  const noModules = planOf([], "none");
+  const run = (args: string[], env: Record<string, string> = {}) => spawnSync(process.execPath, [...TSX_NODE, "src/open-check.ts", ...(args.includes("--plan") ? args : [...args, "--plan", noModules])], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc, ARC_ANVIL: fork, ...env }, encoding: "utf8" });
   const base = (o: { migration?: { address: Address; hash: Hex }; safe?: Address; snapshot?: string; uri?: string; portal?: Address } = {}) => ["--migration", (o.migration ?? mig).address, "--migration-deploy-tx", (o.migration ?? mig).hash, "--safe", o.safe ?? SAFE, "--portal", o.portal ?? portal, "--snapshot", o.snapshot ?? good, "--uri", o.uri ?? URI];
   const expectRun = (r: ReturnType<typeof run>, status: number, pattern: RegExp, name: string) => {
     assert(r.status === status && pattern.test(r.stdout + r.stderr), `${name}: exit ${r.status}, wanted ${status} and ${pattern}:\n${r.stderr.slice(0, 600)}\n${r.stdout.slice(-600)}`);
@@ -249,6 +267,12 @@ async function main() {
   expectRun(run(base({ snapshot: writeSnapshot("fake", fake, { excluded: excludedAt - 10n ** 18n }) }).concat("--expected")), 2, /SNAPSHOT_BALANCE/, "a self-consistent file with an extra leaf for an address that held nothing: refused, SNAPSHOT_BALANCE");
   const atHead = await Promise.all(holders.map(async (h) => [h, await client.readContract({ address: oldT, abi: ERC20, functionName: "balanceOf", args: [h] })] as const));
   expectRun(run(base({ snapshot: writeSnapshot("head", atHead) }).concat("--expected")), 2, /SNAPSHOT_BALANCE: 2 leaves/, "leaves read at the head, not the snapshot block (one transfer since): refused, SNAPSHOT_BALANCE");
+  // Tools audit round 2, M-1 (M1.8): a holder left out of a file that is otherwise consistent, the library's own root.
+  const dropped = atSnapshot.filter(([a]) => a !== holders[1]);
+  const droppedBalance = atSnapshot.find(([a]) => a === holders[1])![1];
+  expectRun(run(base({ snapshot: writeSnapshot("dropped-total", dropped, { excluded: excludedAt + droppedBalance, excludedList: [{ address: pool, balance: poolAt.toString(), reason: "the token's pool" }, { address: lpPool, balance: lpPoolAt.toString(), reason: "the LP pool" }] }) }).concat("--expected")), 2, /SNAPSHOT_TOTALS: the excluded list adds up to/, "M1.8 M-1: a holder dropped and its balance added to excludedTotal: refused, SNAPSHOT_TOTALS");
+  expectRun(run(base({ snapshot: writeSnapshot("dropped-row", dropped, { excluded: excludedAt + droppedBalance, excludedList: [{ address: pool, balance: (poolAt + droppedBalance).toString(), reason: "the token's pool" }, { address: lpPool, balance: lpPoolAt.toString(), reason: "the LP pool" }] }) }).concat("--expected")), 2, /SNAPSHOT_EXCLUDED: 1 exclusions aren't the chain's balance/, "M1.8 M-1: a holder dropped and its balance hidden in the pool's excluded row: refused against balanceOf, SNAPSHOT_EXCLUDED");
+  expectRun(run(base({ snapshot: writeSnapshot("no-excluded", leaves, { drop: ["excluded"] }) }).concat("--expected")), 2, /SNAPSHOT_OLD: the snapshot has no excluded list/, "M1.8 M-1: a proofs.json without its excluded list: refused, SNAPSHOT_OLD");
   expectRun(run(base({ snapshot: writeSnapshot("supply", leaves, { excluded: excludedAt + 1n, totalSupply: supply + 1n }) }).concat("--expected")), 2, /SNAPSHOT_SUPPLY/, "a recorded totalSupply the chain doesn't have: refused, SNAPSHOT_SUPPLY");
   expectRun(run(base({ snapshot: writeSnapshot("token", leaves, { token: usdc }) }).concat("--expected")), 2, /SNAPSHOT_TOKEN/, "a snapshot of another token: refused, SNAPSHOT_TOKEN");
   expectRun(run(base({ snapshot: writeSnapshot("chain", leaves, { chainId: 5042 }) }).concat("--expected")), 2, /SNAPSHOT_CHAIN/, "a snapshot for another chain: refused, SNAPSHOT_CHAIN");
@@ -299,6 +323,28 @@ async function main() {
   const dead = run([...base(), "--expected"], { ARC_RPC_URL: "http://127.0.0.1:1/SECRETKEY" });
   assert(dead.status === 1 && !(dead.stdout + dead.stderr).includes("SECRETKEY"), `a dead endpoint must exit 1 without printing its URL: ${dead.status}`);
   pass("a dead endpoint: exit 1, and its URL isn't printed");
+
+  // ---- PRD v1.9 DD3 on a real Safe 1.4.1: the five proof cases, against its own getModulesPaginated. In a snapshot, so the
+  // checked transaction above stays at its nonce.
+  {
+    const dd3 = (await raw("evm_snapshot", [])) as Hex;
+    const MODULES = parseAbi(["function enableModule(address)", "function disableModule(address,address)"]);
+    const module = oldT; // any contract: the Safe only stores it
+    const viaSafe = async (data: Hex, what: string) => assert((await execThroughSafe(raw, client, SAFE, plainCall(SAFE, data, 0))).receipt.status === "success", what);
+    expectRun(run([...base(), "--expected", "--plan", noModules]), 0, /modules \(DD3\): none/, "DD3 case 1: zero modules, the plan states []: passes");
+    await viaSafe(encodeFunctionData({ abi: MODULES, functionName: "enableModule", args: [module] }), "enableModule through the Safe");
+    expectRun(run([...base(), "--expected", "--plan", noModules]), 2, /MODULES_NOT_STATED: .*enabled but not stated/, "DD3 case 3: a module enabled through the Safe, the plan states []: refused, MODULES_NOT_STATED");
+    expectRun(run([...base(), "--expected", "--plan", planOf([module], "one")]), 0, new RegExp(`modules \\(DD3\\): ${module}`), "DD3 case 2: the same module, stated: passes");
+    expectRun(run([...base(), "--expected", "--plan", planOf(undefined, "missing")]), 2, /MODULES_NOT_STATED: the plan file has no allowedModules/, "DD3 case 5: a plan with no allowedModules: refused, MODULES_NOT_STATED");
+    await viaSafe(encodeFunctionData({ abi: MODULES, functionName: "disableModule", args: ["0x0000000000000000000000000000000000000001", module] }), "disableModule through the Safe");
+    expectRun(run([...base(), "--expected", "--plan", planOf([module], "removed")]), 2, /MODULES_NOT_STATED: .*stated but not enabled/, "DD3 case 4: the stated module removed through the Safe: refused, MODULES_NOT_STATED");
+    const bare = spawnSync(process.execPath, [...TSX_NODE, "src/open-check.ts", ...base(), "--expected"], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc, ARC_ANVIL: fork }, encoding: "utf8" });
+    expectRun(bare, 2, /MODULES_NOT_STATED: --plan is required/, "DD3: no --plan at all: refused, MODULES_NOT_STATED, with no flag to skip it");
+    // Tools audit round 1, M-1: a fallback handler pointed at a token (it would forward transfer() from the Safe) is refused.
+    await viaSafe(encodeFunctionData({ abi: parseAbi(["function setFallbackHandler(address)"]), functionName: "setFallbackHandler", args: [oldT] }), "setFallbackHandler through the Safe");
+    expectRun(run([...base(), "--expected", "--plan", noModules]), 2, /SAFE_CONFIG_NOT_CANONICAL: .*fallback handler/, "M1.8 tools round 1, M-1: a fallback handler set to a token through the Safe: refused, SAFE_CONFIG_NOT_CANONICAL");
+    await raw("evm_revert", [dd3]);
+  }
 
   // ---- the checked transaction, executed for real through the Safe on the base chain
   const real = await execThroughSafe(raw, client, SAFE, plainCall(written.to, written.data, 0));

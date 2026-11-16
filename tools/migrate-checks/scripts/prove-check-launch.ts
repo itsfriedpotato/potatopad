@@ -33,7 +33,7 @@ async function main() {
   await r.passWindow();
 
   let fileNo = 0;
-  const planObject = (o: Record<string, unknown> = {}) => ({ name: NAME, symbol: SYMBOL, payoutWallet: TEAM, feeWallet: FEE_WALLET, feeTx: `0x${"cd".repeat(32)}`, migration: mig, migrationDeployTx: deployTx, safe, portal, saleTx: `0x${"ab".repeat(32)}`, slippageMarginBps: MARGIN, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: "1000000", maxLaunchFeeRaw: "2000000", deadlineWindowSeconds: "86400", snipeList: [], ...o });
+  const planObject = (o: Record<string, unknown> = {}) => ({ name: NAME, symbol: SYMBOL, payoutWallet: TEAM, feeWallet: FEE_WALLET, feeTx: `0x${"cd".repeat(32)}`, migration: mig, migrationDeployTx: deployTx, safe, portal, saleTx: `0x${"ab".repeat(32)}`, slippageMarginBps: MARGIN, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: "1000000", maxLaunchFeeRaw: "2000000", deadlineWindowSeconds: "86400", snipeList: [], allowedModules: r.allowedModules, ...o });
   const write = (o: unknown) => {
     const path = join(tmp, `f${fileNo++}.json`);
     writeFileSync(path, typeof o === "string" ? o : JSON.stringify(o, (_, v) => (typeof v === "bigint" ? v.toString() : v)));
@@ -119,7 +119,7 @@ async function main() {
   const passes = await build({}, true);
   const ok1 = check(flat(passes.data), planBase, ["--json", jsonOut]);
   assert(ok1.status === 0, `the correct launch should pass: exit ${ok1.status}, ${ok1.stderr}${ok1.stdout}`);
-  assert(ok1.stdout.includes("THE PORTAL IS NOT PINNED"), "the unset-pin warning is missing");
+  assert(!ok1.stdout.includes("NOT PINNED") && ok1.stdout.includes("Pinned (PRD v1.9 DD2)") && ok1.stdout.includes("modules (DD3)"), "DD2/DD3: the pins and the module set are printed, and nothing says unpinned");
   assert(ok1.stdout.includes("WHAT YOU ARE SIGNING"), "no summary");
   const out = JSON.parse(readFileSync(jsonOut, "utf8"));
   assert(out.curveTokensOut === out.simulatedTokensOut, "the curve and the fork disagree");
@@ -139,9 +139,9 @@ async function main() {
   // ---- each rule, one mutated transaction
   const base = passes;
   const expectRefused = async (over: Over, code: string, what: string, planO: Record<string, unknown> = {}, wrap: (d: Hex) => unknown = (d) => flat(d)) => refused(check(wrap((await build(over, true)).data), { ...planBase, ...planO }), code, what);
-  refused(check(flat(base.data, { to: USDC }), planBase), "NOT_PORTAL", "to isn't the Portal");
+  refused(check(flat(base.data, { to: USDC }), planBase), "PORTAL_NOT_PINNED", "to isn't the pinned Portal (DD2)");
   const canonicalMultiSend = "0x9641d764fc13c8B624c04430C7356C1C7C8102e2";
-  refused(check(flat(base.data, { to: canonicalMultiSend, operation: 1 }), planBase), "NOT_PORTAL", "to is a MultiSend");
+  refused(check(flat(base.data, { to: canonicalMultiSend, operation: 1 }), planBase), "PORTAL_NOT_PINNED", "to is a MultiSend, not the pinned Portal (DD2)");
   const permit = encodeFunctionData({ abi: PERMIT, functionName: "launchWithPermit", args: [base.params, { signer: safe, nonce: 0n, signature: "0x" }] });
   refused(check(flat(permit), planBase), "LAUNCH_WITH_PERMIT", "launchWithPermit");
   refused(check(flat(allowAll), planBase), "NOT_LAUNCH", "another function on the Portal");

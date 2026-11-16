@@ -31,6 +31,28 @@ const hexOf = (name: string) => readFileSync(join(FIX, `${name}.hex`), "utf8").t
 
 export type SendTx = (from: Address, to: Address | null, data: Hex, what: string) => Promise<TransactionReceipt>;
 
+/**
+ * PRD v1.9 DD2: the LIVE Portal 9 line on Arc, at its real addresses, for a fork at or after LIVE_BLOCK. Its runtime is contracts-portal9
+ * at da459cd1 outside solc's metadata (contracts-migrate/test/fork/LivePortal9.fork.t.sol). Nothing is deployed: the tools pin
+ * ARC_PORTAL and ARC_OWNER_SAFE, so a copy at another address, or another Safe, is refused. Its config at LIVE_BLOCK, read on chain
+ * 2026-11-15: launches unpaused, treasuryBps 3,000, launchFee 0, USDC admitted with a 10,000 raw seed.
+ */
+export const LIVE_BLOCK = 31_489_000n;
+export const LIVE_PORTAL = getAddress("0x4B3E00D773BF865804acDb956aFB5993285d50EB");
+export const LIVE_SAFE = getAddress("0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB");
+/** The hookFactory in the Portal's one `Wired` event (block 30,794,328); the Portal keeps its wiring internal. */
+export const LIVE_HOOK_FACTORY = getAddress("0x8033Bba586BE79603cF20AF094ae4b7F21A14aBF");
+const LIVE_READS = parseAbi(["function lineControl() view returns (address)", "function quoteRegistry() view returns (address)", "function safe() view returns (address)"]);
+
+export async function livePortal9Line({ read }: { read: (address: Address, abi: Abi, functionName: string) => Promise<unknown> }) {
+  const portal = LIVE_PORTAL;
+  const lineControl = getAddress((await read(portal, LIVE_READS, "lineControl")) as Address);
+  const reg = getAddress((await read(portal, LIVE_READS, "quoteRegistry")) as Address);
+  const lineSafe = getAddress((await read(lineControl, LIVE_READS, "safe")) as Address);
+  if (lineSafe !== LIVE_SAFE) throw new Error(`the live line's Safe is ${lineSafe}, not the pinned ${LIVE_SAFE}`);
+  return { portal, hookFactory: LIVE_HOOK_FACTORY, reg, lineControl };
+}
+
 export async function deployPortal9Line({ tx, deployer, lineSafe }: { tx: SendTx; deployer: Address; lineSafe: Address }) {
   const make = async (name: string, types: string, args: readonly unknown[], code?: Hex) => {
     const data = concatHex([code ?? hexOf(name), types ? encodeAbiParameters(parseAbiParameters(types), args as never) : "0x"]);

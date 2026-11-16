@@ -14,7 +14,7 @@
  *   ARC_RPC_URL=... npx tsx scripts/measure-z3.ts [--block N]
  */
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,7 +22,8 @@ import { parseArgs } from "node:util";
 import { concatHex, createPublicClient, encodeAbiParameters, encodeDeployData, encodeFunctionData, formatUnits, getAddress, http, keccak256, parseAbi, parseAbiParameters, type Abi, type Address, type Hex, type PublicClient } from "viem";
 import { exitAfterStopping, startArcFork } from "./arc-fork-node.js";
 import { TSX_NODE } from "./children.js";
-import { deployPortal9Line, PORTAL, TEAM, USDC, type SendTx } from "./portal9-line.js";
+import { readModules } from "../src/safe-modules.js";
+import { LIVE_SAFE, livePortal9Line, PORTAL, TEAM, USDC, type SendTx } from "./portal9-line.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..");
@@ -37,7 +38,7 @@ const LATE_SIZES = [100_000n * 10n ** 18n, 1_000_000n * 10n ** 18n, 10_000_000n 
 const SHARES = [10n, 50n, 100n];
 const HOLDER = getAddress("0x00000000000000000000000000000000000c1a1e");
 const DEPLOYER = getAddress("0x000000000000000000000000000000000000de91");
-const SAFE = getAddress("0x000000000000000000000000000000005afe0000"); // the line's admin Safe, as Y7 has it. Each row reverts, so one will do
+const SAFE = LIVE_SAFE; // DD2: the real owner Safe, its sends impersonated on the fork (no key). Each row reverts, so one will do
 const FEE_WALLET = getAddress("0x000000000000000000000000000000000000fee0");
 const ERC20 = parseAbi(["function approve(address,uint256) returns (bool)", "function balanceOf(address) view returns (uint256)", "function transfer(address,uint256) returns (bool)", "function totalSupply() view returns (uint256)"]);
 
@@ -62,7 +63,10 @@ async function main() {
   };
   const balance = (token: Address, who: Address) => client.readContract({ address: token, abi: ERC20, functionName: "balanceOf", args: [who] });
   for (const a of [DEPLOYER, SAFE, HOLDER]) await raw("anvil_setBalance", [a, "0x3635C9ADC5DEA00000"]);
-  const { portal, hookFactory } = await deployPortal9Line({ tx, deployer: DEPLOYER, lineSafe: SAFE });
+  const { portal, hookFactory } = await livePortal9Line({ read: (address, abi, functionName) => client.readContract({ address, abi, functionName } as never) });
+  const planFile = join(tmp, "plan.json");
+  writeFileSync(planFile, JSON.stringify({ allowedModules: await readModules(client, SAFE) }));
+  console.log(`LIVE Portal 9 line ${portal}, fork block ${block}, the real owner Safe ${SAFE}`);
 
   // Find KAIRO's balance slot by writing and reading back, as forge's `deal` does.
   const slotFor = async (who: Address) => {
@@ -90,7 +94,7 @@ async function main() {
     const snapshotBalance = deposit + largest;
     await raw("anvil_setStorageAt", [KAIRO, holderSlot, `0x${snapshotBalance.toString(16).padStart(64, "0")}`]);
     assert((await balance(KAIRO, HOLDER)) === snapshotBalance, "the written balance didn't take");
-    const deployed = await tx(safe, null, encodeDeployData({ abi: MIG.abi, bytecode: MIG.bytecode.object, args: [KAIRO, USDC, KAIRO_POOL, portal, safe, 86_400n, 90n * 86400n, 2500, 30n * 86400n] }), "deploy");
+    const deployed = await tx(DEPLOYER, null, encodeDeployData({ abi: MIG.abi, bytecode: MIG.bytecode.object, args: [KAIRO, USDC, KAIRO_POOL, portal, safe, 86_400n, 90n * 86400n, 2500, 30n * 86400n] }), "deploy");
     const mig = getAddress(deployed.contractAddress!);
     const M = MIG.abi as Abi;
     const mcall = (name: string, args: unknown[]) => encodeFunctionData({ abi: M, functionName: name, args } as never);
@@ -104,7 +108,7 @@ async function main() {
 
     // Runbook step 6: the sell, with sell-floor's own printed calldata.
     const floorOut = join(tmp, `floor-${share}.json`);
-    const floor = spawnSync(process.execPath, [...TSX_NODE, "src/sell-floor.ts", "--amount", deposit.toString(), "--safe", safe, "--migration", mig, "--portal", portal, "--migration-deploy-tx", deployed.transactionHash, "--json", floorOut], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
+    const floor = spawnSync(process.execPath, [...TSX_NODE, "src/sell-floor.ts", "--amount", deposit.toString(), "--safe", safe, "--migration", mig, "--portal", portal, "--migration-deploy-tx", deployed.transactionHash, "--json", floorOut, "--plan", planFile], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
     assert(floor.status === 0, `sell-floor exit ${floor.status}: ${floor.stderr}`);
     const f = JSON.parse(readFileSync(floorOut, "utf8"));
     await tx(safe, KAIRO, f.approveData, "approve the router");

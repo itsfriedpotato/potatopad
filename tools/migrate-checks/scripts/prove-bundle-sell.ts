@@ -2,7 +2,7 @@
  * AA2: holds bundle-sell to real swaps. On arc-anvil's fork of Arc: real KAIRO and its pool, a deployed ArgusMigration, real Safes. The
  * printed batch is sent through the Safe's real execTransaction, with its owners' approvals. Everything goes to the local fork.
  */
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { encodeDeployData, encodeFunctionData, getAddress, parseAbi, type Abi, type Address, type Hex } from "viem";
@@ -31,11 +31,27 @@ async function main() {
   await r.passWindow();
 
   const otherSafe = await r.newSafe();
-  refused(tool("bundle-sell", args(mig, otherSafe, deployTx)), "--safe isn't the owner", "OWNER_NOT_SAFE");
-  pass("the migration's owner isn't --safe: OWNER_NOT_SAFE");
+  refused(tool("bundle-sell", args(mig, otherSafe, deployTx)), "--safe isn't the pinned Safe", "SAFE_NOT_PINNED");
+  pass("--safe isn't the pinned owner Safe: SAFE_NOT_PINNED (DD2)");
   const strangerMig = await r.tx(DEPLOYER, null, encodeDeployData({ abi: MIG.abi as Abi, bytecode: MIG.bytecode.object, args: [KAIRO, USDC, KAIRO_POOL, portal, otherSafe, 86_400n, 90n * 86400n, 2500, 30n * 86400n] } as never), "a migration owned by another Safe");
-  refused(tool("bundle-sell", args(getAddress(strangerMig.contractAddress!), otherSafe, strangerMig.transactionHash)), "owned by a Safe that isn't the Portal's", "OWNER_NOT_LINE_SAFE");
-  pass("owned by a Safe, but not the Portal's admin Safe: OWNER_NOT_LINE_SAFE (Y7)");
+  refused(tool("bundle-sell", args(getAddress(strangerMig.contractAddress!), otherSafe, strangerMig.transactionHash)), "owned by another Safe, stated as --safe", "SAFE_NOT_PINNED");
+  pass("a migration owned by another Safe, that Safe stated: SAFE_NOT_PINNED (DD2)");
+  await r.setLineSafe(otherSafe);
+  refused(tool("bundle-sell", args(mig, safe, deployTx)), "the live line names another Safe", "LINE_SAFE_NOT_PINNED");
+  await r.setLineSafe(safe);
+  pass("the line's admin Safe isn't the pinned Safe (rewritten on the fork): LINE_SAFE_NOT_PINNED (DD2)");
+
+  // ---- DD3: the plan must state the Safe's modules exactly
+  const planWith = (mods: unknown) => {
+    const path = join(tmp, `plan-${Math.random().toString(16).slice(2)}.json`);
+    writeFileSync(path, JSON.stringify(mods === undefined ? {} : { allowedModules: mods }));
+    return path;
+  };
+  refused(tool("bundle-sell", args(mig, safe, deployTx), { noPlan: true }), "no --plan", "MODULES_NOT_STATED");
+  refused(tool("bundle-sell", args(mig, safe, deployTx, ["--plan", planWith(undefined)])), "a plan with no allowedModules", "MODULES_NOT_STATED");
+  refused(tool("bundle-sell", args(mig, safe, deployTx, ["--plan", planWith([])])), "[] while two are enabled", "MODULES_NOT_STATED");
+  refused(tool("bundle-sell", args(mig, safe, deployTx, ["--plan", planWith(r.allowedModules.slice(0, 1))])), "one of the two stated", "MODULES_NOT_STATED");
+  pass(`DD3 on the real Safe (${r.allowedModules.length} modules): no --plan, no field, [] and one of the two are each MODULES_NOT_STATED`);
   refused(tool("bundle-sell", args(strangerMig.contractAddress! as Address, safe, strangerMig.transactionHash)), "right --safe, other migration", "OWNER_NOT_SAFE");
   pass("a real migration whose owner isn't this Safe: OWNER_NOT_SAFE");
 
@@ -71,7 +87,7 @@ async function main() {
   const builderPath = join(tmp, "builder.json");
   const happy = tool("bundle-sell", args(mig, safe, deployTx, ["--json", jsonPath, "--builder-json", builderPath]));
   assert(happy.status === 0, `the good batch should pass: exit ${happy.status}, ${happy.stderr}${happy.stdout}`);
-  assert(happy.stdout.includes("THE PORTAL IS NOT PINNED"), "the unset-pin warning is missing");
+  assert(!happy.stdout.includes("NOT PINNED") && happy.stdout.includes("Pinned (PRD v1.9 DD2)") && happy.stdout.includes("modules (DD3)"), "DD2/DD3: the pins and the module set are printed, and nothing says unpinned");
   assert(happy.stdout.includes("NOT FOR SIGNING"), "a shortened reference must print NOT FOR SIGNING");
   const out = JSON.parse(readFileSync(jsonPath, "utf8"));
   assert(getAddress(out.multiSend) === CALL_ONLY_141 && out.operation === 1, "the batch should be a DELEGATECALL to Safe's 1.4.1 CallOnly");
@@ -136,8 +152,9 @@ async function main() {
 
   // ---- the other Safe versions, each with the CallOnly its version maps to
   for (const [singleton, want] of [[SAFE_L2_130, "0x40A2aCCbd92BCA938b02010E17A5b8929b49130D"], [SAFE_L2_150, "0xA83c336B20401Af773B6219BA5027174338D1836"]] as const) {
-    const s = await r.newSafe(singleton);
-    await r.setLineSafe(s);
+    // DD2: only the pinned Safe passes, so the real Safe's proxy is pointed at this version's singleton on the fork, then restored.
+    const restore = await r.setSafeSingleton(singleton);
+    const s = safe;
     const v = await client.readContract({ address: s, abi: SAFE_ABI, functionName: "VERSION" });
     const o = await r.newOpenMigration(s);
     await r.passWindow();
@@ -149,8 +166,8 @@ async function main() {
     const rr = await r.safeCall(s, { to: parsed.multiSend, value: 0n, data: parsed.data, operation: 1, safeTxGas: 0n, baseGas: 0n, gasPrice: 0n, gasToken: "0x0000000000000000000000000000000000000000", refundReceiver: "0x0000000000000000000000000000000000000000" });
     assert(rr.status === "success" && (await balance(KAIRO, s)) === 0n && (await phaseOf(o.mig)) === 2, `Safe ${v}: the batch`);
     pass(`Safe v${v}: passes, and its printed batch executes, through ${parsed.multiSend}`);
+    await restore();
   }
-  await r.setLineSafe(safe);
 
   // ---- the file form is one a builder export can't be read as a launch
   let fileRefused = false;

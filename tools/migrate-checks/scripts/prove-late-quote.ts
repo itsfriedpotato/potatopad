@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { concatHex, encodeAbiParameters, encodeDeployData, encodeFunctionData, getAddress, keccak256, parseAbi, parseAbiParameters, type Abi, type Address, type Hex } from "viem";
 import { exitAfterStopping, startArcFork } from "./arc-fork-node.js";
 import { TSX_NODE } from "./children.js";
-import { deployPortal9Line, PORTAL, TEAM } from "./portal9-line.js";
+import { LIVE_BLOCK, livePortal9Line, PORTAL, TEAM } from "./portal9-line.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..");
@@ -23,16 +23,15 @@ const contracts = resolve(root, "../../contracts-migrate");
 const MIG = JSON.parse(readFileSync(join(contracts, "out/ArgusMigration.sol/ArgusMigration.json"), "utf8"));
 const tmp = mkdtempSync(join(tmpdir(), "late-quote-"));
 
-const PIN = 29_194_401n;
+const PIN = LIVE_BLOCK; // M1.8 (DD2): the live line exists only after block 30,794,299, and late-quote refuses any other Portal on Arc
 const KAIRO = getAddress("0x3EAd4E80e9e5bC0e01682D7Ee74C4881b040D3EA");
 const KAIRO_POOL = getAddress("0xe59c7FaDA87C866cfFC9261c4E7Cb19848f0F3Db");
 const USDC = getAddress("0x3600000000000000000000000000000000000000");
-// A real holder at the pin, from the W6 review: it holds 13.27M KAIRO.
+// A real holder, from the W6 review: over 13M KAIRO.
 const LATE_HOLDER = getAddress("0x00000000Cf1cD5867BE5D90B99A6EBd683BC031c");
 const USDC_FUNDER = getAddress("0x000000000000000000000000000000000000f00d");
 const ON_TIME_HOLDER = getAddress("0x34Ba6e273D8B41D02920864f0AEf0F5EB9f9474E");
 const DEPLOYER = getAddress("0x000000000000000000000000000000000000de91");
-const LINE_SAFE = getAddress("0x0000000000000000000000000000000000005afe");
 const LAUNCHER = getAddress("0x00000000000000000000000000000000000a1a1a");
 const OPENING_BUY = 47_000_000_000n; // 47,000 USDC: about 95% of the curve, as in PRD section 4
 
@@ -64,10 +63,10 @@ async function main() {
     return receipt;
   };
   // On Arc the native coin IS USDC: an address's ERC-20 view is its native balance / 1e12. So this funds gas and the launches.
-  for (const a of [DEPLOYER, LINE_SAFE, LAUNCHER, LATE_HOLDER, ON_TIME_HOLDER]) await raw("anvil_setBalance", [a, "0x3635C9ADC5DEA00000"]);
+  for (const a of [DEPLOYER, LAUNCHER, LATE_HOLDER, ON_TIME_HOLDER]) await raw("anvil_setBalance", [a, "0x3635C9ADC5DEA00000"]);
   await raw("anvil_setBalance", [USDC_FUNDER, `0x${(200_000n * 10n ** 18n).toString(16)}`]);
-  const { portal, hookFactory } = await deployPortal9Line({ tx, deployer: DEPLOYER, lineSafe: LINE_SAFE });
-  pass("the Portal 9 line deployed from the pinned bytecode and wired on Arc's real PoolManager, with Arc's real USDC");
+  const { portal, hookFactory } = await livePortal9Line({ read: (address, abi, functionName) => client.readContract({ address, abi, functionName } as never) });
+  pass(`the LIVE Portal 9 line ${portal} at block ${PIN}, on Arc's real PoolManager, with Arc's real USDC`);
 
   const balance = (token: Address, who: Address) => client.readContract({ address: token, abi: ERC20, functionName: "balanceOf", args: [who] });
   const lateHeld = await balance(KAIRO, LATE_HOLDER);
